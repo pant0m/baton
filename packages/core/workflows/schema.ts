@@ -1,9 +1,10 @@
 import { z } from "zod";
-import { timestamp, withUnknown, type ActorInput } from "../api/work-fields";
+import { timestamp } from "../api/work-fields";
 
-const handlerSchema = z.object({
-  type: withUnknown(["none", "member", "agent", "squad"]),
-  id: z.string().nullable(),
+const knownHandlerType = z.enum(["none", "member", "agent", "squad"]);
+const handlerSchema = z.object({ type: z.string(), id: z.string().nullable() }).transform(({ type, id }) => {
+  const parsed = knownHandlerType.safeParse(type);
+  return parsed.success ? { type: parsed.data, id } : { type: "unknown" as const, id, wireType: type };
 });
 
 export const WorkflowStepSchema = z.object({
@@ -38,7 +39,7 @@ export type Workflow = z.infer<typeof WorkflowSchema>;
 export type WorkflowStep = z.infer<typeof WorkflowStepSchema>;
 export type WorkflowStepInput = {
   statusKey: string;
-  handler?: ActorInput | { type: "none"; id: null };
+  handler?: WorkflowStep["handler"];
   instructions?: string;
   nextStatusKey?: string | null;
   backStatusKey?: string | null;
@@ -52,7 +53,9 @@ export function workflowBody(input: CreateWorkflowInput) {
     name: input.name,
     description: input.description,
     steps: input.steps.map(({ statusKey, handler, instructions, nextStatusKey, backStatusKey }) => ({
-      status_key: statusKey, handler, instructions, next_status_key: nextStatusKey, back_status_key: backStatusKey,
+      status_key: statusKey,
+      handler: handler?.type === "unknown" ? { type: handler.wireType, id: handler.id } : handler,
+      instructions, next_status_key: nextStatusKey, back_status_key: backStatusKey,
     })),
   };
 }

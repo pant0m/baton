@@ -46,7 +46,7 @@ test("workflow schema preserves library order and maps handler and step fields",
     updatedAt: time, steps: [
       { statusKey: "review", handler: { type: "none", id: null }, instructions: "", position: 0,
         nextStatusKey: null, backStatusKey: "todo", effectiveNextStatusKey: "done" },
-      { statusKey: "backlog", handler: { type: "unknown", id: "actor" }, instructions: "", position: 0,
+      { statusKey: "backlog", handler: { type: "unknown", id: "actor", wireType: "future" }, instructions: "", position: 0,
         nextStatusKey: null, backStatusKey: "todo", effectiveNextStatusKey: "done" },
     ],
   });

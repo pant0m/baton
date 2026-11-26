@@ -14,6 +14,18 @@ const messages = new Map<string, Parameters<typeof t>[0]>([
   ["unsupported_media_type", "errorUnsupportedMediaType"],
   ["invalid_response", "errorInvalidResponse"],
   ["request_failed", "errorRequestFailed"],
+  ["not_found", "errorNotFound"],
+  ["not_supported_yet", "errorNotSupportedYet"],
+  ["builtin_status", "errorBuiltinStatus"],
+  ["status_in_use", "errorStatusInUse"],
+  ["default_workflow", "errorDefaultWorkflow"],
+  ["workflow_in_use", "errorWorkflowInUse"],
+  ["steps_in_use", "errorStepsInUse"],
+  ["duplicate_resource", "errorDuplicateResource"],
+  ["status_not_in_workflow", "errorStatusNotInWorkflow"],
+  ["stale_revision", "errorStaleRevision"],
+  ["stale_neighbours", "errorStaleNeighbours"],
+  ["parent_cycle", "errorParentCycle"],
   ["network", "errorNetwork"],
 ]);
 

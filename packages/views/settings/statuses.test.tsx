@@ -1,0 +1,140 @@
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { expect, test, vi } from "vitest";
+import { format, t } from "../i18n";
+import { click, fill } from "../test-support";
+import { failure, library, mountSettings, status } from "./settings-test-support";
+import { StatusesPage } from "./statuses-page";
+
+const label = (key: Parameters<typeof t>[0], name: string) => format(t(key), { name });
+
+function mount(rows = library) {
+  return mountSettings(<StatusesPage />, () => Response.json({ statuses: rows }));
+}
+
+test("statuses are grouped by category in order, builtins are read-only", async () => {
+  mount();
+  await screen.findByText("Todo");
+  const groups = screen.getAllByRole("region");
+  expect(groups.map(group => group.getAttribute("aria-labelledby")).map(id => document.getElementById(id!)?.textContent))
+    .toEqual((["unstarted", "started", "done", "closed"] as const).map(t));
+  expect(within(groups[1]!).getAllByRole("listitem").map(row => row.querySelector("strong")?.textContent))
+    .toEqual(["Doing", "Review", "Blocked"]);
+  expect(screen.queryByRole("button", { name: label("renameStatus", "Doing") })).toBeNull();
+  expect(screen.queryByRole("button", { name: label("recolorStatus", "Doing") })).toBeNull();
+  expect(screen.queryByRole("button", { name: label("archiveStatus", "Doing") })).toBeNull();
+});
+
+test("a member sees no write controls", async () => {
+  mountSettings(<StatusesPage />, () => Response.json({ statuses: library }), "member");
+  await screen.findByText("Review");
+  expect(screen.queryAllByRole("button")).toEqual([]);
+});
+
+test("creating a custom status adds it to its category", async () => {
+  const added = status("testing", "Testing", "started", 4);
+  let rows = library;
+  const { writes } = mountSettings(<StatusesPage />, (_, method) => {
+    if (method === "GET") return Response.json({ statuses: rows });
+    rows = [...rows, added];
+    return Response.json(added, { status: 201 });
+  });
+  const group = await screen.findByRole("region", { name: t("started") });
+  fireEvent.click(within(group).getByRole("button", { name: t("newStatus") }));
+  fill(t("statusName"), added.name);
+  const color = screen.getAllByRole<HTMLInputElement>("radio")[2]!;
+  fireEvent.click(color);
+  click(t("save"));
+  await within(group).findByText(added.name);
+  expect(writes).toEqual([{ path: "/api/statuses", method: "POST",
+    body: { name: added.name, category: "started", color: color.value } }]);
+  expect(color.value).toMatch(/^#[0-9A-F]{6}$/);
+});
+
+test("archive of an in-use status shows the explanation", async () => {
+  const { writes } = mountSettings(<StatusesPage />, (_, method) =>
+    method === "GET" ? Response.json({ statuses: library }) : failure("status_in_use"));
+  await screen.findByText("Review");
+  click(label("archiveStatus", "Review"));
+  expect(writes).toEqual([]);
+  click(t("confirmArchiveStatus"));
+  await screen.findByText(t("errorStatusInUse"));
+  expect(writes).toEqual([{ path: "/api/statuses/review", method: "DELETE", body: undefined }]);
+});
+
+test("built-ins can be reordered but not renamed", async () => {
+  let rows = library;
+  const { writes } = mountSettings(<StatusesPage />, (_, method) => {
+    if (method === "GET") return Response.json({ statuses: rows });
+    rows = rows.map(row => row.key === "backlog" ? { ...row, position: 1 } :
+      row.key === "todo" ? { ...row, position: 0 } : row);
+    return new Response(null, { status: 204 });
+  });
+  await screen.findByText("Backlog");
+  click(label("moveDown", "Backlog"));
+  await waitFor(() => expect(writes).toEqual([{ path: "/api/statuses/order", method: "PUT",
+    body: { category: "unstarted", keys: ["todo", "backlog"] } }]));
+  expect(screen.queryByRole("button", { name: label("renameStatus", "Backlog") })).toBeNull();
+});
+
+test("an unknown-category status is shown read-only in the final group", async () => {
+  mount([...library, status("other", "Other", "future")]);
+  const group = await screen.findByRole("region", { name: t("unknownStatusCategory") });
+  expect(screen.getAllByRole("region").at(-1)).toBe(group);
+  expect(within(group).getByText("Other")).toBeTruthy();
+  expect(within(group).queryAllByRole("button")).toEqual([]);
+});
+
+test("a load failure offers retry", async () => {
+  const respond = vi.fn().mockImplementationOnce(() => failure("network", 503))
+    .mockImplementation(() => Response.json({ statuses: library }));
+  mountSettings(<StatusesPage />, respond);
+  await screen.findByRole("alert");
+  click(t("retry"));
+  await screen.findByText("Todo");
+  expect(respond).toHaveBeenCalledTimes(2);
+});
+
+test("rename and recolour send only the edited field", async () => {
+  let current = library.find(row => row.key === "review")!;
+  const { writes } = mountSettings(<StatusesPage />, (_, method, body) => {
+    if (method === "GET") return Response.json({ statuses: [current] });
+    current = { ...current, ...(typeof body === "object" ? body : {}) };
+    return Response.json(current);
+  });
+  await screen.findByText("Review");
+  click(label("renameStatus", "Review"));
+  fill(t("statusName"), "Peer Review");
+  click(t("save"));
+  await screen.findByText("Peer Review");
+  click(label("recolorStatus", "Peer Review"));
+  const color = screen.getAllByRole<HTMLInputElement>("radio")[3]!;
+  fireEvent.click(color);
+  click(t("save"));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(writes).toEqual([
+    { path: "/api/statuses/review", method: "PATCH", body: { name: "Peer Review" } },
+    { path: "/api/statuses/review", method: "PATCH", body: { color: color.value } },
+  ]);
+});
+
+test("a rejected status name is linked to its field", async () => {
+  const { writes } = mountSettings(<StatusesPage />, (_, method) =>
+    method === "GET" ? Response.json({ statuses: library }) : failure("validation", 400, { field: "name" }));
+  await screen.findByText("Review");
+  click(label("renameStatus", "Review"));
+  fill(t("statusName"), "Doing");
+  click(t("save"));
+  const error = await screen.findByText(t("errorValidation"));
+  expect(screen.getByLabelText(t("statusName")).getAttribute("aria-describedby")).toBe(error.id);
+  expect(writes).toEqual([{ path: "/api/statuses/review", method: "PATCH", body: { name: "Doing" } }]);
+});
+
+test("an out-of-palette stored color is visible and the picker offers 12 colors", async () => {
+  mount();
+  await screen.findByText("Review");
+  click(label("recolorStatus", "Review"));
+  const dialog = screen.getByRole("dialog");
+  expect(within(dialog).getAllByRole("radio")).toHaveLength(12);
+  expect(within(dialog).getByText("#1234AB")).toBeTruthy();
+  expect(within(dialog).getByRole("button", { name: t("save") })).toHaveProperty("disabled", true);
+});
