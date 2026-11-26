@@ -7,8 +7,7 @@ import { errorMessage } from "../error-message";
 import { format, t } from "../i18n";
 import { useWorkspace } from "../layout/workspace-guard";
 import { useApi } from "../platform/api-context";
-import { projectPriorityLabel } from "../projects/project-display";
-import { priorities } from "./issue-filters";
+import { issuePriorityLabel, priorities } from "./issue-priority";
 import { memberName } from "./issue-card";
 
 export function CreateIssueDialog({ initialProjectId, fixedProject, projects, workflows, members, statusName, onClose }: {
@@ -95,7 +94,7 @@ export function CreateIssueDialog({ initialProjectId, fixedProject, projects, wo
               ? <option value={initialProjectId}>{fixedProject?.name ?? t("loading")}</option>
               : <>
                 <option value="">{t("issueProjectUnset")}</option>
-                <option value="none">{t("issueNoProject")}</option>
+                <option value="none">{t("issueCreateNoProject")}</option>
                 {projects.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
               </>}
           </Select>}</Field>
@@ -104,14 +103,14 @@ export function CreateIssueDialog({ initialProjectId, fixedProject, projects, wo
             <option value="">{t("issueStatusDefault")}</option>
             {steps?.map(step => <option key={step.statusKey} value={step.statusKey}>{statusName(step.statusKey)}</option>)}
           </Select>}</Field>
-          <Field label={t("projectPriority")}>{props => <Select {...props} value={priority ?? ""}
+          <Field label={t("issuePriority")}>{props => <Select {...props} value={priority ?? ""}
             onChange={event => setPriority(priorities.find(value => value === event.currentTarget.value))}>
             <option value="">{t("issuePriorityUnset")}</option>
-            {priorities.map(value => <option key={value} value={value}>{projectPriorityLabel(value)}</option>)}
+            {priorities.map(value => <option key={value} value={value}>{issuePriorityLabel(value)}</option>)}
           </Select>}</Field>
-          <Field label={t("projectLead")}>{props => <Select {...props} value={member} onChange={event => setMember(event.currentTarget.value)}>
+          <Field label={t("issueAssignee")}>{props => <Select {...props} value={member} onChange={event => setMember(event.currentTarget.value)}>
             <option value="">{t("issueDefaultAssignee")}</option>
-            <option value="none">{t("issueUnassigned")}</option>
+            <option value="none">{t("issueCreateNoAssignee")}</option>
             {members?.map(item => <option key={item.userId} value={item.userId}>{item.name}</option>)}
           </Select>}</Field>
         </div>

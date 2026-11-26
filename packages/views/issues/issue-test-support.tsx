@@ -63,6 +63,7 @@ export function mountIssues(children: ReactNode, options: {
   issues?: ReturnType<typeof issue>[];
   storage?: StorageAdapter;
   handoff?: string;
+  defaultKeys?: string[];
   respond?: (url: URL, method: string, body: unknown) => Response | Promise<Response> | undefined;
 } = {}) {
   const rows = options.issues ?? [];
@@ -80,7 +81,7 @@ export function mountIssues(children: ReactNode, options: {
     if (method !== "GET") return failure("unexpected", 500);
     if (path === "/api/statuses") return Response.json({ statuses });
     if (path === "/api/workflows") return Response.json({
-      workflows: [workflow("default", ["todo", "review", "done", "cancelled"]),
+      workflows: [workflow("default", options.defaultKeys ?? ["todo", "review", "done", "cancelled"]),
         workflow("custom", ["todo", "done", "cancelled"], options.handoff)],
     });
     if (path === "/api/projects") return Response.json({ projects: [project] });

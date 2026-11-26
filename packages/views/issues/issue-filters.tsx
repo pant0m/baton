@@ -1,9 +1,7 @@
 import type { IssueViewFilters, Member, Project } from "@baton/core";
 import { Button, Field, Input, Menu, Select } from "@baton/ui";
 import { t } from "../i18n";
-import { projectPriorities, projectPriorityLabel } from "../projects/project-display";
-
-export const priorities = Object.keys(projectPriorities) as (keyof typeof projectPriorities)[];
+import { issuePriorityLabel, priorities } from "./issue-priority";
 
 export function IssueFilters({ filters, projectId, projects, members, statusKeys, statusName, onChange }: {
   filters: IssueViewFilters;
@@ -26,7 +24,7 @@ export function IssueFilters({ filters, projectId, projects, members, statusKeys
         <option value="none">{t("issueNoProject")}</option>
         {projects.map(project => <option key={project.id} value={project.id}>{project.name}</option>)}
       </Select>}</Field>}
-      <Field label={t("projectLead")}>{props => <Select {...props} value={filters.assignee ?? ""}
+      <Field label={t("issueAssignee")}>{props => <Select {...props} value={filters.assignee ?? ""}
         onChange={event => {
           const value = event.currentTarget.value;
           const assignee = value === "none" ? value : value.startsWith("member:") ? `member:${value.slice(7)}` as const : undefined;
@@ -36,10 +34,10 @@ export function IssueFilters({ filters, projectId, projects, members, statusKeys
         <option value="none">{t("issueUnassigned")}</option>
         {members.map(member => <option key={member.userId} value={`member:${member.userId}`}>{member.name}</option>)}
       </Select>}</Field>
-      <Field label={t("projectPriority")}>{props => <Select {...props} value={filters.priority ?? ""}
+      <Field label={t("issuePriority")}>{props => <Select {...props} value={filters.priority ?? ""}
         onChange={event => onChange({ ...filters, priority: priorities.find(priority => priority === event.currentTarget.value) })}>
         <option value="">{t("issueAnyPriority")}</option>
-        {priorities.map(priority => <option key={priority} value={priority}>{projectPriorityLabel(priority)}</option>)}
+        {priorities.map(priority => <option key={priority} value={priority}>{issuePriorityLabel(priority)}</option>)}
       </Select>}</Field>
       <Menu label={t("issueStatusFilter") + (selected.length > 0 ? ` (${selected.length})` : "")}
         triggerClassName="border border-divider bg-surface px-3 text-ink"
@@ -48,7 +46,7 @@ export function IssueFilters({ filters, projectId, projects, members, statusKeys
           onSelect: () => onChange({ ...filters, statusKey: selected.includes(key)
             ? selected.filter(item => item !== key) : [...selected, key] }),
         }))} />
-      <Button variant="ghost" disabled={!hasFilters} onClick={() => onChange(projectId ? { projectId: filters.projectId } : {})}>
+      <Button variant="ghost" disabled={!hasFilters} onClick={() => onChange({})}>
         {t("issueClearFilters")}
       </Button>
     </div>

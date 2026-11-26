@@ -5,14 +5,14 @@ import { type ReactNode } from "react";
 import { format, t } from "../i18n";
 import { useWorkspace } from "../layout/workspace-guard";
 import { NavigationLink } from "../platform/navigation";
-import { projectPriorityLabel } from "../projects/project-display";
+import { issuePriorityLabel } from "./issue-priority";
 import type { DropSlot } from "./drop-plan";
 
 export type MoveTarget = { statusKey: string; slot: DropSlot; other?: boolean; menuTrigger?: HTMLButtonElement };
 
 export function memberName(id: string, members: readonly Member[] | undefined) {
   if (!members) return t("issueMemberUnavailable");
-  return members.find(member => member.userId === id)?.name ?? t("workflowFormerMember");
+  return members.find(member => member.userId === id)?.name ?? t("issueFormerMember");
 }
 
 type CardProps = {
@@ -34,8 +34,8 @@ function CardContent({ issue, members, statuses, statusName, previous, next, onM
   const { slug } = useWorkspace();
   const assignee = issue.assignee;
   const assigneeName = assignee?.type === "member" ? memberName(assignee.id, members) :
-    assignee && t(assignee.type === "agent" ? "workflowAgentHandler" :
-      assignee.type === "squad" ? "workflowSquadHandler" : "workflowUnknownHandler");
+    assignee && t(assignee.type === "agent" ? "issueAgentAssignee" :
+      assignee.type === "squad" ? "issueSquadAssignee" : "issueUnknownAssignee");
   const reorder = (id: string | undefined, direction: "moveUp" | "moveDown") => ({
     id: direction, label: format(t(direction), { name: issue.identifier }), disabled: !id,
     onSelect: (menuTrigger: HTMLButtonElement) => {
@@ -51,7 +51,7 @@ function CardContent({ issue, members, statuses, statusName, previous, next, onM
           <NavigationLink href={paths.issue(slug, issue.identifier)}>{issue.title}</NavigationLink>
         </span>
         <div className="flex min-w-0 flex-wrap items-center gap-2 text-caption text-muted">
-          <Badge>{projectPriorityLabel(issue.priority)}</Badge>
+          <Badge>{issuePriorityLabel(issue.priority)}</Badge>
           {assigneeName && <span className="wrap-anywhere">{assigneeName}</span>}
           {issue.subIssueCount > 0 && <span className="tabular-nums" aria-label={format(t("issueSubtaskProgress"), {
             done: issue.subIssueDoneCount, total: issue.subIssueCount,

@@ -1,5 +1,6 @@
 import { createMemoryStorage } from "@baton/core";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { useState } from "react";
 import { expect, test } from "vitest";
 import { format, t } from "../i18n";
 import { click, fill } from "../test-support";
@@ -26,15 +27,18 @@ function chooseToggle(label: string, name: string) {
 }
 
 test("board columns follow Default workflow order and hide cancelled by default", async () => {
-  mountIssues(<IssuesPage />, { issues: [issue(1, "todo", { priority: "unrecognized",
+  const { reads } = mountIssues(<IssuesPage />, { issues: [issue(1, "todo", { priority: "unrecognized",
     assignee: { type: "member", id: "departed" }, sub_issue_count: 4, sub_issue_done_count: 2 })] });
   const link = await screen.findByRole("link", { name: "Task 1" });
   expect(link.getAttribute("href")).toBe("/acme-inc/issues/ACM-1");
   expect(columnNames()).toEqual([t("statusTodo"), "Review", t("statusDone")]);
   expect(within(todo()).getByText("ACM-1")).toBeTruthy();
-  expect(within(todo()).getByText(t("projectUnknownPriority"))).toBeTruthy();
-  expect(await within(todo()).findByText(t("workflowFormerMember"))).toBeTruthy();
+  expect(within(todo()).getByText(t("issueUnknownPriority"))).toBeTruthy();
+  expect(await within(todo()).findByText(t("issueFormerMember"))).toBeTruthy();
   expect(within(todo()).getByText("2/4")).toBeTruthy();
+  expect(reads.filter(url => url.pathname === "/api/issues").map(url => url.searchParams.get("status_key")).sort())
+    .toEqual(["done", "review", "todo"]);
+  expect(screen.queryByRole("region", { name: t("issueOtherStatuses") })).toBeNull();
 });
 
 test("fixed project shows populated other statuses, supports moving out and has no filter for project", async () => {
@@ -48,21 +52,26 @@ test("fixed project shows populated other statuses, supports moving out and has 
   expect(moves(2).queryByRole("menuitem", { name: movedTo("Review") })).toBeNull();
   fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
   fireEvent.click(moves(1).getByRole("menuitem", { name: movedTo(t("statusDone")) }));
-  await waitFor(() => expect(writes).toHaveLength(1));
+  await waitFor(() => expect(writes).toEqual([{
+    path: "/api/issues/id-1/move", method: "POST", body: { status_key: "done", before_id: null, after_id: null },
+  }]));
   await waitFor(() => expect(screen.queryByRole("region", { name: t("issueOtherStatuses") })).toBeNull());
 });
 
-test("move menu reorders using the displayed neighbours", async () => {
+test.each(["board", "list"])("the %s move menu reorders a handoff step without confirming", async view => {
   const { writes } = mountIssues(<IssuesPage />, {
-    issues: [issue(1), issue(2), issue(3)],
-    respond: (_, method) => method === "POST" ? Response.json({ ...issue(3), rebalanced: false }) : undefined,
+    issues: [issue(1), issue(2), issue(3, "todo", { project_id: project.id })],
+    handoff: "todo",
+    respond: (_, method) => method === "POST" ? Response.json({ ...issue(3, "todo", { project_id: project.id }), rebalanced: false }) : undefined,
   });
   await screen.findByRole("link", { name: "Task 3" });
+  if (view === "list") click(t("issueListView"));
   fireEvent.click(moves(3).getByRole("menuitem", { name: format(t("moveUp"), { name: "ACM-3" }) }));
   await waitFor(() => expect(writes).toEqual([{
     path: "/api/issues/id-3/move", method: "POST", body: { status_key: "todo", before_id: "id-1", after_id: "id-2" },
   }]));
   expect(within(todo()).getAllByRole("link").map(link => link.textContent)).toEqual(["Task 1", "Task 3", "Task 2"]);
+  expect(screen.queryByRole("dialog")).toBeNull();
 });
 
 function movedTo(status: string) {
@@ -70,17 +79,24 @@ function movedTo(status: string) {
 }
 
 test.each([false, true])("cross-status moves are refused for the card's own workflow (project pending: %s)", async (pending) => {
+  const fields = { project_id: project.id };
   const { writes } = mountIssues(<IssuesPage />, {
-    issues: [issue(1, "todo", { project_id: project.id }), issue(2)],
-    respond: url => pending && url.pathname === "/api/projects" ? new Promise<Response>(() => {}) : undefined,
+    issues: [issue(1, "todo", fields), issue(2)],
+    respond: (url, method) => {
+      if (pending && url.pathname === "/api/projects") return new Promise<Response>(() => {});
+      if (method === "POST") return Response.json({ ...issue(1, "todo", fields), rebalanced: false });
+    },
   });
   await screen.findByRole("link", { name: "Task 1" });
   const menu = moves(1);
   expect(menu.queryByRole("menuitem", { name: movedTo("Review") })).toBeNull();
-  expect(menu.getByRole("menuitem", { name: format(t("moveDown"), { name: "ACM-1" }) }).hasAttribute("disabled")).toBe(false);
+  const down = menu.getByRole("menuitem", { name: format(t("moveDown"), { name: "ACM-1" }) });
   if (pending) expect(menu.queryByRole("menuitem", { name: movedTo(t("statusDone")) })).toBeNull();
   else expect(menu.getByRole("menuitem", { name: movedTo(t("statusDone")) })).toBeTruthy();
-  expect(writes).toEqual([]);
+  fireEvent.click(down);
+  await waitFor(() => expect(writes).toEqual([{
+    path: "/api/issues/id-1/move", method: "POST", body: { status_key: "todo", before_id: "id-2", after_id: null },
+  }]));
 });
 
 test.each([false, true])("refusal rolls back and announces the reason (user moved focus: %s)", async movedFocus => {
@@ -91,7 +107,9 @@ test.each([false, true])("refusal rolls back and announces the reason (user move
   });
   await screen.findByRole("link", { name: "Task 1" });
   fireEvent.click(moves(1).getByRole("menuitem", { name: movedTo(t("statusDone")) }));
-  await waitFor(() => expect(writes).toHaveLength(1));
+  await waitFor(() => expect(writes).toEqual([{
+    path: "/api/issues/id-1/move", method: "POST", body: { status_key: "done", before_id: null, after_id: null },
+  }]));
   expect(within(done()).getByRole("link", { name: "Task 1" })).toBeTruthy();
   expect(document.activeElement).toBe(moveButton(1));
   const search = screen.getByLabelText(t("issueSearch"));
@@ -122,7 +140,9 @@ test("handoff names the member and target, cancel preserves placement, and confi
   expect(within(todo()).getByRole("link", { name: "Task 1" })).toBeTruthy();
   fireEvent.click(moves(1).getByRole("menuitem", { name: movedTo(t("statusDone")) }));
   click(t("issueConfirmMove"));
-  await waitFor(() => expect(writes).toHaveLength(1));
+  await waitFor(() => expect(writes).toEqual([{
+    path: "/api/issues/id-1/move", method: "POST", body: { status_key: "done", before_id: null, after_id: null },
+  }]));
 });
 
 test("filters combine in a debounced API query and clearing restores the full board", async () => {
@@ -130,8 +150,8 @@ test("filters combine in a debounced API query and clearing restores the full bo
   await screen.findByRole("region", { name: t("statusDone") });
   await screen.findByRole("option", { name: "Atlas" });
   fill(t("projects"), project.id);
-  fill(t("projectLead"), "none");
-  fill(t("projectPriority"), "high");
+  fill(t("issueAssignee"), "none");
+  fill(t("issuePriority"), "high");
   chooseToggle(t("issueStatusFilter"), t("statusDone"));
   fill(t("issueSearch"), "report");
   expect(reads.some(url => url.searchParams.has("q"))).toBe(false);
@@ -163,7 +183,7 @@ test("view choice and shown or hidden columns persist, and the list follows work
   expect(screen.queryByRole("button", { name: format(t("issueDrag"), { name: "ACM-1" }) })).toBeNull();
 });
 
-test("paging uses the next cursor, and a failing column retries independently", async () => {
+test.each(["board", "list"])("paging uses the next cursor in %s view and a failing column retries independently", async view => {
   let failed = true;
   const { reads } = mountIssues(<IssuesPage />, {
     respond: url => {
@@ -175,6 +195,7 @@ test("paging uses the next cursor, and a failing column retries independently", 
     },
   });
   await screen.findByRole("link", { name: "Task 1" });
+  if (view === "list") click(t("issueListView"));
   expect(within(todo()).getByText("1+")).toBeTruthy();
   fireEvent.click(within(todo()).getByRole("button", { name: t("issueLoadMore") }));
   expect(await within(todo()).findByRole("link", { name: "Task 2" })).toBeTruthy();
@@ -297,5 +318,38 @@ test.each(["loading", "failed"])("an assignee has no name while members are %s",
   await screen.findByRole("link", { name: "Task 1" });
   if (state === "failed") await screen.findByRole("button", { name: t("retry") });
   expect(within(todo()).getByText(t("issueMemberUnavailable"))).toBeTruthy();
-  expect(within(todo()).queryByText(t("workflowFormerMember"))).toBeNull();
+  expect(within(todo()).queryByText(t("issueFormerMember"))).toBeNull();
+});
+
+test("a status missing from the cached Default workflow is discovered when it contains issues", async () => {
+  const { reads } = mountIssues(<IssuesPage />, {
+    defaultKeys: ["todo", "done", "cancelled"], issues: [issue(1, "review", { project_id: project.id })],
+  });
+  const group = await screen.findByRole("region", { name: t("issueOtherStatuses") });
+  expect(within(group).getByRole("link", { name: "Task 1" })).toBeTruthy();
+  expect(reads.filter(url => url.pathname === "/api/issues" && url.searchParams.get("status_key") === "review"))
+    .toHaveLength(1);
+});
+
+test("workspace and fixed project boards retain separate search filters across navigation", async () => {
+  function SwitchBoard() {
+    const [fixed, setFixed] = useState(false);
+    return <>
+      <button type="button" onClick={() => setFixed(!fixed)}>Switch board</button>
+      {fixed ? <IssueBoard projectId={project.id} /> : <IssuesPage />}
+    </>;
+  }
+  mountIssues(<SwitchBoard />);
+  const search = () => screen.getByLabelText(t("issueSearch"));
+  await screen.findByRole("region", { name: "Review" });
+  fill(t("issueSearch"), "Workspace draft");
+  click("Switch board");
+  await screen.findByRole("region", { name: t("statusTodo") });
+  expect(columnNames()).toEqual([t("statusTodo"), t("statusDone")]);
+  expect(search()).toHaveProperty("value", "");
+  fill(t("issueSearch"), "Project draft");
+  click("Switch board");
+  expect(search()).toHaveProperty("value", "Workspace draft");
+  click("Switch board");
+  expect(search()).toHaveProperty("value", "Project draft");
 });

@@ -56,9 +56,9 @@ test("create sends explicit choices and resolved parent, retaining the draft aft
   field(dialog, t("projects"), project.id);
   field(dialog, t("issueStatus"), "done");
   expect(within(dialog).getByText(format(t("issueHandoffCreate"), { member: "Alice" }))).toBeTruthy();
-  field(dialog, t("projectLead"), "alice");
+  field(dialog, t("issueAssignee"), "alice");
   expect(within(dialog).queryByText(format(t("issueHandoffCreate"), { member: "Alice" }))).toBeNull();
-  field(dialog, t("projectPriority"), "urgent");
+  field(dialog, t("issuePriority"), "urgent");
   fill(t("issueTitle"), "Draft");
   fill(t("issueDescription"), "  **text**\n");
   fill(t("issueParent"), "ACM-404");
@@ -85,7 +85,7 @@ test("create distinguishes deliberately unassigned and no project from omitted d
   await screen.findByRole("option", { name: "Atlas" });
   const dialog = await open();
   field(dialog, t("projects"), "none");
-  field(dialog, t("projectLead"), "none");
+  field(dialog, t("issueAssignee"), "none");
   fill(t("issueParent"), "ACM-8");
   fill(t("issueTitle"), "Independent");
   click(t("issueCreate"));
@@ -100,4 +100,19 @@ test("create does not preview a handoff to a departed handler", async () => {
   await screen.findByRole("region", { name: t("statusTodo") });
   const dialog = await open();
   expect(dialog.querySelector("[aria-live=polite]")?.textContent).toBe("");
+});
+
+test("create on the fixed project board sends that project and no other unchosen fields", async () => {
+  const { writes } = mountIssues(<IssueBoard projectId={project.id} />, {
+    respond: (_, method) => method === "POST" ? Response.json(issue(1, "todo", { project_id: project.id })) : undefined,
+  });
+  await screen.findByRole("region", { name: t("statusTodo") });
+  const dialog = await open();
+  expect(within(dialog).getByLabelText(t("projects"))).toHaveProperty("disabled", true);
+  fill(t("issueTitle"), "Fixed project draft");
+  click(t("issueCreate"));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(writes).toEqual([{ path: "/api/issues", method: "POST", body: {
+    title: "Fixed project draft", project_id: project.id,
+  } }]);
 });

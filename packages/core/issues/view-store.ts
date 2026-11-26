@@ -11,23 +11,29 @@ export type IssueViewFilters = Pick<IssueListFilters, "projectId" | "assignee" |
 export type IssueViewState = {
   view: IssueView;
   hiddenColumns: readonly string[];
-  filters: IssueViewFilters;
+  filters: {
+    workspace: IssueViewFilters;
+    projects: Readonly<Record<string, IssueViewFilters | undefined>>;
+  };
   setView(view: IssueView): void;
   toggleColumn(statusKey: string): void;
-  setFilters(filters: IssueViewFilters): void;
+  setFilters(projectId: string | undefined, filters: IssueViewFilters): void;
 };
 
 export function createIssueViewStore(storage: StorageAdapter, workspaceId: string) {
   return createStore<IssueViewState>()(persist((set) => ({
     view: "board",
     hiddenColumns: ["cancelled"],
-    filters: {},
+    filters: { workspace: {}, projects: {} },
     setView: view => set({ view }),
     toggleColumn: statusKey => set(({ hiddenColumns }) => ({
       hiddenColumns: hiddenColumns.includes(statusKey)
         ? hiddenColumns.filter(key => key !== statusKey) : [...hiddenColumns, statusKey],
     })),
-    setFilters: filters => set({ filters }),
+    setFilters: (projectId, next) => set(({ filters }) => ({
+      filters: projectId === undefined ? { ...filters, workspace: next } :
+        { ...filters, projects: { ...filters.projects, [projectId]: next } },
+    })),
   }), {
     name: `baton.issue-view.${workspaceId}`,
     storage: createJSONStorage(() => storage),

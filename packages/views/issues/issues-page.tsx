@@ -84,7 +84,9 @@ function IssueSurface({ projectId }: { projectId?: string }) {
   const api = useApi();
   const { id: wsId } = useWorkspace();
   const client = useQueryClient();
-  const { view, hiddenColumns, filters, setView, setFilters, toggleColumn } = useIssueView(wsId);
+  const { view, hiddenColumns, filters: scopedFilters, setView, setFilters, toggleColumn } = useIssueView(wsId);
+  const filters = projectId === undefined ? scopedFilters.workspace :
+    (Object.hasOwn(scopedFilters.projects, projectId) ? scopedFilters.projects[projectId] : undefined) ?? {};
   const { statusKey: selected = [], ...columnFilters } = filters;
   const search = useSearchTerm(filters.q ?? "");
   const effectiveProject = projectId ?? filters.projectId;
@@ -129,7 +131,7 @@ function IssueSurface({ projectId }: { projectId?: string }) {
   const stepsFor = (issue: Issue) => applicableSteps({ ...issue, project: getProject(issue.projectId) }, workflows);
   const statusName = (key: string) => statusLabel(statuses.find(status => status.key === key) ?? key);
   const workflowKeys = steps?.map(step => step.statusKey) ?? [];
-  const otherKeys = selectedProjectId && steps ? statuses.map(status => status.key)
+  const otherKeys = steps ? statuses.map(status => status.key)
     .filter(key => !workflowKeys.includes(key)) : [];
   const keys = [...workflowKeys, ...otherKeys];
   const visible = (key: string) => !hiddenColumns.includes(key) && (!selected.length || selected.includes(key));
@@ -277,7 +279,7 @@ function IssueSurface({ projectId }: { projectId?: string }) {
       <Button onClick={() => setCreating(true)}>{t("issueNew")}</Button>
     </header>
     <IssueFilters filters={filters} projectId={projectId} projects={projects} members={members ?? []}
-      statusKeys={statuses.map(status => status.key)} statusName={statusName} onChange={setFilters} />
+      statusKeys={statuses.map(status => status.key)} statusName={statusName} onChange={next => setFilters(projectId, next)} />
     <LoadFeedback queries={referenceQueries} />
     {keys.length > 0 && <div data-column-menu className="justify-self-start">
       <Menu label={t("issueColumns")} triggerClassName="border border-divider bg-surface px-3 text-ink"
