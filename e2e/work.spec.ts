@@ -6,7 +6,9 @@ import { fileURLToPath } from "node:url";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { format, t } from "../packages/views/i18n";
 import { childEnv } from "./support/child-env";
+import { joinAsMember } from "./support/member";
 import { serverUrl } from "./support/ports";
+import { observeRealtime } from "./support/realtime";
 import { column, comment, createIssue, editDescription, issueLink, moveButton, workspace, write } from "./support/work";
 
 test.use({ locale: "en-US" });
@@ -43,16 +45,20 @@ test("create a project, add a repository, create issues, and see them on the boa
 
   await page.getByRole("link", { name: t("statuses"), exact: true }).click();
   const started = column(page, t("started"));
-  await started.getByRole("button", { name: t("newStatus"), exact: true }).click();
-  const status = page.getByRole("dialog");
-  await status.getByLabel(t("statusName"), { exact: true }).fill("Ready to ship");
-  await status.getByRole("button", { name: t("save"), exact: true }).click();
+  for (const name of ["Ready to ship", "Waiting for release"]) {
+    await started.getByRole("button", { name: t("newStatus"), exact: true }).click();
+    const status = page.getByRole("dialog");
+    await status.getByLabel(t("statusName"), { exact: true }).fill(name);
+    await status.getByRole("button", { name: t("save"), exact: true }).click();
+    await expect(started.getByText(name, { exact: true })).toBeVisible();
+  }
   const up = started.getByRole("button", { name: format(t("moveUp"), { name: "Ready to ship" }) });
   await expect(up).toBeEnabled();
   const labels = started.getByRole("listitem").locator("strong");
   const order = await labels.allTextContents();
   const index = order.indexOf("Ready to ship");
   expect(index).toBeGreaterThan(0);
+  expect(index).toBeLessThan(order.length - 1);
   order.splice(index, 1);
   order.splice(index - 1, 0, "Ready to ship");
   await up.click();
@@ -60,6 +66,12 @@ test("create a project, add a repository, create issues, and see them on the boa
   await expect(started.getByText(t("saving"), { exact: true })).toBeHidden();
   await expect(labels).toHaveText(order);
   await expect(up).toBeFocused();
+  const down = started.getByRole("button", { name: format(t("moveDown"), { name: "Ready to ship" }) });
+  await down.click();
+  [order[index - 1], order[index]] = [order[index]!, order[index - 1]!];
+  await expect(labels).toHaveText(order);
+  await expect(started.getByText(t("saving"), { exact: true })).toBeHidden();
+  await expect(down).toBeFocused();
 
   await openBoard(page);
   await expect(column(page, "Ready to ship")).toBeVisible();
@@ -79,7 +91,7 @@ test("create a project, add a repository, create issues, and see them on the boa
   await expect(page.getByText("https://git.example.test/atlas", { exact: true })).toBeVisible();
 });
 
-async function startDrag(page: Page, identifier: string, target: Locator, verticalFraction: number) {
+async function startDrag(page: Page, identifier: string, target: Locator, verticalFraction: number, offset = 0) {
   const handle = page.getByRole("button", { name: format(t("issueDrag"), { name: identifier }), exact: true });
   await handle.scrollIntoViewIfNeeded();
   const from = await handle.boundingBox();
@@ -90,11 +102,18 @@ async function startDrag(page: Page, identifier: string, target: Locator, vertic
   await page.mouse.move(x, y);
   await page.mouse.down();
   await page.mouse.move(x, y + 8);
-  await page.mouse.move(to.x + to.width / 2, to.y + to.height * verticalFraction, { steps: 10 });
+  await page.mouse.move(to.x + to.width / 2, to.y + to.height * verticalFraction + offset, { steps: 10 });
+}
+
+function moveResponse(page: Page, id: string) {
+  return page.waitForResponse(response => new URL(response.url()).pathname === `/api/issues/${id}/move` &&
+    response.request().method() === "POST");
 }
 
 test("drag a card to another column and within a column; the order survives a reload", async ({ page }) => {
+  const socket = await observeRealtime(page);
   await workspace(page);
+  await socket.connected();
   const a = await createIssue(page, "First card");
   const b = await createIssue(page, "Second card");
   await createIssue(page, "Third card");
@@ -104,14 +123,27 @@ test("drag a card to another column and within a column; the order survives a re
   await expect(order).toHaveText(["Third card", "Second card", "First card"]);
 
   const move = moveButton(page, b.identifier);
-  await move.press("Enter");
-  await page.getByRole("menuitem", { name: format(t("moveUp"), { name: b.identifier }) }).press("Enter");
-  await expect(order).toHaveText(["Second card", "Third card", "First card"]);
-  await expect(move).toBeFocused();
-  await move.press("Enter");
-  await page.getByRole("menuitem", { name: format(t("moveDown"), { name: b.identifier }) }).press("Enter");
-  await expect(order).toHaveText(["Third card", "Second card", "First card"]);
-  await expect(move).toBeFocused();
+  for (const [direction, expected] of [
+    ["moveUp", ["Second card", "Third card", "First card"]],
+    ["moveDown", ["Third card", "Second card", "First card"]],
+  ] as const) {
+    await move.press("Enter");
+    const response = moveResponse(page, b.id);
+    const refreshed = page.waitForResponse(async read => {
+      const url = new URL(read.url());
+      if (read.request().method() !== "GET" || url.pathname !== "/api/issues" ||
+          url.searchParams.get("status_key") !== "todo" || !read.ok()) return false;
+      const { issues } = await read.json() as { issues: { title: string }[] };
+      return issues.length === expected.length && issues.every((issue, index) => issue.title === expected[index]);
+    });
+    await page.getByRole("menuitem", { name: format(t(direction), { name: b.identifier }) }).press("Enter");
+    await expect(order).toHaveText(expected);
+    await expect(move).toBeFocused();
+    expect((await response).status()).toBe(200);
+    await refreshed;
+    await expect(order).toHaveText(expected);
+    await expect(move).toBeFocused();
+  }
 
   await startDrag(page, a.identifier, todo.getByRole("listitem").filter({ has: issueLink(page, "Third card") }), 0.25);
   await expect(page.getByText(format(t("issueDragOver"), {
@@ -121,8 +153,7 @@ test("drag a card to another column and within a column; the order survives a re
   await expect(order).toHaveText(["First card", "Third card", "Second card"]);
 
   await startDrag(page, b.identifier, doing.getByText(t("issueColumnEmpty"), { exact: true }), 0.5);
-  const moved = page.waitForResponse(response => new URL(response.url()).pathname === `/api/issues/${b.id}/move` &&
-    response.request().method() === "POST");
+  const moved = moveResponse(page, b.id);
   await page.mouse.up();
   await expect(issueLink(doing, "Second card")).toBeVisible();
   expect((await moved).status()).toBe(200);
@@ -131,27 +162,119 @@ test("drag a card to another column and within a column; the order survives a re
   await expect(issueLink(doing, "Second card")).toBeVisible();
 });
 
-test("a workflow with a member handoff reassigns the issue after confirmation", async ({ page }) => {
+for (const { from, order } of [
+  { from: "A", order: ["B", "A", "C"] },
+  { from: "C", order: ["A", "C", "B"] },
+]) {
+  test(`drag ${from} onto the middle card and persist the announced position`, async ({ page }) => {
+    await workspace(page);
+    const c = await createIssue(page, "C");
+    await createIssue(page, "B");
+    const a = await createIssue(page, "A");
+    const todo = column(page, t("statusTodo"));
+    const moved = from === "A" ? a : c;
+    await startDrag(page, moved.identifier, todo.getByRole("listitem").filter({ has: issueLink(page, "B") }), 0.5);
+    await expect(page.getByText(format(t("issueDragOver"), {
+      name: moved.identifier, status: t("statusTodo"), position: 2, count: 3,
+    }), { exact: true })).toBeAttached();
+    const response = moveResponse(page, moved.id);
+    await page.mouse.up();
+    expect((await response).status()).toBe(200);
+    await page.reload();
+    await expect(todo.getByRole("link")).toHaveText(order);
+  });
+}
+
+for (const { slot, fraction, order } of [
+  { slot: "lower half of the first card", fraction: 0.75, order: ["B", "A", "C"] },
+  { slot: "upper half of the first card", fraction: 0.25, order: ["A", "B", "C"] },
+  { slot: "gap between the cards", fraction: 1, order: ["B", "A", "C"] },
+  { slot: "end of the column", fraction: 0.5, order: ["B", "C", "A"] },
+]) {
+  test(`drag into a populated column at the ${slot} and persist the position`, async ({ page }) => {
+    await workspace(page);
+    await createIssue(page, "C", { status: "in_progress" });
+    await createIssue(page, "B", { status: "in_progress" });
+    const a = await createIssue(page, "A");
+    const doing = column(page, t("statusInProgress"));
+    await expect(doing.getByRole("link")).toHaveText(["B", "C"]);
+    const first = doing.getByRole("listitem").filter({ has: issueLink(page, "B") });
+    const target = slot === "end of the column" ? doing.locator("ul + div") : first;
+    let offset = 0;
+    if (slot === "gap between the cards") {
+      const before = await first.boundingBox();
+      const after = await doing.getByRole("listitem").filter({ has: issueLink(page, "C") }).boundingBox();
+      if (!before || !after) throw new Error("The cards on either side of the gap are missing");
+      offset = (after.y - before.y - before.height) / 2;
+      expect(offset).toBeGreaterThan(0);
+    }
+    await startDrag(page, a.identifier, target, fraction, offset);
+    const response = moveResponse(page, a.id);
+    await page.mouse.up();
+    expect((await response).status()).toBe(200);
+    await page.reload();
+    await expect(doing.getByRole("link")).toHaveText(order);
+  });
+}
+
+test("a workflow hands the issue to another member after confirmation", async ({ page, browser, baseURL }) => {
   const owner = await workspace(page);
-  const members = await page.request.get("/api/members", { headers: { "X-Workspace-ID": owner.id } });
-  expect(members.status()).toBe(200);
-  const { members: [member] } = await members.json() as { members: { name: string }[] };
-  if (!member) throw new Error("Workspace owner is missing from the member list");
-  await createWorkflow(page, "Review flow", `${member.name} · ${owner.email}`);
-  await createProject(page, "Reviews");
-  const workflow = page.getByLabel(t("workflows"), { exact: true });
-  await workflow.selectOption({ label: "Review flow" });
-  await expect(workflow).toBeEnabled();
-  await expect(workflow.locator("option:checked")).toHaveText("Review flow");
-  const issue = await createIssue(page, "Review release notes");
-  await moveButton(page, issue.identifier).click();
-  await page.getByRole("menuitem", { name: format(t("issueMoveToTop"), { status: t("statusInProgress") }) }).click();
-  const confirm = page.getByRole("dialog", { name: t("issueConfirmMove") });
-  await expect(confirm.getByText(format(t("issueHandoffMove"), { status: t("statusInProgress"), member: member.name }))).toBeVisible();
-  await expect(issueLink(column(page, t("statusTodo")), "Review release notes")).toBeVisible();
-  await confirm.getByRole("button", { name: t("issueConfirmMove"), exact: true }).click();
-  await issueLink(column(page, t("statusInProgress")), "Review release notes").click();
-  await expect(page.getByLabel(t("issueAssignee"), { exact: true }).locator("option:checked")).toHaveText(member.name);
+  const context = await browser.newContext({ baseURL });
+  try {
+    const reader = await context.newPage();
+    const member = await joinAsMember(reader, owner);
+    await createWorkflow(page, "Review flow", `${member.name} · ${member.email}`);
+    await createProject(page, "Reviews");
+    const workflow = page.getByLabel(t("workflows"), { exact: true });
+    await workflow.selectOption({ label: "Review flow" });
+    await expect(workflow).toBeEnabled();
+    await expect(workflow.locator("option:checked")).toHaveText("Review flow");
+    const issue = await createIssue(page, "Review release notes");
+    await moveButton(page, issue.identifier).click();
+    await page.getByRole("menuitem", { name: format(t("issueMoveToTop"), { status: t("statusInProgress") }) }).click();
+    const confirm = page.getByRole("dialog", { name: t("issueConfirmMove") });
+    await expect(confirm.getByText(format(t("issueHandoffMove"), { status: t("statusInProgress"), member: member.name }))).toBeVisible();
+    await expect(issueLink(column(page, t("statusTodo")), "Review release notes")).toBeVisible();
+    const moved = moveResponse(page, issue.id);
+    await confirm.getByRole("button", { name: t("issueConfirmMove"), exact: true }).click();
+    expect((await moved).status()).toBe(200);
+    await issueLink(column(page, t("statusInProgress")), "Review release notes").click();
+    await expect(page.getByLabel(t("issueAssignee"), { exact: true }).locator("option:checked")).toHaveText(member.name);
+    await reader.goto(page.url());
+    await expect(reader.getByLabel(t("issueAssignee"), { exact: true }).locator("option:checked")).toHaveText(member.name);
+  } finally {
+    await context.close();
+  }
+});
+
+test("a plain member can read the status library and workflows without write controls", async ({ page, browser, baseURL }) => {
+  const owner = await workspace(page);
+  await createWorkflow(page, "Shared review flow");
+  const context = await browser.newContext({ baseURL });
+  try {
+    const member = await context.newPage();
+    await joinAsMember(member, owner);
+    await member.getByRole("link", { name: t("statuses"), exact: true }).click();
+    const library = member.getByRole("main");
+    await expect(library.getByText(t("statusInProgress"), { exact: true })).toBeVisible();
+    await expect(library.getByRole("button")).toHaveCount(0);
+
+    await member.getByRole("link", { name: t("workflows"), exact: true }).click();
+    const shared = member.getByRole("link", { name: "Shared review flow", exact: true });
+    await expect(shared).toBeVisible();
+    await expect(member.getByRole("link", { name: t("workflowNew"), exact: true })).toHaveCount(0);
+    await expect(member.getByRole("button", { name: format(t("deleteWorkflow"), { name: "Shared review flow" }) })).toHaveCount(0);
+    await shared.click();
+    const flow = member.getByRole("main");
+    await expect(flow.getByRole("heading", { name: "Shared review flow", exact: true })).toBeVisible();
+    await expect(flow.getByRole("heading", { name: t("statusTodo"), exact: true })).toBeVisible();
+    await expect(flow.getByRole("button")).toHaveCount(0);
+    await expect(flow.getByRole("textbox")).toHaveCount(0);
+    await expect(flow.getByRole("checkbox")).toHaveCount(0);
+    await expect(flow.getByRole("combobox")).toHaveCount(0);
+  } finally {
+    await context.close();
+  }
 });
 
 test("switching a project's workflow asks where issues on a missing status should go", async ({ page }) => {

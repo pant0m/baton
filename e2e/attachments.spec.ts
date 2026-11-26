@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { format, t } from "../packages/views/i18n";
 import { account, signUp } from "./support/browser";
+import { joinAsMember } from "./support/member";
 import { createIssue, description, editDescription, issueLink, workspace } from "./support/work";
 
 const png = {
@@ -17,9 +18,10 @@ const svg = {
 };
 
 async function openIssue(page: Page) {
-  await workspace(page);
+  const owner = await workspace(page);
   await createIssue(page, "Attachment review");
   await issueLink(page, "Attachment review").click();
+  return owner;
 }
 
 async function upload(root: Page | Locator, file: typeof text) {
@@ -52,8 +54,8 @@ test("upload an image in a comment, see it inline, download a non-image file", a
   expect(await readFile(await file.path())).toEqual(text.buffer);
 });
 
-test("another workspace's member gets 404 for the attachment url", async ({ page, browser, baseURL }) => {
-  await openIssue(page);
+test("a workspace member reads the owner’s attachment and another workspace’s member gets 404", async ({ page, browser, baseURL }) => {
+  const owner = await openIssue(page);
   await upload(page, text);
   await page.getByRole("button", { name: t("issueSend"), exact: true }).click();
   const link = fileLink(page, text.name);
@@ -61,6 +63,19 @@ test("another workspace's member gets 404 for the attachment url", async ({ page
   const url = await link.getAttribute("href");
   if (!url) throw new Error("The attachment link has no URL");
   expect((await page.request.get(url)).status()).toBe(200);
+
+  const member = await browser.newContext({ baseURL });
+  try {
+    const reader = await member.newPage();
+    await joinAsMember(reader, owner);
+    await issueLink(reader, "Attachment review").click();
+    await expect(fileLink(reader, text.name)).toBeVisible();
+    const response = await reader.request.get(url);
+    expect(response.status()).toBe(200);
+    expect(await response.body()).toEqual(text.buffer);
+  } finally {
+    await member.close();
+  }
 
   const other = await browser.newContext({ baseURL });
   try {
@@ -71,7 +86,7 @@ test("another workspace's member gets 404 for the attachment url", async ({ page
   }
 });
 
-test("an svg upload is served as a download with nosniff and a sandboxing csp", async ({ page, browser, baseURL }) => {
+test("two editors see a description conflict and overwrite keeps the other editor’s file", async ({ page, browser, baseURL }) => {
   await openIssue(page);
   const other = await browser.newContext({ baseURL, storageState: await page.context().storageState() });
   try {
@@ -81,7 +96,6 @@ test("an svg upload is served as a download with nosniff and a sandboxing csp", 
     const first = await editDescription(page, "First editor text");
     await upload(first, png);
     await first.getByRole("button", { name: t("save"), exact: true }).click();
-    await visibleImage(description(page));
     await expect(fileLink(page, png.name)).toBeVisible();
 
     await description(editor).getByRole("button", { name: t("save"), exact: true }).click();
@@ -94,20 +108,34 @@ test("an svg upload is served as a download with nosniff and a sandboxing csp", 
     await expect(fileLink(editor, png.name)).toBeVisible();
     await expect(description(editor).getByText("Second editor text", { exact: true })).toBeVisible();
 
-    await upload(editor, svg);
-    await editor.getByRole("button", { name: t("issueSend"), exact: true }).click();
-    const link = fileLink(editor, svg.name);
-    await expect(link).toBeVisible();
-    const href = await link.getAttribute("href");
-    if (!href) throw new Error("The SVG attachment link has no URL");
-    const url = new URL(href, editor.url());
-    const response = await editor.request.get(url.pathname);
-    expect(response.status()).toBe(200);
-    expect(response.headers()["content-disposition"]).toMatch(/^attachment;/);
-    expect(response.headers()["x-content-type-options"]).toBe("nosniff");
-    expect(response.headers()["content-security-policy"]).toContain("sandbox");
-    expect(await response.body()).toEqual(svg.buffer);
   } finally {
     await other.close();
   }
+});
+
+test("a description with an uploaded image shows it", async ({ page }) => {
+  await openIssue(page);
+  const section = await editDescription(page, "Description with image");
+  await upload(section, png);
+  await section.getByRole("button", { name: t("save"), exact: true }).click();
+  await visibleImage(section);
+  await page.reload();
+  await visibleImage(section);
+});
+
+test("an svg upload is served as a download with nosniff and a sandboxing csp", async ({ page }) => {
+  await openIssue(page);
+  await upload(page, svg);
+  await page.getByRole("button", { name: t("issueSend"), exact: true }).click();
+  const link = fileLink(page, svg.name);
+  await expect(link).toBeVisible();
+  const href = await link.getAttribute("href");
+  if (!href) throw new Error("The SVG attachment link has no URL");
+  const url = new URL(href, page.url());
+  const response = await page.request.get(url.pathname);
+  expect(response.status()).toBe(200);
+  expect(response.headers()["content-disposition"]).toMatch(/^attachment;/);
+  expect(response.headers()["x-content-type-options"]).toBe("nosniff");
+  expect(response.headers()["content-security-policy"]).toContain("sandbox");
+  expect(await response.body()).toEqual(svg.buffer);
 });

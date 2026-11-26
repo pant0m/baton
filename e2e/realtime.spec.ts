@@ -1,11 +1,12 @@
 import { expect, test } from "@playwright/test";
 import { t } from "../packages/views/i18n";
-import { verifyEmail } from "./support/browser";
+import { controlStack } from "./support/control";
+import { joinAsMember } from "./support/member";
 import { webUrl } from "./support/ports";
-import { controlServer, observeRealtime } from "./support/realtime";
+import { observeRealtime } from "./support/realtime";
 import { column, comment, createIssue, issueLink, workspace, write } from "./support/work";
 
-test("a second browser context sees a new issue, a status change and a new comment without reloading", async ({ page, browser }) => {
+test("a workspace member sees the owner’s issue, move and comment live and can reply", async ({ page, browser }) => {
   const writer = await observeRealtime(page);
   const owner = await workspace(page);
   await writer.connected();
@@ -16,11 +17,8 @@ test("a second browser context sees a new issue, a status change and a new comme
   try {
     const reader = await context.newPage();
     const socket = await observeRealtime(reader);
-    const path = `/${owner.slug}/issues`;
-    await reader.goto(path);
-    await expect(reader).toHaveURL(`/login?next=${encodeURIComponent(path)}`);
-    await verifyEmail(reader, owner.email);
-    await expect(reader).toHaveURL(path);
+    const member = await joinAsMember(reader, owner);
+    expect(member.email).not.toBe(owner.email);
     await socket.connected();
     await expect(column(reader, t("statusTodo")).getByText(t("issueColumnEmpty"))).toBeVisible();
     await createIssue(page, "Live issue");
@@ -29,14 +27,26 @@ test("a second browser context sees a new issue, a status change and a new comme
     await page.getByLabel(t("issueStatus"), { exact: true }).selectOption("in_progress");
     const moved = issueLink(column(reader, t("statusInProgress")), "Live issue");
     await expect(moved).toBeVisible();
+    await comment(page, "Existing owner comment");
     await moved.click();
-    await expect(reader.getByRole("textbox", { name: t("issueCommentBody") })).toBeVisible();
+    await expect(reader.getByText("Existing owner comment", { exact: true })).toBeVisible();
+    await expect(reader.getByText("Live comment", { exact: true })).toHaveCount(0);
     await comment(page, "Live comment");
-    await expect(reader.getByText("Live comment", { exact: true })).toBeVisible();
+    const thread = reader.getByRole("article").filter({ hasText: "Live comment" });
+    await expect(thread).toBeVisible();
+    await expect(thread.getByRole("button", { name: t("issueEditComment"), exact: true })).toHaveCount(0);
+    await expect(thread.getByRole("button", { name: t("issueDeleteComment"), exact: true })).toHaveCount(0);
+    await thread.getByRole("button", { name: t("issueReply"), exact: true }).click();
+    await reader.getByRole("textbox", { name: t("issueReplyBody"), exact: true }).fill("Member reply");
+    await thread.getByRole("button", { name: t("issueSend"), exact: true }).click();
+    await expect(page.getByText("Member reply", { exact: true })).toBeVisible();
   } finally {
     await context.close();
   }
+});
 
+test("logging out in one tab signs the other tab out", async ({ page }) => {
+  const owner = await workspace(page);
   const tab = await page.context().newPage();
   const socket = await observeRealtime(tab);
   await tab.goto(`/${owner.slug}/issues`);
@@ -49,29 +59,41 @@ test("a second browser context sees a new issue, a status change and a new comme
 
 test("after the server restarts, the offline banner shows and data refreshes on reconnect", async ({ page }) => {
   const socket = await observeRealtime(page);
+  let blocked = false;
+  let blockedAttempts = 0;
+  await page.routeWebSocket(url => url.pathname === "/api/realtime", async route => {
+    if (blocked) {
+      blockedAttempts++;
+      await route.close();
+    } else {
+      route.connectToServer();
+    }
+  });
   const owner = await workspace(page);
   await socket.connected();
   const todo = column(page, t("statusTodo"));
   await expect(todo.getByText(t("issueColumnEmpty"))).toBeVisible();
   const banner = page.getByText(t("realtimeDisconnected"), { exact: true });
 
-  await controlServer("stop");
+  blocked = true;
   try {
+    await controlStack("stop");
     await expect(banner).toBeVisible();
-  } finally {
-    await socket.blockUpgrades(true);
-    await controlServer("start");
-  }
+    await controlStack("start");
+    const attemptsAfterStart = blockedAttempts;
+    await expect.poll(() => blockedAttempts, { timeout: 10_000 }).toBeGreaterThan(attemptsAfterStart);
+    expect(socket.upgrades()).toBe(1);
 
-  // Publish before the browser can reconnect so only a resync can recover this write.
-  try {
     const response = await write(page, "POST", "/api/issues", owner.id, { title: "Created while disconnected" });
     expect(response.status()).toBe(201);
     await expect(banner).toBeVisible();
     await expect(issueLink(todo, "Created while disconnected")).toHaveCount(0);
+    expect(socket.upgrades()).toBe(1);
   } finally {
-    await socket.blockUpgrades(false);
+    blocked = false;
+    await controlStack("start");
   }
-  await expect(banner).toBeHidden({ timeout: 15_000 });
+  await expect.poll(() => socket.upgrades(), { timeout: 15_000 }).toBe(2);
+  await expect(banner).toBeHidden();
   await expect(issueLink(todo, "Created while disconnected")).toBeVisible();
 });

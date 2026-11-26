@@ -51,9 +51,9 @@ async function checkFree(port: number, variable: string) {
   });
 }
 
-function withLog<T>(name: string, action: (fd: number) => T): T {
+function withLog<T>(name: string, action: (fd: number) => T, append = false): T {
   const path = join(logs, `${name}.log`);
-  const fd = openSync(path, "w", 0o600);
+  const fd = openSync(path, append ? "a" : "w", 0o600);
   try {
     return action(fd);
   } catch (cause) {
@@ -67,10 +67,10 @@ function run(name: string, command: string, args: string[], cwd: string, env: No
   withLog(name, (fd) => execFileSync(command, args, { cwd, env, stdio: ["ignore", fd, fd] }));
 }
 
-function start(name: string, command: string, args: string[], cwd: string, env: NodeJS.ProcessEnv) {
+function start(name: string, command: string, args: string[], cwd: string, env: NodeJS.ProcessEnv, append = false) {
   const child = withLog(name, (fd) => spawn(command, args, {
     cwd, env, detached: true, stdio: ["ignore", fd, fd],
-  }));
+  }), append);
   let launchError: Error | undefined;
   child.on("error", (error) => { launchError = error; });
   return { child, name, launchError: () => launchError };
@@ -114,6 +114,10 @@ async function stop({ pid }: ChildProcess) {
 
 export default async function setup() {
   const database = databaseURLs();
+  const mode = process.env.BATON_E2E_WEB_MODE ?? "production";
+  if (mode !== "production" && mode !== "development") {
+    throw new Error("BATON_E2E_WEB_MODE must be production or development.");
+  }
   if (serverPort === webPort) throw new Error("BATON_E2E_SERVER_PORT and BATON_E2E_WEB_PORT must differ.");
   await checkFree(serverPort, "BATON_E2E_SERVER_PORT");
   await checkFree(webPort, "BATON_E2E_WEB_PORT");
@@ -141,15 +145,21 @@ export default async function setup() {
     BATON_ALLOWED_EMAIL_DOMAINS: "",
     BATON_AUTH_TOKEN_TTL: "720h",
   };
-  const webEnv = {
-    ...cleanEnv, NODE_ENV: "production", BATON_API_URL: serverUrl, NEXT_PUBLIC_BATON_REALTIME_URL: "",
-  };
+  const webEnv: NodeJS.ProcessEnv = { ...cleanEnv, NODE_ENV: mode, BATON_API_URL: serverUrl };
+  delete webEnv.NEXT_PUBLIC_BATON_REALTIME_URL;
 
   let server: ReturnType<typeof start> | undefined;
   let site: ReturnType<typeof start> | undefined;
+  let restarting = false;
   const startServer = async () => {
-    server = start("server", serverBinary, [], serverDir, serverEnv);
-    await ready(server, `${serverUrl}/health`);
+    server = start("server", serverBinary, [], serverDir, serverEnv, restarting);
+    restarting = true;
+    try {
+      await ready(server, `${serverUrl}/health`);
+    } catch (cause) {
+      await stopServer();
+      throw cause;
+    }
   };
   const stopServer = async () => {
     if (!server) return;
@@ -164,8 +174,15 @@ export default async function setup() {
     socket.on("end", async () => {
       try {
         if (command === "stop") await stopServer();
-        else if (command === "start" && !server) await startServer();
-        else throw new Error("Invalid server lifecycle command");
+        else if (command === "start") {
+          if (!server) await startServer();
+        } else if (command.startsWith("member ")) {
+          const ids = command.slice("member ".length).split(" ");
+          if (ids.length !== 2) throw new Error("Expected a workspace ID and user ID");
+          run("membership", go, ["run", "../e2e/support/reset-db.go", ...ids], serverDir, {
+            ...cleanEnv, BATON_DATABASE_URL: database.test,
+          });
+        } else throw new Error("Invalid server lifecycle command");
         socket.end("ok");
       } catch {
         socket.end("failed");
@@ -189,10 +206,10 @@ export default async function setup() {
     run("migrate", go, ["run", "./cmd/migrate", "up"], serverDir, serverEnv);
     run("build-server", go, ["build", "-o", serverBinary, "./cmd/server"], serverDir, cleanEnv);
     run("build-cli", go, ["build", "-o", "bin/baton", "./cmd/baton"], serverDir, cleanEnv);
-    run("build-web", process.execPath, [next, "build"], web, webEnv);
+    if (mode === "production") run("build-web", process.execPath, [next, "build"], web, webEnv);
 
     await startServer();
-    site = start("web", process.execPath, [next, "start", "--hostname", host, "--port", String(webPort)], web, webEnv);
+    site = start("web", process.execPath, [next, mode === "production" ? "start" : "dev", "--hostname", host, "--port", String(webPort)], web, webEnv);
     await ready(site, webUrl);
 
     const socketPath = join(runtime, "ctl");
