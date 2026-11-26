@@ -1,0 +1,77 @@
+package testutil
+
+import (
+	"bytes"
+	"log/slog"
+	"net/http/httptest"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"baton/server/internal/config"
+	"baton/server/internal/handler"
+	db "baton/server/pkg/db/generated"
+)
+
+type Server struct {
+	URL   string
+	Pool  *pgxpool.Pool
+	Clock *Clock
+	Logs  *bytes.Buffer
+}
+
+type Option func(*config.Config)
+
+func WithConfig(edit func(*config.Config)) Option {
+	return edit
+}
+
+func NewServer(t *testing.T, opts ...Option) *Server {
+	t.Helper()
+	pool := NewDB(t)
+	cfg := config.Config{
+		Env:                 "development",
+		Host:                "127.0.0.1",
+		Port:                8080,
+		JWTSecret:           []byte("0123456789abcdef0123456789abcdef"),
+		AppURL:              "http://localhost:3000",
+		DevVerificationCode: "888888",
+		AllowSignup:         true,
+		AuthTokenTTL:        720 * time.Hour,
+	}
+	for _, opt := range opts {
+		opt(&cfg)
+	}
+
+	clock := &Clock{now: time.Now()}
+	logs := new(bytes.Buffer)
+	h := handler.New(handler.Deps{
+		Pool:    pool,
+		Queries: db.New(pool),
+		Config:  cfg,
+		Now:     clock.Now,
+		Logger:  slog.New(slog.NewTextHandler(logs, nil)),
+	})
+	server := httptest.NewServer(h.Routes())
+	t.Cleanup(server.Close)
+	return &Server{URL: server.URL, Pool: pool, Clock: clock, Logs: logs}
+}
+
+type Clock struct {
+	mu  sync.Mutex
+	now time.Time
+}
+
+func (c *Clock) Now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.now
+}
+
+func (c *Clock) Advance(d time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.now = c.now.Add(d)
+}
