@@ -13,6 +13,7 @@ import (
 
 	"baton/server/internal/config"
 	"baton/server/internal/handler"
+	"baton/server/internal/realtime"
 	"baton/server/internal/service"
 	"baton/server/internal/storage"
 	db "baton/server/pkg/db/generated"
@@ -37,6 +38,7 @@ func (b *LogBuffer) String() string {
 
 type Server struct {
 	URL        string
+	Realtime   *realtime.Hub
 	Pool       *pgxpool.Pool
 	Clock      *Clock
 	Logs       *LogBuffer
@@ -110,10 +112,12 @@ func newServer(t *testing.T, deps handler.Deps, opts ...Option) *Server {
 		}
 		deps.Storage = files
 	}
+	deps.Realtime = realtime.NewHub()
 	h := handler.New(deps)
 	server := httptest.NewServer(h.Routes())
 	t.Cleanup(server.Close)
-	return &Server{URL: server.URL, Pool: pool, Clock: clock, Logs: logs, StorageDir: cfg.StorageDir}
+	t.Cleanup(deps.Realtime.Close)
+	return &Server{URL: server.URL, Realtime: deps.Realtime, Pool: pool, Clock: clock, Logs: logs, StorageDir: cfg.StorageDir}
 }
 
 type Clock struct {

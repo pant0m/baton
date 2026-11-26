@@ -266,7 +266,7 @@ func (q *Queries) NextIssueStatusPosition(ctx context.Context, arg NextIssueStat
 	return column_1, err
 }
 
-const reorderIssueStatuses = `-- name: ReorderIssueStatuses :exec
+const reorderIssueStatuses = `-- name: ReorderIssueStatuses :execrows
 UPDATE issue_statuses AS s SET position = ordered.ordinality - 1, updated_at = $1
 FROM unnest($4::text[]) WITH ORDINALITY AS ordered(key, ordinality)
 WHERE s.workspace_id = $2 AND s.category = $3 AND s.archived_at IS NULL
@@ -280,14 +280,17 @@ type ReorderIssueStatusesParams struct {
 	Keys        []string  `json:"keys"`
 }
 
-func (q *Queries) ReorderIssueStatuses(ctx context.Context, arg ReorderIssueStatusesParams) error {
-	_, err := q.db.Exec(ctx, reorderIssueStatuses,
+func (q *Queries) ReorderIssueStatuses(ctx context.Context, arg ReorderIssueStatusesParams) (int64, error) {
+	result, err := q.db.Exec(ctx, reorderIssueStatuses,
 		arg.UpdatedAt,
 		arg.WorkspaceID,
 		arg.Category,
 		arg.Keys,
 	)
-	return err
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const updateIssueStatus = `-- name: UpdateIssueStatus :one

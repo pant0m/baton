@@ -30,6 +30,7 @@ func (s *IssueService) Move(ctx context.Context, wsID uuid.UUID, ref string, in 
 		return IssueMoveResult{}, err
 	}
 	var result IssueMoveResult
+	var moved, statusChanged bool
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
 		if err := lockIssueWorkspace(ctx, q, wsID); err != nil {
@@ -95,7 +96,8 @@ func (s *IssueService) Move(ctx context.Context, wsID uuid.UUID, ref string, in 
 				}
 			}
 			previous := row
-			statusChanged := target != row.StatusKey
+			moved = true
+			statusChanged = target != row.StatusKey
 			row.StatusKey = target
 			handoff, err := s.applyHandoff(ctx, q, &row, step, HandoffInput{StatusChanged: statusChanged})
 			if err != nil {
@@ -112,12 +114,21 @@ func (s *IssueService) Move(ctx context.Context, wsID uuid.UUID, ref string, in 
 				return err
 			}
 		}
-		issue, err := readIssueDetails(ctx, q, workspace.IssuePrefix, row)
+		issue, err := readIssueDetailWithAttachments(ctx, q, workspace.IssuePrefix, row)
 		if err == nil {
 			result = IssueMoveResult{Issue: issue, Rebalanced: rebalance}
 		}
 		return err
 	})
+	if err == nil && moved {
+		s.publish(wsID, actor, EventIssueUpdated, result.Issue)
+		if statusChanged {
+			s.publish(wsID, actor, EventActivityCreated, result.Issue.ID)
+		}
+		if result.Rebalanced {
+			s.publish(wsID, actor, EventIssuePositionsChanged, result.Issue.StatusKey)
+		}
+	}
 	return result, err
 }
 

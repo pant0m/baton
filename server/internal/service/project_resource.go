@@ -111,6 +111,7 @@ func (s *ProjectService) AddResource(ctx context.Context, wsID, projectID, actor
 	if err != nil {
 		return db.ProjectResource{}, err
 	}
+	s.publish(wsID, Actor{Type: "member", ID: actor}, EventProjectResourceChanged, projectID)
 	return result, nil
 }
 
@@ -133,6 +134,7 @@ func (s *ProjectService) UpdateResource(ctx context.Context, wsID, projectID, id
 		return db.ProjectResource{}, ErrValidation{Field: "position", Message: "position must be a non-negative integer"}
 	}
 	var result db.ProjectResource
+	var changed bool
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
 		if _, err := lockProject(ctx, q, wsID, projectID); err != nil {
@@ -152,9 +154,11 @@ func (s *ProjectService) UpdateResource(ctx context.Context, wsID, projectID, id
 		if err := json.Unmarshal(row.Ref, &ref); err != nil {
 			return fmt.Errorf("decode project resource reference: %w", err)
 		}
+		before := ref
 		if err := patchResourceRef(row.Kind, &ref, in.Ref); err != nil {
 			return err
 		}
+		changed = ref != before || (in.Label != nil && row.Label != label) || (in.Position != nil && row.Position != *in.Position)
 		data, err := json.Marshal(ref)
 		if err != nil {
 			return fmt.Errorf("encode project resource reference: %w", err)
@@ -177,11 +181,14 @@ func (s *ProjectService) UpdateResource(ctx context.Context, wsID, projectID, id
 	if err != nil {
 		return db.ProjectResource{}, err
 	}
+	if changed {
+		s.publishByContext(ctx, wsID, EventProjectResourceChanged, projectID)
+	}
 	return result, nil
 }
 
 func (s *ProjectService) RemoveResource(ctx context.Context, wsID, projectID, id uuid.UUID) error {
-	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
 		if _, err := lockProject(ctx, q, wsID, projectID); err != nil {
 			return err
@@ -195,6 +202,10 @@ func (s *ProjectService) RemoveResource(ctx context.Context, wsID, projectID, id
 		}
 		return nil
 	})
+	if err == nil {
+		s.publishByContext(ctx, wsID, EventProjectResourceChanged, projectID)
+	}
+	return err
 }
 
 func createResourceRef(kind string, in ResourceRefInput) (resourceRef, error) {

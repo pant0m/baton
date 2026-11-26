@@ -287,6 +287,50 @@ func (q *Queries) ListCommentAttachments(ctx context.Context, arg ListCommentAtt
 	return items, nil
 }
 
+const listDescriptionAttachmentsForIssues = `-- name: ListDescriptionAttachmentsForIssues :many
+SELECT id, workspace_id, uploader_type, uploader_id, issue_id, comment_id, filename, content_type, size, storage_key, created_at, bound_at FROM attachments
+WHERE workspace_id = $1 AND issue_id = ANY($2::uuid[]) AND comment_id IS NULL
+ORDER BY created_at, id
+`
+
+type ListDescriptionAttachmentsForIssuesParams struct {
+	WorkspaceID uuid.UUID   `json:"workspace_id"`
+	IssueIds    []uuid.UUID `json:"issue_ids"`
+}
+
+func (q *Queries) ListDescriptionAttachmentsForIssues(ctx context.Context, arg ListDescriptionAttachmentsForIssuesParams) ([]Attachment, error) {
+	rows, err := q.db.Query(ctx, listDescriptionAttachmentsForIssues, arg.WorkspaceID, arg.IssueIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Attachment{}
+	for rows.Next() {
+		var i Attachment
+		if err := rows.Scan(
+			&i.ID,
+			&i.WorkspaceID,
+			&i.UploaderType,
+			&i.UploaderID,
+			&i.IssueID,
+			&i.CommentID,
+			&i.Filename,
+			&i.ContentType,
+			&i.Size,
+			&i.StorageKey,
+			&i.CreatedAt,
+			&i.BoundAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listIssueAttachments = `-- name: ListIssueAttachments :many
 SELECT id, workspace_id, uploader_type, uploader_id, issue_id, comment_id, filename, content_type, size, storage_key, created_at, bound_at FROM attachments
 WHERE workspace_id = $1 AND issue_id = $2

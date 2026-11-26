@@ -127,7 +127,7 @@ func (q *Queries) GetPinWriteState(ctx context.Context, arg GetPinWriteStatePara
 }
 
 const listPinIDs = `-- name: ListPinIDs :many
-SELECT pin.id FROM pins pin
+SELECT pin.id, pin.position FROM pins pin
 LEFT JOIN issues i ON pin.item_type = 'issue' AND i.workspace_id = pin.workspace_id AND i.id = pin.item_id
 LEFT JOIN projects p ON pin.item_type = 'project' AND p.workspace_id = pin.workspace_id AND p.id = pin.item_id
 WHERE pin.workspace_id = $1 AND pin.user_id = $2 AND (i.id IS NOT NULL OR p.id IS NOT NULL)
@@ -138,19 +138,24 @@ type ListPinIDsParams struct {
 	UserID      uuid.UUID `json:"user_id"`
 }
 
-func (q *Queries) ListPinIDs(ctx context.Context, arg ListPinIDsParams) ([]uuid.UUID, error) {
+type ListPinIDsRow struct {
+	ID       uuid.UUID `json:"id"`
+	Position int32     `json:"position"`
+}
+
+func (q *Queries) ListPinIDs(ctx context.Context, arg ListPinIDsParams) ([]ListPinIDsRow, error) {
 	rows, err := q.db.Query(ctx, listPinIDs, arg.WorkspaceID, arg.UserID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []uuid.UUID{}
+	items := []ListPinIDsRow{}
 	for rows.Next() {
-		var id uuid.UUID
-		if err := rows.Scan(&id); err != nil {
+		var i ListPinIDsRow
+		if err := rows.Scan(&i.ID, &i.Position); err != nil {
 			return nil, err
 		}
-		items = append(items, id)
+		items = append(items, i)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

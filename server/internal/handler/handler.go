@@ -14,6 +14,7 @@ import (
 
 	"baton/server/internal/config"
 	"baton/server/internal/middleware"
+	"baton/server/internal/realtime"
 	"baton/server/internal/service"
 	"baton/server/internal/storage"
 	db "baton/server/pkg/db/generated"
@@ -21,6 +22,8 @@ import (
 
 type Deps struct {
 	Pool              *pgxpool.Pool
+	Realtime          *realtime.Hub
+	Publisher         service.Publisher
 	Queries           *db.Queries
 	Config            config.Config
 	Now               func() time.Time
@@ -74,7 +77,7 @@ func New(deps Deps) *Handler {
 	pins := service.NewPinService(deps.Pool, deps.Queries, deps.Now)
 	issueHooks := append(slices.Clone(deps.OnIssueDeleted), attachments.OnIssueDeleted, pins.OnIssueDeleted)
 	projectHooks := append(slices.Clone(deps.OnProjectDeleted), pins.OnProjectDeleted)
-	return &Handler{
+	h := &Handler{
 		attachments: attachments,
 		pins:        pins,
 		deps:        deps,
@@ -87,6 +90,21 @@ func New(deps Deps) *Handler {
 		issues:      service.NewIssueService(deps.Pool, deps.Queries, deps.Now, statuses, issueHooks),
 		comments:    service.NewCommentService(deps.Pool, deps.Queries, deps.Now, commentHooks),
 	}
+	if deps.Realtime == nil {
+		h.deps.Realtime = realtime.NewHub()
+	}
+	publisher := deps.Publisher
+	if publisher == nil {
+		publisher = realtimePublisher{hub: h.deps.Realtime, logger: deps.Logger}
+	}
+	h.statuses.SetPublisher(publisher)
+	h.workflows.SetPublisher(publisher)
+	h.projects.SetPublisher(publisher)
+	h.issues.SetPublisher(publisher)
+	h.comments.SetPublisher(publisher)
+	h.attachments.SetPublisher(publisher)
+	h.pins.SetPublisher(publisher)
+	return h
 }
 
 func (h *Handler) StartAttachmentWorker(ctx context.Context) <-chan struct{} {
@@ -108,13 +126,16 @@ func (h *Handler) Routes() http.Handler {
 	router.Get("/health", h.health)
 	router.Post("/api/auth/send-code", h.sendCode)
 	router.Post("/api/auth/verify-code", h.verifyCode)
-	requireUser := middleware.RequireUser(middleware.Deps{
+	authDeps := middleware.Deps{
 		Account: h.account,
 		Tokens:  h.tokens,
 		Config:  h.deps.Config,
 		Now:     h.deps.Now,
 		Logger:  h.deps.Logger,
-	})
+	}
+	requireUser := middleware.RequireUser(authDeps)
+	authDeps.SkipSessionRenewal = true
+	router.With(middleware.RequireUser(authDeps)).Get("/api/realtime", h.upgradeRealtime)
 	router.With(attachmentDownloadHeaders, requireUser).Get("/api/attachments/{id}", h.downloadAttachment)
 	router.Group(func(protected chi.Router) {
 		protected.Use(requireUser, middleware.RequireCSRF)

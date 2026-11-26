@@ -16,7 +16,7 @@ import (
 const clearIssueParents = `-- name: ClearIssueParents :many
 UPDATE issues SET parent_id = NULL, updated_at = $1
 WHERE workspace_id = $2 AND parent_id = $3
-RETURNING id
+RETURNING id, status_key
 `
 
 type ClearIssueParentsParams struct {
@@ -25,19 +25,24 @@ type ClearIssueParentsParams struct {
 	ParentID    pgtype.UUID `json:"parent_id"`
 }
 
-func (q *Queries) ClearIssueParents(ctx context.Context, arg ClearIssueParentsParams) ([]uuid.UUID, error) {
+type ClearIssueParentsRow struct {
+	ID        uuid.UUID `json:"id"`
+	StatusKey string    `json:"status_key"`
+}
+
+func (q *Queries) ClearIssueParents(ctx context.Context, arg ClearIssueParentsParams) ([]ClearIssueParentsRow, error) {
 	rows, err := q.db.Query(ctx, clearIssueParents, arg.UpdatedAt, arg.WorkspaceID, arg.ParentID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []uuid.UUID{}
+	items := []ClearIssueParentsRow{}
 	for rows.Next() {
-		var id uuid.UUID
-		if err := rows.Scan(&id); err != nil {
+		var i ClearIssueParentsRow
+		if err := rows.Scan(&i.ID, &i.StatusKey); err != nil {
 			return nil, err
 		}
-		items = append(items, id)
+		items = append(items, i)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -456,6 +461,73 @@ func (q *Queries) ListIssueChildren(ctx context.Context, arg ListIssueChildrenPa
 			&i.Issue.UpdatedAt,
 			&i.SubIssueCount,
 			&i.SubIssueDoneCount,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listIssueEventRows = `-- name: ListIssueEventRows :many
+SELECT i.id, i.workspace_id, i.number, i.title, i.description, i.status_key, i.priority, i.assignee_type, i.assignee_id, i.creator_type, i.creator_id, i.project_id, i.parent_id, i.start_date, i.due_date, i.position, i.revision, i.created_at, i.updated_at, counts.total, counts.done
+FROM issues i
+CROSS JOIN LATERAL (
+    SELECT count(*) AS total,
+        count(*) FILTER (WHERE s.category IN ('done', 'closed')) AS done
+    FROM issues c
+    LEFT JOIN issue_statuses s ON s.workspace_id = c.workspace_id AND s.key = c.status_key
+    WHERE c.workspace_id = i.workspace_id AND c.parent_id = i.id
+) counts
+WHERE i.workspace_id = $1 AND i.id = ANY($2::uuid[])
+ORDER BY i.id
+`
+
+type ListIssueEventRowsParams struct {
+	WorkspaceID uuid.UUID   `json:"workspace_id"`
+	Ids         []uuid.UUID `json:"ids"`
+}
+
+type ListIssueEventRowsRow struct {
+	Issue Issue `json:"issue"`
+	Total int64 `json:"total"`
+	Done  int64 `json:"done"`
+}
+
+func (q *Queries) ListIssueEventRows(ctx context.Context, arg ListIssueEventRowsParams) ([]ListIssueEventRowsRow, error) {
+	rows, err := q.db.Query(ctx, listIssueEventRows, arg.WorkspaceID, arg.Ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListIssueEventRowsRow{}
+	for rows.Next() {
+		var i ListIssueEventRowsRow
+		if err := rows.Scan(
+			&i.Issue.ID,
+			&i.Issue.WorkspaceID,
+			&i.Issue.Number,
+			&i.Issue.Title,
+			&i.Issue.Description,
+			&i.Issue.StatusKey,
+			&i.Issue.Priority,
+			&i.Issue.AssigneeType,
+			&i.Issue.AssigneeID,
+			&i.Issue.CreatorType,
+			&i.Issue.CreatorID,
+			&i.Issue.ProjectID,
+			&i.Issue.ParentID,
+			&i.Issue.StartDate,
+			&i.Issue.DueDate,
+			&i.Issue.Position,
+			&i.Issue.Revision,
+			&i.Issue.CreatedAt,
+			&i.Issue.UpdatedAt,
+			&i.Total,
+			&i.Done,
 		); err != nil {
 			return nil, err
 		}

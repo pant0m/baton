@@ -66,6 +66,7 @@ type StatusUsage struct {
 }
 
 type StatusService struct {
+	eventSource
 	pool    *pgxpool.Pool
 	queries *db.Queries
 	now     func() time.Time
@@ -148,6 +149,8 @@ func (s *StatusService) Create(ctx context.Context, wsID uuid.UUID, in CreateSta
 	if err != nil {
 		return Status{}, err
 	}
+	s.publishByContext(ctx, wsID, EventStatusChanged, nil)
+	s.publishByContext(ctx, wsID, EventWorkflowChanged, nil)
 	return status, nil
 }
 
@@ -161,6 +164,7 @@ func (s *StatusService) Recolor(ctx context.Context, wsID uuid.UUID, key, color 
 
 func (s *StatusService) Update(ctx context.Context, wsID uuid.UUID, key string, name, color *string) (Status, error) {
 	var status Status
+	var changed bool
 	err := s.withStatusWrite(ctx, wsID, func(_ pgx.Tx, q *db.Queries) error {
 		current, err := getMutableStatus(ctx, q, wsID, key)
 		if err != nil {
@@ -169,6 +173,7 @@ func (s *StatusService) Update(ctx context.Context, wsID uuid.UUID, key string, 
 		if name == nil && color == nil {
 			return ErrValidation{Field: "name", Message: "name or color is required"}
 		}
+		before := current
 		if name != nil {
 			current.Name, err = validateDisplayName(*name)
 			if err != nil {
@@ -181,6 +186,7 @@ func (s *StatusService) Update(ctx context.Context, wsID uuid.UUID, key string, 
 			}
 			current.Color = strings.ToUpper(*color)
 		}
+		changed = current != before
 		status, err = q.UpdateIssueStatus(ctx, db.UpdateIssueStatusParams{
 			WorkspaceID: wsID, Key: key, Name: current.Name, Color: current.Color, UpdatedAt: s.now(),
 		})
@@ -189,6 +195,9 @@ func (s *StatusService) Update(ctx context.Context, wsID uuid.UUID, key string, 
 	if err != nil {
 		return Status{}, err
 	}
+	if changed {
+		s.publishByContext(ctx, wsID, EventStatusChanged, nil)
+	}
 	return status, nil
 }
 
@@ -196,7 +205,8 @@ func (s *StatusService) Reorder(ctx context.Context, wsID uuid.UUID, category st
 	if _, err := statusCategoryColor(category); err != nil {
 		return err
 	}
-	return s.withStatusWrite(ctx, wsID, func(_ pgx.Tx, q *db.Queries) error {
+	var changed bool
+	err := s.withStatusWrite(ctx, wsID, func(_ pgx.Tx, q *db.Queries) error {
 		active, err := q.LockActiveIssueStatusKeysByCategory(ctx, db.LockActiveIssueStatusKeysByCategoryParams{
 			WorkspaceID: wsID, Category: category,
 		})
@@ -218,17 +228,23 @@ func (s *StatusService) Reorder(ctx context.Context, wsID uuid.UUID, category st
 			delete(remaining, key)
 		}
 		now := s.now()
-		if err := q.ReorderIssueStatuses(ctx, db.ReorderIssueStatusesParams{
+		n, err := q.ReorderIssueStatuses(ctx, db.ReorderIssueStatusesParams{
 			WorkspaceID: wsID, Category: category, Keys: keys, UpdatedAt: now,
-		}); err != nil {
+		})
+		if err != nil {
 			return fmt.Errorf("reorder issue statuses: %w", err)
 		}
+		changed = n > 0
 		return syncDefaultWorkflow(ctx, q, wsID, "", now)
 	})
+	if err == nil && changed {
+		s.publishByContext(ctx, wsID, EventStatusChanged, nil)
+	}
+	return err
 }
 
 func (s *StatusService) Archive(ctx context.Context, wsID uuid.UUID, key string) error {
-	return s.withStatusWrite(ctx, wsID, func(tx pgx.Tx, q *db.Queries) error {
+	err := s.withStatusWrite(ctx, wsID, func(tx pgx.Tx, q *db.Queries) error {
 		if _, err := getMutableStatus(ctx, q, wsID, key); err != nil {
 			return err
 		}
@@ -252,6 +268,11 @@ func (s *StatusService) Archive(ctx context.Context, wsID uuid.UUID, key string)
 		}
 		return syncDefaultWorkflow(ctx, q, wsID, key, now)
 	})
+	if err == nil {
+		s.publishByContext(ctx, wsID, EventStatusChanged, nil)
+		s.publishByContext(ctx, wsID, EventWorkflowChanged, nil)
+	}
+	return err
 }
 
 // LockForUse holds an active status for the caller's reference write until tx ends.

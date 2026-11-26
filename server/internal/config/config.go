@@ -20,6 +20,7 @@ type Config struct {
 	Port                int
 	JWTSecret           []byte
 	AppURL              url.URL
+	AllowedOrigins      []string
 	DevVerificationCode string
 	AllowSignup         bool
 	AllowedEmails       []string
@@ -55,6 +56,24 @@ func Load() (Config, error) {
 		return Config{}, errors.New("BATON_APP_URL must be an absolute http or https URL without a path, query, or fragment")
 	}
 	cfg.AppURL = *appURL
+	for entry := range strings.SplitSeq(os.Getenv("BATON_ALLOWED_ORIGINS"), ",") {
+		entry = strings.TrimSpace(entry)
+		if entry == "" {
+			continue
+		}
+		u, err := url.Parse(entry)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" ||
+			entry != Origin(*u) || strings.ContainsAny(u.Host, "*%") || strings.HasSuffix(u.Host, ":") {
+			return Config{}, errors.New("BATON_ALLOWED_ORIGINS must contain only absolute http or https origins without wildcards")
+		}
+		if port := u.Port(); port != "" {
+			n, err := strconv.Atoi(port)
+			if err != nil || n < 1 || n > 65535 {
+				return Config{}, errors.New("BATON_ALLOWED_ORIGINS contains an invalid port")
+			}
+		}
+		cfg.AllowedOrigins = append(cfg.AllowedOrigins, entry)
+	}
 
 	switch cfg.Env {
 	case "development":
@@ -97,6 +116,10 @@ func Load() (Config, error) {
 		return Config{}, errors.New("BATON_MAX_UPLOAD_MB must be an integer from 1 to 1024")
 	}
 	return cfg, nil
+}
+
+func Origin(u url.URL) string {
+	return u.Scheme + "://" + u.Host
 }
 
 func IsLoopbackHost(host string) bool {

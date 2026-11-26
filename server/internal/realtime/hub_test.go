@@ -1,0 +1,138 @@
+package realtime
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/gorilla/websocket"
+)
+
+func reserve(t *testing.T, h *Hub, workspace, user uuid.UUID) *Connection {
+	t.Helper()
+	c, err := h.Reserve(workspace, user)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(c.Release)
+	return c
+}
+
+func assertQueue(t *testing.T, c *Connection, want bool) {
+	t.Helper()
+	select {
+	case frame := <-c.send:
+		if !want || string(frame) != "change" {
+			t.Fatalf("unexpected frame %q", frame)
+		}
+	default:
+		if want {
+			t.Fatal("no frame queued")
+		}
+	}
+}
+
+func TestPublishReachesOnlyTheWorkspace(t *testing.T) {
+	h := NewHub()
+	first, other, user := uuid.New(), uuid.New(), uuid.New()
+	a := reserve(t, h, first, user)
+	b := reserve(t, h, other, user)
+	h.Publish(first, nil, []byte("change"))
+	assertQueue(t, a, true)
+	assertQueue(t, b, false)
+}
+
+func TestUserScopedEventReachesOnlyThatUsersConnections(t *testing.T) {
+	h := NewHub()
+	workspace, user := uuid.New(), uuid.New()
+	first := reserve(t, h, workspace, user)
+	second := reserve(t, h, workspace, user)
+	other := reserve(t, h, workspace, uuid.New())
+	h.Publish(workspace, &user, []byte("change"))
+	assertQueue(t, first, true)
+	assertQueue(t, second, true)
+	assertQueue(t, other, false)
+}
+
+func TestSlowConsumerIsDisconnectedWithoutBlockingPublish(t *testing.T) {
+	h := NewHub()
+	workspace, user := uuid.New(), uuid.New()
+	slow := reserve(t, h, workspace, user)
+	fast := reserve(t, h, workspace, user)
+	for range 65 {
+		h.Publish(workspace, nil, []byte("change"))
+		assertQueue(t, fast, true)
+	}
+	select {
+	case <-slow.done:
+	default:
+		t.Fatal("slow connection still registered")
+	}
+	slow.Release()
+	if n := h.Count(); n != 1 {
+		t.Fatalf("connections = %d, want 1", n)
+	}
+	fast.Release()
+	if n := h.Count(); n != 0 {
+		t.Fatalf("connections = %d, want 0", n)
+	}
+}
+
+func TestHubCloseEndsAllConnections(t *testing.T) {
+	h := NewHub()
+	c := reserve(t, h, uuid.New(), uuid.New())
+	h.Close()
+	select {
+	case <-c.done:
+	default:
+		t.Fatal("connection still registered")
+	}
+	if n := h.Count(); n != 0 {
+		t.Fatalf("connections = %d, want 0", n)
+	}
+	if _, err := h.Reserve(uuid.New(), uuid.New()); err != ErrClosed {
+		t.Fatalf("reserve after close: %v", err)
+	}
+}
+
+func TestSlowConsumerSocketClosesAndReleasesReservation(t *testing.T) {
+	h := NewHub()
+	workspace, user := uuid.New(), uuid.New()
+	c := reserve(t, h, workspace, user)
+	allowWriter := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		upgrader := websocket.Upgrader{}
+		socket, err := upgrader.Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+		<-allowWriter
+		c.Serve(r.Context(), socket, time.Time{}, time.Now)
+	}))
+	defer server.Close()
+	defer h.Close()
+	client, _, err := websocket.DefaultDialer.DialContext(t.Context(), "ws"+strings.TrimPrefix(server.URL, "http"), nil)
+	if err != nil {
+		close(allowWriter)
+		t.Fatal(err)
+	}
+	defer client.Close()
+	for range queueSize + 1 {
+		h.Publish(workspace, nil, []byte("change"))
+	}
+	close(allowWriter)
+	_ = client.SetReadDeadline(time.Now().Add(time.Second))
+	if _, frame, err := client.ReadMessage(); !websocket.IsCloseError(err, websocket.CloseGoingAway) {
+		t.Fatalf("read = %s, %v", frame, err)
+	}
+	deadline := time.Now().Add(time.Second)
+	for h.Count() != 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("dropped connection still registered")
+		}
+		time.Sleep(time.Millisecond)
+	}
+}

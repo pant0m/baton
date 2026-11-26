@@ -29,6 +29,7 @@ type Pin struct {
 }
 
 type PinService struct {
+	eventSource
 	pool    *pgxpool.Pool
 	queries *db.Queries
 	now     func() time.Time
@@ -97,6 +98,9 @@ func (s *PinService) Create(ctx context.Context, wsID, userID uuid.UUID, itemTyp
 		}
 		return nil
 	})
+	if err == nil {
+		s.publishPin(wsID, userID)
+	}
 	return pin, err
 }
 
@@ -108,7 +112,7 @@ func pinTargetError(err error) error {
 }
 
 func (s *PinService) Delete(ctx context.Context, wsID, userID uuid.UUID, itemType string, itemID uuid.UUID) error {
-	return s.withWrite(ctx, wsID, userID, func(q *db.Queries) error {
+	err := s.withWrite(ctx, wsID, userID, func(q *db.Queries) error {
 		affected, err := q.DeletePin(ctx, db.DeletePinParams{
 			WorkspaceID: wsID, UserID: userID, ItemType: itemType, ItemID: itemID,
 		})
@@ -120,10 +124,15 @@ func (s *PinService) Delete(ctx context.Context, wsID, userID uuid.UUID, itemTyp
 		}
 		return nil
 	})
+	if err == nil {
+		s.publishPin(wsID, userID)
+	}
+	return err
 }
 
 func (s *PinService) Reorder(ctx context.Context, wsID, userID uuid.UUID, ids []uuid.UUID) ([]Pin, error) {
 	var pins []Pin
+	var changed bool
 	err := s.withWrite(ctx, wsID, userID, func(q *db.Queries) error {
 		invalid := ErrValidation{Field: "ids", Message: "ids must contain each current pin exactly once"}
 		current, err := q.ListPinIDs(ctx, db.ListPinIDsParams{WorkspaceID: wsID, UserID: userID})
@@ -133,14 +142,16 @@ func (s *PinService) Reorder(ctx context.Context, wsID, userID uuid.UUID, ids []
 		if len(current) != len(ids) {
 			return invalid
 		}
-		remaining := make(map[uuid.UUID]bool, len(current))
-		for _, id := range current {
-			remaining[id] = true
+		remaining := make(map[uuid.UUID]int32, len(current))
+		for _, row := range current {
+			remaining[row.ID] = row.Position
 		}
-		for _, id := range ids {
-			if !remaining[id] {
+		for i, id := range ids {
+			position, ok := remaining[id]
+			if !ok {
 				return invalid
 			}
+			changed = changed || position != int32(i)
 			delete(remaining, id)
 		}
 		affected, err := q.ReorderPins(ctx, db.ReorderPinsParams{WorkspaceID: wsID, UserID: userID, Ids: ids})
@@ -154,6 +165,9 @@ func (s *PinService) Reorder(ctx context.Context, wsID, userID uuid.UUID, ids []
 		pins, err = listPins(ctx, q, wsID, userID)
 		return err
 	})
+	if err == nil && changed {
+		s.publishPin(wsID, userID)
+	}
 	return pins, err
 }
 

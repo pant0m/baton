@@ -56,6 +56,7 @@ type CommentHooks struct {
 }
 
 type CommentService struct {
+	eventSource
 	pool    *pgxpool.Pool
 	queries *db.Queries
 	now     func() time.Time
@@ -186,6 +187,9 @@ func (s *CommentService) Create(ctx context.Context, wsID uuid.UUID, ref string,
 		}
 		return nil
 	})
+	if err == nil {
+		s.publish(wsID, actor, EventCommentCreated, out)
+	}
 	return out, err
 }
 
@@ -206,6 +210,7 @@ func (s *CommentService) Edit(ctx context.Context, wsID, id uuid.UUID, actor Act
 		return Comment{}, err
 	}
 	var out Comment
+	var changed bool
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
 		row, err := lockComment(ctx, q, wsID, id)
@@ -243,8 +248,12 @@ func (s *CommentService) Edit(ctx context.Context, wsID, id uuid.UUID, actor Act
 			return fmt.Errorf("edit comment: %w", err)
 		}
 		out = Comment{Comment: row, Mentions: mentions, Attachments: current.Attachments}
+		changed = true
 		return nil
 	})
+	if err == nil && changed {
+		s.publish(wsID, actor, EventCommentUpdated, out)
+	}
 	return out, err
 }
 
@@ -252,7 +261,10 @@ func (s *CommentService) Delete(ctx context.Context, wsID, id uuid.UUID, actor A
 	if actor.Type == "" || actor.ID == uuid.Nil {
 		return errMissingActor
 	}
-	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+	var deleted CommentDeletion
+	var removedRoot bool
+	var rootID uuid.UUID
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
 		initial, err := q.GetComment(ctx, db.GetCommentParams{WorkspaceID: wsID, ID: id})
 		if err != nil {
@@ -287,6 +299,7 @@ func (s *CommentService) Delete(ctx context.Context, wsID, id uuid.UUID, actor A
 				return fmt.Errorf("run comment delete hook: %w", err)
 			}
 		}
+		deleted = CommentDeletion{ID: row.ID, IssueID: row.IssueID}
 		replies := db.CommentHasRepliesParams{WorkspaceID: wsID, IssueID: root.IssueID, RootID: issueUUID(root.ID)}
 		if row.ID == root.ID {
 			hasReplies, err := q.CommentHasReplies(ctx, replies)
@@ -294,6 +307,7 @@ func (s *CommentService) Delete(ctx context.Context, wsID, id uuid.UUID, actor A
 				return fmt.Errorf("check replies before deleting root: %w", err)
 			}
 			if hasReplies {
+				deleted.Placeholder = true
 				err := q.MarkCommentDeleted(ctx, db.MarkCommentDeletedParams{
 					WorkspaceID: wsID, ID: row.ID, DeletedAt: pgtype.Timestamptz{Time: s.now(), Valid: true},
 				})
@@ -312,6 +326,8 @@ func (s *CommentService) Delete(ctx context.Context, wsID, id uuid.UUID, actor A
 				return fmt.Errorf("check replies after delete: %w", err)
 			}
 			if !hasReplies {
+				removedRoot = true
+				rootID = root.ID
 				if err := q.DeleteComment(ctx, db.DeleteCommentParams{WorkspaceID: wsID, ID: root.ID}); err != nil {
 					return fmt.Errorf("delete comment placeholder: %w", err)
 				}
@@ -319,6 +335,13 @@ func (s *CommentService) Delete(ctx context.Context, wsID, id uuid.UUID, actor A
 		}
 		return nil
 	})
+	if err == nil {
+		s.publish(wsID, actor, EventCommentDeleted, deleted)
+		if removedRoot {
+			s.publish(wsID, actor, EventCommentDeleted, CommentDeletion{ID: rootID, IssueID: deleted.IssueID})
+		}
+	}
+	return err
 }
 
 func lockCommentReplyRoot(ctx context.Context, q *db.Queries, wsID, issueID, targetID uuid.UUID) (db.Comment, error) {

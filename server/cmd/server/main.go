@@ -17,6 +17,7 @@ import (
 
 	"baton/server/internal/config"
 	"baton/server/internal/handler"
+	"baton/server/internal/realtime"
 	"baton/server/internal/storage"
 	db "baton/server/pkg/db/generated"
 )
@@ -47,13 +48,16 @@ func run(ctx context.Context, logger *slog.Logger) error {
 	if err != nil {
 		return fmt.Errorf("open attachment storage: %w", err)
 	}
+	hub := realtime.NewHub()
+	defer hub.Close()
 	h := handler.New(handler.Deps{
-		Pool:    pool,
-		Queries: db.New(pool),
-		Config:  cfg,
-		Now:     time.Now,
-		Logger:  logger,
-		Storage: files,
+		Realtime: hub,
+		Pool:     pool,
+		Queries:  db.New(pool),
+		Config:   cfg,
+		Now:      time.Now,
+		Logger:   logger,
+		Storage:  files,
 	})
 	address := net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port))
 	listener, err := net.Listen("tcp", address)
@@ -80,6 +84,7 @@ func run(ctx context.Context, logger *slog.Logger) error {
 	case err := <-serveErr:
 		return fmt.Errorf("serve HTTP: %w", err)
 	case <-ctx.Done():
+		hub.Close()
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		if err := server.Shutdown(shutdownCtx); err != nil {

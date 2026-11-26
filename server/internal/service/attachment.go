@@ -35,6 +35,7 @@ const (
 )
 
 type AttachmentService struct {
+	eventSource
 	pool    *pgxpool.Pool
 	queries *db.Queries
 	store   storage.Storage
@@ -164,7 +165,8 @@ func (s *AttachmentService) OpenDownload(ctx context.Context, userID, id uuid.UU
 }
 
 func (s *AttachmentService) Delete(ctx context.Context, wsID, id uuid.UUID, actor Actor, role string) error {
-	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+	var issueID pgtype.UUID
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
 		rows, err := lockAttachments(ctx, q, wsID, []uuid.UUID{id}, pgtype.UUID{})
 		if err != nil {
@@ -177,10 +179,15 @@ func (s *AttachmentService) Delete(ctx context.Context, wsID, id uuid.UUID, acto
 		if (row.UploaderType != actor.Type || row.UploaderID != actor.ID) && role != "admin" && role != "owner" {
 			return ErrAttachmentForbidden
 		}
+		issueID = row.IssueID
 		return queueAttachmentFiles(ctx, q, db.DeleteAttachmentsAndQueueFilesParams{
 			WorkspaceID: wsID, Ids: []uuid.UUID{id}, CreatedAt: s.now(),
 		})
 	})
+	if err == nil && issueID.Valid {
+		s.publish(wsID, actor, EventIssueAttachmentsChanged, uuid.UUID(issueID.Bytes))
+	}
+	return err
 }
 
 func (s *AttachmentService) OnIssueDeleted(ctx context.Context, tx pgx.Tx, wsID, issueID uuid.UUID) error {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -59,6 +60,7 @@ type Workflow struct {
 }
 
 type WorkflowService struct {
+	eventSource
 	pool     *pgxpool.Pool
 	queries  *db.Queries
 	now      func() time.Time
@@ -177,6 +179,7 @@ func (s *WorkflowService) Create(ctx context.Context, wsID, actor uuid.UUID, in 
 	if err != nil {
 		return Workflow{}, err
 	}
+	s.publish(wsID, Actor{Type: "member", ID: actor}, EventWorkflowChanged, nil)
 	return workflow, nil
 }
 
@@ -193,6 +196,8 @@ type WorkflowUpdateResult struct {
 
 func (s *WorkflowService) UpdateWithRemap(ctx context.Context, wsID, id uuid.UUID, in WorkflowInput) (WorkflowUpdateResult, error) {
 	var result WorkflowUpdateResult
+	var moves workflowIssueMoves
+	var changed bool
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
 		// Serialize step replacement with issue writes that use this workflow.
@@ -230,9 +235,11 @@ func (s *WorkflowService) UpdateWithRemap(ctx context.Context, wsID, id uuid.UUI
 				return err
 			}
 		}
-		if _, err := lockWorkflow(ctx, q, wsID, id); err != nil {
+		locked, err := lockWorkflow(ctx, q, wsID, id)
+		if err != nil {
 			return err
 		}
+		sameSteps := isDefault || reflect.DeepEqual(steps, replacement)
 		now := s.now()
 		if isDefault {
 			if !slices.EqualFunc(steps, in.Steps, sameDefaultStep) {
@@ -257,7 +264,7 @@ func (s *WorkflowService) UpdateWithRemap(ctx context.Context, wsID, id uuid.UUI
 				if err := sortRemapSources(ctx, q, wsID, required); err != nil {
 					return err
 				}
-				result.MovedIssueIDs, result.RebalancedStatusKeys, err = moveWorkflowIssues(ctx, q, wsID, projects, required, applicable, now, IssueActivityReasonWorkflowStepRemoved)
+				moves, err = s.moveWorkflowIssues(ctx, q, wsID, projects, required, applicable, now, IssueActivityReasonWorkflowStepRemoved)
 				if err != nil {
 					return err
 				}
@@ -270,6 +277,7 @@ func (s *WorkflowService) UpdateWithRemap(ctx context.Context, wsID, id uuid.UUI
 			}
 			steps = replacement
 		}
+		changed = !sameSteps || name != locked.Name || in.Description != locked.Description
 		row, err := q.UpdateWorkflow(ctx, db.UpdateWorkflowParams{
 			WorkspaceID: wsID, ID: id, Name: name, Description: in.Description, UpdatedAt: now,
 		})
@@ -282,11 +290,17 @@ func (s *WorkflowService) UpdateWithRemap(ctx context.Context, wsID, id uuid.UUI
 	if err != nil {
 		return WorkflowUpdateResult{}, err
 	}
+	result.MovedIssueIDs, result.RebalancedStatusKeys = moves.ids, moves.rebalanced
+	if changed {
+		actor, _ := ActorFromContext(ctx)
+		s.publish(wsID, actor, EventWorkflowChanged, nil)
+		s.publishBulkIssues(wsID, actor, moves.positions, moves.issues)
+	}
 	return result, nil
 }
 
 func (s *WorkflowService) Delete(ctx context.Context, wsID, id uuid.UUID) error {
-	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
 		if _, err := q.LockWorkspaceForWrite(ctx, wsID); err != nil {
 			return fmt.Errorf("lock workspace for workflow delete: %w", err)
@@ -315,6 +329,10 @@ func (s *WorkflowService) Delete(ctx context.Context, wsID, id uuid.UUID) error 
 		}
 		return nil
 	})
+	if err == nil {
+		s.publishByContext(ctx, wsID, EventWorkflowChanged, nil)
+	}
+	return err
 }
 
 func (s *WorkflowService) prepareSteps(ctx context.Context, tx pgx.Tx, q *db.Queries, wsID uuid.UUID, input, previous []Step) ([]Step, error) {

@@ -15,7 +15,7 @@ func setConfigEnv(t *testing.T) {
 	for _, name := range []string{
 		"BATON_ENV", "BATON_HOST", "BATON_PORT", "BATON_APP_URL",
 		"BATON_DEV_VERIFICATION_CODE", "BATON_ALLOW_SIGNUP",
-		"BATON_ALLOWED_EMAILS", "BATON_ALLOWED_EMAIL_DOMAINS",
+		"BATON_ALLOWED_EMAILS", "BATON_ALLOWED_ORIGINS", "BATON_ALLOWED_EMAIL_DOMAINS",
 		"BATON_AUTH_TOKEN_TTL", "BATON_STORAGE_DIR", "BATON_MAX_UPLOAD_MB",
 	} {
 		t.Setenv(name, "")
@@ -214,6 +214,31 @@ func TestAttachmentConfig(t *testing.T) {
 		t.Setenv("BATON_MAX_UPLOAD_MB", limit)
 		if _, err := config.Load(); err == nil || !strings.Contains(err.Error(), "BATON_MAX_UPLOAD_MB") {
 			t.Errorf("limit %q: error = %v", limit, err)
+		}
+	}
+}
+
+func TestAllowedOrigins(t *testing.T) {
+	setConfigEnv(t)
+	cfg, err := config.Load()
+	if err != nil || len(cfg.AllowedOrigins) != 0 {
+		t.Fatalf("default origins = %v (%v)", cfg.AllowedOrigins, err)
+	}
+	want := []string{"https://app.example:8443", "http://[::1]:3000"}
+	t.Setenv("BATON_ALLOWED_ORIGINS", strings.Join(want, ", "))
+	cfg, err = config.Load()
+	if err != nil || !slices.Equal(cfg.AllowedOrigins, want) {
+		t.Fatalf("origins = %v (%v), want %v", cfg.AllowedOrigins, err, want)
+	}
+	for _, invalid := range []string{
+		"*", "https://*.example", "//app.example", "ftp://app.example",
+		"https://app.example/", "https://app.example/path", "https://app.example?",
+		"https://app.example#", "https://me@app.example", "https://app.example:99999",
+		"https://app.example:", "https://[bad]",
+	} {
+		t.Setenv("BATON_ALLOWED_ORIGINS", invalid)
+		if _, err := config.Load(); err == nil || !strings.Contains(err.Error(), "BATON_ALLOWED_ORIGINS") {
+			t.Errorf("origin %q: got %v, want a configuration error", invalid, err)
 		}
 	}
 }

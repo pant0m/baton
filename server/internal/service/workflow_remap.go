@@ -48,6 +48,7 @@ func (s *WorkflowService) SwitchProjectWorkflow(ctx context.Context, wsID, proje
 		return ProjectWorkflowSwitchResult{}, err
 	}
 	var result ProjectWorkflowSwitchResult
+	var moves workflowIssueMoves
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
 		if _, err := q.LockWorkspaceForWrite(ctx, wsID); err != nil {
@@ -104,7 +105,7 @@ func (s *WorkflowService) SwitchProjectWorkflow(ctx context.Context, wsID, proje
 		}
 		if !sameWorkflow {
 			now := s.now()
-			result.MovedIssueIDs, result.RebalancedStatusKeys, err = moveWorkflowIssues(ctx, q, wsID, []uuid.UUID{projectID}, missing, applicable, now, IssueActivityReasonWorkflowSwitch)
+			moves, err = s.moveWorkflowIssues(ctx, q, wsID, []uuid.UUID{projectID}, missing, applicable, now, IssueActivityReasonWorkflowSwitch)
 			if err != nil {
 				return err
 			}
@@ -125,6 +126,11 @@ func (s *WorkflowService) SwitchProjectWorkflow(ctx context.Context, wsID, proje
 	})
 	if err != nil {
 		return ProjectWorkflowSwitchResult{}, err
+	}
+	result.MovedIssueIDs, result.RebalancedStatusKeys = moves.ids, moves.rebalanced
+	if result.Changed {
+		s.publish(wsID, actor, EventProjectUpdated, result.Project)
+		s.publishBulkIssues(wsID, actor, moves.positions, moves.issues)
 	}
 	return result, nil
 }
@@ -225,23 +231,30 @@ type workflowRemapColumn struct {
 	rebalance []uuid.UUID
 }
 
+type workflowIssueMoves struct {
+	ids        []uuid.UUID
+	rebalanced []string
+	positions  map[string]struct{}
+	issues     []Issue
+}
+
 // The workspace lock stabilizes issue membership and position while the move is planned.
-func moveWorkflowIssues(ctx context.Context, q *db.Queries, wsID uuid.UUID, projectIDs []uuid.UUID, sources []StepUsage, remap map[string]string, now time.Time, reason IssueActivityReason) ([]uuid.UUID, []string, error) {
+func (s *WorkflowService) moveWorkflowIssues(ctx context.Context, q *db.Queries, wsID uuid.UUID, projectIDs []uuid.UUID, sources []StepUsage, remap map[string]string, now time.Time, reason IssueActivityReason) (workflowIssueMoves, error) {
 	if len(remap) == 0 {
-		return nil, nil, nil
+		return workflowIssueMoves{}, nil
 	}
 	rows, err := q.ListIssuesForWorkflowRemap(ctx, db.ListIssuesForWorkflowRemapParams{
 		WorkspaceID: wsID, ProjectIds: projectIDs, StatusKeys: slices.Sorted(maps.Keys(remap)),
 	})
 	if err != nil {
-		return nil, nil, fmt.Errorf("list issues for workflow remap: %w", err)
+		return workflowIssueMoves{}, fmt.Errorf("list issues for workflow remap: %w", err)
 	}
 	if len(rows) == 0 {
-		return nil, nil, nil
+		return workflowIssueMoves{}, nil
 	}
 	actor, err := ActorFromContext(ctx)
 	if err != nil {
-		return nil, nil, err
+		return workflowIssueMoves{}, err
 	}
 	bySource := make(map[string][]uuid.UUID, len(remap))
 	movedIDs := make([]uuid.UUID, 0, len(rows))
@@ -263,7 +276,7 @@ func moveWorkflowIssues(ctx context.Context, q *db.Queries, wsID uuid.UUID, proj
 		}
 		column, err := planWorkflowRemapColumn(ctx, q, wsID, target, ids)
 		if err != nil {
-			return nil, nil, err
+			return workflowIssueMoves{}, err
 		}
 		if column.rebalance != nil {
 			lockIDs = append(lockIDs, column.rebalance[len(ids):]...)
@@ -271,32 +284,40 @@ func moveWorkflowIssues(ctx context.Context, q *db.Queries, wsID uuid.UUID, proj
 		columns = append(columns, column)
 	}
 	if _, err := q.LockIssueSet(ctx, db.LockIssueSetParams{WorkspaceID: wsID, Ids: lockIDs}); err != nil {
-		return nil, nil, fmt.Errorf("lock issues for workflow remap: %w", err)
+		return workflowIssueMoves{}, fmt.Errorf("lock issues for workflow remap: %w", err)
 	}
-	var rebalanced []string
+	moves := workflowIssueMoves{ids: movedIDs, positions: make(map[string]struct{})}
 	for _, column := range columns {
 		if column.rebalance != nil {
 			if err := q.RebalanceIssueColumn(ctx, db.RebalanceIssueColumnParams{
 				WorkspaceID: wsID, StatusKey: column.statusKey, OrderedIds: column.rebalance, MovedID: pgtype.UUID{Valid: false},
 			}); err != nil {
-				return nil, nil, fmt.Errorf("rebalance workflow remap column: %w", err)
+				return workflowIssueMoves{}, fmt.Errorf("rebalance workflow remap column: %w", err)
 			}
-			rebalanced = append(rebalanced, column.statusKey)
+			moves.rebalanced = append(moves.rebalanced, column.statusKey)
 		}
 		if err := q.SetWorkflowRemapIssuePositions(ctx, db.SetWorkflowRemapIssuePositionsParams{
 			WorkspaceID: wsID, StatusKey: column.statusKey, IssueIds: column.movedIDs, Positions: column.positions, UpdatedAt: now,
 		}); err != nil {
-			return nil, nil, fmt.Errorf("move issues for workflow remap: %w", err)
+			return workflowIssueMoves{}, fmt.Errorf("move issues for workflow remap: %w", err)
 		}
 	}
 	for _, source := range sources {
 		from := source.StatusKey
+		if len(bySource[from]) == 0 {
+			continue
+		}
+		moves.positions[from] = struct{}{}
+		moves.positions[remap[from]] = struct{}{}
 		after := db.Issue{WorkspaceID: wsID, UpdatedAt: now, StatusKey: remap[from]}
 		if err := recordIssueActivitySet(ctx, q, actor, bySource[from], &db.Issue{StatusKey: from}, after, IssueActivityContext{StatusReason: reason}); err != nil {
-			return nil, nil, err
+			return workflowIssueMoves{}, err
 		}
 	}
-	return movedIDs, rebalanced, nil
+	if s.publisher != nil {
+		moves.issues, err = issueEventSnapshots(ctx, q, wsID, movedIDs)
+	}
+	return moves, err
 }
 
 func planWorkflowRemapColumn(ctx context.Context, q *db.Queries, wsID uuid.UUID, key string, ids []uuid.UUID) (workflowRemapColumn, error) {

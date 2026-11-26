@@ -80,3 +80,8 @@ ORDER BY id LIMIT @batch_size;
 
 -- name: CompleteAttachmentFileDeletion :exec
 DELETE FROM attachment_file_deletions WHERE workspace_id = @workspace_id AND id = @id;
+
+-- name: ListDescriptionAttachmentsForIssues :many
+SELECT * FROM attachments
+WHERE workspace_id = @workspace_id AND issue_id = ANY(@issue_ids::uuid[]) AND comment_id IS NULL
+ORDER BY created_at, id;

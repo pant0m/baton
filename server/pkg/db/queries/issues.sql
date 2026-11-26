@@ -49,7 +49,7 @@ RETURNING *;
 -- name: ClearIssueParents :many
 UPDATE issues SET parent_id = NULL, updated_at = @updated_at
 WHERE workspace_id = @workspace_id AND parent_id = @parent_id
-RETURNING id;
+RETURNING id, status_key;
 
 -- name: DetachProjectIssues :many
 UPDATE issues SET project_id = NULL, updated_at = @updated_at
@@ -191,3 +191,16 @@ ORDER BY position, created_at DESC, id;
 UPDATE issues i SET status_key = @status_key, position = (@positions::double precision[])[moved.slot], updated_at = @updated_at
 FROM unnest(@issue_ids::uuid[]) WITH ORDINALITY AS moved(id, slot)
 WHERE i.workspace_id = @workspace_id AND i.id = moved.id;
+
+-- name: ListIssueEventRows :many
+SELECT sqlc.embed(i), counts.total, counts.done
+FROM issues i
+CROSS JOIN LATERAL (
+    SELECT count(*) AS total,
+        count(*) FILTER (WHERE s.category IN ('done', 'closed')) AS done
+    FROM issues c
+    LEFT JOIN issue_statuses s ON s.workspace_id = c.workspace_id AND s.key = c.status_key
+    WHERE c.workspace_id = i.workspace_id AND c.parent_id = i.id
+) counts
+WHERE i.workspace_id = @workspace_id AND i.id = ANY(@ids::uuid[])
+ORDER BY i.id;

@@ -1,0 +1,133 @@
+package handler
+
+import (
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"net/url"
+	"slices"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/gorilla/websocket"
+
+	"baton/server/internal/config"
+	"baton/server/internal/middleware"
+	"baton/server/internal/realtime"
+	"baton/server/internal/service"
+)
+
+func (h *Handler) upgradeRealtime(w http.ResponseWriter, r *http.Request) {
+	user, _ := middleware.UserFrom(r.Context())
+	query, queryErr := url.ParseQuery(r.URL.RawQuery)
+	wsID, err := uuid.Parse(query.Get("workspace_id"))
+	if queryErr != nil || err != nil || len(query["workspace_id"]) != 1 {
+		writeError(w, http.StatusForbidden, "forbidden", "forbidden")
+		return
+	}
+	_, _, err = h.workspaces.GetForMember(r.Context(), wsID, user.ID)
+	switch {
+	case errors.Is(err, service.ErrNotMember):
+		writeError(w, http.StatusForbidden, "forbidden", "forbidden")
+		return
+	case err != nil:
+		h.deps.Logger.Error("load realtime workspace membership", "error", err)
+		writeError(w, http.StatusInternalServerError, "internal", "internal error")
+		return
+	}
+	upgrader := websocket.Upgrader{
+		HandshakeTimeout: 5 * time.Second,
+		CheckOrigin:      h.realtimeOriginAllowed,
+		Error: func(w http.ResponseWriter, _ *http.Request, status int, _ error) {
+			writeError(w, status, "invalid_upgrade", "invalid WebSocket upgrade")
+		},
+	}
+	if !upgrader.CheckOrigin(r) {
+		writeError(w, http.StatusForbidden, "forbidden", "forbidden")
+		return
+	}
+	con, err := h.deps.Realtime.Reserve(wsID, user.ID)
+	if errors.Is(err, realtime.ErrConnectionLimit) {
+		writeError(w, http.StatusTooManyRequests, "rate_limited", "too many realtime connections")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, "unavailable", "realtime unavailable")
+		return
+	}
+	socket, err := upgrader.Upgrade(w, r, nil)
+	if err != nil {
+		con.Release()
+		return
+	}
+	con.Serve(r.Context(), socket, middleware.AuthExpiryFrom(r.Context()), h.deps.Now)
+}
+
+func (h *Handler) realtimeOriginAllowed(r *http.Request) bool {
+	origins := r.Header.Values("Origin")
+	if len(origins) == 0 {
+		_, bearer := middleware.AccessTokenFrom(r.Context())
+		return bearer
+	}
+	return len(origins) == 1 && (origins[0] == config.Origin(h.deps.Config.AppURL) ||
+		slices.Contains(h.deps.Config.AllowedOrigins, origins[0]))
+}
+
+type realtimePublisher struct {
+	hub    *realtime.Hub
+	logger *slog.Logger
+}
+
+func (p realtimePublisher) Publish(event service.Event) {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			p.logger.Error("encode realtime event", "type", event.Type, "panic", recovered)
+		}
+	}()
+	payload, err := realtimePayload(event)
+	if err != nil {
+		p.logger.Error("encode realtime event", "type", event.Type, "error", err)
+		return
+	}
+	wire := realtime.Event{Type: event.Type, WorkspaceID: event.WorkspaceID, Payload: payload, UserID: event.UserID}
+	if event.Actor.Type != "" {
+		wire.Actor = &realtime.Actor{Type: event.Actor.Type, ID: event.Actor.ID}
+	}
+	frame, err := wire.Encode()
+	if err != nil {
+		p.logger.Error("encode realtime event", "type", event.Type, "error", err)
+		return
+	}
+	p.hub.Publish(wire.WorkspaceID, wire.UserID, frame)
+}
+
+func realtimePayload(event service.Event) (any, error) {
+	switch event.Type {
+	case service.EventIssueCreated, service.EventIssueUpdated:
+		return toIssueDetailResponse(event.Value.(service.Issue)), nil
+	case service.EventCommentCreated, service.EventCommentUpdated:
+		return toCommentResponse(event.Value.(service.Comment)), nil
+	case service.EventProjectCreated, service.EventProjectUpdated:
+		return toProjectResponse(event.Value.(service.Project)), nil
+	case service.EventIssueDeleted, service.EventProjectDeleted:
+		return map[string]uuid.UUID{"id": event.Value.(uuid.UUID)}, nil
+	case service.EventCommentDeleted:
+		row := event.Value.(service.CommentDeletion)
+		return struct {
+			ID          uuid.UUID `json:"id"`
+			IssueID     uuid.UUID `json:"issue_id"`
+			Placeholder bool      `json:"placeholder"`
+		}{row.ID, row.IssueID, row.Placeholder}, nil
+	case service.EventActivityCreated, service.EventIssueAttachmentsChanged:
+		return map[string]uuid.UUID{"issue_id": event.Value.(uuid.UUID)}, nil
+	case service.EventProjectResourceChanged:
+		return map[string]uuid.UUID{"project_id": event.Value.(uuid.UUID)}, nil
+	case service.EventIssuePositionsChanged:
+		return map[string]string{"status_key": event.Value.(string)}, nil
+	case service.EventStatusChanged, service.EventWorkflowChanged, service.EventPinChanged:
+		return struct{}{}, nil
+	default:
+		return nil, fmt.Errorf("unknown realtime event type %q", event.Type)
+	}
+}

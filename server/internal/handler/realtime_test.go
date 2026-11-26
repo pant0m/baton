@@ -1,0 +1,557 @@
+package handler_test
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/gorilla/websocket"
+
+	"baton/server/internal/auth"
+	"baton/server/internal/config"
+	"baton/server/internal/middleware"
+	"baton/server/internal/testutil"
+)
+
+const realtimeOrigin = "http://127.0.0.1:3000"
+
+func dialRealtime(t *testing.T, f projectFixture, workspace, origin, bearer string) (*websocket.Conn, *http.Response, error) {
+	t.Helper()
+	headers := make(http.Header)
+	if origin != "" {
+		headers.Set("Origin", origin)
+	}
+	if bearer != "" {
+		headers.Set("Authorization", "Bearer "+bearer)
+	} else if f.client != nil {
+		u, err := url.Parse(f.server.URL)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, cookie := range f.client.Jar.Cookies(u) {
+			headers.Add("Cookie", cookie.String())
+		}
+	}
+	conn, resp, err := websocket.DefaultDialer.DialContext(t.Context(), "ws"+strings.TrimPrefix(f.server.URL, "http")+"/api/realtime?workspace_id="+workspace, headers)
+	if conn != nil {
+		t.Cleanup(func() { conn.Close() })
+	}
+	return conn, resp, err
+}
+
+func openRealtime(t *testing.T, f projectFixture) *websocket.Conn {
+	t.Helper()
+	conn, resp, err := dialRealtime(t, f, f.ws.String(), realtimeOrigin, "")
+	if err != nil {
+		t.Fatalf("upgrade: %v (%v)", err, resp)
+	}
+	return conn
+}
+
+func rejectedRealtime(t *testing.T, f projectFixture, workspace, origin, bearer string, status int, body string) {
+	t.Helper()
+	_, resp, err := dialRealtime(t, f, workspace, origin, bearer)
+	if err == nil || resp == nil {
+		t.Fatalf("upgrade response = %v, error = %v", resp, err)
+	}
+	defer resp.Body.Close()
+	raw, err := io.ReadAll(resp.Body)
+	if err != nil || resp.StatusCode != status || strings.TrimSpace(string(raw)) != body {
+		t.Fatalf("upgrade = %d %s (%v), want %d %s", resp.StatusCode, raw, err, status, body)
+	}
+}
+
+const forbiddenRealtime = `{"error":{"code":"forbidden","message":"forbidden"}}`
+
+func TestUpgradeRequiresMembership(t *testing.T) {
+	f := newProjectFixture(t)
+	outside := f
+	outside.client = nil
+	rejectedRealtime(t, outside, "bad", "", "", 401, `{"error":{"code":"unauthorized","message":"unauthorized"}}`)
+	outside.client, _ = loginOtherTokenUser(t, f.server)
+	rejectedRealtime(t, outside, f.ws.String(), realtimeOrigin, "", 403, forbiddenRealtime)
+	rejectedRealtime(t, f, uuid.NewString(), realtimeOrigin, "", 403, forbiddenRealtime)
+	rejectedRealtime(t, f, "bad", realtimeOrigin, "", 403, forbiddenRealtime)
+	rejectedRealtime(t, f, f.ws.String()+"&workspace_id="+f.ws.String(), realtimeOrigin, "", 403, forbiddenRealtime)
+}
+
+func TestUpgradeChecksOrigin(t *testing.T) {
+	f := newProjectFixture(t)
+	rejectedRealtime(t, f, f.ws.String(), "http://evil.example", "", 403, forbiddenRealtime)
+	rejectedRealtime(t, f, f.ws.String(), realtimeOrigin+"/", "", 403, forbiddenRealtime)
+	rejectedRealtime(t, f, f.ws.String(), "", "", 403, forbiddenRealtime)
+	openRealtime(t, f)
+	token := createAccessToken(t, f.server, f.client, f.csrf, `{"name":"Realtime"}`)
+	if _, resp, err := dialRealtime(t, f, f.ws.String(), "", token.Token); err != nil {
+		t.Fatalf("bearer upgrade: %v (%v)", err, resp)
+	}
+}
+
+type receivedEvent struct {
+	Type        string          `json:"type"`
+	WorkspaceID uuid.UUID       `json:"workspace_id"`
+	Actor       json.RawMessage `json:"actor"`
+	Payload     json.RawMessage `json:"payload"`
+}
+
+func expectRealtime(t *testing.T, conn *websocket.Conn, ws uuid.UUID, kinds ...string) []receivedEvent {
+	t.Helper()
+	out := make([]receivedEvent, 0, len(kinds))
+	for _, kind := range kinds {
+		if err := conn.SetReadDeadline(time.Now().Add(3 * time.Second)); err != nil {
+			t.Fatal(err)
+		}
+		var event receivedEvent
+		frame, payload, err := conn.ReadMessage()
+		if err != nil || frame != websocket.TextMessage || json.Unmarshal(payload, &event) != nil || event.Type != kind || event.WorkspaceID != ws || len(event.Actor) == 0 || len(event.Payload) == 0 {
+			t.Fatalf("frame = %d %s (%v), want %s in %s", frame, payload, err, kind, ws)
+		}
+		out = append(out, event)
+	}
+	return out
+}
+
+func sameRealtimeJSON(t *testing.T, a, b []byte) {
+	t.Helper()
+	var x, y any
+	if json.Unmarshal(a, &x) != nil || json.Unmarshal(b, &y) != nil || !reflect.DeepEqual(x, y) {
+		t.Fatalf("JSON differs\n%s\n%s", a, b)
+	}
+}
+
+func TestIssueLifecycleEventsArriveAfterCommit(t *testing.T) {
+	f := newIssueFixture(t)
+	conn := openRealtime(t, f.projectFixture)
+	path, created := f.create(t, `{"title":"Before"}`)
+	events := expectRealtime(t, conn, f.ws, "issue:created", "activity:created")
+	resp, body := f.request(t, "GET", path, "")
+	if resp.StatusCode != 200 {
+		t.Fatal(body)
+	}
+	sameRealtimeJSON(t, events[0].Payload, []byte(body))
+	sameRealtimeJSON(t, events[0].Actor, created["creator"])
+	sameRealtimeJSON(t, events[1].Payload, []byte(fmt.Sprintf(`{"issue_id":%s}`, created["id"])))
+	f.write(t, "PATCH", path, `{"title":"After","revision":1}`, 200)
+	expectRealtime(t, conn, f.ws, "issue:updated", "activity:created")
+	resp, body = f.request(t, "DELETE", path, "")
+	if resp.StatusCode != 204 {
+		t.Fatal(body)
+	}
+	expectRealtime(t, conn, f.ws, "issue:deleted")
+}
+
+func TestFailedWritePublishesNothing(t *testing.T) {
+	f := newIssueFixture(t)
+	path, _ := f.create(t, `{"title":"Before"}`)
+	f.write(t, "PATCH", path, `{"title":"After","revision":1}`, 200)
+	conn := openRealtime(t, f.projectFixture)
+	resp, body := f.request(t, "PATCH", path, `{"title":"Stale","revision":1}`)
+	assertStatusError(t, resp, body, 409, "stale_revision", "")
+	resp, body = f.request(t, "PATCH", path, `{"priority":"invalid"}`)
+	assertStatusError(t, resp, body, 400, "validation", "priority")
+	member, _ := f.member(t, f.ws, "realtime-denied@example.com", "member")
+	resp, body = issueFixture{member}.request(t, "DELETE", path, "")
+	assertStatusError(t, resp, body, 403, "forbidden", "")
+	f.write(t, "PATCH", path, `{"title":"After","revision":2}`, 200)
+	f.write(t, "PATCH", path, `{"description":"Sentinel","revision":2}`, 200)
+	events := expectRealtime(t, conn, f.ws, "issue:updated", "activity:created")
+	if !strings.Contains(string(events[0].Payload), "Sentinel") {
+		t.Fatalf("an event from an earlier write arrived: %s", events[0].Payload)
+	}
+}
+
+func realtimeRequest(t *testing.T, f projectFixture, method, path, data string, status int) string {
+	t.Helper()
+	resp, body := workspaceResourceRequest(t, f.client, f.server, f.ws, f.csrf, method, path, data)
+	if resp.StatusCode != status {
+		t.Fatalf("%s %s = %d %s, want %d", method, path, resp.StatusCode, body, status)
+	}
+	return body
+}
+
+func expectPayload(t *testing.T, conn *websocket.Conn, ws uuid.UUID, kind, payload string) {
+	t.Helper()
+	sameRealtimeJSON(t, expectRealtime(t, conn, ws, kind)[0].Payload, []byte(payload))
+}
+
+func TestUpgradeConnectionLimit(t *testing.T) {
+	f := newProjectFixture(t)
+	var first *websocket.Conn
+	for range 20 {
+		conn := openRealtime(t, f)
+		if first == nil {
+			first = conn
+		}
+	}
+	rejectedRealtime(t, f, f.ws.String(), realtimeOrigin, "", 429, `{"error":{"code":"rate_limited","message":"too many realtime connections"}}`)
+	rejectedRealtime(t, f, f.ws.String(), "https://forbidden.example", "", 403, forbiddenRealtime)
+	other, _ := f.member(t, f.ws, "realtime-cap@example.com", "member")
+	otherConn := openRealtime(t, other)
+	secondWorkspace := f
+	secondWorkspace.ws = f.otherWorkspace(t)
+	secondConn := openRealtime(t, secondWorkspace)
+	first.Close()
+	waitRealtimeCount(t, f, 21)
+	openRealtime(t, f)
+	otherConn.Close()
+	secondConn.Close()
+	f.server.Realtime.Close()
+	waitRealtimeCount(t, f, 0)
+}
+
+func waitRealtimeCount(t *testing.T, f projectFixture, want int) {
+	t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	for n := f.server.Realtime.Count(); n != want; n = f.server.Realtime.Count() {
+		if time.Now().After(deadline) {
+			t.Fatalf("connections = %d, want %d", n, want)
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+func realtimeClose(t *testing.T, conn *websocket.Conn, code int) {
+	t.Helper()
+	_ = conn.SetReadDeadline(time.Now().Add(3 * time.Second))
+	_, frame, err := conn.ReadMessage()
+	if !websocket.IsCloseError(err, code) {
+		t.Fatalf("received %s (%v), want close code %d", frame, err, code)
+	}
+}
+
+func TestUpgradeAllowsConfiguredOriginAndRejectsRepeatedOrigin(t *testing.T) {
+	const allowed = "https://app.example:8043"
+	s := testutil.NewServer(t, testutil.WithConfig(func(c *config.Config) {
+		c.AllowedOrigins = []string{allowed}
+	}))
+	client, csrf := loginClient(t, s)
+	f := projectFixture{s, client, csrf, createStatusWorkspace(t, s, client, csrf)}
+	if _, resp, err := dialRealtime(t, f, f.ws.String(), allowed, ""); err != nil {
+		t.Fatalf("allowed upgrade: %v (%v)", err, resp)
+	}
+	rejectedRealtime(t, f, f.ws.String(), "https://app.example", "", 403, forbiddenRealtime)
+	rejectedRealtime(t, f, f.ws.String(), allowed+", "+realtimeOrigin, "", 403, forbiddenRealtime)
+}
+
+func TestUpgradeClosesExpiredCredentials(t *testing.T) {
+	f := newIssueFixture(t)
+	cookie := openRealtime(t, f.projectFixture)
+	token := createAccessToken(t, f.server, f.client, f.csrf, `{"name":"Realtime","expires_in_days":30}`)
+	bearer, resp, err := dialRealtime(t, f.projectFixture, f.ws.String(), "", token.Token)
+	if err != nil {
+		t.Fatalf("upgrade: %v (%v)", err, resp)
+	}
+	f.server.Clock.Advance(31 * 24 * time.Hour)
+	// Drive the next send with the injected time already past both credentials.
+	f.server.Realtime.Publish(f.ws, nil, []byte("{}"))
+	realtimeClose(t, cookie, 4401)
+	realtimeClose(t, bearer, 4401)
+	waitRealtimeCount(t, f.projectFixture, 0)
+}
+
+func TestUpgradeClosesIdleExpiredSession(t *testing.T) {
+	var secret []byte
+	s := testutil.NewServer(t, testutil.WithConfig(func(c *config.Config) {
+		secret = c.JWTSecret
+	}))
+	client, csrf := loginClient(t, s)
+	f := projectFixture{s, client, csrf, createStatusWorkspace(t, s, client, csrf)}
+	var userID uuid.UUID
+	if err := s.Pool.QueryRow(t.Context(), "SELECT user_id FROM members WHERE workspace_id = $1 AND role = 'owner'", f.ws).Scan(&userID); err != nil {
+		t.Fatal(err)
+	}
+	shortSession, err := auth.SignSession(secret, userID, s.Clock.Now(), 500*time.Millisecond)
+	if err != nil {
+		t.Fatal(err)
+	}
+	app, err := url.Parse(s.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Keep the cookie jar independent of the signed session's injected expiry.
+	client.Jar.SetCookies(app, []*http.Cookie{{Name: middleware.SessionCookieName, Value: shortSession, Path: "/"}})
+	conn := openRealtime(t, f)
+	s.Clock.Advance(time.Second)
+	realtimeClose(t, conn, 4401)
+	waitRealtimeCount(t, f, 0)
+}
+
+func TestUpgradeInboundLimitAndShutdown(t *testing.T) {
+	f := newProjectFixture(t)
+	conn := openRealtime(t, f)
+	if err := conn.WriteMessage(websocket.TextMessage, []byte("ignored")); err != nil {
+		t.Fatal(err)
+	}
+	f.create(t, `{"name":"Still connected"}`)
+	expectRealtime(t, conn, f.ws, "project:created")
+	if err := conn.WriteMessage(websocket.BinaryMessage, make([]byte, 4097)); err != nil {
+		t.Fatal(err)
+	}
+	realtimeClose(t, conn, websocket.CloseMessageTooBig)
+	waitRealtimeCount(t, f, 0)
+	conn = openRealtime(t, f)
+	f.server.Realtime.Close()
+	realtimeClose(t, conn, websocket.CloseGoingAway)
+	waitRealtimeCount(t, f, 0)
+}
+
+func TestCommentAndActivityEvents(t *testing.T) {
+	f := newIssueFixture(t)
+	path, issue := f.create(t, `{"title":"Issue"}`)
+	conn := openRealtime(t, f.projectFixture)
+	file := uploadAttachment(t, f.projectFixture, "example.txt", []byte("attached"))
+	root := f.write(t, "POST", path+"/comments", fmt.Sprintf(`{"body":"Root","attachment_ids":[%q]}`, file), 201)
+	rootURL := "/api/comments/" + strings.Trim(string(root["id"]), `"`)
+	assertComment := func(kind string) {
+		t.Helper()
+		event := expectRealtime(t, conn, f.ws, kind)[0]
+		list := f.write(t, "GET", path+"/comments", "", 200)
+		var rows []json.RawMessage
+		if err := json.Unmarshal(list["comments"], &rows); err != nil || len(rows) != 1 {
+			t.Fatalf("comment list = %s (%v)", list["comments"], err)
+		}
+		sameRealtimeJSON(t, event.Payload, rows[0])
+	}
+	assertComment("comment:created")
+	realtimeRequest(t, f.projectFixture, "PATCH", rootURL, `{"body":"Root","revision":1}`, 200)
+	realtimeRequest(t, f.projectFixture, "PATCH", rootURL, `{"body":"Edited","revision":1}`, 200)
+	assertComment("comment:updated")
+	reply := f.write(t, "POST", path+"/comments", fmt.Sprintf(`{"body":"Reply","reply_to_id":%s}`, root["id"]), 201)
+	expectRealtime(t, conn, f.ws, "comment:created")
+	realtimeRequest(t, f.projectFixture, "DELETE", rootURL, "", 204)
+	expectPayload(t, conn, f.ws, "comment:deleted", fmt.Sprintf(`{"id":%s,"issue_id":%s,"placeholder":true}`, root["id"], issue["id"]))
+	realtimeRequest(t, f.projectFixture, "DELETE", "/api/comments/"+strings.Trim(string(reply["id"]), `"`), "", 204)
+	for _, id := range []json.RawMessage{reply["id"], root["id"]} {
+		expectPayload(t, conn, f.ws, "comment:deleted", fmt.Sprintf(`{"id":%s,"issue_id":%s,"placeholder":false}`, id, issue["id"]))
+	}
+	f.write(t, "PATCH", path, `{"priority":"urgent"}`, 200)
+	expectRealtime(t, conn, f.ws, "issue:updated", "activity:created")
+}
+
+func TestPinEventIsPrivate(t *testing.T) {
+	f := newIssueFixture(t)
+	path, issue := f.create(t, `{"title":"Pin"}`)
+	_, project := f.projectFixture.create(t, `{"name":"Project"}`)
+	member, _ := f.member(t, f.ws, "realtime-pin@example.com", "member")
+	first := openRealtime(t, f.projectFixture)
+	second := openRealtime(t, f.projectFixture)
+	other := openRealtime(t, member)
+	pins := pinFixture{f.projectFixture}
+	expectPrivate := func() {
+		t.Helper()
+		for _, conn := range []*websocket.Conn{first, second} {
+			expectPayload(t, conn, f.ws, "pin:changed", "{}")
+		}
+	}
+	a := pins.create(t, "issue", issue["id"])
+	expectPrivate()
+	b := pins.create(t, "project", project["id"])
+	expectPrivate()
+	for _, ids := range []string{fmt.Sprintf("%s,%s", a["id"], b["id"]), fmt.Sprintf("%s,%s", b["id"], a["id"])} {
+		realtimeRequest(t, f.projectFixture, "PUT", "/api/pins/order", `{"ids":[`+ids+`]}`, 200)
+	}
+	expectPrivate()
+	realtimeRequest(t, f.projectFixture, "DELETE", "/api/pins/project/"+strings.Trim(string(project["id"]), `"`), "", 204)
+	expectPrivate()
+	realtimeRequest(t, f.projectFixture, "DELETE", "/api/issues"+path, "", 204)
+	f.projectFixture.create(t, `{"name":"Sentinel"}`)
+	for _, conn := range []*websocket.Conn{first, second, other} {
+		expectRealtime(t, conn, f.ws, "issue:deleted", "project:created")
+	}
+}
+
+func TestStatusAndWorkflowEventsCarryNoRows(t *testing.T) {
+	f := newIssueFixture(t)
+	conn := openRealtime(t, f.projectFixture)
+	for _, step := range []struct {
+		method, path, body string
+		status             int
+		events             []string
+	}{
+		{"POST", "/api/statuses", `{"name":"QA","category":"started"}`, 201, []string{"issue_status:changed", "issue_workflow:changed"}},
+		{"PATCH", "/api/statuses/qa", `{"name":"Verify"}`, 200, []string{"issue_status:changed"}},
+		{"PATCH", "/api/statuses/qa", `{"color":"#ff0000"}`, 200, []string{"issue_status:changed"}},
+		{"PATCH", "/api/statuses/qa", `{"color":"#FF0000"}`, 200, nil},
+		{"PUT", "/api/statuses/order", `{"category":"started","keys":["qa","in_progress","in_review","blocked"]}`, 204, []string{"issue_status:changed"}},
+		{"DELETE", "/api/statuses/qa", "", 204, []string{"issue_status:changed", "issue_workflow:changed"}},
+	} {
+		realtimeRequest(t, f.projectFixture, step.method, step.path, step.body, step.status)
+		for _, event := range step.events {
+			expectPayload(t, conn, f.ws, event, "{}")
+		}
+	}
+	workflow := remapTarget(t, f, workflowBody)
+	expectPayload(t, conn, f.ws, "issue_workflow:changed", "{}")
+	path := "/api/workflows/" + workflow
+	realtimeRequest(t, f.projectFixture, "PUT", path, workflowBody, 200)
+	realtimeRequest(t, f.projectFixture, "PUT", path, strings.Replace(workflowBody, "For releases", "Updated", 1), 200)
+	expectPayload(t, conn, f.ws, "issue_workflow:changed", "{}")
+	realtimeRequest(t, f.projectFixture, "DELETE", path, "", 204)
+	expectPayload(t, conn, f.ws, "issue_workflow:changed", "{}")
+	f.create(t, `{"title":"Sentinel"}`)
+	expectRealtime(t, conn, f.ws, "issue:created", "activity:created")
+}
+
+func TestRebalanceEmitsPositionsChanged(t *testing.T) {
+	f := newIssueFixture(t)
+	f.create(t, `{"title":"Crowded","status_key":"in_progress"}`)
+	card, _ := f.create(t, `{"title":"Card"}`)
+	if _, err := f.server.Pool.Exec(t.Context(), "UPDATE issues SET position = -1e30 WHERE workspace_id = $1 AND status_key = 'in_progress'", f.ws); err != nil {
+		t.Fatal(err)
+	}
+	conn := openRealtime(t, f.projectFixture)
+	row := f.move(t, card, "in_progress", "", "")
+	issueField(t, row, "rebalanced", "true")
+	update := expectRealtime(t, conn, f.ws, "issue:updated", "activity:created")[0]
+	resp, body := f.request(t, "GET", card, "")
+	if resp.StatusCode != 200 {
+		t.Fatal(body)
+	}
+	sameRealtimeJSON(t, update.Payload, []byte(body))
+	expectPayload(t, conn, f.ws, "issue_positions:changed", `{"status_key":"in_progress"}`)
+	f.move(t, card, "in_progress", "", "")
+	f.create(t, `{"title":"Sentinel"}`)
+	expectRealtime(t, conn, f.ws, "issue:created", "activity:created")
+}
+
+func TestRealtimeProjectAndResourceWrites(t *testing.T) {
+	f := newIssueFixture(t)
+	conn := openRealtime(t, f.projectFixture)
+	project, row := f.projectFixture.create(t, `{"name":"Project"}`)
+	path := "/api/projects" + project
+	expectPayload(t, conn, f.ws, "project:created", realtimeRequest(t, f.projectFixture, "GET", path, "", 200))
+	projectCard(t, f, project[1:], "done")
+	expectRealtime(t, conn, f.ws, "issue:created", "activity:created")
+	realtimeRequest(t, f.projectFixture, "PATCH", path, `{"name":"Updated"}`, 200)
+	expectPayload(t, conn, f.ws, "project:updated", realtimeRequest(t, f.projectFixture, "GET", path, "", 200))
+	body := realtimeRequest(t, f.projectFixture, "POST", path+"/resources", `{"kind":"repository","ref":{"url":"https://example.com/team/repo"},"label":"Source"}`, 201)
+	var resource struct{ ID uuid.UUID }
+	if err := json.Unmarshal([]byte(body), &resource); err != nil {
+		t.Fatal(err)
+	}
+	payload := fmt.Sprintf(`{"project_id":%s}`, row["id"])
+	expectPayload(t, conn, f.ws, "project_resource:changed", payload)
+	resourcePath := path + "/resources/" + resource.ID.String()
+	realtimeRequest(t, f.projectFixture, "PATCH", resourcePath, `{"label":"Repo"}`, 200)
+	expectPayload(t, conn, f.ws, "project_resource:changed", payload)
+	realtimeRequest(t, f.projectFixture, "DELETE", resourcePath, "", 204)
+	expectPayload(t, conn, f.ws, "project_resource:changed", payload)
+	realtimeRequest(t, f.projectFixture, "DELETE", path, "", 204)
+	expectPayload(t, conn, f.ws, "project:deleted", fmt.Sprintf(`{"id":%s}`, row["id"]))
+	f.create(t, `{"title":"Sentinel"}`)
+	expectRealtime(t, conn, f.ws, "issue:created", "activity:created")
+}
+
+func TestRealtimeIssueAttachmentWrites(t *testing.T) {
+	f := newIssueFixture(t)
+	path, issue := f.create(t, `{"title":"Issue"}`)
+	conn := openRealtime(t, f.projectFixture)
+	orphan := uploadAttachment(t, f.projectFixture, "orphan.txt", []byte("unbound"))
+	realtimeRequest(t, f.projectFixture, "DELETE", "/api/attachments/"+orphan, "", 204)
+	file := uploadAttachment(t, f.projectFixture, "file.txt", []byte("attached"))
+	f.write(t, "PATCH", path, fmt.Sprintf(`{"description_attachment_ids":[%q],"revision":1}`, file), 200)
+	expectPayload(t, conn, f.ws, "issue:updated", realtimeRequest(t, f.projectFixture, "GET", "/api/issues"+path, "", 200))
+	payload := fmt.Sprintf(`{"issue_id":%s}`, issue["id"])
+	expectPayload(t, conn, f.ws, "issue_attachments:changed", payload)
+	f.write(t, "PATCH", path, fmt.Sprintf(`{"description_attachment_ids":[%q],"revision":2}`, file), 200)
+	realtimeRequest(t, f.projectFixture, "DELETE", "/api/attachments/"+file, "", 204)
+	expectPayload(t, conn, f.ws, "issue_attachments:changed", payload)
+}
+
+func TestRealtimeWorkflowRemapWrites(t *testing.T) {
+	for _, editing := range []bool{false, true} {
+		for _, count := range []int{50, 51} {
+			t.Run(fmt.Sprintf("edit=%t/count=%d", editing, count), func(t *testing.T) {
+				f := newIssueFixture(t)
+				var project, workflow string
+				if editing {
+					project, workflow = f.projectWithWorkflow(t, workflowBody)
+				} else {
+					path, _ := f.projectFixture.create(t, `{"name":"Project"}`)
+					project = path[1:]
+					workflow = remapTarget(t, f, replacementWorkflowBody)
+				}
+				moved := make(map[string]bool)
+				for range count {
+					moved[projectCard(t, f, project, "in_review")] = true
+				}
+				f.create(t, `{"title":"Destination card","status_key":"done"}`)
+				if _, err := f.server.Pool.Exec(t.Context(), "UPDATE issues SET position = -1e30 WHERE workspace_id = $1 AND status_key = 'done'", f.ws); err != nil {
+					t.Fatal(err)
+				}
+				conn := openRealtime(t, f.projectFixture)
+				if editing {
+					body := strings.TrimSuffix(replacementWorkflowBody, "}") + `,"remap":{"in_review":"done"}}`
+					realtimeRequest(t, f.projectFixture, "PUT", "/api/workflows/"+workflow, body, 200)
+					expectPayload(t, conn, f.ws, "issue_workflow:changed", "{}")
+				} else {
+					path := "/api/projects/" + project
+					body := switchBody(workflow, `{"in_review":"done","blocked":"todo"}`)
+					realtimeRequest(t, f.projectFixture, "PUT", path+"/workflow", body, 200)
+					realtimeRequest(t, f.projectFixture, "PUT", path+"/workflow", body, 200)
+					expectPayload(t, conn, f.ws, "project:updated", realtimeRequest(t, f.projectFixture, "GET", path, "", 200))
+				}
+				for _, status := range []string{"done", "in_review"} {
+					expectPayload(t, conn, f.ws, "issue_positions:changed", fmt.Sprintf(`{"status_key":%q}`, status))
+				}
+				if count == 50 {
+					kinds := make([]string, count)
+					for i := range kinds {
+						kinds[i] = "issue:updated"
+					}
+					for i, event := range expectRealtime(t, conn, f.ws, kinds...) {
+						var row struct {
+							ID     uuid.UUID
+							Status string `json:"status_key"`
+						}
+						if err := json.Unmarshal(event.Payload, &row); err != nil || row.Status != "done" || !moved["/"+row.ID.String()] {
+							t.Fatalf("unexpected moved issue: %s (%v)", event.Payload, err)
+						}
+						delete(moved, "/"+row.ID.String())
+						if i == 0 {
+							expect := realtimeRequest(t, f.projectFixture, "GET", "/api/issues/"+row.ID.String(), "", 200)
+							sameRealtimeJSON(t, event.Payload, []byte(expect))
+						}
+					}
+				}
+				f.create(t, `{"title":"Sentinel"}`)
+				expectRealtime(t, conn, f.ws, "issue:created", "activity:created")
+			})
+		}
+	}
+}
+
+func TestRealtimeIssueDeleteDetachesChildren(t *testing.T) {
+	for _, count := range []int{1, 51} {
+		t.Run(fmt.Sprint(count), func(t *testing.T) {
+			f := newIssueFixture(t)
+			parent, parentRow := f.create(t, `{"title":"Parent"}`)
+			var child string
+			for i := range count {
+				status := "todo"
+				if i%2 == 1 {
+					status = "done"
+				}
+				child, _ = f.create(t, fmt.Sprintf(`{"title":"Child","parent_id":%s,"status_key":%q}`, parentRow["id"], status))
+			}
+			conn := openRealtime(t, f.projectFixture)
+			realtimeRequest(t, f.projectFixture, "DELETE", "/api/issues"+parent, "", 204)
+			expectPayload(t, conn, f.ws, "issue:deleted", fmt.Sprintf(`{"id":%s}`, parentRow["id"]))
+			if count == 1 {
+				expectPayload(t, conn, f.ws, "issue:updated", realtimeRequest(t, f.projectFixture, "GET", "/api/issues"+child, "", 200))
+			} else {
+				expectPayload(t, conn, f.ws, "issue_positions:changed", `{"status_key":"done"}`)
+				expectPayload(t, conn, f.ws, "issue_positions:changed", `{"status_key":"todo"}`)
+			}
+			f.create(t, `{"title":"Sentinel"}`)
+			expectRealtime(t, conn, f.ws, "issue:created", "activity:created")
+		})
+	}
+}

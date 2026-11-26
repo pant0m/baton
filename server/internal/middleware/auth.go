@@ -32,17 +32,19 @@ var accessTokenPattern = regexp.MustCompile(`^bat_[0-9a-f]{40}$`)
 type authContextKey struct{}
 
 type identity struct {
-	user   db.User
-	method string
-	token  db.AccessToken
+	user      db.User
+	method    string
+	token     db.AccessToken
+	expiresAt time.Time
 }
 
 type Deps struct {
-	Account *service.AccountService
-	Tokens  *service.TokenService
-	Config  config.Config
-	Now     func() time.Time
-	Logger  *slog.Logger
+	Account            *service.AccountService
+	Tokens             *service.TokenService
+	Config             config.Config
+	Now                func() time.Time
+	Logger             *slog.Logger
+	SkipSessionRenewal bool
 }
 
 func UserFrom(ctx context.Context) (db.User, bool) {
@@ -58,6 +60,11 @@ func AuthMethodFrom(ctx context.Context) string {
 func AccessTokenFrom(ctx context.Context) (db.AccessToken, bool) {
 	authenticated, _ := ctx.Value(authContextKey{}).(identity)
 	return authenticated.token, authenticated.method == tokenAuth
+}
+
+func AuthExpiryFrom(ctx context.Context) time.Time {
+	authenticated, _ := ctx.Value(authContextKey{}).(identity)
+	return authenticated.expiresAt
 }
 
 func RequireUser(deps Deps) func(http.Handler) http.Handler {
@@ -100,7 +107,7 @@ func RequireUser(deps Deps) func(http.Handler) http.Handler {
 				httpresponse.Error(w, http.StatusInternalServerError, "internal", "internal error", "")
 				return
 			}
-			if expiresAt.Sub(now) < deps.Config.AuthTokenTTL/2 {
+			if !deps.SkipSessionRenewal && expiresAt.Sub(now) < deps.Config.AuthTokenTTL/2 {
 				token, err := auth.SignSession(deps.Config.JWTSecret, user.ID, now, deps.Config.AuthTokenTTL)
 				if err != nil {
 					deps.Logger.Error("renew session", "error", err)
@@ -122,7 +129,7 @@ func RequireUser(deps Deps) func(http.Handler) http.Handler {
 				SetAuthCookie(w, deps.Config, CSRFCookieName, csrfToken, now)
 			}
 
-			ctx := context.WithValue(r.Context(), authContextKey{}, identity{user: user, method: cookieAuth})
+			ctx := context.WithValue(r.Context(), authContextKey{}, identity{user: user, method: cookieAuth, expiresAt: expiresAt})
 			next.ServeHTTP(w, r.WithContext(service.WithMemberActor(ctx, user.ID)))
 		})
 	}
@@ -169,7 +176,7 @@ func (deps Deps) requireToken(w http.ResponseWriter, r *http.Request, next http.
 	}()
 	defer func() { <-done }()
 
-	ctx := context.WithValue(r.Context(), authContextKey{}, identity{user: user, method: tokenAuth, token: token})
+	ctx := context.WithValue(r.Context(), authContextKey{}, identity{user: user, method: tokenAuth, token: token, expiresAt: token.ExpiresAt.Time})
 	next.ServeHTTP(w, r.WithContext(service.WithMemberActor(ctx, user.ID)))
 }
 

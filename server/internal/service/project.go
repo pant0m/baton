@@ -47,6 +47,7 @@ type ProjectInput struct {
 type ProjectDeletedHook func(ctx context.Context, tx pgx.Tx, workspaceID, projectID uuid.UUID) error
 
 type ProjectService struct {
+	eventSource
 	pool             *pgxpool.Pool
 	queries          *db.Queries
 	now              func() time.Time
@@ -128,6 +129,7 @@ func (s *ProjectService) Create(ctx context.Context, wsID, actor uuid.UUID, in P
 	if err != nil {
 		return Project{}, err
 	}
+	s.publish(wsID, Actor{Type: "member", ID: actor}, EventProjectCreated, project)
 	return project, nil
 }
 
@@ -136,12 +138,14 @@ func (s *ProjectService) Update(ctx context.Context, wsID, id uuid.UUID, in Proj
 		return Project{}, err
 	}
 	var project Project
+	var changed bool
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
 		row, err := lockProject(ctx, q, wsID, id)
 		if err != nil {
 			return err
 		}
+		before := row
 		applyProjectInput(&row, in)
 		if err := validateProjectDates(row.StartDate, row.TargetDate); err != nil {
 			return err
@@ -149,6 +153,7 @@ func (s *ProjectService) Update(ctx context.Context, wsID, id uuid.UUID, in Proj
 		if err := validateProjectLead(ctx, q, wsID, in); err != nil {
 			return err
 		}
+		changed = row != before
 		updated, err := q.UpdateProject(ctx, db.UpdateProjectParams{
 			WorkspaceID: wsID, ID: id, Name: row.Name, Icon: row.Icon, Description: row.Description,
 			Status: row.Status, Priority: row.Priority, LeadType: row.LeadType, LeadID: row.LeadID,
@@ -163,12 +168,15 @@ func (s *ProjectService) Update(ctx context.Context, wsID, id uuid.UUID, in Proj
 	if err != nil {
 		return Project{}, err
 	}
+	if changed {
+		s.publishByContext(ctx, wsID, EventProjectUpdated, project)
+	}
 	return project, nil
 }
 
 func (s *ProjectService) Delete(ctx context.Context, wsID, id, actor uuid.UUID, role string) error {
 	ctx = WithMemberActor(ctx, actor)
-	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
 		// Issue writes use the same workspace guard before attaching to a project.
 		if _, err := q.LockWorkspaceForWrite(ctx, wsID); err != nil {
@@ -194,6 +202,10 @@ func (s *ProjectService) Delete(ctx context.Context, wsID, id, actor uuid.UUID, 
 		}
 		return nil
 	})
+	if err == nil {
+		s.publishByContext(ctx, wsID, EventProjectDeleted, id)
+	}
+	return err
 }
 
 func lockProject(ctx context.Context, q *db.Queries, wsID, id uuid.UUID) (db.Project, error) {

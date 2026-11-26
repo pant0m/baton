@@ -41,7 +41,7 @@ UPDATE issue_statuses SET name = $3, color = $4, updated_at = $5
 WHERE workspace_id = $1 AND key = $2 AND archived_at IS NULL
 RETURNING *;
 
--- name: ReorderIssueStatuses :exec
+-- name: ReorderIssueStatuses :execrows
 UPDATE issue_statuses AS s SET position = ordered.ordinality - 1, updated_at = @updated_at
 FROM unnest(@keys::text[]) WITH ORDINALITY AS ordered(key, ordinality)
 WHERE s.workspace_id = @workspace_id AND s.category = @category AND s.archived_at IS NULL

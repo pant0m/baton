@@ -35,7 +35,7 @@ DELETE FROM pins
 WHERE workspace_id = $1 AND user_id = $2 AND item_type = $3 AND item_id = $4;
 
 -- name: ListPinIDs :many
-SELECT pin.id FROM pins pin
+SELECT pin.id, pin.position FROM pins pin
 LEFT JOIN issues i ON pin.item_type = 'issue' AND i.workspace_id = pin.workspace_id AND i.id = pin.item_id
 LEFT JOIN projects p ON pin.item_type = 'project' AND p.workspace_id = pin.workspace_id AND p.id = pin.item_id
 WHERE pin.workspace_id = $1 AND pin.user_id = $2 AND (i.id IS NOT NULL OR p.id IS NOT NULL);

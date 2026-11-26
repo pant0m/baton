@@ -31,10 +31,13 @@ func TestOrphanSweepRemovesOnlyOldUnbound(t *testing.T) {
 	now := time.Date(2026, 11, 27, 12, 0, 0, 0, time.UTC)
 	clock := func() time.Time { return now }
 	s := service.NewAttachmentService(f.pool, q, files, clock, slog.Default())
+	publisher := new(testutil.RecordingPublisher)
+	s.SetPublisher(publisher)
 	actor := service.Actor{Type: "member", ID: f.owner}
 	uploadAt := func(hoursAgo time.Duration) db.Attachment {
 		t.Helper()
 		s := service.NewAttachmentService(f.pool, q, files, func() time.Time { return now.Add(-hoursAgo) }, slog.Default())
+		s.SetPublisher(publisher)
 		row, err := s.Upload(t.Context(), f.ws, actor, "upload.txt", strings.NewReader("file"), 1000)
 		if err != nil {
 			t.Fatal(err)
@@ -81,6 +84,9 @@ func TestOrphanSweepRemovesOnlyOldUnbound(t *testing.T) {
 	}
 	if err := s.Drain(t.Context()); err != nil {
 		t.Fatal(err)
+	}
+	if events := publisher.Drain(); len(events) != 0 {
+		t.Fatalf("uploads or attachment maintenance published %v", events)
 	}
 	for _, path := range []string{old.StorageKey, key + ".upload"} {
 		if _, err := os.Stat(filepath.Join(dir, path)); !errors.Is(err, os.ErrNotExist) {
