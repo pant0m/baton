@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -42,7 +43,7 @@ func createUser(t *testing.T, q *db.Queries, email string) db.User {
 	return user
 }
 
-func createToken(t *testing.T, q *db.Queries, userID pgtype.UUID, hash string, expiresAt pgtype.Timestamptz) db.AccessToken {
+func createToken(t *testing.T, q *db.Queries, userID uuid.UUID, hash string, expiresAt pgtype.Timestamptz) db.AccessToken {
 	t.Helper()
 	token, err := q.CreateAccessToken(t.Context(), db.CreateAccessTokenParams{
 		UserID:      userID,
@@ -178,7 +179,7 @@ func (c codes) create(email string, age time.Duration, expiresAt time.Time) db.V
 	code, err := c.q.CreateVerificationCode(c.t.Context(), db.CreateVerificationCodeParams{
 		Email:     email,
 		CodeHash:  "hash",
-		ExpiresAt: timestamp(expiresAt),
+		ExpiresAt: expiresAt,
 	})
 	if err != nil {
 		c.t.Fatalf("create verification code for %s: %v", email, err)
@@ -195,7 +196,7 @@ func (c codes) latestUsable(email string) (db.VerificationCode, error) {
 	c.t.Helper()
 	return c.q.GetLatestUsableVerificationCode(c.t.Context(), db.GetLatestUsableVerificationCodeParams{
 		Email: email,
-		Now:   timestamp(now),
+		Now:   now,
 	})
 }
 

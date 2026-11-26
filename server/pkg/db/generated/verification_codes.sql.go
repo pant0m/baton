@@ -7,8 +7,9 @@ package db
 
 import (
 	"context"
+	"time"
 
-	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/google/uuid"
 )
 
 const consumeVerificationCode = `-- name: ConsumeVerificationCode :exec
@@ -17,7 +18,7 @@ SET consumed_at = now()
 WHERE id = $1
 `
 
-func (q *Queries) ConsumeVerificationCode(ctx context.Context, id pgtype.UUID) error {
+func (q *Queries) ConsumeVerificationCode(ctx context.Context, id uuid.UUID) error {
 	_, err := q.db.Exec(ctx, consumeVerificationCode, id)
 	return err
 }
@@ -29,9 +30,9 @@ RETURNING id, email, code_hash, expires_at, attempts, consumed_at, invalidated_a
 `
 
 type CreateVerificationCodeParams struct {
-	Email     string             `json:"email"`
-	CodeHash  string             `json:"code_hash"`
-	ExpiresAt pgtype.Timestamptz `json:"expires_at"`
+	Email     string    `json:"email"`
+	CodeHash  string    `json:"code_hash"`
+	ExpiresAt time.Time `json:"expires_at"`
 }
 
 func (q *Queries) CreateVerificationCode(ctx context.Context, arg CreateVerificationCodeParams) (VerificationCode, error) {
@@ -62,8 +63,8 @@ FOR UPDATE
 `
 
 type GetLatestUsableVerificationCodeParams struct {
-	Email string             `json:"email"`
-	Now   pgtype.Timestamptz `json:"now"`
+	Email string    `json:"email"`
+	Now   time.Time `json:"now"`
 }
 
 func (q *Queries) GetLatestUsableVerificationCode(ctx context.Context, arg GetLatestUsableVerificationCodeParams) (VerificationCode, error) {
@@ -88,7 +89,7 @@ SET attempts = attempts + 1
 WHERE id = $1
 `
 
-func (q *Queries) IncrementVerificationAttempts(ctx context.Context, id pgtype.UUID) error {
+func (q *Queries) IncrementVerificationAttempts(ctx context.Context, id uuid.UUID) error {
 	_, err := q.db.Exec(ctx, incrementVerificationAttempts, id)
 	return err
 }

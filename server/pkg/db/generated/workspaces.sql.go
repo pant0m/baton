@@ -7,8 +7,9 @@ package db
 
 import (
 	"context"
+	"time"
 
-	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/google/uuid"
 )
 
 const createWorkspace = `-- name: CreateWorkspace :one
@@ -41,7 +42,7 @@ SELECT id, name, slug, issue_prefix, created_at FROM workspaces
 WHERE id = $1
 `
 
-func (q *Queries) GetWorkspaceByID(ctx context.Context, id pgtype.UUID) (Workspace, error) {
+func (q *Queries) GetWorkspaceByID(ctx context.Context, id uuid.UUID) (Workspace, error) {
 	row := q.db.QueryRow(ctx, getWorkspaceByID, id)
 	var i Workspace
 	err := row.Scan(
@@ -81,15 +82,15 @@ ORDER BY w.created_at, w.id
 `
 
 type ListWorkspacesForUserRow struct {
-	ID          pgtype.UUID        `json:"id"`
-	Name        string             `json:"name"`
-	Slug        string             `json:"slug"`
-	IssuePrefix string             `json:"issue_prefix"`
-	CreatedAt   pgtype.Timestamptz `json:"created_at"`
-	Role        string             `json:"role"`
+	ID          uuid.UUID `json:"id"`
+	Name        string    `json:"name"`
+	Slug        string    `json:"slug"`
+	IssuePrefix string    `json:"issue_prefix"`
+	CreatedAt   time.Time `json:"created_at"`
+	Role        string    `json:"role"`
 }
 
-func (q *Queries) ListWorkspacesForUser(ctx context.Context, userID pgtype.UUID) ([]ListWorkspacesForUserRow, error) {
+func (q *Queries) ListWorkspacesForUser(ctx context.Context, userID uuid.UUID) ([]ListWorkspacesForUserRow, error) {
 	rows, err := q.db.Query(ctx, listWorkspacesForUser, userID)
 	if err != nil {
 		return nil, err

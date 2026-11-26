@@ -8,6 +8,7 @@ package db
 import (
 	"context"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
@@ -18,7 +19,7 @@ RETURNING id, user_id, name, token_hash, token_prefix, expires_at, last_used_at,
 `
 
 type CreateAccessTokenParams struct {
-	UserID      pgtype.UUID        `json:"user_id"`
+	UserID      uuid.UUID          `json:"user_id"`
 	Name        string             `json:"name"`
 	TokenHash   string             `json:"token_hash"`
 	TokenPrefix string             `json:"token_prefix"`
@@ -56,7 +57,7 @@ RETURNING id, user_id, name, token_hash, token_prefix, expires_at, last_used_at,
 `
 
 type ExtendAccessTokenParams struct {
-	ID        pgtype.UUID        `json:"id"`
+	ID        uuid.UUID          `json:"id"`
 	ExpiresAt pgtype.Timestamptz `json:"expires_at"`
 }
 
@@ -113,7 +114,7 @@ WHERE user_id = $1
 ORDER BY created_at DESC, id
 `
 
-func (q *Queries) ListAccessTokensForUser(ctx context.Context, userID pgtype.UUID) ([]AccessToken, error) {
+func (q *Queries) ListAccessTokensForUser(ctx context.Context, userID uuid.UUID) ([]AccessToken, error) {
 	rows, err := q.db.Query(ctx, listAccessTokensForUser, userID)
 	if err != nil {
 		return nil, err
@@ -152,8 +153,8 @@ WHERE id = $1
 `
 
 type RevokeAccessTokenParams struct {
-	ID     pgtype.UUID `json:"id"`
-	UserID pgtype.UUID `json:"user_id"`
+	ID     uuid.UUID `json:"id"`
+	UserID uuid.UUID `json:"user_id"`
 }
 
 func (q *Queries) RevokeAccessToken(ctx context.Context, arg RevokeAccessTokenParams) (int64, error) {
@@ -170,7 +171,7 @@ SET last_used_at = now()
 WHERE id = $1
 `
 
-func (q *Queries) TouchAccessToken(ctx context.Context, id pgtype.UUID) error {
+func (q *Queries) TouchAccessToken(ctx context.Context, id uuid.UUID) error {
 	_, err := q.db.Exec(ctx, touchAccessToken, id)
 	return err
 }
