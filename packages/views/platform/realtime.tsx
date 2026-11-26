@@ -49,17 +49,32 @@ function WorkspaceConnection({ workspaceId, getUrl, WebSocketImpl, children }: R
     }, firstConnectionTimeout);
     let notice: ReturnType<typeof setTimeout> | undefined;
     let retry: ReturnType<typeof setTimeout> | undefined;
+    let unsubscribeSession: (() => void) | undefined;
+    let lastReplacement = -Infinity;
     let socket: ReturnType<typeof createRealtimeSocket>;
     let disposeBatcher: (() => void) | undefined;
     const newBatcher = () => createRealtimeBatcher({ apply: events => applyRealtimeEvents(client, workspaceId, events) });
 
-    async function recheckSession() {
-      const earliestRetry = Date.now() + sessionReconnectDelay;
-      await client.invalidateQueries({ queryKey: authKeys.me, exact: true });
-      if (!active || client.getQueryState(authKeys.me)?.status !== "success") return;
-      retry = setTimeout(() => {
-        if (client.getQueryState(authKeys.me)?.status === "success") connect();
-      }, Math.max(0, earliestRetry - Date.now()));
+    function recheckSession() {
+      const filters = { queryKey: authKeys.me, exact: true };
+      const queries = client.getQueryCache();
+      const session = queries.find(filters);
+      function replaceSocket() {
+        if (!active || session?.state.status !== "success" || session.state.fetchStatus !== "idle") return;
+        unsubscribeSession?.();
+        unsubscribeSession = undefined;
+        lastReplacement = Date.now();
+        connect();
+      }
+
+      unsubscribeSession = queries.subscribe(event => {
+        if (event.query !== session || event.type !== "updated" || event.action.type !== "success" || event.action.manual) return;
+        clearTimeout(retry);
+        const remaining = lastReplacement + sessionReconnectDelay - Date.now();
+        if (remaining > 0) retry = setTimeout(replaceSocket, remaining);
+        else replaceSocket();
+      });
+      void client.invalidateQueries(filters);
     }
 
     function connect() {
@@ -94,7 +109,7 @@ function WorkspaceConnection({ workspaceId, getUrl, WebSocketImpl, children }: R
           }
           if (status === "unauthorized") {
             batcher.dispose();
-            void recheckSession();
+            recheckSession();
           }
         },
       });
@@ -105,6 +120,7 @@ function WorkspaceConnection({ workspaceId, getUrl, WebSocketImpl, children }: R
       active = false;
       clearTimeout(deadline);
       clearTimeout(retry);
+      unsubscribeSession?.();
       clearTimeout(notice);
       disposeBatcher?.();
       socket.close();

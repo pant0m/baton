@@ -1,4 +1,4 @@
-import { ApiError, createApiClient, createMemoryStorage, workKeys, type RealtimeSocketOptions, type RealtimeWebSocket } from "@baton/core";
+import { ApiError, authKeys, createApiClient, createMemoryStorage, workKeys, type RealtimeSocketOptions, type RealtimeWebSocket } from "@baton/core";
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { StrictMode, useState, type ReactNode } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
@@ -218,8 +218,10 @@ test.each(["clean", "failed attempt", "deadline"])("first open resync behavior a
   expect(listPins).toHaveBeenCalledOnce();
   if (firstAttempt === "failed attempt") {
     act(() => socket().disconnect());
-    act(() => vi.advanceTimersByTime(1_200));
+    act(() => vi.advanceTimersByTime(9_999));
     expect(screen.queryByText(t("realtimeDisconnected"))).toBeNull();
+    act(() => vi.advanceTimersByTime(1));
+    expect(screen.getByText(t("realtimeDisconnected"))).toBeTruthy();
   }
   if (firstAttempt === "deadline") {
     act(() => vi.advanceTimersByTime(9_999));
@@ -301,17 +303,46 @@ test("4401 rechecks the session and rate-limits socket replacement after success
   const { client } = mountRealtime("Content", getMe);
   const comments = workKeys.comments(first.id, task.id);
   client.setQueryData(comments, { comments: [] });
-  for (let i = 0; i < 2; i++) {
-    const expired = socket();
-    act(() => expired.onmessage?.(frame(first.id, "comment:deleted", { id: "comment", issue_id: task.id, placeholder: false })));
-    await act(async () => expired.disconnect(4401));
-    expect(getMe).toHaveBeenCalledTimes(i + 1);
-    await act(async () => vi.advanceTimersByTimeAsync(4_999));
-    expect(FakeSocket.active.size).toBe(0);
-    expect(client.getQueryState(comments)?.isInvalidated).toBe(false);
-    await act(async () => vi.advanceTimersByTimeAsync(1));
-    expect(socket()).not.toBe(expired);
+  const expired = socket();
+  act(() => expired.open());
+  act(() => expired.onmessage?.(frame(first.id, "comment:deleted", { id: "comment", issue_id: task.id, placeholder: false })));
+  await act(async () => expired.disconnect(4401));
+  expect(getMe).toHaveBeenCalledOnce();
+  expect(FakeSocket.active.size).toBe(1);
+  const replacement = socket();
+  expect(replacement).not.toBe(expired);
+  expect(client.getQueryState(comments)?.isInvalidated).toBe(false);
+  await act(async () => replacement.open());
+  expect(screen.queryByText(t("realtimeDisconnected"))).toBeNull();
+
+  await act(async () => replacement.disconnect(4401));
+  expect(getMe).toHaveBeenCalledTimes(2);
+  await act(async () => vi.advanceTimersByTimeAsync(4_999));
+  expect(FakeSocket.active.size).toBe(0);
+  await act(async () => vi.advanceTimersByTimeAsync(1));
+  expect(socket()).not.toBe(replacement);
+});
+
+test.each([2, 3])("4401 recovers when the session query succeeds after %i failures", async failures => {
+  vi.useFakeTimers();
+  const getMe = vi.fn().mockResolvedValue(cachedMe);
+  for (let i = 0; i < failures; i++) {
+    getMe.mockRejectedValueOnce(new ApiError("Session check failed", {
+      status: i % 2 ? 503 : 0, code: i % 2 ? "request_failed" : "network",
+    }));
   }
+  const { client } = mountRealtime("Content", getMe);
+  const expired = socket();
+  await act(async () => expired.disconnect(4401));
+  expect(FakeSocket.active.size).toBe(0);
+  await act(async () => vi.runOnlyPendingTimersAsync());
+  expect(getMe).toHaveBeenCalledTimes(3);
+  if (failures === 3) {
+    expect(client.getQueryState(authKeys.me)?.status).toBe("error");
+    expect(FakeSocket.active.size).toBe(0);
+    await act(async () => client.refetchQueries({ queryKey: authKeys.me, exact: true }));
+  }
+  expect(socket()).not.toBe(expired);
 });
 
 test("4401 redirects through the auth guard when the session recheck is unauthorized", async () => {

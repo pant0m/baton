@@ -367,6 +367,8 @@ test("batched issue and position events defer list invalidations until the last 
     event("issue:updated", issue), event("issue_positions:changed", { status_key: "todo" }),
   ]);
   expect(client.getQueryState(options.queryKey)?.isInvalidated).toBe(false);
+  applyRealtimeEvents(client, ws, [event("issue_positions:changed", { status_key: "todo" })]);
+  expect(fetch).toHaveBeenCalledTimes(1);
   respondToFirst(Response.json({ ...issue, rebalanced: false }));
   await one;
   await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));

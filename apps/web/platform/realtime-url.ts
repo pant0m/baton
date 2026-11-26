@@ -18,7 +18,7 @@ function configuredUrl(override: string) {
 
 export function realtimeUrl(location: Pick<Location, "protocol" | "host">, workspaceId: string, override?: string) {
   const protocol = location.protocol === "https:" ? "wss:" : "ws:";
-  const configured = override === undefined ? undefined : configuredUrl(override);
+  const configured = override ? configuredUrl(override) : undefined;
   const url = configured ?? new URL(`${protocol}//${location.host}${endpoint}`);
   if (url.pathname === "/") url.pathname = endpoint;
   url.searchParams.set("workspace_id", workspaceId);

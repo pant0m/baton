@@ -25,6 +25,13 @@ test("uses the realtime endpoint on an origin-only override", () => {
     `wss://socket.test/api/realtime?workspace_id=${workspaceId}`);
 });
 
+test("uses the default for an empty override without reporting an error", context => {
+  const error = context.mock.method(console, "error", () => {});
+  assert.equal(realtimeUrl(new URL("https://baton.test"), workspaceId, ""),
+    `wss://baton.test/api/realtime?workspace_id=${workspaceId}`);
+  assert.equal(error.mock.callCount(), 0);
+});
+
 test("reports each rejected override once with a reason and uses the default", context => {
   const error = context.mock.method(console, "error", () => {});
   for (const [override, reason] of [
