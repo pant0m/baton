@@ -751,9 +751,17 @@ func TestPendingAttachmentIsInvisible(t *testing.T) {
 		t.Fatal(err)
 	}
 	id := uuid.New()
+	key := f.ws.String() + "/" + id.String()
+	files, err := storage.NewLocal(f.server.StorageDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := files.Put(t.Context(), key, strings.NewReader("pending bytes")); err != nil {
+		t.Fatal(err)
+	}
 	if err := db.New(f.server.Pool).CreateAttachment(t.Context(), db.CreateAttachmentParams{
 		ID: id, WorkspaceID: f.ws, UploaderType: "member", UploaderID: user.ID,
-		Filename: "pending.txt", StorageKey: f.ws.String() + "/" + id.String(), CreatedAt: f.server.Clock.Now(),
+		Filename: "pending.txt", StorageKey: key, CreatedAt: f.server.Clock.Now(),
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -771,8 +779,8 @@ func TestUploadReadDeadlineCleansUp(t *testing.T) {
 		name           string
 		idle, absolute time.Duration
 	}{
-		{"idle", 150 * time.Millisecond, 5 * time.Second},
-		{"absolute", 5 * time.Second, 150 * time.Millisecond},
+		{"idle", time.Second, 5 * time.Second},
+		{"absolute", 5 * time.Second, time.Second},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			server := testutil.NewServerWithUploadTimeouts(t, tc.idle, tc.absolute)
@@ -780,7 +788,7 @@ func TestUploadReadDeadlineCleansUp(t *testing.T) {
 			ws := createStatusWorkspace(t, server, client, csrf)
 			body, writer := io.Pipe()
 			defer writer.Close()
-			ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+			ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
 			defer cancel()
 			req, err := http.NewRequestWithContext(ctx, "POST", server.URL+"/api/attachments", body)
 			if err != nil {
@@ -795,6 +803,9 @@ func TestUploadReadDeadlineCleansUp(t *testing.T) {
 			}()
 			resp, payload := attachmentRequest(t, client, req)
 			assertStatusError(t, resp, payload, 400, "validation", "file")
+			if !strings.Contains(payload, "upload was interrupted") {
+				t.Fatalf("timeout response = %s", payload)
+			}
 			var count int
 			if err := server.Pool.QueryRow(t.Context(), "SELECT count(*) FROM attachments WHERE workspace_id=$1", ws).Scan(&count); err != nil || count != 0 {
 				t.Fatalf("attachments after timeout = %d, %v", count, err)
@@ -894,5 +905,62 @@ func TestConcurrentAttachmentUploadReleasesConnection(t *testing.T) {
 	close(store.resume)
 	if result := <-done; result.err != nil || result.status != 201 {
 		t.Fatalf("upload completed with %+v, want 201", result)
+	}
+}
+
+func TestUploadIdleDeadlineRollsWhileClientSendsData(t *testing.T) {
+	const idle = time.Second
+	server := testutil.NewServerWithUploadTimeouts(t, idle, 5*time.Second)
+	client, csrf := loginClient(t, server)
+	ws := createStatusWorkspace(t, server, client, csrf)
+	body, writer := io.Pipe()
+	defer writer.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, "POST", server.URL+"/api/attachments", body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "multipart/form-data; boundary=upload")
+	req.Header.Set("X-Workspace-ID", ws.String())
+	req.Header.Set("X-CSRF-Token", csrf)
+	go func() {
+		defer writer.Close()
+		chunk := strings.Repeat("a", 4096)
+		if _, err := io.WriteString(writer, "--upload\r\nContent-Disposition: form-data; name=file; filename=rolling.txt\r\n\r\n"+chunk); err != nil {
+			return
+		}
+		for range 12 {
+			time.Sleep(idle / 10)
+			if _, err := io.WriteString(writer, chunk); err != nil {
+				return
+			}
+		}
+		_, _ = io.WriteString(writer, "\r\n--upload--\r\n")
+	}()
+	resp, payload := attachmentRequest(t, client, req)
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("rolling upload = %d %s, want 201", resp.StatusCode, payload)
+	}
+}
+
+type timedOutUploadStore struct {
+	storage.Storage
+}
+
+func (timedOutUploadStore) Put(context.Context, string, io.Reader) (int64, error) {
+	return 0, context.DeadlineExceeded
+}
+
+func TestUploadStorageTimeoutIsInternal(t *testing.T) {
+	server := testutil.NewServerWithAttachmentStore(t, nil, timedOutUploadStore{})
+	client, csrf := loginClient(t, server)
+	ws := createStatusWorkspace(t, server, client, csrf)
+	f := projectFixture{server: server, client: client, ws: ws}
+	resp, payload := sendAttachment(t, f, csrf, "storage-timeout.txt", []byte("file"))
+	assertStatusError(t, resp, payload, 500, "internal", "")
+	if logs := server.Logs.String(); !strings.Contains(logs, "level=ERROR msg=\"upload attachment\"") ||
+		!strings.Contains(logs, "write attachment file: context deadline exceeded") {
+		t.Fatalf("storage timeout logs = %s", logs)
 	}
 }

@@ -73,10 +73,6 @@ func (h *Handler) uploadAttachment(w http.ResponseWriter, r *http.Request) {
 		idle:       h.deps.UploadIdleTimeout,
 		absolute:   time.Now().Add(h.deps.UploadMaxDuration),
 	}
-	if err := body.renewDeadline(); err != nil {
-		h.internalError(w, "set upload read deadline", err)
-		return
-	}
 	reader := multipart.NewReader(body, params["boundary"])
 	for {
 		part, err := reader.NextRawPart()
@@ -86,7 +82,7 @@ func (h *Handler) uploadAttachment(w http.ResponseWriter, r *http.Request) {
 					err = readErr
 				}
 			}
-			h.writeUploadError(w, body, "read attachment form", attachmentFormError(err))
+			h.writeUploadError(w, "read attachment form", attachmentFormError(err))
 			return
 		}
 		filename, isFile := attachmentPartFilename(part)
@@ -103,7 +99,7 @@ func (h *Handler) uploadAttachment(w http.ResponseWriter, r *http.Request) {
 			part: part, reader: reader, body: body,
 		}, limit)
 		if err != nil {
-			h.writeUploadError(w, body, "upload attachment", err)
+			h.writeUploadError(w, "upload attachment", err)
 			return
 		}
 		writeJSON(w, http.StatusCreated, toAttachmentResponse(row))
@@ -116,7 +112,6 @@ type attachmentUploadBody struct {
 	controller *http.ResponseController
 	idle       time.Duration
 	absolute   time.Time
-	readErr    error
 }
 
 func (b *attachmentUploadBody) renewDeadline() error {
@@ -127,26 +122,35 @@ func (b *attachmentUploadBody) renewDeadline() error {
 	return b.controller.SetReadDeadline(deadline)
 }
 
+type attachmentReadError struct {
+	error
+	interrupted bool
+}
+
 func (b *attachmentUploadBody) Read(p []byte) (int, error) {
 	if !time.Now().Before(b.absolute) {
-		b.readErr = context.DeadlineExceeded
-		return 0, b.readErr
+		return 0, &attachmentReadError{error: context.DeadlineExceeded, interrupted: true}
+	}
+	if err := b.renewDeadline(); err != nil {
+		return 0, &attachmentReadError{error: err}
 	}
 	n, err := b.body.Read(p)
 	var tooLarge *http.MaxBytesError
 	if err != nil && err != io.EOF && !errors.As(err, &tooLarge) {
-		b.readErr = err
-	}
-	if n > 0 && err == nil {
-		err = b.renewDeadline()
+		return n, &attachmentReadError{error: err, interrupted: true}
 	}
 	return n, err
 }
 
-func (h *Handler) writeUploadError(w http.ResponseWriter, body *attachmentUploadBody, action string, err error) {
-	if body.readErr != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-		h.deps.Logger.Debug("attachment upload interrupted", "error", errors.Join(err, body.readErr))
-		writeValidationError(w, "file", "upload was interrupted")
+func (h *Handler) writeUploadError(w http.ResponseWriter, action string, err error) {
+	var readErr *attachmentReadError
+	if errors.As(err, &readErr) {
+		if readErr.interrupted {
+			h.deps.Logger.Debug("attachment upload interrupted", "error", err)
+			writeValidationError(w, "file", "upload was interrupted")
+		} else {
+			h.internalError(w, "set upload read deadline", err)
+		}
 		return
 	}
 	h.writeAttachmentError(w, action, err)
@@ -205,6 +209,10 @@ func (f *attachmentFormFile) finish() error {
 }
 
 func attachmentFormError(err error) error {
+	var readErr *attachmentReadError
+	if errors.As(err, &readErr) {
+		return err
+	}
 	var tooLarge *http.MaxBytesError
 	if errors.As(err, &tooLarge) {
 		return service.ErrFileTooLarge
