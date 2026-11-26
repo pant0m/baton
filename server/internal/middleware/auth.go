@@ -64,9 +64,21 @@ func AccessTokenFrom(ctx context.Context) (db.AccessToken, bool) {
 func RequireUser(deps Deps) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if authorization := r.Header.Values("Authorization"); len(authorization) != 0 {
-				deps.requireToken(w, r, next, authorization)
+			authorization := r.Header.Values("Authorization")
+			if len(authorization) > 1 {
+				httpresponse.Error(w, http.StatusUnauthorized, "unauthorized", "unauthorized", "")
 				return
+			}
+			if len(authorization) == 1 {
+				header := authorization[0]
+				schemeEnd := strings.IndexAny(header, " \t")
+				if schemeEnd == -1 {
+					schemeEnd = len(header)
+				}
+				if strings.EqualFold(header[:schemeEnd], "Bearer") {
+					deps.requireToken(w, r, next, strings.TrimLeft(header[schemeEnd:], " "))
+					return
+				}
 			}
 			cookie, err := r.Cookie(SessionCookieName)
 			if err != nil {
@@ -117,10 +129,20 @@ func RequireUser(deps Deps) func(http.Handler) http.Handler {
 	}
 }
 
-func (deps Deps) requireToken(w http.ResponseWriter, r *http.Request, next http.Handler, authorization []string) {
-	scheme, plain, _ := strings.Cut(authorization[0], " ")
-	plain = strings.TrimLeft(plain, " ")
-	if len(authorization) != 1 || !strings.EqualFold(scheme, "Bearer") || !accessTokenPattern.MatchString(plain) {
+func RequireSession(message string) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if AuthMethodFrom(r.Context()) != cookieAuth {
+				httpresponse.Error(w, http.StatusForbidden, "session_required", message, "")
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
+}
+
+func (deps Deps) requireToken(w http.ResponseWriter, r *http.Request, next http.Handler, plain string) {
+	if !accessTokenPattern.MatchString(plain) {
 		httpresponse.Error(w, http.StatusUnauthorized, "unauthorized", "unauthorized", "")
 		return
 	}

@@ -189,6 +189,88 @@ func TestUnknownOrMalformedBearerIs401(t *testing.T) {
 	}
 }
 
+func TestNonBearerAuthorizationUsesCookie(t *testing.T) {
+	server := testutil.NewServer(t)
+	client, _ := loginClient(t, server)
+	for _, header := range []string{"Basic x", "@@@"} {
+		t.Run(header, func(t *testing.T) {
+			resp, body := tokenAuthorizationRequest(t, server, client, http.MethodGet, "/api/me", header, "")
+			if resp.StatusCode != http.StatusOK || !strings.Contains(body, `"email":"alice@x.com"`) {
+				t.Errorf("GET /api/me = %d, want 200 with the session user", resp.StatusCode)
+			}
+
+			resp, body = tokenAuthorizationRequest(t, server, client, http.MethodPatch, "/api/me", header, `{"name":"Changed"}`)
+			assertTokenError(t, resp, body, http.StatusForbidden, "csrf", "")
+		})
+	}
+}
+
+func TestInvalidBearerDoesNotFallBackToCookie(t *testing.T) {
+	server := testutil.NewServer(t)
+	client, _ := loginClient(t, server)
+	for _, header := range []string{"Bearer", "Bearer\tbat_deadbeef", "Bearer bat_" + strings.Repeat("a", 40)} {
+		t.Run(header, func(t *testing.T) {
+			resp, body := tokenAuthorizationRequest(t, server, client, http.MethodGet, "/api/me", header, "")
+			assertTokenError(t, resp, body, http.StatusUnauthorized, "unauthorized", "")
+		})
+	}
+}
+
+func TestMultipleAuthorizationHeadersAreUnauthorized(t *testing.T) {
+	server := testutil.NewServer(t)
+	client, _ := loginClient(t, server)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, server.URL+"/api/me", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Add("Authorization", "Basic x")
+	req.Header.Add("Authorization", "Basic y")
+	resp, body := performAuthRequest(t, client, req, "")
+	assertTokenError(t, resp, body, http.StatusUnauthorized, "unauthorized", "")
+}
+
+func TestBearerSchemeCaseAndSpacing(t *testing.T) {
+	server := testutil.NewServer(t)
+	client, csrf := loginClient(t, server)
+	token := createAccessToken(t, server, client, csrf, tokenPayload)
+	for _, scheme := range []string{"bearer ", "Bearer  "} {
+		resp, _ := tokenAuthorizationRequest(t, server, http.DefaultClient, http.MethodGet, "/api/me", scheme+token.Token, "")
+		if resp.StatusCode != http.StatusOK {
+			t.Errorf("GET /api/me with scheme %q = %d, want 200", scheme, resp.StatusCode)
+		}
+	}
+}
+
+func assertTokenCount(t *testing.T, server *testutil.Server, email string, want int) {
+	t.Helper()
+	var count int
+	err := server.Pool.QueryRow(t.Context(), `
+		SELECT count(*) FROM access_tokens
+		WHERE user_id = (SELECT id FROM users WHERE email = $1)
+	`, email).Scan(&count)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if count != want {
+		t.Errorf("access token count for %s = %d, want %d", email, count, want)
+	}
+}
+
+func TestCreateTokenRequiresSession(t *testing.T) {
+	server := testutil.NewServer(t)
+	client, csrf := loginClient(t, server)
+	token := createAccessToken(t, server, client, csrf, tokenPayload)
+
+	resp, body := bearerRequest(t, server, http.MethodPost, "/api/tokens", token.Token, `{"name":"New token","expires_in_days":null}`)
+	if resp.StatusCode != http.StatusForbidden {
+		t.Errorf("POST /api/tokens with Bearer = %d, want 403", resp.StatusCode)
+	} else {
+		checkJSON(t, resp.StatusCode, resp.Header, body, http.StatusForbidden,
+			`{"error":{"code":"session_required","message":"creating a token requires a signed-in session"}}`)
+	}
+	assertTokenCount(t, server, "alice@x.com", 1)
+}
+
 func revokeAccessToken(t *testing.T, server *testutil.Server, client *http.Client, csrf string, id uuid.UUID) {
 	t.Helper()
 	resp, body := authRequest(t, client, server, http.MethodDelete, "/api/tokens/"+id.String(), "", csrf)

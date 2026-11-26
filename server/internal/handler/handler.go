@@ -62,7 +62,8 @@ func (h *Handler) Routes() http.Handler {
 		protected.Post("/api/auth/logout", h.logout)
 		protected.Get("/api/me", h.getMe)
 		protected.Patch("/api/me", h.updateMe)
-		protected.Post("/api/tokens", h.createToken)
+		protected.With(middleware.RequireSession("creating a token requires a signed-in session")).
+			Post("/api/tokens", h.createToken)
 		protected.Get("/api/tokens", h.listTokens)
 		protected.Delete("/api/tokens/{id}", h.revokeToken)
 		protected.Post("/api/tokens/renew", h.renewToken)
