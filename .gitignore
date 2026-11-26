@@ -4,6 +4,9 @@
 node_modules/
 .next/
 .turbo/
+dist/
+coverage/
+*.tsbuildinfo
 server/bin/
 /server/server
 .baton-dev/

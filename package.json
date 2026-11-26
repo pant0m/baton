@@ -1,0 +1,24 @@
+{
+  "name": "baton",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@10.28.2",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "typecheck": "turbo run typecheck",
+    "lint": "turbo run lint",
+    "test": "turbo run test",
+    "build": "turbo run build",
+    "dev:web": "turbo run dev --filter @baton/web"
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "@types/node": "22.20.7",
+    "eslint": "10.15.0",
+    "turbo": "2.11.13",
+    "typescript": "catalog:",
+    "typescript-eslint": "8.74.0"
+  }
+}

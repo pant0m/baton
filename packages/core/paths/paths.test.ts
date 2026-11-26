@@ -1,0 +1,71 @@
+// @vitest-environment node
+import { describe, expect, test } from "vitest";
+import { cliAuthCallbackUrl, parseCliAuthParams, paths } from "./index";
+
+const validState = "abcdeFGH_12345-XY";
+
+test("paths match the web routes", () => {
+  expect(paths.login()).toBe("/login");
+  expect(paths.onboarding()).toBe("/onboarding");
+  expect(paths.workspace("acme")).toBe("/acme");
+  expect(paths.settingsTokens("acme")).toBe("/acme/settings/tokens");
+  expect(paths.cliAuth()).toBe("/cli-auth");
+});
+
+test("parseCliAuthParams accepts a valid query", () => {
+  expect(parseCliAuthParams(`?port=8080&state=${validState}&name=Build%20agent`)).toEqual({
+    port: 8080,
+    state: validState,
+    name: "Build agent",
+  });
+  expect(parseCliAuthParams(`port=65535&state=${validState}`)).toEqual({
+    port: 65535,
+    state: validState,
+    name: "CLI",
+  });
+  expect(parseCliAuthParams(`?port=1024&state=${validState}&name=${"x".repeat(70)}`)?.name).toHaveLength(60);
+});
+
+describe("parseCliAuthParams rejects bad ports", () => {
+  test.each(["80", "70000", "12a4", "8080@evil.com", "", "-1", "1024.5"])("port %s", (port) => {
+    expect(parseCliAuthParams(`?port=${port}&state=${validState}`)).toBeNull();
+  });
+
+  test("missing port", () => {
+    expect(parseCliAuthParams(`?state=${validState}`)).toBeNull();
+  });
+});
+
+describe("parseCliAuthParams rejects bad state", () => {
+  test.each(["short", "aaaaaaaaaaaaaaaa/", "aaaaaaaaaaaaaaaa&", "aaaaaaaaaaaaaaaa!"])(
+    "state %s",
+    (state) => {
+      expect(parseCliAuthParams(`?port=8080&state=${encodeURIComponent(state)}`)).toBeNull();
+    },
+  );
+
+  test("missing state", () => {
+    expect(parseCliAuthParams("?port=8080")).toBeNull();
+  });
+});
+
+test("cliAuthCallbackUrl always targets 127.0.0.1 and encodes values", () => {
+  const callback = cliAuthCallbackUrl(8080, validState, "baton token/+&", null);
+  const url = new URL(callback);
+
+  expect(callback.startsWith("http://127.0.0.1:8080/callback?")).toBe(true);
+  expect(url.origin).toBe("http://127.0.0.1:8080");
+  expect(url.pathname).toBe("/callback");
+  expect(url.searchParams.get("state")).toBe(validState);
+  expect(url.searchParams.get("token")).toBe("baton token/+&");
+  expect(url.searchParams.get("expires_at")).toBe("null");
+  expect(url.searchParams.get("port")).toBeNull();
+
+  const withExpiry = new URL(cliAuthCallbackUrl(
+    8080,
+    validState,
+    "token",
+    "2026-11-27T12:00:00Z",
+  ));
+  expect(withExpiry.searchParams.get("expires_at")).toBe("2026-11-27T12:00:00Z");
+});
