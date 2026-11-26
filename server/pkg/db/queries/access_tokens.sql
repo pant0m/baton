@@ -7,7 +7,7 @@ RETURNING *;
 SELECT * FROM access_tokens
 WHERE token_hash = sqlc.arg(token_hash)
   AND revoked_at IS NULL
-  AND (expires_at IS NULL OR expires_at > sqlc.arg(now));
+  AND (expires_at IS NULL OR expires_at > sqlc.arg(now)::timestamptz);
 
 -- name: ListAccessTokensForUser :many
 SELECT * FROM access_tokens

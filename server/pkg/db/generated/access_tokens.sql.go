@@ -7,6 +7,7 @@ package db
 
 import (
 	"context"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -82,12 +83,12 @@ const getUsableAccessTokenByHash = `-- name: GetUsableAccessTokenByHash :one
 SELECT id, user_id, name, token_hash, token_prefix, expires_at, last_used_at, revoked_at, created_at FROM access_tokens
 WHERE token_hash = $1
   AND revoked_at IS NULL
-  AND (expires_at IS NULL OR expires_at > $2)
+  AND (expires_at IS NULL OR expires_at > $2::timestamptz)
 `
 
 type GetUsableAccessTokenByHashParams struct {
-	TokenHash string             `json:"token_hash"`
-	Now       pgtype.Timestamptz `json:"now"`
+	TokenHash string    `json:"token_hash"`
+	Now       time.Time `json:"now"`
 }
 
 func (q *Queries) GetUsableAccessTokenByHash(ctx context.Context, arg GetUsableAccessTokenByHashParams) (AccessToken, error) {

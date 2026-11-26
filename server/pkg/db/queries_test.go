@@ -61,7 +61,7 @@ func usableToken(t *testing.T, q *db.Queries, hash string, at time.Time) (db.Acc
 	t.Helper()
 	return q.GetUsableAccessTokenByHash(t.Context(), db.GetUsableAccessTokenByHashParams{
 		TokenHash: hash,
-		Now:       timestamp(at),
+		Now:       at,
 	})
 }
 
