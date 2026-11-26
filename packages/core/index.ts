@@ -13,3 +13,4 @@ export * from "./comments/index";
 export * from "./activities/index";
 export * from "./attachments/index";
 export * from "./pins/index";
+export * from "./realtime/index";

@@ -18,6 +18,7 @@
     "./activities": "./activities/index.ts",
     "./attachments": "./attachments/index.ts",
     "./pins": "./pins/index.ts",
+    "./realtime": "./realtime/index.ts",
     "./issues": "./issues/index.ts"
   },
   "scripts": {

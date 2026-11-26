@@ -52,6 +52,27 @@ function workspaceInvalidations(client: QueryClient) {
   return workspaces;
 }
 
+function moveKey(wsId: string) {
+  return [...workPrefixes.issues(wsId), "move"] as const;
+}
+
+function invalidationsForWorkspace(client: QueryClient, wsId: string) {
+  const workspaces = workspaceInvalidations(client);
+  const existing = workspaces.get(wsId);
+  if (existing) return existing;
+  const invalidations: QueryFilters[] = [];
+  workspaces.set(wsId, invalidations);
+  return invalidations;
+}
+
+export function invalidateAfterMoves(client: QueryClient, wsId: string, filters: QueryFilters): void {
+  if (client.isMutating({ mutationKey: moveKey(wsId), exact: true }) > 0) {
+    invalidationsForWorkspace(client, wsId).push(filters);
+  } else {
+    void client.invalidateQueries(filters, { cancelRefetch: false });
+  }
+}
+
 function columnLists(client: QueryClient, wsId: string) {
   return issueLists(client, wsId).filter(({ filters }) => columnStatus(filters) !== undefined);
 }
@@ -67,7 +88,7 @@ export function useMoveIssueMutation(api: ApiClient, wsId: string) {
   const listPrefix = workPrefixes.issues(wsId);
   // Removed pending moves never reconcile. Only resetIdentity removes them and resets every query.
   // Any other remover must invalidate the board columns.
-  const mutationKey = [...listPrefix, "move"];
+  const mutationKey = moveKey(wsId);
   const filter = { mutationKey, exact: true };
   const pendingMoves = () => cache.findAll({ ...filter, status: "pending" });
   const activeMutation = (variables: MoveVariables, move: Move | undefined) => pendingMoves().find(entry =>
@@ -76,14 +97,6 @@ export function useMoveIssueMutation(api: ApiClient, wsId: string) {
   const hasOtherMoves = (current: Mutation) => client.isMutating({
     ...filter, predicate: mutation => mutation !== current,
   }) > 0;
-  const invalidationsForWorkspace = () => {
-    const existing = workspaces.get(wsId);
-    if (existing) return existing;
-    const invalidations: QueryFilters[] = [];
-    workspaces.set(wsId, invalidations);
-    return invalidations;
-  };
-
   return useMutation({
     mutationKey,
     scope: { id: JSON.stringify(listPrefix) },
@@ -110,7 +123,7 @@ export function useMoveIssueMutation(api: ApiClient, wsId: string) {
           const insert = matchesIssue(optimistic, filters);
           if (!insert && !contains(data, optimistic.id)) continue;
           if (client.getQueryState(key)?.fetchStatus !== "idle") {
-            invalidationsForWorkspace().push({ queryKey: key, exact: true });
+            invalidationsForWorkspace(client, wsId).push({ queryKey: key, exact: true });
             // Cancellation reverts query state synchronously.
             void client.cancelQueries({ queryKey: key, exact: true });
           }
@@ -124,7 +137,7 @@ export function useMoveIssueMutation(api: ApiClient, wsId: string) {
     onSuccess: ({ rebalanced, ...issue }, { id, input }, move) => {
       const pending = pendingMoves();
       if (!move?.mutation || !pending.includes(move.mutation)) return;
-      const invalidations = invalidationsForWorkspace();
+      const invalidations = invalidationsForWorkspace(client, wsId);
       const overlapping = hasOtherMoves(move.mutation);
       const refs = issueRefs(issue);
       const successors = pending.filter(entry => entry !== move.mutation)
@@ -195,7 +208,7 @@ export function useMoveIssueMutation(api: ApiClient, wsId: string) {
       if (!current) return;
       const move = moveDetails.get(current);
       const { input } = variables;
-      const invalidations = invalidationsForWorkspace();
+      const invalidations = invalidationsForWorkspace(client, wsId);
       const rollback = !hasOtherMoves(current);
       for (const { key, before, written } of move?.snapshots ?? []) {
         if (rollback && written && client.getQueryData(key) === written) client.setQueryData(key, before);
