@@ -3,7 +3,9 @@ package service_test
 import (
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -28,6 +30,14 @@ func TestParseMentions(t *testing.T) {
 		{"malformed", "[@Name](https://member/" + id.String() + ") [@Name](mention://member/bad) " + link("unknown") + " [@Name](mention://member/" + id.String() + "?x=1)", nil},
 		{"plain text and image", "@Name !" + member, nil},
 		{"escaped bracket", "\\" + member, nil},
+		{"unclosed fence", "   ~~~lang\n" + member + "\n~~\n" + issue, nil},
+		{"nested unequal runs", "``start ` " + member + " ```\nend`` " + issue, []string{"issue"}},
+		{"unmatched run", "prefix ```literal `` " + member, []string{"member"}},
+		{"blank line ends span", "start ` " + member + "\n \t\n` " + issue, []string{"member", "issue"}},
+		{"mention split across lines", "[one\ntwo](mention://member/" + id.String() + ")", nil},
+		{"next to a code span", "`code`" + member + "`more`", []string{"member"}},
+		{"canonical uppercase", "[@Name](mention://member/" + strings.ToUpper(id.String()) + ")", []string{"member"}},
+		{"exact destination", "[ref][r]\n\n[r]: mention://member/" + id.String() + "\n[link](<mention://issue/" + id.String() + ">)", nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			want := make([]service.Mention, 0, len(tc.kinds))
@@ -38,6 +48,35 @@ func TestParseMentions(t *testing.T) {
 				t.Fatalf("mentions = %+v, want %+v", got, want)
 			}
 		})
+	}
+}
+
+func TestParseMentionsPathologicalBodies(t *testing.T) {
+	id := uuid.New()
+	link := fmt.Sprintf("[@Name](mention://member/%s)", id)
+	for _, shape := range []string{"[a](", ">"} {
+		for _, suffix := range []string{"", link} {
+			name := shape + "/plain"
+			var want []service.Mention
+			if suffix != "" {
+				name = shape + "/with mention"
+				want = []service.Mention{{Type: "member", ID: id}}
+			}
+			t.Run(name, func(t *testing.T) {
+				prefix := strings.Repeat(shape, 100000/len(shape))
+				body := prefix[:100000-len(suffix)] + suffix
+				start := time.Now()
+				got := service.ParseMentions(body)
+				elapsed := time.Since(start)
+				t.Logf("parse time: %s", elapsed)
+				if elapsed > 200*time.Millisecond {
+					t.Errorf("parse took %s, want under 200ms", elapsed)
+				}
+				if !slices.Equal(got, want) {
+					t.Errorf("mentions = %+v, want %+v", got, want)
+				}
+			})
+		}
 	}
 }
 

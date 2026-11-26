@@ -121,6 +121,11 @@ func (s *CommentService) Create(ctx context.Context, wsID uuid.UUID, ref string,
 	if err != nil {
 		return Comment{}, err
 	}
+	isNote := IsNote(body)
+	mentions, payload, err := parseCommentMentions(body)
+	if err != nil {
+		return Comment{}, err
+	}
 	var out Comment
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
@@ -137,7 +142,7 @@ func (s *CommentService) Create(ctx context.Context, wsID uuid.UUID, ref string,
 		}
 		params := db.CreateCommentParams{
 			WorkspaceID: wsID, IssueID: issue.ID, AuthorType: actor.Type, AuthorID: actor.ID,
-			Body: body, IsNote: IsNote(body),
+			Body: body, IsNote: isNote, Mentions: payload,
 		}
 		if in.ReplyToID != nil {
 			root, err := lockCommentReplyRoot(ctx, q, wsID, issue.ID, *in.ReplyToID)
@@ -146,8 +151,7 @@ func (s *CommentService) Create(ctx context.Context, wsID uuid.UUID, ref string,
 			}
 			params.RootID, params.ReplyToID = issueUUID(root.ID), issueUUID(*in.ReplyToID)
 		}
-		params.Mentions, err = commentMentions(ctx, q, wsID, body)
-		if err != nil {
+		if err := validateCommentMentions(ctx, q, wsID, mentions, nil); err != nil {
 			return err
 		}
 		params.CreatedAt = s.now()
@@ -155,10 +159,7 @@ func (s *CommentService) Create(ctx context.Context, wsID uuid.UUID, ref string,
 		if err != nil {
 			return fmt.Errorf("create comment: %w", err)
 		}
-		out, err = commentWithMentions(row)
-		if err != nil {
-			return err
-		}
+		out = Comment{Comment: row, Mentions: mentions}
 		if len(in.AttachmentIDs) > 0 {
 			if err := s.hooks.BindAttachments(ctx, tx, out, in.AttachmentIDs); err != nil {
 				return fmt.Errorf("bind comment attachments: %w", err)
@@ -180,6 +181,11 @@ func (s *CommentService) Edit(ctx context.Context, wsID, id uuid.UUID, actor Act
 	if err != nil {
 		return Comment{}, err
 	}
+	isNote := IsNote(body)
+	mentions, payload, err := parseCommentMentions(body)
+	if err != nil {
+		return Comment{}, err
+	}
 	var out Comment
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
@@ -196,20 +202,25 @@ func (s *CommentService) Edit(ctx context.Context, wsID, id uuid.UUID, actor Act
 		if row.Revision != *in.Revision {
 			return ErrStaleCommentRevision{Body: row.Body, Revision: row.Revision}
 		}
-		if row.Body != body {
-			mentions, err := commentMentions(ctx, q, wsID, body)
-			if err != nil {
-				return err
-			}
-			row, err = q.EditComment(ctx, db.EditCommentParams{
-				WorkspaceID: wsID, ID: id, Body: body, IsNote: IsNote(body), Mentions: mentions, UpdatedAt: s.now(),
-			})
-			if err != nil {
-				return fmt.Errorf("edit comment: %w", err)
-			}
+		current, err := commentWithMentions(row)
+		if err != nil {
+			return err
 		}
-		out, err = commentWithMentions(row)
-		return err
+		if row.Body == body {
+			out = current
+			return nil
+		}
+		if err := validateCommentMentions(ctx, q, wsID, mentions, current.Mentions); err != nil {
+			return err
+		}
+		row, err = q.EditComment(ctx, db.EditCommentParams{
+			WorkspaceID: wsID, ID: id, Body: body, IsNote: isNote, Mentions: payload, UpdatedAt: s.now(),
+		})
+		if err != nil {
+			return fmt.Errorf("edit comment: %w", err)
+		}
+		out = Comment{Comment: row, Mentions: mentions}
+		return nil
 	})
 	return out, err
 }

@@ -8,9 +8,6 @@ import (
 	"unicode"
 
 	"github.com/google/uuid"
-	"github.com/yuin/goldmark"
-	"github.com/yuin/goldmark/ast"
-	"github.com/yuin/goldmark/text"
 
 	db "baton/server/pkg/db/generated"
 )
@@ -20,45 +17,147 @@ type Mention struct {
 	ID   uuid.UUID `json:"id"`
 }
 
-var mentionParser = goldmark.DefaultParser()
-
+// ParseMentions recognizes the exact inline link form [text](mention://kind/uuid).
+// It skips code and fails closed on exotic constructs outside this subset of CommonMark.
 func ParseMentions(body string) []Mention {
 	mentions := make([]Mention, 0)
 	if !strings.Contains(body, "mention://") {
 		return mentions
 	}
 	seen := make(map[Mention]struct{})
-	doc := mentionParser.Parse(text.NewReader([]byte(body)))
-	// The walker never returns an error from this visitor.
-	_ = ast.Walk(doc, func(node ast.Node, entering bool) (ast.WalkStatus, error) {
-		link, ok := node.(*ast.Link)
-		if !entering || !ok {
-			return ast.WalkContinue, nil
+	var fence, fenceDepth int
+	var marker byte
+	paragraph := 0
+	for start := 0; start < len(body); {
+		end := len(body)
+		if width := strings.IndexAny(body[start:], "\r\n"); width >= 0 {
+			end = start + width
 		}
-		target, ok := strings.CutPrefix(string(link.Destination), "mention://")
-		if !ok {
-			return ast.WalkContinue, nil
-		}
-		kind, idText, _ := strings.Cut(target, "/")
-		switch kind {
-		case "member", "agent", "squad", "issue":
-		default:
-			return ast.WalkContinue, nil
-		}
-		if len(idText) != 36 {
-			return ast.WalkContinue, nil
-		}
-		id, err := uuid.Parse(idText)
-		if err == nil {
-			mention := Mention{Type: kind, ID: id}
-			if _, found := seen[mention]; !found {
-				seen[mention] = struct{}{}
-				mentions = append(mentions, mention)
+		next := end
+		if next < len(body) {
+			next++
+			if body[end] == '\r' && next < len(body) && body[next] == '\n' {
+				next++
 			}
 		}
-		return ast.WalkContinue, nil
-	})
+		line := body[start:end]
+		depth, char, run := mentionFence(line)
+		switch {
+		case fence > 0:
+			if depth == fenceDepth && char == marker && run >= fence {
+				fence = 0
+			}
+			paragraph = next
+		case run >= 3 || strings.TrimSpace(line) == "":
+			mentions = scanMentionParagraph(body[paragraph:start], mentions, seen)
+			fence, fenceDepth, marker = run, depth, char
+			paragraph = next
+		}
+		start = next
+	}
+	return scanMentionParagraph(body[paragraph:], mentions, seen)
+}
+
+// Fence recognition also accepts block quote prefixes for quoted code blocks.
+func mentionFence(line string) (depth int, marker byte, run int) {
+	for {
+		spaces := 0
+		for spaces < 3 && spaces < len(line) && line[spaces] == ' ' {
+			spaces++
+		}
+		line = line[spaces:]
+		if len(line) == 0 || line[0] != '>' {
+			break
+		}
+		depth++
+		line = line[1:]
+	}
+	if len(line) > 0 && (line[0] == '`' || line[0] == '~') {
+		marker = line[0]
+		for run < len(line) && line[run] == marker {
+			run++
+		}
+	}
+	return depth, marker, run
+}
+
+func scanMentionParagraph(body string, mentions []Mention, seen map[Mention]struct{}) []Mention {
+	// Index the next compatible closer for each run so unmatched runs
+	// never have to search ahead through the paragraph.
+	last := make(map[int]int)
+	closers := make(map[int]int)
+	for i := 0; i < len(body); {
+		offset := strings.IndexByte(body[i:], '`')
+		if offset < 0 {
+			break
+		}
+		start := i + offset
+		i = start + 1
+		for i < len(body) && body[i] == '`' {
+			i++
+		}
+		width := i - start
+		if previous, ok := last[width]; ok {
+			closers[previous] = i
+		}
+		last[width] = start
+	}
+
+	label := false
+	escaped := false
+	for i := 0; i < len(body); i++ {
+		switch body[i] {
+		case '`':
+			if end, ok := closers[i]; ok {
+				if label && strings.ContainsAny(body[i:end], "]\r\n") {
+					label = false
+				}
+				i = end - 1
+			}
+		case '[':
+			if !escaped && (i == 0 || body[i-1] != '!') {
+				label = true
+			}
+		case '\r', '\n':
+			label = false
+		case ']':
+			if label {
+				if mention, ok := inlineMention(body[i+1:]); ok {
+					if _, found := seen[mention]; !found {
+						seen[mention] = struct{}{}
+						mentions = append(mentions, mention)
+					}
+				}
+			}
+			label = false
+		}
+		escaped = !escaped && body[i] == '\\'
+	}
 	return mentions
+}
+
+func inlineMention(suffix string) (Mention, bool) {
+	target, ok := strings.CutPrefix(suffix, "(mention://")
+	if !ok {
+		return Mention{}, false
+	}
+	kind, _, ok := strings.Cut(target[:min(len(target), len("member/"))], "/")
+	if !ok {
+		return Mention{}, false
+	}
+	switch kind {
+	case "member", "agent", "squad", "issue":
+	default:
+		return Mention{}, false
+	}
+	const uuidLength = 36
+	start := len(kind) + 1
+	end := start + uuidLength
+	if len(target) <= end || target[end] != ')' {
+		return Mention{}, false
+	}
+	id, err := uuid.Parse(target[start:end])
+	return Mention{Type: kind, ID: id}, err == nil
 }
 
 func IsNote(body string) bool {
@@ -69,41 +168,52 @@ func IsNote(body string) bool {
 	return strings.EqualFold(token, "/note")
 }
 
-func commentMentions(ctx context.Context, q *db.Queries, wsID uuid.UUID, body string) ([]byte, error) {
+func parseCommentMentions(body string) ([]Mention, []byte, error) {
 	mentions := ParseMentions(body)
+	payload, err := json.Marshal(mentions)
+	if err != nil {
+		return nil, nil, fmt.Errorf("encode comment mentions: %w", err)
+	}
+	return mentions, payload, nil
+}
+
+func validateCommentMentions(ctx context.Context, q *db.Queries, wsID uuid.UUID, mentions, stored []Mention) error {
+	existing := make(map[Mention]struct{}, len(stored))
+	for _, mention := range stored {
+		existing[mention] = struct{}{}
+	}
 	var members, issues []uuid.UUID
 	for _, mention := range mentions {
+		if _, ok := existing[mention]; ok {
+			continue
+		}
 		switch mention.Type {
 		case "member":
 			members = append(members, mention.ID)
 		case "issue":
 			issues = append(issues, mention.ID)
 		case "agent", "squad":
-			return nil, ErrNotSupportedYet
+			return ErrNotSupportedYet
 		}
 	}
 	invalid := ErrValidation{Field: "body", Message: "mentions must refer to members or issues of this workspace"}
 	if len(members) > 0 {
 		exists, err := q.AllCommentMentionMembersExist(ctx, db.AllCommentMentionMembersExistParams{WorkspaceID: wsID, Ids: members})
 		if err != nil {
-			return nil, fmt.Errorf("validate comment member mentions: %w", err)
+			return fmt.Errorf("validate comment member mentions: %w", err)
 		}
 		if !exists {
-			return nil, invalid
+			return invalid
 		}
 	}
 	if len(issues) > 0 {
 		exists, err := q.AllCommentMentionIssuesExist(ctx, db.AllCommentMentionIssuesExistParams{WorkspaceID: wsID, Ids: issues})
 		if err != nil {
-			return nil, fmt.Errorf("validate comment issue mentions: %w", err)
+			return fmt.Errorf("validate comment issue mentions: %w", err)
 		}
 		if !exists {
-			return nil, invalid
+			return invalid
 		}
 	}
-	payload, err := json.Marshal(mentions)
-	if err != nil {
-		return nil, fmt.Errorf("encode comment mentions: %w", err)
-	}
-	return payload, nil
+	return nil
 }

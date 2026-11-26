@@ -123,6 +123,13 @@ func TestCommentWriteErrors(t *testing.T) {
 	assertStatusError(t, resp, body, 404, "not_found", "")
 }
 
+func TestCommentCreateRejectsMalformedReplyID(t *testing.T) {
+	f := newIssueFixture(t)
+	path, _ := f.create(t, `{"title":"Issue"}`)
+	resp, body := f.request(t, "POST", path+"/comments", `{"body":"Reply","reply_to_id":"not-a-uuid"}`)
+	assertStatusError(t, resp, body, 400, "validation", "reply_to_id")
+}
+
 func TestCommentListTruncationHeader(t *testing.T) {
 	f := newIssueFixture(t)
 	path, _ := f.create(t, `{"title":"Issue"}`)

@@ -62,11 +62,20 @@ func (h *Handler) listComments(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) createComment(w http.ResponseWriter, r *http.Request) {
 	var data struct {
 		Body          string      `json:"body"`
-		ReplyToID     *uuid.UUID  `json:"reply_to_id"`
+		ReplyToID     *string     `json:"reply_to_id"`
 		AttachmentIDs []uuid.UUID `json:"attachment_ids"`
 	}
 	if !readCommentJSON(w, r, &data) {
 		return
+	}
+	in := service.CreateCommentInput{Body: data.Body, AttachmentIDs: data.AttachmentIDs}
+	if data.ReplyToID != nil {
+		id, err := uuid.Parse(*data.ReplyToID)
+		if err != nil {
+			writeValidationError(w, "reply_to_id", "expected a UUID")
+			return
+		}
+		in.ReplyToID = &id
 	}
 	actor, err := service.ActorFromContext(r.Context())
 	if err != nil {
@@ -74,7 +83,7 @@ func (h *Handler) createComment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ws, _, _ := middleware.WorkspaceFrom(r.Context())
-	row, err := h.comments.Create(r.Context(), ws.ID, chi.URLParam(r, "issue"), actor, service.CreateCommentInput(data))
+	row, err := h.comments.Create(r.Context(), ws.ID, chi.URLParam(r, "issue"), actor, in)
 	if err != nil {
 		h.writeCommentError(w, "create comment", err)
 		return

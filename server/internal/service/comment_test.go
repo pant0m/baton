@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -186,6 +187,55 @@ func TestMentionOfNonMemberIsRejected(t *testing.T) {
 	if err != nil || !edited.IsNote || len(edited.Mentions) != 1 || edited.Mentions[0] != (service.Mention{Type: "issue", ID: f.issue.ID}) {
 		t.Fatalf("edit = %+v, %v", edited, err)
 	}
+}
+
+func TestEditKeepsStoredMentionsWhenTargetsDisappear(t *testing.T) {
+	f := newCommentFixture(t)
+	member := createWorkspaceUser(t, f.q, "departed@example.com")
+	if _, err := f.q.CreateMember(t.Context(), db.CreateMemberParams{WorkspaceID: f.ws, UserID: member, Role: "member"}); err != nil {
+		t.Fatal(err)
+	}
+	target := f.createIssue(t, f.ws)
+	issueLink := fmt.Sprintf("[Issue](mention://issue/%s)", target.ID)
+	memberLink := fmt.Sprintf("[Member](mention://member/%s)", member)
+	t.Run("deleted issue", func(t *testing.T) {
+		comment := f.createComment(t, issueLink, nil)
+		if err := f.issues.Delete(t.Context(), f.ws, target.Identifier, f.actor, "member"); err != nil {
+			t.Fatal(err)
+		}
+		edited, err := f.comments.Edit(t.Context(), f.ws, comment.ID, f.actor, "member",
+			service.EditCommentInput{Body: "Fixed " + issueLink, Revision: &comment.Revision})
+		want := []service.Mention{{Type: "issue", ID: target.ID}}
+		if err != nil || !slices.Equal(edited.Mentions, want) || edited.Revision != 2 {
+			t.Fatalf("edit = %+v, %v", edited, err)
+		}
+	})
+	t.Run("departed member", func(t *testing.T) {
+		comment := f.createComment(t, memberLink, nil)
+		if _, err := f.pool.Exec(t.Context(), "DELETE FROM members WHERE workspace_id=$1 AND user_id=$2", f.ws, member); err != nil {
+			t.Fatal(err)
+		}
+		edit := func(body string, revision int32) (service.Comment, error) {
+			return f.comments.Edit(t.Context(), f.ws, comment.ID, f.actor, "member",
+				service.EditCommentInput{Body: body, Revision: &revision})
+		}
+		_, err := edit("Fixed "+memberLink+fmt.Sprintf(" [Other](mention://member/%s)", uuid.New()), 1)
+		requireCommentValidation(t, err, "body")
+		if stored := f.get(t, comment.ID); stored.Body != comment.Body || stored.Revision != 1 {
+			t.Fatalf("rejected edit changed the comment: %+v", stored)
+		}
+		edited, err := edit("Fixed "+memberLink, 1)
+		want := []service.Mention{{Type: "member", ID: member}}
+		if err != nil || !slices.Equal(edited.Mentions, want) || edited.Revision != 2 {
+			t.Fatalf("edit = %+v, %v", edited, err)
+		}
+		removed, err := edit("No mentions", 2)
+		if err != nil || len(removed.Mentions) != 0 || removed.Revision != 3 {
+			t.Fatalf("remove mention = %+v, %v", removed, err)
+		}
+		_, err = edit(memberLink, 3)
+		requireCommentValidation(t, err, "body")
+	})
 }
 
 func TestEditRequiresAuthorOrAdminAndFreshRevision(t *testing.T) {
