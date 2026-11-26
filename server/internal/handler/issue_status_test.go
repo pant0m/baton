@@ -69,10 +69,16 @@ func TestStatusChangeMovesToTopOfTargetColumn(t *testing.T) {
 	path, _ := f.create(t, `{"title":"Moved"}`)
 	issueField(t, f.write(t, "PATCH", path, `{"status_key":"done"}`, 200), "position", "-1024")
 	issueField(t, f.write(t, "PATCH", path, `{"status_key":"done","title":"Renamed"}`, 200), "position", "-1024")
-	issueField(t, f.write(t, "PATCH", path, `{"status_key":"in_review","position":42.5}`, 200), "position", "42.5")
-	resp, body := f.request(t, "PATCH", path, `{"position":17}`)
-	assertStatusError(t, resp, body, 400, "validation", "position")
+}
 
+func TestIssuePatchRejectsRawPosition(t *testing.T) {
+	f := newIssueFixture(t)
+	path, _ := f.create(t, `{"title":"Issue"}`)
+	for _, input := range []string{`{"status_key":"in_review","position":42.5}`, `{"position":17}`} {
+		resp, body := f.request(t, "PATCH", path, input)
+		assertStatusError(t, resp, body, 400, "validation", "position")
+	}
+	issueField(t, f.write(t, "GET", path, "", 200), "status_key", `"todo"`)
 }
 
 func TestMoveIntoProjectRemapsMissingStatus(t *testing.T) {

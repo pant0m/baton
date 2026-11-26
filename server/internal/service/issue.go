@@ -20,15 +20,16 @@ import (
 )
 
 var (
-	ErrIssueNotFound        = errors.New("issue not found")
-	ErrIssueDeleteForbidden = errors.New("only the creator or a workspace admin can delete an issue")
-	ErrStatusNotInWorkflow  = errors.New("status is not in the applicable workflow")
+	ErrIssueNotFound         = errors.New("issue not found")
+	ErrIssueDeleteForbidden  = errors.New("only the creator or a workspace admin can delete an issue")
+	ErrStatusNotInWorkflow   = errors.New("status is not in the applicable workflow")
+	errIssuePlacementChanged = errors.New("issue placement changed while locking the issue")
 )
 
 type ErrStaleRevision struct {
-	Title       string `json:"title"`
-	Description string `json:"description"`
-	Revision    int32  `json:"revision"`
+	Title       string
+	Description string
+	Revision    int32
 }
 
 func (ErrStaleRevision) Error() string { return "issue revision is stale" }
@@ -190,12 +191,13 @@ func (s *IssueService) Update(ctx context.Context, wsID uuid.UUID, ref string, i
 	if err := validateIssueInput(&in); err != nil {
 		return Issue{}, err
 	}
+	changesPlacement := func(row db.Issue) bool {
+		return (in.StatusKey != nil && *in.StatusKey != row.StatusKey) ||
+			(in.ProjectID != nil && *in.ProjectID != row.ProjectID)
+	}
 	var issue Issue
-	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+	update := func(tx pgx.Tx, lockWorkspace bool) error {
 		q := s.queries.WithTx(tx)
-		if err := lockIssueWorkspace(ctx, q, wsID); err != nil {
-			return err
-		}
 		workspace, err := issueWorkspace(ctx, q, wsID)
 		if err != nil {
 			return err
@@ -204,13 +206,34 @@ func (s *IssueService) Update(ctx context.Context, wsID uuid.UUID, ref string, i
 		if err != nil {
 			return err
 		}
-		target, step, movesProject, err := s.issueUpdateStatus(ctx, tx, q, before, in)
-		if err != nil {
-			return err
+		lockWorkspace = lockWorkspace || changesPlacement(before)
+		var target string
+		var step Step
+		var movesProject bool
+		if lockWorkspace {
+			if err := lockIssueWorkspace(ctx, q, wsID); err != nil {
+				return err
+			}
+			workspace, err = issueWorkspace(ctx, q, wsID)
+			if err != nil {
+				return err
+			}
+			before, err = LoadIssue(ctx, q, workspace, ref)
+			if err != nil {
+				return err
+			}
+			target, step, movesProject, err = s.issueUpdateStatus(ctx, tx, q, before, in)
+			if err != nil {
+				return err
+			}
 		}
 		row, err := q.LockIssueForWrite(ctx, db.LockIssueForWriteParams{WorkspaceID: wsID, ID: before.ID})
 		if err != nil {
 			return issueLookupError("lock issue for update", err)
+		}
+		// A concurrent move can turn an echoed field into a change. Retry in lock order.
+		if !lockWorkspace && changesPlacement(row) {
+			return errIssuePlacementChanged
 		}
 		if in.Revision != nil && *in.Revision != row.Revision &&
 			((in.Title != nil && *in.Title != row.Title) || (in.Description != nil && *in.Description != row.Description)) {
@@ -219,16 +242,18 @@ func (s *IssueService) Update(ctx context.Context, wsID uuid.UUID, ref string, i
 		if err := validateIssueAssignee(ctx, q, wsID, in.Assignee); err != nil {
 			return err
 		}
-		changed := target != row.StatusKey
+		changed := lockWorkspace && target != row.StatusKey
 		if in.Position != nil && !changed {
 			return ErrValidation{Field: "position", Message: "position requires a status change"}
 		}
 		applyIssueInput(&row, in)
-		row.StatusKey = target
-		if changed && in.Position == nil {
-			row.Position, err = IssuePositionAtTop(ctx, q, wsID, target)
-			if err != nil {
-				return err
+		if changed {
+			row.StatusKey = target
+			if in.Position == nil {
+				row.Position, err = IssuePositionAtTop(ctx, q, wsID, target)
+				if err != nil {
+					return err
+				}
 			}
 		}
 		if err := s.applyHandoff(ctx, q, &row, step, HandoffInput{StatusChanged: changed, SetsAssignee: in.SetAssignee, ChangesProject: movesProject}); err != nil {
@@ -244,7 +269,15 @@ func (s *IssueService) Update(ctx context.Context, wsID uuid.UUID, ref string, i
 		}
 		issue, err = readIssueDetails(ctx, q, workspace.IssuePrefix, updated)
 		return err
+	}
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		return update(tx, false)
 	})
+	if errors.Is(err, errIssuePlacementChanged) {
+		err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+			return update(tx, true)
+		})
+	}
 	return issue, err
 }
 

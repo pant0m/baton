@@ -1,6 +1,7 @@
 package handler_test
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -216,25 +217,138 @@ func TestStaleRevisionIsRejected(t *testing.T) {
 	resp, body := f.request(t, "PATCH", path, `{"description":"lost","revision":1}`)
 	assertStatusError(t, resp, body, 409, "stale_revision", "")
 	var errBody struct {
-		Error struct{ Current map[string]json.RawMessage }
+		Error struct {
+			Message string
+			Current map[string]json.RawMessage
+		}
 	}
 	if err := json.Unmarshal([]byte(body), &errBody); err != nil {
 		t.Fatal(err)
 	}
+	if errBody.Error.Message != "issue revision is stale" {
+		t.Errorf("stale revision message = %q", errBody.Error.Message)
+	}
+	assertWorkflowKeys(t, errBody.Error.Current, "title", "description", "revision")
 	for _, row := range []map[string]json.RawMessage{errBody.Error.Current, f.write(t, "GET", path, "", 200)} {
 		issueField(t, row, "title", `"Second"`)
 		issueField(t, row, "description", `"current"`)
 		issueField(t, row, "revision", "2")
 	}
 	// Echoing the current text is not a text change.
-	issueField(t, f.write(t, "PATCH", path, `{"title":"Second","priority":"high","revision":1}`, 200), "revision", "3")
+	issueField(t, f.write(t, "PATCH", path, `{"title":"Second","priority":"high","revision":1}`, 200), "revision", "2")
 }
 
 func TestRevisionNotRequiredForNonTextFields(t *testing.T) {
 	f := newIssueFixture(t)
 	path, _ := f.create(t, `{"title":"First"}`)
-	issueField(t, f.write(t, "PATCH", path, `{"priority":"high"}`, 200), "revision", "2")
-	issueField(t, f.write(t, "PATCH", path, `{"priority":"low","revision":1}`, 200), "revision", "3")
+	for _, input := range []string{`{"priority":"high"}`, `{"priority":"low","revision":0}`, `{}`} {
+		f.server.Clock.Advance(time.Second)
+		row := f.write(t, "PATCH", path, input, 200)
+		issueField(t, row, "revision", "1")
+		assertIssueUpdatedAt(t, f, row)
+	}
+}
+
+func assertIssueUpdatedAt(t *testing.T, f issueFixture, row map[string]json.RawMessage) {
+	t.Helper()
+	var got time.Time
+	if err := json.Unmarshal(row["updated_at"], &got); err != nil || !got.Equal(f.server.Clock.Now()) {
+		t.Errorf("updated_at = %s, want %s", row["updated_at"], f.server.Clock.Now())
+	}
+}
+
+func TestPriorityChangeDoesNotConflictWithDescriptionEdit(t *testing.T) {
+	f := newIssueFixture(t)
+	path, original := f.create(t, `{"title":"Issue","description":"Original"}`)
+	f.write(t, "PATCH", path, `{"priority":"high"}`, 200)
+	row := f.write(t, "PATCH", path, fmt.Sprintf(`{"description":"Edited","revision":%s}`, original["revision"]), 200)
+	issueField(t, row, "description", `"Edited"`)
+	issueField(t, row, "priority", `"high"`)
+	issueField(t, row, "revision", "2")
+}
+
+func TestConcurrentIssuePatchesPreserveBothChanges(t *testing.T) {
+	f := newIssueFixture(t)
+	path, _ := f.create(t, `{"title":"Issue"}`)
+	var wg sync.WaitGroup
+	start := make(chan struct{})
+	for _, input := range []string{`{"priority":"high"}`, `{"due_date":"2026-12-01"}`} {
+		wg.Go(func() {
+			<-start
+			resp, body := f.request(t, "PATCH", path, input)
+			if resp.StatusCode != http.StatusOK {
+				t.Errorf("PATCH %s = %d %s", input, resp.StatusCode, body)
+			}
+		})
+	}
+	close(start)
+	wg.Wait()
+	row := f.write(t, "GET", path, "", 200)
+	issueField(t, row, "priority", `"high"`)
+	issueField(t, row, "due_date", `"2026-12-01"`)
+	issueField(t, row, "revision", "1")
+}
+
+func TestIssuePatchWithoutPlacementChangeDoesNotLockWorkspace(t *testing.T) {
+	f := newIssueFixture(t)
+	path, _ := f.create(t, `{"title":"Issue"}`)
+	tx, err := f.server.Pool.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(t.Context())
+	if err := tx.QueryRow(t.Context(), "SELECT id FROM workspaces WHERE id=$1 FOR UPDATE", f.ws).Scan(new(uuid.UUID)); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, input := range []string{`{"priority":"high"}`, `{"priority":"low","status_key":"todo","project_id":null}`} {
+		ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+		req, err := http.NewRequestWithContext(ctx, http.MethodPatch, f.server.URL+"/api/issues"+path, strings.NewReader(input))
+		if err != nil {
+			cancel()
+			t.Fatal(err)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-Workspace-ID", f.ws.String())
+		resp, body := performAuthRequest(t, f.client, req, f.csrf)
+		cancel()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("PATCH %s = %d %s", input, resp.StatusCode, body)
+		}
+	}
+}
+
+func TestIssuePatchRechecksPlacementAfterWaitingForIssueLock(t *testing.T) {
+	f := newIssueFixture(t)
+	path, _ := f.create(t, `{"title":"Issue"}`)
+	f.create(t, `{"title":"Top of todo"}`)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	tx, err := f.server.Pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(t.Context())
+	var pid int
+	if err := tx.QueryRow(ctx, "SELECT pg_backend_pid() FROM workspaces WHERE id=$1 FOR UPDATE", f.ws).Scan(&pid); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(ctx, "UPDATE issues SET status_key='in_review' WHERE workspace_id=$1 AND id=$2", f.ws, path[1:]); err != nil {
+		t.Fatal(err)
+	}
+
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		row := f.write(t, "PATCH", path, `{"status_key":"todo","priority":"high"}`, 200)
+		issueField(t, row, "status_key", `"todo"`)
+		issueField(t, row, "priority", `"high"`)
+		issueField(t, row, "position", "-2048")
+	})
+	waitForIssueBlocker(t, ctx, f, pid, "FROM issues")
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	wg.Wait()
 }
 
 func TestAssigneeMustBeMember(t *testing.T) {
@@ -258,11 +372,15 @@ func TestDeleteRequiresCreatorOrAdmin(t *testing.T) {
 	admin, _ := f.member(t, f.ws, "issue-delete-admin@x.com", "admin")
 	resp, body := (issueFixture{member}).request(t, "DELETE", path, "")
 	assertStatusError(t, resp, body, 403, "forbidden", "")
+	f.server.Clock.Advance(time.Second)
 	resp, body = (issueFixture{admin}).request(t, "DELETE", path, "")
 	if resp.StatusCode != 204 {
 		t.Fatalf("admin delete = %d %s", resp.StatusCode, body)
 	}
-	issueField(t, f.write(t, "GET", child, "", 200), "parent_id", "null")
+	detached := f.write(t, "GET", child, "", 200)
+	issueField(t, detached, "parent_id", "null")
+	issueField(t, detached, "revision", "1")
+	assertIssueUpdatedAt(t, f, detached)
 	own, _ := (issueFixture{member}).create(t, `{"title":"Own"}`)
 	resp, body = (issueFixture{member}).request(t, "DELETE", own, "")
 	if resp.StatusCode != 204 {
@@ -431,11 +549,15 @@ func TestDeletingProjectDetachesIssues(t *testing.T) {
 	f := newIssueFixture(t)
 	p, _ := f.projectFixture.create(t, `{"name":"A"}`)
 	path, _ := f.create(t, fmt.Sprintf(`{"title":"Issue","project_id":"%s"}`, p[1:]))
+	f.server.Clock.Advance(time.Second)
 	resp, body := f.projectFixture.request(t, "DELETE", p, "")
 	if resp.StatusCode != 204 {
 		t.Fatalf("delete = %d %s", resp.StatusCode, body)
 	}
-	issueField(t, f.write(t, "GET", path, "", 200), "project_id", "null")
+	detached := f.write(t, "GET", path, "", 200)
+	issueField(t, detached, "project_id", "null")
+	issueField(t, detached, "revision", "1")
+	assertIssueUpdatedAt(t, f, detached)
 }
 
 func TestIssueWritesUseAuthenticatedMemberActor(t *testing.T) {

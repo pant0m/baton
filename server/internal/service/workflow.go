@@ -153,6 +153,9 @@ func (s *WorkflowService) Create(ctx context.Context, wsID, actor uuid.UUID, in 
 	var workflow Workflow
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
+		if _, err := q.LockWorkspaceForWrite(ctx, wsID); err != nil {
+			return fmt.Errorf("lock workspace for workflow create: %w", err)
+		}
 		steps, err := s.prepareSteps(ctx, tx, q, wsID, in.Steps)
 		if err != nil {
 			return err
@@ -252,6 +255,9 @@ func (s *WorkflowService) Update(ctx context.Context, wsID, id uuid.UUID, in Wor
 func (s *WorkflowService) Delete(ctx context.Context, wsID, id uuid.UUID) error {
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
+		if _, err := q.LockWorkspaceForWrite(ctx, wsID); err != nil {
+			return fmt.Errorf("lock workspace for workflow delete: %w", err)
+		}
 		row, err := lockWorkflow(ctx, q, wsID, id)
 		if err != nil {
 			return err

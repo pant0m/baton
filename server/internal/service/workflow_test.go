@@ -375,3 +375,37 @@ func TestWorkflowSaveLocksStatusesInAscendingKeyOrder(t *testing.T) {
 		t.Fatalf("save workflow after releasing lock: %v", err)
 	}
 }
+
+func TestWorkflowStepWritesWaitForWorkspaceLock(t *testing.T) {
+	f := newWorkflowFixture(t)
+	workflow := f.create(t, workflowInput("Existing"))
+	holder, err := f.pool.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer holder.Rollback(t.Context())
+	if err := holder.QueryRow(t.Context(), "SELECT id FROM workspaces WHERE id=$1 FOR UPDATE", f.ws).Scan(new(uuid.UUID)); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tc := range []struct {
+		name string
+		run  func(context.Context) error
+	}{
+		{"create", func(ctx context.Context) error {
+			_, err := f.Create(ctx, f.ws, f.owner, workflowInput("New"))
+			return err
+		}},
+		{"delete", func(ctx context.Context) error {
+			return f.Delete(ctx, f.ws, workflow.ID)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 500*time.Millisecond)
+			defer cancel()
+			if err := tc.run(ctx); !errors.Is(err, context.DeadlineExceeded) {
+				t.Fatalf("workflow %s while workspace is locked = %v, want deadline exceeded", tc.name, err)
+			}
+		})
+	}
+}

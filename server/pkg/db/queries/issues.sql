@@ -41,16 +41,17 @@ UPDATE issues
 SET title = @title, description = @description, status_key = @status_key, priority = @priority,
     assignee_type = @assignee_type, assignee_id = @assignee_id, project_id = @project_id,
     start_date = @start_date, due_date = @due_date, position = @position,
-    revision = revision + 1, updated_at = @updated_at
+    revision = revision + CASE WHEN title <> @title OR description <> @description THEN 1 ELSE 0 END,
+    updated_at = @updated_at
 WHERE workspace_id = @workspace_id AND id = @id
 RETURNING *;
 
 -- name: ClearIssueParents :exec
-UPDATE issues SET parent_id = NULL, revision = revision + 1, updated_at = @updated_at
+UPDATE issues SET parent_id = NULL, updated_at = @updated_at
 WHERE workspace_id = @workspace_id AND parent_id = @parent_id;
 
 -- name: DetachProjectIssues :exec
-UPDATE issues SET project_id = NULL, revision = revision + 1, updated_at = @updated_at
+UPDATE issues SET project_id = NULL, updated_at = @updated_at
 WHERE workspace_id = @workspace_id AND project_id = @project_id;
 
 -- name: DeleteIssue :exec

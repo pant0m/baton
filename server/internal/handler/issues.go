@@ -86,8 +86,6 @@ func readIssueInput(w http.ResponseWriter, r *http.Request) (service.IssueInput,
 			in.Priority, ok = readIssueValue[string](w, field, raw)
 		case "revision":
 			in.Revision, ok = readIssueValue[int32](w, field, raw)
-		case "position":
-			in.Position, ok = readIssueValue[float64](w, field, raw)
 		case "project_id":
 			in.ProjectID, ok = readIssueUUID(w, field, raw)
 		case "parent_id":
@@ -291,14 +289,22 @@ func (h *Handler) writeIssueError(w http.ResponseWriter, action string, err erro
 	case errors.Is(err, service.ErrStatusNotInWorkflow):
 		writeError(w, http.StatusConflict, "status_not_in_workflow", err.Error())
 	case errors.As(err, &stale):
+		type currentIssueText struct {
+			Title       string `json:"title"`
+			Description string `json:"description"`
+			Revision    int32  `json:"revision"`
+		}
 		type detail struct {
-			Code    string                   `json:"code"`
-			Message string                   `json:"message"`
-			Current service.ErrStaleRevision `json:"current"`
+			Code    string           `json:"code"`
+			Message string           `json:"message"`
+			Current currentIssueText `json:"current"`
 		}
 		writeJSON(w, http.StatusConflict, struct {
 			Error detail `json:"error"`
-		}{Error: detail{Code: "stale_revision", Message: stale.Error(), Current: stale}})
+		}{Error: detail{
+			Code: "stale_revision", Message: stale.Error(),
+			Current: currentIssueText{Title: stale.Title, Description: stale.Description, Revision: stale.Revision},
+		}})
 	default:
 		h.internalError(w, action, err)
 	}

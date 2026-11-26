@@ -14,7 +14,7 @@ import (
 )
 
 const clearIssueParents = `-- name: ClearIssueParents :exec
-UPDATE issues SET parent_id = NULL, revision = revision + 1, updated_at = $1
+UPDATE issues SET parent_id = NULL, updated_at = $1
 WHERE workspace_id = $2 AND parent_id = $3
 `
 
@@ -212,7 +212,7 @@ func (q *Queries) DeleteIssue(ctx context.Context, arg DeleteIssueParams) error 
 }
 
 const detachProjectIssues = `-- name: DetachProjectIssues :exec
-UPDATE issues SET project_id = NULL, revision = revision + 1, updated_at = $1
+UPDATE issues SET project_id = NULL, updated_at = $1
 WHERE workspace_id = $2 AND project_id = $3
 `
 
@@ -583,7 +583,8 @@ UPDATE issues
 SET title = $1, description = $2, status_key = $3, priority = $4,
     assignee_type = $5, assignee_id = $6, project_id = $7,
     start_date = $8, due_date = $9, position = $10,
-    revision = revision + 1, updated_at = $11
+    revision = revision + CASE WHEN title <> $1 OR description <> $2 THEN 1 ELSE 0 END,
+    updated_at = $11
 WHERE workspace_id = $12 AND id = $13
 RETURNING id, workspace_id, number, title, description, status_key, priority, assignee_type, assignee_id, creator_type, creator_id, project_id, parent_id, start_date, due_date, position, revision, created_at, updated_at
 `

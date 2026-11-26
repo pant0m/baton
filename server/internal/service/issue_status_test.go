@@ -1,6 +1,7 @@
 package service_test
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgtype"
@@ -41,5 +42,26 @@ func TestIssuesOnWorkflowStepCountDefaultAndExplicitProjects(t *testing.T) {
 	customCount, err := q.CountIssuesOnWorkflowStep(ctx, db.CountIssuesOnWorkflowStepParams{WorkspaceID: f.ws, WorkflowID: custom.ID, StatusKey: "in_review"})
 	if err != nil || customCount != 1 {
 		t.Errorf("custom count = %d, %v", customCount, err)
+	}
+}
+
+func TestExplicitIssuePositionRequiresStatusChange(t *testing.T) {
+	f := newWorkflowFixture(t)
+	ctx := t.Context()
+	s := service.NewIssueService(f.pool, db.New(f.pool), statusClock, f.statuses, nil)
+	actor := service.Actor{Type: "member", ID: f.owner}
+	issue, err := s.Create(ctx, f.ws, actor, service.IssueInput{Title: new("Issue")})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	updated, err := s.Update(ctx, f.ws, issue.Identifier, service.IssueInput{StatusKey: new("in_review"), Position: new(42.5)})
+	if err != nil || updated.Position != 42.5 {
+		t.Fatalf("position = %v, update error = %v", updated.Position, err)
+	}
+	_, err = s.Update(ctx, f.ws, issue.Identifier, service.IssueInput{Position: new(17.0)})
+	var validation service.ErrValidation
+	if !errors.As(err, &validation) || validation.Field != "position" {
+		t.Fatalf("standalone position update error = %v", err)
 	}
 }
