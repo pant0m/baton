@@ -37,7 +37,7 @@ openssl rand -hex 32
 - 打开任务可以编辑 Markdown 描述、设置负责人和日期、创建子任务及查看完成进度。评论支持回复、用 `@` 提及成员和添加附件。描述和评论里可以显示上传的图片，其他附件可从文件链接下载。
 - 在任务页点击「置顶」，可从侧栏快速回到该任务。可以在侧栏调整置顶顺序或取消置顶。
 
-附件保存在 `BATON_STORAGE_DIR` 指定的目录，默认是服务端启动目录下的 `./data/storage`。请将该目录与 PostgreSQL 数据库一起备份。单个附件的大小上限默认为 25 MiB，可通过 `BATON_MAX_UPLOAD_MB` 设为 1 到 1024 MiB。
+附件保存在 `BATON_STORAGE_DIR` 指定的目录，默认是服务端启动目录下的 `./data/storage`。请将该目录与 PostgreSQL 数据库一起备份。单个附件的大小上限默认为 25 MiB，可通过 `BATON_MAX_UPLOAD_MB` 设为 1 到 1024 MiB。 服务端检测到上传请求体读取中断时，将错误归为文件字段的 `400 validation`。
 
 通过 `PATCH /api/issues/{issue}` 替换描述附件时，需在 `description_attachment_ids` 之外提交当前 `revision`。版本已过期时，接口返回 `409 stale_revision`。附件集合、标题或描述有实际改动时，同一次请求只增加一次版本号。
 

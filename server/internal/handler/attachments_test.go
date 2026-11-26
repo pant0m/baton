@@ -778,9 +778,12 @@ func TestUploadReadDeadlineCleansUp(t *testing.T) {
 	for _, tc := range []struct {
 		name           string
 		idle, absolute time.Duration
+		tail           string
 	}{
-		{"idle", time.Second, 5 * time.Second},
-		{"absolute", 5 * time.Second, time.Second},
+		{"idle", time.Second, 5 * time.Second, ""},
+		{"absolute", 5 * time.Second, time.Second, ""},
+		{"closing_delimiter", time.Second, 5 * time.Second, "\r\n--upload-"},
+		{"later_field", time.Second, 5 * time.Second, "\r\n--upload\r\nContent-Disposition: form-data; name=note\r\n\r\nstalled"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			server := testutil.NewServerWithUploadTimeouts(t, tc.idle, tc.absolute)
@@ -799,22 +802,30 @@ func TestUploadReadDeadlineCleansUp(t *testing.T) {
 			req.Header.Set("X-CSRF-Token", csrf)
 			go func() {
 				// Wait for the server to finish the request with the body left open.
-				_, _ = io.WriteString(writer, "--upload\r\nContent-Disposition: form-data; name=file; filename=stalled.txt\r\n\r\n"+strings.Repeat("a", 4096))
+				_, _ = io.WriteString(writer, "--upload\r\nContent-Disposition: form-data; name=file; filename=stalled.txt\r\n\r\n"+strings.Repeat("a", 4096)+tc.tail)
 			}()
 			resp, payload := attachmentRequest(t, client, req)
 			assertStatusError(t, resp, payload, 400, "validation", "file")
 			if !strings.Contains(payload, "upload was interrupted") {
-				t.Fatalf("timeout response = %s", payload)
+				t.Errorf("timeout response = %s", payload)
 			}
-			var count int
-			if err := server.Pool.QueryRow(t.Context(), "SELECT count(*) FROM attachments WHERE workspace_id=$1", ws).Scan(&count); err != nil || count != 0 {
-				t.Fatalf("attachments after timeout = %d, %v", count, err)
+			if logs := server.Logs.String(); strings.Contains(logs, "level=ERROR") {
+				t.Errorf("interrupted upload logs = %s", logs)
 			}
-			entries, err := os.ReadDir(filepath.Join(server.StorageDir, ws.String()))
-			if err != nil || len(entries) != 0 {
-				t.Fatalf("files after timeout = %v, %v", entries, err)
-			}
+			assertUploadCleanedUp(t, server, ws)
 		})
+	}
+}
+
+func assertUploadCleanedUp(t *testing.T, server *testutil.Server, ws uuid.UUID) {
+	t.Helper()
+	var count int
+	if err := server.Pool.QueryRow(t.Context(), "SELECT count(*) FROM attachments WHERE workspace_id=$1", ws).Scan(&count); err != nil || count != 0 {
+		t.Errorf("attachments after failed upload = %d, %v", count, err)
+	}
+	entries, err := os.ReadDir(filepath.Join(server.StorageDir, ws.String()))
+	if err != nil || len(entries) != 0 {
+		t.Errorf("files after failed upload = %v, %v", entries, err)
 	}
 }
 
@@ -956,9 +967,14 @@ func TestUploadStorageTimeoutIsInternal(t *testing.T) {
 	server := testutil.NewServerWithAttachmentStore(t, nil, timedOutUploadStore{})
 	client, csrf := loginClient(t, server)
 	ws := createStatusWorkspace(t, server, client, csrf)
+	// The fake store fails before opening a temporary file.
+	if err := os.Mkdir(filepath.Join(server.StorageDir, ws.String()), 0700); err != nil {
+		t.Fatal(err)
+	}
 	f := projectFixture{server: server, client: client, ws: ws}
-	resp, payload := sendAttachment(t, f, csrf, "storage-timeout.txt", []byte("file"))
+	resp, payload := sendAttachment(t, f, csrf, "storage-timeout.txt", []byte(strings.Repeat("a", 4096)))
 	assertStatusError(t, resp, payload, 500, "internal", "")
+	assertUploadCleanedUp(t, server, ws)
 	if logs := server.Logs.String(); !strings.Contains(logs, "level=ERROR msg=\"upload attachment\"") ||
 		!strings.Contains(logs, "write attachment file: context deadline exceeded") {
 		t.Fatalf("storage timeout logs = %s", logs)
