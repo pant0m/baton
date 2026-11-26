@@ -1,4 +1,4 @@
-import { ApiError, createApiClient, createMemoryStorage, workKeys, type RealtimeWebSocket } from "@baton/core";
+import { ApiError, createApiClient, createMemoryStorage, workKeys, type RealtimeSocketOptions, type RealtimeWebSocket } from "@baton/core";
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { StrictMode, useState, type ReactNode } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
@@ -13,6 +13,18 @@ import { WorkspaceGuard } from "../layout/workspace-guard";
 import { click, me, setup, workspace } from "../test-support";
 import { RealtimeProvider } from "./realtime";
 
+const providerCallbacks: RealtimeSocketOptions["onEvent"][] = [];
+vi.mock("@baton/core", async importOriginal => {
+  const core = await importOriginal<typeof import("@baton/core")>();
+  return {
+    ...core,
+    createRealtimeSocket: (options: RealtimeSocketOptions) => {
+      providerCallbacks.push(options.onEvent);
+      return core.createRealtimeSocket(options);
+    },
+  };
+});
+
 const first = { ...workspace, id: "b0804dbc-8487-4c2c-9819-239c07ea6fb0" };
 const second = { ...first, id: "99404cc2-b9d7-40d7-92c5-e9bc806ff786", slug: "second" };
 const actor = { type: "member", id: "bob" };
@@ -25,11 +37,13 @@ const frame = (workspaceId: string, type: string, payload: object) => new Messag
 class FakeSocket implements RealtimeWebSocket {
   static active = new Set<FakeSocket>();
   static peak = 0;
+  static instances: FakeSocket[] = [];
   onopen: RealtimeWebSocket["onopen"] = null;
   onclose: RealtimeWebSocket["onclose"] = null;
   onerror: RealtimeWebSocket["onerror"] = null;
   onmessage: RealtimeWebSocket["onmessage"] = null;
   constructor(readonly url: string) {
+    FakeSocket.instances.push(this);
     FakeSocket.active.add(this);
     FakeSocket.peak = Math.max(FakeSocket.peak, FakeSocket.active.size);
   }
@@ -55,9 +69,15 @@ const cachedMe = { ...me, workspaces: [first, second] };
 function mountRealtime(children: ReactNode = "Content", getMe = vi.fn().mockResolvedValue(cachedMe)) {
   function SwitchableWorkspace() {
     const [slug, setSlug] = useState<string>(first.slug);
+    const [renderCount, setRenderCount] = useState(0);
     return <>
       <button onClick={() => setSlug(second.slug)}>Switch workspace</button>
-      <AuthGuard><WorkspaceGuard slug={slug}><LiveShell>{children}</LiveShell></WorkspaceGuard></AuthGuard>
+      <button onClick={() => setRenderCount(count => count + 1)}>Render {renderCount}</button>
+      <AuthGuard><WorkspaceGuard slug={slug}>
+        <RealtimeProvider getUrl={id => getUrl(id)} WebSocketImpl={FakeSocket}>
+          <AppShell>{children}</AppShell>
+        </RealtimeProvider>
+      </WorkspaceGuard></AuthGuard>
     </>;
   }
   const listPins = vi.fn().mockResolvedValue({ pins: [] });
@@ -108,6 +128,8 @@ function mountLiveIssue(children: ReactNode, options: {
 beforeEach(() => {
   FakeSocket.active.clear();
   FakeSocket.peak = 0;
+  FakeSocket.instances = [];
+  providerCallbacks.length = 0;
 });
 afterEach(() => {
   vi.useRealTimers();
@@ -165,7 +187,7 @@ test("a comment:created frame refetches the open issue thread and shows the repl
   expect(reads.filter(url => url.pathname.endsWith("/comments"))).toHaveLength(2);
 });
 
-test("the banner appears on disconnect, stays during retry and clears on reconnect with a resync", async () => {
+test("the overlay waits two seconds after disconnect and clears on reconnect with a resync", async () => {
   const { listPins } = mountRealtime(<input aria-label="Draft" />);
   const draft = await screen.findByRole("textbox", { name: "Draft" });
   await waitFor(() => expect(listPins).toHaveBeenCalledOnce());
@@ -175,33 +197,67 @@ test("the banner appears on disconnect, stays during retry and clears on reconne
   act(() => socket().open());
   expect(screen.queryByText(t("realtimeDisconnected"))).toBeNull();
   act(() => socket().disconnect());
+  act(() => vi.advanceTimersByTime(1_999));
+  expect(screen.queryByText(t("realtimeDisconnected"))).toBeNull();
+  act(() => vi.advanceTimersByTime(1));
   const banner = screen.getByText(t("realtimeDisconnected"));
-  expect(banner.closest('[aria-live="polite"]')?.closest("main")).toBeTruthy();
+  const liveRegion = banner.closest('[aria-live="polite"]');
+  expect(liveRegion?.closest("main")?.classList.contains("relative")).toBe(true);
+  expect(liveRegion?.classList.contains("absolute")).toBe(true);
   expect(document.activeElement).toBe(draft);
-  act(() => vi.advanceTimersByTime(1_200));
   expect(screen.getByText(t("realtimeDisconnected"))).toBeTruthy();
   await act(async () => socket().open());
   expect(screen.queryByText(t("realtimeDisconnected"))).toBeNull();
   expect(listPins).toHaveBeenCalledTimes(2);
 });
 
-test("the first connection has a ten-second grace period across retries", () => {
+test.each(["clean", "failed attempt", "deadline"])("first open resync behavior after %s", async firstAttempt => {
+  vi.useFakeTimers();
+  const { listPins } = mountRealtime();
+  await act(async () => vi.advanceTimersByTimeAsync(0));
+  expect(listPins).toHaveBeenCalledOnce();
+  if (firstAttempt === "failed attempt") {
+    act(() => socket().disconnect());
+    act(() => vi.advanceTimersByTime(1_200));
+    expect(screen.queryByText(t("realtimeDisconnected"))).toBeNull();
+  }
+  if (firstAttempt === "deadline") {
+    act(() => vi.advanceTimersByTime(9_999));
+    expect(screen.queryByText(t("realtimeDisconnected"))).toBeNull();
+    act(() => vi.advanceTimersByTime(1));
+    expect(screen.getByText(t("realtimeDisconnected"))).toBeTruthy();
+  }
+  await act(async () => socket().open());
+  expect(screen.queryByText(t("realtimeDisconnected"))).toBeNull();
+  expect(listPins).toHaveBeenCalledTimes(firstAttempt === "clean" ? 1 : 2);
+});
+
+test("a brief disconnect recovers without showing the overlay", async () => {
   vi.useFakeTimers();
   mountRealtime();
-  expect(screen.getByText("Content")).toBeTruthy();
-  act(() => socket().disconnect());
-  act(() => vi.advanceTimersByTime(9_999));
-  expect(screen.queryByText(t("realtimeDisconnected"))).toBeNull();
-  act(() => vi.advanceTimersByTime(1));
-  expect(screen.getByText(t("realtimeDisconnected"))).toBeTruthy();
   act(() => socket().open());
+  act(() => socket().disconnect());
+  act(() => vi.advanceTimersByTime(1_200));
+  await act(async () => socket().open());
+  act(() => vi.advanceTimersByTime(800));
   expect(screen.queryByText(t("realtimeDisconnected"))).toBeNull();
+});
+
+test("a new getUrl function identity leaves the current socket connected", () => {
+  mountRealtime();
+  const live = socket();
+  click("Render 0");
+  expect(screen.getByRole("button", { name: "Render 1" })).toBeTruthy();
+  expect(socket()).toBe(live);
+  expect(FakeSocket.instances).toHaveLength(2);
 });
 
 test("Strict Mode leaves a single socket and unmount closes it", () => {
   const { unmount } = mountRealtime();
   const live = socket();
   expect(live.url).toBe(getUrl(first.id));
+  expect(FakeSocket.instances).toHaveLength(2);
+  expect(FakeSocket.instances[0]?.close).toHaveBeenCalledOnce();
   expect(FakeSocket.peak).toBe(1);
   unmount();
   expect(live.close).toHaveBeenCalledOnce();
@@ -211,7 +267,7 @@ test("Strict Mode leaves a single socket and unmount closes it", () => {
 test("workspace switch closes the earlier socket and ignores late and mismatched frames", () => {
   const { client } = mountRealtime();
   const previous = socket();
-  const handleLateFrame = previous.onmessage;
+  const deliverLateEvent = providerCallbacks.at(-1)!;
   click("Switch workspace");
   const current = socket();
   expect(previous.close).toHaveBeenCalledOnce();
@@ -222,7 +278,7 @@ test("workspace switch closes the earlier socket and ignores late and mismatched
   const isStale = (id: string) => client.getQueryState(workKeys.pins(id))?.isInvalidated;
   const payload = {};
   act(() => {
-    handleLateFrame?.(frame(first.id, "pin:changed", payload));
+    deliverLateEvent({ type: "pin:changed", workspace_id: first.id, actor: null, payload });
     current.onmessage?.(frame(first.id, "pin:changed", payload));
   });
   expect(isStale(first.id)).toBe(false);

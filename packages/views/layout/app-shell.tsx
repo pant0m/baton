@@ -38,9 +38,9 @@ export function AppShell({ children }: { children: ReactNode }) {
           <Button variant="ghost" loading={logout.isPending} onClick={() => logout.mutate()}>{t("logout")}</Button>
         </div>
       </aside>
-      <main className="min-w-0 p-5 md:p-10">
-        <div aria-live="polite">
-          {disconnected && <p className="mb-3 rounded-control bg-warning-surface px-3 py-2 text-caption text-warning-ink">
+      <main className="relative min-w-0 p-5 md:p-10">
+        <div aria-live="polite" className="pointer-events-none absolute inset-x-5 top-0 z-30 md:inset-x-10">
+          {disconnected && <p className="rounded-control bg-warning-surface px-3 py-2 text-caption text-warning-ink">
             {t("realtimeDisconnected")}
           </p>}
         </div>

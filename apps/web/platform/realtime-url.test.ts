@@ -25,9 +25,20 @@ test("uses the realtime endpoint on an origin-only override", () => {
     `wss://socket.test/api/realtime?workspace_id=${workspaceId}`);
 });
 
-test("ignores overrides that are not absolute WebSocket URLs", () => {
-  for (const override of ["/api/realtime", "https://socket.test", "wss://socket.test/realtime#fragment"]) {
-    assert.equal(realtimeUrl(new URL("https://baton.test"), workspaceId, override),
-      `wss://baton.test/api/realtime?workspace_id=${workspaceId}`);
+test("reports each rejected override once with a reason and uses the default", context => {
+  const error = context.mock.method(console, "error", () => {});
+  for (const [override, reason] of [
+    ["/api/realtime", /absolute URL/],
+    ["https://socket.test", /ws: or wss:/],
+    ["wss://socket.test/realtime#fragment", /fragment/],
+    ["wss://socket.test/realtime#", /fragment/],
+  ] as const) {
+    const before = error.mock.callCount();
+    for (let i = 0; i < 2; i++) {
+      assert.equal(realtimeUrl(new URL("https://baton.test"), workspaceId, override),
+        `wss://baton.test/api/realtime?workspace_id=${workspaceId}`);
+    }
+    assert.equal(error.mock.callCount(), before + 1);
+    assert.match(String(error.mock.calls[before]?.arguments[0]), reason);
   }
 });

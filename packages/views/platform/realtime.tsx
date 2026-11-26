@@ -4,7 +4,7 @@ import {
   applyRealtimeEvent, authKeys, createRealtimeSocket, resyncAfterReconnect, type RealtimeSocketOptions,
 } from "@baton/core";
 import { useQueryClient } from "@tanstack/react-query";
-import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { useWorkspace } from "../layout/workspace-guard";
 
 export type RealtimeProviderProps = {
@@ -15,6 +15,7 @@ export type RealtimeProviderProps = {
 
 const DisconnectedContext = createContext(false);
 const firstConnectionTimeout = 10_000;
+const disconnectionNoticeDelay = 2_000;
 const sessionReconnectDelay = 5_000;
 
 export function useRealtimeDisconnected() {
@@ -31,11 +32,21 @@ function WorkspaceConnection({ workspaceId, getUrl, WebSocketImpl, children }: R
 }) {
   const client = useQueryClient();
   const [disconnected, setDisconnected] = useState(false);
+  const transport = useRef({ getUrl, WebSocketImpl });
+
+  useEffect(() => {
+    transport.current = { getUrl, WebSocketImpl };
+  }, [getUrl, WebSocketImpl]);
 
   useEffect(() => {
     let active = true;
     let hasOpened = false;
-    const deadline = setTimeout(() => setDisconnected(true), firstConnectionTimeout);
+    let needsResync = false;
+    const deadline = setTimeout(() => {
+      needsResync = true;
+      setDisconnected(true);
+    }, firstConnectionTimeout);
+    let notice: ReturnType<typeof setTimeout> | undefined;
     let retry: ReturnType<typeof setTimeout> | undefined;
     let socket: ReturnType<typeof createRealtimeSocket>;
 
@@ -49,6 +60,7 @@ function WorkspaceConnection({ workspaceId, getUrl, WebSocketImpl, children }: R
     }
 
     function connect() {
+      const { getUrl, WebSocketImpl } = transport.current;
       socket = createRealtimeSocket({
         url: getUrl(workspaceId),
         WebSocketImpl,
@@ -60,10 +72,16 @@ function WorkspaceConnection({ workspaceId, getUrl, WebSocketImpl, children }: R
           if (status === "open" || status === "reconnected") {
             hasOpened = true;
             clearTimeout(deadline);
+            clearTimeout(notice);
+            notice = undefined;
             setDisconnected(false);
-            if (status === "reconnected") void resyncAfterReconnect(client, workspaceId);
-          } else if ((status === "closed" || status === "unauthorized") && hasOpened) {
-            setDisconnected(true);
+            if (needsResync || status === "reconnected") void resyncAfterReconnect(client, workspaceId);
+            needsResync = false;
+          } else if (status === "closed" || status === "unauthorized") {
+            needsResync = true;
+            if (hasOpened && notice === undefined) {
+              notice = setTimeout(() => setDisconnected(true), disconnectionNoticeDelay);
+            }
           }
           if (status === "unauthorized") void recheckSession();
         },
@@ -75,9 +93,10 @@ function WorkspaceConnection({ workspaceId, getUrl, WebSocketImpl, children }: R
       active = false;
       clearTimeout(deadline);
       clearTimeout(retry);
+      clearTimeout(notice);
       socket.close();
     };
-  }, [client, getUrl, WebSocketImpl, workspaceId]);
+  }, [client, workspaceId]);
 
   return <DisconnectedContext.Provider value={disconnected}>{children}</DisconnectedContext.Provider>;
 }
