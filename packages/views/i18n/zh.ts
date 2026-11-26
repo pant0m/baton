@@ -30,6 +30,7 @@ export const zh = {
   sidebarUnpin: "取消置顶 {title}",
   sidebarPinsLoadFailed: "未能加载置顶。",
   sidebarPinsChanged: "置顶列表已变化，请重试。",
+  realtimeDisconnected: "实时连接已断开，正在重新连接。恢复连接前，你可能看不到其他人的更改。",
   logout: "退出登录",
   issues: "任务",
   issueBoardView: "看板",

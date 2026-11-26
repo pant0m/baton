@@ -8,6 +8,7 @@ export * from "./onboarding/onboarding-page";
 export * from "./platform/api-context";
 export * from "./platform/last-workspace";
 export * from "./platform/navigation";
+export { RealtimeProvider, type RealtimeProviderProps } from "./platform/realtime";
 export * from "./projects/project-page";
 export * from "./projects/projects-page";
 export * from "./settings/tokens-page";

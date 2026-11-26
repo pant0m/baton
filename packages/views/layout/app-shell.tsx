@@ -6,6 +6,7 @@ import type { ReactNode } from "react";
 import { errorMessage } from "../error-message";
 import { t } from "../i18n";
 import { NavigationLink } from "../platform/navigation";
+import { useRealtimeDisconnected } from "../platform/realtime";
 import { useAuth } from "./auth-guard";
 import { Pins } from "./pins";
 import { useWorkspace } from "./workspace-guard";
@@ -13,6 +14,7 @@ import { useWorkspace } from "./workspace-guard";
 export function AppShell({ children }: { children: ReactNode }) {
   const { me, logout } = useAuth();
   const workspace = useWorkspace();
+  const disconnected = useRealtimeDisconnected();
 
   return (
     <div className="min-h-dvh md:grid md:grid-cols-[14rem_minmax(0,1fr)]">
@@ -36,7 +38,14 @@ export function AppShell({ children }: { children: ReactNode }) {
           <Button variant="ghost" loading={logout.isPending} onClick={() => logout.mutate()}>{t("logout")}</Button>
         </div>
       </aside>
-      <main className="min-w-0 p-5 md:p-10">{children}</main>
+      <main className="min-w-0 p-5 md:p-10">
+        <div aria-live="polite">
+          {disconnected && <p className="mb-3 rounded-control bg-warning-surface px-3 py-2 text-caption text-warning-ink">
+            {t("realtimeDisconnected")}
+          </p>}
+        </div>
+        {children}
+      </main>
     </div>
   );
 }

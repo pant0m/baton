@@ -1,0 +1,255 @@
+import { createApiClient, createMemoryStorage, workKeys, type RealtimeWebSocket } from "@baton/core";
+import { act, fireEvent, screen, waitFor } from "@testing-library/react";
+import { StrictMode, useState, type ReactNode } from "react";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { t } from "../i18n";
+import { issue } from "../issues/issue-test-support";
+import { IssueViewProvider } from "../issues/issue-view-provider";
+import { IssuePage } from "../issues/issue-page";
+import { IssueBoard } from "../issues/issues-page";
+import { AppShell } from "../layout/app-shell";
+import { AuthGuard } from "../layout/auth-guard";
+import { WorkspaceGuard } from "../layout/workspace-guard";
+import { click, me, setup, workspace } from "../test-support";
+import { RealtimeProvider } from "./realtime";
+
+const first = { ...workspace, id: "b0804dbc-8487-4c2c-9819-239c07ea6fb0" };
+const second = { ...first, id: "99404cc2-b9d7-40d7-92c5-e9bc806ff786", slug: "second" };
+const actor = { type: "member", id: "bob" };
+const getUrl = (id: string) => `wss://baton.test/api/realtime?workspace_id=${id}`;
+const task = issue(7);
+const frame = (workspaceId: string, type: string, payload: object) => new MessageEvent("message", {
+  data: JSON.stringify({ type, workspace_id: workspaceId, actor, payload }),
+});
+
+class FakeSocket implements RealtimeWebSocket {
+  static active = new Set<FakeSocket>();
+  static peak = 0;
+  onopen: RealtimeWebSocket["onopen"] = null;
+  onclose: RealtimeWebSocket["onclose"] = null;
+  onerror: RealtimeWebSocket["onerror"] = null;
+  onmessage: RealtimeWebSocket["onmessage"] = null;
+  constructor(readonly url: string) {
+    FakeSocket.active.add(this);
+    FakeSocket.peak = Math.max(FakeSocket.peak, FakeSocket.active.size);
+  }
+  open() { this.onopen?.(new Event("open")); }
+  disconnect() {
+    FakeSocket.active.delete(this);
+    this.onclose?.(new CloseEvent("close"));
+  }
+  close = vi.fn(() => { FakeSocket.active.delete(this); });
+}
+
+function socket() {
+  expect(FakeSocket.active.size).toBe(1);
+  return [...FakeSocket.active][0]!;
+}
+
+function LiveShell({ children }: { children: ReactNode }) {
+  return <RealtimeProvider getUrl={getUrl} WebSocketImpl={FakeSocket}><AppShell>{children}</AppShell></RealtimeProvider>;
+}
+
+function mountRealtime(children: ReactNode = "Content") {
+  const cachedMe = { ...me, workspaces: [first, second] };
+  function SwitchableWorkspace() {
+    const [slug, setSlug] = useState<string>(first.slug);
+    return <>
+      <button onClick={() => setSlug(second.slug)}>Switch workspace</button>
+      <AuthGuard><WorkspaceGuard slug={slug}><LiveShell>{children}</LiveShell></WorkspaceGuard></AuthGuard>
+    </>;
+  }
+  const listPins = vi.fn().mockResolvedValue({ pins: [] });
+  return { listPins, ...setup(<StrictMode><SwitchableWorkspace /></StrictMode>, {
+    cachedMe, api: { listPins },
+  }) };
+}
+
+function mountLiveIssue(children: ReactNode, options: {
+  issues?: (typeof task)[];
+  respond: (url: URL, method: string) => Response | undefined;
+}) {
+  const statuses = ["todo", "done"].map((key, position) => ({
+    key, position, name: key, color: "#123456", is_builtin: true, category: key === "done" ? "done" : "unstarted",
+  }));
+  const workflow = {
+    id: "default", name: "Default", description: "", is_default: true, created_by: null,
+    created_at: task.created_at, updated_at: task.updated_at,
+    steps: statuses.map(({ key, position }) => ({
+      status_key: key, position, handler: { type: "none", id: null }, instructions: "",
+      next_status_key: null, back_status_key: null, effective_next_status_key: null,
+    })),
+  };
+  const reads: URL[] = [];
+  const api = createApiClient({ baseUrl: "https://baton.test", fetch: async (input, init) => {
+    const url = new URL(String(input));
+    const method = init?.method ?? "GET";
+    if (method === "GET") reads.push(url);
+    const response = options.respond(url, method);
+    if (response) return response;
+    if (url.pathname === "/api/statuses") return Response.json({ statuses });
+    if (url.pathname === "/api/workflows") return Response.json({ workflows: [workflow] });
+    if (url.pathname === "/api/projects") return Response.json({ projects: [] });
+    if (url.pathname === "/api/members") return Response.json({ members: [] });
+    if (url.pathname === "/api/issues") return Response.json({
+      issues: (options.issues ?? []).filter(item => !url.searchParams.has("status_key") ||
+        url.searchParams.getAll("status_key").includes(item.status_key)),
+      next_cursor: null,
+    });
+    if (url.pathname === `/api/issues/${task.identifier}`) return Response.json({ ...task, attachments: [] });
+    throw new Error(`Unexpected API request: ${method} ${url.pathname}`);
+  } });
+  return { reads, ...setup(<IssueViewProvider storage={createMemoryStorage()}>
+    <AuthGuard><WorkspaceGuard slug={first.slug}><LiveShell>{children}</LiveShell></WorkspaceGuard></AuthGuard>
+  </IssueViewProvider>, { cachedMe: { ...me, workspaces: [first] }, api }) };
+}
+
+beforeEach(() => {
+  FakeSocket.active.clear();
+  FakeSocket.peak = 0;
+});
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+test("an issue:updated frame moves a card on the existing board", async () => {
+  const issues = [task];
+  const { reads, navigation } = mountLiveIssue(<IssueBoard />, {
+    issues,
+    respond: ({ pathname }, method) => {
+      if (pathname === "/api/pins" && method === "GET") return Response.json({ pins: [] });
+    },
+  });
+  const card = () => screen.getByRole("link", { name: task.title });
+  expect((await screen.findByRole("link", { name: task.title })).closest("[data-issue-column]")?.getAttribute("data-issue-column")).toBe("todo");
+  const readsBeforeEvent = reads.length;
+  const updated = { ...task, status_key: "done", revision: 2 };
+  issues[0] = updated;
+  act(() => {
+    socket().open();
+    socket().onmessage?.(frame(first.id, "issue:updated", { ...updated, attachments: [] }));
+  });
+  await waitFor(() => expect(card().closest("[data-issue-column]")?.getAttribute("data-issue-column")).toBe("done"));
+  expect(reads.slice(readsBeforeEvent).some(url => url.pathname === "/api/issues")).toBe(true);
+  expect(navigation.replace).not.toHaveBeenCalled();
+});
+
+test("a comment:created frame is added to the open issue thread", async () => {
+  const original = {
+    id: "first-comment", issue_id: task.id, root_id: null, reply_to_id: null, author: actor, body: "Original thread",
+    is_note: false, revision: 1, deleted: false, mentions: [], attachments: [],
+    created_at: task.created_at, updated_at: task.updated_at,
+  };
+  const { reads } = mountLiveIssue(<IssuePage issue={task.identifier} />, {
+    issues: [task],
+    respond: ({ pathname }, method) => {
+      if (method !== "GET") return;
+      if (pathname === "/api/pins") return Response.json({ pins: [] });
+      if (pathname === `/api/issues/${task.id}/comments`) return Response.json({ comments: [original] });
+      if (pathname === `/api/issues/${task.id}/activities`) return Response.json({ activities: [] });
+      if (pathname === `/api/issues/${task.id}/attachments`) return Response.json({ attachments: [] });
+      if (pathname === `/api/issues/${task.id}/children`) return Response.json({ issues: [] });
+    },
+  });
+  await screen.findByText(original.body);
+  const reply = { ...original, id: "second-comment", root_id: original.id, reply_to_id: original.id,
+    body: "Reply from another client" };
+  act(() => {
+    socket().open();
+    socket().onmessage?.(frame(first.id, "comment:created", reply));
+  });
+  await screen.findByText(reply.body);
+  expect(reads.filter(url => url.pathname.endsWith("/comments"))).toHaveLength(1);
+});
+
+test("the banner appears on disconnect, stays during retry and clears on reconnect with a resync", async () => {
+  const { listPins } = mountRealtime(<input aria-label="Draft" />);
+  const draft = await screen.findByRole("textbox", { name: "Draft" });
+  await waitFor(() => expect(listPins).toHaveBeenCalledOnce());
+  draft.focus();
+  vi.useFakeTimers();
+  expect(screen.queryByText(t("realtimeDisconnected"))).toBeNull();
+  act(() => socket().open());
+  expect(screen.queryByText(t("realtimeDisconnected"))).toBeNull();
+  act(() => socket().disconnect());
+  const banner = screen.getByText(t("realtimeDisconnected"));
+  expect(banner.closest('[aria-live="polite"]')?.closest("main")).toBeTruthy();
+  expect(document.activeElement).toBe(draft);
+  act(() => vi.advanceTimersByTime(1_200));
+  expect(screen.getByText(t("realtimeDisconnected"))).toBeTruthy();
+  await act(async () => socket().open());
+  expect(screen.queryByText(t("realtimeDisconnected"))).toBeNull();
+  expect(listPins).toHaveBeenCalledTimes(2);
+});
+
+test("the first connection has a ten-second grace period across retries", () => {
+  vi.useFakeTimers();
+  mountRealtime();
+  expect(screen.getByText("Content")).toBeTruthy();
+  act(() => socket().disconnect());
+  act(() => vi.advanceTimersByTime(9_999));
+  expect(screen.queryByText(t("realtimeDisconnected"))).toBeNull();
+  act(() => vi.advanceTimersByTime(1));
+  expect(screen.getByText(t("realtimeDisconnected"))).toBeTruthy();
+  act(() => socket().open());
+  expect(screen.queryByText(t("realtimeDisconnected"))).toBeNull();
+});
+
+test("Strict Mode leaves a single socket and unmount closes it", () => {
+  const { unmount } = mountRealtime();
+  const live = socket();
+  expect(live.url).toBe(getUrl(first.id));
+  expect(FakeSocket.peak).toBe(1);
+  unmount();
+  expect(live.close).toHaveBeenCalledOnce();
+  expect(FakeSocket.active.size).toBe(0);
+});
+
+test("workspace switch closes the earlier socket and ignores late and mismatched frames", () => {
+  const { client } = mountRealtime();
+  const previous = socket();
+  const handleLateFrame = previous.onmessage;
+  click("Switch workspace");
+  const current = socket();
+  expect(previous.close).toHaveBeenCalledOnce();
+  expect(current.url).toBe(getUrl(second.id));
+  expect(FakeSocket.peak).toBe(1);
+  const payload = { ...task, attachments: [] };
+  act(() => {
+    handleLateFrame?.(frame(first.id, "issue:updated", payload));
+    current.onmessage?.(frame(first.id, "issue:updated", payload));
+  });
+  expect(client.getQueryData(workKeys.issue(first.id, task.id))).toBeUndefined();
+  expect(client.getQueryData(workKeys.issue(second.id, task.id))).toBeUndefined();
+  act(() => current.onmessage?.(frame(second.id, "issue:updated", payload)));
+  expect(client.getQueryData(workKeys.issue(second.id, task.id))).toMatchObject({ title: task.title });
+});
+
+test("sign-out closes the workspace socket", async () => {
+  const { navigation } = mountRealtime();
+  const live = socket();
+  act(() => live.open());
+  fireEvent.click(screen.getByRole("button", { name: t("logout") }));
+  await waitFor(() => expect(navigation.replace).toHaveBeenCalledWith("/login"));
+  expect(live.close).toHaveBeenCalledOnce();
+  expect(FakeSocket.active.size).toBe(0);
+});
+
+test.each(["issue", "project"])("when another client deletes a pinned %s, the sidebar refetches", async itemType => {
+  const id = "target";
+  let pins = [{ id: "pin", item_type: itemType, item_id: id, title: "Pinned target",
+    identifier: null, icon: null, position: 3, created_at: task.created_at }];
+  const { reads } = mountLiveIssue("Content", {
+    respond: ({ pathname }, method) => {
+      if (pathname === "/api/pins" && method === "GET") return Response.json({ pins });
+    },
+  });
+  await screen.findByRole("link", { name: "Pinned target" });
+  pins = [];
+  act(() => {
+    socket().open();
+    socket().onmessage?.(frame(first.id, `${itemType}:deleted`, { id }));
+  });
+  await waitFor(() => expect(screen.queryByRole("link", { name: "Pinned target" })).toBeNull());
+  expect(reads.filter(url => url.pathname === "/api/pins")).toHaveLength(2);
+});

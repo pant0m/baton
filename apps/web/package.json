@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "next dev --hostname 127.0.0.1 --port ${BATON_WEB_PORT:-3000}",
     "build": "next build",
+    "test": "node --experimental-strip-types --test platform/*.test.ts",
     "lint": "eslint . --max-warnings 0",
     "typecheck": "tsc --noEmit"
   },
