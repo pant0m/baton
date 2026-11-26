@@ -56,7 +56,7 @@ Baton 的概念、行为和技术路线对齐 Multica。本机有一份它的代
 
 ## 锁的顺序
 
-- 同一个事务内按以下顺序获取行锁：先锁 `workspaces` 行，再按键升序锁 `issue_statuses` 行，接着锁 `workflows` 行、`projects` 行，最后按 ID 升序锁 `issues` 行。
+- 同一个事务内按以下顺序获取行锁：先锁 `workspaces` 行，再按键升序锁 `issue_statuses` 行，接着锁 `workflows` 行、`projects` 行，再按 ID 升序锁 `issues` 行，最后锁 `comments` 行（同一讨论串先锁顶层评论，再按 ID 升序锁回复）。
 - 需要锁后面一类行的代码，不得在取得该锁后再锁前面一类行。新增路径确实需要采用不同顺序时，必须同时加测试，强制复现相关事务的交错执行。
 - 更改任务的状态、所属项目或父任务（`parent_id`）、更改项目选用的工作流、更改工作流的步骤，以及每次创建任务，都先锁 `workspaces` 行。只编辑任务普通字段时，只锁该任务行。
 - 删除事务内运行的 `OnIssueDeleted`、`OnProjectDeleted` 钩子只能在同一个事务内执行数据库操作。

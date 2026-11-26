@@ -25,6 +25,7 @@ type Deps struct {
 	WorkflowUsage    service.WorkflowUsage
 	OnProjectDeleted []service.ProjectDeletedHook
 	OnIssueDeleted   []service.IssueDeletedHook
+	CommentHooks     service.CommentHooks
 }
 
 type Handler struct {
@@ -36,6 +37,7 @@ type Handler struct {
 	workflows  *service.WorkflowService
 	projects   *service.ProjectService
 	issues     *service.IssueService
+	comments   *service.CommentService
 }
 
 func New(deps Deps) *Handler {
@@ -49,6 +51,7 @@ func New(deps Deps) *Handler {
 		workflows:  service.NewWorkflowService(deps.Pool, deps.Queries, deps.Now, statuses, deps.WorkflowUsage),
 		projects:   service.NewProjectService(deps.Pool, deps.Queries, deps.Now, deps.OnProjectDeleted),
 		issues:     service.NewIssueService(deps.Pool, deps.Queries, deps.Now, statuses, deps.OnIssueDeleted),
+		comments:   service.NewCommentService(deps.Pool, deps.Queries, deps.Now, deps.CommentHooks),
 	}
 }
 
@@ -110,6 +113,10 @@ func (h *Handler) Routes() http.Handler {
 			scoped.Post("/api/issues/{issue}/move", h.moveIssue)
 			scoped.Get("/api/issues/{issue}/children", h.listIssueChildren)
 			scoped.Get("/api/issues/{issue}/activities", h.listIssueActivities)
+			scoped.Get("/api/issues/{issue}/comments", h.listComments)
+			scoped.Post("/api/issues/{issue}/comments", h.createComment)
+			scoped.Patch("/api/comments/{id}", h.editComment)
+			scoped.Delete("/api/comments/{id}", h.deleteComment)
 			writes := scoped.With(requireWorkspaceAdmin)
 			writes.Post("/api/workflows", h.createWorkflow)
 			writes.Put("/api/workflows/{id}", h.updateWorkflow)

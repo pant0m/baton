@@ -64,7 +64,7 @@ type IssueService struct {
 
 func NewIssueService(pool *pgxpool.Pool, queries *db.Queries, now func() time.Time, statuses *StatusService, onIssueDeleted []IssueDeletedHook) *IssueService {
 	s := &IssueService{pool: pool, queries: queries, now: now, statuses: statuses}
-	s.onIssueDeleted = append([]IssueDeletedHook{s.deleteActivities}, onIssueDeleted...)
+	s.onIssueDeleted = append([]IssueDeletedHook{s.deleteActivities, s.deleteComments}, onIssueDeleted...)
 	return s
 }
 

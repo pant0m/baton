@@ -23,6 +23,23 @@ type AccessToken struct {
 	CreatedAt   time.Time          `json:"created_at"`
 }
 
+type Comment struct {
+	ID          uuid.UUID          `json:"id"`
+	WorkspaceID uuid.UUID          `json:"workspace_id"`
+	IssueID     uuid.UUID          `json:"issue_id"`
+	RootID      pgtype.UUID        `json:"root_id"`
+	ReplyToID   pgtype.UUID        `json:"reply_to_id"`
+	AuthorType  string             `json:"author_type"`
+	AuthorID    uuid.UUID          `json:"author_id"`
+	Body        string             `json:"body"`
+	IsNote      bool               `json:"is_note"`
+	Mentions    []byte             `json:"mentions"`
+	Revision    int32              `json:"revision"`
+	DeletedAt   pgtype.Timestamptz `json:"deleted_at"`
+	CreatedAt   time.Time          `json:"created_at"`
+	UpdatedAt   time.Time          `json:"updated_at"`
+}
+
 type Issue struct {
 	ID           uuid.UUID   `json:"id"`
 	WorkspaceID  uuid.UUID   `json:"workspace_id"`

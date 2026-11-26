@@ -1,0 +1,57 @@
+-- name: LockIssueForComment :one
+SELECT id FROM issues WHERE workspace_id = @workspace_id AND id = @id FOR SHARE;
+
+-- name: GetComment :one
+SELECT * FROM comments WHERE workspace_id = @workspace_id AND id = @id;
+
+-- name: LockCommentForWrite :one
+SELECT * FROM comments WHERE workspace_id = @workspace_id AND id = @id FOR UPDATE;
+
+-- name: CreateComment :one
+INSERT INTO comments (
+    workspace_id, issue_id, root_id, reply_to_id, author_type, author_id, body, is_note, mentions, created_at, updated_at
+)
+VALUES (
+    @workspace_id, @issue_id, @root_id, @reply_to_id, @author_type, @author_id, @body, @is_note, @mentions, @created_at, @created_at
+)
+RETURNING *;
+
+-- name: EditComment :one
+UPDATE comments
+SET body = @body, is_note = @is_note, mentions = @mentions, revision = revision + 1, updated_at = @updated_at
+WHERE workspace_id = @workspace_id AND id = @id
+RETURNING *;
+
+-- name: MarkCommentDeleted :exec
+UPDATE comments
+SET body = '', is_note = false, mentions = '[]'::jsonb, deleted_at = @deleted_at, updated_at = @deleted_at
+WHERE workspace_id = @workspace_id AND id = @id;
+
+-- name: DeleteComment :exec
+DELETE FROM comments WHERE workspace_id = @workspace_id AND id = @id;
+
+-- name: CommentHasReplies :one
+SELECT EXISTS (
+    SELECT 1 FROM comments WHERE workspace_id = @workspace_id AND issue_id = @issue_id AND root_id = @root_id
+);
+
+-- name: DeleteIssueComments :exec
+WITH locked AS MATERIALIZED (
+    SELECT c.id FROM comments c WHERE c.workspace_id = @workspace_id AND c.issue_id = @issue_id
+    ORDER BY COALESCE(c.root_id, c.id), c.root_id IS NOT NULL, c.id
+    FOR UPDATE
+)
+DELETE FROM comments c WHERE c.workspace_id = @workspace_id AND c.issue_id = @issue_id AND c.id IN (SELECT locked.id FROM locked);
+
+-- name: ListIssueComments :many
+SELECT * FROM comments WHERE workspace_id = @workspace_id AND issue_id = @issue_id
+ORDER BY created_at DESC, id DESC
+LIMIT @page_size;
+
+-- name: AllCommentMentionMembersExist :one
+SELECT count(*) = cardinality(@ids::uuid[]) AS all_exist
+FROM members WHERE workspace_id = @workspace_id AND user_id = ANY(@ids::uuid[]);
+
+-- name: AllCommentMentionIssuesExist :one
+SELECT count(*) = cardinality(@ids::uuid[]) AS all_exist
+FROM issues WHERE workspace_id = @workspace_id AND id = ANY(@ids::uuid[]);
