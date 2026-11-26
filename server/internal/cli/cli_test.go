@@ -116,6 +116,52 @@ func TestWhoamiWithoutLoginExplainsHowToLogIn(t *testing.T) {
 	}
 }
 
+func TestUnauthorizedSavedLoginExplainsHowToLogIn(t *testing.T) {
+	path := testHome(t)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer "+testToken {
+			t.Error("request carried the wrong bearer token")
+		}
+		w.WriteHeader(http.StatusUnauthorized)
+		fmt.Fprintf(w, `{"error":{"code":"unauthorized","message":"Rejected %s"}}`, testToken)
+	}))
+	defer server.Close()
+	writeTestConfig(t, path, Config{ServerURL: server.URL, Token: testToken})
+
+	out, err := runCLI(t.Context(), Deps{}, "", "whoami")
+	if err == nil || !strings.Contains(err.Error(), "saved login is no longer valid") || !strings.Contains(err.Error(), "baton login") {
+		t.Fatalf("expected saved-login recovery instructions, got %v", err)
+	}
+	if strings.Contains(err.Error(), testToken) || strings.Contains(out, testToken) {
+		t.Fatal("unauthorized error exposed the saved token")
+	}
+}
+
+func TestUnauthorizedEnvironmentTokenIdentifiesItsSource(t *testing.T) {
+	path := testHome(t)
+	t.Setenv("BATON_TOKEN", otherToken)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer "+otherToken {
+			t.Error("request carried the wrong bearer token")
+		}
+		w.WriteHeader(http.StatusUnauthorized)
+		fmt.Fprintf(w, `{"error":{"code":"unauthorized","message":"Rejected %s"}}`, otherToken)
+	}))
+	defer server.Close()
+	writeTestConfig(t, path, Config{ServerURL: server.URL, Token: testToken})
+
+	out, err := runCLI(t.Context(), Deps{}, "", "whoami")
+	if err == nil || !strings.Contains(err.Error(), "BATON_TOKEN value was rejected") {
+		t.Fatalf("expected BATON_TOKEN rejection guidance, got %v", err)
+	}
+	if strings.Contains(err.Error(), "baton login") {
+		t.Fatalf("environment-token error gives irrelevant login instructions: %v", err)
+	}
+	if strings.Contains(err.Error(), testToken) || strings.Contains(err.Error(), otherToken) || strings.Contains(out, otherToken) {
+		t.Fatal("unauthorized error exposed a token")
+	}
+}
+
 func TestEnvTokenOverridesFileAndIsNotPersisted(t *testing.T) {
 	path := testHome(t)
 	t.Setenv("BATON_TOKEN", otherToken)
@@ -162,6 +208,85 @@ func TestWorkspaceUseSavesIDBySlug(t *testing.T) {
 	}
 	if cfg := readTestConfig(t, path); cfg.WorkspaceID != otherWorkspaceID {
 		t.Fatal("the selected workspace ID was not saved")
+	}
+}
+
+func TestConfigSetServerURLChangeClearsSavedLogin(t *testing.T) {
+	path := testHome(t)
+	expiry := testNow.Add(30 * 24 * time.Hour)
+	writeTestConfig(t, path, Config{
+		ServerURL:      "http://localhost:8080",
+		AppURL:         "http://localhost:3000",
+		Token:          testToken,
+		TokenExpiresAt: &expiry,
+		WorkspaceID:    workspaceID,
+	})
+
+	out, err := runCLI(t.Context(), Deps{}, "", "config", "set", "server_url", "https://new.example.test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if lines := strings.Split(strings.TrimSuffix(out, "\n"), "\n"); len(lines) != 1 || !strings.Contains(strings.ToLower(lines[0]), "saved login") || !strings.Contains(lines[0], "cleared") || !strings.Contains(lines[0], "server") {
+		t.Fatalf("expected one login-cleared notice, got %q", out)
+	}
+	if strings.Contains(out, testToken) {
+		t.Fatal("server change notice exposed the token")
+	}
+	cfg := readTestConfig(t, path)
+	if cfg.ServerURL != "https://new.example.test" || cfg.AppURL != "http://localhost:3000" {
+		t.Fatalf("server change saved unexpected URLs: %+v", cfg)
+	}
+	if cfg.Token != "" || cfg.TokenExpiresAt != nil || cfg.WorkspaceID != "" {
+		t.Fatalf("server change retained saved login: %+v", cfg)
+	}
+}
+
+func TestConfigSetUnchangedServerURLKeepsSavedLogin(t *testing.T) {
+	path := testHome(t)
+	expiry := testNow.Add(30 * 24 * time.Hour)
+	initial := Config{
+		ServerURL:      "https://current.example.test/",
+		AppURL:         "http://localhost:3000",
+		Token:          testToken,
+		TokenExpiresAt: &expiry,
+		WorkspaceID:    workspaceID,
+	}
+	writeTestConfig(t, path, initial)
+
+	out, err := runCLI(t.Context(), Deps{}, "", "config", "set", "server_url", "https://current.example.test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out != "" {
+		t.Fatalf("unchanged server printed an unexpected notice: %q", out)
+	}
+	cfg := readTestConfig(t, path)
+	if cfg.Token != testToken || cfg.TokenExpiresAt == nil || !cfg.TokenExpiresAt.Equal(expiry) || cfg.WorkspaceID != workspaceID {
+		t.Fatalf("unchanged server cleared saved login: %+v", cfg)
+	}
+}
+
+func TestConfigSetAppURLKeepsSavedLogin(t *testing.T) {
+	path := testHome(t)
+	expiry := testNow.Add(30 * 24 * time.Hour)
+	writeTestConfig(t, path, Config{
+		ServerURL:      "https://current.example.test",
+		AppURL:         "http://localhost:3000",
+		Token:          testToken,
+		TokenExpiresAt: &expiry,
+		WorkspaceID:    workspaceID,
+	})
+
+	out, err := runCLI(t.Context(), Deps{}, "", "config", "set", "app_url", "https://app.example.test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out != "" {
+		t.Fatalf("app_url change printed an unexpected notice: %q", out)
+	}
+	cfg := readTestConfig(t, path)
+	if cfg.Token != testToken || cfg.TokenExpiresAt == nil || !cfg.TokenExpiresAt.Equal(expiry) || cfg.WorkspaceID != workspaceID {
+		t.Fatalf("app_url change cleared saved login: %+v", cfg)
 	}
 }
 

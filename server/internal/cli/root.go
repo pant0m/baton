@@ -89,6 +89,15 @@ func authenticatedProfile(cmd *cobra.Command, deps Deps) (profile, Config, error
 		renewToken(cmd, client, cfg)
 	}
 	me, err := client.me(cmd.Context())
+	if err != nil {
+		var apiErr *APIError
+		if errors.As(err, &apiErr) && apiErr.Status == http.StatusUnauthorized {
+			if env != "" {
+				return profile{}, Config{}, errors.New("the BATON_TOKEN value was rejected by the server")
+			}
+			return profile{}, Config{}, errors.New("saved login is no longer valid. Run baton login")
+		}
+	}
 	return me, cfg, err
 }
 

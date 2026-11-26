@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -95,11 +96,13 @@ func configCommand() *cobra.Command {
 		Use:   "set <server_url|app_url|workspace_id> <value>",
 		Short: "Change a CLI setting",
 		Args:  cobra.ExactArgs(2),
-		RunE: func(_ *cobra.Command, args []string) error {
+		RunE: func(cmd *cobra.Command, args []string) error {
 			cfg, err := loadConfig()
 			if err != nil {
 				return err
 			}
+			serverChanged := args[0] == "server_url" && strings.TrimSuffix(args[1], "/") != strings.TrimSuffix(cfg.ServerURL, "/")
+			clearLogin := serverChanged && cfg.Token != ""
 			switch args[0] {
 			case "server_url", "app_url":
 				if _, err := parseBaseURL(args[1]); err != nil {
@@ -115,7 +118,18 @@ func configCommand() *cobra.Command {
 			default:
 				return errors.New("unknown or read-only config key")
 			}
-			return saveConfig(cfg)
+			if clearLogin {
+				cfg.Token = ""
+				cfg.TokenExpiresAt = nil
+				cfg.WorkspaceID = ""
+			}
+			if err := saveConfig(cfg); err != nil {
+				return err
+			}
+			if clearLogin {
+				_, err = fmt.Fprintln(cmd.OutOrStdout(), "Saved login cleared because the server changed. Run baton login to sign in to the new server.")
+			}
+			return err
 		},
 	}, &cobra.Command{
 		Use:   "get <key>",

@@ -38,6 +38,10 @@ type callbackResult struct {
 	err error
 }
 
+func newCallbackListener() (net.Listener, error) {
+	return (&net.ListenConfig{}).Listen(context.Background(), "tcp4", "127.0.0.1:0")
+}
+
 func browserLogin(cmd *cobra.Command, deps Deps, cfg Config) (profile, error) {
 	app, err := parseBaseURL(cfg.AppURL)
 	if err != nil {
@@ -51,7 +55,7 @@ func browserLogin(cmd *cobra.Command, deps Deps, cfg Config) (profile, error) {
 	ctx, cancel := context.WithTimeout(cmd.Context(), deps.LoginTimeout)
 	defer cancel()
 
-	listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp4", "127.0.0.1:0")
+	listener, err := newCallbackListener()
 	if err != nil {
 		return profile{}, fmt.Errorf("start login callback listener: %w", err)
 	}
@@ -66,7 +70,7 @@ func browserLogin(cmd *cobra.Command, deps Deps, cfg Config) (profile, error) {
 
 	results := make(chan callbackResult, 1)
 	srv := &http.Server{
-		Handler:           loginCallback(state, cfg, results),
+		Handler:           loginCallback(ctx, state, cfg, results),
 		BaseContext:       func(net.Listener) context.Context { return ctx },
 		ReadHeaderTimeout: 5 * time.Second,
 	}
@@ -104,7 +108,7 @@ func browserLogin(cmd *cobra.Command, deps Deps, cfg Config) (profile, error) {
 	}
 }
 
-func loginCallback(state string, cfg Config, results chan<- callbackResult) http.Handler {
+func loginCallback(ctx context.Context, state string, cfg Config, results chan<- callbackResult) http.Handler {
 	var claimed atomic.Bool
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
@@ -142,7 +146,7 @@ func loginCallback(state string, cfg Config, results chan<- callbackResult) http
 			return
 		}
 
-		me, err := finishLogin(r.Context(), cfg, credential, true)
+		me, err := finishLogin(ctx, cfg, credential, true)
 		if err != nil {
 			status := http.StatusInternalServerError
 			var apiErr *APIError

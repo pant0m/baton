@@ -12,7 +12,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 )
@@ -137,6 +136,24 @@ func TestBrowserLoginRejectsWrongState(t *testing.T) {
 }
 
 func TestBrowserLoginListensOnLoopbackOnly(t *testing.T) {
+	listener, err := newCallbackListener()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	address, ok := listener.Addr().(*net.TCPAddr)
+	if !ok {
+		t.Fatalf("listener address has type %T, want *net.TCPAddr", listener.Addr())
+	}
+	if !address.IP.Equal(net.ParseIP("127.0.0.1")) || address.IP.IsUnspecified() {
+		t.Fatalf("listener IP = %v, want exactly 127.0.0.1", address.IP)
+	}
+	if address.Port == 0 {
+		t.Fatal("listener port = 0, want a non-zero port")
+	}
+}
+
+func TestBrowserLoginValidatesCallbackRequests(t *testing.T) {
 	loginServer(t, testHome(t))
 	host, err := os.Hostname()
 	if err != nil || host == "" {
@@ -150,15 +167,6 @@ func TestBrowserLoginListensOnLoopbackOnly(t *testing.T) {
 			query := parsed.Query()
 			if len(query) != 3 || len(query.Get("state")) < 32 || query.Get("name") != host {
 				t.Error("unexpected login URL parameters")
-			}
-			// Binding the same port on a different IPv4 address succeeds only if the listener isn't a wildcard.
-			other, err := net.Listen("tcp4", net.JoinHostPort("127.0.0.2", callback.Port()))
-			if err == nil {
-				other.Close()
-			} else if errors.Is(err, syscall.EADDRINUSE) {
-				t.Error("callback port is also bound to 127.0.0.2")
-			} else if !errors.Is(err, syscall.EADDRNOTAVAIL) {
-				t.Errorf("cannot check the alternate loopback address: %v", err)
 			}
 			checkCallback(t, http.MethodPost, callback, http.StatusMethodNotAllowed)
 			wrongPath := *callback
@@ -175,6 +183,54 @@ func TestBrowserLoginListensOnLoopbackOnly(t *testing.T) {
 	}, "", "login")
 	if err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestBrowserLoginSucceedsWhenCallbackClientDisconnects(t *testing.T) {
+	path := testHome(t)
+	verificationStarted := make(chan struct{})
+	allowVerification := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer "+testToken {
+			t.Error("request carried the wrong bearer token")
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		close(verificationStarted)
+		<-allowVerification
+		fmt.Fprint(w, singleWorkspaceProfile)
+	}))
+	defer server.Close()
+	if _, err := runCLI(t.Context(), Deps{}, "", "config", "set", "server_url", server.URL); err != nil {
+		t.Fatal(err)
+	}
+
+	out, err := runCLI(t.Context(), Deps{
+		LoginTimeout: 3 * time.Second,
+		OpenBrowser: func(loginURL string) error {
+			callback := callbackTarget(t, loginURL, testToken, "")
+			conn, err := net.DialTimeout("tcp4", callback.Host, time.Second)
+			if err != nil {
+				return err
+			}
+			request := fmt.Sprintf("GET %s HTTP/1.1\r\nHost: %s\r\nConnection: close\r\n\r\n", callback.RequestURI(), callback.Host)
+			if _, err := conn.Write([]byte(request)); err != nil {
+				conn.Close()
+				return err
+			}
+			if err := conn.Close(); err != nil {
+				return err
+			}
+			<-verificationStarted
+			close(allowVerification)
+			return nil
+		},
+	}, "", "login")
+	if err != nil || !strings.Contains(out, "ada@example.test") || strings.Contains(out, testToken) {
+		t.Fatalf("login after callback disconnect = %q, %v", out, err)
+	}
+	if cfg := readTestConfig(t, path); cfg.Token != testToken || cfg.WorkspaceID != workspaceID {
+		t.Fatal("login after callback disconnect did not save the credential and workspace")
 	}
 }
 
