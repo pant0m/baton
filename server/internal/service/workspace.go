@@ -98,3 +98,16 @@ func (s *WorkspaceService) GetForMember(ctx context.Context, workspaceID, userID
 	}
 	return workspace, member, nil
 }
+
+const workspaceMembersLimit = 1000
+
+func (s *WorkspaceService) ListMembers(ctx context.Context, workspaceID uuid.UUID) ([]db.ListWorkspaceMembersRow, bool, error) {
+	rows, err := s.queries.ListWorkspaceMembers(ctx, workspaceID)
+	if err != nil {
+		return nil, false, fmt.Errorf("list workspace members: %w", err)
+	}
+	if len(rows) > workspaceMembersLimit {
+		return rows[:workspaceMembersLimit], true, nil
+	}
+	return rows, false, nil
+}

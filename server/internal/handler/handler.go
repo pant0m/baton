@@ -93,6 +93,7 @@ func (h *Handler) Routes() http.Handler {
 				Logger:     h.deps.Logger,
 			}))
 			scoped.Get("/api/workspace", h.getWorkspace)
+			scoped.Get("/api/members", h.listMembers)
 			scoped.Get("/api/statuses", h.listStatuses)
 			scoped.Get("/api/workflows", h.listWorkflows)
 			scoped.Get("/api/workflows/{id}", h.getWorkflow)
