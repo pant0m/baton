@@ -77,11 +77,15 @@ test("only fetches exact attachment images and preserves GFM and code", () => {
 });
 
 test("links only exact attachment paths as downloads", () => {
-  const near = [own + "/x", own + "?x=1", "//other.test" + own, "https://other.test" + own, "/api/attachments/../x"];
+  const near = [own + "/x", own + "?x=1", "//other.test" + own, "/api/attachments/../x"];
   render(<Markdown slug="acme" members={[]} apiBase="https://api.test/" source={[
-    `[plain](${own})`, `[query](${own}?download=1)`, ...near.map((url, i) => `[near-${i}](${url})`),
+    `[plain](${own})`, `[query](${own}?download=1)`, `[external](https://other.test${own})`, ...near.map((url, i) => `[near-${i}](${url})`),
   ].join("\n\n")} />);
-  expect(screen.getAllByRole("link")).toHaveLength(2);
+  expect(screen.getAllByRole("link")).toHaveLength(3);
+  const external = screen.getByRole("link", { name: "external" });
+  expect(external.getAttribute("href")).toBe("https://other.test" + own);
+  expect(external.getAttribute("target")).toBe("_blank");
+  expect(external.getAttribute("rel")).toBe("noopener noreferrer");
   for (const name of ["plain", "query"]) {
     const link = screen.getByRole("link", { name });
     expect(link.getAttribute("href")).toBe("https://api.test" + own + "?download=1");

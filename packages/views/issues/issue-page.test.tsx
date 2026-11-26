@@ -279,7 +279,7 @@ test("the status picker saves directly if the configured handler has departed", 
 test("a pending handoff prompt submits the status when the member list shows the handler has departed", async () => {
   let resolveMembers!: (response: Response) => void;
   const memberResponse = new Promise<Response>(resolve => { resolveMembers = resolve; });
-  const { writes } = mount({ respond: ({ path }) => path === "/api/members" ? memberResponse : undefined });
+  const { client, writes } = mount({ respond: ({ path }) => path === "/api/members" ? memberResponse : undefined });
   const field = await screen.findByLabelText(t("issueStatus")) as HTMLSelectElement;
   await waitFor(() => expect(field.disabled).toBe(false));
   fill(t("issueStatus"), "done");
@@ -288,7 +288,13 @@ test("a pending handoff prompt submits the status when the member list shows the
   expect(writes).toHaveLength(0);
   resolveMembers(Response.json({ members: [] }));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-  await waitFor(() => expect(writes).toEqual([{ path: endpoint, method: "PATCH", body: { status_key: "done" } }]));
+  await waitFor(() => {
+    expect(field.value).toBe("done");
+    expect(field.disabled).toBe(false);
+  });
+  await waitFor(() => expect(client.isMutating()).toBe(0));
+  await act(async () => new Promise(resolve => setTimeout(resolve, 0)));
+  expect(writes).toEqual([{ path: endpoint, method: "PATCH", body: { status_key: "done" } }]);
 });
 
 test("the status picker fails closed when its project fails to load", async () => {
@@ -623,7 +629,11 @@ test.each(["status", "priority", "date"] as const)("a pending %s shows the submi
   await waitFor(() => expect(writes).toHaveLength(1));
   expect(control.value).toBe(chosen);
   expect(control.getAttribute("aria-busy")).toBe("true");
-  if (kind === "date") expect(document.activeElement).toBe(control);
+  if (kind === "date") {
+    expect(document.activeElement).toBe(control);
+    fireEvent.keyDown(control, { key: "Escape" });
+    expect(control.value).toBe(chosen);
+  }
   finish(failure("forbidden", 403));
   expect(await screen.findByText(t("errorForbidden"))).toBeTruthy();
   expect(control.value).toBe(stored);
@@ -675,13 +685,15 @@ test("two comments with footnotes produce no duplicate IDs and user headings are
   expect(await screen.findByRole("heading", { name: "First", level: 3 })).toBeTruthy();
   expect(screen.getByRole("heading", { name: "Second", level: 3 })).toBeTruthy();
   expect(screen.getAllByRole("heading", { name: "Small heading", level: 6 })).toHaveLength(2);
+  expect(screen.getAllByText("A note[^1]")).toHaveLength(2);
+  expect(screen.getAllByText("[^1]: Detail")).toHaveLength(2);
   expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
   const ids = Array.from(document.querySelectorAll("[id]"), node => node.id);
   expect(new Set(ids).size).toBe(ids.length);
 });
 
 test.each([
-  { code: "pin_limit", message: t("issuePinLimitHint") },
+  { code: "pin_limit", message: t("errorPinLimit") },
   { code: "already_pinned", message: t("errorAlreadyPinned") },
 ])("pin error $code appears with a named action button", async ({ code, message }) => {
   mount({ respond: ({ path, method }) => path === "/api/pins" && method === "POST" ? failure(code) : undefined });
@@ -710,6 +722,12 @@ test("unresolved parents show loading then a fallback with no raw IDs", async ()
   const form = field.closest("form");
   if (!form) throw Error("Parent form is missing");
   await act(async () => { fireEvent.submit(form); });
+  await act(async () => {
+    fill(t("issueParent"), "A");
+    fill(t("issueParent"), "");
+    fireEvent.blur(field);
+  });
+  expect(screen.queryByRole("button", { name: t("issueClearParent") })).toBeNull();
   expect(writes).toHaveLength(0);
   expect(await screen.findByText(text => text.includes(t("loading")) && text.includes(aliceName))).toBeTruthy();
   expect(screen.queryByText(t("issueUnknownParent"), { exact: false })).toBeNull();

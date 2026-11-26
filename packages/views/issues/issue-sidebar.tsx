@@ -129,9 +129,9 @@ function ParentField({ issue, save }: { issue: IssueDetail; save: Save }) {
   const placeholder = issue.parentId && !parent.data ? t(parent.isPending ? "loading" : "issueUnknownParent") : undefined;
   const value = draft ?? current;
 
-  async function apply(candidate: string) {
-    const next = candidate.trim();
-    if (next === current && (current || !issue.parentId)) {
+  async function apply(candidate: string | null) {
+    const next = candidate?.trim();
+    if (candidate !== null && (!next || next === current)) {
       setDraft(undefined);
       return;
     }
@@ -157,9 +157,9 @@ function ParentField({ issue, save }: { issue: IssueDetail; save: Save }) {
     </Field>
     <div className="flex flex-wrap gap-1">
       {draft !== undefined && draft.trim() !== current && <Button type="submit" variant="ghost" loading={field.pending}>{t("issueSetParent")}</Button>}
-      {issue.parentId && <Button variant="ghost" disabled={field.pending} onClick={() => {
+      {parent.data && <Button variant="ghost" disabled={field.pending} onClick={() => {
         setDraft("");
-        void apply("");
+        void apply(null);
       }}>{t("issueClearParent")}</Button>}
     </div>
   </form>;
@@ -223,7 +223,7 @@ function DateField({ name, issue, save }: { name: DateName; issue: IssueDetail; 
         } else if (event.key === "Escape") {
           event.preventDefault();
           edited.current = false;
-          setDraft(stored);
+          setDraft(pending ?? stored);
           setError(undefined);
         }
       }} />}

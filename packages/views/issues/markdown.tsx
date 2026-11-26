@@ -9,7 +9,6 @@ import { NavigationLink } from "../platform/navigation";
 const uuid = "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}";
 const mention = new RegExp(`^mention://(member|issue|agent|squad)/(${uuid})$`, "i");
 const attachment = new RegExp(`^(/api/attachments/${uuid})(?:\\?download=1)?$`);
-const origin = /^https?:\/\/[^/?#]+/i;
 const external = /^(?:https?|mailto):/i;
 
 const schema = {
@@ -30,6 +29,27 @@ function plainText(node: MarkdownElement["children"][number]): string {
   if (node.type !== "element") return "";
   if (node.tagName === "img") return typeof node.properties.alt === "string" ? node.properties.alt : "";
   return node.children.map(plainText).join("");
+}
+
+type MarkdownNode = {
+  type: string;
+  position?: { start: { offset?: number }; end: { offset?: number } };
+  children?: MarkdownNode[];
+};
+
+function literalFootnotes(node: MarkdownNode, source: string) {
+  if (!node.children) return;
+  node.children = node.children.map(child => {
+    if (child.type === "footnoteReference" || child.type === "footnoteDefinition") {
+      const start = child.position?.start.offset;
+      const end = child.position?.end.offset;
+      if (start === undefined || end === undefined) return child;
+      const text = { type: "text", value: source.slice(start, end) };
+      return child.type === "footnoteReference" ? text : { type: "paragraph", children: [text] };
+    }
+    literalFootnotes(child, source);
+    return child;
+  });
 }
 
 const SmallHeading = ({ children }: { children?: ReactNode }) => <h6 className="font-semibold">{children}</h6>;
@@ -80,10 +100,8 @@ export function Markdown({ source, slug, members, membersReady = true, apiBase =
     [&_blockquote]:ps-3 [&_li]:ms-5 [&_ol]:list-decimal [&_p+p]:mt-2 [&_pre]:my-2 [&_pre]:overflow-x-auto
     [&_pre]:rounded-control [&_pre]:bg-canvas [&_pre]:p-3 [&_table]:my-2 [&_td]:border [&_td]:border-divider [&_td]:p-2
     [&_th]:border [&_th]:border-divider [&_th]:p-2 [&_ul]:list-disc">
-    <ReactMarkdown skipHtml disallowedElements={["sup", "section"]} remarkPlugins={[remarkGfm]} rehypePlugins={[[rehypeSanitize, schema]]}
-      urlTransform={(url, key) => {
-        if (key === "href" && attachment.test(url.replace(origin, "")) && origin.test(url)) return undefined;
-        return external.test(url) || attachment.test(url) || (key === "href" && mention.test(url)) ? url : undefined;
-      }} components={components}>{source}</ReactMarkdown>
+    <ReactMarkdown skipHtml disallowedElements={["sup", "section"]} remarkPlugins={[remarkGfm, () => (tree: MarkdownNode) => literalFootnotes(tree, source)]} rehypePlugins={[[rehypeSanitize, schema]]}
+      urlTransform={(url, key) =>
+        external.test(url) || attachment.test(url) || (key === "href" && mention.test(url)) ? url : undefined} components={components}>{source}</ReactMarkdown>
   </div>;
 }

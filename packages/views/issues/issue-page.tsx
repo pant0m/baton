@@ -55,7 +55,7 @@ function IssueActions({ issue, onDeleting, onDeleted }: {
     </div>
     <LoadFeedback queries={[pins]} />
     {pinError && <Callout tone="warning" role="alert">
-      {pinError instanceof ApiError && pinError.code === "pin_limit" ? t("issuePinLimitHint") : errorMessage(pinError)}
+      {errorMessage(pinError)}
     </Callout>}
     {canDelete && confirm && <ConfirmDialog title={t("issueConfirmDelete")} cancelLabel={t("cancel")} pending={remove.isPending}
       error={remove.isError ? errorMessage(remove.error) : undefined} onClose={() => setConfirm(false)} onConfirm={() => {
