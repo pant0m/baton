@@ -29,3 +29,6 @@ WHERE id = $1;
 UPDATE verification_codes
 SET consumed_at = now()
 WHERE id = $1;
+
+-- name: LockVerificationCodeIssuance :exec
+SELECT pg_advisory_xact_lock(hashtextextended(sqlc.arg(email)::text, 0));

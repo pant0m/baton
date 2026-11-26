@@ -106,3 +106,12 @@ func (q *Queries) InvalidateVerificationCodes(ctx context.Context, email string)
 	_, err := q.db.Exec(ctx, invalidateVerificationCodes, email)
 	return err
 }
+
+const lockVerificationCodeIssuance = `-- name: LockVerificationCodeIssuance :exec
+SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))
+`
+
+func (q *Queries) LockVerificationCodeIssuance(ctx context.Context, email string) error {
+	_, err := q.db.Exec(ctx, lockVerificationCodeIssuance, email)
+	return err
+}

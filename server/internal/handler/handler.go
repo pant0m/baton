@@ -10,6 +10,8 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"baton/server/internal/config"
+	"baton/server/internal/middleware"
+	"baton/server/internal/service"
 	db "baton/server/pkg/db/generated"
 )
 
@@ -22,11 +24,15 @@ type Deps struct {
 }
 
 type Handler struct {
-	deps Deps
+	deps    Deps
+	account *service.AccountService
 }
 
 func New(deps Deps) *Handler {
-	return &Handler{deps: deps}
+	return &Handler{
+		deps:    deps,
+		account: service.NewAccountService(deps.Pool, deps.Queries, deps.Config, deps.Now, deps.Logger),
+	}
 }
 
 func (h *Handler) Routes() http.Handler {
@@ -39,6 +45,19 @@ func (h *Handler) Routes() http.Handler {
 		writeError(w, http.StatusMethodNotAllowed, "method_not_allowed", "method not allowed")
 	})
 	router.Get("/health", h.health)
+	router.Post("/api/auth/send-code", h.sendCode)
+	router.Post("/api/auth/verify-code", h.verifyCode)
+	router.Group(func(protected chi.Router) {
+		protected.Use(middleware.RequireUser(middleware.Deps{
+			Account: h.account,
+			Config:  h.deps.Config,
+			Now:     h.deps.Now,
+			Logger:  h.deps.Logger,
+		}), middleware.RequireCSRF)
+		protected.Post("/api/auth/logout", h.logout)
+		protected.Get("/api/me", h.getMe)
+		protected.Patch("/api/me", h.updateMe)
+	})
 	return router
 }
 

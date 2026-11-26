@@ -1,0 +1,163 @@
+package middleware_test
+
+import (
+	"encoding/json"
+	"io"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+
+	"baton/server/internal/auth"
+	"baton/server/internal/config"
+	"baton/server/internal/testutil"
+)
+
+var secret = []byte("0123456789abcdef0123456789abcdef")
+
+func request(t *testing.T, server *testutil.Server, method, path, body, csrf string, cookies ...*http.Cookie) (*http.Response, string) {
+	t.Helper()
+	req, err := http.NewRequestWithContext(t.Context(), method, server.URL+path, strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if csrf != "" {
+		req.Header.Set("X-CSRF-Token", csrf)
+	}
+	for _, cookie := range cookies {
+		req.AddCookie(cookie)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	data, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return resp, string(data)
+}
+
+func login(t *testing.T, server *testutil.Server) []*http.Cookie {
+	t.Helper()
+	resp, body := request(t, server, http.MethodPost, "/api/auth/send-code", `{"email":"alice@x.com"}`, "")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("send-code = %d %s", resp.StatusCode, body)
+	}
+	resp, body = request(t, server, http.MethodPost, "/api/auth/verify-code", `{"email":"alice@x.com","code":"888888"}`, "")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("verify-code = %d %s", resp.StatusCode, body)
+	}
+	return resp.Cookies()
+}
+
+func requireCookie(t *testing.T, cookies []*http.Cookie, name string) *http.Cookie {
+	t.Helper()
+	for _, cookie := range cookies {
+		if cookie.Name == name {
+			return cookie
+		}
+	}
+	t.Fatalf("missing %s cookie", name)
+	return nil
+}
+
+func TestSessionIsReissuedPastHalfLife(t *testing.T) {
+	server := testutil.NewServer(t, testutil.WithConfig(func(cfg *config.Config) {
+		cfg.JWTSecret = secret
+		cfg.AuthTokenTTL = 720 * time.Hour
+	}))
+	start := server.Clock.Now()
+	cookies := login(t, server)
+	session := requireCookie(t, cookies, "baton_session")
+	server.Clock.Advance(100 * time.Hour)
+	resp, body := request(t, server, http.MethodGet, "/api/me", "", "", cookies...)
+	if resp.StatusCode != http.StatusOK || len(resp.Cookies()) != 0 {
+		t.Fatalf("at +100h got %d %s and %d cookies", resp.StatusCode, body, len(resp.Cookies()))
+	}
+	server.Clock.Advance(300 * time.Hour)
+	resp, body = request(t, server, http.MethodGet, "/api/me", "", "", cookies...)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("at +400h got %d %s", resp.StatusCode, body)
+	}
+	renewed := requireCookie(t, resp.Cookies(), "baton_session")
+	oldID, _, err := auth.ParseSession(secret, session.Value, server.Clock.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	newID, expiry, err := auth.ParseSession(secret, renewed.Value, server.Clock.Now())
+	if err != nil || renewed.Value == session.Value || newID != oldID || !expiry.Equal(start.Add(1120*time.Hour)) {
+		t.Fatalf("renewed expiry = %v, err = %v, same user = %v", expiry, err, newID == oldID)
+	}
+	renewedCSRF := requireCookie(t, resp.Cookies(), "baton_csrf")
+	oldCSRF := requireCookie(t, cookies, "baton_csrf")
+	if renewedCSRF.Value != oldCSRF.Value || renewedCSRF.MaxAge != renewed.MaxAge {
+		t.Fatal("renewal changed the CSRF token or issued it with a different lifetime")
+	}
+	server.Clock.Advance(321 * time.Hour)
+	resp, body = request(t, server, http.MethodPatch, "/api/me", `{"name":"Alice"}`, renewedCSRF.Value, renewed, renewedCSRF)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("at +721h got %d %s", resp.StatusCode, body)
+	}
+}
+
+func TestBrokenCookieIs401(t *testing.T) {
+	server := testutil.NewServer(t, testutil.WithConfig(func(cfg *config.Config) {
+		cfg.JWTSecret = secret
+	}))
+	now := server.Clock.Now()
+	expired, err := auth.SignSession(secret, uuid.New(), now.Add(-2*time.Hour), time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wrongSecret, err := auth.SignSession([]byte("abcdef0123456789abcdef0123456789"), uuid.New(), now, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, value := range map[string]string{"garbage": "garbage", "expired": expired, "wrong secret": wrongSecret} {
+		t.Run(name, func(t *testing.T) {
+			resp, body := request(t, server, http.MethodGet, "/api/me", "", "", &http.Cookie{Name: "baton_session", Value: value})
+			if resp.StatusCode != http.StatusUnauthorized || !strings.Contains(body, `"code":"unauthorized"`) {
+				t.Errorf("GET /api/me = %d %s, want unauthorized", resp.StatusCode, body)
+			}
+		})
+	}
+}
+
+func TestCSRFRequiredForCookieWrites(t *testing.T) {
+	server := testutil.NewServer(t)
+	cookies := login(t, server)
+	csrf := requireCookie(t, cookies, "baton_csrf")
+	for _, header := range []string{"", strings.Repeat("z", len(csrf.Value))} {
+		resp, body := request(t, server, http.MethodPatch, "/api/me", `{"name":"Changed"}`, header, cookies...)
+		if resp.StatusCode != http.StatusForbidden || !strings.Contains(body, `"code":"csrf"`) {
+			t.Fatalf("PATCH /api/me = %d %s, want csrf error", resp.StatusCode, body)
+		}
+	}
+	resp, body := request(t, server, http.MethodGet, "/api/me", "", "", cookies...)
+	if resp.StatusCode != http.StatusOK || !strings.Contains(body, `"name":"alice"`) {
+		t.Fatalf("GET /api/me = %d %s, want original name", resp.StatusCode, body)
+	}
+	resp, body = request(t, server, http.MethodPatch, "/api/me", `{"name":"  Changed  "}`, csrf.Value, cookies...)
+	var data struct {
+		User struct {
+			Name string
+		}
+	}
+	if err := json.Unmarshal([]byte(body), &data); err != nil || resp.StatusCode != http.StatusOK || data.User.Name != "Changed" {
+		t.Fatalf("PATCH /api/me = %d %s, want updated name", resp.StatusCode, body)
+	}
+}
+
+func TestCSRFNotRequiredForReads(t *testing.T) {
+	server := testutil.NewServer(t)
+	session := requireCookie(t, login(t, server), "baton_session")
+	resp, body := request(t, server, http.MethodGet, "/api/me", "", "", session)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /api/me = %d %s, want 200", resp.StatusCode, body)
+	}
+}
