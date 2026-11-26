@@ -34,7 +34,7 @@ openssl rand -hex 32
 - `baton whoami` 显示当前账号和所选工作区。
 - `baton workspace list` 列出可访问的工作区，`baton workspace use <网址名>` 选择工作区。
 
-如果改了服务端或网页的端口，登录前分别用 `baton config set server_url <服务端网址>` 和 `baton config set app_url <网页网址>` 更新地址。
+命令行默认使用服务端网址 `http://127.0.0.1:8080` 和网页网址 `http://127.0.0.1:3000`。如果改了服务端或网页的端口，登录前分别用 `baton config set server_url <服务端网址>` 和 `baton config set app_url <网页网址>` 更新地址。
 
 ## 运行检查
 

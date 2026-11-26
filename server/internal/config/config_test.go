@@ -19,7 +19,7 @@ func setConfigEnv(t *testing.T) {
 	} {
 		t.Setenv(name, "")
 	}
-	t.Setenv("BATON_DATABASE_URL", "postgres://localhost/baton")
+	t.Setenv("BATON_DATABASE_URL", "postgres://127.0.0.1/baton")
 	t.Setenv("BATON_JWT_SECRET", strings.Repeat("x", 32))
 }
 
@@ -49,8 +49,8 @@ func TestLoadDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.DatabaseURL != "postgres://localhost/baton" {
-		t.Errorf("DatabaseURL = %q, want postgres://localhost/baton", cfg.DatabaseURL)
+	if cfg.DatabaseURL != "postgres://127.0.0.1/baton" {
+		t.Errorf("DatabaseURL = %q, want postgres://127.0.0.1/baton", cfg.DatabaseURL)
 	}
 	if len(cfg.JWTSecret) != 32 {
 		t.Errorf("JWTSecret length = %d, want 32", len(cfg.JWTSecret))
@@ -58,8 +58,8 @@ func TestLoadDefaults(t *testing.T) {
 	if cfg.Env != "development" || cfg.Host != "127.0.0.1" || cfg.Port != 8080 {
 		t.Errorf("Env, Host, Port = %q, %q, %d, want development, 127.0.0.1, 8080", cfg.Env, cfg.Host, cfg.Port)
 	}
-	if cfg.AppURL.String() != "http://localhost:3000" {
-		t.Errorf("AppURL = %q, want http://localhost:3000", cfg.AppURL.String())
+	if cfg.AppURL.String() != "http://127.0.0.1:3000" {
+		t.Errorf("AppURL = %q, want http://127.0.0.1:3000", cfg.AppURL.String())
 	}
 	if cfg.DevVerificationCode != "" || !cfg.AllowSignup {
 		t.Errorf("DevVerificationCode, AllowSignup = %q, %t, want empty, true", cfg.DevVerificationCode, cfg.AllowSignup)

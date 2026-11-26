@@ -18,7 +18,7 @@ import (
 
 // defaultAdminURL matches the database started by `make db-up`, so that a
 // plain `go test` works without any environment set up.
-const defaultAdminURL = "postgres://baton:baton@localhost:5433/postgres?sslmode=disable"
+const defaultAdminURL = "postgres://baton:baton@127.0.0.1:5433/postgres?sslmode=disable"
 
 const adminTimeout = 30 * time.Second
 

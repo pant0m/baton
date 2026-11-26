@@ -44,7 +44,7 @@ func Load() (Config, error) {
 		return Config{}, errors.New("BATON_JWT_SECRET is required and must be at least 32 bytes")
 	}
 
-	rawAppURL := envOr("BATON_APP_URL", "http://localhost:3000")
+	rawAppURL := envOr("BATON_APP_URL", "http://127.0.0.1:3000")
 	appURL, err := url.Parse(rawAppURL)
 	if err != nil || (appURL.Scheme != "http" && appURL.Scheme != "https") ||
 		appURL.Hostname() == "" || (appURL.EscapedPath() != "" && appURL.EscapedPath() != "/") ||

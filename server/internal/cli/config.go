@@ -33,7 +33,7 @@ func configPath() (string, error) {
 }
 
 func loadConfig() (Config, error) {
-	cfg := Config{ServerURL: "http://localhost:8080", AppURL: "http://localhost:3000"}
+	cfg := Config{ServerURL: "http://127.0.0.1:8080", AppURL: "http://127.0.0.1:3000"}
 	path, err := configPath()
 	if err != nil {
 		return Config{}, err
@@ -49,10 +49,10 @@ func loadConfig() (Config, error) {
 		return Config{}, errors.New("config.json contains invalid configuration")
 	}
 	if cfg.ServerURL == "" {
-		cfg.ServerURL = "http://localhost:8080"
+		cfg.ServerURL = "http://127.0.0.1:8080"
 	}
 	if cfg.AppURL == "" {
-		cfg.AppURL = "http://localhost:3000"
+		cfg.AppURL = "http://127.0.0.1:3000"
 	}
 	return cfg, nil
 }

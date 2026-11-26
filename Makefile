@@ -13,8 +13,8 @@ BATON_DB_PORT ?= 5433
 BATON_API_URL := http://$(BATON_HOST):$(BATON_PORT)
 export BATON_HOST BATON_PORT BATON_WEB_PORT BATON_DB_PORT BATON_API_URL
 
-BATON_DATABASE_URL ?= postgres://baton:baton@localhost:5433/baton?sslmode=disable
-BATON_TEST_DATABASE_URL ?= postgres://baton:baton@localhost:5433/postgres?sslmode=disable
+BATON_DATABASE_URL ?= postgres://baton:baton@127.0.0.1:5433/baton?sslmode=disable
+BATON_TEST_DATABASE_URL ?= postgres://baton:baton@127.0.0.1:5433/postgres?sslmode=disable
 export BATON_DATABASE_URL BATON_TEST_DATABASE_URL
 
 .PHONY: db-up db-down db-reset migrate-up migrate-down sqlc server cli test check web-dev up down status

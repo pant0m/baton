@@ -14,6 +14,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	serverconfig "baton/server/internal/config"
 )
 
 const (
@@ -215,8 +217,8 @@ func TestConfigSetServerURLChangeClearsSavedLogin(t *testing.T) {
 	path := testHome(t)
 	expiry := testNow.Add(30 * 24 * time.Hour)
 	writeTestConfig(t, path, Config{
-		ServerURL:      "http://localhost:8080",
-		AppURL:         "http://localhost:3000",
+		ServerURL:      "http://127.0.0.1:8080",
+		AppURL:         "http://127.0.0.1:3000",
 		Token:          testToken,
 		TokenExpiresAt: &expiry,
 		WorkspaceID:    workspaceID,
@@ -233,7 +235,7 @@ func TestConfigSetServerURLChangeClearsSavedLogin(t *testing.T) {
 		t.Fatal("server change notice exposed the token")
 	}
 	cfg := readTestConfig(t, path)
-	if cfg.ServerURL != "https://new.example.test" || cfg.AppURL != "http://localhost:3000" {
+	if cfg.ServerURL != "https://new.example.test" || cfg.AppURL != "http://127.0.0.1:3000" {
 		t.Fatalf("server change saved unexpected URLs: %+v", cfg)
 	}
 	if cfg.Token != "" || cfg.TokenExpiresAt != nil || cfg.WorkspaceID != "" {
@@ -246,7 +248,7 @@ func TestConfigSetUnchangedServerURLKeepsSavedLogin(t *testing.T) {
 	expiry := testNow.Add(30 * 24 * time.Hour)
 	initial := Config{
 		ServerURL:      "https://current.example.test/",
-		AppURL:         "http://localhost:3000",
+		AppURL:         "http://127.0.0.1:3000",
 		Token:          testToken,
 		TokenExpiresAt: &expiry,
 		WorkspaceID:    workspaceID,
@@ -271,7 +273,7 @@ func TestConfigSetAppURLKeepsSavedLogin(t *testing.T) {
 	expiry := testNow.Add(30 * 24 * time.Hour)
 	writeTestConfig(t, path, Config{
 		ServerURL:      "https://current.example.test",
-		AppURL:         "http://localhost:3000",
+		AppURL:         "http://127.0.0.1:3000",
 		Token:          testToken,
 		TokenExpiresAt: &expiry,
 		WorkspaceID:    workspaceID,
@@ -366,5 +368,31 @@ func TestClientHandlesNonJSONError(t *testing.T) {
 	err := NewClient(Config{ServerURL: server.URL}).Do(t.Context(), http.MethodGet, "/api/me", nil, nil)
 	if err == nil || !strings.Contains(err.Error(), "502") {
 		t.Fatalf("expected 502 error, got %v", err)
+	}
+}
+
+func TestDefaultAppURLHostMatchesServer(t *testing.T) {
+	testHome(t)
+	t.Setenv("BATON_APP_URL", "")
+	t.Setenv("BATON_ENV", "production")
+	t.Setenv("BATON_DATABASE_URL", "postgres://127.0.0.1/baton")
+	t.Setenv("BATON_JWT_SECRET", strings.Repeat("x", 32))
+	t.Setenv("BATON_PORT", "")
+	t.Setenv("BATON_ALLOW_SIGNUP", "")
+	t.Setenv("BATON_AUTH_TOKEN_TTL", "")
+	cli, err := loadConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	app, err := parseBaseURL(cli.AppURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server, err := serverconfig.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if app.Hostname() != server.AppURL.Hostname() || app.Hostname() != "127.0.0.1" {
+		t.Errorf("CLI default app host = %q, server default app host = %q, want both to be 127.0.0.1", app.Hostname(), server.AppURL.Hostname())
 	}
 }
