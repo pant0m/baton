@@ -1,0 +1,72 @@
+-- name: CreateAttachment :exec
+INSERT INTO attachments (id, workspace_id, uploader_type, uploader_id, filename, storage_key, created_at)
+VALUES (@id, @workspace_id, @uploader_type, @uploader_id, @filename, @storage_key, @created_at);
+
+-- name: FinishAttachmentUpload :one
+UPDATE attachments SET size = @size, content_type = @content_type
+WHERE workspace_id = @workspace_id AND id = @id
+RETURNING *;
+
+-- name: LockAttachments :many
+SELECT * FROM attachments
+WHERE workspace_id = @workspace_id
+  AND (id = ANY(@ids::uuid[]) OR (issue_id = sqlc.narg(description_issue_id) AND comment_id IS NULL))
+ORDER BY id FOR UPDATE;
+
+-- name: BindAttachments :exec
+UPDATE attachments SET issue_id = @issue_id, comment_id = @comment_id, bound_at = @bound_at
+WHERE workspace_id = @workspace_id AND id = ANY(@ids::uuid[]);
+
+-- name: GetDownloadableAttachment :one
+SELECT a.* FROM attachments a
+JOIN members m ON m.workspace_id = a.workspace_id AND m.user_id = @user_id
+WHERE a.id = @id AND a.size > 0;
+
+-- name: ListIssueAttachments :many
+SELECT * FROM attachments
+WHERE workspace_id = @workspace_id AND issue_id = @issue_id
+  AND (NOT @description_only::boolean OR comment_id IS NULL)
+ORDER BY created_at, id;
+
+-- name: ListCommentAttachments :many
+SELECT * FROM attachments
+WHERE workspace_id = @workspace_id AND comment_id = ANY(@comment_ids::uuid[])
+ORDER BY created_at, id;
+
+-- name: DeleteAttachmentsAndQueueFiles :exec
+WITH locked AS MATERIALIZED (
+    SELECT a.id FROM attachments a
+    WHERE a.workspace_id = @workspace_id
+      AND (a.id = ANY(@ids::uuid[]) OR a.issue_id = sqlc.narg(issue_id) OR a.comment_id = sqlc.narg(comment_id))
+    ORDER BY a.id FOR UPDATE
+), removed AS (
+    DELETE FROM attachments a
+    WHERE a.workspace_id = @workspace_id AND a.id IN (SELECT locked.id FROM locked)
+    RETURNING a.id, a.workspace_id, a.storage_key
+)
+INSERT INTO attachment_file_deletions (id, workspace_id, storage_key, created_at)
+SELECT removed.id, removed.workspace_id, removed.storage_key, @created_at FROM removed;
+
+-- name: SweepOrphanAttachments :execrows
+WITH locked AS MATERIALIZED (
+    SELECT a.id FROM attachments a
+    WHERE a.workspace_id = @workspace_id AND a.issue_id IS NULL AND a.created_at < @cutoff
+    ORDER BY a.id LIMIT @batch_size FOR UPDATE SKIP LOCKED
+), removed AS (
+    DELETE FROM attachments a
+    WHERE a.workspace_id = @workspace_id AND a.id IN (SELECT locked.id FROM locked)
+    RETURNING a.id, a.workspace_id, a.storage_key
+)
+INSERT INTO attachment_file_deletions (id, workspace_id, storage_key, created_at)
+SELECT removed.id, removed.workspace_id, removed.storage_key, @created_at FROM removed;
+
+-- name: ListAttachmentMaintenanceWorkspaces :many
+SELECT id FROM workspaces ORDER BY id;
+
+-- name: ListAttachmentFileDeletions :many
+SELECT * FROM attachment_file_deletions
+WHERE workspace_id = @workspace_id AND (sqlc.narg(after_id)::uuid IS NULL OR id > sqlc.narg(after_id))
+ORDER BY id LIMIT @batch_size;
+
+-- name: CompleteAttachmentFileDeletion :exec
+DELETE FROM attachment_file_deletions WHERE workspace_id = @workspace_id AND id = @id;

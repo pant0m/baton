@@ -13,3 +13,5 @@ server/bin/
 *.log
 test-results/
 playwright-report/
+
+data/

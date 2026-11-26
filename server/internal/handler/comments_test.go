@@ -25,14 +25,14 @@ func TestCommentResponseShape(t *testing.T) {
 	if err := json.Unmarshal(root["id"], &rootID); err != nil || rootID == uuid.Nil {
 		t.Fatalf("comment id = %s, %v", root["id"], err)
 	}
-	if len(root) != 12 {
+	if len(root) != 13 {
 		t.Errorf("comment fields = %v", root)
 	}
 	for field, want := range map[string]string{
 		"issue_id": string(issue["id"]), "root_id": "null", "reply_to_id": "null",
 		"author": fmt.Sprintf(`{"type":"member","id":"%s"}`, user), "body": jsonString(body),
 		"is_note": "true", "mentions": fmt.Sprintf(`[{"type":"member","id":"%s"}]`, user),
-		"deleted": "false", "revision": "1",
+		"deleted": "false", "revision": "1", "attachments": "[]",
 	} {
 		issueField(t, root, field, want)
 	}
@@ -114,7 +114,7 @@ func TestCommentWriteErrors(t *testing.T) {
 	issueField(t, failure.Error.Current, "body", `"Current"`)
 	issueField(t, failure.Error.Current, "revision", "1")
 	resp, body = f.request(t, "POST", path+"/comments", fmt.Sprintf(`{"body":"New","attachment_ids":["%s"]}`, uuid.New()))
-	assertStatusError(t, resp, body, 400, "not_supported_yet", "")
+	assertStatusError(t, resp, body, 400, "validation", "attachment_ids")
 	resp, body = workspaceResourceRequest(t, f.client, f.server, f.ws, f.csrf, "DELETE", "/api/comments/not-a-uuid", "")
 	assertStatusError(t, resp, body, 400, "validation", "id")
 	resp, body = workspaceResourceRequest(t, f.client, f.server, f.otherWorkspace(t), f.csrf, "DELETE", comment, "")

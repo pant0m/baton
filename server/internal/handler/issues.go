@@ -39,6 +39,15 @@ type issueResponse struct {
 	SubIssueDoneCount int64          `json:"sub_issue_done_count"`
 }
 
+type issueDetailResponse struct {
+	issueResponse
+	Attachments []attachmentResponse `json:"attachments"`
+}
+
+func toIssueDetailResponse(row service.Issue) issueDetailResponse {
+	return issueDetailResponse{toIssueResponse(row), toAttachmentResponses(row.Attachments)}
+}
+
 func toIssueResponse(row service.Issue) issueResponse {
 	out := issueResponse{
 		ID: row.ID, Number: row.Number, Identifier: row.Identifier, Title: row.Title, Description: row.Description,
@@ -80,6 +89,8 @@ func readIssueInput(w http.ResponseWriter, r *http.Request) (service.IssueInput,
 			in.Title, ok = readIssueValue[string](w, field, raw)
 		case "description":
 			in.Description, ok = readIssueValue[string](w, field, raw)
+		case "description_attachment_ids":
+			in.DescriptionAttachmentIDs, ok = readAttachmentIDs(w, field, raw)
 		case "status_key":
 			in.StatusKey, ok = readIssueValue[string](w, field, raw)
 		case "priority":
@@ -222,7 +233,7 @@ func (h *Handler) createIssue(w http.ResponseWriter, r *http.Request) {
 		h.writeIssueError(w, "create issue", err)
 		return
 	}
-	writeJSON(w, http.StatusCreated, toIssueResponse(issue))
+	writeJSON(w, http.StatusCreated, toIssueDetailResponse(issue))
 }
 
 func (h *Handler) getIssue(w http.ResponseWriter, r *http.Request) {
@@ -232,7 +243,7 @@ func (h *Handler) getIssue(w http.ResponseWriter, r *http.Request) {
 		h.writeIssueError(w, "get issue", err)
 		return
 	}
-	writeJSON(w, http.StatusOK, toIssueResponse(issue))
+	writeJSON(w, http.StatusOK, toIssueDetailResponse(issue))
 }
 
 func (h *Handler) updateIssue(w http.ResponseWriter, r *http.Request) {
@@ -246,7 +257,10 @@ func (h *Handler) updateIssue(w http.ResponseWriter, r *http.Request) {
 		h.writeIssueError(w, "update issue", err)
 		return
 	}
-	writeJSON(w, http.StatusOK, toIssueResponse(issue))
+	if in.DescriptionAttachmentIDs != nil {
+		h.attachments.Kick()
+	}
+	writeJSON(w, http.StatusOK, toIssueDetailResponse(issue))
 }
 
 func (h *Handler) deleteIssue(w http.ResponseWriter, r *http.Request) {
@@ -260,6 +274,7 @@ func (h *Handler) deleteIssue(w http.ResponseWriter, r *http.Request) {
 		h.writeIssueError(w, "delete issue", err)
 		return
 	}
+	h.attachments.Kick()
 	w.WriteHeader(http.StatusNoContent)
 }
 

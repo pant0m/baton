@@ -38,6 +38,7 @@ type Issue struct {
 	Identifier        string
 	SubIssueCount     int64
 	SubIssueDoneCount int64
+	Attachments       []db.Attachment
 }
 
 type IssueInput struct {
@@ -45,10 +46,11 @@ type IssueInput struct {
 	Assignee                                *Actor
 	SetAssignee                             bool
 	// A nil pointer leaves the field alone. An invalid value clears it.
-	ProjectID, ParentID *pgtype.UUID
-	StartDate, DueDate  *pgtype.Date
-	Revision            *int32
-	Position            *float64
+	ProjectID, ParentID      *pgtype.UUID
+	StartDate, DueDate       *pgtype.Date
+	Revision                 *int32
+	Position                 *float64
+	DescriptionAttachmentIDs []uuid.UUID
 }
 
 // IssueDeletedHook runs inside the delete transaction after locking the issue and its children.
@@ -102,12 +104,19 @@ func (s *IssueService) Get(ctx context.Context, wsID uuid.UUID, ref string) (Iss
 			return err
 		}
 		issue, err = readIssueDetails(ctx, q, workspace.IssuePrefix, row)
+		if err != nil {
+			return err
+		}
+		issue.Attachments, err = listIssueAttachments(ctx, q, row, true)
 		return err
 	})
 	return issue, err
 }
 
 func (s *IssueService) Create(ctx context.Context, wsID uuid.UUID, actor Actor, in IssueInput) (Issue, error) {
+	if in.DescriptionAttachmentIDs != nil {
+		return Issue{}, ErrValidation{Field: "description_attachment_ids", Message: "description attachments require an existing issue"}
+	}
 	if in.Title == nil {
 		return Issue{}, ErrValidation{Field: "title", Message: "title is required"}
 	}
@@ -285,7 +294,16 @@ func (s *IssueService) Update(ctx context.Context, wsID uuid.UUID, ref string, i
 		if err := RecordIssueActivities(ctx, q, actor, &before, updated, change); err != nil {
 			return err
 		}
+		if in.DescriptionAttachmentIDs != nil {
+			if err := bindAttachments(ctx, q, wsID, updated.ID, pgtype.UUID{}, actor, in.DescriptionAttachmentIDs, updated.UpdatedAt); err != nil {
+				return err
+			}
+		}
 		issue, err = readIssueDetails(ctx, q, workspace.IssuePrefix, updated)
+		if err != nil {
+			return err
+		}
+		issue.Attachments, err = listIssueAttachments(ctx, q, updated, true)
 		return err
 	}
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {

@@ -17,6 +17,7 @@ import (
 
 	"baton/server/internal/config"
 	"baton/server/internal/handler"
+	"baton/server/internal/storage"
 	db "baton/server/pkg/db/generated"
 )
 
@@ -42,12 +43,17 @@ func run(ctx context.Context, logger *slog.Logger) error {
 	}
 	defer pool.Close()
 
+	files, err := storage.NewLocal(cfg.StorageDir)
+	if err != nil {
+		return fmt.Errorf("open attachment storage: %w", err)
+	}
 	h := handler.New(handler.Deps{
 		Pool:    pool,
 		Queries: db.New(pool),
 		Config:  cfg,
 		Now:     time.Now,
 		Logger:  logger,
+		Storage: files,
 	})
 	address := net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port))
 	listener, err := net.Listen("tcp", address)
@@ -56,6 +62,12 @@ func run(ctx context.Context, logger *slog.Logger) error {
 	}
 	server := &http.Server{Handler: h.Routes(), ReadHeaderTimeout: 10 * time.Second}
 	defer server.Close()
+	workerCtx, stopWorker := context.WithCancel(ctx)
+	workerDone := h.StartAttachmentWorker(workerCtx)
+	defer func() {
+		stopWorker()
+		<-workerDone
+	}()
 
 	logger.Info("server listening", "address", listener.Addr().String(), "env", cfg.Env,
 		"fixed_verification_code", cfg.DevVerificationCode != "")

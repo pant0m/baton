@@ -105,7 +105,12 @@ func TestChildrenListedByNumberWithCounts(t *testing.T) {
 		t.Fatalf("child numbers = %v", got)
 	}
 	issueField(t, rows[0], "sub_issue_count", "1")
-	for key, value := range f.write(t, "GET", done, "", 200) {
+	for _, child := range rows {
+		issueField(t, child, "attachments", "")
+	}
+	details := f.write(t, "GET", done, "", 200)
+	delete(details, "attachments")
+	for key, value := range details {
 		issueField(t, rows[0], key, string(value))
 	}
 	row := f.write(t, "GET", parent, "", 200)

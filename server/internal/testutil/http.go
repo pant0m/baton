@@ -14,6 +14,7 @@ import (
 	"baton/server/internal/config"
 	"baton/server/internal/handler"
 	"baton/server/internal/service"
+	"baton/server/internal/storage"
 	db "baton/server/pkg/db/generated"
 )
 
@@ -35,10 +36,11 @@ func (b *LogBuffer) String() string {
 }
 
 type Server struct {
-	URL   string
-	Pool  *pgxpool.Pool
-	Clock *Clock
-	Logs  *LogBuffer
+	URL        string
+	Pool       *pgxpool.Pool
+	Clock      *Clock
+	Logs       *LogBuffer
+	StorageDir string
 }
 
 type Option func(*config.Config)
@@ -74,6 +76,8 @@ func newServer(t *testing.T, deps handler.Deps, opts ...Option) *Server {
 		DevVerificationCode: "888888",
 		AllowSignup:         true,
 		AuthTokenTTL:        720 * time.Hour,
+		StorageDir:          t.TempDir(),
+		MaxUploadMB:         25,
 	}
 
 	clock := &Clock{now: time.Now().UTC().Truncate(time.Microsecond)}
@@ -86,10 +90,15 @@ func newServer(t *testing.T, deps handler.Deps, opts ...Option) *Server {
 	deps.Config = cfg
 	deps.Now = clock.Now
 	deps.Logger = slog.New(slog.NewTextHandler(logs, nil))
+	files, err := storage.NewLocal(cfg.StorageDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	deps.Storage = files
 	h := handler.New(deps)
 	server := httptest.NewServer(h.Routes())
 	t.Cleanup(server.Close)
-	return &Server{URL: server.URL, Pool: pool, Clock: clock, Logs: logs}
+	return &Server{URL: server.URL, Pool: pool, Clock: clock, Logs: logs, StorageDir: cfg.StorageDir}
 }
 
 type Clock struct {

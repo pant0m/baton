@@ -14,18 +14,19 @@ import (
 )
 
 type commentResponse struct {
-	ID        uuid.UUID       `json:"id"`
-	IssueID   uuid.UUID       `json:"issue_id"`
-	RootID    *uuid.UUID      `json:"root_id"`
-	ReplyToID *uuid.UUID      `json:"reply_to_id"`
-	Author    projectPerson   `json:"author"`
-	Body      string          `json:"body"`
-	IsNote    bool            `json:"is_note"`
-	Mentions  []projectPerson `json:"mentions"`
-	Revision  int32           `json:"revision"`
-	Deleted   bool            `json:"deleted"`
-	CreatedAt time.Time       `json:"created_at"`
-	UpdatedAt time.Time       `json:"updated_at"`
+	ID          uuid.UUID            `json:"id"`
+	IssueID     uuid.UUID            `json:"issue_id"`
+	RootID      *uuid.UUID           `json:"root_id"`
+	ReplyToID   *uuid.UUID           `json:"reply_to_id"`
+	Author      projectPerson        `json:"author"`
+	Body        string               `json:"body"`
+	IsNote      bool                 `json:"is_note"`
+	Mentions    []projectPerson      `json:"mentions"`
+	Revision    int32                `json:"revision"`
+	Deleted     bool                 `json:"deleted"`
+	CreatedAt   time.Time            `json:"created_at"`
+	UpdatedAt   time.Time            `json:"updated_at"`
+	Attachments []attachmentResponse `json:"attachments"`
 }
 
 func toCommentResponse(row service.Comment) commentResponse {
@@ -37,6 +38,7 @@ func toCommentResponse(row service.Comment) commentResponse {
 		ID: row.ID, IssueID: row.IssueID, RootID: issueUUIDPointer(row.RootID), ReplyToID: issueUUIDPointer(row.ReplyToID),
 		Author: projectPerson{Type: row.AuthorType, ID: row.AuthorID}, Body: row.Body, IsNote: row.IsNote,
 		Mentions: mentions, Revision: row.Revision, Deleted: row.DeletedAt.Valid, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
+		Attachments: toAttachmentResponses(row.Attachments),
 	}
 }
 
@@ -61,14 +63,21 @@ func (h *Handler) listComments(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) createComment(w http.ResponseWriter, r *http.Request) {
 	var data struct {
-		Body          string      `json:"body"`
-		ReplyToID     *string     `json:"reply_to_id"`
-		AttachmentIDs []uuid.UUID `json:"attachment_ids"`
+		Body          string           `json:"body"`
+		ReplyToID     *string          `json:"reply_to_id"`
+		AttachmentIDs *json.RawMessage `json:"attachment_ids"`
 	}
 	if !readCommentJSON(w, r, &data) {
 		return
 	}
-	in := service.CreateCommentInput{Body: data.Body, AttachmentIDs: data.AttachmentIDs}
+	in := service.CreateCommentInput{Body: data.Body}
+	if data.AttachmentIDs != nil {
+		var ok bool
+		in.AttachmentIDs, ok = readAttachmentIDs(w, "attachment_ids", *data.AttachmentIDs)
+		if !ok {
+			return
+		}
+	}
 	if data.ReplyToID != nil {
 		id, err := uuid.Parse(*data.ReplyToID)
 		if err != nil {
@@ -132,6 +141,7 @@ func (h *Handler) deleteComment(w http.ResponseWriter, r *http.Request) {
 		h.writeCommentError(w, "delete comment", err)
 		return
 	}
+	h.attachments.Kick()
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -168,7 +178,7 @@ func (h *Handler) writeCommentError(w http.ResponseWriter, action string, err er
 	case errors.Is(err, service.ErrCommentDeleted):
 		writeError(w, http.StatusConflict, "comment_deleted", err.Error())
 	case errors.Is(err, service.ErrNotSupportedYet):
-		writeError(w, http.StatusBadRequest, "not_supported_yet", "comment attachments and agent or squad mentions are not supported yet")
+		writeError(w, http.StatusBadRequest, "not_supported_yet", "agent or squad mentions are not supported yet")
 	case errors.As(err, &stale):
 		type currentComment struct {
 			Body     string `json:"body"`

@@ -1,17 +1,21 @@
 package handler
 
 import (
+	"context"
 	"log/slog"
 	"net/http"
 	"runtime/debug"
+	"slices"
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"baton/server/internal/config"
 	"baton/server/internal/middleware"
 	"baton/server/internal/service"
+	"baton/server/internal/storage"
 	db "baton/server/pkg/db/generated"
 )
 
@@ -26,33 +30,55 @@ type Deps struct {
 	OnProjectDeleted []service.ProjectDeletedHook
 	OnIssueDeleted   []service.IssueDeletedHook
 	CommentHooks     service.CommentHooks
+	Storage          storage.Storage
 }
 
 type Handler struct {
-	deps       Deps
-	account    *service.AccountService
-	workspaces *service.WorkspaceService
-	tokens     *service.TokenService
-	statuses   *service.StatusService
-	workflows  *service.WorkflowService
-	projects   *service.ProjectService
-	issues     *service.IssueService
-	comments   *service.CommentService
+	deps        Deps
+	account     *service.AccountService
+	workspaces  *service.WorkspaceService
+	tokens      *service.TokenService
+	statuses    *service.StatusService
+	workflows   *service.WorkflowService
+	projects    *service.ProjectService
+	issues      *service.IssueService
+	comments    *service.CommentService
+	attachments *service.AttachmentService
 }
 
 func New(deps Deps) *Handler {
 	statuses := service.NewStatusService(deps.Pool, deps.Queries, deps.Now, deps.StatusUsage)
-	return &Handler{
-		deps:       deps,
-		account:    service.NewAccountService(deps.Pool, deps.Queries, deps.Config, deps.Now, deps.Logger),
-		workspaces: service.NewWorkspaceService(deps.Pool, deps.Queries, deps.Now),
-		tokens:     service.NewTokenService(deps.Queries, deps.Now),
-		statuses:   statuses,
-		workflows:  service.NewWorkflowService(deps.Pool, deps.Queries, deps.Now, statuses, deps.WorkflowUsage),
-		projects:   service.NewProjectService(deps.Pool, deps.Queries, deps.Now, deps.OnProjectDeleted),
-		issues:     service.NewIssueService(deps.Pool, deps.Queries, deps.Now, statuses, deps.OnIssueDeleted),
-		comments:   service.NewCommentService(deps.Pool, deps.Queries, deps.Now, deps.CommentHooks),
+	attachments := service.NewAttachmentService(deps.Pool, deps.Queries, deps.Storage, deps.Now, deps.Logger)
+	commentHooks := deps.CommentHooks
+	if commentHooks.BindAttachments == nil {
+		commentHooks.BindAttachments = attachments.BindCommentAttachments
 	}
+	previousCommentDelete := commentHooks.OnDeleted
+	commentHooks.OnDeleted = func(ctx context.Context, tx pgx.Tx, comment service.Comment) error {
+		if previousCommentDelete != nil {
+			if err := previousCommentDelete(ctx, tx, comment); err != nil {
+				return err
+			}
+		}
+		return attachments.OnCommentDeleted(ctx, tx, comment)
+	}
+	issueHooks := append(slices.Clone(deps.OnIssueDeleted), attachments.OnIssueDeleted)
+	return &Handler{
+		attachments: attachments,
+		deps:        deps,
+		account:     service.NewAccountService(deps.Pool, deps.Queries, deps.Config, deps.Now, deps.Logger),
+		workspaces:  service.NewWorkspaceService(deps.Pool, deps.Queries, deps.Now),
+		tokens:      service.NewTokenService(deps.Queries, deps.Now),
+		statuses:    statuses,
+		workflows:   service.NewWorkflowService(deps.Pool, deps.Queries, deps.Now, statuses, deps.WorkflowUsage),
+		projects:    service.NewProjectService(deps.Pool, deps.Queries, deps.Now, deps.OnProjectDeleted),
+		issues:      service.NewIssueService(deps.Pool, deps.Queries, deps.Now, statuses, issueHooks),
+		comments:    service.NewCommentService(deps.Pool, deps.Queries, deps.Now, commentHooks),
+	}
+}
+
+func (h *Handler) StartAttachmentWorker(ctx context.Context) <-chan struct{} {
+	return h.attachments.StartWorker(ctx)
 }
 
 func (h *Handler) Routes() http.Handler {
@@ -70,14 +96,16 @@ func (h *Handler) Routes() http.Handler {
 	router.Get("/health", h.health)
 	router.Post("/api/auth/send-code", h.sendCode)
 	router.Post("/api/auth/verify-code", h.verifyCode)
+	requireUser := middleware.RequireUser(middleware.Deps{
+		Account: h.account,
+		Tokens:  h.tokens,
+		Config:  h.deps.Config,
+		Now:     h.deps.Now,
+		Logger:  h.deps.Logger,
+	})
+	router.With(attachmentDownloadHeaders, requireUser).Get("/api/attachments/{id}", h.downloadAttachment)
 	router.Group(func(protected chi.Router) {
-		protected.Use(middleware.RequireUser(middleware.Deps{
-			Account: h.account,
-			Tokens:  h.tokens,
-			Config:  h.deps.Config,
-			Now:     h.deps.Now,
-			Logger:  h.deps.Logger,
-		}), middleware.RequireCSRF)
+		protected.Use(requireUser, middleware.RequireCSRF)
 		protected.Post("/api/auth/logout", h.logout)
 		protected.Get("/api/me", h.getMe)
 		protected.Patch("/api/me", h.updateMe)
@@ -94,6 +122,9 @@ func (h *Handler) Routes() http.Handler {
 			}))
 			scoped.Get("/api/workspace", h.getWorkspace)
 			scoped.Get("/api/members", h.listMembers)
+			scoped.Post("/api/attachments", h.uploadAttachment)
+			scoped.Delete("/api/attachments/{id}", h.deleteAttachment)
+			scoped.Get("/api/issues/{issue}/attachments", h.listIssueAttachments)
 			scoped.Get("/api/statuses", h.listStatuses)
 			scoped.Get("/api/workflows", h.listWorkflows)
 			scoped.Get("/api/workflows/{id}", h.getWorkflow)

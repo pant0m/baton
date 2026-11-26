@@ -1,0 +1,302 @@
+package service
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"os"
+	"strings"
+	"time"
+	"unicode"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"baton/server/internal/storage"
+	db "baton/server/pkg/db/generated"
+)
+
+var (
+	ErrAttachmentNotFound  = errors.New("not found")
+	ErrAttachmentForbidden = errors.New("forbidden")
+	ErrFileTooLarge        = errors.New("file is too large")
+)
+
+const (
+	commentAttachmentLimit     = 20
+	descriptionAttachmentLimit = 50
+	attachmentBatchSize        = 100
+)
+
+type AttachmentService struct {
+	pool    *pgxpool.Pool
+	queries *db.Queries
+	store   storage.Storage
+	now     func() time.Time
+	logger  *slog.Logger
+	kick    chan struct{}
+}
+
+func NewAttachmentService(pool *pgxpool.Pool, queries *db.Queries, store storage.Storage, now func() time.Time, logger *slog.Logger) *AttachmentService {
+	return &AttachmentService{pool: pool, queries: queries, store: store, now: now, logger: logger, kick: make(chan struct{}, 1)}
+}
+
+func (s *AttachmentService) Upload(ctx context.Context, wsID uuid.UUID, actor Actor, filename string, r io.Reader, limit int64) (db.Attachment, error) {
+	bounded := &boundedUpload{LimitedReader: io.LimitedReader{R: r, N: limit}}
+	var prefix [512]byte
+	n, err := io.ReadFull(bounded, prefix[:])
+	if err != nil && err != io.EOF && err != io.ErrUnexpectedEOF {
+		return db.Attachment{}, err
+	}
+	if n == 0 {
+		return db.Attachment{}, ErrValidation{Field: "file", Message: "file must not be empty"}
+	}
+
+	id := uuid.New()
+	key := wsID.String() + "/" + id.String()
+	if err := s.queries.CreateAttachment(ctx, db.CreateAttachmentParams{
+		ID: id, WorkspaceID: wsID, UploaderType: actor.Type, UploaderID: actor.ID,
+		Filename: sanitiseFilename(filename), StorageKey: key, CreatedAt: s.now(),
+	}); err != nil {
+		return db.Attachment{}, fmt.Errorf("reserve upload: %w", err)
+	}
+
+	var row db.Attachment
+	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		q := s.queries.WithTx(tx)
+		// Keep deletion and sweep from removing the reservation during the write.
+		locked, err := lockAttachments(ctx, q, wsID, []uuid.UUID{id}, pgtype.UUID{})
+		if err != nil {
+			return err
+		}
+		if len(locked) == 0 {
+			return ErrAttachmentNotFound
+		}
+		size, err := s.store.Put(ctx, key, io.MultiReader(bytes.NewReader(prefix[:n]), bounded))
+		if err != nil {
+			return fmt.Errorf("write attachment file: %w", err)
+		}
+		row, err = q.FinishAttachmentUpload(ctx, db.FinishAttachmentUploadParams{
+			WorkspaceID: wsID, ID: id, Size: size, ContentType: http.DetectContentType(prefix[:n]),
+		})
+		if err != nil {
+			return fmt.Errorf("finalize upload: %w", err)
+		}
+		return nil
+	})
+	if err != nil {
+		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		if cleanupErr := queueAttachmentFiles(cleanupCtx, s.queries, db.DeleteAttachmentsAndQueueFilesParams{
+			WorkspaceID: wsID, Ids: []uuid.UUID{id}, CreatedAt: s.now(),
+		}); cleanupErr != nil {
+			s.logger.Error("clean up failed attachment upload", "id", id, "error", cleanupErr)
+		} else {
+			s.Kick()
+		}
+	}
+	return row, err
+}
+
+type boundedUpload struct {
+	io.LimitedReader
+}
+
+func (r *boundedUpload) Read(p []byte) (int, error) {
+	if r.N > 0 {
+		return r.LimitedReader.Read(p)
+	}
+	var extra [1]byte
+	if n, err := r.R.Read(extra[:]); n > 0 {
+		return 0, ErrFileTooLarge
+	} else {
+		return 0, err
+	}
+}
+
+func sanitiseFilename(name string) string {
+	if i := strings.LastIndexAny(name, "/\\"); i >= 0 {
+		name = name[i+1:]
+	}
+	name = strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return -1
+		}
+		return r
+	}, name)
+	name = strings.TrimFunc(name, func(r rune) bool { return r == '.' || unicode.IsSpace(r) })
+	runes := []rune(name)
+	if len(runes) > 255 {
+		name = string(runes[:255])
+	}
+	if name == "" {
+		return "file"
+	}
+	return name
+}
+
+func (s *AttachmentService) OpenDownload(ctx context.Context, userID, id uuid.UUID) (db.Attachment, io.ReadSeekCloser, error) {
+	row, err := s.queries.GetDownloadableAttachment(ctx, db.GetDownloadableAttachmentParams{UserID: userID, ID: id})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return db.Attachment{}, nil, ErrAttachmentNotFound
+	}
+	if err != nil {
+		return db.Attachment{}, nil, fmt.Errorf("load attachment for download: %w", err)
+	}
+	file, err := s.store.Open(ctx, row.StorageKey)
+	if errors.Is(err, os.ErrNotExist) {
+		return db.Attachment{}, nil, ErrAttachmentNotFound
+	}
+	if err != nil {
+		return db.Attachment{}, nil, fmt.Errorf("open attachment file: %w", err)
+	}
+	return row, file, nil
+}
+
+func (s *AttachmentService) Delete(ctx context.Context, wsID, id uuid.UUID, actor Actor, role string) error {
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		q := s.queries.WithTx(tx)
+		rows, err := lockAttachments(ctx, q, wsID, []uuid.UUID{id}, pgtype.UUID{})
+		if err != nil {
+			return err
+		}
+		if len(rows) == 0 {
+			return ErrAttachmentNotFound
+		}
+		row := rows[0]
+		if (row.UploaderType != actor.Type || row.UploaderID != actor.ID) && role != "admin" && role != "owner" {
+			return ErrAttachmentForbidden
+		}
+		return queueAttachmentFiles(ctx, q, db.DeleteAttachmentsAndQueueFilesParams{
+			WorkspaceID: wsID, Ids: []uuid.UUID{id}, CreatedAt: s.now(),
+		})
+	})
+}
+
+func (s *AttachmentService) OnIssueDeleted(ctx context.Context, tx pgx.Tx, wsID, issueID uuid.UUID) error {
+	return queueAttachmentFiles(ctx, s.queries.WithTx(tx), db.DeleteAttachmentsAndQueueFilesParams{
+		WorkspaceID: wsID, IssueID: issueUUID(issueID), CreatedAt: s.now(),
+	})
+}
+
+func (s *AttachmentService) OnCommentDeleted(ctx context.Context, tx pgx.Tx, comment Comment) error {
+	return queueAttachmentFiles(ctx, s.queries.WithTx(tx), db.DeleteAttachmentsAndQueueFilesParams{
+		WorkspaceID: comment.WorkspaceID, CommentID: issueUUID(comment.ID), CreatedAt: s.now(),
+	})
+}
+
+// queueAttachmentFiles removes the rows and records durable deletion work in one statement.
+func queueAttachmentFiles(ctx context.Context, q *db.Queries, params db.DeleteAttachmentsAndQueueFilesParams) error {
+	if err := q.DeleteAttachmentsAndQueueFiles(ctx, params); err != nil {
+		return fmt.Errorf("delete attachments and queue files: %w", err)
+	}
+	return nil
+}
+
+func AttachmentIDsError(field string) ErrValidation {
+	return ErrValidation{Field: field, Message: "invalid attachment IDs"}
+}
+
+func (s *AttachmentService) BindCommentAttachments(ctx context.Context, tx pgx.Tx, comment Comment, ids []uuid.UUID) error {
+	return bindAttachments(ctx, s.queries.WithTx(tx), comment.WorkspaceID, comment.IssueID, issueUUID(comment.ID),
+		Actor{Type: comment.AuthorType, ID: comment.AuthorID}, ids, comment.CreatedAt)
+}
+
+func bindAttachments(ctx context.Context, q *db.Queries, wsID, issueID uuid.UUID, commentID pgtype.UUID, actor Actor, ids []uuid.UUID, now time.Time) error {
+	field, limit := "attachment_ids", commentAttachmentLimit
+	var descriptionIssueID pgtype.UUID
+	if !commentID.Valid {
+		field, limit = "description_attachment_ids", descriptionAttachmentLimit
+		descriptionIssueID = issueUUID(issueID)
+	}
+	if len(ids) > limit {
+		return AttachmentIDsError(field)
+	}
+	requested := make(map[uuid.UUID]struct{}, len(ids))
+	for _, id := range ids {
+		if _, duplicate := requested[id]; duplicate {
+			return AttachmentIDsError(field)
+		}
+		requested[id] = struct{}{}
+	}
+
+	rows, err := lockAttachments(ctx, q, wsID, ids, descriptionIssueID)
+	if err != nil {
+		return err
+	}
+	bind := make([]uuid.UUID, 0, len(ids))
+	var remove []uuid.UUID
+	for _, row := range rows {
+		_, wanted := requested[row.ID]
+		retained := descriptionIssueID.Valid && row.IssueID == descriptionIssueID && !row.CommentID.Valid
+		switch {
+		case retained && !wanted:
+			remove = append(remove, row.ID)
+		case retained:
+			delete(requested, row.ID)
+		case wanted:
+			if row.IssueID.Valid || row.Size == 0 || row.UploaderType != actor.Type || row.UploaderID != actor.ID {
+				return AttachmentIDsError(field)
+			}
+			bind = append(bind, row.ID)
+			delete(requested, row.ID)
+		}
+	}
+	if len(requested) > 0 {
+		return AttachmentIDsError(field)
+	}
+	if len(bind) > 0 {
+		if err := q.BindAttachments(ctx, db.BindAttachmentsParams{
+			WorkspaceID: wsID, IssueID: issueUUID(issueID), CommentID: commentID, Ids: bind,
+			BoundAt: pgtype.Timestamptz{Time: now, Valid: true},
+		}); err != nil {
+			return fmt.Errorf("bind attachment rows: %w", err)
+		}
+	}
+	if len(remove) > 0 {
+		return queueAttachmentFiles(ctx, q, db.DeleteAttachmentsAndQueueFilesParams{WorkspaceID: wsID, Ids: remove, CreatedAt: now})
+	}
+	return nil
+}
+
+func lockAttachments(ctx context.Context, q *db.Queries, wsID uuid.UUID, ids []uuid.UUID, descriptionIssueID pgtype.UUID) ([]db.Attachment, error) {
+	rows, err := q.LockAttachments(ctx, db.LockAttachmentsParams{WorkspaceID: wsID, Ids: ids, DescriptionIssueID: descriptionIssueID})
+	if err != nil {
+		return nil, fmt.Errorf("lock attachments: %w", err)
+	}
+	return rows, nil
+}
+
+func (s *AttachmentService) ListIssue(ctx context.Context, wsID uuid.UUID, ref string) ([]db.Attachment, error) {
+	var out []db.Attachment
+	err := pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+		q := s.queries.WithTx(tx)
+		ws, err := issueWorkspace(ctx, q, wsID)
+		if err != nil {
+			return err
+		}
+		issue, err := LoadIssue(ctx, q, ws, ref)
+		if err != nil {
+			return err
+		}
+		out, err = listIssueAttachments(ctx, q, issue, false)
+		return err
+	})
+	return out, err
+}
+
+func listIssueAttachments(ctx context.Context, q *db.Queries, issue db.Issue, descriptionOnly bool) ([]db.Attachment, error) {
+	rows, err := q.ListIssueAttachments(ctx, db.ListIssueAttachmentsParams{
+		WorkspaceID: issue.WorkspaceID, IssueID: issueUUID(issue.ID), DescriptionOnly: descriptionOnly,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list issue attachments: %w", err)
+	}
+	return rows, nil
+}

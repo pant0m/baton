@@ -1,0 +1,603 @@
+package handler_test
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"mime"
+	"mime/multipart"
+	"net/http"
+	"net/textproto"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+
+	"baton/server/internal/config"
+	"baton/server/internal/service"
+	"baton/server/internal/storage"
+	"baton/server/internal/testutil"
+	db "baton/server/pkg/db/generated"
+)
+
+func sendAttachment(t *testing.T, f projectFixture, csrf, filename string, payload []byte) (*http.Response, string) {
+	t.Helper()
+	var body bytes.Buffer
+	form := multipart.NewWriter(&body)
+	if filename != "" {
+		headers := make(textproto.MIMEHeader)
+		headers.Set("Content-Disposition", "form-data; name=file; filename*=UTF-8''"+strings.ReplaceAll(url.QueryEscape(filename), "+", "%20"))
+		headers.Set("Content-Type", "text/plain")
+		part, err := form.CreatePart(headers)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := part.Write(payload); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := form.Close(); err != nil {
+		t.Fatal(err)
+	}
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, f.server.URL+"/api/attachments", &body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", form.FormDataContentType())
+	req.Header.Set("X-Workspace-ID", f.ws.String())
+	req.Header.Set("X-CSRF-Token", csrf)
+	return attachmentRequest(t, f.client, req)
+}
+
+func attachmentRequest(t *testing.T, client *http.Client, req *http.Request) (*http.Response, string) {
+	t.Helper()
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	data, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return resp, string(data)
+}
+
+func TestUploadSniffsTypeAndSanitisesName(t *testing.T) {
+	f := newProjectFixture(t)
+	resp, body := sendAttachment(t, f, f.csrf, "../../etc\\bad\t.png", []byte("\x89PNG\r\n\x1a\n"))
+	fields := projectFields(t, resp, body, 201)
+	assertWorkflowKeys(t, fields, "id", "filename", "content_type", "size", "url", "created_at")
+	issueField(t, fields, "filename", `"bad.png"`)
+	issueField(t, fields, "content_type", `"image/png"`)
+	issueField(t, fields, "size", "8")
+}
+
+func TestUploadWithoutCSRFIs403(t *testing.T) {
+	f := newProjectFixture(t)
+	resp, body := sendAttachment(t, f, "", "file.txt", []byte("contents"))
+	assertStatusError(t, resp, body, 403, "csrf", "")
+}
+
+func uploadAttachment(t *testing.T, f projectFixture, filename string, payload []byte) (id string) {
+	t.Helper()
+	resp, body := sendAttachment(t, f, f.csrf, filename, payload)
+	fields := projectFields(t, resp, body, 201)
+	if err := json.Unmarshal(fields["id"], &id); err != nil {
+		t.Fatal(err)
+	}
+	issueField(t, fields, "url", jsonString("/api/attachments/"+id))
+	return id
+}
+
+func TestUploadOverLimitIs413(t *testing.T) {
+	server := testutil.NewServer(t, testutil.WithConfig(func(cfg *config.Config) { cfg.MaxUploadMB = 1 }))
+	client, csrf := loginClient(t, server)
+	f := projectFixture{server, client, csrf, createStatusWorkspace(t, server, client, csrf)}
+	resp, body := sendAttachment(t, f, csrf, "oversize.txt", bytes.Repeat([]byte{'a'}, (1<<20)+1))
+	assertStatusError(t, resp, body, 413, "file_too_large", "")
+	var count int
+	if err := server.Pool.QueryRow(t.Context(), "SELECT count(*) FROM attachments WHERE workspace_id = $1", f.ws).Scan(&count); err != nil || count != 0 {
+		t.Fatalf("attachments = %d, %v", count, err)
+	}
+	files, err := os.ReadDir(filepath.Join(server.StorageDir, f.ws.String()))
+	if (err != nil && !errors.Is(err, os.ErrNotExist)) || len(files) != 0 {
+		t.Fatalf("files after rejected upload = %v, %v", files, err)
+	}
+	uploadAttachment(t, f, "limit.txt", bytes.Repeat([]byte{'a'}, 1<<20))
+}
+
+func TestChunkedUploadCapsTheMultipartEnvelope(t *testing.T) {
+	server := testutil.NewServer(t, testutil.WithConfig(func(cfg *config.Config) { cfg.MaxUploadMB = 1 }))
+	client, csrf := loginClient(t, server)
+	ws := createStatusWorkspace(t, server, client, csrf)
+	var body bytes.Buffer
+	form := multipart.NewWriter(&body)
+	part, err := form.CreateFormFile("file", "limit.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := part.Write(bytes.Repeat([]byte{'x'}, 1<<20)); err != nil {
+		t.Fatal(err)
+	}
+	if err := form.WriteField("extra", strings.Repeat("x", 64<<10)); err != nil {
+		t.Fatal(err)
+	}
+	if err := form.Close(); err != nil {
+		t.Fatal(err)
+	}
+	req, err := http.NewRequestWithContext(t.Context(), "POST", server.URL+"/api/attachments", &body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.ContentLength = -1
+	req.Header.Set("Content-Type", form.FormDataContentType())
+	req.Header.Set("X-Workspace-ID", ws.String())
+	req.Header.Set("X-CSRF-Token", csrf)
+	resp, payload := attachmentRequest(t, client, req)
+	assertStatusError(t, resp, payload, 413, "file_too_large", "")
+	entries, err := os.ReadDir(filepath.Join(server.StorageDir, ws.String()))
+	if (err != nil && !errors.Is(err, os.ErrNotExist)) || len(entries) != 0 {
+		t.Fatalf("files after rejected upload = %v, %v", entries, err)
+	}
+}
+
+func TestUploadRejectsInvalidForms(t *testing.T) {
+	f := newProjectFixture(t)
+	for _, name := range []string{"", "empty.txt"} {
+		resp, body := sendAttachment(t, f, f.csrf, name, nil)
+		assertStatusError(t, resp, body, 400, "validation", "file")
+	}
+	resp, body := workspaceResourceRequest(t, f.client, f.server, f.ws, f.csrf, "POST", "/api/attachments", "{}")
+	assertStatusError(t, resp, body, 415, "unsupported_media_type", "")
+	r, err := http.NewRequestWithContext(t.Context(), "POST", f.server.URL+"/api/attachments", strings.NewReader(
+		"--x\r\nContent-Disposition: form-data; name=file; filename=a\r\n\r\n"+strings.Repeat("a", 512)+"\r\n--x\r\nbroken-header\r\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Header.Set("X-CSRF-Token", f.csrf)
+	r.Header.Set("X-Workspace-ID", f.ws.String())
+	r.Header.Set("Content-Type", "multipart/form-data; boundary=x")
+	resp, body = attachmentRequest(t, f.client, r)
+	assertStatusError(t, resp, body, 400, "validation", "file")
+}
+
+func attachmentRows(t *testing.T, data json.RawMessage) []map[string]json.RawMessage {
+	t.Helper()
+	var rows []map[string]json.RawMessage
+	if err := json.Unmarshal(data, &rows); err != nil || rows == nil {
+		t.Fatalf("attachment rows = %s, %v", data, err)
+	}
+	return rows
+}
+
+func checkAttachmentIDs(t *testing.T, data json.RawMessage, ids ...string) {
+	t.Helper()
+	rows := attachmentRows(t, data)
+	if len(rows) != len(ids) {
+		t.Fatalf("attachments = %s, want IDs %v", data, ids)
+	}
+	for i, id := range ids {
+		issueField(t, rows[i], "id", jsonString(id))
+	}
+}
+
+func drainAttachments(t *testing.T, f projectFixture) {
+	t.Helper()
+	files, err := storage.NewLocal(f.server.StorageDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := service.NewAttachmentService(f.server.Pool, db.New(f.server.Pool), files, f.server.Clock.Now, slog.Default())
+	if err := s.Drain(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func checkAttachmentFile(t *testing.T, f projectFixture, id string, exists bool) {
+	t.Helper()
+	_, err := os.Stat(filepath.Join(f.server.StorageDir, f.ws.String(), id))
+	if (exists && err != nil) || (!exists && !errors.Is(err, os.ErrNotExist)) {
+		t.Fatalf("stat attachment %s = %v, want exists = %t", id, err, exists)
+	}
+}
+
+func TestBindToCommentOnCreate(t *testing.T) {
+	f := newIssueFixture(t)
+	path, _ := f.create(t, `{"title":"Issue"}`)
+	description := uploadAttachment(t, f.projectFixture, "description.txt", []byte("description"))
+	f.write(t, "PATCH", path, fmt.Sprintf(`{"description_attachment_ids":["%s"]}`, description), 200)
+	f.server.Clock.Advance(time.Second)
+	id := uploadAttachment(t, f.projectFixture, "comment.txt", []byte("contents"))
+	comment := f.write(t, "POST", path+"/comments", fmt.Sprintf(`{"body":"Comment","attachment_ids":["%s"]}`, id), 201)
+	checkAttachmentIDs(t, comment["attachments"], id)
+	commentPath := "/api/comments/" + strings.Trim(string(comment["id"]), "\"")
+	resp, body := workspaceResourceRequest(t, f.client, f.server, f.ws, f.csrf, "PATCH", commentPath, `{"body":"Edited","revision":1}`)
+	checkAttachmentIDs(t, projectFields(t, resp, body, 200)["attachments"], id)
+	list := f.write(t, "GET", path+"/comments", "", 200)
+	checkAttachmentIDs(t, attachmentRows(t, list["comments"])[0]["attachments"], id)
+	all := attachmentRows(t, f.write(t, "GET", path+"/attachments", "", 200)["attachments"])
+	if len(all) != 2 {
+		t.Fatalf("issue attachments = %v", all)
+	}
+	issueField(t, all[0], "id", jsonString(description))
+	issueField(t, all[0], "comment_id", "null")
+	issueField(t, all[1], "id", jsonString(id))
+	issueField(t, all[1], "comment_id", string(comment["id"]))
+	checkAttachmentIDs(t, f.write(t, "GET", path, "", 200)["attachments"], description)
+}
+
+func TestBindDescriptionReplacesTheSet(t *testing.T) {
+	f := newIssueFixture(t)
+	path, issue := f.create(t, `{"title":"Issue"}`)
+	old := uploadAttachment(t, f.projectFixture, "old.txt", []byte("old"))
+	f.server.Clock.Advance(time.Second)
+	keep := uploadAttachment(t, f.projectFixture, "keep.txt", []byte("keep"))
+	hold, err := f.server.Pool.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer hold.Rollback(t.Context())
+	if _, err := hold.Exec(t.Context(), "SELECT id FROM workspaces WHERE id = $1 FOR UPDATE", f.ws); err != nil {
+		t.Fatal(err)
+	}
+	first := f.write(t, "PATCH", path, fmt.Sprintf(`{"description_attachment_ids":["%s","%s"]}`, keep, old), 200)
+	checkAttachmentIDs(t, first["attachments"], old, keep)
+	if err := hold.Rollback(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	f.server.Clock.Advance(time.Second)
+	newID := uploadAttachment(t, f.projectFixture, "new.txt", []byte("new"))
+	editor, _ := f.member(t, f.ws, "attachment-editor@x.com", "member")
+	// An editor can retain existing description attachments uploaded by someone else.
+	retained := issueFixture{editor}.write(t, "PATCH", path, fmt.Sprintf(`{"description_attachment_ids":["%s"]}`, keep), 200)
+	checkAttachmentIDs(t, retained["attachments"], keep)
+	second := f.write(t, "PATCH", path, fmt.Sprintf(`{"description_attachment_ids":["%s","%s"]}`, newID, keep), 200)
+	checkAttachmentIDs(t, second["attachments"], keep, newID)
+	issueField(t, second, "revision", string(issue["revision"]))
+	f.assertActivities(t, path, issue, "", "")
+	patched := f.write(t, "PATCH", path, `{}`, 200)
+	checkAttachmentIDs(t, patched["attachments"], keep, newID)
+	get := f.write(t, "GET", path, "", 200)
+	checkAttachmentIDs(t, get["attachments"], keep, newID)
+	combined := attachmentRows(t, f.write(t, "GET", path+"/attachments", "", 200)["attachments"])
+	if len(combined) != 2 {
+		t.Fatalf("combined attachments = %v", combined)
+	}
+	issueField(t, combined[0], "comment_id", "null")
+	issueField(t, combined[1], "comment_id", "null")
+	rows, _ := f.list(t, "")
+	if _, present := rows[0]["attachments"]; present {
+		t.Fatalf("list issue contains attachments: %v", rows[0])
+	}
+	checkAttachmentFile(t, f.projectFixture, old, true)
+	drainAttachments(t, f.projectFixture)
+	checkAttachmentFile(t, f.projectFixture, old, false)
+	checkAttachmentFile(t, f.projectFixture, keep, true)
+	cleared := f.write(t, "PATCH", path, `{"description_attachment_ids":[]}`, 200)
+	checkAttachmentIDs(t, cleared["attachments"])
+	drainAttachments(t, f.projectFixture)
+	checkAttachmentFile(t, f.projectFixture, keep, false)
+	checkAttachmentFile(t, f.projectFixture, newID, false)
+}
+
+func TestCannotBindSomeoneElsesOrOtherWorkspaceOrAlreadyBound(t *testing.T) {
+	f := newIssueFixture(t)
+	path, _ := f.create(t, `{"title":"Issue"}`)
+	member, _ := f.member(t, f.ws, "other-uploader@x.com", "member")
+	other := f.projectFixture
+	other.ws = f.otherWorkspace(t)
+	foreignID := uploadAttachment(t, other, "foreign.txt", []byte("foreign"))
+	otherUploader := uploadAttachment(t, member, "theirs.txt", []byte("theirs"))
+	bound := uploadAttachment(t, f.projectFixture, "bound.txt", []byte("bound"))
+	f.write(t, "POST", path+"/comments", fmt.Sprintf(`{"body":"Comment","attachment_ids":["%s"]}`, bound), 201)
+	valid := uploadAttachment(t, f.projectFixture, "own.txt", []byte("mine"))
+	cases := [][]string{{uuid.NewString()}, {foreignID}, {otherUploader}, {bound}, {valid, valid}, {"invalid-uuid"}}
+	for _, target := range []struct {
+		field, method, suffix, prefix string
+		limit                         int
+	}{
+		{"attachment_ids", "POST", "/comments", `"body":"Rejected",`, 20},
+		{"description_attachment_ids", "PATCH", "", `"title":"Rejected",`, 50},
+	} {
+		t.Run(target.field, func(t *testing.T) {
+			tooMany := make([]string, target.limit+1)
+			for i := range tooMany {
+				tooMany[i] = uuid.NewString()
+			}
+			var want string
+			for _, ids := range append(cases, tooMany) {
+				data, err := json.Marshal(ids)
+				if err != nil {
+					t.Fatal(err)
+				}
+				resp, body := f.request(t, target.method, path+target.suffix, fmt.Sprintf(`{%s"%s":%s}`, target.prefix, target.field, data))
+				assertStatusError(t, resp, body, 400, "validation", target.field)
+				if want == "" {
+					want = body
+				} else if want != body {
+					t.Errorf("validation responses differ: %s / %s", want, body)
+				}
+			}
+		})
+	}
+	resp, body := f.request(t, "PATCH", path, `{"description_attachment_ids":null}`)
+	assertStatusError(t, resp, body, 400, "validation", "description_attachment_ids")
+	issueField(t, f.write(t, "GET", path, "", 200), "title", `"Issue"`)
+	comments := attachmentRows(t, f.write(t, "GET", path+"/comments", "", 200)["comments"])
+	if len(comments) != 1 {
+		t.Fatalf("comments after failed binding = %v", comments)
+	}
+	f.write(t, "POST", path+"/comments", `{"body":"Comment without attachments","attachment_ids":null}`, 201)
+}
+
+func TestBindFailsWhenCommentWasDeleted(t *testing.T) {
+	f := newIssueFixture(t)
+	path, _ := f.create(t, `{"title":"Issue"}`)
+	root := f.write(t, "POST", path+"/comments", `{"body":"Root"}`, 201)
+	f.write(t, "POST", path+"/comments", fmt.Sprintf(`{"body":"Reply","reply_to_id":%s}`, root["id"]), 201)
+	rootPath := "/api/comments/" + strings.Trim(string(root["id"]), "\"")
+	resp, body := workspaceResourceRequest(t, f.client, f.server, f.ws, f.csrf, "DELETE", rootPath, "")
+	if resp.StatusCode != 204 {
+		t.Fatalf("delete = %d %s", resp.StatusCode, body)
+	}
+	id := uploadAttachment(t, f.projectFixture, "still-unbound.txt", []byte("contents"))
+	resp, body = f.request(t, "POST", path+"/comments", fmt.Sprintf(`{"body":"New","reply_to_id":%s,"attachment_ids":["%s"]}`, root["id"], id))
+	assertStatusError(t, resp, body, 409, "comment_deleted", "")
+	var unbound bool
+	if err := f.server.Pool.QueryRow(t.Context(), "SELECT issue_id IS NULL AND comment_id IS NULL FROM attachments WHERE workspace_id = $1 AND id = $2", f.ws, id).Scan(&unbound); err != nil || !unbound {
+		t.Fatalf("attachment after failed reply: unbound = %t, %v", unbound, err)
+	}
+}
+
+func TestConcurrentCommentAttachmentBinding(t *testing.T) {
+	f := newIssueFixture(t)
+	first, _ := f.create(t, `{"title":"First"}`)
+	second, _ := f.create(t, `{"title":"Second"}`)
+	id := uploadAttachment(t, f.projectFixture, "shared.txt", []byte("only one binding"))
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	lock, err := f.server.Pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Rollback(t.Context())
+	if _, err := lock.Exec(ctx, "SELECT id FROM attachments WHERE workspace_id = $1 AND id = $2 FOR UPDATE", f.ws, id); err != nil {
+		t.Fatal(err)
+	}
+	type result struct {
+		response *http.Response
+		body     string
+	}
+	results := make(chan result, 2)
+	for _, issue := range []string{first, second} {
+		go func() {
+			resp, body := f.request(t, "POST", issue+"/comments", fmt.Sprintf(`{"body":"Comment","attachment_ids":["%s"]}`, id))
+			results <- result{resp, body}
+		}()
+	}
+	for {
+		var waiting int
+		err := f.server.Pool.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity
+			WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE '-- name: LockAttachments%'`).Scan(&waiting)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if waiting == 2 {
+			break
+		}
+		select {
+		case <-time.After(10 * time.Millisecond):
+		case <-ctx.Done():
+			t.Fatal("comment transactions did not both wait on the attachment row")
+		}
+	}
+	if err := lock.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var successes, rejections int
+	for range 2 {
+		select {
+		case got := <-results:
+			if got.response.StatusCode == 201 {
+				successes++
+			} else {
+				assertStatusError(t, got.response, got.body, 400, "validation", "attachment_ids")
+				rejections++
+			}
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		}
+	}
+	if successes != 1 || rejections != 1 {
+		t.Fatalf("got %d successes and %d rejections", successes, rejections)
+	}
+}
+
+func download(t *testing.T, f projectFixture, suffix, byteRange string) (*http.Response, string) {
+	t.Helper()
+	req, err := http.NewRequestWithContext(t.Context(), "GET", f.server.URL+"/api/attachments/"+suffix, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Range", byteRange)
+	return attachmentRequest(t, f.client, req)
+}
+
+func TestDownloadRequiresMembershipOfTheAttachmentsWorkspace(t *testing.T) {
+	f := newProjectFixture(t)
+	id := uploadAttachment(t, f, "private.txt", []byte("private"))
+	other, _ := f.member(t, f.otherWorkspace(t), "attachment-outsider@x.com", "member")
+	var want string
+	for _, ref := range []string{id, uuid.NewString(), "not-a-uuid"} {
+		resp, body := download(t, other, ref, "")
+		assertStatusError(t, resp, body, 404, "not_found", "")
+		assertDownloadSecurityHeaders(t, resp.Header)
+		if want == "" {
+			want = body
+		} else if want != body {
+			t.Errorf("404 bodies differ: %s / %s", want, body)
+		}
+	}
+	req, err := http.NewRequestWithContext(t.Context(), "GET", f.server.URL+"/api/attachments/"+id, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, body := attachmentRequest(t, http.DefaultClient, req)
+	assertStatusError(t, resp, body, 401, "unauthorized", "")
+	assertDownloadSecurityHeaders(t, resp.Header)
+	token := createAccessToken(t, f.server, f.client, f.csrf, `{"name":"Download"}`)
+	req.Header.Set("Authorization", "Bearer "+token.Token)
+	resp, body = attachmentRequest(t, http.DefaultClient, req)
+	if resp.StatusCode != 200 || body != "private" {
+		t.Fatalf("bearer download = %d %q", resp.StatusCode, body)
+	}
+}
+
+func assertDownloadSecurityHeaders(t *testing.T, header http.Header) {
+	t.Helper()
+	for name, value := range map[string]string{
+		"X-Content-Type-Options":  "nosniff",
+		"Content-Security-Policy": "default-src 'none'; sandbox",
+		"Cache-Control":           "private, no-cache",
+	} {
+		if got := header.Get(name); got != value {
+			t.Errorf("%s = %q, want %q", name, got, value)
+		}
+	}
+}
+
+func TestDownloadHeaders(t *testing.T) {
+	f := newProjectFixture(t)
+	for _, tc := range []struct {
+		name, contents, disposition string
+	}{
+		{"image.png", "\x89PNG\r\n\x1a\n", "inline"},
+		{"image.jpg", "\xff\xd8\xff", "inline"},
+		{"image.gif", "GIF89a", "inline"},
+		{"image.webp", "RIFF\x04\x00\x00\x00WEBPVP8 ", "inline"},
+		{"paper.pdf", "%PDF-1.7", "attachment"},
+		{"art.svg", `<svg xmlns="http://www.w3.org/2000/svg"></svg>`, "attachment"},
+		{"line\n\"绘画\".html", "<html>test</html>", "attachment"},
+		{"list.xml", "<?xml version=\"1.0\"?><list/>", "attachment"},
+		{"notes.txt", "these are notes", "attachment"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			id := uploadAttachment(t, f, tc.name, []byte(tc.contents))
+			resp, body := download(t, f, id, "")
+			if resp.StatusCode != 200 || body != tc.contents {
+				t.Fatalf("download = %d %q", resp.StatusCode, body)
+			}
+			assertDownloadSecurityHeaders(t, resp.Header)
+			header := resp.Header.Get("Content-Disposition")
+			kind, params, err := mime.ParseMediaType(header)
+			if err != nil || kind != tc.disposition || params["filename"] != strings.ReplaceAll(tc.name, "\n", "") ||
+				strings.ContainsAny(header, "\"\\\r\n") || !strings.Contains(header, "filename*=UTF-8''") {
+				t.Errorf("Content-Disposition = %q, decoded as %q %v (%v)", header, kind, params, err)
+			}
+			if tc.disposition == "inline" {
+				resp, _ := download(t, f, id+"?download=0&download=1", "")
+				if !strings.HasPrefix(resp.Header.Get("Content-Disposition"), "attachment;") {
+					t.Errorf("forced download = %s", resp.Header.Get("Content-Disposition"))
+				}
+			}
+		})
+	}
+}
+
+func TestDownloadSupportsRange(t *testing.T) {
+	f := newProjectFixture(t)
+	id := uploadAttachment(t, f, "range.txt", []byte("0123456789"))
+	resp, body := download(t, f, id, "bytes=2-4")
+	if resp.StatusCode != 206 || body != "234" || resp.Header.Get("Content-Range") != "bytes 2-4/10" {
+		t.Fatalf("range = %d %q, Content-Range = %q", resp.StatusCode, body, resp.Header.Get("Content-Range"))
+	}
+	if updated, err := http.ParseTime(resp.Header.Get("Last-Modified")); err != nil || !updated.Equal(f.server.Clock.Now().Truncate(time.Second)) {
+		t.Errorf("Last-Modified = %s, %v", updated, err)
+	}
+	assertDownloadSecurityHeaders(t, resp.Header)
+	resp, _ = download(t, f, id, "bytes=20-30")
+	if resp.StatusCode != 416 {
+		t.Fatalf("invalid range = %d", resp.StatusCode)
+	}
+	assertDownloadSecurityHeaders(t, resp.Header)
+}
+
+func TestDeleteRequiresUploaderOrAdmin(t *testing.T) {
+	f := newIssueFixture(t)
+	author, _ := f.member(t, f.ws, "attachment-author@x.com", "member")
+	member, _ := f.member(t, f.ws, "attachment-member@x.com", "member")
+	admin, _ := f.member(t, f.ws, "attachment-admin@x.com", "admin")
+	other := f.projectFixture
+	other.ws = f.otherWorkspace(t)
+	id := uploadAttachment(t, author, "attached.txt", []byte("contents"))
+	issuePath, _ := f.create(t, `{"title":"Issue"}`)
+	issueFixture{author}.write(t, "POST", issuePath+"/comments", fmt.Sprintf(`{"body":"Attachment","attachment_ids":["%s"]}`, id), 201)
+	remove := func(caller projectFixture, id string) (*http.Response, string) {
+		t.Helper()
+		return workspaceResourceRequest(t, caller.client, caller.server, caller.ws, caller.csrf, "DELETE", "/api/attachments/"+id, "")
+	}
+	resp, body := remove(member, id)
+	assertStatusError(t, resp, body, 403, "forbidden", "")
+	resp, body = remove(other, id)
+	assertStatusError(t, resp, body, 404, "not_found", "")
+	resp, body = remove(admin, id)
+	if resp.StatusCode != 204 {
+		t.Fatalf("admin delete = %d %s", resp.StatusCode, body)
+	}
+	checkAttachmentIDs(t, f.write(t, "GET", issuePath+"/attachments", "", 200)["attachments"])
+	second := uploadAttachment(t, author, "unbound.txt", []byte("contents"))
+	resp, body = remove(author, second)
+	if resp.StatusCode != 204 {
+		t.Fatalf("uploader delete = %d %s", resp.StatusCode, body)
+	}
+	drainAttachments(t, f.projectFixture)
+	checkAttachmentFile(t, f.projectFixture, id, false)
+	checkAttachmentFile(t, f.projectFixture, second, false)
+}
+
+func TestDeletingCommentOrIssueRemovesFiles(t *testing.T) {
+	f := newIssueFixture(t)
+	path, _ := f.create(t, `{"title":"Issue"}`)
+	rootFile := uploadAttachment(t, f.projectFixture, "root.txt", []byte("root"))
+	root := f.write(t, "POST", path+"/comments", fmt.Sprintf(`{"body":"Root","attachment_ids":["%s"]}`, rootFile), 201)
+	f.server.Clock.Advance(time.Second)
+	replyFile := uploadAttachment(t, f.projectFixture, "reply.txt", []byte("reply"))
+	f.write(t, "POST", path+"/comments", fmt.Sprintf(`{"body":"Reply","reply_to_id":%s,"attachment_ids":["%s"]}`, root["id"], replyFile), 201)
+	descriptionFile := uploadAttachment(t, f.projectFixture, "description.txt", []byte("description"))
+	f.write(t, "PATCH", path, fmt.Sprintf(`{"description_attachment_ids":["%s"]}`, descriptionFile), 200)
+	rootPath := "/api/comments/" + strings.Trim(string(root["id"]), "\"")
+	resp, body := workspaceResourceRequest(t, f.client, f.server, f.ws, f.csrf, "DELETE", rootPath, "")
+	if resp.StatusCode != 204 {
+		t.Fatalf("delete root = %d %s", resp.StatusCode, body)
+	}
+	rows := attachmentRows(t, f.write(t, "GET", path+"/comments", "", 200)["comments"])
+	issueField(t, rows[0], "deleted", "true")
+	checkAttachmentIDs(t, rows[0]["attachments"])
+	checkAttachmentIDs(t, rows[1]["attachments"], replyFile)
+	checkAttachmentFile(t, f.projectFixture, rootFile, true)
+	drainAttachments(t, f.projectFixture)
+	checkAttachmentFile(t, f.projectFixture, rootFile, false)
+	checkAttachmentFile(t, f.projectFixture, replyFile, true)
+	resp, body = f.request(t, "DELETE", path, "")
+	if resp.StatusCode != 204 {
+		t.Fatalf("delete issue = %d %s", resp.StatusCode, body)
+	}
+	checkAttachmentFile(t, f.projectFixture, replyFile, true)
+	checkAttachmentFile(t, f.projectFixture, descriptionFile, true)
+	drainAttachments(t, f.projectFixture)
+	checkAttachmentFile(t, f.projectFixture, replyFile, false)
+	checkAttachmentFile(t, f.projectFixture, descriptionFile, false)
+	for _, id := range []string{rootFile, replyFile, descriptionFile} {
+		resp, body := download(t, f.projectFixture, id, "")
+		assertStatusError(t, resp, body, 404, "not_found", "")
+	}
+}

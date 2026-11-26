@@ -52,6 +52,8 @@ func TestMoveBetweenNeighbours(t *testing.T) {
 	assertIssueUpdatedAt(t, f, row)
 	f.assertColumnOrder(t, "todo", []int{2, 3, 1})
 	persisted := f.write(t, "GET", card, "", 200)
+	issueField(t, row, "attachments", "")
+	delete(persisted, "attachments")
 	delete(row, "rebalanced")
 	if len(row) != len(persisted) {
 		t.Fatalf("move and GET fields differ: %v vs %v", row, persisted)
@@ -303,8 +305,11 @@ func TestMoveOntoCurrentSlotIsNoOp(t *testing.T) {
 		{top, "", "", topRow},
 	} {
 		row := f.move(t, tc.path, "todo", tc.before, tc.after)
+		issueField(t, row, "attachments", "")
 		for key, value := range tc.original {
-			issueField(t, row, key, string(value))
+			if key != "attachments" {
+				issueField(t, row, key, string(value))
+			}
 		}
 		issueField(t, row, "rebalanced", "false")
 	}

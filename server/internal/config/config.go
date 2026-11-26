@@ -6,6 +6,7 @@ import (
 	"math"
 	"net/url"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -24,6 +25,8 @@ type Config struct {
 	AllowedEmails       []string
 	AllowedEmailDomains []string
 	AuthTokenTTL        time.Duration
+	StorageDir          string
+	MaxUploadMB         int
 }
 
 var verificationCodePattern = regexp.MustCompile(`^[0-9]{6}$`)
@@ -84,6 +87,14 @@ func Load() (Config, error) {
 	cfg.AuthTokenTTL, err = parseTokenTTL(envOr("BATON_AUTH_TOKEN_TTL", "720h"))
 	if err != nil {
 		return Config{}, fmt.Errorf("parse BATON_AUTH_TOKEN_TTL: %w", err)
+	}
+	cfg.StorageDir, err = filepath.Abs(envOr("BATON_STORAGE_DIR", "./data/storage"))
+	if err != nil {
+		return Config{}, fmt.Errorf("resolve BATON_STORAGE_DIR: %w", err)
+	}
+	cfg.MaxUploadMB, err = strconv.Atoi(envOr("BATON_MAX_UPLOAD_MB", "25"))
+	if err != nil || cfg.MaxUploadMB < 1 || cfg.MaxUploadMB > 1024 {
+		return Config{}, errors.New("BATON_MAX_UPLOAD_MB must be an integer from 1 to 1024")
 	}
 	return cfg, nil
 }

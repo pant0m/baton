@@ -23,6 +23,28 @@ type AccessToken struct {
 	CreatedAt   time.Time          `json:"created_at"`
 }
 
+type Attachment struct {
+	ID           uuid.UUID          `json:"id"`
+	WorkspaceID  uuid.UUID          `json:"workspace_id"`
+	UploaderType string             `json:"uploader_type"`
+	UploaderID   uuid.UUID          `json:"uploader_id"`
+	IssueID      pgtype.UUID        `json:"issue_id"`
+	CommentID    pgtype.UUID        `json:"comment_id"`
+	Filename     string             `json:"filename"`
+	ContentType  string             `json:"content_type"`
+	Size         int64              `json:"size"`
+	StorageKey   string             `json:"storage_key"`
+	CreatedAt    time.Time          `json:"created_at"`
+	BoundAt      pgtype.Timestamptz `json:"bound_at"`
+}
+
+type AttachmentFileDeletion struct {
+	ID          uuid.UUID `json:"id"`
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	StorageKey  string    `json:"storage_key"`
+	CreatedAt   time.Time `json:"created_at"`
+}
+
 type Comment struct {
 	ID          uuid.UUID          `json:"id"`
 	WorkspaceID uuid.UUID          `json:"workspace_id"`

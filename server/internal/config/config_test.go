@@ -1,6 +1,7 @@
 package config_test
 
 import (
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -15,7 +16,7 @@ func setConfigEnv(t *testing.T) {
 		"BATON_ENV", "BATON_HOST", "BATON_PORT", "BATON_APP_URL",
 		"BATON_DEV_VERIFICATION_CODE", "BATON_ALLOW_SIGNUP",
 		"BATON_ALLOWED_EMAILS", "BATON_ALLOWED_EMAIL_DOMAINS",
-		"BATON_AUTH_TOKEN_TTL",
+		"BATON_AUTH_TOKEN_TTL", "BATON_STORAGE_DIR", "BATON_MAX_UPLOAD_MB",
 	} {
 		t.Setenv(name, "")
 	}
@@ -192,5 +193,27 @@ func TestAllowlistsAreLowercasedAndTrimmed(t *testing.T) {
 	}
 	if !slices.Equal(cfg.AllowedEmailDomains, []string{"x.com", "y.com"}) {
 		t.Errorf("AllowedEmailDomains = %v, want [x.com y.com]", cfg.AllowedEmailDomains)
+	}
+}
+
+func TestAttachmentConfig(t *testing.T) {
+	setConfigEnv(t)
+	cfg, err := config.Load()
+	wantDir, absErr := filepath.Abs("./data/storage")
+	if err != nil || absErr != nil || cfg.StorageDir != wantDir || cfg.MaxUploadMB != 25 {
+		t.Fatalf("defaults: directory %q, limit %d, errors: %v, %v", cfg.StorageDir, cfg.MaxUploadMB, err, absErr)
+	}
+	t.Setenv("BATON_STORAGE_DIR", "./custom-storage")
+	t.Setenv("BATON_MAX_UPLOAD_MB", "1024")
+	cfg, err = config.Load()
+	wantDir, absErr = filepath.Abs("./custom-storage")
+	if err != nil || absErr != nil || cfg.StorageDir != wantDir || cfg.MaxUploadMB != 1024 {
+		t.Fatalf("configured: directory %q, limit %d, errors: %v, %v", cfg.StorageDir, cfg.MaxUploadMB, err, absErr)
+	}
+	for _, limit := range []string{"0", "1025", "1.5"} {
+		t.Setenv("BATON_MAX_UPLOAD_MB", limit)
+		if _, err := config.Load(); err == nil || !strings.Contains(err.Error(), "BATON_MAX_UPLOAD_MB") {
+			t.Errorf("limit %q: error = %v", limit, err)
+		}
 	}
 }

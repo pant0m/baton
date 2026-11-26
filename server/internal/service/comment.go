@@ -35,7 +35,8 @@ func (ErrStaleCommentRevision) Error() string { return "comment revision is stal
 
 type Comment struct {
 	db.Comment
-	Mentions []Mention
+	Mentions    []Mention
+	Attachments []db.Attachment
 }
 
 type CreateCommentInput struct {
@@ -97,12 +98,28 @@ func (s *CommentService) List(ctx context.Context, wsID uuid.UUID, ref string) (
 			rows = rows[:issueCommentsLimit]
 		}
 		slices.Reverse(rows)
+		ids := make([]uuid.UUID, 0, len(rows))
+		for _, row := range rows {
+			if !row.DeletedAt.Valid {
+				ids = append(ids, row.ID)
+			}
+		}
+		attachments, err := listCommentAttachments(ctx, q, wsID, ids)
+		if err != nil {
+			return err
+		}
+		byComment := make(map[uuid.UUID][]db.Attachment)
+		for _, attachment := range attachments {
+			id := attachment.CommentID.Bytes
+			byComment[id] = append(byComment[id], attachment)
+		}
 		out = make([]Comment, 0, len(rows))
 		for _, row := range rows {
 			comment, err := commentWithMentions(row)
 			if err != nil {
 				return err
 			}
+			comment.Attachments = byComment[comment.ID]
 			out = append(out, comment)
 		}
 		return nil
@@ -164,6 +181,8 @@ func (s *CommentService) Create(ctx context.Context, wsID uuid.UUID, ref string,
 			if err := s.hooks.BindAttachments(ctx, tx, out, in.AttachmentIDs); err != nil {
 				return fmt.Errorf("bind comment attachments: %w", err)
 			}
+			out.Attachments, err = listCommentAttachments(ctx, q, wsID, []uuid.UUID{row.ID})
+			return err
 		}
 		return nil
 	})
@@ -206,6 +225,10 @@ func (s *CommentService) Edit(ctx context.Context, wsID, id uuid.UUID, actor Act
 		if err != nil {
 			return err
 		}
+		current.Attachments, err = listCommentAttachments(ctx, q, wsID, []uuid.UUID{id})
+		if err != nil {
+			return err
+		}
 		if row.Body == body {
 			out = current
 			return nil
@@ -219,7 +242,7 @@ func (s *CommentService) Edit(ctx context.Context, wsID, id uuid.UUID, actor Act
 		if err != nil {
 			return fmt.Errorf("edit comment: %w", err)
 		}
-		out = Comment{Comment: row, Mentions: mentions}
+		out = Comment{Comment: row, Mentions: mentions, Attachments: current.Attachments}
 		return nil
 	})
 	return out, err
@@ -374,4 +397,15 @@ func (s *IssueService) deleteComments(ctx context.Context, tx pgx.Tx, wsID, issu
 		return fmt.Errorf("delete issue comments: %w", err)
 	}
 	return nil
+}
+
+func listCommentAttachments(ctx context.Context, q *db.Queries, wsID uuid.UUID, ids []uuid.UUID) ([]db.Attachment, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	rows, err := q.ListCommentAttachments(ctx, db.ListCommentAttachmentsParams{WorkspaceID: wsID, CommentIds: ids})
+	if err != nil {
+		return nil, fmt.Errorf("list comment attachments: %w", err)
+	}
+	return rows, nil
 }

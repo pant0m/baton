@@ -1,0 +1,113 @@
+package service
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"time"
+
+	db "baton/server/pkg/db/generated"
+)
+
+// Kick schedules a drain without waiting for file I/O.
+func (s *AttachmentService) Kick() {
+	select {
+	case s.kick <- struct{}{}:
+	default:
+	}
+}
+
+// StartWorker runs maintenance until ctx is cancelled. The returned channel closes when it exits.
+func (s *AttachmentService) StartWorker(ctx context.Context) <-chan struct{} {
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		ticker := time.NewTicker(time.Hour)
+		defer ticker.Stop()
+		maintain := func() {
+			if err := s.SweepOrphans(ctx); err != nil && ctx.Err() == nil {
+				s.logger.Error("sweep orphan attachments", "error", err)
+			}
+		}
+		drain := func() {
+			if err := s.Drain(ctx); err != nil && ctx.Err() == nil {
+				s.logger.Error("drain attachment file deletions", "error", err)
+			}
+		}
+		maintain()
+		drain()
+		for ctx.Err() == nil {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				maintain()
+				drain()
+			case <-s.kick:
+				drain()
+			}
+		}
+	}()
+	return done
+}
+
+// SweepOrphans deletes and queues expired unbound uploads in separate batches.
+func (s *AttachmentService) SweepOrphans(ctx context.Context) error {
+	workspaces, err := s.queries.ListAttachmentMaintenanceWorkspaces(ctx)
+	if err != nil {
+		return fmt.Errorf("list attachment maintenance workspaces: %w", err)
+	}
+	now := s.now()
+	for _, wsID := range workspaces {
+		for {
+			count, err := s.queries.SweepOrphanAttachments(ctx, db.SweepOrphanAttachmentsParams{
+				WorkspaceID: wsID, Cutoff: now.Add(-24 * time.Hour), CreatedAt: now, BatchSize: attachmentBatchSize,
+			})
+			if err != nil {
+				return fmt.Errorf("queue orphan attachment files: %w", err)
+			}
+			if count < attachmentBatchSize {
+				break
+			}
+		}
+	}
+	return nil
+}
+
+// Drain deletes queued files after commit. A failed removal remains queued for a later run.
+func (s *AttachmentService) Drain(ctx context.Context) error {
+	workspaces, err := s.queries.ListAttachmentMaintenanceWorkspaces(ctx)
+	if err != nil {
+		return fmt.Errorf("list attachment maintenance workspaces: %w", err)
+	}
+	for _, wsID := range workspaces {
+		params := db.ListAttachmentFileDeletionsParams{WorkspaceID: wsID, BatchSize: attachmentBatchSize}
+		for {
+			rows, err := s.queries.ListAttachmentFileDeletions(ctx, params)
+			if err != nil {
+				return fmt.Errorf("list attachment file deletions: %w", err)
+			}
+			for _, row := range rows {
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
+				err := s.store.Delete(ctx, row.StorageKey)
+				if err != nil && !errors.Is(err, os.ErrNotExist) {
+					s.logger.Warn("delete attachment file", "id", row.ID, "workspace_id", wsID, "error", err)
+					continue
+				}
+				if err := s.queries.CompleteAttachmentFileDeletion(ctx, db.CompleteAttachmentFileDeletionParams{
+					WorkspaceID: wsID, ID: row.ID,
+				}); err != nil {
+					return fmt.Errorf("complete attachment file deletion: %w", err)
+				}
+			}
+			if len(rows) < attachmentBatchSize {
+				break
+			}
+			params.AfterID = issueUUID(rows[len(rows)-1].ID)
+		}
+	}
+	return nil
+}

@@ -21,6 +21,9 @@ openssl rand -hex 32
 
 如果服务端的 `8080` 或网页的 `3000` 已被占用，分别在 `.env` 中设置 `BATON_PORT` 和 `BATON_WEB_PORT`。改动网页端口后，将 `BATON_APP_URL` 也设为对应的网址，例如 `http://127.0.0.1:3001`。
 
+附件保存在 `BATON_STORAGE_DIR` 指定的目录，默认是服务端启动目录下的 `./data/storage`。请将该目录与 PostgreSQL 数据库一起备份。
+单个附件的大小上限默认为 25 MiB，可以通过 `BATON_MAX_UPLOAD_MB` 设置为 1 到 1024 MiB。
+
 运行 `make status` 可查看本地服务状态。用完后运行 `make down` 停止本次开发环境启动的进程。
 
 在 `.env` 中设置 `BATON_DEV_VERIFICATION_CODE` 才会启用固定验证码。示例配置已将它设为 `888888`。启用后，任何能打开登录页面的人都能以任意邮箱身份登录，因此 `BATON_HOST` 和 `BATON_APP_URL` 都必须使用回环主机名。删除该设置后，开发模式会生成随机验证码，并写入服务端日志。
