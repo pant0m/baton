@@ -1,4 +1,4 @@
-import { createApiClient, createMemoryStorage, workKeys, type RealtimeWebSocket } from "@baton/core";
+import { ApiError, createApiClient, createMemoryStorage, workKeys, type RealtimeWebSocket } from "@baton/core";
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { StrictMode, useState, type ReactNode } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
@@ -34,9 +34,9 @@ class FakeSocket implements RealtimeWebSocket {
     FakeSocket.peak = Math.max(FakeSocket.peak, FakeSocket.active.size);
   }
   open() { this.onopen?.(new Event("open")); }
-  disconnect() {
+  disconnect(code = 1006) {
     FakeSocket.active.delete(this);
-    this.onclose?.(new CloseEvent("close"));
+    this.onclose?.(new CloseEvent("close", { code }));
   }
   close = vi.fn(() => { FakeSocket.active.delete(this); });
 }
@@ -50,8 +50,9 @@ function LiveShell({ children }: { children: ReactNode }) {
   return <RealtimeProvider getUrl={getUrl} WebSocketImpl={FakeSocket}><AppShell>{children}</AppShell></RealtimeProvider>;
 }
 
-function mountRealtime(children: ReactNode = "Content") {
-  const cachedMe = { ...me, workspaces: [first, second] };
+const cachedMe = { ...me, workspaces: [first, second] };
+
+function mountRealtime(children: ReactNode = "Content", getMe = vi.fn().mockResolvedValue(cachedMe)) {
   function SwitchableWorkspace() {
     const [slug, setSlug] = useState<string>(first.slug);
     return <>
@@ -61,7 +62,7 @@ function mountRealtime(children: ReactNode = "Content") {
   }
   const listPins = vi.fn().mockResolvedValue({ pins: [] });
   return { listPins, ...setup(<StrictMode><SwitchableWorkspace /></StrictMode>, {
-    cachedMe, api: { listPins },
+    cachedMe, api: { listPins, getMe },
   }) };
 }
 
@@ -134,32 +135,34 @@ test("an issue:updated frame moves a card on the existing board", async () => {
   expect(navigation.replace).not.toHaveBeenCalled();
 });
 
-test("a comment:created frame is added to the open issue thread", async () => {
+test("a comment:created frame refetches the open issue thread and shows the reply", async () => {
   const original = {
     id: "first-comment", issue_id: task.id, root_id: null, reply_to_id: null, author: actor, body: "Original thread",
     is_note: false, revision: 1, deleted: false, mentions: [], attachments: [],
     created_at: task.created_at, updated_at: task.updated_at,
   };
+  const reply = { ...original, id: "second-comment", root_id: original.id, reply_to_id: original.id,
+    body: "Reply from another client" };
+  let hasReply = false;
   const { reads } = mountLiveIssue(<IssuePage issue={task.identifier} />, {
     issues: [task],
     respond: ({ pathname }, method) => {
       if (method !== "GET") return;
       if (pathname === "/api/pins") return Response.json({ pins: [] });
-      if (pathname === `/api/issues/${task.id}/comments`) return Response.json({ comments: [original] });
+      if (pathname === `/api/issues/${task.id}/comments`) return Response.json({ comments: hasReply ? [original, reply] : [original] });
       if (pathname === `/api/issues/${task.id}/activities`) return Response.json({ activities: [] });
       if (pathname === `/api/issues/${task.id}/attachments`) return Response.json({ attachments: [] });
       if (pathname === `/api/issues/${task.id}/children`) return Response.json({ issues: [] });
     },
   });
   await screen.findByText(original.body);
-  const reply = { ...original, id: "second-comment", root_id: original.id, reply_to_id: original.id,
-    body: "Reply from another client" };
+  hasReply = true;
   act(() => {
     socket().open();
     socket().onmessage?.(frame(first.id, "comment:created", reply));
   });
   await screen.findByText(reply.body);
-  expect(reads.filter(url => url.pathname.endsWith("/comments"))).toHaveLength(1);
+  expect(reads.filter(url => url.pathname.endsWith("/comments"))).toHaveLength(2);
 });
 
 test("the banner appears on disconnect, stays during retry and clears on reconnect with a resync", async () => {
@@ -214,15 +217,42 @@ test("workspace switch closes the earlier socket and ignores late and mismatched
   expect(previous.close).toHaveBeenCalledOnce();
   expect(current.url).toBe(getUrl(second.id));
   expect(FakeSocket.peak).toBe(1);
-  const payload = { ...task, attachments: [] };
+  client.setQueryData(workKeys.pins(first.id), { pins: [] });
+  client.setQueryData(workKeys.pins(second.id), { pins: [] });
+  const isStale = (id: string) => client.getQueryState(workKeys.pins(id))?.isInvalidated;
+  const payload = {};
   act(() => {
-    handleLateFrame?.(frame(first.id, "issue:updated", payload));
-    current.onmessage?.(frame(first.id, "issue:updated", payload));
+    handleLateFrame?.(frame(first.id, "pin:changed", payload));
+    current.onmessage?.(frame(first.id, "pin:changed", payload));
   });
-  expect(client.getQueryData(workKeys.issue(first.id, task.id))).toBeUndefined();
-  expect(client.getQueryData(workKeys.issue(second.id, task.id))).toBeUndefined();
-  act(() => current.onmessage?.(frame(second.id, "issue:updated", payload)));
-  expect(client.getQueryData(workKeys.issue(second.id, task.id))).toMatchObject({ title: task.title });
+  expect(isStale(first.id)).toBe(false);
+  expect(isStale(second.id)).toBe(false);
+  act(() => current.onmessage?.(frame(second.id, "pin:changed", payload)));
+  expect(isStale(second.id)).toBe(true);
+});
+
+test("4401 rechecks the session and rate-limits socket replacement after success", async () => {
+  vi.useFakeTimers();
+  const getMe = vi.fn().mockResolvedValue(cachedMe);
+  mountRealtime("Content", getMe);
+  for (let i = 0; i < 2; i++) {
+    const expired = socket();
+    await act(async () => expired.disconnect(4401));
+    expect(getMe).toHaveBeenCalledTimes(i + 1);
+    await act(async () => vi.advanceTimersByTimeAsync(4_999));
+    expect(FakeSocket.active.size).toBe(0);
+    await act(async () => vi.advanceTimersByTimeAsync(1));
+    expect(socket()).not.toBe(expired);
+  }
+});
+
+test("4401 redirects through the auth guard when the session recheck is unauthorized", async () => {
+  const getMe = vi.fn().mockRejectedValue(new ApiError("Session expired", { status: 401, code: "unauthorized" }));
+  const { navigation } = mountRealtime("Content", getMe);
+  act(() => socket().disconnect(4401));
+  await waitFor(() => expect(navigation.replace).toHaveBeenCalledWith("/login?next=%2F"));
+  expect(getMe).toHaveBeenCalledOnce();
+  expect(FakeSocket.active.size).toBe(0);
 });
 
 test("sign-out closes the workspace socket", async () => {

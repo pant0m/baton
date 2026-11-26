@@ -3,7 +3,7 @@ import { InfiniteQueryObserver, MutationObserver, QueryClient, QueryObserver, ty
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import {
   applyRealtimeEvent, boardColumnQueryOptions, commentsQueryOptions, CommentSchema, createApiClient, createRealtimeSocket, IssueDetailSchema,
-  ProjectSchema, resyncAfterReconnect, useMoveIssueMutation, workKeys, type CommentList, type RealtimeEvent, type RealtimeStatus,
+  ProjectSchema, resyncAfterReconnect, useMoveIssueMutation, workKeys, type RealtimeEvent, type RealtimeStatus,
 } from "../index";
 
 let client: QueryClient;
@@ -49,7 +49,7 @@ afterEach(() => {
 class FakeSocket {
   static instances: FakeSocket[] = [];
   onopen: (() => void) | null = null;
-  onclose: (() => void) | null = null;
+  onclose: ((event: Pick<CloseEvent, "code">) => void) | null = null;
   onerror: (() => void) | null = null;
   onmessage: ((event: Pick<MessageEvent, "data">) => void) | null = null;
   close = vi.fn();
@@ -74,7 +74,7 @@ function createSocket(random = () => 0.5) {
 test("socket reconnects forever with capped exponential backoff and jitter", () => {
   const { socket, onStatus, latest } = createSocket(() => 0.75);
   for (const [attempt, delay] of [1100, 2200, 4400, 8800, 17600, 30000, 30000].entries()) {
-    latest().onclose?.();
+    latest().onclose?.({ code: 1006 });
     vi.advanceTimersByTime(delay - 1);
     expect(FakeSocket.instances).toHaveLength(attempt + 1);
     vi.advanceTimersByTime(1);
@@ -84,30 +84,43 @@ test("socket reconnects forever with capped exponential backoff and jitter", () 
   expect(onStatus.mock.calls.map(([status]) => status)).toEqual([
     "connecting", ...Array.from({ length: 7 }, () => ["closed", "connecting"]).flat(), "open",
   ]);
-  latest().onclose?.();
+  latest().onclose?.({ code: 1006 });
   vi.advanceTimersByTime(30000);
   latest().onopen?.();
   expect(onStatus).toHaveBeenLastCalledWith("reconnected");
   socket.close();
 });
 
+test("close code 4401 is terminal and clears all timers", () => {
+  const { socket, onStatus, latest } = createSocket();
+  latest().onopen?.();
+  latest().onclose?.({ code: 4401 });
+  expect(onStatus.mock.calls.flat()).toEqual(["connecting", "open", "unauthorized"]);
+  expect(vi.getTimerCount()).toBe(0);
+  vi.advanceTimersByTime(60_000);
+  expect(FakeSocket.instances).toHaveLength(1);
+  socket.close();
+  socket.close();
+  expect(onStatus).toHaveBeenLastCalledWith("unauthorized");
+});
+
 test("a connection open 30 seconds resets backoff; closing cancels pending reconnect", () => {
   const { socket, latest, onStatus } = createSocket();
   latest().onopen?.();
-  latest().onclose?.();
+  latest().onclose?.({ code: 1006 });
   vi.advanceTimersByTime(1000);
   latest().onopen?.();
   vi.advanceTimersByTime(29999);
-  latest().onclose?.();
+  latest().onclose?.({ code: 1006 });
   vi.advanceTimersByTime(1999);
   expect(FakeSocket.instances).toHaveLength(2);
   vi.advanceTimersByTime(1);
   latest().onopen?.();
   vi.advanceTimersByTime(30000);
-  latest().onclose?.();
+  latest().onclose?.({ code: 1006 });
   vi.advanceTimersByTime(1000);
   expect(FakeSocket.instances).toHaveLength(4);
-  latest().onclose?.();
+  latest().onclose?.({ code: 1006 });
   socket.close();
   vi.advanceTimersByTime(60000);
   expect(FakeSocket.instances).toHaveLength(4);
@@ -178,6 +191,7 @@ function seed() {
     client.setQueryData(detail(), IssueDetailSchema.parse({ ...issue, id: "parent", identifier: "BAT-2" }));
   }
   client.setQueryData(key.children(), { issues: [], truncated: false });
+  client.setQueryData(key.project(), ProjectSchema.parse(project));
   client.setQueryData(key.thread(), { comments: [CommentSchema.parse(comment)], truncated: true });
 }
 
@@ -194,17 +208,17 @@ function snapshot() {
 }
 
 test.each([
-  ["issue:created", { ...issue, title: "New" }, [...lists, key.children, key.parent, key.parentAlias, key.project, key.otherProject, key.projects, key.pins]],
-  ["issue:updated", { ...issue, title: "Edited", project_id: null }, [...lists, key.children, key.parent, key.parentAlias, key.project, key.otherProject, key.projects, key.pins]],
+  ["issue:created", { ...issue, title: "New" }, [...lists, key.detail, key.alias, key.activities, key.children, key.parent, key.parentAlias, key.project, key.otherProject, key.projects, key.pins]],
+  ["issue:updated", { ...issue, title: "Edited", project_id: null }, [...lists, key.detail, key.alias, key.activities, key.children, key.parent, key.parentAlias, key.project, key.otherProject, key.projects, key.pins]],
   ["issue:deleted", { id: issue.id }, [...lists, key.children, key.pins, key.projects, key.project, key.otherProject]],
   ["issue_positions:changed", { status_key: "todo" }, [key.all, key.todo, key.multi]],
-  ["comment:created", { ...comment, id: "new-comment" }, []],
-  ["comment:updated", { ...comment, body: "Edited", revision: 2 }, []],
-  ["comment:deleted", { id: comment.id, issue_id: issue.id, placeholder: true }, [key.thread]],
+  ["comment:created", { ...comment, id: "new-comment" }, [key.thread, key.attachments]],
+  ["comment:updated", { ...comment, body: "Edited", revision: 2 }, [key.thread, key.attachments]],
+  ["comment:deleted", { id: comment.id, issue_id: issue.id, placeholder: true }, [key.thread, key.attachments]],
   ["activity:created", { issue_id: issue.id }, [key.activities]],
   ["issue_attachments:changed", { issue_id: issue.id }, [key.detail, key.alias, key.attachments, key.thread]],
-  ["project:created", project, [key.projects]],
-  ["project:updated", { ...project, name: "Updated" }, [key.projects, key.pins]],
+  ["project:created", { ...project, name: "Created" }, [key.project, key.projects, key.pins]],
+  ["project:updated", { ...project, name: "Updated" }, [key.project, key.projects, key.pins]],
   ["project:deleted", { id: project.id }, [key.projects, ...lists, key.pins]],
   ["project_resource:changed", { project_id: project.id }, [key.resources]],
   ["issue_status:changed", {}, [key.statuses, key.workflows, key.workflow]],
@@ -212,62 +226,29 @@ test.each([
   ["pin:changed", {}, [key.pins]],
 ] satisfies [string, Record<string, unknown>, Key[]][])("%s is idempotent and invalidates only affected queries", (type, payload, stale) => {
   seed();
-  const oldLists = lists.map(list => client.getQueryData(list()));
+  const before = client.getQueriesData({});
   const incoming = event(type, payload);
   applyRealtimeEvent(client, ws, incoming);
   expectInvalidated(stale);
-  expect(lists.map(list => client.getQueryData(list()))).toEqual(oldLists);
-  switch (type) {
-    case "issue:created":
-    case "issue:updated":
-      expect(client.getQueryData(key.detail())).toEqual(IssueDetailSchema.parse(payload));
-      expect(client.getQueryData(key.alias())).toEqual(IssueDetailSchema.parse(payload));
-      break;
-    case "issue:deleted":
-      expect(client.getQueryState(key.detail())).toBeUndefined();
-      expect(client.getQueryState(key.alias())).toBeUndefined();
-      break;
-    case "comment:created":
-    case "comment:updated":
-      expect(client.getQueryData<CommentList>(key.thread())?.comments).toContainEqual(CommentSchema.parse(payload));
-      break;
-    case "project:created":
-    case "project:updated":
-      expect(client.getQueryData(key.project())).toEqual(ProjectSchema.parse(payload));
-      break;
-    case "project:deleted":
-      expect(client.getQueryState(key.project())).toBeUndefined();
-      break;
-  }
+  const removed = type === "issue:deleted" ? [key.detail, key.alias]
+    : type === "project:deleted" ? [key.project] : [];
+  expect(client.getQueriesData({})).toEqual(before.filter(([queryKey]) =>
+    !removed.some(detail => JSON.stringify(detail()) === JSON.stringify(queryKey))));
   const first = snapshot();
   applyRealtimeEvent(client, ws, incoming);
   expect(snapshot()).toEqual(first);
 });
 
-test("comment upserts sort by the full instant then ID, preserve truncation, and ignore an uncached thread", () => {
-  seed();
-  const timestamp = "2026-11-26T17:00:00.000002-08:00";
-  const older = { ...comment, id: "z", created_at: "2026-11-27T01:00:00.000001Z" };
-  for (const payload of [{ ...comment, issue_id: "missing-thread" }, { ...comment, id: "a", created_at: timestamp },
-    { ...comment, id: "b", created_at: timestamp }, older]) {
-    applyRealtimeEvent(client, ws, event("comment:created", payload));
-  }
-  expect(client.getQueryData<CommentList>(key.thread())).toMatchObject({
-    comments: [{ id: "comment" }, { id: "z" }, { id: "a" }, { id: "b" }], truncated: true,
-  });
-  expect(client.getQueryState(workKeys.comments(ws, "missing-thread"))).toBeUndefined();
-});
-
 test.each([
-  ["issue:created", [...lists, key.detail, key.alias, key.unrelatedDetail, key.parent, key.parentAlias, key.children, key.projects, key.project, key.otherProject, key.pins]],
-  ["issue:updated", [...lists, key.detail, key.alias, key.unrelatedDetail, key.parent, key.parentAlias, key.children, key.projects, key.project, key.otherProject, key.pins]],
+  ["issue:created", [...lists, key.detail, key.alias, key.unrelatedDetail, key.parent, key.parentAlias, key.activities, key.children, key.projects, key.project, key.otherProject, key.pins]],
+  ["issue:updated", [...lists, key.detail, key.alias, key.unrelatedDetail, key.parent, key.parentAlias, key.activities, key.children, key.projects, key.project, key.otherProject, key.pins]],
   ["issue:deleted", [...lists, key.detail, key.alias, key.unrelatedDetail, key.parent, key.parentAlias, key.children, key.projects, key.project, key.otherProject, key.pins]],
-  ["comment:created", [key.thread, key.otherThread]],
-  ["comment:updated", [key.thread, key.otherThread]],
-  ["comment:deleted", [key.thread, key.otherThread]],
+  ["comment:created", [key.thread, key.otherThread, key.attachments]],
+  ["comment:updated", [key.thread, key.otherThread, key.attachments]],
+  ["comment:deleted", [key.thread, key.otherThread, key.attachments]],
   ["activity:created", [key.activities]],
   ["issue_attachments:changed", [key.detail, key.alias, key.unrelatedDetail, key.parent, key.parentAlias, key.thread, key.otherThread, key.attachments]],
-  ["project:created", [key.projects, key.project, key.otherProject]],
+  ["project:created", [key.projects, key.project, key.otherProject, key.pins]],
   ["project:updated", [key.projects, key.project, key.otherProject, key.pins]],
   ["project:deleted", [key.projects, key.project, key.otherProject, ...lists, key.pins]],
   ["project_resource:changed", [key.resources]],
@@ -351,7 +332,7 @@ test.each([true, false])("two activity events supersede an in-flight read (cache
   }
 });
 
-test.each(["comment:created", "comment:updated"])("%s survives an older in-flight thread read", async type => {
+test.each(["comment:created", "comment:updated"])("%s refetches the thread and supersedes an older in-flight read", async type => {
   const stale = deferred<Response>();
   const incoming = type === "comment:created" ? { ...comment, id: "new" } : { ...comment, revision: 2, body: "Edited" };
   const latest = type === "comment:created" ? [comment, incoming] : [incoming];
@@ -366,7 +347,7 @@ test.each(["comment:created", "comment:updated"])("%s survives an older in-fligh
   try {
     void observer.refetch();
     applyRealtimeEvent(client, ws, event(type, incoming));
-    expect(observer.getCurrentResult().data?.comments).toContainEqual(CommentSchema.parse(incoming));
+    expect(observer.getCurrentResult().data?.comments).toEqual([CommentSchema.parse(comment)]);
     stale.resolve(Response.json({ comments: [comment] }));
     await vi.waitFor(() => {
       expect(observer.getCurrentResult().fetchStatus).toBe("idle");
@@ -490,23 +471,34 @@ test("a missing WebSocket constructor reports closed without scheduling a retry"
   }
 });
 
-test("comment upserts preserve a higher revision and break parsed-time ties by id", () => {
-  seed();
-  for (const payload of [
-    { ...comment, revision: 2, body: "Newest" },
-    { ...comment, revision: 1, body: "Old" },
-    { ...comment, id: "B", created_at: "2026-11-26T17:00:00.000-08:00" },
-    { ...comment, id: "a" },
-  ]) {
-    applyRealtimeEvent(client, ws, event("comment:updated", payload));
+test("out-of-order issue updates leave an observed detail on the server value", async () => {
+  const latest = IssueDetailSchema.parse({ ...issue, title: "Server value", revision: 3 });
+  const queryFn = vi.fn().mockResolvedValue(latest);
+  const observer = new QueryObserver(client, { queryKey: key.alias(), queryFn, initialData: IssueDetailSchema.parse(issue) });
+  const stop = observer.subscribe(() => {});
+  try {
+    for (const revision of [3, 2]) {
+      const before = observer.getCurrentResult().data;
+      applyRealtimeEvent(client, ws, event("issue:updated", { ...issue, title: "Payload", revision }));
+      expect(observer.getCurrentResult().data).toBe(before);
+      await vi.waitFor(() => expect(observer.getCurrentResult().fetchStatus).toBe("idle"));
+      expect(observer.getCurrentResult().data).toEqual(latest);
+    }
+    expect(queryFn).toHaveBeenCalledTimes(2);
+  } finally {
+    stop();
   }
-  expect(client.getQueryData<CommentList>(key.thread())?.comments).toMatchObject([
-    { id: "B" }, { id: "a" }, { id: comment.id, revision: 2, body: "Newest" },
-  ]);
 });
 
 test.each([
   ["issue:created", { ...issue, parent_id: null }, key.children],
+  ["issue:created", issue, key.detail],
+  ["issue:updated", issue, key.activities],
+  ["comment:created", comment, key.attachments],
+  ["comment:updated", comment, key.attachments],
+  ["comment:deleted", { id: comment.id, issue_id: issue.id, placeholder: false }, key.thread],
+  ["comment:deleted", { id: comment.id, issue_id: issue.id, placeholder: false }, key.attachments],
+  ["project:updated", project, key.project],
   ["issue_attachments:changed", { issue_id: issue.id }, key.attachments],
   ["project:updated", project, key.projects],
   ["project_resource:changed", { project_id: project.id }, key.resources],
@@ -520,6 +512,7 @@ test.each([
   const stop = observer.subscribe(() => {});
   try {
     applyRealtimeEvent(client, ws, event(type, payload));
+    expect(observer.getCurrentResult().data).toBe("old");
     await vi.waitFor(() => expect(observer.getCurrentResult().data).toBe("fresh"));
     expect(queryFn).toHaveBeenCalledOnce();
   } finally {

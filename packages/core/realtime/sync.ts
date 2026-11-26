@@ -1,7 +1,7 @@
-import { matchQuery, replaceEqualDeep, type QueryClient, type QueryKey } from "@tanstack/react-query";
+import { matchQuery, type QueryClient, type QueryKey } from "@tanstack/react-query";
 import { z } from "zod";
 import { refreshIssueAttachments } from "../attachments/cache";
-import { CommentSchema, type Comment, type CommentList } from "../comments/schema";
+import { CommentSchema } from "../comments/schema";
 import { invalidateWithFreshRead, issueDetailFilter, issueRefs, listFilters } from "../issues/cache";
 import { deferIssueListInvalidation, invalidateAfterMoves } from "../issues/move";
 import { IssueDetailSchema } from "../issues/schema";
@@ -14,39 +14,6 @@ const issueRefSchema = z.object({ issue_id: z.string() });
 const commentDeleteSchema = issueRefSchema.extend({ id: z.string(), placeholder: z.boolean() });
 const projectRefSchema = z.object({ project_id: z.string() });
 const positionChangeSchema = z.object({ status_key: z.string() });
-
-function writeData<T>(client: QueryClient, queryKey: QueryKey, value: T, cancelInFlight = false) {
-  const previous = client.getQueryData<T>(queryKey);
-  if (replaceEqualDeep(previous, value) === previous) return;
-  if (cancelInFlight) void client.cancelQueries({ queryKey, exact: true });
-  client.setQueryData(queryKey, value);
-}
-
-function compareComments(left: Comment, right: Comment) {
-  const millis = Date.parse(left.createdAt) - Date.parse(right.createdAt);
-  if (millis) return millis;
-  // Server timestamps can have more precision than Date.parse preserves.
-  const fraction = (time: string) => time.match(/\.(\d+)/)?.[1]?.replace(/0+$/, "") ?? "";
-  const leftFraction = fraction(left.createdAt);
-  const rightFraction = fraction(right.createdAt);
-  if (leftFraction !== rightFraction) return leftFraction < rightFraction ? -1 : 1;
-  if (left.id === right.id) return 0;
-  return left.id < right.id ? -1 : 1;
-}
-
-function updateThread(client: QueryClient, wsId: string, comment: Comment) {
-  const key = workKeys.comments(wsId, comment.issueId);
-  const thread = client.getQueryData<CommentList>(key);
-  if (!thread) return;
-  const fetching = client.getQueryState(key)?.fetchStatus !== "idle";
-  if (!thread.comments.some(entry => entry.id === comment.id && entry.revision > comment.revision)) {
-    const comments = thread.comments.filter(entry => entry.id !== comment.id);
-    comments.push(comment);
-    comments.sort(compareComments);
-    writeData(client, key, { ...thread, comments });
-  }
-  if (fetching) void invalidateWithFreshRead(client, { queryKey: key, exact: true });
-}
 
 export function applyRealtimeEvent(client: QueryClient, wsId: string, event: RealtimeEvent): void {
   if (event.workspace_id !== wsId) return;
@@ -69,12 +36,14 @@ export function applyRealtimeEvent(client: QueryClient, wsId: string, event: Rea
     case "issue:updated": {
       const issue = IssueDetailSchema.safeParse(payload);
       if (issue.success) {
-        for (const ref of new Set(issueRefs(issue.data))) writeData(client, workKeys.issue(wsId, ref), issue.data, true);
+        for (const ref of new Set(issueRefs(issue.data))) invalidate(workKeys.issue(wsId, ref));
+        invalidate(workKeys.activities(wsId, issue.data.id));
         if (issue.data.parentId !== null) {
           void invalidateWithFreshRead(client, issueDetailFilter(client, wsId, issue.data.parentId));
         }
       } else {
         invalidate(workPrefixes.issue(wsId), false);
+        invalidate(workPrefixes.activities(wsId), false);
       }
       invalidateLists();
       invalidateChildren();
@@ -108,16 +77,18 @@ export function applyRealtimeEvent(client: QueryClient, wsId: string, event: Rea
       break;
     }
     case "comment:created":
-    case "comment:updated": {
-      const parsed = CommentSchema.safeParse(payload);
-      if (parsed.success) updateThread(client, wsId, parsed.data);
-      else invalidate(workPrefixes.comments(wsId), false);
-      break;
-    }
+    case "comment:updated":
     case "comment:deleted": {
-      const parsed = commentDeleteSchema.safeParse(payload);
-      if (parsed.success) invalidate(workKeys.comments(wsId, parsed.data.issue_id));
-      else invalidate(workPrefixes.comments(wsId), false);
+      const issueId = type === "comment:deleted"
+        ? commentDeleteSchema.safeParse(payload).data?.issue_id
+        : CommentSchema.safeParse(payload).data?.issueId;
+      if (issueId !== undefined) {
+        invalidate(workKeys.comments(wsId, issueId));
+        invalidate(workKeys.issueAttachments(wsId, issueId));
+      } else {
+        invalidate(workPrefixes.comments(wsId), false);
+        invalidate(workPrefixes.issueAttachments(wsId), false);
+      }
       break;
     }
     case "activity:created": {
@@ -140,10 +111,10 @@ export function applyRealtimeEvent(client: QueryClient, wsId: string, event: Rea
     case "project:created":
     case "project:updated": {
       const parsed = ProjectSchema.safeParse(payload);
-      if (parsed.success) writeData(client, workKeys.project(wsId, parsed.data.id), parsed.data, true);
+      if (parsed.success) invalidate(workKeys.project(wsId, parsed.data.id));
       else invalidate(workPrefixes.projects(wsId), false);
       invalidate(workKeys.projects(wsId));
-      if (type === "project:updated") invalidate(workKeys.pins(wsId));
+      invalidate(workKeys.pins(wsId));
       break;
     }
     case "project:deleted": {

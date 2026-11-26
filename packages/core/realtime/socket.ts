@@ -9,7 +9,7 @@ const eventSchema = z.object({
 });
 
 export type RealtimeEvent = z.infer<typeof eventSchema>;
-export type RealtimeStatus = "connecting" | "open" | "closed" | "reconnected";
+export type RealtimeStatus = "connecting" | "open" | "closed" | "reconnected" | "unauthorized";
 
 export interface RealtimeWebSocket {
   onopen: ((event: Event) => void) | null;
@@ -115,9 +115,14 @@ export function createRealtimeSocket({
       opened = true;
       setStatus(next);
     };
-    current.onclose = () => {
+    current.onclose = event => {
       if (socket !== current) return;
       detach();
+      if (event.code === 4401) {
+        stopped = true;
+        setStatus("unauthorized");
+        return;
+      }
       reconnect();
     };
     current.onerror = disconnect;
