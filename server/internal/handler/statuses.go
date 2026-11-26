@@ -48,7 +48,7 @@ func (h *Handler) createStatus(w http.ResponseWriter, r *http.Request) {
 		Category string  `json:"category"`
 		Color    *string `json:"color"`
 	}
-	if !readJSON(w, r, &input, func() {
+	if !h.readJSON(w, r, &input, func() {
 		writeValidationError(w, "name", "expected a JSON object with a name and category")
 	}) {
 		return
@@ -75,7 +75,7 @@ func (h *Handler) updateStatus(w http.ResponseWriter, r *http.Request) {
 		Name  *string `json:"name"`
 		Color *string `json:"color"`
 	}
-	if !readJSON(w, r, &input, func() {
+	if !h.readJSON(w, r, &input, func() {
 		writeValidationError(w, "name", "expected a JSON object with a name or color")
 	}) {
 		return
@@ -94,7 +94,7 @@ func (h *Handler) reorderStatuses(w http.ResponseWriter, r *http.Request) {
 		Category string   `json:"category"`
 		Keys     []string `json:"keys"`
 	}
-	if !readJSON(w, r, &input, func() {
+	if !h.readJSON(w, r, &input, func() {
 		writeValidationError(w, "keys", "expected a JSON object with a category and keys")
 	}) {
 		return

@@ -67,7 +67,7 @@ func (h *Handler) createComment(w http.ResponseWriter, r *http.Request) {
 		ReplyToID     *string          `json:"reply_to_id"`
 		AttachmentIDs *json.RawMessage `json:"attachment_ids"`
 	}
-	if !readCommentJSON(w, r, &data) {
+	if !h.readCommentJSON(w, r, &data) {
 		return
 	}
 	in := service.CreateCommentInput{Body: data.Body}
@@ -109,7 +109,7 @@ func (h *Handler) editComment(w http.ResponseWriter, r *http.Request) {
 		Body     string `json:"body"`
 		Revision *int32 `json:"revision"`
 	}
-	if !readCommentJSON(w, r, &data) {
+	if !h.readCommentJSON(w, r, &data) {
 		return
 	}
 	actor, err := service.ActorFromContext(r.Context())
@@ -154,8 +154,8 @@ func readCommentID(w http.ResponseWriter, r *http.Request) (uuid.UUID, bool) {
 	return id, true
 }
 
-func readCommentJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
-	return decodeJSONLimit(w, r, dst, 2<<20, func(err error) {
+func (h *Handler) readCommentJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
+	return h.decodeJSONLimit(w, r, dst, 2<<20, func(err error) {
 		var malformed *json.UnmarshalTypeError
 		field := ""
 		if errors.As(err, &malformed) {

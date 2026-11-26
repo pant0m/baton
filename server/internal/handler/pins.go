@@ -64,7 +64,7 @@ func (h *Handler) createPin(w http.ResponseWriter, r *http.Request) {
 		ItemType string `json:"item_type"`
 		ItemID   string `json:"item_id"`
 	}
-	if !decodeJSONLimit(w, r, &input, 64<<10, func(err error) {
+	if !h.decodeJSONLimit(w, r, &input, 64<<10, func(err error) {
 		var malformed *json.UnmarshalTypeError
 		if errors.As(err, &malformed) && malformed.Field != "" {
 			writeValidationError(w, malformed.Field, "invalid JSON type for "+malformed.Field)
@@ -106,7 +106,7 @@ func (h *Handler) reorderPins(w http.ResponseWriter, r *http.Request) {
 		IDs []uuid.UUID `json:"ids"`
 	}
 	invalid := func() { writeValidationError(w, "ids", "ids must be an array of pin UUIDs") }
-	if !readJSON(w, r, &input, invalid) {
+	if !h.readJSON(w, r, &input, invalid) {
 		return
 	}
 	if input.IDs == nil {

@@ -34,7 +34,8 @@ WHERE a.id = @id AND a.size > 0;
 SELECT * FROM attachments
 WHERE workspace_id = @workspace_id AND issue_id = @issue_id
   AND (NOT @description_only::boolean OR comment_id IS NULL)
-ORDER BY created_at, id;
+ORDER BY created_at, id
+LIMIT CASE WHEN @description_only THEN NULL ELSE @page_size::int END;
 
 -- name: ListCommentAttachments :many
 SELECT * FROM attachments

@@ -70,9 +70,9 @@ func issueUUIDPointer(value pgtype.UUID) *uuid.UUID {
 	return new(uuid.UUID(value.Bytes))
 }
 
-func readIssueInput(w http.ResponseWriter, r *http.Request) (service.IssueInput, bool) {
+func (h *Handler) readIssueInput(w http.ResponseWriter, r *http.Request) (service.IssueInput, bool) {
 	var fields map[string]json.RawMessage
-	if !readJSONLimit(w, r, &fields, 2<<20, func() {
+	if !h.readJSONLimit(w, r, &fields, 2<<20, func() {
 		writeValidationError(w, "", "expected a JSON object with issue fields")
 	}) {
 		return service.IssueInput{}, false
@@ -218,7 +218,7 @@ func readIssueList(w http.ResponseWriter, r *http.Request) (service.IssueListInp
 }
 
 func (h *Handler) createIssue(w http.ResponseWriter, r *http.Request) {
-	in, ok := readIssueInput(w, r)
+	in, ok := h.readIssueInput(w, r)
 	if !ok {
 		return
 	}
@@ -247,7 +247,7 @@ func (h *Handler) getIssue(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) updateIssue(w http.ResponseWriter, r *http.Request) {
-	in, ok := readIssueInput(w, r)
+	in, ok := h.readIssueInput(w, r)
 	if !ok {
 		return
 	}
@@ -301,7 +301,7 @@ func (h *Handler) listIssues(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) moveIssue(w http.ResponseWriter, r *http.Request) {
 	var fields map[string]json.RawMessage
-	if !readJSON(w, r, &fields, func() {
+	if !h.readJSON(w, r, &fields, func() {
 		writeValidationError(w, "", "expected a JSON object with move fields")
 	}) {
 		return

@@ -18,7 +18,7 @@ type createWorkspaceRequest struct {
 
 func (h *Handler) createWorkspace(w http.ResponseWriter, r *http.Request) {
 	var input createWorkspaceRequest
-	if !readJSON(w, r, &input, func() {
+	if !h.readJSON(w, r, &input, func() {
 		writeValidationError(w, "name", "expected a JSON object with a name and slug")
 	}) {
 		return

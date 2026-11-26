@@ -36,7 +36,7 @@ type sendCodeResponse struct {
 
 func (h *Handler) sendCode(w http.ResponseWriter, r *http.Request) {
 	var input sendCodeRequest
-	if !readJSON(w, r, &input, func() {
+	if !h.readJSON(w, r, &input, func() {
 		writeValidationError(w, "email", "expected a JSON object with an email")
 	}) {
 		return
@@ -75,7 +75,7 @@ type verifyCodeResponse struct {
 
 func (h *Handler) verifyCode(w http.ResponseWriter, r *http.Request) {
 	var input verifyCodeRequest
-	if !readJSON(w, r, &input, func() {
+	if !h.readJSON(w, r, &input, func() {
 		writeError(w, http.StatusUnauthorized, "invalid_code", service.ErrInvalidCode.Error())
 	}) {
 		return

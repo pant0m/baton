@@ -61,6 +61,11 @@ func NewServerWithAttachmentStore(t *testing.T, pool *pgxpool.Pool, files storag
 	return newServer(t, handler.Deps{Pool: pool, Storage: files})
 }
 
+func NewServerWithJSONReadTimeout(t *testing.T, timeout time.Duration) *Server {
+	t.Helper()
+	return newServer(t, handler.Deps{JSONReadTimeout: timeout})
+}
+
 func NewServerWithUploadTimeouts(t *testing.T, idle, absolute time.Duration) *Server {
 	t.Helper()
 	return newServer(t, handler.Deps{UploadIdleTimeout: idle, UploadMaxDuration: absolute})

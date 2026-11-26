@@ -337,7 +337,9 @@ func lockAttachments(ctx context.Context, q *db.Queries, wsID uuid.UUID, ids []u
 	return rows, nil
 }
 
-func (s *AttachmentService) ListIssue(ctx context.Context, wsID uuid.UUID, ref string) ([]db.Attachment, error) {
+const issueAttachmentListLimit = 1000
+
+func (s *AttachmentService) ListIssue(ctx context.Context, wsID uuid.UUID, ref string) ([]db.Attachment, bool, error) {
 	var out []db.Attachment
 	err := pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
@@ -352,12 +354,16 @@ func (s *AttachmentService) ListIssue(ctx context.Context, wsID uuid.UUID, ref s
 		out, err = listIssueAttachments(ctx, q, issue, false)
 		return err
 	})
-	return out, err
+	truncated := len(out) > issueAttachmentListLimit
+	if truncated {
+		out = out[:issueAttachmentListLimit]
+	}
+	return out, truncated, err
 }
 
 func listIssueAttachments(ctx context.Context, q *db.Queries, issue db.Issue, descriptionOnly bool) ([]db.Attachment, error) {
 	rows, err := q.ListIssueAttachments(ctx, db.ListIssueAttachmentsParams{
-		WorkspaceID: issue.WorkspaceID, IssueID: issueUUID(issue.ID), DescriptionOnly: descriptionOnly,
+		WorkspaceID: issue.WorkspaceID, IssueID: issueUUID(issue.ID), DescriptionOnly: descriptionOnly, PageSize: issueAttachmentListLimit + 1,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("list issue attachments: %w", err)

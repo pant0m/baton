@@ -61,10 +61,16 @@ func NewProjectService(pool *pgxpool.Pool, queries *db.Queries, now func() time.
 	return s
 }
 
-func (s *ProjectService) List(ctx context.Context, wsID uuid.UUID) ([]Project, error) {
-	rows, err := s.queries.ListProjects(ctx, wsID)
+const projectListLimit = 500
+
+func (s *ProjectService) List(ctx context.Context, wsID uuid.UUID) ([]Project, bool, error) {
+	rows, err := s.queries.ListProjects(ctx, db.ListProjectsParams{WorkspaceID: wsID, PageSize: projectListLimit + 1})
 	if err != nil {
-		return nil, fmt.Errorf("list projects: %w", err)
+		return nil, false, fmt.Errorf("list projects: %w", err)
+	}
+	truncated := len(rows) > projectListLimit
+	if truncated {
+		rows = rows[:projectListLimit]
 	}
 	out := make([]Project, 0, len(rows))
 	ids := make([]uuid.UUID, 0, len(rows))
@@ -73,7 +79,7 @@ func (s *ProjectService) List(ctx context.Context, wsID uuid.UUID) ([]Project, e
 	}
 	progress, err := loadProjectProgress(ctx, s.queries, wsID, ids)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	var defaultID uuid.UUID
 	for _, row := range rows {
@@ -82,14 +88,14 @@ func (s *ProjectService) List(ctx context.Context, wsID uuid.UUID) ([]Project, e
 			if defaultID == uuid.Nil {
 				defaultID, err = defaultWorkflowID(ctx, s.queries, wsID)
 				if err != nil {
-					return nil, err
+					return nil, false, err
 				}
 			}
 			id = defaultID
 		}
 		out = append(out, Project{Project: row, EffectiveWorkflowID: id, Progress: progress[row.ID]})
 	}
-	return out, nil
+	return out, truncated, nil
 }
 
 func (s *ProjectService) Get(ctx context.Context, wsID, id uuid.UUID) (Project, error) {

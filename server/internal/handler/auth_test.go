@@ -1,6 +1,7 @@
 package handler_test
 
 import (
+	"context"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -469,4 +470,38 @@ func TestSendCodeIncludesValidationField(t *testing.T) {
 	resp, body := authRequest(t, http.DefaultClient, server, http.MethodPost, "/api/auth/send-code", `{"email":"invalid"}`, "")
 	checkJSON(t, resp.StatusCode, resp.Header, body, http.StatusBadRequest,
 		`{"error":{"code":"validation","message":"email must be a valid address","field":"email"}}`)
+}
+
+func TestJSONBodyReadDeadline(t *testing.T) {
+	server := testutil.NewServerWithJSONReadTimeout(t, 100*time.Millisecond)
+	client := &http.Client{Transport: &http.Transport{}}
+	defer client.CloseIdleConnections()
+	body, writer := io.Pipe()
+	defer writer.Close()
+	timer := time.AfterFunc(time.Second, func() { _ = writer.Close() })
+	defer timer.Stop()
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, "POST", server.URL+"/api/auth/send-code", body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	go func() {
+		_, _ = io.WriteString(writer, `{"email":`)
+	}()
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatalf("expected the server to stop reading before the client deadline: %v", err)
+	}
+	payload, err := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkJSON(t, resp.StatusCode, resp.Header, string(payload), 400, `{"error":{"code":"validation","message":"request body read timed out"}}`)
+	resp, response := authRequest(t, client, server, "POST", "/api/auth/send-code", `{"email":"after-timeout@example.com"}`, "")
+	if resp.StatusCode != 200 {
+		t.Fatalf("request after timeout = %d %s", resp.StatusCode, response)
+	}
 }

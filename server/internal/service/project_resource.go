@@ -54,7 +54,9 @@ type resourceRef struct {
 	Mode      string `json:"mode,omitempty"`
 }
 
-func (s *ProjectService) ListResources(ctx context.Context, wsID, projectID uuid.UUID) ([]db.ProjectResource, error) {
+const projectResourceListLimit = 200
+
+func (s *ProjectService) ListResources(ctx context.Context, wsID, projectID uuid.UUID) ([]db.ProjectResource, bool, error) {
 	var resources []db.ProjectResource
 	// Check the parent and read its children from the same snapshot.
 	err := pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
@@ -63,13 +65,17 @@ func (s *ProjectService) ListResources(ctx context.Context, wsID, projectID uuid
 			return projectLookupError("find project for resource list", err)
 		}
 		var err error
-		resources, err = q.ListProjectResources(ctx, db.ListProjectResourcesParams{WorkspaceID: wsID, ProjectID: projectID})
+		resources, err = q.ListProjectResources(ctx, db.ListProjectResourcesParams{WorkspaceID: wsID, ProjectID: projectID, PageSize: projectResourceListLimit + 1})
 		if err != nil {
 			return fmt.Errorf("list project resources: %w", err)
 		}
 		return nil
 	})
-	return resources, err
+	truncated := len(resources) > projectResourceListLimit
+	if truncated {
+		resources = resources[:projectResourceListLimit]
+	}
+	return resources, truncated, err
 }
 
 func (s *ProjectService) AddResource(ctx context.Context, wsID, projectID, actor uuid.UUID, in AddProjectResourceInput) (db.ProjectResource, error) {

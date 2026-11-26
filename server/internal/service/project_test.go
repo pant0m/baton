@@ -62,8 +62,8 @@ func TestConcurrentDuplicateProjectResources(t *testing.T) {
 			if successes != 1 || duplicates != 1 {
 				t.Errorf("successes = %d, duplicates = %d", successes, duplicates)
 			}
-			rows, err := s.ListResources(t.Context(), f.ws, project.ID)
-			if err != nil || len(rows) != 1 || rows[0].Position != 0 {
+			rows, truncated, err := s.ListResources(t.Context(), f.ws, project.ID)
+			if err != nil || truncated || len(rows) != 1 || rows[0].Position != 0 {
 				t.Errorf("resources = %+v, %v", rows, err)
 			}
 		})

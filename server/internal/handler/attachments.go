@@ -297,7 +297,7 @@ func (h *Handler) deleteAttachment(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) listIssueAttachments(w http.ResponseWriter, r *http.Request) {
 	ws, _, _ := middleware.WorkspaceFrom(r.Context())
-	rows, err := h.attachments.ListIssue(r.Context(), ws.ID, chi.URLParam(r, "issue"))
+	rows, truncated, err := h.attachments.ListIssue(r.Context(), ws.ID, chi.URLParam(r, "issue"))
 	if err != nil {
 		h.writeIssueError(w, "list issue attachments", err)
 		return
@@ -309,6 +309,9 @@ func (h *Handler) listIssueAttachments(w http.ResponseWriter, r *http.Request) {
 	out := make([]issueAttachment, 0, len(rows))
 	for _, row := range rows {
 		out = append(out, issueAttachment{toAttachmentResponse(row), issueUUIDPointer(row.CommentID)})
+	}
+	if truncated {
+		w.Header().Set("X-Baton-Truncated", "true")
 	}
 	writeJSON(w, http.StatusOK, struct {
 		Attachments []issueAttachment `json:"attachments"`

@@ -63,7 +63,7 @@ func toWorkflowResponse(workflow service.Workflow) workflowResponse {
 	return out
 }
 
-func readWorkflowInput(w http.ResponseWriter, r *http.Request) (service.WorkflowInput, bool) {
+func (h *Handler) readWorkflowInput(w http.ResponseWriter, r *http.Request) (service.WorkflowInput, bool) {
 	var input struct {
 		Name        string            `json:"name"`
 		Description string            `json:"description"`
@@ -71,7 +71,7 @@ func readWorkflowInput(w http.ResponseWriter, r *http.Request) (service.Workflow
 		Steps       []json.RawMessage `json:"steps"`
 	}
 	// A request can carry 50 instructions of 8000 characters, including JSON escape sequences.
-	if !readJSONLimit(w, r, &input, 5<<20, func() {
+	if !h.readJSONLimit(w, r, &input, 5<<20, func() {
 		writeValidationError(w, "name", "expected a JSON object with a name and steps")
 	}) {
 		return service.WorkflowInput{}, false
@@ -209,7 +209,7 @@ func (h *Handler) getWorkflow(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) createWorkflow(w http.ResponseWriter, r *http.Request) {
-	in, ok := readWorkflowInput(w, r)
+	in, ok := h.readWorkflowInput(w, r)
 	if !ok {
 		return
 	}
@@ -227,7 +227,7 @@ func (h *Handler) updateWorkflow(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	in, ok := readWorkflowInput(w, r)
+	in, ok := h.readWorkflowInput(w, r)
 	if !ok {
 		return
 	}

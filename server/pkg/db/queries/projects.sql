@@ -1,6 +1,6 @@
 -- name: ListProjects :many
 SELECT * FROM projects WHERE workspace_id = $1
-ORDER BY created_at DESC, id;
+ORDER BY created_at DESC, id LIMIT @page_size;
 
 -- name: GetProject :one
 SELECT * FROM projects WHERE workspace_id = $1 AND id = $2;
@@ -33,7 +33,7 @@ SELECT EXISTS (SELECT 1 FROM projects WHERE workspace_id = $1 AND workflow_id = 
 
 -- name: ListProjectResources :many
 SELECT * FROM project_resources WHERE workspace_id = $1 AND project_id = $2
-ORDER BY position, id;
+ORDER BY position, id LIMIT @page_size;
 
 -- name: GetProjectResource :one
 SELECT * FROM project_resources WHERE workspace_id = $1 AND project_id = $2 AND id = $3;

@@ -230,16 +230,17 @@ func (q *Queries) IsWorkflowUsedByProject(ctx context.Context, arg IsWorkflowUse
 
 const listProjectResources = `-- name: ListProjectResources :many
 SELECT id, workspace_id, project_id, kind, ref, label, position, created_by, created_at, updated_at FROM project_resources WHERE workspace_id = $1 AND project_id = $2
-ORDER BY position, id
+ORDER BY position, id LIMIT $3
 `
 
 type ListProjectResourcesParams struct {
 	WorkspaceID uuid.UUID `json:"workspace_id"`
 	ProjectID   uuid.UUID `json:"project_id"`
+	PageSize    int32     `json:"page_size"`
 }
 
 func (q *Queries) ListProjectResources(ctx context.Context, arg ListProjectResourcesParams) ([]ProjectResource, error) {
-	rows, err := q.db.Query(ctx, listProjectResources, arg.WorkspaceID, arg.ProjectID)
+	rows, err := q.db.Query(ctx, listProjectResources, arg.WorkspaceID, arg.ProjectID, arg.PageSize)
 	if err != nil {
 		return nil, err
 	}
@@ -271,11 +272,16 @@ func (q *Queries) ListProjectResources(ctx context.Context, arg ListProjectResou
 
 const listProjects = `-- name: ListProjects :many
 SELECT id, workspace_id, name, icon, description, status, priority, lead_type, lead_id, start_date, target_date, workflow_id, creator_type, creator_id, created_at, updated_at FROM projects WHERE workspace_id = $1
-ORDER BY created_at DESC, id
+ORDER BY created_at DESC, id LIMIT $2
 `
 
-func (q *Queries) ListProjects(ctx context.Context, workspaceID uuid.UUID) ([]Project, error) {
-	rows, err := q.db.Query(ctx, listProjects, workspaceID)
+type ListProjectsParams struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	PageSize    int32     `json:"page_size"`
+}
+
+func (q *Queries) ListProjects(ctx context.Context, arg ListProjectsParams) ([]Project, error) {
+	rows, err := q.db.Query(ctx, listProjects, arg.WorkspaceID, arg.PageSize)
 	if err != nil {
 		return nil, err
 	}

@@ -52,7 +52,7 @@ func (h *Handler) createToken(w http.ResponseWriter, r *http.Request) {
 		Name          string          `json:"name"`
 		ExpiresInDays json.RawMessage `json:"expires_in_days"`
 	}
-	if !readJSON(w, r, &input, func() {
+	if !h.readJSON(w, r, &input, func() {
 		writeValidationError(w, "name", "expected a JSON object with a name")
 	}) {
 		return

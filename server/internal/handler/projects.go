@@ -21,11 +21,10 @@ type projectPerson struct {
 	ID   uuid.UUID `json:"id"`
 }
 
-type projectResponse struct {
+type projectListItem struct {
 	ID          uuid.UUID               `json:"id"`
 	Name        string                  `json:"name"`
 	Icon        string                  `json:"icon"`
-	Description string                  `json:"description"`
 	Status      string                  `json:"status"`
 	Priority    string                  `json:"priority"`
 	Lead        *projectPerson          `json:"lead"`
@@ -37,6 +36,11 @@ type projectResponse struct {
 	CreatedAt   time.Time               `json:"created_at"`
 	UpdatedAt   time.Time               `json:"updated_at"`
 	Progress    projectProgressResponse `json:"progress"`
+}
+
+type projectResponse struct {
+	projectListItem
+	Description string `json:"description"`
 }
 
 type projectProgressResponse struct {
@@ -59,8 +63,12 @@ type projectResourceResponse struct {
 }
 
 func toProjectResponse(row service.Project) projectResponse {
-	out := projectResponse{
-		ID: row.ID, Name: row.Name, Icon: row.Icon, Description: row.Description, Status: row.Status, Priority: row.Priority,
+	return projectResponse{projectListItem: toProjectListItem(row), Description: row.Description}
+}
+
+func toProjectListItem(row service.Project) projectListItem {
+	out := projectListItem{
+		ID: row.ID, Name: row.Name, Icon: row.Icon, Status: row.Status, Priority: row.Priority,
 		StartDate: projectDateString(row.StartDate), TargetDate: projectDateString(row.TargetDate),
 		WorkflowID: row.EffectiveWorkflowID, UsesDefault: !row.WorkflowID.Valid,
 		Progress: projectProgressResponse(row.Progress),
@@ -86,7 +94,7 @@ func toProjectResourceResponse(row db.ProjectResource) projectResourceResponse {
 	}
 }
 
-func readProjectInput(w http.ResponseWriter, r *http.Request) (service.ProjectInput, bool) {
+func (h *Handler) readProjectInput(w http.ResponseWriter, r *http.Request) (service.ProjectInput, bool) {
 	var payload struct {
 		Name        *string         `json:"name"`
 		Icon        *string         `json:"icon"`
@@ -99,7 +107,7 @@ func readProjectInput(w http.ResponseWriter, r *http.Request) (service.ProjectIn
 		WorkflowID  json.RawMessage `json:"workflow_id"`
 	}
 	// Allow the 100,000-character description even when every rune is JSON escaped.
-	if !decodeJSONLimit(w, r, &payload, 2<<20, func(err error) {
+	if !h.decodeJSONLimit(w, r, &payload, 2<<20, func(err error) {
 		writeProjectJSONError(w, err, "", "expected a JSON object with project fields")
 	}) {
 		return service.ProjectInput{}, false
@@ -175,16 +183,19 @@ func readProjectID(w http.ResponseWriter, r *http.Request, param string) (uuid.U
 
 func (h *Handler) listProjects(w http.ResponseWriter, r *http.Request) {
 	workspace, _, _ := middleware.WorkspaceFrom(r.Context())
-	rows, err := h.projects.List(r.Context(), workspace.ID)
+	rows, truncated, err := h.projects.List(r.Context(), workspace.ID)
 	if err != nil {
 		h.writeProjectError(w, "list projects", err)
 		return
 	}
-	out := make([]projectResponse, 0, len(rows))
+	out := make([]projectListItem, 0, len(rows))
 	for _, row := range rows {
-		out = append(out, toProjectResponse(row))
+		out = append(out, toProjectListItem(row))
 	}
-	writeJSON(w, http.StatusOK, map[string][]projectResponse{"projects": out})
+	if truncated {
+		w.Header().Set("X-Baton-Truncated", "true")
+	}
+	writeJSON(w, http.StatusOK, map[string][]projectListItem{"projects": out})
 }
 
 func (h *Handler) getProject(w http.ResponseWriter, r *http.Request) {
@@ -202,7 +213,7 @@ func (h *Handler) getProject(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) createProject(w http.ResponseWriter, r *http.Request) {
-	in, ok := readProjectInput(w, r)
+	in, ok := h.readProjectInput(w, r)
 	if !ok {
 		return
 	}
@@ -220,7 +231,7 @@ func (h *Handler) updateProject(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	in, ok := readProjectInput(w, r)
+	in, ok := h.readProjectInput(w, r)
 	if !ok {
 		return
 	}
@@ -267,7 +278,7 @@ func (h *Handler) switchProjectWorkflow(w http.ResponseWriter, r *http.Request) 
 		WorkflowID json.RawMessage `json:"workflow_id"`
 		Remap      json.RawMessage `json:"remap"`
 	}
-	if !readJSON(w, r, &input, func() {
+	if !h.readJSON(w, r, &input, func() {
 		writeValidationError(w, "", "expected a JSON object with a workflow_id")
 	}) {
 		return
@@ -309,7 +320,7 @@ func (h *Handler) listProjectResources(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	workspace, _, _ := middleware.WorkspaceFrom(r.Context())
-	rows, err := h.projects.ListResources(r.Context(), workspace.ID, id)
+	rows, truncated, err := h.projects.ListResources(r.Context(), workspace.ID, id)
 	if err != nil {
 		h.writeProjectError(w, "list project resources", err)
 		return
@@ -317,6 +328,9 @@ func (h *Handler) listProjectResources(w http.ResponseWriter, r *http.Request) {
 	out := make([]projectResourceResponse, 0, len(rows))
 	for _, row := range rows {
 		out = append(out, toProjectResourceResponse(row))
+	}
+	if truncated {
+		w.Header().Set("X-Baton-Truncated", "true")
 	}
 	writeJSON(w, http.StatusOK, map[string][]projectResourceResponse{"resources": out})
 }
@@ -327,7 +341,7 @@ func (h *Handler) addProjectResource(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in service.AddProjectResourceInput
-	if !decodeJSONLimit(w, r, &in, 64<<10, func(err error) {
+	if !h.decodeJSONLimit(w, r, &in, 64<<10, func(err error) {
 		writeProjectJSONError(w, err, "", "expected a JSON object with a resource kind and reference")
 	}) {
 		return
@@ -354,7 +368,7 @@ func (h *Handler) updateProjectResource(w http.ResponseWriter, r *http.Request) 
 		service.UpdateProjectResourceInput
 		Position json.RawMessage `json:"position"`
 	}
-	if !decodeJSONLimit(w, r, &payload, 64<<10, func(err error) {
+	if !h.decodeJSONLimit(w, r, &payload, 64<<10, func(err error) {
 		writeProjectJSONError(w, err, "", "expected a JSON object with resource fields")
 	}) {
 		return

@@ -34,6 +34,7 @@ type Deps struct {
 	OnIssueDeleted    []service.IssueDeletedHook
 	CommentHooks      service.CommentHooks
 	Storage           storage.Storage
+	JSONReadTimeout   time.Duration
 	UploadIdleTimeout time.Duration
 	UploadMaxDuration time.Duration
 }
@@ -53,6 +54,9 @@ type Handler struct {
 }
 
 func New(deps Deps) *Handler {
+	if deps.JSONReadTimeout <= 0 {
+		deps.JSONReadTimeout = 30 * time.Second
+	}
 	if deps.UploadIdleTimeout <= 0 {
 		deps.UploadIdleTimeout = 30 * time.Second
 	}

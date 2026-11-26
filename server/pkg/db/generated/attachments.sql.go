@@ -365,16 +365,23 @@ SELECT id, workspace_id, uploader_type, uploader_id, issue_id, comment_id, filen
 WHERE workspace_id = $1 AND issue_id = $2
   AND (NOT $3::boolean OR comment_id IS NULL)
 ORDER BY created_at, id
+LIMIT CASE WHEN $3 THEN NULL ELSE $4::int END
 `
 
 type ListIssueAttachmentsParams struct {
 	WorkspaceID     uuid.UUID   `json:"workspace_id"`
 	IssueID         pgtype.UUID `json:"issue_id"`
 	DescriptionOnly bool        `json:"description_only"`
+	PageSize        int32       `json:"page_size"`
 }
 
 func (q *Queries) ListIssueAttachments(ctx context.Context, arg ListIssueAttachmentsParams) ([]Attachment, error) {
-	rows, err := q.db.Query(ctx, listIssueAttachments, arg.WorkspaceID, arg.IssueID, arg.DescriptionOnly)
+	rows, err := q.db.Query(ctx, listIssueAttachments,
+		arg.WorkspaceID,
+		arg.IssueID,
+		arg.DescriptionOnly,
+		arg.PageSize,
+	)
 	if err != nil {
 		return nil, err
 	}

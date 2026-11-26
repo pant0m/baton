@@ -64,7 +64,7 @@ func run(ctx context.Context, logger *slog.Logger) error {
 	if err != nil {
 		return fmt.Errorf("listen on %s: %w", address, err)
 	}
-	server := &http.Server{Handler: h.Routes(), ReadHeaderTimeout: 10 * time.Second}
+	server := &http.Server{Handler: h.Routes(), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 60 * time.Second}
 	defer server.Close()
 	workerCtx, stopWorker := context.WithCancel(ctx)
 	workerDone := h.StartAttachmentWorker(workerCtx)
