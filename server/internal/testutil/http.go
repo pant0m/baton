@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"log/slog"
 	"net/http/httptest"
+	"net/url"
 	"sync"
 	"testing"
 	"time"
@@ -53,7 +54,7 @@ func NewServer(t *testing.T, opts ...Option) *Server {
 		Host:                "127.0.0.1",
 		Port:                8080,
 		JWTSecret:           []byte("0123456789abcdef0123456789abcdef"),
-		AppURL:              "http://localhost:3000",
+		AppURL:              url.URL{Scheme: "http", Host: "localhost:3000"},
 		DevVerificationCode: "888888",
 		AllowSignup:         true,
 		AuthTokenTTL:        720 * time.Hour,

@@ -69,6 +69,7 @@ export const zh = {
   errorSlugTaken: "这个网址名已被占用",
   errorUnauthorized: "身份验证失败，请重新登录。",
   errorForbidden: "你没有权限执行此操作。",
+  errorMisdirectedRequest: "此开发服务仅接受来自本机回环地址的访问。",
   errorCsrf: "安全验证失败，请刷新页面后重试。",
   errorUnsupportedMediaType: "请求格式不受支持。",
   errorInvalidResponse: "服务返回的数据有误，请稍后重试。",

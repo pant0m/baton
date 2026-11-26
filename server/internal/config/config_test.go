@@ -58,11 +58,11 @@ func TestLoadDefaults(t *testing.T) {
 	if cfg.Env != "development" || cfg.Host != "127.0.0.1" || cfg.Port != 8080 {
 		t.Errorf("Env, Host, Port = %q, %q, %d, want development, 127.0.0.1, 8080", cfg.Env, cfg.Host, cfg.Port)
 	}
-	if cfg.AppURL != "http://localhost:3000" {
-		t.Errorf("AppURL = %q, want http://localhost:3000", cfg.AppURL)
+	if cfg.AppURL.String() != "http://localhost:3000" {
+		t.Errorf("AppURL = %q, want http://localhost:3000", cfg.AppURL.String())
 	}
-	if cfg.DevVerificationCode != "888888" || !cfg.AllowSignup {
-		t.Errorf("DevVerificationCode, AllowSignup = %q, %t, want 888888, true", cfg.DevVerificationCode, cfg.AllowSignup)
+	if cfg.DevVerificationCode != "" || !cfg.AllowSignup {
+		t.Errorf("DevVerificationCode, AllowSignup = %q, %t, want empty, true", cfg.DevVerificationCode, cfg.AllowSignup)
 	}
 	if cfg.AuthTokenTTL != 720*time.Hour {
 		t.Errorf("AuthTokenTTL = %s, want 720h", cfg.AuthTokenTTL)
@@ -97,11 +97,40 @@ func TestDevCodeMustBeSixDigits(t *testing.T) {
 	}
 }
 
+func TestLoadRejectsInvalidAppURL(t *testing.T) {
+	for _, appURL := range []string{
+		"baton.example.com", "https//x", " http://x", "ftp://x", "http://",
+		"http://:3000", "https://x/path", "https://x?", "https://x?q=1", "https://x#", "https://x/#fragment",
+	} {
+		t.Run(appURL, func(t *testing.T) {
+			setConfigEnv(t)
+			t.Setenv("BATON_APP_URL", appURL)
+			if _, err := config.Load(); err == nil || !strings.Contains(err.Error(), "BATON_APP_URL") {
+				t.Fatalf("Load() error = %v, want an error mentioning BATON_APP_URL", err)
+			}
+		})
+	}
+}
+
 func TestDevCodeRefusesNonLoopbackHost(t *testing.T) {
-	setConfigEnv(t)
-	t.Setenv("BATON_HOST", "0.0.0.0")
-	if _, err := config.Load(); err == nil || !strings.Contains(err.Error(), "BATON_ENV=production") {
-		t.Fatalf("Load() error = %v, want an error mentioning BATON_ENV=production", err)
+	for variable, value := range map[string]string{
+		"BATON_HOST":    "0.0.0.0",
+		"BATON_APP_URL": "https://baton.example.com",
+	} {
+		t.Run(variable, func(t *testing.T) {
+			setConfigEnv(t)
+			t.Setenv(variable, value)
+			t.Setenv("BATON_DEV_VERIFICATION_CODE", "888888")
+			_, err := config.Load()
+			if err == nil || !strings.Contains(err.Error(), variable) ||
+				!strings.Contains(err.Error(), "anyone sign in as anyone") || !strings.Contains(err.Error(), "BATON_ENV=production") {
+				t.Fatalf("Load() error = %v, want an explanation mentioning %s and BATON_ENV=production", err, variable)
+			}
+			t.Setenv("BATON_DEV_VERIFICATION_CODE", "")
+			if _, err := config.Load(); err != nil {
+				t.Fatalf("Load() without fixed code: %v", err)
+			}
+		})
 	}
 }
 

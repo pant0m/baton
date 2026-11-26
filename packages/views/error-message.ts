@@ -10,6 +10,7 @@ const messages = new Map<string, Parameters<typeof t>[0]>([
   ["unauthorized", "errorUnauthorized"],
   ["forbidden", "errorForbidden"],
   ["csrf", "errorCsrf"],
+  ["misdirected_request", "errorMisdirectedRequest"],
   ["unsupported_media_type", "errorUnsupportedMediaType"],
   ["invalid_response", "errorInvalidResponse"],
   ["request_failed", "errorRequestFailed"],

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -13,6 +14,7 @@ import (
 
 	"baton/server/internal/auth"
 	"baton/server/internal/config"
+	"baton/server/internal/middleware"
 	"baton/server/internal/testutil"
 )
 
@@ -202,5 +204,42 @@ func TestCSRFNotRequiredForReads(t *testing.T) {
 	resp, body := request(t, server, http.MethodGet, "/api/me", "", "", session)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("GET /api/me = %d %s, want 200", resp.StatusCode, body)
+	}
+}
+
+func TestAuthCookieSecureUsesConfiguredAppURL(t *testing.T) {
+	for appURL, secure := range map[string]bool{
+		"https://baton.example.com": true,
+		"http://127.0.0.1:3000":     false,
+	} {
+		t.Run(appURL, func(t *testing.T) {
+			t.Setenv("BATON_APP_URL", appURL)
+			t.Setenv("BATON_ENV", "development")
+			t.Setenv("BATON_DEV_VERIFICATION_CODE", "")
+			t.Setenv("BATON_DATABASE_URL", "postgres://127.0.0.1/baton")
+			t.Setenv("BATON_JWT_SECRET", strings.Repeat("x", 32))
+			t.Setenv("BATON_PORT", "")
+			t.Setenv("BATON_ALLOW_SIGNUP", "")
+			t.Setenv("BATON_AUTH_TOKEN_TTL", "")
+			cfg, err := config.Load()
+			if err != nil {
+				t.Fatal(err)
+			}
+			recorder := httptest.NewRecorder()
+			for _, name := range []string{middleware.SessionCookieName, middleware.CSRFCookieName} {
+				middleware.SetAuthCookie(recorder, cfg, name, "value", time.Now())
+			}
+			response := recorder.Result()
+			defer response.Body.Close()
+			cookies := response.Cookies()
+			if len(cookies) != 2 {
+				t.Fatalf("got %d auth cookies, want 2", len(cookies))
+			}
+			for _, cookie := range cookies {
+				if cookie.Secure != secure {
+					t.Errorf("%s Secure = %t, want %t", cookie.Name, cookie.Secure, secure)
+				}
+			}
+		})
 	}
 }

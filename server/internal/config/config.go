@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"net/url"
 	"os"
 	"regexp"
 	"strconv"
@@ -17,7 +18,7 @@ type Config struct {
 	Host                string
 	Port                int
 	JWTSecret           []byte
-	AppURL              string
+	AppURL              url.URL
 	DevVerificationCode string
 	AllowSignup         bool
 	AllowedEmails       []string
@@ -33,7 +34,6 @@ func Load() (Config, error) {
 		Env:                 envOr("BATON_ENV", "development"),
 		Host:                envOr("BATON_HOST", "127.0.0.1"),
 		JWTSecret:           []byte(os.Getenv("BATON_JWT_SECRET")),
-		AppURL:              envOr("BATON_APP_URL", "http://localhost:3000"),
 		AllowedEmails:       parseAllowlist(os.Getenv("BATON_ALLOWED_EMAILS")),
 		AllowedEmailDomains: parseAllowlist(os.Getenv("BATON_ALLOWED_EMAIL_DOMAINS")),
 	}
@@ -44,23 +44,35 @@ func Load() (Config, error) {
 		return Config{}, errors.New("BATON_JWT_SECRET is required and must be at least 32 bytes")
 	}
 
+	rawAppURL := envOr("BATON_APP_URL", "http://localhost:3000")
+	appURL, err := url.Parse(rawAppURL)
+	if err != nil || (appURL.Scheme != "http" && appURL.Scheme != "https") ||
+		appURL.Hostname() == "" || (appURL.EscapedPath() != "" && appURL.EscapedPath() != "/") ||
+		appURL.ForceQuery || appURL.RawQuery != "" || strings.Contains(rawAppURL, "#") {
+		return Config{}, errors.New("BATON_APP_URL must be an absolute http or https URL without a path, query, or fragment")
+	}
+	cfg.AppURL = *appURL
+
 	switch cfg.Env {
 	case "development":
-		cfg.DevVerificationCode = envOr("BATON_DEV_VERIFICATION_CODE", "888888")
-		if !verificationCodePattern.MatchString(cfg.DevVerificationCode) {
-			return Config{}, errors.New("BATON_DEV_VERIFICATION_CODE must be six digits")
-		}
-		switch cfg.Host {
-		case "127.0.0.1", "::1", "localhost":
-		default:
-			return Config{}, errors.New("anyone can log in with a fixed verification code. Set BATON_ENV=production to listen on a non-loopback address")
+		cfg.DevVerificationCode = os.Getenv("BATON_DEV_VERIFICATION_CODE")
+		if cfg.DevVerificationCode != "" {
+			if !verificationCodePattern.MatchString(cfg.DevVerificationCode) {
+				return Config{}, errors.New("BATON_DEV_VERIFICATION_CODE must be six digits")
+			}
+			const localOnly = "%s must use a loopback host because the fixed code lets anyone sign in as anyone. Set BATON_ENV=production"
+			if !IsLoopbackHost(cfg.Host) {
+				return Config{}, fmt.Errorf(localOnly, "BATON_HOST")
+			}
+			if !IsLoopbackHost(cfg.AppURL.Hostname()) {
+				return Config{}, fmt.Errorf(localOnly, "BATON_APP_URL")
+			}
 		}
 	case "production":
 	default:
 		return Config{}, errors.New("BATON_ENV must be development or production")
 	}
 
-	var err error
 	cfg.Port, err = strconv.Atoi(envOr("BATON_PORT", "8080"))
 	if err != nil {
 		return Config{}, fmt.Errorf("parse BATON_PORT: %w", err)
@@ -74,6 +86,10 @@ func Load() (Config, error) {
 		return Config{}, fmt.Errorf("parse BATON_AUTH_TOKEN_TTL: %w", err)
 	}
 	return cfg, nil
+}
+
+func IsLoopbackHost(host string) bool {
+	return host == "127.0.0.1" || host == "::1" || strings.EqualFold(host, "localhost")
 }
 
 func envOr(name, fallback string) string {

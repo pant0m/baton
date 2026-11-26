@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/cookiejar"
+	"net/url"
 	"reflect"
 	"regexp"
 	"strings"
@@ -97,6 +98,63 @@ func TestSendCodeOmitsDevCodeInProduction(t *testing.T) {
 	resp, body := authRequest(t, http.DefaultClient, server, http.MethodPost, "/api/auth/send-code",
 		`{"email":"alice@x.com"}`, "")
 	checkJSON(t, resp.StatusCode, resp.Header, body, http.StatusOK, `{"sent":true,"expires_in":600}`)
+}
+
+func TestDevelopmentWithoutFixedCodeLogsVerificationCode(t *testing.T) {
+	server := testutil.NewServer(t, testutil.WithConfig(func(cfg *config.Config) {
+		cfg.DevVerificationCode = ""
+	}))
+	resp, body := authRequest(t, http.DefaultClient, server, http.MethodPost, "/api/auth/send-code",
+		`{"email":"alice@x.com"}`, "")
+	checkJSON(t, resp.StatusCode, resp.Header, body, http.StatusOK, `{"sent":true,"expires_in":600}`)
+	if !regexp.MustCompile(`email verification code.*\bcode=[0-9]{6}\b`).MatchString(server.Logs.String()) {
+		t.Fatal("missing logged verification code")
+	}
+}
+
+func TestFixedCodeRequiresLoopbackRequestHosts(t *testing.T) {
+	const misdirected = `{"error":{"code":"misdirected_request","message":"this development server only answers on a loopback host"}}`
+	const sendCode = "/api/auth/send-code"
+	for _, tc := range []struct {
+		name, host, forwardedHost, path string
+		fixed                           bool
+		status                          int
+	}{
+		{"direct", "evil.example", "", sendCode, true, 421},
+		{"forwarded", "127.0.0.1:8080", "evil.example", sendCode, true, 421},
+		{"IPv4", "127.0.0.1:8080", "", sendCode, true, 200},
+		{"localhost", "localhost:3000", "", sendCode, true, 200},
+		{"IPv6", "[::1]:3000", "localhost:3000", sendCode, true, 200},
+		{"no fixed code", "evil.example", "evil.example", sendCode, false, 200},
+		{"health exempt", "evil.example", "evil.example", "/health", true, 200},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := testutil.NewServer(t, testutil.WithConfig(func(cfg *config.Config) {
+				if !tc.fixed {
+					cfg.DevVerificationCode = ""
+				}
+			}))
+			method := http.MethodPost
+			if tc.path == "/health" {
+				method = http.MethodGet
+			}
+			req, err := http.NewRequestWithContext(t.Context(), method, server.URL+tc.path, strings.NewReader(`{"email":"alice@x.com"}`))
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.Host = tc.host
+			req.Header.Set("Content-Type", "application/json")
+			if tc.forwardedHost != "" {
+				req.Header.Set("X-Forwarded-Host", tc.forwardedHost)
+			}
+			resp, body := performAuthRequest(t, http.DefaultClient, req, "")
+			if tc.status == http.StatusMisdirectedRequest {
+				checkJSON(t, resp.StatusCode, resp.Header, body, tc.status, misdirected)
+			} else if resp.StatusCode != tc.status {
+				t.Fatalf("got %d %s, want %d", resp.StatusCode, body, tc.status)
+			}
+		})
+	}
 }
 
 func TestThrottledSendPreservesCode(t *testing.T) {
@@ -209,13 +267,13 @@ func TestAuthResponseShapes(t *testing.T) {
 
 func TestVerifySetsBothCookies(t *testing.T) {
 	for _, secure := range []bool{false, true} {
-		name, appURL := "http", "http://example.test"
+		scheme := "http"
 		if secure {
-			name, appURL = "https", "https://example.test"
+			scheme = "https"
 		}
-		t.Run(name, func(t *testing.T) {
+		t.Run(scheme, func(t *testing.T) {
 			server := testutil.NewServer(t, testutil.WithConfig(func(cfg *config.Config) {
-				cfg.AppURL = appURL
+				cfg.AppURL = url.URL{Scheme: scheme, Host: "127.0.0.1:3000"}
 				cfg.AuthTokenTTL = 2 * time.Hour
 			}))
 			sendLoginCode(t, server)

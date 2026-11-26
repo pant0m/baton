@@ -42,6 +42,9 @@ func New(deps Deps) *Handler {
 func (h *Handler) Routes() http.Handler {
 	router := chi.NewRouter()
 	router.Use(h.recoverPanic)
+	if h.deps.Config.Env == "development" && h.deps.Config.DevVerificationCode != "" {
+		router.Use(middleware.RequireLoopbackHost)
+	}
 	router.NotFound(func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "not found")
 	})

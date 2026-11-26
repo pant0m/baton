@@ -5,7 +5,6 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
-	"net/url"
 	"regexp"
 	"slices"
 	"strings"
@@ -184,7 +183,6 @@ func (deps Deps) tokenAuthError(w http.ResponseWriter, err error) {
 }
 
 func SetAuthCookie(w http.ResponseWriter, cfg config.Config, name, value string, now time.Time) {
-	appURL, _ := url.Parse(cfg.AppURL)
 	cookie := &http.Cookie{
 		Name:     name,
 		Value:    value,
@@ -192,7 +190,7 @@ func SetAuthCookie(w http.ResponseWriter, cfg config.Config, name, value string,
 		Expires:  now.Add(cfg.AuthTokenTTL),
 		MaxAge:   int(cfg.AuthTokenTTL / time.Second),
 		HttpOnly: name == SessionCookieName,
-		Secure:   appURL != nil && appURL.Scheme == "https",
+		Secure:   cfg.AppURL.Scheme == "https",
 		SameSite: http.SameSiteLaxMode,
 	}
 	if value == "" {
