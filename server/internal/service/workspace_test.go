@@ -3,6 +3,7 @@ package service_test
 import (
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -39,6 +40,40 @@ func TestCreateWorkspaceMakesCreatorOwner(t *testing.T) {
 	member, err := q.GetMember(t.Context(), db.GetMemberParams{WorkspaceID: workspace.ID, UserID: userID})
 	if err != nil || member.Role != "owner" {
 		t.Fatalf("member = %+v, err = %v, want owner", member, err)
+	}
+}
+
+func TestCreateWorkspaceValidatesName(t *testing.T) {
+	pool := testutil.NewDB(t)
+	q := db.New(pool)
+	workspaces := service.NewWorkspaceService(pool, q)
+	userID := createWorkspaceUser(t, q, "name@example.com")
+
+	for _, test := range []struct {
+		name  string
+		input string
+	}{
+		{name: "empty", input: ""},
+		{name: "whitespace only", input: " \t\n"},
+		{name: "81 runes", input: strings.Repeat("界", 81)},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			_, err := workspaces.Create(t.Context(), userID, service.CreateWorkspaceInput{Name: test.input, Slug: "acme"})
+			var validation service.ErrValidation
+			if !errors.As(err, &validation) || validation.Field != "name" {
+				t.Errorf("Create() error = %v, want validation on name", err)
+			}
+		})
+	}
+
+	workspace, err := workspaces.Create(t.Context(), userID, service.CreateWorkspaceInput{
+		Name: "  " + strings.Repeat("界", 80) + "  ", Slug: "acme",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if workspace.Name != strings.Repeat("界", 80) {
+		t.Errorf("stored name = %q, want trimmed 80-rune name", workspace.Name)
 	}
 }
 
@@ -130,6 +165,25 @@ func TestConcurrentCreateWithSameSlug(t *testing.T) {
 	`, input.Slug, userIDs[:]).Scan(&workspaceCount, &memberCount)
 	if err != nil || workspaceCount != 1 || memberCount != 1 {
 		t.Fatalf("workspace rows = %d, member rows = %d, err = %v, want one of each", workspaceCount, memberCount, err)
+	}
+}
+
+func TestGetForMemberReturnsErrNotMember(t *testing.T) {
+	pool := testutil.NewDB(t)
+	q := db.New(pool)
+	workspaces := service.NewWorkspaceService(pool, q)
+	userID := createWorkspaceUser(t, q, "member@example.com")
+	otherUserID := createWorkspaceUser(t, q, "other@example.com")
+	workspace, err := workspaces.Create(t.Context(), otherUserID, service.CreateWorkspaceInput{Name: "Acme", Slug: "acme"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, workspaceID := range []uuid.UUID{uuid.New(), workspace.ID} {
+		_, _, err := workspaces.GetForMember(t.Context(), workspaceID, userID)
+		if !errors.Is(err, service.ErrNotMember) {
+			t.Errorf("GetForMember(%s) error = %v, want ErrNotMember", workspaceID, err)
+		}
 	}
 }
 

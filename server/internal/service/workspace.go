@@ -16,6 +16,7 @@ import (
 )
 
 var ErrSlugTaken = errors.New("workspace slug is already taken")
+var ErrNotMember = errors.New("user is not a member of the workspace")
 
 type CreateWorkspaceInput struct {
 	Name        string
@@ -79,6 +80,9 @@ func (s *WorkspaceService) Create(ctx context.Context, userID uuid.UUID, in Crea
 
 func (s *WorkspaceService) GetForMember(ctx context.Context, workspaceID, userID uuid.UUID) (db.Workspace, db.Member, error) {
 	member, err := s.queries.GetMember(ctx, db.GetMemberParams{WorkspaceID: workspaceID, UserID: userID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return db.Workspace{}, db.Member{}, ErrNotMember
+	}
 	if err != nil {
 		return db.Workspace{}, db.Member{}, fmt.Errorf("load workspace membership: %w", err)
 	}

@@ -52,6 +52,21 @@ func TestCreateWorkspaceEndpoint(t *testing.T) {
 	}
 }
 
+func TestCreateWorkspaceResponseUsesIssuePrefixField(t *testing.T) {
+	server := testutil.NewServer(t)
+	client, csrf := loginClient(t, server)
+	resp, body := authRequest(t, client, server, http.MethodPost, "/api/workspaces",
+		`{"name":"Acme","slug":"acme","issue_prefix":"XY"}`, csrf)
+	var created struct {
+		ID uuid.UUID
+	}
+	if err := json.Unmarshal([]byte(body), &created); err != nil || created.ID == uuid.Nil {
+		t.Fatalf("POST /api/workspaces = %d %s, want 201 with a workspace ID", resp.StatusCode, body)
+	}
+	checkJSON(t, resp.StatusCode, resp.Header, body, http.StatusCreated,
+		fmt.Sprintf(`{"id":%q,"name":"Acme","slug":"acme","issue_prefix":"XY","role":"owner"}`, created.ID.String()))
+}
+
 func TestGetWorkspaceUsesMembershipRole(t *testing.T) {
 	server := testutil.NewServer(t)
 	client, _ := loginClient(t, server)
@@ -86,6 +101,22 @@ func TestCreateWorkspaceWithoutCSRFIs403(t *testing.T) {
 	client, _ := loginClient(t, server)
 	resp, body := authRequest(t, client, server, http.MethodPost, "/api/workspaces", createWorkspaceJSON, "")
 	assertCreateWorkspaceError(t, resp.StatusCode, body, http.StatusForbidden, "csrf", "")
+
+	user, err := db.New(server.Pool).GetUserByEmail(t.Context(), "alice@x.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var workspaceCount, memberCount int
+	err = server.Pool.QueryRow(t.Context(), `
+		SELECT (SELECT count(*) FROM workspaces WHERE slug = $1),
+		       (SELECT count(*) FROM members WHERE user_id = $2)
+	`, "acme-inc", user.ID).Scan(&workspaceCount, &memberCount)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if workspaceCount != 0 || memberCount != 0 {
+		t.Errorf("workspace rows = %d, member rows = %d, want zero after rejected request", workspaceCount, memberCount)
+	}
 }
 
 func TestTakenSlugIs409(t *testing.T) {

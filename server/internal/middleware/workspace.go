@@ -7,7 +7,6 @@ import (
 	"net/http"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 
 	"baton/server/internal/httpresponse"
 	"baton/server/internal/service"
@@ -42,7 +41,7 @@ func RequireWorkspace(deps WorkspaceDeps) func(http.Handler) http.Handler {
 			user, _ := UserFrom(r.Context())
 			workspace, member, err := deps.Workspaces.GetForMember(r.Context(), id, user.ID)
 			switch {
-			case errors.Is(err, pgx.ErrNoRows):
+			case errors.Is(err, service.ErrNotMember):
 				httpresponse.Error(w, http.StatusForbidden, "forbidden", "forbidden", "")
 			case err != nil:
 				deps.Logger.Error("load workspace scope", "error", err)
