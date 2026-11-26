@@ -1,0 +1,87 @@
+package service
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
+
+	db "baton/server/pkg/db/generated"
+)
+
+var ErrParentCycle = errors.New("an issue cannot have one of its descendants as its parent")
+
+const issueChildrenLimit = 500
+
+// lockIssueForUpdate requires the workspace lock when changing a parent.
+func lockIssueForUpdate(ctx context.Context, q *db.Queries, row db.Issue, parent *pgtype.UUID) (db.Issue, error) {
+	wsID := row.WorkspaceID
+	if parent == nil || !parent.Valid {
+		locked, err := q.LockIssueForWrite(ctx, db.LockIssueForWriteParams{WorkspaceID: wsID, ID: row.ID})
+		if err != nil {
+			return db.Issue{}, issueLookupError("lock issue for update", err)
+		}
+		return locked, nil
+	}
+
+	parentID := uuid.UUID(parent.Bytes)
+	if parentID == row.ID {
+		return db.Issue{}, ErrValidation{Field: "parent_id", Message: "an issue cannot be a parent of itself"}
+	}
+	ids, err := q.LockIssueSet(ctx, db.LockIssueSetParams{WorkspaceID: wsID, Ids: []uuid.UUID{row.ID, parentID}})
+	if err != nil {
+		return db.Issue{}, fmt.Errorf("lock issue and its proposed parent: %w", err)
+	}
+	if len(ids) != 2 {
+		return db.Issue{}, ErrValidation{Field: "parent_id", Message: "parent must be an issue in this workspace"}
+	}
+	cycle, err := q.WouldCreateIssueParentCycle(ctx, db.WouldCreateIssueParentCycleParams{
+		WorkspaceID: wsID, IssueID: row.ID, ParentID: parentID,
+	})
+	if err != nil {
+		return db.Issue{}, fmt.Errorf("check issue parent cycle: %w", err)
+	}
+	if cycle {
+		return db.Issue{}, ErrParentCycle
+	}
+	locked, err := q.GetIssue(ctx, db.GetIssueParams{WorkspaceID: wsID, ID: row.ID})
+	if err != nil {
+		return db.Issue{}, issueLookupError("read locked issue for update", err)
+	}
+	return locked, nil
+}
+
+func (s *IssueService) Children(ctx context.Context, wsID uuid.UUID, ref string) ([]Issue, bool, error) {
+	var children []Issue
+	var truncated bool
+	err := pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+		q := s.queries.WithTx(tx)
+		workspace, err := issueWorkspace(ctx, q, wsID)
+		if err != nil {
+			return err
+		}
+		parent, err := LoadIssue(ctx, q, workspace, ref)
+		if err != nil {
+			return err
+		}
+		rows, err := q.ListIssueChildren(ctx, db.ListIssueChildrenParams{
+			WorkspaceID: wsID, ParentID: issueUUID(parent.ID), PageSize: issueChildrenLimit + 1,
+		})
+		if err != nil {
+			return fmt.Errorf("list issue children: %w", err)
+		}
+		truncated = len(rows) > issueChildrenLimit
+		if truncated {
+			rows = rows[:issueChildrenLimit]
+		}
+		children = make([]Issue, 0, len(rows))
+		for _, row := range rows {
+			children = append(children, issueDetails(workspace.IssuePrefix, row.Issue, row.SubIssueCount, row.SubIssueDoneCount))
+		}
+		return nil
+	})
+	return children, truncated, err
+}

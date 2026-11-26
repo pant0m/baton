@@ -107,6 +107,8 @@ func (h *Handler) Routes() http.Handler {
 			scoped.Get("/api/issues/{issue}", h.getIssue)
 			scoped.Patch("/api/issues/{issue}", h.updateIssue)
 			scoped.Delete("/api/issues/{issue}", h.deleteIssue)
+			scoped.Post("/api/issues/{issue}/move", h.moveIssue)
+			scoped.Get("/api/issues/{issue}/children", h.listIssueChildren)
 			writes := scoped.With(requireWorkspaceAdmin)
 			writes.Post("/api/workflows", h.createWorkflow)
 			writes.Put("/api/workflows/{id}", h.updateWorkflow)

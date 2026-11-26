@@ -1,0 +1,316 @@
+package handler_test
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+)
+
+func moveBody(status, before, after string) string {
+	body := map[string]any{"status_key": status, "before_id": nil, "after_id": nil}
+	if before != "" {
+		body["before_id"] = before[1:]
+	}
+	if after != "" {
+		body["after_id"] = after[1:]
+	}
+	encoded, _ := json.Marshal(body)
+	return string(encoded)
+}
+
+func (f issueFixture) move(t *testing.T, path, status, before, after string) map[string]json.RawMessage {
+	t.Helper()
+	return f.write(t, "POST", path+"/move", moveBody(status, before, after), 200)
+}
+
+func (f issueFixture) assertColumnOrder(t *testing.T, status string, want []int) []map[string]json.RawMessage {
+	t.Helper()
+	rows, cursor := f.list(t, "?sort=position&limit=200&status_key="+status)
+	if got := issueNumbers(rows); cursor != nil || !slices.Equal(got, want) {
+		t.Fatalf("column %s = %v, want %v", status, got, want)
+	}
+	return rows
+}
+
+func TestMoveBetweenNeighbours(t *testing.T) {
+	f := newIssueFixture(t)
+	bottom, _ := f.create(t, `{"title":"Bottom"}`)
+	top, _ := f.create(t, `{"title":"Top"}`)
+	card, original := f.create(t, `{"title":"Card"}`)
+	f.server.Clock.Advance(time.Second)
+	row := f.move(t, "/"+strings.Trim(string(original["identifier"]), `"`), "todo", top, bottom)
+	issueField(t, row, "id", jsonString(card[1:]))
+	issueField(t, row, "position", "-512")
+	issueField(t, row, "rebalanced", "false")
+	issueField(t, row, "revision", "1")
+	assertIssueUpdatedAt(t, f, row)
+	f.assertColumnOrder(t, "todo", []int{2, 3, 1})
+	persisted := f.write(t, "GET", card, "", 200)
+	delete(row, "rebalanced")
+	if len(row) != len(persisted) {
+		t.Fatalf("move and GET fields differ: %v vs %v", row, persisted)
+	}
+	for key, value := range persisted {
+		issueField(t, row, key, string(value))
+	}
+}
+
+func TestMoveToTopAndBottom(t *testing.T) {
+	f := newIssueFixture(t)
+	bottom, _ := f.create(t, `{"title":"Bottom"}`)
+	middle, _ := f.create(t, `{"title":"Middle"}`)
+	card, _ := f.create(t, `{"title":"Card"}`)
+	f.move(t, card, "todo", bottom, "")
+	f.assertColumnOrder(t, "todo", []int{2, 1, 3})
+	f.write(t, "POST", card+"/move", `{"status_key":"todo"}`, 200)
+	f.assertColumnOrder(t, "todo", []int{3, 2, 1})
+	f.move(t, card, "todo", "", bottom)
+	f.assertColumnOrder(t, "todo", []int{2, 3, 1})
+	f.move(t, middle, "todo", card, "")
+	f.assertColumnOrder(t, "todo", []int{3, 2, 1})
+	f.move(t, bottom, "todo", "", card)
+	f.assertColumnOrder(t, "todo", []int{1, 3, 2})
+}
+
+func TestMoveAcrossColumnsChangesStatusAndFiresHandoff(t *testing.T) {
+	f, project, source, target := handoffFixture(t)
+	f.create(t, `{"title":"Already reviewing","status_key":"in_review"}`)
+	path, before := f.create(t, fmt.Sprintf(`{"title":"Card","project_id":"%s"}`, project))
+	issueField(t, before, "assignee", fmt.Sprintf(`{"type":"member","id":"%s"}`, source))
+	f.server.Clock.Advance(time.Second)
+	row := f.move(t, path, "in_review", "", "")
+	issueField(t, row, "status_key", `"in_review"`)
+	issueField(t, row, "assignee", fmt.Sprintf(`{"type":"member","id":"%s"}`, target))
+	issueField(t, row, "revision", "1")
+	assertIssueUpdatedAt(t, f, row)
+	f.assertColumnOrder(t, "in_review", []int{2, 1})
+	f.assertColumnOrder(t, "todo", nil)
+}
+
+func TestMoveWithinColumnDoesNotHandOff(t *testing.T) {
+	f, project, _, _ := handoffFixture(t)
+	card, _ := f.create(t, fmt.Sprintf(`{"title":"Card","project_id":"%s","assignee":null}`, project))
+	f.create(t, `{"title":"At the top"}`)
+	row := f.move(t, card, "todo", "", "")
+	issueField(t, row, "assignee", "null")
+	f.assertColumnOrder(t, "todo", []int{1, 2})
+}
+
+func TestMoveToStatusOutsideWorkflowIs409(t *testing.T) {
+	f := newIssueFixture(t)
+	project, _ := f.projectWithWorkflow(t, replacementWorkflowBody)
+	card, _ := f.create(t, fmt.Sprintf(`{"title":"Card","project_id":"%s"}`, project))
+	resp, body := f.request(t, "POST", card+"/move", `{"status_key":"in_review"}`)
+	assertStatusError(t, resp, body, 409, "status_not_in_workflow", "")
+	row := f.write(t, "GET", card, "", 200)
+	issueField(t, row, "status_key", `"todo"`)
+}
+
+func TestMoveMayKeepStatusMissingFromWorkflow(t *testing.T) {
+	f := newIssueFixture(t)
+	project, workflow := f.projectWithWorkflow(t, workflowBody)
+	card, _ := f.create(t, fmt.Sprintf(`{"title":"Card","project_id":"%s","status_key":"in_review"}`, project))
+	f.create(t, `{"title":"Top","status_key":"in_review"}`)
+	if _, err := f.server.Pool.Exec(t.Context(), "DELETE FROM workflow_steps WHERE workspace_id=$1 AND workflow_id=$2 AND status_key='in_review'", f.ws, workflow); err != nil {
+		t.Fatal(err)
+	}
+	f.move(t, card, "in_review", "", "")
+	f.assertColumnOrder(t, "in_review", []int{1, 2})
+}
+
+func TestMoveValidatesRequest(t *testing.T) {
+	f := newIssueFixture(t)
+	card, _ := f.create(t, `{"title":"Card"}`)
+	archived := f.createIssueStatus(t, "Archived for move", "started")
+	resp, body := statusRequest(t, f.client, f.server, f.ws, f.csrf, "DELETE", "/"+archived, "")
+	if resp.StatusCode != 204 {
+		t.Fatalf("archive = %d %s", resp.StatusCode, body)
+	}
+	for _, tc := range []struct{ body, field string }{
+		{`{}`, "status_key"},
+		{`{"status_key":null}`, "status_key"},
+		{`{"status_key":"unknown"}`, "status_key"},
+		{moveBody(archived, "", ""), "status_key"},
+		{`{"status_key":"todo","after_id":"BAD-1"}`, "after_id"},
+		{`{"status_key":"todo","position":0}`, "position"},
+	} {
+		t.Run(tc.body, func(t *testing.T) {
+			resp, body := f.request(t, "POST", card+"/move", tc.body)
+			assertStatusError(t, resp, body, 400, "validation", tc.field)
+		})
+	}
+}
+
+func TestStaleNeighboursAre409(t *testing.T) {
+	f := newIssueFixture(t)
+	bottom, _ := f.create(t, `{"title":"Bottom"}`)
+	middle, _ := f.create(t, `{"title":"Middle"}`)
+	top, _ := f.create(t, `{"title":"Top"}`)
+	card, original := f.create(t, `{"title":"Card"}`)
+	outsideColumn, _ := f.create(t, `{"title":"Other column","status_key":"done"}`)
+	other := f
+	other.ws = f.otherWorkspace(t)
+	foreign, _ := other.create(t, `{"title":"Other workspace"}`)
+	unknown := "/" + uuid.NewString()
+	for _, tc := range []struct{ name, before, after string }{
+		{"wrong column before", outsideColumn, ""}, {"wrong column after", "", outsideColumn},
+		{"foreign before", foreign, ""}, {"foreign after", "", foreign},
+		{"unknown before", unknown, ""}, {"unknown after", "", unknown},
+		{"self before", card, ""}, {"self after", "", card},
+		{"reversed", bottom, middle}, {"nonadjacent", top, bottom}, {"same neighbour", middle, middle},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			resp, body := f.request(t, "POST", card+"/move", moveBody("todo", tc.before, tc.after))
+			assertStatusError(t, resp, body, 409, "stale_neighbours", "")
+			row := f.write(t, "GET", card, "", 200)
+			for _, key := range []string{"position", "status_key", "revision", "updated_at"} {
+				issueField(t, row, key, string(original[key]))
+			}
+		})
+	}
+	f.assertColumnOrder(t, "todo", []int{4, 3, 2, 1})
+}
+
+func TestMoveOntoCurrentSlotIsNoOp(t *testing.T) {
+	f := newIssueFixture(t)
+	bottom, _ := f.create(t, `{"title":"Bottom"}`)
+	card, original := f.create(t, `{"title":"Card"}`)
+	top, topRow := f.create(t, `{"title":"Top"}`)
+	f.server.Clock.Advance(time.Second)
+	for _, tc := range []struct {
+		path, before, after string
+		original            map[string]json.RawMessage
+	}{
+		{card, top, bottom, original},
+		{card, top, "", original},
+		{card, "", bottom, original},
+		{top, "", "", topRow},
+	} {
+		row := f.move(t, tc.path, "todo", tc.before, tc.after)
+		for key, value := range tc.original {
+			issueField(t, row, key, string(value))
+		}
+		issueField(t, row, "rebalanced", "false")
+	}
+	f.assertColumnOrder(t, "todo", []int{3, 2, 1})
+}
+
+func TestRepeatedInsertsTriggerTransparentRebalance(t *testing.T) {
+	f := newIssueFixture(t)
+	after, _ := f.create(t, `{"title":"Bottom boundary"}`)
+	before, _ := f.create(t, `{"title":"Top boundary"}`)
+	want := []int{2, 1}
+	rebalances := 0
+	for i := range 80 {
+		card, _ := f.create(t, `{"title":"Inserted","status_key":"backlog"}`)
+		row := f.move(t, card, "todo", before, after)
+		after = card
+		want = slices.Insert(want, 1, i+3)
+		rows := f.assertColumnOrder(t, "todo", want)
+		rebalanced := string(row["rebalanced"])
+		if rebalanced != "true" && rebalanced != "false" {
+			t.Fatalf("move %d rebalanced = %s", i+1, rebalanced)
+		}
+		if rebalanced == "true" {
+			rebalances++
+		}
+		last := 0.0
+		for j, row := range rows {
+			var pos float64
+			if err := json.Unmarshal(row["position"], &pos); err != nil || (j > 0 && pos <= last) {
+				t.Fatalf("move %d position %d = %s after %v", i+1, j, row["position"], last)
+			}
+			last = pos
+			if rebalanced == "true" {
+				issueField(t, row, "position", fmt.Sprint(j*1024))
+			}
+		}
+	}
+	if rebalances == 0 {
+		t.Fatal("80 inserts never triggered rebalance")
+	}
+}
+
+func TestRebalanceIsLimitedToOneColumnAndWorkspace(t *testing.T) {
+	f := newIssueFixture(t)
+	other := f
+	other.ws = f.otherWorkspace(t)
+	foreign, foreignRow := other.create(t, `{"title":"Other workspace"}`)
+	unrelated, unrelatedRow := f.create(t, `{"title":"Other column","status_key":"done"}`)
+	bottom, _ := f.create(t, `{"title":"Bottom"}`)
+	f.server.Clock.Advance(time.Second)
+	top, _ := f.create(t, `{"title":"Top"}`)
+	far, farRow := f.create(t, `{"title":"Far above the slot"}`)
+	card, _ := f.create(t, `{"title":"Card","status_key":"backlog"}`)
+	cardRow := f.write(t, "PATCH", card, `{"title":"Edited"}`, 200)
+	// Tied positions sort by newest creation time, then ID, just as on the board.
+	if _, err := f.server.Pool.Exec(t.Context(), "UPDATE issues SET position=0 WHERE workspace_id=$1 AND id=$2", f.ws, top[1:]); err != nil {
+		t.Fatal(err)
+	}
+	f.assertColumnOrder(t, "todo", []int{4, 3, 2})
+	topRow := f.write(t, "GET", top, "", 200)
+	bottomRow := f.write(t, "GET", bottom, "", 200)
+	f.server.Clock.Advance(time.Second)
+	row := f.move(t, card, "todo", top, bottom)
+	issueField(t, row, "rebalanced", "true")
+	issueField(t, row, "position", "2048")
+	issueField(t, row, "revision", string(cardRow["revision"]))
+	assertIssueUpdatedAt(t, f, row)
+	f.assertColumnOrder(t, "todo", []int{4, 3, 5, 2})
+	for _, tc := range []struct {
+		f        issueFixture
+		path     string
+		old      map[string]json.RawMessage
+		position string
+	}{
+		{f, top, topRow, "1024"}, {f, bottom, bottomRow, "3072"}, {f, far, farRow, "0"},
+		{f, unrelated, unrelatedRow, string(unrelatedRow["position"])},
+		{other, foreign, foreignRow, string(foreignRow["position"])},
+	} {
+		row := tc.f.write(t, "GET", tc.path, "", 200)
+		issueField(t, row, "position", tc.position)
+		issueField(t, row, "updated_at", string(tc.old["updated_at"]))
+		issueField(t, row, "revision", string(tc.old["revision"]))
+	}
+}
+
+func TestMoveTakesWorkspaceRowLock(t *testing.T) {
+	f := newIssueFixture(t)
+	card, _ := f.create(t, `{"title":"Card"}`)
+	f.create(t, `{"title":"Top"}`)
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	tx, err := f.server.Pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(t.Context())
+	var pid int
+	if err := tx.QueryRow(ctx, "SELECT pg_backend_pid() FROM workspaces WHERE id=$1 FOR UPDATE", f.ws).Scan(&pid); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		resp, body := f.request(t, "POST", card+"/move", `{"status_key":"todo"}`)
+		if resp.StatusCode != 200 {
+			t.Errorf("move = %d %s", resp.StatusCode, body)
+		}
+	}()
+	waitForIssueBlocker(t, ctx, f, pid, "workspaces")
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-done:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	f.assertColumnOrder(t, "todo", []int{1, 2})
+}

@@ -274,6 +274,68 @@ func (h *Handler) listIssues(w http.ResponseWriter, r *http.Request) {
 	}{Issues: out, NextCursor: next})
 }
 
+func (h *Handler) moveIssue(w http.ResponseWriter, r *http.Request) {
+	var fields map[string]json.RawMessage
+	if !readJSON(w, r, &fields, func() {
+		writeValidationError(w, "", "expected a JSON object with move fields")
+	}) {
+		return
+	}
+	var in service.IssueMoveInput
+	status, ok := readIssueValue[string](w, "status_key", fields["status_key"])
+	if !ok {
+		return
+	}
+	in.StatusKey = *status
+	for field, raw := range fields {
+		switch field {
+		case "status_key":
+		case "before_id", "after_id":
+			id, ok := readIssueUUID(w, field, raw)
+			if !ok {
+				return
+			}
+			if field == "before_id" {
+				in.BeforeID = issueUUIDPointer(*id)
+			} else {
+				in.AfterID = issueUUIDPointer(*id)
+			}
+		default:
+			writeValidationError(w, field, "unknown move field")
+			return
+		}
+	}
+	ws, _, _ := middleware.WorkspaceFrom(r.Context())
+	result, err := h.issues.Move(r.Context(), ws.ID, chi.URLParam(r, "issue"), in)
+	if err != nil {
+		h.writeIssueError(w, "move issue", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, struct {
+		issueResponse
+		Rebalanced bool `json:"rebalanced"`
+	}{issueResponse: toIssueResponse(result.Issue), Rebalanced: result.Rebalanced})
+}
+
+func (h *Handler) listIssueChildren(w http.ResponseWriter, r *http.Request) {
+	ws, _, _ := middleware.WorkspaceFrom(r.Context())
+	children, truncated, err := h.issues.Children(r.Context(), ws.ID, chi.URLParam(r, "issue"))
+	if err != nil {
+		h.writeIssueError(w, "list issue children", err)
+		return
+	}
+	if truncated {
+		w.Header().Set("X-Baton-Truncated", "true")
+	}
+	out := make([]issueResponse, 0, len(children))
+	for _, row := range children {
+		out = append(out, toIssueResponse(row))
+	}
+	writeJSON(w, http.StatusOK, struct {
+		Issues []issueResponse `json:"issues"`
+	}{Issues: out})
+}
+
 func (h *Handler) writeIssueError(w http.ResponseWriter, action string, err error) {
 	var validation service.ErrValidation
 	var stale service.ErrStaleRevision
@@ -288,6 +350,10 @@ func (h *Handler) writeIssueError(w http.ResponseWriter, action string, err erro
 		writeError(w, http.StatusBadRequest, "not_supported_yet", "agent and squad issue assignees are not supported yet")
 	case errors.Is(err, service.ErrStatusNotInWorkflow):
 		writeError(w, http.StatusConflict, "status_not_in_workflow", err.Error())
+	case errors.Is(err, service.ErrStaleNeighbours):
+		writeError(w, http.StatusConflict, "stale_neighbours", err.Error())
+	case errors.Is(err, service.ErrParentCycle):
+		writeError(w, http.StatusConflict, "parent_cycle", err.Error())
 	case errors.As(err, &stale):
 		type currentIssueText struct {
 			Title       string `json:"title"`

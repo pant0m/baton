@@ -40,7 +40,7 @@ RETURNING *;
 UPDATE issues
 SET title = @title, description = @description, status_key = @status_key, priority = @priority,
     assignee_type = @assignee_type, assignee_id = @assignee_id, project_id = @project_id,
-    start_date = @start_date, due_date = @due_date, position = @position,
+    parent_id = @parent_id, start_date = @start_date, due_date = @due_date, position = @position,
     revision = revision + CASE WHEN title <> @title OR description <> @description THEN 1 ELSE 0 END,
     updated_at = @updated_at
 WHERE workspace_id = @workspace_id AND id = @id
@@ -125,3 +125,45 @@ SELECT sqlc.embed(i), page.sort_primary, page.sort_value, page.sort_position,
         WHERE c.workspace_id = i.workspace_id AND c.parent_id = i.id AND s.category IN ('done', 'closed')) AS sub_issue_done_count
 FROM page JOIN issues i ON i.workspace_id = page.workspace_id AND i.id = page.id
 ORDER BY page.sort_primary, page.sort_value, page.sort_position, page.id;
+
+-- name: IssueColumnPositions :many
+SELECT id, position FROM issues
+WHERE workspace_id = @workspace_id AND status_key = @status_key
+ORDER BY position, created_at DESC, id;
+
+-- name: LockIssueSet :many
+SELECT id FROM issues
+WHERE workspace_id = @workspace_id AND id = ANY(@ids::uuid[])
+ORDER BY id FOR UPDATE;
+
+-- name: RebalanceIssueColumn :exec
+UPDATE issues i SET position = (slot.number - 1) * 1024
+FROM unnest(@ordered_ids::uuid[]) WITH ORDINALITY AS slot(id, number)
+WHERE i.workspace_id = @workspace_id AND i.status_key = @status_key
+    AND i.id = slot.id AND i.id <> @moved_id;
+
+-- name: MoveIssue :one
+UPDATE issues
+SET status_key = @status_key, position = @position, assignee_type = @assignee_type,
+    assignee_id = @assignee_id, updated_at = @updated_at
+WHERE workspace_id = @workspace_id AND id = @id
+RETURNING *;
+
+-- name: WouldCreateIssueParentCycle :one
+WITH RECURSIVE ancestors AS (
+    SELECT p.id, p.parent_id FROM issues p WHERE p.workspace_id = @workspace_id AND p.id = @parent_id::uuid
+    UNION
+    SELECT i.id, i.parent_id FROM issues i JOIN ancestors a ON i.id = a.parent_id
+    WHERE i.workspace_id = @workspace_id
+)
+SELECT EXISTS (SELECT 1 FROM ancestors WHERE id = @issue_id::uuid);
+
+-- name: ListIssueChildren :many
+SELECT sqlc.embed(i),
+    (SELECT count(*) FROM issues c WHERE c.workspace_id = i.workspace_id AND c.parent_id = i.id) AS sub_issue_count,
+    (SELECT count(*) FROM issues c JOIN issue_statuses s ON s.workspace_id = c.workspace_id AND s.key = c.status_key
+        WHERE c.workspace_id = i.workspace_id AND c.parent_id = i.id AND s.category IN ('done', 'closed')) AS sub_issue_done_count
+FROM issues i
+WHERE i.workspace_id = @workspace_id AND i.parent_id = @parent_id
+ORDER BY i.number
+LIMIT @page_size;

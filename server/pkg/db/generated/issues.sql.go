@@ -317,6 +317,42 @@ func (q *Queries) IsStatusUsedByIssue(ctx context.Context, arg IsStatusUsedByIss
 	return exists, err
 }
 
+const issueColumnPositions = `-- name: IssueColumnPositions :many
+SELECT id, position FROM issues
+WHERE workspace_id = $1 AND status_key = $2
+ORDER BY position, created_at DESC, id
+`
+
+type IssueColumnPositionsParams struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	StatusKey   string    `json:"status_key"`
+}
+
+type IssueColumnPositionsRow struct {
+	ID       uuid.UUID `json:"id"`
+	Position float64   `json:"position"`
+}
+
+func (q *Queries) IssueColumnPositions(ctx context.Context, arg IssueColumnPositionsParams) ([]IssueColumnPositionsRow, error) {
+	rows, err := q.db.Query(ctx, issueColumnPositions, arg.WorkspaceID, arg.StatusKey)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []IssueColumnPositionsRow{}
+	for rows.Next() {
+		var i IssueColumnPositionsRow
+		if err := rows.Scan(&i.ID, &i.Position); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const issuePositionAtTop = `-- name: IssuePositionAtTop :one
 SELECT COALESCE(min(position) - 1024, 0)::double precision AS position
 FROM issues WHERE workspace_id = $1 AND status_key = $2
@@ -332,6 +368,71 @@ func (q *Queries) IssuePositionAtTop(ctx context.Context, arg IssuePositionAtTop
 	var position float64
 	err := row.Scan(&position)
 	return position, err
+}
+
+const listIssueChildren = `-- name: ListIssueChildren :many
+SELECT i.id, i.workspace_id, i.number, i.title, i.description, i.status_key, i.priority, i.assignee_type, i.assignee_id, i.creator_type, i.creator_id, i.project_id, i.parent_id, i.start_date, i.due_date, i.position, i.revision, i.created_at, i.updated_at,
+    (SELECT count(*) FROM issues c WHERE c.workspace_id = i.workspace_id AND c.parent_id = i.id) AS sub_issue_count,
+    (SELECT count(*) FROM issues c JOIN issue_statuses s ON s.workspace_id = c.workspace_id AND s.key = c.status_key
+        WHERE c.workspace_id = i.workspace_id AND c.parent_id = i.id AND s.category IN ('done', 'closed')) AS sub_issue_done_count
+FROM issues i
+WHERE i.workspace_id = $1 AND i.parent_id = $2
+ORDER BY i.number
+LIMIT $3
+`
+
+type ListIssueChildrenParams struct {
+	WorkspaceID uuid.UUID   `json:"workspace_id"`
+	ParentID    pgtype.UUID `json:"parent_id"`
+	PageSize    int32       `json:"page_size"`
+}
+
+type ListIssueChildrenRow struct {
+	Issue             Issue `json:"issue"`
+	SubIssueCount     int64 `json:"sub_issue_count"`
+	SubIssueDoneCount int64 `json:"sub_issue_done_count"`
+}
+
+func (q *Queries) ListIssueChildren(ctx context.Context, arg ListIssueChildrenParams) ([]ListIssueChildrenRow, error) {
+	rows, err := q.db.Query(ctx, listIssueChildren, arg.WorkspaceID, arg.ParentID, arg.PageSize)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListIssueChildrenRow{}
+	for rows.Next() {
+		var i ListIssueChildrenRow
+		if err := rows.Scan(
+			&i.Issue.ID,
+			&i.Issue.WorkspaceID,
+			&i.Issue.Number,
+			&i.Issue.Title,
+			&i.Issue.Description,
+			&i.Issue.StatusKey,
+			&i.Issue.Priority,
+			&i.Issue.AssigneeType,
+			&i.Issue.AssigneeID,
+			&i.Issue.CreatorType,
+			&i.Issue.CreatorID,
+			&i.Issue.ProjectID,
+			&i.Issue.ParentID,
+			&i.Issue.StartDate,
+			&i.Issue.DueDate,
+			&i.Issue.Position,
+			&i.Issue.Revision,
+			&i.Issue.CreatedAt,
+			&i.Issue.UpdatedAt,
+			&i.SubIssueCount,
+			&i.SubIssueDoneCount,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listIssues = `-- name: ListIssues :many
@@ -535,6 +636,37 @@ func (q *Queries) LockIssueForWrite(ctx context.Context, arg LockIssueForWritePa
 	return i, err
 }
 
+const lockIssueSet = `-- name: LockIssueSet :many
+SELECT id FROM issues
+WHERE workspace_id = $1 AND id = ANY($2::uuid[])
+ORDER BY id FOR UPDATE
+`
+
+type LockIssueSetParams struct {
+	WorkspaceID uuid.UUID   `json:"workspace_id"`
+	Ids         []uuid.UUID `json:"ids"`
+}
+
+func (q *Queries) LockIssueSet(ctx context.Context, arg LockIssueSetParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, lockIssueSet, arg.WorkspaceID, arg.Ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []uuid.UUID{}
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const lockProjectIssues = `-- name: LockProjectIssues :many
 SELECT id FROM issues WHERE workspace_id = $1 AND project_id = $2
 ORDER BY id FOR UPDATE
@@ -565,6 +697,59 @@ func (q *Queries) LockProjectIssues(ctx context.Context, arg LockProjectIssuesPa
 	return items, nil
 }
 
+const moveIssue = `-- name: MoveIssue :one
+UPDATE issues
+SET status_key = $1, position = $2, assignee_type = $3,
+    assignee_id = $4, updated_at = $5
+WHERE workspace_id = $6 AND id = $7
+RETURNING id, workspace_id, number, title, description, status_key, priority, assignee_type, assignee_id, creator_type, creator_id, project_id, parent_id, start_date, due_date, position, revision, created_at, updated_at
+`
+
+type MoveIssueParams struct {
+	StatusKey    string      `json:"status_key"`
+	Position     float64     `json:"position"`
+	AssigneeType pgtype.Text `json:"assignee_type"`
+	AssigneeID   pgtype.UUID `json:"assignee_id"`
+	UpdatedAt    time.Time   `json:"updated_at"`
+	WorkspaceID  uuid.UUID   `json:"workspace_id"`
+	ID           uuid.UUID   `json:"id"`
+}
+
+func (q *Queries) MoveIssue(ctx context.Context, arg MoveIssueParams) (Issue, error) {
+	row := q.db.QueryRow(ctx, moveIssue,
+		arg.StatusKey,
+		arg.Position,
+		arg.AssigneeType,
+		arg.AssigneeID,
+		arg.UpdatedAt,
+		arg.WorkspaceID,
+		arg.ID,
+	)
+	var i Issue
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.Number,
+		&i.Title,
+		&i.Description,
+		&i.StatusKey,
+		&i.Priority,
+		&i.AssigneeType,
+		&i.AssigneeID,
+		&i.CreatorType,
+		&i.CreatorID,
+		&i.ProjectID,
+		&i.ParentID,
+		&i.StartDate,
+		&i.DueDate,
+		&i.Position,
+		&i.Revision,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const nextIssueNumber = `-- name: NextIssueNumber :one
 UPDATE workspaces SET issue_counter = issue_counter + 1
 WHERE id = $1
@@ -578,14 +763,38 @@ func (q *Queries) NextIssueNumber(ctx context.Context, workspaceID uuid.UUID) (i
 	return issue_counter, err
 }
 
+const rebalanceIssueColumn = `-- name: RebalanceIssueColumn :exec
+UPDATE issues i SET position = (slot.number - 1) * 1024
+FROM unnest($4::uuid[]) WITH ORDINALITY AS slot(id, number)
+WHERE i.workspace_id = $1 AND i.status_key = $2
+    AND i.id = slot.id AND i.id <> $3
+`
+
+type RebalanceIssueColumnParams struct {
+	WorkspaceID uuid.UUID   `json:"workspace_id"`
+	StatusKey   string      `json:"status_key"`
+	MovedID     uuid.UUID   `json:"moved_id"`
+	OrderedIds  []uuid.UUID `json:"ordered_ids"`
+}
+
+func (q *Queries) RebalanceIssueColumn(ctx context.Context, arg RebalanceIssueColumnParams) error {
+	_, err := q.db.Exec(ctx, rebalanceIssueColumn,
+		arg.WorkspaceID,
+		arg.StatusKey,
+		arg.MovedID,
+		arg.OrderedIds,
+	)
+	return err
+}
+
 const updateIssue = `-- name: UpdateIssue :one
 UPDATE issues
 SET title = $1, description = $2, status_key = $3, priority = $4,
     assignee_type = $5, assignee_id = $6, project_id = $7,
-    start_date = $8, due_date = $9, position = $10,
+    parent_id = $8, start_date = $9, due_date = $10, position = $11,
     revision = revision + CASE WHEN title <> $1 OR description <> $2 THEN 1 ELSE 0 END,
-    updated_at = $11
-WHERE workspace_id = $12 AND id = $13
+    updated_at = $12
+WHERE workspace_id = $13 AND id = $14
 RETURNING id, workspace_id, number, title, description, status_key, priority, assignee_type, assignee_id, creator_type, creator_id, project_id, parent_id, start_date, due_date, position, revision, created_at, updated_at
 `
 
@@ -597,6 +806,7 @@ type UpdateIssueParams struct {
 	AssigneeType pgtype.Text `json:"assignee_type"`
 	AssigneeID   pgtype.UUID `json:"assignee_id"`
 	ProjectID    pgtype.UUID `json:"project_id"`
+	ParentID     pgtype.UUID `json:"parent_id"`
 	StartDate    pgtype.Date `json:"start_date"`
 	DueDate      pgtype.Date `json:"due_date"`
 	Position     float64     `json:"position"`
@@ -614,6 +824,7 @@ func (q *Queries) UpdateIssue(ctx context.Context, arg UpdateIssueParams) (Issue
 		arg.AssigneeType,
 		arg.AssigneeID,
 		arg.ProjectID,
+		arg.ParentID,
 		arg.StartDate,
 		arg.DueDate,
 		arg.Position,
@@ -644,4 +855,27 @@ func (q *Queries) UpdateIssue(ctx context.Context, arg UpdateIssueParams) (Issue
 		&i.UpdatedAt,
 	)
 	return i, err
+}
+
+const wouldCreateIssueParentCycle = `-- name: WouldCreateIssueParentCycle :one
+WITH RECURSIVE ancestors AS (
+    SELECT p.id, p.parent_id FROM issues p WHERE p.workspace_id = $2 AND p.id = $3::uuid
+    UNION
+    SELECT i.id, i.parent_id FROM issues i JOIN ancestors a ON i.id = a.parent_id
+    WHERE i.workspace_id = $2
+)
+SELECT EXISTS (SELECT 1 FROM ancestors WHERE id = $1::uuid)
+`
+
+type WouldCreateIssueParentCycleParams struct {
+	IssueID     uuid.UUID `json:"issue_id"`
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	ParentID    uuid.UUID `json:"parent_id"`
+}
+
+func (q *Queries) WouldCreateIssueParentCycle(ctx context.Context, arg WouldCreateIssueParentCycleParams) (bool, error) {
+	row := q.db.QueryRow(ctx, wouldCreateIssueParentCycle, arg.IssueID, arg.WorkspaceID, arg.ParentID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
 }

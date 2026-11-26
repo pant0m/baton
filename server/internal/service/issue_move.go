@@ -1,0 +1,154 @@
+package service
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
+	db "baton/server/pkg/db/generated"
+)
+
+var ErrStaleNeighbours = errors.New("neighbours no longer identify a slot in the target column")
+
+type IssueMoveInput struct {
+	StatusKey         string
+	BeforeID, AfterID *uuid.UUID
+}
+
+type IssueMoveResult struct {
+	Issue      Issue
+	Rebalanced bool
+}
+
+func (s *IssueService) Move(ctx context.Context, wsID uuid.UUID, ref string, in IssueMoveInput) (IssueMoveResult, error) {
+	var result IssueMoveResult
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		q := s.queries.WithTx(tx)
+		if err := lockIssueWorkspace(ctx, q, wsID); err != nil {
+			return err
+		}
+		workspace, err := issueWorkspace(ctx, q, wsID)
+		if err != nil {
+			return err
+		}
+		row, err := LoadIssue(ctx, q, workspace, ref)
+		if err != nil {
+			return err
+		}
+		target, step, _, err := s.issueUpdateStatus(ctx, tx, q, row, IssueInput{StatusKey: &in.StatusKey})
+		if err != nil {
+			return err
+		}
+		column, err := q.IssueColumnPositions(ctx, db.IssueColumnPositionsParams{WorkspaceID: wsID, StatusKey: target})
+		if err != nil {
+			return fmt.Errorf("read issue column: %w", err)
+		}
+		current := issueColumnIndex(column, row.ID)
+		if current >= 0 {
+			column = slices.Delete(column, current, current+1)
+		}
+		slot, err := issueMoveSlot(column, in)
+		if err != nil {
+			return err
+		}
+
+		ids := []uuid.UUID{row.ID}
+		var before, after *float64
+		if slot > 0 {
+			before = &column[slot-1].Position
+			ids = append(ids, column[slot-1].ID)
+		}
+		if slot < len(column) {
+			after = &column[slot].Position
+			ids = append(ids, column[slot].ID)
+		}
+		position, fits := Between(before, after)
+		rebalance := current != slot && !fits
+		if rebalance {
+			ids = make([]uuid.UUID, 1, len(column)+1)
+			ids[0] = row.ID
+			for _, card := range column {
+				ids = append(ids, card.ID)
+			}
+		}
+		if _, err := q.LockIssueSet(ctx, db.LockIssueSetParams{WorkspaceID: wsID, Ids: ids}); err != nil {
+			return fmt.Errorf("lock issues for move: %w", err)
+		}
+		// Plain PATCH can edit the assignee while the workspace lock is held.
+		row, err = q.GetIssue(ctx, db.GetIssueParams{WorkspaceID: wsID, ID: row.ID})
+		if err != nil {
+			return issueLookupError("read locked issue for move", err)
+		}
+		if current != slot {
+			if rebalance {
+				position, err = rebalanceIssueColumn(ctx, q, wsID, target, column, row.ID, slot)
+				if err != nil {
+					return err
+				}
+			}
+			statusChanged := target != row.StatusKey
+			row.StatusKey = target
+			if err := s.applyHandoff(ctx, q, &row, step, HandoffInput{StatusChanged: statusChanged}); err != nil {
+				return err
+			}
+			row, err = q.MoveIssue(ctx, db.MoveIssueParams{
+				WorkspaceID: wsID, ID: row.ID, StatusKey: target, Position: position,
+				AssigneeType: row.AssigneeType, AssigneeID: row.AssigneeID, UpdatedAt: s.now(),
+			})
+			if err != nil {
+				return fmt.Errorf("move issue: %w", err)
+			}
+		}
+		issue, err := readIssueDetails(ctx, q, workspace.IssuePrefix, row)
+		if err == nil {
+			result = IssueMoveResult{Issue: issue, Rebalanced: rebalance}
+		}
+		return err
+	})
+	return result, err
+}
+
+func issueColumnIndex(column []db.IssueColumnPositionsRow, id uuid.UUID) int {
+	return slices.IndexFunc(column, func(card db.IssueColumnPositionsRow) bool { return card.ID == id })
+}
+
+func issueMoveSlot(column []db.IssueColumnPositionsRow, in IssueMoveInput) (int, error) {
+	slot := 0
+	if in.BeforeID != nil {
+		index := issueColumnIndex(column, *in.BeforeID)
+		if index < 0 {
+			return 0, ErrStaleNeighbours
+		}
+		slot = index + 1
+	}
+	if in.AfterID != nil {
+		index := issueColumnIndex(column, *in.AfterID)
+		if index < 0 || (in.BeforeID != nil && index != slot) {
+			return 0, ErrStaleNeighbours
+		}
+		slot = index
+	}
+	return slot, nil
+}
+
+// rebalanceIssueColumn requires the workspace, target status and affected issues to be locked.
+func rebalanceIssueColumn(ctx context.Context, q *db.Queries, wsID uuid.UUID, statusKey string, column []db.IssueColumnPositionsRow, movedID uuid.UUID, slot int) (float64, error) {
+	ordered := make([]uuid.UUID, len(column)+1)
+	ordered[slot] = movedID
+	for i, card := range column[:slot] {
+		ordered[i] = card.ID
+	}
+	for i, card := range column[slot:] {
+		ordered[slot+1+i] = card.ID
+	}
+	if err := q.RebalanceIssueColumn(ctx, db.RebalanceIssueColumnParams{
+		WorkspaceID: wsID, StatusKey: statusKey, OrderedIds: ordered, MovedID: movedID,
+	}); err != nil {
+		return 0, fmt.Errorf("rebalance issue column: %w", err)
+	}
+	return float64(slot) * issuePositionStep, nil
+}

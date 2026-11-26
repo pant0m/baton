@@ -185,9 +185,6 @@ func (s *IssueService) Create(ctx context.Context, wsID uuid.UUID, actor Actor, 
 }
 
 func (s *IssueService) Update(ctx context.Context, wsID uuid.UUID, ref string, in IssueInput) (Issue, error) {
-	if in.ParentID != nil {
-		return Issue{}, ErrValidation{Field: "parent_id", Message: "changing an issue's parent is not supported"}
-	}
 	if err := validateIssueInput(&in); err != nil {
 		return Issue{}, err
 	}
@@ -227,9 +224,9 @@ func (s *IssueService) Update(ctx context.Context, wsID uuid.UUID, ref string, i
 				return err
 			}
 		}
-		row, err := q.LockIssueForWrite(ctx, db.LockIssueForWriteParams{WorkspaceID: wsID, ID: before.ID})
+		row, err := lockIssueForUpdate(ctx, q, before, in.ParentID)
 		if err != nil {
-			return issueLookupError("lock issue for update", err)
+			return err
 		}
 		// A concurrent move can turn an echoed field into a change. Retry in lock order.
 		if !lockWorkspace && changesPlacement(row) {
@@ -256,13 +253,17 @@ func (s *IssueService) Update(ctx context.Context, wsID uuid.UUID, ref string, i
 				}
 			}
 		}
+		if in.ParentID != nil {
+			row.ParentID = *in.ParentID
+		}
 		if err := s.applyHandoff(ctx, q, &row, step, HandoffInput{StatusChanged: changed, SetsAssignee: in.SetAssignee, ChangesProject: movesProject}); err != nil {
 			return err
 		}
 		updated, err := q.UpdateIssue(ctx, db.UpdateIssueParams{
 			WorkspaceID: wsID, ID: row.ID, Title: row.Title, Description: row.Description,
 			StatusKey: row.StatusKey, Priority: row.Priority, AssigneeType: row.AssigneeType, AssigneeID: row.AssigneeID,
-			ProjectID: row.ProjectID, StartDate: row.StartDate, DueDate: row.DueDate, Position: row.Position, UpdatedAt: s.now(),
+			ProjectID: row.ProjectID, ParentID: row.ParentID, StartDate: row.StartDate, DueDate: row.DueDate,
+			Position: row.Position, UpdatedAt: s.now(),
 		})
 		if err != nil {
 			return fmt.Errorf("update issue: %w", err)
@@ -271,7 +272,7 @@ func (s *IssueService) Update(ctx context.Context, wsID uuid.UUID, ref string, i
 		return err
 	}
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		return update(tx, false)
+		return update(tx, in.ParentID != nil)
 	})
 	if errors.Is(err, errIssuePlacementChanged) {
 		err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {

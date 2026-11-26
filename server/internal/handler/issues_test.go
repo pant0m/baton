@@ -197,17 +197,16 @@ func TestIdentifierAndUUIDBothResolve(t *testing.T) {
 
 func TestPartialUpdateAndNullClears(t *testing.T) {
 	f := newIssueFixture(t)
+	parent, _ := f.create(t, `{"title":"Parent"}`)
 	project, _ := f.projectFixture.create(t, `{"name":"P"}`)
 	_, member := f.member(t, f.ws, "issue-member@x.com", "member")
-	path, _ := f.create(t, fmt.Sprintf(`{"title":"First","description":"Original","project_id":"%s","start_date":"2026-11-27","due_date":"2026-12-01","assignee":{"type":"member","id":"%s"}}`, project[1:], member))
-	row := f.write(t, "PATCH", path, `{"title":"New","start_date":null,"due_date":null,"assignee":null,"project_id":null}`, 200)
-	for _, key := range []string{"start_date", "due_date", "assignee", "project_id"} {
+	path, _ := f.create(t, fmt.Sprintf(`{"title":"First","description":"Original","project_id":"%s","parent_id":"%s","start_date":"2026-11-27","due_date":"2026-12-01","assignee":{"type":"member","id":"%s"}}`, project[1:], parent[1:], member))
+	row := f.write(t, "PATCH", path, `{"title":"New","start_date":null,"due_date":null,"assignee":null,"project_id":null,"parent_id":null}`, 200)
+	for _, key := range []string{"start_date", "due_date", "assignee", "project_id", "parent_id"} {
 		issueField(t, row, key, "null")
 	}
 	issueField(t, row, "title", `"New"`)
 	issueField(t, row, "description", `"Original"`)
-	resp, body := f.request(t, "PATCH", path, `{"parent_id":null}`)
-	assertStatusError(t, resp, body, 400, "validation", "parent_id")
 }
 
 func TestStaleRevisionIsRejected(t *testing.T) {
