@@ -31,6 +31,20 @@ func (c *Connection) stop() {
 	}
 }
 
+// enqueue is called with the hub lock held.
+func (c *Connection) enqueue(frame []byte) {
+	if c.stopping {
+		return
+	}
+	select {
+	case c.send <- frame:
+	default:
+		// Keep the reservation until the socket is closed so the cap
+		// still counts a dropped connection with a write in progress.
+		c.stop()
+	}
+}
+
 func (c *Connection) Release() {
 	c.hub.mu.Lock()
 	defer c.hub.mu.Unlock()
@@ -75,7 +89,11 @@ func (c *Connection) Serve(ctx context.Context, socket *websocket.Conn, expires 
 }
 
 func (c *Connection) write(ctx context.Context, socket *websocket.Conn, expires time.Time, now func() time.Time, stop <-chan struct{}) {
-	ping := time.NewTicker(pingInterval)
+	heartbeat, err := (Event{Type: "ping", WorkspaceID: c.workspaceID, Payload: struct{}{}}).Encode()
+	if err != nil {
+		return
+	}
+	ping := time.NewTicker(c.hub.pingInterval)
 	defer ping.Stop()
 	var expiry <-chan time.Time
 	var timer *time.Timer
@@ -115,6 +133,9 @@ func (c *Connection) write(ctx context.Context, socket *websocket.Conn, expires 
 			if err := socket.WriteControl(websocket.PingMessage, nil, time.Now().Add(writeTimeout)); err != nil {
 				return
 			}
+			c.hub.mu.Lock()
+			c.enqueue(heartbeat)
+			c.hub.mu.Unlock()
 		case frame := <-c.send:
 			select {
 			case <-c.done:

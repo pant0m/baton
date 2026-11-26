@@ -136,3 +136,53 @@ func TestSlowConsumerSocketClosesAndReleasesReservation(t *testing.T) {
 		time.Sleep(time.Millisecond)
 	}
 }
+
+func TestHeartbeatRepeatsUntilConnectionCloses(t *testing.T) {
+	for _, closeBy := range []string{"client", "hub"} {
+		t.Run(closeBy, func(t *testing.T) {
+			h := NewHub()
+			h.pingInterval = 20 * time.Millisecond
+			workspace := uuid.New()
+			c := reserve(t, h, workspace, uuid.New())
+			stopped := make(chan struct{})
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				defer close(stopped)
+				upgrader := websocket.Upgrader{}
+				socket, err := upgrader.Upgrade(w, r, nil)
+				if err != nil {
+					return
+				}
+				c.Serve(r.Context(), socket, time.Time{}, time.Now)
+			}))
+			defer server.Close()
+			defer h.Close()
+
+			client, _, err := websocket.DefaultDialer.DialContext(t.Context(), "ws"+strings.TrimPrefix(server.URL, "http"), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer client.Close()
+			_ = client.SetReadDeadline(time.Now().Add(time.Second))
+			want := `{"type":"ping","workspace_id":"` + workspace.String() + `","actor":null,"payload":{}}`
+			for range 2 {
+				kind, frame, err := client.ReadMessage()
+				if err != nil || kind != websocket.TextMessage || string(frame) != want {
+					t.Fatalf("heartbeat = (%d, %s, %v), want text %s", kind, frame, err, want)
+				}
+			}
+			if closeBy == "hub" {
+				h.Close()
+			} else {
+				client.Close()
+			}
+			select {
+			case <-stopped:
+			case <-time.After(time.Second):
+				t.Fatal("connection did not finish serving after close")
+			}
+			if n := h.Count(); n != 0 {
+				t.Fatalf("connections after close = %d, want 0", n)
+			}
+		})
+	}
+}

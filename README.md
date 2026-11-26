@@ -21,7 +21,8 @@ openssl rand -hex 32
 
 如果服务端的 `8080` 或网页的 `3000` 已被占用，分别在 `.env` 中设置 `BATON_PORT` 和 `BATON_WEB_PORT`。改动网页端口后，将 `BATON_APP_URL` 也设为对应的网址，例如 `http://127.0.0.1:3001`。
 
-看板和任务页面通过 WebSocket 接收已提交的工作区变更，断线重连后会重新查询数据。
+看板和任务页面通过 WebSocket 接收已提交的工作区变更，断线重连后会重新查询数据。实时通道每 30 秒发送一次心跳。
+页面默认连接自身来源下的 `/api/realtime`，如果前置代理不转发 WebSocket 升级请求，可通过 `NEXT_PUBLIC_BATON_REALTIME_URL` 指定实时端点的绝对 `ws://` 或 `wss://` 地址。
 `BATON_ALLOWED_ORIGINS` 可用逗号分隔列出额外允许连接 WebSocket 的网页来源，每项包括协议、主机和可选端口。
 
 附件保存在 `BATON_STORAGE_DIR` 指定的目录，默认是服务端启动目录下的 `./data/storage`。请将该目录与 PostgreSQL 数据库一起备份。

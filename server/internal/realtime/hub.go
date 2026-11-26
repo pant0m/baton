@@ -3,6 +3,7 @@ package realtime
 import (
 	"errors"
 	"sync"
+	"time"
 
 	"github.com/google/uuid"
 )
@@ -16,14 +17,15 @@ const connectionLimit = 20
 const queueSize = 64
 
 type Hub struct {
-	mu         sync.Mutex
-	closed     bool
-	workspaces map[uuid.UUID]map[uuid.UUID]map[*Connection]struct{}
-	running    sync.WaitGroup
+	pingInterval time.Duration
+	mu           sync.Mutex
+	closed       bool
+	workspaces   map[uuid.UUID]map[uuid.UUID]map[*Connection]struct{}
+	running      sync.WaitGroup
 }
 
 func NewHub() *Hub {
-	return &Hub{workspaces: make(map[uuid.UUID]map[uuid.UUID]map[*Connection]struct{})}
+	return &Hub{pingInterval: pingInterval, workspaces: make(map[uuid.UUID]map[uuid.UUID]map[*Connection]struct{})}
 }
 
 // Reserve counts pending upgrades toward the cap, including concurrent handshakes.
@@ -60,16 +62,7 @@ func (h *Hub) Publish(workspaceID uuid.UUID, userID *uuid.UUID, frame []byte) {
 			continue
 		}
 		for c := range connections {
-			if c.stopping {
-				continue
-			}
-			select {
-			case c.send <- frame:
-			default:
-				// Keep the reservation until the socket is closed so the cap
-				// still counts a dropped connection with a write in progress.
-				c.stop()
-			}
+			c.enqueue(frame)
 		}
 	}
 }
