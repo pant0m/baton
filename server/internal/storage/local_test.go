@@ -50,7 +50,8 @@ func TestLocalRejectsUnsafeKeys(t *testing.T) {
 		t.Fatal(err)
 	}
 	id := uuid.NewString()
-	for _, key := range []string{"../x", "/abs", "a/b/c", "a/../b", "a\\b", "", id + "/" + id + "/..", id + "/" + "abcd"} {
+	const upper = "ABCDEF01-0000-4000-8000-000000000001"
+	for _, key := range []string{upper + "/" + id, id + "/" + upper, "../x", "/abs", "a/b/c", "a/../b", "a\\b", "", id + "/" + id + "/..", id + "/" + "abcd"} {
 		if _, err := s.Put(t.Context(), key, strings.NewReader("no")); err == nil {
 			t.Errorf("put accepted %q", key)
 		}

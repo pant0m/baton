@@ -54,15 +54,16 @@ func (s *AttachmentService) StartWorker(ctx context.Context) <-chan struct{} {
 
 // SweepOrphans deletes and queues expired unbound uploads in separate batches.
 func (s *AttachmentService) SweepOrphans(ctx context.Context) error {
-	workspaces, err := s.queries.ListAttachmentMaintenanceWorkspaces(ctx)
-	if err != nil {
-		return fmt.Errorf("list attachment maintenance workspaces: %w", err)
-	}
 	now := s.now()
+	cutoff := now.Add(-24 * time.Hour)
+	workspaces, err := s.queries.ListOrphanAttachmentWorkspaces(ctx, cutoff)
+	if err != nil {
+		return fmt.Errorf("list workspaces with expired attachments: %w", err)
+	}
 	for _, wsID := range workspaces {
 		for {
 			count, err := s.queries.SweepOrphanAttachments(ctx, db.SweepOrphanAttachmentsParams{
-				WorkspaceID: wsID, Cutoff: now.Add(-24 * time.Hour), CreatedAt: now, BatchSize: attachmentBatchSize,
+				WorkspaceID: wsID, Cutoff: cutoff, CreatedAt: now, BatchSize: attachmentBatchSize,
 			})
 			if err != nil {
 				return fmt.Errorf("queue orphan attachment files: %w", err)
@@ -77,9 +78,9 @@ func (s *AttachmentService) SweepOrphans(ctx context.Context) error {
 
 // Drain deletes queued files after commit. A failed removal remains queued for a later run.
 func (s *AttachmentService) Drain(ctx context.Context) error {
-	workspaces, err := s.queries.ListAttachmentMaintenanceWorkspaces(ctx)
+	workspaces, err := s.queries.ListAttachmentDeletionWorkspaces(ctx)
 	if err != nil {
-		return fmt.Errorf("list attachment maintenance workspaces: %w", err)
+		return fmt.Errorf("list workspaces with attachment file deletions: %w", err)
 	}
 	for _, wsID := range workspaces {
 		params := db.ListAttachmentFileDeletionsParams{WorkspaceID: wsID, BatchSize: attachmentBatchSize}

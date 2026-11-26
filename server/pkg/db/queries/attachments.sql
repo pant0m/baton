@@ -65,8 +65,13 @@ WITH locked AS MATERIALIZED (
 INSERT INTO attachment_file_deletions (id, workspace_id, storage_key, created_at)
 SELECT removed.id, removed.workspace_id, removed.storage_key, @created_at FROM removed;
 
--- name: ListAttachmentMaintenanceWorkspaces :many
-SELECT id FROM workspaces ORDER BY id;
+-- name: ListOrphanAttachmentWorkspaces :many
+SELECT DISTINCT workspace_id FROM attachments
+WHERE issue_id IS NULL AND created_at < @cutoff
+ORDER BY workspace_id;
+
+-- name: ListAttachmentDeletionWorkspaces :many
+SELECT DISTINCT workspace_id FROM attachment_file_deletions ORDER BY workspace_id;
 
 -- name: ListAttachmentFileDeletions :many
 SELECT * FROM attachment_file_deletions

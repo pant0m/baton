@@ -3,10 +3,13 @@ package storage
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"syscall"
 
 	"github.com/google/uuid"
 )
@@ -48,11 +51,39 @@ func (s *Local) Put(ctx context.Context, key string, r io.Reader) (int64, error)
 		return 0, err
 	}
 	defer root.Remove(tmp)
-	n, copyErr := io.Copy(file, cancellableReader{ctx, r})
-	if err := errors.Join(copyErr, file.Close(), ctx.Err()); err != nil {
+	n, writeErr := io.Copy(file, cancellableReader{ctx, r})
+	if writeErr == nil && ctx.Err() == nil {
+		if err := file.Sync(); err != nil {
+			writeErr = fmt.Errorf("sync attachment file: %w", err)
+		}
+	}
+	if err := errors.Join(writeErr, file.Close(), ctx.Err()); err != nil {
 		return n, err
 	}
-	return n, root.Rename(tmp, path)
+	if err := root.Rename(tmp, path); err != nil {
+		return n, err
+	}
+	if err := syncAttachmentDirectory(root, ws); err != nil {
+		return n, errors.Join(fmt.Errorf("sync attachment directory: %w", err), root.Remove(path))
+	}
+	return n, nil
+}
+
+func syncAttachmentDirectory(root *os.Root, ws string) error {
+	// Windows does not expose directory fsync through os.File.
+	if runtime.GOOS == "windows" {
+		return nil
+	}
+	dir, err := root.Open(ws)
+	if err != nil {
+		return err
+	}
+	syncErr := dir.Sync()
+	// Some filesystems reject fsync on directory descriptors.
+	if errors.Is(syncErr, syscall.EINVAL) || errors.Is(syncErr, syscall.ENOTSUP) || errors.Is(syncErr, syscall.EOPNOTSUPP) {
+		syncErr = nil
+	}
+	return errors.Join(syncErr, dir.Close())
 }
 
 func (s *Local) Open(ctx context.Context, key string) (io.ReadSeekCloser, error) {
@@ -98,7 +129,7 @@ func localPath(ctx context.Context, key string) (string, string, error) {
 
 func canonicalUUID(value string) bool {
 	id, err := uuid.Parse(value)
-	return err == nil && strings.EqualFold(value, id.String())
+	return err == nil && value == id.String()
 }
 
 type cancellableReader struct {

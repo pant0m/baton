@@ -313,3 +313,48 @@ func TestConcurrentAttachmentFinalizationQueuesAfterReservationRemoval(t *testin
 		t.Fatalf("stat late file after drain: %v", err)
 	}
 }
+
+func TestAttachmentMaintenanceFindsWorkWithoutWorkspaceRow(t *testing.T) {
+	f := newWorkflowFixture(t)
+	q := db.New(f.pool)
+	dir := t.TempDir()
+	files, err := storage.NewLocal(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wsID := uuid.New()
+	actor := service.Actor{Type: "member", ID: f.owner}
+	now := statusClock()
+	uploads := service.NewAttachmentService(f.pool, q, files, func() time.Time { return now.Add(-25 * time.Hour) }, slog.Default())
+	maintenance := service.NewAttachmentService(f.pool, q, files, func() time.Time { return now }, slog.Default())
+	orphan, err := uploads.Upload(t.Context(), wsID, actor, "orphan.txt", strings.NewReader("orphan"), 1000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	deleted, err := uploads.Upload(t.Context(), wsID, actor, "deleted.txt", strings.NewReader("deleted"), 1000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := uploads.Delete(t.Context(), wsID, deleted.ID, actor, "member"); err != nil {
+		t.Fatal(err)
+	}
+	if err := maintenance.SweepOrphans(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	var count int
+	if err := f.pool.QueryRow(t.Context(), "SELECT count(*) FROM attachments WHERE workspace_id=$1", wsID).Scan(&count); err != nil || count != 0 {
+		t.Errorf("attachments after sweep = %d, %v", count, err)
+	}
+	if err := maintenance.Drain(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range []db.Attachment{orphan, deleted} {
+		if _, err := os.Stat(filepath.Join(dir, row.StorageKey)); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("stat %s after drain: %v", row.Filename, err)
+		}
+	}
+	rows, err := q.ListAttachmentFileDeletions(t.Context(), db.ListAttachmentFileDeletionsParams{WorkspaceID: wsID, BatchSize: 10})
+	if err != nil || len(rows) != 0 {
+		t.Fatalf("queued files after drain: %v, %v", rows, err)
+	}
+}

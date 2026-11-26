@@ -171,6 +171,95 @@ func TestUploadRejectsInvalidForms(t *testing.T) {
 	assertStatusError(t, resp, body, 400, "validation", "file")
 }
 
+func TestUploadMultipartPartRules(t *testing.T) {
+	for _, tc := range []struct {
+		name, firstName string
+		boundary        bool
+	}{
+		{"two file parts", "file", true},
+		{"different name before file", "ignored", true},
+		{"missing boundary", "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newProjectFixture(t)
+			var input bytes.Buffer
+			form := multipart.NewWriter(&input)
+			if tc.firstName != "" {
+				part, err := form.CreateFormFile(tc.firstName, "first.txt")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := io.WriteString(part, strings.Repeat("a", 1024)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			part, err := form.CreateFormFile("file", "second.txt")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := io.WriteString(part, "kept"); err != nil {
+				t.Fatal(err)
+			}
+			if err := form.Close(); err != nil {
+				t.Fatal(err)
+			}
+			req, err := http.NewRequestWithContext(t.Context(), "POST", f.server.URL+"/api/attachments", &input)
+			if err != nil {
+				t.Fatal(err)
+			}
+			contentType := "multipart/form-data"
+			if tc.boundary {
+				contentType = form.FormDataContentType()
+			}
+			req.Header.Set("Content-Type", contentType)
+			req.Header.Set("X-Workspace-ID", f.ws.String())
+			req.Header.Set("X-CSRF-Token", f.csrf)
+			resp, body := attachmentRequest(t, f.client, req)
+			want := 0
+			if tc.firstName == "ignored" {
+				row := projectFields(t, resp, body, 201)
+				issueField(t, row, "filename", `"second.txt"`)
+				issueField(t, row, "size", "4")
+				want = 1
+			} else {
+				assertStatusError(t, resp, body, 400, "validation", "file")
+			}
+			var count int
+			if err := f.server.Pool.QueryRow(t.Context(), "SELECT count(*) FROM attachments WHERE workspace_id=$1", f.ws).Scan(&count); err != nil || count != want {
+				t.Fatalf("attachment rows = %d, want %d (error %v)", count, want, err)
+			}
+			files, err := os.ReadDir(filepath.Join(f.server.StorageDir, f.ws.String()))
+			if (err != nil && !errors.Is(err, os.ErrNotExist)) || len(files) != want {
+				t.Fatalf("attachment files = %v, want %d (error %v)", files, want, err)
+			}
+		})
+	}
+}
+
+func TestDownloadSanitisedFilenamesRoundTrip(t *testing.T) {
+	f := newProjectFixture(t)
+	const prefix = "%0d%0a-"
+	for _, tc := range []struct{ name, input, want string }{
+		{"long path with literal percent escapes", "C:\\upload\\" + prefix + strings.Repeat("画", 310), prefix + strings.Repeat("画", 255-len(prefix))},
+		{"bidirectional controls", "photo\u202egnp.exe", "photognp.exe"},
+		{"all bidirectional controls and joiner", "\u061c\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069👩\u200d💻.png", "👩\u200d💻.png"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			id := uploadAttachment(t, f, tc.input, []byte("file"))
+			resp, body := download(t, f, id, "")
+			if resp.StatusCode != 200 || body != "file" {
+				t.Fatalf("download = %d %q", resp.StatusCode, body)
+			}
+			header := resp.Header.Get("Content-Disposition")
+			kind, params, err := mime.ParseMediaType(header)
+			if err != nil || kind != "attachment" || params["filename"] != tc.want ||
+				strings.ContainsAny(header, "\"\\\r\n") || !strings.Contains(header, "filename*=UTF-8''") {
+				t.Errorf("Content-Disposition %q decoded as %q %v (%v), want filename %q", header, kind, params, err, tc.want)
+			}
+		})
+	}
+}
+
 func attachmentRows(t *testing.T, data json.RawMessage) []map[string]json.RawMessage {
 	t.Helper()
 	var rows []map[string]json.RawMessage

@@ -182,6 +182,30 @@ func (q *Queries) GetDownloadableAttachment(ctx context.Context, arg GetDownload
 	return i, err
 }
 
+const listAttachmentDeletionWorkspaces = `-- name: ListAttachmentDeletionWorkspaces :many
+SELECT DISTINCT workspace_id FROM attachment_file_deletions ORDER BY workspace_id
+`
+
+func (q *Queries) ListAttachmentDeletionWorkspaces(ctx context.Context) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, listAttachmentDeletionWorkspaces)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []uuid.UUID{}
+	for rows.Next() {
+		var workspace_id uuid.UUID
+		if err := rows.Scan(&workspace_id); err != nil {
+			return nil, err
+		}
+		items = append(items, workspace_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listAttachmentFileDeletions = `-- name: ListAttachmentFileDeletions :many
 SELECT id, workspace_id, storage_key, created_at FROM attachment_file_deletions
 WHERE workspace_id = $1 AND ($2::uuid IS NULL OR id > $2)
@@ -212,30 +236,6 @@ func (q *Queries) ListAttachmentFileDeletions(ctx context.Context, arg ListAttac
 			return nil, err
 		}
 		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listAttachmentMaintenanceWorkspaces = `-- name: ListAttachmentMaintenanceWorkspaces :many
-SELECT id FROM workspaces ORDER BY id
-`
-
-func (q *Queries) ListAttachmentMaintenanceWorkspaces(ctx context.Context) ([]uuid.UUID, error) {
-	rows, err := q.db.Query(ctx, listAttachmentMaintenanceWorkspaces)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []uuid.UUID{}
-	for rows.Next() {
-		var id uuid.UUID
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		items = append(items, id)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -326,6 +326,32 @@ func (q *Queries) ListIssueAttachments(ctx context.Context, arg ListIssueAttachm
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listOrphanAttachmentWorkspaces = `-- name: ListOrphanAttachmentWorkspaces :many
+SELECT DISTINCT workspace_id FROM attachments
+WHERE issue_id IS NULL AND created_at < $1
+ORDER BY workspace_id
+`
+
+func (q *Queries) ListOrphanAttachmentWorkspaces(ctx context.Context, cutoff time.Time) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, listOrphanAttachmentWorkspaces, cutoff)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []uuid.UUID{}
+	for rows.Next() {
+		var workspace_id uuid.UUID
+		if err := rows.Scan(&workspace_id); err != nil {
+			return nil, err
+		}
+		items = append(items, workspace_id)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

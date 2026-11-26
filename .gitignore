@@ -14,4 +14,5 @@ server/bin/
 test-results/
 playwright-report/
 
-data/
+/data/
+/server/data/
