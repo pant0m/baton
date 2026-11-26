@@ -20,6 +20,7 @@ import (
 
 var (
 	ErrProjectNotFound        = errors.New("project not found")
+	ErrProjectLeadForbidden   = errors.New("only an owner, admin, creator, or current member lead may change the project lead")
 	ErrProjectDeleteForbidden = errors.New("only the creator or a workspace admin can delete a project")
 )
 
@@ -133,7 +134,7 @@ func (s *ProjectService) Create(ctx context.Context, wsID, actor uuid.UUID, in P
 	return project, nil
 }
 
-func (s *ProjectService) Update(ctx context.Context, wsID, id uuid.UUID, in ProjectInput) (Project, error) {
+func (s *ProjectService) Update(ctx context.Context, wsID, id, actor uuid.UUID, role string, in ProjectInput) (Project, error) {
 	if err := validateProjectInput(&in); err != nil {
 		return Project{}, err
 	}
@@ -147,6 +148,10 @@ func (s *ProjectService) Update(ctx context.Context, wsID, id uuid.UUID, in Proj
 		}
 		before := row
 		applyProjectInput(&row, in)
+		if (row.LeadType != before.LeadType || row.LeadID != before.LeadID) &&
+			!canSwitchWorkflow(before, actor, role) && (before.CreatorType != "member" || before.CreatorID != actor) {
+			return ErrProjectLeadForbidden
+		}
 		if err := validateProjectDates(row.StartDate, row.TargetDate); err != nil {
 			return err
 		}

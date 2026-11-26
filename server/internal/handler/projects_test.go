@@ -661,3 +661,52 @@ func TestProjectResponseShape(t *testing.T) {
 		t.Fatalf("project list = %d %s", resp.StatusCode, body)
 	}
 }
+
+func TestProjectLeadChangeAuthorization(t *testing.T) {
+	f := newIssueFixture(t)
+	creator, _ := f.member(t, f.ws, "lead-creator@example.com", "member")
+	lead, leadID := f.member(t, f.ws, "lead-current@example.com", "member")
+	member, memberID := f.member(t, f.ws, "lead-regular@example.com", "member")
+	admin, _ := f.member(t, f.ws, "lead-admin@example.com", "admin")
+	original := fmt.Sprintf(`{"type":"member","id":%q}`, leadID)
+	replacement := fmt.Sprintf(`{"type":"member","id":%q}`, memberID)
+	path, _ := f.projectFixture.create(t, `{"name":"Original","lead":`+original+`}`)
+	target := remapTarget(t, f, replacementWorkflowBody)
+	resp, body := f.projectFixture.request(t, "PUT", path+"/workflow", switchBody(target, "{}"))
+	before := projectFields(t, resp, body, 200)
+	card := projectCard(t, f, path[1:], "todo")
+	resp, body = member.request(t, "PUT", path+"/workflow", `{"workflow_id":null}`)
+	if want := `{"error":{"code":"forbidden","message":"only an owner, admin, or the project's member lead may switch its workflow"}}`; resp.StatusCode != 403 || body != want {
+		t.Fatalf("workflow switch = %d %s, want 403 %s", resp.StatusCode, body, want)
+	}
+	for _, value := range []string{replacement, "null"} {
+		resp, body = member.request(t, "PATCH", path, `{"name":"Denied","lead":`+value+`}`)
+		if want := `{"error":{"code":"forbidden","message":"only an owner, admin, creator, or current member lead may change the project lead"}}`; resp.StatusCode != 403 || body != want {
+			t.Fatalf("lead change = %d %s, want 403 %s", resp.StatusCode, body, want)
+		}
+	}
+	resp, body = f.projectFixture.request(t, "GET", path, "")
+	fields := projectFields(t, resp, body, 200)
+	for _, key := range []string{"lead", "name", "workflow_id", "updated_at"} {
+		if string(fields[key]) != string(before[key]) {
+			t.Errorf("%s changed on refusal: %s", key, fields[key])
+		}
+	}
+	issueField(t, f.write(t, "GET", card, "", 200), "status_key", `"todo"`)
+	for _, input := range []string{`{"name":"Renamed"}`, `{"name":"Renamed again","lead":` + original + `}`} {
+		resp, body = member.request(t, "PATCH", path, input)
+		projectFields(t, resp, body, 200)
+	}
+	for _, kind := range []string{"agent", "squad"} {
+		resp, body = member.request(t, "PATCH", path, fmt.Sprintf(`{"lead":{"type":%q,"id":%q}}`, kind, memberID))
+		assertStatusError(t, resp, body, 400, "not_supported_yet", "")
+	}
+	for _, actor := range []projectFixture{f.projectFixture, admin, creator, lead} {
+		path, _ := creator.create(t, `{"name":"Allowed","lead":`+original+`}`)
+		resp, body := actor.request(t, "PATCH", path, `{"lead":`+replacement+`}`)
+		if got := string(projectFields(t, resp, body, 200)["lead"]); got != replacement {
+			t.Errorf("lead = %s, want %s", got, replacement)
+		}
+	}
+	member.create(t, `{"name":"Self-led","lead":`+replacement+`}`)
+}

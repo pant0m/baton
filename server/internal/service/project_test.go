@@ -104,12 +104,12 @@ func TestProjectInputValidationPrecedesTransaction(t *testing.T) {
 	cancel()
 	id := uuid.New()
 	_, create := s.Create(ctx, f.ws, f.owner, service.ProjectInput{})
-	_, update := s.Update(ctx, f.ws, id, service.ProjectInput{Status: new("bad")})
-	_, dates := s.Update(ctx, f.ws, id, service.ProjectInput{
+	_, update := s.Update(ctx, f.ws, id, f.owner, "owner", service.ProjectInput{Status: new("bad")})
+	_, dates := s.Update(ctx, f.ws, id, f.owner, "owner", service.ProjectInput{
 		StartDate:  &pgtype.Date{Valid: true, Time: statusNow},
 		TargetDate: &pgtype.Date{Valid: true, Time: statusNow.AddDate(0, 0, -1)},
 	})
-	_, lead := s.Update(ctx, f.ws, id, service.ProjectInput{SetLead: true, Lead: &service.ProjectLead{Type: "bad"}})
+	_, lead := s.Update(ctx, f.ws, id, f.owner, "owner", service.ProjectInput{SetLead: true, Lead: &service.ProjectLead{Type: "bad"}})
 	_, add := s.AddResource(ctx, f.ws, id, f.owner, service.AddProjectResourceInput{Kind: "repository"})
 	_, kind := s.UpdateResource(ctx, f.ws, id, uuid.New(), service.UpdateProjectResourceInput{Kind: new("other")})
 	_, patch := s.UpdateResource(ctx, f.ws, id, uuid.New(), service.UpdateProjectResourceInput{Position: new(int32(-1))})

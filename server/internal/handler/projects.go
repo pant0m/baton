@@ -224,8 +224,8 @@ func (h *Handler) updateProject(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	workspace, _, _ := middleware.WorkspaceFrom(r.Context())
-	project, err := h.projects.Update(r.Context(), workspace.ID, id, in)
+	workspace, member, _ := middleware.WorkspaceFrom(r.Context())
+	project, err := h.projects.Update(r.Context(), workspace.ID, id, member.UserID, member.Role, in)
 	if err != nil {
 		h.writeProjectError(w, "update project", err)
 		return
@@ -400,7 +400,7 @@ func (h *Handler) writeProjectError(w http.ResponseWriter, action string, err er
 		writeValidationError(w, validation.Field, validation.Message)
 	case errors.Is(err, service.ErrProjectNotFound), errors.Is(err, service.ErrProjectResourceNotFound):
 		writeError(w, http.StatusNotFound, "not_found", err.Error())
-	case errors.Is(err, service.ErrProjectDeleteForbidden), errors.Is(err, service.ErrProjectWorkflowForbidden):
+	case errors.Is(err, service.ErrProjectDeleteForbidden), errors.Is(err, service.ErrProjectLeadForbidden), errors.Is(err, service.ErrProjectWorkflowForbidden):
 		writeError(w, http.StatusForbidden, "forbidden", err.Error())
 	case errors.Is(err, service.ErrWorkflowNotFound), errors.As(err, &inUse):
 		h.writeWorkflowError(w, action, err)
