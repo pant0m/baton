@@ -24,14 +24,16 @@ type Deps struct {
 }
 
 type Handler struct {
-	deps    Deps
-	account *service.AccountService
+	deps       Deps
+	account    *service.AccountService
+	workspaces *service.WorkspaceService
 }
 
 func New(deps Deps) *Handler {
 	return &Handler{
-		deps:    deps,
-		account: service.NewAccountService(deps.Pool, deps.Queries, deps.Config, deps.Now, deps.Logger),
+		deps:       deps,
+		account:    service.NewAccountService(deps.Pool, deps.Queries, deps.Config, deps.Now, deps.Logger),
+		workspaces: service.NewWorkspaceService(deps.Pool, deps.Queries),
 	}
 }
 
@@ -57,6 +59,14 @@ func (h *Handler) Routes() http.Handler {
 		protected.Post("/api/auth/logout", h.logout)
 		protected.Get("/api/me", h.getMe)
 		protected.Patch("/api/me", h.updateMe)
+		protected.Post("/api/workspaces", h.createWorkspace)
+		protected.Group(func(scoped chi.Router) {
+			scoped.Use(middleware.RequireWorkspace(middleware.WorkspaceDeps{
+				Workspaces: h.workspaces,
+				Logger:     h.deps.Logger,
+			}))
+			scoped.Get("/api/workspace", h.getWorkspace)
+		})
 	})
 	return router
 }

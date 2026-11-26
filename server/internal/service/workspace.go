@@ -1,0 +1,90 @@
+package service
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	db "baton/server/pkg/db/generated"
+)
+
+var ErrSlugTaken = errors.New("workspace slug is already taken")
+
+type CreateWorkspaceInput struct {
+	Name        string
+	Slug        string
+	IssuePrefix string
+}
+
+type WorkspaceService struct {
+	pool    *pgxpool.Pool
+	queries *db.Queries
+}
+
+func NewWorkspaceService(pool *pgxpool.Pool, queries *db.Queries) *WorkspaceService {
+	return &WorkspaceService{pool: pool, queries: queries}
+}
+
+func (s *WorkspaceService) Create(ctx context.Context, userID uuid.UUID, in CreateWorkspaceInput) (db.Workspace, error) {
+	name := strings.TrimSpace(in.Name)
+	if count := utf8.RuneCountInString(name); count < 1 || count > 80 {
+		return db.Workspace{}, ErrValidation{Field: "name", Message: "name must be 1 to 80 characters"}
+	}
+	if !ValidSlug(in.Slug) {
+		return db.Workspace{}, ErrValidation{Field: "slug", Message: "invalid workspace slug"}
+	}
+	prefix := in.IssuePrefix
+	if prefix == "" {
+		prefix = DeriveIssuePrefix(in.Slug)
+	} else if !ValidIssuePrefix(prefix) {
+		return db.Workspace{}, ErrValidation{Field: "issue_prefix", Message: "invalid issue prefix"}
+	}
+
+	var workspace db.Workspace
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		q := s.queries.WithTx(tx)
+		created, err := q.CreateWorkspace(ctx, db.CreateWorkspaceParams{
+			Name: name, Slug: in.Slug, IssuePrefix: prefix,
+		})
+		var pgErr *pgconn.PgError
+		switch {
+		case errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == "workspaces_slug_key":
+			return ErrSlugTaken
+		case err != nil:
+			return fmt.Errorf("insert workspace: %w", err)
+		}
+		if _, err := q.CreateMember(ctx, db.CreateMemberParams{
+			WorkspaceID: created.ID, UserID: userID, Role: "owner",
+		}); err != nil {
+			return fmt.Errorf("insert owner membership: %w", err)
+		}
+		workspace = created
+		return nil
+	})
+	if errors.Is(err, ErrSlugTaken) {
+		return db.Workspace{}, ErrSlugTaken
+	}
+	if err != nil {
+		return db.Workspace{}, fmt.Errorf("create workspace: %w", err)
+	}
+	return workspace, nil
+}
+
+func (s *WorkspaceService) GetForMember(ctx context.Context, workspaceID, userID uuid.UUID) (db.Workspace, db.Member, error) {
+	member, err := s.queries.GetMember(ctx, db.GetMemberParams{WorkspaceID: workspaceID, UserID: userID})
+	if err != nil {
+		return db.Workspace{}, db.Member{}, fmt.Errorf("load workspace membership: %w", err)
+	}
+	workspace, err := s.queries.GetWorkspaceByID(ctx, workspaceID)
+	if err != nil {
+		return db.Workspace{}, db.Member{}, fmt.Errorf("load workspace: %w", err)
+	}
+	return workspace, member, nil
+}

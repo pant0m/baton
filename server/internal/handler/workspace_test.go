@@ -1,0 +1,119 @@
+package handler_test
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"strings"
+	"testing"
+
+	"github.com/google/uuid"
+
+	"baton/server/internal/testutil"
+	db "baton/server/pkg/db/generated"
+)
+
+const createWorkspaceJSON = `{"name":"Acme Inc","slug":"acme-inc"}`
+
+func assertCreateWorkspaceError(t *testing.T, status int, body string, wantStatus int, wantCode, wantField string) {
+	t.Helper()
+	var data struct {
+		Error struct {
+			Code  string
+			Field string
+		}
+	}
+	if err := json.Unmarshal([]byte(body), &data); err != nil || status != wantStatus ||
+		data.Error.Code != wantCode || data.Error.Field != wantField {
+		t.Errorf("POST /api/workspaces = %d %s, want %d %s with field %q", status, body, wantStatus, wantCode, wantField)
+	}
+}
+
+func TestCreateWorkspaceEndpoint(t *testing.T) {
+	server := testutil.NewServer(t)
+	client, csrf := loginClient(t, server)
+	resp, body := authRequest(t, client, server, http.MethodPost, "/api/workspaces", createWorkspaceJSON, csrf)
+	var created struct {
+		ID uuid.UUID
+	}
+	if err := json.Unmarshal([]byte(body), &created); err != nil || resp.StatusCode != http.StatusCreated || created.ID == uuid.Nil {
+		t.Fatalf("POST /api/workspaces = %d %s, want 201 with a workspace ID", resp.StatusCode, body)
+	}
+	want := fmt.Sprintf(`{"id":%q,"name":"Acme Inc","slug":"acme-inc","issue_prefix":"ACM","role":"owner"}`, created.ID.String())
+	checkJSON(t, resp.StatusCode, resp.Header, body, http.StatusCreated, want)
+
+	resp, body = authRequest(t, client, server, http.MethodGet, "/api/me", "", "")
+	var me struct {
+		Workspaces []json.RawMessage
+	}
+	if err := json.Unmarshal([]byte(body), &me); err != nil || resp.StatusCode != http.StatusOK ||
+		len(me.Workspaces) != 1 || string(me.Workspaces[0]) != want {
+		t.Fatalf("GET /api/me = %d %s, want workspace %s", resp.StatusCode, body, want)
+	}
+}
+
+func TestGetWorkspaceUsesMembershipRole(t *testing.T) {
+	server := testutil.NewServer(t)
+	client, _ := loginClient(t, server)
+	q := db.New(server.Pool)
+	user, err := q.GetUserByEmail(t.Context(), "alice@x.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	workspace, err := q.CreateWorkspace(t.Context(), db.CreateWorkspaceParams{
+		Name: "Acme Inc", Slug: "acme-inc", IssuePrefix: "XY",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = q.CreateMember(t.Context(), db.CreateMemberParams{WorkspaceID: workspace.ID, UserID: user.ID, Role: "member"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, server.URL+"/api/workspace", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("X-Workspace-ID", workspace.ID.String())
+	resp, body := performAuthRequest(t, client, req, "")
+	checkJSON(t, resp.StatusCode, resp.Header, body, http.StatusOK,
+		fmt.Sprintf(`{"id":%q,"name":"Acme Inc","slug":"acme-inc","issue_prefix":"XY","role":"member"}`, workspace.ID.String()))
+}
+
+func TestCreateWorkspaceWithoutCSRFIs403(t *testing.T) {
+	server := testutil.NewServer(t)
+	client, _ := loginClient(t, server)
+	resp, body := authRequest(t, client, server, http.MethodPost, "/api/workspaces", createWorkspaceJSON, "")
+	assertCreateWorkspaceError(t, resp.StatusCode, body, http.StatusForbidden, "csrf", "")
+}
+
+func TestTakenSlugIs409(t *testing.T) {
+	server := testutil.NewServer(t)
+	client, csrf := loginClient(t, server)
+	resp, body := authRequest(t, client, server, http.MethodPost, "/api/workspaces", createWorkspaceJSON, csrf)
+	if resp.StatusCode != http.StatusCreated {
+		t.Errorf("first POST /api/workspaces = %d %s, want 201", resp.StatusCode, body)
+	}
+	resp, body = authRequest(t, client, server, http.MethodPost, "/api/workspaces", createWorkspaceJSON, csrf)
+	assertCreateWorkspaceError(t, resp.StatusCode, body, http.StatusConflict, "slug_taken", "")
+}
+
+func TestReservedSlugIs400(t *testing.T) {
+	server := testutil.NewServer(t)
+	client, csrf := loginClient(t, server)
+	resp, body := authRequest(t, client, server, http.MethodPost, "/api/workspaces", `{"name":"Acme","slug":"login"}`, csrf)
+	assertCreateWorkspaceError(t, resp.StatusCode, body, http.StatusBadRequest, "validation", "slug")
+}
+
+func TestCreateWorkspaceRequiresJSONContentType(t *testing.T) {
+	server := testutil.NewServer(t)
+	client, csrf := loginClient(t, server)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, server.URL+"/api/workspaces", strings.NewReader(createWorkspaceJSON))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "text/plain")
+	resp, body := performAuthRequest(t, client, req, csrf)
+	assertCreateWorkspaceError(t, resp.StatusCode, body, http.StatusUnsupportedMediaType, "unsupported_media_type", "")
+}
