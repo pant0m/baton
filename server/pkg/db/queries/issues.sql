@@ -142,7 +142,7 @@ ORDER BY id FOR UPDATE;
 UPDATE issues i SET position = (slot.number - 1) * 1024
 FROM unnest(@ordered_ids::uuid[]) WITH ORDINALITY AS slot(id, number)
 WHERE i.workspace_id = @workspace_id AND i.status_key = @status_key
-    AND i.id = slot.id AND i.id <> @moved_id;
+    AND i.id = slot.id AND i.id IS DISTINCT FROM sqlc.narg(moved_id)::uuid;
 
 -- name: MoveIssue :one
 UPDATE issues

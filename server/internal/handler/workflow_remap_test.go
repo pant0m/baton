@@ -223,6 +223,15 @@ func TestOnlyAdminsOrMemberLeadMaySwitch(t *testing.T) {
 	target := remapTarget(t, f, replacementWorkflowBody)
 	resp, body := regular.request(t, "PUT", project+"/workflow", switchBody(target, "{}"))
 	assertStatusError(t, resp, body, 403, "forbidden", "")
+	projectID := strings.TrimPrefix(project, "/")
+	if _, err := f.server.Pool.Exec(t.Context(), "UPDATE projects SET lead_type = 'agent' WHERE workspace_id = $1 AND id = $2", f.ws, projectID); err != nil {
+		t.Fatal(err)
+	}
+	resp, body = lead.request(t, "PUT", project+"/workflow", switchBody(target, "{}"))
+	assertStatusError(t, resp, body, 403, "forbidden", "")
+	if _, err := f.server.Pool.Exec(t.Context(), "UPDATE projects SET lead_type = 'member' WHERE workspace_id = $1 AND id = $2", f.ws, projectID); err != nil {
+		t.Fatal(err)
+	}
 	for _, actor := range []projectFixture{lead, admin, f.projectFixture} {
 		resp, body := actor.request(t, "PUT", project+"/workflow", switchBody(target, "{}"))
 		projectFields(t, resp, body, 200)
@@ -261,6 +270,8 @@ func TestRemovingAStepOnlyAffectsProjectsUsingTheWorkflow(t *testing.T) {
 	a := projectCard(t, f, project, "in_review")
 	b := projectCard(t, f, other[1:], "in_review")
 	outside := projectCard(t, f, defaultProject[1:], "in_review")
+	otherProject, _ := f.projectWithWorkflow(t, strings.Replace(workflowBody, `"Delivery"`, `"Second workflow"`, 1))
+	otherCard := projectCard(t, f, otherProject, "in_review")
 	loose, _ := f.create(t, `{"title":"Unassigned","status_key":"in_review"}`)
 	update := strings.TrimSuffix(replacementWorkflowBody, "}") + `,"remap":{"in_review":"done"}}`
 	resp, body = workflowRequest(t, f.client, f.server, f.ws, f.csrf, "PUT", "/"+workflow, update)
@@ -268,7 +279,7 @@ func TestRemovingAStepOnlyAffectsProjectsUsingTheWorkflow(t *testing.T) {
 	for _, path := range []string{a, b} {
 		issueField(t, f.write(t, "GET", path, "", 200), "status_key", `"done"`)
 	}
-	for _, path := range []string{outside, loose} {
+	for _, path := range []string{outside, loose, otherCard} {
 		issueField(t, f.write(t, "GET", path, "", 200), "status_key", `"in_review"`)
 	}
 }

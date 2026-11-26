@@ -880,13 +880,13 @@ const rebalanceIssueColumn = `-- name: RebalanceIssueColumn :exec
 UPDATE issues i SET position = (slot.number - 1) * 1024
 FROM unnest($4::uuid[]) WITH ORDINALITY AS slot(id, number)
 WHERE i.workspace_id = $1 AND i.status_key = $2
-    AND i.id = slot.id AND i.id <> $3
+    AND i.id = slot.id AND i.id IS DISTINCT FROM $3::uuid
 `
 
 type RebalanceIssueColumnParams struct {
 	WorkspaceID uuid.UUID   `json:"workspace_id"`
 	StatusKey   string      `json:"status_key"`
-	MovedID     uuid.UUID   `json:"moved_id"`
+	MovedID     pgtype.UUID `json:"moved_id"`
 	OrderedIds  []uuid.UUID `json:"ordered_ids"`
 }
 

@@ -40,6 +40,11 @@ func TestWorkflowRemapRollsBackLateFailureAndReturnsCommittedIDs(t *testing.T) {
 	}
 	switchCard := makeIssue("in_progress")
 	editCard := makeIssue("in_review")
+	makeIssue("todo")
+	makeIssue("done")
+	if _, err := f.pool.Exec(ctx, "UPDATE issues SET position = -1e30 WHERE workspace_id = $1 AND status_key IN ('todo', 'done')", f.ws); err != nil {
+		t.Fatal(err)
+	}
 	assertUnchanged := func(before service.Issue) {
 		t.Helper()
 		row, err := q.GetIssue(ctx, db.GetIssueParams{WorkspaceID: f.ws, ID: before.ID})
@@ -72,7 +77,8 @@ func TestWorkflowRemapRollsBackLateFailureAndReturnsCommittedIDs(t *testing.T) {
 	}
 	switched, err = f.SwitchProjectWorkflow(ctx, f.ws, project.ID, "owner", &target.ID, remap)
 	if err != nil || !switched.Changed || switched.Project.ID != project.ID ||
-		switched.Project.EffectiveWorkflowID != target.ID || !slices.Equal(switched.MovedIssueIDs, []uuid.UUID{switchCard.ID}) {
+		switched.Project.EffectiveWorkflowID != target.ID || !slices.Equal(switched.MovedIssueIDs, []uuid.UUID{switchCard.ID}) ||
+		!slices.Equal(switched.RebalancedStatusKeys, []string{"todo"}) {
 		t.Fatalf("committed switch = %+v, %v", switched, err)
 	}
 
@@ -91,7 +97,8 @@ func TestWorkflowRemapRollsBackLateFailureAndReturnsCommittedIDs(t *testing.T) {
 
 	in.Name = target.Name
 	updated, err = f.UpdateWithRemap(ctx, f.ws, target.ID, in)
-	if err != nil || updated.Workflow.ID != target.ID || !slices.Equal(updated.MovedIssueIDs, []uuid.UUID{editCard.ID}) {
+	if err != nil || updated.Workflow.ID != target.ID || !slices.Equal(updated.MovedIssueIDs, []uuid.UUID{editCard.ID}) ||
+		!slices.Equal(updated.RebalancedStatusKeys, []string{"done"}) {
 		t.Fatalf("committed workflow update = %+v, %v", updated, err)
 	}
 }

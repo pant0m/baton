@@ -16,7 +16,11 @@ const issueActivitiesLimit = 500
 
 type IssueActivityReason string
 
-const IssueActivityReasonProjectMove IssueActivityReason = "project_move"
+const (
+	IssueActivityReasonProjectMove         IssueActivityReason = "project_move"
+	IssueActivityReasonWorkflowSwitch      IssueActivityReason = "workflow_switch"
+	IssueActivityReasonWorkflowStepRemoved IssueActivityReason = "workflow_step_removed"
+)
 
 type IssueActivityContext struct {
 	Handoff      *Actor

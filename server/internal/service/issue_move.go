@@ -159,7 +159,7 @@ func rebalanceIssueColumn(ctx context.Context, q *db.Queries, wsID uuid.UUID, st
 		ordered[slot+1+i] = card.ID
 	}
 	if err := q.RebalanceIssueColumn(ctx, db.RebalanceIssueColumnParams{
-		WorkspaceID: wsID, StatusKey: statusKey, OrderedIds: ordered, MovedID: movedID,
+		WorkspaceID: wsID, StatusKey: statusKey, OrderedIds: ordered, MovedID: issueUUID(movedID),
 	}); err != nil {
 		return 0, fmt.Errorf("rebalance issue column: %w", err)
 	}

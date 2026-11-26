@@ -186,8 +186,9 @@ func (s *WorkflowService) Update(ctx context.Context, wsID, id uuid.UUID, in Wor
 }
 
 type WorkflowUpdateResult struct {
-	Workflow      Workflow
-	MovedIssueIDs []uuid.UUID
+	Workflow             Workflow
+	MovedIssueIDs        []uuid.UUID
+	RebalancedStatusKeys []string
 }
 
 func (s *WorkflowService) UpdateWithRemap(ctx context.Context, wsID, id uuid.UUID, in WorkflowInput) (WorkflowUpdateResult, error) {
@@ -256,7 +257,7 @@ func (s *WorkflowService) UpdateWithRemap(ctx context.Context, wsID, id uuid.UUI
 				if err := sortRemapSources(ctx, q, wsID, required); err != nil {
 					return err
 				}
-				result.MovedIssueIDs, err = moveWorkflowIssues(ctx, q, wsID, projects, required, applicable, now, "workflow_step_removed")
+				result.MovedIssueIDs, result.RebalancedStatusKeys, err = moveWorkflowIssues(ctx, q, wsID, projects, required, applicable, now, IssueActivityReasonWorkflowStepRemoved)
 				if err != nil {
 					return err
 				}
