@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"baton/server/internal/migrations"
@@ -337,28 +338,43 @@ func TestMigrationBackfillsDefaultWorkflows(t *testing.T) {
 	}
 }
 
-func TestConcurrentWorkflowSavesUseTheSameStatusLockOrder(t *testing.T) {
+func TestWorkflowSaveLocksStatusesInAscendingKeyOrder(t *testing.T) {
 	f := newWorkflowFixture(t)
-	start := make(chan struct{})
-	results := make(chan error, 2)
+	in := workflowInput("Ordered", "in_review", "in_progress")
+	workflow := f.create(t, in)
+	keys := []string{"todo", "in_review", "in_progress", "done", "cancelled"}
+	in.Steps = workflowSteps(keys...)
+
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	for _, in := range []service.WorkflowInput{
-		workflowInput("First", "in_review", "in_progress"),
-		workflowInput("Second", "in_progress", "in_review"),
-	} {
-		w := f.create(t, in)
-		slices.Reverse(in.Steps)
-		go func() {
-			<-start
-			_, err := f.Update(ctx, f.ws, w.ID, in)
-			results <- err
-		}()
+	holder, err := f.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
 	}
-	close(start)
-	for range 2 {
-		if err := <-results; err != nil {
-			t.Errorf("concurrent workflow save: %v", err)
+	defer holder.Rollback(context.Background())
+	const lockStatus = `SELECT key FROM issue_statuses WHERE workspace_id = $1 AND key = $2 FOR UPDATE`
+	if err := holder.QueryRow(ctx, lockStatus, f.ws, keys[0]).Scan(new(string)); err != nil {
+		t.Fatalf("lock last status: %v", err)
+	}
+
+	result := make(chan error, 1)
+	go func() {
+		_, err := f.Update(ctx, f.ws, workflow.ID, in)
+		result <- err
+	}()
+	waitForStatusRowLock(t, ctx, f.pool, result)
+
+	for _, key := range keys[1:] {
+		err := f.pool.QueryRow(ctx, lockStatus+" NOWAIT", f.ws, key).Scan(new(string))
+		var pgErr *pgconn.PgError
+		if !errors.As(err, &pgErr) || pgErr.Code != "55P03" {
+			t.Errorf("status %q was not locked by the save before %q: %v", key, keys[0], err)
 		}
+	}
+	if err := holder.Commit(ctx); err != nil {
+		t.Fatalf("release last status: %v", err)
+	}
+	if err := <-result; err != nil {
+		t.Fatalf("save workflow after releasing lock: %v", err)
 	}
 }

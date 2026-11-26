@@ -293,6 +293,10 @@ func TestWorkflowControlCharacters(t *testing.T) {
 				input := strings.Replace(workflowBody, `"status_key":"todo",`, step, 1)
 				resp, body := workflowRequest(t, client, server, wsID, csrf, method, suffix, input)
 				assertStatusError(t, resp, body, http.StatusBadRequest, "validation", field)
+				want := fmt.Sprintf(`{"error":{"code":"validation","message":"status keys must not contain control characters","field":%q}}`, field)
+				if body != want {
+					t.Errorf("%s %s with %q: body = %s, want %s", method, field, invalid, body, want)
+				}
 			}
 		}
 	}
