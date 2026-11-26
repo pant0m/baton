@@ -5,9 +5,9 @@ endif
 
 GO ?= go
 
-DATABASE_URL ?= postgres://baton:baton@localhost:5433/baton?sslmode=disable
+BATON_DATABASE_URL ?= postgres://baton:baton@localhost:5433/baton?sslmode=disable
 BATON_TEST_DATABASE_URL ?= postgres://baton:baton@localhost:5433/postgres?sslmode=disable
-export DATABASE_URL BATON_TEST_DATABASE_URL
+export BATON_DATABASE_URL BATON_TEST_DATABASE_URL
 
 .PHONY: db-up db-down db-reset migrate-up migrate-down
 

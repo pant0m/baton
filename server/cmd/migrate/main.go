@@ -43,9 +43,9 @@ func run(ctx context.Context, args []string) error {
 		return errors.New(usage)
 	}
 
-	url := os.Getenv("DATABASE_URL")
+	url := os.Getenv("BATON_DATABASE_URL")
 	if url == "" {
-		return errors.New("DATABASE_URL is not set")
+		return errors.New("BATON_DATABASE_URL is not set")
 	}
 	pool, err := pgxpool.New(ctx, url)
 	if err != nil {
