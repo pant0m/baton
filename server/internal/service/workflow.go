@@ -161,15 +161,33 @@ func (s *WorkflowService) Update(ctx context.Context, wsID, id uuid.UUID, in Wor
 	var workflow Workflow
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
-		row, err := lockWorkflow(ctx, q, wsID, id)
+		// The default flag is immutable. Read it before locking statuses so that
+		// the workflow row can be locked after all status locks are held.
+		rows, err := q.ListWorkflows(ctx, db.ListWorkflowsParams{
+			WorkspaceID: wsID, WorkflowID: pgtype.UUID{Bytes: id, Valid: true},
+		})
+		if err != nil {
+			return fmt.Errorf("find workflow for update: %w", err)
+		}
+		if len(rows) == 0 {
+			return ErrWorkflowNotFound
+		}
+		isDefault := rows[0].IsDefault
+		if isDefault && strings.TrimSpace(in.Name) != defaultWorkflowName {
+			return ErrDefaultWorkflow
+		}
+		name, err := validateWorkflowInput(in, isDefault)
 		if err != nil {
 			return err
 		}
-		if row.IsDefault && strings.TrimSpace(in.Name) != defaultWorkflowName {
-			return ErrDefaultWorkflow
+		var replacement []Step
+		if !isDefault {
+			replacement, err = s.prepareSteps(ctx, tx, q, wsID, in.Steps)
+			if err != nil {
+				return err
+			}
 		}
-		name, err := validateWorkflowInput(in, row.IsDefault)
-		if err != nil {
+		if _, err := lockWorkflow(ctx, q, wsID, id); err != nil {
 			return err
 		}
 		current, err := loadWorkflowSteps(ctx, q, wsID, []uuid.UUID{id})
@@ -177,15 +195,11 @@ func (s *WorkflowService) Update(ctx context.Context, wsID, id uuid.UUID, in Wor
 			return err
 		}
 		steps := current[id]
-		if row.IsDefault {
+		if isDefault {
 			if !slices.EqualFunc(steps, in.Steps, sameDefaultStep) {
 				return ErrDefaultWorkflow
 			}
 		} else {
-			replacement, err := s.prepareSteps(ctx, tx, q, wsID, in.Steps)
-			if err != nil {
-				return err
-			}
 			if err := s.checkRemovedSteps(ctx, tx, wsID, id, steps, replacement); err != nil {
 				return err
 			}
@@ -197,7 +211,7 @@ func (s *WorkflowService) Update(ctx context.Context, wsID, id uuid.UUID, in Wor
 			}
 			steps = replacement
 		}
-		row, err = q.UpdateWorkflow(ctx, db.UpdateWorkflowParams{
+		row, err := q.UpdateWorkflow(ctx, db.UpdateWorkflowParams{
 			WorkspaceID: wsID, ID: id, Name: name, Description: in.Description, UpdatedAt: s.now(),
 		})
 		if err != nil {
@@ -322,7 +336,7 @@ func validateWorkflowInput(in WorkflowInput, isDefault bool) (string, error) {
 		return "", ErrValidation{Field: "description", Message: "description must be at most 256 characters and contain no null characters"}
 	}
 	if isDefault {
-		return name, nil
+		return name, validateStepKeys(in.Steps)
 	}
 	return name, ValidateSteps(in.Steps)
 }
@@ -428,12 +442,7 @@ func nullableWorkflowKey(value *string) pgtype.Text {
 	return pgtype.Text{String: *value, Valid: true}
 }
 
-func seedDefaultWorkflow(ctx context.Context, tx pgx.Tx, q *db.Queries, statuses *StatusService, wsID, actor uuid.UUID, now time.Time) error {
-	for _, status := range builtinStatuses {
-		if _, err := statuses.LockForUse(ctx, tx, wsID, status.key); err != nil {
-			return err
-		}
-	}
+func seedDefaultWorkflow(ctx context.Context, q *db.Queries, wsID, actor uuid.UUID, now time.Time) error {
 	workflow, err := q.CreateWorkflow(ctx, db.CreateWorkflowParams{
 		WorkspaceID: wsID, Name: defaultWorkflowName, IsDefault: true,
 		CreatedBy: pgtype.UUID{Bytes: actor, Valid: true}, CreatedAt: now,

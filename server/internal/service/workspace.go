@@ -69,7 +69,7 @@ func (s *WorkspaceService) Create(ctx context.Context, userID uuid.UUID, in Crea
 		if err := s.statuses.SeedBuiltins(ctx, tx, created.ID); err != nil {
 			return err
 		}
-		if err := seedDefaultWorkflow(ctx, tx, q, s.statuses, created.ID, userID, s.statuses.now()); err != nil {
+		if err := seedDefaultWorkflow(ctx, q, created.ID, userID, s.statuses.now()); err != nil {
 			return err
 		}
 		workspace = created

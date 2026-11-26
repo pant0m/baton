@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/google/uuid"
@@ -56,6 +57,9 @@ func ValidateSteps(steps []Step) error {
 	if len(steps) > 50 {
 		return ErrValidation{Field: "steps", Message: "a workflow may have at most 50 steps"}
 	}
+	if err := validateStepKeys(steps); err != nil {
+		return err
+	}
 	keys := make(map[string]bool, len(steps))
 	for _, step := range steps {
 		if keys[step.StatusKey] {
@@ -96,6 +100,20 @@ func ValidateSteps(steps []Step) error {
 		}{{"next_status_key", step.NextStatusKey}, {"back_status_key", step.BackStatusKey}} {
 			if target.key != nil && (*target.key == step.StatusKey || !keys[*target.key]) {
 				return ErrValidation{Field: target.field, Message: "target must be another step in the workflow"}
+			}
+		}
+	}
+	return nil
+}
+
+func validateStepKeys(steps []Step) error {
+	for _, step := range steps {
+		for _, key := range []struct {
+			field string
+			value *string
+		}{{"status_key", &step.StatusKey}, {"next_status_key", step.NextStatusKey}, {"back_status_key", step.BackStatusKey}} {
+			if key.value != nil && strings.ContainsFunc(*key.value, unicode.IsControl) {
+				return ErrValidation{Field: key.field, Message: "status keys must not contain control characters"}
 			}
 		}
 	}

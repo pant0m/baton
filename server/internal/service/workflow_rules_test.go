@@ -94,11 +94,11 @@ func TestNextAndBackMustBeOtherStepsOfTheWorkflow(t *testing.T) {
 }
 
 func TestDefaultNext(t *testing.T) {
-	steps := workflowSteps("backlog", "todo", "in_progress", "in_review", "custom_closed", "blocked", "done", "cancelled")
-	steps[4].Category, steps[6].Category, steps[7].Category = "closed", "done", "closed"
+	steps := workflowSteps("backlog", "todo", "in_progress", "in_review", "custom_closed", "blocked", "custom_done", "done", "cancelled")
+	steps[4].Category, steps[6].Category, steps[7].Category, steps[8].Category = "closed", "done", "done", "closed"
 	for _, tc := range []struct{ key, want string }{
-		{"todo", "in_progress"}, {"in_progress", "in_review"}, {"in_review", "done"}, {"blocked", "done"},
-		{"done", ""}, {"cancelled", ""}, {"custom_closed", ""}, {"missing", ""},
+		{"backlog", "todo"}, {"todo", "in_progress"}, {"in_progress", "in_review"}, {"in_review", "custom_done"}, {"blocked", "custom_done"},
+		{"done", ""}, {"cancelled", ""}, {"custom_closed", ""}, {"custom_done", ""}, {"missing", ""},
 	} {
 		t.Run(tc.key, func(t *testing.T) {
 			got, ok := service.DefaultNext(steps, tc.key)

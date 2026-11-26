@@ -1,12 +1,14 @@
 package service_test
 
 import (
+	"context"
 	"errors"
 	"io/fs"
 	"slices"
 	"strings"
 	"testing"
 	"testing/fstest"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -332,5 +334,31 @@ func TestMigrationBackfillsDefaultWorkflows(t *testing.T) {
 	assertDefaultSteps(t, got, listStatuses(t, statuses, a.ID))
 	if got.CreatedBy == nil || *got.CreatedBy != owner || !got.CreatedAt.Equal(a.CreatedAt) || len(got.Steps) != 8 {
 		t.Errorf("backfilled workflow = %+v", got)
+	}
+}
+
+func TestConcurrentWorkflowSavesUseTheSameStatusLockOrder(t *testing.T) {
+	f := newWorkflowFixture(t)
+	start := make(chan struct{})
+	results := make(chan error, 2)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	for _, in := range []service.WorkflowInput{
+		workflowInput("First", "in_review", "in_progress"),
+		workflowInput("Second", "in_progress", "in_review"),
+	} {
+		w := f.create(t, in)
+		slices.Reverse(in.Steps)
+		go func() {
+			<-start
+			_, err := f.Update(ctx, f.ws, w.ID, in)
+			results <- err
+		}()
+	}
+	close(start)
+	for range 2 {
+		if err := <-results; err != nil {
+			t.Errorf("concurrent workflow save: %v", err)
+		}
 	}
 }

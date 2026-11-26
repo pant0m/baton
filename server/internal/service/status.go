@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -38,10 +39,12 @@ var statusCategoryColors = map[string]string{
 }
 
 // Keep the seed catalogue in sync with migration 008.
-var builtinStatuses = []struct {
+type builtinStatus struct {
 	key, name, category string
 	position            int32
-}{
+}
+
+var builtinStatuses = []builtinStatus{
 	{"backlog", "Backlog", "unstarted", 0},
 	{"todo", "Todo", "unstarted", 1},
 	{"in_progress", "In Progress", "started", 0},
@@ -263,7 +266,9 @@ func (s *StatusService) LockForUse(ctx context.Context, tx pgx.Tx, wsID uuid.UUI
 func (s *StatusService) SeedBuiltins(ctx context.Context, tx pgx.Tx, wsID uuid.UUID) error {
 	q := s.queries.WithTx(tx)
 	now := s.now()
-	for _, builtin := range builtinStatuses {
+	ordered := slices.Clone(builtinStatuses)
+	slices.SortFunc(ordered, func(a, b builtinStatus) int { return strings.Compare(a.key, b.key) })
+	for _, builtin := range ordered {
 		_, err := q.CreateIssueStatus(ctx, db.CreateIssueStatusParams{
 			WorkspaceID: wsID, Key: builtin.key, Name: builtin.name, Category: builtin.category,
 			Color: statusCategoryColors[builtin.category], Position: builtin.position, IsBuiltin: true, CreatedAt: now,

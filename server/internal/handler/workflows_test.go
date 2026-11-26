@@ -264,3 +264,93 @@ func TestWorkflowAcceptsLongInstructions(t *testing.T) {
 		t.Fatalf("long instructions were not returned intact: %v", err)
 	}
 }
+
+func TestWorkflowMalformedAndOversizedJSON(t *testing.T) {
+	server := testutil.NewServer(t)
+	client, csrf := loginClient(t, server)
+	wsID := createStatusWorkspace(t, server, client, csrf)
+	path := createWorkflowViaHTTP(t, client, server, wsID, csrf)
+	for method, suffix := range map[string]string{http.MethodPost: "", http.MethodPut: path} {
+		for _, input := range []string{"{", `{"name":"` + strings.Repeat("x", 5<<20) + `"}`} {
+			resp, body := workflowRequest(t, client, server, wsID, csrf, method, suffix, input)
+			assertStatusError(t, resp, body, http.StatusBadRequest, "validation", "name")
+		}
+	}
+}
+
+func TestWorkflowControlCharacters(t *testing.T) {
+	server := testutil.NewServer(t)
+	client, csrf := loginClient(t, server)
+	wsID := createStatusWorkspace(t, server, client, csrf)
+	path := createWorkflowViaHTTP(t, client, server, wsID, csrf)
+	for method, suffix := range map[string]string{http.MethodPost: "", http.MethodPut: path} {
+		for _, field := range []string{"status_key", "next_status_key", "back_status_key"} {
+			for _, invalid := range []string{`todo\u0000`, `todo\u0085`} {
+				step := fmt.Sprintf(`"status_key":"todo",%q:"%s",`, field, invalid)
+				if field == "status_key" {
+					step = fmt.Sprintf(`"status_key":"%s",`, invalid)
+				}
+				input := strings.Replace(workflowBody, `"status_key":"todo",`, step, 1)
+				resp, body := workflowRequest(t, client, server, wsID, csrf, method, suffix, input)
+				assertStatusError(t, resp, body, http.StatusBadRequest, "validation", field)
+			}
+		}
+	}
+}
+
+func TestWorkflowHandoffValidationBody(t *testing.T) {
+	server := testutil.NewServer(t)
+	client, csrf := loginClient(t, server)
+	wsID := createStatusWorkspace(t, server, client, csrf)
+	other, otherCSRF := loginClientForEmail(t, server, "other-workspace@x.com")
+	resp, body := authRequest(t, other, server, http.MethodPost, "/api/workspaces", `{"name":"Other","slug":"handoff-other"}`, otherCSRF)
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("create other workspace = %d %s", resp.StatusCode, body)
+	}
+	user, err := db.New(server.Pool).GetUserByEmail(t.Context(), "other-workspace@x.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []uuid.UUID{user.ID, uuid.New()} {
+		input := strings.Replace(workflowBody, `"status_key":"todo","handler":{"type":"none"}`,
+			fmt.Sprintf(`"status_key":"todo","handler":{"type":"member","id":"%s"}`, id), 1)
+		resp, body := workflowRequest(t, client, server, wsID, csrf, http.MethodPost, "", input)
+		const want = `{"error":{"code":"validation","message":"handler must be a member of this workspace","field":"handler_id"}}`
+		if resp.StatusCode != http.StatusBadRequest || body != want {
+			t.Errorf("handoff response = %d %s", resp.StatusCode, body)
+		}
+	}
+}
+
+func TestWorkflowOmittedHandlerAndMemberWireShape(t *testing.T) {
+	server := testutil.NewServer(t)
+	client, csrf := loginClient(t, server)
+	wsID := createStatusWorkspace(t, server, client, csrf)
+	var owner uuid.UUID
+	if err := server.Pool.QueryRow(t.Context(), "SELECT user_id FROM members WHERE workspace_id = $1 AND role = 'owner'", wsID).Scan(&owner); err != nil {
+		t.Fatal(err)
+	}
+	input := fmt.Sprintf(`{"name":"Delivery","steps":[{"status_key":"todo","handler":{"type":"member","id":"%s"}},{"status_key":"done"},{"status_key":"cancelled"}]}`, owner)
+	resp, body := workflowRequest(t, client, server, wsID, csrf, http.MethodPost, "", input)
+	var out struct {
+		ID    uuid.UUID
+		Steps []struct{ Handler json.RawMessage }
+	}
+	if err := json.Unmarshal([]byte(body), &out); err != nil || resp.StatusCode != http.StatusCreated || len(out.Steps) != 3 {
+		t.Fatalf("create workflow = %d %s", resp.StatusCode, body)
+	}
+	if got, want := string(out.Steps[0].Handler), fmt.Sprintf(`{"type":"member","id":"%s"}`, owner); got != want {
+		t.Errorf("member handler = %s, want %s", got, want)
+	}
+	if got := string(out.Steps[1].Handler); got != `{"type":"none","id":null}` {
+		t.Errorf("omitted handler = %s", got)
+	}
+	if _, err := server.Pool.Exec(t.Context(), "UPDATE workflows SET created_by = NULL WHERE workspace_id = $1 AND id = $2", wsID, out.ID); err != nil {
+		t.Fatal(err)
+	}
+	resp, body = workflowRequest(t, client, server, wsID, "", http.MethodGet, "/"+out.ID.String(), "")
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(body), &fields); err != nil || resp.StatusCode != http.StatusOK || string(fields["created_by"]) != "null" {
+		t.Fatalf("workflow without recorded creator = %d %s", resp.StatusCode, body)
+	}
+}

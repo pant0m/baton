@@ -62,20 +62,30 @@ func toWorkflowResponse(workflow service.Workflow) workflowResponse {
 
 func readWorkflowInput(w http.ResponseWriter, r *http.Request) (service.WorkflowInput, bool) {
 	var input struct {
-		Name        string               `json:"name"`
-		Description string               `json:"description"`
-		Steps       []workflowStepFields `json:"steps"`
+		Name        string `json:"name"`
+		Description string `json:"description"`
+		Steps       []struct {
+			StatusKey     string           `json:"status_key"`
+			Handler       *workflowHandler `json:"handler"`
+			Instructions  string           `json:"instructions"`
+			NextStatusKey *string          `json:"next_status_key"`
+			BackStatusKey *string          `json:"back_status_key"`
+		} `json:"steps"`
 	}
 	// A request can carry 50 instructions of 8000 characters, including JSON escape sequences.
 	if !readJSONLimit(w, r, &input, 5<<20, func() {
-		writeValidationError(w, "steps", "expected a JSON object with a name and steps")
+		writeValidationError(w, "name", "expected a JSON object with a name and steps")
 	}) {
 		return service.WorkflowInput{}, false
 	}
 	out := service.WorkflowInput{Name: input.Name, Description: input.Description, Steps: make([]service.Step, 0, len(input.Steps))}
 	for _, step := range input.Steps {
+		handler := service.StepHandler{Type: "none"}
+		if step.Handler != nil {
+			handler = service.StepHandler(*step.Handler)
+		}
 		out.Steps = append(out.Steps, service.Step{
-			StatusKey: step.StatusKey, Handler: service.StepHandler(step.Handler), Instructions: step.Instructions,
+			StatusKey: step.StatusKey, Handler: handler, Instructions: step.Instructions,
 			NextStatusKey: step.NextStatusKey, BackStatusKey: step.BackStatusKey,
 		})
 	}
