@@ -39,6 +39,11 @@ func TestParseMentions(t *testing.T) {
 		{"canonical uppercase", "[@Name](mention://member/" + strings.ToUpper(id.String()) + ")", []string{"member"}},
 		{"exact destination", "[ref][r]\n\n[r]: mention://member/" + id.String() + "\n[link](<mention://issue/" + id.String() + ">)", nil},
 		{"escaped closing bracket", fmt.Sprintf("[a\\](mention://member/%s)", id), nil},
+		{"escaped brackets in label", "[@Bob \\[Contractor\\]](mention://member/" + id.String() + ")", []string{"member"}},
+		{"escaped exclamation before mention", "\\!" + member, []string{"member"}},
+		{"escaped exclamation after pending link text", "[x \\!" + member, []string{"member"}},
+		{"after image", "![alt](image.png)" + member, []string{"member"}},
+		{"after no-break-space line", "\u00a0\n" + member, []string{"member"}},
 		{"image after pending link text", "[x !" + member, nil},
 		{"fence closer with info text", "```\n```go\n" + member + "\n```", nil},
 		{"after fence closer with spaces and tabs", "```\n```go\n" + member + "\n``` \t\n" + issue, []string{"issue"}},
@@ -47,13 +52,15 @@ func TestParseMentions(t *testing.T) {
 		{"fence after quote ends", "> ~~~\n~~~\n> ~~~\n" + member + "\n~~~", nil},
 		{"after quoted fence ends at lower depth", "> > ~~~\n> " + issue, []string{"issue"}},
 		{"quote fence with four additional spaces", ">     ~~~\n> ~~~\n> " + member + "\n> ~~~", nil},
-		{"quote fence with a tab", "> \t~~~\n> ~~~\n> " + member + "\n> ~~~", nil},
+		{"accepted: tab after a quote marker is not treated as fence indentation", "> \t~~~\n> ~~~\n> " + member + "\n> ~~~", nil},
 		{"quoted fence with three additional spaces", ">    ~~~\n> " + member + "\n>    ~~~", nil},
 		{"after quoted fence with three additional spaces", ">    ~~~\n> " + member + "\n>    ~~~ \t\n" + issue, []string{"issue"}},
 		{"after overindented quote fence candidate", ">     ~~~\n> " + issue, []string{"issue"}},
-		{"after tab-indented quote fence candidate", "> \t~~~\n> " + issue, []string{"issue"}},
+		{"accepted: mention inside a tab-indented quoted fence is stored", "> \t~~~\n> " + issue, []string{"issue"}},
 		{"no-break space inside span", "start `\n\u00a0\n" + member + " `", nil},
 		{"form feed inside span", "start `\n\f\n" + member + " `", nil},
+		{"accepted: tab between quote markers ends nested fence", "> > ~~~\n>\t> " + member + "\n> > ~~~", []string{"member"}},
+		{"accepted: code span crosses heading boundary", "# title `\n" + member + " `", nil},
 		{"accepted: escaped backtick next to a run", "\\`` " + member + " `", []string{"member"}},
 		{"accepted: fence on unordered list marker", "- ```\n  " + member + "\n  ```", []string{"member"}},
 		{"accepted: fence on ordered list marker", "1. ~~~\n   " + member + "\n   ~~~", []string{"member"}},
@@ -86,9 +93,8 @@ func TestParseMentionsPathologicalBodies(t *testing.T) {
 	link := fmt.Sprintf("[@Name](mention://member/%s)", id)
 	const size = 100000
 	var runs strings.Builder
-	for width := 1; width <= 314; width++ {
+	for width := 1; width <= 445; width++ {
 		runs.WriteString(" " + strings.Repeat("`", width))
-		runs.WriteString(" " + strings.Repeat("`", 315-width))
 	}
 	runs.WriteString(strings.Repeat(" ", size-runs.Len()-len(link)))
 	deepQuote := strings.Repeat(">", 994) + " ~~~\n\n"
@@ -98,7 +104,7 @@ func TestParseMentionsPathologicalBodies(t *testing.T) {
 	for _, tc := range []struct{ name, prefix string }{
 		{"repeated incomplete links", strings.Repeat("[a](", size/4)[:size-len(link)]},
 		{"repeated quote markers", strings.Repeat(">", size-len(link))},
-		{"alternating backtick runs", runs.String()},
+		{"unmatched backtick runs", runs.String()},
 		{"unclosed link labels", strings.Repeat("[", 50000)},
 		{"deep quote prefixes with fence openers", quotes},
 	} {

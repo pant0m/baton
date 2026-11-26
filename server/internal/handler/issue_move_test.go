@@ -263,6 +263,19 @@ func TestListAndMoveUseSameColumnOrder(t *testing.T) {
 	issueField(t, second[0], "id", jsonString(tied[1][1:]))
 
 	card, _ := f.create(t, `{"title":"Moved card","status_key":"backlog"}`)
+	resp, body := f.request(t, "POST", card+"/move", moveBody("todo", tied[1], tied[0]))
+	assertStatusError(t, resp, body, 409, "stale_neighbours", "")
+	f.move(t, card, "todo", tied[0], tied[1])
+	rows, _ := f.list(t, "?sort=position&status_key=todo")
+	if len(rows) != 4 {
+		t.Fatalf("column has %d rows, want four", len(rows))
+	}
+	for i, path := range []string{tied[2], tied[0], card, tied[1]} {
+		issueField(t, rows[i], "id", jsonString(path[1:]))
+	}
+	if _, err := f.server.Pool.Exec(t.Context(), "UPDATE issues SET position = 0 WHERE workspace_id = $1 AND status_key = 'todo'", f.ws); err != nil {
+		t.Fatal(err)
+	}
 	f.move(t, card, "todo", tied[2], tied[1])
 }
 

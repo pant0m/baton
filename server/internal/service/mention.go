@@ -24,12 +24,14 @@ type Mention struct {
 // form inline code spans within a paragraph, where only empty or space/tab
 // lines break the paragraph. Image openers and escaped brackets cannot serve
 // as link delimiters.
+//
 // It does not recognize indented code blocks, list-item fence structure, HTML,
-// link titles or destinations, autolinks, or reference definitions. It can count
-// mention syntax in any of those, and it matches backtick runs without adjusting
-// their widths for escapes.
-// The stored list is the server's record of who was mentioned. Consumers must
-// not assume every stored mention renders as a link.
+// link titles or destinations, autolinks, reference definitions, or tabs as
+// indentation after a quote marker (including between nested markers). It also
+// matches backtick runs without adjusting for escapes or for block boundaries
+// such as headings, quote boundaries, and list items. The stored list can
+// contain a mention that does not render as a link, and in these cases it can
+// also miss a mention that does.
 func ParseMentions(body string) []Mention {
 	mentions := make([]Mention, 0)
 	if !strings.Contains(body, "mention://") {
@@ -123,6 +125,7 @@ func scanMentionParagraph(body string, mentions []Mention, seen map[Mention]stru
 
 	label := false
 	escaped := false
+	imageOpener := false
 	for i := 0; i < len(body); i++ {
 		switch body[i] {
 		case '`':
@@ -134,12 +137,15 @@ func scanMentionParagraph(body string, mentions []Mention, seen map[Mention]stru
 			}
 		case '[':
 			if !escaped {
-				label = i == 0 || body[i-1] != '!'
+				label = !imageOpener
 			}
 		case '\r', '\n':
 			label = false
 		case ']':
-			if label && !escaped {
+			if escaped {
+				break
+			}
+			if label {
 				if mention, ok := inlineMention(body[i+1:]); ok {
 					if _, found := seen[mention]; !found {
 						seen[mention] = struct{}{}
@@ -149,6 +155,7 @@ func scanMentionParagraph(body string, mentions []Mention, seen map[Mention]stru
 			}
 			label = false
 		}
+		imageOpener = !escaped && body[i] == '!'
 		escaped = !escaped && body[i] == '\\'
 	}
 	return mentions
