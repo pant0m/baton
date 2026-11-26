@@ -6,7 +6,7 @@ services:
       POSTGRES_PASSWORD: baton
       POSTGRES_DB: baton
     ports:
-      - "${BATON_DB_PORT:-5433}:5432"
+      - "127.0.0.1:${BATON_DB_PORT:-5433}:5432"
     volumes:
       - baton_pgdata:/var/lib/postgresql/data
     healthcheck:
