@@ -4,9 +4,10 @@ import { closeSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } f
 import { createServer } from "node:net";
 import process from "node:process";
 import { setTimeout as delay } from "node:timers/promises";
+import { URL } from "node:url";
 
 const directory = ".baton-dev";
-const { BATON_HOST, BATON_PORT, BATON_API_URL, BATON_WEB_PORT, BATON_DB_PORT, BATON_DEV_GO } = process.env;
+const { BATON_HOST, BATON_PORT, BATON_API_URL, BATON_WEB_PORT, BATON_DATABASE_URL, BATON_DB_PORT, BATON_DEV_GO } = process.env;
 const webHost = "127.0.0.1";
 const webUrl = `http://${webHost}:${BATON_WEB_PORT}`;
 const services = ["server", "web"];
@@ -154,11 +155,13 @@ try {
       for (const name of [...services].reverse()) await stop(name);
       stopDatabase();
       break;
-    case "status":
-      console.log(`Postgres  ${runningDatabase() ? "running" : "stopped"}  port ${BATON_DB_PORT}`);
+    case "status": {
+      const dbPort = (BATON_DATABASE_URL && new URL(BATON_DATABASE_URL).port) || BATON_DB_PORT || 5433;
+      console.log(`Postgres  ${runningDatabase() ? "running" : "stopped"}  port ${dbPort}`);
       console.log(`Server    ${runningPid("server") ? "running" : "stopped"}  ${BATON_API_URL}`);
       console.log(`Web       ${runningPid("web") ? "running" : "stopped"}  ${webUrl}`);
       break;
+    }
     default:
       throw new Error("Expected up, down, or status");
   }

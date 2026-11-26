@@ -1,5 +1,5 @@
 import { ApiError } from "@baton/core";
-import { t } from "./i18n";
+import { format, t } from "./i18n";
 
 const messages = new Map<string, Parameters<typeof t>[0]>([
   ["validation", "errorValidation"],
@@ -19,7 +19,7 @@ const messages = new Map<string, Parameters<typeof t>[0]>([
 export function errorMessage(error: unknown): string {
   if (!(error instanceof ApiError)) return t("errorGeneric");
   if (error.code === "rate_limited" && error.retryAfter !== undefined) {
-    return t("errorRetryAfter").replace("{seconds}", String(error.retryAfter));
+    return format(t("errorRetryAfter"), { seconds: error.retryAfter });
   }
   return t(messages.get(error.code) ?? "errorGeneric");
 }

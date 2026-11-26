@@ -4,7 +4,7 @@ import { ApiError, useSendCodeMutation, useVerifyCodeMutation, type SendCodeResu
 import { Button, Callout, Field, Input } from "@baton/ui";
 import { useState, type FormEvent } from "react";
 import { errorMessage } from "../error-message";
-import { t } from "../i18n";
+import { format, t } from "../i18n";
 import { FormPage } from "../layout/form-page";
 import { useApi } from "../platform/api-context";
 import { useNavigation } from "../platform/navigation";
@@ -69,12 +69,12 @@ export function LoginPage() {
 
   return (
     <FormPage title={sent ? t("verifyTitle") : t("login")}>
-      <p className="text-muted">{sent ? t("verifyEmail").replace("{email}", email.trim()) : t("loginIntro")}</p>
+      <p className="text-muted">{sent ? format(t("verifyEmail"), { email: email.trim() }) : t("loginIntro")}</p>
       <form className="grid gap-4" onSubmit={submit}>
         {error && !error.field && <Callout tone="warning" role="alert">{error.message}</Callout>}
         {sent ? (
           <>
-            {sent.devCode && <Callout>{t("devCode").replace("{code}", sent.devCode)}</Callout>}
+            {sent.devCode && <Callout>{format(t("devCode"), { code: sent.devCode })}</Callout>}
             <Field label={t("verificationCode")} error={error?.field === "code" ? error.message : undefined}>
               {(props) => <Input {...props} required autoFocus inputMode="numeric" autoComplete="one-time-code"
                 pattern="[0-9]{6}" maxLength={6} disabled={busy} value={code}

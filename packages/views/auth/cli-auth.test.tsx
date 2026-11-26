@@ -2,11 +2,18 @@ import { ApiError, cliAuthCallbackUrl } from "@baton/core";
 import { screen, waitFor } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
 import { t } from "../i18n";
+import type { NavigationAdapter } from "../platform/navigation";
 import { click, setup } from "../test-support";
 import { CliAuthPage } from "./cli-auth-page";
 
 const state = "aaaaaaaaaaaaaaaa";
 const navigation = { search: `?port=5000&state=${state}&name=Workstation` };
+
+function expectNoNavigation({ redirectExternal, replace, push }: NavigationAdapter) {
+  expect(redirectExternal).not.toHaveBeenCalled();
+  expect(replace).not.toHaveBeenCalled();
+  expect(push).not.toHaveBeenCalled();
+}
 
 test("a valid link shows the device name and both buttons", () => {
   const { api } = setup(<CliAuthPage />, { navigation });
@@ -14,6 +21,14 @@ test("a valid link shows the device name and both buttons", () => {
   expect(screen.getByRole("button", { name: t("authorize") })).toBeTruthy();
   expect(screen.getByRole("button", { name: t("cancel") })).toBeTruthy();
   expect(api.createToken).not.toHaveBeenCalled();
+});
+
+test("the authorization prompt keeps dollar sequences in the device name literal", () => {
+  const name = "$1";
+  setup(<CliAuthPage />, {
+    navigation: { search: `?port=5000&state=${state}&name=${encodeURIComponent(name)}` },
+  });
+  expect(screen.getByText(t("cliRequest").replace("{name}", () => name))).toBeTruthy();
 });
 
 test("authorize creates a 90-day token named after the device and redirects to 127.0.0.1", async () => {
@@ -37,7 +52,7 @@ test("cancel creates no token and does not redirect", () => {
   click(t("cancel"));
   expect(screen.getByText(t("cancelled"))).toBeTruthy();
   expect(result.api.createToken).not.toHaveBeenCalled();
-  expect(result.navigation.redirectExternal).not.toHaveBeenCalled();
+  expectNoNavigation(result.navigation);
 });
 
 test.each(["8080@evil.com", "80"])("an invalid port %s shows an invalid-link message and creates no token", (port) => {
@@ -45,6 +60,7 @@ test.each(["8080@evil.com", "80"])("an invalid port %s shows an invalid-link mes
   expect(screen.getByText(t("cliInvalid"))).toBeTruthy();
   expect(screen.queryByRole("button", { name: t("authorize") })).toBeNull();
   expect(result.api.createToken).not.toHaveBeenCalled();
+  expectNoNavigation(result.navigation);
 });
 
 test("a failed token creation shows an error and does not redirect", async () => {
@@ -54,5 +70,5 @@ test("a failed token creation shows an error and does not redirect", async () =>
   });
   click(t("authorize"));
   expect(await screen.findByRole("alert")).toHaveProperty("textContent", t("errorForbidden"));
-  expect(result.navigation.redirectExternal).not.toHaveBeenCalled();
+  expectNoNavigation(result.navigation);
 });

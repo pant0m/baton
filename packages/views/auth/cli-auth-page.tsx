@@ -4,7 +4,7 @@ import { cliAuthCallbackUrl, parseCliAuthParams } from "@baton/core";
 import { Button, Callout } from "@baton/ui";
 import { useState } from "react";
 import { errorMessage } from "../error-message";
-import { t } from "../i18n";
+import { format, t } from "../i18n";
 import { FormPage } from "../layout/form-page";
 import { useApi } from "../platform/api-context";
 import { useNavigation } from "../platform/navigation";
@@ -43,7 +43,7 @@ function CliAuthorization({ search }: { search: string }) {
         : status === "authorized" ? <p role="status">{t("cliAuthorized")}</p>
         : (
           <>
-            <p>{t("cliRequest").replace("{name}", () => params.name)}</p>
+            <p>{format(t("cliRequest"), { name: params.name })}</p>
             {error && <Callout tone="warning" role="alert">{error}</Callout>}
             <div className="flex flex-wrap gap-2">
               <Button loading={pending} onClick={authorize}>{t("authorize")}</Button>

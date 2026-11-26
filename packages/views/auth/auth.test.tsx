@@ -29,6 +29,14 @@ test("no dev code callout when the api returns none", async () => {
   expect(screen.queryByText((content) => content.startsWith(devCodePrefix))).toBeNull();
 });
 
+test("the sent-code message keeps dollar sequences in the email literal", async () => {
+  setup(<LoginPage />);
+  const email = "a$&b@x.com";
+  fill(t("email"), email);
+  click(t("sendCode"));
+  expect(await screen.findByText(t("verifyEmail").replace("{email}", () => email))).toBeTruthy();
+});
+
 test.each([
   ["by default", "", "/"],
   ["to a safe next path", "?next=%2Fcli-auth%3Fport%3D5000%26state%3Daaaaaaaaaaaaaaaa",

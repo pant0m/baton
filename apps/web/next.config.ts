@@ -5,6 +5,15 @@ const apiUrl = (process.env.BATON_API_URL || "http://localhost:8080").replace(/\
 const config: NextConfig = {
   agentRules: false,
   transpilePackages: ["@baton/core", "@baton/ui", "@baton/views"],
+  async headers() {
+    return [{
+      source: "/:path*",
+      headers: [
+        { key: "Content-Security-Policy", value: "frame-ancestors 'none'" },
+        { key: "X-Frame-Options", value: "DENY" },
+      ],
+    }];
+  },
   async rewrites() {
     return [{ source: "/api/:path*", destination: `${apiUrl}/api/:path*` }];
   },
