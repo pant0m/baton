@@ -74,35 +74,6 @@ func (q *Queries) CreateIssueStatus(ctx context.Context, arg CreateIssueStatusPa
 	return i, err
 }
 
-const getActiveIssueStatus = `-- name: GetActiveIssueStatus :one
-SELECT id, workspace_id, key, name, category, color, position, is_builtin, archived_at, created_at, updated_at FROM issue_statuses
-WHERE workspace_id = $1 AND key = $2 AND archived_at IS NULL
-`
-
-type GetActiveIssueStatusParams struct {
-	WorkspaceID uuid.UUID `json:"workspace_id"`
-	Key         string    `json:"key"`
-}
-
-func (q *Queries) GetActiveIssueStatus(ctx context.Context, arg GetActiveIssueStatusParams) (IssueStatus, error) {
-	row := q.db.QueryRow(ctx, getActiveIssueStatus, arg.WorkspaceID, arg.Key)
-	var i IssueStatus
-	err := row.Scan(
-		&i.ID,
-		&i.WorkspaceID,
-		&i.Key,
-		&i.Name,
-		&i.Category,
-		&i.Color,
-		&i.Position,
-		&i.IsBuiltin,
-		&i.ArchivedAt,
-		&i.CreatedAt,
-		&i.UpdatedAt,
-	)
-	return i, err
-}
-
 const listActiveIssueStatusKeysByCategory = `-- name: ListActiveIssueStatusKeysByCategory :many
 SELECT key FROM issue_statuses
 WHERE workspace_id = $1 AND category = $2 AND archived_at IS NULL
@@ -198,6 +169,66 @@ func (q *Queries) ListIssueStatuses(ctx context.Context, workspaceID uuid.UUID) 
 		return nil, err
 	}
 	return items, nil
+}
+
+const lockActiveIssueStatusForUpdate = `-- name: LockActiveIssueStatusForUpdate :one
+SELECT id, workspace_id, key, name, category, color, position, is_builtin, archived_at, created_at, updated_at FROM issue_statuses
+WHERE workspace_id = $1 AND key = $2 AND archived_at IS NULL
+FOR UPDATE
+`
+
+type LockActiveIssueStatusForUpdateParams struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	Key         string    `json:"key"`
+}
+
+func (q *Queries) LockActiveIssueStatusForUpdate(ctx context.Context, arg LockActiveIssueStatusForUpdateParams) (IssueStatus, error) {
+	row := q.db.QueryRow(ctx, lockActiveIssueStatusForUpdate, arg.WorkspaceID, arg.Key)
+	var i IssueStatus
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.Key,
+		&i.Name,
+		&i.Category,
+		&i.Color,
+		&i.Position,
+		&i.IsBuiltin,
+		&i.ArchivedAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const lockActiveIssueStatusForUse = `-- name: LockActiveIssueStatusForUse :one
+SELECT id, workspace_id, key, name, category, color, position, is_builtin, archived_at, created_at, updated_at FROM issue_statuses
+WHERE workspace_id = $1 AND key = $2 AND archived_at IS NULL
+FOR SHARE
+`
+
+type LockActiveIssueStatusForUseParams struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	Key         string    `json:"key"`
+}
+
+func (q *Queries) LockActiveIssueStatusForUse(ctx context.Context, arg LockActiveIssueStatusForUseParams) (IssueStatus, error) {
+	row := q.db.QueryRow(ctx, lockActiveIssueStatusForUse, arg.WorkspaceID, arg.Key)
+	var i IssueStatus
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.Key,
+		&i.Name,
+		&i.Category,
+		&i.Color,
+		&i.Position,
+		&i.IsBuiltin,
+		&i.ArchivedAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
 }
 
 const lockWorkspaceForStatusWrite = `-- name: LockWorkspaceForStatusWrite :one

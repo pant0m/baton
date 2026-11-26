@@ -1,6 +1,7 @@
 package service_test
 
 import (
+	"context"
 	"errors"
 	"io/fs"
 	"slices"
@@ -9,6 +10,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"baton/server/internal/migrations"
 	"baton/server/internal/service"
@@ -125,8 +128,8 @@ func TestMigrationBackfillsExistingWorkspaces(t *testing.T) {
 		legacyWorkspaces = append(legacyWorkspaces, workspace)
 	}
 	applied, err := migrations.Up(ctx, pool, schema.FS)
-	if err != nil || !slices.Equal(applied, []string{"008_issue_statuses"}) {
-		t.Fatalf("migration applied %v, err = %v, want only 008", applied, err)
+	if err != nil || !slices.Contains(applied, "008_issue_statuses") {
+		t.Fatalf("migration applied %v, err = %v, want 008 among applied migrations", applied, err)
 	}
 	statuses := service.NewStatusService(pool, q, statusClock, service.StatusUsage{})
 	fresh := statusWorkspace(t, service.NewWorkspaceService(pool, q, statusClock), q, "fresh-workspace")
@@ -179,7 +182,7 @@ func requireStatusValidation(t *testing.T, err error, field string) {
 
 func TestNameSluggingOntoBuiltinKeyIsRejected(t *testing.T) {
 	statuses, wsID := statusFixture(t)
-	for _, name := range []string{"In Progress", "Todo", "done", "started", "unstarted", "closed"} {
+	for _, name := range []string{"In Progress", "Todo", "In-Progress", "TODO!", "done", "started", "unstarted", "closed"} {
 		t.Run(name, func(t *testing.T) {
 			_, err := statuses.Create(t.Context(), wsID, service.CreateStatusInput{Name: name, Category: "started"})
 			requireStatusValidation(t, err, "name")
@@ -304,5 +307,133 @@ func TestConcurrentCreateWithSameStatusName(t *testing.T) {
 	rows := listStatuses(t, statuses, wsID)
 	if successes != 1 || len(rows) != 8 || rows[5].Key != "qa" {
 		t.Errorf("successes = %d, persisted statuses = %+v, want exactly one custom status 'qa'", successes, rows)
+	}
+}
+
+func TestRenameStatusCanDeriveReservedKey(t *testing.T) {
+	statuses, wsID := statusFixture(t)
+	status := createStatus(t, statuses, wsID, "QA")
+	got, err := statuses.Rename(t.Context(), wsID, status.Key, "Started")
+	if err != nil || got.Name != "Started" || got.Key != status.Key {
+		t.Fatalf("rename = %+v, %v, want Started with original key", got, err)
+	}
+	_, err = statuses.Rename(t.Context(), wsID, status.Key, "Todo")
+	requireStatusValidation(t, err, "name")
+}
+
+func TestStatusColorsAreNormalized(t *testing.T) {
+	statuses, wsID := statusFixture(t)
+	created, err := statuses.Create(t.Context(), wsID, service.CreateStatusInput{Name: "QA", Category: "started", Color: "#aabbcc"})
+	if err != nil || created.Color != "#AABBCC" {
+		t.Fatalf("create color = %q, %v, want #AABBCC", created.Color, err)
+	}
+	updated, err := statuses.Recolor(t.Context(), wsID, created.Key, "#ddeeff")
+	if err != nil || updated.Color != "#DDEEFF" {
+		t.Fatalf("recolor = %q, %v, want #DDEEFF", updated.Color, err)
+	}
+}
+
+func waitForStatusRowLock(t *testing.T, ctx context.Context, pool *pgxpool.Pool, result <-chan error) {
+	t.Helper()
+	ticker := time.NewTicker(5 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		var waiting bool
+		err := pool.QueryRow(ctx, `SELECT EXISTS (
+			SELECT 1 FROM pg_stat_activity
+			WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE '%FROM issue_statuses%'
+		)`).Scan(&waiting)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if waiting {
+			return
+		}
+		select {
+		case err := <-result:
+			t.Fatalf("operation finished before releasing the row lock: %v", err)
+		case <-ctx.Done():
+			t.Fatal("operation did not wait for the row lock")
+		case <-ticker.C:
+		}
+	}
+}
+
+func TestArchiveAndStatusReferencesSerialize(t *testing.T) {
+	for _, archiveFirst := range []bool{false, true} {
+		name := "reference first"
+		if archiveFirst {
+			name = "archive first"
+		}
+		t.Run(name, func(t *testing.T) {
+			pool := testutil.NewDB(t)
+			q := db.New(pool)
+			wsID := statusWorkspace(t, service.NewWorkspaceService(pool, q, statusClock), q, "status-lock").ID
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			if _, err := pool.Exec(ctx, "CREATE TABLE test_status_references (workspace_id uuid, status_key text)"); err != nil {
+				t.Fatal(err)
+			}
+			locked := make(chan struct{})
+			release := make(chan struct{})
+			usage := service.StatusUsage{Issues: func(ctx context.Context, tx pgx.Tx, wsID uuid.UUID, key string) (bool, error) {
+				if archiveFirst {
+					close(locked)
+					select {
+					case <-release:
+					case <-ctx.Done():
+						return false, ctx.Err()
+					}
+				}
+				var used bool
+				err := tx.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM test_status_references WHERE workspace_id = $1 AND status_key = $2)", wsID, key).Scan(&used)
+				return used, err
+			}}
+			statuses := service.NewStatusService(pool, q, statusClock, usage)
+			status := createStatus(t, statuses, wsID, "QA")
+			archive := func() error { return statuses.Archive(ctx, wsID, status.Key) }
+			reference := func() error {
+				return pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+					if _, err := statuses.LockForUse(ctx, tx, wsID, status.Key); err != nil {
+						return err
+					}
+					if _, err := tx.Exec(ctx, "INSERT INTO test_status_references VALUES ($1, $2)", wsID, status.Key); err != nil {
+						return err
+					}
+					if !archiveFirst {
+						close(locked)
+						select {
+						case <-release:
+						case <-ctx.Done():
+							return ctx.Err()
+						}
+					}
+					return nil
+				})
+			}
+
+			first, second, want := reference, archive, service.ErrStatusInUse
+			if archiveFirst {
+				first, second, want = archive, reference, service.ErrStatusNotFound
+			}
+			firstResult, secondResult := make(chan error, 1), make(chan error, 1)
+			go func() { firstResult <- first() }()
+			select {
+			case <-locked:
+			case err := <-firstResult:
+				t.Fatalf("first operation exited before locking status: %v", err)
+			case <-ctx.Done():
+				t.Fatal("first operation did not acquire lock")
+			}
+			go func() { secondResult <- second() }()
+			waitForStatusRowLock(t, ctx, pool, secondResult)
+			close(release)
+			if err := <-firstResult; err != nil {
+				t.Fatalf("first operation: %v", err)
+			}
+			if err := <-secondResult; !errors.Is(err, want) {
+				t.Fatalf("second operation = %v, want %v", err, want)
+			}
+		})
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -57,8 +58,8 @@ type CreateStatusInput struct {
 }
 
 type StatusUsage struct {
-	Issues    func(ctx context.Context, workspaceID uuid.UUID, key string) (bool, error)
-	Workflows func(ctx context.Context, workspaceID uuid.UUID, key string) (bool, error)
+	Issues    func(ctx context.Context, tx pgx.Tx, workspaceID uuid.UUID, key string) (bool, error)
+	Workflows func(ctx context.Context, tx pgx.Tx, workspaceID uuid.UUID, key string) (bool, error)
 }
 
 type StatusService struct {
@@ -98,7 +99,7 @@ func (s *StatusService) Create(ctx context.Context, wsID uuid.UUID, in CreateSta
 	}
 
 	var status Status
-	err = s.withStatusWrite(ctx, wsID, func(q *db.Queries) error {
+	err = s.withStatusWrite(ctx, wsID, func(_ pgx.Tx, q *db.Queries) error {
 		keys, err := q.ListIssueStatusKeys(ctx, wsID)
 		if err != nil {
 			return fmt.Errorf("list reserved issue status keys: %w", err)
@@ -120,7 +121,7 @@ func (s *StatusService) Create(ctx context.Context, wsID uuid.UUID, in CreateSta
 		}
 		status, err = q.CreateIssueStatus(ctx, db.CreateIssueStatusParams{
 			WorkspaceID: wsID, Key: key, Name: name, Category: in.Category,
-			Color: color, Position: position, CreatedAt: s.now(),
+			Color: strings.ToUpper(color), Position: position, CreatedAt: s.now(),
 		})
 		return statusWriteError("insert issue status", err)
 	})
@@ -140,7 +141,7 @@ func (s *StatusService) Recolor(ctx context.Context, wsID uuid.UUID, key, color 
 
 func (s *StatusService) Update(ctx context.Context, wsID uuid.UUID, key string, name, color *string) (Status, error) {
 	var status Status
-	err := s.withStatusWrite(ctx, wsID, func(q *db.Queries) error {
+	err := s.withStatusWrite(ctx, wsID, func(_ pgx.Tx, q *db.Queries) error {
 		current, err := getMutableStatus(ctx, q, wsID, key)
 		if err != nil {
 			return err
@@ -149,7 +150,7 @@ func (s *StatusService) Update(ctx context.Context, wsID uuid.UUID, key string, 
 			return ErrValidation{Field: "name", Message: "name or color is required"}
 		}
 		if name != nil {
-			current.Name, err = validateStatusName(*name)
+			current.Name, err = validateDisplayName(*name)
 			if err != nil {
 				return err
 			}
@@ -158,7 +159,7 @@ func (s *StatusService) Update(ctx context.Context, wsID uuid.UUID, key string, 
 			if err := validateStatusColor(*color); err != nil {
 				return err
 			}
-			current.Color = *color
+			current.Color = strings.ToUpper(*color)
 		}
 		status, err = q.UpdateIssueStatus(ctx, db.UpdateIssueStatusParams{
 			WorkspaceID: wsID, Key: key, Name: current.Name, Color: current.Color, UpdatedAt: s.now(),
@@ -175,7 +176,7 @@ func (s *StatusService) Reorder(ctx context.Context, wsID uuid.UUID, category st
 	if _, err := statusCategoryColor(category); err != nil {
 		return err
 	}
-	return s.withStatusWrite(ctx, wsID, func(q *db.Queries) error {
+	return s.withStatusWrite(ctx, wsID, func(_ pgx.Tx, q *db.Queries) error {
 		active, err := q.ListActiveIssueStatusKeysByCategory(ctx, db.ListActiveIssueStatusKeysByCategoryParams{
 			WorkspaceID: wsID, Category: category,
 		})
@@ -206,15 +207,15 @@ func (s *StatusService) Reorder(ctx context.Context, wsID uuid.UUID, category st
 }
 
 func (s *StatusService) Archive(ctx context.Context, wsID uuid.UUID, key string) error {
-	return s.withStatusWrite(ctx, wsID, func(q *db.Queries) error {
+	return s.withStatusWrite(ctx, wsID, func(tx pgx.Tx, q *db.Queries) error {
 		if _, err := getMutableStatus(ctx, q, wsID, key); err != nil {
 			return err
 		}
-		for _, check := range []func(context.Context, uuid.UUID, string) (bool, error){s.usage.Issues, s.usage.Workflows} {
+		for _, check := range []func(context.Context, pgx.Tx, uuid.UUID, string) (bool, error){s.usage.Issues, s.usage.Workflows} {
 			if check == nil {
 				continue
 			}
-			inUse, err := check(ctx, wsID, key)
+			inUse, err := check(ctx, tx, wsID, key)
 			if err != nil {
 				return fmt.Errorf("check issue status usage: %w", err)
 			}
@@ -229,6 +230,20 @@ func (s *StatusService) Archive(ctx context.Context, wsID uuid.UUID, key string)
 		}
 		return nil
 	})
+}
+
+// LockForUse holds an active status for the caller's reference write until tx ends.
+func (s *StatusService) LockForUse(ctx context.Context, tx pgx.Tx, wsID uuid.UUID, key string) (Status, error) {
+	status, err := s.queries.WithTx(tx).LockActiveIssueStatusForUse(ctx, db.LockActiveIssueStatusForUseParams{
+		WorkspaceID: wsID, Key: key,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Status{}, ErrStatusNotFound
+	}
+	if err != nil {
+		return Status{}, fmt.Errorf("lock issue status for use: %w", err)
+	}
+	return status, nil
 }
 
 func (s *StatusService) SeedBuiltins(ctx context.Context, tx pgx.Tx, wsID uuid.UUID) error {
@@ -246,7 +261,7 @@ func (s *StatusService) SeedBuiltins(ctx context.Context, tx pgx.Tx, wsID uuid.U
 	return nil
 }
 
-func (s *StatusService) withStatusWrite(ctx context.Context, wsID uuid.UUID, write func(*db.Queries) error) error {
+func (s *StatusService) withStatusWrite(ctx context.Context, wsID uuid.UUID, write func(pgx.Tx, *db.Queries) error) error {
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
 		// Membership of the active set and its order must stay stable until the write commits.
@@ -256,12 +271,12 @@ func (s *StatusService) withStatusWrite(ctx context.Context, wsID uuid.UUID, wri
 			}
 			return fmt.Errorf("lock workspace for issue status write: %w", err)
 		}
-		return write(q)
+		return write(tx, q)
 	})
 }
 
 func getMutableStatus(ctx context.Context, q *db.Queries, wsID uuid.UUID, key string) (Status, error) {
-	status, err := q.GetActiveIssueStatus(ctx, db.GetActiveIssueStatusParams{WorkspaceID: wsID, Key: key})
+	status, err := q.LockActiveIssueStatusForUpdate(ctx, db.LockActiveIssueStatusForUpdateParams{WorkspaceID: wsID, Key: key})
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 		return Status{}, ErrStatusNotFound

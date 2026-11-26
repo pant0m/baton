@@ -11,9 +11,15 @@ ORDER BY CASE category
     WHEN 'closed' THEN 4
 END, position;
 
--- name: GetActiveIssueStatus :one
+-- name: LockActiveIssueStatusForUpdate :one
 SELECT * FROM issue_statuses
-WHERE workspace_id = $1 AND key = $2 AND archived_at IS NULL;
+WHERE workspace_id = $1 AND key = $2 AND archived_at IS NULL
+FOR UPDATE;
+
+-- name: LockActiveIssueStatusForUse :one
+SELECT * FROM issue_statuses
+WHERE workspace_id = $1 AND key = $2 AND archived_at IS NULL
+FOR SHARE;
 
 -- name: ListIssueStatusKeys :many
 SELECT key FROM issue_statuses WHERE workspace_id = $1;

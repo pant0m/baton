@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"baton/server/internal/service"
 	"baton/server/internal/testutil"
@@ -79,7 +80,7 @@ func TestStatusEndpointsShapes(t *testing.T) {
 	client, csrf := loginClient(t, server)
 	wsID := createStatusWorkspace(t, server, client, csrf)
 	resp, body := statusRequest(t, client, server, wsID, csrf, http.MethodPost, "", `{"name":"QA","category":"started","color":"#aabbcc"}`)
-	const created = `{"key":"qa","name":"QA","category":"started","color":"#aabbcc","position":3,"is_builtin":false}`
+	const created = `{"key":"qa","name":"QA","category":"started","color":"#AABBCC","position":3,"is_builtin":false}`
 	checkJSON(t, resp.StatusCode, resp.Header, body, http.StatusCreated, created)
 
 	resp, body = statusRequest(t, client, server, wsID, "", http.MethodGet, "", "")
@@ -89,20 +90,29 @@ func TestStatusEndpointsShapes(t *testing.T) {
 		t.Fatalf("GET = %d %s, want seven built-ins and %s", resp.StatusCode, body, created)
 	}
 
+	const backlog = `{"key":"backlog","name":"Backlog","category":"unstarted","color":"#64748B","position":0,"is_builtin":true}`
+	if string(list.Statuses[0]) != backlog {
+		t.Errorf("GET first status = %s, want %s", list.Statuses[0], backlog)
+	}
+	for _, method := range []string{http.MethodPatch, http.MethodDelete} {
+		resp, body := statusRequest(t, client, server, wsID, csrf, method, "/unknown", `{"name":"QA"}`)
+		assertStatusError(t, resp, body, http.StatusNotFound, "not_found", "")
+	}
+
 	resp, body = statusRequest(t, client, server, wsID, csrf, http.MethodPatch, "/qa", `{"name":"Changed","color":"red"}`)
 	assertStatusError(t, resp, body, http.StatusBadRequest, "validation", "color")
 	resp, body = statusRequest(t, client, server, wsID, csrf, http.MethodPatch, "/qa", `{"color":"#112233"}`)
-	checkJSON(t, resp.StatusCode, resp.Header, body, http.StatusOK, strings.Replace(created, "#aabbcc", "#112233", 1))
+	checkJSON(t, resp.StatusCode, resp.Header, body, http.StatusOK, strings.Replace(created, "#AABBCC", "#112233", 1))
 	resp, body = statusRequest(t, client, server, wsID, csrf, http.MethodPatch, "/qa", `{"name":"QA Review","color":"#abcdef"}`)
 	checkJSON(t, resp.StatusCode, resp.Header, body, http.StatusOK,
-		`{"key":"qa","name":"QA Review","category":"started","color":"#abcdef","position":3,"is_builtin":false}`)
+		`{"key":"qa","name":"QA Review","category":"started","color":"#ABCDEF","position":3,"is_builtin":false}`)
 
 	resp, body = statusRequest(t, client, server, wsID, csrf, http.MethodPut, "/order", `{"category":"started","keys":["qa","in_progress","in_review","blocked"]}`)
 	if resp.StatusCode != http.StatusNoContent || body != "" {
 		t.Fatalf("PUT = %d %s, want empty 204", resp.StatusCode, body)
 	}
 	resp, body = statusRequest(t, client, server, wsID, "", http.MethodGet, "", "")
-	const reordered = `{"key":"qa","name":"QA Review","category":"started","color":"#abcdef","position":0,"is_builtin":false}`
+	const reordered = `{"key":"qa","name":"QA Review","category":"started","color":"#ABCDEF","position":0,"is_builtin":false}`
 	if err := json.Unmarshal([]byte(body), &list); err != nil ||
 		resp.StatusCode != http.StatusOK || len(list.Statuses) != 8 || string(list.Statuses[2]) != reordered {
 		t.Fatalf("GET after reorder = %d %s, want %s first in started", resp.StatusCode, body, reordered)
@@ -136,7 +146,7 @@ func TestInvalidColorAndCategoryAre400(t *testing.T) {
 func TestArchiveStatusInUseIs409(t *testing.T) {
 	for _, source := range []string{"issues", "workflows"} {
 		t.Run(source, func(t *testing.T) {
-			inUse := func(_ context.Context, _ uuid.UUID, key string) (bool, error) {
+			inUse := func(_ context.Context, _ pgx.Tx, _ uuid.UUID, key string) (bool, error) {
 				return key == "qa", nil
 			}
 			usage := service.StatusUsage{}
@@ -159,5 +169,21 @@ func TestArchiveStatusInUseIs409(t *testing.T) {
 				t.Errorf("GET after rejected archive = %d %s, want active qa", resp.StatusCode, body)
 			}
 		})
+	}
+}
+
+func TestAdminCanWriteStatuses(t *testing.T) {
+	server := testutil.NewServer(t)
+	owner, ownerCSRF := loginClient(t, server)
+	wsID := createStatusWorkspace(t, server, owner, ownerCSRF)
+	admin, csrf := loginClientForEmail(t, server, "admin@x.com")
+	user, err := db.New(server.Pool).GetUserByEmail(t.Context(), "admin@x.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	testutil.AddWorkspaceMember(t, server.Pool, wsID, user.ID, "admin")
+	resp, body := statusRequest(t, admin, server, wsID, csrf, http.MethodPost, "", `{"name":"QA","category":"started"}`)
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("admin POST = %d %s, want 201", resp.StatusCode, body)
 	}
 }
