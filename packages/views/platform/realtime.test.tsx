@@ -11,6 +11,8 @@ import { AppShell } from "../layout/app-shell";
 import { AuthGuard } from "../layout/auth-guard";
 import { WorkspaceGuard } from "../layout/workspace-guard";
 import { click, me, setup, workspace } from "../test-support";
+import { ProjectPage } from "../projects/project-page";
+import { project, projectPath, resourcesPath } from "../projects/project-test-support";
 import { RealtimeProvider } from "./realtime";
 
 const providerCallbacks: RealtimeSocketOptions["onEvent"][] = [];
@@ -382,3 +384,38 @@ test.each(["issue", "project"])("when another client deletes a pinned %s, the si
   await waitFor(() => expect(screen.queryByRole("link", { name: "Pinned target" })).toBeNull());
   expect(reads.filter(url => url.pathname === "/api/pins")).toHaveLength(2);
 });
+
+test.each(["issue:deleted", "project:deleted", "issue_positions:changed"] as const)(
+  "%s refreshes the open page", async type => {
+    const isProject = type === "project:deleted";
+    let changed = false;
+    const { navigation } = mountLiveIssue(isProject ? <ProjectPage id={project.id} /> : <IssuePage issue={task.identifier} />, {
+      respond: ({ pathname }) => {
+        if (pathname === "/api/pins") return Response.json({ pins: [] });
+        if (pathname === `/api/issues/${task.id}/comments`) return Response.json({ comments: [] });
+        if (pathname === `/api/issues/${task.id}/activities`) return Response.json({ activities: [] });
+        if (pathname === `/api/issues/${task.id}/attachments`) return Response.json({ attachments: [] });
+        if (pathname === `/api/issues/${task.id}/children`) return Response.json({ issues: [] });
+        if (pathname === resourcesPath) return Response.json({ resources: [] });
+        if (pathname !== (isProject ? projectPath : `/api/issues/${task.identifier}`)) return;
+        if (changed && type !== "issue_positions:changed") {
+          return Response.json({ error: { code: "not_found", message: "Missing" } }, { status: 404 });
+        }
+        return Response.json(isProject ? project : { ...task, attachments: [], status_key: changed ? "done" : "todo" });
+      },
+    });
+    await screen.findByRole("heading", { name: isProject ? project.name : task.title });
+    changed = true;
+    act(() => {
+      socket().open();
+      socket().onmessage?.(frame(first.id, type,
+        type === "issue_positions:changed" ? { status_key: "done" } : { id: isProject ? project.id : task.id }));
+    });
+    if (type === "issue_positions:changed") {
+      await waitFor(() => expect(screen.getByLabelText<HTMLSelectElement>(t("issueStatus")).value).toBe("done"));
+    } else {
+      await screen.findByRole("heading", { name: t(isProject ? "projectNotFound" : "issueNotFound") });
+    }
+    expect(navigation.replace).not.toHaveBeenCalled();
+  },
+);

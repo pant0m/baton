@@ -208,11 +208,33 @@ function snapshot() {
   return client.getQueryCache().getAll().map(query => [query.queryHash, query.state]);
 }
 
+const issueFamilies = [key.detail, key.alias, key.unrelatedDetail, key.parent, key.parentAlias, key.children, key.activities];
+
 test.each([
-  ["issue:created", { ...issue, title: "New" }, [...lists, key.detail, key.alias, key.activities, key.children, key.parent, key.parentAlias, key.project, key.otherProject, key.projects, key.pins]],
-  ["issue:updated", { ...issue, title: "Edited", project_id: null }, [...lists, key.detail, key.alias, key.activities, key.children, key.parent, key.parentAlias, key.project, key.otherProject, key.projects, key.pins]],
-  ["issue:deleted", { id: issue.id }, [...lists, key.children, key.pins, key.projects, key.project, key.otherProject]],
-  ["issue_positions:changed", { status_key: "todo" }, [key.all, key.todo, key.multi]],
+  ["issue:deleted", issue.id, key.alias],
+  ["project:deleted", project.id, key.project],
+] as const)("%s refetches an observed detail and retains its observer", async (type, id, target) => {
+  seed();
+  const missing = new Error("Not found");
+  const read = vi.fn().mockRejectedValue(missing);
+  const observer = new QueryObserver(client, { queryKey: target(), queryFn: read });
+  const stop = observer.subscribe(() => {});
+  try {
+    applyRealtimeEvents(client, ws, [event(type, { id })]);
+    await vi.waitFor(() => expect(observer.getCurrentResult().error).toBe(missing));
+    expect(read).toHaveBeenCalledOnce();
+    expect(client.getQueryState(target())?.status).toBe("error");
+    if (type === "issue:deleted") expect(client.getQueryState(key.detail())).toBeUndefined();
+  } finally {
+    stop();
+  }
+});
+
+test.each([
+  ["issue:created", { ...issue, title: "New" }, [...lists, ...issueFamilies, key.project, key.otherProject, key.projects, key.pins]],
+  ["issue:updated", { ...issue, title: "Edited", project_id: null }, [...lists, ...issueFamilies, key.project, key.otherProject, key.projects, key.pins]],
+  ["issue:deleted", { id: issue.id }, [...lists, ...issueFamilies.filter(entry => entry !== key.detail && entry !== key.alias), key.thread, key.attachments, key.pins, key.projects, key.project, key.otherProject]],
+  ["issue_positions:changed", { status_key: "todo" }, [key.all, key.todo, key.multi, ...issueFamilies]],
   ["comment:created", { ...comment, id: "new-comment" }, [key.thread, key.attachments]],
   ["comment:updated", { ...comment, body: "Edited", revision: 2 }, [key.thread, key.attachments]],
   ["comment:deleted", { id: comment.id, issue_id: issue.id, placeholder: true }, [key.thread, key.attachments]],
@@ -220,10 +242,10 @@ test.each([
   ["issue_attachments:changed", { issue_id: issue.id }, [key.detail, key.alias, key.attachments, key.thread]],
   ["project:created", { ...project, name: "Created" }, [key.project, key.projects, key.pins]],
   ["project:updated", { ...project, name: "Updated" }, [key.project, key.projects, key.pins]],
-  ["project:deleted", { id: project.id }, [key.projects, ...lists, key.pins]],
+  ["project:deleted", { id: project.id }, [key.projects, ...lists, key.pins, ...issueFamilies]],
   ["project_resource:changed", { project_id: project.id }, [key.resources]],
   ["issue_status:changed", {}, [key.statuses, key.workflows, key.workflow]],
-  ["issue_workflow:changed", {}, [key.workflows, key.workflow, key.projects, key.project, key.otherProject]],
+  ["issue_workflow:changed", {}, [key.workflows, key.workflow, key.projects, key.project, key.otherProject, ...issueFamilies]],
   ["pin:changed", {}, [key.pins]],
 ] satisfies [string, Record<string, unknown>, Key[]][])("%s is idempotent and invalidates only affected queries", (type, payload, stale) => {
   seed();
@@ -241,9 +263,9 @@ test.each([
 });
 
 test.each([
-  ["issue:created", [...lists, key.detail, key.alias, key.unrelatedDetail, key.parent, key.parentAlias, key.activities, key.children, key.projects, key.project, key.otherProject, key.pins]],
-  ["issue:updated", [...lists, key.detail, key.alias, key.unrelatedDetail, key.parent, key.parentAlias, key.activities, key.children, key.projects, key.project, key.otherProject, key.pins]],
-  ["issue:deleted", [...lists, key.detail, key.alias, key.unrelatedDetail, key.parent, key.parentAlias, key.children, key.projects, key.project, key.otherProject, key.pins]],
+  ["issue:created", [...lists, ...issueFamilies, key.projects, key.project, key.otherProject, key.pins]],
+  ["issue:updated", [...lists, ...issueFamilies, key.projects, key.project, key.otherProject, key.pins]],
+  ["issue:deleted", [...lists, ...issueFamilies, key.projects, key.project, key.otherProject, key.pins]],
   ["comment:created", [key.thread, key.otherThread, key.attachments]],
   ["comment:updated", [key.thread, key.otherThread, key.attachments]],
   ["comment:deleted", [key.thread, key.otherThread, key.attachments]],
@@ -251,9 +273,9 @@ test.each([
   ["issue_attachments:changed", [key.detail, key.alias, key.unrelatedDetail, key.parent, key.parentAlias, key.thread, key.otherThread, key.attachments]],
   ["project:created", [key.projects, key.project, key.otherProject, key.pins]],
   ["project:updated", [key.projects, key.project, key.otherProject, key.pins]],
-  ["project:deleted", [key.projects, key.project, key.otherProject, ...lists, key.pins]],
+  ["project:deleted", [key.projects, key.project, key.otherProject, ...lists, key.pins, ...issueFamilies]],
   ["project_resource:changed", [key.resources]],
-  ["issue_positions:changed", lists],
+  ["issue_positions:changed", [...lists, ...issueFamilies]],
 ] satisfies [string, Key[]][])("%s with an invalid payload invalidates its resource families", (type, stale) => {
   seed();
   expect(() => applyRealtimeEvent(client, ws, event(type, { id: 123 }))).not.toThrow();
@@ -273,7 +295,7 @@ test("foreign and unknown events do nothing; reconnect invalidates the complete 
 test("twenty issue updates and two position changes refetch each affected observed query once", async () => {
   vi.useFakeTimers();
   seed();
-  const affected: Key[] = [...lists, key.detail, key.alias, key.activities, key.children, key.parent, key.parentAlias,
+  const affected: Key[] = [...lists, ...issueFamilies,
     key.project, key.otherProject, key.projects, key.pins];
   const observed = Object.values(key).map(getKey => {
     const queryKey = getKey();

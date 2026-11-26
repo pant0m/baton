@@ -1,6 +1,6 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import type { ApiClient } from "../api/client";
-import { refreshProjectIssues } from "../issues/cache";
+import { invalidateWithFreshRead, refreshProjectIssues, removeUnobservedQueries } from "../issues/cache";
 import { workKeys, workPrefixes } from "../workspace/work-keys";
 import type { AddProjectResourceInput, UpdateProjectResourceInput } from "./resource-schema";
 import type { CreateProjectInput, Project, UpdateProjectInput, UpdateProjectWorkflowInput } from "./schema";
@@ -44,10 +44,12 @@ export function useDeleteProjectMutation(api: ApiClient, wsId: string) {
   return useMutation({
     mutationFn: (id: string) => api.deleteProject(id),
     onSuccess: async (_, id) => {
-      client.removeQueries({ queryKey: workKeys.project(wsId, id), exact: true });
+      const detail = { queryKey: workKeys.project(wsId, id), exact: true };
+      removeUnobservedQueries(client, detail);
       client.removeQueries({ queryKey: workKeys.projectResources(wsId, id), exact: true });
       client.removeQueries({ queryKey: [...workPrefixes.projectWorkflowPreviews(wsId), id] });
       await Promise.all([
+        invalidateWithFreshRead(client, detail),
         client.invalidateQueries({ queryKey: workKeys.projects(wsId) }),
         client.invalidateQueries({ queryKey: workKeys.pins(wsId), exact: true }),
         refreshProjectIssues(client, wsId, projectId => projectId === id, true),

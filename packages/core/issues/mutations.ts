@@ -1,7 +1,7 @@
-import { useMutation, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient, type QueryClient, type QueryFilters } from "@tanstack/react-query";
 import type { ApiClient } from "../api/client";
 import { workKeys, workPrefixes } from "../workspace/work-keys";
-import { cachedIssue, issueLists, issueRefs, refreshIssueChange, writeIssue } from "./cache";
+import { cachedIssue, invalidateWithFreshRead, issueLists, issueRefs, refreshIssueChange, removeUnobservedQueries, writeIssue } from "./cache";
 import type { CreateIssueInput, Issue, UpdateIssueInput } from "./schema";
 
 export { useMoveIssueMutation } from "./move";
@@ -66,9 +66,15 @@ export function useDeleteIssueMutation(api: ApiClient, wsId: string) {
     onSuccess: async (_, id, before) => {
       const issue = before ?? cachedIssue(client, wsId, id);
       const refs = new Set([id, ...(issue ? issueRefs(issue) : [])]);
-      for (const ref of refs) client.removeQueries({ queryKey: workKeys.issue(wsId, ref), exact: true });
+      const detail: QueryFilters = {
+        queryKey: workPrefixes.issue(wsId),
+        predicate: ({ queryKey }) => refs.has(String(queryKey[3])),
+      };
+      removeUnobservedQueries(client, detail);
+      const refreshDetail = invalidateWithFreshRead(client, detail);
       if (!before) {
         await Promise.all([
+          refreshDetail,
           client.invalidateQueries({ queryKey: workPrefixes.issues(wsId) }),
           client.invalidateQueries({ queryKey: workPrefixes.issueChildren(wsId) }),
           client.invalidateQueries({ queryKey: workKeys.projects(wsId) }),
@@ -86,7 +92,7 @@ export function useDeleteIssueMutation(api: ApiClient, wsId: string) {
           });
         }
       }
-      await refreshIssueChange(client, wsId, { before, deletedRef: id });
+      await Promise.all([refreshDetail, refreshIssueChange(client, wsId, { before, deletedRef: id })]);
     },
   });
 }

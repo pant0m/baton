@@ -135,7 +135,10 @@ test("delete asks for confirmation and explains issues are kept", async () => {
       deleted = true;
       return new Response(null, { status: 204 });
     }
-    if (deleted && method === "GET") readsAfterDelete.push(path);
+    if (deleted && method === "GET") {
+      readsAfterDelete.push(path);
+      if (path === projectPath) return failure("not_found", 404);
+    }
   }, "member");
   await screen.findByRole("heading", { name: "Atlas" });
   await screen.findByText(t("projectResourcesEmpty"));
@@ -146,7 +149,7 @@ test("delete asks for confirmation and explains issues are kept", async () => {
   fireEvent.click(within(dialog).getByRole("button", { name: t("projectConfirmDelete") }));
   await waitFor(() => expect(navigation.push).toHaveBeenCalledWith("/acme-inc/projects"));
   expect(writes).toEqual([{ path: projectPath, method: "DELETE", body: undefined }]);
-  expect(readsAfterDelete.filter(path => [projectPath, resourcesPath, previewPath].includes(path))).toEqual([]);
+  expect(readsAfterDelete.filter(path => [resourcesPath, previewPath].includes(path))).toEqual([]);
 });
 
 test("a failed project delete resumes suspended detail and resource reads", async () => {

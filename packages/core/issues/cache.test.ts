@@ -251,7 +251,7 @@ test.each(["update", "delete"] as const)("%s without a cached baseline changes o
     client.setQueryData(detailById, card);
     resolveDelete(new Response(null, { status: 204 }));
     await deletion;
-    expect(client.getQueryState(detail)).toBeUndefined();
+    expect(client.getQueryState(detail)?.isInvalidated).toBe(true);
     expect(client.getQueryState(detailById)).toBeUndefined();
   }
 
@@ -259,17 +259,17 @@ test.each(["update", "delete"] as const)("%s without a cached baseline changes o
   const invalidated = queries.filter(query => query.state.isInvalidated).map(query => query.queryKey);
   expect(new Set(invalidated)).toEqual(new Set([
     source(), unrelated(), relatedProject, relatedChildren, projects,
-    ...(operation === "update" ? [detail, parentDetail, parentAlias] : [otherProject, otherChildren, deletedChildren]),
+    ...(operation === "update" ? [detail, parentDetail, parentAlias] : [detail, otherProject, otherChildren, deletedChildren]),
   ]));
   expect(new Set(removed.mock.calls.map(([key]) => key)))
-    .toEqual(new Set(operation === "update" ? [] : [detail, detailById]));
+    .toEqual(new Set(operation === "update" ? [] : [detailById]));
   expect(queries.filter(query => !before.has(query.queryHash)).map(query => query.queryKey))
     .toEqual(operation === "update" ? [detailById] : []);
   expect(fetch).toHaveBeenCalledTimes(1);
 });
 
 test.each(["unknown", "learned during delete"] as const)(
-  "delete without a baseline removes the detail query when its alias is %s",
+  "delete preserves a disabled observer and removes unobserved aliases (%s)",
   async alias => {
     const { api, fetch } = apiWithFetch();
     const detail = workKeys.issue(ws, card.id);
@@ -281,7 +281,8 @@ test.each(["unknown", "learned during delete"] as const)(
     if (alias === "learned during delete") client.setQueryData(workKeys.issue(ws, card.identifier), card);
     resolveDelete(new Response(null, { status: 204 }));
     await deletion;
-    expect(client.getQueryCache().getAll()).toEqual([]);
+    expect(client.getQueryCache().getAll().map(query => query.queryKey)).toEqual([detail]);
+    expect(client.getQueryState(detail)?.isInvalidated).toBe(true);
   },
 );
 

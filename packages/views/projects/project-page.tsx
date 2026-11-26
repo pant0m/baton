@@ -23,7 +23,7 @@ export function ProjectPage({ id, board }: { id: string; board?: ReactNode }) {
   const remove = useDeleteProjectMutation(api, workspace.id);
   const deleting = remove.variables === id && remove.isPending;
   const deleted = remove.variables === id && remove.isSuccess;
-  // The mutation removes its queries before it reports success.
+  // Suspend the page’s own detail read while its delete is pending.
   const query = useQuery({ ...projectQueryOptions(api, workspace.id, id), enabled: !deleting && !deleted });
   const notFound = query.error instanceof ApiError && query.error.status === 404;
 
@@ -32,7 +32,7 @@ export function ProjectPage({ id, board }: { id: string; board?: ReactNode }) {
       <div className="justify-self-start">
         <NavigationLink href={paths.projects(workspace.slug)}>{t("projectBackToList")}</NavigationLink>
       </div>
-      {!deleted && (notFound ? <h1 className="text-title font-semibold tracking-tight">{t("projectNotFound")}</h1> : (
+      {!deleted && (notFound && !deleting ? <h1 className="text-title font-semibold tracking-tight">{t("projectNotFound")}</h1> : (
         <>
           {!query.data && <h1 className="text-title font-semibold tracking-tight">{t("projects")}</h1>}
           <LoadFeedback queries={[query]} />

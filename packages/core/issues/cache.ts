@@ -156,6 +156,13 @@ export function issueDetailFilter(client: QueryClient, wsId: string, issueId: st
   };
 }
 
+export function removeUnobservedQueries(client: QueryClient, filters: QueryFilters): void {
+  client.removeQueries({
+    ...filters,
+    predicate: query => query.getObserversCount() === 0 && (filters.predicate?.(query) ?? true),
+  });
+}
+
 export function invalidateWithFreshRead(client: QueryClient, filters: QueryFilters): Promise<void> {
   return notifyManager.batch(() => {
     const inFlight = new Set(client.getQueryCache().findAll(filters)

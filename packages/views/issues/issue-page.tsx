@@ -163,7 +163,7 @@ export function IssuePage({ issue, apiBase = "" }: { issue: string; apiBase?: st
   }, [cache, deleting, details, id, issue, replace, slug]);
 
   if (deleting && removal.state === "done") return null;
-  if (notFound) return <div className="grid justify-items-start gap-3">
+  if (notFound && !deleting) return <div className="grid justify-items-start gap-3">
     <h1 className="text-title font-semibold">{t("issueNotFound")}</h1>
     <NavigationLink href={paths.issues(slug)}>{t("issueBackToList")}</NavigationLink>
   </div>;
