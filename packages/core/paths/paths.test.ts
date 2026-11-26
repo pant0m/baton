@@ -65,7 +65,25 @@ test("cliAuthCallbackUrl always targets 127.0.0.1 and encodes values", () => {
     8080,
     validState,
     "token",
-    "2026-11-27T12:00:00Z",
+    "2026-12-31T23:59:59+08:00",
   ));
-  expect(withExpiry.searchParams.get("expires_at")).toBe("2026-11-27T12:00:00Z");
+  expect(withExpiry.searchParams.get("expires_at")).toBe("2026-12-31T23:59:59+08:00");
 });
+
+test("parseCliAuthParams defaults an empty name to CLI", () => {
+  expect(parseCliAuthParams(`?port=8080&state=${validState}&name=`)?.name).toBe("CLI");
+});
+
+test.each(["8080@evil.com" as unknown as number, 80, 70000, 8080.5])(
+  "cliAuthCallbackUrl rejects port %s",
+  (port) => {
+    expect(() => cliAuthCallbackUrl(port, validState, "token", null)).toThrow(RangeError);
+  },
+);
+
+test.each(["short", "aaaaaaaaaaaaaaaa/", "a".repeat(129)])(
+  "cliAuthCallbackUrl rejects state %s",
+  (state) => {
+    expect(() => cliAuthCallbackUrl(8080, state, "token", null)).toThrow(RangeError);
+  },
+);

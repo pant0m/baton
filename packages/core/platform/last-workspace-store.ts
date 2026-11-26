@@ -1,5 +1,6 @@
 import { createStore } from "zustand/vanilla";
-import { persist, type PersistStorage, type StorageValue } from "zustand/middleware";
+import { createJSONStorage, persist } from "zustand/middleware";
+import { isValidSlug } from "../workspace/slug";
 import type { StorageAdapter } from "./storage";
 
 export interface LastWorkspaceState {
@@ -8,22 +9,6 @@ export interface LastWorkspaceState {
 }
 
 export function createLastWorkspaceStore(storage: StorageAdapter) {
-  const persistedStorage: PersistStorage<LastWorkspaceState> = {
-    getItem: (name) => {
-      const value = storage.getItem(name);
-      if (value === null) {
-        return null;
-      }
-      try {
-        return JSON.parse(value) as StorageValue<LastWorkspaceState>;
-      } catch {
-        return null;
-      }
-    },
-    setItem: (name, value) => { storage.setItem(name, JSON.stringify(value)); },
-    removeItem: (name) => { storage.removeItem(name); },
-  };
-
   return createStore<LastWorkspaceState>()(
     persist(
       (set) => ({
@@ -32,7 +17,17 @@ export function createLastWorkspaceStore(storage: StorageAdapter) {
       }),
       {
         name: "baton.last-workspace",
-        storage: persistedStorage,
+        storage: createJSONStorage(() => storage),
+        partialize: ({ slug }) => ({ slug }),
+        merge: (persisted, current) => {
+          const slug = persisted !== null && typeof persisted === "object" && "slug" in persisted
+            ? persisted.slug
+            : null;
+          return {
+            ...current,
+            slug: typeof slug === "string" && isValidSlug(slug) ? slug : null,
+          };
+        },
       },
     ),
   );
