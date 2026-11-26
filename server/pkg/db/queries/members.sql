@@ -15,3 +15,8 @@ JOIN users u ON u.id = m.user_id
 WHERE m.workspace_id = @workspace_id
 ORDER BY lower(u.name), m.user_id
 LIMIT 1001;
+
+-- name: LockPinMember :one
+SELECT user_id FROM members
+WHERE workspace_id = $1 AND user_id = $2
+FOR UPDATE;

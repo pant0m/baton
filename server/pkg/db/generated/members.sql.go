@@ -100,3 +100,21 @@ func (q *Queries) ListWorkspaceMembers(ctx context.Context, workspaceID uuid.UUI
 	}
 	return items, nil
 }
+
+const lockPinMember = `-- name: LockPinMember :one
+SELECT user_id FROM members
+WHERE workspace_id = $1 AND user_id = $2
+FOR UPDATE
+`
+
+type LockPinMemberParams struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	UserID      uuid.UUID `json:"user_id"`
+}
+
+func (q *Queries) LockPinMember(ctx context.Context, arg LockPinMemberParams) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, lockPinMember, arg.WorkspaceID, arg.UserID)
+	var user_id uuid.UUID
+	err := row.Scan(&user_id)
+	return user_id, err
+}

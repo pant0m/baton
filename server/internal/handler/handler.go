@@ -44,6 +44,7 @@ type Handler struct {
 	issues      *service.IssueService
 	comments    *service.CommentService
 	attachments *service.AttachmentService
+	pins        *service.PinService
 }
 
 func New(deps Deps) *Handler {
@@ -62,16 +63,19 @@ func New(deps Deps) *Handler {
 		}
 		return attachments.OnCommentDeleted(ctx, tx, comment)
 	}
-	issueHooks := append(slices.Clone(deps.OnIssueDeleted), attachments.OnIssueDeleted)
+	pins := service.NewPinService(deps.Pool, deps.Queries, deps.Now)
+	issueHooks := append(slices.Clone(deps.OnIssueDeleted), attachments.OnIssueDeleted, pins.OnIssueDeleted)
+	projectHooks := append(slices.Clone(deps.OnProjectDeleted), pins.OnProjectDeleted)
 	return &Handler{
 		attachments: attachments,
+		pins:        pins,
 		deps:        deps,
 		account:     service.NewAccountService(deps.Pool, deps.Queries, deps.Config, deps.Now, deps.Logger),
 		workspaces:  service.NewWorkspaceService(deps.Pool, deps.Queries, deps.Now),
 		tokens:      service.NewTokenService(deps.Queries, deps.Now),
 		statuses:    statuses,
 		workflows:   service.NewWorkflowService(deps.Pool, deps.Queries, deps.Now, statuses, deps.WorkflowUsage),
-		projects:    service.NewProjectService(deps.Pool, deps.Queries, deps.Now, deps.OnProjectDeleted),
+		projects:    service.NewProjectService(deps.Pool, deps.Queries, deps.Now, projectHooks),
 		issues:      service.NewIssueService(deps.Pool, deps.Queries, deps.Now, statuses, issueHooks),
 		comments:    service.NewCommentService(deps.Pool, deps.Queries, deps.Now, commentHooks),
 	}
@@ -122,6 +126,10 @@ func (h *Handler) Routes() http.Handler {
 			}))
 			scoped.Get("/api/workspace", h.getWorkspace)
 			scoped.Get("/api/members", h.listMembers)
+			scoped.Get("/api/pins", h.listPins)
+			scoped.Post("/api/pins", h.createPin)
+			scoped.Delete("/api/pins/{item_type}/{item_id}", h.deletePin)
+			scoped.Put("/api/pins/order", h.reorderPins)
 			scoped.Post("/api/attachments", h.uploadAttachment)
 			scoped.Delete("/api/attachments/{id}", h.deleteAttachment)
 			scoped.Get("/api/issues/{issue}/attachments", h.listIssueAttachments)

@@ -118,6 +118,16 @@ type Member struct {
 	CreatedAt   time.Time `json:"created_at"`
 }
 
+type Pin struct {
+	ID          uuid.UUID `json:"id"`
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	UserID      uuid.UUID `json:"user_id"`
+	ItemType    string    `json:"item_type"`
+	ItemID      uuid.UUID `json:"item_id"`
+	Position    int32     `json:"position"`
+	CreatedAt   time.Time `json:"created_at"`
+}
+
 type Project struct {
 	ID          uuid.UUID   `json:"id"`
 	WorkspaceID uuid.UUID   `json:"workspace_id"`
