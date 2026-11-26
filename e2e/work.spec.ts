@@ -277,6 +277,43 @@ test("a plain member can read the status library and workflows without write con
   }
 });
 
+test("a plain member cannot assign themselves as project lead or switch its workflow", async ({ page, browser, baseURL }) => {
+  const owner = await workspace(page);
+  await createWorkflow(page, "Restricted workflow");
+  await createProject(page, "Owner project");
+  const workflow = page.getByLabel(t("workflows"), { exact: true });
+  await workflow.selectOption({ label: "Restricted workflow" });
+  await expect(workflow).toBeEnabled();
+  await expect(workflow.locator("option:checked")).toHaveText("Restricted workflow");
+  const projectUrl = new URL(page.url());
+  const projectApi = `/api/projects/${projectUrl.pathname.split("/").at(-1)}`;
+
+  const context = await browser.newContext({ baseURL });
+  try {
+    const reader = await context.newPage();
+    const member = await joinAsMember(reader, owner);
+    await reader.goto(projectUrl.pathname);
+    await reader.getByRole("button", { name: t("projectEdit"), exact: true }).click();
+    const form = reader.getByRole("dialog", { name: t("projectEdit") });
+    await expect(form.getByLabel(t("projectLead"), { exact: true })).toHaveCount(0);
+    await expect(reader.getByLabel(t("workflows"), { exact: true })).toHaveCount(0);
+
+    async function expectSwitchForbidden() {
+      const response = await write(reader, "PUT", `${projectApi}/workflow`, owner.id, { workflow_id: null });
+      expect(response.status()).toBe(403);
+      expect(await response.json()).toMatchObject({ error: { code: "forbidden" } });
+    }
+
+    await expectSwitchForbidden();
+    const leadChange = await write(reader, "PATCH", projectApi, owner.id, { lead: { type: "member", id: member.id } });
+    expect(leadChange.status()).toBe(403);
+    expect(await leadChange.json()).toMatchObject({ error: { code: "forbidden" } });
+    await expectSwitchForbidden();
+  } finally {
+    await context.close();
+  }
+});
+
 test("switching a project's workflow asks where issues on a missing status should go", async ({ page }) => {
   await workspace(page);
   await createWorkflow(page, "Short flow");
@@ -318,6 +355,31 @@ test("sub-issues: create a child, see parent progress, a cycle is refused via th
   await expect(status).toHaveValue("done");
   await page.goBack();
   await expect(children.getByLabel(format(t("issueSubtaskProgress"), { done: 1, total: 1 }))).toBeVisible();
+});
+
+test("issue due dates before the start date are refused by the UI and create API", async ({ page }) => {
+  const owner = await workspace(page);
+  const title = "Schedule a release";
+  const start = "2031-06-15";
+  const earlier = "2031-06-14";
+  const created = await write(page, "POST", "/api/issues", owner.id, { title, start_date: start });
+  expect(created.status()).toBe(201);
+  const { identifier } = await created.json() as { identifier: string };
+  await page.goto(`/${owner.slug}/issues/${identifier}`);
+  await expect(page.getByLabel(t("projectStartDate"), { exact: true })).toHaveValue(start);
+
+  const due = page.getByLabel(t("issueDueDate"), { exact: true });
+  await due.fill(earlier);
+  await due.blur();
+  await expect(due).toHaveAccessibleDescription(t("issueDateOrder"));
+  await expect(due).toHaveAttribute("aria-invalid", "true");
+  await expect(due).toHaveValue("");
+
+  const invalid = await write(page, "POST", "/api/issues", owner.id, {
+    title: "Invalid dates", start_date: start, due_date: earlier,
+  });
+  expect(invalid.status()).toBe(400);
+  expect(await invalid.json()).toMatchObject({ error: { code: "validation", field: "due_date" } });
 });
 
 test("issue page: edit description, comment, reply, edit and delete a comment with replies leaves a placeholder", async ({ page }) => {

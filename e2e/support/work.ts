@@ -13,7 +13,7 @@ export async function workspace(page: Page) {
   return { ...owner, id };
 }
 
-export async function write(page: Page, method: "POST" | "PATCH", path: string, workspaceId: string, data: object) {
+export async function write(page: Page, method: "POST" | "PATCH" | "PUT", path: string, workspaceId: string, data: object) {
   const csrf = (await page.context().cookies(page.url())).find(cookie => cookie.name === "baton_csrf");
   if (!csrf) throw new Error("Missing CSRF cookie");
   return page.request.fetch(path, { method, data, headers: { "X-Workspace-ID": workspaceId, "X-CSRF-Token": csrf.value } });

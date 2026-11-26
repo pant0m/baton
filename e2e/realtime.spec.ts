@@ -45,6 +45,39 @@ test("a workspace member sees the owner’s issue, move and comment live and can
   }
 });
 
+test("a member sees not found when the owner deletes the issue they have open", async ({ page, browser, baseURL }) => {
+  const owner = await workspace(page);
+  const title = "Issue open in another session";
+  await createIssue(page, title);
+
+  const context = await browser.newContext({ baseURL });
+  try {
+    const reader = await context.newPage();
+    const socket = await observeRealtime(reader);
+    await joinAsMember(reader, owner);
+    await issueLink(reader, title).click();
+    await expect(reader.getByRole("heading", { name: title, exact: true })).toBeVisible();
+    await socket.connected();
+
+    const issueUrl = reader.url();
+    const documentRequests: string[] = [];
+    reader.on("request", request => {
+      if (request.isNavigationRequest() && request.frame() === reader.mainFrame()) documentRequests.push(request.url());
+    });
+    await issueLink(page, title).click();
+    await page.getByRole("button", { name: t("issueDelete"), exact: true }).click();
+    const confirmation = page.getByRole("dialog", { name: t("issueConfirmDelete") });
+    await confirmation.getByRole("button", { name: t("issueConfirmDelete"), exact: true }).click();
+
+    await expect(page).toHaveURL(`/${owner.slug}/issues`);
+    await expect(reader.getByRole("heading", { name: t("issueNotFound"), exact: true })).toBeVisible();
+    await expect(reader).toHaveURL(issueUrl);
+    expect(documentRequests).toEqual([]);
+  } finally {
+    await context.close();
+  }
+});
+
 test("logging out in one tab signs the other tab out", async ({ page }) => {
   const owner = await workspace(page);
   const tab = await page.context().newPage();
