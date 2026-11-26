@@ -1,4 +1,4 @@
-import { createLastWorkspaceStore, createMemoryStorage, type ApiClient, type Me } from "@baton/core";
+import { createApiClient, createLastWorkspaceStore, createMemoryStorage, type ApiClient, type Me } from "@baton/core";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import type { ReactNode } from "react";
@@ -25,6 +25,10 @@ export function setup(children: ReactNode, options: {
   staleTime?: number;
 } = {}) {
   const api = {
+    ...createApiClient({
+      baseUrl: "https://baton.test",
+      fetch: async () => { throw new Error("Unexpected API request in view test"); },
+    }),
     sendCode: vi.fn<ApiClient["sendCode"]>().mockResolvedValue({ devCode: null, expiresIn: 300 }),
     verifyCode: vi.fn<ApiClient["verifyCode"]>().mockResolvedValue({ user: me.user, isNew: false }),
     logout: vi.fn<ApiClient["logout"]>().mockResolvedValue(undefined),

@@ -1,0 +1,58 @@
+import { z } from "zod";
+import { timestamp, withUnknown, type ActorInput } from "../api/work-fields";
+
+const handlerSchema = z.object({
+  type: withUnknown(["none", "member", "agent", "squad"]),
+  id: z.string().nullable(),
+});
+
+export const WorkflowStepSchema = z.object({
+  status_key: z.string(),
+  position: z.number().int(),
+  handler: handlerSchema,
+  instructions: z.string(),
+  next_status_key: z.string().nullable(),
+  back_status_key: z.string().nullable(),
+  effective_next_status_key: z.string().nullable(),
+}).transform(({ status_key, next_status_key, back_status_key, effective_next_status_key, ...step }) => ({
+  ...step, statusKey: status_key, nextStatusKey: next_status_key, backStatusKey: back_status_key,
+  effectiveNextStatusKey: effective_next_status_key,
+}));
+
+export const WorkflowSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  description: z.string(),
+  is_default: z.boolean(),
+  created_by: z.string().nullable(),
+  created_at: timestamp,
+  updated_at: timestamp,
+  steps: z.array(WorkflowStepSchema),
+}).transform(({ is_default, created_by, created_at, updated_at, ...workflow }) => ({
+  ...workflow, isDefault: is_default, createdBy: created_by, createdAt: created_at, updatedAt: updated_at,
+}));
+
+export const WorkflowListSchema = z.object({ workflows: z.array(WorkflowSchema) });
+
+export type Workflow = z.infer<typeof WorkflowSchema>;
+export type WorkflowStep = z.infer<typeof WorkflowStepSchema>;
+export type WorkflowStepInput = {
+  statusKey: string;
+  handler?: ActorInput | { type: "none"; id: null };
+  instructions?: string;
+  nextStatusKey?: string | null;
+  backStatusKey?: string | null;
+};
+export type StatusRemap = Readonly<Record<string, string>>;
+export type CreateWorkflowInput = { name: string; description?: string; steps: readonly WorkflowStepInput[] };
+export type UpdateWorkflowInput = CreateWorkflowInput & { remap?: StatusRemap };
+
+export function workflowBody(input: CreateWorkflowInput) {
+  return {
+    name: input.name,
+    description: input.description,
+    steps: input.steps.map(({ statusKey, handler, instructions, nextStatusKey, backStatusKey }) => ({
+      status_key: statusKey, handler, instructions, next_status_key: nextStatusKey, back_status_key: backStatusKey,
+    })),
+  };
+}

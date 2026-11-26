@@ -1,0 +1,99 @@
+import { z } from "zod";
+import { actorSchema, date, prioritySchema, timestamp, type ActorInput, type Priority } from "../api/work-fields";
+
+const issueFields = z.object({
+  id: z.string(),
+  number: z.number().int(),
+  identifier: z.string(),
+  title: z.string(),
+  description: z.string(),
+  status_key: z.string(),
+  priority: prioritySchema,
+  assignee: actorSchema.nullable(),
+  creator: actorSchema,
+  project_id: z.string().nullable(),
+  parent_id: z.string().nullable(),
+  start_date: date,
+  due_date: date,
+  position: z.number(),
+  revision: z.number().int(),
+  created_at: timestamp,
+  updated_at: timestamp,
+  sub_issue_count: z.number().int(),
+  sub_issue_done_count: z.number().int(),
+});
+
+function mapIssue<T extends z.infer<typeof issueFields>>({
+  status_key, project_id, parent_id, start_date, due_date, created_at, updated_at,
+  sub_issue_count, sub_issue_done_count, ...issue
+}: T) {
+  return {
+    ...issue, statusKey: status_key, projectId: project_id, parentId: parent_id, startDate: start_date, dueDate: due_date,
+    createdAt: created_at, updatedAt: updated_at, subIssueCount: sub_issue_count, subIssueDoneCount: sub_issue_done_count,
+  };
+}
+
+export const IssueSchema = issueFields.transform(mapIssue);
+export const MovedIssueSchema = issueFields.extend({ rebalanced: z.boolean() }).transform(mapIssue);
+export const IssueChildrenSchema = z.object({ issues: z.array(IssueSchema) });
+export const IssueListSchema = IssueChildrenSchema.extend({ next_cursor: z.string().nullable() })
+  .transform(({ issues, next_cursor }) => ({ issues, nextCursor: next_cursor }));
+
+export type Issue = z.infer<typeof IssueSchema>;
+export type MovedIssue = z.infer<typeof MovedIssueSchema>;
+export type IssueList = z.infer<typeof IssueListSchema>;
+export type IssueChildren = z.infer<typeof IssueChildrenSchema>;
+
+type IssueFields = {
+  statusKey?: string;
+  priority?: Exclude<Priority, "unknown">;
+  assignee?: ActorInput | null;
+  projectId?: string | null;
+  parentId?: string | null;
+  startDate?: string | null;
+  dueDate?: string | null;
+};
+export type CreateIssueInput = IssueFields & { title: string; description?: string };
+export type UpdateIssueInput = IssueFields & (
+  | { title: string; description?: string; revision: number }
+  | { title?: string; description: string; revision: number }
+  | { title?: undefined; description?: undefined; revision?: number }
+);
+export type MoveIssueInput = { statusKey: string; beforeId: string | null; afterId: string | null };
+export type IssueListFilters = {
+  projectId?: string;
+  statusKey?: string | readonly string[];
+  assignee?: `member:${string}` | "none";
+  priority?: Exclude<Priority, "unknown">;
+  parentId?: string;
+  q?: string;
+  limit?: number;
+} & (
+  | { sort: "position"; order?: never }
+  | { sort?: "updated" | "created" | "priority" | "number"; order?: "asc" | "desc" }
+);
+export type ListIssuesInput = IssueListFilters & { cursor?: string };
+
+export function issueBody(input: CreateIssueInput | UpdateIssueInput) {
+  return {
+    title: input.title, description: input.description, status_key: input.statusKey, priority: input.priority,
+    assignee: input.assignee, project_id: input.projectId, parent_id: input.parentId,
+    start_date: input.startDate, due_date: input.dueDate,
+  };
+}
+
+export function issueListPath(input: ListIssuesInput) {
+  const query = new URLSearchParams();
+  if (input.projectId !== undefined) query.set("project_id", input.projectId);
+  const statuses = typeof input.statusKey === "string" ? [input.statusKey] : input.statusKey;
+  for (const key of statuses ?? []) query.append("status_key", key);
+  if (input.assignee !== undefined) query.set("assignee", input.assignee);
+  if (input.priority !== undefined) query.set("priority", input.priority);
+  if (input.parentId !== undefined) query.set("parent_id", input.parentId);
+  if (input.q !== undefined) query.set("q", input.q);
+  if (input.sort !== undefined) query.set("sort", input.sort);
+  if (input.order !== undefined) query.set("order", input.order);
+  if (input.limit !== undefined) query.set("limit", String(input.limit));
+  if (input.cursor !== undefined) query.set("cursor", input.cursor);
+  return query.size ? `/api/issues?${query}` : "/api/issues";
+}

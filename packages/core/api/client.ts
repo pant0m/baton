@@ -1,4 +1,24 @@
-import { ApiError } from "./errors";
+import { z } from "zod";
+import { ApiError, parseErrorDetails } from "./errors";
+import {
+  StatusSchema, StatusListSchema, type Status, type CreateStatusInput, type UpdateStatusInput, type ReorderStatusesInput,
+} from "../statuses/schema";
+import {
+  WorkflowSchema, WorkflowListSchema, workflowBody, type Workflow, type CreateWorkflowInput, type UpdateWorkflowInput,
+} from "../workflows/schema";
+import {
+  ProjectSchema, ProjectListSchema, ProjectWorkflowPreviewSchema, projectBody, type Project, type ProjectWorkflowPreview,
+  type CreateProjectInput, type UpdateProjectInput, type UpdateProjectWorkflowInput,
+} from "../projects/schema";
+import {
+  ProjectResourceSchema, ProjectResourceListSchema, addProjectResourceBody,
+  type ProjectResource, type AddProjectResourceInput, type UpdateProjectResourceInput,
+} from "../projects/resource-schema";
+import {
+  IssueSchema, IssueListSchema, MovedIssueSchema, IssueChildrenSchema, issueBody, issueListPath,
+  type Issue, type IssueList, type MovedIssue, type IssueChildren, type ListIssuesInput,
+  type CreateIssueInput, type UpdateIssueInput, type MoveIssueInput,
+} from "../issues/schema";
 import {
   AccessTokenListSchema,
   CreatedAccessTokenSchema,
@@ -44,7 +64,42 @@ export interface ApiClient {
   listTokens(): Promise<{ tokens: AccessToken[] }>;
   createToken(input: CreateTokenInput): Promise<CreatedAccessToken>;
   revokeToken(id: string): Promise<void>;
+  listStatuses(): Promise<{ statuses: Status[] }>;
+  createStatus(input: CreateStatusInput): Promise<Status>;
+  updateStatus(key: string, input: UpdateStatusInput): Promise<Status>;
+  reorderStatuses(input: ReorderStatusesInput): Promise<void>;
+  archiveStatus(key: string): Promise<void>;
+  listWorkflows(): Promise<{ workflows: Workflow[] }>;
+  getWorkflow(id: string): Promise<Workflow>;
+  createWorkflow(input: CreateWorkflowInput): Promise<Workflow>;
+  updateWorkflow(id: string, input: UpdateWorkflowInput): Promise<Workflow>;
+  deleteWorkflow(id: string): Promise<void>;
+  listProjects(): Promise<{ projects: Project[] }>;
+  getProject(id: string): Promise<Project>;
+  createProject(input: CreateProjectInput): Promise<Project>;
+  updateProject(id: string, input: UpdateProjectInput): Promise<Project>;
+  deleteProject(id: string): Promise<void>;
+  previewProjectWorkflow(id: string, workflowId: string | null): Promise<ProjectWorkflowPreview>;
+  updateProjectWorkflow(id: string, input: UpdateProjectWorkflowInput): Promise<Project>;
+  listProjectResources(projectId: string): Promise<{ resources: ProjectResource[] }>;
+  addProjectResource(projectId: string, input: AddProjectResourceInput): Promise<ProjectResource>;
+  updateProjectResource(projectId: string, resourceId: string, input: UpdateProjectResourceInput): Promise<ProjectResource>;
+  removeProjectResource(projectId: string, resourceId: string): Promise<void>;
+  listIssues(input?: ListIssuesInput): Promise<IssueList>;
+  getIssue(idOrIdentifier: string): Promise<Issue>;
+  createIssue(input: CreateIssueInput): Promise<Issue>;
+  updateIssue(idOrIdentifier: string, input: UpdateIssueInput): Promise<Issue>;
+  deleteIssue(idOrIdentifier: string): Promise<void>;
+  moveIssue(idOrIdentifier: string, input: MoveIssueInput): Promise<MovedIssue>;
+  listChildren(idOrIdentifier: string): Promise<IssueChildren>;
 }
+
+const errorWithDetailsSchema = ErrorResponseSchema.extend({
+  error: ErrorResponseSchema.shape.error.extend({
+    current: z.unknown().optional(),
+    statuses: z.unknown().optional(),
+  }),
+});
 
 async function errorFromResponse(response: Response): Promise<ApiError> {
   let body: unknown;
@@ -53,7 +108,7 @@ async function errorFromResponse(response: Response): Promise<ApiError> {
   } catch {
     body = undefined;
   }
-  const parsed = ErrorResponseSchema.safeParse(body);
+  const parsed = errorWithDetailsSchema.safeParse(body);
   const retryAfterValue = response.headers.get("Retry-After");
   const retryAfter = retryAfterValue !== null && /^[1-9][0-9]{0,8}$/.test(retryAfterValue)
     ? Number(retryAfterValue)
@@ -70,12 +125,19 @@ async function errorFromResponse(response: Response): Promise<ApiError> {
     status: response.status,
     code: parsed.data.error.code,
     field: parsed.data.error.field,
+    details: parseErrorDetails(parsed.data.error.code, parsed.data.error),
     retryAfter,
   });
 }
 
 type RequestPath = string | (() => string);
 type RequestInput = { method?: string; body?: unknown };
+
+const statusPath = (key: string) => `/api/statuses/${encodeURIComponent(key)}`;
+const workflowPath = (id: string) => `/api/workflows/${encodeURIComponent(id)}`;
+const projectPath = (id: string) => `/api/projects/${encodeURIComponent(id)}`;
+const resourcesPath = (id: string) => `${projectPath(id)}/resources`;
+const issuePath = (id: string) => `/api/issues/${encodeURIComponent(id)}`;
 
 export function createApiClient(options: ApiClientOptions): ApiClient {
   const fetchImpl = options.fetch ?? globalThis.fetch;
@@ -206,6 +268,106 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
     },
     revokeToken(id) {
       return request(() => `/api/tokens/${encodeURIComponent(id)}`, { method: "DELETE" });
+    },
+    listStatuses() {
+      return request("/api/statuses", {}, (data) => StatusListSchema.parse(data));
+    },
+    createStatus({ name, category, color }) {
+      return request("/api/statuses", { method: "POST", body: { name, category, color } }, (data) => StatusSchema.parse(data));
+    },
+    updateStatus(key, { name, color }) {
+      return request(() => statusPath(key), { method: "PATCH", body: { name, color } }, (data) => StatusSchema.parse(data));
+    },
+    reorderStatuses({ category, keys }) {
+      return request("/api/statuses/order", { method: "PUT", body: { category, keys } });
+    },
+    archiveStatus(key) {
+      return request(() => statusPath(key), { method: "DELETE" });
+    },
+    listWorkflows() {
+      return request("/api/workflows", {}, (data) => WorkflowListSchema.parse(data));
+    },
+    getWorkflow(id) {
+      return request(() => workflowPath(id), {}, (data) => WorkflowSchema.parse(data));
+    },
+    createWorkflow(input) {
+      return request("/api/workflows", { method: "POST", body: workflowBody(input) }, (data) => WorkflowSchema.parse(data));
+    },
+    updateWorkflow(id, input) {
+      // Server support for remapping arrives in a later task.
+      return request(() => workflowPath(id), {
+        method: "PUT", body: { ...workflowBody(input), remap: input.remap },
+      }, (data) => WorkflowSchema.parse(data));
+    },
+    deleteWorkflow(id) {
+      return request(() => workflowPath(id), { method: "DELETE" });
+    },
+    listProjects() {
+      return request("/api/projects", {}, (data) => ProjectListSchema.parse(data));
+    },
+    getProject(id) {
+      return request(() => projectPath(id), {}, (data) => ProjectSchema.parse(data));
+    },
+    createProject(input) {
+      return request("/api/projects", { method: "POST", body: projectBody(input) }, (data) => ProjectSchema.parse(data));
+    },
+    updateProject(id, input) {
+      return request(() => projectPath(id), { method: "PATCH", body: projectBody(input) }, (data) => ProjectSchema.parse(data));
+    },
+    deleteProject(id) {
+      return request(() => projectPath(id), { method: "DELETE" });
+    },
+    previewProjectWorkflow(id, workflowId) {
+      // The server endpoint arrives in a later task.
+      return request(() => `${projectPath(id)}/workflow-preview?workflow_id=${encodeURIComponent(workflowId ?? "")}`,
+        {}, (data) => ProjectWorkflowPreviewSchema.parse(data));
+    },
+    updateProjectWorkflow(id, { workflowId, remap }) {
+      // The server endpoint arrives in a later task.
+      return request(() => `${projectPath(id)}/workflow`, {
+        method: "PUT", body: { workflow_id: workflowId, remap },
+      }, (data) => ProjectSchema.parse(data));
+    },
+    listProjectResources(projectId) {
+      return request(() => resourcesPath(projectId), {}, (data) => ProjectResourceListSchema.parse(data));
+    },
+    addProjectResource(projectId, input) {
+      return request(() => resourcesPath(projectId), {
+        method: "POST", body: addProjectResourceBody(input),
+      }, (data) => ProjectResourceSchema.parse(data));
+    },
+    updateProjectResource(projectId, resourceId, { ref, label, position }) {
+      return request(() => `${resourcesPath(projectId)}/${encodeURIComponent(resourceId)}`, {
+        method: "PATCH", body: { ref: ref && { git_ref: ref.gitRef, mode: ref.mode }, label, position },
+      }, (data) => ProjectResourceSchema.parse(data));
+    },
+    removeProjectResource(projectId, resourceId) {
+      return request(() => `${resourcesPath(projectId)}/${encodeURIComponent(resourceId)}`, { method: "DELETE" });
+    },
+    listIssues(input = {}) {
+      return request(() => issueListPath(input), {}, (data) => IssueListSchema.parse(data));
+    },
+    getIssue(id) {
+      return request(() => issuePath(id), {}, (data) => IssueSchema.parse(data));
+    },
+    createIssue(input) {
+      return request("/api/issues", { method: "POST", body: issueBody(input) }, (data) => IssueSchema.parse(data));
+    },
+    updateIssue(id, input) {
+      return request(() => issuePath(id), { method: "PATCH", body: {
+        ...issueBody(input), revision: input.title !== undefined || input.description !== undefined ? input.revision : undefined,
+      } }, (data) => IssueSchema.parse(data));
+    },
+    deleteIssue(id) {
+      return request(() => issuePath(id), { method: "DELETE" });
+    },
+    moveIssue(id, { statusKey, beforeId, afterId }) {
+      return request(() => `${issuePath(id)}/move`, {
+        method: "POST", body: { status_key: statusKey, before_id: beforeId, after_id: afterId },
+      }, (data) => MovedIssueSchema.parse(data));
+    },
+    listChildren(id) {
+      return request(() => `${issuePath(id)}/children`, {}, (data) => IssueChildrenSchema.parse(data));
     },
   };
 }

@@ -3,3 +3,7 @@ export * from "./auth/index";
 export * from "./paths/index";
 export * from "./platform/index";
 export * from "./workspace/index";
+export * from "./statuses/index";
+export * from "./workflows/index";
+export * from "./projects/index";
+export * from "./issues/index";
