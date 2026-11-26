@@ -7,6 +7,7 @@ import { errorMessage } from "../error-message";
 import { t } from "../i18n";
 import { NavigationLink } from "../platform/navigation";
 import { useAuth } from "./auth-guard";
+import { Pins } from "./pins";
 import { useWorkspace } from "./workspace-guard";
 
 export function AppShell({ children }: { children: ReactNode }) {
@@ -18,9 +19,10 @@ export function AppShell({ children }: { children: ReactNode }) {
       <aside className="flex flex-wrap items-center justify-between gap-4 border-b border-divider bg-surface p-5
         md:flex-col md:items-stretch md:border-r md:border-b-0">
         <p className="break-words text-heading font-semibold">{workspace.name}</p>
-        <nav className="md:flex-1" aria-label={t("workspaceNav")}>
+        <nav className="min-w-0 max-w-full md:flex-1" aria-label={t("workspaceNav")}>
           <div className="mb-2"><NavigationLink href={paths.issues(workspace.slug)}>{t("issues")}</NavigationLink></div>
           <div className="mb-5"><NavigationLink href={paths.projects(workspace.slug)}>{t("projects")}</NavigationLink></div>
+          <Pins key={workspace.id} />
           <h2 className="mb-2 text-caption font-medium text-muted">{t("settings")}</h2>
           <ul className="grid gap-2">
             <li><NavigationLink href={paths.settingsStatuses(workspace.slug)}>{t("statuses")}</NavigationLink></li>

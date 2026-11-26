@@ -1,0 +1,135 @@
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { expect, test } from "vitest";
+import { format, t } from "../i18n";
+import { issue, mountIssues } from "../issues/issue-test-support";
+import { IssuePage } from "../issues/issue-page";
+import { sortLabels } from "../settings/settings-controls";
+import { AppShell } from "./app-shell";
+
+const task = issue(12);
+const title = "A longer title that remains readable in full";
+const taskPin = {
+  id: "task-pin", item_type: "issue", item_id: task.id, title, identifier: task.identifier,
+  icon: null, position: 3, created_at: task.created_at,
+};
+const projectPin = {
+  ...taskPin, id: "project-pin", item_type: "project", item_id: "atlas", identifier: null,
+  title: "Atlas", icon: "🧭", position: 21,
+};
+const unknownPin = { ...projectPin, id: "unknown-pin", title: "Hidden target", item_type: "other", position: 10 };
+const pinName = `${task.identifier} ${title}`;
+const pinRegion = () => screen.findByRole("region", { name: t("sidebarPins") });
+
+type PinFixture = typeof taskPin | typeof projectPin | typeof unknownPin;
+function mountPins(initial: PinFixture[], options: {
+  firstRead?: Response;
+  reorder?: (body: unknown) => Promise<Response>;
+  issuePage?: boolean;
+} = {}) {
+  let pins = initial;
+  let firstRead = options.firstRead;
+  return mountIssues(<AppShell>{options.issuePage ? <IssuePage issue={task.identifier} /> : "Main content"}</AppShell>, {
+    issues: [task],
+    respond: ({ pathname }, method, body) => {
+      if (pathname === "/api/pins" && method === "GET") {
+        const response = firstRead ?? Response.json({ pins });
+        firstRead = undefined;
+        return response;
+      }
+      if (pathname === "/api/pins" && method === "POST") {
+        pins = [taskPin];
+        return Response.json(taskPin);
+      }
+      if (pathname === `/api/pins/issue/${task.id}` && method === "DELETE") {
+        pins = pins.filter(pin => pin.id !== taskPin.id);
+        return new Response(null, { status: 204 });
+      }
+      if (pathname === "/api/pins/order" && method === "PUT") return options.reorder?.(body);
+      if (pathname === `/api/issues/${task.id}/comments`) return Response.json({ comments: [] });
+      if (pathname === `/api/issues/${task.id}/activities`) return Response.json({ activities: [] });
+      if (pathname === `/api/issues/${task.id}/attachments`) return Response.json({ attachments: [] });
+      if (pathname === `/api/issues/${task.id}/children`) return Response.json({ issues: [] });
+    },
+  });
+}
+
+test.each([{ pins: [] }, { pins: [unknownPin] }])("hides the section while loading and when there are no visible pins ($pins)", async ({ pins }) => {
+  const { reads, client } = mountPins(pins);
+  expect(screen.queryByRole("region", { name: t("sidebarPins") })).toBeNull();
+  await waitFor(() => expect(reads.some(url => url.pathname === "/api/pins")).toBe(true));
+  await waitFor(() => expect(client.isFetching()).toBe(0));
+  expect(screen.queryByRole("region", { name: t("sidebarPins") })).toBeNull();
+});
+
+test("renders known pins by position with their links, icon and full title", async () => {
+  mountPins([projectPin, unknownPin, taskPin, { ...projectPin, id: "quiet", item_id: "quiet", title: "Quiet", icon: "" }]);
+  const region = await pinRegion();
+  const links = within(region).getAllByRole("link");
+  expect(links.map(link => link.getAttribute("href"))).toEqual([
+    "/acme-inc/issues/ACM-12", "/acme-inc/projects/atlas", "/acme-inc/projects/quiet",
+  ]);
+  expect(within(region).getByRole("link", { name: pinName }).title).toBe(pinName);
+  expect(within(links[1]!).getByText("🧭")).toBeTruthy();
+  expect(links[2]?.textContent).toBe("Quiet");
+  expect(within(region).queryByText(unknownPin.title)).toBeNull();
+});
+
+test("a failed pin load shows one retry line and retry loads the list", async () => {
+  mountPins([taskPin], { firstRead: Response.json({ error: { code: "internal", message: "Unlisted" } }, { status: 500 }) });
+  const region = await pinRegion();
+  expect(within(region).queryByRole("list")).toBeNull();
+  expect(within(region).getByText(t("sidebarPinsLoadFailed"))).toBeTruthy();
+  fireEvent.click(within(region).getByRole("button", { name: t("retry") }));
+  await within(region).findByRole("link", { name: pinName });
+});
+
+test("move buttons update the list before the response and submit all IDs", async () => {
+  let finish!: (value: Response) => void;
+  const response = new Promise<Response>(resolve => { finish = resolve; });
+  const { writes } = mountPins([projectPin, unknownPin, taskPin], { reorder: () => response });
+  const section = within(await pinRegion());
+  fireEvent.click(section.getByRole("button", { name: sortLabels.down(pinName) }));
+  await waitFor(() => {
+    expect(section.getAllByRole("link").map(link => link.getAttribute("title"))).toEqual(["Atlas", pinName]);
+    expect(writes).toEqual([{ method: "PUT", path: "/api/pins/order", body: {
+      ids: [projectPin.id, unknownPin.id, taskPin.id],
+    } }]);
+  });
+  finish(Response.json({ pins: [
+    { ...projectPin, position: 0 }, { ...unknownPin, position: 1 }, { ...taskPin, position: 2 },
+  ] }));
+});
+
+test("an ids validation failure explains that the pinned list changed and refetches", async () => {
+  const { reads } = mountPins([taskPin, projectPin], { reorder: async () => Response.json({
+    error: { code: "validation", message: "mismatch", field: "ids" },
+  }, { status: 400 }) });
+  const section = within(await pinRegion());
+  fireEvent.click(section.getByRole("button", { name: sortLabels.down(pinName) }));
+  expect((await section.findByRole("alert")).textContent).toBe(t("sidebarPinsChanged"));
+  expect(section.getAllByRole("link")[0]?.textContent).toBe(pinName);
+  expect(reads.filter(url => url.pathname === "/api/pins")).toHaveLength(2);
+});
+
+test("unpin sends DELETE and removes the row without confirmation", async () => {
+  const { writes } = mountPins([taskPin, projectPin]);
+  const section = within(await pinRegion());
+  fireEvent.click(section.getByRole("button", { name: format(t("sidebarUnpin"), { title }) }));
+  await waitFor(() => expect(section.queryByRole("link", { name: pinName })).toBeNull());
+  expect(writes).toEqual([{ method: "DELETE", path: `/api/pins/issue/${task.id}`, body: undefined }]);
+});
+
+test("pin toggles on the issue page update the sidebar", async () => {
+  const { writes } = mountPins([], { issuePage: true });
+  const toggle = await screen.findByRole("button", { name: t("issuePin") });
+  await waitFor(() => expect(toggle).toHaveProperty("disabled", false));
+  fireEvent.click(toggle);
+  const region = await pinRegion();
+  expect(within(region).getByRole("link", { name: pinName })).toBeTruthy();
+  fireEvent.click(await screen.findByRole("button", { name: t("issueUnpin") }));
+  await waitFor(() => expect(screen.queryByRole("region", { name: t("sidebarPins") })).toBeNull());
+  expect(writes).toEqual([
+    { method: "POST", path: "/api/pins", body: { item_type: "issue", item_id: task.id } },
+    { method: "DELETE", path: `/api/pins/issue/${task.id}`, body: undefined },
+  ]);
+});
