@@ -54,6 +54,7 @@ type IssueActivity struct {
 	Action      string    `json:"action"`
 	Details     []byte    `json:"details"`
 	CreatedAt   time.Time `json:"created_at"`
+	PublicID    uuid.UUID `json:"public_id"`
 }
 
 type IssueStatus struct {

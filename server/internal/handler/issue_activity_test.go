@@ -35,8 +35,8 @@ func (f issueFixture) assertActivities(t *testing.T, path string, issue map[stri
 		if len(row) != 6 {
 			t.Errorf("activity has wrong fields: %v", row)
 		}
-		var id int64
-		if err := json.Unmarshal(row["id"], &id); err != nil || id <= 0 {
+		var id uuid.UUID
+		if err := json.Unmarshal(row["id"], &id); err != nil || id == uuid.Nil {
 			t.Errorf("invalid activity ID: %s", row["id"])
 		}
 		issueField(t, row, "issue_id", string(issue["id"]))
@@ -99,7 +99,7 @@ func TestUnchangedFieldsWriteNothing(t *testing.T) {
 }
 
 func TestStatusChangeWithHandoffIsOneEntry(t *testing.T) {
-	f, project, _, target := handoffFixture(t)
+	f, project, source, target := handoffFixture(t)
 	member, actorID := f.member(t, f.ws, "handoff-activity-editor@x.com", "member")
 	editor := issueFixture{member}
 	actor := fmt.Sprintf(`{"type":"member","id":"%s"}`, actorID)
@@ -115,7 +115,7 @@ func TestStatusChangeWithHandoffIsOneEntry(t *testing.T) {
 			}
 			issueField(t, row, "revision", "1")
 			f.assertActivities(t, path, issue, actor, string(row["updated_at"]),
-				expectedActivity{"status_changed", fmt.Sprintf(`{"from":"todo","to":"in_review","handoff":{"type":"member","id":"%s"}}`, target)})
+				expectedActivity{"status_changed", fmt.Sprintf(`{"from":"todo","to":"in_review","handoff":{"type":"member","id":"%s","from":{"type":"member","id":"%s"}}}`, target, source)})
 		})
 	}
 }

@@ -211,8 +211,13 @@ func (h *Handler) createIssue(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	actor, err := service.ActorFromContext(r.Context())
+	if err != nil {
+		h.internalError(w, "create issue", err)
+		return
+	}
 	ws, _, _ := middleware.WorkspaceFrom(r.Context())
-	issue, err := h.issues.Create(r.Context(), ws.ID, service.ActorFromContext(r.Context()), in)
+	issue, err := h.issues.Create(r.Context(), ws.ID, actor, in)
 	if err != nil {
 		h.writeIssueError(w, "create issue", err)
 		return
@@ -245,8 +250,13 @@ func (h *Handler) updateIssue(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) deleteIssue(w http.ResponseWriter, r *http.Request) {
+	actor, err := service.ActorFromContext(r.Context())
+	if err != nil {
+		h.internalError(w, "delete issue", err)
+		return
+	}
 	ws, member, _ := middleware.WorkspaceFrom(r.Context())
-	if err := h.issues.Delete(r.Context(), ws.ID, chi.URLParam(r, "issue"), service.ActorFromContext(r.Context()), member.Role); err != nil {
+	if err := h.issues.Delete(r.Context(), ws.ID, chi.URLParam(r, "issue"), actor, member.Role); err != nil {
 		h.writeIssueError(w, "delete issue", err)
 		return
 	}
@@ -337,7 +347,7 @@ func (h *Handler) listIssueChildren(w http.ResponseWriter, r *http.Request) {
 }
 
 type issueActivityResponse struct {
-	ID        int64           `json:"id"`
+	ID        uuid.UUID       `json:"id"`
 	IssueID   uuid.UUID       `json:"issue_id"`
 	Actor     projectPerson   `json:"actor"`
 	Action    string          `json:"action"`
@@ -358,7 +368,7 @@ func (h *Handler) listIssueActivities(w http.ResponseWriter, r *http.Request) {
 	out := make([]issueActivityResponse, 0, len(rows))
 	for _, row := range rows {
 		out = append(out, issueActivityResponse{
-			ID: row.ID, IssueID: row.IssueID, Actor: projectPerson{Type: row.ActorType, ID: row.ActorID},
+			ID: row.PublicID, IssueID: row.IssueID, Actor: projectPerson{Type: row.ActorType, ID: row.ActorID},
 			Action: row.Action, Details: row.Details, CreatedAt: row.CreatedAt,
 		})
 	}

@@ -38,9 +38,14 @@ type activityPerson struct {
 	ID   uuid.UUID `json:"id"`
 }
 
+type activityHandoff struct {
+	activityPerson
+	From *activityPerson `json:"from"`
+}
+
 type statusActivityDetails struct {
 	activityDifference[string]
-	Handoff *activityPerson     `json:"handoff,omitempty"`
+	Handoff *activityHandoff    `json:"handoff,omitempty"`
 	Reason  IssueActivityReason `json:"reason,omitempty"`
 }
 
@@ -66,7 +71,7 @@ func ChangedIssueActivities(before *db.Issue, after db.Issue, change IssueActivi
 			Reason:             change.StatusReason,
 		}
 		if assigneeChanged && change.Handoff != nil {
-			details.Handoff = &activityPerson{Type: change.Handoff.Type, ID: change.Handoff.ID}
+			details.Handoff = &activityHandoff{activityPerson: activityPerson{Type: change.Handoff.Type, ID: change.Handoff.ID}, From: issueActivityAssignee(*before)}
 			handedOff = true
 		}
 		out = append(out, IssueActivityChange{"status_changed", details})
@@ -102,6 +107,9 @@ func RecordIssueActivities(ctx context.Context, q *db.Queries, actor Actor, befo
 
 // Bulk detaches share the same before and after values for the detached field.
 func recordIssueActivitySet(ctx context.Context, q *db.Queries, actor Actor, ids []uuid.UUID, before *db.Issue, after db.Issue, change IssueActivityContext) error {
+	if actor.Type == "" || actor.ID == uuid.Nil {
+		return errMissingActor
+	}
 	changes := ChangedIssueActivities(before, after, change)
 	if len(ids) == 0 || len(changes) == 0 {
 		return nil

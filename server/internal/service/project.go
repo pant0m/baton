@@ -344,7 +344,11 @@ func (s *ProjectService) detachIssues(ctx context.Context, tx pgx.Tx, wsID, proj
 	if err != nil {
 		return fmt.Errorf("detach project issues: %w", err)
 	}
-	return recordIssueActivitySet(ctx, q, ActorFromContext(ctx), ids, &db.Issue{ProjectID: previousProject}, detached, IssueActivityContext{})
+	actor, err := ActorFromContext(ctx)
+	if err != nil {
+		return err
+	}
+	return recordIssueActivitySet(ctx, q, actor, ids, &db.Issue{ProjectID: previousProject}, detached, IssueActivityContext{})
 }
 
 func loadProjectProgress(ctx context.Context, q *db.Queries, wsID uuid.UUID, ids []uuid.UUID) (map[uuid.UUID]ProjectProgress, error) {

@@ -57,7 +57,7 @@ func (q *Queries) InsertIssueActivities(ctx context.Context, arg InsertIssueActi
 }
 
 const listIssueActivities = `-- name: ListIssueActivities :many
-SELECT id, workspace_id, issue_id, actor_type, actor_id, action, details, created_at FROM issue_activities
+SELECT id, workspace_id, issue_id, actor_type, actor_id, action, details, created_at, public_id FROM issue_activities
 WHERE workspace_id = $1 AND issue_id = $2
 ORDER BY created_at DESC, id DESC
 LIMIT $3
@@ -87,6 +87,7 @@ func (q *Queries) ListIssueActivities(ctx context.Context, arg ListIssueActiviti
 			&i.Action,
 			&i.Details,
 			&i.CreatedAt,
+			&i.PublicID,
 		); err != nil {
 			return nil, err
 		}

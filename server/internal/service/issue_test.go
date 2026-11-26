@@ -51,3 +51,20 @@ func TestIssueDeleteHookRollsBack(t *testing.T) {
 		t.Fatalf("child after rollback = %+v, %v", got, err)
 	}
 }
+
+func TestIssueUpdateRequiresActor(t *testing.T) {
+	f := newWorkflowFixture(t)
+	q := db.New(f.pool)
+	s := service.NewIssueService(f.pool, q, statusClock, f.statuses, nil)
+	issue, err := s.Create(t.Context(), f.ws, service.Actor{Type: "member", ID: f.owner}, service.IssueInput{Title: new("Before")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Update(t.Context(), f.ws, issue.Identifier, service.IssueInput{Title: new("After")}); err == nil {
+		t.Error("update without actor succeeded")
+	}
+	got, err := s.Get(t.Context(), f.ws, issue.Identifier)
+	if err != nil || got.Title != "Before" {
+		t.Fatalf("issue after unauthenticated update = %+v, %v", got, err)
+	}
+}

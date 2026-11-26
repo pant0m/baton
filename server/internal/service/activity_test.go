@@ -45,10 +45,14 @@ func TestChangedIssueActivities(t *testing.T) {
 			`[{"action":"status_changed","details":{"from":"todo","to":"done","reason":"project_move"}},{"action":"project_changed","details":{"from":null,"to":"10000000-0000-0000-0000-000000000001"}}]`},
 		{"handoff", &db.Issue{StatusKey: "todo"}, db.Issue{StatusKey: "done", AssigneeType: assigned.AssigneeType, AssigneeID: assigned.AssigneeID},
 			service.IssueActivityContext{Handoff: &person},
-			`[{"action":"status_changed","details":{"from":"todo","to":"done","handoff":{"type":"member","id":"10000000-0000-0000-0000-000000000001"}}}]`},
-		{"stable order", &db.Issue{Priority: "none", Title: "Before"}, db.Issue{Priority: "high", Title: "After", DueDate: dated.DueDate},
+			`[{"action":"status_changed","details":{"from":"todo","to":"done","handoff":{"type":"member","id":"10000000-0000-0000-0000-000000000001","from":null}}}]`},
+		{"handoff to current assignee", &db.Issue{StatusKey: "todo", AssigneeType: assigned.AssigneeType, AssigneeID: assigned.AssigneeID},
+			db.Issue{StatusKey: "done", AssigneeType: assigned.AssigneeType, AssigneeID: assigned.AssigneeID}, service.IssueActivityContext{Handoff: &person},
+			`[{"action":"status_changed","details":{"from":"todo","to":"done"}}]`},
+		{"all fields in order", &db.Issue{StatusKey: "todo", Priority: "none", Title: "Before"},
+			db.Issue{StatusKey: "done", AssigneeType: assigned.AssigneeType, AssigneeID: assigned.AssigneeID, Priority: "high", Title: "After", Description: "New", StartDate: dated.StartDate, DueDate: dated.DueDate, ParentID: linked.ParentID, ProjectID: linked.ProjectID},
 			service.IssueActivityContext{},
-			`[{"action":"priority_changed","details":{"from":"none","to":"high"}},{"action":"title_changed","details":{"from":"Before","to":"After"}},{"action":"due_date_changed","details":{"from":null,"to":"2026-12-05"}}]`},
+			`[{"action":"status_changed","details":{"from":"todo","to":"done"}},{"action":"assignee_changed","details":{"from":null,"to":{"type":"member","id":"10000000-0000-0000-0000-000000000001"}}},{"action":"priority_changed","details":{"from":"none","to":"high"}},{"action":"title_changed","details":{"from":"Before","to":"After"}},{"action":"description_changed","details":{}},{"action":"start_date_changed","details":{"from":null,"to":"2026-11-27"}},{"action":"due_date_changed","details":{"from":null,"to":"2026-12-05"}},{"action":"parent_changed","details":{"from":null,"to":"10000000-0000-0000-0000-000000000001"}},{"action":"project_changed","details":{"from":null,"to":"10000000-0000-0000-0000-000000000001"}}]`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			changes := service.ChangedIssueActivities(tc.before, tc.after, tc.change)

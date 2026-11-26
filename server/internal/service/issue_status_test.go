@@ -47,7 +47,7 @@ func TestIssuesOnWorkflowStepCountDefaultAndExplicitProjects(t *testing.T) {
 
 func TestExplicitIssuePositionRequiresStatusChange(t *testing.T) {
 	f := newWorkflowFixture(t)
-	ctx := t.Context()
+	ctx := service.WithMemberActor(t.Context(), f.owner)
 	s := service.NewIssueService(f.pool, db.New(f.pool), statusClock, f.statuses, nil)
 	actor := service.Actor{Type: "member", ID: f.owner}
 	issue, err := s.Create(ctx, f.ws, actor, service.IssueInput{Title: new("Issue")})

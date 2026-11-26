@@ -189,6 +189,10 @@ func (s *IssueService) Create(ctx context.Context, wsID uuid.UUID, actor Actor, 
 }
 
 func (s *IssueService) Update(ctx context.Context, wsID uuid.UUID, ref string, in IssueInput) (Issue, error) {
+	actor, err := ActorFromContext(ctx)
+	if err != nil {
+		return Issue{}, err
+	}
 	if err := validateIssueInput(&in); err != nil {
 		return Issue{}, err
 	}
@@ -278,13 +282,13 @@ func (s *IssueService) Update(ctx context.Context, wsID uuid.UUID, ref string, i
 		if changed && movesProject && in.StatusKey == nil {
 			change.StatusReason = IssueActivityReasonProjectMove
 		}
-		if err := RecordIssueActivities(ctx, q, ActorFromContext(ctx), &before, updated, change); err != nil {
+		if err := RecordIssueActivities(ctx, q, actor, &before, updated, change); err != nil {
 			return err
 		}
 		issue, err = readIssueDetails(ctx, q, workspace.IssuePrefix, updated)
 		return err
 	}
-	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		return update(tx, in.ParentID != nil)
 	})
 	if errors.Is(err, errIssuePlacementChanged) {

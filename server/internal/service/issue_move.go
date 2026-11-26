@@ -25,8 +25,12 @@ type IssueMoveResult struct {
 }
 
 func (s *IssueService) Move(ctx context.Context, wsID uuid.UUID, ref string, in IssueMoveInput) (IssueMoveResult, error) {
+	actor, err := ActorFromContext(ctx)
+	if err != nil {
+		return IssueMoveResult{}, err
+	}
 	var result IssueMoveResult
-	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
 		if err := lockIssueWorkspace(ctx, q, wsID); err != nil {
 			return err
@@ -104,7 +108,7 @@ func (s *IssueService) Move(ctx context.Context, wsID uuid.UUID, ref string, in 
 			if err != nil {
 				return fmt.Errorf("move issue: %w", err)
 			}
-			if err := RecordIssueActivities(ctx, q, ActorFromContext(ctx), &previous, row, IssueActivityContext{Handoff: handoff}); err != nil {
+			if err := RecordIssueActivities(ctx, q, actor, &previous, row, IssueActivityContext{Handoff: handoff}); err != nil {
 				return err
 			}
 		}
