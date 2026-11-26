@@ -1,7 +1,7 @@
 "use client";
 
 import {
-  createApiClient, createLastWorkspaceStore, getCurrentWorkspaceId, shouldRetryRequest, workKeys,
+  createApiClient, createLastWorkspaceStore, getCurrentWorkspaceId, shouldRetryRequest,
 } from "@baton/core";
 import { ApiProvider, IssueViewProvider, LastWorkspaceProvider } from "@baton/views";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -17,21 +17,7 @@ export function Providers({ children }: { children: ReactNode }) {
       mutations: { retry: false },
     },
   }));
-  const [api] = useState(() => {
-    const http = createApiClient({ baseUrl: "", getCsrfToken, getWorkspaceId: getCurrentWorkspaceId });
-    return {
-      ...http,
-      async deleteProject(id: string) {
-        const workspaceId = getCurrentWorkspaceId();
-        await http.deleteProject(id);
-        // Refresh local pins even when the project deletion event cannot reach this client.
-        if (workspaceId) void client.invalidateQueries({
-          queryKey: workKeys.pins(workspaceId), exact: true,
-          refetchType: getCurrentWorkspaceId() === workspaceId ? "active" : "none",
-        });
-      },
-    };
-  });
+  const [api] = useState(() => createApiClient({ baseUrl: "", getCsrfToken, getWorkspaceId: getCurrentWorkspaceId }));
   const [storage] = useState(createBrowserStorage);
   const [workspaces] = useState(() => createLastWorkspaceStore(storage));
 

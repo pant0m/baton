@@ -49,6 +49,7 @@ export function useDeleteProjectMutation(api: ApiClient, wsId: string) {
       client.removeQueries({ queryKey: [...workPrefixes.projectWorkflowPreviews(wsId), id] });
       await Promise.all([
         client.invalidateQueries({ queryKey: workKeys.projects(wsId) }),
+        client.invalidateQueries({ queryKey: workKeys.pins(wsId), exact: true }),
         refreshProjectIssues(client, wsId, projectId => projectId === id, true),
       ]);
     },

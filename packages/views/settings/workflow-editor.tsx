@@ -79,7 +79,7 @@ function WorkflowEditorContent({ id }: { id?: string }) {
               {t("retry")}
             </Button>
           </div>}
-          <ReadonlyWorkflow workflow={flow} library={library} members={memberNamesUnavailable ? [] : members.data?.members ?? []} />
+          <ReadonlyWorkflow workflow={flow} library={library} members={members.data?.members ?? []} />
         </>)}
     </section>
   );

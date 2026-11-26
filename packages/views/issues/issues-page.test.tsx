@@ -1,5 +1,6 @@
+import { Menu } from "@baton/ui";
 import { createMemoryStorage } from "@baton/core";
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useState } from "react";
 import { expect, test } from "vitest";
 import { format, t } from "../i18n";
@@ -22,7 +23,8 @@ function moves(number: number) {
 }
 
 function chooseToggle(label: string, name: string) {
-  fireEvent.click(screen.getByRole("button", { name: label }));
+  const trigger = screen.getByRole("button", { name: label });
+  if (trigger.getAttribute("aria-expanded") === "false") fireEvent.click(trigger);
   fireEvent.click(screen.getByRole("menuitemcheckbox", { name }));
 }
 
@@ -250,6 +252,63 @@ test("moving into a hidden column from an empty source focuses the source headin
   }]);
 });
 
+test("a move into a hidden column focuses the previous card when there is no next card", async () => {
+  mountIssues(<IssuesPage />, {
+    issues: [issue(1), issue(2)],
+    respond: (_, method) => method === "POST" ? Response.json({ ...issue(2, "done"), rebalanced: false }) : undefined,
+  });
+  await screen.findByRole("link", { name: "Task 2" });
+  chooseToggle(t("issueColumns"), t("statusDone"));
+  fireEvent.click(moves(2).getByRole("menuitem", { name: movedTo(t("statusDone")) }));
+  await screen.findByText(format(t("issueMoved"), { name: "ACM-2", status: t("statusDone") }));
+  expect(document.activeElement).toBe(moveButton(1));
+});
+
+test("a move into a hidden column focuses the column menu when the source disappears", async () => {
+  const fields = { project_id: project.id };
+  mountIssues(<IssueBoard projectId={project.id} />, {
+    issues: [issue(1, "review", fields)],
+    respond: (_, method) => method === "POST" ? Response.json({ ...issue(1, "done", fields), rebalanced: false }) : undefined,
+  });
+  const source = await screen.findByRole("region", { name: "Review" });
+  expect(within(source).getByRole("link", { name: "Task 1" })).toBeTruthy();
+  chooseToggle(t("issueColumns"), t("statusDone"));
+  fireEvent.click(moves(1).getByRole("menuitem", { name: movedTo(t("statusDone")) }));
+  await screen.findByText(format(t("issueMoved"), { name: "ACM-1", status: t("statusDone") }));
+  expect(screen.queryByRole("region", { name: "Review" })).toBeNull();
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: t("issueColumns") }));
+});
+
+test("Escape closes a menu with no enabled items and keeps focus on its trigger", () => {
+  render(<Menu label="Actions" items={[{ id: "disabled", label: "Unavailable", disabled: true, onSelect: () => {} }]} />);
+  const trigger = screen.getByRole("button", { name: "Actions" });
+  trigger.focus();
+  fireEvent.keyDown(trigger, { key: "ArrowDown" });
+  expect(screen.getByRole("menu")).toBeTruthy();
+  expect(document.activeElement).toBe(trigger);
+  fireEvent.keyDown(trigger, { key: "Escape" });
+  expect(screen.queryByRole("menu")).toBeNull();
+  expect(document.activeElement).toBe(trigger);
+});
+
+test("the column menu keeps checkboxes open across toggles and closes on Escape or outside click", async () => {
+  mountIssues(<IssuesPage />);
+  const columns = await screen.findByRole("button", { name: t("issueColumns") });
+  click(t("issueColumns"));
+  const menu = within(screen.getByRole("menu"));
+  const doneItem = menu.getByRole("menuitemcheckbox", { name: t("statusDone"), checked: true });
+  fireEvent.click(doneItem);
+  expect(screen.getByRole("menuitemcheckbox", { name: t("statusDone"), checked: false })).toBe(doneItem);
+  fireEvent.click(menu.getByRole("menuitemcheckbox", { name: t("statusTodo"), checked: true }));
+  expect(menu.getByRole("menuitemcheckbox", { name: t("statusTodo"), checked: false })).toBeTruthy();
+  fireEvent.keyDown(doneItem, { key: "Escape" });
+  expect(screen.queryByRole("menu")).toBeNull();
+  expect(document.activeElement).toBe(columns);
+  click(t("issueColumns"));
+  fireEvent.pointerDown(screen.getByRole("heading", { name: t("issues") }));
+  expect(screen.queryByRole("menu")).toBeNull();
+});
+
 test("menu supports arrow navigation, Home, End, Escape, and outside click", async () => {
   mountIssues(<IssuesPage />, { issues: [issue(1), issue(2)] });
   await screen.findByRole("link", { name: "Task 1" });
@@ -290,12 +349,14 @@ test.each(["board", "list"])("a departed handler does not interrupt a move in %s
   }]));
 });
 
-test("a move before members load names the configured handler and closes if the handler has departed", async () => {
+test("a move before members load names the configured handler and submits once if the handler has departed", async () => {
   let finishMembers: (response: Response) => void = () => {};
   const { writes } = mountIssues(<IssuesPage />, {
     issues: [issue(1, "todo", { project_id: project.id })], handoff: "done",
-    respond: url => url.pathname === "/api/members"
-      ? new Promise<Response>(resolve => { finishMembers = resolve; }) : undefined,
+    respond: (url, method) => {
+      if (url.pathname === "/api/members") return new Promise<Response>(resolve => { finishMembers = resolve; });
+      if (method === "POST") return Response.json({ ...issue(1, "done", { project_id: project.id }), rebalanced: false });
+    },
   });
   await screen.findByRole("link", { name: "Task 1" });
   fireEvent.click(moves(1).getByRole("menuitem", { name: movedTo(t("statusDone")) }));
@@ -304,8 +365,11 @@ test("a move before members load names the configured handler and closes if the 
     member: t("issueConfiguredHandler"), status: t("statusDone"),
   }))).toBeTruthy();
   finishMembers(membersWithoutHandler(new URL("https://baton.test/api/members"))!);
-  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-  expect(writes).toEqual([]);
+  await within(await screen.findByRole("region", { name: t("statusDone") })).findByRole("link", { name: "Task 1" });
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(writes).toEqual([{
+    path: "/api/issues/id-1/move", method: "POST", body: { status_key: "done", before_id: null, after_id: null },
+  }]);
 });
 
 test.each(["loading", "failed"])("an assignee has no name while members are %s", async state => {

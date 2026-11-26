@@ -1,11 +1,12 @@
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { workKeys } from "@baton/core";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { expect, test } from "vitest";
 import { format, t } from "../i18n";
 import { failure } from "../settings/settings-test-support";
-import { click, expectFieldError, fill } from "../test-support";
+import { click, expectFieldError, fill, workspace } from "../test-support";
 import { ProjectPage } from "./project-page";
 import { ProjectsPage } from "./projects-page";
-import { mountProject, previewPath, project, projectPath, projectsPath, resourcesPath } from "./project-test-support";
+import { mountProject, previewPath, project, projectPath, projectsPath, repository, resourcesPath } from "./project-test-support";
 
 function submitCreate() {
   fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: t("projectCreateSubmit") }));
@@ -146,6 +147,38 @@ test("delete asks for confirmation and explains issues are kept", async () => {
   await waitFor(() => expect(navigation.push).toHaveBeenCalledWith("/acme-inc/projects"));
   expect(writes).toEqual([{ path: projectPath, method: "DELETE", body: undefined }]);
   expect(readsAfterDelete.filter(path => [projectPath, resourcesPath, previewPath].includes(path))).toEqual([]);
+});
+
+test("a failed project delete resumes suspended detail and resource reads", async () => {
+  let finish!: (response: Response) => void;
+  const deletion = new Promise<Response>(resolve => { finish = resolve; });
+  let refreshed = false;
+  const { client, fetch, navigation, writes } = mountProject(<ProjectPage id={project.id} />, (path, method) => {
+    if (path === projectPath && method === "DELETE") return deletion;
+    if (path === projectPath && refreshed) return Response.json({ ...project, progress: { ...project.progress, percent: 75 } });
+    if (path === resourcesPath && refreshed) return Response.json({ resources: [repository] });
+  });
+  await screen.findByRole("heading", { name: "Atlas" });
+  await screen.findByText(t("projectResourcesEmpty"));
+  click(t("projectDelete"));
+  const dialog = within(screen.getByRole("dialog"));
+  const confirm = dialog.getByRole("button", { name: t("projectConfirmDelete") });
+  fireEvent.click(confirm);
+  await waitFor(() => expect(confirm).toHaveProperty("disabled", true));
+  expect(writes).toEqual([{ path: projectPath, method: "DELETE", body: undefined }]);
+  fetch.mockClear();
+  refreshed = true;
+  await act(async () => {
+    await client.invalidateQueries({ queryKey: workKeys.project(workspace.id, project.id), exact: true });
+    await client.invalidateQueries({ queryKey: workKeys.projectResources(workspace.id, project.id), exact: true });
+  });
+  expect(fetch).not.toHaveBeenCalled();
+  finish(failure("forbidden", 403));
+  await dialog.findByText(t("errorForbidden"));
+  expect(await screen.findByText(repository.label)).toBeTruthy();
+  expect(await screen.findByText("75%")).toBeTruthy();
+  expect(screen.getByRole("heading", { name: "Atlas" })).toBeTruthy();
+  expect(navigation.push).not.toHaveBeenCalled();
 });
 
 test("known status and priority open as selected options without placeholders", async () => {

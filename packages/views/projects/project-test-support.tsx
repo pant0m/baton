@@ -22,7 +22,7 @@ export const repository = {
 export const branchWorkflow = { ...workflow([step("todo", 0), step("done", 1)], false), id: "branch", name: "Branch" };
 const defaultWorkflow = { ...workflow([step("todo", 0), step("done", 1)], true), id: "default" };
 
-export function mountProject(children: ReactNode, respond?: (path: string, method: string, body: unknown) => Response | undefined,
+export function mountProject(children: ReactNode, respond?: (path: string, method: string, body: unknown) => Response | Promise<Response> | undefined,
   role: Workspace["role"] = "owner") {
   return mountSettings(children, (path, method, body) => {
     const result = respond?.(path, method, body);

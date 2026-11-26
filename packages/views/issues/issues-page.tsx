@@ -121,9 +121,6 @@ function IssueSurface({ projectId }: { projectId?: string }) {
   const members = membersQuery.data?.members;
   const memberIds = members && new Set(members.map(member => member.userId));
   const pendingMemberDeparted = !!pendingMove && memberIds?.has(pendingMove.memberId) === false;
-  useEffect(() => {
-    if (pendingMemberDeparted) setPendingMove(undefined);
-  }, [pendingMemberDeparted]);
   const projects = projectsQuery.data?.projects ?? [];
   const getProject = (id: string | null) => id && id === fixedQuery.data?.id
     ? fixedQuery.data : projects.find(project => project.id === id);
@@ -232,6 +229,13 @@ function IssueSurface({ projectId }: { projectId?: string }) {
       if (focus && menuFocus.current === focus) focus.settled = true;
     }
   }
+
+  useEffect(() => {
+    if (pendingMove && pendingMemberDeparted) {
+      setPendingMove(undefined);
+      void send(pendingMove.issue, pendingMove.target);
+    }
+  }, [pendingMemberDeparted, pendingMove, send]);
 
   const onMove = (issue: Issue, target: MoveTarget) => { void send(issue, target); };
   const destinations = (issue: Issue) => {

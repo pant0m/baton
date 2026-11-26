@@ -1,6 +1,6 @@
 import { StatusListSchema, WorkflowSchema, workKeys } from "@baton/core";
 import { useState } from "react";
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { expect, test } from "vitest";
 import { format, t } from "../i18n";
 import { click, fill, workspace } from "../test-support";
@@ -541,4 +541,22 @@ test.each(["member", "owner"] as const)("workflow details after a member lookup 
     await screen.findByLabelText(t("workflowName"));
   }
   expect(memberReads).toBe(2);
+});
+
+test("a read-only workflow keeps known member names after a background lookup fails", async () => {
+  let fail = false;
+  const steps = full.map(item => item.status_key === "review"
+    ? { ...item, handler: { type: "member", id: "alice" } } : item);
+  const { client } = mountSettings(<WorkflowEditor id="flow" />, path => {
+    if (path === "/api/statuses") return Response.json({ statuses: library });
+    if (path === "/api/members") return fail ? failure("request_failed", 503) : Response.json({ members: [alice] });
+    return Response.json(workflow(steps));
+  }, "member");
+
+  await screen.findByText("Alice");
+  fail = true;
+  await act(async () => client.invalidateQueries({ queryKey: workKeys.members(workspace.id), exact: true }));
+  await screen.findByText(t("workflowMemberNamesUnavailable"));
+  expect(screen.getByText("Alice")).toBeTruthy();
+  expect(screen.queryByText(t("workflowFormerMember"))).toBeNull();
 });

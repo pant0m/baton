@@ -49,6 +49,7 @@ const keys = {
   workflow: workKeys.workflow(ws, "custom"),
   defaultWorkflow: workKeys.workflow(ws, "default"),
   projects: workKeys.projects(ws),
+  pins: workKeys.pins(ws),
   project: workKeys.project(ws, "project"),
   otherProject: workKeys.project(ws, "other"),
   resources: workKeys.projectResources(ws, "project"),
@@ -153,14 +154,17 @@ test.each<HookCase>([
   expect(client.getQueryData(keys.project)).toEqual(ProjectSchema.parse(exchange.response));
 });
 
-test("deletes a project, removes its details and refreshes issue views that can show detached issues", async () => {
+test("deletes a project, removes its details and refreshes pins and affected issue views", async () => {
   const { api, check } = hookRequest({ method: "DELETE", path: "/projects/project" });
+  for (const key of [keys.pins, workKeys.pins("other"), [...keys.pins, "nested"]]) {
+    client.setQueryData(key, { pins: [] });
+  }
   const expectCache = cacheChanges();
   await useDeleteProjectMutation(api, ws).mutateAsync("project");
   check();
   expectCache({
     removed: [keys.project, keys.resources, keys.preview, keys.defaultPreview],
-    invalidated: [keys.projects, ...affectedIssues, keys.unprojectedIssues],
+    invalidated: [keys.projects, keys.pins, ...affectedIssues, keys.unprojectedIssues],
   });
 });
 

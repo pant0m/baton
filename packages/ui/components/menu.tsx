@@ -41,7 +41,6 @@ export function Menu({ label, icon, items, triggerClassName, panelClassName, cla
   }, [open]);
 
   function navigate(event: KeyboardEvent) {
-    const buttons = enabled();
     if (event.key === "Escape") {
       event.preventDefault();
       event.stopPropagation();
@@ -49,6 +48,7 @@ export function Menu({ label, icon, items, triggerClassName, panelClassName, cla
       trigger.current?.focus();
       return;
     }
+    const buttons = enabled();
     if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key) || !buttons.length) return;
     event.preventDefault();
     const index = buttons.indexOf(event.target as HTMLButtonElement);
@@ -64,10 +64,12 @@ export function Menu({ label, icon, items, triggerClassName, panelClassName, cla
     <Button variant="ghost" ref={trigger} aria-label={label} aria-haspopup="menu" aria-expanded={!!open} aria-controls={open ? id : undefined}
       className={triggerClassName} onClick={() => setOpen(open ? null : "first")}
       onKeyDown={event => {
-        if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
-        event.preventDefault();
-        if (open) navigate(event);
-        else setOpen(event.key === "ArrowDown" ? "first" : "last");
+        if (open) {
+          navigate(event);
+        } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+          event.preventDefault();
+          setOpen(event.key === "ArrowDown" ? "first" : "last");
+        }
       }}>
       {icon === undefined ? label : <span aria-hidden="true">{icon}</span>}
     </Button>
@@ -77,8 +79,10 @@ export function Menu({ label, icon, items, triggerClassName, panelClassName, cla
         role={item.checked === undefined ? "menuitem" : "menuitemcheckbox"} aria-checked={item.checked}
         disabled={item.disabled} className="w-full justify-start whitespace-normal text-left" onClick={() => {
           const button = trigger.current;
-          setOpen(null);
-          button?.focus();
+          if (item.checked === undefined) {
+            setOpen(null);
+            button?.focus();
+          }
           if (button) item.onSelect(button);
         }}>
         {item.checked !== undefined && <span aria-hidden="true" className="inline-block w-4 shrink-0">{item.checked ? "✓" : ""}</span>}
