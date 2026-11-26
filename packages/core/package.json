@@ -14,6 +14,10 @@
     "./statuses": "./statuses/index.ts",
     "./workflows": "./workflows/index.ts",
     "./projects": "./projects/index.ts",
+    "./comments": "./comments/index.ts",
+    "./activities": "./activities/index.ts",
+    "./attachments": "./attachments/index.ts",
+    "./pins": "./pins/index.ts",
     "./issues": "./issues/index.ts"
   },
   "scripts": {

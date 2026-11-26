@@ -9,3 +9,7 @@ export * from "./workflows/index";
 export * from "./projects/index";
 export * from "./issues/index";
 export { workKeys } from "./workspace/work-keys";
+export * from "./comments/index";
+export * from "./activities/index";
+export * from "./attachments/index";
+export * from "./pins/index";

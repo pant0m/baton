@@ -43,13 +43,17 @@ export function useUpdateIssueMutation(api: ApiClient, wsId: string) {
   return useMutation({
     mutationFn: ({ id, input }: { id: string; input: UpdateIssueInput }) => api.updateIssue(id, input),
     onMutate: ({ id }) => cachedIssue(client, wsId, id),
-    onSuccess: async (issue, { id }, before) => {
+    onSuccess: async (issue, { id, input }, before) => {
       for (const ref of new Set([id, ...issueRefs(issue)])) {
         await client.cancelQueries({ queryKey: workKeys.issue(wsId, ref), exact: true });
       }
       writeIssue(client, wsId, issue, id);
-      if (!before) return refreshUpdateWithoutBaseline(client, wsId, id, issue);
-      await refreshIssueChange(client, wsId, { before, after: issue });
+      await Promise.all([
+        before ? refreshIssueChange(client, wsId, { before, after: issue }) : refreshUpdateWithoutBaseline(client, wsId, id, issue),
+        input.descriptionAttachmentIds !== undefined && client.invalidateQueries({
+          queryKey: workKeys.issueAttachments(wsId, issue.id), exact: true,
+        }),
+      ]);
     },
   });
 }

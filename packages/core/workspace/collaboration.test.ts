@@ -1,0 +1,161 @@
+// @vitest-environment node
+import { MutationObserver, QueryClient, type QueryKey, type FetchQueryOptions } from "@tanstack/react-query";
+import { beforeEach, expect, test, vi } from "vitest";
+import {
+  activitiesQueryOptions, commentsQueryOptions, createApiClient, issueAttachmentsQueryOptions, pinsQueryOptions,
+  PinListSchema, useCreateCommentMutation, useUpdateCommentMutation, useDeleteCommentMutation,
+  useDeleteAttachmentMutation, useUploadAttachmentMutation, useCreatePinMutation, useDeletePinMutation,
+  useReorderPinsMutation, workKeys, type PinList,
+} from "../index";
+
+let client: QueryClient;
+vi.mock("@tanstack/react-query", async importOriginal => ({
+  ...await importOriginal<typeof import("@tanstack/react-query")>(),
+  useQueryClient: () => client,
+  useMutation: (options: ConstructorParameters<typeof MutationObserver>[1]) => {
+    const observer = new MutationObserver(client, options);
+    return { mutateAsync: observer.mutate };
+  },
+}));
+
+const ws = "workspace";
+const issueId = "issue";
+const id = "comment";
+const time = "2026-11-27T01:00:00Z";
+const file = { id: "file", filename: "notes.txt", size: 5, content_type: "text/plain", url: "/file", created_at: time };
+const comment = {
+  id, issue_id: issueId, root_id: null, reply_to_id: null, author: { id: "member", type: "member" }, body: "Note",
+  is_note: false, mentions: [], revision: 1, deleted: false, created_at: time, updated_at: time, attachments: [file],
+};
+const pin = { id: "pin", item_type: "issue", item_id: issueId, title: "Issue", identifier: "BAT-1",
+  icon: null, position: 4, created_at: time };
+const otherPin = { ...pin, id: "other-pin", item_id: "other-issue", identifier: "BAT-2", position: 9 };
+const pins = () => workKeys.pins(ws);
+
+function apiWithFetch() {
+  const fetch = vi.fn<typeof globalThis.fetch>();
+  return { api: createApiClient({ baseUrl: "", fetch }), fetch };
+}
+
+beforeEach(() => {
+  client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, retry: false } } });
+});
+
+function seed() {
+  const thread = workKeys.comments(ws, issueId);
+  const index = workKeys.issueAttachments(ws, issueId);
+  const detail = workKeys.issue(ws, issueId);
+  const alias = workKeys.issue(ws, "BAT-1");
+  for (const key of [thread, index, detail, alias, workKeys.issue(ws, "other"), workKeys.issues(ws, {}),
+    workKeys.comments(ws, "other"), workKeys.activities(ws, issueId), workKeys.issueAttachments(ws, "other"),
+    workKeys.comments("other", issueId), pins(), workKeys.pins("other")]) {
+    client.setQueryData(key, { id: key === detail || key === alias ? issueId : "other" });
+  }
+  return { thread, index, detail, alias };
+}
+
+function expectInvalidations(...keys: QueryKey[]) {
+  expect(client.getQueryCache().getAll().filter(query => query.state.isInvalidated).map(query => query.queryKey))
+    .toEqual(expect.arrayContaining(keys));
+  expect(client.getQueryCache().getAll().filter(query => query.state.isInvalidated)).toHaveLength(keys.length);
+}
+
+test("query options use UUID and workspace keys and preserve truncation", async () => {
+  const { api, fetch } = apiWithFetch();
+  const verify = async <T, TKey extends QueryKey>(options: FetchQueryOptions<T, Error, T, TKey>, key: QueryKey, data: T) => {
+    expect(options.queryKey).toEqual(key);
+    expect(await client.fetchQuery(options)).toEqual(data);
+  };
+  fetch.mockResolvedValueOnce(Response.json({ comments: [] }));
+  await verify(commentsQueryOptions(api, ws, issueId), ["ws", ws, "comments", issueId], { comments: [], truncated: false });
+  fetch.mockResolvedValueOnce(Response.json({ activities: [] }));
+  await verify(activitiesQueryOptions(api, ws, issueId), ["ws", ws, "activities", issueId], { activities: [], truncated: false });
+  fetch.mockResolvedValueOnce(Response.json({ attachments: [] }));
+  await verify(issueAttachmentsQueryOptions(api, ws, issueId), ["ws", ws, "issue-attachments", issueId], { attachments: [] });
+  fetch.mockResolvedValueOnce(Response.json({ pins: [] }));
+  await verify(pinsQueryOptions(api, ws), ["ws", ws, "pins"], { pins: [] });
+});
+
+test.each([false, true])("comment create invalidates the thread and conditionally the index (%s)", async attached => {
+  const { thread, index } = seed();
+  const { api, fetch } = apiWithFetch();
+  fetch.mockResolvedValueOnce(Response.json({ ...comment, attachments: attached ? [file] : [] }));
+  await useCreateCommentMutation(api, ws).mutateAsync({ issueId, input: { body: "Note", attachmentIds: attached ? ["file"] : [] } });
+  expectInvalidations(...(attached ? [thread, index] : [thread]));
+});
+
+test("comment edit invalidates only the thread since it cannot change attachments", async () => {
+  const { thread } = seed();
+  const { api, fetch } = apiWithFetch();
+  fetch.mockResolvedValueOnce(Response.json(comment));
+  await useUpdateCommentMutation(api, ws).mutateAsync({ id, input: { body: "Note", revision: 1 } });
+  expectInvalidations(thread);
+});
+
+test.each([false, true, undefined])("comment delete uses cached attachment information (%s)", async attached => {
+  const { thread, index } = seed();
+  const { api, fetch } = apiWithFetch();
+  client.setQueryData(thread, { comments: attached === undefined ? [] : [{ id, attachments: attached ? [file] : [] }], truncated: false });
+  fetch.mockResolvedValueOnce(new Response(null, { status: 204 }));
+  await useDeleteCommentMutation(api, ws).mutateAsync({ issueId, id });
+  expectInvalidations(...(attached === false ? [thread] : [thread, index]));
+});
+
+test("attachment delete invalidates both issue aliases, the index and the thread", async () => {
+  const { thread, index, detail, alias } = seed();
+  const { api, fetch } = apiWithFetch();
+  fetch.mockResolvedValueOnce(new Response(null, { status: 204 }));
+  await useDeleteAttachmentMutation(api, ws).mutateAsync({ issueId, id: file.id });
+  expectInvalidations(thread, index, detail, alias);
+});
+
+test("upload creates an unbound attachment without invalidating any queries", async () => {
+  seed();
+  const { api } = apiWithFetch();
+  const attachment = { ...file, contentType: file.content_type, createdAt: file.created_at };
+  const upload = vi.spyOn(api, "uploadAttachment").mockResolvedValueOnce(attachment);
+  const fileInput = new File(["notes"], "notes.txt");
+  const options = { onProgress: vi.fn() };
+  await expect(useUploadAttachmentMutation(api).mutateAsync({ file: fileInput, options })).resolves.toEqual(attachment);
+  expect(upload).toHaveBeenCalledWith(fileInput, options);
+  expectInvalidations();
+});
+
+test.each(["create", "delete"] as const)("%s pin affects only this workspace's pins", async operation => {
+  seed();
+  const { api, fetch } = apiWithFetch();
+  const input = { itemType: "issue", itemId: issueId } as const;
+  if (operation === "create") {
+    fetch.mockResolvedValueOnce(Response.json(pin));
+    await useCreatePinMutation(api, ws).mutateAsync(input);
+  } else {
+    fetch.mockResolvedValueOnce(new Response(null, { status: 204 }));
+    await useDeletePinMutation(api, ws).mutateAsync(input);
+  }
+  expectInvalidations(pins());
+});
+
+test.each(["success", "changed set", "network"] as const)("pin reorder shows the requested order and settles on %s", async outcome => {
+  seed();
+  const { api, fetch } = apiWithFetch();
+  const before = PinListSchema.parse({ pins: [pin, otherPin] });
+  const after = { pins: [{ ...otherPin, position: 0 }, { ...pin, position: 1 }] };
+  client.setQueryData(pins(), before);
+  fetch.mockImplementationOnce(async () => {
+    expect(client.getQueryData<PinList>(pins())?.pins.map(pin => pin.id)).toEqual([otherPin.id, pin.id]);
+    if (outcome === "network") throw new Error("Offline");
+    if (outcome === "changed set") {
+      return Response.json({ error: { code: "validation", field: "ids", message: "Set changed" } }, { status: 400 });
+    }
+    return Response.json(after);
+  });
+  const promise = useReorderPinsMutation(api, ws).mutateAsync([otherPin.id, pin.id]);
+  if (outcome === "success") {
+    await expect(promise).resolves.toEqual(PinListSchema.parse(after));
+    expect(client.getQueryData(pins())).toEqual(PinListSchema.parse(after));
+  } else {
+    await expect(promise).rejects.toMatchObject({ code: outcome === "network" ? "network" : "validation" });
+    expect(client.getQueryData(pins())).toEqual(before);
+  }
+  expectInvalidations(...(outcome === "changed set" ? [pins()] : []));
+});

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { AttachmentSchema } from "../attachments/schema";
 import { actorSchema, date, prioritySchema, timestamp, type ActorInput, type Priority } from "../api/work-fields";
 
 const issueFields = z.object({
@@ -34,12 +35,14 @@ function mapIssue<T extends z.infer<typeof issueFields>>({
 }
 
 export const IssueSchema = issueFields.transform(mapIssue);
+export const IssueDetailSchema = issueFields.extend({ attachments: z.array(AttachmentSchema).default([]) }).transform(mapIssue);
 export const MovedIssueSchema = issueFields.extend({ rebalanced: z.boolean() }).transform(mapIssue);
 export const IssueChildrenSchema = z.object({ issues: z.array(IssueSchema) });
 export const IssueListSchema = IssueChildrenSchema.extend({ next_cursor: z.string().nullable() })
   .transform(({ issues, next_cursor }) => ({ issues, nextCursor: next_cursor }));
 
 export type Issue = z.infer<typeof IssueSchema>;
+export type IssueDetail = z.infer<typeof IssueDetailSchema>;
 export type MovedIssue = z.infer<typeof MovedIssueSchema>;
 export type IssueList = z.infer<typeof IssueListSchema>;
 export type IssueChildren = z.infer<typeof IssueChildrenSchema> & { truncated: boolean };
@@ -55,9 +58,12 @@ type IssueFields = {
 };
 export type CreateIssueInput = IssueFields & { title: string; description?: string };
 export type UpdateIssueInput = IssueFields & (
-  | { title: string; description?: string; revision: number }
-  | { title?: string; description: string; revision: number }
-  | { title?: undefined; description?: undefined; revision?: number }
+  | ({ revision: number } & (
+    | { title: string; description?: string; descriptionAttachmentIds?: readonly string[] }
+    | { title?: string; description: string; descriptionAttachmentIds?: readonly string[] }
+    | { title?: string; description?: string; descriptionAttachmentIds: readonly string[] }
+  ))
+  | { title?: undefined; description?: undefined; descriptionAttachmentIds?: undefined; revision?: number }
 );
 /** Anchors come from the visible column and may be nonadjacent on the server. With both anchors, the server places the card directly below beforeId. */
 export type MoveIssueInput = { statusKey: string; beforeId: string | null; afterId: string | null };

@@ -1,0 +1,37 @@
+import { useMutation, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import type { ApiClient } from "../api/client";
+import { workKeys } from "../workspace/work-keys";
+import type { CommentList, CreateCommentInput, UpdateCommentInput } from "./schema";
+
+async function refreshThread(client: QueryClient, wsId: string, issueId: string, attachmentsChanged: boolean) {
+  await Promise.all([
+    client.invalidateQueries({ queryKey: workKeys.comments(wsId, issueId), exact: true }),
+    attachmentsChanged && client.invalidateQueries({ queryKey: workKeys.issueAttachments(wsId, issueId), exact: true }),
+  ]);
+}
+
+export function useCreateCommentMutation(api: ApiClient, wsId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({ issueId, input }: { issueId: string; input: CreateCommentInput }) => api.createComment(issueId, input),
+    onSuccess: comment => refreshThread(client, wsId, comment.issueId, comment.attachments.length > 0),
+  });
+}
+
+export function useUpdateCommentMutation(api: ApiClient, wsId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, input }: { id: string; input: UpdateCommentInput }) => api.updateComment(id, input),
+    onSuccess: comment => refreshThread(client, wsId, comment.issueId, false),
+  });
+}
+
+export function useDeleteCommentMutation(api: ApiClient, wsId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id }: { issueId: string; id: string }) => api.deleteComment(id),
+    onMutate: ({ issueId, id }) =>
+      client.getQueryData<CommentList>(workKeys.comments(wsId, issueId))?.comments.find(comment => comment.id === id),
+    onSuccess: (_, { issueId }, before) => refreshThread(client, wsId, issueId, before?.attachments.length !== 0),
+  });
+}

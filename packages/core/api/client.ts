@@ -1,5 +1,10 @@
 import { MemberListSchema, type Member } from "../members/schema";
 import { z } from "zod";
+import { ActivityListSchema, type ActivityList } from "../activities/schema";
+import { IssueAttachmentListSchema, type Attachment, type IssueAttachmentList } from "../attachments/schema";
+import { upload, type UploadAttachmentOptions, type UploadRequest } from "../attachments/upload";
+import { CommentSchema, CommentListSchema, type Comment, type CommentList, type CreateCommentInput, type UpdateCommentInput } from "../comments/schema";
+import { PinSchema, PinListSchema, type Pin, type PinList, type CreatePinInput, type PinItemType } from "../pins/schema";
 import { ApiError, parseErrorDetails } from "./errors";
 import {
   StatusSchema, StatusListSchema, type Status, type CreateStatusInput, type UpdateStatusInput, type ReorderStatusesInput,
@@ -16,8 +21,8 @@ import {
   type ProjectResource, type AddProjectResourceInput, type UpdateProjectResourceInput,
 } from "../projects/resource-schema";
 import {
-  IssueSchema, IssueListSchema, MovedIssueSchema, IssueChildrenSchema, issueBody, issueListPath,
-  type Issue, type IssueList, type MovedIssue, type IssueChildren, type ListIssuesInput,
+  IssueDetailSchema, IssueListSchema, MovedIssueSchema, IssueChildrenSchema, issueBody, issueListPath,
+  type IssueDetail, type IssueList, type MovedIssue, type IssueChildren, type ListIssuesInput,
   type CreateIssueInput, type UpdateIssueInput, type MoveIssueInput,
 } from "../issues/schema";
 import {
@@ -40,6 +45,7 @@ import {
 export interface ApiClientOptions {
   baseUrl: string;
   fetch?: typeof fetch;
+  XMLHttpRequestImpl?: new () => UploadRequest;
   getWorkspaceId?: () => string | null;
   getCsrfToken?: () => string | null;
 }
@@ -88,12 +94,24 @@ export interface ApiClient {
   updateProjectResource(projectId: string, resourceId: string, input: UpdateProjectResourceInput): Promise<ProjectResource>;
   removeProjectResource(projectId: string, resourceId: string): Promise<void>;
   listIssues(input?: ListIssuesInput): Promise<IssueList>;
-  getIssue(idOrIdentifier: string): Promise<Issue>;
-  createIssue(input: CreateIssueInput): Promise<Issue>;
-  updateIssue(idOrIdentifier: string, input: UpdateIssueInput): Promise<Issue>;
+  getIssue(idOrIdentifier: string): Promise<IssueDetail>;
+  createIssue(input: CreateIssueInput): Promise<IssueDetail>;
+  updateIssue(idOrIdentifier: string, input: UpdateIssueInput): Promise<IssueDetail>;
   deleteIssue(idOrIdentifier: string): Promise<void>;
   moveIssue(idOrIdentifier: string, input: MoveIssueInput): Promise<MovedIssue>;
   listChildren(idOrIdentifier: string): Promise<IssueChildren>;
+  listComments(issueId: string): Promise<CommentList>;
+  createComment(issueId: string, input: CreateCommentInput): Promise<Comment>;
+  updateComment(id: string, input: UpdateCommentInput): Promise<Comment>;
+  deleteComment(id: string): Promise<void>;
+  listActivities(issueId: string): Promise<ActivityList>;
+  uploadAttachment(file: File, options?: UploadAttachmentOptions): Promise<Attachment>;
+  deleteAttachment(id: string): Promise<void>;
+  listIssueAttachments(issueId: string): Promise<IssueAttachmentList>;
+  listPins(): Promise<PinList>;
+  createPin(input: CreatePinInput): Promise<Pin>;
+  deletePin(itemType: PinItemType, itemId: string): Promise<void>;
+  reorderPins(ids: readonly string[]): Promise<PinList>;
 }
 
 const errorWithDetailsSchema = ErrorResponseSchema.extend({
@@ -110,21 +128,24 @@ async function errorFromResponse(response: Response): Promise<ApiError> {
   } catch {
     body = undefined;
   }
+  return responseError(response.status, body, response.headers.get("Retry-After"));
+}
+
+function responseError(status: number, body: unknown, retryAfterValue: string | null): ApiError {
   const parsed = errorWithDetailsSchema.safeParse(body);
-  const retryAfterValue = response.headers.get("Retry-After");
   const retryAfter = retryAfterValue !== null && /^[1-9][0-9]{0,8}$/.test(retryAfterValue)
     ? Number(retryAfterValue)
     : undefined;
 
   if (!parsed.success) {
     return new ApiError("The server returned an unexpected error response", {
-      status: response.status,
+      status,
       code: "unknown",
       retryAfter,
     });
   }
   return new ApiError(parsed.data.error.message, {
-    status: response.status,
+    status,
     code: parsed.data.error.code,
     field: parsed.data.error.field,
     details: parseErrorDetails(parsed.data.error.code, parsed.data.error),
@@ -141,9 +162,23 @@ const projectPath = (id: string) => `/api/projects/${encodeURIComponent(id)}`;
 const resourcesPath = (id: string) => `${projectPath(id)}/resources`;
 const issuePath = (id: string) => `/api/issues/${encodeURIComponent(id)}`;
 
+const commentPath = (id: string) => `/api/comments/${encodeURIComponent(id)}`;
+const attachmentsPath = "/api/attachments";
+const pinsPath = "/api/pins";
+const truncated = (headers: Headers) => headers.get("X-Baton-Truncated") === "true";
+
 export function createApiClient(options: ApiClientOptions): ApiClient {
   const fetchImpl = options.fetch ?? globalThis.fetch;
   const baseUrl = options.baseUrl.replace(/\/+$/, "");
+
+  function requestHeaders(method: string) {
+    const headers = new Headers();
+    const workspaceId = options.getWorkspaceId?.();
+    if (workspaceId) headers.set("X-Workspace-ID", workspaceId);
+    const csrfToken = method === "GET" ? null : options.getCsrfToken?.();
+    if (csrfToken) headers.set("X-CSRF-Token", csrfToken);
+    return headers;
+  }
 
   function request(path: RequestPath, init: RequestInput): Promise<void>;
   function request<T>(path: RequestPath, init: RequestInput, parse: (data: unknown, headers: Headers) => T): Promise<T>;
@@ -156,18 +191,8 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
     let fetchOptions: RequestInit;
     try {
       const method = init.method ?? "GET";
-      const headers = new Headers();
-      if (init.body !== undefined) {
-        headers.set("Content-Type", "application/json");
-      }
-      const workspaceId = options.getWorkspaceId?.();
-      if (workspaceId) {
-        headers.set("X-Workspace-ID", workspaceId);
-      }
-      const csrfToken = method === "GET" ? null : options.getCsrfToken?.();
-      if (csrfToken) {
-        headers.set("X-CSRF-Token", csrfToken);
-      }
+      const headers = requestHeaders(method);
+      if (init.body !== undefined) headers.set("Content-Type", "application/json");
       url = `${baseUrl}${typeof path === "string" ? path : path()}`;
       fetchOptions = {
         method,
@@ -354,15 +379,17 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
       return request(() => issueListPath(input), {}, (data) => IssueListSchema.parse(data));
     },
     getIssue(id) {
-      return request(() => issuePath(id), {}, (data) => IssueSchema.parse(data));
+      return request(() => issuePath(id), {}, (data) => IssueDetailSchema.parse(data));
     },
     createIssue(input) {
-      return request("/api/issues", { method: "POST", body: issueBody(input) }, (data) => IssueSchema.parse(data));
+      return request("/api/issues", { method: "POST", body: issueBody(input) }, (data) => IssueDetailSchema.parse(data));
     },
     updateIssue(id, input) {
       return request(() => issuePath(id), { method: "PATCH", body: {
-        ...issueBody(input), revision: input.title !== undefined || input.description !== undefined ? input.revision : undefined,
-      } }, (data) => IssueSchema.parse(data));
+        ...issueBody(input), description_attachment_ids: input.descriptionAttachmentIds,
+        revision: input.title !== undefined || input.description !== undefined || input.descriptionAttachmentIds !== undefined
+          ? input.revision : undefined,
+      } }, (data) => IssueDetailSchema.parse(data));
     },
     deleteIssue(id) {
       return request(() => issuePath(id), { method: "DELETE" });
@@ -375,8 +402,51 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
     listChildren(id) {
       return request(() => `${issuePath(id)}/children`, {}, (data, headers) => ({
         ...IssueChildrenSchema.parse(data),
-        truncated: headers.get("X-Baton-Truncated") === "true",
+        truncated: truncated(headers),
       }));
+    },
+    listComments(issueId) {
+      return request(() => `${issuePath(issueId)}/comments`, {}, (data, headers) => ({
+        ...CommentListSchema.parse(data), truncated: truncated(headers),
+      }));
+    },
+    createComment(issueId, { body, replyToId, attachmentIds }) {
+      return request(() => `${issuePath(issueId)}/comments`, {
+        method: "POST", body: { body, reply_to_id: replyToId, attachment_ids: attachmentIds },
+      }, (data) => CommentSchema.parse(data));
+    },
+    updateComment(id, { body, revision }) {
+      return request(() => commentPath(id), { method: "PATCH", body: { body, revision } }, (data) => CommentSchema.parse(data));
+    },
+    deleteComment(id) {
+      return request(() => commentPath(id), { method: "DELETE" });
+    },
+    listActivities(issueId) {
+      return request(() => `${issuePath(issueId)}/activities`, {}, (data, headers) => ({
+        ...ActivityListSchema.parse(data), truncated: truncated(headers),
+      }));
+    },
+    uploadAttachment(file, uploadOptions = {}) {
+      return upload(baseUrl + attachmentsPath, file, uploadOptions, options.XMLHttpRequestImpl ?? globalThis.XMLHttpRequest,
+        () => requestHeaders("POST"), responseError);
+    },
+    deleteAttachment(id) {
+      return request(() => `${attachmentsPath}/${encodeURIComponent(id)}`, { method: "DELETE" });
+    },
+    listIssueAttachments(issueId) {
+      return request(() => `${issuePath(issueId)}/attachments`, {}, (data) => IssueAttachmentListSchema.parse(data));
+    },
+    listPins() {
+      return request(pinsPath, {}, (data) => PinListSchema.parse(data));
+    },
+    createPin({ itemType, itemId }) {
+      return request(pinsPath, { method: "POST", body: { item_type: itemType, item_id: itemId } }, (data) => PinSchema.parse(data));
+    },
+    deletePin(itemType, itemId) {
+      return request(() => `${pinsPath}/${encodeURIComponent(itemType)}/${encodeURIComponent(itemId)}`, { method: "DELETE" });
+    },
+    reorderPins(ids) {
+      return request(`${pinsPath}/order`, { method: "PUT", body: { ids } }, (data) => PinListSchema.parse(data));
     },
   };
 }

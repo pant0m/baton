@@ -4,12 +4,15 @@ import { statusUsageSchema } from "./work-fields";
 const staleRevisionSchema = z.object({
   current: z.object({ title: z.string(), description: z.string(), revision: z.number().int() }),
 });
+const staleCommentRevisionSchema = z.object({
+  current: z.object({ body: z.string(), revision: z.number().int() }),
+});
 const stepsInUseSchema = z.object({ statuses: z.array(statusUsageSchema) });
 
-export type ApiErrorDetails = z.infer<typeof staleRevisionSchema> | z.infer<typeof stepsInUseSchema>;
+export type ApiErrorDetails = z.infer<typeof staleRevisionSchema> | z.infer<typeof staleCommentRevisionSchema> | z.infer<typeof stepsInUseSchema>;
 
 export function parseErrorDetails(code: string, body: unknown): ApiErrorDetails | undefined {
-  if (code === "stale_revision") return staleRevisionSchema.safeParse(body).data;
+  if (code === "stale_revision") return staleRevisionSchema.safeParse(body).data ?? staleCommentRevisionSchema.safeParse(body).data;
   if (code === "steps_in_use") return stepsInUseSchema.safeParse(body).data;
   return undefined;
 }

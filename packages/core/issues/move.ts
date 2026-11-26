@@ -2,7 +2,7 @@ import { matchQuery, useMutation, useQueryClient, type Mutation, type QueryClien
 import type { ApiClient } from "../api/client";
 import { workKeys, workPrefixes } from "../workspace/work-keys";
 import { cachedIssue, issueChangeFilters, issueLists, issueRefs, listFilters, matchesIssue, writeIssue, type CachedIssues } from "./cache";
-import type { Issue, MoveIssueInput } from "./schema";
+import type { Issue, IssueDetail, MoveIssueInput } from "./schema";
 
 function columnStatus(filters: ReturnType<typeof listFilters>) {
   if (filters.sort === undefined && filters.statusKey.length === 1) return filters.statusKey[0];
@@ -173,10 +173,18 @@ export function useMoveIssueMutation(api: ApiClient, wsId: string) {
           (rebalanced || matchesIssue(issue, listFilters(queryKey))),
       });
 
-      for (const ref of new Set([id, ...refs])) {
-        void client.cancelQueries({ queryKey: workKeys.issue(wsId, ref), exact: true });
+      const detailKeys = [...new Set([id, ...refs])].map(ref => workKeys.issue(wsId, ref));
+      const detail = detailKeys.map(key => client.getQueryData<IssueDetail>(key))
+        .filter(entry => Array.isArray(entry?.attachments))
+        .reduce<IssueDetail | undefined>((latest, entry) =>
+          entry && (!latest || entry.revision > latest.revision) ? entry : latest, undefined);
+      if (detail && detail.revision === issue.revision) {
+        for (const queryKey of detailKeys) void client.cancelQueries({ queryKey, exact: true });
+        writeIssue(client, wsId, { ...issue, attachments: detail.attachments }, id);
+      } else {
+        // Move responses cannot supply attachments when the detail is missing or its revision differs.
+        for (const queryKey of detailKeys) invalidations.push({ queryKey, exact: true });
       }
-      writeIssue(client, wsId, issue, id);
       invalidations.push(...issueChangeFilters(client, wsId, {
         before: move.before, after: issue, refreshedColumns,
         refreshRelations: move.before?.statusKey !== issue.statusKey,

@@ -2,7 +2,7 @@
 import { InfiniteQueryObserver, MutationObserver, QueryClient, QueryObserver, type InfiniteData } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, expectTypeOf, test, vi } from "vitest";
 import {
-  ApiError, boardColumnQueryOptions, createApiClient, IssueSchema, issuesQueryOptions, slotNeighbours, workKeys,
+  ApiError, boardColumnQueryOptions, createApiClient, IssueDetailSchema, IssueSchema, issuesQueryOptions, slotNeighbours, workKeys,
   useCreateIssueMutation, useDeleteIssueMutation, useMoveIssueMutation, useUpdateIssueMutation,
   type ApiClient, type Issue, type IssueList, type MovedIssue,
 } from "../index";
@@ -111,6 +111,10 @@ test("cross-column move is immediate across loaded pages and rolls back on 409",
 test.each([false, true])("same-column move writes the server issue and considers rebalance=%s", async rebalanced => {
   const { api, fetch } = apiWithFetch();
   const moving = { ...card, statusKey: "review" };
+  const attachment = {
+    id: "file", filename: "notes.txt", content_type: "text/plain", size: 5, url: "/file", created_at: time,
+  };
+  client.setQueryData(workKeys.issue(ws, card.identifier), IssueDetailSchema.parse({ ...row("card"), attachments: [attachment] }));
   client.setQueryData(destination(), pages([first, second, moving]));
   client.setQueryData(unrelated(), pages([]));
   const list = workKeys.issues(ws, { sort: "updated" });
@@ -128,8 +132,8 @@ test.each([false, true])("same-column move writes the server issue and considers
   const cached = { ...IssueSchema.parse(response), position: rebalanced ? moving.position : response.position };
   expect(client.getQueryData(destination())).toEqual(pages([cached, first, second]));
   expect(client.getQueryData(memberOnly)).toEqual(pages([cached]));
-  expect(client.getQueryData(workKeys.issue(ws, card.identifier))).toEqual(IssueSchema.parse(response));
-  expect(client.getQueryData(workKeys.issue(ws, card.id))).toEqual(IssueSchema.parse(response));
+  expect(client.getQueryData(workKeys.issue(ws, card.identifier))).toEqual(IssueDetailSchema.parse({ ...response, attachments: [attachment] }));
+  expect(client.getQueryData(workKeys.issue(ws, card.id))).toEqual(IssueDetailSchema.parse({ ...response, attachments: [attachment] }));
   expect(client.getQueryState(destination())?.isInvalidated).toBe(rebalanced);
   expect(client.getQueryState(unrelated())?.isInvalidated).toBe(false);
   expect(client.getQueryState(list)?.isInvalidated).toBe(true);
@@ -181,7 +185,7 @@ test.each(["create", "update", "delete"] as const)("%s refreshes affected lists,
   expect(client.getQueryState(otherProject)?.isInvalidated).toBe(false);
   expect(client.getQueryState(unrelated())?.isInvalidated).toBe(false);
   expect(client.getQueryData(workKeys.issue(ws, card.identifier))).toEqual(
-    operation === "delete" ? undefined : operation === "create" ? card : { ...card, parentId: "new-parent", projectId: "new-project" },
+    operation === "delete" ? undefined : { ...card, attachments: [], ...(operation === "update" && { parentId: "new-parent", projectId: "new-project" }) },
   );
   if (operation === "delete") expect(ids(source())).toEqual([[]]);
 });
@@ -237,8 +241,8 @@ test.each(["update", "delete"] as const)("%s without a cached baseline changes o
   if (operation === "update") {
     fetch.mockResolvedValueOnce(Response.json(row("card")));
     await useUpdateIssueMutation(api, ws).mutateAsync({ id: card.identifier, input: { priority: "high" } });
-    expect(client.getQueryData(detail)).toEqual(card);
-    expect(client.getQueryData(detailById)).toEqual(card);
+    expect(client.getQueryData(detail)).toEqual({ ...card, attachments: [] });
+    expect(client.getQueryData(detailById)).toEqual({ ...card, attachments: [] });
   } else {
     const resolveDelete = deferResponse(fetch);
     const deletion = useDeleteIssueMutation(api, ws).mutateAsync(card.identifier);
@@ -722,4 +726,28 @@ test("cross-column move refreshes parent counters on an optimistically patched b
   });
   expect(ids(source())).toEqual([["parent"]]);
   expect(client.getQueryState(source())?.isInvalidated).toBe(true);
+});
+
+test("a move with no cached detail does not cache a detail with unknown attachments", async () => {
+  const { api, fetch } = apiWithFetch();
+  client.setQueryData(source(), pages([card]));
+  fetch.mockResolvedValueOnce(Response.json({ ...row("card", "review"), rebalanced: false }));
+  await useMoveIssueMutation(api, ws).mutateAsync({ id: card.id, input: { statusKey: "review", beforeId: null, afterId: null } });
+  expect(client.getQueryData(workKeys.issue(ws, card.id))).toBeUndefined();
+  expect(client.getQueryData(workKeys.issue(ws, card.identifier))).toBeUndefined();
+});
+
+test("replacing description attachments refreshes only the owning issue attachment index", async () => {
+  const { api, fetch } = apiWithFetch();
+  const index = workKeys.issueAttachments(ws, card.id);
+  const another = workKeys.issueAttachments(ws, "another");
+  const thread = workKeys.comments(ws, card.id);
+  for (const key of [index, another, thread]) client.setQueryData(key, {});
+  fetch.mockResolvedValueOnce(Response.json({ ...row("card"), attachments: [], revision: 2 }));
+  await useUpdateIssueMutation(api, ws).mutateAsync({
+    id: card.identifier, input: { descriptionAttachmentIds: [], revision: 1 },
+  });
+  expect(client.getQueryState(index)?.isInvalidated).toBe(true);
+  expect(client.getQueryState(another)?.isInvalidated).toBe(false);
+  expect(client.getQueryState(thread)?.isInvalidated).toBe(false);
 });

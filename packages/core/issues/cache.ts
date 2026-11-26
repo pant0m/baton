@@ -1,6 +1,6 @@
 import type { InfiniteData, QueryClient, QueryFilters, QueryKey } from "@tanstack/react-query";
 import { workKeys, workPrefixes } from "../workspace/work-keys";
-import type { Issue, IssueChildren, IssueList, normalizeIssueFilters } from "./schema";
+import type { Issue, IssueChildren, IssueDetail, IssueList, normalizeIssueFilters } from "./schema";
 
 export type CachedIssues = InfiniteData<IssueList, string | null>;
 
@@ -30,7 +30,7 @@ export function cachedIssue(client: QueryClient, wsId: string, ref: string) {
   }
 }
 
-export function writeIssue(client: QueryClient, wsId: string, issue: Issue, ref = issue.id) {
+export function writeIssue(client: QueryClient, wsId: string, issue: IssueDetail, ref = issue.id) {
   for (const alias of new Set([ref, ...issueRefs(issue)])) client.setQueryData(workKeys.issue(wsId, alias), issue);
 }
 
@@ -143,4 +143,15 @@ export async function refreshProjectIssues(
       predicate: ({ queryKey }) => !!client.getQueryData<IssueChildren>(queryKey)?.issues.some(affected),
     }),
   ]);
+}
+
+export function issueDetailFilter(client: QueryClient, wsId: string, issueId: string): QueryFilters {
+  const issue = cachedIssue(client, wsId, issueId);
+  return {
+    queryKey: workPrefixes.issue(wsId),
+    predicate: ({ queryKey }) =>
+      queryKey[3] === issueId ||
+      (issue?.identifier !== undefined && queryKey[3] === issue.identifier) ||
+      client.getQueryData<Issue>(queryKey)?.id === issueId,
+  };
 }
