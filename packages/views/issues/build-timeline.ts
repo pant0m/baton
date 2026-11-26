@@ -1,0 +1,94 @@
+import type { Activity, ActivityList, Comment, CommentList } from "@baton/core";
+
+type Thread = { kind: "thread"; id: string; root: Comment | undefined; replies: Comment[] };
+type ActivityRow = { kind: "activity"; activity: Activity; count: number };
+type UpdateRun = { kind: "updates"; id: string; rows: ActivityRow[] };
+type Entry = { id: string; createdAt: string };
+type TimelineRow = Thread | ActivityRow | UpdateRun;
+
+function order(a: string, b: string) {
+  return a < b ? -1 : Number(a > b);
+}
+
+// Date.parse has millisecond precision, while the API can return finer timestamps.
+function fraction(value: string) {
+  return /\.(\d+)(?:Z|[+-])/.exec(value)?.[1]?.replace(/0+$/, "") ?? "";
+}
+
+function compare(a: Entry, b: Entry) {
+  return Date.parse(a.createdAt) - Date.parse(b.createdAt) ||
+    order(fraction(a.createdAt), fraction(b.createdAt)) || order(a.id, b.id);
+}
+
+function withinFoldWindow(first: string, last: string) {
+  const elapsed = Date.parse(last) - Date.parse(first);
+  return elapsed < 120_000 || (elapsed === 120_000 && fraction(last) <= fraction(first));
+}
+
+function foldedActivity(first: Activity, last: Activity): Activity {
+  if ("details" in first && "from" in first.details && "details" in last && "from" in last.details) {
+    // The caller matches the action, so the first and last values belong to the same field.
+    return {
+      ...last, id: first.id, createdAt: first.createdAt, details: { ...last.details, from: first.details.from },
+    } as Activity;
+  }
+  return first;
+}
+
+function appendActivity(rows: ActivityRow[] | TimelineRow[], activity: Activity) {
+  const previous = rows.at(-1);
+  if (previous?.kind === "activity") {
+    const first = previous.activity;
+    if (first.action === activity.action && first.actor.id === activity.actor.id && first.actor.type === activity.actor.type &&
+      (first.action !== "unknown" || (activity.action === "unknown" && first.raw.action === activity.raw.action)) &&
+      withinFoldWindow(first.createdAt, activity.createdAt)) {
+      previous.activity = foldedActivity(first, activity);
+      previous.count++;
+      return;
+    }
+  }
+  rows.push({ kind: "activity", activity, count: 1 });
+}
+
+export function buildTimeline(comments: CommentList, activities: ActivityList): { rows: TimelineRow[]; truncated: boolean } {
+  const threads = new Map<string, Thread>();
+  for (const comment of [...comments.comments].sort(compare)) {
+    if (comment.rootId && comment.deleted) continue;
+    const id = comment.rootId ?? comment.id;
+    const thread = threads.get(id) ?? { kind: "thread", id, root: undefined, replies: [] };
+    if (comment.rootId) thread.replies.push(comment);
+    else thread.root = comment;
+    threads.set(id, thread);
+  }
+
+  // Reply timestamps still mark activity boundaries, even though replies display under their root.
+  const entries: (Entry & { activity?: Activity; thread?: Thread })[] =
+    activities.activities.map(activity => ({ id: activity.id, createdAt: activity.createdAt, activity }));
+  for (const thread of threads.values()) {
+    const anchor = thread.root ?? thread.replies[0];
+    if (!anchor || (anchor.deleted && thread.replies.length === 0)) continue;
+    entries.push({ id: anchor.id, createdAt: anchor.createdAt, thread });
+    for (const reply of thread.replies) {
+      if (reply !== anchor) entries.push(reply);
+    }
+  }
+
+  entries.sort(compare);
+  const lastComment = entries.reduce((last, entry, index) => entry.activity ? last : index, -1);
+  const rows: TimelineRow[] = [];
+  let run: ActivityRow[] = [];
+  for (const [index, entry] of entries.entries()) {
+    if (entry.activity) {
+      if (index < lastComment) {
+        if (run.length === 0) rows.push({ kind: "updates", id: entry.id, rows: run });
+        appendActivity(run, entry.activity);
+      } else {
+        appendActivity(rows, entry.activity);
+      }
+    } else {
+      run = [];
+      if (entry.thread) rows.push(entry.thread);
+    }
+  }
+  return { rows, truncated: comments.truncated || activities.truncated };
+}

@@ -1,0 +1,159 @@
+"use client";
+
+import {
+  ApiError, issueQueryOptions, membersQueryOptions, paths, pinsQueryOptions, projectsQueryOptions, statusesQueryOptions,
+  useCreatePinMutation, useDeleteIssueMutation, useDeletePinMutation, useUpdateIssueMutation, workKeys,
+  type IssueDetail, type UpdateIssueInput,
+} from "@baton/core";
+import { Button, Callout, ConfirmDialog } from "@baton/ui";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useRef, useState } from "react";
+import { errorMessage } from "../error-message";
+import { t } from "../i18n";
+import { useWorkspace } from "../layout/workspace-guard";
+import { useApi } from "../platform/api-context";
+import { NavigationLink, useNavigation } from "../platform/navigation";
+import { LoadFeedback } from "../settings/settings-controls";
+import { DescriptionEditor } from "./description-editor";
+import { IssueSidebar } from "./issue-sidebar";
+import { IssueTitle } from "./issue-title";
+import { SubIssues } from "./sub-issues";
+import { Timeline } from "./timeline";
+
+function IssueActions({ issue, onDeleting, onDeleted }: {
+  issue: IssueDetail; onDeleting: (value: boolean) => void; onDeleted: () => void;
+}) {
+  const api = useApi();
+  const { id } = useWorkspace();
+  const cache = useQueryClient();
+  const pins = useQuery(pinsQueryOptions(api, id));
+  const createPin = useCreatePinMutation(api, id);
+  const deletePin = useDeletePinMutation(api, id);
+  const remove = useDeleteIssueMutation(api, id);
+  const [confirm, setConfirm] = useState(false);
+  const pinned = pins.data?.pins.some(pin => pin.itemType === "issue" && pin.itemId === issue.id);
+  const pinError = createPin.error ?? deletePin.error;
+  return <div className="grid justify-items-end gap-2">
+    <div className="flex flex-wrap justify-end gap-2">
+      <Button variant="ghost" disabled={!pins.data} loading={createPin.isPending || deletePin.isPending}
+        aria-pressed={pinned} onClick={() => {
+          createPin.reset();
+          deletePin.reset();
+          const mutation = pinned ? deletePin : createPin;
+          mutation.mutate({ itemType: "issue", itemId: issue.id }, { onError: cause => {
+            if (cause instanceof ApiError && cause.code === "already_pinned") void pins.refetch();
+          } });
+        }}>{t(pinned ? "issueUnpin" : "issuePin")}</Button>
+      <Button variant="ghost" onClick={() => {
+        remove.reset();
+        setConfirm(true);
+      }}>{t("issueDelete")}</Button>
+    </div>
+    <LoadFeedback queries={[pins]} />
+    {pinError && <Callout tone="warning" role="alert">{errorMessage(pinError)}</Callout>}
+    {confirm && <ConfirmDialog title={t("issueConfirmDelete")} cancelLabel={t("cancel")} pending={remove.isPending}
+      error={remove.isError ? errorMessage(remove.error) : undefined} onClose={() => setConfirm(false)} onConfirm={() => {
+        onDeleting(true);
+        remove.mutate(issue.id, {
+          onError: () => onDeleting(false),
+          onSuccess: () => {
+            void cache.invalidateQueries({ queryKey: workKeys.pins(id), exact: true });
+            onDeleted();
+          },
+        });
+      }}>
+      <p className="text-muted">{t("issueDeleteWarning")}</p>
+    </ConfirmDialog>}
+  </div>;
+}
+
+function IssueDetailView({ issue, routeRef, apiBase, onDeleting, onDeleted }: {
+  issue: IssueDetail; routeRef: string; apiBase: string;
+  onDeleting: (value: boolean) => void; onDeleted: () => void;
+}) {
+  const api = useApi();
+  const { id, slug } = useWorkspace();
+  const cache = useQueryClient();
+  const statuses = useQuery(statusesQueryOptions(api, id));
+  const members = useQuery(membersQueryOptions(api, id));
+  const projects = useQuery(projectsQueryOptions(api, id));
+  const references = {
+    statuses: statuses.data?.statuses ?? [],
+    members: members.data?.members ?? [],
+    projects: projects.data?.projects ?? [],
+  };
+  const update = useUpdateIssueMutation(api, id);
+  const queue = useRef<Promise<unknown>>(Promise.resolve());
+
+  function save(input: UpdateIssueInput) {
+    // The API returns a full issue snapshot for each patch. Apply responses in the same order as writes.
+    const saved = queue.current.then(() => update.mutateAsync({ id: issue.id, input }));
+    queue.current = saved.catch(() => undefined);
+    void saved.then(() => cache.invalidateQueries({ queryKey: workKeys.activities(id, issue.id), exact: true }), () => undefined);
+    return saved;
+  }
+
+  function discard(current: { title: string; description: string; revision: number }) {
+    for (const ref of new Set([routeRef, issue.id, issue.identifier])) {
+      const key = workKeys.issue(id, ref);
+      void cache.cancelQueries({ queryKey: key, exact: true });
+      cache.setQueryData<IssueDetail>(key, previous => previous && previous.revision <= current.revision
+        ? { ...previous, title: current.title, description: current.description }
+        : previous);
+      // The conflict response has no attachment set. Fetch a complete snapshot before adopting its revision.
+      void cache.invalidateQueries({ queryKey: key, exact: true });
+    }
+  }
+
+  return <div className="mx-auto grid max-w-6xl gap-6">
+    <header className="flex flex-wrap items-start justify-between gap-x-5 gap-y-2">
+      <div className="flex flex-wrap items-baseline gap-3">
+        <NavigationLink href={paths.issues(slug)}>{t("issues")}</NavigationLink>
+        <span className="text-caption tabular-nums text-muted">{issue.identifier}</span>
+      </div>
+      <IssueActions issue={issue} onDeleting={onDeleting} onDeleted={onDeleted} />
+    </header>
+    <div className="grid gap-7 xl:grid-cols-[minmax(0,1fr)_17rem]">
+      <div className="grid min-w-0 content-start gap-6">
+        <IssueTitle issue={issue} save={save} discard={discard} />
+        <DescriptionEditor issue={issue} members={references.members} apiBase={apiBase} save={save} discard={discard} />
+        <SubIssues issue={issue} {...references} />
+        <Timeline issueId={issue.id} apiBase={apiBase} {...references} />
+      </div>
+      <IssueSidebar issue={issue} {...references} save={save} apiBase={apiBase}
+        membersReady={!!members.data} projectsReady={!!projects.data}
+        lookupFeedback={<LoadFeedback queries={[statuses, members, projects]} />} />
+    </div>
+  </div>;
+}
+
+export function IssuePage({ issue, apiBase = "" }: { issue: string; apiBase?: string }) {
+  const api = useApi();
+  const { id, slug } = useWorkspace();
+  const cache = useQueryClient();
+  const { replace, push } = useNavigation();
+  const [removal, setRemoval] = useState<{ issue: string; state: "pending" | "done" }>();
+  const deleting = removal?.issue === issue;
+  const query = useQuery({ ...issueQueryOptions(api, id, issue), enabled: !deleting });
+  const details = query.data;
+  const notFound = query.error instanceof ApiError && query.error.status === 404;
+
+  useEffect(() => {
+    if (!details || deleting || details.identifier === issue) return;
+    const key = workKeys.issue(id, details.identifier);
+    if (!cache.getQueryData(key)) cache.setQueryData(key, details);
+    replace(paths.issue(slug, details.identifier));
+  }, [cache, deleting, details, id, issue, replace, slug]);
+
+  if (deleting && removal.state === "done") return null;
+  if (notFound) return <div className="grid justify-items-start gap-3">
+    <h1 className="text-title font-semibold">{t("issueNotFound")}</h1>
+    <NavigationLink href={paths.issues(slug)}>{t("issueBackToList")}</NavigationLink>
+  </div>;
+  if (!details) return <LoadFeedback queries={[query]} />;
+  return <IssueDetailView key={details.id} issue={details} routeRef={issue} apiBase={apiBase}
+    onDeleting={pending => setRemoval(pending ? { issue, state: "pending" } : undefined)} onDeleted={() => {
+      setRemoval({ issue, state: "done" });
+      push(paths.issues(slug));
+    }} />;
+}

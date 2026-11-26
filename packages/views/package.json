@@ -17,7 +17,10 @@
     "@baton/ui": "workspace:*",
     "@dnd-kit/core": "catalog:",
     "@dnd-kit/sortable": "catalog:",
-    "@tanstack/react-query": "catalog:"
+    "@tanstack/react-query": "catalog:",
+    "react-markdown": "catalog:",
+    "rehype-sanitize": "catalog:",
+    "remark-gfm": "catalog:"
   },
   "devDependencies": {
     "@testing-library/dom": "catalog:",

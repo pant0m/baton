@@ -1,0 +1,76 @@
+import { issueChildrenQueryOptions, paths, useCreateIssueMutation, type IssueDetail, type Member, type Status } from "@baton/core";
+import { Button, Field, Input } from "@baton/ui";
+import { useQuery } from "@tanstack/react-query";
+import { useId, useState } from "react";
+import { errorMessage } from "../error-message";
+import { format, t } from "../i18n";
+import { useWorkspace } from "../layout/workspace-guard";
+import { useApi } from "../platform/api-context";
+import { NavigationLink } from "../platform/navigation";
+import { LoadFeedback } from "../settings/settings-controls";
+import { statusLabel } from "../status-label";
+import { actorLabel } from "./issue-display";
+
+export function SubIssues({ issue, statuses, members }: {
+  issue: IssueDetail;
+  statuses: readonly Status[];
+  members: readonly Member[];
+}) {
+  const api = useApi();
+  const { id, slug } = useWorkspace();
+  const heading = useId();
+  const query = useQuery(issueChildrenQueryOptions(api, id, issue.id));
+  const create = useCreateIssueMutation(api, id);
+  const [draft, setDraft] = useState<string>();
+  const [invalid, setInvalid] = useState<string>();
+
+  return <section aria-labelledby={heading} className="grid gap-3 border-t border-divider pt-5">
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <div className="flex items-baseline gap-3">
+        <h2 id={heading} className="text-heading font-semibold">{t("issueChildren")}</h2>
+        <span className="text-caption tabular-nums text-muted" aria-label={format(t("issueSubtaskProgress"), {
+          done: issue.subIssueDoneCount, total: issue.subIssueCount,
+        })}>{issue.subIssueDoneCount}/{issue.subIssueCount}</span>
+      </div>
+      {draft === undefined && <Button variant="ghost" onClick={() => {
+        create.reset();
+        setInvalid(undefined);
+        setDraft("");
+      }}>{t("issueNewChild")}</Button>}
+    </div>
+    <LoadFeedback queries={[query]} />
+    {query.data?.truncated && <p className="text-caption text-muted">{t("issueChildrenTruncated")}</p>}
+    {query.data && (query.data.issues.length ? <ul className="divide-y divide-divider">
+      {query.data.issues.map(child => <li key={child.id} className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-4 gap-y-1 py-2">
+        <NavigationLink href={paths.issue(slug, child.identifier)}>
+          <span className="me-2 text-caption text-muted">{child.identifier}</span>
+          <span className="wrap-anywhere">{child.title}</span>
+        </NavigationLink>
+        <span className="text-caption text-muted">
+          {statusLabel(statuses.find(status => status.key === child.statusKey) ?? child.statusKey)} · {actorLabel(child.assignee, members)}
+        </span>
+      </li>)}
+    </ul> : <p className="text-muted">{t("issueChildrenEmpty")}</p>)}
+    {draft !== undefined && <form className="grid gap-2" onSubmit={event => {
+      event.preventDefault();
+      const title = draft.trim();
+      if (!title || [...title].length > 200) {
+        setInvalid(t(!title ? "issueTitleRequired" : "issueTitleTooLong"));
+        return;
+      }
+      if (!create.isPending) create.mutate({ title, parentId: issue.id }, { onSuccess: () => setDraft(undefined) });
+    }}>
+      <Field label={t("issueNewChildTitle")} error={invalid ?? (create.isError ? errorMessage(create.error) : undefined)}>
+        {props => <Input {...props} autoFocus value={draft} disabled={create.isPending} onChange={event => {
+          setInvalid(undefined);
+          create.reset();
+          setDraft(event.target.value);
+        }} />}
+      </Field>
+      <div className="flex flex-wrap gap-2">
+        <Button type="submit" loading={create.isPending}>{t("issueCreate")}</Button>
+        <Button variant="ghost" disabled={create.isPending} onClick={() => setDraft(undefined)}>{t("cancel")}</Button>
+      </div>
+    </form>}
+  </section>;
+}

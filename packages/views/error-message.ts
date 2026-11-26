@@ -27,6 +27,10 @@ const messages = new Map<string, Parameters<typeof t>[0]>([
   ["stale_neighbours", "errorStaleNeighbours"],
   ["parent_cycle", "errorParentCycle"],
   ["network", "errorNetwork"],
+  ["comment_deleted", "errorCommentDeleted"],
+  ["file_too_large", "errorFileTooLarge"],
+  ["already_pinned", "errorAlreadyPinned"],
+  ["pin_limit", "errorPinLimit"],
 ]);
 
 export function errorMessage(error: unknown): string {

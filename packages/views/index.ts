@@ -17,3 +17,4 @@ export * from "./settings/workflows-page";
 export * from "./status-label";
 export { IssueBoard, IssuesPage } from "./issues/issues-page";
 export { IssueViewProvider } from "./issues/issue-view-provider";
+export { IssuePage } from "./issues/issue-page";

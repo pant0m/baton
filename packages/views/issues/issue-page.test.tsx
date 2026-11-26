@@ -1,0 +1,453 @@
+import { createApiClient, type Me, type UploadRequest } from "@baton/core";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { expect, test, vi } from "vitest";
+import { t } from "../i18n";
+import { AuthGuard } from "../layout/auth-guard";
+import { WorkspaceGuard } from "../layout/workspace-guard";
+import { click, fill, me, setup, workspace } from "../test-support";
+import { failure, issue, project } from "./issue-test-support";
+import { IssuePage } from "./issue-page";
+
+const date = "2026-11-27T00:00:00Z";
+const aliceId = "12345678-aaaa-4aaa-aaaa-123456789abc";
+const fileId = "12345678-bbbb-4bbb-abbb-123456789abc";
+const newFileId = "12345678-cccc-4ccc-accc-123456789abc";
+const actor = { type: "member", id: aliceId };
+const parent = { ...issue(12, "todo", { project_id: project.id, sub_issue_count: 2, sub_issue_done_count: 1 }),
+  description: `[Guide](/api/attachments/${fileId})` };
+const file = { id: fileId, filename: "Guide.pdf", content_type: "application/pdf", size: 2048,
+  url: `/api/attachments/${fileId}`, created_at: date };
+const upload = { ...file, id: newFileId, filename: "Photo.png", url: `/api/attachments/${newFileId}`, content_type: "image/png" };
+
+function comment(fields: Partial<{ id: string; root_id: string; reply_to_id: string; body: string; deleted: boolean; is_note: boolean }> = {}) {
+  return { id: "root", root_id: null, reply_to_id: null, body: "Initial comment", deleted: false, is_note: false,
+    issue_id: parent.id, author: actor, revision: 1, mentions: [], created_at: date, updated_at: date, ...fields };
+}
+
+class FakeUpload implements UploadRequest {
+  static last: FakeUpload;
+  upload: UploadRequest["upload"] = { onprogress: null };
+  onload: UploadRequest["onload"] = null;
+  onerror: UploadRequest["onerror"] = null;
+  onabort: UploadRequest["onabort"] = null;
+  status = 0;
+  responseText = "";
+  withCredentials = false;
+  open() { FakeUpload.last = this; }
+  setRequestHeader() {}
+  getResponseHeader() { return null; }
+  send() {}
+  abort = vi.fn(() => this.onabort?.(new ProgressEvent("abort")));
+  progress(loaded: number) {
+    this.upload.onprogress?.(new ProgressEvent("progress", { loaded, total: 100, lengthComputable: true }));
+  }
+  finish(status: number, body: unknown) {
+    this.status = status;
+    this.responseText = JSON.stringify(body);
+    this.onload?.(new ProgressEvent("load"));
+  }
+}
+
+type Write = { path: string; method: string; body: unknown };
+const endpoint = `/api/issues/${parent.id}`;
+function mount(options: {
+  ref?: string;
+  role?: Me["workspaces"][number]["role"];
+  comments?: ReturnType<typeof comment>[];
+  projectUnavailable?: boolean;
+  refuseParent?: string;
+  respond?: (write: Write) => Response | Promise<Response> | undefined;
+} = {}) {
+  const ref = options.ref ?? parent.identifier;
+  const writes: Write[] = [];
+  let record = { ...parent, attachments: [file] };
+  let comments = options.comments ?? [comment()];
+  let pins: object[] = [];
+  const fetch = vi.fn<typeof globalThis.fetch>(async (input, init) => {
+    const path = new URL(String(input)).pathname;
+    const method = init?.method ?? "GET";
+    const body: unknown = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
+    const req = { path, method, body };
+    if (method !== "GET") writes.push(req);
+    const overridden = options.respond?.(req);
+    if (overridden) return overridden;
+    if (path === "/api/members") return Response.json({ members: [
+      { user_id: aliceId, name: "Alice [QA] \\ team", email: "a@example.test", role: "member" },
+      { user_id: "bob", name: "Bob", email: "b@example.test", role: "member" },
+    ] });
+    if (path === "/api/projects") return Response.json({ projects: [project] });
+    if (path === "/api/projects/atlas") return options.projectUnavailable ? failure("not_found", 404) : Response.json(project);
+    const status = (key: string) => ({ key, name: key, category: "started", position: 0, color: "#123456", is_builtin: key !== "review" });
+    if (path === "/api/statuses") return Response.json({ statuses: ["todo", "done", "review"].map(status) });
+    if (path === "/api/workflows") return Response.json({ workflows: ["custom", "default"].map(id => ({
+      id, name: id, description: "", is_default: id === "default", created_by: null, created_at: date, updated_at: date,
+      steps: (id === "custom" ? ["todo", "done"] : ["todo", "review"]).map((status_key, position) => ({
+        status_key, position, handler: status_key === "done" ? actor : { type: "none", id: null }, instructions: "",
+        next_status_key: null, back_status_key: null, effective_next_status_key: null,
+      })),
+    })) });
+    if (method === "POST" && path === "/api/issues") return Response.json(issue(14));
+    if (path === endpoint || path === `/api/issues/${parent.identifier}`) {
+      if (method === "DELETE") return new Response(null, { status: 204 });
+      if (method === "PATCH" && body && typeof body === "object") {
+        if ("parent_id" in body && body.parent_id === options.refuseParent && options.refuseParent) return failure("parent_cycle");
+        record = { ...record, ...body, revision: record.revision + 1 };
+      }
+      return Response.json(record);
+    }
+    if (path === endpoint + "/children") return Response.json({ issues: [issue(13, "done")] }, { headers: { "X-Baton-Truncated": "true" } });
+    if (path === endpoint + "/comments") {
+      if (method === "POST" && body && typeof body === "object") {
+        const added = { ...comment({ id: "new" }), ...body };
+        comments = [...comments, added];
+        return Response.json(added);
+      }
+      return Response.json({ comments });
+    }
+    if (path === "/api/comments/root" && method === "PATCH" && body && typeof body === "object") {
+      const edited = { ...comment(), ...body, revision: 3 };
+      comments = comments.map(entry => entry.id === edited.id ? edited : entry);
+      return Response.json(edited);
+    }
+    if (path === endpoint + "/activities") return Response.json({ activities: [] });
+    if (path === endpoint + "/attachments") return Response.json({ attachments: [
+      { ...file, comment_id: null }, { ...upload, comment_id: "root" },
+    ] });
+    if (path.startsWith("/api/attachments/") && method === "DELETE") return new Response(null, { status: 204 });
+    if (path === "/api/pins" && method === "POST") {
+      const pin = { id: "pin", item_type: "issue", item_id: parent.id, title: parent.title,
+        identifier: parent.identifier, icon: null, position: 0, created_at: date };
+      pins = [pin];
+      return Response.json(pin);
+    }
+    if (path === "/api/pins") return Response.json({ pins });
+    if (path === `/api/pins/issue/${parent.id}` && method === "DELETE") {
+      pins = [];
+      return new Response(null, { status: 204 });
+    }
+    return failure("not_found", 404);
+  });
+  const api = createApiClient({ baseUrl: "https://baton.test", fetch, getWorkspaceId: () => workspace.id,
+    XMLHttpRequestImpl: FakeUpload });
+  const viewer: Me = { ...me, workspaces: [{ ...workspace, role: options.role ?? workspace.role }] };
+  return { writes, fetch, ...setup(<AuthGuard><WorkspaceGuard slug={workspace.slug}>
+    <IssuePage issue={ref} apiBase="https://baton.test" />
+  </WorkspaceGuard></AuthGuard>, { api, cachedMe: viewer }) };
+}
+
+const getButton = (name: string) => screen.findByRole("button", { name });
+const stale = (current: object) => Response.json({ error: { code: "stale_revision", message: "stale", current } }, { status: 409 });
+
+test("opening by UUID replaces the URL with the identifier and missing issues link back", async () => {
+  const page = mount({ ref: parent.id });
+  await screen.findByRole("heading", { level: 1, name: parent.title });
+  expect(page.navigation.replace).toHaveBeenCalledWith("/acme-inc/issues/ACM-12");
+  page.unmount();
+  mount({ ref: "missing" });
+  expect((await screen.findByRole("link", { name: t("issueBackToList") })).getAttribute("href")).toBe("/acme-inc/issues");
+});
+
+test.each(["title", "description", "body"] as const)("%s conflict compares versions and overwrites with the current revision", async field => {
+  const { writes } = mount({ respond: ({ method, body }) => method === "PATCH" && JSON.stringify(body).includes('"revision":1')
+    ? stale(field === "body" ? { body: "Remote text", revision: 2 } :
+      { title: "Remote text", description: "Remote text", revision: 2 }) : undefined });
+  await edit(field, "My text");
+  const dialog = await screen.findByRole("dialog", { name: t("issueConflict") });
+  expect(within(dialog).getByText("Remote text")).toBeTruthy();
+  expect(within(dialog).getByText("My text")).toBeTruthy();
+  click(t("issueOverwrite"));
+  await waitFor(() => expect(writes.at(-1)?.body).toEqual({
+    [field]: "My text", revision: 2, ...(field === "description" ? { description_attachment_ids: [fileId] } : {}),
+  }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+});
+
+test.each(["title", "description", "body"] as const)("%s conflict can discard and show the server text", async field => {
+  let wrote = false;
+  const { writes } = mount({ respond: ({ method, path }) => {
+    if (method === "PATCH") {
+      wrote = true;
+      return stale(field === "body" ? { body: "Remote text", revision: 2 } :
+        { title: "Remote text", description: "Remote text", revision: 2 });
+    }
+    if (method === "GET" && wrote && path === endpoint + "/comments" && field === "body") {
+      return Response.json({ comments: [comment({ body: "Remote text" })] });
+    }
+    if (method === "GET" && wrote && path === "/api/issues/ACM-12" && field !== "body") {
+      return Response.json({ ...parent, [field]: "Remote text", revision: 2, attachments: [file] });
+    }
+  } });
+  await edit(field, "My text");
+  await screen.findByRole("dialog");
+  click(t("issueDiscard"));
+  expect(await screen.findByText("Remote text")).toBeTruthy();
+  expect(screen.queryByDisplayValue("My text")).toBeNull();
+  expect(writes).toHaveLength(1);
+});
+
+async function edit(field: "title" | "description" | "body", text: string) {
+  const labels = {
+    title: [t("issueEditTitle"), t("issueTitle")],
+    description: [t("issueEditDescription"), t("issueDescription")],
+    body: [t("issueEditComment"), t("issueEditCommentBody")],
+  } as const;
+  fireEvent.click(await getButton(labels[field][0]));
+  const textbox = screen.getByRole("textbox", { name: labels[field][1] });
+  fireEvent.change(textbox, { target: { value: text } });
+  if (field === "title") fireEvent.blur(textbox);
+  else click(t("save"));
+}
+
+test("status uses the project workflow and handoff confirmation and sends no revision", async () => {
+  const { writes } = mount();
+  await waitFor(() => expect((screen.getByLabelText(t("issueStatus")) as HTMLSelectElement).options).toHaveLength(2));
+  expect(screen.queryByRole("option", { name: "review" })).toBeNull();
+  fill(t("issueStatus"), "done");
+  await screen.findByRole("dialog", { name: t("issueConfirmMove") });
+  expect(writes).toHaveLength(0);
+  click(t("issueConfirmMove"));
+  await waitFor(() => expect(writes.at(-1)?.body).toEqual({ status_key: "done" }));
+  fill(t("projectPriority"), "high");
+  await waitFor(() => expect(writes.at(-1)?.body).toEqual({ priority: "high" }));
+});
+
+test("the status picker fails closed when its project fails to load", async () => {
+  const { writes } = mount({ projectUnavailable: true });
+  const field = await screen.findByLabelText(t("issueStatus")) as HTMLSelectElement;
+  await screen.findByText(t("errorNotFound"));
+  expect(field.disabled).toBe(true);
+  expect([...field.options].map(option => option.value)).toEqual(["todo"]);
+  expect(writes).toHaveLength(0);
+});
+
+test("sub-issues show count and truncation and create through parent inheritance", async () => {
+  const { writes } = mount();
+  expect((await screen.findByRole("link", { name: /ACM-13.*Task 13/ })).getAttribute("href")).toBe("/acme-inc/issues/ACM-13");
+  expect(screen.getByText("1/2")).toBeTruthy();
+  expect(screen.getByText(t("issueChildrenTruncated"))).toBeTruthy();
+  click(t("issueNewChild"));
+  fill(t("issueNewChildTitle"), "  New child  ");
+  click(t("issueCreate"));
+  await waitFor(() => expect(writes[0]).toEqual({ path: "/api/issues", method: "POST", body: { title: "New child", parent_id: parent.id } }));
+});
+
+test("timeline displays a deleted root with a note reply and enforces comment action permissions", async () => {
+  mount({ role: "member", comments: [comment({ deleted: true }), comment({
+    id: "reply", root_id: "root", reply_to_id: "removed", body: "A note reply", is_note: true,
+  })] });
+  expect(await screen.findByText(t("issueCommentDeleted"))).toBeTruthy();
+  expect(screen.getByText("A note reply")).toBeTruthy();
+  expect(screen.getByText(t("issueCommentNote"))).toBeTruthy();
+  expect(screen.queryByRole("button", { name: t("issueEditComment") })).toBeNull();
+  expect(screen.queryByRole("button", { name: t("issueDeleteComment") })).toBeNull();
+  expect(screen.getAllByRole("button", { name: t("issueReply") })).toHaveLength(1);
+});
+
+test("keyboard mention escapes brackets and backslash and the posted Markdown shows the member name", async () => {
+  const { writes } = mount();
+  const textarea = await screen.findByRole("textbox", { name: t("issueCommentBody") });
+  fireEvent.change(textarea, { target: { value: "@", selectionStart: 1, selectionEnd: 1 } });
+  expect(await screen.findByRole("listbox", { name: t("issueMentionMembers") })).toBeTruthy();
+  fireEvent.keyDown(textarea, { key: "ArrowDown" });
+  fireEvent.keyDown(textarea, { key: "ArrowUp" });
+  fireEvent.keyDown(textarea, { key: "Enter" });
+  const body = String.raw`[@Alice \[QA\] \\ team](mention://member/${aliceId}) `;
+  expect((textarea as HTMLTextAreaElement).value).toBe(body);
+  click(t("issueSendComment"));
+  await waitFor(() => expect(writes[0]?.body).toEqual({ body, attachment_ids: [] }));
+  expect(await screen.findByText("@Alice [QA] \\ team")).toBeTruthy();
+});
+
+test("attachment upload shows progress, aborts, and retries while keeping the draft", async () => {
+  const { writes } = mount();
+  await getButton(t("issueSendComment"));
+  fill(t("issueCommentBody"), "Draft");
+  const input = screen.getByLabelText(t("issueAttachFiles"));
+  const photo = new File(["photo"], "Photo.png", { type: "image/png" });
+  fireEvent.change(input, { target: { files: [photo] } });
+  const first = FakeUpload.last;
+  first.progress(45);
+  await waitFor(() => expect(screen.getByRole("progressbar").getAttribute("value")).toBe("45"));
+  click(t("issueCancelUpload"));
+  expect(first.abort).toHaveBeenCalledOnce();
+  fireEvent.change(input, { target: { files: [photo] } });
+  FakeUpload.last.finish(413, { error: { code: "file_too_large", message: "large" } });
+  expect(await screen.findByText(t("errorFileTooLarge"))).toBeTruthy();
+  expect(screen.getByDisplayValue("Draft")).toBeTruthy();
+  click(t("retry"));
+  FakeUpload.last.finish(201, upload);
+  await screen.findByDisplayValue(/!\[Photo.png\]/);
+  click(t("issueSendComment"));
+  await waitFor(() => expect(writes[0]?.body).toEqual({
+    body: `Draft![Photo.png](${upload.url})`, attachment_ids: [newFileId],
+  }));
+});
+
+test("failed comment send keeps the body and finished uploads", async () => {
+  mount({ respond: ({ method }) => method === "POST" ? failure("forbidden", 403) : undefined });
+  await getButton(t("issueSendComment"));
+  fill(t("issueCommentBody"), "Draft");
+  fireEvent.change(screen.getByLabelText(t("issueAttachFiles")), { target: { files: [new File(["x"], "Photo.png")] } });
+  FakeUpload.last.finish(201, upload);
+  await screen.findByDisplayValue(/!\[Photo.png\]/);
+  click(t("issueSendComment"));
+  expect(await screen.findByText(t("errorForbidden"))).toBeTruthy();
+  expect(screen.getByDisplayValue(/Draft!\[Photo.png\]/)).toBeTruthy();
+  click(t("issueRemoveAttachment"));
+  await waitFor(() => expect(screen.getByDisplayValue("Draft")).toBeTruthy());
+});
+
+test("description saves text, retained attachment IDs, new uploads and revision together", async () => {
+  const { writes } = mount();
+  fireEvent.click(await getButton(t("issueEditDescription")));
+  fireEvent.change(screen.getByRole("textbox", { name: t("issueDescription") }), { target: { value: "Removed the link" } });
+  const region = screen.getByRole("region", { name: t("issueDescription") });
+  fireEvent.change(within(region).getByLabelText(t("issueAttachFiles")), { target: { files: [new File(["x"], "Photo.png")] } });
+  FakeUpload.last.finish(201, upload);
+  await screen.findByDisplayValue(/Removed the link!\[Photo.png\]/);
+  click(t("issuePreview"));
+  expect(within(region).getByRole("img", { name: "Photo.png" })).toBeTruthy();
+  click(t("save"));
+  await waitFor(() => expect(writes[0]?.body).toEqual({
+    description: `Removed the link![Photo.png](${upload.url})`, description_attachment_ids: [fileId, newFileId], revision: 1,
+  }));
+});
+
+test("files lists description and comment attachments and pin toggles", async () => {
+  const { writes } = mount();
+  expect((await screen.findByRole("link", { name: "Guide.pdf" })).getAttribute("href")).toBe(`https://baton.test${file.url}?download=1`);
+  expect(screen.getByRole("link", { name: "Photo.png" }).getAttribute("href")).toBe("https://baton.test" + upload.url);
+  fireEvent.click(await getButton(t("issuePin")));
+  fireEvent.click(await getButton(t("issueUnpin")));
+  await getButton(t("issuePin"));
+  expect(writes.map(({ method, body }) => [method, body])).toEqual([
+    ["POST", { item_type: "issue", item_id: parent.id }], ["DELETE", undefined],
+  ]);
+});
+
+test("deletion explains child preservation and navigates only after confirmation", async () => {
+  let finish!: (response: Response) => void;
+  const response = new Promise<Response>(resolve => { finish = resolve; });
+  const { navigation, writes } = mount({ respond: ({ method }) => method === "DELETE" ? response : undefined });
+  fireEvent.click(await getButton(t("issueDelete")));
+  expect(screen.getByText(t("issueDeleteWarning"))).toBeTruthy();
+  expect(writes).toHaveLength(0);
+  click(t("issueConfirmDelete"));
+  expect(navigation.push).not.toHaveBeenCalled();
+  finish(new Response(null, { status: 204 }));
+  await waitFor(() => expect(navigation.push).toHaveBeenCalledWith("/acme-inc/issues"));
+});
+
+test("title Escape cancels and Enter saves a nonblank trimmed title", async () => {
+  const { writes } = mount();
+  fireEvent.click(await getButton(t("issueEditTitle")));
+  fill(t("issueTitle"), "Unsaved");
+  fireEvent.keyDown(screen.getByRole("textbox", { name: t("issueTitle") }), { key: "Escape" });
+  expect(screen.getByRole("heading", { level: 1 }).textContent).toBe(parent.title);
+  expect(writes).toHaveLength(0);
+  click(t("issueEditTitle"));
+  const control = screen.getByRole("textbox", { name: t("issueTitle") });
+  fill(t("issueTitle"), "   ");
+  fireEvent.keyDown(control, { key: "Enter" });
+  expect(screen.getByText(t("issueTitleRequired"))).toBeTruthy();
+  expect(writes).toHaveLength(0);
+  fill(t("issueTitle"), "  Trimmed title  ");
+  fireEvent.keyDown(control, { key: "Enter" });
+  expect(await screen.findByRole("heading", { level: 1, name: "Trimmed title" })).toBeTruthy();
+  expect(writes.map(write => write.body)).toEqual([{ title: "Trimmed title", revision: 1 }]);
+});
+
+test("parent lookup and dates send single-field patches and show parent and date validation locally", async () => {
+  const candidate = issue(15);
+  const { writes } = mount({ respond: ({ path }) => {
+    if (path === "/api/issues/ACM-15" || path === "/api/issues/id-15") return Response.json(candidate);
+    if (path === "/api/issues/ACM-16") return Response.json(issue(16));
+  }, refuseParent: "id-16" });
+  const parentField = await screen.findByRole("textbox", { name: t("issueParent") });
+  fill(t("issueParent"), "ACM-99");
+  fireEvent.blur(parentField);
+  expect(await screen.findByText(t("issueParentMissing"))).toBeTruthy();
+  fill(t("issueParent"), "ACM-16");
+  click(t("issueSetParent"));
+  expect(await screen.findByText(t("errorParentCycle"))).toBeTruthy();
+  fill(t("issueParent"), "ACM-15");
+  click(t("issueSetParent"));
+  const clear = await getButton(t("issueClearParent"));
+  expect(writes.at(-1)?.body).toEqual({ parent_id: candidate.id });
+  fireEvent.click(clear);
+  await waitFor(() => expect(writes.at(-1)?.body).toEqual({ parent_id: null }));
+  fill(t("projectStartDate"), "2026-11-27");
+  await screen.findByDisplayValue("2026-11-27");
+  expect(writes.at(-1)?.body).toEqual({ start_date: "2026-11-27" });
+  fill(t("issueDueDate"), "2026-11-26");
+  expect(await screen.findByText(t("issueDateOrder"))).toBeTruthy();
+  expect(writes.at(-1)?.body).toEqual({ start_date: "2026-11-27" });
+  fill(t("issueDueDate"), "2026-11-28");
+  await screen.findByDisplayValue("2026-11-28");
+  expect(writes.at(-1)?.body).toEqual({ due_date: "2026-11-28" });
+});
+
+test("discarding a description removal leaves stored files intact and saving removes via the revisioned patch", async () => {
+  const { writes } = mount();
+  fireEvent.click(await getButton(t("issueEditDescription")));
+  let desc = within(screen.getByRole("region", { name: t("issueDescription") }));
+  fireEvent.click(desc.getByRole("button", { name: t("issueRemoveAttachment") }));
+  fireEvent.click(desc.getByRole("button", { name: t("cancel") }));
+  expect(writes).toHaveLength(0);
+  fireEvent.click(await getButton(t("issueEditDescription")));
+  desc = within(screen.getByRole("region", { name: t("issueDescription") }));
+  fireEvent.click(desc.getByRole("button", { name: t("issueRemoveAttachment") }));
+  fireEvent.click(desc.getByRole("button", { name: t("save") }));
+  await waitFor(() => expect(writes.map(write => [write.method, write.body])).toEqual([
+    ["PATCH", { description: parent.description, revision: 1, description_attachment_ids: [] }],
+  ]));
+});
+
+test("reply posts the target and removes finished uploads before sending", async () => {
+  const { writes } = mount();
+  fireEvent.click(await getButton(t("issueReply")));
+  fill(t("issueReplyBody"), "Reply draft");
+  const timeline = within(screen.getByRole("region", { name: t("issueTimeline") }));
+  const input = timeline.getAllByLabelText(t("issueAttachFiles"))[0];
+  if (!input) throw new Error("Reply upload input was unavailable");
+  fireEvent.change(input, { target: { files: [new File(["x"], "Photo.png")] } });
+  FakeUpload.last.finish(201, upload);
+  await screen.findByDisplayValue(/!\[Photo.png\]/);
+  click(t("issueRemoveAttachment"));
+  await screen.findByDisplayValue("Reply draft");
+  click(t("issueSendReply"));
+  await waitFor(() => expect(writes).toEqual([
+    { path: upload.url, method: "DELETE", body: undefined },
+    { path: endpoint + "/comments", method: "POST", body: { body: "Reply draft", reply_to_id: "root", attachment_ids: [] } },
+  ]));
+});
+
+test("timeline words handoffs with member and status names and shows older updates under a summary", async () => {
+  const created_at = (minute: string) => `2026-11-26T23:${minute}:00Z`;
+  const activity = (id: string, when: string, action: string, details: object) => ({
+    id, issue_id: parent.id, actor, action, details, created_at: when,
+  });
+  mount({ respond: ({ path }) => {
+    if (path === endpoint + "/activities") return Response.json({ activities: [
+      activity(newFileId, "2026-11-27T00:01:00Z", "new_action", {}),
+      activity(fileId, created_at("58"), "status_changed", { from: "todo", to: "done", handoff: { ...actor, from: null }, reason: "project_move" }),
+      activity(aliceId, created_at("57"), "created", {}),
+    ] }, { headers: { "X-Baton-Truncated": "true" } });
+  } });
+  const timeline = within(await screen.findByRole("region", { name: t("issueTimeline") }));
+  expect(await timeline.findByText(t("issueTimelineTruncated"))).toBeTruthy();
+  const list = timeline.getAllByRole("list")[0];
+  if (!list) throw new Error("Timeline list was unavailable");
+  const rows = Array.from(list.children);
+  expect(rows).toHaveLength(3);
+  const details = rows[0]?.querySelector("details");
+  expect(details?.open).toBe(false);
+  expect(details?.querySelector("summary")?.textContent).toBe(t("issueUpdates").replace("{count}", "2"));
+  expect(details?.textContent).toContain(t("statusTodo"));
+  expect(details?.textContent).toContain(t("statusDone"));
+  expect(details?.textContent).toContain(t("issueActivityHandoff").replace("{member}", "Alice [QA] \\ team"));
+  expect(details?.textContent).toContain(t("issueActivityProjectMove"));
+  expect(rows[1]?.textContent).toContain("Initial comment");
+  expect(rows[2]?.textContent).toContain(t("issueActivityUnknown").replace("{actor}", "Alice [QA] \\ team"));
+  expect(rows[2]?.querySelector("time")?.dateTime).toBe("2026-11-27T00:01:00Z");
+});

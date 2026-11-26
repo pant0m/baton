@@ -1,0 +1,120 @@
+import {
+  useCreateCommentMutation, useDeleteCommentMutation, useUpdateCommentMutation, workKeys,
+  type Comment, type CommentList, type Member,
+} from "@baton/core";
+import { Badge, Button, ConfirmDialog } from "@baton/ui";
+import { useQueryClient } from "@tanstack/react-query";
+import { useState } from "react";
+import { errorMessage } from "../error-message";
+import { t } from "../i18n";
+import { useAuth } from "../layout/auth-guard";
+import { useWorkspace } from "../layout/workspace-guard";
+import { useApi } from "../platform/api-context";
+import { CommentEditor } from "./comment-editor";
+import { useRevisionSave } from "./conflict-dialog";
+import { actorLabel, IssueTime } from "./issue-display";
+import { Markdown } from "./markdown";
+
+type Context = { issueId: string; members: readonly Member[]; apiBase: string };
+
+export function NewComment({ issueId, members, replyToId, close }: Context & { replyToId?: string; close?: () => void }) {
+  const api = useApi();
+  const { id } = useWorkspace();
+  const send = useCreateCommentMutation(api, id);
+  const [generation, setGeneration] = useState(0);
+
+  return <CommentEditor key={generation} issueId={issueId} members={members}
+    label={t(replyToId ? "issueReplyBody" : "issueCommentBody")}
+    submitLabel={t(replyToId ? "issueSendReply" : "issueSendComment")} autoFocus={!!replyToId}
+    pending={send.isPending} error={send.isError ? errorMessage(send.error) : undefined} onCancel={close}
+    onSubmit={async (body, attachmentIds) => {
+      try {
+        await send.mutateAsync({ issueId, input: { body, replyToId, attachmentIds } });
+        close?.();
+        setGeneration(value => value + 1);
+      } catch {
+        // The mutation error is displayed by the editor while the draft stays mounted.
+      }
+    }} />;
+}
+
+function EditComment({ comment, issueId, members, close }: Context & { comment: Comment; close: () => void }) {
+  const api = useApi();
+  const { id } = useWorkspace();
+  const cache = useQueryClient();
+  const save = useUpdateCommentMutation(api, id);
+  const [initial] = useState(comment);
+  const revisionSave = useRevisionSave("body", current => {
+    if ("body" in current) {
+      const key = workKeys.comments(id, issueId);
+      void cache.cancelQueries({ queryKey: key, exact: true });
+      cache.setQueryData<CommentList>(key, list => list && ({
+        ...list, comments: list.comments.map(entry => entry.id === initial.id && entry.revision <= current.revision
+          ? { ...entry, ...current }
+          : entry),
+      }));
+      void cache.invalidateQueries({ queryKey: key, exact: true });
+    }
+    close();
+  });
+  return <>
+    <CommentEditor initial={initial.body} autoFocus issueId={issueId} members={members} allowUploads={false}
+      label={t("issueEditCommentBody")} submitLabel={t("save")} onCancel={close}
+      pending={revisionSave.pending} error={revisionSave.error}
+      onSubmit={body => revisionSave.submit(body, initial.revision, async revision => {
+        await save.mutateAsync({ id: initial.id, input: { body, revision } });
+        close();
+      })} />
+    {revisionSave.dialog}
+  </>;
+}
+
+function LiveComment({ comment, ...context }: Context & { comment: Comment }) {
+  const api = useApi();
+  const { id, slug, role } = useWorkspace();
+  const { me } = useAuth();
+  const remove = useDeleteCommentMutation(api, id);
+  const [action, setAction] = useState<"reply" | "edit" | "delete">();
+  const canManage = role === "owner" || role === "admin" ||
+    (comment.author.type === "member" && comment.author.id === me.user.id);
+  const close = () => setAction(undefined);
+  return <article className="grid min-w-0 gap-2">
+    <header className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-caption text-muted">
+      <span className="font-medium text-ink">{actorLabel(comment.author, context.members)}</span>
+      <IssueTime value={comment.createdAt} />
+      {comment.isNote && <Badge>{t("issueCommentNote")}</Badge>}
+    </header>
+    {action === "edit" ? <EditComment {...context} comment={comment} close={close} /> : <>
+      <Markdown source={comment.body} slug={slug} members={context.members} apiBase={context.apiBase} />
+      {!action && <div className="flex flex-wrap gap-1">
+        <Button variant="ghost" onClick={() => setAction("reply")}>{t("issueReply")}</Button>
+        {canManage && <>
+          <Button variant="ghost" onClick={() => setAction("edit")}>{t("issueEditComment")}</Button>
+          <Button variant="ghost" onClick={() => {
+            remove.reset();
+            setAction("delete");
+          }}>{t("issueDeleteComment")}</Button>
+        </>}
+      </div>}
+      {action === "reply" && <NewComment {...context} replyToId={comment.id} close={close} />}
+      {action === "delete" && <ConfirmDialog title={t("issueConfirmDeleteComment")} cancelLabel={t("cancel")}
+        pending={remove.isPending} error={remove.isError ? errorMessage(remove.error) : undefined} onClose={close}
+        onConfirm={() => remove.mutate({ issueId: context.issueId, id: comment.id }, { onSuccess: close })}>
+        <p className="text-muted">{t("issueDeleteCommentWarning")}</p>
+      </ConfirmDialog>}
+    </>}
+  </article>;
+}
+
+export function CommentThread({ root, replies, ...context }: Context & { root?: Comment; replies: readonly Comment[] }) {
+  return <>
+    {root && !root.deleted ? <LiveComment {...context} comment={root} /> :
+      <div className="flex flex-wrap gap-3 text-caption text-muted">
+        <p>{t(root ? "issueCommentDeleted" : "issueCommentRootUnavailable")}</p>
+        {root && <IssueTime value={root.createdAt} />}
+      </div>}
+    {replies.length > 0 && <ol className="mt-3 grid gap-4 border-s border-divider ps-4">
+      {replies.map(reply => <li key={reply.id}><LiveComment {...context} comment={reply} /></li>)}
+    </ol>}
+  </>;
+}

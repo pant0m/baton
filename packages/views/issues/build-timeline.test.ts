@@ -1,0 +1,70 @@
+import type { Activity, Comment } from "@baton/core";
+import { expect, test } from "vitest";
+import { buildTimeline } from "./build-timeline";
+
+const date = (minute: number) => new Date(Date.UTC(2026, 10, 27, 0, minute)).toISOString();
+const actor = { type: "member", id: "alice" } as const;
+const update = (id: string, minute: number, from = "a", to = "b", by: string = actor.id): Activity => ({
+  id, issueId: "issue", createdAt: date(minute), actor: { ...actor, id: by }, action: "title_changed", details: { from, to },
+});
+const comment = (id: string, minute: number, fields: Partial<Comment> = {}): Comment => ({
+  id, issueId: "issue", createdAt: date(minute), updatedAt: date(minute), author: actor, body: id,
+  revision: 1, isNote: false, deleted: false, mentions: [], attachments: [], rootId: null, replyToId: null, ...fields,
+});
+
+test.each([
+  { label: "keeps the first from and last to and bounds the window from its first event",
+    activities: [update("c", 4, "c", "d"), update("b", 2, "b", "c"), update("a", 0)],
+    expected: [["a", "a", "c"], ["c", "c", "d"]] },
+  { label: "does not fold across actors and sorts ties by id",
+    activities: [update("c", 0), update("b", 0, "b", "c", "bob"), update("a", 0)],
+    expected: [["a", "a", "b"], ["b", "b", "c"], ["c", "a", "b"]] },
+])("$label", ({ activities, expected }) => {
+  const { rows } = buildTimeline({ comments: [], truncated: false }, { activities, truncated: false });
+  expect(rows.map(row => {
+    if (row.kind !== "activity" || row.activity.action !== "title_changed") throw Error("Expected title activity");
+    return [row.activity.id, row.activity.details.from, row.activity.details.to];
+  })).toEqual(expected);
+});
+
+test("collapses every update run before the last comment and keeps later updates visible", () => {
+  const { rows, truncated } = buildTimeline(
+    { comments: [comment("second", 9), comment("first", 3)], truncated: true },
+    { activities: [update("d", 12), update("a", 0), update("c", 8), update("b", 4)], truncated: false },
+  );
+  expect(rows.map(row => row.kind)).toEqual(["updates", "thread", "updates", "thread", "activity"]);
+  expect(truncated).toBe(true);
+});
+
+test("keeps a deleted root and flat replies including a dangling reply target", () => {
+  const root = comment("root", 2, { deleted: true });
+  const reply = comment("reply", 3, { rootId: root.id, replyToId: root.id, isNote: true });
+  const dangling = comment("dangling", 4, { rootId: root.id, replyToId: "missing" });
+  const { rows, truncated } = buildTimeline(
+    { comments: [dangling, comment("empty deleted root", 1, { deleted: true }), reply, root], truncated: false },
+    { activities: [], truncated: true },
+  );
+  expect(rows).toEqual([{ kind: "thread", id: root.id, root, replies: [reply, dangling] }]);
+  expect(truncated).toBe(true);
+});
+
+test("keeps replies when a truncated list omits their root", () => {
+  const reply = comment("reply", 3, { rootId: "omitted", replyToId: "missing" });
+  expect(buildTimeline({ comments: [reply], truncated: true }, { activities: [], truncated: false }).rows)
+    .toEqual([{ kind: "thread", id: "omitted", root: undefined, replies: [reply] }]);
+});
+
+test("a reply time cuts activity runs and orders events within the same millisecond", () => {
+  const withinMillisecond = (id: string, time: string) => ({ ...update(id, 1), createdAt: time });
+  const root = comment("root", 0);
+  const reply = comment("reply", 1, { rootId: root.id, replyToId: root.id, createdAt: "2026-11-27T00:01:00.000500Z" });
+  const { rows } = buildTimeline({ comments: [root, reply], truncated: false }, {
+    activities: [
+      withinMillisecond("a", "2026-11-27T00:01:00.000800Z"),
+      withinMillisecond("z", "2026-11-27T00:01:00.000200Z"),
+    ], truncated: false,
+  });
+  expect(rows.map(row => row.kind === "updates" ? row.id : row.kind === "activity" ? row.activity.id : row.id))
+    .toEqual(["root", "z", "a"]);
+  expect(rows.map(row => row.kind)).toEqual(["thread", "updates", "activity"]);
+});
