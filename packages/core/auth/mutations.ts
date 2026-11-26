@@ -1,4 +1,4 @@
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import type { ApiClient } from "../api/client";
 import { authKeys } from "./queries";
 
@@ -6,14 +6,19 @@ export function useSendCodeMutation(api: ApiClient) {
   return useMutation({ mutationFn: (email: string) => api.sendCode(email) });
 }
 
+async function resetIdentity(queryClient: QueryClient) {
+  // Reset mounted disabled observers before removing their inactive queries.
+  const reset = queryClient.resetQueries();
+  queryClient.removeQueries({ type: "inactive" });
+  queryClient.getMutationCache().clear();
+  await reset;
+}
+
 export function useVerifyCodeMutation(api: ApiClient) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: ({ email, code }: { email: string; code: string }) => api.verifyCode(email, code),
-    onSuccess: async () => {
-      queryClient.removeQueries({ type: "inactive" });
-      await queryClient.resetQueries();
-    },
+    onSuccess: () => resetIdentity(queryClient),
   });
 }
 
@@ -29,10 +34,7 @@ export function useLogoutMutation(api: ApiClient) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: () => api.logout(),
-    onSuccess: async () => {
-      queryClient.removeQueries({ type: "inactive" });
-      await queryClient.resetQueries();
-    },
+    onSuccess: () => resetIdentity(queryClient),
   });
 }
 
