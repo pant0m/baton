@@ -1,11 +1,7 @@
 package handler
 
 import (
-	"crypto/rand"
-	"encoding/hex"
-	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 	"strconv"
 	"time"
@@ -40,8 +36,9 @@ type sendCodeResponse struct {
 
 func (h *Handler) sendCode(w http.ResponseWriter, r *http.Request) {
 	var input sendCodeRequest
-	if !readJSON(w, r, &input) {
+	if !readJSON(w, r, &input, func() {
 		writeValidationError(w, "email", "expected a JSON object with an email")
+	}) {
 		return
 	}
 	devCode, err := h.account.SendCode(r.Context(), input.Email)
@@ -78,8 +75,9 @@ type verifyCodeResponse struct {
 
 func (h *Handler) verifyCode(w http.ResponseWriter, r *http.Request) {
 	var input verifyCodeRequest
-	if !readJSON(w, r, &input) {
+	if !readJSON(w, r, &input, func() {
 		writeError(w, http.StatusUnauthorized, "invalid_code", service.ErrInvalidCode.Error())
+	}) {
 		return
 	}
 	user, isNew, err := h.account.VerifyCode(r.Context(), input.Email, input.Code)
@@ -99,13 +97,13 @@ func (h *Handler) verifyCode(w http.ResponseWriter, r *http.Request) {
 		h.internalError(w, "sign session", err)
 		return
 	}
-	var csrf [32]byte
-	if _, err := rand.Read(csrf[:]); err != nil {
+	csrf, err := middleware.NewCSRFToken()
+	if err != nil {
 		h.internalError(w, "generate CSRF token", err)
 		return
 	}
 	middleware.SetAuthCookie(w, cfg, middleware.SessionCookieName, token, now)
-	middleware.SetAuthCookie(w, cfg, middleware.CSRFCookieName, hex.EncodeToString(csrf[:]), now)
+	middleware.SetAuthCookie(w, cfg, middleware.CSRFCookieName, csrf, now)
 	writeJSON(w, http.StatusOK, verifyCodeResponse{User: toUserResponse(user), IsNew: isNew})
 }
 
@@ -115,17 +113,4 @@ func (h *Handler) logout(w http.ResponseWriter, r *http.Request) {
 	middleware.SetAuthCookie(w, cfg, middleware.SessionCookieName, "", now)
 	middleware.SetAuthCookie(w, cfg, middleware.CSRFCookieName, "", now)
 	w.WriteHeader(http.StatusNoContent)
-}
-
-func readJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
-	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10))
-	if err := decoder.Decode(dst); err != nil {
-		return false
-	}
-	return decoder.Decode(new(json.RawMessage)) == io.EOF
-}
-
-func (h *Handler) internalError(w http.ResponseWriter, action string, err error) {
-	h.deps.Logger.Error(action, "error", err)
-	writeError(w, http.StatusInternalServerError, "internal", "internal error")
 }

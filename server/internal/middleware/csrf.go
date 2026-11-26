@@ -1,6 +1,7 @@
 package middleware
 
 import (
+	"crypto/rand"
 	"crypto/subtle"
 	"encoding/hex"
 	"net/http"
@@ -25,6 +26,14 @@ func RequireCSRF(next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+func NewCSRFToken() (string, error) {
+	var token [32]byte
+	if _, err := rand.Read(token[:]); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(token[:]), nil
 }
 
 func validCSRFToken(token string) bool {

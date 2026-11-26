@@ -3,16 +3,22 @@ package handler_test
 import (
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/cookiejar"
+	"reflect"
 	"regexp"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
+	"baton/server/internal/auth"
 	"baton/server/internal/config"
 	"baton/server/internal/testutil"
+	db "baton/server/pkg/db/generated"
 )
 
 func authRequest(t *testing.T, client *http.Client, server *testutil.Server, method, path, payload, csrf string) (*http.Response, string) {
@@ -22,6 +28,11 @@ func authRequest(t *testing.T, client *http.Client, server *testutil.Server, met
 		t.Fatal(err)
 	}
 	req.Header.Set("Content-Type", "application/json")
+	return performAuthRequest(t, client, req, csrf)
+}
+
+func performAuthRequest(t *testing.T, client *http.Client, req *http.Request, csrf string) (*http.Response, string) {
+	t.Helper()
 	if csrf != "" {
 		req.Header.Set("X-CSRF-Token", csrf)
 	}
@@ -115,6 +126,87 @@ func TestThrottledSendPreservesCode(t *testing.T) {
 	}
 }
 
+func TestJSONRoutesRequireJSONContentType(t *testing.T) {
+	const unsupported = `{"error":{"code":"unsupported_media_type","message":"content type must be application/json"}}`
+	server := testutil.NewServer(t)
+	for _, route := range []struct {
+		method, path, payload string
+	}{
+		{http.MethodPost, "/api/auth/send-code", `{"email":"alice@x.com"}`},
+		{http.MethodPost, "/api/auth/verify-code", `{"email":"alice@x.com","code":"888888"}`},
+		{http.MethodPatch, "/api/me", `{"name":"Alice"}`},
+	} {
+		t.Run(route.path, func(t *testing.T) {
+			for _, media := range []struct {
+				name, contentType string
+				status            int
+			}{
+				{"text", "text/plain", http.StatusUnsupportedMediaType},
+				{"missing", "", http.StatusUnsupportedMediaType},
+				{"json_with_charset", "application/json; charset=utf-8", http.StatusOK},
+			} {
+				t.Run(media.name, func(t *testing.T) {
+					client, csrf := http.DefaultClient, ""
+					switch route.path {
+					case "/api/auth/verify-code":
+						sendLoginCode(t, server)
+					case "/api/me":
+						client, csrf = loginClient(t, server)
+					}
+					req, err := http.NewRequestWithContext(t.Context(), route.method, server.URL+route.path, strings.NewReader(route.payload))
+					if err != nil {
+						t.Fatal(err)
+					}
+					if media.contentType != "" {
+						req.Header.Set("Content-Type", media.contentType)
+					}
+					resp, body := performAuthRequest(t, client, req, csrf)
+					if media.status == http.StatusUnsupportedMediaType {
+						if resp.StatusCode != media.status || body != unsupported {
+							t.Errorf("response = %d %s, want 415 %s", resp.StatusCode, body, unsupported)
+						}
+						if route.path == "/api/auth/verify-code" && len(resp.Header.Values("Set-Cookie")) != 0 {
+							t.Error("verify-code set cookies for an unsupported media type")
+						}
+					} else if resp.StatusCode != media.status {
+						t.Errorf("response = %d %s, want 200", resp.StatusCode, body)
+					}
+				})
+			}
+		})
+	}
+}
+
+func TestAuthResponseShapes(t *testing.T) {
+	server := testutil.NewServer(t)
+	jar, err := cookiejar.New(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := &http.Client{Jar: jar}
+	sendLoginCode(t, server)
+	resp, body := verifyLoginCode(t, client, server)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("verify-code = %d %s", resp.StatusCode, body)
+	}
+	user, err := db.New(server.Pool).GetUserByEmail(t.Context(), "alice@x.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantUser := map[string]any{"id": user.ID.String(), "email": "alice@x.com", "name": "alice"}
+	var verification map[string]any
+	wantVerification := map[string]any{"user": wantUser, "is_new": true}
+	if err := json.Unmarshal([]byte(body), &verification); err != nil || !reflect.DeepEqual(verification, wantVerification) {
+		t.Fatalf("verify-code = %s, want %v", body, wantVerification)
+	}
+
+	resp, body = authRequest(t, client, server, http.MethodGet, "/api/me", "", "")
+	var me map[string]any
+	if err := json.Unmarshal([]byte(body), &me); err != nil || resp.StatusCode != http.StatusOK || !reflect.DeepEqual(me["user"], wantUser) {
+		t.Fatalf("GET /api/me = %d %s, want user %v", resp.StatusCode, body, wantUser)
+	}
+}
+
 func TestVerifySetsBothCookies(t *testing.T) {
 	for _, secure := range []bool{false, true} {
 		name, appURL := "http", "http://example.test"
@@ -198,6 +290,39 @@ func TestSignupNotAllowedIs403(t *testing.T) {
 		`{"email":"alice@x.com"}`, "")
 	if resp.StatusCode != http.StatusForbidden || !strings.Contains(body, `"code":"signup_not_allowed"`) {
 		t.Fatalf("send-code = %d %s, want signup_not_allowed", resp.StatusCode, body)
+	}
+}
+
+func TestVerifyRejectsNewEmailWhenSignupClosed(t *testing.T) {
+	server := testutil.NewServer(t, testutil.WithConfig(func(cfg *config.Config) { cfg.AllowSignup = false }))
+	q := db.New(server.Pool)
+	now := server.Clock.Now()
+	_, err := q.CreateVerificationCode(t.Context(), db.CreateVerificationCodeParams{
+		Email: "alice@x.com", CodeHash: auth.HashCode("888888"), ExpiresAt: now.Add(time.Minute), CreatedAt: now,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, body := verifyLoginCode(t, http.DefaultClient, server)
+	checkJSON(t, resp.StatusCode, resp.Header, body, http.StatusUnauthorized,
+		`{"error":{"code":"invalid_code","message":"invalid or expired code"}}`)
+	if len(resp.Header.Values("Set-Cookie")) != 0 {
+		t.Error("verification issued cookies with signup closed")
+	}
+	if _, err := q.GetUserByEmail(t.Context(), "alice@x.com"); !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatalf("get user by email error = %v, want no user", err)
+	}
+}
+
+func TestLogoutWithoutCSRFLeavesSessionWorking(t *testing.T) {
+	server := testutil.NewServer(t)
+	client, _ := loginClient(t, server)
+	resp, body := authRequest(t, client, server, http.MethodPost, "/api/auth/logout", "", "")
+	checkJSON(t, resp.StatusCode, resp.Header, body, http.StatusForbidden,
+		`{"error":{"code":"csrf","message":"invalid CSRF token"}}`)
+	resp, body = authRequest(t, client, server, http.MethodGet, "/api/me", "", "")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /api/me after rejected logout = %d %s", resp.StatusCode, body)
 	}
 }
 

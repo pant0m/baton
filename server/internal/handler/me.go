@@ -49,8 +49,9 @@ type updateMeResponse struct {
 
 func (h *Handler) updateMe(w http.ResponseWriter, r *http.Request) {
 	var input updateMeRequest
-	if !readJSON(w, r, &input) {
+	if !readJSON(w, r, &input, func() {
 		writeValidationError(w, "name", "expected a JSON object with a name")
+	}) {
 		return
 	}
 	user, _ := middleware.UserFrom(r.Context())

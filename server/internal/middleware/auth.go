@@ -80,10 +80,19 @@ func RequireUser(deps Deps) func(http.Handler) http.Handler {
 					httpresponse.Error(w, http.StatusInternalServerError, "internal", "internal error", "")
 					return
 				}
-				SetAuthCookie(w, deps.Config, SessionCookieName, token, now)
+				var csrfToken string
 				if csrf, err := r.Cookie(CSRFCookieName); err == nil && validCSRFToken(csrf.Value) {
-					SetAuthCookie(w, deps.Config, CSRFCookieName, csrf.Value, now)
+					csrfToken = csrf.Value
+				} else {
+					csrfToken, err = NewCSRFToken()
+					if err != nil {
+						deps.Logger.Error("generate CSRF token", "error", err)
+						httpresponse.Error(w, http.StatusInternalServerError, "internal", "internal error", "")
+						return
+					}
 				}
+				SetAuthCookie(w, deps.Config, SessionCookieName, token, now)
+				SetAuthCookie(w, deps.Config, CSRFCookieName, csrfToken, now)
 			}
 
 			ctx := context.WithValue(r.Context(), authContextKey{}, identity{user: user, method: cookieAuth})

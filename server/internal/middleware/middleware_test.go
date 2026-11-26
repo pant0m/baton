@@ -1,6 +1,7 @@
 package middleware_test
 
 import (
+	"encoding/hex"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -102,6 +103,48 @@ func TestSessionIsReissuedPastHalfLife(t *testing.T) {
 	resp, body = request(t, server, http.MethodPatch, "/api/me", `{"name":"Alice"}`, renewedCSRF.Value, renewed, renewedCSRF)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("at +721h got %d %s", resp.StatusCode, body)
+	}
+}
+
+func TestSessionRenewalReplacesMissingOrInvalidCSRF(t *testing.T) {
+	server := testutil.NewServer(t)
+	session := requireCookie(t, login(t, server), "baton_session")
+	server.Clock.Advance(400 * time.Hour)
+
+	for _, name := range []string{"missing", "invalid"} {
+		t.Run(name, func(t *testing.T) {
+			cookies := []*http.Cookie{session}
+			if name == "invalid" {
+				cookies = append(cookies, &http.Cookie{Name: "baton_csrf", Value: strings.Repeat("z", 64)})
+			}
+			resp, body := request(t, server, http.MethodGet, "/api/me", "", "", cookies...)
+			if resp.StatusCode != http.StatusOK {
+				t.Fatalf("GET /api/me = %d %s", resp.StatusCode, body)
+			}
+			renewed := requireCookie(t, resp.Cookies(), "baton_session")
+			csrf := requireCookie(t, resp.Cookies(), "baton_csrf")
+			raw, err := hex.DecodeString(csrf.Value)
+			if renewed.Value == session.Value || err != nil || len(raw) != 32 || csrf.MaxAge != renewed.MaxAge {
+				t.Fatal("expected a renewed session and a fresh 32-byte CSRF token with the same lifetime")
+			}
+			resp, body = request(t, server, http.MethodPatch, "/api/me", `{"name":"Alice"}`, csrf.Value, renewed, csrf)
+			if resp.StatusCode != http.StatusOK {
+				t.Fatalf("PATCH /api/me with renewed cookies = %d %s", resp.StatusCode, body)
+			}
+		})
+	}
+}
+
+func TestSessionForDeletedUserIsUnauthorized(t *testing.T) {
+	server := testutil.NewServer(t)
+	session := requireCookie(t, login(t, server), "baton_session")
+	tag, err := server.Pool.Exec(t.Context(), "DELETE FROM users WHERE email = $1", "alice@x.com")
+	if err != nil || tag.RowsAffected() != 1 {
+		t.Fatalf("deleted %d users, err = %v, want one deleted user", tag.RowsAffected(), err)
+	}
+	resp, body := request(t, server, http.MethodGet, "/api/me", "", "", session)
+	if resp.StatusCode != http.StatusUnauthorized || body != `{"error":{"code":"unauthorized","message":"unauthorized"}}` {
+		t.Fatalf("GET /api/me = %d %s, want 401 unauthorized", resp.StatusCode, body)
 	}
 }
 
