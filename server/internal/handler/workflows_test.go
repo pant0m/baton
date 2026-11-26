@@ -292,8 +292,8 @@ func TestWorkflowControlCharacters(t *testing.T) {
 				}
 				input := strings.Replace(workflowBody, `"status_key":"todo",`, step, 1)
 				resp, body := workflowRequest(t, client, server, wsID, csrf, method, suffix, input)
-				assertStatusError(t, resp, body, http.StatusBadRequest, "validation", field)
-				want := fmt.Sprintf(`{"error":{"code":"validation","message":"status keys must not contain control characters","field":%q}}`, field)
+				assertStatusError(t, resp, body, http.StatusBadRequest, "validation", "steps[1]."+field)
+				want := fmt.Sprintf(`{"error":{"code":"validation","message":"status keys must not contain control characters","field":%q}}`, "steps[1]."+field)
 				if body != want {
 					t.Errorf("%s %s with %q: body = %s, want %s", method, field, invalid, body, want)
 				}
@@ -319,7 +319,7 @@ func TestWorkflowHandoffValidationBody(t *testing.T) {
 		input := strings.Replace(workflowBody, `"status_key":"todo","handler":{"type":"none"}`,
 			fmt.Sprintf(`"status_key":"todo","handler":{"type":"member","id":"%s"}`, id), 1)
 		resp, body := workflowRequest(t, client, server, wsID, csrf, http.MethodPost, "", input)
-		const want = `{"error":{"code":"validation","message":"handler must be a member of this workspace","field":"handler_id"}}`
+		const want = `{"error":{"code":"validation","message":"handler must be a member of this workspace","field":"steps[1].handler_id"}}`
 		if resp.StatusCode != http.StatusBadRequest || body != want {
 			t.Errorf("handoff response = %d %s", resp.StatusCode, body)
 		}
@@ -356,5 +356,44 @@ func TestWorkflowOmittedHandlerAndMemberWireShape(t *testing.T) {
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal([]byte(body), &fields); err != nil || resp.StatusCode != http.StatusOK || string(fields["created_by"]) != "null" {
 		t.Fatalf("workflow without recorded creator = %d %s", resp.StatusCode, body)
+	}
+}
+
+func TestWorkflowKeepsStoredHandlerAfterMemberLeaves(t *testing.T) {
+	f := newProjectFixture(t)
+	_, member := f.member(t, f.ws, "departed-handler@example.com", "member")
+	withMember := func(id uuid.UUID) string {
+		return strings.Replace(workflowBody, `"status_key":"in_review","handler":{"type":"none"}`,
+			fmt.Sprintf(`"status_key":"in_review","handler":{"type":"member","id":"%s"}`, id), 1)
+	}
+	resp, body := workflowRequest(t, f.client, f.server, f.ws, f.csrf, "POST", "", withMember(member))
+	id := strings.Trim(string(projectFields(t, resp, body, 201)["id"]), `"`)
+	if _, err := f.server.Pool.Exec(t.Context(), "DELETE FROM members WHERE workspace_id=$1 AND user_id=$2", f.ws, member); err != nil {
+		t.Fatal(err)
+	}
+	update := func(input string) (*http.Response, string) {
+		return workflowRequest(t, f.client, f.server, f.ws, f.csrf, "PUT", "/"+id, input)
+	}
+	resp, body = update(strings.Replace(withMember(member), "For releases", "Updated", 1))
+	if resp.StatusCode != 200 || !strings.Contains(body, member.String()) {
+		t.Errorf("edit with unchanged handler = %d %s", resp.StatusCode, body)
+	}
+	resp, body = update(withMember(uuid.New()))
+	assertStatusError(t, resp, body, 400, "validation", "steps[2].handler_id")
+
+	resp, body = update(replacementWorkflowBody)
+	projectFields(t, resp, body, 200)
+	resp, body = update(withMember(member))
+	assertStatusError(t, resp, body, 400, "validation", "steps[2].handler_id")
+}
+
+func TestWorkflowRemovedTransitionTargetReportsReferringIndex(t *testing.T) {
+	f := newProjectFixture(t)
+	path := createWorkflowViaHTTP(t, f.client, f.server, f.ws, f.csrf)
+	for _, field := range []string{"next_status_key", "back_status_key"} {
+		input := strings.Replace(replacementWorkflowBody, `"status_key":"todo",`,
+			fmt.Sprintf(`"status_key":"todo",%q:"in_review",`, field), 1)
+		resp, body := workflowRequest(t, f.client, f.server, f.ws, f.csrf, "PUT", path, input)
+		assertStatusError(t, resp, body, 400, "validation", "steps[1]."+field)
 	}
 }

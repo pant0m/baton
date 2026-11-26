@@ -146,7 +146,7 @@ func (s *WorkflowService) read(ctx context.Context, params db.ListWorkflowsParam
 }
 
 func (s *WorkflowService) Create(ctx context.Context, wsID, actor uuid.UUID, in WorkflowInput) (Workflow, error) {
-	name, err := validateWorkflowInput(in, false)
+	name, err := validateWorkflowInput(in, false, nil)
 	if err != nil {
 		return Workflow{}, err
 	}
@@ -156,7 +156,7 @@ func (s *WorkflowService) Create(ctx context.Context, wsID, actor uuid.UUID, in 
 		if _, err := q.LockWorkspaceForWrite(ctx, wsID); err != nil {
 			return fmt.Errorf("lock workspace for workflow create: %w", err)
 		}
-		steps, err := s.prepareSteps(ctx, tx, q, wsID, in.Steps)
+		steps, err := s.prepareSteps(ctx, tx, q, wsID, in.Steps, nil)
 		if err != nil {
 			return err
 		}
@@ -202,13 +202,18 @@ func (s *WorkflowService) Update(ctx context.Context, wsID, id uuid.UUID, in Wor
 		if isDefault && strings.TrimSpace(in.Name) != defaultWorkflowName {
 			return ErrDefaultWorkflow
 		}
-		name, err := validateWorkflowInput(in, isDefault)
+		current, err := loadWorkflowSteps(ctx, q, wsID, []uuid.UUID{id})
+		if err != nil {
+			return err
+		}
+		steps := current[id]
+		name, err := validateWorkflowInput(in, isDefault, steps)
 		if err != nil {
 			return err
 		}
 		var replacement []Step
 		if !isDefault {
-			replacement, err = s.prepareSteps(ctx, tx, q, wsID, in.Steps)
+			replacement, err = s.prepareSteps(ctx, tx, q, wsID, in.Steps, steps)
 			if err != nil {
 				return err
 			}
@@ -216,11 +221,6 @@ func (s *WorkflowService) Update(ctx context.Context, wsID, id uuid.UUID, in Wor
 		if _, err := lockWorkflow(ctx, q, wsID, id); err != nil {
 			return err
 		}
-		current, err := loadWorkflowSteps(ctx, q, wsID, []uuid.UUID{id})
-		if err != nil {
-			return err
-		}
-		steps := current[id]
 		if isDefault {
 			if !slices.EqualFunc(steps, in.Steps, sameDefaultStep) {
 				return ErrDefaultWorkflow
@@ -284,8 +284,8 @@ func (s *WorkflowService) Delete(ctx context.Context, wsID, id uuid.UUID) error 
 	})
 }
 
-func (s *WorkflowService) prepareSteps(ctx context.Context, tx pgx.Tx, q *db.Queries, wsID uuid.UUID, input []Step) ([]Step, error) {
-	steps := NormalizeSteps(input)
+func (s *WorkflowService) prepareSteps(ctx context.Context, tx pgx.Tx, q *db.Queries, wsID uuid.UUID, input, previous []Step) ([]Step, error) {
+	steps := slices.Clone(input)
 	// Acquire status locks in the same order as the status library's bulk reorder.
 	indices := make([]int, len(steps))
 	for i := range steps {
@@ -296,23 +296,23 @@ func (s *WorkflowService) prepareSteps(ctx context.Context, tx pgx.Tx, q *db.Que
 		step := &steps[i]
 		status, err := s.statuses.LockForUse(ctx, tx, wsID, step.StatusKey)
 		if errors.Is(err, ErrStatusNotFound) {
-			return nil, ErrValidation{Field: "status_key", Message: fmt.Sprintf("status %q must be active in this workspace", step.StatusKey)}
+			return nil, stepValidation(i, "status_key", fmt.Sprintf("status %q must be active in this workspace", step.StatusKey))
 		}
 		if err != nil {
 			return nil, err
 		}
 		step.Category = status.Category
-		if step.Handler.Type == "member" {
+		if step.Handler.Type == "member" && !unchangedStepHandler(*step, previous) {
 			_, err := q.GetMember(ctx, db.GetMemberParams{WorkspaceID: wsID, UserID: *step.Handler.ID})
 			if errors.Is(err, pgx.ErrNoRows) {
-				return nil, ErrValidation{Field: "handler_id", Message: "handler must be a member of this workspace"}
+				return nil, stepValidation(i, "handler_id", "handler must be a member of this workspace")
 			}
 			if err != nil {
 				return nil, fmt.Errorf("validate workflow handoff member: %w", err)
 			}
 		}
 	}
-	return steps, nil
+	return NormalizeSteps(steps), nil
 }
 
 func (s *WorkflowService) checkRemovedSteps(ctx context.Context, tx pgx.Tx, wsID, id uuid.UUID, before, after []Step) error {
@@ -348,7 +348,7 @@ func sameDefaultStep(current, requested Step) bool {
 		requested.NextStatusKey == nil && requested.BackStatusKey == nil
 }
 
-func validateWorkflowInput(in WorkflowInput, isDefault bool) (string, error) {
+func validateWorkflowInput(in WorkflowInput, isDefault bool, previous []Step) (string, error) {
 	if count := utf8.RuneCountInString(strings.TrimSpace(in.Name)); count < 1 || count > 64 {
 		return "", ErrValidation{Field: "name", Message: "name must be 1 to 64 characters"}
 	}
@@ -365,7 +365,7 @@ func validateWorkflowInput(in WorkflowInput, isDefault bool) (string, error) {
 	if isDefault {
 		return name, validateStepKeys(in.Steps)
 	}
-	return name, ValidateSteps(in.Steps)
+	return name, validateSteps(in.Steps, previous)
 }
 
 func lockWorkflow(ctx context.Context, q *db.Queries, wsID, id uuid.UUID) (db.Workflow, error) {

@@ -172,7 +172,7 @@ func TestHandoffToNonMemberIsRejected(t *testing.T) {
 	for _, target := range []*uuid.UUID{nil, &outsider} {
 		in.Steps[1].Handler = service.StepHandler{Type: "member", ID: target}
 		_, err := f.Create(t.Context(), f.ws, f.owner, in)
-		requireStatusValidation(t, err, "handler_id")
+		requireStatusValidation(t, err, "steps[1].handler_id")
 	}
 }
 
@@ -197,9 +197,9 @@ func TestUnknownOrArchivedStatusKeyIsRejected(t *testing.T) {
 	for _, key := range []string{"unknown", archived.Key} {
 		in := workflowInput("QA", key)
 		_, err := f.Create(t.Context(), f.ws, f.owner, in)
-		requireStatusValidation(t, err, "status_key")
+		requireStatusValidation(t, err, "steps[3].status_key")
 		_, err = f.Update(t.Context(), f.ws, workflow.ID, in)
-		requireStatusValidation(t, err, "status_key")
+		requireStatusValidation(t, err, "steps[3].status_key")
 	}
 }
 
@@ -264,7 +264,7 @@ func TestWorkflowsAreWorkspaceScoped(t *testing.T) {
 		}
 	}
 	_, err = f.Create(ctx, other.ID, f.owner, workflowInput("Foreign", foreignStatus.Key))
-	requireStatusValidation(t, err, "status_key")
+	requireStatusValidation(t, err, "steps[3].status_key")
 }
 
 func TestWorkflowTextLimits(t *testing.T) {
@@ -279,6 +279,7 @@ func TestWorkflowTextLimits(t *testing.T) {
 				in.Description = strings.Repeat("字", 257)
 			case "instructions":
 				in.Steps[0].Instructions = strings.Repeat("字", 8001)
+				field = "steps[0].instructions"
 			}
 			_, err := f.Create(t.Context(), f.ws, f.owner, in)
 			requireStatusValidation(t, err, field)

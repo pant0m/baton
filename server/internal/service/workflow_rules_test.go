@@ -57,7 +57,7 @@ func TestRequiredStatuses(t *testing.T) {
 		})
 	}
 	err := service.ValidateSteps(workflowSteps("todo", "done", "cancelled", "todo"))
-	requireStatusValidation(t, err, "status_key")
+	requireStatusValidation(t, err, "steps")
 }
 
 func TestNoHandoffOnBacklogDoneCancelled(t *testing.T) {
@@ -65,7 +65,7 @@ func TestNoHandoffOnBacklogDoneCancelled(t *testing.T) {
 		steps := workflowSteps("backlog", "todo", "done", "cancelled")
 		t.Run(steps[i].StatusKey, func(t *testing.T) {
 			steps[i].Handler.Type = "member"
-			requireStatusValidation(t, service.ValidateSteps(steps), "handler_type")
+			requireStatusValidation(t, service.ValidateSteps(steps), fmt.Sprintf("steps[%d].handler_type", i))
 		})
 	}
 }
@@ -86,7 +86,7 @@ func TestNextAndBackMustBeOtherStepsOfTheWorkflow(t *testing.T) {
 						t.Fatal(err)
 					}
 				} else {
-					requireStatusValidation(t, err, field)
+					requireStatusValidation(t, err, "steps[0]."+field)
 				}
 			})
 		}

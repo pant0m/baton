@@ -54,6 +54,23 @@ func NormalizeSteps(steps []Step) []Step {
 }
 
 func ValidateSteps(steps []Step) error {
+	return validateSteps(steps, nil)
+}
+
+func unchangedStepHandler(step Step, previous []Step) bool {
+	for _, stored := range previous {
+		if stored.StatusKey == step.StatusKey {
+			return stored.Handler.Type == step.Handler.Type && nullableWorkflowUUID(stored.Handler.ID) == nullableWorkflowUUID(step.Handler.ID)
+		}
+	}
+	return false
+}
+
+func stepValidation(index int, field, message string) ErrValidation {
+	return ErrValidation{Field: fmt.Sprintf("steps[%d].%s", index, field), Message: message}
+}
+
+func validateSteps(steps, previous []Step) error {
 	if len(steps) > 50 {
 		return ErrValidation{Field: "steps", Message: "a workflow may have at most 50 steps"}
 	}
@@ -63,7 +80,7 @@ func ValidateSteps(steps []Step) error {
 	keys := make(map[string]bool, len(steps))
 	for _, step := range steps {
 		if keys[step.StatusKey] {
-			return ErrValidation{Field: "status_key", Message: fmt.Sprintf("duplicate status key %q", step.StatusKey)}
+			return ErrValidation{Field: "steps", Message: fmt.Sprintf("duplicate status key %q", step.StatusKey)}
 		}
 		keys[step.StatusKey] = true
 	}
@@ -72,34 +89,36 @@ func ValidateSteps(steps []Step) error {
 			return ErrValidation{Field: "steps", Message: fmt.Sprintf("steps must include %q", key)}
 		}
 	}
-	for _, step := range steps {
-		switch step.Handler.Type {
-		case "agent", "squad":
-			return ErrNotSupportedYet
-		case "none":
-			if step.Handler.ID != nil {
-				return ErrValidation{Field: "handler_id", Message: "none handlers must have a null ID"}
+	for i, step := range steps {
+		if !unchangedStepHandler(step, previous) {
+			switch step.Handler.Type {
+			case "agent", "squad":
+				return ErrNotSupportedYet
+			case "none":
+				if step.Handler.ID != nil {
+					return stepValidation(i, "handler_id", "none handlers must have a null ID")
+				}
+			case "member":
+				switch step.StatusKey {
+				case "backlog", "done", "cancelled":
+					return stepValidation(i, "handler_type", fmt.Sprintf("%s requires a none handler", step.StatusKey))
+				}
+				if step.Handler.ID == nil {
+					return stepValidation(i, "handler_id", "member handler requires a workspace member ID")
+				}
+			default:
+				return stepValidation(i, "handler_type", "handler type must be none or member")
 			}
-		case "member":
-			switch step.StatusKey {
-			case "backlog", "done", "cancelled":
-				return ErrValidation{Field: "handler_type", Message: fmt.Sprintf("%s requires a none handler", step.StatusKey)}
-			}
-			if step.Handler.ID == nil {
-				return ErrValidation{Field: "handler_id", Message: "member handler requires a workspace member ID"}
-			}
-		default:
-			return ErrValidation{Field: "handler_type", Message: "handler type must be none or member"}
 		}
 		if utf8.RuneCountInString(step.Instructions) > 8000 || strings.ContainsRune(step.Instructions, 0) {
-			return ErrValidation{Field: "instructions", Message: "instructions must be at most 8000 characters and contain no null characters"}
+			return stepValidation(i, "instructions", "instructions must be at most 8000 characters and contain no null characters")
 		}
 		for _, target := range []struct {
 			field string
 			key   *string
 		}{{"next_status_key", step.NextStatusKey}, {"back_status_key", step.BackStatusKey}} {
 			if target.key != nil && (*target.key == step.StatusKey || !keys[*target.key]) {
-				return ErrValidation{Field: target.field, Message: "target must be another step in the workflow"}
+				return stepValidation(i, target.field, "target must be another step in the workflow")
 			}
 		}
 	}
@@ -107,13 +126,13 @@ func ValidateSteps(steps []Step) error {
 }
 
 func validateStepKeys(steps []Step) error {
-	for _, step := range steps {
+	for i, step := range steps {
 		for _, key := range []struct {
 			field string
 			value *string
 		}{{"status_key", &step.StatusKey}, {"next_status_key", step.NextStatusKey}, {"back_status_key", step.BackStatusKey}} {
 			if key.value != nil && strings.ContainsFunc(*key.value, unicode.IsControl) {
-				return ErrValidation{Field: key.field, Message: "status keys must not contain control characters"}
+				return stepValidation(i, key.field, "status keys must not contain control characters")
 			}
 		}
 	}
