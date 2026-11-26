@@ -1,4 +1,4 @@
-import type { InfiniteData, QueryClient, QueryFilters, QueryKey } from "@tanstack/react-query";
+import { notifyManager, type InfiniteData, type QueryClient, type QueryFilters, type QueryKey } from "@tanstack/react-query";
 import { workKeys, workPrefixes } from "../workspace/work-keys";
 import type { Issue, IssueChildren, IssueDetail, IssueList, normalizeIssueFilters } from "./schema";
 
@@ -157,12 +157,22 @@ export function issueDetailFilter(client: QueryClient, wsId: string, issueId: st
 }
 
 export function invalidateWithFreshRead(client: QueryClient, filters: QueryFilters): Promise<void> {
-  // TanStack's default cancellation applies only to active queries with cached data.
-  void client.cancelQueries({
-    ...filters,
-    predicate: query => query.state.fetchStatus !== "idle" &&
-      (query.state.data === undefined || !query.isActive()) &&
-      (filters.predicate?.(query) ?? true),
+  return notifyManager.batch(() => {
+    const inFlight = new Set(client.getQueryCache().findAll(filters)
+      .filter(query => query.state.fetchStatus !== "idle"));
+    const replacements = Array.from(inFlight, query => {
+      query.invalidate();
+      // Start the replacement synchronously so TanStack chains existing callers to it.
+      void query.cancel({ silent: true });
+      const replacement = query.fetch().catch(() => {});
+      return query.state.fetchStatus === "paused" ? undefined : replacement;
+    });
+    return Promise.all([
+      ...replacements,
+      client.invalidateQueries({
+        ...filters,
+        predicate: query => !inFlight.has(query) && (filters.predicate?.(query) ?? true),
+      }),
+    ]).then(() => {});
   });
-  return client.invalidateQueries(filters);
 }

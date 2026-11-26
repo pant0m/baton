@@ -3,6 +3,7 @@ import { InfiniteQueryObserver, MutationObserver, QueryClient, QueryObserver, ty
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import {
   applyRealtimeEvent, boardColumnQueryOptions, commentsQueryOptions, CommentSchema, createApiClient, createRealtimeSocket, IssueDetailSchema,
+  issueQueryOptions,
   ProjectSchema, resyncAfterReconnect, useMoveIssueMutation, workKeys, type RealtimeEvent, type RealtimeStatus,
 } from "../index";
 
@@ -358,6 +359,84 @@ test.each(["comment:created", "comment:updated"])("%s refetches the thread and s
     stop();
   }
 });
+
+test("comment:created supersedes the first thread read", async () => {
+  const stale = deferred<Response>();
+  const incoming = { ...comment, id: "new" };
+  const fetch = vi.fn<typeof globalThis.fetch>().mockReturnValueOnce(stale.promise)
+    .mockResolvedValueOnce(Response.json({ comments: [comment, incoming] }));
+  const api = createApiClient({ baseUrl: "", fetch });
+  const options = commentsQueryOptions(api, ws, issue.id);
+  const observer = new QueryObserver(client, options);
+  const stop = observer.subscribe(() => {});
+  try {
+    expect(client.getQueryState(options.queryKey)).toMatchObject({ data: undefined, fetchStatus: "fetching" });
+    applyRealtimeEvent(client, ws, event("comment:created", incoming));
+    stale.resolve(Response.json({ comments: [comment] }));
+    await vi.waitFor(() => expect(observer.getCurrentResult().data?.comments.map(row => row.id))
+      .toEqual([comment.id, incoming.id]));
+    expect(fetch).toHaveBeenCalledTimes(2);
+  } finally {
+    stop();
+  }
+});
+
+test("issue:updated supersedes the first issue detail read", async () => {
+  const stale = deferred<Response>();
+  const newest = { ...issue, title: "Newest", revision: 2 };
+  const fetch = vi.fn<typeof globalThis.fetch>().mockReturnValueOnce(stale.promise)
+    .mockResolvedValueOnce(Response.json(newest));
+  const api = createApiClient({ baseUrl: "", fetch });
+  const options = issueQueryOptions(api, ws, issue.identifier);
+  const observer = new QueryObserver(client, options);
+  const stop = observer.subscribe(() => {});
+  try {
+    expect(client.getQueryState(options.queryKey)).toMatchObject({ data: undefined, fetchStatus: "fetching" });
+    applyRealtimeEvent(client, ws, event("issue:updated", newest));
+    stale.resolve(Response.json(issue));
+    await vi.waitFor(() => expect(observer.getCurrentResult().data).toEqual(IssueDetailSchema.parse(newest)));
+    expect(fetch).toHaveBeenCalledTimes(2);
+  } finally {
+    stop();
+  }
+});
+
+test("issue_positions:changed supersedes the first issue list read", async () => {
+  const stale = deferred<Response>();
+  const newest = { ...issue, position: 10 };
+  const fetch = vi.fn<typeof globalThis.fetch>().mockReturnValueOnce(stale.promise)
+    .mockResolvedValueOnce(Response.json({ issues: [newest], next_cursor: null }));
+  const api = createApiClient({ baseUrl: "", fetch });
+  const options = boardColumnQueryOptions(api, ws, "todo");
+  const observer = new InfiniteQueryObserver(client, options);
+  const stop = observer.subscribe(() => {});
+  try {
+    expect(client.getQueryState(options.queryKey)).toMatchObject({ data: undefined, fetchStatus: "fetching" });
+    applyRealtimeEvent(client, ws, event("issue_positions:changed", { status_key: "todo" }));
+    stale.resolve(Response.json({ issues: [issue], next_cursor: null }));
+    await vi.waitFor(() => expect(observer.getCurrentResult().data?.pages[0]?.issues[0]?.position).toBe(10));
+    expect(fetch).toHaveBeenCalledTimes(2);
+  } finally {
+    stop();
+  }
+});
+
+test.each(["fetchQuery", "ensureQueryData"] as const)(
+  "%s resolves with the fresh issue detail when an event supersedes its first read", async load => {
+    const stale = deferred<Response>();
+    const newest = { ...issue, title: "Newest", revision: 2 };
+    const fetch = vi.fn<typeof globalThis.fetch>().mockReturnValueOnce(stale.promise)
+      .mockResolvedValueOnce(Response.json(newest));
+    const api = createApiClient({ baseUrl: "", fetch });
+    const options = issueQueryOptions(api, ws, issue.id);
+    const pending = load === "fetchQuery" ? client.fetchQuery(options) : client.ensureQueryData(options);
+    expect(client.getQueryState(options.queryKey)).toMatchObject({ data: undefined, fetchStatus: "fetching" });
+    applyRealtimeEvent(client, ws, event("issue:updated", newest));
+    stale.resolve(Response.json(issue));
+    await expect(pending).resolves.toEqual(IssueDetailSchema.parse(newest));
+    expect(fetch).toHaveBeenCalledTimes(2);
+  },
+);
 
 test("reconnect refreshes the workspace during a move and drains issue lists into a fresh read", async () => {
   const moveResponse = deferred<Response>();
