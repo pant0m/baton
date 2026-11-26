@@ -1,0 +1,19 @@
+services:
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: baton
+      POSTGRES_PASSWORD: baton
+      POSTGRES_DB: baton
+    ports:
+      - "${BATON_DB_PORT:-5433}:5432"
+    volumes:
+      - baton_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U baton -d baton"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+volumes:
+  baton_pgdata:

@@ -1,2 +1,9 @@
 .superpowers/
 .worktrees/
+.env
+node_modules/
+.next/
+.turbo/
+server/bin/
+.baton-dev/
+*.log
