@@ -9,9 +9,10 @@
   "scripts": {
     "typecheck": "turbo run typecheck",
     "lint": "turbo run lint",
-    "test": "turbo run test",
+    "test": "pnpm test:lint-rules && turbo run test",
     "build": "turbo run build",
-    "dev:web": "turbo run dev --filter @baton/web"
+    "dev:web": "turbo run dev --filter @baton/web",
+    "test:lint-rules": "node --test scripts/eslint-boundaries.test.mjs"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
