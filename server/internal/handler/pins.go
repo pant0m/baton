@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"strconv"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -20,9 +19,11 @@ type pinResponse struct {
 	ItemID     uuid.UUID `json:"item_id"`
 	Title      string    `json:"title"`
 	Identifier *string   `json:"identifier"`
-	Icon       *string   `json:"icon"`
-	Position   int32     `json:"position"`
-	CreatedAt  time.Time `json:"created_at"`
+	// Icon is empty for a project without an icon and null for an issue.
+	Icon *string `json:"icon"`
+	// Position is a sort key. Positions may have gaps and are compacted by reorder.
+	Position  int32     `json:"position"`
+	CreatedAt time.Time `json:"created_at"`
 }
 
 func toPinResponse(pin service.Pin, prefix string) pinResponse {
@@ -31,7 +32,7 @@ func toPinResponse(pin service.Pin, prefix string) pinResponse {
 		Title: pin.Title, Position: pin.Position, CreatedAt: pin.CreatedAt,
 	}
 	if pin.ItemType == "issue" {
-		out.Identifier = new(prefix + "-" + strconv.FormatInt(int64(pin.IssueNumber), 10))
+		out.Identifier = new(service.FormatIssueIdentifier(prefix, pin.IssueNumber))
 	} else {
 		out.Icon = &pin.Icon
 	}

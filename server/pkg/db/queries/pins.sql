@@ -7,11 +7,22 @@ LEFT JOIN projects p ON pin.item_type = 'project' AND p.workspace_id = pin.works
 WHERE pin.workspace_id = $1 AND pin.user_id = $2 AND (i.id IS NOT NULL OR p.id IS NOT NULL)
 ORDER BY pin.position, pin.created_at, pin.id;
 
+-- name: LockPinIssueTarget :one
+SELECT title, number FROM issues
+WHERE workspace_id = $1 AND id = $2 FOR SHARE;
+
+-- name: LockPinProjectTarget :one
+SELECT name, icon FROM projects
+WHERE workspace_id = $1 AND id = $2 FOR SHARE;
+
 -- name: GetPinWriteState :one
-SELECT count(*) AS pin_count, (COALESCE(max(position), -1) + 1)::integer AS next_position,
-       COALESCE(bool_or(item_type = @item_type AND item_id = @item_id), false)::boolean AS already_pinned
-FROM pins
-WHERE workspace_id = @workspace_id AND user_id = @user_id;
+SELECT count(*) FILTER (WHERE i.id IS NOT NULL OR p.id IS NOT NULL) AS pin_count,
+       (COALESCE(max(pin.position), -1) + 1)::integer AS next_position,
+       COALESCE(bool_or(pin.item_type = @item_type AND pin.item_id = @item_id), false)::boolean AS already_pinned
+FROM pins pin
+LEFT JOIN issues i ON pin.item_type = 'issue' AND i.workspace_id = pin.workspace_id AND i.id = pin.item_id
+LEFT JOIN projects p ON pin.item_type = 'project' AND p.workspace_id = pin.workspace_id AND p.id = pin.item_id
+WHERE pin.workspace_id = @workspace_id AND pin.user_id = @user_id;
 
 -- name: CreatePin :one
 INSERT INTO pins (workspace_id, user_id, item_type, item_id, position, created_at)
@@ -24,8 +35,10 @@ DELETE FROM pins
 WHERE workspace_id = $1 AND user_id = $2 AND item_type = $3 AND item_id = $4;
 
 -- name: ListPinIDs :many
-SELECT id FROM pins
-WHERE workspace_id = $1 AND user_id = $2;
+SELECT pin.id FROM pins pin
+LEFT JOIN issues i ON pin.item_type = 'issue' AND i.workspace_id = pin.workspace_id AND i.id = pin.item_id
+LEFT JOIN projects p ON pin.item_type = 'project' AND p.workspace_id = pin.workspace_id AND p.id = pin.item_id
+WHERE pin.workspace_id = $1 AND pin.user_id = $2 AND (i.id IS NOT NULL OR p.id IS NOT NULL);
 
 -- name: ReorderPins :execrows
 UPDATE pins

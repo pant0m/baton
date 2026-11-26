@@ -57,27 +57,27 @@ func listPins(ctx context.Context, q *db.Queries, wsID, userID uuid.UUID) ([]Pin
 func (s *PinService) Create(ctx context.Context, wsID, userID uuid.UUID, itemType string, itemID uuid.UUID) (Pin, error) {
 	var pin Pin
 	err := s.withWrite(ctx, wsID, userID, func(q *db.Queries) error {
-		state, err := q.GetPinWriteState(ctx, db.GetPinWriteStateParams{
-			WorkspaceID: wsID, UserID: userID, ItemType: itemType, ItemID: itemID,
-		})
-		if err != nil {
-			return fmt.Errorf("load pin write state: %w", err)
-		}
 		switch itemType {
 		case "issue":
-			issue, err := q.GetIssue(ctx, db.GetIssueParams{WorkspaceID: wsID, ID: itemID})
+			issue, err := q.LockPinIssueTarget(ctx, db.LockPinIssueTargetParams{WorkspaceID: wsID, ID: itemID})
 			if err != nil {
 				return pinTargetError(err)
 			}
 			pin.Title, pin.IssueNumber = issue.Title, issue.Number
 		case "project":
-			project, err := q.GetProject(ctx, db.GetProjectParams{WorkspaceID: wsID, ID: itemID})
+			project, err := q.LockPinProjectTarget(ctx, db.LockPinProjectTargetParams{WorkspaceID: wsID, ID: itemID})
 			if err != nil {
 				return pinTargetError(err)
 			}
 			pin.Title, pin.Icon = project.Name, project.Icon
 		default:
 			return ErrValidation{Field: "item_type", Message: "item_type must be issue or project"}
+		}
+		state, err := q.GetPinWriteState(ctx, db.GetPinWriteStateParams{
+			WorkspaceID: wsID, UserID: userID, ItemType: itemType, ItemID: itemID,
+		})
+		if err != nil {
+			return fmt.Errorf("load pin write state: %w", err)
 		}
 		if state.AlreadyPinned {
 			return ErrAlreadyPinned

@@ -4,11 +4,15 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 )
 
 type pinFixture struct{ projectFixture }
@@ -195,6 +199,30 @@ func TestPinLimit(t *testing.T) {
 	}
 	resp, body = pins.request(t, "POST", "", pinInput("issue", rows[0]["item_id"]))
 	assertStatusError(t, resp, body, 409, "already_pinned", "")
+
+	ids := make([]json.RawMessage, len(rows))
+	for i, row := range rows {
+		ids[i] = row["id"]
+	}
+	slices.Reverse(ids)
+	input, err := json.Marshal(map[string][]json.RawMessage{"ids": ids})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, body = pins.request(t, "PUT", "/order", string(input))
+	assertPinOrder(t, pinList(t, resp, body), ids...)
+
+	member, _ := f.member(t, f.ws, "independent-pin-limit@x.com", "member")
+	memberPins := pinFixture{member}
+	pin := memberPins.create(t, "issue", issue["id"])
+	assertPinOrder(t, memberPins.list(t), pin["id"])
+
+	other := issueFixture{projectFixture{f.server, f.client, f.csrf, f.otherWorkspace(t)}}
+	_, otherIssue := other.create(t, `{"title":"Another workspace"}`)
+	otherPins := pinFixture{other.projectFixture}
+	pin = otherPins.create(t, "issue", otherIssue["id"])
+	assertPinOrder(t, otherPins.list(t), pin["id"])
+	assertPinOrder(t, pins.list(t), ids...)
 }
 
 func TestDeletedTargetDropsPin(t *testing.T) {
@@ -275,21 +303,29 @@ func TestPinInputValidationAndCSRF(t *testing.T) {
 func TestListPinsHidesDanglingRowsWithoutWriting(t *testing.T) {
 	f := newIssueFixture(t)
 	pins := pinFixture{f.projectFixture}
-	issuePath, issue := f.create(t, `{"title":"Dangling target"}`)
-	pin := pins.create(t, "issue", issue["id"])
-	if _, err := f.server.Pool.Exec(t.Context(), "DELETE FROM issues WHERE workspace_id=$1 AND id=$2", f.ws, issuePath[1:]); err != nil {
+	itemID, pinID := uuid.New(), uuid.New()
+	if _, err := f.server.Pool.Exec(t.Context(), `INSERT INTO pins (id, workspace_id, user_id, item_type, item_id, position, created_at)
+		SELECT $2, workspace_id, user_id, 'issue', $3, 100, $4 FROM members WHERE workspace_id=$1 AND role='owner'`,
+		f.ws, pinID, itemID, f.server.Clock.Now()); err != nil {
 		t.Fatal(err)
 	}
 	assertPinOrder(t, pins.list(t))
-	var count int
-	if err := f.server.Pool.QueryRow(t.Context(), "SELECT count(*) FROM pins WHERE workspace_id=$1", f.ws).Scan(&count); err != nil || count != 1 {
-		t.Fatalf("dangling pin rows = %d, %v", count, err)
-	}
+	assertStoredPinCount(t, pins, 1)
 	resp, body := pins.request(t, "PUT", "/order", `{"ids":[]}`)
-	assertStatusError(t, resp, body, 400, "validation", "ids")
-	resp, body = pins.request(t, "PUT", "/order", `{"ids":[`+string(pin["id"])+`]}`)
 	assertPinOrder(t, pinList(t, resp, body))
-	resp, body = pins.request(t, "DELETE", "/issue"+issuePath, "")
+	resp, body = pins.request(t, "PUT", "/order", fmt.Sprintf(`{"ids":[%q]}`, pinID.String()))
+	assertStatusError(t, resp, body, 400, "validation", "ids")
+
+	seedPins(t, f, 49)
+	rows := pins.list(t)
+	if len(rows) != 49 {
+		t.Fatalf("visible pin count = %d, want 49", len(rows))
+	}
+	issueField(t, rows[0], "position", "101")
+	_, fiftieth := f.create(t, `{"title":"Last visible slot"}`)
+	pins.create(t, "issue", fiftieth["id"])
+	assertStoredPinCount(t, pins, 51)
+	resp, body = pins.request(t, "DELETE", "/issue/"+itemID.String(), "")
 	if resp.StatusCode != 204 || body != "" {
 		t.Fatalf("unpin dangling row = %d %s", resp.StatusCode, body)
 	}
@@ -299,6 +335,76 @@ type pinRequest struct{ method, path, input string }
 type pinResult struct {
 	resp *http.Response
 	body string
+	err  error
+}
+
+func startPinRequest(ctx context.Context, f pinFixture, req pinRequest) <-chan pinResult {
+	result := make(chan pinResult, 1)
+	go func() {
+		request, err := http.NewRequestWithContext(ctx, req.method, f.server.URL+req.path, strings.NewReader(req.input))
+		if err != nil {
+			result <- pinResult{err: err}
+			return
+		}
+		request.Header.Set("Content-Type", "application/json")
+		request.Header.Set("X-Workspace-ID", f.ws.String())
+		request.Header.Set("X-CSRF-Token", f.csrf)
+		resp, err := f.client.Do(request)
+		if err != nil {
+			result <- pinResult{err: err}
+			return
+		}
+		defer resp.Body.Close()
+		body, err := io.ReadAll(resp.Body)
+		result <- pinResult{resp, string(body), err}
+	}()
+	return result
+}
+
+func finishPinRequest(t *testing.T, ctx context.Context, result <-chan pinResult) pinResult {
+	t.Helper()
+	select {
+	case out := <-result:
+		if out.err != nil {
+			t.Fatal(out.err)
+		}
+		return out
+	case <-ctx.Done():
+		t.Fatalf("pin request did not finish: %v", ctx.Err())
+		return pinResult{}
+	}
+}
+
+func waitForPinQuery(t *testing.T, ctx context.Context, f pinFixture, name string, count int, pending ...<-chan pinResult) {
+	t.Helper()
+	ticker := time.NewTicker(10 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		var waiting int
+		err := f.server.Pool.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity
+			WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE $1`, "-- name: "+name+" %").Scan(&waiting)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if waiting == count {
+			return
+		}
+		for _, result := range pending {
+			select {
+			case out := <-result:
+				if out.err != nil {
+					t.Fatal(out.err)
+				}
+				t.Fatalf("%s did not block: request returned %d %s", name, out.resp.StatusCode, out.body)
+			default:
+			}
+		}
+		select {
+		case <-ticker.C:
+		case <-ctx.Done():
+			t.Fatalf("%s did not acquire the expected lock wait: %v", name, ctx.Err())
+		}
+	}
 }
 
 func racePinRequests(t *testing.T, f pinFixture, requests ...pinRequest) []pinResult {
@@ -313,43 +419,143 @@ func racePinRequests(t *testing.T, f pinFixture, requests ...pinRequest) []pinRe
 	if _, err := lock.Exec(ctx, "SELECT user_id FROM members WHERE workspace_id=$1 AND role='owner' FOR UPDATE", f.ws); err != nil {
 		t.Fatal(err)
 	}
-	results := make([]chan pinResult, len(requests))
+	results := make([]<-chan pinResult, len(requests))
 	for i, req := range requests {
-		result := make(chan pinResult, 1)
-		results[i] = result
-		go func() {
-			resp, body := f.request(t, req.method, req.path, req.input)
-			result <- pinResult{resp, body}
-		}()
+		req.path = "/api/pins" + req.path
+		results[i] = startPinRequest(ctx, f, req)
 	}
-	for {
-		var waiting int
-		err := f.server.Pool.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity
-			WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE '-- name: LockPinMember%'`).Scan(&waiting)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if waiting == len(requests) {
-			break
-		}
-		select {
-		case <-time.After(10 * time.Millisecond):
-		case <-ctx.Done():
-			t.Fatal("pin writes did not all wait on the member row")
-		}
-	}
+	waitForPinQuery(t, ctx, f, "LockPinMember", len(requests), results...)
 	if err := lock.Commit(ctx); err != nil {
 		t.Fatal(err)
 	}
 	out := make([]pinResult, len(results))
 	for i, result := range results {
-		select {
-		case out[i] = <-result:
-		case <-ctx.Done():
-			t.Fatal("pin write did not finish after releasing the member row")
-		}
+		out[i] = finishPinRequest(t, ctx, result)
 	}
 	return out
+}
+
+func assertStoredPinCount(t *testing.T, f pinFixture, want int) {
+	t.Helper()
+	var count int
+	if err := f.server.Pool.QueryRow(t.Context(), "SELECT count(*) FROM pins WHERE workspace_id=$1", f.ws).Scan(&count); err != nil || count != want {
+		t.Fatalf("stored pin rows = %d, want %d (error %v)", count, want, err)
+	}
+}
+
+func pinRaceGate(t *testing.T, ctx context.Context, f pinFixture, query string, args ...any) pgx.Tx {
+	t.Helper()
+	tx, err := f.server.Pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = tx.Rollback(context.WithoutCancel(ctx)) })
+	if _, err := tx.Exec(ctx, query, args...); err != nil {
+		t.Fatal(err)
+	}
+	return tx
+}
+
+func releasePinRaceGate(t *testing.T, ctx context.Context, tx pgx.Tx) {
+	t.Helper()
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestConcurrentPinCreateAndTargetDelete(t *testing.T) {
+	for _, target := range []struct{ kind, lockCreate, lockDelete string }{
+		{"issue", "LockPinIssueTarget", "LockIssueAndChildren"},
+		{"project", "LockPinProjectTarget", "LockProjectForWrite"},
+	} {
+		for _, order := range []string{"create first", "delete first"} {
+			t.Run(target.kind+"/"+order, func(t *testing.T) {
+				f := newIssueFixture(t)
+				pins := pinFixture{f.projectFixture}
+				var path string
+				var row map[string]json.RawMessage
+				if target.kind == "issue" {
+					path, row = f.create(t, `{"title":"Pin/delete race"}`)
+				} else {
+					path, row = f.projectFixture.create(t, `{"name":"Pin/delete race"}`)
+				}
+				ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+				defer cancel()
+				createReq := pinRequest{"POST", "/api/pins", pinInput(target.kind, row["id"])}
+				deleteReq := pinRequest{"DELETE", "/api/" + target.kind + "s" + path, ""}
+				var createResult, deleteResult <-chan pinResult
+				if order == "create first" {
+					gate := pinRaceGate(t, ctx, pins, "LOCK TABLE pins IN SHARE MODE")
+					createResult = startPinRequest(ctx, pins, createReq)
+					waitForPinQuery(t, ctx, pins, "CreatePin", 1, createResult)
+					deleteResult = startPinRequest(ctx, pins, deleteReq)
+					waitForPinQuery(t, ctx, pins, target.lockDelete, 1, deleteResult)
+					releasePinRaceGate(t, ctx, gate)
+				} else {
+					member, _ := f.member(t, f.ws, "deleted-target-race@x.com", "member")
+					pinFixture{member}.create(t, target.kind, row["id"])
+					gate := pinRaceGate(t, ctx, pins, "SELECT id FROM pins WHERE workspace_id=$1 FOR UPDATE", f.ws)
+					deleteResult = startPinRequest(ctx, pins, deleteReq)
+					waitForPinQuery(t, ctx, pins, "DeletePinsForTarget", 1, deleteResult)
+					createResult = startPinRequest(ctx, pins, createReq)
+					waitForPinQuery(t, ctx, pins, target.lockCreate, 1, createResult)
+					releasePinRaceGate(t, ctx, gate)
+				}
+
+				created := finishPinRequest(t, ctx, createResult)
+				if order == "create first" {
+					projectFields(t, created.resp, created.body, 201)
+				} else {
+					assertStatusError(t, created.resp, created.body, 404, "not_found", "")
+				}
+				deleted := finishPinRequest(t, ctx, deleteResult)
+				if deleted.resp.StatusCode != 204 {
+					t.Fatalf("target delete = %d %s, want 204", deleted.resp.StatusCode, deleted.body)
+				}
+				assertStoredPinCount(t, pins, 0)
+			})
+		}
+	}
+}
+
+func TestConcurrentPinReorderAndTargetDelete(t *testing.T) {
+	f := newIssueFixture(t)
+	pins := pinFixture{f.projectFixture}
+	path, issue := f.create(t, `{"title":"Delete while reordering"}`)
+	pin := pins.create(t, "issue", issue["id"])
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	gate := pinRaceGate(t, ctx, pins, "DELETE FROM pins WHERE workspace_id=$1 AND item_id=$2", f.ws, path[1:])
+	if _, err := gate.Exec(ctx, "DELETE FROM issues WHERE workspace_id=$1 AND id=$2", f.ws, path[1:]); err != nil {
+		t.Fatal(err)
+	}
+	reorder := startPinRequest(ctx, pins, pinRequest{"PUT", "/api/pins/order", `{"ids":[` + string(pin["id"]) + `]}`})
+	waitForPinQuery(t, ctx, pins, "ReorderPins", 1, reorder)
+	releasePinRaceGate(t, ctx, gate)
+	result := finishPinRequest(t, ctx, reorder)
+	assertStatusError(t, result.resp, result.body, 400, "validation", "ids")
+	assertPinOrder(t, pins.list(t))
+}
+
+func TestConcurrentPinUniqueIndexFallback(t *testing.T) {
+	f := newIssueFixture(t)
+	pins := pinFixture{f.projectFixture}
+	path, issue := f.create(t, `{"title":"Unique index fallback"}`)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	gate := pinRaceGate(t, ctx, pins, "LOCK TABLE pins IN SHARE MODE")
+	create := startPinRequest(ctx, pins, pinRequest{"POST", "/api/pins", pinInput("issue", issue["id"])})
+	waitForPinQuery(t, ctx, pins, "CreatePin", 1, create)
+	_, err := gate.Exec(ctx, `INSERT INTO pins (workspace_id, user_id, item_type, item_id, position, created_at)
+		SELECT workspace_id, user_id, 'issue', $2, 0, $3 FROM members WHERE workspace_id=$1 AND role='owner'`,
+		f.ws, path[1:], f.server.Clock.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	releasePinRaceGate(t, ctx, gate)
+	result := finishPinRequest(t, ctx, create)
+	assertStatusError(t, result.resp, result.body, 409, "already_pinned", "")
+	assertStoredPinCount(t, pins, 1)
 }
 
 func TestConcurrentPinCreatesRejectDuplicate(t *testing.T) {

@@ -400,9 +400,14 @@ func readIssueDetails(ctx context.Context, q *db.Queries, prefix string, row db.
 
 func issueDetails(prefix string, row db.Issue, total, done int64) Issue {
 	return Issue{
-		Issue: row, Identifier: prefix + "-" + strconv.FormatInt(int64(row.Number), 10),
+		Issue: row, Identifier: FormatIssueIdentifier(prefix, row.Number),
 		SubIssueCount: total, SubIssueDoneCount: done,
 	}
+}
+
+// FormatIssueIdentifier formats an issue number for display in its workspace.
+func FormatIssueIdentifier(prefix string, number int32) string {
+	return prefix + "-" + strconv.FormatInt(int64(number), 10)
 }
 
 func issueUUID(id uuid.UUID) pgtype.UUID {

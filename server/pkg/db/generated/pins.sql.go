@@ -92,10 +92,13 @@ func (q *Queries) DeletePinsForTarget(ctx context.Context, arg DeletePinsForTarg
 }
 
 const getPinWriteState = `-- name: GetPinWriteState :one
-SELECT count(*) AS pin_count, (COALESCE(max(position), -1) + 1)::integer AS next_position,
-       COALESCE(bool_or(item_type = $1 AND item_id = $2), false)::boolean AS already_pinned
-FROM pins
-WHERE workspace_id = $3 AND user_id = $4
+SELECT count(*) FILTER (WHERE i.id IS NOT NULL OR p.id IS NOT NULL) AS pin_count,
+       (COALESCE(max(pin.position), -1) + 1)::integer AS next_position,
+       COALESCE(bool_or(pin.item_type = $1 AND pin.item_id = $2), false)::boolean AS already_pinned
+FROM pins pin
+LEFT JOIN issues i ON pin.item_type = 'issue' AND i.workspace_id = pin.workspace_id AND i.id = pin.item_id
+LEFT JOIN projects p ON pin.item_type = 'project' AND p.workspace_id = pin.workspace_id AND p.id = pin.item_id
+WHERE pin.workspace_id = $3 AND pin.user_id = $4
 `
 
 type GetPinWriteStateParams struct {
@@ -124,8 +127,10 @@ func (q *Queries) GetPinWriteState(ctx context.Context, arg GetPinWriteStatePara
 }
 
 const listPinIDs = `-- name: ListPinIDs :many
-SELECT id FROM pins
-WHERE workspace_id = $1 AND user_id = $2
+SELECT pin.id FROM pins pin
+LEFT JOIN issues i ON pin.item_type = 'issue' AND i.workspace_id = pin.workspace_id AND i.id = pin.item_id
+LEFT JOIN projects p ON pin.item_type = 'project' AND p.workspace_id = pin.workspace_id AND p.id = pin.item_id
+WHERE pin.workspace_id = $1 AND pin.user_id = $2 AND (i.id IS NOT NULL OR p.id IS NOT NULL)
 `
 
 type ListPinIDsParams struct {
@@ -204,6 +209,50 @@ func (q *Queries) ListPins(ctx context.Context, arg ListPinsParams) ([]ListPinsR
 		return nil, err
 	}
 	return items, nil
+}
+
+const lockPinIssueTarget = `-- name: LockPinIssueTarget :one
+SELECT title, number FROM issues
+WHERE workspace_id = $1 AND id = $2 FOR SHARE
+`
+
+type LockPinIssueTargetParams struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	ID          uuid.UUID `json:"id"`
+}
+
+type LockPinIssueTargetRow struct {
+	Title  string `json:"title"`
+	Number int32  `json:"number"`
+}
+
+func (q *Queries) LockPinIssueTarget(ctx context.Context, arg LockPinIssueTargetParams) (LockPinIssueTargetRow, error) {
+	row := q.db.QueryRow(ctx, lockPinIssueTarget, arg.WorkspaceID, arg.ID)
+	var i LockPinIssueTargetRow
+	err := row.Scan(&i.Title, &i.Number)
+	return i, err
+}
+
+const lockPinProjectTarget = `-- name: LockPinProjectTarget :one
+SELECT name, icon FROM projects
+WHERE workspace_id = $1 AND id = $2 FOR SHARE
+`
+
+type LockPinProjectTargetParams struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	ID          uuid.UUID `json:"id"`
+}
+
+type LockPinProjectTargetRow struct {
+	Name string `json:"name"`
+	Icon string `json:"icon"`
+}
+
+func (q *Queries) LockPinProjectTarget(ctx context.Context, arg LockPinProjectTargetParams) (LockPinProjectTargetRow, error) {
+	row := q.db.QueryRow(ctx, lockPinProjectTarget, arg.WorkspaceID, arg.ID)
+	var i LockPinProjectTargetRow
+	err := row.Scan(&i.Name, &i.Icon)
+	return i, err
 }
 
 const reorderPins = `-- name: ReorderPins :execrows
