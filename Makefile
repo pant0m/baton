@@ -45,7 +45,7 @@ cli:
 	cd server && $(GO) build -o bin/baton ./cmd/baton
 
 test:
-	cd server && $(GO) test ./...
+	cd server && $(GO) test -race ./...
 
 check:
 	$(MAKE) test

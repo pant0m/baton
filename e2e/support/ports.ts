@@ -1,6 +1,6 @@
 export const host = "127.0.0.1";
 
-function port(variable: string, fallback: number): number {
+export function port(variable: string, fallback: number): number {
   const value = process.env[variable] ?? String(fallback);
   const parsed = Number(value);
   if (!/^\d+$/.test(value) || parsed < 1 || parsed > 65535) {

@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { expect, test } from "@playwright/test";
 import { t } from "../packages/views/i18n";
 import { account, signUp } from "./support/browser";
+import { childEnv } from "./support/child-env";
 import { serverUrl, webUrl } from "./support/ports";
 
 const baton = fileURLToPath(new URL("../server/bin/baton", import.meta.url));
@@ -19,8 +20,8 @@ test("baton login completes through the browser and saves a private token", asyn
     for (const name of ["open", "xdg-open"]) {
       await writeFile(join(home, name), "#!/bin/sh\nexit 0\n", { mode: 0o700 });
     }
-    const env = { ...process.env, BATON_HOME: home, BATON_TOKEN: "", PATH: `${home}${delimiter}${process.env.PATH}` };
-    for (const [key, value] of [["server_url", serverUrl], ["app_url", webUrl]]) {
+    const env = { ...childEnv(), BATON_HOME: home, BATON_TOKEN: "", PATH: `${home}${delimiter}${process.env.PATH}` };
+    for (const [key, value] of [["server_url", serverUrl], ["app_url", webUrl]] as const) {
       execFileSync(baton, ["config", "set", key, value], { env, timeout: 5000 });
     }
 
