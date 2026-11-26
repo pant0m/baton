@@ -53,7 +53,7 @@
 - Create: `server/go.mod`、`server/cmd/server/main.go`（只有空的 `main`）
 
 **Interfaces:**
-- Produces: `make db-up`、`make db-down`、`make db-reset`；环境变量 `BATON_DB_PORT`（默认 `5433`）、`DATABASE_URL`（默认 `postgres://baton:baton@localhost:5433/baton?sslmode=disable`）、`BATON_TEST_DATABASE_URL`（默认同上但库名为 `postgres`）。
+- Produces: `make db-up`、`make db-down`、`make db-reset`；环境变量 `BATON_DB_PORT`（默认 `5433`）、`BATON_DATABASE_URL`（默认 `postgres://baton:baton@localhost:5433/baton?sslmode=disable`）、`BATON_TEST_DATABASE_URL`（默认同上但库名为 `postgres`）。
 
 - [ ] **Step 1:** 写 `docker-compose.yml`：一个服务 `postgres`，镜像 `postgres:17`，用户、密码、库名都是 `baton`，端口 `${BATON_DB_PORT:-5433}:5432`，命名卷 `baton_pgdata`，`pg_isready` 健康检查。
 - [ ] **Step 2:** 写 `Makefile`，变量 `GO ?= go`，目标 `db-up`（`docker compose up -d --wait postgres`）、`db-down`（`docker compose stop postgres`）、`db-reset`（删卷后重起）。`Makefile` 开头读取 `.env`（存在时）。
@@ -105,7 +105,7 @@ func TestDownRevertsLatestFirst(t *testing.T)
 - [ ] **Step 2:** Run: `cd server && go test ./internal/migrations/` — Expected: 编译失败，`migrations.Up` 未定义。
 - [ ] **Step 3:** 实现 `testutil.NewEmptyDB`、`testutil.NewDB`、`migrations.Up`、`migrations.Down`。
 - [ ] **Step 4:** Run: `cd server && go test ./internal/migrations/` — Expected: PASS。
-- [ ] **Step 5:** 写 `001_extensions`（`CREATE EXTENSION IF NOT EXISTS pgcrypto;`）。写 `cmd/migrate`：参数 `up` 或 `down [steps]`，读 `DATABASE_URL`，逐行打印执行了哪些文件。`Makefile` 加两个目标。
+- [ ] **Step 5:** 写 `001_extensions`（`CREATE EXTENSION IF NOT EXISTS pgcrypto;`）。写 `cmd/migrate`：参数 `up` 或 `down [steps]`，读 `BATON_DATABASE_URL`，逐行打印执行了哪些文件。`Makefile` 加两个目标。
 - [ ] **Step 6: 验证** Run: `make migrate-up && make migrate-up` — Expected: 第一次打印 `001_extensions`，第二次打印没有待执行的迁移。
 - [ ] **Step 7: Commit** `feat(server): add migration runner and test database helper`
 
@@ -158,7 +158,7 @@ func TestLatestUsableVerificationCode(t *testing.T)
 
     | 字段 | 变量 | 默认 | 规则 |
     |---|---|---|---|
-    | `DatabaseURL string` | `DATABASE_URL` | 无 | 必填 |
+    | `DatabaseURL string` | `BATON_DATABASE_URL` | 无 | 必填 |
     | `Env string` | `BATON_ENV` | `development` | 只能是 `development` 或 `production` |
     | `Host string` | `BATON_HOST` | `127.0.0.1` | |
     | `Port int` | `BATON_PORT` | `8080` | |
