@@ -1,3 +1,4 @@
+import { MemberListSchema, type Member } from "../members/schema";
 import { z } from "zod";
 import { ApiError, parseErrorDetails } from "./errors";
 import {
@@ -64,6 +65,7 @@ export interface ApiClient {
   listTokens(): Promise<{ tokens: AccessToken[] }>;
   createToken(input: CreateTokenInput): Promise<CreatedAccessToken>;
   revokeToken(id: string): Promise<void>;
+  listMembers(): Promise<{ members: Member[] }>;
   listStatuses(): Promise<{ statuses: Status[] }>;
   createStatus(input: CreateStatusInput): Promise<Status>;
   updateStatus(key: string, input: UpdateStatusInput): Promise<Status>;
@@ -268,6 +270,10 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
     },
     revokeToken(id) {
       return request(() => `/api/tokens/${encodeURIComponent(id)}`, { method: "DELETE" });
+    },
+    listMembers() {
+      // The server endpoint lands in a later task.
+      return request("/api/members", {}, (data) => MemberListSchema.parse(data));
     },
     listStatuses() {
       return request("/api/statuses", {}, (data) => StatusListSchema.parse(data));

@@ -22,12 +22,14 @@ export const UserSchema = z.object({
   name: z.string(),
 });
 
+export const WorkspaceRoleSchema = z.string().transform((role) => role === "owner" || role === "admin" ? role : "member");
+
 export const WorkspaceSchema = z.object({
   id: z.string(),
   name: z.string(),
   slug: z.string(),
   issue_prefix: z.string(),
-  role: z.string().transform((role) => role === "owner" || role === "admin" ? role : "member"),
+  role: WorkspaceRoleSchema,
 }).transform(({ issue_prefix, ...workspace }) => ({ ...workspace, issuePrefix: issue_prefix }));
 
 export const MeSchema = z.object({

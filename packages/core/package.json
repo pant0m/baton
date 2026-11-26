@@ -10,6 +10,7 @@
     "./workspace": "./workspace/index.ts",
     "./platform": "./platform/index.ts",
     "./paths": "./paths/index.ts",
+    "./members": "./members/index.ts",
     "./statuses": "./statuses/index.ts",
     "./workflows": "./workflows/index.ts",
     "./projects": "./projects/index.ts",
