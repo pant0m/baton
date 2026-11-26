@@ -2,7 +2,7 @@ import {
   closestCenter, DndContext, KeyboardSensor, PointerSensor, useSensor, useSensors, type UniqueIdentifier,
 } from "@dnd-kit/core";
 import { arrayMove, sortableKeyboardCoordinates, SortableContext, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
-import { useId, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { Button } from "./button";
 
 export type SortableListLabels = {
@@ -25,22 +25,43 @@ function SortableRow({ item, index, last, pending, labels, move, children }: {
   last: number;
   pending: boolean;
   labels: SortableListLabels;
-  move: (from: number, to: number) => void;
+  move: (from: number, to: number) => boolean;
   children: ReactNode;
 }) {
+  const up = useRef<HTMLButtonElement>(null);
+  const down = useRef<HTMLButtonElement>(null);
+  const requested = useRef<{ to: number; direction: -1 | 1 }>(null);
+  const dragUnavailable = pending || last < 1;
   const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition } =
-    useSortable({ id: item.id, disabled: pending || last < 1 });
+    useSortable({ id: item.id, disabled: dragUnavailable });
+
+  useEffect(() => {
+    const request = requested.current;
+    if (!request) return;
+    if (index === request.to) {
+      const button = index === 0 ? down : index === last ? up : request.direction === -1 ? up : down;
+      button.current?.focus();
+      requested.current = null;
+    } else if (!pending) {
+      requested.current = null;
+    }
+  }, [index, last, pending]);
+
+  function moveBy(direction: -1 | 1) {
+    const to = index + direction;
+    if (move(index, to)) requested.current = { to, direction };
+  }
   return (
     <li ref={setNodeRef} className="flex flex-wrap items-start justify-between gap-2 py-3"
       style={{ transform: transform ? `translate3d(${transform.x}px, ${transform.y}px, 0)` : undefined, transition }}>
       <div className="min-w-0 flex-1 basis-64">{children}</div>
       <div className="flex flex-wrap gap-1">
-        <Button ref={setActivatorNodeRef} variant="ghost" className="touch-none" {...attributes} {...listeners}
-          disabled={pending || last < 1} aria-label={labels.drag(item.label)} aria-roledescription={labels.handleType}><span aria-hidden="true">⠿</span></Button>
-        <Button variant="ghost" aria-label={labels.up(item.label)} disabled={pending || index === 0}
-          onClick={() => move(index, index - 1)}><span aria-hidden="true">↑</span></Button>
-        <Button variant="ghost" aria-label={labels.down(item.label)} disabled={pending || index === last}
-          onClick={() => move(index, index + 1)}><span aria-hidden="true">↓</span></Button>
+        <Button ref={setActivatorNodeRef} variant="ghost" className="touch-none aria-disabled:opacity-60" {...attributes} {...(!dragUnavailable && listeners)}
+          aria-disabled={dragUnavailable || undefined} aria-label={labels.drag(item.label)} aria-roledescription={labels.handleType}><span aria-hidden="true">⠿</span></Button>
+        <Button ref={up} variant="ghost" className="aria-disabled:opacity-60" aria-label={labels.up(item.label)}
+          aria-disabled={pending || index === 0 || undefined} onClick={() => moveBy(-1)}><span aria-hidden="true">↑</span></Button>
+        <Button ref={down} variant="ghost" className="aria-disabled:opacity-60" aria-label={labels.down(item.label)}
+          aria-disabled={pending || index === last || undefined} onClick={() => moveBy(1)}><span aria-hidden="true">↓</span></Button>
       </div>
     </li>
   );
@@ -54,6 +75,7 @@ export function SortableList<T extends Item>({ items, labels, pending = false, o
   renderItem: (item: T) => ReactNode;
 }) {
   const id = useId();
+  const [announcement, setAnnouncement] = useState({ text: "", id: 0 });
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
@@ -62,15 +84,23 @@ export function SortableList<T extends Item>({ items, labels, pending = false, o
   const ids = sortable.map(item => item.id);
   const name = (key: UniqueIdentifier) => items.find(item => item.id === key)?.label ?? String(key);
   const move = (from: number, to: number) => {
-    if (pending || from < 0 || to < 0 || from === to) return;
-    onReorder?.(arrayMove(ids, from, to));
+    if (!onReorder || pending || from < 0 || to < 0 || to >= ids.length || from === to) return false;
+    onReorder(arrayMove(ids, from, to));
+    return true;
   };
   const list = <ol className="divide-y divide-divider">
     {items.map(item => {
       const index = ids.indexOf(item.id);
       return onReorder && index >= 0 ?
         <SortableRow key={item.id} item={item} index={index} last={ids.length - 1} pending={pending}
-          labels={labels} move={move}>{renderItem(item)}</SortableRow> :
+          labels={labels} move={(from, to) => {
+            if (!move(from, to)) return false;
+            setAnnouncement(previous => ({
+              text: labels.position(item.label, to + 1, ids.length),
+              id: previous.id + 1,
+            }));
+            return true;
+          }}>{renderItem(item)}</SortableRow> :
         <li key={item.id} className="py-3">{renderItem(item)}</li>;
     })}
   </ol>;
@@ -88,6 +118,7 @@ export function SortableList<T extends Item>({ items, labels, pending = false, o
       },
     }}>
       <SortableContext items={ids} strategy={verticalListSortingStrategy}>{list}</SortableContext>
+      <p aria-live="polite" className="sr-only"><span key={announcement.id}>{announcement.text}</span></p>
     </DndContext>
   );
 }

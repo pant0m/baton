@@ -16,6 +16,12 @@ import { LoadFeedback, settingsError, sortLabels, type SettingsError } from "./s
 
 const categories = ["unstarted", "started", "done", "closed", "unknown"] as const;
 
+const swatchNames = [
+  "swatchSlate", "swatchClay", "swatchRose", "swatchOrange", "swatchGold", "swatchOlive",
+  "swatchGreen", "swatchTeal", "swatchBlue", "swatchIndigo", "swatchViolet", "swatchMagenta",
+] as const;
+const colorNames = new Map(swatchColors.map((color, i) => [String(color), t(swatchNames[i]!)]));
+
 type StatusDialog = { type: "create"; category: CreateStatusInput["category"] }
   | { type: "rename" | "recolor"; status: Status } | { type: "archive"; status: Status };
 
@@ -126,6 +132,7 @@ function StatusForm({ dialog, onClose }: { dialog: Exclude<StatusDialog, { type:
             onChange={event => { setName(event.target.value); setError(undefined); }} />}
         </Field>}
         {showColor && <ColorSwatchPicker label={t("statusColor")} value={color} disabled={pending}
+          colorName={value => colorNames.get(value) ?? format(t("swatchCustom"), { color: value })}
           aria-invalid={colorError ? true : undefined} aria-describedby={colorError ? colorErrorId : undefined}
           onChange={value => { setColor(value); setError(undefined); }} />}
         {colorError && <p id={colorErrorId} role="alert" className="text-caption text-error">{colorError}</p>}

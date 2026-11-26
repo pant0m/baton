@@ -135,6 +135,9 @@ test("an out-of-palette stored color is visible and the picker offers 12 colors"
   click(label("recolorStatus", "Review"));
   const dialog = screen.getByRole("dialog");
   expect(within(dialog).getAllByRole("radio")).toHaveLength(12);
-  expect(within(dialog).getByText("#1234AB")).toBeTruthy();
+  expect(within(dialog).getByRole("radio", { name: t("swatchSlate") })).toHaveProperty("value", "#667484");
+  expect(within(dialog).getByRole("status", {
+    name: format(t("swatchCustom"), { color: "#1234AB" }),
+  })).toHaveProperty("textContent", "#1234AB");
   expect(within(dialog).getByRole("button", { name: t("save") })).toHaveProperty("disabled", true);
 });

@@ -10,9 +10,10 @@ export function ColorSwatch({ color, className = "" }: { color: string; classNam
     style={{ backgroundColor: color }} />;
 }
 
-export function ColorSwatchPicker({ label, value, onChange, disabled, ...props }: {
+export function ColorSwatchPicker({ label, value, colorName, onChange, disabled, ...props }: {
   label: string;
   value: string;
+  colorName: (color: string) => string;
   onChange: (color: string) => void;
 } & Pick<ComponentProps<"fieldset">, "disabled" | "aria-describedby" | "aria-invalid">) {
   const name = useId();
@@ -22,7 +23,7 @@ export function ColorSwatchPicker({ label, value, onChange, disabled, ...props }
       <div className="flex flex-wrap gap-2">
         {swatchColors.map(color => (
           <label key={color} className="relative block">
-            <input type="radio" className="peer sr-only" name={name} aria-label={color} value={color}
+            <input type="radio" className="peer sr-only" name={name} aria-label={colorName(color)} value={color}
               checked={value === color} onChange={() => onChange(color)} />
             <ColorSwatch color={color} className="size-8 cursor-pointer peer-checked:ring-2 peer-checked:ring-action
               peer-checked:ring-offset-2 peer-focus-visible:outline-2 peer-focus-visible:outline-offset-4 peer-focus-visible:outline-action
@@ -32,7 +33,7 @@ export function ColorSwatchPicker({ label, value, onChange, disabled, ...props }
       </div>
       <div className="flex items-center gap-2">
         <ColorSwatch color={value} />
-        <output className="text-caption tabular-nums text-muted">{value}</output>
+        <output aria-label={colorName(value)} className="text-caption tabular-nums text-muted">{value}</output>
       </div>
     </fieldset>
   );

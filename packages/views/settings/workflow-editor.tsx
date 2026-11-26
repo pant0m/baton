@@ -200,12 +200,12 @@ function WorkflowForm({ workflow, library, members }: {
   return (
     <>
       <form className="grid gap-5" noValidate onSubmit={event => { event.preventDefault(); void save(); }}>
-        <fieldset disabled={pending} className="grid min-w-0 gap-5">
+        <div className="grid min-w-0 gap-5">
           {!isDefault && <Field label={t("workflowName")} error={fieldError("name")}>
-            {props => <Input {...props} required value={name} onChange={event => editDraft(() => setName(event.target.value))} />}
+            {props => <Input {...props} required disabled={pending} value={name} onChange={event => editDraft(() => setName(event.target.value))} />}
           </Field>}
           <Field label={t("workflowDescription")} error={fieldError("description")}>
-            {props => <Textarea {...props} value={description} onChange={event => editDraft(() => setDescription(event.target.value))} />}
+            {props => <Textarea {...props} disabled={pending} value={description} onChange={event => editDraft(() => setDescription(event.target.value))} />}
           </Field>
           {isDefault ? (
             <>
@@ -214,7 +214,7 @@ function WorkflowForm({ workflow, library, members }: {
             </>
           ) : (
             <>
-              <fieldset className="grid gap-2 rounded-panel border border-divider bg-surface px-4 py-3">
+              <fieldset disabled={pending} className="grid gap-2 rounded-panel border border-divider bg-surface px-4 py-3">
                 <legend className="px-1 font-medium">{t("workflowStatuses")}</legend>
                 {!library.size && <p className="text-muted">{t("statusesEmpty")}</p>}
                 <div className="flex flex-wrap gap-x-5 gap-y-3">
@@ -245,20 +245,20 @@ function WorkflowForm({ workflow, library, members }: {
                     })}
                     renderItem={({ step, label }) => {
                       const next = effectiveNext(defaultSteps, step.statusKey, categories);
-                      return <WorkflowStepFields step={step} name={label} fixed={fixedWorkflowStep(step.statusKey)} members={members}
+                      return <fieldset disabled={pending} className="min-w-0"><WorkflowStepFields step={step} name={label} fixed={fixedWorkflowStep(step.statusKey)} members={members}
                         targets={targets.filter(option => option.value !== step.statusKey)}
                         defaultNextLabel={next ? format(t("workflowDefaultNext"), { name: library.get(next)?.name ?? next }) :
                           t("workflowDefaultNoNext")}
                         error={Object.fromEntries(errors.filter(error => error.statusKey === step.statusKey && error.field)
                           .map(error => [error.field, error.message]))}
                         change={patch => editDraft(() => setDraft(ordered.map(item => item.statusKey === step.statusKey ?
-                          { ...item, ...patch } : item)))} />;
+                          { ...item, ...patch } : item)))} /></fieldset>;
                     }} />
                 </div>
               </div>
             </>
           )}
-        </fieldset>
+        </div>
         {errors.filter(error => !error.field || (isDefault && !["name", "description"].includes(error.field)))
           .map(error => <Callout key={error.message} tone="warning" role="alert">{error.message}</Callout>)}
         <div className="flex flex-wrap items-center gap-3">
