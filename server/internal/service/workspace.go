@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -23,12 +24,13 @@ type CreateWorkspaceInput struct {
 }
 
 type WorkspaceService struct {
-	pool    *pgxpool.Pool
-	queries *db.Queries
+	pool     *pgxpool.Pool
+	queries  *db.Queries
+	statuses *StatusService
 }
 
-func NewWorkspaceService(pool *pgxpool.Pool, queries *db.Queries) *WorkspaceService {
-	return &WorkspaceService{pool: pool, queries: queries}
+func NewWorkspaceService(pool *pgxpool.Pool, queries *db.Queries, now func() time.Time) *WorkspaceService {
+	return &WorkspaceService{pool: pool, queries: queries, statuses: NewStatusService(pool, queries, now, StatusUsage{})}
 }
 
 func (s *WorkspaceService) Create(ctx context.Context, userID uuid.UUID, in CreateWorkspaceInput) (db.Workspace, error) {
@@ -63,6 +65,9 @@ func (s *WorkspaceService) Create(ctx context.Context, userID uuid.UUID, in Crea
 			WorkspaceID: created.ID, UserID: userID, Role: "owner",
 		}); err != nil {
 			return fmt.Errorf("insert owner membership: %w", err)
+		}
+		if err := s.statuses.SeedBuiltins(ctx, tx, created.ID); err != nil {
+			return err
 		}
 		workspace = created
 		return nil

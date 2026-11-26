@@ -4,6 +4,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/cookiejar"
@@ -64,13 +65,21 @@ func verifyLoginCode(t *testing.T, client *http.Client, server *testutil.Server)
 
 func loginClient(t *testing.T, server *testutil.Server) (*http.Client, string) {
 	t.Helper()
+	return loginClientForEmail(t, server, "alice@x.com")
+}
+
+func loginClientForEmail(t *testing.T, server *testutil.Server, email string) (*http.Client, string) {
+	t.Helper()
 	jar, err := cookiejar.New(nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	client := &http.Client{Jar: jar}
-	sendLoginCode(t, server)
-	resp, body := verifyLoginCode(t, client, server)
+	resp, body := authRequest(t, client, server, http.MethodPost, "/api/auth/send-code", fmt.Sprintf(`{"email":%q}`, email), "")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("send-code = %d %s", resp.StatusCode, body)
+	}
+	resp, body = authRequest(t, client, server, http.MethodPost, "/api/auth/verify-code", fmt.Sprintf(`{"email":%q,"code":"888888"}`, email), "")
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("verify-code = %d %s", resp.StatusCode, body)
 	}

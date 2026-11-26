@@ -13,6 +13,7 @@ import (
 
 	"baton/server/internal/config"
 	"baton/server/internal/handler"
+	"baton/server/internal/service"
 	db "baton/server/pkg/db/generated"
 )
 
@@ -48,6 +49,11 @@ func WithConfig(edit func(*config.Config)) Option {
 
 func NewServer(t *testing.T, opts ...Option) *Server {
 	t.Helper()
+	return NewServerWithStatusUsage(t, service.StatusUsage{}, opts...)
+}
+
+func NewServerWithStatusUsage(t *testing.T, usage service.StatusUsage, opts ...Option) *Server {
+	t.Helper()
 	pool := NewDB(t)
 	cfg := config.Config{
 		Env:                 "development",
@@ -59,18 +65,19 @@ func NewServer(t *testing.T, opts ...Option) *Server {
 		AllowSignup:         true,
 		AuthTokenTTL:        720 * time.Hour,
 	}
-	for _, opt := range opts {
-		opt(&cfg)
-	}
 
 	clock := &Clock{now: time.Now().UTC().Truncate(time.Microsecond)}
 	logs := new(LogBuffer)
+	for _, opt := range opts {
+		opt(&cfg)
+	}
 	h := handler.New(handler.Deps{
-		Pool:    pool,
-		Queries: db.New(pool),
-		Config:  cfg,
-		Now:     clock.Now,
-		Logger:  slog.New(slog.NewTextHandler(logs, nil)),
+		Pool:        pool,
+		Queries:     db.New(pool),
+		Config:      cfg,
+		Now:         clock.Now,
+		Logger:      slog.New(slog.NewTextHandler(logs, nil)),
+		StatusUsage: usage,
 	})
 	server := httptest.NewServer(h.Routes())
 	t.Cleanup(server.Close)

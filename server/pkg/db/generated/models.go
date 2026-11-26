@@ -23,6 +23,20 @@ type AccessToken struct {
 	CreatedAt   time.Time          `json:"created_at"`
 }
 
+type IssueStatus struct {
+	ID          uuid.UUID          `json:"id"`
+	WorkspaceID uuid.UUID          `json:"workspace_id"`
+	Key         string             `json:"key"`
+	Name        string             `json:"name"`
+	Category    string             `json:"category"`
+	Color       string             `json:"color"`
+	Position    int32              `json:"position"`
+	IsBuiltin   bool               `json:"is_builtin"`
+	ArchivedAt  pgtype.Timestamptz `json:"archived_at"`
+	CreatedAt   time.Time          `json:"created_at"`
+	UpdatedAt   time.Time          `json:"updated_at"`
+}
+
 type Member struct {
 	ID          uuid.UUID `json:"id"`
 	WorkspaceID uuid.UUID `json:"workspace_id"`

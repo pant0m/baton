@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -25,7 +26,7 @@ func createWorkspaceUser(t *testing.T, q *db.Queries, email string) uuid.UUID {
 func TestCreateWorkspaceMakesCreatorOwner(t *testing.T) {
 	pool := testutil.NewDB(t)
 	q := db.New(pool)
-	workspaces := service.NewWorkspaceService(pool, q)
+	workspaces := service.NewWorkspaceService(pool, q, time.Now)
 	userID := createWorkspaceUser(t, q, email)
 
 	workspace, err := workspaces.Create(t.Context(), userID, service.CreateWorkspaceInput{
@@ -46,7 +47,7 @@ func TestCreateWorkspaceMakesCreatorOwner(t *testing.T) {
 func TestCreateWorkspaceValidatesName(t *testing.T) {
 	pool := testutil.NewDB(t)
 	q := db.New(pool)
-	workspaces := service.NewWorkspaceService(pool, q)
+	workspaces := service.NewWorkspaceService(pool, q, time.Now)
 	userID := createWorkspaceUser(t, q, "name@example.com")
 
 	for _, test := range []struct {
@@ -81,7 +82,7 @@ func TestCreateWorkspaceValidatesName(t *testing.T) {
 func TestCreateWorkspaceKeepsGivenPrefix(t *testing.T) {
 	pool := testutil.NewDB(t)
 	q := db.New(pool)
-	workspaces := service.NewWorkspaceService(pool, q)
+	workspaces := service.NewWorkspaceService(pool, q, time.Now)
 	userID := createWorkspaceUser(t, q, email)
 
 	workspace, err := workspaces.Create(t.Context(), userID, service.CreateWorkspaceInput{
@@ -102,7 +103,7 @@ func TestCreateWorkspaceKeepsGivenPrefix(t *testing.T) {
 func TestCreateWorkspaceRejectsTakenSlug(t *testing.T) {
 	pool := testutil.NewDB(t)
 	q := db.New(pool)
-	workspaces := service.NewWorkspaceService(pool, q)
+	workspaces := service.NewWorkspaceService(pool, q, time.Now)
 	userID := createWorkspaceUser(t, q, email)
 
 	input := service.CreateWorkspaceInput{Name: "Acme", Slug: "acme"}
@@ -124,7 +125,7 @@ func TestCreateWorkspaceRejectsTakenSlug(t *testing.T) {
 func TestConcurrentCreateWithSameSlug(t *testing.T) {
 	pool := testutil.NewDB(t)
 	q := db.New(pool)
-	workspaces := service.NewWorkspaceService(pool, q)
+	workspaces := service.NewWorkspaceService(pool, q, time.Now)
 	input := service.CreateWorkspaceInput{Name: "Acme", Slug: "acme"}
 
 	const attempts = 8
@@ -172,7 +173,7 @@ func TestConcurrentCreateWithSameSlug(t *testing.T) {
 func TestGetForMemberReturnsErrNotMember(t *testing.T) {
 	pool := testutil.NewDB(t)
 	q := db.New(pool)
-	workspaces := service.NewWorkspaceService(pool, q)
+	workspaces := service.NewWorkspaceService(pool, q, time.Now)
 	userID := createWorkspaceUser(t, q, "member@example.com")
 	otherUserID := createWorkspaceUser(t, q, "other@example.com")
 	workspace, err := workspaces.Create(t.Context(), otherUserID, service.CreateWorkspaceInput{Name: "Acme", Slug: "acme"})
@@ -191,7 +192,7 @@ func TestGetForMemberReturnsErrNotMember(t *testing.T) {
 func TestUserCanOwnSeveralWorkspaces(t *testing.T) {
 	pool := testutil.NewDB(t)
 	q := db.New(pool)
-	workspaces := service.NewWorkspaceService(pool, q)
+	workspaces := service.NewWorkspaceService(pool, q, time.Now)
 	userID := createWorkspaceUser(t, q, email)
 
 	wantIDs := make(map[uuid.UUID]bool)

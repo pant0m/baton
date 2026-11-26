@@ -16,11 +16,12 @@ import (
 )
 
 type Deps struct {
-	Pool    *pgxpool.Pool
-	Queries *db.Queries
-	Config  config.Config
-	Now     func() time.Time
-	Logger  *slog.Logger
+	Pool        *pgxpool.Pool
+	Queries     *db.Queries
+	Config      config.Config
+	Now         func() time.Time
+	Logger      *slog.Logger
+	StatusUsage service.StatusUsage
 }
 
 type Handler struct {
@@ -28,14 +29,16 @@ type Handler struct {
 	account    *service.AccountService
 	workspaces *service.WorkspaceService
 	tokens     *service.TokenService
+	statuses   *service.StatusService
 }
 
 func New(deps Deps) *Handler {
 	return &Handler{
 		deps:       deps,
 		account:    service.NewAccountService(deps.Pool, deps.Queries, deps.Config, deps.Now, deps.Logger),
-		workspaces: service.NewWorkspaceService(deps.Pool, deps.Queries),
+		workspaces: service.NewWorkspaceService(deps.Pool, deps.Queries, deps.Now),
 		tokens:     service.NewTokenService(deps.Queries, deps.Now),
+		statuses:   service.NewStatusService(deps.Pool, deps.Queries, deps.Now, deps.StatusUsage),
 	}
 }
 
@@ -77,6 +80,12 @@ func (h *Handler) Routes() http.Handler {
 				Logger:     h.deps.Logger,
 			}))
 			scoped.Get("/api/workspace", h.getWorkspace)
+			scoped.Get("/api/statuses", h.listStatuses)
+			writes := scoped.With(requireStatusWriter)
+			writes.Post("/api/statuses", h.createStatus)
+			writes.Patch("/api/statuses/{key}", h.updateStatus)
+			writes.Put("/api/statuses/order", h.reorderStatuses)
+			writes.Delete("/api/statuses/{key}", h.archiveStatus)
 		})
 	})
 	return router
