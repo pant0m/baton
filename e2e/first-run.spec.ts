@@ -1,0 +1,99 @@
+import { expect, test } from "@playwright/test";
+import { t } from "../packages/views/i18n";
+import { account, createWorkspace, signUp, verifyEmail } from "./support/browser";
+
+test("first run creates a workspace, logs out, and returns to it on login", async ({ page }) => {
+  const workspace = account();
+  const workspacePath = `/${workspace.slug}`;
+  await page.goto("/");
+  await expect(page).toHaveURL("/login?next=%2F");
+  await verifyEmail(page, workspace.email);
+  await createWorkspace(page, workspace);
+
+  await page.getByRole("button", { name: t("logout") }).click();
+  await expect(page).toHaveURL("/login");
+  await verifyEmail(page, workspace.email);
+  await expect(page).toHaveURL(workspacePath);
+  await expect(page.getByText(t("workspaceEmpty"))).toBeVisible();
+
+  await page.getByRole("button", { name: t("logout") }).click();
+  await expect(page).toHaveURL("/login");
+  const settingsPath = `${workspacePath}/settings/tokens?from=e2e`;
+  await page.goto(settingsPath);
+  await expect(page).toHaveURL(`/login?next=${encodeURIComponent(settingsPath)}`);
+  await verifyEmail(page, workspace.email);
+  await expect(page).toHaveURL(settingsPath);
+  await expect(page.getByRole("heading", { name: t("tokens"), exact: true })).toBeVisible();
+});
+
+test("a wrong code shows the generic error and stays on login", async ({ page }) => {
+  await page.goto("/login");
+  await verifyEmail(page, account().email, "000000");
+  await expect(page.getByRole("main").getByRole("alert")).toHaveText(t("errorInvalidCode"));
+  await expect(page.getByLabel(t("verificationCode"), { exact: true }))
+    .toHaveAccessibleDescription(t("errorInvalidCode"));
+  await expect(page).toHaveURL("/login");
+});
+
+test("an unknown workspace slug shows the not-found message", async ({ page }) => {
+  await signUp(page, account());
+  await page.goto(`/${account().slug}`);
+  await expect(page.getByText(t("workspaceNotFound"))).toBeVisible();
+});
+
+test("a taken slug shows an error associated with the slug field", async ({ page, browser, baseURL }) => {
+  const owner = account();
+  await signUp(page, owner);
+  const other = await browser.newContext({ baseURL });
+  try {
+    const signup = await other.newPage();
+    await signup.goto("/login");
+    await verifyEmail(signup, account().email);
+    await signup.getByLabel(t("workspaceName"), { exact: true }).fill("Another workspace");
+    const slug = signup.getByLabel(t("slug"), { exact: true });
+    await slug.fill(owner.slug);
+    await signup.getByRole("button", { name: t("createWorkspace"), exact: true }).click();
+    await expect(slug).toHaveAccessibleDescription(t("errorSlugTaken"));
+    await expect(signup).toHaveURL("/onboarding");
+  } finally {
+    await other.close();
+  }
+});
+
+test("a created API token is listed, shown in full only once, and can be revoked", async ({ page }) => {
+  await signUp(page, account());
+  await page.getByRole("link", { name: t("tokens") }).click();
+  await expect(page.getByText(t("tokensEmpty"))).toBeVisible();
+  await page.getByRole("button", { name: t("newToken") }).click();
+  const name = "Browser smoke token";
+  await page.getByRole("dialog").getByLabel(t("tokenName")).fill(name);
+  await page.getByRole("button", { name: t("createToken"), exact: true }).click();
+
+  const created = page.getByRole("dialog", { name: t("tokenCreated") });
+  const plaintext = /bat_[0-9a-f]{40}/;
+  await expect(created.getByText(plaintext)).toBeVisible();
+  await expect(created.getByText(t("tokenOnce"))).toBeVisible();
+  await created.getByRole("button", { name: t("close"), exact: true }).click();
+  await expect(created).toHaveCount(0);
+  const row = page.getByRole("row").filter({ has: page.getByRole("rowheader", { name, exact: true }) });
+  await expect(row).toBeVisible();
+  await expect(page.getByText(plaintext)).toHaveCount(0);
+
+  await page.reload();
+  await expect(row).toBeVisible();
+  await expect(page.getByText(plaintext)).toHaveCount(0);
+  await row.getByRole("button", { name: t("revokeToken") }).click();
+  await page.getByRole("dialog", { name: t("confirmRevoke") })
+    .getByRole("button", { name: t("confirmRevoke"), exact: true }).click();
+  await expect(row).toHaveCount(0);
+  await expect(page.getByText(t("tokensEmpty"))).toBeVisible();
+});
+
+for (const path of ["/login", "/cli-auth"]) {
+  test(`${path} cannot be framed`, async ({ request }) => {
+    const response = await request.get(path);
+    expect(response.ok()).toBe(true);
+    expect(response.headers()["content-security-policy"]).toBe("frame-ancestors 'none'");
+    expect(response.headers()["x-frame-options"]).toBe("DENY");
+  });
+}

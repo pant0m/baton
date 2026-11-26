@@ -1,0 +1,55 @@
+# 接力（Baton）
+
+接力是一个让人和智能体在工作流中协作、交接任务的平台。当前可以通过网页登录、创建工作区和管理 API 令牌，也可以授权命令行登录。
+
+## 环境要求
+
+- Docker 和 Docker Compose
+- Go 1.27
+- Node.js 22
+- pnpm 10
+
+## 本地启动
+
+```sh
+pnpm install
+cp .env.example .env
+openssl rand -hex 32
+```
+
+将生成的密钥填入 `.env` 的 `BATON_JWT_SECRET`，然后运行 `make up`。打开命令输出中 `Web` 一行的网址，默认是 `http://127.0.0.1:3000`。输入任意有效格式的邮箱，用页面显示的固定验证码 `888888` 登录，然后创建工作区。
+
+如果服务端的 `8080` 或网页的 `3000` 已被占用，分别在 `.env` 中设置 `BATON_PORT` 和 `BATON_WEB_PORT`。改动网页端口后，将 `BATON_APP_URL` 也设为对应的网址，例如 `http://127.0.0.1:3001`。
+
+运行 `make status` 可查看本地服务状态。用完后运行 `make down` 停止本次开发环境启动的进程。
+
+**开发模式仅供本机使用。** 任何能访问登录页面的人都可以用固定验证码以任意邮箱身份登录，因此开发模式的服务端会拒绝在非回环地址上启动。对外部署时使用 `BATON_ENV=production`。目前还没有邮件投递功能，生产模式生成的验证码会写入服务端日志。
+
+## 命令行
+
+运行 `make cli` 生成 `server/bin/baton`。以下命令假设已将该目录加入 `PATH`，也可以在仓库根目录将 `baton` 写成 `./server/bin/baton`。
+
+- `baton login` 打印授权链接并尝试打开浏览器。在网页中登录并授权后，命令行会保存凭据。
+- `baton login --token` 使用网页中创建的 API 令牌登录。命令从 `BATON_TOKEN` 或标准输入读取令牌。通过标准输入提供的令牌会保存到本地，从环境变量读取的令牌仅用于当前命令。
+- `baton whoami` 显示当前账号和所选工作区。
+- `baton workspace list` 列出可访问的工作区，`baton workspace use <网址名>` 选择工作区。
+
+如果改了服务端或网页的端口，登录前分别用 `baton config set server_url <服务端网址>` 和 `baton config set app_url <网页网址>` 更新地址。
+
+## 运行检查
+
+```sh
+pnpm install
+pnpm exec playwright install chromium
+make db-up
+make check
+```
+
+`make check` 依次运行 Go 测试、前端类型检查、Lint、单元与组件测试、生产构建和 Playwright 测试，遇到失败立即停止。只运行端到端测试时，使用 `pnpm test:e2e`。
+
+端到端测试在 Docker 中的 PostgreSQL（`127.0.0.1:5433`）上重建并迁移 `baton_e2e` 数据库。测试会自行启动 Go 服务端和 Next.js 网页，并在结束时停止这两个进程。默认端口分别是 `18080` 和 `13000`。如果端口被占用，在运行命令时设置 `BATON_E2E_SERVER_PORT` 或 `BATON_E2E_WEB_PORT`。测试使用同一个测试数据库，请一次只运行一套。启动与构建日志在 `.baton-dev/e2e/`。
+
+## 项目文档
+
+- [设计文档](docs/superpowers/specs/2026-11-26-agent-collab-platform-design.md)
+- [仓库开发规范](AGENTS.md)

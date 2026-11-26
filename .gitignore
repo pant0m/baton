@@ -11,3 +11,5 @@ server/bin/
 /server/server
 .baton-dev/
 *.log
+test-results/
+playwright-report/

@@ -12,10 +12,12 @@
     "test": "pnpm test:lint-rules && turbo run test",
     "build": "turbo run build",
     "dev:web": "turbo run dev --filter @baton/web",
+    "test:e2e": "playwright test",
     "test:lint-rules": "node --test scripts/eslint-boundaries.test.mjs"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
+    "@playwright/test": "1.65.1",
     "@types/node": "22.20.7",
     "eslint": "10.15.0",
     "turbo": "2.11.13",
