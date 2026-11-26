@@ -10,6 +10,7 @@ coverage/
 server/bin/
 /server/server
 .baton-dev/
+.baton-e2e/
 *.log
 test-results/
 playwright-report/

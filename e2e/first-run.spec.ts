@@ -13,8 +13,8 @@ test("first run creates a workspace, logs out, and returns to it on login", asyn
   await page.getByRole("button", { name: t("logout") }).click();
   await expect(page).toHaveURL("/login");
   await verifyEmail(page, workspace.email);
-  await expect(page).toHaveURL(workspacePath);
-  await expect(page.getByText(t("workspaceEmpty"))).toBeVisible();
+  await expect(page).toHaveURL(`${workspacePath}/issues`);
+  await expect(page.getByRole("button", { name: t("issueBoardView"), exact: true })).toHaveAttribute("aria-pressed", "true");
 
   await page.getByRole("button", { name: t("logout") }).click();
   await expect(page).toHaveURL("/login");
@@ -66,8 +66,9 @@ test("a created API token is listed, shown in full only once, and can be revoked
   await expect(page.getByText(t("tokensEmpty"))).toBeVisible();
   await page.getByRole("button", { name: t("newToken") }).click();
   const name = "Browser smoke token";
-  await page.getByRole("dialog").getByLabel(t("tokenName")).fill(name);
-  await page.getByRole("button", { name: t("createToken"), exact: true }).click();
+  const form = page.getByRole("dialog");
+  await form.getByLabel(t("tokenName")).fill(name);
+  await form.getByRole("button", { name: t("createToken"), exact: true }).click();
 
   const created = page.getByRole("dialog", { name: t("tokenCreated") });
   const plaintext = /bat_[0-9a-f]{40}/;

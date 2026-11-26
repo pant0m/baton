@@ -1,8 +1,9 @@
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { closeSync, mkdirSync, openSync } from "node:fs";
+import { closeSync, mkdirSync, mkdtempSync, openSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
 import { createServer } from "node:net";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
@@ -11,7 +12,7 @@ import { host, port, serverPort, serverUrl, webPort, webUrl } from "./ports";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
 const web = resolve(root, "apps/web");
-const logs = resolve(root, ".baton-dev/e2e");
+const logs = resolve(root, ".baton-e2e");
 function databaseURLs() {
   let configured: URL | undefined;
   if (process.env.BATON_DATABASE_URL) {
@@ -122,13 +123,17 @@ export default async function setup() {
   const serverDir = join(root, "server");
   const serverBinary = join(logs, "server");
   const cleanEnv = childEnv();
+  const next = createRequire(join(web, "package.json")).resolve("next/dist/bin/next");
+  const runtime = mkdtempSync(join(tmpdir(), "baton-e2e-"));
   const serverEnv = {
     ...cleanEnv,
     BATON_DATABASE_URL: database.test,
+    BATON_STORAGE_DIR: join(runtime, "storage"),
     BATON_ENV: "development",
     BATON_HOST: host,
     BATON_PORT: String(serverPort),
     BATON_APP_URL: webUrl,
+    BATON_ALLOWED_ORIGINS: "",
     BATON_JWT_SECRET: randomBytes(32).toString("hex"),
     BATON_DEV_VERIFICATION_CODE: "888888",
     BATON_ALLOW_SIGNUP: "true",
@@ -136,29 +141,66 @@ export default async function setup() {
     BATON_ALLOWED_EMAIL_DOMAINS: "",
     BATON_AUTH_TOKEN_TTL: "720h",
   };
-  const webEnv = { ...cleanEnv, NODE_ENV: "production", BATON_API_URL: serverUrl };
-  const next = createRequire(join(web, "package.json")).resolve("next/dist/bin/next");
+  const webEnv = {
+    ...cleanEnv, NODE_ENV: "production", BATON_API_URL: serverUrl, NEXT_PUBLIC_BATON_REALTIME_URL: "",
+  };
 
-  run("database", go, ["run", "../e2e/support/reset-db.go"], serverDir, {
-    ...cleanEnv, BATON_DATABASE_URL: database.admin,
+  let server: ReturnType<typeof start> | undefined;
+  let site: ReturnType<typeof start> | undefined;
+  const startServer = async () => {
+    server = start("server", serverBinary, [], serverDir, serverEnv);
+    await ready(server, `${serverUrl}/health`);
+  };
+  const stopServer = async () => {
+    if (!server) return;
+    await stop(server.child);
+    server = undefined;
+  };
+  const control = createServer({ allowHalfOpen: true }, socket => {
+    socket.setEncoding("utf8");
+    let command = "";
+    socket.on("data", chunk => { command += chunk; });
+    socket.on("error", () => socket.destroy());
+    socket.on("end", async () => {
+      try {
+        if (command === "stop") await stopServer();
+        else if (command === "start" && !server) await startServer();
+        else throw new Error("Invalid server lifecycle command");
+        socket.end("ok");
+      } catch {
+        socket.end("failed");
+      }
+    });
   });
-  run("migrate", go, ["run", "./cmd/migrate", "up"], serverDir, serverEnv);
-  run("build-server", go, ["build", "-o", serverBinary, "./cmd/server"], serverDir, cleanEnv);
-  run("build-cli", go, ["build", "-o", "bin/baton", "./cmd/baton"], serverDir, cleanEnv);
-  run("build-web", process.execPath, [next, "build"], web, webEnv);
-
-  const children: ChildProcess[] = [];
   const teardown = async () => {
-    await Promise.all(children.map(stop));
+    try {
+      if (control.listening) {
+        await new Promise<void>(resolve => control.close(() => resolve()));
+      }
+      await Promise.all([stopServer(), site && stop(site.child)]);
+    } finally {
+      rmSync(runtime, { recursive: true, force: true });
+    }
   };
   try {
-    const server = start("server", serverBinary, [], serverDir, serverEnv);
-    children.push(server.child);
-    await ready(server, `${serverUrl}/health`);
+    run("database", go, ["run", "../e2e/support/reset-db.go"], serverDir, {
+      ...cleanEnv, BATON_DATABASE_URL: database.admin,
+    });
+    run("migrate", go, ["run", "./cmd/migrate", "up"], serverDir, serverEnv);
+    run("build-server", go, ["build", "-o", serverBinary, "./cmd/server"], serverDir, cleanEnv);
+    run("build-cli", go, ["build", "-o", "bin/baton", "./cmd/baton"], serverDir, cleanEnv);
+    run("build-web", process.execPath, [next, "build"], web, webEnv);
 
-    const site = start("web", process.execPath, [next, "start", "--hostname", host, "--port", String(webPort)], web, webEnv);
-    children.push(site.child);
+    await startServer();
+    site = start("web", process.execPath, [next, "start", "--hostname", host, "--port", String(webPort)], web, webEnv);
     await ready(site, webUrl);
+
+    const socketPath = join(runtime, "ctl");
+    await new Promise<void>((resolve, reject) => {
+      control.once("error", reject);
+      control.listen(socketPath, resolve);
+    });
+    process.env.BATON_E2E_CONTROL = socketPath;
   } catch (cause) {
     await teardown();
     throw cause;

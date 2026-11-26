@@ -24,7 +24,7 @@ export async function createWorkspace(page: Page, workspace: ReturnType<typeof a
   await expect(page.getByLabel(t("issuePrefix"), { exact: true })).toHaveValue("ACM");
   await page.getByLabel(t("slug"), { exact: true }).fill(workspace.slug);
   await page.getByRole("button", { name: t("createWorkspace"), exact: true }).click();
-  await expect(page).toHaveURL(`/${workspace.slug}`);
+  await expect(page).toHaveURL(`/${workspace.slug}/issues`);
   await expect(page.getByRole("complementary").getByText(workspace.name, { exact: true })).toBeVisible();
 }
 
