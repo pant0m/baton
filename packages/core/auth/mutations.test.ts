@@ -133,14 +133,17 @@ test("verify moves a mounted me observer from 401 to signed in", async () => {
   }
 });
 
-test("logout clears stale data from a mounted disabled observer", async () => {
-  const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(new Response(null, { status: 204 }));
+test.each(["logout", "verify"] as const)("%s clears stale data from a mounted disabled observer", async (operation) => {
+  const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(operation === "logout"
+    ? new Response(null, { status: 204 })
+    : Response.json({ user: nextUser, is_new: false }));
   const api = createApiClient({ baseUrl: "https://baton.test", fetch });
   const observer = new QueryObserver(queryClient, { ...meQueryOptions(api), enabled: false });
   const unsubscribe = observer.subscribe(() => {});
   try {
     expect(observer.getCurrentResult().data).toEqual(previousMe);
-    await useLogoutMutation(api).mutateAsync();
+    if (operation === "logout") await useLogoutMutation(api).mutateAsync();
+    else await useVerifyCodeMutation(api).mutateAsync(verification);
     expect(observer.getCurrentResult().data).toBeUndefined();
     expect(fetch).toHaveBeenCalledTimes(1);
   } finally {

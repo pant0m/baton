@@ -63,7 +63,6 @@ function WorkspaceForm({ user }: { user: User }) {
         }
       }
       setErrors({ [field]: errorMessage(cause) });
-    } finally {
       setPending(false);
     }
   }

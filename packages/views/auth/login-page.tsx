@@ -25,7 +25,8 @@ export function LoginPage() {
   const [code, setCode] = useState("");
   const [sent, setSent] = useState<SendCodeResult | null>(null);
   const [error, setError] = useState<{ message: string; field?: "email" | "code" }>();
-  const busy = sendCode.isPending || verifyCode.isPending;
+  const verifying = verifyCode.isPending || verifyCode.isSuccess;
+  const busy = sendCode.isPending || verifying;
 
   function showError(cause: unknown) {
     let field: "email" | "code" | undefined;
@@ -79,7 +80,7 @@ export function LoginPage() {
                 pattern="[0-9]{6}" maxLength={6} disabled={busy} value={code}
                 onChange={(event) => { setCode(event.target.value); setError(undefined); }} />}
             </Field>
-            <Button type="submit" loading={verifyCode.isPending} disabled={busy}>{t("verifyCode")}</Button>
+            <Button type="submit" loading={verifying} disabled={busy}>{t("verifyCode")}</Button>
             <div className="flex flex-wrap justify-between gap-1">
               <Button variant="ghost" disabled={busy} onClick={() => { setSent(null); setError(undefined); }}>
                 {t("changeEmail")}

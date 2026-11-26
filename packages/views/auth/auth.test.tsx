@@ -44,7 +44,11 @@ test.each([
   fill(t("verificationCode"), "888888");
   click(t("verifyCode"));
   await waitFor(() => expect(navigation.replace).toHaveBeenCalledWith(destination));
-  expect(api.verifyCode).toHaveBeenCalledWith(me.user.email, "888888");
+  const button = screen.getByRole("button", { name: t("verifyCode") });
+  expect(button).toHaveProperty("disabled", true);
+  expect(button.getAttribute("aria-busy")).toBe("true");
+  click(t("verifyCode"));
+  expect(api.verifyCode).toHaveBeenCalledExactlyOnceWith(me.user.email, "888888");
 });
 
 test("401 shows one generic error and re-enables the button", async () => {

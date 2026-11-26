@@ -35,7 +35,7 @@ export function AuthGuard({ children }: { children: ReactNode }) {
   if (me.isPending || unauthorized || logout.isSuccess) {
     return <main className="px-6 py-12 text-center text-muted" role="status">{t("loading")}</main>;
   }
-  if (me.isError) {
+  if (me.data === undefined) {
     return (
       <main className="mx-auto grid max-w-md justify-items-start gap-3 px-5 py-12">
         <Callout tone="warning" role="alert">{errorMessage(me.error)}</Callout>

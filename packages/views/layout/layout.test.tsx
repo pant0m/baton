@@ -1,8 +1,9 @@
 import { ApiError, getCurrentWorkspaceId, getCurrentWorkspaceSlug } from "@baton/core";
-import { screen, waitFor } from "@testing-library/react";
+import { act, screen, waitFor } from "@testing-library/react";
+import { useState } from "react";
 import { expect, test, vi } from "vitest";
 import { t } from "../i18n";
-import { click, me, setup, workspace } from "../test-support";
+import { click, fill, me, setup, workspace } from "../test-support";
 import { AppShell } from "./app-shell";
 import { AuthGuard } from "./auth-guard";
 import { RootRedirect } from "./root-redirect";
@@ -22,11 +23,45 @@ test("auth guard shows retry on a 500 and retries on click", async () => {
   const getMe = vi.fn().mockRejectedValue(new ApiError("private", { status: 500, code: "internal" }));
   setup(<AuthGuard>content</AuthGuard>, { api: { getMe } });
   await screen.findByRole("alert");
+  expect(screen.queryByText("content")).toBeNull();
   expect(getMe).toHaveBeenCalledTimes(3);
   getMe.mockResolvedValueOnce(me);
   click(t("retry"));
   await screen.findByText("content");
   expect(getMe).toHaveBeenCalledTimes(4);
+});
+
+function Draft() {
+  const [draft, setDraft] = useState("");
+  return <input aria-label="Draft" value={draft} onChange={(event) => setDraft(event.target.value)} />;
+}
+
+test.each([500, 401])("auth guard handles a background me refetch returning %s", async (status) => {
+  const getMe = vi.fn().mockResolvedValue(me);
+  const { client, navigation } = setup(<AuthGuard><Draft /></AuthGuard>, {
+    api: { getMe },
+    staleTime: 0,
+    navigation: { pathname: "/acme-inc" },
+  });
+  const input = await screen.findByLabelText("Draft");
+  fill("Draft", "unfinished");
+  getMe.mockRejectedValue(new ApiError("private", { status, code: status === 401 ? "unauthorized" : "internal" }));
+  await act(async () => {
+    await client.refetchQueries({ queryKey: ["me"] });
+    // React Query schedules observer notifications after the refetch resolves.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  expect(getMe).toHaveBeenCalledTimes(status === 401 ? 2 : 4);
+
+  if (status === 401) {
+    await waitFor(() => expect(navigation.replace).toHaveBeenCalledExactlyOnceWith("/login?next=%2Facme-inc"));
+    expect(screen.queryByLabelText("Draft")).toBeNull();
+  } else {
+    expect(screen.getByLabelText("Draft")).toBe(input);
+    expect(input).toHaveProperty("value", "unfinished");
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(navigation.replace).not.toHaveBeenCalled();
+  }
 });
 
 test("root redirect goes to /onboarding when there are no workspaces", async () => {

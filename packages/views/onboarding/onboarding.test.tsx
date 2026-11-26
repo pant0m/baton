@@ -65,7 +65,11 @@ test("success updates the name first when it changed, then navigates to /<slug>"
   click(t("createWorkspace"));
   await waitFor(() => expect(navigation.replace).toHaveBeenCalledWith("/acme-inc"));
   expect(api.updateName).toHaveBeenCalledWith("Alice Doe");
-  expect(api.createWorkspace).toHaveBeenCalledWith({ name: "Acme Inc", slug: "acme-inc", issuePrefix: "ACM" });
+  const button = screen.getByRole("button", { name: t("createWorkspace") });
+  expect(button).toHaveProperty("disabled", true);
+  expect(button.getAttribute("aria-busy")).toBe("true");
+  click(t("createWorkspace"));
+  expect(api.createWorkspace).toHaveBeenCalledExactlyOnceWith({ name: "Acme Inc", slug: "acme-inc", issuePrefix: "ACM" });
   expect(vi.mocked(api.updateName).mock.invocationCallOrder[0])
     .toBeLessThan(vi.mocked(api.createWorkspace).mock.invocationCallOrder[0]!);
 });

@@ -22,6 +22,7 @@ export function setup(children: ReactNode, options: {
   navigation?: Partial<NavigationAdapter>;
   lastSlug?: string;
   cachedMe?: Me;
+  staleTime?: number;
 } = {}) {
   const api = {
     sendCode: vi.fn<ApiClient["sendCode"]>().mockResolvedValue({ devCode: null, expiresIn: 300 }),
@@ -40,7 +41,7 @@ export function setup(children: ReactNode, options: {
     ...options.navigation,
   };
   const client = new QueryClient({
-    defaultOptions: { queries: { retry: false, retryDelay: 0, staleTime: Infinity }, mutations: { retry: false } },
+    defaultOptions: { queries: { retry: false, retryDelay: 0, staleTime: options.staleTime ?? Infinity }, mutations: { retry: false } },
   });
   if (options.cachedMe) client.setQueryData(["me"], options.cachedMe);
   const store = createLastWorkspaceStore(createMemoryStorage());
