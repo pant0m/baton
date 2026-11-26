@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/url"
 	"slices"
@@ -84,8 +85,31 @@ func (h *Handler) realtimeOriginAllowed(r *http.Request) bool {
 		_, bearer := middleware.AccessTokenFrom(r.Context())
 		return bearer
 	}
-	return len(origins) == 1 && (origins[0] == config.Origin(h.deps.Config.AppURL) ||
-		slices.Contains(h.deps.Config.AllowedOrigins, origins[0]))
+	if len(origins) != 1 {
+		return false
+	}
+	cfg := h.deps.Config
+	app := cfg.AppURL
+	if origins[0] == config.Origin(app) || slices.Contains(cfg.AllowedOrigins, origins[0]) {
+		return true
+	}
+	if cfg.Env != "development" {
+		return false
+	}
+	host := app.Hostname()
+	switch host {
+	case "localhost":
+		host = "127.0.0.1"
+	case "127.0.0.1":
+		host = "localhost"
+	default:
+		return false
+	}
+	if port := app.Port(); port != "" {
+		host = net.JoinHostPort(host, port)
+	}
+	app.Host = host
+	return origins[0] == config.Origin(app)
 }
 
 type realtimePublisher struct {
