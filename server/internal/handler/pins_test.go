@@ -216,12 +216,14 @@ func TestPinLimit(t *testing.T) {
 	memberPins := pinFixture{member}
 	pin := memberPins.create(t, "issue", issue["id"])
 	assertPinOrder(t, memberPins.list(t), pin["id"])
+	issueField(t, pin, "position", "0")
 
 	other := issueFixture{projectFixture{f.server, f.client, f.csrf, f.otherWorkspace(t)}}
 	_, otherIssue := other.create(t, `{"title":"Another workspace"}`)
 	otherPins := pinFixture{other.projectFixture}
 	pin = otherPins.create(t, "issue", otherIssue["id"])
 	assertPinOrder(t, otherPins.list(t), pin["id"])
+	issueField(t, pin, "position", "0")
 	assertPinOrder(t, pins.list(t), ids...)
 }
 

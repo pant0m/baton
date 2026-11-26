@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 
 	"github.com/spf13/cobra"
 )
@@ -17,8 +18,10 @@ type commentRow struct {
 	Body      string
 }
 
-func (comment commentRow) cells() []string {
-	return []string{comment.ID, comment.Author.label(), comment.ReplyToID, comment.Body}
+func printCommentTable(cmd *cobra.Command, rows []commentRow, names memberNames) error {
+	return printTable(cmd, commentColumns, rows, func(comment commentRow) []string {
+		return []string{comment.ID, names.label(comment.Author), comment.ReplyToID, comment.Body}
+	})
 }
 
 func commentCommand(deps Deps) *cobra.Command {
@@ -44,7 +47,9 @@ func commentCommand(deps Deps) *cobra.Command {
 			if err := client.Do(cmd.Context(), http.MethodPost, issuePath(args[0])+"/comments", input, &comment); err != nil {
 				return err
 			}
-			return printResource(cmd, client, comment, tablePrinter[commentRow](cmd, commentColumns))
+			return printResource(cmd, client, comment, func(rows []commentRow) error {
+				return printCommentTable(cmd, rows, nil)
+			})
 		},
 	}
 	add.Flags().String("body", "", "Comment body")
@@ -66,7 +71,15 @@ func commentCommand(deps Deps) *cobra.Command {
 			if err := client.do(cmd.Context(), http.MethodGet, issuePath(args[0])+"/comments", nil, &result, &headers); err != nil {
 				return err
 			}
-			if err := printCollection(cmd, client, result.Comments, tablePrinter[commentRow](cmd, commentColumns)); err != nil {
+			if err := printCollection(cmd, client, result.Comments, func(rows []commentRow) error {
+				var names memberNames
+				if slices.ContainsFunc(rows, func(comment commentRow) bool {
+					return comment.Author != nil && comment.Author.Type == "member"
+				}) {
+					names = client.loadMemberNames(cmd.Context())
+				}
+				return printCommentTable(cmd, rows, names)
+			}); err != nil {
 				return err
 			}
 			if headers.Get("X-Baton-Truncated") == "true" {

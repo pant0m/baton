@@ -80,10 +80,6 @@ func printJSON(cmd *cobra.Command, client *Client, payload json.RawMessage) erro
 			continue
 		}
 		end := int(decoder.InputOffset())
-		// A string followed by a colon is an object key.
-		if rest := bytes.TrimLeft(payload[end:], " \t\r\n"); len(rest) > 0 && rest[0] == ':' {
-			continue
-		}
 		if replacement := client.redact(value); replacement != value {
 			start += bytes.IndexByte(payload[start:end], '"')
 			encoded, _ := json.Marshal(replacement)
@@ -110,14 +106,20 @@ var terminalEscape = regexp.MustCompile(
 		`(?:\x1b[PX^_]|[\x{0090}\x{0098}\x{009e}\x{009f}])[^\x1b\x{009c}]*(?:\x1b\\|\x{009c})|` +
 		`\x1b[ -/]*[0-~]`)
 
+var terminalWhitespace = strings.NewReplacer(
+	"\r\n", " ", "\r", " ", "\n", " ", "\t", " ",
+	"\v", " ", "\f", " ", "\u0085", " ", "\u2028", " ", "\u2029", " ",
+)
+
 func terminalText(value string) string {
-	return stripTerminalControls(terminalEscape.ReplaceAllString(value, ""))
+	value = terminalEscape.ReplaceAllString(value, "")
+	return stripTerminalControls(terminalWhitespace.Replace(value))
 }
 
 func stripTerminalControls(value string) string {
 	return strings.Map(func(r rune) rune {
 		switch r {
-		case '\u061c', '\u200e', '\u200f', '\u2028', '\u2029',
+		case '\u061c', '\u200e', '\u200f',
 			'\u202a', '\u202b', '\u202c', '\u202d', '\u202e',
 			'\u2066', '\u2067', '\u2068', '\u2069':
 			return -1
@@ -129,11 +131,8 @@ func stripTerminalControls(value string) string {
 	}, value)
 }
 
-var cellWhitespace = strings.NewReplacer("\r\n", " ", "\r", " ", "\n", " ", "\t", " ")
-
 func tableText(value string) string {
-	value = terminalEscape.ReplaceAllString(value, "")
-	return tokenPattern.ReplaceAllString(stripTerminalControls(cellWhitespace.Replace(value)), "[redacted]")
+	return tokenPattern.ReplaceAllString(terminalText(value), "[redacted]")
 }
 
 func displayWidth(value string) int {

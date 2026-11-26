@@ -219,7 +219,7 @@ func TestWorkspaceUseSanitizesAvailableSlugsOnStderr(t *testing.T) {
 	server := profileServer(t, testToken, response, nil)
 	writeTestConfig(t, path, Config{ServerURL: server, Token: testToken})
 	stdout, stderr, err := runIssueCLI(t, "", "workspace", "use", "missing")
-	if err == nil || stdout != "" || stderr != "unknown workspace. Available slugs: alpha, beta\n" {
+	if err == nil || stdout != "" || stderr != "unknown workspace. Available slugs: alpha, be  ta\n" {
 		t.Fatalf("workspace use = %q, %q, %v", stdout, stderr, err)
 	}
 }

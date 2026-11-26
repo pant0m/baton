@@ -51,25 +51,28 @@ func (names memberNames) label(person *apiPerson) string {
 	return person.label()
 }
 
+func (c *Client) loadMemberNames(ctx context.Context) memberNames {
+	var result struct {
+		Members []struct {
+			UserID string `json:"user_id"`
+			Name   string
+		}
+	}
+	if err := c.Do(ctx, http.MethodGet, "/api/members", nil, &result); err != nil {
+		return nil
+	}
+	names := make(memberNames, len(result.Members))
+	for _, member := range result.Members {
+		names[member.UserID] = member.Name
+	}
+	return names
+}
+
 func (c *Client) issueMemberNames(ctx context.Context, rows ...issueRow) memberNames {
 	for _, issue := range rows {
-		if issue.Assignee == nil || issue.Assignee.Type != "member" {
-			continue
+		if issue.Assignee != nil && issue.Assignee.Type == "member" {
+			return c.loadMemberNames(ctx)
 		}
-		var result struct {
-			Members []struct {
-				UserID string `json:"user_id"`
-				Name   string
-			}
-		}
-		if err := c.Do(ctx, http.MethodGet, "/api/members", nil, &result); err != nil {
-			return nil
-		}
-		names := make(memberNames, len(result.Members))
-		for _, member := range result.Members {
-			names[member.UserID] = member.Name
-		}
-		return names
 	}
 	return nil
 }

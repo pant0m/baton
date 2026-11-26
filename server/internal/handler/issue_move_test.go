@@ -236,18 +236,23 @@ func TestMoveCardAlreadyBetweenNonAdjacentAnchors(t *testing.T) {
 
 func TestListAndMoveUseSameColumnOrder(t *testing.T) {
 	f := newIssueFixture(t)
-	var tied [3]string
-	for i := range tied {
-		tied[i], _ = f.create(t, `{"title":"Tied card"}`)
+	tied := [...]string{
+		"/00000000-0000-4000-8000-000000000001",
+		"/00000000-0000-4000-8000-000000000002",
+		"/00000000-0000-4000-8000-000000000003",
 	}
-	slices.Sort(tied[:])
-	// Give the highest ID the newest timestamp, leaving an ID tie-break across pages.
-	f.server.Clock.Advance(time.Microsecond)
-	if _, err := f.server.Pool.Exec(t.Context(), `
-		UPDATE issues SET position = 0,
-			created_at = CASE WHEN id = $2 THEN $3 ELSE created_at END
-		WHERE workspace_id = $1 AND status_key = 'todo'`, f.ws, tied[2][1:], f.server.Clock.Now()); err != nil {
-		t.Fatal(err)
+	// Store the tied pair in descending ID order so a scan without the
+	// ID sort key sees them in the opposite order. The third card is newer.
+	for _, i := range []int{1, 0, 2} {
+		if i == 2 {
+			f.server.Clock.Advance(time.Microsecond)
+		}
+		path, _ := f.create(t, `{"title":"Tied card"}`)
+		if _, err := f.server.Pool.Exec(t.Context(), `
+			UPDATE issues SET id = $2, position = 0
+			WHERE workspace_id = $1 AND id = $3`, f.ws, tied[i][1:], path[1:]); err != nil {
+			t.Fatal(err)
+		}
 	}
 	const query = "?sort=position&status_key=todo&limit=2"
 	first, cursor := f.list(t, query)

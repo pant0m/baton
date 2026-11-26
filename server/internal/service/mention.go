@@ -26,12 +26,12 @@ type Mention struct {
 // as link delimiters.
 //
 // It does not recognize indented code blocks, list-item fence structure, HTML,
-// link titles or destinations, autolinks, reference definitions, or tabs as
-// indentation after a quote marker (including between nested markers). It also
-// matches backtick runs without adjusting for escapes or for block boundaries
-// such as headings, quote boundaries, and list items. The stored list can
-// contain a mention that does not render as a link, and in these cases it can
-// also miss a mention that does.
+// image alt text, link titles or destinations, autolinks, reference definitions,
+// or tabs as indentation after a quote marker (including between nested markers).
+// It also matches backtick runs without adjusting for escapes or for block
+// boundaries such as headings, quote boundaries, and list items. The stored
+// list can contain a mention that does not render as a link, and in these
+// cases it can also miss a mention that does.
 func ParseMentions(body string) []Mention {
 	mentions := make([]Mention, 0)
 	if !strings.Contains(body, "mention://") {

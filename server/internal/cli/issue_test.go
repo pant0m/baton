@@ -215,7 +215,10 @@ func TestCommentAddAndList(t *testing.T) {
 		expectedRequest{method: "POST", path: "/api/issues/ALP-12/comments", body: `{"body":"from file"}`, response: comment, status: 201},
 		expectedRequest{method: "POST", path: "/api/issues/ALP-12/comments", body: `{"body":"inline"}`, response: comment, status: 201},
 		expectedRequest{method: "GET", path: "/api/issues/ALP-12/comments", response: `{"comments":[` + comment + `]}`, truncated: true},
+		expectedRequest{method: "GET", path: "/api/issues/ALP-12/comments", response: `{"comments":[` + comment + "," + comment + `]}`},
+		expectedRequest{method: "GET", path: "/api/members", response: testMemberList},
 		expectedRequest{method: "GET", path: "/api/issues/ALP-12/comments", response: `{"comments":[` + comment + `]}`},
+		expectedRequest{method: "GET", path: "/api/members", response: `{"error":{"code":"internal"}}`, status: 500},
 	)
 	for _, source := range [][]string{{"-", "--reply-to", testReplyID}, {"--body-file", file}, {"--body", "inline"}} {
 		args := append([]string{"issue", "comment", "add", "ALP-12", "--output", "json"}, source...)
@@ -229,8 +232,12 @@ func TestCommentAddAndList(t *testing.T) {
 		t.Fatalf("comment list JSON = %q, %q, %v", stdout, stderr, err)
 	}
 	stdout, stderr, err = runIssueCLI(t, "", "issue", "comment", "list", "ALP-12")
-	if err != nil || stderr != "" || !strings.Contains(stdout, "Nice work") || strings.Count(stdout, "\n") != 2 {
+	if err != nil || stderr != "" || !strings.Contains(stdout, "Nice work") || strings.Count(stdout, "张三") != 2 || strings.Count(stdout, "\n") != 3 {
 		t.Fatalf("comment list table = %q, %q, %v", stdout, stderr, err)
+	}
+	stdout, stderr, err = runIssueCLI(t, "", "issue", "comment", "list", "ALP-12")
+	if err != nil || stderr != "" || !strings.Contains(stdout, "member:"+testUserID) {
+		t.Fatalf("comment list fallback = %q, %q, %v", stdout, stderr, err)
 	}
 }
 
@@ -310,11 +317,11 @@ func TestIssueJSONPreservesOriginalBytes(t *testing.T) {
 	}
 }
 
-func TestIssueJSONRedactsValuesAtEveryDepth(t *testing.T) {
-	body := `{"\u0062` + otherToken[1:] + `":0,"unknown":[{"nested":"\u0062` + testToken[1:] + `","nested":2},"` + otherToken + `"]}`
+func TestIssueJSONRedactsKeysAndValuesAtEveryDepth(t *testing.T) {
+	body := `{"\u0062` + otherToken[1:] + `":0,"unknown":[{"key ` + testToken + `":"\u0062` + testToken[1:] + `","nested":2},"` + otherToken + `"]}`
 	issueTestServer(t, expectedRequest{method: "GET", path: "/api/issues/ALP-12", response: body})
 	stdout, stderr, err := runIssueCLI(t, "", "issue", "get", "ALP-12", "--output", "json")
-	want := `{"\u0062` + otherToken[1:] + "\":0,\"unknown\":[{\"nested\":\"[redacted]\",\"nested\":2},\"[redacted]\"]}\n"
+	want := `{"[redacted]":0,"unknown":[{"key [redacted]":"[redacted]","nested":2},"[redacted]"]}` + "\n"
 	if err != nil || stderr != "" || !json.Valid([]byte(stdout)) || stdout != want {
 		t.Fatalf("get JSON = %q, %q, %v", stdout, stderr, err)
 	}
@@ -333,18 +340,18 @@ func TestIssueUnauthorizedLoginHints(t *testing.T) {
 	}
 }
 
-const unicodeControls = "\u061c\u200e\u200f\u2028\u2029\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069"
+const unicodeControls = "\u061c\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069"
 const joiners = "\u200c\u200d"
 
 func TestIssueTableStripsTerminalControls(t *testing.T) {
-	title, err := json.Marshal("Fix\x1b[31m\r\nunsafe\ttext\x1b]0;injected title\x07\u009b0m" + unicodeControls + joiners)
+	title, err := json.Marshal("Fix\x1b[31m\r\nunsafe\ttext\va\fb\u0085c\u2028d\u2029e\x1b]0;injected title\x07\u009b0m" + unicodeControls + joiners)
 	if err != nil {
 		t.Fatal(err)
 	}
 	issueTestServer(t, expectedRequest{method: "GET", path: "/api/issues?limit=50", response: `{"issues":[{"identifier":"ALP-12","status_key":"todo","priority":"high","title":` + string(title) + `}],"next_cursor":null}`})
 	stdout, stderr, err := runIssueCLI(t, "", "issue", "list")
 	if err != nil || stderr != "" || strings.Count(stdout, "\n") != 2 ||
-		strings.ContainsAny(stdout, "\r\t\x1b\u009b\x07"+unicodeControls) || !strings.HasSuffix(stdout, "Fix unsafe text"+joiners+"\n") {
+		strings.ContainsAny(stdout, "\r\t\x1b\u009b\x07"+unicodeControls) || !strings.HasSuffix(stdout, "Fix unsafe text a b c d e"+joiners+"\n") {
 		t.Fatalf("unsafe table = %q, %q, %v", stdout, stderr, err)
 	}
 }
@@ -353,7 +360,7 @@ func TestAPIErrorSanitizesStderr(t *testing.T) {
 	payload, err := json.Marshal(map[string]any{"error": map[string]string{
 		"code":    "validation" + unicodeControls,
 		"field":   "ti\x1b[31mtle" + unicodeControls,
-		"message": "Denied\x1b]0;hidden\x07\n\t" + unicodeControls + "body" + joiners,
+		"message": "Denied\x1b]0;hidden\x07\na\tb\vc\fd\u0085e\u2028f\u2029" + unicodeControls + "body" + joiners,
 	}})
 	if err != nil {
 		t.Fatal(err)
@@ -361,7 +368,7 @@ func TestAPIErrorSanitizesStderr(t *testing.T) {
 	issueTestServer(t, expectedRequest{method: "GET", path: "/api/issues/ALP-12", response: string(payload), status: 400})
 	stdout, stderr, err := runIssueCLI(t, "", "issue", "get", "ALP-12")
 	if err == nil || stdout != "" || strings.Count(stderr, "\n") != 1 || strings.ContainsAny(stderr, "\x1b\x07\t"+unicodeControls) ||
-		!strings.Contains(stderr, "[validation] (title): Denied") || !strings.Contains(stderr, "body"+joiners) || strings.Contains(stderr, "hidden") {
+		!strings.Contains(stderr, "[validation] (title): Denied a b c d e f body"+joiners) || strings.Contains(stderr, "hidden") {
 		t.Fatalf("API error output = %q, %q, %v", stdout, stderr, err)
 	}
 }
