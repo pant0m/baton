@@ -56,6 +56,7 @@ func TestCreateWorkspaceValidatesName(t *testing.T) {
 		{name: "empty", input: ""},
 		{name: "whitespace only", input: " \t\n"},
 		{name: "81 runes", input: strings.Repeat("界", 81)},
+		{name: "control character", input: "Work\x1bspace"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			_, err := workspaces.Create(t.Context(), userID, service.CreateWorkspaceInput{Name: test.input, Slug: "acme"})

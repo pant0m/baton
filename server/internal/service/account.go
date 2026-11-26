@@ -8,7 +8,6 @@ import (
 	"log/slog"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -56,27 +55,22 @@ func NewAccountService(pool *pgxpool.Pool, queries *db.Queries, cfg config.Confi
 	return &AccountService{pool: pool, queries: queries, config: cfg, now: now, logger: logger}
 }
 
-func normalizeEmail(email string) string {
-	return strings.ToLower(strings.TrimSpace(email))
-}
-
 func (s *AccountService) SendCode(ctx context.Context, email string) (string, error) {
-	email = normalizeEmail(email)
-	if !strings.Contains(email, "@") {
-		return "", ErrValidation{Field: "email", Message: "email must contain @"}
+	email, err := validateEmail(email)
+	if err != nil {
+		return "", err
 	}
 
 	devCode := s.config.DevVerificationCode
 	code := devCode
 	if code == "" {
-		var err error
 		code, err = auth.NewCode()
 		if err != nil {
 			return "", err
 		}
 	}
 
-	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
 		// Row locks cannot serialize issuance when the email has no code yet.
 		if err := q.LockVerificationCodeIssuance(ctx, email); err != nil {
@@ -150,14 +144,13 @@ func checkCodeIssuanceLimit(ctx context.Context, q *db.Queries, email string, no
 }
 
 func (s *AccountService) VerifyCode(ctx context.Context, email, code string) (db.User, bool, error) {
-	email = normalizeEmail(email)
-	name, _, ok := strings.Cut(email, "@")
-	if !ok {
-		return db.User{}, false, ErrInvalidCode
+	email, err := validateEmail(email)
+	if err != nil {
+		return db.User{}, false, err
 	}
 	var user db.User
 	var verified, isNew bool
-	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
 		record, err := q.GetLatestUsableVerificationCode(ctx, db.GetLatestUsableVerificationCodeParams{
 			Email: email, Now: s.now(),
@@ -185,7 +178,9 @@ func (s *AccountService) VerifyCode(ctx context.Context, email, code string) (db
 			if !SignupAllowed(s.config, email) {
 				return nil
 			}
-			user, err = q.CreateUser(ctx, db.CreateUserParams{Email: email, Name: name})
+			local, _, _ := strings.Cut(email, "@")
+			name := []rune(local)
+			user, err = q.CreateUser(ctx, db.CreateUserParams{Email: email, Name: string(name[:min(len(name), maxDisplayNameRunes)])})
 			if err != nil {
 				return fmt.Errorf("create user: %w", err)
 			}
@@ -209,9 +204,9 @@ func (s *AccountService) VerifyCode(ctx context.Context, email, code string) (db
 }
 
 func (s *AccountService) UpdateName(ctx context.Context, userID uuid.UUID, name string) (db.User, error) {
-	name = strings.TrimSpace(name)
-	if count := utf8.RuneCountInString(name); count < 1 || count > 80 {
-		return db.User{}, ErrValidation{Field: "name", Message: "name must be 1 to 80 characters"}
+	name, err := validateDisplayName(name)
+	if err != nil {
+		return db.User{}, err
 	}
 	user, err := s.queries.UpdateUserName(ctx, db.UpdateUserNameParams{ID: userID, Name: name})
 	if err != nil {

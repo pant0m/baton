@@ -173,6 +173,24 @@ func TestBrokenCookieIs401(t *testing.T) {
 	}
 }
 
+func TestCSRFWithoutAuthenticationFailsClosed(t *testing.T) {
+	handler := middleware.RequireCSRF(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	for _, token := range []string{"", strings.Repeat("a", 64)} {
+		req := httptest.NewRequest(http.MethodPost, "/", nil)
+		if token != "" {
+			req.Header.Set("X-CSRF-Token", token)
+			req.AddCookie(&http.Cookie{Name: middleware.CSRFCookieName, Value: token})
+		}
+		resp := httptest.NewRecorder()
+		handler.ServeHTTP(resp, req)
+		if resp.Code != http.StatusForbidden || !strings.Contains(resp.Body.String(), `"code":"csrf"`) {
+			t.Errorf("unsafe request without identity = %d %s, want 403 csrf", resp.Code, resp.Body)
+		}
+	}
+}
+
 func TestCSRFRequiredForCookieWrites(t *testing.T) {
 	server := testutil.NewServer(t)
 	cookies := login(t, server)

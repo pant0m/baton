@@ -235,6 +235,37 @@ func TestJSONRoutesRequireJSONContentType(t *testing.T) {
 	}
 }
 
+func TestAuthRejectsInvalidEmailWithoutWriting(t *testing.T) {
+	server := testutil.NewServer(t)
+	const validation = `{"error":{"code":"validation","message":"email must be a valid address","field":"email"}}`
+	for _, email := range []string{
+		"@x.com", "a@", "a b@x.com", "A <a@x.com>", "a@x.com (comment)", "a\x00@x.com",
+		"a@intranet", strings.Repeat("a", 294) + "@x.com",
+	} {
+		t.Run(email, func(t *testing.T) {
+			payload, err := json.Marshal(map[string]string{"email": email, "code": "888888"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, route := range []string{"send-code", "verify-code"} {
+				resp, body := authRequest(t, http.DefaultClient, server, http.MethodPost, "/api/auth/"+route, string(payload), "")
+				checkJSON(t, resp.StatusCode, resp.Header, body, http.StatusBadRequest, validation)
+			}
+			var exists bool
+			err = server.Pool.QueryRow(t.Context(), `
+				SELECT EXISTS (
+					SELECT email FROM verification_codes WHERE convert_to(email, 'UTF8') = $1
+					UNION ALL
+					SELECT email FROM users WHERE convert_to(email, 'UTF8') = $1
+				)
+			`, []byte(strings.ToLower(email))).Scan(&exists)
+			if err != nil || exists {
+				t.Fatalf("invalid email was written = %t, query error = %v", exists, err)
+			}
+		})
+	}
+}
+
 func TestAuthResponseShapes(t *testing.T) {
 	server := testutil.NewServer(t)
 	jar, err := cookiejar.New(nil)
@@ -428,5 +459,5 @@ func TestSendCodeIncludesValidationField(t *testing.T) {
 	server := testutil.NewServer(t)
 	resp, body := authRequest(t, http.DefaultClient, server, http.MethodPost, "/api/auth/send-code", `{"email":"invalid"}`, "")
 	checkJSON(t, resp.StatusCode, resp.Header, body, http.StatusBadRequest,
-		`{"error":{"code":"validation","message":"email must contain @","field":"email"}}`)
+		`{"error":{"code":"validation","message":"email must be a valid address","field":"email"}}`)
 }

@@ -81,6 +81,11 @@ func (h *Handler) verifyCode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	user, isNew, err := h.account.VerifyCode(r.Context(), input.Email, input.Code)
+	var validation service.ErrValidation
+	if errors.As(err, &validation) {
+		writeValidationError(w, validation.Field, validation.Message)
+		return
+	}
 	if errors.Is(err, service.ErrInvalidCode) {
 		writeError(w, http.StatusUnauthorized, "invalid_code", service.ErrInvalidCode.Error())
 		return

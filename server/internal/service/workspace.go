@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
-	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -34,9 +32,9 @@ func NewWorkspaceService(pool *pgxpool.Pool, queries *db.Queries) *WorkspaceServ
 }
 
 func (s *WorkspaceService) Create(ctx context.Context, userID uuid.UUID, in CreateWorkspaceInput) (db.Workspace, error) {
-	name := strings.TrimSpace(in.Name)
-	if count := utf8.RuneCountInString(name); count < 1 || count > 80 {
-		return db.Workspace{}, ErrValidation{Field: "name", Message: "name must be 1 to 80 characters"}
+	name, err := validateDisplayName(in.Name)
+	if err != nil {
+		return db.Workspace{}, err
 	}
 	if !ValidSlug(in.Slug) {
 		return db.Workspace{}, ErrValidation{Field: "slug", Message: "invalid workspace slug"}
@@ -49,7 +47,7 @@ func (s *WorkspaceService) Create(ctx context.Context, userID uuid.UUID, in Crea
 	}
 
 	var workspace db.Workspace
-	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
 		created, err := q.CreateWorkspace(ctx, db.CreateWorkspaceParams{
 			Name: name, Slug: in.Slug, IssuePrefix: prefix,

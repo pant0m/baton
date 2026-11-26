@@ -16,10 +16,11 @@ func RequireCSRF(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
-		if AuthMethodFrom(r.Context()) == cookieAuth {
+		method := AuthMethodFrom(r.Context())
+		if method != tokenAuth {
 			cookie, err := r.Cookie(CSRFCookieName)
 			header := r.Header.Get("X-CSRF-Token")
-			if err != nil || header == "" || subtle.ConstantTimeCompare([]byte(cookie.Value), []byte(header)) != 1 {
+			if method == "" || err != nil || !validCSRFToken(header) || subtle.ConstantTimeCompare([]byte(cookie.Value), []byte(header)) != 1 {
 				httpresponse.Error(w, http.StatusForbidden, "csrf", "invalid CSRF token", "")
 				return
 			}

@@ -67,6 +67,28 @@ func TestVerifyCreatesUserOnFirstLogin(t *testing.T) {
 	}
 }
 
+func TestVerifyNormalizesEmailAndTruncatesDefaultName(t *testing.T) {
+	account, server := newAccount(t)
+	longLocalPart := strings.Repeat("é", 81)
+	for _, tc := range []struct {
+		input, email, name string
+	}{
+		{" Alice@Example.com ", "alice@example.com", "alice"},
+		{longLocalPart + "@localhost", longLocalPart + "@localhost", strings.Repeat("é", 80)},
+	} {
+		t.Run(tc.email, func(t *testing.T) {
+			verifyCode(t, account, tc.input, sendCode(t, account, tc.input))
+			user, err := db.New(server.Pool).GetUserByEmail(t.Context(), tc.email)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if user.Email != tc.email || user.Name != tc.name {
+				t.Errorf("stored email and name = %q, %q, want %q, %q", user.Email, user.Name, tc.email, tc.name)
+			}
+		})
+	}
+}
+
 func TestDevCodeIsUsedWhenConfigured(t *testing.T) {
 	account, server := newAccount(t)
 	if got := sendCode(t, account, email); got != "888888" {
@@ -299,7 +321,7 @@ func TestCodePlaintextIsNotStored(t *testing.T) {
 
 func TestUpdateNameValidation(t *testing.T) {
 	account, _ := newAccount(t)
-	for _, name := range []string{"  ", strings.Repeat("字", 81)} {
+	for _, name := range []string{"  ", strings.Repeat("字", 81), "Ali\x1bce", "Alice\n"} {
 		_, err := account.UpdateName(t.Context(), uuid.New(), name)
 		var validation service.ErrValidation
 		if !errors.As(err, &validation) || validation.Field != "name" {

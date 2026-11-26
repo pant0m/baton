@@ -4,10 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
-	"unicode"
-	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -34,12 +31,9 @@ func NewTokenService(queries *db.Queries, now func() time.Time) *TokenService {
 }
 
 func (s *TokenService) Create(ctx context.Context, userID uuid.UUID, name string, days *int) (db.AccessToken, string, error) {
-	if strings.ContainsFunc(name, unicode.IsControl) {
-		return db.AccessToken{}, "", ErrValidation{Field: "name", Message: "name must not contain control characters"}
-	}
-	name = strings.TrimSpace(name)
-	if count := utf8.RuneCountInString(name); count < 1 || count > 80 {
-		return db.AccessToken{}, "", ErrValidation{Field: "name", Message: "name must be 1 to 80 characters"}
+	name, err := validateDisplayName(name)
+	if err != nil {
+		return db.AccessToken{}, "", err
 	}
 
 	var expiry pgtype.Timestamptz
