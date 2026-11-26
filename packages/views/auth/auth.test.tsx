@@ -39,6 +39,8 @@ test("the sent-code message keeps dollar sequences in the email literal", async 
 
 test.each([
   ["by default", "", "/"],
+  ["to / for a login next", "?next=%2Flogin", "/"],
+  ["to / for a login next with search", "?next=%2Flogin%3Fother%3D1", "/"],
   ["to a safe next path", "?next=%2Fcli-auth%3Fport%3D5000%26state%3Daaaaaaaaaaaaaaaa",
     "/cli-auth?port=5000&state=aaaaaaaaaaaaaaaa"],
   ["to / for a network-path next", "?next=%2F%2Fevil.com", "/"],

@@ -13,7 +13,8 @@ function loginDestination(search: string) {
   const next = new URLSearchParams(search).get("next");
   const localPath = /^\/(?![/\\])/;
   if (!next || !localPath.test(next) || /\p{Cc}/u.test(next)) return "/";
-  return localPath.test(new URL(next, "http://baton.invalid").pathname) ? next : "/";
+  const pathname = new URL(next, "http://baton.invalid").pathname;
+  return localPath.test(pathname) && pathname !== "/login" && pathname !== "/login/" ? next : "/";
 }
 
 export function LoginPage() {

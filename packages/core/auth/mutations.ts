@@ -1,5 +1,6 @@
 import { useMutation, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import type { ApiClient } from "../api/client";
+import type { Me } from "../api/schema";
 import { authKeys } from "./queries";
 
 export function useSendCodeMutation(api: ApiClient) {
@@ -43,7 +44,15 @@ export function useUpdateNameMutation(api: ApiClient) {
 }
 
 export function useCreateWorkspaceMutation(api: ApiClient) {
-  return useMeInvalidatingMutation(
-    (input: Parameters<ApiClient["createWorkspace"]>[0]) => api.createWorkspace(input),
-  );
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (input: Parameters<ApiClient["createWorkspace"]>[0]) => api.createWorkspace(input),
+    onSuccess: (workspace) => {
+      queryClient.setQueryData<Me>(authKeys.me, (me) => me && {
+        ...me,
+        workspaces: [...me.workspaces.filter(({ id }) => id !== workspace.id), workspace],
+      });
+      void queryClient.invalidateQueries({ queryKey: authKeys.me });
+    },
+  });
 }

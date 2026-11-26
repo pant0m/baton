@@ -2,7 +2,7 @@ import { MutationObserver, QueryClient, QueryObserver } from "@tanstack/react-qu
 import { beforeEach, expect, test, vi } from "vitest";
 import { ApiError, createApiClient, type Me } from "../api/index";
 import { tokenKeys } from "../workspace/tokens";
-import { useLogoutMutation, useVerifyCodeMutation } from "./mutations";
+import { useCreateWorkspaceMutation, useLogoutMutation, useVerifyCodeMutation } from "./mutations";
 import { authKeys, meQueryOptions } from "./queries";
 
 let queryClient: QueryClient;
@@ -166,4 +166,31 @@ test.each(["logout", "verify"] as const)("%s clears cached mutation results", as
   else await useVerifyCodeMutation(api).mutateAsync(verification);
 
   expect(queryClient.getMutationCache().getAll()).toEqual([]);
+});
+
+test("create workspace updates the cached me before a failing refetch", async () => {
+  const workspace = { id: "workspace", name: "Acme", slug: "acme", issuePrefix: "ACM", role: "owner" };
+  const cachedMe = { ...previousMe, workspaces: [{ ...workspace, id: "existing", slug: "existing" }] };
+  const expectedMe = { ...cachedMe, workspaces: [...cachedMe.workspaces, workspace] };
+  queryClient.setQueryData(authKeys.me, cachedMe);
+  const fetch = vi.fn<typeof globalThis.fetch>()
+    .mockResolvedValueOnce(Response.json({ ...workspace, issue_prefix: "ACM" }));
+  const api = createApiClient({ baseUrl: "https://baton.test", fetch });
+  const observer = new QueryObserver(queryClient, { ...meQueryOptions(api), retry: false });
+  const unsubscribe = observer.subscribe(() => {});
+  try {
+    let meDuringRefetch: Me | undefined;
+    fetch.mockImplementationOnce(async () => {
+      meDuringRefetch = queryClient.getQueryData<Me>(authKeys.me);
+      return Response.json({}, { status: 500 });
+    });
+    await expect(useCreateWorkspaceMutation(api).mutateAsync({
+      name: workspace.name, slug: workspace.slug, issuePrefix: workspace.issuePrefix,
+    })).resolves.toEqual(workspace);
+    await expect.poll(() => observer.getCurrentResult().error).toMatchObject({ status: 500 });
+    expect(meDuringRefetch).toEqual(expectedMe);
+    expect(queryClient.getQueryData(authKeys.me)).toEqual(expectedMe);
+  } finally {
+    unsubscribe();
+  }
 });
