@@ -9,8 +9,8 @@ export const projectStatuses = {
 } as const satisfies Record<Exclude<Project["status"], "unknown">, Translation>;
 
 export const projectPriorities = {
-  urgent: "projectPriorityUrgent", high: "projectPriorityHigh", medium: "projectPriorityMedium",
-  low: "projectPriorityLow", none: "projectPriorityNone",
+  none: "projectPriorityNone", urgent: "projectPriorityUrgent", high: "projectPriorityHigh", medium: "projectPriorityMedium",
+  low: "projectPriorityLow",
 } as const satisfies Record<Exclude<Project["priority"], "unknown">, Translation>;
 
 export function projectStatusLabel(status: Project["status"]) {
@@ -22,9 +22,9 @@ export function projectPriorityLabel(priority: Project["priority"]) {
 }
 
 export function projectLeadLabel(lead: Project["lead"], members: readonly Member[]) {
-  if (!lead) return t("projectNone");
+  if (!lead) return t("projectUnset");
   if (lead.type === "member") return members.find(member => member.userId === lead.id)?.name ?? t("workflowFormerMember");
-  return t(lead.type === "agent" ? "workflowAgentHandler" : lead.type === "squad" ? "workflowSquadHandler" : "projectUnset");
+  return t(lead.type === "agent" ? "workflowAgentHandler" : lead.type === "squad" ? "workflowSquadHandler" : "projectUnknownLead");
 }
 
 export function ProjectDate({ value }: { value: string | null }) {

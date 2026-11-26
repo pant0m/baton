@@ -19,7 +19,12 @@ import { ProjectWorkflowSwitch } from "./workflow-switch-dialog";
 
 export function ProjectPage({ id, board }: { id: string; board?: ReactNode }) {
   const workspace = useWorkspace();
-  const query = useQuery(projectQueryOptions(useApi(), workspace.id, id));
+  const api = useApi();
+  const remove = useDeleteProjectMutation(api, workspace.id);
+  const deleting = remove.variables === id && remove.isPending;
+  const deleted = remove.variables === id && remove.isSuccess;
+  // The mutation removes its queries before it reports success.
+  const query = useQuery({ ...projectQueryOptions(api, workspace.id, id), enabled: !deleting && !deleted });
   const notFound = query.error instanceof ApiError && query.error.status === 404;
 
   return (
@@ -27,25 +32,29 @@ export function ProjectPage({ id, board }: { id: string; board?: ReactNode }) {
       <div className="justify-self-start">
         <NavigationLink href={paths.projects(workspace.slug)}>{t("projectBackToList")}</NavigationLink>
       </div>
-      {notFound ? <h1 className="text-title font-semibold tracking-tight">{t("projectNotFound")}</h1> : (
+      {!deleted && (notFound ? <h1 className="text-title font-semibold tracking-tight">{t("projectNotFound")}</h1> : (
         <>
           {!query.data && <h1 className="text-title font-semibold tracking-tight">{t("projects")}</h1>}
           <LoadFeedback queries={[query]} />
-          {query.data && <ProjectContent key={`${workspace.id}:${id}`} project={query.data} board={board} />}
+          {query.data && <ProjectContent key={`${workspace.id}:${id}`} project={query.data} board={board} remove={remove} deleting={deleting} />}
         </>
-      )}
+      ))}
     </section>
   );
 }
 
-function ProjectContent({ project, board }: { project: Project; board?: ReactNode }) {
+function ProjectContent({ project, board, remove, deleting }: {
+  project: Project;
+  board?: ReactNode;
+  remove: ReturnType<typeof useDeleteProjectMutation>;
+  deleting: boolean;
+}) {
   const api = useApi();
   const workspace = useWorkspace();
   const { me } = useAuth();
   const { push } = useNavigation();
   const members = useQuery(membersQueryOptions(api, workspace.id));
   const update = useUpdateProjectMutation(api, workspace.id);
-  const remove = useDeleteProjectMutation(api, workspace.id);
   const [dialog, setDialog] = useState<"edit" | "delete">();
   const progressHeading = useId();
   const canAdminister = workspace.role === "owner" || workspace.role === "admin";
@@ -98,14 +107,14 @@ function ProjectContent({ project, board }: { project: Project; board?: ReactNod
           ))}
         </dl>
       </section>
-      <ResourcesPanel projectId={project.id} />
+      <ResourcesPanel projectId={project.id} deleting={deleting} />
       {board}
       {dialog === "edit" && members.data && <ProjectForm project={project} members={members.data.members}
         pending={update.isPending} onClose={close} onSave={input => update.mutateAsync({ id: project.id, input })} />}
       {dialog === "delete" && canDelete && <ConfirmDialog title={t("projectConfirmDelete")} cancelLabel={t("cancel")}
         pending={remove.isPending} error={remove.isError ? errorMessage(remove.error) : undefined}
         onClose={() => { remove.reset(); close(); }} onConfirm={() => remove.mutate(project.id, {
-          onSuccess: () => { close(); push(paths.projects(workspace.slug)); },
+          onSuccess: () => push(paths.projects(workspace.slug)),
         })}>
         <p className="text-muted">{t("projectDeleteWarning")}</p>
       </ConfirmDialog>}

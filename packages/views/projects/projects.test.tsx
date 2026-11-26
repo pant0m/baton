@@ -5,7 +5,11 @@ import { failure } from "../settings/settings-test-support";
 import { click, expectFieldError, fill } from "../test-support";
 import { ProjectPage } from "./project-page";
 import { ProjectsPage } from "./projects-page";
-import { mountProject, project, projectPath, projectsPath } from "./project-test-support";
+import { mountProject, previewPath, project, projectPath, projectsPath, resourcesPath } from "./project-test-support";
+
+function submitCreate() {
+  fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: t("projectCreateSubmit") }));
+}
 
 test("project list shows progress from the api and opens the create dialog", async () => {
   const created = { ...project, id: "new", name: "Orion" };
@@ -18,9 +22,17 @@ test("project list shows progress from the api and opens the create dialog", asy
   for (const value of ["A", "3 / 8", "Alice", "2026-12-01", t("projectInProgress"),
     format(t("projectCancelledCount"), { count: 2 })]) expect(screen.getByText(value)).toBeTruthy();
   click(t("projectCreate"));
-  expect(screen.getByRole("dialog", { name: t("projectCreate") })).toBeTruthy();
+  const dialog = screen.getByRole("dialog", { name: t("projectCreate") });
+  for (const [label, value, defaultLabel] of [
+    ["projectStatus", "planned", "projectPlannedDefault"], ["projectPriority", "none", "projectPriorityNoneDefault"],
+  ] as const) {
+    const select = within(dialog).getByLabelText<HTMLSelectElement>(t(label));
+    expect(select.value).toBe(value);
+    expect(select.options[0]?.value).toBe(value);
+    expect(select.options[0]?.textContent).toBe(t(defaultLabel));
+  }
   fill(t("projectName"), " Orion ");
-  click(t("projectCreateSubmit"));
+  submitCreate();
   await waitFor(() => expect(navigation.push).toHaveBeenCalledWith("/acme-inc/projects/new"));
   expect(writes).toEqual([{ path: projectsPath, method: "POST", body: { name: "Orion" } }]);
 });
@@ -32,7 +44,7 @@ test("create validates the name and target date before the request", async () =>
   fill(t("projectName"), "  ");
   fill(t("projectStartDate"), "2026-12-02");
   fill(t("projectTargetDate"), "2026-12-01");
-  click(t("projectCreateSubmit"));
+  submitCreate();
   expectFieldError(t("projectName"), t("projectNameRequired"));
   expectFieldError(t("projectTargetDate"), t("projectDateOrder"));
   expect(writes).toEqual([]);
@@ -45,7 +57,7 @@ test("create blocks a target date before the start date with a valid name", asyn
   fill(t("projectName"), "Orion");
   fill(t("projectStartDate"), "2026-12-02");
   fill(t("projectTargetDate"), "2026-12-01");
-  click(t("projectCreateSubmit"));
+  submitCreate();
   expectFieldError(t("projectTargetDate"), t("projectDateOrder"));
   expect(writes).toEqual([]);
   expect(navigation.push).not.toHaveBeenCalled();
@@ -79,8 +91,14 @@ test("a member save sends only changed fields and preserves unknown status and p
   await screen.findByText("Alice");
   click(t("projectEdit"));
   const dialog = screen.getByRole("dialog");
-  expect(within(dialog).queryByRole("option", { name: t("projectUnknownStatus") })).toBeNull();
-  expect(within(dialog).queryByRole("option", { name: t("projectUnknownPriority") })).toBeNull();
+  for (const [label, unknownLabel] of [
+    ["projectStatus", "projectUnknownStatus"], ["projectPriority", "projectUnknownPriority"],
+  ] as const) {
+    const select = within(dialog).getByLabelText<HTMLSelectElement>(t(label));
+    const unknown = within(select).getByRole<HTMLOptionElement>("option", { name: t(unknownLabel) });
+    expect(unknown.selected).toBe(true);
+    expect(unknown.disabled).toBe(true);
+  }
   fill(t("workflowDescription"), "Milestones");
   fill(t("projectTargetDate"), "");
   click(t("save"));
@@ -109,9 +127,17 @@ test("project 404 shows the not-found state with a link back", async () => {
 });
 
 test("delete asks for confirmation and explains issues are kept", async () => {
-  const { writes, navigation } = mountProject(<ProjectPage id={project.id} />, (path, method) =>
-    path === projectPath && method === "DELETE" ? new Response(null, { status: 204 }) : undefined, "member");
+  let deleted = false;
+  const readsAfterDelete: string[] = [];
+  const { writes, navigation } = mountProject(<ProjectPage id={project.id} />, (path, method) => {
+    if (path === projectPath && method === "DELETE") {
+      deleted = true;
+      return new Response(null, { status: 204 });
+    }
+    if (deleted && method === "GET") readsAfterDelete.push(path);
+  }, "member");
   await screen.findByRole("heading", { name: "Atlas" });
+  await screen.findByText(t("projectResourcesEmpty"));
   click(t("projectDelete"));
   const dialog = screen.getByRole("dialog");
   expect(within(dialog).getByText(t("projectDeleteWarning"))).toBeTruthy();
@@ -119,4 +145,77 @@ test("delete asks for confirmation and explains issues are kept", async () => {
   fireEvent.click(within(dialog).getByRole("button", { name: t("projectConfirmDelete") }));
   await waitFor(() => expect(navigation.push).toHaveBeenCalledWith("/acme-inc/projects"));
   expect(writes).toEqual([{ path: projectPath, method: "DELETE", body: undefined }]);
+  expect(readsAfterDelete.filter(path => [projectPath, resourcesPath, previewPath].includes(path))).toEqual([]);
+});
+
+test("known status and priority open as selected options without placeholders", async () => {
+  mountProject(<ProjectPage id={project.id} />);
+  await screen.findByText("Alice");
+  click(t("projectEdit"));
+  const dialog = screen.getByRole("dialog");
+  for (const [label, value] of [["projectStatus", "in_progress"], ["projectPriority", "medium"]] as const) {
+    const select = within(dialog).getByLabelText<HTMLSelectElement>(t(label));
+    expect(select.value).toBe(value);
+    expect(Array.from(select.options).every(option => option.value && !option.disabled)).toBe(true);
+  }
+});
+
+test("editing another field preserves a former member lead and clearing it sends null", async () => {
+  let current: Omit<typeof project, "lead"> & { lead: typeof project.lead | null } = {
+    ...project, lead: { type: "member", id: "former" },
+  };
+  const { writes } = mountProject(<ProjectPage id={project.id} />, (path, method) => {
+    if (path !== projectPath) return;
+    if (method === "PATCH") {
+      current = writes.length === 1 ? { ...current, description: "Milestones" } : { ...current, lead: null };
+    }
+    return Response.json(current);
+  });
+  await screen.findByText(t("workflowFormerMember"));
+  click(t("projectEdit"));
+  fill(t("workflowDescription"), "Milestones");
+  click(t("save"));
+  await screen.findByText("Milestones");
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(writes).toEqual([{ path: projectPath, method: "PATCH", body: { description: "Milestones" } }]);
+
+  click(t("projectEdit"));
+  fill(t("projectLead"), "");
+  click(t("save"));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(writes[1]).toEqual({ path: projectPath, method: "PATCH", body: { lead: null } });
+});
+
+test("project name and icon length checks match the server", async () => {
+  const { writes } = mountProject(<ProjectsPage />, (path, method) =>
+    path === projectsPath && method === "POST" ? Response.json(project, { status: 201 }) : undefined);
+  await screen.findByRole("link", { name: "Atlas" });
+  click(t("projectCreate"));
+  const name = "\u{1F600}".repeat(80);
+  const iconTooLong = "a" + "\u0301".repeat(8);
+  fill(t("projectName"), name + "x");
+  for (const icon of ["AB", iconTooLong]) {
+    fill(t("projectIcon"), icon);
+    submitCreate();
+    expectFieldError(t("projectName"), t("projectNameTooLong"));
+    expectFieldError(t("projectIcon"), t("projectIconInvalid"));
+    expect(writes).toEqual([]);
+  }
+  const icon = "\u{1F469}\u200D\u{1F4BB}";
+  fill(t("projectName"), name);
+  fill(t("projectIcon"), icon);
+  submitCreate();
+  await waitFor(() => expect(writes).toEqual([{ path: projectsPath, method: "POST", body: { name, icon } }]));
+});
+
+test("server project name validation uses the generic field message", async () => {
+  const { writes } = mountProject(<ProjectPage id={project.id} />, (path, method) =>
+    path === projectPath && method === "PATCH" ? failure("validation", 400, { field: "name" }) : undefined);
+  await screen.findByText("Alice");
+  click(t("projectEdit"));
+  fill(t("projectName"), "Orion");
+  click(t("save"));
+  await screen.findByText(t("errorValidation"));
+  expectFieldError(t("projectName"), t("errorValidation"));
+  expect(writes).toEqual([{ path: projectPath, method: "PATCH", body: { name: "Orion" } }]);
 });

@@ -9,7 +9,7 @@ import { errorMessage } from "../error-message";
 import { format, t } from "../i18n";
 import { useWorkspace } from "../layout/workspace-guard";
 import { useApi } from "../platform/api-context";
-import { LoadFeedback, settingsError, type SettingsError } from "../settings/settings-controls";
+import { LoadFeedback, type SettingsError } from "../settings/settings-controls";
 
 type Repository = Extract<ProjectResource, { kind: "repository" }>;
 type ResourceDialog = { type: "add" } | { type: "edit" | "remove"; resource: Repository };
@@ -18,10 +18,10 @@ const modes = {
   in_place: "projectInPlace", worktree: "projectWorktree", unknown: "projectUnknownMode",
 } as const satisfies Record<LocalDirectoryMode, Parameters<typeof t>[0]>;
 
-export function ResourcesPanel({ projectId }: { projectId: string }) {
+export function ResourcesPanel({ projectId, deleting = false }: { projectId: string; deleting?: boolean }) {
   const api = useApi();
   const { id: workspaceId } = useWorkspace();
-  const query = useQuery(projectResourcesQueryOptions(api, workspaceId, projectId));
+  const query = useQuery({ ...projectResourcesQueryOptions(api, workspaceId, projectId), enabled: !deleting });
   const [dialog, setDialog] = useState<ResourceDialog>();
   const heading = useId();
   const close = () => setDialog(undefined);
@@ -73,7 +73,7 @@ export function ResourcesPanel({ projectId }: { projectId: string }) {
                     <div className="flex flex-wrap gap-x-2"><dt className="text-muted">{t("projectDirectoryMode")}</dt><dd>{t(modes[resource.ref.mode])}</dd></div>
                   </dl>
                 </>
-              ) : resource.label}
+              ) : resource.label || t("projectUnknownResource")}
             </li>
           ))}
         </ul>
@@ -100,7 +100,7 @@ function RepositoryForm({ projectId, resource, onClose }: { projectId: string; r
     event.preventDefault();
     if (pending) return;
     setError(undefined);
-    if (!resource && (/\s/u.test(url) || !/^(https:\/\/|ssh:\/\/|[^@:\s]+@[^@:\s]+:.+)/u.test(url))) {
+    if (!resource && (/\s/u.test(url) || !/^(https?:\/\/|ssh:\/\/|[^@:\s]+@[^@:\s]+:.+)/u.test(url))) {
       setError({ field: "url", message: t("projectRepositoryUrlInvalid") });
       return;
     }
@@ -117,9 +117,9 @@ function RepositoryForm({ projectId, resource, onClose }: { projectId: string; r
       }
       onClose();
     } catch (cause) {
-      setError(cause instanceof ApiError && cause.code === "duplicate_resource" && !resource
-        ? { field: "url", message: errorMessage(cause) }
-        : settingsError(cause));
+      const field = cause instanceof ApiError && cause.code === "validation" ? cause.field : undefined;
+      const duplicate = cause instanceof ApiError && cause.code === "duplicate_resource" && !resource;
+      setError({ field: duplicate ? "url" : field, message: errorMessage(cause) });
     }
   }
 

@@ -1,9 +1,9 @@
-import type { CreateProjectInput, Member, Project, UpdateProjectInput } from "@baton/core";
+import { ApiError, type CreateProjectInput, type Member, type Project, type UpdateProjectInput } from "@baton/core";
 import { Button, Callout, Dialog, Field, Input, Select, Textarea } from "@baton/ui";
 import { useState, type ChangeEvent, type FormEvent } from "react";
 import { t } from "../i18n";
-import { settingsError } from "../settings/settings-controls";
-import { projectLeadLabel, projectPriorities, projectPriorityLabel, projectStatuses, projectStatusLabel } from "./project-display";
+import { errorMessage } from "../error-message";
+import { projectLeadLabel, projectPriorities, projectStatuses } from "./project-display";
 
 const fields = ["name", "icon", "description", "status", "priority", "lead", "start_date", "target_date"] as const;
 type FieldName = typeof fields[number];
@@ -15,6 +15,8 @@ type FormProps = { members: readonly Member[]; pending: boolean; onClose: () => 
 
 // Member IDs come from the API and are UUIDs. A separate value keeps an unsupported or former lead intact.
 const storedLead = "stored-lead";
+const iconSegmenter = new Intl.Segmenter();
+const utf8 = new TextEncoder();
 
 export function ProjectForm(props: FormProps) {
   const { project, members, pending, onClose } = props;
@@ -22,8 +24,8 @@ export function ProjectForm(props: FormProps) {
     name: project?.name ?? "",
     icon: project?.icon ?? "",
     description: project?.description ?? "",
-    status: project?.status === "unknown" ? "" : project?.status ?? "",
-    priority: project?.priority === "unknown" ? "" : project?.priority ?? "",
+    status: project?.status === "unknown" ? "" : project?.status ?? "planned",
+    priority: project?.priority === "unknown" ? "" : project?.priority ?? "none",
     lead: !project?.lead ? "" : project.lead.type === "member" && members.some(member => member.userId === project.lead?.id)
       ? project.lead.id : storedLead,
     start_date: project?.startDate ?? "",
@@ -43,6 +45,11 @@ export function ProjectForm(props: FormProps) {
     const name = draft.name.trim();
     const invalid: Errors = {};
     if (!name) invalid.name = t("projectNameRequired");
+    else if ([...name].length > 80) invalid.name = t("projectNameTooLong");
+    if (draft.icon && (utf8.encode(draft.icon).length > 16 ||
+      iconSegmenter.segment(draft.icon).containing(0)?.segment !== draft.icon)) {
+      invalid.icon = t("projectIconInvalid");
+    }
     if (draft.start_date && draft.target_date && draft.target_date < draft.start_date) {
       invalid.target_date = t("projectDateOrder");
     }
@@ -68,8 +75,8 @@ export function ProjectForm(props: FormProps) {
       else if (Object.keys(input).length) await props.onSave(input);
       onClose();
     } catch (cause) {
-      const { field, message } = settingsError(cause);
-      setErrors({ [fields.find(key => key === field) ?? "general"]: message });
+      const field = cause instanceof ApiError && cause.code === "validation" ? cause.field : undefined;
+      setErrors({ [fields.find(key => key === field) ?? "general"]: errorMessage(cause) });
     }
   }
 
@@ -92,28 +99,26 @@ export function ProjectForm(props: FormProps) {
           {control => <Input {...control} disabled={pending} value={draft.icon} onChange={event => change("icon", event.target.value)} />}
         </Field>
         <div className="grid gap-4 sm:grid-cols-2">
-          <Field label={t("projectStatus")} error={errors.status}
-            hint={project?.status === "unknown" ? projectStatusLabel(project.status) : undefined}>
+          <Field label={t("projectStatus")} error={errors.status}>
             {control => <Select {...control} {...selectProps("status")}>
-              <option value="" disabled={project?.status !== undefined && project.status !== "unknown"}>
-                {t(project ? "projectKeepCurrent" : "projectUnset")}
-              </option>
-              {Object.entries(projectStatuses).map(([value, label]) => <option key={value} value={value}>{t(label)}</option>)}
+              {project?.status === "unknown" && <option value="" disabled>{t("projectUnknownStatus")}</option>}
+              {Object.entries(projectStatuses).map(([value, label]) => (
+                <option key={value} value={value}>{t(!project && value === "planned" ? "projectPlannedDefault" : label)}</option>
+              ))}
             </Select>}
           </Field>
-          <Field label={t("projectPriority")} error={errors.priority}
-            hint={project?.priority === "unknown" ? projectPriorityLabel(project.priority) : undefined}>
+          <Field label={t("projectPriority")} error={errors.priority}>
             {control => <Select {...control} {...selectProps("priority")}>
-              <option value="" disabled={project?.priority !== undefined && project.priority !== "unknown"}>
-                {t(project ? "projectKeepCurrent" : "projectUnset")}
-              </option>
-              {Object.entries(projectPriorities).map(([value, label]) => <option key={value} value={value}>{t(label)}</option>)}
+              {project?.priority === "unknown" && <option value="" disabled>{t("projectUnknownPriority")}</option>}
+              {Object.entries(projectPriorities).map(([value, label]) => (
+                <option key={value} value={value}>{t(!project && value === "none" ? "projectPriorityNoneDefault" : label)}</option>
+              ))}
             </Select>}
           </Field>
         </div>
         <Field label={t("projectLead")} error={errors.lead}>
           {control => <Select {...control} {...selectProps("lead")}>
-            <option value="">{t("projectNone")}</option>
+            <option value="">{t("projectUnset")}</option>
             {initial.lead === storedLead && <option value={storedLead}>{projectLeadLabel(project?.lead ?? null, members)}</option>}
             {members.map(member => <option key={member.userId} value={member.userId}>{member.name}</option>)}
           </Select>}

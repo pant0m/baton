@@ -53,9 +53,11 @@ test("workflow switch with missing statuses requires a target for each before su
   expect(fetch.mock.calls.map(([url]) => String(url))).toContain(`https://baton.test${previewPath}?workflow_id=branch`);
 });
 
-test("a plain member who is not the lead does not see the workflow control", async () => {
+test.each([
+  { type: "member", id: "bob" }, { type: "agent", id: "alice" },
+])("a plain member who is not the lead does not see the workflow control ($type $id)", async lead => {
   const { fetch } = mountProject(<ProjectPage id={project.id} />, path => path === projectPath ?
-    Response.json({ ...project, lead: { type: "agent", id: "alice" }, creator: { type: "member", id: "bob" } }) : undefined, "member");
+    Response.json({ ...project, lead, creator: { type: "member", id: "bob" } }) : undefined, "member");
   await screen.findByRole("heading", { name: "Atlas" });
   expect(screen.queryByLabelText(t("workflows"))).toBeNull();
   expect(screen.queryByRole("button", { name: t("projectDelete") })).toBeNull();

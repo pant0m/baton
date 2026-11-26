@@ -11,7 +11,7 @@ test("adding a repository validates the url locally and shows 409 duplicate unde
     path === resourcesPath && method === "POST" ? failure("duplicate_resource") : undefined);
   await screen.findByRole("button", { name: t("projectAddRepository") });
   click(t("projectAddRepository"));
-  for (const url of ["", "https://example.test/with space", "http://example.test/repo"]) {
+  for (const url of ["", "https://example.test/with space", "git://example.test/repo"]) {
     fill(t("projectRepositoryUrl"), url);
     click(t("projectAdd"));
     expectFieldError(t("projectRepositoryUrl"), t("projectRepositoryUrlInvalid"));
@@ -37,12 +37,14 @@ test("local directory resources are shown read-only", async () => {
   expect(screen.getByRole("listitem").querySelector("button")).toBeNull();
 });
 
-test("unknown resource kinds display only their label and remain read-only", async () => {
+test("unknown resource kinds display their label or a fallback and remain read-only", async () => {
   const future = { ...repository, id: "future", label: "Artifact", kind: "artifact", ref: { path: "opaque" } };
-  mountProject(<ProjectPage id={project.id} />, path => path === resourcesPath ? Response.json({ resources: [future] }) : undefined);
+  mountProject(<ProjectPage id={project.id} />, path => path === resourcesPath ?
+    Response.json({ resources: [future, { ...future, id: "unlabelled", label: "" }] }) : undefined);
   await screen.findByText("Artifact");
-  expect(screen.getByRole("listitem").textContent).toBe("Artifact");
-  expect(screen.getByRole("listitem").querySelector("button")).toBeNull();
+  const rows = screen.getAllByRole("listitem");
+  expect(rows.map(row => row.textContent)).toEqual(["Artifact", t("projectUnknownResource")]);
+  expect(rows.every(row => !row.querySelector("button"))).toBe(true);
 });
 
 test("resources follow position and an unrecognized directory mode stays read-only", async () => {
@@ -116,4 +118,17 @@ test("repository validation points to the server's field", async () => {
   expectFieldError(t("projectGitRef"), t("errorValidation"));
   expect(writes).toEqual([{ path: resourcesPath, method: "POST",
     body: { kind: "repository", ref: { url: "ssh://example.test/atlas", git_ref: "invalid ref" } } }]);
+});
+
+test("adding a repository accepts an HTTP address", async () => {
+  const url = "http://example.test/atlas";
+  const { writes } = mountProject(<ProjectPage id={project.id} />, (path, method) =>
+    path === resourcesPath && method === "POST"
+      ? Response.json({ ...repository, ref: { url } }, { status: 201 }) : undefined);
+  await screen.findByText(t("projectResourcesEmpty"));
+  click(t("projectAddRepository"));
+  fill(t("projectRepositoryUrl"), url);
+  click(t("projectAdd"));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(writes).toEqual([{ path: resourcesPath, method: "POST", body: { kind: "repository", ref: { url } } }]);
 });
