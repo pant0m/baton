@@ -18,7 +18,18 @@ type Mention struct {
 }
 
 // ParseMentions recognizes the exact inline link form [text](mention://kind/uuid).
-// It skips code and fails closed on exotic constructs outside this subset of CommonMark.
+// It skips fenced code blocks, including quoted fences that end when quote
+// depth drops. A closer permits only trailing spaces and tabs. A backtick
+// opener requires an info string without backticks. Matching backtick runs
+// form inline code spans within a paragraph, where only empty or space/tab
+// lines break the paragraph. Image openers and escaped brackets cannot serve
+// as link delimiters.
+// It does not recognize indented code blocks, list-item fence structure, HTML,
+// link titles or destinations, autolinks, or reference definitions. It can count
+// mention syntax in any of those, and it matches backtick runs without adjusting
+// their widths for escapes.
+// The stored list is the server's record of who was mentioned. Consumers must
+// not assume every stored mention renders as a link.
 func ParseMentions(body string) []Mention {
 	mentions := make([]Mention, 0)
 	if !strings.Contains(body, "mention://") {
@@ -41,14 +52,18 @@ func ParseMentions(body string) []Mention {
 			}
 		}
 		line := body[start:end]
-		depth, char, run := mentionFence(line)
+		depth, char, run, tail := mentionFence(line)
+		if fence > 0 && depth < fenceDepth {
+			fence = 0
+		}
 		switch {
 		case fence > 0:
-			if depth == fenceDepth && char == marker && run >= fence {
+			if depth == fenceDepth && char == marker && run >= fence && strings.Trim(tail, " \t") == "" {
 				fence = 0
 			}
 			paragraph = next
-		case run >= 3 || strings.TrimSpace(line) == "":
+		case run >= 3 && (char != '`' || strings.IndexByte(tail, '`') < 0),
+			strings.Trim(line, " \t") == "":
 			mentions = scanMentionParagraph(body[paragraph:start], mentions, seen)
 			fence, fenceDepth, marker = run, depth, char
 			paragraph = next
@@ -59,7 +74,7 @@ func ParseMentions(body string) []Mention {
 }
 
 // Fence recognition also accepts block quote prefixes for quoted code blocks.
-func mentionFence(line string) (depth int, marker byte, run int) {
+func mentionFence(line string) (depth int, marker byte, run int, tail string) {
 	for {
 		spaces := 0
 		for spaces < 3 && spaces < len(line) && line[spaces] == ' ' {
@@ -71,6 +86,9 @@ func mentionFence(line string) (depth int, marker byte, run int) {
 		}
 		depth++
 		line = line[1:]
+		if len(line) > 0 && line[0] == ' ' {
+			line = line[1:]
+		}
 	}
 	if len(line) > 0 && (line[0] == '`' || line[0] == '~') {
 		marker = line[0]
@@ -78,7 +96,7 @@ func mentionFence(line string) (depth int, marker byte, run int) {
 			run++
 		}
 	}
-	return depth, marker, run
+	return depth, marker, run, line[run:]
 }
 
 func scanMentionParagraph(body string, mentions []Mention, seen map[Mention]struct{}) []Mention {
@@ -115,13 +133,13 @@ func scanMentionParagraph(body string, mentions []Mention, seen map[Mention]stru
 				i = end - 1
 			}
 		case '[':
-			if !escaped && (i == 0 || body[i-1] != '!') {
-				label = true
+			if !escaped {
+				label = i == 0 || body[i-1] != '!'
 			}
 		case '\r', '\n':
 			label = false
 		case ']':
-			if label {
+			if label && !escaped {
 				if mention, ok := inlineMention(body[i+1:]); ok {
 					if _, found := seen[mention]; !found {
 						seen[mention] = struct{}{}

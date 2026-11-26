@@ -184,6 +184,23 @@ func TestCommentMemberMentionValidationHidesWorkspaceMembership(t *testing.T) {
 	}
 }
 
+func TestCommentEditValidatesNewMentionKindWithStoredID(t *testing.T) {
+	f := newIssueFixture(t)
+	path, _ := f.create(t, `{"title":"Issue"}`)
+	id := path[1:]
+	issueLink := fmt.Sprintf("[Issue](mention://issue/%s)", id)
+	root := f.write(t, "POST", path+"/comments", fmt.Sprintf(`{"body":%s}`, jsonString(issueLink)), 201)
+	issueField(t, root, "mentions", fmt.Sprintf(`[{"type":"issue","id":"%s"}]`, id))
+	var commentID string
+	if err := json.Unmarshal(root["id"], &commentID); err != nil {
+		t.Fatal(err)
+	}
+	edit := issueLink + fmt.Sprintf(" [Member](mention://member/%s)", id)
+	resp, body := workspaceResourceRequest(t, f.client, f.server, f.ws, f.csrf, "PATCH", "/api/comments/"+commentID,
+		fmt.Sprintf(`{"body":%s,"revision":1}`, jsonString(edit)))
+	assertStatusError(t, resp, body, 400, "validation", "body")
+}
+
 func TestCommentListTruncationHeader(t *testing.T) {
 	f := newIssueFixture(t)
 	path, _ := f.create(t, `{"title":"Issue"}`)

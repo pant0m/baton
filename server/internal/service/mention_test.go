@@ -38,6 +38,36 @@ func TestParseMentions(t *testing.T) {
 		{"next to a code span", "`code`" + member + "`more`", []string{"member"}},
 		{"canonical uppercase", "[@Name](mention://member/" + strings.ToUpper(id.String()) + ")", []string{"member"}},
 		{"exact destination", "[ref][r]\n\n[r]: mention://member/" + id.String() + "\n[link](<mention://issue/" + id.String() + ">)", nil},
+		{"escaped closing bracket", fmt.Sprintf("[a\\](mention://member/%s)", id), nil},
+		{"image after pending link text", "[x !" + member, nil},
+		{"fence closer with info text", "```\n```go\n" + member + "\n```", nil},
+		{"after fence closer with spaces and tabs", "```\n```go\n" + member + "\n``` \t\n" + issue, []string{"issue"}},
+		{"backtick in fence info", "```x`\n```\n" + member + "\n```", nil},
+		{"after invalid backtick fence opener", "```x`\n" + issue, []string{"issue"}},
+		{"fence after quote ends", "> ~~~\n~~~\n> ~~~\n" + member + "\n~~~", nil},
+		{"after quoted fence ends at lower depth", "> > ~~~\n> " + issue, []string{"issue"}},
+		{"quote fence with four additional spaces", ">     ~~~\n> ~~~\n> " + member + "\n> ~~~", nil},
+		{"quote fence with a tab", "> \t~~~\n> ~~~\n> " + member + "\n> ~~~", nil},
+		{"quoted fence with three additional spaces", ">    ~~~\n> " + member + "\n>    ~~~", nil},
+		{"after quoted fence with three additional spaces", ">    ~~~\n> " + member + "\n>    ~~~ \t\n" + issue, []string{"issue"}},
+		{"after overindented quote fence candidate", ">     ~~~\n> " + issue, []string{"issue"}},
+		{"after tab-indented quote fence candidate", "> \t~~~\n> " + issue, []string{"issue"}},
+		{"no-break space inside span", "start `\n\u00a0\n" + member + " `", nil},
+		{"form feed inside span", "start `\n\f\n" + member + " `", nil},
+		{"accepted: escaped backtick next to a run", "\\`` " + member + " `", []string{"member"}},
+		{"accepted: fence on unordered list marker", "- ```\n  " + member + "\n  ```", []string{"member"}},
+		{"accepted: fence on ordered list marker", "1. ~~~\n   " + member + "\n   ~~~", []string{"member"}},
+		{"accepted: fence indented inside list item", "- item\n\n    ~~~\n    " + member + "\n    ~~~", []string{"member"}},
+		{"accepted: indented code block", "text\n\n    " + member, []string{"member"}},
+		{"accepted: tab-indented code block", "text\n\n\t" + member, []string{"member"}},
+		{"accepted: inline HTML comment", "text <!-- " + member + " -->", []string{"member"}},
+		{"accepted: HTML comment block", "<!--\n" + member + "\n-->", []string{"member"}},
+		{"accepted: HTML block", "<div>\n" + member + "\n</div>", []string{"member"}},
+		{"accepted: HTML attribute", "text <span title='" + member + "'>text</span>", []string{"member"}},
+		{"accepted: link title", "[outer](/path '" + member + "')", []string{"member"}},
+		{"accepted: link destination", "[outer](/path/" + member + ")", []string{"member"}},
+		{"accepted: autolink", "<https://example.org/" + member + ">", []string{"member"}},
+		{"accepted: reference definition", "[ref]: /path '" + member + "'", []string{"member"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			want := make([]service.Mention, 0, len(tc.kinds))
@@ -54,29 +84,37 @@ func TestParseMentions(t *testing.T) {
 func TestParseMentionsPathologicalBodies(t *testing.T) {
 	id := uuid.New()
 	link := fmt.Sprintf("[@Name](mention://member/%s)", id)
-	for _, shape := range []string{"[a](", ">"} {
-		for _, suffix := range []string{"", link} {
-			name := shape + "/plain"
-			var want []service.Mention
-			if suffix != "" {
-				name = shape + "/with mention"
-				want = []service.Mention{{Type: "member", ID: id}}
+	const size = 100000
+	var runs strings.Builder
+	for width := 1; width <= 314; width++ {
+		runs.WriteString(" " + strings.Repeat("`", width))
+		runs.WriteString(" " + strings.Repeat("`", 315-width))
+	}
+	runs.WriteString(strings.Repeat(" ", size-runs.Len()-len(link)))
+	deepQuote := strings.Repeat(">", 994) + " ~~~\n\n"
+	quotes := strings.Repeat(deepQuote, 99)
+	quotes += strings.Repeat(">", size-len(quotes)-len(" ~~~\n")-len(link)) + " ~~~\n"
+	want := []service.Mention{{Type: "member", ID: id}}
+	for _, tc := range []struct{ name, prefix string }{
+		{"repeated incomplete links", strings.Repeat("[a](", size/4)[:size-len(link)]},
+		{"repeated quote markers", strings.Repeat(">", size-len(link))},
+		{"alternating backtick runs", runs.String()},
+		{"unclosed link labels", strings.Repeat("[", 50000)},
+		{"deep quote prefixes with fence openers", quotes},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body := tc.prefix + link
+			start := time.Now()
+			got := service.ParseMentions(body)
+			elapsed := time.Since(start)
+			t.Logf("parse time: %s", elapsed)
+			if elapsed > 200*time.Millisecond {
+				t.Errorf("parse took %s, want under 200ms", elapsed)
 			}
-			t.Run(name, func(t *testing.T) {
-				prefix := strings.Repeat(shape, 100000/len(shape))
-				body := prefix[:100000-len(suffix)] + suffix
-				start := time.Now()
-				got := service.ParseMentions(body)
-				elapsed := time.Since(start)
-				t.Logf("parse time: %s", elapsed)
-				if elapsed > 200*time.Millisecond {
-					t.Errorf("parse took %s, want under 200ms", elapsed)
-				}
-				if !slices.Equal(got, want) {
-					t.Errorf("mentions = %+v, want %+v", got, want)
-				}
-			})
-		}
+			if !slices.Equal(got, want) {
+				t.Errorf("mentions = %+v, want %+v", got, want)
+			}
+		})
 	}
 }
 
