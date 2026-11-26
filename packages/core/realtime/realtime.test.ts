@@ -1,8 +1,8 @@
 // @vitest-environment node
-import { InfiniteQueryObserver, MutationObserver, QueryClient, type QueryKey } from "@tanstack/react-query";
+import { InfiniteQueryObserver, MutationObserver, QueryClient, QueryObserver, type QueryKey } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import {
-  applyRealtimeEvent, boardColumnQueryOptions, CommentSchema, createApiClient, createRealtimeSocket, IssueDetailSchema,
+  applyRealtimeEvent, boardColumnQueryOptions, commentsQueryOptions, CommentSchema, createApiClient, createRealtimeSocket, IssueDetailSchema,
   ProjectSchema, resyncAfterReconnect, useMoveIssueMutation, workKeys, type CommentList, type RealtimeEvent, type RealtimeStatus,
 } from "../index";
 
@@ -143,6 +143,8 @@ test("socket ignores malformed frames, reconnects on error and detaches old hand
 });
 
 const key = {
+  parent: () => workKeys.issue(ws, "parent"),
+  parentAlias: () => workKeys.issue(ws, "BAT-2"),
   all: () => workKeys.issues(ws, {}),
   todo: () => workKeys.issues(ws, { statusKey: "todo" }),
   review: () => workKeys.issues(ws, { statusKey: "review" }),
@@ -172,6 +174,9 @@ function seed() {
   for (const query of Object.values(key)) client.setQueryData(query(), {});
   for (const list of lists) client.setQueryData(list(), { pages: [{ issues: [], nextCursor: null }], pageParams: [null] });
   for (const detail of [key.detail, key.alias]) client.setQueryData(detail(), IssueDetailSchema.parse(issue));
+  for (const detail of [key.parent, key.parentAlias]) {
+    client.setQueryData(detail(), IssueDetailSchema.parse({ ...issue, id: "parent", identifier: "BAT-2" }));
+  }
   client.setQueryData(key.children(), { issues: [], truncated: false });
   client.setQueryData(key.thread(), { comments: [CommentSchema.parse(comment)], truncated: true });
 }
@@ -189,8 +194,8 @@ function snapshot() {
 }
 
 test.each([
-  ["issue:created", { ...issue, title: "New" }, [...lists, key.children, key.project, key.projects]],
-  ["issue:updated", { ...issue, title: "Edited" }, [...lists, key.children, key.project, key.projects]],
+  ["issue:created", { ...issue, title: "New" }, [...lists, key.children, key.parent, key.parentAlias, key.project, key.otherProject, key.projects, key.pins]],
+  ["issue:updated", { ...issue, title: "Edited", project_id: null }, [...lists, key.children, key.parent, key.parentAlias, key.project, key.otherProject, key.projects, key.pins]],
   ["issue:deleted", { id: issue.id }, [...lists, key.children, key.pins, key.projects, key.project, key.otherProject]],
   ["issue_positions:changed", { status_key: "todo" }, [key.all, key.todo, key.multi]],
   ["comment:created", { ...comment, id: "new-comment" }, []],
@@ -199,11 +204,11 @@ test.each([
   ["activity:created", { issue_id: issue.id }, [key.activities]],
   ["issue_attachments:changed", { issue_id: issue.id }, [key.detail, key.alias, key.attachments, key.thread]],
   ["project:created", project, [key.projects]],
-  ["project:updated", { ...project, name: "Updated" }, [key.projects]],
+  ["project:updated", { ...project, name: "Updated" }, [key.projects, key.pins]],
   ["project:deleted", { id: project.id }, [key.projects, ...lists, key.pins]],
   ["project_resource:changed", { project_id: project.id }, [key.resources]],
-  ["issue_status:changed", {}, [key.statuses, key.workflows]],
-  ["issue_workflow:changed", {}, [key.workflows, key.projects]],
+  ["issue_status:changed", {}, [key.statuses, key.workflows, key.workflow]],
+  ["issue_workflow:changed", {}, [key.workflows, key.workflow, key.projects, key.project, key.otherProject]],
   ["pin:changed", {}, [key.pins]],
 ] satisfies [string, Record<string, unknown>, Key[]][])("%s is idempotent and invalidates only affected queries", (type, payload, stale) => {
   seed();
@@ -254,10 +259,10 @@ test("comment upserts sort by the full instant then ID, preserve truncation, and
 });
 
 test.each([
-  ["issue:updated", [...lists, key.detail, key.alias, key.unrelatedDetail, key.children, key.projects, key.project, key.otherProject]],
+  ["issue:updated", [...lists, key.detail, key.alias, key.unrelatedDetail, key.parent, key.parentAlias, key.children, key.projects, key.project, key.otherProject, key.pins]],
   ["comment:updated", [key.thread, key.otherThread]],
   ["activity:created", [key.activities]],
-  ["issue_attachments:changed", [key.detail, key.alias, key.unrelatedDetail, key.thread, key.otherThread, key.attachments]],
+  ["issue_attachments:changed", [key.detail, key.alias, key.unrelatedDetail, key.parent, key.parentAlias, key.thread, key.otherThread, key.attachments]],
   ["project_resource:changed", [key.resources]],
   ["issue_positions:changed", lists],
 ] satisfies [string, Key[]][])("%s with an invalid payload invalidates its resource families", (type, stale) => {
@@ -312,4 +317,116 @@ test("issue and position events defer list invalidations until the last pending 
     "/api/issues/issue/move", "/api/issues/issue/move", "/api/issues?status_key=todo",
   ]);
   unsubscribe();
+});
+
+function deferred<T>() {
+  let resolve!: (data: T) => void;
+  const promise = new Promise<T>(done => { resolve = done; });
+  return { promise, resolve };
+}
+
+test.each([true, false])("two activity events supersede an in-flight read (cached: %s)", async cached => {
+  const first = deferred<string>();
+  const second = deferred<string>();
+  const queryFn = vi.fn().mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise).mockResolvedValue("v3");
+  const observer = new QueryObserver(client, { queryKey: key.activities(), queryFn, initialData: cached ? "v1" : undefined });
+  const stop = observer.subscribe(() => {});
+  try {
+    if (cached) void observer.refetch();
+    applyRealtimeEvent(client, ws, event("activity:created", { issue_id: issue.id }));
+    applyRealtimeEvent(client, ws, event("activity:created", { issue_id: issue.id }));
+    first.resolve("v1");
+    second.resolve("v2");
+    await vi.waitFor(() => expect(observer.getCurrentResult().data).toBe("v3"));
+    expect(queryFn).toHaveBeenCalledTimes(3);
+  } finally {
+    stop();
+  }
+});
+
+test.each(["comment:created", "comment:updated"])("%s survives an older in-flight thread read", async type => {
+  const stale = deferred<Response>();
+  const incoming = type === "comment:created" ? { ...comment, id: "new" } : { ...comment, revision: 2, body: "Edited" };
+  const latest = type === "comment:created" ? [comment, incoming] : [incoming];
+  const fetch = vi.fn<typeof globalThis.fetch>().mockReturnValueOnce(stale.promise)
+    .mockResolvedValueOnce(Response.json({ comments: latest }));
+  const api = createApiClient({ baseUrl: "", fetch });
+  const observer = new QueryObserver(client, {
+    ...commentsQueryOptions(api, ws, issue.id),
+    initialData: { comments: [CommentSchema.parse(comment)], truncated: false },
+  });
+  const stop = observer.subscribe(() => {});
+  try {
+    void observer.refetch();
+    applyRealtimeEvent(client, ws, event(type, incoming));
+    expect(observer.getCurrentResult().data?.comments).toContainEqual(CommentSchema.parse(incoming));
+    stale.resolve(Response.json({ comments: [comment] }));
+    await vi.waitFor(() => {
+      expect(observer.getCurrentResult().fetchStatus).toBe("idle");
+      expect(observer.getCurrentResult().data?.comments).toEqual(latest.map(row => CommentSchema.parse(row)));
+    });
+    expect(fetch).toHaveBeenCalledTimes(2);
+  } finally {
+    stop();
+  }
+});
+
+test("reconnect refreshes the workspace during a move and drains issue lists into a fresh read", async () => {
+  const moveResponse = deferred<Response>();
+  const staleList = deferred<Response>();
+  const fetch = vi.fn<typeof globalThis.fetch>()
+    .mockReturnValueOnce(moveResponse.promise).mockReturnValueOnce(staleList.promise)
+    .mockResolvedValueOnce(Response.json({ issues: [{ ...issue, title: "Newest" }], next_cursor: null }));
+  const api = createApiClient({ baseUrl: "", fetch });
+  const observer = new InfiniteQueryObserver(client, {
+    ...boardColumnQueryOptions(api, ws, "todo"),
+    initialData: { pages: [{ issues: [IssueDetailSchema.parse(issue)], nextCursor: null }], pageParams: [null] },
+  });
+  const pinsFn = vi.fn().mockResolvedValue({ pins: ["new"] });
+  const pins = new QueryObserver(client, { queryKey: key.pins(), queryFn: pinsFn, initialData: { pins: [] } });
+  const stop = observer.subscribe(() => {});
+  const stopPins = pins.subscribe(() => {});
+  try {
+    const move = useMoveIssueMutation(api, ws).mutateAsync({
+      id: issue.id, input: { statusKey: "todo", beforeId: null, afterId: null },
+    });
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
+    const resync = resyncAfterReconnect(client, ws);
+    expect(pinsFn).toHaveBeenCalledOnce();
+    expect(fetch).toHaveBeenCalledTimes(1);
+    await resync;
+    void observer.refetch();
+    expect(fetch).toHaveBeenCalledTimes(2);
+    moveResponse.resolve(Response.json({ ...issue, rebalanced: false }));
+    await move;
+    staleList.resolve(Response.json({ issues: [issue], next_cursor: null }));
+    await vi.waitFor(() => expect(observer.getCurrentResult().data?.pages[0]?.issues[0]?.title).toBe("Newest"));
+    expect(fetch).toHaveBeenCalledTimes(3);
+  } finally {
+    stop();
+    stopPins();
+  }
+});
+
+test("issue-position events supersede an in-flight column refetch when no move is pending", async () => {
+  const old = deferred<Response>();
+  const stale = deferred<Response>();
+  const fetch = vi.fn<typeof globalThis.fetch>().mockReturnValueOnce(old.promise).mockReturnValueOnce(stale.promise)
+    .mockResolvedValueOnce(Response.json({ issues: [{ ...issue, title: "Newest" }], next_cursor: null }));
+  const api = createApiClient({ baseUrl: "", fetch });
+  const observer = new InfiniteQueryObserver(client, {
+    ...boardColumnQueryOptions(api, ws, "todo"),
+    initialData: { pages: [{ issues: [IssueDetailSchema.parse(issue)], nextCursor: null }], pageParams: [null] },
+  });
+  const stop = observer.subscribe(() => {});
+  try {
+    void observer.refetch();
+    for (let i = 0; i < 2; i++) applyRealtimeEvent(client, ws, event("issue_positions:changed", { status_key: "todo" }));
+    old.resolve(Response.json({ issues: [issue], next_cursor: null }));
+    stale.resolve(Response.json({ issues: [{ ...issue, title: "Stale" }], next_cursor: null }));
+    await vi.waitFor(() => expect(observer.getCurrentResult().data?.pages[0]?.issues[0]?.title).toBe("Newest"));
+    expect(fetch).toHaveBeenCalledTimes(3);
+  } finally {
+    stop();
+  }
 });

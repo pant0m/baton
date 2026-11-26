@@ -1,9 +1,9 @@
-import { replaceEqualDeep, type QueryClient, type QueryKey } from "@tanstack/react-query";
+import { matchQuery, replaceEqualDeep, type QueryClient, type QueryKey } from "@tanstack/react-query";
 import { z } from "zod";
 import { refreshIssueAttachments } from "../attachments/cache";
 import { CommentSchema, type Comment, type CommentList } from "../comments/schema";
-import { issueDetailFilter, issueRefs, listFilters } from "../issues/cache";
-import { invalidateAfterMoves } from "../issues/move";
+import { invalidateWithFreshRead, issueDetailFilter, issueRefs, listFilters } from "../issues/cache";
+import { deferIssueListInvalidation, invalidateAfterMoves } from "../issues/move";
 import { IssueDetailSchema } from "../issues/schema";
 import { ProjectSchema } from "../projects/schema";
 import { workKeys, workPrefixes } from "../workspace/work-keys";
@@ -37,19 +37,25 @@ function updateThread(client: QueryClient, wsId: string, comment: Comment) {
   const comments = thread.comments.filter(entry => entry.id !== comment.id);
   comments.push(comment);
   comments.sort(compareComments);
+  const fetching = client.getQueryState(key)?.fetchStatus !== "idle";
   writeData(client, key, { ...thread, comments });
+  if (fetching) void invalidateWithFreshRead(client, { queryKey: key, exact: true });
 }
 
 export function applyRealtimeEvent(client: QueryClient, wsId: string, event: RealtimeEvent): void {
   if (event.workspace_id !== wsId) return;
   const { type, payload } = event;
   const invalidate = (queryKey: QueryKey, exact = true) =>
-    void client.invalidateQueries({ queryKey, exact }, { cancelRefetch: false });
+    void invalidateWithFreshRead(client, { queryKey, exact });
   const invalidateLists = () => invalidateAfterMoves(client, wsId, { queryKey: workPrefixes.issues(wsId) });
   const invalidateChildren = () => invalidate(workPrefixes.issueChildren(wsId), false);
-  const invalidateProjectProgress = () => {
+  const invalidateProjects = () => {
     invalidate(workKeys.projects(wsId));
     invalidate(workPrefixes.projects(wsId), false);
+  };
+  const invalidateWorkflows = () => {
+    invalidate(workKeys.workflows(wsId));
+    invalidate(workPrefixes.workflows(wsId), false);
   };
 
   switch (type) {
@@ -58,16 +64,16 @@ export function applyRealtimeEvent(client: QueryClient, wsId: string, event: Rea
       const issue = IssueDetailSchema.safeParse(payload);
       if (issue.success) {
         for (const ref of new Set(issueRefs(issue.data))) writeData(client, workKeys.issue(wsId, ref), issue.data, true);
-        if (issue.data.projectId !== null) {
-          invalidate(workKeys.projects(wsId));
-          invalidate(workKeys.project(wsId, issue.data.projectId));
+        if (issue.data.parentId !== null) {
+          void invalidateWithFreshRead(client, issueDetailFilter(client, wsId, issue.data.parentId));
         }
       } else {
         invalidate(workPrefixes.issue(wsId), false);
-        invalidateProjectProgress();
       }
       invalidateLists();
       invalidateChildren();
+      invalidateProjects();
+      invalidate(workKeys.pins(wsId));
       break;
     }
     case "issue:deleted": {
@@ -77,7 +83,7 @@ export function applyRealtimeEvent(client: QueryClient, wsId: string, event: Rea
       invalidateLists();
       invalidateChildren();
       invalidate(workKeys.pins(wsId));
-      invalidateProjectProgress();
+      invalidateProjects();
       break;
     }
     case "issue_positions:changed": {
@@ -117,7 +123,7 @@ export function applyRealtimeEvent(client: QueryClient, wsId: string, event: Rea
     case "issue_attachments:changed": {
       const parsed = issueRefSchema.safeParse(payload);
       if (parsed.success) {
-        void refreshIssueAttachments(client, wsId, parsed.data.issue_id, { cancelRefetch: false });
+        void refreshIssueAttachments(client, wsId, parsed.data.issue_id);
       } else {
         invalidate(workPrefixes.issue(wsId), false);
         invalidate(workPrefixes.issueAttachments(wsId), false);
@@ -131,6 +137,7 @@ export function applyRealtimeEvent(client: QueryClient, wsId: string, event: Rea
       if (parsed.success) writeData(client, workKeys.project(wsId, parsed.data.id), parsed.data, true);
       else invalidate(workPrefixes.projects(wsId), false);
       invalidate(workKeys.projects(wsId));
+      if (type === "project:updated") invalidate(workKeys.pins(wsId));
       break;
     }
     case "project:deleted": {
@@ -150,11 +157,11 @@ export function applyRealtimeEvent(client: QueryClient, wsId: string, event: Rea
     }
     case "issue_status:changed":
       invalidate(workKeys.statuses(wsId));
-      invalidate(workKeys.workflows(wsId));
+      invalidateWorkflows();
       break;
     case "issue_workflow:changed":
-      invalidate(workKeys.workflows(wsId));
-      invalidate(workKeys.projects(wsId));
+      invalidateWorkflows();
+      invalidateProjects();
       break;
     case "pin:changed":
       invalidate(workKeys.pins(wsId));
@@ -163,5 +170,10 @@ export function applyRealtimeEvent(client: QueryClient, wsId: string, event: Rea
 }
 
 export function resyncAfterReconnect(client: QueryClient, wsId: string): Promise<void> {
-  return client.invalidateQueries({ queryKey: ["ws", wsId] });
+  const lists = { queryKey: workPrefixes.issues(wsId) };
+  const deferred = deferIssueListInvalidation(client, wsId, lists);
+  return invalidateWithFreshRead(client, {
+    queryKey: ["ws", wsId],
+    predicate: deferred ? query => !matchQuery(lists, query) : undefined,
+  });
 }

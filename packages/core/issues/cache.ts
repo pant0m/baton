@@ -155,3 +155,14 @@ export function issueDetailFilter(client: QueryClient, wsId: string, issueId: st
       client.getQueryData<Issue>(queryKey)?.id === issueId,
   };
 }
+
+export function invalidateWithFreshRead(client: QueryClient, filters: QueryFilters): Promise<void> {
+  // TanStack's default cancellation applies only to active queries with cached data.
+  void client.cancelQueries({
+    ...filters,
+    predicate: query => query.state.fetchStatus !== "idle" &&
+      (query.state.data === undefined || !query.isActive()) &&
+      (filters.predicate?.(query) ?? true),
+  });
+  return client.invalidateQueries(filters);
+}

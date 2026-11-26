@@ -1,7 +1,7 @@
 import { matchQuery, useMutation, useQueryClient, type Mutation, type QueryClient, type QueryFilters, type QueryKey } from "@tanstack/react-query";
 import type { ApiClient } from "../api/client";
 import { workKeys, workPrefixes } from "../workspace/work-keys";
-import { cachedIssue, issueChangeFilters, issueLists, issueRefs, listFilters, matchesIssue, writeIssue, type CachedIssues } from "./cache";
+import { cachedIssue, invalidateWithFreshRead, issueChangeFilters, issueLists, issueRefs, listFilters, matchesIssue, writeIssue, type CachedIssues } from "./cache";
 import type { Issue, IssueDetail, MoveIssueInput } from "./schema";
 
 function columnStatus(filters: ReturnType<typeof listFilters>) {
@@ -65,12 +65,14 @@ function invalidationsForWorkspace(client: QueryClient, wsId: string) {
   return invalidations;
 }
 
+export function deferIssueListInvalidation(client: QueryClient, wsId: string, filters: QueryFilters): boolean {
+  if (client.isMutating({ mutationKey: moveKey(wsId), exact: true }) === 0) return false;
+  invalidationsForWorkspace(client, wsId).push(filters);
+  return true;
+}
+
 export function invalidateAfterMoves(client: QueryClient, wsId: string, filters: QueryFilters): void {
-  if (client.isMutating({ mutationKey: moveKey(wsId), exact: true }) > 0) {
-    invalidationsForWorkspace(client, wsId).push(filters);
-  } else {
-    void client.invalidateQueries(filters, { cancelRefetch: false });
-  }
+  if (!deferIssueListInvalidation(client, wsId, filters)) void invalidateWithFreshRead(client, filters);
 }
 
 function columnLists(client: QueryClient, wsId: string) {
@@ -235,7 +237,7 @@ export function useMoveIssueMutation(api: ApiClient, wsId: string) {
       const invalidations = workspaces.get(wsId);
       workspaces.delete(wsId);
       if (invalidations?.length) {
-        void client.invalidateQueries({ predicate: query => invalidations.some(filters => matchQuery(filters, query)) });
+        void invalidateWithFreshRead(client, { predicate: query => invalidations.some(filters => matchQuery(filters, query)) });
       }
     },
   });
