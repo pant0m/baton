@@ -1,0 +1,26 @@
+@import "tailwindcss";
+@import "@baton/ui/styles/tokens.css";
+@source "../../../packages/ui";
+@source "../../../packages/views";
+
+@layer base {
+  :root {
+    color-scheme: light;
+  }
+
+  body {
+    @apply bg-canvas font-sans text-body text-ink antialiased;
+  }
+
+  :focus-visible {
+    @apply outline-2 outline-offset-2 outline-action;
+  }
+
+  ::selection {
+    @apply bg-info-surface text-ink;
+  }
+
+  button:enabled {
+    cursor: pointer;
+  }
+}

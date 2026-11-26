@@ -1,0 +1,74 @@
+import { createLastWorkspaceStore, createMemoryStorage, type ApiClient, type Me } from "@baton/core";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import type { ReactNode } from "react";
+import { afterEach, expect, vi } from "vitest";
+import { ApiProvider } from "./platform/api-context";
+import { NavigationProvider, type NavigationAdapter } from "./platform/navigation";
+import { LastWorkspaceProvider } from "./platform/last-workspace";
+
+afterEach(cleanup);
+
+export const workspace = {
+  id: "one", name: "Acme Inc", slug: "acme-inc", issuePrefix: "ACM", role: "owner",
+} as const;
+export const me: Me = {
+  user: { id: "alice", email: "alice@example.test", name: "Alice" },
+  workspaces: [workspace],
+};
+
+export function setup(children: ReactNode, options: {
+  api?: Partial<ApiClient>;
+  navigation?: Partial<NavigationAdapter>;
+  lastSlug?: string;
+  cachedMe?: Me;
+} = {}) {
+  const api = {
+    sendCode: vi.fn<ApiClient["sendCode"]>().mockResolvedValue({ devCode: null, expiresIn: 300 }),
+    verifyCode: vi.fn<ApiClient["verifyCode"]>().mockResolvedValue({ user: me.user, isNew: false }),
+    logout: vi.fn<ApiClient["logout"]>().mockResolvedValue(undefined),
+    getMe: vi.fn<ApiClient["getMe"]>().mockResolvedValue(me),
+    updateName: vi.fn<ApiClient["updateName"]>().mockResolvedValue({ user: me.user }),
+    createWorkspace: vi.fn<ApiClient["createWorkspace"]>().mockResolvedValue(workspace),
+    listTokens: vi.fn<ApiClient["listTokens"]>().mockResolvedValue({ tokens: [] }),
+    createToken: vi.fn<ApiClient["createToken"]>(),
+    revokeToken: vi.fn<ApiClient["revokeToken"]>().mockResolvedValue(undefined),
+    ...options.api,
+  };
+  const navigation = {
+    pathname: "/", search: "", push: vi.fn(), replace: vi.fn(), redirectExternal: vi.fn(),
+    ...options.navigation,
+  };
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false, retryDelay: 0, staleTime: Infinity }, mutations: { retry: false } },
+  });
+  if (options.cachedMe) client.setQueryData(["me"], options.cachedMe);
+  const store = createLastWorkspaceStore(createMemoryStorage());
+  if (options.lastSlug) store.getState().setSlug(options.lastSlug);
+  const result = render(
+    <QueryClientProvider client={client}>
+      <ApiProvider api={api}>
+        <NavigationProvider navigation={navigation}>
+          <LastWorkspaceProvider store={store}>{children}</LastWorkspaceProvider>
+        </NavigationProvider>
+      </ApiProvider>
+    </QueryClientProvider>,
+  );
+  return { ...result, api, navigation, store, client };
+}
+
+export function fill(label: string, value: string) {
+  fireEvent.change(screen.getByLabelText(label, { exact: true }), { target: { value } });
+}
+
+export function click(name: string) {
+  fireEvent.click(screen.getByRole("button", { name }));
+}
+
+export function expectFieldError(label: string, message: string) {
+  const input = screen.getByLabelText(label, { exact: true });
+  const error = screen.getByText(message);
+  expect(error.id).toBeTruthy();
+  expect(input.getAttribute("aria-describedby")?.split(" ")).toContain(error.id);
+  expect(error.getAttribute("role")).toBe("alert");
+}

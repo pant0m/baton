@@ -1,0 +1,104 @@
+"use client";
+
+import { ApiError, useSendCodeMutation, useVerifyCodeMutation, type SendCodeResult } from "@baton/core";
+import { Button, Callout, Field, Input } from "@baton/ui";
+import { useState, type FormEvent } from "react";
+import { errorMessage } from "../error-message";
+import { t } from "../i18n";
+import { FormPage } from "../layout/form-page";
+import { useApi } from "../platform/api-context";
+import { useNavigation } from "../platform/navigation";
+
+function loginDestination(search: string) {
+  const next = new URLSearchParams(search).get("next");
+  const localPath = /^\/(?![/\\])/;
+  if (!next || !localPath.test(next) || /\p{Cc}/u.test(next)) return "/";
+  return localPath.test(new URL(next, "http://baton.invalid").pathname) ? next : "/";
+}
+
+export function LoginPage() {
+  const api = useApi();
+  const { search, replace } = useNavigation();
+  const sendCode = useSendCodeMutation(api);
+  const verifyCode = useVerifyCodeMutation(api);
+  const [email, setEmail] = useState("");
+  const [code, setCode] = useState("");
+  const [sent, setSent] = useState<SendCodeResult | null>(null);
+  const [error, setError] = useState<{ message: string; field?: "email" | "code" }>();
+  const busy = sendCode.isPending || verifyCode.isPending;
+
+  function showError(cause: unknown) {
+    let field: "email" | "code" | undefined;
+    if (cause instanceof ApiError) {
+      if (cause.code === "signup_not_allowed" || (cause.code === "validation" && cause.field === "email")) {
+        field = "email";
+        setSent(null);
+      } else if (cause.code === "invalid_code" || (cause.code === "validation" && cause.field === "code")) {
+        field = "code";
+      }
+    }
+    setError({ field, message: errorMessage(cause) });
+  }
+
+  async function requestCode() {
+    setError(undefined);
+    try {
+      setSent(await sendCode.mutateAsync(email.trim()));
+      setCode("");
+    } catch (cause) {
+      showError(cause);
+    }
+  }
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (busy) return;
+    if (!sent) {
+      await requestCode();
+      return;
+    }
+    setError(undefined);
+    try {
+      await verifyCode.mutateAsync({ email: email.trim(), code });
+      replace(loginDestination(search));
+    } catch (cause) {
+      showError(cause);
+    }
+  }
+
+  return (
+    <FormPage title={sent ? t("verifyTitle") : t("login")}>
+      <p className="text-muted">{sent ? t("verifyEmail").replace("{email}", email.trim()) : t("loginIntro")}</p>
+      <form className="grid gap-4" onSubmit={submit}>
+        {error && !error.field && <Callout tone="warning" role="alert">{error.message}</Callout>}
+        {sent ? (
+          <>
+            {sent.devCode && <Callout>{t("devCode").replace("{code}", sent.devCode)}</Callout>}
+            <Field label={t("verificationCode")} error={error?.field === "code" ? error.message : undefined}>
+              {(props) => <Input {...props} required autoFocus inputMode="numeric" autoComplete="one-time-code"
+                pattern="[0-9]{6}" maxLength={6} disabled={busy} value={code}
+                onChange={(event) => { setCode(event.target.value); setError(undefined); }} />}
+            </Field>
+            <Button type="submit" loading={verifyCode.isPending} disabled={busy}>{t("verifyCode")}</Button>
+            <div className="flex flex-wrap justify-between gap-1">
+              <Button variant="ghost" disabled={busy} onClick={() => { setSent(null); setError(undefined); }}>
+                {t("changeEmail")}
+              </Button>
+              <Button variant="ghost" disabled={busy} loading={sendCode.isPending} onClick={requestCode}>
+                {t("resendCode")}
+              </Button>
+            </div>
+          </>
+        ) : (
+          <>
+            <Field label={t("email")} error={error?.field === "email" ? error.message : undefined}>
+              {(props) => <Input {...props} required type="email" autoComplete="email" disabled={busy} value={email}
+                onChange={(event) => { setEmail(event.target.value); setError(undefined); }} />}
+            </Field>
+            <Button type="submit" loading={sendCode.isPending}>{t("sendCode")}</Button>
+          </>
+        )}
+      </form>
+    </FormPage>
+  );
+}
