@@ -220,6 +220,50 @@ func TestMoveBetweenNonAdjacentAnchors(t *testing.T) {
 	}
 }
 
+func TestMoveCardAlreadyBetweenNonAdjacentAnchors(t *testing.T) {
+	f := newIssueFixture(t)
+	after, _ := f.create(t, `{"title":"After anchor"}`)
+	f.create(t, `{"title":"Second intervening card"}`)
+	card, _ := f.create(t, `{"title":"Moved card"}`)
+	f.create(t, `{"title":"First intervening card"}`)
+	before, _ := f.create(t, `{"title":"Before anchor"}`)
+	f.assertColumnOrder(t, "todo", []int{5, 4, 3, 2, 1})
+	f.move(t, card, "todo", before, after)
+	f.assertColumnOrder(t, "todo", []int{5, 3, 4, 2, 1})
+}
+
+func TestListAndMoveUseSameColumnOrder(t *testing.T) {
+	f := newIssueFixture(t)
+	var tied [3]string
+	for i := range tied {
+		tied[i], _ = f.create(t, `{"title":"Tied card"}`)
+	}
+	slices.Sort(tied[:])
+	// Give the highest ID the newest timestamp, leaving an ID tie-break across pages.
+	f.server.Clock.Advance(time.Microsecond)
+	if _, err := f.server.Pool.Exec(t.Context(), `
+		UPDATE issues SET position = 0,
+			created_at = CASE WHEN id = $2 THEN $3 ELSE created_at END
+		WHERE workspace_id = $1 AND status_key = 'todo'`, f.ws, tied[2][1:], f.server.Clock.Now()); err != nil {
+		t.Fatal(err)
+	}
+	const query = "?sort=position&status_key=todo&limit=2"
+	first, cursor := f.list(t, query)
+	if len(first) != 2 || cursor == nil || *cursor == "" {
+		t.Fatalf("first page has %d rows and cursor %v, want two rows and a cursor", len(first), cursor)
+	}
+	second, next := f.list(t, query+"&cursor="+*cursor)
+	if len(second) != 1 || next != nil {
+		t.Fatalf("second page has %d rows and cursor %v, want one row and no cursor", len(second), next)
+	}
+	issueField(t, first[0], "id", jsonString(tied[2][1:]))
+	issueField(t, first[1], "id", jsonString(tied[0][1:]))
+	issueField(t, second[0], "id", jsonString(tied[1][1:]))
+
+	card, _ := f.create(t, `{"title":"Moved card","status_key":"backlog"}`)
+	f.move(t, card, "todo", tied[2], tied[1])
+}
+
 func TestMoveWithProjectFilteredAnchors(t *testing.T) {
 	f := newIssueFixture(t)
 	projectA, _ := f.projectFixture.create(t, `{"name":"Project A"}`)
