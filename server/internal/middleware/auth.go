@@ -123,7 +123,7 @@ func RequireUser(deps Deps) func(http.Handler) http.Handler {
 			}
 
 			ctx := context.WithValue(r.Context(), authContextKey{}, identity{user: user, method: cookieAuth})
-			next.ServeHTTP(w, r.WithContext(ctx))
+			next.ServeHTTP(w, r.WithContext(service.WithMemberActor(ctx, user.ID)))
 		})
 	}
 }
@@ -170,7 +170,7 @@ func (deps Deps) requireToken(w http.ResponseWriter, r *http.Request, next http.
 	defer func() { <-done }()
 
 	ctx := context.WithValue(r.Context(), authContextKey{}, identity{user: user, method: tokenAuth, token: token})
-	next.ServeHTTP(w, r.WithContext(ctx))
+	next.ServeHTTP(w, r.WithContext(service.WithMemberActor(ctx, user.ID)))
 }
 
 func (deps Deps) tokenAuthError(w http.ResponseWriter, err error) {

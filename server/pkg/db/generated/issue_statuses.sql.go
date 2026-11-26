@@ -74,6 +74,22 @@ func (q *Queries) CreateIssueStatus(ctx context.Context, arg CreateIssueStatusPa
 	return i, err
 }
 
+const getIssueStatusCategory = `-- name: GetIssueStatusCategory :one
+SELECT category FROM issue_statuses WHERE workspace_id = $1 AND key = $2
+`
+
+type GetIssueStatusCategoryParams struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	Key         string    `json:"key"`
+}
+
+func (q *Queries) GetIssueStatusCategory(ctx context.Context, arg GetIssueStatusCategoryParams) (string, error) {
+	row := q.db.QueryRow(ctx, getIssueStatusCategory, arg.WorkspaceID, arg.Key)
+	var category string
+	err := row.Scan(&category)
+	return category, err
+}
+
 const listIssueStatusKeys = `-- name: ListIssueStatusKeys :many
 SELECT key FROM issue_statuses WHERE workspace_id = $1
 `
@@ -231,17 +247,6 @@ func (q *Queries) LockActiveIssueStatusKeysByCategory(ctx context.Context, arg L
 		return nil, err
 	}
 	return items, nil
-}
-
-const lockWorkspaceForStatusWrite = `-- name: LockWorkspaceForStatusWrite :one
-SELECT id FROM workspaces WHERE id = $1 FOR NO KEY UPDATE
-`
-
-func (q *Queries) LockWorkspaceForStatusWrite(ctx context.Context, workspaceID uuid.UUID) (uuid.UUID, error) {
-	row := q.db.QueryRow(ctx, lockWorkspaceForStatusWrite, workspaceID)
-	var id uuid.UUID
-	err := row.Scan(&id)
-	return id, err
 }
 
 const nextIssueStatusPosition = `-- name: NextIssueStatusPosition :one

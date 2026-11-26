@@ -15,7 +15,7 @@ import (
 const createWorkspace = `-- name: CreateWorkspace :one
 INSERT INTO workspaces (name, slug, issue_prefix)
 VALUES ($1, $2, $3)
-RETURNING id, name, slug, issue_prefix, created_at
+RETURNING id, name, slug, issue_prefix, created_at, issue_counter
 `
 
 type CreateWorkspaceParams struct {
@@ -33,12 +33,13 @@ func (q *Queries) CreateWorkspace(ctx context.Context, arg CreateWorkspaceParams
 		&i.Slug,
 		&i.IssuePrefix,
 		&i.CreatedAt,
+		&i.IssueCounter,
 	)
 	return i, err
 }
 
 const getWorkspaceByID = `-- name: GetWorkspaceByID :one
-SELECT id, name, slug, issue_prefix, created_at FROM workspaces
+SELECT id, name, slug, issue_prefix, created_at, issue_counter FROM workspaces
 WHERE id = $1
 `
 
@@ -51,12 +52,13 @@ func (q *Queries) GetWorkspaceByID(ctx context.Context, id uuid.UUID) (Workspace
 		&i.Slug,
 		&i.IssuePrefix,
 		&i.CreatedAt,
+		&i.IssueCounter,
 	)
 	return i, err
 }
 
 const getWorkspaceBySlug = `-- name: GetWorkspaceBySlug :one
-SELECT id, name, slug, issue_prefix, created_at FROM workspaces
+SELECT id, name, slug, issue_prefix, created_at, issue_counter FROM workspaces
 WHERE slug = $1
 `
 
@@ -69,6 +71,7 @@ func (q *Queries) GetWorkspaceBySlug(ctx context.Context, slug string) (Workspac
 		&i.Slug,
 		&i.IssuePrefix,
 		&i.CreatedAt,
+		&i.IssueCounter,
 	)
 	return i, err
 }
@@ -115,4 +118,15 @@ func (q *Queries) ListWorkspacesForUser(ctx context.Context, userID uuid.UUID) (
 		return nil, err
 	}
 	return items, nil
+}
+
+const lockWorkspaceForWrite = `-- name: LockWorkspaceForWrite :one
+SELECT id FROM workspaces WHERE id = $1 FOR UPDATE
+`
+
+func (q *Queries) LockWorkspaceForWrite(ctx context.Context, workspaceID uuid.UUID) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, lockWorkspaceForWrite, workspaceID)
+	var id uuid.UUID
+	err := row.Scan(&id)
+	return id, err
 }

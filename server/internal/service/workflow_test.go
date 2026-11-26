@@ -307,10 +307,7 @@ func TestMigrationBackfillsDefaultWorkflows(t *testing.T) {
 	if _, err := migrations.Up(ctx, pool, legacy); err != nil {
 		t.Fatal(err)
 	}
-	a, err := q.CreateWorkspace(ctx, db.CreateWorkspaceParams{Name: "Legacy", Slug: "legacy", IssuePrefix: "LEG"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	a := insertLegacyWorkspace(t, pool, "Legacy", "legacy")
 	owner := createWorkspaceUser(t, q, "legacy-owner@example.com")
 	testutil.AddWorkspaceMember(t, pool, a.ID, owner, "owner")
 	legacy["008_issue_statuses.up.sql"] = statusMigration

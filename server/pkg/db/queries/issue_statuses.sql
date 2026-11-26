@@ -1,6 +1,3 @@
--- name: LockWorkspaceForStatusWrite :one
-SELECT id FROM workspaces WHERE id = @workspace_id FOR NO KEY UPDATE;
-
 -- name: ListIssueStatuses :many
 SELECT * FROM issue_statuses
 WHERE workspace_id = $1 AND archived_at IS NULL
@@ -53,3 +50,6 @@ WHERE s.workspace_id = @workspace_id AND s.category = @category AND s.archived_a
 -- name: ArchiveIssueStatus :exec
 UPDATE issue_statuses SET archived_at = @updated_at, updated_at = @updated_at
 WHERE workspace_id = $1 AND key = $2 AND archived_at IS NULL;
+
+-- name: GetIssueStatusCategory :one
+SELECT category FROM issue_statuses WHERE workspace_id = @workspace_id AND key = @key;

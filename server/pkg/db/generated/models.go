@@ -23,6 +23,28 @@ type AccessToken struct {
 	CreatedAt   time.Time          `json:"created_at"`
 }
 
+type Issue struct {
+	ID           uuid.UUID   `json:"id"`
+	WorkspaceID  uuid.UUID   `json:"workspace_id"`
+	Number       int32       `json:"number"`
+	Title        string      `json:"title"`
+	Description  string      `json:"description"`
+	StatusKey    string      `json:"status_key"`
+	Priority     string      `json:"priority"`
+	AssigneeType pgtype.Text `json:"assignee_type"`
+	AssigneeID   pgtype.UUID `json:"assignee_id"`
+	CreatorType  string      `json:"creator_type"`
+	CreatorID    uuid.UUID   `json:"creator_id"`
+	ProjectID    pgtype.UUID `json:"project_id"`
+	ParentID     pgtype.UUID `json:"parent_id"`
+	StartDate    pgtype.Date `json:"start_date"`
+	DueDate      pgtype.Date `json:"due_date"`
+	Position     float64     `json:"position"`
+	Revision     int32       `json:"revision"`
+	CreatedAt    time.Time   `json:"created_at"`
+	UpdatedAt    time.Time   `json:"updated_at"`
+}
+
 type IssueStatus struct {
 	ID          uuid.UUID          `json:"id"`
 	WorkspaceID uuid.UUID          `json:"workspace_id"`
@@ -121,9 +143,10 @@ type WorkflowStep struct {
 }
 
 type Workspace struct {
-	ID          uuid.UUID `json:"id"`
-	Name        string    `json:"name"`
-	Slug        string    `json:"slug"`
-	IssuePrefix string    `json:"issue_prefix"`
-	CreatedAt   time.Time `json:"created_at"`
+	ID           uuid.UUID `json:"id"`
+	Name         string    `json:"name"`
+	Slug         string    `json:"slug"`
+	IssuePrefix  string    `json:"issue_prefix"`
+	CreatedAt    time.Time `json:"created_at"`
+	IssueCounter int32     `json:"issue_counter"`
 }

@@ -1,0 +1,126 @@
+-- name: NextIssueNumber :one
+UPDATE workspaces SET issue_counter = issue_counter + 1
+WHERE id = @workspace_id
+RETURNING issue_counter;
+
+-- name: GetIssue :one
+SELECT * FROM issues WHERE workspace_id = @workspace_id AND id = @id;
+
+-- name: GetIssueByNumber :one
+SELECT * FROM issues WHERE workspace_id = @workspace_id AND number = @number;
+
+-- name: LockIssueForWrite :one
+SELECT * FROM issues WHERE workspace_id = @workspace_id AND id = @id
+FOR UPDATE;
+
+-- name: LockIssueAndChildren :many
+SELECT id FROM issues WHERE workspace_id = @workspace_id AND (id = @id OR parent_id = @id)
+ORDER BY id FOR UPDATE;
+
+-- name: LockProjectIssues :many
+SELECT id FROM issues WHERE workspace_id = @workspace_id AND project_id = @project_id
+ORDER BY id FOR UPDATE;
+
+-- name: IssuePositionAtTop :one
+SELECT COALESCE(min(position) - 1024, 0)::double precision AS position
+FROM issues WHERE workspace_id = @workspace_id AND status_key = @status_key;
+
+-- name: CreateIssue :one
+INSERT INTO issues (
+    workspace_id, number, title, description, status_key, priority, assignee_type, assignee_id,
+    creator_type, creator_id, project_id, parent_id, start_date, due_date, position, created_at, updated_at
+)
+VALUES (
+    @workspace_id, @number, @title, @description, @status_key, @priority, @assignee_type, @assignee_id,
+    @creator_type, @creator_id, @project_id, @parent_id, @start_date, @due_date, @position, @created_at, @created_at
+)
+RETURNING *;
+
+-- name: UpdateIssue :one
+UPDATE issues
+SET title = @title, description = @description, status_key = @status_key, priority = @priority,
+    assignee_type = @assignee_type, assignee_id = @assignee_id, project_id = @project_id,
+    start_date = @start_date, due_date = @due_date, position = @position,
+    revision = revision + 1, updated_at = @updated_at
+WHERE workspace_id = @workspace_id AND id = @id
+RETURNING *;
+
+-- name: ClearIssueParents :exec
+UPDATE issues SET parent_id = NULL, revision = revision + 1, updated_at = @updated_at
+WHERE workspace_id = @workspace_id AND parent_id = @parent_id;
+
+-- name: DetachProjectIssues :exec
+UPDATE issues SET project_id = NULL, revision = revision + 1, updated_at = @updated_at
+WHERE workspace_id = @workspace_id AND project_id = @project_id;
+
+-- name: DeleteIssue :exec
+DELETE FROM issues WHERE workspace_id = @workspace_id AND id = @id;
+
+-- name: CountIssueChildren :one
+SELECT count(*) AS total, count(*) FILTER (WHERE s.category IN ('done', 'closed')) AS done
+FROM issues i
+LEFT JOIN issue_statuses s ON s.workspace_id = i.workspace_id AND s.key = i.status_key
+WHERE i.workspace_id = @workspace_id AND i.parent_id = @parent_id;
+
+-- name: IsStatusUsedByIssue :one
+SELECT EXISTS (
+    SELECT 1 FROM issues WHERE workspace_id = @workspace_id AND status_key = @status_key
+);
+
+-- name: CountIssuesOnWorkflowStep :one
+SELECT count(*) FROM issues i
+LEFT JOIN projects p ON p.workspace_id = i.workspace_id AND p.id = i.project_id
+JOIN workflows w ON w.workspace_id = i.workspace_id AND w.id = @workflow_id AND w.deleted_at IS NULL
+WHERE i.workspace_id = @workspace_id AND i.status_key = @status_key
+    AND (p.workflow_id = w.id OR (p.workflow_id IS NULL AND w.is_default));
+
+-- name: CountProjectIssueProgress :many
+SELECT i.project_id,
+    count(*) FILTER (WHERE s.category = 'done') AS done,
+    count(*) FILTER (WHERE s.category = 'closed') AS cancelled,
+    count(*) FILTER (WHERE s.category IS DISTINCT FROM 'closed') AS total
+FROM issues i
+LEFT JOIN issue_statuses s ON s.workspace_id = i.workspace_id AND s.key = i.status_key
+WHERE i.workspace_id = @workspace_id AND i.project_id = ANY(@project_ids::uuid[])
+GROUP BY i.project_id;
+
+-- name: ListIssues :many
+WITH entries AS (
+    SELECT i.id, i.workspace_id,
+        (CASE @sort_key::text
+            WHEN 'position' THEN i.position
+            WHEN 'priority' THEN (CASE i.priority WHEN 'urgent' THEN 1 WHEN 'high' THEN 2
+                WHEN 'medium' THEN 3 WHEN 'low' THEN 4 ELSE 5 END) * @direction::int
+            ELSE 0
+        END)::double precision AS sort_primary,
+        (CASE @sort_key::text
+            WHEN 'position' THEN -extract(epoch FROM i.created_at) * 1000000
+            WHEN 'priority' THEN 0
+            WHEN 'updated' THEN extract(epoch FROM i.updated_at) * 1000000 * @direction::int
+            WHEN 'created' THEN extract(epoch FROM i.created_at) * 1000000 * @direction::int
+            WHEN 'number' THEN i.number::bigint * @direction::int
+        END)::bigint AS sort_value,
+        (CASE WHEN @sort_key::text = 'priority' THEN i.position ELSE 0 END)::double precision AS sort_position
+    FROM issues i
+    WHERE i.workspace_id = @workspace_id
+        AND (sqlc.narg(project_id)::uuid IS NULL OR i.project_id = sqlc.narg(project_id))
+        AND (NOT @without_project::boolean OR i.project_id IS NULL)
+        AND (COALESCE(cardinality(@status_keys::text[]), 0) = 0 OR i.status_key = ANY(@status_keys::text[]))
+        AND (sqlc.narg(assignee_id)::uuid IS NULL OR (i.assignee_type = 'member' AND i.assignee_id = sqlc.narg(assignee_id)))
+        AND (NOT @without_assignee::boolean OR (i.assignee_type IS NULL AND i.assignee_id IS NULL))
+        AND (@priority::text = '' OR i.priority = @priority::text)
+        AND (sqlc.narg(parent_id)::uuid IS NULL OR i.parent_id = sqlc.narg(parent_id))
+        AND (@pattern::text = '' OR i.title ILIKE @pattern::text)
+), page AS (
+    SELECT * FROM entries
+    WHERE NOT @has_cursor::boolean
+        OR (sort_primary, sort_value, sort_position, id) > (@after_primary::double precision, @after_value::bigint, @after_position::double precision, @after_id::uuid)
+    ORDER BY sort_primary, sort_value, sort_position, id
+    LIMIT @page_size
+)
+SELECT sqlc.embed(i), page.sort_primary, page.sort_value, page.sort_position,
+    (SELECT count(*) FROM issues c WHERE c.workspace_id = i.workspace_id AND c.parent_id = i.id) AS sub_issue_count,
+    (SELECT count(*) FROM issues c JOIN issue_statuses s ON s.workspace_id = c.workspace_id AND s.key = c.status_key
+        WHERE c.workspace_id = i.workspace_id AND c.parent_id = i.id AND s.category IN ('done', 'closed')) AS sub_issue_done_count
+FROM page JOIN issues i ON i.workspace_id = page.workspace_id AND i.id = page.id
+ORDER BY page.sort_primary, page.sort_value, page.sort_position, page.id;

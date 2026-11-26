@@ -17,3 +17,6 @@ FROM workspaces w
 JOIN members m ON m.workspace_id = w.id
 WHERE m.user_id = $1
 ORDER BY w.created_at, w.id;
+
+-- name: LockWorkspaceForWrite :one
+SELECT id FROM workspaces WHERE id = @workspace_id FOR UPDATE;

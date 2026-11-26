@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -27,12 +26,14 @@ var (
 type Project struct {
 	db.Project
 	EffectiveWorkflowID uuid.UUID
+	Progress            ProjectProgress
 }
 
-type ProjectLead struct {
-	Type string
-	ID   uuid.UUID
+type ProjectProgress struct {
+	Done, Total, Cancelled, Percent int64
 }
+
+type ProjectLead = Actor
 
 type ProjectInput struct {
 	Name, Icon, Description, Status, Priority *string
@@ -53,7 +54,9 @@ type ProjectService struct {
 }
 
 func NewProjectService(pool *pgxpool.Pool, queries *db.Queries, now func() time.Time, onProjectDeleted []ProjectDeletedHook) *ProjectService {
-	return &ProjectService{pool: pool, queries: queries, now: now, onProjectDeleted: slices.Clone(onProjectDeleted)}
+	s := &ProjectService{pool: pool, queries: queries, now: now}
+	s.onProjectDeleted = append([]ProjectDeletedHook{s.detachIssues}, onProjectDeleted...)
+	return s
 }
 
 func (s *ProjectService) List(ctx context.Context, wsID uuid.UUID) ([]Project, error) {
@@ -62,6 +65,14 @@ func (s *ProjectService) List(ctx context.Context, wsID uuid.UUID) ([]Project, e
 		return nil, fmt.Errorf("list projects: %w", err)
 	}
 	out := make([]Project, 0, len(rows))
+	ids := make([]uuid.UUID, 0, len(rows))
+	for _, row := range rows {
+		ids = append(ids, row.ID)
+	}
+	progress, err := loadProjectProgress(ctx, s.queries, wsID, ids)
+	if err != nil {
+		return nil, err
+	}
 	var defaultID uuid.UUID
 	for _, row := range rows {
 		id := uuid.UUID(row.WorkflowID.Bytes)
@@ -74,7 +85,7 @@ func (s *ProjectService) List(ctx context.Context, wsID uuid.UUID) ([]Project, e
 			}
 			id = defaultID
 		}
-		out = append(out, Project{Project: row, EffectiveWorkflowID: id})
+		out = append(out, Project{Project: row, EffectiveWorkflowID: id, Progress: progress[row.ID]})
 	}
 	return out, nil
 }
@@ -158,6 +169,10 @@ func (s *ProjectService) Update(ctx context.Context, wsID, id uuid.UUID, in Proj
 func (s *ProjectService) Delete(ctx context.Context, wsID, id, actor uuid.UUID, role string) error {
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
+		// Issue writes use the same workspace guard before attaching to a project.
+		if _, err := q.LockWorkspaceForWrite(ctx, wsID); err != nil {
+			return projectLookupError("lock workspace for project deletion", err)
+		}
 		row, err := lockProject(ctx, q, wsID, id)
 		if err != nil {
 			return err
@@ -204,7 +219,11 @@ func resolveProjectWorkflow(ctx context.Context, q *db.Queries, row db.Project) 
 			return Project{}, err
 		}
 	}
-	return Project{Project: row, EffectiveWorkflowID: id}, nil
+	progress, err := loadProjectProgress(ctx, q, row.WorkspaceID, []uuid.UUID{row.ID})
+	if err != nil {
+		return Project{}, err
+	}
+	return Project{Project: row, EffectiveWorkflowID: id, Progress: progress[row.ID]}, nil
 }
 
 func validateProjectInput(in *ProjectInput) error {
@@ -309,4 +328,36 @@ func validateProjectLead(ctx context.Context, q *db.Queries, wsID uuid.UUID, in 
 		return fmt.Errorf("validate project lead: %w", err)
 	}
 	return nil
+}
+
+func (s *ProjectService) detachIssues(ctx context.Context, tx pgx.Tx, wsID, projectID uuid.UUID) error {
+	q := s.queries.WithTx(tx)
+	if _, err := q.LockProjectIssues(ctx, db.LockProjectIssuesParams{WorkspaceID: wsID, ProjectID: issueUUID(projectID)}); err != nil {
+		return fmt.Errorf("lock project issues: %w", err)
+	}
+	if err := q.DetachProjectIssues(ctx, db.DetachProjectIssuesParams{
+		WorkspaceID: wsID, ProjectID: issueUUID(projectID), UpdatedAt: s.now(),
+	}); err != nil {
+		return fmt.Errorf("detach project issues: %w", err)
+	}
+	return nil
+}
+
+func loadProjectProgress(ctx context.Context, q *db.Queries, wsID uuid.UUID, ids []uuid.UUID) (map[uuid.UUID]ProjectProgress, error) {
+	out := make(map[uuid.UUID]ProjectProgress, len(ids))
+	if len(ids) == 0 {
+		return out, nil
+	}
+	rows, err := q.CountProjectIssueProgress(ctx, db.CountProjectIssueProgressParams{WorkspaceID: wsID, ProjectIds: ids})
+	if err != nil {
+		return nil, fmt.Errorf("count project issue progress: %w", err)
+	}
+	for _, row := range rows {
+		p := ProjectProgress{Done: row.Done, Total: row.Total, Cancelled: row.Cancelled}
+		if p.Total > 0 {
+			p.Percent = 100 * p.Done / p.Total
+		}
+		out[row.ProjectID.Bytes] = p
+	}
+	return out, nil
 }

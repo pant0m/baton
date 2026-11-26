@@ -66,6 +66,14 @@ type WorkflowService struct {
 }
 
 func NewWorkflowService(pool *pgxpool.Pool, queries *db.Queries, now func() time.Time, statuses *StatusService, usage WorkflowUsage) *WorkflowService {
+	if usage.IssuesOnStep == nil {
+		usage.IssuesOnStep = func(ctx context.Context, tx pgx.Tx, wsID, id uuid.UUID, key string) (int, error) {
+			count, err := queries.WithTx(tx).CountIssuesOnWorkflowStep(ctx, db.CountIssuesOnWorkflowStepParams{
+				WorkspaceID: wsID, WorkflowID: id, StatusKey: key,
+			})
+			return int(count), err
+		}
+	}
 	if usage.UsedByProject == nil {
 		usage.UsedByProject = func(ctx context.Context, tx pgx.Tx, wsID, id uuid.UUID) (bool, error) {
 			return queries.WithTx(tx).IsWorkflowUsedByProject(ctx, db.IsWorkflowUsedByProjectParams{
@@ -172,6 +180,10 @@ func (s *WorkflowService) Update(ctx context.Context, wsID, id uuid.UUID, in Wor
 	var workflow Workflow
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
+		// Serialize step replacement with issue writes that use this workflow.
+		if _, err := q.LockWorkspaceForWrite(ctx, wsID); err != nil {
+			return fmt.Errorf("lock workspace for workflow update: %w", err)
+		}
 		// The default flag is immutable. Read it before locking statuses so that
 		// the workflow row can be locked after all status locks are held.
 		rows, err := q.ListWorkflows(ctx, db.ListWorkflowsParams{
@@ -413,7 +425,7 @@ func loadWorkflowSteps(ctx context.Context, q *db.Queries, wsID uuid.UUID, ids [
 	return steps, nil
 }
 
-func toWorkflow(row db.Workflow, steps []Step) Workflow {
+func resolveStepNext(steps []Step) {
 	for i := range steps {
 		step := &steps[i]
 		step.EffectiveNextStatusKey = step.NextStatusKey
@@ -423,6 +435,10 @@ func toWorkflow(row db.Workflow, steps []Step) Workflow {
 			}
 		}
 	}
+}
+
+func toWorkflow(row db.Workflow, steps []Step) Workflow {
+	resolveStepNext(steps)
 	return Workflow{
 		ID: row.ID, Name: row.Name, Description: row.Description, IsDefault: row.IsDefault,
 		CreatedBy: workflowUUIDPointer(row.CreatedBy), CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt, Steps: steps,

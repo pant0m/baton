@@ -1,6 +1,7 @@
 package service
 
 import (
+	"fmt"
 	"net/mail"
 	"strings"
 	"unicode"
@@ -29,12 +30,16 @@ func validateEmail(email string) (string, error) {
 }
 
 func validateDisplayName(name string) (string, error) {
+	return validateName(name, "name", maxDisplayNameRunes)
+}
+
+func validateName(name, field string, maxRunes int) (string, error) {
 	if strings.ContainsFunc(name, unicode.IsControl) {
-		return "", ErrValidation{Field: "name", Message: "name must not contain control characters"}
+		return "", ErrValidation{Field: field, Message: field + " must not contain control characters"}
 	}
 	name = strings.TrimSpace(name)
-	if count := utf8.RuneCountInString(name); count < 1 || count > maxDisplayNameRunes {
-		return "", ErrValidation{Field: "name", Message: "name must be 1 to 80 characters"}
+	if count := utf8.RuneCountInString(name); count < 1 || count > maxRunes {
+		return "", ErrValidation{Field: field, Message: fmt.Sprintf("%s must be 1 to %d characters", field, maxRunes)}
 	}
 	return name, nil
 }

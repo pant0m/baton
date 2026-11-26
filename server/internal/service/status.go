@@ -73,6 +73,11 @@ type StatusService struct {
 }
 
 func NewStatusService(pool *pgxpool.Pool, queries *db.Queries, now func() time.Time, usage StatusUsage) *StatusService {
+	if usage.Issues == nil {
+		usage.Issues = func(ctx context.Context, tx pgx.Tx, wsID uuid.UUID, key string) (bool, error) {
+			return queries.WithTx(tx).IsStatusUsedByIssue(ctx, db.IsStatusUsedByIssueParams{WorkspaceID: wsID, StatusKey: key})
+		}
+	}
 	if usage.Workflows == nil {
 		usage.Workflows = func(ctx context.Context, tx pgx.Tx, wsID uuid.UUID, key string) (bool, error) {
 			return queries.WithTx(tx).IsStatusUsedByWorkflow(ctx, db.IsStatusUsedByWorkflowParams{WorkspaceID: wsID, StatusKey: key})
@@ -284,7 +289,7 @@ func (s *StatusService) withStatusWrite(ctx context.Context, wsID uuid.UUID, wri
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
 		// Membership of the active set and its order must stay stable until the write commits.
-		if _, err := q.LockWorkspaceForStatusWrite(ctx, wsID); err != nil {
+		if _, err := q.LockWorkspaceForWrite(ctx, wsID); err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				return ErrStatusNotFound
 			}

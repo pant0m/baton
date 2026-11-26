@@ -121,10 +121,7 @@ func TestMigrationBackfillsExistingWorkspaces(t *testing.T) {
 	q := db.New(pool)
 	var legacyWorkspaces []db.Workspace
 	for _, slug := range []string{"legacy-one", "legacy-two"} {
-		workspace, err := q.CreateWorkspace(ctx, db.CreateWorkspaceParams{Name: slug, Slug: slug, IssuePrefix: "LEG"})
-		if err != nil {
-			t.Fatal(err)
-		}
+		workspace := insertLegacyWorkspace(t, pool, slug, slug)
 		legacyWorkspaces = append(legacyWorkspaces, workspace)
 	}
 	applied, err := migrations.Up(ctx, pool, schema.FS)
@@ -436,4 +433,17 @@ func TestArchiveAndStatusReferencesSerialize(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Use the historical column list so migration tests can create pre-011 workspaces.
+func insertLegacyWorkspace(t *testing.T, pool *pgxpool.Pool, name, slug string) db.Workspace {
+	t.Helper()
+	var ws db.Workspace
+	err := pool.QueryRow(t.Context(), `
+		INSERT INTO workspaces (name, slug, issue_prefix) VALUES ($1, $2, 'LEG')
+		RETURNING id, created_at`, name, slug).Scan(&ws.ID, &ws.CreatedAt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ws
 }

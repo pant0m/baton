@@ -22,20 +22,28 @@ type projectPerson struct {
 }
 
 type projectResponse struct {
-	ID          uuid.UUID      `json:"id"`
-	Name        string         `json:"name"`
-	Icon        string         `json:"icon"`
-	Description string         `json:"description"`
-	Status      string         `json:"status"`
-	Priority    string         `json:"priority"`
-	Lead        *projectPerson `json:"lead"`
-	StartDate   *string        `json:"start_date"`
-	TargetDate  *string        `json:"target_date"`
-	WorkflowID  uuid.UUID      `json:"workflow_id"`
-	UsesDefault bool           `json:"uses_default"`
-	Creator     projectPerson  `json:"creator"`
-	CreatedAt   time.Time      `json:"created_at"`
-	UpdatedAt   time.Time      `json:"updated_at"`
+	ID          uuid.UUID               `json:"id"`
+	Name        string                  `json:"name"`
+	Icon        string                  `json:"icon"`
+	Description string                  `json:"description"`
+	Status      string                  `json:"status"`
+	Priority    string                  `json:"priority"`
+	Lead        *projectPerson          `json:"lead"`
+	StartDate   *string                 `json:"start_date"`
+	TargetDate  *string                 `json:"target_date"`
+	WorkflowID  uuid.UUID               `json:"workflow_id"`
+	UsesDefault bool                    `json:"uses_default"`
+	Creator     projectPerson           `json:"creator"`
+	CreatedAt   time.Time               `json:"created_at"`
+	UpdatedAt   time.Time               `json:"updated_at"`
+	Progress    projectProgressResponse `json:"progress"`
+}
+
+type projectProgressResponse struct {
+	Done      int64 `json:"done"`
+	Total     int64 `json:"total"`
+	Cancelled int64 `json:"cancelled"`
+	Percent   int64 `json:"percent"`
 }
 
 type projectResourceResponse struct {
@@ -55,7 +63,8 @@ func toProjectResponse(row service.Project) projectResponse {
 		ID: row.ID, Name: row.Name, Icon: row.Icon, Description: row.Description, Status: row.Status, Priority: row.Priority,
 		StartDate: projectDateString(row.StartDate), TargetDate: projectDateString(row.TargetDate),
 		WorkflowID: row.EffectiveWorkflowID, UsesDefault: !row.WorkflowID.Valid,
-		Creator: projectPerson{Type: row.CreatorType, ID: row.CreatorID}, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
+		Progress: projectProgressResponse(row.Progress),
+		Creator:  projectPerson{Type: row.CreatorType, ID: row.CreatorID}, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
 	}
 	if row.LeadType.Valid && row.LeadID.Valid {
 		out.Lead = &projectPerson{Type: row.LeadType.String, ID: row.LeadID.Bytes}

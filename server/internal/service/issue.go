@@ -1,0 +1,408 @@
+package service
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"math"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	db "baton/server/pkg/db/generated"
+)
+
+var (
+	ErrIssueNotFound        = errors.New("issue not found")
+	ErrIssueDeleteForbidden = errors.New("only the creator or a workspace admin can delete an issue")
+	ErrStatusNotInWorkflow  = errors.New("status is not in the applicable workflow")
+)
+
+type ErrStaleRevision struct {
+	Title       string `json:"title"`
+	Description string `json:"description"`
+	Revision    int32  `json:"revision"`
+}
+
+func (ErrStaleRevision) Error() string { return "issue revision is stale" }
+
+type Issue struct {
+	db.Issue
+	Identifier        string
+	SubIssueCount     int64
+	SubIssueDoneCount int64
+}
+
+type IssueInput struct {
+	Title, Description, StatusKey, Priority *string
+	Assignee                                *Actor
+	SetAssignee                             bool
+	// A nil pointer leaves the field alone. An invalid value clears it.
+	ProjectID, ParentID *pgtype.UUID
+	StartDate, DueDate  *pgtype.Date
+	Revision            *int32
+	Position            *float64
+}
+
+// IssueDeletedHook runs inside the delete transaction after locking the issue and its children.
+type IssueDeletedHook func(ctx context.Context, tx pgx.Tx, workspaceID, issueID uuid.UUID) error
+
+type IssueService struct {
+	pool           *pgxpool.Pool
+	queries        *db.Queries
+	now            func() time.Time
+	statuses       *StatusService
+	onIssueDeleted []IssueDeletedHook
+}
+
+func NewIssueService(pool *pgxpool.Pool, queries *db.Queries, now func() time.Time, statuses *StatusService, onIssueDeleted []IssueDeletedHook) *IssueService {
+	return &IssueService{pool: pool, queries: queries, now: now, statuses: statuses, onIssueDeleted: slices.Clone(onIssueDeleted)}
+}
+
+// LoadIssue resolves a UUID or an identifier using the supplied workspace's current prefix.
+func LoadIssue(ctx context.Context, q *db.Queries, workspace db.Workspace, ref string) (db.Issue, error) {
+	var row db.Issue
+	id, err := uuid.Parse(ref)
+	if err == nil {
+		row, err = q.GetIssue(ctx, db.GetIssueParams{WorkspaceID: workspace.ID, ID: id})
+	} else {
+		prefix, suffix, ok := strings.Cut(ref, "-")
+		number, parseErr := strconv.ParseInt(suffix, 10, 32)
+		if !ok || !strings.EqualFold(prefix, workspace.IssuePrefix) || parseErr != nil ||
+			number < 1 || strconv.FormatInt(number, 10) != suffix {
+			return db.Issue{}, ErrIssueNotFound
+		}
+		row, err = q.GetIssueByNumber(ctx, db.GetIssueByNumberParams{WorkspaceID: workspace.ID, Number: int32(number)})
+	}
+	if err != nil {
+		return db.Issue{}, issueLookupError("load issue", err)
+	}
+	return row, nil
+}
+
+func (s *IssueService) Get(ctx context.Context, wsID uuid.UUID, ref string) (Issue, error) {
+	var issue Issue
+	err := pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+		q := s.queries.WithTx(tx)
+		workspace, err := issueWorkspace(ctx, q, wsID)
+		if err != nil {
+			return err
+		}
+		row, err := LoadIssue(ctx, q, workspace, ref)
+		if err != nil {
+			return err
+		}
+		issue, err = readIssueDetails(ctx, q, workspace.IssuePrefix, row)
+		return err
+	})
+	return issue, err
+}
+
+func (s *IssueService) Create(ctx context.Context, wsID uuid.UUID, actor Actor, in IssueInput) (Issue, error) {
+	if in.Title == nil {
+		return Issue{}, ErrValidation{Field: "title", Message: "title is required"}
+	}
+	if in.Position != nil {
+		return Issue{}, ErrValidation{Field: "position", Message: "new issues start at the top of their column"}
+	}
+	if in.Revision != nil {
+		return Issue{}, ErrValidation{Field: "revision", Message: "new issues start at revision 1"}
+	}
+	if err := validateIssueInput(&in); err != nil {
+		return Issue{}, err
+	}
+	row := db.Issue{WorkspaceID: wsID, StatusKey: "todo", Priority: "none", CreatorType: actor.Type, CreatorID: actor.ID}
+	applyIssueInput(&row, in)
+	var issue Issue
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		q := s.queries.WithTx(tx)
+		if err := lockIssueWorkspace(ctx, q, wsID); err != nil {
+			return err
+		}
+		number, err := q.NextIssueNumber(ctx, wsID)
+		if err != nil {
+			return issueLookupError("allocate issue number", err)
+		}
+		workspace, err := issueWorkspace(ctx, q, wsID)
+		if err != nil {
+			return err
+		}
+		if err := s.lockIssueStatus(ctx, tx, wsID, row.StatusKey); err != nil {
+			return err
+		}
+		if in.ParentID != nil && in.ParentID.Valid {
+			parent, err := q.GetIssue(ctx, db.GetIssueParams{WorkspaceID: wsID, ID: in.ParentID.Bytes})
+			if errors.Is(err, pgx.ErrNoRows) {
+				return ErrValidation{Field: "parent_id", Message: "parent must be an issue in this workspace"}
+			}
+			if err != nil {
+				return fmt.Errorf("load issue parent: %w", err)
+			}
+			row.ParentID = *in.ParentID
+			if in.ProjectID == nil {
+				row.ProjectID = parent.ProjectID
+			}
+		}
+		steps, err := ApplicableIssueSteps(ctx, q, wsID, row.ProjectID)
+		if err != nil {
+			return err
+		}
+		step, ok := findIssueStep(steps, row.StatusKey)
+		if !ok {
+			return ErrStatusNotInWorkflow
+		}
+		if err := validateIssueAssignee(ctx, q, wsID, in.Assignee); err != nil {
+			return err
+		}
+		if err := s.applyHandoff(ctx, q, &row, step, HandoffInput{Creating: true, SetsAssignee: in.SetAssignee}); err != nil {
+			return err
+		}
+		position, err := IssuePositionAtTop(ctx, q, wsID, row.StatusKey)
+		if err != nil {
+			return err
+		}
+		created, err := q.CreateIssue(ctx, db.CreateIssueParams{
+			WorkspaceID: wsID, Number: number, Title: row.Title, Description: row.Description,
+			StatusKey: row.StatusKey, Priority: row.Priority, AssigneeType: row.AssigneeType, AssigneeID: row.AssigneeID,
+			CreatorType: row.CreatorType, CreatorID: row.CreatorID, ProjectID: row.ProjectID, ParentID: row.ParentID,
+			StartDate: row.StartDate, DueDate: row.DueDate, Position: position, CreatedAt: s.now(),
+		})
+		if err != nil {
+			return fmt.Errorf("create issue: %w", err)
+		}
+		issue = issueDetails(workspace.IssuePrefix, created, 0, 0)
+		return nil
+	})
+	return issue, err
+}
+
+func (s *IssueService) Update(ctx context.Context, wsID uuid.UUID, ref string, in IssueInput) (Issue, error) {
+	if in.ParentID != nil {
+		return Issue{}, ErrValidation{Field: "parent_id", Message: "changing an issue's parent is not supported"}
+	}
+	if err := validateIssueInput(&in); err != nil {
+		return Issue{}, err
+	}
+	var issue Issue
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		q := s.queries.WithTx(tx)
+		if err := lockIssueWorkspace(ctx, q, wsID); err != nil {
+			return err
+		}
+		workspace, err := issueWorkspace(ctx, q, wsID)
+		if err != nil {
+			return err
+		}
+		before, err := LoadIssue(ctx, q, workspace, ref)
+		if err != nil {
+			return err
+		}
+		target, step, movesProject, err := s.issueUpdateStatus(ctx, tx, q, before, in)
+		if err != nil {
+			return err
+		}
+		row, err := q.LockIssueForWrite(ctx, db.LockIssueForWriteParams{WorkspaceID: wsID, ID: before.ID})
+		if err != nil {
+			return issueLookupError("lock issue for update", err)
+		}
+		if in.Revision != nil && *in.Revision != row.Revision &&
+			((in.Title != nil && *in.Title != row.Title) || (in.Description != nil && *in.Description != row.Description)) {
+			return ErrStaleRevision{Title: row.Title, Description: row.Description, Revision: row.Revision}
+		}
+		if err := validateIssueAssignee(ctx, q, wsID, in.Assignee); err != nil {
+			return err
+		}
+		changed := target != row.StatusKey
+		if in.Position != nil && !changed {
+			return ErrValidation{Field: "position", Message: "position requires a status change"}
+		}
+		applyIssueInput(&row, in)
+		row.StatusKey = target
+		if changed && in.Position == nil {
+			row.Position, err = IssuePositionAtTop(ctx, q, wsID, target)
+			if err != nil {
+				return err
+			}
+		}
+		if err := s.applyHandoff(ctx, q, &row, step, HandoffInput{StatusChanged: changed, SetsAssignee: in.SetAssignee, ChangesProject: movesProject}); err != nil {
+			return err
+		}
+		updated, err := q.UpdateIssue(ctx, db.UpdateIssueParams{
+			WorkspaceID: wsID, ID: row.ID, Title: row.Title, Description: row.Description,
+			StatusKey: row.StatusKey, Priority: row.Priority, AssigneeType: row.AssigneeType, AssigneeID: row.AssigneeID,
+			ProjectID: row.ProjectID, StartDate: row.StartDate, DueDate: row.DueDate, Position: row.Position, UpdatedAt: s.now(),
+		})
+		if err != nil {
+			return fmt.Errorf("update issue: %w", err)
+		}
+		issue, err = readIssueDetails(ctx, q, workspace.IssuePrefix, updated)
+		return err
+	})
+	return issue, err
+}
+
+func (s *IssueService) Delete(ctx context.Context, wsID uuid.UUID, ref string, actor Actor, role string) error {
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		q := s.queries.WithTx(tx)
+		if err := lockIssueWorkspace(ctx, q, wsID); err != nil {
+			return err
+		}
+		workspace, err := issueWorkspace(ctx, q, wsID)
+		if err != nil {
+			return err
+		}
+		row, err := LoadIssue(ctx, q, workspace, ref)
+		if err != nil {
+			return err
+		}
+		if (row.CreatorType != actor.Type || row.CreatorID != actor.ID) && role != "owner" && role != "admin" {
+			return ErrIssueDeleteForbidden
+		}
+		if _, err := q.LockIssueAndChildren(ctx, db.LockIssueAndChildrenParams{WorkspaceID: wsID, ID: row.ID}); err != nil {
+			return fmt.Errorf("lock issue and children for delete: %w", err)
+		}
+		for _, hook := range s.onIssueDeleted {
+			if err := hook(ctx, tx, wsID, row.ID); err != nil {
+				return fmt.Errorf("run issue delete hook: %w", err)
+			}
+		}
+		if err := q.ClearIssueParents(ctx, db.ClearIssueParentsParams{
+			WorkspaceID: wsID, ParentID: issueUUID(row.ID), UpdatedAt: s.now(),
+		}); err != nil {
+			return fmt.Errorf("clear child issue parents: %w", err)
+		}
+		if err := q.DeleteIssue(ctx, db.DeleteIssueParams{WorkspaceID: wsID, ID: row.ID}); err != nil {
+			return fmt.Errorf("delete issue: %w", err)
+		}
+		return nil
+	})
+}
+
+func issueWorkspace(ctx context.Context, q *db.Queries, wsID uuid.UUID) (db.Workspace, error) {
+	workspace, err := q.GetWorkspaceByID(ctx, wsID)
+	if err != nil {
+		return db.Workspace{}, issueLookupError("load issue workspace", err)
+	}
+	return workspace, nil
+}
+
+func lockIssueWorkspace(ctx context.Context, q *db.Queries, wsID uuid.UUID) error {
+	if _, err := q.LockWorkspaceForWrite(ctx, wsID); err != nil {
+		return issueLookupError("lock issue workspace", err)
+	}
+	return nil
+}
+
+func issueLookupError(action string, err error) error {
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrIssueNotFound
+	}
+	return fmt.Errorf("%s: %w", action, err)
+}
+
+func IssuePositionAtTop(ctx context.Context, q *db.Queries, wsID uuid.UUID, statusKey string) (float64, error) {
+	p, err := q.IssuePositionAtTop(ctx, db.IssuePositionAtTopParams{WorkspaceID: wsID, StatusKey: statusKey})
+	if err != nil {
+		return 0, fmt.Errorf("find top issue position: %w", err)
+	}
+	return p, nil
+}
+
+func readIssueDetails(ctx context.Context, q *db.Queries, prefix string, row db.Issue) (Issue, error) {
+	counts, err := q.CountIssueChildren(ctx, db.CountIssueChildrenParams{WorkspaceID: row.WorkspaceID, ParentID: issueUUID(row.ID)})
+	if err != nil {
+		return Issue{}, fmt.Errorf("count issue children: %w", err)
+	}
+	return issueDetails(prefix, row, counts.Total, counts.Done), nil
+}
+
+func issueDetails(prefix string, row db.Issue, total, done int64) Issue {
+	return Issue{
+		Issue: row, Identifier: prefix + "-" + strconv.FormatInt(int64(row.Number), 10),
+		SubIssueCount: total, SubIssueDoneCount: done,
+	}
+}
+
+func issueUUID(id uuid.UUID) pgtype.UUID {
+	return pgtype.UUID{Bytes: id, Valid: true}
+}
+
+func validateIssueInput(in *IssueInput) error {
+	if in.Title != nil {
+		title, err := validateName(strings.ReplaceAll(*in.Title, "\x00", ""), "title", 200)
+		if err != nil {
+			return err
+		}
+		in.Title = &title
+	}
+	if in.Description != nil {
+		desc := strings.ReplaceAll(*in.Description, "\x00", "")
+		if utf8.RuneCountInString(desc) > 100_000 {
+			return ErrValidation{Field: "description", Message: "description must be at most 100000 characters"}
+		}
+		in.Description = &desc
+	}
+	if in.Priority != nil && !validPriority(*in.Priority) {
+		return ErrValidation{Field: "priority", Message: "invalid issue priority"}
+	}
+	if in.Position != nil && (math.IsNaN(*in.Position) || math.IsInf(*in.Position, 0)) {
+		return ErrValidation{Field: "position", Message: "position must be finite"}
+	}
+	if in.Assignee != nil {
+		in.SetAssignee = true
+		switch in.Assignee.Type {
+		case "agent", "squad":
+			return ErrNotSupportedYet
+		case "member":
+		default:
+			return ErrValidation{Field: "assignee", Message: "assignee type must be member"}
+		}
+	}
+	return nil
+}
+
+func validPriority(priority string) bool {
+	switch priority {
+	case "urgent", "high", "medium", "low", "none":
+		return true
+	default:
+		return false
+	}
+}
+
+func applyIssueInput(row *db.Issue, in IssueInput) {
+	if in.Title != nil {
+		row.Title = *in.Title
+	}
+	if in.Description != nil {
+		row.Description = *in.Description
+	}
+	if in.Priority != nil {
+		row.Priority = *in.Priority
+	}
+	if in.StatusKey != nil {
+		row.StatusKey = *in.StatusKey
+	}
+	if in.ProjectID != nil {
+		row.ProjectID = *in.ProjectID
+	}
+	if in.StartDate != nil {
+		row.StartDate = *in.StartDate
+	}
+	if in.DueDate != nil {
+		row.DueDate = *in.DueDate
+	}
+	if in.Position != nil {
+		row.Position = *in.Position
+	}
+	if in.SetAssignee {
+		setIssueAssignee(row, in.Assignee)
+	}
+}
