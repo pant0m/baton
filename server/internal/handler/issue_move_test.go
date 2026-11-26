@@ -163,7 +163,7 @@ func TestStaleNeighboursAre409(t *testing.T) {
 		{"foreign before", foreign, ""}, {"foreign after", "", foreign},
 		{"unknown before", unknown, ""}, {"unknown after", "", unknown},
 		{"self before", card, ""}, {"self after", "", card},
-		{"reversed", bottom, middle}, {"nonadjacent", top, bottom}, {"same neighbour", middle, middle},
+		{"reversed", bottom, middle}, {"reversed with a hidden card", bottom, top}, {"same neighbour", middle, middle},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			resp, body := f.request(t, "POST", card+"/move", moveBody("todo", tc.before, tc.after))
@@ -175,6 +175,72 @@ func TestStaleNeighboursAre409(t *testing.T) {
 		})
 	}
 	f.assertColumnOrder(t, "todo", []int{4, 3, 2, 1})
+}
+
+func TestMoveBetweenNonAdjacentAnchors(t *testing.T) {
+	for _, tc := range []struct {
+		name, rebalanced string
+		gap              float64
+	}{
+		{"gap available", "false", 512},
+		{"gap exhausted", "true", 1e-7},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newIssueFixture(t)
+			after, _ := f.create(t, `{"title":"Lower anchor"}`)
+			f.create(t, `{"title":"Third hidden card"}`)
+			f.create(t, `{"title":"Second hidden card"}`)
+			hidden, _ := f.create(t, `{"title":"First hidden card"}`)
+			before, _ := f.create(t, `{"title":"Upper anchor"}`)
+			card, _ := f.create(t, `{"title":"Card","status_key":"backlog"}`)
+			if _, err := f.server.Pool.Exec(t.Context(), "UPDATE issues SET position=$3 WHERE workspace_id=$1 AND id=$2",
+				f.ws, hidden[1:], -4096+tc.gap); err != nil {
+				t.Fatal(err)
+			}
+			f.assertColumnOrder(t, "todo", []int{5, 4, 3, 2, 1})
+			resp, body := f.request(t, "POST", card+"/move", moveBody("todo", after, before))
+			assertStatusError(t, resp, body, 409, "stale_neighbours", "")
+			row := f.move(t, card, "todo", before, after)
+			issueField(t, row, "rebalanced", tc.rebalanced)
+			want := []int{5, 6, 4, 3, 2, 1}
+			rows := f.assertColumnOrder(t, "todo", want)
+			if tc.rebalanced == "true" {
+				for i, card := range rows {
+					issueField(t, card, "position", fmt.Sprint(i*1024))
+				}
+			}
+			f.server.Clock.Advance(time.Second)
+			noop := f.move(t, card, "todo", before, after)
+			issueField(t, noop, "rebalanced", "false")
+			for _, field := range []string{"position", "revision", "updated_at"} {
+				issueField(t, noop, field, string(row[field]))
+			}
+			f.assertColumnOrder(t, "todo", want)
+		})
+	}
+}
+
+func TestMoveWithProjectFilteredAnchors(t *testing.T) {
+	f := newIssueFixture(t)
+	projectA, _ := f.projectFixture.create(t, `{"name":"Project A"}`)
+	projectB, _ := f.projectFixture.create(t, `{"name":"Project B"}`)
+	create := func(title, project string) string {
+		card, _ := f.create(t, fmt.Sprintf(`{"title":"%s","project_id":"%s"}`, title, project[1:]))
+		return card
+	}
+	a3 := create("A3", projectA)
+	create("B2", projectB)
+	a2 := create("A2", projectA)
+	create("B1", projectB)
+	a1 := create("A1", projectA)
+	f.assertColumnOrder(t, "todo", []int{5, 4, 3, 2, 1})
+	visible, _ := f.list(t, "?sort=position&status_key=todo&project_id="+projectA[1:])
+	if got := issueNumbers(visible); !slices.Equal(got, []int{5, 3, 1}) {
+		t.Fatalf("visible cards = %v, want A1 A2 A3", got)
+	}
+	row := f.move(t, a3, "todo", a1, a2)
+	issueField(t, row, "rebalanced", "false")
+	f.assertColumnOrder(t, "todo", []int{5, 1, 4, 3, 2})
 }
 
 func TestMoveOntoCurrentSlotIsNoOp(t *testing.T) {

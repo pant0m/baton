@@ -125,6 +125,8 @@ func issueColumnIndex(column []db.IssueColumnPositionsRow, id uuid.UUID) int {
 	return slices.IndexFunc(column, func(card db.IssueColumnPositionsRow) bool { return card.ID == id })
 }
 
+// issueMoveSlot validates anchors in the target column's board order with the moved issue removed.
+// When both anchors are present, before must precede after, and the slot is directly below before.
 func issueMoveSlot(column []db.IssueColumnPositionsRow, in IssueMoveInput) (int, error) {
 	slot := 0
 	if in.BeforeID != nil {
@@ -136,10 +138,12 @@ func issueMoveSlot(column []db.IssueColumnPositionsRow, in IssueMoveInput) (int,
 	}
 	if in.AfterID != nil {
 		index := issueColumnIndex(column, *in.AfterID)
-		if index < 0 || (in.BeforeID != nil && index != slot) {
+		if index < 0 || (in.BeforeID != nil && index < slot) {
 			return 0, ErrStaleNeighbours
 		}
-		slot = index
+		if in.BeforeID == nil {
+			slot = index
+		}
 	}
 	return slot, nil
 }
