@@ -46,6 +46,7 @@ type WorkflowUsage struct {
 type WorkflowInput struct {
 	Name, Description string
 	Steps             []Step
+	Remap             map[string]string
 }
 
 type Workflow struct {
@@ -180,7 +181,17 @@ func (s *WorkflowService) Create(ctx context.Context, wsID, actor uuid.UUID, in 
 }
 
 func (s *WorkflowService) Update(ctx context.Context, wsID, id uuid.UUID, in WorkflowInput) (Workflow, error) {
-	var workflow Workflow
+	result, err := s.UpdateWithRemap(ctx, wsID, id, in)
+	return result.Workflow, err
+}
+
+type WorkflowUpdateResult struct {
+	Workflow      Workflow
+	MovedIssueIDs []uuid.UUID
+}
+
+func (s *WorkflowService) UpdateWithRemap(ctx context.Context, wsID, id uuid.UUID, in WorkflowInput) (WorkflowUpdateResult, error) {
+	var result WorkflowUpdateResult
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
 		// Serialize step replacement with issue writes that use this workflow.
@@ -221,13 +232,34 @@ func (s *WorkflowService) Update(ctx context.Context, wsID, id uuid.UUID, in Wor
 		if _, err := lockWorkflow(ctx, q, wsID, id); err != nil {
 			return err
 		}
+		now := s.now()
 		if isDefault {
 			if !slices.EqualFunc(steps, in.Steps, sameDefaultStep) {
 				return ErrDefaultWorkflow
 			}
 		} else {
-			if err := s.checkRemovedSteps(ctx, tx, wsID, id, steps, replacement); err != nil {
+			required, err := s.removedStepUsage(ctx, tx, wsID, id, steps, replacement)
+			if err != nil {
 				return err
+			}
+			applicable, err := validateWorkflowRemap(required, replacement, in.Remap)
+			if err != nil {
+				return err
+			}
+			if len(applicable) > 0 {
+				projects, err := q.LockProjectsUsingWorkflow(ctx, db.LockProjectsUsingWorkflowParams{
+					WorkspaceID: wsID, WorkflowID: issueUUID(id),
+				})
+				if err != nil {
+					return fmt.Errorf("lock projects for workflow step removal: %w", err)
+				}
+				if err := sortRemapSources(ctx, q, wsID, required); err != nil {
+					return err
+				}
+				result.MovedIssueIDs, err = moveWorkflowIssues(ctx, q, wsID, projects, required, applicable, now, "workflow_step_removed")
+				if err != nil {
+					return err
+				}
 			}
 			if err := deleteWorkflowSteps(ctx, q, wsID, id); err != nil {
 				return err
@@ -238,18 +270,18 @@ func (s *WorkflowService) Update(ctx context.Context, wsID, id uuid.UUID, in Wor
 			steps = replacement
 		}
 		row, err := q.UpdateWorkflow(ctx, db.UpdateWorkflowParams{
-			WorkspaceID: wsID, ID: id, Name: name, Description: in.Description, UpdatedAt: s.now(),
+			WorkspaceID: wsID, ID: id, Name: name, Description: in.Description, UpdatedAt: now,
 		})
 		if err != nil {
 			return workflowWriteError("update workflow", err)
 		}
-		workflow = toWorkflow(row, steps)
+		result.Workflow = toWorkflow(row, steps)
 		return nil
 	})
 	if err != nil {
-		return Workflow{}, err
+		return WorkflowUpdateResult{}, err
 	}
-	return workflow, nil
+	return result, nil
 }
 
 func (s *WorkflowService) Delete(ctx context.Context, wsID, id uuid.UUID) error {
@@ -315,31 +347,21 @@ func (s *WorkflowService) prepareSteps(ctx context.Context, tx pgx.Tx, q *db.Que
 	return NormalizeSteps(steps), nil
 }
 
-func (s *WorkflowService) checkRemovedSteps(ctx context.Context, tx pgx.Tx, wsID, id uuid.UUID, before, after []Step) error {
-	if s.usage.IssuesOnStep == nil {
-		return nil
-	}
-	remaining := make(map[string]bool, len(after))
-	for _, step := range after {
-		remaining[step.StatusKey] = true
-	}
-	var inUse ErrStepsInUse
+func (s *WorkflowService) removedStepUsage(ctx context.Context, tx pgx.Tx, wsID, id uuid.UUID, before, after []Step) ([]StepUsage, error) {
+	var required []StepUsage
 	for _, step := range before {
-		if remaining[step.StatusKey] {
+		if _, remains := findIssueStep(after, step.StatusKey); remains {
 			continue
 		}
 		count, err := s.usage.IssuesOnStep(ctx, tx, wsID, id, step.StatusKey)
 		if err != nil {
-			return fmt.Errorf("count issues on workflow step: %w", err)
+			return nil, fmt.Errorf("count issues on workflow step: %w", err)
 		}
 		if count > 0 {
-			inUse.Statuses = append(inUse.Statuses, StepUsage{StatusKey: step.StatusKey, IssueCount: count})
+			required = append(required, StepUsage{StatusKey: step.StatusKey, IssueCount: count})
 		}
 	}
-	if len(inUse.Statuses) > 0 {
-		return inUse
-	}
-	return nil
+	return required, nil
 }
 
 func sameDefaultStep(current, requested Step) bool {

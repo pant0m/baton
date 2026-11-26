@@ -344,6 +344,37 @@ func (q *Queries) LockProjectForWrite(ctx context.Context, arg LockProjectForWri
 	return i, err
 }
 
+const lockProjectsUsingWorkflow = `-- name: LockProjectsUsingWorkflow :many
+SELECT id FROM projects
+WHERE workspace_id = $1 AND workflow_id = $2
+ORDER BY id FOR UPDATE
+`
+
+type LockProjectsUsingWorkflowParams struct {
+	WorkspaceID uuid.UUID   `json:"workspace_id"`
+	WorkflowID  pgtype.UUID `json:"workflow_id"`
+}
+
+func (q *Queries) LockProjectsUsingWorkflow(ctx context.Context, arg LockProjectsUsingWorkflowParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, lockProjectsUsingWorkflow, arg.WorkspaceID, arg.WorkflowID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []uuid.UUID{}
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const nextProjectResourcePosition = `-- name: NextProjectResourcePosition :one
 SELECT coalesce(max(position)::bigint + 1, 0)::bigint FROM project_resources
 WHERE workspace_id = $1 AND project_id = $2
@@ -377,6 +408,48 @@ func (q *Queries) RemoveProjectResource(ctx context.Context, arg RemoveProjectRe
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const setProjectWorkflow = `-- name: SetProjectWorkflow :one
+UPDATE projects SET workflow_id = $1, updated_at = $2
+WHERE workspace_id = $3 AND id = $4
+RETURNING id, workspace_id, name, icon, description, status, priority, lead_type, lead_id, start_date, target_date, workflow_id, creator_type, creator_id, created_at, updated_at
+`
+
+type SetProjectWorkflowParams struct {
+	WorkflowID  pgtype.UUID `json:"workflow_id"`
+	UpdatedAt   time.Time   `json:"updated_at"`
+	WorkspaceID uuid.UUID   `json:"workspace_id"`
+	ID          uuid.UUID   `json:"id"`
+}
+
+func (q *Queries) SetProjectWorkflow(ctx context.Context, arg SetProjectWorkflowParams) (Project, error) {
+	row := q.db.QueryRow(ctx, setProjectWorkflow,
+		arg.WorkflowID,
+		arg.UpdatedAt,
+		arg.WorkspaceID,
+		arg.ID,
+	)
+	var i Project
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.Name,
+		&i.Icon,
+		&i.Description,
+		&i.Status,
+		&i.Priority,
+		&i.LeadType,
+		&i.LeadID,
+		&i.StartDate,
+		&i.TargetDate,
+		&i.WorkflowID,
+		&i.CreatorType,
+		&i.CreatorID,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
 }
 
 const updateProject = `-- name: UpdateProject :one

@@ -601,6 +601,44 @@ func (q *Queries) ListIssues(ctx context.Context, arg ListIssuesParams) ([]ListI
 	return items, nil
 }
 
+const listIssuesForWorkflowRemap = `-- name: ListIssuesForWorkflowRemap :many
+SELECT id, status_key FROM issues
+WHERE workspace_id = $1 AND project_id = ANY($2::uuid[])
+  AND status_key = ANY($3::text[])
+ORDER BY position, created_at DESC, id
+`
+
+type ListIssuesForWorkflowRemapParams struct {
+	WorkspaceID uuid.UUID   `json:"workspace_id"`
+	ProjectIds  []uuid.UUID `json:"project_ids"`
+	StatusKeys  []string    `json:"status_keys"`
+}
+
+type ListIssuesForWorkflowRemapRow struct {
+	ID        uuid.UUID `json:"id"`
+	StatusKey string    `json:"status_key"`
+}
+
+func (q *Queries) ListIssuesForWorkflowRemap(ctx context.Context, arg ListIssuesForWorkflowRemapParams) ([]ListIssuesForWorkflowRemapRow, error) {
+	rows, err := q.db.Query(ctx, listIssuesForWorkflowRemap, arg.WorkspaceID, arg.ProjectIds, arg.StatusKeys)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListIssuesForWorkflowRemapRow{}
+	for rows.Next() {
+		var i ListIssuesForWorkflowRemapRow
+		if err := rows.Scan(&i.ID, &i.StatusKey); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const lockIssueAndChildren = `-- name: LockIssueAndChildren :many
 SELECT id FROM issues WHERE workspace_id = $1 AND (id = $2 OR parent_id = $2)
 ORDER BY id FOR UPDATE
@@ -795,6 +833,49 @@ func (q *Queries) NextIssueNumber(ctx context.Context, workspaceID uuid.UUID) (i
 	return issue_counter, err
 }
 
+const projectWorkflowMissingStatuses = `-- name: ProjectWorkflowMissingStatuses :many
+SELECT i.status_key, count(*) AS issue_count
+FROM issues i
+WHERE i.workspace_id = $1 AND i.project_id = $2
+  AND NOT EXISTS (
+    SELECT 1 FROM workflow_steps s
+    WHERE s.workspace_id = i.workspace_id AND s.workflow_id = $3
+      AND s.status_key = i.status_key
+  )
+GROUP BY i.status_key
+`
+
+type ProjectWorkflowMissingStatusesParams struct {
+	WorkspaceID uuid.UUID   `json:"workspace_id"`
+	ProjectID   pgtype.UUID `json:"project_id"`
+	WorkflowID  uuid.UUID   `json:"workflow_id"`
+}
+
+type ProjectWorkflowMissingStatusesRow struct {
+	StatusKey  string `json:"status_key"`
+	IssueCount int64  `json:"issue_count"`
+}
+
+func (q *Queries) ProjectWorkflowMissingStatuses(ctx context.Context, arg ProjectWorkflowMissingStatusesParams) ([]ProjectWorkflowMissingStatusesRow, error) {
+	rows, err := q.db.Query(ctx, projectWorkflowMissingStatuses, arg.WorkspaceID, arg.ProjectID, arg.WorkflowID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ProjectWorkflowMissingStatusesRow{}
+	for rows.Next() {
+		var i ProjectWorkflowMissingStatusesRow
+		if err := rows.Scan(&i.StatusKey, &i.IssueCount); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const rebalanceIssueColumn = `-- name: RebalanceIssueColumn :exec
 UPDATE issues i SET position = (slot.number - 1) * 1024
 FROM unnest($4::uuid[]) WITH ORDINALITY AS slot(id, number)
@@ -815,6 +896,31 @@ func (q *Queries) RebalanceIssueColumn(ctx context.Context, arg RebalanceIssueCo
 		arg.StatusKey,
 		arg.MovedID,
 		arg.OrderedIds,
+	)
+	return err
+}
+
+const setWorkflowRemapIssuePositions = `-- name: SetWorkflowRemapIssuePositions :exec
+UPDATE issues i SET status_key = $1, position = ($2::double precision[])[moved.slot], updated_at = $3
+FROM unnest($5::uuid[]) WITH ORDINALITY AS moved(id, slot)
+WHERE i.workspace_id = $4 AND i.id = moved.id
+`
+
+type SetWorkflowRemapIssuePositionsParams struct {
+	StatusKey   string      `json:"status_key"`
+	Positions   []float64   `json:"positions"`
+	UpdatedAt   time.Time   `json:"updated_at"`
+	WorkspaceID uuid.UUID   `json:"workspace_id"`
+	IssueIds    []uuid.UUID `json:"issue_ids"`
+}
+
+func (q *Queries) SetWorkflowRemapIssuePositions(ctx context.Context, arg SetWorkflowRemapIssuePositionsParams) error {
+	_, err := q.db.Exec(ctx, setWorkflowRemapIssuePositions,
+		arg.StatusKey,
+		arg.Positions,
+		arg.UpdatedAt,
+		arg.WorkspaceID,
+		arg.IssueIds,
 	)
 	return err
 }

@@ -169,3 +169,25 @@ FROM issues i
 WHERE i.workspace_id = @workspace_id AND i.parent_id = @parent_id
 ORDER BY i.number
 LIMIT @page_size;
+
+-- name: ProjectWorkflowMissingStatuses :many
+SELECT i.status_key, count(*) AS issue_count
+FROM issues i
+WHERE i.workspace_id = @workspace_id AND i.project_id = @project_id
+  AND NOT EXISTS (
+    SELECT 1 FROM workflow_steps s
+    WHERE s.workspace_id = i.workspace_id AND s.workflow_id = @workflow_id
+      AND s.status_key = i.status_key
+  )
+GROUP BY i.status_key;
+
+-- name: ListIssuesForWorkflowRemap :many
+SELECT id, status_key FROM issues
+WHERE workspace_id = @workspace_id AND project_id = ANY(@project_ids::uuid[])
+  AND status_key = ANY(@status_keys::text[])
+ORDER BY position, created_at DESC, id;
+
+-- name: SetWorkflowRemapIssuePositions :exec
+UPDATE issues i SET status_key = @status_key, position = (@positions::double precision[])[moved.slot], updated_at = @updated_at
+FROM unnest(@issue_ids::uuid[]) WITH ORDINALITY AS moved(id, slot)
+WHERE i.workspace_id = @workspace_id AND i.id = moved.id;

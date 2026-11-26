@@ -139,6 +139,8 @@ func (h *Handler) Routes() http.Handler {
 			scoped.Get("/api/projects", h.listProjects)
 			scoped.Post("/api/projects", h.createProject)
 			scoped.Get("/api/projects/{id}", h.getProject)
+			scoped.Get("/api/projects/{id}/workflow-preview", h.previewProjectWorkflow)
+			scoped.Put("/api/projects/{id}/workflow", h.switchProjectWorkflow)
 			scoped.Patch("/api/projects/{id}", h.updateProject)
 			scoped.Delete("/api/projects/{id}", h.deleteProject)
 			scoped.Get("/api/projects/{id}/resources", h.listProjectResources)

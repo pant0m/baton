@@ -58,3 +58,13 @@ DELETE FROM project_resources WHERE workspace_id = $1 AND project_id = $2 AND id
 
 -- name: DeleteProjectResources :exec
 DELETE FROM project_resources WHERE workspace_id = $1 AND project_id = $2;
+
+-- name: SetProjectWorkflow :one
+UPDATE projects SET workflow_id = sqlc.narg(workflow_id), updated_at = @updated_at
+WHERE workspace_id = @workspace_id AND id = @id
+RETURNING *;
+
+-- name: LockProjectsUsingWorkflow :many
+SELECT id FROM projects
+WHERE workspace_id = @workspace_id AND workflow_id = @workflow_id
+ORDER BY id FOR UPDATE;

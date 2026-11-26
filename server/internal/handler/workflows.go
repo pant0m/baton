@@ -1,8 +1,11 @@
 package handler
 
 import (
+	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -62,15 +65,10 @@ func toWorkflowResponse(workflow service.Workflow) workflowResponse {
 
 func readWorkflowInput(w http.ResponseWriter, r *http.Request) (service.WorkflowInput, bool) {
 	var input struct {
-		Name        string `json:"name"`
-		Description string `json:"description"`
-		Steps       []struct {
-			StatusKey     string           `json:"status_key"`
-			Handler       *workflowHandler `json:"handler"`
-			Instructions  string           `json:"instructions"`
-			NextStatusKey *string          `json:"next_status_key"`
-			BackStatusKey *string          `json:"back_status_key"`
-		} `json:"steps"`
+		Name        string            `json:"name"`
+		Description string            `json:"description"`
+		Remap       json.RawMessage   `json:"remap"`
+		Steps       []json.RawMessage `json:"steps"`
 	}
 	// A request can carry 50 instructions of 8000 characters, including JSON escape sequences.
 	if !readJSONLimit(w, r, &input, 5<<20, func() {
@@ -79,17 +77,96 @@ func readWorkflowInput(w http.ResponseWriter, r *http.Request) (service.Workflow
 		return service.WorkflowInput{}, false
 	}
 	out := service.WorkflowInput{Name: input.Name, Description: input.Description, Steps: make([]service.Step, 0, len(input.Steps))}
-	for _, step := range input.Steps {
-		handler := service.StepHandler{Type: "none"}
-		if step.Handler != nil {
-			handler = service.StepHandler(*step.Handler)
+	if r.Method == http.MethodPut {
+		var ok bool
+		out.Remap, ok = readWorkflowRemap(w, input.Remap)
+		if !ok {
+			return service.WorkflowInput{}, false
 		}
-		out.Steps = append(out.Steps, service.Step{
-			StatusKey: step.StatusKey, Handler: handler, Instructions: step.Instructions,
-			NextStatusKey: step.NextStatusKey, BackStatusKey: step.BackStatusKey,
-		})
+	}
+	for i, raw := range input.Steps {
+		step, ok := readWorkflowStep(w, i, raw)
+		if !ok {
+			return service.WorkflowInput{}, false
+		}
+		out.Steps = append(out.Steps, step)
 	}
 	return out, true
+}
+
+func readWorkflowStep(w http.ResponseWriter, index int, raw json.RawMessage) (service.Step, bool) {
+	var step struct {
+		StatusKey string `json:"status_key"`
+		Handler   *struct {
+			Type string  `json:"type"`
+			ID   *string `json:"id"`
+		} `json:"handler"`
+		Instructions  string  `json:"instructions"`
+		NextStatusKey *string `json:"next_status_key"`
+		BackStatusKey *string `json:"back_status_key"`
+	}
+	if err := json.Unmarshal(raw, &step); err != nil {
+		field := fmt.Sprintf("steps[%d]", index)
+		var fieldError *json.UnmarshalTypeError
+		if errors.As(err, &fieldError) && fieldError.Field != "" {
+			name := strings.ReplaceAll(fieldError.Field, ".", "_")
+			if name == "handler" {
+				name = "handler_type"
+			}
+			field += "." + name
+		}
+		writeValidationError(w, field, "invalid workflow step")
+		return service.Step{}, false
+	}
+	handler := service.StepHandler{Type: "none"}
+	if step.Handler != nil {
+		handler.Type = step.Handler.Type
+		if step.Handler.ID != nil {
+			id, err := uuid.Parse(*step.Handler.ID)
+			if err != nil {
+				writeValidationError(w, fmt.Sprintf("steps[%d].handler_id", index), "handler ID must be a UUID or null")
+				return service.Step{}, false
+			}
+			handler.ID = &id
+		}
+	}
+	return service.Step{
+		StatusKey: step.StatusKey, Handler: handler, Instructions: step.Instructions,
+		NextStatusKey: step.NextStatusKey, BackStatusKey: step.BackStatusKey,
+	}, true
+}
+
+func readWorkflowRemap(w http.ResponseWriter, raw json.RawMessage) (map[string]string, bool) {
+	if raw == nil {
+		return nil, true
+	}
+	var entries map[string]*string
+	if err := json.Unmarshal(raw, &entries); err != nil || entries == nil {
+		writeValidationError(w, "remap", "remap must be an object with string values")
+		return nil, false
+	}
+	remap := make(map[string]string, len(entries))
+	for from, to := range entries {
+		if to == nil {
+			writeValidationError(w, "remap", "remap must be an object with string values")
+			return nil, false
+		}
+		remap[from] = *to
+	}
+	return remap, true
+}
+
+type statusUsage struct {
+	StatusKey  string `json:"status_key"`
+	IssueCount int    `json:"issue_count"`
+}
+
+func toStatusUsage(rows []service.StepUsage) []statusUsage {
+	statuses := make([]statusUsage, 0, len(rows))
+	for _, status := range rows {
+		statuses = append(statuses, statusUsage(status))
+	}
+	return statuses
 }
 
 func workflowID(w http.ResponseWriter, r *http.Request) (uuid.UUID, bool) {
@@ -155,12 +232,12 @@ func (h *Handler) updateWorkflow(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	workspace, _, _ := middleware.WorkspaceFrom(r.Context())
-	workflow, err := h.workflows.Update(r.Context(), workspace.ID, id, in)
+	result, err := h.workflows.UpdateWithRemap(r.Context(), workspace.ID, id, in)
 	if err != nil {
 		h.writeWorkflowError(w, "update workflow", err)
 		return
 	}
-	writeJSON(w, http.StatusOK, toWorkflowResponse(workflow))
+	writeJSON(w, http.StatusOK, toWorkflowResponse(result.Workflow))
 }
 
 func (h *Handler) deleteWorkflow(w http.ResponseWriter, r *http.Request) {
@@ -183,19 +260,12 @@ func (h *Handler) writeWorkflowError(w http.ResponseWriter, action string, err e
 	case errors.As(err, &validation):
 		writeValidationError(w, validation.Field, validation.Message)
 	case errors.As(err, &inUse):
-		type statusUsage struct {
-			StatusKey  string `json:"status_key"`
-			IssueCount int    `json:"issue_count"`
-		}
-		statuses := make([]statusUsage, 0, len(inUse.Statuses))
-		for _, status := range inUse.Statuses {
-			statuses = append(statuses, statusUsage(status))
-		}
+
 		detail := struct {
 			Code     string        `json:"code"`
 			Message  string        `json:"message"`
 			Statuses []statusUsage `json:"statuses"`
-		}{"steps_in_use", inUse.Error(), statuses}
+		}{"steps_in_use", inUse.Error(), toStatusUsage(inUse.Statuses)}
 		writeJSON(w, http.StatusConflict, map[string]any{"error": detail})
 	case errors.Is(err, service.ErrWorkflowNotFound):
 		writeError(w, http.StatusNotFound, "not_found", service.ErrWorkflowNotFound.Error())

@@ -397,3 +397,22 @@ func TestWorkflowRemovedTransitionTargetReportsReferringIndex(t *testing.T) {
 		assertStatusError(t, resp, body, 400, "validation", "steps[1]."+field)
 	}
 }
+
+func TestWorkflowRequestIndexesMalformedStepFields(t *testing.T) {
+	f := newProjectFixture(t)
+	path := createWorkflowViaHTTP(t, f.client, f.server, f.ws, f.csrf)
+	for _, tc := range []struct{ field, input string }{
+		{"status_key", `{"status_key":42}`},
+		{"instructions", `{"status_key":"todo","instructions":42}`},
+		{"handler_type", `{"status_key":"todo","handler":{"type":42}}`},
+		{"handler_id", `{"status_key":"todo","handler":{"type":"member","id":"not-a-uuid"}}`},
+		{"next_status_key", `{"status_key":"todo","next_status_key":[]}`},
+		{"back_status_key", `{"status_key":"todo","back_status_key":false}`},
+	} {
+		body := `{"name":"Workflow","steps":[{"status_key":"done"},` + tc.input + `,{"status_key":"cancelled"}]}`
+		for method, suffix := range map[string]string{"POST": "", "PUT": path} {
+			resp, text := workflowRequest(t, f.client, f.server, f.ws, f.csrf, method, suffix, body)
+			assertStatusError(t, resp, text, 400, "validation", "steps[1]."+tc.field)
+		}
+	}
+}

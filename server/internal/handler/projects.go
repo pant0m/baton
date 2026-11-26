@@ -105,7 +105,7 @@ func readProjectInput(w http.ResponseWriter, r *http.Request) (service.ProjectIn
 		return service.ProjectInput{}, false
 	}
 	if payload.WorkflowID != nil {
-		writeValidationError(w, "workflow_id", "changing a project's workflow is not supported")
+		writeValidationError(w, "workflow_id", "use the project workflow endpoint to change the workflow")
 		return service.ProjectInput{}, false
 	}
 	in := service.ProjectInput{
@@ -233,6 +233,63 @@ func (h *Handler) updateProject(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, toProjectResponse(project))
 }
 
+func (h *Handler) previewProjectWorkflow(w http.ResponseWriter, r *http.Request) {
+	id, ok := readProjectID(w, r, "id")
+	if !ok {
+		return
+	}
+	var target *uuid.UUID
+	if raw := r.URL.Query().Get("workflow_id"); raw != "" {
+		parsed, err := uuid.Parse(raw)
+		if err != nil {
+			h.writeWorkflowError(w, "preview project workflow", service.ErrWorkflowNotFound)
+			return
+		}
+		target = &parsed
+	}
+	workspace, _, _ := middleware.WorkspaceFrom(r.Context())
+	missing, err := h.workflows.PreviewProjectWorkflow(r.Context(), workspace.ID, id, target)
+	if err != nil {
+		h.writeProjectError(w, "preview project workflow", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, struct {
+		Missing []statusUsage `json:"missing"`
+	}{Missing: toStatusUsage(missing)})
+}
+
+func (h *Handler) switchProjectWorkflow(w http.ResponseWriter, r *http.Request) {
+	id, ok := readProjectID(w, r, "id")
+	if !ok {
+		return
+	}
+	var input struct {
+		WorkflowID json.RawMessage `json:"workflow_id"`
+		Remap      json.RawMessage `json:"remap"`
+	}
+	if !readJSON(w, r, &input, func() {
+		writeValidationError(w, "", "expected a JSON object with a workflow_id")
+	}) {
+		return
+	}
+	var target *uuid.UUID
+	if err := json.Unmarshal(input.WorkflowID, &target); err != nil {
+		writeValidationError(w, "workflow_id", "workflow_id must be a UUID or null")
+		return
+	}
+	remap, ok := readWorkflowRemap(w, input.Remap)
+	if !ok {
+		return
+	}
+	workspace, member, _ := middleware.WorkspaceFrom(r.Context())
+	result, err := h.workflows.SwitchProjectWorkflow(r.Context(), workspace.ID, id, member.Role, target, remap)
+	if err != nil {
+		h.writeProjectError(w, "switch project workflow", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, toProjectResponse(result.Project))
+}
+
 func (h *Handler) deleteProject(w http.ResponseWriter, r *http.Request) {
 	id, ok := readProjectID(w, r, "id")
 	if !ok {
@@ -337,13 +394,16 @@ func (h *Handler) removeProjectResource(w http.ResponseWriter, r *http.Request) 
 
 func (h *Handler) writeProjectError(w http.ResponseWriter, action string, err error) {
 	var validation service.ErrValidation
+	var inUse service.ErrStepsInUse
 	switch {
 	case errors.As(err, &validation):
 		writeValidationError(w, validation.Field, validation.Message)
 	case errors.Is(err, service.ErrProjectNotFound), errors.Is(err, service.ErrProjectResourceNotFound):
 		writeError(w, http.StatusNotFound, "not_found", err.Error())
-	case errors.Is(err, service.ErrProjectDeleteForbidden):
-		writeError(w, http.StatusForbidden, "forbidden", service.ErrProjectDeleteForbidden.Error())
+	case errors.Is(err, service.ErrProjectDeleteForbidden), errors.Is(err, service.ErrProjectWorkflowForbidden):
+		writeError(w, http.StatusForbidden, "forbidden", err.Error())
+	case errors.Is(err, service.ErrWorkflowNotFound), errors.As(err, &inUse):
+		h.writeWorkflowError(w, action, err)
 	case errors.Is(err, service.ErrNotSupportedYet):
 		writeError(w, http.StatusBadRequest, "not_supported_yet", "agent and squad project leads are not supported yet")
 	case errors.Is(err, service.ErrDuplicateResource):
