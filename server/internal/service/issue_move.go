@@ -90,9 +90,11 @@ func (s *IssueService) Move(ctx context.Context, wsID uuid.UUID, ref string, in 
 					return err
 				}
 			}
+			previous := row
 			statusChanged := target != row.StatusKey
 			row.StatusKey = target
-			if err := s.applyHandoff(ctx, q, &row, step, HandoffInput{StatusChanged: statusChanged}); err != nil {
+			handoff, err := s.applyHandoff(ctx, q, &row, step, HandoffInput{StatusChanged: statusChanged})
+			if err != nil {
 				return err
 			}
 			row, err = q.MoveIssue(ctx, db.MoveIssueParams{
@@ -101,6 +103,9 @@ func (s *IssueService) Move(ctx context.Context, wsID uuid.UUID, ref string, in 
 			})
 			if err != nil {
 				return fmt.Errorf("move issue: %w", err)
+			}
+			if err := RecordIssueActivities(ctx, q, ActorFromContext(ctx), &previous, row, IssueActivityContext{Handoff: handoff}); err != nil {
+				return err
 			}
 		}
 		issue, err := readIssueDetails(ctx, q, workspace.IssuePrefix, row)

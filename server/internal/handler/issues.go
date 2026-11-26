@@ -336,6 +336,37 @@ func (h *Handler) listIssueChildren(w http.ResponseWriter, r *http.Request) {
 	}{Issues: out})
 }
 
+type issueActivityResponse struct {
+	ID        int64           `json:"id"`
+	IssueID   uuid.UUID       `json:"issue_id"`
+	Actor     projectPerson   `json:"actor"`
+	Action    string          `json:"action"`
+	Details   json.RawMessage `json:"details"`
+	CreatedAt time.Time       `json:"created_at"`
+}
+
+func (h *Handler) listIssueActivities(w http.ResponseWriter, r *http.Request) {
+	ws, _, _ := middleware.WorkspaceFrom(r.Context())
+	rows, truncated, err := h.issues.Activities(r.Context(), ws.ID, chi.URLParam(r, "issue"))
+	if err != nil {
+		h.writeIssueError(w, "list issue activities", err)
+		return
+	}
+	if truncated {
+		w.Header().Set("X-Baton-Truncated", "true")
+	}
+	out := make([]issueActivityResponse, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, issueActivityResponse{
+			ID: row.ID, IssueID: row.IssueID, Actor: projectPerson{Type: row.ActorType, ID: row.ActorID},
+			Action: row.Action, Details: row.Details, CreatedAt: row.CreatedAt,
+		})
+	}
+	writeJSON(w, http.StatusOK, struct {
+		Activities []issueActivityResponse `json:"activities"`
+	}{Activities: out})
+}
+
 func (h *Handler) writeIssueError(w http.ResponseWriter, action string, err error) {
 	var validation service.ErrValidation
 	var stale service.ErrStaleRevision

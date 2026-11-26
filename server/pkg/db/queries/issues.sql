@@ -46,13 +46,15 @@ SET title = @title, description = @description, status_key = @status_key, priori
 WHERE workspace_id = @workspace_id AND id = @id
 RETURNING *;
 
--- name: ClearIssueParents :exec
+-- name: ClearIssueParents :many
 UPDATE issues SET parent_id = NULL, updated_at = @updated_at
-WHERE workspace_id = @workspace_id AND parent_id = @parent_id;
+WHERE workspace_id = @workspace_id AND parent_id = @parent_id
+RETURNING id;
 
--- name: DetachProjectIssues :exec
+-- name: DetachProjectIssues :many
 UPDATE issues SET project_id = NULL, updated_at = @updated_at
-WHERE workspace_id = @workspace_id AND project_id = @project_id;
+WHERE workspace_id = @workspace_id AND project_id = @project_id
+RETURNING id;
 
 -- name: DeleteIssue :exec
 DELETE FROM issues WHERE workspace_id = @workspace_id AND id = @id;

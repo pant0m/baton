@@ -1,0 +1,16 @@
+-- name: InsertIssueActivities :exec
+INSERT INTO issue_activities (workspace_id, issue_id, actor_type, actor_id, action, details, created_at)
+SELECT i.workspace_id, i.id, @actor_type, @actor_id, change.entry->>'action', change.entry->'details', @created_at
+FROM issues i
+CROSS JOIN jsonb_array_elements(@changes::jsonb) WITH ORDINALITY AS change(entry, ordinal)
+WHERE i.workspace_id = @workspace_id AND i.id = ANY(@issue_ids::uuid[])
+ORDER BY i.id, change.ordinal;
+
+-- name: ListIssueActivities :many
+SELECT * FROM issue_activities
+WHERE workspace_id = @workspace_id AND issue_id = @issue_id
+ORDER BY created_at DESC, id DESC
+LIMIT @page_size;
+
+-- name: DeleteIssueActivities :exec
+DELETE FROM issue_activities WHERE workspace_id = @workspace_id AND issue_id = @issue_id;

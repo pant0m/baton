@@ -167,6 +167,7 @@ func (s *ProjectService) Update(ctx context.Context, wsID, id uuid.UUID, in Proj
 }
 
 func (s *ProjectService) Delete(ctx context.Context, wsID, id, actor uuid.UUID, role string) error {
+	ctx = WithMemberActor(ctx, actor)
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
 		// Issue writes use the same workspace guard before attaching to a project.
@@ -335,12 +336,15 @@ func (s *ProjectService) detachIssues(ctx context.Context, tx pgx.Tx, wsID, proj
 	if _, err := q.LockProjectIssues(ctx, db.LockProjectIssuesParams{WorkspaceID: wsID, ProjectID: issueUUID(projectID)}); err != nil {
 		return fmt.Errorf("lock project issues: %w", err)
 	}
-	if err := q.DetachProjectIssues(ctx, db.DetachProjectIssuesParams{
-		WorkspaceID: wsID, ProjectID: issueUUID(projectID), UpdatedAt: s.now(),
-	}); err != nil {
+	detached := db.Issue{WorkspaceID: wsID, UpdatedAt: s.now()}
+	previousProject := issueUUID(projectID)
+	ids, err := q.DetachProjectIssues(ctx, db.DetachProjectIssuesParams{
+		WorkspaceID: wsID, ProjectID: previousProject, UpdatedAt: detached.UpdatedAt,
+	})
+	if err != nil {
 		return fmt.Errorf("detach project issues: %w", err)
 	}
-	return nil
+	return recordIssueActivitySet(ctx, q, ActorFromContext(ctx), ids, &db.Issue{ProjectID: previousProject}, detached, IssueActivityContext{})
 }
 
 func loadProjectProgress(ctx context.Context, q *db.Queries, wsID uuid.UUID, ids []uuid.UUID) (map[uuid.UUID]ProjectProgress, error) {

@@ -45,6 +45,17 @@ type Issue struct {
 	UpdatedAt    time.Time   `json:"updated_at"`
 }
 
+type IssueActivity struct {
+	ID          int64     `json:"id"`
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	IssueID     uuid.UUID `json:"issue_id"`
+	ActorType   string    `json:"actor_type"`
+	ActorID     uuid.UUID `json:"actor_id"`
+	Action      string    `json:"action"`
+	Details     []byte    `json:"details"`
+	CreatedAt   time.Time `json:"created_at"`
+}
+
 type IssueStatus struct {
 	ID          uuid.UUID          `json:"id"`
 	WorkspaceID uuid.UUID          `json:"workspace_id"`

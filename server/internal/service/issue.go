@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -64,7 +63,9 @@ type IssueService struct {
 }
 
 func NewIssueService(pool *pgxpool.Pool, queries *db.Queries, now func() time.Time, statuses *StatusService, onIssueDeleted []IssueDeletedHook) *IssueService {
-	return &IssueService{pool: pool, queries: queries, now: now, statuses: statuses, onIssueDeleted: slices.Clone(onIssueDeleted)}
+	s := &IssueService{pool: pool, queries: queries, now: now, statuses: statuses}
+	s.onIssueDeleted = append([]IssueDeletedHook{s.deleteActivities}, onIssueDeleted...)
+	return s
 }
 
 // LoadIssue resolves a UUID or an identifier using the supplied workspace's current prefix.
@@ -162,7 +163,7 @@ func (s *IssueService) Create(ctx context.Context, wsID uuid.UUID, actor Actor, 
 		if err := validateIssueAssignee(ctx, q, wsID, in.Assignee); err != nil {
 			return err
 		}
-		if err := s.applyHandoff(ctx, q, &row, step, HandoffInput{Creating: true, SetsAssignee: in.SetAssignee}); err != nil {
+		if _, err := s.applyHandoff(ctx, q, &row, step, HandoffInput{Creating: true, SetsAssignee: in.SetAssignee}); err != nil {
 			return err
 		}
 		position, err := IssuePositionAtTop(ctx, q, wsID, row.StatusKey)
@@ -177,6 +178,9 @@ func (s *IssueService) Create(ctx context.Context, wsID uuid.UUID, actor Actor, 
 		})
 		if err != nil {
 			return fmt.Errorf("create issue: %w", err)
+		}
+		if err := RecordIssueActivities(ctx, q, actor, nil, created, IssueActivityContext{}); err != nil {
+			return err
 		}
 		issue = issueDetails(workspace.IssuePrefix, created, 0, 0)
 		return nil
@@ -243,6 +247,7 @@ func (s *IssueService) Update(ctx context.Context, wsID uuid.UUID, ref string, i
 		if in.Position != nil && !changed {
 			return ErrValidation{Field: "position", Message: "position requires a status change"}
 		}
+		before = row
 		applyIssueInput(&row, in)
 		if changed {
 			row.StatusKey = target
@@ -256,7 +261,8 @@ func (s *IssueService) Update(ctx context.Context, wsID uuid.UUID, ref string, i
 		if in.ParentID != nil {
 			row.ParentID = *in.ParentID
 		}
-		if err := s.applyHandoff(ctx, q, &row, step, HandoffInput{StatusChanged: changed, SetsAssignee: in.SetAssignee, ChangesProject: movesProject}); err != nil {
+		handoff, err := s.applyHandoff(ctx, q, &row, step, HandoffInput{StatusChanged: changed, SetsAssignee: in.SetAssignee, ChangesProject: movesProject})
+		if err != nil {
 			return err
 		}
 		updated, err := q.UpdateIssue(ctx, db.UpdateIssueParams{
@@ -267,6 +273,13 @@ func (s *IssueService) Update(ctx context.Context, wsID uuid.UUID, ref string, i
 		})
 		if err != nil {
 			return fmt.Errorf("update issue: %w", err)
+		}
+		change := IssueActivityContext{Handoff: handoff}
+		if changed && movesProject && in.StatusKey == nil {
+			change.StatusReason = IssueActivityReasonProjectMove
+		}
+		if err := RecordIssueActivities(ctx, q, ActorFromContext(ctx), &before, updated, change); err != nil {
+			return err
 		}
 		issue, err = readIssueDetails(ctx, q, workspace.IssuePrefix, updated)
 		return err
@@ -307,10 +320,16 @@ func (s *IssueService) Delete(ctx context.Context, wsID uuid.UUID, ref string, a
 				return fmt.Errorf("run issue delete hook: %w", err)
 			}
 		}
-		if err := q.ClearIssueParents(ctx, db.ClearIssueParentsParams{
-			WorkspaceID: wsID, ParentID: issueUUID(row.ID), UpdatedAt: s.now(),
-		}); err != nil {
+		detached := db.Issue{WorkspaceID: wsID, UpdatedAt: s.now()}
+		parentID := issueUUID(row.ID)
+		children, err := q.ClearIssueParents(ctx, db.ClearIssueParentsParams{
+			WorkspaceID: wsID, ParentID: parentID, UpdatedAt: detached.UpdatedAt,
+		})
+		if err != nil {
 			return fmt.Errorf("clear child issue parents: %w", err)
+		}
+		if err := recordIssueActivitySet(ctx, q, actor, children, &db.Issue{ParentID: parentID}, detached, IssueActivityContext{}); err != nil {
+			return err
 		}
 		if err := q.DeleteIssue(ctx, db.DeleteIssueParams{WorkspaceID: wsID, ID: row.ID}); err != nil {
 			return fmt.Errorf("delete issue: %w", err)

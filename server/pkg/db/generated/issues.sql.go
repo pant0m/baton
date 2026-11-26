@@ -13,9 +13,10 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-const clearIssueParents = `-- name: ClearIssueParents :exec
+const clearIssueParents = `-- name: ClearIssueParents :many
 UPDATE issues SET parent_id = NULL, updated_at = $1
 WHERE workspace_id = $2 AND parent_id = $3
+RETURNING id
 `
 
 type ClearIssueParentsParams struct {
@@ -24,9 +25,24 @@ type ClearIssueParentsParams struct {
 	ParentID    pgtype.UUID `json:"parent_id"`
 }
 
-func (q *Queries) ClearIssueParents(ctx context.Context, arg ClearIssueParentsParams) error {
-	_, err := q.db.Exec(ctx, clearIssueParents, arg.UpdatedAt, arg.WorkspaceID, arg.ParentID)
-	return err
+func (q *Queries) ClearIssueParents(ctx context.Context, arg ClearIssueParentsParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, clearIssueParents, arg.UpdatedAt, arg.WorkspaceID, arg.ParentID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []uuid.UUID{}
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const countIssueChildren = `-- name: CountIssueChildren :one
@@ -211,9 +227,10 @@ func (q *Queries) DeleteIssue(ctx context.Context, arg DeleteIssueParams) error 
 	return err
 }
 
-const detachProjectIssues = `-- name: DetachProjectIssues :exec
+const detachProjectIssues = `-- name: DetachProjectIssues :many
 UPDATE issues SET project_id = NULL, updated_at = $1
 WHERE workspace_id = $2 AND project_id = $3
+RETURNING id
 `
 
 type DetachProjectIssuesParams struct {
@@ -222,9 +239,24 @@ type DetachProjectIssuesParams struct {
 	ProjectID   pgtype.UUID `json:"project_id"`
 }
 
-func (q *Queries) DetachProjectIssues(ctx context.Context, arg DetachProjectIssuesParams) error {
-	_, err := q.db.Exec(ctx, detachProjectIssues, arg.UpdatedAt, arg.WorkspaceID, arg.ProjectID)
-	return err
+func (q *Queries) DetachProjectIssues(ctx context.Context, arg DetachProjectIssuesParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, detachProjectIssues, arg.UpdatedAt, arg.WorkspaceID, arg.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []uuid.UUID{}
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const getIssue = `-- name: GetIssue :one

@@ -21,19 +21,18 @@ func ShouldHandoff(in HandoffInput, handler StepHandler, handlerIsMember bool) b
 		handler.Type == "member" && handler.ID != nil && handlerIsMember
 }
 
-func (s *IssueService) applyHandoff(ctx context.Context, q *db.Queries, row *db.Issue, step Step, in HandoffInput) error {
+func (s *IssueService) applyHandoff(ctx context.Context, q *db.Queries, row *db.Issue, step Step, in HandoffInput) (*Actor, error) {
 	in.HasProject = row.ProjectID.Valid
 	if !ShouldHandoff(in, step.Handler, true) {
-		return nil
+		return nil, nil
 	}
 	member, err := isIssueMember(ctx, q, row.WorkspaceID, *step.Handler.ID)
-	if err != nil {
-		return err
+	if err != nil || !member {
+		return nil, err
 	}
-	if member {
-		setIssueAssignee(row, &Actor{Type: "member", ID: *step.Handler.ID})
-	}
-	return nil
+	assignee := &Actor{Type: "member", ID: *step.Handler.ID}
+	setIssueAssignee(row, assignee)
+	return assignee, nil
 }
 
 func validateIssueAssignee(ctx context.Context, q *db.Queries, wsID uuid.UUID, assignee *Actor) error {
