@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"baton/server/internal/service"
 	db "baton/server/pkg/db/generated"
@@ -93,5 +94,35 @@ func TestProjectDeleteHookSharesTransaction(t *testing.T) {
 	}
 	if _, err := s.Get(t.Context(), f.ws, projectID); err != nil {
 		t.Fatalf("project after rollback: %v", err)
+	}
+}
+
+func TestProjectInputValidationPrecedesTransaction(t *testing.T) {
+	f := newWorkflowFixture(t)
+	s := service.NewProjectService(f.pool, db.New(f.pool), statusClock, nil)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	id := uuid.New()
+	_, create := s.Create(ctx, f.ws, f.owner, service.ProjectInput{})
+	_, update := s.Update(ctx, f.ws, id, service.ProjectInput{Status: new("bad")})
+	_, dates := s.Update(ctx, f.ws, id, service.ProjectInput{
+		StartDate:  &pgtype.Date{Valid: true, Time: statusNow},
+		TargetDate: &pgtype.Date{Valid: true, Time: statusNow.AddDate(0, 0, -1)},
+	})
+	_, lead := s.Update(ctx, f.ws, id, service.ProjectInput{SetLead: true, Lead: &service.ProjectLead{Type: "bad"}})
+	_, add := s.AddResource(ctx, f.ws, id, f.owner, service.AddProjectResourceInput{Kind: "repository"})
+	_, kind := s.UpdateResource(ctx, f.ws, id, uuid.New(), service.UpdateProjectResourceInput{Kind: new("other")})
+	_, patch := s.UpdateResource(ctx, f.ws, id, uuid.New(), service.UpdateProjectResourceInput{Position: new(int32(-1))})
+	_, ref := s.UpdateResource(ctx, f.ws, id, uuid.New(), service.UpdateProjectResourceInput{
+		Ref: service.ResourceRefInput{GitRef: new("-b")},
+	})
+	for _, tc := range []struct {
+		field string
+		err   error
+	}{{"name", create}, {"status", update}, {"target_date", dates}, {"lead", lead}, {"url", add}, {"kind", kind}, {"position", patch}, {"git_ref", ref}} {
+		var validation service.ErrValidation
+		if !errors.As(tc.err, &validation) || validation.Field != tc.field {
+			t.Errorf("validation on %s before transaction: %v", tc.field, tc.err)
+		}
 	}
 }

@@ -194,6 +194,11 @@ func TestDeleteProjectRequiresCreatorOrAdmin(t *testing.T) {
 	if resp.StatusCode != http.StatusNoContent {
 		t.Fatalf("admin delete = %d %s", resp.StatusCode, body)
 	}
+	path, _ = creator.create(t, `{"name":"C"}`)
+	resp, body = f.request(t, http.MethodDelete, path, "")
+	if resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("owner delete = %d %s", resp.StatusCode, body)
+	}
 }
 
 func TestProjectsAreWorkspaceScoped(t *testing.T) {
@@ -267,20 +272,232 @@ func TestAddRepositoryResource(t *testing.T) {
 func TestRepositoryUrlValidation(t *testing.T) {
 	f := newProjectFixture(t)
 	path, _ := f.create(t, `{"name":"A"}`)
-	for _, url := range []string{"ftp://x", "not a url", "https://", "https://x/" + strings.Repeat("a", 1991)} {
-		resp, body := f.request(t, http.MethodPost, path+"/resources", fmt.Sprintf(`{"kind":"repository","ref":{"url":%q}}`, url))
-		assertStatusError(t, resp, body, http.StatusBadRequest, "validation", "url")
-	}
-	for _, url := range []string{" https://example.com/Org/Repo.git ", "ssh://git@example.com/Org/Repo.git", "git@example.com:Org/Repo.git"} {
-		f.addResource(t, path, fmt.Sprintf(`{"kind":"repository","ref":{"url":%q}}`, url))
-	}
-	for _, ref := range []string{"has space", "a\u0085b", strings.Repeat("r", 201)} {
-		input, err := json.Marshal(map[string]any{"kind": "repository", "ref": map[string]string{"url": "https://example.com/unique", "git_ref": ref}})
-		if err != nil {
-			t.Fatal(err)
+	resources := path + "/resources"
+	prefix := "https://x/"
+	boundary := prefix + strings.Repeat("界", 663) + "a"
+	for _, value := range []string{
+		"http://host", " https://sample-host.com:443/组织/repo.git ", "ssh://host/repo",
+		"ssh://git_user.name-1@[2001:db8::1]:2222/repo.git", "https://[::1]/repo",
+		"git_user.name-1@host-1.example:Org/Repo.git", boundary,
+	} {
+		resp, body := f.request(t, http.MethodPost, resources, resourceInput("repository", map[string]string{"url": value}))
+		fields := projectFields(t, resp, body, http.StatusCreated)
+		var ref struct{ URL string }
+		if err := json.Unmarshal(fields["ref"], &ref); err != nil || ref.URL != strings.TrimSpace(value) {
+			t.Fatalf("stored url = %q, %v", ref.URL, err)
 		}
-		resp, body := f.request(t, http.MethodPost, path+"/resources", string(input))
-		assertStatusError(t, resp, body, http.StatusBadRequest, "validation", "git_ref")
+	}
+	for _, tc := range []struct{ name, url string }{
+		{"empty", ""}, {"invalid", "not a url"}, {"missing host", "https://"},
+		{"no authority", "https:host/repo"}, {"no scp user", "host:path"}, {"empty scp path", "git@host:"},
+		{"file", "file:///etc/passwd"}, {"ftp", "ftp://x"}, {"javascript", "javascript:alert(1)"},
+		{"option-like scp value", "-oProxyCommand=x@host:path"},
+		{"upload pack scp value", "--upload-pack=x@host:y"},
+		{"option-like scp host", "git@-oProxyCommand=x:path"},
+		{"option-like ssh host", "ssh://-oProxyCommand=x/path"},
+		{"leading dash in http host", "https://-x/y"},
+		{"leading dash in ssh user", "ssh://-git@host/repo"},
+		{"invalid scp user", "a+b@host:path"},
+		{"encoded ssh user", "ssh://%67it@host/repo"},
+		{"extra at-sign in ssh user", "ssh://git@extra@host/repo"},
+		{"invalid scp host", "git@h_ost:path"},
+		{"non-ASCII host", "https://界/repo"},
+		{"invalid port", "https://host:no/repo"},
+		{"empty port", "https://host:/repo"},
+		{"invalid bracketed host", "ssh://[host]/repo"},
+		{"unbracketed IPv6", "ssh://2001:db8::1/repo"},
+		{"scp IPv6", "git@[::1]:repo"},
+		{"space", "https://host/a b"}, {"Unicode space", "git@host:a\u00a0b"},
+		{"control", "git@host:a\u007fb"}, {"format", "https://host/a\u200bb"},
+		{"query", "https://host/repo?q=x"}, {"empty query", "https://host/repo?"},
+		{"fragment", "git@host:repo#tag"}, {"empty fragment", "ssh://host/repo#"},
+		{"2001 ASCII bytes", prefix + strings.Repeat("a", 1991)},
+		{"2001 UTF-8 bytes", boundary + "b"},
+		{"over btree limit", prefix + strings.Repeat("界", 1000)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			resp, body := f.request(t, http.MethodPost, resources, resourceInput("repository", map[string]string{"url": tc.url}))
+			assertStatusError(t, resp, body, http.StatusBadRequest, "validation", "url")
+		})
+	}
+}
+
+func resourceInput(kind string, ref map[string]string) string {
+	data, _ := json.Marshal(map[string]any{"kind": kind, "ref": ref})
+	return string(data)
+}
+
+func TestRepositoryGitRefValidation(t *testing.T) {
+	f := newProjectFixture(t)
+	path, _ := f.create(t, `{"name":"A"}`)
+	for i, ref := range []string{"", "main", "refs/heads/feature_1.2-beta", "9topic", strings.Repeat("r", 200)} {
+		f.addResource(t, path, resourceInput("repository", map[string]string{"url": fmt.Sprintf("https://host/ref%d", i), "git_ref": ref}))
+	}
+	id := f.addResource(t, path, repositoryResource)
+	for i, ref := range []string{
+		"-b", "--upload-pack=x", "+refs/*:refs/*", "a..b", "a//b", "a/", "a.lock", ".main",
+		"_main", "/main", "a:b", "a^b", "a~b", "has space", "a\u0085b", "a\u200bb", "界", strings.Repeat("r", 201),
+	} {
+		t.Run(ref, func(t *testing.T) {
+			resp, body := f.request(t, http.MethodPost, path+"/resources", resourceInput("repository", map[string]string{"url": fmt.Sprintf("https://host/invalid%d", i), "git_ref": ref}))
+			assertStatusError(t, resp, body, http.StatusBadRequest, "validation", "git_ref")
+		})
+	}
+	resp, body := f.request(t, http.MethodPatch, path+"/resources"+id, `{"ref":{"git_ref":"-b"}}`)
+	assertStatusError(t, resp, body, http.StatusBadRequest, "validation", "git_ref")
+}
+
+func TestRepositoryCredentialsCannotBeStored(t *testing.T) {
+	f := newProjectFixture(t)
+	path, _ := f.create(t, `{"name":"A"}`)
+	id := f.addResource(t, path, repositoryResource)
+	resources := path + "/resources"
+	for _, value := range []string{
+		"http://user@host/repo", "https://@host/repo", "https://user:secret@host/repo",
+		"ssh://git:secret@host/repo", "ssh://git:@host/repo", "git:secret@host:repo",
+	} {
+		for _, method := range []string{http.MethodPost, http.MethodPatch} {
+			t.Run(method+"/"+value, func(t *testing.T) {
+				suffix, input := resources, resourceInput("repository", map[string]string{"url": value})
+				if method == http.MethodPatch {
+					suffix, input = resources+id, fmt.Sprintf(`{"ref":{"url":%q}}`, value)
+				}
+				resp, body := f.request(t, method, suffix, input)
+				assertStatusError(t, resp, body, http.StatusBadRequest, "validation", "url")
+				if strings.Contains(value, "://") && !strings.Contains(body, "credentials do not belong in a repository URL") {
+					t.Errorf("credential error = %s", body)
+				}
+			})
+		}
+	}
+	resp, body := f.request(t, http.MethodGet, resources, "")
+	var list struct {
+		Resources []struct{ Ref struct{ URL string } }
+	}
+	if err := json.Unmarshal([]byte(body), &list); err != nil || resp.StatusCode != http.StatusOK ||
+		len(list.Resources) != 1 || list.Resources[0].Ref.URL != "https://example.com/Org/Repo.git" {
+		t.Fatalf("resources after rejecting credentials = %d %s", resp.StatusCode, body)
+	}
+}
+
+func TestLocalDirectoryInputValidation(t *testing.T) {
+	f := newProjectFixture(t)
+	path, _ := f.create(t, `{"name":"A"}`)
+	resources := path + "/resources"
+	dirInput := func(machine, dir string) string {
+		return resourceInput("local_directory", map[string]string{"machine_id": machine, "path": dir})
+	}
+	long := "/" + strings.Repeat("界", 1365)
+	for i, tc := range []struct{ input, want string }{
+		{" /root/dir/// ", "/root/dir"},
+		{`C:\root\dir\\`, `C:\root\dir`},
+		{" z:/root/dir/ ", `z:\root\dir`},
+		{`X:\root/mixed/\`, `X:\root\mixed`},
+		{"/root/..dir/child space", "/root/..dir/child space"},
+		{long, long},
+	} {
+		t.Run(fmt.Sprintf("valid path %d", i), func(t *testing.T) {
+			resp, body := f.request(t, http.MethodPost, resources, dirInput(fmt.Sprintf("m%d", i), tc.input))
+			fields := projectFields(t, resp, body, http.StatusCreated)
+			var ref struct{ Path string }
+			if err := json.Unmarshal(fields["ref"], &ref); err != nil || ref.Path != tc.want {
+				t.Errorf("stored path = %q, %v", ref.Path, err)
+			}
+		})
+	}
+	for i, dir := range []string{
+		"", "relative", "./x", "~/x", "C:dir", `\\server\share`, "//server/share",
+		"/", "C:/", `C:\\`, "/a/../b", "/a/..", `C:\a/../b`, "/a\nb", "/a\u007fb", "/a\u202eb", long + "a",
+	} {
+		t.Run(fmt.Sprintf("invalid path %d", i), func(t *testing.T) {
+			resp, body := f.request(t, http.MethodPost, resources, dirInput(fmt.Sprintf("bad-path-%d", i), dir))
+			assertStatusError(t, resp, body, http.StatusBadRequest, "validation", "path")
+		})
+	}
+	for _, tc := range []struct{ input, want string }{
+		{" aA0._-: ", "aA0._-:"}, {strings.Repeat("m", 128), strings.Repeat("m", 128)},
+	} {
+		resp, body := f.request(t, http.MethodPost, resources, dirInput(tc.input, "/dir"))
+		fields := projectFields(t, resp, body, http.StatusCreated)
+		var ref map[string]string
+		if err := json.Unmarshal(fields["ref"], &ref); err != nil || ref["machine_id"] != tc.want {
+			t.Errorf("stored machine ID = %q, %v", ref["machine_id"], err)
+		}
+	}
+	for _, machine := range []string{"", " ", "a b", "a/b", `a\b`, "a@b", "a\u0000b", "a\u200bb", "界", strings.Repeat("m", 129)} {
+		t.Run("invalid machine "+machine, func(t *testing.T) {
+			resp, body := f.request(t, http.MethodPost, resources, dirInput(machine, "/dir"))
+			assertStatusError(t, resp, body, http.StatusBadRequest, "validation", "machine_id")
+		})
+	}
+	resp, body := f.request(t, http.MethodPost, resources, dirInput("aA0._-:", "/different"))
+	assertStatusError(t, resp, body, http.StatusConflict, "duplicate_resource", "")
+}
+
+func TestResourceLabelAndPositionValidation(t *testing.T) {
+	f := newProjectFixture(t)
+	path, _ := f.create(t, `{"name":"A"}`)
+	resources := path + "/resources"
+	create := func(slug, label string) string {
+		data, _ := json.Marshal(label)
+		return fmt.Sprintf(`{"kind":"repository","ref":{"url":"https://host/%s"},"label":%s}`, slug, data)
+	}
+	for i, label := range []string{" ", "a\u0000b", "a\u000ab", "a\u200bb", strings.Repeat("界", 81)} {
+		t.Run(label, func(t *testing.T) {
+			resp, body := f.request(t, http.MethodPost, resources, create(fmt.Sprint(i), label))
+			assertStatusError(t, resp, body, http.StatusBadRequest, "validation", "label")
+		})
+	}
+	label := strings.Repeat("界", 80)
+	resource := resources + f.addResource(t, path, create("valid", " "+label+" "))
+	resp, body := f.request(t, http.MethodGet, resources, "")
+	if resp.StatusCode != http.StatusOK || !strings.Contains(body, fmt.Sprintf(`"label":%q`, label)) {
+		t.Errorf("stored label = %d %s", resp.StatusCode, body)
+	}
+	for _, input := range []string{`{"position":-1}`, `{"position":1.5}`, `{"position":null}`, `{"position":2147483648}`, `{"label":"x\u202e"}`} {
+		t.Run(input, func(t *testing.T) {
+			field := "position"
+			if strings.Contains(input, "label") {
+				field = "label"
+			}
+			resp, body := f.request(t, http.MethodPatch, resource, input)
+			assertStatusError(t, resp, body, http.StatusBadRequest, "validation", field)
+		})
+	}
+	resp, body = f.request(t, http.MethodPatch, resource, `{"label":"  Main  ","position":0}`)
+	fields := projectFields(t, resp, body, http.StatusOK)
+	if string(fields["label"]) != `"Main"` || string(fields["position"]) != "0" {
+		t.Errorf("patched resource = %s", body)
+	}
+	resp, body = f.request(t, http.MethodPatch, resource, `{"label":""}`)
+	if fields := projectFields(t, resp, body, http.StatusOK); string(fields["label"]) != `""` {
+		t.Errorf("cleared label = %s", fields["label"])
+	}
+}
+
+func TestProjectJSONTypeErrors(t *testing.T) {
+	f := newProjectFixture(t)
+	path, _ := f.create(t, `{"name":"A"}`)
+	id := f.addResource(t, path, repositoryResource)
+	for _, tc := range []struct{ method, suffix, body, field string }{
+		{http.MethodPost, "", `{"status":5}`, "status"},
+		{http.MethodPatch, path, `{"description":true}`, "description"},
+		{http.MethodPost, "", `{"lead":{"type":[]}}`, "type"},
+		{http.MethodPost, "", `{"lead":[]}`, "lead"},
+		{http.MethodPost, "", `{`, ""},
+		{http.MethodPost, "", `[]`, ""},
+		{http.MethodPost, path + "/resources", `{"ref":{"url":3}}`, "url"},
+		{http.MethodPost, path + "/resources", `{"ref":3}`, "ref"},
+		{http.MethodPatch, path + "/resources" + id, `{"position":"x"}`, "position"},
+		{http.MethodPatch, path + "/resources" + id, `{} {}`, ""},
+	} {
+		t.Run(tc.body, func(t *testing.T) {
+			resp, body := f.request(t, tc.method, tc.suffix, tc.body)
+			assertStatusError(t, resp, body, http.StatusBadRequest, "validation", tc.field)
+			if tc.field == "" && strings.Contains(body, `"field"`) {
+				t.Errorf("generic validation named a field: %s", body)
+			}
+		})
 	}
 }
 

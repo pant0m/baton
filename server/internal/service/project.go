@@ -88,14 +88,18 @@ func (s *ProjectService) Get(ctx context.Context, wsID, id uuid.UUID) (Project, 
 }
 
 func (s *ProjectService) Create(ctx context.Context, wsID, actor uuid.UUID, in ProjectInput) (Project, error) {
+	if in.Name == nil {
+		return Project{}, ErrValidation{Field: "name", Message: "name is required"}
+	}
+	if err := validateProjectInput(&in); err != nil {
+		return Project{}, err
+	}
+	row := db.Project{WorkspaceID: wsID, Status: "planned", Priority: "none"}
+	applyProjectInput(&row, in)
 	var project Project
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
-		row := db.Project{WorkspaceID: wsID, Status: "planned", Priority: "none"}
-		if in.Name == nil {
-			return ErrValidation{Field: "name", Message: "name is required"}
-		}
-		if err := applyProjectInput(ctx, q, &row, in); err != nil {
+		if err := validateProjectLead(ctx, q, wsID, in); err != nil {
 			return err
 		}
 		created, err := q.CreateProject(ctx, db.CreateProjectParams{
@@ -105,7 +109,7 @@ func (s *ProjectService) Create(ctx context.Context, wsID, actor uuid.UUID, in P
 			CreatorType: "member", CreatorID: actor, CreatedAt: s.now(),
 		})
 		if err != nil {
-			return fmt.Errorf("create project: %w", err)
+			return projectWriteError("create project", err)
 		}
 		project, err = resolveProjectWorkflow(ctx, q, created)
 		return err
@@ -117,6 +121,9 @@ func (s *ProjectService) Create(ctx context.Context, wsID, actor uuid.UUID, in P
 }
 
 func (s *ProjectService) Update(ctx context.Context, wsID, id uuid.UUID, in ProjectInput) (Project, error) {
+	if err := validateProjectInput(&in); err != nil {
+		return Project{}, err
+	}
 	var project Project
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
@@ -124,7 +131,11 @@ func (s *ProjectService) Update(ctx context.Context, wsID, id uuid.UUID, in Proj
 		if err != nil {
 			return err
 		}
-		if err := applyProjectInput(ctx, q, &row, in); err != nil {
+		applyProjectInput(&row, in)
+		if err := validateProjectDates(row.StartDate, row.TargetDate); err != nil {
+			return err
+		}
+		if err := validateProjectLead(ctx, q, wsID, in); err != nil {
 			return err
 		}
 		updated, err := q.UpdateProject(ctx, db.UpdateProjectParams{
@@ -133,7 +144,7 @@ func (s *ProjectService) Update(ctx context.Context, wsID, id uuid.UUID, in Proj
 			StartDate: row.StartDate, TargetDate: row.TargetDate, UpdatedAt: s.now(),
 		})
 		if err != nil {
-			return fmt.Errorf("update project: %w", err)
+			return projectWriteError("update project", err)
 		}
 		project, err = resolveProjectWorkflow(ctx, q, updated)
 		return err
@@ -196,13 +207,13 @@ func resolveProjectWorkflow(ctx context.Context, q *db.Queries, row db.Project) 
 	return Project{Project: row, EffectiveWorkflowID: id}, nil
 }
 
-func applyProjectInput(ctx context.Context, q *db.Queries, row *db.Project, in ProjectInput) error {
+func validateProjectInput(in *ProjectInput) error {
 	if in.Name != nil {
 		name, err := validateDisplayName(*in.Name)
 		if err != nil {
 			return err
 		}
-		row.Name = name
+		in.Name = &name
 	}
 	if in.Icon != nil {
 		icon := *in.Icon
@@ -210,19 +221,16 @@ func applyProjectInput(ctx context.Context, q *db.Queries, row *db.Project, in P
 			graphemes.FromString(icon).First() != icon) {
 			return ErrValidation{Field: "icon", Message: "icon must be empty or a single character of at most 16 bytes"}
 		}
-		row.Icon = icon
 	}
 	if in.Description != nil {
 		description := *in.Description
 		if utf8.RuneCountInString(description) > 100_000 || strings.ContainsRune(description, 0) {
 			return ErrValidation{Field: "description", Message: "description must be at most 100000 characters and contain no null characters"}
 		}
-		row.Description = description
 	}
 	if in.Status != nil {
 		switch *in.Status {
 		case "planned", "in_progress", "paused", "completed", "cancelled":
-			row.Status = *in.Status
 		default:
 			return ErrValidation{Field: "status", Message: "invalid project status"}
 		}
@@ -230,10 +238,49 @@ func applyProjectInput(ctx context.Context, q *db.Queries, row *db.Project, in P
 	if in.Priority != nil {
 		switch *in.Priority {
 		case "urgent", "high", "medium", "low", "none":
-			row.Priority = *in.Priority
 		default:
 			return ErrValidation{Field: "priority", Message: "invalid project priority"}
 		}
+	}
+	if in.StartDate != nil && in.TargetDate != nil {
+		if err := validateProjectDates(*in.StartDate, *in.TargetDate); err != nil {
+			return err
+		}
+	}
+	if in.SetLead && in.Lead != nil {
+		switch in.Lead.Type {
+		case "agent", "squad":
+			return ErrNotSupportedYet
+		case "member":
+		default:
+			return ErrValidation{Field: "lead", Message: "lead type must be member"}
+		}
+	}
+	return nil
+}
+
+func validateProjectDates(start, target pgtype.Date) error {
+	if start.Valid && target.Valid && target.Time.Before(start.Time) {
+		return ErrValidation{Field: "target_date", Message: "target date must be on or after start date"}
+	}
+	return nil
+}
+
+func applyProjectInput(row *db.Project, in ProjectInput) {
+	if in.Name != nil {
+		row.Name = *in.Name
+	}
+	if in.Icon != nil {
+		row.Icon = *in.Icon
+	}
+	if in.Description != nil {
+		row.Description = *in.Description
+	}
+	if in.Status != nil {
+		row.Status = *in.Status
+	}
+	if in.Priority != nil {
+		row.Priority = *in.Priority
 	}
 	if in.StartDate != nil {
 		row.StartDate = *in.StartDate
@@ -241,36 +288,25 @@ func applyProjectInput(ctx context.Context, q *db.Queries, row *db.Project, in P
 	if in.TargetDate != nil {
 		row.TargetDate = *in.TargetDate
 	}
-	if row.StartDate.Valid && row.TargetDate.Valid && row.TargetDate.Time.Before(row.StartDate.Time) {
-		return ErrValidation{Field: "target_date", Message: "target date must be on or after start date"}
-	}
 	if in.SetLead {
 		row.LeadType, row.LeadID = pgtype.Text{}, pgtype.UUID{}
 		if in.Lead != nil {
-			if err := validateProjectLead(ctx, q, row.WorkspaceID, *in.Lead); err != nil {
-				return err
-			}
 			row.LeadType = pgtype.Text{String: in.Lead.Type, Valid: true}
 			row.LeadID = pgtype.UUID{Bytes: in.Lead.ID, Valid: true}
 		}
 	}
-	return nil
 }
 
-func validateProjectLead(ctx context.Context, q *db.Queries, wsID uuid.UUID, lead ProjectLead) error {
-	switch lead.Type {
-	case "agent", "squad":
-		return ErrNotSupportedYet
-	case "member":
-		_, err := q.GetMember(ctx, db.GetMemberParams{WorkspaceID: wsID, UserID: lead.ID})
-		if errors.Is(err, pgx.ErrNoRows) {
-			return ErrValidation{Field: "lead", Message: "lead must be a member of this workspace"}
-		}
-		if err != nil {
-			return fmt.Errorf("validate project lead: %w", err)
-		}
+func validateProjectLead(ctx context.Context, q *db.Queries, wsID uuid.UUID, in ProjectInput) error {
+	if !in.SetLead || in.Lead == nil {
 		return nil
-	default:
-		return ErrValidation{Field: "lead", Message: "lead type must be member"}
 	}
+	_, err := q.GetMember(ctx, db.GetMemberParams{WorkspaceID: wsID, UserID: in.Lead.ID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrValidation{Field: "lead", Message: "lead must be a member of this workspace"}
+	}
+	if err != nil {
+		return fmt.Errorf("validate project lead: %w", err)
+	}
+	return nil
 }

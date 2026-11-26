@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -89,8 +90,8 @@ func readProjectInput(w http.ResponseWriter, r *http.Request) (service.ProjectIn
 		WorkflowID  json.RawMessage `json:"workflow_id"`
 	}
 	// Allow the 100,000-character description even when every rune is JSON escaped.
-	if !readJSONLimit(w, r, &payload, 2<<20, func() {
-		writeValidationError(w, "name", "expected a JSON object with project fields")
+	if !decodeJSONLimit(w, r, &payload, 2<<20, func(err error) {
+		writeProjectJSONError(w, err, "", "expected a JSON object with project fields")
 	}) {
 		return service.ProjectInput{}, false
 	}
@@ -105,7 +106,7 @@ func readProjectInput(w http.ResponseWriter, r *http.Request) (service.ProjectIn
 	if in.SetLead {
 		var lead *projectPerson
 		if err := json.Unmarshal(payload.Lead, &lead); err != nil {
-			writeValidationError(w, "lead", "expected a lead type and user ID, or null")
+			writeProjectJSONError(w, err, "lead", "expected a lead type and user ID, or null")
 			return service.ProjectInput{}, false
 		}
 		if lead != nil {
@@ -119,6 +120,15 @@ func readProjectInput(w http.ResponseWriter, r *http.Request) (service.ProjectIn
 	}
 	in.TargetDate, ok = readProjectDate(w, "target_date", payload.TargetDate)
 	return in, ok
+}
+
+func writeProjectJSONError(w http.ResponseWriter, err error, field, message string) {
+	var typeErr *json.UnmarshalTypeError
+	if errors.As(err, &typeErr) && typeErr.Field != "" {
+		field = typeErr.Field[strings.LastIndex(typeErr.Field, ".")+1:]
+		message = "invalid JSON type for " + field
+	}
+	writeValidationError(w, field, message)
 }
 
 func readProjectDate(w http.ResponseWriter, field string, raw json.RawMessage) (*pgtype.Date, bool) {
@@ -249,8 +259,8 @@ func (h *Handler) addProjectResource(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in service.AddProjectResourceInput
-	if !readJSON(w, r, &in, func() {
-		writeValidationError(w, "kind", "expected a JSON object with a resource kind and reference")
+	if !decodeJSONLimit(w, r, &in, 64<<10, func(err error) {
+		writeProjectJSONError(w, err, "", "expected a JSON object with a resource kind and reference")
 	}) {
 		return
 	}
@@ -272,11 +282,21 @@ func (h *Handler) updateProjectResource(w http.ResponseWriter, r *http.Request) 
 	if !ok {
 		return
 	}
-	var in service.UpdateProjectResourceInput
-	if !readJSON(w, r, &in, func() {
-		writeValidationError(w, "ref", "expected a JSON object with resource fields")
+	var payload struct {
+		service.UpdateProjectResourceInput
+		Position json.RawMessage `json:"position"`
+	}
+	if !decodeJSONLimit(w, r, &payload, 64<<10, func(err error) {
+		writeProjectJSONError(w, err, "", "expected a JSON object with resource fields")
 	}) {
 		return
+	}
+	in := payload.UpdateProjectResourceInput
+	if payload.Position != nil {
+		if err := json.Unmarshal(payload.Position, &in.Position); err != nil || in.Position == nil {
+			writeValidationError(w, "position", "position must be a non-negative integer")
+			return
+		}
 	}
 	workspace, _, _ := middleware.WorkspaceFrom(r.Context())
 	row, err := h.projects.UpdateResource(r.Context(), workspace.ID, id, rid, in)

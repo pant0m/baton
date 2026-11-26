@@ -6,11 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"net/netip"
 	"net/url"
 	"regexp"
 	"strings"
 	"unicode"
-	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -72,23 +72,24 @@ func (s *ProjectService) ListResources(ctx context.Context, wsID, projectID uuid
 }
 
 func (s *ProjectService) AddResource(ctx context.Context, wsID, projectID, actor uuid.UUID, in AddProjectResourceInput) (db.ProjectResource, error) {
+	ref, err := createResourceRef(in.Kind, in.Ref)
+	if err != nil {
+		return db.ProjectResource{}, err
+	}
+	label, err := normalizeResourceLabel(in.Label)
+	if err != nil {
+		return db.ProjectResource{}, err
+	}
+	data, err := json.Marshal(ref)
+	if err != nil {
+		return db.ProjectResource{}, fmt.Errorf("encode project resource reference: %w", err)
+	}
 	var result db.ProjectResource
-	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
 		// Serialize position assignment and resource writes with deletion of the parent.
 		if _, err := lockProject(ctx, q, wsID, projectID); err != nil {
 			return err
-		}
-		ref, err := createResourceRef(in.Kind, in.Ref)
-		if err != nil {
-			return err
-		}
-		if err := validateResourceLabel(in.Label); err != nil {
-			return err
-		}
-		data, err := json.Marshal(ref)
-		if err != nil {
-			return fmt.Errorf("encode project resource reference: %w", err)
 		}
 		position, err := q.NextProjectResourcePosition(ctx, db.NextProjectResourcePositionParams{WorkspaceID: wsID, ProjectID: projectID})
 		if err != nil {
@@ -99,10 +100,10 @@ func (s *ProjectService) AddResource(ctx context.Context, wsID, projectID, actor
 		}
 		result, err = q.AddProjectResource(ctx, db.AddProjectResourceParams{
 			WorkspaceID: wsID, ProjectID: projectID, Kind: in.Kind, Ref: data,
-			Label: in.Label, Position: int32(position), CreatedBy: actor, CreatedAt: s.now(),
+			Label: label, Position: int32(position), CreatedBy: actor, CreatedAt: s.now(),
 		})
 		if err != nil {
-			return resourceWriteError("add project resource", err)
+			return projectWriteError("add project resource", err)
 		}
 		return nil
 	})
@@ -113,6 +114,23 @@ func (s *ProjectService) AddResource(ctx context.Context, wsID, projectID, actor
 }
 
 func (s *ProjectService) UpdateResource(ctx context.Context, wsID, projectID, id uuid.UUID, in UpdateProjectResourceInput) (db.ProjectResource, error) {
+	if in.Kind != nil && *in.Kind != "repository" && *in.Kind != "local_directory" {
+		return db.ProjectResource{}, ErrValidation{Field: "kind", Message: "resource kind must be repository or local_directory"}
+	}
+	if err := validateResourcePatch(in.Ref); err != nil {
+		return db.ProjectResource{}, err
+	}
+	var label string
+	if in.Label != nil {
+		var err error
+		label, err = normalizeResourceLabel(*in.Label)
+		if err != nil {
+			return db.ProjectResource{}, err
+		}
+	}
+	if in.Position != nil && *in.Position < 0 {
+		return db.ProjectResource{}, ErrValidation{Field: "position", Message: "position must be a non-negative integer"}
+	}
 	var result db.ProjectResource
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
@@ -141,10 +159,7 @@ func (s *ProjectService) UpdateResource(ctx context.Context, wsID, projectID, id
 			return fmt.Errorf("encode project resource reference: %w", err)
 		}
 		if in.Label != nil {
-			if err := validateResourceLabel(*in.Label); err != nil {
-				return err
-			}
-			row.Label = *in.Label
+			row.Label = label
 		}
 		if in.Position != nil {
 			row.Position = *in.Position
@@ -154,7 +169,7 @@ func (s *ProjectService) UpdateResource(ctx context.Context, wsID, projectID, id
 			Label: row.Label, Position: row.Position, UpdatedAt: s.now(),
 		})
 		if err != nil {
-			return resourceWriteError("update project resource", err)
+			return projectWriteError("update project resource", err)
 		}
 		return nil
 	})
@@ -188,33 +203,41 @@ func createResourceRef(kind string, in ResourceRefInput) (resourceRef, error) {
 		if in.URL != nil {
 			ref.URL = strings.TrimSpace(*in.URL)
 		}
-		if !validRepositoryURL(ref.URL) {
-			return ref, ErrValidation{Field: "url", Message: "expected an HTTP, HTTPS, SSH or user@host:path repository URL of at most 2000 characters"}
+		if err := validateRepositoryURL(ref.URL); err != nil {
+			return ref, err
 		}
 		in.URL = nil
 	case "local_directory":
 		if in.MachineID != nil {
-			ref.MachineID = *in.MachineID
+			ref.MachineID = strings.TrimSpace(*in.MachineID)
 		}
-		if ref.MachineID == "" || utf8.RuneCountInString(ref.MachineID) > 128 || strings.ContainsFunc(ref.MachineID, unicode.IsControl) {
-			return ref, ErrValidation{Field: "machine_id", Message: "machine ID must be 1 to 128 characters without control characters"}
+		if len(ref.MachineID) > 128 || !resourceMachineID.MatchString(ref.MachineID) {
+			return ref, ErrValidation{Field: "machine_id", Message: "machine ID must be 1 to 128 bytes using letters, digits, dots, underscores, hyphens or colons"}
 		}
 		if in.Path != nil {
 			ref.Path = cleanDirectoryPath(*in.Path)
 		}
 		if ref.Path == "" {
-			return ref, ErrValidation{Field: "path", Message: "path must be an absolute POSIX or Windows path of at most 4096 characters"}
+			return ref, ErrValidation{Field: "path", Message: "path must be an absolute POSIX or Windows drive path of at most 4096 bytes without parent segments"}
 		}
 		in.MachineID, in.Path = nil, nil
 		ref.Mode = "in_place"
 	default:
 		return ref, ErrValidation{Field: "kind", Message: "resource kind must be repository or local_directory"}
 	}
+	if err := validateResourcePatch(in); err != nil {
+		return ref, err
+	}
 	err := patchResourceRef(kind, &ref, in)
 	return ref, err
 }
 
-func patchResourceRef(kind string, ref *resourceRef, in ResourceRefInput) error {
+func validateResourcePatch(in ResourceRefInput) error {
+	if in.URL != nil {
+		if err := validateRepositoryURL(strings.TrimSpace(*in.URL)); err != nil {
+			return err
+		}
+	}
 	for _, field := range []struct {
 		name  string
 		value *string
@@ -223,65 +246,142 @@ func patchResourceRef(kind string, ref *resourceRef, in ResourceRefInput) error 
 			return ErrValidation{Field: field.name, Message: "resource identity fields cannot be changed"}
 		}
 	}
+	if in.GitRef != nil && !validRepositoryGitRef(*in.GitRef) {
+		return ErrValidation{Field: "git_ref", Message: "invalid repository git ref"}
+	}
+	if in.Mode != nil && *in.Mode != "in_place" && *in.Mode != "worktree" {
+		return ErrValidation{Field: "mode", Message: "local directory mode must be in_place or worktree"}
+	}
+	return nil
+}
+
+func patchResourceRef(kind string, ref *resourceRef, in ResourceRefInput) error {
 	if in.GitRef != nil {
-		if kind != "repository" || utf8.RuneCountInString(*in.GitRef) > 200 || strings.ContainsFunc(*in.GitRef, spaceOrControl) {
-			return ErrValidation{Field: "git_ref", Message: "repository git ref must be at most 200 characters without whitespace or control characters"}
+		if kind != "repository" {
+			return ErrValidation{Field: "git_ref", Message: "git ref is only supported for repository resources"}
 		}
 		ref.GitRef = *in.GitRef
 	}
 	if in.Mode != nil {
-		if kind != "local_directory" || (*in.Mode != "in_place" && *in.Mode != "worktree") {
-			return ErrValidation{Field: "mode", Message: "local directory mode must be in_place or worktree"}
+		if kind != "local_directory" {
+			return ErrValidation{Field: "mode", Message: "mode is only supported for local directory resources"}
 		}
 		ref.Mode = *in.Mode
 	}
 	return nil
 }
 
-func validateResourceLabel(label string) error {
-	if strings.ContainsRune(label, 0) {
-		return ErrValidation{Field: "label", Message: "label must not contain null characters"}
+func normalizeResourceLabel(label string) (string, error) {
+	if label == "" {
+		return "", nil
 	}
-	return nil
+	normalized, err := validateDisplayName(label)
+	if err != nil || strings.ContainsFunc(label, func(r rune) bool { return unicode.Is(unicode.Cf, r) }) {
+		return "", ErrValidation{Field: "label", Message: "label must be 1 to 80 characters without control or format characters"}
+	}
+	return normalized, nil
 }
 
-var scpRepositoryURL = regexp.MustCompile(`^[^@/:]+@(?:\[[0-9A-Fa-f:.]+\]|[^@/:]+):.+$`)
+const (
+	repositoryUserPattern = `[A-Za-z0-9._][A-Za-z0-9._-]*`
+	repositoryHostPattern = `[A-Za-z0-9.][A-Za-z0-9.-]*`
+)
 
-func validRepositoryURL(raw string) bool {
-	if raw == "" || utf8.RuneCountInString(raw) > 2000 || strings.ContainsFunc(raw, spaceOrControl) {
-		return false
+var (
+	scpRepositoryURL  = regexp.MustCompile(`^` + repositoryUserPattern + `@` + repositoryHostPattern + `:.+$`)
+	repositoryUser    = regexp.MustCompile(`^` + repositoryUserPattern + `$`)
+	repositoryHost    = regexp.MustCompile(`^` + repositoryHostPattern + `(?::[0-9]+)?$`)
+	repositoryIPv6    = regexp.MustCompile(`^\[([0-9A-Fa-f:.]+)\](?::[0-9]+)?$`)
+	repositoryGitRef  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/-]*$`)
+	resourceMachineID = regexp.MustCompile(`^[A-Za-z0-9._:-]+$`)
+	windowsDrivePath  = regexp.MustCompile(`^[A-Za-z]:[/\\]`)
+)
+
+func validateRepositoryURL(raw string) error {
+	invalid := ErrValidation{Field: "url", Message: "expected an HTTP, HTTPS, SSH or user@host:path repository URL of at most 2000 bytes"}
+	if len(raw) > 2000 || strings.HasPrefix(raw, "-") || strings.ContainsAny(raw, "?#") ||
+		strings.ContainsFunc(raw, func(r rune) bool { return unicode.IsSpace(r) || controlOrFormat(r) }) {
+		return invalid
 	}
 	if scpRepositoryURL.MatchString(raw) {
-		return true
+		return nil
+	}
+	scheme, rest, ok := strings.Cut(raw, "://")
+	if !ok || (scheme != "http" && scheme != "https" && scheme != "ssh") {
+		return invalid
 	}
 	parsed, err := url.Parse(raw)
-	return err == nil && parsed.Hostname() != "" &&
-		(parsed.Scheme == "http" || parsed.Scheme == "https" || parsed.Scheme == "ssh")
+	if err != nil {
+		return invalid
+	}
+	if parsed.User != nil {
+		_, hasPassword := parsed.User.Password()
+		if scheme != "ssh" || hasPassword {
+			return ErrValidation{Field: "url", Message: "credentials do not belong in a repository URL"}
+		}
+		authority, _, _ := strings.Cut(rest, "/")
+		user := authority[:strings.LastIndex(authority, "@")]
+		if !repositoryUser.MatchString(user) {
+			return invalid
+		}
+	}
+	if repositoryHost.MatchString(parsed.Host) {
+		return nil
+	}
+	if match := repositoryIPv6.FindStringSubmatch(parsed.Host); match != nil {
+		if addr, err := netip.ParseAddr(match[1]); err == nil && addr.Is6() {
+			return nil
+		}
+	}
+	return invalid
 }
 
-func spaceOrControl(r rune) bool {
-	return unicode.IsSpace(r) || unicode.IsControl(r)
+func validRepositoryGitRef(ref string) bool {
+	return ref == "" || len(ref) <= 200 && repositoryGitRef.MatchString(ref) &&
+		!strings.Contains(ref, "..") && !strings.Contains(ref, "//") &&
+		!strings.HasSuffix(ref, "/") && !strings.HasSuffix(ref, ".lock")
+}
+
+func controlOrFormat(r rune) bool {
+	return unicode.IsControl(r) || unicode.Is(unicode.Cf, r)
 }
 
 func cleanDirectoryPath(path string) string {
-	if strings.ContainsRune(path, 0) || utf8.RuneCountInString(path) > 4096 {
+	path = strings.TrimSpace(path)
+	if len(path) > 4096 || strings.ContainsFunc(path, controlOrFormat) {
 		return ""
 	}
-	if strings.HasPrefix(path, "/") {
-		return "/" + strings.TrimRight(path[1:], "/")
+	separator := "/"
+	switch {
+	case windowsDrivePath.MatchString(path):
+		separator = "\\"
+		path = strings.ReplaceAll(path, "/", separator)
+	case strings.HasPrefix(path, "//"), strings.HasPrefix(path, "/\\"), !strings.HasPrefix(path, "/"):
+		return ""
 	}
-	if len(path) >= 3 && ((path[0] >= 'A' && path[0] <= 'Z') || (path[0] >= 'a' && path[0] <= 'z')) && path[1:3] == ":\\" {
-		return path[:3] + strings.TrimRight(path[3:], "/\\")
+	for part := range strings.SplitSeq(path, separator) {
+		if part == ".." {
+			return ""
+		}
 	}
-	return ""
+	path = strings.TrimRight(path, separator)
+	if separator == "\\" && len(path) == 2 {
+		return ""
+	}
+	return path
 }
 
-func resourceWriteError(action string, err error) error {
+func projectWriteError(action string, err error) error {
 	var pgErr *pgconn.PgError
-	if errors.As(err, &pgErr) && pgErr.Code == "23505" {
-		switch pgErr.ConstraintName {
-		case "project_resources_repository_url", "project_resources_machine":
-			return ErrDuplicateResource
+	if errors.As(err, &pgErr) {
+		switch pgErr.Code {
+		case "54000":
+			return ErrValidation{Field: "url", Message: "repository URL exceeds the database index size limit"}
+		case "23505":
+			switch pgErr.ConstraintName {
+			case "project_resources_repository_url", "project_resources_machine":
+				return ErrDuplicateResource
+			}
 		}
 	}
 	return fmt.Errorf("%s: %w", action, err)
