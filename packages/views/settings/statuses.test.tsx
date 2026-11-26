@@ -40,7 +40,7 @@ test("creating a custom status adds it to its category", async () => {
   });
   const group = await screen.findByRole("region", { name: t("started") });
   fireEvent.click(within(group).getByRole("button", { name: t("newStatus") }));
-  fill(t("statusName"), added.name);
+  fill(t("statusName"), added.name + "\t");
   const color = screen.getAllByRole<HTMLInputElement>("radio")[2]!;
   fireEvent.click(color);
   click(t("save"));
@@ -103,7 +103,7 @@ test("rename and recolour send only the edited field", async () => {
   });
   await screen.findByText("Review");
   click(label("renameStatus", "Review"));
-  fill(t("statusName"), "Peer Review");
+  fill(t("statusName"), "Peer Review\t");
   click(t("save"));
   await screen.findByText("Peer Review");
   click(label("recolorStatus", "Peer Review"));
@@ -171,4 +171,16 @@ test("status reorder shows the submitted order while pending and rolls back on e
   finish(failure("network", 503));
   await within(group).findByText(t("errorNetwork"));
   expect(order().slice(0, 2)).toEqual(["Doing", "Review"]);
+});
+
+test("a whitespace-only status name is required before saving", async () => {
+  const { writes } = mount();
+  await screen.findByText("Review");
+  click(label("renameStatus", "Review"));
+  fill(t("statusName"), " \t");
+  click(t("save"));
+  const error = screen.getByRole("alert");
+  expect(error.textContent).toBe(t("statusNameRequired"));
+  expect(screen.getByLabelText(t("statusName")).getAttribute("aria-describedby")).toBe(error.id);
+  expect(writes).toEqual([]);
 });

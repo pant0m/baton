@@ -1,6 +1,6 @@
 import { SortableList } from "@baton/ui";
 import { fireEvent, render, screen } from "@testing-library/react";
-import { useState } from "react";
+import { useLayoutEffect, useState } from "react";
 import { expect, test, vi } from "vitest";
 import "../test-support";
 import { sortLabels } from "./settings-controls";
@@ -44,4 +44,38 @@ test("button moves restore focus after rendering and announce the new position",
   fireEvent.click(up);
   expect(document.activeElement).toBe(up);
   expect(reordered).toHaveBeenCalledTimes(2);
+});
+
+test.each([false, true])("rollback restores focus only if the user stayed on the move control (moved away: %s)", movedAway => {
+  const original = ["A", "B", "C"];
+  function List() {
+    const [optimistic, setOptimistic] = useState<string[]>();
+    const [rejected, setRejected] = useState(false);
+    useLayoutEffect(() => {
+      if (rejected && !movedAway) {
+        // A keyed row reinserted during the rollback can lose focus in the browser.
+        screen.getByRole("button", { name: sortLabels.down("B") }).blur();
+      }
+    }, [rejected]);
+    const reject = () => {
+      setOptimistic(undefined);
+      setRejected(true);
+    };
+    return <>
+      <button>Elsewhere</button>
+      <button onClick={reject}>Reject</button>
+      <SortableList items={(optimistic ?? original).map(id => ({ id, label: id }))} labels={sortLabels}
+        pending={!!optimistic} renderItem={item => item.label} onReorder={setOptimistic} />
+    </>;
+  }
+
+  render(<List />);
+  const up = screen.getByRole("button", { name: sortLabels.up("B") });
+  const elsewhere = screen.getByRole("button", { name: "Elsewhere" });
+  up.focus();
+  fireEvent.click(up);
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: sortLabels.down("B") }));
+  if (movedAway) elsewhere.focus();
+  fireEvent.click(screen.getByRole("button", { name: "Reject" }));
+  expect(document.activeElement).toBe(movedAway ? elsewhere : up);
 });

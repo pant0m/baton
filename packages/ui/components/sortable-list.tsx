@@ -25,43 +25,24 @@ function SortableRow({ item, index, last, pending, labels, move, children }: {
   last: number;
   pending: boolean;
   labels: SortableListLabels;
-  move: (from: number, to: number) => boolean;
+  move: (from: number, to: number, button: HTMLButtonElement) => void;
   children: ReactNode;
 }) {
-  const up = useRef<HTMLButtonElement>(null);
-  const down = useRef<HTMLButtonElement>(null);
-  const requested = useRef<{ to: number; direction: -1 | 1 }>(null);
   const dragUnavailable = pending || last < 1;
   const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition } =
     useSortable({ id: item.id, disabled: dragUnavailable });
 
-  useEffect(() => {
-    const request = requested.current;
-    if (!request) return;
-    if (index === request.to) {
-      const button = index === 0 ? down : index === last ? up : request.direction === -1 ? up : down;
-      button.current?.focus();
-      requested.current = null;
-    } else if (!pending) {
-      requested.current = null;
-    }
-  }, [index, last, pending]);
-
-  function moveBy(direction: -1 | 1) {
-    const to = index + direction;
-    if (move(index, to)) requested.current = { to, direction };
-  }
   return (
-    <li ref={setNodeRef} className="flex flex-wrap items-start justify-between gap-2 py-3"
+    <li ref={setNodeRef} data-sortable-id={item.id} className="flex flex-wrap items-start justify-between gap-2 py-3"
       style={{ transform: transform ? `translate3d(${transform.x}px, ${transform.y}px, 0)` : undefined, transition }}>
       <div className="min-w-0 flex-1 basis-64">{children}</div>
       <div className="flex flex-wrap gap-1">
         <Button ref={setActivatorNodeRef} variant="ghost" className="touch-none aria-disabled:opacity-60" {...attributes} {...(!dragUnavailable && listeners)}
           aria-disabled={dragUnavailable || undefined} aria-label={labels.drag(item.label)} aria-roledescription={labels.handleType}><span aria-hidden="true">⠿</span></Button>
-        <Button ref={up} variant="ghost" className="aria-disabled:opacity-60" aria-label={labels.up(item.label)}
-          aria-disabled={pending || index === 0 || undefined} onClick={() => moveBy(-1)}><span aria-hidden="true">↑</span></Button>
-        <Button ref={down} variant="ghost" className="aria-disabled:opacity-60" aria-label={labels.down(item.label)}
-          aria-disabled={pending || index === last || undefined} onClick={() => moveBy(1)}><span aria-hidden="true">↓</span></Button>
+        <Button data-move="up" variant="ghost" className="aria-disabled:opacity-60" aria-label={labels.up(item.label)}
+          aria-disabled={pending || index === 0 || undefined} onClick={event => move(index, index - 1, event.currentTarget)}><span aria-hidden="true">↑</span></Button>
+        <Button data-move="down" variant="ghost" className="aria-disabled:opacity-60" aria-label={labels.down(item.label)}
+          aria-disabled={pending || index === last || undefined} onClick={event => move(index, index + 1, event.currentTarget)}><span aria-hidden="true">↓</span></Button>
       </div>
     </li>
   );
@@ -75,6 +56,8 @@ export function SortableList<T extends Item>({ items, labels, pending = false, o
   renderItem: (item: T) => ReactNode;
 }) {
   const id = useId();
+  const listRef = useRef<HTMLOListElement>(null);
+  const requested = useRef<{ id: string; index: number; direction: "up" | "down"; button: HTMLButtonElement }>(null);
   const [announcement, setAnnouncement] = useState({ text: "", id: 0 });
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
@@ -88,18 +71,51 @@ export function SortableList<T extends Item>({ items, labels, pending = false, o
     onReorder(arrayMove(ids, from, to));
     return true;
   };
-  const list = <ol className="divide-y divide-divider">
+  useEffect(() => {
+    function dropOnFocusChange(event: FocusEvent) {
+      if (requested.current && event.target !== requested.current.button) requested.current = null;
+    }
+    document.addEventListener("focusin", dropOnFocusChange);
+    return () => document.removeEventListener("focusin", dropOnFocusChange);
+  }, []);
+
+  useEffect(() => {
+    const request = requested.current;
+    if (!request) return;
+    const sortable = items.filter(item => item.sortable !== false);
+    const index = sortable.findIndex(item => item.id === request.id);
+    const active = document.activeElement;
+    if (!onReorder || index < 0 || (active !== request.button && active !== document.body)) {
+      requested.current = null;
+      return;
+    }
+    // An optimistic move may still roll back after its first focus restoration.
+    if (!pending) requested.current = null;
+    if (index === request.index) return;
+    request.index = index;
+    const direction = index === 0 ? "down" : index === sortable.length - 1 ? "up" : request.direction;
+    const row = Array.from(listRef.current?.children ?? []).find(
+      row => row.getAttribute("data-sortable-id") === request.id,
+    );
+    const button = row?.querySelector<HTMLButtonElement>(`[data-move="${direction}"]`);
+    if (button) {
+      request.button = button;
+      button.focus();
+    }
+  }, [items, pending, onReorder]);
+
+  const list = <ol ref={listRef} className="divide-y divide-divider">
     {items.map(item => {
       const index = ids.indexOf(item.id);
       return onReorder && index >= 0 ?
         <SortableRow key={item.id} item={item} index={index} last={ids.length - 1} pending={pending}
-          labels={labels} move={(from, to) => {
-            if (!move(from, to)) return false;
+          labels={labels} move={(from, to, button) => {
+            if (!move(from, to)) return;
+            requested.current = { id: item.id, index: from, direction: to < from ? "up" : "down", button };
             setAnnouncement(previous => ({
               text: labels.position(item.label, to + 1, ids.length),
               id: previous.id + 1,
             }));
-            return true;
           }}>{renderItem(item)}</SortableRow> :
         <li key={item.id} className="py-3">{renderItem(item)}</li>;
     })}

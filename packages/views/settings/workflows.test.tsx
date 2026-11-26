@@ -165,7 +165,7 @@ test("creates a workflow with required steps and navigates after the response", 
     expect(screen.getByRole("checkbox", { name })).toHaveProperty("checked", true);
     expect(screen.getByRole("checkbox", { name })).toHaveProperty("disabled", true);
   }
-  fill(t("workflowName"), wd.name);
+  fill(t("workflowName"), wd.name + "\t");
   fireEvent.change(row(t("statusTodo")).getByLabelText(t("workflowHandoff")), { target: { value: "alice" } });
   fireEvent.change(row(t("statusTodo")).getByLabelText(t("workflowInstructions")), { target: { value: "Handle this" } });
   click(t("save"));
@@ -481,7 +481,7 @@ test("local name messages distinguish reserved names, controls, and length", asy
   const { writes } = edit();
   await screen.findByLabelText(t("workflowName"));
   for (const [name, key] of [
-    ["Default", "workflowNameReserved"], ["Delivery\t", "workflowNameControl"], [" ", "workflowNameInvalid"],
+    ["Default", "workflowNameReserved"], ["De\tlivery", "workflowNameControl"], [" \t", "workflowNameRequired"], ["a".repeat(65), "workflowNameInvalid"],
   ] as const) {
     fill(t("workflowName"), name);
     click(t("save"));
@@ -510,4 +510,35 @@ test("unsupported legacy handoffs receive a specific save error", async () => {
   click(t("save"));
   await screen.findByText(t("errorWorkflowUnsupportedHandoff"));
   expect(writes[0]?.body).toEqual({ name: wd.name, description: "", steps: wireSteps(steps) });
+});
+
+test.each(["member", "owner"] as const)("workflow details after a member lookup failure for %s", async role => {
+  let memberReads = 0;
+  const steps = full.map(item => item.status_key === "review"
+    ? { ...item, handler: { type: "member", id: "alice" } } : item);
+  mountSettings(<WorkflowEditor id="flow" />, path => {
+    if (path === "/api/statuses") return Response.json({ statuses: library });
+    if (path === "/api/members") {
+      return ++memberReads === 1 ? failure("request_failed", 503) : Response.json({ members: [alice] });
+    }
+    return Response.json(workflow(steps));
+  }, role);
+
+  const retry = await screen.findByRole("button", { name: t("retry") });
+  if (role === "member") {
+    expect(screen.getByText(t("workflowMemberNamesUnavailable"))).toBeTruthy();
+    expect(screen.getByText(t("workflowFormerMember"))).toBeTruthy();
+    expect(screen.queryByRole("textbox")).toBeNull();
+  } else {
+    expect(screen.queryByRole("textbox")).toBeNull();
+    expect(screen.queryByText(t("workflowFormerMember"))).toBeNull();
+  }
+  fireEvent.click(retry);
+  if (role === "member") {
+    await screen.findByText("Alice");
+    expect(screen.queryByText(t("workflowMemberNamesUnavailable"))).toBeNull();
+  } else {
+    await screen.findByLabelText(t("workflowName"));
+  }
+  expect(memberReads).toBe(2);
 });

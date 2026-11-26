@@ -6,10 +6,8 @@ import { format, t } from "../i18n";
 export type SettingsError = { message: string; field?: string };
 
 export function settingsError(cause: unknown): SettingsError {
-  return {
-    message: errorMessage(cause),
-    field: cause instanceof ApiError && cause.code === "validation" ? cause.field : undefined,
-  };
+  const field = cause instanceof ApiError && cause.code === "validation" ? cause.field : undefined;
+  return { field, message: field === "name" ? t("errorNameUnavailable") : errorMessage(cause) };
 }
 
 type LoadQuery = {

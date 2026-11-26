@@ -1,7 +1,8 @@
+import { ApiError } from "@baton/core";
 import { createEvent, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { beforeAll, expect, test, vi } from "vitest";
 import { t } from "../i18n";
-import { click, fill, setup } from "../test-support";
+import { click, expectFieldError, fill, setup } from "../test-support";
 import { TokensPage } from "./tokens-page";
 
 beforeAll(() => {
@@ -99,4 +100,16 @@ test("revoke asks for confirmation before calling the api", async () => {
   expect(within(screen.getByRole("dialog", { name: t("confirmRevoke") })).getByText(token.name)).toBeTruthy();
   click(t("confirmRevoke"));
   await waitFor(() => expect(api.revokeToken).toHaveBeenCalledWith(token.id));
+});
+
+test("token name validation uses the generic field message", async () => {
+  setup(<TokensPage />, { api: { createToken: vi.fn().mockRejectedValue(
+    new ApiError("invalid", { status: 400, code: "validation", field: "name" }),
+  ) } });
+  await screen.findByText(t("tokensEmpty"));
+  click(t("newToken"));
+  fill(t("tokenName"), token.name);
+  fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: t("createToken") }));
+  await screen.findByText(t("errorValidation"));
+  expectFieldError(t("tokenName"), t("errorValidation"));
 });

@@ -47,6 +47,7 @@ test("an invalid slug is rejected locally without calling the api", async () => 
 
 test.each([
   [409, "slug_taken", undefined, "slug", "errorSlugTaken"],
+  [400, "validation", "name", "workspaceName", "errorValidation"],
   [400, "validation", "issue_prefix", "issuePrefix", "errorValidation"],
 ] as const)("%s %s shows the message under the relevant field", async (status, code, field, label, message) => {
   setup(<AuthGuard><OnboardingPage /></AuthGuard>, {

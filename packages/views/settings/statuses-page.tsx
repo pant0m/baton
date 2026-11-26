@@ -117,11 +117,16 @@ function StatusForm({ dialog, onClose }: { dialog: Exclude<StatusDialog, { type:
 
   async function save(event: FormEvent) {
     event.preventDefault();
+    const trimmedName = name.trim();
+    if (showName && !trimmedName) {
+      setError({ field: "name", message: t("statusNameRequired") });
+      return;
+    }
     setError(undefined);
     try {
-      if (dialog.type === "create") await create.mutateAsync({ name: name.trim(), category: dialog.category, color });
+      if (dialog.type === "create") await create.mutateAsync({ name: trimmedName, category: dialog.category, color });
       else await update.mutateAsync({
-        key: dialog.status.key, input: dialog.type === "rename" ? { name: name.trim() } : { color: color.toUpperCase() },
+        key: dialog.status.key, input: dialog.type === "rename" ? { name: trimmedName } : { color: color.toUpperCase() },
       });
       onClose();
     } catch (cause) {
@@ -131,7 +136,7 @@ function StatusForm({ dialog, onClose }: { dialog: Exclude<StatusDialog, { type:
 
   return (
     <Dialog title={title} onClose={onClose} busy={pending}>
-      <form className="grid gap-4" onSubmit={event => { void save(event); }}>
+      <form className="grid gap-4" noValidate onSubmit={event => { void save(event); }}>
         {showName && <Field label={t("statusName")} error={nameError}>
           {props => <Input {...props} required autoFocus value={name} disabled={pending}
             onChange={event => { setName(event.target.value); setError(undefined); }} />}

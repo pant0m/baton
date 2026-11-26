@@ -52,8 +52,11 @@ function WorkflowEditorContent({ id }: { id?: string }) {
   const needsMembers = canRead && (id === undefined || flow?.isDefault === false);
   const members = useQuery({ ...membersQueryOptions(api, workspace.id), enabled: needsMembers });
   const library = new Map(statuses.data?.statuses.map(status => [status.key, status]));
-  const ready = canRead && statuses.data && (id === undefined || flow) && (!needsMembers || members.data);
-  const queries = [statuses, ...(id === undefined ? [] : [workflow]), ...(needsMembers ? [members] : [])];
+  const memberNamesUnavailable = !canWrite && needsMembers && members.isError;
+  const ready = canRead && statuses.data && (id === undefined || flow) &&
+    (!needsMembers || members.data || memberNamesUnavailable);
+  const queries = [statuses, ...(id === undefined ? [] : [workflow]),
+    ...(needsMembers && !memberNamesUnavailable ? [members] : [])];
 
   return (
     <section className="mx-auto grid max-w-5xl gap-6">
@@ -69,7 +72,15 @@ function WorkflowEditorContent({ id }: { id?: string }) {
       {ready && (canWrite ?
         <WorkflowForm workflow={flow} library={library} members={members.data?.members ?? []}
           refetchWorkflow={workflow.refetch} refreshingWorkflow={workflow.isFetching} /> :
-        flow && <ReadonlyWorkflow workflow={flow} library={library} members={members.data?.members ?? []} />)}
+        flow && <>
+          {memberNamesUnavailable && <div className="flex flex-wrap items-center gap-2 text-caption text-muted">
+            <p role="status">{t("workflowMemberNamesUnavailable")}</p>
+            <Button variant="ghost" loading={members.isFetching} onClick={() => { void members.refetch(); }}>
+              {t("retry")}
+            </Button>
+          </div>}
+          <ReadonlyWorkflow workflow={flow} library={library} members={memberNamesUnavailable ? [] : members.data?.members ?? []} />
+        </>)}
     </section>
   );
 }
@@ -210,8 +221,10 @@ function WorkflowForm({ workflow, library, members, refetchWorkflow, refreshingW
     setErrors([]);
     setSaved(false);
     const input = retryInput ?? { name: name.trim(), description, steps: isDefault ? workflow.steps : ordered };
-    const invalid = validateWorkflowDraft(retryInput?.name ?? name, input.description, input.steps, isDefault)
-      .map(({ reason, ...error }) => ({ ...error, message: t(localLabels[reason]) }));
+    const invalid = validateWorkflowDraft(input.name, input.description, input.steps, isDefault)
+      .map(({ reason, ...error }) => ({
+        ...error, message: t(reason === "name" && !input.name ? "workflowNameRequired" : localLabels[reason]),
+      }));
     if (invalid.length) {
       setErrors(invalid);
       return;
