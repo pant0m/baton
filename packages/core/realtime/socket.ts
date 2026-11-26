@@ -37,6 +37,7 @@ export type RealtimeSocketOptions = {
 const initialDelay = 1000;
 const maxDelay = 30_000;
 const stableDuration = 30_000;
+const silenceTimeout = 75_000;
 
 export function createRealtimeSocket({
   url, WebSocketImpl = globalThis.WebSocket, onEvent, onStatus, timers = globalThis, random = Math.random,
@@ -44,6 +45,7 @@ export function createRealtimeSocket({
   let socket: RealtimeWebSocket | undefined;
   let reconnectTimer: Timer | undefined;
   let stableTimer: Timer | undefined;
+  let watchdogTimer: Timer | undefined;
   let delay = initialDelay;
   let opened = false;
   let stopped = false;
@@ -58,6 +60,8 @@ export function createRealtimeSocket({
   function detach() {
     if (stableTimer !== undefined) timers.clearTimeout(stableTimer);
     stableTimer = undefined;
+    if (watchdogTimer !== undefined) timers.clearTimeout(watchdogTimer);
+    watchdogTimer = undefined;
     const previous = socket;
     socket = undefined;
     if (previous) previous.onopen = previous.onclose = previous.onerror = previous.onmessage = null;
@@ -91,12 +95,22 @@ export function createRealtimeSocket({
       return;
     }
     socket = current;
+    const disconnect = () => {
+      if (socket !== current) return;
+      detach()?.close();
+      reconnect();
+    };
+    const armWatchdog = () => {
+      if (watchdogTimer !== undefined) timers.clearTimeout(watchdogTimer);
+      watchdogTimer = timers.setTimeout(disconnect, silenceTimeout);
+    };
     current.onopen = () => {
       if (socket !== current) return;
       stableTimer = timers.setTimeout(() => {
         stableTimer = undefined;
         delay = initialDelay;
       }, stableDuration);
+      armWatchdog();
       const next = opened ? "reconnected" : "open";
       opened = true;
       setStatus(next);
@@ -106,13 +120,11 @@ export function createRealtimeSocket({
       detach();
       reconnect();
     };
-    current.onerror = () => {
-      if (socket !== current) return;
-      detach()?.close();
-      reconnect();
-    };
+    current.onerror = disconnect;
     current.onmessage = ({ data }) => {
-      if (socket !== current || typeof data !== "string") return;
+      if (socket !== current) return;
+      if (watchdogTimer !== undefined) armWatchdog();
+      if (typeof data !== "string") return;
       let json: unknown;
       try {
         json = JSON.parse(data);
@@ -120,7 +132,7 @@ export function createRealtimeSocket({
         return;
       }
       const parsed = eventSchema.safeParse(json);
-      if (parsed.success) onEvent(parsed.data);
+      if (parsed.success && parsed.data.type !== "ping") onEvent(parsed.data);
     };
   }
 

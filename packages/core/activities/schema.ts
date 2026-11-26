@@ -25,7 +25,6 @@ const known = z.discriminatedUnion("action", [
 ]);
 
 const activityFields = base.extend({ action: z.string() });
-const knownActions = new Set<string>(known.options.map(option => option.shape.action.value));
 
 export const ActivitySchema = z.record(z.string(), z.unknown()).transform((raw, ctx) => {
   const common = activityFields.safeParse(raw);
@@ -33,16 +32,11 @@ export const ActivitySchema = z.record(z.string(), z.unknown()).transform((raw, 
     ctx.addIssue({ code: "custom", message: "Invalid activity fields" });
     return z.NEVER;
   }
-  const { id, issue_id, actor, created_at, action } = common.data;
+  const { id, issue_id, actor, created_at } = common.data;
   const activity = { id, issueId: issue_id, actor, createdAt: created_at };
-  if (!knownActions.has(action)) {
-    return { ...activity, action: "unknown" as const, raw };
-  }
-
   const parsed = known.safeParse(raw);
   if (parsed.success) return { ...activity, ...parsed.data };
-  ctx.addIssue({ code: "custom", path: ["details"], message: "Invalid activity details" });
-  return z.NEVER;
+  return { ...activity, action: "unknown" as const, raw };
 });
 
 export const ActivityListSchema = z.object({ activities: z.array(ActivitySchema) });

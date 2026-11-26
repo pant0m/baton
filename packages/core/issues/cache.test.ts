@@ -751,3 +751,30 @@ test("replacing description attachments refreshes only the owning issue attachme
   expect(client.getQueryState(another)?.isInvalidated).toBe(false);
   expect(client.getQueryState(thread)?.isInvalidated).toBe(false);
 });
+
+test("successful move patches matching details and invalidates both attachment snapshots", async () => {
+  const { api, fetch } = apiWithFetch();
+  const byId = workKeys.issue(ws, card.id);
+  const alias = workKeys.issue(ws, card.identifier);
+  const attachment = { id: "file", filename: "notes.txt", content_type: "text/plain", size: 5, url: "/file", created_at: time };
+  client.setQueryData(byId, IssueDetailSchema.parse({ ...row("card"), attachments: [attachment] }));
+  client.setQueryData(alias, IssueDetailSchema.parse(row("card")));
+  await client.invalidateQueries({ queryKey: byId });
+  fetch.mockResolvedValueOnce(movedResponse(card, "review"));
+  await useMoveIssueMutation(api, ws).mutateAsync({ id: card.id, input: { statusKey: "review", beforeId: null, afterId: null } });
+  expect(client.getQueryData(byId)).toMatchObject({ statusKey: "review", attachments: [{ id: "file" }] });
+  expect(client.getQueryData(alias)).toMatchObject({ statusKey: "review", attachments: [] });
+  expect(client.getQueryState(byId)?.isInvalidated).toBe(true);
+  expect(client.getQueryState(alias)?.isInvalidated).toBe(true);
+});
+
+test("moving an issue with a different cached detail revision keeps the detail stale", async () => {
+  const { api, fetch } = apiWithFetch();
+  const byId = workKeys.issue(ws, card.id);
+  const older = IssueDetailSchema.parse(row("card"));
+  client.setQueryData(byId, older);
+  fetch.mockResolvedValueOnce(Response.json({ ...row("card", "review"), revision: 2, rebalanced: false }));
+  await useMoveIssueMutation(api, ws).mutateAsync({ id: card.id, input: { statusKey: "review", beforeId: null, afterId: null } });
+  expect(client.getQueryData(byId)).toBe(older);
+  expect(client.getQueryState(byId)?.isInvalidated).toBe(true);
+});

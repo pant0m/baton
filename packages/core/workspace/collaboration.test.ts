@@ -157,7 +157,7 @@ test.each(["success", "changed set", "network"] as const)("pin reorder shows the
     await expect(promise).rejects.toMatchObject({ code: outcome === "network" ? "network" : "validation" });
     expect(client.getQueryData(pins())).toEqual(before);
   }
-  expectInvalidations(...(outcome === "changed set" ? [pins()] : []));
+  expectInvalidations(pins());
 });
 
 test.each([false, true])("overlapping reorder failures roll back to the last confirmed order (first succeeds: %s)", async firstSucceeds => {

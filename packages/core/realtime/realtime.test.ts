@@ -259,10 +259,17 @@ test("comment upserts sort by the full instant then ID, preserve truncation, and
 });
 
 test.each([
+  ["issue:created", [...lists, key.detail, key.alias, key.unrelatedDetail, key.parent, key.parentAlias, key.children, key.projects, key.project, key.otherProject, key.pins]],
   ["issue:updated", [...lists, key.detail, key.alias, key.unrelatedDetail, key.parent, key.parentAlias, key.children, key.projects, key.project, key.otherProject, key.pins]],
+  ["issue:deleted", [...lists, key.detail, key.alias, key.unrelatedDetail, key.parent, key.parentAlias, key.children, key.projects, key.project, key.otherProject, key.pins]],
+  ["comment:created", [key.thread, key.otherThread]],
   ["comment:updated", [key.thread, key.otherThread]],
+  ["comment:deleted", [key.thread, key.otherThread]],
   ["activity:created", [key.activities]],
   ["issue_attachments:changed", [key.detail, key.alias, key.unrelatedDetail, key.parent, key.parentAlias, key.thread, key.otherThread, key.attachments]],
+  ["project:created", [key.projects, key.project, key.otherProject]],
+  ["project:updated", [key.projects, key.project, key.otherProject, key.pins]],
+  ["project:deleted", [key.projects, key.project, key.otherProject, ...lists, key.pins]],
   ["project_resource:changed", [key.resources]],
   ["issue_positions:changed", lists],
 ] satisfies [string, Key[]][])("%s with an invalid payload invalidates its resource families", (type, stale) => {
@@ -426,6 +433,95 @@ test("issue-position events supersede an in-flight column refetch when no move i
     stale.resolve(Response.json({ issues: [{ ...issue, title: "Stale" }], next_cursor: null }));
     await vi.waitFor(() => expect(observer.getCurrentResult().data?.pages[0]?.issues[0]?.title).toBe("Newest"));
     expect(fetch).toHaveBeenCalledTimes(3);
+  } finally {
+    stop();
+  }
+});
+
+test("a silent socket closes at 75 seconds and reconnects with the normal backoff", () => {
+  const { socket, latest, onStatus, timers } = createSocket();
+  const first = latest();
+  first.onopen?.();
+  vi.advanceTimersByTime(74999);
+  expect(first.close).not.toHaveBeenCalled();
+  vi.advanceTimersByTime(1);
+  expect(first.close).toHaveBeenCalledOnce();
+  expect(onStatus).toHaveBeenLastCalledWith("closed");
+  expect(timers.setTimeout).toHaveBeenCalledWith(expect.any(Function), 75000);
+  vi.advanceTimersByTime(999);
+  expect(latest()).toBe(first);
+  vi.advanceTimersByTime(1);
+  expect(latest()).not.toBe(first);
+  latest().onopen?.();
+  expect(onStatus.mock.calls.flat()).toEqual(["connecting", "open", "closed", "connecting", "reconnected"]);
+  socket.close();
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+test("all received frames keep the socket alive while only data events reach onEvent", () => {
+  const { socket, latest, onEvent } = createSocket();
+  const first = latest();
+  first.onopen?.();
+  const incoming = event("pin:changed", {});
+  for (const data of [JSON.stringify(event("ping", {})), "bad JSON", new Uint8Array(), JSON.stringify(incoming)]) {
+    vi.advanceTimersByTime(70000);
+    first.onmessage?.({ data });
+    expect(first.close).not.toHaveBeenCalled();
+    expect(FakeSocket.instances).toHaveLength(1);
+  }
+  expect(onEvent).toHaveBeenCalledExactlyOnceWith(incoming);
+  socket.close();
+  expect(vi.getTimerCount()).toBe(0);
+  vi.advanceTimersByTime(75000);
+  expect(FakeSocket.instances).toHaveLength(1);
+});
+
+test("a missing WebSocket constructor reports closed without scheduling a retry", () => {
+  vi.stubGlobal("WebSocket", undefined);
+  vi.useFakeTimers();
+  try {
+    const onStatus = vi.fn();
+    const socket = createRealtimeSocket({ url: "wss://baton.test", onEvent: vi.fn(), onStatus });
+    expect(onStatus.mock.calls.flat()).toEqual(["connecting", "closed"]);
+    expect(vi.getTimerCount()).toBe(0);
+    socket.close();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+test("comment upserts preserve a higher revision and break parsed-time ties by id", () => {
+  seed();
+  for (const payload of [
+    { ...comment, revision: 2, body: "Newest" },
+    { ...comment, revision: 1, body: "Old" },
+    { ...comment, id: "B", created_at: "2026-11-26T17:00:00.000-08:00" },
+    { ...comment, id: "a" },
+  ]) {
+    applyRealtimeEvent(client, ws, event("comment:updated", payload));
+  }
+  expect(client.getQueryData<CommentList>(key.thread())?.comments).toMatchObject([
+    { id: "B" }, { id: "a" }, { id: comment.id, revision: 2, body: "Newest" },
+  ]);
+});
+
+test.each([
+  ["issue:created", { ...issue, parent_id: null }, key.children],
+  ["issue_attachments:changed", { issue_id: issue.id }, key.attachments],
+  ["project:updated", project, key.projects],
+  ["project_resource:changed", { project_id: project.id }, key.resources],
+  ["issue_status:changed", {}, key.statuses],
+  ["issue_status:changed", {}, key.workflow],
+  ["issue_workflow:changed", {}, key.otherProject],
+  ["pin:changed", {}, key.pins],
+] satisfies [string, Record<string, unknown>, Key][])("%s refreshes a subscribed query (%#)", async (type, payload, target) => {
+  const queryFn = vi.fn().mockResolvedValue("fresh");
+  const observer = new QueryObserver(client, { queryKey: target(), queryFn, initialData: "old" });
+  const stop = observer.subscribe(() => {});
+  try {
+    applyRealtimeEvent(client, ws, event(type, payload));
+    await vi.waitFor(() => expect(observer.getCurrentResult().data).toBe("fresh"));
+    expect(queryFn).toHaveBeenCalledOnce();
   } finally {
     stop();
   }

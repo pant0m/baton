@@ -1,7 +1,7 @@
 import { matchQuery, useMutation, useQueryClient, type Mutation, type QueryClient, type QueryFilters, type QueryKey } from "@tanstack/react-query";
 import type { ApiClient } from "../api/client";
 import { workKeys, workPrefixes } from "../workspace/work-keys";
-import { cachedIssue, invalidateWithFreshRead, issueChangeFilters, issueLists, issueRefs, listFilters, matchesIssue, writeIssue, type CachedIssues } from "./cache";
+import { cachedIssue, invalidateWithFreshRead, issueChangeFilters, issueLists, issueRefs, listFilters, matchesIssue, type CachedIssues } from "./cache";
 import type { Issue, IssueDetail, MoveIssueInput } from "./schema";
 
 function columnStatus(filters: ReturnType<typeof listFilters>) {
@@ -194,12 +194,14 @@ export function useMoveIssueMutation(api: ApiClient, wsId: string) {
         .reduce<IssueDetail | undefined>((latest, entry) =>
           entry && (!latest || entry.revision > latest.revision) ? entry : latest, undefined);
       if (detail && detail.revision === issue.revision) {
-        for (const queryKey of detailKeys) void client.cancelQueries({ queryKey, exact: true });
-        writeIssue(client, wsId, { ...issue, attachments: detail.attachments }, id);
-      } else {
-        // Move responses cannot supply attachments when the detail is missing or its revision differs.
-        for (const queryKey of detailKeys) invalidations.push({ queryKey, exact: true });
+        for (const queryKey of detailKeys) {
+          const alias = client.getQueryData<IssueDetail>(queryKey);
+          if (alias && alias.revision !== issue.revision) continue;
+          client.setQueryData(queryKey, { ...issue, attachments: alias?.attachments ?? detail.attachments });
+        }
       }
+      // Attachment changes can leave the issue revision unchanged.
+      for (const queryKey of detailKeys) void invalidateWithFreshRead(client, { queryKey, exact: true });
       invalidations.push(...issueChangeFilters(client, wsId, {
         before: move.before, after: issue, refreshedColumns,
         refreshRelations: move.before?.statusKey !== issue.statusKey,

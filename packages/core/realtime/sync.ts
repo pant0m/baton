@@ -27,18 +27,24 @@ function compareComments(left: Comment, right: Comment) {
   if (millis) return millis;
   // Server timestamps can have more precision than Date.parse preserves.
   const fraction = (time: string) => time.match(/\.(\d+)/)?.[1]?.replace(/0+$/, "") ?? "";
-  return fraction(left.createdAt).localeCompare(fraction(right.createdAt)) || left.id.localeCompare(right.id);
+  const leftFraction = fraction(left.createdAt);
+  const rightFraction = fraction(right.createdAt);
+  if (leftFraction !== rightFraction) return leftFraction < rightFraction ? -1 : 1;
+  if (left.id === right.id) return 0;
+  return left.id < right.id ? -1 : 1;
 }
 
 function updateThread(client: QueryClient, wsId: string, comment: Comment) {
   const key = workKeys.comments(wsId, comment.issueId);
   const thread = client.getQueryData<CommentList>(key);
   if (!thread) return;
-  const comments = thread.comments.filter(entry => entry.id !== comment.id);
-  comments.push(comment);
-  comments.sort(compareComments);
   const fetching = client.getQueryState(key)?.fetchStatus !== "idle";
-  writeData(client, key, { ...thread, comments });
+  if (!thread.comments.some(entry => entry.id === comment.id && entry.revision > comment.revision)) {
+    const comments = thread.comments.filter(entry => entry.id !== comment.id);
+    comments.push(comment);
+    comments.sort(compareComments);
+    writeData(client, key, { ...thread, comments });
+  }
   if (fetching) void invalidateWithFreshRead(client, { queryKey: key, exact: true });
 }
 
