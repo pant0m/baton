@@ -240,3 +240,76 @@ func TestAttachmentWorkerDrainsStartupAndKicks(t *testing.T) {
 	s.Kick()
 	waitForRemoval(row)
 }
+
+type pausedAttachmentStore struct {
+	storage.Storage
+	started chan string
+	resume  chan struct{}
+}
+
+func (s pausedAttachmentStore) Put(ctx context.Context, key string, body io.Reader) (int64, error) {
+	s.started <- key
+	select {
+	case <-s.resume:
+		return s.Storage.Put(ctx, key, body)
+	case <-ctx.Done():
+		return 0, ctx.Err()
+	}
+}
+
+func TestConcurrentAttachmentFinalizationQueuesAfterReservationRemoval(t *testing.T) {
+	f := newWorkflowFixture(t)
+	q := db.New(f.pool)
+	dir := t.TempDir()
+	files, err := storage.NewLocal(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := pausedAttachmentStore{files, make(chan string, 1), make(chan struct{})}
+	s := service.NewAttachmentService(f.pool, q, store, statusClock, slog.Default())
+	actor := service.Actor{Type: "member", ID: f.owner}
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		_, err := s.Upload(ctx, f.ws, actor, "file.txt", strings.NewReader("file"), 1000)
+		done <- err
+	}()
+	var key string
+	select {
+	case key = <-store.started:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	_, idText, _ := strings.Cut(key, "/")
+	id := uuid.MustParse(idText)
+	// Simulate a remover whose worker already attempted file deletion but has
+	// not yet acknowledged the original queue entry.
+	removeCtx, stopRemove := context.WithTimeout(ctx, time.Second)
+	defer stopRemove()
+	if err := q.DeleteAttachmentsAndQueueFiles(removeCtx, db.DeleteAttachmentsAndQueueFilesParams{
+		WorkspaceID: f.ws, Ids: []uuid.UUID{id}, CreatedAt: statusClock(),
+	}); err != nil {
+		t.Fatalf("remove reservation during Put: %v", err)
+	}
+	if err := files.Delete(ctx, key); err != nil {
+		t.Fatal(err)
+	}
+	close(store.resume)
+	if err := <-done; !errors.Is(err, service.ErrAttachmentNotFound) {
+		t.Fatalf("upload returned %v, want not found", err)
+	}
+	if err := q.CompleteAttachmentFileDeletion(ctx, db.CompleteAttachmentFileDeletionParams{WorkspaceID: f.ws, ID: id}); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := q.ListAttachmentFileDeletions(ctx, db.ListAttachmentFileDeletionsParams{WorkspaceID: f.ws, BatchSize: 10})
+	if err != nil || len(rows) != 1 || rows[0].StorageKey != key {
+		t.Fatalf("queued late file = %v, %v", rows, err)
+	}
+	if err := s.Drain(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, key)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("stat late file after drain: %v", err)
+	}
+}

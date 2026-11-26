@@ -20,17 +20,19 @@ import (
 )
 
 type Deps struct {
-	Pool             *pgxpool.Pool
-	Queries          *db.Queries
-	Config           config.Config
-	Now              func() time.Time
-	Logger           *slog.Logger
-	StatusUsage      service.StatusUsage
-	WorkflowUsage    service.WorkflowUsage
-	OnProjectDeleted []service.ProjectDeletedHook
-	OnIssueDeleted   []service.IssueDeletedHook
-	CommentHooks     service.CommentHooks
-	Storage          storage.Storage
+	Pool              *pgxpool.Pool
+	Queries           *db.Queries
+	Config            config.Config
+	Now               func() time.Time
+	Logger            *slog.Logger
+	StatusUsage       service.StatusUsage
+	WorkflowUsage     service.WorkflowUsage
+	OnProjectDeleted  []service.ProjectDeletedHook
+	OnIssueDeleted    []service.IssueDeletedHook
+	CommentHooks      service.CommentHooks
+	Storage           storage.Storage
+	UploadIdleTimeout time.Duration
+	UploadMaxDuration time.Duration
 }
 
 type Handler struct {
@@ -48,6 +50,12 @@ type Handler struct {
 }
 
 func New(deps Deps) *Handler {
+	if deps.UploadIdleTimeout <= 0 {
+		deps.UploadIdleTimeout = 30 * time.Second
+	}
+	if deps.UploadMaxDuration <= 0 {
+		deps.UploadMaxDuration = 30 * time.Minute
+	}
 	statuses := service.NewStatusService(deps.Pool, deps.Queries, deps.Now, deps.StatusUsage)
 	attachments := service.NewAttachmentService(deps.Pool, deps.Queries, deps.Storage, deps.Now, deps.Logger)
 	commentHooks := deps.CommentHooks

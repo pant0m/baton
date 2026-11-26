@@ -54,6 +54,16 @@ func NewServer(t *testing.T, opts ...Option) *Server {
 	return newServer(t, handler.Deps{}, opts...)
 }
 
+func NewServerWithAttachmentStore(t *testing.T, pool *pgxpool.Pool, files storage.Storage) *Server {
+	t.Helper()
+	return newServer(t, handler.Deps{Pool: pool, Storage: files})
+}
+
+func NewServerWithUploadTimeouts(t *testing.T, idle, absolute time.Duration) *Server {
+	t.Helper()
+	return newServer(t, handler.Deps{UploadIdleTimeout: idle, UploadMaxDuration: absolute})
+}
+
 func NewServerWithStatusUsage(t *testing.T, usage service.StatusUsage, opts ...Option) *Server {
 	t.Helper()
 	return newServer(t, handler.Deps{StatusUsage: usage}, opts...)
@@ -66,7 +76,10 @@ func NewServerWithWorkflowUsage(t *testing.T, usage service.WorkflowUsage, opts 
 
 func newServer(t *testing.T, deps handler.Deps, opts ...Option) *Server {
 	t.Helper()
-	pool := NewDB(t)
+	pool := deps.Pool
+	if pool == nil {
+		pool = NewDB(t)
+	}
 	cfg := config.Config{
 		Env:                 "development",
 		Host:                "127.0.0.1",
@@ -90,11 +103,13 @@ func newServer(t *testing.T, deps handler.Deps, opts ...Option) *Server {
 	deps.Config = cfg
 	deps.Now = clock.Now
 	deps.Logger = slog.New(slog.NewTextHandler(logs, nil))
-	files, err := storage.NewLocal(cfg.StorageDir)
-	if err != nil {
-		t.Fatal(err)
+	if deps.Storage == nil {
+		files, err := storage.NewLocal(cfg.StorageDir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		deps.Storage = files
 	}
-	deps.Storage = files
 	h := handler.New(deps)
 	server := httptest.NewServer(h.Routes())
 	t.Cleanup(server.Close)

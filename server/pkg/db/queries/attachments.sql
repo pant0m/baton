@@ -4,8 +4,13 @@ VALUES (@id, @workspace_id, @uploader_type, @uploader_id, @filename, @storage_ke
 
 -- name: FinishAttachmentUpload :one
 UPDATE attachments SET size = @size, content_type = @content_type
-WHERE workspace_id = @workspace_id AND id = @id
+WHERE workspace_id = @workspace_id AND id = @id AND size = 0 AND issue_id IS NULL
 RETURNING *;
+
+-- name: QueueLateAttachmentFile :exec
+INSERT INTO attachment_file_deletions (id, workspace_id, storage_key, created_at)
+VALUES ($1, $2, $3, $4)
+ON CONFLICT (id) DO NOTHING;
 
 -- name: LockAttachments :many
 SELECT * FROM attachments

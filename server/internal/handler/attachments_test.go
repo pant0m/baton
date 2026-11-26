@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"baton/server/internal/config"
 	"baton/server/internal/service"
@@ -599,5 +600,159 @@ func TestDeletingCommentOrIssueRemovesFiles(t *testing.T) {
 	for _, id := range []string{rootFile, replyFile, descriptionFile} {
 		resp, body := download(t, f.projectFixture, id, "")
 		assertStatusError(t, resp, body, 404, "not_found", "")
+	}
+}
+
+func TestPendingAttachmentIsInvisible(t *testing.T) {
+	f := newIssueFixture(t)
+	path, _ := f.create(t, `{"title":"Target issue"}`)
+	user, err := db.New(f.server.Pool).GetUserByEmail(t.Context(), "alice@x.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := uuid.New()
+	if err := db.New(f.server.Pool).CreateAttachment(t.Context(), db.CreateAttachmentParams{
+		ID: id, WorkspaceID: f.ws, UploaderType: "member", UploaderID: user.ID,
+		Filename: "pending.txt", StorageKey: f.ws.String() + "/" + id.String(), CreatedAt: f.server.Clock.Now(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, method := range []string{"GET", "DELETE"} {
+		resp, body := workspaceResourceRequest(t, f.client, f.server, f.ws, f.csrf, method, "/api/attachments/"+id.String(), "")
+		assertStatusError(t, resp, body, 404, "not_found", "")
+	}
+	resp, body := workspaceResourceRequest(t, f.client, f.server, f.ws, f.csrf, "POST", "/api/issues"+path+"/comments",
+		fmt.Sprintf(`{"body":"Pending attachment","attachment_ids":[%q]}`, id.String()))
+	assertStatusError(t, resp, body, 400, "validation", "attachment_ids")
+}
+
+func TestUploadReadDeadlineCleansUp(t *testing.T) {
+	for _, tc := range []struct {
+		name           string
+		idle, absolute time.Duration
+	}{
+		{"idle", 150 * time.Millisecond, 5 * time.Second},
+		{"absolute", 5 * time.Second, 150 * time.Millisecond},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := testutil.NewServerWithUploadTimeouts(t, tc.idle, tc.absolute)
+			client, csrf := loginClient(t, server)
+			ws := createStatusWorkspace(t, server, client, csrf)
+			body, writer := io.Pipe()
+			defer writer.Close()
+			ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+			defer cancel()
+			req, err := http.NewRequestWithContext(ctx, "POST", server.URL+"/api/attachments", body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.Header.Set("Content-Type", "multipart/form-data; boundary=upload")
+			req.Header.Set("X-Workspace-ID", ws.String())
+			req.Header.Set("X-CSRF-Token", csrf)
+			go func() {
+				// Wait for the server to finish the request with the body left open.
+				_, _ = io.WriteString(writer, "--upload\r\nContent-Disposition: form-data; name=file; filename=stalled.txt\r\n\r\n"+strings.Repeat("a", 4096))
+			}()
+			resp, payload := attachmentRequest(t, client, req)
+			assertStatusError(t, resp, payload, 400, "validation", "file")
+			var count int
+			if err := server.Pool.QueryRow(t.Context(), "SELECT count(*) FROM attachments WHERE workspace_id=$1", ws).Scan(&count); err != nil || count != 0 {
+				t.Fatalf("attachments after timeout = %d, %v", count, err)
+			}
+			entries, err := os.ReadDir(filepath.Join(server.StorageDir, ws.String()))
+			if err != nil || len(entries) != 0 {
+				t.Fatalf("files after timeout = %v, %v", entries, err)
+			}
+		})
+	}
+}
+
+type pausedUploadStore struct {
+	storage.Storage
+	started chan struct{}
+	resume  chan struct{}
+}
+
+func (s pausedUploadStore) Put(ctx context.Context, key string, body io.Reader) (int64, error) {
+	close(s.started)
+	select {
+	case <-s.resume:
+		return s.Storage.Put(ctx, key, body)
+	case <-ctx.Done():
+		return 0, ctx.Err()
+	}
+}
+
+func TestConcurrentAttachmentUploadReleasesConnection(t *testing.T) {
+	observer := testutil.NewDB(t)
+	cfg := observer.Config()
+	cfg.MaxConns = 1
+	pool, err := pgxpool.NewWithConfig(t.Context(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	files, err := storage.NewLocal(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := pausedUploadStore{files, make(chan struct{}), make(chan struct{})}
+	server := testutil.NewServerWithAttachmentStore(t, pool, store)
+	client, csrf := loginClient(t, server)
+	ws := createStatusWorkspace(t, server, client, csrf)
+	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
+	defer cancel()
+	// Use a fixed boundary so the raw request needs no multipart writer.
+	input := "--upload\r\nContent-Disposition: form-data; name=file; filename=a.txt\r\n\r\nfile\r\n--upload--\r\n"
+	req, err := http.NewRequestWithContext(ctx, "POST", server.URL+"/api/attachments", strings.NewReader(input))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "multipart/form-data; boundary=upload")
+	req.Header.Set("X-Workspace-ID", ws.String())
+	req.Header.Set("X-CSRF-Token", csrf)
+	type uploadResult struct {
+		status int
+		err    error
+	}
+	done := make(chan uploadResult, 1)
+	go func() {
+		resp, err := client.Do(req)
+		if err != nil {
+			done <- uploadResult{err: err}
+			return
+		}
+		resp.Body.Close()
+		done <- uploadResult{status: resp.StatusCode}
+	}()
+	select {
+	case <-store.started:
+	case result := <-done:
+		t.Fatalf("upload ended before Put: %+v", result)
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+
+	var idle int
+	if err := observer.QueryRow(ctx, "SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() AND state LIKE 'idle in transaction%'").Scan(&idle); err != nil {
+		t.Fatal(err)
+	}
+	if idle != 0 {
+		t.Errorf("idle in transaction during Put: %d", idle)
+	}
+	readCtx, stopRead := context.WithTimeout(ctx, time.Second)
+	defer stopRead()
+	read, err := http.NewRequestWithContext(readCtx, "GET", server.URL+"/api/members", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	read.Header.Set("X-Workspace-ID", ws.String())
+	resp, body := attachmentRequest(t, client, read)
+	if resp.StatusCode != 200 {
+		t.Errorf("second request returned %d %s", resp.StatusCode, body)
+	}
+	close(store.resume)
+	if result := <-done; result.err != nil || result.status != 201 {
+		t.Fatalf("upload completed with %+v, want 201", result)
 	}
 }

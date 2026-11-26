@@ -67,41 +67,45 @@ func (s *AttachmentService) Upload(ctx context.Context, wsID uuid.UUID, actor Ac
 		return db.Attachment{}, fmt.Errorf("reserve upload: %w", err)
 	}
 
-	var row db.Attachment
-	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		q := s.queries.WithTx(tx)
-		// Keep deletion and sweep from removing the reservation during the write.
-		locked, err := lockAttachments(ctx, q, wsID, []uuid.UUID{id}, pgtype.UUID{})
-		if err != nil {
-			return err
-		}
-		if len(locked) == 0 {
-			return ErrAttachmentNotFound
-		}
-		size, err := s.store.Put(ctx, key, io.MultiReader(bytes.NewReader(prefix[:n]), bounded))
-		if err != nil {
-			return fmt.Errorf("write attachment file: %w", err)
-		}
-		row, err = q.FinishAttachmentUpload(ctx, db.FinishAttachmentUploadParams{
-			WorkspaceID: wsID, ID: id, Size: size, ContentType: http.DetectContentType(prefix[:n]),
-		})
-		if err != nil {
-			return fmt.Errorf("finalize upload: %w", err)
-		}
-		return nil
-	})
+	size, err := s.store.Put(ctx, key, io.MultiReader(bytes.NewReader(prefix[:n]), bounded))
 	if err != nil {
-		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-		defer cancel()
-		if cleanupErr := queueAttachmentFiles(cleanupCtx, s.queries, db.DeleteAttachmentsAndQueueFilesParams{
-			WorkspaceID: wsID, Ids: []uuid.UUID{id}, CreatedAt: s.now(),
-		}); cleanupErr != nil {
-			s.logger.Error("clean up failed attachment upload", "id", id, "error", cleanupErr)
-		} else {
-			s.Kick()
-		}
+		s.cleanupUpload(ctx, wsID, id, "")
+		return db.Attachment{}, fmt.Errorf("write attachment file: %w", err)
 	}
-	return row, err
+	row, err := s.queries.FinishAttachmentUpload(ctx, db.FinishAttachmentUploadParams{
+		WorkspaceID: wsID, ID: id, Size: size, ContentType: http.DetectContentType(prefix[:n]),
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		s.cleanupUpload(ctx, wsID, id, key)
+		return db.Attachment{}, ErrAttachmentNotFound
+	}
+	if err != nil {
+		s.cleanupUpload(ctx, wsID, id, "")
+		return db.Attachment{}, fmt.Errorf("finalize upload: %w", err)
+	}
+	return row, nil
+}
+
+func (s *AttachmentService) cleanupUpload(ctx context.Context, wsID, id uuid.UUID, lateKey string) {
+	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	var err error
+	if lateKey != "" {
+		// An earlier drain can have deleted the old file before this Put
+		// published it. Its acknowledgement must not remove the new work.
+		err = s.queries.QueueLateAttachmentFile(cleanupCtx, db.QueueLateAttachmentFileParams{
+			ID: uuid.New(), WorkspaceID: wsID, StorageKey: lateKey, CreatedAt: s.now(),
+		})
+	} else {
+		err = queueAttachmentFiles(cleanupCtx, s.queries, db.DeleteAttachmentsAndQueueFilesParams{
+			WorkspaceID: wsID, Ids: []uuid.UUID{id}, CreatedAt: s.now(),
+		})
+	}
+	if err != nil {
+		s.logger.Error("clean up failed attachment upload", "id", id, "error", err)
+		return
+	}
+	s.Kick()
 }
 
 type boundedUpload struct {
@@ -166,7 +170,7 @@ func (s *AttachmentService) Delete(ctx context.Context, wsID, id uuid.UUID, acto
 		if err != nil {
 			return err
 		}
-		if len(rows) == 0 {
+		if len(rows) == 0 || rows[0].Size == 0 {
 			return ErrAttachmentNotFound
 		}
 		row := rows[0]

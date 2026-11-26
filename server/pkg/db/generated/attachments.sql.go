@@ -115,7 +115,7 @@ func (q *Queries) DeleteAttachmentsAndQueueFiles(ctx context.Context, arg Delete
 
 const finishAttachmentUpload = `-- name: FinishAttachmentUpload :one
 UPDATE attachments SET size = $1, content_type = $2
-WHERE workspace_id = $3 AND id = $4
+WHERE workspace_id = $3 AND id = $4 AND size = 0 AND issue_id IS NULL
 RETURNING id, workspace_id, uploader_type, uploader_id, issue_id, comment_id, filename, content_type, size, storage_key, created_at, bound_at
 `
 
@@ -377,6 +377,29 @@ func (q *Queries) LockAttachments(ctx context.Context, arg LockAttachmentsParams
 		return nil, err
 	}
 	return items, nil
+}
+
+const queueLateAttachmentFile = `-- name: QueueLateAttachmentFile :exec
+INSERT INTO attachment_file_deletions (id, workspace_id, storage_key, created_at)
+VALUES ($1, $2, $3, $4)
+ON CONFLICT (id) DO NOTHING
+`
+
+type QueueLateAttachmentFileParams struct {
+	ID          uuid.UUID `json:"id"`
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	StorageKey  string    `json:"storage_key"`
+	CreatedAt   time.Time `json:"created_at"`
+}
+
+func (q *Queries) QueueLateAttachmentFile(ctx context.Context, arg QueueLateAttachmentFileParams) error {
+	_, err := q.db.Exec(ctx, queueLateAttachmentFile,
+		arg.ID,
+		arg.WorkspaceID,
+		arg.StorageKey,
+		arg.CreatedAt,
+	)
+	return err
 }
 
 const sweepOrphanAttachments = `-- name: SweepOrphanAttachments :execrows
