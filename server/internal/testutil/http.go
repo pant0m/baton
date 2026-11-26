@@ -49,10 +49,20 @@ func WithConfig(edit func(*config.Config)) Option {
 
 func NewServer(t *testing.T, opts ...Option) *Server {
 	t.Helper()
-	return NewServerWithStatusUsage(t, service.StatusUsage{}, opts...)
+	return newServer(t, handler.Deps{}, opts...)
 }
 
 func NewServerWithStatusUsage(t *testing.T, usage service.StatusUsage, opts ...Option) *Server {
+	t.Helper()
+	return newServer(t, handler.Deps{StatusUsage: usage}, opts...)
+}
+
+func NewServerWithWorkflowUsage(t *testing.T, usage service.WorkflowUsage, opts ...Option) *Server {
+	t.Helper()
+	return newServer(t, handler.Deps{WorkflowUsage: usage}, opts...)
+}
+
+func newServer(t *testing.T, deps handler.Deps, opts ...Option) *Server {
 	t.Helper()
 	pool := NewDB(t)
 	cfg := config.Config{
@@ -71,14 +81,12 @@ func NewServerWithStatusUsage(t *testing.T, usage service.StatusUsage, opts ...O
 	for _, opt := range opts {
 		opt(&cfg)
 	}
-	h := handler.New(handler.Deps{
-		Pool:        pool,
-		Queries:     db.New(pool),
-		Config:      cfg,
-		Now:         clock.Now,
-		Logger:      slog.New(slog.NewTextHandler(logs, nil)),
-		StatusUsage: usage,
-	})
+	deps.Pool = pool
+	deps.Queries = db.New(pool)
+	deps.Config = cfg
+	deps.Now = clock.Now
+	deps.Logger = slog.New(slog.NewTextHandler(logs, nil))
+	h := handler.New(deps)
 	server := httptest.NewServer(h.Routes())
 	t.Cleanup(server.Close)
 	return &Server{URL: server.URL, Pool: pool, Clock: clock, Logs: logs}

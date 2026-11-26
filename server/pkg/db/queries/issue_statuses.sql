@@ -9,7 +9,7 @@ ORDER BY CASE category
     WHEN 'started' THEN 2
     WHEN 'done' THEN 3
     WHEN 'closed' THEN 4
-END, position;
+END, position, key;
 
 -- name: LockActiveIssueStatusForUpdate :one
 SELECT * FROM issue_statuses
@@ -24,9 +24,11 @@ FOR SHARE;
 -- name: ListIssueStatusKeys :many
 SELECT key FROM issue_statuses WHERE workspace_id = $1;
 
--- name: ListActiveIssueStatusKeysByCategory :many
+-- name: LockActiveIssueStatusKeysByCategory :many
 SELECT key FROM issue_statuses
-WHERE workspace_id = $1 AND category = $2 AND archived_at IS NULL;
+WHERE workspace_id = $1 AND category = $2 AND archived_at IS NULL
+ORDER BY key COLLATE "C"
+FOR NO KEY UPDATE;
 
 -- name: NextIssueStatusPosition :one
 SELECT (COALESCE(max(position), -1) + 1)::int FROM issue_statuses

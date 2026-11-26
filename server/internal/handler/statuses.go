@@ -26,17 +26,6 @@ func toStatusResponse(s service.Status) statusResponse {
 	}
 }
 
-func requireStatusWriter(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, member, _ := middleware.WorkspaceFrom(r.Context())
-		if member.Role != "owner" && member.Role != "admin" {
-			writeError(w, http.StatusForbidden, "forbidden", "forbidden")
-			return
-		}
-		next.ServeHTTP(w, r)
-	})
-}
-
 func (h *Handler) listStatuses(w http.ResponseWriter, r *http.Request) {
 	workspace, _, _ := middleware.WorkspaceFrom(r.Context())
 	statuses, err := h.statuses.List(r.Context(), workspace.ID)

@@ -74,36 +74,6 @@ func (q *Queries) CreateIssueStatus(ctx context.Context, arg CreateIssueStatusPa
 	return i, err
 }
 
-const listActiveIssueStatusKeysByCategory = `-- name: ListActiveIssueStatusKeysByCategory :many
-SELECT key FROM issue_statuses
-WHERE workspace_id = $1 AND category = $2 AND archived_at IS NULL
-`
-
-type ListActiveIssueStatusKeysByCategoryParams struct {
-	WorkspaceID uuid.UUID `json:"workspace_id"`
-	Category    string    `json:"category"`
-}
-
-func (q *Queries) ListActiveIssueStatusKeysByCategory(ctx context.Context, arg ListActiveIssueStatusKeysByCategoryParams) ([]string, error) {
-	rows, err := q.db.Query(ctx, listActiveIssueStatusKeysByCategory, arg.WorkspaceID, arg.Category)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []string{}
-	for rows.Next() {
-		var key string
-		if err := rows.Scan(&key); err != nil {
-			return nil, err
-		}
-		items = append(items, key)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const listIssueStatusKeys = `-- name: ListIssueStatusKeys :many
 SELECT key FROM issue_statuses WHERE workspace_id = $1
 `
@@ -136,7 +106,7 @@ ORDER BY CASE category
     WHEN 'started' THEN 2
     WHEN 'done' THEN 3
     WHEN 'closed' THEN 4
-END, position
+END, position, key
 `
 
 func (q *Queries) ListIssueStatuses(ctx context.Context, workspaceID uuid.UUID) ([]IssueStatus, error) {
@@ -229,6 +199,38 @@ func (q *Queries) LockActiveIssueStatusForUse(ctx context.Context, arg LockActiv
 		&i.UpdatedAt,
 	)
 	return i, err
+}
+
+const lockActiveIssueStatusKeysByCategory = `-- name: LockActiveIssueStatusKeysByCategory :many
+SELECT key FROM issue_statuses
+WHERE workspace_id = $1 AND category = $2 AND archived_at IS NULL
+ORDER BY key COLLATE "C"
+FOR NO KEY UPDATE
+`
+
+type LockActiveIssueStatusKeysByCategoryParams struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	Category    string    `json:"category"`
+}
+
+func (q *Queries) LockActiveIssueStatusKeysByCategory(ctx context.Context, arg LockActiveIssueStatusKeysByCategoryParams) ([]string, error) {
+	rows, err := q.db.Query(ctx, lockActiveIssueStatusKeysByCategory, arg.WorkspaceID, arg.Category)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var key string
+		if err := rows.Scan(&key); err != nil {
+			return nil, err
+		}
+		items = append(items, key)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const lockWorkspaceForStatusWrite = `-- name: LockWorkspaceForStatusWrite :one

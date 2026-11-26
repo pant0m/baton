@@ -63,6 +63,31 @@ type VerificationCode struct {
 	CreatedAt     time.Time          `json:"created_at"`
 }
 
+type Workflow struct {
+	ID          uuid.UUID          `json:"id"`
+	WorkspaceID uuid.UUID          `json:"workspace_id"`
+	Name        string             `json:"name"`
+	Description string             `json:"description"`
+	IsDefault   bool               `json:"is_default"`
+	CreatedBy   pgtype.UUID        `json:"created_by"`
+	CreatedAt   time.Time          `json:"created_at"`
+	UpdatedAt   time.Time          `json:"updated_at"`
+	DeletedAt   pgtype.Timestamptz `json:"deleted_at"`
+}
+
+type WorkflowStep struct {
+	ID            uuid.UUID   `json:"id"`
+	WorkspaceID   uuid.UUID   `json:"workspace_id"`
+	WorkflowID    uuid.UUID   `json:"workflow_id"`
+	StatusKey     string      `json:"status_key"`
+	Position      int32       `json:"position"`
+	HandlerType   string      `json:"handler_type"`
+	HandlerID     pgtype.UUID `json:"handler_id"`
+	Instructions  string      `json:"instructions"`
+	NextStatusKey pgtype.Text `json:"next_status_key"`
+	BackStatusKey pgtype.Text `json:"back_status_key"`
+}
+
 type Workspace struct {
 	ID          uuid.UUID `json:"id"`
 	Name        string    `json:"name"`

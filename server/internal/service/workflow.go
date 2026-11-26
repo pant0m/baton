@@ -1,0 +1,467 @@
+package service
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	db "baton/server/pkg/db/generated"
+)
+
+const defaultWorkflowName = "Default"
+
+var (
+	ErrWorkflowNotFound = errors.New("workflow not found")
+	ErrDefaultWorkflow  = errors.New("default workflow name and steps are fixed and it cannot be deleted")
+	ErrWorkflowInUse    = errors.New("workflow is in use by a project")
+	ErrNotSupportedYet  = errors.New("agent and squad handlers are not supported yet")
+)
+
+type StepUsage struct {
+	StatusKey  string
+	IssueCount int
+}
+
+type ErrStepsInUse struct {
+	Statuses []StepUsage
+}
+
+func (ErrStepsInUse) Error() string { return "workflow steps are in use by issues" }
+
+type WorkflowUsage struct {
+	IssuesOnStep  func(ctx context.Context, tx pgx.Tx, workspaceID, workflowID uuid.UUID, statusKey string) (int, error)
+	UsedByProject func(ctx context.Context, tx pgx.Tx, workspaceID, workflowID uuid.UUID) (bool, error)
+}
+
+type WorkflowInput struct {
+	Name, Description string
+	Steps             []Step
+}
+
+type Workflow struct {
+	ID                   uuid.UUID
+	Name, Description    string
+	IsDefault            bool
+	CreatedBy            *uuid.UUID
+	CreatedAt, UpdatedAt time.Time
+	Steps                []Step
+}
+
+type WorkflowService struct {
+	pool     *pgxpool.Pool
+	queries  *db.Queries
+	now      func() time.Time
+	statuses *StatusService
+	usage    WorkflowUsage
+}
+
+func NewWorkflowService(pool *pgxpool.Pool, queries *db.Queries, now func() time.Time, statuses *StatusService, usage WorkflowUsage) *WorkflowService {
+	return &WorkflowService{pool: pool, queries: queries, now: now, statuses: statuses, usage: usage}
+}
+
+func (s *WorkflowService) List(ctx context.Context, wsID uuid.UUID) ([]Workflow, error) {
+	return s.read(ctx, db.ListWorkflowsParams{WorkspaceID: wsID})
+}
+
+func (s *WorkflowService) Get(ctx context.Context, wsID, id uuid.UUID) (Workflow, error) {
+	rows, err := s.read(ctx, db.ListWorkflowsParams{WorkspaceID: wsID, WorkflowID: pgtype.UUID{Bytes: id, Valid: true}})
+	if err != nil {
+		return Workflow{}, err
+	}
+	if len(rows) == 0 {
+		return Workflow{}, ErrWorkflowNotFound
+	}
+	return rows[0], nil
+}
+
+func (s *WorkflowService) StepsFor(ctx context.Context, wsID, workflowID uuid.UUID) ([]Step, error) {
+	workflow, err := s.Get(ctx, wsID, workflowID)
+	return workflow.Steps, err
+}
+
+func (s *WorkflowService) DefaultID(ctx context.Context, wsID uuid.UUID) (uuid.UUID, error) {
+	id, err := s.queries.GetDefaultWorkflowID(ctx, wsID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return uuid.Nil, ErrWorkflowNotFound
+	}
+	if err != nil {
+		return uuid.Nil, fmt.Errorf("find default workflow: %w", err)
+	}
+	return id, nil
+}
+
+func (s *WorkflowService) read(ctx context.Context, params db.ListWorkflowsParams) ([]Workflow, error) {
+	var workflows []Workflow
+	// Metadata and steps must come from the same snapshot during replacement.
+	err := pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+		q := s.queries.WithTx(tx)
+		rows, err := q.ListWorkflows(ctx, params)
+		if err != nil {
+			return fmt.Errorf("list workflows: %w", err)
+		}
+		ids := make([]uuid.UUID, 0, len(rows))
+		for _, row := range rows {
+			ids = append(ids, row.ID)
+		}
+		steps, err := loadWorkflowSteps(ctx, q, params.WorkspaceID, ids)
+		if err != nil {
+			return err
+		}
+		workflows = make([]Workflow, 0, len(rows))
+		for _, row := range rows {
+			workflows = append(workflows, toWorkflow(row, steps[row.ID]))
+		}
+		return nil
+	})
+	return workflows, err
+}
+
+func (s *WorkflowService) Create(ctx context.Context, wsID, actor uuid.UUID, in WorkflowInput) (Workflow, error) {
+	name, err := validateWorkflowInput(in, false)
+	if err != nil {
+		return Workflow{}, err
+	}
+	var workflow Workflow
+	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		q := s.queries.WithTx(tx)
+		steps, err := s.prepareSteps(ctx, tx, q, wsID, in.Steps)
+		if err != nil {
+			return err
+		}
+		row, err := q.CreateWorkflow(ctx, db.CreateWorkflowParams{
+			WorkspaceID: wsID, Name: name, Description: in.Description,
+			CreatedBy: pgtype.UUID{Bytes: actor, Valid: true}, CreatedAt: s.now(),
+		})
+		if err != nil {
+			return workflowWriteError("create workflow", err)
+		}
+		if err := insertWorkflowSteps(ctx, q, wsID, row.ID, steps); err != nil {
+			return err
+		}
+		workflow = toWorkflow(row, steps)
+		return nil
+	})
+	if err != nil {
+		return Workflow{}, err
+	}
+	return workflow, nil
+}
+
+func (s *WorkflowService) Update(ctx context.Context, wsID, id uuid.UUID, in WorkflowInput) (Workflow, error) {
+	var workflow Workflow
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		q := s.queries.WithTx(tx)
+		row, err := lockWorkflow(ctx, q, wsID, id)
+		if err != nil {
+			return err
+		}
+		if row.IsDefault && strings.TrimSpace(in.Name) != defaultWorkflowName {
+			return ErrDefaultWorkflow
+		}
+		name, err := validateWorkflowInput(in, row.IsDefault)
+		if err != nil {
+			return err
+		}
+		current, err := loadWorkflowSteps(ctx, q, wsID, []uuid.UUID{id})
+		if err != nil {
+			return err
+		}
+		steps := current[id]
+		if row.IsDefault {
+			if !slices.EqualFunc(steps, in.Steps, sameDefaultStep) {
+				return ErrDefaultWorkflow
+			}
+		} else {
+			replacement, err := s.prepareSteps(ctx, tx, q, wsID, in.Steps)
+			if err != nil {
+				return err
+			}
+			if err := s.checkRemovedSteps(ctx, tx, wsID, id, steps, replacement); err != nil {
+				return err
+			}
+			if err := deleteWorkflowSteps(ctx, q, wsID, id); err != nil {
+				return err
+			}
+			if err := insertWorkflowSteps(ctx, q, wsID, id, replacement); err != nil {
+				return err
+			}
+			steps = replacement
+		}
+		row, err = q.UpdateWorkflow(ctx, db.UpdateWorkflowParams{
+			WorkspaceID: wsID, ID: id, Name: name, Description: in.Description, UpdatedAt: s.now(),
+		})
+		if err != nil {
+			return workflowWriteError("update workflow", err)
+		}
+		workflow = toWorkflow(row, steps)
+		return nil
+	})
+	if err != nil {
+		return Workflow{}, err
+	}
+	return workflow, nil
+}
+
+func (s *WorkflowService) Delete(ctx context.Context, wsID, id uuid.UUID) error {
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		q := s.queries.WithTx(tx)
+		row, err := lockWorkflow(ctx, q, wsID, id)
+		if err != nil {
+			return err
+		}
+		if row.IsDefault {
+			return ErrDefaultWorkflow
+		}
+		if s.usage.UsedByProject != nil {
+			used, err := s.usage.UsedByProject(ctx, tx, wsID, id)
+			if err != nil {
+				return fmt.Errorf("check workflow project usage: %w", err)
+			}
+			if used {
+				return ErrWorkflowInUse
+			}
+		}
+		if err := deleteWorkflowSteps(ctx, q, wsID, id); err != nil {
+			return err
+		}
+		if err := q.DeleteWorkflow(ctx, db.DeleteWorkflowParams{
+			WorkspaceID: wsID, ID: id, DeletedAt: pgtype.Timestamptz{Time: s.now(), Valid: true},
+		}); err != nil {
+			return fmt.Errorf("delete workflow: %w", err)
+		}
+		return nil
+	})
+}
+
+func (s *WorkflowService) prepareSteps(ctx context.Context, tx pgx.Tx, q *db.Queries, wsID uuid.UUID, input []Step) ([]Step, error) {
+	steps := NormalizeSteps(input)
+	// Acquire status locks in the same order as the status library's bulk reorder.
+	indices := make([]int, len(steps))
+	for i := range steps {
+		indices[i] = i
+	}
+	slices.SortFunc(indices, func(i, j int) int { return strings.Compare(steps[i].StatusKey, steps[j].StatusKey) })
+	for _, i := range indices {
+		step := &steps[i]
+		status, err := s.statuses.LockForUse(ctx, tx, wsID, step.StatusKey)
+		if errors.Is(err, ErrStatusNotFound) {
+			return nil, ErrValidation{Field: "status_key", Message: fmt.Sprintf("status %q must be active in this workspace", step.StatusKey)}
+		}
+		if err != nil {
+			return nil, err
+		}
+		step.Category = status.Category
+		if step.Handler.Type == "member" {
+			_, err := q.GetMember(ctx, db.GetMemberParams{WorkspaceID: wsID, UserID: *step.Handler.ID})
+			if errors.Is(err, pgx.ErrNoRows) {
+				return nil, ErrValidation{Field: "handler_id", Message: "handler must be a member of this workspace"}
+			}
+			if err != nil {
+				return nil, fmt.Errorf("validate workflow handoff member: %w", err)
+			}
+		}
+	}
+	return steps, nil
+}
+
+func (s *WorkflowService) checkRemovedSteps(ctx context.Context, tx pgx.Tx, wsID, id uuid.UUID, before, after []Step) error {
+	if s.usage.IssuesOnStep == nil {
+		return nil
+	}
+	remaining := make(map[string]bool, len(after))
+	for _, step := range after {
+		remaining[step.StatusKey] = true
+	}
+	var inUse ErrStepsInUse
+	for _, step := range before {
+		if remaining[step.StatusKey] {
+			continue
+		}
+		count, err := s.usage.IssuesOnStep(ctx, tx, wsID, id, step.StatusKey)
+		if err != nil {
+			return fmt.Errorf("count issues on workflow step: %w", err)
+		}
+		if count > 0 {
+			inUse.Statuses = append(inUse.Statuses, StepUsage{StatusKey: step.StatusKey, IssueCount: count})
+		}
+	}
+	if len(inUse.Statuses) > 0 {
+		return inUse
+	}
+	return nil
+}
+
+func sameDefaultStep(current, requested Step) bool {
+	return current.StatusKey == requested.StatusKey && requested.Handler.Type == "none" &&
+		requested.Handler.ID == nil && requested.Instructions == "" &&
+		requested.NextStatusKey == nil && requested.BackStatusKey == nil
+}
+
+func validateWorkflowInput(in WorkflowInput, isDefault bool) (string, error) {
+	if count := utf8.RuneCountInString(strings.TrimSpace(in.Name)); count < 1 || count > 64 {
+		return "", ErrValidation{Field: "name", Message: "name must be 1 to 64 characters"}
+	}
+	name, err := validateDisplayName(in.Name)
+	if err != nil {
+		return "", err
+	}
+	if !isDefault && strings.EqualFold(name, defaultWorkflowName) {
+		return "", ErrValidation{Field: "name", Message: "Default is a reserved workflow name"}
+	}
+	if utf8.RuneCountInString(in.Description) > 256 || strings.ContainsRune(in.Description, 0) {
+		return "", ErrValidation{Field: "description", Message: "description must be at most 256 characters and contain no null characters"}
+	}
+	if isDefault {
+		return name, nil
+	}
+	return name, ValidateSteps(in.Steps)
+}
+
+func lockWorkflow(ctx context.Context, q *db.Queries, wsID, id uuid.UUID) (db.Workflow, error) {
+	row, err := q.LockWorkflowForWrite(ctx, db.LockWorkflowForWriteParams{WorkspaceID: wsID, ID: id})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return db.Workflow{}, ErrWorkflowNotFound
+	}
+	if err != nil {
+		return db.Workflow{}, fmt.Errorf("lock workflow: %w", err)
+	}
+	return row, nil
+}
+
+func workflowWriteError(action string, err error) error {
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == "workflows_workspace_active_name" {
+		return ErrValidation{Field: "name", Message: "workflow name is already in use"}
+	}
+	return fmt.Errorf("%s: %w", action, err)
+}
+
+func deleteWorkflowSteps(ctx context.Context, q *db.Queries, wsID, id uuid.UUID) error {
+	if err := q.DeleteWorkflowSteps(ctx, db.DeleteWorkflowStepsParams{WorkspaceID: wsID, WorkflowID: id}); err != nil {
+		return fmt.Errorf("delete workflow steps: %w", err)
+	}
+	return nil
+}
+
+func insertWorkflowSteps(ctx context.Context, q *db.Queries, wsID, id uuid.UUID, steps []Step) error {
+	for _, step := range steps {
+		err := q.CreateWorkflowStep(ctx, db.CreateWorkflowStepParams{
+			WorkspaceID: wsID, WorkflowID: id, StatusKey: step.StatusKey, Position: step.Position,
+			HandlerType: step.Handler.Type, HandlerID: nullableWorkflowUUID(step.Handler.ID), Instructions: step.Instructions,
+			NextStatusKey: nullableWorkflowKey(step.NextStatusKey), BackStatusKey: nullableWorkflowKey(step.BackStatusKey),
+		})
+		if err != nil {
+			return fmt.Errorf("insert workflow step %q: %w", step.StatusKey, err)
+		}
+	}
+	return nil
+}
+
+func loadWorkflowSteps(ctx context.Context, q *db.Queries, wsID uuid.UUID, ids []uuid.UUID) (map[uuid.UUID][]Step, error) {
+	rows, err := q.ListWorkflowSteps(ctx, db.ListWorkflowStepsParams{WorkspaceID: wsID, WorkflowIds: ids})
+	if err != nil {
+		return nil, fmt.Errorf("list workflow steps: %w", err)
+	}
+	steps := make(map[uuid.UUID][]Step, len(ids))
+	for _, row := range rows {
+		v := row.WorkflowStep
+		step := Step{
+			StatusKey: v.StatusKey, Position: v.Position, Category: row.Category, Instructions: v.Instructions,
+			Handler: StepHandler{Type: v.HandlerType, ID: workflowUUIDPointer(v.HandlerID)},
+		}
+		if v.NextStatusKey.Valid {
+			step.NextStatusKey = &v.NextStatusKey.String
+		}
+		if v.BackStatusKey.Valid {
+			step.BackStatusKey = &v.BackStatusKey.String
+		}
+		steps[v.WorkflowID] = append(steps[v.WorkflowID], step)
+	}
+	return steps, nil
+}
+
+func toWorkflow(row db.Workflow, steps []Step) Workflow {
+	for i := range steps {
+		step := &steps[i]
+		step.EffectiveNextStatusKey = step.NextStatusKey
+		if step.NextStatusKey == nil {
+			if next, ok := defaultNextAt(steps, i); ok {
+				step.EffectiveNextStatusKey = &next
+			}
+		}
+	}
+	return Workflow{
+		ID: row.ID, Name: row.Name, Description: row.Description, IsDefault: row.IsDefault,
+		CreatedBy: workflowUUIDPointer(row.CreatedBy), CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt, Steps: steps,
+	}
+}
+
+func nullableWorkflowUUID(value *uuid.UUID) pgtype.UUID {
+	if value == nil {
+		return pgtype.UUID{}
+	}
+	return pgtype.UUID{Bytes: *value, Valid: true}
+}
+
+func workflowUUIDPointer(value pgtype.UUID) *uuid.UUID {
+	if !value.Valid {
+		return nil
+	}
+	id := uuid.UUID(value.Bytes)
+	return &id
+}
+
+func nullableWorkflowKey(value *string) pgtype.Text {
+	if value == nil {
+		return pgtype.Text{}
+	}
+	return pgtype.Text{String: *value, Valid: true}
+}
+
+func seedDefaultWorkflow(ctx context.Context, tx pgx.Tx, q *db.Queries, statuses *StatusService, wsID, actor uuid.UUID, now time.Time) error {
+	for _, status := range builtinStatuses {
+		if _, err := statuses.LockForUse(ctx, tx, wsID, status.key); err != nil {
+			return err
+		}
+	}
+	workflow, err := q.CreateWorkflow(ctx, db.CreateWorkflowParams{
+		WorkspaceID: wsID, Name: defaultWorkflowName, IsDefault: true,
+		CreatedBy: pgtype.UUID{Bytes: actor, Valid: true}, CreatedAt: now,
+	})
+	if err != nil {
+		return fmt.Errorf("create default workflow: %w", err)
+	}
+	return refreshDefaultSteps(ctx, q, wsID, workflow.ID)
+}
+
+func syncDefaultWorkflow(ctx context.Context, q *db.Queries, wsID uuid.UUID, archivedKey string, now time.Time) error {
+	id, err := q.TouchDefaultWorkflow(ctx, db.TouchDefaultWorkflowParams{WorkspaceID: wsID, UpdatedAt: now})
+	if err != nil {
+		return fmt.Errorf("update default workflow timestamp: %w", err)
+	}
+	if archivedKey != "" {
+		if err := q.RemoveDefaultWorkflowStep(ctx, db.RemoveDefaultWorkflowStepParams{
+			WorkspaceID: wsID, WorkflowID: id, StatusKey: archivedKey,
+		}); err != nil {
+			return fmt.Errorf("remove archived default workflow step: %w", err)
+		}
+	}
+	return refreshDefaultSteps(ctx, q, wsID, id)
+}
+
+func refreshDefaultSteps(ctx context.Context, q *db.Queries, wsID, id uuid.UUID) error {
+	if err := q.RefreshDefaultWorkflowSteps(ctx, db.RefreshDefaultWorkflowStepsParams{WorkspaceID: wsID, WorkflowID: id}); err != nil {
+		return fmt.Errorf("refresh default workflow steps: %w", err)
+	}
+	return nil
+}

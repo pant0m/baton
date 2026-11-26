@@ -1,0 +1,336 @@
+package service_test
+
+import (
+	"errors"
+	"io/fs"
+	"slices"
+	"strings"
+	"testing"
+	"testing/fstest"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"baton/server/internal/migrations"
+	"baton/server/internal/service"
+	"baton/server/internal/testutil"
+	schema "baton/server/migrations"
+	db "baton/server/pkg/db/generated"
+)
+
+type workflowFixture struct {
+	*service.WorkflowService
+	statuses  *service.StatusService
+	pool      *pgxpool.Pool
+	ws, owner uuid.UUID
+}
+
+func newWorkflowFixture(t *testing.T) workflowFixture {
+	t.Helper()
+	pool := testutil.NewDB(t)
+	q := db.New(pool)
+	owner := createWorkspaceUser(t, q, "workflow-owner@example.com")
+	workspace, err := service.NewWorkspaceService(pool, q, statusClock).Create(t.Context(), owner, service.CreateWorkspaceInput{Name: "Workflow Test", Slug: "workflow-test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	statuses := service.NewStatusService(pool, q, statusClock, service.StatusUsage{})
+	return workflowFixture{service.NewWorkflowService(pool, q, statusClock, statuses, service.WorkflowUsage{}), statuses, pool, workspace.ID, owner}
+}
+
+func workflowInput(name string, middle ...string) service.WorkflowInput {
+	keys := append([]string{"cancelled", "todo", "done"}, middle...)
+	return service.WorkflowInput{Name: name, Steps: workflowSteps(keys...)}
+}
+
+func (f workflowFixture) create(t *testing.T, in service.WorkflowInput) service.Workflow {
+	t.Helper()
+	got, err := f.Create(t.Context(), f.ws, f.owner, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return got
+}
+
+func (f workflowFixture) defaultWorkflow(t *testing.T) service.Workflow {
+	t.Helper()
+	id, err := f.DefaultID(t.Context(), f.ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := f.Get(t.Context(), f.ws, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return got
+}
+
+func assertDefaultSteps(t *testing.T, workflow service.Workflow, statuses []service.Status) {
+	t.Helper()
+	if workflow.Name != "Default" || !workflow.IsDefault || len(workflow.Steps) != len(statuses) {
+		t.Fatalf("default workflow = %+v, want %d steps", workflow, len(statuses))
+	}
+	for i, step := range workflow.Steps {
+		if step.StatusKey != statuses[i].Key || int(step.Position) != i || step.Handler.Type != "none" || step.Handler.ID != nil {
+			t.Errorf("default step %d = %+v, want %s with no handoff", i, step, statuses[i].Key)
+		}
+	}
+}
+
+func TestNewWorkspaceHasDefaultWithAllStatuses(t *testing.T) {
+	f := newWorkflowFixture(t)
+	workflows, err := f.List(t.Context(), f.ws)
+	if err != nil || len(workflows) != 1 {
+		t.Fatalf("List = %+v, %v, want one Default", workflows, err)
+	}
+	got := f.defaultWorkflow(t)
+	assertDefaultSteps(t, got, listStatuses(t, f.statuses, f.ws))
+	if got.ID != workflows[0].ID || got.CreatedBy == nil || *got.CreatedBy != f.owner || !got.CreatedAt.Equal(statusNow) || !got.UpdatedAt.Equal(statusNow) {
+		t.Errorf("default metadata = %+v", got)
+	}
+}
+
+func TestDefaultTracksStatusLibrary(t *testing.T) {
+	f := newWorkflowFixture(t)
+	status := createStatus(t, f.statuses, f.ws, "QA")
+	assertDefaultSteps(t, f.defaultWorkflow(t), listStatuses(t, f.statuses, f.ws))
+	if err := f.statuses.Reorder(t.Context(), f.ws, "started", []string{status.Key, "blocked", "in_progress", "in_review"}); err != nil {
+		t.Fatal(err)
+	}
+	assertDefaultSteps(t, f.defaultWorkflow(t), listStatuses(t, f.statuses, f.ws))
+	if err := f.statuses.Archive(t.Context(), f.ws, status.Key); err != nil {
+		t.Fatal(err)
+	}
+	assertDefaultSteps(t, f.defaultWorkflow(t), listStatuses(t, f.statuses, f.ws))
+}
+
+func TestDefaultCannotBeRenamedDeletedOrGivenHandoffs(t *testing.T) {
+	f := newWorkflowFixture(t)
+	ctx := t.Context()
+	got := f.defaultWorkflow(t)
+	if err := f.Delete(ctx, f.ws, got.ID); !errors.Is(err, service.ErrDefaultWorkflow) {
+		t.Errorf("delete default = %v", err)
+	}
+	for _, in := range []service.WorkflowInput{
+		{Name: "Renamed", Steps: got.Steps},
+		{Name: "default", Steps: got.Steps},
+		{Name: "Default", Steps: got.Steps[:len(got.Steps)-1]},
+	} {
+		if _, err := f.Update(ctx, f.ws, got.ID, in); !errors.Is(err, service.ErrDefaultWorkflow) {
+			t.Errorf("update default = %v", err)
+		}
+	}
+	updated, err := f.Update(ctx, f.ws, got.ID, service.WorkflowInput{Name: "Default", Description: "For general use", Steps: got.Steps})
+	if err != nil || updated.Description != "For general use" {
+		t.Fatalf("update default description = %+v, %v", updated, err)
+	}
+	got.Steps[1].Handler = service.StepHandler{Type: "member", ID: &f.owner}
+	if _, err := f.Update(ctx, f.ws, got.ID, service.WorkflowInput{Name: "Default", Steps: got.Steps}); !errors.Is(err, service.ErrDefaultWorkflow) {
+		t.Errorf("handoff on default = %v", err)
+	}
+	_, err = f.Create(ctx, f.ws, f.owner, workflowInput("dEfAuLt"))
+	requireStatusValidation(t, err, "name")
+}
+
+func TestCreateWorkflowWithMemberHandoff(t *testing.T) {
+	f := newWorkflowFixture(t)
+	q := db.New(f.pool)
+	member := createWorkspaceUser(t, q, "workflow-member@example.com")
+	testutil.AddWorkspaceMember(t, f.pool, f.ws, member, "member")
+	in := workflowInput("Delivery", "in_review", "blocked", "in_progress")
+	in.Description = "Description"
+	in.Steps[1].Handler = service.StepHandler{Type: "member", ID: &member}
+	in.Steps[1].Instructions = "Verify the change"
+	next, back := "in_progress", "todo"
+	in.Steps[1].NextStatusKey = &next
+	in.Steps[3].BackStatusKey = &back
+	workflow := f.create(t, in)
+	got, err := f.StepsFor(t.Context(), f.ws, workflow.ID)
+	if err != nil || !slices.Equal(stepKeys(got), []string{"todo", "in_review", "in_progress", "blocked", "done", "cancelled"}) {
+		t.Fatalf("StepsFor = %+v, %v", got, err)
+	}
+	for i, step := range got {
+		if int(step.Position) != i {
+			t.Errorf("position of %s = %d, want %d", step.StatusKey, step.Position, i)
+		}
+	}
+	first := got[0]
+	if first.Handler.Type != "member" || first.Handler.ID == nil || *first.Handler.ID != member ||
+		first.Instructions != in.Steps[1].Instructions || first.EffectiveNextStatusKey == nil || *first.EffectiveNextStatusKey != next ||
+		got[1].BackStatusKey == nil || *got[1].BackStatusKey != back {
+		t.Errorf("stored steps = %+v", got)
+	}
+}
+
+func TestHandoffToNonMemberIsRejected(t *testing.T) {
+	f := newWorkflowFixture(t)
+	outsider := createWorkspaceUser(t, db.New(f.pool), "workflow-outsider@example.com")
+	in := workflowInput("QA")
+	for _, target := range []*uuid.UUID{nil, &outsider} {
+		in.Steps[1].Handler = service.StepHandler{Type: "member", ID: target}
+		_, err := f.Create(t.Context(), f.ws, f.owner, in)
+		requireStatusValidation(t, err, "handler_id")
+	}
+}
+
+func TestAgentAndSquadHandlersAreNotSupportedYet(t *testing.T) {
+	f := newWorkflowFixture(t)
+	for _, kind := range []string{"agent", "squad"} {
+		in := workflowInput("QA")
+		in.Steps[1].Handler.Type = kind
+		if _, err := f.Create(t.Context(), f.ws, f.owner, in); !errors.Is(err, service.ErrNotSupportedYet) {
+			t.Errorf("handler type %s = %v, want not supported", kind, err)
+		}
+	}
+}
+
+func TestUnknownOrArchivedStatusKeyIsRejected(t *testing.T) {
+	f := newWorkflowFixture(t)
+	archived := createStatus(t, f.statuses, f.ws, "Old")
+	if err := f.statuses.Archive(t.Context(), f.ws, archived.Key); err != nil {
+		t.Fatal(err)
+	}
+	workflow := f.create(t, workflowInput("Delivery"))
+	for _, key := range []string{"unknown", archived.Key} {
+		in := workflowInput("QA", key)
+		_, err := f.Create(t.Context(), f.ws, f.owner, in)
+		requireStatusValidation(t, err, "status_key")
+		_, err = f.Update(t.Context(), f.ws, workflow.ID, in)
+		requireStatusValidation(t, err, "status_key")
+	}
+}
+
+func TestDuplicateWorkflowNameIsRejected(t *testing.T) {
+	f := newWorkflowFixture(t)
+	start := make(chan struct{})
+	results := make(chan error, 2)
+	for _, name := range []string{"Delivery", "DELIVERY"} {
+		go func() {
+			<-start
+			_, err := f.Create(t.Context(), f.ws, f.owner, workflowInput(name))
+			results <- err
+		}()
+	}
+	close(start)
+	successes := 0
+	for range 2 {
+		if err := <-results; err == nil {
+			successes++
+		} else {
+			requireStatusValidation(t, err, "name")
+		}
+	}
+	rows, err := f.List(t.Context(), f.ws)
+	if successes != 1 || err != nil || len(rows) != 2 {
+		t.Fatalf("concurrent create = %d successes, %d workflows including Default, err = %v", successes, len(rows), err)
+	}
+}
+
+func TestStatusUsedByAWorkflowCannotBeArchived(t *testing.T) {
+	f := newWorkflowFixture(t)
+	status := createStatus(t, f.statuses, f.ws, "QA")
+	workflow := f.create(t, workflowInput("Delivery", status.Key))
+	if err := f.statuses.Archive(t.Context(), f.ws, status.Key); !errors.Is(err, service.ErrStatusInUse) {
+		t.Fatalf("archive in use = %v", err)
+	}
+	if err := f.Delete(t.Context(), f.ws, workflow.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.statuses.Archive(t.Context(), f.ws, status.Key); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestWorkflowsAreWorkspaceScoped(t *testing.T) {
+	f := newWorkflowFixture(t)
+	q := db.New(f.pool)
+	other := statusWorkspace(t, service.NewWorkspaceService(f.pool, q, statusClock), q, "other-workflow")
+	foreignStatus := createStatus(t, f.statuses, f.ws, "QA")
+	workflow := f.create(t, workflowInput("Delivery", foreignStatus.Key))
+	ctx := t.Context()
+	workflows, err := f.List(ctx, other.ID)
+	if err != nil || len(workflows) != 1 || !workflows[0].IsDefault {
+		t.Fatalf("foreign workspace list = %+v, %v", workflows, err)
+	}
+	_, getErr := f.Get(ctx, other.ID, workflow.ID)
+	_, stepErr := f.StepsFor(ctx, other.ID, workflow.ID)
+	_, updateErr := f.Update(ctx, other.ID, workflow.ID, workflowInput("Foreign"))
+	for _, err := range []error{getErr, stepErr, updateErr, f.Delete(ctx, other.ID, workflow.ID)} {
+		if !errors.Is(err, service.ErrWorkflowNotFound) {
+			t.Errorf("cross-workspace access = %v", err)
+		}
+	}
+	_, err = f.Create(ctx, other.ID, f.owner, workflowInput("Foreign", foreignStatus.Key))
+	requireStatusValidation(t, err, "status_key")
+}
+
+func TestWorkflowTextLimits(t *testing.T) {
+	f := newWorkflowFixture(t)
+	for _, field := range []string{"name", "description", "instructions"} {
+		t.Run(field, func(t *testing.T) {
+			in := workflowInput("QA")
+			switch field {
+			case "name":
+				in.Name = strings.Repeat("字", 65)
+			case "description":
+				in.Description = strings.Repeat("字", 257)
+			case "instructions":
+				in.Steps[0].Instructions = strings.Repeat("字", 8001)
+			}
+			_, err := f.Create(t.Context(), f.ws, f.owner, in)
+			requireStatusValidation(t, err, field)
+		})
+	}
+}
+
+func TestMigrationBackfillsDefaultWorkflows(t *testing.T) {
+	pool := testutil.NewEmptyDB(t)
+	ctx := t.Context()
+	legacy := fstest.MapFS{}
+	names, err := fs.Glob(schema.FS, "00[1-8]_*.up.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range names {
+		data, err := schema.FS.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		legacy[name] = &fstest.MapFile{Data: data}
+	}
+	q := db.New(pool)
+	statusMigration := legacy["008_issue_statuses.up.sql"]
+	delete(legacy, "008_issue_statuses.up.sql")
+	if _, err := migrations.Up(ctx, pool, legacy); err != nil {
+		t.Fatal(err)
+	}
+	a, err := q.CreateWorkspace(ctx, db.CreateWorkspaceParams{Name: "Legacy", Slug: "legacy", IssuePrefix: "LEG"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner := createWorkspaceUser(t, q, "legacy-owner@example.com")
+	testutil.AddWorkspaceMember(t, pool, a.ID, owner, "owner")
+	legacy["008_issue_statuses.up.sql"] = statusMigration
+	if _, err := migrations.Up(ctx, pool, legacy); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"qa", "old"} {
+		if _, err := q.CreateIssueStatus(ctx, db.CreateIssueStatusParams{WorkspaceID: a.ID, Key: key, Name: key, Category: "started", Color: "#2563EB", Position: 3, CreatedAt: a.CreatedAt}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := pool.Exec(ctx, "UPDATE issue_statuses SET archived_at = created_at WHERE workspace_id = $1 AND key = 'old'", a.ID); err != nil {
+		t.Fatal(err)
+	}
+	applied, err := migrations.Up(ctx, pool, schema.FS)
+	if err != nil || !slices.Contains(applied, "009_workflows") {
+		t.Fatalf("applied = %v, err = %v, want 009", applied, err)
+	}
+	statuses := service.NewStatusService(pool, q, statusClock, service.StatusUsage{})
+	f := workflowFixture{service.NewWorkflowService(pool, q, statusClock, statuses, service.WorkflowUsage{}), statuses, pool, a.ID, owner}
+	got := f.defaultWorkflow(t)
+	assertDefaultSteps(t, got, listStatuses(t, statuses, a.ID))
+	if got.CreatedBy == nil || *got.CreatedBy != owner || !got.CreatedAt.Equal(a.CreatedAt) || len(got.Steps) != 8 {
+		t.Errorf("backfilled workflow = %+v", got)
+	}
+}

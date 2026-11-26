@@ -16,12 +16,13 @@ import (
 )
 
 type Deps struct {
-	Pool        *pgxpool.Pool
-	Queries     *db.Queries
-	Config      config.Config
-	Now         func() time.Time
-	Logger      *slog.Logger
-	StatusUsage service.StatusUsage
+	Pool          *pgxpool.Pool
+	Queries       *db.Queries
+	Config        config.Config
+	Now           func() time.Time
+	Logger        *slog.Logger
+	StatusUsage   service.StatusUsage
+	WorkflowUsage service.WorkflowUsage
 }
 
 type Handler struct {
@@ -30,15 +31,18 @@ type Handler struct {
 	workspaces *service.WorkspaceService
 	tokens     *service.TokenService
 	statuses   *service.StatusService
+	workflows  *service.WorkflowService
 }
 
 func New(deps Deps) *Handler {
+	statuses := service.NewStatusService(deps.Pool, deps.Queries, deps.Now, deps.StatusUsage)
 	return &Handler{
 		deps:       deps,
 		account:    service.NewAccountService(deps.Pool, deps.Queries, deps.Config, deps.Now, deps.Logger),
 		workspaces: service.NewWorkspaceService(deps.Pool, deps.Queries, deps.Now),
 		tokens:     service.NewTokenService(deps.Queries, deps.Now),
-		statuses:   service.NewStatusService(deps.Pool, deps.Queries, deps.Now, deps.StatusUsage),
+		statuses:   statuses,
+		workflows:  service.NewWorkflowService(deps.Pool, deps.Queries, deps.Now, statuses, deps.WorkflowUsage),
 	}
 }
 
@@ -81,7 +85,12 @@ func (h *Handler) Routes() http.Handler {
 			}))
 			scoped.Get("/api/workspace", h.getWorkspace)
 			scoped.Get("/api/statuses", h.listStatuses)
-			writes := scoped.With(requireStatusWriter)
+			scoped.Get("/api/workflows", h.listWorkflows)
+			scoped.Get("/api/workflows/{id}", h.getWorkflow)
+			writes := scoped.With(requireWorkspaceAdmin)
+			writes.Post("/api/workflows", h.createWorkflow)
+			writes.Put("/api/workflows/{id}", h.updateWorkflow)
+			writes.Delete("/api/workflows/{id}", h.deleteWorkflow)
 			writes.Post("/api/statuses", h.createStatus)
 			writes.Patch("/api/statuses/{key}", h.updateStatus)
 			writes.Put("/api/statuses/order", h.reorderStatuses)
@@ -99,6 +108,17 @@ func (h *Handler) recoverPanic(next http.Handler) http.Handler {
 				writeError(w, http.StatusInternalServerError, "internal", "internal error")
 			}
 		}()
+		next.ServeHTTP(w, r)
+	})
+}
+
+func requireWorkspaceAdmin(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, member, _ := middleware.WorkspaceFrom(r.Context())
+		if member.Role != "owner" && member.Role != "admin" {
+			writeError(w, http.StatusForbidden, "forbidden", "forbidden")
+			return
+		}
 		next.ServeHTTP(w, r)
 	})
 }

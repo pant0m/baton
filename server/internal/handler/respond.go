@@ -22,12 +22,16 @@ func writeValidationError(w http.ResponseWriter, field, message string) {
 }
 
 func readJSON(w http.ResponseWriter, r *http.Request, dst any, onInvalid func()) bool {
+	return readJSONLimit(w, r, dst, 64<<10, onInvalid)
+}
+
+func readJSONLimit(w http.ResponseWriter, r *http.Request, dst any, limit int64, onInvalid func()) bool {
 	mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if err != nil || mediaType != "application/json" {
 		writeError(w, http.StatusUnsupportedMediaType, "unsupported_media_type", "content type must be application/json")
 		return false
 	}
-	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10))
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, limit))
 	if decoder.Decode(dst) != nil || decoder.Decode(new(json.RawMessage)) != io.EOF {
 		onInvalid()
 		return false

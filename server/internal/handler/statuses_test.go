@@ -28,7 +28,12 @@ func createStatusWorkspace(t *testing.T, server *testutil.Server, client *http.C
 
 func statusRequest(t *testing.T, client *http.Client, server *testutil.Server, wsID uuid.UUID, csrf, method, suffix, data string) (*http.Response, string) {
 	t.Helper()
-	req, err := http.NewRequestWithContext(t.Context(), method, server.URL+"/api/statuses"+suffix, strings.NewReader(data))
+	return workspaceResourceRequest(t, client, server, wsID, csrf, method, "/api/statuses"+suffix, data)
+}
+
+func workspaceResourceRequest(t *testing.T, client *http.Client, server *testutil.Server, wsID uuid.UUID, csrf, method, path, data string) (*http.Response, string) {
+	t.Helper()
+	req, err := http.NewRequestWithContext(t.Context(), method, server.URL+path, strings.NewReader(data))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -70,6 +70,11 @@ type StatusService struct {
 }
 
 func NewStatusService(pool *pgxpool.Pool, queries *db.Queries, now func() time.Time, usage StatusUsage) *StatusService {
+	if usage.Workflows == nil {
+		usage.Workflows = func(ctx context.Context, tx pgx.Tx, wsID uuid.UUID, key string) (bool, error) {
+			return queries.WithTx(tx).IsStatusUsedByWorkflow(ctx, db.IsStatusUsedByWorkflowParams{WorkspaceID: wsID, StatusKey: key})
+		}
+	}
 	return &StatusService{pool: pool, queries: queries, now: now, usage: usage}
 }
 
@@ -99,7 +104,7 @@ func (s *StatusService) Create(ctx context.Context, wsID uuid.UUID, in CreateSta
 	}
 
 	var status Status
-	err = s.withStatusWrite(ctx, wsID, func(_ pgx.Tx, q *db.Queries) error {
+	err = s.withStatusWrite(ctx, wsID, func(tx pgx.Tx, q *db.Queries) error {
 		keys, err := q.ListIssueStatusKeys(ctx, wsID)
 		if err != nil {
 			return fmt.Errorf("list reserved issue status keys: %w", err)
@@ -119,11 +124,18 @@ func (s *StatusService) Create(ctx context.Context, wsID uuid.UUID, in CreateSta
 		if err != nil {
 			return fmt.Errorf("find next issue status position: %w", err)
 		}
+		now := s.now()
 		status, err = q.CreateIssueStatus(ctx, db.CreateIssueStatusParams{
 			WorkspaceID: wsID, Key: key, Name: name, Category: in.Category,
-			Color: strings.ToUpper(color), Position: position, CreatedAt: s.now(),
+			Color: strings.ToUpper(color), Position: position, CreatedAt: now,
 		})
-		return statusWriteError("insert issue status", err)
+		if err != nil {
+			return statusWriteError("insert issue status", err)
+		}
+		if _, err := s.LockForUse(ctx, tx, wsID, key); err != nil {
+			return err
+		}
+		return syncDefaultWorkflow(ctx, q, wsID, "", now)
 	})
 	if err != nil {
 		return Status{}, err
@@ -177,7 +189,7 @@ func (s *StatusService) Reorder(ctx context.Context, wsID uuid.UUID, category st
 		return err
 	}
 	return s.withStatusWrite(ctx, wsID, func(_ pgx.Tx, q *db.Queries) error {
-		active, err := q.ListActiveIssueStatusKeysByCategory(ctx, db.ListActiveIssueStatusKeysByCategoryParams{
+		active, err := q.LockActiveIssueStatusKeysByCategory(ctx, db.LockActiveIssueStatusKeysByCategoryParams{
 			WorkspaceID: wsID, Category: category,
 		})
 		if err != nil {
@@ -197,12 +209,13 @@ func (s *StatusService) Reorder(ctx context.Context, wsID uuid.UUID, category st
 			}
 			delete(remaining, key)
 		}
+		now := s.now()
 		if err := q.ReorderIssueStatuses(ctx, db.ReorderIssueStatusesParams{
-			WorkspaceID: wsID, Category: category, Keys: keys, UpdatedAt: s.now(),
+			WorkspaceID: wsID, Category: category, Keys: keys, UpdatedAt: now,
 		}); err != nil {
 			return fmt.Errorf("reorder issue statuses: %w", err)
 		}
-		return nil
+		return syncDefaultWorkflow(ctx, q, wsID, "", now)
 	})
 }
 
@@ -223,12 +236,13 @@ func (s *StatusService) Archive(ctx context.Context, wsID uuid.UUID, key string)
 				return ErrStatusInUse
 			}
 		}
+		now := s.now()
 		if err := q.ArchiveIssueStatus(ctx, db.ArchiveIssueStatusParams{
-			WorkspaceID: wsID, Key: key, UpdatedAt: pgtype.Timestamptz{Time: s.now(), Valid: true},
+			WorkspaceID: wsID, Key: key, UpdatedAt: pgtype.Timestamptz{Time: now, Valid: true},
 		}); err != nil {
 			return fmt.Errorf("archive issue status: %w", err)
 		}
-		return nil
+		return syncDefaultWorkflow(ctx, q, wsID, key, now)
 	})
 }
 
