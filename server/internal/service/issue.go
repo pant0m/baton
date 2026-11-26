@@ -129,6 +129,9 @@ func (s *IssueService) Create(ctx context.Context, wsID uuid.UUID, actor Actor, 
 	}
 	row := db.Issue{WorkspaceID: wsID, StatusKey: "todo", Priority: "none", CreatorType: actor.Type, CreatorID: actor.ID}
 	applyIssueInput(&row, in)
+	if err := validateIssueDates(row.StartDate, row.DueDate); err != nil {
+		return Issue{}, err
+	}
 	var issue Issue
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
@@ -268,6 +271,9 @@ func (s *IssueService) Update(ctx context.Context, wsID uuid.UUID, ref string, i
 		}
 		before = row
 		applyIssueInput(&row, in)
+		if err := validateIssueDates(row.StartDate, row.DueDate); err != nil {
+			return err
+		}
 		if changed {
 			row.StatusKey = target
 			if in.Position == nil {
@@ -506,6 +512,13 @@ func validPriority(priority string) bool {
 	default:
 		return false
 	}
+}
+
+func validateIssueDates(start, due pgtype.Date) error {
+	if start.Valid && due.Valid && due.Time.Before(start.Time) {
+		return ErrValidation{Field: "due_date", Message: "due date must be on or after start date"}
+	}
+	return nil
 }
 
 func applyIssueInput(row *db.Issue, in IssueInput) {

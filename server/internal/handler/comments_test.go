@@ -218,3 +218,16 @@ func TestCommentListTruncationHeader(t *testing.T) {
 		t.Fatalf("list = %d rows, header %q, error %v", len(comments), resp.Header.Get("X-Baton-Truncated"), err)
 	}
 }
+
+func TestHTMLCommentMentionsAreIgnoredOnWrite(t *testing.T) {
+	f := newIssueFixture(t)
+	path, _ := f.create(t, `{"title":"Issue"}`)
+	target := uuid.New()
+	hidden := fmt.Sprintf("<!-- [@Agent](mention://agent/%s)\n\n[@Member](mention://member/%s) -->", target, target)
+	visible := fmt.Sprintf("[Issue](mention://issue/%s)", path[1:])
+	row := f.write(t, "POST", path+"/comments", fmt.Sprintf(`{"body":%s}`, jsonString(hidden+" "+visible)), 201)
+	want := fmt.Sprintf(`[{"type":"issue","id":%q}]`, path[1:])
+	issueField(t, row, "mentions", want)
+	list := f.write(t, "GET", path+"/comments", "", 200)
+	issueField(t, attachmentRows(t, list["comments"])[0], "mentions", want)
+}

@@ -660,3 +660,20 @@ func TestIssueWritesUseAuthenticatedMemberActor(t *testing.T) {
 	resp, body = performAuthRequest(t, http.DefaultClient, req, "")
 	issueField(t, projectFields(t, resp, body, 201), "creator", fmt.Sprintf(`{"type":"member","id":"%s"}`, userID))
 }
+
+func TestIssueDateOrder(t *testing.T) {
+	f := newIssueFixture(t)
+	resp, body := f.request(t, "POST", "", `{"title":"Reversed","start_date":"2026-12-03","due_date":"2026-12-02"}`)
+	assertStatusError(t, resp, body, 400, "validation", "due_date")
+	path, _ := f.create(t, `{"title":"Ordered","start_date":"2026-12-02","due_date":"2026-12-02"}`)
+	for _, patch := range []string{`{"start_date":"2026-12-03"}`, `{"due_date":"2026-12-01"}`} {
+		resp, body := f.request(t, "PATCH", path, patch)
+		assertStatusError(t, resp, body, 400, "validation", "due_date")
+	}
+	row := f.write(t, "PATCH", path, `{"start_date":null,"due_date":"2026-12-01"}`, 200)
+	issueField(t, row, "start_date", "null")
+	issueField(t, row, "due_date", `"2026-12-01"`)
+	row = f.write(t, "PATCH", path, `{"start_date":"2026-12-03","due_date":null}`, 200)
+	issueField(t, row, "start_date", `"2026-12-03"`)
+	issueField(t, row, "due_date", "null")
+}

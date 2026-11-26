@@ -23,9 +23,9 @@ type Mention struct {
 // opener requires an info string without backticks. Matching backtick runs
 // form inline code spans within a paragraph, where only empty or space/tab
 // lines break the paragraph. Image openers and escaped brackets cannot serve
-// as link delimiters.
+// as link delimiters. Outside code, HTML comments end at the first --> or EOF.
 //
-// It does not recognize indented code blocks, list-item fence structure, HTML,
+// It does not recognize indented code blocks, list-item fence structure, other HTML,
 // image alt text, link titles or destinations, autolinks, reference definitions,
 // or tabs as indentation after a quote marker (including between nested markers).
 // It also matches backtick runs without adjusting for escapes or for block
@@ -42,17 +42,7 @@ func ParseMentions(body string) []Mention {
 	var marker byte
 	paragraph := 0
 	for start := 0; start < len(body); {
-		end := len(body)
-		if width := strings.IndexAny(body[start:], "\r\n"); width >= 0 {
-			end = start + width
-		}
-		next := end
-		if next < len(body) {
-			next++
-			if body[end] == '\r' && next < len(body) && body[next] == '\n' {
-				next++
-			}
-		}
+		end, next := mentionLineEnd(body, start)
 		line := body[start:end]
 		depth, char, run, tail := mentionFence(line)
 		if fence > 0 && depth < fenceDepth {
@@ -66,13 +56,40 @@ func ParseMentions(body string) []Mention {
 			paragraph = next
 		case run >= 3 && (char != '`' || strings.IndexByte(tail, '`') < 0),
 			strings.Trim(line, " \t") == "":
-			mentions = scanMentionParagraph(body[paragraph:start], mentions, seen)
+			var unclosedComment bool
+			mentions, unclosedComment = scanMentionParagraph(body[paragraph:start], mentions, seen)
+			if unclosedComment {
+				// Blank lines and fence markers inside comments have no effect.
+				close := strings.Index(body[start:], "-->")
+				if close < 0 {
+					return mentions
+				}
+				paragraph = start + close + len("-->")
+				_, start = mentionLineEnd(body, paragraph)
+				continue
+			}
 			fence, fenceDepth, marker = run, depth, char
 			paragraph = next
 		}
 		start = next
 	}
-	return scanMentionParagraph(body[paragraph:], mentions, seen)
+	mentions, _ = scanMentionParagraph(body[paragraph:], mentions, seen)
+	return mentions
+}
+
+func mentionLineEnd(body string, start int) (int, int) {
+	end := len(body)
+	if width := strings.IndexAny(body[start:], "\r\n"); width >= 0 {
+		end = start + width
+	}
+	next := end
+	if next < len(body) {
+		next++
+		if body[end] == '\r' && next < len(body) && body[next] == '\n' {
+			next++
+		}
+	}
+	return end, next
 }
 
 // Fence recognition also accepts block quote prefixes for quoted code blocks.
@@ -101,7 +118,7 @@ func mentionFence(line string) (depth int, marker byte, run int, tail string) {
 	return depth, marker, run, line[run:]
 }
 
-func scanMentionParagraph(body string, mentions []Mention, seen map[Mention]struct{}) []Mention {
+func scanMentionParagraph(body string, mentions []Mention, seen map[Mention]struct{}) ([]Mention, bool) {
 	// Index the next compatible closer for each run so unmatched runs
 	// never have to search ahead through the paragraph.
 	last := make(map[int]int)
@@ -128,6 +145,18 @@ func scanMentionParagraph(body string, mentions []Mention, seen map[Mention]stru
 	imageOpener := false
 	for i := 0; i < len(body); i++ {
 		switch body[i] {
+		case '<':
+			if strings.HasPrefix(body[i:], "<!--") {
+				close := strings.Index(body[i+len("<!--"):], "-->")
+				if close < 0 {
+					return mentions, true
+				}
+				end := i + len("<!--") + close + len("-->")
+				if label && strings.ContainsAny(body[i:end], "\r\n") {
+					label = false
+				}
+				i = end - 1
+			}
 		case '`':
 			if end, ok := closers[i]; ok {
 				if label && strings.ContainsAny(body[i:end], "]\r\n") {
@@ -158,7 +187,7 @@ func scanMentionParagraph(body string, mentions []Mention, seen map[Mention]stru
 		imageOpener = !escaped && body[i] == '!'
 		escaped = !escaped && body[i] == '\\'
 	}
-	return mentions
+	return mentions, false
 }
 
 func inlineMention(suffix string) (Mention, bool) {

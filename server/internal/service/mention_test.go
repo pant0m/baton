@@ -67,8 +67,14 @@ func TestParseMentions(t *testing.T) {
 		{"accepted: fence indented inside list item", "- item\n\n    ~~~\n    " + member + "\n    ~~~", []string{"member"}},
 		{"accepted: indented code block", "text\n\n    " + member, []string{"member"}},
 		{"accepted: tab-indented code block", "text\n\n\t" + member, []string{"member"}},
-		{"accepted: inline HTML comment", "text <!-- " + member + " -->", []string{"member"}},
-		{"accepted: HTML comment block", "<!--\n" + member + "\n-->", []string{"member"}},
+		{"inline HTML comment", "text <!-- " + member + " -->", nil},
+		{"HTML comment inside a visible link label", "[@Name <!-- text -->](mention://member/" + id.String() + ")", []string{"member"}},
+		{"HTML comment block", "<!--\n" + member + "\n-->", nil},
+		{"HTML comment crosses blank lines and fence markers", "<!--\n\n~~~\n" + member + "\n--> " + issue, []string{"issue"}},
+		{"unclosed HTML comment", issue + " <!--\n\n" + member, []string{"issue"}},
+		{"HTML comment starts inside a span", "`<!--` " + member, []string{"member"}},
+		{"HTML comment starts inside a fence", "~~~\n<!--\n~~~\n" + member, []string{"member"}},
+		{"first HTML comment closer ends the comment", "<!-- <!-- " + member + " --> " + issue, []string{"issue"}},
 		{"accepted: HTML block", "<div>\n" + member + "\n</div>", []string{"member"}},
 		{"accepted: HTML attribute", "text <span title='" + member + "'>text</span>", []string{"member"}},
 		{"accepted: link title", "[outer](/path '" + member + "')", []string{"member"}},
@@ -101,12 +107,16 @@ func TestParseMentionsPathologicalBodies(t *testing.T) {
 	quotes := strings.Repeat(deepQuote, 99)
 	quotes += strings.Repeat(">", size-len(quotes)-len(" ~~~\n")-len(link)) + " ~~~\n"
 	want := []service.Mention{{Type: "member", ID: id}}
-	for _, tc := range []struct{ name, prefix string }{
-		{"repeated incomplete links", strings.Repeat("[a](", size/4)[:size-len(link)]},
-		{"repeated quote markers", strings.Repeat(">", size-len(link))},
-		{"unmatched backtick runs", runs.String()},
-		{"unclosed link labels", strings.Repeat("[", 50000)},
-		{"deep quote prefixes with fence openers", quotes},
+	for _, tc := range []struct {
+		name, prefix string
+		hidden       bool
+	}{
+		{"repeated incomplete links", strings.Repeat("[a](", size/4)[:size-len(link)], false},
+		{"repeated quote markers", strings.Repeat(">", size-len(link)), false},
+		{"unmatched backtick runs", runs.String(), false},
+		{"unclosed link labels", strings.Repeat("[", 50000), false},
+		{"deep quote prefixes with fence openers", quotes, false},
+		{"repeated unclosed HTML comments", strings.Repeat("<!--", (size-len(link))/4), true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			body := tc.prefix + link
@@ -117,8 +127,12 @@ func TestParseMentionsPathologicalBodies(t *testing.T) {
 			if elapsed > 200*time.Millisecond {
 				t.Errorf("parse took %s, want under 200ms", elapsed)
 			}
-			if !slices.Equal(got, want) {
-				t.Errorf("mentions = %+v, want %+v", got, want)
+			expected := want
+			if tc.hidden {
+				expected = nil
+			}
+			if !slices.Equal(got, expected) {
+				t.Errorf("mentions = %+v, want %+v", got, expected)
 			}
 		})
 	}
