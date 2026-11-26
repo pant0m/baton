@@ -19,7 +19,12 @@ import (
 	db "baton/server/pkg/db/generated"
 )
 
-const CodeTTL = 10 * time.Minute
+const (
+	CodeTTL       = 10 * time.Minute
+	codeCooldown  = 60 * time.Second
+	codeHourlyCap = 5
+	codeCapWindow = time.Hour
+)
 
 var (
 	ErrInvalidCode      = errors.New("invalid or expired code")
@@ -32,6 +37,12 @@ type ErrValidation struct {
 }
 
 func (e ErrValidation) Error() string { return e.Message }
+
+type ErrRateLimited struct {
+	RetryAfter time.Duration
+}
+
+func (e ErrRateLimited) Error() string { return "too many codes requested, try again later" }
 
 type AccountService struct {
 	pool    *pgxpool.Pool
@@ -80,11 +91,17 @@ func (s *AccountService) SendCode(ctx context.Context, email string) (string, er
 		case err != nil:
 			return fmt.Errorf("look up user by email: %w", err)
 		}
+		now := s.now()
+		if devCode == "" {
+			if err := checkCodeIssuanceLimit(ctx, q, email, now); err != nil {
+				return err
+			}
+		}
 		if err := q.InvalidateVerificationCodes(ctx, email); err != nil {
 			return fmt.Errorf("invalidate previous codes: %w", err)
 		}
 		if _, err := q.CreateVerificationCode(ctx, db.CreateVerificationCodeParams{
-			Email: email, CodeHash: auth.HashCode(code), ExpiresAt: s.now().Add(CodeTTL),
+			Email: email, CodeHash: auth.HashCode(code), ExpiresAt: now.Add(CodeTTL), CreatedAt: now,
 		}); err != nil {
 			return fmt.Errorf("store verification code: %w", err)
 		}
@@ -100,6 +117,36 @@ func (s *AccountService) SendCode(ctx context.Context, email string) (string, er
 		s.logger.Info("email verification code", "email", email, "code", code)
 	}
 	return devCode, nil
+}
+
+func checkCodeIssuanceLimit(ctx context.Context, q *db.Queries, email string, now time.Time) error {
+	issuance, err := q.GetVerificationCodeIssuance(ctx, db.GetVerificationCodeIssuanceParams{
+		Email: email,
+		// A code exactly one hour old has left the window at PostgreSQL's precision.
+		WindowStart: now.Add(-codeCapWindow + time.Microsecond),
+	})
+	if err != nil {
+		return fmt.Errorf("load verification code issuance: %w", err)
+	}
+	if issuance.IssuedCount == 0 {
+		return nil
+	}
+
+	retry := issuance.Latest.Add(codeCooldown).Sub(now)
+	if issuance.IssuedCount >= codeHourlyCap {
+		// The fifth newest code must age out even if older rows also exist.
+		capCode, err := q.GetVerificationCodeCreatedAt(ctx, db.GetVerificationCodeCreatedAtParams{
+			Email: email, CodeOffset: codeHourlyCap - 1,
+		})
+		if err != nil {
+			return fmt.Errorf("load verification code at issuance cap: %w", err)
+		}
+		retry = max(retry, capCode.Add(codeCapWindow).Sub(now))
+	}
+	if retry > 0 {
+		return ErrRateLimited{RetryAfter: ((retry-1)/time.Second + 1) * time.Second}
+	}
+	return nil
 }
 
 func (s *AccountService) VerifyCode(ctx context.Context, email, code string) (db.User, bool, error) {

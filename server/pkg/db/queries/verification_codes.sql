@@ -1,6 +1,6 @@
 -- name: CreateVerificationCode :one
-INSERT INTO verification_codes (email, code_hash, expires_at)
-VALUES ($1, $2, $3)
+INSERT INTO verification_codes (email, code_hash, expires_at, created_at)
+VALUES ($1, $2, $3, $4)
 RETURNING *;
 
 -- name: InvalidateVerificationCodes :exec
@@ -32,3 +32,16 @@ WHERE id = $1;
 
 -- name: LockVerificationCodeIssuance :exec
 SELECT pg_advisory_xact_lock(hashtextextended(sqlc.arg(email)::text, 0));
+
+-- name: GetVerificationCodeIssuance :one
+SELECT count(*) AS issued_count,
+       coalesce(max(created_at), sqlc.arg(window_start)::timestamptz)::timestamptz AS latest
+FROM verification_codes
+WHERE email = sqlc.arg(email)
+  AND created_at >= sqlc.arg(window_start);
+
+-- name: GetVerificationCodeCreatedAt :one
+SELECT created_at FROM verification_codes
+WHERE email = sqlc.arg(email)
+ORDER BY created_at DESC
+LIMIT 1 OFFSET sqlc.arg(code_offset)::integer;

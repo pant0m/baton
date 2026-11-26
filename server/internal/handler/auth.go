@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/google/uuid"
@@ -46,11 +47,15 @@ func (h *Handler) sendCode(w http.ResponseWriter, r *http.Request) {
 	devCode, err := h.account.SendCode(r.Context(), input.Email)
 	if err != nil {
 		var validation service.ErrValidation
+		var limited service.ErrRateLimited
 		switch {
 		case errors.As(err, &validation):
 			writeValidationError(w, validation.Field, validation.Message)
 		case errors.Is(err, service.ErrSignupNotAllowed):
 			writeError(w, http.StatusForbidden, "signup_not_allowed", err.Error())
+		case errors.As(err, &limited):
+			w.Header().Set("Retry-After", strconv.FormatInt(int64(limited.RetryAfter/time.Second), 10))
+			writeError(w, http.StatusTooManyRequests, "rate_limited", limited.Error())
 		default:
 			h.internalError(w, "send verification code", err)
 		}

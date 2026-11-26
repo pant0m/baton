@@ -24,8 +24,8 @@ func (q *Queries) ConsumeVerificationCode(ctx context.Context, id uuid.UUID) err
 }
 
 const createVerificationCode = `-- name: CreateVerificationCode :one
-INSERT INTO verification_codes (email, code_hash, expires_at)
-VALUES ($1, $2, $3)
+INSERT INTO verification_codes (email, code_hash, expires_at, created_at)
+VALUES ($1, $2, $3, $4)
 RETURNING id, email, code_hash, expires_at, attempts, consumed_at, invalidated_at, created_at
 `
 
@@ -33,10 +33,16 @@ type CreateVerificationCodeParams struct {
 	Email     string    `json:"email"`
 	CodeHash  string    `json:"code_hash"`
 	ExpiresAt time.Time `json:"expires_at"`
+	CreatedAt time.Time `json:"created_at"`
 }
 
 func (q *Queries) CreateVerificationCode(ctx context.Context, arg CreateVerificationCodeParams) (VerificationCode, error) {
-	row := q.db.QueryRow(ctx, createVerificationCode, arg.Email, arg.CodeHash, arg.ExpiresAt)
+	row := q.db.QueryRow(ctx, createVerificationCode,
+		arg.Email,
+		arg.CodeHash,
+		arg.ExpiresAt,
+		arg.CreatedAt,
+	)
 	var i VerificationCode
 	err := row.Scan(
 		&i.ID,
@@ -80,6 +86,50 @@ func (q *Queries) GetLatestUsableVerificationCode(ctx context.Context, arg GetLa
 		&i.InvalidatedAt,
 		&i.CreatedAt,
 	)
+	return i, err
+}
+
+const getVerificationCodeCreatedAt = `-- name: GetVerificationCodeCreatedAt :one
+SELECT created_at FROM verification_codes
+WHERE email = $1
+ORDER BY created_at DESC
+LIMIT 1 OFFSET $2::integer
+`
+
+type GetVerificationCodeCreatedAtParams struct {
+	Email      string `json:"email"`
+	CodeOffset int32  `json:"code_offset"`
+}
+
+func (q *Queries) GetVerificationCodeCreatedAt(ctx context.Context, arg GetVerificationCodeCreatedAtParams) (time.Time, error) {
+	row := q.db.QueryRow(ctx, getVerificationCodeCreatedAt, arg.Email, arg.CodeOffset)
+	var created_at time.Time
+	err := row.Scan(&created_at)
+	return created_at, err
+}
+
+const getVerificationCodeIssuance = `-- name: GetVerificationCodeIssuance :one
+SELECT count(*) AS issued_count,
+       coalesce(max(created_at), $1::timestamptz)::timestamptz AS latest
+FROM verification_codes
+WHERE email = $2
+  AND created_at >= $1
+`
+
+type GetVerificationCodeIssuanceParams struct {
+	WindowStart time.Time `json:"window_start"`
+	Email       string    `json:"email"`
+}
+
+type GetVerificationCodeIssuanceRow struct {
+	IssuedCount int64     `json:"issued_count"`
+	Latest      time.Time `json:"latest"`
+}
+
+func (q *Queries) GetVerificationCodeIssuance(ctx context.Context, arg GetVerificationCodeIssuanceParams) (GetVerificationCodeIssuanceRow, error) {
+	row := q.db.QueryRow(ctx, getVerificationCodeIssuance, arg.WindowStart, arg.Email)
+	var i GetVerificationCodeIssuanceRow
+	err := row.Scan(&i.IssuedCount, &i.Latest)
 	return i, err
 }
 

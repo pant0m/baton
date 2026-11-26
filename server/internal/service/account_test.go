@@ -141,11 +141,80 @@ func TestCodeExpires(t *testing.T) {
 	requireInvalidCode(t, account, code)
 }
 
+func TestSendCodeCooldownPreservesPendingCode(t *testing.T) {
+	account, server := newAccount(t, testutil.WithConfig(func(cfg *config.Config) {
+		cfg.DevVerificationCode = ""
+	}))
+	server.Clock.Advance(2 * time.Hour)
+	start := server.Clock.Now()
+	sendCode(t, account, email)
+	first := randomCodes(t, server)[0]
+
+	server.Clock.Advance(10 * time.Second)
+	requireRateLimit(t, account, " ALICE@X.COM ", 50*time.Second)
+	server.Clock.Advance(49*time.Second + time.Millisecond)
+	requireRateLimit(t, account, email, time.Second)
+
+	var count int
+	var createdAt time.Time
+	err := server.Pool.QueryRow(t.Context(), `
+		SELECT count(*), max(created_at) FROM verification_codes WHERE email = $1
+	`, email).Scan(&count, &createdAt)
+	if err != nil || count != 1 || !createdAt.Equal(start) {
+		t.Fatalf("code rows = %d, created at = %v, err = %v, want one row at %v", count, createdAt, err, start)
+	}
+	verifyCode(t, account, email, first)
+}
+
+func TestSendCodeRollingHourlyCap(t *testing.T) {
+	account, server := newAccount(t, testutil.WithConfig(func(cfg *config.Config) {
+		cfg.DevVerificationCode = ""
+	}))
+	start := server.Clock.Now()
+	for i := range 5 {
+		sendCode(t, account, email)
+		if i == 0 {
+			verifyCode(t, account, email, randomCodes(t, server)[0])
+		}
+		server.Clock.Advance(61 * time.Second)
+	}
+	requireRateLimit(t, account, email, time.Hour-5*61*time.Second)
+
+	server.Clock.Advance(start.Add(time.Hour + time.Second).Sub(server.Clock.Now()))
+	sendCode(t, account, email)
+}
+
+func TestSendCodeThrottleIsPerEmail(t *testing.T) {
+	account, _ := newAccount(t, testutil.WithConfig(func(cfg *config.Config) {
+		cfg.DevVerificationCode = ""
+	}))
+	sendCode(t, account, email)
+	requireRateLimit(t, account, email, time.Minute)
+	sendCode(t, account, "bob@x.com")
+}
+
+func TestSendCodeThrottleSkipsDevCode(t *testing.T) {
+	account, _ := newAccount(t)
+	for range 3 {
+		sendCode(t, account, email)
+	}
+}
+
+func requireRateLimit(t *testing.T, account *service.AccountService, email string, retryAfter time.Duration) {
+	t.Helper()
+	_, err := account.SendCode(t.Context(), email)
+	var limited service.ErrRateLimited
+	if !errors.As(err, &limited) || limited.RetryAfter != retryAfter {
+		t.Fatalf("SendCode() error = %v, delay = %v, want ErrRateLimited with delay %v", err, limited.RetryAfter, retryAfter)
+	}
+}
+
 func TestNewCodeInvalidatesPrevious(t *testing.T) {
 	account, server := newAccount(t, testutil.WithConfig(func(cfg *config.Config) {
 		cfg.DevVerificationCode = ""
 	}))
 	sendCode(t, account, email)
+	server.Clock.Advance(61 * time.Second)
 	sendCode(t, account, email)
 	codes := randomCodes(t, server)
 	if len(codes) != 2 {

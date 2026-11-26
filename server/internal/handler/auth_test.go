@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/cookiejar"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -85,6 +86,33 @@ func TestSendCodeOmitsDevCodeInProduction(t *testing.T) {
 	resp, body := authRequest(t, http.DefaultClient, server, http.MethodPost, "/api/auth/send-code",
 		`{"email":"alice@x.com"}`, "")
 	checkJSON(t, resp.StatusCode, resp.Header, body, http.StatusOK, `{"sent":true,"expires_in":600}`)
+}
+
+func TestThrottledSendPreservesCode(t *testing.T) {
+	server := testutil.NewServer(t, testutil.WithConfig(func(cfg *config.Config) {
+		cfg.DevVerificationCode = ""
+	}))
+	sendLoginCode(t, server)
+	match := regexp.MustCompile(`\bcode=([0-9]{6})\b`).FindStringSubmatch(server.Logs.String())
+	if match == nil {
+		t.Fatal("missing logged verification code")
+	}
+
+	resp, body := authRequest(t, http.DefaultClient, server, http.MethodPost, "/api/auth/send-code",
+		`{"email":"alice@x.com"}`, "")
+	const expected = `{"error":{"code":"rate_limited","message":"too many codes requested, try again later"}}`
+	if resp.StatusCode != http.StatusTooManyRequests || body != expected {
+		t.Fatalf("send-code = %d %s, want 429 %s", resp.StatusCode, body, expected)
+	}
+	if header := resp.Header.Get("Retry-After"); header != "60" {
+		t.Errorf("Retry-After = %q, want 60", header)
+	}
+
+	resp, body = authRequest(t, http.DefaultClient, server, http.MethodPost, "/api/auth/verify-code",
+		`{"email":"alice@x.com","code":"`+match[1]+`"}`, "")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("verify-code = %d %s, want 200", resp.StatusCode, body)
+	}
 }
 
 func TestVerifySetsBothCookies(t *testing.T) {

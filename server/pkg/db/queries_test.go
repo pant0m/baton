@@ -9,7 +9,6 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
-	"github.com/jackc/pgx/v5/pgxpool"
 
 	"baton/server/internal/testutil"
 	db "baton/server/pkg/db/generated"
@@ -167,9 +166,8 @@ func TestRevokeAccessTokenRequiresOwner(t *testing.T) {
 // codes builds verification codes whose created_at is set explicitly, so the
 // order between them does not depend on how fast the inserts ran.
 type codes struct {
-	t    *testing.T
-	pool *pgxpool.Pool
-	q    *db.Queries
+	t *testing.T
+	q *db.Queries
 }
 
 // create inserts a code for email that was created age before now and expires
@@ -180,14 +178,10 @@ func (c codes) create(email string, age time.Duration, expiresAt time.Time) db.V
 		Email:     email,
 		CodeHash:  "hash",
 		ExpiresAt: expiresAt,
+		CreatedAt: now.Add(-age),
 	})
 	if err != nil {
 		c.t.Fatalf("create verification code for %s: %v", email, err)
-	}
-	_, err = c.pool.Exec(c.t.Context(),
-		"UPDATE verification_codes SET created_at = $1 WHERE id = $2", now.Add(-age), code.ID)
-	if err != nil {
-		c.t.Fatalf("backdate verification code: %v", err)
 	}
 	return code
 }
@@ -219,7 +213,7 @@ func TestLatestUsableVerificationCode(t *testing.T) {
 	// In every case the unusable row is the newer one, so returning the
 	// older row proves it was skipped rather than merely sorted behind.
 	t.Run("returns the newest", func(t *testing.T) {
-		c := codes{t, pool, q}
+		c := codes{t, q}
 		c.create("newest@example.com", 3*time.Minute, later)
 		newest := c.create("newest@example.com", time.Minute, later)
 		c.create("newest@example.com", 2*time.Minute, later)
@@ -228,7 +222,7 @@ func TestLatestUsableVerificationCode(t *testing.T) {
 	})
 
 	t.Run("skips consumed", func(t *testing.T) {
-		c := codes{t, pool, q}
+		c := codes{t, q}
 		usable := c.create("consumed@example.com", 2*time.Minute, later)
 		consumed := c.create("consumed@example.com", time.Minute, later)
 		if err := q.ConsumeVerificationCode(t.Context(), consumed.ID); err != nil {
@@ -239,7 +233,7 @@ func TestLatestUsableVerificationCode(t *testing.T) {
 	})
 
 	t.Run("skips invalidated", func(t *testing.T) {
-		c := codes{t, pool, q}
+		c := codes{t, q}
 		c.create("invalidated@example.com", time.Minute, later)
 		if err := q.InvalidateVerificationCodes(t.Context(), "invalidated@example.com"); err != nil {
 			t.Fatalf("invalidate verification codes: %v", err)
@@ -250,7 +244,7 @@ func TestLatestUsableVerificationCode(t *testing.T) {
 	})
 
 	t.Run("skips expired", func(t *testing.T) {
-		c := codes{t, pool, q}
+		c := codes{t, q}
 		usable := c.create("expired@example.com", 3*time.Minute, later)
 		c.create("expired@example.com", 2*time.Minute, now.Add(-time.Second))
 		// A code stops working at the instant it expires.
@@ -260,7 +254,7 @@ func TestLatestUsableVerificationCode(t *testing.T) {
 	})
 
 	t.Run("other emails are not returned", func(t *testing.T) {
-		c := codes{t, pool, q}
+		c := codes{t, q}
 		mine := c.create("mine@example.com", 2*time.Minute, later)
 		c.create("theirs@example.com", time.Minute, later)
 
@@ -270,7 +264,7 @@ func TestLatestUsableVerificationCode(t *testing.T) {
 	})
 
 	t.Run("no usable code left", func(t *testing.T) {
-		c := codes{t, pool, q}
+		c := codes{t, q}
 		c.create("spent@example.com", time.Minute, later)
 		if err := q.InvalidateVerificationCodes(t.Context(), "spent@example.com"); err != nil {
 			t.Fatalf("invalidate verification codes: %v", err)
