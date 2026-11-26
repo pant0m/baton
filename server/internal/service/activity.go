@@ -23,8 +23,9 @@ const (
 )
 
 type IssueActivityContext struct {
-	Handoff      *Actor
-	StatusReason IssueActivityReason
+	Handoff            *Actor
+	StatusReason       IssueActivityReason
+	AttachmentsChanged bool
 }
 
 type IssueActivityChange struct {
@@ -87,7 +88,7 @@ func ChangedIssueActivities(before *db.Issue, after db.Issue, change IssueActivi
 	}
 	out = appendActivityDifference(out, "priority_changed", before.Priority, after.Priority)
 	out = appendActivityDifference(out, "title_changed", before.Title, after.Title)
-	if before.Description != after.Description {
+	if before.Description != after.Description || change.AttachmentsChanged {
 		out = append(out, IssueActivityChange{"description_changed", struct{}{}})
 	}
 	out = appendActivityDifference(out, "start_date_changed", before.StartDate, after.StartDate)

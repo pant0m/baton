@@ -151,6 +151,35 @@ func (q *Queries) FinishAttachmentUpload(ctx context.Context, arg FinishAttachme
 	return i, err
 }
 
+const getAttachment = `-- name: GetAttachment :one
+SELECT id, workspace_id, uploader_type, uploader_id, issue_id, comment_id, filename, content_type, size, storage_key, created_at, bound_at FROM attachments WHERE workspace_id = $1 AND id = $2
+`
+
+type GetAttachmentParams struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	ID          uuid.UUID `json:"id"`
+}
+
+func (q *Queries) GetAttachment(ctx context.Context, arg GetAttachmentParams) (Attachment, error) {
+	row := q.db.QueryRow(ctx, getAttachment, arg.WorkspaceID, arg.ID)
+	var i Attachment
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.UploaderType,
+		&i.UploaderID,
+		&i.IssueID,
+		&i.CommentID,
+		&i.Filename,
+		&i.ContentType,
+		&i.Size,
+		&i.StorageKey,
+		&i.CreatedAt,
+		&i.BoundAt,
+	)
+	return i, err
+}
+
 const getDownloadableAttachment = `-- name: GetDownloadableAttachment :one
 SELECT a.id, a.workspace_id, a.uploader_type, a.uploader_id, a.issue_id, a.comment_id, a.filename, a.content_type, a.size, a.storage_key, a.created_at, a.bound_at FROM attachments a
 JOIN members m ON m.workspace_id = a.workspace_id AND m.user_id = $1

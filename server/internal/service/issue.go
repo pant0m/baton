@@ -304,7 +304,7 @@ func (s *IssueService) Update(ctx context.Context, wsID uuid.UUID, ref string, i
 		if err != nil {
 			return fmt.Errorf("update issue: %w", err)
 		}
-		change := IssueActivityContext{Handoff: handoff}
+		change := IssueActivityContext{Handoff: handoff, AttachmentsChanged: attachmentsChanged}
 		if changed && movesProject && in.StatusKey == nil {
 			change.StatusReason = IssueActivityReasonProjectMove
 		}

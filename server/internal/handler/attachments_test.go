@@ -346,14 +346,19 @@ func TestBindDescriptionReplacesTheSet(t *testing.T) {
 	}
 	f.server.Clock.Advance(time.Second)
 	newID := uploadAttachment(t, f.projectFixture, "new.txt", []byte("new"))
-	editor, _ := f.member(t, f.ws, "attachment-editor@x.com", "member")
+	editor, editorID := f.member(t, f.ws, "attachment-editor@x.com", "member")
 	// An editor can retain existing description attachments uploaded by someone else.
 	retained := issueFixture{editor}.write(t, "PATCH", path, fmt.Sprintf(`{"revision":%s,"description_attachment_ids":["%s"]}`, first["revision"], keep), 200)
 	checkAttachmentIDs(t, retained["attachments"], keep)
+	rowsAfterDrop, _ := f.activities(t, path)
+	if len(rowsAfterDrop) != 3 {
+		t.Fatalf("activities = %v, want creation, bind and drop", rowsAfterDrop)
+	}
+	assertActivity(t, rowsAfterDrop[2], fmt.Sprintf(`{"type":"member","id":%q}`, editorID),
+		string(retained["updated_at"]), expectedActivity{"description_changed", "{}"})
 	second := f.write(t, "PATCH", path, fmt.Sprintf(`{"revision":%s,"description_attachment_ids":["%s","%s"]}`, retained["revision"], newID, keep), 200)
 	checkAttachmentIDs(t, second["attachments"], keep, newID)
 	issueField(t, second, "revision", "4")
-	f.assertActivities(t, path, issue, "", "")
 	patched := f.write(t, "PATCH", path, `{}`, 200)
 	checkAttachmentIDs(t, patched["attachments"], keep, newID)
 	get := f.write(t, "GET", path, "", 200)
@@ -421,7 +426,7 @@ func TestDescriptionAttachmentRevision(t *testing.T) {
 	issueField(t, same, "revision", string(first["revision"]))
 	issueField(t, same, "updated_at", string(first["updated_at"]))
 	checkAttachmentIDs(t, same["attachments"], x)
-	f.assertActivities(t, path, initial, "", "")
+	f.assertActivities(t, path, initial, string(initial["creator"]), string(first["updated_at"]), expectedActivity{"description_changed", "{}"})
 
 	combined := other.write(t, "PATCH", path,
 		fmt.Sprintf(`{"revision":%s,"description":"Updated","description_attachment_ids":[%q]}`, same["revision"], y), 200)
@@ -979,4 +984,106 @@ func TestUploadStorageTimeoutIsInternal(t *testing.T) {
 		!strings.Contains(logs, "write attachment file: context deadline exceeded") {
 		t.Fatalf("storage timeout logs = %s", logs)
 	}
+}
+
+func TestDeleteAttachmentPermissionsByBinding(t *testing.T) {
+	f := newIssueFixture(t)
+	uploader, _ := f.member(t, f.ws, "delete-uploader@x.com", "member")
+	member, memberID := f.member(t, f.ws, "delete-member@x.com", "member")
+	admin, _ := f.member(t, f.ws, "delete-admin@x.com", "admin")
+	for _, kind := range []string{"unbound", "comment", "description"} {
+		for _, caller := range []struct {
+			name    string
+			fixture projectFixture
+		}{{"uploader", uploader}, {"member", member}, {"admin", admin}} {
+			t.Run(kind+"/"+caller.name, func(t *testing.T) {
+				path, initial := f.create(t, `{"title":"Attachment issue"}`)
+				id := uploadAttachment(t, uploader, "attachment.txt", []byte("contents"))
+				switch kind {
+				case "comment":
+					issueFixture{uploader}.write(t, "POST", path+"/comments", fmt.Sprintf(`{"body":"Comment","attachment_ids":[%q]}`, id), 201)
+				case "description":
+					f.server.Clock.Advance(time.Second)
+					issueFixture{uploader}.write(t, "PATCH", path, fmt.Sprintf(`{"revision":1,"description_attachment_ids":[%q]}`, id), 200)
+				}
+				f.server.Clock.Advance(time.Second)
+				c := caller.fixture
+				resp, body := workspaceResourceRequest(t, c.client, c.server, c.ws, c.csrf, "DELETE", "/api/attachments/"+id, "")
+				if caller.name == "member" && kind != "description" {
+					assertStatusError(t, resp, body, 403, "forbidden", "")
+					return
+				}
+				if resp.StatusCode != 204 {
+					t.Fatalf("delete = %d %s, want 204", resp.StatusCode, body)
+				}
+				if kind != "description" {
+					return
+				}
+				after := f.write(t, "GET", path, "", 200)
+				issueField(t, after, "revision", "3")
+				checkAttachmentIDs(t, after["attachments"])
+				if caller.name == "member" {
+					rows, _ := f.activities(t, path)
+					if len(rows) != 3 {
+						t.Fatalf("activities = %v, want creation, bind and deletion", rows)
+					}
+					assertActivity(t, rows[2], fmt.Sprintf(`{"type":"member","id":%q}`, memberID),
+						string(after["updated_at"]), expectedActivity{"description_changed", "{}"})
+					resp, body := f.request(t, "PATCH", path, fmt.Sprintf(`{"revision":2,"description_attachment_ids":[%q]}`, id))
+					assertStatusError(t, resp, body, 409, "stale_revision", "")
+				}
+				issueField(t, after, "description", string(initial["description"]))
+			})
+		}
+	}
+}
+
+func TestConcurrentDescriptionAttachmentBindAndDelete(t *testing.T) {
+	f := newIssueFixture(t)
+	member, _ := f.member(t, f.ws, "concurrent-description-delete@x.com", "member")
+	path, issue := f.create(t, `{"title":"Issue"}`)
+	id := uploadAttachment(t, f.projectFixture, "attachment.txt", []byte("contents"))
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	tx, err := f.server.Pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(t.Context())
+	var pid int
+	if err := tx.QueryRow(ctx, "UPDATE issues SET revision = 2 WHERE workspace_id = $1 AND id = $2 RETURNING pg_backend_pid()",
+		f.ws, strings.Trim(string(issue["id"]), `"`)).Scan(&pid); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(ctx, "UPDATE attachments SET issue_id = $3, bound_at = $4 WHERE workspace_id = $1 AND id = $2",
+		f.ws, id, strings.Trim(string(issue["id"]), `"`), f.server.Clock.Now()); err != nil {
+		t.Fatal(err)
+	}
+	req, err := http.NewRequestWithContext(ctx, "DELETE", f.server.URL+"/api/attachments/"+id, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("X-Workspace-ID", f.ws.String())
+	req.Header.Set("X-CSRF-Token", member.csrf)
+	result := make(chan error, 1)
+	go func() {
+		resp, err := member.client.Do(req)
+		if err == nil {
+			defer resp.Body.Close()
+			if resp.StatusCode != 204 {
+				err = fmt.Errorf("delete = %d, want 204", resp.StatusCode)
+			}
+		}
+		result <- err
+	}()
+	waitForIssueBlocker(t, ctx, f, pid, "LockAttachments")
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-result; err != nil {
+		t.Fatal(err)
+	}
+	after := f.write(t, "GET", path, "", 200)
+	issueField(t, after, "revision", "3")
+	checkAttachmentIDs(t, after["attachments"])
 }

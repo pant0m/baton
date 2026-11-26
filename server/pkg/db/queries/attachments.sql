@@ -12,6 +12,9 @@ INSERT INTO attachment_file_deletions (id, workspace_id, storage_key, created_at
 VALUES ($1, $2, $3, $4)
 ON CONFLICT (id) DO NOTHING;
 
+-- name: GetAttachment :one
+SELECT * FROM attachments WHERE workspace_id = @workspace_id AND id = @id;
+
 -- name: LockAttachments :many
 SELECT * FROM attachments
 WHERE workspace_id = @workspace_id

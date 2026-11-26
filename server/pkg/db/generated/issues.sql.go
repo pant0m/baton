@@ -1069,6 +1069,45 @@ func (q *Queries) UpdateIssue(ctx context.Context, arg UpdateIssueParams) (Issue
 	return i, err
 }
 
+const updateIssueAttachmentRevision = `-- name: UpdateIssueAttachmentRevision :one
+UPDATE issues SET revision = revision + 1, updated_at = $1
+WHERE workspace_id = $2 AND id = $3
+RETURNING id, workspace_id, number, title, description, status_key, priority, assignee_type, assignee_id, creator_type, creator_id, project_id, parent_id, start_date, due_date, position, revision, created_at, updated_at
+`
+
+type UpdateIssueAttachmentRevisionParams struct {
+	UpdatedAt   time.Time `json:"updated_at"`
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	ID          uuid.UUID `json:"id"`
+}
+
+func (q *Queries) UpdateIssueAttachmentRevision(ctx context.Context, arg UpdateIssueAttachmentRevisionParams) (Issue, error) {
+	row := q.db.QueryRow(ctx, updateIssueAttachmentRevision, arg.UpdatedAt, arg.WorkspaceID, arg.ID)
+	var i Issue
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.Number,
+		&i.Title,
+		&i.Description,
+		&i.StatusKey,
+		&i.Priority,
+		&i.AssigneeType,
+		&i.AssigneeID,
+		&i.CreatorType,
+		&i.CreatorID,
+		&i.ProjectID,
+		&i.ParentID,
+		&i.StartDate,
+		&i.DueDate,
+		&i.Position,
+		&i.Revision,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const wouldCreateIssueParentCycle = `-- name: WouldCreateIssueParentCycle :one
 WITH RECURSIVE ancestors AS (
     SELECT p.id, p.parent_id FROM issues p WHERE p.workspace_id = $2 AND p.id = $3::uuid

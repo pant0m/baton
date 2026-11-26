@@ -164,10 +164,31 @@ func (s *AttachmentService) OpenDownload(ctx context.Context, userID, id uuid.UU
 	return row, file, nil
 }
 
+// Delete permits the uploader or a workspace owner/admin to remove unbound and
+// comment attachments. Description attachments follow issue edit permissions.
 func (s *AttachmentService) Delete(ctx context.Context, wsID, id uuid.UUID, actor Actor, role string) error {
+	initial, err := s.queries.GetAttachment(ctx, db.GetAttachmentParams{WorkspaceID: wsID, ID: id})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrAttachmentNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("load attachment for deletion: %w", err)
+	}
+	description := initial.IssueID.Valid && !initial.CommentID.Valid
 	var issueID pgtype.UUID
-	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+	bindingChanged := errors.New("attachment bound to description during deletion")
+	remove := func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
+		var before db.Issue
+		if description {
+			before, err = q.LockIssueForWrite(ctx, db.LockIssueForWriteParams{WorkspaceID: wsID, ID: initial.IssueID.Bytes})
+			if errors.Is(err, pgx.ErrNoRows) {
+				return ErrAttachmentNotFound
+			}
+			if err != nil {
+				return fmt.Errorf("lock issue for attachment deletion: %w", err)
+			}
+		}
 		rows, err := lockAttachments(ctx, q, wsID, []uuid.UUID{id}, pgtype.UUID{})
 		if err != nil {
 			return err
@@ -176,16 +197,45 @@ func (s *AttachmentService) Delete(ctx context.Context, wsID, id uuid.UUID, acto
 			return ErrAttachmentNotFound
 		}
 		row := rows[0]
-		if (row.UploaderType != actor.Type || row.UploaderID != actor.ID) && role != "admin" && role != "owner" {
+		if !description && row.IssueID.Valid && !row.CommentID.Valid {
+			// Binding is one-way. Retry once to lock the issue before the attachment.
+			initial, description = row, true
+			return bindingChanged
+		}
+		if !description && (row.UploaderType != actor.Type || row.UploaderID != actor.ID) && role != "admin" && role != "owner" {
 			return ErrAttachmentForbidden
 		}
 		issueID = row.IssueID
-		return queueAttachmentFiles(ctx, q, db.DeleteAttachmentsAndQueueFilesParams{
-			WorkspaceID: wsID, Ids: []uuid.UUID{id}, CreatedAt: s.now(),
+		now := s.now()
+		if err := queueAttachmentFiles(ctx, q, db.DeleteAttachmentsAndQueueFilesParams{
+			WorkspaceID: wsID, Ids: []uuid.UUID{id}, CreatedAt: now,
+		}); err != nil {
+			return err
+		}
+		if !description {
+			return nil
+		}
+		after, err := q.UpdateIssueAttachmentRevision(ctx, db.UpdateIssueAttachmentRevisionParams{
+			WorkspaceID: wsID, ID: before.ID, UpdatedAt: now,
 		})
-	})
+		if err != nil {
+			return fmt.Errorf("update issue attachment revision: %w", err)
+		}
+		return RecordIssueActivities(ctx, q, actor, &before, after, IssueActivityContext{AttachmentsChanged: true})
+	}
+	err = pgx.BeginFunc(ctx, s.pool, remove)
+	if errors.Is(err, bindingChanged) {
+		err = pgx.BeginFunc(ctx, s.pool, remove)
+	}
 	if err == nil && issueID.Valid {
-		s.publish(wsID, actor, EventIssueAttachmentsChanged, uuid.UUID(issueID.Bytes))
+		id := uuid.UUID(issueID.Bytes)
+		if description {
+			for _, issue := range s.readIssueEventSnapshots(ctx, s.pool, s.queries, wsID, []uuid.UUID{id}) {
+				s.publish(wsID, actor, EventIssueUpdated, issue)
+			}
+			s.publish(wsID, actor, EventActivityCreated, id)
+		}
+		s.publish(wsID, actor, EventIssueAttachmentsChanged, id)
 	}
 	return err
 }

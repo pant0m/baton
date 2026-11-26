@@ -46,6 +46,11 @@ SET title = @title, description = @description, status_key = @status_key, priori
 WHERE workspace_id = @workspace_id AND id = @id
 RETURNING *;
 
+-- name: UpdateIssueAttachmentRevision :one
+UPDATE issues SET revision = revision + 1, updated_at = @updated_at
+WHERE workspace_id = @workspace_id AND id = @id
+RETURNING *;
+
 -- name: ClearIssueParents :many
 UPDATE issues SET parent_id = NULL, updated_at = @updated_at
 WHERE workspace_id = @workspace_id AND parent_id = @parent_id

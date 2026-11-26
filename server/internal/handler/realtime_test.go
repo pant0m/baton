@@ -651,9 +651,12 @@ func TestRealtimeIssueAttachmentWrites(t *testing.T) {
 	f.write(t, "PATCH", path, fmt.Sprintf(`{"description_attachment_ids":[%q],"revision":1}`, file), 200)
 	expectPayload(t, conn, f.ws, "issue:updated", realtimeRequest(t, f.projectFixture, "GET", "/api/issues"+path, "", 200))
 	payload := fmt.Sprintf(`{"issue_id":%s}`, issue["id"])
+	expectPayload(t, conn, f.ws, "activity:created", payload)
 	expectPayload(t, conn, f.ws, "issue_attachments:changed", payload)
 	f.write(t, "PATCH", path, fmt.Sprintf(`{"description_attachment_ids":[%q],"revision":2}`, file), 200)
 	realtimeRequest(t, f.projectFixture, "DELETE", "/api/attachments/"+file, "", 204)
+	expectPayload(t, conn, f.ws, "issue:updated", realtimeRequest(t, f.projectFixture, "GET", "/api/issues"+path, "", 200))
+	expectPayload(t, conn, f.ws, "activity:created", payload)
 	expectPayload(t, conn, f.ws, "issue_attachments:changed", payload)
 }
 

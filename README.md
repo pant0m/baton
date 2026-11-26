@@ -39,7 +39,7 @@ openssl rand -hex 32
 
 附件保存在 `BATON_STORAGE_DIR` 指定的目录，默认是服务端启动目录下的 `./data/storage`。请将该目录与 PostgreSQL 数据库一起备份。单个附件的大小上限默认为 25 MiB，可通过 `BATON_MAX_UPLOAD_MB` 设为 1 到 1024 MiB。 服务端检测到上传请求体读取中断时，将错误归为文件字段的 `400 validation`。
 
-通过 `PATCH /api/issues/{issue}` 替换描述附件时，需在 `description_attachment_ids` 之外提交当前 `revision`。版本已过期时，接口返回 `409 stale_revision`。附件集合、标题或描述有实际改动时，同一次请求只增加一次版本号。
+通过 `PATCH /api/issues/{issue}` 替换描述附件时，需在 `description_attachment_ids` 之外提交当前 `revision`。版本已过期时，接口返回 `409 stale_revision`。附件集合、标题或描述有实际改动时，同一次请求只增加一次版本号。未绑定的上传文件和评论附件只允许上传者或工作区所有者、管理员删除。工作区成员可以通过编辑描述附件集合或直接调用 `DELETE /api/attachments/{id}` 删除描述附件。两种方式都会增加任务版本号，并记录操作者的 `description_changed` 动态，即使描述文字没有改动。
 
 看板和任务页通过 WebSocket 接收工作区变更，断线重连后会重新查询数据。实时通道每 30 秒检查一次是否需要发送心跳，发送队列中有待发送消息时会跳过应用心跳。退出登录或撤销访问令牌时，服务端会关闭该用户在所有工作区的实时连接，仍有有效凭证的客户端可以重连。
 
