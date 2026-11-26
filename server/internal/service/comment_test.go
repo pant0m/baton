@@ -401,8 +401,8 @@ func TestCommentsAreWorkspaceScoped(t *testing.T) {
 	}
 }
 
-// Queue both operations behind a real root row lock before releasing them.
-func (f *commentFixture) raceOnRoot(t *testing.T, id uuid.UUID, ops ...func(context.Context) error) []error {
+// Queue each operation behind the root lock in the supplied order.
+func (f *commentFixture) queueBehindCommentLock(t *testing.T, id uuid.UUID, ops ...func(context.Context) error) []error {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
@@ -415,34 +415,35 @@ func (f *commentFixture) raceOnRoot(t *testing.T, id uuid.UUID, ops ...func(cont
 	if err := tx.QueryRow(ctx, "SELECT pg_backend_pid() FROM comments WHERE workspace_id=$1 AND id=$2 FOR UPDATE", f.ws, id).Scan(&pid); err != nil {
 		t.Fatal(err)
 	}
+	ticker := time.NewTicker(10 * time.Millisecond)
+	defer ticker.Stop()
 	done := make([]chan error, len(ops))
 	for i, op := range ops {
 		done[i] = make(chan error, 1)
 		go func() { done[i] <- op(ctx) }()
-	}
-	// Count both direct and queued waiters. PostgreSQL can queue the second
-	// row lock behind the first waiter rather than behind the original holder.
-	ticker := time.NewTicker(10 * time.Millisecond)
-	defer ticker.Stop()
-	for {
-		var waiting int
-		err := f.pool.QueryRow(ctx, `
-			WITH RECURSIVE waiters(pid) AS (
-				SELECT $1::int UNION
-				SELECT a.pid FROM pg_stat_activity a JOIN waiters w ON w.pid = ANY(pg_blocking_pids(a.pid))
-				WHERE a.datname = current_database()
-			)
-			SELECT count(*) - 1 FROM waiters`, pid).Scan(&waiting)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if waiting == len(ops) {
-			break
-		}
-		select {
-		case <-ctx.Done():
-			t.Fatalf("only %d of %d operations waited on the thread lock", waiting, len(ops))
-		case <-ticker.C:
+		for {
+			// The next operation may wait on a queued transaction or on a lock it already holds.
+			var waiting int
+			err := f.pool.QueryRow(ctx, `
+				WITH RECURSIVE waiters(pid) AS (
+					SELECT $1::int UNION
+					SELECT a.pid FROM pg_stat_activity a JOIN waiters w ON w.pid = ANY(pg_blocking_pids(a.pid))
+					WHERE a.datname = current_database()
+				)
+				SELECT count(*) - 1 FROM waiters`, pid).Scan(&waiting)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if waiting == i+1 {
+				break
+			}
+			select {
+			case err := <-done[i]:
+				t.Fatalf("operation %d returned %v before waiting on the lock", i+1, err)
+			case <-ctx.Done():
+				t.Fatalf("only %d of %d operations waited on the lock: %v", waiting, i+1, ctx.Err())
+			case <-ticker.C:
+			}
 		}
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -450,39 +451,82 @@ func (f *commentFixture) raceOnRoot(t *testing.T, id uuid.UUID, ops ...func(cont
 	}
 	errs := make([]error, len(done))
 	for i, ch := range done {
-		errs[i] = <-ch
+		select {
+		case errs[i] = <-ch:
+		case <-ctx.Done():
+			t.Fatalf("operation %d did not finish: %v", i+1, ctx.Err())
+		}
 	}
 	return errs
 }
 
 func TestReplyRacesRootDelete(t *testing.T) {
-	f := newCommentFixture(t)
-	root := f.createComment(t, "Root", nil)
-	errs := f.raceOnRoot(t, root.ID,
-		func(ctx context.Context) error {
-			_, err := f.comments.Create(ctx, f.ws, f.issue.Identifier, f.actor, service.CreateCommentInput{Body: "Reply", ReplyToID: &root.ID})
-			return err
-		},
-		func(ctx context.Context) error { return f.comments.Delete(ctx, f.ws, root.ID, f.actor, "member") },
-	)
-	if errs[1] != nil {
-		t.Fatal(errs[1])
+	for _, order := range []string{"reply first", "delete first"} {
+		t.Run(order, func(t *testing.T) {
+			f := newCommentFixture(t)
+			root := f.createComment(t, "Root", nil)
+			f.now = f.now.Add(time.Second)
+			reply := func(ctx context.Context) error {
+				_, err := f.comments.Create(ctx, f.ws, f.issue.Identifier, f.actor, service.CreateCommentInput{Body: "Reply", ReplyToID: &root.ID})
+				return err
+			}
+			remove := func(ctx context.Context) error { return f.comments.Delete(ctx, f.ws, root.ID, f.actor, "member") }
+			if order == "reply first" {
+				errs := f.queueBehindCommentLock(t, root.ID, reply, remove)
+				if errs[0] != nil || errs[1] != nil {
+					t.Fatalf("reply and delete errors = %v", errs)
+				}
+				rows, _, err := f.comments.List(t.Context(), f.ws, f.issue.Identifier)
+				if err != nil || len(rows) != 2 || rows[0].ID != root.ID || !rows[0].DeletedAt.Valid || rows[0].Body != "" ||
+					rows[1].Body != "Reply" || rows[1].DeletedAt.Valid || !rows[1].RootID.Valid || uuid.UUID(rows[1].RootID.Bytes) != root.ID ||
+					!rows[1].ReplyToID.Valid || uuid.UUID(rows[1].ReplyToID.Bytes) != root.ID {
+					t.Fatalf("thread after reply then delete = %+v, %v", rows, err)
+				}
+				return
+			}
+			errs := f.queueBehindCommentLock(t, root.ID, remove, reply)
+			if errs[0] != nil || !errors.Is(errs[1], service.ErrCommentNotFound) {
+				t.Fatalf("delete and reply errors = %v, want success then comment not found", errs)
+			}
+			rows, _, err := f.comments.List(t.Context(), f.ws, f.issue.Identifier)
+			if err != nil || len(rows) != 0 {
+				t.Fatalf("thread after delete then reply = %+v, %v", rows, err)
+			}
+		})
 	}
-	rows, _, err := f.comments.List(t.Context(), f.ws, f.issue.Identifier)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if errs[0] == nil {
-		var placeholder, reply bool
-		for _, row := range rows {
-			placeholder = placeholder || row.ID == root.ID && row.DeletedAt.Valid
-			reply = reply || row.Body == "Reply" && row.RootID.Valid && uuid.UUID(row.RootID.Bytes) == root.ID
-		}
-		if len(rows) != 2 || !placeholder || !reply {
-			t.Fatalf("race left invalid thread: %+v", rows)
-		}
-	} else if !errors.Is(errs[0], service.ErrCommentNotFound) || len(rows) != 0 {
-		t.Fatalf("reply error %v, rows %+v", errs[0], rows)
+}
+
+func TestCommentCreateRacesIssueDelete(t *testing.T) {
+	for _, order := range []string{"create first", "delete first"} {
+		t.Run(order, func(t *testing.T) {
+			f := newCommentFixture(t)
+			root := f.createComment(t, "Root", nil)
+			create := func(ctx context.Context) error {
+				_, err := f.comments.Create(ctx, f.ws, f.issue.Identifier, f.actor, service.CreateCommentInput{Body: "Reply", ReplyToID: &root.ID})
+				return err
+			}
+			remove := func(ctx context.Context) error {
+				return f.issues.Delete(ctx, f.ws, f.issue.Identifier, f.actor, "member")
+			}
+			// The root lock pauses a reply after it acquires the issue share lock.
+			// It pauses issue deletion during comment cleanup after the issue write lock.
+			if order == "create first" {
+				errs := f.queueBehindCommentLock(t, root.ID, create, remove)
+				if errs[0] != nil || errs[1] != nil {
+					t.Fatalf("create and delete errors = %v", errs)
+				}
+			} else {
+				errs := f.queueBehindCommentLock(t, root.ID, remove, create)
+				if errs[0] != nil || !errors.Is(errs[1], service.ErrIssueNotFound) {
+					t.Fatalf("delete and create errors = %v, want success then issue not found", errs)
+				}
+			}
+			var remaining int
+			err := f.pool.QueryRow(t.Context(), "SELECT count(*) FROM comments WHERE workspace_id=$1 AND issue_id=$2", f.ws, f.issue.ID).Scan(&remaining)
+			if err != nil || remaining != 0 {
+				t.Fatalf("deleted issue has %d comments, error %v", remaining, err)
+			}
+		})
 	}
 }
 
@@ -492,7 +536,7 @@ func TestLastTwoReplyDeletesRace(t *testing.T) {
 	first := f.createComment(t, "First", &root.ID)
 	second := f.createComment(t, "Second", &root.ID)
 	f.deleteComment(t, root.ID)
-	errs := f.raceOnRoot(t, root.ID,
+	errs := f.queueBehindCommentLock(t, root.ID,
 		func(ctx context.Context) error { return f.comments.Delete(ctx, f.ws, first.ID, f.actor, "member") },
 		func(ctx context.Context) error { return f.comments.Delete(ctx, f.ws, second.ID, f.actor, "member") },
 	)

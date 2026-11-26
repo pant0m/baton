@@ -87,9 +87,7 @@ func TestCommentWriteWithoutCSRFIs403(t *testing.T) {
 	} {
 		t.Run(tc.method, func(t *testing.T) {
 			resp, body := workspaceResourceRequest(t, f.client, f.server, f.ws, "", tc.method, tc.path, tc.body)
-			if resp.StatusCode != 403 {
-				t.Errorf("response = %d %s", resp.StatusCode, body)
-			}
+			assertStatusError(t, resp, body, 403, "csrf", "")
 		})
 	}
 }
@@ -128,6 +126,62 @@ func TestCommentCreateRejectsMalformedReplyID(t *testing.T) {
 	path, _ := f.create(t, `{"title":"Issue"}`)
 	resp, body := f.request(t, "POST", path+"/comments", `{"body":"Reply","reply_to_id":"not-a-uuid"}`)
 	assertStatusError(t, resp, body, 400, "validation", "reply_to_id")
+}
+
+func TestCommentAuthorizationAndReplyErrors(t *testing.T) {
+	f := newIssueFixture(t)
+	path, _ := f.create(t, `{"title":"Issue"}`)
+	other, _ := f.create(t, `{"title":"Other issue"}`)
+	root := f.write(t, "POST", path+"/comments", `{"body":"Root"}`, 201)
+	var id string
+	if err := json.Unmarshal(root["id"], &id); err != nil {
+		t.Fatal(err)
+	}
+	comment := "/api/comments/" + id
+	edit := `{"body":"Edit","revision":1}`
+	reply := fmt.Sprintf(`{"body":"Reply","reply_to_id":"%s"}`, id)
+	t.Run("non-author member", func(t *testing.T) {
+		member, _ := f.member(t, f.ws, "comment-non-author@x.com", "member")
+		want := `{"error":{"code":"forbidden","message":"only the comment author or a workspace admin can edit or delete this comment"}}`
+		for _, tc := range []struct{ method, body string }{{"PATCH", edit}, {"DELETE", ""}} {
+			resp, body := workspaceResourceRequest(t, member.client, member.server, member.ws, member.csrf, tc.method, comment, tc.body)
+			if resp.StatusCode != 403 || body != want {
+				t.Errorf("%s = %d %s, want 403 %s", tc.method, resp.StatusCode, body, want)
+			}
+		}
+	})
+	t.Run("wrong issue or unknown reply target", func(t *testing.T) {
+		resp, body := f.request(t, "POST", other+"/comments", reply)
+		assertStatusError(t, resp, body, 404, "not_found", "")
+		resp, body = f.request(t, "POST", path+"/comments", fmt.Sprintf(`{"body":"Reply","reply_to_id":"%s"}`, uuid.New()))
+		assertStatusError(t, resp, body, 404, "not_found", "")
+	})
+	t.Run("placeholder", func(t *testing.T) {
+		f.write(t, "POST", path+"/comments", reply, 201)
+		resp, body := workspaceResourceRequest(t, f.client, f.server, f.ws, f.csrf, "DELETE", comment, "")
+		if resp.StatusCode != 204 {
+			t.Fatalf("delete root = %d %s", resp.StatusCode, body)
+		}
+		resp, body = workspaceResourceRequest(t, f.client, f.server, f.ws, f.csrf, "PATCH", comment, edit)
+		assertStatusError(t, resp, body, 409, "comment_deleted", "")
+		resp, body = f.request(t, "POST", path+"/comments", reply)
+		assertStatusError(t, resp, body, 409, "comment_deleted", "")
+	})
+}
+
+func TestCommentMemberMentionValidationHidesWorkspaceMembership(t *testing.T) {
+	f := newIssueFixture(t)
+	path, _ := f.create(t, `{"title":"Issue"}`)
+	_, outsider := f.member(t, f.otherWorkspace(t), "comment-outsider@x.com", "member")
+	var responses []string
+	for _, id := range []uuid.UUID{outsider, uuid.New()} {
+		resp, body := f.request(t, "POST", path+"/comments", fmt.Sprintf(`{"body":"[@Member](mention://member/%s)"}`, id))
+		assertStatusError(t, resp, body, 400, "validation", "body")
+		responses = append(responses, body)
+	}
+	if responses[0] != responses[1] {
+		t.Errorf("validation response for outsider = %s, unknown = %s", responses[0], responses[1])
+	}
 }
 
 func TestCommentListTruncationHeader(t *testing.T) {
