@@ -94,6 +94,15 @@ func TestMoveIntoProjectRemapsMissingStatus(t *testing.T) {
 	}
 }
 
+func TestMoveIntoProjectFallsBackToTodoWithoutMatchingCategory(t *testing.T) {
+	f := newIssueFixture(t)
+	p, _ := f.projectWithWorkflow(t, replacementWorkflowBody)
+	path, _ := f.create(t, `{"title":"Issue","status_key":"in_progress"}`)
+	row := f.write(t, "PATCH", path, fmt.Sprintf(`{"project_id":"%s"}`, p), 200)
+	issueField(t, row, "status_key", `"todo"`)
+	issueField(t, row, "project_id", jsonString(p))
+}
+
 func TestExplicitStatusOnProjectChangeUsesTargetWorkflow(t *testing.T) {
 	f := newIssueFixture(t)
 	p, _ := f.projectWithWorkflow(t, replacementWorkflowBody)

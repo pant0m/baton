@@ -405,6 +405,77 @@ func TestIssuesAreWorkspaceScoped(t *testing.T) {
 	}
 }
 
+func TestIssuePatchRejectsAssigneeFromAnotherWorkspace(t *testing.T) {
+	f := newIssueFixture(t)
+	_, outsider := f.member(t, f.otherWorkspace(t), "issue-patch-outsider@x.com", "member")
+	path, _ := f.create(t, `{"title":"Issue"}`)
+	resp, body := f.request(t, "PATCH", path, fmt.Sprintf(`{"assignee":{"type":"member","id":"%s"}}`, outsider))
+	assertStatusError(t, resp, body, 400, "validation", "assignee")
+}
+
+func TestIssueProjectMustExistInItsWorkspace(t *testing.T) {
+	f := newIssueFixture(t)
+	other := f.projectFixture
+	other.ws = f.otherWorkspace(t)
+	foreignProject, _ := other.create(t, `{"name":"Foreign project"}`)
+	path, _ := f.create(t, `{"title":"Issue"}`)
+	unknownID := uuid.NewString()
+	for _, tc := range []struct{ method, path, input string }{
+		{"POST", "", `{"title":"Issue","project_id":"%s"}`},
+		{"PATCH", path, `{"project_id":"%s"}`},
+	} {
+		t.Run(tc.method, func(t *testing.T) {
+			resp, foreign := f.request(t, tc.method, tc.path, fmt.Sprintf(tc.input, foreignProject[1:]))
+			assertStatusError(t, resp, foreign, 400, "validation", "project_id")
+			resp, unknown := f.request(t, tc.method, tc.path, fmt.Sprintf(tc.input, unknownID))
+			assertStatusError(t, resp, unknown, 400, "validation", "project_id")
+			if foreign != unknown {
+				t.Errorf("foreign project = %s, unknown project = %s", foreign, unknown)
+			}
+		})
+	}
+}
+
+func TestIssueIdentifierIsScopedWhenWorkspacePrefixesCollide(t *testing.T) {
+	f := newIssueFixture(t)
+	other := f
+	other.ws = f.otherWorkspace(t)
+	if _, err := f.server.Pool.Exec(t.Context(), "UPDATE workspaces SET issue_prefix='ACM' WHERE id=$1", other.ws); err != nil {
+		t.Fatal(err)
+	}
+	_, first := f.create(t, `{"title":"First workspace"}`)
+	_, second := other.create(t, `{"title":"Second workspace"}`)
+
+	for _, tc := range []struct {
+		workspace issueFixture
+		issue     map[string]json.RawMessage
+	}{{f, first}, {other, second}} {
+		row := tc.workspace.write(t, "GET", "/ACM-1", "", 200)
+		issueField(t, row, "identifier", `"ACM-1"`)
+		issueField(t, row, "id", string(tc.issue["id"]))
+	}
+}
+
+func TestIssueListRejectsForeignAndMalformedCursors(t *testing.T) {
+	f := newIssueFixture(t)
+	other := f
+	other.ws = f.otherWorkspace(t)
+	f.create(t, `{"title":"First source issue"}`)
+	f.create(t, `{"title":"Second source issue"}`)
+	other.create(t, `{"title":"First destination issue"}`)
+	other.create(t, `{"title":"Second destination issue"}`)
+	const query = "?sort=number&limit=1"
+	_, next := f.list(t, query)
+	if next == nil {
+		t.Fatal("source workspace did not return a next cursor")
+	}
+	resp, body := other.request(t, "GET", query+"&cursor="+url.QueryEscape(*next), "")
+	assertStatusError(t, resp, body, 400, "validation", "cursor")
+
+	resp, body = f.request(t, "GET", query+"&cursor=%21", "")
+	assertStatusError(t, resp, body, 400, "validation", "cursor")
+}
+
 func TestListFiltersAndSorts(t *testing.T) {
 	f := newIssueFixture(t)
 	p, _ := f.projectFixture.create(t, `{"name":"Project"}`)
@@ -432,6 +503,10 @@ func TestListFiltersAndSorts(t *testing.T) {
 	for _, field := range []string{"status_key", "project_id", "parent_id", "assignee", "priority", "sort", "order", "limit", "cursor"} {
 		resp, body := f.request(t, "GET", "?"+field+"=invalid", "")
 		assertStatusError(t, resp, body, 400, "validation", field)
+	}
+	for _, limit := range []string{"0", "201"} {
+		resp, body := f.request(t, "GET", "?limit="+limit, "")
+		assertStatusError(t, resp, body, 400, "validation", "limit")
 	}
 	for _, query := range []string{"?q=%00", "?q=%FF"} {
 		resp, body := f.request(t, "GET", query, "")
@@ -518,10 +593,12 @@ func TestChildTakesParentProjectOnceAtCreate(t *testing.T) {
 	parent, _ := f.create(t, fmt.Sprintf(`{"title":"Parent","project_id":"%s"}`, p[1:]))
 	child, row := f.create(t, fmt.Sprintf(`{"title":"Child","parent_id":"%s","status_key":"cancelled"}`, parent[1:]))
 	issueField(t, row, "project_id", jsonString(p[1:]))
-	_, explicit := f.create(t, fmt.Sprintf(`{"title":"Unassigned","parent_id":"%s","project_id":null}`, parent[1:]))
+	unassigned, explicit := f.create(t, fmt.Sprintf(`{"title":"Unassigned","parent_id":"%s","project_id":null}`, parent[1:]))
+	issueField(t, explicit, "parent_id", jsonString(parent[1:]))
 	issueField(t, explicit, "project_id", "null")
 	f.write(t, "PATCH", parent, `{"project_id":null}`, 200)
 	issueField(t, f.write(t, "GET", child, "", 200), "project_id", jsonString(p[1:]))
+	issueField(t, f.write(t, "GET", unassigned, "", 200), "project_id", "null")
 	parentRow := f.write(t, "GET", parent, "", 200)
 	issueField(t, parentRow, "sub_issue_count", "2")
 	issueField(t, parentRow, "sub_issue_done_count", "1")

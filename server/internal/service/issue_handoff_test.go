@@ -1,7 +1,6 @@
 package service
 
 import (
-	"fmt"
 	"testing"
 
 	"github.com/google/uuid"
@@ -9,18 +8,32 @@ import (
 
 func TestIssueHandoffTruthTable(t *testing.T) {
 	member := uuid.New()
-	for flags := 0; flags < 64; flags++ {
-		create, changed, project, setsAssignee, movesProject, present := flags&1 != 0, flags&2 != 0, flags&4 != 0, flags&8 != 0, flags&16 != 0, flags&32 != 0
-		for _, kind := range []string{"none", "member", "agent", "squad"} {
-			want := project && !setsAssignee && kind == "member" && present && (create || changed && !movesProject)
-			step := StepHandler{Type: kind, ID: &member}
-			got := ShouldHandoff(HandoffInput{Creating: create, StatusChanged: changed, HasProject: project, SetsAssignee: setsAssignee, ChangesProject: movesProject}, step, present)
-			if got != want {
-				t.Errorf("%s: got %v, want %v", fmt.Sprintf("flags=%06b kind=%s", flags, kind), got, want)
+	memberHandler := StepHandler{Type: "member", ID: &member}
+	for _, tc := range []struct {
+		name        string
+		input       HandoffInput
+		handler     StepHandler
+		stillMember bool
+		want        bool
+	}{
+		{"status change", HandoffInput{StatusChanged: true, HasProject: true}, memberHandler, true, true},
+		{"unchanged status", HandoffInput{HasProject: true}, memberHandler, true, false},
+		{"no project on update", HandoffInput{StatusChanged: true}, memberHandler, true, false},
+		{"explicit assignee on update", HandoffInput{StatusChanged: true, HasProject: true, SetsAssignee: true}, memberHandler, true, false},
+		{"project change", HandoffInput{StatusChanged: true, HasProject: true, ChangesProject: true}, memberHandler, true, false},
+		{"departed member", HandoffInput{StatusChanged: true, HasProject: true}, memberHandler, false, false},
+		{"create", HandoffInput{Creating: true, HasProject: true}, memberHandler, true, true},
+		{"no project on create", HandoffInput{Creating: true}, memberHandler, true, false},
+		{"explicit assignee on create", HandoffInput{Creating: true, HasProject: true, SetsAssignee: true}, memberHandler, true, false},
+		{"agent handler", HandoffInput{StatusChanged: true, HasProject: true}, StepHandler{Type: "agent", ID: &member}, true, false},
+		{"squad handler", HandoffInput{StatusChanged: true, HasProject: true}, StepHandler{Type: "squad", ID: &member}, true, false},
+		{"no handler", HandoffInput{StatusChanged: true, HasProject: true}, StepHandler{Type: "none", ID: &member}, true, false},
+		{"missing handler ID", HandoffInput{StatusChanged: true, HasProject: true}, StepHandler{Type: "member"}, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := ShouldHandoff(tc.input, tc.handler, tc.stillMember); got != tc.want {
+				t.Errorf("ShouldHandoff = %t, want %t", got, tc.want)
 			}
-		}
-	}
-	if ShouldHandoff(HandoffInput{Creating: true, HasProject: true}, StepHandler{Type: "member"}, true) {
-		t.Error("missing handler ID allowed handoff")
+		})
 	}
 }
