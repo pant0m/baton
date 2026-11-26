@@ -46,10 +46,11 @@ type IssueInput struct {
 	Assignee                                *Actor
 	SetAssignee                             bool
 	// A nil pointer leaves the field alone. An invalid value clears it.
-	ProjectID, ParentID      *pgtype.UUID
-	StartDate, DueDate       *pgtype.Date
-	Revision                 *int32
-	Position                 *float64
+	ProjectID, ParentID *pgtype.UUID
+	StartDate, DueDate  *pgtype.Date
+	Revision            *int32
+	Position            *float64
+	// DescriptionAttachmentIDs replaces the set and requires Revision when non-nil.
 	DescriptionAttachmentIDs []uuid.UUID
 }
 
@@ -205,6 +206,9 @@ func (s *IssueService) Update(ctx context.Context, wsID uuid.UUID, ref string, i
 	if err := validateIssueInput(&in); err != nil {
 		return Issue{}, err
 	}
+	if in.DescriptionAttachmentIDs != nil && in.Revision == nil {
+		return Issue{}, ErrValidation{Field: "revision", Message: "revision is required for description attachments"}
+	}
 	changesPlacement := func(row db.Issue) bool {
 		return (in.StatusKey != nil && *in.StatusKey != row.StatusKey) ||
 			(in.ProjectID != nil && *in.ProjectID != row.ProjectID)
@@ -250,7 +254,7 @@ func (s *IssueService) Update(ctx context.Context, wsID uuid.UUID, ref string, i
 			return errIssuePlacementChanged
 		}
 		if in.Revision != nil && *in.Revision != row.Revision &&
-			((in.Title != nil && *in.Title != row.Title) || (in.Description != nil && *in.Description != row.Description)) {
+			(in.DescriptionAttachmentIDs != nil || (in.Title != nil && *in.Title != row.Title) || (in.Description != nil && *in.Description != row.Description)) {
 			return ErrStaleRevision{Title: row.Title, Description: row.Description, Revision: row.Revision}
 		}
 		if err := validateIssueAssignee(ctx, q, wsID, in.Assignee); err != nil {
@@ -278,11 +282,22 @@ func (s *IssueService) Update(ctx context.Context, wsID uuid.UUID, ref string, i
 		if err != nil {
 			return err
 		}
+		updatedAt := s.now()
+		var attachmentsChanged bool
+		if in.DescriptionAttachmentIDs != nil {
+			attachmentsChanged, err = bindAttachments(ctx, q, wsID, row.ID, pgtype.UUID{}, actor, in.DescriptionAttachmentIDs, updatedAt)
+			if err != nil {
+				return err
+			}
+			if !attachmentsChanged && row == before {
+				updatedAt = row.UpdatedAt
+			}
+		}
 		updated, err := q.UpdateIssue(ctx, db.UpdateIssueParams{
 			WorkspaceID: wsID, ID: row.ID, Title: row.Title, Description: row.Description,
 			StatusKey: row.StatusKey, Priority: row.Priority, AssigneeType: row.AssigneeType, AssigneeID: row.AssigneeID,
 			ProjectID: row.ProjectID, ParentID: row.ParentID, StartDate: row.StartDate, DueDate: row.DueDate,
-			Position: row.Position, UpdatedAt: s.now(),
+			Position: row.Position, UpdatedAt: updatedAt, AttachmentsChanged: attachmentsChanged,
 		})
 		if err != nil {
 			return fmt.Errorf("update issue: %w", err)
@@ -293,11 +308,6 @@ func (s *IssueService) Update(ctx context.Context, wsID uuid.UUID, ref string, i
 		}
 		if err := RecordIssueActivities(ctx, q, actor, &before, updated, change); err != nil {
 			return err
-		}
-		if in.DescriptionAttachmentIDs != nil {
-			if err := bindAttachments(ctx, q, wsID, updated.ID, pgtype.UUID{}, actor, in.DescriptionAttachmentIDs, updated.UpdatedAt); err != nil {
-				return err
-			}
 		}
 		issue, err = readIssueDetails(ctx, q, workspace.IssuePrefix, updated)
 		if err != nil {

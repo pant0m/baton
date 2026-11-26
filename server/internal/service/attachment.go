@@ -208,11 +208,12 @@ func AttachmentIDsError(field string) ErrValidation {
 }
 
 func (s *AttachmentService) BindCommentAttachments(ctx context.Context, tx pgx.Tx, comment Comment, ids []uuid.UUID) error {
-	return bindAttachments(ctx, s.queries.WithTx(tx), comment.WorkspaceID, comment.IssueID, issueUUID(comment.ID),
+	_, err := bindAttachments(ctx, s.queries.WithTx(tx), comment.WorkspaceID, comment.IssueID, issueUUID(comment.ID),
 		Actor{Type: comment.AuthorType, ID: comment.AuthorID}, ids, comment.CreatedAt)
+	return err
 }
 
-func bindAttachments(ctx context.Context, q *db.Queries, wsID, issueID uuid.UUID, commentID pgtype.UUID, actor Actor, ids []uuid.UUID, now time.Time) error {
+func bindAttachments(ctx context.Context, q *db.Queries, wsID, issueID uuid.UUID, commentID pgtype.UUID, actor Actor, ids []uuid.UUID, now time.Time) (bool, error) {
 	field, limit := "attachment_ids", commentAttachmentLimit
 	var descriptionIssueID pgtype.UUID
 	if !commentID.Valid {
@@ -220,19 +221,19 @@ func bindAttachments(ctx context.Context, q *db.Queries, wsID, issueID uuid.UUID
 		descriptionIssueID = issueUUID(issueID)
 	}
 	if len(ids) > limit {
-		return AttachmentIDsError(field)
+		return false, AttachmentIDsError(field)
 	}
 	requested := make(map[uuid.UUID]struct{}, len(ids))
 	for _, id := range ids {
 		if _, duplicate := requested[id]; duplicate {
-			return AttachmentIDsError(field)
+			return false, AttachmentIDsError(field)
 		}
 		requested[id] = struct{}{}
 	}
 
 	rows, err := lockAttachments(ctx, q, wsID, ids, descriptionIssueID)
 	if err != nil {
-		return err
+		return false, err
 	}
 	bind := make([]uuid.UUID, 0, len(ids))
 	var remove []uuid.UUID
@@ -246,27 +247,29 @@ func bindAttachments(ctx context.Context, q *db.Queries, wsID, issueID uuid.UUID
 			delete(requested, row.ID)
 		case wanted:
 			if row.IssueID.Valid || row.Size == 0 || row.UploaderType != actor.Type || row.UploaderID != actor.ID {
-				return AttachmentIDsError(field)
+				return false, AttachmentIDsError(field)
 			}
 			bind = append(bind, row.ID)
 			delete(requested, row.ID)
 		}
 	}
 	if len(requested) > 0 {
-		return AttachmentIDsError(field)
+		return false, AttachmentIDsError(field)
 	}
 	if len(bind) > 0 {
 		if err := q.BindAttachments(ctx, db.BindAttachmentsParams{
 			WorkspaceID: wsID, IssueID: issueUUID(issueID), CommentID: commentID, Ids: bind,
 			BoundAt: pgtype.Timestamptz{Time: now, Valid: true},
 		}); err != nil {
-			return fmt.Errorf("bind attachment rows: %w", err)
+			return false, fmt.Errorf("bind attachment rows: %w", err)
 		}
 	}
 	if len(remove) > 0 {
-		return queueAttachmentFiles(ctx, q, db.DeleteAttachmentsAndQueueFilesParams{WorkspaceID: wsID, Ids: remove, CreatedAt: now})
+		if err := queueAttachmentFiles(ctx, q, db.DeleteAttachmentsAndQueueFilesParams{WorkspaceID: wsID, Ids: remove, CreatedAt: now}); err != nil {
+			return false, err
+		}
 	}
-	return nil
+	return len(bind) > 0 || len(remove) > 0, nil
 }
 
 func lockAttachments(ctx context.Context, q *db.Queries, wsID uuid.UUID, ids []uuid.UUID, descriptionIssueID pgtype.UUID) ([]db.Attachment, error) {

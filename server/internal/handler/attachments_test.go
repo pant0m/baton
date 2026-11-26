@@ -215,7 +215,7 @@ func TestBindToCommentOnCreate(t *testing.T) {
 	f := newIssueFixture(t)
 	path, _ := f.create(t, `{"title":"Issue"}`)
 	description := uploadAttachment(t, f.projectFixture, "description.txt", []byte("description"))
-	f.write(t, "PATCH", path, fmt.Sprintf(`{"description_attachment_ids":["%s"]}`, description), 200)
+	f.write(t, "PATCH", path, fmt.Sprintf(`{"revision":1,"description_attachment_ids":["%s"]}`, description), 200)
 	f.server.Clock.Advance(time.Second)
 	id := uploadAttachment(t, f.projectFixture, "comment.txt", []byte("contents"))
 	comment := f.write(t, "POST", path+"/comments", fmt.Sprintf(`{"body":"Comment","attachment_ids":["%s"]}`, id), 201)
@@ -250,7 +250,7 @@ func TestBindDescriptionReplacesTheSet(t *testing.T) {
 	if _, err := hold.Exec(t.Context(), "SELECT id FROM workspaces WHERE id = $1 FOR UPDATE", f.ws); err != nil {
 		t.Fatal(err)
 	}
-	first := f.write(t, "PATCH", path, fmt.Sprintf(`{"description_attachment_ids":["%s","%s"]}`, keep, old), 200)
+	first := f.write(t, "PATCH", path, fmt.Sprintf(`{"revision":%s,"description_attachment_ids":["%s","%s"]}`, issue["revision"], keep, old), 200)
 	checkAttachmentIDs(t, first["attachments"], old, keep)
 	if err := hold.Rollback(t.Context()); err != nil {
 		t.Fatal(err)
@@ -259,11 +259,11 @@ func TestBindDescriptionReplacesTheSet(t *testing.T) {
 	newID := uploadAttachment(t, f.projectFixture, "new.txt", []byte("new"))
 	editor, _ := f.member(t, f.ws, "attachment-editor@x.com", "member")
 	// An editor can retain existing description attachments uploaded by someone else.
-	retained := issueFixture{editor}.write(t, "PATCH", path, fmt.Sprintf(`{"description_attachment_ids":["%s"]}`, keep), 200)
+	retained := issueFixture{editor}.write(t, "PATCH", path, fmt.Sprintf(`{"revision":%s,"description_attachment_ids":["%s"]}`, first["revision"], keep), 200)
 	checkAttachmentIDs(t, retained["attachments"], keep)
-	second := f.write(t, "PATCH", path, fmt.Sprintf(`{"description_attachment_ids":["%s","%s"]}`, newID, keep), 200)
+	second := f.write(t, "PATCH", path, fmt.Sprintf(`{"revision":%s,"description_attachment_ids":["%s","%s"]}`, retained["revision"], newID, keep), 200)
 	checkAttachmentIDs(t, second["attachments"], keep, newID)
-	issueField(t, second, "revision", string(issue["revision"]))
+	issueField(t, second, "revision", "4")
 	f.assertActivities(t, path, issue, "", "")
 	patched := f.write(t, "PATCH", path, `{}`, 200)
 	checkAttachmentIDs(t, patched["attachments"], keep, newID)
@@ -283,11 +283,62 @@ func TestBindDescriptionReplacesTheSet(t *testing.T) {
 	drainAttachments(t, f.projectFixture)
 	checkAttachmentFile(t, f.projectFixture, old, false)
 	checkAttachmentFile(t, f.projectFixture, keep, true)
-	cleared := f.write(t, "PATCH", path, `{"description_attachment_ids":[]}`, 200)
+	cleared := f.write(t, "PATCH", path, fmt.Sprintf(`{"revision":%s,"description_attachment_ids":[]}`, second["revision"]), 200)
 	checkAttachmentIDs(t, cleared["attachments"])
 	drainAttachments(t, f.projectFixture)
 	checkAttachmentFile(t, f.projectFixture, keep, false)
 	checkAttachmentFile(t, f.projectFixture, newID, false)
+}
+
+func TestDescriptionAttachmentRevision(t *testing.T) {
+	f := newIssueFixture(t)
+	path, initial := f.create(t, `{"title":"Issue","description":"Initial"}`)
+	editor, _ := f.member(t, f.ws, "stale-attachment-editor@x.com", "member")
+	other := issueFixture{editor}
+	x := uploadAttachment(t, f.projectFixture, "x.txt", []byte("X"))
+	y := uploadAttachment(t, editor, "y.txt", []byte("Y"))
+
+	resp, body := f.request(t, "PATCH", path, fmt.Sprintf(`{"description_attachment_ids":[%q]}`, x))
+	assertStatusError(t, resp, body, 400, "validation", "revision")
+	request := fmt.Sprintf(`{"revision":%s,"description_attachment_ids":[%q]}`, initial["revision"], x)
+	first := f.write(t, "PATCH", path, request, 200)
+	issueField(t, first, "revision", "2")
+	checkAttachmentIDs(t, first["attachments"], x)
+
+	for _, id := range []string{y, x} {
+		resp, body = other.request(t, "PATCH", path,
+			fmt.Sprintf(`{"revision":%s,"description_attachment_ids":[%q]}`, initial["revision"], id))
+		assertStatusError(t, resp, body, 409, "stale_revision", "")
+		var conflict struct {
+			Error struct {
+				Current map[string]json.RawMessage
+			}
+		}
+		if err := json.Unmarshal([]byte(body), &conflict); err != nil {
+			t.Fatal(err)
+		}
+		assertWorkflowKeys(t, conflict.Error.Current, "title", "description", "revision")
+		for _, field := range []string{"title", "description", "revision"} {
+			issueField(t, conflict.Error.Current, field, string(first[field]))
+		}
+	}
+	checkAttachmentIDs(t, f.write(t, "GET", path, "", 200)["attachments"], x)
+	drainAttachments(t, f.projectFixture)
+	checkAttachmentFile(t, f.projectFixture, x, true)
+
+	f.server.Clock.Advance(time.Second)
+	same := f.write(t, "PATCH", path,
+		fmt.Sprintf(`{"revision":%s,"description_attachment_ids":[%q]}`, first["revision"], x), 200)
+	issueField(t, same, "revision", string(first["revision"]))
+	issueField(t, same, "updated_at", string(first["updated_at"]))
+	checkAttachmentIDs(t, same["attachments"], x)
+	f.assertActivities(t, path, initial, "", "")
+
+	combined := other.write(t, "PATCH", path,
+		fmt.Sprintf(`{"revision":%s,"description":"Updated","description_attachment_ids":[%q]}`, same["revision"], y), 200)
+	issueField(t, combined, "revision", "3")
+	issueField(t, combined, "description", `"Updated"`)
+	checkAttachmentIDs(t, combined["attachments"], y)
 }
 
 func TestCannotBindSomeoneElsesOrOtherWorkspaceOrAlreadyBound(t *testing.T) {
@@ -307,7 +358,7 @@ func TestCannotBindSomeoneElsesOrOtherWorkspaceOrAlreadyBound(t *testing.T) {
 		limit                         int
 	}{
 		{"attachment_ids", "POST", "/comments", `"body":"Rejected",`, 20},
-		{"description_attachment_ids", "PATCH", "", `"title":"Rejected",`, 50},
+		{"description_attachment_ids", "PATCH", "", `"title":"Rejected","revision":1,`, 50},
 	} {
 		t.Run(target.field, func(t *testing.T) {
 			tooMany := make([]string, target.limit+1)
@@ -574,7 +625,7 @@ func TestDeletingCommentOrIssueRemovesFiles(t *testing.T) {
 	replyFile := uploadAttachment(t, f.projectFixture, "reply.txt", []byte("reply"))
 	f.write(t, "POST", path+"/comments", fmt.Sprintf(`{"body":"Reply","reply_to_id":%s,"attachment_ids":["%s"]}`, root["id"], replyFile), 201)
 	descriptionFile := uploadAttachment(t, f.projectFixture, "description.txt", []byte("description"))
-	f.write(t, "PATCH", path, fmt.Sprintf(`{"description_attachment_ids":["%s"]}`, descriptionFile), 200)
+	f.write(t, "PATCH", path, fmt.Sprintf(`{"revision":1,"description_attachment_ids":["%s"]}`, descriptionFile), 200)
 	rootPath := "/api/comments/" + strings.Trim(string(root["id"]), "\"")
 	resp, body := workspaceResourceRequest(t, f.client, f.server, f.ws, f.csrf, "DELETE", rootPath, "")
 	if resp.StatusCode != 204 {

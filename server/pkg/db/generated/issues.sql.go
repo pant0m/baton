@@ -930,27 +930,28 @@ UPDATE issues
 SET title = $1, description = $2, status_key = $3, priority = $4,
     assignee_type = $5, assignee_id = $6, project_id = $7,
     parent_id = $8, start_date = $9, due_date = $10, position = $11,
-    revision = revision + CASE WHEN title <> $1 OR description <> $2 THEN 1 ELSE 0 END,
-    updated_at = $12
-WHERE workspace_id = $13 AND id = $14
+    revision = revision + CASE WHEN title <> $1 OR description <> $2 OR $12::boolean THEN 1 ELSE 0 END,
+    updated_at = $13
+WHERE workspace_id = $14 AND id = $15
 RETURNING id, workspace_id, number, title, description, status_key, priority, assignee_type, assignee_id, creator_type, creator_id, project_id, parent_id, start_date, due_date, position, revision, created_at, updated_at
 `
 
 type UpdateIssueParams struct {
-	Title        string      `json:"title"`
-	Description  string      `json:"description"`
-	StatusKey    string      `json:"status_key"`
-	Priority     string      `json:"priority"`
-	AssigneeType pgtype.Text `json:"assignee_type"`
-	AssigneeID   pgtype.UUID `json:"assignee_id"`
-	ProjectID    pgtype.UUID `json:"project_id"`
-	ParentID     pgtype.UUID `json:"parent_id"`
-	StartDate    pgtype.Date `json:"start_date"`
-	DueDate      pgtype.Date `json:"due_date"`
-	Position     float64     `json:"position"`
-	UpdatedAt    time.Time   `json:"updated_at"`
-	WorkspaceID  uuid.UUID   `json:"workspace_id"`
-	ID           uuid.UUID   `json:"id"`
+	Title              string      `json:"title"`
+	Description        string      `json:"description"`
+	StatusKey          string      `json:"status_key"`
+	Priority           string      `json:"priority"`
+	AssigneeType       pgtype.Text `json:"assignee_type"`
+	AssigneeID         pgtype.UUID `json:"assignee_id"`
+	ProjectID          pgtype.UUID `json:"project_id"`
+	ParentID           pgtype.UUID `json:"parent_id"`
+	StartDate          pgtype.Date `json:"start_date"`
+	DueDate            pgtype.Date `json:"due_date"`
+	Position           float64     `json:"position"`
+	AttachmentsChanged bool        `json:"attachments_changed"`
+	UpdatedAt          time.Time   `json:"updated_at"`
+	WorkspaceID        uuid.UUID   `json:"workspace_id"`
+	ID                 uuid.UUID   `json:"id"`
 }
 
 func (q *Queries) UpdateIssue(ctx context.Context, arg UpdateIssueParams) (Issue, error) {
@@ -966,6 +967,7 @@ func (q *Queries) UpdateIssue(ctx context.Context, arg UpdateIssueParams) (Issue
 		arg.StartDate,
 		arg.DueDate,
 		arg.Position,
+		arg.AttachmentsChanged,
 		arg.UpdatedAt,
 		arg.WorkspaceID,
 		arg.ID,

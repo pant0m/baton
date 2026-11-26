@@ -24,6 +24,8 @@ openssl rand -hex 32
 附件保存在 `BATON_STORAGE_DIR` 指定的目录，默认是服务端启动目录下的 `./data/storage`。请将该目录与 PostgreSQL 数据库一起备份。
 单个附件的大小上限默认为 25 MiB，可以通过 `BATON_MAX_UPLOAD_MB` 设置为 1 到 1024 MiB。
 
+通过 `PATCH /api/issues/{issue}` 替换描述附件时，需在 `description_attachment_ids` 之外提交当前 `revision`。版本已过期时，接口返回 `409 stale_revision`。附件集合、标题或描述有实际改动时，同一次请求只增加一次版本号。
+
 运行 `make status` 可查看本地服务状态。用完后运行 `make down` 停止本次开发环境启动的进程。
 
 在 `.env` 中设置 `BATON_DEV_VERIFICATION_CODE` 才会启用固定验证码。示例配置已将它设为 `888888`。启用后，任何能打开登录页面的人都能以任意邮箱身份登录，因此 `BATON_HOST` 和 `BATON_APP_URL` 都必须使用回环主机名。删除该设置后，开发模式会生成随机验证码，并写入服务端日志。
