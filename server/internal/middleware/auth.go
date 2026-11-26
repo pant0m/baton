@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -23,17 +24,23 @@ const (
 	SessionCookieName = "baton_session"
 	CSRFCookieName    = "baton_csrf"
 	cookieAuth        = "cookie"
+	tokenAuth         = "token"
+	tokenTouchTimeout = 250 * time.Millisecond
 )
+
+var accessTokenPattern = regexp.MustCompile(`^bat_[0-9a-f]{40}$`)
 
 type authContextKey struct{}
 
 type identity struct {
 	user   db.User
 	method string
+	token  db.AccessToken
 }
 
 type Deps struct {
 	Account *service.AccountService
+	Tokens  *service.TokenService
 	Config  config.Config
 	Now     func() time.Time
 	Logger  *slog.Logger
@@ -49,9 +56,18 @@ func AuthMethodFrom(ctx context.Context) string {
 	return authenticated.method
 }
 
+func AccessTokenFrom(ctx context.Context) (db.AccessToken, bool) {
+	authenticated, _ := ctx.Value(authContextKey{}).(identity)
+	return authenticated.token, authenticated.method == tokenAuth
+}
+
 func RequireUser(deps Deps) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if authorization := r.Header.Values("Authorization"); len(authorization) != 0 {
+				deps.requireToken(w, r, next, authorization)
+				return
+			}
 			cookie, err := r.Cookie(SessionCookieName)
 			if err != nil {
 				httpresponse.Error(w, http.StatusUnauthorized, "unauthorized", "unauthorized", "")
@@ -99,6 +115,50 @@ func RequireUser(deps Deps) func(http.Handler) http.Handler {
 			next.ServeHTTP(w, r.WithContext(ctx))
 		})
 	}
+}
+
+func (deps Deps) requireToken(w http.ResponseWriter, r *http.Request, next http.Handler, authorization []string) {
+	scheme, plain, _ := strings.Cut(authorization[0], " ")
+	plain = strings.TrimLeft(plain, " ")
+	if len(authorization) != 1 || !strings.EqualFold(scheme, "Bearer") || !accessTokenPattern.MatchString(plain) {
+		httpresponse.Error(w, http.StatusUnauthorized, "unauthorized", "unauthorized", "")
+		return
+	}
+
+	token, err := deps.Tokens.GetUsable(r.Context(), auth.HashAccessToken(plain), deps.Now())
+	if err != nil {
+		deps.tokenAuthError(w, err)
+		return
+	}
+	user, err := deps.Account.GetUserByID(r.Context(), token.UserID)
+	if err != nil {
+		deps.tokenAuthError(w, err)
+		return
+	}
+
+	// Join the concurrent touch before returning so server shutdown can safely close the pool.
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		ctx, cancel := context.WithTimeout(context.Background(), tokenTouchTimeout)
+		defer cancel()
+		if err := deps.Tokens.Touch(ctx, token.ID); err != nil {
+			deps.Logger.Warn("update access token last used time", "error", err)
+		}
+	}()
+	defer func() { <-done }()
+
+	ctx := context.WithValue(r.Context(), authContextKey{}, identity{user: user, method: tokenAuth, token: token})
+	next.ServeHTTP(w, r.WithContext(ctx))
+}
+
+func (deps Deps) tokenAuthError(w http.ResponseWriter, err error) {
+	if errors.Is(err, pgx.ErrNoRows) {
+		httpresponse.Error(w, http.StatusUnauthorized, "unauthorized", "unauthorized", "")
+		return
+	}
+	deps.Logger.Error("authenticate access token", "error", err)
+	httpresponse.Error(w, http.StatusInternalServerError, "internal", "internal error", "")
 }
 
 func SetAuthCookie(w http.ResponseWriter, cfg config.Config, name, value string, now time.Time) {

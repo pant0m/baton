@@ -274,3 +274,22 @@ func TestLatestUsableVerificationCode(t *testing.T) {
 		requireNoRows(t, err, "email with only invalidated codes")
 	})
 }
+
+func TestExtendAccessTokenKeepsLaterExpiry(t *testing.T) {
+	q := db.New(testutil.NewDB(t))
+	user := createUser(t, q, "owner@example.com")
+	token := createToken(t, q, user.ID, "hash-renewed", timestamp(now.Add(time.Hour)))
+
+	later := now.Add(90 * 24 * time.Hour)
+	for _, expiry := range []time.Time{later, later.Add(-time.Second)} {
+		got, err := q.ExtendAccessToken(t.Context(), db.ExtendAccessTokenParams{
+			ID: token.ID, ExpiresAt: timestamp(expiry),
+		})
+		if err != nil {
+			t.Fatalf("extend access token: %v", err)
+		}
+		if !got.ExpiresAt.Valid || !got.ExpiresAt.Time.Equal(later) {
+			t.Fatalf("expires_at = %v, want %v", got.ExpiresAt, later)
+		}
+	}
+}

@@ -27,6 +27,7 @@ type Handler struct {
 	deps       Deps
 	account    *service.AccountService
 	workspaces *service.WorkspaceService
+	tokens     *service.TokenService
 }
 
 func New(deps Deps) *Handler {
@@ -34,6 +35,7 @@ func New(deps Deps) *Handler {
 		deps:       deps,
 		account:    service.NewAccountService(deps.Pool, deps.Queries, deps.Config, deps.Now, deps.Logger),
 		workspaces: service.NewWorkspaceService(deps.Pool, deps.Queries),
+		tokens:     service.NewTokenService(deps.Queries, deps.Now),
 	}
 }
 
@@ -52,6 +54,7 @@ func (h *Handler) Routes() http.Handler {
 	router.Group(func(protected chi.Router) {
 		protected.Use(middleware.RequireUser(middleware.Deps{
 			Account: h.account,
+			Tokens:  h.tokens,
 			Config:  h.deps.Config,
 			Now:     h.deps.Now,
 			Logger:  h.deps.Logger,
@@ -59,6 +62,10 @@ func (h *Handler) Routes() http.Handler {
 		protected.Post("/api/auth/logout", h.logout)
 		protected.Get("/api/me", h.getMe)
 		protected.Patch("/api/me", h.updateMe)
+		protected.Post("/api/tokens", h.createToken)
+		protected.Get("/api/tokens", h.listTokens)
+		protected.Delete("/api/tokens/{id}", h.revokeToken)
+		protected.Post("/api/tokens/renew", h.renewToken)
 		protected.Post("/api/workspaces", h.createWorkspace)
 		protected.Group(func(scoped chi.Router) {
 			scoped.Use(middleware.RequireWorkspace(middleware.WorkspaceDeps{

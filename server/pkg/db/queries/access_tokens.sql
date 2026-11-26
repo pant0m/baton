@@ -29,6 +29,6 @@ WHERE id = $1;
 
 -- name: ExtendAccessToken :one
 UPDATE access_tokens
-SET expires_at = $2
+SET expires_at = GREATEST(expires_at, sqlc.narg(expires_at)::timestamptz)
 WHERE id = $1
 RETURNING *;
