@@ -20,12 +20,13 @@ type DraftFile = {
   error?: string;
 };
 
-export function DraftUploads({ issueId, files, onChange, insert, removeLink, disabled }: {
+export function DraftUploads({ issueId, files, onChange, insert, removeLink, onRemoveStoredAttachment, disabled }: {
   issueId: string;
   files: DraftFile[];
   onChange: React.Dispatch<React.SetStateAction<DraftFile[]>>;
   insert: (text: string) => void;
   removeLink: (text: string) => void;
+  onRemoveStoredAttachment?: (id: string) => void;
   disabled: boolean;
 }) {
   const api = useApi();
@@ -78,7 +79,10 @@ export function DraftUploads({ issueId, files, onChange, insert, removeLink, dis
         return;
       }
     }
-    if (row.attachment) removeLink(markdownLink(row.attachment));
+    if (row.attachment) {
+      if (!row.file) onRemoveStoredAttachment?.(row.attachment.id);
+      removeLink(markdownLink(row.attachment));
+    }
     removeRow(row.key);
   }
 

@@ -147,7 +147,7 @@ test("opening by UUID replaces the URL with the identifier and missing issues li
   expect((await screen.findByRole("link", { name: t("issueBackToList") })).getAttribute("href")).toBe("/acme-inc/issues");
 });
 
-test.each(["title", "description", "body"] as const)("%s conflict compares versions and overwrites with the current revision", async field => {
+test.each(["title", "body"] as const)("%s conflict compares versions and overwrites with the current revision", async field => {
   const { writes } = mount({ respond: ({ method, body }) => method === "PATCH" && JSON.stringify(body).includes('"revision":1')
     ? stale(field === "body" ? { body: "Remote text", revision: 2 } :
       { title: "Remote text", description: "Remote text", revision: 2 }) : undefined });
@@ -157,9 +157,58 @@ test.each(["title", "description", "body"] as const)("%s conflict compares versi
   expect(within(dialog).getByText("My text")).toBeTruthy();
   click(t("issueOverwrite"));
   await waitFor(() => expect(writes.at(-1)?.body).toEqual({
-    [field]: "My text", revision: 2, ...(field === "description" ? { description_attachment_ids: [fileId] } : {}),
+    [field]: "My text", revision: 2,
   }));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+});
+
+const remoteFile = { ...file, id: "12345678-dddd-4ddd-addd-123456789abc", filename: "Remote.pdf" };
+
+test.each([
+  { label: "retains a concurrently added file", remote: [file, remoteFile], expected: [fileId, remoteFile.id] },
+  { label: "applies an explicit removal", remote: [file, remoteFile], remove: true, expected: [remoteFile.id] },
+  { label: "keeps the new upload", remote: [file, remoteFile], add: true, expected: [fileId, remoteFile.id, newFileId] },
+  { label: "drops a concurrently removed file", remote: [remoteFile], expected: [remoteFile.id] },
+  { label: "drops a file both editors removed", remote: [remoteFile], remove: true, expected: [remoteFile.id] },
+  { label: "keeps the conflict open after a failed refetch", remote: null, expected: [] },
+])("description overwrite $label", async ({ remote, expected, remove, add }) => {
+  let conflicted = false;
+  const { writes } = mount({ respond: ({ method, body, path }) => {
+    if (method === "PATCH" && JSON.stringify(body).includes('"revision":1')) {
+      conflicted = true;
+      return stale({ title: parent.title, description: "Remote text", revision: 2 });
+    }
+    if (method === "GET" && conflicted && (path === endpoint || path === "/api/issues/ACM-12")) {
+      return remote ? Response.json({ ...parent, description: "Latest text", revision: 3, attachments: remote }) :
+        failure("forbidden", 403);
+    }
+  } });
+  fireEvent.click(await getButton(t("issueEditDescription")));
+  const region = screen.getByRole("region", { name: t("issueDescription") });
+  fireEvent.change(within(region).getByRole("textbox", { name: t("issueDescription") }), { target: { value: "My text" } });
+  if (remove) fireEvent.click(within(region).getByRole("button", { name: t("issueRemoveAttachment") }));
+  let description = "My text";
+  if (add) {
+    fireEvent.change(within(region).getByLabelText(t("issueAttachFiles")), { target: { files: [new File(["x"], upload.filename)] } });
+    FakeUpload.last.finish(201, upload);
+    description += `![Photo.png](${upload.url})`;
+    await within(region).findByDisplayValue(description);
+  }
+  click(t("save"));
+  const dialog = await screen.findByRole("dialog", { name: t("issueConflict") });
+  expect(within(dialog).getByText("Remote text")).toBeTruthy();
+  expect(within(dialog).getByText(description)).toBeTruthy();
+  click(t("issueOverwrite"));
+  if (remote) {
+    await waitFor(() => expect(writes[1]).toEqual({
+      path: endpoint, method: "PATCH", body: { description, description_attachment_ids: expected, revision: 3 },
+    }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  } else {
+    expect((await within(dialog).findByRole("alert")).textContent).toBe(t("errorForbidden"));
+    expect(within(dialog).getByText(description)).toBeTruthy();
+    expect(writes).toHaveLength(1);
+  }
 });
 
 test.each(["title", "description", "body"] as const)("%s conflict can discard and show the server text", async field => {
@@ -174,13 +223,14 @@ test.each(["title", "description", "body"] as const)("%s conflict can discard an
       return Response.json({ comments: [comment({ body: "Remote text" })] });
     }
     if (method === "GET" && wrote && path === "/api/issues/ACM-12" && field !== "body") {
-      return Response.json({ ...parent, [field]: "Remote text", revision: 2, attachments: [file] });
+      return Response.json({ ...parent, [field]: field === "description" ? "Refetched description" : "Remote text",
+        revision: 2, attachments: [file] });
     }
   } });
   await edit(field, "My text");
   await screen.findByRole("dialog");
   click(t("issueDiscard"));
-  expect(await screen.findByText("Remote text")).toBeTruthy();
+  expect(await screen.findByText(field === "description" ? "Refetched description" : "Remote text")).toBeTruthy();
   expect(screen.queryByDisplayValue("My text")).toBeNull();
   expect(writes).toHaveLength(1);
 });

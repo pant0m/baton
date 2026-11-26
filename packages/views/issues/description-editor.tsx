@@ -1,4 +1,4 @@
-import type { IssueDetail, Member, UpdateIssueInput } from "@baton/core";
+import type { IssueDetail, Member } from "@baton/core";
 import { Button } from "@baton/ui";
 import { useId, useState } from "react";
 import { t } from "../i18n";
@@ -7,18 +7,19 @@ import { CommentEditor } from "./comment-editor";
 import { useRevisionSave } from "./conflict-dialog";
 import { Markdown } from "./markdown";
 
-export function DescriptionEditor({ issue, members, apiBase, save, discard }: {
+export function DescriptionEditor({ issue, members, apiBase, save, refetch }: {
   issue: IssueDetail;
   members: readonly Member[];
   apiBase: string;
-  save: (input: UpdateIssueInput) => Promise<unknown>;
-  discard: (current: { title: string; description: string; revision: number }) => void;
+  save: (edit: { description: string; revision: number; removed: readonly string[]; uploaded: readonly string[]; overwrite: boolean }) => Promise<unknown>;
+  refetch: () => Promise<IssueDetail>;
 }) {
   const { slug } = useWorkspace();
   const heading = useId();
   const [editing, setEditing] = useState<IssueDetail>();
-  const revisionSave = useRevisionSave("description", current => {
-    if ("description" in current) discard(current);
+  const [removed, setRemoved] = useState<string[]>([]);
+  const revisionSave = useRevisionSave("description", async () => {
+    await refetch();
     setEditing(undefined);
   });
 
@@ -27,6 +28,7 @@ export function DescriptionEditor({ issue, members, apiBase, save, discard }: {
       <h2 id={heading} className="text-heading font-semibold">{t("issueDescription")}</h2>
       {!editing && <Button variant="ghost" onClick={() => {
         revisionSave.clearError();
+        setRemoved([]);
         setEditing(issue);
       }}>{t("issueEditDescription")}</Button>}
     </div>
@@ -34,8 +36,9 @@ export function DescriptionEditor({ issue, members, apiBase, save, discard }: {
       <CommentEditor initial={editing.description} attachments={editing.attachments} issueId={issue.id} members={members}
         autoFocus label={t("issueDescription")} submitLabel={t("save")} previewBase={apiBase} required={false}
         error={revisionSave.error} pending={revisionSave.pending} onCancel={() => setEditing(undefined)}
-        onSubmit={(description, descriptionAttachmentIds) => revisionSave.submit(description, editing.revision, async revision => {
-          await save({ description, descriptionAttachmentIds, revision });
+        onRemoveStoredAttachment={id => setRemoved(previous => [...previous, id])}
+        onSubmit={(description, uploaded) => revisionSave.submit(description, editing.revision, async (revision, overwrite) => {
+          await save({ description, revision, removed, uploaded, overwrite });
           setEditing(undefined);
         })} />
       {revisionSave.dialog}

@@ -85,9 +85,12 @@ function IssueDetailView({ issue, routeRef, apiBase, onDeleting, onDeleted }: {
   const update = useUpdateIssueMutation(api, id);
   const queue = useRef<Promise<unknown>>(Promise.resolve());
 
-  function save(input: UpdateIssueInput) {
+  const issueQuery = issueQueryOptions(api, id, routeRef);
+  const refetch = () => cache.fetchQuery({ ...issueQuery, staleTime: 0 });
+
+  function save(input: UpdateIssueInput | (() => Promise<UpdateIssueInput>)) {
     // The API returns a full issue snapshot for each patch. Apply responses in the same order as writes.
-    const saved = queue.current.then(() => update.mutateAsync({ id: issue.id, input }));
+    const saved = queue.current.then(async () => update.mutateAsync({ id: issue.id, input: typeof input === "function" ? await input() : input }));
     queue.current = saved.catch(() => undefined);
     void saved.then(() => cache.invalidateQueries({ queryKey: workKeys.activities(id, issue.id), exact: true }), () => undefined);
     return saved;
@@ -116,7 +119,13 @@ function IssueDetailView({ issue, routeRef, apiBase, onDeleting, onDeleted }: {
     <div className="grid gap-7 xl:grid-cols-[minmax(0,1fr)_17rem]">
       <div className="grid min-w-0 content-start gap-6">
         <IssueTitle issue={issue} save={save} discard={discard} />
-        <DescriptionEditor issue={issue} members={references.members} apiBase={apiBase} save={save} discard={discard} />
+        <DescriptionEditor issue={issue} members={references.members} apiBase={apiBase} refetch={refetch}
+          save={({ description, revision, removed, uploaded, overwrite }) => save(async () => {
+            const current = overwrite ? await refetch() : cache.getQueryData(issueQuery.queryKey) ?? issue;
+            const retained = current.attachments.filter(file => !removed.includes(file.id)).map(file => file.id);
+            return { description, revision: overwrite ? current.revision : revision,
+              descriptionAttachmentIds: [...new Set([...retained, ...uploaded])] };
+          })} />
         <SubIssues issue={issue} {...references} />
         <Timeline issueId={issue.id} apiBase={apiBase} {...references} />
       </div>

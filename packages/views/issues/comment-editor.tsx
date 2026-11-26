@@ -14,6 +14,7 @@ type Props = {
   pending: boolean;
   error?: string;
   onSubmit: (text: string, ids: string[]) => Promise<unknown>;
+  onRemoveStoredAttachment?: (id: string) => void;
   onCancel?: () => void;
   initial?: string;
   attachments?: readonly Attachment[];
@@ -26,7 +27,7 @@ type Props = {
 const limit = 100_000;
 
 export function CommentEditor({
-  issueId, members, label, submitLabel, pending, error, onSubmit, onCancel, initial = "",
+  issueId, members, label, submitLabel, pending, error, onSubmit, onRemoveStoredAttachment, onCancel, initial = "",
   attachments = [], allowUploads = true, previewBase, required = true, autoFocus,
 }: Props) {
   const { slug } = useWorkspace();
@@ -97,7 +98,7 @@ export function CommentEditor({
       return;
     }
     setMention(undefined);
-    void onSubmit(value, files.flatMap(file => file.attachment ? [file.attachment.id] : []));
+    void onSubmit(value, files.flatMap(file => file.file && file.attachment ? [file.attachment.id] : []));
   }}>
     {preview ? (value ? <Markdown source={value} slug={slug} members={members} apiBase={previewBase} /> :
       <p className="text-muted">{t("issueDescriptionEmpty")}</p>) : <Field label={label} error={invalid ?? error}>
@@ -139,6 +140,7 @@ export function CommentEditor({
     </Field>}
     {preview && (invalid ?? error) && <p role="alert" className="text-caption text-error">{invalid ?? error}</p>}
     {allowUploads && <DraftUploads issueId={issueId} files={files} onChange={setFiles} insert={insert} disabled={pending}
+      onRemoveStoredAttachment={onRemoveStoredAttachment}
       removeLink={source => {
         change(text.current.replaceAll(source, ""));
         const caret = Math.min(selection.current.start, text.current.length);
