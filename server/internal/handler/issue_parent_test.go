@@ -1,6 +1,7 @@
 package handler_test
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -227,4 +228,37 @@ func TestConcurrentMutualReparenting(t *testing.T) {
 	if successes != 1 || conflicts != 1 {
 		t.Fatalf("successes = %d, cycle conflicts = %d", successes, conflicts)
 	}
+}
+
+func TestParentChangeTakesWorkspaceRowLock(t *testing.T) {
+	f := newIssueFixture(t)
+	parent, _ := f.create(t, `{"title":"Parent"}`)
+	child, _ := f.create(t, `{"title":"Child"}`)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	tx, err := f.server.Pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(t.Context())
+	var pid int
+	if err := tx.QueryRow(ctx, "SELECT pg_backend_pid() FROM workspaces WHERE id=$1 FOR UPDATE", f.ws).Scan(&pid); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		row := f.write(t, "PATCH", child, parentBody(parent), 200)
+		issueField(t, row, "parent_id", jsonString(parent[1:]))
+	}()
+	waitForIssueBlocker(t, ctx, f, pid, "workspaces")
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-done:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	issueField(t, f.write(t, "GET", child, "", 200), "parent_id", jsonString(parent[1:]))
 }

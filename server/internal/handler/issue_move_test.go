@@ -232,8 +232,10 @@ func TestRepeatedInsertsTriggerTransparentRebalance(t *testing.T) {
 			}
 		}
 	}
-	if rebalances == 0 {
-		t.Fatal("80 inserts never triggered rebalance")
+	// 1024 / 2^29 >= 1e-6, but 1024 / 2^30 < 1e-6. Each rebalance
+	// restores a gap of 1024, so inserts 31 and 62 rebalance.
+	if rebalances != 2 {
+		t.Fatalf("80 inserts triggered %d rebalances, want 2", rebalances)
 	}
 }
 
@@ -241,8 +243,29 @@ func TestRebalanceIsLimitedToOneColumnAndWorkspace(t *testing.T) {
 	f := newIssueFixture(t)
 	other := f
 	other.ws = f.otherWorkspace(t)
-	foreign, foreignRow := other.create(t, `{"title":"Other workspace"}`)
-	unrelated, unrelatedRow := f.create(t, `{"title":"Other column","status_key":"done"}`)
+	type untouchedCard struct {
+		fixture    issueFixture
+		path, body string
+	}
+	var untouched []untouchedCard
+	for _, group := range []struct {
+		fixture issueFixture
+		status  string
+	}{
+		{other, "todo"}, {f, "done"},
+	} {
+		for _, position := range []float64{7.5, 9.25, -4.75} {
+			path, _ := group.fixture.create(t, fmt.Sprintf(`{"title":"Untouched","status_key":"%s"}`, group.status))
+			if _, err := f.server.Pool.Exec(t.Context(), "UPDATE issues SET position=$3 WHERE workspace_id=$1 AND id=$2", group.fixture.ws, path[1:], position); err != nil {
+				t.Fatal(err)
+			}
+			resp, body := group.fixture.request(t, "GET", path, "")
+			if resp.StatusCode != 200 {
+				t.Fatalf("read untouched issue = %d %s", resp.StatusCode, body)
+			}
+			untouched = append(untouched, untouchedCard{group.fixture, path, body})
+		}
+	}
 	bottom, _ := f.create(t, `{"title":"Bottom"}`)
 	f.server.Clock.Advance(time.Second)
 	top, _ := f.create(t, `{"title":"Top"}`)
@@ -253,7 +276,7 @@ func TestRebalanceIsLimitedToOneColumnAndWorkspace(t *testing.T) {
 	if _, err := f.server.Pool.Exec(t.Context(), "UPDATE issues SET position=0 WHERE workspace_id=$1 AND id=$2", f.ws, top[1:]); err != nil {
 		t.Fatal(err)
 	}
-	f.assertColumnOrder(t, "todo", []int{4, 3, 2})
+	f.assertColumnOrder(t, "todo", []int{6, 5, 4})
 	topRow := f.write(t, "GET", top, "", 200)
 	bottomRow := f.write(t, "GET", bottom, "", 200)
 	f.server.Clock.Advance(time.Second)
@@ -262,7 +285,7 @@ func TestRebalanceIsLimitedToOneColumnAndWorkspace(t *testing.T) {
 	issueField(t, row, "position", "2048")
 	issueField(t, row, "revision", string(cardRow["revision"]))
 	assertIssueUpdatedAt(t, f, row)
-	f.assertColumnOrder(t, "todo", []int{4, 3, 5, 2})
+	f.assertColumnOrder(t, "todo", []int{6, 5, 7, 4})
 	for _, tc := range []struct {
 		f        issueFixture
 		path     string
@@ -270,14 +293,74 @@ func TestRebalanceIsLimitedToOneColumnAndWorkspace(t *testing.T) {
 		position string
 	}{
 		{f, top, topRow, "1024"}, {f, bottom, bottomRow, "3072"}, {f, far, farRow, "0"},
-		{f, unrelated, unrelatedRow, string(unrelatedRow["position"])},
-		{other, foreign, foreignRow, string(foreignRow["position"])},
 	} {
 		row := tc.f.write(t, "GET", tc.path, "", 200)
 		issueField(t, row, "position", tc.position)
 		issueField(t, row, "updated_at", string(tc.old["updated_at"]))
 		issueField(t, row, "revision", string(tc.old["revision"]))
 	}
+	for _, card := range untouched {
+		resp, body := card.fixture.request(t, "GET", card.path, "")
+		if resp.StatusCode != 200 || body != card.body {
+			t.Errorf("untouched issue %s = %d %s, want 200 %s", card.path, resp.StatusCode, body, card.body)
+		}
+	}
+}
+
+func TestRebalanceWithinColumnIncludesMovedCardOnce(t *testing.T) {
+	f := newIssueFixture(t)
+	bottom, _ := f.create(t, `{"title":"Bottom"}`)
+	f.server.Clock.Advance(time.Second)
+	top, _ := f.create(t, `{"title":"Top"}`)
+	card, _ := f.create(t, `{"title":"Card"}`)
+	if _, err := f.server.Pool.Exec(t.Context(), "UPDATE issues SET position=0 WHERE workspace_id=$1 AND id=$2", f.ws, top[1:]); err != nil {
+		t.Fatal(err)
+	}
+	before := f.assertColumnOrder(t, "todo", []int{3, 2, 1})
+	f.server.Clock.Advance(time.Second)
+	row := f.move(t, card, "todo", top, bottom)
+	issueField(t, row, "rebalanced", "true")
+	assertIssueUpdatedAt(t, f, row)
+	after := f.assertColumnOrder(t, "todo", []int{2, 3, 1})
+	for i, pos := range []string{"0", "1024", "2048"} {
+		issueField(t, after[i], "position", pos)
+	}
+	issueField(t, after[0], "updated_at", string(before[1]["updated_at"]))
+	issueField(t, after[2], "updated_at", string(before[2]["updated_at"]))
+}
+
+func TestMovePreservesAssigneeCommittedWhileWaitingForIssueLock(t *testing.T) {
+	f := newIssueFixture(t)
+	_, member := f.member(t, f.ws, "move-while-editing@x.com", "member")
+	card, _ := f.create(t, `{"title":"Card"}`)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	tx, err := f.server.Pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(t.Context())
+	var pid int
+	if err := tx.QueryRow(ctx, `UPDATE issues SET assignee_type='member', assignee_id=$3
+		WHERE workspace_id=$1 AND id=$2 RETURNING pg_backend_pid()`, f.ws, card[1:], member).Scan(&pid); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		row := f.move(t, card, "in_review", "", "")
+		issueField(t, row, "assignee", fmt.Sprintf(`{"type":"member","id":"%s"}`, member))
+	}()
+	waitForIssueBlocker(t, ctx, f, pid, "FROM issues")
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-done:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	issueField(t, f.write(t, "GET", card, "", 200), "assignee", fmt.Sprintf(`{"type":"member","id":"%s"}`, member))
 }
 
 func TestMoveTakesWorkspaceRowLock(t *testing.T) {
