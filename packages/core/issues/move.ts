@@ -65,6 +65,8 @@ export function useMoveIssueMutation(api: ApiClient, wsId: string) {
   const cache = client.getMutationCache();
   const workspaces = workspaceInvalidations(client);
   const listPrefix = workPrefixes.issues(wsId);
+  // Removed pending moves never reconcile. Only resetIdentity removes them and resets every query.
+  // Any other remover must invalidate the board columns.
   const mutationKey = [...listPrefix, "move"];
   const filter = { mutationKey, exact: true };
   const pendingMoves = () => cache.findAll({ ...filter, status: "pending" });

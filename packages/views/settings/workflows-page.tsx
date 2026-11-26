@@ -22,8 +22,7 @@ export function WorkflowsPage() {
   const [deleting, setDeleting] = useState<Workflow>();
   const canWrite = role !== "member";
   const library = new Map(statuses.data?.statuses.map(status => [status.key, status]));
-  const pending = workflows.isPending || statuses.isPending || projects.isPending;
-  const failed = [workflows, statuses, projects].filter(query => query.isError);
+  const projectList = projects.isError ? undefined : projects.data?.projects;
 
   return (
     <section className="mx-auto grid max-w-5xl gap-6">
@@ -34,13 +33,12 @@ export function WorkflowsPage() {
         </div>
         {canWrite && <NavigationLink href={paths.settingsWorkflowNew(slug)}>{t("workflowNew")}</NavigationLink>}
       </header>
-      {pending && <p role="status" className="text-muted">{t("loading")}</p>}
-      {failed.map((query, i) => <LoadFeedback key={i} query={query} />)}
+      <LoadFeedback queries={[workflows, statuses, projects]} />
       {workflows.data?.workflows.length === 0 && <p className="text-muted">{t("workflowsEmpty")}</p>}
-      {workflows.data && statuses.data && projects.data && workflows.data.workflows.length > 0 && (
+      {workflows.data && statuses.data && workflows.data.workflows.length > 0 && (
         <ul className="divide-y divide-divider rounded-panel border border-divider bg-surface">
           {workflows.data.workflows.map(workflow => {
-            const count = projects.data.projects.filter(project =>
+            const count = projectList?.filter(project =>
               project.usesDefault ? workflow.isDefault : project.workflowId === workflow.id).length;
             return (
               <li key={workflow.id} className="grid gap-3 p-4 md:p-6">
@@ -50,7 +48,7 @@ export function WorkflowsPage() {
                       <NavigationLink href={paths.settingsWorkflow(slug, workflow.id)}>{workflow.name}</NavigationLink>
                       {workflow.isDefault && <Badge>{t("workflowDefault")}</Badge>}
                     </h2>
-                    <p className="text-caption text-muted">{format(t("workflowProjectCount"), { count })}</p>
+                    <p className="text-caption text-muted">{count === undefined ? t("workflowProjectCountUnavailable") : format(t("workflowProjectCount"), { count })}</p>
                   </div>
                   {canWrite && !workflow.isDefault && <Button variant="ghost" onClick={() => setDeleting(workflow)}>
                     {format(t("deleteWorkflow"), { name: workflow.name })}

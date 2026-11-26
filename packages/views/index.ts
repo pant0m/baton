@@ -12,3 +12,4 @@ export * from "./settings/tokens-page";
 export * from "./settings/statuses-page";
 export * from "./settings/workflow-editor";
 export * from "./settings/workflows-page";
+export * from "./status-label";

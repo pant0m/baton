@@ -15,8 +15,6 @@
   "dependencies": {
     "@baton/core": "workspace:*",
     "@baton/ui": "workspace:*",
-    "@dnd-kit/core": "catalog:",
-    "@dnd-kit/sortable": "catalog:",
     "@tanstack/react-query": "catalog:"
   },
   "devDependencies": {

@@ -12,6 +12,7 @@ import { errorMessage } from "../error-message";
 import { format, t } from "../i18n";
 import { useWorkspace } from "../layout/workspace-guard";
 import { useApi } from "../platform/api-context";
+import { statusLabel } from "../status-label";
 import { LoadFeedback, settingsError, sortLabels, type SettingsError } from "./settings-controls";
 
 const categories = ["unstarted", "started", "done", "closed", "unknown"] as const;
@@ -40,7 +41,7 @@ export function StatusesPage() {
         <h1 className="text-title font-semibold tracking-tight">{t("statuses")}</h1>
         <p className="text-muted">{t("statusesIntro")}</p>
       </header>
-      <LoadFeedback query={query} />
+      <LoadFeedback queries={[query]} />
       {statuses?.length === 0 && <p className="text-muted">{t("statusesEmpty")}</p>}
       {statuses && categories.map(category => {
         const rows = statuses.filter(status => status.category === category).sort((a, b) => a.position - b.position);
@@ -60,6 +61,10 @@ function StatusGroup({ category, statuses, onOpen }: {
 }) {
   const heading = useId();
   const reorder = useReorderStatusesMutation(useApi(), useWorkspace().id);
+  const pendingOrder = reorder.isPending ? reorder.variables.keys : undefined;
+  const rank = new Map(pendingOrder?.map((key, index) => [key, index]));
+  const ordered = pendingOrder ? [...statuses].sort((a, b) =>
+    (rank.get(a.key) ?? pendingOrder.length) - (rank.get(b.key) ?? pendingOrder.length)) : statuses;
   const editable = category !== "unknown" && onOpen;
   return (
     <section aria-labelledby={heading} className="rounded-panel border border-divider bg-surface px-4 py-3 md:px-6">
@@ -68,19 +73,19 @@ function StatusGroup({ category, statuses, onOpen }: {
         {editable && <Button variant="ghost" onClick={() => editable({ type: "create", category })}>{t("newStatus")}</Button>}
       </header>
       {!statuses.length && <p className="py-3 text-muted">{t("categoryEmpty")}</p>}
-      <SortableList items={statuses.map(status => ({ id: status.key, label: status.name, status }))}
+      <SortableList items={ordered.map(status => ({ id: status.key, label: statusLabel(status), status }))}
         labels={sortLabels} pending={reorder.isPending}
         onReorder={editable ? keys => reorder.mutate({ category, keys }) : undefined}
-        renderItem={({ status }) => (
+        renderItem={({ status, label }) => (
           <div className="flex min-h-10 flex-wrap items-center gap-x-3 gap-y-1">
             <ColorSwatch color={status.color} />
-            <strong className="wrap-anywhere font-medium">{status.name}</strong>
+            <strong className="wrap-anywhere font-medium">{label}</strong>
             {status.isBuiltin && <Badge>{t("builtinStatus")}</Badge>}
             {editable && !status.isBuiltin && <div className="flex flex-wrap gap-1">
               {(["rename", "recolor", "archive"] as const).map((type) => (
                 <Button key={type} variant="ghost" onClick={() => editable({ type, status })}>
                   {format(t(type === "rename" ? "renameStatus" : type === "recolor" ? "recolorStatus" : "archiveStatus"),
-                    { name: status.name })}
+                    { name: label })}
                 </Button>
               ))}
             </div>}
@@ -104,7 +109,7 @@ function StatusForm({ dialog, onClose }: { dialog: Exclude<StatusDialog, { type:
   const colorErrorId = useId();
   const pending = create.isPending || update.isPending;
   const title = dialog.type === "create" ? t("newStatus") :
-    format(t(dialog.type === "rename" ? "renameStatus" : "recolorStatus"), { name: dialog.status.name });
+    format(t(dialog.type === "rename" ? "renameStatus" : "recolorStatus"), { name: statusLabel(dialog.status) });
   const showName = dialog.type !== "recolor";
   const showColor = dialog.type !== "rename";
   const nameError = showName && error?.field === "name" ? error.message : undefined;
@@ -151,7 +156,7 @@ function ArchiveStatus({ status, onClose }: { status: Status; onClose: () => voi
   return <ConfirmDialog title={t("confirmArchiveStatus")} cancelLabel={t("cancel")} onClose={onClose}
     pending={archive.isPending} error={archive.isError ? errorMessage(archive.error) : undefined}
     onConfirm={() => archive.mutate(status.key, { onSuccess: onClose })}>
-    <p className="font-medium wrap-anywhere">{status.name}</p>
+    <p className="font-medium wrap-anywhere">{statusLabel(status)}</p>
     <p className="text-muted">{t("archiveStatusWarning")}</p>
   </ConfirmDialog>;
 }

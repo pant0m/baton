@@ -14,12 +14,13 @@ const handlerLabels = {
   unknown: "workflowUnknownHandler",
 } as const;
 
-export function WorkflowStepFields({ step, name, fixed, members, targets, defaultNextLabel, error, change }: {
+export function WorkflowStepFields({ step, name, fixed, members, targets, statusName, defaultNextLabel, error, change }: {
   step: Step;
   name: string;
   fixed: "head" | "tail" | undefined;
   members: readonly Member[];
   targets: readonly Option[];
+  statusName: (key: string) => string;
   defaultNextLabel: string;
   error: StepErrors;
   change: (patch: Partial<Step>) => void;
@@ -37,7 +38,7 @@ export function WorkflowStepFields({ step, name, fixed, members, targets, defaul
         {props => <Select {...props} value={value ?? ""} onChange={event => change({ [key]: event.target.value || null })}>
           <option value="">{empty}</option>
           {value && !targets.some(option => option.value === value) &&
-            <option value={value} disabled>{format(t("workflowMissingTarget"), { name: value })}</option>}
+            <option value={value} disabled>{format(t("workflowMissingTarget"), { name: statusName(value) })}</option>}
           {targets.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
         </Select>}
       </Field>
@@ -57,7 +58,8 @@ export function WorkflowStepFields({ step, name, fixed, members, targets, defaul
             <Field label={t("workflowHandoff")} error={handlerError}>
               {props => <Select {...props} value={type === "member" ? id ?? "" : ""} onChange={event => {
                 const userId = event.target.value;
-                change({ handler: userId ? { type: "member", id: userId } : { type: "none", id: null } });
+                change(userId ? { handler: { type: "member", id: userId } } :
+                  { handler: { type: "none", id: null }, instructions: "" });
               }}>
                 <option value="">{t("workflowNoHandoff")}</option>
                 {type === "member" && id && !members.some(member => member.userId === id) &&
@@ -92,8 +94,8 @@ export function HandlerText({ label, instructions }: { label: string; instructio
   </dl>;
 }
 
-export function handlerLabel(type: Step["handler"]["type"]) {
+export function handlerLabel({ type, id }: Step["handler"], members: readonly Member[]) {
   if (type === "none") return t("workflowNoHandoff");
-  if (type === "member") return t("workflowMemberHandler");
+  if (type === "member") return members.find(member => member.userId === id)?.name ?? t("workflowFormerMember");
   return t(handlerLabels[type]);
 }

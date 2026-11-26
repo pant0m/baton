@@ -13,12 +13,12 @@ function mount(rows = library) {
 
 test("statuses are grouped by category in order, builtins are read-only", async () => {
   mount();
-  await screen.findByText("Todo");
+  await screen.findByText(t("statusTodo"));
   const groups = screen.getAllByRole("region");
   expect(groups.map(group => group.getAttribute("aria-labelledby")).map(id => document.getElementById(id!)?.textContent))
     .toEqual((["unstarted", "started", "done", "closed"] as const).map(t));
   expect(within(groups[1]!).getAllByRole("listitem").map(row => row.querySelector("strong")?.textContent))
-    .toEqual(["Doing", "Review", "Blocked"]);
+    .toEqual(["Doing", "Review", t("statusBlocked")]);
   expect(screen.queryByRole("button", { name: label("renameStatus", "Doing") })).toBeNull();
   expect(screen.queryByRole("button", { name: label("recolorStatus", "Doing") })).toBeNull();
   expect(screen.queryByRole("button", { name: label("archiveStatus", "Doing") })).toBeNull();
@@ -69,11 +69,11 @@ test("built-ins can be reordered but not renamed", async () => {
       row.key === "todo" ? { ...row, position: 0 } : row);
     return new Response(null, { status: 204 });
   });
-  await screen.findByText("Backlog");
-  click(label("moveDown", "Backlog"));
+  await screen.findByText(t("statusBacklog"));
+  click(label("moveDown", t("statusBacklog")));
   await waitFor(() => expect(writes).toEqual([{ path: "/api/statuses/order", method: "PUT",
     body: { category: "unstarted", keys: ["todo", "backlog"] } }]));
-  expect(screen.queryByRole("button", { name: label("renameStatus", "Backlog") })).toBeNull();
+  expect(screen.queryByRole("button", { name: label("renameStatus", t("statusBacklog")) })).toBeNull();
 });
 
 test("an unknown-category status is shown read-only in the final group", async () => {
@@ -90,7 +90,7 @@ test("a load failure offers retry", async () => {
   mountSettings(<StatusesPage />, respond);
   await screen.findByRole("alert");
   click(t("retry"));
-  await screen.findByText("Todo");
+  await screen.findByText(t("statusTodo"));
   expect(respond).toHaveBeenCalledTimes(2);
 });
 
@@ -124,7 +124,7 @@ test("a rejected status name is linked to its field", async () => {
   click(label("renameStatus", "Review"));
   fill(t("statusName"), "Doing");
   click(t("save"));
-  const error = await screen.findByText(t("errorValidation"));
+  const error = await screen.findByText(t("errorNameUnavailable"));
   expect(screen.getByLabelText(t("statusName")).getAttribute("aria-describedby")).toBe(error.id);
   expect(writes).toEqual([{ path: "/api/statuses/review", method: "PATCH", body: { name: "Doing" } }]);
 });
@@ -140,4 +140,35 @@ test("an out-of-palette stored color is visible and the picker offers 12 colors"
     name: format(t("swatchCustom"), { color: "#1234AB" }),
   })).toHaveProperty("textContent", "#1234AB");
   expect(within(dialog).getByRole("button", { name: t("save") })).toHaveProperty("disabled", true);
+});
+
+test("known built-in names are localized and custom or unknown built-in names are kept", async () => {
+  mount([...library, status("custom", "Custom status", "started", 4), status("future", "Future built-in", "started", 5, true)]);
+  await screen.findByText(t("statusTodo"));
+  expect(screen.queryByText("Todo")).toBeNull();
+  expect(screen.getByText("Custom status")).toBeTruthy();
+  expect(screen.getByText("Future built-in")).toBeTruthy();
+  expect(screen.getByRole("button", { name: label("moveUp", t("statusTodo")) })).toBeTruthy();
+});
+
+test("status reorder shows the submitted order while pending and rolls back on error", async () => {
+  let finish!: (response: Response) => void;
+  const { writes } = mountSettings(<StatusesPage />, (_, method) => method === "GET"
+    ? Response.json({ statuses: library })
+    : new Promise<Response>(resolve => { finish = resolve; }));
+  const group = await screen.findByRole("region", { name: t("started") });
+  const order = () => within(group).getAllByRole("listitem").map(item => item.querySelector("strong")?.textContent);
+  click(label("moveUp", "Review"));
+  await within(group).findByText(t("saving"));
+  expect(order().slice(0, 2)).toEqual(["Review", "Doing"]);
+  expect(writes).toEqual([{ path: "/api/statuses/order", method: "PUT", body: {
+    category: "started", keys: ["review", "doing", "blocked"],
+  } }]);
+  const up = within(group).getByRole("button", { name: label("moveUp", "Review") });
+  const down = within(group).getByRole("button", { name: label("moveDown", "Review") });
+  expect(document.activeElement).toBe(down);
+  expect(up.getAttribute("aria-disabled")).toBe("true");
+  finish(failure("network", 503));
+  await within(group).findByText(t("errorNetwork"));
+  expect(order().slice(0, 2)).toEqual(["Doing", "Review"]);
 });

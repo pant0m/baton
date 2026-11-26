@@ -107,6 +107,8 @@ test("shell shows workspace and user names; logout calls the api and navigates t
   expect(await screen.findByText(workspace.name)).toBeTruthy();
   expect(screen.getByText(me.user.name)).toBeTruthy();
   expect(screen.getByRole("link", { name: t("tokens") }).getAttribute("href")).toBe("/acme-inc/settings/tokens");
+  expect(screen.getByRole("link", { name: t("statuses") }).getAttribute("href")).toBe("/acme-inc/settings/statuses");
+  expect(screen.getByRole("link", { name: t("workflows") }).getAttribute("href")).toBe("/acme-inc/settings/workflows");
   expect(screen.getByText("content")).toBeTruthy();
   click(t("logout"));
   await waitFor(() => expect(navigation.replace).toHaveBeenCalledWith("/login"));

@@ -1,10 +1,14 @@
+import { StatusListSchema, WorkflowSchema, workKeys } from "@baton/core";
+import { useState } from "react";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { expect, test } from "vitest";
 import { format, t } from "../i18n";
-import { click, fill } from "../test-support";
-import { failure, library, mountSettings, step, wireSteps, workflow, type WireStep } from "./settings-test-support";
+import { click, fill, workspace } from "../test-support";
+import { failure, library, mountSettings, status, step, wireSteps, workflow, type WireStep } from "./settings-test-support";
 import { WorkflowEditor } from "./workflow-editor";
 import { WorkflowsPage } from "./workflows-page";
+
+const alice = { user_id: "alice", name: "Alice", email: "alice@example.test", role: "member" };
 
 const full = ["backlog", "todo", "doing", "review", "blocked", "done", "cancelled"].map((key, i) => step(key, i));
 const wd = workflow(full);
@@ -14,7 +18,7 @@ const move = (direction: "moveUp" | "moveDown", name: string) => format(t(direct
 function edit(steps = full, save: (body: unknown) => Response = () => Response.json(workflow(steps))) {
   return mountSettings(<WorkflowEditor id="flow" />, (path, method, body) => {
     if (path === "/api/statuses") return Response.json({ statuses: library });
-    if (path === "/api/members") return Response.json({ members: [] });
+    if (path === "/api/members") return Response.json({ members: [alice] });
     return method === "GET" ? Response.json(workflow(steps)) : save(body);
   });
 }
@@ -22,7 +26,7 @@ function edit(steps = full, save: (body: unknown) => Response = () => Response.j
 test("workflow editor keeps head and tail fixed and reorders only the middle", async () => {
   const { writes } = edit();
   await screen.findByRole("group", { name: "Doing" });
-  for (const fixed of ["Backlog", "Todo", "Blocked", "Done", "Cancelled"]) {
+  for (const fixed of [t("statusBacklog"), t("statusTodo"), t("statusBlocked"), t("statusDone"), t("statusCancelled")]) {
     expect(row(fixed).queryByRole("button", { name: move("moveUp", fixed) })).toBeNull();
   }
   click(move("moveUp", "Review"));
@@ -35,9 +39,9 @@ test("workflow editor shows the computed default for 'when done move to'", async
   edit();
   await screen.findByRole("group", { name: "Review" });
   expect(within(row("Review").getByLabelText(t("workflowNext"))).getByRole("option", {
-    name: format(t("workflowDefaultNext"), { name: "Done" }),
+    name: format(t("workflowDefaultNext"), { name: t("statusDone") }),
   })).toBeTruthy();
-  expect(within(row("Done").getByLabelText(t("workflowNext"))).getByRole("option", {
+  expect(within(row(t("statusDone")).getByLabelText(t("workflowNext"))).getByRole("option", {
     name: t("workflowDefaultNoNext"),
   })).toBeTruthy();
 });
@@ -46,7 +50,7 @@ test("backlog, done and cancelled offer no handoff control", async () => {
   edit();
   await screen.findByRole("group", { name: "Doing" });
   expect(row("Doing").getByLabelText(t("workflowHandoff"))).toBeTruthy();
-  for (const name of ["Backlog", "Done", "Cancelled"]) {
+  for (const name of [t("statusBacklog"), t("statusDone"), t("statusCancelled")]) {
     expect(row(name).queryByLabelText(t("workflowHandoff"))).toBeNull();
   }
 });
@@ -125,16 +129,18 @@ test.each(["member", "agent", "squad", "future_handler"])("a stored %s handler i
 });
 
 test("the Default workflow shows no delete and no step editing, and can update the description", async () => {
-  const defaultFlow = workflow(full, true);
+  const steps = [...full.slice(0, 5), step("later", 5), ...full.slice(5).map(item => ({ ...item, position: item.position + 1 }))];
+  const statuses = [...library, status("later", "Later", "started", 4)];
+  const defaultFlow = workflow(steps, true);
   const list = mountSettings(<WorkflowsPage />, path => Response.json(
-    path === "/api/statuses" ? { statuses: library } :
+    path === "/api/statuses" ? { statuses } :
       path === "/api/projects" ? { projects: [] } : { workflows: [defaultFlow] },
   ));
   await screen.findByRole("link", { name: defaultFlow.name });
   expect(screen.queryByRole("button", { name: /Default/ })).toBeNull();
   list.unmount();
   const { writes } = mountSettings(<WorkflowEditor id="flow" />, path => Response.json(
-    path === "/api/statuses" ? { statuses: library } : defaultFlow,
+    path === "/api/statuses" ? { statuses } : defaultFlow,
   ));
   await screen.findByText(t("workflowDefaultExplanation"));
   expect(screen.queryByRole("checkbox")).toBeNull();
@@ -143,7 +149,7 @@ test("the Default workflow shows no delete and no step editing, and can update t
   fill(t("workflowDescription"), "Updated");
   click(t("save"));
   await waitFor(() => expect(writes).toEqual([{ method: "PUT", path: "/api/workflows/flow",
-    body: { name: defaultFlow.name, description: "Updated", steps: wireSteps(full) } }]));
+    body: { name: defaultFlow.name, description: "Updated", steps: wireSteps(steps) } }]));
 });
 
 test("creates a workflow with required steps and navigates after the response", async () => {
@@ -153,15 +159,15 @@ test("creates a workflow with required steps and navigates after the response", 
     if (method === "GET") return Response.json({ members: [{ user_id: "alice", name: "Alice", email: "alice@example.test", role: "member" }] });
     return new Promise<Response>(resolve => { finish = resolve; });
   }, "admin");
-  const required = ["Todo", "Done", "Cancelled"];
+  const required = [t("statusTodo"), t("statusDone"), t("statusCancelled")];
   await screen.findByRole("checkbox", { name: required[0] });
   for (const name of required) {
     expect(screen.getByRole("checkbox", { name })).toHaveProperty("checked", true);
     expect(screen.getByRole("checkbox", { name })).toHaveProperty("disabled", true);
   }
   fill(t("workflowName"), wd.name);
-  fireEvent.change(row("Todo").getByLabelText(t("workflowHandoff")), { target: { value: "alice" } });
-  fireEvent.change(row("Todo").getByLabelText(t("workflowInstructions")), { target: { value: "Handle this" } });
+  fireEvent.change(row(t("statusTodo")).getByLabelText(t("workflowHandoff")), { target: { value: "alice" } });
+  fireEvent.change(row(t("statusTodo")).getByLabelText(t("workflowInstructions")), { target: { value: "Handle this" } });
   click(t("save"));
   const steps: WireStep[] = [step("todo", 0, { type: "member", id: "alice" }), step("done", 1), step("cancelled", 2)];
   steps[0]!.instructions = "Handle this";
@@ -187,15 +193,24 @@ test("workflow delete confirms and explains project usage conflicts", async () =
   expect(writes).toEqual([{ method: "DELETE", path: "/api/workflows/flow", body: undefined }]);
 });
 
-test("members see workflow details with no write controls", async () => {
-  mountSettings(<WorkflowEditor id="flow" />, path => {
+test("members see named and former handlers with no write controls", async () => {
+  const steps = full.map(item => ({
+    ...item,
+    handler: item.status_key === "review" ? { type: "member", id: "alice" } :
+      item.status_key === "doing" ? { type: "member", id: "former" } : item.handler,
+  }));
+  const { fetch } = mountSettings(<WorkflowEditor id="flow" />, path => {
     if (path === "/api/statuses") return Response.json({ statuses: library });
-    return Response.json(wd);
+    if (path === "/api/members") return Response.json({ members: [alice] });
+    return Response.json(workflow(steps));
   }, "member");
-  await screen.findByRole("heading", { name: wd.name });
+  await screen.findByText("Alice");
+  expect(screen.getByText(t("workflowFormerMember"))).toBeTruthy();
+  expect(fetch.mock.calls.some(([url]) => String(url).endsWith("/api/members"))).toBe(true);
   expect(screen.queryAllByRole("button")).toEqual([]);
   expect(screen.queryAllByRole("checkbox")).toEqual([]);
   expect(screen.queryAllByRole("combobox")).toEqual([]);
+  expect(screen.queryAllByRole("textbox")).toEqual([]);
 });
 
 test("keyboard sorting moves a middle step and saves the new order", async () => {
@@ -235,23 +250,28 @@ test("the list counts explicit and default project assignments and marks handoff
       path === "/api/projects" ? { projects: [project, { ...project, id: "p2" },
         { ...project, id: "p3", workflow_id: "", uses_default: true }] } : { workflows: [defaultFlow, customFlow] },
   ));
-  await screen.findByText(tdProjectCount(2));
-  expect(screen.getByText(tdProjectCount(1))).toBeTruthy();
-  expect(screen.getByText(t("workflowHandoffMarker"))).toBeTruthy();
+  const customRow = within((await screen.findByRole("link", { name: customFlow.name })).closest("li")!);
+  const defaultRow = within(screen.getByRole("link", { name: defaultFlow.name }).closest("li")!);
+  expect(await customRow.findByText(tdProjectCount(2))).toBeTruthy();
+  expect(defaultRow.getByText(tdProjectCount(1))).toBeTruthy();
+  expect(customRow.getByText(t("workflowHandoffMarker"))).toBeTruthy();
 });
 
 function tdProjectCount(count: number) {
   return format(t("workflowProjectCount"), { count });
 }
 
-test("an unindexed handler error attaches to the sole assigned step", async () => {
-  const steps = full.map(item => item.status_key === "review" ?
-    { ...item, handler: { type: "member", id: "former" } } : item);
+test("a bare handler error marks all former members and skips current members", async () => {
+  const steps = full.map(item => ["review", "doing", "todo"].includes(item.status_key) ?
+    { ...item, handler: { type: "member", id: item.status_key === "doing" ? "alice" : "former" } } : item);
   const { writes } = edit(steps, () => failure("validation", 400, { field: "handler_id" }));
   await screen.findByRole("group", { name: "Review" });
   click(t("save"));
-  const error = await row("Review").findByText(t("errorValidation"));
-  expect(row("Review").getByLabelText(t("workflowHandoff")).getAttribute("aria-describedby")).toBe(error.id);
+  for (const name of ["Review", t("statusTodo")]) {
+    const error = await row(name).findByText(t("errorWorkflowFormerHandler"));
+    expect(row(name).getByLabelText(t("workflowHandoff")).getAttribute("aria-describedby")).toBe(error.id);
+  }
+  expect(row("Doing").queryByRole("alert")).toBeNull();
   expect(writes).toEqual([{ method: "PUT", path: "/api/workflows/flow",
     body: { name: wd.name, description: "", steps: wireSteps(steps) } }]);
 });
@@ -261,4 +281,233 @@ test("members get no create form on the direct new workflow route", async () => 
   await screen.findByText(t("errorForbidden"));
   expect(screen.queryByRole("button", { name: t("save") })).toBeNull();
   expect(fetch).not.toHaveBeenCalled();
+});
+
+test("a second steps_in_use lists new rows and accumulates previous mappings", async () => {
+  let round = 0;
+  const remaining = full.filter(item => !["review", "blocked"].includes(item.status_key));
+  const { writes } = edit(full, () => {
+    round++;
+    if (round === 1) return failure("steps_in_use", 409, { statuses: [{ status_key: "review", issue_count: 3 }] });
+    if (round === 2) return failure("steps_in_use", 409, { statuses: [{ status_key: "blocked", issue_count: 2 }] });
+    return Response.json(workflow(remaining));
+  });
+  await screen.findByRole("group", { name: "Doing" });
+  fireEvent.click(screen.getByRole("checkbox", { name: t("statusBlocked") }));
+  const dialog = within(await openRemap());
+  fireEvent.change(dialog.getByRole("combobox"), { target: { value: "doing" } });
+  click(t("workflowRemapSave"));
+  const newTarget = await dialog.findByRole("combobox", {
+    name: format(t("workflowRemapRow"), { name: t("statusBlocked"), count: 2 }),
+  });
+  expect(dialog.getAllByRole("combobox")).toEqual([newTarget]);
+  fireEvent.change(newTarget, { target: { value: "todo" } });
+  click(t("workflowRemapSave"));
+  const body = { name: "Dispatch", description: "", steps: wireSteps(remaining) };
+  await waitFor(() => expect(writes.map(write => write.body)).toEqual([
+    body, { ...body, remap: { review: "doing" } }, { ...body, remap: { review: "doing", blocked: "todo" } },
+  ]));
+});
+
+test.each(["remap validation", "other failure"])("a second save handles %s and retains the draft", async kind => {
+  const validation = kind === "remap validation";
+  let round = 0;
+  const { writes } = edit(full, () => ++round === 1
+    ? failure("steps_in_use", 409, { statuses: [{ status_key: "review", issue_count: 3 }] })
+    : validation ? failure("validation", 400, { field: "remap" }) : failure("network", 503));
+  const dialog = within(await openRemap());
+  fireEvent.change(dialog.getByRole("combobox"), { target: { value: "doing" } });
+  click(t("workflowRemapSave"));
+  if (validation) {
+    await dialog.findByText(t("errorRemapInvalid"));
+    expect(dialog.getByRole("combobox")).toHaveProperty("value", "doing");
+    click(t("cancel"));
+  } else {
+    await screen.findByText(t("errorNetwork"));
+    expect(screen.queryByRole("dialog")).toBeNull();
+  }
+  expect(screen.getByLabelText(t("workflowName"))).toHaveProperty("value", "Dispatch");
+  expect(screen.getByRole("checkbox", { name: "Review" })).toHaveProperty("checked", false);
+  expect(writes[1]?.body).toEqual({ name: "Dispatch", description: "",
+    steps: wireSteps(full.filter(item => item.status_key !== "review")), remap: { review: "doing" } });
+});
+
+test("the editor waits for a fresh workflow before initializing the draft", async () => {
+  let finish!: (response: Response) => void;
+  function OpenEditor() {
+    const [open, setOpen] = useState(false);
+    return open ? <WorkflowEditor id="flow" /> : <button onClick={() => setOpen(true)}>Open</button>;
+  }
+  const { client } = mountSettings(<OpenEditor />, path => {
+    if (path === "/api/statuses") return Response.json({ statuses: library });
+    if (path === "/api/members") return Response.json({ members: [] });
+    return new Promise<Response>(resolve => { finish = resolve; });
+  });
+  client.setQueryData(workKeys.workflow(workspace.id, "flow"), WorkflowSchema.parse(wd));
+  client.setQueryData(workKeys.statuses(workspace.id), StatusListSchema.parse({ statuses: library }));
+  client.setQueryData(workKeys.members(workspace.id), { members: [] });
+  click("Open");
+  expect(screen.queryByRole("textbox")).toBeNull();
+  expect(screen.getAllByText(t("loading"))).toHaveLength(1);
+  await waitFor(() => expect(finish).toBeTypeOf("function"));
+  finish(Response.json({ ...wd, name: "Current", description: "Fresh description" }));
+  expect(await screen.findByLabelText(t("workflowName"))).toHaveProperty("value", "Current");
+  expect(screen.getByLabelText(t("workflowDescription"))).toHaveProperty("value", "Fresh description");
+});
+
+test("a member sees the workflow list without create or delete controls", async () => {
+  mountSettings(<WorkflowsPage />, path => Response.json(
+    path === "/api/statuses" ? { statuses: library } :
+      path === "/api/projects" ? { projects: [] } : { workflows: [wd] },
+  ), "member");
+  const workflowRow = within((await screen.findByRole("link", { name: wd.name })).closest("li")!);
+  expect(workflowRow.getByText(t("statusTodo"))).toBeTruthy();
+  expect(workflowRow.getByText("Review")).toBeTruthy();
+  expect(screen.queryByRole("link", { name: t("workflowNew") })).toBeNull();
+  expect(screen.queryByRole("button", { name: format(t("deleteWorkflow"), { name: wd.name }) })).toBeNull();
+});
+
+test("a Default conflict refreshes steps and keeps the description draft", async () => {
+  let reads = 0;
+  const initial = workflow(full.filter(item => item.status_key !== "review"), true);
+  const latest = workflow(full, true);
+  const { writes } = mountSettings(<WorkflowEditor id="flow" />, (path, method) => {
+    if (path === "/api/statuses") return Response.json({ statuses: library });
+    if (method === "PUT") return failure("default_workflow");
+    return Response.json(++reads === 1 ? initial : latest);
+  });
+  await screen.findByText(t("workflowDefaultExplanation"));
+  fill(t("workflowDescription"), "Updated");
+  click(t("save"));
+  await screen.findByText(t("errorDefaultWorkflowChanged"));
+  await screen.findByText("Review");
+  expect(reads).toBe(2);
+  expect(screen.getByLabelText(t("workflowDescription"))).toHaveProperty("value", "Updated");
+  expect(writes).toEqual([{ method: "PUT", path: "/api/workflows/flow",
+    body: { name: initial.name, description: "Updated", steps: wireSteps(initial.steps) } }]);
+});
+
+test("clearing a handoff omits the old instructions from the replacement", async () => {
+  const steps = full.map(item => item.status_key === "review" ?
+    { ...item, handler: { type: "member", id: "former" }, instructions: "Discard this" } : item);
+  const { writes } = edit(steps);
+  await screen.findByRole("group", { name: "Review" });
+  fireEvent.change(row("Review").getByLabelText(t("workflowHandoff")), { target: { value: "" } });
+  click(t("save"));
+  await waitFor(() => expect(writes).toEqual([{ method: "PUT", path: "/api/workflows/flow",
+    body: { name: wd.name, description: "", steps: wireSteps(full) } }]));
+});
+
+test("removed next and back targets show the localized status name or its missing key", async () => {
+  edit(full.map(item => item.status_key === "review"
+    ? { ...item, next_status_key: "blocked", back_status_key: "missing" } : item));
+  await screen.findByRole("group", { name: "Review" });
+  fireEvent.click(screen.getByRole("checkbox", { name: t("statusBlocked") }));
+  expect(within(row("Review").getByLabelText(t("workflowNext"))).getByRole("option", {
+    name: format(t("workflowMissingTarget"), { name: t("statusBlocked") }),
+  })).toHaveProperty("disabled", true);
+  expect(within(row("Review").getByLabelText(t("workflowBack"))).getByRole("option", {
+    name: format(t("workflowMissingTarget"), { name: "missing" }),
+  })).toHaveProperty("disabled", true);
+});
+
+test("project count failure keeps the workflow list visible through retry", async () => {
+  let reads = 0;
+  let finish!: (response: Response) => void;
+  mountSettings(<WorkflowsPage />, path => {
+    if (path === "/api/projects") {
+      if (++reads === 1) return failure("network", 503);
+      return new Promise<Response>(resolve => { finish = resolve; });
+    }
+    if (path === "/api/statuses") return Response.json({ statuses: library });
+    return Response.json({ workflows: [wd] });
+  });
+  const workflowRow = within((await screen.findByRole("link", { name: wd.name })).closest("li")!);
+  await screen.findByRole("alert");
+  expect(screen.getAllByRole("alert")).toHaveLength(1);
+  expect(workflowRow.getByText(t("workflowProjectCountUnavailable"))).toBeTruthy();
+  click(t("retry"));
+  await waitFor(() => expect(finish).toBeTypeOf("function"));
+  expect(workflowRow.getByRole("link", { name: wd.name }).isConnected).toBe(true);
+  finish(Response.json({ projects: [] }));
+  expect(await workflowRow.findByText(tdProjectCount(0))).toBeTruthy();
+});
+
+test("multiple failed list queries share an error block and retry together", async () => {
+  const reads: string[] = [];
+  mountSettings(<WorkflowsPage />, path => {
+    reads.push(path);
+    return failure("network", 503);
+  });
+  await waitFor(() => expect(reads).toHaveLength(3));
+  await screen.findByRole("alert");
+  expect(screen.getAllByRole("button", { name: t("retry") })).toHaveLength(1);
+  click(t("retry"));
+  await waitFor(() => expect(reads.sort()).toEqual([
+    "/api/projects", "/api/projects", "/api/statuses", "/api/statuses", "/api/workflows", "/api/workflows",
+  ]));
+});
+
+test.each([
+  ["next_status_key", "workflowNext"],
+  ["instructions", "workflowInstructions"],
+  ["steps[2].handler_id", "workflowHandoff"],
+] as const)("server field %s links to the matching control", async (field, label) => {
+  const steps = full.map(item => item.status_key === "review" ? {
+    ...item, next_status_key: "done", instructions: "Review this", handler: { type: "member", id: "former" },
+  } : item);
+  const { writes } = edit(steps, () => failure("validation", 400, { field }));
+  await screen.findByRole("group", { name: "Review" });
+  click(move("moveUp", "Review"));
+  click(t("save"));
+  const reordered = [steps[0]!, steps[1]!, steps[3]!, steps[2]!, ...steps.slice(4)];
+  const error = await row("Review").findByText(t(field.endsWith("handler_id") ? "errorWorkflowFormerHandler" : "errorValidation"));
+  expect(row("Review").getByLabelText(t(label)).getAttribute("aria-describedby")).toBe(error.id);
+  expect(writes[0]?.body).toEqual({ name: wd.name, description: "", steps: wireSteps(reordered) });
+});
+
+test("bare handler validation falls back to the step list when all members are current", async () => {
+  const steps = full.map(item => item.status_key === "review"
+    ? { ...item, handler: { type: "member", id: "alice" } } : item);
+  const { writes } = edit(steps, () => failure("validation", 400, { field: "handler_id" }));
+  await screen.findByRole("group", { name: "Review" });
+  click(t("save"));
+  await screen.findByText(t("errorValidation"));
+  expect(row("Review").queryByRole("alert")).toBeNull();
+  expect(writes[0]?.body).toEqual({ name: wd.name, description: "", steps: wireSteps(steps) });
+});
+
+test("local name messages distinguish reserved names, controls, and length", async () => {
+  const { writes } = edit();
+  await screen.findByLabelText(t("workflowName"));
+  for (const [name, key] of [
+    ["Default", "workflowNameReserved"], ["Delivery\t", "workflowNameControl"], [" ", "workflowNameInvalid"],
+  ] as const) {
+    fill(t("workflowName"), name);
+    click(t("save"));
+    const message = t(key);
+    expect(message).toBeTypeOf("string");
+    expect(screen.getByLabelText(t("workflowName")).getAttribute("aria-describedby"))
+      .toBe(screen.getByText(message).id);
+  }
+  expect(writes).toEqual([]);
+});
+
+test("server workflow name validation gives an actionable field message", async () => {
+  const { writes } = edit(full, () => failure("validation", 400, { field: "name" }));
+  await screen.findByLabelText(t("workflowName"));
+  click(t("save"));
+  const error = await screen.findByText(t("errorNameUnavailable"));
+  expect(screen.getByLabelText(t("workflowName")).getAttribute("aria-describedby")).toBe(error.id);
+  expect(writes[0]?.body).toEqual({ name: wd.name, description: "", steps: wireSteps(full) });
+});
+
+test("unsupported legacy handoffs receive a specific save error", async () => {
+  const steps = full.map(item => item.status_key === "review"
+    ? { ...item, handler: { type: "agent", id: "agent-id" } } : item);
+  const { writes } = edit(steps, () => failure("not_supported_yet", 400));
+  await screen.findByRole("group", { name: "Review" });
+  click(t("save"));
+  await screen.findByText(t("errorWorkflowUnsupportedHandoff"));
+  expect(writes[0]?.body).toEqual({ name: wd.name, description: "", steps: wireSteps(steps) });
 });

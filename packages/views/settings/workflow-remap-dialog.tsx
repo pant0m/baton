@@ -2,6 +2,7 @@ import type { Status, StatusRemap, StatusUsage, UpdateWorkflowInput } from "@bat
 import { Button, Callout, Dialog, Field, Select } from "@baton/ui";
 import { useState } from "react";
 import { format, t } from "../i18n";
+import { statusLabel } from "../status-label";
 
 export type WorkflowRemap = {
   statuses: StatusUsage[];
@@ -30,13 +31,13 @@ export function WorkflowRemapDialog({ remap, library, pending, onSave, onClose }
         {remap.error && <Callout role="alert" tone="warning">{remap.error}</Callout>}
         {remap.statuses.map(({ statusKey, issueCount }, index) => (
           <Field key={statusKey} label={format(t("workflowRemapRow"), {
-            name: library.get(statusKey)?.name ?? statusKey, count: issueCount,
+            name: statusLabel(library.get(statusKey) ?? statusKey), count: issueCount,
           })}>
             {props => <Select {...props} autoFocus={index === 0} disabled={pending} value={targets[statusKey] ?? ""}
               onChange={event => setTargets({ ...targets, [statusKey]: event.target.value })}>
               <option value="">{t("workflowRemapPlaceholder")}</option>
               {options.map(step => <option key={step.statusKey} value={step.statusKey}>
-                {library.get(step.statusKey)?.name ?? step.statusKey}
+                {statusLabel(library.get(step.statusKey) ?? step.statusKey)}
               </option>)}
             </Select>}
           </Field>

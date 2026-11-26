@@ -11,6 +11,8 @@ async function resetIdentity(queryClient: QueryClient) {
   // Reset mounted disabled observers before removing their inactive queries.
   const reset = queryClient.resetQueries();
   queryClient.removeQueries({ type: "inactive" });
+  // Removed pending moves never reconcile. This is safe because resetIdentity also resets every query.
+  // Any other remover must invalidate the board columns.
   queryClient.getMutationCache().clear();
   await reset;
 }

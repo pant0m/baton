@@ -25,7 +25,7 @@ test("creating a token shows the full value once with the default 90 days select
   click(t("newToken"));
   expect(screen.getByLabelText(t("tokenExpiry"))).toHaveProperty("value", "90");
   fill(t("tokenName"), token.name);
-  click(t("createToken"));
+  fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: t("createToken") }));
   await screen.findByText(token.token);
   expect(api.createToken).toHaveBeenCalledWith({ name: token.name, expiresInDays: 90 });
   expect(screen.getByRole("button", { name: t("copyToken") })).toBeTruthy();
@@ -40,7 +40,7 @@ test.each(["cancel", "close"])("a native %s discards the plaintext and allows a 
   await screen.findByText(t("tokensEmpty"));
   click(t("newToken"));
   fill(t("tokenName"), token.name);
-  click(t("createToken"));
+  fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: t("createToken") }));
   await screen.findByText(token.token);
 
   const dialog = screen.getByRole<HTMLDialogElement>("dialog", { name: t("tokenCreated") });
@@ -62,7 +62,7 @@ test("the token dialog stays open while creation is pending", async () => {
   await screen.findByText(t("tokensEmpty"));
   click(t("newToken"));
   fill(t("tokenName"), token.name);
-  click(t("createToken"));
+  fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: t("createToken") }));
 
   const dialog = screen.getByRole<HTMLDialogElement>("dialog", { name: t("newToken") });
   const cancel = createEvent("cancel", dialog, { cancelable: true });

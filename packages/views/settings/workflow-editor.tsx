@@ -12,6 +12,7 @@ import { format, t } from "../i18n";
 import { useWorkspace } from "../layout/workspace-guard";
 import { useApi } from "../platform/api-context";
 import { NavigationLink, useNavigation } from "../platform/navigation";
+import { statusLabel } from "../status-label";
 import { LoadFeedback, settingsError, sortLabels } from "./settings-controls";
 import { WorkflowOverview } from "./workflow-overview";
 import { WorkflowRemapDialog, type WorkflowRemap } from "./workflow-remap-dialog";
@@ -26,17 +27,32 @@ function newStep(statusKey: string): Step {
 }
 
 export function WorkflowEditor({ id }: { id?: string }) {
+  const workspace = useWorkspace();
+  return <WorkflowEditorContent key={`${workspace.id}:${id ?? ""}`} id={id} />;
+}
+
+function WorkflowEditorContent({ id }: { id?: string }) {
   const api = useApi();
   const workspace = useWorkspace();
   const canWrite = workspace.role !== "member";
   const canRead = canWrite || id !== undefined;
   const statuses = useQuery({ ...statusesQueryOptions(api, workspace.id), enabled: canRead });
-  const workflow = useQuery({ ...workflowQueryOptions(api, workspace.id, id ?? ""), enabled: id !== undefined });
-  const needsMembers = canWrite && (id === undefined || workflow.data?.isDefault === false);
+  const workflow = useQuery({
+    ...workflowQueryOptions(api, workspace.id, id ?? ""),
+    enabled: id !== undefined,
+    refetchOnMount: "always",
+  });
+  const [initialized, setInitialized] = useState(false);
+  // A successful mount fetch can seed the draft. Later refetch errors must leave it mounted.
+  const fetched = workflow.isFetchedAfterMount && workflow.isSuccess;
+  if (fetched && !initialized) setInitialized(true);
+  const workflowReady = id === undefined || initialized || fetched;
+  const flow = workflowReady ? workflow.data : undefined;
+  const needsMembers = canRead && (id === undefined || flow?.isDefault === false);
   const members = useQuery({ ...membersQueryOptions(api, workspace.id), enabled: needsMembers });
   const library = new Map(statuses.data?.statuses.map(status => [status.key, status]));
-  const flow = workflow.data;
-  const ready = statuses.data && (id === undefined || flow) && (!needsMembers || members.data);
+  const ready = canRead && statuses.data && (id === undefined || flow) && (!needsMembers || members.data);
+  const queries = [statuses, ...(id === undefined ? [] : [workflow]), ...(needsMembers ? [members] : [])];
 
   return (
     <section className="mx-auto grid max-w-5xl gap-6">
@@ -47,19 +63,22 @@ export function WorkflowEditor({ id }: { id?: string }) {
           {flow?.isDefault && <Badge>{t("workflowDefault")}</Badge>}
         </h1>
       </header>
-      {canRead ? <LoadFeedback query={statuses} /> :
+      {canRead ? <LoadFeedback queries={queries} pending={!workflowReady} /> :
         <Callout tone="warning" role="alert">{t("errorForbidden")}</Callout>}
-      {id !== undefined && <LoadFeedback query={workflow} />}
-      {needsMembers && <LoadFeedback query={members} />}
       {ready && (canWrite ?
-        <WorkflowForm key={`${workspace.id}:${id ?? ""}`} workflow={flow} library={library} members={members.data?.members ?? []} /> :
-        flow && <ReadonlyWorkflow workflow={flow} library={library} />)}
+        <WorkflowForm workflow={flow} library={library} members={members.data?.members ?? []}
+          refetchWorkflow={workflow.refetch} refreshingWorkflow={workflow.isFetching} /> :
+        flow && <ReadonlyWorkflow workflow={flow} library={library} members={members.data?.members ?? []} />)}
     </section>
   );
 }
 
-function ReadonlyWorkflow({ workflow, library }: { workflow: Workflow; library: ReadonlyMap<string, Status> }) {
-  const statusName = (key: string) => library.get(key)?.name ?? key;
+function ReadonlyWorkflow({ workflow, library, members }: {
+  workflow: Workflow;
+  library: ReadonlyMap<string, Status>;
+  members: readonly Member[];
+}) {
+  const statusName = (key: string) => statusLabel(library.get(key) ?? key);
   return (
     <div className="grid gap-3">
       {workflow.description && <p className="whitespace-pre-wrap wrap-anywhere">{workflow.description}</p>}
@@ -76,7 +95,7 @@ function ReadonlyWorkflow({ workflow, library }: { workflow: Workflow; library: 
             {[...workflow.steps].sort((a, b) => a.position - b.position).map(step => (
               <li className="grid gap-2 py-3" key={step.statusKey}>
                 <h3 className="font-medium">{statusName(step.statusKey)}</h3>
-                <HandlerText label={handlerLabel(step.handler.type)} instructions={step.instructions} />
+                <HandlerText label={handlerLabel(step.handler, members)} instructions={step.instructions} />
                 <dl className="grid gap-1 text-caption">
                   <div className="flex flex-wrap gap-2">
                     <dt className="text-muted">{t("workflowNext")}</dt>
@@ -98,6 +117,8 @@ function ReadonlyWorkflow({ workflow, library }: { workflow: Workflow; library: 
 
 const localLabels: Record<WorkflowDraftError["reason"], Parameters<typeof t>[0]> = {
   name: "workflowNameInvalid",
+  reserved_name: "workflowNameReserved",
+  name_control: "workflowNameControl",
   description: "workflowDescriptionInvalid",
   required: "workflowRequiredSteps",
   limit: "workflowStepLimit",
@@ -105,34 +126,52 @@ const localLabels: Record<WorkflowDraftError["reason"], Parameters<typeof t>[0]>
   instructions: "workflowInstructionsInvalid",
 };
 
-function workflowError(cause: unknown, steps: readonly WorkflowStepInput[]): DraftError {
+function workflowErrors(cause: unknown, steps: readonly WorkflowStepInput[], members: readonly Member[]): DraftError[] {
+  if (cause instanceof ApiError && cause.code === "not_supported_yet" &&
+    steps.some(step => step.handler?.type === "agent" || step.handler?.type === "squad")) {
+    return [{ message: t("errorWorkflowUnsupportedHandoff") }];
+  }
   const error = settingsError(cause);
   const field = error.field;
-  if (!field || ["name", "description", "steps"].includes(field)) return error;
-  const indexed = /^steps(?:\[(\d+)\]|\.(\d+))\.(\w+)$/.exec(field);
+  if (!field || ["name", "description", "steps"].includes(field)) return [error];
+  const listError = { message: error.message, field: "steps" };
+  const formerHandler = (step: WorkflowStepInput) => {
+    const handler = step.handler;
+    return handler?.type === "member" && !members.some(member => member.userId === handler.id);
+  };
+  const formerError = (step: WorkflowStepInput) => ({
+    message: t("errorWorkflowFormerHandler"), field: "handler_id", statusKey: step.statusKey,
+  });
+  const indexed = /^steps\[(\d+)\]\.(\w+)$/.exec(field);
   if (indexed) {
-    const step = steps[Number(indexed[1] ?? indexed[2])];
-    if (step) return { message: error.message, field: indexed[3], statusKey: step.statusKey };
+    const step = steps[Number(indexed[1])];
+    if (!step) return [listError];
+    return [indexed[2] === "handler_id" && formerHandler(step) ? formerError(step) :
+      { message: error.message, field: indexed[2], statusKey: step.statusKey }];
   }
-  // Unindexed validation errors identify the field but may not identify a row.
+  if (field === "handler_id") {
+    const former = steps.filter(formerHandler);
+    return former.length ? former.map(formerError) : [listError];
+  }
+  // Bare validation fields identify the control, so attach only when there is one candidate.
   const matching = steps.filter(step => {
     switch (field) {
       case "next_status_key": return step.nextStatusKey != null;
       case "back_status_key": return step.backStatusKey != null;
-      case "handler_id":
-      case "handler_type": return step.handler?.type !== "none";
+      case "handler_type": return step.handler && step.handler.type !== "none";
       case "instructions": return !!step.instructions;
-      case "status_key": return true;
       default: return false;
     }
   });
-  return matching.length === 1 ? { ...error, statusKey: matching[0]?.statusKey } : { message: error.message, field: "steps" };
+  return matching.length === 1 ? [{ ...error, statusKey: matching[0]?.statusKey }] : [listError];
 }
 
-function WorkflowForm({ workflow, library, members }: {
+function WorkflowForm({ workflow, library, members, refetchWorkflow, refreshingWorkflow }: {
   workflow?: Workflow;
   library: ReadonlyMap<string, Status>;
   members: readonly Member[];
+  refetchWorkflow: () => Promise<unknown>;
+  refreshingWorkflow: boolean;
 }) {
   const api = useApi();
   const { id, slug } = useWorkspace();
@@ -155,7 +194,8 @@ function WorkflowForm({ workflow, library, members }: {
   const ordered = normalizeSteps(draft, categories);
   const selected = new Set(ordered.map(step => step.statusKey));
   const defaultSteps = ordered.map(step => ({ statusKey: step.statusKey, nextStatusKey: null }));
-  const targets = ordered.map(step => ({ value: step.statusKey, label: library.get(step.statusKey)?.name ?? step.statusKey }));
+  const statusName = (key: string) => statusLabel(library.get(key) ?? key);
+  const targets = ordered.map(step => ({ value: step.statusKey, label: statusName(step.statusKey) }));
   const fieldError = (field: string) => errors.filter(error => !error.statusKey && error.field === field).map(error => error.message).join(" ") || undefined;
 
   function editDraft(change: () => void) {
@@ -165,11 +205,11 @@ function WorkflowForm({ workflow, library, members }: {
   }
 
   async function save(retryInput?: UpdateWorkflowInput) {
-    if (pending) return;
+    if (pending || (isDefault && refreshingWorkflow)) return;
     setErrors([]);
     setSaved(false);
     const input = retryInput ?? { name: name.trim(), description, steps: isDefault ? workflow.steps : ordered };
-    const invalid = validateWorkflowDraft(input.name, input.description, input.steps, isDefault)
+    const invalid = validateWorkflowDraft(retryInput?.name ?? name, input.description, input.steps, isDefault)
       .map(({ reason, ...error }) => ({ ...error, message: t(localLabels[reason]) }));
     if (invalid.length) {
       setErrors(invalid);
@@ -188,11 +228,16 @@ function WorkflowForm({ workflow, library, members }: {
       if (workflow && cause instanceof ApiError && cause.code === "steps_in_use" &&
         cause.details && "statuses" in cause.details && cause.details.statuses.length) {
         setRemap({ statuses: cause.details.statuses, input, error: retryInput ? t("errorStepsInUse") : undefined });
-      } else if (retryInput && remap && !(cause instanceof ApiError && cause.code === "validation")) {
-        setRemap({ ...remap, error: settingsError(cause).message });
+      } else if (retryInput && remap && cause instanceof ApiError && cause.code === "validation" && cause.field === "remap") {
+        setRemap({ ...remap, error: t("errorRemapInvalid") });
       } else {
         setRemap(undefined);
-        setErrors([workflowError(cause, input.steps)]);
+        if (isDefault && cause instanceof ApiError && cause.code === "default_workflow") {
+          setErrors([{ message: t("errorDefaultWorkflowChanged") }]);
+          void refetchWorkflow();
+        } else {
+          setErrors(workflowErrors(cause, input.steps, members));
+        }
       }
     }
   }
@@ -223,7 +268,7 @@ function WorkflowForm({ workflow, library, members }: {
                       <Checkbox checked={selected.has(key)} disabled={required.has(key)} onChange={event =>
                         editDraft(() => setDraft(event.target.checked ? [...ordered, newStep(key)] :
                           ordered.filter(step => step.statusKey !== key)))} />
-                      <span className="wrap-anywhere">{status.name}</span>
+                      <span className="wrap-anywhere">{statusLabel(status)}</span>
                     </label>
                   ))}
                 </div>
@@ -235,7 +280,7 @@ function WorkflowForm({ workflow, library, members }: {
                 <div className="rounded-panel border border-divider bg-surface px-4 md:px-6">
                   <SortableList items={ordered.map(step => ({
                     id: step.statusKey,
-                    label: library.get(step.statusKey)?.name ?? step.statusKey,
+                    label: statusName(step.statusKey),
                     sortable: !fixedWorkflowStep(step.statusKey),
                     step,
                   }))} labels={sortLabels} pending={pending}
@@ -245,14 +290,18 @@ function WorkflowForm({ workflow, library, members }: {
                     })}
                     renderItem={({ step, label }) => {
                       const next = effectiveNext(defaultSteps, step.statusKey, categories);
-                      return <fieldset disabled={pending} className="min-w-0"><WorkflowStepFields step={step} name={label} fixed={fixedWorkflowStep(step.statusKey)} members={members}
-                        targets={targets.filter(option => option.value !== step.statusKey)}
-                        defaultNextLabel={next ? format(t("workflowDefaultNext"), { name: library.get(next)?.name ?? next }) :
-                          t("workflowDefaultNoNext")}
-                        error={Object.fromEntries(errors.filter(error => error.statusKey === step.statusKey && error.field)
-                          .map(error => [error.field, error.message]))}
-                        change={patch => editDraft(() => setDraft(ordered.map(item => item.statusKey === step.statusKey ?
-                          { ...item, ...patch } : item)))} /></fieldset>;
+                      return (
+                        <fieldset disabled={pending} className="min-w-0">
+                          <WorkflowStepFields step={step} name={label} fixed={fixedWorkflowStep(step.statusKey)} members={members}
+                            targets={targets.filter(option => option.value !== step.statusKey)} statusName={statusName}
+                            defaultNextLabel={next ? format(t("workflowDefaultNext"), { name: statusName(next) }) :
+                              t("workflowDefaultNoNext")}
+                            error={Object.fromEntries(errors.filter(error => error.statusKey === step.statusKey && error.field)
+                              .map(error => [error.field, error.message]))}
+                            change={patch => editDraft(() => setDraft(ordered.map(item => item.statusKey === step.statusKey ?
+                              { ...item, ...patch } : item)))} />
+                        </fieldset>
+                      );
                     }} />
                 </div>
               </div>
@@ -262,12 +311,12 @@ function WorkflowForm({ workflow, library, members }: {
         {errors.filter(error => !error.field || (isDefault && !["name", "description"].includes(error.field)))
           .map(error => <Callout key={error.message} tone="warning" role="alert">{error.message}</Callout>)}
         <div className="flex flex-wrap items-center gap-3">
-          <Button type="submit" loading={pending}>{t("save")}</Button>
+          <Button type="submit" loading={pending} disabled={isDefault && refreshingWorkflow}>{t("save")}</Button>
           {saved && <p role="status" className="text-muted">{t("saved")}</p>}
         </div>
       </form>
       {remap && <WorkflowRemapDialog remap={remap} library={library} pending={pending}
-        onClose={() => setRemap(undefined)} onSave={mapping => { void save({ ...remap.input, remap: mapping }); }} />}
+        onClose={() => setRemap(undefined)} onSave={mapping => { void save({ ...remap.input, remap: { ...remap.input.remap, ...mapping } }); }} />}
     </>
   );
 }

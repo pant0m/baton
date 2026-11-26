@@ -22,6 +22,8 @@ test("workflow drafts flag each invalid next or back target on its step", () => 
   ]);
 });
 
-test.each(["Default", "dEfAuLt", "In\tvalid"])("workflow drafts reject the reserved name or control characters: %s", name => {
-  expect(validateWorkflowDraft(name, "", required)).toEqual([{ field: "name", reason: "name" }]);
+test.each([
+  ["Default", "reserved_name"], ["dEfAuLt", "reserved_name"], ["In\tvalid", "name_control"], ["Name\t", "name_control"],
+])("workflow drafts distinguish reserved names from control characters: %s", (name, reason) => {
+  expect(validateWorkflowDraft(name, "", required)).toEqual([{ field: "name", reason }]);
 });

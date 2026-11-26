@@ -13,7 +13,7 @@ export function canSetWorkflowHandoff(statusKey: string) {
 
 export type WorkflowDraftError = {
   field: "name" | "description" | "steps" | "next_status_key" | "back_status_key" | "instructions";
-  reason: "name" | "description" | "required" | "limit" | "target" | "instructions";
+  reason: "name" | "reserved_name" | "name_control" | "description" | "required" | "limit" | "target" | "instructions";
   statusKey?: string;
 };
 
@@ -23,8 +23,10 @@ export function validateWorkflowDraft(
   const errors: WorkflowDraftError[] = [];
   const trimmedName = name.trim();
   const length = [...trimmedName].length;
-  if (!isDefault && (length < 1 || length > 64 || /\p{Cc}/u.test(name) || trimmedName.toLowerCase() === "default")) {
-    errors.push({ field: "name", reason: "name" });
+  if (!isDefault) {
+    if (/\p{Cc}/u.test(name)) errors.push({ field: "name", reason: "name_control" });
+    else if (trimmedName.toLowerCase() === "default") errors.push({ field: "name", reason: "reserved_name" });
+    else if (length < 1 || length > 64) errors.push({ field: "name", reason: "name" });
   }
   if ([...description].length > 256 || description.includes("\0")) errors.push({ field: "description", reason: "description" });
   if (isDefault) return errors;

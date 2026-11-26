@@ -31,6 +31,7 @@ const messages = new Map<string, Parameters<typeof t>[0]>([
 
 export function errorMessage(error: unknown): string {
   if (!(error instanceof ApiError)) return t("errorGeneric");
+  if (error.code === "validation" && error.field === "name") return t("errorNameUnavailable");
   if (error.code === "rate_limited" && error.retryAfter !== undefined) {
     return format(t("errorRetryAfter"), { seconds: error.retryAfter });
   }

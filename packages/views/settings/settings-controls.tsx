@@ -12,21 +12,27 @@ export function settingsError(cause: unknown): SettingsError {
   };
 }
 
-export function LoadFeedback({ query }: { query: {
+type LoadQuery = {
   isPending: boolean;
   isError: boolean;
   isFetching: boolean;
   error: unknown;
   refetch: () => Promise<unknown>;
-} }) {
-  if (query.isPending) return <p role="status" className="text-muted">{t("loading")}</p>;
-  if (!query.isError) return null;
-  return (
+};
+
+export function LoadFeedback({ queries, pending = false }: { queries: readonly LoadQuery[]; pending?: boolean }) {
+  const failed = queries.filter(query => query.isError);
+  const first = failed[0];
+  if (first) return (
     <div className="grid justify-items-start gap-2">
-      <Callout role="alert" tone="warning">{errorMessage(query.error)}</Callout>
-      <Button variant="ghost" loading={query.isFetching} onClick={() => { void query.refetch(); }}>{t("retry")}</Button>
+      <Callout role="alert" tone="warning">{errorMessage(first.error)}</Callout>
+      <Button variant="ghost" loading={failed.some(query => query.isFetching)} onClick={() => {
+        void Promise.all(failed.map(query => query.refetch()));
+      }}>{t("retry")}</Button>
     </div>
   );
+  if (pending || queries.some(query => query.isPending)) return <p role="status" className="text-muted">{t("loading")}</p>;
+  return null;
 }
 
 export const sortLabels: SortableListLabels = {
