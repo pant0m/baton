@@ -1,7 +1,7 @@
-import { useMutation, useQueryClient, type QueryKey } from "@tanstack/react-query";
+import { matchQuery, useMutation, useQueryClient, type QueryClient, type QueryFilters, type QueryKey } from "@tanstack/react-query";
 import type { ApiClient } from "../api/client";
 import { workKeys, workPrefixes } from "../workspace/work-keys";
-import { cachedIssue, issueLists, matchesIssue, refreshIssueChange, writeIssue, type CachedIssues } from "./cache";
+import { cachedIssue, issueChangeFilters, issueLists, issueRefs, listFilters, matchesIssue, writeIssue, type CachedIssues } from "./cache";
 import type { Issue, IssueListFilters, MoveIssueInput } from "./schema";
 
 function columnStatus(filters: IssueListFilters) {
@@ -33,72 +33,143 @@ function placeIssue(data: CachedIssues, issue: Issue, input: MoveIssueInput, ins
   return { data: { ...data, pages }, placed: true };
 }
 
+type MoveVariables = { id: string; input: MoveIssueInput };
+
+type Move = {
+  id: string;
+  before?: Issue;
+  optimistic?: Issue;
+  snapshots: { key: QueryKey; before: CachedIssues; cancelled: boolean }[];
+};
+
+type MoveBatch = {
+  pending: Set<Move>;
+  invalidations: QueryFilters[];
+};
+
+const moveBatches = new WeakMap<QueryClient, Map<string, MoveBatch>>();
+
+function workspaceBatches(client: QueryClient) {
+  const existing = moveBatches.get(client);
+  if (existing) return existing;
+  const batches = new Map<string, MoveBatch>();
+  moveBatches.set(client, batches);
+  return batches;
+}
+
+function columnLists(client: QueryClient, wsId: string) {
+  return issueLists(client, wsId).filter(({ filters }) => columnStatus(filters) !== undefined);
+}
+
 export function useMoveIssueMutation(api: ApiClient, wsId: string) {
   const client = useQueryClient();
+  const batches = workspaceBatches(client);
+  const listPrefix = workPrefixes.issues(wsId);
   return useMutation({
-    // TanStack queues mutationFn for the scope, including the optimistic patch and rollback.
-    scope: { id: JSON.stringify(workPrefixes.issues(wsId)) },
-    mutationFn: async ({ id, input }: { id: string; input: MoveIssueInput }) => {
-      const before = cachedIssue(client, wsId, id);
-      const snapshots: { key: QueryKey; before: CachedIssues; optimistic: CachedIssues | undefined }[] = [];
-      const columns = (issue: Issue) => issueLists(client, wsId).filter(({ key, filters, data }) =>
-        columnStatus(filters) !== undefined &&
-        (matchesIssue(issue, filters) || contains(data, issue.id) || snapshots.some(snapshot => snapshot.key === key)),
+    scope: { id: JSON.stringify(listPrefix) },
+    // Each drag supplies its visible anchors in input, shared by onMutate and the queued request.
+    mutationFn: ({ id, input }: MoveVariables) => api.moveIssue(id, input),
+    onMutate: ({ id, input }) => {
+      const batch = batches.get(wsId) ?? { pending: new Set<Move>(), invalidations: [] };
+      batches.set(wsId, batch);
+      const previous = [...batch.pending].reverse().find(move =>
+        move.optimistic && issueRefs(move.optimistic).includes(id),
       );
-      if (before) {
-        const optimistic = { ...before, statusKey: input.statusKey };
-        await Promise.all(columns(optimistic).map(({ key }) => client.cancelQueries({ queryKey: key, exact: true })));
-        for (const { key, data, filters } of columns(optimistic)) {
-          const patch = placeIssue(data, optimistic, input, matchesIssue(optimistic, filters));
-          snapshots.push({ key, before: data, optimistic: client.setQueryData<CachedIssues>(key, patch.data) });
+      const onBoard = columnLists(client, wsId).flatMap(({ data }) => data.pages.flatMap(page => page.issues))
+        .find(issue => issueRefs(issue).includes(id));
+      const before = previous ? previous.before : onBoard ?? cachedIssue(client, wsId, id);
+      const move: Move = { id, before, snapshots: [] };
+      batch.pending.add(move);
+
+      const boardIssue = previous?.optimistic ?? onBoard;
+      if (boardIssue) {
+        const optimistic = { ...boardIssue, statusKey: input.statusKey };
+        move.optimistic = optimistic;
+        for (const { key, data, filters } of columnLists(client, wsId)) {
+          const insert = matchesIssue(optimistic, filters);
+          if (!insert && !contains(data, optimistic.id)) continue;
+          const cancelled = client.getQueryState(key)?.fetchStatus !== "idle";
+          // Cancellation reverts query state synchronously. Take the snapshot after that revert.
+          void client.cancelQueries({ queryKey: key, exact: true });
+          const snapshot = client.getQueryData<CachedIssues>(key) ?? data;
+          move.snapshots.push({ key, before: snapshot, cancelled });
+          client.setQueryData(key, placeIssue(snapshot, optimistic, input, insert).data);
         }
       }
-
-      let result;
-      try {
-        result = await api.moveIssue(id, input);
-      } catch (error) {
-        for (const snapshot of snapshots) {
-          if (client.getQueryData(snapshot.key) === snapshot.optimistic) {
-            client.setQueryData(snapshot.key, snapshot.before);
-          } else {
-            void client.invalidateQueries({ queryKey: snapshot.key, exact: true });
-          }
-        }
-        throw error;
-      }
-
-      const { rebalanced, ...issue } = result;
-      const refreshed = new Set<string>();
-      const invalidations: Promise<void>[] = [];
-      // Rebalancing changes positions across all cached views of the destination column.
-      for (const { key, data, filters } of issueLists(client, wsId)) {
-        const status = columnStatus(filters);
-        if (status === undefined) continue;
+      return { batch, move };
+    },
+    onSuccess: ({ rebalanced, ...issue }, { id, input }, { batch, move }) => {
+      const overlapping = batch.pending.size > 1;
+      const refs = issueRefs(issue);
+      const successors = [...batch.pending].filter(other => other !== move && refs.includes(other.id));
+      for (const successor of successors) successor.before = issue;
+      const refreshedColumns = new Set<string>();
+      const snapshotKeys = new Set(move.snapshots.map(snapshot => snapshot.key));
+      for (const { key, data, filters } of columnLists(client, wsId)) {
         const insert = matchesIssue(issue, filters);
-        const original = snapshots.find(snapshot => snapshot.key === key)?.before;
-        const needsRebalance = rebalanced && status === issue.statusKey;
-        if (!insert && !original && !contains(data, issue.id) && !needsRebalance) continue;
-        const patch = placeIssue(data, issue, input, insert);
+        const needsRebalance = rebalanced && columnStatus(filters) === issue.statusKey;
+        const hadIssue = contains(data, issue.id);
+        if (!insert && !hadIssue && !snapshotKeys.has(key) && !needsRebalance) continue;
+
+        if (!move.optimistic || overlapping) {
+          if (overlapping && hadIssue && !successors.length) {
+            client.setQueryData(key, {
+              ...data, pages: data.pages.map(page => ({
+                ...page, issues: page.issues.map(card =>
+                  card.id === issue.id ? { ...issue, position: card.position } : card,
+                ),
+              })),
+            });
+          }
+          batch.invalidations.push({ queryKey: key, exact: true });
+          continue;
+        }
+
+        const patch = placeIssue(data, rebalanced ? { ...issue, position: move.optimistic.position } : issue, input, insert);
         client.setQueryData(key, patch.data);
         // Refetch if the old cursor refers to the card or no longer ends at the page's last card.
+        const original = move.snapshots.find(snapshot => snapshot.key === key)?.before;
         const crossedCursor = [...(original ?? data).pages, ...patch.data.pages]
           .some(page => page.nextCursor !== null && page.issues.at(-1)?.id === issue.id);
-        if (!patch.placed || crossedCursor || needsRebalance) {
-          invalidations.push(client.invalidateQueries({ queryKey: key, exact: true }));
-        }
+        if (!patch.placed || crossedCursor || needsRebalance) batch.invalidations.push({ queryKey: key, exact: true });
         const query = client.getQueryCache().find({ queryKey: key, exact: true });
-        if (query) refreshed.add(query.queryHash);
+        if (query) refreshedColumns.add(query.queryHash);
       }
-      for (const ref of new Set([id, issue.id, issue.identifier])) {
-        await client.cancelQueries({ queryKey: workKeys.issue(wsId, ref), exact: true });
+      // Include target queries whose first page has not been cached yet.
+      batch.invalidations.push({
+        queryKey: listPrefix,
+        predicate: ({ queryKey, state }) => state.data === undefined &&
+          columnStatus(listFilters(queryKey)) === issue.statusKey &&
+          (rebalanced || matchesIssue(issue, listFilters(queryKey))),
+      });
+
+      for (const ref of new Set([id, ...refs])) {
+        void client.cancelQueries({ queryKey: workKeys.issue(wsId, ref), exact: true });
       }
       writeIssue(client, wsId, issue, id);
-      await Promise.all([
-        ...invalidations,
-        refreshIssueChange(client, wsId, { before, after: issue, refreshedColumns: refreshed }),
-      ]);
-      return result;
+      batch.invalidations.push(...issueChangeFilters(client, wsId, {
+        before: move.before, after: issue, refreshedColumns,
+        refreshRelations: move.before?.statusKey !== issue.statusKey,
+      }));
+    },
+    onError: (_, __, context) => {
+      if (!context) return;
+      const { batch, move } = context;
+      const rollback = batch.pending.size === 1;
+      for (const { key, before, cancelled } of move.snapshots) {
+        if (rollback) client.setQueryData(key, before);
+        if (!rollback || cancelled) batch.invalidations.push({ queryKey: key, exact: true });
+      }
+    },
+    onSettled: (_, __, ___, context) => {
+      if (!context) return;
+      const { batch, move } = context;
+      batch.pending.delete(move);
+      if (batch.pending.size) return;
+      batches.delete(wsId);
+      if (batch.invalidations.length) {
+        void client.invalidateQueries({ predicate: query => batch.invalidations.some(filters => matchQuery(filters, query)) });
+      }
     },
   });
 }

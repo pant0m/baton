@@ -1,11 +1,11 @@
 // @vitest-environment node
-import { MutationObserver, QueryClient, type InfiniteData } from "@tanstack/react-query";
-import { beforeEach, expect, expectTypeOf, test, vi } from "vitest";
+import { InfiniteQueryObserver, MutationObserver, QueryClient, QueryObserver, type InfiniteData } from "@tanstack/react-query";
+import { afterEach, beforeEach, expect, expectTypeOf, test, vi } from "vitest";
 import {
-  ApiError, boardColumnQueryOptions, createApiClient, IssueSchema, issuesQueryOptions, workKeys,
+  ApiError, boardColumnQueryOptions, createApiClient, IssueSchema, issuesQueryOptions, slotNeighbours, workKeys,
   useArchiveStatusMutation, useCreateIssueMutation, useDeleteIssueMutation, useMoveIssueMutation,
   useUpdateIssueMutation, useUpdateProjectResourceMutation, useUpdateWorkflowMutation,
-  type Issue, type IssueList, type MovedIssue,
+  type ApiClient, type Issue, type IssueList, type MovedIssue,
 } from "../index";
 
 let client: QueryClient;
@@ -126,8 +126,9 @@ test.each([false, true])("same-column move writes the server issue and considers
   const mutation = useMoveIssueMutation(api, ws);
   expectTypeOf<typeof mutation.data>().toEqualTypeOf<MovedIssue | undefined>();
   await mutation.mutateAsync({ id: card.id, input: { statusKey: "review", beforeId: null, afterId: null } });
-  expect(client.getQueryData(destination())).toEqual(pages([IssueSchema.parse(response), first, second]));
-  expect(client.getQueryData(memberOnly)).toEqual(pages([IssueSchema.parse(response)]));
+  const cached = { ...IssueSchema.parse(response), position: rebalanced ? moving.position : response.position };
+  expect(client.getQueryData(destination())).toEqual(pages([cached, first, second]));
+  expect(client.getQueryData(memberOnly)).toEqual(pages([cached]));
   expect(client.getQueryData(workKeys.issue(ws, card.identifier))).toEqual(IssueSchema.parse(response));
   expect(client.getQueryData(workKeys.issue(ws, card.id))).toEqual(IssueSchema.parse(response));
   expect(client.getQueryState(destination())?.isInvalidated).toBe(rebalanced);
@@ -246,30 +247,213 @@ test.each([false, true])("successful cross-column move refreshes the source only
   expect(client.getQueryState(excluded)?.isInvalidated).toBe(false);
 });
 
-test("a queued move uses the cache after an earlier move rolls back", async () => {
+const unsubscribe: (() => void)[] = [];
+afterEach(() => {
+  unsubscribe.splice(0).forEach(stop => stop());
+  client.clear();
+});
+
+function observeColumn(api: ApiClient, status: string, data: ReturnType<typeof pages>) {
+  const options = boardColumnQueryOptions(api, ws, status);
+  client.setQueryData(options.queryKey, data);
+  const observer = new InfiniteQueryObserver(client, options);
+  unsubscribe.push(observer.subscribe(() => {}));
+  return {
+    key: options.queryKey,
+    state: () => observer.getCurrentResult(),
+    cards: () => observer.getCurrentResult().data?.pages.flatMap(page => page.issues) ?? [],
+    refetch: () => observer.refetch(),
+  };
+}
+
+function deferResponse(fetch: ReturnType<typeof apiWithFetch>["fetch"]) {
+  let resolve: (response: Response) => void = () => {};
+  const promise = new Promise<Response>(finish => { resolve = finish; });
+  fetch.mockReturnValueOnce(promise);
+  return resolve;
+}
+
+function movedResponse(issue: Issue, status = issue.statusKey, rebalanced = false) {
+  return Response.json({ ...row(issue.id, status, issue.number), position: 42, rebalanced });
+}
+
+function conflictResponse() {
+  return Response.json({ error: { code: "stale_neighbours", message: "Moved" } }, { status: 409 });
+}
+
+function requestBodies(fetch: ReturnType<typeof apiWithFetch>["fetch"]) {
+  return fetch.mock.calls.map(([url, options]) => [url, options?.body]);
+}
+
+test.each([false, true])("overlapping drags patch both cards before either response and send anchors in drag order (rebalance=%s)", async rebalanced => {
   const { api, fetch } = apiWithFetch();
-  client.setQueryData(source(), pages([card]));
-  client.setQueryData(destination(), pages([first]));
-  let rejectFirst: (response: Response) => void = () => {};
-  const firstResponse = new Promise<Response>(resolve => { rejectFirst = resolve; });
-  fetch.mockReturnValueOnce(firstResponse)
-    .mockImplementationOnce(async () => {
-      expect(ids(source())).toEqual([["first", "card"]]);
-      expect(ids(destination())).toEqual([[]]);
-      return Response.json({ ...row("first", "todo", 13), rebalanced: false });
-    });
-  const firstMove = useMoveIssueMutation(api, ws).mutateAsync({
-    id: card.id, input: { statusKey: "review", beforeId: null, afterId: null },
-  }).catch((reason: unknown) => reason);
-  await vi.waitFor(() => expect(ids(destination())).toEqual([["card", "first"]]));
-  const secondMove = useMoveIssueMutation(api, ws).mutateAsync({
-    id: first.id, input: { statusKey: "todo", beforeId: null, afterId: card.id },
+  const moving = { ...card, statusKey: "review" };
+  const column = observeColumn(api, "review", pages([moving, first, second]));
+  const resolveFirst = deferResponse(fetch);
+  const resolveSecond = deferResponse(fetch);
+  const resolveRefetch = deferResponse(fetch);
+  const drag = (issue: Issue, dropIndex: number) => useMoveIssueMutation(api, ws).mutateAsync({
+    id: issue.id, input: { statusKey: "review", ...slotNeighbours(column.cards(), dropIndex, issue.id) },
   });
-  expect(fetch).toHaveBeenCalledTimes(1);
-  rejectFirst(Response.json({ error: { code: "stale_neighbours", message: "Moved" } }, { status: 409 }));
-  await expect(firstMove).resolves.toMatchObject({ code: "stale_neighbours" });
+  const firstMove = drag(moving, 2);
+  await Promise.resolve();
+  expect(column.cards().map(issue => issue.id)).toEqual(["first", "second", "card"]);
+  await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
+
+  const secondMove = drag(first, 2);
+  await Promise.resolve();
+  expect(column.cards().map(issue => issue.id)).toEqual(["second", "card", "first"]);
+  expect(requestBodies(fetch)).toEqual([
+    ["https://baton.test/api/issues/card/move", JSON.stringify({ status_key: "review", before_id: "second", after_id: null })],
+  ]);
+
+  resolveFirst(movedResponse(moving, "review", rebalanced));
+  await firstMove;
+  await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
+  expect(column.cards().map(issue => [issue.id, issue.position])).toEqual([["second", 0], ["card", 0], ["first", 0]]);
+  expect(requestBodies(fetch)[1]).toEqual([
+    "https://baton.test/api/issues/first/move", JSON.stringify({ status_key: "review", before_id: "card", after_id: null }),
+  ]);
+  resolveSecond(movedResponse(first));
   await secondMove;
-  expect(ids(source())).toEqual([["first", "card"]]);
+  expect(column.state().isFetching).toBe(true);
+  expect(fetch).toHaveBeenCalledTimes(3);
+  resolveRefetch(Response.json({ issues: [row("second", "review", 14), row("card", "review"), row("first", "review", 13)], next_cursor: null }));
+  await vi.waitFor(() => expect(column.state().isFetching).toBe(false));
+  expect(column.cards().map(issue => issue.id)).toEqual(["second", "card", "first"]);
+});
+
+test("a failed first drag leaves the second in place until the final refetch reconciles both", async () => {
+  const { api, fetch } = apiWithFetch();
+  const moving = { ...card, statusKey: "review" };
+  const column = observeColumn(api, "review", pages([moving, first, second]));
+  const resolveFirst = deferResponse(fetch);
+  const resolveSecond = deferResponse(fetch);
+  const resolveRefetch = deferResponse(fetch);
+  const firstMove = useMoveIssueMutation(api, ws).mutateAsync({
+    id: card.id, input: { statusKey: "review", beforeId: second.id, afterId: null },
+  }).catch((error: unknown) => error);
+  await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
+  const secondMove = useMoveIssueMutation(api, ws).mutateAsync({
+    id: first.id, input: { statusKey: "review", beforeId: null, afterId: second.id },
+  });
+  await Promise.resolve();
+  expect(column.cards().map(issue => issue.id)).toEqual(["first", "second", "card"]);
+
+  resolveFirst(conflictResponse());
+  const error = await firstMove;
+  expect(error).toBeInstanceOf(ApiError);
+  expect(error).toMatchObject({ code: "stale_neighbours" });
+  expect(column.cards().map(issue => issue.id)).toEqual(["first", "second", "card"]);
+  await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
+  resolveSecond(movedResponse(first));
+  await secondMove;
+  expect(fetch).toHaveBeenCalledTimes(3);
+  resolveRefetch(Response.json({ issues: [row("card", "review"), row("first", "review", 13), row("second", "review", 14)], next_cursor: null }));
+  await vi.waitFor(() => expect(column.cards().map(issue => issue.id)).toEqual(["card", "first", "second"]));
+});
+
+test("moving the same card twice retains the second slot during both responses", async () => {
+  const { api, fetch } = apiWithFetch();
+  const moving = { ...card, statusKey: "review" };
+  const column = observeColumn(api, "review", pages([moving, first, second]));
+  const resolveFirst = deferResponse(fetch);
+  const resolveSecond = deferResponse(fetch);
+  const resolveRefetch = deferResponse(fetch);
+  const mutation = useMoveIssueMutation(api, ws);
+  const firstMove = mutation.mutateAsync({ id: card.id, input: { statusKey: "review", beforeId: second.id, afterId: null } });
+  await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
+  const secondMove = mutation.mutateAsync({ id: card.id, input: { statusKey: "review", beforeId: first.id, afterId: second.id } });
+  await Promise.resolve();
+  expect(column.cards().map(issue => issue.id)).toEqual(["first", "card", "second"]);
+  resolveFirst(movedResponse(moving));
+  await firstMove;
+  expect(column.cards().map(issue => issue.id)).toEqual(["first", "card", "second"]);
+  await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
+  resolveSecond(movedResponse(moving));
+  await secondMove;
+  expect(column.cards().map(issue => issue.id)).toEqual(["first", "card", "second"]);
+  resolveRefetch(Response.json({ issues: [row("first", "review", 13), row("card", "review"), row("second", "review", 14)], next_cursor: null }));
+  await vi.waitFor(() => expect(column.state().isFetching).toBe(false));
+  expect(column.cards().map(issue => issue.id)).toEqual(["first", "card", "second"]);
+});
+
+test("single failed drag restores the full snapshot and reissues the cancelled fetch without waiting", async () => {
+  const { api, fetch } = apiWithFetch();
+  const initial = pages([first, second]);
+  const column = observeColumn(api, "review", initial);
+  const resolveCancelled = deferResponse(fetch);
+  const resolveMove = deferResponse(fetch);
+  const resolveRefetch = deferResponse(fetch);
+  const cancelled = column.refetch();
+  const move = useMoveIssueMutation(api, ws).mutateAsync({
+    id: second.id, input: { statusKey: "review", beforeId: null, afterId: first.id },
+  }).catch((error: unknown) => error);
+  await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
+  expect(column.cards().map(issue => issue.id)).toEqual(["second", "first"]);
+  resolveMove(conflictResponse());
+  expect(await move).toBeInstanceOf(ApiError);
+  expect(column.state().data).toEqual(initial);
+  expect(fetch).toHaveBeenCalledTimes(3);
+  resolveCancelled(Response.json({ issues: [], next_cursor: null }));
+  resolveRefetch(Response.json({ issues: [row("first", "review", 13), row("second", "review", 14)], next_cursor: null }));
+  await cancelled;
+  await vi.waitFor(() => expect(column.state().isFetching).toBe(false));
+  expect(column.state().data).toEqual(initial);
+});
+
+test.each(["todo", "review"])("moving to %s refreshes counters once at the end of the batch only on a status change", async status => {
+  const { api, fetch } = apiWithFetch();
+  observeColumn(api, "todo", pages([card]));
+  observeColumn(api, "review", pages([first]));
+  const counters = [
+    workKeys.project(ws, "project"), workKeys.issue(ws, "parent"), workKeys.issueChildren(ws, "parent"),
+  ].map(queryKey => {
+    const queryFn = vi.fn(async () => new Promise(() => {}));
+    client.setQueryData(queryKey, {});
+    const observer = new QueryObserver(client, { queryKey, queryFn });
+    unsubscribe.push(observer.subscribe(() => {}));
+    return queryFn;
+  });
+  const resolveFirst = deferResponse(fetch);
+  const resolveSecond = deferResponse(fetch);
+  const move = useMoveIssueMutation(api, ws).mutateAsync({
+    id: card.id, input: { statusKey: status, beforeId: null, afterId: null },
+  });
+  await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
+  const secondMove = useMoveIssueMutation(api, ws).mutateAsync({
+    id: first.id, input: { statusKey: status === "todo" ? "review" : "todo", beforeId: null, afterId: null },
+  });
+  fetch.mockImplementation(async () => Response.json({ issues: [], next_cursor: null }));
+  await Promise.resolve();
+  resolveFirst(movedResponse(card, status));
+  await move;
+  for (const queryFn of counters) expect(queryFn).not.toHaveBeenCalled();
+  await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
+  resolveSecond(movedResponse(first, status === "todo" ? "review" : "todo"));
+  await secondMove;
+  for (const queryFn of counters) expect(queryFn).toHaveBeenCalledTimes(status === "todo" ? 0 : 1);
+});
+
+test("an uncached card sends its anchors and refreshes the target without patching columns", async () => {
+  const { api, fetch } = apiWithFetch();
+  const column = observeColumn(api, "review", pages([first]));
+  const resolveMove = deferResponse(fetch);
+  const resolveRefetch = deferResponse(fetch);
+  const move = useMoveIssueMutation(api, ws).mutateAsync({
+    id: card.id, input: { statusKey: "review", beforeId: first.id, afterId: null },
+  });
+  await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
+  expect(column.cards()).toEqual([first]);
+  expect(requestBodies(fetch)[0]).toEqual([
+    "https://baton.test/api/issues/card/move", JSON.stringify({ status_key: "review", before_id: "first", after_id: null }),
+  ]);
+  resolveMove(movedResponse(card, "review"));
+  await move;
+  expect(column.cards()).toEqual([first]);
+  expect(fetch).toHaveBeenCalledTimes(2);
+  resolveRefetch(Response.json({ issues: [row("first", "review", 13), row("card", "review")], next_cursor: null }));
+  await vi.waitFor(() => expect(column.cards().map(issue => issue.id)).toEqual(["first", "card"]));
 });
 
 test("move refreshes the board page when the inserted card crosses its loaded cursor boundary", async () => {

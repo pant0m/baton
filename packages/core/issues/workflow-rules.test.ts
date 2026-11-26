@@ -110,3 +110,11 @@ test.each([
 ] as const)("slotNeighbours for %j at %s excluding %s", (column, index, moved, beforeId, afterId) => {
   expect(slotNeighbours(column.map(id => ({ id })), index, moved)).toEqual({ beforeId, afterId });
 });
+
+test.each([
+  ["filtered column", ["a", "hidden", "b"], ["a", "b"], 1, { beforeId: "a", afterId: "b" }],
+  ["partly loaded column", ["a", "b", "unloaded"], ["a", "b"], 2, { beforeId: "b", afterId: null }],
+] as const)("slotNeighbours uses visible anchors on a %s", (_name, real, visible, index, expected) => {
+  const column = real.filter(id => visible.some(visibleId => visibleId === id)).map(id => ({ id }));
+  expect(slotNeighbours(column, index, "moving")).toEqual(expected);
+});

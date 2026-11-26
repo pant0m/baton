@@ -59,6 +59,7 @@ export type UpdateIssueInput = IssueFields & (
   | { title?: string; description: string; revision: number }
   | { title?: undefined; description?: undefined; revision?: number }
 );
+/** Anchors come from the visible column and may be nonadjacent on the server. With both anchors, the server places the card directly below beforeId. */
 export type MoveIssueInput = { statusKey: string; beforeId: string | null; afterId: string | null };
 export type IssueListFilters = {
   projectId?: string;

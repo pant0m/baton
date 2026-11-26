@@ -1,5 +1,6 @@
 import type { MoveIssueInput } from "./schema";
 
+/** Returns visible anchors, which may be nonadjacent on the server. With both anchors, the server places the card directly below beforeId. */
 export function slotNeighbours(
   column: readonly { id: string }[], dropIndex: number, movedId: string,
 ): Pick<MoveIssueInput, "beforeId" | "afterId"> {
