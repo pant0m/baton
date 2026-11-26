@@ -1,9 +1,11 @@
 package config
 
 import (
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"math"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -31,6 +33,9 @@ type Config struct {
 }
 
 var verificationCodePattern = regexp.MustCompile(`^[0-9]{6}$`)
+
+// Browsers treat a host ending in a decimal or hexadecimal label as IPv4.
+var ipv4HostSuffix = regexp.MustCompile(`(?i)(^|\.)([0-9]+|0x[0-9a-f]*)\.?$`)
 
 func Load() (Config, error) {
 	cfg := Config{
@@ -117,6 +122,22 @@ func parseOrigin(raw string) (url.URL, error) {
 		return url.URL{}, errors.New("must be an absolute http or https origin")
 	}
 
+	host := u.Hostname()
+	if strings.IndexFunc(host, func(r rune) bool { return r > 127 }) >= 0 {
+		return url.URL{}, fmt.Errorf("origin %q must use an ASCII hostname (punycode for internationalised names)", raw)
+	}
+	if strings.ContainsAny(u.Host, "[]") || strings.Contains(host, ":") {
+		addr, err := netip.ParseAddr(host)
+		hostWithBrackets := strings.TrimSuffix(u.Host, ":"+u.Port())
+		if err != nil || !addr.Is6() || hostWithBrackets != "["+browserIPv6(addr)+"]" {
+			return url.URL{}, fmt.Errorf("origin %q must use a canonical IPv6 address", raw)
+		}
+	} else if ipv4HostSuffix.MatchString(host) {
+		if addr, err := netip.ParseAddr(host); err != nil || !addr.Is4() {
+			return url.URL{}, fmt.Errorf("origin %q must use a canonical IPv4 address", raw)
+		}
+	}
+
 	u.Host = strings.ToLower(u.Host)
 	if port := u.Port(); port != "" {
 		n, err := strconv.Atoi(port)
@@ -130,6 +151,15 @@ func parseOrigin(raw string) (url.URL, error) {
 	}
 	u.Path = ""
 	return *u, nil
+}
+
+func browserIPv6(addr netip.Addr) string {
+	if addr.Is4In6() {
+		// Browsers serialize mapped IPv4 addresses with hexadecimal IPv6 pieces.
+		octets := addr.As4()
+		return fmt.Sprintf("::ffff:%x:%x", binary.BigEndian.Uint16(octets[:2]), binary.BigEndian.Uint16(octets[2:]))
+	}
+	return addr.String()
 }
 
 func Origin(u url.URL) string {

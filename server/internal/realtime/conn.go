@@ -140,9 +140,7 @@ func (c *Connection) write(ctx context.Context, socket *websocket.Conn, expires 
 			if err := socket.WriteControl(websocket.PingMessage, nil, time.Now().Add(writeTimeout)); err != nil {
 				return
 			}
-			c.hub.mu.Lock()
-			c.enqueue(heartbeat)
-			c.hub.mu.Unlock()
+			c.enqueueHeartbeat(heartbeat)
 		case frame := <-c.send:
 			select {
 			case <-c.done:
@@ -162,5 +160,14 @@ func (c *Connection) write(ctx context.Context, socket *websocket.Conn, expires 
 				return
 			}
 		}
+	}
+}
+
+func (c *Connection) enqueueHeartbeat(frame []byte) {
+	c.hub.mu.Lock()
+	defer c.hub.mu.Unlock()
+	// Queued data already supplies liveness, and a heartbeat must not evict a connection.
+	if len(c.send) == 0 {
+		c.enqueue(frame)
 	}
 }

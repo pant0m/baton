@@ -318,10 +318,11 @@ func TestIssueJSONPreservesOriginalBytes(t *testing.T) {
 }
 
 func TestIssueJSONRedactsKeysAndValuesAtEveryDepth(t *testing.T) {
-	body := `{"\u0062` + otherToken[1:] + `":0,"unknown":[{"key ` + testToken + `":"\u0062` + testToken[1:] + `","nested":2},"` + otherToken + `"]}`
+	body := `{"\u0062` + otherToken[1:] + `":0,"` + testToken + `":1,"unknown":[{"key ` + testToken + `":"\u0062` + testToken[1:] + `","nested":2,"nested":3},"` + otherToken + `"]}`
 	issueTestServer(t, expectedRequest{method: "GET", path: "/api/issues/ALP-12", response: body})
 	stdout, stderr, err := runIssueCLI(t, "", "issue", "get", "ALP-12", "--output", "json")
-	want := `{"[redacted]":0,"unknown":[{"key [redacted]":"[redacted]","nested":2},"[redacted]"]}` + "\n"
+	// Both members survive in the output. A consumer decoding into a map sees the last value for each repeated key.
+	want := `{"[redacted]":0,"[redacted]":1,"unknown":[{"key [redacted]":"[redacted]","nested":2,"nested":3},"[redacted]"]}` + "\n"
 	if err != nil || stderr != "" || !json.Valid([]byte(stdout)) || stdout != want {
 		t.Fatalf("get JSON = %q, %q, %v", stdout, stderr, err)
 	}

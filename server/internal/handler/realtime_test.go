@@ -345,13 +345,13 @@ func TestUpgradeClosesRevokedBearer(t *testing.T) {
 func TestUpgradeRejectsBearerRevokedDuringHandshake(t *testing.T) {
 	f := newIssueFixture(t)
 	token := createAccessToken(t, f.server, f.client, f.csrf, `{"name":"Realtime","expires_in_days":null}`)
-	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
-	defer cancel()
+	ctx, finish := concurrencyTestContext(t, f.server.Pool)
+	defer finish()
 	tx, err := f.server.Pool.Begin(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer tx.Rollback(context.Background())
+	t.Cleanup(func() { _ = tx.Rollback(context.WithoutCancel(ctx)) })
 	if _, err := tx.Exec(ctx, "LOCK TABLE members IN ACCESS EXCLUSIVE MODE"); err != nil {
 		t.Fatal(err)
 	}
@@ -371,7 +371,13 @@ func TestUpgradeRejectsBearerRevokedDuringHandshake(t *testing.T) {
 		status <- resp.StatusCode
 	}()
 	waitForIssueBlocker(t, ctx, f, blocker, "name: GetMember")
-	revokeAccessToken(t, f.server, f.client, f.csrf, token.ID)
+	revoke, err := http.NewRequestWithContext(ctx, http.MethodDelete, f.server.URL+"/api/tokens/"+token.ID.String(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp, body := performAuthRequest(t, f.client, revoke, f.csrf); resp.StatusCode != http.StatusNoContent || body != "" {
+		t.Fatalf("revoke during handshake = %d %s, want 204 with empty body", resp.StatusCode, body)
+	}
 	if err := tx.Commit(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -693,6 +699,7 @@ func TestRealtimeWorkflowRemapWrites(t *testing.T) {
 				}
 				if failSnapshot {
 					renameSnapshotColumn(t, f, "unavailable_uploader_type", "uploader_type")
+					assertSnapshotWarning(t, f)
 					for path := range moved {
 						issue := f.write(t, "GET", path, "", 200)
 						issueField(t, issue, "status_key", `"done"`)
@@ -746,6 +753,7 @@ func TestRealtimeIssueDeleteDetachesChildren(t *testing.T) {
 			realtimeRequest(t, f.projectFixture, "DELETE", "/api/issues"+parent, "", 204)
 			if failSnapshot {
 				renameSnapshotColumn(t, f, "unavailable_uploader_type", "uploader_type")
+				assertSnapshotWarning(t, f)
 				realtimeRequest(t, f.projectFixture, "GET", "/api/issues"+parent, "", 404)
 				issue := f.write(t, "GET", child, "", 200)
 				issueField(t, issue, "parent_id", `null`)
@@ -768,5 +776,12 @@ func renameSnapshotColumn(t *testing.T, f issueFixture, from, to string) {
 	// The snapshot selects uploader_type, which none of the tested writes reads.
 	if _, err := f.server.Pool.Exec(t.Context(), "ALTER TABLE attachments RENAME COLUMN "+from+" TO "+to); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func assertSnapshotWarning(t *testing.T, f issueFixture) {
+	t.Helper()
+	if logs := f.server.Logs.String(); !strings.Contains(logs, `level=WARN msg="read realtime issue snapshots" workspace_id=`+f.ws.String()) {
+		t.Errorf("missing snapshot warning in injected logs: %s", logs)
 	}
 }

@@ -13,6 +13,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 type pinFixture struct{ projectFixture }
@@ -340,7 +341,9 @@ type pinResult struct {
 	err  error
 }
 
-func startPinRequest(ctx context.Context, f pinFixture, req pinRequest) <-chan pinResult {
+func startPinRequest(t *testing.T, f pinFixture, req pinRequest) <-chan pinResult {
+	// Keep the request alive until the test can inspect locks on timeout.
+	ctx := t.Context()
 	result := make(chan pinResult, 1)
 	go func() {
 		request, err := http.NewRequestWithContext(ctx, req.method, f.server.URL+req.path, strings.NewReader(req.input))
@@ -409,27 +412,52 @@ func waitForPinQuery(t *testing.T, ctx context.Context, f pinFixture, name strin
 	}
 }
 
+func concurrencyTestContext(t *testing.T, pool *pgxpool.Pool) (context.Context, func()) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	return ctx, func() {
+		defer cancel()
+		if ctx.Err() != context.DeadlineExceeded {
+			return
+		}
+		activity, err := testDatabaseActivity(pool)
+		if err != nil {
+			t.Errorf("concurrency test timed out: pg_stat_activity unavailable: %v", err)
+			return
+		}
+		t.Errorf("concurrency test timed out: pg_stat_activity for test database:\n%s", strings.Join(activity, "\n"))
+	}
+}
+
+func testDatabaseActivity(pool *pgxpool.Pool) ([]string, error) {
+	// A fresh connection keeps diagnostics available even if the test pool is busy.
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	conn, err := pgx.ConnectConfig(ctx, pool.Config().ConnConfig)
+	if err != nil {
+		return nil, err
+	}
+	defer conn.Close(ctx)
+	rows, err := conn.Query(ctx, `SELECT format('pid=%s state=%s wait_event=%s query=%s', pid, state, wait_event, query)
+		FROM pg_stat_activity WHERE datname = current_database() AND pid <> pg_backend_pid() ORDER BY pid`)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[string])
+}
+
 func racePinRequests(t *testing.T, f pinFixture, requests ...pinRequest) []pinResult {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-	defer cancel()
-	lock, err := f.server.Pool.Begin(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer lock.Rollback(t.Context())
-	if _, err := lock.Exec(ctx, "SELECT user_id FROM members WHERE workspace_id=$1 AND role='owner' FOR UPDATE", f.ws); err != nil {
-		t.Fatal(err)
-	}
+	ctx, finish := concurrencyTestContext(t, f.server.Pool)
+	defer finish()
+	lock := pinRaceGate(t, ctx, f, "SELECT user_id FROM members WHERE workspace_id=$1 AND role='owner' FOR UPDATE", f.ws)
 	results := make([]<-chan pinResult, len(requests))
 	for i, req := range requests {
 		req.path = "/api/pins" + req.path
-		results[i] = startPinRequest(ctx, f, req)
+		results[i] = startPinRequest(t, f, req)
 	}
 	waitForPinQuery(t, ctx, f, "LockPinMember", len(requests), results...)
-	if err := lock.Commit(ctx); err != nil {
-		t.Fatal(err)
-	}
+	releasePinRaceGate(t, ctx, lock)
 	out := make([]pinResult, len(results))
 	for i, result := range results {
 		out[i] = finishPinRequest(t, ctx, result)
@@ -481,25 +509,25 @@ func TestConcurrentPinCreateAndTargetDelete(t *testing.T) {
 				} else {
 					path, row = f.projectFixture.create(t, `{"name":"Pin/delete race"}`)
 				}
-				ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-				defer cancel()
+				ctx, finish := concurrencyTestContext(t, f.server.Pool)
+				defer finish()
 				createReq := pinRequest{"POST", "/api/pins", pinInput(target.kind, row["id"])}
 				deleteReq := pinRequest{"DELETE", "/api/" + target.kind + "s" + path, ""}
 				var createResult, deleteResult <-chan pinResult
 				if order == "create first" {
 					gate := pinRaceGate(t, ctx, pins, "LOCK TABLE pins IN SHARE MODE")
-					createResult = startPinRequest(ctx, pins, createReq)
+					createResult = startPinRequest(t, pins, createReq)
 					waitForPinQuery(t, ctx, pins, "CreatePin", 1, createResult)
-					deleteResult = startPinRequest(ctx, pins, deleteReq)
+					deleteResult = startPinRequest(t, pins, deleteReq)
 					waitForPinQuery(t, ctx, pins, target.lockDelete, 1, deleteResult)
 					releasePinRaceGate(t, ctx, gate)
 				} else {
 					member, _ := f.member(t, f.ws, "deleted-target-race@x.com", "member")
 					pinFixture{member}.create(t, target.kind, row["id"])
 					gate := pinRaceGate(t, ctx, pins, "SELECT id FROM pins WHERE workspace_id=$1 FOR UPDATE", f.ws)
-					deleteResult = startPinRequest(ctx, pins, deleteReq)
+					deleteResult = startPinRequest(t, pins, deleteReq)
 					waitForPinQuery(t, ctx, pins, "DeletePinsForTarget", 1, deleteResult)
-					createResult = startPinRequest(ctx, pins, createReq)
+					createResult = startPinRequest(t, pins, createReq)
 					waitForPinQuery(t, ctx, pins, target.lockCreate, 1, createResult)
 					releasePinRaceGate(t, ctx, gate)
 				}
@@ -525,13 +553,13 @@ func TestConcurrentPinReorderAndTargetDelete(t *testing.T) {
 	pins := pinFixture{f.projectFixture}
 	path, issue := f.create(t, `{"title":"Delete while reordering"}`)
 	pin := pins.create(t, "issue", issue["id"])
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-	defer cancel()
+	ctx, finish := concurrencyTestContext(t, f.server.Pool)
+	defer finish()
 	gate := pinRaceGate(t, ctx, pins, "DELETE FROM pins WHERE workspace_id=$1 AND item_id=$2", f.ws, path[1:])
 	if _, err := gate.Exec(ctx, "DELETE FROM issues WHERE workspace_id=$1 AND id=$2", f.ws, path[1:]); err != nil {
 		t.Fatal(err)
 	}
-	reorder := startPinRequest(ctx, pins, pinRequest{"PUT", "/api/pins/order", `{"ids":[` + string(pin["id"]) + `]}`})
+	reorder := startPinRequest(t, pins, pinRequest{"PUT", "/api/pins/order", `{"ids":[` + string(pin["id"]) + `]}`})
 	waitForPinQuery(t, ctx, pins, "ReorderPins", 1, reorder)
 	releasePinRaceGate(t, ctx, gate)
 	result := finishPinRequest(t, ctx, reorder)
@@ -543,10 +571,10 @@ func TestConcurrentPinUniqueIndexFallback(t *testing.T) {
 	f := newIssueFixture(t)
 	pins := pinFixture{f.projectFixture}
 	path, issue := f.create(t, `{"title":"Unique index fallback"}`)
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-	defer cancel()
+	ctx, finish := concurrencyTestContext(t, f.server.Pool)
+	defer finish()
 	gate := pinRaceGate(t, ctx, pins, "LOCK TABLE pins IN SHARE MODE")
-	create := startPinRequest(ctx, pins, pinRequest{"POST", "/api/pins", pinInput("issue", issue["id"])})
+	create := startPinRequest(t, pins, pinRequest{"POST", "/api/pins", pinInput("issue", issue["id"])})
 	waitForPinQuery(t, ctx, pins, "CreatePin", 1, create)
 	_, err := gate.Exec(ctx, `INSERT INTO pins (workspace_id, user_id, item_type, item_id, position, created_at)
 		SELECT workspace_id, user_id, 'issue', $2, 0, $3 FROM members WHERE workspace_id=$1 AND role='owner'`,

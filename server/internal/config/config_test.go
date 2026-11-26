@@ -242,3 +242,44 @@ func TestAllowedOrigins(t *testing.T) {
 		}
 	}
 }
+
+func TestLoadRejectsNoncanonicalOriginHosts(t *testing.T) {
+	for _, variable := range []string{"BATON_APP_URL", "BATON_ALLOWED_ORIGINS"} {
+		for _, tc := range []struct{ origin, hint string }{
+			{"https://bücher.example", "punycode"},
+			{"https://ⓔxample.com", "punycode"},
+			{"http://[0:0:0:0:0:0:0:1]:3000", "canonical"},
+			{"http://[::ffff:1.2.3.4]", "canonical"},
+			{"http://[2001:DB8::1]", "canonical"},
+			{"http://127.1", "canonical"},
+			{"http://0x7f.0.0.1", "canonical"},
+			{"http://0177.0.0.1", "canonical"},
+			{"http://127.0.0.1.", "canonical"},
+		} {
+			t.Run(variable+"/"+tc.origin, func(t *testing.T) {
+				setConfigEnv(t)
+				value := tc.origin
+				if variable == "BATON_ALLOWED_ORIGINS" {
+					value = "https://app.example, " + value
+				}
+				t.Setenv(variable, value)
+				_, err := config.Load()
+				if err == nil || !strings.Contains(err.Error(), variable) ||
+					!strings.Contains(err.Error(), tc.origin) || !strings.Contains(err.Error(), tc.hint) {
+					t.Fatalf("Load() = %v, want %s error naming %s with %q", err, variable, tc.origin, tc.hint)
+				}
+			})
+		}
+	}
+}
+
+func TestLoadAcceptsCanonicalOriginHosts(t *testing.T) {
+	setConfigEnv(t)
+	t.Setenv("BATON_APP_URL", "https://xn--bcher-kva.example")
+	origins := []string{"http://127.0.0.1", "http://[::1]:3000", "http://[::ffff:102:304]"}
+	t.Setenv("BATON_ALLOWED_ORIGINS", strings.Join(origins, ", "))
+	cfg, err := config.Load()
+	if err != nil || config.Origin(cfg.AppURL) != "https://xn--bcher-kva.example" || !slices.Equal(cfg.AllowedOrigins, origins) {
+		t.Fatalf("Load() origins = %v, %v (%v)", cfg.AppURL, cfg.AllowedOrigins, err)
+	}
+}

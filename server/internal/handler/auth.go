@@ -118,6 +118,6 @@ func (h *Handler) logout(w http.ResponseWriter, r *http.Request) {
 	cfg := h.deps.Config
 	middleware.SetAuthCookie(w, cfg, middleware.SessionCookieName, "", now)
 	middleware.SetAuthCookie(w, cfg, middleware.CSRFCookieName, "", now)
-	h.deps.Realtime.DisconnectUser(user.ID)
 	w.WriteHeader(http.StatusNoContent)
+	h.deps.Realtime.DisconnectUser(user.ID)
 }

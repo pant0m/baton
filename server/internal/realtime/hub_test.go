@@ -1,6 +1,7 @@
 package realtime
 
 import (
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -189,6 +190,29 @@ func TestHeartbeatRepeatsUntilConnectionCloses(t *testing.T) {
 			}
 			if n := h.Count(); n != 0 {
 				t.Fatalf("connections after close = %d, want 0", n)
+			}
+		})
+	}
+}
+
+func TestHeartbeatSkipsBusyQueue(t *testing.T) {
+	for _, queued := range []int{1, queueSize} {
+		t.Run(fmt.Sprint(queued), func(t *testing.T) {
+			h := NewHub()
+			c := reserve(t, h, uuid.New(), uuid.New())
+			for range queued {
+				h.Publish(c.workspaceID, nil, []byte("change"))
+			}
+
+			c.enqueueHeartbeat([]byte("ping"))
+
+			if got := len(c.send); got != queued {
+				t.Errorf("queue length = %d, want %d", got, queued)
+			}
+			select {
+			case <-c.done:
+				t.Error("heartbeat stopped a busy connection")
+			default:
 			}
 		})
 	}

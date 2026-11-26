@@ -54,11 +54,17 @@ type Publisher interface {
 
 type eventSource struct {
 	publisher Publisher
+	logger    *slog.Logger
 }
 
 // SetPublisher is used during construction, before the service handles requests.
 func (s *eventSource) SetPublisher(p Publisher) {
 	s.publisher = p
+}
+
+// SetEventLogger is used during construction by services that read snapshots.
+func (s *eventSource) SetEventLogger(logger *slog.Logger) {
+	s.logger = logger
 }
 
 func (s eventSource) publish(wsID uuid.UUID, actor Actor, kind string, value any) {
@@ -93,7 +99,9 @@ func (s eventSource) readIssueEventSnapshots(ctx context.Context, pool *pgxpool.
 		return err
 	})
 	if err != nil {
-		slog.WarnContext(ctx, "read realtime issue snapshots", "workspace_id", wsID, "error", err)
+		if s.logger != nil {
+			s.logger.WarnContext(ctx, "read realtime issue snapshots", "workspace_id", wsID, "error", err)
+		}
 		return nil
 	}
 	return issues

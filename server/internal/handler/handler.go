@@ -101,6 +101,8 @@ func New(deps Deps) *Handler {
 	h.workflows.SetPublisher(publisher)
 	h.projects.SetPublisher(publisher)
 	h.issues.SetPublisher(publisher)
+	h.workflows.SetEventLogger(deps.Logger)
+	h.issues.SetEventLogger(deps.Logger)
 	h.comments.SetPublisher(publisher)
 	h.attachments.SetPublisher(publisher)
 	h.pins.SetPublisher(publisher)
