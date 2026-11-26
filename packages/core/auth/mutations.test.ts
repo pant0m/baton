@@ -1,6 +1,6 @@
 import { MutationObserver, QueryClient, QueryObserver } from "@tanstack/react-query";
 import { beforeEach, expect, test, vi } from "vitest";
-import { createApiClient, type Me } from "../api/index";
+import { ApiError, createApiClient, type Me } from "../api/index";
 import { tokenKeys } from "../workspace/tokens";
 import { useLogoutMutation, useVerifyCodeMutation } from "./mutations";
 import { authKeys, meQueryOptions } from "./queries";
@@ -22,7 +22,12 @@ const previousMe: Me = {
   workspaces: [],
 };
 const nextUser = { id: "new", email: "new@example.test", name: "New user" };
+const nextMe: Me = { user: nextUser, workspaces: [] };
 const verification = { email: nextUser.email, code: "123456" };
+
+function unauthorizedResponse() {
+  return Response.json({ error: { code: "unauthorized", message: "Unauthorized" } }, { status: 401 });
+}
 
 beforeEach(() => {
   queryClient = new QueryClient({
@@ -32,23 +37,22 @@ beforeEach(() => {
   queryClient.setQueryData(tokenKeys.all, { tokens: [{ id: "old-token" }] });
 });
 
-test("logout clears the previous identity and tokens", async () => {
+test("logout clears the previous identity and tokens with no active observers", async () => {
   const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(new Response(null, { status: 204 }));
   const api = createApiClient({ baseUrl: "https://baton.test", fetch });
 
-  await useLogoutMutation(api).mutateAsync();
+  await expect(useLogoutMutation(api).mutateAsync()).resolves.toBeUndefined();
 
   expect(queryClient.getQueryData(authKeys.me)).toBeUndefined();
   expect(queryClient.getQueryData(tokenKeys.all)).toBeUndefined();
   expect(queryClient.getQueryCache().getAll()).toEqual([]);
 });
 
-test("verify clears the previous identity and invalidates me", async () => {
+test("verify clears the previous identity and tokens with no active observers", async () => {
   const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(Response.json({
     user: nextUser, is_new: false,
   }));
   const api = createApiClient({ baseUrl: "https://baton.test", fetch });
-  const invalidate = vi.spyOn(queryClient, "invalidateQueries");
 
   await expect(useVerifyCodeMutation(api).mutateAsync(verification)).resolves.toEqual({
     user: nextUser, isNew: false,
@@ -56,11 +60,35 @@ test("verify clears the previous identity and invalidates me", async () => {
 
   expect(queryClient.getQueryData(authKeys.me)).toBeUndefined();
   expect(queryClient.getQueryData(tokenKeys.all)).toBeUndefined();
-  expect(invalidate).toHaveBeenCalledWith({ queryKey: authKeys.me });
+  expect(queryClient.getQueryCache().getAll()).toEqual([]);
 });
 
-test("verify clears the old cache before refetching an observed me query", async () => {
-  const nextMe: Me = { user: nextUser, workspaces: [] };
+test("logout notifies the mounted me observer and succeeds when its refetch returns 401", async () => {
+  const fetch = vi.fn<typeof globalThis.fetch>()
+    .mockResolvedValueOnce(new Response(null, { status: 204 }))
+    .mockResolvedValueOnce(unauthorizedResponse());
+  const api = createApiClient({ baseUrl: "https://baton.test", fetch });
+  const observer = new QueryObserver(queryClient, meQueryOptions(api));
+  const listener = vi.fn();
+  const unsubscribe = observer.subscribe(listener);
+  try {
+    expect(observer.getCurrentResult().data).toEqual(previousMe);
+    await expect(useLogoutMutation(api).mutateAsync()).resolves.toBeUndefined();
+
+    const result = observer.getCurrentResult();
+    expect(result.data).toBeUndefined();
+    expect(result.isError).toBe(true);
+    expect(result.error).toBeInstanceOf(ApiError);
+    expect(result.error).toMatchObject({ status: 401, code: "unauthorized" });
+    expect(listener).toHaveBeenCalled();
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(queryClient.getQueryCache().find({ queryKey: tokenKeys.all })).toBeUndefined();
+  } finally {
+    unsubscribe();
+  }
+});
+
+test("verify gives the mounted me observer the new identity before resolving", async () => {
   const fetch = vi.fn<typeof globalThis.fetch>()
     .mockResolvedValueOnce(Response.json({ user: nextUser, is_new: false }))
     .mockImplementationOnce(async () => {
@@ -69,11 +97,37 @@ test("verify clears the old cache before refetching an observed me query", async
       return Response.json(nextMe);
     });
   const api = createApiClient({ baseUrl: "https://baton.test", fetch });
-  const unsubscribe = new QueryObserver(queryClient, meQueryOptions(api)).subscribe(() => {});
+  const observer = new QueryObserver(queryClient, meQueryOptions(api));
+  const unsubscribe = observer.subscribe(() => {});
   try {
+    expect(observer.getCurrentResult().data).toEqual(previousMe);
     await useVerifyCodeMutation(api).mutateAsync(verification);
+
+    expect(observer.getCurrentResult()).toMatchObject({ data: nextMe, isSuccess: true });
     expect(fetch).toHaveBeenCalledTimes(2);
-    expect(queryClient.getQueryData(authKeys.me)).toEqual(nextMe);
+  } finally {
+    unsubscribe();
+  }
+});
+
+test("verify moves a mounted me observer from 401 to signed in", async () => {
+  queryClient.removeQueries({ queryKey: authKeys.me });
+  const fetch = vi.fn<typeof globalThis.fetch>()
+    .mockResolvedValueOnce(unauthorizedResponse())
+    .mockResolvedValueOnce(Response.json({ user: nextUser, is_new: false }))
+    .mockResolvedValueOnce(Response.json(nextMe));
+  const api = createApiClient({ baseUrl: "https://baton.test", fetch });
+  const observer = new QueryObserver(queryClient, meQueryOptions(api));
+  const unsubscribe = observer.subscribe(() => {});
+  try {
+    const initial = await observer.refetch();
+    expect(initial.isError).toBe(true);
+    expect(initial.error).toMatchObject({ status: 401 });
+
+    await useVerifyCodeMutation(api).mutateAsync(verification);
+
+    expect(observer.getCurrentResult()).toMatchObject({ data: nextMe, isSuccess: true });
+    expect(fetch).toHaveBeenCalledTimes(3);
   } finally {
     unsubscribe();
   }

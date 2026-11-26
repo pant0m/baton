@@ -122,6 +122,17 @@ describe("ApiClient", () => {
     expect(new Headers(fetchMock.mock.calls[1]?.[1]?.headers).get("X-CSRF-Token")).toBe("csrf-1");
   });
 
+  test("a throwing CSRF provider rejects before fetch with a request_failed ApiError", async () => {
+    const cause = new Error("CSRF token unavailable");
+    const fetchMock = vi.fn<typeof fetch>();
+    const api = createApiClient({ baseUrl, fetch: fetchMock, getCsrfToken: () => { throw cause; } });
+
+    const error = await api.logout().catch((reason: unknown) => reason);
+    expect(error).toBeInstanceOf(ApiError);
+    expect(error).toMatchObject({ status: 0, code: "request_failed", cause });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   test("requests with JSON bodies send a content type and bodyless requests do not", async () => {
     const fetchMock = vi.fn<typeof fetch>()
       .mockResolvedValueOnce(jsonResponse({ sent: true, expires_in: 600 }))
@@ -217,12 +228,6 @@ describe("invalid success responses", () => {
       status: response.status, code: "invalid_response", cause: expect.any(Cause),
     });
   });
-
-  test("a throwing header provider rejects with ApiError", async () => {
-    const cause = new Error("Workspace unavailable");
-    const api = createApiClient({ baseUrl, getWorkspaceId: () => { throw cause; } });
-    await expect(api.getMe()).rejects.toMatchObject({ status: 0, code: "network", cause });
-  });
 });
 
 test("redirect mode prevents following a redirect and reports a network ApiError", async () => {
@@ -251,6 +256,10 @@ const requests: [string, (api: ApiClient) => Promise<unknown>, string, string, u
   ["createWorkspace", (api) => api.createWorkspace({ name: "Acme", slug: "acme", issuePrefix: "ACM" }),
     "POST", "/api/workspaces", { name: "Acme", slug: "acme", issue_prefix: "ACM" },
     () => jsonResponse(workspace)],
+  ["createWorkspace without a prefix", (api) => api.createWorkspace({ name: "Acme", slug: "acme" }),
+    "POST", "/api/workspaces", { name: "Acme", slug: "acme" }, () => jsonResponse(workspace)],
+  ["createWorkspace with an empty prefix", (api) => api.createWorkspace({ name: "Acme", slug: "acme", issuePrefix: "" }),
+    "POST", "/api/workspaces", { name: "Acme", slug: "acme" }, () => jsonResponse(workspace)],
   ["listTokens", (api) => api.listTokens(), "GET", "/api/tokens",
     undefined, () => jsonResponse({ tokens: [{ ...token, last_used_at: null }] })],
   ["createToken with expiry", (api) => api.createToken({ name: "CLI", expiresInDays: 30 }),

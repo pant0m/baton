@@ -12,6 +12,6 @@ export function meQueryOptions(api: ApiClient) {
     queryFn: () => api.getMe(),
     retry: (failureCount, error) => failureCount < 2
       && error instanceof ApiError
-      && (error.status === 0 || error.status >= 500),
+      && (error.code === "network" || error.status >= 500),
   });
 }

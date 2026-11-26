@@ -1,6 +1,6 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import type { ApiClient } from "../api/client";
-import { authKeys, meQueryOptions } from "./queries";
+import { authKeys } from "./queries";
 
 export function useSendCodeMutation(api: ApiClient) {
   return useMutation({ mutationFn: (email: string) => api.sendCode(email) });
@@ -11,13 +11,8 @@ export function useVerifyCodeMutation(api: ApiClient) {
   return useMutation({
     mutationFn: ({ email, code }: { email: string; code: string }) => api.verifyCode(email, code),
     onSuccess: async () => {
-      const wasActive = queryClient.getQueryCache().find({ queryKey: authKeys.me })?.isActive();
-      queryClient.clear();
-      await queryClient.invalidateQueries({ queryKey: authKeys.me });
-      // Clearing removes the active query, so invalidation alone cannot refetch it.
-      if (wasActive) {
-        await queryClient.prefetchQuery(meQueryOptions(api));
-      }
+      queryClient.removeQueries({ type: "inactive" });
+      await queryClient.resetQueries();
     },
   });
 }
@@ -34,7 +29,10 @@ export function useLogoutMutation(api: ApiClient) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: () => api.logout(),
-    onSuccess: () => queryClient.clear(),
+    onSuccess: async () => {
+      queryClient.removeQueries({ type: "inactive" });
+      await queryClient.resetQueries();
+    },
   });
 }
 

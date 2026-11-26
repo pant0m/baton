@@ -88,7 +88,8 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
     init: RequestInput,
     parse?: (data: unknown) => T,
   ): Promise<T | void> {
-    let response: Response;
+    let url: string;
+    let fetchOptions: RequestInit;
     try {
       const method = init.method ?? "GET";
       const headers = new Headers();
@@ -103,13 +104,24 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
       if (csrfToken) {
         headers.set("X-CSRF-Token", csrfToken);
       }
-      response = await fetchImpl(`${baseUrl}${typeof path === "string" ? path : path()}`, {
+      url = `${baseUrl}${typeof path === "string" ? path : path()}`;
+      fetchOptions = {
         method,
         credentials: "include",
         redirect: "error",
         headers,
         body: init.body === undefined ? undefined : JSON.stringify(init.body),
+      };
+    } catch (cause) {
+      throw new ApiError("The API request could not be prepared", {
+        status: 0,
+        code: "request_failed",
+        cause,
       });
+    }
+    let response: Response;
+    try {
+      response = await fetchImpl(url, fetchOptions);
     } catch (cause) {
       throw new ApiError("The API request could not reach the server", {
         status: 0,
@@ -169,7 +181,7 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
           body: {
             name: input.name,
             slug: input.slug,
-            issue_prefix: input.issuePrefix ?? "",
+            issue_prefix: input.issuePrefix || undefined,
           },
         },
         (data) => WorkspaceSchema.parse(data),
