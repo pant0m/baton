@@ -9,6 +9,7 @@ import (
 	"net/netip"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"unicode"
 
@@ -103,7 +104,7 @@ func (s *ProjectService) AddResource(ctx context.Context, wsID, projectID, actor
 			Label: label, Position: int32(position), CreatedBy: actor, CreatedAt: s.now(),
 		})
 		if err != nil {
-			return projectWriteError("add project resource", err)
+			return projectResourceWriteError("add project resource", err)
 		}
 		return nil
 	})
@@ -169,7 +170,7 @@ func (s *ProjectService) UpdateResource(ctx context.Context, wsID, projectID, id
 			Label: row.Label, Position: row.Position, UpdatedAt: s.now(),
 		})
 		if err != nil {
-			return projectWriteError("update project resource", err)
+			return projectResourceWriteError("update project resource", err)
 		}
 		return nil
 	})
@@ -203,7 +204,7 @@ func createResourceRef(kind string, in ResourceRefInput) (resourceRef, error) {
 		if in.URL != nil {
 			ref.URL = strings.TrimSpace(*in.URL)
 		}
-		if err := validateRepositoryURL(ref.URL); err != nil {
+		if _, err := validateRepositoryURL(ref.URL); err != nil {
 			return ref, err
 		}
 		in.URL = nil
@@ -212,13 +213,13 @@ func createResourceRef(kind string, in ResourceRefInput) (resourceRef, error) {
 			ref.MachineID = strings.TrimSpace(*in.MachineID)
 		}
 		if len(ref.MachineID) > 128 || !resourceMachineID.MatchString(ref.MachineID) {
-			return ref, ErrValidation{Field: "machine_id", Message: "machine ID must be 1 to 128 bytes using letters, digits, dots, underscores, hyphens or colons"}
+			return ref, ErrValidation{Field: "machine_id", Message: "machine ID must start with a letter or digit and use at most 128 bytes of letters, digits, dots, underscores, hyphens or colons"}
 		}
 		if in.Path != nil {
 			ref.Path = cleanDirectoryPath(*in.Path)
 		}
 		if ref.Path == "" {
-			return ref, ErrValidation{Field: "path", Message: "path must be an absolute POSIX or Windows drive path of at most 4096 bytes without parent segments"}
+			return ref, ErrValidation{Field: "path", Message: "path must be an absolute POSIX or Windows drive path of at most 4096 bytes without dot or parent segments"}
 		}
 		in.MachineID, in.Path = nil, nil
 		ref.Mode = "in_place"
@@ -234,7 +235,7 @@ func createResourceRef(kind string, in ResourceRefInput) (resourceRef, error) {
 
 func validateResourcePatch(in ResourceRefInput) error {
 	if in.URL != nil {
-		if err := validateRepositoryURL(strings.TrimSpace(*in.URL)); err != nil {
+		if _, err := validateRepositoryURL(strings.TrimSpace(*in.URL)); err != nil {
 			return err
 		}
 	}
@@ -282,64 +283,119 @@ func normalizeResourceLabel(label string) (string, error) {
 	return normalized, nil
 }
 
-const (
-	repositoryUserPattern = `[A-Za-z0-9._][A-Za-z0-9._-]*`
-	repositoryHostPattern = `[A-Za-z0-9.][A-Za-z0-9.-]*`
-)
+const repositoryHostLabel = `[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?`
 
 var (
-	scpRepositoryURL  = regexp.MustCompile(`^` + repositoryUserPattern + `@` + repositoryHostPattern + `:.+$`)
-	repositoryUser    = regexp.MustCompile(`^` + repositoryUserPattern + `$`)
-	repositoryHost    = regexp.MustCompile(`^` + repositoryHostPattern + `(?::[0-9]+)?$`)
-	repositoryIPv6    = regexp.MustCompile(`^\[([0-9A-Fa-f:.]+)\](?::[0-9]+)?$`)
+	repositoryUser    = regexp.MustCompile(`^[A-Za-z0-9._][A-Za-z0-9._-]*$`)
+	repositoryHost    = regexp.MustCompile(`^` + repositoryHostLabel + `(?:\.` + repositoryHostLabel + `)*$`)
+	repositoryPath    = regexp.MustCompile(`^[A-Za-z0-9._~+/-]*$`)
 	repositoryGitRef  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/-]*$`)
-	resourceMachineID = regexp.MustCompile(`^[A-Za-z0-9._:-]+$`)
+	resourceMachineID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]*$`)
 	windowsDrivePath  = regexp.MustCompile(`^[A-Za-z]:[/\\]`)
 )
 
-func validateRepositoryURL(raw string) error {
+func validateRepositoryURL(raw string) (string, error) {
 	invalid := ErrValidation{Field: "url", Message: "expected an HTTP, HTTPS, SSH or user@host:path repository URL of at most 2000 bytes"}
-	if len(raw) > 2000 || strings.HasPrefix(raw, "-") || strings.ContainsAny(raw, "?#") ||
-		strings.ContainsFunc(raw, func(r rune) bool { return unicode.IsSpace(r) || controlOrFormat(r) }) {
-		return invalid
+	if len(raw) > 2000 || strings.Contains(raw, "%") {
+		return "", invalid
 	}
-	if scpRepositoryURL.MatchString(raw) {
-		return nil
-	}
-	scheme, rest, ok := strings.Cut(raw, "://")
-	if !ok || (scheme != "http" && scheme != "https" && scheme != "ssh") {
-		return invalid
-	}
-	parsed, err := url.Parse(raw)
-	if err != nil {
-		return invalid
-	}
-	if parsed.User != nil {
-		_, hasPassword := parsed.User.Password()
-		if scheme != "ssh" || hasPassword {
-			return ErrValidation{Field: "url", Message: "credentials do not belong in a repository URL"}
+	scheme, rest, hasScheme := strings.Cut(raw, "://")
+	if !hasScheme || (scheme != "http" && scheme != "https" && scheme != "ssh") {
+		authority, path, _ := strings.Cut(raw, ":")
+		user, host, _ := strings.Cut(authority, "@")
+		if !repositoryUser.MatchString(user) || !validRepositoryHostname(host) || path == "" || !validRepositoryPath(path) {
+			return "", invalid
 		}
-		authority, _, _ := strings.Cut(rest, "/")
-		user := authority[:strings.LastIndex(authority, "@")]
+		return authority, nil
+	}
+
+	authority, path, hasPath := strings.Cut(rest, "/")
+	if hasPath {
+		path = "/" + path
+	}
+	user, hostPort, hasUser := strings.Cut(authority, "@")
+	if hasUser {
+		if scheme != "ssh" || strings.Contains(user, ":") {
+			return "", ErrValidation{Field: "url", Message: "credentials do not belong in a repository URL"}
+		}
 		if !repositoryUser.MatchString(user) {
-			return invalid
+			return "", invalid
+		}
+	} else {
+		user, hostPort = "", authority
+	}
+	host, ok := repositoryURLHost(hostPort)
+	if !ok || !validRepositoryPath(path) {
+		return "", invalid
+	}
+
+	parsed, err := url.Parse(raw)
+	if err != nil || parsed.Host != hostPort || parsed.Hostname() != host ||
+		parsed.User.Username() != user || parsed.Path != path {
+		return "", invalid
+	}
+	if hasUser {
+		return user + "@" + host, nil
+	}
+	return host, nil
+}
+
+func validRepositoryHostname(host string) bool {
+	return len(host) <= 253 && repositoryHost.MatchString(host)
+}
+
+func repositoryURLHost(authority string) (string, bool) {
+	host, port, hasPort := strings.Cut(authority, ":")
+	if strings.HasPrefix(authority, "[") {
+		var suffix string
+		var closed bool
+		host, suffix, closed = strings.Cut(authority[1:], "]")
+		addr, err := netip.ParseAddr(host)
+		if !closed || err != nil || !addr.Is6() || addr.Zone() != "" {
+			return "", false
+		}
+		port, hasPort = strings.CutPrefix(suffix, ":")
+		if suffix != "" && !hasPort {
+			return "", false
+		}
+	} else if !validRepositoryHostname(host) {
+		return "", false
+	}
+	if hasPort {
+		number, err := strconv.Atoi(port)
+		if err != nil || number < 1 || number > 65535 || strings.HasPrefix(port, "+") {
+			return "", false
 		}
 	}
-	if repositoryHost.MatchString(parsed.Host) {
-		return nil
+	return host, true
+}
+
+func validRepositoryPath(path string) bool {
+	if !repositoryPath.MatchString(path) {
+		return false
 	}
-	if match := repositoryIPv6.FindStringSubmatch(parsed.Host); match != nil {
-		if addr, err := netip.ParseAddr(match[1]); err == nil && addr.Is6() {
-			return nil
+	for part := range strings.SplitSeq(path, "/") {
+		if part == "." || part == ".." || strings.HasPrefix(part, "-") {
+			return false
 		}
 	}
-	return invalid
+	return true
 }
 
 func validRepositoryGitRef(ref string) bool {
-	return ref == "" || len(ref) <= 200 && repositoryGitRef.MatchString(ref) &&
-		!strings.Contains(ref, "..") && !strings.Contains(ref, "//") &&
-		!strings.HasSuffix(ref, "/") && !strings.HasSuffix(ref, ".lock")
+	if ref == "" {
+		return true
+	}
+	if len(ref) > 200 || !repositoryGitRef.MatchString(ref) || strings.Contains(ref, "..") ||
+		strings.Contains(ref, "//") || strings.HasSuffix(ref, "/") || strings.HasSuffix(ref, ".lock") {
+		return false
+	}
+	for part := range strings.SplitSeq(ref, "/") {
+		if strings.HasPrefix(part, ".") || strings.HasSuffix(part, ".") {
+			return false
+		}
+	}
+	return true
 }
 
 func controlOrFormat(r rune) bool {
@@ -351,27 +407,31 @@ func cleanDirectoryPath(path string) string {
 	if len(path) > 4096 || strings.ContainsFunc(path, controlOrFormat) {
 		return ""
 	}
-	separator := "/"
+	separator, drive := "/", ""
 	switch {
 	case windowsDrivePath.MatchString(path):
-		separator = "\\"
-		path = strings.ReplaceAll(path, "/", separator)
-	case strings.HasPrefix(path, "//"), strings.HasPrefix(path, "/\\"), !strings.HasPrefix(path, "/"):
+		separator, drive = "\\", path[:2]
+		path = strings.ReplaceAll(path[2:], "/", separator)
+	case !strings.HasPrefix(path, "/"), strings.HasPrefix(path, "//"), strings.Contains(path, "\\"):
 		return ""
 	}
+	var parts []string
 	for part := range strings.SplitSeq(path, separator) {
-		if part == ".." {
+		switch part {
+		case ".", "..":
 			return ""
+		case "":
+		default:
+			parts = append(parts, part)
 		}
 	}
-	path = strings.TrimRight(path, separator)
-	if separator == "\\" && len(path) == 2 {
+	if len(parts) == 0 {
 		return ""
 	}
-	return path
+	return drive + separator + strings.Join(parts, separator)
 }
 
-func projectWriteError(action string, err error) error {
+func projectResourceWriteError(action string, err error) error {
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) {
 		switch pgErr.Code {

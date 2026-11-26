@@ -125,7 +125,9 @@ func readProjectInput(w http.ResponseWriter, r *http.Request) (service.ProjectIn
 func writeProjectJSONError(w http.ResponseWriter, err error, field, message string) {
 	var typeErr *json.UnmarshalTypeError
 	if errors.As(err, &typeErr) && typeErr.Field != "" {
-		field = typeErr.Field[strings.LastIndex(typeErr.Field, ".")+1:]
+		if field == "" {
+			field, _, _ = strings.Cut(typeErr.Field, ".")
+		}
 		message = "invalid JSON type for " + field
 	}
 	writeValidationError(w, field, message)

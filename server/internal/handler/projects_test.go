@@ -274,18 +274,27 @@ func TestRepositoryUrlValidation(t *testing.T) {
 	path, _ := f.create(t, `{"name":"A"}`)
 	resources := path + "/resources"
 	prefix := "https://x/"
-	boundary := prefix + strings.Repeat("界", 663) + "a"
-	for _, value := range []string{
-		"http://host", " https://sample-host.com:443/组织/repo.git ", "ssh://host/repo",
+	boundary := prefix + strings.Repeat("a", 1990)
+	utf8Boundary := prefix + strings.Repeat("界", 663) + "a"
+	label := strings.Repeat("a", 63)
+	longHost := strings.Join([]string{label, label, label, strings.Repeat("b", 61)}, ".")
+	for i, value := range []string{
+		"http://host", " https://sample-host.com:443/org/repo.git ", "ssh://host/repo",
 		"ssh://git_user.name-1@[2001:db8::1]:2222/repo.git", "https://[::1]/repo",
 		"git_user.name-1@host-1.example:Org/Repo.git", boundary,
+		"https://github.com/a/b", "https://github.com/a/b.git", "ssh://git@github.com:22/a/b.git",
+		"git@github.com:a/b.git", "git@host:/srv/git/repo.git", "https://host/~user/repo", "https://[::1]:8443/a/b",
+		"http://127.0.0.1:1/a+b_2.git", "https://host:65535/a", "https://" + longHost + "/repo",
 	} {
-		resp, body := f.request(t, http.MethodPost, resources, resourceInput("repository", map[string]string{"url": value}))
-		fields := projectFields(t, resp, body, http.StatusCreated)
-		var ref struct{ URL string }
-		if err := json.Unmarshal(fields["ref"], &ref); err != nil || ref.URL != strings.TrimSpace(value) {
-			t.Fatalf("stored url = %q, %v", ref.URL, err)
-		}
+		t.Run(fmt.Sprintf("valid URL %d", i), func(t *testing.T) {
+			path, _ := f.create(t, `{"name":"Accept"}`)
+			resp, body := f.request(t, http.MethodPost, path+"/resources", resourceInput("repository", map[string]string{"url": value}))
+			fields := projectFields(t, resp, body, http.StatusCreated)
+			var ref struct{ URL string }
+			if err := json.Unmarshal(fields["ref"], &ref); err != nil || ref.URL != strings.TrimSpace(value) {
+				t.Fatalf("stored url = %q, %v", ref.URL, err)
+			}
+		})
 	}
 	for _, tc := range []struct{ name, url string }{
 		{"empty", ""}, {"invalid", "not a url"}, {"missing host", "https://"},
@@ -307,12 +316,34 @@ func TestRepositoryUrlValidation(t *testing.T) {
 		{"invalid bracketed host", "ssh://[host]/repo"},
 		{"unbracketed IPv6", "ssh://2001:db8::1/repo"},
 		{"scp IPv6", "git@[::1]:repo"},
+		{"IPv6 zone", "https://[fe80::1%25en0]/repo"},
+		{"dot host", "https://./x"}, {"multiple dot host", "https://.../x"},
+		{"empty host label", "https://a..b/x"}, {"leading dot host", "https://.host/x"},
+		{"trailing dot host", "https://host./x"}, {"dot scp host", "git@.:x"},
+		{"leading hyphen in nonfirst host label", "https://a.-b/x"},
+		{"trailing hyphen host", "https://host-/x"}, {"trailing hyphen scp host", "git@a-.example:x"},
+		{"overlong DNS label", "https://" + label + "a/repo"}, {"overlong DNS name", "https://" + longHost + "b/repo"},
+		{"zero port", "https://host:0/x"}, {"oversized port", "https://host:99999/x"},
+		{"IPv6 oversized port", "https://[::1]:99999999/x"}, {"port above maximum", "https://host:65536/x"},
+		{"plus port", "https://host:+1/x"},
+		{"scp host in path", "git@host:a@[-oProxyCommand=x]:b"},
+		{"ssh host in path", "ssh://host/a@[-oProxyCommand=x]/b"},
+		{"encoded ssh host in path", "ssh://git@host/a%40%5b-oX%5d/b"},
+		{"encoded path separator", "https://host/a%2Fb"}, {"encoded host", "https://ho%73t/a"},
+		{"at-sign in HTTP path", "https://host/a@b"}, {"colon in SSH path", "ssh://host/a:b"},
+		{"colon in scp path", "git@host:a:b"}, {"second scp at-sign", "git@extra@host:a"},
+		{"leading dash in scp path", "git@host:-x/y"}, {"leading dash in HTTP path", "https://host/-x/y"},
+		{"dash in later path segment", "ssh://host/a/-x/y"}, {"leading dash in absolute scp path", "git@host:/-x/y"},
+		{"parent segment", "https://host/a/../b"}, {"dot segment", "https://host/a/./b"},
+		{"non-ASCII path", "https://host/组织/repo.git"},
+		{"invalid path punctuation", "https://host/a;b"}, {"backslash in path", `https://host/a\b`},
 		{"space", "https://host/a b"}, {"Unicode space", "git@host:a\u00a0b"},
 		{"control", "git@host:a\u007fb"}, {"format", "https://host/a\u200bb"},
 		{"query", "https://host/repo?q=x"}, {"empty query", "https://host/repo?"},
 		{"fragment", "git@host:repo#tag"}, {"empty fragment", "ssh://host/repo#"},
 		{"2001 ASCII bytes", prefix + strings.Repeat("a", 1991)},
-		{"2001 UTF-8 bytes", boundary + "b"},
+		{"2000 UTF-8 bytes", utf8Boundary},
+		{"2001 UTF-8 bytes", utf8Boundary + "b"},
 		{"over btree limit", prefix + strings.Repeat("界", 1000)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -336,7 +367,7 @@ func TestRepositoryGitRefValidation(t *testing.T) {
 	id := f.addResource(t, path, repositoryResource)
 	for i, ref := range []string{
 		"-b", "--upload-pack=x", "+refs/*:refs/*", "a..b", "a//b", "a/", "a.lock", ".main",
-		"_main", "/main", "a:b", "a^b", "a~b", "has space", "a\u0085b", "a\u200bb", "界", strings.Repeat("r", 201),
+		"@", "a/.b", "main.", "a/.", "a./b", "a/b.", "_main", "/main", "a:b", "a^b", "a~b", "has space", "a\u0085b", "a\u200bb", "界", strings.Repeat("r", 201),
 	} {
 		t.Run(ref, func(t *testing.T) {
 			resp, body := f.request(t, http.MethodPost, path+"/resources", resourceInput("repository", map[string]string{"url": fmt.Sprintf("https://host/invalid%d", i), "git_ref": ref}))
@@ -390,6 +421,8 @@ func TestLocalDirectoryInputValidation(t *testing.T) {
 	long := "/" + strings.Repeat("界", 1365)
 	for i, tc := range []struct{ input, want string }{
 		{" /root/dir/// ", "/root/dir"},
+		{"/root//dir///child", "/root/dir/child"},
+		{`C:\\root//dir\\child`, `C:\root\dir\child`},
 		{`C:\root\dir\\`, `C:\root\dir`},
 		{" z:/root/dir/ ", `z:\root\dir`},
 		{`X:\root/mixed/\`, `X:\root\mixed`},
@@ -407,7 +440,7 @@ func TestLocalDirectoryInputValidation(t *testing.T) {
 	}
 	for i, dir := range []string{
 		"", "relative", "./x", "~/x", "C:dir", `\\server\share`, "//server/share",
-		"/", "C:/", `C:\\`, "/a/../b", "/a/..", `C:\a/../b`, "/a\nb", "/a\u007fb", "/a\u202eb", long + "a",
+		"/", "C:/", `C:\\`, "/.", "/./", `C:\.`, "/a/./b", `C:\a\.\b`, `/a\..\b`, "/a/../b", "/a/..", `C:\a/../b`, "/a\nb", "/a\u007fb", "/a\u202eb", long + "a",
 	} {
 		t.Run(fmt.Sprintf("invalid path %d", i), func(t *testing.T) {
 			resp, body := f.request(t, http.MethodPost, resources, dirInput(fmt.Sprintf("bad-path-%d", i), dir))
@@ -424,7 +457,7 @@ func TestLocalDirectoryInputValidation(t *testing.T) {
 			t.Errorf("stored machine ID = %q, %v", ref["machine_id"], err)
 		}
 	}
-	for _, machine := range []string{"", " ", "a b", "a/b", `a\b`, "a@b", "a\u0000b", "a\u200bb", "界", strings.Repeat("m", 129)} {
+	for _, machine := range []string{"", " ", "..", "-rf", ".x", ":x", "a b", "a/b", `a\b`, "a@b", "a\u0000b", "a\u200bb", "界", strings.Repeat("m", 129)} {
 		t.Run("invalid machine "+machine, func(t *testing.T) {
 			resp, body := f.request(t, http.MethodPost, resources, dirInput(machine, "/dir"))
 			assertStatusError(t, resp, body, http.StatusBadRequest, "validation", "machine_id")
@@ -475,6 +508,41 @@ func TestResourceLabelAndPositionValidation(t *testing.T) {
 	}
 }
 
+func TestProjectWriteIndexSizeErrors(t *testing.T) {
+	f := newProjectFixture(t)
+	path, _ := f.create(t, `{"name":"A"}`)
+	resources := path + "/resources"
+	id := f.addResource(t, path, repositoryResource)
+	if _, err := f.server.Pool.Exec(t.Context(), `
+		CREATE FUNCTION fail_write_with_index_size_error() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN
+			RAISE EXCEPTION 'test index size limit' USING ERRCODE = '54000';
+		END;
+		$$;
+		CREATE TRIGGER fail_project_write BEFORE INSERT OR UPDATE ON projects
+			FOR EACH ROW EXECUTE FUNCTION fail_write_with_index_size_error();
+		CREATE TRIGGER fail_resource_write BEFORE INSERT OR UPDATE ON project_resources
+			FOR EACH ROW EXECUTE FUNCTION fail_write_with_index_size_error();
+	`); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, method, suffix, body string
+		status                     int
+		code, field                string
+	}{
+		{"create project", http.MethodPost, "", `{"name":"B"}`, http.StatusInternalServerError, "internal", ""},
+		{"update project", http.MethodPatch, path, `{"name":"B"}`, http.StatusInternalServerError, "internal", ""},
+		{"create resource", http.MethodPost, resources, `{"kind":"repository","ref":{"url":"https://host/repo"}}`, http.StatusBadRequest, "validation", "url"},
+		{"update resource", http.MethodPatch, resources + id, `{"label":"Main"}`, http.StatusBadRequest, "validation", "url"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			resp, body := f.request(t, tc.method, tc.suffix, tc.body)
+			assertStatusError(t, resp, body, tc.status, tc.code, tc.field)
+		})
+	}
+}
+
 func TestProjectJSONTypeErrors(t *testing.T) {
 	f := newProjectFixture(t)
 	path, _ := f.create(t, `{"name":"A"}`)
@@ -482,11 +550,13 @@ func TestProjectJSONTypeErrors(t *testing.T) {
 	for _, tc := range []struct{ method, suffix, body, field string }{
 		{http.MethodPost, "", `{"status":5}`, "status"},
 		{http.MethodPatch, path, `{"description":true}`, "description"},
-		{http.MethodPost, "", `{"lead":{"type":[]}}`, "type"},
+		{http.MethodPost, "", `{"lead":{"type":[]}}`, "lead"},
+		{http.MethodPatch, path, `{"lead":{"type":false}}`, "lead"},
 		{http.MethodPost, "", `{"lead":[]}`, "lead"},
 		{http.MethodPost, "", `{`, ""},
 		{http.MethodPost, "", `[]`, ""},
-		{http.MethodPost, path + "/resources", `{"ref":{"url":3}}`, "url"},
+		{http.MethodPost, path + "/resources", `{"ref":{"url":3}}`, "ref"},
+		{http.MethodPatch, path + "/resources" + id, `{"ref":{"git_ref":[]}}`, "ref"},
 		{http.MethodPost, path + "/resources", `{"ref":3}`, "ref"},
 		{http.MethodPatch, path + "/resources" + id, `{"position":"x"}`, "position"},
 		{http.MethodPatch, path + "/resources" + id, `{} {}`, ""},

@@ -109,7 +109,7 @@ func (s *ProjectService) Create(ctx context.Context, wsID, actor uuid.UUID, in P
 			CreatorType: "member", CreatorID: actor, CreatedAt: s.now(),
 		})
 		if err != nil {
-			return projectWriteError("create project", err)
+			return fmt.Errorf("create project: %w", err)
 		}
 		project, err = resolveProjectWorkflow(ctx, q, created)
 		return err
@@ -144,7 +144,7 @@ func (s *ProjectService) Update(ctx context.Context, wsID, id uuid.UUID, in Proj
 			StartDate: row.StartDate, TargetDate: row.TargetDate, UpdatedAt: s.now(),
 		})
 		if err != nil {
-			return projectWriteError("update project", err)
+			return fmt.Errorf("update project: %w", err)
 		}
 		project, err = resolveProjectWorkflow(ctx, q, updated)
 		return err
