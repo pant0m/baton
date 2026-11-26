@@ -1,0 +1,60 @@
+-- name: ListProjects :many
+SELECT * FROM projects WHERE workspace_id = $1
+ORDER BY created_at DESC, id;
+
+-- name: GetProject :one
+SELECT * FROM projects WHERE workspace_id = $1 AND id = $2;
+
+-- name: LockProjectForWrite :one
+SELECT * FROM projects WHERE workspace_id = $1 AND id = $2 FOR UPDATE;
+
+-- name: CreateProject :one
+INSERT INTO projects (
+    workspace_id, name, icon, description, status, priority, lead_type, lead_id,
+    start_date, target_date, creator_type, creator_id, created_at, updated_at
+) VALUES (
+    @workspace_id, @name, @icon, @description, @status, @priority, @lead_type, @lead_id,
+    @start_date, @target_date, @creator_type, @creator_id, @created_at, @created_at
+)
+RETURNING *;
+
+-- name: UpdateProject :one
+UPDATE projects SET name = @name, icon = @icon, description = @description,
+    status = @status, priority = @priority, lead_type = @lead_type, lead_id = @lead_id,
+    start_date = @start_date, target_date = @target_date, updated_at = @updated_at
+WHERE workspace_id = @workspace_id AND id = @id
+RETURNING *;
+
+-- name: DeleteProject :exec
+DELETE FROM projects WHERE workspace_id = $1 AND id = $2;
+
+-- name: IsWorkflowUsedByProject :one
+SELECT EXISTS (SELECT 1 FROM projects WHERE workspace_id = $1 AND workflow_id = $2);
+
+-- name: ListProjectResources :many
+SELECT * FROM project_resources WHERE workspace_id = $1 AND project_id = $2
+ORDER BY position, id;
+
+-- name: GetProjectResource :one
+SELECT * FROM project_resources WHERE workspace_id = $1 AND project_id = $2 AND id = $3;
+
+-- name: NextProjectResourcePosition :one
+SELECT coalesce(max(position)::bigint + 1, 0)::bigint FROM project_resources
+WHERE workspace_id = $1 AND project_id = $2;
+
+-- name: AddProjectResource :one
+INSERT INTO project_resources (
+    workspace_id, project_id, kind, ref, label, position, created_by, created_at, updated_at
+) VALUES (@workspace_id, @project_id, @kind, @ref, @label, @position, @created_by, @created_at, @created_at)
+RETURNING *;
+
+-- name: UpdateProjectResource :one
+UPDATE project_resources SET ref = @ref, label = @label, position = @position, updated_at = @updated_at
+WHERE workspace_id = @workspace_id AND project_id = @project_id AND id = @id
+RETURNING *;
+
+-- name: RemoveProjectResource :execrows
+DELETE FROM project_resources WHERE workspace_id = $1 AND project_id = $2 AND id = $3;
+
+-- name: DeleteProjectResources :exec
+DELETE FROM project_resources WHERE workspace_id = $1 AND project_id = $2;

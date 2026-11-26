@@ -16,13 +16,14 @@ import (
 )
 
 type Deps struct {
-	Pool          *pgxpool.Pool
-	Queries       *db.Queries
-	Config        config.Config
-	Now           func() time.Time
-	Logger        *slog.Logger
-	StatusUsage   service.StatusUsage
-	WorkflowUsage service.WorkflowUsage
+	Pool             *pgxpool.Pool
+	Queries          *db.Queries
+	Config           config.Config
+	Now              func() time.Time
+	Logger           *slog.Logger
+	StatusUsage      service.StatusUsage
+	WorkflowUsage    service.WorkflowUsage
+	OnProjectDeleted []service.ProjectDeletedHook
 }
 
 type Handler struct {
@@ -32,6 +33,7 @@ type Handler struct {
 	tokens     *service.TokenService
 	statuses   *service.StatusService
 	workflows  *service.WorkflowService
+	projects   *service.ProjectService
 }
 
 func New(deps Deps) *Handler {
@@ -43,6 +45,7 @@ func New(deps Deps) *Handler {
 		tokens:     service.NewTokenService(deps.Queries, deps.Now),
 		statuses:   statuses,
 		workflows:  service.NewWorkflowService(deps.Pool, deps.Queries, deps.Now, statuses, deps.WorkflowUsage),
+		projects:   service.NewProjectService(deps.Pool, deps.Queries, deps.Now, deps.OnProjectDeleted),
 	}
 }
 
@@ -87,6 +90,15 @@ func (h *Handler) Routes() http.Handler {
 			scoped.Get("/api/statuses", h.listStatuses)
 			scoped.Get("/api/workflows", h.listWorkflows)
 			scoped.Get("/api/workflows/{id}", h.getWorkflow)
+			scoped.Get("/api/projects", h.listProjects)
+			scoped.Post("/api/projects", h.createProject)
+			scoped.Get("/api/projects/{id}", h.getProject)
+			scoped.Patch("/api/projects/{id}", h.updateProject)
+			scoped.Delete("/api/projects/{id}", h.deleteProject)
+			scoped.Get("/api/projects/{id}/resources", h.listProjectResources)
+			scoped.Post("/api/projects/{id}/resources", h.addProjectResource)
+			scoped.Patch("/api/projects/{id}/resources/{rid}", h.updateProjectResource)
+			scoped.Delete("/api/projects/{id}/resources/{rid}", h.removeProjectResource)
 			writes := scoped.With(requireWorkspaceAdmin)
 			writes.Post("/api/workflows", h.createWorkflow)
 			writes.Put("/api/workflows/{id}", h.updateWorkflow)

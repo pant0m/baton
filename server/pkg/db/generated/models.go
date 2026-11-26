@@ -45,6 +45,38 @@ type Member struct {
 	CreatedAt   time.Time `json:"created_at"`
 }
 
+type Project struct {
+	ID          uuid.UUID   `json:"id"`
+	WorkspaceID uuid.UUID   `json:"workspace_id"`
+	Name        string      `json:"name"`
+	Icon        string      `json:"icon"`
+	Description string      `json:"description"`
+	Status      string      `json:"status"`
+	Priority    string      `json:"priority"`
+	LeadType    pgtype.Text `json:"lead_type"`
+	LeadID      pgtype.UUID `json:"lead_id"`
+	StartDate   pgtype.Date `json:"start_date"`
+	TargetDate  pgtype.Date `json:"target_date"`
+	WorkflowID  pgtype.UUID `json:"workflow_id"`
+	CreatorType string      `json:"creator_type"`
+	CreatorID   uuid.UUID   `json:"creator_id"`
+	CreatedAt   time.Time   `json:"created_at"`
+	UpdatedAt   time.Time   `json:"updated_at"`
+}
+
+type ProjectResource struct {
+	ID          uuid.UUID `json:"id"`
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	ProjectID   uuid.UUID `json:"project_id"`
+	Kind        string    `json:"kind"`
+	Ref         []byte    `json:"ref"`
+	Label       string    `json:"label"`
+	Position    int32     `json:"position"`
+	CreatedBy   uuid.UUID `json:"created_by"`
+	CreatedAt   time.Time `json:"created_at"`
+	UpdatedAt   time.Time `json:"updated_at"`
+}
+
 type User struct {
 	ID        uuid.UUID `json:"id"`
 	Email     string    `json:"email"`

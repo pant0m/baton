@@ -1,0 +1,276 @@
+package service
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/clipperhouse/uax29/v2/graphemes"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	db "baton/server/pkg/db/generated"
+)
+
+var (
+	ErrProjectNotFound        = errors.New("project not found")
+	ErrProjectDeleteForbidden = errors.New("only the creator or a workspace admin can delete a project")
+)
+
+type Project struct {
+	db.Project
+	EffectiveWorkflowID uuid.UUID
+}
+
+type ProjectLead struct {
+	Type string
+	ID   uuid.UUID
+}
+
+type ProjectInput struct {
+	Name, Icon, Description, Status, Priority *string
+	Lead                                      *ProjectLead
+	SetLead                                   bool
+	// Nil leaves the date unchanged. An invalid pgtype.Date clears it.
+	StartDate, TargetDate *pgtype.Date
+}
+
+// ProjectDeletedHook runs inside the delete transaction after locking the project.
+type ProjectDeletedHook func(ctx context.Context, tx pgx.Tx, workspaceID, projectID uuid.UUID) error
+
+type ProjectService struct {
+	pool             *pgxpool.Pool
+	queries          *db.Queries
+	now              func() time.Time
+	onProjectDeleted []ProjectDeletedHook
+}
+
+func NewProjectService(pool *pgxpool.Pool, queries *db.Queries, now func() time.Time, onProjectDeleted []ProjectDeletedHook) *ProjectService {
+	return &ProjectService{pool: pool, queries: queries, now: now, onProjectDeleted: slices.Clone(onProjectDeleted)}
+}
+
+func (s *ProjectService) List(ctx context.Context, wsID uuid.UUID) ([]Project, error) {
+	rows, err := s.queries.ListProjects(ctx, wsID)
+	if err != nil {
+		return nil, fmt.Errorf("list projects: %w", err)
+	}
+	out := make([]Project, 0, len(rows))
+	var defaultID uuid.UUID
+	for _, row := range rows {
+		id := uuid.UUID(row.WorkflowID.Bytes)
+		if !row.WorkflowID.Valid {
+			if defaultID == uuid.Nil {
+				defaultID, err = defaultWorkflowID(ctx, s.queries, wsID)
+				if err != nil {
+					return nil, err
+				}
+			}
+			id = defaultID
+		}
+		out = append(out, Project{Project: row, EffectiveWorkflowID: id})
+	}
+	return out, nil
+}
+
+func (s *ProjectService) Get(ctx context.Context, wsID, id uuid.UUID) (Project, error) {
+	row, err := s.queries.GetProject(ctx, db.GetProjectParams{WorkspaceID: wsID, ID: id})
+	if err != nil {
+		return Project{}, projectLookupError("get project", err)
+	}
+	return resolveProjectWorkflow(ctx, s.queries, row)
+}
+
+func (s *ProjectService) Create(ctx context.Context, wsID, actor uuid.UUID, in ProjectInput) (Project, error) {
+	var project Project
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		q := s.queries.WithTx(tx)
+		row := db.Project{WorkspaceID: wsID, Status: "planned", Priority: "none"}
+		if in.Name == nil {
+			return ErrValidation{Field: "name", Message: "name is required"}
+		}
+		if err := applyProjectInput(ctx, q, &row, in); err != nil {
+			return err
+		}
+		created, err := q.CreateProject(ctx, db.CreateProjectParams{
+			WorkspaceID: wsID, Name: row.Name, Icon: row.Icon, Description: row.Description,
+			Status: row.Status, Priority: row.Priority, LeadType: row.LeadType, LeadID: row.LeadID,
+			StartDate: row.StartDate, TargetDate: row.TargetDate,
+			CreatorType: "member", CreatorID: actor, CreatedAt: s.now(),
+		})
+		if err != nil {
+			return fmt.Errorf("create project: %w", err)
+		}
+		project, err = resolveProjectWorkflow(ctx, q, created)
+		return err
+	})
+	if err != nil {
+		return Project{}, err
+	}
+	return project, nil
+}
+
+func (s *ProjectService) Update(ctx context.Context, wsID, id uuid.UUID, in ProjectInput) (Project, error) {
+	var project Project
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		q := s.queries.WithTx(tx)
+		row, err := lockProject(ctx, q, wsID, id)
+		if err != nil {
+			return err
+		}
+		if err := applyProjectInput(ctx, q, &row, in); err != nil {
+			return err
+		}
+		updated, err := q.UpdateProject(ctx, db.UpdateProjectParams{
+			WorkspaceID: wsID, ID: id, Name: row.Name, Icon: row.Icon, Description: row.Description,
+			Status: row.Status, Priority: row.Priority, LeadType: row.LeadType, LeadID: row.LeadID,
+			StartDate: row.StartDate, TargetDate: row.TargetDate, UpdatedAt: s.now(),
+		})
+		if err != nil {
+			return fmt.Errorf("update project: %w", err)
+		}
+		project, err = resolveProjectWorkflow(ctx, q, updated)
+		return err
+	})
+	if err != nil {
+		return Project{}, err
+	}
+	return project, nil
+}
+
+func (s *ProjectService) Delete(ctx context.Context, wsID, id, actor uuid.UUID, role string) error {
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		q := s.queries.WithTx(tx)
+		row, err := lockProject(ctx, q, wsID, id)
+		if err != nil {
+			return err
+		}
+		if (row.CreatorType != "member" || row.CreatorID != actor) && role != "owner" && role != "admin" {
+			return ErrProjectDeleteForbidden
+		}
+		for _, hook := range s.onProjectDeleted {
+			if err := hook(ctx, tx, wsID, id); err != nil {
+				return fmt.Errorf("run project delete hook: %w", err)
+			}
+		}
+		if err := q.DeleteProjectResources(ctx, db.DeleteProjectResourcesParams{WorkspaceID: wsID, ProjectID: id}); err != nil {
+			return fmt.Errorf("delete project's resources: %w", err)
+		}
+		if err := q.DeleteProject(ctx, db.DeleteProjectParams{WorkspaceID: wsID, ID: id}); err != nil {
+			return fmt.Errorf("delete project: %w", err)
+		}
+		return nil
+	})
+}
+
+func lockProject(ctx context.Context, q *db.Queries, wsID, id uuid.UUID) (db.Project, error) {
+	row, err := q.LockProjectForWrite(ctx, db.LockProjectForWriteParams{WorkspaceID: wsID, ID: id})
+	if err != nil {
+		return db.Project{}, projectLookupError("lock project", err)
+	}
+	return row, nil
+}
+
+func projectLookupError(action string, err error) error {
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrProjectNotFound
+	}
+	return fmt.Errorf("%s: %w", action, err)
+}
+
+func resolveProjectWorkflow(ctx context.Context, q *db.Queries, row db.Project) (Project, error) {
+	id := uuid.UUID(row.WorkflowID.Bytes)
+	if !row.WorkflowID.Valid {
+		var err error
+		id, err = defaultWorkflowID(ctx, q, row.WorkspaceID)
+		if err != nil {
+			return Project{}, err
+		}
+	}
+	return Project{Project: row, EffectiveWorkflowID: id}, nil
+}
+
+func applyProjectInput(ctx context.Context, q *db.Queries, row *db.Project, in ProjectInput) error {
+	if in.Name != nil {
+		name, err := validateDisplayName(*in.Name)
+		if err != nil {
+			return err
+		}
+		row.Name = name
+	}
+	if in.Icon != nil {
+		icon := *in.Icon
+		if icon != "" && (len(icon) > 16 || !utf8.ValidString(icon) || strings.ContainsFunc(icon, unicode.IsControl) ||
+			graphemes.FromString(icon).First() != icon) {
+			return ErrValidation{Field: "icon", Message: "icon must be empty or a single character of at most 16 bytes"}
+		}
+		row.Icon = icon
+	}
+	if in.Description != nil {
+		description := *in.Description
+		if utf8.RuneCountInString(description) > 100_000 || strings.ContainsRune(description, 0) {
+			return ErrValidation{Field: "description", Message: "description must be at most 100000 characters and contain no null characters"}
+		}
+		row.Description = description
+	}
+	if in.Status != nil {
+		switch *in.Status {
+		case "planned", "in_progress", "paused", "completed", "cancelled":
+			row.Status = *in.Status
+		default:
+			return ErrValidation{Field: "status", Message: "invalid project status"}
+		}
+	}
+	if in.Priority != nil {
+		switch *in.Priority {
+		case "urgent", "high", "medium", "low", "none":
+			row.Priority = *in.Priority
+		default:
+			return ErrValidation{Field: "priority", Message: "invalid project priority"}
+		}
+	}
+	if in.StartDate != nil {
+		row.StartDate = *in.StartDate
+	}
+	if in.TargetDate != nil {
+		row.TargetDate = *in.TargetDate
+	}
+	if row.StartDate.Valid && row.TargetDate.Valid && row.TargetDate.Time.Before(row.StartDate.Time) {
+		return ErrValidation{Field: "target_date", Message: "target date must be on or after start date"}
+	}
+	if in.SetLead {
+		row.LeadType, row.LeadID = pgtype.Text{}, pgtype.UUID{}
+		if in.Lead != nil {
+			if err := validateProjectLead(ctx, q, row.WorkspaceID, *in.Lead); err != nil {
+				return err
+			}
+			row.LeadType = pgtype.Text{String: in.Lead.Type, Valid: true}
+			row.LeadID = pgtype.UUID{Bytes: in.Lead.ID, Valid: true}
+		}
+	}
+	return nil
+}
+
+func validateProjectLead(ctx context.Context, q *db.Queries, wsID uuid.UUID, lead ProjectLead) error {
+	switch lead.Type {
+	case "agent", "squad":
+		return ErrNotSupportedYet
+	case "member":
+		_, err := q.GetMember(ctx, db.GetMemberParams{WorkspaceID: wsID, UserID: lead.ID})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrValidation{Field: "lead", Message: "lead must be a member of this workspace"}
+		}
+		if err != nil {
+			return fmt.Errorf("validate project lead: %w", err)
+		}
+		return nil
+	default:
+		return ErrValidation{Field: "lead", Message: "lead type must be member"}
+	}
+}

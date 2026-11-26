@@ -1,0 +1,323 @@
+package handler
+
+import (
+	"encoding/json"
+	"errors"
+	"net/http"
+	"time"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
+
+	"baton/server/internal/middleware"
+	"baton/server/internal/service"
+	db "baton/server/pkg/db/generated"
+)
+
+type projectPerson struct {
+	Type string    `json:"type"`
+	ID   uuid.UUID `json:"id"`
+}
+
+type projectResponse struct {
+	ID          uuid.UUID      `json:"id"`
+	Name        string         `json:"name"`
+	Icon        string         `json:"icon"`
+	Description string         `json:"description"`
+	Status      string         `json:"status"`
+	Priority    string         `json:"priority"`
+	Lead        *projectPerson `json:"lead"`
+	StartDate   *string        `json:"start_date"`
+	TargetDate  *string        `json:"target_date"`
+	WorkflowID  uuid.UUID      `json:"workflow_id"`
+	UsesDefault bool           `json:"uses_default"`
+	Creator     projectPerson  `json:"creator"`
+	CreatedAt   time.Time      `json:"created_at"`
+	UpdatedAt   time.Time      `json:"updated_at"`
+}
+
+type projectResourceResponse struct {
+	ID        uuid.UUID       `json:"id"`
+	ProjectID uuid.UUID       `json:"project_id"`
+	Kind      string          `json:"kind"`
+	Ref       json.RawMessage `json:"ref"`
+	Label     string          `json:"label"`
+	Position  int32           `json:"position"`
+	CreatedBy uuid.UUID       `json:"created_by"`
+	CreatedAt time.Time       `json:"created_at"`
+	UpdatedAt time.Time       `json:"updated_at"`
+}
+
+func toProjectResponse(row service.Project) projectResponse {
+	out := projectResponse{
+		ID: row.ID, Name: row.Name, Icon: row.Icon, Description: row.Description, Status: row.Status, Priority: row.Priority,
+		StartDate: projectDateString(row.StartDate), TargetDate: projectDateString(row.TargetDate),
+		WorkflowID: row.EffectiveWorkflowID, UsesDefault: !row.WorkflowID.Valid,
+		Creator: projectPerson{Type: row.CreatorType, ID: row.CreatorID}, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
+	}
+	if row.LeadType.Valid && row.LeadID.Valid {
+		out.Lead = &projectPerson{Type: row.LeadType.String, ID: row.LeadID.Bytes}
+	}
+	return out
+}
+
+func projectDateString(date pgtype.Date) *string {
+	if !date.Valid {
+		return nil
+	}
+	return new(date.Time.Format(time.DateOnly))
+}
+
+func toProjectResourceResponse(row db.ProjectResource) projectResourceResponse {
+	return projectResourceResponse{
+		ID: row.ID, ProjectID: row.ProjectID, Kind: row.Kind, Ref: row.Ref, Label: row.Label,
+		Position: row.Position, CreatedBy: row.CreatedBy, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
+	}
+}
+
+func readProjectInput(w http.ResponseWriter, r *http.Request) (service.ProjectInput, bool) {
+	var payload struct {
+		Name        *string         `json:"name"`
+		Icon        *string         `json:"icon"`
+		Description *string         `json:"description"`
+		Status      *string         `json:"status"`
+		Priority    *string         `json:"priority"`
+		Lead        json.RawMessage `json:"lead"`
+		StartDate   json.RawMessage `json:"start_date"`
+		TargetDate  json.RawMessage `json:"target_date"`
+		WorkflowID  json.RawMessage `json:"workflow_id"`
+	}
+	// Allow the 100,000-character description even when every rune is JSON escaped.
+	if !readJSONLimit(w, r, &payload, 2<<20, func() {
+		writeValidationError(w, "name", "expected a JSON object with project fields")
+	}) {
+		return service.ProjectInput{}, false
+	}
+	if payload.WorkflowID != nil {
+		writeValidationError(w, "workflow_id", "changing a project's workflow is not supported")
+		return service.ProjectInput{}, false
+	}
+	in := service.ProjectInput{
+		Name: payload.Name, Icon: payload.Icon, Description: payload.Description, Status: payload.Status, Priority: payload.Priority,
+		SetLead: payload.Lead != nil,
+	}
+	if in.SetLead {
+		var lead *projectPerson
+		if err := json.Unmarshal(payload.Lead, &lead); err != nil {
+			writeValidationError(w, "lead", "expected a lead type and user ID, or null")
+			return service.ProjectInput{}, false
+		}
+		if lead != nil {
+			in.Lead = &service.ProjectLead{Type: lead.Type, ID: lead.ID}
+		}
+	}
+	var ok bool
+	in.StartDate, ok = readProjectDate(w, "start_date", payload.StartDate)
+	if !ok {
+		return service.ProjectInput{}, false
+	}
+	in.TargetDate, ok = readProjectDate(w, "target_date", payload.TargetDate)
+	return in, ok
+}
+
+func readProjectDate(w http.ResponseWriter, field string, raw json.RawMessage) (*pgtype.Date, bool) {
+	if raw == nil {
+		return nil, true
+	}
+	var value *string
+	if err := json.Unmarshal(raw, &value); err == nil {
+		if value == nil {
+			return &pgtype.Date{}, true
+		}
+		parsed, err := time.Parse(time.DateOnly, *value)
+		if err == nil && parsed.Year() > 0 && parsed.Format(time.DateOnly) == *value {
+			return &pgtype.Date{Time: parsed, Valid: true}, true
+		}
+	}
+	writeValidationError(w, field, "expected a YYYY-MM-DD date or null")
+	return nil, false
+}
+
+func readProjectID(w http.ResponseWriter, r *http.Request, param string) (uuid.UUID, bool) {
+	id, err := uuid.Parse(chi.URLParam(r, param))
+	if err != nil {
+		message := service.ErrProjectNotFound.Error()
+		if param == "rid" {
+			message = service.ErrProjectResourceNotFound.Error()
+		}
+		writeError(w, http.StatusNotFound, "not_found", message)
+		return uuid.Nil, false
+	}
+	return id, true
+}
+
+func (h *Handler) listProjects(w http.ResponseWriter, r *http.Request) {
+	workspace, _, _ := middleware.WorkspaceFrom(r.Context())
+	rows, err := h.projects.List(r.Context(), workspace.ID)
+	if err != nil {
+		h.writeProjectError(w, "list projects", err)
+		return
+	}
+	out := make([]projectResponse, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, toProjectResponse(row))
+	}
+	writeJSON(w, http.StatusOK, map[string][]projectResponse{"projects": out})
+}
+
+func (h *Handler) getProject(w http.ResponseWriter, r *http.Request) {
+	id, ok := readProjectID(w, r, "id")
+	if !ok {
+		return
+	}
+	workspace, _, _ := middleware.WorkspaceFrom(r.Context())
+	project, err := h.projects.Get(r.Context(), workspace.ID, id)
+	if err != nil {
+		h.writeProjectError(w, "get project", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, toProjectResponse(project))
+}
+
+func (h *Handler) createProject(w http.ResponseWriter, r *http.Request) {
+	in, ok := readProjectInput(w, r)
+	if !ok {
+		return
+	}
+	workspace, member, _ := middleware.WorkspaceFrom(r.Context())
+	project, err := h.projects.Create(r.Context(), workspace.ID, member.UserID, in)
+	if err != nil {
+		h.writeProjectError(w, "create project", err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, toProjectResponse(project))
+}
+
+func (h *Handler) updateProject(w http.ResponseWriter, r *http.Request) {
+	id, ok := readProjectID(w, r, "id")
+	if !ok {
+		return
+	}
+	in, ok := readProjectInput(w, r)
+	if !ok {
+		return
+	}
+	workspace, _, _ := middleware.WorkspaceFrom(r.Context())
+	project, err := h.projects.Update(r.Context(), workspace.ID, id, in)
+	if err != nil {
+		h.writeProjectError(w, "update project", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, toProjectResponse(project))
+}
+
+func (h *Handler) deleteProject(w http.ResponseWriter, r *http.Request) {
+	id, ok := readProjectID(w, r, "id")
+	if !ok {
+		return
+	}
+	workspace, member, _ := middleware.WorkspaceFrom(r.Context())
+	if err := h.projects.Delete(r.Context(), workspace.ID, id, member.UserID, member.Role); err != nil {
+		h.writeProjectError(w, "delete project", err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *Handler) listProjectResources(w http.ResponseWriter, r *http.Request) {
+	id, ok := readProjectID(w, r, "id")
+	if !ok {
+		return
+	}
+	workspace, _, _ := middleware.WorkspaceFrom(r.Context())
+	rows, err := h.projects.ListResources(r.Context(), workspace.ID, id)
+	if err != nil {
+		h.writeProjectError(w, "list project resources", err)
+		return
+	}
+	out := make([]projectResourceResponse, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, toProjectResourceResponse(row))
+	}
+	writeJSON(w, http.StatusOK, map[string][]projectResourceResponse{"resources": out})
+}
+
+func (h *Handler) addProjectResource(w http.ResponseWriter, r *http.Request) {
+	id, ok := readProjectID(w, r, "id")
+	if !ok {
+		return
+	}
+	var in service.AddProjectResourceInput
+	if !readJSON(w, r, &in, func() {
+		writeValidationError(w, "kind", "expected a JSON object with a resource kind and reference")
+	}) {
+		return
+	}
+	workspace, member, _ := middleware.WorkspaceFrom(r.Context())
+	row, err := h.projects.AddResource(r.Context(), workspace.ID, id, member.UserID, in)
+	if err != nil {
+		h.writeProjectError(w, "add project resource", err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, toProjectResourceResponse(row))
+}
+
+func (h *Handler) updateProjectResource(w http.ResponseWriter, r *http.Request) {
+	id, ok := readProjectID(w, r, "id")
+	if !ok {
+		return
+	}
+	rid, ok := readProjectID(w, r, "rid")
+	if !ok {
+		return
+	}
+	var in service.UpdateProjectResourceInput
+	if !readJSON(w, r, &in, func() {
+		writeValidationError(w, "ref", "expected a JSON object with resource fields")
+	}) {
+		return
+	}
+	workspace, _, _ := middleware.WorkspaceFrom(r.Context())
+	row, err := h.projects.UpdateResource(r.Context(), workspace.ID, id, rid, in)
+	if err != nil {
+		h.writeProjectError(w, "update project resource", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, toProjectResourceResponse(row))
+}
+
+func (h *Handler) removeProjectResource(w http.ResponseWriter, r *http.Request) {
+	id, ok := readProjectID(w, r, "id")
+	if !ok {
+		return
+	}
+	rid, ok := readProjectID(w, r, "rid")
+	if !ok {
+		return
+	}
+	workspace, _, _ := middleware.WorkspaceFrom(r.Context())
+	if err := h.projects.RemoveResource(r.Context(), workspace.ID, id, rid); err != nil {
+		h.writeProjectError(w, "remove project resource", err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *Handler) writeProjectError(w http.ResponseWriter, action string, err error) {
+	var validation service.ErrValidation
+	switch {
+	case errors.As(err, &validation):
+		writeValidationError(w, validation.Field, validation.Message)
+	case errors.Is(err, service.ErrProjectNotFound), errors.Is(err, service.ErrProjectResourceNotFound):
+		writeError(w, http.StatusNotFound, "not_found", err.Error())
+	case errors.Is(err, service.ErrProjectDeleteForbidden):
+		writeError(w, http.StatusForbidden, "forbidden", service.ErrProjectDeleteForbidden.Error())
+	case errors.Is(err, service.ErrNotSupportedYet):
+		writeError(w, http.StatusBadRequest, "not_supported_yet", "agent and squad project leads are not supported yet")
+	case errors.Is(err, service.ErrDuplicateResource):
+		writeError(w, http.StatusConflict, "duplicate_resource", service.ErrDuplicateResource.Error())
+	default:
+		h.internalError(w, action, err)
+	}
+}

@@ -66,6 +66,13 @@ type WorkflowService struct {
 }
 
 func NewWorkflowService(pool *pgxpool.Pool, queries *db.Queries, now func() time.Time, statuses *StatusService, usage WorkflowUsage) *WorkflowService {
+	if usage.UsedByProject == nil {
+		usage.UsedByProject = func(ctx context.Context, tx pgx.Tx, wsID, id uuid.UUID) (bool, error) {
+			return queries.WithTx(tx).IsWorkflowUsedByProject(ctx, db.IsWorkflowUsedByProjectParams{
+				WorkspaceID: wsID, WorkflowID: pgtype.UUID{Bytes: id, Valid: true},
+			})
+		}
+	}
 	return &WorkflowService{pool: pool, queries: queries, now: now, statuses: statuses, usage: usage}
 }
 
@@ -90,7 +97,11 @@ func (s *WorkflowService) StepsFor(ctx context.Context, wsID, workflowID uuid.UU
 }
 
 func (s *WorkflowService) DefaultID(ctx context.Context, wsID uuid.UUID) (uuid.UUID, error) {
-	id, err := s.queries.GetDefaultWorkflowID(ctx, wsID)
+	return defaultWorkflowID(ctx, s.queries, wsID)
+}
+
+func defaultWorkflowID(ctx context.Context, q *db.Queries, wsID uuid.UUID) (uuid.UUID, error) {
+	id, err := q.GetDefaultWorkflowID(ctx, wsID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return uuid.Nil, ErrWorkflowNotFound
 	}
@@ -236,14 +247,12 @@ func (s *WorkflowService) Delete(ctx context.Context, wsID, id uuid.UUID) error 
 		if row.IsDefault {
 			return ErrDefaultWorkflow
 		}
-		if s.usage.UsedByProject != nil {
-			used, err := s.usage.UsedByProject(ctx, tx, wsID, id)
-			if err != nil {
-				return fmt.Errorf("check workflow project usage: %w", err)
-			}
-			if used {
-				return ErrWorkflowInUse
-			}
+		used, err := s.usage.UsedByProject(ctx, tx, wsID, id)
+		if err != nil {
+			return fmt.Errorf("check workflow project usage: %w", err)
+		}
+		if used {
+			return ErrWorkflowInUse
 		}
 		if err := deleteWorkflowSteps(ctx, q, wsID, id); err != nil {
 			return err
