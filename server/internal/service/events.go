@@ -3,10 +3,14 @@ package service
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"maps"
 	"slices"
+	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	db "baton/server/pkg/db/generated"
 )
@@ -74,12 +78,28 @@ func (s eventSource) publishPin(wsID, userID uuid.UUID) {
 	}
 }
 
-const maxIndividualIssueEvents = 50
+const maxIndividualIssueEvents = 20
+
+func (s eventSource) readIssueEventSnapshots(ctx context.Context, pool *pgxpool.Pool, q *db.Queries, wsID uuid.UUID, ids []uuid.UUID) []Issue {
+	if s.publisher == nil || len(ids) == 0 || len(ids) > maxIndividualIssueEvents {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	var issues []Issue
+	err := pgx.BeginTxFunc(ctx, pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+		var err error
+		issues, err = issueEventSnapshots(ctx, q.WithTx(tx), wsID, ids)
+		return err
+	})
+	if err != nil {
+		slog.WarnContext(ctx, "read realtime issue snapshots", "workspace_id", wsID, "error", err)
+		return nil
+	}
+	return issues
+}
 
 func issueEventSnapshots(ctx context.Context, q *db.Queries, wsID uuid.UUID, ids []uuid.UUID) ([]Issue, error) {
-	if len(ids) == 0 || len(ids) > maxIndividualIssueEvents {
-		return nil, nil
-	}
 	workspace, err := issueWorkspace(ctx, q, wsID)
 	if err != nil {
 		return nil, err

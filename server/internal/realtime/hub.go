@@ -15,7 +15,7 @@ var (
 )
 
 const connectionLimit = 20
-const queueSize = 64
+const queueSize = 256
 
 type Hub struct {
 	pingInterval time.Duration

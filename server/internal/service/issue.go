@@ -337,8 +337,8 @@ func (s *IssueService) Update(ctx context.Context, wsID uuid.UUID, ref string, i
 
 func (s *IssueService) Delete(ctx context.Context, wsID uuid.UUID, ref string, actor Actor, role string) error {
 	var deletedID uuid.UUID
-	var updates []Issue
-	var positions map[string]struct{}
+	var children []db.ClearIssueParentsRow
+	var childIDs []uuid.UUID
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
 		if err := lockIssueWorkspace(ctx, q, wsID); err != nil {
@@ -365,13 +365,13 @@ func (s *IssueService) Delete(ctx context.Context, wsID uuid.UUID, ref string, a
 		}
 		detached := db.Issue{WorkspaceID: wsID, UpdatedAt: s.now()}
 		parentID := issueUUID(row.ID)
-		children, err := q.ClearIssueParents(ctx, db.ClearIssueParentsParams{
+		children, err = q.ClearIssueParents(ctx, db.ClearIssueParentsParams{
 			WorkspaceID: wsID, ParentID: parentID, UpdatedAt: detached.UpdatedAt,
 		})
 		if err != nil {
 			return fmt.Errorf("clear child issue parents: %w", err)
 		}
-		childIDs := make([]uuid.UUID, 0, len(children))
+		childIDs = make([]uuid.UUID, 0, len(children))
 		for _, child := range children {
 			childIDs = append(childIDs, child.ID)
 		}
@@ -382,24 +382,24 @@ func (s *IssueService) Delete(ctx context.Context, wsID uuid.UUID, ref string, a
 			return fmt.Errorf("delete issue: %w", err)
 		}
 		deletedID = row.ID
-		if s.publisher != nil {
-			if len(children) > maxIndividualIssueEvents {
-				positions = make(map[string]struct{})
-				for _, child := range children {
-					positions[child.StatusKey] = struct{}{}
-				}
-			} else {
-				updates, err = issueEventSnapshots(ctx, q, wsID, childIDs)
-				return err
-			}
-		}
 		return nil
 	})
-	if err == nil {
-		s.publish(wsID, actor, EventIssueDeleted, deletedID)
+	if err != nil {
+		return err
+	}
+	s.publish(wsID, actor, EventIssueDeleted, deletedID)
+	if s.publisher != nil && len(children) > 0 {
+		updates := s.readIssueEventSnapshots(ctx, s.pool, s.queries, wsID, childIDs)
+		var positions map[string]struct{}
+		if updates == nil {
+			positions = make(map[string]struct{})
+			for _, child := range children {
+				positions[child.StatusKey] = struct{}{}
+			}
+		}
 		s.publishBulkIssues(wsID, actor, positions, updates)
 	}
-	return err
+	return nil
 }
 
 func issueWorkspace(ctx context.Context, q *db.Queries, wsID uuid.UUID) (db.Workspace, error) {

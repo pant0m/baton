@@ -130,7 +130,8 @@ func (s *WorkflowService) SwitchProjectWorkflow(ctx context.Context, wsID, proje
 	result.MovedIssueIDs, result.RebalancedStatusKeys = moves.ids, moves.rebalanced
 	if result.Changed {
 		s.publish(wsID, actor, EventProjectUpdated, result.Project)
-		s.publishBulkIssues(wsID, actor, moves.positions, moves.issues)
+		updates := s.readIssueEventSnapshots(ctx, s.pool, s.queries, wsID, moves.ids)
+		s.publishBulkIssues(wsID, actor, moves.positions, updates)
 	}
 	return result, nil
 }
@@ -235,7 +236,6 @@ type workflowIssueMoves struct {
 	ids        []uuid.UUID
 	rebalanced []string
 	positions  map[string]struct{}
-	issues     []Issue
 }
 
 // The workspace lock stabilizes issue membership and position while the move is planned.
@@ -314,10 +314,7 @@ func (s *WorkflowService) moveWorkflowIssues(ctx context.Context, q *db.Queries,
 			return workflowIssueMoves{}, err
 		}
 	}
-	if s.publisher != nil {
-		moves.issues, err = issueEventSnapshots(ctx, q, wsID, movedIDs)
-	}
-	return moves, err
+	return moves, nil
 }
 
 func planWorkflowRemapColumn(ctx context.Context, q *db.Queries, wsID uuid.UUID, key string, ids []uuid.UUID) (workflowRemapColumn, error) {

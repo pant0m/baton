@@ -88,6 +88,7 @@ func TestUpgradeChecksOrigin(t *testing.T) {
 	rejectedRealtime(t, f, f.ws.String(), "http://evil.example", "", 403, forbiddenRealtime)
 	rejectedRealtime(t, f, f.ws.String(), realtimeOrigin+"/", "", 403, forbiddenRealtime)
 	rejectedRealtime(t, f, f.ws.String(), "", "", 403, forbiddenRealtime)
+	rejectedRealtime(t, f, f.ws.String(), "null", "", 403, forbiddenRealtime)
 	openRealtime(t, f)
 	token := createAccessToken(t, f.server, f.client, f.csrf, `{"name":"Realtime"}`)
 	if _, resp, err := dialRealtime(t, f, f.ws.String(), "", token.Token); err != nil {
@@ -207,6 +208,68 @@ func TestUpgradeConnectionLimit(t *testing.T) {
 	waitRealtimeCount(t, f, 0)
 }
 
+func TestUpgradeFailureReleasesReservation(t *testing.T) {
+	f := newProjectFixture(t)
+	for range 21 {
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, f.server.URL+"/api/realtime?workspace_id="+f.ws.String(), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Origin", realtimeOrigin)
+		resp, err := f.client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusBadRequest {
+			t.Fatalf("plain GET = %d, want 400", resp.StatusCode)
+		}
+	}
+	waitRealtimeCount(t, f, 0)
+	openRealtime(t, f)
+}
+
+func TestUpgradeConnectionLimitConcurrent(t *testing.T) {
+	f := newProjectFixture(t)
+	type result struct {
+		conn   *websocket.Conn
+		status int
+		err    error
+	}
+	start := make(chan struct{})
+	results := make(chan result, 40)
+	for range cap(results) {
+		go func() {
+			<-start
+			conn, resp, err := dialRealtime(t, f, f.ws.String(), realtimeOrigin, "")
+			var status int
+			if resp != nil {
+				status = resp.StatusCode
+				resp.Body.Close()
+			}
+			results <- result{conn, status, err}
+		}()
+	}
+	close(start)
+	var opened []*websocket.Conn
+	for range cap(results) {
+		r := <-results
+		if r.err == nil {
+			opened = append(opened, r.conn)
+		} else if r.status != http.StatusTooManyRequests {
+			t.Errorf("upgrade = %d (%v), want 101 or 429", r.status, r.err)
+		}
+	}
+	if len(opened) != 20 {
+		t.Fatalf("%d upgrades succeeded, want 20", len(opened))
+	}
+	waitRealtimeCount(t, f, 20)
+	for _, conn := range opened {
+		conn.Close()
+	}
+	waitRealtimeCount(t, f, 0)
+}
+
 func waitRealtimeCount(t *testing.T, f projectFixture, want int) {
 	t.Helper()
 	deadline := time.Now().Add(3 * time.Second)
@@ -239,6 +302,31 @@ func TestUpgradeAllowsConfiguredOriginAndRejectsRepeatedOrigin(t *testing.T) {
 	}
 	rejectedRealtime(t, f, f.ws.String(), "https://app.example", "", 403, forbiddenRealtime)
 	rejectedRealtime(t, f, f.ws.String(), allowed+", "+realtimeOrigin, "", 403, forbiddenRealtime)
+}
+
+func TestUpgradeMatchesCanonicalConfiguredOrigins(t *testing.T) {
+	t.Setenv("BATON_ENV", "production")
+	t.Setenv("BATON_DATABASE_URL", "postgres://127.0.0.1/baton")
+	t.Setenv("BATON_JWT_SECRET", strings.Repeat("x", 32))
+	t.Setenv("BATON_APP_URL", "HTTP://Example.COM:80")
+	t.Setenv("BATON_ALLOWED_ORIGINS", "HTTP://Other.Example:80/")
+	loaded, err := config.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := testutil.NewServer(t, testutil.WithConfig(func(c *config.Config) {
+		c.AppURL, c.AllowedOrigins = loaded.AppURL, loaded.AllowedOrigins
+	}))
+	client, csrf := loginClient(t, s)
+	f := projectFixture{s, client, csrf, createStatusWorkspace(t, s, client, csrf)}
+	for _, host := range []string{"Example.COM", "Other.Example"} {
+		canonical := "http://" + strings.ToLower(host)
+		if _, resp, err := dialRealtime(t, f, f.ws.String(), canonical, ""); err != nil {
+			t.Fatalf("upgrade from %s: %v (%v)", canonical, err, resp)
+		}
+		rejectedRealtime(t, f, f.ws.String(), canonical+":80", "", 403, forbiddenRealtime)
+		rejectedRealtime(t, f, f.ws.String(), "http://"+host, "", 403, forbiddenRealtime)
+	}
 }
 
 func TestUpgradeClosesRevokedBearer(t *testing.T) {
@@ -377,6 +465,26 @@ func TestUpgradeInboundLimitAndShutdown(t *testing.T) {
 	conn = openRealtime(t, f)
 	f.server.Realtime.Close()
 	realtimeClose(t, conn, websocket.CloseGoingAway)
+	waitRealtimeCount(t, f, 0)
+}
+
+func TestUpgradeRejectsOversizedFragmentedMessage(t *testing.T) {
+	f := newProjectFixture(t)
+	conn := openRealtime(t, f)
+	writer, err := conn.NextWriter(websocket.BinaryMessage)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Two writes overflow the default 4 KiB write buffer, producing continuations.
+	for range 2 {
+		if _, err := writer.Write(make([]byte, 3072)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	realtimeClose(t, conn, websocket.CloseMessageTooBig)
 	waitRealtimeCount(t, f, 0)
 }
 
@@ -545,8 +653,9 @@ func TestRealtimeIssueAttachmentWrites(t *testing.T) {
 
 func TestRealtimeWorkflowRemapWrites(t *testing.T) {
 	for _, editing := range []bool{false, true} {
-		for _, count := range []int{50, 51} {
-			t.Run(fmt.Sprintf("edit=%t/count=%d", editing, count), func(t *testing.T) {
+		for _, count := range []int{1, 20, 21} {
+			failSnapshot := count == 1
+			t.Run(fmt.Sprintf("edit=%t/count=%d/snapshot_failure=%t", editing, count, failSnapshot), func(t *testing.T) {
 				f := newIssueFixture(t)
 				var project, workflow string
 				if editing {
@@ -565,6 +674,9 @@ func TestRealtimeWorkflowRemapWrites(t *testing.T) {
 					t.Fatal(err)
 				}
 				conn := openRealtime(t, f.projectFixture)
+				if failSnapshot {
+					renameSnapshotColumn(t, f, "uploader_type", "unavailable_uploader_type")
+				}
 				if editing {
 					body := strings.TrimSuffix(replacementWorkflowBody, "}") + `,"remap":{"in_review":"done"}}`
 					realtimeRequest(t, f.projectFixture, "PUT", "/api/workflows/"+workflow, body, 200)
@@ -579,7 +691,14 @@ func TestRealtimeWorkflowRemapWrites(t *testing.T) {
 				for _, status := range []string{"done", "in_review"} {
 					expectPayload(t, conn, f.ws, "issue_positions:changed", fmt.Sprintf(`{"status_key":%q}`, status))
 				}
-				if count == 50 {
+				if failSnapshot {
+					renameSnapshotColumn(t, f, "unavailable_uploader_type", "uploader_type")
+					for path := range moved {
+						issue := f.write(t, "GET", path, "", 200)
+						issueField(t, issue, "status_key", `"done"`)
+					}
+				}
+				if count == 20 {
 					kinds := make([]string, count)
 					for i := range kinds {
 						kinds[i] = "issue:updated"
@@ -607,8 +726,9 @@ func TestRealtimeWorkflowRemapWrites(t *testing.T) {
 }
 
 func TestRealtimeIssueDeleteDetachesChildren(t *testing.T) {
-	for _, count := range []int{1, 51} {
-		t.Run(fmt.Sprint(count), func(t *testing.T) {
+	for _, count := range []int{1, 2, 21} {
+		failSnapshot := count == 2
+		t.Run(fmt.Sprintf("count=%d/snapshot_failure=%t", count, failSnapshot), func(t *testing.T) {
 			f := newIssueFixture(t)
 			parent, parentRow := f.create(t, `{"title":"Parent"}`)
 			var child string
@@ -620,7 +740,16 @@ func TestRealtimeIssueDeleteDetachesChildren(t *testing.T) {
 				child, _ = f.create(t, fmt.Sprintf(`{"title":"Child","parent_id":%s,"status_key":%q}`, parentRow["id"], status))
 			}
 			conn := openRealtime(t, f.projectFixture)
+			if failSnapshot {
+				renameSnapshotColumn(t, f, "uploader_type", "unavailable_uploader_type")
+			}
 			realtimeRequest(t, f.projectFixture, "DELETE", "/api/issues"+parent, "", 204)
+			if failSnapshot {
+				renameSnapshotColumn(t, f, "unavailable_uploader_type", "uploader_type")
+				realtimeRequest(t, f.projectFixture, "GET", "/api/issues"+parent, "", 404)
+				issue := f.write(t, "GET", child, "", 200)
+				issueField(t, issue, "parent_id", `null`)
+			}
 			expectPayload(t, conn, f.ws, "issue:deleted", fmt.Sprintf(`{"id":%s}`, parentRow["id"]))
 			if count == 1 {
 				expectPayload(t, conn, f.ws, "issue:updated", realtimeRequest(t, f.projectFixture, "GET", "/api/issues"+child, "", 200))
@@ -631,5 +760,13 @@ func TestRealtimeIssueDeleteDetachesChildren(t *testing.T) {
 			f.create(t, `{"title":"Sentinel"}`)
 			expectRealtime(t, conn, f.ws, "issue:created", "activity:created")
 		})
+	}
+}
+
+func renameSnapshotColumn(t *testing.T, f issueFixture, from, to string) {
+	t.Helper()
+	// The snapshot selects uploader_type, which none of the tested writes reads.
+	if _, err := f.server.Pool.Exec(t.Context(), "ALTER TABLE attachments RENAME COLUMN "+from+" TO "+to); err != nil {
+		t.Fatal(err)
 	}
 }

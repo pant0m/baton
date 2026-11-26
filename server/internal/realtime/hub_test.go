@@ -62,10 +62,17 @@ func TestSlowConsumerIsDisconnectedWithoutBlockingPublish(t *testing.T) {
 	workspace, user := uuid.New(), uuid.New()
 	slow := reserve(t, h, workspace, user)
 	fast := reserve(t, h, workspace, user)
-	for range 65 {
+	for range 256 {
 		h.Publish(workspace, nil, []byte("change"))
 		assertQueue(t, fast, true)
 	}
+	select {
+	case <-slow.done:
+		t.Fatal("connection dropped before its queue overflowed")
+	default:
+	}
+	h.Publish(workspace, nil, []byte("change"))
+	assertQueue(t, fast, true)
 	select {
 	case <-slow.done:
 	default:

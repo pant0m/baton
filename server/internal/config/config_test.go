@@ -101,7 +101,7 @@ func TestDevCodeMustBeSixDigits(t *testing.T) {
 func TestLoadRejectsInvalidAppURL(t *testing.T) {
 	for _, appURL := range []string{
 		"baton.example.com", "https//x", " http://x", "ftp://x", "http://",
-		"http://:3000", "https://x/path", "https://x?", "https://x?q=1", "https://x#", "https://x/#fragment",
+		"http://:3000", "https://me@x", "https://*.example", "http://x:", "http://x:99999", "https://x/path", "https://x?", "https://x?q=1", "https://x#", "https://x/#fragment",
 	} {
 		t.Run(appURL, func(t *testing.T) {
 			setConfigEnv(t)
@@ -224,15 +224,15 @@ func TestAllowedOrigins(t *testing.T) {
 	if err != nil || len(cfg.AllowedOrigins) != 0 {
 		t.Fatalf("default origins = %v (%v)", cfg.AllowedOrigins, err)
 	}
-	want := []string{"https://app.example:8443", "http://[::1]:3000"}
-	t.Setenv("BATON_ALLOWED_ORIGINS", strings.Join(want, ", "))
+	want := []string{"https://app.example:8443", "http://[::1]:3000", "https://app.example", "http://[::1]"}
+	t.Setenv("BATON_ALLOWED_ORIGINS", "https://app.example:8443, http://[::1]:3000, HTTPS://App.Example:443/, HTTP://[::1]:80/")
 	cfg, err = config.Load()
 	if err != nil || !slices.Equal(cfg.AllowedOrigins, want) {
 		t.Fatalf("origins = %v (%v), want %v", cfg.AllowedOrigins, err, want)
 	}
 	for _, invalid := range []string{
 		"*", "https://*.example", "//app.example", "ftp://app.example",
-		"https://app.example/", "https://app.example/path", "https://app.example?",
+		"https://app.example/path", "https://app.example?",
 		"https://app.example#", "https://me@app.example", "https://app.example:99999",
 		"https://app.example:", "https://[bad]",
 	} {

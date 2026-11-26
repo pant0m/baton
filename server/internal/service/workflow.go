@@ -294,7 +294,8 @@ func (s *WorkflowService) UpdateWithRemap(ctx context.Context, wsID, id uuid.UUI
 	if changed {
 		actor, _ := ActorFromContext(ctx)
 		s.publish(wsID, actor, EventWorkflowChanged, nil)
-		s.publishBulkIssues(wsID, actor, moves.positions, moves.issues)
+		updates := s.readIssueEventSnapshots(ctx, s.pool, s.queries, wsID, moves.ids)
+		s.publishBulkIssues(wsID, actor, moves.positions, updates)
 	}
 	return result, nil
 }

@@ -48,31 +48,21 @@ func Load() (Config, error) {
 		return Config{}, errors.New("BATON_JWT_SECRET is required and must be at least 32 bytes")
 	}
 
-	rawAppURL := envOr("BATON_APP_URL", "http://127.0.0.1:3000")
-	appURL, err := url.Parse(rawAppURL)
-	if err != nil || (appURL.Scheme != "http" && appURL.Scheme != "https") ||
-		appURL.Hostname() == "" || (appURL.EscapedPath() != "" && appURL.EscapedPath() != "/") ||
-		appURL.ForceQuery || appURL.RawQuery != "" || strings.Contains(rawAppURL, "#") {
-		return Config{}, errors.New("BATON_APP_URL must be an absolute http or https URL without a path, query, or fragment")
+	appURL, err := parseOrigin(envOr("BATON_APP_URL", "http://127.0.0.1:3000"))
+	if err != nil {
+		return Config{}, fmt.Errorf("BATON_APP_URL: %w", err)
 	}
-	cfg.AppURL = *appURL
+	cfg.AppURL = appURL
 	for entry := range strings.SplitSeq(os.Getenv("BATON_ALLOWED_ORIGINS"), ",") {
 		entry = strings.TrimSpace(entry)
 		if entry == "" {
 			continue
 		}
-		u, err := url.Parse(entry)
-		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" ||
-			entry != Origin(*u) || strings.ContainsAny(u.Host, "*%") || strings.HasSuffix(u.Host, ":") {
-			return Config{}, errors.New("BATON_ALLOWED_ORIGINS must contain only absolute http or https origins without wildcards")
+		origin, err := parseOrigin(entry)
+		if err != nil {
+			return Config{}, fmt.Errorf("BATON_ALLOWED_ORIGINS: %w", err)
 		}
-		if port := u.Port(); port != "" {
-			n, err := strconv.Atoi(port)
-			if err != nil || n < 1 || n > 65535 {
-				return Config{}, errors.New("BATON_ALLOWED_ORIGINS contains an invalid port")
-			}
-		}
-		cfg.AllowedOrigins = append(cfg.AllowedOrigins, entry)
+		cfg.AllowedOrigins = append(cfg.AllowedOrigins, Origin(origin))
 	}
 
 	switch cfg.Env {
@@ -116,6 +106,30 @@ func Load() (Config, error) {
 		return Config{}, errors.New("BATON_MAX_UPLOAD_MB must be an integer from 1 to 1024")
 	}
 	return cfg, nil
+}
+
+func parseOrigin(raw string) (url.URL, error) {
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" ||
+		u.User != nil || strings.ContainsAny(u.Host, "*%") || strings.HasSuffix(u.Host, ":") ||
+		(u.EscapedPath() != "" && u.EscapedPath() != "/") ||
+		u.ForceQuery || u.RawQuery != "" || strings.Contains(raw, "#") {
+		return url.URL{}, errors.New("must be an absolute http or https origin")
+	}
+
+	u.Host = strings.ToLower(u.Host)
+	if port := u.Port(); port != "" {
+		n, err := strconv.Atoi(port)
+		if err != nil || n < 1 || n > 65535 {
+			return url.URL{}, errors.New("contains an invalid port")
+		}
+		u.Host = strings.TrimSuffix(u.Host, ":"+port)
+		if !(u.Scheme == "http" && n == 80 || u.Scheme == "https" && n == 443) {
+			u.Host += ":" + strconv.Itoa(n)
+		}
+	}
+	u.Path = ""
+	return *u, nil
 }
 
 func Origin(u url.URL) string {
