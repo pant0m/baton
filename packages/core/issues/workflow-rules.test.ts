@@ -67,10 +67,26 @@ test.each([
   ["unprojected issue", { projectId: null }, defaults],
   ["unprojected issue with a stale project", { projectId: null, project: { workflowId: "delivery", usesDefault: false } }, defaults],
   ["issue with loaded project", { projectId: "project", project: { workflowId: "delivery", usesDefault: false } }, custom],
-  ["issue with unloaded project", { projectId: "project" }, []],
+  ["issue with unloaded project", { projectId: "project" }, null],
+  ["issue with unloaded project set to null", { projectId: "project", project: null }, null],
   ["missing custom workflow", { workflowId: "missing", usesDefault: false }, []],
 ] as const)("applicableSteps uses the %s and preserves board order", (_name, subject, expected) => {
   expect(applicableSteps(subject, workflows)).toEqual(expected);
+});
+
+test("applicableSteps distinguishes an unloaded workflow list from a loaded empty workflow", () => {
+  const subject = { projectId: null };
+  expect(applicableSteps(subject, undefined)).toBeNull();
+  expect(applicableSteps(subject, null)).toBeNull();
+  expect(applicableSteps(subject, [])).toEqual([]);
+  expect(applicableSteps(subject, [{ id: "default", isDefault: true, steps: [] }])).toEqual([]);
+});
+
+test("unloaded steps allow staying but offer no status change or handoff", () => {
+  const issue = { statusKey: "todo", projectId: "project" };
+  expect(canMoveTo(issue, "todo", null)).toBe(true);
+  expect(canMoveTo(issue, "review", null)).toBe(false);
+  expect(handoffTarget(issue, "review", null, {})).toBeNull();
 });
 
 test.each([

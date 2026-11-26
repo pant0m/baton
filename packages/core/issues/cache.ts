@@ -1,6 +1,6 @@
 import type { InfiniteData, QueryClient, QueryFilters, QueryKey } from "@tanstack/react-query";
 import { workKeys, workPrefixes } from "../workspace/work-keys";
-import type { Issue, IssueChildren, IssueList, IssueListFilters } from "./schema";
+import type { Issue, IssueChildren, IssueList, normalizeIssueFilters } from "./schema";
 
 export type CachedIssues = InfiniteData<IssueList, string | null>;
 
@@ -34,15 +34,14 @@ export function writeIssue(client: QueryClient, wsId: string, issue: Issue, ref 
   for (const alias of new Set([ref, ...issueRefs(issue)])) client.setQueryData(workKeys.issue(wsId, alias), issue);
 }
 
-export function listFilters(key: QueryKey): IssueListFilters {
+export function listFilters(key: QueryKey) {
   // The prefix is reserved for workKeys.issues, whose fourth element is the filters.
-  return key[3] as IssueListFilters;
+  return key[3] as ReturnType<typeof normalizeIssueFilters>;
 }
 
-export function matchesIssue(issue: Issue, filters: IssueListFilters) {
+export function matchesIssue(issue: Issue, filters: ReturnType<typeof listFilters>) {
   const statuses = filters.statusKey;
-  if (typeof statuses === "string" && issue.statusKey !== statuses) return false;
-  if (Array.isArray(statuses) && statuses.length && !statuses.includes(issue.statusKey)) return false;
+  if (statuses.length && !statuses.includes(issue.statusKey)) return false;
   if (filters.projectId !== undefined && filters.projectId !== (issue.projectId ?? "none")) return false;
   if (filters.parentId !== undefined && filters.parentId !== issue.parentId) return false;
   if (filters.priority !== undefined && filters.priority !== issue.priority) return false;
@@ -54,8 +53,8 @@ export function matchesIssue(issue: Issue, filters: IssueListFilters) {
 
 export function issueChangeFilters(
   client: QueryClient, wsId: string,
-  { before, after, deletedRef, unknownBefore, refreshedColumns, refreshRelations = true }: {
-    before?: Issue; after?: Issue; deletedRef?: string; unknownBefore?: boolean; refreshedColumns?: Set<string>;
+  { before, after, deletedRef, refreshedColumns, refreshRelations = true }: {
+    before?: Issue; after?: Issue; deletedRef?: string; refreshedColumns?: Set<string>;
     refreshRelations?: boolean;
   },
 ): QueryFilters[] {
@@ -81,8 +80,7 @@ export function issueChangeFilters(
         return before?.statusKey !== after?.statusKey &&
           !!data?.pages.some(page => page.issues.some(issue => parentIds.has(issue.id)));
       }
-      return unknownBefore ||
-        affected.some(issue => matchesIssue(issue, listFilters(query.queryKey))) ||
+      return affected.some(issue => matchesIssue(issue, listFilters(query.queryKey))) ||
         !!data?.pages.some(page => page.issues.some(containsChanged)) ||
         (childrenOfDeleted !== undefined && listFilters(query.queryKey).parentId === childrenOfDeleted);
     },
@@ -93,25 +91,24 @@ export function issueChangeFilters(
       predicate: query => {
         const issue = client.getQueryData<Issue>(query.queryKey);
         return parentRefs.has(String(query.queryKey[3])) ||
-          (unknownBefore && !!issue && !affected.some(entry => entry.id === issue.id)) ||
           (!!issue && childrenOfDeleted !== undefined && issue.parentId === childrenOfDeleted);
       },
     }, {
       queryKey: workPrefixes.issueChildren(wsId),
-      predicate: query => unknownBefore || parentRefs.has(String(query.queryKey[3])) ||
+      predicate: query => parentRefs.has(String(query.queryKey[3])) ||
         !!client.getQueryData<IssueChildren>(query.queryKey)?.issues.some(containsChanged),
     });
   }
-  if (projectIds.size || unknownBefore) {
+  if (projectIds.size) {
     filters.push(
       { queryKey: workKeys.projects(wsId) },
       {
         queryKey: workPrefixes.projects(wsId),
-        predicate: query => unknownBefore || projectIds.has(String(query.queryKey[3])),
+        predicate: query => projectIds.has(String(query.queryKey[3])),
       },
       {
         queryKey: workPrefixes.projectWorkflowPreviews(wsId),
-        predicate: query => unknownBefore || projectIds.has(String(query.queryKey[3])),
+        predicate: query => projectIds.has(String(query.queryKey[3])),
       },
     );
   }

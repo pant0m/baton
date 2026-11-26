@@ -39,29 +39,34 @@ export function normalizeSteps<T extends NextStep>(
   }));
 }
 
+/**
+ * Pass { ...issue, project } for an issue with a project.
+ * An unloaded project or workflow list returns null. A loaded list with no matching workflow returns [].
+ */
 export function applicableSteps(
   subject: WorkflowSubject,
-  workflows: readonly (Pick<Workflow, "id" | "isDefault"> & { steps: readonly WorkflowStep[] })[],
-): readonly WorkflowStep[] {
+  workflows: readonly (Pick<Workflow, "id" | "isDefault"> & { steps: readonly WorkflowStep[] })[] | null | undefined,
+): readonly WorkflowStep[] | null {
+  if (!workflows) return null;
   const project = "projectId" in subject ? subject.project : subject;
   if (("projectId" in subject && subject.projectId === null) || project?.usesDefault) {
     return workflows.find(workflow => workflow.isDefault)?.steps ?? [];
   }
-  return project ? workflows.find(workflow => workflow.id === project.workflowId)?.steps ?? [] : [];
+  return project ? workflows.find(workflow => workflow.id === project.workflowId)?.steps ?? [] : null;
 }
 
-export function canMoveTo(issue: Pick<Issue, "statusKey">, targetStatusKey: string, steps: readonly StepKey[]): boolean {
-  return issue.statusKey === targetStatusKey || steps.some(step => step.statusKey === targetStatusKey);
+export function canMoveTo(issue: Pick<Issue, "statusKey">, targetStatusKey: string, steps: readonly StepKey[] | null): boolean {
+  return issue.statusKey === targetStatusKey || (steps?.some(step => step.statusKey === targetStatusKey) ?? false);
 }
 
 export function handoffTarget(
   issue: Pick<Issue, "projectId" | "statusKey">,
   targetStatusKey: string,
-  steps: readonly Pick<WorkflowStep, "statusKey" | "handler">[],
+  steps: readonly Pick<WorkflowStep, "statusKey" | "handler">[] | null,
   context: HandoffContext,
 ): { type: "member"; id: string } | null {
   if (issue.statusKey === targetStatusKey || !issue.projectId || context.setsAssignee || context.changesProject) return null;
-  const handler = steps.find(step => step.statusKey === targetStatusKey)?.handler;
+  const handler = steps?.find(step => step.statusKey === targetStatusKey)?.handler;
   if (handler?.type !== "member" || handler.id === null) return null;
   if (context.memberIds && !context.memberIds.has(handler.id)) return null;
   return { type: "member", id: handler.id };

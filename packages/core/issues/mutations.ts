@@ -1,10 +1,24 @@
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import type { ApiClient } from "../api/client";
-import { workKeys } from "../workspace/work-keys";
+import { workKeys, workPrefixes } from "../workspace/work-keys";
 import { cachedIssue, issueLists, issueRefs, refreshIssueChange, writeIssue } from "./cache";
-import type { CreateIssueInput, UpdateIssueInput } from "./schema";
+import type { CreateIssueInput, Issue, UpdateIssueInput } from "./schema";
 
 export { useMoveIssueMutation } from "./move";
+
+async function refreshWithoutBaseline(client: QueryClient, wsId: string, id: string, issue?: Issue) {
+  const queries = [
+    client.invalidateQueries({ queryKey: workKeys.issue(wsId, id), exact: true }),
+    client.invalidateQueries({ queryKey: workPrefixes.issues(wsId) }),
+  ];
+  if (issue?.projectId) {
+    queries.push(client.invalidateQueries({ queryKey: workKeys.project(wsId, issue.projectId), exact: true }));
+  }
+  if (issue?.parentId) {
+    queries.push(client.invalidateQueries({ queryKey: workKeys.issueChildren(wsId, issue.parentId), exact: true }));
+  }
+  await Promise.all(queries);
+}
 
 export function useCreateIssueMutation(api: ApiClient, wsId: string) {
   const client = useQueryClient();
@@ -27,7 +41,8 @@ export function useUpdateIssueMutation(api: ApiClient, wsId: string) {
         await client.cancelQueries({ queryKey: workKeys.issue(wsId, ref), exact: true });
       }
       writeIssue(client, wsId, issue, id);
-      await refreshIssueChange(client, wsId, { before, after: issue, unknownBefore: !before });
+      if (!before) return refreshWithoutBaseline(client, wsId, id, issue);
+      await refreshIssueChange(client, wsId, { before, after: issue });
     },
   });
 }
@@ -38,7 +53,8 @@ export function useDeleteIssueMutation(api: ApiClient, wsId: string) {
     mutationFn: (id: string) => api.deleteIssue(id),
     onMutate: id => cachedIssue(client, wsId, id),
     onSuccess: async (_, id, before) => {
-      const refs = new Set(before ? [id, ...issueRefs(before)] : [id]);
+      if (!before) return refreshWithoutBaseline(client, wsId, id);
+      const refs = new Set([id, ...issueRefs(before)]);
       for (const ref of refs) {
         client.removeQueries({ queryKey: workKeys.issue(wsId, ref), exact: true });
         client.removeQueries({ queryKey: workKeys.issueChildren(wsId, ref), exact: true });
@@ -52,7 +68,7 @@ export function useDeleteIssueMutation(api: ApiClient, wsId: string) {
           });
         }
       }
-      await refreshIssueChange(client, wsId, { before, deletedRef: id, unknownBefore: !before });
+      await refreshIssueChange(client, wsId, { before, deletedRef: id });
     },
   });
 }

@@ -45,7 +45,7 @@ export type WorkflowStepInput = {
 };
 export type StatusRemap = Readonly<Record<string, string>>;
 export type CreateWorkflowInput = { name: string; description?: string; steps: readonly WorkflowStepInput[] };
-export type UpdateWorkflowInput = CreateWorkflowInput & { remap?: StatusRemap };
+export type UpdateWorkflowInput = CreateWorkflowInput & { description: string; remap?: StatusRemap };
 
 export function workflowBody(input: CreateWorkflowInput) {
   return {

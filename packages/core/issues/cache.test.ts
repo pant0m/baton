@@ -3,8 +3,7 @@ import { InfiniteQueryObserver, MutationObserver, QueryClient, QueryObserver, ty
 import { afterEach, beforeEach, expect, expectTypeOf, test, vi } from "vitest";
 import {
   ApiError, boardColumnQueryOptions, createApiClient, IssueSchema, issuesQueryOptions, slotNeighbours, workKeys,
-  useArchiveStatusMutation, useCreateIssueMutation, useDeleteIssueMutation, useMoveIssueMutation,
-  useUpdateIssueMutation, useUpdateProjectResourceMutation, useUpdateWorkflowMutation,
+  useCreateIssueMutation, useDeleteIssueMutation, useMoveIssueMutation, useUpdateIssueMutation,
   type ApiClient, type Issue, type IssueList, type MovedIssue,
 } from "../index";
 
@@ -64,13 +63,13 @@ test("work keys are scoped and the builders forward the opaque cursor", async ()
   const list = issuesQueryOptions(api, ws, { statusKey: ["todo", "review"], sort: "number", limit: 1 });
   const board = boardColumnQueryOptions(api, ws, "review", { projectId: "project", limit: 1 });
 
-  expect(list.queryKey).toEqual(["ws", ws, "issues", { statusKey: ["todo", "review"], sort: "number", limit: 1 }]);
-  expect(board.queryKey).toEqual(["ws", ws, "issues", { projectId: "project", limit: 1, statusKey: "review", sort: "position" }]);
+  expect(list.queryKey).toEqual(["ws", ws, "issues", { statusKey: ["review", "todo"], sort: "number", limit: 1 }]);
+  expect(board.queryKey).toEqual(["ws", ws, "issues", { projectId: "project", limit: 1, statusKey: ["review"] }]);
   const data = await client.fetchInfiniteQuery({ ...board, pages: 3 });
   expect(data.pageParams).toEqual([null, "next+/="]);
   expect(fetch.mock.calls.map(([url]) => url)).toEqual([
-    "https://baton.test/api/issues?project_id=project&status_key=review&sort=position&limit=1",
-    "https://baton.test/api/issues?project_id=project&status_key=review&sort=position&limit=1&cursor=next%2B%2F%3D",
+    "https://baton.test/api/issues?project_id=project&status_key=review&limit=1",
+    "https://baton.test/api/issues?project_id=project&status_key=review&limit=1&cursor=next%2B%2F%3D",
   ]);
   expect(workKeys.statuses(ws)).toEqual(["ws", ws, "statuses"]);
   expect(workKeys.workflows(ws)).toEqual(["ws", ws, "workflows"]);
@@ -187,47 +186,67 @@ test.each(["create", "update", "delete"] as const)("%s refreshes affected lists,
   if (operation === "delete") expect(ids(source())).toEqual([[]]);
 });
 
-test("status archive refreshes the library and Default workflow only", async () => {
+test("equivalent issue-list filters share one key and one request", async () => {
   const { api, fetch } = apiWithFetch();
-  fetch.mockResolvedValueOnce(new Response(null, { status: 204 }));
-  client.setQueryData(workKeys.statuses(ws), { statuses: [] });
-  client.setQueryData(workKeys.workflows(ws), { workflows: [{ id: "default", isDefault: true }] });
-  client.setQueryData(workKeys.workflow(ws, "default"), { id: "default", isDefault: true });
-  client.setQueryData(workKeys.workflow(ws, "custom"), { id: "custom", isDefault: false });
-  await useArchiveStatusMutation(api, ws).mutateAsync("review");
-  for (const key of [workKeys.statuses(ws), workKeys.workflows(ws), workKeys.workflow(ws, "default")]) {
-    expect(client.getQueryState(key)?.isInvalidated).toBe(true);
+  fetch.mockImplementation(async () => Response.json({ issues: [], next_cursor: null }));
+  const aliases = [
+    issuesQueryOptions(api, ws, { statusKey: "todo" }),
+    issuesQueryOptions(api, ws, { statusKey: ["todo"] }),
+    issuesQueryOptions(api, ws, { statusKey: ["todo", "todo"], sort: "position", limit: 50, q: undefined }),
+    boardColumnQueryOptions(api, ws, "todo"),
+  ];
+  for (const options of aliases) {
+    expect(options.queryKey).toStrictEqual(["ws", ws, "issues", { statusKey: ["todo"] }]);
+    await client.fetchInfiniteQuery(options);
   }
-  expect(client.getQueryState(workKeys.workflow(ws, "custom"))?.isInvalidated).toBe(false);
+  expect(fetch).toHaveBeenCalledExactlyOnceWith("https://baton.test/api/issues?status_key=todo", expect.anything());
+  expect(client.getQueryCache().getAll()).toHaveLength(1);
+  expect(workKeys.issues(ws, { statusKey: ["todo", "done", "todo"] }))
+    .toEqual(workKeys.issues(ws, { statusKey: ["done", "todo"] }));
 });
 
-test("workflow update writes its detail and refreshes its list", async () => {
+test.each(["update", "delete"] as const)("%s without a cached issue only invalidates named keys and workspace issue lists", async operation => {
   const { api, fetch } = apiWithFetch();
-  fetch.mockResolvedValueOnce(Response.json({
-    id: "custom", name: "Updated", description: "", is_default: false, created_by: "user",
-    created_at: time, updated_at: time, steps: [],
-  }));
-  client.setQueryData(workKeys.workflows(ws), { workflows: [] });
-  client.setQueryData(workKeys.workflow(ws, "other"), { id: "other", isDefault: false });
-  await useUpdateWorkflowMutation(api, ws).mutateAsync({ id: "custom", input: { name: "Updated", steps: [] } });
-  expect(client.getQueryState(workKeys.workflows(ws))?.isInvalidated).toBe(true);
-  expect(client.getQueryData(workKeys.workflow(ws, "custom"))).toMatchObject({ name: "Updated" });
-  expect(client.getQueryState(workKeys.workflow(ws, "other"))?.isInvalidated).toBe(false);
+  const detail = workKeys.issue(ws, card.identifier);
+  const relatedProject = workKeys.project(ws, "project");
+  const relatedChildren = workKeys.issueChildren(ws, "parent");
+  const observer = new QueryObserver(client, { queryKey: detail, enabled: false });
+  unsubscribe.push(observer.subscribe(() => {}));
+  client.setQueryData(source(), pages([]));
+  client.setQueryData(unrelated(), pages([]));
+  for (const key of [relatedProject, relatedChildren, workKeys.projects(ws), workKeys.project(ws, "other"),
+    workKeys.issueChildren(ws, "other-parent"), workKeys.projectWorkflowPreview(ws, "project", null)]) {
+    client.setQueryData(key, { issues: [] });
+  }
+  client.setQueryData(workKeys.issue(ws, parent.id), parent);
+  client.setQueryData(workKeys.issues("other", {}), pages([]));
+  if (operation === "update") {
+    fetch.mockResolvedValueOnce(Response.json(row("card")));
+    await useUpdateIssueMutation(api, ws).mutateAsync({ id: card.identifier, input: { priority: "high" } });
+    expect(client.getQueryData(detail)).toEqual(card);
+  } else {
+    fetch.mockResolvedValueOnce(new Response(null, { status: 204 }));
+    await useDeleteIssueMutation(api, ws).mutateAsync(card.identifier);
+  }
+  const invalidated = client.getQueryCache().getAll().filter(query => query.state.isInvalidated).map(query => query.queryKey);
+  expect(invalidated).toHaveLength(operation === "update" ? 5 : 3);
+  expect(invalidated).toEqual(expect.arrayContaining([
+    detail, source(), unrelated(), ...(operation === "update" ? [relatedProject, relatedChildren] : []),
+  ]));
 });
 
-test("resource update refreshes only that project's resources", async () => {
+test.each(["update", "delete"] as const)("%s without any cached queries completes and invalidates the requested detail", async operation => {
   const { api, fetch } = apiWithFetch();
-  fetch.mockResolvedValueOnce(Response.json({
-    id: "resource", project_id: "project", kind: "repository", ref: { url: "https://baton.test/repo" },
-    label: "Updated", position: 0, created_by: "user", created_at: time, updated_at: time,
-  }));
-  for (const key of [workKeys.projectResources(ws, "project"), workKeys.projectResources(ws, "other"), workKeys.projects(ws)]) {
-    client.setQueryData(key, { resources: [] });
+  const invalidate = vi.spyOn(client, "invalidateQueries");
+  expect(client.getQueryCache().getAll()).toEqual([]);
+  if (operation === "update") {
+    fetch.mockResolvedValueOnce(Response.json(row("card")));
+    await useUpdateIssueMutation(api, ws).mutateAsync({ id: card.identifier, input: { priority: "high" } });
+  } else {
+    fetch.mockResolvedValueOnce(new Response(null, { status: 204 }));
+    await useDeleteIssueMutation(api, ws).mutateAsync(card.identifier);
   }
-  await useUpdateProjectResourceMutation(api, ws).mutateAsync({ projectId: "project", resourceId: "resource", input: { label: "Updated" } });
-  expect(client.getQueryState(workKeys.projectResources(ws, "project"))?.isInvalidated).toBe(true);
-  expect(client.getQueryState(workKeys.projectResources(ws, "other"))?.isInvalidated).toBe(false);
-  expect(client.getQueryState(workKeys.projects(ws))?.isInvalidated).toBe(false);
+  expect(invalidate).toHaveBeenCalledWith({ queryKey: workKeys.issue(ws, card.identifier), exact: true });
 });
 
 test.each([false, true])("successful cross-column move refreshes the source only when its cursor moved (%s)", async hasCursor => {

@@ -144,11 +144,11 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
   const baseUrl = options.baseUrl.replace(/\/+$/, "");
 
   function request(path: RequestPath, init: RequestInput): Promise<void>;
-  function request<T>(path: RequestPath, init: RequestInput, parse: (data: unknown) => T): Promise<T>;
+  function request<T>(path: RequestPath, init: RequestInput, parse: (data: unknown, headers: Headers) => T): Promise<T>;
   async function request<T>(
     path: RequestPath,
     init: RequestInput,
-    parse?: (data: unknown) => T,
+    parse?: (data: unknown, headers: Headers) => T,
   ): Promise<T | void> {
     let url: string;
     let fetchOptions: RequestInit;
@@ -196,7 +196,7 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
     }
     if (parse) {
       try {
-        return parse(await response.json());
+        return parse(await response.json(), response.headers);
       } catch (cause) {
         throw new ApiError("The server returned an invalid success response", {
           status: response.status,
@@ -367,7 +367,10 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
       }, (data) => MovedIssueSchema.parse(data));
     },
     listChildren(id) {
-      return request(() => `${issuePath(id)}/children`, {}, (data) => IssueChildrenSchema.parse(data));
+      return request(() => `${issuePath(id)}/children`, {}, (data, headers) => ({
+        ...IssueChildrenSchema.parse(data),
+        truncated: headers.get("X-Baton-Truncated") === "true",
+      }));
     },
   };
 }

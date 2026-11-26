@@ -1,4 +1,4 @@
-import type { IssueListFilters } from "../issues/schema";
+import { normalizeIssueFilters, type IssueListFilters } from "../issues/schema";
 
 const work = <const T extends string>(wsId: string, resource: T) => ["ws", wsId, resource] as const;
 
@@ -20,7 +20,7 @@ export const workKeys = {
   projectResources: (wsId: string, projectId: string) => [...work(wsId, "project-resources"), projectId] as const,
   projectWorkflowPreview: (wsId: string, projectId: string, workflowId: string | null) =>
     [...workPrefixes.projectWorkflowPreviews(wsId), projectId, workflowId] as const,
-  issues: (wsId: string, filters: IssueListFilters) => [...workPrefixes.issues(wsId), filters] as const,
+  issues: (wsId: string, filters: IssueListFilters) => [...workPrefixes.issues(wsId), normalizeIssueFilters(filters)] as const,
   issue: (wsId: string, idOrIdentifier: string) => [...workPrefixes.issue(wsId), idOrIdentifier] as const,
   issueChildren: (wsId: string, issueId: string) => [...workPrefixes.issueChildren(wsId), issueId] as const,
 };

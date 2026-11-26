@@ -1,8 +1,9 @@
 // @vitest-environment node
-import { expect, test, vi } from "vitest";
+import { expect, expectTypeOf, test, vi } from "vitest";
 import {
   ApiError, createApiClient, IssueSchema, ProjectResourceSchema, ProjectSchema, StatusSchema,
-  WorkflowSchema, type ApiClient,
+  WorkflowSchema, type AddProjectResourceInput, type ApiClient, type UpdateProjectResourceInput,
+  type UpdateWorkflowInput, type WorkflowStepInput,
 } from "../index";
 
 const time = "2026-11-27T01:23:45Z";
@@ -67,7 +68,54 @@ test("resource schema narrows its ref by kind and maps fields", () => {
   expect(ProjectResourceSchema.parse(localResource)).toEqual({
     ...common, kind: "local_directory", ref: { machineId: "mac", path: "/src", mode: "worktree" },
   });
-  expect(ProjectResourceSchema.parse({ ...resource, ref: { url: resource.ref.url } }).ref).toEqual({ url: resource.ref.url });
+  expect(ProjectResourceSchema.parse({ ...resource, ref: { url: resource.ref.url } }).ref).toEqual({ url: resource.ref.url, gitRef: null });
+});
+
+test("resource lists preserve unknown kinds and modes and normalize missing repository refs", async () => {
+  const opaque = { run_policy: { retries: 2 }, path: "/src" };
+  const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(Response.json({
+    resources: [
+      { ...resource, id: "future", kind: "artifact", ref: opaque },
+      { ...localResource, id: "new-mode", ref: { ...localResource.ref, mode: "future" } },
+      { ...resource, id: "null-ref", ref: { url: resource.ref.url, git_ref: null } },
+      { ...resource, id: "missing-ref", ref: { url: resource.ref.url } },
+      { ...resource, id: "malformed", ref: null },
+      resource,
+    ],
+  }));
+  const api = createApiClient({ baseUrl: "https://baton.test", fetch });
+  const { resources } = await api.listProjectResources("project");
+  expect(resources.map(({ id, kind, ref }) => ({ id, kind, ref }))).toEqual([
+    { id: "future", kind: "unknown", ref: opaque },
+    { id: "new-mode", kind: "local_directory", ref: { machineId: "mac", path: "/src", mode: "unknown" } },
+    { id: "null-ref", kind: "repository", ref: { url: resource.ref.url, gitRef: null } },
+    { id: "missing-ref", kind: "repository", ref: { url: resource.ref.url, gitRef: null } },
+    { id: "resource", kind: "repository", ref: { url: resource.ref.url, gitRef: "main" } },
+  ]);
+});
+
+test("resource write inputs exclude unknown kinds and modes", () => {
+  expectTypeOf<AddProjectResourceInput["kind"]>().toEqualTypeOf<"repository" | "local_directory">();
+  type DirectoryAdd = Extract<AddProjectResourceInput, { kind: "local_directory" }>;
+  expectTypeOf<DirectoryAdd["ref"]["mode"]>().toEqualTypeOf<"in_place" | "worktree" | undefined>();
+  expectTypeOf<NonNullable<UpdateProjectResourceInput["ref"]>["mode"]>()
+    .toEqualTypeOf<"in_place" | "worktree" | undefined>();
+});
+
+test("workflow replacement requires name, description and steps while remap remains optional", () => {
+  expectTypeOf<Pick<UpdateWorkflowInput, "name" | "description" | "steps">>()
+    .toEqualTypeOf<{ name: string; description: string; steps: readonly WorkflowStepInput[] }>();
+  expectTypeOf<{ name: string; description: string; steps: [] }>().toExtend<UpdateWorkflowInput>();
+});
+
+test.each([
+  ["true", true], ["false", false], [undefined, false],
+] as const)("listChildren exposes the truncation header value %s", async (header, truncated) => {
+  const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(Response.json({ issues: [issue] }, {
+    headers: header === undefined ? {} : { "X-Baton-Truncated": header },
+  }));
+  const api = createApiClient({ baseUrl: "https://baton.test", fetch });
+  await expect(api.listChildren(issue.id)).resolves.toEqual({ issues: [IssueSchema.parse(issue)], truncated });
 });
 
 test("issue schema maps fields and handles unfamiliar priority and actor types", () => {
@@ -131,13 +179,13 @@ const requests: [string, (api: ApiClient) => Promise<unknown>, string, string, u
     "PATCH", "/projects/project/resources/resource", { ref: { git_ref: "" }, position: 0, label: "" }, resource],
   ["removeProjectResource", api => api.removeProjectResource("project", "resource"),
     "DELETE", "/projects/project/resources/resource", undefined, undefined],
-  ["listIssues", api => api.listIssues({ projectId: "none", statusKey: ["todo", "review"], assignee: "member:123",
+  ["listIssues", api => api.listIssues({ projectId: "none", statusKey: ["todo", "review", "todo"], assignee: "member:123",
     priority: "high", parentId: "parent", q: "a & b", sort: "number", order: "desc", limit: 200, cursor: "a+/=" }),
-    "GET", "/issues?project_id=none&status_key=todo&status_key=review&assignee=member%3A123&priority=high&parent_id=parent&q=a+%26+b&sort=number&order=desc&limit=200&cursor=a%2B%2F%3D",
+    "GET", "/issues?project_id=none&status_key=review&status_key=todo&assignee=member%3A123&priority=high&parent_id=parent&q=a+%26+b&sort=number&order=desc&limit=200&cursor=a%2B%2F%3D",
     undefined, { issues: [issue], next_cursor: "next" }],
   ["listIssues without filters", api => api.listIssues(), "GET", "/issues", undefined, { issues: [], next_cursor: null }],
-  ["listIssues without assignee", api => api.listIssues({ statusKey: "review", assignee: "none", sort: "position" }),
-    "GET", "/issues?status_key=review&assignee=none&sort=position", undefined, { issues: [], next_cursor: null }],
+  ["listIssues without assignee", api => api.listIssues({ statusKey: "review", assignee: "none", sort: "position", limit: 50 }),
+    "GET", "/issues?status_key=review&assignee=none", undefined, { issues: [], next_cursor: null }],
   ["getIssue", api => api.getIssue("ACM-12"), "GET", "/issues/ACM-12", undefined, issue],
   ["createIssue with omitted assignee and project", api => api.createIssue({ title: "Issue", parentId: "parent" }),
     "POST", "/issues", { title: "Issue", parent_id: "parent" }, issue],

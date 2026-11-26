@@ -42,7 +42,7 @@ export const IssueListSchema = IssueChildrenSchema.extend({ next_cursor: z.strin
 export type Issue = z.infer<typeof IssueSchema>;
 export type MovedIssue = z.infer<typeof MovedIssueSchema>;
 export type IssueList = z.infer<typeof IssueListSchema>;
-export type IssueChildren = z.infer<typeof IssueChildrenSchema>;
+export type IssueChildren = z.infer<typeof IssueChildrenSchema> & { truncated: boolean };
 
 type IssueFields = {
   statusKey?: string;
@@ -84,18 +84,31 @@ export function issueBody(input: CreateIssueInput | UpdateIssueInput) {
   };
 }
 
-export function issueListPath(input: ListIssuesInput) {
+export function normalizeIssueFilters({ statusKey, sort, limit, projectId, assignee, priority, parentId, q, order }: IssueListFilters) {
+  const filters = {
+    projectId, assignee, priority, parentId, q, order,
+    statusKey: [...new Set(typeof statusKey === "string" ? [statusKey] : statusKey)].sort(),
+    sort: sort === "position" ? undefined : sort,
+    limit: limit === 50 ? undefined : limit,
+  };
+  for (const key of Object.keys(filters) as (keyof typeof filters)[]) {
+    if (filters[key] === undefined) delete filters[key];
+  }
+  return filters;
+}
+
+export function issueListPath({ cursor, ...input }: ListIssuesInput) {
+  const filters = normalizeIssueFilters(input);
   const query = new URLSearchParams();
-  if (input.projectId !== undefined) query.set("project_id", input.projectId);
-  const statuses = typeof input.statusKey === "string" ? [input.statusKey] : input.statusKey;
-  for (const key of statuses ?? []) query.append("status_key", key);
-  if (input.assignee !== undefined) query.set("assignee", input.assignee);
-  if (input.priority !== undefined) query.set("priority", input.priority);
-  if (input.parentId !== undefined) query.set("parent_id", input.parentId);
-  if (input.q !== undefined) query.set("q", input.q);
-  if (input.sort !== undefined) query.set("sort", input.sort);
-  if (input.order !== undefined) query.set("order", input.order);
-  if (input.limit !== undefined) query.set("limit", String(input.limit));
-  if (input.cursor !== undefined) query.set("cursor", input.cursor);
+  if (filters.projectId !== undefined) query.set("project_id", filters.projectId);
+  for (const key of filters.statusKey) query.append("status_key", key);
+  if (filters.assignee !== undefined) query.set("assignee", filters.assignee);
+  if (filters.priority !== undefined) query.set("priority", filters.priority);
+  if (filters.parentId !== undefined) query.set("parent_id", filters.parentId);
+  if (filters.q !== undefined) query.set("q", filters.q);
+  if (filters.sort !== undefined) query.set("sort", filters.sort);
+  if (filters.order !== undefined) query.set("order", filters.order);
+  if (filters.limit !== undefined) query.set("limit", String(filters.limit));
+  if (cursor !== undefined) query.set("cursor", cursor);
   return query.size ? `/api/issues?${query}` : "/api/issues";
 }

@@ -2,12 +2,10 @@ import { matchQuery, useMutation, useQueryClient, type QueryClient, type QueryFi
 import type { ApiClient } from "../api/client";
 import { workKeys, workPrefixes } from "../workspace/work-keys";
 import { cachedIssue, issueChangeFilters, issueLists, issueRefs, listFilters, matchesIssue, writeIssue, type CachedIssues } from "./cache";
-import type { Issue, IssueListFilters, MoveIssueInput } from "./schema";
+import type { Issue, MoveIssueInput } from "./schema";
 
-function columnStatus(filters: IssueListFilters) {
-  if (filters.sort !== "position") return undefined;
-  if (typeof filters.statusKey === "string") return filters.statusKey;
-  if (filters.statusKey?.length === 1) return filters.statusKey[0];
+function columnStatus(filters: ReturnType<typeof listFilters>) {
+  if (filters.sort === undefined && filters.statusKey.length === 1) return filters.statusKey[0];
 }
 
 function contains(data: CachedIssues, id: string) {
