@@ -31,4 +31,5 @@ WHERE id = $1;
 UPDATE access_tokens
 SET expires_at = GREATEST(expires_at, sqlc.narg(expires_at)::timestamptz)
 WHERE id = $1
+  AND expires_at IS NOT NULL
 RETURNING *;

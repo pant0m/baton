@@ -271,6 +271,31 @@ func TestCreateTokenRequiresSession(t *testing.T) {
 	assertTokenCount(t, server, "alice@x.com", 1)
 }
 
+func TestCookieTokenWritesRequireCSRF(t *testing.T) {
+	server := testutil.NewServer(t)
+	client, csrf := loginClient(t, server)
+	t.Run("create", func(t *testing.T) {
+		resp, body := authRequest(t, client, server, http.MethodPost, "/api/tokens", tokenPayload, "")
+		assertTokenError(t, resp, body, http.StatusForbidden, "csrf", "")
+		assertTokenCount(t, server, "alice@x.com", 0)
+	})
+
+	token := createAccessToken(t, server, client, csrf, tokenPayload)
+	t.Run("revoke", func(t *testing.T) {
+		resp, body := authRequest(t, client, server, http.MethodDelete, "/api/tokens/"+token.ID.String(), "", "")
+		assertTokenError(t, resp, body, http.StatusForbidden, "csrf", "")
+		resp, _ = bearerRequest(t, server, http.MethodGet, "/api/me", token.Token, "")
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("GET /api/me after rejected revocation = %d, want 200", resp.StatusCode)
+		}
+	})
+
+	t.Run("renew", func(t *testing.T) {
+		resp, body := authRequest(t, client, server, http.MethodPost, "/api/tokens/renew", "", "")
+		assertTokenError(t, resp, body, http.StatusForbidden, "csrf", "")
+	})
+}
+
 func revokeAccessToken(t *testing.T, server *testutil.Server, client *http.Client, csrf string, id uuid.UUID) {
 	t.Helper()
 	resp, body := authRequest(t, client, server, http.MethodDelete, "/api/tokens/"+id.String(), "", csrf)
@@ -485,6 +510,28 @@ func TestCreateTokenValidatesName(t *testing.T) {
 		}
 		resp, body := authRequest(t, client, server, http.MethodPost, "/api/tokens", string(data), csrf)
 		assertTokenError(t, resp, body, http.StatusBadRequest, "validation", "name")
+	}
+}
+
+func TestCreateTokenRejectsControlCharactersInName(t *testing.T) {
+	server := testutil.NewServer(t)
+	client, csrf := loginClient(t, server)
+	for _, name := range []string{`"Lap\u0000top"`, `"Lap\u0085top"`, `"Laptop\t"`} {
+		t.Run(name, func(t *testing.T) {
+			resp, body := authRequest(t, client, server, http.MethodPost, "/api/tokens", `{"name":`+name+`}`, csrf)
+			assertTokenError(t, resp, body, http.StatusBadRequest, "validation", "name")
+		})
+	}
+	assertTokenCount(t, server, "alice@x.com", 0)
+}
+
+func TestCreateTokenAccepts80NonASCIIRunes(t *testing.T) {
+	server := testutil.NewServer(t)
+	client, csrf := loginClient(t, server)
+	name := strings.Repeat("界", 80)
+	token := createAccessToken(t, server, client, csrf, `{"name":"`+name+`"}`)
+	if token.Name != name {
+		t.Errorf("token name = %q, want %q", token.Name, name)
 	}
 }
 

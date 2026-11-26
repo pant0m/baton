@@ -54,6 +54,7 @@ const extendAccessToken = `-- name: ExtendAccessToken :one
 UPDATE access_tokens
 SET expires_at = GREATEST(expires_at, $2::timestamptz)
 WHERE id = $1
+  AND expires_at IS NOT NULL
 RETURNING id, user_id, name, token_hash, token_prefix, expires_at, last_used_at, revoked_at, created_at
 `
 

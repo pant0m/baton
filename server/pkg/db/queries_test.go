@@ -293,3 +293,21 @@ func TestExtendAccessTokenKeepsLaterExpiry(t *testing.T) {
 		}
 	}
 }
+
+func TestExtendAccessTokenLeavesNullExpiry(t *testing.T) {
+	q := db.New(testutil.NewDB(t))
+	user := createUser(t, q, "owner@example.com")
+	token := createToken(t, q, user.ID, "hash-forever", pgtype.Timestamptz{})
+
+	_, extendErr := q.ExtendAccessToken(t.Context(), db.ExtendAccessTokenParams{
+		ID: token.ID, ExpiresAt: timestamp(now.Add(time.Hour)),
+	})
+	got, err := usableToken(t, q, token.TokenHash, now)
+	if err != nil {
+		t.Fatalf("load access token after extension: %v", err)
+	}
+	if got.ExpiresAt.Valid {
+		t.Errorf("expires_at = %v, want NULL", got.ExpiresAt)
+	}
+	requireNoRows(t, extendErr, "extend access token without expiry")
+}
