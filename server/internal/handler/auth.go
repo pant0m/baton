@@ -113,9 +113,11 @@ func (h *Handler) verifyCode(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) logout(w http.ResponseWriter, r *http.Request) {
+	user, _ := middleware.UserFrom(r.Context())
 	now := h.deps.Now()
 	cfg := h.deps.Config
 	middleware.SetAuthCookie(w, cfg, middleware.SessionCookieName, "", now)
 	middleware.SetAuthCookie(w, cfg, middleware.CSRFCookieName, "", now)
+	h.deps.Realtime.DisconnectUser(user.ID)
 	w.WriteHeader(http.StatusNoContent)
 }

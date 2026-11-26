@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/gorilla/websocket"
 )
 
 var (
@@ -67,14 +68,25 @@ func (h *Hub) Publish(workspaceID uuid.UUID, userID *uuid.UUID, frame []byte) {
 	}
 }
 
-func (h *Hub) remove(c *Connection) {
+// DisconnectUser is also the hook for workspace membership removal.
+func (h *Hub) DisconnectUser(userID uuid.UUID) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, users := range h.workspaces {
+		for c := range users[userID] {
+			h.remove(c, sessionExpired)
+		}
+	}
+}
+
+func (h *Hub) remove(c *Connection, code int) {
 	users := h.workspaces[c.workspaceID]
 	connections := users[c.userID]
 	if _, ok := connections[c]; !ok {
 		return
 	}
 	delete(connections, c)
-	c.stop()
+	c.stop(code)
 	if len(connections) == 0 {
 		delete(users, c.userID)
 	}
@@ -101,7 +113,7 @@ func (h *Hub) Close() {
 	for _, users := range h.workspaces {
 		for _, connections := range users {
 			for c := range connections {
-				h.remove(c)
+				h.remove(c, websocket.CloseGoingAway)
 			}
 		}
 	}

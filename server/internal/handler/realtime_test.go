@@ -1,6 +1,7 @@
 package handler_test
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -238,6 +239,83 @@ func TestUpgradeAllowsConfiguredOriginAndRejectsRepeatedOrigin(t *testing.T) {
 	}
 	rejectedRealtime(t, f, f.ws.String(), "https://app.example", "", 403, forbiddenRealtime)
 	rejectedRealtime(t, f, f.ws.String(), allowed+", "+realtimeOrigin, "", 403, forbiddenRealtime)
+}
+
+func TestUpgradeClosesRevokedBearer(t *testing.T) {
+	f := newProjectFixture(t)
+	token := createAccessToken(t, f.server, f.client, f.csrf, `{"name":"Realtime","expires_in_days":null}`)
+	conn, resp, err := dialRealtime(t, f, f.ws.String(), "", token.Token)
+	if err != nil {
+		t.Fatalf("upgrade: %v (%v)", err, resp)
+	}
+	revokeAccessToken(t, f.server, f.client, f.csrf, token.ID)
+	realtimeClose(t, conn, 4401)
+	waitRealtimeCount(t, f, 0)
+	rejectedRealtime(t, f, f.ws.String(), "", token.Token, 401, `{"error":{"code":"unauthorized","message":"unauthorized"}}`)
+}
+
+func TestUpgradeRejectsBearerRevokedDuringHandshake(t *testing.T) {
+	f := newIssueFixture(t)
+	token := createAccessToken(t, f.server, f.client, f.csrf, `{"name":"Realtime","expires_in_days":null}`)
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	tx, err := f.server.Pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(context.Background())
+	if _, err := tx.Exec(ctx, "LOCK TABLE members IN ACCESS EXCLUSIVE MODE"); err != nil {
+		t.Fatal(err)
+	}
+	var blocker int
+	if err := tx.QueryRow(ctx, "SELECT pg_backend_pid()").Scan(&blocker); err != nil {
+		t.Fatal(err)
+	}
+
+	status := make(chan int, 1)
+	go func() {
+		_, resp, _ := dialRealtime(t, f.projectFixture, f.ws.String(), "", token.Token)
+		if resp == nil {
+			status <- 0
+			return
+		}
+		resp.Body.Close()
+		status <- resp.StatusCode
+	}()
+	waitForIssueBlocker(t, ctx, f, blocker, "name: GetMember")
+	revokeAccessToken(t, f.server, f.client, f.csrf, token.ID)
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case code := <-status:
+		if code != http.StatusUnauthorized {
+			t.Fatalf("upgrade after revocation = %d, want 401", code)
+		}
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	waitRealtimeCount(t, f.projectFixture, 0)
+}
+
+func TestUpgradeClosesLoggedOutUserAcrossWorkspaces(t *testing.T) {
+	f := newProjectFixture(t)
+	second := f
+	second.ws = f.otherWorkspace(t)
+	firstConn := openRealtime(t, f)
+	secondConn := openRealtime(t, second)
+	other, _ := f.member(t, f.ws, "realtime-logout@example.com", "member")
+	otherConn := openRealtime(t, other)
+
+	resp, body := authRequest(t, f.client, f.server, http.MethodPost, "/api/auth/logout", "", f.csrf)
+	if resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("logout = %d %s, want 204", resp.StatusCode, body)
+	}
+	realtimeClose(t, firstConn, 4401)
+	realtimeClose(t, secondConn, 4401)
+	waitRealtimeCount(t, f, 1)
+	issueFixture{other}.create(t, `{"title":"Other member still connected"}`)
+	expectRealtime(t, otherConn, other.ws, "issue:created")
 }
 
 func TestUpgradeClosesExpiredCredentials(t *testing.T) {

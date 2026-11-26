@@ -17,23 +17,23 @@ const (
 )
 
 type Connection struct {
-	stopping            bool // guarded by hub.mu
+	closeCode           int // set under hub.mu before closing done
 	hub                 *Hub
 	workspaceID, userID uuid.UUID
 	send                chan []byte
 	done                chan struct{}
 }
 
-func (c *Connection) stop() {
-	if !c.stopping {
-		c.stopping = true
+func (c *Connection) stop(code int) {
+	if c.closeCode == 0 {
+		c.closeCode = code
 		close(c.done)
 	}
 }
 
 // enqueue is called with the hub lock held.
 func (c *Connection) enqueue(frame []byte) {
-	if c.stopping {
+	if c.closeCode != 0 {
 		return
 	}
 	select {
@@ -41,14 +41,14 @@ func (c *Connection) enqueue(frame []byte) {
 	default:
 		// Keep the reservation until the socket is closed so the cap
 		// still counts a dropped connection with a write in progress.
-		c.stop()
+		c.stop(websocket.CloseGoingAway)
 	}
 }
 
 func (c *Connection) Release() {
 	c.hub.mu.Lock()
 	defer c.hub.mu.Unlock()
-	c.hub.remove(c)
+	c.hub.remove(c, websocket.CloseGoingAway)
 }
 
 func (c *Connection) Serve(ctx context.Context, socket *websocket.Conn, expires time.Time, now func() time.Time) {
@@ -105,6 +105,13 @@ func (c *Connection) write(ctx context.Context, socket *websocket.Conn, expires 
 	closeSocket := func(code int, reason string) {
 		_ = socket.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(code, reason), time.Now().Add(writeTimeout))
 	}
+	closeStopped := func() {
+		reason := "connection closed"
+		if c.closeCode == sessionExpired {
+			reason = "authentication expired"
+		}
+		closeSocket(c.closeCode, reason)
+	}
 	expired := func() bool {
 		if !expires.IsZero() && !now().Before(expires) {
 			closeSocket(sessionExpired, "authentication expired")
@@ -122,7 +129,7 @@ func (c *Connection) write(ctx context.Context, socket *websocket.Conn, expires 
 		case <-ctx.Done():
 			return
 		case <-c.done:
-			closeSocket(websocket.CloseGoingAway, "connection closed")
+			closeStopped()
 			return
 		case <-expiry:
 			if expired() {
@@ -139,7 +146,7 @@ func (c *Connection) write(ctx context.Context, socket *websocket.Conn, expires 
 		case frame := <-c.send:
 			select {
 			case <-c.done:
-				closeSocket(websocket.CloseGoingAway, "connection closed")
+				closeStopped()
 				return
 			default:
 			}
