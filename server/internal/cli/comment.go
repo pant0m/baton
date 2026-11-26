@@ -21,7 +21,7 @@ func (comment commentRow) cells() []string {
 	return []string{comment.ID, comment.Author.label(), comment.ReplyToID, comment.Body}
 }
 
-func commentCommand() *cobra.Command {
+func commentCommand(deps Deps) *cobra.Command {
 	cmd := &cobra.Command{Use: "comment", Short: "Manage issue comments"}
 	add := &cobra.Command{
 		Use:   "add <id|identifier> (--body <text>|--body-file <path>|-)",
@@ -32,7 +32,7 @@ func commentCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			client, err := workspaceClient()
+			client, err := workspaceClient(cmd, deps)
 			if err != nil {
 				return err
 			}
@@ -44,7 +44,7 @@ func commentCommand() *cobra.Command {
 			if err := client.Do(cmd.Context(), http.MethodPost, issuePath(args[0])+"/comments", input, &comment); err != nil {
 				return err
 			}
-			return printResource[commentRow](cmd, comment, commentColumns)
+			return printResource(cmd, client, comment, tablePrinter[commentRow](cmd, commentColumns))
 		},
 	}
 	add.Flags().String("body", "", "Comment body")
@@ -55,7 +55,7 @@ func commentCommand() *cobra.Command {
 		Short: "List issue comments",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := workspaceClient()
+			client, err := workspaceClient(cmd, deps)
 			if err != nil {
 				return err
 			}
@@ -66,7 +66,7 @@ func commentCommand() *cobra.Command {
 			if err := client.do(cmd.Context(), http.MethodGet, issuePath(args[0])+"/comments", nil, &result, &headers); err != nil {
 				return err
 			}
-			if err := printCollection[commentRow](cmd, result.Comments, commentColumns); err != nil {
+			if err := printCollection(cmd, client, result.Comments, tablePrinter[commentRow](cmd, commentColumns)); err != nil {
 				return err
 			}
 			if headers.Get("X-Baton-Truncated") == "true" {

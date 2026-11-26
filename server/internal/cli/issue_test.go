@@ -4,15 +4,13 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"go/parser"
-	"go/token"
 	"io"
-	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
-	"strconv"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -33,7 +31,7 @@ type expectedRequest struct {
 	truncated                    bool
 }
 
-func issueTestServer(t *testing.T, requests ...expectedRequest) {
+func issueTestServer(t *testing.T, requests ...expectedRequest) string {
 	t.Helper()
 	path := testHome(t)
 	var calls atomic.Int32
@@ -74,6 +72,7 @@ func issueTestServer(t *testing.T, requests ...expectedRequest) {
 		}
 	})
 	writeTestConfig(t, path, Config{ServerURL: server.URL, Token: testToken, WorkspaceID: workspaceID})
+	return path
 }
 
 func runIssueCLI(t *testing.T, input string, args ...string) (string, string, error) {
@@ -103,7 +102,7 @@ func TestIssueListTableAndJSON(t *testing.T) {
 	issueTestServer(t, req, req)
 	args := []string{"issue", "list", "--status", "todo", "--status", "in_progress", "--project", "none", "--assignee", "none", "--limit", "80"}
 	for _, mode := range []string{"table", "json"} {
-		stdout, stderr, err := runIssueCLI(t, "", append([]string{"--output", mode}, args...)...)
+		stdout, stderr, err := runIssueCLI(t, "", append([]string{"issue", "--output", mode}, args[1:]...)...)
 		if err != nil || !strings.Contains(stderr, "--limit") || strings.Count(stderr, "\n") != 1 {
 			t.Fatalf("%s stderr = %q, error = %v", mode, stderr, err)
 		}
@@ -162,14 +161,21 @@ func TestIssueStatusReportsHandoffOnlyInTable(t *testing.T) {
 	assigned := strings.Replace(testIssue, `"assignee":null`, `"assignee":`+testMember, 1)
 	get := expectedRequest{method: "GET", path: "/api/issues/ALP-12", response: testIssue}
 	patch := expectedRequest{method: "PATCH", path: "/api/issues/ALP-12", body: `{"status_key":"review"}`, response: assigned}
-	issueTestServer(t, get, patch, patch)
+	members := expectedRequest{method: "GET", path: "/api/members", response: testMemberList}
+	assignedGet := get
+	assignedGet.response = assigned
+	issueTestServer(t, get, patch, members, patch, assignedGet, patch, members)
 	stdout, stderr, err := runIssueCLI(t, "", "issue", "status", "ALP-12", "review")
-	if err != nil || stderr != "" || !strings.Contains(stdout, "Assignee changed from none to member:"+testUserID) {
+	if err != nil || stderr != "" || !strings.Contains(stdout, "Assignee changed from none to 张三") {
 		t.Fatalf("status table = %q, %q, %v", stdout, stderr, err)
 	}
 	stdout, stderr, err = runIssueCLI(t, "", "issue", "status", "ALP-12", "review", "--output", "json")
 	if err != nil || stderr != "" || stdout != assigned+"\n" {
 		t.Fatalf("status JSON = %q, %q, %v", stdout, stderr, err)
+	}
+	stdout, stderr, err = runIssueCLI(t, "", "issue", "status", "ALP-12", "review")
+	if err != nil || stderr != "" || strings.Contains(stdout, "Assignee changed") {
+		t.Fatalf("unchanged assignee = %q, %q, %v", stdout, stderr, err)
 	}
 }
 
@@ -223,7 +229,7 @@ func TestCommentAddAndList(t *testing.T) {
 		t.Fatalf("comment list JSON = %q, %q, %v", stdout, stderr, err)
 	}
 	stdout, stderr, err = runIssueCLI(t, "", "issue", "comment", "list", "ALP-12")
-	if err != nil || stderr != "" || !strings.Contains(stdout, "Nicework") || strings.Count(stdout, "\n") != 2 {
+	if err != nil || stderr != "" || !strings.Contains(stdout, "Nice work") || strings.Count(stdout, "\n") != 2 {
 		t.Fatalf("comment list table = %q, %q, %v", stdout, stderr, err)
 	}
 }
@@ -245,36 +251,220 @@ func TestCommandsNeedWorkspace(t *testing.T) {
 
 func TestOutputNeverContainsToken(t *testing.T) {
 	escapedToken := `\u0062` + testToken[1:]
-	resource := `{"identifier":"ALP-12","title":"` + escapedToken + `", "other":"` + testToken + `"}`
-	get := expectedRequest{method: "GET", path: "/api/issues/ALP-12", response: resource}
-	issueTestServer(t, get, get, expectedRequest{
-		method: "GET", path: "/api/issues/ALP-12", status: 400,
-		response: `{"error":{"code":"validation","message":"Rejected ` + testToken + `","field":"title"}}`,
-	})
-	for i, mode := range []string{"table", "json", "json"} {
-		stdout, stderr, err := runIssueCLI(t, "", "issue", "get", "ALP-12", "--output", mode)
-		if strings.Contains(stdout+stderr+fmt.Sprint(err), testToken) || strings.Contains(stdout, escapedToken) {
-			t.Fatal("CLI leaked the token")
-		}
-		if (err != nil) != (i == 2) {
-			t.Fatalf("request %d returned %v with stderr %q", i+1, err, stderr)
-		}
-		if err != nil {
-			if stdout != "" || !strings.Contains(stderr, "[validation]") || !strings.Contains(stderr, "title") || !strings.Contains(stderr, "Rejected [redacted]") {
-				t.Fatalf("error output = %q, %q, %v", stdout, stderr, err)
+	value := escapedToken + " " + testToken + " " + otherToken
+	issue := `{"identifier":"ALP-12","title":"` + value + `"}`
+	comment := `{"id":"c1","body":"` + value + `"}`
+	row := `{"name":"` + value + `"}`
+	for _, tc := range []struct {
+		args    []string
+		request expectedRequest
+	}{
+		{[]string{"issue", "list"}, expectedRequest{method: "GET", path: "/api/issues?limit=50", response: `{"issues":[` + issue + "]}"}},
+		{[]string{"issue", "get", "ALP-12"}, expectedRequest{method: "GET", path: "/api/issues/ALP-12", response: issue}},
+		{[]string{"issue", "create", "--title", "Example"}, expectedRequest{method: "POST", path: "/api/issues", body: `{"title":"Example"}`, response: issue}},
+		{[]string{"issue", "status", "ALP-12", "review"}, expectedRequest{method: "PATCH", path: "/api/issues/ALP-12", body: `{"status_key":"review"}`, response: issue}},
+		{[]string{"issue", "assign", "ALP-12", "none"}, expectedRequest{method: "PATCH", path: "/api/issues/ALP-12", body: `{"assignee":null}`, response: issue}},
+		{[]string{"issue", "comment", "add", "ALP-12", "--body", "Hi"}, expectedRequest{method: "POST", path: "/api/issues/ALP-12/comments", body: `{"body":"Hi"}`, response: comment}},
+		{[]string{"issue", "comment", "list", "ALP-12"}, expectedRequest{method: "GET", path: "/api/issues/ALP-12/comments", response: `{"comments":[` + comment + "]}"}},
+		{[]string{"status", "list"}, expectedRequest{method: "GET", path: "/api/statuses", response: `{"statuses":[` + row + "]}"}},
+		{[]string{"project", "list"}, expectedRequest{method: "GET", path: "/api/projects", response: `{"projects":[` + row + "]}"}},
+	} {
+		for _, mode := range []string{"table", "json"} {
+			for _, fail := range []bool{false, true} {
+				t.Run(fmt.Sprintf("%s/%s/fail=%t", strings.Join(tc.args, " "), mode, fail), func(t *testing.T) {
+					req := tc.request
+					if fail {
+						req.status = 400
+						req.response = `{"error":{"code":"validation","message":"Rejected ` + value + `","field":"title"}}`
+					}
+					requests := []expectedRequest{req}
+					if tc.args[1] == "status" && mode == "table" {
+						requests = append([]expectedRequest{{method: "GET", path: req.path, response: testIssue}}, requests...)
+					}
+					issueTestServer(t, requests...)
+					stdout, stderr, err := runIssueCLI(t, "", append(tc.args, "--output", mode)...)
+					for _, token := range []string{testToken, otherToken, escapedToken} {
+						if strings.Contains(stdout+stderr+fmt.Sprint(err), token) {
+							t.Fatal("CLI leaked a token")
+						}
+					}
+					if fail {
+						if err == nil || stdout != "" || !strings.Contains(stderr, "[validation] (title): Rejected [redacted] [redacted] [redacted]") {
+							t.Fatalf("error output = %q, %q, %v", stdout, stderr, err)
+						}
+					} else if err != nil || stderr != "" || !strings.Contains(stdout, "[redacted] [redacted] [redacted]") || (mode == "json" && !json.Valid([]byte(stdout))) {
+						t.Fatalf("redacted output = %q, %q, %v", stdout, stderr, err)
+					}
+				})
 			}
-		} else if stderr != "" || !strings.Contains(stdout, "[redacted]") || (mode == "json" && (!json.Valid([]byte(stdout)) || !strings.Contains(stdout, `, "other":"[redacted]"`))) {
-			t.Fatalf("redacted output = %q, %q", stdout, stderr)
 		}
 	}
 }
 
+func TestIssueJSONPreservesOriginalBytes(t *testing.T) {
+	body := `{"body":"\u000b` + testToken[1:] + "\\u001b" + otherToken[1:] + `", "z":1.0,"unknown":{"b":[1e+4, true],"a":null}}`
+	issueTestServer(t, expectedRequest{method: "GET", path: "/api/issues/ALP-12", response: body})
+	stdout, stderr, err := runIssueCLI(t, "", "issue", "get", "ALP-12", "--output", "json")
+	if err != nil || stderr != "" || !json.Valid([]byte(stdout)) || stdout != body+"\n" {
+		t.Fatalf("get JSON = %q, %q, %v", stdout, stderr, err)
+	}
+}
+
+func TestIssueJSONRedactsValuesAtEveryDepth(t *testing.T) {
+	body := `{"\u0062` + otherToken[1:] + `":0,"unknown":[{"nested":"\u0062` + testToken[1:] + `","nested":2},"` + otherToken + `"]}`
+	issueTestServer(t, expectedRequest{method: "GET", path: "/api/issues/ALP-12", response: body})
+	stdout, stderr, err := runIssueCLI(t, "", "issue", "get", "ALP-12", "--output", "json")
+	want := `{"\u0062` + otherToken[1:] + "\":0,\"unknown\":[{\"nested\":\"[redacted]\",\"nested\":2},\"[redacted]\"]}\n"
+	if err != nil || stderr != "" || !json.Valid([]byte(stdout)) || stdout != want {
+		t.Fatalf("get JSON = %q, %q, %v", stdout, stderr, err)
+	}
+}
+
+func TestIssueUnauthorizedLoginHints(t *testing.T) {
+	for _, tc := range []struct{ name, env, want string }{
+		{"saved", "", "saved login is no longer valid. Run baton login"},
+		{"environment", testToken, "the BATON_TOKEN value was rejected by the server"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			issueTestServer(t, expectedRequest{method: "GET", path: "/api/issues/ALP-12", status: 401, response: `{"error":{"code":"unauthorized"}}`})
+			t.Setenv("BATON_TOKEN", tc.env)
+			expectCLIError(t, tc.want, "issue", "get", "ALP-12")
+		})
+	}
+}
+
+const unicodeControls = "\u061c\u200e\u200f\u2028\u2029\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069"
+const joiners = "\u200c\u200d"
+
 func TestIssueTableStripsTerminalControls(t *testing.T) {
-	issueTestServer(t, expectedRequest{method: "GET", path: "/api/issues?limit=50", response: `{"issues":[{"identifier":"ALP-12","status_key":"todo","priority":"high","title":"Fix\u001b[31m\runsafe\ntext\u001b]0;injected title\u0007\u009b0m"}],"next_cursor":null}`})
+	title, err := json.Marshal("Fix\x1b[31m\r\nunsafe\ttext\x1b]0;injected title\x07\u009b0m" + unicodeControls + joiners)
+	if err != nil {
+		t.Fatal(err)
+	}
+	issueTestServer(t, expectedRequest{method: "GET", path: "/api/issues?limit=50", response: `{"issues":[{"identifier":"ALP-12","status_key":"todo","priority":"high","title":` + string(title) + `}],"next_cursor":null}`})
 	stdout, stderr, err := runIssueCLI(t, "", "issue", "list")
 	if err != nil || stderr != "" || strings.Count(stdout, "\n") != 2 ||
-		strings.ContainsAny(stdout, "\r\x1b\u009b\x07") || !strings.HasSuffix(stdout, "Fixunsafetext\n") {
+		strings.ContainsAny(stdout, "\r\t\x1b\u009b\x07"+unicodeControls) || !strings.HasSuffix(stdout, "Fix unsafe text"+joiners+"\n") {
 		t.Fatalf("unsafe table = %q, %q, %v", stdout, stderr, err)
+	}
+}
+
+func TestAPIErrorSanitizesStderr(t *testing.T) {
+	payload, err := json.Marshal(map[string]any{"error": map[string]string{
+		"code":    "validation" + unicodeControls,
+		"field":   "ti\x1b[31mtle" + unicodeControls,
+		"message": "Denied\x1b]0;hidden\x07\n\t" + unicodeControls + "body" + joiners,
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	issueTestServer(t, expectedRequest{method: "GET", path: "/api/issues/ALP-12", response: string(payload), status: 400})
+	stdout, stderr, err := runIssueCLI(t, "", "issue", "get", "ALP-12")
+	if err == nil || stdout != "" || strings.Count(stderr, "\n") != 1 || strings.ContainsAny(stderr, "\x1b\x07\t"+unicodeControls) ||
+		!strings.Contains(stderr, "[validation] (title): Denied") || !strings.Contains(stderr, "body"+joiners) || strings.Contains(stderr, "hidden") {
+		t.Fatalf("API error output = %q, %q, %v", stdout, stderr, err)
+	}
+}
+
+const testMemberList = `{"members":[{"user_id":"` + testUserID + `","name":"张三"}]}`
+const cjkIssue = `{"identifier":"ALP-12","status_key":"处理中","priority":"high","assignee":` + testMember + `,"title":"检查发布流程","description":"先检查\n再发布"}`
+const cjkIssueTable = "IDENTIFIER  STATUS  PRIORITY  ASSIGNEE  TITLE\nALP-12      处理中  high      张三      检查发布流程\n"
+
+func TestIssueTableShowsMemberNamesAndDescription(t *testing.T) {
+	memberList := expectedRequest{method: "GET", path: "/api/members", response: testMemberList}
+	list := expectedRequest{method: "GET", path: "/api/issues?limit=50", response: `{"issues":[` + cjkIssue + "," + cjkIssue + "]}"}
+	get := expectedRequest{method: "GET", path: "/api/issues/ALP-12", response: cjkIssue}
+	issueTestServer(t, list, memberList, get, memberList, get)
+	_, row, _ := strings.Cut(cjkIssueTable, "\n")
+	stdout, stderr, err := runIssueCLI(t, "", "issue", "list")
+	if err != nil || stderr != "" || stdout != cjkIssueTable+row {
+		t.Fatalf("list table = %q, %q, %v", stdout, stderr, err)
+	}
+	stdout, stderr, err = runIssueCLI(t, "", "issue", "get", "ALP-12")
+	if err != nil || stderr != "" || stdout != cjkIssueTable+"\nDescription: 先检查 再发布\n" {
+		t.Fatalf("get table = %q, %q, %v", stdout, stderr, err)
+	}
+	stdout, stderr, err = runIssueCLI(t, "", "issue", "get", "ALP-12", "--output", "json")
+	if err != nil || stderr != "" || stdout != cjkIssue+"\n" {
+		t.Fatalf("get JSON = %q, %q, %v", stdout, stderr, err)
+	}
+}
+
+func TestIssueTableFallsBackToMemberID(t *testing.T) {
+	for _, tc := range []struct {
+		name, response string
+		status         int
+	}{
+		{"missing", `{"members":[]}`, 200},
+		{"error", `{"error":{"code":"internal"}}`, 500},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			issueTestServer(t,
+				expectedRequest{method: "GET", path: "/api/issues/ALP-12", response: cjkIssue},
+				expectedRequest{method: "GET", path: "/api/members", response: tc.response, status: tc.status},
+			)
+			stdout, stderr, err := runIssueCLI(t, "", "issue", "get", "ALP-12")
+			if err != nil || stderr != "" || !strings.Contains(stdout, "member:"+testUserID) {
+				t.Fatalf("get table = %q, %q, %v", stdout, stderr, err)
+			}
+		})
+	}
+}
+
+func TestTextSourceRejectsOversizeInvalidUTF8AndMissingFile(t *testing.T) {
+	for _, tc := range []struct {
+		name, input, want string
+		file              bool
+	}{
+		{"oversize stdin", strings.Repeat("a", (1<<20)+1), "1 MiB", false},
+		{"oversize file", strings.Repeat("a", (1<<20)+1), "1 MiB", true},
+		{"invalid UTF-8 stdin", "\xff", "UTF-8", false},
+		{"invalid UTF-8 file", "\xff", "UTF-8", true},
+		{"missing file", "", "read body file", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			issueTestServer(t)
+			args := []string{"issue", "comment", "add", "ALP-12", "-"}
+			if tc.file {
+				path := filepath.Join(t.TempDir(), "body.txt")
+				if tc.input != "" {
+					if err := os.WriteFile(path, []byte(tc.input), 0600); err != nil {
+						t.Fatal(err)
+					}
+				}
+				args = []string{"issue", "comment", "add", "ALP-12", "--body-file", path}
+			}
+			stdout, stderr, err := runIssueCLI(t, tc.input, args...)
+			if err == nil || stdout != "" || !strings.Contains(stderr, tc.want) {
+				t.Fatalf("invalid body = %q, %q, %v", stdout, stderr, err)
+			}
+		})
+	}
+}
+
+func TestDescriptionFileSizeLimit(t *testing.T) {
+	atLimit := strings.Repeat("a", 1<<20)
+	file := filepath.Join(t.TempDir(), "description.txt")
+	if err := os.WriteFile(file, []byte(atLimit), 0600); err != nil {
+		t.Fatal(err)
+	}
+	issueTestServer(t, expectedRequest{method: "POST", path: "/api/issues", body: `{"description":"` + atLimit + `","title":"Example"}`, response: testIssue})
+	args := []string{"issue", "create", "--title", "Example", "--description-file", file}
+	if _, stderr, err := runIssueCLI(t, "", args...); err != nil || stderr != "" {
+		t.Fatalf("description at limit = %q, %v", stderr, err)
+	}
+	if err := os.WriteFile(file, []byte(atLimit+"a"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	expectCLIError(t, "1 MiB", args...)
+}
+
+func TestOutputFlagOnlyOnResourceGroups(t *testing.T) {
+	issueTestServer(t)
+	for _, args := range [][]string{{"whoami"}, {"workspace", "list"}, {"config", "get", "server_url"}, {"login", "--token"}} {
+		t.Run(args[0], func(t *testing.T) {
+			expectCLIError(t, "unknown flag: --output", append(args, "--output", "json")...)
+		})
 	}
 }
 
@@ -332,34 +522,19 @@ func TestIssueResponseFailures(t *testing.T) {
 }
 
 func TestCLIImportsOnlyHTTPClientSidePackages(t *testing.T) {
-	for _, dir := range []string{".", "../../cmd/baton"} {
-		err := filepath.WalkDir(dir, func(name string, entry fs.DirEntry, err error) error {
-			if err != nil {
-				return err
+	goTool := filepath.Join(runtime.GOROOT(), "bin", "go")
+	cmd := exec.CommandContext(t.Context(), goTool, "list", "-deps", "-test", "./internal/cli", "./cmd/baton")
+	cmd.Dir = "../.."
+	output, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("go list dependencies: %v\n%s", err, output)
+	}
+	for _, dep := range strings.Fields(string(output)) {
+		for _, forbidden := range []string{"internal/handler", "internal/service", "internal/storage", "pkg/db"} {
+			pkg := "baton/server/" + forbidden
+			if dep == pkg || strings.HasPrefix(dep, pkg+"/") {
+				t.Errorf("CLI depends on server package %s", dep)
 			}
-			if entry.IsDir() || filepath.Ext(name) != ".go" {
-				return nil
-			}
-			file, err := parser.ParseFile(token.NewFileSet(), name, nil, parser.ImportsOnly)
-			if err != nil {
-				return err
-			}
-			for _, spec := range file.Imports {
-				path, err := strconv.Unquote(spec.Path.Value)
-				if err != nil {
-					return err
-				}
-				for _, forbidden := range []string{"internal/handler", "internal/service", "internal/storage", "pkg/db"} {
-					pkg := "baton/server/" + forbidden
-					if path == pkg || strings.HasPrefix(path, pkg+"/") {
-						t.Errorf("%s imports server package %s", name, path)
-					}
-				}
-			}
-			return nil
-		})
-		if err != nil {
-			t.Fatal(err)
 		}
 	}
 }

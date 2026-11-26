@@ -56,7 +56,7 @@ func workspaceCommand(deps Deps) *cobra.Command {
 					_, err = fmt.Fprintf(cmd.OutOrStdout(), "Selected workspace %s\n", workspace.Name)
 					return err
 				}
-				slugs = append(slugs, workspace.Slug)
+				slugs = append(slugs, terminalText(workspace.Slug))
 			}
 			if len(slugs) == 0 {
 				return errors.New("no workspaces available")

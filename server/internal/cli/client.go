@@ -35,8 +35,9 @@ func (e *APIError) Error() string {
 }
 
 type Client struct {
-	cfg  Config
-	http *http.Client
+	cfg          Config
+	http         *http.Client
+	unauthorized error
 }
 
 func NewClient(cfg Config) *Client {
@@ -98,10 +99,13 @@ func (c *Client) do(ctx context.Context, method, path string, body, out any, hea
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			return fmt.Errorf("send API request: %w", err)
 		}
-		return fmt.Errorf("send API request: %s", c.redact(err.Error()))
+		return fmt.Errorf("send API request: %s", c.redact(terminalText(err.Error())))
 	}
 	defer resp.Body.Close()
 
+	if resp.StatusCode == http.StatusUnauthorized && c.unauthorized != nil {
+		return c.unauthorized
+	}
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
 		var envelope struct {
 			Error struct {

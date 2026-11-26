@@ -213,6 +213,17 @@ func TestWorkspaceUseSavesIDBySlug(t *testing.T) {
 	}
 }
 
+func TestWorkspaceUseSanitizesAvailableSlugsOnStderr(t *testing.T) {
+	path := testHome(t)
+	response := `{"workspaces":[{"id":"1","slug":"al\u001b[31m\u202epha"},{"id":"2","slug":"be\u2028\u2029ta"}]}`
+	server := profileServer(t, testToken, response, nil)
+	writeTestConfig(t, path, Config{ServerURL: server, Token: testToken})
+	stdout, stderr, err := runIssueCLI(t, "", "workspace", "use", "missing")
+	if err == nil || stdout != "" || stderr != "unknown workspace. Available slugs: alpha, beta\n" {
+		t.Fatalf("workspace use = %q, %q, %v", stdout, stderr, err)
+	}
+}
+
 func TestConfigSetServerURLChangeClearsSavedLogin(t *testing.T) {
 	path := testHome(t)
 	expiry := testNow.Add(30 * 24 * time.Hour)
@@ -293,21 +304,28 @@ func TestConfigSetAppURLKeepsSavedLogin(t *testing.T) {
 }
 
 func TestAutoRenewWhenNearExpiry(t *testing.T) {
-	path := testHome(t)
-	var calls atomic.Int32
 	expiry := testNow.Add(3 * 24 * time.Hour)
 	newExpiry := testNow.Add(90 * 24 * time.Hour)
-	server := profileServer(t, testToken, singleWorkspaceProfile, func(w http.ResponseWriter, _ *http.Request) {
-		calls.Add(1)
-		json.NewEncoder(w).Encode(map[string]time.Time{"expires_at": newExpiry})
-	})
-	writeTestConfig(t, path, Config{ServerURL: server, Token: testToken, TokenExpiresAt: &expiry})
-	if _, err := runCLI(t.Context(), Deps{Now: func() time.Time { return testNow }}, "", "whoami"); err != nil {
-		t.Fatal(err)
-	}
-	cfg := readTestConfig(t, path)
-	if calls.Load() != 1 || cfg.TokenExpiresAt == nil || !cfg.TokenExpiresAt.Equal(newExpiry) {
-		t.Fatalf("renewal calls = %d, saved expiry = %v", calls.Load(), cfg.TokenExpiresAt)
+	for _, tc := range []struct {
+		args []string
+		req  expectedRequest
+	}{
+		{[]string{"whoami"}, expectedRequest{method: "GET", path: "/api/me", response: singleWorkspaceProfile}},
+		{[]string{"issue", "get", "ALP-12"}, expectedRequest{method: "GET", path: "/api/issues/ALP-12", response: testIssue}},
+	} {
+		t.Run(tc.args[0], func(t *testing.T) {
+			path := issueTestServer(t, expectedRequest{method: "POST", path: "/api/tokens/renew", response: fmt.Sprintf("{\"expires_at\":%q}", newExpiry.Format(time.RFC3339))}, tc.req)
+			cfg := readTestConfig(t, path)
+			cfg.TokenExpiresAt = &expiry
+			writeTestConfig(t, path, cfg)
+			if _, err := runCLI(t.Context(), Deps{Now: func() time.Time { return testNow }}, "", tc.args...); err != nil {
+				t.Fatal(err)
+			}
+			cfg = readTestConfig(t, path)
+			if cfg.TokenExpiresAt == nil || !cfg.TokenExpiresAt.Equal(newExpiry) {
+				t.Fatalf("saved expiry = %v, want %v", cfg.TokenExpiresAt, newExpiry)
+			}
+		})
 	}
 }
 
