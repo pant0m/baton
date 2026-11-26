@@ -12,7 +12,7 @@ export function tokensQueryOptions(api: ApiClient) {
   });
 }
 
-function useTokenInvalidatingMutation<TInput>(mutationFn: (input: TInput) => Promise<unknown>) {
+function useTokenInvalidatingMutation<TInput, TData>(mutationFn: (input: TInput) => Promise<TData>) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn,

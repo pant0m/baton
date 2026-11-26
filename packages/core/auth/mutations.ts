@@ -12,7 +12,7 @@ export function useVerifyCodeMutation(api: ApiClient) {
   });
 }
 
-function useMeInvalidatingMutation<TInput>(mutationFn: (input: TInput) => Promise<unknown>) {
+function useMeInvalidatingMutation<TInput, TData>(mutationFn: (input: TInput) => Promise<TData>) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn,
@@ -25,7 +25,7 @@ export function useLogoutMutation(api: ApiClient) {
 }
 
 export function useUpdateNameMutation(api: ApiClient) {
-  return useMeInvalidatingMutation((name: string) => api.updateName(name));
+  return useMeInvalidatingMutation(async (name: string) => (await api.updateName(name)).user);
 }
 
 export function useCreateWorkspaceMutation(api: ApiClient) {

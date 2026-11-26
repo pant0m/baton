@@ -6,9 +6,9 @@ export class ApiError extends Error {
 
   constructor(
     message: string,
-    options: { status: number; code: string; field?: string; retryAfter?: number },
+    options: { status: number; code: string; field?: string; retryAfter?: number; cause?: unknown },
   ) {
-    super(message);
+    super(message, { cause: options.cause });
     this.name = "ApiError";
     this.status = options.status;
     this.code = options.code;

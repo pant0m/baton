@@ -1,11 +1,22 @@
 // @vitest-environment node
 import { describe, expect, test, vi } from "vitest";
 import { z } from "zod";
-import { createApiClient } from "./client";
+import { createApiClient, type ApiClient } from "./client";
 import { ApiError } from "./errors";
-import { parseWithFallback, WorkspaceSchema } from "./schema";
+import {
+  AccessTokenSchema,
+  CreatedAccessTokenSchema,
+  parseWithFallback,
+  SendCodeSchema,
+  VerifyCodeSchema,
+  WorkspaceSchema,
+} from "./schema";
 
 const baseUrl = "http://baton.test";
+const user = { id: "user-1", email: "ada@example.test", name: "Ada" };
+const workspace = { id: "workspace-1", name: "Acme", slug: "acme", issue_prefix: "ACM", role: "owner" };
+const createdAt = "2026-11-27T12:00:00Z";
+const token = { id: "token-1", name: "CLI", prefix: "baton", created_at: createdAt, expires_at: null };
 
 function jsonResponse(body: unknown, init: ResponseInit = {}): Response {
   return new Response(JSON.stringify(body), {
@@ -41,15 +52,31 @@ describe("response schemas", () => {
     warn.mockRestore();
   });
 
-  test("unknown workspace role falls back to member", () => {
-    const workspace = WorkspaceSchema.parse({
-      id: "workspace-1",
-      name: "Acme",
-      slug: "acme",
-      issue_prefix: "ACM",
-      role: "future-role",
+  test.each([["admin", "admin"], ["future-role", "member"]])(
+    "workspace role %s parses as %s",
+    (role, expected) => {
+      expect(WorkspaceSchema.parse({ ...workspace, role })).toEqual({
+        id: workspace.id, name: workspace.name, slug: workspace.slug,
+        issuePrefix: workspace.issue_prefix, role: expected,
+      });
+    },
+  );
+
+  test("auth schemas return camelCase fields", () => {
+    expect(SendCodeSchema.parse({ sent: true, expires_in: 600, dev_code: "123456" })).toEqual({
+      expiresIn: 600, devCode: "123456",
     });
-    expect(workspace.role).toBe("member");
+    expect(VerifyCodeSchema.parse({ user, is_new: true })).toEqual({ user, isNew: true });
+  });
+
+  test("token schemas return camelCase ISO timestamps and nulls", () => {
+    const common = { id: token.id, name: token.name, prefix: token.prefix, createdAt };
+    expect(AccessTokenSchema.parse({ ...token, last_used_at: createdAt })).toEqual({
+      ...common, expiresAt: null, lastUsedAt: createdAt,
+    });
+    expect(CreatedAccessTokenSchema.parse({ ...token, token: "secret", expires_at: createdAt })).toEqual({
+      ...common, token: "secret", expiresAt: createdAt,
+    });
   });
 });
 
@@ -149,13 +176,15 @@ describe("ApiClient", () => {
     });
   });
 
-  test.each([undefined, "later", "0", "-1", "1.5"])(
+  test.each([undefined, "later", "0", "-1", "1.5", "0x2A", "4e1", " 42 ", "042", "1000000000"])(
     "Retry-After %s leaves retryAfter undefined",
     async (retryAfter) => {
-      const headers = retryAfter === undefined ? undefined : { "Retry-After": retryAfter };
-      const { api } = clientWithResponse(jsonResponse({
+      const response = jsonResponse({
         error: { code: "rate_limited", message: "Try later" },
-      }, { status: 429, headers }));
+      }, { status: 429 });
+      // Fetch's Headers trims whitespace when a value is set.
+      vi.spyOn(response.headers, "get").mockReturnValue(retryAfter ?? null);
+      const { api } = clientWithResponse(response);
 
       await expect(api.sendCode("ada@example.test")).rejects.toMatchObject({
         code: "rate_limited",
@@ -172,4 +201,81 @@ describe("ApiClient", () => {
     expect(error).toBeInstanceOf(ApiError);
     expect(error).toMatchObject({ status: 0, code: "network" });
   });
+});
+
+describe("invalid success responses", () => {
+  test.each([
+    ["non-JSON", () => new Response("<html>OK</html>", { status: 200 }), SyntaxError],
+    ["wrong shape", () => jsonResponse({ user: null, workspaces: [] }), z.ZodError],
+    ["missing JSON", () => new Response(null, { status: 204 }), SyntaxError],
+  ] as const)("%s rejects with ApiError and the original cause", async (_case, makeResponse, Cause) => {
+    const response = makeResponse();
+    const { api } = clientWithResponse(response);
+    const error = await api.getMe().catch((reason: unknown) => reason);
+    expect(error).toBeInstanceOf(ApiError);
+    expect(error).toMatchObject({
+      status: response.status, code: "invalid_response", cause: expect.any(Cause),
+    });
+  });
+
+  test("a throwing header provider rejects with ApiError", async () => {
+    const cause = new Error("Workspace unavailable");
+    const api = createApiClient({ baseUrl, getWorkspaceId: () => { throw cause; } });
+    await expect(api.getMe()).rejects.toMatchObject({ status: 0, code: "network", cause });
+  });
+});
+
+test("redirect mode prevents following a redirect and reports a network ApiError", async () => {
+  const fetchMock = vi.fn<typeof fetch>(async (_url, init) => {
+    if (init?.redirect === "error") throw new TypeError("Unexpected redirect");
+    return jsonResponse({ user, workspaces: [] });
+  });
+  const api = createApiClient({ baseUrl, fetch: fetchMock, getWorkspaceId: () => "workspace-1" });
+  const error = await api.getMe().catch((reason: unknown) => reason);
+  expect(fetchMock).toHaveBeenCalledWith(`${baseUrl}/api/me`, expect.objectContaining({ redirect: "error" }));
+  expect(error).toBeInstanceOf(ApiError);
+  expect(error).toMatchObject({ status: 0, code: "network" });
+});
+
+const requests: [string, (api: ApiClient) => Promise<unknown>, string, string, unknown, () => Response][] = [
+  ["sendCode", (api) => api.sendCode(user.email), "POST", "/api/auth/send-code",
+    { email: user.email }, () => jsonResponse({ sent: true, expires_in: 600 })],
+  ["verifyCode", (api) => api.verifyCode(user.email, "123456"), "POST", "/api/auth/verify-code",
+    { email: user.email, code: "123456" }, () => jsonResponse({ user, is_new: false })],
+  ["logout", (api) => api.logout(), "POST", "/api/auth/logout",
+    undefined, () => new Response(null, { status: 204 })],
+  ["getMe", (api) => api.getMe(), "GET", "/api/me",
+    undefined, () => jsonResponse({ user, workspaces: [workspace] })],
+  ["updateName", (api) => api.updateName(user.name), "PATCH", "/api/me",
+    { name: user.name }, () => jsonResponse({ user })],
+  ["createWorkspace", (api) => api.createWorkspace({ name: "Acme", slug: "acme", issuePrefix: "ACM" }),
+    "POST", "/api/workspaces", { name: "Acme", slug: "acme", issue_prefix: "ACM" },
+    () => jsonResponse(workspace)],
+  ["listTokens", (api) => api.listTokens(), "GET", "/api/tokens",
+    undefined, () => jsonResponse({ tokens: [{ ...token, last_used_at: null }] })],
+  ["createToken with expiry", (api) => api.createToken({ name: "CLI", expiresInDays: 30 }),
+    "POST", "/api/tokens", { name: "CLI", expires_in_days: 30 },
+    () => jsonResponse({ ...token, token: "secret" })],
+  ["createToken without expiry", (api) => api.createToken({ name: "CLI", expiresInDays: null }),
+    "POST", "/api/tokens", { name: "CLI", expires_in_days: null },
+    () => jsonResponse({ ...token, token: "secret" })],
+  ["revokeToken", (api) => api.revokeToken("token/1"), "DELETE", "/api/tokens/token%2F1",
+    undefined, () => new Response(null, { status: 204 })],
+];
+
+test.each(requests)("%s sends the expected method, URL and body", async (_case, run, method, path, body, response) => {
+  const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(response());
+  await run(createApiClient({ baseUrl: `${baseUrl}/`, fetch: fetchMock }));
+  expect(fetchMock).toHaveBeenCalledExactlyOnceWith(`${baseUrl}${path}`, expect.objectContaining({
+    method, body: body === undefined ? undefined : expect.any(String),
+  }));
+  if (body !== undefined) {
+    expect(JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body))).toEqual(body);
+  }
+});
+
+test("a base URL with repeated trailing slashes produces a single separator", async () => {
+  const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(jsonResponse({ user, workspaces: [] }));
+  await createApiClient({ baseUrl: `${baseUrl}//`, fetch: fetchMock }).getMe();
+  expect(fetchMock).toHaveBeenCalledExactlyOnceWith(`${baseUrl}/api/me`, expect.anything());
 });

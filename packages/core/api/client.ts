@@ -10,7 +10,9 @@ import {
   type AccessToken,
   type CreatedAccessToken,
   type Me,
+  type SendCodeResult,
   type User,
+  type VerifyCodeResult,
   type Workspace,
 } from "./schema";
 
@@ -33,8 +35,8 @@ export interface CreateTokenInput {
 }
 
 export interface ApiClient {
-  sendCode(email: string): Promise<{ devCode: string | null; expiresIn: number }>;
-  verifyCode(email: string, code: string): Promise<{ user: User; isNew: boolean }>;
+  sendCode(email: string): Promise<SendCodeResult>;
+  verifyCode(email: string, code: string): Promise<VerifyCodeResult>;
   logout(): Promise<void>;
   getMe(): Promise<Me>;
   updateName(name: string): Promise<{ user: User }>;
@@ -53,9 +55,8 @@ async function errorFromResponse(response: Response): Promise<ApiError> {
   }
   const parsed = ErrorResponseSchema.safeParse(body);
   const retryAfterValue = response.headers.get("Retry-After");
-  const retryAfterNumber = retryAfterValue === null ? Number.NaN : Number(retryAfterValue);
-  const retryAfter = Number.isInteger(retryAfterNumber) && retryAfterNumber > 0
-    ? retryAfterNumber
+  const retryAfter = retryAfterValue !== null && /^[1-9][0-9]{0,8}$/.test(retryAfterValue)
+    ? Number(retryAfterValue)
     : undefined;
 
   if (!parsed.success) {
@@ -73,71 +74,82 @@ async function errorFromResponse(response: Response): Promise<ApiError> {
   });
 }
 
+type RequestPath = string | (() => string);
+type RequestInput = { method?: string; body?: unknown };
+
 export function createApiClient(options: ApiClientOptions): ApiClient {
   const fetchImpl = options.fetch ?? globalThis.fetch;
-  const baseUrl = options.baseUrl.replace(/\/$/, "");
+  const baseUrl = options.baseUrl.replace(/\/+$/, "");
 
+  function request(path: RequestPath, init: RequestInput): Promise<void>;
+  function request<T>(path: RequestPath, init: RequestInput, parse: (data: unknown) => T): Promise<T>;
   async function request<T>(
-    path: string,
-    init: { method?: string; body?: unknown } = {},
-    parse: (data: unknown) => T,
-  ): Promise<T> {
-    const method = init.method ?? "GET";
-    const headers = new Headers();
-    if (init.body !== undefined) {
-      headers.set("Content-Type", "application/json");
-    }
-    const workspaceId = options.getWorkspaceId?.();
-    if (workspaceId) {
-      headers.set("X-Workspace-ID", workspaceId);
-    }
-    const csrfToken = options.getCsrfToken?.();
-    if (method !== "GET" && csrfToken) {
-      headers.set("X-CSRF-Token", csrfToken);
-    }
-
+    path: RequestPath,
+    init: RequestInput,
+    parse?: (data: unknown) => T,
+  ): Promise<T | void> {
     let response: Response;
     try {
-      response = await fetchImpl(`${baseUrl}${path}`, {
+      const method = init.method ?? "GET";
+      const headers = new Headers();
+      if (init.body !== undefined) {
+        headers.set("Content-Type", "application/json");
+      }
+      const workspaceId = options.getWorkspaceId?.();
+      if (workspaceId) {
+        headers.set("X-Workspace-ID", workspaceId);
+      }
+      const csrfToken = method === "GET" ? null : options.getCsrfToken?.();
+      if (csrfToken) {
+        headers.set("X-CSRF-Token", csrfToken);
+      }
+      response = await fetchImpl(`${baseUrl}${typeof path === "string" ? path : path()}`, {
         method,
         credentials: "include",
+        redirect: "error",
         headers,
         body: init.body === undefined ? undefined : JSON.stringify(init.body),
       });
-    } catch {
+    } catch (cause) {
       throw new ApiError("The API request could not reach the server", {
         status: 0,
         code: "network",
+        cause,
       });
     }
     if (!response.ok) {
       throw await errorFromResponse(response);
     }
-    if (response.status === 204) {
-      return undefined as T;
+    if (parse) {
+      try {
+        return parse(await response.json());
+      } catch (cause) {
+        throw new ApiError("The server returned an invalid success response", {
+          status: response.status,
+          code: "invalid_response",
+          cause,
+        });
+      }
     }
-    return parse(await response.json());
   }
 
   return {
-    async sendCode(email) {
-      const response = await request(
+    sendCode(email) {
+      return request(
         "/api/auth/send-code",
         { method: "POST", body: { email } },
         (data) => SendCodeSchema.parse(data),
       );
-      return { devCode: response.dev_code, expiresIn: response.expires_in };
     },
-    async verifyCode(email, code) {
-      const response = await request(
+    verifyCode(email, code) {
+      return request(
         "/api/auth/verify-code",
         { method: "POST", body: { email, code } },
         (data) => VerifyCodeSchema.parse(data),
       );
-      return { user: response.user, isNew: response.is_new };
     },
     logout() {
-      return request("/api/auth/logout", { method: "POST" }, () => undefined);
+      return request("/api/auth/logout", { method: "POST" });
     },
     getMe() {
       return request("/api/me", {}, (data) => MeSchema.parse(data));
@@ -181,7 +193,7 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
       );
     },
     revokeToken(id) {
-      return request(`/api/tokens/${encodeURIComponent(id)}`, { method: "DELETE" }, () => undefined);
+      return request(() => `/api/tokens/${encodeURIComponent(id)}`, { method: "DELETE" });
     },
   };
 }

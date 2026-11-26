@@ -27,8 +27,8 @@ export const WorkspaceSchema = z.object({
   name: z.string(),
   slug: z.string(),
   issue_prefix: z.string(),
-  role: z.string().transform((role) => role === "owner" || role === "member" ? role : "member"),
-});
+  role: z.string().transform((role) => role === "owner" || role === "admin" ? role : "member"),
+}).transform(({ issue_prefix, ...workspace }) => ({ ...workspace, issuePrefix: issue_prefix }));
 
 export const MeSchema = z.object({
   user: UserSchema,
@@ -38,26 +38,33 @@ export const MeSchema = z.object({
 export const SendCodeSchema = z.object({
   sent: z.literal(true),
   expires_in: z.number(),
-  dev_code: z.string().nullish().transform((value) => value ?? null),
-});
+  dev_code: z.string().nullish(),
+}).transform(({ dev_code, expires_in }) => ({ devCode: dev_code ?? null, expiresIn: expires_in }));
 
 export const VerifyCodeSchema = z.object({
   user: UserSchema,
   is_new: z.boolean(),
-});
+}).transform(({ user, is_new }) => ({ user, isNew: is_new }));
 
-export const AccessTokenSchema = z.object({
+const tokenFields = z.object({
   id: z.string(),
   name: z.string(),
   prefix: z.string(),
   expires_at: nullableDateTime,
-  last_used_at: nullableDateTime,
   created_at: z.iso.datetime({ offset: true }),
 });
 
-export const CreatedAccessTokenSchema = AccessTokenSchema.omit({ last_used_at: true }).extend({
+export const AccessTokenSchema = tokenFields.extend({
+  last_used_at: nullableDateTime,
+}).transform(({ expires_at, created_at, last_used_at, ...token }) => ({
+  ...token, expiresAt: expires_at, lastUsedAt: last_used_at, createdAt: created_at,
+}));
+
+export const CreatedAccessTokenSchema = tokenFields.extend({
   token: z.string(),
-});
+}).transform(({ expires_at, created_at, ...token }) => ({
+  ...token, expiresAt: expires_at, createdAt: created_at,
+}));
 
 export const AccessTokenListSchema = z.object({
   tokens: z.array(AccessTokenSchema),
@@ -73,6 +80,9 @@ export const ErrorResponseSchema = z.object({
 
 export type User = z.infer<typeof UserSchema>;
 export type Workspace = z.infer<typeof WorkspaceSchema>;
+export type WorkspaceRole = Workspace["role"];
+export type SendCodeResult = z.infer<typeof SendCodeSchema>;
+export type VerifyCodeResult = z.infer<typeof VerifyCodeSchema>;
 export type Me = z.infer<typeof MeSchema>;
 export type AccessToken = z.infer<typeof AccessTokenSchema>;
 export type CreatedAccessToken = z.infer<typeof CreatedAccessTokenSchema>;
