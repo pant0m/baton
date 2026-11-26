@@ -2,9 +2,9 @@ import type { Actor, Member } from "@baton/core";
 import { t } from "../i18n";
 import { memberName } from "./issue-card";
 
-export function actorLabel(actor: Actor | null, members: readonly Member[]) {
+export function actorLabel(actor: Actor | null, members: readonly Member[] | undefined, truncated = false) {
   if (!actor) return t("issueUnassigned");
-  if (actor.type === "member") return memberName(actor.id, members);
+  if (actor.type === "member") return memberName(actor.id, members, truncated);
   return t(actor.type === "agent" ? "workflowAgentHandler" :
     actor.type === "squad" ? "workflowSquadHandler" : "workflowUnknownHandler");
 }

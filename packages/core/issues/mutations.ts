@@ -49,6 +49,8 @@ export function useUpdateIssueMutation(api: ApiClient, wsId: string) {
       }
       writeIssue(client, wsId, issue, id);
       await Promise.all([
+        input.title !== undefined && before?.title !== issue.title &&
+          invalidateWithFreshRead(client, { queryKey: workKeys.pins(wsId), exact: true }),
         before ? refreshIssueChange(client, wsId, { before, after: issue }) : refreshUpdateWithoutBaseline(client, wsId, id, issue),
         input.descriptionAttachmentIds !== undefined && client.invalidateQueries({
           queryKey: workKeys.issueAttachments(wsId, issue.id), exact: true,
@@ -71,10 +73,13 @@ export function useDeleteIssueMutation(api: ApiClient, wsId: string) {
         predicate: ({ queryKey }) => refs.has(String(queryKey[3])),
       };
       removeUnobservedQueries(client, detail);
-      const refreshDetail = invalidateWithFreshRead(client, detail);
+      const refresh = [
+        invalidateWithFreshRead(client, detail),
+        invalidateWithFreshRead(client, { queryKey: workKeys.pins(wsId), exact: true }),
+      ];
       if (!before) {
         await Promise.all([
-          refreshDetail,
+          ...refresh,
           client.invalidateQueries({ queryKey: workPrefixes.issues(wsId) }),
           client.invalidateQueries({ queryKey: workPrefixes.issueChildren(wsId) }),
           client.invalidateQueries({ queryKey: workKeys.projects(wsId) }),
@@ -92,7 +97,7 @@ export function useDeleteIssueMutation(api: ApiClient, wsId: string) {
           });
         }
       }
-      await Promise.all([refreshDetail, refreshIssueChange(client, wsId, { before, deletedRef: id })]);
+      await Promise.all([...refresh, refreshIssueChange(client, wsId, { before, deletedRef: id })]);
     },
   });
 }

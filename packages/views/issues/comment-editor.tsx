@@ -21,6 +21,7 @@ type Props = {
   allowUploads?: boolean;
   previewBase?: string;
   membersReady?: boolean;
+  membersTruncated?: boolean;
   required?: boolean;
   autoFocus?: boolean;
 };
@@ -29,7 +30,7 @@ const limit = 100_000;
 
 export function CommentEditor({
   issueId, members, label, submitLabel, pending, error, onSubmit, onRemoveStoredAttachment, onCancel, initial = "",
-  attachments = [], allowUploads = true, previewBase, membersReady, required = true, autoFocus,
+  attachments = [], allowUploads = true, previewBase, membersReady, membersTruncated, required = true, autoFocus,
 }: Props) {
   const { slug } = useWorkspace();
   const listId = useId();
@@ -102,7 +103,7 @@ export function CommentEditor({
     setMention(undefined);
     void onSubmit(value, files.flatMap(file => file.file && file.attachment ? [file.attachment.id] : []));
   }}>
-    {preview ? (value ? <Markdown source={value} slug={slug} members={members} membersReady={membersReady} apiBase={previewBase} /> :
+    {preview ? (value ? <Markdown source={value} slug={slug} members={members} membersReady={membersReady} membersTruncated={membersTruncated} apiBase={previewBase} /> :
       <p className="text-muted">{t("issueDescriptionEmpty")}</p>) : <Field label={label} error={invalid ?? error}>
       {props => <div className="relative">
         <Textarea {...props} ref={textarea} autoFocus={autoFocus} rows={previewBase === undefined ? 3 : 7}

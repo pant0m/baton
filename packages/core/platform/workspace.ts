@@ -1,13 +1,9 @@
-let currentWorkspace: { slug: string; id: string } | null = null;
+let currentWorkspaceId: string | null = null;
 
 export function setCurrentWorkspace(slug: string | null, id: string | null): void {
-  currentWorkspace = slug !== null && id !== null ? { slug, id } : null;
+  currentWorkspaceId = slug === null ? null : id;
 }
 
 export function getCurrentWorkspaceId(): string | null {
-  return currentWorkspace?.id ?? null;
-}
-
-export function getCurrentWorkspaceSlug(): string | null {
-  return currentWorkspace?.slug ?? null;
+  return currentWorkspaceId;
 }

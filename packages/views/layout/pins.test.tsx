@@ -5,7 +5,9 @@ import { format, t } from "../i18n";
 import { issue, mountIssues } from "../issues/issue-test-support";
 import { IssuePage } from "../issues/issue-page";
 import { sortLabels } from "../settings/settings-controls";
-import { workspace } from "../test-support";
+import { ProjectPage } from "../projects/project-page";
+import { mountProject, project, projectPath } from "../projects/project-test-support";
+import { click, fill, workspace } from "../test-support";
 import { AppShell } from "./app-shell";
 
 const task = issue(12);
@@ -163,4 +165,46 @@ test("pin toggles on the issue page update the sidebar", async () => {
     { method: "POST", path: "/api/pins", body: { item_type: "issue", item_id: task.id } },
     { method: "DELETE", path: `/api/pins/issue/${task.id}`, body: undefined },
   ]);
+});
+
+test("renaming a pinned issue refreshes the sidebar without a socket", async () => {
+  const renamed = "Renamed task";
+  let saved = false;
+  mountIssues(<AppShell><IssuePage issue={task.identifier} /></AppShell>, {
+    issues: [task],
+    respond: ({ pathname }, method) => {
+      if (pathname === "/api/pins") return Response.json({ pins: [{ ...taskPin, title: saved ? renamed : title }] });
+      if (method === "PATCH" && pathname === `/api/issues/${task.id}`) {
+        saved = true;
+        return Response.json({ ...task, title: renamed, revision: 2, attachments: [] });
+      }
+    },
+  });
+  const region = within(await pinRegion());
+  expect(region.getByRole("link", { name: pinName })).toBeTruthy();
+  click(t("issueEditTitle"));
+  fill(t("issueTitle"), renamed);
+  fireEvent.keyDown(screen.getByLabelText(t("issueTitle")), { key: "Enter" });
+  await region.findByRole("link", { name: `${task.identifier} ${renamed}` });
+});
+
+test("renaming a pinned project refreshes the sidebar without a socket", async () => {
+  const renamed = "Renamed project";
+  let saved = false;
+  mountProject(<AppShell><ProjectPage id={project.id} /></AppShell>, (path, method) => {
+    if (path === "/api/pins") return Response.json({
+      pins: [{ ...projectPin, item_id: project.id, title: saved ? renamed : project.name }],
+    });
+    if (path === projectPath && method === "PATCH") {
+      saved = true;
+      return Response.json({ ...project, name: renamed });
+    }
+  });
+  const region = within(await pinRegion());
+  expect(region.getByRole("link", { name: project.name })).toBeTruthy();
+  await waitFor(() => expect(screen.getByRole("button", { name: t("projectEdit") })).toHaveProperty("disabled", false));
+  click(t("projectEdit"));
+  fill(t("projectName"), renamed);
+  click(t("save"));
+  await region.findByRole("link", { name: renamed });
 });

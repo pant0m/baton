@@ -1,26 +1,32 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import type { ApiClient } from "../api/client";
 import { invalidateWithFreshRead, refreshProjectIssues, removeUnobservedQueries } from "../issues/cache";
-import { workKeys, workPrefixes } from "../workspace/work-keys";
+import { workKeys } from "../workspace/work-keys";
 import type { AddProjectResourceInput, UpdateProjectResourceInput } from "./resource-schema";
-import type { CreateProjectInput, Project, UpdateProjectInput, UpdateProjectWorkflowInput } from "./schema";
+import type { CreateProjectInput, Project, ProjectList, UpdateProjectInput, UpdateProjectWorkflowInput } from "./schema";
 
 function useProjectWrite<TInput>(
-  wsId: string, mutationFn: (input: TInput) => Promise<Project>, changesWorkflow = false,
+  wsId: string, mutationFn: (input: TInput) => Promise<Project>,
+  { changesWorkflow, pinFields }: {
+    changesWorkflow?: boolean;
+    pinFields?: (variables: TInput) => Pick<UpdateProjectInput, "name" | "icon">;
+  } = {},
 ) {
   const client = useQueryClient();
   return useMutation({
     mutationFn,
-    onSuccess: async project => {
+    onSuccess: async (project, variables) => {
       const key = workKeys.project(wsId, project.id);
+      const fields = pinFields?.(variables);
+      const before = fields && (client.getQueryData<Project>(key) ??
+        client.getQueryData<ProjectList>(workKeys.projects(wsId))?.projects.find(item => item.id === project.id));
       await client.cancelQueries({ queryKey: key, exact: true });
       client.setQueryData(key, project);
       const invalidations = [client.invalidateQueries({ queryKey: workKeys.projects(wsId) })];
-      if (changesWorkflow) {
-        invalidations.push(
-          client.invalidateQueries({ queryKey: [...workPrefixes.projectWorkflowPreviews(wsId), project.id] }),
-          refreshProjectIssues(client, wsId, id => id === project.id),
-        );
+      if (changesWorkflow) invalidations.push(refreshProjectIssues(client, wsId, id => id === project.id));
+      if ((fields?.name !== undefined && before?.name !== project.name) ||
+          (fields?.icon !== undefined && before?.icon !== project.icon)) {
+        invalidations.push(invalidateWithFreshRead(client, { queryKey: workKeys.pins(wsId), exact: true }));
       }
       await Promise.all(invalidations);
     },
@@ -32,11 +38,11 @@ export function useCreateProjectMutation(api: ApiClient, wsId: string) {
 }
 
 export function useUpdateProjectMutation(api: ApiClient, wsId: string) {
-  return useProjectWrite(wsId, ({ id, input }: { id: string; input: UpdateProjectInput }) => api.updateProject(id, input));
+  return useProjectWrite(wsId, ({ id, input }: { id: string; input: UpdateProjectInput }) => api.updateProject(id, input), { pinFields: ({ input }) => input });
 }
 
 export function useUpdateProjectWorkflowMutation(api: ApiClient, wsId: string) {
-  return useProjectWrite(wsId, ({ id, input }: { id: string; input: UpdateProjectWorkflowInput }) => api.updateProjectWorkflow(id, input), true);
+  return useProjectWrite(wsId, ({ id, input }: { id: string; input: UpdateProjectWorkflowInput }) => api.updateProjectWorkflow(id, input), { changesWorkflow: true });
 }
 
 export function useDeleteProjectMutation(api: ApiClient, wsId: string) {
@@ -47,11 +53,10 @@ export function useDeleteProjectMutation(api: ApiClient, wsId: string) {
       const detail = { queryKey: workKeys.project(wsId, id), exact: true };
       removeUnobservedQueries(client, detail);
       client.removeQueries({ queryKey: workKeys.projectResources(wsId, id), exact: true });
-      client.removeQueries({ queryKey: [...workPrefixes.projectWorkflowPreviews(wsId), id] });
       await Promise.all([
         invalidateWithFreshRead(client, detail),
         client.invalidateQueries({ queryKey: workKeys.projects(wsId) }),
-        client.invalidateQueries({ queryKey: workKeys.pins(wsId), exact: true }),
+        invalidateWithFreshRead(client, { queryKey: workKeys.pins(wsId), exact: true }),
         refreshProjectIssues(client, wsId, projectId => projectId === id, true),
       ]);
     },

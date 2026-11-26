@@ -63,7 +63,7 @@ const requests: [string, (api: ApiClient) => Promise<unknown>, string, string, u
   }],
   ["list attachments", api => api.listIssueAttachments("issue"), "GET", "/issues/issue/attachments", undefined,
     { attachments: [{ ...attachment, comment_id: null }, { ...attachment, comment_id: "comment" }] },
-    { attachments: [{ ...parsedAttachment, commentId: null }, { ...parsedAttachment, commentId: "comment" }] }],
+    { attachments: [{ ...parsedAttachment, commentId: null }, { ...parsedAttachment, commentId: "comment" }], truncated: true }],
   ["delete attachment", api => api.deleteAttachment("file"), "DELETE", "/attachments/file", undefined, undefined, undefined],
   ["list pins", api => api.listPins(), "GET", "/pins", undefined,
     { pins: [pin, { ...pin, item_type: "future", position: 3 }] },

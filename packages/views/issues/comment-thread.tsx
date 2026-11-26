@@ -16,15 +16,15 @@ import { useRevisionSave } from "./conflict-dialog";
 import { actorLabel, IssueTime } from "./issue-display";
 import { Markdown } from "./markdown";
 
-type Context = { issueId: string; members: readonly Member[]; membersReady: boolean; apiBase: string };
+type Context = { issueId: string; members: readonly Member[]; membersReady: boolean; membersTruncated?: boolean; apiBase: string };
 
-export function NewComment({ issueId, members, replyToId, close }: Context & { replyToId?: string; close?: () => void }) {
+export function NewComment({ issueId, members, membersReady, membersTruncated, replyToId, close }: Context & { replyToId?: string; close?: () => void }) {
   const api = useApi();
   const { id } = useWorkspace();
   const send = useCreateCommentMutation(api, id);
   const [generation, setGeneration] = useState(0);
 
-  return <CommentEditor key={generation} issueId={issueId} members={members}
+  return <CommentEditor key={generation} issueId={issueId} members={members} membersReady={membersReady} membersTruncated={membersTruncated}
     label={t(replyToId ? "issueReplyBody" : "issueCommentBody")}
     submitLabel={t("issueSend")} autoFocus={!!replyToId}
     pending={send.isPending} error={send.isError ? errorMessage(send.error) : undefined} onCancel={close}
@@ -39,7 +39,7 @@ export function NewComment({ issueId, members, replyToId, close }: Context & { r
     }} />;
 }
 
-function EditComment({ comment, issueId, members, close }: Context & { comment: Comment; close: () => void }) {
+function EditComment({ comment, issueId, members, membersReady, membersTruncated, close }: Context & { comment: Comment; close: () => void }) {
   const api = useApi();
   const { id } = useWorkspace();
   const cache = useQueryClient();
@@ -59,7 +59,7 @@ function EditComment({ comment, issueId, members, close }: Context & { comment: 
     close();
   });
   return <>
-    <CommentEditor initial={initial.body} autoFocus issueId={issueId} members={members} allowUploads={false}
+    <CommentEditor initial={initial.body} autoFocus issueId={issueId} members={members} membersReady={membersReady} membersTruncated={membersTruncated} allowUploads={false}
       label={t("issueEditCommentBody")} submitLabel={t("save")} onCancel={close}
       pending={revisionSave.pending} error={revisionSave.error}
       onSubmit={body => revisionSave.submit(body, initial.revision, async revision => {
@@ -81,12 +81,12 @@ function LiveComment({ comment, ...context }: Context & { comment: Comment }) {
   const close = () => setAction(undefined);
   return <article className="grid min-w-0 gap-2">
     <header className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-caption text-muted">
-      <span className="font-medium text-ink">{actorLabel(comment.author, context.members)}</span>
+      <span className="font-medium text-ink">{actorLabel(comment.author, context.membersReady ? context.members : undefined, context.membersTruncated)}</span>
       <IssueTime value={comment.createdAt} />
       {comment.isNote && <Badge>{t("issueCommentNote")}</Badge>}
     </header>
     {action === "edit" ? <EditComment {...context} comment={comment} close={close} /> : <>
-      <Markdown source={comment.body} slug={slug} members={context.members} membersReady={context.membersReady} apiBase={context.apiBase} />
+      <Markdown source={comment.body} slug={slug} members={context.members} membersReady={context.membersReady} membersTruncated={context.membersTruncated} apiBase={context.apiBase} />
       {comment.attachments.length > 0 && <AttachmentLinks files={comment.attachments} apiBase={context.apiBase} compact />}
       {!action && <div className="flex flex-wrap gap-1">
         <Button variant="ghost" onClick={() => setAction("reply")}>{t("issueReply")}</Button>

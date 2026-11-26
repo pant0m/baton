@@ -10,3 +10,4 @@ export const MemberSchema = z.object({
 
 export const MemberListSchema = z.object({ members: z.array(MemberSchema) });
 export type Member = z.infer<typeof MemberSchema>;
+export type MemberList = z.infer<typeof MemberListSchema> & { truncated: boolean };

@@ -20,4 +20,4 @@ export const IssueAttachmentSchema = attachmentFields.extend({ comment_id: z.str
 export const IssueAttachmentListSchema = z.object({ attachments: z.array(IssueAttachmentSchema) });
 export type Attachment = z.infer<typeof AttachmentSchema>;
 export type IssueAttachment = z.infer<typeof IssueAttachmentSchema>;
-export type IssueAttachmentList = z.infer<typeof IssueAttachmentListSchema>;
+export type IssueAttachmentList = z.infer<typeof IssueAttachmentListSchema> & { truncated: boolean };

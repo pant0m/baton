@@ -736,3 +736,15 @@ test("unresolved parents show loading then a fallback with no raw IDs", async ()
   expect(await screen.findByText(text => text.includes(t("issueUnknownParent")) && text.includes(aliceName))).toBeTruthy();
   expect(screen.queryByDisplayValue(parentId)).toBeNull();
 });
+
+test("a truncated files panel shows a note and a truncated member list keeps names neutral", async () => {
+  const headers = { "X-Baton-Truncated": "true" };
+  mount({ comments: [comment({ body: `[@Missing](mention://member/${aliceId})` })], respond: ({ path }) => {
+    if (path === "/api/members") return Response.json({ members: [] }, { headers });
+    if (path.endsWith("/attachments")) return Response.json({ attachments: [] }, { headers });
+  } });
+  await screen.findByText(t("issueFilesTruncated"));
+  const thread = screen.getByRole("article");
+  expect(within(thread).getAllByText(t("issueMemberUnavailable"))).toHaveLength(2);
+  expect(within(thread).queryByText("@Missing")).toBeNull();
+});

@@ -9,7 +9,6 @@ export const workPrefixes = {
   projectResources: (wsId: string) => work(wsId, "project-resources"),
   workflows: (wsId: string) => work(wsId, "workflow"),
   projects: (wsId: string) => work(wsId, "project"),
-  projectWorkflowPreviews: (wsId: string) => work(wsId, "project-workflow-preview"),
   issues: (wsId: string) => work(wsId, "issues"),
   issue: (wsId: string) => work(wsId, "issue"),
   issueChildren: (wsId: string) => work(wsId, "issue-children"),
@@ -23,8 +22,6 @@ export const workKeys = {
   projects: (wsId: string) => work(wsId, "projects"),
   project: (wsId: string, id: string) => [...workPrefixes.projects(wsId), id] as const,
   projectResources: (wsId: string, projectId: string) => [...workPrefixes.projectResources(wsId), projectId] as const,
-  projectWorkflowPreview: (wsId: string, projectId: string, workflowId: string | null) =>
-    [...workPrefixes.projectWorkflowPreviews(wsId), projectId, workflowId] as const,
   issues: (wsId: string, filters: IssueListFilters) => [...workPrefixes.issues(wsId), normalizeIssueFilters(filters)] as const,
   issue: (wsId: string, idOrIdentifier: string) => [...workPrefixes.issue(wsId), idOrIdentifier] as const,
   comments: (wsId: string, issueId: string) => [...workPrefixes.comments(wsId), issueId] as const,

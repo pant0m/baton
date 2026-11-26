@@ -10,14 +10,15 @@ import type { DropSlot } from "./drop-plan";
 
 export type MoveTarget = { statusKey: string; slot: DropSlot; other?: boolean; menuTrigger?: HTMLButtonElement };
 
-export function memberName(id: string, members: readonly Member[] | undefined) {
+export function memberName(id: string, members: readonly Member[] | undefined, truncated = false) {
   if (!members) return t("issueMemberUnavailable");
-  return members.find(member => member.userId === id)?.name ?? t("issueFormerMember");
+  return members.find(member => member.userId === id)?.name ?? t(truncated ? "issueMemberUnavailable" : "issueFormerMember");
 }
 
 type CardProps = {
   issue: Issue;
   members?: readonly Member[];
+  membersTruncated?: boolean;
   statuses: readonly string[];
   statusName: (key: string) => string;
   previous?: string;
@@ -27,13 +28,13 @@ type CardProps = {
 
 const panel = "flex min-w-0 items-start justify-between gap-2 rounded-control border border-divider bg-surface p-3";
 
-function CardContent({ issue, members, statuses, statusName, previous, next, onMove, handle, row }: CardProps & {
+function CardContent({ issue, members, membersTruncated, statuses, statusName, previous, next, onMove, handle, row }: CardProps & {
   handle?: ReactNode;
   row?: boolean;
 }) {
   const { slug } = useWorkspace();
   const assignee = issue.assignee;
-  const assigneeName = assignee?.type === "member" ? memberName(assignee.id, members) :
+  const assigneeName = assignee?.type === "member" ? memberName(assignee.id, members, membersTruncated) :
     assignee && t(assignee.type === "agent" ? "issueAgentAssignee" :
       assignee.type === "squad" ? "issueSquadAssignee" : "issueUnknownAssignee");
   const reorder = (id: string | undefined, direction: "moveUp" | "moveDown") => ({

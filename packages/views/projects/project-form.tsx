@@ -8,9 +8,9 @@ import { projectLeadLabel, projectPriorities, projectStatuses } from "./project-
 const fields = ["name", "icon", "description", "status", "priority", "lead", "start_date", "target_date"] as const;
 type FieldName = typeof fields[number];
 type Errors = Partial<Record<FieldName | "general", string>>;
-type FormProps = { members: readonly Member[]; pending: boolean; onClose: () => void } & (
-  { project: Project; onSave: (input: UpdateProjectInput) => Promise<unknown> } |
-  { project?: undefined; onSave: (input: CreateProjectInput) => Promise<unknown> }
+type FormProps = { members: readonly Member[]; membersTruncated?: boolean; pending: boolean; onClose: () => void } & (
+  { project: Project; canChangeLead: boolean; onSave: (input: UpdateProjectInput) => Promise<unknown> } |
+  { project?: undefined; canChangeLead?: undefined; onSave: (input: CreateProjectInput) => Promise<unknown> }
 );
 
 // Member IDs come from the API and are UUIDs. A separate value keeps an unsupported or former lead intact.
@@ -20,6 +20,7 @@ const utf8 = new TextEncoder();
 
 export function ProjectForm(props: FormProps) {
   const { project, members, pending, onClose } = props;
+  const canChangeLead = !project || props.canChangeLead;
   const [initial] = useState<Record<FieldName, string>>(() => ({
     name: project?.name ?? "",
     icon: project?.icon ?? "",
@@ -64,7 +65,7 @@ export function ProjectForm(props: FormProps) {
     const priority = Object.keys(projectPriorities).find(key => key === draft.priority) as UpdateProjectInput["priority"];
     if (status && status !== initial.status) input.status = status;
     if (priority && priority !== initial.priority) input.priority = priority;
-    if (draft.lead !== initial.lead && draft.lead !== storedLead) {
+    if (canChangeLead && draft.lead !== initial.lead && draft.lead !== storedLead) {
       input.lead = draft.lead ? { type: "member", id: draft.lead } : null;
     }
     if (draft.start_date !== initial.start_date) input.startDate = draft.start_date || null;
@@ -116,13 +117,13 @@ export function ProjectForm(props: FormProps) {
             </Select>}
           </Field>
         </div>
-        <Field label={t("projectLead")} error={errors.lead}>
+        {canChangeLead && <Field label={t("projectLead")} error={errors.lead}>
           {control => <Select {...control} {...selectProps("lead")}>
             <option value="">{t("projectUnset")}</option>
-            {initial.lead === storedLead && <option value={storedLead}>{projectLeadLabel(project?.lead ?? null, members)}</option>}
+            {initial.lead === storedLead && <option value={storedLead}>{projectLeadLabel(project?.lead ?? null, members, props.membersTruncated)}</option>}
             {members.map(member => <option key={member.userId} value={member.userId}>{member.name}</option>)}
           </Select>}
-        </Field>
+        </Field>}
         <div className="grid gap-4 sm:grid-cols-2">
           {(["start_date", "target_date"] as const).map(field => (
             <Field key={field} label={t(field === "start_date" ? "projectStartDate" : "projectTargetDate")} error={errors[field]}>

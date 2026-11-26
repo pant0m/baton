@@ -7,10 +7,11 @@ import { CommentEditor } from "./comment-editor";
 import { useRevisionSave } from "./conflict-dialog";
 import { Markdown } from "./markdown";
 
-export function DescriptionEditor({ issue, members, membersReady, apiBase, save, refetch }: {
+export function DescriptionEditor({ issue, members, membersReady, membersTruncated, apiBase, save, refetch }: {
   issue: IssueDetail;
   members: readonly Member[];
   membersReady: boolean;
+  membersTruncated?: boolean;
   apiBase: string;
   save: (edit: { description: string; revision: number; removed: readonly string[]; uploaded: readonly string[]; overwrite: boolean }) => Promise<unknown>;
   refetch: () => Promise<IssueDetail>;
@@ -34,7 +35,7 @@ export function DescriptionEditor({ issue, members, membersReady, apiBase, save,
       }}>{t("issueEditDescription")}</Button>}
     </div>
     {editing ? <>
-      <CommentEditor initial={editing.description} attachments={editing.attachments} issueId={issue.id} members={members} membersReady={membersReady}
+      <CommentEditor initial={editing.description} attachments={editing.attachments} issueId={issue.id} members={members} membersReady={membersReady} membersTruncated={membersTruncated}
         autoFocus label={t("issueDescription")} submitLabel={t("save")} previewBase={apiBase} required={false}
         error={revisionSave.error} pending={revisionSave.pending} onCancel={() => setEditing(undefined)}
         onRemoveStoredAttachment={id => setRemoved(previous => [...previous, id])}
@@ -43,7 +44,7 @@ export function DescriptionEditor({ issue, members, membersReady, apiBase, save,
           setEditing(undefined);
         })} />
       {revisionSave.dialog}
-    </> : issue.description ? <Markdown source={issue.description} slug={slug} members={members} membersReady={membersReady} apiBase={apiBase} /> :
+    </> : issue.description ? <Markdown source={issue.description} slug={slug} members={members} membersReady={membersReady} membersTruncated={membersTruncated} apiBase={apiBase} /> :
       <p className="text-muted">{t("issueDescriptionEmpty")}</p>}
   </section>;
 }

@@ -7,17 +7,17 @@ const rows = [
   { user_id: "bob", name: "Bob", email: "bob@example.test", role: "future-role" },
 ];
 
-function fakeApi() {
-  const fetch = vi.fn<typeof globalThis.fetch>(async () => Response.json({ members: rows }));
+function fakeApi(truncated = false) {
+  const fetch = vi.fn<typeof globalThis.fetch>(async () => Response.json({ members: rows }, { headers: truncated ? { "X-Baton-Truncated": "true" } : {} }));
   return { fetch, api: createApiClient({ baseUrl: "https://baton.test", getWorkspaceId: () => "ws1", fetch }) };
 }
 
-test("listMembers requests the workspace member list and parses roles and IDs", async () => {
-  const { api, fetch } = fakeApi();
+test.each([true, false])("listMembers parses members and truncation (%s)", async truncated => {
+  const { api, fetch } = fakeApi(truncated);
   await expect(api.listMembers()).resolves.toEqual({ members: [
     { userId: "alice", name: "Alice", email: "alice@example.test", role: "owner" },
     { userId: "bob", name: "Bob", email: "bob@example.test", role: "member" },
-  ] });
+  ], truncated });
   expect(fetch).toHaveBeenCalledWith("https://baton.test/api/members", expect.objectContaining({ method: "GET" }));
   expect(new Headers(fetch.mock.calls[0]?.[1]?.headers).get("X-Workspace-ID")).toBe("ws1");
 });

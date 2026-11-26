@@ -26,13 +26,14 @@ function DropArea({ statusKey, slot, disabled, pointerOnly, children }: {
   return <div ref={setNodeRef} className={isOver ? "rounded-control bg-info-surface" : undefined}>{children}</div>;
 }
 
-export function BoardColumn({ statusKey, filters, other, list, blocked, members, statusName, destinations, onMove, restoreMenuFocus }: {
+export function BoardColumn({ statusKey, filters, other, list, blocked, members, membersTruncated, statusName, destinations, onMove, restoreMenuFocus }: {
   statusKey: string;
   filters: BoardColumnFilters;
   other?: boolean;
   list: boolean;
   blocked: boolean;
   members?: readonly Member[];
+  membersTruncated?: boolean;
   statusName: (key: string) => string;
   destinations: (issue: Issue) => string[];
   onMove: (issue: Issue, target: MoveTarget) => void;
@@ -51,7 +52,7 @@ export function BoardColumn({ statusKey, filters, other, list, blocked, members,
   }
   const Card = list ? IssueRow : IssueCard;
   const listItems = <ul className="grid gap-2" aria-labelledby={heading}>
-    {cards.map((issue, index) => <Card key={issue.id} issue={issue} members={members} statusName={statusName}
+    {cards.map((issue, index) => <Card key={issue.id} issue={issue} members={members} membersTruncated={membersTruncated} statusName={statusName}
         statuses={destinations(issue)} blocked={blocked} other={other}
         previous={other ? undefined : cards[index - 1]?.id} next={other ? undefined : cards[index + 1]?.id}
         onMove={target => onMove(issue, target)} />)}

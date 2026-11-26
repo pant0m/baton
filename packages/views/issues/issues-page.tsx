@@ -119,7 +119,8 @@ function IssueSurface({ projectId }: { projectId?: string }) {
   const statuses = statusesQuery.data?.statuses ?? [];
   const workflows = workflowsQuery.data?.workflows;
   const members = membersQuery.data?.members;
-  const memberIds = members && new Set(members.map(member => member.userId));
+  const membersTruncated = membersQuery.data?.truncated;
+  const memberIds = members && !membersTruncated ? new Set(members.map(member => member.userId)) : undefined;
   const pendingMemberDeparted = !!pendingMove && memberIds?.has(pendingMove.memberId) === false;
   const projects = projectsQuery.data?.projects ?? [];
   const getProject = (id: string | null) => id && id === fixedQuery.data?.id
@@ -247,7 +248,7 @@ function IssueSurface({ projectId }: { projectId?: string }) {
     const column = (statusKey: string, other = false) => (
       <BoardColumn key={statusKey} statusKey={statusKey} filters={apiFilters} other={other}
         list={list} blocked={!!dragged && !acceptsIssue(dragged, { statusKey, other }, draggedSteps)}
-        members={members} statusName={statusName} destinations={destinations} onMove={onMove} restoreMenuFocus={restoreMenuFocus} />
+        members={members} membersTruncated={membersTruncated} statusName={statusName} destinations={destinations} onMove={onMove} restoreMenuFocus={restoreMenuFocus} />
     );
     return <>
       <div className={list ? "grid gap-3" : "flex items-stretch gap-3"}>
@@ -306,9 +307,9 @@ function IssueSurface({ projectId }: { projectId?: string }) {
       </Board>
     ))}
     {creating && <CreateIssueDialog initialProjectId={projectId} fixedProject={projectId ? getProject(projectId) : undefined}
-      workflows={workflows} projects={projects} members={members} statusName={statusName} onClose={() => setCreating(false)} />}
+      workflows={workflows} projects={projects} members={members} membersTruncated={membersTruncated} statusName={statusName} onClose={() => setCreating(false)} />}
     {pendingMove && !pendingMemberDeparted && <HandoffConfirm
-      member={members ? memberName(pendingMove.memberId, members) : t("issueConfiguredHandler")} status={statusName(pendingMove.target.statusKey)}
+      member={members ? memberName(pendingMove.memberId, members, membersTruncated) : t("issueConfiguredHandler")} status={statusName(pendingMove.target.statusKey)}
       onClose={() => setPendingMove(undefined)} onConfirm={() => {
         setPendingMove(undefined);
         void send(pendingMove.issue, pendingMove.target, pendingMove.memberId);

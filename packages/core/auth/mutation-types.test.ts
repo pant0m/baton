@@ -1,6 +1,5 @@
 import { expectTypeOf, test } from "vitest";
 import {
-  useCreateTokenMutation,
   useCreateWorkspaceMutation,
   useUpdateNameMutation,
   useVerifyCodeMutation,
@@ -16,14 +15,6 @@ test("mutation data retains the API result types", () => {
     role: "owner" | "admin" | "member";
   } | undefined>();
   expectTypeOf<ReturnType<typeof useUpdateNameMutation>["data"]>().toEqualTypeOf<User | undefined>();
-  expectTypeOf<ReturnType<typeof useCreateTokenMutation>["data"]>().toEqualTypeOf<{
-    id: string;
-    name: string;
-    prefix: string;
-    token: string;
-    expiresAt: string | null;
-    createdAt: string;
-  } | undefined>();
   expectTypeOf<ReturnType<typeof useVerifyCodeMutation>["data"]>().toEqualTypeOf<{
     user: User;
     isNew: boolean;

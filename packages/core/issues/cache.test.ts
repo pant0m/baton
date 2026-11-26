@@ -226,7 +226,7 @@ test.each(["update", "delete"] as const)("%s without a cached baseline changes o
   client.setQueryData(source(), pages([]));
   client.setQueryData(unrelated(), pages([]));
   for (const key of [relatedProject, otherProject, projects, relatedChildren, otherChildren, deletedChildren,
-    workKeys.projectWorkflowPreview(ws, "project", null), workKeys.projectResources(ws, "project"),
+    workKeys.projectResources(ws, "project"),
     workKeys.issueChildren("other", "parent"), workKeys.projects("other"), workKeys.project("other", "project")]) {
     client.setQueryData(key, { issues: [] });
   }

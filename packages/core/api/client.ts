@@ -1,4 +1,4 @@
-import { MemberListSchema, type Member } from "../members/schema";
+import { MemberListSchema, type MemberList } from "../members/schema";
 import { z } from "zod";
 import { ActivityListSchema, type ActivityList } from "../activities/schema";
 import { IssueAttachmentListSchema, type Attachment, type IssueAttachmentList } from "../attachments/schema";
@@ -13,12 +13,12 @@ import {
   WorkflowSchema, WorkflowListSchema, workflowBody, type Workflow, type CreateWorkflowInput, type UpdateWorkflowInput,
 } from "../workflows/schema";
 import {
-  ProjectSchema, ProjectListSchema, ProjectWorkflowPreviewSchema, projectBody, type Project, type ProjectWorkflowPreview,
+  ProjectSchema, ProjectListSchema, ProjectWorkflowPreviewSchema, projectBody, type Project, type ProjectList, type ProjectWorkflowPreview,
   type CreateProjectInput, type UpdateProjectInput, type UpdateProjectWorkflowInput,
 } from "../projects/schema";
 import {
   ProjectResourceSchema, ProjectResourceListSchema, addProjectResourceBody,
-  type ProjectResource, type AddProjectResourceInput, type UpdateProjectResourceInput,
+  type ProjectResource, type ProjectResourceList, type AddProjectResourceInput, type UpdateProjectResourceInput,
 } from "../projects/resource-schema";
 import {
   IssueDetailSchema, IssueListSchema, MovedIssueSchema, IssueChildrenSchema, issueBody, issueListPath,
@@ -71,7 +71,7 @@ export interface ApiClient {
   listTokens(): Promise<{ tokens: AccessToken[] }>;
   createToken(input: CreateTokenInput): Promise<CreatedAccessToken>;
   revokeToken(id: string): Promise<void>;
-  listMembers(): Promise<{ members: Member[] }>;
+  listMembers(): Promise<MemberList>;
   listStatuses(): Promise<{ statuses: Status[] }>;
   createStatus(input: CreateStatusInput): Promise<Status>;
   updateStatus(key: string, input: UpdateStatusInput): Promise<Status>;
@@ -82,14 +82,14 @@ export interface ApiClient {
   createWorkflow(input: CreateWorkflowInput): Promise<Workflow>;
   updateWorkflow(id: string, input: UpdateWorkflowInput): Promise<Workflow>;
   deleteWorkflow(id: string): Promise<void>;
-  listProjects(): Promise<{ projects: Project[] }>;
+  listProjects(): Promise<ProjectList>;
   getProject(id: string): Promise<Project>;
   createProject(input: CreateProjectInput): Promise<Project>;
   updateProject(id: string, input: UpdateProjectInput): Promise<Project>;
   deleteProject(id: string): Promise<void>;
   previewProjectWorkflow(id: string, workflowId: string | null): Promise<ProjectWorkflowPreview>;
   updateProjectWorkflow(id: string, input: UpdateProjectWorkflowInput): Promise<Project>;
-  listProjectResources(projectId: string): Promise<{ resources: ProjectResource[] }>;
+  listProjectResources(projectId: string): Promise<ProjectResourceList>;
   addProjectResource(projectId: string, input: AddProjectResourceInput): Promise<ProjectResource>;
   updateProjectResource(projectId: string, resourceId: string, input: UpdateProjectResourceInput): Promise<ProjectResource>;
   removeProjectResource(projectId: string, resourceId: string): Promise<void>;
@@ -297,8 +297,7 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
       return request(() => `/api/tokens/${encodeURIComponent(id)}`, { method: "DELETE" });
     },
     listMembers() {
-      // The server endpoint lands in a later task.
-      return request("/api/members", {}, (data) => MemberListSchema.parse(data));
+      return request("/api/members", {}, (data, headers) => ({ ...MemberListSchema.parse(data), truncated: truncated(headers) }));
     },
     listStatuses() {
       return request("/api/statuses", {}, (data) => StatusListSchema.parse(data));
@@ -325,7 +324,6 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
       return request("/api/workflows", { method: "POST", body: workflowBody(input) }, (data) => WorkflowSchema.parse(data));
     },
     updateWorkflow(id, input) {
-      // Server support for remapping arrives in a later task.
       return request(() => workflowPath(id), {
         method: "PUT", body: { ...workflowBody(input), remap: input.remap },
       }, (data) => WorkflowSchema.parse(data));
@@ -334,7 +332,7 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
       return request(() => workflowPath(id), { method: "DELETE" });
     },
     listProjects() {
-      return request("/api/projects", {}, (data) => ProjectListSchema.parse(data));
+      return request("/api/projects", {}, (data, headers) => ({ ...ProjectListSchema.parse(data), truncated: truncated(headers) }));
     },
     getProject(id) {
       return request(() => projectPath(id), {}, (data) => ProjectSchema.parse(data));
@@ -349,18 +347,16 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
       return request(() => projectPath(id), { method: "DELETE" });
     },
     previewProjectWorkflow(id, workflowId) {
-      // The server endpoint arrives in a later task.
       return request(() => `${projectPath(id)}/workflow-preview?workflow_id=${encodeURIComponent(workflowId ?? "")}`,
         {}, (data) => ProjectWorkflowPreviewSchema.parse(data));
     },
     updateProjectWorkflow(id, { workflowId, remap }) {
-      // The server endpoint arrives in a later task.
       return request(() => `${projectPath(id)}/workflow`, {
         method: "PUT", body: { workflow_id: workflowId, remap },
       }, (data) => ProjectSchema.parse(data));
     },
     listProjectResources(projectId) {
-      return request(() => resourcesPath(projectId), {}, (data) => ProjectResourceListSchema.parse(data));
+      return request(() => resourcesPath(projectId), {}, (data, headers) => ({ ...ProjectResourceListSchema.parse(data), truncated: truncated(headers) }));
     },
     addProjectResource(projectId, input) {
       return request(() => resourcesPath(projectId), {
@@ -434,7 +430,7 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
       return request(() => `${attachmentsPath}/${encodeURIComponent(id)}`, { method: "DELETE" });
     },
     listIssueAttachments(issueId) {
-      return request(() => `${issuePath(issueId)}/attachments`, {}, (data) => IssueAttachmentListSchema.parse(data));
+      return request(() => `${issuePath(issueId)}/attachments`, {}, (data, headers) => ({ ...IssueAttachmentListSchema.parse(data), truncated: truncated(headers) }));
     },
     listPins() {
       return request(pinsPath, {}, (data) => PinListSchema.parse(data));

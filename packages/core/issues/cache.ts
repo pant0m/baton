@@ -106,10 +106,6 @@ export function issueChangeFilters(
         queryKey: workPrefixes.projects(wsId),
         predicate: query => projectIds.has(String(query.queryKey[3])),
       },
-      {
-        queryKey: workPrefixes.projectWorkflowPreviews(wsId),
-        predicate: query => projectIds.has(String(query.queryKey[3])),
-      },
     );
   }
   return filters;

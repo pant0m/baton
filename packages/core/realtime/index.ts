@@ -1,4 +1,4 @@
 export { createRealtimeBatcher } from "./batcher";
 export { createRealtimeSocket, type RealtimeEvent, type RealtimeSocketOptions, type RealtimeStatus,
   type RealtimeTimers, type RealtimeWebSocket } from "./socket";
-export { applyRealtimeEvent, applyRealtimeEvents, resyncAfterReconnect } from "./sync";
+export { applyRealtimeEvents, resyncAfterReconnect } from "./sync";

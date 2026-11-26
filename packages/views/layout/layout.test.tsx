@@ -1,4 +1,4 @@
-import { ApiError, getCurrentWorkspaceId, getCurrentWorkspaceSlug } from "@baton/core";
+import { ApiError, getCurrentWorkspaceId } from "@baton/core";
 import { act, screen, waitFor } from "@testing-library/react";
 import { useState } from "react";
 import { expect, test, vi } from "vitest";
@@ -85,11 +85,9 @@ test("workspace guard sets and clears the current workspace", async () => {
     <AuthGuard><WorkspaceGuard slug={workspace.slug}>content</WorkspaceGuard></AuthGuard>, { cachedMe: me });
   await screen.findByText("content");
   expect(getCurrentWorkspaceId()).toBe(workspace.id);
-  expect(getCurrentWorkspaceSlug()).toBe(workspace.slug);
   expect(store.getState().slug).toBe(workspace.slug);
   unmount();
   expect(getCurrentWorkspaceId()).toBeNull();
-  expect(getCurrentWorkspaceSlug()).toBeNull();
 });
 
 test("workspace guard shows not-found for an unknown slug", async () => {

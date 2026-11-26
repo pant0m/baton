@@ -2,7 +2,7 @@
 import { MutationObserver, QueryClient, type QueryKey } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import {
-  ApiError, createApiClient, IssueSchema, ProjectSchema, WorkflowSchema, projectWorkflowPreviewQueryOptions,
+  ApiError, createApiClient, IssueSchema, ProjectSchema, WorkflowSchema,
   useAddProjectResourceMutation, useArchiveStatusMutation, useCreateProjectMutation, useCreateStatusMutation,
   useCreateWorkflowMutation, useDeleteProjectMutation, useDeleteWorkflowMutation, useRemoveProjectResourceMutation,
   useReorderStatusesMutation, useUpdateProjectMutation, useUpdateProjectResourceMutation, useUpdateProjectWorkflowMutation,
@@ -53,9 +53,6 @@ const keys = {
   project: workKeys.project(ws, "project"),
   otherProject: workKeys.project(ws, "other"),
   resources: workKeys.projectResources(ws, "project"),
-  preview: workKeys.projectWorkflowPreview(ws, "project", "custom"),
-  defaultPreview: workKeys.projectWorkflowPreview(ws, "project", null),
-  otherPreview: workKeys.projectWorkflowPreview(ws, "other", "custom"),
   issues: workKeys.issues(ws, {}),
   projectIssues: workKeys.issues(ws, { projectId: "project" }),
   unprojectedIssues: workKeys.issues(ws, { projectId: "none" }),
@@ -85,7 +82,6 @@ beforeEach(() => {
   for (const key of [keys.unprojectedIssues, workKeys.issues(ws, { projectId: "other" }), workKeys.issues("other", {})]) {
     client.setQueryData(key, { pages: [{ issues: [], nextCursor: null }], pageParams: [null] });
   }
-  for (const key of [keys.preview, keys.defaultPreview, keys.otherPreview]) client.setQueryData(key, { missing: [] });
   for (const key of [keys.resources, workKeys.projectResources(ws, "other")]) client.setQueryData(key, { resources: [] });
   client.setQueryData(workKeys.statuses("other"), { statuses: [] });
 });
@@ -163,7 +159,7 @@ test("deletes a project, removes its details and refreshes pins and affected iss
   await useDeleteProjectMutation(api, ws).mutateAsync("project");
   check();
   expectCache({
-    removed: [keys.project, keys.resources, keys.preview, keys.defaultPreview],
+    removed: [keys.project, keys.resources],
     invalidated: [keys.projects, keys.pins, ...affectedIssues, keys.unprojectedIssues],
   });
 });
@@ -235,7 +231,7 @@ test("creates a workflow, writes its detail and invalidates its list", async () 
   expect(client.getQueryData(detail)).toEqual(WorkflowSchema.parse(response));
 });
 
-test("replaces a workflow with remap and refreshes affected previews, projects and issues", async () => {
+test("replaces a workflow with remap and refreshes affected projects and issues", async () => {
   const response = { ...workflow, name: replacement.name, description: replacement.description };
   const { api, check } = hookRequest({ method: "PUT", path: "/workflows/custom", body: replacement, response });
   const expectCache = cacheChanges();
@@ -244,7 +240,7 @@ test("replaces a workflow with remap and refreshes affected previews, projects a
   expect(client.getQueryData(keys.workflow)).toEqual(WorkflowSchema.parse(response));
   expectCache({
     written: [keys.workflow],
-    invalidated: [keys.workflows, keys.projects, keys.project, keys.preview, keys.defaultPreview, keys.otherPreview, ...affectedIssues],
+    invalidated: [keys.workflows, keys.projects, keys.project, ...affectedIssues],
   });
 });
 
@@ -262,27 +258,15 @@ test("workflow replacement exposes steps_in_use details and leaves the cache int
   expectCache();
 });
 
-test("deletes a workflow, removes its detail and previews and invalidates its list", async () => {
+test("deletes a workflow, removes its detail and invalidates its list", async () => {
   const { api, check } = hookRequest({ method: "DELETE", path: "/workflows/custom" });
   const expectCache = cacheChanges();
   await useDeleteWorkflowMutation(api, ws).mutateAsync("custom");
   check();
-  expectCache({ removed: [keys.workflow, keys.preview, keys.otherPreview], invalidated: [keys.workflows] });
+  expectCache({ removed: [keys.workflow], invalidated: [keys.workflows] });
 });
 
-test("previews a project workflow and caches the result under the requested workflow only", async () => {
-  const { api, check } = hookRequest({
-    method: "GET", path: "/projects/project/workflow-preview?workflow_id=",
-    response: { missing: [{ status_key: "review", issue_count: 2 }] },
-  });
-  const expectCache = cacheChanges();
-  await client.fetchQuery({ ...projectWorkflowPreviewQueryOptions(api, ws, "project", null), staleTime: 0 });
-  check();
-  expectCache({ written: [keys.defaultPreview] });
-  expect(client.getQueryData(keys.defaultPreview)).toEqual({ missing: [{ statusKey: "review", issueCount: 2 }] });
-});
-
-test("switches a project's workflow and refreshes its previews and affected issues", async () => {
+test("switches a project's workflow and refreshes affected issues", async () => {
   const response = { ...project, workflow_id: "default", uses_default: true };
   const { api, check } = hookRequest({
     method: "PUT", path: "/projects/project/workflow", body: { workflow_id: null, remap }, response,
@@ -290,6 +274,6 @@ test("switches a project's workflow and refreshes its previews and affected issu
   const expectCache = cacheChanges();
   await useUpdateProjectWorkflowMutation(api, ws).mutateAsync({ id: "project", input: { workflowId: null, remap } });
   check();
-  expectCache({ written: [keys.project], invalidated: [keys.projects, keys.preview, keys.defaultPreview, ...affectedIssues] });
+  expectCache({ written: [keys.project], invalidated: [keys.projects, ...affectedIssues] });
   expect(client.getQueryData(keys.project)).toEqual(ProjectSchema.parse(response));
 });

@@ -2,7 +2,7 @@
 import { InfiniteQueryObserver, MutationObserver, QueryClient, QueryObserver, type QueryKey } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import {
-  applyRealtimeEvent, applyRealtimeEvents, boardColumnQueryOptions, commentsQueryOptions, CommentSchema, createApiClient, createRealtimeBatcher, createRealtimeSocket, IssueDetailSchema,
+  applyRealtimeEvents, boardColumnQueryOptions, commentsQueryOptions, CommentSchema, createApiClient, createRealtimeBatcher, createRealtimeSocket, IssueDetailSchema,
   issueQueryOptions,
   ProjectSchema, resyncAfterReconnect, useMoveIssueMutation, workKeys, type RealtimeEvent, type RealtimeStatus,
 } from "../index";
@@ -37,6 +37,10 @@ const comment = {
 };
 const event = (type: string, payload: Record<string, unknown>, workspace_id = ws): RealtimeEvent =>
   ({ type, payload, workspace_id, actor: null });
+
+function applyRealtimeEvent(client: QueryClient, wsId: string, incoming: RealtimeEvent) {
+  applyRealtimeEvents(client, wsId, [incoming]);
+}
 
 beforeEach(() => {
   client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, retry: false } } });

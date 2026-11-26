@@ -1,12 +1,11 @@
 // @vitest-environment node
-import { describe, expect, test, vi } from "vitest";
 import { z } from "zod";
+import { describe, expect, test, vi } from "vitest";
 import { createApiClient, type ApiClient } from "./client";
 import { ApiError } from "./errors";
 import {
   AccessTokenSchema,
   CreatedAccessTokenSchema,
-  parseWithFallback,
   SendCodeSchema,
   VerifyCodeSchema,
   WorkspaceSchema,
@@ -33,25 +32,6 @@ function clientWithResponse(response: Response) {
 }
 
 describe("response schemas", () => {
-  test("parseWithFallback returns parsed value when valid", () => {
-    const schema = z.object({ name: z.string() });
-    expect(parseWithFallback(schema, { name: "Baton" }, { name: "fallback" }, "test")).toEqual({
-      name: "Baton",
-    });
-  });
-
-  test("parseWithFallback returns fallback and warns once when invalid", () => {
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
-    const schema = z.object({ name: z.string() });
-
-    expect(parseWithFallback(schema, { name: 42 }, { name: "fallback" }, "test context")).toEqual({
-      name: "fallback",
-    });
-    expect(warn).toHaveBeenCalledTimes(1);
-    expect(warn.mock.calls[0]?.[0]).toContain("test context");
-    warn.mockRestore();
-  });
-
   test.each([["admin", "admin"], ["future-role", "member"]])(
     "workspace role %s parses as %s",
     (role, expected) => {

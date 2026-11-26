@@ -28,6 +28,7 @@ export function AttachmentList({ issueId, apiBase }: { issueId: string; apiBase:
   return <section aria-label={t("issueAttachments")} className="grid gap-2 border-t border-divider pt-5">
     <h2 className="font-semibold">{t("issueAttachments")}</h2>
     <LoadFeedback queries={[query]} />
+    {query.data?.truncated && <p className="text-caption text-muted">{t("issueFilesTruncated")}</p>}
     {query.data && (query.data.attachments.length
       ? <AttachmentLinks files={query.data.attachments} apiBase={apiBase} />
       : <p className="text-muted">{t("issueFilesEmpty")}</p>)}

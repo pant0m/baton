@@ -74,11 +74,12 @@ function literalFootnotes(node: MarkdownNode, source: string) {
 
 const SmallHeading = ({ children }: { children?: ReactNode }) => <h6 className="font-semibold">{children}</h6>;
 
-export function Markdown({ source, slug, members, membersReady = true, apiBase = "" }: {
+export function Markdown({ source, slug, members, membersReady = true, membersTruncated = false, apiBase = "" }: {
   source: string;
   slug: string;
   members: readonly Member[];
   membersReady?: boolean;
+  membersTruncated?: boolean;
   apiBase?: string;
 }) {
   const components: Components = {
@@ -100,10 +101,10 @@ export function Markdown({ source, slug, members, membersReady = true, apiBase =
       const label = node ? plainText(node) : "";
       if (kind === "issue") return <NavigationLink href={paths.issue(slug, id)}>{label}</NavigationLink>;
       const member = members.find(person => person.userId.toLowerCase() === id);
-      const former = membersReady && !member;
+      const former = membersReady && !membersTruncated && !member;
       const style = member ? "bg-info-surface" : former ? "bg-canvas text-muted" : "border border-divider text-muted";
       return <span className={`rounded-control px-1.5 ${style}`} title={former ? t("workflowFormerMember") : undefined}>
-        {member ? `@${member.name}` : label}
+        {member ? `@${member.name}` : membersTruncated ? t("issueMemberUnavailable") : label}
       </span>;
     },
     img: ({ src, alt }) => {

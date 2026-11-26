@@ -56,3 +56,5 @@ export function addProjectResourceBody(input: AddProjectResourceInput) {
     },
   };
 }
+
+export type ProjectResourceList = z.infer<typeof ProjectResourceListSchema> & { truncated: boolean };

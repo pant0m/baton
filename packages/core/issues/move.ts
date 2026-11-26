@@ -71,10 +71,6 @@ export function deferIssueListInvalidation(client: QueryClient, wsId: string, fi
   return true;
 }
 
-export function invalidateAfterMoves(client: QueryClient, wsId: string, filters: QueryFilters): void {
-  if (!deferIssueListInvalidation(client, wsId, filters)) void invalidateWithFreshRead(client, filters);
-}
-
 function columnLists(client: QueryClient, wsId: string) {
   return issueLists(client, wsId).filter(({ filters }) => columnStatus(filters) !== undefined);
 }

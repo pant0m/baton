@@ -14,11 +14,12 @@ const handlerLabels = {
   unknown: "workflowUnknownHandler",
 } as const;
 
-export function WorkflowStepFields({ step, name, fixed, members, targets, statusName, defaultNextLabel, error, change }: {
+export function WorkflowStepFields({ step, name, fixed, members, membersTruncated, targets, statusName, defaultNextLabel, error, change }: {
   step: Step;
   name: string;
   fixed: "head" | "tail" | undefined;
   members: readonly Member[];
+  membersTruncated?: boolean;
   targets: readonly Option[];
   statusName: (key: string) => string;
   defaultNextLabel: string;
@@ -63,7 +64,7 @@ export function WorkflowStepFields({ step, name, fixed, members, targets, status
               }}>
                 <option value="">{t("workflowNoHandoff")}</option>
                 {type === "member" && id && !members.some(member => member.userId === id) &&
-                  <option value={id}>{t("workflowFormerMember")}</option>}
+                  <option value={id}>{t(membersTruncated ? "issueMemberUnavailable" : "workflowFormerMember")}</option>}
                 {members.map(member => <option key={member.userId} value={member.userId}>{member.name} · {member.email}</option>)}
               </Select>}
             </Field>
@@ -94,8 +95,8 @@ export function HandlerText({ label, instructions }: { label: string; instructio
   </dl>;
 }
 
-export function handlerLabel({ type, id }: Step["handler"], members: readonly Member[]) {
+export function handlerLabel({ type, id }: Step["handler"], members: readonly Member[], membersTruncated = false) {
   if (type === "none") return t("workflowNoHandoff");
-  if (type === "member") return members.find(member => member.userId === id)?.name ?? t("workflowFormerMember");
+  if (type === "member") return members.find(member => member.userId === id)?.name ?? t(membersTruncated ? "issueMemberUnavailable" : "workflowFormerMember");
   return t(handlerLabels[type]);
 }

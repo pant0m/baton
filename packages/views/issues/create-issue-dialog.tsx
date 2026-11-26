@@ -1,5 +1,5 @@
 import {
-  ApiError, applicableSteps, handoffTarget, useCreateIssueMutation, type CreateIssueInput, type Member, type Project, type Workflow,
+  ApiError, applicableSteps, handoffTarget, useCreateIssueMutation, type CreateIssueInput, type Member, type ProjectListItem, type Workflow,
 } from "@baton/core";
 import { Button, Callout, Dialog, Field, Input, Select, Textarea } from "@baton/ui";
 import { useState, type FormEvent } from "react";
@@ -10,12 +10,13 @@ import { useApi } from "../platform/api-context";
 import { issuePriorityLabel, priorities } from "./issue-priority";
 import { memberName } from "./issue-card";
 
-export function CreateIssueDialog({ initialProjectId, fixedProject, projects, workflows, members, statusName, onClose }: {
+export function CreateIssueDialog({ initialProjectId, fixedProject, projects, workflows, members, membersTruncated, statusName, onClose }: {
   initialProjectId?: string;
-  fixedProject?: Project;
-  projects: readonly Project[];
+  fixedProject?: ProjectListItem;
+  projects: readonly ProjectListItem[];
   workflows?: readonly Workflow[];
   members?: readonly Member[];
+  membersTruncated?: boolean;
   statusName: (key: string) => string;
   onClose: () => void;
 }) {
@@ -37,7 +38,7 @@ export function CreateIssueDialog({ initialProjectId, fixedProject, projects, wo
   const assignee = member === "none" ? null : member ? { type: "member" as const, id: member } : undefined;
   const subject = { projectId: chosenProject ?? null, project };
   const steps = applicableSteps(subject, workflows);
-  const memberIds = members && new Set(members.map(item => item.userId));
+  const memberIds = members && !membersTruncated ? new Set(members.map(item => item.userId)) : undefined;
   const handler = handoffTarget({ ...subject, statusKey: "" }, statusKey || "todo", steps, {
     memberIds, setsAssignee: !!member,
   });
@@ -115,7 +116,7 @@ export function CreateIssueDialog({ initialProjectId, fixedProject, projects, wo
           </Select>}</Field>
         </div>
         <div aria-live="polite">
-          {handler && <p className="text-caption text-muted">{format(t("issueHandoffCreate"), { member: members ? memberName(handler.id, members) : t("issueConfiguredHandler") })}</p>}
+          {handler && <p className="text-caption text-muted">{format(t("issueHandoffCreate"), { member: members ? memberName(handler.id, members, membersTruncated) : t("issueConfiguredHandler") })}</p>}
         </div>
         <Field label={t("issueParent")} error={errors.parent}>{props => <Input {...props} value={parent}
           onChange={event => {

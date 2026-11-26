@@ -1,5 +1,5 @@
 import { queryOptions, useMutation, useQueryClient } from "@tanstack/react-query";
-import type { ApiClient, CreateTokenInput } from "../api/client";
+import type { ApiClient } from "../api/client";
 
 export const tokenKeys = {
   all: ["tokens"] as const,
@@ -18,10 +18,6 @@ function useTokenInvalidatingMutation<TInput, TData>(mutationFn: (input: TInput)
     mutationFn,
     onSuccess: () => queryClient.invalidateQueries({ queryKey: tokenKeys.all }),
   });
-}
-
-export function useCreateTokenMutation(api: ApiClient) {
-  return useTokenInvalidatingMutation((input: CreateTokenInput) => api.createToken(input));
 }
 
 export function useRevokeTokenMutation(api: ApiClient) {

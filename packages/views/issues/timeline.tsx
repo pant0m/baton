@@ -1,6 +1,6 @@
 import {
   activitiesQueryOptions, commentsQueryOptions, issueQueryOptions,
-  type Activity, type Member, type Project, type Status,
+  type Activity, type Member, type ProjectListItem, type Status,
 } from "@baton/core";
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { useId } from "react";
@@ -14,10 +14,10 @@ import { buildTimeline } from "./build-timeline";
 import { CommentThread, NewComment } from "./comment-thread";
 import { actorLabel, IssueTime } from "./issue-display";
 
-type Names = { members: readonly Member[]; membersReady: boolean; statuses: readonly Status[]; projects: readonly Project[] };
+type Names = { members: readonly Member[]; membersReady: boolean; membersTruncated?: boolean; statuses: readonly Status[]; projects: readonly ProjectListItem[] };
 
-function activityMessage(activity: Activity, { members, statuses, projects }: Names, parent: (id: string) => string) {
-  const actor = actorLabel(activity.actor, members);
+function activityMessage(activity: Activity, { members, membersTruncated, statuses, projects }: Names, parent: (id: string) => string) {
+  const actor = actorLabel(activity.actor, members, membersTruncated);
   const unset = t("projectUnset");
   const status = (key: string) => statusLabel(statuses.find(item => item.key === key) ?? key);
   const project = (id: string | null) => id ? projects.find(item => item.id === id)?.name ?? t("issueUnknownProject") : unset;
@@ -35,12 +35,12 @@ function activityMessage(activity: Activity, { members, statuses, projects }: Na
       const automatic = reason ? reasons[reason] : "";
       return format(t(automatic ? "issueAutomaticStatusChange" : "issueActivityStatus"), {
         actor, from: status(from), to: status(to),
-        handoff: handoff ? format(t("issueActivityHandoff"), { member: actorLabel(handoff, members) }) : "",
+        handoff: handoff ? format(t("issueActivityHandoff"), { member: actorLabel(handoff, members, membersTruncated) }) : "",
         reason: format(automatic, { actor }),
       });
     }
     case "assignee_changed": return format(t("issueActivityAssignee"), { actor,
-      from: actorLabel(activity.details.from, members), to: actorLabel(activity.details.to, members) });
+      from: actorLabel(activity.details.from, members, membersTruncated), to: actorLabel(activity.details.to, members, membersTruncated) });
     case "priority_changed": return format(t("issueActivityPriority"), { actor,
       from: projectPriorityLabel(activity.details.from), to: projectPriorityLabel(activity.details.to) });
     case "title_changed": return format(t("issueActivityTitle"), { actor, ...activity.details });
@@ -81,7 +81,8 @@ export function Timeline({ issueId, apiBase, ...names }: Names & { issueId: stri
   const activities = useQuery(activitiesQueryOptions(api, id, issueId));
   const timeline = buildTimeline(comments.data ?? { comments: [], truncated: false },
     activities.data ?? { activities: [], truncated: false });
-  const context = { issueId, apiBase, members: names.members, membersReady: names.membersReady };
+  const context = { issueId, apiBase, members: names.members, membersReady: names.membersReady,
+    membersTruncated: names.membersTruncated };
   return <section aria-labelledby={heading} className="grid min-w-0 gap-4 border-t border-divider pt-5">
     <h2 id={heading} className="text-heading font-semibold">{t("issueActivityHeading")}</h2>
     <LoadFeedback queries={[comments, activities]} />

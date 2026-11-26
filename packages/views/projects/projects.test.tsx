@@ -3,7 +3,7 @@ import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import { expect, test } from "vitest";
 import { format, t } from "../i18n";
 import { failure } from "../settings/settings-test-support";
-import { click, expectFieldError, fill, workspace } from "../test-support";
+import { click, expectFieldError, fill, me, workspace } from "../test-support";
 import { ProjectPage } from "./project-page";
 import { ProjectsPage } from "./projects-page";
 import { mountProject, previewPath, project, projectPath, projectsPath, repository, resourcesPath } from "./project-test-support";
@@ -254,4 +254,40 @@ test("server project name validation uses the generic field message", async () =
   await screen.findByText(t("errorValidation"));
   expectFieldError(t("projectName"), t("errorValidation"));
   expect(writes).toEqual([{ path: projectPath, method: "PATCH", body: { name: "Orion" } }]);
+});
+
+test.each([
+  { role: "owner", actor: "other", lead: "other", allowed: true },
+  { role: "admin", actor: "other", lead: "other", allowed: true },
+  { role: "member", actor: me.user.id, lead: "other", allowed: true },
+  { role: "member", actor: "other", lead: me.user.id, allowed: true },
+  { role: "member", actor: "other", lead: "other", allowed: false },
+] as const)("project lead control follows the write rule ($role, $actor, $lead)", async ({ role, actor, lead, allowed }) => {
+  mountProject(<ProjectPage id={project.id} />, path => path === projectPath ? Response.json({
+    ...project, creator: { type: "member", id: actor }, lead: { type: "member", id: lead },
+  }) : undefined, role);
+  await screen.findByRole("heading", { name: project.name });
+  await waitFor(() => expect(screen.getByRole("button", { name: t("projectEdit") })).toHaveProperty("disabled", false));
+  click(t("projectEdit"));
+  expect(!!within(screen.getByRole("dialog")).queryByLabelText(t("projectLead"))).toBe(allowed);
+});
+
+test("a plain member can choose a lead on project create", async () => {
+  mountProject(<ProjectsPage />, undefined, "member");
+  await screen.findByText("Alice");
+  click(t("projectCreate"));
+  expect(within(screen.getByRole("dialog")).getByLabelText(t("projectLead"))).toBeTruthy();
+});
+
+test("project and resource panels display truncation and truncated membership uses a neutral lead label", async () => {
+  const headers = { "X-Baton-Truncated": "true" };
+  mountProject(<><ProjectsPage /><ProjectPage id={project.id} /></>, path => {
+    if (path === "/api/members") return Response.json({ members: [] }, { headers });
+    if (path === projectsPath) return Response.json({ projects: [project] }, { headers });
+    if (path === resourcesPath) return Response.json({ resources: [repository] }, { headers });
+  });
+  await screen.findByText(t("projectsTruncated"));
+  await screen.findByText(t("projectResourcesTruncated"));
+  expect(screen.queryByText(t("workflowFormerMember"))).toBeNull();
+  expect(within(screen.getByRole("row", { name: /Atlas/ })).getByText(t("issueMemberUnavailable"))).toBeTruthy();
 });

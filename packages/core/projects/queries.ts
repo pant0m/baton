@@ -13,10 +13,3 @@ export function projectQueryOptions(api: ApiClient, wsId: string, id: string) {
 export function projectResourcesQueryOptions(api: ApiClient, wsId: string, projectId: string) {
   return queryOptions({ queryKey: workKeys.projectResources(wsId, projectId), queryFn: () => api.listProjectResources(projectId) });
 }
-
-export function projectWorkflowPreviewQueryOptions(api: ApiClient, wsId: string, projectId: string, workflowId: string | null) {
-  return queryOptions({
-    queryKey: workKeys.projectWorkflowPreview(wsId, projectId, workflowId),
-    queryFn: () => api.previewProjectWorkflow(projectId, workflowId),
-  });
-}

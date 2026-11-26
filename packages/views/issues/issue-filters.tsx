@@ -1,4 +1,4 @@
-import type { IssueViewFilters, Member, Project } from "@baton/core";
+import type { IssueViewFilters, Member, ProjectListItem } from "@baton/core";
 import { Button, Field, Input, Menu, Select } from "@baton/ui";
 import { t } from "../i18n";
 import { issuePriorityLabel, priorities } from "./issue-priority";
@@ -6,7 +6,7 @@ import { issuePriorityLabel, priorities } from "./issue-priority";
 export function IssueFilters({ filters, projectId, projects, members, statusKeys, statusName, onChange }: {
   filters: IssueViewFilters;
   projectId?: string;
-  projects: readonly Project[];
+  projects: readonly ProjectListItem[];
   members: readonly Member[];
   statusKeys: readonly string[];
   statusName: (key: string) => string;

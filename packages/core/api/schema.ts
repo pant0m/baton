@@ -1,19 +1,5 @@
 import { z } from "zod";
 
-export function parseWithFallback<T>(
-  schema: z.ZodType<T>,
-  data: unknown,
-  fallback: T,
-  context: string,
-): T {
-  const result = schema.safeParse(data);
-  if (result.success) {
-    return result.data;
-  }
-  console.warn(`Unable to parse ${context}`, result.error);
-  return fallback;
-}
-
 const nullableDateTime = z.iso.datetime({ offset: true }).nullable();
 
 export const UserSchema = z.object({

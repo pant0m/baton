@@ -60,6 +60,7 @@ function ProjectContent({ project, board, remove, deleting }: {
   const canAdminister = workspace.role === "owner" || workspace.role === "admin";
   const canSwitch = canAdminister || (project.lead?.type === "member" && project.lead.id === me.user.id);
   const canDelete = canAdminister || (project.creator.type === "member" && project.creator.id === me.user.id);
+  const canChangeLead = canSwitch || canDelete;
   const { done, total, cancelled, percent } = project.progress;
   const close = () => setDialog(undefined);
 
@@ -83,7 +84,7 @@ function ProjectContent({ project, board, remove, deleting }: {
           <div><dt className="text-caption text-muted">{t("projectPriority")}</dt><dd>{projectPriorityLabel(project.priority)}</dd></div>
           {members.data && <div>
             <dt className="text-caption text-muted">{t("projectLead")}</dt>
-            <dd className="wrap-anywhere">{projectLeadLabel(project.lead, members.data.members)}</dd>
+            <dd className="wrap-anywhere">{projectLeadLabel(project.lead, members.data.members, members.data.truncated)}</dd>
           </div>}
           <div><dt className="text-caption text-muted">{t("projectStartDate")}</dt><dd><ProjectDate value={project.startDate} /></dd></div>
           <div><dt className="text-caption text-muted">{t("projectTargetDate")}</dt><dd><ProjectDate value={project.targetDate} /></dd></div>
@@ -110,6 +111,7 @@ function ProjectContent({ project, board, remove, deleting }: {
       <ResourcesPanel projectId={project.id} deleting={deleting} />
       {board}
       {dialog === "edit" && members.data && <ProjectForm project={project} members={members.data.members}
+        membersTruncated={members.data.truncated} canChangeLead={canChangeLead}
         pending={update.isPending} onClose={close} onSave={input => update.mutateAsync({ id: project.id, input })} />}
       {dialog === "delete" && canDelete && <ConfirmDialog title={t("projectConfirmDelete")} cancelLabel={t("cancel")}
         pending={remove.isPending} error={remove.isError ? errorMessage(remove.error) : undefined}

@@ -2,15 +2,13 @@
 import { expect, test } from "vitest";
 import { createLastWorkspaceStore } from "./last-workspace-store";
 import { createMemoryStorage } from "./storage";
-import { getCurrentWorkspaceId, getCurrentWorkspaceSlug, setCurrentWorkspace } from "./workspace";
+import { getCurrentWorkspaceId, setCurrentWorkspace } from "./workspace";
 
 test("current workspace mirror round-trips and clears", () => {
   setCurrentWorkspace("acme", "workspace-1");
-  expect(getCurrentWorkspaceSlug()).toBe("acme");
   expect(getCurrentWorkspaceId()).toBe("workspace-1");
 
   setCurrentWorkspace(null, null);
-  expect(getCurrentWorkspaceSlug()).toBeNull();
   expect(getCurrentWorkspaceId()).toBeNull();
 });
 

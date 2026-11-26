@@ -1,7 +1,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import type { ApiClient } from "../api/client";
 import { refreshProjectIssues } from "../issues/cache";
-import type { Project } from "../projects/schema";
+import type { Project, ProjectList } from "../projects/schema";
 import { workKeys, workPrefixes } from "../workspace/work-keys";
 import type { CreateWorkflowInput, UpdateWorkflowInput } from "./schema";
 
@@ -24,15 +24,9 @@ export function useUpdateWorkflowMutation(api: ApiClient, wsId: string) {
       const key = workKeys.workflow(wsId, workflow.id);
       await client.cancelQueries({ queryKey: key, exact: true });
       client.setQueryData(key, workflow);
-      const invalidations = [
-        client.invalidateQueries({ queryKey: workKeys.workflows(wsId) }),
-        client.invalidateQueries({
-          queryKey: workPrefixes.projectWorkflowPreviews(wsId),
-          predicate: ({ queryKey }) => queryKey[4] === workflow.id,
-        }),
-      ];
+      const invalidations = [client.invalidateQueries({ queryKey: workKeys.workflows(wsId) })];
       if (input.remap && Object.keys(input.remap).length) {
-        const list = client.getQueryData<{ projects: Project[] }>(workKeys.projects(wsId));
+        const list = client.getQueryData<ProjectList>(workKeys.projects(wsId));
         const affectsProject = (id: string) => {
           const project = client.getQueryData<Project>(workKeys.project(wsId, id)) ?? list?.projects.find(entry => entry.id === id);
           return !project || project.workflowId === workflow.id;
@@ -42,10 +36,6 @@ export function useUpdateWorkflowMutation(api: ApiClient, wsId: string) {
           client.invalidateQueries({ queryKey: workKeys.projects(wsId) }),
           client.invalidateQueries({
             queryKey: workPrefixes.projects(wsId),
-            predicate: ({ queryKey }) => affectsProject(String(queryKey[3])),
-          }),
-          client.invalidateQueries({
-            queryKey: workPrefixes.projectWorkflowPreviews(wsId),
             predicate: ({ queryKey }) => affectsProject(String(queryKey[3])),
           }),
         );
@@ -61,10 +51,6 @@ export function useDeleteWorkflowMutation(api: ApiClient, wsId: string) {
     mutationFn: (id: string) => api.deleteWorkflow(id),
     onSuccess: async (_, id) => {
       client.removeQueries({ queryKey: workKeys.workflow(wsId, id), exact: true });
-      client.removeQueries({
-        queryKey: workPrefixes.projectWorkflowPreviews(wsId),
-        predicate: ({ queryKey }) => queryKey[4] === id,
-      });
       await client.invalidateQueries({ queryKey: workKeys.workflows(wsId) });
     },
   });

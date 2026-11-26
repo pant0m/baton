@@ -34,6 +34,7 @@ export function ResourcesPanel({ projectId, deleting = false }: { projectId: str
         <Button variant="ghost" onClick={() => setDialog({ type: "add" })}>{t("projectAddRepository")}</Button>
       </div>
       <LoadFeedback queries={[query]} />
+      {query.data?.truncated && <p className="text-caption text-muted">{t("projectResourcesTruncated")}</p>}
       {resources?.length === 0 && <p className="text-muted">{t("projectResourcesEmpty")}</p>}
       {!!resources?.length && (
         <ul className="divide-y divide-divider rounded-panel border border-divider bg-surface px-4">

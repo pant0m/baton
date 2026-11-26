@@ -27,7 +27,6 @@ function IssueActions({ issue, onDeleting, onDeleted }: {
   const api = useApi();
   const { id, role } = useWorkspace();
   const { me } = useAuth();
-  const cache = useQueryClient();
   const pins = useQuery(pinsQueryOptions(api, id));
   const createPin = useCreatePinMutation(api, id);
   const deletePin = useDeletePinMutation(api, id);
@@ -63,7 +62,6 @@ function IssueActions({ issue, onDeleting, onDeleted }: {
         remove.mutate(issue.id, {
           onError: () => onDeleting(false),
           onSuccess: () => {
-            void cache.invalidateQueries({ queryKey: workKeys.pins(id), exact: true });
             onDeleted();
           },
         });
@@ -86,6 +84,7 @@ function IssueDetailView({ issue, routeRef, apiBase, onDeleting, onDeleted }: {
   const references = {
     statuses: statuses.data?.statuses ?? [],
     members: members.data?.members ?? [],
+    membersTruncated: members.data?.truncated,
     projects: projects.data?.projects ?? [],
   };
   const update = useUpdateIssueMutation(api, id);
@@ -127,7 +126,7 @@ function IssueDetailView({ issue, routeRef, apiBase, onDeleting, onDeleted }: {
     <div className="grid gap-7 xl:grid-cols-[minmax(0,1fr)_17rem]">
       <div className="grid min-w-0 content-start gap-6">
         <IssueTitle issue={issue} save={save} discard={discard} />
-        <DescriptionEditor issue={issue} members={references.members} membersReady={!!members.data} apiBase={apiBase} refetch={refetch}
+        <DescriptionEditor issue={issue} members={references.members} membersTruncated={references.membersTruncated} membersReady={!!members.data} apiBase={apiBase} refetch={refetch}
           save={({ description, revision, removed, uploaded, overwrite }) => save(async cached => {
             const current = overwrite ? await refetch() : cached;
             const retained = current.attachments.filter(file => !removed.includes(file.id)).map(file => file.id);

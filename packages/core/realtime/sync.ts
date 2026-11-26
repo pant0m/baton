@@ -13,10 +13,6 @@ const commentDeleteSchema = issueRefSchema.extend({ id: z.string(), placeholder:
 const projectRefSchema = z.object({ project_id: z.string() });
 const positionChangeSchema = z.object({ status_key: z.string() });
 
-export function applyRealtimeEvent(client: QueryClient, wsId: string, event: RealtimeEvent): void {
-  applyRealtimeEvents(client, wsId, [event]);
-}
-
 export function applyRealtimeEvents(client: QueryClient, wsId: string, events: readonly RealtimeEvent[]): void {
   const byKey = new Map<string, QueryFilters>();
   const detailIds = new Set<string>();

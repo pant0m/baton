@@ -30,6 +30,7 @@ export function ProjectsPage() {
         <Button disabled={!members} onClick={() => setCreating(true)}>{t("projectCreate")}</Button>
       </header>
       <LoadFeedback queries={[projectsQuery, membersQuery]} />
+      {projectsQuery.data?.truncated && <p className="text-caption text-muted">{t("projectsTruncated")}</p>}
       {projects?.length === 0 && <p className="rounded-panel border border-divider bg-surface p-6 text-muted">{t("projectEmpty")}</p>}
       {!!projects?.length && (
         <div className="overflow-x-auto rounded-panel border border-divider bg-surface">
@@ -51,7 +52,7 @@ export function ProjectsPage() {
                     </div>
                   </th>
                   <td className="px-4 py-3 whitespace-nowrap"><Badge>{projectStatusLabel(project.status)}</Badge></td>
-                  <td className="px-4 py-3 wrap-anywhere">{members ? projectLeadLabel(project.lead, members) : null}</td>
+                  <td className="px-4 py-3 wrap-anywhere">{members ? projectLeadLabel(project.lead, members, membersQuery.data?.truncated) : null}</td>
                   <td className="px-4 py-3 text-caption whitespace-nowrap tabular-nums">
                     <div className="grid gap-1">
                       <ProjectProgressBar project={project} />

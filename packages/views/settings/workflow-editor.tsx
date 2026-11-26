@@ -70,7 +70,7 @@ function WorkflowEditorContent({ id }: { id?: string }) {
       {canRead ? <LoadFeedback queries={queries} pending={!workflowReady} /> :
         <Callout tone="warning" role="alert">{t("errorForbidden")}</Callout>}
       {ready && (canWrite ?
-        <WorkflowForm workflow={flow} library={library} members={members.data?.members ?? []}
+        <WorkflowForm workflow={flow} library={library} members={members.data?.members ?? []} membersTruncated={members.data?.truncated}
           refetchWorkflow={workflow.refetch} refreshingWorkflow={workflow.isFetching} /> :
         flow && <>
           {memberNamesUnavailable && <div className="flex flex-wrap items-center gap-2 text-caption text-muted">
@@ -79,16 +79,17 @@ function WorkflowEditorContent({ id }: { id?: string }) {
               {t("retry")}
             </Button>
           </div>}
-          <ReadonlyWorkflow workflow={flow} library={library} members={members.data?.members ?? []} />
+          <ReadonlyWorkflow workflow={flow} library={library} members={members.data?.members ?? []} membersTruncated={members.data?.truncated} />
         </>)}
     </section>
   );
 }
 
-function ReadonlyWorkflow({ workflow, library, members }: {
+function ReadonlyWorkflow({ workflow, library, members, membersTruncated }: {
   workflow: Workflow;
   library: ReadonlyMap<string, Status>;
   members: readonly Member[];
+  membersTruncated?: boolean;
 }) {
   const statusName = (key: string) => statusLabel(library.get(key) ?? key);
   return (
@@ -107,7 +108,7 @@ function ReadonlyWorkflow({ workflow, library, members }: {
             {[...workflow.steps].sort((a, b) => a.position - b.position).map(step => (
               <li className="grid gap-2 py-3" key={step.statusKey}>
                 <h3 className="font-medium">{statusName(step.statusKey)}</h3>
-                <HandlerText label={handlerLabel(step.handler, members)} instructions={step.instructions} />
+                <HandlerText label={handlerLabel(step.handler, members, membersTruncated)} instructions={step.instructions} />
                 <dl className="grid gap-1 text-caption">
                   <div className="flex flex-wrap gap-2">
                     <dt className="text-muted">{t("workflowNext")}</dt>
@@ -178,10 +179,11 @@ function workflowErrors(cause: unknown, steps: readonly WorkflowStepInput[], mem
   return matching.length === 1 ? [{ ...error, statusKey: matching[0]?.statusKey }] : [listError];
 }
 
-function WorkflowForm({ workflow, library, members, refetchWorkflow, refreshingWorkflow }: {
+function WorkflowForm({ workflow, library, members, membersTruncated, refetchWorkflow, refreshingWorkflow }: {
   workflow?: Workflow;
   library: ReadonlyMap<string, Status>;
   members: readonly Member[];
+  membersTruncated?: boolean;
   refetchWorkflow: () => Promise<unknown>;
   refreshingWorkflow: boolean;
 }) {
@@ -301,7 +303,7 @@ function WorkflowForm({ workflow, library, members, refetchWorkflow, refreshingW
                       const next = effectiveNext(defaultSteps, step.statusKey, categories);
                       return (
                         <fieldset disabled={pending} className="min-w-0">
-                          <WorkflowStepFields step={step} name={label} fixed={fixedWorkflowStep(step.statusKey)} members={members}
+                          <WorkflowStepFields step={step} name={label} fixed={fixedWorkflowStep(step.statusKey)} members={members} membersTruncated={membersTruncated}
                             targets={targets.filter(option => option.value !== step.statusKey)} statusName={statusName}
                             defaultNextLabel={next ? format(t("workflowDefaultNext"), { name: statusName(next) }) :
                               t("workflowDefaultNoNext")}

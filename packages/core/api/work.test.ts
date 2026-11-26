@@ -82,9 +82,10 @@ test("resource lists preserve unknown kinds and modes and normalize missing repo
       { ...resource, id: "malformed", ref: null },
       resource,
     ],
-  }));
+  }, { headers: { "X-Baton-Truncated": "true" } }));
   const api = createApiClient({ baseUrl: "https://baton.test", fetch });
-  const { resources } = await api.listProjectResources("project");
+  const { resources, truncated } = await api.listProjectResources("project");
+  expect(truncated).toBe(true);
   expect(resources.map(({ id, kind, ref }) => ({ id, kind, ref }))).toEqual([
     { id: "future", kind: "unknown", ref: opaque },
     { id: "new-mode", kind: "local_directory", ref: { machineId: "mac", path: "/src", mode: "unknown" } },
@@ -253,4 +254,19 @@ test.each([
   expect(error).toBeInstanceOf(ApiError);
   expect(error).toMatchObject({ code, status: 409, message: "Server message", details,
     field: "field" in extra ? extra.field : undefined });
+});
+
+test("project list accepts lean rows, strips descriptions, and reads truncation", async () => {
+  const { description, ...item } = project;
+  const api = createApiClient({ baseUrl: "https://baton.test", fetch: async input =>
+    String(input).endsWith("/projects") ? Response.json({ projects: [item, project] }, {
+      headers: { "X-Baton-Truncated": "true" },
+    }) : Response.json(project),
+  });
+  const result = await api.listProjects();
+  expectTypeOf<"description">().not.toExtend<keyof typeof result.projects[number]>();
+  expect(result.truncated).toBe(true);
+  expect(result.projects).toHaveLength(2);
+  for (const row of result.projects) expect(row).not.toHaveProperty("description");
+  expect((await api.getProject(project.id)).description).toBe(description);
 });
