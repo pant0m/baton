@@ -2,3 +2,5 @@ export { IssueSchema, IssueListSchema, IssueChildrenSchema, MovedIssueSchema } f
 export type { Issue, IssueList, IssueChildren, MovedIssue, CreateIssueInput, UpdateIssueInput, MoveIssueInput, IssueListFilters, ListIssuesInput } from "./schema";
 export * from "./queries";
 export * from "./mutations";
+export * from "./workflow-rules";
+export * from "./position";

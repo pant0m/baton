@@ -1,0 +1,112 @@
+// @vitest-environment node
+import { expect, test } from "vitest";
+import { applicableSteps, canMoveTo, effectiveNext, handoffTarget, normalizeSteps, slotNeighbours, type Workflow, type WorkflowStep } from "../index";
+
+const categories = {
+  custom_closed: "closed", custom_done: "done", done: "done", cancelled: "closed",
+} as const;
+
+const keys = ["backlog", "todo", "in_progress", "in_review", "custom_closed", "blocked", "custom_done", "done", "cancelled"];
+const steps = keys.map(statusKey => ({ statusKey }));
+
+// Same inputs and outcomes as TestDefaultNext in server/internal/service/workflow_rules_test.go.
+test.each([
+  ["backlog", "todo"],
+  ["todo", "in_progress"],
+  ["in_progress", "in_review"],
+  ["in_review", "custom_done"],
+  ["blocked", "custom_done"],
+  ["done", null],
+  ["cancelled", null],
+  ["custom_closed", null],
+  ["custom_done", null],
+  ["missing", null],
+])("effectiveNext resolves %s to %s", (key, next) => {
+  expect(effectiveNext(steps, key, categories)).toBe(next);
+});
+
+test("explicit next targets take precedence, including on terminal steps", () => {
+  expect(effectiveNext([{ statusKey: "done", nextStatusKey: "todo" }, { statusKey: "todo" }], "done", categories)).toBe("todo");
+  expect(effectiveNext([{ statusKey: "todo" }], "todo", categories)).toBeNull();
+});
+
+test.each([
+  {
+    input: ["done", "review", "todo", "cancelled", "backlog", "blocked", "in_progress"],
+    ordered: ["backlog", "todo", "review", "in_progress", "blocked", "done", "cancelled"],
+    next: ["todo", "review", "in_progress", "done", "done", null, null],
+  },
+  {
+    input: ["cancelled", "done", "review", "todo"],
+    ordered: ["todo", "review", "done", "cancelled"],
+    next: ["review", "done", null, null],
+  },
+])("normalizeSteps fixes custom workflow positions and recalculates the preview", ({ input, ordered, next }) => {
+  const draft = input.map(statusKey => Object.freeze({ statusKey, position: 42, effectiveNextStatusKey: "old" }));
+  const result = normalizeSteps(Object.freeze(draft), categories);
+  expect(result.map(step => step.statusKey)).toEqual(ordered);
+  expect(result.map(step => step.position)).toEqual(ordered.map((_, index) => index));
+  expect(result.map(step => step.effectiveNextStatusKey)).toEqual(next);
+  expect(draft.map(step => step.statusKey)).toEqual(input);
+  expect(draft.every(step => step.position === 42 && step.effectiveNextStatusKey === "old")).toBe(true);
+});
+
+function step(statusKey: string, handler: WorkflowStep["handler"] = { type: "none", id: null }): WorkflowStep {
+  return { statusKey, position: 0, handler, instructions: "", nextStatusKey: null, backStatusKey: null, effectiveNextStatusKey: null };
+}
+const custom = [step("todo"), step("review", { type: "member", id: "reviewer" }), step("done")];
+const defaults = [step("done"), step("review"), step("backlog")];
+const workflows = [
+  { id: "delivery", isDefault: false, steps: custom },
+  { id: "default", isDefault: true, steps: defaults },
+] satisfies Pick<Workflow, "id" | "isDefault" | "steps">[];
+
+test.each([
+  ["project workflow", { workflowId: "delivery", usesDefault: false }, custom],
+  ["default project", { workflowId: "delivery", usesDefault: true }, defaults],
+  ["unprojected issue", { projectId: null }, defaults],
+  ["unprojected issue with a stale project", { projectId: null, project: { workflowId: "delivery", usesDefault: false } }, defaults],
+  ["issue with loaded project", { projectId: "project", project: { workflowId: "delivery", usesDefault: false } }, custom],
+  ["issue with unloaded project", { projectId: "project" }, []],
+  ["missing custom workflow", { workflowId: "missing", usesDefault: false }, []],
+] as const)("applicableSteps uses the %s and preserves board order", (_name, subject, expected) => {
+  expect(applicableSteps(subject, workflows)).toEqual(expected);
+});
+
+test.each([
+  ["legacy", true],
+  ["review", true],
+  ["done", true],
+  ["blocked", false],
+])("canMoveTo allows a stay or an applicable step: %s", (statusKey, allowed) => {
+  expect(canMoveTo({ statusKey: "legacy" }, statusKey, custom)).toBe(allowed);
+});
+
+test("handoffTarget previews only eligible member handoffs", () => {
+  const issue = { statusKey: "todo", projectId: "project" };
+  const memberIds = new Set(["reviewer"]);
+  expect(handoffTarget(issue, "review", custom, { memberIds })).toEqual({ type: "member", id: "reviewer" });
+  expect(handoffTarget(issue, "review", custom, {})).toEqual({ type: "member", id: "reviewer" });
+  expect(handoffTarget(issue, "review", custom, { memberIds: new Set() })).toBeNull();
+  expect(handoffTarget(issue, "review", custom, { setsAssignee: true })).toBeNull();
+  expect(handoffTarget(issue, "review", custom, { changesProject: true })).toBeNull();
+  expect(handoffTarget({ ...issue, statusKey: "review" }, "review", custom, { memberIds })).toBeNull();
+  expect(handoffTarget({ ...issue, projectId: null }, "review", custom, { memberIds })).toBeNull();
+  expect(handoffTarget(issue, "done", custom, { memberIds })).toBeNull();
+  expect(handoffTarget(issue, "missing", custom, { memberIds })).toBeNull();
+  expect(handoffTarget(issue, "review", [step("review", { type: "agent", id: "reviewer" })], { memberIds })).toBeNull();
+});
+
+test.each([
+  [["a", "b"], 0, "other", null, "a"],
+  [["a", "b"], 1, "other", "a", "b"],
+  [["a", "b"], 2, "other", "b", null],
+  [["moved", "a", "b"], 1, "moved", "a", "b"],
+  [["a", "moved", "b"], 1, "moved", "a", "b"],
+  [["a", "b", "moved"], 0, "moved", null, "a"],
+  [["moved"], 0, "moved", null, null],
+  [["a"], 9, "other", "a", null],
+  [["a"], -1, "other", null, "a"],
+] as const)("slotNeighbours for %j at %s excluding %s", (column, index, moved, beforeId, afterId) => {
+  expect(slotNeighbours(column.map(id => ({ id })), index, moved)).toEqual({ beforeId, afterId });
+});
