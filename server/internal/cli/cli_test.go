@@ -1,0 +1,245 @@
+package cli
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+const (
+	testToken        = "bat_0123456789abcdef0123456789abcdef01234567"
+	otherToken       = "bat_76543210fedcba9876543210fedcba9876543210"
+	workspaceID      = "12345678-1234-1234-1234-123456789abc"
+	otherWorkspaceID = "abcdefab-abcd-abcd-abcd-abcdefabcdef"
+)
+
+var testNow = time.Date(2026, 11, 26, 12, 0, 0, 0, time.UTC)
+
+const singleWorkspaceProfile = `{"user":{"id":"user-1","name":"Ada","email":"ada@example.test"},"workspaces":[{"id":"` + workspaceID + `","name":"Alpha Team","slug":"alpha","issue_prefix":"ALP","role":"owner"}]}`
+const multipleWorkspaceProfile = `{"user":{"id":"user-1","name":"Ada","email":"ada@example.test"},"workspaces":[{"id":"` + workspaceID + `","name":"Alpha Team","slug":"alpha"},{"id":"` + otherWorkspaceID + `","name":"Beta Team","slug":"beta"}]}`
+
+func testHome(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	t.Setenv("BATON_HOME", dir)
+	t.Setenv("BATON_TOKEN", "")
+	return filepath.Join(dir, "config.json")
+}
+
+func runCLI(ctx context.Context, deps Deps, input string, args ...string) (string, error) {
+	var output bytes.Buffer
+	deps.Out, deps.Err = &output, &output
+	if deps.OpenBrowser == nil {
+		deps.OpenBrowser = func(string) error {
+			panic("unexpected browser launch")
+		}
+	}
+	root := NewRootCmd(deps)
+	root.SetIn(strings.NewReader(input))
+	root.SetArgs(args)
+	err := root.ExecuteContext(ctx)
+	return output.String(), err
+}
+
+func writeTestConfig(t *testing.T, path string, cfg Config) {
+	t.Helper()
+	payload, err := json.Marshal(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, payload, 0600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func readTestConfig(t *testing.T, path string) Config {
+	t.Helper()
+	payload, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cfg Config
+	if err := json.Unmarshal(payload, &cfg); err != nil {
+		t.Fatal("config JSON did not decode")
+	}
+	return cfg
+}
+
+func profileServer(t *testing.T, token, profile string, renew http.HandlerFunc) string {
+	t.Helper()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer "+token {
+			t.Error("request carried the wrong bearer token")
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/api/me":
+			fmt.Fprint(w, profile)
+		case r.Method == http.MethodPost && r.URL.Path == "/api/tokens/renew" && renew != nil:
+			renew(w, r)
+		default:
+			t.Errorf("unexpected API request %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(server.Close)
+	return server.URL
+}
+
+func TestWhoamiPrintsUserAndWorkspace(t *testing.T) {
+	path := testHome(t)
+	server := profileServer(t, testToken, singleWorkspaceProfile, nil)
+	writeTestConfig(t, path, Config{ServerURL: server, Token: testToken, WorkspaceID: workspaceID})
+	out, err := runCLI(t.Context(), Deps{}, "", "whoami")
+	if err != nil || !strings.Contains(out, "Ada <ada@example.test>") || !strings.Contains(out, "Alpha Team") {
+		t.Fatalf("whoami = %q, %v", out, err)
+	}
+}
+
+func TestWhoamiWithoutLoginExplainsHowToLogIn(t *testing.T) {
+	testHome(t)
+	_, err := runCLI(t.Context(), Deps{}, "", "whoami")
+	if err == nil || !strings.Contains(err.Error(), "baton login") {
+		t.Fatalf("expected login instructions, got %v", err)
+	}
+}
+
+func TestEnvTokenOverridesFileAndIsNotPersisted(t *testing.T) {
+	path := testHome(t)
+	t.Setenv("BATON_TOKEN", otherToken)
+	farther := testNow.Add(90 * 24 * time.Hour)
+	server := profileServer(t, otherToken, singleWorkspaceProfile, func(w http.ResponseWriter, _ *http.Request) {
+		json.NewEncoder(w).Encode(map[string]time.Time{"expires_at": farther})
+	})
+	initial := testNow.Add(3 * 24 * time.Hour)
+	writeTestConfig(t, path, Config{ServerURL: server, Token: testToken, TokenExpiresAt: &initial})
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	deps := Deps{Now: func() time.Time { return testNow }}
+	for _, args := range [][]string{{"whoami"}, {"login", "--token"}} {
+		out, err := runCLI(t.Context(), deps, "", args...)
+		if err != nil || !strings.Contains(out, "ada@example.test") {
+			t.Fatalf("%v did not use environment credentials: %v", args, err)
+		}
+		if strings.Contains(out, otherToken) || strings.Contains(out, testToken) {
+			t.Fatal("command printed a token")
+		}
+	}
+	after, err := os.ReadFile(path)
+	if err != nil || !bytes.Equal(before, after) {
+		t.Fatal("environment credentials changed the config")
+	}
+}
+
+func TestWorkspaceUseSavesIDBySlug(t *testing.T) {
+	path := testHome(t)
+	server := profileServer(t, testToken, multipleWorkspaceProfile, nil)
+	writeTestConfig(t, path, Config{ServerURL: server, Token: testToken})
+	out, err := runCLI(t.Context(), Deps{}, "", "workspace", "list")
+	if err != nil || !strings.Contains(out, "Alpha Team") || !strings.Contains(out, "beta") {
+		t.Fatalf("workspace list = %q, %v", out, err)
+	}
+	if _, err := runCLI(t.Context(), Deps{}, "", "workspace", "use", "beta"); err != nil {
+		t.Fatal(err)
+	}
+	_, err = runCLI(t.Context(), Deps{}, "", "workspace", "use", "missing")
+	if err == nil || !strings.Contains(err.Error(), "alpha") || !strings.Contains(err.Error(), "beta") {
+		t.Fatalf("expected available slugs, got %v", err)
+	}
+	if cfg := readTestConfig(t, path); cfg.WorkspaceID != otherWorkspaceID {
+		t.Fatal("the selected workspace ID was not saved")
+	}
+}
+
+func TestAutoRenewWhenNearExpiry(t *testing.T) {
+	path := testHome(t)
+	var calls atomic.Int32
+	expiry := testNow.Add(3 * 24 * time.Hour)
+	newExpiry := testNow.Add(90 * 24 * time.Hour)
+	server := profileServer(t, testToken, singleWorkspaceProfile, func(w http.ResponseWriter, _ *http.Request) {
+		calls.Add(1)
+		json.NewEncoder(w).Encode(map[string]time.Time{"expires_at": newExpiry})
+	})
+	writeTestConfig(t, path, Config{ServerURL: server, Token: testToken, TokenExpiresAt: &expiry})
+	if _, err := runCLI(t.Context(), Deps{Now: func() time.Time { return testNow }}, "", "whoami"); err != nil {
+		t.Fatal(err)
+	}
+	cfg := readTestConfig(t, path)
+	if calls.Load() != 1 || cfg.TokenExpiresAt == nil || !cfg.TokenExpiresAt.Equal(newExpiry) {
+		t.Fatalf("renewal calls = %d, saved expiry = %v", calls.Load(), cfg.TokenExpiresAt)
+	}
+}
+
+func TestNoRenewWhenFarFromExpiry(t *testing.T) {
+	path := testHome(t)
+	server := profileServer(t, testToken, singleWorkspaceProfile, nil)
+	far := testNow.Add(60 * 24 * time.Hour)
+	boundary := testNow.Add(7 * 24 * time.Hour)
+	for _, expiry := range []*time.Time{&far, &boundary, nil} {
+		writeTestConfig(t, path, Config{ServerURL: server, Token: testToken, TokenExpiresAt: expiry})
+		if _, err := runCLI(t.Context(), Deps{Now: func() time.Time { return testNow }}, "", "whoami"); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestRenewFailureDoesNotBlockCommand(t *testing.T) {
+	path := testHome(t)
+	var calls atomic.Int32
+	server := profileServer(t, testToken, singleWorkspaceProfile, func(w http.ResponseWriter, _ *http.Request) {
+		calls.Add(1)
+		w.WriteHeader(http.StatusInternalServerError)
+	})
+	expiry := testNow.Add(3 * 24 * time.Hour)
+	writeTestConfig(t, path, Config{ServerURL: server, Token: testToken, TokenExpiresAt: &expiry})
+	out, err := runCLI(t.Context(), Deps{Now: func() time.Time { return testNow }}, "", "whoami")
+	if err != nil || calls.Load() != 1 || !strings.Contains(out, "Ada <ada@example.test>") {
+		t.Fatalf("whoami after failed renewal = %q, %v, renewal calls = %d", out, err, calls.Load())
+	}
+	cfg := readTestConfig(t, path)
+	if cfg.TokenExpiresAt == nil || !cfg.TokenExpiresAt.Equal(expiry) {
+		t.Fatal("failed renewal changed the expiry")
+	}
+}
+
+func TestClientMapsErrorBody(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Workspace-ID") != workspaceID || r.Header.Get("Authorization") != "Bearer "+testToken {
+			t.Error("request was missing workspace or authorization headers")
+		}
+		w.WriteHeader(http.StatusForbidden)
+		fmt.Fprint(w, `{"error":{"code":"forbidden","message":"Access denied","field":"workspace_id"}}`)
+	}))
+	defer server.Close()
+	err := NewClient(Config{ServerURL: server.URL, Token: testToken, WorkspaceID: workspaceID}).Do(t.Context(), http.MethodGet, "/api/example", nil, nil)
+	var apiErr *APIError
+	if !errors.As(err, &apiErr) || apiErr.Status != 403 || apiErr.Code != "forbidden" || apiErr.Message != "Access denied" {
+		t.Fatalf("expected structured API error, got %v", err)
+	}
+}
+
+func TestClientHandlesNonJSONError(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusBadGateway)
+		fmt.Fprint(w, "<html>Upstream failed</html>")
+	}))
+	defer server.Close()
+	err := NewClient(Config{ServerURL: server.URL}).Do(t.Context(), http.MethodGet, "/api/me", nil, nil)
+	if err == nil || !strings.Contains(err.Error(), "502") {
+		t.Fatalf("expected 502 error, got %v", err)
+	}
+}

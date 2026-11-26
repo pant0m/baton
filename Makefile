@@ -10,7 +10,7 @@ BATON_DATABASE_URL ?= postgres://baton:baton@localhost:5433/baton?sslmode=disabl
 BATON_TEST_DATABASE_URL ?= postgres://baton:baton@localhost:5433/postgres?sslmode=disable
 export BATON_DATABASE_URL BATON_TEST_DATABASE_URL
 
-.PHONY: db-up db-down db-reset migrate-up migrate-down sqlc server test
+.PHONY: db-up db-down db-reset migrate-up migrate-down sqlc server cli test
 
 db-up:
 	docker compose up -d --wait postgres
@@ -33,6 +33,9 @@ sqlc:
 
 server:
 	cd server && $(GO) run ./cmd/server
+
+cli:
+	cd server && $(GO) build -o bin/baton ./cmd/baton
 
 test:
 	cd server && $(GO) test ./...
