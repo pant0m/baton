@@ -108,6 +108,7 @@ test("shell shows workspace and user names; logout calls the api and navigates t
   expect(screen.getByText(me.user.name)).toBeTruthy();
   expect(screen.getByRole("link", { name: t("tokens") }).getAttribute("href")).toBe("/acme-inc/settings/tokens");
   expect(screen.getByRole("link", { name: t("projects") }).getAttribute("href")).toBe("/acme-inc/projects");
+  expect(screen.getAllByRole("link")[0]?.getAttribute("href")).toBe("/acme-inc/issues");
   expect(screen.getByRole("link", { name: t("statuses") }).getAttribute("href")).toBe("/acme-inc/settings/statuses");
   expect(screen.getByRole("link", { name: t("workflows") }).getAttribute("href")).toBe("/acme-inc/settings/workflows");
   expect(screen.getByText("content")).toBeTruthy();

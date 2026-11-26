@@ -1,0 +1,133 @@
+import {
+  ApiError, applicableSteps, handoffTarget, useCreateIssueMutation, type CreateIssueInput, type Member, type Project, type Workflow,
+} from "@baton/core";
+import { Button, Callout, Dialog, Field, Input, Select, Textarea } from "@baton/ui";
+import { useState, type FormEvent } from "react";
+import { errorMessage } from "../error-message";
+import { format, t } from "../i18n";
+import { useWorkspace } from "../layout/workspace-guard";
+import { useApi } from "../platform/api-context";
+import { projectPriorityLabel } from "../projects/project-display";
+import { priorities } from "./issue-filters";
+import { memberName } from "./issue-card";
+
+export function CreateIssueDialog({ initialProjectId, fixedProject, projects, workflows, members, statusName, onClose }: {
+  initialProjectId?: string;
+  fixedProject?: Project;
+  projects: readonly Project[];
+  workflows?: readonly Workflow[];
+  members: readonly Member[];
+  statusName: (key: string) => string;
+  onClose: () => void;
+}) {
+  const api = useApi();
+  const workspace = useWorkspace();
+  const create = useCreateIssueMutation(api, workspace.id);
+  const [title, setTitle] = useState("");
+  const [projectId, setProjectId] = useState(initialProjectId ?? "");
+  const [statusKey, setStatusKey] = useState("");
+  const [priority, setPriority] = useState<CreateIssueInput["priority"]>();
+  const [member, setMember] = useState("");
+  const [parent, setParent] = useState("");
+  const [description, setDescription] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [errors, setErrors] = useState<{ title?: string; parent?: string; submit?: string }>({});
+
+  const project = fixedProject ?? projects.find(item => item.id === projectId);
+  const chosenProject = projectId === "none" ? null : projectId || undefined;
+  const assignee = member === "none" ? null : member ? { type: "member" as const, id: member } : undefined;
+  const subject = { projectId: chosenProject ?? null, project };
+  const steps = applicableSteps(subject, workflows);
+  const handler = handoffTarget({ ...subject, statusKey: "" }, statusKey || "todo", steps, { setsAssignee: !!member });
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    if (busy) return;
+    if (!title.trim()) {
+      setErrors({ title: t("issueTitleRequired") });
+      return;
+    }
+    setErrors({});
+    setBusy(true);
+    try {
+      let parentId: string | undefined;
+      if (parent.trim()) {
+        try {
+          parentId = (await api.getIssue(parent.trim())).id;
+        } catch (cause) {
+          setErrors({ parent: cause instanceof ApiError && cause.status === 404 ? t("issueParentMissing") : errorMessage(cause) });
+          return;
+        }
+      }
+      await create.mutateAsync({
+        title: title.trim(), description: description || undefined, projectId: chosenProject,
+        statusKey: statusKey || undefined, priority, assignee, parentId,
+      });
+      onClose();
+    } catch (cause) {
+      if (cause instanceof ApiError && cause.code === "validation" && cause.field === "parent_id") {
+        setErrors({ parent: errorMessage(cause) });
+      } else if (cause instanceof ApiError && cause.code === "validation" && cause.field === "title") {
+        setErrors({ title: errorMessage(cause) });
+      } else {
+        setErrors({ submit: errorMessage(cause) });
+      }
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <Dialog title={t("issueNew")} busy={busy} onClose={onClose}>
+    <form noValidate onSubmit={submit} className="grid gap-4">
+      <fieldset disabled={busy} className="grid min-w-0 gap-3">
+        <Field label={t("issueTitle")} error={errors.title}>{props => <Input {...props} autoFocus required
+          value={title} onChange={event => {
+            setTitle(event.currentTarget.value);
+            setErrors(previous => ({ ...previous, title: undefined }));
+          }} />}</Field>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Field label={t("projects")}>{props => <Select {...props} value={projectId} disabled={!!initialProjectId}
+            onChange={event => { setProjectId(event.currentTarget.value); setStatusKey(""); }}>
+            {initialProjectId
+              ? <option value={initialProjectId}>{fixedProject?.name ?? t("loading")}</option>
+              : <>
+                <option value="">{t("issueProjectUnset")}</option>
+                <option value="none">{t("issueNoProject")}</option>
+                {projects.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+              </>}
+          </Select>}</Field>
+          <Field label={t("issueStatus")}>{props => <Select {...props} value={statusKey} disabled={!steps?.length}
+            onChange={event => setStatusKey(event.currentTarget.value)}>
+            <option value="">{t("issueStatusDefault")}</option>
+            {steps?.map(step => <option key={step.statusKey} value={step.statusKey}>{statusName(step.statusKey)}</option>)}
+          </Select>}</Field>
+          <Field label={t("projectPriority")}>{props => <Select {...props} value={priority ?? ""}
+            onChange={event => setPriority(priorities.find(value => value === event.currentTarget.value))}>
+            <option value="">{t("issuePriorityUnset")}</option>
+            {priorities.map(value => <option key={value} value={value}>{projectPriorityLabel(value)}</option>)}
+          </Select>}</Field>
+          <Field label={t("projectLead")}>{props => <Select {...props} value={member} onChange={event => setMember(event.currentTarget.value)}>
+            <option value="">{t("issueDefaultAssignee")}</option>
+            <option value="none">{t("issueUnassigned")}</option>
+            {members.map(item => <option key={item.userId} value={item.userId}>{item.name}</option>)}
+          </Select>}</Field>
+        </div>
+        <div aria-live="polite">
+          {handler && <p className="text-caption text-muted">{format(t("issueHandoffCreate"), { member: memberName(handler.id, members) })}</p>}
+        </div>
+        <Field label={t("issueParent")} error={errors.parent}>{props => <Input {...props} value={parent}
+          onChange={event => {
+            setParent(event.currentTarget.value);
+            setErrors(previous => ({ ...previous, parent: undefined }));
+          }} />}</Field>
+        <Field label={t("issueDescription")}>{props => <Textarea {...props} value={description}
+          onChange={event => setDescription(event.currentTarget.value)} />}</Field>
+      </fieldset>
+      {errors.submit && <Callout role="alert" tone="warning">{errors.submit}</Callout>}
+      <div className="flex flex-wrap gap-2">
+        <Button variant="ghost" disabled={busy} onClick={onClose}>{t("cancel")}</Button>
+        <Button type="submit" loading={busy}>{t("issueCreate")}</Button>
+      </div>
+    </form>
+  </Dialog>;
+}

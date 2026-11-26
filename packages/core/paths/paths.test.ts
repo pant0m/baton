@@ -93,3 +93,8 @@ test.each(["short", "aaaaaaaaaaaaaaaa/", "a".repeat(129)])(
     expect(() => cliAuthCallbackUrl(8080, state, "token", null)).toThrow(RangeError);
   },
 );
+
+test("issue collection and detail paths match the workspace slug and encode the identifier", () => {
+  expect(paths.issues("acme")).toBe("/acme/issues");
+  expect(paths.issue("acme", "ACM-1 / x")).toBe("/acme/issues/ACM-1%20%2F%20x");
+});

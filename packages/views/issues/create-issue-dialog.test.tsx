@@ -1,0 +1,95 @@
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { expect, test } from "vitest";
+import { format, t } from "../i18n";
+import { click, expectFieldError, fill } from "../test-support";
+import { IssueBoard, IssuesPage } from "./issues-page";
+import { failure, issue, mountIssues, project } from "./issue-test-support";
+
+async function open() {
+  click(t("issueNew"));
+  return screen.findByRole("dialog");
+}
+
+function field(dialog: HTMLElement, label: string, value: string) {
+  fireEvent.change(within(dialog).getByLabelText(label), { target: { value } });
+}
+
+test("create requires a trimmed title and announces the default starting step handoff", async () => {
+  const { writes } = mountIssues(<IssueBoard projectId={project.id} />, { handoff: "todo" });
+  const dialog = await open();
+  expect(await within(dialog).findByText(format(t("issueHandoffCreate"), { member: "Alice" }))).toBeTruthy();
+  expect(within(dialog).getByLabelText(t("projects"))).toHaveProperty("value", project.id);
+  fill(t("issueTitle"), "   ");
+  click(t("issueCreate"));
+  expectFieldError(t("issueTitle"), t("issueTitleRequired"));
+  expect(writes).toEqual([]);
+});
+
+test("create omits all unchosen fields and shows the confirmed issue", async () => {
+  const rows: ReturnType<typeof issue>[] = [];
+  const { writes } = mountIssues(<IssuesPage />, {
+    issues: rows,
+    respond: (url, method) => {
+      if (url.pathname === "/api/issues" && method === "POST") {
+        const row = issue(1, "todo", { title: "Shipped" });
+        rows.push(row);
+        return Response.json(row);
+      }
+    },
+  });
+  await screen.findByRole("region", { name: t("statusTodo") });
+  await open();
+  fill(t("issueTitle"), "  Shipped  ");
+  click(t("issueCreate"));
+  expect(await screen.findByRole("link", { name: "Shipped" })).toBeTruthy();
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(writes).toEqual([{ path: "/api/issues", method: "POST", body: { title: "Shipped" } }]);
+});
+
+test("create sends explicit choices and resolved parent, retaining the draft after a failed request", async () => {
+  const { writes, reads } = mountIssues(<IssuesPage />, {
+    issues: [issue(8)], handoff: "done",
+    respond: (_, method) => method === "POST" ? failure("status_not_in_workflow") : undefined,
+  });
+  await screen.findByRole("option", { name: "Atlas" });
+  const dialog = await open();
+  field(dialog, t("projects"), project.id);
+  field(dialog, t("issueStatus"), "done");
+  expect(within(dialog).getByText(format(t("issueHandoffCreate"), { member: "Alice" }))).toBeTruthy();
+  field(dialog, t("projectLead"), "alice");
+  expect(within(dialog).queryByText(format(t("issueHandoffCreate"), { member: "Alice" }))).toBeNull();
+  field(dialog, t("projectPriority"), "urgent");
+  fill(t("issueTitle"), "Draft");
+  fill(t("issueDescription"), "  **text**\n");
+  fill(t("issueParent"), "ACM-404");
+  click(t("issueCreate"));
+  await screen.findByText(t("issueParentMissing"));
+  expectFieldError(t("issueParent"), t("issueParentMissing"));
+  expect(writes).toEqual([]);
+  fill(t("issueParent"), " ACM-8 ");
+  click(t("issueCreate"));
+  await within(dialog).findByText(t("errorStatusNotInWorkflow"));
+  expect(reads.some(url => url.pathname === "/api/issues/ACM-8")).toBe(true);
+  expect(writes).toEqual([{ path: "/api/issues", method: "POST", body: {
+    title: "Draft", project_id: project.id, status_key: "done", priority: "urgent",
+    assignee: { type: "member", id: "alice" }, parent_id: "id-8", description: "  **text**\n",
+  } }]);
+  await waitFor(() => expect(within(dialog).getByLabelText(t("issueTitle"))).toHaveProperty("value", "Draft"));
+});
+
+test("create distinguishes deliberately unassigned and no project from omitted defaults", async () => {
+  const { writes } = mountIssues(<IssuesPage />, {
+    issues: [issue(8, "todo", { project_id: project.id })],
+    respond: (_, method) => method === "POST" ? Response.json(issue(9)) : undefined,
+  });
+  await screen.findByRole("option", { name: "Atlas" });
+  const dialog = await open();
+  field(dialog, t("projects"), "none");
+  field(dialog, t("projectLead"), "none");
+  fill(t("issueParent"), "ACM-8");
+  fill(t("issueTitle"), "Independent");
+  click(t("issueCreate"));
+  await waitFor(() => expect(writes).toEqual([{ path: "/api/issues", method: "POST", body: {
+    title: "Independent", project_id: null, assignee: null, parent_id: "id-8",
+  } }]));
+});

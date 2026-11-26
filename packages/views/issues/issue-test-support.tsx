@@ -1,0 +1,105 @@
+import { createApiClient, createMemoryStorage, type StorageAdapter } from "@baton/core";
+import type { ReactNode } from "react";
+import { beforeAll, vi } from "vitest";
+import { AuthGuard } from "../layout/auth-guard";
+import { WorkspaceGuard } from "../layout/workspace-guard";
+import { me, setup, workspace } from "../test-support";
+import { IssueViewProvider } from "./issue-view-provider";
+
+beforeAll(() => {
+  Object.defineProperties(HTMLDialogElement.prototype, {
+    showModal: { configurable: true, value(this: HTMLDialogElement) { this.open = true; } },
+    close: { configurable: true, value(this: HTMLDialogElement) { this.open = false; } },
+  });
+});
+
+const date = "2026-11-27T00:00:00Z";
+const alice = { type: "member", id: "alice" };
+export const project = {
+  id: "atlas", name: "Atlas", icon: "", description: "", status: "in_progress", priority: "none",
+  start_date: null, target_date: null, lead: null, creator: alice, uses_default: false, workflow_id: "custom",
+  created_at: date, updated_at: date, progress: { done: 0, total: 0, cancelled: 0, percent: 0 },
+};
+const statuses = [
+  { key: "todo", name: "Todo", category: "unstarted" },
+  { key: "review", name: "Review", category: "started" },
+  { key: "done", name: "Done", category: "done" },
+  { key: "cancelled", name: "Cancelled", category: "closed" },
+].map((status, position) => ({ ...status, position, is_builtin: status.key !== "review", color: "#123456" }));
+
+function workflow(id: string, keys: string[], handler?: string) {
+  return {
+    id, name: id, description: "", is_default: id === "default", created_by: null, created_at: date, updated_at: date,
+    steps: keys.map((status_key, position) => ({
+      status_key, position, handler: status_key === handler ? alice : { type: "none", id: null }, instructions: "",
+      next_status_key: null, back_status_key: null, effective_next_status_key: null,
+    })),
+  };
+}
+
+export function issue(number: number, status_key = "todo", fields: Partial<{
+  project_id: string; priority: string; title: string; assignee: typeof alice;
+  sub_issue_count: number; sub_issue_done_count: number;
+}> = {}) {
+  return {
+    id: `id-${number}`, number, identifier: `ACM-${number}`, title: `Task ${number}`, description: "",
+    status_key, priority: "none", assignee: null, creator: alice, project_id: null, parent_id: null, start_date: null,
+    due_date: null, position: number, revision: 1, created_at: date, updated_at: date, sub_issue_count: 0,
+    sub_issue_done_count: 0, ...fields,
+  };
+}
+
+export function failure(code: string, status = 409) {
+  return Response.json({ error: { code, message: code } }, { status });
+}
+
+export function mountIssues(children: ReactNode, options: {
+  issues?: ReturnType<typeof issue>[];
+  storage?: StorageAdapter;
+  handoff?: string;
+  respond?: (url: URL, method: string, body: unknown) => Response | Promise<Response> | undefined;
+} = {}) {
+  const rows = options.issues ?? [];
+  const writes: { path: string; method: string; body: unknown }[] = [];
+  const reads: URL[] = [];
+  const fetch = vi.fn<typeof globalThis.fetch>(async (input, init) => {
+    const url = new URL(String(input));
+    const { pathname: path, searchParams: params } = url;
+    const method = init?.method ?? "GET";
+    const body: unknown = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
+    if (method === "GET") reads.push(url);
+    else writes.push({ path, method, body });
+    const override = options.respond?.(url, method, body);
+    if (override) return override;
+    if (method !== "GET") return failure("unexpected", 500);
+    if (path === "/api/statuses") return Response.json({ statuses });
+    if (path === "/api/workflows") return Response.json({
+      workflows: [workflow("default", ["todo", "review", "done", "cancelled"]),
+        workflow("custom", ["todo", "done", "cancelled"], options.handoff)],
+    });
+    if (path === "/api/projects") return Response.json({ projects: [project] });
+    if (path === "/api/projects/atlas") return Response.json(project);
+    if (path === "/api/members") return Response.json({
+      members: [{ user_id: "alice", name: "Alice", email: "alice@example.test", role: "owner" }],
+    });
+    if (path === "/api/issues") return Response.json({
+      issues: rows.filter(row => (!params.has("status_key") || params.getAll("status_key").includes(row.status_key)) &&
+        (!params.has("project_id") || params.get("project_id") === (row.project_id ?? "none")) &&
+        (!params.has("assignee") || params.get("assignee") === (row.assignee ? `member:${row.assignee.id}` : "none")) &&
+        (!params.has("priority") || params.get("priority") === row.priority) &&
+        (!params.has("q") || row.title.includes(params.get("q") ?? ""))),
+      next_cursor: null,
+    });
+    if (path.startsWith("/api/issues/")) {
+      const row = rows.find(row => path.endsWith("/" + row.identifier));
+      return row ? Response.json(row) : failure("not_found", 404);
+    }
+    return failure("unexpected", 500);
+  });
+  const api = createApiClient({ baseUrl: "https://baton.test", fetch, getWorkspaceId: () => workspace.id });
+  return { writes, reads, ...setup(
+    <IssueViewProvider storage={options.storage ?? createMemoryStorage()}>
+      <AuthGuard><WorkspaceGuard slug={workspace.slug}>{children}</WorkspaceGuard></AuthGuard>
+    </IssueViewProvider>, { api, cachedMe: me },
+  ) };
+}

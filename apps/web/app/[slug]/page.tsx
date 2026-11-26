@@ -1,8 +1,7 @@
-import { t } from "@baton/views/i18n";
-import type { Metadata } from "next";
+import { paths } from "@baton/core";
+import { redirect } from "next/navigation";
 
-export const metadata: Metadata = { title: t("workspaceTitle") };
-
-export default function WorkspaceHome() {
-  return <p className="mx-auto max-w-5xl rounded-panel border border-divider bg-surface p-6 text-muted">{t("workspaceEmpty")}</p>;
+export default async function WorkspaceHome({ params }: { params: Promise<{ slug: string }> }) {
+  const { slug } = await params;
+  redirect(paths.issues(slug));
 }

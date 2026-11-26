@@ -3,7 +3,7 @@
 import {
   createApiClient, createLastWorkspaceStore, getCurrentWorkspaceId, shouldRetryRequest,
 } from "@baton/core";
-import { ApiProvider, LastWorkspaceProvider } from "@baton/views";
+import { ApiProvider, IssueViewProvider, LastWorkspaceProvider } from "@baton/views";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
 import { getCsrfToken } from "../platform/cookies";
@@ -18,13 +18,16 @@ export function Providers({ children }: { children: ReactNode }) {
     },
   }));
   const [api] = useState(() => createApiClient({ baseUrl: "", getCsrfToken, getWorkspaceId: getCurrentWorkspaceId }));
-  const [workspaces] = useState(() => createLastWorkspaceStore(createBrowserStorage()));
+  const [storage] = useState(createBrowserStorage);
+  const [workspaces] = useState(() => createLastWorkspaceStore(storage));
 
   return (
     <QueryClientProvider client={client}>
       <ApiProvider api={api}>
         <LastWorkspaceProvider store={workspaces}>
-          <WebNavigation>{children}</WebNavigation>
+          <IssueViewProvider storage={storage}>
+            <WebNavigation>{children}</WebNavigation>
+          </IssueViewProvider>
         </LastWorkspaceProvider>
       </ApiProvider>
     </QueryClientProvider>

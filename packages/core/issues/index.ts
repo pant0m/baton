@@ -4,3 +4,4 @@ export * from "./queries";
 export * from "./mutations";
 export * from "./workflow-rules";
 export * from "./position";
+export * from "./view-store";
