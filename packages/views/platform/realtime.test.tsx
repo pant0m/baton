@@ -264,39 +264,51 @@ test("Strict Mode leaves a single socket and unmount closes it", () => {
   expect(FakeSocket.active.size).toBe(0);
 });
 
-test("workspace switch closes the earlier socket and ignores late and mismatched frames", () => {
+test("workspace switch drops pending events and ignores late and mismatched frames", () => {
+  vi.useFakeTimers();
   const { client } = mountRealtime();
   const previous = socket();
   const deliverLateEvent = providerCallbacks.at(-1)!;
+  const queryKey = (id: string) => workKeys.comments(id, task.id);
+  const isStale = (id: string) => client.getQueryState(queryKey(id))?.isInvalidated;
+  const type = "comment:deleted";
+  const payload = { id: "comment", issue_id: task.id, placeholder: false };
+  client.setQueryData(queryKey(first.id), { comments: [] });
+  client.setQueryData(queryKey(second.id), { comments: [] });
+  act(() => previous.onmessage?.(frame(first.id, type, payload)));
+  expect(isStale(first.id)).toBe(false);
   click("Switch workspace");
   const current = socket();
   expect(previous.close).toHaveBeenCalledOnce();
   expect(current.url).toBe(getUrl(second.id));
   expect(FakeSocket.peak).toBe(1);
-  client.setQueryData(workKeys.pins(first.id), { pins: [] });
-  client.setQueryData(workKeys.pins(second.id), { pins: [] });
-  const isStale = (id: string) => client.getQueryState(workKeys.pins(id))?.isInvalidated;
-  const payload = {};
   act(() => {
-    deliverLateEvent({ type: "pin:changed", workspace_id: first.id, actor: null, payload });
-    current.onmessage?.(frame(first.id, "pin:changed", payload));
+    deliverLateEvent({ type, workspace_id: first.id, actor: null, payload });
+    current.onmessage?.(frame(first.id, type, payload));
+    vi.advanceTimersByTime(100);
   });
   expect(isStale(first.id)).toBe(false);
   expect(isStale(second.id)).toBe(false);
-  act(() => current.onmessage?.(frame(second.id, "pin:changed", payload)));
+  act(() => current.onmessage?.(frame(second.id, type, payload)));
+  expect(isStale(second.id)).toBe(false);
+  act(() => vi.advanceTimersByTime(100));
   expect(isStale(second.id)).toBe(true);
 });
 
 test("4401 rechecks the session and rate-limits socket replacement after success", async () => {
   vi.useFakeTimers();
   const getMe = vi.fn().mockResolvedValue(cachedMe);
-  mountRealtime("Content", getMe);
+  const { client } = mountRealtime("Content", getMe);
+  const comments = workKeys.comments(first.id, task.id);
+  client.setQueryData(comments, { comments: [] });
   for (let i = 0; i < 2; i++) {
     const expired = socket();
+    act(() => expired.onmessage?.(frame(first.id, "comment:deleted", { id: "comment", issue_id: task.id, placeholder: false })));
     await act(async () => expired.disconnect(4401));
     expect(getMe).toHaveBeenCalledTimes(i + 1);
     await act(async () => vi.advanceTimersByTimeAsync(4_999));
     expect(FakeSocket.active.size).toBe(0);
+    expect(client.getQueryState(comments)?.isInvalidated).toBe(false);
     await act(async () => vi.advanceTimersByTimeAsync(1));
     expect(socket()).not.toBe(expired);
   }

@@ -2,7 +2,7 @@
 import { InfiniteQueryObserver, MutationObserver, QueryClient, QueryObserver, type QueryKey } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import {
-  applyRealtimeEvent, boardColumnQueryOptions, commentsQueryOptions, CommentSchema, createApiClient, createRealtimeSocket, IssueDetailSchema,
+  applyRealtimeEvent, applyRealtimeEvents, boardColumnQueryOptions, commentsQueryOptions, CommentSchema, createApiClient, createRealtimeBatcher, createRealtimeSocket, IssueDetailSchema,
   issueQueryOptions,
   ProjectSchema, resyncAfterReconnect, useMoveIssueMutation, workKeys, type RealtimeEvent, type RealtimeStatus,
 } from "../index";
@@ -270,7 +270,78 @@ test("foreign and unknown events do nothing; reconnect invalidates the complete 
   expectInvalidated(Object.values(key).filter(query => query !== key.otherWorkspace));
 });
 
-test("issue and position events defer list invalidations until the last pending move and refetch once", async () => {
+test("twenty issue updates and two position changes refetch each affected observed query once", async () => {
+  vi.useFakeTimers();
+  seed();
+  const affected: Key[] = [...lists, key.detail, key.alias, key.activities, key.children, key.parent, key.parentAlias,
+    key.project, key.otherProject, key.projects, key.pins];
+  const observed = Object.values(key).map(getKey => {
+    const queryKey = getKey();
+    const queryFn = vi.fn(async () => client.getQueryData(queryKey));
+    const observer = new QueryObserver(client, { queryKey, queryFn });
+    return { getKey, queryFn, stop: observer.subscribe(() => {}) };
+  });
+  const batch = createRealtimeBatcher({ apply: events => applyRealtimeEvents(client, ws, events) });
+  try {
+    const parent = { ...issue, id: "parent", identifier: "BAT-2", parent_id: null };
+    for (let revision = 2; revision <= 20; revision++) batch.push(event("issue:updated", { ...issue, revision }));
+    batch.push(event("issue:updated", parent));
+    for (const status_key of ["todo", "review"]) batch.push(event("issue_positions:changed", { status_key }));
+    await vi.advanceTimersByTimeAsync(99);
+    for (const { queryFn } of observed) expect(queryFn).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    for (const { getKey, queryFn } of observed) {
+      expect(queryFn, JSON.stringify(getKey())).toHaveBeenCalledTimes(affected.includes(getKey) ? 1 : 0);
+    }
+  } finally {
+    batch.dispose();
+    for (const { stop } of observed) stop();
+  }
+});
+
+test("a steady event stream flushes 100 ms after each batch starts", () => {
+  vi.useFakeTimers();
+  const incoming = event("pin:changed", {});
+  const elapsed: number[] = [];
+  const start = Date.now();
+  const apply = vi.fn<(events: readonly RealtimeEvent[]) => void>(() => { elapsed.push(Date.now() - start); });
+  const timers = {
+    setTimeout: vi.fn((fn: () => void, ms: number) => globalThis.setTimeout(fn, ms)),
+    clearTimeout: vi.fn((timer: ReturnType<typeof globalThis.setTimeout>) => globalThis.clearTimeout(timer)),
+  };
+  const batch = createRealtimeBatcher({ apply, timers });
+  for (let i = 0; i < 15; i++) {
+    batch.push(incoming);
+    vi.advanceTimersByTime(20);
+  }
+  expect(elapsed).toEqual([100, 200, 300]);
+  expect(timers.setTimeout).toHaveBeenCalledTimes(3);
+  for (const call of apply.mock.calls) expect(call).toEqual([Array(5).fill(incoming)]);
+});
+
+test("flush applies immediately and dispose drops pending events and cancels the timer", () => {
+  vi.useFakeTimers();
+  const incoming = event("pin:changed", {});
+  const apply = vi.fn();
+  const batch = createRealtimeBatcher({ apply, delayMs: 20 });
+  batch.push(incoming);
+  vi.advanceTimersByTime(19);
+  expect(apply).not.toHaveBeenCalled();
+  batch.flush();
+  expect(apply).toHaveBeenCalledExactlyOnceWith([incoming]);
+  expect(vi.getTimerCount()).toBe(0);
+
+  batch.push(incoming);
+  batch.dispose();
+  expect(vi.getTimerCount()).toBe(0);
+  batch.push(incoming);
+  batch.flush();
+  vi.advanceTimersByTime(100);
+  expect(vi.getTimerCount()).toBe(0);
+  expect(apply).toHaveBeenCalledTimes(1);
+});
+
+test("batched issue and position events defer list invalidations until the last pending move and refetch once", async () => {
   const fetch = vi.fn<typeof globalThis.fetch>();
   const api = createApiClient({ baseUrl: "", fetch });
   const options = boardColumnQueryOptions(api, ws, "todo");
@@ -292,8 +363,9 @@ test("issue and position events defer list invalidations until the last pending 
   const one = move.mutateAsync({ ...variables });
   const two = move.mutateAsync({ ...variables });
   await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
-  applyRealtimeEvent(client, ws, event("issue:updated", issue));
-  applyRealtimeEvent(client, ws, event("issue_positions:changed", { status_key: "todo" }));
+  applyRealtimeEvents(client, ws, [
+    event("issue:updated", issue), event("issue_positions:changed", { status_key: "todo" }),
+  ]);
   expect(client.getQueryState(options.queryKey)?.isInvalidated).toBe(false);
   respondToFirst(Response.json({ ...issue, rebalanced: false }));
   await one;

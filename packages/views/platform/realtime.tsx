@@ -1,7 +1,8 @@
 "use client";
 
 import {
-  applyRealtimeEvent, authKeys, createRealtimeSocket, resyncAfterReconnect, type RealtimeSocketOptions,
+  applyRealtimeEvents, authKeys, createRealtimeBatcher, createRealtimeSocket, resyncAfterReconnect,
+  type RealtimeSocketOptions,
 } from "@baton/core";
 import { useQueryClient } from "@tanstack/react-query";
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
@@ -49,6 +50,8 @@ function WorkspaceConnection({ workspaceId, getUrl, WebSocketImpl, children }: R
     let notice: ReturnType<typeof setTimeout> | undefined;
     let retry: ReturnType<typeof setTimeout> | undefined;
     let socket: ReturnType<typeof createRealtimeSocket>;
+    let disposeBatcher: (() => void) | undefined;
+    const newBatcher = () => createRealtimeBatcher({ apply: events => applyRealtimeEvents(client, workspaceId, events) });
 
     async function recheckSession() {
       const earliestRetry = Date.now() + sessionReconnectDelay;
@@ -60,12 +63,14 @@ function WorkspaceConnection({ workspaceId, getUrl, WebSocketImpl, children }: R
     }
 
     function connect() {
+      let batcher = newBatcher();
+      disposeBatcher = () => batcher.dispose();
       const { getUrl, WebSocketImpl } = transport.current;
       socket = createRealtimeSocket({
         url: getUrl(workspaceId),
         WebSocketImpl,
         onEvent: event => {
-          if (active) applyRealtimeEvent(client, workspaceId, event);
+          if (active && event.workspace_id === workspaceId) batcher.push(event);
         },
         onStatus: status => {
           if (!active) return;
@@ -75,7 +80,11 @@ function WorkspaceConnection({ workspaceId, getUrl, WebSocketImpl, children }: R
             clearTimeout(notice);
             notice = undefined;
             setDisconnected(false);
-            if (needsResync || status === "reconnected") void resyncAfterReconnect(client, workspaceId);
+            if (needsResync || status === "reconnected") {
+              batcher.dispose();
+              batcher = newBatcher();
+              void resyncAfterReconnect(client, workspaceId);
+            }
             needsResync = false;
           } else if (status === "closed" || status === "unauthorized") {
             needsResync = true;
@@ -83,7 +92,10 @@ function WorkspaceConnection({ workspaceId, getUrl, WebSocketImpl, children }: R
               notice = setTimeout(() => setDisconnected(true), disconnectionNoticeDelay);
             }
           }
-          if (status === "unauthorized") void recheckSession();
+          if (status === "unauthorized") {
+            batcher.dispose();
+            void recheckSession();
+          }
         },
       });
     }
@@ -94,6 +106,7 @@ function WorkspaceConnection({ workspaceId, getUrl, WebSocketImpl, children }: R
       clearTimeout(deadline);
       clearTimeout(retry);
       clearTimeout(notice);
+      disposeBatcher?.();
       socket.close();
     };
   }, [client, workspaceId]);
