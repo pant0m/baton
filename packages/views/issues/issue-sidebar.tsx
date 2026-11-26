@@ -4,7 +4,7 @@ import {
 } from "@baton/core";
 import { Button, Field, Input, Select } from "@baton/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useId, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { errorMessage } from "../error-message";
 import { t } from "../i18n";
 import { useWorkspace } from "../layout/workspace-guard";
@@ -17,7 +17,7 @@ import { HandoffConfirm } from "./handoff-confirm";
 import { memberName } from "./issue-card";
 import { actorLabel } from "./issue-display";
 
-type Save = (input: UpdateIssueInput) => Promise<unknown>;
+type Save = (input: UpdateIssueInput | ((current: IssueDetail) => UpdateIssueInput)) => Promise<unknown>;
 
 function useFieldSave(describeError = errorMessage) {
   const [pending, setPending] = useState(false);
@@ -73,12 +73,15 @@ function StatusField({ issue, statuses, members, save, projectPending }: {
   const [handoff, setHandoff] = useState<{ status: string; member: string }>();
   const memberIds = members && new Set(members.map(member => member.userId));
   const pendingMemberDeparted = !!handoff && memberIds?.has(handoff.member) === false;
-  useEffect(() => {
-    if (pendingMemberDeparted) setHandoff(undefined);
-  }, [pendingMemberDeparted]);
   const apply = (statusKey: string) => {
     if (steps?.some(step => step.statusKey === statusKey)) void field.run(() => save({ statusKey }));
   };
+  useEffect(() => {
+    if (handoff && pendingMemberDeparted) {
+      setHandoff(undefined);
+      apply(handoff.status);
+    }
+  }, [apply, handoff, pendingMemberDeparted]);
   return <>
     <Field label={t("issueStatus")} error={field.error} hint={field.pending ? t("saving") : undefined}>
       {props => <Select {...props} value={handoff?.status ?? issue.statusKey}
@@ -155,26 +158,62 @@ function ParentField({ issue, save }: { issue: IssueDetail; save: Save }) {
 
 type DateName = "start" | "due";
 
-function DateField({ name, issue, save, busy, setBusy }: {
-  name: DateName; issue: IssueDetail; save: Save;
-  busy: boolean; setBusy: (busy: boolean) => void;
-}) {
-  const field = useFieldSave();
-  const value = (name === "start" ? issue.startDate : issue.dueDate) ?? "";
-  return <Field label={t(name === "start" ? "projectStartDate" : "issueDueDate")} error={field.error}
-    hint={field.pending ? t("saving") : undefined}>
-    {props => <Input {...props} type="date" value={value} disabled={busy} aria-busy={field.pending || undefined}
-      onChange={event => {
-        const next = event.target.value || null;
-        const start = name === "start" ? next : issue.startDate;
-        const due = name === "due" ? next : issue.dueDate;
-        if (start && due && due < start) {
-          field.setError(t("issueDateOrder"));
-          return;
+class DateOrderError extends Error {}
+
+function DateField({ name, issue, save }: { name: DateName; issue: IssueDetail; save: Save }) {
+  const stored = (name === "start" ? issue.startDate : issue.dueDate) ?? "";
+  const [draft, setDraft] = useState<string>();
+  const [pending, setPending] = useState<string>();
+  const [error, setError] = useState<string>();
+  const edited = useRef(false);
+  const latest = useRef(0);
+  const value = draft ?? pending ?? stored;
+
+  async function commit() {
+    if (!edited.current) return;
+    edited.current = false;
+    if (value === (pending ?? stored)) return;
+    const sequence = ++latest.current;
+    setError(undefined);
+    setPending(value);
+    try {
+      await save(current => {
+        const next = value || null;
+        const start = name === "start" ? next : current.startDate;
+        const due = name === "due" ? next : current.dueDate;
+        if (start && due && due < start) throw new DateOrderError();
+        return name === "start" ? { startDate: next } : { dueDate: next };
+      });
+    } catch (cause) {
+      if (sequence === latest.current) {
+        setError(cause instanceof DateOrderError ? t("issueDateOrder") : errorMessage(cause));
+      }
+    } finally {
+      if (sequence === latest.current) setPending(undefined);
+    }
+  }
+
+  return <Field label={t(name === "start" ? "projectStartDate" : "issueDueDate")} error={error}
+    hint={pending !== undefined ? t("saving") : undefined}>
+    {props => <Input {...props} type="date" value={value} aria-busy={pending !== undefined || undefined}
+      onFocus={() => setDraft(value)} onChange={event => {
+        setDraft(event.target.value);
+        setError(undefined);
+        edited.current = true;
+      }} onBlur={() => {
+        void commit();
+        setDraft(undefined);
+      }} onKeyDown={event => {
+        if (event.nativeEvent.isComposing) return;
+        if (event.key === "Enter") {
+          event.preventDefault();
+          void commit();
+        } else if (event.key === "Escape") {
+          event.preventDefault();
+          edited.current = false;
+          setDraft(stored);
+          setError(undefined);
         }
-        setBusy(true);
-        void field.run(() => save(name === "start" ? { startDate: next } : { dueDate: next }))
-          .finally(() => setBusy(false));
       }} />}
   </Field>;
 }
@@ -191,7 +230,6 @@ export function IssueSidebar({ issue, statuses, members, projects, membersReady,
   save: Save;
 }) {
   const heading = useId();
-  const [datesBusy, setDatesBusy] = useState(false);
   const [projectPending, setProjectPending] = useState(false);
   const assignee = issue.assignee ? `${issue.assignee.type}:${issue.assignee.id}` : "";
   const knownAssignee = issue.assignee?.type === "member" && members.some(member => member.userId === issue.assignee?.id);
@@ -228,8 +266,8 @@ export function IssueSidebar({ issue, statuses, members, projects, membersReady,
       {projects.map(project => <option key={project.id} value={project.id}>{project.name}</option>)}
     </SelectField>
     <ParentField issue={issue} save={save} />
-    <DateField name="start" issue={issue} save={save} busy={datesBusy} setBusy={setDatesBusy} />
-    <DateField name="due" issue={issue} save={save} busy={datesBusy} setBusy={setDatesBusy} />
+    <DateField name="start" issue={issue} save={save} />
+    <DateField name="due" issue={issue} save={save} />
     <AttachmentList issueId={issue.id} apiBase={apiBase} />
   </aside>;
 }

@@ -19,7 +19,7 @@ const file = { id: fileId, filename: "Guide.pdf", content_type: "application/pdf
   url: `/api/attachments/${fileId}`, created_at: date };
 const upload = { ...file, id: newFileId, filename: "Photo.png", url: `/api/attachments/${newFileId}`, content_type: "image/png" };
 
-function comment(fields: Partial<{ id: string; root_id: string; reply_to_id: string; body: string; deleted: boolean; is_note: boolean }> = {}) {
+function comment(fields: Partial<{ id: string; root_id: string; reply_to_id: string; body: string; deleted: boolean; is_note: boolean; attachments: typeof file[] }> = {}) {
   return { id: "root", root_id: null, reply_to_id: null, body: "Initial comment", deleted: false, is_note: false,
     issue_id: parent.id, author: actor, revision: 1, mentions: [], created_at: date, updated_at: date, ...fields };
 }
@@ -274,6 +274,21 @@ test("the status picker saves directly if the configured handler has departed", 
   await waitFor(() => expect(writes).toEqual([{ path: endpoint, method: "PATCH", body: { status_key: "done" } }]));
 });
 
+test("a pending handoff prompt submits the status when the member list shows the handler has departed", async () => {
+  let resolveMembers!: (response: Response) => void;
+  const memberResponse = new Promise<Response>(resolve => { resolveMembers = resolve; });
+  const { writes } = mount({ respond: ({ path }) => path === "/api/members" ? memberResponse : undefined });
+  const field = await screen.findByLabelText(t("issueStatus")) as HTMLSelectElement;
+  await waitFor(() => expect(field.disabled).toBe(false));
+  fill(t("issueStatus"), "done");
+  const dialog = await screen.findByRole("dialog", { name: t("issueConfirmMove") });
+  expect(dialog.textContent).toContain(t("issueConfiguredHandler"));
+  expect(writes).toHaveLength(0);
+  resolveMembers(Response.json({ members: [] }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  await waitFor(() => expect(writes).toEqual([{ path: endpoint, method: "PATCH", body: { status_key: "done" } }]));
+});
+
 test("the status picker fails closed when its project fails to load", async () => {
   const { writes } = mount({ projectUnavailable: true });
   const field = await screen.findByLabelText(t("issueStatus")) as HTMLSelectElement;
@@ -376,6 +391,17 @@ test("description saves text, retained attachment IDs, new uploads and revision 
   }));
 });
 
+test("a comment lists its own image and download attachments with sizes", async () => {
+  mount({ comments: [comment({ attachments: [file, upload] }), comment({ id: "other", body: "Other comment" })] });
+  const first = (await screen.findByText("Initial comment")).closest("article");
+  const second = (await screen.findByText("Other comment")).closest("article");
+  if (!first || !second) throw Error("Comment articles are missing");
+  expect(within(first).getByRole("link", { name: file.filename }).getAttribute("href")).toBe(`https://baton.test${file.url}?download=1`);
+  expect(within(first).getByRole("link", { name: upload.filename }).getAttribute("href")).toBe(`https://baton.test${upload.url}`);
+  expect(within(first).getAllByText("2 KiB")).toHaveLength(2);
+  expect(within(second).queryByRole("list")).toBeNull();
+});
+
 test("files lists description and comment attachments and pin toggles", async () => {
   const { writes } = mount();
   expect((await screen.findByRole("link", { name: "Guide.pdf" })).getAttribute("href")).toBe(`https://baton.test${file.url}?download=1`);
@@ -439,15 +465,18 @@ test("parent lookup and dates send single-field patches and show parent and date
   expect(writes.at(-1)?.body).toEqual({ parent_id: candidate.id });
   fireEvent.click(clear);
   await waitFor(() => expect(writes.at(-1)?.body).toEqual({ parent_id: null }));
+  const start = screen.getByLabelText(t("projectStartDate"));
   fill(t("projectStartDate"), "2026-11-27");
-  await screen.findByDisplayValue("2026-11-27");
-  expect(writes.at(-1)?.body).toEqual({ start_date: "2026-11-27" });
+  fireEvent.keyDown(start, { key: "Enter" });
+  await waitFor(() => expect(writes.at(-1)?.body).toEqual({ start_date: "2026-11-27" }));
+  await waitFor(() => expect(start.getAttribute("aria-busy")).toBeNull());
   fill(t("issueDueDate"), "2026-11-26");
+  fireEvent.blur(screen.getByLabelText(t("issueDueDate")));
   expect(await screen.findByText(t("issueDateOrder"))).toBeTruthy();
   expect(writes.at(-1)?.body).toEqual({ start_date: "2026-11-27" });
   fill(t("issueDueDate"), "2026-11-28");
-  await screen.findByDisplayValue("2026-11-28");
-  expect(writes.at(-1)?.body).toEqual({ due_date: "2026-11-28" });
+  fireEvent.blur(screen.getByLabelText(t("issueDueDate")));
+  await waitFor(() => expect(writes.at(-1)?.body).toEqual({ due_date: "2026-11-28" }));
 });
 
 test("discarding a description removal leaves stored files intact and saving removes via the revisioned patch", async () => {
@@ -513,4 +542,25 @@ test("timeline words handoffs with member and status names and shows older updat
   expect(rows[1]?.textContent).toContain("Initial comment");
   expect(rows[2]?.textContent).toContain(t("issueActivityUnknown").replace("{actor}", "Alice [QA] \\ team"));
   expect(rows[2]?.querySelector("time")?.dateTime).toBe("2026-11-27T00:01:00Z");
+});
+
+test("date segments stay local until blur and Escape restores the stored date", async () => {
+  const { writes } = mount();
+  const start = await screen.findByLabelText(t("projectStartDate")) as HTMLInputElement;
+  fireEvent.focus(start);
+  for (const value of ["0002-11-27", "0020-11-27", "0202-11-27", "2026-11-27"]) {
+    fireEvent.change(start, { target: { value } });
+    expect(start.value).toBe(value);
+    expect(start.disabled).toBe(false);
+    expect(writes).toHaveLength(0);
+  }
+  fireEvent.blur(start);
+  await waitFor(() => expect(writes.map(write => write.body)).toEqual([{ start_date: "2026-11-27" }]));
+  await waitFor(() => expect(start.getAttribute("aria-busy")).toBeNull());
+  fireEvent.focus(start);
+  fireEvent.change(start, { target: { value: "2026-12-01" } });
+  fireEvent.keyDown(start, { key: "Escape" });
+  expect(start.value).toBe("2026-11-27");
+  fireEvent.blur(start);
+  expect(writes).toHaveLength(1);
 });

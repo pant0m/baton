@@ -7,7 +7,8 @@ import { t } from "../i18n";
 
 const uuid = "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}";
 const mention = new RegExp(`^mention://(member|issue|agent|squad)/(${uuid})$`, "i");
-const attachmentImage = new RegExp(`^(/api/attachments/${uuid})(?:\\?download=1)?$`);
+const attachment = new RegExp(`^(/api/attachments/${uuid})(?:\\?download=1)?$`);
+const origin = /^https?:\/\/[^/?#]+/i;
 const external = /^(?:https?|mailto):/i;
 
 const schema = {
@@ -15,8 +16,8 @@ const schema = {
   protocols: { ...defaultSchema.protocols, href: ["http", "https", "mailto", "mention"], src: ["http", "https", "mailto"] },
 };
 
-function ExternalLink({ href, children }: { href?: string; children: ReactNode }) {
-  return href && external.test(href)
+function ExternalLink({ href, children, download }: { href?: string; children: ReactNode; download?: boolean }) {
+  return href && (download || external.test(href))
     ? <a href={href} rel="noopener noreferrer" target="_blank">{children}</a>
     : <>{children}</>;
 }
@@ -31,7 +32,11 @@ export function Markdown({ source, slug, members, apiBase = "" }: {
     a: ({ href, children }) => {
       const match = href?.match(mention);
       const [, kind, identifier] = match ?? [];
-      if (!kind || !identifier) return <ExternalLink href={href}>{children}</ExternalLink>;
+      if (!kind || !identifier) {
+        const path = href?.match(attachment)?.[1];
+        return <ExternalLink href={path ? apiBase.replace(/\/+$/, "") + path + "?download=1" : href}
+          download={!!path}>{children}</ExternalLink>;
+      }
       const type = kind.toLowerCase();
       const id = identifier.toLowerCase();
       if (type === "issue") return <a href={paths.issue(slug, id)}>{children}</a>;
@@ -44,7 +49,7 @@ export function Markdown({ source, slug, members, apiBase = "" }: {
     },
     img: ({ src, alt }) => {
       const url = typeof src === "string" ? src : undefined;
-      const path = url?.match(attachmentImage)?.[1];
+      const path = url?.match(attachment)?.[1];
       return path
         ? <img src={apiBase.replace(/\/+$/, "") + path} alt={alt ?? ""} loading="lazy" className="max-h-96 max-w-full rounded-control object-contain" />
         : <ExternalLink href={url}>{alt}</ExternalLink>;
@@ -56,7 +61,9 @@ export function Markdown({ source, slug, members, apiBase = "" }: {
     [&_pre]:rounded-control [&_pre]:bg-canvas [&_pre]:p-3 [&_table]:my-2 [&_td]:border [&_td]:border-divider [&_td]:p-2
     [&_th]:border [&_th]:border-divider [&_th]:p-2 [&_ul]:list-disc">
     <ReactMarkdown skipHtml remarkPlugins={[remarkGfm]} rehypePlugins={[[rehypeSanitize, schema]]}
-      urlTransform={(url, key) => external.test(url) || (key === "href" && mention.test(url)) ||
-        (key === "src" && attachmentImage.test(url)) ? url : undefined} components={components}>{source}</ReactMarkdown>
+      urlTransform={(url, key) => {
+        if (key === "href" && attachment.test(url.replace(origin, "")) && origin.test(url)) return undefined;
+        return external.test(url) || attachment.test(url) || (key === "href" && mention.test(url)) ? url : undefined;
+      }} components={components}>{source}</ReactMarkdown>
   </div>;
 }

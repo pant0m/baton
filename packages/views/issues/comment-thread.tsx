@@ -10,6 +10,7 @@ import { t } from "../i18n";
 import { useAuth } from "../layout/auth-guard";
 import { useWorkspace } from "../layout/workspace-guard";
 import { useApi } from "../platform/api-context";
+import { AttachmentLinks } from "./attachment-list";
 import { CommentEditor } from "./comment-editor";
 import { useRevisionSave } from "./conflict-dialog";
 import { actorLabel, IssueTime } from "./issue-display";
@@ -86,6 +87,7 @@ function LiveComment({ comment, ...context }: Context & { comment: Comment }) {
     </header>
     {action === "edit" ? <EditComment {...context} comment={comment} close={close} /> : <>
       <Markdown source={comment.body} slug={slug} members={context.members} apiBase={context.apiBase} />
+      {comment.attachments.length > 0 && <AttachmentLinks files={comment.attachments} apiBase={context.apiBase} compact />}
       {!action && <div className="flex flex-wrap gap-1">
         <Button variant="ghost" onClick={() => setAction("reply")}>{t("issueReply")}</Button>
         {canManage && <>

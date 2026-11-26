@@ -28,14 +28,23 @@ export function AttachmentList({ issueId, apiBase }: { issueId: string; apiBase:
   return <section aria-label={t("issueFiles")} className="grid gap-2 border-t border-divider pt-5">
     <h2 className="font-semibold">{t("issueFiles")}</h2>
     <LoadFeedback queries={[query]} />
-    {query.data && (query.data.attachments.length ? <ul className="grid gap-2">
-      {query.data.attachments.map(file => <li key={file.id} className="flex min-w-0 items-baseline justify-between gap-3">
-        <a className="wrap-anywhere text-action underline" target="_blank" rel="noopener noreferrer"
-          href={apiBase.replace(/\/+$/, "") + attachmentPath(file.id) + (isAttachmentImage(file) ? "" : "?download=1")}>
-          {file.filename}
-        </a>
-        <span className="shrink-0 text-caption tabular-nums text-muted">{fileSize(file.size)}</span>
-      </li>)}
-    </ul> : <p className="text-muted">{t("issueFilesEmpty")}</p>)}
+    {query.data && (query.data.attachments.length
+      ? <AttachmentLinks files={query.data.attachments} apiBase={apiBase} />
+      : <p className="text-muted">{t("issueFilesEmpty")}</p>)}
   </section>;
+}
+
+
+export function AttachmentLinks({ files, apiBase, compact = false }: {
+  files: readonly Attachment[]; apiBase: string; compact?: boolean;
+}) {
+  return <ul className={compact ? "grid gap-1 text-caption" : "grid gap-2"} aria-label={t("issueFiles")}>
+    {files.map(file => <li key={file.id} className="flex min-w-0 items-baseline justify-between gap-3">
+      <a className="wrap-anywhere text-action underline" target="_blank" rel="noopener noreferrer"
+        href={apiBase.replace(/\/+$/, "") + attachmentPath(file.id) + (isAttachmentImage(file) ? "" : "?download=1")}>
+        {file.filename}
+      </a>
+      <span className="shrink-0 text-caption tabular-nums text-muted">{fileSize(file.size)}</span>
+    </li>)}
+  </ul>;
 }
