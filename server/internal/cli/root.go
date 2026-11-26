@@ -43,6 +43,13 @@ func NewRootCmd(deps Deps) *cobra.Command {
 	root.SetOut(redactingWriter{deps.Out})
 	root.SetErr(redactingWriter{deps.Err})
 	root.CompletionOptions.DisableDefaultCmd = true
+	output := root.PersistentFlags().String("output", "table", "Output format for issues, comments, statuses and projects: table or json")
+	root.PersistentPreRunE = func(*cobra.Command, []string) error {
+		if *output != "table" && *output != "json" {
+			return errors.New("--output must be table or json")
+		}
+		return nil
+	}
 	root.AddCommand(&cobra.Command{
 		Use:   "version",
 		Short: "Print the CLI version",
@@ -51,7 +58,10 @@ func NewRootCmd(deps Deps) *cobra.Command {
 			_, err := fmt.Fprintln(cmd.OutOrStdout(), "baton", version)
 			return err
 		},
-	}, configCommand(), loginCommand(deps), whoamiCommand(deps), workspaceCommand(deps))
+	}, configCommand(), loginCommand(deps), whoamiCommand(deps), workspaceCommand(deps), issueCommand(),
+		collectionCommand[statusRow]("status", "statuses", []string{"KEY", "NAME", "CATEGORY"}),
+		collectionCommand[projectRow]("project", "projects", []string{"ID", "STATUS", "NAME"}),
+	)
 	return root
 }
 
@@ -74,17 +84,10 @@ func authenticatedProfile(cmd *cobra.Command, deps Deps) (profile, Config, error
 		return profile{}, Config{}, err
 	}
 	env := envToken()
-	effective := cfg
-	if env != "" {
-		effective.Token = env
+	client, err := loggedInClient(cfg, env)
+	if err != nil {
+		return profile{}, Config{}, err
 	}
-	if effective.Token == "" {
-		return profile{}, Config{}, errors.New("you are not logged in. Run baton login")
-	}
-	if !validToken(effective.Token) {
-		return profile{}, Config{}, errors.New("invalid token format. Run baton login")
-	}
-	client := NewClient(effective)
 	if env == "" && cfg.TokenExpiresAt != nil && cfg.TokenExpiresAt.Sub(deps.Now()) < 7*24*time.Hour {
 		renewToken(cmd, client, cfg)
 	}
@@ -99,6 +102,34 @@ func authenticatedProfile(cmd *cobra.Command, deps Deps) (profile, Config, error
 		}
 	}
 	return me, cfg, err
+}
+
+func loggedInClient(cfg Config, env string) (*Client, error) {
+	if env != "" {
+		cfg.Token = env
+	}
+	if cfg.Token == "" {
+		return nil, errors.New("you are not logged in. Run baton login")
+	}
+	if !validToken(cfg.Token) {
+		return nil, errors.New("invalid token format. Run baton login")
+	}
+	return NewClient(cfg), nil
+}
+
+func workspaceClient() (*Client, error) {
+	cfg, err := loadConfig()
+	if err != nil {
+		return nil, err
+	}
+	client, err := loggedInClient(cfg, envToken())
+	if err != nil {
+		return nil, err
+	}
+	if cfg.WorkspaceID == "" {
+		return nil, errors.New("no workspace selected. Run baton workspace use")
+	}
+	return client, nil
 }
 
 func renewToken(cmd *cobra.Command, client *Client, cfg Config) {

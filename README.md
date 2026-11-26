@@ -43,6 +43,24 @@ openssl rand -hex 32
 
 命令行默认使用服务端网址 `http://127.0.0.1:8080` 和网页网址 `http://127.0.0.1:3000`。如果改了服务端或网页的端口，登录前分别用 `baton config set server_url <服务端网址>` 和 `baton config set app_url <网页网址>` 更新地址。
 
+### 任务、评论、状态和项目
+
+登录并用 `baton workspace use <网址名>` 选择工作区后，可以运行以下命令。
+
+```sh
+baton issue list --status todo --status in_progress --assignee me --limit 50
+baton issue get BAT-12 --output json
+baton issue create --title "检查发布流程" --description-file ./description.md
+baton issue status BAT-12 in_progress
+baton issue assign BAT-12 me
+baton issue comment add BAT-12 --body "开始检查"
+baton issue comment list BAT-12
+baton status list
+baton project list
+```
+
+默认显示表格。`--output json` 输出接口返回的对象或列表，可供脚本使用。任务列表还有更多结果或评论列表被截断时，提示写入标准错误。创建任务可不填描述，填写时可选 `--description`、`--description-file` 或用单独的 `-` 从标准输入读取。添加评论需要在 `--body`、`--body-file` 和 `-` 中选择一种，也可用 `--reply-to <评论 UUID>` 回复。创建时省略 `--project` 和 `--assignee` 会沿用服务端规则，显式传入 `none` 则指定为空。
+
 ## 运行检查
 
 ```sh

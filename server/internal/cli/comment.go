@@ -1,0 +1,80 @@
+package cli
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+
+	"github.com/spf13/cobra"
+)
+
+var commentColumns = []string{"ID", "AUTHOR", "REPLY TO", "BODY"}
+
+type commentRow struct {
+	ID        string
+	Author    *apiPerson
+	ReplyToID string `json:"reply_to_id"`
+	Body      string
+}
+
+func (comment commentRow) cells() []string {
+	return []string{comment.ID, comment.Author.label(), comment.ReplyToID, comment.Body}
+}
+
+func commentCommand() *cobra.Command {
+	cmd := &cobra.Command{Use: "comment", Short: "Manage issue comments"}
+	add := &cobra.Command{
+		Use:   "add <id|identifier> (--body <text>|--body-file <path>|-)",
+		Short: "Add an issue comment",
+		Args:  cobra.RangeArgs(1, 2),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			body, err := readTextSource(cmd, "body", args[1:], true)
+			if err != nil {
+				return err
+			}
+			client, err := workspaceClient()
+			if err != nil {
+				return err
+			}
+			input := map[string]string{"body": *body}
+			if cmd.Flags().Changed("reply-to") {
+				input["reply_to_id"] = cmd.Flag("reply-to").Value.String()
+			}
+			var comment json.RawMessage
+			if err := client.Do(cmd.Context(), http.MethodPost, issuePath(args[0])+"/comments", input, &comment); err != nil {
+				return err
+			}
+			return printResource[commentRow](cmd, comment, commentColumns)
+		},
+	}
+	add.Flags().String("body", "", "Comment body")
+	add.Flags().String("body-file", "", "Read the comment from a file")
+	add.Flags().String("reply-to", "", "UUID of the comment to reply to")
+	cmd.AddCommand(add, &cobra.Command{
+		Use:   "list <id|identifier>",
+		Short: "List issue comments",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			client, err := workspaceClient()
+			if err != nil {
+				return err
+			}
+			var result struct {
+				Comments json.RawMessage `json:"comments"`
+			}
+			var headers http.Header
+			if err := client.do(cmd.Context(), http.MethodGet, issuePath(args[0])+"/comments", nil, &result, &headers); err != nil {
+				return err
+			}
+			if err := printCollection[commentRow](cmd, result.Comments, commentColumns); err != nil {
+				return err
+			}
+			if headers.Get("X-Baton-Truncated") == "true" {
+				_, err := fmt.Fprintln(cmd.ErrOrStderr(), "The server truncated the comment list.")
+				return err
+			}
+			return nil
+		},
+	})
+	return cmd
+}

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"strings"
@@ -16,13 +17,21 @@ type APIError struct {
 	Status  int
 	Code    string
 	Message string
+	Field   string
 }
 
 func (e *APIError) Error() string {
-	if e.Message != "" {
-		return fmt.Sprintf("API returned HTTP %d: %s", e.Status, e.Message)
+	message := fmt.Sprintf("API returned HTTP %d", e.Status)
+	if e.Code != "" {
+		message += " [" + e.Code + "]"
 	}
-	return fmt.Sprintf("API returned HTTP %d", e.Status)
+	if e.Code == "validation" && e.Field != "" {
+		message += " (" + e.Field + ")"
+	}
+	if e.Message != "" {
+		message += ": " + e.Message
+	}
+	return message
 }
 
 type Client struct {
@@ -49,6 +58,10 @@ func parseBaseURL(value string) (*url.URL, error) {
 }
 
 func (c *Client) Do(ctx context.Context, method, path string, body, out any) error {
+	return c.do(ctx, method, path, body, out, nil)
+}
+
+func (c *Client) do(ctx context.Context, method, path string, body, out any, headers *http.Header) error {
 	base, err := parseBaseURL(c.cfg.ServerURL)
 	if err != nil {
 		return fmt.Errorf("invalid server_url: %w", err)
@@ -94,19 +107,37 @@ func (c *Client) Do(ctx context.Context, method, path string, body, out any) err
 			Error struct {
 				Code    string `json:"code"`
 				Message string `json:"message"`
+				Field   string `json:"field"`
 			} `json:"error"`
 		}
 		apiErr := &APIError{Status: resp.StatusCode}
-		if json.NewDecoder(resp.Body).Decode(&envelope) == nil {
-			apiErr.Code = c.redact(envelope.Error.Code)
-			apiErr.Message = c.redact(envelope.Error.Message)
+		if err := decodeResponse(resp.Body, &envelope); err != nil {
+			apiErr.Message = err.Error()
+		} else {
+			apiErr.Code = c.redact(terminalText(envelope.Error.Code))
+			apiErr.Message = c.redact(terminalText(envelope.Error.Message))
+			apiErr.Field = c.redact(terminalText(envelope.Error.Field))
 		}
 		return apiErr
 	}
-	if out != nil && resp.StatusCode != http.StatusNoContent {
-		if err := json.NewDecoder(resp.Body).Decode(out); err != nil {
-			return errors.New("decode API response")
+	if out != nil {
+		if err := decodeResponse(resp.Body, out); err != nil {
+			return err
 		}
+	}
+	if headers != nil {
+		*headers = resp.Header
+	}
+	return nil
+}
+
+func decodeResponse(body io.Reader, out any) error {
+	decoder := json.NewDecoder(body)
+	if err := decoder.Decode(out); err != nil {
+		return errors.New("invalid JSON response from the API")
+	}
+	if err := decoder.Decode(new(json.RawMessage)); err != io.EOF {
+		return errors.New("invalid JSON response from the API")
 	}
 	return nil
 }
@@ -120,6 +151,7 @@ func (c *Client) redact(value string) string {
 
 type profile struct {
 	User struct {
+		ID    string `json:"id"`
 		Name  string `json:"name"`
 		Email string `json:"email"`
 	} `json:"user"`
