@@ -19,10 +19,7 @@ export function planDrop(issue: Card, target: DropColumn, slot: DropSlot, steps:
   if (slot.kind === "card") {
     const hovered = target.cards.findIndex(card => card.id === slot.id);
     if (hovered < 0 || slot.id === issue.id) return null;
-    index = hovered;
-    if (slot.below !== undefined) {
-      index += Number(slot.below) - Number(sameColumn && originalIndex < hovered);
-    }
+    index = hovered + Number(!sameColumn && slot.below === true);
   }
   const neighbours = slotNeighbours(target.cards, index, issue.id);
   if (sameColumn) {
@@ -30,4 +27,10 @@ export function planDrop(issue: Card, target: DropColumn, slot: DropSlot, steps:
     if (current.beforeId === neighbours.beforeId && current.afterId === neighbours.afterId) return null;
   }
   return { statusKey: target.statusKey, ...neighbours };
+}
+
+export function plannedPosition(cards: DropColumn["cards"], issueId: string, input: MoveIssueInput) {
+  const remaining = cards.filter(card => card.id !== issueId);
+  const position = input.afterId === null ? remaining.length + 1 : remaining.findIndex(card => card.id === input.afterId) + 1;
+  return { position, count: remaining.length + 1 };
 }

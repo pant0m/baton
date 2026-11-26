@@ -1,5 +1,5 @@
 import type { IssueViewFilters, Member, Project } from "@baton/core";
-import { Button, Checkbox, Field, Input, Select } from "@baton/ui";
+import { Button, Field, Input, Menu, Select } from "@baton/ui";
 import { t } from "../i18n";
 import { projectPriorities, projectPriorityLabel } from "../projects/project-display";
 
@@ -41,18 +41,13 @@ export function IssueFilters({ filters, projectId, projects, members, statusKeys
         <option value="">{t("issueAnyPriority")}</option>
         {priorities.map(priority => <option key={priority} value={priority}>{projectPriorityLabel(priority)}</option>)}
       </Select>}</Field>
-      <details className="relative">
-        <summary className="min-h-10 cursor-pointer rounded-control border border-divider bg-surface px-3 py-2 font-medium">
-          {t("issueStatusFilter")}{selected.length > 0 && ` (${selected.length})`}
-        </summary>
-        <div className="absolute z-20 mt-1 grid max-h-64 w-48 gap-2 overflow-auto rounded-control border border-divider bg-surface p-3 shadow-md">
-          {statusKeys.map(key => <label key={key} className="flex items-center gap-2">
-            <Checkbox checked={selected.includes(key)} onChange={event => onChange({ ...filters, statusKey: event.currentTarget.checked
-              ? [...selected, key] : selected.filter(item => item !== key) })} />
-            {statusName(key)}
-          </label>)}
-        </div>
-      </details>
+      <Menu label={t("issueStatusFilter") + (selected.length > 0 ? ` (${selected.length})` : "")}
+        triggerClassName="border border-divider bg-surface px-3 text-ink"
+        items={statusKeys.map(key => ({
+          id: key, label: statusName(key), checked: selected.includes(key),
+          onSelect: () => onChange({ ...filters, statusKey: selected.includes(key)
+            ? selected.filter(item => item !== key) : [...selected, key] }),
+        }))} />
       <Button variant="ghost" disabled={!hasFilters} onClick={() => onChange(projectId ? { projectId: filters.projectId } : {})}>
         {t("issueClearFilters")}
       </Button>

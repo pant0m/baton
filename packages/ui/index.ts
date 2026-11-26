@@ -8,3 +8,4 @@ export * from "./components/color-swatches";
 export * from "./components/confirm-dialog";
 export * from "./components/form-controls";
 export * from "./components/sortable-list";
+export * from "./components/menu";

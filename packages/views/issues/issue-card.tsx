@@ -1,14 +1,14 @@
 import { paths, type Issue, type Member } from "@baton/core";
-import { Badge, Button } from "@baton/ui";
+import { Badge, Button, Menu } from "@baton/ui";
 import { useSortable } from "@dnd-kit/sortable";
-import { useRef, type ReactNode } from "react";
+import { type ReactNode } from "react";
 import { format, t } from "../i18n";
 import { useWorkspace } from "../layout/workspace-guard";
 import { NavigationLink } from "../platform/navigation";
 import { projectPriorityLabel } from "../projects/project-display";
 import type { DropSlot } from "./drop-plan";
 
-export type MoveTarget = { statusKey: string; slot: DropSlot; other?: boolean; fromMenu?: boolean };
+export type MoveTarget = { statusKey: string; slot: DropSlot; other?: boolean; menuTrigger?: HTMLButtonElement };
 
 export function memberName(id: string, members: readonly Member[]) {
   return members.find(member => member.userId === id)?.name ?? t("workflowFormerMember");
@@ -22,28 +22,25 @@ type CardProps = {
   previous?: string;
   next?: string;
   onMove: (target: MoveTarget) => void;
-  restoreMenuFocus: (issue: Issue, node: HTMLElement) => void;
 };
 
-const menuItem = "w-full justify-start whitespace-normal text-left";
 const panel = "flex min-w-0 items-start justify-between gap-2 rounded-control border border-divider bg-surface p-3";
 
-function CardContent({ issue, members, statuses, statusName, previous, next, onMove, restoreMenuFocus, handle, row }: CardProps & {
+function CardContent({ issue, members, statuses, statusName, previous, next, onMove, handle, row }: CardProps & {
   handle?: ReactNode;
   row?: boolean;
 }) {
   const { slug } = useWorkspace();
-  const summary = useRef<HTMLElement>(null);
-  const details = useRef<HTMLDetailsElement>(null);
   const assignee = issue.assignee;
   const assigneeName = assignee?.type === "member" ? memberName(assignee.id, members) :
     assignee && t(assignee.type === "agent" ? "workflowAgentHandler" :
       assignee.type === "squad" ? "workflowSquadHandler" : "workflowUnknownHandler");
-  const move = (target: MoveTarget) => {
-    if (details.current) details.current.open = false;
-    summary.current?.focus();
-    onMove({ ...target, fromMenu: true });
-  };
+  const reorder = (id: string | undefined, direction: "moveUp" | "moveDown") => ({
+    id: direction, label: format(t(direction), { name: issue.identifier }), disabled: !id,
+    onSelect: (menuTrigger: HTMLButtonElement) => {
+      if (id) onMove({ statusKey: issue.statusKey, slot: { kind: "card", id }, menuTrigger });
+    },
+  });
 
   return (
     <>
@@ -61,35 +58,17 @@ function CardContent({ issue, members, statuses, statusName, previous, next, onM
         </div>
       </div>
       <div className="flex shrink-0 items-start">
-        <details ref={details} className="relative" onKeyDown={event => {
-          if (event.key === "Escape" && details.current?.open) {
-            details.current.open = false;
-            summary.current?.focus();
-          }
-        }}>
-          <summary ref={node => {
-            summary.current = node;
-            if (node) restoreMenuFocus(issue, node);
-          }} aria-label={format(t("issueMove"), { name: issue.identifier })}
-            className="flex min-h-10 min-w-10 cursor-pointer list-none items-center justify-center rounded-control text-muted hover:bg-info-surface">
-            <span aria-hidden="true">⋯</span>
-            <span className="sr-only">{format(t("issueMove"), { name: issue.identifier })}</span>
-          </summary>
-          <div className="absolute end-0 z-20 grid w-44 gap-1 rounded-control border border-divider bg-surface p-1 shadow-md">
-            <Button variant="ghost" className={menuItem} disabled={!previous}
-              onClick={() => previous && move({ statusKey: issue.statusKey, slot: { kind: "card", id: previous } })}>
-              {format(t("moveUp"), { name: issue.identifier })}
-            </Button>
-            <Button variant="ghost" className={menuItem} disabled={!next}
-              onClick={() => next && move({ statusKey: issue.statusKey, slot: { kind: "card", id: next } })}>
-              {format(t("moveDown"), { name: issue.identifier })}
-            </Button>
-            {statuses.map(statusKey => <Button key={statusKey} variant="ghost" className={menuItem}
-              onClick={() => move({ statusKey, slot: { kind: "top" } })}>
-              {format(t("issueMoveToTop"), { status: statusName(statusKey) })}
-            </Button>)}
-          </div>
-        </details>
+        <Menu label={format(t("issueMove"), { name: issue.identifier })} icon="⋯"
+          triggerClassName="min-w-10 px-2 text-muted" panelClassName="end-0 w-44"
+          items={[
+            reorder(previous, "moveUp"),
+            reorder(next, "moveDown"),
+            ...statuses.map(statusKey => ({
+              id: statusKey,
+              label: format(t("issueMoveToTop"), { status: statusName(statusKey) }),
+              onSelect: (menuTrigger: HTMLButtonElement) => onMove({ statusKey, slot: { kind: "top" }, menuTrigger }),
+            })),
+          ]} />
         {handle}
       </div>
     </>
@@ -97,7 +76,7 @@ function CardContent({ issue, members, statuses, statusName, previous, next, onM
 }
 
 export function IssueRow(props: CardProps) {
-  return <li className={panel}><CardContent {...props} row /></li>;
+  return <li className={panel} data-issue-id={props.issue.id}><CardContent {...props} row /></li>;
 }
 
 export function IssueCard({ other, blocked, ...props }: CardProps & { other?: boolean; blocked: boolean }) {
@@ -108,7 +87,7 @@ export function IssueCard({ other, blocked, ...props }: CardProps & { other?: bo
     disabled: { droppable: !!other || blocked },
   });
 
-  return <li ref={setNodeRef} className={`${panel} ${isDragging ? "opacity-50" : isOver ? "border-action" : ""}`}
+  return <li ref={setNodeRef} data-issue-id={issue.id} className={`${panel} ${isDragging ? "opacity-50" : isOver ? "border-action" : ""}`}
     style={{ transform: transform ? `translate3d(${transform.x}px, ${transform.y}px, 0)` : undefined, transition }}>
     <CardContent {...props} handle={<Button ref={setActivatorNodeRef} {...attributes} {...listeners} variant="ghost"
       className="touch-none px-2" aria-label={format(t("issueDrag"), { name: issue.identifier })}

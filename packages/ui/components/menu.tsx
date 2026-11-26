@@ -1,0 +1,89 @@
+import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { Button } from "./button";
+
+type MenuItem = {
+  id: string;
+  label: string;
+  disabled?: boolean;
+  checked?: boolean;
+  onSelect: (trigger: HTMLButtonElement) => void;
+};
+
+export function Menu({ label, icon, items, triggerClassName, panelClassName, className }: {
+  label: string;
+  icon?: ReactNode;
+  items: readonly MenuItem[];
+  triggerClassName?: string;
+  panelClassName?: string;
+  className?: string;
+}) {
+  const id = useId();
+  const root = useRef<HTMLDivElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
+  const [open, setOpen] = useState<"first" | "last" | null>(null);
+  const enabled = () => Array.from(panel.current?.querySelectorAll<HTMLButtonElement>("button:not(:disabled)") ?? []);
+
+  useLayoutEffect(() => {
+    if (!open) return;
+    const buttons = enabled();
+    (open === "first" ? buttons[0] : buttons.at(-1))?.focus();
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
+    const document = root.current?.ownerDocument;
+    function closeOutside(event: PointerEvent) {
+      if (event.target instanceof Node && !root.current?.contains(event.target)) setOpen(null);
+    }
+    document?.addEventListener("pointerdown", closeOutside);
+    return () => document?.removeEventListener("pointerdown", closeOutside);
+  }, [open]);
+
+  function navigate(event: KeyboardEvent) {
+    const buttons = enabled();
+    if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      setOpen(null);
+      trigger.current?.focus();
+      return;
+    }
+    if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key) || !buttons.length) return;
+    event.preventDefault();
+    const index = buttons.indexOf(event.target as HTMLButtonElement);
+    const next = event.key === "Home" ? 0 : event.key === "End" ? buttons.length - 1 :
+      index < 0 ? (event.key === "ArrowDown" ? 0 : buttons.length - 1) :
+      (index + (event.key === "ArrowDown" ? 1 : -1) + buttons.length) % buttons.length;
+    buttons[next]?.focus();
+  }
+
+  return <div ref={root} className={`relative ${className ?? ""}`} onBlur={event => {
+    if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setOpen(null);
+  }}>
+    <Button variant="ghost" ref={trigger} aria-label={label} aria-haspopup="menu" aria-expanded={!!open} aria-controls={open ? id : undefined}
+      className={triggerClassName} onClick={() => setOpen(open ? null : "first")}
+      onKeyDown={event => {
+        if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+        event.preventDefault();
+        if (open) navigate(event);
+        else setOpen(event.key === "ArrowDown" ? "first" : "last");
+      }}>
+      {icon === undefined ? label : <span aria-hidden="true">{icon}</span>}
+    </Button>
+    {open && <div ref={panel} id={id} role="menu" aria-label={label} onKeyDown={navigate}
+      className={`absolute z-20 mt-1 grid max-h-64 gap-1 overflow-auto rounded-control border border-divider bg-surface p-1 shadow-md ${panelClassName ?? "w-48"}`}>
+      {items.map(item => <Button key={item.id} variant="ghost" tabIndex={-1}
+        role={item.checked === undefined ? "menuitem" : "menuitemcheckbox"} aria-checked={item.checked}
+        disabled={item.disabled} className="w-full justify-start whitespace-normal text-left" onClick={() => {
+          const button = trigger.current;
+          setOpen(null);
+          button?.focus();
+          if (button) item.onSelect(button);
+        }}>
+        {item.checked !== undefined && <span aria-hidden="true" className="inline-block w-4 shrink-0">{item.checked ? "✓" : ""}</span>}
+        {item.label}
+      </Button>)}
+    </div>}
+  </div>;
+}

@@ -5,11 +5,11 @@ import {
   projectsQueryOptions, statusesQueryOptions, useMoveIssueMutation, workflowsQueryOptions,
   type BoardColumnFilters, type Issue, type IssueList as IssuePage, type WorkflowStep,
 } from "@baton/core";
-import { Button, Callout, Checkbox } from "@baton/ui";
+import { Button, Callout, Menu } from "@baton/ui";
 import { useQuery, useQueryClient, type InfiniteData } from "@tanstack/react-query";
-import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { errorMessage } from "../error-message";
-import { t } from "../i18n";
+import { format, t } from "../i18n";
 import { useWorkspace } from "../layout/workspace-guard";
 import { useApi } from "../platform/api-context";
 import { LoadFeedback } from "../settings/settings-controls";
@@ -17,12 +17,22 @@ import { statusLabel } from "../status-label";
 import { Board } from "./board";
 import { BoardColumn } from "./board-column";
 import { CreateIssueDialog } from "./create-issue-dialog";
-import { acceptsIssue, planDrop } from "./drop-plan";
+import { acceptsIssue, planDrop, plannedPosition } from "./drop-plan";
 import { HandoffConfirm } from "./handoff-confirm";
 import { memberName, type MoveTarget } from "./issue-card";
 import { IssueFilters } from "./issue-filters";
 import { IssueList } from "./issue-list";
 import { useIssueView } from "./issue-view-provider";
+
+type MenuFocus = {
+  issueId: string;
+  source: string;
+  destination: string;
+  neighbours: readonly (string | undefined)[];
+  button: HTMLButtonElement;
+  focused: Element;
+  settled: boolean;
+};
 
 type PendingMove = { issue: Issue; target: MoveTarget; memberId: string };
 
@@ -90,7 +100,19 @@ function IssueSurface({ projectId }: { projectId?: string }) {
   const [creating, setCreating] = useState(false);
   const [pendingMove, setPendingMove] = useState<PendingMove>();
   const [refusal, setRefusal] = useState<string>();
-  const menuFocus = useRef<{ id: string; statusKey: string } | null>(null);
+  const [announcement, setAnnouncement] = useState({ text: "", sequence: 0 });
+  const root = useRef<HTMLElement>(null);
+  const menuFocus = useRef<MenuFocus | null>(null);
+  useEffect(() => {
+    const document = root.current?.ownerDocument;
+    function releaseFocus(event: FocusEvent) {
+      const request = menuFocus.current;
+      if (request && event.target !== request.focused && event.target !== request.button) menuFocus.current = null;
+    }
+    document?.addEventListener("focusin", releaseFocus);
+    return () => document?.removeEventListener("focusin", releaseFocus);
+  }, []);
+  useLayoutEffect(() => restoreMenuFocus());
 
   const statuses = statusesQuery.data?.statuses ?? [];
   const workflows = workflowsQuery.data?.workflows;
@@ -113,14 +135,49 @@ function IssueSurface({ projectId }: { projectId?: string }) {
   const cardsIn = (statusKey: string) =>
     client.getQueryData<InfiniteData<IssuePage>>(columnKey(statusKey))?.pages.flatMap(page => page.issues);
 
-  function restoreMenuFocus(issue: Issue, node: HTMLElement) {
+  function restoreMenuFocus() {
     const request = menuFocus.current;
-    if (request?.id === issue.id && request.statusKey === issue.statusKey) {
+    const surface = root.current;
+    if (!request || !surface) return;
+    const { ownerDocument } = surface;
+    const active = ownerDocument.activeElement;
+    if (active !== request.focused && active !== request.button && active !== ownerDocument.body) {
       menuFocus.current = null;
-      const document = node.ownerDocument;
-      if (document.activeElement === document.body) node.focus();
+      return;
     }
+    const cardFor = (id: string | undefined) => id ? surface.querySelector<HTMLElement>(
+      `[data-issue-id="${CSS.escape(id)}"]`,
+    ) : null;
+    const buttonFor = (id: string | undefined) => cardFor(id)?.querySelector<HTMLButtonElement>('button[aria-haspopup="menu"]');
+    if (request.settled) {
+      // The mutation and the column queries can render separately during rollback.
+      const expected = [request.source, request.destination].find(key => visible(key) &&
+        cardsIn(key)?.some(card => card.id === request.issueId));
+      const card = cardFor(request.issueId);
+      if (card?.closest<HTMLElement>("[data-issue-column]")?.dataset.issueColumn !== expected) return;
+      const index = card && Array.from(card.parentElement?.children ?? []).indexOf(card);
+      if (expected && index !== null && cardsIn(expected)?.[index]?.id !== request.issueId) return;
+    }
+    const node = buttonFor(request.issueId) ?? request.neighbours.map(buttonFor).find(Boolean) ??
+      surface.querySelector<HTMLElement>(`[data-issue-column="${CSS.escape(request.source)}"] h3`) ??
+      surface.querySelector<HTMLButtonElement>("[data-column-menu] button");
+    if (node) {
+      request.focused = node;
+      node.focus();
+    }
+    // Keep following the same issue through a possible rollback while focus stays here.
+    if (request.settled) menuFocus.current = null;
   }
+
+  function announce(text: string) {
+    setAnnouncement(previous => ({ text, sequence: previous.sequence + 1 }));
+  }
+
+  const dropPosition = (issue: Issue, target: MoveTarget) => {
+    const cards = cardsIn(target.statusKey) ?? [];
+    const input = planDrop(issue, { ...target, cards }, target.slot, stepsFor(issue));
+    return input && plannedPosition(cards, issue.id, input);
+  };
 
   async function send(issue: Issue, target: MoveTarget, confirmedMember?: string) {
     // Re-read both columns. Earlier optimistic moves may have changed their displayed order.
@@ -128,26 +185,44 @@ function IssueSurface({ projectId }: { projectId?: string }) {
     const displayed = visibleWorkflow.includes(target.statusKey);
     const known = workflowKeys.includes(target.statusKey);
     const cards = displayed ? cardsIn(target.statusKey) : undefined;
-    const menuTop = target.fromMenu && target.slot.kind === "top";
-    if (!current || !known || (!cards && !menuTop)) return;
+    const menuTop = target.menuTrigger && target.slot.kind === "top";
+    const unchanged = () => {
+      if (!target.menuTrigger) announce(format(t("issueDropUnchanged"), { name: issue.identifier }));
+    };
+    if (!current || !known || (!cards && !menuTop)) return unchanged();
     const issueSteps = stepsFor(current);
     const input = planDrop(current, { ...target, cards: cards ?? [] }, target.slot, issueSteps);
-    if (!input) return;
+    if (!input) return unchanged();
     const handler = handoffTarget(current, target.statusKey, issueSteps, {});
     if (handler && handler.id !== confirmedMember) {
       setPendingMove({ issue: current, target, memberId: handler.id });
       return;
     }
-    const focus = target.fromMenu && displayed && current.statusKey !== target.statusKey
-      ? { id: current.id, statusKey: target.statusKey } : null;
+    const button = target.menuTrigger;
+    const source = cardsIn(current.statusKey) ?? [];
+    const sourceIndex = source.findIndex(card => card.id === current.id);
+    const focus = button ? {
+      issueId: current.id, source: current.statusKey, destination: target.statusKey, button, settled: false,
+      focused: button.ownerDocument.activeElement ?? button,
+      neighbours: [source[sourceIndex + 1]?.id, source[sourceIndex - 1]?.id],
+    } : null;
     if (focus) menuFocus.current = focus;
     try {
       await move.mutateAsync({ id: current.id, input });
       setRefusal(undefined);
+      const status = statusName(target.statusKey);
+      if (!button) {
+        announce(format(t("issueDropCompleted"), { name: current.identifier, status, ...plannedPosition(cards ?? [], current.id, input) }));
+      } else if (!displayed || !cardsIn(target.statusKey)?.some(card => card.id === current.id)) {
+        announce(format(t("issueMoved"), { name: current.identifier, status }));
+      } else {
+        announce("");
+      }
     } catch (cause) {
       setRefusal(errorMessage(cause));
+      announce(button ? "" : format(t("issueDropRefused"), { name: current.identifier }));
     } finally {
-      if (menuFocus.current === focus) menuFocus.current = null;
+      if (focus && menuFocus.current === focus) focus.settled = true;
     }
   }
 
@@ -180,7 +255,7 @@ function IssueSurface({ projectId }: { projectId?: string }) {
   const Heading = projectId ? "h2" : "h1";
   const referenceQueries = [statusesQuery, workflowsQuery, projectsQuery, membersQuery, ...(projectId ? [fixedQuery] : [])];
 
-  return <section className="grid min-w-0 gap-4">
+  return <section ref={root} className="grid min-w-0 gap-4">
     <header className="flex flex-wrap items-center justify-between gap-3">
       <div className="flex flex-wrap items-center gap-3">
         <Heading className={projectId ? "text-heading font-semibold" : "text-title font-semibold tracking-tight"}>
@@ -199,18 +274,14 @@ function IssueSurface({ projectId }: { projectId?: string }) {
     <IssueFilters filters={filters} projectId={projectId} projects={projects} members={members}
       statusKeys={statuses.map(status => status.key)} statusName={statusName} onChange={setFilters} />
     <LoadFeedback queries={referenceQueries} />
-    {keys.length > 0 && <details className="relative justify-self-start">
-      <summary className="min-h-10 cursor-pointer rounded-control border border-divider bg-surface px-3 py-2 font-medium">
-        {t("issueColumns")}
-      </summary>
-      <div className="absolute z-20 mt-1 grid max-h-64 w-48 gap-2 overflow-auto rounded-control border border-divider bg-surface p-3 shadow-md">
-        {keys.map(key => <label key={key} className="flex items-center gap-2">
-          <Checkbox checked={!hiddenColumns.includes(key)} onChange={() => toggleColumn(key)} />
-          {statusName(key)}
-        </label>)}
-      </div>
-    </details>}
+    {keys.length > 0 && <div data-column-menu className="justify-self-start">
+      <Menu label={t("issueColumns")} triggerClassName="border border-divider bg-surface px-3 text-ink"
+        items={keys.map(key => ({
+          id: key, label: statusName(key), checked: !hiddenColumns.includes(key), onSelect: () => toggleColumn(key),
+        }))} />
+    </div>}
     <div aria-live="polite">
+      <span className="sr-only" key={announcement.sequence}>{announcement.text}</span>
       {refusal && <Callout tone="warning"><div className="flex flex-wrap items-center justify-between gap-2">
         <p>{refusal}</p>
         <Button variant="ghost" onClick={() => setRefusal(undefined)}>{t("close")}</Button>
@@ -219,7 +290,7 @@ function IssueSurface({ projectId }: { projectId?: string }) {
     {steps && visibleWorkflow.length === 0 && visibleOther.length === 0 &&
       <p className="text-muted">{t("issueNoColumns")}</p>}
     {steps && (list ? <IssueList>{showColumns(null)}</IssueList> : (
-      <Board statusName={statusName} onMove={onMove}>
+      <Board statusName={statusName} onMove={onMove} dropPosition={dropPosition}>
         {dragged => <div className="grid min-w-0 content-start gap-4 overflow-x-auto pb-2">{showColumns(dragged)}</div>}
       </Board>
     ))}

@@ -11,12 +11,18 @@ const done = () => screen.getByRole("region", { name: t("statusDone") });
 const columnNames = () => screen.getAllByRole("region").filter(region => within(region).queryByRole("list"))
   .map(region => within(region).getByRole("heading").textContent);
 
+const moveButton = (number: number) => screen.getByRole("button", {
+  name: format(t("issueMove"), { name: `ACM-${number}` }),
+});
+
 function moves(number: number) {
-  const link = screen.getByRole("link", { name: `Task ${number}` });
-  const card = link.closest("li");
-  if (!card) throw new Error("Expected an issue row");
-  fireEvent.click(within(card).getByText(format(t("issueMove"), { name: `ACM-${number}` })));
-  return within(card);
+  fireEvent.click(moveButton(number));
+  return within(screen.getByRole("menu"));
+}
+
+function chooseToggle(label: string, name: string) {
+  fireEvent.click(screen.getByRole("button", { name: label }));
+  fireEvent.click(screen.getByRole("menuitemcheckbox", { name }));
 }
 
 test("board columns follow Default workflow order and hide cancelled by default", async () => {
@@ -39,8 +45,9 @@ test("fixed project shows populated other statuses, supports moving out and has 
   const group = await screen.findByRole("region", { name: t("issueOtherStatuses") });
   expect(within(group).getByRole("link", { name: "Task 1" })).toBeTruthy();
   expect(screen.queryByLabelText(t("projects"))).toBeNull();
-  expect(moves(2).queryByRole("button", { name: movedTo("Review") })).toBeNull();
-  fireEvent.click(moves(1).getByRole("button", { name: movedTo(t("statusDone")) }));
+  expect(moves(2).queryByRole("menuitem", { name: movedTo("Review") })).toBeNull();
+  fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+  fireEvent.click(moves(1).getByRole("menuitem", { name: movedTo(t("statusDone")) }));
   await waitFor(() => expect(writes).toHaveLength(1));
   await waitFor(() => expect(screen.queryByRole("region", { name: t("issueOtherStatuses") })).toBeNull());
 });
@@ -51,7 +58,7 @@ test("move menu reorders using the displayed neighbours", async () => {
     respond: (_, method) => method === "POST" ? Response.json({ ...issue(3), rebalanced: false }) : undefined,
   });
   await screen.findByRole("link", { name: "Task 3" });
-  fireEvent.click(moves(3).getByRole("button", { name: format(t("moveUp"), { name: "ACM-3" }) }));
+  fireEvent.click(moves(3).getByRole("menuitem", { name: format(t("moveUp"), { name: "ACM-3" }) }));
   await waitFor(() => expect(writes).toEqual([{
     path: "/api/issues/id-3/move", method: "POST", body: { status_key: "todo", before_id: "id-1", after_id: "id-2" },
   }]));
@@ -69,27 +76,31 @@ test.each([false, true])("cross-status moves are refused for the card's own work
   });
   await screen.findByRole("link", { name: "Task 1" });
   const menu = moves(1);
-  expect(menu.queryByRole("button", { name: movedTo("Review") })).toBeNull();
-  expect(menu.getByRole("button", { name: format(t("moveDown"), { name: "ACM-1" }) }).hasAttribute("disabled")).toBe(false);
-  if (pending) expect(menu.queryByRole("button", { name: movedTo(t("statusDone")) })).toBeNull();
-  else expect(menu.getByRole("button", { name: movedTo(t("statusDone")) })).toBeTruthy();
+  expect(menu.queryByRole("menuitem", { name: movedTo("Review") })).toBeNull();
+  expect(menu.getByRole("menuitem", { name: format(t("moveDown"), { name: "ACM-1" }) }).hasAttribute("disabled")).toBe(false);
+  if (pending) expect(menu.queryByRole("menuitem", { name: movedTo(t("statusDone")) })).toBeNull();
+  else expect(menu.getByRole("menuitem", { name: movedTo(t("statusDone")) })).toBeTruthy();
   expect(writes).toEqual([]);
 });
 
-test("server refusal rolls back the optimistic move and announces the reason", async () => {
+test.each([false, true])("refusal rolls back and announces the reason (user moved focus: %s)", async movedFocus => {
   let refuse: (response: Response) => void = () => {};
   const { writes } = mountIssues(<IssuesPage />, {
     issues: [issue(1)],
     respond: (_, method) => method === "POST" ? new Promise<Response>(resolve => { refuse = resolve; }) : undefined,
   });
   await screen.findByRole("link", { name: "Task 1" });
-  fireEvent.click(moves(1).getByRole("button", { name: movedTo(t("statusDone")) }));
+  fireEvent.click(moves(1).getByRole("menuitem", { name: movedTo(t("statusDone")) }));
   await waitFor(() => expect(writes).toHaveLength(1));
   expect(within(done()).getByRole("link", { name: "Task 1" })).toBeTruthy();
+  expect(document.activeElement).toBe(moveButton(1));
+  const search = screen.getByLabelText(t("issueSearch"));
+  if (movedFocus) search.focus();
   refuse(failure("stale_neighbours"));
   const feedback = await screen.findByText(t("errorStaleNeighbours"));
   expect(feedback.closest("[aria-live=polite]")).toBeTruthy();
   expect(within(todo()).getByRole("link", { name: "Task 1" })).toBeTruthy();
+  expect(document.activeElement).toBe(movedFocus ? search : moveButton(1));
   click(t("close"));
   expect(screen.queryByText(t("errorStaleNeighbours"))).toBeNull();
 });
@@ -102,14 +113,14 @@ test("handoff names the member and target, cancel preserves placement, and confi
   });
   await screen.findByRole("link", { name: "Task 1" });
   await screen.findByRole("option", { name: "Alice" });
-  fireEvent.click(moves(1).getByRole("button", { name: movedTo(t("statusDone")) }));
+  fireEvent.click(moves(1).getByRole("menuitem", { name: movedTo(t("statusDone")) }));
   expect(within(await screen.findByRole("dialog")).getByText(format(t("issueHandoffMove"), {
     member: "Alice", status: t("statusDone"),
   }))).toBeTruthy();
   click(t("cancel"));
   expect(writes).toHaveLength(0);
   expect(within(todo()).getByRole("link", { name: "Task 1" })).toBeTruthy();
-  fireEvent.click(moves(1).getByRole("button", { name: movedTo(t("statusDone")) }));
+  fireEvent.click(moves(1).getByRole("menuitem", { name: movedTo(t("statusDone")) }));
   click(t("issueConfirmMove"));
   await waitFor(() => expect(writes).toHaveLength(1));
 });
@@ -121,9 +132,7 @@ test("filters combine in a debounced API query and clearing restores the full bo
   fill(t("projects"), project.id);
   fill(t("projectLead"), "none");
   fill(t("projectPriority"), "high");
-  const statusFilter = screen.getByText(t("issueStatusFilter"));
-  fireEvent.click(statusFilter);
-  fireEvent.click(within(statusFilter.parentElement!).getByRole("checkbox", { name: t("statusDone") }));
+  chooseToggle(t("issueStatusFilter"), t("statusDone"));
   fill(t("issueSearch"), "report");
   expect(reads.some(url => url.searchParams.has("q"))).toBe(false);
   await waitFor(() => expect(reads.some(url => {
@@ -142,12 +151,9 @@ test("view choice and shown or hidden columns persist, and the list follows work
   const issues = [issue(3, "done"), issue(1), issue(2, "review")];
   const first = mountIssues(<IssuesPage />, { storage, issues });
   await screen.findByRole("link", { name: "Task 3" });
-  const columnMenu = screen.getByText(t("issueColumns"));
-  fireEvent.click(columnMenu);
-  const columns = within(columnMenu.parentElement!);
-  fireEvent.click(columns.getByRole("checkbox", { name: t("statusCancelled") }));
+  chooseToggle(t("issueColumns"), t("statusCancelled"));
   expect(await screen.findByRole("region", { name: t("statusCancelled") })).toBeTruthy();
-  fireEvent.click(columns.getByRole("checkbox", { name: t("statusDone") }));
+  chooseToggle(t("issueColumns"), t("statusDone"));
   click(t("issueListView"));
   first.unmount();
   mountIssues(<IssuesPage />, { storage, issues });
@@ -180,16 +186,68 @@ test("paging uses the next cursor, and a failing column retries independently", 
 
 test("the move menu can move a card to the top of a legal status hidden by a filter", async () => {
   const { writes } = mountIssues(<IssuesPage />, {
-    issues: [issue(1), issue(2, "done")],
+    issues: [issue(1), issue(2, "done"), issue(3)],
     respond: (_, method) => method === "POST" ? Response.json({ ...issue(1, "done"), rebalanced: false }) : undefined,
   });
   await screen.findByRole("link", { name: "Task 1" });
-  const statusFilter = screen.getByText(t("issueStatusFilter"));
-  fireEvent.click(statusFilter);
-  fireEvent.click(within(statusFilter.parentElement!).getByRole("checkbox", { name: t("statusTodo") }));
+  chooseToggle(t("issueStatusFilter"), t("statusTodo"));
   expect(screen.queryByRole("region", { name: t("statusDone") })).toBeNull();
-  fireEvent.click(moves(1).getByRole("button", { name: movedTo(t("statusDone")) }));
+  fireEvent.click(moves(1).getByRole("menuitem", { name: movedTo(t("statusDone")) }));
   await waitFor(() => expect(writes).toEqual([{
     path: "/api/issues/id-1/move", method: "POST", body: { status_key: "done", before_id: null, after_id: null },
   }]));
+  const message = await screen.findByText(format(t("issueMoved"), { name: "ACM-1", status: t("statusDone") }));
+  expect(message.closest("[aria-live=polite]")).toBeTruthy();
+  expect(document.activeElement).toBe(moveButton(3));
+});
+
+test("move down restores focus to the reordered card", async () => {
+  const { writes } = mountIssues(<IssuesPage />, {
+    issues: [issue(1), issue(2), issue(3)],
+    respond: (_, method) => method === "POST" ? Response.json({ ...issue(1), rebalanced: false }) : undefined,
+  });
+  await screen.findByRole("link", { name: "Task 3" });
+  fireEvent.click(moves(1).getByRole("menuitem", { name: format(t("moveDown"), { name: "ACM-1" }) }));
+  await waitFor(() => expect(writes).toEqual([{
+    path: "/api/issues/id-1/move", method: "POST", body: { status_key: "todo", before_id: "id-2", after_id: "id-3" },
+  }]));
+  expect(within(todo()).getAllByRole("link").map(link => link.textContent)).toEqual(["Task 2", "Task 1", "Task 3"]);
+  expect(document.activeElement).toBe(moveButton(1));
+});
+
+test("moving into a hidden column from an empty source focuses the source heading", async () => {
+  const { writes } = mountIssues(<IssuesPage />, {
+    issues: [issue(1)],
+    respond: (_, method) => method === "POST" ? Response.json({ ...issue(1, "done"), rebalanced: false }) : undefined,
+  });
+  await screen.findByRole("link", { name: "Task 1" });
+  chooseToggle(t("issueColumns"), t("statusDone"));
+  fireEvent.click(moves(1).getByRole("menuitem", { name: movedTo(t("statusDone")) }));
+  await waitFor(() => expect(document.activeElement).toBe(within(todo()).getByRole("heading")));
+  expect(writes).toEqual([{
+    path: "/api/issues/id-1/move", method: "POST", body: { status_key: "done", before_id: null, after_id: null },
+  }]);
+});
+
+test("menu supports arrow navigation, Home, End, Escape, and outside click", async () => {
+  mountIssues(<IssuesPage />, { issues: [issue(1), issue(2)] });
+  await screen.findByRole("link", { name: "Task 1" });
+  const menu = moves(1);
+  const down = menu.getByRole("menuitem", { name: format(t("moveDown"), { name: "ACM-1" }) });
+  const last = menu.getByRole("menuitem", { name: movedTo(t("statusCancelled")) });
+  expect(document.activeElement).toBe(down);
+  fireEvent.keyDown(down, { key: "End" });
+  expect(document.activeElement).toBe(last);
+  fireEvent.keyDown(last, { key: "ArrowDown" });
+  expect(document.activeElement).toBe(down);
+  fireEvent.keyDown(down, { key: "ArrowUp" });
+  expect(document.activeElement).toBe(last);
+  fireEvent.keyDown(last, { key: "Home" });
+  expect(document.activeElement).toBe(down);
+  fireEvent.keyDown(down, { key: "Escape" });
+  expect(moveButton(1).getAttribute("aria-expanded")).toBe("false");
+  expect(document.activeElement).toBe(moveButton(1));
+  moves(1);
+  fireEvent.pointerDown(screen.getByRole("heading", { name: t("issues") }));
+  expect(screen.queryByRole("menu")).toBeNull();
 });

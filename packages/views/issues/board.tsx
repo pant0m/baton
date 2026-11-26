@@ -1,7 +1,7 @@
 import type { Issue } from "@baton/core";
 import {
   closestCorners, DndContext, DragOverlay, KeyboardSensor, PointerSensor, pointerWithin, useSensor, useSensors,
-  type CollisionDetection, type DroppableContainer, type KeyboardCoordinateGetter, type UniqueIdentifier,
+  type CollisionDetection, type DragOverEvent, type DroppableContainer, type KeyboardCoordinateGetter, type UniqueIdentifier,
 } from "@dnd-kit/core";
 import { useId, useRef, useState, type ReactNode } from "react";
 import { format, t } from "../i18n";
@@ -56,13 +56,24 @@ function keyboardTarget(event: KeyboardEvent, { context }: Parameters<KeyboardCo
   if (rect) return { id: closest.id, x: rect.left, y: rect.top };
 }
 
-export function Board({ children, onMove, statusName }: {
+function dragTarget(issue: Issue, { over, collisions }: DragOverEvent): MoveTarget | undefined {
+  const target: MoveTarget | undefined = over?.data.current?.target;
+  const below: unknown = collisions?.[0]?.data?.below;
+  if (target && target.statusKey !== issue.statusKey && target.slot.kind === "card" && typeof below === "boolean") {
+    return { ...target, slot: { ...target.slot, below } };
+  }
+  return target;
+}
+
+export function Board({ children, onMove, statusName, dropPosition }: {
   children: (dragged: Issue | null) => ReactNode;
   onMove: (issue: Issue, target: MoveTarget) => void;
   statusName: (key: string) => string;
+  dropPosition: (issue: Issue, target: MoveTarget) => { position: number; count: number } | null;
 }) {
   const id = useId();
   const [dragged, setDragged] = useState<Issue | null>(null);
+  const [preview, setPreview] = useState("");
   const keyboardOver = useRef<UniqueIdentifier | null>(null);
   const collisions: CollisionDetection = args => {
     if (args.pointerCoordinates) return pointerCollisions(args);
@@ -85,32 +96,44 @@ export function Board({ children, onMove, statusName }: {
         keyboardOver.current = null;
         setDragged(active.data.current?.issue ?? null);
       }}
-      onDragCancel={() => setDragged(null)}
-      onDragEnd={({ active, over, collisions }) => {
+      onDragCancel={() => {
         setDragged(null);
-        const issue: Issue | undefined = active.data.current?.issue;
-        const target: MoveTarget | undefined = over?.data.current?.target;
-        if (!issue || !target) return;
-        const below: unknown = collisions?.[0]?.data?.below;
-        const slot = target.slot.kind === "card" && typeof below === "boolean" ? { ...target.slot, below } : target.slot;
-        onMove(issue, { ...target, slot });
+        setPreview("");
+      }}
+      onDragOver={event => {
+        const issue: Issue | undefined = event.active.data.current?.issue;
+        const target = issue && dragTarget(issue, event);
+        if (!issue || !target) {
+          setPreview(t("issueCannotDrop"));
+          return;
+        }
+        const position = dropPosition(issue, target);
+        setPreview(position ? format(t("issueDragOver"), {
+          name: issue.identifier, status: statusName(target.statusKey), ...position,
+        }) : "");
+      }}
+      onDragEnd={event => {
+        setDragged(null);
+        setPreview("");
+        const issue: Issue | undefined = event.active.data.current?.issue;
+        const target = issue && dragTarget(issue, event);
+        if (issue && target) onMove(issue, target);
       }}
       accessibility={{
         screenReaderInstructions: { draggable: t("sortInstructions") },
         announcements: {
           onDragStart: ({ active }) => format(t("sortPickedUp"), { name: active.data.current?.issue?.identifier ?? active.id }),
-          onDragOver: ({ active, over }) => {
-            const name = active.data.current?.issue?.identifier ?? active.id;
-            const target: MoveTarget | undefined = over?.data.current?.target;
-            return target ? format(t("issueDragOver"), { name, status: statusName(target.statusKey) }) : t("issueCannotDrop");
+          onDragOver: () => undefined,
+          onDragEnd: event => {
+            const issue: Issue | undefined = event.active.data.current?.issue;
+            return issue && !event.over
+              ? format(t("issueDropUnchanged"), { name: issue.identifier }) : undefined;
           },
-          onDragEnd: ({ active, over }) => format(t(over ? "sortDropped" : "sortCanceled"), {
-            name: active.data.current?.issue?.identifier ?? active.id,
-          }),
           onDragCancel: ({ active }) => format(t("sortCanceled"), { name: active.data.current?.issue?.identifier ?? active.id }),
         },
       }}>
       {children(dragged)}
+      <span aria-live="polite" className="sr-only">{preview}</span>
       <DragOverlay dropAnimation={null}>{dragged && <div aria-hidden="true"
         className="pointer-events-none grid gap-1 rounded-control border border-action bg-surface p-3 shadow-md">
         <span className="text-caption text-muted">{dragged.identifier}</span>

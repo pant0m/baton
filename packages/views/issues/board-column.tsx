@@ -5,7 +5,7 @@ import { Button } from "@baton/ui";
 import { useDroppable } from "@dnd-kit/core";
 import { SortableContext, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { useInfiniteQuery } from "@tanstack/react-query";
-import { useId, type ReactNode } from "react";
+import { useId, useLayoutEffect, type ReactNode } from "react";
 import { t } from "../i18n";
 import { useWorkspace } from "../layout/workspace-guard";
 import { useApi } from "../platform/api-context";
@@ -36,11 +36,12 @@ export function BoardColumn({ statusKey, filters, other, list, blocked, members,
   statusName: (key: string) => string;
   destinations: (issue: Issue) => string[];
   onMove: (issue: Issue, target: MoveTarget) => void;
-  restoreMenuFocus: (issue: Issue, node: HTMLElement) => void;
+  restoreMenuFocus: () => void;
 }) {
   const { id: wsId } = useWorkspace();
   const query = useInfiniteQuery(boardColumnQueryOptions(useApi(), wsId, statusKey, filters));
   const heading = useId();
+  useLayoutEffect(() => restoreMenuFocus());
   const cards = query.data?.pages.flatMap(page => page.issues) ?? [];
   if (other && cards.length === 0) {
     return query.isError ? <div className="p-3">
@@ -53,7 +54,7 @@ export function BoardColumn({ statusKey, filters, other, list, blocked, members,
     {cards.map((issue, index) => <Card key={issue.id} issue={issue} members={members} statusName={statusName}
         statuses={destinations(issue)} blocked={blocked} other={other}
         previous={other ? undefined : cards[index - 1]?.id} next={other ? undefined : cards[index + 1]?.id}
-        onMove={target => onMove(issue, target)} restoreMenuFocus={restoreMenuFocus} />)}
+        onMove={target => onMove(issue, target)} />)}
   </ul>;
   const more = query.hasNextPage && (
     <Button variant="ghost" className="w-full" loading={query.isFetchingNextPage}
@@ -62,7 +63,7 @@ export function BoardColumn({ statusKey, filters, other, list, blocked, members,
   const disabled = !!other || blocked || !query.data;
   const content = <>
     <div className="mb-3 flex items-baseline gap-2">
-      <h3 id={heading} className="min-w-0 flex-1 font-semibold wrap-anywhere">{statusName(statusKey)}</h3>
+      <h3 id={heading} tabIndex={-1} className="min-w-0 flex-1 font-semibold wrap-anywhere">{statusName(statusKey)}</h3>
       {query.data && <span className="shrink-0 text-caption text-muted tabular-nums">{cards.length}{query.hasNextPage ? "+" : ""}</span>}
     </div>
     {blocked && <p className="mb-2 text-caption font-medium text-warning-ink">{t("issueCannotDrop")}</p>}
@@ -75,7 +76,7 @@ export function BoardColumn({ statusKey, filters, other, list, blocked, members,
     </DropArea>}
   </>;
 
-  return <section aria-labelledby={heading} className={`rounded-panel border p-3 ${list ? "min-w-0" : "min-h-36 w-72 shrink-0"}
+  return <section data-issue-column={statusKey} aria-labelledby={heading} className={`rounded-panel border p-3 ${list ? "min-w-0" : "min-h-36 w-72 shrink-0"}
     ${blocked ? "border-control bg-warning-surface" : "border-divider bg-canvas"}`}>
     {list ? content : <DropArea statusKey={statusKey} slot={{ kind: cards.length ? "end" : "top" }} disabled={disabled}
       pointerOnly={cards.length > 0}><div className="min-h-28">{content}</div></DropArea>}
