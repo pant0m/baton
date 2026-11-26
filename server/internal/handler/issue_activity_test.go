@@ -95,6 +95,7 @@ func TestUnchangedFieldsWriteNothing(t *testing.T) {
 	f.server.Clock.Advance(time.Second)
 	updated := f.write(t, "PATCH", path, `{"title":" Issue ","priority":"high","due_date":"2026-12-01","assignee":null}`, 200)
 	issueField(t, updated, "revision", "1")
+	issueField(t, updated, "updated_at", string(issue["updated_at"]))
 	f.assertActivities(t, path, issue, "", "")
 }
 

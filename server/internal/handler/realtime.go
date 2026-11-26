@@ -58,11 +58,11 @@ func (h *Handler) upgradeRealtime(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, "unavailable", "realtime unavailable")
 		return
 	}
+	defer con.Release()
 	// A revoke during the first auth check can precede reservation.
 	// After reservation, DisconnectUser can find the connection.
 	if token, bearer := middleware.AccessTokenFrom(r.Context()); bearer {
 		if _, err := h.tokens.GetUsable(r.Context(), token.TokenHash, h.deps.Now()); err != nil {
-			con.Release()
 			if errors.Is(err, pgx.ErrNoRows) {
 				writeError(w, http.StatusUnauthorized, "unauthorized", "unauthorized")
 			} else {
@@ -73,7 +73,6 @@ func (h *Handler) upgradeRealtime(w http.ResponseWriter, r *http.Request) {
 	}
 	socket, err := upgrader.Upgrade(w, r, nil)
 	if err != nil {
-		con.Release()
 		return
 	}
 	con.Serve(r.Context(), socket, middleware.AuthExpiryFrom(r.Context()), h.deps.Now)

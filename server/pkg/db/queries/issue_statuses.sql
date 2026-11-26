@@ -22,7 +22,7 @@ FOR SHARE;
 SELECT key FROM issue_statuses WHERE workspace_id = $1;
 
 -- name: LockActiveIssueStatusKeysByCategory :many
-SELECT key FROM issue_statuses
+SELECT key, position FROM issue_statuses
 WHERE workspace_id = $1 AND category = $2 AND archived_at IS NULL
 ORDER BY key COLLATE "C"
 FOR NO KEY UPDATE;

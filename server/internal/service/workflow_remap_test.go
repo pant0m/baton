@@ -6,7 +6,6 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 
@@ -14,7 +13,7 @@ import (
 	db "baton/server/pkg/db/generated"
 )
 
-func TestWorkflowRemapRollsBackLateFailureAndReturnsCommittedIDs(t *testing.T) {
+func TestWorkflowRemapRollsBackLateFailureAndCanRetry(t *testing.T) {
 	f := newWorkflowFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
 	q := db.New(f.pool)
@@ -63,7 +62,7 @@ func TestWorkflowRemapRollsBackLateFailureAndReturnsCommittedIDs(t *testing.T) {
 	remap := map[string]string{"in_progress": "todo"}
 	switched, err := f.SwitchProjectWorkflow(ctx, f.ws, project.ID, "owner", &target.ID, remap)
 	var pgErr *pgconn.PgError
-	if !errors.As(err, &pgErr) || pgErr.Code != "23514" || switched.Changed || len(switched.MovedIssueIDs) != 0 {
+	if !errors.As(err, &pgErr) || pgErr.Code != "23514" || switched.Changed {
 		t.Fatalf("rejected switch result = %+v, %v", switched, err)
 	}
 	assertUnchanged(switchCard)
@@ -77,18 +76,14 @@ func TestWorkflowRemapRollsBackLateFailureAndReturnsCommittedIDs(t *testing.T) {
 	}
 	switched, err = f.SwitchProjectWorkflow(ctx, f.ws, project.ID, "owner", &target.ID, remap)
 	if err != nil || !switched.Changed || switched.Project.ID != project.ID ||
-		switched.Project.EffectiveWorkflowID != target.ID || !slices.Equal(switched.MovedIssueIDs, []uuid.UUID{switchCard.ID}) ||
-		!slices.Equal(switched.RebalancedStatusKeys, []string{"todo"}) {
+		switched.Project.EffectiveWorkflowID != target.ID {
 		t.Fatalf("committed switch = %+v, %v", switched, err)
 	}
 
 	in := workflowInput(duplicate.Name)
 	in.Remap = map[string]string{"in_review": "done"}
-	updated, err := f.UpdateWithRemap(ctx, f.ws, target.ID, in)
+	_, err = f.UpdateWithRemap(ctx, f.ws, target.ID, in)
 	requireStatusValidation(t, err, "name")
-	if len(updated.MovedIssueIDs) != 0 {
-		t.Fatalf("rolled back update returned moved IDs: %+v", updated)
-	}
 	assertUnchanged(editCard)
 	storedWorkflow, err := f.Get(ctx, f.ws, target.ID)
 	if err != nil || !slices.Equal(stepKeys(storedWorkflow.Steps), stepKeys(target.Steps)) {
@@ -96,9 +91,8 @@ func TestWorkflowRemapRollsBackLateFailureAndReturnsCommittedIDs(t *testing.T) {
 	}
 
 	in.Name = target.Name
-	updated, err = f.UpdateWithRemap(ctx, f.ws, target.ID, in)
-	if err != nil || updated.Workflow.ID != target.ID || !slices.Equal(updated.MovedIssueIDs, []uuid.UUID{editCard.ID}) ||
-		!slices.Equal(updated.RebalancedStatusKeys, []string{"done"}) {
+	updated, err := f.UpdateWithRemap(ctx, f.ws, target.ID, in)
+	if err != nil || updated.Workflow.ID != target.ID {
 		t.Fatalf("committed workflow update = %+v, %v", updated, err)
 	}
 }

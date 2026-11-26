@@ -19,10 +19,8 @@ import (
 var ErrProjectWorkflowForbidden = errors.New("only an owner, admin, or the project's member lead may switch its workflow")
 
 type ProjectWorkflowSwitchResult struct {
-	Project              Project
-	Changed              bool
-	MovedIssueIDs        []uuid.UUID
-	RebalancedStatusKeys []string
+	Project Project
+	Changed bool
 }
 
 func (s *WorkflowService) PreviewProjectWorkflow(ctx context.Context, wsID, projectID uuid.UUID, targetID *uuid.UUID) ([]StepUsage, error) {
@@ -127,7 +125,6 @@ func (s *WorkflowService) SwitchProjectWorkflow(ctx context.Context, wsID, proje
 	if err != nil {
 		return ProjectWorkflowSwitchResult{}, err
 	}
-	result.MovedIssueIDs, result.RebalancedStatusKeys = moves.ids, moves.rebalanced
 	if result.Changed {
 		s.publish(wsID, actor, EventProjectUpdated, result.Project)
 		updates := s.readIssueEventSnapshots(ctx, s.pool, s.queries, wsID, moves.ids)
@@ -233,9 +230,8 @@ type workflowRemapColumn struct {
 }
 
 type workflowIssueMoves struct {
-	ids        []uuid.UUID
-	rebalanced []string
-	positions  map[string]struct{}
+	ids       []uuid.UUID
+	positions map[string]struct{}
 }
 
 // The workspace lock stabilizes issue membership and position while the move is planned.
@@ -294,7 +290,6 @@ func (s *WorkflowService) moveWorkflowIssues(ctx context.Context, q *db.Queries,
 			}); err != nil {
 				return workflowIssueMoves{}, fmt.Errorf("rebalance workflow remap column: %w", err)
 			}
-			moves.rebalanced = append(moves.rebalanced, column.statusKey)
 		}
 		if err := q.SetWorkflowRemapIssuePositions(ctx, db.SetWorkflowRemapIssuePositionsParams{
 			WorkspaceID: wsID, StatusKey: column.statusKey, IssueIds: column.movedIDs, Positions: column.positions, UpdatedAt: now,

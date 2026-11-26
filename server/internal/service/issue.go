@@ -298,8 +298,9 @@ func (s *IssueService) Update(ctx context.Context, wsID uuid.UUID, ref string, i
 			}
 		}
 		fieldsChanged = row != before || attachmentsChanged
-		if in.DescriptionAttachmentIDs != nil && !fieldsChanged {
-			updatedAt = row.UpdatedAt
+		if !fieldsChanged {
+			issue, err = readIssueDetailWithAttachments(ctx, q, workspace.IssuePrefix, row)
+			return err
 		}
 		updated, err := q.UpdateIssue(ctx, db.UpdateIssueParams{
 			WorkspaceID: wsID, ID: row.ID, Title: row.Title, Description: row.Description,

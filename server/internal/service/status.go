@@ -1,6 +1,7 @@
 package service
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -166,12 +167,9 @@ func (s *StatusService) Update(ctx context.Context, wsID uuid.UUID, key string, 
 	var status Status
 	var changed bool
 	err := s.withStatusWrite(ctx, wsID, func(_ pgx.Tx, q *db.Queries) error {
-		current, err := getMutableStatus(ctx, q, wsID, key)
+		current, err := lockActiveStatus(ctx, q, wsID, key)
 		if err != nil {
 			return err
-		}
-		if name == nil && color == nil {
-			return ErrValidation{Field: "name", Message: "name or color is required"}
 		}
 		before := current
 		if name != nil {
@@ -187,6 +185,13 @@ func (s *StatusService) Update(ctx context.Context, wsID uuid.UUID, key string, 
 			current.Color = strings.ToUpper(*color)
 		}
 		changed = current != before
+		if !changed {
+			status = before
+			return nil
+		}
+		if before.IsBuiltin {
+			return ErrBuiltinStatus
+		}
 		status, err = q.UpdateIssueStatus(ctx, db.UpdateIssueStatusParams{
 			WorkspaceID: wsID, Key: key, Name: current.Name, Color: current.Color, UpdatedAt: s.now(),
 		})
@@ -218,14 +223,25 @@ func (s *StatusService) Reorder(ctx context.Context, wsID uuid.UUID, category st
 			return invalid
 		}
 		remaining := make(map[string]bool, len(active))
-		for _, key := range active {
-			remaining[key] = true
+		for _, row := range active {
+			remaining[row.Key] = true
 		}
 		for _, key := range keys {
 			if !remaining[key] {
 				return invalid
 			}
 			delete(remaining, key)
+		}
+		slices.SortFunc(active, func(a, b db.LockActiveIssueStatusKeysByCategoryRow) int {
+			if order := cmp.Compare(a.Position, b.Position); order != 0 {
+				return order
+			}
+			return strings.Compare(a.Key, b.Key)
+		})
+		if slices.EqualFunc(active, keys, func(row db.LockActiveIssueStatusKeysByCategoryRow, key string) bool {
+			return row.Key == key
+		}) {
+			return nil
 		}
 		now := s.now()
 		n, err := q.ReorderIssueStatuses(ctx, db.ReorderIssueStatusesParams{
@@ -245,8 +261,12 @@ func (s *StatusService) Reorder(ctx context.Context, wsID uuid.UUID, category st
 
 func (s *StatusService) Archive(ctx context.Context, wsID uuid.UUID, key string) error {
 	err := s.withStatusWrite(ctx, wsID, func(tx pgx.Tx, q *db.Queries) error {
-		if _, err := getMutableStatus(ctx, q, wsID, key); err != nil {
+		current, err := lockActiveStatus(ctx, q, wsID, key)
+		if err != nil {
 			return err
+		}
+		if current.IsBuiltin {
+			return ErrBuiltinStatus
 		}
 		for _, check := range []func(context.Context, pgx.Tx, uuid.UUID, string) (bool, error){s.usage.Issues, s.usage.Workflows} {
 			if check == nil {
@@ -320,15 +340,13 @@ func (s *StatusService) withStatusWrite(ctx context.Context, wsID uuid.UUID, wri
 	})
 }
 
-func getMutableStatus(ctx context.Context, q *db.Queries, wsID uuid.UUID, key string) (Status, error) {
+func lockActiveStatus(ctx context.Context, q *db.Queries, wsID uuid.UUID, key string) (Status, error) {
 	status, err := q.LockActiveIssueStatusForUpdate(ctx, db.LockActiveIssueStatusForUpdateParams{WorkspaceID: wsID, Key: key})
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 		return Status{}, ErrStatusNotFound
 	case err != nil:
 		return Status{}, fmt.Errorf("get active issue status: %w", err)
-	case status.IsBuiltin:
-		return Status{}, ErrBuiltinStatus
 	default:
 		return status, nil
 	}

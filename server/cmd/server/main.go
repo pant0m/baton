@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net"
@@ -87,9 +88,17 @@ func run(ctx context.Context, logger *slog.Logger) error {
 		hub.Close()
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		if err := server.Shutdown(shutdownCtx); err != nil {
+		return shutdownHTTP(shutdownCtx, server, logger)
+	}
+}
+
+func shutdownHTTP(ctx context.Context, server *http.Server, logger *slog.Logger) error {
+	if err := server.Shutdown(ctx); err != nil {
+		if !errors.Is(err, context.DeadlineExceeded) {
 			return fmt.Errorf("shut down HTTP server: %w", err)
 		}
-		return nil
+		closeErr := server.Close()
+		logger.Warn("shutdown grace period expired, cut active HTTP connections", "close_error", closeErr)
 	}
+	return nil
 }

@@ -218,7 +218,7 @@ func (q *Queries) LockActiveIssueStatusForUse(ctx context.Context, arg LockActiv
 }
 
 const lockActiveIssueStatusKeysByCategory = `-- name: LockActiveIssueStatusKeysByCategory :many
-SELECT key FROM issue_statuses
+SELECT key, position FROM issue_statuses
 WHERE workspace_id = $1 AND category = $2 AND archived_at IS NULL
 ORDER BY key COLLATE "C"
 FOR NO KEY UPDATE
@@ -229,19 +229,24 @@ type LockActiveIssueStatusKeysByCategoryParams struct {
 	Category    string    `json:"category"`
 }
 
-func (q *Queries) LockActiveIssueStatusKeysByCategory(ctx context.Context, arg LockActiveIssueStatusKeysByCategoryParams) ([]string, error) {
+type LockActiveIssueStatusKeysByCategoryRow struct {
+	Key      string `json:"key"`
+	Position int32  `json:"position"`
+}
+
+func (q *Queries) LockActiveIssueStatusKeysByCategory(ctx context.Context, arg LockActiveIssueStatusKeysByCategoryParams) ([]LockActiveIssueStatusKeysByCategoryRow, error) {
 	rows, err := q.db.Query(ctx, lockActiveIssueStatusKeysByCategory, arg.WorkspaceID, arg.Category)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []string{}
+	items := []LockActiveIssueStatusKeysByCategoryRow{}
 	for rows.Next() {
-		var key string
-		if err := rows.Scan(&key); err != nil {
+		var i LockActiveIssueStatusKeysByCategoryRow
+		if err := rows.Scan(&i.Key, &i.Position); err != nil {
 			return nil, err
 		}
-		items = append(items, key)
+		items = append(items, i)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

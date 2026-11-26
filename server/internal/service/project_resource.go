@@ -165,6 +165,10 @@ func (s *ProjectService) UpdateResource(ctx context.Context, wsID, projectID, id
 			return err
 		}
 		changed = ref != before || (in.Label != nil && row.Label != label) || (in.Position != nil && row.Position != *in.Position)
+		if !changed {
+			result = row
+			return nil
+		}
 		data, err := json.Marshal(ref)
 		if err != nil {
 			return fmt.Errorf("encode project resource reference: %w", err)

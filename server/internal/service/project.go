@@ -165,6 +165,10 @@ func (s *ProjectService) Update(ctx context.Context, wsID, id, actor uuid.UUID, 
 			return err
 		}
 		changed = row != before
+		if !changed {
+			project, err = resolveProjectWorkflow(ctx, q, row)
+			return err
+		}
 		updated, err := q.UpdateProject(ctx, db.UpdateProjectParams{
 			WorkspaceID: wsID, ID: id, Name: row.Name, Icon: row.Icon, Description: row.Description,
 			Status: row.Status, Priority: row.Priority, LeadType: row.LeadType, LeadID: row.LeadID,

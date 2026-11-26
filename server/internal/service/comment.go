@@ -132,9 +132,6 @@ func (s *CommentService) Create(ctx context.Context, wsID uuid.UUID, ref string,
 	if actor.Type == "" || actor.ID == uuid.Nil {
 		return Comment{}, errMissingActor
 	}
-	if len(in.AttachmentIDs) > 0 && s.hooks.BindAttachments == nil {
-		return Comment{}, ErrNotSupportedYet
-	}
 	body, err := validateCommentBody(in.Body)
 	if err != nil {
 		return Comment{}, err

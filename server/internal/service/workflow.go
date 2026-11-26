@@ -189,9 +189,7 @@ func (s *WorkflowService) Update(ctx context.Context, wsID, id uuid.UUID, in Wor
 }
 
 type WorkflowUpdateResult struct {
-	Workflow             Workflow
-	MovedIssueIDs        []uuid.UUID
-	RebalancedStatusKeys []string
+	Workflow Workflow
 }
 
 func (s *WorkflowService) UpdateWithRemap(ctx context.Context, wsID, id uuid.UUID, in WorkflowInput) (WorkflowUpdateResult, error) {
@@ -245,7 +243,7 @@ func (s *WorkflowService) UpdateWithRemap(ctx context.Context, wsID, id uuid.UUI
 			if !slices.EqualFunc(steps, in.Steps, sameDefaultStep) {
 				return ErrDefaultWorkflow
 			}
-		} else {
+		} else if !sameSteps {
 			required, err := s.removedStepUsage(ctx, tx, wsID, id, steps, replacement)
 			if err != nil {
 				return err
@@ -278,6 +276,10 @@ func (s *WorkflowService) UpdateWithRemap(ctx context.Context, wsID, id uuid.UUI
 			steps = replacement
 		}
 		changed = !sameSteps || name != locked.Name || in.Description != locked.Description
+		if !changed {
+			result.Workflow = toWorkflow(locked, steps)
+			return nil
+		}
 		row, err := q.UpdateWorkflow(ctx, db.UpdateWorkflowParams{
 			WorkspaceID: wsID, ID: id, Name: name, Description: in.Description, UpdatedAt: now,
 		})
@@ -290,7 +292,6 @@ func (s *WorkflowService) UpdateWithRemap(ctx context.Context, wsID, id uuid.UUI
 	if err != nil {
 		return WorkflowUpdateResult{}, err
 	}
-	result.MovedIssueIDs, result.RebalancedStatusKeys = moves.ids, moves.rebalanced
 	if changed {
 		actor, _ := ActorFromContext(ctx)
 		s.publish(wsID, actor, EventWorkflowChanged, nil)

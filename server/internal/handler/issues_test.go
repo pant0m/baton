@@ -240,12 +240,17 @@ func TestStaleRevisionIsRejected(t *testing.T) {
 func TestRevisionNotRequiredForNonTextFields(t *testing.T) {
 	f := newIssueFixture(t)
 	path, _ := f.create(t, `{"title":"First"}`)
-	for _, input := range []string{`{"priority":"high"}`, `{"priority":"low","revision":0}`, `{}`} {
+	for _, input := range []string{`{"priority":"high"}`, `{"priority":"low","revision":0}`} {
 		f.server.Clock.Advance(time.Second)
 		row := f.write(t, "PATCH", path, input, 200)
 		issueField(t, row, "revision", "1")
 		assertIssueUpdatedAt(t, f, row)
 	}
+	before := f.write(t, "GET", path, "", 200)
+	f.server.Clock.Advance(time.Second)
+	after := f.write(t, "PATCH", path, `{}`, 200)
+	issueField(t, after, "updated_at", string(before["updated_at"]))
+	issueField(t, after, "revision", string(before["revision"]))
 }
 
 func assertIssueUpdatedAt(t *testing.T, f issueFixture, row map[string]json.RawMessage) {
