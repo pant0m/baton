@@ -159,3 +159,44 @@ test.each(["success", "changed set", "network"] as const)("pin reorder shows the
   }
   expectInvalidations(...(outcome === "changed set" ? [pins()] : []));
 });
+
+test.each([false, true])("overlapping reorder failures roll back to the last confirmed order (first succeeds: %s)", async firstSucceeds => {
+  const { api, fetch } = apiWithFetch();
+  const before = PinListSchema.parse({ pins: [pin, otherPin] });
+  const confirmed = { pins: [{ ...otherPin, title: "Renamed", position: 0 }, { ...pin, position: 1 }] };
+  client.setQueryData(pins(), before);
+  const deferResponse = () => {
+    let respond!: (response: Response) => void;
+    fetch.mockImplementationOnce(() => new Promise(resolve => { respond = resolve; }));
+    return (response: Response) => respond(response);
+  };
+  const respondToFirst = deferResponse();
+  const respondToSecond = deferResponse();
+  const reorder = useReorderPinsMutation(api, ws);
+  const error = () => Response.json({ error: { code: "internal", message: "Failed" } }, { status: 500 });
+  const first = reorder.mutateAsync([otherPin.id, pin.id]).catch((error: unknown) => error);
+  await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
+  const second = reorder.mutateAsync([pin.id, otherPin.id]).catch((error: unknown) => error);
+  await vi.waitFor(() => expect(client.getQueryData<PinList>(pins())?.pins[0]?.id).toBe(pin.id));
+  respondToFirst(firstSucceeds ? Response.json(confirmed) : error());
+  await first;
+  await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
+  expect(client.getQueryData<PinList>(pins())?.pins[0]?.id).toBe(pin.id);
+  respondToSecond(error());
+  await expect(second).resolves.toMatchObject({ code: "internal" });
+  expect(client.getQueryData(pins())).toEqual(firstSucceeds ? PinListSchema.parse(confirmed) : before);
+});
+
+test("a pending reorder cannot write personal pins after the identity cache is cleared", async () => {
+  const { api, fetch } = apiWithFetch();
+  const before = PinListSchema.parse({ pins: [pin, otherPin] });
+  client.setQueryData(pins(), before);
+  let respond!: (response: Response) => void;
+  fetch.mockImplementationOnce(() => new Promise(resolve => { respond = resolve; }));
+  const pending = useReorderPinsMutation(api, ws).mutateAsync([otherPin.id, pin.id]);
+  await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce());
+  client.clear();
+  respond(Response.json({ pins: [{ ...otherPin, position: 0 }, { ...pin, position: 1 }] }));
+  await pending;
+  expect(client.getQueryState(pins())).toBeUndefined();
+});
