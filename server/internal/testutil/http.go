@@ -15,11 +15,28 @@ import (
 	db "baton/server/pkg/db/generated"
 )
 
+type LogBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *LogBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *LogBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
 type Server struct {
 	URL   string
 	Pool  *pgxpool.Pool
 	Clock *Clock
-	Logs  *bytes.Buffer
+	Logs  *LogBuffer
 }
 
 type Option func(*config.Config)
@@ -45,8 +62,8 @@ func NewServer(t *testing.T, opts ...Option) *Server {
 		opt(&cfg)
 	}
 
-	clock := &Clock{now: time.Now()}
-	logs := new(bytes.Buffer)
+	clock := &Clock{now: time.Now().UTC().Truncate(time.Microsecond)}
+	logs := new(LogBuffer)
 	h := handler.New(handler.Deps{
 		Pool:    pool,
 		Queries: db.New(pool),

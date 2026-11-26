@@ -36,8 +36,8 @@ func TestPanicBecomesInternalError(t *testing.T) {
 	routes.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/panic", nil))
 	checkJSON(t, response.Code, response.Header(), response.Body.String(), http.StatusInternalServerError,
 		`{"error":{"code":"internal","message":"internal error"}}`)
-	if !strings.Contains(logs.String(), "level=ERROR") || !strings.Contains(logs.String(), "panic") {
-		t.Errorf("panic was not logged at error level: %s", logs.String())
+	if !strings.Contains(logs.String(), "level=ERROR") || !strings.Contains(logs.String(), "test panic") {
+		t.Errorf("panic value was not logged at error level: %s", logs.String())
 	}
 
 	response = httptest.NewRecorder()
@@ -45,9 +45,26 @@ func TestPanicBecomesInternalError(t *testing.T) {
 	checkJSON(t, response.Code, response.Header(), response.Body.String(), http.StatusOK, `{"status":"ok"}`)
 }
 
+func TestNotFoundUsesUnifiedError(t *testing.T) {
+	server := testutil.NewServer(t)
+	checkRequest(t, server.URL+"/nope", http.MethodGet, http.StatusNotFound,
+		`{"error":{"code":"not_found","message":"not found"}}`)
+}
+
+func TestMethodNotAllowedUsesUnifiedError(t *testing.T) {
+	server := testutil.NewServer(t)
+	checkRequest(t, server.URL+"/health", http.MethodPost, http.StatusMethodNotAllowed,
+		`{"error":{"code":"method_not_allowed","message":"method not allowed"}}`)
+}
+
 func checkHealth(t *testing.T, url string, wantStatus int, wantBody string) {
 	t.Helper()
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, url+"/health", nil)
+	checkRequest(t, url+"/health", http.MethodGet, wantStatus, wantBody)
+}
+
+func checkRequest(t *testing.T, url string, method string, wantStatus int, wantBody string) {
+	t.Helper()
+	req, err := http.NewRequestWithContext(t.Context(), method, url, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

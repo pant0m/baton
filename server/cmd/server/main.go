@@ -54,7 +54,7 @@ func run(ctx context.Context, logger *slog.Logger) error {
 	if err != nil {
 		return fmt.Errorf("listen on %s: %w", address, err)
 	}
-	server := &http.Server{Handler: h.Routes()}
+	server := &http.Server{Handler: h.Routes(), ReadHeaderTimeout: 10 * time.Second}
 	defer server.Close()
 
 	logger.Info("server listening", "address", listener.Addr().String(), "env", cfg.Env,
