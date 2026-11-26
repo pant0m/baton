@@ -7,3 +7,4 @@ export * from "./statuses/index";
 export * from "./workflows/index";
 export * from "./projects/index";
 export * from "./issues/index";
+export { workKeys } from "./workspace/work-keys";

@@ -1,2 +1,4 @@
 export { IssueSchema, IssueListSchema, IssueChildrenSchema, MovedIssueSchema } from "./schema";
 export type { Issue, IssueList, IssueChildren, MovedIssue, CreateIssueInput, UpdateIssueInput, MoveIssueInput, IssueListFilters, ListIssuesInput } from "./schema";
+export * from "./queries";
+export * from "./mutations";

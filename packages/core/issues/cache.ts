@@ -1,0 +1,142 @@
+import type { InfiniteData, QueryClient, QueryKey } from "@tanstack/react-query";
+import { workKeys, workPrefixes } from "../workspace/work-keys";
+import type { Issue, IssueChildren, IssueList, IssueListFilters } from "./schema";
+
+export type CachedIssues = InfiniteData<IssueList, string | null>;
+
+export function issueRefs(issue: Issue) {
+  return [issue.id, issue.identifier];
+}
+
+export function issueLists(client: QueryClient, wsId: string) {
+  return client.getQueriesData<CachedIssues>({ queryKey: workPrefixes.issues(wsId) })
+    .flatMap(([key, data]) => data ? [{ key, data, filters: listFilters(key) }] : []);
+}
+
+export function cachedIssue(client: QueryClient, wsId: string, ref: string) {
+  const exact = client.getQueryData<Issue>(workKeys.issue(wsId, ref));
+  if (exact) return exact;
+  const hasRef = (issue: Issue) => issueRefs(issue).includes(ref);
+  for (const [, issue] of client.getQueriesData<Issue>({ queryKey: workPrefixes.issue(wsId) })) {
+    if (issue && hasRef(issue)) return issue;
+  }
+  for (const { data } of issueLists(client, wsId)) {
+    const issue = data.pages.flatMap(page => page.issues).find(hasRef);
+    if (issue) return issue;
+  }
+  for (const [, data] of client.getQueriesData<IssueChildren>({ queryKey: workPrefixes.issueChildren(wsId) })) {
+    const issue = data?.issues.find(hasRef);
+    if (issue) return issue;
+  }
+}
+
+export function writeIssue(client: QueryClient, wsId: string, issue: Issue, ref = issue.id) {
+  for (const alias of new Set([ref, ...issueRefs(issue)])) client.setQueryData(workKeys.issue(wsId, alias), issue);
+}
+
+export function listFilters(key: QueryKey): IssueListFilters {
+  // The prefix is reserved for workKeys.issues, whose fourth element is the filters.
+  return key[3] as IssueListFilters;
+}
+
+export function matchesIssue(issue: Issue, filters: IssueListFilters) {
+  const statuses = filters.statusKey;
+  if (typeof statuses === "string" && issue.statusKey !== statuses) return false;
+  if (Array.isArray(statuses) && statuses.length && !statuses.includes(issue.statusKey)) return false;
+  if (filters.projectId !== undefined && filters.projectId !== (issue.projectId ?? "none")) return false;
+  if (filters.parentId !== undefined && filters.parentId !== issue.parentId) return false;
+  if (filters.priority !== undefined && filters.priority !== issue.priority) return false;
+  if (filters.assignee === "none" && issue.assignee !== null) return false;
+  if (filters.assignee?.startsWith("member:") &&
+    (issue.assignee?.type !== "member" || filters.assignee !== `member:${issue.assignee.id}`)) return false;
+  return !filters.q || issue.title.toLowerCase().includes(filters.q.toLowerCase());
+}
+
+export async function refreshIssueChange(
+  client: QueryClient, wsId: string,
+  { before, after, deletedRef, unknownBefore, refreshedColumns }: {
+    before?: Issue; after?: Issue; deletedRef?: string; unknownBefore?: boolean; refreshedColumns?: Set<string>;
+  },
+) {
+  const affected = [before, after].filter(issue => issue !== undefined);
+  const childrenOfDeleted = deletedRef ? before?.id ?? deletedRef : undefined;
+  const parentIds = new Set(affected.flatMap(issue => issue.parentId ? [issue.parentId] : []));
+  const parentRefs = new Set(parentIds);
+  for (const id of parentIds) {
+    const parent = cachedIssue(client, wsId, id);
+    if (parent) parentRefs.add(parent.identifier);
+  }
+  const projectIds = new Set(affected.flatMap(issue => issue.projectId ? [issue.projectId] : []));
+  const containsChanged = (issue: Issue) =>
+    affected.some(candidate => candidate.id === issue.id) ||
+    parentIds.has(issue.id) ||
+    (childrenOfDeleted !== undefined && issue.parentId === childrenOfDeleted);
+
+  await Promise.all([
+    client.invalidateQueries({
+      queryKey: workPrefixes.issues(wsId),
+      predicate: query => {
+        const data = client.getQueryData<CachedIssues>(query.queryKey);
+        if (refreshedColumns?.has(query.queryHash)) {
+          return before?.statusKey !== after?.statusKey &&
+            !!data?.pages.some(page => page.issues.some(issue => parentIds.has(issue.id)));
+        }
+        return unknownBefore ||
+          affected.some(issue => matchesIssue(issue, listFilters(query.queryKey))) ||
+          !!data?.pages.some(page => page.issues.some(containsChanged)) ||
+          (childrenOfDeleted !== undefined && listFilters(query.queryKey).parentId === childrenOfDeleted);
+      },
+    }),
+    client.invalidateQueries({
+      queryKey: workPrefixes.issue(wsId),
+      predicate: query => {
+        const issue = client.getQueryData<Issue>(query.queryKey);
+        return parentRefs.has(String(query.queryKey[3])) ||
+          (unknownBefore && !!issue && !affected.some(entry => entry.id === issue.id)) ||
+          (!!issue && childrenOfDeleted !== undefined && issue.parentId === childrenOfDeleted);
+      },
+    }),
+    client.invalidateQueries({
+      queryKey: workPrefixes.issueChildren(wsId),
+      predicate: query => unknownBefore || parentRefs.has(String(query.queryKey[3])) ||
+        !!client.getQueryData<IssueChildren>(query.queryKey)?.issues.some(containsChanged),
+    }),
+    ...((projectIds.size || unknownBefore) ? [
+      client.invalidateQueries({ queryKey: workKeys.projects(wsId) }),
+      client.invalidateQueries({
+        queryKey: workPrefixes.projects(wsId),
+        predicate: query => unknownBefore || projectIds.has(String(query.queryKey[3])),
+      }),
+      client.invalidateQueries({
+        queryKey: workPrefixes.projectWorkflowPreviews(wsId),
+        predicate: query => unknownBefore || projectIds.has(String(query.queryKey[3])),
+      }),
+    ] : []),
+  ]);
+}
+
+export async function refreshProjectIssues(
+  client: QueryClient, wsId: string, affectsProject: (id: string) => boolean, detaches = false,
+) {
+  const affected = (issue: Issue) => issue.projectId !== null && affectsProject(issue.projectId);
+  await Promise.all([
+    client.invalidateQueries({
+      queryKey: workPrefixes.issues(wsId),
+      predicate: ({ queryKey }) => {
+        const { projectId } = listFilters(queryKey);
+        return projectId === undefined || (projectId === "none" ? detaches : affectsProject(projectId));
+      },
+    }),
+    client.invalidateQueries({
+      queryKey: workPrefixes.issue(wsId),
+      predicate: ({ queryKey }) => {
+        const issue = client.getQueryData<Issue>(queryKey);
+        return !!issue && affected(issue);
+      },
+    }),
+    client.invalidateQueries({
+      queryKey: workPrefixes.issueChildren(wsId),
+      predicate: ({ queryKey }) => !!client.getQueryData<IssueChildren>(queryKey)?.issues.some(affected),
+    }),
+  ]);
+}

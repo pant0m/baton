@@ -70,7 +70,8 @@ export type IssueListFilters = {
   limit?: number;
 } & (
   | { sort: "position"; order?: never }
-  | { sort?: "updated" | "created" | "priority" | "number"; order?: "asc" | "desc" }
+  | { sort?: undefined; order?: never }
+  | { sort: "updated" | "created" | "priority" | "number"; order?: "asc" | "desc" }
 );
 export type ListIssuesInput = IssueListFilters & { cursor?: string };
 
