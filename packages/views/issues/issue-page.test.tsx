@@ -211,6 +211,19 @@ test("status uses the project workflow and handoff confirmation and sends no rev
   await waitFor(() => expect(writes.at(-1)?.body).toEqual({ priority: "high" }));
 });
 
+test("the status picker saves directly if the configured handler has departed", async () => {
+  const { writes } = mount({
+    respond: ({ path }) => path === "/api/members" ? Response.json({
+      members: [{ user_id: "bob", name: "Bob", email: "b@example.test", role: "member" }],
+    }) : undefined,
+  });
+  await screen.findByRole("option", { name: "Bob" });
+  await waitFor(() => expect((screen.getByLabelText(t("issueStatus")) as HTMLSelectElement).options).toHaveLength(2));
+  fill(t("issueStatus"), "done");
+  expect(screen.queryByRole("dialog", { name: t("issueConfirmMove") })).toBeNull();
+  await waitFor(() => expect(writes).toEqual([{ path: endpoint, method: "PATCH", body: { status_key: "done" } }]));
+});
+
 test("the status picker fails closed when its project fails to load", async () => {
   const { writes } = mount({ projectUnavailable: true });
   const field = await screen.findByLabelText(t("issueStatus")) as HTMLSelectElement;

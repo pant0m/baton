@@ -10,13 +10,14 @@ import type { DropSlot } from "./drop-plan";
 
 export type MoveTarget = { statusKey: string; slot: DropSlot; other?: boolean; menuTrigger?: HTMLButtonElement };
 
-export function memberName(id: string, members: readonly Member[]) {
+export function memberName(id: string, members: readonly Member[] | undefined) {
+  if (!members) return t("issueMemberUnavailable");
   return members.find(member => member.userId === id)?.name ?? t("workflowFormerMember");
 }
 
 type CardProps = {
   issue: Issue;
-  members: readonly Member[];
+  members?: readonly Member[];
   statuses: readonly string[];
   statusName: (key: string) => string;
   previous?: string;

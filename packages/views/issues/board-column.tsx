@@ -32,7 +32,7 @@ export function BoardColumn({ statusKey, filters, other, list, blocked, members,
   other?: boolean;
   list: boolean;
   blocked: boolean;
-  members: readonly Member[];
+  members?: readonly Member[];
   statusName: (key: string) => string;
   destinations: (issue: Issue) => string[];
   onMove: (issue: Issue, target: MoveTarget) => void;

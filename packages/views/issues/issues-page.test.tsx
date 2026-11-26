@@ -4,7 +4,7 @@ import { expect, test } from "vitest";
 import { format, t } from "../i18n";
 import { click, fill } from "../test-support";
 import { IssueBoard, IssuesPage } from "./issues-page";
-import { failure, issue, mountIssues, project } from "./issue-test-support";
+import { failure, issue, membersWithoutHandler, mountIssues, project } from "./issue-test-support";
 
 const todo = () => screen.getByRole("region", { name: t("statusTodo") });
 const done = () => screen.getByRole("region", { name: t("statusDone") });
@@ -33,7 +33,7 @@ test("board columns follow Default workflow order and hide cancelled by default"
   expect(columnNames()).toEqual([t("statusTodo"), "Review", t("statusDone")]);
   expect(within(todo()).getByText("ACM-1")).toBeTruthy();
   expect(within(todo()).getByText(t("projectUnknownPriority"))).toBeTruthy();
-  expect(within(todo()).getByText(t("workflowFormerMember"))).toBeTruthy();
+  expect(await within(todo()).findByText(t("workflowFormerMember"))).toBeTruthy();
   expect(within(todo()).getByText("2/4")).toBeTruthy();
 });
 
@@ -250,4 +250,52 @@ test("menu supports arrow navigation, Home, End, Escape, and outside click", asy
   moves(1);
   fireEvent.pointerDown(screen.getByRole("heading", { name: t("issues") }));
   expect(screen.queryByRole("menu")).toBeNull();
+});
+
+test.each(["board", "list"])("a departed handler does not interrupt a move in %s view", async view => {
+  const fields = { project_id: project.id };
+  const { writes } = mountIssues(<IssuesPage />, {
+    issues: [issue(1, "todo", fields)], handoff: "done",
+    respond: (url, method) => membersWithoutHandler(url) ??
+      (method === "POST" ? Response.json({ ...issue(1, "done", fields), rebalanced: false }) : undefined),
+  });
+  await screen.findByRole("option", { name: "Bob" });
+  await screen.findByRole("link", { name: "Task 1" });
+  if (view === "list") click(t("issueListView"));
+  fireEvent.click(moves(1).getByRole("menuitem", { name: movedTo(t("statusDone")) }));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  await waitFor(() => expect(writes).toEqual([{
+    path: "/api/issues/id-1/move", method: "POST", body: { status_key: "done", before_id: null, after_id: null },
+  }]));
+});
+
+test("a move before members load names the configured handler and closes if the handler has departed", async () => {
+  let finishMembers: (response: Response) => void = () => {};
+  const { writes } = mountIssues(<IssuesPage />, {
+    issues: [issue(1, "todo", { project_id: project.id })], handoff: "done",
+    respond: url => url.pathname === "/api/members"
+      ? new Promise<Response>(resolve => { finishMembers = resolve; }) : undefined,
+  });
+  await screen.findByRole("link", { name: "Task 1" });
+  fireEvent.click(moves(1).getByRole("menuitem", { name: movedTo(t("statusDone")) }));
+  const dialog = await screen.findByRole("dialog");
+  expect(within(dialog).getByText(format(t("issueHandoffMove"), {
+    member: t("issueConfiguredHandler"), status: t("statusDone"),
+  }))).toBeTruthy();
+  finishMembers(membersWithoutHandler(new URL("https://baton.test/api/members"))!);
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(writes).toEqual([]);
+});
+
+test.each(["loading", "failed"])("an assignee has no name while members are %s", async state => {
+  mountIssues(<IssuesPage />, {
+    issues: [issue(1, "todo", { assignee: { type: "member", id: "alice" } })],
+    respond: url => url.pathname === "/api/members"
+      ? state === "loading" ? new Promise<Response>(() => {}) : failure("request_failed", 500)
+      : undefined,
+  });
+  await screen.findByRole("link", { name: "Task 1" });
+  if (state === "failed") await screen.findByRole("button", { name: t("retry") });
+  expect(within(todo()).getByText(t("issueMemberUnavailable"))).toBeTruthy();
+  expect(within(todo()).queryByText(t("workflowFormerMember"))).toBeNull();
 });

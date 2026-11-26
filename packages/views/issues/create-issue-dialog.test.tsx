@@ -3,7 +3,7 @@ import { expect, test } from "vitest";
 import { format, t } from "../i18n";
 import { click, expectFieldError, fill } from "../test-support";
 import { IssueBoard, IssuesPage } from "./issues-page";
-import { failure, issue, mountIssues, project } from "./issue-test-support";
+import { failure, issue, membersWithoutHandler, mountIssues, project } from "./issue-test-support";
 
 async function open() {
   click(t("issueNew"));
@@ -92,4 +92,12 @@ test("create distinguishes deliberately unassigned and no project from omitted d
   await waitFor(() => expect(writes).toEqual([{ path: "/api/issues", method: "POST", body: {
     title: "Independent", project_id: null, assignee: null, parent_id: "id-8",
   } }]));
+});
+
+test("create does not preview a handoff to a departed handler", async () => {
+  mountIssues(<IssueBoard projectId={project.id} />, { handoff: "todo", respond: membersWithoutHandler });
+  await screen.findByRole("option", { name: "Bob" });
+  await screen.findByRole("region", { name: t("statusTodo") });
+  const dialog = await open();
+  expect(dialog.querySelector("[aria-live=polite]")?.textContent).toBe("");
 });

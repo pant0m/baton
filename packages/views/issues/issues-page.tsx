@@ -116,7 +116,12 @@ function IssueSurface({ projectId }: { projectId?: string }) {
 
   const statuses = statusesQuery.data?.statuses ?? [];
   const workflows = workflowsQuery.data?.workflows;
-  const members = membersQuery.data?.members ?? [];
+  const members = membersQuery.data?.members;
+  const memberIds = members && new Set(members.map(member => member.userId));
+  const pendingMemberDeparted = !!pendingMove && memberIds?.has(pendingMove.memberId) === false;
+  useEffect(() => {
+    if (pendingMemberDeparted) setPendingMove(undefined);
+  }, [pendingMemberDeparted]);
   const projects = projectsQuery.data?.projects ?? [];
   const getProject = (id: string | null) => id && id === fixedQuery.data?.id
     ? fixedQuery.data : projects.find(project => project.id === id);
@@ -193,7 +198,7 @@ function IssueSurface({ projectId }: { projectId?: string }) {
     const issueSteps = stepsFor(current);
     const input = planDrop(current, { ...target, cards: cards ?? [] }, target.slot, issueSteps);
     if (!input) return unchanged();
-    const handler = handoffTarget(current, target.statusKey, issueSteps, {});
+    const handler = handoffTarget(current, target.statusKey, issueSteps, { memberIds });
     if (handler && handler.id !== confirmedMember) {
       setPendingMove({ issue: current, target, memberId: handler.id });
       return;
@@ -271,7 +276,7 @@ function IssueSurface({ projectId }: { projectId?: string }) {
       </div>
       <Button onClick={() => setCreating(true)}>{t("issueNew")}</Button>
     </header>
-    <IssueFilters filters={filters} projectId={projectId} projects={projects} members={members}
+    <IssueFilters filters={filters} projectId={projectId} projects={projects} members={members ?? []}
       statusKeys={statuses.map(status => status.key)} statusName={statusName} onChange={setFilters} />
     <LoadFeedback queries={referenceQueries} />
     {keys.length > 0 && <div data-column-menu className="justify-self-start">
@@ -296,7 +301,8 @@ function IssueSurface({ projectId }: { projectId?: string }) {
     ))}
     {creating && <CreateIssueDialog initialProjectId={projectId} fixedProject={projectId ? getProject(projectId) : undefined}
       workflows={workflows} projects={projects} members={members} statusName={statusName} onClose={() => setCreating(false)} />}
-    {pendingMove && <HandoffConfirm member={memberName(pendingMove.memberId, members)} status={statusName(pendingMove.target.statusKey)}
+    {pendingMove && !pendingMemberDeparted && <HandoffConfirm
+      member={members ? memberName(pendingMove.memberId, members) : t("issueConfiguredHandler")} status={statusName(pendingMove.target.statusKey)}
       onClose={() => setPendingMove(undefined)} onConfirm={() => {
         setPendingMove(undefined);
         void send(pendingMove.issue, pendingMove.target, pendingMove.memberId);

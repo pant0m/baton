@@ -4,7 +4,7 @@ import {
 } from "@baton/core";
 import { Button, Field, Input, Select } from "@baton/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useId, useState, type ReactNode } from "react";
+import { useEffect, useId, useState, type ReactNode } from "react";
 import { errorMessage } from "../error-message";
 import { t } from "../i18n";
 import { useWorkspace } from "../layout/workspace-guard";
@@ -59,7 +59,7 @@ function SelectField({ label, value, disabled, onChange, children }: {
 function StatusField({ issue, statuses, members, save, projectPending }: {
   issue: IssueDetail;
   statuses: readonly Status[];
-  members: readonly Member[];
+  members?: readonly Member[];
   save: Save;
   projectPending: boolean;
 }) {
@@ -71,6 +71,11 @@ function StatusField({ issue, statuses, members, save, projectPending }: {
   const status = (key: string) => statusLabel(statuses.find(item => item.key === key) ?? key);
   const field = useFieldSave();
   const [handoff, setHandoff] = useState<{ status: string; member: string }>();
+  const memberIds = members && new Set(members.map(member => member.userId));
+  const pendingMemberDeparted = !!handoff && memberIds?.has(handoff.member) === false;
+  useEffect(() => {
+    if (pendingMemberDeparted) setHandoff(undefined);
+  }, [pendingMemberDeparted]);
   const apply = (statusKey: string) => {
     if (steps?.some(step => step.statusKey === statusKey)) void field.run(() => save({ statusKey }));
   };
@@ -82,7 +87,7 @@ function StatusField({ issue, statuses, members, save, projectPending }: {
           const next = event.target.value;
           if (!steps?.some(step => step.statusKey === next) || next === issue.statusKey) return;
           field.setError(undefined);
-          const target = handoffTarget(issue, next, steps, {});
+          const target = handoffTarget(issue, next, steps, { memberIds });
           if (target) setHandoff({ status: next, member: target.id });
           else apply(next);
         }}>
@@ -92,7 +97,8 @@ function StatusField({ issue, statuses, members, save, projectPending }: {
       </Select>}
     </Field>
     <LoadFeedback queries={issue.projectId ? [project, workflows] : [workflows]} />
-    {handoff && <HandoffConfirm member={memberName(handoff.member, members)} status={status(handoff.status)}
+    {handoff && !pendingMemberDeparted && <HandoffConfirm
+      member={members ? memberName(handoff.member, members) : t("issueConfiguredHandler")} status={status(handoff.status)}
       onClose={() => setHandoff(undefined)} onConfirm={() => {
         apply(handoff.status);
         setHandoff(undefined);
@@ -192,7 +198,7 @@ export function IssueSidebar({ issue, statuses, members, projects, membersReady,
   return <aside aria-labelledby={heading} className="grid min-w-0 content-start gap-4 border-t border-divider pt-5">
     <h2 id={heading} className="text-heading font-semibold">{t("issueFields")}</h2>
     {lookupFeedback}
-    <StatusField issue={issue} statuses={statuses} members={members} save={save} projectPending={projectPending} />
+    <StatusField issue={issue} statuses={statuses} members={membersReady ? members : undefined} save={save} projectPending={projectPending} />
     <SelectField label={t("projectPriority")} value={issue.priority} onChange={async priority => {
       if (priority === "none" || priority === "urgent" || priority === "high" || priority === "medium" || priority === "low") {
         await save({ priority });
@@ -204,7 +210,7 @@ export function IssueSidebar({ issue, statuses, members, projects, membersReady,
     <SelectField label={t("issueAssignee")} value={assignee} disabled={!membersReady}
       onChange={value => save({ assignee: value ? { type: "member", id: value.slice("member:".length) } : null })}>
       <option value="">{t("issueUnassigned")}</option>
-      {issue.assignee && !knownAssignee && <option value={assignee} disabled>{actorLabel(issue.assignee, members)}</option>}
+      {issue.assignee && !knownAssignee && <option value={assignee} disabled>{issue.assignee.type === "member" && !membersReady ? memberName(issue.assignee.id, undefined) : actorLabel(issue.assignee, members)}</option>}
       {members.map(member => <option key={member.userId} value={`member:${member.userId}`}>{member.name}</option>)}
     </SelectField>
     <SelectField label={t("projects")} value={issue.projectId ?? ""} disabled={!projectsReady}

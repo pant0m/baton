@@ -60,6 +60,8 @@ export const zh = {
   issueMove: "移动 {name}",
   issueMoveToTop: "移到「{status}」顶部",
   issueConfirmMove: "确认移动",
+  issueConfiguredHandler: "预设处理者",
+  issueMemberUnavailable: "—",
   issueHandoffMove: "移到「{status}」后，任务将交接给 {member}。",
   issueHandoffCreate: "创建后，任务将交接给 {member}。",
   issueDrag: "拖动 {name}",

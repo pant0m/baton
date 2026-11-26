@@ -16,7 +16,7 @@ export function CreateIssueDialog({ initialProjectId, fixedProject, projects, wo
   fixedProject?: Project;
   projects: readonly Project[];
   workflows?: readonly Workflow[];
-  members: readonly Member[];
+  members?: readonly Member[];
   statusName: (key: string) => string;
   onClose: () => void;
 }) {
@@ -38,7 +38,10 @@ export function CreateIssueDialog({ initialProjectId, fixedProject, projects, wo
   const assignee = member === "none" ? null : member ? { type: "member" as const, id: member } : undefined;
   const subject = { projectId: chosenProject ?? null, project };
   const steps = applicableSteps(subject, workflows);
-  const handler = handoffTarget({ ...subject, statusKey: "" }, statusKey || "todo", steps, { setsAssignee: !!member });
+  const memberIds = members && new Set(members.map(item => item.userId));
+  const handler = handoffTarget({ ...subject, statusKey: "" }, statusKey || "todo", steps, {
+    memberIds, setsAssignee: !!member,
+  });
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -109,11 +112,11 @@ export function CreateIssueDialog({ initialProjectId, fixedProject, projects, wo
           <Field label={t("projectLead")}>{props => <Select {...props} value={member} onChange={event => setMember(event.currentTarget.value)}>
             <option value="">{t("issueDefaultAssignee")}</option>
             <option value="none">{t("issueUnassigned")}</option>
-            {members.map(item => <option key={item.userId} value={item.userId}>{item.name}</option>)}
+            {members?.map(item => <option key={item.userId} value={item.userId}>{item.name}</option>)}
           </Select>}</Field>
         </div>
         <div aria-live="polite">
-          {handler && <p className="text-caption text-muted">{format(t("issueHandoffCreate"), { member: memberName(handler.id, members) })}</p>}
+          {handler && <p className="text-caption text-muted">{format(t("issueHandoffCreate"), { member: members ? memberName(handler.id, members) : t("issueConfiguredHandler") })}</p>}
         </div>
         <Field label={t("issueParent")} error={errors.parent}>{props => <Input {...props} value={parent}
           onChange={event => {

@@ -49,6 +49,12 @@ export function issue(number: number, status_key = "todo", fields: Partial<{
   };
 }
 
+export function membersWithoutHandler(url: URL) {
+  if (url.pathname === "/api/members") return Response.json({
+    members: [{ user_id: "bob", name: "Bob", email: "bob@example.test", role: "member" }],
+  });
+}
+
 export function failure(code: string, status = 409) {
   return Response.json({ error: { code, message: code } }, { status });
 }
