@@ -1,4 +1,4 @@
-import { ApiError, authKeys, createApiClient, createMemoryStorage, workKeys, type RealtimeSocketOptions, type RealtimeWebSocket } from "@baton/core";
+import { ApiError, createApiClient, createMemoryStorage, workKeys, type RealtimeSocketOptions, type RealtimeWebSocket } from "@baton/core";
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { StrictMode, useState, type ReactNode } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
@@ -325,27 +325,42 @@ test("4401 rechecks the session and rate-limits socket replacement after success
   expect(socket()).not.toBe(replacement);
 });
 
-test.each([2, 3])("4401 recovers when the session query succeeds after %i failures", async failures => {
+test("4401 recovers after two network failures using only the session backoff", async () => {
   vi.useFakeTimers();
-  const getMe = vi.fn().mockResolvedValue(cachedMe);
-  for (let i = 0; i < failures; i++) {
-    getMe.mockRejectedValueOnce(new ApiError("Session check failed", {
-      status: i % 2 ? 503 : 0, code: i % 2 ? "request_failed" : "network",
-    }));
-  }
-  const { client } = mountRealtime("Content", getMe);
+  const getMe = vi.fn().mockResolvedValue(cachedMe)
+    .mockRejectedValueOnce(new ApiError("Network unavailable", { status: 0, code: "network" }))
+    .mockRejectedValueOnce(new ApiError("Network unavailable", { status: 0, code: "network" }));
+  mountRealtime("Content", getMe);
   const expired = socket();
   await act(async () => expired.disconnect(4401));
-  expect(FakeSocket.active.size).toBe(0);
-  await act(async () => vi.runOnlyPendingTimersAsync());
-  expect(getMe).toHaveBeenCalledTimes(3);
-  if (failures === 3) {
-    expect(client.getQueryState(authKeys.me)?.status).toBe("error");
+  expect(getMe).toHaveBeenCalledTimes(1);
+  for (const [attempt, delay] of [5_000, 10_000].entries()) {
+    await act(async () => vi.advanceTimersByTimeAsync(delay - 1));
     expect(FakeSocket.active.size).toBe(0);
-    await act(async () => client.refetchQueries({ queryKey: authKeys.me, exact: true }));
+    expect(getMe).toHaveBeenCalledTimes(attempt + 1);
+    await act(async () => vi.advanceTimersByTimeAsync(1));
+    expect(getMe).toHaveBeenCalledTimes(attempt + 2);
   }
   expect(socket()).not.toBe(expired);
 });
+
+test.each(["unmount", "workspace change", "sign-out"] as const)(
+  "a pending 4401 retry is cancelled on %s", async action => {
+    vi.useFakeTimers();
+    const getMe = vi.fn().mockRejectedValue(new ApiError("Network unavailable", { status: 0, code: "network" }));
+    const { unmount } = mountRealtime("Content", getMe);
+    await act(async () => socket().disconnect(4401));
+    if (action === "unmount") unmount();
+    else if (action === "workspace change") click("Switch workspace");
+    else {
+      getMe.mockRejectedValue(new ApiError("Session expired", { status: 401, code: "unauthorized" }));
+      await act(async () => click(t("logout")));
+    }
+    const checks = getMe.mock.calls.length;
+    await act(async () => vi.advanceTimersByTimeAsync(50_000));
+    expect(getMe).toHaveBeenCalledTimes(checks);
+  },
+);
 
 test("4401 redirects through the auth guard when the session recheck is unauthorized", async () => {
   const getMe = vi.fn().mockRejectedValue(new ApiError("Session expired", { status: 401, code: "unauthorized" }));

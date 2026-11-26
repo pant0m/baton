@@ -1,6 +1,8 @@
 import { z } from "zod";
-import { actorSchema, timestamp } from "../api/work-fields";
+import { actorSchema, timestamp, withUnknown } from "../api/work-fields";
 import { AttachmentSchema } from "../attachments/schema";
+
+const mentionSchema = z.object({ type: withUnknown(["member", "agent", "squad", "issue"]), id: z.string() });
 
 export const CommentSchema = z.object({
   id: z.string(),
@@ -10,7 +12,7 @@ export const CommentSchema = z.object({
   author: actorSchema,
   body: z.string(),
   is_note: z.boolean(),
-  mentions: z.array(actorSchema),
+  mentions: z.array(mentionSchema),
   revision: z.number().int(),
   deleted: z.boolean(),
   created_at: timestamp,

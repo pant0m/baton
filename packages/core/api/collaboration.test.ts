@@ -10,12 +10,12 @@ const parsedAttachment = { id: "file", filename: "notes.txt", contentType: "text
   url: "/api/attachments/file", createdAt: time };
 const comment = {
   id: "comment", issue_id: "issue", root_id: "root", reply_to_id: "missing", author: { ...actor, type: "future" },
-  body: "Note", is_note: true, mentions: [actor], revision: 1, deleted: false,
+  body: "Note", is_note: true, mentions: [actor, { type: "issue", id: "related" }, { type: "future", id: "other" }], revision: 1, deleted: false,
   created_at: time, updated_at: time, attachments: [attachment],
 };
 const parsedComment = {
   id: "comment", issueId: "issue", rootId: "root", replyToId: "missing", author: { ...actor, type: "unknown" },
-  body: "Note", isNote: true, mentions: [actor], revision: 1, deleted: false,
+  body: "Note", isNote: true, mentions: [actor, { type: "issue", id: "related" }, { type: "unknown", id: "other" }], revision: 1, deleted: false,
   createdAt: time, updatedAt: time, attachments: [parsedAttachment],
 };
 const issue = {

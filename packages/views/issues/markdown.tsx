@@ -7,7 +7,7 @@ import { t } from "../i18n";
 import { NavigationLink } from "../platform/navigation";
 
 const uuid = "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}";
-const mention = new RegExp(`^mention://(member|issue|agent|squad)/(${uuid})$`, "i");
+const mention = new RegExp(`^mention://(member|issue|agent|squad)/(${uuid})$`);
 const attachment = new RegExp(`^(/api/attachments/${uuid})(?:\\?download=1)?$`);
 const external = /^(?:https?|mailto):/i;
 
@@ -29,6 +29,26 @@ function plainText(node: MarkdownElement["children"][number]): string {
   if (node.type !== "element") return "";
   if (node.tagName === "img") return typeof node.properties.alt === "string" ? node.properties.alt : "";
   return node.children.map(plainText).join("");
+}
+
+function restrictMentionLinks(parent: { children: MarkdownElement["children"] }, source: string) {
+  parent.children = parent.children.map(child => {
+    if (child.type !== "element") return child;
+    const href = child.properties.href;
+    if (child.tagName === "a" && typeof href === "string" && /^mention:/i.test(href)) {
+      const start = child.position?.start.offset;
+      const end = child.position?.end.offset;
+      const raw = start === undefined || end === undefined ? "" : source.slice(start, end);
+      const kind = href.match(mention)?.[1];
+      // The parsed URL alone loses the distinction between inline links and other Markdown forms.
+      if ((kind !== "member" && kind !== "issue") || !raw.startsWith("[") ||
+          !raw.endsWith(`](${href})`) || /[\r\n]/.test(raw)) {
+        return { type: "element", tagName: "span", properties: {}, children: [{ type: "text", value: plainText(child) }] };
+      }
+    }
+    restrictMentionLinks(child, source);
+    return child;
+  });
 }
 
 type MarkdownNode = {
@@ -76,12 +96,11 @@ export function Markdown({ source, slug, members, membersReady = true, apiBase =
         return <ExternalLink href={path ? apiBase.replace(/\/+$/, "") + path + "?download=1" : href}
           download={!!path}>{children}</ExternalLink>;
       }
-      const type = kind.toLowerCase();
       const id = identifier.toLowerCase();
       const label = node ? plainText(node) : "";
-      if (type === "issue") return <NavigationLink href={paths.issue(slug, id)}>{label}</NavigationLink>;
-      const member = type === "member" ? members.find(person => person.userId.toLowerCase() === id) : undefined;
-      const former = type === "member" && membersReady && !member;
+      if (kind === "issue") return <NavigationLink href={paths.issue(slug, id)}>{label}</NavigationLink>;
+      const member = members.find(person => person.userId.toLowerCase() === id);
+      const former = membersReady && !member;
       const style = member ? "bg-info-surface" : former ? "bg-canvas text-muted" : "border border-divider text-muted";
       return <span className={`rounded-control px-1.5 ${style}`} title={former ? t("workflowFormerMember") : undefined}>
         {member ? `@${member.name}` : label}
@@ -100,7 +119,10 @@ export function Markdown({ source, slug, members, membersReady = true, apiBase =
     [&_blockquote]:ps-3 [&_li]:ms-5 [&_ol]:list-decimal [&_p+p]:mt-2 [&_pre]:my-2 [&_pre]:overflow-x-auto
     [&_pre]:rounded-control [&_pre]:bg-canvas [&_pre]:p-3 [&_table]:my-2 [&_td]:border [&_td]:border-divider [&_td]:p-2
     [&_th]:border [&_th]:border-divider [&_th]:p-2 [&_ul]:list-disc">
-    <ReactMarkdown skipHtml disallowedElements={["sup", "section"]} remarkPlugins={[remarkGfm, () => (tree: MarkdownNode) => literalFootnotes(tree, source)]} rehypePlugins={[[rehypeSanitize, schema]]}
+    <ReactMarkdown skipHtml disallowedElements={["sup", "section"]} remarkPlugins={[remarkGfm, () => (tree: MarkdownNode) => literalFootnotes(tree, source)]} rehypePlugins={[
+      () => (tree: { children: MarkdownElement["children"] }) => restrictMentionLinks(tree, source),
+      [rehypeSanitize, schema],
+    ]}
       urlTransform={(url, key) =>
         external.test(url) || attachment.test(url) || (key === "href" && mention.test(url)) ? url : undefined} components={components}>{source}</ReactMarkdown>
   </div>;

@@ -108,3 +108,34 @@ test("member mention fallback stays neutral while members load", () => {
   rerender(<Markdown slug="acme" members={[]} source={`[@Pending](mention://member/${id})`} />);
   expect(screen.getByText("@Pending").getAttribute("title")).toBe(t("workflowFormerMember"));
 });
+
+test("only canonical inline Markdown links render as mentions", () => {
+  const zero = "00000000-0000-0000-0000-000000000000";
+  const invalid = [
+    `[@CEO](MENTION://member/${zero})`,
+    `[@Bot](mention://agent/${zero} "t")`,
+    "[@Team][team]",
+    `[Titled](mention://member/${id} "title")`,
+    `[Angled](<mention://issue/${id}>)`,
+    `[Spaced]( mention://issue/${id})`,
+    `[Issue ref][issue]`,
+    "[Malformed](mention://member/invalid)",
+    `[Unknown](mention://unknown/${id})`,
+    `[Case](mention://Member/${id})`,
+    `[Encoded](mention&#58;//issue/${id})`,
+    `[Multiple
+lines](mention://issue/${id})`,
+    `[![Nested](https://other.test/image.png)](MENTION://member/${id})`,
+    `[Unsupported agent](mention://agent/${id})`,
+    `[Unsupported squad](mention://squad/${id})`,
+    `[team]: mention://squad/${zero}`,
+    `[issue]: mention://issue/${id}`,
+  ];
+  render(<Markdown slug="acme" members={[member]} source={invalid.join("\n\n")} />);
+  expect(screen.queryByRole("link")).toBeNull();
+  for (const label of ["@CEO", "@Bot", "@Team", "Titled", "Angled", "Spaced", "Issue ref", "Malformed", "Unknown",
+    "Case", "Encoded", "Multiple lines", "Nested", "Unsupported agent", "Unsupported squad"]) {
+    const text = screen.getByText(label);
+    expect(text.closest("a, .rounded-control")).toBeNull();
+  }
+});
