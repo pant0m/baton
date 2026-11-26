@@ -205,48 +205,95 @@ test("equivalent issue-list filters share one key and one request", async () => 
     .toEqual(workKeys.issues(ws, { statusKey: ["done", "todo"] }));
 });
 
-test.each(["update", "delete"] as const)("%s without a cached issue only invalidates named keys and workspace issue lists", async operation => {
+test.each(["update", "delete"] as const)("%s without a cached baseline changes only the expected keys", async operation => {
   const { api, fetch } = apiWithFetch();
   const detail = workKeys.issue(ws, card.identifier);
+  const detailById = workKeys.issue(ws, card.id);
   const relatedProject = workKeys.project(ws, "project");
+  const otherProject = workKeys.project(ws, "other");
+  const projects = workKeys.projects(ws);
   const relatedChildren = workKeys.issueChildren(ws, "parent");
+  const otherChildren = workKeys.issueChildren(ws, "other-parent");
+  const deletedChildren = workKeys.issueChildren(ws, card.id);
+  const parentDetail = workKeys.issue(ws, parent.id);
+  const parentAlias = workKeys.issue(ws, parent.identifier);
   const observer = new QueryObserver(client, { queryKey: detail, enabled: false });
   unsubscribe.push(observer.subscribe(() => {}));
   client.setQueryData(source(), pages([]));
   client.setQueryData(unrelated(), pages([]));
-  for (const key of [relatedProject, relatedChildren, workKeys.projects(ws), workKeys.project(ws, "other"),
-    workKeys.issueChildren(ws, "other-parent"), workKeys.projectWorkflowPreview(ws, "project", null)]) {
+  for (const key of [relatedProject, otherProject, projects, relatedChildren, otherChildren, deletedChildren,
+    workKeys.projectWorkflowPreview(ws, "project", null), workKeys.projectResources(ws, "project"),
+    workKeys.issueChildren("other", "parent"), workKeys.projects("other"), workKeys.project("other", "project")]) {
     client.setQueryData(key, { issues: [] });
   }
-  client.setQueryData(workKeys.issue(ws, parent.id), parent);
+  client.setQueryData(parentDetail, parent);
+  client.setQueryData(parentAlias, parent);
   client.setQueryData(workKeys.issues("other", {}), pages([]));
+  const before = new Set(client.getQueryCache().getAll().map(query => query.queryHash));
+  const removed = vi.fn();
+  unsubscribe.push(client.getQueryCache().subscribe(event => {
+    if (event.type === "removed") removed(event.query.queryKey);
+  }));
   if (operation === "update") {
     fetch.mockResolvedValueOnce(Response.json(row("card")));
     await useUpdateIssueMutation(api, ws).mutateAsync({ id: card.identifier, input: { priority: "high" } });
     expect(client.getQueryData(detail)).toEqual(card);
+    expect(client.getQueryData(detailById)).toEqual(card);
   } else {
-    fetch.mockResolvedValueOnce(new Response(null, { status: 204 }));
-    await useDeleteIssueMutation(api, ws).mutateAsync(card.identifier);
+    const resolveDelete = deferResponse(fetch);
+    const deletion = useDeleteIssueMutation(api, ws).mutateAsync(card.identifier);
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
+    // A detail fetch can supply the aliases after the delete has already started.
+    client.setQueryData(detailById, card);
+    resolveDelete(new Response(null, { status: 204 }));
+    await deletion;
+    expect(client.getQueryState(detail)).toBeUndefined();
+    expect(client.getQueryState(detailById)).toBeUndefined();
   }
-  const invalidated = client.getQueryCache().getAll().filter(query => query.state.isInvalidated).map(query => query.queryKey);
-  expect(invalidated).toHaveLength(operation === "update" ? 5 : 3);
-  expect(invalidated).toEqual(expect.arrayContaining([
-    detail, source(), unrelated(), ...(operation === "update" ? [relatedProject, relatedChildren] : []),
+
+  const queries = client.getQueryCache().getAll();
+  const invalidated = queries.filter(query => query.state.isInvalidated).map(query => query.queryKey);
+  expect(new Set(invalidated)).toEqual(new Set([
+    source(), unrelated(), relatedProject, relatedChildren, projects,
+    ...(operation === "update" ? [detail, parentDetail, parentAlias] : [otherProject, otherChildren, deletedChildren]),
   ]));
+  expect(new Set(removed.mock.calls.map(([key]) => key)))
+    .toEqual(new Set(operation === "update" ? [] : [detail, detailById]));
+  expect(queries.filter(query => !before.has(query.queryHash)).map(query => query.queryKey))
+    .toEqual(operation === "update" ? [detailById] : []);
+  expect(fetch).toHaveBeenCalledTimes(1);
 });
 
-test.each(["update", "delete"] as const)("%s without any cached queries completes and invalidates the requested detail", async operation => {
+test.each(["unknown", "learned during delete"] as const)(
+  "delete without a baseline removes the detail query when its alias is %s",
+  async alias => {
+    const { api, fetch } = apiWithFetch();
+    const detail = workKeys.issue(ws, card.id);
+    const observer = new QueryObserver(client, { queryKey: detail, enabled: false });
+    unsubscribe.push(observer.subscribe(() => {}));
+    const resolveDelete = deferResponse(fetch);
+    const deletion = useDeleteIssueMutation(api, ws).mutateAsync(card.id);
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
+    if (alias === "learned during delete") client.setQueryData(workKeys.issue(ws, card.identifier), card);
+    resolveDelete(new Response(null, { status: 204 }));
+    await deletion;
+    expect(client.getQueryCache().getAll()).toEqual([]);
+  },
+);
+
+test.each(["update", "delete"] as const)("%s without any cached queries completes", async operation => {
   const { api, fetch } = apiWithFetch();
-  const invalidate = vi.spyOn(client, "invalidateQueries");
   expect(client.getQueryCache().getAll()).toEqual([]);
   if (operation === "update") {
     fetch.mockResolvedValueOnce(Response.json(row("card")));
     await useUpdateIssueMutation(api, ws).mutateAsync({ id: card.identifier, input: { priority: "high" } });
+    expect(client.getQueryState(workKeys.issue(ws, card.identifier))?.isInvalidated).toBe(true);
   } else {
     fetch.mockResolvedValueOnce(new Response(null, { status: 204 }));
     await useDeleteIssueMutation(api, ws).mutateAsync(card.identifier);
+    expect(client.getQueryCache().getAll()).toEqual([]);
   }
-  expect(invalidate).toHaveBeenCalledWith({ queryKey: workKeys.issue(ws, card.identifier), exact: true });
+  expect(fetch).toHaveBeenCalledTimes(1);
 });
 
 test.each([false, true])("successful cross-column move refreshes the source only when its cursor moved (%s)", async hasCursor => {
@@ -370,6 +417,185 @@ test("a failed first drag leaves the second in place until the final refetch rec
   expect(fetch).toHaveBeenCalledTimes(3);
   resolveRefetch(Response.json({ issues: [row("card", "review"), row("first", "review", 13), row("second", "review", 14)], next_cursor: null }));
   await vi.waitFor(() => expect(column.cards().map(issue => issue.id)).toEqual(["card", "first", "second"]));
+});
+
+test.each(["conflict", "rebalance"] as const)("a third drag reissues the reconciliation fetch after %s", async outcome => {
+  const { api, fetch } = apiWithFetch();
+  const moving = { ...card, statusKey: "review" };
+  const column = observeColumn(api, "review", pages([moving, first, second]));
+  const resolveA = deferResponse(fetch);
+  const resolveB = deferResponse(fetch);
+  const resolveCancelled = deferResponse(fetch);
+  const resolveC = deferResponse(fetch);
+  const resolveReconciliation = deferResponse(fetch);
+  const drag = (issue: Issue, dropIndex: number) => useMoveIssueMutation(api, ws).mutateAsync({
+    id: issue.id, input: { statusKey: "review", ...slotNeighbours(column.cards(), dropIndex, issue.id) },
+  });
+  const moveA = drag(moving, 2).catch((error: unknown) => error);
+  await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
+  const moveB = drag(first, 1);
+  expect(column.cards().map(issue => issue.id)).toEqual(["second", "first", "card"]);
+
+  resolveA(outcome === "conflict" ? conflictResponse() : movedResponse(moving, "review", true));
+  const resultA = await moveA;
+  if (outcome === "conflict") expect(resultA).toMatchObject({ code: "stale_neighbours" });
+  else expect(resultA).toMatchObject({ rebalanced: true });
+  await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
+  resolveB(movedResponse(first));
+  await moveB;
+  expect(fetch).toHaveBeenCalledTimes(3);
+  expect(column.state().isFetching).toBe(true);
+  expect(column.state().isStale).toBe(true);
+
+  const moveC = drag(second, 0);
+  await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(4));
+  expect(column.cards().map(issue => issue.id)).toEqual(["second", "first", "card"]);
+  expect(column.state().isFetching).toBe(false);
+  resolveC(movedResponse(second));
+  await moveC;
+  expect(fetch.mock.calls.map(([url, options]) => [options?.method ?? "GET", new URL(String(url)).pathname])).toEqual([
+    ["POST", "/api/issues/card/move"],
+    ["POST", "/api/issues/first/move"],
+    ["GET", "/api/issues"],
+    ["POST", "/api/issues/second/move"],
+    ["GET", "/api/issues"],
+  ]);
+
+  const firstRow = row("first", "review", 13);
+  const movedRow = row("card", "review");
+  const serverOrder = [row("second", "review", 14),
+    ...(outcome === "conflict" ? [movedRow, firstRow] : [firstRow, movedRow]),
+  ].map((issue, index) => ({ ...issue, position: (index + 1) * 100 }));
+  resolveCancelled(Response.json({ issues: [], next_cursor: null }));
+  resolveReconciliation(Response.json({ issues: serverOrder, next_cursor: null }));
+  await vi.waitFor(() => expect(column.cards()).toEqual(serverOrder.map(issue => IssueSchema.parse(issue))));
+  expect(column.state().isFetching).toBe(false);
+});
+
+test("a lone stale_neighbours error restores both columns and refetches each once", async () => {
+  const { api, fetch } = apiWithFetch();
+  const from = observeColumn(api, "todo", pages([card]));
+  const to = observeColumn(api, "review", pages([first, second]));
+  const resolveMove = deferResponse(fetch);
+  const move = useMoveIssueMutation(api, ws).mutateAsync({
+    id: card.id, input: { statusKey: "review", beforeId: first.id, afterId: second.id },
+  }).catch((error: unknown) => error);
+  await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
+  expect(from.cards()).toEqual([]);
+  expect(to.cards().map(issue => issue.id)).toEqual(["first", "card", "second"]);
+
+  // Hold the column responses to observe the rollback before reconciliation lands.
+  const resolveColumns = [deferResponse(fetch), deferResponse(fetch)];
+  resolveMove(conflictResponse());
+  const error = await move;
+  expect(error).toBeInstanceOf(ApiError);
+  expect(error).toMatchObject({ status: 409, code: "stale_neighbours" });
+  expect(from.state().data).toEqual(pages([card]));
+  expect(to.state().data).toEqual(pages([first, second]));
+  const getUrls = fetch.mock.calls.slice(1).map(([url]) => String(url));
+  expect(getUrls).toHaveLength(2);
+  expect(new Set(getUrls)).toEqual(new Set([
+    "https://baton.test/api/issues?status_key=todo",
+    "https://baton.test/api/issues?status_key=review",
+  ]));
+  resolveColumns.forEach((resolve, index) => resolve(Response.json({
+    issues: getUrls[index]?.endsWith("=todo") ? [row("card")] : [row("second", "review", 14), row("first", "review", 13)],
+    next_cursor: null,
+  })));
+  await vi.waitFor(() => expect(to.cards()).toEqual([second, first]));
+  expect(from.cards()).toEqual([card]);
+});
+
+test("a failed drag of an uncached card refreshes the target column", async () => {
+  const { api, fetch } = apiWithFetch();
+  const from = observeColumn(api, "todo", pages([]));
+  const to = observeColumn(api, "review", pages([first]));
+  const resolveMove = deferResponse(fetch);
+  const resolveTarget = deferResponse(fetch);
+  const move = useMoveIssueMutation(api, ws).mutateAsync({
+    id: card.id, input: { statusKey: "review", beforeId: null, afterId: first.id },
+  }).catch((error: unknown) => error);
+  await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
+  resolveMove(conflictResponse());
+  expect(await move).toBeInstanceOf(ApiError);
+  expect(fetch.mock.calls.slice(1).map(([url]) => url)).toEqual([
+    "https://baton.test/api/issues?status_key=review",
+  ]);
+  expect(from.state().isStale).toBe(false);
+  resolveTarget(Response.json({ issues: [row("first", "review", 13)], next_cursor: null }));
+  await vi.waitFor(() => expect(to.state().isFetching).toBe(false));
+});
+
+test("failed drag preserves a newer column refetch and invalidates that column", async () => {
+  const { api, fetch } = apiWithFetch();
+  const column = observeColumn(api, "review", pages([first, second]));
+  const resolveMove = deferResponse(fetch);
+  const resolveNewer = deferResponse(fetch);
+  const resolveReconciliation = deferResponse(fetch);
+  const move = useMoveIssueMutation(api, ws).mutateAsync({
+    id: second.id, input: { statusKey: "review", beforeId: null, afterId: first.id },
+  }).catch((error: unknown) => error);
+  await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
+  expect(column.cards()).toEqual([second, first]);
+  const refetch = column.refetch();
+  const newerRows = [row("first", "review", 13), row("new-card", "review", 15), row("second", "review", 14)];
+  resolveNewer(Response.json({ issues: newerRows, next_cursor: null }));
+  const { data: newer } = await refetch;
+
+  resolveMove(conflictResponse());
+  expect(await move).toBeInstanceOf(ApiError);
+  expect(column.state().data).toBe(newer);
+  expect(client.getQueryState(column.key)?.isInvalidated).toBe(true);
+  expect(fetch).toHaveBeenCalledTimes(3);
+  resolveReconciliation(Response.json({ issues: newerRows, next_cursor: null }));
+  await vi.waitFor(() => expect(column.state().isFetching).toBe(false));
+  expect(column.state().data).toBe(newer);
+});
+
+test("clearing the mutation cache lets the next drag drain the cancelled column fetches", async () => {
+  const { api, fetch } = apiWithFetch();
+  const from = observeColumn(api, "todo", pages([card]));
+  const to = observeColumn(api, "review", pages([first, second]));
+  const resolveFrom = deferResponse(fetch);
+  const resolveTo = deferResponse(fetch);
+  const resolveAbandoned = deferResponse(fetch);
+  const [oldFrom, oldTo] = [from.refetch(), to.refetch()];
+  const abandoned = useMoveIssueMutation(api, ws).mutateAsync({
+    id: card.id, input: { statusKey: "review", beforeId: null, afterId: first.id },
+  });
+  await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(3));
+  expect(client.isMutating()).toBe(1);
+  client.getMutationCache().clear();
+  expect(client.isMutating()).toBe(0);
+
+  const resolveMove = deferResponse(fetch);
+  const move = useMoveIssueMutation(api, ws).mutateAsync({
+    id: second.id, input: { statusKey: "review", beforeId: null, afterId: card.id },
+  });
+  await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(4));
+  const resolveColumns = [deferResponse(fetch), deferResponse(fetch)];
+  resolveMove(movedResponse(second));
+  await move;
+
+  const getUrls = fetch.mock.calls.slice(4).map(([url]) => String(url));
+  expect(getUrls).toHaveLength(2);
+  expect(new Set(getUrls)).toEqual(new Set([
+    "https://baton.test/api/issues?status_key=todo",
+    "https://baton.test/api/issues?status_key=review",
+  ]));
+  const reviewRows = [row("second", "review", 14), row("card", "review"), row("first", "review", 13)];
+  resolveColumns.forEach((resolve, index) => resolve(Response.json({
+    issues: getUrls[index]?.endsWith("=todo") ? [] : reviewRows,
+    next_cursor: null,
+  })));
+  resolveFrom(Response.json({ issues: [], next_cursor: null }));
+  resolveTo(Response.json({ issues: [], next_cursor: null }));
+  await Promise.all([oldFrom, oldTo]);
+  await vi.waitFor(() => expect(to.cards()).toEqual(reviewRows.map(issue => IssueSchema.parse(issue))));
+  resolveAbandoned(movedResponse(card, "review"));
+  await abandoned;
+  expect(to.cards()).toEqual(reviewRows.map(issue => IssueSchema.parse(issue)));
+  expect(fetch).toHaveBeenCalledTimes(6);
 });
 
 test("moving the same card twice retains the second slot during both responses", async () => {

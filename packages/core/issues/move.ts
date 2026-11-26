@@ -1,4 +1,4 @@
-import { matchQuery, useMutation, useQueryClient, type QueryClient, type QueryFilters, type QueryKey } from "@tanstack/react-query";
+import { matchQuery, useMutation, useQueryClient, type Mutation, type QueryClient, type QueryFilters, type QueryKey } from "@tanstack/react-query";
 import type { ApiClient } from "../api/client";
 import { workKeys, workPrefixes } from "../workspace/work-keys";
 import { cachedIssue, issueChangeFilters, issueLists, issueRefs, listFilters, matchesIssue, writeIssue, type CachedIssues } from "./cache";
@@ -35,49 +35,70 @@ type MoveVariables = { id: string; input: MoveIssueInput };
 
 type Move = {
   id: string;
+  mutation: Mutation | undefined;
   before?: Issue;
   optimistic?: Issue;
-  snapshots: { key: QueryKey; before: CachedIssues; cancelled: boolean }[];
+  snapshots: { key: QueryKey; before: CachedIssues; written: CachedIssues | undefined }[];
 };
 
-type MoveBatch = {
-  pending: Set<Move>;
-  invalidations: QueryFilters[];
-};
+const moveDetails = new WeakMap<Mutation, Move>();
+const pendingInvalidations = new WeakMap<QueryClient, Map<string, QueryFilters[]>>();
 
-const moveBatches = new WeakMap<QueryClient, Map<string, MoveBatch>>();
-
-function workspaceBatches(client: QueryClient) {
-  const existing = moveBatches.get(client);
+function workspaceInvalidations(client: QueryClient) {
+  const existing = pendingInvalidations.get(client);
   if (existing) return existing;
-  const batches = new Map<string, MoveBatch>();
-  moveBatches.set(client, batches);
-  return batches;
+  const workspaces = new Map<string, QueryFilters[]>();
+  pendingInvalidations.set(client, workspaces);
+  return workspaces;
 }
 
 function columnLists(client: QueryClient, wsId: string) {
   return issueLists(client, wsId).filter(({ filters }) => columnStatus(filters) !== undefined);
 }
 
+/**
+ * At drop time, pass beforeId and afterId from slotNeighbours on the column as displayed,
+ * including earlier optimistic moves. The hook uses these anchors without recomputing them.
+ */
 export function useMoveIssueMutation(api: ApiClient, wsId: string) {
   const client = useQueryClient();
-  const batches = workspaceBatches(client);
+  const cache = client.getMutationCache();
+  const workspaces = workspaceInvalidations(client);
   const listPrefix = workPrefixes.issues(wsId);
+  const mutationKey = [...listPrefix, "move"];
+  const filter = { mutationKey, exact: true };
+  const pendingMoves = () => cache.findAll({ ...filter, status: "pending" });
+  const activeMutation = (variables: MoveVariables, move: Move | undefined) => pendingMoves().find(entry =>
+    move ? entry === move.mutation : entry.state.variables === variables && entry.state.context === undefined,
+  );
+  const hasOtherMoves = (current: Mutation) => client.isMutating({
+    ...filter, predicate: mutation => mutation !== current,
+  }) > 0;
+  const invalidationsForWorkspace = () => {
+    const existing = workspaces.get(wsId);
+    if (existing) return existing;
+    const invalidations: QueryFilters[] = [];
+    workspaces.set(wsId, invalidations);
+    return invalidations;
+  };
+
   return useMutation({
+    mutationKey,
     scope: { id: JSON.stringify(listPrefix) },
-    // Each drag supplies its visible anchors in input, shared by onMutate and the queued request.
     mutationFn: ({ id, input }: MoveVariables) => api.moveIssue(id, input),
-    onMutate: ({ id, input }) => {
-      const batch = batches.get(wsId) ?? { pending: new Set<Move>(), invalidations: [] };
-      batches.set(wsId, batch);
-      const previous = [...batch.pending].reverse().find(move =>
-        move.optimistic && issueRefs(move.optimistic).includes(id),
+    onMutate: (variables) => {
+      const { id, input } = variables;
+      const pending = pendingMoves();
+      const mutation = pending.find(entry => entry.state.variables === variables && !moveDetails.has(entry));
+      const previous = pending.reverse().map(entry => moveDetails.get(entry)).find(move =>
+        move?.optimistic && issueRefs(move.optimistic).includes(id),
       );
       const onBoard = columnLists(client, wsId).flatMap(({ data }) => data.pages.flatMap(page => page.issues))
         .find(issue => issueRefs(issue).includes(id));
       const before = previous ? previous.before : onBoard ?? cachedIssue(client, wsId, id);
-      const move: Move = { id, before, snapshots: [] };
-      batch.pending.add(move);
+      const move: Move = { id, mutation, before, snapshots: [] };
+      // TanStack stores onMutate's return on the next microtask. A second drag can arrive first.
+      if (mutation) moveDetails.set(mutation, move);
 
       const boardIssue = previous?.optimistic ?? onBoard;
       if (boardIssue) {
@@ -86,20 +107,29 @@ export function useMoveIssueMutation(api: ApiClient, wsId: string) {
         for (const { key, data, filters } of columnLists(client, wsId)) {
           const insert = matchesIssue(optimistic, filters);
           if (!insert && !contains(data, optimistic.id)) continue;
-          const cancelled = client.getQueryState(key)?.fetchStatus !== "idle";
-          // Cancellation reverts query state synchronously. Take the snapshot after that revert.
-          void client.cancelQueries({ queryKey: key, exact: true });
-          const snapshot = client.getQueryData<CachedIssues>(key) ?? data;
-          move.snapshots.push({ key, before: snapshot, cancelled });
-          client.setQueryData(key, placeIssue(snapshot, optimistic, input, insert).data);
+          if (client.getQueryState(key)?.fetchStatus !== "idle") {
+            invalidationsForWorkspace().push({ queryKey: key, exact: true });
+            // Cancellation reverts query state synchronously.
+            void client.cancelQueries({ queryKey: key, exact: true });
+          }
+          const before = client.getQueryData<CachedIssues>(key) ?? data;
+          const written = client.setQueryData<CachedIssues>(key, placeIssue(before, optimistic, input, insert).data);
+          move.snapshots.push({ key, before, written });
         }
       }
-      return { batch, move };
+      return move;
     },
-    onSuccess: ({ rebalanced, ...issue }, { id, input }, { batch, move }) => {
-      const overlapping = batch.pending.size > 1;
+    onSuccess: ({ rebalanced, ...issue }, { id, input }, move) => {
+      const pending = pendingMoves();
+      if (!move?.mutation || !pending.includes(move.mutation)) return;
+      const invalidations = invalidationsForWorkspace();
+      const overlapping = hasOtherMoves(move.mutation);
       const refs = issueRefs(issue);
-      const successors = [...batch.pending].filter(other => other !== move && refs.includes(other.id));
+      const successors = pending.filter(entry => entry !== move.mutation)
+        .flatMap(entry => {
+          const other = moveDetails.get(entry);
+          return other && refs.includes(other.id) ? [other] : [];
+        });
       for (const successor of successors) successor.before = issue;
       const refreshedColumns = new Set<string>();
       const snapshotKeys = new Set(move.snapshots.map(snapshot => snapshot.key));
@@ -119,7 +149,7 @@ export function useMoveIssueMutation(api: ApiClient, wsId: string) {
               })),
             });
           }
-          batch.invalidations.push({ queryKey: key, exact: true });
+          invalidations.push({ queryKey: key, exact: true });
           continue;
         }
 
@@ -129,12 +159,12 @@ export function useMoveIssueMutation(api: ApiClient, wsId: string) {
         const original = move.snapshots.find(snapshot => snapshot.key === key)?.before;
         const crossedCursor = [...(original ?? data).pages, ...patch.data.pages]
           .some(page => page.nextCursor !== null && page.issues.at(-1)?.id === issue.id);
-        if (!patch.placed || crossedCursor || needsRebalance) batch.invalidations.push({ queryKey: key, exact: true });
+        if (!patch.placed || crossedCursor || needsRebalance) invalidations.push({ queryKey: key, exact: true });
         const query = client.getQueryCache().find({ queryKey: key, exact: true });
         if (query) refreshedColumns.add(query.queryHash);
       }
       // Include target queries whose first page has not been cached yet.
-      batch.invalidations.push({
+      invalidations.push({
         queryKey: listPrefix,
         predicate: ({ queryKey, state }) => state.data === undefined &&
           columnStatus(listFilters(queryKey)) === issue.statusKey &&
@@ -145,28 +175,44 @@ export function useMoveIssueMutation(api: ApiClient, wsId: string) {
         void client.cancelQueries({ queryKey: workKeys.issue(wsId, ref), exact: true });
       }
       writeIssue(client, wsId, issue, id);
-      batch.invalidations.push(...issueChangeFilters(client, wsId, {
+      invalidations.push(...issueChangeFilters(client, wsId, {
         before: move.before, after: issue, refreshedColumns,
         refreshRelations: move.before?.statusKey !== issue.statusKey,
       }));
     },
-    onError: (_, __, context) => {
-      if (!context) return;
-      const { batch, move } = context;
-      const rollback = batch.pending.size === 1;
-      for (const { key, before, cancelled } of move.snapshots) {
-        if (rollback) client.setQueryData(key, before);
-        if (!rollback || cancelled) batch.invalidations.push({ queryKey: key, exact: true });
+    onError: (_, variables, context) => {
+      const current = activeMutation(variables, context);
+      if (!current) return;
+      const move = moveDetails.get(current);
+      const { input } = variables;
+      const invalidations = invalidationsForWorkspace();
+      const rollback = !hasOtherMoves(current);
+      for (const { key, before, written } of move?.snapshots ?? []) {
+        if (rollback && written && client.getQueryData(key) === written) client.setQueryData(key, before);
+        invalidations.push({ queryKey: key, exact: true });
       }
+      // The source or target can be observed without having received an optimistic patch.
+      const before = move?.before;
+      const target = before && { ...before, statusKey: input.statusKey };
+      invalidations.push({
+        queryKey: listPrefix,
+        predicate: ({ queryKey }) => {
+          const filters = listFilters(queryKey);
+          const status = columnStatus(filters);
+          return (status === input.statusKey && (!target || matchesIssue(target, filters))) ||
+            (!!before && status === before.statusKey && matchesIssue(before, filters));
+        },
+      });
     },
-    onSettled: (_, __, ___, context) => {
-      if (!context) return;
-      const { batch, move } = context;
-      batch.pending.delete(move);
-      if (batch.pending.size) return;
-      batches.delete(wsId);
-      if (batch.invalidations.length) {
-        void client.invalidateQueries({ predicate: query => batch.invalidations.some(filters => matchQuery(filters, query)) });
+    onSettled: (_, __, variables, move) => {
+      const current = activeMutation(variables, move);
+      if (!current) return;
+      moveDetails.delete(current);
+      if (hasOtherMoves(current)) return;
+      const invalidations = workspaces.get(wsId);
+      workspaces.delete(wsId);
+      if (invalidations?.length) {
+        void client.invalidateQueries({ predicate: query => invalidations.some(filters => matchQuery(filters, query)) });
       }
     },
   });

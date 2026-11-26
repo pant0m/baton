@@ -6,16 +6,23 @@ import type { CreateIssueInput, Issue, UpdateIssueInput } from "./schema";
 
 export { useMoveIssueMutation } from "./move";
 
-async function refreshWithoutBaseline(client: QueryClient, wsId: string, id: string, issue?: Issue) {
+async function refreshUpdateWithoutBaseline(client: QueryClient, wsId: string, id: string, issue: Issue) {
   const queries = [
     client.invalidateQueries({ queryKey: workKeys.issue(wsId, id), exact: true }),
     client.invalidateQueries({ queryKey: workPrefixes.issues(wsId) }),
   ];
-  if (issue?.projectId) {
-    queries.push(client.invalidateQueries({ queryKey: workKeys.project(wsId, issue.projectId), exact: true }));
+  if (issue.projectId) {
+    queries.push(
+      client.invalidateQueries({ queryKey: workKeys.project(wsId, issue.projectId), exact: true }),
+      client.invalidateQueries({ queryKey: workKeys.projects(wsId), exact: true }),
+    );
   }
-  if (issue?.parentId) {
+  if (issue.parentId) {
+    const parent = cachedIssue(client, wsId, issue.parentId);
     queries.push(client.invalidateQueries({ queryKey: workKeys.issueChildren(wsId, issue.parentId), exact: true }));
+    for (const ref of new Set([issue.parentId, ...(parent ? issueRefs(parent) : [])])) {
+      queries.push(client.invalidateQueries({ queryKey: workKeys.issue(wsId, ref), exact: true }));
+    }
   }
   await Promise.all(queries);
 }
@@ -41,7 +48,7 @@ export function useUpdateIssueMutation(api: ApiClient, wsId: string) {
         await client.cancelQueries({ queryKey: workKeys.issue(wsId, ref), exact: true });
       }
       writeIssue(client, wsId, issue, id);
-      if (!before) return refreshWithoutBaseline(client, wsId, id, issue);
+      if (!before) return refreshUpdateWithoutBaseline(client, wsId, id, issue);
       await refreshIssueChange(client, wsId, { before, after: issue });
     },
   });
@@ -53,12 +60,19 @@ export function useDeleteIssueMutation(api: ApiClient, wsId: string) {
     mutationFn: (id: string) => api.deleteIssue(id),
     onMutate: id => cachedIssue(client, wsId, id),
     onSuccess: async (_, id, before) => {
-      if (!before) return refreshWithoutBaseline(client, wsId, id);
-      const refs = new Set([id, ...issueRefs(before)]);
-      for (const ref of refs) {
-        client.removeQueries({ queryKey: workKeys.issue(wsId, ref), exact: true });
-        client.removeQueries({ queryKey: workKeys.issueChildren(wsId, ref), exact: true });
+      const issue = before ?? cachedIssue(client, wsId, id);
+      const refs = new Set([id, ...(issue ? issueRefs(issue) : [])]);
+      for (const ref of refs) client.removeQueries({ queryKey: workKeys.issue(wsId, ref), exact: true });
+      if (!before) {
+        await Promise.all([
+          client.invalidateQueries({ queryKey: workPrefixes.issues(wsId) }),
+          client.invalidateQueries({ queryKey: workPrefixes.issueChildren(wsId) }),
+          client.invalidateQueries({ queryKey: workKeys.projects(wsId) }),
+          client.invalidateQueries({ queryKey: workPrefixes.projects(wsId) }),
+        ]);
+        return;
       }
+      for (const ref of refs) client.removeQueries({ queryKey: workKeys.issueChildren(wsId, ref), exact: true });
       for (const { key, data } of issueLists(client, wsId)) {
         if (data.pages.some(page => page.issues.some(issue => issueRefs(issue).some(ref => refs.has(ref))))) {
           client.setQueryData(key, {
