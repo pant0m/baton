@@ -54,7 +54,7 @@ test("keeps replies when a truncated list omits their root", () => {
     .toEqual([{ kind: "thread", id: "omitted", root: undefined, replies: [reply] }]);
 });
 
-test("a reply time cuts activity runs and orders events within the same millisecond", () => {
+test("the latest reply marks the collapse boundary with sub-millisecond precision", () => {
   const withinMillisecond = (id: string, time: string) => ({ ...update(id, 1), createdAt: time });
   const root = comment("root", 0);
   const reply = comment("reply", 1, { rootId: root.id, replyToId: root.id, createdAt: "2026-11-27T00:01:00.000500Z" });
@@ -67,4 +67,33 @@ test("a reply time cuts activity runs and orders events within the same millisec
   expect(rows.map(row => row.kind === "updates" ? row.id : row.kind === "activity" ? row.activity.id : row.id))
     .toEqual(["root", "z", "a"]);
   expect(rows.map(row => row.kind)).toEqual(["thread", "updates", "activity"]);
+});
+
+test.each([
+  { label: "merges updates across a reply before the next root", threads: [comment("next root", 4)], expected: ["thread", "updates", "thread", "activity"] },
+  { label: "expands activity after the latest reply", threads: [], expected: ["thread", "updates", "activity"] },
+])("$label", ({ threads, expected }) => {
+  const root = comment("root", 0);
+  const reply = comment("reply", 2, { rootId: root.id, replyToId: root.id });
+  const { rows } = buildTimeline({ comments: [root, reply, ...threads], truncated: false }, {
+    activities: [update("before reply", 1), update("after reply", 3), update("last activity", 5)], truncated: false,
+  });
+  expect(rows.map(row => row.kind)).toEqual(expected);
+  const collapsed = rows[1];
+  expect(collapsed?.kind === "updates" && collapsed.rows[0]?.count).toBe(threads.length ? 2 : 1);
+});
+
+test("folds status changes and retains the last handoff across subsequent changes", () => {
+  const status = (name: string, minute: number, from: string, to: string, handoff?: string): Activity => ({
+    ...update(name, minute), action: "status_changed",
+    details: { from, to, ...(handoff ? { handoff: { type: "member", id: handoff, from: null } } : {}) },
+  });
+  const { rows } = buildTimeline({ comments: [], truncated: false }, {
+    activities: [status("a", 0, "todo", "review", "first"), status("b", 1, "review", "done", "last"), status("c", 2, "done", "review")],
+    truncated: false,
+  });
+  expect(rows).toHaveLength(1);
+  expect(rows[0]).toMatchObject({ count: 3, activity: { details: {
+    from: "todo", to: "review", handoff: { id: "last" },
+  } } });
 });

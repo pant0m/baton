@@ -25,8 +25,8 @@ export function AttachmentList({ issueId, apiBase }: { issueId: string; apiBase:
   const api = useApi();
   const { id } = useWorkspace();
   const query = useQuery(issueAttachmentsQueryOptions(api, id, issueId));
-  return <section aria-label={t("issueFiles")} className="grid gap-2 border-t border-divider pt-5">
-    <h2 className="font-semibold">{t("issueFiles")}</h2>
+  return <section aria-label={t("issueAttachments")} className="grid gap-2 border-t border-divider pt-5">
+    <h2 className="font-semibold">{t("issueAttachments")}</h2>
     <LoadFeedback queries={[query]} />
     {query.data && (query.data.attachments.length
       ? <AttachmentLinks files={query.data.attachments} apiBase={apiBase} />
@@ -38,7 +38,7 @@ export function AttachmentList({ issueId, apiBase }: { issueId: string; apiBase:
 export function AttachmentLinks({ files, apiBase, compact = false }: {
   files: readonly Attachment[]; apiBase: string; compact?: boolean;
 }) {
-  return <ul className={compact ? "grid gap-1 text-caption" : "grid gap-2"} aria-label={t("issueFiles")}>
+  return <ul className={compact ? "grid gap-1 text-caption" : "grid gap-2"} aria-label={t("issueAttachments")}>
     {files.map(file => <li key={file.id} className="flex min-w-0 items-baseline justify-between gap-3">
       <a className="wrap-anywhere text-action underline" target="_blank" rel="noopener noreferrer"
         href={apiBase.replace(/\/+$/, "") + attachmentPath(file.id) + (isAttachmentImage(file) ? "" : "?download=1")}>

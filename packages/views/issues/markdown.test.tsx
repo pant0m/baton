@@ -1,6 +1,6 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { expect, test } from "vitest";
-import "../test-support";
+import { setup } from "../test-support";
 import { t } from "../i18n";
 import { Markdown } from "./markdown";
 
@@ -10,16 +10,22 @@ const member = { userId: id, name: "Current name", email: "", role: "member" } a
 
 test("drops raw HTML and only links allowed schemes", () => {
   const hostile = ["javascript:alert%281%29", "data:text/html,hi", "vbscript:run", "file:///etc/passwd",
-    "custom:target", "//foreign.test/a", "/local", "java&#x73;cript:run"];
+    "custom:target", "//foreign.test/a", "/local", "java&#x73;cript:run",
+    "JaVaScRiPt:run", " javascript:run", "mention://member/invalid", `mention://unknown/${id}`];
   const source = [
+    '<!-- hidden comment -->', '<svg onload="alert(1)"></svg>',
+    "[reference]\n\n[reference]: JaVaScRiPt:run", "<JaVaScRiPt:run>",
     '<script>alert(1)</script>', '<img src=x onerror="alert(1)">', '<iframe src="https://foreign.test"></iframe>',
     '<span style="color:red" onclick="alert(1)">inline</span>',
     ...hostile.map((url, i) => `[hostile-${i}](${url})`),
     "[http](http://safe.test)", "[https](https://safe.test)", "[mail](mailto:a@safe.test)",
   ].join("\n\n");
   const { container } = render(<Markdown source={source} slug="acme" members={[]} />);
-  expect(container.querySelector("script,img,iframe,[style],[onclick],[onerror]")).toBeNull();
-  expect(screen.getAllByRole("link")).toHaveLength(3);
+  expect(container.querySelector("script,img,iframe,svg,[style],[onclick],[onerror],[onload]")).toBeNull();
+  expect(container.innerHTML).not.toContain("hidden comment");
+  expect(screen.getByText("reference").closest("a")).toBeNull();
+  expect(screen.getByText("JaVaScRiPt:run").closest("a")).toBeNull();
+  expect(screen.getAllByRole("link").map(link => link.textContent)).toEqual(["http", "https", "mail"]);
   for (const anchor of screen.getAllByRole("link")) {
     expect(anchor.getAttribute("target")).toBe("_blank");
     expect(anchor.getAttribute("rel")).toBe("noopener noreferrer");
@@ -28,18 +34,25 @@ test("drops raw HTML and only links allowed schemes", () => {
 });
 
 test("renders parsed mentions using current names and safe internal issue links", () => {
-  render(<Markdown slug="acme" members={[member]} source={[
+  const { navigation } = setup(<Markdown slug="acme" members={[member]} source={[
     `[@Old](mention://member/${id})`,
     "[@Former](mention://member/ffffffff-ffff-4fff-afff-ffffffffffff)",
-    `[Related](mention://issue/${id})`, `[@Agent](mention://agent/${id})`, `[@Squad](mention://squad/${id})`,
+    `[Related](mention://issue/${id})`, `[![Agent](https://other.test/a.png)](mention://agent/${id})`, `[@Squad](mention://squad/${id})`,
+    `[![Former image](https://other.test/a.png)](mention://member/ffffffff-ffff-4fff-afff-ffffffffffff)`,
     `\`[@Literal](mention://member/${id})\``,
   ].join(" ")} />);
   expect(screen.getByText("@Current name").closest("a")).toBeNull();
   expect(screen.getByText("@Former").getAttribute("title")).toBe(t("workflowFormerMember"));
-  expect(screen.getByRole("link", { name: "Related" }).getAttribute("href")).toBe(`/acme/issues/${id}`);
+  const related = screen.getByRole("link", { name: "Related" });
+  expect(related.getAttribute("href")).toBe(`/acme/issues/${id}`);
+  fireEvent.click(related);
+  expect(navigation.push).toHaveBeenCalledWith(`/acme/issues/${id}`);
   expect(screen.getAllByRole("link")).toHaveLength(1);
-  expect(screen.getByText("@Agent")).toBeTruthy();
-  expect(screen.getByText("@Squad")).toBeTruthy();
+  for (const name of ["Agent", "@Squad"]) {
+    expect(screen.getByText(name).className).not.toBe(screen.getByText("@Current name").className);
+    expect(screen.getByText(name).closest("a")).toBeNull();
+  }
+  expect(screen.getByText("Former image").closest("a")).toBeNull();
   expect(screen.getByText(/@Literal/).tagName).toBe("CODE");
 });
 
@@ -76,4 +89,18 @@ test("links only exact attachment paths as downloads", () => {
     expect(link.getAttribute("rel")).toBe("noopener noreferrer");
   }
   near.forEach((_, i) => expect(screen.getByText(`near-${i}`).closest("a")).toBeNull());
+});
+
+test("uses the address for a foreign image with no alt text", () => {
+  const url = "https://other.test/a.png";
+  render(<Markdown slug="acme" members={[]} source={`![](${url})`} />);
+  expect(screen.getByRole("link", { name: url }).getAttribute("href")).toBe(url);
+  expect(screen.queryByRole("img")).toBeNull();
+});
+
+test("member mention fallback stays neutral while members load", () => {
+  const { rerender } = render(<Markdown slug="acme" membersReady={false} members={[]} source={`[@Pending](mention://member/${id})`} />);
+  expect(screen.getByText("@Pending").getAttribute("title")).toBeNull();
+  rerender(<Markdown slug="acme" members={[]} source={`[@Pending](mention://member/${id})`} />);
+  expect(screen.getByText("@Pending").getAttribute("title")).toBe(t("workflowFormerMember"));
 });

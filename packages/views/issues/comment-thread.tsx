@@ -16,7 +16,7 @@ import { useRevisionSave } from "./conflict-dialog";
 import { actorLabel, IssueTime } from "./issue-display";
 import { Markdown } from "./markdown";
 
-type Context = { issueId: string; members: readonly Member[]; apiBase: string };
+type Context = { issueId: string; members: readonly Member[]; membersReady: boolean; apiBase: string };
 
 export function NewComment({ issueId, members, replyToId, close }: Context & { replyToId?: string; close?: () => void }) {
   const api = useApi();
@@ -26,7 +26,7 @@ export function NewComment({ issueId, members, replyToId, close }: Context & { r
 
   return <CommentEditor key={generation} issueId={issueId} members={members}
     label={t(replyToId ? "issueReplyBody" : "issueCommentBody")}
-    submitLabel={t(replyToId ? "issueSendReply" : "issueSendComment")} autoFocus={!!replyToId}
+    submitLabel={t("issueSend")} autoFocus={!!replyToId}
     pending={send.isPending} error={send.isError ? errorMessage(send.error) : undefined} onCancel={close}
     onSubmit={async (body, attachmentIds) => {
       try {
@@ -86,7 +86,7 @@ function LiveComment({ comment, ...context }: Context & { comment: Comment }) {
       {comment.isNote && <Badge>{t("issueCommentNote")}</Badge>}
     </header>
     {action === "edit" ? <EditComment {...context} comment={comment} close={close} /> : <>
-      <Markdown source={comment.body} slug={slug} members={context.members} apiBase={context.apiBase} />
+      <Markdown source={comment.body} slug={slug} members={context.members} membersReady={context.membersReady} apiBase={context.apiBase} />
       {comment.attachments.length > 0 && <AttachmentLinks files={comment.attachments} apiBase={context.apiBase} compact />}
       {!action && <div className="flex flex-wrap gap-1">
         <Button variant="ghost" onClick={() => setAction("reply")}>{t("issueReply")}</Button>

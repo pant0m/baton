@@ -2,12 +2,12 @@ import { ApiError, useDeleteAttachmentMutation, type Attachment, type UploadProg
 import { Button } from "@baton/ui";
 import { useEffect, useRef, useState } from "react";
 import { errorMessage } from "../error-message";
-import { t } from "../i18n";
+import { format, t } from "../i18n";
 import { useWorkspace } from "../layout/workspace-guard";
 import { useApi } from "../platform/api-context";
 import { attachmentPath, isAttachmentImage } from "./attachment-list";
 
-export const escapeMarkdownName = (name: string) => name.replace(/[\\[\]]/g, "\\$&");
+export const escapeMarkdownName = (name: string) => name.replace(/[\\[\]`]/g, "\\$&");
 const markdownLink = (file: Attachment) => `${isAttachmentImage(file) ? "!" : ""}[${escapeMarkdownName(file.filename)}](${attachmentPath(file.id)})`;
 
 type DraftFile = {
@@ -67,20 +67,11 @@ export function DraftUploads({ issueId, files, onChange, insert, removeLink, onR
     }
   }
 
-  async function remove(row: DraftFile) {
-    const controller = controllers.current.get(row.key);
-    if (controller) controller.abort();
-    if (row.attachment && row.file) {
-      update(row.key, { busy: true, error: undefined });
-      try {
-        await removeAttachment.mutateAsync({ id: row.attachment.id, issueId });
-      } catch (cause) {
-        update(row.key, { busy: false, error: errorMessage(cause) });
-        return;
-      }
-    }
+  function remove(row: DraftFile) {
+    controllers.current.get(row.key)?.abort();
     if (row.attachment) {
-      if (!row.file) onRemoveStoredAttachment?.(row.attachment.id);
+      if (row.file) removeAttachment.mutate({ id: row.attachment.id, issueId });
+      else onRemoveStoredAttachment?.(row.attachment.id);
       removeLink(markdownLink(row.attachment));
     }
     removeRow(row.key);
@@ -99,14 +90,15 @@ export function DraftUploads({ issueId, files, onChange, insert, removeLink, onR
         event.target.value = "";
       }} />
     </label>
-    {files.length > 0 && <ul aria-label={t("issueDraftAttachments")} className="grid gap-2">
+    {files.length > 0 && <ul aria-label={t("issuePendingAttachments")} className="grid gap-2">
       {files.map(row => <li key={row.key} className="grid gap-1 rounded-control border border-divider px-3">
         <div className="flex items-center justify-between gap-2">
           <span className="min-w-0 wrap-anywhere">{row.name}</span>
           <div className="flex shrink-0 flex-wrap">
             {row.error && !row.attachment && row.file && <Button variant="ghost" disabled={disabled}
               onClick={() => { if (row.file) void start(row.key, row.file); }}>{t("retry")}</Button>}
-            <Button variant="ghost" disabled={disabled || (row.busy && !!row.attachment)} onClick={() => { void remove(row); }}>
+            <Button variant="ghost" disabled={disabled} onClick={() => remove(row)}
+              aria-label={format(t(row.busy ? "issueCancelNamedUpload" : "issueRemoveNamedAttachment"), { name: row.name })}>
               {t(row.busy && !row.attachment ? "issueCancelUpload" : "issueRemoveAttachment")}
             </Button>
           </div>

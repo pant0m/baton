@@ -10,6 +10,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { errorMessage } from "../error-message";
 import { t } from "../i18n";
+import { useAuth } from "../layout/auth-guard";
 import { useWorkspace } from "../layout/workspace-guard";
 import { useApi } from "../platform/api-context";
 import { NavigationLink, useNavigation } from "../platform/navigation";
@@ -24,7 +25,8 @@ function IssueActions({ issue, onDeleting, onDeleted }: {
   issue: IssueDetail; onDeleting: (value: boolean) => void; onDeleted: () => void;
 }) {
   const api = useApi();
-  const { id } = useWorkspace();
+  const { id, role } = useWorkspace();
+  const { me } = useAuth();
   const cache = useQueryClient();
   const pins = useQuery(pinsQueryOptions(api, id));
   const createPin = useCreatePinMutation(api, id);
@@ -33,10 +35,12 @@ function IssueActions({ issue, onDeleting, onDeleted }: {
   const [confirm, setConfirm] = useState(false);
   const pinned = pins.data?.pins.some(pin => pin.itemType === "issue" && pin.itemId === issue.id);
   const pinError = createPin.error ?? deletePin.error;
+  const canDelete = role === "owner" || role === "admin" ||
+    (issue.creator.type === "member" && issue.creator.id === me.user.id);
   return <div className="grid justify-items-end gap-2">
     <div className="flex flex-wrap justify-end gap-2">
       <Button variant="ghost" disabled={!pins.data} loading={createPin.isPending || deletePin.isPending}
-        aria-pressed={pinned} onClick={() => {
+        onClick={() => {
           createPin.reset();
           deletePin.reset();
           const mutation = pinned ? deletePin : createPin;
@@ -44,14 +48,16 @@ function IssueActions({ issue, onDeleting, onDeleted }: {
             if (cause instanceof ApiError && cause.code === "already_pinned") void pins.refetch();
           } });
         }}>{t(pinned ? "issueUnpin" : "issuePin")}</Button>
-      <Button variant="ghost" onClick={() => {
+      {canDelete && <Button variant="ghost" onClick={() => {
         remove.reset();
         setConfirm(true);
-      }}>{t("issueDelete")}</Button>
+      }}>{t("issueDelete")}</Button>}
     </div>
     <LoadFeedback queries={[pins]} />
-    {pinError && <Callout tone="warning" role="alert">{errorMessage(pinError)}</Callout>}
-    {confirm && <ConfirmDialog title={t("issueConfirmDelete")} cancelLabel={t("cancel")} pending={remove.isPending}
+    {pinError && <Callout tone="warning" role="alert">
+      {pinError instanceof ApiError && pinError.code === "pin_limit" ? t("issuePinLimitHint") : errorMessage(pinError)}
+    </Callout>}
+    {canDelete && confirm && <ConfirmDialog title={t("issueConfirmDelete")} cancelLabel={t("cancel")} pending={remove.isPending}
       error={remove.isError ? errorMessage(remove.error) : undefined} onClose={() => setConfirm(false)} onConfirm={() => {
         onDeleting(true);
         remove.mutate(issue.id, {
@@ -121,7 +127,7 @@ function IssueDetailView({ issue, routeRef, apiBase, onDeleting, onDeleted }: {
     <div className="grid gap-7 xl:grid-cols-[minmax(0,1fr)_17rem]">
       <div className="grid min-w-0 content-start gap-6">
         <IssueTitle issue={issue} save={save} discard={discard} />
-        <DescriptionEditor issue={issue} members={references.members} apiBase={apiBase} refetch={refetch}
+        <DescriptionEditor issue={issue} members={references.members} membersReady={!!members.data} apiBase={apiBase} refetch={refetch}
           save={({ description, revision, removed, uploaded, overwrite }) => save(async cached => {
             const current = overwrite ? await refetch() : cached;
             const retained = current.attachments.filter(file => !removed.includes(file.id)).map(file => file.id);
@@ -129,7 +135,7 @@ function IssueDetailView({ issue, routeRef, apiBase, onDeleting, onDeleted }: {
               descriptionAttachmentIds: [...new Set([...retained, ...uploaded])] };
           })} />
         <SubIssues issue={issue} {...references} />
-        <Timeline issueId={issue.id} apiBase={apiBase} {...references} />
+        <Timeline issueId={issue.id} apiBase={apiBase} membersReady={!!members.data} {...references} />
       </div>
       <IssueSidebar issue={issue} {...references} save={save} apiBase={apiBase}
         membersReady={!!members.data} projectsReady={!!projects.data}

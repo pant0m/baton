@@ -47,11 +47,15 @@ function SelectField({ label, value, disabled, onChange, children }: {
   children: ReactNode;
 }) {
   const field = useFieldSave();
+  const [selected, setSelected] = useState(value);
   return <Field label={label} error={field.error} hint={field.pending ? t("saving") : undefined}>
-    {props => <Select {...props} value={value} disabled={disabled || field.pending} aria-busy={field.pending || undefined}
+    {props => <Select {...props} value={field.pending ? selected : value} disabled={disabled || field.pending} aria-busy={field.pending || undefined}
       onChange={event => {
         const next = event.target.value;
-        if (value !== next) void field.run(() => onChange(next));
+        if (value !== next) {
+          setSelected(next);
+          void field.run(() => onChange(next));
+        }
       }}>{children}</Select>}
   </Field>;
 }
@@ -70,11 +74,15 @@ function StatusField({ issue, statuses, members, save, projectPending }: {
   const steps = applicableSteps({ ...issue, project: project.data }, workflows.data?.workflows);
   const status = (key: string) => statusLabel(statuses.find(item => item.key === key) ?? key);
   const field = useFieldSave();
+  const [selected, setSelected] = useState(issue.statusKey);
   const [handoff, setHandoff] = useState<{ status: string; member: string }>();
   const memberIds = members && new Set(members.map(member => member.userId));
   const pendingMemberDeparted = !!handoff && memberIds?.has(handoff.member) === false;
   const apply = (statusKey: string) => {
-    if (steps?.some(step => step.statusKey === statusKey)) void field.run(() => save({ statusKey }));
+    if (steps?.some(step => step.statusKey === statusKey)) {
+      setSelected(statusKey);
+      void field.run(() => save({ statusKey }));
+    }
   };
   useEffect(() => {
     if (handoff && pendingMemberDeparted) {
@@ -84,7 +92,7 @@ function StatusField({ issue, statuses, members, save, projectPending }: {
   }, [apply, handoff, pendingMemberDeparted]);
   return <>
     <Field label={t("issueStatus")} error={field.error} hint={field.pending ? t("saving") : undefined}>
-      {props => <Select {...props} value={handoff?.status ?? issue.statusKey}
+      {props => <Select {...props} value={handoff?.status ?? (field.pending ? selected : issue.statusKey)}
         disabled={!steps?.length || projectPending || field.pending || !!handoff}
         aria-busy={field.pending || undefined} onChange={event => {
           const next = event.target.value;
@@ -117,30 +125,31 @@ function ParentField({ issue, save }: { issue: IssueDetail; save: Save }) {
   const field = useFieldSave(cause =>
     cause instanceof ApiError && cause.status === 404 ? t("issueParentMissing") : errorMessage(cause));
   const [draft, setDraft] = useState<string>();
-  const current = parent.data?.identifier ?? issue.parentId ?? "";
+  const current = parent.data?.identifier ?? "";
+  const placeholder = issue.parentId && !parent.data ? t(parent.isPending ? "loading" : "issueUnknownParent") : undefined;
   const value = draft ?? current;
 
   async function apply(candidate: string) {
     const next = candidate.trim();
-    if (next === current) {
+    if (next === current && (current || !issue.parentId)) {
       setDraft(undefined);
       return;
     }
-    const saved = await field.run(async () => {
+    await field.run(async () => {
       const parentId = next ? (await cache.fetchQuery(issueQueryOptions(api, id, next))).id : null;
       if (parentId !== issue.parentId) await save({ parentId });
     });
-    if (saved) setDraft(undefined);
+    setDraft(undefined);
   }
 
   return <form className="grid gap-1" onSubmit={event => {
     event.preventDefault();
-    void apply(value);
+    if (draft !== undefined) void apply(value);
   }} onBlur={event => {
     if (!event.currentTarget.contains(event.relatedTarget) && draft !== undefined && !field.pending) void apply(value);
   }}>
     <Field label={t("issueParent")} error={field.error} hint={field.pending ? t("saving") : undefined}>
-      {props => <Input {...props} value={value} disabled={field.pending} aria-busy={field.pending || undefined}
+      {props => <Input {...props} value={value} placeholder={placeholder} disabled={field.pending} aria-busy={field.pending || undefined}
         onChange={event => {
           setDraft(event.target.value);
           field.setError(undefined);
@@ -176,8 +185,10 @@ function DateField({ name, issue, save }: { name: DateName; issue: IssueDetail; 
     const sequence = ++latest.current;
     setError(undefined);
     setPending(value);
+    let rollback = stored;
     try {
       await save(current => {
+        rollback = (name === "start" ? current.startDate : current.dueDate) ?? "";
         const next = value || null;
         const start = name === "start" ? next : current.startDate;
         const due = name === "due" ? next : current.dueDate;
@@ -186,6 +197,7 @@ function DateField({ name, issue, save }: { name: DateName; issue: IssueDetail; 
       });
     } catch (cause) {
       if (sequence === latest.current) {
+        if (!edited.current) setDraft(previous => previous === value ? rollback : previous);
         setError(cause instanceof DateOrderError ? t("issueDateOrder") : errorMessage(cause));
       }
     } finally {

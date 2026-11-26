@@ -1,9 +1,10 @@
 import { paths, type Member } from "@baton/core";
-import ReactMarkdown, { type Components } from "react-markdown";
+import ReactMarkdown, { type Components, type ExtraProps } from "react-markdown";
 import rehypeSanitize, { defaultSchema } from "rehype-sanitize";
 import remarkGfm from "remark-gfm";
 import type { ReactNode } from "react";
 import { t } from "../i18n";
+import { NavigationLink } from "../platform/navigation";
 
 const uuid = "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}";
 const mention = new RegExp(`^mention://(member|issue|agent|squad)/(${uuid})$`, "i");
@@ -22,14 +23,32 @@ function ExternalLink({ href, children, download }: { href?: string; children: R
     : <>{children}</>;
 }
 
-export function Markdown({ source, slug, members, apiBase = "" }: {
+type MarkdownElement = NonNullable<ExtraProps["node"]>;
+
+function plainText(node: MarkdownElement["children"][number]): string {
+  if (node.type === "text") return node.value;
+  if (node.type !== "element") return "";
+  if (node.tagName === "img") return typeof node.properties.alt === "string" ? node.properties.alt : "";
+  return node.children.map(plainText).join("");
+}
+
+const SmallHeading = ({ children }: { children?: ReactNode }) => <h6 className="font-semibold">{children}</h6>;
+
+export function Markdown({ source, slug, members, membersReady = true, apiBase = "" }: {
   source: string;
   slug: string;
   members: readonly Member[];
+  membersReady?: boolean;
   apiBase?: string;
 }) {
   const components: Components = {
-    a: ({ href, children }) => {
+    h1: ({ children }) => <h3 className="text-heading font-semibold">{children}</h3>,
+    h2: ({ children }) => <h4 className="font-semibold">{children}</h4>,
+    h3: ({ children }) => <h5 className="font-semibold">{children}</h5>,
+    h4: SmallHeading,
+    h5: SmallHeading,
+    h6: SmallHeading,
+    a: ({ href, children, node }) => {
       const match = href?.match(mention);
       const [, kind, identifier] = match ?? [];
       if (!kind || !identifier) {
@@ -39,20 +58,21 @@ export function Markdown({ source, slug, members, apiBase = "" }: {
       }
       const type = kind.toLowerCase();
       const id = identifier.toLowerCase();
-      if (type === "issue") return <a href={paths.issue(slug, id)}>{children}</a>;
+      const label = node ? plainText(node) : "";
+      if (type === "issue") return <NavigationLink href={paths.issue(slug, id)}>{label}</NavigationLink>;
       const member = type === "member" ? members.find(person => person.userId.toLowerCase() === id) : undefined;
-      const former = type === "member" && !member;
-      return <span
-        className={former ? "rounded-control bg-canvas px-1.5 text-muted" : "rounded-control bg-info-surface px-1.5"}
-        title={former ? t("workflowFormerMember") : undefined}
-      >{member ? `@${member.name}` : children}</span>;
+      const former = type === "member" && membersReady && !member;
+      const style = member ? "bg-info-surface" : former ? "bg-canvas text-muted" : "border border-divider text-muted";
+      return <span className={`rounded-control px-1.5 ${style}`} title={former ? t("workflowFormerMember") : undefined}>
+        {member ? `@${member.name}` : label}
+      </span>;
     },
     img: ({ src, alt }) => {
       const url = typeof src === "string" ? src : undefined;
       const path = url?.match(attachment)?.[1];
       return path
         ? <img src={apiBase.replace(/\/+$/, "") + path} alt={alt ?? ""} loading="lazy" className="max-h-96 max-w-full rounded-control object-contain" />
-        : <ExternalLink href={url}>{alt}</ExternalLink>;
+        : <ExternalLink href={url}>{alt || (url && <span className="inline-block max-w-full truncate align-bottom">{url}</span>)}</ExternalLink>;
     },
     table: ({ children }) => <div className="overflow-x-auto"><table>{children}</table></div>,
   };
@@ -60,7 +80,7 @@ export function Markdown({ source, slug, members, apiBase = "" }: {
     [&_blockquote]:ps-3 [&_li]:ms-5 [&_ol]:list-decimal [&_p+p]:mt-2 [&_pre]:my-2 [&_pre]:overflow-x-auto
     [&_pre]:rounded-control [&_pre]:bg-canvas [&_pre]:p-3 [&_table]:my-2 [&_td]:border [&_td]:border-divider [&_td]:p-2
     [&_th]:border [&_th]:border-divider [&_th]:p-2 [&_ul]:list-disc">
-    <ReactMarkdown skipHtml remarkPlugins={[remarkGfm]} rehypePlugins={[[rehypeSanitize, schema]]}
+    <ReactMarkdown skipHtml disallowedElements={["sup", "section"]} remarkPlugins={[remarkGfm]} rehypePlugins={[[rehypeSanitize, schema]]}
       urlTransform={(url, key) => {
         if (key === "href" && attachment.test(url.replace(origin, "")) && origin.test(url)) return undefined;
         return external.test(url) || attachment.test(url) || (key === "href" && mention.test(url)) ? url : undefined;
