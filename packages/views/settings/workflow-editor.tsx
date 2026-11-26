@@ -15,7 +15,8 @@ import { NavigationLink, useNavigation } from "../platform/navigation";
 import { statusLabel } from "../status-label";
 import { LoadFeedback, settingsError, sortLabels } from "./settings-controls";
 import { WorkflowOverview } from "./workflow-overview";
-import { WorkflowRemapDialog, type WorkflowRemap } from "./workflow-remap-dialog";
+import { StatusRemapDialog } from "../workflows/status-remap-dialog";
+import { useStatusRemap } from "../workflows/use-status-remap";
 import { HandlerText, handlerLabel, WorkflowStepFields } from "./workflow-step-fields";
 
 type Step = Required<WorkflowStepInput>;
@@ -187,7 +188,7 @@ function WorkflowForm({ workflow, library, members, refetchWorkflow, refreshingW
     return [...steps, ...requiredWorkflowStatusKeys.filter(key => !present.has(key) && library.has(key)).map(newStep)];
   });
   const [errors, setErrors] = useState<DraftError[]>([]);
-  const [remap, setRemap] = useState<WorkflowRemap>();
+  const { remap, close: closeRemap, handleError: handleRemapError, apply: applyRemap } = useStatusRemap<UpdateWorkflowInput>();
   const [saved, setSaved] = useState(false);
   const pending = create.isPending || update.isPending;
   const categories = Object.fromEntries([...library].map(([key, status]) => [key, status.category]));
@@ -218,20 +219,15 @@ function WorkflowForm({ workflow, library, members, refetchWorkflow, refreshingW
     try {
       if (workflow) {
         await update.mutateAsync({ id: workflow.id, input });
-        setRemap(undefined);
+        closeRemap();
         setSaved(true);
       } else {
         await create.mutateAsync(input);
         navigation.push(paths.settingsWorkflows(slug));
       }
     } catch (cause) {
-      if (workflow && cause instanceof ApiError && cause.code === "steps_in_use" &&
-        cause.details && "statuses" in cause.details && cause.details.statuses.length) {
-        setRemap({ statuses: cause.details.statuses, input, error: retryInput ? t("errorStepsInUse") : undefined });
-      } else if (retryInput && remap && cause instanceof ApiError && cause.code === "validation" && cause.field === "remap") {
-        setRemap({ ...remap, error: t("errorRemapInvalid") });
-      } else {
-        setRemap(undefined);
+      if (!workflow || !handleRemapError(cause, input)) {
+        closeRemap();
         if (isDefault && cause instanceof ApiError && cause.code === "default_workflow") {
           setErrors([{ message: t("errorDefaultWorkflowChanged") }]);
           void refetchWorkflow();
@@ -315,8 +311,11 @@ function WorkflowForm({ workflow, library, members, refetchWorkflow, refreshingW
           {saved && <p role="status" className="text-muted">{t("saved")}</p>}
         </div>
       </form>
-      {remap && <WorkflowRemapDialog remap={remap} library={library} pending={pending}
-        onClose={() => setRemap(undefined)} onSave={mapping => { void save({ ...remap.input, remap: { ...remap.input.remap, ...mapping } }); }} />}
+      {remap && <StatusRemapDialog statuses={remap.statuses}
+        targetKeys={remap.input.steps.map(step => step.statusKey)
+          .filter(key => !remap.statuses.some(status => status.statusKey === key))}
+        library={library} intro={t("workflowRemapIntro")} error={remap.error} pending={pending}
+        onClose={closeRemap} onSave={mapping => { void save(applyRemap(remap.input, mapping)); }} />}
     </>
   );
 }

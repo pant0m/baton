@@ -8,6 +8,8 @@ export * from "./onboarding/onboarding-page";
 export * from "./platform/api-context";
 export * from "./platform/last-workspace";
 export * from "./platform/navigation";
+export * from "./projects/project-page";
+export * from "./projects/projects-page";
 export * from "./settings/tokens-page";
 export * from "./settings/statuses-page";
 export * from "./settings/workflow-editor";

@@ -1,0 +1,122 @@
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { expect, test } from "vitest";
+import { format, t } from "../i18n";
+import { failure } from "../settings/settings-test-support";
+import { click, expectFieldError, fill } from "../test-support";
+import { ProjectPage } from "./project-page";
+import { ProjectsPage } from "./projects-page";
+import { mountProject, project, projectPath, projectsPath } from "./project-test-support";
+
+test("project list shows progress from the api and opens the create dialog", async () => {
+  const created = { ...project, id: "new", name: "Orion" };
+  const { writes, navigation } = mountProject(<ProjectsPage />, (path, method) => {
+    if (path === projectsPath && method === "POST") return Response.json(created, { status: 201 });
+  });
+  const link = await screen.findByRole("link", { name: "Atlas" });
+  expect(link.getAttribute("href")).toBe("/acme-inc/projects/project-1");
+  expect(screen.getByRole("progressbar").getAttribute("value")).toBe("38");
+  for (const value of ["A", "3 / 8", "Alice", "2026-12-01", t("projectInProgress"),
+    format(t("projectCancelledCount"), { count: 2 })]) expect(screen.getByText(value)).toBeTruthy();
+  click(t("projectCreate"));
+  expect(screen.getByRole("dialog", { name: t("projectCreate") })).toBeTruthy();
+  fill(t("projectName"), " Orion ");
+  click(t("projectCreateSubmit"));
+  await waitFor(() => expect(navigation.push).toHaveBeenCalledWith("/acme-inc/projects/new"));
+  expect(writes).toEqual([{ path: projectsPath, method: "POST", body: { name: "Orion" } }]);
+});
+
+test("create validates the name and target date before the request", async () => {
+  const { writes } = mountProject(<ProjectsPage />);
+  await screen.findByRole("link", { name: "Atlas" });
+  click(t("projectCreate"));
+  fill(t("projectName"), "  ");
+  fill(t("projectStartDate"), "2026-12-02");
+  fill(t("projectTargetDate"), "2026-12-01");
+  click(t("projectCreateSubmit"));
+  expectFieldError(t("projectName"), t("projectNameRequired"));
+  expectFieldError(t("projectTargetDate"), t("projectDateOrder"));
+  expect(writes).toEqual([]);
+});
+
+test("create blocks a target date before the start date with a valid name", async () => {
+  const { writes, navigation } = mountProject(<ProjectsPage />);
+  await screen.findByText("Alice");
+  click(t("projectCreate"));
+  fill(t("projectName"), "Orion");
+  fill(t("projectStartDate"), "2026-12-02");
+  fill(t("projectTargetDate"), "2026-12-01");
+  click(t("projectCreateSubmit"));
+  expectFieldError(t("projectTargetDate"), t("projectDateOrder"));
+  expect(writes).toEqual([]);
+  expect(navigation.push).not.toHaveBeenCalled();
+});
+
+test("project list uses API order and displays a former-member lead", async () => {
+  mountProject(<ProjectsPage />, path => path === projectsPath ? Response.json({
+    projects: [{ ...project, id: "z", name: "Zeta", lead: { type: "member", id: "former" } }, project],
+  }) : undefined);
+  await screen.findByRole("link", { name: "Zeta" });
+  expect(screen.getAllByRole("link").map(link => link.textContent)).toEqual(["Zeta", "Atlas"]);
+  expect(screen.getByText(t("workflowFormerMember"))).toBeTruthy();
+});
+
+test("a member save sends only changed fields and preserves unknown status and priority", async () => {
+  let current: Omit<typeof project, "target_date"> & { target_date: string | null } = {
+    ...project, status: "incoming", priority: "new-priority",
+  };
+  const { writes } = mountProject(<ProjectPage id={project.id} board={<div>Atlas board</div>} />, (path, method) => {
+    if (path === projectPath && method === "GET") return Response.json(current);
+    if (path === projectPath && method === "PATCH") {
+      current = { ...current, description: "Milestones", target_date: null };
+      return Response.json(current);
+    }
+  }, "member");
+  await screen.findByRole("heading", { name: "Atlas" });
+  expect(screen.getByText("Atlas board")).toBeTruthy();
+  expect(screen.getByText(t("projectUnknownStatus"))).toBeTruthy();
+  expect(screen.getByText(t("projectUnknownPriority"))).toBeTruthy();
+  expect(screen.getByText("38%")).toBeTruthy();
+  await screen.findByText("Alice");
+  click(t("projectEdit"));
+  const dialog = screen.getByRole("dialog");
+  expect(within(dialog).queryByRole("option", { name: t("projectUnknownStatus") })).toBeNull();
+  expect(within(dialog).queryByRole("option", { name: t("projectUnknownPriority") })).toBeNull();
+  fill(t("workflowDescription"), "Milestones");
+  fill(t("projectTargetDate"), "");
+  click(t("save"));
+  await screen.findByText("Milestones");
+  expect(writes).toEqual([{ path: projectPath, method: "PATCH", body: { description: "Milestones", target_date: null } }]);
+});
+
+test("project edit shows forbidden from the server and keeps the draft", async () => {
+  const { writes } = mountProject(<ProjectPage id={project.id} />, (path, method) =>
+    path === projectPath && method === "PATCH" ? failure("forbidden", 403) : undefined);
+  await screen.findByRole("heading", { name: "Atlas" });
+  await screen.findByText("Alice");
+  click(t("projectEdit"));
+  fill(t("projectName"), "Orion");
+  click(t("save"));
+  await screen.findByText(t("errorForbidden"));
+  expect((screen.getByLabelText(t("projectName")) as HTMLInputElement).value).toBe("Orion");
+  expect(writes).toEqual([{ path: projectPath, method: "PATCH", body: { name: "Orion" } }]);
+});
+
+test("project 404 shows the not-found state with a link back", async () => {
+  mountProject(<ProjectPage id={project.id} />, path => path === projectPath ? failure("not_found", 404) : undefined);
+  expect(await screen.findByRole("heading", { name: t("projectNotFound") })).toBeTruthy();
+  expect(screen.getByRole("link", { name: t("projectBackToList") }).getAttribute("href")).toBe("/acme-inc/projects");
+  expect(screen.queryByRole("button", { name: t("retry") })).toBeNull();
+});
+
+test("delete asks for confirmation and explains issues are kept", async () => {
+  const { writes, navigation } = mountProject(<ProjectPage id={project.id} />, (path, method) =>
+    path === projectPath && method === "DELETE" ? new Response(null, { status: 204 }) : undefined, "member");
+  await screen.findByRole("heading", { name: "Atlas" });
+  click(t("projectDelete"));
+  const dialog = screen.getByRole("dialog");
+  expect(within(dialog).getByText(t("projectDeleteWarning"))).toBeTruthy();
+  expect(writes).toEqual([]);
+  fireEvent.click(within(dialog).getByRole("button", { name: t("projectConfirmDelete") }));
+  await waitFor(() => expect(navigation.push).toHaveBeenCalledWith("/acme-inc/projects"));
+  expect(writes).toEqual([{ path: projectPath, method: "DELETE", body: undefined }]);
+});

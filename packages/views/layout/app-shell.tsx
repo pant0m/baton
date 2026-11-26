@@ -19,6 +19,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         md:flex-col md:items-stretch md:border-r md:border-b-0">
         <p className="break-words text-heading font-semibold">{workspace.name}</p>
         <nav className="md:flex-1" aria-label={t("workspaceNav")}>
+          <div className="mb-5"><NavigationLink href={paths.projects(workspace.slug)}>{t("projects")}</NavigationLink></div>
           <h2 className="mb-2 text-caption font-medium text-muted">{t("settings")}</h2>
           <ul className="grid gap-2">
             <li><NavigationLink href={paths.settingsStatuses(workspace.slug)}>{t("statuses")}</NavigationLink></li>
