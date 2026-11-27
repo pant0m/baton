@@ -1,6 +1,6 @@
 import { useMutation, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import type { ApiClient } from "../api/client";
-import { workKeys } from "../workspace/work-keys";
+import { workKeys, workPrefixes } from "../workspace/work-keys";
 import type { CommentList, CreateCommentInput, UpdateCommentInput } from "./schema";
 
 async function refreshThread(client: QueryClient, wsId: string, issueId: string, attachmentsChanged: boolean) {
@@ -14,7 +14,25 @@ export function useCreateCommentMutation(api: ApiClient, wsId: string) {
   const client = useQueryClient();
   return useMutation({
     mutationFn: ({ issueId, input }: { issueId: string; input: CreateCommentInput }) => api.createComment(issueId, input),
-    onSuccess: comment => refreshThread(client, wsId, comment.issueId, comment.attachments.length > 0),
+    onSuccess: async ({ comment, triggeredRuns, runInputs }) => {
+      const invalidations: Promise<unknown>[] = [
+        refreshThread(client, wsId, comment.issueId, comment.attachments.length > 0),
+      ];
+      if (triggeredRuns.length > 0 || runInputs.length > 0) {
+        invalidations.push(
+          client.invalidateQueries({ queryKey: workPrefixes.issueRuns(wsId) }),
+          client.invalidateQueries({ queryKey: workPrefixes.runs(wsId) }),
+        );
+        const runIds = new Set([
+          ...triggeredRuns.map(run => run.id),
+          ...runInputs.map(input => input.runId),
+        ]);
+        for (const runId of runIds) {
+          invalidations.push(client.invalidateQueries({ queryKey: workKeys.runInputs(wsId, runId), exact: true }));
+        }
+      }
+      await Promise.all(invalidations);
+    },
   });
 }
 

@@ -1,3 +1,4 @@
+import { normalizeChatListFilters, type GetChatInput, type ListChatsInput } from "../chats/schema";
 import { normalizeIssueFilters, type IssueListFilters } from "../issues/schema";
 
 import type { IssueRunListFilters, RunListFilters } from "../runs/schema";
@@ -8,10 +9,17 @@ export const workPrefixes = {
   runs: (wsId: string) => work(wsId, "runs"),
   issueRuns: (wsId: string) => work(wsId, "issue-runs"),
   runEvents: (wsId: string) => work(wsId, "run-events"),
+  runInputs: (wsId: string) => work(wsId, "run-inputs"),
   runtimes: (wsId: string) => work(wsId, "runtimes"),
   localSkills: (wsId: string) => work(wsId, "local-skills"),
   agents: (wsId: string) => work(wsId, "agents"),
   agent: (wsId: string) => work(wsId, "agent"),
+  squads: (wsId: string) => work(wsId, "squads"),
+  squad: (wsId: string) => work(wsId, "squad"),
+  chats: (wsId: string) => work(wsId, "chats"),
+  chat: (wsId: string) => work(wsId, "chat"),
+  chatRunEvents: (wsId: string, chatId?: string) =>
+    chatId === undefined ? work(wsId, "chat-run-events") : [...work(wsId, "chat-run-events"), chatId] as const,
   skills: (wsId: string) => work(wsId, "skills"),
   skill: (wsId: string) => work(wsId, "skill"),
   agentSkills: (wsId: string) => work(wsId, "agent-skills"),
@@ -35,11 +43,18 @@ export const workKeys = {
     [...workPrefixes.issueRuns(wsId), issueRef, ...(filters ? [filters] : [])] as const,
   run: (wsId: string, id: string) => [...work(wsId, "run"), id] as const,
   runEvents: (wsId: string, id: string) => [...workPrefixes.runEvents(wsId), id] as const,
+  runInputs: (wsId: string, id: string) => [...workPrefixes.runInputs(wsId), id] as const,
   runUsage: (wsId: string, id: string) => [...work(wsId, "run-usage"), id] as const,
   runtimes: workPrefixes.runtimes,
   localSkills: (wsId: string, runtimeId: string) => [...workPrefixes.localSkills(wsId), runtimeId] as const,
   agents: (wsId: string, includeArchived = false) => [...workPrefixes.agents(wsId), includeArchived] as const,
   agent: (wsId: string, id: string) => [...workPrefixes.agent(wsId), id] as const,
+  squads: (wsId: string, includeArchived = false) => [...workPrefixes.squads(wsId), includeArchived] as const,
+  squad: (wsId: string, id: string) => [...workPrefixes.squad(wsId), id] as const,
+  chats: (wsId: string, filters: ListChatsInput = {}) => [...workPrefixes.chats(wsId), normalizeChatListFilters(filters)] as const,
+  chat: (wsId: string, id: string, options?: GetChatInput) =>
+    [...workPrefixes.chat(wsId), id, ...(options && (options.limit !== undefined || options.beforeTurnSeq !== undefined) ? [options] : [])] as const,
+  chatRunEvents: (wsId: string, chatId: string, runId: string) => [...workPrefixes.chatRunEvents(wsId, chatId), runId] as const,
   skills: workPrefixes.skills,
   skill: (wsId: string, id: string) => [...workPrefixes.skill(wsId), id] as const,
   agentSkills: (wsId: string, agentId: string) => [...workPrefixes.agentSkills(wsId), agentId] as const,

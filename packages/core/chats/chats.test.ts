@@ -1,0 +1,391 @@
+import { MutationObserver, QueryClient, type QueryKey } from "@tanstack/react-query";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import {
+  ChatDetailSchema,
+  ChatMessageSchema,
+  ChatSchema,
+  SendChatMessageResponseSchema,
+  StopChatRunResponseSchema,
+  ackChatDraftRecovery,
+  archiveChat,
+  chatKeys,
+  chatQueryOptions,
+  chatRunEventsQueryOptions,
+  chatsQueryOptions,
+  createApiClient,
+  createChat,
+  deleteChat,
+  getChat,
+  listChatRunEvents,
+  listChats,
+  restoreChat,
+  sendChatMessage,
+  stopChatRun,
+  updateChat,
+  useAckChatDraftRecovery,
+  useArchiveChat,
+  useCreateChat,
+  useDeleteChat,
+  useRestoreChat,
+  useSendChatMessage,
+  useStopChatRun,
+  useUpdateChat,
+  workKeys,
+  type ApiClient,
+} from "../index";
+
+const now = "2026-11-27T01:00:00Z";
+const ws = "ws-1";
+const chatId = "chat/1";
+const runId = "run/1";
+
+const wireChat = {
+  id: chatId,
+  workspace_id: ws,
+  owner_user_id: "user-1",
+  agent_id: "agent-1",
+  title: "Debug build",
+  next_turn_seq: 2,
+  pending_draft_recovery: null,
+  archived_at: null,
+  created_at: now,
+  updated_at: now,
+};
+
+const parsedChat = {
+  id: chatId,
+  workspaceId: ws,
+  ownerUserId: "user-1",
+  agentId: "agent-1",
+  title: "Debug build",
+  nextTurnSeq: 2,
+  pendingDraftRecovery: null,
+  archivedAt: null,
+  createdAt: now,
+  updatedAt: now,
+};
+
+const wireMessage = {
+  id: "msg-1",
+  chat_id: chatId,
+  turn_seq: 1,
+  role: "user",
+  author_type: "member",
+  author_id: "user-1",
+  body: "Hello",
+  run_id: runId,
+  steered_run_id: null,
+  status: "committed",
+  created_at: now,
+  updated_at: now,
+};
+
+const parsedMessage = {
+  id: "msg-1",
+  chatId,
+  turnSeq: 1,
+  role: "user",
+  authorType: "member",
+  authorId: "user-1",
+  body: "Hello",
+  runId,
+  steeredRunId: null,
+  status: "committed",
+  createdAt: now,
+  updatedAt: now,
+};
+
+const wireRun = {
+  id: runId,
+  workspace_id: ws,
+  scope: "chat",
+  issue_id: null,
+  chat_id: chatId,
+  squad_id: null,
+  agent_id: "agent-1",
+  runtime_id: "rt-1",
+  trigger_kind: "chat",
+  triggered_by_type: "member",
+  triggered_by_id: "user-1",
+  status: "running",
+  attempt: 1,
+  retry_of_run_id: null,
+  failure_kind: "",
+  failure_message: "",
+  steerable: true,
+  run_mode: "rpc",
+  claimed_at: now,
+  started_at: now,
+  finished_at: null,
+  last_heartbeat_at: now,
+  created_at: now,
+  updated_at: now,
+};
+
+const wireRunInput = {
+  id: "inp-1",
+  run_id: runId,
+  kind: "steer_chat",
+  source_comment_id: null,
+  source_chat_message_id: "msg-2",
+  author_type: "member",
+  author_id: "user-1",
+  body: "Also check lint",
+  status: "pending",
+  failure_reason: "",
+  fallback_run_id: null,
+  delivered_at: null,
+  created_at: now,
+};
+
+let client: QueryClient;
+vi.mock("@tanstack/react-query", async importOriginal => ({
+  ...await importOriginal<typeof import("@tanstack/react-query")>(),
+  useQueryClient: () => client,
+  useMutation: (options: ConstructorParameters<typeof MutationObserver>[1]) => ({
+    mutateAsync: new MutationObserver(client, options).mutate,
+  }),
+}));
+
+beforeEach(() => {
+  client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, retry: false } } });
+});
+afterEach(() => client.clear());
+
+test("chat schemas apply defaults and unknown enum fallbacks", () => {
+  const minimalChat = ChatSchema.parse({
+    id: "chat-2",
+    workspace_id: ws,
+    owner_user_id: "user-1",
+    agent_id: "agent-1",
+    title: "New",
+    created_at: now,
+    updated_at: now,
+  });
+  expect(minimalChat).toMatchObject({ nextTurnSeq: 0, pendingDraftRecovery: null, archivedAt: null });
+
+  const futureMessage = ChatMessageSchema.parse({
+    id: "msg-future",
+    chat_id: chatId,
+    turn_seq: 3,
+    role: "system_future",
+    author_type: "bot_future",
+    author_id: "a",
+    body: "Text",
+    status: "future_status",
+    created_at: now,
+  });
+  expect(futureMessage).toMatchObject({
+    role: "unknown",
+    authorType: "unknown",
+    status: "unknown",
+    runId: null,
+    steeredRunId: null,
+    updatedAt: now,
+  });
+
+  const detail = ChatDetailSchema.parse({
+    chat: wireChat,
+    messages: [wireMessage],
+    active_run: wireRun,
+    queued_runs: [],
+    pending_draft_recovery: { run_id: runId, body: "Draft text" },
+  });
+  expect(detail.activeRun).toMatchObject({ id: runId, scope: "chat", issueId: null, chatId, steerable: true, runMode: "rpc" });
+  expect(detail.pendingDraftRecovery).toEqual({ runId, body: "Draft text" });
+
+  const sent = SendChatMessageResponseSchema.parse({
+    message: wireMessage,
+    run: null,
+    run_input: wireRunInput,
+  });
+  expect(sent.run).toBeNull();
+  expect(sent.runInput).toMatchObject({ id: "inp-1", kind: "steer_chat", sourceChatMessageId: "msg-2" });
+
+  const stopped = StopChatRunResponseSchema.parse({
+    run: { ...wireRun, status: "cancelled" },
+    restored_draft: "Unsent prompt",
+  });
+  expect(stopped.run.status).toBe("cancelled");
+  expect(stopped.restoredDraft).toBe("Unsent prompt");
+});
+
+test("chat API client functions call the frozen endpoints and serialize parameters", async () => {
+  const fetch = vi.fn<typeof globalThis.fetch>()
+    .mockResolvedValueOnce(Response.json({ chats: [wireChat], next_cursor: "cur-1" }))
+    .mockResolvedValueOnce(Response.json({ chat: wireChat }, { status: 201 }))
+    .mockResolvedValueOnce(Response.json({
+      chat: wireChat, messages: [wireMessage], active_run: wireRun, queued_runs: [], pending_draft_recovery: null,
+    }))
+    .mockResolvedValueOnce(Response.json({ chat: { ...wireChat, title: "Updated" } }))
+    .mockResolvedValueOnce(Response.json({ message: wireMessage, run: wireRun, run_input: null }, { status: 201 }))
+    .mockResolvedValueOnce(Response.json({
+      events: [{ seq: 1, kind: "text_delta", payload: { text: "hi" }, created_at: now }],
+      has_more: false,
+      next_after_seq: 1,
+    }))
+    .mockResolvedValueOnce(Response.json({ run: { ...wireRun, status: "cancelled" }, restored_draft: "Hello" }))
+    .mockResolvedValueOnce(new Response(null, { status: 204 }))
+    .mockResolvedValueOnce(Response.json({ chat: { ...wireChat, archived_at: now } }))
+    .mockResolvedValueOnce(Response.json({ chat: wireChat }))
+    .mockResolvedValueOnce(new Response(null, { status: 204 }));
+  const api = createApiClient({ baseUrl: "", fetch, getWorkspaceId: () => ws, getCsrfToken: () => "csrf" });
+
+  await expect(listChats(api, { includeArchived: true, limit: 25, cursor: "c0" })).resolves.toEqual({
+    chats: [parsedChat],
+    nextCursor: "cur-1",
+  });
+  await expect(createChat(api, { agent_id: "agent-1", title: "Debug build" })).resolves.toEqual(parsedChat);
+  await expect(getChat(api, chatId, { limit: 50, beforeTurnSeq: 10 })).resolves.toMatchObject({
+    chat: parsedChat,
+    messages: [parsedMessage],
+    activeRun: { id: runId },
+    queuedRuns: [],
+    pendingDraftRecovery: null,
+  });
+  await expect(updateChat(api, chatId, { title: "Updated" })).resolves.toEqual({ ...parsedChat, title: "Updated" });
+  await expect(sendChatMessage(api, chatId, {
+    body: "Hello",
+    client_op_id: "op-1",
+    busy_action: "steer",
+    target_run_id: runId,
+  })).resolves.toMatchObject({ message: parsedMessage, run: { id: runId }, runInput: null });
+  await expect(listChatRunEvents(api, chatId, runId, { afterSeq: 0, limit: 100 })).resolves.toEqual({
+    events: [{ seq: 1, kind: "text_delta", payload: { text: "hi" }, createdAt: now }],
+    hasMore: false,
+    nextAfterSeq: 1,
+  });
+  await expect(stopChatRun(api, chatId, runId)).resolves.toMatchObject({
+    run: { id: runId, status: "cancelled" },
+    restoredDraft: "Hello",
+  });
+  await expect(ackChatDraftRecovery(api, chatId, runId)).resolves.toBeUndefined();
+  await expect(archiveChat(api, chatId)).resolves.toMatchObject({ archivedAt: now });
+  await expect(restoreChat(api, chatId)).resolves.toEqual(parsedChat);
+  await expect(deleteChat(api, chatId)).resolves.toBeUndefined();
+
+  expect(fetch.mock.calls.map(([url, init]) => [init?.method, url])).toEqual([
+    ["GET", "/api/chats?include_archived=true&limit=25&cursor=c0"],
+    ["POST", "/api/chats"],
+    ["GET", "/api/chats/chat%2F1?limit=50&before_turn_seq=10"],
+    ["PATCH", "/api/chats/chat%2F1"],
+    ["POST", "/api/chats/chat%2F1/messages"],
+    ["GET", "/api/chats/chat%2F1/runs/run%2F1/events?after_seq=0&limit=100"],
+    ["POST", "/api/chats/chat%2F1/runs/run%2F1/stop"],
+    ["POST", "/api/chats/chat%2F1/draft-recovery/ack"],
+    ["POST", "/api/chats/chat%2F1/archive"],
+    ["POST", "/api/chats/chat%2F1/restore"],
+    ["DELETE", "/api/chats/chat%2F1"],
+  ]);
+  expect(JSON.parse(String(fetch.mock.calls[4]?.[1]?.body))).toEqual({
+    body: "Hello",
+    client_op_id: "op-1",
+    busy_action: "steer",
+    target_run_id: runId,
+  });
+  expect(JSON.parse(String(fetch.mock.calls[7]?.[1]?.body))).toEqual({ run_id: runId });
+});
+
+test("chatKeys and chatRunEventsQueryOptions drain event pages incrementally", async () => {
+  const listEvents = vi.fn<ApiClient["listChatRunEvents"]>()
+    .mockResolvedValueOnce({
+      events: [{ seq: 1, kind: "text_delta", payload: { text: "a" }, createdAt: now }],
+      hasMore: true,
+      nextAfterSeq: 1,
+    })
+    .mockResolvedValueOnce({
+      events: [{ seq: 2, kind: "text_delta", payload: { text: "b" }, createdAt: now }],
+      hasMore: false,
+      nextAfterSeq: 2,
+    })
+    .mockResolvedValueOnce({
+      events: [{ seq: 3, kind: "message_end", payload: { text: "ab" }, createdAt: now }],
+      hasMore: false,
+      nextAfterSeq: 3,
+    });
+  const api = { ...createApiClient({ baseUrl: "" }), listChatRunEvents: listEvents };
+
+  expect(chatsQueryOptions(api, ws).queryKey).toEqual(chatKeys.list(ws));
+  expect(chatQueryOptions(api, ws, chatId).queryKey).toEqual(chatKeys.detail(ws, chatId));
+
+  const opts = chatRunEventsQueryOptions(api, ws, chatId, runId);
+  expect(opts.queryKey).toEqual(workKeys.chatRunEvents(ws, chatId, runId));
+
+  const first = await client.fetchQuery(opts);
+  expect(first.events.map(e => e.seq)).toEqual([1, 2]);
+  await client.invalidateQueries({ queryKey: opts.queryKey });
+  const second = await client.fetchQuery(opts);
+  expect(second.events.map(e => e.seq)).toEqual([1, 2, 3]);
+  expect(listEvents.mock.calls.map(([, , input]) => input?.afterSeq)).toEqual([0, 1, 2]);
+});
+
+test("chat mutations invalidate or remove the expected workspace query caches", async () => {
+  const listActive = chatKeys.list(ws);
+  const listArchived = chatKeys.list(ws, { includeArchived: true });
+  const detail = chatKeys.detail(ws, chatId);
+  const pagedDetail = chatKeys.detail(ws, chatId, { beforeTurnSeq: 5 });
+  const runEvents = chatKeys.runEvents(ws, chatId, runId);
+  const runInputs = workKeys.runInputs(ws, runId);
+  const otherDetail = chatKeys.detail(ws, "other-chat");
+  const otherWsList = chatKeys.list("other-ws");
+  const allKeys: QueryKey[] = [
+    listActive, listArchived, detail, pagedDetail, runEvents, runInputs, otherDetail, otherWsList,
+  ];
+  const seed = () => {
+    for (const key of allKeys) client.setQueryData(key, "before");
+  };
+  const invalidated = () => allKeys.filter(key => client.getQueryState(key)?.isInvalidated);
+
+  const api = {
+    ...createApiClient({ baseUrl: "" }),
+    createChat: vi.fn().mockResolvedValue(parsedChat),
+    updateChat: vi.fn().mockResolvedValue(parsedChat),
+    sendChatMessage: vi.fn().mockResolvedValue({
+      message: parsedMessage,
+      run: null,
+      runInput: { id: "inp-1", runId, kind: "steer_chat", sourceCommentId: null, sourceChatMessageId: "msg-1",
+        authorType: "member", authorId: "u-1", body: "Hi", status: "pending", failureReason: "",
+        fallbackRunId: null, deliveredAt: null, createdAt: now },
+    }),
+    stopChatRun: vi.fn().mockResolvedValue({ run: { id: runId }, restoredDraft: null }),
+    ackChatDraftRecovery: vi.fn().mockResolvedValue(undefined),
+    archiveChat: vi.fn().mockResolvedValue(parsedChat),
+    restoreChat: vi.fn().mockResolvedValue(parsedChat),
+    deleteChat: vi.fn().mockResolvedValue(undefined),
+  };
+
+  seed();
+  await useCreateChat(api, ws).mutateAsync({ agent_id: "agent-1" });
+  expect(invalidated()).toEqual([listActive, listArchived, detail, pagedDetail]);
+
+  seed();
+  await useUpdateChat(api, ws).mutateAsync({ id: chatId, input: { title: "New" } });
+  expect(invalidated()).toEqual([listActive, listArchived, detail, pagedDetail]);
+
+  seed();
+  await useSendChatMessage(api, ws).mutateAsync({ id: chatId, input: { body: "Hi" } });
+  expect(invalidated()).toEqual([listActive, listArchived, detail, pagedDetail, runInputs]);
+
+  seed();
+  await useStopChatRun(api, ws).mutateAsync({ chatId, runId });
+  expect(invalidated()).toEqual([listActive, listArchived, detail, pagedDetail, runInputs]);
+
+  seed();
+  await useAckChatDraftRecovery(api, ws).mutateAsync({ chatId, runId });
+  expect(invalidated()).toEqual([listActive, listArchived, detail, pagedDetail]);
+
+  seed();
+  await useArchiveChat(api, ws).mutateAsync(chatId);
+  expect(invalidated()).toEqual([listActive, listArchived, detail, pagedDetail]);
+
+  seed();
+  await useRestoreChat(api, ws).mutateAsync(chatId);
+  expect(invalidated()).toEqual([listActive, listArchived, detail, pagedDetail]);
+
+  seed();
+  await useDeleteChat(api, ws).mutateAsync(chatId);
+  expect(client.getQueryState(detail)).toBeUndefined();
+  expect(client.getQueryState(pagedDetail)).toBeUndefined();
+  expect(client.getQueryState(runEvents)).toBeUndefined();
+  expect(invalidated()).toEqual([listActive, listArchived]);
+});

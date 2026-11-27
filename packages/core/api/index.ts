@@ -1,4 +1,15 @@
 export * from "./client";
-export { ApiError, type ApiErrorDetails } from "./errors";
+export {
+  ApiError,
+  BusyRecipientSchema,
+  BusyRunConflictCodeSchema,
+  BusyRunConflictDetailsSchema,
+  parseBusyRunConflict,
+  type ApiErrorDetails,
+  type BusyRecipient,
+  type BusyRunConflict,
+  type BusyRunConflictCode,
+  type BusyRunConflictDetails,
+} from "./errors";
 export * from "./schema";
 export type { Actor, ActorInput, Priority, StatusUsage } from "./work-fields";

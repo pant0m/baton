@@ -16,6 +16,8 @@ export * from "./pins/index";
 export * from "./realtime/index";
 export * from "./runtimes/index";
 export * from "./agents/index";
+export * from "./squads/index";
+export * from "./chats/index";
 export * from "./skills/index";
 export * from "./mcp/index";
 export * from "./runs/index";

@@ -14,7 +14,9 @@ const known = z.discriminatedUnion("action", [
     handoff: z.object({ ...actorSchema.shape, from: actorSchema.nullable() }).optional(),
     reason: withUnknown(["workflow_switch", "workflow_step_removed", "project_move", "run_failed"]).optional(),
   })),
-  entry("assignee_changed", difference(actorSchema.nullable())),
+  entry("assignee_changed", difference(actorSchema.nullable()).extend({
+    reason: withUnknown(["squad_archived"]).optional(),
+  })),
   entry("priority_changed", difference(prioritySchema)),
   entry("title_changed", difference(z.string())),
   entry("description_changed", z.object({})),

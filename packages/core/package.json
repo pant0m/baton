@@ -22,8 +22,11 @@
     "./issues": "./issues/index.ts",
     "./runtimes": "./runtimes/index.ts",
     "./agents": "./agents/index.ts",
+    "./squads": "./squads/index.ts",
+    "./chats": "./chats/index.ts",
     "./skills": "./skills/index.ts",
-    "./mcp": "./mcp/index.ts"
+    "./mcp": "./mcp/index.ts",
+    "./runs": "./runs/index.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",

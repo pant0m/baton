@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { RunStatusSchema } from "../runs/schema";
 import { statusUsageSchema } from "./work-fields";
 
 const staleRevisionSchema = z.object({
@@ -13,13 +14,66 @@ const skillNameConflictSchema = z.object({
   existing_id: z.string(),
 }).transform(({ existing_id }) => ({ existingId: existing_id }));
 
-export type ApiErrorDetails = z.infer<typeof staleRevisionSchema> | z.infer<typeof staleCommentRevisionSchema> | z.infer<typeof stepsInUseSchema> | z.infer<typeof skillNameConflictSchema>;
+export const BusyRunConflictCodeSchema = z.enum([
+  "busy_runs_require_action",
+  "busy_run_state_changed",
+  "run_not_steerable",
+]);
+export type BusyRunConflictCode = z.infer<typeof BusyRunConflictCodeSchema>;
+
+export const BusyRecipientSchema = z.object({
+  agent_id: z.string(),
+  agent_name: z.string(),
+  run_id: z.string(),
+  status: RunStatusSchema,
+  steerable: z.boolean(),
+});
+export type BusyRecipient = z.infer<typeof BusyRecipientSchema>;
+
+export const BusyRunConflictDetailsSchema = z.object({
+  busy_recipients: z.array(BusyRecipientSchema),
+});
+export type BusyRunConflictDetails = z.infer<typeof BusyRunConflictDetailsSchema>;
+
+export type BusyRunConflict = {
+  code: BusyRunConflictCode;
+  busy_recipients: BusyRecipient[];
+};
+
+const envelopeDetailsSchema = z.object({ details: z.unknown() });
+
+export type ApiErrorDetails =
+  | z.infer<typeof staleRevisionSchema>
+  | z.infer<typeof staleCommentRevisionSchema>
+  | z.infer<typeof stepsInUseSchema>
+  | z.infer<typeof skillNameConflictSchema>
+  | BusyRunConflictDetails;
 
 export function parseErrorDetails(code: string, body: unknown): ApiErrorDetails | undefined {
   if (code === "stale_revision") return staleRevisionSchema.safeParse(body).data ?? staleCommentRevisionSchema.safeParse(body).data;
   if (code === "steps_in_use") return stepsInUseSchema.safeParse(body).data;
   if (code === "skill_name_conflict") return skillNameConflictSchema.safeParse(body).data;
+  if (BusyRunConflictCodeSchema.safeParse(code).success) {
+    const nested = envelopeDetailsSchema.safeParse(body);
+    if (nested.success) {
+      const parsed = BusyRunConflictDetailsSchema.safeParse(nested.data.details);
+      if (parsed.success) return parsed.data;
+    }
+    return BusyRunConflictDetailsSchema.safeParse(body).data;
+  }
   return undefined;
+}
+
+export function parseBusyRunConflict(err: unknown): BusyRunConflict | null {
+  if (!(err instanceof ApiError) || err.status !== 409) return null;
+  const code = BusyRunConflictCodeSchema.safeParse(err.code);
+  if (!code.success) return null;
+  const details = BusyRunConflictDetailsSchema.safeParse(err.details);
+  if (!details.success) return null;
+  return {
+    code: code.data,
+    busy_recipients: details.data.busy_recipients,
+  };
 }
 
 export class ApiError extends Error {

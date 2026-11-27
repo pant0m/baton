@@ -10,8 +10,23 @@ import type { RealtimeEvent } from "./socket";
 const deleteSchema = z.object({ id: z.string() });
 const issueChangeSchema = deleteSchema.extend({ identifier: z.string().optional().catch(undefined) });
 const issueRefSchema = z.object({ issue_id: z.string() });
-const runChangeSchema = issueRefSchema.extend({ id: z.string() });
-const runEventSchema = z.object({ run_id: z.string() });
+const chatRefSchema = z.object({ chat_id: z.string() });
+const runChangeSchema = z.object({
+  id: z.string(),
+  scope: z.string().optional(),
+  issue_id: z.string().nullish(),
+  chat_id: z.string().nullish(),
+});
+const runEventSchema = z.object({
+  run_id: z.string(),
+  chat_id: z.string().nullish(),
+});
+const runInputChangeSchema = z.object({
+  id: z.string().optional(),
+  run_id: z.string(),
+  issue_id: z.string().nullish(),
+  chat_id: z.string().nullish(),
+});
 const commentDeleteSchema = issueRefSchema.extend({ id: z.string(), placeholder: z.boolean() });
 const projectRefSchema = z.object({ project_id: z.string() });
 const positionChangeSchema = z.object({ status_key: z.string() });
@@ -200,6 +215,55 @@ export function applyRealtimeEvents(client: QueryClient, wsId: string, events: r
         else include(workPrefixes.agent(wsId), false);
         break;
       }
+      case "squad:changed": {
+        include(workPrefixes.squads(wsId), false);
+        const parsed = deleteSchema.safeParse(payload);
+        if (parsed.success) include(workKeys.squad(wsId, parsed.data.id));
+        else include(workPrefixes.squad(wsId), false);
+        break;
+      }
+      case "chat:changed": {
+        include(workPrefixes.chats(wsId), false);
+        const parsed = deleteSchema.safeParse(payload);
+        if (parsed.success) {
+          const detail = workKeys.chat(wsId, parsed.data.id);
+          include(detail, true);
+          include(detail, false);
+        } else {
+          include(workPrefixes.chat(wsId), false);
+        }
+        break;
+      }
+      case "chat:deleted": {
+        include(workPrefixes.chats(wsId), false);
+        const parsed = deleteSchema.safeParse(payload);
+        if (parsed.success) {
+          const detail = workKeys.chat(wsId, parsed.data.id);
+          const filter = { queryKey: detail, exact: false };
+          deletedFilters.push(filter);
+          removeIdleDetail(filter);
+          include(detail, true);
+          include(detail, false);
+          const eventsFilter = { queryKey: workPrefixes.chatRunEvents(wsId, parsed.data.id), exact: false };
+          deletedFilters.push(eventsFilter);
+          removeIdleDetail(eventsFilter);
+        } else {
+          include(workPrefixes.chat(wsId), false);
+        }
+        break;
+      }
+      case "chat_message:changed": {
+        include(workPrefixes.chats(wsId), false);
+        const parsed = chatRefSchema.safeParse(payload);
+        if (parsed.success) {
+          const detail = workKeys.chat(wsId, parsed.data.chat_id);
+          include(detail, true);
+          include(detail, false);
+        } else {
+          include(workPrefixes.chat(wsId), false);
+        }
+        break;
+      }
       case "skill:changed": {
         include(workKeys.skills(wsId));
         const parsed = deleteSchema.safeParse(payload);
@@ -216,23 +280,72 @@ export function applyRealtimeEvents(client: QueryClient, wsId: string, events: r
         include(workPrefixes.agentPrivateMCPServers(wsId), false);
         break;
       case "run:changed": {
+        const change = runChangeSchema.safeParse(payload).data;
+        if (!change) {
+          include(workPrefixes.runs(wsId), false);
+          include(workPrefixes.issueRuns(wsId), false);
+          include(workPrefixes.chat(wsId), false);
+          break;
+        }
+        const isChat = change.scope === "chat" || (change.chat_id != null && change.chat_id !== "");
+        if (isChat) {
+          include(workPrefixes.chats(wsId), false);
+          include(workKeys.runInputs(wsId, change.id));
+          if (change.chat_id) {
+            const detail = workKeys.chat(wsId, change.chat_id);
+            include(detail, true);
+            include(detail, false);
+          } else {
+            include(workPrefixes.chat(wsId), false);
+          }
+          break;
+        }
         include(workPrefixes.runs(wsId), false);
         include(workPrefixes.issueRuns(wsId), false);
-        const change = runChangeSchema.safeParse(payload).data;
-        if (change) {
-          include(workKeys.run(wsId, change.id));
-          include(workKeys.runUsage(wsId, change.id));
+        include(workKeys.run(wsId, change.id));
+        include(workKeys.runUsage(wsId, change.id));
+        include(workKeys.runInputs(wsId, change.id));
+        if (change.issue_id) {
           include(workKeys.issueRuns(wsId, change.issue_id));
           include(workKeys.activities(wsId, change.issue_id));
+        }
+        break;
+      }
+      case "run_input:changed": {
+        const change = runInputChangeSchema.safeParse(payload).data;
+        if (!change) {
+          include(workPrefixes.runInputs(wsId), false);
+          break;
+        }
+        include(workKeys.runInputs(wsId, change.run_id));
+        if (change.chat_id) {
+          const detail = workKeys.chat(wsId, change.chat_id);
+          include(detail, true);
+          include(detail, false);
+        } else {
+          include(workKeys.run(wsId, change.run_id));
+          if (change.issue_id) {
+            include(workKeys.issueRuns(wsId, change.issue_id));
+          }
         }
         break;
       }
       case "run_event:created": {
         const event = runEventSchema.safeParse(payload).data;
         if (event) {
-          const key = workKeys.runEvents(wsId, event.run_id);
-          logKeys.set(hashKey(key), key);
-          include(workKeys.runUsage(wsId, event.run_id));
+          if (event.chat_id) {
+            const key = workKeys.chatRunEvents(wsId, event.chat_id, event.run_id);
+            logKeys.set(hashKey(key), key);
+          } else {
+            const key = workKeys.runEvents(wsId, event.run_id);
+            logKeys.set(hashKey(key), key);
+            include(workKeys.runUsage(wsId, event.run_id));
+            for (const query of client.getQueryCache().findAll({ queryKey: workPrefixes.chatRunEvents(wsId) })) {
+              if (query.queryKey[4] === event.run_id) {
+                logKeys.set(hashKey(query.queryKey), query.queryKey);
+              }
+            }
+          }
         }
         break;
       }

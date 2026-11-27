@@ -1,8 +1,16 @@
-import { infiniteQueryOptions, queryOptions } from "@tanstack/react-query";
+import { infiniteQueryOptions, queryOptions, useQuery } from "@tanstack/react-query";
 import type { ApiClient } from "../api/client";
 import { ApiError } from "../api/errors";
 import { workKeys } from "../workspace/work-keys";
-import type { IssueRunListFilters, RunEvent, RunEventPage, RunListFilters } from "./schema";
+import type { IssueRunListFilters, RunEvent, RunEventPage, RunInputList, RunListFilters } from "./schema";
+
+export function listRunInputs(
+  client: Pick<ApiClient, "listRunInputs">,
+  runId: string,
+  scope?: { workspaceId?: string | null; signal?: AbortSignal },
+): Promise<RunInputList> {
+  return client.listRunInputs(runId, scope);
+}
 
 export function runsQueryOptions(api: ApiClient, wsId: string, filters?: RunListFilters) {
   return queryOptions({ queryKey: workKeys.runs(wsId, filters), queryFn: () => api.listRuns(filters, { workspaceId: wsId }) });
@@ -45,6 +53,17 @@ export function activeIssueRunsQueryOptions(
 
 export function runQueryOptions(api: ApiClient, wsId: string, id: string) {
   return queryOptions({ queryKey: workKeys.run(wsId, id), queryFn: () => api.getRun(id, { workspaceId: wsId }) });
+}
+
+export function runInputsQueryOptions(api: ApiClient, wsId: string, runId: string) {
+  return queryOptions({
+    queryKey: workKeys.runInputs(wsId, runId),
+    queryFn: ({ signal }) => api.listRunInputs(runId, { workspaceId: wsId, signal }),
+  });
+}
+
+export function useRunInputs(api: ApiClient, wsId: string, runId: string, options?: { enabled?: boolean }) {
+  return useQuery({ ...runInputsQueryOptions(api, wsId, runId), enabled: options?.enabled });
 }
 
 export function runUsageQueryOptions(api: ApiClient, wsId: string, id: string) {

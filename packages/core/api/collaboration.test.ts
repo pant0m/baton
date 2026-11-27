@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { expect, test, vi } from "vitest";
-import { createApiClient, type ApiClient, type UpdateIssueInput } from "../index";
+import { ApiError, createApiClient, parseBusyRunConflict, type ApiClient, type UpdateIssueInput } from "../index";
 
 const time = "2026-11-27T01:23:45Z";
 const actor = { type: "member", id: "member" };
@@ -33,6 +33,8 @@ const activityCases = [
   ["status_changed", { from: "todo", to: "review", reason: "workflow_switch", handoff: { ...actor, from: null } },
     { from: "todo", to: "review", reason: "workflow_switch", handoff: { ...actor, from: null } }],
   ["assignee_changed", { from: null, to: actor }, { from: null, to: actor }],
+  ["assignee_changed", { from: { type: "squad", id: "squad-1" }, to: { type: "agent", id: "agent-1" }, reason: "squad_archived" },
+    { from: { type: "squad", id: "squad-1" }, to: { type: "agent", id: "agent-1" }, reason: "squad_archived" }],
   ["priority_changed", { from: "none", to: "future" }, { from: "none", to: "unknown" }],
   ["title_changed", { from: "A", to: "B" }, { from: "A", to: "B" }],
   ["description_changed", {}, {}],
@@ -50,7 +52,8 @@ const requests: [string, (api: ApiClient) => Promise<unknown>, string, string, u
     { comments: [comment, { ...comment, deleted: true, body: "", mentions: [], attachments: [] }] },
     { comments: [parsedComment, { ...parsedComment, deleted: true, body: "", mentions: [], attachments: [] }], truncated: true }],
   ["create comment", api => api.createComment("issue", { body: "Note", replyToId: "missing", attachmentIds: ["file"] }),
-    "POST", "/issues/issue/comments", { body: "Note", reply_to_id: "missing", attachment_ids: ["file"] }, comment, parsedComment],
+    "POST", "/issues/issue/comments", { body: "Note", reply_to_id: "missing", attachment_ids: ["file"] },
+    comment, { comment: parsedComment, triggeredRuns: [], runInputs: [] }],
   ["edit comment", api => api.updateComment("comment", { body: "Note", revision: 1 }),
     "PATCH", "/comments/comment", { body: "Note", revision: 1 }, comment, parsedComment],
   ["delete comment", api => api.deleteComment("comment"), "DELETE", "/comments/comment", undefined, undefined, undefined],
@@ -194,4 +197,89 @@ test("upload maps network and abort failures separately and skips a pre-aborted 
   await expect(uploadApi().uploadAttachment(file(), { signal: controller.signal }))
     .rejects.toMatchObject({ code: "aborted" });
   expect(FakeUpload.latest).toBe(xhr);
+});
+
+test("createComment sends client_op_id and busy_actions and parses triggered_runs and run_inputs", async () => {
+  const triggeredRun = {
+    id: "run-1", workspace_id: "ws-1", scope: "issue", issue_id: "issue", chat_id: null, squad_id: "squad-1",
+    agent_id: "agent-1", runtime_id: "rt-1", trigger_kind: "mention", status: "queued", attempt: 1,
+    steerable: false, run_mode: "rpc", created_at: time, updated_at: time,
+  };
+  const runInput = {
+    id: "inp-1", run_id: "run-1", kind: "steer_comment", source_comment_id: "comment", source_chat_message_id: null,
+    author_type: "member", author_id: "member", body: "Note", status: "pending", failure_reason: "",
+    fallback_run_id: null, delivered_at: null, created_at: time,
+  };
+  const fetch = vi.fn<typeof globalThis.fetch>()
+    .mockResolvedValueOnce(Response.json({ comment, triggered_runs: [triggeredRun], run_inputs: [runInput] }, { status: 201 }))
+    .mockResolvedValueOnce(Response.json({ comment }, { status: 200 }));
+  const api = createApiClient({ baseUrl: "", fetch });
+
+  const created = await api.createComment("issue", {
+    body: "Note",
+    client_op_id: "op-123",
+    busy_actions: { "agent-1": { action: "steer", target_run_id: "run-active" } },
+  });
+  expect(JSON.parse(String(fetch.mock.calls[0]?.[1]?.body))).toEqual({
+    body: "Note",
+    client_op_id: "op-123",
+    busy_actions: { "agent-1": { action: "steer", target_run_id: "run-active" } },
+  });
+  expect(created).toEqual({
+    comment: parsedComment,
+    triggeredRuns: [{
+      id: "run-1", workspaceId: "ws-1", scope: "issue", issueId: "issue", chatId: null, squadId: "squad-1",
+      agentId: "agent-1", runtimeId: "rt-1", triggerKind: "mention", status: "queued", attempt: 1,
+      steerable: false, runMode: "rpc", createdAt: time, updatedAt: time,
+    }],
+    runInputs: [{
+      id: "inp-1", runId: "run-1", kind: "steer_comment", sourceCommentId: "comment", sourceChatMessageId: null,
+      authorType: "member", authorId: "member", body: "Note", status: "pending", failureReason: "",
+      fallbackRunId: null, deliveredAt: null, createdAt: time,
+    }],
+  });
+
+  const minimal = await api.createComment("issue", { body: "Note" });
+  expect(minimal).toEqual({ comment: parsedComment, triggeredRuns: [], runInputs: [] });
+});
+
+test.each([
+  "busy_runs_require_action",
+  "busy_run_state_changed",
+  "run_not_steerable",
+] as const)("409 %s preserves error.details and parses with parseBusyRunConflict", async (code) => {
+  const recipients = [{
+    agent_id: "agent-1",
+    agent_name: "Reviewer",
+    run_id: "run-1",
+    status: "future_state",
+    steerable: true,
+  }];
+  const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(Response.json({
+    error: { code, message: "Busy", details: { busy_recipients: recipients } },
+  }, { status: 409 }));
+  const api = createApiClient({ baseUrl: "", fetch });
+  const err = await api.createComment("issue", { body: "Hi" }).catch((value: unknown) => value);
+  expect(err).toBeInstanceOf(ApiError);
+  expect(parseBusyRunConflict(err)).toEqual({
+    code,
+    busy_recipients: [{ ...recipients[0], status: "unknown" }],
+  });
+});
+
+test("parseBusyRunConflict accepts empty busy_recipients and returns null for unrelated errors", () => {
+  const emptyStateChanged = new ApiError("State changed", {
+    status: 409,
+    code: "busy_run_state_changed",
+    details: { busy_recipients: [] },
+  });
+  expect(parseBusyRunConflict(emptyStateChanged)).toEqual({
+    code: "busy_run_state_changed",
+    busy_recipients: [],
+  });
+  expect(parseBusyRunConflict(new ApiError("Bad", { status: 400, code: "busy_runs_require_action", details: { busy_recipients: [] } }))).toBeNull();
+  expect(parseBusyRunConflict(new ApiError("Other", { status: 409, code: "client_op_conflict" }))).toBeNull();
+  expect(parseBusyRunConflict(new ApiError("Missing details", { status: 409, code: "busy_runs_require_action" }))).toBeNull();
+  expect(parseBusyRunConflict(new Error("generic"))).toBeNull();
+  expect(parseBusyRunConflict(null)).toBeNull();
 });

@@ -2,6 +2,16 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import type { ApiClient } from "../api/client";
 import { invalidateWithFreshRead } from "../issues/cache";
 import { workKeys, workPrefixes } from "../workspace/work-keys";
+import type { FallbackRunInputResult } from "./schema";
+
+export function fallbackRunInput(
+  client: Pick<ApiClient, "fallbackRunInput">,
+  runId: string,
+  inputId: string,
+  scope?: { workspaceId?: string | null },
+): Promise<FallbackRunInputResult> {
+  return client.fallbackRunInput(runId, inputId, scope);
+}
 
 export function useCancelRunMutation(api: ApiClient, wsId: string) {
   const client = useQueryClient();
@@ -12,7 +22,7 @@ export function useCancelRunMutation(api: ApiClient, wsId: string) {
       await Promise.all([
         invalidateWithFreshRead(client, { queryKey: workKeys.run(wsId, id), exact: true }),
         invalidateWithFreshRead(client, { queryKey: workPrefixes.issueRuns(wsId) }, {
-          shouldRestart: query => query.getObserversCount() > 0 || query.queryKey[3] === issueId,
+          shouldRestart: query => query.getObserversCount() > 0 || (issueId !== null && query.queryKey[3] === issueId),
         }),
         invalidateWithFreshRead(client, { queryKey: workPrefixes.runs(wsId) }, {
           shouldRestart: query => query.getObserversCount() > 0,
@@ -21,3 +31,27 @@ export function useCancelRunMutation(api: ApiClient, wsId: string) {
     },
   });
 }
+
+export function useFallbackRunInput(api: ApiClient, wsId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationKey: [...workKeys.runs(wsId), "fallback-input"],
+    mutationFn: ({ runId, inputId }: { runId: string; inputId: string }) =>
+      api.fallbackRunInput(runId, inputId, { workspaceId: wsId }),
+    onSuccess: async ({ input, run }) => {
+      await Promise.all([
+        invalidateWithFreshRead(client, { queryKey: workKeys.runInputs(wsId, input.runId), exact: true }),
+        invalidateWithFreshRead(client, { queryKey: workKeys.run(wsId, input.runId), exact: true }),
+        invalidateWithFreshRead(client, { queryKey: workKeys.run(wsId, run.id), exact: true }),
+        invalidateWithFreshRead(client, { queryKey: workPrefixes.issueRuns(wsId) }, {
+          shouldRestart: query => query.getObserversCount() > 0 || (run.issueId !== null && query.queryKey[3] === run.issueId),
+        }),
+        invalidateWithFreshRead(client, { queryKey: workPrefixes.runs(wsId) }, {
+          shouldRestart: query => query.getObserversCount() > 0,
+        }),
+      ]);
+    },
+  });
+}
+
+export const useFallbackRunInputMutation = useFallbackRunInput;

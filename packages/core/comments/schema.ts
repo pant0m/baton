@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { actorSchema, timestamp, withUnknown } from "../api/work-fields";
 import { AttachmentSchema } from "../attachments/schema";
+import { RunInputSchema, RunSummarySchema, type RunInput, type RunSummary } from "../runs/schema";
 
 const mentionSchema = z.object({ type: withUnknown(["member", "agent", "squad", "issue"]), id: z.string() });
 
@@ -26,5 +27,42 @@ export const CommentSchema = z.object({
 export const CommentListSchema = z.object({ comments: z.array(CommentSchema) });
 export type Comment = z.infer<typeof CommentSchema>;
 export type CommentList = z.infer<typeof CommentListSchema> & { truncated: boolean };
-export type CreateCommentInput = { body: string; replyToId?: string; attachmentIds?: readonly string[] };
+
+export interface CreateCommentResponse {
+  comment: Comment;
+  triggeredRuns: RunSummary[];
+  runInputs: RunInput[];
+}
+
+const createCommentEnvelopeSchema = z.object({
+  comment: CommentSchema,
+  triggered_runs: z.array(RunSummarySchema).nullish().transform(items => items ?? []),
+  run_inputs: z.array(RunInputSchema).nullish().transform(items => items ?? []),
+}).transform(({ comment, triggered_runs, run_inputs }): CreateCommentResponse => ({
+  comment,
+  triggeredRuns: triggered_runs,
+  runInputs: run_inputs,
+}));
+
+export const CreateCommentResponseSchema: z.ZodType<CreateCommentResponse> = z.union([
+  createCommentEnvelopeSchema,
+  CommentSchema.transform((comment): CreateCommentResponse => ({
+    comment,
+    triggeredRuns: [],
+    runInputs: [],
+  })),
+]);
+
+export type BusyActionChoice = "steer" | "queue" | "restart" | "ignore";
+export type BusyActionInput = {
+  action: BusyActionChoice;
+  target_run_id?: string;
+};
+export type CreateCommentInput = {
+  body: string;
+  replyToId?: string;
+  attachmentIds?: readonly string[];
+  client_op_id?: string;
+  busy_actions?: Readonly<Record<string, BusyActionInput>>;
+};
 export type UpdateCommentInput = { body: string; revision: number };

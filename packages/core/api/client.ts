@@ -3,13 +3,25 @@ import { z } from "zod";
 import { ActivityListSchema, type ActivityList } from "../activities/schema";
 import { IssueAttachmentListSchema, type Attachment, type IssueAttachmentList } from "../attachments/schema";
 import { upload, type UploadAttachmentOptions, type UploadRequest } from "../attachments/upload";
-import { CommentSchema, CommentListSchema, type Comment, type CommentList, type CreateCommentInput, type UpdateCommentInput } from "../comments/schema";
+import {
+  CommentSchema, CommentListSchema, CreateCommentResponseSchema,
+  type Comment, type CommentList, type CreateCommentInput, type CreateCommentResponse, type UpdateCommentInput,
+} from "../comments/schema";
 import { PinSchema, PinListSchema, type Pin, type PinList, type CreatePinInput, type PinItemType } from "../pins/schema";
 import {
   AgentSchema, AgentListSchema, GenerateAgentDraftSchema, agentBody,
   type Agent, type AgentList, type CreateAgentInput, type GenerateAgentDraft, type GenerateAgentDraftInput,
   type ListAgentsInput, type UpdateAgentInput,
 } from "../agents/schema";
+import {
+  SquadEnvelopeSchema, SquadListSchema, SquadArchiveResultSchema, squadBody,
+  type Squad, type SquadList, type SquadArchiveResult, type ListSquadsInput, type CreateSquadInput, type UpdateSquadInput,
+} from "../squads/schema";
+import {
+  ChatEnvelopeSchema, ChatDetailSchema, ChatListPageSchema, SendChatMessageResponseSchema, StopChatRunResponseSchema,
+  type Chat, type ChatDetail, type ChatListPage, type SendChatMessageResponse, type StopChatRunResponse,
+  type ListChatsInput, type CreateChatInput, type GetChatInput, type UpdateChatInput, type SendChatMessageInput,
+} from "../chats/schema";
 import {
   MCPServerSchema, MCPServerListSchema, AgentMCPBindingSchema, AgentMCPListSchema,
   AgentPrivateMCPServerSchema, AgentPrivateMCPListSchema, CreateMCPServerSchema, mcpBody,
@@ -29,8 +41,9 @@ import {
   type ImportSkillUploadInput, type ImportSkillGitHubInput, type ImportSkillRuntimeInput,
 } from "../skills/schema";
 import {
-  RunSchema, RunListSchema, RunEventPageSchema, RunUsageListSchema,
-  type Run, type RunList, type RunEventPage, type RunUsageList, type RunListFilters, type IssueRunListFilters, type ListRunEventsInput,
+  RunSchema, RunListSchema, RunEventPageSchema, RunUsageListSchema, RunInputListSchema, FallbackRunInputResultSchema,
+  type Run, type RunList, type RunEventPage, type RunUsageList, type RunInputList, type FallbackRunInputResult,
+  type RunListFilters, type IssueRunListFilters, type ListRunEventsInput,
 } from "../runs/schema";
 import { ApiError, parseErrorDetails } from "./errors";
 import {
@@ -127,6 +140,8 @@ export interface ApiClient {
   getRun(id: string, scope?: RunReadOptions): Promise<Run>;
   cancelRun(id: string, scope?: Pick<RunReadOptions, "workspaceId">): Promise<Run>;
   listRunEvents(id: string, input?: ListRunEventsInput, scope?: RunReadOptions): Promise<RunEventPage>;
+  listRunInputs(id: string, scope?: RunReadOptions): Promise<RunInputList>;
+  fallbackRunInput(runId: string, inputId: string, scope?: Pick<RunReadOptions, "workspaceId">): Promise<FallbackRunInputResult>;
   getRunUsage(id: string, scope?: RunReadOptions): Promise<RunUsageList>;
   browseRuntimeDirs(runtimeId: string, path?: string): Promise<BrowseDirsResponse>;
   listRuntimeLocalSkills(runtimeId: string): Promise<LocalSkillScan>;
@@ -137,6 +152,22 @@ export interface ApiClient {
   archiveAgent(id: string): Promise<Agent>;
   restoreAgent(id: string): Promise<Agent>;
   generateAgentDraft(input: GenerateAgentDraftInput): Promise<GenerateAgentDraft>;
+  listSquads(input?: ListSquadsInput): Promise<SquadList>;
+  getSquad(id: string): Promise<Squad>;
+  createSquad(input: CreateSquadInput): Promise<Squad>;
+  updateSquad(id: string, input: UpdateSquadInput): Promise<Squad>;
+  archiveSquad(id: string): Promise<SquadArchiveResult>;
+  listChats(input?: ListChatsInput): Promise<ChatListPage>;
+  createChat(input: CreateChatInput): Promise<Chat>;
+  getChat(id: string, input?: GetChatInput): Promise<ChatDetail>;
+  updateChat(id: string, input: UpdateChatInput): Promise<Chat>;
+  sendChatMessage(id: string, input: SendChatMessageInput): Promise<SendChatMessageResponse>;
+  listChatRunEvents(chatId: string, runId: string, input?: ListRunEventsInput, scope?: RunReadOptions): Promise<RunEventPage>;
+  stopChatRun(chatId: string, runId: string): Promise<StopChatRunResponse>;
+  ackChatDraftRecovery(chatId: string, runId: string): Promise<void>;
+  archiveChat(id: string): Promise<Chat>;
+  restoreChat(id: string): Promise<Chat>;
+  deleteChat(id: string): Promise<void>;
   listSkills(): Promise<SkillList>;
   getSkill(id: string): Promise<SkillDetail>;
   createSkill(input: CreateSkillInput): Promise<SkillDetail>;
@@ -170,7 +201,7 @@ export interface ApiClient {
   moveIssue(idOrIdentifier: string, input: MoveIssueInput): Promise<MovedIssue>;
   listChildren(idOrIdentifier: string): Promise<IssueChildren>;
   listComments(issueId: string): Promise<CommentList>;
-  createComment(issueId: string, input: CreateCommentInput): Promise<Comment>;
+  createComment(issueId: string, input: CreateCommentInput): Promise<CreateCommentResponse>;
   updateComment(id: string, input: UpdateCommentInput): Promise<Comment>;
   deleteComment(id: string): Promise<void>;
   listActivities(issueId: string): Promise<ActivityList>;
@@ -188,6 +219,7 @@ const errorWithDetailsSchema = ErrorResponseSchema.extend({
     current: z.unknown().optional(),
     statuses: z.unknown().optional(),
     existing_id: z.unknown().optional(),
+    details: z.unknown().optional(),
   }),
 });
 
@@ -249,10 +281,14 @@ const runsPath = "/api/runs";
 const runPath = (id: string) => `${runsPath}/${encodeURIComponent(id)}`;
 const runtimesPath = "/api/runtimes";
 const agentsPath = "/api/agents";
+const squadsPath = "/api/squads";
+const chatsPath = "/api/chats";
 const skillsPath = "/api/skills";
 const mcpServersPath = "/api/mcp-servers";
 const runtimePath = (id: string) => `${runtimesPath}/${encodeURIComponent(id)}`;
 const agentPath = (id: string) => `${agentsPath}/${encodeURIComponent(id)}`;
+const squadPath = (id: string) => `${squadsPath}/${encodeURIComponent(id)}`;
+const chatPath = (id: string) => `${chatsPath}/${encodeURIComponent(id)}`;
 const skillPath = (id: string) => `${skillsPath}/${encodeURIComponent(id)}`;
 const mcpServerPath = (id: string) => `${mcpServersPath}/${encodeURIComponent(id)}`;
 const agentSkillsPath = (id: string) => `${agentPath(id)}/skills`;
@@ -260,7 +296,7 @@ const agentMCPPath = (id: string) => `${agentPath(id)}/mcp-servers`;
 const agentPrivateMCPPath = (id: string) => `${agentPath(id)}/private-mcp-servers`;
 const truncated = (headers: Headers) => headers.get("X-Baton-Truncated") === "true";
 
-function withQuery(path: string, params: Record<string, string | number | undefined>) {
+function withQuery(path: string, params: Record<string, string | number | boolean | undefined>) {
   const query = new URLSearchParams();
   for (const [key, value] of Object.entries(params)) {
     if (value !== undefined) query.set(key, String(value));
@@ -509,6 +545,13 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
       return request(() => withQuery(`${runPath(id)}/events`, { after_seq: afterSeq, limit }),
         scope, data => RunEventPageSchema.parse(data));
     },
+    listRunInputs(id, scope = {}) {
+      return request(() => `${runPath(id)}/inputs`, scope, data => RunInputListSchema.parse(data));
+    },
+    fallbackRunInput(runId, inputId, scope = {}) {
+      return request(() => `${runPath(runId)}/inputs/${encodeURIComponent(inputId)}/fallback`,
+        { ...scope, method: "POST" }, data => FallbackRunInputResultSchema.parse(data));
+    },
     getRunUsage(id, scope = {}) {
       return request(() => `${runPath(id)}/usage`, scope, data => RunUsageListSchema.parse(data));
     },
@@ -541,6 +584,63 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
     generateAgentDraft({ runtimeId, prompt }) {
       return request(`${agentsPath}/generate`, { method: "POST", body: { runtime_id: runtimeId, prompt } },
         data => GenerateAgentDraftSchema.parse(data));
+    },
+    listSquads({ includeArchived } = {}) {
+      return request(() => withQuery(squadsPath, { include_archived: includeArchived }), {},
+        data => SquadListSchema.parse(data));
+    },
+    getSquad(id) {
+      return request(() => squadPath(id), {}, data => SquadEnvelopeSchema.parse(data));
+    },
+    createSquad(input) {
+      return request(squadsPath, { method: "POST", body: squadBody(input) }, data => SquadEnvelopeSchema.parse(data));
+    },
+    updateSquad(id, input) {
+      return request(() => squadPath(id), { method: "PATCH", body: squadBody(input) }, data => SquadEnvelopeSchema.parse(data));
+    },
+    archiveSquad(id) {
+      return request(() => `${squadPath(id)}/archive`, { method: "POST" }, data => SquadArchiveResultSchema.parse(data));
+    },
+    listChats({ includeArchived, limit, cursor } = {}) {
+      return request(() => withQuery(chatsPath, { include_archived: includeArchived, limit, cursor }), {},
+        data => ChatListPageSchema.parse(data));
+    },
+    createChat({ agent_id, title }) {
+      return request(chatsPath, { method: "POST", body: { agent_id, title } }, data => ChatEnvelopeSchema.parse(data));
+    },
+    getChat(id, { limit, beforeTurnSeq } = {}) {
+      return request(() => withQuery(chatPath(id), { limit, before_turn_seq: beforeTurnSeq }), {},
+        data => ChatDetailSchema.parse(data));
+    },
+    updateChat(id, { title }) {
+      return request(() => chatPath(id), { method: "PATCH", body: { title } }, data => ChatEnvelopeSchema.parse(data));
+    },
+    sendChatMessage(id, { body, client_op_id, busy_action, target_run_id }) {
+      return request(() => `${chatPath(id)}/messages`, {
+        method: "POST",
+        body: { body, client_op_id, busy_action, target_run_id },
+      }, data => SendChatMessageResponseSchema.parse(data));
+    },
+    listChatRunEvents(chatId, runId, { afterSeq, limit } = {}, scope = {}) {
+      return request(() => withQuery(`${chatPath(chatId)}/runs/${encodeURIComponent(runId)}/events`, {
+        after_seq: afterSeq, limit,
+      }), scope, data => RunEventPageSchema.parse(data));
+    },
+    stopChatRun(chatId, runId) {
+      return request(() => `${chatPath(chatId)}/runs/${encodeURIComponent(runId)}/stop`, { method: "POST" },
+        data => StopChatRunResponseSchema.parse(data));
+    },
+    ackChatDraftRecovery(chatId, runId) {
+      return request(() => `${chatPath(chatId)}/draft-recovery/ack`, { method: "POST", body: { run_id: runId } });
+    },
+    archiveChat(id) {
+      return request(() => `${chatPath(id)}/archive`, { method: "POST" }, data => ChatEnvelopeSchema.parse(data));
+    },
+    restoreChat(id) {
+      return request(() => `${chatPath(id)}/restore`, { method: "POST" }, data => ChatEnvelopeSchema.parse(data));
+    },
+    deleteChat(id) {
+      return request(() => chatPath(id), { method: "DELETE" });
     },
     listSkills() {
       return request(skillsPath, {}, data => SkillListSchema.parse(data));
@@ -669,10 +769,17 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
         ...CommentListSchema.parse(data), truncated: truncated(headers),
       }));
     },
-    createComment(issueId, { body, replyToId, attachmentIds }) {
+    createComment(issueId, { body, replyToId, attachmentIds, client_op_id, busy_actions }) {
       return request(() => `${issuePath(issueId)}/comments`, {
-        method: "POST", body: { body, reply_to_id: replyToId, attachment_ids: attachmentIds },
-      }, (data) => CommentSchema.parse(data));
+        method: "POST",
+        body: {
+          body,
+          reply_to_id: replyToId,
+          attachment_ids: attachmentIds,
+          client_op_id,
+          busy_actions,
+        },
+      }, (data) => CreateCommentResponseSchema.parse(data));
     },
     updateComment(id, { body, revision }) {
       return request(() => commentPath(id), { method: "PATCH", body: { body, revision } }, (data) => CommentSchema.parse(data));

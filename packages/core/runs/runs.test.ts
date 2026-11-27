@@ -1,9 +1,10 @@
 import { MutationObserver, QueryClient, QueryObserver, onlineManager } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import {
-  activeIssueRunsQueryOptions, RunSchema, RunStatusSchema, createApiClient, drainRunEvents,
-  issueRunsQueryOptions, runEventsQueryOptions, runQueryOptions, runUsageQueryOptions, runsQueryOptions,
-  useCancelRunMutation, workKeys, type ApiClient,
+  activeIssueRunsQueryOptions, fallbackRunInput, listRunInputs, RunInputSchema, RunSchema, RunStatusSchema,
+  createApiClient, drainRunEvents, issueRunsQueryOptions, runEventsQueryOptions, runInputsQueryOptions,
+  runQueryOptions, runUsageQueryOptions, runsQueryOptions, useCancelRunMutation, useFallbackRunInput,
+  workKeys, type ApiClient,
 } from "../index";
 
 const now = "2026-11-27T01:00:00.123456Z";
@@ -17,9 +18,11 @@ const run = {
   created_at: now, updated_at: now,
 };
 const runView = {
-  id, workspaceId: ws, issueId: "issue", agentId: "agent", runtimeId: null,
+  id, workspaceId: ws, scope: "issue", issueId: "issue", chatId: null, squadId: null,
+  agentId: "agent", runtimeId: null,
   triggerKind: "assignment", triggeredBy: { type: "member", id: "owner" },
   status: "queued", attempt: 1, retryOfRunId: null, failureKind: "", failureMessage: "",
+  steerable: false, runMode: "json",
   claimedAt: null, startedAt: null, finishedAt: null, lastHeartbeatAt: null, createdAt: now, updatedAt: now,
 };
 const event = (seq: number) => ({ seq, kind: "message", payload: { text: "hello" }, created_at: now });
@@ -364,4 +367,148 @@ test("failed cancellation leaves the cached run untouched", async () => {
   }, { status: 409 })) });
   await expect(useCancelRunMutation(api, ws).mutateAsync(id)).rejects.toMatchObject({ code: "run_already_finished" });
   expect(client.getQueryState(runKey)).toMatchObject({ data: runView, isInvalidated: false });
+});
+
+test("RunSchema supports chat/squad fields, rpc mode, steerable flag, and unknown enum fallbacks", () => {
+  const chatRun = RunSchema.parse({
+    ...run,
+    scope: "chat",
+    issue_id: null,
+    chat_id: "chat-1",
+    squad_id: null,
+    steerable: true,
+    run_mode: "rpc",
+  });
+  expect(chatRun).toMatchObject({
+    scope: "chat",
+    issueId: null,
+    chatId: "chat-1",
+    squadId: null,
+    steerable: true,
+    runMode: "rpc",
+  });
+
+  const inferredChat = RunSchema.parse({ ...run, issue_id: null, chat_id: "chat-2" });
+  expect(inferredChat.scope).toBe("chat");
+  expect(inferredChat.runMode).toBe("json");
+  expect(inferredChat.steerable).toBe(false);
+
+  const squadRun = RunSchema.parse({ ...run, squad_id: "squad-1", scope: "future", run_mode: "future" });
+  expect(squadRun).toMatchObject({ squadId: "squad-1", scope: "unknown", runMode: "unknown" });
+});
+
+test("RunInputSchema parses all statuses, optional defaults, and unknown enum fallbacks", () => {
+  const statuses = ["pending", "delivered", "failed", "uncertain", "fallback_queued", "superseded"] as const;
+  for (const status of statuses) {
+    const parsed = RunInputSchema.parse({
+      id: `inp-${status}`,
+      run_id: id,
+      kind: "steer_comment",
+      source_comment_id: "comment-1",
+      author_type: "member",
+      author_id: "user-1",
+      body: "Please check tests",
+      status,
+      created_at: now,
+    });
+    expect(parsed).toEqual({
+      id: `inp-${status}`,
+      runId: id,
+      kind: "steer_comment",
+      sourceCommentId: "comment-1",
+      sourceChatMessageId: null,
+      authorType: "member",
+      authorId: "user-1",
+      body: "Please check tests",
+      status,
+      failureReason: "",
+      fallbackRunId: null,
+      deliveredAt: null,
+      createdAt: now,
+    });
+  }
+
+  const fallback = RunInputSchema.parse({
+    id: "inp-future",
+    run_id: id,
+    kind: "future_kind",
+    source_chat_message_id: "msg-1",
+    author_type: "future_actor",
+    author_id: "user-1",
+    body: "Hello",
+    status: "future_status",
+    failure_reason: "timeout",
+    fallback_run_id: "run-2",
+    delivered_at: now,
+    created_at: now,
+    updated_at: now,
+  });
+  expect(fallback).toMatchObject({
+    kind: "unknown",
+    authorType: "unknown",
+    status: "unknown",
+    sourceCommentId: null,
+    sourceChatMessageId: "msg-1",
+    failureReason: "timeout",
+    fallbackRunId: "run-2",
+    deliveredAt: now,
+    updatedAt: now,
+  });
+});
+
+test("listRunInputs, runInputsQueryOptions, fallbackRunInput, and useFallbackRunInput work end-to-end", async () => {
+  const wireInput = {
+    id: "inp/1",
+    run_id: id,
+    kind: "steer_comment",
+    source_comment_id: "c-1",
+    source_chat_message_id: null,
+    author_type: "member",
+    author_id: "u-1",
+    body: "Retry this",
+    status: "uncertain",
+    failure_reason: "disconnected",
+    fallback_run_id: null,
+    delivered_at: null,
+    created_at: now,
+  };
+  const wireFallbackResult = {
+    input: { ...wireInput, status: "fallback_queued", fallback_run_id: "run-fallback" },
+    run: { ...run, id: "run-fallback", trigger_kind: "followup", run_mode: "rpc" },
+  };
+  const fetch = vi.fn<typeof globalThis.fetch>()
+    .mockResolvedValueOnce(Response.json({ inputs: [wireInput] }))
+    .mockResolvedValueOnce(Response.json(wireFallbackResult))
+    .mockResolvedValueOnce(Response.json(wireFallbackResult));
+  const api = createApiClient({ baseUrl: "", fetch, getWorkspaceId: () => ws, getCsrfToken: () => "csrf" });
+
+  const inputs = await client.fetchQuery(runInputsQueryOptions(api, ws, id));
+  expect(inputs.inputs).toHaveLength(1);
+  expect(inputs.inputs[0]?.status).toBe("uncertain");
+  expect(fetch.mock.calls[0]?.[0]).toBe("/api/runs/run%2F%23/inputs");
+
+  const direct = await fallbackRunInput(api, id, "inp/1", { workspaceId: ws });
+  expect(direct.input.status).toBe("fallback_queued");
+  expect(direct.input.fallbackRunId).toBe("run-fallback");
+  expect(direct.run.id).toBe("run-fallback");
+  expect(fetch.mock.calls[1]?.[0]).toBe("/api/runs/run%2F%23/inputs/inp%2F1/fallback");
+  expect(fetch.mock.calls[1]?.[1]?.method).toBe("POST");
+
+  const affectedKeys = [
+    workKeys.runInputs(ws, id),
+    workKeys.run(ws, id),
+    workKeys.run(ws, "run-fallback"),
+    workKeys.runs(ws),
+    workKeys.issueRuns(ws, "issue"),
+  ];
+  const untouchedKeys = [workKeys.runInputs(ws, "other"), workKeys.runs("other")];
+  for (const key of [...affectedKeys, ...untouchedKeys]) client.setQueryData(key, "before");
+
+  await useFallbackRunInput(api, ws).mutateAsync({ runId: id, inputId: "inp/1" });
+  for (const key of affectedKeys) expect(client.getQueryState(key)?.isInvalidated).toBe(true);
+  for (const key of untouchedKeys) expect(client.getQueryState(key)?.isInvalidated).toBe(false);
+
+  const listSpy = vi.fn<ApiClient["listRunInputs"]>().mockResolvedValue({ inputs: [] });
+  await expect(listRunInputs({ listRunInputs: listSpy }, id)).resolves.toEqual({ inputs: [] });
+  expect(listSpy).toHaveBeenCalledWith(id, undefined);
 });

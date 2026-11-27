@@ -61,7 +61,7 @@ export function RunDetailPage({ slug, id }: { slug: string; id: string }) {
   const duration = run?.startedAt && run.finishedAt ? Date.parse(run.finishedAt) - Date.parse(run.startedAt) : undefined;
   return <div className="mx-auto grid max-w-5xl min-w-0 gap-6">
     <header className="grid min-w-0 gap-3">
-      {run && <NavigationLink className="justify-self-start" href={paths.issue(slug, run.issueId)}>{t("runBackToIssue")}</NavigationLink>}
+      {run?.issueId && <NavigationLink className="justify-self-start" href={paths.issue(slug, run.issueId)}>{t("runBackToIssue")}</NavigationLink>}
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="flex flex-wrap items-center gap-3">
           <h1 className="text-title font-semibold tracking-tight">{t("runDetail")}</h1>
