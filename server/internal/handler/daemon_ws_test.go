@@ -64,7 +64,9 @@ func daemonURL(f projectFixture, rt service.Runtime) string {
 
 func openDaemon(t *testing.T, f projectFixture, token string, rt service.Runtime) *websocket.Conn {
 	t.Helper()
-	conn, resp, err := websocket.DefaultDialer.DialContext(t.Context(), daemonURL(f, rt), daemonHeaders(f, token))
+	dialer := *websocket.DefaultDialer
+	dialer.WriteBufferSize = 128 << 10
+	conn, resp, err := dialer.DialContext(t.Context(), daemonURL(f, rt), daemonHeaders(f, token))
 	if err != nil {
 		t.Fatalf("daemon upgrade: %v (%v)", err, resp)
 	}
@@ -89,7 +91,7 @@ func sendDaemonMessage(t *testing.T, conn *websocket.Conn, kind, requestID strin
 	if err != nil {
 		t.Fatal(err)
 	}
-	_ = conn.SetWriteDeadline(time.Now().Add(3 * time.Second))
+	_ = conn.SetWriteDeadline(time.Now().Add(15 * time.Second))
 	if err := conn.WriteJSON(protocol.Envelope{Type: kind, RequestID: requestID, Payload: raw}); err != nil {
 		t.Fatal(err)
 	}

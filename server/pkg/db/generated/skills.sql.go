@@ -275,6 +275,37 @@ func (q *Queries) ListEnabledAgentSkills(ctx context.Context, arg ListEnabledAge
 	return items, nil
 }
 
+const listSkillCatalogHints = `-- name: ListSkillCatalogHints :many
+SELECT id, name, description FROM skills
+WHERE workspace_id = $1 ORDER BY name, id LIMIT 200
+`
+
+type ListSkillCatalogHintsRow struct {
+	ID          uuid.UUID `json:"id"`
+	Name        string    `json:"name"`
+	Description string    `json:"description"`
+}
+
+func (q *Queries) ListSkillCatalogHints(ctx context.Context, workspaceID uuid.UUID) ([]ListSkillCatalogHintsRow, error) {
+	rows, err := q.db.Query(ctx, listSkillCatalogHints, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListSkillCatalogHintsRow{}
+	for rows.Next() {
+		var i ListSkillCatalogHintsRow
+		if err := rows.Scan(&i.ID, &i.Name, &i.Description); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listSkillFiles = `-- name: ListSkillFiles :many
 SELECT id, workspace_id, skill_id, rel_path, content, size_bytes, created_at, updated_at FROM skill_files WHERE workspace_id = $1 AND skill_id = $2 ORDER BY rel_path
 `

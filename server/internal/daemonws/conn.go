@@ -26,6 +26,7 @@ type Connection struct {
 	send    chan protocol.Envelope
 	done    chan struct{}
 	once    sync.Once
+	pending map[string]chan protocol.RPCResponsePayload // guarded by hub.mu
 }
 
 func (c *Connection) Release() {
@@ -81,6 +82,8 @@ func (c *Connection) Serve(ctx context.Context, socket *websocket.Conn, expires 
 			return
 		}
 		switch frame.Type {
+		case protocol.TypeRPCResponse:
+			c.deliverRPC(frame)
 		case protocol.TypeHeartbeat:
 			var payload protocol.HeartbeatPayload
 			if err := json.Unmarshal(frame.Payload, &payload); err != nil ||

@@ -382,9 +382,9 @@ func (h *Handler) importSkillGitHub(w http.ResponseWriter, r *http.Request) {
 }
 
 func writeSkillImport(w http.ResponseWriter, result service.ImportSkillResult) {
-	status := http.StatusCreated
-	if result.Action == "skipped" || result.Action == "overwritten" {
-		status = http.StatusOK
+	status := http.StatusOK
+	if result.Action == "created" {
+		status = http.StatusCreated
 	}
 	writeJSON(w, status, result)
 }

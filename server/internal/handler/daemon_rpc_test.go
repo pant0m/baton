@@ -1,0 +1,264 @@
+package handler_test
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/gorilla/websocket"
+
+	"baton/server/pkg/protocol"
+)
+
+type pendingDaemonHTTP struct {
+	response *http.Response
+	body     string
+	err      error
+}
+
+func startDaemonHTTP(t *testing.T, f projectFixture, method, path, input string) func() (*http.Response, string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Second)
+	t.Cleanup(cancel)
+	req, err := http.NewRequestWithContext(ctx, method, f.server.URL+path, strings.NewReader(input))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("X-Workspace-ID", f.ws.String())
+	req.Header.Set("X-CSRF-Token", f.csrf)
+	req.Header.Set("Content-Type", "application/json")
+	done := make(chan pendingDaemonHTTP, 1)
+	go func() {
+		resp, err := f.client.Do(req)
+		if err != nil {
+			done <- pendingDaemonHTTP{err: err}
+			return
+		}
+		defer resp.Body.Close()
+		body, err := io.ReadAll(resp.Body)
+		done <- pendingDaemonHTTP{resp, string(body), err}
+	}()
+	return func() (*http.Response, string) {
+		t.Helper()
+		defer cancel()
+		got := <-done
+		if got.err != nil {
+			t.Fatal(got.err)
+		}
+		return got.response, got.body
+	}
+}
+
+func readDaemonRPC(t *testing.T, conn *websocket.Conn, method string) (string, json.RawMessage) {
+	t.Helper()
+	frame := readDaemonMessage(t, conn, protocol.TypeRPCRequest)
+	var req protocol.RPCRequestPayload
+	if json.Unmarshal(frame.Payload, &req) != nil || req.Method != method || frame.RequestID == "" {
+		t.Fatalf("expected RPC %q, got %q", method, req.Method)
+	}
+	return frame.RequestID, req.Params
+}
+
+func answerDaemonRPC(t *testing.T, conn *websocket.Conn, id string, payload any) {
+	t.Helper()
+	result, err := json.Marshal(payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sendDaemonMessage(t, conn, protocol.TypeRPCResponse, id, protocol.RPCResponsePayload{OK: true, Result: result})
+}
+
+func TestDaemonRPCBrowseScanAndErrors(t *testing.T) {
+	f := newProjectFixture(t)
+	member, _ := f.member(t, f.ws, "rpc-member@example.test", "member")
+	token := createAccessToken(t, f.server, f.client, f.csrf, tokenPayload)
+	rt := registerTestDaemon(t, f, token.Token, testDaemonRegistration())
+	browse := "/api/runtimes/" + rt.ID.String() + "/browse-dirs"
+	scan := "/api/runtimes/" + rt.ID.String() + "/local-skills"
+	for _, route := range []struct{ method, path string }{
+		{"GET", scan}, {"POST", "/api/skills/import/runtime"}, {"POST", "/api/agents/generate"},
+	} {
+		resp, body := skillRequest(t, member, route.method, route.path, "{}")
+		assertStatusError(t, resp, body, 403, "forbidden", "")
+	}
+	resp, body := skillRequest(t, member, "POST", browse, "{}")
+	assertStatusError(t, resp, body, 409, "runtime_offline", "")
+	other := f
+	other.ws = f.otherWorkspace(t)
+	resp, body = skillRequest(t, other, "POST", browse, "{}")
+	assertStatusError(t, resp, body, 404, "not_found", "")
+
+	conn := openDaemon(t, f, token.Token, rt)
+	uncsrf := member
+	uncsrf.csrf = ""
+	resp, _ = skillRequest(t, uncsrf, "POST", browse, "{}")
+	if resp.StatusCode != 403 {
+		t.Fatalf("cookie RPC without CSRF returned %d", resp.StatusCode)
+	}
+	get := startDaemonHTTP(t, member, "POST", browse, `{"path":"/projects"}`)
+	id, params := readDaemonRPC(t, conn, protocol.RPCBrowseDirs)
+	var req protocol.BrowseDirsRequest
+	if json.Unmarshal(params, &req) != nil || req.Path != "/projects" {
+		t.Fatalf("wrong browse parameters: %s", params)
+	}
+	answerDaemonRPC(t, conn, id, protocol.BrowseDirsResponse{CurrentPath: "/projects", HomePath: "/home"})
+	resp, body = get()
+	issueField(t, projectFields(t, resp, body, 200), "entries", `[]`)
+
+	get = startDaemonHTTP(t, f, "GET", scan, "")
+	id, _ = readDaemonRPC(t, conn, protocol.RPCScanSkills)
+	answerDaemonRPC(t, conn, id, protocol.ScanSkillsResponse{Skills: []protocol.LocalSkillCandidate{{CandidateID: "opaque", Name: "review"}}})
+	resp, body = get()
+	if resp.StatusCode != 200 || !strings.Contains(body, `"candidate_id":"opaque"`) {
+		t.Fatalf("scan returned %d %s", resp.StatusCode, body)
+	}
+
+	get = startDaemonHTTP(t, f, "GET", scan, "")
+	id, _ = readDaemonRPC(t, conn, protocol.RPCScanSkills)
+	answerDaemonRPC(t, conn, id, protocol.ScanSkillsResponse{Skills: []protocol.LocalSkillCandidate{{Name: "missing-id"}}})
+	resp, body = get()
+	assertStatusError(t, resp, body, 502, "invalid_daemon_response", "")
+
+	for _, tc := range []struct {
+		code, public string
+		status       int
+	}{{"invalid_path", "invalid_path", 400}, {"runtime_busy", "runtime_busy", 409}, {"not_found", "not_found", 404},
+		{"forbidden", "forbidden", 403}, {"private-daemon-detail", "daemon_rpc_failed", 502}} {
+		get = startDaemonHTTP(t, f, "POST", browse, "{}")
+		id, _ = readDaemonRPC(t, conn, protocol.RPCBrowseDirs)
+		sendDaemonMessage(t, conn, protocol.TypeRPCResponse, id, protocol.RPCResponsePayload{
+			Error: &protocol.RPCError{Code: tc.code, Message: "private-daemon-detail"},
+		})
+		resp, body = get()
+		assertStatusError(t, resp, body, tc.status, tc.public, "")
+		if strings.Contains(body, "private-daemon-detail") {
+			t.Fatal("daemon error text was exposed")
+		}
+	}
+
+	get = startDaemonHTTP(t, f, "POST", browse, "{}")
+	readDaemonRPC(t, conn, protocol.RPCBrowseDirs)
+	_ = conn.Close()
+	resp, body = get()
+	assertStatusError(t, resp, body, 409, "runtime_offline", "")
+}
+
+func TestDaemonRPCImportReusesSkillPoliciesAndValidation(t *testing.T) {
+	f := newProjectFixture(t)
+	token := createAccessToken(t, f.server, f.client, f.csrf, tokenPayload)
+	rt := registerTestDaemon(t, f, token.Token, testDaemonRegistration())
+	conn := openDaemon(t, f, token.Token, rt)
+	importSkill := func(policy string, skill protocol.SkillBundle) (*http.Response, string) {
+		t.Helper()
+		get := startDaemonHTTP(t, f, "POST", "/api/skills/import/runtime",
+			fmt.Sprintf(`{"runtime_id":%q,"candidate_id":"opaque","on_conflict":%q}`, rt.ID, policy))
+		id, params := readDaemonRPC(t, conn, protocol.RPCReadSkill)
+		var req protocol.ReadSkillRequest
+		if json.Unmarshal(params, &req) != nil || req.CandidateID != "opaque" {
+			t.Fatalf("wrong skill request: %s", params)
+		}
+		answerDaemonRPC(t, conn, id, protocol.ReadSkillResponse{Skill: skill})
+		return get()
+	}
+	skill := protocol.SkillBundle{Name: "review", Description: "Review changes", Content: "# Review",
+		Files: []protocol.SkillFileBundle{{RelPath: "docs/check.md", Content: "Check"}}}
+	for _, tc := range []struct {
+		policy, action string
+		status         int
+	}{{"", "created", 201}, {"abort", "", 409}, {"overwrite", "overwritten", 200}, {"rename", "renamed", 200}, {"skip", "skipped", 200}} {
+		resp, body := importSkill(tc.policy, skill)
+		if tc.status == 409 {
+			assertStatusError(t, resp, body, tc.status, "skill_name_conflict", "")
+			continue
+		}
+		data := projectFields(t, resp, body, tc.status)
+		issueField(t, data, "action", fmt.Sprintf("%q", tc.action))
+		if tc.action != "skipped" && (!strings.Contains(body, `"source_kind":"runtime"`) ||
+			!strings.Contains(body, `"source_url":""`) || !strings.Contains(body, `"source_ref":""`)) {
+			t.Fatalf("runtime import source fields: %s", body)
+		}
+	}
+	bad := skill
+	bad.Content = "---\nname: [\n---\nInvalid"
+	resp, body := importSkill("overwrite", bad)
+	assertStatusError(t, resp, body, 400, "validation", "content")
+
+	const manifest = "---\nname: large\ndescription: Large file\n---\n"
+	bad.Name, bad.Description, bad.Content = "large", "Large file", manifest+strings.Repeat("a", (1<<20)-len(manifest))
+	bad.Files = nil
+	for i := range 8 {
+		bad.Files = append(bad.Files, protocol.SkillFileBundle{RelPath: fmt.Sprintf("part-%d.md", i), Content: strings.Repeat("a", 1<<20)})
+	}
+	resp, body = importSkill("", bad)
+	if resp.StatusCode != 201 || !strings.Contains(body, `"action":"created"`) {
+		t.Fatalf("9 MiB runtime skill import returned %d", resp.StatusCode)
+	}
+	bad.Files = append(bad.Files, protocol.SkillFileBundle{RelPath: "overflow.md", Content: "x"})
+	resp, body = importSkill("overwrite", bad)
+	assertStatusError(t, resp, body, 400, "validation", "files")
+}
+
+func TestDaemonRPCGenerateFiltersSkillSuggestions(t *testing.T) {
+	f := newProjectFixture(t)
+	admin, _ := f.member(t, f.ws, "rpc-admin@example.test", "admin")
+	token := createAccessToken(t, f.server, f.client, f.csrf, tokenPayload)
+	rt := registerTestDaemon(t, f, token.Token, testDaemonRegistration())
+	conn := openDaemon(t, f, token.Token, rt)
+	other := f.otherWorkspace(t)
+	seed := func(ws uuid.UUID, count int) {
+		t.Helper()
+		_, err := f.server.Pool.Exec(t.Context(), `INSERT INTO skills (workspace_id, name, description, content, source_kind, created_by, created_at, updated_at)
+			SELECT $1, 'skill-' || lpad(n::text, 3, '0'), 'Hint', '', 'manual', $2, now(), now()
+			FROM generate_series(1,$3::int) AS n`, ws, rt.OwnerUserID, count)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	seed(f.ws, 201)
+	seed(other, 1)
+	var foreign, omitted uuid.UUID
+	if err := f.server.Pool.QueryRow(t.Context(), "SELECT id FROM skills WHERE workspace_id=$1", other).Scan(&foreign); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.server.Pool.QueryRow(t.Context(), "SELECT id FROM skills WHERE workspace_id=$1 AND name='skill-201'", f.ws).Scan(&omitted); err != nil {
+		t.Fatal(err)
+	}
+	path := "/api/agents/generate"
+	genBody := func(prompt string) string {
+		return fmt.Sprintf(`{"runtime_id":%q,"prompt":%q}`, rt.ID, prompt)
+	}
+	for _, prompt := range []string{"  ", strings.Repeat("你", 8001)} {
+		resp, body := skillRequest(t, admin, "POST", path, genBody(prompt))
+		assertStatusError(t, resp, body, 400, "validation", "prompt")
+	}
+	get := startDaemonHTTP(t, admin, "POST", path, genBody("  Draft an agent  "))
+	id, params := readDaemonRPC(t, conn, protocol.RPCGenerateAgent)
+	var req protocol.GenerateAgentRequest
+	if json.Unmarshal(params, &req) != nil || req.Prompt != "Draft an agent" || len(req.ExistingSkills) != 200 ||
+		req.ExistingSkills[0].Name != "skill-001" || req.ExistingSkills[199].Name != "skill-200" {
+		t.Fatalf("bad draft request: prompt=%q skills=%d", req.Prompt, len(req.ExistingSkills))
+	}
+	allowed := req.ExistingSkills[0].ID
+	answerDaemonRPC(t, conn, id, protocol.GenerateAgentResponse{
+		Name: " Reviewer ", Description: " Review ", Instructions: " Find errors ",
+		SuggestedSkillIDs: []uuid.UUID{foreign, allowed, uuid.New(), omitted, allowed},
+	})
+	resp, body := get()
+	data := projectFields(t, resp, body, 200)
+	issueField(t, data, "suggested_skill_ids", fmt.Sprintf("[%q]", allowed))
+	issueField(t, data, "name", `"Reviewer"`)
+	issueField(t, data, "description", `"Review"`)
+	issueField(t, data, "instructions", `"Find errors"`)
+
+	get = startDaemonHTTP(t, admin, "POST", path, genBody("draft"))
+	id, _ = readDaemonRPC(t, conn, protocol.RPCGenerateAgent)
+	answerDaemonRPC(t, conn, id, protocol.GenerateAgentResponse{Name: strings.Repeat("你", 101)})
+	resp, body = get()
+	assertStatusError(t, resp, body, 502, "invalid_daemon_response", "")
+}

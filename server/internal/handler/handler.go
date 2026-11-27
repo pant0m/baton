@@ -52,6 +52,7 @@ type Deps struct {
 type Handler struct {
 	DaemonHub   *daemonws.Hub
 	runSweeper  *service.RunSweeper
+	daemonRPC   *service.DaemonRPCService
 	deps        Deps
 	account     *service.AccountService
 	workspaces  *service.WorkspaceService
@@ -145,6 +146,7 @@ func New(deps Deps) *Handler {
 	if publisher == nil {
 		publisher = realtimePublisher{hub: h.deps.Realtime, logger: deps.Logger}
 	}
+	h.daemonRPC = service.NewDaemonRPCService(deps.Queries, deps.DaemonHub, h.skills, deps.Now)
 	h.runSweeper = service.NewRunSweeper(runs, h.runtimes, deps.Logger, 0, 0)
 	h.runtimes.OnGenerationReplaced = func(ctx context.Context, wsID, runtimeID uuid.UUID, generation int64) {
 		h.DaemonHub.DisconnectSuperseded(runtimeID, generation)
@@ -272,6 +274,7 @@ func (h *Handler) Routes() http.Handler {
 			scoped.Delete("/api/comments/{id}", h.deleteComment)
 			writes := scoped.With(requireWorkspaceAdmin)
 			h.skillRoutes(scoped, writes)
+			h.daemonRPCRoutes(scoped, writes)
 			h.mcpRoutes(scoped, writes)
 			h.runRoutes(scoped)
 			writes.Post("/api/agents", h.createAgent)

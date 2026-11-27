@@ -83,3 +83,7 @@ DELETE FROM agent_skills WHERE workspace_id = $1 AND agent_id = $2 AND skill_id 
 
 -- name: DeleteSkillBindings :exec
 DELETE FROM agent_skills WHERE workspace_id = $1 AND skill_id = $2;
+
+-- name: ListSkillCatalogHints :many
+SELECT id, name, description FROM skills
+WHERE workspace_id = $1 ORDER BY name, id LIMIT 200;
