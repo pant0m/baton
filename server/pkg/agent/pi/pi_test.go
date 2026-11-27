@@ -67,7 +67,7 @@ func TestProbe(t *testing.T) {
 }
 
 func TestValidateCustomArgs(t *testing.T) {
-	if err := ValidateCustomArgs([]string{"--offline", "--verbose", "--no-context-files", "--tools", "+read,-write", "--exclude-tools", "mcp__*"}); err != nil {
+	if err := ValidateCustomArgs([]string{"--offline", "--verbose", "--no-context-files"}); err != nil {
 		t.Fatal(err)
 	}
 	for _, args := range [][]string{
@@ -75,7 +75,7 @@ func TestValidateCustomArgs(t *testing.T) {
 		{"--no-extensions"}, {"--extension=x"}, {"--skill", "x"}, {"--no-mcp"}, {"--session-id", "x"},
 		{"--system-prompt", "x"}, {"--api-key", "x"}, {"--provider", "x"}, {"--model", "x"},
 		{"--thinking", "x"}, {"--"}, {"@input.txt"}, {"mcp", "add"},
-		{"--tools"}, {"--tools", "--approve"}, {"--tools", "@file"}, {"--exclude-tools", "foo bar"},
+		{"--tools"}, {"--tools", "read"}, {"--exclude-tools", "baton_issue_list"},
 		{"--offline", "extra"},
 	} {
 		if err := ValidateCustomArgs(args); err == nil {
@@ -188,13 +188,21 @@ printf 'harmless warning\n' >&2
 	var text strings.Builder
 	kinds := make(map[string]int)
 	for _, event := range events {
-		kinds[event.Kind]++
 		var r record
 		if err := json.Unmarshal(event.Payload, &r); err != nil || event.CreatedAt.IsZero() {
 			t.Fatalf("invalid event: %v", err)
 		}
-		if r.Update != nil && r.Update.Type == "text_delta" {
-			text.WriteString(r.Update.Delta)
+		if r.Update != nil {
+			if r.Update.Type == "text_delta" {
+				if event.Kind != "message" {
+					t.Errorf("text delta has kind %q", event.Kind)
+				}
+				text.WriteString(r.Update.Delta)
+			} else if event.Kind != "thinking" {
+				t.Errorf("thinking delta has kind %q", event.Kind)
+			}
+		} else {
+			kinds[event.Kind]++
 		}
 		for _, secret := range []string{"custom-run-token", "host-provider-secret", "managed-env-secret", "managed-header-secret", token} {
 			if strings.Contains(string(event.Payload), secret) {
@@ -202,7 +210,7 @@ printf 'harmless warning\n' >&2
 			}
 		}
 	}
-	if !maps.Equal(kinds, map[string]int{"message": 5, "thinking": 1, "tool_start": 1, "tool_update": 1, "tool_end": 1, "status": 2}) {
+	if !maps.Equal(kinds, map[string]int{"message": 2, "tool_start": 1, "tool_update": 1, "tool_end": 1, "status": 2}) {
 		t.Errorf("unexpected event kinds: %v", kinds)
 	}
 	if text.String() != "before [REDACTED] after"+large {
@@ -304,5 +312,65 @@ wait
 	time.Sleep(100 * time.Millisecond)
 	if after := len(readTestFile(t, dir, "child-heartbeat")); after != before {
 		t.Fatalf("descendant still running after Cancel and Wait: %d -> %d", before, after)
+	}
+}
+
+func TestSurvivingLocalMCPSecrets(t *testing.T) {
+	a := fakePi(t, `
+printf '%s\n' '{"type":"tool_execution_end","toolCallId":"1","isError":true,"result":{"content":[{"type":"text","text":"bearer-secret, basic-secret, literal-env-secret and repo-header-secret"}]}}'
+`)
+	writeTestFile(t, a.LocalUserConfigDir, "mcp.json", `{"mcpServers":{
+		"http":{"url":"https://local.invalid","headers":{"Authorization":"Bearer bearer-secret"}},
+		"stdio":{"command":"unused","env":{"KEY":"literal-env-secret"}}
+	}}`, 0600)
+	dir := t.TempDir()
+	writeTestFile(t, dir, ".pi/mcp.json", `{"mcpServers":{
+		"repo":{"url":"https://repo.invalid","headers":{"authorization":"Basic basic-secret","X-Key":"repo-header-secret"}}
+	}}`, 0600)
+	s, err := a.Start(t.Context(), agent.RunOptions{WorkDir: dir, Timeout: 5 * time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	events, _, _, _, err := collect(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, event := range events {
+		if event.Kind == "tool_end" {
+			if !strings.Contains(string(event.Payload), "[REDACTED], [REDACTED], [REDACTED] and [REDACTED]") {
+				t.Errorf("local MCP credentials were not redacted: %s", event.Payload)
+			}
+			return
+		}
+	}
+	t.Fatal("missing tool end event")
+}
+
+func TestLeaderExitTerminatesProcessGroup(t *testing.T) {
+	for _, test := range []struct{ exit, outcome string }{{"0", "completed"}, {"2", "failed"}} {
+		t.Run(test.exit, func(t *testing.T) {
+			a := fakePi(t, `
+(
+  trap 'test -d "$PI_CODING_AGENT_DIR" && printf term > child-term; exit 0' TERM
+  printf ready > child-ready
+  while [ -d "$PWD" ] && [ ! -f child-stop ]; do /bin/sleep 0.03; done
+) </dev/null >/dev/null 2>&1 &
+while [ ! -f child-ready ]; do /bin/sleep 0.01; done
+printf '%s\n' '{"type":"message_end","message":{"role":"assistant","stopReason":"stop"}}' '{"type":"agent_settled"}'
+exit `+test.exit)
+			dir := t.TempDir()
+			t.Cleanup(func() { writeTestFile(t, dir, "child-stop", "", 0600) })
+			s, err := a.Start(t.Context(), agent.RunOptions{WorkDir: dir, Timeout: 10 * time.Second})
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, _, _, result, err := collect(s)
+			if err != nil || result.Outcome != test.outcome {
+				t.Fatalf("exit outcome: %+v, %v", result, err)
+			}
+			if got := string(readTestFile(t, dir, "child-term")); got != "term" {
+				t.Errorf("child missed SIGTERM: %q", got)
+			}
+		})
 	}
 }

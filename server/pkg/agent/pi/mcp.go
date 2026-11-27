@@ -1,12 +1,14 @@
 package pi
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 
@@ -17,7 +19,8 @@ import (
 type mcpFields map[string]json.RawMessage
 
 type mcpConfig struct {
-	Servers map[string]mcpFields `json:"mcpServers"`
+	Servers            map[string]mcpFields `json:"mcpServers"`
+	AutoEnableCodemode *bool                `json:"autoEnableCodemode,omitempty"`
 }
 
 type mcpEntry struct {
@@ -30,39 +33,42 @@ func normalizeName(name string) string {
 	return strings.ReplaceAll(strings.ToLower(name), "-", "_")
 }
 
-// PrepareRunEnv materializes the authoritative MCP config and bundled tool extension.
-func (a Adapter) PrepareRunEnv(opts agent.RunOptions) (string, func(), error) {
+// PrepareRunEnv materializes the effective MCP config and bundled tool extension.
+// The returned literal credentials are only for the run redactor.
+func (a Adapter) PrepareRunEnv(opts agent.RunOptions) (string, func(), []string, error) {
 	local, err := a.configDir(opts.LocalUserConfigDir)
 	if err != nil {
-		return "", nil, err
+		return "", nil, nil, err
 	}
 	entries := make(map[string]mcpEntry)
-	if err := overlayLocal(entries, filepath.Join(local, "mcp.json"), false); err != nil {
-		return "", nil, err
+	var autoEnableCodemode *bool
+	if err := overlayLocal(entries, filepath.Join(local, "mcp.json"), false, &autoEnableCodemode); err != nil {
+		return "", nil, nil, err
 	}
-	if err := overlayLocal(entries, filepath.Join(opts.WorkDir, ".pi", "mcp.json"), true); err != nil {
-		return "", nil, err
+	if err := overlayLocal(entries, filepath.Join(opts.WorkDir, ".pi", "mcp.json"), true, &autoEnableCodemode); err != nil {
+		return "", nil, nil, err
 	}
 	for _, layer := range [][]protocol.MCPServerConfig{opts.WorkspaceMCP, opts.AgentPrivateMCP} {
 		for _, server := range layer {
 			if err := overlayManaged(entries, server); err != nil {
-				return "", nil, err
+				return "", nil, nil, err
 			}
 		}
 	}
 
+	secrets := literalMCPSecrets(entries)
 	dir, cleanup, err := prepareProviderDir(local)
 	if err != nil {
-		return "", nil, err
+		return "", nil, secrets, err
 	}
-	if err := writeRunConfig(dir, local, entries); err != nil {
+	if err := writeRunConfig(dir, local, entries, autoEnableCodemode); err != nil {
 		cleanup()
-		return "", nil, err
+		return "", nil, secrets, err
 	}
-	return dir, cleanup, nil
+	return dir, cleanup, secrets, nil
 }
 
-func overlayLocal(entries map[string]mcpEntry, path string, project bool) error {
+func overlayLocal(entries map[string]mcpEntry, path string, project bool, autoEnableCodemode **bool) error {
 	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
@@ -71,8 +77,11 @@ func overlayLocal(entries map[string]mcpEntry, path string, project bool) error 
 		return fmt.Errorf("read MCP config: %w", err)
 	}
 	var config mcpConfig
-	if err := json.Unmarshal(data, &config); err != nil {
+	if err := json.Unmarshal(bytes.TrimPrefix(data, []byte("\xEF\xBB\xBF")), &config); err != nil {
 		return fmt.Errorf("parse MCP config %s: %w", path, err)
+	}
+	if config.AutoEnableCodemode != nil {
+		*autoEnableCodemode = config.AutoEnableCodemode
 	}
 	names := make([]string, 0, len(config.Servers))
 	for name := range config.Servers {
@@ -93,6 +102,9 @@ func overlayLocal(entries map[string]mcpEntry, path string, project bool) error 
 					}
 				}
 			}
+			continue
+		}
+		if project && fields["auth"] != nil {
 			continue
 		}
 		entries[key] = mcpEntry{name: name, fields: fields}
@@ -137,6 +149,40 @@ func overlayManaged(entries map[string]mcpEntry, s protocol.MCPServerConfig) err
 	return nil
 }
 
+func literalMCPSecrets(entries map[string]mcpEntry) []string {
+	var secrets []string
+	for _, entry := range entries {
+		for _, field := range []string{"env", "headers"} {
+			var values map[string]json.RawMessage
+			if json.Unmarshal(entry.fields[field], &values) != nil {
+				continue
+			}
+			for key, raw := range values {
+				var value string
+				if json.Unmarshal(raw, &value) != nil || !literalValue(value) {
+					continue
+				}
+				secrets = append(secrets, value)
+				if field == "headers" && strings.EqualFold(key, "Authorization") {
+					scheme, credential, found := strings.Cut(strings.TrimSpace(value), " ")
+					credential = strings.TrimSpace(credential)
+					if found && literalValue(credential) &&
+						(strings.EqualFold(scheme, "Bearer") || strings.EqualFold(scheme, "Basic")) {
+						secrets = append(secrets, credential)
+					}
+				}
+			}
+		}
+	}
+	return secrets
+}
+
+var envPlaceholder = regexp.MustCompile(`\$\{[A-Za-z_][A-Za-z0-9_]*\}`)
+
+func literalValue(value string) bool {
+	return value != "" && !strings.HasPrefix(value, "!") && !envPlaceholder.MatchString(value)
+}
+
 func prepareProviderDir(local string) (string, func(), error) {
 	dir, err := os.MkdirTemp("", "baton-pi-agent-*")
 	if err != nil {
@@ -159,8 +205,10 @@ func prepareProviderDir(local string) (string, func(), error) {
 	return dir, cleanup, nil
 }
 
-func writeRunConfig(dir, local string, entries map[string]mcpEntry) error {
-	config := mcpConfig{Servers: make(map[string]mcpFields, len(entries))}
+func writeRunConfig(dir, local string, entries map[string]mcpEntry, autoEnableCodemode *bool) error {
+	config := mcpConfig{
+		Servers: make(map[string]mcpFields, len(entries)), AutoEnableCodemode: autoEnableCodemode,
+	}
 	for _, entry := range entries {
 		config.Servers[entry.name] = entry.fields
 	}
@@ -187,26 +235,35 @@ func copyMCPAuth(dir, local string, entries map[string]mcpEntry) error {
 	}
 	// URL-only legacy credentials can be picked up by any server at that URL.
 	// Copy only state scoped to the name and endpoint of a surviving local server.
+	normalized := make(map[string]json.RawMessage)
+	for key, state := range credentials {
+		namespace, endpoint, ok := strings.Cut(key, "|")
+		if !ok || !strings.HasPrefix(namespace, "mcp__") {
+			continue
+		}
+		if endpoint = normalizeEndpoint(endpoint); endpoint != "" {
+			canonical := namespace + "|" + endpoint
+			if _, exists := normalized[canonical]; exists {
+				// A canonical key can win below. Ambiguous aliases cannot.
+				normalized[canonical] = nil
+			} else {
+				normalized[canonical] = state
+			}
+		}
+	}
 	selected := make(map[string]json.RawMessage)
 	for _, entry := range entries {
 		var endpoint string
 		if entry.managed || json.Unmarshal(entry.fields["url"], &endpoint) != nil {
 			continue
 		}
-		u, err := url.Parse(endpoint)
-		if err != nil || u.Host == "" {
+		if endpoint = normalizeEndpoint(endpoint); endpoint == "" {
 			continue
 		}
-		u.Scheme = strings.ToLower(u.Scheme)
-		u.Host = strings.ToLower(u.Host)
-		if (u.Scheme == "https" && u.Port() == "443") || (u.Scheme == "http" && u.Port() == "80") {
-			u.Host = strings.TrimSuffix(u.Host, ":"+u.Port())
-		}
-		if u.Path == "" {
-			u.Path = "/"
-		}
-		key := "mcp__" + strings.ReplaceAll(entry.name, "-", "_") + "|" + u.String()
+		key := "mcp__" + strings.ReplaceAll(entry.name, "-", "_") + "|" + endpoint
 		if state, ok := credentials[key]; ok {
+			selected[key] = state
+		} else if state := normalized[key]; state != nil {
 			selected[key] = state
 		}
 	}
@@ -214,6 +271,40 @@ func copyMCPAuth(dir, local string, entries map[string]mcpEntry) error {
 		return nil
 	}
 	return writeJSON(filepath.Join(dir, "mcp-auth.json"), selected)
+}
+
+func normalizeEndpoint(endpoint string) string {
+	u, err := url.Parse(endpoint)
+	if err != nil || u.Host == "" {
+		return ""
+	}
+	u.Scheme = strings.ToLower(u.Scheme)
+	u.Host = strings.ToLower(u.Host)
+	if (u.Scheme == "https" && u.Port() == "443") || (u.Scheme == "http" && u.Port() == "80") {
+		u.Host = strings.TrimSuffix(u.Host, ":"+u.Port())
+	}
+	// Resolve dot segments without collapsing repeated slashes or decoding
+	// escaped slashes. WHATWG also recognizes percent-encoded dots.
+	parts := strings.Split(strings.TrimPrefix(u.EscapedPath(), "/"), "/")
+	clean := make([]string, 0, len(parts))
+	for i, part := range parts {
+		switch strings.ReplaceAll(strings.ToLower(part), "%2e", ".") {
+		case "..":
+			if len(clean) != 0 {
+				clean = clean[:len(clean)-1]
+			}
+		case ".":
+		default:
+			clean = append(clean, part)
+			continue
+		}
+		if i == len(parts)-1 {
+			clean = append(clean, "")
+		}
+	}
+	u.RawPath = "/" + strings.Join(clean, "/")
+	u.Path, _ = url.PathUnescape(u.RawPath)
+	return u.String()
 }
 
 func writeJSON(path string, value any) error {

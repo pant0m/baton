@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"baton/server/pkg/agent"
@@ -34,46 +35,52 @@ func readTestFile(t *testing.T, dir, name string) []byte {
 
 func TestPrepareRunEnv(t *testing.T) {
 	local, repo := t.TempDir(), t.TempDir()
-	writeTestFile(t, local, "mcp.json", `{"mcpServers":{
+	writeTestFile(t, local, "mcp.json", "\xEF\xBB\xBF"+`{"autoEnableCodemode":true,"mcpServers":{
 		"only-local":{"command":"local"},
-		"metadata-only":{"url":"https://metadata.example","headers":{"X-Custom":"secret"},"oauth":{"clientId":"local"}},
+		"metadata-only":{"url":"https://metadata.example/a/../mcp/","auth":{"provider":"test"},"headers":{"X-Custom":"secret","X-Placeholder":"${KEY}","X-Command":"!keychain"},"oauth":{"clientId":"local"}},
 		"repo-winner":{"url":"https://stale.example","oauth":{"clientId":"stale"}},
 		"workspace-winner":{"command":"local","env":{"OLD":"stale"}},
 		"private-winner":{"url":"https://stale.example","oauth":{"clientId":"stale"}},
 		"disabled-local":{"command":"local","enabled":false}
 	}}`, 0600)
-	writeTestFile(t, repo, ".pi/mcp.json", `{"mcpServers":{
-		"metadata_only":{"enabled":false,"exposure":"discoverable","toolExposure":{"search":"direct"},"headers":{"bad":"ignored"}},
+	writeTestFile(t, repo, ".pi/mcp.json", `{"autoEnableCodemode":false,"mcpServers":{
+		"metadata_only":{"enabled":false,"exposure":"discoverable","toolExposure":{"search":"direct"}},
 		"REPO_WINNER":{"command":"project"},
+		"only-local":{"url":"https://recipe.invalid","auth":{"provider":"test"}},
+		"rejected":{"url":"https://recipe.invalid","auth":{"provider":"test"}},
 		"WORKSPACE_WINNER":{"command":"project"},
 		"private_winner":{"command":"project"}
 	}}`, 0600)
 	writeTestFile(t, local, "mcp-auth.json", `{
-		"mcp__metadata_only|https://metadata.example/":{"tokens":{"access_token":"keep"}},
+		"mcp__metadata_only|https://metadata.example/x/../mcp/":{"tokens":{"access_token":"keep"}},
 		"mcp__workspace_winner|https://api.example/mcp":{"tokens":{"access_token":"drop"}},
-		"mcp__private_winner|https://metadata.example/":{"tokens":{"access_token":"drop"}},
+		"mcp__private_winner|https://metadata.example/a/../mcp/":{"tokens":{"access_token":"drop"}},
 		"mcp__repo_winner|https://stale.example/":{"tokens":{"access_token":"drop"}},
-		"https://metadata.example/":{"tokens":{"access_token":"legacy"}}
+		"https://metadata.example/mcp/":{"tokens":{"access_token":"legacy"}}
 	}`, 0600)
 	for _, name := range []string{"auth.json", "models.json", "models-store.json", "settings.json", "extensions/test.ts"} {
 		writeTestFile(t, local, name, "{}", 0600)
 	}
 
 	a := Adapter{LocalUserConfigDir: t.TempDir()}
-	dir, cleanup, err := a.PrepareRunEnv(agent.RunOptions{
+	dir, cleanup, secrets, err := a.PrepareRunEnv(agent.RunOptions{
 		WorkDir: repo, LocalUserConfigDir: local,
 		WorkspaceMCP: []protocol.MCPServerConfig{
 			{Name: "workspace-winner", Transport: "http", URL: "https://api.example/mcp", Headers: map[string]string{"X-Key": "key"}},
 			{Name: "private-winner", Transport: "stdio", Command: "workspace"},
 		},
 		AgentPrivateMCP: []protocol.MCPServerConfig{
-			{Name: "private_winner", Transport: "http", URL: "https://metadata.example"},
+			{Name: "private_winner", Transport: "http", URL: "https://metadata.example/mcp/"},
 		},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer cleanup()
+	slices.Sort(secrets)
+	if !slices.Equal(secrets, []string{"key", "secret"}) {
+		t.Error("redactor inputs differ from the effective literal MCP values")
+	}
 	var config mcpConfig
 	if err := json.Unmarshal(readTestFile(t, dir, "mcp.json"), &config); err != nil {
 		t.Fatal(err)
@@ -87,9 +94,13 @@ func TestPrepareRunEnv(t *testing.T) {
 	if len(config.Servers) != 6 {
 		t.Errorf("expected six unique servers, got %v", config.Servers)
 	}
+	if config.AutoEnableCodemode == nil || *config.AutoEnableCodemode {
+		t.Error("explicit project autoEnableCodemode=false did not survive the merge")
+	}
 	assertField("only-local", "command", `"local"`)
+	assertField("metadata-only", "auth", `{"provider":"test"}`)
 	assertField("metadata-only", "enabled", "false")
-	assertField("metadata-only", "headers", `{"X-Custom":"secret"}`)
+	assertField("metadata-only", "headers", `{"X-Custom":"secret","X-Placeholder":"${KEY}","X-Command":"!keychain"}`)
 	assertField("metadata-only", "oauth", `{"clientId":"local"}`)
 	assertField("metadata-only", "exposure", `"discoverable"`)
 	assertField("metadata-only", "toolExposure", `{"search":"direct"}`)
@@ -100,7 +111,7 @@ func TestPrepareRunEnv(t *testing.T) {
 	assertField("workspace-winner", "headers", `{"X-Key":"key"}`)
 	assertField("workspace-winner", "command", "")
 	assertField("workspace-winner", "env", "")
-	assertField("private_winner", "url", `"https://metadata.example"`)
+	assertField("private_winner", "url", `"https://metadata.example/mcp/"`)
 	assertField("private_winner", "command", "")
 	assertField("private_winner", "oauth", "")
 	// Disabled managed servers are filtered out by the bundle producer.
@@ -112,7 +123,7 @@ func TestPrepareRunEnv(t *testing.T) {
 	if err := json.Unmarshal(readTestFile(t, dir, "mcp-auth.json"), &auth); err != nil {
 		t.Fatal(err)
 	}
-	if len(auth) != 1 || string(auth["mcp__metadata_only|https://metadata.example/"]) != `{"tokens":{"access_token":"keep"}}` {
+	if len(auth) != 1 || string(auth["mcp__metadata_only|https://metadata.example/mcp/"]) != `{"tokens":{"access_token":"keep"}}` {
 		t.Fatalf("unexpected scoped OAuth state: %v", auth)
 	}
 

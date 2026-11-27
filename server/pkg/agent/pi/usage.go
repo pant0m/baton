@@ -37,21 +37,28 @@ func (s *stream) observe(raw *piUsage, complete bool) {
 			s.usage.known = true
 		}
 	}
-	if s.usage == nil || s.model.provider == "" || s.model.model == "" {
+	usage := s.usage
+	if complete {
+		s.usage = nil
+	}
+	if usage == nil || s.model.provider == "" || s.model.model == "" {
 		return
 	}
 
 	total := s.totals[s.model]
-	for i, value := range s.usage.tokens {
+	for i, value := range usage.tokens {
 		total.tokens[i] += value
 	}
-	total.cost += s.usage.cost
-	total.known = total.known || s.usage.known
+	total.cost += usage.cost
+	total.known = total.known || usage.known
 	if complete {
 		if s.totals == nil {
 			s.totals = make(map[modelKey]usageCounter)
 		}
 		s.totals[s.model] = total
+	}
+	if raw == nil {
+		return
 	}
 	snapshot := protocol.UsageSnapshot{
 		Provider:         s.redactor.RedactString(s.model.provider),

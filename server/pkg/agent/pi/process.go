@@ -82,7 +82,7 @@ func startProcess(ctx context.Context, binary string, args, env []string, workDi
 		close(exited)
 		<-terminated
 
-		stdout.flushDeltas()
+		stdout.finish()
 		s.result = stdout.result(waitErr, ctxErr, stderr.finish())
 		if s.result.Outcome == "failed" {
 			stdout.emit("error", map[string]string{"message": s.result.FailureMessage})

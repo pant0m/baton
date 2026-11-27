@@ -58,7 +58,7 @@ export default function (pi: ExtensionAPI) {
       project_id: Type.Optional(Type.String()),
       parent_id: Type.Optional(Type.String()),
       q: Type.Optional(Type.String()),
-      limit: Type.Optional(Type.Integer({ minimum: 1 })),
+      limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 200 })),
     }),
     execute: (_id, params, signal) => {
       const query = new URLSearchParams();

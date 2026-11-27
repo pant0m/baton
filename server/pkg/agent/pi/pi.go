@@ -8,12 +8,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"time"
 
 	"baton/server/pkg/agent"
-	"baton/server/pkg/protocol"
 )
 
 const maxPromptBytes = 1 << 20
@@ -72,17 +70,10 @@ func (a Adapter) Probe(ctx context.Context) (agent.ProbeInfo, error) {
 	return info, nil
 }
 
-var toolList = regexp.MustCompile(`^[+-]?[a-zA-Z0-9_*?][a-zA-Z0-9_.*?:-]*(,[+-]?[a-zA-Z0-9_*?][a-zA-Z0-9_.*?:-]*)*$`)
-
 func ValidateCustomArgs(args []string) error {
-	for i := 0; i < len(args); i++ {
-		switch args[i] {
+	for i, arg := range args {
+		switch arg {
 		case "--offline", "--verbose", "--no-context-files":
-		case "--tools", "--exclude-tools":
-			if i+1 == len(args) || !toolList.MatchString(args[i+1]) {
-				return fmt.Errorf("invalid args: %s requires a comma-separated tool list", args[i])
-			}
-			i++
 		default:
 			return fmt.Errorf("invalid args: custom argument at index %d is not allowed", i)
 		}
@@ -107,23 +98,9 @@ func (a Adapter) Start(ctx context.Context, opts agent.RunOptions) (agent.Sessio
 	if err != nil {
 		return nil, err
 	}
+	dir, cleanup, mcpSecrets, err := a.PrepareRunEnv(opts)
 	secrets = append(secrets, opts.BatonEnv.RunToken)
-	for _, layer := range [][]protocol.MCPServerConfig{opts.WorkspaceMCP, opts.AgentPrivateMCP} {
-		for _, server := range layer {
-			for _, value := range server.Env {
-				secrets = append(secrets, value)
-			}
-			for _, value := range server.Headers {
-				secrets = append(secrets, value)
-				if scheme, credential, ok := strings.Cut(value, " "); ok &&
-					(strings.EqualFold(scheme, "Bearer") || strings.EqualFold(scheme, "Basic")) {
-					secrets = append(secrets, strings.TrimSpace(credential))
-				}
-			}
-		}
-	}
-	redactor := agent.NewRedactor(secrets...)
-	dir, cleanup, err := a.PrepareRunEnv(opts)
+	redactor := agent.NewRedactor(append(secrets, mcpSecrets...)...)
 	if err != nil {
 		return nil, errors.New(redactor.RedactString(err.Error()))
 	}

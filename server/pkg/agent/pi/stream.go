@@ -54,12 +54,6 @@ type messageUpdate struct {
 	ContentIndex int    `json:"contentIndex"`
 }
 
-type deltaStream struct {
-	kind  string
-	event messageUpdate
-	tail  *agent.StreamRedactor
-}
-
 type stream struct {
 	ctx      context.Context
 	session  *session
@@ -67,15 +61,17 @@ type stream struct {
 	line     []byte
 	discard  bool
 
-	deltas  []deltaStream
-	id      string
-	final   *assistant
-	settled bool
-	aborted bool
-	model   modelKey
-	usage   *usageCounter
-	totals  map[modelKey]usageCounter
-	seq     int64
+	deltas      *agent.StreamRedactor
+	responses   int
+	turnPending bool
+	id          string
+	final       *assistant
+	settled     bool
+	aborted     bool
+	model       modelKey
+	usage       *usageCounter
+	totals      map[modelKey]usageCounter
+	seq         int64
 }
 
 // Write accepts arbitrary pipe chunks and only frames on LF. Discard an
@@ -116,11 +112,21 @@ func (s *stream) readRecord(line []byte) {
 			s.id = id
 			send(s.ctx, s.session.ids, id)
 		}
+	case "agent_start":
+		s.resetResponse()
+		s.responses, s.turnPending = 0, false
+	case "turn_start":
+		s.resetResponse()
+		s.responses++
+		s.turnPending = true
 	case "message_start":
 		if m := r.Message; m != nil && m.Role == "assistant" {
-			s.flushDeltas()
+			s.resetResponse()
+			if !s.turnPending {
+				s.responses++
+			}
+			s.turnPending = false
 			s.model = modelKey{m.Provider, m.Model}
-			s.usage = nil
 		}
 	case "message_update":
 		s.observe(r.Usage, false)
@@ -131,25 +137,37 @@ func (s *stream) readRecord(line []byte) {
 		if m := r.Message; m != nil && m.Role == "assistant" {
 			s.flushDeltas()
 			s.final = m
-			s.model = modelKey{m.Provider, m.Model}
+			s.responses = max(1, s.responses)
+			s.turnPending = false
+			if s.model.provider == "" || s.model.model == "" {
+				s.model = modelKey{m.Provider, m.Model}
+			}
 			s.observe(m.Usage, true)
-			s.model, s.usage = modelKey{}, nil
+			s.model = modelKey{}
 			s.emitRecord("message", line)
 		}
 	case "tool_execution_start", "tool_execution_update", "tool_execution_end":
 		s.emitRecord("tool_"+strings.TrimPrefix(r.Type, "tool_execution_"), line)
 	case "agent_end":
-		s.flushDeltas()
-		for i := len(r.Messages) - 1; i >= 0; i-- {
-			if r.Messages[i].Role == "assistant" {
-				s.final = &r.Messages[i]
-				break
+		if r.WillRetry {
+			s.resetResponse()
+			s.responses, s.turnPending = 0, false
+		} else if s.final == nil {
+			// The aggregate contains all assistant responses from this attempt.
+			// Its last assistant must belong to the current response.
+			count, last := 0, (*assistant)(nil)
+			for i := range r.Messages {
+				if r.Messages[i].Role == "assistant" {
+					count++
+					last = &r.Messages[i]
+				}
+			}
+			if count >= s.responses {
+				s.final = last
 			}
 		}
+		s.finish()
 		s.emit("status", map[string]any{"type": r.Type, "willRetry": r.WillRetry})
-		if r.WillRetry {
-			s.final = nil
-		}
 	case "agent_settled":
 		s.settled, s.aborted = true, r.Aborted
 		s.emit("status", map[string]any{"type": r.Type, "aborted": r.Aborted})
@@ -166,33 +184,35 @@ func (s *stream) update(update messageUpdate) {
 	default:
 		return // Completed text and tool calls are emitted with message_end.
 	}
-	index := 0
-	for ; index < len(s.deltas); index++ {
-		if d := s.deltas[index]; d.event.Type == update.Type && d.event.ContentIndex == update.ContentIndex {
-			break
-		}
+	if s.deltas == nil {
+		s.deltas = s.redactor.Stream()
 	}
-	raw := update.Delta
-	if index == len(s.deltas) {
-		update.Delta = ""
-		s.deltas = append(s.deltas, deltaStream{kind: kind, event: update, tail: s.redactor.Stream()})
-	}
-	d := &s.deltas[index]
-	s.emitDelta(*d, d.tail.Write(raw))
+	delta := update.Delta
+	update.Delta = ""
+	s.deltas.WritePart(delta, func(text string) {
+		public := update
+		public.Delta = text
+		s.emit(kind, map[string]any{"type": "message_update", "assistantMessageEvent": public})
+	})
 }
 
 func (s *stream) flushDeltas() {
-	for _, d := range s.deltas {
-		s.emitDelta(d, d.tail.Flush())
+	if s.deltas != nil {
+		s.deltas.FlushParts()
+		s.deltas = nil
 	}
-	s.deltas = s.deltas[:0]
 }
 
-func (s *stream) emitDelta(d deltaStream, text string) {
-	if text != "" {
-		d.event.Delta = text
-		s.emit(d.kind, map[string]any{"type": "message_update", "assistantMessageEvent": d.event})
-	}
+func (s *stream) finish() {
+	s.flushDeltas()
+	s.observe(nil, true)
+}
+
+func (s *stream) resetResponse() {
+	s.finish()
+	s.model = modelKey{}
+	s.final = nil
+	s.settled, s.aborted = false, false
 }
 
 func send[T any](ctx context.Context, ch chan<- T, item T) {
@@ -210,11 +230,53 @@ func (s *stream) emit(kind string, value any) {
 }
 
 func (s *stream) emitRecord(kind string, line []byte) {
-	var value any
+	var value map[string]any
 	decoder := json.NewDecoder(bytes.NewReader(line))
 	decoder.UseNumber()
-	if decoder.Decode(&value) == nil {
-		s.emit(kind, s.redactValue(value))
+	if decoder.Decode(&value) != nil {
+		return
+	}
+	switch kind {
+	case "tool_update":
+		// Tool update payloads have no common append or replacement semantics.
+		progress := map[string]any{"partial": true}
+		for _, key := range []string{"type", "toolCallId", "toolName", "args"} {
+			if field, ok := value[key]; ok {
+				progress[key] = field
+			}
+		}
+		value = progress
+	case "tool_end":
+		result, _ := value["result"].(map[string]any)
+		s.redactContent(result)
+	case "message":
+		message, _ := value["message"].(map[string]any)
+		s.redactContent(message)
+	}
+	s.emit(kind, s.redactValue(value))
+}
+
+func (s *stream) redactContent(record map[string]any) {
+	blocks, _ := record["content"].([]any)
+	type contentField struct {
+		block map[string]any
+		key   string
+	}
+	var parts []string
+	var fields []contentField
+	for _, raw := range blocks {
+		block, _ := raw.(map[string]any)
+		kind, _ := block["type"].(string)
+		if kind != "text" && kind != "thinking" {
+			continue
+		}
+		if text, ok := block[kind].(string); ok {
+			parts = append(parts, text)
+			fields = append(fields, contentField{block, kind})
+		}
+	}
+	for i, text := range s.redactor.RedactParts(parts) {
+		fields[i].block[fields[i].key] = text
 	}
 }
 
