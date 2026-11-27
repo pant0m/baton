@@ -2,7 +2,7 @@ import {
   getCurrentWorkspaceId, workKeys, type BrowseDirsResponse, type Runtime,
 } from "@baton/core";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Button, Callout, Dialog, Field, Input, Select } from "@baton/ui";
+import { Button, Callout, Dialog, DialogBody, DialogFooter, DialogForm, Field, Input, Select } from "@baton/ui";
 import { useId, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { errorMessage } from "../error-message";
 import { format, t } from "../i18n";
@@ -114,8 +114,10 @@ export function LocalDirPickerDialog({ projectId, onClose }: { projectId: string
     });
   }
 
-  return <Dialog title={t("projectAddLocalDirectory")} busy={add.isPending} onClose={onClose}>
-    <form className="grid min-w-0 gap-4" onSubmit={submit}>
+  return <Dialog title={t("projectAddLocalDirectory")} size="lg" busy={add.isPending} onClose={onClose}>
+    <DialogForm onSubmit={submit}>
+      <DialogBody>
+        <div className="grid min-w-0 gap-4">
       <LoadFeedback queries={[query]} />
       {query.data && machines.size === 0 && <div className="grid gap-1 text-muted">
         <p>{t("projectNoOnlineMachines")}</p>
@@ -164,7 +166,7 @@ export function LocalDirPickerDialog({ projectId, onClose }: { projectId: string
         {directory.parentPath && directory.parentPath !== directory.currentPath &&
           <Button variant="ghost" className="justify-self-start" disabled={add.isPending}
             onClick={() => { void browse(machine, directory.parentPath); }}>{t("projectDirectoryParent")}</Button>}
-        {directory.entries.length > 0 ? <ul className="max-h-52 overflow-y-auto divide-y divide-divider rounded-control border border-divider">
+        {directory.entries.length > 0 ? <ul className="max-h-44 overflow-y-auto divide-y divide-divider rounded-control border border-divider">
           {directory.entries.map(entry => <li key={entry.path}>
             <Button variant="ghost" className="w-full justify-start text-start wrap-anywhere" disabled={add.isPending}
               onClick={() => { void browse(machine, entry.path); }}>{entry.name}</Button>
@@ -200,10 +202,12 @@ export function LocalDirPickerDialog({ projectId, onClose }: { projectId: string
         </fieldset>
       </div>}
       {add.isError && <Callout tone="warning" role="alert">{errorMessage(add.error)}</Callout>}
-      <div className="flex flex-wrap gap-2">
+        </div>
+      </DialogBody>
+      <DialogFooter>
         <Button type="submit" disabled={!canSave} loading={add.isPending}>{t("projectChooseCurrentDirectory")}</Button>
         <Button variant="ghost" disabled={add.isPending} onClick={onClose}>{t("cancel")}</Button>
-      </div>
-    </form>
+      </DialogFooter>
+    </DialogForm>
   </Dialog>;
 }

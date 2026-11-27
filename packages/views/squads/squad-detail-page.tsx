@@ -132,7 +132,7 @@ function SquadDetail({ squad, agents, members, membersTruncated, runtimes }: {
         </Callout>
       )}
 
-      <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.25fr)] lg:items-start">
+      <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.25fr)]">
         <section className="grid gap-3 rounded-panel border border-divider bg-surface p-5 shadow-(--shadow-card)">
           <h2 className="text-heading font-semibold">{tSquads("squadOverviewHeading")}</h2>
           <SquadModeDiagram mode={squad.mode} />

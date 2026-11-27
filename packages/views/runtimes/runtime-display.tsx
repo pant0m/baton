@@ -1,6 +1,6 @@
 import { runtimesQueryOptions } from "@baton/core";
 import { useQuery } from "@tanstack/react-query";
-import { Badge } from "@baton/ui";
+import { Badge, StatusDot } from "@baton/ui";
 import { t } from "../i18n";
 import { useWorkspace } from "../layout/workspace-guard";
 import { useApi } from "../platform/api-context";
@@ -18,7 +18,12 @@ export function runtimeStatusLabel(online: boolean) {
 }
 
 export function RuntimeStatus({ online }: { online: boolean }) {
-  return <Badge>{runtimeStatusLabel(online)}</Badge>;
+  return (
+    <Badge tone={online ? "success" : "neutral"}>
+      <StatusDot tone={online ? "online" : "offline"} />
+      {runtimeStatusLabel(online)}
+    </Badge>
+  );
 }
 
 export function RuntimeTimestamp({ value }: { value: string }) {
