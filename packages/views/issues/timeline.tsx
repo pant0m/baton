@@ -1,9 +1,11 @@
 import {
   activitiesQueryOptions, commentsQueryOptions, issueQueryOptions,
-  type Activity, type Agent, type Actor, type Member, type ProjectListItem, type Status,
+  type Activity, type Agent, type Actor, type Member, type ProjectListItem, type RunList, type Status,
 } from "@baton/core";
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { useId } from "react";
+import { agentName } from "../agents/actor-options";
+import { RunLogsLink, RunStatusBadge, runTriggerLabel } from "../runs/run-display";
 import { format, t } from "../i18n";
 import { useWorkspace } from "../layout/workspace-guard";
 import { useApi } from "../platform/api-context";
@@ -27,6 +29,7 @@ function activityMessage(activity: Activity, { members, membersReady, membersTru
     case "description_changed": return format(t("issueActivityDescription"), { actor });
     case "status_changed": {
       const { from, to, handoff, reason } = activity.details;
+      if (reason === "run_failed") return format(t("runFailedRollback"), { to: status(to) });
       const reasons = {
         workflow_switch: t("issueStatusFromWorkflowSwitch"),
         workflow_step_removed: t("issueStatusFromStepRemoval"),
@@ -74,14 +77,14 @@ function ActivityLine({ activity, count, names }: { activity: Activity; count: n
   </div>;
 }
 
-export function Timeline({ issueId, apiBase, ...names }: Names & { issueId: string; apiBase: string }) {
+export function Timeline({ issueId, apiBase, runs, ...names }: Names & { issueId: string; apiBase: string; runs?: RunList }) {
   const api = useApi();
-  const { id } = useWorkspace();
+  const { id, slug } = useWorkspace();
   const heading = useId();
   const comments = useQuery(commentsQueryOptions(api, id, issueId));
   const activities = useQuery(activitiesQueryOptions(api, id, issueId));
   const timeline = buildTimeline(comments.data ?? { comments: [], truncated: false },
-    activities.data ?? { activities: [], truncated: false });
+    activities.data ?? { activities: [], truncated: false }, runs);
   const context = { issueId, apiBase, members: names.members, membersReady: names.membersReady,
     membersTruncated: names.membersTruncated, agents: names.agents };
   return <section aria-labelledby={heading} className="grid min-w-0 gap-4 border-t border-divider pt-5">
@@ -92,6 +95,15 @@ export function Timeline({ issueId, apiBase, ...names }: Names & { issueId: stri
       {timeline.rows.map(row => {
         if (row.kind === "thread") return <li key={`thread-${row.id}`} className="py-3"><CommentThread {...context}
           root={row.root} replies={row.replies} /></li>;
+        if (row.kind === "run") return <li key={`run-${row.run.id}`} className="flex flex-wrap items-center justify-between gap-2 py-3 text-caption">
+          <div className="flex flex-wrap items-center gap-2">
+            <RunStatusBadge status={row.run.status} />
+            <span>{agentName(row.run.agentId, names.agents)}</span>
+            <span className="text-muted">{runTriggerLabel(row.run.triggerKind)}</span>
+            <RunLogsLink slug={slug} id={row.run.id} />
+          </div>
+          <span className="text-muted"><IssueTime value={row.run.createdAt} /></span>
+        </li>;
         if (row.kind === "activity") return <li key={`activity-${row.activity.id}`} className="py-3">
           <ActivityLine activity={row.activity} count={row.count} names={names} /></li>;
         return <li key={`updates-${row.id}`} className="py-3">

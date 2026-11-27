@@ -43,15 +43,16 @@ export function failure(code: string, status = 409, extras = {}) {
   return Response.json({ error: { code, message: code, ...extras } }, { status });
 }
 
-export function mountSettings(children: ReactNode, respond: (path: string, method: string, body: unknown) => Response | Promise<Response>,
+export function mountSettings(children: ReactNode, respond: (path: string, method: string, body: unknown, search: URLSearchParams) => Response | Promise<Response>,
   role: Workspace["role"] = "owner") {
   const writes: { path: string; method: string; body: unknown }[] = [];
   const fetch = vi.fn<typeof globalThis.fetch>(async (url, options) => {
-    const path = new URL(String(url)).pathname;
+    const requestUrl = new URL(String(url));
+    const path = requestUrl.pathname;
     const method = options?.method ?? "GET";
     const body: unknown = typeof options?.body === "string" ? JSON.parse(options.body) : undefined;
     if (method !== "GET") writes.push({ path, method, body });
-    return respond(path, method, body);
+    return respond(path, method, body, requestUrl.searchParams);
   });
   const api = createApiClient({ baseUrl: "https://baton.test", fetch, getWorkspaceId: () => workspace.id });
   const cachedMe: Me = { ...me, workspaces: [{ ...workspace, role }] };

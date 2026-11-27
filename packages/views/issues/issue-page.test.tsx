@@ -59,7 +59,7 @@ function mount(options: {
   comments?: ReturnType<typeof comment>[];
   projectUnavailable?: boolean;
   refuseParent?: string;
-  respond?: (write: Write) => Response | Promise<Response> | undefined;
+  respond?: (write: Write, search: URLSearchParams) => Response | Promise<Response> | undefined;
 } = {}) {
   const ref = options.ref ?? parent.identifier;
   const writes: Write[] = [];
@@ -67,12 +67,13 @@ function mount(options: {
   let comments = options.comments ?? [comment()];
   let pins: object[] = [];
   const fetch = vi.fn<typeof globalThis.fetch>(async (input, init) => {
-    const path = new URL(String(input)).pathname;
+    const url = new URL(String(input));
+    const path = url.pathname;
     const method = init?.method ?? "GET";
     const body: unknown = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
     const req = { path, method, body };
     if (method !== "GET") writes.push(req);
-    const overridden = options.respond?.(req);
+    const overridden = options.respond?.(req, url.searchParams);
     if (overridden) return overridden;
     if (path === "/api/agents") return Response.json({ agents: [] });
     if (path === "/api/members") return Response.json({ members: [
@@ -99,6 +100,7 @@ function mount(options: {
       }
       return Response.json(record);
     }
+    if (path === endpoint + "/runs") return Response.json({ runs: [], next_cursor: null });
     if (path === endpoint + "/children") return Response.json({ issues: [issue(13, "done")] }, { headers: { "X-Baton-Truncated": "true" } });
     if (path === endpoint + "/comments") {
       if (method === "POST" && body && typeof body === "object") {
@@ -807,4 +809,53 @@ test("issue details show historical agents and let users replace an archived ass
     { path: endpoint, method: "PATCH", body: { assignee: activeActor } },
   ]));
   await waitFor(() => expect(within(picker).queryByRole("option", { name: archivedLabel })).toBeNull());
+});
+
+test("issue run history pins active runs, loads older pages and interleaves them in the timeline", async () => {
+  const at = (seconds: string) => `2026-11-27T00:00:${seconds}Z`;
+  const run = (id: string, status: string, created_at: string) => ({
+    id, status, created_at, updated_at: created_at, workspace_id: workspace.id, agent_id: archivedAgent.id,
+    issue_id: parent.id, runtime_id: null, trigger_kind: "assign", triggered_by_type: "member", triggered_by_id: aliceId,
+    attempt: 1, retry_of_run_id: null, failure_kind: "", failure_message: "", claimed_at: null, started_at: null,
+    finished_at: null, last_heartbeat_at: null,
+  });
+  let running = run("active", "running", at("55"));
+  const failed = { ...run("failed", "failed", at("57")), failure_message: "Lost connection" };
+  const older = run("older", "completed", at("54"));
+  const { writes } = mount({
+    comments: [{ ...comment({ body: "Discussion between runs" }), created_at: at("56") }],
+    respond: ({ path, method }, search) => {
+      if (path === "/api/agents") return Response.json({ agents: [archivedAgent] });
+      if (path === endpoint + "/runs") return Response.json(search.get("cursor") === "older cursor"
+        ? { runs: [older], next_cursor: null } : { runs: [failed, running], next_cursor: "older cursor" });
+      if (path === "/api/runs/active/cancel" && method === "POST") {
+        running = { ...running, status: "cancelled" };
+        return Response.json(running);
+      }
+      if (path === endpoint + "/activities") return Response.json({ activities: [{
+        id: "12345678-dddd-4ddd-addd-123456789abc", issue_id: parent.id, action: "status_changed", actor,
+        created_at: at("58"), details: { from: "doing", to: "todo", reason: "run_failed" },
+      }] });
+    },
+  });
+  const history = within(await screen.findByRole("region", { name: t("runHistory") }));
+  const runLinks = () => history.getAllByRole("link").map(link => link.getAttribute("href"));
+  await history.findByText("Lost connection");
+  expect(runLinks()).toEqual(["/acme-inc/runs/active", "/acme-inc/runs/failed"]);
+  expect(await history.findAllByText(format(t("agentArchivedName"), { name: archivedAgent.name }))).toHaveLength(2);
+  click(t("issueLoadMore"));
+  await waitFor(() => expect(runLinks()).toEqual(["/acme-inc/runs/active", "/acme-inc/runs/failed", "/acme-inc/runs/older"]));
+  const timeline = within(screen.getByRole("region", { name: t("issueActivityHeading") }));
+  expect(timeline.getAllByRole("link", { name: t("runViewLogs") }).map(link => link.getAttribute("href"))).toEqual([
+    "/acme-inc/runs/older", "/acme-inc/runs/active", "/acme-inc/runs/failed",
+  ]);
+  const discussion = timeline.getByText("Discussion between runs");
+  const [, activeLink, failedLink] = timeline.getAllByRole("link", { name: t("runViewLogs") });
+  expect(activeLink?.compareDocumentPosition(discussion)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  expect(failedLink?.compareDocumentPosition(discussion)).toBe(Node.DOCUMENT_POSITION_PRECEDING);
+  expect(timeline.getByText(format(t("runFailedRollback"), { to: t("statusTodo") }))).toBeTruthy();
+  click(t("runStop"));
+  await waitFor(() => expect(history.queryByRole("button", { name: t("runStop") })).toBeNull());
+  expect(writes.map(write => write.path)).toEqual(["/api/runs/active/cancel"]);
+  expect(runLinks()).toEqual(["/acme-inc/runs/failed", "/acme-inc/runs/active", "/acme-inc/runs/older"]);
 });

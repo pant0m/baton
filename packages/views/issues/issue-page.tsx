@@ -1,12 +1,12 @@
 "use client";
 
 import {
-  ApiError, issueQueryOptions, membersQueryOptions, paths, pinsQueryOptions, projectsQueryOptions, statusesQueryOptions,
+  ApiError, issueQueryOptions, issueRunsQueryOptions, membersQueryOptions, paths, pinsQueryOptions, projectsQueryOptions, statusesQueryOptions,
   useCreatePinMutation, useDeleteIssueMutation, useDeletePinMutation, useUpdateIssueMutation, workKeys,
-  type IssueDetail, type UpdateIssueInput,
+  type IssueDetail, type Run, type RunList, type UpdateIssueInput,
 } from "@baton/core";
 import { Button, Callout, ConfirmDialog } from "@baton/ui";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { useWorkspaceAgents } from "../agents/actor-options";
 import { errorMessage } from "../error-message";
@@ -15,6 +15,7 @@ import { useAuth } from "../layout/auth-guard";
 import { useWorkspace } from "../layout/workspace-guard";
 import { useApi } from "../platform/api-context";
 import { NavigationLink, useNavigation } from "../platform/navigation";
+import { RunListSection } from "../runs/run-list-section";
 import { LoadFeedback } from "../settings/settings-controls";
 import { DescriptionEditor } from "./description-editor";
 import { actorLabel } from "./issue-display";
@@ -71,6 +72,32 @@ function IssueActions({ issue, onDeleting, onDeleted }: {
   </div>;
 }
 
+function useIssueRunHistory(issueId: string) {
+  const api = useApi();
+  const { id } = useWorkspace();
+  const first = useQuery(issueRunsQueryOptions(api, id, issueId));
+  const [cursors, setCursors] = useState<string[]>([]);
+  const pages = useQueries({ queries: cursors.map(cursor => issueRunsQueryOptions(api, id, issueId, { cursor })) });
+  const rows = new Map<string, Run>(first.data?.runs.map(run => [run.id, run]));
+  let nextCursor = first.data?.nextCursor;
+  let loaded = 0;
+  for (const [index, page] of pages.entries()) {
+    if (cursors[index] !== nextCursor || !page.data) break;
+    for (const run of page.data.runs) {
+      if (!rows.has(run.id)) rows.set(run.id, run);
+    }
+    nextCursor = page.data.nextCursor;
+    loaded++;
+  }
+  // If a refresh changes the cursor, continue from the new chain.
+  const next = nextCursor && cursors[loaded] === nextCursor ? pages[loaded] : undefined;
+  const runs: RunList | undefined = first.data && { runs: [...rows.values()], nextCursor };
+  return {
+    runs, first, next,
+    loadMore: nextCursor && !next ? () => setCursors([...cursors.slice(0, loaded), nextCursor]) : undefined,
+  };
+}
+
 function IssueDetailView({ issue, routeRef, apiBase, onDeleting, onDeleted }: {
   issue: IssueDetail; routeRef: string; apiBase: string;
   onDeleting: (value: boolean) => void; onDeleted: () => void;
@@ -83,6 +110,7 @@ function IssueDetailView({ issue, routeRef, apiBase, onDeleting, onDeleted }: {
   const agentQuery = useWorkspaceAgents();
   const agents = agentQuery.data?.agents;
   const projects = useQuery(projectsQueryOptions(api, id));
+  const history = useIssueRunHistory(issue.id);
   const references = {
     statuses: statuses.data?.statuses ?? [],
     members: members.data?.members ?? [],
@@ -142,7 +170,9 @@ function IssueDetailView({ issue, routeRef, apiBase, onDeleting, onDeleted }: {
               descriptionAttachmentIds: [...new Set([...retained, ...uploaded])] };
           })} />
         <SubIssues issue={issue} {...references} />
-        <Timeline issueId={issue.id} apiBase={apiBase} membersReady={!!members.data} {...references} />
+        <RunListSection slug={slug} runs={history.runs} agents={agents} loadMore={history.loadMore}
+          feedback={<LoadFeedback queries={[history.first, ...(history.next ? [history.next] : [])]} />} />
+        <Timeline issueId={issue.id} apiBase={apiBase} membersReady={!!members.data} runs={history.runs} {...references} />
       </div>
       <IssueSidebar issue={issue} {...references} save={save} apiBase={apiBase}
         membersReady={!!members.data} projectsReady={!!projects.data}

@@ -1,10 +1,10 @@
-import type { Activity, ActivityList, Comment, CommentList } from "@baton/core";
+import type { Activity, ActivityList, Comment, CommentList, Run, RunList } from "@baton/core";
 
 type Thread = { kind: "thread"; id: string; root: Comment | undefined; replies: Comment[] };
 type ActivityRow = { kind: "activity"; activity: Activity; count: number };
 type UpdateRun = { kind: "updates"; id: string; rows: ActivityRow[] };
 type Entry = { id: string; createdAt: string };
-type TimelineRow = Thread | ActivityRow | UpdateRun;
+type TimelineRow = Thread | ActivityRow | UpdateRun | { kind: "run"; run: Run };
 
 function order(a: string, b: string) {
   return a < b ? -1 : Number(a > b);
@@ -46,7 +46,8 @@ function appendActivity(rows: ActivityRow[] | TimelineRow[], activity: Activity)
   const previous = rows.at(-1);
   if (previous?.kind === "activity") {
     const first = previous.activity;
-    if (first.action === activity.action && first.actor.id === activity.actor.id && first.actor.type === activity.actor.type &&
+    if (!(first.action === "status_changed" && first.details.reason === "run_failed") &&
+      first.action === activity.action && first.actor.id === activity.actor.id && first.actor.type === activity.actor.type &&
       (first.action !== "unknown" || (activity.action === "unknown" && first.raw.action === activity.raw.action)) &&
       withinFoldWindow(first.createdAt, activity.createdAt)) {
       previous.activity = foldedActivity(first, activity);
@@ -57,7 +58,7 @@ function appendActivity(rows: ActivityRow[] | TimelineRow[], activity: Activity)
   rows.push({ kind: "activity", activity, count: 1 });
 }
 
-export function buildTimeline(comments: CommentList, activities: ActivityList): { rows: TimelineRow[]; truncated: boolean } {
+export function buildTimeline(comments: CommentList, activities: ActivityList, runs?: RunList): { rows: TimelineRow[]; truncated: boolean } {
   const threads = new Map<string, Thread>();
   const orderedComments = [...comments.comments].sort(compare);
   const lastComment = orderedComments.at(-1);
@@ -70,7 +71,7 @@ export function buildTimeline(comments: CommentList, activities: ActivityList): 
     threads.set(id, thread);
   }
 
-  const entries: (Entry & { activity?: Activity; thread?: Thread })[] =
+  const entries: (Entry & { activity?: Activity; thread?: Thread; run?: Run })[] =
     activities.activities.map(activity => ({ id: activity.id, createdAt: activity.createdAt, activity }));
   for (const thread of threads.values()) {
     const anchor = thread.root ?? thread.replies[0];
@@ -78,17 +79,25 @@ export function buildTimeline(comments: CommentList, activities: ActivityList): 
     entries.push({ id: anchor.id, createdAt: anchor.createdAt, thread });
   }
 
+  for (const run of runs?.runs ?? []) entries.push({ id: run.id, createdAt: run.createdAt, run });
+
   entries.sort(compare);
   const rows: TimelineRow[] = [];
   let run: ActivityRow[] = [];
   for (const entry of entries) {
     if (entry.activity) {
-      if (lastComment && compare(entry, lastComment) < 0) {
+      if (entry.activity.action === "status_changed" && entry.activity.details.reason === "run_failed") {
+        run = [];
+        rows.push({ kind: "activity", activity: entry.activity, count: 1 });
+      } else if (lastComment && compare(entry, lastComment) < 0) {
         if (run.length === 0) rows.push({ kind: "updates", id: entry.id, rows: run });
         appendActivity(run, entry.activity);
       } else {
         appendActivity(rows, entry.activity);
       }
+    } else if (entry.run) {
+      run = [];
+      rows.push({ kind: "run", run: entry.run });
     } else if (entry.thread) {
       run = [];
       rows.push(entry.thread);

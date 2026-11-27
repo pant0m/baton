@@ -4,7 +4,8 @@ const statuses = z.enum(["queued", "claimed", "running", "completed", "failed", 
 const timestamp = z.iso.datetime({ offset: true });
 const sequence = z.int().nonnegative();
 
-export const RunStatusSchema = z.string().transform(status => statuses.safeParse(status).data ?? "unknown");
+export const RunStatusSchema = z.string().transform((status): z.infer<typeof statuses> | "unknown" =>
+  statuses.safeParse(status).data ?? "unknown");
 
 export const RunSchema = z.object({
   id: z.string(),

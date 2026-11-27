@@ -64,7 +64,7 @@ test("the latest reply marks the collapse boundary with sub-millisecond precisio
       withinMillisecond("z", "2026-11-27T00:01:00.000200Z"),
     ], truncated: false,
   });
-  expect(rows.map(row => row.kind === "updates" ? row.id : row.kind === "activity" ? row.activity.id : row.id))
+  expect(rows.map(row => row.kind === "activity" ? row.activity.id : row.kind === "run" ? row.run.id : row.id))
     .toEqual(["root", "z", "a"]);
   expect(rows.map(row => row.kind)).toEqual(["thread", "updates", "activity"]);
 });

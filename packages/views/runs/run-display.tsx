@@ -1,0 +1,56 @@
+import { paths, useCancelRunMutation, type Run, type RunStatus } from "@baton/core";
+import { Badge, Button, Callout } from "@baton/ui";
+import { errorMessage } from "../error-message";
+import { format, t } from "../i18n";
+import { useWorkspace } from "../layout/workspace-guard";
+import { useApi } from "../platform/api-context";
+import { NavigationLink } from "../platform/navigation";
+
+const statusLabels = {
+  queued: "runQueued", claimed: "runClaimed", running: "runRunning", completed: "runCompleted",
+  failed: "runFailed", cancelled: "runCancelled", unknown: "runUnknown",
+} as const;
+
+export function isActiveRun(status: RunStatus) {
+  return status === "queued" || status === "claimed" || status === "running";
+}
+
+export function RunStatusBadge({ status }: { status: RunStatus }) {
+  return <Badge>{t(statusLabels[status])}</Badge>;
+}
+
+export function runTriggerLabel(kind: string) {
+  switch (kind) {
+    case "assign": return t("runTriggerAssignment");
+    case "retry": return t("runTriggerRetry");
+    default: return t("runUnknown");
+  }
+}
+
+export function formatRunDuration(milliseconds: number) {
+  if (milliseconds < 1_000) return format(t("runMilliseconds"), { value: Math.round(milliseconds) });
+  if (milliseconds < 60_000) {
+    return format(t("runSeconds"), { value: Number((milliseconds / 1_000).toFixed(1)) });
+  }
+  const seconds = Math.floor(milliseconds / 1_000);
+  return format(t("runMinutesSeconds"), { minutes: Math.floor(seconds / 60), seconds: seconds % 60 });
+}
+
+export function formatRunCost(costUsd: number | null) {
+  return costUsd === null ? t("runUnknown") : `$${costUsd.toFixed(4)}`;
+}
+
+export function RunLogsLink({ slug, id }: { slug: string; id: string }) {
+  return <NavigationLink href={paths.run(slug, id)}>{t("runViewLogs")}</NavigationLink>;
+}
+
+export function RunStopButton({ run }: { run: Run }) {
+  const api = useApi();
+  const { id } = useWorkspace();
+  const stop = useCancelRunMutation(api, id);
+  if (!isActiveRun(run.status)) return null;
+  return <div className="grid justify-items-start gap-2">
+    <Button variant="ghost" loading={stop.isPending} onClick={() => stop.mutate(run.id)}>{t("runStop")}</Button>
+    {stop.isError && <Callout tone="warning" role="alert">{errorMessage(stop.error)}</Callout>}
+  </div>;
+}
