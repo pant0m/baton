@@ -1,0 +1,302 @@
+import { existsSync } from "node:fs";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { expect, test, type Locator, type Page } from "@playwright/test";
+import { format, t } from "../packages/views/i18n";
+import { releasePi, withDaemon, type TestDaemon } from "./support/daemon";
+import { signalGroup } from "./support/env";
+import { webUrl } from "./support/ports";
+import { observeRealtime } from "./support/realtime";
+import { column, createIssue, issueLink, workspace } from "./support/work";
+
+type Run = { id: string; status: string; attempt: number; retry_of_run_id: string | null; failure_kind: string | null };
+type ButtonKey = Parameters<typeof t>[0];
+const button = (root: Page | Locator, key: ButtonKey) => root.getByRole("button", { name: t(key), exact: true });
+const dialog = (page: Page, key: ButtonKey) => page.getByRole("dialog", { name: t(key), exact: true });
+const field = (root: Page | Locator, key: ButtonKey) => root.getByLabel(t(key), { exact: true });
+const status = (page: Page) => field(page, "issueStatus");
+const agentName = "Release reviewer";
+const skillName = "release-check";
+const mcpName = "release_service";
+
+async function bindProject(page: Page, slug: string, daemon: TestDaemon) {
+  await page.goto(`/${slug}/runtimes`);
+  const runtime = page.getByRole("row").filter({ hasText: daemon.machineName });
+  await expect(runtime.getByRole("cell", { name: "pi 1.6.1", exact: true })).toBeVisible();
+  await expect(runtime.getByText(t("runtimeOnline"), { exact: true })).toBeVisible();
+
+  await page.getByRole("link", { name: t("projects"), exact: true }).click();
+  await button(page, "projectCreate").click();
+  await field(page.getByRole("dialog"), "projectName").fill("Release project");
+  await button(page.getByRole("dialog"), "projectCreateSubmit").click();
+  await expect(page.getByRole("heading", { name: "Release project", exact: true })).toBeVisible();
+  const projectId = new URL(page.url()).pathname.split("/").at(-1)!;
+  await button(page, "projectAddLocalDirectory").click();
+  const picker = dialog(page, "projectAddLocalDirectory");
+  await field(picker, "projectMachine").selectOption(daemon.runtimeId);
+  await picker.getByRole("button", { name: "example-project", exact: true }).click();
+  await expect(field(picker, "projectDirectoryManualPath")).toHaveValue(daemon.projectDir);
+  await button(picker, "projectChooseCurrentDirectory").click();
+  await expect(picker).toBeHidden();
+  await expect(page.getByText(daemon.projectDir, { exact: true })).toBeVisible();
+  return projectId;
+}
+
+async function generateAgent(page: Page, slug: string) {
+  await page.goto(`/${slug}/agents`);
+  await button(page, "agentGenerate").click();
+  const generation = dialog(page, "agentGenerate");
+  await field(generation, "agentGeneratePrompt").fill("Review releases for the team");
+  await button(generation, "agentGenerateDraft").click();
+  const draft = dialog(page, "agentReviewDraft");
+  await expect(field(draft, "agentName")).toHaveValue("Draft release reviewer");
+  await expect(field(draft, "agentDescription")).toHaveValue("Review releases for the team");
+  await expect(field(draft, "agentInstructions")).toHaveValue("Review changes and leave a progress comment.");
+  await field(draft, "agentName").fill(agentName);
+  await button(draft, "save").click();
+  await expect(page.getByRole("heading", { name: agentName, exact: true })).toBeVisible();
+  return page.url();
+}
+
+async function importSkill(page: Page, slug: string, projectDir: string, agentUrl: string) {
+  const folder = join(projectDir, skillName);
+  await mkdir(join(folder, "scripts"), { recursive: true });
+  await writeFile(join(folder, "SKILL.md"), "---\nname: release-check\ndescription: Check a release before review.\n---\nReview the release notes.\n");
+  await writeFile(join(folder, "scripts", "check.sh"), "#!/bin/sh\nexit 0\n");
+  await page.goto(`/${slug}/skills`);
+  for (const expectedStatus of [201, 409]) {
+    await button(page, "skillImport").click();
+    const upload = dialog(page, "skillImport");
+    await expect(upload.getByText(t("skillTrustNotice"), { exact: true })).toBeVisible();
+    await field(upload, "skillUploadFolder").setInputFiles(folder);
+    const submitted = page.waitForResponse(response =>
+      new URL(response.url()).pathname === "/api/skills/import/upload" && response.request().method() === "POST");
+    await button(upload, "skillImportSubmit").click();
+    expect((await submitted).status()).toBe(expectedStatus);
+    if (expectedStatus === 409) {
+      await expect(upload.getByRole("heading", { name: t("skillConflictTitle"), exact: true })).toBeVisible();
+      await button(upload, "skillConflictOverwrite").click();
+    }
+    await expect(upload).toBeHidden();
+    await expect(page.getByRole("link", { name: skillName, exact: true })).toBeVisible();
+  }
+
+  await page.goto(agentUrl);
+  await field(page, "agentBindSkill").selectOption({ label: skillName });
+  await button(page, "agentBindSkill").click();
+  await expect(page.getByRole("switch", {
+    name: format(t("bindingToggleNamed"), { name: skillName }), exact: true,
+  })).toBeChecked();
+}
+
+async function configureMcp(page: Page, slug: string, workspaceId: string, agentUrl: string) {
+  const secret = "Bearer e2e-write-only-header";
+  const url = "http://127.0.0.1:1/mcp";
+  await page.goto(`/${slug}/settings/mcp`);
+  await button(page, "mcpCreate").click();
+  const create = dialog(page, "mcpCreate");
+  await field(create, "mcpName").fill(mcpName);
+  await field(create, "mcpTransport").selectOption("http");
+  await field(create, "mcpUrl").fill(url);
+  await button(create, "mcpHeaderAdd").click();
+  await field(create, "mcpHeaderKey").fill("Authorization");
+  await field(create, "mcpHeaderValue").fill(secret);
+  await button(create, "save").click();
+  await expect(create).toBeHidden();
+  const editName = format(t("mcpEditNamed"), { name: mcpName });
+  await page.getByRole("button", { name: editName, exact: true }).click();
+  const edit = dialog(page, "mcpEdit");
+  await expect(field(edit, "mcpUrl")).toHaveValue("");
+  await expect(edit.getByText("Authorization", { exact: true })).toBeVisible();
+  await expect(edit.getByText(t("agentEnvConfigured"), { exact: true })).toBeVisible();
+  await expect(field(edit, "mcpHeaderValue")).toHaveCount(0);
+  await button(edit, "cancel").click();
+
+  const listed = await page.request.get("/api/mcp-servers", { headers: { "X-Workspace-ID": workspaceId } });
+  expect(listed.status()).toBe(200);
+  const body = await listed.text();
+  expect(body).toContain("Authorization");
+  expect(body).not.toContain(secret);
+  expect(body).not.toContain(url);
+
+  await page.goto(agentUrl);
+  await field(page, "agentAssignMCP").selectOption({ label: mcpName });
+  await button(page, "agentAssignMCP").click();
+  await expect(page.getByRole("switch", {
+    name: format(t("bindingToggleNamed"), { name: mcpName }), exact: true,
+  })).toBeChecked();
+}
+
+async function issueRuns(page: Page, workspaceId: string, issueId: string) {
+  const response = await page.request.get(`/api/issues/${issueId}/runs`, { headers: { "X-Workspace-ID": workspaceId } });
+  expect(response.status()).toBe(200);
+  return ((await response.json()) as { runs: Run[] }).runs;
+}
+
+async function waitForRun(page: Page, workspaceId: string, issueId: string, attempt: number, state: string) {
+  let matched: Run | undefined;
+  await expect.poll(async () => {
+    const runs = await issueRuns(page, workspaceId, issueId);
+    matched = runs.find(run => run.attempt === attempt);
+    return matched?.status;
+  }, { timeout: 15_000, message: `Attempt ${attempt} of issue ${issueId} reaches ${state}` }).toBe(state);
+  return matched!;
+}
+
+async function expectPiTerminated(daemon: TestDaemon, run: Run) {
+  const pid = Number(await readFile(join(daemon.markers, `${run.id}-pid`), "utf8"));
+  expect(pid).toBeGreaterThan(0);
+  await expect.poll(() => existsSync(join(daemon.markers, `${run.id}-terminated`))).toBe(true);
+  await expect.poll(() => signalGroup(pid, 0)).toBe(false);
+}
+
+function documentRequests(...pages: Page[]) {
+  const navigations: string[] = [];
+  for (const page of pages) {
+    page.on("request", request => {
+      if (request.isNavigationRequest() && request.frame() === page.mainFrame()) navigations.push(request.url());
+    });
+  }
+  return navigations;
+}
+
+test("agents collaborate and run on a real daemon", async ({ page, context }) => {
+  test.setTimeout(120_000);
+  await context.route(url => url.origin !== webUrl, route => route.abort());
+  const owner = await workspace(page);
+  const boardPath = `/${owner.slug}/issues`;
+
+  await withDaemon(page, owner.id, async daemon => {
+    const project = await test.step("See the online runtime and bind its local directory", () => bindProject(page, owner.slug, daemon));
+    const agentUrl = await test.step("Generate and edit an agent draft", () => generateAgent(page, owner.slug));
+    const assignee = `agent:${new URL(agentUrl).pathname.split("/").at(-1)!}`;
+
+    await test.step("Import and bind a skill after resolving a real name conflict", async () => {
+      await importSkill(page, owner.slug, daemon.projectDir, agentUrl);
+    });
+    await test.step("Assign shared MCP with a write-only header", () => configureMcp(page, owner.slug, owner.id, agentUrl));
+
+    await test.step("Move a backlog issue and observe logs, comment, and board status live", async () => {
+      await page.goto(boardPath);
+      const unrelated = "Unassigned issue";
+      await createIssue(page, unrelated, { assignee: "none" });
+      const title = "[e2e:collaborate] Review the release";
+      const issue = await createIssue(page, title, { status: "backlog", assignee, project });
+      expect(await issueRuns(page, owner.id, issue.id)).toEqual([]);
+      const issuePage = await context.newPage();
+      const issueSocket = await observeRealtime(issuePage);
+      await issuePage.goto(`/${owner.slug}/issues/${issue.identifier}`);
+      await issueSocket.connected();
+      await expect(issuePage.getByText(t("runHistoryEmpty"), { exact: true })).toBeVisible();
+      await status(issuePage).selectOption("in_progress");
+      const run = await waitForRun(page, owner.id, issue.id, 1, "running");
+      await expect(issueLink(column(page, t("statusInProgress")), title)).toBeVisible();
+      const logs = await context.newPage();
+      const logSocket = await observeRealtime(logs);
+      await logs.goto(`/${owner.slug}/runs/${run.id}`);
+      await logSocket.connected();
+      await expect(logs.getByText(t("runLogsEmpty"), { exact: true })).toBeVisible();
+      const navigations = documentRequests(logs, issuePage, page);
+
+      await releasePi(daemon, run.id, "stream");
+      await expect(logs.getByText(/^Reviewing the project in real time/u)).toBeVisible();
+      const tool = logs.locator("details").filter({ hasText: "baton_cli" });
+      const summary = tool.locator("summary");
+      await expect(summary).toContainText(t("runToolRunning"));
+      await expect(tool.getByRole("heading", { name: t("runToolArguments") })).toBeHidden();
+      await summary.click();
+      await expect(tool.getByText(daemon.projectDir)).toBeVisible();
+      await summary.click();
+      await expect(tool.getByRole("heading", { name: t("runToolArguments") })).toBeHidden();
+
+      await releasePi(daemon, run.id, "finish");
+      await expect(logs.getByText(t("runCompleted"), { exact: true })).toBeVisible();
+      await expect(summary).toContainText(t("runToolCompleted"));
+      await summary.click();
+      await expect(tool.getByText("Posted comment and moved issue")).toBeVisible();
+      const usage = logs.getByRole("row").filter({ hasText: "fake-pi-1.6.1" });
+      await expect(usage.getByRole("cell", { name: "214", exact: true })).toBeVisible();
+      const comment = issuePage.getByRole("article").filter({ hasText: "Review is ready from fake Pi." });
+      await expect(comment.getByText(agentName, { exact: true })).toBeVisible();
+      await expect(status(issuePage)).toHaveValue("in_review");
+      await expect(issueLink(column(page, t("statusInReview")), title)).toBeVisible();
+      expect(navigations).toEqual([]);
+
+      await field(page, "issueAssignee").selectOption(assignee);
+      await expect(issueLink(page, title)).toBeVisible();
+      await expect(issueLink(page, unrelated)).toBeHidden();
+      await button(page, "issueListView").click();
+      await expect(field(page, "issueAssignee")).toHaveValue(assignee);
+      await expect(issueLink(page, title)).toBeVisible();
+      await expect(issueLink(page, unrelated)).toBeHidden();
+      await logs.close();
+      await issuePage.close();
+    });
+
+    async function openRunIssue(title: string) {
+      await page.goto(boardPath);
+      const issue = await createIssue(page, title, { status: "in_progress", assignee });
+      await issueLink(page, title).click();
+      return issue;
+    }
+
+    await test.step("Stop a running agent and wait for the fake Pi group to exit", async () => {
+      const issue = await openRunIssue("[e2e:cancel] Stop this run");
+      const run = await waitForRun(page, owner.id, issue.id, 1, "running");
+      await page.getByRole("region", { name: t("runHistory"), exact: true })
+        .getByRole("link", { name: t("runViewLogs"), exact: true }).click();
+      await expect(page.getByText(/^Waiting for cancellation/u)).toBeVisible();
+      await button(page, "runStop").click();
+      await expect(page.getByText(t("runCancelled"), { exact: true })).toBeVisible();
+      await expectPiTerminated(daemon, run);
+    });
+
+    await test.step("Retry a transient failure once and roll back the issue to todo", async () => {
+      const issue = await openRunIssue("[e2e:retry] Retry a transient failure");
+      const first = await waitForRun(page, owner.id, issue.id, 1, "running");
+      await expect(status(page)).toHaveValue("in_progress");
+      await releasePi(daemon, first.id, "finish");
+      expect(await waitForRun(page, owner.id, issue.id, 1, "failed")).toMatchObject({ failure_kind: "transient" });
+      const second = await waitForRun(page, owner.id, issue.id, 2, "running");
+      expect(second.retry_of_run_id).toBe(first.id);
+      await expect(status(page)).toHaveValue("in_progress");
+      await releasePi(daemon, second.id, "finish");
+      expect(await waitForRun(page, owner.id, issue.id, 2, "failed")).toMatchObject({ failure_kind: "transient" });
+      const history = page.getByRole("region", { name: t("runHistory"), exact: true });
+      for (const attempt of [1, 2]) {
+        const row = history.getByRole("listitem").filter({ hasText: format(t("runAttempt"), { number: attempt }) });
+        await expect(row.getByText(t("runFailed"), { exact: true })).toBeVisible();
+      }
+      await expect(status(page)).toHaveValue("todo");
+      await expect(page.getByText(format(t("runFailedRollback"), { to: t("statusTodo") }), { exact: true })).toBeVisible();
+      expect(await issueRuns(page, owner.id, issue.id)).toHaveLength(2);
+    });
+
+    await test.step("Archive the agent with running and queued work and preserve its history", async () => {
+      const active = await openRunIssue("[e2e:cancel] Running during archive");
+      const run = await waitForRun(page, owner.id, active.id, 1, "running");
+      await expect.poll(() => existsSync(join(daemon.markers, `${run.id}-pid`))).toBe(true);
+      await page.goto(boardPath);
+      const queued = await createIssue(page, "[e2e:cancel] Queued during archive", { status: "in_progress", assignee });
+      await waitForRun(page, owner.id, queued.id, 1, "queued");
+      await page.goto(agentUrl);
+      await button(page, "agentArchive").click();
+      await button(dialog(page, "agentConfirmArchive"), "agentConfirmArchive").click();
+      await expect(button(page, "agentRestore")).toBeVisible();
+      await waitForRun(page, owner.id, active.id, 1, "cancelled");
+      await waitForRun(page, owner.id, queued.id, 1, "cancelled");
+      await expectPiTerminated(daemon, run);
+
+      await page.goto(`/${owner.slug}/issues/${queued.identifier}`);
+      const archivedName = format(t("agentArchivedName"), { name: agentName });
+      await expect(field(page, "issueAssignee").locator("option:checked")).toHaveText(archivedName);
+      await expect(page.getByRole("region", { name: t("runHistory"), exact: true })
+        .getByText(archivedName, { exact: true })).toBeVisible();
+      await page.goto(boardPath);
+      await button(page, "issueNew").click();
+      const picker = field(dialog(page, "issueNew"), "issueAssignee");
+      await expect(picker.locator('option[value^="member:"]').first()).toBeAttached();
+      await expect(picker.locator(`option[value="${assignee}"]`)).toHaveCount(0);
+    });
+  });
+});

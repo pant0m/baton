@@ -19,10 +19,12 @@ export async function write(page: Page, method: "POST" | "PATCH" | "PUT", path: 
   return page.request.fetch(path, { method, data, headers: { "X-Workspace-ID": workspaceId, "X-CSRF-Token": csrf.value } });
 }
 
-export async function createIssue(page: Page, title: string, options: { status?: string } = {}) {
+export async function createIssue(page: Page, title: string, options: { status?: string; assignee?: string; project?: string } = {}) {
   await page.getByRole("button", { name: t("issueNew"), exact: true }).click();
   const dialog = page.getByRole("dialog", { name: t("issueNew") });
   await dialog.getByLabel(t("issueTitle"), { exact: true }).fill(title);
+  if (options.project) await dialog.getByLabel(t("projects"), { exact: true }).selectOption(options.project);
+  if (options.assignee) await dialog.getByLabel(t("issueAssignee"), { exact: true }).selectOption(options.assignee);
   if (options.status) await dialog.getByLabel(t("issueStatus"), { exact: true }).selectOption(options.status);
   const created = page.waitForResponse(response => new URL(response.url()).pathname === "/api/issues" &&
     response.request().method() === "POST");

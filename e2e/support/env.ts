@@ -1,4 +1,4 @@
-import { execFileSync, spawn, type ChildProcess } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { closeSync, mkdirSync, mkdtempSync, openSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -90,7 +90,7 @@ async function ready(service: ReturnType<typeof start>, url: string) {
   });
 }
 
-function signalGroup(pid: number, signal: NodeJS.Signals | 0) {
+export function signalGroup(pid: number, signal: NodeJS.Signals | 0) {
   try {
     process.kill(-pid, signal);
     return true;
@@ -100,9 +100,9 @@ function signalGroup(pid: number, signal: NodeJS.Signals | 0) {
   }
 }
 
-async function stop({ pid }: ChildProcess) {
+export async function stopProcessGroup(pid: number | undefined, graceMs = 3000) {
   if (!pid || !signalGroup(pid, "SIGTERM")) return;
-  const deadline = Date.now() + 3000;
+  const deadline = Date.now() + graceMs;
   while (signalGroup(pid, 0)) {
     if (Date.now() >= deadline) {
       signalGroup(pid, "SIGKILL");
@@ -126,7 +126,7 @@ export default async function setup() {
   const go = process.env.GO || "go";
   const serverDir = join(root, "server");
   const serverBinary = join(logs, "server");
-  const cleanEnv = childEnv();
+  const cleanEnv = { ...childEnv(), GOPROXY: "off", GOSUMDB: "off", GOTOOLCHAIN: "local" };
   const next = createRequire(join(web, "package.json")).resolve("next/dist/bin/next");
   const runtime = mkdtempSync(join(tmpdir(), "baton-e2e-"));
   const serverEnv = {
@@ -145,7 +145,9 @@ export default async function setup() {
     BATON_ALLOWED_EMAIL_DOMAINS: "",
     BATON_AUTH_TOKEN_TTL: "720h",
   };
-  const webEnv: NodeJS.ProcessEnv = { ...cleanEnv, NODE_ENV: mode, BATON_API_URL: serverUrl };
+  const webEnv: NodeJS.ProcessEnv = {
+    ...cleanEnv, NODE_ENV: mode, BATON_API_URL: serverUrl, NEXT_TELEMETRY_DISABLED: "1",
+  };
   delete webEnv.NEXT_PUBLIC_BATON_REALTIME_URL;
 
   let server: ReturnType<typeof start> | undefined;
@@ -163,7 +165,7 @@ export default async function setup() {
   };
   const stopServer = async () => {
     if (!server) return;
-    await stop(server.child);
+    await stopProcessGroup(server.child.pid);
     server = undefined;
   };
   const control = createServer({ allowHalfOpen: true }, socket => {
@@ -194,7 +196,7 @@ export default async function setup() {
       if (control.listening) {
         await new Promise<void>(resolve => control.close(() => resolve()));
       }
-      await Promise.all([stopServer(), site && stop(site.child)]);
+      await Promise.all([stopServer(), stopProcessGroup(site?.child.pid)]);
     } finally {
       rmSync(runtime, { recursive: true, force: true });
     }
