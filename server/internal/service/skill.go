@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"golang.org/x/text/cases"
 	"golang.org/x/text/unicode/norm"
 
 	db "baton/server/pkg/db/generated"
@@ -29,10 +30,11 @@ const (
 )
 
 var (
-	ErrSkillNotFound     = errors.New("skill not found")
-	ErrSkillFileNotFound = errors.New("skill file not found")
-	skillNamePattern     = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
-	drivePrefix          = regexp.MustCompile(`^[a-zA-Z]:`)
+	ErrSkillNotFound      = errors.New("skill not found")
+	ErrSkillFileNotFound  = errors.New("skill file not found")
+	ErrSkillStaleRevision = errors.New("skill changed during refresh, retry the request")
+	skillNamePattern      = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
+	drivePrefix           = regexp.MustCompile(`^[a-zA-Z]:`)
 )
 
 type ErrSkillNameConflict struct {
@@ -148,8 +150,10 @@ type skillPathEntry struct {
 
 // Check directory prefixes and case aliases before a bundle is materialized on disk.
 func addSkillPath(paths map[string]skillPathEntry, path string, directory bool) error {
+	fold := cases.Fold()
 	for prefix, explicit := path, true; prefix != ""; explicit = false {
-		key := norm.NFC.String(strings.ToLower(prefix))
+		// Decompose before folding so combining marks are ordered before they change case.
+		key := norm.NFC.String(fold.String(norm.NFD.String(prefix)))
 		dir := directory || !explicit
 		previous, exists := paths[key]
 		if exists && (previous.path != prefix || !previous.directory || !dir || previous.explicit && explicit) {
@@ -276,10 +280,40 @@ func (s *SkillService) writeLocked(ctx context.Context, wsID, id uuid.UUID, f fu
 	return err
 }
 
+// writeNamedSkill retries a rolled-back write if its conflicting name has
+// already disappeared by the time it can be looked up.
+func (s *SkillService) writeNamedSkill(ctx context.Context, wsID, id uuid.UUID, f func(*db.Queries, db.Skill) (string, error)) error {
+	const maxRetries = 3
+	for attempt := 0; ; attempt++ {
+		var name string
+		err := s.writeLocked(ctx, wsID, id, func(q *db.Queries, row db.Skill) error {
+			var err error
+			name, err = f(q, row)
+			return err
+		})
+		var violation *pgconn.PgError
+		if !errors.As(err, &violation) || violation.Code != "23505" || violation.ConstraintName != "skills_workspace_name_idx" {
+			return err
+		}
+		existingID, lookupErr := s.q.GetSkillIDByName(ctx, db.GetSkillIDByNameParams{WorkspaceID: wsID, Name: name})
+		switch {
+		case errors.Is(lookupErr, pgx.ErrNoRows):
+			if attempt == maxRetries {
+				return fmt.Errorf("skill name conflict disappeared after %d retries: %w", maxRetries, err)
+			}
+		case lookupErr != nil:
+			return fmt.Errorf("look up conflicting skill: %w", lookupErr)
+		case existingID == uuid.Nil:
+			return errors.New("conflicting skill has an empty ID")
+		default:
+			return ErrSkillNameConflict{ExistingID: existingID, Name: name}
+		}
+	}
+}
+
 func (s *SkillService) Update(ctx context.Context, wsID, id uuid.UUID, patch SkillPatch) (SkillDetail, error) {
 	var detail SkillDetail
-	var name string
-	err := s.writeLocked(ctx, wsID, id, func(q *db.Queries, row db.Skill) error {
+	err := s.writeNamedSkill(ctx, wsID, id, func(q *db.Queries, row db.Skill) (string, error) {
 		name, description, content := row.Name, row.Description, row.Content
 		if patch.Name != nil {
 			name = *patch.Name
@@ -292,29 +326,17 @@ func (s *SkillService) Update(ctx context.Context, wsID, id uuid.UUID, patch Ski
 		}
 		content, err := EnsureSkillFrontmatter(name, description, content)
 		if err != nil {
-			return err
+			return name, err
 		}
 		row.Name, row.Description, row.Content = name, description, content
 		row, err = updateSkillRow(ctx, q, row, s.now())
 		if err != nil {
-			return err
+			return name, err
 		}
 		detail, err = loadSkillDetail(ctx, q, row)
-		return err
+		return name, err
 	})
-	return detail, s.skillNameError(ctx, wsID, name, err)
-}
-
-func (s *SkillService) skillNameError(ctx context.Context, wsID uuid.UUID, name string, err error) error {
-	var violation *pgconn.PgError
-	if errors.As(err, &violation) && violation.Code == "23505" && violation.ConstraintName == "skills_workspace_name_idx" {
-		id, lookupErr := s.q.GetSkillIDByName(ctx, db.GetSkillIDByNameParams{WorkspaceID: wsID, Name: name})
-		if lookupErr != nil && !errors.Is(lookupErr, pgx.ErrNoRows) {
-			return fmt.Errorf("look up conflicting skill: %w", lookupErr)
-		}
-		return ErrSkillNameConflict{ExistingID: id, Name: name}
-	}
-	return err
+	return detail, err
 }
 
 func updateSkillRow(ctx context.Context, q *db.Queries, row db.Skill, now time.Time) (db.Skill, error) {

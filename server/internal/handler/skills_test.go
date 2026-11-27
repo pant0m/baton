@@ -105,7 +105,7 @@ func TestSkillRoutesRolesBindingAndFiles(t *testing.T) {
 
 func TestSkillMultipartRoutes(t *testing.T) {
 	f := newProjectFixture(t)
-	const manifest = "---\nname: checklist\ndescription: Review release notes\n---\n# Checklist"
+	const manifest = "---\nname: checklist\ndescription: Review release notes\nmetadata: {author: team}\n---\n# Checklist"
 	upload := func(write func(*multipart.Writer)) (*http.Response, string) {
 		t.Helper()
 		var body bytes.Buffer
@@ -145,6 +145,17 @@ func TestSkillMultipartRoutes(t *testing.T) {
 		t.Fatalf("files upload = %d %s", resp.StatusCode, body)
 	}
 
+	if !strings.Contains(body, `metadata: {author: team}\n---\n# Checklist`) {
+		t.Fatalf("upload changed manifest bytes: %s", body)
+	}
+	resp, body = upload(func(w *multipart.Writer) {
+		writeFile(w, "files", "SKILL.md", strings.Replace(manifest, "{author: team}", "]", 1))
+		if err := w.WriteField("paths", "SKILL.md"); err != nil {
+			t.Fatal(err)
+		}
+	})
+	assertStatusError(t, resp, body, 400, "validation", "content")
+
 	resp, body = upload(func(w *multipart.Writer) {
 		var archive bytes.Buffer
 		z := zip.NewWriter(&archive)
@@ -165,6 +176,36 @@ func TestSkillMultipartRoutes(t *testing.T) {
 	})
 	if resp.StatusCode != 200 || !strings.Contains(body, `"action":"skipped"`) || !strings.Contains(body, "existing_id") {
 		t.Fatalf("ZIP upload = %d %s", resp.StatusCode, body)
+	}
+}
+
+func TestSkillCreateValidatesYAMLFrontmatter(t *testing.T) {
+	f := newProjectFixture(t)
+	for _, tc := range []struct {
+		key, value string
+		valid      bool
+	}{
+		{"metadata", "{author: team}", true},
+		{"metadata", "]", false},
+		{"description", "Duplicate description", false},
+	} {
+		input := service.SkillImportBundle{
+			Name: "checklist", Description: "Review release notes",
+			Content: "---\r\nname: checklist\r\ndescription: Review release notes\r\n" + tc.key + ": " + tc.value + "\r\n---\r\n# Checklist",
+		}
+		raw, err := json.Marshal(input)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, body := skillRequest(t, f, "POST", "/api/skills", string(raw))
+		if !tc.valid {
+			assertStatusError(t, resp, body, 400, "validation", "content")
+			continue
+		}
+		var stored service.SkillDetail
+		if err := json.Unmarshal([]byte(body), &stored); resp.StatusCode != 201 || err != nil || stored.Content != input.Content {
+			t.Fatalf("create changed valid manifest = %d %s", resp.StatusCode, body)
+		}
 	}
 }
 
@@ -191,5 +232,31 @@ func TestSkillCreateAcceptsBundleAtSizeLimits(t *testing.T) {
 	if err := json.Unmarshal([]byte(body), &stored); err != nil ||
 		len(stored.Content) != service.MaxSkillFileBytes || len(stored.Files) != len(input.Files) {
 		t.Fatalf("full bundle response has bad limits: %v", err)
+	}
+}
+
+func TestSkillFileJSONSurrogates(t *testing.T) {
+	f := newProjectFixture(t)
+	resp, body := skillRequest(t, f, "POST", "/api/skills",
+		`{"name":"unicode","description":"Review changes","files":[{"rel_path":"guide.md","content":"original"}]}`)
+	created := projectFields(t, resp, body, 201)
+	path := "/api/skills/" + strings.Trim(string(created["id"]), `"`)
+	put := func(content string) (*http.Response, string) {
+		return skillRequest(t, f, "PUT", path+"/files", `{"rel_path":"guide.md","content":"`+content+`"}`)
+	}
+	for _, invalid := range []string{`\uD800`, `\uDFFF`, `\uD800\u0041`} {
+		resp, body = put(invalid)
+		assertStatusError(t, resp, body, 400, "validation", "")
+	}
+	resp, body = skillRequest(t, f, "GET", path, "")
+	if resp.StatusCode != 200 || !strings.Contains(body, `"content":"original"`) {
+		t.Fatalf("rejected edit changed file = %d %s", resp.StatusCode, body)
+	}
+	for _, pair := range [][2]string{{`\uD83D\uDE80`, "🚀"}, {`\uFFFD`, "�"}, {`\\uD800`, `\uD800`}} {
+		resp, body = put(pair[0])
+		var file service.SkillFile
+		if err := json.Unmarshal([]byte(body), &file); resp.StatusCode != 200 || err != nil || file.Content != pair[1] {
+			t.Fatalf("put %s = %d %s", pair[0], resp.StatusCode, body)
+		}
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"strconv"
 	"time"
 	"unicode/utf8"
 
@@ -55,6 +56,8 @@ func (h *Handler) writeSkillError(w http.ResponseWriter, action string, err erro
 		writeJSON(w, http.StatusConflict, map[string]any{"error": map[string]any{
 			"code": "skill_name_conflict", "message": conflict.Error(), "existing_id": conflict.ExistingID,
 		}})
+	case errors.Is(err, service.ErrSkillStaleRevision):
+		writeError(w, http.StatusConflict, "stale_revision", err.Error())
 	case errors.Is(err, service.ErrSkillNotFound), errors.Is(err, service.ErrAgentNotFound), errors.Is(err, service.ErrSkillFileNotFound):
 		writeError(w, http.StatusNotFound, "not_found", err.Error())
 	default:
@@ -76,10 +79,42 @@ func (h *Handler) readSkillJSON(w http.ResponseWriter, r *http.Request, dst any,
 	}
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.DisallowUnknownFields()
-	// encoding/json replaces malformed UTF-8 in string values by default.
-	if len(raw) == 0 || raw[0] != '{' || !utf8.Valid(raw) || decoder.Decode(dst) != nil {
+	// encoding/json replaces malformed UTF-8 and unpaired surrogates in strings.
+	if len(raw) == 0 || raw[0] != '{' || !utf8.Valid(raw) || !pairedJSONSurrogates(raw) || decoder.Decode(dst) != nil {
 		writeValidationError(w, "", "expected a valid UTF-8 skill request object")
 		return false
+	}
+	return true
+}
+
+// raw has already passed the JSON syntax check and still contains its original escapes.
+func pairedJSONSurrogates(raw []byte) bool {
+	inString := false
+	for i := 0; i < len(raw); i++ {
+		switch {
+		case raw[i] == '"':
+			inString = !inString
+		case inString && raw[i] == '\\':
+			i++
+			if raw[i] != 'u' {
+				continue
+			}
+			code, _ := strconv.ParseUint(string(raw[i+1:i+5]), 16, 16)
+			i += 4
+			if code >= 0xDC00 && code <= 0xDFFF {
+				return false
+			}
+			if code >= 0xD800 && code <= 0xDBFF {
+				if i+6 >= len(raw) || raw[i+1] != '\\' || raw[i+2] != 'u' {
+					return false
+				}
+				low, _ := strconv.ParseUint(string(raw[i+3:i+7]), 16, 16)
+				if low < 0xDC00 || low > 0xDFFF {
+					return false
+				}
+				i += 6
+			}
+		}
 	}
 	return true
 }

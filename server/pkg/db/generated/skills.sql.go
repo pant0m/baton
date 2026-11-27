@@ -453,7 +453,8 @@ func (q *Queries) LockSkillForWrite(ctx context.Context, arg LockSkillForWritePa
 }
 
 const touchSkill = `-- name: TouchSkill :exec
-UPDATE skills SET updated_at = $3 WHERE workspace_id = $1 AND id = $2
+UPDATE skills SET updated_at = GREATEST($3::timestamptz, updated_at + interval '1 microsecond')
+WHERE workspace_id = $1 AND id = $2
 `
 
 type TouchSkillParams struct {
@@ -469,7 +470,8 @@ func (q *Queries) TouchSkill(ctx context.Context, arg TouchSkillParams) error {
 
 const updateSkill = `-- name: UpdateSkill :one
 UPDATE skills SET name = $3, description = $4, content = $5, source_kind = $6,
-                  source_url = $7, source_ref = $8, updated_at = $9
+                  source_url = $7, source_ref = $8,
+                  updated_at = GREATEST($9::timestamptz, updated_at + interval '1 microsecond')
 WHERE workspace_id = $1 AND id = $2
 RETURNING id, workspace_id, name, description, content, source_kind, source_url, source_ref, created_by, created_at, updated_at
 `

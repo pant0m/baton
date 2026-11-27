@@ -263,20 +263,21 @@ func (s *SkillService) RefreshFromGitHub(ctx context.Context, wsID, id uuid.UUID
 		return SkillDetail{}, err
 	}
 	var detail SkillDetail
-	err = s.writeLocked(ctx, wsID, id, func(q *db.Queries, row db.Skill) error {
-		if row != original {
-			return ErrValidation{Field: "source_kind", Message: "skill changed during refresh, retry the request"}
+	err = s.writeNamedSkill(ctx, wsID, id, func(q *db.Queries, row db.Skill) (string, error) {
+		if !original.UpdatedAt.Truncate(time.Microsecond).Equal(row.UpdatedAt) ||
+			row.SourceKind != original.SourceKind || row.SourceUrl != original.SourceUrl || row.SourceRef != original.SourceRef {
+			return bundle.Name, ErrSkillStaleRevision
 		}
 		now := s.now()
 		row, err := replaceSkill(ctx, q, row, bundle, now)
 		if err != nil {
-			return err
+			return bundle.Name, err
 		}
 		result, err := finishSkillImport(ctx, q, row, bundle.Files, now, "overwritten")
 		if err == nil {
 			detail = *result.Skill
 		}
-		return err
+		return bundle.Name, err
 	})
-	return detail, s.skillNameError(ctx, wsID, bundle.Name, err)
+	return detail, err
 }

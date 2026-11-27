@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
@@ -163,13 +164,89 @@ func readSkillBytes(r io.Reader, limit int64, field string) ([]byte, error) {
 	return data, nil
 }
 
+const maxSkillZIPEntries = 2048
+
+// archive/zip allocates from the advertised count, then reads every
+// consecutive central directory header regardless of that count.
+func checkSkillZIPDirectory(archive []byte) error {
+	const (
+		endLen       = 22
+		endSig       = 0x06054b50
+		locatorLen   = 20
+		locatorSig   = 0x07064b50
+		end64Len     = 56
+		end64Sig     = 0x06064b50
+		directoryLen = 46
+		directorySig = 0x02014b50
+	)
+	le := binary.LittleEndian
+	minEnd := max(0, len(archive)-65*1024)
+	end := len(archive) - endLen
+	for end >= minEnd && le.Uint32(archive[end:]) != endSig {
+		end--
+	}
+	if end < minEnd || int(le.Uint16(archive[end+20:])) > len(archive)-end-endLen {
+		return zip.ErrFormat
+	}
+
+	records := uint64(le.Uint16(archive[end+10:]))
+	size := uint64(le.Uint32(archive[end+12:]))
+	offset := uint64(le.Uint32(archive[end+16:]))
+	if records == 0xffff || size == 0xffffffff || offset == 0xffffffff {
+		locator := end - locatorLen
+		if locator < end64Len || le.Uint32(archive[locator:]) != locatorSig ||
+			le.Uint32(archive[locator+4:]) != 0 || le.Uint32(archive[locator+16:]) != 1 {
+			return zip.ErrFormat
+		}
+		end64 := le.Uint64(archive[locator+8:])
+		if end64 > uint64(locator-end64Len) || le.Uint32(archive[int(end64):]) != end64Sig {
+			return zip.ErrFormat
+		}
+		end = int(end64)
+		records = le.Uint64(archive[end+32:])
+		size = le.Uint64(archive[end+40:])
+		offset = le.Uint64(archive[end+48:])
+	}
+	if size > uint64(end) || offset > uint64(len(archive)) {
+		return zip.ErrFormat
+	}
+
+	start := end - int(size)
+	// Go also tries the raw offset when it detects an archive preamble.
+	// Scan both possible starts and read past the declared size if headers continue.
+	for i, candidate := range [2]int{start, int(offset)} {
+		if i == 1 && candidate >= start {
+			break
+		}
+		count := 0
+		for pos := candidate; len(archive)-pos >= directoryLen && le.Uint32(archive[pos:]) == directorySig; {
+			count++
+			if count > maxSkillZIPEntries {
+				return ErrValidation{Field: "archive", Message: "ZIP has more than 2048 central directory entries"}
+			}
+			pos += directoryLen + int(le.Uint16(archive[pos+28:])) +
+				int(le.Uint16(archive[pos+30:])) + int(le.Uint16(archive[pos+32:]))
+		}
+	}
+	if records > maxSkillZIPEntries {
+		return zip.ErrFormat
+	}
+	return nil
+}
+
 func ParseSkillZIP(archive []byte, name, description string) (SkillImportBundle, error) {
 	invalid := ErrValidation{Field: "archive", Message: "expected a ZIP with regular files and one SKILL.md root"}
 	if len(archive) > MaxSkillUploadBytes {
 		return SkillImportBundle{}, invalid
 	}
+	if err := checkSkillZIPDirectory(archive); err != nil {
+		if errors.Is(err, zip.ErrFormat) {
+			return SkillImportBundle{}, invalid
+		}
+		return SkillImportBundle{}, err
+	}
 	z, err := zip.NewReader(bytes.NewReader(archive), int64(len(archive)))
-	if err != nil || len(z.File) > 2048 {
+	if err != nil || len(z.File) > maxSkillZIPEntries {
 		return SkillImportBundle{}, invalid
 	}
 	paths := make(map[string]skillPathEntry)

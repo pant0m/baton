@@ -3,7 +3,9 @@ package service_test
 import (
 	"archive/zip"
 	"bytes"
+	"context"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,6 +15,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -91,6 +94,7 @@ func TestSkillConflictsBindingsAndAtomicLimits(t *testing.T) {
 	if err != nil || result.Action != "overwritten" || result.Skill == nil ||
 		result.Skill.ID != original.ID || result.Skill.CreatedBy != original.CreatedBy ||
 		!result.Skill.CreatedAt.Equal(original.CreatedAt) || result.Skill.SourceKind != "runtime" ||
+		!result.Skill.UpdatedAt.Equal(original.UpdatedAt.Add(time.Microsecond)) ||
 		len(result.Skill.Files) != 1 || result.Skill.Files[0].RelPath != "second.md" {
 		t.Fatalf("overwrite = %+v, %v", result, err)
 	}
@@ -118,6 +122,13 @@ func TestSkillConflictsBindingsAndAtomicLimits(t *testing.T) {
 	if err != nil || len(rows) != 0 {
 		t.Fatalf("disabled skill appeared in snapshot: %+v, %v", rows, err)
 	}
+	if err := s.DeleteFile(t.Context(), f.ws, original.ID, "second.md"); err != nil {
+		t.Fatal(err)
+	}
+	afterDelete, err := s.Get(t.Context(), f.ws, original.ID)
+	if err != nil || len(afterDelete.Files) != 0 || !afterDelete.UpdatedAt.Equal(result.Skill.UpdatedAt.Add(time.Microsecond)) {
+		t.Fatalf("delete file revision = %+v, %v", afterDelete, err)
+	}
 	if err := s.DeleteSkill(t.Context(), f.ws, original.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -128,6 +139,57 @@ func TestSkillConflictsBindingsAndAtomicLimits(t *testing.T) {
 	files, err := q.ListSkillFiles(t.Context(), db.ListSkillFilesParams{WorkspaceID: f.ws, SkillID: original.ID})
 	if err != nil || len(files) != 0 {
 		t.Fatalf("files remaining after delete: %+v, %v", files, err)
+	}
+}
+
+type skillConflictLookup struct {
+	db.DBTX
+	beforeLookup func()
+}
+
+func (q skillConflictLookup) QueryRow(ctx context.Context, query string, args ...any) pgx.Row {
+	if strings.HasPrefix(query, "-- name: GetSkillIDByName ") {
+		q.beforeLookup()
+	}
+	return q.DBTX.QueryRow(ctx, query, args...)
+}
+
+func TestSkillUpdateRetriesDisappearingNameConflict(t *testing.T) {
+	f := newWorkflowFixture(t)
+	s := service.NewSkillService(f.pool, db.New(f.pool), statusClock)
+	create := func(name string) *service.SkillDetail {
+		t.Helper()
+		result, err := s.ImportBundle(t.Context(), f.ws, f.owner, service.SkillImportBundle{
+			Name: name, Description: "Review changes",
+		}, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result.Skill
+	}
+	original, occupied := create("review"), create("taken")
+	lookups := 0
+	retrying := service.NewSkillService(f.pool, db.New(skillConflictLookup{DBTX: f.pool, beforeLookup: func() {
+		lookups++
+		if err := s.DeleteSkill(t.Context(), f.ws, occupied.ID); err != nil {
+			t.Fatal(err)
+		}
+	}}), statusClock)
+	got, err := retrying.Update(t.Context(), f.ws, original.ID, service.SkillPatch{Name: new("taken")})
+	if err != nil || lookups != 1 || got.Name != "taken" || !got.UpdatedAt.Equal(original.UpdatedAt.Add(time.Microsecond)) {
+		t.Fatalf("rename after %d conflict lookups = %+v, %v", lookups, got, err)
+	}
+}
+
+func TestSkillUploadRejectsUnicodePathAliases(t *testing.T) {
+	for _, paths := range [][2]string{{"Σ.md", "ς.md"}, {"Σ/a.md", "ς"}, {"café.md", "cafe\u0301.md"}, {"ᾳ\u0315.md", "α\u0315ι.md"}} {
+		t.Run(paths[0], func(t *testing.T) {
+			_, err := service.ParseSkillUpload([]service.SkillFileInput{
+				{RelPath: "SKILL.md", Content: "---\nname: review\ndescription: Review changes\n---\n"},
+				{RelPath: paths[0]}, {RelPath: paths[1]},
+			}, "", "")
+			requireStatusValidation(t, err, "files")
+		})
 	}
 }
 
@@ -188,6 +250,66 @@ func TestSkillZIPValidation(t *testing.T) {
 	}
 }
 
+func TestSkillZIPCentralDirectoryEntryLimit(t *testing.T) {
+	entries := []skillZIPEntry{{name: "SKILL.md", body: "---\nname: review\ndescription: Review changes\n---\n"}}
+	for i := range 2047 {
+		entries = append(entries, skillZIPEntry{name: fmt.Sprintf("dir-%d/", i)})
+	}
+	atLimit := skillZIP(t, entries...)
+	overLimit := skillZIP(t, append(entries, skillZIPEntry{name: "extra/"})...)
+	for _, format := range []struct {
+		name   string
+		encode func([]byte, uint16) []byte
+	}{
+		{"ZIP", func(archive []byte, reported uint16) []byte {
+			archive = bytes.Clone(archive)
+			eocd := archive[len(archive)-22:]
+			binary.LittleEndian.PutUint16(eocd[8:], reported)
+			binary.LittleEndian.PutUint16(eocd[10:], reported)
+			return archive
+		}},
+		{"ZIP64", skillZIP64End},
+	} {
+		t.Run(format.name, func(t *testing.T) {
+			if _, err := service.ParseSkillZIP(format.encode(atLimit, 2048), "", ""); err != nil {
+				t.Fatalf("ZIP at entry limit: %v", err)
+			}
+			// Underreport the count so archive/zip alone would return a format error.
+			_, err := service.ParseSkillZIP(format.encode(overLimit, 1), "", "")
+			var validation service.ErrValidation
+			if !errors.As(err, &validation) || validation.Field != "archive" ||
+				validation.Message != "ZIP has more than 2048 central directory entries" {
+				t.Fatalf("ZIP over entry limit = %v", err)
+			}
+		})
+	}
+}
+
+// Promote a fixture's classic directory trailer to ZIP64 while keeping its entries.
+func skillZIP64End(archive []byte, reported uint16) []byte {
+	le := binary.LittleEndian
+	end := len(archive) - 22
+	eocd := bytes.Clone(archive[end:])
+	var end64 [56]byte
+	le.PutUint32(end64[:], 0x06064b50)
+	le.PutUint64(end64[4:], 44)
+	le.PutUint16(end64[12:], 45)
+	le.PutUint16(end64[14:], 45)
+	le.PutUint64(end64[24:], uint64(reported))
+	le.PutUint64(end64[32:], uint64(reported))
+	le.PutUint64(end64[40:], uint64(le.Uint32(eocd[12:])))
+	le.PutUint64(end64[48:], uint64(le.Uint32(eocd[16:])))
+	var locator [20]byte
+	le.PutUint32(locator[:], 0x07064b50)
+	le.PutUint64(locator[8:], uint64(end))
+	le.PutUint32(locator[16:], 1)
+	le.PutUint16(eocd[8:], 0xffff)
+	le.PutUint16(eocd[10:], 0xffff)
+	le.PutUint32(eocd[12:], 0xffffffff)
+	le.PutUint32(eocd[16:], 0xffffffff)
+	return bytes.Join([][]byte{archive[:end], end64[:], locator[:], eocd}, nil)
+}
+
 func TestSkillGitHubPinnedRefreshAndRejectedTrees(t *testing.T) {
 	f := newWorkflowFixture(t)
 	q := db.New(f.pool)
@@ -205,6 +327,7 @@ func TestSkillGitHubPinnedRefreshAndRejectedTrees(t *testing.T) {
 	var apiRequests atomic.Int32
 	var blobRequests atomic.Int32
 	var redirected atomic.Int32
+	fetchStarted, resumeFetch := make(chan struct{}), make(chan struct{})
 	redirectTarget := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		redirected.Add(1)
 		w.WriteHeader(http.StatusOK)
@@ -226,6 +349,14 @@ func TestSkillGitHubPinnedRefreshAndRejectedTrees(t *testing.T) {
 		case repo:
 			body = map[string]string{"default_branch": "main"}
 		case repo + "/commits/main":
+			if state == 8 {
+				close(fetchStarted)
+				select {
+				case <-resumeFetch:
+				case <-r.Context().Done():
+					return
+				}
+			}
 			if state == 4 {
 				http.Redirect(w, r, redirectTarget.URL, http.StatusFound)
 				return
@@ -301,8 +432,39 @@ func TestSkillGitHubPinnedRefreshAndRejectedTrees(t *testing.T) {
 	if err := s.DeleteSkill(t.Context(), f.ws, occupied.Skill.ID); err != nil {
 		t.Fatal(err)
 	}
+	mode.Store(8)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	refreshErr := make(chan error, 1)
+	go func() {
+		_, err := s.RefreshFromGitHub(ctx, f.ws, id)
+		refreshErr <- err
+	}()
+	select {
+	case <-fetchStarted:
+	case err := <-refreshErr:
+		t.Fatalf("refresh returned before fetching: %v", err)
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	_, err = s.PutFile(t.Context(), f.ws, id, service.SkillFileInput{RelPath: "old.md", Content: "local edit"})
+	close(resumeFetch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := <-refreshErr; !errors.Is(err, service.ErrSkillStaleRevision) {
+		t.Fatalf("refresh after concurrent file edit = %v", err)
+	}
+	edited, err := s.Get(t.Context(), f.ws, id)
+	if err != nil || len(edited.Files) != 1 || edited.Files[0].Content != "local edit" ||
+		!edited.UpdatedAt.Equal(stillOld.UpdatedAt.Add(time.Microsecond)) {
+		t.Fatalf("concurrent file edit = %+v, %v", edited, err)
+	}
+
+	mode.Store(1)
 	refreshed, err := s.RefreshFromGitHub(t.Context(), f.ws, id)
 	if err != nil || refreshed.ID != id || refreshed.Name != "review-next" || len(refreshed.Files) != 1 ||
+		!refreshed.UpdatedAt.Equal(edited.UpdatedAt.Add(time.Microsecond)) ||
 		refreshed.Files[0].RelPath != "new.md" || !strings.HasSuffix(refreshed.Content, "new") {
 		t.Fatalf("GitHub refresh = %+v, %v", refreshed, err)
 	}
