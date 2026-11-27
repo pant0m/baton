@@ -89,7 +89,9 @@ function PrivateMCPServers({ agentId, canManage }: { agentId: string; canManage:
           // Write-only configuration must stay out of the mutation cache.
           if (submission.kind === "edit") await api.updateAgentPrivateMCP(agentId, submission.id, submission.input);
           else await api.createAgentPrivateMCP(agentId, submission.input);
-          await client.invalidateQueries({ queryKey: workKeys.agentPrivateMCPServers(id, agentId), exact: true });
+          const filter = { queryKey: workKeys.agentPrivateMCPServers(id, agentId), exact: true };
+          await client.cancelQueries(filter);
+          await client.invalidateQueries(filter);
         }} />
       )}
       {canManage && dialog?.kind === "delete" && (

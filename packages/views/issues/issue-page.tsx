@@ -80,7 +80,8 @@ function IssueDetailView({ issue, routeRef, apiBase, onDeleting, onDeleted }: {
   const cache = useQueryClient();
   const statuses = useQuery(statusesQueryOptions(api, id));
   const members = useQuery(membersQueryOptions(api, id));
-  const agents = useWorkspaceAgents().data?.agents;
+  const agentQuery = useWorkspaceAgents();
+  const agents = agentQuery.data?.agents;
   const projects = useQuery(projectsQueryOptions(api, id));
   const references = {
     statuses: statuses.data?.statuses ?? [],
@@ -145,7 +146,7 @@ function IssueDetailView({ issue, routeRef, apiBase, onDeleting, onDeleted }: {
       </div>
       <IssueSidebar issue={issue} {...references} save={save} apiBase={apiBase}
         membersReady={!!members.data} projectsReady={!!projects.data}
-        lookupFeedback={<LoadFeedback queries={[statuses, members, projects]} />} />
+        lookupFeedback={<LoadFeedback queries={[statuses, members, projects, ...(agentQuery.isError ? [agentQuery] : [])]} />} />
     </div>
   </div>;
 }

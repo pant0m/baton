@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { expect, test } from "vitest";
 import { AgentDetailPage } from "../agents/agent-detail-page";
 import { format, t } from "../i18n";
@@ -68,6 +68,7 @@ test("creates, edits, and deletes a shared stdio server with write-only key chan
   fill(t("mcpCommand"), "guide-cmd");
   fill(t("mcpCwd"), "/workspace");
   click(t("agentArgAdd"));
+  expect(screen.getByLabelText(format(t("agentArgNumber"), { number: 1 }))).toHaveProperty("type", "password");
   fill(format(t("agentArgNumber"), { number: 1 }), "two words");
   click(t("agentEnvAdd"));
   fill(t("agentEnvKey"), "TOKEN");
@@ -104,7 +105,7 @@ test("creates, edits, and deletes a shared stdio server with write-only key chan
       args: ["two words"], cwd: "/workspace", env: { TOKEN: "fresh-token" },
     } },
     { path: sharedPath, method: "PATCH", body: {
-      name: "guide-server", description: shared.description, transport: "stdio",
+      name: "guide-server",
       env: { REPLACE: "replacement-token", REMOVE: null },
     } },
     { path: sharedPath, method: "DELETE", body: undefined },
@@ -235,7 +236,7 @@ test("manages a private HTTP server with masked headers and an omitted stored UR
       url: "https://private.test/mcp", headers: { Authorization: "Bearer test-token" },
     } },
     { path: `${privatePath}/private`, method: "PATCH", body: {
-      name: privateServer.name, description: "", transport: "http", enabled: false,
+      enabled: false,
       headers: { Authorization: null, "X-Trace": "trace" },
     } },
     { path: `${privatePath}/private`, method: "DELETE", body: undefined },
@@ -264,4 +265,77 @@ test("plain members see the catalogue and agent bindings without management cont
     expect(screen.queryByRole("button", { name: named("mcpDeleteNamed", server.name) })).toBeNull();
   }
   expect(writes).toEqual([]);
+});
+
+test.each(["shared", "private"] as const)("creating %s MCP refreshes a pending initial read", async kind => {
+  const isPrivate = kind === "private";
+  const pathToCreate = isPrivate ? privatePath : serversPath;
+  const listKey = isPrivate ? "private_mcp_servers" : "mcp_servers";
+  const saved = isPrivate ? privateServer : shared;
+  let resolveEmpty!: (response: Response) => void;
+  const initial = new Promise<Response>(resolve => { resolveEmpty = resolve; });
+  let created = false;
+  const { fetch } = mountSettings(isPrivate ? <AgentDetailPage id={agent.id} /> : <MCPSettingsPage />, (path, method) => {
+    if (path === pathToCreate && method === "GET") return created ? Response.json({ [listKey]: [saved] }) : initial;
+    if (path === pathToCreate && method === "POST") {
+      created = true;
+      return Response.json(saved);
+    }
+    if (path === agentPath) return Response.json(agent);
+    if (path === "/api/runtimes") return Response.json({ runtimes: [] });
+    if (path === "/api/skills" || path === skillsPath) return Response.json({ skills: [] });
+    if (path === serversPath || path === assignmentsPath) return Response.json({ mcp_servers: [] });
+    return failure("unexpected", 500);
+  });
+  const create = t(isPrivate ? "agentPrivateMCPCreate" : "mcpCreate");
+  await screen.findByRole("button", { name: create });
+  const reads = () => fetch.mock.calls.filter(([url, init]) => new URL(String(url)).pathname === pathToCreate && init?.method === "GET");
+  await waitFor(() => expect(reads()).toHaveLength(1));
+  click(create);
+  fill(t("mcpName"), saved.name);
+  if (isPrivate) {
+    fill(t("mcpTransport"), "http");
+    fill(t("mcpUrl"), "https://private.test/mcp");
+  } else fill(t("mcpCommand"), "guide-cmd");
+  click(t("save"));
+  await waitFor(() => expect(created).toBe(true));
+  await act(async () => { resolveEmpty(Response.json({ [listKey]: [] })); });
+  await screen.findByText(saved.name);
+  expect(reads()).toHaveLength(2);
+});
+
+test("rotating a private MCP header preserves a concurrent disable", async () => {
+  let current = privateServer;
+  const { writes } = mountSettings(<AgentDetailPage id={agent.id} />, (path, method, body) => {
+    if (path === agentPath) return Response.json(agent);
+    if (path === "/api/runtimes") return Response.json({ runtimes: [] });
+    if (path === "/api/skills" || path === skillsPath) return Response.json({ skills: [] });
+    if (path === serversPath || path === assignmentsPath) return Response.json({ mcp_servers: [] });
+    if (path === privatePath) return Response.json({ private_mcp_servers: [current] });
+    if (path === `${privatePath}/private` && method === "PATCH") {
+      if (body && typeof body === "object") current = { ...current, ...body };
+      return Response.json(current);
+    }
+    return failure("unexpected", 500);
+  });
+  await screen.findByText(privateServer.name);
+  click(named("mcpEditNamed", privateServer.name));
+  current = { ...current, enabled: false };
+  click(keyLabel("agentEnvReplaceNamed", "Authorization"));
+  fill(keyLabel("agentEnvValueNamed", "Authorization"), "rotated");
+  click(t("save"));
+  await waitForClose();
+  expect(writes[0]?.body).toEqual({ headers: { Authorization: "rotated" } });
+  expect(current.enabled).toBe(false);
+});
+
+test("duplicate MCP name asks for a different name", async () => {
+  mountSettings(<MCPSettingsPage />, (_, method) => method === "GET"
+    ? Response.json({ mcp_servers: [] }) : failure("mcp_name_conflict"));
+  await screen.findByText(t("mcpEmpty"));
+  click(t("mcpCreate"));
+  fill(t("mcpName"), shared.name);
+  fill(t("mcpCommand"), "guide-cmd");
+  click(t("save"));
+  await screen.findByText(t("errorMCPNameConflict"));
 });

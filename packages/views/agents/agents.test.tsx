@@ -1,3 +1,4 @@
+import { onlineManager } from "@tanstack/react-query";
 import { setCurrentWorkspace, type Workspace } from "@baton/core";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import type { ReactNode } from "react";
@@ -346,4 +347,32 @@ test.each([
   click(t("save"));
   expect(screen.getByRole("alert").textContent).toBe(message);
   expect(writes).toEqual([]);
+});
+
+test("a skill binding waiting for dispatch cannot cross an offline workspace switch", async () => {
+  const { client, writes } = mountAgents(<AgentsPage />, (path, method) => {
+    if (path === generatePath && method === "POST") return Response.json(generated);
+    if (path === agentsPath && method === "POST") return Response.json(agent);
+  });
+  await screen.findByText(runtime.machine_name);
+  click(t("agentGenerate"));
+  fill(t("agentGeneratePrompt"), "Review changes");
+  click(t("agentGenerateDraft"));
+  fireEvent.click(await screen.findByRole("checkbox", { name: skill.name }));
+  const unsubscribe = client.getMutationCache().subscribe(event => {
+    if (event.type === "added") {
+      onlineManager.setOnline(false);
+      setCurrentWorkspace("other", "other");
+    }
+  });
+  try {
+    click(t("save"));
+    await waitFor(() => expect(onlineManager.isOnline()).toBe(false));
+    await act(async () => { onlineManager.setOnline(true); await client.resumePausedMutations(); });
+    expect(writes.map(write => write.path)).toEqual([generatePath, agentsPath]);
+  } finally {
+    unsubscribe();
+    setCurrentWorkspace(workspace.slug, workspace.id);
+    onlineManager.setOnline(true);
+  }
 });

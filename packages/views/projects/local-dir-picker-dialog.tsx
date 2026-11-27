@@ -1,6 +1,7 @@
 import {
-  getCurrentWorkspaceId, useAddProjectResourceMutation, type BrowseDirsResponse, type Runtime,
+  getCurrentWorkspaceId, workKeys, type BrowseDirsResponse, type Runtime,
 } from "@baton/core";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Button, Callout, Dialog, Field, Input, Select } from "@baton/ui";
 import { useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { errorMessage } from "../error-message";
@@ -10,26 +11,27 @@ import { useApi } from "../platform/api-context";
 import { runtimeStatusLabel, useRuntimes } from "../runtimes/runtime-display";
 import { LoadFeedback } from "../settings/settings-controls";
 
-type Machine = Pick<Runtime, "id" | "machineId" | "machineName">;
+type Machine = Pick<Runtime, "id" | "machineId" | "machineName" | "generation">;
 type BrowseState = {
   seq: number;
   machine: Machine;
   path?: string;
   directory?: BrowseDirsResponse;
-  status: "loading" | "ready" | "error";
+  status: "loading" | "ready" | "error" | "stale";
   error?: string;
 };
 
 function sameRuntime(a: Machine | undefined, b: Machine) {
-  return a?.id === b.id && a.machineId === b.machineId;
+  return a?.id === b.id && a.machineId === b.machineId && a.generation === b.generation;
 }
 
 export function LocalDirPickerDialog({ projectId, onClose }: { projectId: string; onClose: () => void }) {
   const api = useApi();
   const { id: workspaceId } = useWorkspace();
   const query = useRuntimes();
-  const add = useAddProjectResourceMutation(api, workspaceId);
+  const client = useQueryClient();
   const [browser, setBrowser] = useState<BrowseState>();
+  const [manualPath, setManualPath] = useState("");
   const [label, setLabel] = useState("");
   const requestSeq = useRef(0);
   const selected = useRef<Machine | undefined>(undefined);
@@ -38,15 +40,38 @@ export function LocalDirPickerDialog({ projectId, onClose }: { projectId: string
   const machine = browser?.machine;
   const machines = new Map<string, Runtime>();
   for (const runtime of query.data?.runtimes ?? []) {
-    if (runtime.online && (!machines.has(runtime.machineId) || sameRuntime(machine, runtime))) {
+    if (runtime.online && (!machines.has(runtime.machineId) || machine?.id === runtime.id)) {
       machines.set(runtime.machineId, runtime);
     }
   }
-  const online = machine && sameRuntime(machines.get(machine.machineId), machine);
+  const onlineRuntime = machine && machines.get(machine.machineId);
+  const online = machine && sameRuntime(onlineRuntime, machine);
   const directory = online ? browser?.directory : undefined;
-  const canSave = browser?.status === "ready" && !!directory?.currentPath;
+  const canSave = browser?.status === "ready" && !!directory?.currentPath && directory.currentPath === manualPath;
+  const absolutePath = /^(?:\/|[a-z]:[\\/]|\\\\)/iu.test(manualPath);
+
+  useLayoutEffect(() => {
+    if (!browser || online || browser.status === "stale") return;
+    requestSeq.current++;
+    selected.current = undefined;
+    setBrowser({ seq: requestSeq.current, machine: browser.machine, status: "stale" });
+  }, [browser, online]);
+
+  const add = useMutation({
+    networkMode: "always",
+    mutationFn: ({ seq, machineId, path, label }: { seq: number; machineId: string; path: string; label?: string }) =>
+      seq === requestSeq.current && getCurrentWorkspaceId() === workspaceId
+        ? api.addProjectResource(projectId, { kind: "local_directory", ref: { machineId, path, mode: "in_place" }, label })
+        : Promise.resolve(undefined),
+    onSuccess: async (resource, { seq }) => {
+      if (!resource) return;
+      await client.invalidateQueries({ queryKey: workKeys.projectResources(workspaceId, projectId), exact: true });
+      if (seq === requestSeq.current && getCurrentWorkspaceId() === workspaceId) onClose();
+    },
+  });
 
   async function browse(target: Machine, path?: string) {
+    if (getCurrentWorkspaceId() !== workspaceId) return;
     const seq = ++requestSeq.current;
     selected.current = target;
     const current = () => seq === requestSeq.current && sameRuntime(selected.current, target) &&
@@ -56,7 +81,10 @@ export function LocalDirPickerDialog({ projectId, onClose }: { projectId: string
     setBrowser({ seq, machine: target, path, directory: retained, status: "loading" });
     try {
       const result = await api.browseRuntimeDirs(target.id, path);
-      if (current()) setBrowser({ seq, machine: target, path, directory: result, status: "ready" });
+      if (current()) {
+        setManualPath(result.currentPath);
+        setBrowser({ seq, machine: target, path, directory: result, status: "ready" });
+      }
     } catch (cause) {
       if (current()) setBrowser({ seq, machine: target, path, directory: retained, status: "error", error: errorMessage(cause) });
     }
@@ -66,11 +94,9 @@ export function LocalDirPickerDialog({ projectId, onClose }: { projectId: string
     event.preventDefault();
     if (!canSave || browser.seq !== requestSeq.current || !directory || !machine || add.isPending || !sameRuntime(selected.current, machine) ||
       getCurrentWorkspaceId() !== workspaceId) return;
-    add.mutate({ projectId, input: {
-      kind: "local_directory",
-      ref: { machineId: machine.machineId, path: directory.currentPath, mode: "in_place" },
-      label: label.trim() || undefined,
-    } }, { onSuccess: onClose });
+    add.mutate({
+      seq: browser.seq, machineId: machine.machineId, path: directory.currentPath, label: label.trim() || undefined,
+    });
   }
 
   return <Dialog title={t("projectAddLocalDirectory")} busy={add.isPending} onClose={onClose}>
@@ -81,7 +107,7 @@ export function LocalDirPickerDialog({ projectId, onClose }: { projectId: string
         <p>{format(t("runtimesStartHint"), { command: "baton daemon start" })}</p>
       </div>}
       {(machines.size > 0 || machine) && <Field label={t("projectMachine")}>
-        {control => <Select {...control} value={machine?.id ?? ""} disabled={add.isPending} onChange={event => {
+        {control => <Select {...control} value={onlineRuntime?.id ?? machine?.id ?? ""} disabled={add.isPending} onChange={event => {
           const target = [...machines.values()].find(runtime => runtime.id === event.target.value);
           if (target) void browse(target);
           else {
@@ -92,7 +118,7 @@ export function LocalDirPickerDialog({ projectId, onClose }: { projectId: string
           }
         }}>
           <option value="">{t("projectChooseMachine")}</option>
-          {machine && !online && <option value={machine.id} disabled>
+          {machine && !onlineRuntime && <option value={machine.id} disabled>
             {format(t("agentRuntimeOption"), { name: machine.machineName, status: runtimeStatusLabel(false) })}
           </option>}
           {[...machines.values()].map(runtime => <option key={runtime.id} value={runtime.id}>
@@ -100,7 +126,17 @@ export function LocalDirPickerDialog({ projectId, onClose }: { projectId: string
           </option>)}
         </Select>}
       </Field>}
-      {machine && !online && <Callout tone="warning" role="alert">{t("errorRuntimeOffline")}</Callout>}
+      {machine && !onlineRuntime && <Callout tone="warning" role="alert">{t("errorRuntimeOffline")}</Callout>}
+      {onlineRuntime && browser?.status === "stale" && <Button variant="ghost" className="justify-self-start"
+        onClick={() => { void browse(onlineRuntime); }}>{t("projectDirectoryBrowseAgain")}</Button>}
+      {onlineRuntime && <div className="flex flex-wrap items-end gap-2">
+        <div className="min-w-0 flex-1"><Field label={t("projectDirectoryManualPath")}>
+          {control => <Input {...control} value={manualPath} spellCheck={false}
+            disabled={add.isPending || browser?.status === "loading"} onChange={event => setManualPath(event.target.value)} />}
+        </Field></div>
+        <Button variant="ghost" disabled={!absolutePath || add.isPending || browser?.status === "loading"}
+          onClick={() => { void browse(onlineRuntime, manualPath); }}>{t("projectDirectoryBrowsePath")}</Button>
+      </div>}
       {online && browser?.status === "loading" && <p role="status" className="text-muted">{t("projectDirectoryBrowsing")}</p>}
       {online && browser?.status === "error" && <div className="grid justify-items-start gap-2">
         <Callout tone="warning" role="alert">{browser.error}</Callout>

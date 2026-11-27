@@ -1,4 +1,4 @@
-import { StatusListSchema, WorkflowSchema, workKeys } from "@baton/core";
+import { AgentListSchema, StatusListSchema, WorkflowSchema, workKeys } from "@baton/core";
 import { useState } from "react";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { expect, test } from "vitest";
@@ -202,6 +202,7 @@ test("members see named and former handlers with no write controls", async () =>
       item.status_key === "doing" ? { type: "member", id: "former" } : item.handler,
   }));
   const { fetch } = mountSettings(<WorkflowEditor id="flow" />, path => {
+    if (path === "/api/agents") return Response.json({ agents: [] });
     if (path === "/api/statuses") return Response.json({ statuses: library });
     if (path === "/api/members") return Response.json({ members: [alice] });
     return Response.json(workflow(steps));
@@ -519,6 +520,7 @@ test.each(["member", "owner"] as const)("workflow details after a member lookup 
   const steps = full.map(item => item.status_key === "review"
     ? { ...item, handler: { type: "member", id: "alice" } } : item);
   mountSettings(<WorkflowEditor id="flow" />, path => {
+    if (path === "/api/agents") return Response.json({ agents: [] });
     if (path === "/api/statuses") return Response.json({ statuses: library });
     if (path === "/api/members") {
       return ++memberReads === 1 ? failure("request_failed", 503) : Response.json({ members: [alice] });
@@ -583,4 +585,39 @@ test("workflow steps preserve the selected archived agent and offer only active 
     body: { name: wd.name, description: "", steps: wireSteps(steps.map(item => item.status_key === "review" ?
       { ...item, handler: { type: "agent", id: activeAgent.id } } : item)) },
   }]));
+});
+
+test("archiving a new workflow handler requires another selection before saving", async () => {
+  const { client, writes } = edit();
+  const review = await screen.findByRole("group", { name: "Review" });
+  const picker = within(review).getByRole("combobox", { name: t("workflowHandoff") });
+  await within(picker).findByRole("option", { name: activeAgent.name });
+  fireEvent.change(picker, { target: { value: `agent:${activeAgent.id}` } });
+  await act(async () => {
+    client.setQueryData(workKeys.agents(workspace.id, true),
+      AgentListSchema.parse({ agents: [{ ...activeAgent, archived_at: archivedAgent.archived_at }] }));
+  });
+  expect(await row("Review").findByText(t("workflowArchivedNewHandler"))).toBeTruthy();
+  expect(screen.getByRole("button", { name: t("save") })).toHaveProperty("disabled", true);
+  expect(writes).toEqual([]);
+  fireEvent.change(picker, { target: { value: "" } });
+  click(t("save"));
+  await waitFor(() => expect(writes).toHaveLength(1));
+});
+
+test("workflow agent lookup failure can be retried and leaves ordinary edits available", async () => {
+  let fail = true;
+  const { writes } = mountSettings(<WorkflowEditor id="flow" />, (path, method) => {
+    if (path === "/api/statuses") return Response.json({ statuses: library });
+    if (path === "/api/members") return Response.json({ members: [alice] });
+    if (path === "/api/agents") return fail ? failure("network", 503) : Response.json({ agents: [activeAgent] });
+    return Response.json(method === "GET" ? wd : { ...wd, name: "Updated workflow" });
+  });
+  await screen.findByText(t("errorNetwork"));
+  fill(t("workflowName"), "Updated workflow");
+  fail = false;
+  click(t("retry"));
+  await row("Review").findByRole("option", { name: activeAgent.name });
+  click(t("save"));
+  await waitFor(() => expect(writes[0]?.body).toMatchObject({ name: "Updated workflow" }));
 });

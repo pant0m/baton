@@ -1,9 +1,9 @@
 import {
-  getCurrentWorkspaceId, skillsQueryOptions, useBindAgentSkillMutation, workKeys, workPrefixes,
+  getCurrentWorkspaceId, skillsQueryOptions, workKeys, workPrefixes,
   type Agent, type CreateAgentInput, type GenerateAgentDraft, type Runtime,
 } from "@baton/core";
 import { Button, Callout, Checkbox, Dialog, Field, Input, Select, Textarea } from "@baton/ui";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { errorMessage } from "../error-message";
 import { format, t } from "../i18n";
@@ -31,7 +31,6 @@ export function AgentForm({ agent: initialAgent, runtimes, draft, draftRuntimeId
   const api = useApi();
   const { id: workspaceId } = useWorkspace();
   const client = useQueryClient();
-  const bindSkill = useBindAgentSkillMutation(api, workspaceId);
   const [agent] = useState(initialAgent);
   const [name, setName] = useState(agent?.name ?? draft?.name ?? "");
   const [description, setDescription] = useState(agent?.description ?? draft?.description ?? "");
@@ -63,6 +62,18 @@ export function AgentForm({ agent: initialAgent, runtimes, draft, draftRuntimeId
     return scope !== null && scope === activeScope.current && scope.workspaceId === getCurrentWorkspaceId();
   }
 
+  const bindSkill = useMutation({
+    networkMode: "always",
+    mutationFn: ({ scope, id, skillId }: { scope: SaveScope; id: string; skillId: string }) =>
+      isCurrent(scope) ? api.bindAgentSkill(id, skillId, true) : Promise.resolve(undefined),
+    onSuccess: async (saved, { scope, id }) => {
+      if (!saved) return;
+      const filter = { queryKey: workKeys.agentSkills(scope.workspaceId, id), exact: true };
+      await client.cancelQueries(filter);
+      await client.invalidateQueries(filter);
+    },
+  });
+
   function finish(id: string) {
     if (!isCurrent(activeScope.current)) return;
     onClose();
@@ -74,7 +85,7 @@ export function AgentForm({ agent: initialAgent, runtimes, draft, draftRuntimeId
     for (const skillId of skillIds) {
       if (!isCurrent(scope)) return;
       try {
-        await bindSkill.mutateAsync({ agentId: id, skillId, enabled: true });
+        await bindSkill.mutateAsync({ scope, id, skillId });
       } catch (cause) {
         failures.push({ skillId, message: errorMessage(cause) });
       }

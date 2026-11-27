@@ -15,12 +15,13 @@ type MCPSave =
   | { kind: "create"; input: CreateAgentPrivateMCPInput }
   | { kind: "edit"; id: string; input: UpdateAgentPrivateMCPInput };
 
-export function MCPForm({ server, isPrivate = false, save, onClose }: {
+export function MCPForm({ server: initialServer, isPrivate = false, save, onClose }: {
   server?: MCPServer | AgentPrivateMCPServer;
   isPrivate?: boolean;
   save: (submission: MCPSave) => Promise<unknown>;
   onClose: () => void;
 }) {
+  const [server] = useState(initialServer);
   const [transport, setTransport] = useState<MCPTransport>(server?.transport === "http" ? "http" : "stdio");
   const [args, setArgs] = useState<{ id: number; value: string }[]>([]);
   const [replaceArgs, setReplaceArgs] = useState(false);
@@ -52,6 +53,7 @@ export function MCPForm({ server, isPrivate = false, save, onClose }: {
     const patch = Object.fromEntries(rows.flatMap((row, index) =>
       row.value === undefined ? [] : [[keys[index], row.value] as const]));
     const values = Object.keys(patch).length ? patch : undefined;
+    const initialEnabled = server && "enabled" in server ? server.enabled : true;
     const fields = {
       name: String(form.get("name")).trim(),
       description: String(form.get("description")),
@@ -66,7 +68,10 @@ export function MCPForm({ server, isPrivate = false, save, onClose }: {
     try {
       if (server) {
         await save({ kind: "edit", id: server.id, input: {
-          ...fields, transport,
+          name: fields.name !== server.name ? fields.name : undefined,
+          description: fields.description !== server.description ? fields.description : undefined,
+          enabled: fields.enabled !== initialEnabled ? fields.enabled : undefined,
+          transport: !keepsTransport ? transport : undefined,
           ...(isHttp ? { url: url || undefined, headers: values } : { command: command || undefined, ...stdio }),
         } });
       } else {
@@ -119,7 +124,7 @@ export function MCPForm({ server, isPrivate = false, save, onClose }: {
                 {args.map((arg, index) => (
                   <div key={arg.id} className="grid grid-cols-[minmax(0,1fr)_auto] items-end gap-2">
                     <Field label={format(t("agentArgNumber"), { number: index + 1 })}>
-                      {control => <Input {...control} value={arg.value} autoComplete="off" spellCheck={false}
+                      {control => <Input {...control} value={arg.value} type="password" autoComplete="new-password" spellCheck={false}
                         onChange={event => setArgs(args.map(item => item.id === arg.id ? { ...item, value: event.target.value } : item))} />}
                     </Field>
                     <Button variant="ghost" aria-label={format(t("agentArgRemoveNumber"), { number: index + 1 })}

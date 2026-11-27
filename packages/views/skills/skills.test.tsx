@@ -96,8 +96,8 @@ test("edits skill content, adds, edits and deletes a supporting file, then confi
   click(t("skillConfirmDelete"));
   await waitFor(() => expect(navigation.push).toHaveBeenCalledWith("/acme-inc/skills"));
   expect(writes.map(({ method, body }) => [method, body])).toEqual([
-    ["PATCH", { name: skill.name, description: skill.description, content: "# Revised" }],
-    ["PUT", { rel_path: file.rel_path, content: file.content }],
+    ["PATCH", { content: "# Revised" }],
+    ["PUT", { rel_path: file.rel_path, content: file.content, create_only: true }],
     ["PUT", { rel_path: file.rel_path, content: "Revised checklist" }],
     ["DELETE", undefined],
     ["DELETE", undefined],
@@ -235,4 +235,48 @@ test("plain members can browse skill content and files with read-only controls",
   }
   expect(screen.queryByRole("button", { name: format(t("skillFileEditNamed"), { name: file.rel_path }) })).toBeNull();
   expect(screen.queryByRole("button", { name: format(t("skillFileDeleteNamed"), { name: file.rel_path }) })).toBeNull();
+});
+
+test("skill edit preserves a concurrent body update", async () => {
+  let current = { ...skill, files: [] };
+  const { writes } = mountSettings(<SkillDetailPage id={skill.id} />, (path, method, body) => {
+    if (path !== detail) return failure("unexpected", 500);
+    if (method === "PATCH" && body && typeof body === "object") current = { ...current, ...body };
+    return Response.json(current);
+  });
+  await screen.findByText(skill.content);
+  click(t("skillEdit"));
+  current = { ...current, content: "# Written by another admin" };
+  fill(t("agentDescription"), "New description");
+  click(t("save"));
+  await screen.findByText(current.content);
+  expect(writes).toEqual([{ method: "PATCH", path: detail, body: { description: "New description" } }]);
+});
+
+test("add file surfaces a server-side conflict without overwriting the file", async () => {
+  const { writes } = mountSettings(<SkillDetailPage id={skill.id} />, (_, method) =>
+    method === "GET" ? Response.json({ ...skill, files: [] }) : failure("skill_file_exists"));
+  await screen.findByText(skill.content);
+  click(t("skillFileAdd"));
+  fill(t("skillFilePath"), file.rel_path);
+  fill(t("skillFileContent"), file.content);
+  click(t("save"));
+  await screen.findByText(t("skillFileDuplicate"));
+  expect(writes[0]?.body).toEqual({ rel_path: file.rel_path, content: file.content, create_only: true });
+});
+
+test("skill form validates name and description before sending a request", async () => {
+  const { writes } = mountSettings(<SkillsPage />, () => Response.json({ skills: [] }));
+  await screen.findByText(t("skillsEmpty"));
+  click(t("skillCreate"));
+  fill(t("skillName"), "Bad_Name");
+  fill(t("skillContent"), "# Review");
+  click(t("save"));
+  expect(screen.getByText(t("skillNameInvalid"))).toBeTruthy();
+  expect(screen.getByText(t("skillDescriptionInvalid"))).toBeTruthy();
+  fill(t("skillName"), "review");
+  fill(t("agentDescription"), "x".repeat(1025));
+  click(t("save"));
+  expect(screen.getByText(t("skillDescriptionInvalid"))).toBeTruthy();
+  expect(writes).toEqual([]);
 });

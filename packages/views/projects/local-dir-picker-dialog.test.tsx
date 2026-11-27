@@ -1,3 +1,5 @@
+import { RuntimeListSchema, setCurrentWorkspace, workKeys } from "@baton/core";
+import { onlineManager } from "@tanstack/react-query";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { expect, test } from "vitest";
 import { format, t } from "../i18n";
@@ -142,4 +144,87 @@ test("directory picker tells users how to start a daemon when every machine is o
   expect(await dialog.findByText(t("projectNoOnlineMachines"))).toBeTruthy();
   expect(dialog.getByText(format(t("runtimesStartHint"), { command: "baton daemon start" }))).toBeTruthy();
   expect(choose()).toHaveProperty("disabled", true);
+});
+
+test.each(["ready", "pending", "disconnect"] as const)("invalidates a %s selection when a runtime changes", async state => {
+  let resolveBrowse!: (response: Response) => void;
+  const pending = new Promise<Response>(resolve => { resolveBrowse = resolve; });
+  const fresh = "/home/new-root";
+  const { client, writes } = mountProject(<ProjectPage id={project.id} />, path => {
+    if (path === "/api/runtimes") return Response.json({ runtimes: [runtime] });
+    if (path === browsePath()) {
+      return writes.length > 1 ? directory(fresh) : state === "pending" ? pending : directory(home);
+    }
+  });
+  const dialog = await openPicker();
+  await dialog.findByLabelText(t("projectMachine"));
+  fill(t("projectMachine"), runtime.id);
+  if (state === "pending") await dialog.findByText(t("projectDirectoryBrowsing"));
+  else await dialog.findByText(home);
+  const key = workKeys.runtimes(workspace.id);
+  if (state === "disconnect") {
+    await act(async () => { client.setQueryData(key, RuntimeListSchema.parse({ runtimes: [{ ...runtime, online: false }] })); });
+    await dialog.findByText(t("errorRuntimeOffline"));
+  }
+  const generation = state === "disconnect" ? runtime.generation : runtime.generation + 1;
+  await act(async () => { client.setQueryData(key, RuntimeListSchema.parse({ runtimes: [{ ...runtime, generation }] })); });
+  await act(async () => { resolveBrowse(directory(home)); });
+  await waitFor(() => expect(dialog.queryByText(home)).toBeNull());
+  expect(choose()).toHaveProperty("disabled", true);
+  click(t("projectDirectoryBrowseAgain"));
+  await dialog.findByText(fresh);
+  expect(choose()).toHaveProperty("disabled", false);
+});
+
+test("manual browse selects only a verified canonical path", async () => {
+  const { writes } = mountProject(<ProjectPage id={project.id} />, (path, _method, body) => {
+    if (path === "/api/runtimes") return Response.json({ runtimes: [runtime] });
+    if (path === browsePath()) {
+      if (JSON.stringify(body) === JSON.stringify({ path: "/missing" })) return failure("not_found", 404);
+      if (JSON.stringify(body) === JSON.stringify({ path: "/unlisted" })) return directory("/canonical");
+      return directory(home, "", [], true);
+    }
+    if (path === resourcesPath && body) return Response.json({ ...repository, kind: "local_directory",
+      ref: { machine_id: runtime.machine_id, path: "/canonical", mode: "in_place" } });
+  });
+  const dialog = await openPicker();
+  await dialog.findByLabelText(t("projectMachine"));
+  fill(t("projectMachine"), runtime.id);
+  await dialog.findByText(home);
+  fill(t("projectDirectoryManualPath"), "/missing");
+  expect(choose()).toHaveProperty("disabled", true);
+  click(t("projectDirectoryBrowsePath"));
+  await dialog.findByText(t("errorNotFound"));
+  expect(choose()).toHaveProperty("disabled", true);
+  fill(t("projectDirectoryManualPath"), "/unlisted");
+  click(t("projectDirectoryBrowsePath"));
+  await dialog.findByText("/canonical");
+  click(t("projectChooseCurrentDirectory"));
+  await waitFor(() => expect(writes.at(-1)).toMatchObject({
+    path: resourcesPath, body: { ref: { path: "/canonical" } },
+  }));
+});
+
+test("a folder save waiting for dispatch cannot cross a workspace switch", async () => {
+  const { client, writes } = mountProject(<ProjectPage id={project.id} />, path => {
+    if (path === "/api/runtimes") return Response.json({ runtimes: [runtime] });
+    if (path === browsePath()) return directory(home);
+  });
+  const dialog = await openPicker();
+  await dialog.findByLabelText(t("projectMachine"));
+  fill(t("projectMachine"), runtime.id);
+  await dialog.findByText(home);
+  onlineManager.setOnline(false);
+  const unsubscribe = client.getMutationCache().subscribe(event => {
+    if (event.type === "added") setCurrentWorkspace("other", "other");
+  });
+  try {
+    click(t("projectChooseCurrentDirectory"));
+    await act(async () => { onlineManager.setOnline(true); await client.resumePausedMutations(); });
+    expect(writes.map(write => write.path)).toEqual([browsePath()]);
+  } finally {
+    unsubscribe();
+    setCurrentWorkspace(workspace.slug, workspace.id);
+    onlineManager.setOnline(true);
+  }
 });

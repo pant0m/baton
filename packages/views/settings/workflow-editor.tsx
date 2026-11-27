@@ -18,7 +18,7 @@ import { LoadFeedback, settingsError, sortLabels } from "./settings-controls";
 import { WorkflowOverview } from "./workflow-overview";
 import { StatusRemapDialog } from "../workflows/status-remap-dialog";
 import { useStatusRemap } from "../workflows/use-status-remap";
-import { HandlerText, handlerLabel, WorkflowStepFields } from "./workflow-step-fields";
+import { archivedNewHandler, HandlerText, handlerLabel, WorkflowStepFields } from "./workflow-step-fields";
 
 type Step = Required<WorkflowStepInput>;
 type DraftError = { message: string; field?: string; statusKey?: string };
@@ -52,13 +52,15 @@ function WorkflowEditorContent({ id }: { id?: string }) {
   const flow = workflowReady ? workflow.data : undefined;
   const needsMembers = canRead && (id === undefined || flow?.isDefault === false);
   const members = useQuery({ ...membersQueryOptions(api, workspace.id), enabled: needsMembers });
-  const agents = useWorkspaceAgents(needsMembers).data?.agents;
+  const agentQuery = useWorkspaceAgents(needsMembers);
+  const agents = agentQuery.data?.agents;
   const library = new Map(statuses.data?.statuses.map(status => [status.key, status]));
   const memberNamesUnavailable = !canWrite && needsMembers && members.isError;
   const ready = canRead && statuses.data && (id === undefined || flow) &&
     (!needsMembers || members.data || memberNamesUnavailable);
   const queries = [statuses, ...(id === undefined ? [] : [workflow]),
-    ...(needsMembers && !memberNamesUnavailable ? [members] : [])];
+    ...(needsMembers && !memberNamesUnavailable ? [members] : []),
+    ...(needsMembers && agentQuery.isError ? [agentQuery] : [])];
 
   return (
     <section className="mx-auto grid max-w-5xl gap-6">
@@ -210,6 +212,8 @@ function WorkflowForm({ workflow, library, members, membersTruncated, agents, re
   const pending = create.isPending || update.isPending;
   const categories = Object.fromEntries([...library].map(([key, status]) => [key, status.category]));
   const ordered = normalizeSteps(draft, categories);
+  const persistedHandlers = new Map(workflow?.steps.map(step => [step.statusKey, step.handler]));
+  const invalidHandler = (step: Pick<Step, "statusKey"> & { handler?: Step["handler"] }) => archivedNewHandler(step, persistedHandlers.get(step.statusKey), agents);
   const selected = new Set(ordered.map(step => step.statusKey));
   const defaultSteps = ordered.map(step => ({ statusKey: step.statusKey, nextStatusKey: null }));
   const statusName = (key: string) => statusLabel(library.get(key) ?? key);
@@ -227,6 +231,7 @@ function WorkflowForm({ workflow, library, members, membersTruncated, agents, re
     setErrors([]);
     setSaved(false);
     const input = retryInput ?? { name: name.trim(), description, steps: isDefault ? workflow.steps : ordered };
+    if (input.steps.some(invalidHandler)) return;
     const invalid = validateWorkflowDraft(input.name, input.description, input.steps, isDefault)
       .map(({ reason, ...error }) => ({
         ...error, message: t(reason === "name" && !input.name ? "workflowNameRequired" : localLabels[reason]),
@@ -307,7 +312,7 @@ function WorkflowForm({ workflow, library, members, membersTruncated, agents, re
                       const next = effectiveNext(defaultSteps, step.statusKey, categories);
                       return (
                         <fieldset disabled={pending} className="min-w-0">
-                          <WorkflowStepFields step={step} name={label} fixed={fixedWorkflowStep(step.statusKey)} members={members} membersTruncated={membersTruncated} agents={agents}
+                          <WorkflowStepFields step={step} persistedHandler={persistedHandlers.get(step.statusKey)} name={label} fixed={fixedWorkflowStep(step.statusKey)} members={members} membersTruncated={membersTruncated} agents={agents}
                             targets={targets.filter(option => option.value !== step.statusKey)} statusName={statusName}
                             defaultNextLabel={next ? format(t("workflowDefaultNext"), { name: statusName(next) }) :
                               t("workflowDefaultNoNext")}
@@ -326,7 +331,7 @@ function WorkflowForm({ workflow, library, members, membersTruncated, agents, re
         {errors.filter(error => !error.field || (isDefault && !["name", "description"].includes(error.field)))
           .map(error => <Callout key={error.message} tone="warning" role="alert">{error.message}</Callout>)}
         <div className="flex flex-wrap items-center gap-3">
-          <Button type="submit" loading={pending} disabled={isDefault && refreshingWorkflow}>{t("save")}</Button>
+          <Button type="submit" loading={pending} disabled={(isDefault && refreshingWorkflow) || ordered.some(invalidHandler)}>{t("save")}</Button>
           {saved && <p role="status" className="text-muted">{t("saved")}</p>}
         </div>
       </form>

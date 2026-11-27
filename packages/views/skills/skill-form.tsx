@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { useCreateSkillMutation, useUpdateSkillMutation, type SkillDetail } from "@baton/core";
 import { Button, Callout, Dialog, Field, Input, Textarea } from "@baton/ui";
 import { errorMessage } from "../error-message";
@@ -5,7 +6,9 @@ import { t } from "../i18n";
 import { useWorkspace } from "../layout/workspace-guard";
 import { useApi } from "../platform/api-context";
 
-export function SkillForm({ skill, onClose }: { skill?: SkillDetail; onClose: () => void }) {
+export function SkillForm({ skill: initialSkill, onClose }: { skill?: SkillDetail; onClose: () => void }) {
+  const [skill] = useState(initialSkill);
+  const [errors, setErrors] = useState<{ name?: string; description?: string }>({});
   const api = useApi();
   const { id } = useWorkspace();
   const create = useCreateSkillMutation(api, id);
@@ -21,15 +24,30 @@ export function SkillForm({ skill, onClose }: { skill?: SkillDetail; onClose: ()
           description: String(form.get("description")),
           content: String(form.get("content")),
         };
-        if (skill) update.mutate({ id: skill.id, input }, { onSuccess: onClose });
-        else create.mutate(input, { onSuccess: onClose });
+        const nameChanged = input.name !== skill?.name;
+        const descriptionChanged = input.description !== skill?.description;
+        const name = nameChanged && (input.name.length > 64 || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/u.test(input.name))
+          ? t("skillNameInvalid") : undefined;
+        const description = descriptionChanged && (!input.description.trim() || [...input.description].length > 1024 ||
+          input.description.includes("\0")) ? t("skillDescriptionInvalid") : undefined;
+        setErrors({ name, description });
+        if (name || description) return;
+        if (!skill) {
+          create.mutate(input, { onSuccess: onClose });
+        } else if (nameChanged || descriptionChanged || input.content !== skill.content) {
+          update.mutate({ id: skill.id, input: {
+            name: nameChanged ? input.name : undefined,
+            description: descriptionChanged ? input.description : undefined,
+            content: input.content !== skill.content ? input.content : undefined,
+          } }, { onSuccess: onClose });
+        } else onClose();
       }}>
         <fieldset disabled={mutation.isPending} className="grid min-w-0 gap-4">
-          <Field label={t("skillName")}>
-            {control => <Input {...control} autoFocus name="name" required defaultValue={skill?.name} />}
+          <Field label={t("skillName")} error={errors.name}>
+            {control => <Input {...control} autoFocus name="name" aria-required defaultValue={skill?.name} />}
           </Field>
-          <Field label={t("agentDescription")}>
-            {control => <Textarea {...control} name="description" defaultValue={skill?.description} />}
+          <Field label={t("agentDescription")} error={errors.description}>
+            {control => <Textarea {...control} name="description" aria-required defaultValue={skill?.description} />}
           </Field>
           <Field label={t("skillContent")}>
             {control => <Textarea {...control} name="content" rows={8} required defaultValue={skill?.content}

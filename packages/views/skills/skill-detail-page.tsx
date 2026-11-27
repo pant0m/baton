@@ -144,7 +144,7 @@ function SkillFileForm({ skill, file, onClose }: { skill: SkillDetail; file?: Sk
           return;
         }
         setDuplicate(false);
-        upsert.mutate({ id: skill.id, input: { relPath, content: String(form.get("content")) } }, { onSuccess: onClose });
+        upsert.mutate({ id: skill.id, input: { relPath, content: String(form.get("content")), ...(!file && { createOnly: true }) } }, { onSuccess: onClose });
       }}>
         <fieldset disabled={upsert.isPending} className="grid min-w-0 gap-4">
           <Field label={t("skillFilePath")} error={duplicate ? t("skillFileDuplicate") : undefined}>

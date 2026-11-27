@@ -100,7 +100,8 @@ function IssueSurface({ projectId }: { projectId?: string }) {
   const fixedQuery = useQuery({ ...projectQueryOptions(api, wsId, projectId ?? ""), enabled: !!projectId });
   const workflowsQuery = useQuery(workflowsQueryOptions(api, wsId));
   const membersQuery = useQuery(membersQueryOptions(api, wsId));
-  const agents = useWorkspaceAgents().data?.agents;
+  const agentQuery = useWorkspaceAgents();
+  const agents = agentQuery.data?.agents;
   const move = useMoveIssueMutation(api, wsId);
   const [creating, setCreating] = useState(false);
   const [pendingMove, setPendingMove] = useState<PendingMove>();
@@ -268,7 +269,7 @@ function IssueSurface({ projectId }: { projectId?: string }) {
     </>;
   };
   const Heading = projectId ? "h2" : "h1";
-  const referenceQueries = [statusesQuery, workflowsQuery, projectsQuery, membersQuery, ...(projectId ? [fixedQuery] : [])];
+  const referenceQueries = [statusesQuery, workflowsQuery, projectsQuery, membersQuery, ...(agentQuery.isError ? [agentQuery] : []), ...(projectId ? [fixedQuery] : [])];
 
   return <section ref={root} className="grid min-w-0 gap-4">
     <header className="flex flex-wrap items-center justify-between gap-3">

@@ -14,8 +14,15 @@ const handlerLabels = {
   unknown: "workflowUnknownHandler",
 } as const;
 
-export function WorkflowStepFields({ step, name, fixed, members, membersTruncated, agents, targets, statusName, defaultNextLabel, error, change }: {
+export function archivedNewHandler(step: { handler?: Step["handler"] }, persisted: Step["handler"] | undefined, agents?: readonly Agent[]) {
+  const { type, id } = step.handler ?? {};
+  return type === "agent" && (persisted?.type !== type || persisted.id !== id) &&
+    agents?.some(agent => agent.id === id && agent.archivedAt !== null);
+}
+
+export function WorkflowStepFields({ step, persistedHandler, name, fixed, members, membersTruncated, agents, targets, statusName, defaultNextLabel, error, change }: {
   step: Step;
+  persistedHandler?: Step["handler"];
   name: string;
   fixed: "head" | "tail" | undefined;
   members: readonly Member[];
@@ -28,7 +35,8 @@ export function WorkflowStepFields({ step, name, fixed, members, membersTruncate
   change: (patch: Partial<Step>) => void;
 }) {
   const heading = useId();
-  const handlerError = error.handler_type ?? error.handler_id;
+  const handlerError = archivedNewHandler(step, persistedHandler, agents) ? t("workflowArchivedNewHandler") :
+    error.handler_type ?? error.handler_id;
   const { type, id } = step.handler;
   const editable = type !== "squad" && type !== "unknown" && canSetWorkflowHandoff(step.statusKey);
   const activeAgent = type === "agent" && agents?.some(agent => agent.id === id && agent.archivedAt === null);

@@ -34,6 +34,8 @@ const messages = new Map<string, Parameters<typeof t>[0]>([
   ["agent_already_archived", "errorAgentAlreadyArchived"],
   ["agent_not_archived", "errorAgentNotArchived"],
   ["runtime_offline", "errorRuntimeOffline"],
+  ["skill_file_exists", "skillFileDuplicate"],
+  ["mcp_name_conflict", "errorMCPNameConflict"],
   ["skill_name_conflict", "errorSkillNameConflict"],
   ["stale_generation", "errorStaleGeneration"],
   ["run_not_startable", "errorRunNotStartable"],

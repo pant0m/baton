@@ -3,6 +3,7 @@ import {
 } from "@baton/core";
 import { Button, Callout, Dialog, Field, Input, Select, Textarea } from "@baton/ui";
 import { useState, type FormEvent } from "react";
+import { LoadFeedback } from "../settings/settings-controls";
 import { ActorOptions, selectableActor, useWorkspaceAgents } from "../agents/actor-options";
 import { errorMessage } from "../error-message";
 import { format, t } from "../i18n";
@@ -28,7 +29,8 @@ export function CreateIssueDialog({ initialProjectId, fixedProject, projects, wo
   const [projectId, setProjectId] = useState(initialProjectId ?? "");
   const [statusKey, setStatusKey] = useState("");
   const [priority, setPriority] = useState<CreateIssueInput["priority"]>();
-  const agents = useWorkspaceAgents().data?.agents;
+  const agentQuery = useWorkspaceAgents();
+  const agents = agentQuery.data?.agents;
   const [assigneeValue, setAssigneeValue] = useState("");
   const [parent, setParent] = useState("");
   const [description, setDescription] = useState("");
@@ -120,6 +122,7 @@ export function CreateIssueDialog({ initialProjectId, fixedProject, projects, wo
             <ActorOptions members={members} agents={agents} />
           </Select>}</Field>
         </div>
+        {agentQuery.isError && <LoadFeedback queries={[agentQuery]} />}
         <div aria-live="polite">
           {handler && <p className="text-caption text-muted">{format(t("issueHandoffCreate"), { member: members ? memberName(handler.id, members, membersTruncated) : t("issueConfiguredHandler") })}</p>}
         </div>
