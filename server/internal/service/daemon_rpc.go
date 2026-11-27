@@ -27,46 +27,74 @@ type DaemonRPCFailure struct {
 
 func (e DaemonRPCFailure) Error() string { return "daemon RPC failed" }
 
+type daemonRPCQueries interface {
+	GetRuntime(context.Context, db.GetRuntimeParams) (db.Runtime, error)
+	ListSkillCatalogHints(context.Context, uuid.UUID) ([]db.ListSkillCatalogHintsRow, error)
+}
+
+type daemonRPCHub interface {
+	IsConnected(daemonws.Target) bool
+	CallRPC(context.Context, daemonws.Target, string, json.RawMessage, time.Duration) (protocol.RPCResponsePayload, error)
+}
+
 type DaemonRPCService struct {
-	q      *db.Queries
-	hub    *daemonws.Hub
+	q      daemonRPCQueries
+	hub    daemonRPCHub
 	skills *SkillService
 	now    func() time.Time
+	models runtimeModelsCache
 }
 
 func NewDaemonRPCService(q *db.Queries, hub *daemonws.Hub, skills *SkillService, now func() time.Time) *DaemonRPCService {
-	return &DaemonRPCService{q: q, hub: hub, skills: skills, now: now}
+	return &DaemonRPCService{q: q, hub: hub, skills: skills, now: now, models: newRuntimeModelsCache()}
 }
 
 func callDaemon[T any](ctx context.Context, s *DaemonRPCService, wsID, runtimeID uuid.UUID, method string, params any, timeout time.Duration) (T, error) {
-	var out T
-	row, err := s.q.GetRuntime(ctx, db.GetRuntimeParams{WorkspaceID: wsID, ID: runtimeID})
-	switch {
-	case errors.Is(err, pgx.ErrNoRows):
-		return out, ErrRuntimeNotFound
-	case err != nil:
-		return out, fmt.Errorf("read RPC runtime: %w", err)
-	case !IsRuntimeOnline(s.now(), row.LastHeartbeatAt):
+	target, err := s.onlineDaemonTarget(ctx, db.GetRuntimeParams{WorkspaceID: wsID, ID: runtimeID})
+	if err != nil {
+		var zero T
+		return zero, err
+	}
+	out, err := callDaemonTarget[T](ctx, s, target, method, params, timeout)
+	if errors.Is(err, ErrRuntimeNotFound) {
 		return out, daemonws.ErrRuntimeOffline
 	}
+	return out, err
+}
+
+func (s *DaemonRPCService) onlineDaemonTarget(ctx context.Context, key db.GetRuntimeParams) (daemonws.Target, error) {
+	row, err := s.q.GetRuntime(ctx, key)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		return daemonws.Target{}, ErrRuntimeNotFound
+	case err != nil:
+		return daemonws.Target{}, fmt.Errorf("read RPC runtime: %w", err)
+	case !IsRuntimeOnline(s.now(), row.LastHeartbeatAt):
+		return daemonws.Target{}, daemonws.ErrRuntimeOffline
+	}
+	return daemonws.Target{
+		WorkspaceID: key.WorkspaceID, OwnerUserID: row.OwnerUserID, RuntimeID: key.ID, Generation: row.Generation,
+	}, nil
+}
+
+func callDaemonTarget[T any](ctx context.Context, s *DaemonRPCService, target daemonws.Target, method string, params any, timeout time.Duration) (T, error) {
+	var out T
 	raw, err := json.Marshal(params)
 	if err != nil {
 		return out, fmt.Errorf("encode daemon RPC parameters: %w", err)
 	}
-	response, err := s.hub.CallRPC(ctx, daemonws.Target{
-		WorkspaceID: wsID, OwnerUserID: row.OwnerUserID, RuntimeID: runtimeID, Generation: row.Generation,
-	}, method, raw, timeout)
+	response, err := s.hub.CallRPC(ctx, target, method, raw, timeout)
 	if err != nil {
 		return out, err
 	}
 	// A generation replacement may commit before its post-commit hub hook runs.
-	current, err := s.q.GetRuntime(ctx, db.GetRuntimeParams{WorkspaceID: wsID, ID: runtimeID})
+	current, err := s.q.GetRuntime(ctx, db.GetRuntimeParams{WorkspaceID: target.WorkspaceID, ID: target.RuntimeID})
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
-		return out, daemonws.ErrRuntimeOffline
+		return out, ErrRuntimeNotFound
 	case err != nil:
 		return out, fmt.Errorf("recheck RPC runtime: %w", err)
-	case current.OwnerUserID != row.OwnerUserID || current.Generation != row.Generation:
+	case current.OwnerUserID != target.OwnerUserID || current.Generation != target.Generation:
 		return out, daemonws.ErrRuntimeOffline
 	}
 	if !response.OK {
@@ -102,22 +130,6 @@ func (s *DaemonRPCService) LocalSkills(ctx context.Context, wsID, runtimeID uuid
 	}
 	if out.Skills == nil {
 		out.Skills = []protocol.LocalSkillCandidate{}
-	}
-	return out, nil
-}
-
-func (s *DaemonRPCService) RuntimeModels(ctx context.Context, wsID, runtimeID uuid.UUID) (protocol.ListModelsResponse, error) {
-	out, err := callDaemon[protocol.ListModelsResponse](ctx, s, wsID, runtimeID, protocol.RPCListModels, nil, daemonRPCTimeout)
-	if err != nil {
-		return out, err
-	}
-	for _, model := range out.Models {
-		if strings.TrimSpace(model.ID) == "" {
-			return protocol.ListModelsResponse{}, ErrInvalidDaemonResponse
-		}
-	}
-	if out.Models == nil {
-		out.Models = []protocol.RuntimeModel{}
 	}
 	return out, nil
 }

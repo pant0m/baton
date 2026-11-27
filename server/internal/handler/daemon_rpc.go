@@ -3,6 +3,7 @@ package handler
 import (
 	"errors"
 	"net/http"
+	"net/url"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
@@ -67,8 +68,15 @@ func (h *Handler) listRuntimeModels(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	query, err := url.ParseQuery(r.URL.RawQuery)
+	values := query["refresh"]
+	refresh := query.Get("refresh")
+	if err != nil || len(values) > 1 || len(values) == 1 && refresh != "true" && refresh != "false" {
+		writeValidationError(w, "refresh", "expected true or false")
+		return
+	}
 	ws, _, _ := middleware.WorkspaceFrom(r.Context())
-	out, err := h.daemonRPC.RuntimeModels(r.Context(), ws.ID, id)
+	out, err := h.daemonRPC.RuntimeModels(r.Context(), ws.ID, id, refresh == "true")
 	if err != nil {
 		h.writeDaemonRPCError(w, err)
 		return

@@ -134,7 +134,16 @@ func TestDaemonRPCBrowseScanAndErrors(t *testing.T) {
 		t.Fatalf("models returned %d %s", resp.StatusCode, body)
 	}
 
-	get = startDaemonHTTP(t, f, "GET", models, "")
+	for _, value := range []string{"1", "TRUE", "", "%zz", "true&refresh=1"} {
+		resp, body = skillRequest(t, f, "GET", models+"?refresh="+value, "")
+		assertStatusError(t, resp, body, 400, "validation", "refresh")
+	}
+	resp, body = skillRequest(t, f, "GET", models+"?refresh=false", "")
+	if resp.StatusCode != 200 || !strings.Contains(body, `"id":"magpie/claude/claude-opus-4-6"`) {
+		t.Fatalf("cached models returned %d %s", resp.StatusCode, body)
+	}
+
+	get = startDaemonHTTP(t, f, "GET", models+"?refresh=true", "")
 	id, _ = readDaemonRPC(t, conn, protocol.RPCListModels)
 	sendDaemonMessage(t, conn, protocol.TypeRPCResponse, id, protocol.RPCResponsePayload{OK: true, Result: json.RawMessage(`{"models":null}`)})
 	resp, body = get()
@@ -142,13 +151,13 @@ func TestDaemonRPCBrowseScanAndErrors(t *testing.T) {
 		t.Fatalf("null models returned %d %s", resp.StatusCode, body)
 	}
 
-	get = startDaemonHTTP(t, f, "GET", models, "")
+	get = startDaemonHTTP(t, f, "GET", models+"?refresh=true", "")
 	id, _ = readDaemonRPC(t, conn, protocol.RPCListModels)
 	answerDaemonRPC(t, conn, id, protocol.ListModelsResponse{Models: []protocol.RuntimeModel{{ID: " "}}})
 	resp, body = get()
 	assertStatusError(t, resp, body, 502, "invalid_daemon_response", "")
 
-	get = startDaemonHTTP(t, f, "GET", models, "")
+	get = startDaemonHTTP(t, f, "GET", models+"?refresh=true", "")
 	id, _ = readDaemonRPC(t, conn, protocol.RPCListModels)
 	sendDaemonMessage(t, conn, protocol.TypeRPCResponse, id, protocol.RPCResponsePayload{
 		Error: &protocol.RPCError{Code: "list_models_failed", Message: "private-daemon-detail"},

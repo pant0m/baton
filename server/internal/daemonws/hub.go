@@ -30,6 +30,13 @@ func NewHub() *Hub {
 	return &Hub{current: make(map[uuid.UUID]*Connection), pending: make(map[uuid.UUID]*Connection)}
 }
 
+func (h *Hub) IsConnected(target Target) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	c := h.current[target.RuntimeID]
+	return c != nil && c.target == target && c.ctx.Err() == nil
+}
+
 // Reserve makes a candidate visible to disconnects during verification.
 func (h *Hub) Reserve(ctx context.Context, target Target, tokenID uuid.UUID) *Connection {
 	h.mu.Lock()
