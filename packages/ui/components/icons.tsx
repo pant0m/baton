@@ -1,0 +1,100 @@
+import type { ReactNode } from "react";
+
+export function Icon({ children, className = "size-4 shrink-0" }: { children: ReactNode; className?: string }) {
+  return (
+    <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" className={className}>
+      {children}
+    </svg>
+  );
+}
+
+export function ChecklistIcon() {
+  return <Icon><rect x="5" y="3" width="14" height="18" rx="2" />
+    <path d="m8 9 1.5 1.5L12 8m2 2h2m-8 5 1.5 1.5L12 14m2 2h2" />
+  </Icon>;
+}
+
+export function ProjectBoardIcon() {
+  return <Icon><rect x="2.5" y="4.5" width="19" height="15" rx="2" />
+    <path d="M9 5v14m6-14v14m-10-9h1.5m5 3H13m4.5-2H19" />
+  </Icon>;
+}
+
+export function BotIcon() {
+  return <Icon><rect x="4" y="8" width="16" height="11" rx="3" />
+    <path d="M12 8V4m-2 0h4M4 12H2m18 0h2M9 12v2m6-2v2" />
+  </Icon>;
+}
+
+export function TeamIcon() {
+  return <Icon><circle cx="12" cy="5.5" r="2.5" />
+    <circle cx="5.5" cy="16" r="2.5" /><circle cx="18.5" cy="16" r="2.5" />
+    <path d="m10.5 8-3 5.5m6-5.5 3 5.5M8 16h8" />
+  </Icon>;
+}
+
+export function SpeechIcon() {
+  return <Icon><path d="M12 4c5.4 0 9 2.9 9 6.8s-3.6 6.7-9 6.7c-1 0-2-.1-3-.4L5 20v-4.7c-1.3-1.2-2-2.7-2-4.5C3 6.9 6.6 4 12 4Z" />
+    <path d="M8 9h8m-8 4h5" />
+  </Icon>;
+}
+
+export function BadgeRibbonIcon() {
+  return <Icon><circle cx="12" cy="9" r="5.5" />
+    <path d="m8.5 13.5-2 6.5 3.5-1 2 2 2-2 3.5 1-2-6.5m-6-4.5 2 2 3-3" />
+  </Icon>;
+}
+
+export function TerminalIcon() {
+  return <Icon><rect x="3" y="4" width="18" height="16" rx="2" />
+    <path d="m7 9 3 3-3 3m6 0h4" />
+  </Icon>;
+}
+
+export function StatusListIcon() {
+  return <Icon><circle cx="5.5" cy="6" r="1.5" /><circle cx="5.5" cy="12" r="1.5" />
+    <circle cx="5.5" cy="18" r="1.5" /><path d="M10 6h10m-10 6h7m-7 6h9" />
+  </Icon>;
+}
+
+export function FlowchartIcon() {
+  return <Icon><rect x="9" y="3" width="6" height="5" rx="1" />
+    <rect x="3" y="16" width="6" height="5" rx="1" /><rect x="15" y="16" width="6" height="5" rx="1" />
+    <path d="M12 8v4m-6 4v-4h12v4" />
+  </Icon>;
+}
+
+export function KeyIcon() {
+  return <Icon><path d="M13 11a4.5 4.5 0 1 0-4 2.5l5.5 5.5H19v-4h-2v-2h-2Z" />
+    <circle cx="8.5" cy="9" r="1" />
+  </Icon>;
+}
+
+export function ConnectorIcon() {
+  return <Icon><path d="M8 3v5m8-5v5M5 8h14m-2 0v3a5 5 0 0 1-10 0V8m5 8v2c0 2-1.5 3-4 3" /></Icon>;
+}
+
+export function MenuIcon() {
+  return <Icon><path d="M4 6h16M4 12h16M4 18h16" /></Icon>;
+}
+
+export function CloseIcon() {
+  return <Icon><path d="m6 6 12 12M18 6 6 18" /></Icon>;
+}
+
+export function CollapseSidebarIcon() {
+  return <Icon><rect x="3" y="4" width="18" height="16" rx="2" />
+    <path d="M9 4v16m7.5-11-3 3 3 3" />
+  </Icon>;
+}
+
+export function ExpandSidebarIcon() {
+  return <Icon><rect x="3" y="4" width="18" height="16" rx="2" />
+    <path d="M9 4v16m4.5-11 3 3-3 3" />
+  </Icon>;
+}
+
+export function LogoutIcon() {
+  return <Icon><path d="M11 4H5v16h6m-2-8h11m-4-4 4 4-4 4" /></Icon>;
+}

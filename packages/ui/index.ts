@@ -3,6 +3,8 @@ export * from "./components/input";
 export * from "./components/field";
 export * from "./components/callout";
 export * from "./components/dialog";
+export * from "./components/drawer";
+export * from "./components/icons";
 export * from "./components/badge";
 export * from "./components/color-swatches";
 export * from "./components/confirm-dialog";
