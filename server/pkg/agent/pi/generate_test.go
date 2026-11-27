@@ -26,6 +26,7 @@ test -z "${BATON_RUN_TOKEN-}"
 /usr/bin/grep -Fq '"prompt":"Review the backlog"' stdin
 /usr/bin/grep -Fq '"id":"`+id+`"' stdin
 if /usr/bin/grep -Fq 'do not include' stdin; then exit 88; fi
+if /usr/bin/grep -Fq 'current_draft' stdin; then exit 89; fi
 /bin/cat <<'STREAM'
 {"type":"message_end","message":{"role":"assistant","stopReason":"stop","content":[{"type":"text","text":"\u0060\u0060\u0060json\n{\"name\":\"Triage\",\"description\":\"Reviews backlog\",\"instructions\":\"Check issues\",\"suggested_skill_ids\":[\"`+id+`\"]}\n\u0060\u0060\u0060"}]}}
 {"type":"agent_end"}
@@ -44,6 +45,28 @@ STREAM
 	})
 	if err != nil || got.Name != "Triage" || got.Description != "Reviews backlog" ||
 		got.Instructions != "Check issues" || len(got.SuggestedSkillIDs) != 1 || got.SuggestedSkillIDs[0].String() != id {
+		t.Fatalf("draft = %+v, %v", got, err)
+	}
+}
+
+func TestGenerateDraftRevisesCurrentDraft(t *testing.T) {
+	const id = "b6b526fd-c99d-4e88-995b-ce8ae08d6c09"
+	a := fakePi(t, `
+/bin/cat > stdin
+/usr/bin/grep -Fq 'Revise current_draft' stdin
+/usr/bin/grep -Fq '"prompt":"Make it stricter"' stdin
+/usr/bin/grep -Fq '"current_draft":{"name":"Edited","description":"","instructions":"Check releases","suggested_skill_ids":["`+id+`"]}' stdin
+/bin/cat <<'STREAM'
+{"type":"message_end","message":{"role":"assistant","stopReason":"stop","content":[{"type":"text","text":"{\"name\":\"Edited\",\"description\":\"Strict\",\"instructions\":\"Check releases strictly\",\"suggested_skill_ids\":[]}"}]}}
+{"type":"agent_end"}
+{"type":"agent_settled"}
+STREAM
+`)
+	got, err := a.GenerateDraft(t.Context(), agent.GenerateOptions{
+		Prompt: "Make it stricter", Timeout: 5 * time.Second,
+		CurrentDraft: &protocol.AgentDraft{Name: "Edited", Instructions: "Check releases", SuggestedSkillIDs: []uuid.UUID{uuid.MustParse(id)}},
+	})
+	if err != nil || got.Instructions != "Check releases strictly" {
 		t.Fatalf("draft = %+v, %v", got, err)
 	}
 }

@@ -49,13 +49,25 @@ async function generateAgent(page: Page, slug: string) {
   const generation = dialog(page, "agentGenerate");
   await field(generation, "agentGeneratePrompt").fill("Review releases for the team");
   await button(generation, "agentGenerateDraft").click();
+  await expect(field(generation, "agentName")).toHaveValue("Draft release reviewer");
+  await expect(field(generation, "agentDescription")).toHaveValue("Review releases for the team");
+  await expect(field(generation, "agentInstructions")).toHaveValue("Review changes and leave a progress comment.");
+  // A follow-up request revises the draft on the right and keeps the hand-edited name.
+  await field(generation, "agentName").fill(agentName);
+  await field(generation, "agentGeneratePrompt").fill("Review releases and check the notes");
+  await button(generation, "agentGenerateRevise").click();
+  await expect(field(generation, "agentDescription")).toHaveValue("Review releases and check the notes");
+  await expect(field(generation, "agentName")).toHaveValue(agentName);
+  await expect(generation.getByRole("list", { name: t("agentGenerateRequests"), exact: true }).getByRole("listitem")).toHaveCount(2);
+  await expectDialogReachableAcrossViewports(page, generation,
+    [field(generation, "agentGeneratePrompt"), button(generation, "agentGenerateRevise"), field(generation, "agentInstructions")]);
+  await button(generation, "agentUseDraft").click();
   const draft = dialog(page, "agentReviewDraft");
-  await expect(field(draft, "agentName")).toHaveValue("Draft release reviewer");
-  await expect(field(draft, "agentDescription")).toHaveValue("Review releases for the team");
-  await expect(field(draft, "agentInstructions")).toHaveValue("Review changes and leave a progress comment.");
-  await field(draft, "agentName").fill(agentName);
+  await expect(field(draft, "agentName")).toHaveValue(agentName);
   await expectDialogReachableAcrossViewports(page, draft, [field(draft, "agentName"), field(draft, "agentInstructions")]);
-  await button(draft, "save").click();
+  await button(draft, "agentCreateSubmit").click();
+  const done = dialog(page, "agentCreated");
+  await button(done, "agentOpenCreated").click();
   await expect(page.getByRole("heading", { name: agentName, exact: true })).toBeVisible();
   return page.url();
 }

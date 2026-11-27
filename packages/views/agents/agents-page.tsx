@@ -11,7 +11,7 @@ import { NavigationLink, useNavigation } from "../platform/navigation";
 import { useRuntimes } from "../runtimes/runtime-display";
 import { LoadFeedback } from "../settings/settings-controls";
 import { AgentRuntime, canManageAgents } from "./agent-display";
-import { AgentForm } from "./agent-form";
+import { CreateAgentWizard } from "./create-agent-wizard";
 import { GenerateAgentDialog } from "./generate-agent-dialog";
 
 type DialogState = { type: "generate" } | { type: "create"; draft?: GenerateAgentDraft; runtimeId?: string };
@@ -89,8 +89,8 @@ export function AgentsPage() {
       )}
       {canManage && dialog?.type === "generate" && <GenerateAgentDialog runtimes={onlineRuntimes} onClose={close}
         onDraft={(draft, runtimeId) => setDialog({ type: "create", draft, runtimeId })} />}
-      {canManage && dialog?.type === "create" && <AgentForm runtimes={runtimes ?? []} draft={dialog.draft}
-        draftRuntimeId={dialog.runtimeId} onClose={close} onSaved={id => push(paths.agent(workspace.slug, id))} />}
+      {canManage && dialog?.type === "create" && <CreateAgentWizard runtimes={runtimes ?? []} draft={dialog.draft}
+        draftRuntimeId={dialog.runtimeId} onClose={close} onOpen={id => push(paths.agent(workspace.slug, id))} />}
     </section>
   );
 }

@@ -83,7 +83,7 @@ func (h *rpcHandler) handle(ctx context.Context, req protocol.RPCRequestPayload)
 			return rpcFailure("invalid_request", "a generation prompt is required")
 		}
 		out, err := h.adapter.GenerateDraft(ctx, agent.GenerateOptions{
-			Prompt: in.Prompt, ExistingSkills: in.ExistingSkills, LocalUserConfigDir: h.cfg.LocalUserConfigDir, Timeout: 55 * time.Second,
+			Prompt: in.Prompt, ExistingSkills: in.ExistingSkills, CurrentDraft: in.CurrentDraft, LocalUserConfigDir: h.cfg.LocalUserConfigDir, Timeout: 55 * time.Second,
 		})
 		if err != nil {
 			h.logError(fmt.Errorf("agent.generate: %w", err))

@@ -586,8 +586,12 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
     restoreAgent(id) {
       return request(() => `${agentPath(id)}/restore`, { method: "POST" }, data => AgentSchema.parse(data));
     },
-    generateAgentDraft({ runtimeId, prompt }) {
-      return request(`${agentsPath}/generate`, { method: "POST", body: { runtime_id: runtimeId, prompt } },
+    generateAgentDraft({ runtimeId, prompt, currentDraft }) {
+      const current_draft = currentDraft && {
+        name: currentDraft.name, description: currentDraft.description, instructions: currentDraft.instructions,
+        suggested_skill_ids: currentDraft.suggestedSkillIds,
+      };
+      return request(`${agentsPath}/generate`, { method: "POST", body: { runtime_id: runtimeId, prompt, current_draft } },
         data => GenerateAgentDraftSchema.parse(data));
     },
     listSquads({ includeArchived } = {}, scope = {}) {

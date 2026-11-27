@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/google/uuid"
@@ -157,9 +158,15 @@ func (s *DaemonRPCService) ImportRuntimeSkill(ctx context.Context, wsID, actorID
 	return s.skills.ImportBundle(ctx, wsID, actorID, bundle, policy)
 }
 
-func (s *DaemonRPCService) GenerateAgent(ctx context.Context, wsID, runtimeID uuid.UUID, prompt string) (protocol.GenerateAgentResponse, error) {
+// GenerateAgent asks the runtime for a new draft, or for a revision of current when it is not nil.
+func (s *DaemonRPCService) GenerateAgent(ctx context.Context, wsID, runtimeID uuid.UUID, prompt string, current *protocol.AgentDraft) (protocol.GenerateAgentResponse, error) {
 	if strings.TrimSpace(prompt) == "" || utf8.RuneCountInString(prompt) > 8000 {
 		return protocol.GenerateAgentResponse{}, ErrValidation{Field: "prompt", Message: "expected 1 to 8000 characters"}
+	}
+	if current != nil {
+		if err := validateCurrentDraft(current); err != nil {
+			return protocol.GenerateAgentResponse{}, err
+		}
 	}
 	rows, err := s.q.ListSkillCatalogHints(ctx, wsID)
 	if err != nil {
@@ -170,6 +177,21 @@ func (s *DaemonRPCService) GenerateAgent(ctx context.Context, wsID, runtimeID uu
 	for _, row := range rows {
 		req.ExistingSkills = append(req.ExistingSkills, protocol.SkillCatalogHint{ID: row.ID, Name: row.Name, Description: row.Description})
 		allowed[row.ID] = struct{}{}
+	}
+	if current != nil {
+		draft := *current
+		draft.SuggestedSkillIDs = make([]uuid.UUID, 0, min(len(current.SuggestedSkillIDs), len(rows)))
+		seen := make(map[uuid.UUID]struct{}, len(current.SuggestedSkillIDs))
+		for _, id := range current.SuggestedSkillIDs {
+			if _, ok := allowed[id]; !ok {
+				continue
+			}
+			if _, dup := seen[id]; !dup {
+				seen[id] = struct{}{}
+				draft.SuggestedSkillIDs = append(draft.SuggestedSkillIDs, id)
+			}
+		}
+		req.CurrentDraft = &draft
 	}
 	out, err := callDaemon[protocol.GenerateAgentResponse](ctx, s, wsID, runtimeID, protocol.RPCGenerateAgent, req, 90*time.Second)
 	if err != nil {
@@ -191,4 +213,23 @@ func (s *DaemonRPCService) GenerateAgent(ctx context.Context, wsID, runtimeID uu
 	}
 	out.SuggestedSkillIDs = ids
 	return out, nil
+}
+
+// validateCurrentDraft applies the agent field limits to a draft under revision. Its fields may be empty
+// because the user can clear them before asking for a revision.
+func validateCurrentDraft(draft *protocol.AgentDraft) error {
+	if strings.ContainsFunc(draft.Name, unicode.IsControl) || utf8.RuneCountInString(strings.TrimSpace(draft.Name)) > maxDisplayNameRunes {
+		return ErrValidation{Field: "current_draft.name", Message: fmt.Sprintf("name must be at most %d characters and contain no control characters", maxDisplayNameRunes)}
+	}
+	draft.Name = strings.TrimSpace(draft.Name)
+	in := AgentInput{Description: &draft.Description, Instructions: &draft.Instructions}
+	if err := validateAgentInput(&in); err != nil {
+		var invalid ErrValidation
+		if errors.As(err, &invalid) {
+			invalid.Field = "current_draft." + invalid.Field
+			return invalid
+		}
+		return err
+	}
+	return nil
 }

@@ -108,8 +108,9 @@ func (h *Handler) importRuntimeSkill(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) generateAgent(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		RuntimeID uuid.UUID `json:"runtime_id"`
-		Prompt    string    `json:"prompt"`
+		RuntimeID    uuid.UUID            `json:"runtime_id"`
+		Prompt       string               `json:"prompt"`
+		CurrentDraft *protocol.AgentDraft `json:"current_draft"`
 	}
 	if !h.readJSON(w, r, &in, func() { writeValidationError(w, "", "expected an agent generation request") }) {
 		return
@@ -119,7 +120,7 @@ func (h *Handler) generateAgent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ws, _, _ := middleware.WorkspaceFrom(r.Context())
-	out, err := h.daemonRPC.GenerateAgent(r.Context(), ws.ID, in.RuntimeID, in.Prompt)
+	out, err := h.daemonRPC.GenerateAgent(r.Context(), ws.ID, in.RuntimeID, in.Prompt, in.CurrentDraft)
 	if err != nil {
 		h.writeDaemonRPCError(w, err)
 		return

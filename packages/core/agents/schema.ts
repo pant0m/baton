@@ -75,6 +75,8 @@ export interface CreateAgentInput extends UpdateAgentInput {
 export interface GenerateAgentDraftInput {
   runtimeId: string;
   prompt: string;
+  /** The draft to revise, including manual edits; omitted for the first generation. */
+  currentDraft?: GenerateAgentDraft;
 }
 
 export function agentBody(input: UpdateAgentInput) {

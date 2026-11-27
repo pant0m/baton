@@ -104,6 +104,11 @@ func TestRPCPayloadRoundTrip(t *testing.T) {
 			{"id":"00000000-0000-4000-8000-000000000001","name":"Review","description":"Review code"}
 		]
 	}`)
+	checkJSONRoundTrip[GenerateAgentRequest](t, `{
+		"prompt":"Make it stricter","existing_skills":[],
+		"current_draft":{"name":"Reviewer","description":"","instructions":"Read the diff",
+			"suggested_skill_ids":["00000000-0000-4000-8000-000000000001"]}
+	}`)
 	checkJSONRoundTrip[GenerateAgentResponse](t, `{
 		"name":"Reviewer","description":"Reviews code","instructions":"Read the diff",
 		"suggested_skill_ids":["00000000-0000-4000-8000-000000000001"]

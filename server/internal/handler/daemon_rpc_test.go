@@ -327,3 +327,57 @@ func TestDaemonRPCGenerateFiltersSkillSuggestions(t *testing.T) {
 		assertStatusError(t, resp, body, 502, "invalid_daemon_response", "")
 	}
 }
+
+func TestDaemonRPCGenerateRevisesCurrentDraft(t *testing.T) {
+	f := newProjectFixture(t)
+	admin, _ := f.member(t, f.ws, "rpc-reviser@example.test", "admin")
+	token := createAccessToken(t, f.server, f.client, f.csrf, tokenPayload)
+	rt := registerTestDaemon(t, f, token.Token, testDaemonRegistration())
+	conn := openDaemon(t, f, token.Token, rt)
+	var skill uuid.UUID
+	if err := f.server.Pool.QueryRow(t.Context(), `INSERT INTO skills (workspace_id, name, description, content, source_kind, created_by, created_at, updated_at)
+		VALUES ($1, 'release-check', 'Hint', '', 'manual', $2, now(), now()) RETURNING id`, f.ws, rt.OwnerUserID).Scan(&skill); err != nil {
+		t.Fatal(err)
+	}
+	path := "/api/agents/generate"
+	body := func(draft string) string {
+		return fmt.Sprintf(`{"runtime_id":%q,"prompt":"Make it stricter","current_draft":%s}`, rt.ID, draft)
+	}
+	for field, draft := range map[string]string{
+		"current_draft.name":         fmt.Sprintf(`{"name":%q,"description":"","instructions":"","suggested_skill_ids":[]}`, strings.Repeat("你", 81)),
+		"current_draft.description":  fmt.Sprintf(`{"name":"Reviewer","description":%q,"instructions":"","suggested_skill_ids":[]}`, strings.Repeat("a", 501)),
+		"current_draft.instructions": fmt.Sprintf(`{"name":"Reviewer","description":"","instructions":%q,"suggested_skill_ids":[]}`, strings.Repeat("a", 32001)),
+	} {
+		resp, out := skillRequest(t, admin, "POST", path, body(draft))
+		assertStatusError(t, resp, out, 400, "validation", field)
+	}
+	resp, out := skillRequest(t, admin, "POST", path, body(`{"name":"Reviewer\u0000","description":"","instructions":"","suggested_skill_ids":[]}`))
+	assertStatusError(t, resp, out, 400, "validation", "current_draft.name")
+
+	get := startDaemonHTTP(t, admin, "POST", path, body(fmt.Sprintf(
+		`{"name":" Edited name ","description":"","instructions":"Check releases","suggested_skill_ids":[%q,%q]}`, skill, uuid.New())))
+	id, params := readDaemonRPC(t, conn, protocol.RPCGenerateAgent)
+	var req protocol.GenerateAgentRequest
+	if json.Unmarshal(params, &req) != nil || req.Prompt != "Make it stricter" || req.CurrentDraft == nil ||
+		req.CurrentDraft.Name != "Edited name" || req.CurrentDraft.Description != "" ||
+		req.CurrentDraft.Instructions != "Check releases" || len(req.CurrentDraft.SuggestedSkillIDs) != 1 ||
+		req.CurrentDraft.SuggestedSkillIDs[0] != skill {
+		t.Fatalf("bad revision request: %+v", req.CurrentDraft)
+	}
+	answerDaemonRPC(t, conn, id, protocol.GenerateAgentResponse{
+		Name: "Edited name", Description: "Strict reviewer", Instructions: "Check releases strictly", SuggestedSkillIDs: []uuid.UUID{skill},
+	})
+	resp, out = get()
+	data := projectFields(t, resp, out, 200)
+	issueField(t, data, "instructions", `"Check releases strictly"`)
+
+	get = startDaemonHTTP(t, admin, "POST", path, fmt.Sprintf(`{"runtime_id":%q,"prompt":"Draft"}`, rt.ID))
+	id, params = readDaemonRPC(t, conn, protocol.RPCGenerateAgent)
+	var first protocol.GenerateAgentRequest
+	if json.Unmarshal(params, &first) != nil || first.CurrentDraft != nil || strings.Contains(string(params), "current_draft") {
+		t.Fatalf("first generation carried a draft: %s", params)
+	}
+	answerDaemonRPC(t, conn, id, protocol.GenerateAgentResponse{Name: "Reviewer", Description: "d", Instructions: "i", SuggestedSkillIDs: []uuid.UUID{}})
+	resp, out = get()
+	projectFields(t, resp, out, 200)
+}

@@ -59,6 +59,7 @@ type BatonRunEnv struct {
 type GenerateOptions struct {
 	Prompt             string
 	ExistingSkills     []protocol.SkillCatalogHint
+	CurrentDraft       *protocol.AgentDraft
 	LocalUserConfigDir string
 	Model              string
 	Timeout            time.Duration

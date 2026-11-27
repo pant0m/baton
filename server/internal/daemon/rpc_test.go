@@ -119,6 +119,20 @@ printf '%s\n' '{"type":"agent_end","messages":[{"role":"assistant","stopReason":
 	}
 }
 
+func TestGenerateAgentRPCPassesCurrentDraft(t *testing.T) {
+	path := fakePi(t, `
+/bin/cat | /usr/bin/grep -Fq '"current_draft":{"name":"Edited name"'
+printf '%s\n' '{"type":"agent_end","messages":[{"role":"assistant","stopReason":"stop","content":[{"type":"text","text":"{\"name\":\"Edited name\",\"description\":\"Strict\",\"instructions\":\"Check\",\"suggested_skill_ids\":[]}"}]}]}' '{"type":"agent_settled"}'
+`)
+	rpc := rpcHandler{adapter: pi.Adapter{BinaryPath: path, LocalUserConfigDir: t.TempDir()}}
+	input, _ := json.Marshal(protocol.GenerateAgentRequest{Prompt: "Make it stricter", CurrentDraft: &protocol.AgentDraft{Name: "Edited name"}})
+	out := rpcDecode[protocol.GenerateAgentResponse](t, rpc.handle(t.Context(),
+		protocol.RPCRequestPayload{Method: protocol.RPCGenerateAgent, Params: input}))
+	if out.Name != "Edited name" || out.Description != "Strict" {
+		t.Fatalf("unexpected draft: %+v", out)
+	}
+}
+
 func TestListModelsRPCWithFakePi(t *testing.T) {
 	path := fakePi(t, `
 case " $* " in *" --mode rpc "*" --no-session "*) ;; *) exit 1 ;; esac

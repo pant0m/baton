@@ -76,6 +76,15 @@ type SkillCatalogHint struct {
 type GenerateAgentRequest struct {
 	Prompt         string             `json:"prompt"`
 	ExistingSkills []SkillCatalogHint `json:"existing_skills"`
+	// CurrentDraft is set when the prompt asks to revise an earlier draft, including the user's manual edits.
+	CurrentDraft *AgentDraft `json:"current_draft,omitempty"`
+}
+
+type AgentDraft struct {
+	Name              string      `json:"name"`
+	Description       string      `json:"description"`
+	Instructions      string      `json:"instructions"`
+	SuggestedSkillIDs []uuid.UUID `json:"suggested_skill_ids"`
 }
 
 type GenerateAgentResponse struct {

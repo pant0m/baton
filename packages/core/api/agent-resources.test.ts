@@ -105,6 +105,11 @@ test.each<Endpoint>([
   [api => api.restoreAgent("a"), "POST", "/agents/a/restore", undefined, agent, agentView],
   [api => api.generateAgentDraft({ runtimeId: "r", prompt: "Review" }), "POST", "/agents/generate",
     { runtime_id: "r", prompt: "Review" }, draft, draftView],
+  [api => api.generateAgentDraft({ runtimeId: "r", prompt: "Stricter", currentDraft: {
+    name: "Edited", description: "", instructions: "Review", suggestedSkillIds: ["s"],
+  } }), "POST", "/agents/generate", { runtime_id: "r", prompt: "Stricter", current_draft: {
+    name: "Edited", description: "", instructions: "Review", suggested_skill_ids: ["s"],
+  } }, draft, draftView],
   [api => api.listSkills(), "GET", "/skills", undefined, { skills: [summary] }, { skills: [summaryView] }],
   [api => api.getSkill("s"), "GET", "/skills/s", undefined, skill, skillView],
   [api => api.createSkill({ name: "review", description: "Review", content: "# Skill", files: [fileInput] }),

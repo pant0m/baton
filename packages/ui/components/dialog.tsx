@@ -52,5 +52,5 @@ export function DialogBody({ children }: { children: ReactNode }) {
 }
 
 export function DialogFooter({ children }: { children: ReactNode }) {
-  return <div className="flex shrink-0 flex-wrap gap-2 border-t border-divider pt-4">{children}</div>;
+  return <div data-dialog-footer="" className="flex shrink-0 flex-wrap gap-2 border-t border-divider pt-4">{children}</div>;
 }

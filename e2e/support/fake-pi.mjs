@@ -90,13 +90,16 @@ function generateDraft(prompt) {
   for (const flag of ["--no-session", "--no-mcp", "--no-extensions"]) {
     if (!args.includes(flag)) throw new Error(`Missing draft flag ${flag}`);
   }
-  const { prompt: description, existing_skills: skills } = JSON.parse(prompt.slice(prompt.lastIndexOf("\n") + 1));
+  const { prompt: description, existing_skills: skills, current_draft: current } =
+    JSON.parse(prompt.slice(prompt.lastIndexOf("\n") + 1));
   if (!description || !Array.isArray(skills)) throw new Error("Invalid draft prompt");
+  // A revision keeps the hand-edited name and instructions and only rewrites the description.
   finish(JSON.stringify({
-    name: "Draft release reviewer",
+    name: current?.name || "Draft release reviewer",
     description,
-    instructions: "Review changes and leave a progress comment.",
-    suggested_skill_ids: skills.filter(skill => skill.name === "release-check").map(skill => skill.id),
+    instructions: current?.instructions || "Review changes and leave a progress comment.",
+    suggested_skill_ids: current?.suggested_skill_ids ??
+      skills.filter(skill => skill.name === "release-check").map(skill => skill.id),
   }));
 }
 

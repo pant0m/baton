@@ -18,7 +18,8 @@ export async function expectDialogControlReachable(dialog: Locator, control: Loc
       overflow: node.scrollHeight - node.clientHeight,
       title: reachable(node.querySelector("h2")),
       control: reachable(element),
-      submit: reachable(node.querySelector("button[type=submit]")),
+      // The footer's primary action must never be clipped; dialogs without a footer use their submit button.
+      submit: reachable(node.querySelector("[data-dialog-footer] button") ?? node.querySelector("button[type=submit]")),
     };
   }, target);
   expect(state).toEqual({ overflow: 0, title: true, control: true, submit: true });

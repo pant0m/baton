@@ -64,6 +64,29 @@ function mountAgents(children: ReactNode,
   }, role);
 }
 
+const runtimeRadio = (name: RegExp | string) => screen.getByRole("radio", { name });
+
+/** Opens the creation wizard and moves past the runtime step with its default choice. */
+function openCreateDetails() {
+  click(t("agentCreate"));
+  click(t("agentNext"));
+}
+
+function stepState() {
+  const steps = within(screen.getByRole("list", { name: t("agentWizardSteps") }));
+  return steps.getAllByRole("listitem").map(item => `${item.textContent}${item.getAttribute("aria-current") ? "*" : ""}`);
+}
+
+async function generateDraft(prompt: string) {
+  await screen.findByText(runtime.machine_name);
+  click(t("agentGenerate"));
+  fill(t("agentGeneratePrompt"), prompt);
+  click(t("agentGenerateDraft"));
+  await waitFor(() => expect(screen.getByLabelText(t("agentName"))).toHaveProperty("value", generated.name));
+  click(t("agentUseDraft"));
+  await screen.findByRole("dialog", { name: t("agentReviewDraft") });
+}
+
 test("filters active and archived agents and shows their runtime status", async () => {
   const { fetch } = mountAgents(<AgentsPage />);
   const row = await screen.findByRole("row", { name: /Atlas/u });
@@ -93,6 +116,11 @@ test("manual creation works without an online runtime and sends password fields 
   await screen.findByText(t("agentGenerateOfflineHint"));
   expect(screen.getByRole("button", { name: t("agentGenerate") })).toHaveProperty("disabled", true);
   click(t("agentCreate"));
+  expect(stepState()).toEqual([`${t("agentStepRuntime")}*`, t("agentStepDetails"), t("agentStepDone")]);
+  expect(runtimeRadio(t("agentRuntimeLater"))).toHaveProperty("checked", true);
+  expect(within(runtimeRadio(/Laptop/u).closest("label")!).getByText(t("runtimeOffline"))).toBeTruthy();
+  click(t("agentNext"));
+  expect(stepState()).toEqual([t("agentStepRuntime"), `${t("agentStepDetails")}*`, t("agentStepDone")]);
   fill(t("agentName"), "  Altair  ");
   fill(t("agentDescription"), "Checks output");
   fill(t("agentInstructions"), "Verify format.\nFlag errors.");
@@ -107,8 +135,12 @@ test("manual creation works without an online runtime and sends password fields 
   fill(t("agentEnvKey"), "TOKEN");
   expect(screen.getByLabelText(t("agentEnvValue"))).toHaveProperty("type", "password");
   fill(t("agentEnvValue"), "new-secret=value");
-  click(t("save"));
+  click(t("agentCreateSubmit"));
 
+  await screen.findByRole("dialog", { name: t("agentCreated") });
+  expect(stepState()).toEqual([t("agentStepRuntime"), t("agentStepDetails"), `${t("agentStepDone")}*`]);
+  expect(navigation.push).not.toHaveBeenCalled();
+  click(t("agentOpenCreated"));
   await waitFor(() => expect(navigation.push).toHaveBeenCalledWith("/acme-inc/agents/agent-1"));
   expect(writes).toEqual([{ path: agentsPath, method: "POST", body: {
     name: "Altair", description: "Checks output", instructions: "Verify format.\nFlag errors.",
@@ -116,6 +148,127 @@ test("manual creation works without an online runtime and sends password fields 
     custom_args: ["--label", "${EXAMPLE} has spaces"], env_vars: { TOKEN: "new-secret=value" },
   } }]);
   expect(client.getMutationCache().getAll()).toHaveLength(0);
+});
+
+test("the wizard validates the current step and keeps entered values when going back", async () => {
+  const { writes } = mountAgents(<AgentsPage />, (path, method) => {
+    if (path === agentsPath && method === "POST") return Response.json({ ...agent, runtime_id: null });
+  });
+  await screen.findByText(agent.name);
+  await waitFor(() => expect(screen.getByRole("button", { name: t("agentGenerate") })).toHaveProperty("disabled", false));
+  click(t("agentCreate"));
+  expect(runtimeRadio(/Build station/u)).toHaveProperty("checked", true);
+  expect(within(runtimeRadio(/Build station/u).closest("label")!).getByText(t("runtimeOnline"))).toBeTruthy();
+  fireEvent.click(runtimeRadio(/Laptop/u));
+  click(t("agentNext"));
+  expect(screen.getByRole("dialog", { name: t("agentCreate") })).toBeTruthy();
+
+  fill(t("agentName"), "   ");
+  click(t("agentCreateSubmit"));
+  expect(screen.getByRole("alert").textContent).toBe(t("agentNameRequired"));
+  fill(t("agentName"), "Altair");
+  fill(t("agentInstructions"), "Check twice.");
+  click(t("agentArgAdd"));
+  fill(format(t("agentArgNumber"), { number: 1 }), "x".repeat(257));
+  click(t("agentCreateSubmit"));
+  expect(screen.getByRole("alert").textContent).toBe(t("agentArgsInvalid"));
+  expect(writes).toEqual([]);
+
+  click(t("agentBack"));
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(runtimeRadio(/Laptop/u)).toHaveProperty("checked", true);
+  fireEvent.click(runtimeRadio(t("agentRuntimeLater")));
+  click(t("agentNext"));
+  expect(screen.getByLabelText(t("agentName"))).toHaveProperty("value", "Altair");
+  expect(screen.getByLabelText(t("agentInstructions"))).toHaveProperty("value", "Check twice.");
+  expect(screen.getByLabelText(format(t("agentArgNumber"), { number: 1 }))).toHaveProperty("value", "x".repeat(257));
+  fill(format(t("agentArgNumber"), { number: 1 }), "--strict");
+  fill(t("agentConcurrency"), "2");
+  click(t("agentCreateSubmit"));
+  await screen.findByRole("dialog", { name: t("agentCreated") });
+  expect(writes).toEqual([{ path: agentsPath, method: "POST", body: {
+    name: "Altair", description: "", instructions: "Check twice.", runtime_id: null, model: "",
+    thinking_level: "", max_concurrency: 2, custom_args: ["--strict"],
+  } }]);
+});
+
+test.each(["chat", "assign"] as const)("the done step continues into the %s dialog for the new agent", async action => {
+  const created = { ...agent, id: "agent-new", name: "Altair" };
+  let saved = false;
+  mountAgents(<AgentsPage />, (path, method) => {
+    if (path === agentsPath && method === "POST") {
+      saved = true;
+      return Response.json(created);
+    }
+    if (path === agentsPath) return Response.json({ agents: saved ? [agent, created] : [agent] });
+    if (path === "/api/projects") return Response.json({ projects: [{ ...project, uses_default: true }] });
+    if (path === "/api/workflows") return Response.json({ workflows: [workflow([step("todo", 0), step("done", 1)], true)] });
+    if (path === "/api/statuses") return Response.json({ statuses: library });
+    if (path === "/api/squads") return Response.json({ squads: [] });
+  });
+  await screen.findByText(agent.name);
+  openCreateDetails();
+  fill(t("agentName"), "Altair");
+  click(t("agentCreateSubmit"));
+  const done = within(await screen.findByRole("dialog", { name: t("agentCreated") }));
+  expect(done.getByText(format(t("agentCreatedNamed"), { name: created.name }))).toBeTruthy();
+  expect(done.getByRole("button", { name: t("agentOpenCreated") })).toBeTruthy();
+  if (action === "chat") {
+    fireEvent.click(done.getByRole("button", { name: t("agentStartChat") }));
+    const chat = within(await screen.findByRole("dialog", { name: tChats("chatCreateTitle") }));
+    expect(await chat.findByRole("radio", { name: /Altair/u, checked: true })).toBeTruthy();
+  } else {
+    fireEvent.click(done.getByRole("button", { name: t("agentAssignIssue") }));
+    const picker = within(await screen.findByLabelText(t("issueAssignee")));
+    expect(await picker.findByRole("option", { name: created.name, selected: true })).toBeTruthy();
+  }
+  expect(screen.queryByRole("dialog", { name: t("agentCreated") })).toBeNull();
+});
+
+test("generation revises the current draft with manual edits and continues into the wizard", async () => {
+  const revised = { ...generated, name: "Hand edited", instructions: "Read the diff strictly.", suggested_skill_ids: ["one-skill"] };
+  const { writes } = mountAgents(<AgentsPage />, (path, method) => {
+    if (path === generatePath && method === "POST") {
+      return Response.json(writes.filter(write => write.path === generatePath).length === 1 ? generated : revised);
+    }
+    if (path === agentsPath && method === "POST") return Response.json(agent);
+  });
+  await screen.findByText(runtime.machine_name);
+  click(t("agentGenerate"));
+  expect(screen.getByText(t("agentDraftEmpty"))).toBeTruthy();
+  expect(screen.getByRole("button", { name: t("agentUseDraft") })).toHaveProperty("disabled", true);
+  fill(t("agentGeneratePrompt"), "Review changes before release");
+  click(t("agentGenerateDraft"));
+  await waitFor(() => expect(screen.getByLabelText(t("agentName"))).toHaveProperty("value", generated.name));
+  const requests = within(screen.getByRole("list", { name: t("agentGenerateRequests") }));
+  expect(requests.getAllByRole("listitem").map(item => item.textContent)).toEqual(["Review changes before release"]);
+  expect(screen.getByLabelText(t("agentGeneratePrompt"))).toHaveProperty("value", "");
+  expect(screen.getByLabelText(t("agentDescription"))).toHaveProperty("value", generated.description);
+  expect(await screen.findByText(skill.name)).toBeTruthy();
+
+  fill(t("agentName"), "Hand edited");
+  fireEvent.click(screen.getByRole("button", { name: format(t("agentDraftSkillRemove"), { name: thirdSkill.name }) }));
+  fill(t("agentGeneratePrompt"), "Be stricter");
+  click(t("agentGenerateRevise"));
+  await waitFor(() => expect(screen.getByLabelText(t("agentInstructions"))).toHaveProperty("value", revised.instructions));
+  expect(writes[1]).toEqual({ path: generatePath, method: "POST", body: {
+    runtime_id: runtime.id, prompt: "Be stricter", current_draft: {
+      name: "Hand edited", description: generated.description, instructions: generated.instructions,
+      suggested_skill_ids: ["one-skill", "other-skill"],
+    },
+  } });
+  expect(requests.getAllByRole("listitem").map(item => item.textContent)).toEqual(["Review changes before release", "Be stricter"]);
+  expect(screen.queryByText(otherSkill.name)).toBeNull();
+
+  click(t("agentUseDraft"));
+  await screen.findByRole("dialog", { name: t("agentReviewDraft") });
+  expect(stepState()).toEqual([t("agentStepRuntime"), `${t("agentStepDetails")}*`, t("agentStepDone")]);
+  expect(screen.getByLabelText(t("agentName"))).toHaveProperty("value", "Hand edited");
+  expect(screen.getByLabelText(t("agentInstructions"))).toHaveProperty("value", revised.instructions);
+  expect(await screen.findByRole("checkbox", { name: skill.name })).toHaveProperty("checked", false);
+  expect(screen.queryByRole("checkbox", { name: otherSkill.name })).toBeNull();
+  click(t("agentBack"));
+  expect(runtimeRadio(/Build station/u)).toHaveProperty("checked", true);
 });
 
 test("edits only changed fields and sends replacement values and null for cleared keys", async () => {
@@ -295,6 +448,8 @@ test("reviews a generated draft before saving and retries only failed skill bind
   expect(screen.queryByRole("option", { name: offlineRuntime.machine_name })).toBeNull();
   fill(t("agentGeneratePrompt"), "Review changes before release");
   click(t("agentGenerateDraft"));
+  await waitFor(() => expect(screen.getByLabelText(t("agentName"))).toHaveProperty("value", generated.name));
+  click(t("agentUseDraft"));
   await screen.findByRole("dialog", { name: t("agentReviewDraft") });
   expect(screen.getByLabelText(t("agentName"))).toHaveProperty("value", generated.name);
   expect(screen.getByLabelText(t("agentDescription"))).toHaveProperty("value", generated.description);
@@ -309,11 +464,14 @@ test("reviews a generated draft before saving and retries only failed skill bind
   expect(screen.getByRole("checkbox", { name: thirdSkill.name })).toHaveProperty("checked", false);
   fireEvent.click(review);
   fireEvent.click(release);
-  click(t("save"));
+  click(t("agentCreateSubmit"));
   await screen.findByText(t("agentBindingsFailed"));
   expect(screen.getByText(format(t("agentBindingFailure"), { name: otherSkill.name, message: t("errorNotFound") }))).toBeTruthy();
   expect(navigation.push).not.toHaveBeenCalled();
   click(t("agentRetryBindings"));
+  await waitFor(() => expect(screen.queryByText(t("agentBindingsFailed"))).toBeNull());
+  expect(screen.getByRole("dialog", { name: t("agentCreated") })).toBeTruthy();
+  click(t("agentOpenCreated"));
   await waitFor(() => expect(navigation.push).toHaveBeenCalledWith("/acme-inc/agents/agent-1"));
   expect(writes.slice(1)).toEqual([
     { path: agentsPath, method: "POST", body: {
@@ -381,13 +539,10 @@ test.each(["unmount during creation", "switch during binding"])("an interrupted 
     if (path === firstBinding && method === "PUT") return pending;
   });
 
-  await screen.findByText(runtime.machine_name);
-  click(t("agentGenerate"));
-  fill(t("agentGeneratePrompt"), "Review changes");
-  click(t("agentGenerateDraft"));
+  await generateDraft("Review changes");
   fireEvent.click(await screen.findByRole("checkbox", { name: skill.name }));
   fireEvent.click(screen.getByRole("checkbox", { name: otherSkill.name }));
-  click(t("save"));
+  click(t("agentCreateSubmit"));
   if (phase === "unmount during creation") {
     await waitFor(() => expect(writes.at(-1)?.path).toBe(agentsPath));
     unmount();
@@ -429,12 +584,12 @@ test.each([
 ])("rejects a reserved or overlong environment variable key before saving ($key)", async ({ key, message }) => {
   const { writes } = mountAgents(<AgentsPage />);
   await screen.findByText(agent.name);
-  click(t("agentCreate"));
+  openCreateDetails();
   fill(t("agentName"), "New agent");
   click(t("agentEnvAdd"));
   fill(t("agentEnvKey"), key);
   fill(t("agentEnvValue"), "value");
-  click(t("save"));
+  click(t("agentCreateSubmit"));
   expect(screen.getByRole("alert").textContent).toBe(message);
   expect(writes).toEqual([]);
 });
@@ -444,10 +599,7 @@ test("a skill binding waiting for dispatch cannot cross an offline workspace swi
     if (path === generatePath && method === "POST") return Response.json(generated);
     if (path === agentsPath && method === "POST") return Response.json(agent);
   });
-  await screen.findByText(runtime.machine_name);
-  click(t("agentGenerate"));
-  fill(t("agentGeneratePrompt"), "Review changes");
-  click(t("agentGenerateDraft"));
+  await generateDraft("Review changes");
   fireEvent.click(await screen.findByRole("checkbox", { name: skill.name }));
   const unsubscribe = client.getMutationCache().subscribe(event => {
     if (event.type === "added") {
@@ -456,7 +608,7 @@ test("a skill binding waiting for dispatch cannot cross an offline workspace swi
     }
   });
   try {
-    click(t("save"));
+    click(t("agentCreateSubmit"));
     await waitFor(() => expect(onlineManager.isOnline()).toBe(false));
     await act(async () => { onlineManager.setOnline(true); await client.resumePausedMutations(); });
     expect(writes.map(write => write.path)).toEqual([generatePath, agentsPath]);
@@ -493,8 +645,10 @@ test("the model combobox suggests runtime models by provider and keeps Enter and
     if (path === agentsPath && method === "POST") return Response.json(agent);
   });
   await screen.findByText(agent.name);
+  await waitFor(() => expect(screen.getByRole("button", { name: t("agentGenerate") })).toHaveProperty("disabled", false));
   click(t("agentCreate"));
-  expect(screen.getByLabelText(t("agentRuntime"))).toHaveProperty("value", runtime.id);
+  expect(runtimeRadio(/Build station/u)).toHaveProperty("checked", true);
+  click(t("agentNext"));
   const input = modelInput();
   expect(input.getAttribute("aria-expanded")).toBe("false");
   expect(input.getAttribute("aria-controls")).toBeNull();
@@ -545,7 +699,7 @@ test("the model combobox suggests runtime models by provider and keeps Enter and
   expect(input).toHaveProperty("value", "anthropic/opus");
 
   fill(t("agentName"), "Modeled");
-  click(t("save"));
+  click(t("agentCreateSubmit"));
   await waitFor(() => expect(writes).toHaveLength(1));
   expect(writes[0]?.body).toMatchObject({ runtime_id: runtime.id, model: "anthropic/opus" });
 });
@@ -561,7 +715,8 @@ test("an open model list scrolls back into view once the runtime's models arrive
   HTMLElement.prototype.scrollIntoView = function (this: HTMLElement) { scrolled.push(this); };
   try {
     await screen.findByText(agent.name);
-    click(t("agentCreate"));
+    await waitFor(() => expect(screen.getByRole("button", { name: t("agentGenerate") })).toHaveProperty("disabled", false));
+    openCreateDetails();
     openModels();
     expect(screen.getByText(t("agentModelLoading"))).toBeTruthy();
     const panel = screen.getByRole("listbox").parentElement!;
@@ -582,7 +737,8 @@ test("the model refresh button forces a probe and doubles as retry after a faile
     return Response.json({ ...models, models: [...models.models, { id: "openai/new", provider: "openai", model_id: "new", name: "Newest" }] });
   });
   await screen.findByText(agent.name);
-  click(t("agentCreate"));
+  await waitFor(() => expect(screen.getByRole("button", { name: t("agentGenerate") })).toHaveProperty("disabled", false));
+  openCreateDetails();
   expect(await screen.findByText(t("agentModelLoadFailed"))).toBeTruthy();
   const refresh = screen.getByRole("button", { name: t("agentModelRefresh") });
   await waitFor(() => expect(refresh).toHaveProperty("disabled", false));
@@ -598,17 +754,22 @@ test("an online runtime without models says so, and switching runtime keeps the 
     if (path === modelsPath) return Response.json({ models: [] });
   }, { runtimes: [offlineRuntime, runtime] });
   await screen.findByText(agent.name);
+  await waitFor(() => expect(screen.getByRole("button", { name: t("agentGenerate") })).toHaveProperty("disabled", false));
   click(t("agentCreate"));
-  expect(screen.getByLabelText(t("agentRuntime"))).toHaveProperty("value", runtime.id);
+  expect(runtimeRadio(/Build station/u)).toHaveProperty("checked", true);
+  click(t("agentNext"));
   const list = openModels();
   expect(await screen.findByText(t("agentModelEmpty"))).toBeTruthy();
   expect(list.getByRole("option", { name: t("agentModelDefaultOption") })).toBeTruthy();
   fireEvent.change(modelInput(), { target: { value: "local/model" } });
-  fill(t("agentRuntime"), offlineRuntime.id);
+  click(t("agentBack"));
+  fireEvent.click(runtimeRadio(/Laptop/u));
+  click(t("agentNext"));
   expect(modelInput()).toHaveProperty("value", "local/model");
   expect(screen.getByText(t("agentModelOfflineHint"))).toBeTruthy();
-  fill(t("agentRuntime"), "");
-  expect(screen.getByLabelText(t("agentRuntime"))).toHaveProperty("value", "");
+  click(t("agentBack"));
+  fireEvent.click(runtimeRadio(t("agentRuntimeLater")));
+  click(t("agentNext"));
   expect(modelInput()).toHaveProperty("value", "local/model");
 });
 
