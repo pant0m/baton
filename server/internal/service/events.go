@@ -35,6 +35,7 @@ const (
 	EventSkillChanged            = "skill:changed"
 	EventMCPChanged              = "mcp:changed"
 	EventRunChanged              = "run:changed"
+	EventRunEventCreated         = "run_event:created"
 	EventPinChanged              = "pin:changed"
 	EventIssuePositionsChanged   = "issue_positions:changed"
 )

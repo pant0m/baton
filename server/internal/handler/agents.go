@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
@@ -50,6 +51,17 @@ func (h *Handler) readAgentInput(w http.ResponseWriter, r *http.Request) (servic
 	return in.AgentInput, true
 }
 
+type agentDisplay struct {
+	ID          uuid.UUID  `json:"id"`
+	Name        string     `json:"name"`
+	Description string     `json:"description"`
+	ArchivedAt  *time.Time `json:"archived_at"`
+}
+
+func displayAgent(agent service.AgentResponse) agentDisplay {
+	return agentDisplay{ID: agent.ID, Name: agent.Name, Description: agent.Description, ArchivedAt: agent.ArchivedAt}
+}
+
 func (h *Handler) listAgents(w http.ResponseWriter, r *http.Request) {
 	includeArchived := r.URL.Query().Get("include_archived")
 	if includeArchived != "" && includeArchived != "true" && includeArchived != "false" {
@@ -60,6 +72,16 @@ func (h *Handler) listAgents(w http.ResponseWriter, r *http.Request) {
 	rows, err := h.agents.List(r.Context(), ws.ID, includeArchived == "true")
 	if err != nil {
 		h.writeAgentError(w, "list agents", err)
+		return
+	}
+	if _, run := middleware.RunPrincipalFrom(r.Context()); run {
+		display := make([]agentDisplay, 0, len(rows))
+		for _, agent := range rows {
+			display = append(display, displayAgent(agent))
+		}
+		writeJSON(w, http.StatusOK, struct {
+			Agents []agentDisplay `json:"agents"`
+		}{Agents: display})
 		return
 	}
 	writeJSON(w, http.StatusOK, struct {
@@ -76,6 +98,10 @@ func (h *Handler) getAgent(w http.ResponseWriter, r *http.Request) {
 	agent, err := h.agents.Get(r.Context(), ws.ID, id)
 	if err != nil {
 		h.writeAgentError(w, "get agent", err)
+		return
+	}
+	if _, run := middleware.RunPrincipalFrom(r.Context()); run {
+		writeJSON(w, http.StatusOK, displayAgent(agent))
 		return
 	}
 	writeJSON(w, http.StatusOK, agent)

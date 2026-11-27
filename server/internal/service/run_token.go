@@ -21,9 +21,7 @@ var (
 	ErrInvalidRunToken = errors.New("invalid or inactive run token")
 )
 
-type RunTokenIdentity struct {
-	RunID, AgentID, IssueID, WorkspaceID uuid.UUID
-}
+type RunTokenIdentity = RunPrincipal
 
 func runTokenHash(raw string) string {
 	digest := sha256.Sum256([]byte(raw))
@@ -57,16 +55,52 @@ func revokeRunTokensTx(ctx context.Context, q *db.Queries, wsID, runID uuid.UUID
 	return nil
 }
 
-func (s *RunService) AuthenticateRunToken(ctx context.Context, raw string) (RunTokenIdentity, error) {
+func (s *RunService) AuthenticateRunToken(ctx context.Context, raw string) (RunPrincipal, error) {
 	if !runTokenFormat.MatchString(raw) {
-		return RunTokenIdentity{}, ErrInvalidRunToken
+		return RunPrincipal{}, ErrInvalidRunToken
 	}
 	row, err := s.queries.FindActiveRunToken(ctx, db.FindActiveRunTokenParams{TokenHash: runTokenHash(raw), Now: s.now()})
 	if errors.Is(err, pgx.ErrNoRows) {
-		return RunTokenIdentity{}, ErrInvalidRunToken
+		return RunPrincipal{}, ErrInvalidRunToken
 	}
 	if err != nil {
-		return RunTokenIdentity{}, fmt.Errorf("authenticate run token: %w", err)
+		return RunPrincipal{}, fmt.Errorf("authenticate run token: %w", err)
 	}
-	return RunTokenIdentity{RunID: row.RunID, AgentID: row.AgentID, IssueID: row.IssueID, WorkspaceID: row.WorkspaceID}, nil
+	return RunPrincipal{RunID: row.RunID, AgentID: row.AgentID, IssueID: row.IssueID, WorkspaceID: row.WorkspaceID}, nil
+}
+
+var (
+	ErrRunTokenRevoked = errors.New("run token is no longer active")
+	ErrRunForbidden    = errors.New("forbidden")
+)
+
+func fenceRunWrite(ctx context.Context, q *db.Queries, workspaceID uuid.UUID, now func() time.Time) error {
+	authenticated, ok := ctx.Value(runPrincipalContextKey{}).(runAuthentication)
+	if !ok {
+		return nil
+	}
+	run := authenticated.principal
+	if run.WorkspaceID != workspaceID {
+		return ErrRunForbidden
+	}
+	status, err := q.LockRunStatusForShare(ctx, db.LockRunStatusForShareParams{WorkspaceID: workspaceID, ID: run.RunID})
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		return ErrRunTokenRevoked
+	case err != nil:
+		return fmt.Errorf("lock source run: %w", err)
+	case !activeRun(status):
+		return ErrRunTokenRevoked
+	}
+	// Read the token in a fresh statement after acquiring the run lock.
+	valid, err := q.CheckRunTokenForWrite(ctx, db.CheckRunTokenForWriteParams{
+		WorkspaceID: workspaceID, RunID: run.RunID, TokenHash: authenticated.tokenHash, Now: now(),
+	})
+	if err != nil {
+		return fmt.Errorf("recheck run token: %w", err)
+	}
+	if !valid {
+		return ErrRunTokenRevoked
+	}
+	return nil
 }

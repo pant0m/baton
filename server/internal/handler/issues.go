@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -81,6 +82,9 @@ func (h *Handler) readIssueInput(w http.ResponseWriter, r *http.Request) (servic
 		writeValidationError(w, "", "expected a JSON object with issue fields")
 		return service.IssueInput{}, false
 	}
+	if !allowRunFields(w, r, fields, "title", "description", "priority", "status_key", "parent_id") {
+		return service.IssueInput{}, false
+	}
 	var in service.IssueInput
 	for field, raw := range fields {
 		var ok bool
@@ -124,6 +128,18 @@ func (h *Handler) readIssueInput(w http.ResponseWriter, r *http.Request) (servic
 		}
 	}
 	return in, true
+}
+
+func allowRunFields(w http.ResponseWriter, r *http.Request, fields map[string]json.RawMessage, allowed ...string) bool {
+	if _, run := middleware.RunPrincipalFrom(r.Context()); run {
+		for field := range fields {
+			if !slices.Contains(allowed, field) {
+				writeError(w, http.StatusForbidden, "forbidden", "forbidden")
+				return false
+			}
+		}
+	}
+	return true
 }
 
 func readIssueValue[T any](w http.ResponseWriter, field string, raw json.RawMessage) (*T, bool) {
@@ -306,6 +322,9 @@ func (h *Handler) moveIssue(w http.ResponseWriter, r *http.Request) {
 	}) {
 		return
 	}
+	if !allowRunFields(w, r, fields, "status_key") {
+		return
+	}
 	var in service.IssueMoveInput
 	status, ok := readIssueValue[string](w, "status_key", fields["status_key"])
 	if !ok {
@@ -400,7 +419,9 @@ func (h *Handler) writeIssueError(w http.ResponseWriter, action string, err erro
 		writeValidationError(w, validation.Field, validation.Message)
 	case errors.Is(err, service.ErrIssueNotFound):
 		writeError(w, http.StatusNotFound, "not_found", err.Error())
-	case errors.Is(err, service.ErrIssueDeleteForbidden):
+	case errors.Is(err, service.ErrRunTokenRevoked):
+		writeError(w, http.StatusUnauthorized, "unauthorized", "unauthorized")
+	case errors.Is(err, service.ErrIssueDeleteForbidden), errors.Is(err, service.ErrRunForbidden):
 		writeError(w, http.StatusForbidden, "forbidden", err.Error())
 	case errors.Is(err, service.ErrNotSupportedYet):
 		writeError(w, http.StatusBadRequest, "not_supported_yet", "squad issue assignees are not supported yet")

@@ -159,22 +159,43 @@ func (h *Handler) Routes() http.Handler {
 	if h.deps.Config.Env == "development" && h.deps.Config.DevVerificationCode != "" {
 		router.Use(middleware.RequireLoopbackHost)
 	}
-	router.NotFound(func(w http.ResponseWriter, r *http.Request) {
-		writeError(w, http.StatusNotFound, "not_found", "not found")
-	})
-	router.MethodNotAllowed(func(w http.ResponseWriter, r *http.Request) {
-		writeError(w, http.StatusMethodNotAllowed, "method_not_allowed", "method not allowed")
-	})
-	router.Get("/health", h.health)
-	router.Post("/api/auth/send-code", h.sendCode)
-	router.Post("/api/auth/verify-code", h.verifyCode)
 	authDeps := middleware.Deps{
 		Account: h.account,
 		Tokens:  h.tokens,
+		Runs:    h.runs,
 		Config:  h.deps.Config,
 		Now:     h.deps.Now,
 		Logger:  h.deps.Logger,
 	}
+	rejectRun := middleware.RejectRunToken(authDeps)
+	router.NotFound(rejectRun(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		writeError(w, http.StatusNotFound, "not_found", "not found")
+	})).ServeHTTP)
+	router.MethodNotAllowed(rejectRun(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		writeError(w, http.StatusMethodNotAllowed, "method_not_allowed", "method not allowed")
+	})).ServeHTTP)
+	router.Get("/health", h.health)
+	router.With(rejectRun).Post("/api/auth/send-code", h.sendCode)
+	router.With(rejectRun).Post("/api/auth/verify-code", h.verifyCode)
+	workspace := middleware.RequireWorkspace(middleware.WorkspaceDeps{Workspaces: h.workspaces, Logger: h.deps.Logger})
+	actor := router.With(middleware.RequireActor(authDeps), middleware.RequireCSRF, workspace)
+	actor.Get("/api/members", h.listMembers)
+	actor.Get("/api/agents", h.listAgents)
+	actor.Get("/api/agents/{id}", h.getAgent)
+	actor.Get("/api/issues/{issue}/attachments", h.listIssueAttachments)
+	actor.Get("/api/statuses", h.listStatuses)
+	actor.Get("/api/workflows", h.listWorkflows)
+	actor.Get("/api/workflows/{id}", h.getWorkflow)
+	actor.Get("/api/projects", h.listProjects)
+	actor.Get("/api/projects/{id}", h.getProject)
+	actor.Get("/api/issues", h.listIssues)
+	actor.Post("/api/issues", h.createIssue)
+	actor.Get("/api/issues/{issue}", h.getIssue)
+	actor.Post("/api/issues/{issue}/move", h.moveIssue)
+	actor.Get("/api/issues/{issue}/children", h.listIssueChildren)
+	actor.Get("/api/issues/{issue}/activities", h.listIssueActivities)
+	actor.Get("/api/issues/{issue}/comments", h.listComments)
+	actor.Post("/api/issues/{issue}/comments", h.createComment)
 	requireUser := middleware.RequireUser(authDeps)
 	authDeps.SkipSessionRenewal = true
 	router.With(middleware.RequireUser(authDeps)).Get("/api/realtime", h.upgradeRealtime)
@@ -191,29 +212,17 @@ func (h *Handler) Routes() http.Handler {
 		protected.Post("/api/tokens/renew", h.renewToken)
 		protected.Post("/api/workspaces", h.createWorkspace)
 		protected.Group(func(scoped chi.Router) {
-			scoped.Use(middleware.RequireWorkspace(middleware.WorkspaceDeps{
-				Workspaces: h.workspaces,
-				Logger:     h.deps.Logger,
-			}))
+			scoped.Use(workspace)
 			scoped.Get("/api/workspace", h.getWorkspace)
-			scoped.Get("/api/members", h.listMembers)
 			scoped.Get("/api/runtimes", h.listRuntimes)
 			scoped.With(middleware.RequirePAT).Post("/api/daemon/register", h.registerRuntimes)
-			scoped.Get("/api/agents", h.listAgents)
-			scoped.Get("/api/agents/{id}", h.getAgent)
 			scoped.Get("/api/pins", h.listPins)
 			scoped.Post("/api/pins", h.createPin)
 			scoped.Delete("/api/pins/{item_type}/{item_id}", h.deletePin)
 			scoped.Put("/api/pins/order", h.reorderPins)
 			scoped.Post("/api/attachments", h.uploadAttachment)
 			scoped.Delete("/api/attachments/{id}", h.deleteAttachment)
-			scoped.Get("/api/issues/{issue}/attachments", h.listIssueAttachments)
-			scoped.Get("/api/statuses", h.listStatuses)
-			scoped.Get("/api/workflows", h.listWorkflows)
-			scoped.Get("/api/workflows/{id}", h.getWorkflow)
-			scoped.Get("/api/projects", h.listProjects)
 			scoped.Post("/api/projects", h.createProject)
-			scoped.Get("/api/projects/{id}", h.getProject)
 			scoped.Get("/api/projects/{id}/workflow-preview", h.previewProjectWorkflow)
 			scoped.Put("/api/projects/{id}/workflow", h.switchProjectWorkflow)
 			scoped.Patch("/api/projects/{id}", h.updateProject)
@@ -222,16 +231,8 @@ func (h *Handler) Routes() http.Handler {
 			scoped.Post("/api/projects/{id}/resources", h.addProjectResource)
 			scoped.Patch("/api/projects/{id}/resources/{rid}", h.updateProjectResource)
 			scoped.Delete("/api/projects/{id}/resources/{rid}", h.removeProjectResource)
-			scoped.Get("/api/issues", h.listIssues)
-			scoped.Post("/api/issues", h.createIssue)
-			scoped.Get("/api/issues/{issue}", h.getIssue)
 			scoped.Patch("/api/issues/{issue}", h.updateIssue)
 			scoped.Delete("/api/issues/{issue}", h.deleteIssue)
-			scoped.Post("/api/issues/{issue}/move", h.moveIssue)
-			scoped.Get("/api/issues/{issue}/children", h.listIssueChildren)
-			scoped.Get("/api/issues/{issue}/activities", h.listIssueActivities)
-			scoped.Get("/api/issues/{issue}/comments", h.listComments)
-			scoped.Post("/api/issues/{issue}/comments", h.createComment)
 			scoped.Patch("/api/comments/{id}", h.editComment)
 			scoped.Delete("/api/comments/{id}", h.deleteComment)
 			writes := scoped.With(requireWorkspaceAdmin)

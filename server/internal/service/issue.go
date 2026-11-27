@@ -130,6 +130,10 @@ func (s *IssueService) Get(ctx context.Context, wsID uuid.UUID, ref string) (Iss
 }
 
 func (s *IssueService) Create(ctx context.Context, wsID uuid.UUID, actor Actor, in IssueInput) (Issue, error) {
+	if run, ok := RunPrincipalFrom(ctx); ok && in.ParentID != nil &&
+		(!in.ParentID.Valid || in.ParentID.Bytes != run.IssueID) {
+		return Issue{}, ErrRunForbidden
+	}
 	if in.DescriptionAttachmentIDs != nil {
 		return Issue{}, ErrValidation{Field: "description_attachment_ids", Message: "description attachments require an existing issue"}
 	}
@@ -213,6 +217,9 @@ func (s *IssueService) Create(ctx context.Context, wsID uuid.UUID, actor Actor, 
 			return err
 		}
 		if err := RecordIssueActivities(ctx, q, actor, nil, created, IssueActivityContext{}); err != nil {
+			return err
+		}
+		if err := fenceRunWrite(ctx, q, wsID, s.now); err != nil {
 			return err
 		}
 		issue = issueDetails(workspace.IssuePrefix, created, 0, 0)

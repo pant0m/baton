@@ -55,9 +55,14 @@ func (h *Handler) runRoutes(scoped chi.Router) {
 	scoped.Get("/api/runs", h.listRuns)
 	scoped.Get("/api/issues/{issue}/runs", h.listRuns)
 	scoped.Get("/api/runs/{id}", h.getRun)
+	scoped.Get("/api/runs/{id}/events", h.listRunEvents)
+	scoped.Get("/api/runs/{id}/usage", h.listRunUsage)
 	scoped.Post("/api/runs/{id}/cancel", h.cancelRun)
 	daemon := scoped.With(middleware.RequirePAT)
 	daemon.Post("/api/daemon/runs/claim", h.claimRun)
+	daemon.Post("/api/daemon/runs/{id}/events", h.ingestRunEvents)
+	daemon.Post("/api/daemon/runs/{id}/usage", daemonRunReport(h, "report run usage", h.runs.ReportUsage))
+	daemon.Put("/api/daemon/runs/{id}/session", daemonRunReport(h, "update run session", h.runs.UpdateSession))
 	daemon.Post("/api/daemon/runs/{id}/start", daemonRunAction(h, "start run", h.runs.StartRun))
 	daemon.Post("/api/daemon/runs/{id}/heartbeat", daemonRunAction(h, "heartbeat run", h.runs.HeartbeatRun))
 	daemon.Post("/api/daemon/runs/{id}/finish", daemonRunAction(h, "finish run", h.runs.FinishRun))
@@ -78,6 +83,8 @@ func (h *Handler) writeRunError(w http.ResponseWriter, action string, err error)
 		writeError(w, http.StatusConflict, "run_not_startable", service.ErrRunNotStartable.Error())
 	case errors.Is(err, service.ErrRunNotActive):
 		writeError(w, http.StatusConflict, "run_not_active", service.ErrRunNotActive.Error())
+	case errors.Is(err, service.ErrEventSequenceConflict):
+		writeError(w, http.StatusConflict, "event_sequence_conflict", err.Error())
 	case errors.Is(err, service.ErrRunAlreadyFinished):
 		writeError(w, http.StatusConflict, "run_already_finished", service.ErrRunAlreadyFinished.Error())
 	default:

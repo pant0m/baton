@@ -152,6 +152,9 @@ func (s *CommentService) Create(ctx context.Context, wsID uuid.UUID, ref string,
 		if err != nil {
 			return err
 		}
+		if run, ok := RunPrincipalFrom(ctx); ok && issue.ID != run.IssueID {
+			return ErrRunForbidden
+		}
 		if _, err := q.LockIssueForComment(ctx, db.LockIssueForCommentParams{WorkspaceID: wsID, ID: issue.ID}); err != nil {
 			return issueLookupError("lock issue to add comment", err)
 		}
@@ -180,9 +183,11 @@ func (s *CommentService) Create(ctx context.Context, wsID uuid.UUID, ref string,
 				return fmt.Errorf("bind comment attachments: %w", err)
 			}
 			out.Attachments, err = listCommentAttachments(ctx, q, wsID, []uuid.UUID{row.ID})
-			return err
+			if err != nil {
+				return err
+			}
 		}
-		return nil
+		return fenceRunWrite(ctx, q, wsID, s.now)
 	})
 	if err == nil {
 		s.publish(wsID, actor, EventCommentCreated, out)

@@ -29,6 +29,7 @@ func (s *IssueService) Move(ctx context.Context, wsID uuid.UUID, ref string, in 
 	if err != nil {
 		return IssueMoveResult{}, err
 	}
+	principal, run := RunPrincipalFrom(ctx)
 	var result IssueMoveResult
 	var queued db.Run
 	var moved, statusChanged bool
@@ -45,9 +46,21 @@ func (s *IssueService) Move(ctx context.Context, wsID uuid.UUID, ref string, in 
 		if err != nil {
 			return err
 		}
-		target, step, _, err := s.issueUpdateStatus(ctx, tx, q, row, IssueInput{StatusKey: &in.StatusKey})
-		if err != nil {
-			return err
+		if run && row.ID != principal.IssueID {
+			return ErrRunForbidden
+		}
+		target, step, _, statusErr := s.issueUpdateStatus(ctx, tx, q, row, IssueInput{StatusKey: &in.StatusKey})
+		if run && in.StatusKey != row.StatusKey && (statusErr == nil || errors.Is(statusErr, ErrStatusNotInWorkflow)) {
+			category, err := q.GetIssueStatusCategory(ctx, db.GetIssueStatusCategoryParams{WorkspaceID: wsID, Key: in.StatusKey})
+			if err != nil {
+				return fmt.Errorf("read move target status category: %w", err)
+			}
+			if category == "done" {
+				return ErrRunForbidden
+			}
+		}
+		if statusErr != nil {
+			return statusErr
 		}
 		column, err := q.IssueColumnPositions(ctx, db.IssueColumnPositionsParams{WorkspaceID: wsID, StatusKey: target})
 		if err != nil {
@@ -57,18 +70,21 @@ func (s *IssueService) Move(ctx context.Context, wsID uuid.UUID, ref string, in 
 		if current >= 0 {
 			column = slices.Delete(column, current, current+1)
 		}
-		slot, err := issueMoveSlot(column, in)
-		if err != nil {
-			return err
+		slot := current
+		if !run || target != row.StatusKey {
+			slot, err = issueMoveSlot(column, in)
+			if err != nil {
+				return err
+			}
 		}
 
 		ids := []uuid.UUID{row.ID}
 		var before, after *float64
-		if slot > 0 {
+		if (!run || current != slot) && slot > 0 {
 			before = &column[slot-1].Position
 			ids = append(ids, column[slot-1].ID)
 		}
-		if slot < len(column) {
+		if (!run || current != slot) && slot < len(column) {
 			after = &column[slot].Position
 			ids = append(ids, column[slot].ID)
 		}
@@ -120,10 +136,11 @@ func (s *IssueService) Move(ctx context.Context, wsID uuid.UUID, ref string, in 
 			}
 		}
 		issue, err := readIssueDetailWithAttachments(ctx, q, workspace.IssuePrefix, row)
-		if err == nil {
-			result = IssueMoveResult{Issue: issue, Rebalanced: rebalance}
+		if err != nil {
+			return err
 		}
-		return err
+		result = IssueMoveResult{Issue: issue, Rebalanced: rebalance}
+		return fenceRunWrite(ctx, q, wsID, s.now)
 	})
 	if err == nil && moved {
 		s.publish(wsID, actor, EventIssueUpdated, result.Issue)

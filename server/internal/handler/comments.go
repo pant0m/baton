@@ -67,7 +67,18 @@ func (h *Handler) createComment(w http.ResponseWriter, r *http.Request) {
 		ReplyToID     *string          `json:"reply_to_id"`
 		AttachmentIDs *json.RawMessage `json:"attachment_ids"`
 	}
-	if !h.readCommentJSON(w, r, &data) {
+	if _, run := middleware.RunPrincipalFrom(r.Context()); run {
+		var fields map[string]json.RawMessage
+		if !h.readCommentJSON(w, r, &fields) || !allowRunFields(w, r, fields, "body", "reply_to_id") {
+			return
+		}
+		for field, dst := range map[string]any{"body": &data.Body, "reply_to_id": &data.ReplyToID} {
+			if raw, present := fields[field]; present && json.Unmarshal(raw, dst) != nil {
+				writeValidationError(w, field, "invalid comment field")
+				return
+			}
+		}
+	} else if !h.readCommentJSON(w, r, &data) {
 		return
 	}
 	in := service.CreateCommentInput{Body: data.Body}
@@ -173,7 +184,9 @@ func (h *Handler) writeCommentError(w http.ResponseWriter, action string, err er
 		writeValidationError(w, validation.Field, validation.Message)
 	case errors.Is(err, service.ErrCommentNotFound), errors.Is(err, service.ErrIssueNotFound):
 		writeError(w, http.StatusNotFound, "not_found", err.Error())
-	case errors.Is(err, service.ErrCommentForbidden):
+	case errors.Is(err, service.ErrRunTokenRevoked):
+		writeError(w, http.StatusUnauthorized, "unauthorized", "unauthorized")
+	case errors.Is(err, service.ErrCommentForbidden), errors.Is(err, service.ErrRunForbidden):
 		writeError(w, http.StatusForbidden, "forbidden", err.Error())
 	case errors.Is(err, service.ErrCommentDeleted):
 		writeError(w, http.StatusConflict, "comment_deleted", err.Error())

@@ -99,6 +99,14 @@ func (s *WorkspaceService) GetForMember(ctx context.Context, workspaceID, userID
 	return workspace, member, nil
 }
 
+func (s *WorkspaceService) GetForRun(ctx context.Context, principal RunPrincipal) (db.Workspace, error) {
+	workspace, err := s.queries.GetWorkspaceByID(ctx, principal.WorkspaceID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return db.Workspace{}, ErrNotMember
+	}
+	return workspace, err
+}
+
 const workspaceMembersLimit = 1000
 
 func (s *WorkspaceService) ListMembers(ctx context.Context, workspaceID uuid.UUID) ([]db.ListWorkspaceMembersRow, bool, error) {

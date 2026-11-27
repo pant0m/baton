@@ -1,0 +1,219 @@
+package service
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"math"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgtype"
+
+	db "baton/server/pkg/db/generated"
+	"baton/server/pkg/protocol"
+)
+
+var ErrEventSequenceConflict = errors.New("event sequence already has different content")
+
+type RunEventCreated struct {
+	RunID uuid.UUID `json:"run_id"`
+	Seq   int64     `json:"seq"`
+}
+
+type RunEventPage struct {
+	Events       []protocol.RunEventItem `json:"events"`
+	HasMore      bool                    `json:"has_more"`
+	NextAfterSeq int64                   `json:"next_after_seq"`
+}
+
+func (s *RunService) withActiveDaemonRun(ctx context.Context, wsID, owner, runID, runtimeID uuid.UUID, generation int64, write func(*db.Queries, db.Run) error) error {
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		q := s.queries.WithTx(tx)
+		run, err := lockDaemonRun(ctx, q, wsID, owner, runID, runtimeID, generation)
+		if err != nil {
+			return err
+		}
+		if !activeRun(run.Status) {
+			return ErrRunNotActive
+		}
+		return write(q, run)
+	})
+}
+
+func (s *RunService) IngestEvents(ctx context.Context, wsID, owner, runID uuid.UUID, req protocol.EventsBatchRequest) (protocol.EventsBatchResponse, error) {
+	if len(req.Events) < 1 || len(req.Events) > 200 {
+		return protocol.EventsBatchResponse{}, ErrValidation{Field: "events", Message: "expected 1 to 200 events"}
+	}
+	for _, event := range req.Events {
+		if event.Seq <= 0 || !json.Valid(event.Payload) {
+			return protocol.EventsBatchResponse{}, ErrValidation{Field: "events", Message: "each event needs a positive sequence and a JSON payload"}
+		}
+		switch event.Kind {
+		case "message", "thinking", "tool_start", "tool_update", "tool_end", "status", "error":
+		default:
+			return protocol.EventsBatchResponse{}, ErrValidation{Field: "events", Message: "unknown run event kind"}
+		}
+	}
+
+	inserted := make([]int64, 0, len(req.Events))
+	var ack int64
+	err := s.withActiveDaemonRun(ctx, wsID, owner, runID, req.RuntimeID, req.Generation, func(q *db.Queries, _ db.Run) error {
+		now := s.now()
+		for _, event := range req.Events {
+			created := event.CreatedAt
+			if created.IsZero() {
+				created = now
+			}
+			n, err := q.InsertRunEvent(ctx, db.InsertRunEventParams{
+				WorkspaceID: wsID, RunID: runID, Seq: event.Seq, Kind: event.Kind, Payload: event.Payload, CreatedAt: created,
+			})
+			if err != nil {
+				var pgErr *pgconn.PgError
+				if errors.As(err, &pgErr) && strings.HasPrefix(pgErr.Code, "22") {
+					return ErrValidation{Field: "events", Message: "event payload cannot be stored as JSON"}
+				}
+				return fmt.Errorf("insert run event: %w", err)
+			}
+			if n > 0 {
+				inserted = append(inserted, event.Seq)
+				continue
+			}
+			same, err := q.MatchesRunEvent(ctx, db.MatchesRunEventParams{
+				WorkspaceID: wsID, RunID: runID, Seq: event.Seq, Kind: event.Kind, Payload: event.Payload,
+			})
+			if err != nil {
+				return fmt.Errorf("compare replayed run event: %w", err)
+			}
+			if !same {
+				return ErrEventSequenceConflict
+			}
+		}
+		var err error
+		ack, err = q.GetRunEventAck(ctx, db.GetRunEventAckParams{WorkspaceID: wsID, RunID: runID})
+		if err != nil {
+			return fmt.Errorf("find contiguous run event acknowledgement: %w", err)
+		}
+		return nil
+	})
+	if err != nil {
+		return protocol.EventsBatchResponse{}, err
+	}
+	for _, seq := range inserted {
+		s.publish(wsID, Actor{Type: "member", ID: owner}, EventRunEventCreated, RunEventCreated{RunID: runID, Seq: seq})
+	}
+	return protocol.EventsBatchResponse{Inserted: len(inserted), AckedSeq: ack}, nil
+}
+
+func (s *RunService) ListEvents(ctx context.Context, wsID, runID uuid.UUID, after int64, limit int32) (RunEventPage, error) {
+	if after < 0 {
+		return RunEventPage{}, ErrValidation{Field: "after_seq", Message: "expected a nonnegative sequence"}
+	}
+	if limit < 1 || limit > 500 {
+		return RunEventPage{}, ErrValidation{Field: "limit", Message: "expected a limit from 1 to 500"}
+	}
+	if _, err := s.Get(ctx, wsID, runID); err != nil {
+		return RunEventPage{}, err
+	}
+	rows, err := s.queries.ListRunEventsAfter(ctx, db.ListRunEventsAfterParams{
+		WorkspaceID: wsID, RunID: runID, AfterSeq: after, PageSize: limit + 1,
+	})
+	if err != nil {
+		return RunEventPage{}, fmt.Errorf("list run events: %w", err)
+	}
+	page := RunEventPage{Events: make([]protocol.RunEventItem, 0, len(rows)), NextAfterSeq: after}
+	for i, row := range rows {
+		if row.Seq-page.NextAfterSeq != 1 {
+			break
+		}
+		if i == int(limit) {
+			page.HasMore = true
+			break
+		}
+		page.Events = append(page.Events, protocol.RunEventItem{
+			Seq: row.Seq, Kind: row.Kind, Payload: row.Payload, CreatedAt: row.CreatedAt,
+		})
+		page.NextAfterSeq = row.Seq
+	}
+	return page, nil
+}
+
+func (s *RunService) ReportUsage(ctx context.Context, wsID, owner, runID uuid.UUID, req protocol.UsageReportRequest) error {
+	for _, usage := range req.Usage {
+		if strings.TrimSpace(usage.Provider) == "" || strings.TrimSpace(usage.Model) == "" ||
+			strings.ContainsRune(usage.Provider, 0) || strings.ContainsRune(usage.Model, 0) {
+			return ErrValidation{Field: "usage", Message: "provider and model are required without NUL bytes"}
+		}
+		if usage.ObservationSeq < 0 || usage.InputTokens < 0 || usage.OutputTokens < 0 ||
+			usage.CacheReadTokens < 0 || usage.CacheWriteTokens < 0 || usage.TotalTokens < 0 ||
+			(usage.CostUSD != nil && (*usage.CostUSD < 0 || math.IsNaN(*usage.CostUSD) || math.IsInf(*usage.CostUSD, 0))) {
+			return ErrValidation{Field: "usage", Message: "expected nonnegative usage measurements"}
+		}
+	}
+	return s.withActiveDaemonRun(ctx, wsID, owner, runID, req.RuntimeID, req.Generation, func(q *db.Queries, _ db.Run) error {
+		now := s.now()
+		for _, usage := range req.Usage {
+			var cost pgtype.Float8
+			if usage.CostUSD != nil {
+				cost = pgtype.Float8{Float64: *usage.CostUSD, Valid: true}
+			}
+			if err := q.UpsertRunUsage(ctx, db.UpsertRunUsageParams{
+				WorkspaceID: wsID, RunID: runID, Provider: usage.Provider, Model: usage.Model,
+				InputTokens: usage.InputTokens, OutputTokens: usage.OutputTokens,
+				CacheReadTokens: usage.CacheReadTokens, CacheWriteTokens: usage.CacheWriteTokens,
+				TotalTokens: usage.TotalTokens, CostUsd: cost, ObservationSeq: usage.ObservationSeq, UpdatedAt: now,
+			}); err != nil {
+				return fmt.Errorf("upsert run usage snapshot: %w", err)
+			}
+		}
+		return nil
+	})
+}
+
+func (s *RunService) ListUsage(ctx context.Context, wsID, runID uuid.UUID) ([]protocol.UsageSnapshot, error) {
+	if _, err := s.Get(ctx, wsID, runID); err != nil {
+		return nil, err
+	}
+	rows, err := s.queries.ListRunUsage(ctx, db.ListRunUsageParams{WorkspaceID: wsID, RunID: runID})
+	if err != nil {
+		return nil, fmt.Errorf("list run usage: %w", err)
+	}
+	usage := make([]protocol.UsageSnapshot, 0, len(rows))
+	for _, row := range rows {
+		var cost *float64
+		if row.CostUsd.Valid {
+			cost = new(row.CostUsd.Float64)
+		}
+		usage = append(usage, protocol.UsageSnapshot{
+			Provider: row.Provider, Model: row.Model, InputTokens: row.InputTokens, OutputTokens: row.OutputTokens,
+			CacheReadTokens: row.CacheReadTokens, CacheWriteTokens: row.CacheWriteTokens,
+			TotalTokens: row.TotalTokens, CostUSD: cost, ObservationSeq: row.ObservationSeq,
+		})
+	}
+	return usage, nil
+}
+
+func (s *RunService) UpdateSession(ctx context.Context, wsID, owner, runID uuid.UUID, req protocol.SessionUpdateRequest) error {
+	if req.SessionID == "" || len(req.SessionID) > 256 || !utf8.ValidString(req.SessionID) ||
+		strings.ContainsFunc(req.SessionID, unicode.IsControl) {
+		return ErrValidation{Field: "session_id", Message: "expected 1 to 256 UTF-8 bytes without control characters"}
+	}
+	return s.withActiveDaemonRun(ctx, wsID, owner, runID, req.RuntimeID, req.Generation, func(q *db.Queries, run db.Run) error {
+		now := s.now()
+		if err := q.SetRunSession(ctx, db.SetRunSessionParams{WorkspaceID: wsID, ID: runID, SessionID: req.SessionID, UpdatedAt: now}); err != nil {
+			return fmt.Errorf("update run session: %w", err)
+		}
+		if err := q.UpsertAgentIssueSession(ctx, db.UpsertAgentIssueSessionParams{
+			WorkspaceID: wsID, AgentID: run.AgentID, IssueID: run.IssueID,
+			RuntimeID: req.RuntimeID, SessionID: req.SessionID, UpdatedAt: now,
+		}); err != nil {
+			return fmt.Errorf("save session continuation: %w", err)
+		}
+		return nil
+	})
+}

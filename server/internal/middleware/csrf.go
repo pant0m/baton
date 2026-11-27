@@ -17,7 +17,7 @@ func RequireCSRF(next http.Handler) http.Handler {
 			return
 		}
 		method := AuthMethodFrom(r.Context())
-		if method != tokenAuth {
+		if method != tokenAuth && method != runTokenAuth {
 			cookie, err := r.Cookie(CSRFCookieName)
 			header := r.Header.Get("X-CSRF-Token")
 			if method == "" || err != nil || !validCSRFToken(header) || subtle.ConstantTimeCompare([]byte(cookie.Value), []byte(header)) != 1 {

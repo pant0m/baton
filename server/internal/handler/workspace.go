@@ -66,7 +66,11 @@ func (h *Handler) listMembers(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Baton-Truncated", "true")
 	}
 	out := make([]memberResponse, 0, len(rows))
+	_, run := middleware.RunPrincipalFrom(r.Context())
 	for _, row := range rows {
+		if run {
+			row.Email = ""
+		}
 		out = append(out, memberResponse(row))
 	}
 	writeJSON(w, http.StatusOK, struct {

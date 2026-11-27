@@ -135,3 +135,15 @@ LIMIT sqlc.arg(page_size);
 SELECT position FROM issues
 WHERE workspace_id = $1 AND status_key = $2
 ORDER BY position, id LIMIT 1;
+
+-- name: LockRunStatusForShare :one
+SELECT status FROM runs WHERE workspace_id = $1 AND id = $2 FOR SHARE;
+
+-- name: CheckRunTokenForWrite :one
+SELECT EXISTS (
+    SELECT 1 FROM run_tokens WHERE workspace_id = $1 AND run_id = $2
+        AND token_hash = $3 AND revoked_at IS NULL AND expires_at > sqlc.arg(now)::timestamptz
+);
+
+-- name: SetRunSession :exec
+UPDATE runs SET session_id = $3, updated_at = $4 WHERE workspace_id = $1 AND id = $2;

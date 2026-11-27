@@ -13,6 +13,32 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const checkRunTokenForWrite = `-- name: CheckRunTokenForWrite :one
+SELECT EXISTS (
+    SELECT 1 FROM run_tokens WHERE workspace_id = $1 AND run_id = $2
+        AND token_hash = $3 AND revoked_at IS NULL AND expires_at > $4::timestamptz
+)
+`
+
+type CheckRunTokenForWriteParams struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	RunID       uuid.UUID `json:"run_id"`
+	TokenHash   string    `json:"token_hash"`
+	Now         time.Time `json:"now"`
+}
+
+func (q *Queries) CheckRunTokenForWrite(ctx context.Context, arg CheckRunTokenForWriteParams) (bool, error) {
+	row := q.db.QueryRow(ctx, checkRunTokenForWrite,
+		arg.WorkspaceID,
+		arg.RunID,
+		arg.TokenHash,
+		arg.Now,
+	)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const claimRun = `-- name: ClaimRun :one
 UPDATE runs SET status = 'claimed', runtime_id = $3, generation = $4,
     claimed_at = $5, last_heartbeat_at = $5, updated_at = $5
@@ -637,6 +663,22 @@ func (q *Queries) LockRun(ctx context.Context, arg LockRunParams) (Run, error) {
 	return i, err
 }
 
+const lockRunStatusForShare = `-- name: LockRunStatusForShare :one
+SELECT status FROM runs WHERE workspace_id = $1 AND id = $2 FOR SHARE
+`
+
+type LockRunStatusForShareParams struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	ID          uuid.UUID `json:"id"`
+}
+
+func (q *Queries) LockRunStatusForShare(ctx context.Context, arg LockRunStatusForShareParams) (string, error) {
+	row := q.db.QueryRow(ctx, lockRunStatusForShare, arg.WorkspaceID, arg.ID)
+	var status string
+	err := row.Scan(&status)
+	return status, err
+}
+
 const lockUnfinishedAgentRuns = `-- name: LockUnfinishedAgentRuns :many
 SELECT id, workspace_id, issue_id, agent_id, runtime_id, trigger_kind, triggered_by_type, triggered_by_id, status, attempt, retry_of_run_id, generation, failure_kind, failure_message, session_id, claimed_at, started_at, finished_at, last_heartbeat_at, created_at, updated_at FROM runs WHERE workspace_id = $1 AND agent_id = $2 AND status IN ('queued', 'claimed', 'running')
 ORDER BY id FOR UPDATE
@@ -795,6 +837,27 @@ type RevokeRunTokensParams struct {
 
 func (q *Queries) RevokeRunTokens(ctx context.Context, arg RevokeRunTokensParams) error {
 	_, err := q.db.Exec(ctx, revokeRunTokens, arg.WorkspaceID, arg.RunID, arg.RevokedAt)
+	return err
+}
+
+const setRunSession = `-- name: SetRunSession :exec
+UPDATE runs SET session_id = $3, updated_at = $4 WHERE workspace_id = $1 AND id = $2
+`
+
+type SetRunSessionParams struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	ID          uuid.UUID `json:"id"`
+	SessionID   string    `json:"session_id"`
+	UpdatedAt   time.Time `json:"updated_at"`
+}
+
+func (q *Queries) SetRunSession(ctx context.Context, arg SetRunSessionParams) error {
+	_, err := q.db.Exec(ctx, setRunSession,
+		arg.WorkspaceID,
+		arg.ID,
+		arg.SessionID,
+		arg.UpdatedAt,
+	)
 	return err
 }
 

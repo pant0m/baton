@@ -24,6 +24,7 @@ const (
 	CSRFCookieName    = "baton_csrf"
 	cookieAuth        = "cookie"
 	tokenAuth         = "token"
+	runTokenAuth      = "run_token"
 	tokenTouchTimeout = 250 * time.Millisecond
 )
 
@@ -31,7 +32,7 @@ var accessTokenPattern = regexp.MustCompile(`^bat_[0-9a-f]{40}$`)
 
 type authContextKey struct{}
 
-type identity struct {
+type UserPrincipal struct {
 	user      db.User
 	method    string
 	token     db.AccessToken
@@ -41,6 +42,7 @@ type identity struct {
 type Deps struct {
 	Account            *service.AccountService
 	Tokens             *service.TokenService
+	Runs               *service.RunService
 	Config             config.Config
 	Now                func() time.Time
 	Logger             *slog.Logger
@@ -48,26 +50,66 @@ type Deps struct {
 }
 
 func UserFrom(ctx context.Context) (db.User, bool) {
-	authenticated, ok := ctx.Value(authContextKey{}).(identity)
+	authenticated, ok := ctx.Value(authContextKey{}).(UserPrincipal)
 	return authenticated.user, ok
 }
 
 func AuthMethodFrom(ctx context.Context) string {
-	authenticated, _ := ctx.Value(authContextKey{}).(identity)
+	if _, ok := RunPrincipalFrom(ctx); ok {
+		return runTokenAuth
+	}
+	authenticated, _ := ctx.Value(authContextKey{}).(UserPrincipal)
 	return authenticated.method
 }
 
 func AccessTokenFrom(ctx context.Context) (db.AccessToken, bool) {
-	authenticated, _ := ctx.Value(authContextKey{}).(identity)
+	authenticated, _ := ctx.Value(authContextKey{}).(UserPrincipal)
 	return authenticated.token, authenticated.method == tokenAuth
 }
 
 func AuthExpiryFrom(ctx context.Context) time.Time {
-	authenticated, _ := ctx.Value(authContextKey{}).(identity)
+	authenticated, _ := ctx.Value(authContextKey{}).(UserPrincipal)
 	return authenticated.expiresAt
 }
 
+type RunPrincipal = service.RunPrincipal
+
+func RunPrincipalFrom(ctx context.Context) (RunPrincipal, bool) {
+	return service.RunPrincipalFrom(ctx)
+}
+
 func RequireUser(deps Deps) func(http.Handler) http.Handler {
+	return deps.requirePrincipal(false)
+}
+
+func RequireActor(deps Deps) func(http.Handler) http.Handler {
+	return deps.requirePrincipal(true)
+}
+
+func bearerToken(r *http.Request) (string, bool) {
+	header := r.Header.Get("Authorization")
+	schemeEnd := strings.IndexAny(header, " \t")
+	if schemeEnd == -1 {
+		schemeEnd = len(header)
+	}
+	return strings.TrimLeft(header[schemeEnd:], " \t"), strings.EqualFold(header[:schemeEnd], "Bearer")
+}
+
+// RejectRunToken preserves public endpoints while denying run credentials off the allowlist.
+func RejectRunToken(deps Deps) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			raw, bearer := bearerToken(r)
+			if bearer && strings.HasPrefix(raw, "bat_run_") {
+				RequireUser(deps)(next).ServeHTTP(w, r)
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
+}
+
+func (deps Deps) requirePrincipal(allowRun bool) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			authorization := r.Header.Values("Authorization")
@@ -75,16 +117,13 @@ func RequireUser(deps Deps) func(http.Handler) http.Handler {
 				httpresponse.Error(w, http.StatusUnauthorized, "unauthorized", "unauthorized", "")
 				return
 			}
-			if len(authorization) == 1 {
-				header := authorization[0]
-				schemeEnd := strings.IndexAny(header, " \t")
-				if schemeEnd == -1 {
-					schemeEnd = len(header)
+			if raw, bearer := bearerToken(r); bearer {
+				if strings.HasPrefix(raw, "bat_run_") {
+					deps.requireRunToken(w, r, next, raw, allowRun)
+				} else {
+					deps.requireToken(w, r, next, raw)
 				}
-				if strings.EqualFold(header[:schemeEnd], "Bearer") {
-					deps.requireToken(w, r, next, strings.TrimLeft(header[schemeEnd:], " "))
-					return
-				}
+				return
 			}
 			cookie, err := r.Cookie(SessionCookieName)
 			if err != nil {
@@ -129,7 +168,7 @@ func RequireUser(deps Deps) func(http.Handler) http.Handler {
 				SetAuthCookie(w, deps.Config, CSRFCookieName, csrfToken, now)
 			}
 
-			ctx := context.WithValue(r.Context(), authContextKey{}, identity{user: user, method: cookieAuth, expiresAt: expiresAt})
+			ctx := context.WithValue(r.Context(), authContextKey{}, UserPrincipal{user: user, method: cookieAuth, expiresAt: expiresAt})
 			next.ServeHTTP(w, r.WithContext(service.WithMemberActor(ctx, user.ID)))
 		})
 	}
@@ -186,7 +225,7 @@ func (deps Deps) requireToken(w http.ResponseWriter, r *http.Request, next http.
 	}()
 	defer func() { <-done }()
 
-	ctx := context.WithValue(r.Context(), authContextKey{}, identity{user: user, method: tokenAuth, token: token, expiresAt: token.ExpiresAt.Time})
+	ctx := context.WithValue(r.Context(), authContextKey{}, UserPrincipal{user: user, method: tokenAuth, token: token, expiresAt: token.ExpiresAt.Time})
 	next.ServeHTTP(w, r.WithContext(service.WithMemberActor(ctx, user.ID)))
 }
 
@@ -221,4 +260,19 @@ func SetAuthCookie(w http.ResponseWriter, cfg config.Config, name, value string,
 		})
 	}
 	http.SetCookie(w, cookie)
+}
+
+func (deps Deps) requireRunToken(w http.ResponseWriter, r *http.Request, next http.Handler, raw string, allowRun bool) {
+	run, err := deps.Runs.AuthenticateRunToken(r.Context(), raw)
+	switch {
+	case errors.Is(err, service.ErrInvalidRunToken):
+		httpresponse.Error(w, http.StatusUnauthorized, "unauthorized", "unauthorized", "")
+	case err != nil:
+		deps.Logger.Error("authenticate run token", "error", err)
+		httpresponse.Error(w, http.StatusInternalServerError, "internal", "internal error", "")
+	case !allowRun:
+		httpresponse.Error(w, http.StatusForbidden, "forbidden", "forbidden", "")
+	default:
+		next.ServeHTTP(w, r.WithContext(service.WithRunPrincipal(r.Context(), run, raw)))
+	}
 }
