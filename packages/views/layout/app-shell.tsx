@@ -132,7 +132,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             aria-haspopup="dialog" onClick={() => setDrawerOpen(true)}>
             <MenuIcon />
           </Button>
-          <Button variant="ghost" className="hidden size-10 shrink-0 px-0! md:inline-flex"
+          <Button variant="ghost" className="size-10 shrink-0 px-0! max-md:hidden"
             aria-label={toggleLabel} title={toggleLabel} aria-expanded={!collapsed} aria-controls={navId} onClick={toggle}>
             {collapsed ? <ExpandSidebarIcon /> : <CollapseSidebarIcon />}
           </Button>

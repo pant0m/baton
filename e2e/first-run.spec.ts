@@ -98,3 +98,30 @@ for (const path of ["/login", "/cli-auth"]) {
     expect(response.headers()["x-frame-options"]).toBe("DENY");
   });
 }
+
+test("narrow screens use a drawer and wide screens a collapsible sidebar that is remembered", async ({ page }) => {
+  const workspace = account();
+  await signUp(page, workspace);
+  const menu = page.getByRole("button", { name: t("openNavMenu"), exact: true });
+  const collapse = page.getByRole("button", { name: t("collapseSidebar"), exact: true });
+  const expand = page.getByRole("button", { name: t("expandSidebar"), exact: true });
+
+  await page.setViewportSize({ width: 643, height: 800 });
+  await expect(menu).toBeVisible();
+  await expect(collapse).toBeHidden();
+  await menu.click();
+  const drawer = page.getByRole("dialog", { name: t("navMenu"), exact: true });
+  await drawer.getByRole("link", { name: t("agents"), exact: true }).click();
+  await expect(page).toHaveURL(`/${workspace.slug}/agents`);
+  await expect(drawer).toBeHidden();
+  await expect(menu).toBeFocused();
+
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await expect(menu).toBeHidden();
+  await collapse.click();
+  await expect(page.getByRole("navigation", { name: t("workspaceNav") }).getByText(t("agents"), { exact: true })).not.toBeInViewport();
+  await page.reload();
+  await expect(expand).toBeVisible();
+  await expand.click();
+  await expect(collapse).toBeVisible();
+});
