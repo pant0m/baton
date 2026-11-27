@@ -1,0 +1,82 @@
+// Package agent defines the daemon's agent execution contract.
+package agent
+
+import (
+	"context"
+	"encoding/json"
+	"time"
+
+	"baton/server/pkg/protocol"
+)
+
+type Adapter interface {
+	Kind() string
+	Probe(context.Context) (ProbeInfo, error)
+	Start(context.Context, RunOptions) (Session, error)
+	GenerateDraft(context.Context, GenerateOptions) (protocol.GenerateAgentResponse, error)
+}
+
+type ProbeInfo struct {
+	CLIKind   string
+	Version   string
+	Available bool
+}
+
+type RunOptions struct {
+	WorkDir            string
+	SessionDir         string
+	SessionID          string
+	Prompt             string
+	SystemPrompt       string
+	Model              string
+	ThinkingLevel      string
+	SkillPaths         []string
+	WorkspaceMCP       []protocol.MCPServerConfig
+	AgentPrivateMCP    []protocol.MCPServerConfig
+	LocalUserConfigDir string
+	EnvVars            map[string]string
+	BatonEnv           BatonRunEnv
+	CustomArgs         []string
+	Timeout            time.Duration
+	Mode               string
+}
+
+type BatonRunEnv struct {
+	APIURL      string
+	RunToken    string
+	RunID       string
+	AgentID     string
+	WorkspaceID string
+}
+
+type GenerateOptions struct {
+	Prompt             string
+	ExistingSkills     []protocol.SkillCatalogHint
+	LocalUserConfigDir string
+	Model              string
+	Timeout            time.Duration
+}
+
+// Session consumers drain all three streams concurrently until they close.
+// Wait may be called more than once and returns after process cleanup.
+type Session interface {
+	Events() <-chan Event
+	Usage() <-chan protocol.UsageSnapshot
+	SessionID() <-chan string
+	Wait() (Result, error)
+	Cancel()
+}
+
+type Event struct {
+	Kind      string
+	Payload   json.RawMessage
+	CreatedAt time.Time
+}
+
+type Result struct {
+	Outcome        string
+	FailureKind    string
+	FailureMessage string
+	SessionID      string
+	FinalText      string
+}
