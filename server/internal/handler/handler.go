@@ -59,6 +59,7 @@ type Handler struct {
 	runtimes    *service.RuntimeService
 	agents      *service.AgentService
 	skills      *service.SkillService
+	mcp         *service.MCPService
 }
 
 func New(deps Deps) *Handler {
@@ -98,6 +99,7 @@ func New(deps Deps) *Handler {
 		runtimes:    service.NewRuntimeService(deps.Pool, deps.Queries, deps.Now),
 		agents:      service.NewAgentService(deps.Pool, deps.Queries, deps.Now),
 		skills:      service.NewSkillService(deps.Pool, deps.Queries, deps.Now),
+		mcp:         service.NewMCPService(deps.Pool, deps.Queries, deps.Now),
 		pins:        pins,
 		deps:        deps,
 		account:     service.NewAccountService(deps.Pool, deps.Queries, deps.Config, deps.Now, deps.Logger),
@@ -123,6 +125,7 @@ func New(deps Deps) *Handler {
 	h.skills.GitHubHTTPClient = deps.GitHubHTTPClient
 	h.skills.GitHubAPIBase = deps.GitHubAPIBase
 	h.skills.SetPublisher(publisher)
+	h.mcp.SetPublisher(publisher)
 	h.statuses.SetPublisher(publisher)
 	h.workflows.SetPublisher(publisher)
 	h.projects.SetPublisher(publisher)
@@ -223,6 +226,7 @@ func (h *Handler) Routes() http.Handler {
 			scoped.Delete("/api/comments/{id}", h.deleteComment)
 			writes := scoped.With(requireWorkspaceAdmin)
 			h.skillRoutes(scoped, writes)
+			h.mcpRoutes(scoped, writes)
 			writes.Post("/api/agents", h.createAgent)
 			writes.Patch("/api/agents/{id}", h.updateAgent)
 			writes.Post("/api/agents/{id}/archive", h.archiveAgent)

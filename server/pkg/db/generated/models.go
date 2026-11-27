@@ -41,6 +41,34 @@ type Agent struct {
 	UpdatedAt      time.Time          `json:"updated_at"`
 }
 
+type AgentMcpServer struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	AgentID     uuid.UUID `json:"agent_id"`
+	McpServerID uuid.UUID `json:"mcp_server_id"`
+	Enabled     bool      `json:"enabled"`
+	CreatedAt   time.Time `json:"created_at"`
+	UpdatedAt   time.Time `json:"updated_at"`
+}
+
+type AgentPrivateMcpServer struct {
+	ID             uuid.UUID `json:"id"`
+	WorkspaceID    uuid.UUID `json:"workspace_id"`
+	AgentID        uuid.UUID `json:"agent_id"`
+	Name           string    `json:"name"`
+	NormalizedName string    `json:"normalized_name"`
+	Transport      string    `json:"transport"`
+	Description    string    `json:"description"`
+	Command        string    `json:"command"`
+	Args           []byte    `json:"args"`
+	Env            []byte    `json:"env"`
+	Cwd            string    `json:"cwd"`
+	Url            string    `json:"url"`
+	Headers        []byte    `json:"headers"`
+	Enabled        bool      `json:"enabled"`
+	CreatedAt      time.Time `json:"created_at"`
+	UpdatedAt      time.Time `json:"updated_at"`
+}
+
 type AgentSkill struct {
 	WorkspaceID uuid.UUID `json:"workspace_id"`
 	AgentID     uuid.UUID `json:"agent_id"`
@@ -135,6 +163,24 @@ type IssueStatus struct {
 	ArchivedAt  pgtype.Timestamptz `json:"archived_at"`
 	CreatedAt   time.Time          `json:"created_at"`
 	UpdatedAt   time.Time          `json:"updated_at"`
+}
+
+type McpServer struct {
+	ID             uuid.UUID `json:"id"`
+	WorkspaceID    uuid.UUID `json:"workspace_id"`
+	Name           string    `json:"name"`
+	NormalizedName string    `json:"normalized_name"`
+	Transport      string    `json:"transport"`
+	Description    string    `json:"description"`
+	Command        string    `json:"command"`
+	Args           []byte    `json:"args"`
+	Env            []byte    `json:"env"`
+	Cwd            string    `json:"cwd"`
+	Url            string    `json:"url"`
+	Headers        []byte    `json:"headers"`
+	CreatedBy      uuid.UUID `json:"created_by"`
+	CreatedAt      time.Time `json:"created_at"`
+	UpdatedAt      time.Time `json:"updated_at"`
 }
 
 type Member struct {

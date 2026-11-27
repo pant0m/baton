@@ -268,3 +268,33 @@ func TestSkillsMigrateUpDownUp(t *testing.T) {
 		}
 	}
 }
+
+func TestMCPServersMigrateUpDownUp(t *testing.T) {
+	pool := testutil.NewEmptyDB(t)
+	fsys := fstest.MapFS{}
+	for _, suffix := range []string{".up.sql", ".down.sql"} {
+		name := "020_mcp_servers" + suffix
+		body, err := fs.ReadFile(schema.FS, name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		fsys[name] = &fstest.MapFile{Data: body}
+	}
+	for _, up := range []bool{true, false, true} {
+		var versions []string
+		var err error
+		if up {
+			versions, err = migrations.Up(t.Context(), pool, fsys)
+		} else {
+			versions, err = migrations.Down(t.Context(), pool, fsys, 1)
+		}
+		if err != nil || !slices.Equal(versions, []string{"020_mcp_servers"}) {
+			t.Fatalf("migration up=%t applied %v: %v", up, versions, err)
+		}
+		for _, table := range []string{"mcp_servers", "agent_mcp_servers", "agent_private_mcp_servers"} {
+			if tableExists(t, pool, table) != up {
+				t.Fatalf("presence of %s after migration, want %t", table, up)
+			}
+		}
+	}
+}
