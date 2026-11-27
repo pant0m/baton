@@ -48,6 +48,7 @@ function mountAgents(children: ReactNode, respond?: (path: string, method: strin
       case agentsPath: return Response.json({ agents: [agent, archived] });
       case agentPath: return Response.json({ ...agent, env_vars: { KEEP: "stored-secret" } });
       case "/api/runtimes": return Response.json({ runtimes });
+      case "/api/members": return Response.json({ members: [{ user_id: agent.created_by, name: "Alice Chen", email: "alice@example.test", role: "owner" }] });
       case `${agentPath}/skills`: return Response.json({ skills: [] });
       case "/api/mcp-servers":
       case `${agentPath}/mcp-servers`: return Response.json({ mcp_servers: [] });
@@ -119,6 +120,7 @@ test("edits only changed fields and sends replacement values and null for cleare
     if (path === agentPath && saved) return Response.json({ ...agent, name: "Altair", env_var_keys: ["KEEP", "REPLACE"] });
   });
   await screen.findByRole("heading", { name: agent.name });
+  expect((await screen.findByText("Alice Chen")).closest("dd")).toBeTruthy();
   expect(screen.getByText(agent.instructions, { normalizer: value => value })).toBeTruthy();
   expect(screen.getByText(format(t("agentEnvCount"), { count: 3 }))).toBeTruthy();
   expect(screen.getByText(t("agentThinkingXhigh"))).toBeTruthy();

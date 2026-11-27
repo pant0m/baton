@@ -27,11 +27,19 @@ test("adding a repository validates the url locally and shows 409 duplicate unde
     body: { kind: "repository", label: "Source", ref: { url: "git@example.test:atlas", git_ref: "main" } } }]);
 });
 
-test("local directory resources are shown read-only", async () => {
+test.each(["Build station", undefined])("local directories resolve the machine name (%s) and stay read-only", async machineName => {
   const directory = { ...repository, id: "directory", label: "Checkout", kind: "local_directory",
     ref: { machine_id: "host-1", path: "/src/atlas", mode: "worktree" } };
-  mountProject(<ProjectPage id={project.id} />, path => path === resourcesPath ? Response.json({ resources: [directory] }) : undefined);
-  for (const value of ["Checkout", "host-1", "/src/atlas", t("projectWorktree"), t("projectLocalDirectoryHint")]) {
+  const time = "2026-11-27T00:00:00Z";
+  mountProject(<ProjectPage id={project.id} />, path => {
+    if (path === resourcesPath) return Response.json({ resources: [directory] });
+    if (path === "/api/runtimes") return Response.json({ runtimes: machineName ? [{
+      id: "runtime", workspace_id: "workspace", owner_user_id: "alice", machine_id: "host-1", machine_name: machineName,
+      cli_kind: "pi", cli_version: "1.6.1", max_concurrency: 1, boot_id: "boot", generation: 1,
+      created_at: time, updated_at: time, last_heartbeat_at: time, online: false,
+    }] : [] });
+  });
+  for (const value of ["Checkout", machineName ?? "host-1", "/src/atlas", t("projectWorktree"), t("projectLocalDirectoryHint")]) {
     expect(await screen.findByText(value)).toBeTruthy();
   }
   expect(screen.getByRole("listitem").querySelector("button")).toBeNull();

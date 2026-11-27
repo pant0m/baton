@@ -10,8 +10,9 @@ import { useApi } from "../platform/api-context";
 import { NavigationLink } from "../platform/navigation";
 import { RuntimeStatus, RuntimeTimestamp, useRuntimes } from "../runtimes/runtime-display";
 import { LoadFeedback } from "../settings/settings-controls";
-import { formatRunCost, formatRunDuration, RunStatusBadge, RunStopButton, runTriggerLabel } from "./run-display";
+import { formatRunCost, formatRunDuration, runFailureKind, runFailureMessage, RunStatusBadge, RunStopButton, runTriggerLabel } from "./run-display";
 import { RunEventStream } from "./run-event-stream";
+import { RunInputs } from "./run-inputs";
 
 const usageColumns = [
   ["runUsageInput", "inputTokens"], ["runUsageOutput", "outputTokens"], ["runUsageCacheRead", "cacheReadTokens"],
@@ -104,11 +105,12 @@ export function RunDetailPage({ slug, id }: { slug: string; id: string }) {
           </div>}
         </dl>
         {(run.failureKind || run.failureMessage) && <Callout tone="warning" role="alert">
-          {run.failureKind && <p className="font-medium wrap-anywhere">{run.failureKind}</p>}
-          {run.failureMessage && <p className="whitespace-pre-wrap wrap-anywhere">{run.failureMessage}</p>}
+          {run.failureKind && <p className="font-medium wrap-anywhere">{runFailureKind(run.failureKind)}</p>}
+          {run.failureMessage && <p className="whitespace-pre-wrap wrap-anywhere">{runFailureMessage(run.failureMessage)}</p>}
         </Callout>}
       </>}
     </header>
+    {run?.scope === "issue" && <RunInputs key={run.id} runId={run.id} slug={slug} />}
     {run && <>
       <section className="grid min-w-0 gap-3 border-t border-divider pt-5">
         <h2 className="text-heading font-semibold">{t("runLogs")}</h2>

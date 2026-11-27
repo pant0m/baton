@@ -2,6 +2,7 @@ import { paths, useCancelRunMutation, type Run, type RunStatus } from "@baton/co
 import { Badge, Button, Callout } from "@baton/ui";
 import { errorMessage } from "../error-message";
 import { format, t } from "../i18n";
+import { tCollab } from "../i18n/zh-collab";
 import { useWorkspace } from "../layout/workspace-guard";
 import { useApi } from "../platform/api-context";
 import { NavigationLink } from "../platform/navigation";
@@ -24,6 +25,25 @@ export function runTriggerLabel(kind: string) {
     case "assign": return t("runTriggerAssignment");
     case "retry": return t("runTriggerRetry");
     default: return t("runUnknown");
+  }
+}
+
+export function runFailureKind(kind: string) {
+  switch (kind) {
+    case "transient": return tCollab("runFailureTransient");
+    case "permanent": return tCollab("runFailurePermanent");
+    default: return kind;
+  }
+}
+
+export function runFailureMessage(message: string) {
+  switch (message) {
+    case "run failed (transient error)": return tCollab("runFailedTransient");
+    case "run failed (permanent error)": return tCollab("runFailedPermanent");
+    case "run failed (runtime heartbeat expired)": return tCollab("runFailedHeartbeat");
+    case "run failed (runtime generation replaced)": return tCollab("runFailedGenerationReplaced");
+    case "run failed": return tCollab("runFailed");
+    default: return message;
   }
 }
 

@@ -1,7 +1,7 @@
 "use client";
 
 import {
-  agentQueryOptions, paths, useArchiveAgentMutation, useRestoreAgentMutation,
+  agentQueryOptions, membersQueryOptions, paths, useArchiveAgentMutation, useRestoreAgentMutation,
   type Agent, type Runtime,
 } from "@baton/core";
 import { Badge, Button, ConfirmDialog } from "@baton/ui";
@@ -9,6 +9,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
 import { errorMessage } from "../error-message";
 import { format, t } from "../i18n";
+import { tCollab } from "../i18n/zh-collab";
 import { useWorkspace } from "../layout/workspace-guard";
 import { AgentMCPPanel } from "../mcp/agent-mcp-panel";
 import { useApi } from "../platform/api-context";
@@ -40,6 +41,8 @@ export function AgentDetailPage({ id }: { id: string }) {
 function AgentDetail({ agent, runtimes }: { agent: Agent; runtimes?: readonly Runtime[] }) {
   const workspace = useWorkspace();
   const api = useApi();
+  const members = useQuery(membersQueryOptions(api, workspace.id));
+  const creator = members.data?.members.find(member => member.userId === agent.createdBy);
   const canManage = canManageAgents(workspace.role);
   const archive = useArchiveAgentMutation(api, workspace.id);
   const restore = useRestoreAgentMutation(api, workspace.id);
@@ -97,7 +100,7 @@ function AgentDetail({ agent, runtimes }: { agent: Agent; runtimes?: readonly Ru
         </dl>
       </section>
       <dl className="flex flex-wrap gap-x-8 gap-y-3">
-        <Detail label={t("agentCreatedBy")}><code>{agent.createdBy}</code></Detail>
+        <Detail label={tCollab("agentCreator")}>{creator?.name || agent.createdBy || t("agentNone")}</Detail>
         <Detail label={t("agentCreatedAt")}><RuntimeTimestamp value={agent.createdAt} /></Detail>
         <Detail label={t("agentUpdatedAt")}><RuntimeTimestamp value={agent.updatedAt} /></Detail>
         {agent.archivedAt && <Detail label={t("agentArchivedAt")}><RuntimeTimestamp value={agent.archivedAt} /></Detail>}

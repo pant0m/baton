@@ -6,7 +6,7 @@ import { useId, type ReactNode } from "react";
 import { agentName } from "../agents/actor-options";
 import { format, t } from "../i18n";
 import { IssueTime } from "../issues/issue-display";
-import { isActiveRun, RunLogsLink, RunStatusBadge, RunStopButton, runTriggerLabel } from "./run-display";
+import { isActiveRun, runFailureKind, runFailureMessage, RunLogsLink, RunStatusBadge, RunStopButton, runTriggerLabel } from "./run-display";
 
 export function RunListSection({ slug, runs, agents, feedback, loadMore, fetching, loadingMore }: {
   slug: string;
@@ -33,7 +33,7 @@ export function RunListSection({ slug, runs, agents, feedback, loadMore, fetchin
           <span className="text-caption text-muted"><IssueTime value={run.createdAt} /></span>
         </div>
         {(run.failureMessage || run.failureKind) &&
-          <p className="text-caption text-warning-ink whitespace-pre-wrap wrap-anywhere">{run.failureMessage || run.failureKind}</p>}
+          <p className="text-caption text-warning-ink whitespace-pre-wrap wrap-anywhere">{runFailureMessage(run.failureMessage) || runFailureKind(run.failureKind)}</p>}
         <div className="flex flex-wrap items-center gap-2">
           <RunLogsLink slug={slug} id={run.id} />
           {isActiveRun(run.status) && <RunStopButton run={run} />}

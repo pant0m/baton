@@ -217,80 +217,82 @@ export function AgentForm({ agent: initialAgent, runtimes, draft, draftRuntimeId
   }
 
   return (
-    <Dialog title={t(agent ? "agentEdit" : draft ? "agentReviewDraft" : "agentCreate")} busy={pending} onClose={onClose}>
-      <form onSubmit={event => { void submit(event); }}>
-        <fieldset disabled={pending} className="grid min-w-0 gap-4">
-          <Field label={t("agentName")}>
-            {control => <Input {...control} autoFocus required value={name} onChange={event => setName(event.target.value)} />}
-          </Field>
-          <Field label={t("agentDescription")}>
-            {control => <Textarea {...control} value={description} onChange={event => setDescription(event.target.value)} />}
-          </Field>
-          <Field label={t("agentInstructions")}>
-            {control => <Textarea {...control} rows={5} value={instructions} onChange={event => setInstructions(event.target.value)} />}
-          </Field>
-          <Field label={t("agentRuntime")}>
-            {control => <Select {...control} value={runtimeId} onChange={event => setRuntimeId(event.target.value)}>
-              <option value="">{t("agentNoRuntime")}</option>
-              {runtimeId && !runtimes.some(runtime => runtime.id === runtimeId) && (
-                <option value={runtimeId}>{t("agentRuntimeUnavailable")}</option>
-              )}
-              {runtimes.map(runtime => <option key={runtime.id} value={runtime.id}>
-                {format(t("agentRuntimeOption"), { name: runtime.machineName, status: runtimeStatusLabel(runtime.online) })}
-              </option>)}
-            </Select>}
-          </Field>
-          <Field label={t("agentModel")} hint={t("agentModelHint")}>
-            {control => <Input {...control} value={model} onChange={event => setModel(event.target.value)} />}
-          </Field>
-          <Field label={t("agentThinking")}>
-            {control => <Select {...control} value={thinking} onChange={event => setThinking(event.target.value)}>
-              {thinking === "unknown" && <option value="unknown">{t("agentThinkingUnknown")}</option>}
-              {thinkingLevels.map(level => <option key={level} value={level}>{t(thinkingLabels[level])}</option>)}
-            </Select>}
-          </Field>
-          <Field label={t("agentConcurrency")}>
-            {control => <Input {...control} type="number" min={1} max={50} required value={concurrency}
-              onChange={event => setConcurrency(event.target.value)} />}
-          </Field>
-          <fieldset className="grid gap-3 border-t border-divider pt-3">
-            <legend className="pr-2 font-medium">{t("agentCustomArgs")}</legend>
-            <p className="text-caption text-muted">{t("agentArgsHint")}</p>
-            {args.map((arg, index) => (
-              <div key={arg.id} className="grid grid-cols-[minmax(0,1fr)_auto] items-end gap-2">
-                <Field label={format(t("agentArgNumber"), { number: index + 1 })}>
-                  {control => <Input {...control} value={arg.value} required spellCheck={false}
-                    onChange={event => setArgs(args.map(item => item.id === arg.id ? { ...item, value: event.target.value } : item))} />}
-                </Field>
-                <Button variant="ghost" aria-label={format(t("agentArgRemoveNumber"), { number: index + 1 })}
-                  onClick={() => setArgs(args.filter(item => item.id !== arg.id))}>{t("agentArgRemove")}</Button>
-              </div>
-            ))}
-            <Button variant="ghost" className="justify-self-start" disabled={args.length >= maxArgs}
-              onClick={() => setArgs([...args, { id: nextRowId.current++, value: "" }])}>{t("agentArgAdd")}</Button>
-          </fieldset>
-          <AgentEnvFields rows={envRows} change={setEnvRows}
-            add={() => setEnvRows([...envRows, { id: `new:${nextRowId.current++}`, key: "", existing: false, value: "" }])} />
-          {suggestions.length > 0 && (
-            <fieldset className="grid gap-2 border-t border-divider pt-3">
-              <legend className="pr-2 font-medium">{t("agentSuggestedSkills")}</legend>
-              <LoadFeedback queries={[skills]} />
-              {suggestions.map(id => (
-                <label key={id} className="flex items-center gap-2 wrap-anywhere">
-                  <Checkbox checked={selected.includes(id)} onChange={event => setSelected(
-                    event.target.checked ? [...selected, id] : selected.filter(item => item !== id))} />
-                  {skillName(id)}
-                </label>
+    <div className="sm:[&>dialog]:max-w-2xl [&>dialog]:max-h-[85vh] [&>dialog[open]]:flex [&>dialog]:flex-col [&>dialog]:overflow-hidden [&>dialog>h2]:shrink-0">
+      <Dialog title={t(agent ? "agentEdit" : draft ? "agentReviewDraft" : "agentCreate")} busy={pending} onClose={onClose}>
+        <form className="flex min-h-0 flex-col gap-3" onSubmit={event => { void submit(event); }}>
+          <fieldset disabled={pending} className="grid min-h-0 min-w-0 gap-4 overflow-y-auto p-1">
+            <Field label={t("agentName")}>
+              {control => <Input {...control} autoFocus required value={name} onChange={event => setName(event.target.value)} />}
+            </Field>
+            <Field label={t("agentDescription")}>
+              {control => <Textarea {...control} value={description} onChange={event => setDescription(event.target.value)} />}
+            </Field>
+            <Field label={t("agentInstructions")}>
+              {control => <Textarea {...control} rows={5} value={instructions} onChange={event => setInstructions(event.target.value)} />}
+            </Field>
+            <Field label={t("agentRuntime")}>
+              {control => <Select {...control} value={runtimeId} onChange={event => setRuntimeId(event.target.value)}>
+                <option value="">{t("agentNoRuntime")}</option>
+                {runtimeId && !runtimes.some(runtime => runtime.id === runtimeId) && (
+                  <option value={runtimeId}>{t("agentRuntimeUnavailable")}</option>
+                )}
+                {runtimes.map(runtime => <option key={runtime.id} value={runtime.id}>
+                  {format(t("agentRuntimeOption"), { name: runtime.machineName, status: runtimeStatusLabel(runtime.online) })}
+                </option>)}
+              </Select>}
+            </Field>
+            <Field label={t("agentModel")} hint={t("agentModelHint")}>
+              {control => <Input {...control} value={model} onChange={event => setModel(event.target.value)} />}
+            </Field>
+            <Field label={t("agentThinking")}>
+              {control => <Select {...control} value={thinking} onChange={event => setThinking(event.target.value)}>
+                {thinking === "unknown" && <option value="unknown">{t("agentThinkingUnknown")}</option>}
+                {thinkingLevels.map(level => <option key={level} value={level}>{t(thinkingLabels[level])}</option>)}
+              </Select>}
+            </Field>
+            <Field label={t("agentConcurrency")}>
+              {control => <Input {...control} type="number" min={1} max={50} required value={concurrency}
+                onChange={event => setConcurrency(event.target.value)} />}
+            </Field>
+            <fieldset className="grid gap-3 border-t border-divider pt-3">
+              <legend className="pr-2 font-medium">{t("agentCustomArgs")}</legend>
+              <p className="text-caption text-muted">{t("agentArgsHint")}</p>
+              {args.map((arg, index) => (
+                <div key={arg.id} className="grid grid-cols-[minmax(0,1fr)_auto] items-end gap-2">
+                  <Field label={format(t("agentArgNumber"), { number: index + 1 })}>
+                    {control => <Input {...control} value={arg.value} required spellCheck={false}
+                      onChange={event => setArgs(args.map(item => item.id === arg.id ? { ...item, value: event.target.value } : item))} />}
+                  </Field>
+                  <Button variant="ghost" aria-label={format(t("agentArgRemoveNumber"), { number: index + 1 })}
+                    onClick={() => setArgs(args.filter(item => item.id !== arg.id))}>{t("agentArgRemove")}</Button>
+                </div>
               ))}
+              <Button variant="ghost" className="justify-self-start" disabled={args.length >= maxArgs}
+                onClick={() => setArgs([...args, { id: nextRowId.current++, value: "" }])}>{t("agentArgAdd")}</Button>
             </fieldset>
-          )}
-          {error && <Callout tone="warning" role="alert">{error}</Callout>}
-          <div className="flex flex-wrap gap-2">
+            <AgentEnvFields rows={envRows} change={setEnvRows}
+              add={() => setEnvRows([...envRows, { id: `new:${nextRowId.current++}`, key: "", existing: false, value: "" }])} />
+            {suggestions.length > 0 && (
+              <fieldset className="grid gap-2 border-t border-divider pt-3">
+                <legend className="pr-2 font-medium">{t("agentSuggestedSkills")}</legend>
+                <LoadFeedback queries={[skills]} />
+                {suggestions.map(id => (
+                  <label key={id} className="flex items-center gap-2 wrap-anywhere">
+                    <Checkbox checked={selected.includes(id)} onChange={event => setSelected(
+                      event.target.checked ? [...selected, id] : selected.filter(item => item !== id))} />
+                    {skillName(id)}
+                  </label>
+                ))}
+              </fieldset>
+            )}
+            {error && <Callout tone="warning" role="alert">{error}</Callout>}
+          </fieldset>
+          <div className="sticky bottom-0 flex shrink-0 flex-wrap gap-2 border-t border-divider bg-surface pt-4">
             <Button type="submit" loading={pending}>{t("save")}</Button>
             <Button variant="ghost" disabled={pending} onClick={onClose}>{t("cancel")}</Button>
           </div>
-        </fieldset>
-      </form>
-    </Dialog>
+        </form>
+      </Dialog>
+    </div>
   );
 }

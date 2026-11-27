@@ -1,0 +1,158 @@
+import { ApiError, AttachmentSchema } from "@baton/core";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { expect, test, vi } from "vitest";
+import { t } from "../i18n";
+import { tCollab } from "../i18n/zh-collab";
+import { AuthGuard } from "../layout/auth-guard";
+import { WorkspaceGuard } from "../layout/workspace-guard";
+import { failure, mountSettings } from "../settings/settings-test-support";
+import { activeAgent, archivedAgent, click, fill, me, setup, workspace } from "../test-support";
+import { NewComment } from "./comment-thread";
+
+const member = { userId: "12345678-aaaa-4aaa-aaaa-123456789abc", name: "Alice [QA]", email: "a@example.test", role: "owner" } as const;
+const agent = { ...activeAgent, id: "12345678-bbbb-4bbb-abbb-123456789abc" };
+const squad = { id: "12345678-cccc-4ccc-accc-123456789abc", name: "Release Crew", leader_agent_id: agent.id,
+  workspace_id: workspace.id, mode: "leader_dispatch", created_by: member.userId, created_at: agent.created_at,
+  updated_at: agent.updated_at, archived_at: null };
+const commentPath = "/api/issues/issue/comments";
+const recipient = { agent_id: agent.id, agent_name: agent.name, run_id: "old-run", status: "running", steerable: true } as const;
+const claimed = { ...recipient, agent_id: "claimed-agent", agent_name: "Claimed Bot", run_id: "claimed-run",
+  status: "claimed", steerable: false } as const;
+const queued = { ...recipient, agent_id: "queue-agent", agent_name: "Queue Bot", run_id: "queue-run" };
+const ignored = { ...recipient, agent_id: "ignore-agent", agent_name: "Ignore Bot", run_id: "ignore-run" };
+const comment = { id: "comment", issue_id: "issue", root_id: null, reply_to_id: null,
+  author: { type: "member", id: member.userId }, body: "Please continue", is_note: false, mentions: [], revision: 1,
+  deleted: false, created_at: agent.created_at, updated_at: agent.updated_at };
+const editor = <NewComment issueId="issue" members={[member]} membersReady apiBase="https://baton.test" />;
+const opId = expect.stringMatching(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu);
+
+test.each([
+  ["member", member.userId, "Ali", "Alice \\[QA\\]", "mentionMember"],
+  ["agent", agent.id, "Dispatch", agent.name, "mentionAgent"],
+  ["squad", squad.id, "Crew", squad.name, "mentionSquad"],
+] as const)("inserts a canonical %s mention at the caret from the keyboard", async (type, id, query, name, label) => {
+  mountSettings(editor, path => {
+    if (path === "/api/agents") return Response.json({ agents: [agent, archivedAgent] });
+    if (path === "/api/squads") return Response.json({ squads: [squad] });
+    return failure("unexpected", 500);
+  });
+  const textarea = await screen.findByRole("textbox", { name: t("issueCommentBody") });
+  expect(screen.getByText(tCollab("commentNoteHint"))).toBeTruthy();
+  const typed = `Ask @${query}`;
+  fireEvent.change(textarea, { target: { value: `${typed}about this`, selectionStart: typed.length, selectionEnd: typed.length } });
+  const list = await screen.findByRole("listbox", { name: tCollab("mentionActors") });
+  const option = within(list).getByRole("option");
+  expect(within(option).getByText(tCollab(label))).toBeTruthy();
+  fireEvent.keyDown(textarea, { key: "Enter" });
+  const inserted = `Ask [${name}](mention://${type}/${id}) `;
+  expect(textarea).toHaveProperty("value", inserted + "about this");
+  expect(textarea).toHaveProperty("selectionStart", inserted.length);
+  expect(screen.queryByRole("listbox")).toBeNull();
+});
+
+test("the picker filters archived actors and squads without an active leader", async () => {
+  mountSettings(editor, path => {
+    if (path === "/api/agents") return Response.json({ agents: [agent, archivedAgent] });
+    if (path === "/api/squads") return Response.json({ squads: [
+      squad, { ...squad, id: "another", name: "Leader archived", leader_agent_id: archivedAgent.id },
+      { ...squad, id: "archived", name: "Archived squad", archived_at: agent.created_at },
+    ] });
+    return failure("unexpected", 500);
+  });
+  const textarea = await screen.findByRole("textbox", { name: t("issueCommentBody") });
+  fireEvent.change(textarea, { target: { value: "@", selectionStart: 1, selectionEnd: 1 } });
+  const option = await screen.findByRole("option", { name: `${squad.name} ${tCollab("mentionSquad")}` });
+  expect(screen.getAllByRole("option")).toHaveLength(3);
+  fireEvent.keyDown(textarea, { key: "ArrowUp" });
+  expect(option.getAttribute("aria-selected")).toBe("true");
+  expect(textarea.getAttribute("aria-activedescendant")).toBe(option.id);
+  fireEvent.keyDown(textarea, { key: "Escape" });
+  expect(screen.queryByRole("listbox")).toBeNull();
+});
+
+test("resends all four choices with pinned targets and refreshes a stale conflict using the same operation ID", async () => {
+  let attempts = 0;
+  const { writes } = mountSettings(editor, (path, method) => {
+    if (path !== commentPath || method !== "POST") return failure("unexpected", 500);
+    if (++attempts === 1) return failure("busy_runs_require_action", 409, {
+      details: { busy_recipients: [recipient, claimed, queued, ignored] },
+    });
+    if (attempts === 2) return failure("busy_run_state_changed", 409, {
+      details: { busy_recipients: [{ ...recipient, run_id: "next-run", agent_name: "Renamed Bot" }] },
+    });
+    return Response.json({ comment }, { status: 201 });
+  });
+
+  await screen.findByRole("textbox", { name: t("issueCommentBody") });
+  fill(t("issueCommentBody"), comment.body);
+  click(t("issueSend"));
+  const dialog = await screen.findByRole("dialog", { name: tCollab("busyRunTitle") });
+  const claimedGroup = within(dialog).getByRole("group", { name: claimed.agent_name });
+  expect(within(claimedGroup).getByText(t("runClaimed"))).toBeTruthy();
+  expect(within(claimedGroup).getByText(tCollab("busyRunNotSteerable"))).toBeTruthy();
+  expect(within(claimedGroup).getByRole("radio", { name: tCollab("busyRunSteer") })).toHaveProperty("disabled", true);
+  expect(within(dialog).getByRole("button", { name: tCollab("busyRunConfirm") })).toHaveProperty("disabled", true);
+  for (const [name, action] of [[recipient.agent_name, "busyRunSteer"], [claimed.agent_name, "busyRunRestart"],
+    [queued.agent_name, "busyRunQueue"], [ignored.agent_name, "busyRunIgnore"]] as const) {
+    const group = within(dialog).getByRole("group", { name });
+    fireEvent.click(within(group).getByRole("radio", { name: tCollab(action) }));
+  }
+  click(tCollab("busyRunConfirm"));
+
+  await screen.findByRole("alert");
+  expect(screen.getByText(tCollab("busyRunChanged"))).toBeTruthy();
+  expect(screen.queryByRole("group", { name: claimed.agent_name })).toBeNull();
+  expect(screen.getByRole("group", { name: "Renamed Bot" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: tCollab("busyRunConfirm") })).toHaveProperty("disabled", true);
+  fireEvent.click(screen.getByRole("radio", { name: tCollab("busyRunRestart") }));
+  click(tCollab("busyRunConfirm"));
+
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(screen.getByRole("textbox", { name: t("issueCommentBody") })).toHaveProperty("value", "");
+  const first = writes[0]?.body;
+  expect(first).toEqual({ body: comment.body, attachment_ids: [], client_op_id: opId });
+  if (typeof first !== "object" || !first) throw new Error("Expected a comment send");
+  expect(writes[1]?.body).toEqual({ ...first, busy_actions: {
+    [recipient.agent_id]: { action: "steer", target_run_id: recipient.run_id },
+    [claimed.agent_id]: { action: "restart", target_run_id: claimed.run_id },
+    [queued.agent_id]: { action: "queue" },
+    [ignored.agent_id]: { action: "ignore" },
+  } });
+  expect(writes[2]?.body).toEqual({ ...first, busy_actions: {
+    [recipient.agent_id]: { action: "restart", target_run_id: "next-run" },
+  } });
+  fill(t("issueCommentBody"), comment.body);
+  click(t("issueSend"));
+  await waitFor(() => expect(writes).toHaveLength(4));
+  expect(writes[3]?.body).toEqual({ body: comment.body, attachment_ids: [], client_op_id: opId });
+  expect(writes[3]?.body).not.toEqual(writes[0]?.body);
+});
+
+test("an uploaded attachment disables steer even when the active run supports it", async () => {
+  const attachment = AttachmentSchema.parse({ id: "file", filename: "notes.txt", content_type: "text/plain",
+    size: 3, url: "/api/attachments/file", created_at: agent.created_at });
+  const createComment = vi.fn().mockRejectedValue(new ApiError("busy", {
+    status: 409, code: "run_not_steerable", details: { busy_recipients: [recipient] },
+  }));
+  setup(<AuthGuard><WorkspaceGuard slug={workspace.slug}>{editor}</WorkspaceGuard></AuthGuard>, {
+    cachedMe: me,
+    api: { createComment, uploadAttachment: async () => attachment },
+  });
+  const textarea = await screen.findByRole("textbox", { name: t("issueCommentBody") });
+  fireEvent.change(screen.getByLabelText(t("issueAttachFiles")), {
+    target: { files: [new File(["abc"], attachment.filename, { type: "text/plain" })] },
+  });
+  await waitFor(() => expect(textarea).toHaveProperty("value", "[notes.txt](/api/attachments/file)"));
+  click(t("issueSend"));
+  const dialog = await screen.findByRole("dialog", { name: tCollab("busyRunTitle") });
+  expect(within(dialog).getByText(t("runRunning"))).toBeTruthy();
+  expect(within(dialog).getByText(tCollab("busyRunWithAttachments"), { exact: false })).toBeTruthy();
+  expect(within(dialog).getByRole("radio", { name: tCollab("busyRunSteer") })).toHaveProperty("disabled", true);
+  click(t("cancel"));
+  expect(textarea).toHaveProperty("value", "[notes.txt](/api/attachments/file)");
+  click(t("issueSend"));
+  await screen.findByRole("dialog");
+  expect(createComment).toHaveBeenCalledTimes(2);
+  expect(createComment.mock.calls[1]).toEqual(createComment.mock.calls[0]);
+  expect(createComment).toHaveBeenCalledWith("issue", expect.objectContaining({ attachmentIds: ["file"], client_op_id: opId }));
+});

@@ -69,6 +69,7 @@ test("run detail streams assistant and tool events, renders usage, and can stop 
       return Response.json({ events: log.slice(after, end).map((entry, index) => ({ ...entry, seq: after + index + 1 })),
         has_more: end < log.length, next_after_seq: end });
     }
+    if (path.endsWith("/inputs")) return Response.json({ inputs: [] });
     if (path.endsWith("/usage")) return Response.json({ usage: [usage, { ...usage, model: "Free", cost_usd: 0 }] });
     return failure("unexpected", 500);
   });
@@ -193,4 +194,67 @@ test("the Stop control resumes an offline cancellation under the original worksp
   } finally {
     onlineManager.setOnline(true);
   }
+});
+
+test("localizes failure messages and renders error events with actual line breaks", async () => {
+  const message = "First line\n  Indented line";
+  mountSettings(<RunDetailPage slug={workspace.slug} id={run.id} />, path => {
+    if (path === "/api/runs/run") return Response.json({
+      ...run, status: "failed", failure_kind: "transient", failure_message: "run failed (runtime heartbeat expired)",
+    });
+    if (path.endsWith("/events")) return Response.json({
+      events: [{ ...event("error", { message, internal: "unused" }), seq: 1 }], has_more: false, next_after_seq: 1,
+    });
+    if (path.endsWith("/usage")) return Response.json({ usage: [] });
+    if (path.endsWith("/inputs")) return Response.json({ inputs: [] });
+    if (path === "/api/agents") return Response.json({ agents: [] });
+    if (path === "/api/runtimes") return Response.json({ runtimes: [] });
+    return failure("unexpected", 500);
+  });
+  const banner = await screen.findByRole("alert");
+  expect(within(banner).getByText("临时故障")).toBeTruthy();
+  expect(within(banner).getByText("运行失败：执行端心跳超时")).toBeTruthy();
+  const log = await screen.findByText(message, { normalizer: value => value });
+  expect(log).toHaveProperty("textContent", message);
+  expect(screen.queryByText(/unused/)).toBeNull();
+});
+
+test.each([
+  ["failed", "未能送达", "作为新运行发送"],
+  ["uncertain", "送达状态未确认", "作为新运行重新发送"],
+] as const)("a %s steer input can be recovered as a new run", async (status, label, recover) => {
+  const input = { id: "steer", run_id: run.id, kind: "steer_comment", author_type: "member", author_id: "alice",
+    body: "Please check this too", status, created_at: time };
+  const recovered = { ...input, status: "fallback_queued", fallback_run_id: "fallback" };
+  let resent = false;
+  const { writes } = mountSettings(<RunDetailPage slug={workspace.slug} id={run.id} />, (path, method) => {
+    if (path === "/api/runs/run") return Response.json({ ...run, status: "completed" });
+    if (path.endsWith("/events")) return Response.json({ events: [], has_more: false, next_after_seq: 0 });
+    if (path.endsWith("/usage")) return Response.json({ usage: [] });
+    if (path.endsWith("/inputs")) return Response.json({ inputs: [resent ? recovered : input,
+      { ...input, id: "pending", status: "pending", body: "On its way" },
+      { ...input, id: "delivered", status: "delivered", body: "Acknowledged" },
+      { ...input, id: "superseded", status: "superseded", body: "Replaced" },
+      { ...input, id: "coalesced", kind: "coalesced_comment", status: "delivered", body: "Bundled" },
+    ] });
+    if (path === "/api/runs/run/inputs/steer/fallback" && method === "POST") {
+      resent = true;
+      return Response.json({ input: recovered, run: { ...run, id: "fallback", status: "queued" } });
+    }
+    if (path === "/api/agents") return Response.json({ agents: [] });
+    if (path === "/api/runtimes") return Response.json({ runtimes: [] });
+    return failure("unexpected", 500);
+  });
+  const button = await screen.findByRole("button", { name: recover });
+  const row = button.closest("li");
+  if (!row) throw new Error("Expected a run input row");
+  expect(within(row).getByText(label)).toBeTruthy();
+  expect(screen.getByText("正在送达...")).toBeTruthy();
+  expect(screen.getAllByText("已送达当前运行")).toHaveLength(2);
+  expect(screen.getByText("已被重启替代")).toBeTruthy();
+  expect(screen.getByText("Bundled")).toBeTruthy();
+  fireEvent.click(button);
+  expect((await within(row).findByRole("link", { name: t("runViewLogs") })).getAttribute("href")).toBe("/acme-inc/runs/fallback");
+  expect(within(row).getByText("已转为新运行")).toBeTruthy();
+  expect(writes).toEqual([{ path: "/api/runs/run/inputs/steer/fallback", method: "POST", body: undefined }]);
 });

@@ -9,6 +9,7 @@ import { errorMessage } from "../error-message";
 import { format, t } from "../i18n";
 import { useWorkspace } from "../layout/workspace-guard";
 import { useApi } from "../platform/api-context";
+import { useRuntimes } from "../runtimes/runtime-display";
 import { LoadFeedback, type SettingsError } from "../settings/settings-controls";
 import { LocalDirPickerDialog } from "./local-dir-picker-dialog";
 
@@ -23,10 +24,14 @@ export function ResourcesPanel({ projectId, deleting = false }: { projectId: str
   const api = useApi();
   const { id: workspaceId } = useWorkspace();
   const query = useQuery({ ...projectResourcesQueryOptions(api, workspaceId, projectId), enabled: !deleting });
+  const runtimes = useRuntimes();
   const [dialog, setDialog] = useState<ResourceDialog>();
   const heading = useId();
   const close = () => setDialog(undefined);
   const resources = query.data && [...query.data.resources].sort((a, b) => a.position - b.position);
+
+  const machineNames = new Map(runtimes.data?.runtimes.filter(runtime => runtime.machineName)
+    .map(runtime => [runtime.machineId, runtime.machineName]));
 
   return (
     <section aria-labelledby={heading} className="grid gap-3">
@@ -73,7 +78,7 @@ export function ResourcesPanel({ projectId, deleting = false }: { projectId: str
                   <p className="text-caption text-muted">{t("projectLocalDirectory")}</p>
                   {resource.label && <p className="font-medium">{resource.label}</p>}
                   <dl className="grid gap-1">
-                    <div className="flex flex-wrap gap-x-2"><dt className="text-muted">{t("projectMachine")}</dt><dd>{resource.ref.machineId}</dd></div>
+                    <div className="flex flex-wrap gap-x-2"><dt className="text-muted">{t("projectMachine")}</dt><dd>{machineNames.get(resource.ref.machineId) ?? resource.ref.machineId}</dd></div>
                     <div className="flex flex-wrap gap-x-2"><dt className="text-muted">{t("projectDirectoryPath")}</dt><dd>{resource.ref.path}</dd></div>
                     <div className="flex flex-wrap gap-x-2"><dt className="text-muted">{t("projectDirectoryMode")}</dt><dd>{t(modes[resource.ref.mode])}</dd></div>
                   </dl>

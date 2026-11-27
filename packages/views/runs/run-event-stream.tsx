@@ -154,7 +154,9 @@ function OtherEvent({ event }: { event: RunEvent }) {
       <span className="wrap-anywhere">{status || (event.kind === "error" ? t("runLogError") : event.kind)}</span>
       <IssueTime value={event.createdAt} />
     </div>
-    {!status && event.payload !== null && <LogText value={describePayload(event.payload)} />}
+    {event.kind === "error" && typeof payload?.message === "string"
+      ? <p className="whitespace-pre-wrap break-words">{payload.message}</p>
+      : !status && event.payload !== null && <LogText value={describePayload(event.payload)} />}
   </div>;
 }
 

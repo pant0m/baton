@@ -1,16 +1,17 @@
 import {
-  useCreateCommentMutation, useDeleteCommentMutation, useUpdateCommentMutation, workKeys,
-  type Agent, type Comment, type CommentList, type Member,
+  parseBusyRunConflict, useCreateCommentMutation, useDeleteCommentMutation, useUpdateCommentMutation, workKeys,
+  type Agent, type BusyRunConflict, type Comment, type CommentList, type CreateCommentInput, type Member,
 } from "@baton/core";
 import { Badge, Button, ConfirmDialog } from "@baton/ui";
 import { useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { errorMessage } from "../error-message";
 import { t } from "../i18n";
 import { useAuth } from "../layout/auth-guard";
 import { useWorkspace } from "../layout/workspace-guard";
 import { useApi } from "../platform/api-context";
 import { AttachmentLinks } from "./attachment-list";
+import { BusyRunDialog } from "./busy-run-dialog";
 import { CommentEditor } from "./comment-editor";
 import { useRevisionSave } from "./conflict-dialog";
 import { actorLabel, IssueTime } from "./issue-display";
@@ -24,19 +25,41 @@ export function NewComment({ issueId, members, membersReady, membersTruncated, r
   const send = useCreateCommentMutation(api, id);
   const [generation, setGeneration] = useState(0);
 
-  return <CommentEditor key={generation} issueId={issueId} members={members} membersReady={membersReady} membersTruncated={membersTruncated}
-    label={t(replyToId ? "issueReplyBody" : "issueCommentBody")}
-    submitLabel={t("issueSend")} autoFocus={!!replyToId}
-    pending={send.isPending} error={send.isError ? errorMessage(send.error) : undefined} onCancel={close}
-    onSubmit={async (body, attachmentIds) => {
-      try {
-        await send.mutateAsync({ issueId, input: { body, replyToId, attachmentIds } });
-        close?.();
-        setGeneration(value => value + 1);
-      } catch {
-        // The mutation error is displayed by the editor while the draft stays mounted.
-      }
-    }} />;
+  const attempt = useRef<{ payload: string; input: CreateCommentInput }>(null);
+  const [busy, setBusy] = useState<{ conflict: BusyRunConflict; input: CreateCommentInput; revision: number }>();
+  const error = send.isError && !parseBusyRunConflict(send.error) ? errorMessage(send.error) : undefined;
+
+  async function submit(input: CreateCommentInput) {
+    try {
+      await send.mutateAsync({ issueId, input });
+      attempt.current = null;
+      setBusy(undefined);
+      close?.();
+      setGeneration(value => value + 1);
+    } catch (cause) {
+      const conflict = parseBusyRunConflict(cause);
+      if (conflict) setBusy(previous => ({ conflict, input, revision: (previous?.revision ?? 0) + 1 }));
+    }
+  }
+
+  return <>
+    <CommentEditor key={generation} issueId={issueId} members={members} membersReady={membersReady} membersTruncated={membersTruncated}
+      label={t(replyToId ? "issueReplyBody" : "issueCommentBody")} comment="create"
+      submitLabel={t("issueSend")} autoFocus={!!replyToId}
+      pending={send.isPending} error={busy ? undefined : error} onCancel={close}
+      onSubmit={(body, attachmentIds) => {
+        const payload = JSON.stringify([body, replyToId, attachmentIds]);
+        if (attempt.current?.payload !== payload) {
+          attempt.current = { payload, input: { body, replyToId, attachmentIds, client_op_id: crypto.randomUUID() } };
+        }
+        return submit(attempt.current.input);
+      }} />
+    {busy && <BusyRunDialog key={busy.revision} conflict={busy.conflict} hasAttachments={!!busy.input.attachmentIds?.length}
+      pending={send.isPending} error={error} onClose={() => {
+        setBusy(undefined);
+        send.reset();
+      }} onConfirm={busyActions => { void submit({ ...busy.input, busy_actions: busyActions }); }} />}
+  </>;
 }
 
 function EditComment({ comment, issueId, members, membersReady, membersTruncated, close }: Context & { comment: Comment; close: () => void }) {
@@ -60,7 +83,7 @@ function EditComment({ comment, issueId, members, membersReady, membersTruncated
   });
   return <>
     <CommentEditor initial={initial.body} autoFocus issueId={issueId} members={members} membersReady={membersReady} membersTruncated={membersTruncated} allowUploads={false}
-      label={t("issueEditCommentBody")} submitLabel={t("save")} onCancel={close}
+      label={t("issueEditCommentBody")} comment="edit" submitLabel={t("save")} onCancel={close}
       pending={revisionSave.pending} error={revisionSave.error}
       onSubmit={body => revisionSave.submit(body, initial.revision, async revision => {
         await save.mutateAsync({ id: initial.id, input: { body, revision } });
