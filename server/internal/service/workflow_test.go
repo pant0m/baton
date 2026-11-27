@@ -198,10 +198,56 @@ func TestAgentHandlerValidationPreservesUnchangedArchivedHandler(t *testing.T) {
 	in.Steps[3].Handler = in.Steps[1].Handler
 	_, err = f.Update(ctx, f.ws, workflow.ID, in)
 	requireStatusValidation(t, err, "steps[3].handler_id")
-	in.Steps[1].Handler = service.StepHandler{Type: "squad", ID: &agent.ID}
-	if _, err := f.Update(ctx, f.ws, workflow.ID, in); !errors.Is(err, service.ErrNotSupportedYet) {
-		t.Fatalf("squad handler = %v", err)
+}
+
+func TestWorkflowSquadHandlers(t *testing.T) {
+	f := newWorkflowFixture(t)
+	q := db.New(f.pool)
+	agents := service.NewAgentService(f.pool, q, statusClock)
+	squads := service.NewSquadService(f.pool, q, statusClock)
+	ctx := service.WithMemberActor(t.Context(), f.owner)
+	agent := createSquadAgent(t, agents, f.ws, f.owner, "Reviewer")
+	archivedLeader := createSquadAgent(t, agents, f.ws, f.owner, "Former reviewer")
+	squad := createTestSquad(t, squads, f.ws, f.owner, agent.ID, "Review team", nil)
+	archived := createTestSquad(t, squads, f.ws, f.owner, agent.ID, "Disbanded team", nil)
+	withoutLeader := createTestSquad(t, squads, f.ws, f.owner, archivedLeader.ID, "Leader archived", nil)
+	if _, err := squads.Archive(ctx, f.ws, archived.ID); err != nil {
+		t.Fatal(err)
 	}
+	if _, err := agents.Archive(ctx, f.ws, archivedLeader.ID); err != nil {
+		t.Fatal(err)
+	}
+	in := workflowInput("Squad review", "in_review")
+	in.Steps[1].Handler = service.StepHandler{Type: "agent", ID: &agent.ID}
+	in.Steps[3].Handler = service.StepHandler{Type: "squad", ID: &squad.ID}
+	created := f.create(t, in)
+	assertSquadReviewHandler(t, created, "squad", &squad.ID)
+
+	updated := f.create(t, workflowInput("Replace review handler", "in_review"))
+	in.Name = updated.Name
+	updated, err := f.Update(ctx, f.ws, updated.ID, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertSquadReviewHandler(t, updated, "squad", &squad.ID)
+	for _, tc := range []struct {
+		name string
+		id   uuid.UUID
+	}{{"archived squad", archived.ID}, {"archived leader", withoutLeader.ID}, {"missing squad", uuid.New()}} {
+		t.Run(tc.name, func(t *testing.T) {
+			in.Steps[3].Handler.ID = &tc.id
+			_, err := f.Update(ctx, f.ws, updated.ID, in)
+			requireStatusValidation(t, err, "steps[3].handler_id")
+			in.Name = "Invalid review handler"
+			_, err = f.Create(ctx, f.ws, f.owner, in)
+			requireStatusValidation(t, err, "steps[3].handler_id")
+		})
+	}
+	stored, err := f.Get(ctx, f.ws, updated.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertSquadReviewHandler(t, stored, "squad", &squad.ID)
 }
 
 func TestUnknownOrArchivedStatusKeyIsRejected(t *testing.T) {

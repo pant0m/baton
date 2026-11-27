@@ -32,6 +32,7 @@ const (
 	EventWorkflowChanged         = "issue_workflow:changed"
 	EventRuntimeChanged          = "runtime:changed"
 	EventAgentChanged            = "agent:changed"
+	EventSquadChanged            = "squad:changed"
 	EventSkillChanged            = "skill:changed"
 	EventMCPChanged              = "mcp:changed"
 	EventRunChanged              = "run:changed"

@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/google/uuid"
+
 	"baton/server/internal/service"
 )
 
@@ -60,13 +62,29 @@ func TestRequiredStatuses(t *testing.T) {
 	requireStatusValidation(t, err, "steps")
 }
 
-func TestNoHandoffOnBacklogDoneCancelled(t *testing.T) {
+func TestWorkflowNoHandoffOnBacklogDoneCancelled(t *testing.T) {
 	for _, i := range []int{0, 2, 3} {
 		steps := workflowSteps("backlog", "todo", "done", "cancelled")
 		t.Run(steps[i].StatusKey, func(t *testing.T) {
-			steps[i].Handler.Type = "member"
-			requireStatusValidation(t, service.ValidateSteps(steps), fmt.Sprintf("steps[%d].handler_type", i))
+			for _, kind := range []string{"member", "agent", "squad"} {
+				steps[i].Handler = service.StepHandler{Type: kind, ID: new(uuid.New())}
+				requireStatusValidation(t, service.ValidateSteps(steps), fmt.Sprintf("steps[%d].handler_type", i))
+			}
 		})
+	}
+}
+
+func TestWorkflowSquadHandlerRequiresID(t *testing.T) {
+	steps := workflowSteps("todo", "in_review", "done", "cancelled")
+	for _, id := range []*uuid.UUID{nil, new(uuid.Nil)} {
+		steps[1].Handler = service.StepHandler{Type: "squad", ID: id}
+		requireStatusValidation(t, service.ValidateSteps(steps), "steps[1].handler_id")
+	}
+	for _, kind := range []string{"agent", "squad"} {
+		steps[1].Handler = service.StepHandler{Type: kind, ID: new(uuid.New())}
+		if err := service.ValidateSteps(steps); err != nil {
+			t.Fatalf("in_review with %s handler: %v", kind, err)
+		}
 	}
 }
 

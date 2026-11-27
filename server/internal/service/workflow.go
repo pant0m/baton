@@ -170,7 +170,7 @@ func (s *WorkflowService) Create(ctx context.Context, wsID, actor uuid.UUID, in 
 		if err != nil {
 			return workflowWriteError("create workflow", err)
 		}
-		if err := lockWorkflowAgents(ctx, q, wsID, in.Steps, nil); err != nil {
+		if err := lockWorkflowHandlers(ctx, q, wsID, in.Steps, nil); err != nil {
 			return err
 		}
 		if err := insertWorkflowSteps(ctx, q, wsID, row.ID, steps); err != nil {
@@ -270,7 +270,7 @@ func (s *WorkflowService) UpdateWithRemap(ctx context.Context, wsID, id uuid.UUI
 					return err
 				}
 			}
-			if err := lockWorkflowAgents(ctx, q, wsID, in.Steps, steps); err != nil {
+			if err := lockWorkflowHandlers(ctx, q, wsID, in.Steps, steps); err != nil {
 				return err
 			}
 			if err := deleteWorkflowSteps(ctx, q, wsID, id); err != nil {
@@ -374,25 +374,56 @@ func (s *WorkflowService) prepareSteps(ctx context.Context, tx pgx.Tx, q *db.Que
 	return NormalizeSteps(steps), nil
 }
 
-func lockWorkflowAgents(ctx context.Context, q *db.Queries, wsID uuid.UUID, input, previous []Step) error {
-	var ids []uuid.UUID
-	var indices []int
+func lockWorkflowHandlers(ctx context.Context, q *db.Queries, wsID uuid.UUID, input, previous []Step) error {
+	var squadIDs []uuid.UUID
+	var agentIDs []uuid.UUID
+	var agentIndices []int
+	var squadIndices []int
 	for i, step := range input {
-		if step.Handler.Type == "agent" && !unchangedStepHandler(step, previous) {
-			ids = append(ids, *step.Handler.ID)
-			indices = append(indices, i)
+		if unchangedStepHandler(step, previous) {
+			continue
+		}
+		switch step.Handler.Type {
+		case "squad":
+			squadIDs = append(squadIDs, *step.Handler.ID)
+			squadIndices = append(squadIndices, i)
+		case "agent":
+			agentIDs = append(agentIDs, *step.Handler.ID)
+			agentIndices = append(agentIndices, i)
 		}
 	}
-	if len(ids) == 0 {
+	if len(squadIDs) > 0 {
+		squads, err := q.LockActiveSquadsForUse(ctx, db.LockActiveSquadsForUseParams{WorkspaceID: wsID, Ids: squadIDs})
+		if err != nil {
+			return fmt.Errorf("lock workflow squads: %w", err)
+		}
+		leaders := make(map[uuid.UUID]uuid.UUID, len(squads))
+		for _, squad := range squads {
+			leaders[squad.ID] = squad.LeaderAgentID
+		}
+		for i, id := range squadIDs {
+			leader, ok := leaders[id]
+			if !ok {
+				return stepValidation(squadIndices[i], "handler_id", "handler must be an active squad in this workspace")
+			}
+			agentIDs = append(agentIDs, leader)
+			agentIndices = append(agentIndices, squadIndices[i])
+		}
+	}
+	if len(agentIDs) == 0 {
 		return nil
 	}
-	active, err := q.LockActiveAgentsForUse(ctx, db.LockActiveAgentsForUseParams{WorkspaceID: wsID, Ids: ids})
+	active, err := q.LockActiveAgentsForUse(ctx, db.LockActiveAgentsForUseParams{WorkspaceID: wsID, Ids: agentIDs})
 	if err != nil {
 		return fmt.Errorf("validate workflow agents: %w", err)
 	}
-	for i, id := range ids {
+	for i, id := range agentIDs {
 		if !slices.Contains(active, id) {
-			return stepValidation(indices[i], "handler_id", "handler must be an active agent in this workspace")
+			index := agentIndices[i]
+			if input[index].Handler.Type == "squad" {
+				return stepValidation(index, "handler_id", "squad leader must be an active agent in this workspace")
+			}
+			return stepValidation(index, "handler_id", "handler must be an active agent in this workspace")
 		}
 	}
 	return nil
