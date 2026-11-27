@@ -18,10 +18,10 @@ import (
 )
 
 type Client struct {
-	base           *url.URL
-	pat, workspace string
-	http           *http.Client
-	redactor       *agent.Redactor
+	base            *url.URL
+	pat, workspace  string
+	http, claimHTTP *http.Client
+	redactor        *agent.Redactor
 }
 
 type apiError struct {
@@ -50,10 +50,13 @@ func newClient(cfg Config, secret string) (*Client, error) {
 		base.Hostname() == "" || base.User != nil || base.ForceQuery || base.RawQuery != "" || base.Fragment != "" {
 		return nil, errors.New("daemon API URL must be an HTTP or HTTPS base URL")
 	}
-	return &Client{base: base, pat: cfg.PAT, workspace: cfg.WorkspaceID, redactor: agent.NewRedactor(cfg.PAT, secret),
-		http: &http.Client{Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error {
-			return http.ErrUseLastResponse
-		}}}, nil
+	control := &http.Client{Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	}}
+	claim := *control
+	claim.Timeout = 60 * time.Second
+	return &Client{base: base, pat: cfg.PAT, workspace: cfg.WorkspaceID,
+		redactor: agent.NewRedactor(cfg.PAT, secret), http: control, claimHTTP: &claim}, nil
 }
 
 func (c *Client) headers() http.Header {
@@ -99,7 +102,12 @@ func (c *Client) do(ctx context.Context, method, route string, body, out any, st
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	resp, err := c.http.Do(req)
+	claim := method == http.MethodPost && route == "/api/daemon/runs/claim"
+	client := c.http
+	if claim {
+		client = c.claimHTTP
+	}
+	resp, err := client.Do(req)
 	if err != nil {
 		if ctx.Err() != nil {
 			return 0, ctx.Err()
@@ -107,7 +115,6 @@ func (c *Client) do(ctx context.Context, method, route string, body, out any, st
 		return 0, fmt.Errorf("send daemon API request: %s", c.redactor.RedactString(err.Error()))
 	}
 	defer resp.Body.Close()
-	claim := route == "/api/daemon/runs/claim"
 	if resp.StatusCode == http.StatusNoContent && claim {
 		return resp.StatusCode, nil
 	}

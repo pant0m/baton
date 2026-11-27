@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 )
 
@@ -42,6 +43,44 @@ func (l *DirLocks) Acquire(ctx context.Context, path string) (func(), error) {
 		return nil, err
 	}
 	return l.acquire(ctx, key)
+}
+
+type directoryLocks map[string]func()
+
+func (held directoryLocks) release() {
+	for _, unlock := range held {
+		unlock()
+	}
+}
+
+func (l *DirLocks) AcquireMany(ctx context.Context, paths ...string) (func(), error) {
+	keys := make([]string, 0, len(paths))
+	for _, path := range paths {
+		key, err := canonicalPath(path)
+		if err != nil {
+			return nil, err
+		}
+		keys = append(keys, key)
+	}
+	held, err := l.acquireMany(ctx, keys...)
+	if err != nil {
+		return nil, err
+	}
+	return held.release, nil
+}
+
+func (l *DirLocks) acquireMany(ctx context.Context, keys ...string) (directoryLocks, error) {
+	slices.Sort(keys)
+	held := make(directoryLocks, len(keys))
+	for _, key := range slices.Compact(keys) {
+		unlock, err := l.acquire(ctx, key)
+		if err != nil {
+			held.release()
+			return nil, err
+		}
+		held[key] = unlock
+	}
+	return held, nil
 }
 
 func (l *DirLocks) acquire(ctx context.Context, key string) (func(), error) {

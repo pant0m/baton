@@ -93,8 +93,8 @@ func Run(ctx context.Context, cfg Config) error {
 	}
 	defer lock.Close()
 	skills := SkillManager{DataDir: cfg.DataDir}
-	if err := skills.SweepLeftoverManifests(); err != nil {
-		return fmt.Errorf("recover daemon skill manifests: %w", err)
+	if err := skills.sweepStagedSkills(); err != nil {
+		return fmt.Errorf("recover staged daemon skills: %w", err)
 	}
 	id, err := loadIdentity(cfg.DataDir)
 	if err != nil {
@@ -404,11 +404,11 @@ func (d *daemon) runSession(parent, ctx context.Context, bundle *protocol.RunExe
 		return failed(err, kind)
 	}
 	defer release()
-	defer func() { d.log(d.skills.cleanup(runID, work)) }()
-	skills, err := d.skills.inject(runID, work, bundle.Skills)
+	skills, err := d.skills.inject(ctx, runID, work.Root, bundle.Skills)
 	if err != nil {
 		return failed(err, agent.FailurePermanent)
 	}
+	defer func() { d.log(d.skills.Cleanup(runID)) }()
 	dir := filepath.Join(d.cfg.DataDir, "sessions", bundle.Run.AgentID.String())
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return failed(err, agent.FailureTransient)
@@ -431,20 +431,21 @@ func (d *daemon) runSession(parent, ctx context.Context, bundle *protocol.RunExe
 	if ack.RunID != runID || ack.Status != "running" {
 		return failed(errors.New("invalid run start acknowledgement"), agent.FailureTransient)
 	}
-	if ctx.Err() != nil {
-		return agent.Result{Outcome: "cancelled"}
-	}
-	if err := verifyWorkspace(work); err != nil {
-		return failed(err, agent.FailurePermanent)
-	}
-	session, err := d.adapter.Start(ctx, agent.RunOptions{
+	options := agent.RunOptions{
 		WorkDir: work.Name(), SessionDir: dir, SessionID: bundle.Run.SessionID,
 		Prompt: runPrompt(bundle), SystemPrompt: bundle.Agent.Instructions, Model: bundle.Agent.Model, ThinkingLevel: bundle.Agent.ThinkingLevel,
 		WorkspaceMCP: bundle.WorkspaceMCPServers, AgentPrivateMCP: bundle.AgentPrivateMCPServers,
 		EnvVars: bundle.Agent.EnvVars, CustomArgs: bundle.Agent.CustomArgs, SkillPaths: skills, LocalUserConfigDir: d.cfg.LocalUserConfigDir,
 		BatonEnv: agent.BatonRunEnv{APIURL: d.cfg.APIURL, RunToken: bundle.RunToken, RunID: runID.String(),
 			AgentID: bundle.Run.AgentID.String(), WorkspaceID: d.cfg.WorkspaceID},
-	})
+	}
+	if ctx.Err() != nil {
+		return agent.Result{Outcome: "cancelled"}
+	}
+	if err := work.verify(); err != nil {
+		return failed(err, agent.FailurePermanent)
+	}
+	session, err := d.adapter.Start(ctx, options)
 	if err != nil {
 		return failed(err, agent.ClassifyFailure(err.Error()))
 	}

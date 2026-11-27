@@ -125,7 +125,11 @@ func (d *daemon) serveSocket(parent context.Context, socket *websocket.Conn) err
 		defer ticker.Stop()
 		write := func(message protocol.Envelope) bool {
 			raw, err := encodeSocketFrame(message, maxSocketFrame)
-			return err == nil && socket.SetWriteDeadline(time.Now().Add(5*time.Second)) == nil &&
+			timeout := 5 * time.Second
+			if message.Type == protocol.TypeRPCResponse {
+				timeout = 25 * time.Second
+			}
+			return err == nil && socket.SetWriteDeadline(time.Now().Add(timeout)) == nil &&
 				socket.WriteMessage(websocket.TextMessage, raw) == nil
 		}
 		heartbeat := func() bool {
@@ -207,7 +211,17 @@ func (d *daemon) dispatchRPC(ctx context.Context, message protocol.Envelope, out
 				reply(rpcFailure("invalid_request", "malformed RPC request"))
 				return
 			}
-			reply(d.rpc.handle(ctx, in))
+			timeout := 30 * time.Second
+			if in.Method == protocol.RPCGenerateAgent {
+				timeout = 90 * time.Second
+			}
+			request, cancel := context.WithTimeout(ctx, timeout)
+			defer cancel()
+			response := d.rpc.handle(request, in)
+			if request.Err() != nil {
+				response = rpcFailure("cancelled", "daemon RPC was cancelled or timed out")
+			}
+			reply(response)
 		}()
 	default:
 		select {

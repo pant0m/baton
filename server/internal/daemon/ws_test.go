@@ -5,10 +5,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -135,4 +139,163 @@ func TestSocketFrameEscapingAndOversizeFallback(t *testing.T) {
 	if err := json.Unmarshal(decoded.Payload, &out); err != nil || out.OK || out.Error == nil || out.Error.Code != "too_large" {
 		t.Fatalf("unexpected overflow response: %+v %v", out, err)
 	}
+}
+
+func TestDaemonBrowseFIFOAndShutdown(t *testing.T) {
+	root, err := canonicalPath(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	fifo := filepath.Join(root, "named-pipe")
+	if err := syscall.Mkfifo(fifo, 0600); err != nil {
+		t.Fatal(err)
+	}
+	runtimeID := uuid.New()
+	replies := make(chan protocol.RPCResponsePayload, 1)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/daemon/register":
+			respond(t, w, protocol.RegisterResponse{Runtimes: []protocol.RegisteredRuntime{{ID: runtimeID, Generation: 1}}})
+		case "/api/daemon/runs/claim":
+			w.WriteHeader(http.StatusNoContent)
+		case "/api/daemon/ws":
+			socket, err := (&websocket.Upgrader{}).Upgrade(w, r, nil)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			defer socket.Close()
+			_ = socket.SetReadDeadline(time.Now().Add(3 * time.Second))
+			req := frame(protocol.TypeRPCRequest, "browse-fifo", protocol.RPCRequestPayload{
+				Method: protocol.RPCBrowseDirs, Params: frame("", "", protocol.BrowseDirsRequest{Path: fifo}).Payload,
+			})
+			if err := socket.WriteJSON(req); err != nil {
+				t.Error(err)
+				return
+			}
+			for {
+				var reply protocol.Envelope
+				if err := socket.ReadJSON(&reply); err != nil {
+					t.Error(err)
+					return
+				}
+				if reply.RequestID == req.RequestID {
+					var out protocol.RPCResponsePayload
+					if err := json.Unmarshal(reply.Payload, &out); err != nil {
+						t.Error(err)
+					}
+					replies <- out
+					return
+				}
+			}
+		default:
+			t.Errorf("unexpected route %s", r.URL)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer server.Close()
+	cfg := Config{APIURL: server.URL, PAT: testPAT, WorkspaceID: uuid.NewString(), MaxConcurrency: 1,
+		BrowseRoot: root, DataDir: t.TempDir(), PiBinary: fakePi(t, "exit 1"),
+		WSHeartbeatInterval: time.Hour, SkillScanDirs: []string{}}
+	done := make(chan error, 1)
+	go func() { done <- Run(ctx, cfg) }()
+	select {
+	case response := <-replies:
+		if response.OK || response.Error == nil || response.Error.Code != "invalid_path" {
+			t.Fatalf("FIFO produced unexpected response: %+v", response)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("browsing the FIFO blocked")
+	}
+	cancel()
+	if err := receive(t, done); err != nil {
+		t.Fatalf("daemon shutdown: %v", err)
+	}
+}
+
+func TestSocketLargeSkillResponseSurvivesBackpressure(t *testing.T) {
+	base, err := canonicalPath(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	skill := filepath.Join(base, "large")
+	writeTestFile(t, filepath.Join(skill, "SKILL.md"), "---\nname: large\ndescription: Large response\n---\nbody")
+	content := strings.Repeat("x", 1<<20)
+	for _, file := range []string{"first.txt", "second.txt", "third.txt", "fourth.txt"} {
+		writeTestFile(t, filepath.Join(skill, file), content)
+	}
+	peerReady := make(chan *websocket.Conn, 1)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		peer, err := (&websocket.Upgrader{}).Upgrade(w, r, nil)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer peer.Close()
+		peerReady <- peer
+		<-ctx.Done()
+	}))
+	defer func() { cancel(); server.Close() }()
+	socket, _, err := websocket.DefaultDialer.DialContext(ctx, "ws"+strings.TrimPrefix(server.URL, "http"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer socket.Close()
+	if err := socket.UnderlyingConn().(*net.TCPConn).SetWriteBuffer(64 << 10); err != nil {
+		t.Fatal(err)
+	}
+	peer := receive(t, peerReady)
+	defer peer.Close()
+	cfg := Config{BrowseRoot: base, WSHeartbeatInterval: time.Hour}
+	d := daemon{cfg: cfg, rpc: &rpcHandler{cfg: cfg, candidates: map[string]skillLocation{"large": {root: base, rel: "large"}}},
+		rpcSlots: make(chan struct{}, 1)}
+	done := make(chan error, 1)
+	go func() { done <- d.serveSocket(ctx, socket) }()
+	if err := peer.SetReadDeadline(time.Now().Add(20 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	var heartbeat protocol.Envelope
+	if err := peer.ReadJSON(&heartbeat); err != nil || heartbeat.Type != protocol.TypeHeartbeat {
+		t.Fatalf("expected initial heartbeat: %v %v", heartbeat.Type, err)
+	}
+	req := frame(protocol.TypeRPCRequest, "large-request", protocol.RPCRequestPayload{
+		Method: protocol.RPCReadSkill, Params: frame("", "", protocol.ReadSkillRequest{CandidateID: "large"}).Payload,
+	})
+	if err := peer.WriteJSON(req); err != nil {
+		t.Fatal(err)
+	}
+	_, reader, err := peer.NextReader()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The writer has entered the frame. Pause reads beyond the control frame deadline.
+	time.Sleep(5250 * time.Millisecond)
+	raw, err := io.ReadAll(reader)
+	if err != nil {
+		t.Fatalf("socket closed under RPC backpressure: %v", err)
+	}
+	var reply protocol.Envelope
+	var out protocol.RPCResponsePayload
+	if err := json.Unmarshal(raw, &reply); err != nil || reply.RequestID != req.RequestID || json.Unmarshal(reply.Payload, &out) != nil {
+		t.Fatalf("invalid large response: %s %v", reply.RequestID, err)
+	}
+	bundle := rpcDecode[protocol.ReadSkillResponse](t, out).Skill
+	if len(bundle.Files) != 4 || bundle.Files[3].Content != content {
+		t.Fatal("large response lost supporting file data")
+	}
+	req = frame(protocol.TypeRPCRequest, "follow-up", protocol.RPCRequestPayload{Method: protocol.RPCBrowseDirs})
+	if err := peer.WriteJSON(req); err != nil {
+		t.Fatal(err)
+	}
+	if err := peer.ReadJSON(&reply); err != nil || reply.RequestID != req.RequestID || json.Unmarshal(reply.Payload, &out) != nil {
+		t.Fatalf("follow-up RPC failed: %s %v", reply.RequestID, err)
+	}
+	rpcDecode[protocol.BrowseDirsResponse](t, out)
+	cancel()
+	_ = receive(t, done)
+	d.rpcWorkers.Wait()
 }

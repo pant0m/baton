@@ -42,7 +42,7 @@ func PrepareWorkspace(ctx context.Context, cfg WorkspaceConfig, locks *DirLocks,
 	return filepath.Clean(root.Name()), release, nil
 }
 
-func prepareWorkspace(ctx context.Context, cfg WorkspaceConfig, locks *DirLocks, bundle *protocol.RunExecutionBundle) (*os.Root, func(), error) {
+func prepareWorkspace(ctx context.Context, cfg WorkspaceConfig, locks *DirLocks, bundle *protocol.RunExecutionBundle) (*workspace, func(), error) {
 	issueID := bundle.Run.IssueID.String()
 	var repo *protocol.ProjectResourceSnapshot
 	var otherMachine bool
@@ -54,29 +54,8 @@ func prepareWorkspace(ctx context.Context, cfg WorkspaceConfig, locks *DirLocks,
 					otherMachine = true
 					continue
 				}
-				root, release, err := lockLocalWorkspace(ctx, cfg.BrowseRoot, res.Path, locks)
-				if err != nil {
-					return nil, nil, err
-				}
-				switch res.Mode {
-				case "", "in_place":
-					return root, release, nil
-				case "worktree":
-					defer release()
-					path := filepath.Join(cfg.DataDir, "worktrees", bundle.Project.ID.String(), issueID)
-					if canonical, err := canonicalPath(path); err != nil || canonical == filepath.Clean(root.Name()) {
-						return nil, nil, &PreparationError{"invalid_path", "local checkout overlaps its managed worktree"}
-					}
-					return lockWorkspace(ctx, locks, path, func() error {
-						if err := verifyWorkspace(root); err != nil {
-							return err
-						}
-						return prepareLocalWorktree(ctx, cfg, root.Name(), path)
-					})
-				default:
-					release()
-					return nil, nil, &PreparationError{"invalid_path", "unsupported local directory mode"}
-				}
+				path := filepath.Join(cfg.DataDir, "worktrees", bundle.Project.ID.String(), issueID)
+				return prepareLocalWorkspace(ctx, cfg, locks, res, path)
 			case "repository":
 				if repo == nil || res.Position < repo.Position ||
 					(res.Position == repo.Position && res.ID.String() < repo.ID.String()) {
@@ -90,82 +69,177 @@ func prepareWorkspace(ctx context.Context, cfg WorkspaceConfig, locks *DirLocks,
 	}
 	if repo == nil {
 		path := filepath.Join(cfg.DataDir, "scratch", issueID)
-		return lockWorkspace(ctx, locks, path, func() error { return os.MkdirAll(path, 0700) })
+		return lockWorkspace(ctx, locks, path, "", func() error { return os.MkdirAll(path, 0700) })
 	}
 	if !validGitURL(repo.URL, cfg.AllowFileGitURLs) || !validGitRef(repo.GitRef) {
 		return nil, nil, &PreparationError{"invalid_repository", "repository URL or ref is not allowed"}
 	}
 	path := filepath.Join(cfg.DataDir, "worktrees", bundle.Project.ID.String(), issueID)
-	return lockWorkspace(ctx, locks, path, func() error {
-		return prepareWorktree(ctx, cfg, locks, path, *repo)
+	mirror := filepath.Join(cfg.DataDir, "repos", fmt.Sprintf("%x.git", sha256.Sum256([]byte(repo.URL))))
+	return lockWorkspace(ctx, locks, path, mirror, func() error {
+		return prepareWorktree(ctx, cfg, path, mirror, *repo)
 	})
 }
 
-func lockWorkspace(ctx context.Context, locks *DirLocks, path string, prepare func() error) (*os.Root, func(), error) {
-	release, err := locks.Acquire(ctx, path)
+type workspace struct {
+	*os.Root
+	browse *os.Root
+	rel    string
+}
+
+func openWorkspace(path string, unlock func()) (*workspace, func(), error) {
+	root, err := os.OpenRoot(path)
+	if err != nil {
+		unlock()
+		return nil, nil, err
+	}
+	return &workspace{Root: root}, func() { root.Close(); unlock() }, nil
+}
+
+func lockWorkspace(ctx context.Context, locks *DirLocks, path, extra string, prepare func() error) (*workspace, func(), error) {
+	key, err := canonicalPath(path)
+	if err != nil {
+		return nil, nil, err
+	}
+	keys := []string{key}
+	if extra != "" {
+		extra, err = canonicalPath(extra)
+		if err != nil {
+			return nil, nil, err
+		}
+		keys = append(keys, extra)
+	}
+	held, err := locks.acquireMany(ctx, keys...)
 	if err != nil {
 		return nil, nil, err
 	}
 	if err := prepare(); err != nil {
-		release()
+		held.release()
 		return nil, nil, err
 	}
-	realPath, err := filepath.EvalSymlinks(path)
-	if err != nil {
-		release()
-		return nil, nil, err
+	if extra != "" && extra != key {
+		held[extra]()
 	}
-	root, err := os.OpenRoot(realPath)
-	if err != nil {
-		release()
-		return nil, nil, err
-	}
-	return root, func() { root.Close(); release() }, nil
+	return openWorkspace(key, held[key])
 }
 
-func lockLocalWorkspace(ctx context.Context, base, requested string, locks *DirLocks) (*os.Root, func(), error) {
+func prepareLocalWorkspace(ctx context.Context, cfg WorkspaceConfig, locks *DirLocks, res protocol.ProjectResourceSnapshot, destination string) (*workspace, func(), error) {
+	work, err := openLocalWorkspace(cfg, res.Path)
+	if err != nil {
+		return nil, nil, err
+	}
+	source := filepath.Clean(work.Name())
+	switch res.Mode {
+	case "", "in_place":
+		unlock, err := locks.acquire(ctx, source)
+		if err != nil {
+			work.close()
+			return nil, nil, err
+		}
+		release := func() { work.close(); unlock() }
+		if err := work.verify(); err != nil {
+			release()
+			return nil, nil, err
+		}
+		return work, release, nil
+	case "worktree":
+		defer work.close()
+		target, err := canonicalPath(destination)
+		if err != nil {
+			return nil, nil, err
+		}
+		if target == source {
+			return nil, nil, &PreparationError{"invalid_path", "local checkout overlaps its managed worktree"}
+		}
+		held, err := locks.acquireMany(ctx, source, target)
+		if err != nil {
+			return nil, nil, err
+		}
+		defer held[source]()
+		if err := prepareLocalWorktree(ctx, cfg, work, destination); err != nil {
+			held[target]()
+			return nil, nil, err
+		}
+		return openWorkspace(target, held[target])
+	default:
+		work.close()
+		return nil, nil, &PreparationError{"invalid_path", "unsupported local directory mode"}
+	}
+}
+
+func openLocalWorkspace(cfg WorkspaceConfig, requested string) (*workspace, error) {
 	invalid := &PreparationError{"invalid_path", "local directory is outside the browse root, unavailable, or changed"}
-	base, err := filepath.EvalSymlinks(base)
+	base, err := filepath.EvalSymlinks(cfg.BrowseRoot)
 	if err != nil {
-		return nil, nil, invalid
+		return nil, invalid
 	}
-	browse, err := os.OpenRoot(base)
-	if err != nil {
-		return nil, nil, invalid
-	}
-	defer browse.Close()
 	path, err := filepath.EvalSymlinks(requested)
 	rel, contained := within(base, path)
 	if err != nil || !filepath.IsAbs(path) || !contained {
-		return nil, nil, invalid
+		return nil, invalid
 	}
-	before, err := browse.Stat(rel)
-	if err != nil || !before.IsDir() {
-		return nil, nil, invalid
-	}
-	release, err := locks.acquire(ctx, path)
-	if err != nil {
-		return nil, nil, err
-	}
-	root, err := browse.OpenRoot(rel)
-	if err == nil {
-		after, statErr := root.Stat(".")
-		current, realErr := filepath.EvalSymlinks(path)
-		if statErr == nil && os.SameFile(before, after) && realErr == nil && current == path && verifyWorkspace(root) == nil {
-			return root, func() { root.Close(); release() }, nil
+	for _, subdir := range []string{"worktrees", "repos", "scratch", "run-skills"} {
+		managed, err := canonicalPath(filepath.Join(cfg.DataDir, subdir))
+		if err != nil {
+			return nil, err
 		}
-		root.Close()
+		if insideManagedDirectory(managed, path) {
+			return nil, &PreparationError{"invalid_path", "local directory is inside daemon-managed storage"}
+		}
 	}
-	release()
-	return nil, nil, invalid
+	browse, err := os.OpenRoot(base)
+	if err != nil {
+		return nil, invalid
+	}
+	root, err := openDirectoryTree(browse, rel)
+	if err != nil {
+		browse.Close()
+		return nil, invalid
+	}
+	return &workspace{Root: root, browse: browse, rel: rel}, nil
 }
 
-func verifyWorkspace(root *os.Root) error {
-	held, heldErr := root.Stat(".")
-	current, currentErr := os.Stat(root.Name())
-	real, realErr := filepath.EvalSymlinks(root.Name())
-	if heldErr != nil || currentErr != nil || realErr != nil || real != filepath.Clean(root.Name()) || !os.SameFile(held, current) {
-		return &PreparationError{"invalid_path", "workspace directory changed after preparation"}
+func insideManagedDirectory(managed, path string) bool {
+	if _, ok := within(managed, path); ok {
+		return true
+	}
+	// Filesystem identity also catches aliases on case-insensitive filesystems.
+	info, err := os.Stat(managed)
+	if err != nil {
+		return false
+	}
+	for {
+		if current, err := os.Stat(path); err == nil && os.SameFile(info, current) {
+			return true
+		}
+		parent := filepath.Dir(path)
+		if parent == path {
+			return false
+		}
+		path = parent
+	}
+}
+
+func (w *workspace) close() {
+	w.Root.Close()
+	if w.browse != nil {
+		w.browse.Close()
+	}
+}
+
+func (w *workspace) verify() error {
+	invalid := &PreparationError{"invalid_path", "workspace directory changed after preparation"}
+	held, heldErr := w.Stat(".")
+	current, currentErr := os.Stat(w.Name())
+	real, realErr := filepath.EvalSymlinks(w.Name())
+	if heldErr != nil || currentErr != nil || realErr != nil || real != filepath.Clean(w.Name()) || !os.SameFile(held, current) {
+		return invalid
+	}
+	if w.browse != nil {
+		relative, err := w.browse.Stat(w.rel)
+		if err != nil || !os.SameFile(held, relative) {
+			return invalid
+		}
 	}
 	return nil
 }
@@ -274,19 +348,14 @@ func validGitRef(ref string) bool {
 	return true
 }
 
-func prepareWorktree(ctx context.Context, cfg WorkspaceConfig, locks *DirLocks, path string, repo protocol.ProjectResourceSnapshot) error {
-	mirror := filepath.Join(cfg.DataDir, "repos", fmt.Sprintf("%x.git", sha256.Sum256([]byte(repo.URL))))
-	unlock, err := locks.Acquire(ctx, mirror)
-	if err != nil {
-		return err
-	}
-	defer unlock()
+func prepareWorktree(ctx context.Context, cfg WorkspaceConfig, path, mirror string, repo protocol.ProjectResourceSnapshot) error {
+	runGit := func(args ...string) (string, error) { return git(ctx, cfg, args...) }
 
 	ref := repo.GitRef
 	if ref == "" {
 		ref = "HEAD"
 	}
-	if exists, err := reusedWorktree(ctx, cfg, path, mirror, ref); exists || err != nil {
+	if exists, err := reusedWorktree(runGit, path, mirror, ref); exists || err != nil {
 		return err
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
@@ -312,22 +381,40 @@ func prepareWorktree(ctx context.Context, cfg WorkspaceConfig, locks *DirLocks, 
 	} else if _, err := git(ctx, cfg, "-C", mirror, "fetch", "--prune", "--", repo.URL, "+refs/*:refs/*"); err != nil {
 		return err
 	}
-	return addWorktree(ctx, cfg, path, mirror, ref)
+	return addWorktree(runGit, path, mirror, ref)
 }
 
-func prepareLocalWorktree(ctx context.Context, cfg WorkspaceConfig, source, path string) error {
-	top, err := git(ctx, cfg, "-C", source, "rev-parse", "--show-toplevel")
-	common, commonErr := git(ctx, cfg, "-C", source, "rev-parse", "--path-format=absolute", "--git-common-dir")
-	if err != nil || commonErr != nil || top != filepath.Clean(source) {
-		return &PreparationError{"invalid_repository", "local worktree mode requires the root of a Git checkout"}
+func prepareLocalWorktree(ctx context.Context, cfg WorkspaceConfig, work *workspace, path string) error {
+	source := filepath.Clean(work.Name())
+	runGit := func(args ...string) (string, error) {
+		if err := work.verify(); err != nil {
+			return "", err
+		}
+		return git(ctx, cfg, args...)
 	}
-	if exists, err := reusedWorktree(ctx, cfg, path, common, "HEAD"); exists || err != nil {
+	top, err := runGit("-C", source, "rev-parse", "--show-toplevel")
+	if err != nil || top != source {
+		return gitPreparationError(err, "invalid_repository", "local worktree mode requires the root of a Git checkout")
+	}
+	common, err := runGit("-C", source, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	if err != nil {
+		return gitPreparationError(err, "invalid_repository", "local worktree mode requires the root of a Git checkout")
+	}
+	if exists, err := reusedWorktree(runGit, path, common, "HEAD"); exists || err != nil {
 		return err
 	}
-	return addWorktree(ctx, cfg, path, source, "HEAD")
+	return addWorktree(runGit, path, source, "HEAD")
 }
 
-func reusedWorktree(ctx context.Context, cfg WorkspaceConfig, path, repository, ref string) (bool, error) {
+func gitPreparationError(err error, kind, detail string) error {
+	var preparation *PreparationError
+	if errors.As(err, &preparation) {
+		return err
+	}
+	return &PreparationError{kind, detail}
+}
+
+func reusedWorktree(runGit func(...string) (string, error), path, repository, ref string) (bool, error) {
 	if _, err := os.Lstat(path); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return false, nil
@@ -338,8 +425,8 @@ func reusedWorktree(ctx context.Context, cfg WorkspaceConfig, path, repository, 
 	if err := readJSONFile(path+".json", &originalRef); err != nil || originalRef != ref {
 		return false, &PreparationError{"incompatible_worktree", "existing issue worktree uses a different or unknown repository ref"}
 	}
-	common, gitErr := git(ctx, cfg, "-C", path, "rev-parse", "--path-format=absolute", "--git-common-dir")
-	top, topErr := git(ctx, cfg, "-C", path, "rev-parse", "--show-toplevel")
+	common, gitErr := runGit("-C", path, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	top, topErr := runGit("-C", path, "rev-parse", "--show-toplevel")
 	realRepo, repoErr := canonicalPath(repository)
 	realPath, pathErr := canonicalPath(path)
 	if gitErr == nil && topErr == nil && repoErr == nil && pathErr == nil && common == realRepo && top == realPath {
@@ -348,18 +435,18 @@ func reusedWorktree(ctx context.Context, cfg WorkspaceConfig, path, repository, 
 	return false, &PreparationError{"incompatible_worktree", "existing issue directory is not a worktree of the selected repository"}
 }
 
-func addWorktree(ctx context.Context, cfg WorkspaceConfig, path, repository, ref string) error {
+func addWorktree(runGit func(...string) (string, error), path, repository, ref string) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		return err
 	}
-	commit, err := git(ctx, cfg, "-C", repository, "rev-parse", "--verify", "--end-of-options", ref+"^{commit}")
+	commit, err := runGit("-C", repository, "rev-parse", "--verify", "--end-of-options", ref+"^{commit}")
 	if err != nil {
-		return &PreparationError{"invalid_ref", "repository ref does not identify a commit"}
+		return gitPreparationError(err, "invalid_ref", "repository ref does not identify a commit")
 	}
 	if err := writeJSONAtomic(path+".json", ref); err != nil {
 		return err
 	}
-	_, err = git(ctx, cfg, "-C", repository, "worktree", "add", "--detach", "--", path, commit)
+	_, err = runGit("-C", repository, "worktree", "add", "--detach", "--", path, commit)
 	return err
 }
 
@@ -367,11 +454,22 @@ func git(ctx context.Context, cfg WorkspaceConfig, args ...string) (string, erro
 	if !cfg.AllowFileGitURLs {
 		args = append([]string{"-c", "protocol.file.allow=never"}, args...)
 	}
+	args = append([]string{"-c", "core.hooksPath=/dev/null"}, args...)
 	cmd := exec.CommandContext(ctx, "git", args...)
-	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
+	cmd.Env = gitEnv()
 	output, err := cmd.Output()
 	if err != nil {
 		return "", fmt.Errorf("git command failed: %w", err)
 	}
 	return strings.TrimSpace(string(output)), nil
+}
+
+func gitEnv() []string {
+	env := []string{"GIT_TERMINAL_PROMPT=0"}
+	for _, key := range []string{"PATH", "HOME", "USER", "TMPDIR", "LANG", "LC_ALL", "SSH_AUTH_SOCK", "GIT_SSH_COMMAND"} {
+		if value, ok := os.LookupEnv(key); ok {
+			env = append(env, key+"="+value)
+		}
+	}
+	return env
 }

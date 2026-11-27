@@ -63,7 +63,7 @@ func receive[T any](t *testing.T, ch <-chan T) T {
 }
 
 func TestDaemonRunLifecycle(t *testing.T) {
-	for _, mode := range []string{"complete", "start rejected", "start mismatched", "events rejected", "usage rejected", "WS cancel", "HTTP cancel", "WS cancel while waiting", "HTTP cancel while waiting"} {
+	for _, mode := range []string{"complete", "start rejected", "start mismatched", "workspace moved before launch", "events rejected", "usage rejected", "WS cancel", "HTTP cancel", "WS cancel while waiting", "HTTP cancel while waiting"} {
 		t.Run(mode, func(t *testing.T) {
 			waiting := strings.Contains(mode, "while waiting")
 			httpCancel := strings.HasPrefix(mode, "HTTP")
@@ -213,6 +213,14 @@ printf '%s\n' '{"type":"session","id":"fake-session"}'
 						if mode == "start mismatched" {
 							id = uuid.New()
 						}
+						if mode == "workspace moved before launch" {
+							if err := os.Rename(work, work+"-moved"); err != nil {
+								t.Error(err)
+							}
+							if err := os.Mkdir(work, 0700); err != nil {
+								t.Error(err)
+							}
+						}
 						respond(t, w, protocol.StartRunResponse{RunID: id, Status: "running"})
 					case runRoute(id, "heartbeat"):
 						_ = readRequest[protocol.RunHeartbeatRequest](t, r)
@@ -329,10 +337,19 @@ printf '%s\n' '{"type":"session","id":"fake-session"}'
 					t.Fatalf("expected transient failure, got %+v", in)
 				}
 			}
+			if mode == "workspace moved before launch" {
+				want = "failed"
+				if in.FailureKind != "permanent" || !strings.Contains(in.FailureMessage, "workspace directory changed") {
+					t.Fatalf("expected permanent workspace identity failure, got %+v", in)
+				}
+				if _, err := os.Stat(filepath.Join(work+"-moved", "pi-started")); !os.IsNotExist(err) {
+					t.Fatalf("Pi started in the moved checkout: %v", err)
+				}
+			}
 			if in.Outcome != want || starts.Load() != 1 {
 				t.Fatalf("outcome %s with %d starts, want %s with one start", in.Outcome, starts.Load(), want)
 			}
-			if mode == "start rejected" || mode == "start mismatched" {
+			if mode == "start rejected" || mode == "start mismatched" || mode == "workspace moved before launch" {
 				if _, err := os.Stat(marker); !os.IsNotExist(err) {
 					t.Fatal("Pi ran after start was rejected")
 				}
@@ -403,7 +420,7 @@ func TestRegisterRecoversStaleGenerationAndRedactsErrors(t *testing.T) {
 	}
 }
 
-func TestClaimDecodesLargeSkillBundle(t *testing.T) {
+func TestClaimUsesLongerTimeoutAndDecodesLargeSkillBundle(t *testing.T) {
 	runID := uuid.New()
 	skill := protocol.SkillBundle{Name: "large", Content: "body"}
 	content := strings.Repeat("a", 1<<20)
@@ -419,6 +436,9 @@ func TestClaimDecodesLargeSkillBundle(t *testing.T) {
 	client, err := newClient(Config{APIURL: server.URL}, "")
 	if err != nil {
 		t.Fatal(err)
+	}
+	if client.claimHTTP.Timeout != 60*time.Second || client.http.Timeout != 10*time.Second {
+		t.Fatal("expected separate claim and control HTTP timeouts")
 	}
 	out, err := client.Claim(t.Context(), uuid.New(), 1)
 	if err != nil || out.Run.ID != runID || len(out.Skills) != 4 ||

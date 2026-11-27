@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -310,5 +311,149 @@ func TestGitValidationMatchesResourceAPI(t *testing.T) {
 		if validGitRef(ref) {
 			t.Errorf("accepted ref %q", ref)
 		}
+	}
+}
+
+func TestGitWorktreeDisablesHooksAndScrubsCredentials(t *testing.T) {
+	base, err := canonicalPath(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := filepath.Join(base, "source")
+	if err := os.Mkdir(source, 0700); err != nil {
+		t.Fatal(err)
+	}
+	cfg := WorkspaceConfig{DataDir: filepath.Join(base, "data"), BrowseRoot: base, MachineID: "here"}
+	for _, args := range [][]string{
+		{"init", "-b", "main"},
+		{"-c", "user.name=Test", "-c", "user.email=test@example.test", "commit", "--allow-empty", "-m", "first"},
+	} {
+		if _, err := git(t.Context(), cfg, append([]string{"-C", source}, args...)...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	marker := filepath.Join(base, "hook-ran")
+	hook := filepath.Join(source, ".git", "hooks", "post-checkout")
+	writeTestFile(t, hook, "#!/bin/sh\nprintf '%s' \"${BATON_TOKEN-unset}\" > "+strconv.Quote(marker)+"\n")
+	if err := os.Chmod(hook, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := git(t.Context(), cfg, "-C", source, "config", "core.hooksPath", filepath.Dir(hook)); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("BATON_TOKEN", testPAT)
+	t.Setenv("PI_CODING_AGENT_DIR", "private-config")
+	for _, item := range gitEnv() {
+		if strings.HasPrefix(item, "BATON_") || strings.HasPrefix(item, "PI_") {
+			t.Fatalf("Git inherited protected environment variable %s", strings.SplitN(item, "=", 2)[0])
+		}
+	}
+	bundle := protocol.RunExecutionBundle{
+		Run: protocol.RunDescriptor{IssueID: uuid.New()},
+		Project: &protocol.ProjectSnapshot{ID: uuid.New(), Resources: []protocol.ProjectResourceSnapshot{
+			{Kind: "local_directory", MachineID: cfg.MachineID, Mode: "worktree", Path: source},
+		}},
+	}
+	var locks DirLocks
+	_, release, err := PrepareWorkspace(t.Context(), cfg, &locks, &bundle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatalf("daemon allowed the post-checkout hook to run: %v", err)
+	}
+}
+
+func TestCrossReferencedWorktreesRejectBeforeLocking(t *testing.T) {
+	base, err := canonicalPath(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := WorkspaceConfig{DataDir: filepath.Join(base, "data"), BrowseRoot: base, MachineID: "here"}
+	project, issueA, issueB := uuid.New(), uuid.New(), uuid.New()
+	a := filepath.Join(cfg.DataDir, "worktrees", project.String(), issueA.String())
+	b := filepath.Join(cfg.DataDir, "worktrees", project.String(), issueB.String())
+	for _, dir := range []string{a, b} {
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var locks DirLocks
+	release, err := locks.AcquireMany(t.Context(), b, a, b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	results := make(chan error, 2)
+	start := make(chan struct{})
+	for issue, source := range map[uuid.UUID]string{issueA: b, issueB: a} {
+		go func() {
+			<-start
+			bundle := protocol.RunExecutionBundle{
+				Run: protocol.RunDescriptor{IssueID: issue},
+				Project: &protocol.ProjectSnapshot{ID: project, Resources: []protocol.ProjectResourceSnapshot{
+					{Kind: "local_directory", MachineID: cfg.MachineID, Mode: "worktree", Path: source},
+				}},
+			}
+			_, release, err := PrepareWorkspace(ctx, cfg, &locks, &bundle)
+			if release != nil {
+				release()
+			}
+			results <- err
+		}()
+	}
+	close(start)
+	for range 2 {
+		var failure *PreparationError
+		if err := receive(t, results); !errors.As(err, &failure) || failure.FailureKind != "invalid_path" {
+			t.Fatalf("managed worktree was not rejected before locking: %v", err)
+		}
+	}
+}
+
+func TestAcquireManyCancelsAndReleasesEarlierKeys(t *testing.T) {
+	base, err := canonicalPath(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, b := filepath.Join(base, "a"), filepath.Join(base, "b")
+	var locks DirLocks
+	release, err := locks.Acquire(t.Context(), b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	result := make(chan error, 1)
+	go func() {
+		unlock, err := locks.AcquireMany(ctx, b, a, a)
+		if unlock != nil {
+			unlock()
+		}
+		result <- err
+	}()
+	for deadline := time.Now().Add(time.Second); ; runtime.Gosched() {
+		locks.mu.Lock()
+		waiting := locks.queues[a] != nil && locks.queues[b].Len() == 2
+		locks.mu.Unlock()
+		if waiting {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("did not acquire the first key before waiting for the second")
+		}
+	}
+	cancel()
+	if err := receive(t, result); !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected cancellation while waiting, got %v", err)
+	}
+	locks.mu.Lock()
+	defer locks.mu.Unlock()
+	if locks.queues[a] != nil {
+		t.Fatal("cancellation leaked the first lock")
 	}
 }

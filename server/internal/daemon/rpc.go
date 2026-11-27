@@ -17,6 +17,7 @@ import (
 	"baton/server/pkg/agent"
 	"baton/server/pkg/protocol"
 	"github.com/google/uuid"
+	"golang.org/x/sys/unix"
 )
 
 type rpcHandler struct {
@@ -113,12 +114,7 @@ func browseDirs(ctx context.Context, base, requested string) protocol.RPCRespons
 	if !ok {
 		return rpcFailure("forbidden", "directory is outside the browse root")
 	}
-	root, err := os.OpenRoot(base)
-	if err != nil {
-		return rpcFailure("invalid_path", "browse root is unavailable")
-	}
-	defer root.Close()
-	dir, err := root.Open(filepath.ToSlash(rel))
+	dir, err := openBrowseDirectory(ctx, base, rel)
 	if err != nil {
 		return rpcFailure("invalid_path", "could not read the directory")
 	}
@@ -156,11 +152,35 @@ func browseDirs(ctx context.Context, base, requested string) protocol.RPCRespons
 	return rpcResult(out)
 }
 
+func openBrowseDirectory(ctx context.Context, base, rel string) (*os.File, error) {
+	const flags = unix.O_RDONLY | unix.O_DIRECTORY | unix.O_NONBLOCK | unix.O_NOFOLLOW | unix.O_CLOEXEC
+	dir, err := os.OpenFile(base, flags, 0)
+	if err != nil || rel == "." {
+		return dir, err
+	}
+	for component := range strings.SplitSeq(filepath.ToSlash(rel), "/") {
+		if err := ctx.Err(); err != nil {
+			dir.Close()
+			return nil, err
+		}
+		fd, err := unix.Openat(int(dir.Fd()), component, flags, 0)
+		dir.Close()
+		if err != nil {
+			return nil, err
+		}
+		dir = os.NewFile(uintptr(fd), component)
+	}
+	return dir, nil
+}
+
 func (h *rpcHandler) scanSkills(ctx context.Context) protocol.RPCResponsePayload {
 	out := protocol.ScanSkillsResponse{Skills: []protocol.LocalSkillCandidate{}}
 	var locations []skillLocation
 	visited := make(map[skillLocation]bool)
 	for _, dir := range h.cfg.SkillScanDirs {
+		if ctx.Err() != nil {
+			return rpcFailure("cancelled", "skill scan was cancelled")
+		}
 		abs, err := filepath.Abs(dir)
 		if err != nil {
 			continue
@@ -187,6 +207,9 @@ func (h *rpcHandler) scanSkills(ctx context.Context) protocol.RPCResponsePayload
 			}
 			visited[location] = true
 			skill, total, err := loadLocalSkill(ctx, location)
+			if ctx.Err() != nil {
+				return rpcFailure("cancelled", "skill scan was cancelled")
+			}
 			if err != nil {
 				continue
 			}
