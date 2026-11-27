@@ -14,20 +14,20 @@ func TestHubFencesConnectionReplacement(t *testing.T) {
 	defer h.Close()
 	target := Target{WorkspaceID: uuid.New(), OwnerUserID: uuid.New(), RuntimeID: uuid.New(), Generation: 1}
 	token := uuid.New()
-	first := h.Register(target, token)
-	reconnected := h.Register(target, token)
-	if first.id == reconnected.id {
+	first := activateTestConnection(t, h, target, token)
+	reconnected := activateTestConnection(t, h, target, token)
+	if first == reconnected {
 		t.Fatal("connection ID reused")
 	}
 	assertStopped(t, first)
 	first.Release()
 	target.Generation++
-	newer := h.Register(target, token)
+	newer := activateTestConnection(t, h, target, token)
 	assertStopped(t, reconnected)
 	reconnected.Release()
 	old := target
 	old.Generation--
-	if h.Register(old, token) != nil {
+	if h.Reserve(t.Context(), old, token) != nil {
 		t.Fatal("older generation replaced the active connection")
 	}
 	h.DisconnectSuperseded(target.RuntimeID, target.Generation)
@@ -48,7 +48,7 @@ func TestHubFencesConnectionReplacement(t *testing.T) {
 	}
 	h.DisconnectToken(target.OwnerUserID, uuid.New())
 	select {
-	case <-newer.done:
+	case <-newer.ctx.Done():
 		t.Fatal("revoking a different token disconnected this daemon")
 	default:
 	}
@@ -56,10 +56,19 @@ func TestHubFencesConnectionReplacement(t *testing.T) {
 	assertStopped(t, newer)
 }
 
+func activateTestConnection(t *testing.T, h *Hub, target Target, token uuid.UUID) *Connection {
+	t.Helper()
+	c := h.Reserve(t.Context(), target, token)
+	if c == nil || !c.Promote(t.Context()) {
+		t.Fatal("test connection could not be activated")
+	}
+	return c
+}
+
 func assertStopped(t *testing.T, c *Connection) {
 	t.Helper()
 	select {
-	case <-c.done:
+	case <-c.ctx.Done():
 	default:
 		t.Fatal("connection is still active")
 	}

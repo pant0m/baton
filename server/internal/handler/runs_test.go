@@ -10,7 +10,9 @@ import (
 
 	"github.com/google/uuid"
 
+	"baton/server/internal/migrations"
 	"baton/server/internal/service"
+	schema "baton/server/migrations"
 	"baton/server/pkg/protocol"
 )
 
@@ -122,6 +124,22 @@ func TestRunRoutesAndDeletedIssueHistory(t *testing.T) {
 		}
 	}
 	assertSafe(string(event.Payload))
+	var stored string
+	runID := first.Run.ID
+	safeMessage := "run failed (permanent error)"
+	if err := f.server.Pool.QueryRow(t.Context(), "SELECT failure_message FROM runs WHERE workspace_id = $1 AND id = $2", f.ws, runID).Scan(&stored); err != nil || stored != safeMessage {
+		t.Fatalf("stored finish diagnostics were not sanitized: %v", err)
+	}
+	if _, err := migrations.Down(t.Context(), f.server.Pool, schema.FS, 1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.server.Pool.Exec(t.Context(), "UPDATE runs SET failure_message = $3 WHERE workspace_id = $1 AND id = $2",
+		f.ws, runID, strings.Join(secrets, " ")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := migrations.Up(t.Context(), f.server.Pool, schema.FS); err != nil {
+		t.Fatal(err)
+	}
 	for _, path := range []string{firstPath, "/api/runs?status=failed", "/api/issues" + issuePath + "/runs?status=failed"} {
 		resp, body := member("GET", path, "")
 		projectFields(t, resp, body, 200)

@@ -147,13 +147,13 @@ func (s *DaemonRPCService) GenerateAgent(ctx context.Context, wsID, runtimeID uu
 	if err != nil {
 		return out, err
 	}
-	out.Name = strings.TrimSpace(out.Name)
-	out.Description = strings.TrimSpace(out.Description)
-	out.Instructions = strings.TrimSpace(out.Instructions)
-	if out.Name == "" || utf8.RuneCountInString(out.Name) > 100 ||
-		utf8.RuneCountInString(out.Description) > 500 || utf8.RuneCountInString(out.Instructions) > 32000 {
+	draft := AgentInput{Name: &out.Name, Description: &out.Description, Instructions: &out.Instructions}
+	if err := validateAgentInput(&draft); err != nil {
 		return protocol.GenerateAgentResponse{}, ErrInvalidDaemonResponse
 	}
+	out.Name = *draft.Name
+	out.Description = strings.TrimSpace(out.Description)
+	out.Instructions = strings.TrimSpace(out.Instructions)
 	ids := make([]uuid.UUID, 0, min(len(out.SuggestedSkillIDs), len(rows)))
 	for _, id := range out.SuggestedSkillIDs {
 		if _, ok := allowed[id]; ok {

@@ -2,6 +2,7 @@
 package daemonws
 
 import (
+	"context"
 	"encoding/json"
 	"sync"
 
@@ -20,47 +21,77 @@ type Target struct {
 type Hub struct {
 	mu      sync.Mutex
 	current map[uuid.UUID]*Connection
+	pending map[uuid.UUID]*Connection
 	closed  bool
 }
 
 func NewHub() *Hub {
-	return &Hub{current: make(map[uuid.UUID]*Connection)}
+	return &Hub{current: make(map[uuid.UUID]*Connection), pending: make(map[uuid.UUID]*Connection)}
 }
 
-func (h *Hub) Register(target Target, tokenID uuid.UUID) *Connection {
+// Reserve makes a candidate visible to disconnects during verification.
+func (h *Hub) Reserve(ctx context.Context, target Target, tokenID uuid.UUID) *Connection {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	old := h.current[target.RuntimeID]
-	if h.closed || old != nil && (old.target.Generation > target.Generation ||
-		old.target.WorkspaceID != target.WorkspaceID || old.target.OwnerUserID != target.OwnerUserID) {
+	id := target.RuntimeID
+	if h.closed || !canReplace(h.current[id], target) || !canReplace(h.pending[id], target) {
 		return nil
 	}
+	ctx, cancel := context.WithCancel(ctx)
 	c := &Connection{
-		id: uuid.New(), target: target, tokenID: tokenID, hub: h,
-		send: make(chan protocol.Envelope, 32), done: make(chan struct{}),
+		target: target, tokenID: tokenID, hub: h, ctx: ctx, cancel: cancel,
+		send: make(chan protocol.Envelope, 32),
 	}
-	h.current[target.RuntimeID] = c
-	if old != nil {
-		old.stop()
+	if old := h.pending[id]; old != nil {
+		old.cancel()
 	}
+	h.pending[id] = c
 	return c
 }
 
-func (h *Hub) Unregister(runtimeID, connID uuid.UUID) {
+func canReplace(old *Connection, target Target) bool {
+	return old == nil || (old.target.Generation <= target.Generation &&
+		old.target.WorkspaceID == target.WorkspaceID && old.target.OwnerUserID == target.OwnerUserID)
+}
+
+func (c *Connection) Promote(verification context.Context) bool {
+	h := c.hub
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if c := h.current[runtimeID]; c != nil && c.id == connID {
-		delete(h.current, runtimeID)
-		c.stop()
+	id := c.target.RuntimeID
+	if h.pending[id] != c || verification.Err() != nil || c.ctx.Err() != nil {
+		return false
 	}
+	delete(h.pending, id)
+	if old := h.current[id]; old != nil {
+		old.cancel()
+	}
+	h.current[id] = c
+	return true
+}
+
+func (c *Connection) Release() {
+	h := c.hub
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	id := c.target.RuntimeID
+	if h.pending[id] == c {
+		delete(h.pending, id)
+	}
+	if h.current[id] == c {
+		delete(h.current, id)
+	}
+	c.cancel()
 }
 
 func (h *Hub) DisconnectRuntime(runtimeID uuid.UUID, throughGeneration int64) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if c := h.current[runtimeID]; c != nil && c.target.Generation <= throughGeneration {
-		delete(h.current, runtimeID)
-		c.stop()
+	for _, connections := range []map[uuid.UUID]*Connection{h.current, h.pending} {
+		if c := connections[runtimeID]; c != nil && c.target.Generation <= throughGeneration {
+			delete(connections, runtimeID)
+			c.cancel()
+		}
 	}
 }
 
@@ -79,10 +110,16 @@ func (h *Hub) DisconnectToken(userID, tokenID uuid.UUID) {
 func (h *Hub) disconnect(match func(*Connection) bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	for id, c := range h.current {
-		if match(c) {
-			delete(h.current, id)
-			c.stop()
+	h.disconnectLocked(match)
+}
+
+func (h *Hub) disconnectLocked(match func(*Connection) bool) {
+	for _, connections := range []map[uuid.UUID]*Connection{h.current, h.pending} {
+		for id, c := range connections {
+			if match(c) {
+				delete(connections, id)
+				c.cancel()
+			}
 		}
 	}
 }
@@ -91,10 +128,7 @@ func (h *Hub) Close() {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.closed = true
-	for _, c := range h.current {
-		c.stop()
-	}
-	clear(h.current)
+	h.disconnectLocked(func(*Connection) bool { return true })
 }
 
 func (h *Hub) NotifyTaskAvailable(wsID, runtimeID uuid.UUID) {

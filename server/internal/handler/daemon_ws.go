@@ -59,7 +59,7 @@ func (h *Handler) upgradeDaemon(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer socket.Close()
-	conn := h.DaemonHub.Register(daemonws.Target{
+	conn := h.DaemonHub.Reserve(ctx, daemonws.Target{
 		WorkspaceID: ws.ID, OwnerUserID: member.UserID, RuntimeID: id, Generation: generation,
 	}, token.ID)
 	closePolicy := func() {
@@ -71,19 +71,21 @@ func (h *Handler) upgradeDaemon(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer conn.Release()
-	// Register before this recheck so a concurrent revoke can find the connection.
-	if _, err := h.tokens.GetUsable(ctx, token.TokenHash, h.deps.Now()); err != nil {
+	verification, cancel := context.WithTimeout(conn.Context(), 10*time.Second)
+	defer cancel()
+	if _, err := h.tokens.GetUsable(verification, token.TokenHash, h.deps.Now()); err != nil {
 		closePolicy()
 		return
 	}
 	heartbeat := func(ctx context.Context) error {
 		return h.runtimes.TouchHeartbeat(ctx, ws.ID, member.UserID, id, generation)
 	}
-	if err := heartbeat(ctx); err != nil {
+	if err := heartbeat(verification); err != nil || !conn.Promote(verification) {
 		closePolicy()
 		return
 	}
+	cancel()
 	// Wake a newly connected daemon to claim any backlog over HTTP.
 	h.DaemonHub.NotifyTaskAvailable(ws.ID, id)
-	conn.Serve(ctx, socket, middleware.AuthExpiryFrom(ctx), h.deps.Now, heartbeat)
+	conn.Serve(socket, middleware.AuthExpiryFrom(ctx), h.deps.Now, heartbeat)
 }

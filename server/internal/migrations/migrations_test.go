@@ -311,14 +311,74 @@ func TestRunsMigrateUpDownUp(t *testing.T) {
 		}
 	}
 	check(true)
-	versions, err := migrations.Down(t.Context(), pool, schema.FS, 1)
-	if err != nil || !slices.Equal(versions, []string{"021_runs"}) {
+	versions, err := migrations.Down(t.Context(), pool, schema.FS, 2)
+	if err != nil || !slices.Equal(versions, []string{"022_run_hygiene", "021_runs"}) {
 		t.Fatalf("Down = %v, %v", versions, err)
 	}
 	check(false)
 	versions, err = migrations.Up(t.Context(), pool, schema.FS)
-	if err != nil || !slices.Equal(versions, []string{"021_runs"}) {
+	if err != nil || !slices.Equal(versions, []string{"021_runs", "022_run_hygiene"}) {
 		t.Fatalf("Up = %v, %v", versions, err)
 	}
 	check(true)
+}
+
+func TestRunHygieneMigratesLegacyMessagesAndAcknowledgements(t *testing.T) {
+	pool := testutil.NewDB(t)
+	ctx := t.Context()
+	version := []string{"022_run_hygiene"}
+	down := func() {
+		t.Helper()
+		if got, err := migrations.Down(ctx, pool, schema.FS, 1); err != nil || !slices.Equal(got, version) {
+			t.Fatalf("down = %v, %v", got, err)
+		}
+		var present bool
+		if err := pool.QueryRow(ctx, "SELECT EXISTS (SELECT FROM information_schema.columns WHERE table_name = 'runs' AND column_name = 'acked_seq')").Scan(&present); err != nil || present {
+			t.Fatalf("acked_seq after down = %v, %v", present, err)
+		}
+	}
+	down()
+	cases := []struct {
+		status, kind, want string
+		seqs               []int64
+		ack                int64
+	}{
+		{"failed", "permanent", "run failed (permanent error)", []int64{4, 1, 2}, 2},
+		{"failed", "transient", "run failed (transient error)", []int64{2, 1}, 2},
+		{"failed", "", "run failed", []int64{2, 3}, 0},
+		{"completed", "", "", nil, 0},
+	}
+	for _, tc := range cases {
+		if _, err := pool.Exec(ctx, `
+			WITH legacy AS (
+				INSERT INTO runs (workspace_id, issue_id, agent_id, trigger_kind, triggered_by_type, triggered_by_id,
+					status, failure_kind, failure_message, created_at, updated_at)
+				VALUES (gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), 'assign', 'member', gen_random_uuid(),
+					$1, $2, 'test-only legacy secret', now(), now())
+				RETURNING workspace_id, id
+			)
+			INSERT INTO run_events (workspace_id, run_id, seq, kind, payload, created_at)
+			SELECT workspace_id, id, seq, 'message', '{}', now() FROM legacy CROSS JOIN unnest($3::bigint[]) AS seq`, tc.status, tc.kind, tc.seqs); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for pass := range 2 {
+		if got, err := migrations.Up(ctx, pool, schema.FS); err != nil || !slices.Equal(got, version) {
+			t.Fatalf("up = %v, %v", got, err)
+		}
+		for _, tc := range cases {
+			var message string
+			var ack int64
+			err := pool.QueryRow(ctx, "SELECT failure_message, acked_seq FROM runs WHERE status = $1 AND failure_kind = $2", tc.status, tc.kind).Scan(&message, &ack)
+			if err != nil || message != tc.want || ack != tc.ack {
+				t.Fatalf("%s/%s = %q, %d, %v", tc.status, tc.kind, message, ack, err)
+			}
+		}
+		if got, err := migrations.Up(ctx, pool, schema.FS); err != nil || len(got) != 0 {
+			t.Fatalf("repeat up = %v, %v", got, err)
+		}
+		if pass == 0 {
+			down()
+		}
+	}
 }

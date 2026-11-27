@@ -1,6 +1,7 @@
 package daemonws
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"testing"
@@ -15,8 +16,8 @@ func TestRPCCorrelationTimeoutAndDisconnect(t *testing.T) {
 	h := NewHub()
 	defer h.Close()
 	target := Target{WorkspaceID: uuid.New(), OwnerUserID: uuid.New(), RuntimeID: uuid.New(), Generation: 2}
-	old := h.Register(target, uuid.New())
-	c := h.Register(target, uuid.New())
+	old := activateTestConnection(t, h, target, uuid.New())
+	c := activateTestConnection(t, h, target, uuid.New())
 	for _, wrong := range []Target{
 		{WorkspaceID: uuid.New(), OwnerUserID: target.OwnerUserID, RuntimeID: target.RuntimeID, Generation: 2},
 		{WorkspaceID: target.WorkspaceID, OwnerUserID: uuid.New(), RuntimeID: target.RuntimeID, Generation: 2},
@@ -83,5 +84,45 @@ func TestRPCCorrelationTimeoutAndDisconnect(t *testing.T) {
 		}
 	case <-time.After(time.Second):
 		t.Fatal("disconnect did not wake the waiter")
+	}
+}
+
+func TestRPCLateResponseWhileWaiterIsRegistered(t *testing.T) {
+	h := NewHub()
+	defer h.Close()
+	target := Target{WorkspaceID: uuid.New(), OwnerUserID: uuid.New(), RuntimeID: uuid.New(), Generation: 1}
+	c := activateTestConnection(t, h, target, uuid.New())
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	result := make(chan error, 1)
+	go func() {
+		_, err := h.CallRPC(ctx, target, protocol.RPCBrowseDirs, nil, time.Second)
+		result <- err
+	}()
+	var request protocol.Envelope
+	select {
+	case request = <-c.send:
+	case <-time.After(time.Second):
+		t.Fatal("RPC request did not arrive")
+	}
+	h.mu.Lock()
+	waiter, found := c.pending[request.RequestID]
+	// Advance the delivery deadline independently of the caller's timer to
+	// model delivery between expiry and waiter cleanup.
+	waiter.deadline = time.Now().Add(-time.Nanosecond)
+	c.pending[request.RequestID] = waiter
+	h.mu.Unlock()
+	if !found {
+		t.Fatal("RPC waiter was already cleaned up")
+	}
+	c.deliverRPC(protocol.Envelope{Type: protocol.TypeRPCResponse, RequestID: request.RequestID,
+		Payload: json.RawMessage(`{"ok":true}`)})
+	select {
+	case err := <-result:
+		if !errors.Is(err, ErrRPCTimeout) {
+			t.Fatalf("late RPC response returned %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("expired RPC did not time out")
 	}
 }

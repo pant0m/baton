@@ -9,15 +9,21 @@ SELECT EXISTS (
         AND kind = $4 AND payload = $5
 );
 
--- name: GetRunEventAck :one
-SELECT COALESCE(
-    (SELECT ordinal - 1 FROM (
-        SELECT seq, row_number() OVER (ORDER BY seq) AS ordinal
-        FROM run_events e WHERE e.workspace_id = $1 AND e.run_id = $2
-    ) AS ordered WHERE seq <> ordinal ORDER BY seq LIMIT 1),
-    (SELECT max(e.seq) FROM run_events e WHERE e.workspace_id = $1 AND e.run_id = $2),
-    0
-)::bigint;
+-- name: AdvanceRunEventAck :one
+WITH RECURSIVE contiguous(seq) AS (
+    SELECT sqlc.arg(after_seq)::bigint
+    UNION ALL
+    SELECT next_event.seq FROM contiguous c
+    CROSS JOIN LATERAL (
+        SELECT e.seq FROM run_events e
+        WHERE e.workspace_id = @workspace_id AND e.run_id = @run_id
+            AND e.seq = NULLIF(c.seq, 9223372036854775807) + 1
+        LIMIT 1
+    ) next_event
+)
+UPDATE runs r SET acked_seq = (SELECT max(seq) FROM contiguous)
+WHERE r.workspace_id = @workspace_id AND r.id = @run_id
+RETURNING r.acked_seq;
 
 -- name: ListRunEventsAfter :many
 SELECT seq, kind, payload, created_at FROM run_events

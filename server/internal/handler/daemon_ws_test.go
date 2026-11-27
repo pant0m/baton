@@ -1,9 +1,13 @@
 package handler_test
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -11,7 +15,10 @@ import (
 	"github.com/google/uuid"
 	"github.com/gorilla/websocket"
 
+	"baton/server/internal/config"
+	"baton/server/internal/handler"
 	"baton/server/internal/service"
+	db "baton/server/pkg/db/generated"
 	"baton/server/pkg/protocol"
 )
 
@@ -160,4 +167,79 @@ func TestDaemonWebSocketFencingNotificationsAndRevocation(t *testing.T) {
 		t.Fatalf("revoke PAT status: %d", resp.StatusCode)
 	}
 	expectDaemonClosed(t, conn)
+}
+
+func TestDaemonHandshakeCancellationWhileHeartbeatWaits(t *testing.T) {
+	for _, action := range []string{"revoke candidate PAT", "shut down hub"} {
+		t.Run(action, func(t *testing.T) {
+			f := newIssueFixture(t)
+			first := createAccessToken(t, f.server, f.client, f.csrf, tokenPayload)
+			second := createAccessToken(t, f.server, f.client, f.csrf, tokenPayload)
+			rt := registerTestDaemon(t, f.projectFixture, first.Token, testDaemonRegistration())
+			h := handler.New(handler.Deps{
+				Pool: f.server.Pool, Queries: db.New(f.server.Pool), Now: f.server.Clock.Now, Logger: slog.Default(),
+				Config: config.Config{JWTSecret: []byte("0123456789abcdef0123456789abcdef"),
+					AppURL: url.URL{Scheme: "http", Host: "127.0.0.1:3000"}},
+			})
+			routes := h.Routes()
+			candidateDone := make(chan struct{})
+			httpServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Header.Get("X-Test-Candidate") == "true" {
+					defer close(candidateDone)
+				}
+				routes.ServeHTTP(w, r)
+			}))
+			defer httpServer.Close()
+			defer h.DaemonHub.Close()
+			server := *f.server
+			server.URL = httpServer.URL
+			f.server = &server
+
+			var incumbent *websocket.Conn
+			var readRPC func() (*http.Response, string)
+			var requestID string
+			if action == "revoke candidate PAT" {
+				incumbent = openDaemon(t, f.projectFixture, first.Token, rt)
+				readRPC = startDaemonHTTP(t, f.projectFixture, "POST", "/api/runtimes/"+rt.ID.String()+"/browse-dirs", "{}")
+				requestID, _ = readDaemonRPC(t, incumbent, protocol.RPCBrowseDirs)
+			}
+
+			ctx, stop := context.WithTimeout(t.Context(), 5*time.Second)
+			defer stop()
+			lock, err := f.server.Pool.Begin(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer lock.Rollback(context.Background())
+			var pid int
+			if err := lock.QueryRow(ctx, "SELECT pg_backend_pid() FROM runtimes WHERE workspace_id = $1 AND id = $2 FOR UPDATE", f.ws, rt.ID).Scan(&pid); err != nil {
+				t.Fatal(err)
+			}
+			headers := daemonHeaders(f.projectFixture, second.Token)
+			headers.Set("X-Test-Candidate", "true")
+			candidate, resp, err := websocket.DefaultDialer.DialContext(ctx, daemonURL(f.projectFixture, rt), headers)
+			if err != nil {
+				t.Fatalf("candidate upgrade = %v (%v)", err, resp)
+			}
+			defer candidate.Close()
+			waitForIssueBlocker(t, ctx, f, pid, "name: LockRuntimeForClaim")
+
+			if action == "revoke candidate PAT" {
+				revokeAccessToken(t, f.server, f.client, f.csrf, second.ID)
+			} else {
+				h.DaemonHub.Close()
+			}
+			select {
+			case <-candidateDone:
+			case <-time.After(2 * time.Second):
+				t.Fatal("candidate handler did not return while the runtime lock was held")
+			}
+			expectDaemonClosed(t, candidate)
+			if incumbent != nil {
+				answerDaemonRPC(t, incumbent, requestID, protocol.BrowseDirsResponse{CurrentPath: "/incumbent"})
+				resp, body := readRPC()
+				issueField(t, projectFields(t, resp, body, 200), "current_path", `"/incumbent"`)
+			}
+		})
+	}
 }

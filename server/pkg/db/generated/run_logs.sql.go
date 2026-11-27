@@ -13,27 +13,34 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-const getRunEventAck = `-- name: GetRunEventAck :one
-SELECT COALESCE(
-    (SELECT ordinal - 1 FROM (
-        SELECT seq, row_number() OVER (ORDER BY seq) AS ordinal
-        FROM run_events e WHERE e.workspace_id = $1 AND e.run_id = $2
-    ) AS ordered WHERE seq <> ordinal ORDER BY seq LIMIT 1),
-    (SELECT max(e.seq) FROM run_events e WHERE e.workspace_id = $1 AND e.run_id = $2),
-    0
-)::bigint
+const advanceRunEventAck = `-- name: AdvanceRunEventAck :one
+WITH RECURSIVE contiguous(seq) AS (
+    SELECT $3::bigint
+    UNION ALL
+    SELECT next_event.seq FROM contiguous c
+    CROSS JOIN LATERAL (
+        SELECT e.seq FROM run_events e
+        WHERE e.workspace_id = $1 AND e.run_id = $2
+            AND e.seq = NULLIF(c.seq, 9223372036854775807) + 1
+        LIMIT 1
+    ) next_event
+)
+UPDATE runs r SET acked_seq = (SELECT max(seq) FROM contiguous)
+WHERE r.workspace_id = $1 AND r.id = $2
+RETURNING r.acked_seq
 `
 
-type GetRunEventAckParams struct {
+type AdvanceRunEventAckParams struct {
 	WorkspaceID uuid.UUID `json:"workspace_id"`
 	RunID       uuid.UUID `json:"run_id"`
+	AfterSeq    int64     `json:"after_seq"`
 }
 
-func (q *Queries) GetRunEventAck(ctx context.Context, arg GetRunEventAckParams) (int64, error) {
-	row := q.db.QueryRow(ctx, getRunEventAck, arg.WorkspaceID, arg.RunID)
-	var column_1 int64
-	err := row.Scan(&column_1)
-	return column_1, err
+func (q *Queries) AdvanceRunEventAck(ctx context.Context, arg AdvanceRunEventAckParams) (int64, error) {
+	row := q.db.QueryRow(ctx, advanceRunEventAck, arg.WorkspaceID, arg.RunID, arg.AfterSeq)
+	var acked_seq int64
+	err := row.Scan(&acked_seq)
+	return acked_seq, err
 }
 
 const insertRunEvent = `-- name: InsertRunEvent :execrows

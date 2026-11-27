@@ -264,6 +264,7 @@ type Run struct {
 	LastHeartbeatAt pgtype.Timestamptz `json:"last_heartbeat_at"`
 	CreatedAt       time.Time          `json:"created_at"`
 	UpdatedAt       time.Time          `json:"updated_at"`
+	AckedSeq        int64              `json:"acked_seq"`
 }
 
 type RunEvent struct {

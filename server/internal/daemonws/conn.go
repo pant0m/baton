@@ -3,7 +3,6 @@ package daemonws
 import (
 	"context"
 	"encoding/json"
-	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -13,33 +12,28 @@ import (
 )
 
 const (
-	readLimit   = 16 << 20
+	readLimit   = 64 << 20
 	idleTimeout = 60 * time.Second
 	writeLimit  = 5 * time.Second
 )
 
 type Connection struct {
-	id      uuid.UUID
 	target  Target
 	tokenID uuid.UUID
 	hub     *Hub
+	ctx     context.Context
+	cancel  context.CancelFunc
 	send    chan protocol.Envelope
-	done    chan struct{}
-	once    sync.Once
-	pending map[string]chan protocol.RPCResponsePayload // guarded by hub.mu
+	pending map[string]rpcWaiter // guarded by hub.mu
 }
 
-func (c *Connection) Release() {
-	c.hub.Unregister(c.target.RuntimeID, c.id)
-}
-
-func (c *Connection) stop() {
-	c.once.Do(func() { close(c.done) })
+func (c *Connection) Context() context.Context {
+	return c.ctx
 }
 
 func (c *Connection) enqueue(frame protocol.Envelope) bool {
 	select {
-	case <-c.done:
+	case <-c.ctx.Done():
 		return false
 	default:
 	}
@@ -53,27 +47,28 @@ func (c *Connection) enqueue(frame protocol.Envelope) bool {
 }
 
 // Serve owns the socket. The writer closes it to unblock the reader on shutdown.
-func (c *Connection) Serve(ctx context.Context, socket *websocket.Conn, expires time.Time, now func() time.Time, heartbeat func(context.Context) error) {
-	ctx, cancel := context.WithCancel(ctx)
+func (c *Connection) Serve(socket *websocket.Conn, expires time.Time, now func() time.Time, heartbeat func(context.Context) error) {
+	c.serve(socket, expires, now, heartbeat, idleTimeout)
+}
+
+func (c *Connection) serve(socket *websocket.Conn, expires time.Time, now func() time.Time, heartbeat func(context.Context) error, timeout time.Duration) {
 	writerDone := make(chan struct{})
 	go func() {
 		defer close(writerDone)
-		defer cancel()
 		defer socket.Close()
 		defer c.Release()
-		c.write(ctx, socket, expires, now)
+		c.write(socket, expires, now)
 	}()
 	defer func() {
 		c.Release()
-		cancel()
 		<-writerDone
 	}()
 
 	socket.SetReadLimit(readLimit)
-	for ctx.Err() == nil {
-		if err := socket.SetReadDeadline(time.Now().Add(idleTimeout)); err != nil {
-			return
-		}
+	if err := socket.SetReadDeadline(time.Now().Add(timeout)); err != nil {
+		return
+	}
+	for c.ctx.Err() == nil {
 		var frame protocol.Envelope
 		if err := socket.ReadJSON(&frame); err != nil {
 			return
@@ -88,7 +83,10 @@ func (c *Connection) Serve(ctx context.Context, socket *websocket.Conn, expires 
 			var payload protocol.HeartbeatPayload
 			if err := json.Unmarshal(frame.Payload, &payload); err != nil ||
 				payload.RuntimeID != c.target.RuntimeID || payload.Generation != c.target.Generation ||
-				heartbeat(ctx) != nil {
+				heartbeat(c.ctx) != nil {
+				return
+			}
+			if err := socket.SetReadDeadline(time.Now().Add(timeout)); err != nil {
 				return
 			}
 			if !c.enqueue(message(protocol.TypeHeartbeatAck, protocol.HeartbeatAckPayload{ServerTime: now(), Online: true})) {
@@ -98,7 +96,7 @@ func (c *Connection) Serve(ctx context.Context, socket *websocket.Conn, expires 
 	}
 }
 
-func (c *Connection) write(ctx context.Context, socket *websocket.Conn, expires time.Time, now func() time.Time) {
+func (c *Connection) write(socket *websocket.Conn, expires time.Time, now func() time.Time) {
 	var expired <-chan time.Time
 	if !expires.IsZero() {
 		timer := time.NewTimer(expires.Sub(now()))
@@ -111,15 +109,13 @@ func (c *Connection) write(ctx context.Context, socket *websocket.Conn, expires 
 	}()
 	for {
 		select {
-		case <-c.done:
-			return
-		case <-ctx.Done():
+		case <-c.ctx.Done():
 			return
 		case <-expired:
 			return
 		case frame := <-c.send:
 			select {
-			case <-c.done:
+			case <-c.ctx.Done():
 				return
 			default:
 			}

@@ -43,7 +43,7 @@ const claimRun = `-- name: ClaimRun :one
 UPDATE runs SET status = 'claimed', runtime_id = $3, generation = $4,
     claimed_at = $5, last_heartbeat_at = $5, updated_at = $5
 WHERE workspace_id = $1 AND id = $2
-RETURNING id, workspace_id, issue_id, agent_id, runtime_id, trigger_kind, triggered_by_type, triggered_by_id, status, attempt, retry_of_run_id, generation, failure_kind, failure_message, session_id, claimed_at, started_at, finished_at, last_heartbeat_at, created_at, updated_at
+RETURNING id, workspace_id, issue_id, agent_id, runtime_id, trigger_kind, triggered_by_type, triggered_by_id, status, attempt, retry_of_run_id, generation, failure_kind, failure_message, session_id, claimed_at, started_at, finished_at, last_heartbeat_at, created_at, updated_at, acked_seq
 `
 
 type ClaimRunParams struct {
@@ -85,6 +85,7 @@ func (q *Queries) ClaimRun(ctx context.Context, arg ClaimRunParams) (Run, error)
 		&i.LastHeartbeatAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.AckedSeq,
 	)
 	return i, err
 }
@@ -128,7 +129,7 @@ INSERT INTO runs (
     workspace_id, issue_id, agent_id, runtime_id, trigger_kind, triggered_by_type, triggered_by_id,
     status, attempt, retry_of_run_id, created_at, updated_at
 ) VALUES ($1, $2, $3, $4, $5, $6, $7, 'queued', $8, $9, $10, $10)
-RETURNING id, workspace_id, issue_id, agent_id, runtime_id, trigger_kind, triggered_by_type, triggered_by_id, status, attempt, retry_of_run_id, generation, failure_kind, failure_message, session_id, claimed_at, started_at, finished_at, last_heartbeat_at, created_at, updated_at
+RETURNING id, workspace_id, issue_id, agent_id, runtime_id, trigger_kind, triggered_by_type, triggered_by_id, status, attempt, retry_of_run_id, generation, failure_kind, failure_message, session_id, claimed_at, started_at, finished_at, last_heartbeat_at, created_at, updated_at, acked_seq
 `
 
 type EnqueueRunParams struct {
@@ -180,6 +181,7 @@ func (q *Queries) EnqueueRun(ctx context.Context, arg EnqueueRunParams) (Run, er
 		&i.LastHeartbeatAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.AckedSeq,
 	)
 	return i, err
 }
@@ -255,7 +257,7 @@ func (q *Queries) GetIssueColumnTopPosition(ctx context.Context, arg GetIssueCol
 }
 
 const getRun = `-- name: GetRun :one
-SELECT id, workspace_id, issue_id, agent_id, runtime_id, trigger_kind, triggered_by_type, triggered_by_id, status, attempt, retry_of_run_id, generation, failure_kind, failure_message, session_id, claimed_at, started_at, finished_at, last_heartbeat_at, created_at, updated_at FROM runs WHERE workspace_id = $1 AND id = $2
+SELECT id, workspace_id, issue_id, agent_id, runtime_id, trigger_kind, triggered_by_type, triggered_by_id, status, attempt, retry_of_run_id, generation, failure_kind, failure_message, session_id, claimed_at, started_at, finished_at, last_heartbeat_at, created_at, updated_at, acked_seq FROM runs WHERE workspace_id = $1 AND id = $2
 `
 
 type GetRunParams struct {
@@ -288,6 +290,7 @@ func (q *Queries) GetRun(ctx context.Context, arg GetRunParams) (Run, error) {
 		&i.LastHeartbeatAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.AckedSeq,
 	)
 	return i, err
 }
@@ -521,7 +524,7 @@ func (q *Queries) ListRunProjectResources(ctx context.Context, arg ListRunProjec
 }
 
 const listRuns = `-- name: ListRuns :many
-SELECT id, workspace_id, issue_id, agent_id, runtime_id, trigger_kind, triggered_by_type, triggered_by_id, status, attempt, retry_of_run_id, generation, failure_kind, failure_message, session_id, claimed_at, started_at, finished_at, last_heartbeat_at, created_at, updated_at FROM runs
+SELECT id, workspace_id, issue_id, agent_id, runtime_id, trigger_kind, triggered_by_type, triggered_by_id, status, attempt, retry_of_run_id, generation, failure_kind, failure_message, session_id, claimed_at, started_at, finished_at, last_heartbeat_at, created_at, updated_at, acked_seq FROM runs
 WHERE workspace_id = $1
     AND ($2::uuid IS NULL OR issue_id = $2)
     AND ($3::uuid IS NULL OR agent_id = $3)
@@ -582,6 +585,7 @@ func (q *Queries) ListRuns(ctx context.Context, arg ListRunsParams) ([]Run, erro
 			&i.LastHeartbeatAt,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.AckedSeq,
 		); err != nil {
 			return nil, err
 		}
@@ -664,7 +668,7 @@ func (q *Queries) LockAgentForRun(ctx context.Context, arg LockAgentForRunParams
 }
 
 const lockQueuedRun = `-- name: LockQueuedRun :one
-SELECT id, workspace_id, issue_id, agent_id, runtime_id, trigger_kind, triggered_by_type, triggered_by_id, status, attempt, retry_of_run_id, generation, failure_kind, failure_message, session_id, claimed_at, started_at, finished_at, last_heartbeat_at, created_at, updated_at FROM runs WHERE workspace_id = $1 AND id = $2 AND status = 'queued'
+SELECT id, workspace_id, issue_id, agent_id, runtime_id, trigger_kind, triggered_by_type, triggered_by_id, status, attempt, retry_of_run_id, generation, failure_kind, failure_message, session_id, claimed_at, started_at, finished_at, last_heartbeat_at, created_at, updated_at, acked_seq FROM runs WHERE workspace_id = $1 AND id = $2 AND status = 'queued'
 FOR UPDATE SKIP LOCKED
 `
 
@@ -698,12 +702,13 @@ func (q *Queries) LockQueuedRun(ctx context.Context, arg LockQueuedRunParams) (R
 		&i.LastHeartbeatAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.AckedSeq,
 	)
 	return i, err
 }
 
 const lockRun = `-- name: LockRun :one
-SELECT id, workspace_id, issue_id, agent_id, runtime_id, trigger_kind, triggered_by_type, triggered_by_id, status, attempt, retry_of_run_id, generation, failure_kind, failure_message, session_id, claimed_at, started_at, finished_at, last_heartbeat_at, created_at, updated_at FROM runs WHERE workspace_id = $1 AND id = $2 FOR UPDATE
+SELECT id, workspace_id, issue_id, agent_id, runtime_id, trigger_kind, triggered_by_type, triggered_by_id, status, attempt, retry_of_run_id, generation, failure_kind, failure_message, session_id, claimed_at, started_at, finished_at, last_heartbeat_at, created_at, updated_at, acked_seq FROM runs WHERE workspace_id = $1 AND id = $2 FOR UPDATE
 `
 
 type LockRunParams struct {
@@ -736,6 +741,7 @@ func (q *Queries) LockRun(ctx context.Context, arg LockRunParams) (Run, error) {
 		&i.LastHeartbeatAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.AckedSeq,
 	)
 	return i, err
 }
@@ -757,7 +763,7 @@ func (q *Queries) LockRunStatusForShare(ctx context.Context, arg LockRunStatusFo
 }
 
 const lockUnfinishedAgentRuns = `-- name: LockUnfinishedAgentRuns :many
-SELECT id, workspace_id, issue_id, agent_id, runtime_id, trigger_kind, triggered_by_type, triggered_by_id, status, attempt, retry_of_run_id, generation, failure_kind, failure_message, session_id, claimed_at, started_at, finished_at, last_heartbeat_at, created_at, updated_at FROM runs WHERE workspace_id = $1 AND agent_id = $2 AND status IN ('queued', 'claimed', 'running')
+SELECT id, workspace_id, issue_id, agent_id, runtime_id, trigger_kind, triggered_by_type, triggered_by_id, status, attempt, retry_of_run_id, generation, failure_kind, failure_message, session_id, claimed_at, started_at, finished_at, last_heartbeat_at, created_at, updated_at, acked_seq FROM runs WHERE workspace_id = $1 AND agent_id = $2 AND status IN ('queued', 'claimed', 'running')
 ORDER BY id FOR UPDATE
 `
 
@@ -797,6 +803,7 @@ func (q *Queries) LockUnfinishedAgentRuns(ctx context.Context, arg LockUnfinishe
 			&i.LastHeartbeatAt,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.AckedSeq,
 		); err != nil {
 			return nil, err
 		}
@@ -809,7 +816,7 @@ func (q *Queries) LockUnfinishedAgentRuns(ctx context.Context, arg LockUnfinishe
 }
 
 const lockUnfinishedIssueRuns = `-- name: LockUnfinishedIssueRuns :many
-SELECT id, workspace_id, issue_id, agent_id, runtime_id, trigger_kind, triggered_by_type, triggered_by_id, status, attempt, retry_of_run_id, generation, failure_kind, failure_message, session_id, claimed_at, started_at, finished_at, last_heartbeat_at, created_at, updated_at FROM runs WHERE workspace_id = $1 AND issue_id = $2 AND status IN ('queued', 'claimed', 'running')
+SELECT id, workspace_id, issue_id, agent_id, runtime_id, trigger_kind, triggered_by_type, triggered_by_id, status, attempt, retry_of_run_id, generation, failure_kind, failure_message, session_id, claimed_at, started_at, finished_at, last_heartbeat_at, created_at, updated_at, acked_seq FROM runs WHERE workspace_id = $1 AND issue_id = $2 AND status IN ('queued', 'claimed', 'running')
 ORDER BY id FOR UPDATE
 `
 
@@ -849,6 +856,7 @@ func (q *Queries) LockUnfinishedIssueRuns(ctx context.Context, arg LockUnfinishe
 			&i.LastHeartbeatAt,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.AckedSeq,
 		); err != nil {
 			return nil, err
 		}
@@ -864,7 +872,7 @@ const requeueUndeliveredRun = `-- name: RequeueUndeliveredRun :one
 UPDATE runs SET status = 'queued', generation = 0,
     claimed_at = NULL, last_heartbeat_at = NULL, updated_at = $3
 WHERE workspace_id = $1 AND id = $2
-RETURNING id, workspace_id, issue_id, agent_id, runtime_id, trigger_kind, triggered_by_type, triggered_by_id, status, attempt, retry_of_run_id, generation, failure_kind, failure_message, session_id, claimed_at, started_at, finished_at, last_heartbeat_at, created_at, updated_at
+RETURNING id, workspace_id, issue_id, agent_id, runtime_id, trigger_kind, triggered_by_type, triggered_by_id, status, attempt, retry_of_run_id, generation, failure_kind, failure_message, session_id, claimed_at, started_at, finished_at, last_heartbeat_at, created_at, updated_at, acked_seq
 `
 
 type RequeueUndeliveredRunParams struct {
@@ -898,6 +906,7 @@ func (q *Queries) RequeueUndeliveredRun(ctx context.Context, arg RequeueUndelive
 		&i.LastHeartbeatAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.AckedSeq,
 	)
 	return i, err
 }
@@ -942,7 +951,7 @@ const setRunTerminal = `-- name: SetRunTerminal :one
 UPDATE runs SET status = $3, failure_kind = $4, failure_message = $5,
     session_id = $6, finished_at = $7, updated_at = $7
 WHERE workspace_id = $1 AND id = $2
-RETURNING id, workspace_id, issue_id, agent_id, runtime_id, trigger_kind, triggered_by_type, triggered_by_id, status, attempt, retry_of_run_id, generation, failure_kind, failure_message, session_id, claimed_at, started_at, finished_at, last_heartbeat_at, created_at, updated_at
+RETURNING id, workspace_id, issue_id, agent_id, runtime_id, trigger_kind, triggered_by_type, triggered_by_id, status, attempt, retry_of_run_id, generation, failure_kind, failure_message, session_id, claimed_at, started_at, finished_at, last_heartbeat_at, created_at, updated_at, acked_seq
 `
 
 type SetRunTerminalParams struct {
@@ -988,6 +997,7 @@ func (q *Queries) SetRunTerminal(ctx context.Context, arg SetRunTerminalParams) 
 		&i.LastHeartbeatAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.AckedSeq,
 	)
 	return i, err
 }
@@ -996,7 +1006,7 @@ const startRun = `-- name: StartRun :one
 UPDATE runs SET status = 'running', started_at = $3,
     last_heartbeat_at = $3, updated_at = $3
 WHERE workspace_id = $1 AND id = $2
-RETURNING id, workspace_id, issue_id, agent_id, runtime_id, trigger_kind, triggered_by_type, triggered_by_id, status, attempt, retry_of_run_id, generation, failure_kind, failure_message, session_id, claimed_at, started_at, finished_at, last_heartbeat_at, created_at, updated_at
+RETURNING id, workspace_id, issue_id, agent_id, runtime_id, trigger_kind, triggered_by_type, triggered_by_id, status, attempt, retry_of_run_id, generation, failure_kind, failure_message, session_id, claimed_at, started_at, finished_at, last_heartbeat_at, created_at, updated_at, acked_seq
 `
 
 type StartRunParams struct {
@@ -1030,6 +1040,7 @@ func (q *Queries) StartRun(ctx context.Context, arg StartRunParams) (Run, error)
 		&i.LastHeartbeatAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.AckedSeq,
 	)
 	return i, err
 }

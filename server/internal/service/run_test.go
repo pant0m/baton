@@ -409,3 +409,82 @@ func TestClaimBundleCancellationRequeuesAndRevokes(t *testing.T) {
 		t.Fatalf("old token accepted after reclaim: %v", err)
 	}
 }
+
+type runClaimObserver func(service.Event)
+
+func (observe runClaimObserver) Publish(event service.Event) { observe(event) }
+
+func TestClaimCompensationLeavesReplacedGenerationForRecovery(t *testing.T) {
+	for _, ordering := range []string{"compensation first", "recovery first"} {
+		t.Run(ordering, func(t *testing.T) {
+			f := newRunFixture(t)
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			issue := f.createRunIssue(t, "in_progress")
+			id := f.seedRun(t, issue.ID)
+			// The last attempt must fail and roll the issue back.
+			if _, err := f.pool.Exec(ctx, "UPDATE runs SET attempt=2 WHERE workspace_id=$1 AND id=$2", f.ws, id); err != nil {
+				t.Fatal(err)
+			}
+			claimed := make(chan struct{})
+			resume := make(chan struct{})
+			f.runs.SetPublisher(runClaimObserver(func(event service.Event) {
+				if row, ok := event.Value.(service.RunChanged); ok && row.ID == id && row.Status == "claimed" {
+					close(claimed)
+					select {
+					case <-resume:
+					case <-ctx.Done():
+					}
+				}
+			}))
+			result := f.claimAsync(ctx)
+			select {
+			case <-claimed:
+			case <-ctx.Done():
+				t.Fatal("phase one did not commit the claim")
+			}
+			in := runtimeInput()
+			in.ExpectedGeneration = &f.claim.Generation
+			runtimes := service.NewRuntimeService(f.pool, f.q, statusClock)
+			if _, err := runtimes.Register(ctx, f.ws, f.owner, in); err != nil {
+				t.Fatal(err)
+			}
+			recoverRun := func() {
+				t.Helper()
+				out, err := f.runs.RecoverOrphanRun(ctx, f.ws, id, f.claim.Generation, 3*time.Minute)
+				if err != nil || out.Status != "failed" || out.RetryRunID != nil {
+					t.Fatalf("recovery = %+v, %v", out, err)
+				}
+			}
+			if ordering == "recovery first" {
+				recoverRun()
+			}
+			close(resume)
+			got := <-result
+			if ordering == "compensation first" {
+				if got.bundle != nil || !errors.Is(got.err, service.ErrStaleGeneration) {
+					t.Fatalf("claim result = %+v", got)
+				}
+				row, err := f.runs.Get(ctx, f.ws, id)
+				if err != nil || row.Status != "claimed" || row.Generation != f.claim.Generation {
+					t.Fatalf("claim before recovery = %+v, %v", row, err)
+				}
+				recoverRun()
+			} else if got.bundle != nil || got.err != nil {
+				t.Fatalf("recovered claim result = %+v", got)
+			}
+			row, err := f.runs.Get(ctx, f.ws, id)
+			if err != nil || row.Status != "failed" || row.FailureMessage != "run failed (runtime generation replaced)" {
+				t.Fatalf("recovered run = %+v, %v", row, err)
+			}
+			current, err := f.q.GetIssue(ctx, db.GetIssueParams{WorkspaceID: f.ws, ID: issue.ID})
+			if err != nil || current.StatusKey != "todo" {
+				t.Fatalf("restored issue status = %q, %v", current.StatusKey, err)
+			}
+			var revoked bool
+			if err := f.pool.QueryRow(ctx, "SELECT revoked_at IS NOT NULL FROM run_tokens WHERE workspace_id=$1 AND run_id=$2", f.ws, id).Scan(&revoked); err != nil || !revoked {
+				t.Fatalf("token revoked = %t, %v", revoked, err)
+			}
+		})
+	}
+}

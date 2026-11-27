@@ -82,6 +82,10 @@ func TestRunEventAcknowledgementReplayAndPaging(t *testing.T) {
 			t.Fatalf("invalid batch returned %v", err)
 		}
 	}
+	stored, err := f.runs.Get(ctx, f.ws, run)
+	if err != nil || stored.AckedSeq != 3 {
+		t.Fatalf("stored watermark = %d, %v", stored.AckedSeq, err)
+	}
 	if _, err := f.runs.ListEvents(ctx, uuid.New(), run, 0, 200); !errors.Is(err, service.ErrRunNotFound) {
 		t.Fatalf("cross-workspace event read = %v", err)
 	}

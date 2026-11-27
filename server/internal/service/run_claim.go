@@ -61,7 +61,7 @@ func (s *RunService) Claim(ctx context.Context, wsID, ownerUserID uuid.UUID, req
 			return nil, nil
 		}
 		if err != nil {
-			// A failed snapshot must release the claim even if the request disconnected.
+			// An undelivered claim needs compensation even if the request disconnected.
 			recovery, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 			defer cancel()
 			requeueErr := s.requeueUndeliveredRun(recovery, actor, claim)
@@ -140,6 +140,17 @@ func (s *RunService) requeueUndeliveredRun(ctx context.Context, actor Actor, cla
 	var requeued db.Run
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
+		runtime, err := q.LockRuntimeForRun(ctx, db.LockRuntimeForRunParams{WorkspaceID: claim.WorkspaceID, ID: claim.RuntimeID.Bytes})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("lock runtime for claim compensation: %w", err)
+		}
+		// Generation replacement already owns recovery of this attempt.
+		if runtime.Generation != claim.Generation {
+			return nil
+		}
 		row, err := q.LockRun(ctx, db.LockRunParams{WorkspaceID: claim.WorkspaceID, ID: claim.ID})
 		if err != nil {
 			return runLookupError(err)

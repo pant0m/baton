@@ -17,6 +17,11 @@ var (
 	ErrRPCTimeout     = errors.New("daemon RPC timed out")
 )
 
+type rpcWaiter struct {
+	response chan protocol.RPCResponsePayload
+	deadline time.Time
+}
+
 func (h *Hub) CallRPC(ctx context.Context, target Target, method string, params json.RawMessage, timeout time.Duration) (protocol.RPCResponsePayload, error) {
 	var zero protocol.RPCResponsePayload
 	payload, err := json.Marshal(protocol.RPCRequestPayload{Method: method, Params: params})
@@ -26,7 +31,8 @@ func (h *Hub) CallRPC(ctx context.Context, target Target, method string, params 
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	requestID := uuid.NewString()
-	waiter := make(chan protocol.RPCResponsePayload, 1)
+	response := make(chan protocol.RPCResponsePayload, 1)
+	deadline, _ := ctx.Deadline()
 
 	h.mu.Lock()
 	c := h.current[target.RuntimeID]
@@ -35,9 +41,9 @@ func (h *Hub) CallRPC(ctx context.Context, target Target, method string, params 
 		return zero, ErrRuntimeOffline
 	}
 	if c.pending == nil {
-		c.pending = make(map[string]chan protocol.RPCResponsePayload)
+		c.pending = make(map[string]rpcWaiter)
 	}
-	c.pending[requestID] = waiter
+	c.pending[requestID] = rpcWaiter{response: response, deadline: deadline}
 	h.mu.Unlock()
 	defer func() {
 		h.mu.Lock()
@@ -49,9 +55,9 @@ func (h *Hub) CallRPC(ctx context.Context, target Target, method string, params 
 		return zero, ErrRuntimeOffline
 	}
 	select {
-	case response := <-waiter:
-		return response, nil
-	case <-c.done:
+	case reply := <-response:
+		return reply, nil
+	case <-c.ctx.Done():
 		return zero, ErrRuntimeOffline
 	case <-ctx.Done():
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
@@ -72,8 +78,10 @@ func (c *Connection) deliverRPC(frame protocol.Envelope) {
 	if h.current[c.target.RuntimeID] != c {
 		return
 	}
-	if waiter := c.pending[frame.RequestID]; waiter != nil {
+	if waiter, ok := c.pending[frame.RequestID]; ok {
 		delete(c.pending, frame.RequestID)
-		waiter <- response
+		if time.Now().Before(waiter.deadline) {
+			waiter.response <- response
+		}
 	}
 }

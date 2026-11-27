@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -63,7 +64,7 @@ func (s *RunService) IngestEvents(ctx context.Context, wsID, owner, runID uuid.U
 
 	inserted := make([]int64, 0, len(req.Events))
 	var ack int64
-	err := s.withActiveDaemonRun(ctx, wsID, owner, runID, req.RuntimeID, req.Generation, func(q *db.Queries, _ db.Run) error {
+	err := s.withActiveDaemonRun(ctx, wsID, owner, runID, req.RuntimeID, req.Generation, func(q *db.Queries, run db.Run) error {
 		now := s.now()
 		for _, event := range req.Events {
 			created := event.CreatedAt
@@ -94,10 +95,15 @@ func (s *RunService) IngestEvents(ctx context.Context, wsID, owner, runID uuid.U
 				return ErrEventSequenceConflict
 			}
 		}
-		var err error
-		ack, err = q.GetRunEventAck(ctx, db.GetRunEventAckParams{WorkspaceID: wsID, RunID: runID})
-		if err != nil {
-			return fmt.Errorf("find contiguous run event acknowledgement: %w", err)
+		ack = run.AckedSeq
+		if slices.Contains(inserted, ack+1) {
+			var err error
+			ack, err = q.AdvanceRunEventAck(ctx, db.AdvanceRunEventAckParams{
+				WorkspaceID: wsID, RunID: runID, AfterSeq: ack,
+			})
+			if err != nil {
+				return fmt.Errorf("advance contiguous run event acknowledgement: %w", err)
+			}
 		}
 		return nil
 	})

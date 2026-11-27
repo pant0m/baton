@@ -192,12 +192,20 @@ func TestDaemonRPCImportReusesSkillPoliciesAndValidation(t *testing.T) {
 	const manifest = "---\nname: large\ndescription: Large file\n---\n"
 	bad.Name, bad.Description, bad.Content = "large", "Large file", manifest+strings.Repeat("a", (1<<20)-len(manifest))
 	bad.Files = nil
+	const htmlLine = "<p>A & B</p>\n"
+	html := strings.Repeat(htmlLine, (1<<20)/len(htmlLine)) + strings.Repeat(" ", (1<<20)%len(htmlLine))
+	// The angle brackets and ampersands push the wire message beyond 16 MiB.
 	for i := range 8 {
-		bad.Files = append(bad.Files, protocol.SkillFileBundle{RelPath: fmt.Sprintf("part-%d.md", i), Content: strings.Repeat("a", 1<<20)})
+		bad.Files = append(bad.Files, protocol.SkillFileBundle{RelPath: fmt.Sprintf("part-%d.html", i), Content: html})
 	}
 	resp, body = importSkill("", bad)
 	if resp.StatusCode != 201 || !strings.Contains(body, `"action":"created"`) {
 		t.Fatalf("9 MiB runtime skill import returned %d", resp.StatusCode)
+	}
+	resp, body = importSkill("skip", skill)
+	issueField(t, projectFields(t, resp, body, 200), "action", `"skipped"`)
+	for i := range bad.Files {
+		bad.Files[i].Content = bad.Content
 	}
 	bad.Files = append(bad.Files, protocol.SkillFileBundle{RelPath: "overflow.md", Content: "x"})
 	resp, body = importSkill("overwrite", bad)
@@ -256,9 +264,17 @@ func TestDaemonRPCGenerateFiltersSkillSuggestions(t *testing.T) {
 	issueField(t, data, "description", `"Review"`)
 	issueField(t, data, "instructions", `"Find errors"`)
 
-	get = startDaemonHTTP(t, admin, "POST", path, genBody("draft"))
-	id, _ = readDaemonRPC(t, conn, protocol.RPCGenerateAgent)
-	answerDaemonRPC(t, conn, id, protocol.GenerateAgentResponse{Name: strings.Repeat("你", 101)})
-	resp, body = get()
-	assertStatusError(t, resp, body, 502, "invalid_daemon_response", "")
+	for _, draft := range []protocol.GenerateAgentResponse{
+		{Name: strings.Repeat("你", 81)},
+		{Name: "Reviewer\tAgent"},
+		{Name: "Reviewer\n"},
+		{Name: "Reviewer", Description: "Review\x00"},
+		{Name: "Reviewer", Instructions: "Find\x00 errors"},
+	} {
+		get = startDaemonHTTP(t, admin, "POST", path, genBody("draft"))
+		id, _ = readDaemonRPC(t, conn, protocol.RPCGenerateAgent)
+		answerDaemonRPC(t, conn, id, draft)
+		resp, body = get()
+		assertStatusError(t, resp, body, 502, "invalid_daemon_response", "")
+	}
 }
