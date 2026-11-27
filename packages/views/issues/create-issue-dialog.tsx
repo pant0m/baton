@@ -2,9 +2,9 @@ import {
   ApiError, applicableSteps, handoffTarget, useCreateIssueMutation, type CreateIssueInput, type Member, type ProjectListItem, type Workflow,
 } from "@baton/core";
 import { Button, Callout, Dialog, DialogBody, DialogFooter, DialogForm, Field, Input, Select, Textarea } from "@baton/ui";
-import { useState, type FormEvent } from "react";
+import { useState, type FormEvent, type ReactNode } from "react";
 import { LoadFeedback } from "../settings/settings-controls";
-import { ActorOptions, isSquadSelectable, selectableActor, useWorkspaceAgents, useWorkspaceSquads } from "../agents/actor-options";
+import { actorOption, ActorOptions, isSquadSelectable, selectableActor, useWorkspaceAgents, useWorkspaceSquads } from "../agents/actor-options";
 import { errorMessage } from "../error-message";
 import { format, t } from "../i18n";
 import { useWorkspace } from "../layout/workspace-guard";
@@ -12,14 +12,18 @@ import { useApi } from "../platform/api-context";
 import { issuePriorityLabel, priorities } from "./issue-priority";
 import { actorLabel, memberName } from "./issue-display";
 
-export function CreateIssueDialog({ initialProjectId, fixedProject, projects, workflows, members, membersTruncated, statusName, onClose }: {
+export function CreateIssueDialog({
+  initialProjectId, fixedProject, initialAssignee, projects, workflows, members, membersTruncated, statusName, lookupFeedback, onClose,
+}: {
   initialProjectId?: string;
   fixedProject?: ProjectListItem;
+  initialAssignee?: NonNullable<CreateIssueInput["assignee"]>;
   projects: readonly ProjectListItem[];
   workflows?: readonly Workflow[];
   members?: readonly Member[];
   membersTruncated?: boolean;
   statusName: (key: string) => string;
+  lookupFeedback?: ReactNode;
   onClose: () => void;
 }) {
   const api = useApi();
@@ -33,7 +37,7 @@ export function CreateIssueDialog({ initialProjectId, fixedProject, projects, wo
   const squadQuery = useWorkspaceSquads();
   const agents = agentQuery.data?.agents;
   const squads = squadQuery.data?.squads;
-  const [assigneeValue, setAssigneeValue] = useState("");
+  const [assigneeValue, setAssigneeValue] = useState(() => actorOption(initialAssignee ?? null));
   const [parent, setParent] = useState("");
   const [description, setDescription] = useState("");
   const [busy, setBusy] = useState(false);
@@ -125,6 +129,7 @@ export function CreateIssueDialog({ initialProjectId, fixedProject, projects, wo
             <ActorOptions members={members} agents={agents} squads={squads} />
           </Select>}</Field>
         </div>
+        {lookupFeedback}
         {(agentQuery.isError || squadQuery.isError) && <LoadFeedback queries={[agentQuery, squadQuery]} />}
         <div aria-live="polite">
           {handler && <p className="text-caption text-muted">{format(t("issueHandoffCreate"), { member: members ? memberName(handler.id, members, membersTruncated) : t("issueConfiguredHandler") })}</p>}

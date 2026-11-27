@@ -4,7 +4,10 @@ import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import type { ReactNode } from "react";
 import { expect, test, vi } from "vitest";
 import { format, t } from "../i18n";
-import { failure, mountSettings } from "../settings/settings-test-support";
+import { tChats } from "../i18n/zh-chats";
+import { tCollab } from "../i18n/zh-collab";
+import { issue, project } from "../issues/issue-test-support";
+import { failure, library, mountSettings, step, workflow } from "../settings/settings-test-support";
 import { click, fill, workspace } from "../test-support";
 import { AgentDetailPage } from "./agent-detail-page";
 import { AgentsPage } from "./agents-page";
@@ -49,6 +52,7 @@ function mountAgents(children: ReactNode,
       case agentsPath: return Response.json({ agents: [agent, archived] });
       case agentPath: return Response.json({ ...agent, env_vars: { KEEP: "stored-secret" } });
       case "/api/runtimes": return Response.json({ runtimes });
+      case "/api/runs": return Response.json({ runs: [], next_cursor: null });
       case "/api/members": return Response.json({ members: [{ user_id: agent.created_by, name: "Alice Chen", email: "alice@example.test", role: "owner" }] });
       case `${agentPath}/skills`: return Response.json({ skills: [] });
       case "/api/mcp-servers":
@@ -126,6 +130,8 @@ test("edits only changed fields and sends replacement values and null for cleare
   expect(screen.getByText(format(t("agentEnvCount"), { count: 3 }))).toBeTruthy();
   expect(screen.getByText(t("agentThinkingXhigh"))).toBeTruthy();
   expect(screen.getByText("very quiet")).toBeTruthy();
+  const runtimeStatus = await screen.findByText(t("runtimeOnline"));
+  expect(runtimeStatus.closest("dd")?.querySelector(".bg-online")?.getAttribute("aria-hidden")).toBe("true");
 
   click(t("agentEdit"));
   const dialog = within(screen.getByRole("dialog"));
@@ -168,6 +174,8 @@ test("archives and restores after confirmation", async () => {
   await screen.findByRole("button", { name: t("agentRestore") });
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   expect(screen.getByText(t("agentArchived"))).toBeTruthy();
+  expect(screen.queryByRole("button", { name: t("agentStartChat") })).toBeNull();
+  expect(screen.queryByRole("button", { name: t("agentAssignIssue") })).toBeNull();
   click(t("agentRestore"));
   expect(screen.getByText(t("agentRestoreHelp"))).toBeTruthy();
   click(t("agentConfirmRestore"));
@@ -182,9 +190,88 @@ test("workspace members can read the list and details without write controls", a
   mountAgents(<><AgentsPage /><AgentDetailPage id={agent.id} /></>, undefined, { role: "member" });
   await screen.findByRole("link", { name: agent.name });
   await screen.findByRole("heading", { name: agent.name });
+  expect(screen.queryByRole("button", { name: t("agentStartChat") })).toBeNull();
+  expect(screen.queryByRole("button", { name: t("agentAssignIssue") })).toBeNull();
   for (const key of ["agentCreate", "agentGenerate", "agentEdit", "agentArchive", "agentRestore"] as const) {
     expect(screen.queryByRole("button", { name: t(key) })).toBeNull();
   }
+});
+
+test("starts a private chat with the detail agent and waits for the server before navigating", async () => {
+  let resolveCreate: ((response: Response) => void) | undefined;
+  const { writes, navigation } = mountAgents(<AgentDetailPage id={agent.id} />, (path, method) => {
+    if (path === agentsPath) return Response.json({ agents: [{ ...agent, id: "agent-other", name: "First agent" }, agent] });
+    if (path === "/api/chats" && method === "POST") {
+      return new Promise<Response>(resolve => { resolveCreate = resolve; });
+    }
+  });
+  await screen.findByRole("heading", { name: agent.name });
+  click(t("agentStartChat"));
+  const dialog = within(screen.getByRole("dialog"));
+  expect(await dialog.findByRole("radio", { name: /Atlas/u, checked: true })).toBeTruthy();
+  expect(await dialog.findByText(format(tChats("chatPrivacyNotice"), {
+    machine: runtime.machine_name, owner: "Alice Chen",
+  }))).toBeTruthy();
+  click(tChats("chatCreateSubmit"));
+  await waitFor(() => expect(writes).toEqual([{ path: "/api/chats", method: "POST", body: { agent_id: agent.id } }]));
+  expect(navigation.push).not.toHaveBeenCalled();
+  await act(async () => {
+    resolveCreate?.(Response.json({ chat: {
+      id: "new-chat", workspace_id: workspace.id, owner_user_id: "alice", agent_id: agent.id,
+      title: agent.name, next_turn_seq: 1, archived_at: null, created_at: timestamp, updated_at: timestamp,
+    } }, { status: 201 }));
+  });
+  await waitFor(() => expect(navigation.push).toHaveBeenCalledWith("/acme-inc/chats/new-chat"));
+});
+
+test("opens issue creation with the detail agent and loads project, workflow and status choices", async () => {
+  mountAgents(<AgentDetailPage id={agent.id} />, path => {
+    if (path === "/api/projects") return Response.json({ projects: [{ ...project, uses_default: true }] });
+    if (path === "/api/workflows") return Response.json({ workflows: [workflow([step("todo", 0), step("done", 1)], true)] });
+    if (path === "/api/statuses") return Response.json({ statuses: library });
+    if (path === "/api/squads") return Response.json({ squads: [] });
+  });
+  await screen.findByRole("heading", { name: agent.name });
+  click(t("agentAssignIssue"));
+  const picker = within(await screen.findByLabelText(t("issueAssignee")));
+  expect(await picker.findByRole("option", { name: agent.name, selected: true })).toBeTruthy();
+  expect(picker.getByRole("option", { name: "Alice Chen" })).toBeTruthy();
+  const dialog = within(screen.getByRole("dialog", { name: t("issueNew") }));
+  expect(await within(dialog.getByLabelText(t("projects"))).findByRole("option", { name: project.name })).toBeTruthy();
+  fill(t("projects"), project.id);
+  expect(await within(dialog.getByLabelText(t("issueStatus"))).findByRole("option", { name: t("statusDone") })).toBeTruthy();
+});
+
+test.each(["running", "claimed"])("shows recent issue runs and detects a %s run outside the recent list", async status => {
+  const task = issue(7);
+  const recent = {
+    id: "run-new", workspace_id: workspace.id, issue_id: task.id, agent_id: agent.id, runtime_id: runtime.id,
+    status: "completed", trigger_kind: "assign", triggered_by_type: "member", triggered_by_id: "alice",
+    attempt: 1, retry_of_run_id: null, failure_kind: "", failure_message: "", claimed_at: timestamp,
+    started_at: timestamp, finished_at: timestamp, last_heartbeat_at: timestamp, created_at: timestamp, updated_at: timestamp,
+  };
+  const { fetch } = mountAgents(<AgentDetailPage id={agent.id} />, (path, _method, search) => {
+    if (path === "/api/runs") {
+      const filter = search.get("status");
+      const runs = filter === null ? [recent] : filter === status ? [{ ...recent, id: "run-old", status }] : [];
+      return Response.json({ runs, next_cursor: null });
+    }
+    if (path === `/api/issues/${task.id}`) return Response.json(task);
+  });
+  const section = within(await screen.findByRole("region", { name: t("agentRecentRuns") }));
+  expect(await section.findByRole("link", { name: task.identifier })).toHaveProperty("pathname", "/acme-inc/issues/ACM-7");
+  expect(section.getByRole("link", { name: t("runViewLogs") })).toHaveProperty("pathname", "/acme-inc/runs/run-new");
+  expect(section.getByText(t("runCompleted"))).toBeTruthy();
+  expect(section.getByText(tCollab("runTriggerAssign"))).toBeTruthy();
+  expect(section.getByText((_, element) => element?.getAttribute("datetime") === timestamp)).toBeTruthy();
+  expect(await section.findByText(t("agentRunningNow"))).toBeTruthy();
+  expect(section.getAllByRole("link", { name: t("runViewLogs") })).toHaveLength(1);
+  const searches = fetch.mock.calls.map(([url]) => new URL(String(url))).filter(url => url.pathname === "/api/runs");
+  expect(searches.map(url => Object.fromEntries(url.searchParams))).toEqual(expect.arrayContaining([
+    { agent_id: agent.id, limit: "10" },
+    { agent_id: agent.id, status: "claimed", limit: "1" },
+    { agent_id: agent.id, status: "running", limit: "1" },
+  ]));
 });
 
 test("reviews a generated draft before saving and retries only failed skill bindings", async () => {

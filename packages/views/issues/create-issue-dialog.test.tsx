@@ -3,6 +3,7 @@ import { expect, test } from "vitest";
 import { format, t } from "../i18n";
 import { formatSquads } from "../i18n/zh-squads";
 import { activeAgent, archivedAgent, click, expectFieldError, fill, workspace } from "../test-support";
+import { CreateIssueDialog } from "./create-issue-dialog";
 import { IssueBoard, IssuesPage } from "./issues-page";
 import { failure, issue, membersWithoutHandler, mountIssues, project } from "./issue-test-support";
 
@@ -139,6 +140,26 @@ test("create groups assignees and sends an active agent without offering archive
     title: "Assigned to agent", assignee: { type: "agent", id: activeAgent.id },
   } }]));
   expect(reads.some(url => url.pathname === "/api/agents" && url.searchParams.get("include_archived") === "true")).toBe(true);
+});
+
+test.each([false, true])("starts with the supplied assignee and respects a deliberate clear (%s)", async clear => {
+  const initialAssignee = { type: "agent", id: activeAgent.id } as const;
+  const { writes } = mountIssues(
+    <CreateIssueDialog initialAssignee={initialAssignee} projects={[]} statusName={key => key} onClose={() => {}} />,
+    { respond: (url, method) => {
+      if (url.pathname === "/api/agents") return Response.json({ agents: [activeAgent] });
+      if (url.pathname === "/api/issues" && method === "POST") return Response.json(issue(1));
+    } },
+  );
+  const dialog = await screen.findByRole("dialog");
+  const assignees = within(within(dialog).getByLabelText(t("issueAssignee")));
+  expect(await assignees.findByRole("option", { name: activeAgent.name, selected: true })).toBeTruthy();
+  if (clear) field(dialog, t("issueAssignee"), "none");
+  fill(t("issueTitle"), "From agent detail");
+  click(t("issueCreate"));
+  await waitFor(() => expect(writes).toEqual([{ path: "/api/issues", method: "POST", body: {
+    title: "From agent detail", assignee: clear ? null : initialAssignee,
+  } }]));
 });
 
 test("create sends a squad assignee and omits archived squads from the picker", async () => {
