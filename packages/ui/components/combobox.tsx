@@ -101,9 +101,11 @@ export function Combobox({
   const activeRow = expanded ? rows.flat[active] : undefined;
   const rowId = (index: number) => `${listId}-${index}`;
 
+  // Re-run when the list grows (e.g. models finish loading) so the whole panel stays in view.
+  const rowCount = rows.flat.length;
   useLayoutEffect(() => {
     if (expanded) panel.current?.scrollIntoView?.({ block: "nearest" });
-  }, [expanded]);
+  }, [expanded, loading, rowCount]);
 
   useEffect(() => {
     if (!expanded) return;

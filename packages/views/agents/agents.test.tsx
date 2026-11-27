@@ -463,6 +463,31 @@ test("the model combobox suggests runtime models by provider and keeps Enter and
   expect(writes[0]?.body).toMatchObject({ runtime_id: runtime.id, model: "anthropic/opus" });
 });
 
+test("an open model list scrolls back into view once the runtime's models arrive", async () => {
+  let release!: () => void;
+  const loaded = new Promise<void>(resolve => { release = resolve; });
+  mountAgents(<AgentsPage />, path => {
+    if (path === modelsPath) return loaded.then(() => Response.json(models));
+  });
+  const scrolled: Element[] = [];
+  const original = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "scrollIntoView");
+  HTMLElement.prototype.scrollIntoView = function (this: HTMLElement) { scrolled.push(this); };
+  try {
+    await screen.findByText(agent.name);
+    click(t("agentCreate"));
+    openModels();
+    expect(screen.getByText(t("agentModelLoading"))).toBeTruthy();
+    const panel = screen.getByRole("listbox").parentElement!;
+    scrolled.length = 0;
+    await act(async () => { release(); });
+    await screen.findByRole("option", { name: /Claude Opus/u });
+    expect(scrolled).toContain(panel);
+  } finally {
+    if (original) Object.defineProperty(HTMLElement.prototype, "scrollIntoView", original);
+    else delete (HTMLElement.prototype as { scrollIntoView?: unknown }).scrollIntoView;
+  }
+});
+
 test("the model refresh button forces a probe and doubles as retry after a failed load", async () => {
   const { fetch } = mountAgents(<AgentsPage />, (path, _method, search) => {
     if (path !== modelsPath) return;
