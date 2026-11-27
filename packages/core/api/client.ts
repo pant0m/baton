@@ -152,14 +152,14 @@ export interface ApiClient {
   archiveAgent(id: string): Promise<Agent>;
   restoreAgent(id: string): Promise<Agent>;
   generateAgentDraft(input: GenerateAgentDraftInput): Promise<GenerateAgentDraft>;
-  listSquads(input?: ListSquadsInput): Promise<SquadList>;
-  getSquad(id: string): Promise<Squad>;
+  listSquads(input?: ListSquadsInput, scope?: RunReadOptions): Promise<SquadList>;
+  getSquad(id: string, scope?: RunReadOptions): Promise<Squad>;
   createSquad(input: CreateSquadInput): Promise<Squad>;
   updateSquad(id: string, input: UpdateSquadInput): Promise<Squad>;
   archiveSquad(id: string): Promise<SquadArchiveResult>;
-  listChats(input?: ListChatsInput): Promise<ChatListPage>;
+  listChats(input?: ListChatsInput, scope?: RunReadOptions): Promise<ChatListPage>;
   createChat(input: CreateChatInput): Promise<Chat>;
-  getChat(id: string, input?: GetChatInput): Promise<ChatDetail>;
+  getChat(id: string, input?: GetChatInput, scope?: RunReadOptions): Promise<ChatDetail>;
   updateChat(id: string, input: UpdateChatInput): Promise<Chat>;
   sendChatMessage(id: string, input: SendChatMessageInput): Promise<SendChatMessageResponse>;
   listChatRunEvents(chatId: string, runId: string, input?: ListRunEventsInput, scope?: RunReadOptions): Promise<RunEventPage>;
@@ -585,12 +585,12 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
       return request(`${agentsPath}/generate`, { method: "POST", body: { runtime_id: runtimeId, prompt } },
         data => GenerateAgentDraftSchema.parse(data));
     },
-    listSquads({ includeArchived } = {}) {
-      return request(() => withQuery(squadsPath, { include_archived: includeArchived }), {},
+    listSquads({ includeArchived } = {}, scope = {}) {
+      return request(() => withQuery(squadsPath, { include_archived: includeArchived }), scope,
         data => SquadListSchema.parse(data));
     },
-    getSquad(id) {
-      return request(() => squadPath(id), {}, data => SquadEnvelopeSchema.parse(data));
+    getSquad(id, scope = {}) {
+      return request(() => squadPath(id), scope, data => SquadEnvelopeSchema.parse(data));
     },
     createSquad(input) {
       return request(squadsPath, { method: "POST", body: squadBody(input) }, data => SquadEnvelopeSchema.parse(data));
@@ -601,15 +601,15 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
     archiveSquad(id) {
       return request(() => `${squadPath(id)}/archive`, { method: "POST" }, data => SquadArchiveResultSchema.parse(data));
     },
-    listChats({ includeArchived, limit, cursor } = {}) {
-      return request(() => withQuery(chatsPath, { include_archived: includeArchived, limit, cursor }), {},
+    listChats({ includeArchived, limit, cursor } = {}, scope = {}) {
+      return request(() => withQuery(chatsPath, { include_archived: includeArchived, limit, cursor }), scope,
         data => ChatListPageSchema.parse(data));
     },
     createChat({ agent_id, title }) {
       return request(chatsPath, { method: "POST", body: { agent_id, title } }, data => ChatEnvelopeSchema.parse(data));
     },
-    getChat(id, { limit, beforeTurnSeq } = {}) {
-      return request(() => withQuery(chatPath(id), { limit, before_turn_seq: beforeTurnSeq }), {},
+    getChat(id, { limit, beforeTurnSeq } = {}, scope = {}) {
+      return request(() => withQuery(chatPath(id), { limit, before_turn_seq: beforeTurnSeq }), scope,
         data => ChatDetailSchema.parse(data));
     },
     updateChat(id, { title }) {

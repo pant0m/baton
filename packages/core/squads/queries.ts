@@ -13,14 +13,14 @@ export const squadKeys = {
 export function squadsQueryOptions(api: ApiClient, wsId: string, options: ListSquadsInput = {}) {
   return queryOptions({
     queryKey: squadKeys.list(wsId, options.includeArchived),
-    queryFn: () => api.listSquads(options),
+    queryFn: ({ signal }) => api.listSquads(options, { workspaceId: wsId, signal }),
   });
 }
 
 export function squadQueryOptions(api: ApiClient, wsId: string, id: string) {
   return queryOptions({
     queryKey: squadKeys.detail(wsId, id),
-    queryFn: () => api.getSquad(id),
+    queryFn: ({ signal }) => api.getSquad(id, { workspaceId: wsId, signal }),
   });
 }
 

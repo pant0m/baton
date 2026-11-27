@@ -43,3 +43,30 @@ export function createBrowserStorage(): StorageAdapter {
     },
   };
 }
+
+export function createDurableBrowserStorage(): StorageAdapter {
+  return {
+    getItem(key) {
+      if (typeof window === "undefined") return null;
+      try {
+        return window.localStorage.getItem(key);
+      } catch {
+        return null;
+      }
+    },
+    setItem(key, value) {
+      if (typeof window === "undefined") {
+        throw new Error("Persistent storage is unavailable");
+      }
+      window.localStorage.setItem(key, value);
+    },
+    removeItem(key) {
+      if (typeof window === "undefined") return;
+      try {
+        window.localStorage.removeItem(key);
+      } catch {
+        // Ignore cleanup failures when storage is unavailable.
+      }
+    },
+  };
+}

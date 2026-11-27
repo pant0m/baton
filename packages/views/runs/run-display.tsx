@@ -22,9 +22,18 @@ export function RunStatusBadge({ status }: { status: RunStatus }) {
 
 export function runTriggerLabel(kind: string) {
   switch (kind) {
-    case "assign": return t("runTriggerAssignment");
-    case "retry": return t("runTriggerRetry");
-    default: return t("runUnknown");
+    case "assign": return tCollab("runTriggerAssign");
+    case "workflow": return tCollab("runTriggerWorkflow");
+    case "mention": return tCollab("runTriggerMention");
+    case "reply": return tCollab("runTriggerReply");
+    case "squad_dispatch": return tCollab("runTriggerSquadDispatch");
+    case "squad_handoff": return tCollab("runTriggerSquadHandoff");
+    case "squad_escalation": return tCollab("runTriggerSquadEscalation");
+    case "chat": return tCollab("runTriggerChat");
+    case "retry": return tCollab("runTriggerRetry");
+    case "restart": return tCollab("runTriggerRestart");
+    case "followup": return tCollab("runTriggerFollowup");
+    default: return tCollab("runTriggerUnknown");
   }
 }
 

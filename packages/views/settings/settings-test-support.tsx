@@ -1,4 +1,4 @@
-import { createApiClient, type Me, type Workspace } from "@baton/core";
+import { createApiClient, type Me, type StorageAdapter, type Workspace } from "@baton/core";
 import type { ReactNode } from "react";
 import { beforeAll, vi } from "vitest";
 import { AuthGuard } from "../layout/auth-guard";
@@ -43,8 +43,12 @@ export function failure(code: string, status = 409, extras = {}) {
   return Response.json({ error: { code, message: code, ...extras } }, { status });
 }
 
-export function mountSettings(children: ReactNode, respond: (path: string, method: string, body: unknown, search: URLSearchParams) => Response | Promise<Response>,
-  role: Workspace["role"] = "owner") {
+export function mountSettings(
+  children: ReactNode,
+  respond: (path: string, method: string, body: unknown, search: URLSearchParams) => Response | Promise<Response>,
+  role: Workspace["role"] = "owner",
+  options?: { chatDraftStorage?: StorageAdapter },
+) {
   const writes: { path: string; method: string; body: unknown }[] = [];
   const fetch = vi.fn<typeof globalThis.fetch>(async (url, options) => {
     const requestUrl = new URL(String(url));
@@ -57,5 +61,5 @@ export function mountSettings(children: ReactNode, respond: (path: string, metho
   const api = createApiClient({ baseUrl: "https://baton.test", fetch, getWorkspaceId: () => workspace.id });
   const cachedMe: Me = { ...me, workspaces: [{ ...workspace, role }] };
   return { writes, fetch, ...setup(<AuthGuard><WorkspaceGuard slug={workspace.slug}>{children}</WorkspaceGuard></AuthGuard>,
-    { api, cachedMe }) };
+    { api, cachedMe, chatDraftStorage: options?.chatDraftStorage }) };
 }

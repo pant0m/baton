@@ -1,6 +1,7 @@
 import { MutationObserver, QueryClient, type QueryKey } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import {
+  ApiError,
   ChatDetailSchema,
   ChatMessageSchema,
   ChatSchema,
@@ -11,6 +12,7 @@ import {
   chatKeys,
   chatQueryOptions,
   chatRunEventsQueryOptions,
+  chatsInfiniteQueryOptions,
   chatsQueryOptions,
   createApiClient,
   createChat,
@@ -388,4 +390,55 @@ test("chat mutations invalidate or remove the expected workspace query caches", 
   expect(client.getQueryState(pagedDetail)).toBeUndefined();
   expect(client.getQueryState(runEvents)).toBeUndefined();
   expect(invalidated()).toEqual([listActive, listArchived]);
+});
+
+test("chat queries pin the captured workspaceId and pass signal even when active workspace changes", async () => {
+  const fetch = vi.fn<typeof globalThis.fetch>()
+    .mockResolvedValueOnce(Response.json({ chats: [wireChat], next_cursor: "cur-2" }))
+    .mockResolvedValueOnce(Response.json({ chats: [wireChat], next_cursor: null }))
+    .mockResolvedValueOnce(Response.json({
+      chat: wireChat, messages: [wireMessage], active_run: null, queued_runs: [], pending_draft_recovery: null,
+    }))
+    .mockResolvedValueOnce(Response.json({ events: [], has_more: false, next_after_seq: 0 }));
+  const api = createApiClient({ baseUrl: "", fetch, getWorkspaceId: () => "ws-B" });
+
+  await client.fetchQuery(chatsQueryOptions(api, "ws-A"));
+  await client.fetchInfiniteQuery(chatsInfiniteQueryOptions(api, "ws-A"));
+  await client.fetchQuery(chatQueryOptions(api, "ws-A", chatId));
+  await client.fetchQuery(chatRunEventsQueryOptions(api, "ws-A", chatId, runId));
+
+  expect(fetch).toHaveBeenCalledTimes(4);
+  for (const [, init] of fetch.mock.calls) {
+    expect(new Headers(init?.headers).get("X-Workspace-ID")).toBe("ws-A");
+    expect(init?.signal).toBeInstanceOf(AbortSignal);
+  }
+});
+
+test("useSendChatMessage refreshes chat detail on 409 busy-run conflict but not unrelated errors", async () => {
+  const detail = chatKeys.detail(ws, chatId);
+  const listActive = chatKeys.list(ws);
+  const busyError = new ApiError("busy", {
+    status: 409,
+    code: "busy_runs_require_action",
+    details: { busy_recipients: [] },
+  });
+  const otherError = new ApiError("bad", { status: 400, code: "validation_error" });
+  const api = {
+    ...createApiClient({ baseUrl: "" }),
+    sendChatMessage: vi.fn()
+      .mockRejectedValueOnce(busyError)
+      .mockRejectedValueOnce(otherError),
+  };
+
+  client.setQueryData(detail, "before");
+  client.setQueryData(listActive, "before");
+  await expect(useSendChatMessage(api, ws).mutateAsync({ id: chatId, input: { body: "Hi" } })).rejects.toBe(busyError);
+  expect(client.getQueryState(detail)?.isInvalidated).toBe(true);
+  expect(client.getQueryState(listActive)?.isInvalidated).toBe(true);
+
+  client.setQueryData(detail, "fresh");
+  client.setQueryData(listActive, "fresh");
+  await expect(useSendChatMessage(api, ws).mutateAsync({ id: chatId, input: { body: "Hi" } })).rejects.toBe(otherError);
+  expect(client.getQueryState(detail)?.isInvalidated).toBe(false);
+  expect(client.getQueryState(listActive)?.isInvalidated).toBe(false);
 });

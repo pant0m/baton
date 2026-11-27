@@ -1,4 +1,5 @@
 export * from "./client";
+export { generateClientOpId } from "./client-op-id";
 export {
   ApiError,
   BusyRecipientSchema,

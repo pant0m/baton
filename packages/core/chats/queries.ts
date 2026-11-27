@@ -1,4 +1,4 @@
-import { queryOptions, useQuery } from "@tanstack/react-query";
+import { infiniteQueryOptions, queryOptions, useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import type { ApiClient } from "../api/client";
 import { ApiError } from "../api/errors";
 import type { RunEvent, RunEventPage } from "../runs/schema";
@@ -17,14 +17,27 @@ export const chatKeys = {
 export function chatsQueryOptions(api: ApiClient, wsId: string, options: ListChatsInput = {}) {
   return queryOptions({
     queryKey: chatKeys.list(wsId, options),
-    queryFn: () => api.listChats(options),
+    queryFn: ({ signal }) => api.listChats(options, { workspaceId: wsId, signal }),
+  });
+}
+
+export function chatsInfiniteQueryOptions(
+  api: ApiClient,
+  wsId: string,
+  options: Omit<ListChatsInput, "cursor"> = {},
+) {
+  return infiniteQueryOptions({
+    queryKey: [...chatKeys.list(wsId, options), "infinite"],
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({ pageParam, signal }) => api.listChats({ ...options, cursor: pageParam }, { workspaceId: wsId, signal }),
+    getNextPageParam: last => last.nextCursor ?? undefined,
   });
 }
 
 export function chatQueryOptions(api: ApiClient, wsId: string, id: string, options?: GetChatInput) {
   return queryOptions({
     queryKey: chatKeys.detail(wsId, id, options),
-    queryFn: () => api.getChat(id, options),
+    queryFn: ({ signal }) => api.getChat(id, options, { workspaceId: wsId, signal }),
   });
 }
 
@@ -97,6 +110,15 @@ export function chatRunEventsQueryOptions(api: ApiClient, wsId: string, chatId: 
 export function useChats(api: ApiClient, wsId: string, options: ListChatsInput & { enabled?: boolean } = {}) {
   const { enabled, ...input } = options;
   return useQuery({ ...chatsQueryOptions(api, wsId, input), enabled });
+}
+
+export function useInfiniteChats(
+  api: ApiClient,
+  wsId: string,
+  options: Omit<ListChatsInput, "cursor"> & { enabled?: boolean } = {},
+) {
+  const { enabled, ...input } = options;
+  return useInfiniteQuery({ ...chatsInfiniteQueryOptions(api, wsId, input), enabled });
 }
 
 export function useChat(api: ApiClient, wsId: string, id: string, options: GetChatInput & { enabled?: boolean } = {}) {

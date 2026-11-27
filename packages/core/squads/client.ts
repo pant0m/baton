@@ -1,12 +1,20 @@
 import type { ApiClient } from "../api/client";
 import type { CreateSquadInput, ListSquadsInput, Squad, SquadArchiveResult, SquadList, UpdateSquadInput } from "./schema";
 
-export function listSquads(client: Pick<ApiClient, "listSquads">, input?: ListSquadsInput): Promise<SquadList> {
-  return client.listSquads(input);
+export function listSquads(
+  client: Pick<ApiClient, "listSquads">,
+  input?: ListSquadsInput,
+  scope?: { workspaceId?: string | null; signal?: AbortSignal },
+): Promise<SquadList> {
+  return client.listSquads(input, scope);
 }
 
-export function getSquad(client: Pick<ApiClient, "getSquad">, id: string): Promise<Squad> {
-  return client.getSquad(id);
+export function getSquad(
+  client: Pick<ApiClient, "getSquad">,
+  id: string,
+  scope?: { workspaceId?: string | null; signal?: AbortSignal },
+): Promise<Squad> {
+  return client.getSquad(id, scope);
 }
 
 export function createSquad(client: Pick<ApiClient, "createSquad">, input: CreateSquadInput): Promise<Squad> {

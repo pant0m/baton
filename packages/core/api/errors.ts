@@ -55,11 +55,8 @@ export function parseErrorDetails(code: string, body: unknown): ApiErrorDetails 
   if (code === "skill_name_conflict") return skillNameConflictSchema.safeParse(body).data;
   if (BusyRunConflictCodeSchema.safeParse(code).success) {
     const nested = envelopeDetailsSchema.safeParse(body);
-    if (nested.success) {
-      const parsed = BusyRunConflictDetailsSchema.safeParse(nested.data.details);
-      if (parsed.success) return parsed.data;
-    }
-    return BusyRunConflictDetailsSchema.safeParse(body).data;
+    if (!nested.success) return undefined;
+    return BusyRunConflictDetailsSchema.safeParse(nested.data.details).data;
   }
   return undefined;
 }

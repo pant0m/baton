@@ -1,29 +1,84 @@
 "use client";
 
-import { ApiError, type Agent, type ChatBusyAction, type Member, type Run, type Runtime, type SendChatMessageInput } from "@baton/core";
+import {
+  ApiError,
+  generateClientOpId,
+  type Agent,
+  type ChatBusyAction,
+  type ChatDraftScope,
+  type Member,
+  type Run,
+  type Runtime,
+  type SendChatMessageInput,
+} from "@baton/core";
 import { Button, Callout, Field, Textarea } from "@baton/ui";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { errorMessage } from "../error-message";
 import { format, t } from "../i18n";
 import { tChats } from "../i18n/zh-chats";
 import { useChatDraftStore } from "./chat-draft-store";
 
+export type ChatExecutorStatus = "loading" | "error" | "unbound" | "ready";
+
+export interface ChatExecutorContext {
+  agentsPending?: boolean;
+  agentsError?: boolean;
+  runtimesPending?: boolean;
+  runtimesError?: boolean;
+  membersPending?: boolean;
+  membersError?: boolean;
+  membersTruncated?: boolean;
+  currentUser?: { id: string; name: string };
+}
+
 export interface ChatExecutorInfo {
+  status: ChatExecutorStatus;
+  canProceed: boolean;
   hasRuntime: boolean;
   runtimeOnline: boolean | null;
   machineName: string | null;
   ownerName: string | null;
   badgeText: string;
   disclosureText: string;
+  gateHint?: string;
 }
 
 export function describeChatExecutor(
   agent: Agent | undefined,
   runtimes: readonly Runtime[] | undefined,
   members: readonly Member[] | undefined,
+  context: ChatExecutorContext = {},
 ): ChatExecutorInfo {
-  if (!agent || !agent.runtimeId) {
+  if (!agent) {
+    if (context.agentsPending) {
+      return {
+        status: "loading",
+        canProceed: false,
+        hasRuntime: false,
+        runtimeOnline: null,
+        machineName: null,
+        ownerName: null,
+        badgeText: tChats("chatExecutorLoading"),
+        disclosureText: tChats("chatPrivacyNoticeLoading"),
+        gateHint: tChats("chatExecutorGateLoading"),
+      };
+    }
+    if (context.agentsError) {
+      return {
+        status: "error",
+        canProceed: false,
+        hasRuntime: false,
+        runtimeOnline: null,
+        machineName: null,
+        ownerName: null,
+        badgeText: tChats("chatExecutorLoadFailed"),
+        disclosureText: tChats("chatPrivacyNoticeLoadFailed"),
+        gateHint: tChats("chatExecutorGateFailed"),
+      };
+    }
     return {
+      status: "unbound",
+      canProceed: true,
       hasRuntime: false,
       runtimeOnline: null,
       machineName: null,
@@ -32,20 +87,102 @@ export function describeChatExecutor(
       disclosureText: tChats("chatPrivacyNoticeNoRuntime"),
     };
   }
+
+  if (!agent.runtimeId) {
+    return {
+      status: "unbound",
+      canProceed: true,
+      hasRuntime: false,
+      runtimeOnline: null,
+      machineName: null,
+      ownerName: null,
+      badgeText: tChats("chatExecutorNoRuntime"),
+      disclosureText: tChats("chatPrivacyNoticeNoRuntime"),
+    };
+  }
+
+  if (context.runtimesPending || (!context.runtimesError && runtimes === undefined)) {
+    return {
+      status: "loading",
+      canProceed: false,
+      hasRuntime: false,
+      runtimeOnline: null,
+      machineName: null,
+      ownerName: null,
+      badgeText: tChats("chatExecutorLoading"),
+      disclosureText: tChats("chatPrivacyNoticeLoading"),
+      gateHint: tChats("chatExecutorGateLoading"),
+    };
+  }
+
+  if (context.runtimesError) {
+    return {
+      status: "error",
+      canProceed: false,
+      hasRuntime: false,
+      runtimeOnline: null,
+      machineName: null,
+      ownerName: null,
+      badgeText: tChats("chatExecutorLoadFailed"),
+      disclosureText: tChats("chatPrivacyNoticeLoadFailed"),
+      gateHint: tChats("chatExecutorGateFailed"),
+    };
+  }
+
   const runtime = runtimes?.find(item => item.id === agent.runtimeId);
   if (!runtime) {
     return {
+      status: "error",
+      canProceed: false,
       hasRuntime: false,
       runtimeOnline: null,
       machineName: null,
       ownerName: null,
       badgeText: tChats("chatExecutorUnavailable"),
       disclosureText: tChats("chatPrivacyNoticeUnavailableRuntime"),
+      gateHint: tChats("chatExecutorGateFailed"),
     };
   }
+
   const owner = members?.find(item => item.userId === runtime.ownerUserId);
-  const ownerName = owner?.name ?? tChats("chatExecutorUnknownOwner");
+  const currentUserOwner = context.currentUser?.id === runtime.ownerUserId ? context.currentUser : undefined;
+
+  if (!owner && !currentUserOwner) {
+    if (context.membersPending || (!context.membersError && members === undefined)) {
+      return {
+        status: "loading",
+        canProceed: false,
+        hasRuntime: true,
+        runtimeOnline: runtime.online,
+        machineName: runtime.machineName,
+        ownerName: null,
+        badgeText: tChats("chatExecutorLoading"),
+        disclosureText: tChats("chatPrivacyNoticeLoading"),
+        gateHint: tChats("chatExecutorGateLoading"),
+      };
+    }
+    if (context.membersError) {
+      return {
+        status: "error",
+        canProceed: false,
+        hasRuntime: true,
+        runtimeOnline: runtime.online,
+        machineName: runtime.machineName,
+        ownerName: null,
+        badgeText: tChats("chatExecutorLoadFailed"),
+        disclosureText: tChats("chatPrivacyNoticeLoadFailed"),
+        gateHint: tChats("chatExecutorGateFailed"),
+      };
+    }
+  }
+
+  const ownerName = owner?.name
+    ?? currentUserOwner?.name
+    ?? (context.membersTruncated ? tChats("chatExecutorOtherMember") : tChats("chatExecutorUnknownOwner"));
+
   return {
+    status: "ready",
+    canProceed: true,
     hasRuntime: true,
     runtimeOnline: runtime.online,
     machineName: runtime.machineName,
@@ -59,6 +196,7 @@ export function chatErrorMessage(error: unknown): string {
   if (error instanceof ApiError) {
     switch (error.code) {
       case "chat_archived": return tChats("chatErrorArchived");
+      case "busy_runs_require_action": return tChats("chatErrorBusyRequiresAction");
       case "run_not_steerable": return tChats("chatErrorNotSteerable");
       case "busy_run_state_changed": return tChats("chatErrorStateChanged");
       case "client_op_conflict": return tChats("chatErrorClientOpConflict");
@@ -69,20 +207,13 @@ export function chatErrorMessage(error: unknown): string {
   return errorMessage(error);
 }
 
-let fallbackOpCounter = 0;
-
-function generateClientOpId(): string {
-  if (typeof globalThis.crypto?.randomUUID === "function") {
-    return globalThis.crypto.randomUUID();
-  }
-  fallbackOpCounter += 1;
-  return `chat-op-${Date.now()}-${fallbackOpCounter}`;
-}
-
 export function ChatComposer({
-  chatId,
+  draftScope,
   chatArchived,
   agentArchived,
+  executorBlocked = false,
+  executorBlockedTone = "info",
+  executorBlockedMessage,
   activeRun,
   sending,
   restoringChat,
@@ -90,9 +221,12 @@ export function ChatComposer({
   onSend,
   onRestoreChat,
 }: {
-  chatId: string;
+  draftScope: ChatDraftScope;
   chatArchived: boolean;
   agentArchived: boolean;
+  executorBlocked?: boolean;
+  executorBlockedTone?: "info" | "warning";
+  executorBlockedMessage?: string;
   activeRun: Run | null;
   sending: boolean;
   restoringChat: boolean;
@@ -100,35 +234,38 @@ export function ChatComposer({
   onSend: (input: SendChatMessageInput) => Promise<boolean>;
   onRestoreChat: () => void;
 }) {
-  const draft = useChatDraftStore(state => state.drafts[chatId] ?? "");
-  const recoveryNotice = useChatDraftStore(state => state.recoveryNotices[chatId]);
-  const setDraft = useChatDraftStore(state => state.setDraft);
-  const clearDraft = useChatDraftStore(state => state.clearDraft);
-  const dismissRecoveryNotice = useChatDraftStore(state => state.dismissRecoveryNotice);
+  const draft = useChatDraftStore(draftScope, state => state.draft);
+  const recoveryNotice = useChatDraftStore(draftScope, state => state.recoveryNotice);
+  const setDraft = useChatDraftStore(draftScope, state => state.setDraft);
+  const clearDraft = useChatDraftStore(draftScope, state => state.clearDraft);
+  const dismissRecoveryNotice = useChatDraftStore(draftScope, state => state.dismissRecoveryNotice);
 
   const [validationError, setValidationError] = useState<string>();
   const [busyPreference, setBusyPreference] = useState<{ runId: string; mode: ChatBusyAction }>();
-  const pendingOpRef = useRef<{ body: string; opId: string } | null>(null);
+  const pendingOpIdRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    pendingOpIdRef.current = null;
+  }, [draftScope.userId, draftScope.workspaceId, draftScope.chatId, draft]);
 
   const readOnly = chatArchived || agentArchived;
+  const canSend = !readOnly && !executorBlocked;
   const isBusy = activeRun !== null && (activeRun.status === "claimed" || activeRun.status === "running");
-  const isSteerable = isBusy && activeRun.steerable;
+  const isSteerable = activeRun !== null && activeRun.status === "running" && activeRun.steerable;
   const selectedMode: ChatBusyAction = isSteerable
     ? (busyPreference?.runId === activeRun.id ? busyPreference.mode : "steer")
     : "queue";
 
   async function submit() {
-    if (readOnly || sending) return;
+    if (!canSend || sending) return;
     if (!draft.trim()) {
       setValidationError(tChats("chatBodyRequired"));
       return;
     }
     setValidationError(undefined);
     const body = draft;
-    const opId = pendingOpRef.current?.body === body
-      ? pendingOpRef.current.opId
-      : generateClientOpId();
-    pendingOpRef.current = { body, opId };
+    const opId = pendingOpIdRef.current ?? generateClientOpId();
+    pendingOpIdRef.current = opId;
 
     const input: SendChatMessageInput = isBusy
       ? (selectedMode === "steer" && isSteerable
@@ -138,8 +275,8 @@ export function ChatComposer({
 
     const succeeded = await onSend(input);
     if (succeeded) {
-      pendingOpRef.current = null;
-      clearDraft(chatId);
+      pendingOpIdRef.current = null;
+      clearDraft();
     }
   }
 
@@ -160,13 +297,18 @@ export function ChatComposer({
           {tChats("chatAgentArchivedBanner")}
         </Callout>
       )}
+      {!readOnly && executorBlocked && executorBlockedMessage && (
+        <Callout tone={executorBlockedTone} role={executorBlockedTone === "warning" ? "alert" : "status"}>
+          {executorBlockedMessage}
+        </Callout>
+      )}
       {recoveryNotice && (
         <Callout tone="info" role="status">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <span>
               {tChats(recoveryNotice === "merged" ? "chatDraftRecoveredMergedNotice" : "chatDraftRecoveredNotice")}
             </span>
-            <Button variant="ghost" onClick={() => dismissRecoveryNotice(chatId)}>
+            <Button variant="ghost" onClick={dismissRecoveryNotice}>
               {tChats("chatDraftDismissNotice")}
             </Button>
           </div>
@@ -190,7 +332,7 @@ export function ChatComposer({
               <label className="inline-flex cursor-pointer items-center gap-2 rounded-control border border-divider px-3 py-1.5 text-caption">
                 <input
                   type="radio"
-                  name={`chat-busy-mode-${chatId}`}
+                  name={`chat-busy-mode-${draftScope.chatId}`}
                   value="steer"
                   checked={selectedMode === "steer"}
                   disabled={sending}
@@ -201,7 +343,7 @@ export function ChatComposer({
               <label className="inline-flex cursor-pointer items-center gap-2 rounded-control border border-divider px-3 py-1.5 text-caption">
                 <input
                   type="radio"
-                  name={`chat-busy-mode-${chatId}`}
+                  name={`chat-busy-mode-${draftScope.chatId}`}
                   value="queue"
                   checked={selectedMode === "queue"}
                   disabled={sending}
@@ -220,7 +362,7 @@ export function ChatComposer({
         <Field
           label={tChats("chatComposerLabel")}
           error={validationError ?? error}
-          hint={!readOnly ? tChats("chatSendShortcutHint") : undefined}
+          hint={canSend ? tChats("chatSendShortcutHint") : undefined}
         >
           {props => (
             <Textarea
@@ -230,7 +372,8 @@ export function ChatComposer({
               disabled={readOnly || sending}
               placeholder={tChats("chatComposerPlaceholder")}
               onChange={event => {
-                setDraft(chatId, event.target.value);
+                pendingOpIdRef.current = null;
+                setDraft(event.target.value);
                 if (validationError) setValidationError(undefined);
               }}
               onKeyDown={event => {
@@ -244,7 +387,7 @@ export function ChatComposer({
         </Field>
 
         <div className="flex flex-wrap items-center justify-end gap-2">
-          <Button type="submit" loading={sending} disabled={readOnly}>
+          <Button type="submit" loading={sending} disabled={!canSend}>
             {tChats("chatSend")}
           </Button>
         </div>

@@ -3,6 +3,7 @@ import { format, t } from "./i18n";
 
 const messages = new Map<string, Parameters<typeof t>[0]>([
   ["validation", "errorValidation"],
+  ["validation_error", "errorValidation"],
   ["signup_not_allowed", "errorSignup"],
   ["rate_limited", "errorRateLimited"],
   ["invalid_code", "errorInvalidCode"],

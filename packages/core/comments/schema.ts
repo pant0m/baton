@@ -34,24 +34,15 @@ export interface CreateCommentResponse {
   runInputs: RunInput[];
 }
 
-const createCommentEnvelopeSchema = z.object({
+export const CreateCommentResponseSchema: z.ZodType<CreateCommentResponse> = z.object({
   comment: CommentSchema,
-  triggered_runs: z.array(RunSummarySchema).nullish().transform(items => items ?? []),
-  run_inputs: z.array(RunInputSchema).nullish().transform(items => items ?? []),
+  triggered_runs: z.array(RunSummarySchema),
+  run_inputs: z.array(RunInputSchema),
 }).transform(({ comment, triggered_runs, run_inputs }): CreateCommentResponse => ({
   comment,
   triggeredRuns: triggered_runs,
   runInputs: run_inputs,
 }));
-
-export const CreateCommentResponseSchema: z.ZodType<CreateCommentResponse> = z.union([
-  createCommentEnvelopeSchema,
-  CommentSchema.transform((comment): CreateCommentResponse => ({
-    comment,
-    triggeredRuns: [],
-    runInputs: [],
-  })),
-]);
 
 export type BusyActionChoice = "steer" | "queue" | "restart" | "ignore";
 export type BusyActionInput = {

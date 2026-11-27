@@ -13,16 +13,25 @@ import type {
   UpdateChatInput,
 } from "./schema";
 
-export function listChats(client: Pick<ApiClient, "listChats">, input?: ListChatsInput): Promise<ChatListPage> {
-  return client.listChats(input);
+export function listChats(
+  client: Pick<ApiClient, "listChats">,
+  input?: ListChatsInput,
+  scope?: { workspaceId?: string | null; signal?: AbortSignal },
+): Promise<ChatListPage> {
+  return client.listChats(input, scope);
 }
 
 export function createChat(client: Pick<ApiClient, "createChat">, input: CreateChatInput): Promise<Chat> {
   return client.createChat(input);
 }
 
-export function getChat(client: Pick<ApiClient, "getChat">, id: string, input?: GetChatInput): Promise<ChatDetail> {
-  return client.getChat(id, input);
+export function getChat(
+  client: Pick<ApiClient, "getChat">,
+  id: string,
+  input?: GetChatInput,
+  scope?: { workspaceId?: string | null; signal?: AbortSignal },
+): Promise<ChatDetail> {
+  return client.getChat(id, input, scope);
 }
 
 export function updateChat(client: Pick<ApiClient, "updateChat">, id: string, input: UpdateChatInput): Promise<Chat> {

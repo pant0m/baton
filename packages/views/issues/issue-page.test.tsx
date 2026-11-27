@@ -106,7 +106,7 @@ function mount(options: {
       if (method === "POST" && body && typeof body === "object") {
         const added = { ...comment({ id: "new" }), ...body };
         comments = [...comments, added];
-        return Response.json(added);
+        return Response.json({ comment: added, triggered_runs: [], run_inputs: [] }, { status: 201 });
       }
       return Response.json({ comments });
     }

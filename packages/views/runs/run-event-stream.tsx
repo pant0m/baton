@@ -2,6 +2,7 @@ import type { RunEvent } from "@baton/core";
 import { Badge } from "@baton/ui";
 import { useMemo } from "react";
 import { t } from "../i18n";
+import { tCollab } from "../i18n/zh-collab";
 import { IssueTime } from "../issues/issue-display";
 import { formatRunDuration } from "./run-display";
 
@@ -143,6 +144,21 @@ function ToolCard({ tool }: { tool: Tool }) {
   </details>;
 }
 
+function runEventKindLabel(kind: string) {
+  switch (kind) {
+    case "error": return t("runLogError");
+    case "status": return tCollab("runEventStatus");
+    case "message": return tCollab("runEventMessage");
+    case "thinking": return tCollab("runEventThinking");
+    case "tool_start":
+    case "tool_update":
+    case "tool_end":
+      return tCollab("runEventTool");
+    default:
+      return tCollab("runEventOther");
+  }
+}
+
 function OtherEvent({ event }: { event: RunEvent }) {
   const payload = object(event.payload);
   const status = event.kind === "status" && (
@@ -151,7 +167,7 @@ function OtherEvent({ event }: { event: RunEvent }) {
   );
   return <div className="grid gap-1 rounded-control bg-info-surface p-3">
     <div className="flex flex-wrap justify-between gap-2 text-caption text-muted">
-      <span className="wrap-anywhere">{status || (event.kind === "error" ? t("runLogError") : event.kind)}</span>
+      <span className="wrap-anywhere">{status || runEventKindLabel(event.kind)}</span>
       <IssueTime value={event.createdAt} />
     </div>
     {event.kind === "error" && typeof payload?.message === "string"

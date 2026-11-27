@@ -79,7 +79,11 @@ test("query options use UUID and workspace keys and preserve truncation", async 
 test.each([false, true])("comment create invalidates the thread and conditionally the index (%s)", async attached => {
   const { thread, index } = seed();
   const { api, fetch } = apiWithFetch();
-  fetch.mockResolvedValueOnce(Response.json({ ...comment, attachments: attached ? [file] : [] }));
+  fetch.mockResolvedValueOnce(Response.json({
+    comment: { ...comment, attachments: attached ? [file] : [] },
+    triggered_runs: [],
+    run_inputs: [],
+  }));
   await useCreateCommentMutation(api, ws).mutateAsync({ issueId, input: { body: "Note", attachmentIds: attached ? ["file"] : [] } });
   expectInvalidations(...(attached ? [thread, index] : [thread]));
 });

@@ -44,7 +44,7 @@ test.each([
   const option = within(list).getByRole("option");
   expect(within(option).getByText(tCollab(label))).toBeTruthy();
   fireEvent.keyDown(textarea, { key: "Enter" });
-  const inserted = `Ask [${name}](mention://${type}/${id}) `;
+  const inserted = `Ask [@${name}](mention://${type}/${id}) `;
   expect(textarea).toHaveProperty("value", inserted + "about this");
   expect(textarea).toHaveProperty("selectionStart", inserted.length);
   expect(screen.queryByRole("listbox")).toBeNull();
@@ -80,7 +80,7 @@ test("resends all four choices with pinned targets and refreshes a stale conflic
     if (attempts === 2) return failure("busy_run_state_changed", 409, {
       details: { busy_recipients: [{ ...recipient, run_id: "next-run", agent_name: "Renamed Bot" }] },
     });
-    return Response.json({ comment }, { status: 201 });
+    return Response.json({ comment, triggered_runs: [], run_inputs: [] }, { status: 201 });
   });
 
   await screen.findByRole("textbox", { name: t("issueCommentBody") });
@@ -155,4 +155,36 @@ test("an uploaded attachment disables steer even when the active run supports it
   expect(createComment).toHaveBeenCalledTimes(2);
   expect(createComment.mock.calls[1]).toEqual(createComment.mock.calls[0]);
   expect(createComment).toHaveBeenCalledWith("issue", expect.objectContaining({ attachmentIds: ["file"], client_op_id: opId }));
+});
+
+test("editing a comment draft from A to B and back to A after failure rotates client_op_id", async () => {
+  let calls = 0;
+  const { writes } = mountSettings(editor, (path, method) => {
+    if (path !== commentPath || method !== "POST") return failure("unexpected", 500);
+    calls += 1;
+    if (calls < 3) return failure("network", 500);
+    return Response.json({ comment, triggered_runs: [], run_inputs: [] }, { status: 201 });
+  });
+
+  await screen.findByRole("textbox", { name: t("issueCommentBody") });
+  fill(t("issueCommentBody"), "Draft A");
+  click(t("issueSend"));
+  await waitFor(() => expect(writes).toHaveLength(1));
+
+  // Unchanged retry keeps the same client_op_id.
+  click(t("issueSend"));
+  await waitFor(() => expect(writes).toHaveLength(2));
+  const firstOpId = (writes[0]?.body as { client_op_id?: string }).client_op_id;
+  const retryOpId = (writes[1]?.body as { client_op_id?: string }).client_op_id;
+  expect(firstOpId).toEqual(opId);
+  expect(retryOpId).toBe(firstOpId);
+
+  // Edit A -> B -> A must rotate client_op_id.
+  fill(t("issueCommentBody"), "Draft B");
+  fill(t("issueCommentBody"), "Draft A");
+  click(t("issueSend"));
+  await waitFor(() => expect(writes).toHaveLength(3));
+  const rotatedOpId = (writes[2]?.body as { client_op_id?: string }).client_op_id;
+  expect(rotatedOpId).toEqual(opId);
+  expect(rotatedOpId).not.toBe(firstOpId);
 });

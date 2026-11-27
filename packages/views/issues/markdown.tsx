@@ -1,9 +1,10 @@
-import { paths, type Member } from "@baton/core";
+import { paths, type Agent, type Member, type Squad } from "@baton/core";
 import ReactMarkdown, { type Components, type ExtraProps } from "react-markdown";
 import rehypeSanitize, { defaultSchema } from "rehype-sanitize";
 import remarkGfm from "remark-gfm";
 import type { ReactNode } from "react";
 import { t } from "../i18n";
+import { tCollab } from "../i18n/zh-collab";
 import { NavigationLink } from "../platform/navigation";
 
 const uuid = "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}";
@@ -49,7 +50,7 @@ function restrictMentionLinks(parent: { children: MarkdownElement["children"] },
       // A delimiter is unescaped after an even number of backslashes, including zero.
       const invalidLabel = /(?<!\\)(?:\\\\)*(?:\]|!\[)/.test(label) || child.children.some(containsImage);
       // The parsed URL alone loses the distinction between inline links and other Markdown forms.
-      if ((kind !== "member" && kind !== "issue") || !raw.startsWith("[") ||
+      if (!kind || !raw.startsWith("[") ||
           !raw.endsWith(suffix) || /[\r\n]/.test(raw) || invalidLabel) {
         return { type: "element", tagName: "span", properties: {}, children: [{ type: "text", value: plainText(child) }] };
       }
@@ -82,10 +83,12 @@ function literalFootnotes(node: MarkdownNode, source: string) {
 
 const SmallHeading = ({ children }: { children?: ReactNode }) => <h6 className="font-semibold">{children}</h6>;
 
-export function Markdown({ source, slug, members, membersReady = true, membersTruncated = false, apiBase = "" }: {
+export function Markdown({ source, slug, members, agents, squads, membersReady = true, membersTruncated = false, apiBase = "" }: {
   source: string;
   slug: string;
   members: readonly Member[];
+  agents?: readonly Agent[];
+  squads?: readonly Squad[];
   membersReady?: boolean;
   membersTruncated?: boolean;
   apiBase?: string;
@@ -109,6 +112,20 @@ export function Markdown({ source, slug, members, membersReady = true, membersTr
       const id = identifier.toLowerCase();
       const label = node ? plainText(node) : "";
       if (kind === "issue") return <NavigationLink href={paths.issue(slug, id)}>{label}</NavigationLink>;
+      if (kind === "agent") {
+        const agent = agents?.find(item => item.id.toLowerCase() === id);
+        const displayLabel = agent ? `@${agent.name}` : (label.startsWith("@") ? label : `@${label}`);
+        return <span className="rounded-control bg-info-surface px-1.5" data-mention-kind="agent" title={tCollab("mentionAgent")}>
+          {displayLabel}
+        </span>;
+      }
+      if (kind === "squad") {
+        const squad = squads?.find(item => item.id.toLowerCase() === id);
+        const displayLabel = squad ? `@${squad.name}` : (label.startsWith("@") ? label : `@${label}`);
+        return <span className="rounded-control bg-info-surface px-1.5" data-mention-kind="squad" title={tCollab("mentionSquad")}>
+          {displayLabel}
+        </span>;
+      }
       const member = members.find(person => person.userId.toLowerCase() === id);
       const former = membersReady && !membersTruncated && !member;
       const style = member ? "bg-info-surface" : former ? "bg-canvas text-muted" : "border border-divider text-muted";

@@ -1,5 +1,5 @@
 import {
-  parseBusyRunConflict, useCreateCommentMutation, useDeleteCommentMutation, useUpdateCommentMutation, workKeys,
+  generateClientOpId, parseBusyRunConflict, useCreateCommentMutation, useDeleteCommentMutation, useUpdateCommentMutation, workKeys,
   type Agent, type BusyRunConflict, type Comment, type CommentList, type CreateCommentInput, type Member,
 } from "@baton/core";
 import { Badge, Button, ConfirmDialog } from "@baton/ui";
@@ -25,7 +25,7 @@ export function NewComment({ issueId, members, membersReady, membersTruncated, r
   const send = useCreateCommentMutation(api, id);
   const [generation, setGeneration] = useState(0);
 
-  const attempt = useRef<{ payload: string; input: CreateCommentInput }>(null);
+  const attempt = useRef<CreateCommentInput | null>(null);
   const [busy, setBusy] = useState<{ conflict: BusyRunConflict; input: CreateCommentInput; revision: number }>();
   const error = send.isError && !parseBusyRunConflict(send.error) ? errorMessage(send.error) : undefined;
 
@@ -47,12 +47,13 @@ export function NewComment({ issueId, members, membersReady, membersTruncated, r
       label={t(replyToId ? "issueReplyBody" : "issueCommentBody")} comment="create"
       submitLabel={t("issueSend")} autoFocus={!!replyToId}
       pending={send.isPending} error={busy ? undefined : error} onCancel={close}
+      onDraftChange={() => { attempt.current = null; }}
       onSubmit={(body, attachmentIds) => {
-        const payload = JSON.stringify([body, replyToId, attachmentIds]);
-        if (attempt.current?.payload !== payload) {
-          attempt.current = { payload, input: { body, replyToId, attachmentIds, client_op_id: crypto.randomUUID() } };
-        }
-        return submit(attempt.current.input);
+        const nextInput = attempt.current ?? {
+          body, replyToId, attachmentIds, client_op_id: generateClientOpId(),
+        };
+        attempt.current = nextInput;
+        return submit(nextInput);
       }} />
     {busy && <BusyRunDialog key={busy.revision} conflict={busy.conflict} hasAttachments={!!busy.input.attachmentIds?.length}
       pending={send.isPending} error={error} onClose={() => {
@@ -109,7 +110,7 @@ function LiveComment({ comment, ...context }: Context & { comment: Comment }) {
       {comment.isNote && <Badge>{t("issueCommentNote")}</Badge>}
     </header>
     {action === "edit" ? <EditComment {...context} comment={comment} close={close} /> : <>
-      <Markdown source={comment.body} slug={slug} members={context.members} membersReady={context.membersReady} membersTruncated={context.membersTruncated} apiBase={context.apiBase} />
+      <Markdown source={comment.body} slug={slug} members={context.members} agents={context.agents} membersReady={context.membersReady} membersTruncated={context.membersTruncated} apiBase={context.apiBase} />
       {comment.attachments.length > 0 && <AttachmentLinks files={comment.attachments} apiBase={context.apiBase} compact />}
       {!action && <div className="flex flex-wrap gap-1">
         <Button variant="ghost" onClick={() => setAction("reply")}>{t("issueReply")}</Button>

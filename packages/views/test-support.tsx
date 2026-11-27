@@ -1,8 +1,9 @@
-import { createApiClient, createLastWorkspaceStore, createMemoryStorage, type ApiClient, type Me } from "@baton/core";
+import { createApiClient, createLastWorkspaceStore, createMemoryStorage, type ApiClient, type Me, type StorageAdapter } from "@baton/core";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, expect, vi } from "vitest";
+import { ChatDraftProvider } from "./chats/chat-draft-store";
 import { ApiProvider } from "./platform/api-context";
 import { NavigationProvider, type NavigationAdapter } from "./platform/navigation";
 import { LastWorkspaceProvider } from "./platform/last-workspace";
@@ -31,6 +32,7 @@ export function setup(children: ReactNode, options: {
   lastSlug?: string;
   cachedMe?: Me;
   staleTime?: number;
+  chatDraftStorage?: StorageAdapter;
 } = {}) {
   const api = {
     ...createApiClient({
@@ -57,17 +59,20 @@ export function setup(children: ReactNode, options: {
   });
   if (options.cachedMe) client.setQueryData(["me"], options.cachedMe);
   const store = createLastWorkspaceStore(createMemoryStorage());
+  const chatDraftStorage = options.chatDraftStorage ?? createMemoryStorage();
   if (options.lastSlug) store.getState().setSlug(options.lastSlug);
   const result = render(
     <QueryClientProvider client={client}>
       <ApiProvider api={api}>
         <NavigationProvider navigation={navigation}>
-          <LastWorkspaceProvider store={store}>{children}</LastWorkspaceProvider>
+          <LastWorkspaceProvider store={store}>
+            <ChatDraftProvider storage={chatDraftStorage}>{children}</ChatDraftProvider>
+          </LastWorkspaceProvider>
         </NavigationProvider>
       </ApiProvider>
     </QueryClientProvider>,
   );
-  return { ...result, api, navigation, store, client };
+  return { ...result, api, navigation, store, client, chatDraftStorage };
 }
 
 export function fill(label: string, value: string) {

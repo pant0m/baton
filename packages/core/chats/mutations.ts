@@ -1,5 +1,6 @@
 import { useMutation, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import type { ApiClient } from "../api/client";
+import { parseBusyRunConflict } from "../api/errors";
 import { invalidateWithFreshRead } from "../issues/cache";
 import { workKeys, workPrefixes } from "../workspace/work-keys";
 import type { Chat, CreateChatInput, SendChatMessageInput, UpdateChatInput } from "./schema";
@@ -38,6 +39,11 @@ export function useSendChatMessage(api: ApiClient, wsId: string) {
         refreshChat(client, wsId, id),
         runInput && invalidateWithFreshRead(client, { queryKey: workKeys.runInputs(wsId, runInput.runId), exact: true }),
       ]);
+    },
+    onError: async (error, { id }) => {
+      if (parseBusyRunConflict(error)) {
+        await refreshChat(client, wsId, id);
+      }
     },
   });
 }

@@ -191,6 +191,22 @@ test("squadKeys and query options scope caches by workspace", async () => {
   await expect(client.fetchQuery(detailOpts)).resolves.toEqual(parsedSquad);
 });
 
+test("squad queries pin captured workspaceId and pass signal even when active workspace changes", async () => {
+  const fetch = vi.fn<typeof globalThis.fetch>()
+    .mockResolvedValueOnce(Response.json({ squads: [wireSquad] }))
+    .mockResolvedValueOnce(Response.json({ squad: wireSquad }));
+  const api = createApiClient({ baseUrl: "", fetch, getWorkspaceId: () => "ws-B" });
+
+  await client.fetchQuery(squadsQueryOptions(api, "ws-A"));
+  await client.fetchQuery(squadQueryOptions(api, "ws-A", squadId));
+
+  expect(fetch).toHaveBeenCalledTimes(2);
+  for (const [, init] of fetch.mock.calls) {
+    expect(new Headers(init?.headers).get("X-Workspace-ID")).toBe("ws-A");
+    expect(init?.signal).toBeInstanceOf(AbortSignal);
+  }
+});
+
 test("squad mutations invalidate the expected workspace query families", async () => {
   const listActive = squadKeys.list(ws, false);
   const listArchived = squadKeys.list(ws, true);

@@ -18,6 +18,7 @@ type Props = {
   pending: boolean;
   error?: string;
   onSubmit: (text: string, ids: string[]) => Promise<unknown>;
+  onDraftChange?: () => void;
   onRemoveStoredAttachment?: (id: string) => void;
   onCancel?: () => void;
   initial?: string;
@@ -34,7 +35,7 @@ type Props = {
 const limit = 100_000;
 
 export function CommentEditor({
-  issueId, members, label, submitLabel, pending, error, onSubmit, onRemoveStoredAttachment, onCancel, initial = "",
+  issueId, members, label, submitLabel, pending, error, onSubmit, onDraftChange, onRemoveStoredAttachment, onCancel, initial = "",
   attachments = [], allowUploads = true, previewBase, membersReady, membersTruncated, required = true, autoFocus, comment,
 }: Props) {
   const { id, slug } = useWorkspace();
@@ -85,6 +86,7 @@ export function CommentEditor({
     text.current = next;
     setValue(next);
     setInvalid(undefined);
+    onDraftChange?.();
   }
 
   function capture(control: HTMLTextAreaElement, findMention: boolean) {
@@ -113,7 +115,7 @@ export function CommentEditor({
   function selectMention(option: MentionOption) {
     if (!mention) return;
     const name = escapeMarkdownName(option.name);
-    insert(`[${comment ? name : `@${name}`}](mention://${option.type}/${option.id}) `, mention);
+    insert(`[@${name}](mention://${option.type}/${option.id}) `, mention);
     textarea.current?.focus();
   }
 
@@ -163,7 +165,10 @@ export function CommentEditor({
       </div>}
     </Field>}
     {preview && (invalid ?? error) && <p role="alert" className="text-caption text-error">{invalid ?? error}</p>}
-    {allowUploads && <DraftUploads issueId={issueId} files={files} onChange={setFiles} insert={insert} disabled={pending}
+    {allowUploads && <DraftUploads issueId={issueId} files={files} onChange={nextFiles => {
+      setFiles(nextFiles);
+      onDraftChange?.();
+    }} insert={insert} disabled={pending}
       onRemoveStoredAttachment={onRemoveStoredAttachment}
       removeLink={source => {
         change(text.current.replaceAll(source, ""));

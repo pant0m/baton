@@ -1,15 +1,17 @@
-import { applyRealtimeEvents, createApiClient, getCurrentWorkspaceId, RunEventPageSchema, RunSchema } from "@baton/core";
+import { ApiError, applyRealtimeEvents, createApiClient, getCurrentWorkspaceId, RunEventPageSchema, RunSchema } from "@baton/core";
 import { onlineManager } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useState } from "react";
 import { expect, test, vi } from "vitest";
+import { errorMessage } from "../error-message";
 import { format, t } from "../i18n";
+import { tCollab } from "../i18n/zh-collab";
 import { AuthGuard } from "../layout/auth-guard";
 import { WorkspaceGuard } from "../layout/workspace-guard";
 import { failure, mountSettings } from "../settings/settings-test-support";
 import { archivedAgent, click, me, setup, workspace } from "../test-support";
 import { RunDetailPage } from "./run-detail-page";
-import { RunStopButton } from "./run-display";
+import { RunStopButton, runTriggerLabel } from "./run-display";
 import { RunEventStream } from "./run-event-stream";
 
 const time = "2026-11-27T00:00:00Z";
@@ -102,7 +104,9 @@ test("run detail streams assistant and tool events, renders usage, and can stop 
   expect(within(search).getByText(/Baton/)).toBeTruthy();
   expect(within(search).getByText(/Search result/)).toBeTruthy();
   expect(screen.getByText(t("runToolError"))).toBeTruthy();
-  expect(screen.getByText("future_event")).toBeTruthy();
+  expect(screen.getByText(tCollab("runEventOther"))).toBeTruthy();
+  expect(screen.queryByText("future_event")).toBeNull();
+  expect(screen.getByText(/forward-compatible/)).toBeTruthy();
   expect(screen.getByText(t("runStatusSettled"))).toBeTruthy();
 
   click(t("runStop"));
@@ -257,4 +261,27 @@ test.each([
   expect((await within(row).findByRole("link", { name: t("runViewLogs") })).getAttribute("href")).toBe("/acme-inc/runs/fallback");
   expect(within(row).getByText("已转为新运行")).toBeTruthy();
   expect(writes).toEqual([{ path: "/api/runs/run/inputs/steer/fallback", method: "POST", body: undefined }]);
+});
+
+test("localizes all Plan 4 run trigger kinds and maps validation_error in errorMessage", () => {
+  const cases = [
+    ["assign", "runTriggerAssign"],
+    ["workflow", "runTriggerWorkflow"],
+    ["mention", "runTriggerMention"],
+    ["reply", "runTriggerReply"],
+    ["squad_dispatch", "runTriggerSquadDispatch"],
+    ["squad_handoff", "runTriggerSquadHandoff"],
+    ["squad_escalation", "runTriggerSquadEscalation"],
+    ["chat", "runTriggerChat"],
+    ["retry", "runTriggerRetry"],
+    ["restart", "runTriggerRestart"],
+    ["followup", "runTriggerFollowup"],
+    ["future_trigger_kind", "runTriggerUnknown"],
+  ] as const;
+  for (const [kind, key] of cases) {
+    expect(runTriggerLabel(kind)).toBe(tCollab(key));
+  }
+
+  expect(errorMessage(new ApiError("bad", { status: 400, code: "validation" }))).toBe(t("errorValidation"));
+  expect(errorMessage(new ApiError("bad", { status: 400, code: "validation_error" }))).toBe(t("errorValidation"));
 });

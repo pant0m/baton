@@ -31,3 +31,4 @@ export { SquadsPage } from "./squads/squads-page";
 export { SquadDetailPage } from "./squads/squad-detail-page";
 export { ChatsPage } from "./chats/chats-page";
 export { ChatDetailPage } from "./chats/chat-detail-page";
+export { ChatDraftProvider } from "./chats/chat-draft-store";

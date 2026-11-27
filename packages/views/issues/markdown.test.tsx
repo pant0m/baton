@@ -2,6 +2,7 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { expect, test } from "vitest";
 import { setup } from "../test-support";
 import { t } from "../i18n";
+import { tCollab } from "../i18n/zh-collab";
 import { Markdown } from "./markdown";
 
 const id = "12345678-aaaa-4aaa-aaaa-123456789abc";
@@ -33,11 +34,14 @@ test("drops raw HTML and only links allowed schemes", () => {
   hostile.forEach((_, i) => expect(screen.getByText(`hostile-${i}`).closest("a")).toBeNull());
 });
 
-test("renders parsed mentions using current names and safe internal issue links", () => {
+test("renders parsed mentions using current names, agent/squad badges, and safe internal issue links", () => {
   const { navigation } = setup(<Markdown slug="acme" members={[member]} source={[
     `[@Old](mention://member/${id})`,
     "[@Former](mention://member/ffffffff-ffff-4fff-afff-ffffffffffff)",
-    `[Related](mention://issue/${id})`, `[![Agent](https://other.test/a.png)](mention://agent/${id})`, `[@Squad](mention://squad/${id})`,
+    `[Related](mention://issue/${id})`,
+    `[@Coder](mention://agent/${id})`,
+    `[@Squad](mention://squad/${id})`,
+    `[![Agent](https://other.test/a.png)](mention://agent/${id})`,
     `[![Former image](https://other.test/a.png)](mention://member/ffffffff-ffff-4fff-afff-ffffffffffff)`,
     `\`[@Literal](mention://member/${id})\``,
   ].join(" ")} />);
@@ -48,10 +52,21 @@ test("renders parsed mentions using current names and safe internal issue links"
   fireEvent.click(related);
   expect(navigation.push).toHaveBeenCalledWith(`/acme/issues/${id}`);
   expect(screen.getAllByRole("link")).toHaveLength(1);
-  for (const name of ["Agent", "@Squad"]) {
-    expect(screen.getByText(name).className).not.toBe(screen.getByText("@Current name").className);
-    expect(screen.getByText(name).closest("a")).toBeNull();
-  }
+
+  const agentBadge = screen.getByText("@Coder");
+  expect(agentBadge.getAttribute("data-mention-kind")).toBe("agent");
+  expect(agentBadge.getAttribute("title")).toBe(tCollab("mentionAgent"));
+  expect(agentBadge.classList.contains("bg-info-surface")).toBe(true);
+  expect(agentBadge.closest("a")).toBeNull();
+
+  const squadBadge = screen.getByText("@Squad");
+  expect(squadBadge.getAttribute("data-mention-kind")).toBe("squad");
+  expect(squadBadge.getAttribute("title")).toBe(tCollab("mentionSquad"));
+  expect(squadBadge.classList.contains("bg-info-surface")).toBe(true);
+  expect(squadBadge.closest("a")).toBeNull();
+
+  expect(screen.getByText("Agent").classList.contains("bg-info-surface")).toBe(false);
+  expect(screen.getByText("Agent").closest("a")).toBeNull();
   expect(screen.getByText("Former image").closest("a")).toBeNull();
   expect(screen.getByText(/@Literal/).tagName).toBe("CODE");
 });
@@ -69,12 +84,16 @@ test("mention labels with nested images or unescaped delimiters render as plain 
   expect(container.querySelectorAll("a, img, .bg-info-surface, .bg-canvas, .border-divider")).toHaveLength(0);
 });
 
-test.each(["issue", "member"] as const)("a leading BOM preserves a valid %s mention", kind => {
-  setup(<Markdown slug="acme" members={[member]} source={`\uFEFF[Label](mention://${kind}/${id})`} />);
+test.each(["issue", "member", "agent", "squad"] as const)("a leading BOM preserves a valid %s mention", kind => {
+  setup(<Markdown slug="acme" members={[member]} source={`\uFEFF[@Label](mention://${kind}/${id})`} />);
   if (kind === "issue") {
-    expect(screen.getByRole("link", { name: "Label" }).getAttribute("href")).toBe(`/acme/issues/${id}`);
-  } else {
+    expect(screen.getByRole("link", { name: "@Label" }).getAttribute("href")).toBe(`/acme/issues/${id}`);
+  } else if (kind === "member") {
     expect(screen.getByText("@Current name").classList.contains("bg-info-surface")).toBe(true);
+  } else {
+    const badge = screen.getByText("@Label");
+    expect(badge.classList.contains("bg-info-surface")).toBe(true);
+    expect(badge.getAttribute("data-mention-kind")).toBe(kind);
   }
 });
 
@@ -159,15 +178,15 @@ test("only canonical inline Markdown links render as mentions", () => {
     `[Multiple
 lines](mention://issue/${id})`,
     `[![Nested](https://other.test/image.png)](MENTION://member/${id})`,
-    `[Unsupported agent](mention://agent/${id})`,
-    `[Unsupported squad](mention://squad/${id})`,
+    `[![Nested agent](https://other.test/image.png)](mention://agent/${id})`,
+    `[Titled squad](mention://squad/${id} "title")`,
     `[team]: mention://squad/${zero}`,
     `[issue]: mention://issue/${id}`,
   ];
   render(<Markdown slug="acme" members={[member]} source={invalid.join("\n\n")} />);
   expect(screen.queryByRole("link")).toBeNull();
   for (const label of ["@CEO", "@Bot", "@Team", "Titled", "Angled", "Spaced", "Issue ref", "Malformed", "Unknown",
-    "Case", "Encoded", "Multiple lines", "Nested", "Unsupported agent", "Unsupported squad"]) {
+    "Case", "Encoded", "Multiple lines", "Nested", "Nested agent", "Titled squad"]) {
     const text = screen.getByText(label);
     expect(text.closest("a, .rounded-control")).toBeNull();
   }

@@ -86,12 +86,14 @@ export const ChatDetailSchema = z.object({
   active_run: RunSchema.nullish(),
   queued_runs: z.array(RunSchema).nullish().transform(items => items ?? []),
   pending_draft_recovery: PendingDraftRecoverySchema.nullish(),
+  next_before_turn_seq: z.number().int().positive().nullish(),
 }).transform(row => ({
   chat: row.chat,
   messages: row.messages,
   activeRun: row.active_run ?? null,
   queuedRuns: row.queued_runs,
   pendingDraftRecovery: row.pending_draft_recovery ?? null,
+  ...(row.next_before_turn_seq === undefined ? {} : { nextBeforeTurnSeq: row.next_before_turn_seq }),
 }));
 
 export const SendChatMessageResponseSchema = z.object({

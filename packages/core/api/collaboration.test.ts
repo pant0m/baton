@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { expect, test, vi } from "vitest";
-import { ApiError, createApiClient, parseBusyRunConflict, type ApiClient, type UpdateIssueInput } from "../index";
+import { ApiError, createApiClient, generateClientOpId, parseBusyRunConflict, type ApiClient, type UpdateIssueInput } from "../index";
 
 const time = "2026-11-27T01:23:45Z";
 const actor = { type: "member", id: "member" };
@@ -53,7 +53,7 @@ const requests: [string, (api: ApiClient) => Promise<unknown>, string, string, u
     { comments: [parsedComment, { ...parsedComment, deleted: true, body: "", mentions: [], attachments: [] }], truncated: true }],
   ["create comment", api => api.createComment("issue", { body: "Note", replyToId: "missing", attachmentIds: ["file"] }),
     "POST", "/issues/issue/comments", { body: "Note", reply_to_id: "missing", attachment_ids: ["file"] },
-    comment, { comment: parsedComment, triggeredRuns: [], runInputs: [] }],
+    { comment, triggered_runs: [], run_inputs: [] }, { comment: parsedComment, triggeredRuns: [], runInputs: [] }],
   ["edit comment", api => api.updateComment("comment", { body: "Note", revision: 1 }),
     "PATCH", "/comments/comment", { body: "Note", revision: 1 }, comment, parsedComment],
   ["delete comment", api => api.deleteComment("comment"), "DELETE", "/comments/comment", undefined, undefined, undefined],
@@ -212,7 +212,7 @@ test("createComment sends client_op_id and busy_actions and parses triggered_run
   };
   const fetch = vi.fn<typeof globalThis.fetch>()
     .mockResolvedValueOnce(Response.json({ comment, triggered_runs: [triggeredRun], run_inputs: [runInput] }, { status: 201 }))
-    .mockResolvedValueOnce(Response.json({ comment }, { status: 200 }));
+    .mockResolvedValueOnce(Response.json({ comment, triggered_runs: [], run_inputs: [] }, { status: 200 }));
   const api = createApiClient({ baseUrl: "", fetch });
 
   const created = await api.createComment("issue", {
@@ -282,4 +282,50 @@ test("parseBusyRunConflict accepts empty busy_recipients and returns null for un
   expect(parseBusyRunConflict(new ApiError("Missing details", { status: 409, code: "busy_runs_require_action" }))).toBeNull();
   expect(parseBusyRunConflict(new Error("generic"))).toBeNull();
   expect(parseBusyRunConflict(null)).toBeNull();
+});
+
+test("strict collaboration envelopes reject bare comments, missing arrays, and top-level busy_recipients", async () => {
+  const fetch = vi.fn<typeof globalThis.fetch>()
+    .mockResolvedValueOnce(Response.json(comment, { status: 201 }))
+    .mockResolvedValueOnce(Response.json({ comment }, { status: 201 }))
+    .mockResolvedValueOnce(Response.json({
+      error: {
+        code: "busy_runs_require_action",
+        message: "Busy",
+        busy_recipients: [{ agent_id: "a", agent_name: "Bot", run_id: "r", status: "running", steerable: true }],
+      },
+    }, { status: 409 }));
+  const api = createApiClient({ baseUrl: "", fetch });
+
+  await expect(api.createComment("issue", { body: "Bare" })).rejects.toMatchObject({ code: "invalid_response" });
+  await expect(api.createComment("issue", { body: "Missing arrays" })).rejects.toMatchObject({ code: "invalid_response" });
+  const err = await api.createComment("issue", { body: "Top level" }).catch((value: unknown) => value);
+  expect(err).toBeInstanceOf(ApiError);
+  expect(parseBusyRunConflict(err)).toBeNull();
+});
+
+test("generateClientOpId falls back safely when crypto.randomUUID is unavailable", () => {
+  const originalCrypto = globalThis.crypto;
+  try {
+    Object.defineProperty(globalThis, "crypto", {
+      configurable: true,
+      value: {
+        getRandomValues: (bytes: Uint8Array) => {
+          for (let i = 0; i < bytes.length; i += 1) bytes[i] = i + 1;
+          return bytes;
+        },
+      },
+    });
+    const uuidFallback = generateClientOpId();
+    expect(uuidFallback).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu);
+
+    Object.defineProperty(globalThis, "crypto", { configurable: true, value: undefined });
+    const first = generateClientOpId();
+    const second = generateClientOpId();
+    expect(first).toBeTruthy();
+    expect(second).toBeTruthy();
+    expect(first).not.toBe(second);
+  } finally {
+    Object.defineProperty(globalThis, "crypto", { configurable: true, value: originalCrypto });
+  }
 });
