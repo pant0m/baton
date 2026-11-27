@@ -1,10 +1,12 @@
-import { ApiError } from "@baton/core";
-import { screen, waitFor } from "@testing-library/react";
+import { ApiError, type ApiClient } from "@baton/core";
+import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
-import { t } from "../i18n";
+import { format, t } from "../i18n";
 import { AuthGuard } from "../layout/auth-guard";
 import { click, expectFieldError, fill, me, setup } from "../test-support";
 import { OnboardingPage } from "./onboarding-page";
+
+const createIssue = () => vi.fn<ApiClient["createIssue"]>().mockRejectedValue(new Error("no starter issues expected"));
 
 async function fillWorkspace() {
   expect(await screen.findByLabelText(t("personalName"))).toHaveProperty("value", me.user.name);
@@ -59,9 +61,22 @@ test.each([
   expectFieldError(t(label), t(message));
 });
 
-test("success updates the name first when it changed, then navigates to /<slug>", async () => {
-  const { api, navigation } = setup(<AuthGuard><OnboardingPage /></AuthGuard>);
+test("the prefix field previews the first issue identifier", async () => {
+  setup(<AuthGuard><OnboardingPage /></AuthGuard>);
   await fillWorkspace();
+  const prefix = screen.getByLabelText(t("issuePrefix"));
+  const preview = () => document.getElementById(prefix.getAttribute("aria-describedby") ?? "")?.textContent;
+  expect(preview()).toBe(format(t("issueIdentifierPreview"), { identifier: "ACM-1" }));
+  fill(t("issuePrefix"), "OPS");
+  expect(preview()).toBe(format(t("issueIdentifierPreview"), { identifier: "OPS-1" }));
+  fill(t("issuePrefix"), "1x");
+  expect(prefix.getAttribute("aria-describedby")).toBeNull();
+});
+
+test("success updates the name first when it changed, then navigates to /<slug>", async () => {
+  const { api, navigation } = setup(<AuthGuard><OnboardingPage /></AuthGuard>, { api: { createIssue: createIssue() } });
+  await fillWorkspace();
+  fireEvent.click(screen.getByLabelText(t("starterIssues")));
   fill(t("personalName"), "Alice Doe");
   click(t("createWorkspace"));
   await waitFor(() => expect(navigation.replace).toHaveBeenCalledWith("/acme-inc"));
@@ -73,4 +88,36 @@ test("success updates the name first when it changed, then navigates to /<slug>"
   expect(api.createWorkspace).toHaveBeenCalledExactlyOnceWith({ name: "Acme Inc", slug: "acme-inc", issuePrefix: "ACM" });
   expect(vi.mocked(api.updateName).mock.invocationCallOrder[0])
     .toBeLessThan(vi.mocked(api.createWorkspace).mock.invocationCallOrder[0]!);
+});
+
+test("starter issues are created in order in the new workspace before landing on the board", async () => {
+  const { api, navigation } = setup(<AuthGuard><OnboardingPage /></AuthGuard>, {
+    api: { createIssue: vi.fn<ApiClient["createIssue"]>().mockResolvedValue({} as Awaited<ReturnType<ApiClient["createIssue"]>>) },
+  });
+  await fillWorkspace();
+  expect(screen.getByLabelText(t("starterIssues"))).toHaveProperty("checked", true);
+  click(t("createWorkspace"));
+  await waitFor(() => expect(navigation.replace).toHaveBeenCalledWith("/acme-inc"));
+  expect(vi.mocked(api.createIssue).mock.calls).toEqual([
+    [{ title: t("starterIssueConnectTitle"), description: t("starterIssueConnectBody") }, { workspaceId: "one" }],
+    [{ title: t("starterIssueAgentTitle"), description: t("starterIssueAgentBody") }, { workspaceId: "one" }],
+    [{ title: t("starterIssueAssignTitle"), description: t("starterIssueAssignBody") }, { workspaceId: "one" }],
+  ]);
+  expect(vi.mocked(api.createWorkspace).mock.invocationCallOrder[0])
+    .toBeLessThan(vi.mocked(api.createIssue).mock.invocationCallOrder[0]!);
+});
+
+test("a starter issue failure keeps the workspace and offers the board instead of an error", async () => {
+  const { api, navigation } = setup(<AuthGuard><OnboardingPage /></AuthGuard>, {
+    api: { createIssue: vi.fn<ApiClient["createIssue"]>().mockRejectedValue(new ApiError("private", { status: 500, code: "internal" })) },
+  });
+  await fillWorkspace();
+  click(t("createWorkspace"));
+  expect((await screen.findByRole("status")).textContent).toBe(t("starterIssuesFailed"));
+  expect(api.createIssue).toHaveBeenCalledOnce();
+  expect(navigation.replace).not.toHaveBeenCalled();
+  expect(screen.queryByLabelText(t("workspaceName"))).toBeNull();
+  click(t("openBoard"));
+  expect(navigation.replace).toHaveBeenCalledWith("/acme-inc");
+  expect(api.createWorkspace).toHaveBeenCalledOnce();
 });

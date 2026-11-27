@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { t } from "../packages/views/i18n";
+import { format, t } from "../packages/views/i18n";
 import { account, createWorkspace, signUp, verifyEmail } from "./support/browser";
 
 test("first run creates a workspace, logs out, and returns to it on login", async ({ page }) => {
@@ -24,6 +24,23 @@ test("first run creates a workspace, logs out, and returns to it on login", asyn
   await verifyEmail(page, workspace.email);
   await expect(page).toHaveURL(settingsPath);
   await expect(page.getByRole("heading", { name: t("tokens"), exact: true })).toBeVisible();
+});
+
+test("onboarding previews the first identifier and can seed starter issues on the board", async ({ page }) => {
+  const workspace = account();
+  await page.goto("/login");
+  await verifyEmail(page, workspace.email);
+  await expect(page).toHaveURL("/onboarding");
+  await page.getByLabel(t("workspaceName"), { exact: true }).fill(workspace.name);
+  await expect(page.getByLabel(t("issuePrefix"), { exact: true }))
+    .toHaveAccessibleDescription(format(t("issueIdentifierPreview"), { identifier: "ACM-1" }));
+  await expect(page.getByLabel(t("starterIssues"), { exact: true })).toBeChecked();
+  await createWorkspace(page, workspace, { starterIssues: true });
+  const titles = ["starterIssueConnectTitle", "starterIssueAgentTitle", "starterIssueAssignTitle"] as const;
+  for (const [index, key] of titles.entries()) {
+    await expect(page.getByRole("link", { name: t(key), exact: true }))
+      .toHaveAttribute("href", `/${workspace.slug}/issues/ACM-${index + 1}`);
+  }
 });
 
 test("a wrong code shows the generic error and stays on login", async ({ page }) => {

@@ -270,3 +270,10 @@ test("project list accepts lean rows, strips descriptions, and reads truncation"
   for (const row of result.projects) expect(row).not.toHaveProperty("description");
   expect((await api.getProject(project.id)).description).toBe(description);
 });
+
+test("createIssue can target a workspace other than the current one", async () => {
+  const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(Response.json(issue));
+  const api = createApiClient({ baseUrl: "https://baton.test", fetch, getWorkspaceId: () => "current" });
+  await api.createIssue({ title: "Issue" }, { workspaceId: "created" });
+  expect(new Headers(fetch.mock.calls[0]?.[1]?.headers).get("X-Workspace-ID")).toBe("created");
+});

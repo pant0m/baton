@@ -4,14 +4,15 @@ import {
   ApiError, deriveIssuePrefix, isValidIssuePrefix, isValidSlug,
   paths, slugify, useCreateWorkspaceMutation, useUpdateNameMutation, type User,
 } from "@baton/core";
-import { Button, Callout, Field, Input } from "@baton/ui";
-import { useState, type FormEvent } from "react";
+import { Button, Callout, Checkbox, Field, Input } from "@baton/ui";
+import { useId, useState, type FormEvent } from "react";
 import { errorMessage } from "../error-message";
-import { t } from "../i18n";
+import { format, t } from "../i18n";
 import { useAuth } from "../layout/auth-guard";
 import { FormPage } from "../layout/form-page";
 import { useApi } from "../platform/api-context";
 import { useNavigation } from "../platform/navigation";
+import { createStarterIssues } from "./starter-issues";
 
 export function OnboardingPage() {
   const { me } = useAuth();
@@ -32,6 +33,10 @@ function WorkspaceForm({ user }: { user: User }) {
   const [prefixEdit, setPrefixEdit] = useState<string>();
   const [errors, setErrors] = useState<FormErrors>({});
   const [pending, setPending] = useState(false);
+  const [starterIssues, setStarterIssues] = useState(true);
+  // Set when the workspace exists but its starter issues could not all be created.
+  const [createdSlug, setCreatedSlug] = useState<string>();
+  const starterHintId = useId();
   const autoSlug = slugify(workspaceName);
   const slug = slugEdit ?? autoSlug;
   const prefix = prefixEdit ?? deriveIssuePrefix(slug);
@@ -51,6 +56,14 @@ function WorkspaceForm({ user }: { user: User }) {
       if (nameUpdate) await updateName.mutateAsync(personalName.trim());
       nameUpdate = false;
       const workspace = await createWorkspace.mutateAsync({ name: workspaceName.trim(), slug, issuePrefix: prefix });
+      if (starterIssues) {
+        try {
+          await createStarterIssues(api, workspace.id);
+        } catch {
+          setCreatedSlug(workspace.slug);
+          return;
+        }
+      }
       replace(paths.workspace(workspace.slug));
     } catch (cause) {
       let field: FormField | "form" = "form";
@@ -65,6 +78,15 @@ function WorkspaceForm({ user }: { user: User }) {
       setErrors({ [field]: errorMessage(cause) });
       setPending(false);
     }
+  }
+
+  if (createdSlug) {
+    return (
+      <FormPage title={t("workspaceSetup")}>
+        <Callout tone="warning" role="status">{t("starterIssuesFailed")}</Callout>
+        <Button autoFocus onClick={() => replace(paths.workspace(createdSlug))}>{t("openBoard")}</Button>
+      </FormPage>
+    );
   }
 
   return (
@@ -84,10 +106,19 @@ function WorkspaceForm({ user }: { user: User }) {
           {(props) => <Input {...props} value={slug} disabled={pending}
             onChange={(event) => { setSlugEdit(event.target.value); setErrors({}); }} />}
         </Field>
-        <Field label={t("issuePrefix")} error={errors.issuePrefix}>
+        <Field label={t("issuePrefix")} error={errors.issuePrefix}
+          hint={isValidIssuePrefix(prefix) ? format(t("issueIdentifierPreview"), { identifier: `${prefix}-1` }) : undefined}>
           {(props) => <Input {...props} value={prefix} disabled={pending}
             onChange={(event) => { setPrefixEdit(event.target.value); setErrors({}); }} />}
         </Field>
+        <div className="grid gap-1">
+          <label className="flex items-center gap-2 font-medium">
+            <Checkbox checked={starterIssues} disabled={pending} aria-describedby={starterHintId}
+              onChange={(event) => setStarterIssues(event.target.checked)} />
+            {t("starterIssues")}
+          </label>
+          <p id={starterHintId} className="text-caption text-muted">{t("starterIssuesHint")}</p>
+        </div>
         <Button type="submit" loading={pending}>{t("createWorkspace")}</Button>
       </form>
     </FormPage>

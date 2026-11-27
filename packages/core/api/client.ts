@@ -196,7 +196,7 @@ export interface ApiClient {
   deleteAgentPrivateMCP(agentId: string, id: string): Promise<void>;
   listIssues(input?: ListIssuesInput): Promise<IssueList>;
   getIssue(idOrIdentifier: string): Promise<IssueDetail>;
-  createIssue(input: CreateIssueInput): Promise<IssueDetail>;
+  createIssue(input: CreateIssueInput, scope?: Pick<RunReadOptions, "workspaceId">): Promise<IssueDetail>;
   updateIssue(idOrIdentifier: string, input: UpdateIssueInput): Promise<IssueDetail>;
   deleteIssue(idOrIdentifier: string): Promise<void>;
   moveIssue(idOrIdentifier: string, input: MoveIssueInput): Promise<MovedIssue>;
@@ -745,8 +745,8 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
     getIssue(id) {
       return request(() => issuePath(id), {}, (data) => IssueDetailSchema.parse(data));
     },
-    createIssue(input) {
-      return request("/api/issues", { method: "POST", body: issueBody(input) }, (data) => IssueDetailSchema.parse(data));
+    createIssue(input, scope = {}) {
+      return request("/api/issues", { ...scope, method: "POST", body: issueBody(input) }, (data) => IssueDetailSchema.parse(data));
     },
     updateIssue(id, input) {
       return request(() => issuePath(id), { method: "PATCH", body: {
