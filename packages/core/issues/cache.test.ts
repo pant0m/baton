@@ -286,6 +286,34 @@ test.each(["unknown", "learned during delete"] as const)(
   },
 );
 
+test("delete cancels a pending issue detail refresh when only a disabled observer remains", async () => {
+  const { api, fetch } = apiWithFetch();
+  const queryKey = workKeys.issue(ws, card.id);
+  const detail = IssueDetailSchema.parse(row("card"));
+  let refreshSignal: AbortSignal | undefined;
+  const observer = new QueryObserver(client, {
+    queryKey, initialData: detail, enabled: false,
+    queryFn: ({ signal }) => {
+      refreshSignal ??= signal;
+      return api.getIssue(card.id);
+    },
+  });
+  unsubscribe.push(observer.subscribe(() => {}));
+  const resolveRefresh = deferResponse(fetch);
+  fetch.mockResolvedValueOnce(new Response(null, { status: 204 }))
+    .mockImplementation(async () => Response.json({ error: { code: "not_found", message: "Not found" } }, { status: 404 }));
+
+  const refresh = observer.refetch();
+  expect(refreshSignal?.aborted).toBe(false);
+  await useDeleteIssueMutation(api, ws).mutateAsync(card.id);
+
+  expect(fetch).toHaveBeenCalledTimes(2);
+  expect(refreshSignal?.aborted).toBe(true);
+  expect(client.getQueryState(queryKey)).toMatchObject({ isInvalidated: true, fetchStatus: "idle", data: detail });
+  resolveRefresh(Response.json(row("card")));
+  await refresh;
+});
+
 test.each(["update", "delete"] as const)("%s without any cached queries completes", async operation => {
   const { api, fetch } = apiWithFetch();
   expect(client.getQueryCache().getAll()).toEqual([]);

@@ -2,7 +2,7 @@
 import { InfiniteQueryObserver, MutationObserver, QueryClient, QueryObserver, type QueryKey } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import {
-  applyRealtimeEvents, boardColumnQueryOptions, commentsQueryOptions, CommentSchema, createApiClient, createRealtimeBatcher, createRealtimeSocket, IssueDetailSchema,
+  ApiError, applyRealtimeEvents, boardColumnQueryOptions, commentsQueryOptions, CommentSchema, createApiClient, createRealtimeBatcher, createRealtimeSocket, IssueDetailSchema,
   issueQueryOptions,
   ProjectSchema, resyncAfterReconnect, useMoveIssueMutation, workKeys, type RealtimeEvent, type RealtimeStatus,
 } from "../index";
@@ -580,17 +580,82 @@ test("issue_positions:changed restarts an observed detail's first read", async (
 });
 
 test.each([
-  ["issue:deleted", issue.id, key.detail],
-  ["project:deleted", project.id, key.project],
-] as const)("%s supersedes a pending imperative read of the deleted detail", async (type, id, target) => {
+  ["project detail", false, key.project],
+  ["issue list", false, key.todo],
+  ["project detail", true, key.project],
+  ["issue list", true, key.todo],
+] as const)("issue:updated invalidates an in-flight %s (observed: %s)", async (_, observed, keyFor) => {
+  const queryKey = keyFor();
   const stale = deferred<string>();
-  const missing = new Error("Not found");
-  const queryFn = vi.fn().mockReturnValueOnce(stale.promise).mockRejectedValueOnce(missing);
-  const pending = client.fetchQuery({ queryKey: target(), queryFn });
+  const fresh = deferred<string>();
+  const queryFn = vi.fn<() => Promise<string>>().mockReturnValueOnce(stale.promise).mockReturnValueOnce(fresh.promise);
+  const options = { queryKey, queryFn };
+  const pending = client.fetchQuery(options);
+  const stop = observed ? new QueryObserver(client, options).subscribe(() => {}) : undefined;
+  try {
+    applyRealtimeEvent(client, ws, event("issue:updated", { id: issue.id }));
+    expect(client.getQueryState(queryKey)).toMatchObject({ isInvalidated: true, fetchStatus: "fetching" });
+    stale.resolve("old");
+    fresh.resolve("new");
+    await expect(pending).resolves.toBe(observed ? "new" : "old");
+    expect(queryFn).toHaveBeenCalledTimes(observed ? 2 : 1);
+  } finally {
+    stop?.();
+  }
+});
+
+test("an ID-only issue delete supersedes a first read of the cached identifier", async () => {
+  const stale = deferred<Response>();
+  const fetch = vi.fn<typeof globalThis.fetch>().mockReturnValueOnce(stale.promise)
+    .mockResolvedValueOnce(Response.json({ error: { code: "not_found", message: "Not found" } }, { status: 404 }));
+  const api = createApiClient({ baseUrl: "", fetch });
+  client.setQueryData(key.detail(), IssueDetailSchema.parse(issue));
+  const pending = client.fetchQuery(issueQueryOptions(api, ws, issue.identifier));
+
+  applyRealtimeEvent(client, ws, event("issue:deleted", { id: issue.id }));
+
+  expect(client.getQueryState(key.detail())).toBeUndefined();
+  stale.resolve(Response.json(issue));
+  await expect(pending).rejects.toMatchObject({ status: 404 });
+  expect(fetch).toHaveBeenCalledTimes(2);
+});
+
+test.each([
+  ["issue:deleted", false, issue.id, key.detail, IssueDetailSchema.parse(issue)],
+  ["project:deleted", false, project.id, key.project, ProjectSchema.parse(project)],
+  ["project:deleted", true, project.id, key.project, ProjectSchema.parse(project)],
+] as const)("%s replaces a pending refresh with a 404 (late observer: %s)", async (type, observed, id, target, cached) => {
+  const queryKey = target();
+  const stale = deferred<typeof cached>();
+  const replacement = deferred<void>();
+  const missing = new ApiError("Not found", { status: 404, code: "not_found" });
+  const queryFn = vi.fn<() => Promise<typeof cached>>().mockReturnValueOnce(stale.promise)
+    .mockImplementationOnce(async () => {
+      await replacement.promise;
+      throw missing;
+    }).mockRejectedValue(missing);
+  const options = { queryKey, queryFn };
+  client.setQueryData(queryKey, cached);
+  const pending = client.fetchQuery({ ...options, staleTime: 0 });
   applyRealtimeEvent(client, ws, event(type, { id }));
-  stale.resolve("old");
-  await expect(pending).rejects.toBe(missing);
-  expect(queryFn).toHaveBeenCalledTimes(2);
+  const observer = observed ? new QueryObserver(client, options) : undefined;
+  const stop = observer?.subscribe(() => {});
+  try {
+    stale.resolve(cached);
+    replacement.resolve(undefined);
+    await expect(pending).rejects.toBe(missing);
+    expect(queryFn).toHaveBeenCalledTimes(2);
+    if (observer) {
+      expect(observer.getCurrentResult().error).toBe(missing);
+      expect(client.getQueryState(queryKey)).toMatchObject({ status: "error", error: missing });
+    } else {
+      expect(client.getQueryData(queryKey)).toBeUndefined();
+      await expect(client.ensureQueryData(options)).rejects.toBe(missing);
+      expect(queryFn).toHaveBeenCalledTimes(3);
+    }
+  } finally {
+    stop?.();
+  }
 });
 
 test("reconnect refreshes the workspace during a move and drains issue lists into a fresh read", async () => {

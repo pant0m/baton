@@ -1,7 +1,7 @@
 import { hashKey, matchQuery, type QueryClient, type QueryFilters, type QueryKey } from "@tanstack/react-query";
 import { z } from "zod";
 import { CommentSchema } from "../comments/schema";
-import { invalidateWithFreshRead, issueDetailFilter, listFilters, removeUnobservedQueries } from "../issues/cache";
+import { cachedIssue, invalidateWithFreshRead, issueDetailFilter, listFilters, removeUnobservedQueries } from "../issues/cache";
 import { deferIssueListInvalidation } from "../issues/move";
 import { ProjectSchema } from "../projects/schema";
 import { workKeys, workPrefixes } from "../workspace/work-keys";
@@ -16,23 +16,23 @@ const positionChangeSchema = z.object({ status_key: z.string() });
 
 export function applyRealtimeEvents(client: QueryClient, wsId: string, events: readonly RealtimeEvent[]): void {
   const byKey = new Map<string, QueryFilters>();
+  const broadPrefixes = new Map<string, QueryFilters>();
   const detailRefs = new Map<string, string | undefined>();
+  const deletedFilters: QueryFilters[] = [];
   const positionStatuses = new Set<string>();
-  const broad: QueryFilters[] = [];
   let allLists = false;
 
   const include = (queryKey: QueryKey, exact = true) => {
-    byKey.set(hashKey([queryKey, exact]), { queryKey, exact });
+    const filters = exact ? byKey : broadPrefixes;
+    filters.set(hashKey(queryKey), { queryKey, exact });
   };
   const includeIssueDetail = (id: string, identifier?: string) => {
     detailRefs.set(id, identifier ?? detailRefs.get(id));
   };
   const includeIssueFamilies = () => {
-    if (broad.length === 0) broad.push(
-      { queryKey: workPrefixes.issue(wsId) },
-      { queryKey: workPrefixes.issueChildren(wsId) },
-      { queryKey: workPrefixes.activities(wsId) },
-    );
+    include(workPrefixes.issue(wsId), false);
+    include(workPrefixes.issueChildren(wsId), false);
+    include(workPrefixes.activities(wsId), false);
   };
   const includeProjects = () => {
     include(workKeys.projects(wsId));
@@ -59,9 +59,12 @@ export function applyRealtimeEvents(client: QueryClient, wsId: string, events: r
         const parsed = issueChangeSchema.safeParse(payload);
         if (parsed.success) {
           const { id, identifier } = parsed.data;
-          includeIssueDetail(id, type === "issue:deleted" ? undefined : identifier);
+          const alias = identifier ?? cachedIssue(client, wsId, id)?.identifier;
+          includeIssueDetail(id, alias);
           if (type === "issue:deleted") {
-            removeIdleDetail(issueDetailFilter(client, wsId, id));
+            const detail = issueDetailFilter(client, wsId, id, alias);
+            deletedFilters.push(detail);
+            removeIdleDetail(detail);
             include(workKeys.comments(wsId, id));
             include(workKeys.issueAttachments(wsId, id));
           }
@@ -127,7 +130,9 @@ export function applyRealtimeEvents(client: QueryClient, wsId: string, events: r
         const parsed = deleteSchema.safeParse(payload);
         if (parsed.success) {
           const detail = workKeys.project(wsId, parsed.data.id);
-          removeIdleDetail({ queryKey: detail, exact: true });
+          const filter = { queryKey: detail, exact: true };
+          deletedFilters.push(filter);
+          removeIdleDetail(filter);
           include(detail);
         } else include(workPrefixes.projects(wsId), false);
         includeIssueFamilies();
@@ -159,6 +164,7 @@ export function applyRealtimeEvents(client: QueryClient, wsId: string, events: r
 
   const targeted = [...byKey.values(), ...Array.from(detailRefs, ([id, identifier]) =>
     issueDetailFilter(client, wsId, id, identifier))];
+  const broad = [...broadPrefixes.values()];
   if (allLists || positionStatuses.size > 0) {
     const lists: QueryFilters = {
       queryKey: workPrefixes.issues(wsId),
@@ -167,7 +173,7 @@ export function applyRealtimeEvents(client: QueryClient, wsId: string, events: r
         return !statuses?.length || statuses.some(status => positionStatuses.has(status));
       },
     };
-    if (!deferIssueListInvalidation(client, wsId, lists)) targeted.push(lists);
+    if (!deferIssueListInvalidation(client, wsId, lists)) broad.push(lists);
   }
   const filters = [...targeted, ...broad];
   if (filters.length > 0) {
@@ -176,6 +182,7 @@ export function applyRealtimeEvents(client: QueryClient, wsId: string, events: r
       predicate: query => filters.some(filter => matchQuery(filter, query)),
     }, {
       shouldRestart: query => query.getObserversCount() > 0 || targeted.some(filter => matchQuery(filter, query)),
+      evictUnobservedOnNotFound: query => deletedFilters.some(filter => matchQuery(filter, query)),
     });
   }
 }

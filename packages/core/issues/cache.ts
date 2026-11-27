@@ -1,4 +1,5 @@
 import { notifyManager, type InfiniteData, type Query, type QueryClient, type QueryFilters, type QueryKey } from "@tanstack/react-query";
+import { ApiError } from "../api/errors";
 import { workKeys, workPrefixes } from "../workspace/work-keys";
 import type { Issue, IssueChildren, IssueDetail, IssueList, normalizeIssueFilters } from "./schema";
 
@@ -161,7 +162,10 @@ export function removeUnobservedQueries(client: QueryClient, filters: QueryFilte
 
 export function invalidateWithFreshRead(
   client: QueryClient, filters: QueryFilters,
-  { shouldRestart = () => true }: { shouldRestart?: (query: Query) => boolean } = {},
+  { shouldRestart = () => true, evictUnobservedOnNotFound }: {
+    shouldRestart?: (query: Query) => boolean;
+    evictUnobservedOnNotFound?: (query: Query) => boolean;
+  } = {},
 ): Promise<void> {
   return notifyManager.batch(() => {
     const inFlight = new Set(client.getQueryCache().findAll(filters)
@@ -170,7 +174,14 @@ export function invalidateWithFreshRead(
       query.invalidate();
       // Start the replacement synchronously so TanStack chains existing callers to it.
       void query.cancel({ silent: true });
-      const replacement = query.fetch().catch(() => {});
+      const dataUpdates = evictUnobservedOnNotFound?.(query) ? query.state.dataUpdateCount : undefined;
+      const replacement = query.fetch().catch((error: unknown) => {
+        if (dataUpdates !== undefined && error instanceof ApiError && error.status === 404 &&
+          query.getObserversCount() === 0 && query.state.fetchStatus === "idle" &&
+          query.state.dataUpdateCount === dataUpdates && query.state.error === error) {
+          client.getQueryCache().remove(query);
+        }
+      });
       return query.state.fetchStatus === "paused" ? undefined : replacement;
     });
     return Promise.all([

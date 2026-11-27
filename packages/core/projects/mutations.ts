@@ -52,9 +52,10 @@ export function useDeleteProjectMutation(api: ApiClient, wsId: string) {
     onSuccess: async (_, id) => {
       const detail = { queryKey: workKeys.project(wsId, id), exact: true };
       removeUnobservedQueries(client, detail);
+      await client.cancelQueries({ ...detail, type: "inactive" });
       client.removeQueries({ queryKey: workKeys.projectResources(wsId, id), exact: true });
       await Promise.all([
-        invalidateWithFreshRead(client, detail),
+        invalidateWithFreshRead(client, detail, { shouldRestart: query => query.isActive() }),
         client.invalidateQueries({ queryKey: workKeys.projects(wsId) }),
         invalidateWithFreshRead(client, { queryKey: workKeys.pins(wsId), exact: true }),
         refreshProjectIssues(client, wsId, projectId => projectId === id, true),

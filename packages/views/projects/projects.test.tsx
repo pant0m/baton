@@ -137,10 +137,13 @@ function projectWithBoard() {
 
 test("confirmed project delete keeps issues and avoids detail reads or alerts before navigation", async () => {
   let deleted = false;
+  let detailReads = 0;
+  let finishDetailRefresh!: (response: Response) => void;
+  const detailRefresh = new Promise<Response>(resolve => { finishDetailRefresh = resolve; });
   let finishRefresh!: (response: Response) => void;
   const refresh = new Promise<Response>(resolve => { finishRefresh = resolve; });
   const readsAfterDelete: string[] = [];
-  const { writes, navigation } = mountProject(<>
+  const { client, writes, navigation } = mountProject(<>
     {projectWithBoard()}
     <ProjectsPage />
   </>, (path, method) => {
@@ -154,11 +157,16 @@ test("confirmed project delete keeps issues and avoids detail reads or alerts be
       if (path === projectPath) return failure("not_found", 404);
       if (path === projectsPath) return refresh;
     }
+    if (path === projectPath && method === "GET" && ++detailReads === 2) return detailRefresh;
   }, "member");
   await screen.findByRole("heading", { name: "Atlas" });
   await screen.findByText(t("projectResourcesEmpty"));
   await screen.findByRole("link", { name: "Atlas" });
   expect(screen.getByRole("heading", { name: t("issues") })).toBeTruthy();
+  const queryKey = workKeys.project(workspace.id, project.id);
+  act(() => { void client.refetchQueries({ queryKey, exact: true }); });
+  expect(detailReads).toBe(2);
+  expect(client.getQueryState(queryKey)?.fetchStatus).toBe("fetching");
   click(t("projectDelete"));
   const dialog = screen.getByRole("dialog");
   expect(within(dialog).getByText(t("projectDeleteWarning"))).toBeTruthy();
@@ -169,10 +177,12 @@ test("confirmed project delete keeps issues and avoids detail reads or alerts be
   expect(navigation.push).not.toHaveBeenCalled();
   expect(screen.queryAllByRole("alert")).toHaveLength(0);
   expect(readsAfterDelete.filter(path => [projectPath, resourcesPath, previewPath].includes(path))).toEqual([]);
+  finishDetailRefresh(Response.json(project));
   finishRefresh(Response.json({ projects: [] }));
   await waitFor(() => expect(navigation.push).toHaveBeenCalledWith("/acme-inc/projects"));
   expect(writes).toEqual([{ path: projectPath, method: "DELETE", body: undefined }]);
   expect(readsAfterDelete.filter(path => [projectPath, resourcesPath, previewPath].includes(path))).toEqual([]);
+  expect(screen.queryAllByRole("alert")).toHaveLength(0);
 });
 
 test("a failed project delete restores the board and resumes detail and resource reads", async () => {

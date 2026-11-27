@@ -78,6 +78,12 @@ test.each(["issue", "member"] as const)("a leading BOM preserves a valid %s ment
   }
 });
 
+test("a leading BOM preserves literal footnote references and definitions", () => {
+  render(<Markdown slug="acme" members={[]} source={"\uFEFFA note[^1]\n\n[^1]: Detail"} />);
+  expect(screen.getByText("A note[^1]")).toBeTruthy();
+  expect(screen.getByText("[^1]: Detail")).toBeTruthy();
+});
+
 test("escaped delimiters are allowed inside mention labels", () => {
   setup(<Markdown slug="acme" members={[]} source={`[Closing \\] bracket and \\!\\[image](mention://issue/${id})`} />);
   expect(screen.getByRole("link", { name: "Closing ] bracket and ![image" })).toBeTruthy();

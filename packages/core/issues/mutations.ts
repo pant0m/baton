@@ -73,8 +73,9 @@ export function useDeleteIssueMutation(api: ApiClient, wsId: string) {
         predicate: ({ queryKey }) => refs.has(String(queryKey[3])),
       };
       removeUnobservedQueries(client, detail);
+      await client.cancelQueries({ ...detail, type: "inactive" });
       const refresh = [
-        invalidateWithFreshRead(client, detail),
+        invalidateWithFreshRead(client, detail, { shouldRestart: query => query.isActive() }),
         invalidateWithFreshRead(client, { queryKey: workKeys.pins(wsId), exact: true }),
       ];
       if (!before) {
