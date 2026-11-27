@@ -166,7 +166,7 @@ func TestCompetingRunClaimsAndTokenLifecycle(t *testing.T) {
 		t.Fatalf("token hash was not persisted: %v", err)
 	}
 	token, err := f.runs.AuthenticateRunToken(ctx, bundle.RunToken)
-	if err != nil || token != (service.RunTokenIdentity{RunID: id, AgentID: f.agent, IssueID: issue.ID, WorkspaceID: f.ws}) {
+	if err != nil || token != (service.RunTokenIdentity{RunID: id, AgentID: f.agent, IssueID: issue.ID, WorkspaceID: f.ws, Scope: "issue"}) {
 		t.Fatalf("token identity = %+v, %v", token, err)
 	}
 	req := protocol.StartRunRequest{RuntimeID: f.claim.RuntimeID, Generation: f.claim.Generation}

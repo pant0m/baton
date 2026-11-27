@@ -13,7 +13,9 @@ type Actor struct {
 }
 
 type RunPrincipal struct {
-	RunID, AgentID, IssueID, WorkspaceID uuid.UUID
+	RunID, AgentID, IssueID, ChatID, WorkspaceID uuid.UUID
+	Scope                                        string
+	IsGuest                                      bool
 }
 
 type actorContextKey struct{}

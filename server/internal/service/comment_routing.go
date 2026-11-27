@@ -1,0 +1,579 @@
+package service
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"maps"
+	"slices"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
+
+	db "baton/server/pkg/db/generated"
+)
+
+type commentTarget struct {
+	agent         uuid.UUID
+	squad         pgtype.UUID
+	role, trigger string
+	guest         bool
+	aliases       []uuid.UUID
+	direct        bool
+	outcomes      []commentHandoff
+}
+
+type commentHandoff struct {
+	squad   uuid.UUID
+	outcome string
+}
+
+type routedRunInput struct {
+	run db.Run
+	row db.RunInput
+}
+
+type commentRoutingEffects struct {
+	cancelled, queued []db.Run
+	inputs            []routedRunInput
+}
+
+type commentRoutingContext struct {
+	issue   db.Issue
+	comment Comment
+	actor   Actor
+	source  db.Run
+	squads  map[uuid.UUID]db.Squad
+	agents  map[uuid.UUID]db.Agent
+	members []db.SquadMember
+	thread  []db.RunInput
+	reply   db.Comment
+}
+
+func sortUUIDs(ids []uuid.UUID) []uuid.UUID {
+	slices.SortFunc(ids, func(a, b uuid.UUID) int { return slices.Compare(a[:], b[:]) })
+	return ids
+}
+
+func (s *CommentService) routeComment(ctx context.Context, q *db.Queries, issue db.Issue, parent db.Comment, actor Actor, in CreateCommentInput, out *CreateCommentResult, now time.Time) (commentRoutingEffects, error) {
+	var effects commentRoutingEffects
+	out.TriggeredRuns, out.RunInputs = []db.Run{}, []db.RunInput{}
+	r := commentRoutingContext{issue: issue, comment: out.Comment, actor: actor}
+	ws := issue.WorkspaceID
+	principal, fromRun := RunPrincipalFrom(ctx)
+	if fromRun {
+		source, err := q.GetRunInternal(ctx, db.GetRunInternalParams{WorkspaceID: ws, ID: principal.RunID})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return effects, ErrRunTokenRevoked
+		}
+		if err != nil {
+			return effects, err
+		}
+		r.source = source
+	}
+	if err := validateMentionTargets(ctx, q, ws, r.comment.Mentions, nil, false); err != nil {
+		return effects, err
+	}
+	if err := r.lockRecipients(ctx, q, parent); err != nil {
+		return effects, err
+	}
+	targets, err := r.resolve(ctx, q, in.BusyActions, now)
+	if err != nil {
+		return effects, err
+	}
+	// Lock the leader as a possible cap redirection before reading active runs.
+	ids := make([]uuid.UUID, 0, len(targets)+1)
+	for _, target := range targets {
+		ids = append(ids, target.agent)
+	}
+	candidates, err := q.ListUnfinishedIssueRunsByAgentIDs(ctx, db.ListUnfinishedIssueRunsByAgentIDsParams{WorkspaceID: ws, IssueID: issueUUID(issue.ID), AgentIds: ids})
+	if err != nil {
+		return effects, err
+	}
+	runIDs := make([]uuid.UUID, 0, len(candidates)+1)
+	for _, run := range candidates {
+		runIDs = append(runIDs, run.ID)
+	}
+	if fromRun {
+		runIDs = append(runIDs, principal.RunID)
+	}
+	locked, err := q.LockRunsByID(ctx, db.LockRunsByIDParams{WorkspaceID: ws, Ids: runIDs})
+	if err != nil {
+		return effects, err
+	}
+	if fromRun {
+		var source db.Run
+		for _, run := range locked {
+			if run.ID == principal.RunID {
+				source = run
+				break
+			}
+		}
+		if err := fenceLockedRunWrite(ctx, q, source, s.now); err != nil {
+			return effects, err
+		}
+	}
+	active := map[uuid.UUID]db.Run{}
+	queued := map[uuid.UUID][]db.Run{}
+	for _, run := range locked {
+		if run.IssueID.Bytes != issue.ID {
+			continue
+		}
+		if activeRun(run.Status) {
+			active[run.AgentID] = run
+		}
+		if run.Status == "queued" {
+			queued[run.AgentID] = append(queued[run.AgentID], run)
+		}
+	}
+	busy := make([]BusyRecipient, 0, len(active))
+	for _, target := range targets {
+		if run := active[target.agent]; run.ID != uuid.Nil {
+			busy = append(busy, busyRecipient(r.agents[target.agent], run))
+		}
+	}
+	var requiresAction, stale, unsteerable bool
+	for _, target := range targets {
+		run := active[target.agent]
+		action := in.BusyActions[target.agent]
+		switch action.Action {
+		case "steer", "restart":
+			if action.TargetRunID != nil && (run.ID == uuid.Nil || run.ID != *action.TargetRunID) {
+				stale = true
+			}
+			if action.Action == "steer" && (run.Status != "running" || !run.Steerable || len(in.AttachmentIDs) != 0 || run.SquadID != target.squad || run.IsGuest != target.guest) {
+				unsteerable = true
+			}
+		case "":
+			if run.ID != uuid.Nil && actor.Type == "member" {
+				requiresAction = true
+			}
+		}
+	}
+	switch {
+	case stale:
+		return effects, &BusyRunError{ErrBusyRunStateChanged, busy}
+	case requiresAction:
+		return effects, &BusyRunError{ErrBusyRunsRequireAction, busy}
+	case unsteerable:
+		return effects, &BusyRunError{ErrRunNotSteerable, busy}
+	}
+	// Acquire every pending input lock needed for restarts in one ascending pass.
+	var oldInputIDs []uuid.UUID
+	for _, target := range targets {
+		run := active[target.agent]
+		if in.BusyActions[target.agent].Action != "restart" || run.ID == uuid.Nil {
+			continue
+		}
+		pending, err := q.ListPendingRunSteers(ctx, db.ListPendingRunSteersParams{WorkspaceID: ws, RunID: run.ID})
+		if err != nil {
+			return effects, err
+		}
+		for _, input := range pending {
+			oldInputIDs = append(oldInputIDs, input.ID)
+		}
+	}
+	if len(oldInputIDs) > 0 {
+		if _, err := q.LockRunInputs(ctx, db.LockRunInputsParams{WorkspaceID: ws, Ids: oldInputIDs}); err != nil {
+			return effects, err
+		}
+	}
+	for _, target := range targets {
+		action := in.BusyActions[target.agent].Action
+		if action == "ignore" {
+			continue
+		}
+		run := active[target.agent]
+		kind := "initial_comment"
+		if action == "steer" {
+			kind = "steer_comment"
+		} else {
+			var err error
+			run, kind, err = r.queueComment(ctx, q, target, action, run, queued[target.agent], now, &effects)
+			if err != nil {
+				return effects, err
+			}
+		}
+		inputTime := now
+		existing, err := q.ListRunInputs(ctx, db.ListRunInputsParams{WorkspaceID: ws, RunID: run.ID})
+		if err != nil {
+			return effects, err
+		}
+		if len(existing) > 0 && !inputTime.Truncate(time.Microsecond).After(existing[len(existing)-1].CreatedAt) {
+			inputTime = existing[len(existing)-1].CreatedAt.Add(time.Microsecond)
+		}
+		input, err := q.InsertRunInput(ctx, db.InsertRunInputParams{
+			WorkspaceID: ws, RunID: run.ID, Kind: kind, SourceCommentID: issueUUID(r.comment.ID), SourceRunID: r.sourceID(),
+			RootID: issueUUID(commentRootID(r.comment.Comment)), SquadID: target.squad, SquadRole: target.role, IsGuest: target.guest,
+			AuthorType: actor.Type, AuthorID: actor.ID, Body: r.comment.Body, Status: "pending", CreatedAt: inputTime,
+		})
+		if err != nil {
+			return effects, err
+		}
+		for _, handoff := range target.outcomes {
+			if err := r.recordHandoff(ctx, q, handoff.squad, target.agent, run.ID, handoff.outcome, now); err != nil {
+				return effects, err
+			}
+		}
+		out.TriggeredRuns = append(out.TriggeredRuns, run)
+		out.RunInputs = append(out.RunInputs, input)
+		effects.inputs = append(effects.inputs, routedRunInput{run, input})
+	}
+	if !r.comment.IsNote && actor.Type == "agent" {
+		for _, id := range sortUUIDs(slices.Collect(maps.Keys(r.squads))) {
+			squad := r.squads[id]
+			if squad.LeaderAgentID == actor.ID && (issue.AssigneeType.String == "squad" && issue.AssigneeID.Bytes == id || r.source.SquadID.Bytes == id || r.threadHasSquad(id)) {
+				if err := r.recordHandoff(ctx, q, id, actor.ID, uuid.Nil, "leader_intervention", now); err != nil {
+					return effects, err
+				}
+			}
+		}
+	}
+	return effects, nil
+}
+
+func (r *commentRoutingContext) lockRecipients(ctx context.Context, q *db.Queries, parent db.Comment) error {
+	ws := r.issue.WorkspaceID
+	var squads, agents []uuid.UUID
+	for _, m := range r.comment.Mentions {
+		switch m.Type {
+		case "agent":
+			agents = append(agents, m.ID)
+		case "squad":
+			squads = append(squads, m.ID)
+		}
+	}
+	if r.source.SquadID.Valid {
+		squads = append(squads, r.source.SquadID.Bytes)
+	}
+	if r.issue.AssigneeID.Valid {
+		switch r.issue.AssigneeType.String {
+		case "squad":
+			squads = append(squads, r.issue.AssigneeID.Bytes)
+		case "agent":
+			agents = append(agents, r.issue.AssigneeID.Bytes)
+		}
+	}
+	if parent.ID != uuid.Nil {
+		r.reply = parent
+		if parent.AuthorType != "agent" || parent.AuthorID == r.actor.ID {
+			rows, err := q.ListThreadAgentAuthors(ctx, db.ListThreadAgentAuthorsParams{WorkspaceID: ws, IssueID: r.issue.ID, ThreadRootID: r.comment.RootID.Bytes, ExcludedAuthorID: r.actor.ID})
+			if err != nil {
+				return err
+			}
+			r.reply = db.Comment{}
+			if len(rows) > 0 {
+				r.reply = rows[0]
+			}
+		}
+		if r.reply.AuthorType == "agent" {
+			agents = append(agents, r.reply.AuthorID)
+		}
+		for _, id := range slices.Compact([]uuid.UUID{parent.ID, r.reply.ID, r.comment.RootID.Bytes}) {
+			if id == uuid.Nil {
+				continue
+			}
+			inputs, err := q.ListRunInputsByComment(ctx, db.ListRunInputsByCommentParams{WorkspaceID: ws, SourceCommentID: issueUUID(id)})
+			if err != nil {
+				return err
+			}
+			for _, input := range inputs {
+				if input.SquadID.Valid {
+					r.thread = append(r.thread, input)
+					squads = append(squads, input.SquadID.Bytes)
+				}
+			}
+		}
+	}
+	locked, err := q.LockActiveSquadsForUse(ctx, db.LockActiveSquadsForUseParams{WorkspaceID: ws, Ids: squads})
+	if err != nil {
+		return err
+	}
+	r.squads = map[uuid.UUID]db.Squad{}
+	var squadIDs []uuid.UUID
+	for _, squad := range locked {
+		r.squads[squad.ID] = squad
+		squadIDs = append(squadIDs, squad.ID)
+		agents = append(agents, squad.LeaderAgentID)
+	}
+	r.members, err = q.ListSquadMembers(ctx, db.ListSquadMembersParams{WorkspaceID: ws, SquadIds: squadIDs})
+	if err != nil {
+		return err
+	}
+	for _, member := range r.members {
+		if member.MemberType == "agent" {
+			agents = append(agents, member.MemberID)
+		}
+	}
+	r.agents, err = lockCollaborationAgents(ctx, q, ws, agents, true)
+	if err != nil {
+		return err
+	}
+	invalid := ErrValidation{Field: "body", Message: "agent and squad mentions must refer to active targets in this workspace"}
+	for _, m := range r.comment.Mentions {
+		if m.Type == "agent" && r.agents[m.ID].ID == uuid.Nil || m.Type == "squad" && r.agents[r.squads[m.ID].LeaderAgentID].ID == uuid.Nil {
+			return invalid
+		}
+	}
+	return nil
+}
+
+func (r commentRoutingContext) resolve(ctx context.Context, q *db.Queries, actions map[uuid.UUID]BusyRunAction, now time.Time) ([]commentTarget, error) {
+	if r.comment.IsNote || r.issue.StatusKey == "backlog" {
+		return nil, nil
+	}
+	acting := r.squads[r.source.SquadID.Bytes]
+	if acting.ID == uuid.Nil && r.actor.Type == "agent" && r.issue.AssigneeType.String == "squad" {
+		squad := r.squads[r.issue.AssigneeID.Bytes]
+		if squadHasAgent(squad, r.members, r.actor.ID) {
+			acting = squad
+		}
+	}
+	var targets = map[uuid.UUID]commentTarget{}
+	var human []uuid.UUID
+	explicit := false
+	for _, m := range r.comment.Mentions {
+		switch m.Type {
+		case "agent":
+			explicit = true
+			if _, ok := targets[m.ID]; ok {
+				continue
+			}
+			t := commentTarget{agent: m.ID, trigger: "mention"}
+			ownerSquad := r.squads[r.issue.AssigneeID.Bytes]
+			switch {
+			case acting.ID != uuid.Nil && m.ID == acting.LeaderAgentID:
+				t = r.squadTarget(acting, m.ID, r.source.IsGuest, "mention")
+			case r.issue.AssigneeType.String == "squad" && ownerSquad.ID != uuid.Nil && m.ID == ownerSquad.LeaderAgentID:
+				t = r.squadTarget(ownerSquad, m.ID, false, "mention")
+			case acting.ID != uuid.Nil && r.agents[acting.LeaderAgentID].ID != uuid.Nil &&
+				r.agents[r.actor.ID].ID != uuid.Nil && squadHasAgent(acting, r.members, r.actor.ID) && squadHasAgent(acting, r.members, m.ID):
+				if acting.LeaderAgentID == r.actor.ID {
+					t = r.squadTarget(acting, m.ID, r.source.IsGuest, "squad_dispatch")
+				} else if acting.Mode == "direct_handoff" {
+					t = r.squadTarget(acting, m.ID, r.source.IsGuest, "squad_handoff")
+					t.direct = true
+				}
+			}
+			targets[m.ID] = t
+		case "squad":
+			explicit = true
+			squad := r.squads[m.ID]
+			agent := squad.LeaderAgentID
+			t := targets[agent]
+			if len(t.aliases) == 0 {
+				t = r.squadTarget(squad, agent, r.isGuest(squad.ID), "mention")
+			}
+			t.aliases = append(t.aliases, m.ID)
+			targets[agent] = t
+		case "member":
+			human = append(human, m.ID)
+		}
+	}
+	if !explicit {
+		t := commentTarget{}
+		switch {
+		case r.actor.Type == "agent" && acting.ID != uuid.Nil:
+			if r.actor.ID == acting.LeaderAgentID {
+				break
+			}
+			if r.source.SquadID != issueUUID(acting.ID) || !squadHasAgent(acting, r.members, r.actor.ID) {
+				break
+			}
+			if acting.Mode == "direct_handoff" && r.humanSquadMention(acting.ID, human) {
+				break
+			}
+			t = r.squadTarget(acting, acting.LeaderAgentID, r.source.IsGuest, "squad_handoff")
+			outcome := "leader_return"
+			if acting.Mode == "direct_handoff" {
+				outcome = "escalated_no_next"
+			}
+			t.outcomes = []commentHandoff{{t.squad.Bytes, outcome}}
+		case len(human) > 0:
+		case r.comment.ReplyToID.Valid:
+			t = commentTarget{agent: r.reply.AuthorID, trigger: "reply"}
+			for _, input := range r.thread {
+				squad := r.squads[input.SquadID.Bytes]
+				if squad.ID != uuid.Nil && squadHasAgent(squad, r.members, t.agent) {
+					t = r.squadTarget(squad, t.agent, input.IsGuest, "reply")
+					break
+				}
+			}
+		case r.issue.AssigneeType.String == "agent":
+			t = commentTarget{agent: r.issue.AssigneeID.Bytes, trigger: "reply"}
+		case r.issue.AssigneeType.String == "squad":
+			squad := r.squads[r.issue.AssigneeID.Bytes]
+			t = r.squadTarget(squad, squad.LeaderAgentID, false, "reply")
+		}
+		if t.agent != uuid.Nil {
+			targets[t.agent] = t
+		}
+	}
+	if r.actor.Type == "agent" {
+		delete(targets, r.actor.ID)
+	}
+	var count int64
+	haveCount := false
+	for _, id := range sortUUIDs(slices.Collect(maps.Keys(targets))) {
+		t := targets[id]
+		if !t.direct || actions[id].Action == "ignore" {
+			continue
+		}
+		if !haveCount {
+			var err error
+			count, err = q.CountRecentDirectSquadHandoffs(ctx, db.CountRecentDirectSquadHandoffsParams{WorkspaceID: r.issue.WorkspaceID, IssueID: r.issue.ID, Since: now.Add(-24 * time.Hour)})
+			if err != nil {
+				return nil, err
+			}
+			haveCount = true
+		}
+		legs, err := q.ListSquadHandoffPairLegs(ctx, db.ListSquadHandoffPairLegsParams{WorkspaceID: r.issue.WorkspaceID, IssueID: r.issue.ID, SquadID: t.squad.Bytes, FirstAgentID: r.actor.ID, SecondAgentID: id})
+		if err != nil {
+			return nil, err
+		}
+		outcome := directHandoffOutcome(legs, count)
+		if outcome == "direct" {
+			count++
+			t.outcomes = append(t.outcomes, commentHandoff{t.squad.Bytes, outcome})
+			targets[id] = t
+			continue
+		}
+		delete(targets, id)
+		squad := r.squads[t.squad.Bytes]
+		leader, ok := targets[squad.LeaderAgentID]
+		if !ok || leader.squad != t.squad && len(leader.aliases) == 0 {
+			leader = r.squadTarget(squad, squad.LeaderAgentID, t.guest, "squad_escalation")
+		}
+		leader.outcomes = append(leader.outcomes, commentHandoff{t.squad.Bytes, outcome})
+		targets[leader.agent] = leader
+	}
+	selected := make([]commentTarget, 0, len(targets))
+	for _, id := range sortUUIDs(slices.Collect(maps.Keys(targets))) {
+		if r.agents[id].ID != uuid.Nil {
+			selected = append(selected, targets[id])
+		}
+	}
+	return selected, nil
+}
+
+func directHandoffOutcome(legs []db.SquadHandoff, windowCount int64) string {
+	rounds := 0
+	var previous uuid.UUID
+	for _, leg := range legs {
+		if previous != uuid.Nil && previous != leg.FromAgentID {
+			rounds++
+			previous = uuid.Nil
+		} else {
+			previous = leg.FromAgentID
+		}
+	}
+	switch {
+	case rounds >= 3 || len(legs) >= 6:
+		return "escalated_pair_limit"
+	case windowCount >= 20:
+		return "escalated_window_limit"
+	default:
+		return "direct"
+	}
+}
+
+func (r commentRoutingContext) queueComment(ctx context.Context, q *db.Queries, target commentTarget, action string, active db.Run, queued []db.Run, now time.Time, effects *commentRoutingEffects) (db.Run, string, error) {
+	var run db.Run
+	kind, trigger := "initial_comment", target.trigger
+	if active.ID != uuid.Nil {
+		kind, trigger = "followup_comment", "followup"
+	}
+	for _, candidate := range queued {
+		if candidate.SquadID != target.squad || candidate.IsGuest != target.guest {
+			continue
+		}
+		if run.ID == uuid.Nil || candidate.CreatedAt.Before(run.CreatedAt) {
+			run = candidate
+		}
+	}
+	if run.ID != uuid.Nil && active.ID == uuid.Nil {
+		kind = "coalesced_comment"
+	}
+	if action == "restart" && active.ID != uuid.Nil {
+		cancelled, err := cancelRunTx(ctx, q, active, now)
+		if err != nil {
+			return db.Run{}, "", err
+		}
+		effects.cancelled = append(effects.cancelled, cancelled)
+		inputs, err := terminalizeRunInputs(ctx, q, active, "superseded", "restarted", now)
+		if err != nil {
+			return db.Run{}, "", err
+		}
+		for _, input := range inputs {
+			effects.inputs = append(effects.inputs, routedRunInput{cancelled, input})
+		}
+		kind, trigger = "restart_comment", "restart"
+		if run.ID != uuid.Nil {
+			run, err = q.MarkQueuedIssueRunRestart(ctx, db.MarkQueuedIssueRunRestartParams{WorkspaceID: r.issue.WorkspaceID, ID: run.ID, UpdatedAt: now})
+			if err != nil {
+				return db.Run{}, "", err
+			}
+		}
+	}
+	var err error
+	if run.ID == uuid.Nil {
+		context, err := json.Marshal(struct {
+			SquadAliases []uuid.UUID `json:"squad_aliases,omitempty"`
+		}{target.aliases})
+		if err != nil {
+			return db.Run{}, "", err
+		}
+		run, err = enqueueRun(ctx, q, db.EnqueueRunParams{WorkspaceID: r.issue.WorkspaceID, IssueID: issueUUID(r.issue.ID), AgentID: target.agent,
+			RuntimeID: r.agents[target.agent].RuntimeID, TriggerKind: trigger, TriggeredByType: r.actor.Type, TriggeredByID: r.actor.ID,
+			SquadID: target.squad, IsGuest: target.guest, TriggerContext: context, RunMode: "rpc", Attempt: 1, CreatedAt: now})
+		if err != nil {
+			return db.Run{}, "", err
+		}
+	}
+	effects.queued = append(effects.queued, run)
+	return run, kind, err
+}
+
+func (r commentRoutingContext) squadTarget(squad db.Squad, agent uuid.UUID, guest bool, trigger string) commentTarget {
+	role := "member"
+	if squad.LeaderAgentID == agent {
+		role = "leader"
+	}
+	return commentTarget{agent: agent, squad: issueUUID(squad.ID), role: role, guest: guest, trigger: trigger}
+}
+
+func (r commentRoutingContext) isGuest(squad uuid.UUID) bool {
+	return r.issue.AssigneeType.String != "squad" || r.issue.AssigneeID.Bytes != squad
+}
+
+func (r commentRoutingContext) sourceID() pgtype.UUID {
+	if r.source.ID == uuid.Nil {
+		return pgtype.UUID{}
+	}
+	return issueUUID(r.source.ID)
+}
+
+func (r commentRoutingContext) humanSquadMention(squad uuid.UUID, mentioned []uuid.UUID) bool {
+	for _, m := range r.members {
+		if m.SquadID == squad && m.MemberType == "member" && slices.Contains(mentioned, m.MemberID) {
+			return true
+		}
+	}
+	return false
+}
+
+func (r commentRoutingContext) threadHasSquad(id uuid.UUID) bool {
+	return slices.ContainsFunc(r.thread, func(input db.RunInput) bool { return input.SquadID.Bytes == id })
+}
+
+func (r commentRoutingContext) recordHandoff(ctx context.Context, q *db.Queries, squad, target, run uuid.UUID, outcome string, now time.Time) error {
+	p := db.InsertSquadHandoffParams{WorkspaceID: r.issue.WorkspaceID, IssueID: r.issue.ID, SquadID: squad, FromAgentID: r.actor.ID,
+		ToType: "agent", ToID: target, CommentID: issueUUID(r.comment.ID), Outcome: outcome, CreatedAt: now}
+	if run != uuid.Nil {
+		p.RunID = issueUUID(run)
+	}
+	_, err := q.InsertSquadHandoff(ctx, p)
+	return err
+}

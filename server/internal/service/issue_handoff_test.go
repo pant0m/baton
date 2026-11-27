@@ -25,8 +25,8 @@ func TestIssueHandoffTruthTable(t *testing.T) {
 		{"create", HandoffInput{Creating: true, HasProject: true}, memberHandler, true, true},
 		{"no project on create", HandoffInput{Creating: true}, memberHandler, true, false},
 		{"explicit assignee on create", HandoffInput{Creating: true, HasProject: true, SetsAssignee: true}, memberHandler, true, false},
-		{"agent handler", HandoffInput{StatusChanged: true, HasProject: true}, StepHandler{Type: "agent", ID: &member}, true, false},
-		{"squad handler", HandoffInput{StatusChanged: true, HasProject: true}, StepHandler{Type: "squad", ID: &member}, true, false},
+		{"agent handler", HandoffInput{StatusChanged: true, HasProject: true}, StepHandler{Type: "agent", ID: &member}, true, true},
+		{"squad handler", HandoffInput{StatusChanged: true, HasProject: true}, StepHandler{Type: "squad", ID: &member}, true, true},
 		{"no handler", HandoffInput{StatusChanged: true, HasProject: true}, StepHandler{Type: "none", ID: &member}, true, false},
 		{"missing handler ID", HandoffInput{StatusChanged: true, HasProject: true}, StepHandler{Type: "member"}, true, false},
 	} {

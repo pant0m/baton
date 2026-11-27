@@ -361,11 +361,15 @@ func parseCommentMentions(body string) ([]Mention, []byte, error) {
 }
 
 func validateCommentMentions(ctx context.Context, q *db.Queries, wsID uuid.UUID, mentions, stored []Mention) error {
+	return validateMentionTargets(ctx, q, wsID, mentions, stored, true)
+}
+
+func validateMentionTargets(ctx context.Context, q *db.Queries, wsID uuid.UUID, mentions, stored []Mention, checkRouting bool) error {
 	existing := make(map[Mention]struct{}, len(stored))
 	for _, mention := range stored {
 		existing[mention] = struct{}{}
 	}
-	var members, issues []uuid.UUID
+	var members, issues, squads, agents []uuid.UUID
 	for _, mention := range mentions {
 		if _, ok := existing[mention]; ok {
 			continue
@@ -375,11 +379,13 @@ func validateCommentMentions(ctx context.Context, q *db.Queries, wsID uuid.UUID,
 			members = append(members, mention.ID)
 		case "issue":
 			issues = append(issues, mention.ID)
-		case "agent", "squad":
-			return ErrNotSupportedYet
+		case "agent":
+			agents = append(agents, mention.ID)
+		case "squad":
+			squads = append(squads, mention.ID)
 		}
 	}
-	invalid := ErrValidation{Field: "body", Message: "mentions must refer to members or issues of this workspace"}
+	invalid := ErrValidation{Field: "body", Message: "mentions must refer to valid targets in this workspace"}
 	if len(members) > 0 {
 		exists, err := q.AllCommentMentionMembersExist(ctx, db.AllCommentMentionMembersExistParams{WorkspaceID: wsID, Ids: members})
 		if err != nil {
@@ -396,6 +402,27 @@ func validateCommentMentions(ctx context.Context, q *db.Queries, wsID uuid.UUID,
 		}
 		if !exists {
 			return invalid
+		}
+	}
+	if checkRouting && len(squads)+len(agents) > 0 {
+		locked, err := q.LockActiveSquadsForUse(ctx, db.LockActiveSquadsForUseParams{WorkspaceID: wsID, Ids: squads})
+		if err != nil {
+			return err
+		}
+		if len(locked) != len(squads) {
+			return invalid
+		}
+		for _, squad := range locked {
+			agents = append(agents, squad.LeaderAgentID)
+		}
+		active, err := lockCollaborationAgents(ctx, q, wsID, agents, false)
+		if err != nil {
+			return err
+		}
+		for _, id := range agents {
+			if active[id].ID == uuid.Nil {
+				return invalid
+			}
 		}
 	}
 	return nil

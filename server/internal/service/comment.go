@@ -43,6 +43,8 @@ type CreateCommentInput struct {
 	Body          string
 	ReplyToID     *uuid.UUID
 	AttachmentIDs []uuid.UUID
+	ClientOpID    string
+	BusyActions   map[uuid.UUID]BusyRunAction
 }
 
 type EditCommentInput struct {
@@ -61,6 +63,7 @@ type CommentService struct {
 	queries *db.Queries
 	now     func() time.Time
 	hooks   CommentHooks
+	Runs    *RunService
 }
 
 func NewCommentService(pool *pgxpool.Pool, queries *db.Queries, now func() time.Time, hooks CommentHooks) *CommentService {
@@ -128,20 +131,39 @@ func (s *CommentService) List(ctx context.Context, wsID uuid.UUID, ref string) (
 	return out, truncated, err
 }
 
-func (s *CommentService) Create(ctx context.Context, wsID uuid.UUID, ref string, actor Actor, in CreateCommentInput) (Comment, error) {
+type CreateCommentResult struct {
+	Comment       Comment
+	Replayed      bool
+	TriggeredRuns []db.Run
+	RunInputs     []db.RunInput
+}
+
+func (s *CommentService) Create(ctx context.Context, ws uuid.UUID, ref string, actor Actor, in CreateCommentInput) (Comment, error) {
+	out, err := s.CreateWithRouting(ctx, ws, ref, actor, in)
+	return out.Comment, err
+}
+
+func (s *CommentService) CreateWithRouting(ctx context.Context, wsID uuid.UUID, ref string, actor Actor, in CreateCommentInput) (CreateCommentResult, error) {
+	if err := DenyChatRunPrincipal(ctx); err != nil {
+		return CreateCommentResult{}, err
+	}
 	if actor.Type == "" || actor.ID == uuid.Nil {
-		return Comment{}, errMissingActor
+		return CreateCommentResult{}, errMissingActor
 	}
 	body, err := validateCommentBody(in.Body)
 	if err != nil {
-		return Comment{}, err
+		return CreateCommentResult{}, err
 	}
-	isNote := IsNote(body)
+	op, err := clientOperationID(in.ClientOpID)
+	if err != nil {
+		return CreateCommentResult{}, err
+	}
 	mentions, payload, err := parseCommentMentions(body)
 	if err != nil {
-		return Comment{}, err
+		return CreateCommentResult{}, err
 	}
-	var out Comment
+	var out CreateCommentResult
+	var effects commentRoutingEffects
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
 		ws, err := issueWorkspace(ctx, q, wsID)
@@ -152,47 +174,143 @@ func (s *CommentService) Create(ctx context.Context, wsID uuid.UUID, ref string,
 		if err != nil {
 			return err
 		}
-		if run, ok := RunPrincipalFrom(ctx); ok && issue.ID != run.IssueID {
+		principal, fromRun := RunPrincipalFrom(ctx)
+		if fromRun && (issue.ID != principal.IssueID || wsID != principal.WorkspaceID || actor.Type != "agent" || actor.ID != principal.AgentID) {
 			return ErrRunForbidden
 		}
-		if _, err := q.LockIssueForComment(ctx, db.LockIssueForCommentParams{WorkspaceID: wsID, ID: issue.ID}); err != nil {
+
+		issue, err = q.LockIssueForWrite(ctx, db.LockIssueForWriteParams{WorkspaceID: wsID, ID: issue.ID})
+		if err != nil {
 			return issueLookupError("lock issue to add comment", err)
 		}
-		params := db.CreateCommentParams{
-			WorkspaceID: wsID, IssueID: issue.ID, AuthorType: actor.Type, AuthorID: actor.ID,
-			Body: body, IsNote: isNote, Mentions: payload,
-		}
+		now := s.now()
+		params := db.CreateCommentParams{WorkspaceID: wsID, IssueID: issue.ID, AuthorType: actor.Type, AuthorID: actor.ID,
+			Body: body, IsNote: IsNote(body), Mentions: payload, ClientOpID: op, CreatedAt: now}
 		if in.ReplyToID != nil {
-			root, err := lockCommentReplyRoot(ctx, q, wsID, issue.ID, *in.ReplyToID)
+			params.ReplyToID = issueUUID(*in.ReplyToID)
+		}
+		if op.Valid {
+			prior, err := q.GetCommentByClientOpID(ctx, db.GetCommentByClientOpIDParams{WorkspaceID: wsID, IssueID: issue.ID, AuthorType: actor.Type, AuthorID: actor.ID, ClientOpID: op})
+			if err == nil {
+				out, err = replayComment(ctx, q, prior, params, in.AttachmentIDs)
+				if err != nil {
+					return err
+				}
+				return fenceRunWrite(ctx, q, wsID, s.now)
+			}
+			if !errors.Is(err, pgx.ErrNoRows) {
+				return err
+			}
+		}
+		for _, action := range in.BusyActions {
+			switch action.Action {
+			case "steer", "queue", "restart", "ignore":
+			default:
+				return ErrValidation{Field: "busy_actions", Message: "expected steer, queue, restart or ignore"}
+			}
+		}
+		var parent db.Comment
+		if in.ReplyToID != nil {
+			rootID, reply, err := lockCommentReplyRoot(ctx, q, wsID, issue.ID, *in.ReplyToID)
 			if err != nil {
 				return err
 			}
-			params.RootID, params.ReplyToID = issueUUID(root.ID), issueUUID(*in.ReplyToID)
+			parent = reply
+			params.RootID = issueUUID(rootID)
 		}
-		if err := validateCommentMentions(ctx, q, wsID, mentions, nil); err != nil {
-			return err
-		}
-		params.CreatedAt = s.now()
 		row, err := q.CreateComment(ctx, params)
 		if err != nil {
 			return fmt.Errorf("create comment: %w", err)
 		}
-		out = Comment{Comment: row, Mentions: mentions}
-		if len(in.AttachmentIDs) > 0 {
-			if err := s.hooks.BindAttachments(ctx, tx, out, in.AttachmentIDs); err != nil {
+		out.Comment = Comment{Comment: row, Mentions: mentions}
+		if len(in.AttachmentIDs) != 0 {
+			if s.hooks.BindAttachments == nil {
+				return ErrValidation{Field: "attachment_ids", Message: "attachments are unavailable"}
+			}
+			if err := s.hooks.BindAttachments(ctx, tx, out.Comment, in.AttachmentIDs); err != nil {
 				return fmt.Errorf("bind comment attachments: %w", err)
 			}
-			out.Attachments, err = listCommentAttachments(ctx, q, wsID, []uuid.UUID{row.ID})
+			out.Comment.Attachments, err = listCommentAttachments(ctx, q, wsID, []uuid.UUID{row.ID})
 			if err != nil {
 				return err
 			}
 		}
-		return fenceRunWrite(ctx, q, wsID, s.now)
+		effects, err = s.routeComment(ctx, q, issue, parent, actor, in, &out, now)
+		return err
 	})
-	if err == nil {
-		s.publish(wsID, actor, EventCommentCreated, out)
+	if err != nil {
+		return CreateCommentResult{}, err
 	}
-	return out, err
+	if !out.Replayed {
+		s.publish(wsID, actor, EventCommentCreated, out.Comment)
+		for _, run := range effects.cancelled {
+			s.Runs.publishCancelled(actor, run)
+		}
+		for _, run := range effects.queued {
+			s.Runs.publishQueued(actor, run)
+		}
+		for _, input := range effects.inputs {
+			s.Runs.publishRunInput(actor, input.run, input.row, nil)
+			if input.row.Kind == "steer_comment" && input.row.Status == "pending" {
+				s.Runs.notifySteer(input.run, input.row)
+			}
+		}
+	}
+	return out, nil
+}
+
+func replayComment(ctx context.Context, q *db.Queries, prior db.Comment, request db.CreateCommentParams, attachments []uuid.UUID) (CreateCommentResult, error) {
+	if prior.Body != request.Body || prior.ReplyToID != request.ReplyToID {
+		return CreateCommentResult{}, ErrClientOpConflict
+	}
+	comment, err := commentWithMentions(prior)
+	if err != nil {
+		return CreateCommentResult{}, err
+	}
+	comment.Attachments, err = listCommentAttachments(ctx, q, prior.WorkspaceID, []uuid.UUID{prior.ID})
+	if err != nil {
+		return CreateCommentResult{}, err
+	}
+	actual := make(map[uuid.UUID]bool, len(comment.Attachments))
+	for _, a := range comment.Attachments {
+		actual[a.ID] = true
+	}
+	if len(actual) != len(attachments) {
+		return CreateCommentResult{}, ErrClientOpConflict
+	}
+	for _, id := range attachments {
+		if !actual[id] {
+			return CreateCommentResult{}, ErrClientOpConflict
+		}
+		delete(actual, id)
+	}
+	inputs, err := q.ListRunInputsByComment(ctx, db.ListRunInputsByCommentParams{WorkspaceID: prior.WorkspaceID, SourceCommentID: issueUUID(prior.ID)})
+	if err != nil {
+		return CreateCommentResult{}, err
+	}
+	out := CreateCommentResult{Comment: comment, Replayed: true, RunInputs: []db.RunInput{}, TriggeredRuns: []db.Run{}}
+	fallbackIDs := map[uuid.UUID]bool{}
+	for _, input := range inputs {
+		if input.FallbackRunID.Valid {
+			fallbackIDs[input.FallbackRunID.Bytes] = true
+		}
+	}
+	for _, input := range inputs {
+		if fallbackIDs[input.RunID] {
+			continue
+		}
+
+		run, err := q.GetRun(ctx, db.GetRunParams{WorkspaceID: prior.WorkspaceID, ID: input.RunID})
+		if err != nil {
+			return CreateCommentResult{}, runLookupError(err)
+		}
+		if run.RetryOfRunID.Valid {
+			continue
+		}
+		out.TriggeredRuns = append(out.TriggeredRuns, run)
+		out.RunInputs = append(out.RunInputs, input)
+	}
+	return out, nil
 }
 
 func (s *CommentService) Edit(ctx context.Context, wsID, id uuid.UUID, actor Actor, role string, in EditCommentInput) (Comment, error) {
@@ -346,32 +464,32 @@ func (s *CommentService) Delete(ctx context.Context, wsID, id uuid.UUID, actor A
 	return err
 }
 
-func lockCommentReplyRoot(ctx context.Context, q *db.Queries, wsID, issueID, targetID uuid.UUID) (db.Comment, error) {
+func lockCommentReplyRoot(ctx context.Context, q *db.Queries, wsID, issueID, targetID uuid.UUID) (uuid.UUID, db.Comment, error) {
 	target, err := q.GetComment(ctx, db.GetCommentParams{WorkspaceID: wsID, ID: targetID})
 	if err != nil {
-		return db.Comment{}, commentLookupError("find reply target", err)
+		return uuid.Nil, db.Comment{}, commentLookupError("find reply target", err)
 	}
 	if target.IssueID != issueID {
-		return db.Comment{}, ErrCommentNotFound
+		return uuid.Nil, db.Comment{}, ErrCommentNotFound
 	}
 	root, err := lockComment(ctx, q, wsID, commentRootID(target))
 	if err != nil {
-		return db.Comment{}, err
+		return uuid.Nil, db.Comment{}, err
 	}
 	target = root
 	if targetID != root.ID {
-		target, err = q.GetComment(ctx, db.GetCommentParams{WorkspaceID: wsID, ID: targetID})
+		target, err = lockComment(ctx, q, wsID, targetID)
 		if err != nil {
-			return db.Comment{}, commentLookupError("recheck reply target under thread lock", err)
+			return uuid.Nil, db.Comment{}, commentLookupError("recheck reply target under thread lock", err)
 		}
 	}
 	if root.IssueID != issueID || target.IssueID != issueID {
-		return db.Comment{}, ErrCommentNotFound
+		return uuid.Nil, db.Comment{}, ErrCommentNotFound
 	}
 	if target.DeletedAt.Valid {
-		return db.Comment{}, ErrCommentDeleted
+		return uuid.Nil, db.Comment{}, ErrCommentDeleted
 	}
-	return root, nil
+	return root.ID, target, nil
 }
 
 func lockComment(ctx context.Context, q *db.Queries, wsID, id uuid.UUID) (db.Comment, error) {

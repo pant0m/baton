@@ -1,0 +1,552 @@
+package service_test
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+
+	"baton/server/internal/service"
+	"baton/server/internal/testutil"
+	db "baton/server/pkg/db/generated"
+	"baton/server/pkg/protocol"
+)
+
+func newRunChat(t *testing.T, f runFixture) (*service.ChatService, db.Chat) {
+	t.Helper()
+	chats := service.NewChatService(f.pool, f.q, statusClock, f.runs)
+	chat, err := chats.Create(t.Context(), f.ws, f.owner, service.CreateChatInput{AgentID: f.agent})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return chats, chat
+}
+
+func (f runFixture) claimCollaborationRun(t *testing.T) *protocol.RunExecutionBundle {
+	t.Helper()
+	bundle, err := f.runs.Claim(t.Context(), f.ws, f.owner, f.claim)
+	if err != nil || bundle == nil {
+		t.Fatalf("claim = %v, %v", bundle, err)
+	}
+	return bundle
+}
+
+func (f runFixture) startSteerable(t *testing.T, id uuid.UUID) {
+	t.Helper()
+	req := protocol.StartRunRequest{RuntimeID: f.claim.RuntimeID, Generation: f.claim.Generation}
+	started, err := f.runs.StartRun(t.Context(), f.ws, f.owner, id, req)
+	if err != nil || started.Steerable {
+		t.Fatalf("initial start = %+v, %v", started, err)
+	}
+	req.Steerable = true
+	ready, err := f.runs.StartRun(t.Context(), f.ws, f.owner, id, req)
+	if err != nil || !ready.Steerable || !ready.StartedAt.Equal(started.StartedAt) {
+		t.Fatalf("ready = %+v, %v", ready, err)
+	}
+	req.Steerable = false
+	repeated, err := f.runs.StartRun(t.Context(), f.ws, f.owner, id, req)
+	if err != nil || !repeated.Steerable {
+		t.Fatalf("repeated start = %+v, %v", repeated, err)
+	}
+}
+
+func TestChatOwnershipFIFOAndFullCleanup(t *testing.T) {
+	f := newRunFixture(t)
+	ctx := t.Context()
+	chats, chat := newRunChat(t, f)
+	publisher := &testutil.RecordingPublisher{}
+	chats.SetPublisher(publisher)
+	f.runs.SetPublisher(publisher)
+	admin := createWorkspaceUser(t, f.q, "chat-admin@example.com")
+	testutil.AddWorkspaceMember(t, f.pool, f.ws, admin, "admin")
+	if rows, _, err := chats.List(ctx, f.ws, admin, service.ChatListInput{}); err != nil || len(rows) > 0 {
+		t.Fatalf("admin list = %v, %v", rows, err)
+	}
+	send := func(body, op string) service.SendChatMessageResult {
+		t.Helper()
+		result, err := chats.SendMessage(ctx, f.ws, f.owner, chat.ID, service.SendChatMessageInput{Body: body, ClientOpID: op})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	first := send("First question", "first")
+	second := send("Second question", "second")
+	third := send("Third question", "third")
+	if replay := send("First question", "first"); !replay.Replayed || replay.Message.ID != first.Message.ID || replay.Run.ID != first.Run.ID {
+		t.Fatalf("replay = %+v", replay)
+	}
+	if _, err := chats.SendMessage(ctx, f.ws, f.owner, chat.ID, service.SendChatMessageInput{Body: "changed", ClientOpID: "first"}); !errors.Is(err, service.ErrClientOpConflict) {
+		t.Fatal(err)
+	}
+	runID := first.Run.ID
+	for _, owner := range []uuid.UUID{admin, uuid.New()} {
+		_, err := chats.Get(ctx, f.ws, owner, chat.ID, service.ChatGetInput{})
+		if !errors.Is(err, service.ErrChatNotFound) {
+			t.Fatal(err)
+		}
+		mutate := []func() error{
+			func() error {
+				_, err := chats.SendMessage(ctx, f.ws, owner, chat.ID, service.SendChatMessageInput{})
+				return err
+			},
+			func() error { _, err := chats.UpdateTitle(ctx, f.ws, owner, chat.ID, "foreign"); return err },
+			func() error { _, err := chats.ListRunEvents(ctx, f.ws, owner, chat.ID, runID, 0, 20); return err },
+			func() error { _, err := chats.StopRun(ctx, f.ws, owner, chat.ID, runID); return err },
+			func() error { return chats.AckDraftRecovery(ctx, f.ws, owner, chat.ID, runID) },
+			func() error { _, err := chats.Archive(ctx, f.ws, owner, chat.ID); return err },
+			func() error { _, err := chats.Restore(ctx, f.ws, owner, chat.ID); return err },
+			func() error { return chats.Delete(ctx, f.ws, owner, chat.ID) },
+		}
+		for i, call := range mutate {
+			if err := call(); !errors.Is(err, service.ErrChatNotFound) {
+				t.Fatalf("foreign operation %d: %v", i, err)
+			}
+		}
+	}
+	member := service.WithMemberActor(ctx, f.owner)
+	for i, call := range []func() error{
+		func() error { _, err := f.runs.Get(ctx, f.ws, runID); return err },
+		func() error { _, err := f.runs.CancelRun(member, f.ws, runID); return err },
+		func() error { _, err := f.runs.ListEvents(ctx, f.ws, runID, 0, 20); return err },
+		func() error { _, err := f.runs.ListUsage(ctx, f.ws, runID); return err },
+		func() error { _, err := f.runs.ListInputs(ctx, f.ws, runID); return err },
+		func() error { _, err := f.runs.FallbackFailedInput(member, f.ws, runID, uuid.New()); return err },
+	} {
+		if err := call(); !errors.Is(err, service.ErrRunNotFound) {
+			t.Fatalf("generic operation %d: %v", i, err)
+		}
+	}
+	if rows, _, err := f.runs.List(ctx, f.ws, service.RunListInput{Limit: 1}); err != nil || len(rows) != 0 {
+		t.Fatalf("generic list = %v, %v", rows, err)
+	}
+	for i, want := range []service.SendChatMessageResult{first, second, third} {
+		bundle := f.claimCollaborationRun(t)
+		if bundle.Run.ID != want.Run.ID || bundle.Run.Scope != "chat" || bundle.Run.RunMode != "rpc" ||
+			bundle.Run.ChatID == nil || *bundle.Run.ChatID != chat.ID || bundle.Chat.TurnSeq != int64(i+1) || bundle.Chat.TriggerBody != want.Message.Body ||
+			bundle.Issue.ID != uuid.Nil {
+			t.Fatalf("turn %d bundle = %+v", i, bundle)
+		}
+		for _, msg := range bundle.Chat.History {
+			if msg.TurnSeq >= bundle.Chat.TurnSeq {
+				t.Fatalf("future turn in history: %+v", msg)
+			}
+		}
+		token, err := f.runs.AuthenticateRunToken(ctx, bundle.RunToken)
+		if err != nil || token.Scope != "chat" || token.ChatID != chat.ID || token.IssueID != uuid.Nil {
+			t.Fatalf("chat token = %+v, %v", token, err)
+		}
+		if i == 0 {
+			runCtx := service.WithRunPrincipal(ctx, token, bundle.RunToken)
+			if _, err := f.issues.Create(runCtx, f.ws, service.Actor{Type: "agent", ID: f.agent}, service.IssueInput{}); !errors.Is(err, service.ErrRunForbidden) {
+				t.Fatal(err)
+			}
+			if _, err := f.issues.Move(runCtx, f.ws, "malformed", service.IssueMoveInput{}); !errors.Is(err, service.ErrRunForbidden) {
+				t.Fatal(err)
+			}
+			comments := service.NewCommentService(f.pool, f.q, statusClock, service.CommentHooks{})
+			if _, err := comments.Create(runCtx, f.ws, "malformed", service.Actor{}, service.CreateCommentInput{}); !errors.Is(err, service.ErrRunForbidden) {
+				t.Fatal(err)
+			}
+		}
+		if i == 2 {
+			break
+		}
+		req := f.finishRequest("completed", "")
+		req.SessionID, req.FinalText = "chat-session", "Answer"
+		if _, err := f.runs.FinishRun(ctx, f.ws, f.owner, bundle.Run.ID, req); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.startSteerable(t, third.Run.ID)
+	steered, err := chats.SendMessage(ctx, f.ws, f.owner, chat.ID, service.SendChatMessageInput{Body: "Steer this turn", BusyAction: "steer", TargetRunID: &third.Run.ID})
+	if err != nil || steered.RunInput == nil {
+		t.Fatalf("steer = %+v, %v", steered, err)
+	}
+	log := protocol.EventsBatchRequest{RuntimeID: f.claim.RuntimeID, Generation: f.claim.Generation, Events: []protocol.RunEventItem{{Seq: 1, Kind: "message", Payload: json.RawMessage(`{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"hello"}]}}`)}}}
+	if _, err := f.runs.IngestEvents(ctx, f.ws, f.owner, third.Run.ID, log); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.runs.ReportUsage(ctx, f.ws, f.owner, third.Run.ID, protocol.UsageReportRequest{RuntimeID: f.claim.RuntimeID, Generation: f.claim.Generation, Usage: []protocol.UsageSnapshot{{Provider: "test", Model: "test"}}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := chats.Delete(ctx, f.ws, f.owner, chat.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.runs.IngestEvents(ctx, f.ws, f.owner, third.Run.ID, log); !errors.Is(err, service.ErrRunNotFound) {
+		t.Fatal(err)
+	}
+	if _, err := f.runs.FinishRun(ctx, f.ws, f.owner, third.Run.ID, f.finishRequest("completed", "")); !errors.Is(err, service.ErrRunNotFound) {
+		t.Fatal(err)
+	}
+	for _, event := range publisher.Drain() {
+		if event.UserID == nil || *event.UserID != f.owner {
+			t.Fatalf("private publication escaped chat owner: %+v", event)
+		}
+	}
+	var remaining int
+	err = f.pool.QueryRow(ctx, `SELECT
+  (SELECT count(*) FROM chats WHERE workspace_id=$1) +
+  (SELECT count(*) FROM chat_messages WHERE workspace_id=$1) +
+  (SELECT count(*) FROM agent_chat_sessions WHERE workspace_id=$1) +
+  (SELECT count(*) FROM runs WHERE workspace_id=$1) +
+  (SELECT count(*) FROM run_tokens WHERE workspace_id=$1) +
+  (SELECT count(*) FROM run_events WHERE workspace_id=$1) +
+  (SELECT count(*) FROM run_usage WHERE workspace_id=$1) +
+  (SELECT count(*) FROM run_inputs WHERE workspace_id=$1)`, f.ws).Scan(&remaining)
+	if err != nil || remaining != 0 {
+		t.Fatalf("delete left %d rows, %v", remaining, err)
+	}
+}
+
+func TestChatStopWaitsForCommittedOutputAndRecoversDraft(t *testing.T) {
+	for _, output := range []bool{false, true} {
+		t.Run(map[bool]string{false: "thinking only", true: "completed block and trailing delta"}[output], func(t *testing.T) {
+			f := newRunFixture(t)
+			chats, chat := newRunChat(t, f)
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			sent, err := chats.SendMessage(ctx, f.ws, f.owner, chat.ID, service.SendChatMessageInput{Body: "original"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			f.claimCollaborationRun(t)
+			tx, pid := f.lockRunTestRow(t, ctx, "SELECT pg_backend_pid() FROM runs WHERE workspace_id=$1 AND id=$2 FOR UPDATE", sent.Run.ID)
+			q := f.q.WithTx(tx)
+			events := []protocol.RunEventItem{{Kind: "thinking", Payload: json.RawMessage(`{"delta":"private reasoning"}`)}}
+			if output {
+				events = append(events,
+					protocol.RunEventItem{Kind: "message", Payload: json.RawMessage(`{"type":"message_update","assistantMessageEvent":{"type":"text_delta","delta":"first"}}`)},
+					protocol.RunEventItem{Kind: "message", Payload: json.RawMessage(`{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"first"}]}}`)},
+					protocol.RunEventItem{Kind: "message", Payload: json.RawMessage(`{"type":"message_update","assistantMessageEvent":{"type":"text_delta","delta":" second"}}`)})
+			}
+			for i, ev := range events {
+				if _, err := q.InsertRunEvent(ctx, db.InsertRunEventParams{WorkspaceID: f.ws, RunID: sent.Run.ID, Seq: int64(i + 1), Kind: ev.Kind, Payload: ev.Payload, CreatedAt: statusClock()}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			type result struct {
+				result service.StopChatRunResult
+				err    error
+			}
+			receive := make(chan result, 1)
+			go func() {
+				out, err := chats.StopRun(ctx, f.ws, f.owner, chat.ID, sent.Run.ID)
+				receive <- result{out, err}
+			}()
+			f.waitRunLock(t, ctx, pid, 1)
+			if err := tx.Commit(ctx); err != nil {
+				t.Fatal(err)
+			}
+			got := <-receive
+			if got.err != nil || got.result.Run.Status != "cancelled" {
+				t.Fatalf("stop = %+v", got)
+			}
+			detail, err := chats.Get(ctx, f.ws, f.owner, chat.ID, service.ChatGetInput{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if output {
+				if got.result.RestoredDraft != nil || len(detail.Messages) != 2 || detail.PendingDraftRecovery != nil {
+					t.Fatalf("stop detail = %+v", detail)
+				}
+				for _, msg := range detail.Messages {
+					if msg.Role == "assistant" && msg.Body != "first second" {
+						t.Fatalf("assistant = %+v", msg)
+					}
+				}
+			} else {
+				if got.result.RestoredDraft == nil || *got.result.RestoredDraft != "original" || detail.PendingDraftRecovery == nil || detail.PendingDraftRecovery.Body != "original" || len(detail.Messages) != 0 {
+					t.Fatalf("draft = %+v, detail = %+v", got.result, detail)
+				}
+				if err := chats.AckDraftRecovery(ctx, f.ws, f.owner, chat.ID, uuid.New()); err != nil {
+					t.Fatal(err)
+				}
+				replay, err := chats.StopRun(ctx, f.ws, f.owner, chat.ID, sent.Run.ID)
+				if err != nil || replay.RestoredDraft == nil || *replay.RestoredDraft != "original" {
+					t.Fatalf("stop replay = %+v, %v", replay, err)
+				}
+				if err := chats.AckDraftRecovery(ctx, f.ws, f.owner, chat.ID, sent.Run.ID); err != nil {
+					t.Fatal(err)
+				}
+				replay, err = chats.StopRun(ctx, f.ws, f.owner, chat.ID, sent.Run.ID)
+				if err != nil || replay.RestoredDraft != nil {
+					t.Fatalf("acknowledged replay = %+v, %v", replay, err)
+				}
+			}
+			if _, err := f.runs.IngestEvents(ctx, f.ws, f.owner, sent.Run.ID, protocol.EventsBatchRequest{RuntimeID: f.claim.RuntimeID, Generation: f.claim.Generation, Events: []protocol.RunEventItem{{Seq: 7, Kind: "message", Payload: json.RawMessage(`{}`)}}}); !errors.Is(err, service.ErrRunNotActive) {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestChatFailedSteerAcknowledgementDefersToStopOrDelete(t *testing.T) {
+	for _, remove := range []bool{false, true} {
+		t.Run(map[bool]string{false: "stop", true: "delete"}[remove], func(t *testing.T) {
+			f := newRunFixture(t)
+			chats, chat := newRunChat(t, f)
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			sent, err := chats.SendMessage(ctx, f.ws, f.owner, chat.ID, service.SendChatMessageInput{Body: "original"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			f.claimCollaborationRun(t)
+			f.startSteerable(t, sent.Run.ID)
+			steer, err := chats.SendMessage(ctx, f.ws, f.owner, chat.ID, service.SendChatMessageInput{Body: "steer", BusyAction: "steer"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			tx, pid := f.lockRunTestRow(t, ctx, "SELECT pg_backend_pid() FROM runs WHERE workspace_id=$1 AND id=$2 FOR UPDATE", sent.Run.ID)
+			stopped := make(chan error, 1)
+			go func() {
+				if remove {
+					stopped <- chats.Delete(ctx, f.ws, f.owner, chat.ID)
+					return
+				}
+				_, err := chats.StopRun(ctx, f.ws, f.owner, chat.ID, sent.Run.ID)
+				stopped <- err
+			}()
+			f.waitRunLock(t, ctx, pid, 1)
+			acked := make(chan error, 1)
+			go func() {
+				_, err := f.runs.AckRunInput(ctx, f.ws, f.owner, sent.Run.ID, steer.RunInput.ID, protocol.AckRunInputRequest{RuntimeID: f.claim.RuntimeID, Generation: f.claim.Generation, Status: "failed"})
+				acked <- err
+			}()
+			f.waitRunLock(t, ctx, pid, 2)
+			if err := tx.Commit(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if err := <-stopped; err != nil {
+				t.Fatal(err)
+			}
+			err = <-acked
+			if remove && !errors.Is(err, service.ErrRunNotFound) || !remove && !errors.Is(err, service.ErrRunNotActive) {
+				t.Fatalf("obsolete acknowledgement = %v", err)
+			}
+			if bundle, err := f.runs.Claim(ctx, f.ws, f.owner, f.claim); err != nil || bundle != nil {
+				t.Fatalf("obsolete fallback claim = %v, %v", bundle, err)
+			}
+		})
+	}
+}
+
+func TestChatFallbackAcknowledgementAndRetryKeepTurnOrder(t *testing.T) {
+	f := newRunFixture(t)
+	ctx := t.Context()
+	chats, chat := newRunChat(t, f)
+	post := func(body, action string) service.SendChatMessageResult {
+		t.Helper()
+		out, err := chats.SendMessage(ctx, f.ws, f.owner, chat.ID, service.SendChatMessageInput{Body: body, BusyAction: action})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	first := post("Initial", "")
+	f.mustClaim(t, first.Run.ID)
+	f.startSteerable(t, first.Run.ID)
+	if err := f.runs.UpdateSession(ctx, f.ws, f.owner, first.Run.ID, protocol.SessionUpdateRequest{RuntimeID: f.claim.RuntimeID, Generation: f.claim.Generation, SessionID: "failed-session"}); err != nil {
+		t.Fatal(err)
+	}
+	second := post("Queued second", "queue")
+	steered := post("Failed steer", "steer")
+	ack := protocol.AckRunInputRequest{RuntimeID: f.claim.RuntimeID, Generation: f.claim.Generation, Status: "failed"}
+	saved, err := f.runs.AckRunInput(ctx, f.ws, f.owner, first.Run.ID, steered.RunInput.ID, ack)
+	if err != nil || saved.Status != "fallback_queued" || saved.FallbackRunID == nil {
+		t.Fatalf("ack = %+v, %v", saved, err)
+	}
+	again, err := f.runs.AckRunInput(ctx, f.ws, f.owner, first.Run.ID, steered.RunInput.ID, ack)
+	if err != nil || again.FallbackRunID == nil || *again.FallbackRunID != *saved.FallbackRunID {
+		t.Fatalf("replayed ack = %+v, %v", again, err)
+	}
+	finished, err := f.runs.FinishRun(ctx, f.ws, f.owner, first.Run.ID, f.finishRequest("failed", "transient"))
+	if err != nil || finished.RetryRunID == nil {
+		t.Fatalf("retry = %+v, %v", finished, err)
+	}
+	retry := f.mustClaim(t, *finished.RetryRunID)
+	if retry.Run.Attempt != 2 || retry.Run.SessionID != "" || retry.Chat.TurnSeq != 1 || retry.Chat.TriggerBody != "Initial" {
+		t.Fatalf("retry bundle = %+v", retry)
+	}
+	if _, err := f.runs.FinishRun(ctx, f.ws, f.owner, retry.Run.ID, f.finishRequest("completed", "")); err != nil {
+		t.Fatal(err)
+	}
+	next := f.mustClaim(t, second.Run.ID)
+	if next.Chat.TurnSeq != 2 {
+		t.Fatalf("next turn = %+v", next.Chat)
+	}
+	if _, err := f.runs.FinishRun(ctx, f.ws, f.owner, next.Run.ID, f.finishRequest("completed", "")); err != nil {
+		t.Fatal(err)
+	}
+	fallback := f.mustClaim(t, *saved.FallbackRunID)
+	if fallback.Chat.TurnSeq != 3 || fallback.Chat.TriggerBody != "Failed steer" {
+		t.Fatalf("fallback = %+v", fallback.Chat)
+	}
+	detail, err := chats.Get(ctx, f.ws, f.owner, chat.ID, service.ChatGetInput{Limit: 1, BeforeTurnSeq: new(int64(2))})
+	if err != nil || len(detail.Messages) != 3 {
+		t.Fatalf("turn group = %+v, %v", detail, err)
+	}
+	for _, msg := range detail.Messages {
+		if msg.TurnSeq != 1 {
+			t.Fatalf("wrong turn = %+v", msg)
+		}
+	}
+}
+
+func TestAgentArchiveFencesChatSendAndTerminalizesPendingInputs(t *testing.T) {
+	f := newRunFixture(t)
+	f.agents.Runs = f.runs
+	chats, chat := newRunChat(t, f)
+	publisher := &testutil.RecordingPublisher{}
+	f.runs.SetPublisher(publisher)
+	ctx, cancel := context.WithTimeout(service.WithMemberActor(t.Context(), f.owner), 5*time.Second)
+	defer cancel()
+	first, err := chats.SendMessage(ctx, f.ws, f.owner, chat.ID, service.SendChatMessageInput{Body: "Initial"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.mustClaim(t, first.Run.ID)
+	f.startSteerable(t, first.Run.ID)
+	steered, err := chats.SendMessage(ctx, f.ws, f.owner, chat.ID, service.SendChatMessageInput{Body: "Arrived before archive", BusyAction: "steer"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx, pid := f.lockRunTestRow(t, ctx, "SELECT pg_backend_pid() FROM agents WHERE workspace_id=$1 AND id=$2 FOR UPDATE", f.agent)
+	archived, sent := make(chan error, 1), make(chan error, 1)
+	go func() { _, err := f.agents.Archive(ctx, f.ws, f.agent); archived <- err }()
+	f.waitRunLock(t, ctx, pid, 1)
+	go func() {
+		_, err := chats.SendMessage(ctx, f.ws, f.owner, chat.ID, service.SendChatMessageInput{Body: "Racing send", BusyAction: "queue"})
+		sent <- err
+	}()
+	f.waitRunLock(t, ctx, pid, 2)
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-archived; err != nil {
+		t.Fatal(err)
+	}
+	if err := <-sent; !errors.Is(err, service.ErrAgentAlreadyArchived) {
+		t.Fatal(err)
+	}
+	inputs, err := f.q.ListRunInputs(ctx, db.ListRunInputsParams{WorkspaceID: f.ws, RunID: first.Run.ID})
+	if err != nil || len(inputs) != 1 || inputs[0].ID != steered.RunInput.ID || inputs[0].Status != "failed" || inputs[0].FailureReason != "agent_archived" {
+		t.Fatalf("inputs = %+v, %v", inputs, err)
+	}
+	for _, event := range publisher.Drain() {
+		if event.UserID == nil || *event.UserID != f.owner {
+			t.Fatalf("unscoped run event %+v", event)
+		}
+	}
+	detail, err := chats.Get(ctx, f.ws, f.owner, chat.ID, service.ChatGetInput{})
+	if err != nil || detail.ActiveRun != nil || len(detail.QueuedRuns) != 0 || len(detail.Messages) != 2 {
+		t.Fatalf("detail = %+v, %v", detail, err)
+	}
+}
+
+func TestChatRecoveryAndFinishUseSameFinalizationFence(t *testing.T) {
+	f := newRunFixture(t)
+	chats, chat := newRunChat(t, f)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	sent, err := chats.SendMessage(ctx, f.ws, f.owner, chat.ID, service.SendChatMessageInput{Body: "Initial"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.mustClaim(t, sent.Run.ID)
+	publisher := &testutil.RecordingPublisher{}
+	f.runs.SetPublisher(publisher)
+	tx, pid := f.lockRunTestRow(t, ctx, "SELECT pg_backend_pid() FROM runs WHERE workspace_id=$1 AND id=$2 FOR UPDATE", sent.Run.ID)
+	if _, err := tx.Exec(ctx, "UPDATE runs SET last_heartbeat_at=$3 WHERE workspace_id=$1 AND id=$2", f.ws, sent.Run.ID, statusClock().Add(-time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	type result struct {
+		out protocol.FinishRunResponse
+		err error
+	}
+	recovered, finished := make(chan result, 1), make(chan result, 1)
+	go func() {
+		out, err := f.runs.RecoverOrphanRun(ctx, f.ws, sent.Run.ID, f.claim.Generation, time.Minute)
+		recovered <- result{out, err}
+	}()
+	f.waitRunLock(t, ctx, pid, 1)
+	go func() {
+		out, err := f.runs.FinishRun(ctx, f.ws, f.owner, sent.Run.ID, f.finishRequest("failed", "transient"))
+		finished <- result{out, err}
+	}()
+	f.waitRunLock(t, ctx, pid, 2)
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	a, b := <-recovered, <-finished
+	if a.err != nil || b.err != nil || a.out.RetryRunID == nil || b.out.RetryRunID == nil || *a.out.RetryRunID != *b.out.RetryRunID {
+		t.Fatalf("recover/finish = %+v, %+v", a, b)
+	}
+	detail, err := chats.Get(ctx, f.ws, f.owner, chat.ID, service.ChatGetInput{})
+	if err != nil || len(detail.QueuedRuns) != 1 {
+		t.Fatalf("queued retry = %+v, %v", detail, err)
+	}
+	for _, event := range publisher.Drain() {
+		if event.UserID == nil || *event.UserID != f.owner {
+			t.Fatalf("unscoped recovery event %+v", event)
+		}
+	}
+}
+
+func TestDelayedChatRunEventRetainsAudienceAfterDelete(t *testing.T) {
+	f := newRunFixture(t)
+	chats, chat := newRunChat(t, f)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	sent, err := chats.SendMessage(ctx, f.ws, f.owner, chat.ID, service.SendChatMessageInput{Body: "Initial"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.mustClaim(t, sent.Run.ID)
+	entered, release := make(chan struct{}), make(chan struct{})
+	defer close(release)
+	observer := &issueCommitObserver{onEvent: func(event service.Event) {
+		if event.Type != service.EventRunEventCreated {
+			return
+		}
+		close(entered)
+		select {
+		case <-release:
+		case <-ctx.Done():
+		}
+	}}
+	f.runs.SetPublisher(observer)
+	chats.SetPublisher(observer)
+	done := make(chan error, 1)
+	go func() {
+		_, err := f.runs.IngestEvents(ctx, f.ws, f.owner, sent.Run.ID, protocol.EventsBatchRequest{RuntimeID: f.claim.RuntimeID, Generation: f.claim.Generation,
+			Events: []protocol.RunEventItem{{Seq: 1, Kind: "message", Payload: json.RawMessage(`{}`)}}})
+		done <- err
+	}()
+	select {
+	case <-entered:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	if err := chats.Delete(ctx, f.ws, f.owner, chat.ID); err != nil {
+		t.Fatal(err)
+	}
+	// Release the publisher after the chat row and its owner lookup are gone.
+	release <- struct{}{}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	events := observer.Drain()
+	if len(events) != 2 || events[0].Type != service.EventChatDeleted || events[1].Type != service.EventRunEventCreated {
+		t.Fatalf("events = %+v", events)
+	}
+	for _, event := range events {
+		if event.UserID == nil || *event.UserID != f.owner {
+			t.Fatalf("event escaped its owner %+v", event)
+		}
+	}
+}

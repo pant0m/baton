@@ -2,7 +2,6 @@ package service
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"time"
 
@@ -24,47 +23,87 @@ func EnqueueIssueRunTx(ctx context.Context, q *db.Queries, wsID, issueID, agentI
 	return enqueueRun(ctx, q, db.EnqueueRunParams{
 		WorkspaceID: wsID, IssueID: issueUUID(issueID), AgentID: agentID, RuntimeID: agent.RuntimeID,
 		TriggerKind: triggerKind, TriggeredByType: triggeredBy.Type, TriggeredByID: triggeredBy.ID,
-		Attempt: 1, CreatedAt: now, RunMode: "json", TriggerContext: []byte("{}"),
+		Attempt: 1, CreatedAt: now, RunMode: "rpc", TriggerContext: []byte("{}"),
 	})
 }
 
 func enqueueRun(ctx context.Context, q *db.Queries, params db.EnqueueRunParams) (db.Run, error) {
 	row, err := q.EnqueueRun(ctx, params)
 	if err != nil {
-		return db.Run{}, fmt.Errorf("enqueue issue run: %w", err)
+		return db.Run{}, fmt.Errorf("enqueue run: %w", err)
 	}
 	return row, nil
 }
 
-func enqueueAssignedIssueRun(ctx context.Context, q *db.Queries, actor Actor, before *db.Issue, after db.Issue) (db.Run, error) {
-	if actor.Type != "member" || after.StatusKey == "backlog" || after.AssigneeType.String != "agent" || !after.AssigneeID.Valid {
-		return db.Run{}, nil
-	}
-	if before != nil && before.StatusKey != "backlog" && before.AssigneeType == after.AssigneeType && before.AssigneeID == after.AssigneeID {
-		return db.Run{}, nil
-	}
-	run, err := EnqueueIssueRunTx(ctx, q, after.WorkspaceID, after.ID, after.AssigneeID.Bytes, "assign", actor, after.UpdatedAt)
-	// Leaving backlog can retain an assignee who was archived while the issue was parked.
-	if errors.Is(err, ErrAgentAlreadyArchived) {
-		return db.Run{}, nil
-	}
-	return run, err
-}
-
-func (s *RunService) publishQueued(actor Actor, row db.Run) {
-	if row.ID == uuid.Nil {
+func (s *RunService) publishQueued(actor Actor, row db.Run, audiences ...*uuid.UUID) {
+	if s == nil || row.ID == uuid.Nil {
 		return
 	}
-	s.publishRun(actor, row)
+	s.publishRun(actor, row, audiences...)
 	if s.OnRunQueued != nil && row.RuntimeID.Valid {
 		s.OnRunQueued(row.WorkspaceID, row.RuntimeID.Bytes)
 	}
 }
 
+type archivedRun struct {
+	run      db.Run
+	audience *uuid.UUID
+	inputs   []db.RunInput
+}
+
 func (s *RunService) OnAgentArchived(ctx context.Context, tx pgx.Tx, agent db.Agent) ([]db.Run, error) {
+	changes, err := s.archiveAgentRuns(ctx, tx, agent)
+	if err != nil {
+		return nil, err
+	}
+	rows := make([]db.Run, 0, len(changes))
+	for _, change := range changes {
+		rows = append(rows, change.run)
+	}
+	return rows, nil
+}
+
+func (s *RunService) archiveAgentRuns(ctx context.Context, tx pgx.Tx, agent db.Agent) ([]archivedRun, error) {
 	q := s.queries.WithTx(tx)
 	rows, err := q.LockUnfinishedAgentRuns(ctx, db.LockUnfinishedAgentRunsParams{WorkspaceID: agent.WorkspaceID, AgentID: agent.ID})
-	return s.cancelLockedRuns(ctx, q, rows, err)
+	if err != nil {
+		return nil, fmt.Errorf("lock unfinished agent runs: %w", err)
+	}
+	var pending []uuid.UUID
+	for _, row := range rows {
+		inputs, err := q.ListRunInputs(ctx, db.ListRunInputsParams{WorkspaceID: row.WorkspaceID, RunID: row.ID})
+		if err != nil {
+			return nil, err
+		}
+		for _, input := range inputs {
+			if input.Status == "pending" {
+				pending = append(pending, input.ID)
+			}
+		}
+	}
+	if len(pending) > 0 {
+		if _, err := q.LockRunInputs(ctx, db.LockRunInputsParams{WorkspaceID: agent.WorkspaceID, Ids: pending}); err != nil {
+			return nil, err
+		}
+	}
+	now := s.now()
+	out := make([]archivedRun, 0, len(rows))
+	for _, row := range rows {
+		audience, err := runAudience(ctx, q, row)
+		if err != nil {
+			return nil, err
+		}
+		saved, err := cancelRunTx(ctx, q, row, now)
+		if err != nil {
+			return nil, err
+		}
+		inputs, err := terminalizeRunInputs(ctx, q, saved, "failed", "agent_archived", now)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, archivedRun{run: saved, audience: audience, inputs: inputs})
+	}
+	return out, nil
 }
 
 func (s *RunService) OnIssueDeleted(ctx context.Context, tx pgx.Tx, wsID, issueID uuid.UUID) ([]db.Run, error) {

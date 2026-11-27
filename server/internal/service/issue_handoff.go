@@ -2,8 +2,11 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -16,47 +19,184 @@ type HandoffInput struct {
 	Creating, StatusChanged, HasProject, SetsAssignee, ChangesProject bool
 }
 
-func ShouldHandoff(in HandoffInput, handler StepHandler, handlerIsMember bool) bool {
+func ShouldHandoff(in HandoffInput, handler StepHandler, handlerActive bool) bool {
 	return in.HasProject && !in.SetsAssignee && (in.Creating || in.StatusChanged && !in.ChangesProject) &&
-		handler.Type == "member" && handler.ID != nil && handlerIsMember
+		(handler.Type == "member" || handler.Type == "agent" || handler.Type == "squad") && handler.ID != nil && handlerActive
 }
 
-func (s *IssueService) applyHandoff(ctx context.Context, q *db.Queries, row *db.Issue, step Step, in HandoffInput) (*Actor, error) {
-	in.HasProject = row.ProjectID.Valid
-	if !ShouldHandoff(in, step.Handler, true) {
-		return nil, nil
-	}
-	member, err := isIssueMember(ctx, q, row.WorkspaceID, *step.Handler.ID)
-	if err != nil || !member {
-		return nil, err
-	}
-	assignee := &Actor{Type: "member", ID: *step.Handler.ID}
-	setIssueAssignee(row, assignee)
-	return assignee, nil
+var ErrWorkflowStepMoved = errors.New("issue left the run's workflow step")
+
+type issueRunTrigger struct {
+	handoff *Actor
+	enqueue *db.EnqueueRunParams
 }
 
-func validateIssueAssignee(ctx context.Context, q *db.Queries, wsID uuid.UUID, assignee *Actor) error {
-	if assignee == nil {
-		return nil
+func (t issueRunTrigger) persist(ctx context.Context, q *db.Queries, issue db.Issue) (db.Run, error) {
+	if t.enqueue == nil {
+		return db.Run{}, nil
 	}
-	if assignee.Type == "agent" {
-		ids, err := q.LockActiveAgentsForUse(ctx, db.LockActiveAgentsForUseParams{WorkspaceID: wsID, Ids: []uuid.UUID{assignee.ID}})
-		if err != nil {
-			return fmt.Errorf("validate issue assignee: %w", err)
-		}
-		if len(ids) == 0 {
-			return ErrValidation{Field: "assignee", Message: "assignee must be an active agent in this workspace"}
-		}
-		return nil
+	p := *t.enqueue
+	p.IssueID, p.CreatedAt = issueUUID(issue.ID), issue.UpdatedAt
+	return enqueueRun(ctx, q, p)
+}
+
+func resolveIssueRunTrigger(ctx context.Context, q *db.Queries, actor Actor, before *db.Issue, row *db.Issue, step Step, explicit, checkOwner bool, now func() time.Time) (issueRunTrigger, error) {
+	var out issueRunTrigger
+	ws := row.WorkspaceID
+	creating := before == nil
+	movedProject := !creating && before.ProjectID != row.ProjectID
+	entered := creating || before.StatusKey != row.StatusKey
+	mayTrigger := !movedProject && row.StatusKey != "backlog" &&
+		(creating || before.StatusKey != "backlog" || (step.Category != "done" && step.Category != "closed"))
+	var candidate *Actor
+	fromStep := false
+	if mayTrigger && ShouldHandoff(HandoffInput{Creating: creating, StatusChanged: entered, HasProject: row.ProjectID.Valid, SetsAssignee: explicit, ChangesProject: movedProject}, step.Handler, true) {
+		candidate = &Actor{Type: step.Handler.Type, ID: *step.Handler.ID}
+		fromStep = true
+	} else if explicit && row.AssigneeID.Valid && (creating || row.AssigneeType != before.AssigneeType || row.AssigneeID != before.AssigneeID) {
+		candidate = &Actor{Type: row.AssigneeType.String, ID: row.AssigneeID.Bytes}
+	} else if mayTrigger && entered && !creating && before.StatusKey == "backlog" && row.AssigneeID.Valid {
+		candidate = &Actor{Type: row.AssigneeType.String, ID: row.AssigneeID.Bytes}
 	}
-	member, err := isIssueMember(ctx, q, wsID, assignee.ID)
+	var squadIDs, agentIDs []uuid.UUID
+	if candidate != nil {
+		switch candidate.Type {
+		case "squad":
+			squadIDs = append(squadIDs, candidate.ID)
+		case "agent":
+			agentIDs = append(agentIDs, candidate.ID)
+		}
+	}
+	principal, isRun := RunPrincipalFrom(ctx)
+	checking := checkOwner && isRun
+	if checking && before.AssigneeType.String == "squad" {
+		squadIDs = append(squadIDs, before.AssigneeID.Bytes)
+	}
+	squads, err := q.LockActiveSquadsForUse(ctx, db.LockActiveSquadsForUseParams{WorkspaceID: ws, Ids: squadIDs})
 	if err != nil {
-		return err
+		return out, fmt.Errorf("lock issue handoff squads: %w", err)
 	}
-	if !member {
-		return ErrValidation{Field: "assignee", Message: "assignee must be a member of this workspace"}
+	leaderFor := make(map[uuid.UUID]uuid.UUID, len(squads))
+	for _, squad := range squads {
+		leaderFor[squad.ID] = squad.LeaderAgentID
+		agentIDs = append(agentIDs, squad.LeaderAgentID)
 	}
-	return nil
+	if checking {
+		agentIDs = append(agentIDs, principal.AgentID)
+	}
+	agents, err := lockCollaborationAgents(ctx, q, ws, agentIDs, false)
+	if err != nil {
+		return out, err
+	}
+	if checking {
+		source, err := q.LockRun(ctx, db.LockRunParams{WorkspaceID: ws, ID: principal.RunID})
+		if err != nil {
+			return out, runLookupError(err)
+		}
+		if err := fenceLockedRunWrite(ctx, q, source, now); err != nil {
+			return out, err
+		}
+		if source.ChatID.Valid || source.IsGuest || source.IssueID.Bytes != before.ID {
+			return out, ErrRunForbidden
+		}
+		if source.WorkflowStep != "" && before.StatusKey != source.WorkflowStep {
+			return out, ErrWorkflowStepMoved
+		}
+		owner := agents[source.AgentID].ID != uuid.Nil && before.AssigneeType.String == "agent" && before.AssigneeID.Bytes == source.AgentID
+		if before.AssigneeType.String == "squad" && source.SquadID == before.AssigneeID && agents[source.AgentID].ID != uuid.Nil && agents[leaderFor[source.SquadID.Bytes]].ID != uuid.Nil {
+			members, err := q.ListSquadMembers(ctx, db.ListSquadMembersParams{WorkspaceID: ws, SquadIds: []uuid.UUID{source.SquadID.Bytes}})
+			if err != nil {
+				return out, err
+			}
+			owner = squadHasAgent(db.Squad{ID: source.SquadID.Bytes, LeaderAgentID: leaderFor[source.SquadID.Bytes]}, members, source.AgentID)
+		}
+		if !owner {
+			return out, ErrRunForbidden
+		}
+	}
+	if candidate == nil {
+		return out, nil
+	}
+	recipient := candidate.ID
+	var squadID pgtype.UUID
+	valid := false
+	switch candidate.Type {
+	case "member":
+		valid, err = isIssueMember(ctx, q, ws, candidate.ID)
+		if err != nil {
+			return out, err
+		}
+		recipient = uuid.Nil
+	case "squad":
+		squadID = issueUUID(candidate.ID)
+		recipient = leaderFor[candidate.ID]
+		valid = agents[recipient].ID != uuid.Nil
+	case "agent":
+		valid = agents[recipient].ID != uuid.Nil
+	}
+	if !valid {
+		if explicit {
+			return out, ErrValidation{Field: "assignee", Message: "assignee must be active in this workspace"}
+		}
+		return out, nil
+	}
+	if fromStep {
+		setIssueAssignee(row, candidate)
+		out.handoff = candidate
+	}
+	if !mayTrigger || recipient == uuid.Nil || (actor.Type == "agent" && actor.ID == recipient) || (actor.Type == "agent" && !fromStep) {
+		return out, nil
+	}
+	p := &db.EnqueueRunParams{WorkspaceID: ws, AgentID: recipient, RuntimeID: agents[recipient].RuntimeID, SquadID: squadID,
+		TriggerKind: "assign", TriggeredByType: actor.Type, TriggeredByID: actor.ID, RunMode: "rpc", Attempt: 1, TriggerContext: []byte("{}")}
+	if fromStep {
+		wf, err := q.GetProject(ctx, db.GetProjectParams{WorkspaceID: ws, ID: row.ProjectID.Bytes})
+		if err != nil {
+			return out, err
+		}
+		workflowID := uuid.UUID(wf.WorkflowID.Bytes)
+		if !wf.WorkflowID.Valid {
+			workflowID, err = defaultWorkflowID(ctx, q, ws)
+			if err != nil {
+				return out, err
+			}
+		}
+		next := step.NextStatusKey
+		if next == nil {
+			next = step.EffectiveNextStatusKey
+		}
+		p.TriggerKind, p.WorkflowStep = "workflow", step.StatusKey
+		p.TriggerContext, err = json.Marshal(workflowRunContext{WorkflowID: workflowID, StatusKey: step.StatusKey, Instructions: step.Instructions, NextStatusKey: next, BackStatusKey: step.BackStatusKey})
+		if err != nil {
+			return out, err
+		}
+	}
+	out.enqueue = p
+	return out, nil
+}
+
+func lockCollaborationAgents(ctx context.Context, q *db.Queries, ws uuid.UUID, ids []uuid.UUID, exclusive bool) (map[uuid.UUID]db.Agent, error) {
+	slices.SortFunc(ids, func(a, b uuid.UUID) int { return slices.Compare(a[:], b[:]) })
+	out := make(map[uuid.UUID]db.Agent, len(ids))
+	for _, id := range slices.Compact(ids) {
+		var agent db.Agent
+		var err error
+		if exclusive {
+			agent, err = q.LockAgentForWrite(ctx, db.LockAgentForWriteParams{WorkspaceID: ws, ID: id})
+		} else {
+			agent, err = q.LockAgentForRun(ctx, db.LockAgentForRunParams{WorkspaceID: ws, ID: id})
+		}
+		if errors.Is(err, pgx.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return nil, fmt.Errorf("lock collaboration agent: %w", err)
+		}
+		if !agent.ArchivedAt.Valid {
+			out[id] = agent
+		}
+	}
+	return out, nil
 }
 
 func isIssueMember(ctx context.Context, q *db.Queries, wsID, id uuid.UUID) (bool, error) {

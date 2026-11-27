@@ -34,6 +34,7 @@ type RunService struct {
 	MaxClaimBundleBytes int
 	OnRunQueued         func(workspaceID, runtimeID uuid.UUID)
 	OnRunCancelled      func(workspaceID, runtimeID, runID uuid.UUID)
+	OnRunSteer          func(workspaceID, runtimeID, runID, inputID uuid.UUID, text string)
 }
 
 func NewRunService(pool *pgxpool.Pool, queries *db.Queries, now func() time.Time) *RunService {
@@ -42,22 +43,72 @@ func NewRunService(pool *pgxpool.Pool, queries *db.Queries, now func() time.Time
 
 type RunChanged struct {
 	ID        uuid.UUID  `json:"id"`
-	IssueID   uuid.UUID  `json:"issue_id"`
+	Scope     string     `json:"scope"`
+	IssueID   *uuid.UUID `json:"issue_id"`
+	ChatID    *uuid.UUID `json:"chat_id"`
+	SquadID   *uuid.UUID `json:"squad_id"`
 	AgentID   uuid.UUID  `json:"agent_id"`
 	RuntimeID *uuid.UUID `json:"runtime_id"`
 	Status    string     `json:"status"`
+	Steerable bool       `json:"steerable"`
+	RunMode   string     `json:"run_mode"`
 }
 
-func (s *RunService) publishRun(actor Actor, row db.Run) {
-	s.publish(row.WorkspaceID, actor, EventRunChanged, RunChanged{
-		ID: row.ID, IssueID: row.IssueID.Bytes, AgentID: row.AgentID,
-		RuntimeID: workflowUUIDPointer(row.RuntimeID), Status: row.Status,
+func runScope(row db.Run) string {
+	if row.ChatID.Valid {
+		return "chat"
+	}
+	return "issue"
+}
+
+func runAudience(ctx context.Context, q *db.Queries, row db.Run) (*uuid.UUID, error) {
+	if !row.ChatID.Valid {
+		return nil, nil
+	}
+	chat, err := q.GetChatInternal(ctx, db.GetChatInternalParams{WorkspaceID: row.WorkspaceID, ID: row.ChatID.Bytes})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read run audience: %w", err)
+	}
+	return &chat.OwnerUserID, nil
+}
+
+func (s eventSource) canPublishRun(row db.Run, audience *uuid.UUID) bool {
+	if row.ChatID.Valid && audience == nil {
+		if s.logger != nil {
+			s.logger.Warn("suppress chat run event without owner", "run_id", row.ID)
+		}
+		return false
+	}
+	return true
+}
+
+func (s *RunService) publishRun(actor Actor, row db.Run, audiences ...*uuid.UUID) {
+	if s == nil {
+		return
+	}
+	var audience *uuid.UUID
+	if len(audiences) != 0 {
+		audience = audiences[0]
+	}
+	if !s.canPublishRun(row, audience) {
+		return
+	}
+	s.publishScoped(row.WorkspaceID, actor, audience, EventRunChanged, RunChanged{
+		ID: row.ID, Scope: runScope(row), IssueID: workflowUUIDPointer(row.IssueID), ChatID: workflowUUIDPointer(row.ChatID),
+		SquadID: workflowUUIDPointer(row.SquadID), AgentID: row.AgentID, RuntimeID: workflowUUIDPointer(row.RuntimeID),
+		Status: row.Status, Steerable: row.Steerable, RunMode: row.RunMode,
 	})
 }
 
-func (s *RunService) publishCancelled(actor Actor, row db.Run) {
-	s.publishRun(actor, row)
-	if s.OnRunCancelled != nil && row.RuntimeID.Valid {
+func (s *RunService) publishCancelled(actor Actor, row db.Run, audiences ...*uuid.UUID) {
+	if s == nil {
+		return
+	}
+	s.publishRun(actor, row, audiences...)
+	if s.OnRunCancelled != nil && row.RuntimeID.Valid && row.ClaimedAt.Valid {
 		s.OnRunCancelled(row.WorkspaceID, row.RuntimeID.Bytes, row.ID)
 	}
 }
@@ -122,6 +173,7 @@ func lockDaemonRun(ctx context.Context, q *db.Queries, wsID, owner, runID, runti
 func (s *RunService) StartRun(ctx context.Context, wsID, ownerUserID, runID uuid.UUID, req protocol.StartRunRequest) (protocol.StartRunResponse, error) {
 	var row db.Run
 	var changed bool
+	var audience *uuid.UUID
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
 		var err error
@@ -130,26 +182,35 @@ func (s *RunService) StartRun(ctx context.Context, wsID, ownerUserID, runID uuid
 			return err
 		}
 		switch row.Status {
-		case "running":
-			return nil
 		case "claimed":
 			row, err = q.StartRun(ctx, db.StartRunParams{WorkspaceID: wsID, ID: runID, StartedAt: runTimestamp(s.now())})
 			if err != nil {
 				return fmt.Errorf("start run: %w", err)
 			}
 			changed = true
-			return nil
+		case "running":
 		default:
 			return ErrRunNotStartable
 		}
+		if req.Steerable && !row.Steerable {
+			row, err = q.UpgradeRunSteerable(ctx, db.UpgradeRunSteerableParams{WorkspaceID: wsID, ID: runID, UpdatedAt: s.now()})
+			if err != nil {
+				return fmt.Errorf("enable run steering: %w", err)
+			}
+			changed = true
+		}
+		if changed {
+			audience, err = runAudience(ctx, q, row)
+		}
+		return err
 	})
 	if err != nil {
 		return protocol.StartRunResponse{}, err
 	}
 	if changed {
-		s.publishRun(Actor{Type: "member", ID: ownerUserID}, row)
+		s.publishRun(Actor{Type: "member", ID: ownerUserID}, row, audience)
 	}
-	return protocol.StartRunResponse{RunID: row.ID, Status: row.Status, StartedAt: row.StartedAt.Time}, nil
+	return protocol.StartRunResponse{RunID: row.ID, Status: row.Status, StartedAt: row.StartedAt.Time, Steerable: row.Steerable}, nil
 }
 
 func (s *RunService) HeartbeatRun(ctx context.Context, wsID, ownerUserID, runID uuid.UUID, req protocol.RunHeartbeatRequest) (protocol.RunHeartbeatResponse, error) {
@@ -172,6 +233,13 @@ func (s *RunService) HeartbeatRun(ctx context.Context, wsID, ownerUserID, runID 
 			return fmt.Errorf("heartbeat run: %w", err)
 		}
 		out.LeaseUntil = now.Add(runLease)
+		pending, err := q.ListPendingRunSteers(ctx, db.ListPendingRunSteersParams{WorkspaceID: wsID, RunID: runID})
+		if err != nil {
+			return fmt.Errorf("read pending steering inputs: %w", err)
+		}
+		for _, input := range pending {
+			out.PendingInputs = append(out.PendingInputs, protocol.PendingRunInput{ID: input.ID, Text: input.Body})
+		}
 		return nil
 	})
 	return out, err
@@ -180,6 +248,7 @@ func (s *RunService) HeartbeatRun(ctx context.Context, wsID, ownerUserID, runID 
 func (s *RunService) CancelRun(ctx context.Context, wsID, runID uuid.UUID) (db.Run, error) {
 	var row db.Run
 	var changed bool
+	var inputs []db.RunInput
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
 		var err error
@@ -194,7 +263,16 @@ func (s *RunService) CancelRun(ctx context.Context, wsID, runID uuid.UUID) (db.R
 			return ErrRunAlreadyFinished
 		}
 		changed = true
-		row, err = cancelRunTx(ctx, q, row, s.now())
+		now := s.now()
+		row, err = cancelRunTx(ctx, q, row, now)
+		if err != nil {
+			return err
+		}
+		status := "failed"
+		if row.Steerable {
+			status = "uncertain"
+		}
+		inputs, err = terminalizeRunInputs(ctx, q, row, status, "run_cancelled", now)
 		return err
 	})
 	if err != nil {
@@ -203,6 +281,9 @@ func (s *RunService) CancelRun(ctx context.Context, wsID, runID uuid.UUID) (db.R
 	if changed {
 		actor, _ := ActorFromContext(ctx)
 		s.publishCancelled(actor, row)
+		for _, input := range inputs {
+			s.publishRunInput(actor, row, input, nil)
+		}
 	}
 	return row, nil
 }

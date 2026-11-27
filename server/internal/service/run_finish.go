@@ -2,10 +2,12 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -53,6 +55,9 @@ func (s *RunService) FinishRun(ctx context.Context, wsID, ownerUserID, runID uui
 	if strings.ContainsRune(req.SessionID, 0) {
 		return protocol.FinishRunResponse{}, ErrValidation{Field: "session_id", Message: "session ID must contain no null characters"}
 	}
+	if !utf8.ValidString(req.FinalText) || len(req.FinalText) > 256*1024 {
+		return protocol.FinishRunResponse{}, ErrValidation{Field: "final_text", Message: "expected at most 256 KiB of UTF-8 text"}
+	}
 	req.FailureMessage = ""
 	return s.finishRun(ctx, wsID, ownerUserID, runID, req, 0)
 }
@@ -65,7 +70,7 @@ func (s *RunService) RecoverOrphanRun(ctx context.Context, wsID, runID uuid.UUID
 }
 
 func (s *RunService) finishRun(ctx context.Context, wsID, owner, runID uuid.UUID, req protocol.FinishRunRequest, orphanTimeout time.Duration) (protocol.FinishRunResponse, error) {
-	initial, err := s.Get(ctx, wsID, runID)
+	initial, err := s.getRunScope(ctx, wsID, runID)
 	if err != nil {
 		return protocol.FinishRunResponse{}, err
 	}
@@ -74,21 +79,38 @@ func (s *RunService) finishRun(ctx context.Context, wsID, owner, runID uuid.UUID
 	}
 	actor := Actor{Type: "agent", ID: initial.AgentID}
 	out := protocol.FinishRunResponse{RunID: runID}
-	var finished, retry db.Run
+	var finished, retry, escalated db.Run
+	var audience *uuid.UUID
+	var assistant db.ChatMessage
+	var inputChanges []db.RunInput
+	var retryInputs []db.RunInput
+	var fallbacks []db.Run
 	var moved *Issue
 	var rebalanced bool
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
-		if err := lockIssueWorkspace(ctx, q, wsID); err != nil {
-			return err
-		}
-		_, err := q.LockActiveIssueStatusForUse(ctx, db.LockActiveIssueStatusForUseParams{WorkspaceID: wsID, Key: "todo"})
-		if err != nil {
-			return fmt.Errorf("lock todo status for run finish: %w", err)
-		}
-		issue, position, rebalanceColumn, err := lockRunIssue(ctx, q, wsID, initial.IssueID.Bytes, req.Outcome == "failed")
-		if err != nil {
-			return err
+		var chat db.Chat
+		var issue db.Issue
+		var position float64
+		var rebalanceColumn []db.IssueColumnPositionsRow
+		var err error
+		if initial.ChatID.Valid {
+			chat, err = q.LockChatInternal(ctx, db.LockChatInternalParams{WorkspaceID: wsID, ID: initial.ChatID.Bytes})
+			if err != nil {
+				return runLookupError(err)
+			}
+			audience = &chat.OwnerUserID
+		} else {
+			if err := lockIssueWorkspace(ctx, q, wsID); err != nil {
+				return err
+			}
+			if _, err := q.LockActiveIssueStatusForUse(ctx, db.LockActiveIssueStatusForUseParams{WorkspaceID: wsID, Key: "todo"}); err != nil {
+				return fmt.Errorf("lock todo status for run finish: %w", err)
+			}
+			issue, position, rebalanceColumn, err = lockRunIssue(ctx, q, wsID, initial.IssueID.Bytes, req.Outcome == "failed")
+			if err != nil {
+				return err
+			}
 		}
 		var runtime db.Runtime
 		if initial.RuntimeID.Valid {
@@ -101,10 +123,23 @@ func (s *RunService) finishRun(ctx context.Context, wsID, owner, runID uuid.UUID
 				return fmt.Errorf("lock orphaned run runtime: %w", err)
 			}
 		}
-		agent, err := q.LockAgentForRun(ctx, db.LockAgentForRunParams{WorkspaceID: wsID, ID: initial.AgentID})
-		if err != nil {
-			return agentWriteError("lock agent for run finish", err)
+		var squad db.Squad
+		agentIDs := []uuid.UUID{initial.AgentID}
+		if initial.SquadID.Valid {
+			squads, err := q.LockActiveSquadsForUse(ctx, db.LockActiveSquadsForUseParams{WorkspaceID: wsID, Ids: []uuid.UUID{initial.SquadID.Bytes}})
+			if err != nil {
+				return err
+			}
+			if len(squads) != 0 {
+				squad = squads[0]
+				agentIDs = append(agentIDs, squad.LeaderAgentID)
+			}
 		}
+		agents, err := lockCollaborationAgents(ctx, q, wsID, agentIDs, true)
+		if err != nil {
+			return err
+		}
+		agent := agents[initial.AgentID]
 		row, err := q.LockRun(ctx, db.LockRunParams{WorkspaceID: wsID, ID: runID})
 		if err != nil {
 			return runLookupError(err)
@@ -150,6 +185,51 @@ func (s *RunService) finishRun(ctx context.Context, wsID, owner, runID uuid.UUID
 			return err
 		}
 		out.Status = finished.Status
+		if chat.ID != uuid.Nil && chat.AgentID != row.AgentID {
+			return ErrRunForbidden
+		}
+		inputStatus := "failed"
+		if row.Steerable {
+			inputStatus = "uncertain"
+		}
+		inputChanges, err = terminalizeRunInputs(ctx, q, row, inputStatus, "run_ended", now)
+		if err != nil {
+			return err
+		}
+		if chat.ID != uuid.Nil {
+			assistant, err = finishChatTurn(ctx, q, chat, row, req, sessionID, now)
+			if err != nil {
+				return err
+			}
+			if req.Outcome == "failed" && req.FailureKind == "transient" && row.Attempt < 2 && agent.ID != uuid.Nil && !chat.ArchivedAt.Valid {
+				retry, err = enqueueRunRetry(ctx, q, row, agent, now)
+				if err != nil {
+					return err
+				}
+				out.RetryRunID = &retry.ID
+				var trigger chatTriggerContext
+				if err := json.Unmarshal(row.TriggerContext, &trigger); err != nil {
+					return err
+				}
+				if _, err := q.SetChatMessageRun(ctx, db.SetChatMessageRunParams{WorkspaceID: wsID, ChatID: chat.ID, ID: trigger.UserMessageID, RunID: issueUUID(retry.ID), UpdatedAt: now}); err != nil {
+					return err
+				}
+			}
+			if agent.ID != uuid.Nil && !chat.ArchivedAt.Valid {
+				for i, input := range inputChanges {
+					if input.Kind != "steer_chat" || input.Status != "failed" {
+						continue
+					}
+					saved, fallback, err := fallbackChatInput(ctx, q, chat, agent, input, now)
+					if err != nil {
+						return err
+					}
+					inputChanges[i] = saved
+					fallbacks = append(fallbacks, fallback)
+				}
+			}
+			return nil
+		}
 		if req.SessionID != "" && req.Outcome != "cancelled" && issue.ID != uuid.Nil {
 			if err := q.UpsertAgentIssueSession(ctx, db.UpsertAgentIssueSessionParams{
 				WorkspaceID: wsID, AgentID: row.AgentID, IssueID: row.IssueID.Bytes,
@@ -161,16 +241,41 @@ func (s *RunService) finishRun(ctx context.Context, wsID, owner, runID uuid.UUID
 		if req.Outcome != "failed" || issue.ID == uuid.Nil {
 			return nil
 		}
-		if req.FailureKind == "transient" && row.Attempt < 2 && !agent.ArchivedAt.Valid {
-			retry, err = enqueueRun(ctx, q, db.EnqueueRunParams{
-				WorkspaceID: wsID, IssueID: row.IssueID, AgentID: row.AgentID, RuntimeID: agent.RuntimeID,
-				TriggerKind: "retry", TriggeredByType: row.TriggeredByType, TriggeredByID: row.TriggeredByID,
-				Attempt: row.Attempt + 1, RetryOfRunID: issueUUID(row.ID), CreatedAt: now, RunMode: "json", TriggerContext: []byte("{}"),
-			})
+		if req.FailureKind == "transient" && row.Attempt < 2 && agent.ID != uuid.Nil {
+			retry, err = enqueueRunRetry(ctx, q, row, agent, now)
 			if err != nil {
 				return err
 			}
+			inputs, err := q.ListRunInputs(ctx, db.ListRunInputsParams{WorkspaceID: wsID, RunID: runID})
+			if err != nil {
+				return err
+			}
+			for _, input := range inputs {
+				if !input.SourceCommentID.Valid || input.Kind == "steer_comment" {
+					continue
+				}
+				copy, err := copyRunCommentInput(ctx, q, retry, input, input.Kind, input.CreatedAt)
+				if err != nil {
+					return err
+				}
+				retryInputs = append(retryInputs, copy)
+			}
 			out.RetryRunID = &retry.ID
+			return nil
+		}
+		leader := agents[squad.LeaderAgentID]
+		if leader.ID != uuid.Nil && leader.ID != row.AgentID {
+			_, err := q.InsertSquadHandoff(ctx, db.InsertSquadHandoffParams{WorkspaceID: wsID, IssueID: issue.ID, SquadID: squad.ID, FromAgentID: row.AgentID,
+				ToType: "agent", ToID: leader.ID, RunID: issueUUID(row.ID), Outcome: "escalated_failure", CreatedAt: now})
+			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+				return err
+			}
+			if err == nil {
+				escalated, err = enqueueRun(ctx, q, db.EnqueueRunParams{WorkspaceID: wsID, IssueID: row.IssueID, SquadID: row.SquadID, IsGuest: row.IsGuest,
+					AgentID: leader.ID, RuntimeID: leader.RuntimeID, TriggerKind: "squad_escalation", TriggeredByType: "agent", TriggeredByID: row.AgentID,
+					Attempt: 1, CreatedAt: now, RunMode: "rpc", TriggerContext: []byte("{}")})
+				return err
+			}
 			return nil
 		}
 		if issue.StatusKey != "in_progress" {
@@ -212,9 +317,22 @@ func (s *RunService) finishRun(ctx context.Context, wsID, owner, runID uuid.UUID
 		return protocol.FinishRunResponse{}, err
 	}
 	if finished.ID != uuid.Nil {
-		s.publishRun(actor, finished)
+		s.publishRun(actor, finished, audience)
 	}
-	s.publishQueued(actor, retry)
+	s.publishQueued(actor, retry, audience)
+	s.publishQueued(actor, escalated)
+	for _, input := range inputChanges {
+		s.publishRunInput(actor, finished, input, audience)
+	}
+	for _, input := range retryInputs {
+		s.publishRunInput(actor, retry, input, audience)
+	}
+	for _, run := range fallbacks {
+		s.publishQueued(actor, run, audience)
+	}
+	if assistant.ID != uuid.Nil && audience != nil {
+		s.publishScoped(wsID, actor, audience, EventChatMessageChanged, assistant)
+	}
 	if moved != nil {
 		s.publish(wsID, actor, EventIssueUpdated, *moved)
 		s.publish(wsID, actor, EventActivityCreated, moved.ID)
@@ -277,4 +395,41 @@ func lockRunIssue(ctx context.Context, q *db.Queries, wsID, issueID uuid.UUID, f
 		return db.Issue{}, 0, nil, issueLookupError("lock run issue", err)
 	}
 	return issue, position, nil, nil
+}
+
+func enqueueRunRetry(ctx context.Context, q *db.Queries, row db.Run, agent db.Agent, now time.Time) (db.Run, error) {
+	return enqueueRun(ctx, q, db.EnqueueRunParams{
+		WorkspaceID: row.WorkspaceID, IssueID: row.IssueID, ChatID: row.ChatID, ChatTurnSeq: row.ChatTurnSeq,
+		SquadID: row.SquadID, IsGuest: row.IsGuest, WorkflowStep: row.WorkflowStep, TriggerContext: row.TriggerContext,
+		AgentID: row.AgentID, RuntimeID: agent.RuntimeID, TriggerKind: "retry", TriggeredByType: row.TriggeredByType, TriggeredByID: row.TriggeredByID,
+		Attempt: row.Attempt + 1, RetryOfRunID: issueUUID(row.ID), CreatedAt: now, RunMode: "rpc",
+	})
+}
+
+func finishChatTurn(ctx context.Context, q *db.Queries, chat db.Chat, row db.Run, req protocol.FinishRunRequest, sessionID string, now time.Time) (db.ChatMessage, error) {
+	if req.Outcome == "failed" {
+		if err := q.DeleteAgentChatSession(ctx, db.DeleteAgentChatSessionParams{WorkspaceID: chat.WorkspaceID, ChatID: chat.ID}); err != nil {
+			return db.ChatMessage{}, err
+		}
+	} else if req.Outcome == "completed" && sessionID != "" {
+		if err := q.UpsertAgentChatSession(ctx, db.UpsertAgentChatSessionParams{
+			WorkspaceID: chat.WorkspaceID, ChatID: chat.ID, OwnerUserID: chat.OwnerUserID, AgentID: row.AgentID,
+			RuntimeID: row.RuntimeID.Bytes, SessionID: sessionID, UpdatedAt: now,
+		}); err != nil {
+			return db.ChatMessage{}, err
+		}
+	}
+	body := req.FinalText
+	if body == "" && req.Outcome != "completed" {
+		events, err := q.ListRunEventsInternal(ctx, db.ListRunEventsInternalParams{WorkspaceID: row.WorkspaceID, RunID: row.ID})
+		if err != nil {
+			return db.ChatMessage{}, err
+		}
+		body, _ = reconstructChatOutput(events)
+	}
+	status := req.Outcome
+	if status == "completed" {
+		status = "committed"
+	}
+	return saveAssistantMessage(ctx, q, row, body, status, now)
 }

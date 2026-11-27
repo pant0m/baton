@@ -140,3 +140,48 @@ func waitForRecoveredRun(t *testing.T, f runFixture, id uuid.UUID, reason string
 		}
 	}
 }
+
+func TestRunSweeperGenerationReplacementKeepsChatEventsPrivate(t *testing.T) {
+	f := newRunFixture(t)
+	chats, chat := newRunChat(t, f)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	sent, err := chats.SendMessage(ctx, f.ws, f.owner, chat.ID, service.SendChatMessageInput{Body: "Private prompt"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.mustClaim(t, sent.Run.ID)
+	publisher := &testutil.RecordingPublisher{}
+	f.runs.SetPublisher(publisher)
+	retries := make(chan struct{}, 1)
+	f.runs.OnRunQueued = func(uuid.UUID, uuid.UUID) { retries <- struct{}{} }
+	runtimes := service.NewRuntimeService(f.pool, f.q, statusClock)
+	sweeper := service.NewRunSweeper(f.runs, runtimes, nil, time.Hour, 0)
+	startSweeper(t, sweeper)
+	runtimes.OnGenerationReplaced = func(_ context.Context, ws, runtime uuid.UUID, generation int64) {
+		sweeper.OnGenerationReplaced(ws, runtime, generation)
+	}
+	in := runtimeInput()
+	in.ExpectedGeneration = &f.claim.Generation
+	if _, err := runtimes.Register(ctx, f.ws, f.owner, in); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-retries:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	events := publisher.Drain()
+	if len(events) < 2 {
+		t.Fatalf("expected failed and retry run events, got %+v", events)
+	}
+	for _, event := range events {
+		if event.UserID == nil || *event.UserID != f.owner {
+			t.Fatalf("unscoped chat event %+v", event)
+		}
+	}
+	detail, err := chats.Get(ctx, f.ws, f.owner, chat.ID, service.ChatGetInput{})
+	if err != nil || len(detail.QueuedRuns) != 1 || detail.QueuedRuns[0].ChatTurnSeq.Int64 != 1 || detail.ActiveRun != nil {
+		t.Fatalf("chat retry = %+v, %v", detail, err)
+	}
+}

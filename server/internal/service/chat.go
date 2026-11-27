@@ -1,0 +1,787 @@
+package service
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	db "baton/server/pkg/db/generated"
+	"baton/server/pkg/protocol"
+)
+
+var (
+	ErrChatNotFound          = errors.New("chat not found")
+	ErrChatArchived          = errors.New("chat is archived")
+	ErrClientOpConflict      = errors.New("client operation ID was already used with a different payload")
+	ErrBusyRunsRequireAction = errors.New("busy runs require an action")
+	ErrBusyRunStateChanged   = errors.New("busy run state changed")
+	ErrRunNotSteerable       = errors.New("run is not steerable")
+)
+
+type BusyRunAction struct {
+	Action      string     `json:"action"`
+	TargetRunID *uuid.UUID `json:"target_run_id,omitempty"`
+}
+
+type BusyRecipient struct {
+	AgentID   uuid.UUID `json:"agent_id"`
+	AgentName string    `json:"agent_name"`
+	RunID     uuid.UUID `json:"run_id"`
+	Status    string    `json:"status"`
+	Steerable bool      `json:"steerable"`
+}
+
+type BusyRunError struct {
+	Cause          error           `json:"-"`
+	BusyRecipients []BusyRecipient `json:"busy_recipients"`
+}
+
+func (e *BusyRunError) Error() string { return e.Cause.Error() }
+func (e *BusyRunError) Unwrap() error { return e.Cause }
+
+func busyRecipient(agent db.Agent, run db.Run) BusyRecipient {
+	return BusyRecipient{AgentID: agent.ID, AgentName: agent.Name, RunID: run.ID, Status: run.Status, Steerable: run.Steerable}
+}
+
+type ChatService struct {
+	eventSource
+	pool    *pgxpool.Pool
+	queries *db.Queries
+	now     func() time.Time
+	Runs    *RunService
+}
+
+func NewChatService(pool *pgxpool.Pool, queries *db.Queries, now func() time.Time, runs ...*RunService) *ChatService {
+	s := &ChatService{pool: pool, queries: queries, now: now}
+	if len(runs) > 0 {
+		s.Runs = runs[0]
+	}
+	return s
+}
+
+type ChatListInput struct {
+	IncludeArchived bool
+	Limit           int32
+	Cursor          string
+}
+
+type chatCursor struct {
+	WorkspaceID, OwnerUserID, ID uuid.UUID
+	UpdatedAt                    time.Time
+}
+
+func (s *ChatService) List(ctx context.Context, ws, owner uuid.UUID, in ChatListInput) ([]db.Chat, *string, error) {
+	limit, err := chatPageSize(in.Limit, 50)
+	if err != nil {
+		return nil, nil, err
+	}
+	p := db.ListChatsParams{WorkspaceID: ws, OwnerUserID: owner, IncludeArchived: in.IncludeArchived, PageSize: limit + 1}
+	if in.Cursor != "" {
+		var c chatCursor
+		raw, err := base64.RawURLEncoding.DecodeString(in.Cursor)
+		if err != nil || json.Unmarshal(raw, &c) != nil || c.WorkspaceID != ws || c.OwnerUserID != owner || c.ID == uuid.Nil || c.UpdatedAt.IsZero() {
+			return nil, nil, ErrValidation{Field: "cursor", Message: "invalid chat cursor"}
+		}
+		p.HasCursor, p.AfterUpdatedAt, p.AfterID = true, c.UpdatedAt, c.ID
+	}
+	rows, err := s.queries.ListChats(ctx, p)
+	if err != nil || len(rows) <= int(limit) {
+		return rows, nil, err
+	}
+	rows = rows[:limit]
+	last := rows[len(rows)-1]
+	raw, err := json.Marshal(chatCursor{WorkspaceID: ws, OwnerUserID: owner, ID: last.ID, UpdatedAt: last.UpdatedAt})
+	if err != nil {
+		return nil, nil, fmt.Errorf("encode chat cursor: %w", err)
+	}
+	return rows, new(base64.RawURLEncoding.EncodeToString(raw)), nil
+}
+
+func chatPageSize(limit, defaultSize int32) (int32, error) {
+	if limit == 0 {
+		return defaultSize, nil
+	}
+	if limit < 1 || limit > 200 {
+		return 0, ErrValidation{Field: "limit", Message: "expected a limit from 1 to 200"}
+	}
+	return limit, nil
+}
+
+type CreateChatInput struct {
+	AgentID uuid.UUID
+	Title   string
+}
+
+func chatTitle(title string) (string, error) {
+	title = strings.TrimSpace(title)
+	if !utf8.ValidString(title) || utf8.RuneCountInString(title) > 200 || strings.ContainsFunc(title, unicode.IsControl) {
+		return "", ErrValidation{Field: "title", Message: "expected at most 200 characters without controls"}
+	}
+	return title, nil
+}
+
+func (s *ChatService) Create(ctx context.Context, ws, owner uuid.UUID, in CreateChatInput) (db.Chat, error) {
+	title, err := chatTitle(in.Title)
+	if err != nil {
+		return db.Chat{}, err
+	}
+	var chat db.Chat
+	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		q := s.queries.WithTx(tx)
+		member, err := isIssueMember(ctx, q, ws, owner)
+		if err != nil {
+			return err
+		}
+		if !member {
+			return ErrChatNotFound
+		}
+		agent, err := q.LockAgentForRun(ctx, db.LockAgentForRunParams{WorkspaceID: ws, ID: in.AgentID})
+		if errors.Is(err, pgx.ErrNoRows) || agent.ArchivedAt.Valid {
+			return ErrValidation{Field: "agent_id", Message: "agent must be active in this workspace"}
+		}
+		if err != nil {
+			return err
+		}
+		chat, err = q.CreateChat(ctx, db.CreateChatParams{WorkspaceID: ws, OwnerUserID: owner, AgentID: agent.ID, Title: title, CreatedAt: s.now()})
+		return err
+	})
+	if err == nil {
+		s.publishChat(chat)
+	}
+	return chat, err
+}
+
+type ChatGetInput struct {
+	Limit         int32
+	BeforeTurnSeq *int64
+}
+
+type ChatDraftRecovery struct {
+	RunID uuid.UUID `json:"run_id"`
+	Body  string    `json:"body"`
+}
+
+type ChatDetail struct {
+	Chat                 db.Chat
+	Messages             []db.ChatMessage
+	ActiveRun            *db.Run
+	QueuedRuns           []db.Run
+	PendingDraftRecovery *ChatDraftRecovery
+	NextBeforeTurnSeq    *int64
+}
+
+func (s *ChatService) Get(ctx context.Context, ws, owner, id uuid.UUID, in ChatGetInput) (ChatDetail, error) {
+	var out ChatDetail
+	err := pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+		q := s.queries.WithTx(tx)
+		chat, err := q.GetChat(ctx, db.GetChatParams{WorkspaceID: ws, OwnerUserID: owner, ID: id})
+		if err != nil {
+			return chatLookupError(err)
+		}
+		out.Chat = chat
+		limit, err := chatPageSize(in.Limit, 100)
+		if err != nil {
+			return err
+		}
+		var before pgtype.Int8
+		if in.BeforeTurnSeq != nil {
+			if *in.BeforeTurnSeq <= 0 {
+				return ErrValidation{Field: "before_turn_seq", Message: "expected a positive turn sequence"}
+			}
+			before = pgtype.Int8{Int64: *in.BeforeTurnSeq, Valid: true}
+		}
+		out.Messages, out.NextBeforeTurnSeq, err = listChatTurnPage(ctx, q, ws, id, before, limit)
+		if err != nil {
+			return err
+		}
+		runs, err := q.ListUnfinishedChatRuns(ctx, db.ListUnfinishedChatRunsParams{WorkspaceID: ws, ChatID: issueUUID(id)})
+		if err != nil {
+			return err
+		}
+		out.QueuedRuns = []db.Run{}
+		for _, run := range runs {
+			if activeRun(run.Status) {
+				out.ActiveRun = &run
+			} else {
+				out.QueuedRuns = append(out.QueuedRuns, run)
+			}
+		}
+		out.PendingDraftRecovery, err = readDraftRecovery(chat)
+		return err
+	})
+	return out, err
+}
+
+func listChatTurnPage(ctx context.Context, q *db.Queries, ws, id uuid.UUID, before pgtype.Int8, limit int32) ([]db.ChatMessage, *int64, error) {
+	messages := make([]db.ChatMessage, 0, limit)
+	var turns int32
+	var last int64
+	for {
+		rows, err := q.ListChatMessages(ctx, db.ListChatMessagesParams{WorkspaceID: ws, ChatID: id, BeforeTurnSeq: before, PageSize: limit - turns + 1})
+		if err != nil {
+			return nil, nil, err
+		}
+		if len(rows) == 0 {
+			break
+		}
+		for _, row := range rows {
+			if row.TurnSeq != last {
+				if turns == limit {
+					slices.Reverse(messages)
+					return messages, &last, nil
+				}
+				turns++
+				last = row.TurnSeq
+			}
+			messages = append(messages, db.ChatMessage(row))
+		}
+		before = pgtype.Int8{Int64: last, Valid: true}
+	}
+	slices.Reverse(messages)
+	return messages, nil, nil
+}
+
+func readDraftRecovery(chat db.Chat) (*ChatDraftRecovery, error) {
+	if len(chat.PendingDraftRecovery) == 0 {
+		return nil, nil
+	}
+	var draft *ChatDraftRecovery
+	err := json.Unmarshal(chat.PendingDraftRecovery, &draft)
+	return draft, err
+}
+
+func chatLookupError(err error) error {
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrChatNotFound
+	}
+	return fmt.Errorf("read chat: %w", err)
+}
+
+func (s *ChatService) publishChat(chat db.Chat) {
+	s.publishScoped(chat.WorkspaceID, Actor{Type: "member", ID: chat.OwnerUserID}, &chat.OwnerUserID, EventChatChanged, chat)
+}
+
+func (s *ChatService) UpdateTitle(ctx context.Context, ws, owner, id uuid.UUID, title string) (db.Chat, error) {
+	var chat db.Chat
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		q := s.queries.WithTx(tx)
+		if _, err := q.LockChat(ctx, db.LockChatParams{WorkspaceID: ws, OwnerUserID: owner, ID: id}); err != nil {
+			return chatLookupError(err)
+		}
+		title, err := chatTitle(title)
+		if err != nil {
+			return err
+		}
+		chat, err = q.UpdateChatTitle(ctx, db.UpdateChatTitleParams{WorkspaceID: ws, OwnerUserID: owner, ID: id, Title: title, UpdatedAt: s.now()})
+		return err
+	})
+	if err == nil {
+		s.publishChat(chat)
+	}
+	return chat, err
+}
+
+type SendChatMessageInput struct {
+	Body, ClientOpID, BusyAction string
+	TargetRunID                  *uuid.UUID
+}
+
+type SendChatMessageResult struct {
+	Message  db.ChatMessage
+	Run      *db.Run
+	RunInput *db.RunInput
+	Replayed bool
+}
+
+func clientOperationID(raw string) (pgtype.Text, error) {
+	if raw == "" {
+		return pgtype.Text{}, nil
+	}
+	id := strings.TrimSpace(raw)
+	if id == "" || !utf8.ValidString(id) || utf8.RuneCountInString(id) > 64 || strings.ContainsFunc(id, unicode.IsControl) {
+		return pgtype.Text{}, ErrValidation{Field: "client_op_id", Message: "expected 1 to 64 characters without controls"}
+	}
+	return pgtype.Text{String: id, Valid: true}, nil
+}
+
+func (s *ChatService) SendMessage(ctx context.Context, ws, owner, id uuid.UUID, in SendChatMessageInput) (SendChatMessageResult, error) {
+	var out SendChatMessageResult
+	var chat db.Chat
+	actor := Actor{Type: "member", ID: owner}
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		q := s.queries.WithTx(tx)
+		var err error
+		chat, err = q.LockChat(ctx, db.LockChatParams{WorkspaceID: ws, OwnerUserID: owner, ID: id})
+		if err != nil {
+			return chatLookupError(err)
+		}
+		body, err := validateCommentBody(in.Body)
+		if err != nil {
+			return err
+		}
+		op, err := clientOperationID(in.ClientOpID)
+		if err != nil {
+			return err
+		}
+		if op.Valid {
+			prior, err := q.GetChatMessageByClientOpID(ctx, db.GetChatMessageByClientOpIDParams{WorkspaceID: ws, ChatID: id, AuthorID: owner, ClientOpID: op})
+			if err == nil {
+				if prior.Body != body {
+					return ErrClientOpConflict
+				}
+				out.Message, out.Replayed = prior, true
+				inputs, err := q.ListRunInputsByChatMessage(ctx, db.ListRunInputsByChatMessageParams{WorkspaceID: ws, SourceChatMessageID: issueUUID(prior.ID)})
+				if err != nil {
+					return err
+				}
+				if len(inputs) > 0 {
+					out.RunInput = &inputs[0]
+				}
+				target := prior.RunID
+				if prior.SteeredRunID.Valid {
+					target = prior.SteeredRunID
+				}
+				if target.Valid {
+					run, err := q.GetChatRun(ctx, db.GetChatRunParams{WorkspaceID: ws, OwnerUserID: owner, ChatID: issueUUID(id), ID: target.Bytes})
+					if err != nil {
+						return runLookupError(err)
+					}
+					if run.RetryOfRunID.Valid {
+						run, err = q.GetChatRun(ctx, db.GetChatRunParams{WorkspaceID: ws, OwnerUserID: owner, ChatID: issueUUID(id), ID: run.RetryOfRunID.Bytes})
+						if err != nil {
+							return runLookupError(err)
+						}
+					}
+					out.Run = &run
+				}
+
+				return nil
+			}
+			if !errors.Is(err, pgx.ErrNoRows) {
+				return err
+			}
+		}
+		if chat.ArchivedAt.Valid {
+			return ErrChatArchived
+		}
+		if in.BusyAction != "" && in.BusyAction != "queue" && in.BusyAction != "steer" {
+			return ErrValidation{Field: "busy_action", Message: "expected steer or queue"}
+		}
+		agent, err := q.LockAgentForWrite(ctx, db.LockAgentForWriteParams{WorkspaceID: ws, ID: chat.AgentID})
+		if err != nil {
+			return agentWriteError("lock chat agent", err)
+		}
+		if agent.ArchivedAt.Valid {
+			return ErrAgentAlreadyArchived
+		}
+		runs, err := lockUnfinishedChatRuns(ctx, q, ws, id)
+		if err != nil {
+			return err
+		}
+		var active db.Run
+		for _, r := range runs {
+			if activeRun(r.Status) {
+				active = r
+				break
+			}
+		}
+		busy := []BusyRecipient{}
+		if active.ID != uuid.Nil {
+			busy = append(busy, busyRecipient(agent, active))
+		}
+		steer := in.BusyAction == "steer"
+		switch {
+		case steer && (active.ID == uuid.Nil || in.TargetRunID != nil && *in.TargetRunID != active.ID):
+			return &BusyRunError{ErrBusyRunStateChanged, busy}
+		case steer && (active.Status != "running" || !active.Steerable):
+			return &BusyRunError{ErrRunNotSteerable, busy}
+		case active.ID != uuid.Nil && in.BusyAction == "":
+			return &BusyRunError{ErrBusyRunsRequireAction, busy}
+		}
+		now := s.now()
+		seq, err := q.NextChatTurnSeq(ctx, db.NextChatTurnSeqParams{WorkspaceID: ws, OwnerUserID: owner, ID: id, UpdatedAt: now})
+		if err != nil {
+			return err
+		}
+		chat.NextTurnSeq, chat.UpdatedAt = seq, now
+		params := db.InsertChatMessageParams{WorkspaceID: ws, ChatID: id, TurnSeq: seq, Role: "user", AuthorType: "member", AuthorID: owner, Body: body, ClientOpID: op, Status: "committed", CreatedAt: now}
+		if steer {
+			params.SteeredRunID = issueUUID(active.ID)
+		}
+		out.Message, err = q.InsertChatMessage(ctx, params)
+		if err != nil {
+			return err
+		}
+		if steer {
+			input, err := q.InsertRunInput(ctx, db.InsertRunInputParams{WorkspaceID: ws, RunID: active.ID, Kind: "steer_chat", SourceChatMessageID: issueUUID(out.Message.ID), AuthorType: actor.Type, AuthorID: owner, Body: body, Status: "pending", CreatedAt: now})
+			if err != nil {
+				return err
+			}
+			out.Run, out.RunInput = &active, &input
+		} else {
+			queued, err := enqueueChatMessage(ctx, q, chat, agent, out.Message, "chat", now)
+			if err != nil {
+				return err
+			}
+			out.Run = &queued
+			out.Message.RunID = issueUUID(queued.ID)
+		}
+		if seq == 1 && chat.Title == "" {
+			title := []rune(strings.Join(strings.Fields(strings.Map(func(r rune) rune {
+				if unicode.IsControl(r) {
+					return ' '
+				}
+				return r
+			}, body)), " "))
+			chat, err = q.UpdateChatTitle(ctx, db.UpdateChatTitleParams{WorkspaceID: ws, OwnerUserID: owner, ID: id, Title: string(title[:min(len(title), 80)]), UpdatedAt: now})
+			if err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return SendChatMessageResult{}, err
+	}
+	if !out.Replayed {
+		s.publishChat(chat)
+		s.publishScoped(ws, actor, &owner, EventChatMessageChanged, out.Message)
+		if out.RunInput != nil {
+			s.Runs.publishRunInput(actor, *out.Run, *out.RunInput, &owner)
+			s.Runs.notifySteer(*out.Run, *out.RunInput)
+		} else {
+			s.Runs.publishQueued(actor, *out.Run, &owner)
+		}
+	}
+	return out, nil
+}
+
+type chatTriggerContext struct {
+	UserMessageID uuid.UUID `json:"user_message_id"`
+	TurnSeq       int64     `json:"turn_seq"`
+}
+
+func enqueueChatMessage(ctx context.Context, q *db.Queries, chat db.Chat, agent db.Agent, msg db.ChatMessage, kind string, now time.Time) (db.Run, error) {
+	payload, err := json.Marshal(chatTriggerContext{UserMessageID: msg.ID, TurnSeq: msg.TurnSeq})
+	if err != nil {
+		return db.Run{}, err
+	}
+	run, err := enqueueRun(ctx, q, db.EnqueueRunParams{
+		WorkspaceID: chat.WorkspaceID, ChatID: issueUUID(chat.ID), ChatTurnSeq: pgtype.Int8{Int64: msg.TurnSeq, Valid: true},
+		AgentID: agent.ID, RuntimeID: agent.RuntimeID, TriggerKind: kind, TriggerContext: payload,
+		TriggeredByType: msg.AuthorType, TriggeredByID: msg.AuthorID, RunMode: "rpc", Attempt: 1, CreatedAt: now,
+	})
+	if err != nil {
+		return db.Run{}, err
+	}
+	_, err = q.SetChatMessageRun(ctx, db.SetChatMessageRunParams{WorkspaceID: chat.WorkspaceID, ChatID: chat.ID, ID: msg.ID, RunID: issueUUID(run.ID), UpdatedAt: now})
+	return run, err
+}
+
+func (s *ChatService) ListRunEvents(ctx context.Context, ws, owner, id, runID uuid.UUID, after int64, limit int32) (RunEventPage, error) {
+	var out RunEventPage
+	err := pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+		q := s.queries.WithTx(tx)
+		if _, err := q.GetChatRun(ctx, db.GetChatRunParams{WorkspaceID: ws, OwnerUserID: owner, ChatID: issueUUID(id), ID: runID}); err != nil {
+			return chatLookupError(err)
+		}
+		if err := validateRunEventPage(after, limit); err != nil {
+			return err
+		}
+		rows, err := q.ListChatRunEventsAfter(ctx, db.ListChatRunEventsAfterParams{WorkspaceID: ws, OwnerUserID: owner, ChatID: issueUUID(id), RunID: runID, AfterSeq: after, PageSize: limit + 1})
+		if err != nil {
+			return err
+		}
+		items := make([]protocol.RunEventItem, 0, len(rows))
+		for _, r := range rows {
+			items = append(items, protocol.RunEventItem{Seq: r.Seq, Kind: r.Kind, Payload: r.Payload, CreatedAt: r.CreatedAt})
+		}
+		out = contiguousRunEvents(items, after, limit)
+		return nil
+	})
+	return out, err
+}
+
+type StopChatRunResult struct {
+	Run           db.Run
+	RestoredDraft *string
+}
+
+func (s *ChatService) StopRun(ctx context.Context, ws, owner, id, runID uuid.UUID) (StopChatRunResult, error) {
+	var out StopChatRunResult
+	var chat db.Chat
+	var inputs []db.RunInput
+	var assistant db.ChatMessage
+	var changed bool
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		q := s.queries.WithTx(tx)
+		var err error
+		chat, err = q.LockChat(ctx, db.LockChatParams{WorkspaceID: ws, OwnerUserID: owner, ID: id})
+		if err != nil {
+			return chatLookupError(err)
+		}
+		run, err := q.LockChatRun(ctx, db.LockChatRunParams{WorkspaceID: ws, OwnerUserID: owner, ChatID: issueUUID(id), ID: runID})
+		if err != nil {
+			return chatLookupError(err)
+		}
+		out.Run = run
+		if run.Status == "cancelled" {
+			draft, err := readDraftRecovery(chat)
+			if draft != nil && draft.RunID == runID {
+				out.RestoredDraft = &draft.Body
+			}
+			return err
+		}
+		if terminalRun(run.Status) {
+			return ErrRunAlreadyFinished
+		}
+		now := s.now()
+		queuedInputs, err := q.ListRunInputs(ctx, db.ListRunInputsParams{WorkspaceID: ws, RunID: runID})
+		if err != nil {
+			return err
+		}
+		var pending []uuid.UUID
+		for _, input := range queuedInputs {
+			if input.Status == "pending" {
+				pending = append(pending, input.ID)
+			}
+		}
+		if len(pending) > 0 {
+			if _, err := q.LockRunInputs(ctx, db.LockRunInputsParams{WorkspaceID: ws, Ids: pending}); err != nil {
+				return err
+			}
+		}
+		rows, err := q.ListRunEventsInternal(ctx, db.ListRunEventsInternalParams{WorkspaceID: ws, RunID: runID})
+		if err != nil {
+			return err
+		}
+		body, hasOutput := reconstructChatOutput(rows)
+		if len(pending) > 0 {
+			status := "failed"
+			if hasOutput && run.Steerable {
+				status = "uncertain"
+			}
+			inputs, err = terminalizeRunInputs(ctx, q, run, status, "chat_stopped", now)
+			if err != nil {
+				return err
+			}
+		}
+		out.Run, err = cancelRunTx(ctx, q, run, now)
+		if err != nil {
+			return err
+		}
+		changed = true
+		if hasOutput {
+			assistant, err = saveAssistantMessage(ctx, q, run, body, "cancelled", now)
+			return err
+		}
+		messages, err := q.DeleteUnansweredChatMessagesForRun(ctx, db.DeleteUnansweredChatMessagesForRunParams{WorkspaceID: ws, ChatID: id, RunID: issueUUID(runID)})
+		if err != nil || len(messages) == 0 {
+			return err
+		}
+		parts := make([]string, 0, len(messages)+1)
+		draft, err := readDraftRecovery(chat)
+		if err != nil {
+			return err
+		}
+		if draft != nil {
+			parts = append(parts, draft.Body)
+		}
+		for _, msg := range messages {
+			parts = append(parts, msg.Body)
+		}
+		restored := strings.Join(parts, "\n\n")
+		out.RestoredDraft = &restored
+		payload, err := json.Marshal(ChatDraftRecovery{RunID: runID, Body: restored})
+		if err != nil {
+			return err
+		}
+		chat, err = q.SetChatPendingDraftRecovery(ctx, db.SetChatPendingDraftRecoveryParams{WorkspaceID: ws, ID: id, PendingDraftRecovery: payload, UpdatedAt: now})
+		return err
+	})
+	if err != nil {
+		return StopChatRunResult{}, err
+	}
+	if changed {
+		actor := Actor{Type: "member", ID: owner}
+		s.Runs.publishCancelled(actor, out.Run, &owner)
+		for _, input := range inputs {
+			s.Runs.publishRunInput(actor, out.Run, input, &owner)
+		}
+		if assistant.ID != uuid.Nil {
+			s.publishScoped(ws, actor, &owner, EventChatMessageChanged, assistant)
+		}
+		s.publishChat(chat)
+	}
+	return out, nil
+}
+
+func reconstructChatOutput(rows []db.ListRunEventsInternalRow) (string, bool) {
+	var completed, trailing strings.Builder
+	var tools bool
+	for _, row := range rows {
+		switch row.Kind {
+		case "tool_start", "tool_end":
+			tools = true
+		case "message", "message_end", "text_delta":
+			var ev struct {
+				Type, Delta string
+				Message     struct {
+					Role    string
+					Content []struct{ Type, Text string }
+				}
+				Update struct{ Type, Delta string } `json:"assistantMessageEvent"`
+			}
+			if json.Unmarshal(row.Payload, &ev) != nil {
+				continue
+			}
+			if (ev.Type == "message_end" || row.Kind == "message_end") && ev.Message.Role == "assistant" {
+				trailing.Reset()
+				for _, block := range ev.Message.Content {
+					if block.Type == "text" {
+						completed.WriteString(block.Text)
+					}
+				}
+			} else if ev.Update.Type == "text_delta" {
+				trailing.WriteString(ev.Update.Delta)
+			} else if ev.Type == "text_delta" || row.Kind == "text_delta" {
+				trailing.WriteString(ev.Delta)
+			}
+		}
+	}
+	text := completed.String() + trailing.String()
+	return text, tools || text != ""
+}
+
+func saveAssistantMessage(ctx context.Context, q *db.Queries, run db.Run, body, status string, now time.Time) (db.ChatMessage, error) {
+	return q.UpsertAssistantChatMessage(ctx, db.UpsertAssistantChatMessageParams{
+		WorkspaceID: run.WorkspaceID, ChatID: run.ChatID.Bytes, TurnSeq: run.ChatTurnSeq.Int64, AuthorID: run.AgentID,
+		Body: strings.ReplaceAll(body, "\x00", ""), RunID: issueUUID(run.ID), Status: status, CreatedAt: now,
+	})
+}
+
+func (s *ChatService) AckDraftRecovery(ctx context.Context, ws, owner, id, runID uuid.UUID) error {
+	var chat db.Chat
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		q := s.queries.WithTx(tx)
+		var err error
+		chat, err = q.LockChat(ctx, db.LockChatParams{WorkspaceID: ws, OwnerUserID: owner, ID: id})
+		if err != nil {
+			return chatLookupError(err)
+		}
+		if err := q.ClearChatPendingDraftRecovery(ctx, db.ClearChatPendingDraftRecoveryParams{WorkspaceID: ws, OwnerUserID: owner, ID: id, RunID: runID}); err != nil {
+			return err
+		}
+		chat, err = q.GetChat(ctx, db.GetChatParams{WorkspaceID: ws, OwnerUserID: owner, ID: id})
+		return err
+	})
+	if err == nil {
+		s.publishChat(chat)
+	}
+	return err
+}
+
+func (s *ChatService) Archive(ctx context.Context, ws, owner, id uuid.UUID) (db.Chat, error) {
+	return s.setArchived(ctx, ws, owner, id, true)
+}
+func (s *ChatService) Restore(ctx context.Context, ws, owner, id uuid.UUID) (db.Chat, error) {
+	return s.setArchived(ctx, ws, owner, id, false)
+}
+func (s *ChatService) setArchived(ctx context.Context, ws, owner, id uuid.UUID, archive bool) (db.Chat, error) {
+	var chat db.Chat
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		q := s.queries.WithTx(tx)
+		var err error
+		chat, err = q.LockChat(ctx, db.LockChatParams{WorkspaceID: ws, OwnerUserID: owner, ID: id})
+		if err != nil {
+			return chatLookupError(err)
+		}
+		if chat.ArchivedAt.Valid == archive {
+			return nil
+		}
+		if _, err := lockUnfinishedChatRuns(ctx, q, ws, id); err != nil {
+			return err
+		}
+		now := s.now()
+		chat, err = q.SetChatArchivedAt(ctx, db.SetChatArchivedAtParams{WorkspaceID: ws, OwnerUserID: owner, ID: id, ArchivedAt: pgtype.Timestamptz{Time: now, Valid: archive}, UpdatedAt: now})
+		return err
+	})
+	if err == nil {
+		s.publishChat(chat)
+	}
+	return chat, err
+}
+
+func lockUnfinishedChatRuns(ctx context.Context, q *db.Queries, ws, id uuid.UUID) ([]db.Run, error) {
+	runs, err := q.ListUnfinishedChatRuns(ctx, db.ListUnfinishedChatRunsParams{WorkspaceID: ws, ChatID: issueUUID(id)})
+	if err != nil || len(runs) == 0 {
+		return runs, err
+	}
+	ids := make([]uuid.UUID, 0, len(runs))
+	for _, run := range runs {
+		ids = append(ids, run.ID)
+	}
+	return q.LockRunsByID(ctx, db.LockRunsByIDParams{WorkspaceID: ws, Ids: ids})
+}
+
+func (s *ChatService) Delete(ctx context.Context, ws, owner, id uuid.UUID) error {
+	var runs []db.Run
+	chatID := issueUUID(id)
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		q := s.queries.WithTx(tx)
+		if _, err := q.LockChat(ctx, db.LockChatParams{WorkspaceID: ws, OwnerUserID: owner, ID: id}); err != nil {
+			return chatLookupError(err)
+		}
+		var err error
+		runs, err = q.LockChatRuns(ctx, db.LockChatRunsParams{WorkspaceID: ws, ChatID: chatID})
+		if err != nil {
+			return err
+		}
+		if err := q.DeleteRunInputsByChat(ctx, db.DeleteRunInputsByChatParams{WorkspaceID: ws, ChatID: chatID}); err != nil {
+			return err
+		}
+		if err := q.DeleteChatRunTokens(ctx, db.DeleteChatRunTokensParams{WorkspaceID: ws, ChatID: chatID}); err != nil {
+			return err
+		}
+		if err := q.DeleteChatRunEvents(ctx, db.DeleteChatRunEventsParams{WorkspaceID: ws, ChatID: chatID}); err != nil {
+			return err
+		}
+		if err := q.DeleteChatRunUsage(ctx, db.DeleteChatRunUsageParams{WorkspaceID: ws, ChatID: chatID}); err != nil {
+			return err
+		}
+		if err := q.DeleteChatRuns(ctx, db.DeleteChatRunsParams{WorkspaceID: ws, ChatID: chatID}); err != nil {
+			return err
+		}
+		if err := q.DeleteChatMessages(ctx, db.DeleteChatMessagesParams{WorkspaceID: ws, ChatID: id}); err != nil {
+			return err
+		}
+		if err := q.DeleteAgentChatSession(ctx, db.DeleteAgentChatSessionParams{WorkspaceID: ws, ChatID: id}); err != nil {
+			return err
+		}
+		return q.DeleteChat(ctx, db.DeleteChatParams{WorkspaceID: ws, OwnerUserID: owner, ID: id})
+	})
+	if err != nil {
+		return err
+	}
+	if s.Runs != nil && s.Runs.OnRunCancelled != nil {
+		for _, run := range runs {
+			if activeRun(run.Status) && run.RuntimeID.Valid {
+				s.Runs.OnRunCancelled(ws, run.RuntimeID.Bytes, run.ID)
+			}
+		}
+	}
+	s.publishScoped(ws, Actor{Type: "member", ID: owner}, &owner, EventChatDeleted, id)
+	return nil
+}

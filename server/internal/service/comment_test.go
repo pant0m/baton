@@ -159,27 +159,20 @@ func TestMentionOfNonMemberIsRejected(t *testing.T) {
 		t.Fatalf("stored mentions = %+v", comment.Mentions)
 	}
 	for _, tc := range []struct {
-		name, body  string
-		unsupported bool
+		name, body string
 	}{
-		{"other workspace member", mention("member", user), false},
-		{"unknown member", mention("member", uuid.New()), false},
-		{"other workspace issue", mention("issue", otherIssue.ID), false},
-		{"unknown issue", mention("issue", uuid.New()), false},
-		{"agent", mention("agent", uuid.New()), true},
-		{"squad", mention("squad", uuid.New()), true},
+		{"other workspace member", mention("member", user)},
+		{"unknown member", mention("member", uuid.New())},
+		{"other workspace issue", mention("issue", otherIssue.ID)},
+		{"unknown issue", mention("issue", uuid.New())},
+		{"agent", mention("agent", uuid.New())},
+		{"squad", mention("squad", uuid.New())},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, createErr := f.comments.Create(t.Context(), f.ws, f.issue.Identifier, f.actor, service.CreateCommentInput{Body: tc.body})
 			_, editErr := f.comments.Edit(t.Context(), f.ws, comment.ID, f.actor, "member", service.EditCommentInput{Body: tc.body, Revision: new(int32(1))})
 			for _, err := range []error{createErr, editErr} {
-				if tc.unsupported {
-					if !errors.Is(err, service.ErrNotSupportedYet) {
-						t.Errorf("error = %v", err)
-					}
-				} else {
-					requireCommentValidation(t, err, "body")
-				}
+				requireCommentValidation(t, err, "body")
 			}
 		})
 	}

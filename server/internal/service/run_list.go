@@ -35,6 +35,14 @@ func (s *RunService) Get(ctx context.Context, wsID, id uuid.UUID) (db.Run, error
 	return row, nil
 }
 
+func (s *RunService) getRunScope(ctx context.Context, wsID, id uuid.UUID) (db.Run, error) {
+	row, err := s.queries.GetRunInternal(ctx, db.GetRunInternalParams{WorkspaceID: wsID, ID: id})
+	if err != nil {
+		return db.Run{}, runLookupError(err)
+	}
+	return row, nil
+}
+
 func (s *RunService) List(ctx context.Context, wsID uuid.UUID, in RunListInput) ([]db.Run, *string, error) {
 	if in.Limit == 0 {
 		in.Limit = 50

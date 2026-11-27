@@ -23,8 +23,9 @@ import (
 var ErrEventSequenceConflict = errors.New("event sequence already has different content")
 
 type RunEventCreated struct {
-	RunID uuid.UUID `json:"run_id"`
-	Seq   int64     `json:"seq"`
+	RunID  uuid.UUID  `json:"run_id"`
+	ChatID *uuid.UUID `json:"chat_id"`
+	Seq    int64      `json:"seq"`
 }
 
 type RunEventPage struct {
@@ -56,7 +57,7 @@ func (s *RunService) IngestEvents(ctx context.Context, wsID, owner, runID uuid.U
 			return protocol.EventsBatchResponse{}, ErrValidation{Field: "events", Message: "each event needs a positive sequence and a JSON payload"}
 		}
 		switch event.Kind {
-		case "message", "thinking", "tool_start", "tool_update", "tool_end", "status", "error":
+		case "message", "message_end", "text_delta", "thinking", "tool_start", "tool_update", "tool_end", "status", "error":
 		default:
 			return protocol.EventsBatchResponse{}, ErrValidation{Field: "events", Message: "unknown run event kind"}
 		}
@@ -64,7 +65,15 @@ func (s *RunService) IngestEvents(ctx context.Context, wsID, owner, runID uuid.U
 
 	inserted := make([]int64, 0, len(req.Events))
 	var ack int64
+	var row db.Run
+	var audience *uuid.UUID
 	err := s.withActiveDaemonRun(ctx, wsID, owner, runID, req.RuntimeID, req.Generation, func(q *db.Queries, run db.Run) error {
+		row = run
+		var err error
+		audience, err = runAudience(ctx, q, run)
+		if err != nil {
+			return err
+		}
 		now := s.now()
 		for _, event := range req.Events {
 			created := event.CreatedAt
@@ -111,17 +120,16 @@ func (s *RunService) IngestEvents(ctx context.Context, wsID, owner, runID uuid.U
 		return protocol.EventsBatchResponse{}, err
 	}
 	for _, seq := range inserted {
-		s.publish(wsID, Actor{Type: "member", ID: owner}, EventRunEventCreated, RunEventCreated{RunID: runID, Seq: seq})
+		if s.canPublishRun(row, audience) {
+			s.publishScoped(wsID, Actor{Type: "member", ID: owner}, audience, EventRunEventCreated, RunEventCreated{RunID: runID, ChatID: workflowUUIDPointer(row.ChatID), Seq: seq})
+		}
 	}
 	return protocol.EventsBatchResponse{Inserted: len(inserted), AckedSeq: ack}, nil
 }
 
 func (s *RunService) ListEvents(ctx context.Context, wsID, runID uuid.UUID, after int64, limit int32) (RunEventPage, error) {
-	if after < 0 {
-		return RunEventPage{}, ErrValidation{Field: "after_seq", Message: "expected a nonnegative sequence"}
-	}
-	if limit < 1 || limit > 500 {
-		return RunEventPage{}, ErrValidation{Field: "limit", Message: "expected a limit from 1 to 500"}
+	if err := validateRunEventPage(after, limit); err != nil {
+		return RunEventPage{}, err
 	}
 	if _, err := s.Get(ctx, wsID, runID); err != nil {
 		return RunEventPage{}, err
@@ -132,6 +140,24 @@ func (s *RunService) ListEvents(ctx context.Context, wsID, runID uuid.UUID, afte
 	if err != nil {
 		return RunEventPage{}, fmt.Errorf("list run events: %w", err)
 	}
+	items := make([]protocol.RunEventItem, 0, len(rows))
+	for _, row := range rows {
+		items = append(items, protocol.RunEventItem{Seq: row.Seq, Kind: row.Kind, Payload: row.Payload, CreatedAt: row.CreatedAt})
+	}
+	return contiguousRunEvents(items, after, limit), nil
+}
+
+func validateRunEventPage(after int64, limit int32) error {
+	if after < 0 {
+		return ErrValidation{Field: "after_seq", Message: "expected a nonnegative sequence"}
+	}
+	if limit < 1 || limit > 500 {
+		return ErrValidation{Field: "limit", Message: "expected a limit from 1 to 500"}
+	}
+	return nil
+}
+
+func contiguousRunEvents(rows []protocol.RunEventItem, after int64, limit int32) RunEventPage {
 	page := RunEventPage{Events: make([]protocol.RunEventItem, 0, len(rows)), NextAfterSeq: after}
 	for i, row := range rows {
 		if row.Seq-page.NextAfterSeq != 1 {
@@ -141,12 +167,10 @@ func (s *RunService) ListEvents(ctx context.Context, wsID, runID uuid.UUID, afte
 			page.HasMore = true
 			break
 		}
-		page.Events = append(page.Events, protocol.RunEventItem{
-			Seq: row.Seq, Kind: row.Kind, Payload: row.Payload, CreatedAt: row.CreatedAt,
-		})
+		page.Events = append(page.Events, row)
 		page.NextAfterSeq = row.Seq
 	}
-	return page, nil
+	return page
 }
 
 func (s *RunService) ReportUsage(ctx context.Context, wsID, owner, runID uuid.UUID, req protocol.UsageReportRequest) error {
@@ -162,8 +186,14 @@ func (s *RunService) ReportUsage(ctx context.Context, wsID, owner, runID uuid.UU
 		}
 	}
 	var row db.Run
+	var audience *uuid.UUID
 	err := s.withActiveDaemonRun(ctx, wsID, owner, runID, req.RuntimeID, req.Generation, func(q *db.Queries, run db.Run) error {
 		row = run
+		var err error
+		audience, err = runAudience(ctx, q, run)
+		if err != nil {
+			return err
+		}
 		now := s.now()
 		for _, usage := range req.Usage {
 			var cost pgtype.Float8
@@ -182,7 +212,7 @@ func (s *RunService) ReportUsage(ctx context.Context, wsID, owner, runID uuid.UU
 		return nil
 	})
 	if err == nil && len(req.Usage) != 0 {
-		s.publishRun(Actor{Type: "member", ID: owner}, row)
+		s.publishRun(Actor{Type: "member", ID: owner}, row, audience)
 	}
 	return err
 }
@@ -219,6 +249,16 @@ func (s *RunService) UpdateSession(ctx context.Context, wsID, owner, runID uuid.
 		now := s.now()
 		if err := q.SetRunSession(ctx, db.SetRunSessionParams{WorkspaceID: wsID, ID: runID, SessionID: req.SessionID, UpdatedAt: now}); err != nil {
 			return fmt.Errorf("update run session: %w", err)
+		}
+		if run.ChatID.Valid {
+			audience, err := runAudience(ctx, q, run)
+			if err != nil {
+				return err
+			}
+			if audience == nil {
+				return ErrRunNotFound
+			}
+			return q.UpsertAgentChatSession(ctx, db.UpsertAgentChatSessionParams{WorkspaceID: wsID, ChatID: run.ChatID.Bytes, OwnerUserID: *audience, AgentID: run.AgentID, RuntimeID: req.RuntimeID, SessionID: req.SessionID, UpdatedAt: now})
 		}
 		if err := q.UpsertAgentIssueSession(ctx, db.UpsertAgentIssueSessionParams{
 			WorkspaceID: wsID, AgentID: run.AgentID, IssueID: run.IssueID.Bytes,

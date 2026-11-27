@@ -36,6 +36,10 @@ const (
 	EventSkillChanged            = "skill:changed"
 	EventMCPChanged              = "mcp:changed"
 	EventRunChanged              = "run:changed"
+	EventRunInputChanged         = "run_input:changed"
+	EventChatChanged             = "chat:changed"
+	EventChatDeleted             = "chat:deleted"
+	EventChatMessageChanged      = "chat_message:changed"
 	EventRunEventCreated         = "run_event:created"
 	EventPinChanged              = "pin:changed"
 	EventIssuePositionsChanged   = "issue_positions:changed"
@@ -75,8 +79,11 @@ func (s *eventSource) SetEventLogger(logger *slog.Logger) {
 }
 
 func (s eventSource) publish(wsID uuid.UUID, actor Actor, kind string, value any) {
+	s.publishScoped(wsID, actor, nil, kind, value)
+}
+func (s eventSource) publishScoped(wsID uuid.UUID, actor Actor, audience *uuid.UUID, kind string, value any) {
 	if s.publisher != nil {
-		s.publisher.Publish(Event{Type: kind, WorkspaceID: wsID, Actor: actor, Value: value})
+		s.publisher.Publish(Event{Type: kind, WorkspaceID: wsID, Actor: actor, UserID: audience, Value: value})
 	}
 }
 

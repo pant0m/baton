@@ -25,11 +25,17 @@ type IssueMoveResult struct {
 }
 
 func (s *IssueService) Move(ctx context.Context, wsID uuid.UUID, ref string, in IssueMoveInput) (IssueMoveResult, error) {
+	if err := DenyChatRunPrincipal(ctx); err != nil {
+		return IssueMoveResult{}, err
+	}
 	actor, err := ActorFromContext(ctx)
 	if err != nil {
 		return IssueMoveResult{}, err
 	}
 	principal, run := RunPrincipalFrom(ctx)
+	if run && principal.IsGuest {
+		return IssueMoveResult{}, ErrRunForbidden
+	}
 	var result IssueMoveResult
 	var queued db.Run
 	var moved, statusChanged bool
@@ -105,7 +111,7 @@ func (s *IssueService) Move(ctx context.Context, wsID uuid.UUID, ref string, in 
 		if err != nil {
 			return issueLookupError("read locked issue for move", err)
 		}
-		if current != slot {
+		if current != slot || target != row.StatusKey {
 			if rebalance {
 				position, err = rebalanceIssueColumn(ctx, q, wsID, target, column, row.ID, slot)
 				if err != nil {
@@ -116,7 +122,7 @@ func (s *IssueService) Move(ctx context.Context, wsID uuid.UUID, ref string, in 
 			moved = true
 			statusChanged = target != row.StatusKey
 			row.StatusKey = target
-			handoff, err := s.applyHandoff(ctx, q, &row, step, HandoffInput{StatusChanged: statusChanged})
+			trigger, err := resolveIssueRunTrigger(ctx, q, actor, &previous, &row, step, false, statusChanged, s.now)
 			if err != nil {
 				return err
 			}
@@ -127,11 +133,11 @@ func (s *IssueService) Move(ctx context.Context, wsID uuid.UUID, ref string, in 
 			if err != nil {
 				return fmt.Errorf("move issue: %w", err)
 			}
-			queued, err = enqueueAssignedIssueRun(ctx, q, actor, &previous, row)
+			queued, err = trigger.persist(ctx, q, row)
 			if err != nil {
 				return err
 			}
-			if err := RecordIssueActivities(ctx, q, actor, &previous, row, IssueActivityContext{Handoff: handoff}); err != nil {
+			if err := RecordIssueActivities(ctx, q, actor, &previous, row, IssueActivityContext{Handoff: trigger.handoff}); err != nil {
 				return err
 			}
 		}
@@ -140,7 +146,10 @@ func (s *IssueService) Move(ctx context.Context, wsID uuid.UUID, ref string, in 
 			return err
 		}
 		result = IssueMoveResult{Issue: issue, Rebalanced: rebalance}
-		return fenceRunWrite(ctx, q, wsID, s.now)
+		if run && !statusChanged {
+			return fenceRunWrite(ctx, q, wsID, s.now)
+		}
+		return nil
 	})
 	if err == nil && moved {
 		s.publish(wsID, actor, EventIssueUpdated, result.Issue)

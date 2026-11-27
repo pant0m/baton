@@ -130,6 +130,9 @@ func (s *IssueService) Get(ctx context.Context, wsID uuid.UUID, ref string) (Iss
 }
 
 func (s *IssueService) Create(ctx context.Context, wsID uuid.UUID, actor Actor, in IssueInput) (Issue, error) {
+	if err := DenyChatRunPrincipal(ctx); err != nil {
+		return Issue{}, err
+	}
 	if run, ok := RunPrincipalFrom(ctx); ok && in.ParentID != nil &&
 		(!in.ParentID.Valid || in.ParentID.Bytes != run.IssueID) {
 		return Issue{}, ErrRunForbidden
@@ -193,7 +196,8 @@ func (s *IssueService) Create(ctx context.Context, wsID uuid.UUID, actor Actor, 
 		if !ok {
 			return ErrStatusNotInWorkflow
 		}
-		if _, err := s.applyHandoff(ctx, q, &row, step, HandoffInput{Creating: true, SetsAssignee: in.SetAssignee}); err != nil {
+		trigger, err := resolveIssueRunTrigger(ctx, q, actor, nil, &row, step, in.SetAssignee, false, s.now)
+		if err != nil {
 			return err
 		}
 		position, err := IssuePositionAtTop(ctx, q, wsID, row.StatusKey)
@@ -209,10 +213,7 @@ func (s *IssueService) Create(ctx context.Context, wsID uuid.UUID, actor Actor, 
 		if err != nil {
 			return fmt.Errorf("create issue: %w", err)
 		}
-		if err := validateIssueAssignee(ctx, q, wsID, in.Assignee); err != nil {
-			return err
-		}
-		queued, err = enqueueAssignedIssueRun(ctx, q, actor, nil, created)
+		queued, err = trigger.persist(ctx, q, created)
 		if err != nil {
 			return err
 		}
@@ -261,7 +262,7 @@ func (s *IssueService) Update(ctx context.Context, wsID uuid.UUID, ref string, i
 		if err != nil {
 			return err
 		}
-		lockWorkspace = lockWorkspace || changesPlacement(before)
+		lockWorkspace = lockWorkspace || changesPlacement(before) || (in.Assignee != nil && in.Assignee.Type == "squad")
 		var target string
 		var step Step
 		var movesProject bool
@@ -287,17 +288,12 @@ func (s *IssueService) Update(ctx context.Context, wsID uuid.UUID, ref string, i
 			return err
 		}
 		// A concurrent move can turn an echoed field into a change. Retry in lock order.
-		if !lockWorkspace && changesPlacement(row) {
+		if !lockWorkspace && (changesPlacement(row) || row.AssigneeType.String == "squad") {
 			return errIssuePlacementChanged
 		}
 		if in.Revision != nil && *in.Revision != row.Revision &&
 			(in.DescriptionAttachmentIDs != nil || (in.Title != nil && *in.Title != row.Title) || (in.Description != nil && *in.Description != row.Description)) {
 			return ErrStaleRevision{Title: row.Title, Description: row.Description, Revision: row.Revision}
-		}
-		if in.Assignee != nil && in.Assignee.Type == "member" {
-			if err := validateIssueAssignee(ctx, q, wsID, in.Assignee); err != nil {
-				return err
-			}
 		}
 		changed := lockWorkspace && target != row.StatusKey
 		if in.Position != nil && !changed {
@@ -320,10 +316,6 @@ func (s *IssueService) Update(ctx context.Context, wsID uuid.UUID, ref string, i
 		if in.ParentID != nil {
 			row.ParentID = *in.ParentID
 		}
-		handoff, err := s.applyHandoff(ctx, q, &row, step, HandoffInput{StatusChanged: changed, SetsAssignee: in.SetAssignee, ChangesProject: movesProject})
-		if err != nil {
-			return err
-		}
 		updatedAt := s.now()
 		if in.DescriptionAttachmentIDs != nil {
 			attachmentsChanged, err = bindAttachments(ctx, q, wsID, row.ID, pgtype.UUID{}, actor, in.DescriptionAttachmentIDs, updatedAt)
@@ -331,11 +323,9 @@ func (s *IssueService) Update(ctx context.Context, wsID uuid.UUID, ref string, i
 				return err
 			}
 		}
-		if in.Assignee != nil && in.Assignee.Type == "agent" &&
-			(row.AssigneeType != before.AssigneeType || row.AssigneeID != before.AssigneeID) {
-			if err := validateIssueAssignee(ctx, q, wsID, in.Assignee); err != nil {
-				return err
-			}
+		trigger, err := resolveIssueRunTrigger(ctx, q, actor, &before, &row, step, in.SetAssignee, false, s.now)
+		if err != nil {
+			return err
 		}
 		fieldsChanged = row != before || attachmentsChanged
 		if !fieldsChanged {
@@ -351,11 +341,11 @@ func (s *IssueService) Update(ctx context.Context, wsID uuid.UUID, ref string, i
 		if err != nil {
 			return fmt.Errorf("update issue: %w", err)
 		}
-		queued, err = enqueueAssignedIssueRun(ctx, q, actor, &before, updated)
+		queued, err = trigger.persist(ctx, q, updated)
 		if err != nil {
 			return err
 		}
-		change := IssueActivityContext{Handoff: handoff, AttachmentsChanged: attachmentsChanged}
+		change := IssueActivityContext{Handoff: trigger.handoff, AttachmentsChanged: attachmentsChanged}
 		if changed && movesProject && in.StatusKey == nil {
 			change.StatusReason = IssueActivityReasonProjectMove
 		}
@@ -420,6 +410,12 @@ func (s *IssueService) Delete(ctx context.Context, wsID uuid.UUID, ref string, a
 		}
 		cancelled, err = s.Runs.OnIssueDeleted(ctx, tx, wsID, row.ID)
 		if err != nil {
+			return err
+		}
+		if err := q.DeleteRunInputsByIssue(ctx, db.DeleteRunInputsByIssueParams{WorkspaceID: wsID, IssueID: issueUUID(row.ID)}); err != nil {
+			return err
+		}
+		if err := q.DeleteIssueSquadHandoffs(ctx, db.DeleteIssueSquadHandoffsParams{WorkspaceID: wsID, IssueID: row.ID}); err != nil {
 			return err
 		}
 		for _, hook := range s.deleteHooks.Runs {
@@ -561,11 +557,9 @@ func validateIssueInput(in *IssueInput) error {
 	if in.Assignee != nil {
 		in.SetAssignee = true
 		switch in.Assignee.Type {
-		case "squad":
-			return ErrNotSupportedYet
-		case "member", "agent":
+		case "member", "agent", "squad":
 		default:
-			return ErrValidation{Field: "assignee", Message: "assignee type must be member or agent"}
+			return ErrValidation{Field: "assignee", Message: "assignee type must be member, agent or squad"}
 		}
 	}
 	return nil

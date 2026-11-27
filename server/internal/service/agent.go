@@ -179,7 +179,7 @@ func (s *AgentService) Restore(ctx context.Context, wsID, id uuid.UUID) (AgentRe
 }
 
 func (s *AgentService) setArchived(ctx context.Context, wsID, id uuid.UUID, archive bool) (AgentResponse, error) {
-	var cancelled []db.Run
+	var cancelled []archivedRun
 	view, err := s.write(ctx, wsID, func(tx pgx.Tx, q *db.Queries) (db.Agent, error) {
 		row, err := q.LockAgentForWrite(ctx, db.LockAgentForWriteParams{WorkspaceID: wsID, ID: id})
 		if err != nil {
@@ -199,7 +199,7 @@ func (s *AgentService) setArchived(ctx context.Context, wsID, id uuid.UUID, arch
 			return db.Agent{}, agentWriteError("set agent archive state", err)
 		}
 		if archive {
-			cancelled, err = s.Runs.OnAgentArchived(ctx, tx, row)
+			cancelled, err = s.Runs.archiveAgentRuns(ctx, tx, row)
 			if err != nil {
 				return db.Agent{}, err
 			}
@@ -214,7 +214,10 @@ func (s *AgentService) setArchived(ctx context.Context, wsID, id uuid.UUID, arch
 	if err == nil {
 		actor, _ := ActorFromContext(ctx)
 		for _, run := range cancelled {
-			s.Runs.publishCancelled(actor, run)
+			s.Runs.publishCancelled(actor, run.run, run.audience)
+			for _, input := range run.inputs {
+				s.Runs.publishRunInput(actor, run.run, input, run.audience)
+			}
 		}
 	}
 	return view, err

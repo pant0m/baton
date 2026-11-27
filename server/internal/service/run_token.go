@@ -28,7 +28,7 @@ func runTokenHash(raw string) string {
 	return hex.EncodeToString(digest[:])
 }
 
-func mintRunTokenTx(ctx context.Context, q *db.Queries, wsID, runID, agentID, issueID uuid.UUID, now time.Time, ttl time.Duration) (string, time.Time, error) {
+func mintRunTokenTx(ctx context.Context, q *db.Queries, run db.Run, now time.Time, ttl time.Duration) (string, time.Time, error) {
 	if ttl <= 0 {
 		ttl = 4 * time.Hour
 	}
@@ -39,7 +39,7 @@ func mintRunTokenTx(ctx context.Context, q *db.Queries, wsID, runID, agentID, is
 	raw := "bat_run_" + hex.EncodeToString(random[:])
 	expires := now.Add(min(ttl, 24*time.Hour))
 	err := q.InsertRunToken(ctx, db.InsertRunTokenParams{
-		WorkspaceID: wsID, RunID: runID, AgentID: agentID, IssueID: issueUUID(issueID), Scope: "issue",
+		WorkspaceID: run.WorkspaceID, RunID: run.ID, AgentID: run.AgentID, IssueID: run.IssueID, ChatID: run.ChatID, Scope: runScope(run),
 		TokenHash: runTokenHash(raw), ExpiresAt: expires, CreatedAt: now,
 	})
 	if err != nil {
@@ -59,14 +59,24 @@ func (s *RunService) AuthenticateRunToken(ctx context.Context, raw string) (RunP
 	if !runTokenFormat.MatchString(raw) {
 		return RunPrincipal{}, ErrInvalidRunToken
 	}
-	row, err := s.queries.FindActiveRunToken(ctx, db.FindActiveRunTokenParams{TokenHash: runTokenHash(raw), Now: s.now()})
+	row, err := s.queries.FindActiveRunTokenInternal(ctx, db.FindActiveRunTokenInternalParams{TokenHash: runTokenHash(raw), Now: s.now()})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return RunPrincipal{}, ErrInvalidRunToken
 	}
 	if err != nil {
 		return RunPrincipal{}, fmt.Errorf("authenticate run token: %w", err)
 	}
-	return RunPrincipal{RunID: row.RunID, AgentID: row.AgentID, IssueID: row.IssueID.Bytes, WorkspaceID: row.WorkspaceID}, nil
+	run, err := s.queries.GetRunInternal(ctx, db.GetRunInternalParams{WorkspaceID: row.WorkspaceID, ID: row.RunID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return RunPrincipal{}, ErrInvalidRunToken
+	}
+	if err != nil {
+		return RunPrincipal{}, fmt.Errorf("verify run token scope: %w", err)
+	}
+	if !activeRun(run.Status) || row.Scope != runScope(run) || row.AgentID != run.AgentID || row.IssueID != run.IssueID || row.ChatID != run.ChatID {
+		return RunPrincipal{}, ErrInvalidRunToken
+	}
+	return RunPrincipal{RunID: row.RunID, AgentID: row.AgentID, IssueID: row.IssueID.Bytes, ChatID: row.ChatID.Bytes, WorkspaceID: row.WorkspaceID, Scope: row.Scope, IsGuest: run.IsGuest}, nil
 }
 
 var (
@@ -74,13 +84,20 @@ var (
 	ErrRunForbidden    = errors.New("forbidden")
 )
 
+func DenyChatRunPrincipal(ctx context.Context) error {
+	if run, ok := RunPrincipalFrom(ctx); ok && run.Scope == "chat" {
+		return ErrRunForbidden
+	}
+	return nil
+}
+
 func fenceRunWrite(ctx context.Context, q *db.Queries, workspaceID uuid.UUID, now func() time.Time) error {
 	authenticated, ok := ctx.Value(runPrincipalContextKey{}).(runAuthentication)
 	if !ok {
 		return nil
 	}
 	run := authenticated.principal
-	if run.WorkspaceID != workspaceID {
+	if run.Scope == "chat" || run.WorkspaceID != workspaceID {
 		return ErrRunForbidden
 	}
 	status, err := q.LockRunStatusForShare(ctx, db.LockRunStatusForShareParams{WorkspaceID: workspaceID, ID: run.RunID})
@@ -92,9 +109,31 @@ func fenceRunWrite(ctx context.Context, q *db.Queries, workspaceID uuid.UUID, no
 	case !activeRun(status):
 		return ErrRunTokenRevoked
 	}
+	return checkRunWriteToken(ctx, q, run, authenticated.tokenHash, now)
+}
+
+func fenceLockedRunWrite(ctx context.Context, q *db.Queries, locked db.Run, now func() time.Time) error {
+	auth, ok := ctx.Value(runPrincipalContextKey{}).(runAuthentication)
+	if !ok {
+		return nil
+	}
+	principal := auth.principal
+	if principal.Scope == "chat" {
+		return ErrRunForbidden
+	}
+	if locked.ID != principal.RunID || !activeRun(locked.Status) {
+		return ErrRunTokenRevoked
+	}
+	if locked.ChatID.Valid || locked.AgentID != principal.AgentID || locked.WorkspaceID != principal.WorkspaceID || locked.IssueID.Bytes != principal.IssueID {
+		return ErrRunForbidden
+	}
+	return checkRunWriteToken(ctx, q, principal, auth.tokenHash, now)
+}
+
+func checkRunWriteToken(ctx context.Context, q *db.Queries, run RunPrincipal, hash string, now func() time.Time) error {
 	// Read the token in a fresh statement after acquiring the run lock.
 	valid, err := q.CheckRunTokenForWrite(ctx, db.CheckRunTokenForWriteParams{
-		WorkspaceID: workspaceID, RunID: run.RunID, TokenHash: authenticated.tokenHash, Now: now(),
+		WorkspaceID: run.WorkspaceID, RunID: run.RunID, TokenHash: hash, Now: now(),
 	})
 	if err != nil {
 		return fmt.Errorf("recheck run token: %w", err)
