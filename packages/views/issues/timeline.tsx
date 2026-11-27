@@ -1,15 +1,16 @@
 import {
-  activitiesQueryOptions, commentsQueryOptions, issueQueryOptions,
-  type Activity, type Agent, type Actor, type Member, type ProjectListItem, type RunList, type Status,
+  activeIssueRunsQueryOptions, activitiesQueryOptions, commentsQueryOptions, issueQueryOptions, issueRunsInfiniteQueryOptions,
+  type Activity, type Agent, type Actor, type Member, type ProjectListItem, type Run, type Status,
 } from "@baton/core";
-import { useQueries, useQuery } from "@tanstack/react-query";
-import { useId } from "react";
+import { Button } from "@baton/ui";
+import { useInfiniteQuery, useQueries, useQuery } from "@tanstack/react-query";
+import { useId, useRef } from "react";
 import { agentName } from "../agents/actor-options";
-import { RunLogsLink, RunStatusBadge, runTriggerLabel } from "../runs/run-display";
 import { format, t } from "../i18n";
 import { useWorkspace } from "../layout/workspace-guard";
 import { useApi } from "../platform/api-context";
 import { projectPriorityLabel } from "../projects/project-display";
+import { isActiveRun, runFailureKind, runFailureMessage, RunLogsLink, RunStatusBadge, RunStopButton, runTriggerLabel } from "../runs/run-display";
 import { LoadFeedback } from "../settings/settings-controls";
 import { statusLabel } from "../status-label";
 import { buildTimeline } from "./build-timeline";
@@ -77,33 +78,70 @@ function ActivityLine({ activity, count, names }: { activity: Activity; count: n
   </div>;
 }
 
-export function Timeline({ issueId, apiBase, runs, ...names }: Names & { issueId: string; apiBase: string; runs?: RunList }) {
+function useIssueRunHistory(issueId: string) {
+  const api = useApi();
+  const { id } = useWorkspace();
+  const history = useInfiniteQuery(issueRunsInfiniteQueryOptions(api, id, issueId));
+  const active = useQueries({
+    queries: (["queued", "claimed", "running"] as const).map(status => activeIssueRunsQueryOptions(api, id, issueId, status)),
+  });
+  const rows = new Map<string, Run>();
+  for (const page of history.data?.pages ?? []) {
+    for (const run of page.runs) rows.set(run.id, run);
+  }
+  for (const query of active) {
+    for (const run of query.data ?? []) {
+      const current = rows.get(run.id);
+      if (!current || Date.parse(run.updatedAt) > Date.parse(current.updatedAt)) rows.set(run.id, run);
+    }
+  }
+  return { runs: [...rows.values()], history, active };
+}
+
+export function Timeline({ issueId, apiBase, ...names }: Names & { issueId: string; apiBase: string }) {
   const api = useApi();
   const { id, slug } = useWorkspace();
   const heading = useId();
+  const section = useRef<HTMLElement>(null);
+  const { runs, history, active } = useIssueRunHistory(issueId);
   const comments = useQuery(commentsQueryOptions(api, id, issueId));
   const activities = useQuery(activitiesQueryOptions(api, id, issueId));
   const timeline = buildTimeline(comments.data ?? { comments: [], truncated: false },
     activities.data ?? { activities: [], truncated: false }, runs);
   const context = { issueId, apiBase, members: names.members, membersReady: names.membersReady,
     membersTruncated: names.membersTruncated, agents: names.agents };
-  return <section aria-labelledby={heading} className="grid min-w-0 gap-4 border-t border-divider pt-5">
+  const queries = [comments, activities, history, ...active];
+  return <section ref={section} aria-labelledby={heading}
+    className="grid min-w-0 self-start gap-4 border-t border-divider pt-5 @4xl:col-start-1 @4xl:row-start-2">
     <h2 id={heading} className="text-heading font-semibold">{t("issueActivityHeading")}</h2>
-    <LoadFeedback queries={[comments, activities]} />
+    <LoadFeedback queries={queries} />
+    {history.hasNextPage && <Button variant="ghost" className="justify-self-start" disabled={history.isFetching}
+      loading={history.isFetchingNextPage} onClick={() => { void history.fetchNextPage(); }}>{t("runLoadMore")}</Button>}
     {timeline.truncated && <p className="text-caption text-muted">{t("issueTimelineTruncated")}</p>}
     {timeline.rows.length > 0 ? <ol className="grid min-w-0 divide-y divide-divider">
       {timeline.rows.map(row => {
         if (row.kind === "thread") return <li key={`thread-${row.id}`} className="py-3"><CommentThread {...context}
           root={row.root} replies={row.replies} /></li>;
-        if (row.kind === "run") return <li key={`run-${row.run.id}`} className="flex flex-wrap items-center justify-between gap-2 py-3 text-caption">
-          <div className="flex flex-wrap items-center gap-2">
-            <RunStatusBadge status={row.run.status} />
-            <span>{agentName(row.run.agentId, names.agents)}</span>
-            <span className="text-muted">{runTriggerLabel(row.run.triggerKind)}</span>
-            <RunLogsLink slug={slug} id={row.run.id} />
-          </div>
-          <span className="text-muted"><IssueTime value={row.run.createdAt} /></span>
-        </li>;
+        if (row.kind === "run") {
+          const { run } = row;
+          const failure = runFailureMessage(run.failureMessage) || runFailureKind(run.failureKind);
+          return <li key={`run-${run.id}`} className="py-3">
+            <div className="grid min-w-0 gap-2 rounded-panel border border-divider bg-surface p-3">
+              <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-caption">
+                <RunStatusBadge status={run.status} />
+                <span className="font-medium wrap-anywhere">{agentName(run.agentId, names.agents)}</span>
+                <span className="text-muted">{format(t("runAttempt"), { number: run.attempt })}</span>
+                <span className="text-muted">{runTriggerLabel(run.triggerKind)}</span>
+                <span className="text-muted"><IssueTime value={run.createdAt} /></span>
+              </div>
+              {failure && <p className="text-caption text-warning-ink whitespace-pre-wrap wrap-anywhere">{failure}</p>}
+              <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+                <RunLogsLink slug={slug} id={run.id} />
+                {isActiveRun(run.status) && <RunStopButton run={run} />}
+              </div>
+            </div>
+          </li>;
+        }
         if (row.kind === "activity") return <li key={`activity-${row.activity.id}`} className="py-3">
           <ActivityLine activity={row.activity} count={row.count} names={names} /></li>;
         return <li key={`updates-${row.id}`} className="py-3">
@@ -117,7 +155,13 @@ export function Timeline({ issueId, apiBase, runs, ...names }: Names & { issueId
           </details>
         </li>;
       })}
-    </ol> : comments.isSuccess && activities.isSuccess && <p className="text-muted">{t("issueTimelineEmpty")}</p>}
-    <NewComment {...context} />
+    </ol> : queries.every(query => query.isSuccess) && <p className="text-muted">{t("issueTimelineEmpty")}</p>}
+    {/* The composer is ~20rem tall, so it only sticks where it leaves most of the viewport to the timeline. */}
+    <div className="bottom-0 z-10 grid min-w-0 gap-2 border-t border-divider bg-canvas py-3
+      [@media(min-height:56rem)]:sticky [&_[role=listbox]]:top-auto [&_[role=listbox]]:bottom-full">
+      <Button variant="ghost" className="justify-self-end [@media(max-height:55.99rem)]:hidden"
+        onClick={() => section.current?.scrollIntoView({ block: "end" })}>{t("issueJumpToBottom")}</Button>
+      <NewComment {...context} />
+    </div>
   </section>;
 }

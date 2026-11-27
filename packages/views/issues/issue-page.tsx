@@ -1,13 +1,13 @@
 "use client";
 
 import {
-  activeIssueRunsQueryOptions, ApiError, issueQueryOptions, issueRunsInfiniteQueryOptions, membersQueryOptions,
+  ApiError, issueQueryOptions, membersQueryOptions,
   paths, pinsQueryOptions, projectsQueryOptions, statusesQueryOptions,
   useCreatePinMutation, useDeleteIssueMutation, useDeletePinMutation, useUpdateIssueMutation, workKeys,
-  type IssueDetail, type Run, type RunList, type UpdateIssueInput,
+  type IssueDetail, type UpdateIssueInput,
 } from "@baton/core";
 import { Button, Callout, ConfirmDialog } from "@baton/ui";
-import { useInfiniteQuery, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { useWorkspaceAgents } from "../agents/actor-options";
 import { errorMessage } from "../error-message";
@@ -16,7 +16,6 @@ import { useAuth } from "../layout/auth-guard";
 import { useWorkspace } from "../layout/workspace-guard";
 import { useApi } from "../platform/api-context";
 import { NavigationLink, useNavigation } from "../platform/navigation";
-import { RunListSection } from "../runs/run-list-section";
 import { LoadFeedback } from "../settings/settings-controls";
 import { DescriptionEditor } from "./description-editor";
 import { actorLabel } from "./issue-display";
@@ -73,30 +72,6 @@ function IssueActions({ issue, onDeleting, onDeleted }: {
   </div>;
 }
 
-function useIssueRunHistory(issueId: string) {
-  const api = useApi();
-  const { id } = useWorkspace();
-  const history = useInfiniteQuery(issueRunsInfiniteQueryOptions(api, id, issueId));
-  const active = useQueries({
-    queries: (["queued", "claimed", "running"] as const).map(status => activeIssueRunsQueryOptions(api, id, issueId, status)),
-  });
-  const rows = new Map<string, Run>();
-  for (const page of history.data?.pages ?? []) {
-    for (const run of page.runs) rows.set(run.id, run);
-  }
-  for (const query of active) {
-    for (const run of query.data ?? []) {
-      const current = rows.get(run.id);
-      if (!current || Date.parse(run.updatedAt) > Date.parse(current.updatedAt)) rows.set(run.id, run);
-    }
-  }
-  const runs: RunList | undefined = history.data || rows.size > 0 ? {
-    runs: [...rows.values()],
-    nextCursor: history.data?.pages.at(-1)?.nextCursor,
-  } : undefined;
-  return { runs, history, active };
-}
-
 function IssueDetailView({ issue, routeRef, apiBase, onDeleting, onDeleted }: {
   issue: IssueDetail; routeRef: string; apiBase: string;
   onDeleting: (value: boolean) => void; onDeleted: () => void;
@@ -109,7 +84,6 @@ function IssueDetailView({ issue, routeRef, apiBase, onDeleting, onDeleted }: {
   const agentQuery = useWorkspaceAgents();
   const agents = agentQuery.data?.agents;
   const projects = useQuery(projectsQueryOptions(api, id));
-  const { runs, history, active } = useIssueRunHistory(issue.id);
   const references = {
     statuses: statuses.data?.statuses ?? [],
     members: members.data?.members ?? [],
@@ -145,7 +119,7 @@ function IssueDetailView({ issue, routeRef, apiBase, onDeleting, onDeleted }: {
     }
   }
 
-  return <div className="mx-auto grid max-w-6xl gap-6">
+  return <div className="@container mx-auto grid max-w-6xl gap-6">
     <header className="flex flex-wrap items-start justify-between gap-x-5 gap-y-2">
       <div className="flex flex-wrap items-baseline gap-3">
         <NavigationLink href={paths.issues(slug)}>{t("issues")}</NavigationLink>
@@ -153,7 +127,7 @@ function IssueDetailView({ issue, routeRef, apiBase, onDeleting, onDeleted }: {
       </div>
       <IssueActions issue={issue} onDeleting={onDeleting} onDeleted={onDeleted} />
     </header>
-    <div className="grid gap-7 xl:grid-cols-[minmax(0,1fr)_17rem]">
+    <div className="grid gap-7 @4xl:grid-cols-[minmax(0,1fr)_17rem] @4xl:grid-rows-[auto_1fr]">
       <div className="grid min-w-0 content-start gap-6">
         <div className="grid gap-1">
           <IssueTitle issue={issue} save={save} discard={discard} />
@@ -169,15 +143,11 @@ function IssueDetailView({ issue, routeRef, apiBase, onDeleting, onDeleted }: {
               descriptionAttachmentIds: [...new Set([...retained, ...uploaded])] };
           })} />
         <SubIssues issue={issue} {...references} />
-        <RunListSection slug={slug} runs={runs} agents={agents}
-          loadMore={() => { void history.fetchNextPage(); }}
-          fetching={history.isFetching} loadingMore={history.isFetchingNextPage}
-          feedback={<LoadFeedback queries={[history, ...active]} />} />
-        <Timeline issueId={issue.id} apiBase={apiBase} membersReady={!!members.data} runs={runs} {...references} />
       </div>
       <IssueSidebar issue={issue} {...references} save={save} apiBase={apiBase}
         membersReady={!!members.data} projectsReady={!!projects.data}
         lookupFeedback={<LoadFeedback queries={[statuses, members, projects, ...(agentQuery.isError ? [agentQuery] : [])]} />} />
+      <Timeline issueId={issue.id} apiBase={apiBase} membersReady={!!members.data} {...references} />
     </div>
   </div>;
 }

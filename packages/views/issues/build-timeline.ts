@@ -1,4 +1,4 @@
-import type { Activity, ActivityList, Comment, CommentList, Run, RunList } from "@baton/core";
+import type { Activity, ActivityList, Comment, CommentList, Run } from "@baton/core";
 
 type Thread = { kind: "thread"; id: string; root: Comment | undefined; replies: Comment[] };
 type ActivityRow = { kind: "activity"; activity: Activity; count: number };
@@ -58,7 +58,7 @@ function appendActivity(rows: ActivityRow[] | TimelineRow[], activity: Activity)
   rows.push({ kind: "activity", activity, count: 1 });
 }
 
-export function buildTimeline(comments: CommentList, activities: ActivityList, runs?: RunList): { rows: TimelineRow[]; truncated: boolean } {
+export function buildTimeline(comments: CommentList, activities: ActivityList, runs: readonly Run[] = []): { rows: TimelineRow[]; truncated: boolean } {
   const threads = new Map<string, Thread>();
   const orderedComments = [...comments.comments].sort(compare);
   const lastComment = orderedComments.at(-1);
@@ -79,7 +79,7 @@ export function buildTimeline(comments: CommentList, activities: ActivityList, r
     entries.push({ id: anchor.id, createdAt: anchor.createdAt, thread });
   }
 
-  for (const run of runs?.runs ?? []) entries.push({ id: run.id, createdAt: run.createdAt, run });
+  for (const run of runs) entries.push({ id: run.id, createdAt: run.createdAt, run });
 
   entries.sort(compare);
   const rows: TimelineRow[] = [];

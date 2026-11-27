@@ -1,4 +1,4 @@
-import type { Activity, Comment } from "@baton/core";
+import type { Activity, Comment, Run } from "@baton/core";
 import { expect, test } from "vitest";
 import { buildTimeline } from "./build-timeline";
 
@@ -96,4 +96,21 @@ test("folds status changes and retains the last handoff across subsequent change
   expect(rows[0]).toMatchObject({ count: 3, activity: { details: {
     from: "todo", to: "review", handoff: { id: "last" },
   } } });
+});
+
+test("a run keeps its details and separates older updates in the timeline", () => {
+  const run: Run = {
+    id: "run", workspaceId: "workspace", issueId: "issue", scope: "issue", chatId: null, squadId: null,
+    agentId: "agent", runtimeId: null, triggerKind: "retry", triggeredBy: actor, status: "failed",
+    attempt: 2, retryOfRunId: "previous", failureKind: "transient", failureMessage: "Lost connection",
+    steerable: false, runMode: "json", claimedAt: null, startedAt: null, lastHeartbeatAt: null,
+    finishedAt: date(2), createdAt: date(1), updatedAt: date(2),
+  };
+  const { rows } = buildTimeline(
+    { comments: [comment("discussion", 3)], truncated: false },
+    { activities: [update("after", 2), update("before", 0)], truncated: false },
+    [run],
+  );
+  expect(rows.map(row => row.kind)).toEqual(["updates", "run", "updates", "thread"]);
+  expect(rows[1]).toEqual({ kind: "run", run });
 });

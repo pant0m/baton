@@ -189,7 +189,9 @@ test("agents collaborate and run on a real daemon", async ({ page, context }) =>
       const issueSocket = await observeRealtime(issuePage);
       await issuePage.goto(`/${owner.slug}/issues/${issue.identifier}`);
       await issueSocket.connected();
-      await expect(issuePage.getByText(t("runHistoryEmpty"), { exact: true })).toBeVisible();
+      const activity = issuePage.getByRole("region", { name: t("issueActivityHeading"), exact: true });
+      await expect(activity).toBeVisible();
+      await expect(activity.getByRole("link", { name: t("runViewLogs"), exact: true })).toHaveCount(0);
       await status(issuePage).selectOption("in_progress");
       const run = await waitForRun(page, owner.id, issue.id, 1, "running");
       await expect(issueLink(column(page, t("statusInProgress")), title)).toBeVisible();
@@ -245,7 +247,7 @@ test("agents collaborate and run on a real daemon", async ({ page, context }) =>
     await test.step("Stop a running agent and wait for the fake Pi group to exit", async () => {
       const issue = await openRunIssue("[e2e:cancel] Stop this run");
       const run = await waitForRun(page, owner.id, issue.id, 1, "running");
-      await page.getByRole("region", { name: t("runHistory"), exact: true })
+      await page.getByRole("region", { name: t("issueActivityHeading"), exact: true })
         .getByRole("link", { name: t("runViewLogs"), exact: true }).click();
       await expect(page.getByText(/^Waiting for cancellation/u)).toBeVisible();
       await button(page, "runStop").click();
@@ -264,9 +266,9 @@ test("agents collaborate and run on a real daemon", async ({ page, context }) =>
       await expect(status(page)).toHaveValue("in_progress");
       await releasePi(daemon, second.id, "finish");
       expect(await waitForRun(page, owner.id, issue.id, 2, "failed")).toMatchObject({ failure_kind: "transient" });
-      const history = page.getByRole("region", { name: t("runHistory"), exact: true });
+      const activity = page.getByRole("region", { name: t("issueActivityHeading"), exact: true });
       for (const attempt of [1, 2]) {
-        const row = history.getByRole("listitem").filter({ hasText: format(t("runAttempt"), { number: attempt }) });
+        const row = activity.getByRole("listitem").filter({ hasText: format(t("runAttempt"), { number: attempt }) });
         await expect(row.getByText(t("runFailed"), { exact: true })).toBeVisible();
       }
       await expect(status(page)).toHaveValue("todo");
@@ -292,7 +294,7 @@ test("agents collaborate and run on a real daemon", async ({ page, context }) =>
       await page.goto(`/${owner.slug}/issues/${queued.identifier}`);
       const archivedName = format(t("agentArchivedName"), { name: agentName });
       await expect(field(page, "issueAssignee").locator("option:checked")).toHaveText(archivedName);
-      await expect(page.getByRole("region", { name: t("runHistory"), exact: true })
+      await expect(page.getByRole("region", { name: t("issueActivityHeading"), exact: true })
         .getByText(archivedName, { exact: true })).toBeVisible();
       await page.goto(boardPath);
       await button(page, "issueNew").click();
