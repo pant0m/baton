@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -59,29 +60,31 @@ type IssueDeletedHook func(ctx context.Context, tx pgx.Tx, workspaceID, issueID 
 
 type IssueDeleteHooks struct {
 	Attachments IssueDeletedHook
+	RunService  *RunService
 	Runs        []IssueDeletedHook
 	Pins        IssueDeletedHook
 }
 
 type IssueService struct {
 	eventSource
-	pool           *pgxpool.Pool
-	queries        *db.Queries
-	now            func() time.Time
-	statuses       *StatusService
-	onIssueDeleted []IssueDeletedHook
+	pool        *pgxpool.Pool
+	queries     *db.Queries
+	now         func() time.Time
+	statuses    *StatusService
+	deleteHooks IssueDeleteHooks
+	Runs        *RunService
 }
 
 func NewIssueService(pool *pgxpool.Pool, queries *db.Queries, now func() time.Time, statuses *StatusService, hooks *IssueDeleteHooks) *IssueService {
-	s := &IssueService{pool: pool, queries: queries, now: now, statuses: statuses}
-	s.onIssueDeleted = []IssueDeletedHook{s.deleteActivities, s.deleteComments}
+	s := &IssueService{
+		pool: pool, queries: queries, now: now, statuses: statuses,
+		Runs: NewRunService(pool, queries, now),
+	}
 	if hooks != nil {
-		if hooks.Attachments != nil {
-			s.onIssueDeleted = append(s.onIssueDeleted, hooks.Attachments)
-		}
-		s.onIssueDeleted = append(s.onIssueDeleted, hooks.Runs...)
-		if hooks.Pins != nil {
-			s.onIssueDeleted = append(s.onIssueDeleted, hooks.Pins)
+		s.deleteHooks = *hooks
+		s.deleteHooks.Runs = slices.Clone(hooks.Runs)
+		if hooks.RunService != nil {
+			s.Runs = hooks.RunService
 		}
 	}
 	return s
@@ -148,6 +151,7 @@ func (s *IssueService) Create(ctx context.Context, wsID uuid.UUID, actor Actor, 
 		return Issue{}, err
 	}
 	var issue Issue
+	var queued db.Run
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
 		if err := lockIssueWorkspace(ctx, q, wsID); err != nil {
@@ -204,6 +208,10 @@ func (s *IssueService) Create(ctx context.Context, wsID uuid.UUID, actor Actor, 
 		if err := validateIssueAssignee(ctx, q, wsID, in.Assignee); err != nil {
 			return err
 		}
+		queued, err = enqueueAssignedIssueRun(ctx, q, actor, nil, created)
+		if err != nil {
+			return err
+		}
 		if err := RecordIssueActivities(ctx, q, actor, nil, created, IssueActivityContext{}); err != nil {
 			return err
 		}
@@ -213,6 +221,7 @@ func (s *IssueService) Create(ctx context.Context, wsID uuid.UUID, actor Actor, 
 	if err == nil {
 		s.publish(wsID, actor, EventIssueCreated, issue)
 		s.publish(wsID, actor, EventActivityCreated, issue.ID)
+		s.Runs.publishQueued(actor, queued)
 	}
 	return issue, err
 }
@@ -233,6 +242,7 @@ func (s *IssueService) Update(ctx context.Context, wsID uuid.UUID, ref string, i
 			(in.ProjectID != nil && *in.ProjectID != row.ProjectID)
 	}
 	var issue Issue
+	var queued db.Run
 	var fieldsChanged, activities, attachmentsChanged bool
 	update := func(tx pgx.Tx, lockWorkspace bool) error {
 		q := s.queries.WithTx(tx)
@@ -334,6 +344,10 @@ func (s *IssueService) Update(ctx context.Context, wsID uuid.UUID, ref string, i
 		if err != nil {
 			return fmt.Errorf("update issue: %w", err)
 		}
+		queued, err = enqueueAssignedIssueRun(ctx, q, actor, &before, updated)
+		if err != nil {
+			return err
+		}
 		change := IssueActivityContext{Handoff: handoff, AttachmentsChanged: attachmentsChanged}
 		if changed && movesProject && in.StatusKey == nil {
 			change.StatusReason = IssueActivityReasonProjectMove
@@ -355,6 +369,7 @@ func (s *IssueService) Update(ctx context.Context, wsID uuid.UUID, ref string, i
 	}
 	if err == nil && fieldsChanged {
 		s.publish(wsID, actor, EventIssueUpdated, issue)
+		s.Runs.publishQueued(actor, queued)
 		if activities {
 			s.publish(wsID, actor, EventActivityCreated, issue.ID)
 		}
@@ -367,6 +382,7 @@ func (s *IssueService) Update(ctx context.Context, wsID uuid.UUID, ref string, i
 
 func (s *IssueService) Delete(ctx context.Context, wsID uuid.UUID, ref string, actor Actor, role string) error {
 	var deletedID uuid.UUID
+	var cancelled []db.Run
 	var children []db.ClearIssueParentsRow
 	var childIDs []uuid.UUID
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
@@ -388,9 +404,25 @@ func (s *IssueService) Delete(ctx context.Context, wsID uuid.UUID, ref string, a
 		if _, err := q.LockIssueAndChildren(ctx, db.LockIssueAndChildrenParams{WorkspaceID: wsID, ID: row.ID}); err != nil {
 			return fmt.Errorf("lock issue and children for delete: %w", err)
 		}
-		for _, hook := range s.onIssueDeleted {
+		for _, hook := range []IssueDeletedHook{s.deleteActivities, s.deleteComments, s.deleteHooks.Attachments} {
+			if hook != nil {
+				if err := hook(ctx, tx, wsID, row.ID); err != nil {
+					return fmt.Errorf("clean up issue before cancelling runs: %w", err)
+				}
+			}
+		}
+		cancelled, err = s.Runs.OnIssueDeleted(ctx, tx, wsID, row.ID)
+		if err != nil {
+			return err
+		}
+		for _, hook := range s.deleteHooks.Runs {
 			if err := hook(ctx, tx, wsID, row.ID); err != nil {
 				return fmt.Errorf("run issue delete hook: %w", err)
+			}
+		}
+		if s.deleteHooks.Pins != nil {
+			if err := s.deleteHooks.Pins(ctx, tx, wsID, row.ID); err != nil {
+				return fmt.Errorf("clean up issue pins: %w", err)
 			}
 		}
 		detached := db.Issue{WorkspaceID: wsID, UpdatedAt: s.now()}
@@ -418,6 +450,9 @@ func (s *IssueService) Delete(ctx context.Context, wsID uuid.UUID, ref string, a
 		return err
 	}
 	s.publish(wsID, actor, EventIssueDeleted, deletedID)
+	for _, run := range cancelled {
+		s.Runs.publishCancelled(actor, run)
+	}
 	if s.publisher != nil && len(children) > 0 {
 		updates := s.readIssueEventSnapshots(ctx, s.pool, s.queries, wsID, childIDs)
 		var positions map[string]struct{}

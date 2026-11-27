@@ -1,0 +1,143 @@
+package handler_test
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/url"
+	"strings"
+	"testing"
+
+	"github.com/google/uuid"
+
+	"baton/server/internal/service"
+	"baton/server/pkg/protocol"
+)
+
+func TestRunRoutesAndDeletedIssueHistory(t *testing.T) {
+	f := newIssueFixture(t)
+	member := func(method, path, input string) (*http.Response, string) {
+		t.Helper()
+		return workspaceResourceRequest(t, f.client, f.server, f.ws, f.csrf, method, path, input)
+	}
+	token := createAccessToken(t, f.server, f.client, f.csrf, tokenPayload)
+	daemon := func(path string, input any) (*http.Response, string) {
+		t.Helper()
+		raw, err := json.Marshal(input)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req, err := http.NewRequestWithContext(t.Context(), "POST", f.server.URL+path, strings.NewReader(string(raw)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer "+token.Token)
+		req.Header.Set("X-Workspace-ID", f.ws.String())
+		return performAuthRequest(t, http.DefaultClient, req, "")
+	}
+	resp, body := daemon("/api/daemon/register", protocol.RegisterRequest{
+		MachineID: "machine-01", MachineName: "Test machine", BootID: uuid.New(),
+		DaemonSecret: "daemon-secret-value",
+		Runtimes:     []protocol.RegisterRuntimeSpec{{CLIKind: "test", MaxConcurrency: 2}},
+	})
+	var registered protocol.RegisterResponse
+	if resp.StatusCode != 200 || json.Unmarshal([]byte(body), &registered) != nil || len(registered.Runtimes) != 1 {
+		t.Fatalf("registration status = %d, runtimes = %d", resp.StatusCode, len(registered.Runtimes))
+	}
+	runtime := registered.Runtimes[0]
+	agent := createAgent(t, f.projectFixture, fmt.Sprintf(`{"name":"Runner","runtime_id":%q,"env_vars":{"SECRET":"test-credential-value"}}`, runtime.ID.String()))
+	claimPath := "/api/daemon/runs/claim"
+	claim := protocol.ClaimRequest{RuntimeID: runtime.ID, Generation: runtime.Generation}
+	claimJSON, _ := json.Marshal(claim)
+	resp, body = member("POST", claimPath, string(claimJSON))
+	assertStatusError(t, resp, body, 403, "forbidden", "")
+	resp, body = daemon(claimPath, claim)
+	if resp.StatusCode != 204 || body != "" {
+		t.Fatalf("empty claim = %d", resp.StatusCode)
+	}
+
+	issuePath, issue := f.create(t, fmt.Sprintf(`{"title":"First","priority":"urgent","assignee":{"type":"agent","id":%q}}`, agent))
+	historyPath, history := f.create(t, fmt.Sprintf(`{"title":"Keep history","assignee":{"type":"agent","id":%q}}`, agent))
+	conn := openRealtime(t, f.projectFixture)
+	pagePath := "/api/runs?limit=1&status=queued&agent_id=" + agent
+	resp, body = member("GET", pagePath, "")
+	page := projectFields(t, resp, body, 200)
+	var cursor string
+	if err := json.Unmarshal(page["next_cursor"], &cursor); err != nil || cursor == "" {
+		t.Fatal("first page omitted the next cursor")
+	}
+	var rows []map[string]json.RawMessage
+	if err := json.Unmarshal(page["runs"], &rows); err != nil || len(rows) != 1 {
+		t.Fatal("first page did not return one run")
+	}
+	firstID := string(rows[0]["id"])
+	resp, body = member("GET", pagePath+"&cursor="+url.QueryEscape(cursor), "")
+	page = projectFields(t, resp, body, 200)
+	if err := json.Unmarshal(page["runs"], &rows); err != nil || len(rows) != 1 || string(rows[0]["id"]) == firstID {
+		t.Fatal("second page did not return the remaining run")
+	}
+
+	stale := claim
+	stale.Generation++
+	resp, body = daemon(claimPath, stale)
+	assertStatusError(t, resp, body, 409, "stale_generation", "")
+	claimBundle := func(wantIssue json.RawMessage) protocol.RunExecutionBundle {
+		t.Helper()
+		resp, body := daemon(claimPath, claim)
+		var bundle protocol.RunExecutionBundle
+		if resp.StatusCode != 200 || resp.Header.Get("Cache-Control") != "no-store" ||
+			json.Unmarshal([]byte(body), &bundle) != nil || bundle.RunToken == "" ||
+			bundle.Agent.EnvVars["SECRET"] != "test-credential-value" || fmt.Sprintf("%q", bundle.Run.IssueID.String()) != string(wantIssue) {
+			t.Fatalf("claim bundle invalid, status = %d, cache = %q", resp.StatusCode, resp.Header.Get("Cache-Control"))
+		}
+		event := expectRealtime(t, conn, f.ws, service.EventRunChanged)[0]
+		sameRealtimeJSON(t, event.Payload, []byte(fmt.Sprintf(
+			`{"id":%q,"issue_id":%s,"agent_id":%q,"runtime_id":%q,"status":"claimed"}`,
+			bundle.Run.ID.String(), wantIssue, agent, runtime.ID.String())))
+		return bundle
+	}
+
+	first := claimBundle(issue["id"])
+	firstPath := "/api/runs/" + first.Run.ID.String()
+	daemonPath := "/api/daemon/runs/" + first.Run.ID.String()
+	resp, body = daemon(daemonPath+"/start", protocol.StartRunRequest(claim))
+	issueField(t, projectFields(t, resp, body, 200), "status", `"running"`)
+	expectRealtime(t, conn, f.ws, service.EventRunChanged)
+	resp, body = daemon(daemonPath+"/heartbeat", protocol.RunHeartbeatRequest(claim))
+	issueField(t, projectFields(t, resp, body, 200), "cancel_requested", `false`)
+	resp, body = daemon(daemonPath+"/finish", protocol.FinishRunRequest{
+		RuntimeID: runtime.ID, Generation: runtime.Generation, Outcome: "completed",
+	})
+	issueField(t, projectFields(t, resp, body, 200), "status", `"completed"`)
+	expectRealtime(t, conn, f.ws, service.EventRunChanged)
+	resp, body = member("POST", firstPath+"/cancel", "")
+	assertStatusError(t, resp, body, 409, "run_already_finished", "")
+
+	second := claimBundle(history["id"])
+	runPath := "/api/runs/" + second.Run.ID.String()
+	resp, body = f.request(t, "GET", historyPath+"/runs?status=claimed", "")
+	page = projectFields(t, resp, body, 200)
+	if err := json.Unmarshal(page["runs"], &rows); err != nil || len(rows) != 1 ||
+		string(rows[0]["id"]) != fmt.Sprintf("%q", second.Run.ID.String()) {
+		t.Fatal("issue run list omitted the claimed run")
+	}
+	resp, body = f.request(t, "DELETE", historyPath, "")
+	if resp.StatusCode != 204 {
+		t.Fatalf("delete issue = %d %s", resp.StatusCode, body)
+	}
+	expectRealtime(t, conn, f.ws, service.EventIssueDeleted, service.EventRunChanged)
+	for _, req := range []struct{ method, path string }{{"GET", runPath}, {"POST", runPath + "/cancel"}} {
+		resp, body = member(req.method, req.path, "")
+		if strings.Contains(body, second.RunToken) || strings.Contains(body, "test-credential-value") ||
+			strings.Contains(body, "run_token") || strings.Contains(body, "env_vars") {
+			t.Fatal("public run response exposed execution credentials")
+		}
+		issueField(t, projectFields(t, resp, body, 200), "status", `"cancelled"`)
+	}
+	resp, body = f.request(t, "GET", issuePath+"/runs?status=completed", "")
+	projectFields(t, resp, body, 200)
+	other := f.projectFixture.otherWorkspace(t)
+	resp, body = workspaceResourceRequest(t, f.client, f.server, other, f.csrf, "GET", runPath, "")
+	assertStatusError(t, resp, body, 404, "not_found", "")
+}

@@ -18,6 +18,7 @@ type IssueActivityReason string
 
 const (
 	IssueActivityReasonProjectMove         IssueActivityReason = "project_move"
+	IssueActivityReasonRunFailed           IssueActivityReason = "run_failed"
 	IssueActivityReasonWorkflowSwitch      IssueActivityReason = "workflow_switch"
 	IssueActivityReasonWorkflowStepRemoved IssueActivityReason = "workflow_step_removed"
 )

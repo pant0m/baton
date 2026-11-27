@@ -69,10 +69,11 @@ type AgentService struct {
 	queries         *db.Queries
 	now             func() time.Time
 	OnAgentArchived []AgentArchivedHook
+	Runs            *RunService
 }
 
 func NewAgentService(pool *pgxpool.Pool, queries *db.Queries, now func() time.Time) *AgentService {
-	return &AgentService{pool: pool, queries: queries, now: now}
+	return &AgentService{pool: pool, queries: queries, now: now, Runs: NewRunService(pool, queries, now)}
 }
 
 func agentResponse(row db.Agent) (AgentResponse, error) {
@@ -178,7 +179,8 @@ func (s *AgentService) Restore(ctx context.Context, wsID, id uuid.UUID) (AgentRe
 }
 
 func (s *AgentService) setArchived(ctx context.Context, wsID, id uuid.UUID, archive bool) (AgentResponse, error) {
-	return s.write(ctx, wsID, func(tx pgx.Tx, q *db.Queries) (db.Agent, error) {
+	var cancelled []db.Run
+	view, err := s.write(ctx, wsID, func(tx pgx.Tx, q *db.Queries) (db.Agent, error) {
 		row, err := q.LockAgentForWrite(ctx, db.LockAgentForWriteParams{WorkspaceID: wsID, ID: id})
 		if err != nil {
 			return db.Agent{}, agentWriteError("lock agent for archive or restore", err)
@@ -197,6 +199,10 @@ func (s *AgentService) setArchived(ctx context.Context, wsID, id uuid.UUID, arch
 			return db.Agent{}, agentWriteError("set agent archive state", err)
 		}
 		if archive {
+			cancelled, err = s.Runs.OnAgentArchived(ctx, tx, row)
+			if err != nil {
+				return db.Agent{}, err
+			}
 			for _, hook := range s.OnAgentArchived {
 				if err := hook(ctx, tx, row); err != nil {
 					return db.Agent{}, fmt.Errorf("run agent archive hook: %w", err)
@@ -205,6 +211,13 @@ func (s *AgentService) setArchived(ctx context.Context, wsID, id uuid.UUID, arch
 		}
 		return row, nil
 	})
+	if err == nil {
+		actor, _ := ActorFromContext(ctx)
+		for _, run := range cancelled {
+			s.Runs.publishCancelled(actor, run)
+		}
+	}
+	return view, err
 }
 
 func (s *AgentService) write(ctx context.Context, wsID uuid.UUID, change func(pgx.Tx, *db.Queries) (db.Agent, error)) (AgentResponse, error) {

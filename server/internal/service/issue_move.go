@@ -30,6 +30,7 @@ func (s *IssueService) Move(ctx context.Context, wsID uuid.UUID, ref string, in 
 		return IssueMoveResult{}, err
 	}
 	var result IssueMoveResult
+	var queued db.Run
 	var moved, statusChanged bool
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
@@ -110,6 +111,10 @@ func (s *IssueService) Move(ctx context.Context, wsID uuid.UUID, ref string, in 
 			if err != nil {
 				return fmt.Errorf("move issue: %w", err)
 			}
+			queued, err = enqueueAssignedIssueRun(ctx, q, actor, &previous, row)
+			if err != nil {
+				return err
+			}
 			if err := RecordIssueActivities(ctx, q, actor, &previous, row, IssueActivityContext{Handoff: handoff}); err != nil {
 				return err
 			}
@@ -122,6 +127,7 @@ func (s *IssueService) Move(ctx context.Context, wsID uuid.UUID, ref string, in 
 	})
 	if err == nil && moved {
 		s.publish(wsID, actor, EventIssueUpdated, result.Issue)
+		s.Runs.publishQueued(actor, queued)
 		if statusChanged {
 			s.publish(wsID, actor, EventActivityCreated, result.Issue.ID)
 		}

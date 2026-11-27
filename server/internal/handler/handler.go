@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -35,6 +36,8 @@ type Deps struct {
 	OnIssueDeleted              []service.IssueDeletedHook
 	OnAgentArchived             []service.AgentArchivedHook
 	OnRuntimeGenerationReplaced service.RuntimeGenerationReplacedHook
+	OnRunQueued                 func(workspaceID, runtimeID uuid.UUID)
+	OnRunCancelled              func(workspaceID, runtimeID, runID uuid.UUID)
 	CommentHooks                service.CommentHooks
 	Storage                     storage.Storage
 	JSONReadTimeout             time.Duration
@@ -57,6 +60,7 @@ type Handler struct {
 	attachments *service.AttachmentService
 	pins        *service.PinService
 	runtimes    *service.RuntimeService
+	runs        *service.RunService
 	agents      *service.AgentService
 	skills      *service.SkillService
 	mcp         *service.MCPService
@@ -88,14 +92,18 @@ func New(deps Deps) *Handler {
 		return attachments.OnCommentDeleted(ctx, tx, comment)
 	}
 	pins := service.NewPinService(deps.Pool, deps.Queries, deps.Now)
+	runs := service.NewRunService(deps.Pool, deps.Queries, deps.Now)
+	runs.OnRunQueued, runs.OnRunCancelled = deps.OnRunQueued, deps.OnRunCancelled
 	issueHooks := &service.IssueDeleteHooks{
 		Attachments: attachments.OnIssueDeleted,
+		RunService:  runs,
 		Runs:        deps.OnIssueDeleted,
 		Pins:        pins.OnIssueDeleted,
 	}
 	projectHooks := append(slices.Clone(deps.OnProjectDeleted), pins.OnProjectDeleted)
 	h := &Handler{
 		attachments: attachments,
+		runs:        runs,
 		runtimes:    service.NewRuntimeService(deps.Pool, deps.Queries, deps.Now),
 		agents:      service.NewAgentService(deps.Pool, deps.Queries, deps.Now),
 		skills:      service.NewSkillService(deps.Pool, deps.Queries, deps.Now),
@@ -120,6 +128,8 @@ func New(deps Deps) *Handler {
 	}
 	h.runtimes.OnGenerationReplaced = deps.OnRuntimeGenerationReplaced
 	h.agents.OnAgentArchived = slices.Clone(deps.OnAgentArchived)
+	h.agents.Runs = runs
+	h.runs.SetPublisher(publisher)
 	h.runtimes.SetPublisher(publisher)
 	h.agents.SetPublisher(publisher)
 	h.skills.GitHubHTTPClient = deps.GitHubHTTPClient
@@ -227,6 +237,7 @@ func (h *Handler) Routes() http.Handler {
 			writes := scoped.With(requireWorkspaceAdmin)
 			h.skillRoutes(scoped, writes)
 			h.mcpRoutes(scoped, writes)
+			h.runRoutes(scoped)
 			writes.Post("/api/agents", h.createAgent)
 			writes.Patch("/api/agents/{id}", h.updateAgent)
 			writes.Post("/api/agents/{id}/archive", h.archiveAgent)

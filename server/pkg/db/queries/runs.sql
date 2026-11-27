@@ -87,3 +87,51 @@ SELECT * FROM agent_issue_sessions WHERE workspace_id = $1 AND agent_id = $2 AND
 -- name: ListRunProjectResources :many
 SELECT * FROM project_resources WHERE workspace_id = $1 AND project_id = $2
 ORDER BY position, id;
+
+-- name: LockAgentForRun :one
+SELECT * FROM agents WHERE workspace_id = $1 AND id = $2 FOR SHARE;
+
+-- name: EnqueueRun :one
+INSERT INTO runs (
+    workspace_id, issue_id, agent_id, runtime_id, trigger_kind, triggered_by_type, triggered_by_id,
+    status, attempt, retry_of_run_id, created_at, updated_at
+) VALUES ($1, $2, $3, $4, $5, $6, $7, 'queued', $8, $9, $10, $10)
+RETURNING *;
+
+-- name: GetRunRetry :one
+SELECT id FROM runs WHERE workspace_id = $1 AND retry_of_run_id = $2;
+
+-- name: HasUnfinishedIssueRun :one
+SELECT EXISTS (
+    SELECT 1 FROM runs WHERE workspace_id = $1 AND issue_id = $2 AND status IN ('queued', 'claimed', 'running')
+);
+
+-- name: LockUnfinishedIssueRuns :many
+SELECT * FROM runs WHERE workspace_id = $1 AND issue_id = $2 AND status IN ('queued', 'claimed', 'running')
+ORDER BY id FOR UPDATE;
+
+-- name: LockUnfinishedAgentRuns :many
+SELECT * FROM runs WHERE workspace_id = $1 AND agent_id = $2 AND status IN ('queued', 'claimed', 'running')
+ORDER BY id FOR UPDATE;
+
+-- name: UpsertAgentIssueSession :exec
+INSERT INTO agent_issue_sessions (workspace_id, agent_id, issue_id, runtime_id, session_id, updated_at)
+VALUES ($1, $2, $3, $4, $5, $6)
+ON CONFLICT (agent_id, issue_id) DO UPDATE SET
+    runtime_id = excluded.runtime_id, session_id = excluded.session_id, updated_at = excluded.updated_at
+WHERE agent_issue_sessions.workspace_id = excluded.workspace_id;
+
+-- name: ListRuns :many
+SELECT * FROM runs
+WHERE workspace_id = $1
+    AND (sqlc.narg(issue_id)::uuid IS NULL OR issue_id = sqlc.narg(issue_id))
+    AND (sqlc.narg(agent_id)::uuid IS NULL OR agent_id = sqlc.narg(agent_id))
+    AND (sqlc.arg(filter_status)::text = '' OR status = sqlc.arg(filter_status))
+    AND (NOT sqlc.arg(has_cursor)::boolean OR (created_at, id) < (sqlc.arg(after_created_at)::timestamptz, sqlc.arg(after_id)::uuid))
+ORDER BY created_at DESC, id DESC
+LIMIT sqlc.arg(page_size);
+
+-- name: GetIssueColumnTopPosition :one
+SELECT position FROM issues
+WHERE workspace_id = $1 AND status_key = $2
+ORDER BY position, id LIMIT 1;

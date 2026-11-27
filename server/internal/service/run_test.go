@@ -2,6 +2,8 @@ package service_test
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"testing"
 	"time"
@@ -155,6 +157,12 @@ func TestCompetingRunClaimsAndTokenLifecycle(t *testing.T) {
 		!bundle.RunTokenExpiresAt.Equal(now.Add(4*time.Hour)) {
 		t.Fatal("unexpected claim bundle")
 	}
+	var storedHash string
+	digest := sha256.Sum256([]byte(bundle.RunToken))
+	if err := f.pool.QueryRow(ctx, "SELECT token_hash FROM run_tokens WHERE workspace_id=$1 AND run_id=$2", f.ws, id).Scan(&storedHash); err != nil ||
+		storedHash != hex.EncodeToString(digest[:]) {
+		t.Fatalf("token hash was not persisted: %v", err)
+	}
 	token, err := f.runs.AuthenticateRunToken(ctx, bundle.RunToken)
 	if err != nil || token != (service.RunTokenIdentity{RunID: id, AgentID: f.agent, IssueID: issue.ID, WorkspaceID: f.ws}) {
 		t.Fatalf("token identity = %+v, %v", token, err)
@@ -190,6 +198,10 @@ func TestCompetingRunClaimsAndTokenLifecycle(t *testing.T) {
 	}
 	if _, err := f.runs.AuthenticateRunToken(ctx, bundle.RunToken); !errors.Is(err, service.ErrInvalidRunToken) {
 		t.Fatalf("revoked token = %v", err)
+	}
+	var revoked bool
+	if err := f.pool.QueryRow(ctx, "SELECT revoked_at IS NOT NULL FROM run_tokens WHERE workspace_id=$1 AND run_id=$2", f.ws, id).Scan(&revoked); err != nil || !revoked {
+		t.Fatalf("token was not marked revoked: %v", err)
 	}
 	heartbeat, err = f.runs.HeartbeatRun(ctx, f.ws, f.owner, id, protocol.RunHeartbeatRequest(f.claim))
 	if err != nil || !heartbeat.CancelRequested || heartbeat.Status != "cancelled" {
@@ -235,5 +247,89 @@ func TestArchiveWinsAgainstClaim(t *testing.T) {
 	}
 	if got := <-done; got.err != nil || got.bundle != nil {
 		t.Fatalf("claim after archive: bundle present = %v, err = %v", got.bundle != nil, got.err)
+	}
+}
+
+func TestClaimReadsCoherentExecutionSnapshot(t *testing.T) {
+	f := newRunFixture(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	projects := service.NewProjectService(f.pool, f.q, statusClock, nil)
+	project, err := projects.Create(ctx, f.ws, f.owner, service.ProjectInput{Name: new("Before project")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resource, err := projects.AddResource(ctx, f.ws, project.ID, f.owner, service.AddProjectResourceInput{
+		Kind: "repository", Label: "Before resource", Ref: service.ResourceRefInput{URL: new("https://example.test/org/repo.git")},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	issue, err := f.issues.Create(ctx, f.ws, f.actor, service.IssueInput{
+		Title: new("Before issue"), ProjectID: &pgtype.UUID{Bytes: project.ID, Valid: true},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := f.seedRun(t, issue.ID)
+	tx, err := f.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(t.Context())
+	if _, err := tx.Exec(ctx, "LOCK TABLE project_resources IN ACCESS EXCLUSIVE MODE"); err != nil {
+		t.Fatal(err)
+	}
+	var pid int
+	if err := tx.QueryRow(ctx, "SELECT pg_backend_pid()").Scan(&pid); err != nil {
+		t.Fatal(err)
+	}
+	result := f.claimAsync(ctx)
+	f.waitRunLock(t, ctx, pid, 1)
+	// The bundle already read the issue and project when it blocked on resources.
+	// Later reads of agent and resources must still see the same snapshot.
+	for _, edit := range []struct {
+		sql string
+		id  uuid.UUID
+	}{
+		{"UPDATE issues SET title='After issue' WHERE workspace_id=$1 AND id=$2", issue.ID},
+		{`UPDATE agents SET env_vars='{"TEST_SECRET":"after"}' WHERE workspace_id=$1 AND id=$2`, f.agent},
+		{"UPDATE project_resources SET label='After resource' WHERE workspace_id=$1 AND id=$2", resource.ID},
+	} {
+		if _, err := tx.Exec(ctx, edit.sql, f.ws, edit.id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	got := <-result
+	bundle := got.bundle
+	if got.err != nil || bundle == nil || bundle.Run.ID != id || bundle.Issue.Title != "Before issue" ||
+		bundle.Project == nil || bundle.Project.Name != "Before project" || len(bundle.Project.Resources) != 1 ||
+		bundle.Project.Resources[0].Label != "Before resource" || bundle.Agent.EnvVars["TEST_SECRET"] != "secret-value" {
+		t.Fatalf("claim did not preserve one execution snapshot: %v", got.err)
+	}
+}
+
+func TestClaimSkipsLockedHigherPriorityRun(t *testing.T) {
+	f := newRunFixture(t)
+	f.runs.TokenTTL = 25 * time.Hour
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	urgent, err := f.issues.Create(ctx, f.ws, f.actor, service.IssueInput{Title: new("Urgent"), Priority: new("urgent")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := f.seedRun(t, urgent.ID)
+	second := f.seedRun(t, f.createRunIssue(t, "todo").ID)
+	tx, _ := f.lockRunTestRow(t, ctx, "SELECT pg_backend_pid() FROM runs WHERE workspace_id=$1 AND id=$2 FOR UPDATE", first)
+	defer tx.Rollback(t.Context())
+	bundle, err := f.runs.Claim(ctx, f.ws, f.owner, f.claim)
+	if err != nil || bundle == nil || bundle.Run.ID != second {
+		t.Fatalf("claim after skipped lock: bundle present=%t, err=%v", bundle != nil, err)
+	}
+	if !bundle.RunTokenExpiresAt.Equal(statusClock().Add(24 * time.Hour)) {
+		t.Fatal("run token TTL exceeded the 24-hour maximum")
 	}
 }

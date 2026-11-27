@@ -56,7 +56,7 @@ func (s *RunService) publishRun(actor Actor, row db.Run) {
 
 func (s *RunService) publishCancelled(actor Actor, row db.Run) {
 	s.publishRun(actor, row)
-	if s.OnRunCancelled != nil && row.RuntimeID.Valid && row.ClaimedAt.Valid {
+	if s.OnRunCancelled != nil && row.RuntimeID.Valid {
 		s.OnRunCancelled(row.WorkspaceID, row.RuntimeID.Bytes, row.ID)
 	}
 }

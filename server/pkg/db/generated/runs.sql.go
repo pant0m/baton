@@ -97,6 +97,67 @@ func (q *Queries) CountActiveRuntimeRuns(ctx context.Context, arg CountActiveRun
 	return count, err
 }
 
+const enqueueRun = `-- name: EnqueueRun :one
+INSERT INTO runs (
+    workspace_id, issue_id, agent_id, runtime_id, trigger_kind, triggered_by_type, triggered_by_id,
+    status, attempt, retry_of_run_id, created_at, updated_at
+) VALUES ($1, $2, $3, $4, $5, $6, $7, 'queued', $8, $9, $10, $10)
+RETURNING id, workspace_id, issue_id, agent_id, runtime_id, trigger_kind, triggered_by_type, triggered_by_id, status, attempt, retry_of_run_id, generation, failure_kind, failure_message, session_id, claimed_at, started_at, finished_at, last_heartbeat_at, created_at, updated_at
+`
+
+type EnqueueRunParams struct {
+	WorkspaceID     uuid.UUID   `json:"workspace_id"`
+	IssueID         uuid.UUID   `json:"issue_id"`
+	AgentID         uuid.UUID   `json:"agent_id"`
+	RuntimeID       pgtype.UUID `json:"runtime_id"`
+	TriggerKind     string      `json:"trigger_kind"`
+	TriggeredByType string      `json:"triggered_by_type"`
+	TriggeredByID   uuid.UUID   `json:"triggered_by_id"`
+	Attempt         int32       `json:"attempt"`
+	RetryOfRunID    pgtype.UUID `json:"retry_of_run_id"`
+	CreatedAt       time.Time   `json:"created_at"`
+}
+
+func (q *Queries) EnqueueRun(ctx context.Context, arg EnqueueRunParams) (Run, error) {
+	row := q.db.QueryRow(ctx, enqueueRun,
+		arg.WorkspaceID,
+		arg.IssueID,
+		arg.AgentID,
+		arg.RuntimeID,
+		arg.TriggerKind,
+		arg.TriggeredByType,
+		arg.TriggeredByID,
+		arg.Attempt,
+		arg.RetryOfRunID,
+		arg.CreatedAt,
+	)
+	var i Run
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.IssueID,
+		&i.AgentID,
+		&i.RuntimeID,
+		&i.TriggerKind,
+		&i.TriggeredByType,
+		&i.TriggeredByID,
+		&i.Status,
+		&i.Attempt,
+		&i.RetryOfRunID,
+		&i.Generation,
+		&i.FailureKind,
+		&i.FailureMessage,
+		&i.SessionID,
+		&i.ClaimedAt,
+		&i.StartedAt,
+		&i.FinishedAt,
+		&i.LastHeartbeatAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const findActiveRunToken = `-- name: FindActiveRunToken :one
 SELECT t.id, t.workspace_id, t.run_id, t.agent_id, t.issue_id, t.token_hash, t.expires_at, t.revoked_at, t.created_at FROM run_tokens t JOIN runs r ON r.workspace_id = t.workspace_id AND r.id = t.run_id
 WHERE t.token_hash = $1 AND t.expires_at > $2::timestamptz AND t.revoked_at IS NULL
@@ -149,6 +210,24 @@ func (q *Queries) GetAgentIssueSession(ctx context.Context, arg GetAgentIssueSes
 	return i, err
 }
 
+const getIssueColumnTopPosition = `-- name: GetIssueColumnTopPosition :one
+SELECT position FROM issues
+WHERE workspace_id = $1 AND status_key = $2
+ORDER BY position, id LIMIT 1
+`
+
+type GetIssueColumnTopPositionParams struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	StatusKey   string    `json:"status_key"`
+}
+
+func (q *Queries) GetIssueColumnTopPosition(ctx context.Context, arg GetIssueColumnTopPositionParams) (float64, error) {
+	row := q.db.QueryRow(ctx, getIssueColumnTopPosition, arg.WorkspaceID, arg.StatusKey)
+	var position float64
+	err := row.Scan(&position)
+	return position, err
+}
+
 const getRun = `-- name: GetRun :one
 SELECT id, workspace_id, issue_id, agent_id, runtime_id, trigger_kind, triggered_by_type, triggered_by_id, status, attempt, retry_of_run_id, generation, failure_kind, failure_message, session_id, claimed_at, started_at, finished_at, last_heartbeat_at, created_at, updated_at FROM runs WHERE workspace_id = $1 AND id = $2
 `
@@ -187,6 +266,22 @@ func (q *Queries) GetRun(ctx context.Context, arg GetRunParams) (Run, error) {
 	return i, err
 }
 
+const getRunRetry = `-- name: GetRunRetry :one
+SELECT id FROM runs WHERE workspace_id = $1 AND retry_of_run_id = $2
+`
+
+type GetRunRetryParams struct {
+	WorkspaceID  uuid.UUID   `json:"workspace_id"`
+	RetryOfRunID pgtype.UUID `json:"retry_of_run_id"`
+}
+
+func (q *Queries) GetRunRetry(ctx context.Context, arg GetRunRetryParams) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, getRunRetry, arg.WorkspaceID, arg.RetryOfRunID)
+	var id uuid.UUID
+	err := row.Scan(&id)
+	return id, err
+}
+
 const hasActiveAgentIssueRun = `-- name: HasActiveAgentIssueRun :one
 SELECT EXISTS (
     SELECT 1 FROM runs WHERE workspace_id = $1 AND agent_id = $2 AND issue_id = $3
@@ -202,6 +297,24 @@ type HasActiveAgentIssueRunParams struct {
 
 func (q *Queries) HasActiveAgentIssueRun(ctx context.Context, arg HasActiveAgentIssueRunParams) (bool, error) {
 	row := q.db.QueryRow(ctx, hasActiveAgentIssueRun, arg.WorkspaceID, arg.AgentID, arg.IssueID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
+const hasUnfinishedIssueRun = `-- name: HasUnfinishedIssueRun :one
+SELECT EXISTS (
+    SELECT 1 FROM runs WHERE workspace_id = $1 AND issue_id = $2 AND status IN ('queued', 'claimed', 'running')
+)
+`
+
+type HasUnfinishedIssueRunParams struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	IssueID     uuid.UUID `json:"issue_id"`
+}
+
+func (q *Queries) HasUnfinishedIssueRun(ctx context.Context, arg HasUnfinishedIssueRunParams) (bool, error) {
+	row := q.db.QueryRow(ctx, hasUnfinishedIssueRun, arg.WorkspaceID, arg.IssueID)
 	var exists bool
 	err := row.Scan(&exists)
 	return exists, err
@@ -342,6 +455,111 @@ func (q *Queries) ListRunProjectResources(ctx context.Context, arg ListRunProjec
 	return items, nil
 }
 
+const listRuns = `-- name: ListRuns :many
+SELECT id, workspace_id, issue_id, agent_id, runtime_id, trigger_kind, triggered_by_type, triggered_by_id, status, attempt, retry_of_run_id, generation, failure_kind, failure_message, session_id, claimed_at, started_at, finished_at, last_heartbeat_at, created_at, updated_at FROM runs
+WHERE workspace_id = $1
+    AND ($2::uuid IS NULL OR issue_id = $2)
+    AND ($3::uuid IS NULL OR agent_id = $3)
+    AND ($4::text = '' OR status = $4)
+    AND (NOT $5::boolean OR (created_at, id) < ($6::timestamptz, $7::uuid))
+ORDER BY created_at DESC, id DESC
+LIMIT $8
+`
+
+type ListRunsParams struct {
+	WorkspaceID    uuid.UUID   `json:"workspace_id"`
+	IssueID        pgtype.UUID `json:"issue_id"`
+	AgentID        pgtype.UUID `json:"agent_id"`
+	FilterStatus   string      `json:"filter_status"`
+	HasCursor      bool        `json:"has_cursor"`
+	AfterCreatedAt time.Time   `json:"after_created_at"`
+	AfterID        uuid.UUID   `json:"after_id"`
+	PageSize       int32       `json:"page_size"`
+}
+
+func (q *Queries) ListRuns(ctx context.Context, arg ListRunsParams) ([]Run, error) {
+	rows, err := q.db.Query(ctx, listRuns,
+		arg.WorkspaceID,
+		arg.IssueID,
+		arg.AgentID,
+		arg.FilterStatus,
+		arg.HasCursor,
+		arg.AfterCreatedAt,
+		arg.AfterID,
+		arg.PageSize,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Run{}
+	for rows.Next() {
+		var i Run
+		if err := rows.Scan(
+			&i.ID,
+			&i.WorkspaceID,
+			&i.IssueID,
+			&i.AgentID,
+			&i.RuntimeID,
+			&i.TriggerKind,
+			&i.TriggeredByType,
+			&i.TriggeredByID,
+			&i.Status,
+			&i.Attempt,
+			&i.RetryOfRunID,
+			&i.Generation,
+			&i.FailureKind,
+			&i.FailureMessage,
+			&i.SessionID,
+			&i.ClaimedAt,
+			&i.StartedAt,
+			&i.FinishedAt,
+			&i.LastHeartbeatAt,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const lockAgentForRun = `-- name: LockAgentForRun :one
+SELECT id, workspace_id, runtime_id, name, description, instructions, model, thinking_level, env_vars, custom_args, max_concurrency, archived_at, created_by, created_at, updated_at FROM agents WHERE workspace_id = $1 AND id = $2 FOR SHARE
+`
+
+type LockAgentForRunParams struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	ID          uuid.UUID `json:"id"`
+}
+
+func (q *Queries) LockAgentForRun(ctx context.Context, arg LockAgentForRunParams) (Agent, error) {
+	row := q.db.QueryRow(ctx, lockAgentForRun, arg.WorkspaceID, arg.ID)
+	var i Agent
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.RuntimeID,
+		&i.Name,
+		&i.Description,
+		&i.Instructions,
+		&i.Model,
+		&i.ThinkingLevel,
+		&i.EnvVars,
+		&i.CustomArgs,
+		&i.MaxConcurrency,
+		&i.ArchivedAt,
+		&i.CreatedBy,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const lockQueuedRun = `-- name: LockQueuedRun :one
 SELECT id, workspace_id, issue_id, agent_id, runtime_id, trigger_kind, triggered_by_type, triggered_by_id, status, attempt, retry_of_run_id, generation, failure_kind, failure_message, session_id, claimed_at, started_at, finished_at, last_heartbeat_at, created_at, updated_at FROM runs WHERE workspace_id = $1 AND id = $2 AND status = 'queued'
 FOR UPDATE SKIP LOCKED
@@ -417,6 +635,110 @@ func (q *Queries) LockRun(ctx context.Context, arg LockRunParams) (Run, error) {
 		&i.UpdatedAt,
 	)
 	return i, err
+}
+
+const lockUnfinishedAgentRuns = `-- name: LockUnfinishedAgentRuns :many
+SELECT id, workspace_id, issue_id, agent_id, runtime_id, trigger_kind, triggered_by_type, triggered_by_id, status, attempt, retry_of_run_id, generation, failure_kind, failure_message, session_id, claimed_at, started_at, finished_at, last_heartbeat_at, created_at, updated_at FROM runs WHERE workspace_id = $1 AND agent_id = $2 AND status IN ('queued', 'claimed', 'running')
+ORDER BY id FOR UPDATE
+`
+
+type LockUnfinishedAgentRunsParams struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	AgentID     uuid.UUID `json:"agent_id"`
+}
+
+func (q *Queries) LockUnfinishedAgentRuns(ctx context.Context, arg LockUnfinishedAgentRunsParams) ([]Run, error) {
+	rows, err := q.db.Query(ctx, lockUnfinishedAgentRuns, arg.WorkspaceID, arg.AgentID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Run{}
+	for rows.Next() {
+		var i Run
+		if err := rows.Scan(
+			&i.ID,
+			&i.WorkspaceID,
+			&i.IssueID,
+			&i.AgentID,
+			&i.RuntimeID,
+			&i.TriggerKind,
+			&i.TriggeredByType,
+			&i.TriggeredByID,
+			&i.Status,
+			&i.Attempt,
+			&i.RetryOfRunID,
+			&i.Generation,
+			&i.FailureKind,
+			&i.FailureMessage,
+			&i.SessionID,
+			&i.ClaimedAt,
+			&i.StartedAt,
+			&i.FinishedAt,
+			&i.LastHeartbeatAt,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const lockUnfinishedIssueRuns = `-- name: LockUnfinishedIssueRuns :many
+SELECT id, workspace_id, issue_id, agent_id, runtime_id, trigger_kind, triggered_by_type, triggered_by_id, status, attempt, retry_of_run_id, generation, failure_kind, failure_message, session_id, claimed_at, started_at, finished_at, last_heartbeat_at, created_at, updated_at FROM runs WHERE workspace_id = $1 AND issue_id = $2 AND status IN ('queued', 'claimed', 'running')
+ORDER BY id FOR UPDATE
+`
+
+type LockUnfinishedIssueRunsParams struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	IssueID     uuid.UUID `json:"issue_id"`
+}
+
+func (q *Queries) LockUnfinishedIssueRuns(ctx context.Context, arg LockUnfinishedIssueRunsParams) ([]Run, error) {
+	rows, err := q.db.Query(ctx, lockUnfinishedIssueRuns, arg.WorkspaceID, arg.IssueID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Run{}
+	for rows.Next() {
+		var i Run
+		if err := rows.Scan(
+			&i.ID,
+			&i.WorkspaceID,
+			&i.IssueID,
+			&i.AgentID,
+			&i.RuntimeID,
+			&i.TriggerKind,
+			&i.TriggeredByType,
+			&i.TriggeredByID,
+			&i.Status,
+			&i.Attempt,
+			&i.RetryOfRunID,
+			&i.Generation,
+			&i.FailureKind,
+			&i.FailureMessage,
+			&i.SessionID,
+			&i.ClaimedAt,
+			&i.StartedAt,
+			&i.FinishedAt,
+			&i.LastHeartbeatAt,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const requeueUndeliveredRun = `-- name: RequeueUndeliveredRun :one
@@ -570,4 +892,33 @@ func (q *Queries) StartRun(ctx context.Context, arg StartRunParams) (Run, error)
 		&i.UpdatedAt,
 	)
 	return i, err
+}
+
+const upsertAgentIssueSession = `-- name: UpsertAgentIssueSession :exec
+INSERT INTO agent_issue_sessions (workspace_id, agent_id, issue_id, runtime_id, session_id, updated_at)
+VALUES ($1, $2, $3, $4, $5, $6)
+ON CONFLICT (agent_id, issue_id) DO UPDATE SET
+    runtime_id = excluded.runtime_id, session_id = excluded.session_id, updated_at = excluded.updated_at
+WHERE agent_issue_sessions.workspace_id = excluded.workspace_id
+`
+
+type UpsertAgentIssueSessionParams struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	AgentID     uuid.UUID `json:"agent_id"`
+	IssueID     uuid.UUID `json:"issue_id"`
+	RuntimeID   uuid.UUID `json:"runtime_id"`
+	SessionID   string    `json:"session_id"`
+	UpdatedAt   time.Time `json:"updated_at"`
+}
+
+func (q *Queries) UpsertAgentIssueSession(ctx context.Context, arg UpsertAgentIssueSessionParams) error {
+	_, err := q.db.Exec(ctx, upsertAgentIssueSession,
+		arg.WorkspaceID,
+		arg.AgentID,
+		arg.IssueID,
+		arg.RuntimeID,
+		arg.SessionID,
+		arg.UpdatedAt,
+	)
+	return err
 }
