@@ -34,7 +34,7 @@ type RunService struct {
 	MaxClaimBundleBytes int
 	OnRunQueued         func(workspaceID, runtimeID uuid.UUID)
 	OnRunCancelled      func(workspaceID, runtimeID, runID uuid.UUID)
-	OnRunSteer          func(workspaceID, runtimeID, runID, inputID uuid.UUID, text string)
+	OnRunSteer          func(workspaceID, runtimeID uuid.UUID, generation int64, runID, inputID uuid.UUID, text string)
 }
 
 func NewRunService(pool *pgxpool.Pool, queries *db.Queries, now func() time.Time) *RunService {

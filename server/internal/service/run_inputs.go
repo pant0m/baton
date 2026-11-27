@@ -38,7 +38,7 @@ func (s *RunService) publishRunInput(actor Actor, row db.Run, input db.RunInput,
 
 func (s *RunService) notifySteer(run db.Run, input db.RunInput) {
 	if s != nil && s.OnRunSteer != nil && run.RuntimeID.Valid {
-		s.OnRunSteer(run.WorkspaceID, run.RuntimeID.Bytes, run.ID, input.ID, input.Body)
+		s.OnRunSteer(run.WorkspaceID, run.RuntimeID.Bytes, run.Generation, run.ID, input.ID, input.Body)
 	}
 }
 

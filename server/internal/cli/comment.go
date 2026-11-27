@@ -43,11 +43,20 @@ func commentCommand(deps Deps) *cobra.Command {
 			if cmd.Flags().Changed("reply-to") {
 				input["reply_to_id"] = cmd.Flag("reply-to").Value.String()
 			}
-			var comment json.RawMessage
-			if err := client.Do(cmd.Context(), http.MethodPost, issuePath(args[0])+"/comments", input, &comment); err != nil {
+			var response json.RawMessage
+			if err := client.Do(cmd.Context(), http.MethodPost, issuePath(args[0])+"/comments", input, &response); err != nil {
 				return err
 			}
-			return printResource(cmd, client, comment, func(rows []commentRow) error {
+			if jsonOutput(cmd) {
+				return printJSON(cmd, client, response)
+			}
+			var envelope struct {
+				Comment json.RawMessage `json:"comment"`
+			}
+			if err := json.Unmarshal(response, &envelope); err == nil && len(envelope.Comment) > 0 && envelope.Comment[0] == '{' {
+				response = envelope.Comment
+			}
+			return printResource(cmd, client, response, func(rows []commentRow) error {
 				return printCommentTable(cmd, rows, nil)
 			})
 		},

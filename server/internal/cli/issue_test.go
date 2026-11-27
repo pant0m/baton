@@ -206,14 +206,16 @@ func TestIssueListAssigneeMe(t *testing.T) {
 
 func TestCommentAddAndList(t *testing.T) {
 	comment := `{"id":"c1","author":` + testMember + `,"body":"Nice\nwork","reply_to_id":"` + testReplyID + `","revision":1}`
+	envelope := `{"comment":` + comment + `,"triggered_runs":[],"run_inputs":[]}`
 	file := filepath.Join(t.TempDir(), "comment.txt")
 	if err := os.WriteFile(file, []byte("from file"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	issueTestServer(t,
-		expectedRequest{method: "POST", path: "/api/issues/ALP-12/comments", body: `{"body":"Nice\nwork","reply_to_id":"` + testReplyID + `"}`, response: comment, status: 201},
-		expectedRequest{method: "POST", path: "/api/issues/ALP-12/comments", body: `{"body":"from file"}`, response: comment, status: 201},
-		expectedRequest{method: "POST", path: "/api/issues/ALP-12/comments", body: `{"body":"inline"}`, response: comment, status: 201},
+		expectedRequest{method: "POST", path: "/api/issues/ALP-12/comments", body: `{"body":"Nice\nwork","reply_to_id":"` + testReplyID + `"}`, response: envelope, status: 201},
+		expectedRequest{method: "POST", path: "/api/issues/ALP-12/comments", body: `{"body":"from file"}`, response: envelope, status: 201},
+		expectedRequest{method: "POST", path: "/api/issues/ALP-12/comments", body: `{"body":"inline"}`, response: envelope, status: 201},
+		expectedRequest{method: "POST", path: "/api/issues/ALP-12/comments", body: `{"body":"table view"}`, response: envelope, status: 201},
 		expectedRequest{method: "GET", path: "/api/issues/ALP-12/comments", response: `{"comments":[` + comment + `]}`, truncated: true},
 		expectedRequest{method: "GET", path: "/api/issues/ALP-12/comments", response: `{"comments":[` + comment + "," + comment + `]}`},
 		expectedRequest{method: "GET", path: "/api/members", response: testMemberList},
@@ -223,11 +225,15 @@ func TestCommentAddAndList(t *testing.T) {
 	for _, source := range [][]string{{"-", "--reply-to", testReplyID}, {"--body-file", file}, {"--body", "inline"}} {
 		args := append([]string{"issue", "comment", "add", "ALP-12", "--output", "json"}, source...)
 		stdout, stderr, err := runIssueCLI(t, "Nice\nwork", args...)
-		if err != nil || stderr != "" || stdout != comment+"\n" {
+		if err != nil || stderr != "" || stdout != envelope+"\n" {
 			t.Fatalf("comment add = %q, %q, %v", stdout, stderr, err)
 		}
 	}
-	stdout, stderr, err := runIssueCLI(t, "", "issue", "comment", "list", "ALP-12", "--output", "json")
+	stdout, stderr, err := runIssueCLI(t, "", "issue", "comment", "add", "ALP-12", "--body", "table view")
+	if err != nil || stderr != "" || !strings.Contains(stdout, "c1") || !strings.Contains(stdout, "Nice work") {
+		t.Fatalf("comment add table = %q, %q, %v", stdout, stderr, err)
+	}
+	stdout, stderr, err = runIssueCLI(t, "", "issue", "comment", "list", "ALP-12", "--output", "json")
 	if err != nil || !strings.Contains(stderr, "truncated") || stdout != "["+comment+"]\n" {
 		t.Fatalf("comment list JSON = %q, %q, %v", stdout, stderr, err)
 	}

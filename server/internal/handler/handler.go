@@ -40,7 +40,7 @@ type Deps struct {
 	OnRuntimeGenerationReplaced service.RuntimeGenerationReplacedHook
 	OnRunQueued                 func(workspaceID, runtimeID uuid.UUID)
 	OnRunCancelled              func(workspaceID, runtimeID, runID uuid.UUID)
-	OnRunSteer                  func(workspaceID, runtimeID, runID, inputID uuid.UUID, text string)
+	OnRunSteer                  func(workspaceID, runtimeID uuid.UUID, generation int64, runID, inputID uuid.UUID, text string)
 	CommentHooks                service.CommentHooks
 	Storage                     storage.Storage
 	JSONReadTimeout             time.Duration
@@ -116,10 +116,10 @@ func New(deps Deps) *Handler {
 			deps.OnRunCancelled(wsID, runtimeID, runID)
 		}
 	}
-	runs.OnRunSteer = func(wsID, runtimeID, runID, inputID uuid.UUID, text string) {
-		deps.DaemonHub.NotifySteerRun(wsID, runtimeID, runID, inputID, text)
+	runs.OnRunSteer = func(wsID, runtimeID uuid.UUID, generation int64, runID, inputID uuid.UUID, text string) {
+		deps.DaemonHub.NotifySteerRunForGeneration(wsID, runtimeID, generation, runID, inputID, text)
 		if deps.OnRunSteer != nil {
-			deps.OnRunSteer(wsID, runtimeID, runID, inputID, text)
+			deps.OnRunSteer(wsID, runtimeID, generation, runID, inputID, text)
 		}
 	}
 	issueHooks := &service.IssueDeleteHooks{
