@@ -112,14 +112,8 @@ export const CreateMCPServerSchema = z.discriminatedUnion("transport", [
 ]);
 
 export type CreateMCPServerInput = z.output<typeof CreateMCPServerSchema>;
-export type CreateAgentPrivateMCPServerInput = CreateMCPServerInput & { enabled?: boolean };
-
-// The existing editor shares a draft between POST and PATCH. Validate it on POST.
-export interface CreateAgentPrivateMCPInput extends UpdateMCPServerInput {
-  name: string;
-  transport: MCPTransport;
-  enabled?: boolean;
-}
+export type CreateAgentPrivateMCPInput = CreateMCPServerInput & { enabled?: boolean };
+export type CreateAgentPrivateMCPServerInput = CreateAgentPrivateMCPInput;
 
 export interface UpdateAgentPrivateMCPInput extends UpdateMCPServerInput {
   enabled?: boolean;

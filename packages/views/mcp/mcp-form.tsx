@@ -1,4 +1,4 @@
-import type { AgentPrivateMCPServer, CreateAgentPrivateMCPInput, MCPServer, MCPTransport } from "@baton/core";
+import type { AgentPrivateMCPServer, CreateAgentPrivateMCPInput, MCPServer, MCPTransport, UpdateAgentPrivateMCPInput } from "@baton/core";
 import { Button, Callout, Checkbox, Dialog, Field, Input, Select, Textarea } from "@baton/ui";
 import { useRef, useState, type FormEvent } from "react";
 import { AgentEnvFields, type EnvRow } from "../agents/agent-env-fields";
@@ -11,10 +11,14 @@ function configuredKeys(server: MCPServer | AgentPrivateMCPServer | undefined, t
   return keys.map(key => ({ id: `existing:${key}`, key, existing: true }));
 }
 
+type MCPSave =
+  | { kind: "create"; input: CreateAgentPrivateMCPInput }
+  | { kind: "edit"; id: string; input: UpdateAgentPrivateMCPInput };
+
 export function MCPForm({ server, isPrivate = false, save, onClose }: {
   server?: MCPServer | AgentPrivateMCPServer;
   isPrivate?: boolean;
-  save: (input: CreateAgentPrivateMCPInput) => Promise<unknown>;
+  save: (submission: MCPSave) => Promise<unknown>;
   onClose: () => void;
 }) {
   const [transport, setTransport] = useState<MCPTransport>(server?.transport === "http" ? "http" : "stdio");
@@ -48,21 +52,28 @@ export function MCPForm({ server, isPrivate = false, save, onClose }: {
     const patch = Object.fromEntries(rows.flatMap((row, index) =>
       row.value === undefined ? [] : [[keys[index], row.value] as const]));
     const values = Object.keys(patch).length ? patch : undefined;
-    const input: CreateAgentPrivateMCPInput = {
+    const fields = {
       name: String(form.get("name")).trim(),
       description: String(form.get("description")),
-      transport,
       ...(isPrivate && { enabled: form.has("enabled") }),
-      ...(isHttp ? { url: url || undefined, headers: values } : {
-        command: command || undefined,
-        args: !keepsTransport || replaceArgs ? args.map(arg => arg.value) : undefined,
-        cwd: !keepsTransport || replaceCwd ? String(form.get("cwd") ?? "") : undefined,
-        env: values,
-      }),
+    };
+    const stdio = {
+      args: !keepsTransport || replaceArgs ? args.map(arg => arg.value) : undefined,
+      cwd: !keepsTransport || replaceCwd ? String(form.get("cwd") ?? "") : undefined,
+      env: values,
     };
     setPending(true);
     try {
-      await save(input);
+      if (server) {
+        await save({ kind: "edit", id: server.id, input: {
+          ...fields, transport,
+          ...(isHttp ? { url: url || undefined, headers: values } : { command: command || undefined, ...stdio }),
+        } });
+      } else {
+        await save({ kind: "create", input: isHttp
+          ? { ...fields, transport: "http", url, headers: values }
+          : { ...fields, transport: "stdio", command, ...stdio } });
+      }
       onClose();
     } catch (cause) {
       setError(errorMessage(cause));

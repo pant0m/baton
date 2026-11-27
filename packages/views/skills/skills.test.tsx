@@ -144,7 +144,7 @@ test.each([
     if (path === catalogue) return Response.json({ skills: [] });
     if (path === `${catalogue}/import/github` && method === "POST") {
       if (++attempts === 1) return failure("skill_name_conflict");
-      return Response.json(policy === "skip" ? { action: "skipped" } : { action: "created", skill: { ...skill, files: [] } });
+      return Response.json(policy === "skip" ? { action: "skipped", existing_id: skill.id } : { action: "created", skill: { ...skill, files: [] } });
     }
     return failure("unexpected", 500);
   });

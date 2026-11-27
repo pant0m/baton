@@ -1,4 +1,4 @@
-import { hashKey, matchQuery, type QueryClient, type QueryFilters, type QueryKey } from "@tanstack/react-query";
+import { hashKey, matchQuery, type Query, type QueryClient, type QueryFilters, type QueryKey } from "@tanstack/react-query";
 import { z } from "zod";
 import { CommentSchema } from "../comments/schema";
 import { cachedIssue, invalidateWithFreshRead, issueDetailFilter, listFilters, removeUnobservedQueries } from "../issues/cache";
@@ -16,8 +16,36 @@ const commentDeleteSchema = issueRefSchema.extend({ id: z.string(), placeholder:
 const projectRefSchema = z.object({ project_id: z.string() });
 const positionChangeSchema = z.object({ status_key: z.string() });
 
+const pendingLogRefresh = new WeakSet<Query>();
+
+function refreshRunEvents(client: QueryClient, queryKey: QueryKey) {
+  const filter = { queryKey, exact: true };
+  const cache = client.getQueryCache();
+  const query = cache.find(filter);
+  if (!query || pendingLogRefresh.has(query)) return;
+  if (query.state.fetchStatus === "idle") {
+    void client.invalidateQueries(filter);
+    return;
+  }
+
+  pendingLogRefresh.add(query);
+  const unsubscribe = cache.subscribe(event => {
+    if (event.query !== query) return;
+    if (event.type !== "removed" && query.state.fetchStatus !== "idle") return;
+    unsubscribe();
+    // Refetch after the current action has committed the cursor and notified observers.
+    queueMicrotask(() => {
+      pendingLogRefresh.delete(query);
+      if (cache.find(filter) !== query) return;
+      const completed = event.type === "updated" && event.action.type === "success";
+      void client.invalidateQueries({ ...filter, refetchType: completed ? "all" : "active" }, { cancelRefetch: false });
+    });
+  });
+}
+
 export function applyRealtimeEvents(client: QueryClient, wsId: string, events: readonly RealtimeEvent[]): void {
   const byKey = new Map<string, QueryFilters>();
+  const logKeys = new Map<string, QueryKey>();
   const broadPrefixes = new Map<string, QueryFilters>();
   const detailRefs = new Map<string, string | undefined>();
   const deletedFilters: QueryFilters[] = [];
@@ -202,7 +230,8 @@ export function applyRealtimeEvents(client: QueryClient, wsId: string, events: r
       case "run_event:created": {
         const event = runEventSchema.safeParse(payload).data;
         if (event) {
-          include(workKeys.runEvents(wsId, event.run_id));
+          const key = workKeys.runEvents(wsId, event.run_id);
+          logKeys.set(hashKey(key), key);
           include(workKeys.runUsage(wsId, event.run_id));
         }
         break;
@@ -212,6 +241,8 @@ export function applyRealtimeEvents(client: QueryClient, wsId: string, events: r
         break;
     }
   }
+
+  for (const key of logKeys.values()) refreshRunEvents(client, key);
 
   const targeted = [...byKey.values(), ...Array.from(detailRefs, ([id, identifier]) =>
     issueDetailFilter(client, wsId, id, identifier))];

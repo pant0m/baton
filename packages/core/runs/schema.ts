@@ -109,6 +109,8 @@ export type RunEventPage = z.infer<typeof RunEventPageSchema>;
 export type RunUsageEntry = z.infer<typeof RunUsageEntrySchema>;
 export type RunUsageList = z.infer<typeof RunUsageListSchema>;
 
+export type IssueRunListFilters = Omit<RunListFilters, "issueId">;
+
 export interface RunListFilters {
   issueId?: string;
   agentId?: string;

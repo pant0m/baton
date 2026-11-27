@@ -45,7 +45,7 @@ test.each<[typeof changed | typeof created, QueryKey[]]>([
 
 test.each([
   [changed, detail], [changed, issueRuns], [changed, activities], [changed, usage],
-  [created, events], [created, usage],
+  [created, usage],
 ] as const)("$type restarts a targeted imperative read once per batch", async (event, queryKey) => {
   let finishInitial!: (value: string) => void;
   const queryFn = vi.fn<() => Promise<string>>()
@@ -113,7 +113,35 @@ test("realtime events and reconnect append log pages from the cached sequence", 
     await vi.waitFor(() => expect(observer.getCurrentResult().data?.nextAfterSeq).toBe(2));
     await resyncAfterReconnect(client, ws);
     expect(observer.getCurrentResult().data?.events.map(({ seq }) => seq)).toEqual([1, 2, 3, 4]);
-    expect(listRunEvents.mock.calls).toEqual([0, 1, 2, 3].map(afterSeq => [id, { afterSeq }]));
+    expect(listRunEvents.mock.calls.map(([, input]) => input?.afterSeq)).toEqual([0, 1, 2, 3]);
+  } finally {
+    unsubscribe();
+  }
+});
+
+test("busy notifications allow a pending drain to finish before fetching its tail", async () => {
+  const page = (seq: number, hasMore = false) => ({
+    events: [{ seq, kind: "message", payload: null, createdAt: "2026-11-27T01:00:00Z" }],
+    hasMore, nextAfterSeq: seq,
+  });
+  let finishSecond!: (value: ReturnType<typeof page>) => void;
+  const listRunEvents = vi.fn<ApiClient["listRunEvents"]>()
+    .mockResolvedValueOnce(page(1, true))
+    .mockReturnValueOnce(new Promise(resolve => { finishSecond = resolve; }))
+    .mockResolvedValueOnce(page(3));
+  const api = { ...createApiClient({ baseUrl: "" }), listRunEvents };
+  const observer = new QueryObserver(client, runEventsQueryOptions(api, ws, id));
+  const unsubscribe = observer.subscribe(() => {});
+  try {
+    await vi.waitFor(() => expect(listRunEvents).toHaveBeenCalledTimes(2));
+    applyRealtimeEvents(client, ws, [created]);
+    await Promise.resolve();
+    applyRealtimeEvents(client, ws, [{ ...created, payload: { run_id: id, seq: 3 } }]);
+    expect(listRunEvents).toHaveBeenCalledTimes(2);
+    expect(listRunEvents.mock.calls[1]?.[2]?.signal?.aborted).toBe(false);
+    finishSecond(page(2));
+    await vi.waitFor(() => expect(observer.getCurrentResult().data?.events.map(event => event.seq)).toEqual([1, 2, 3]));
+    expect(listRunEvents.mock.calls.map(([, input]) => input?.afterSeq)).toEqual([0, 1, 2]);
   } finally {
     unsubscribe();
   }

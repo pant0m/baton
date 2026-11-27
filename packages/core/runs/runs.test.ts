@@ -116,13 +116,69 @@ test("keys reads by workspace, filters and run or issue reference", async () => 
   await client.fetchQuery(issueRunsQueryOptions(api, ws, "APP-1"));
   await client.fetchQuery(runQueryOptions(api, ws, id));
   await client.fetchQuery(runUsageQueryOptions(api, ws, id));
-  expect(api.listRuns.mock.calls).toEqual([[filters], [undefined]]);
-  expect(api.listIssueRuns).toHaveBeenCalledWith("APP-1");
-  expect(api.getRun).toHaveBeenCalledWith(id);
-  expect(api.getRunUsage).toHaveBeenCalledWith(id);
+  expect(api.listRuns.mock.calls).toEqual([[filters, { workspaceId: ws }], [undefined, { workspaceId: ws }]]);
+  expect(api.listIssueRuns).toHaveBeenCalledWith("APP-1", undefined, { workspaceId: ws });
+  expect(api.getRun).toHaveBeenCalledWith(id, { workspaceId: ws });
+  expect(api.getRunUsage).toHaveBeenCalledWith(id, { workspaceId: ws });
   expect(client.getQueryCache().getAll().map(query => query.queryKey)).toEqual([
     workKeys.runs(ws, filters), workKeys.runs(ws), workKeys.issueRuns(ws, "APP-1"), workKeys.run(ws, id), workKeys.runUsage(ws, id),
   ]);
+});
+
+test("keeps a retried run list bound to its cache workspace", async () => {
+  let active = "A";
+  const headers: (string | null)[] = [];
+  const api = createApiClient({
+    baseUrl: "", getWorkspaceId: () => active,
+    fetch: async (_, init) => {
+      const workspace = new Headers(init?.headers).get("X-Workspace-ID");
+      headers.push(workspace);
+      if (headers.length === 1) {
+        active = "B";
+        throw new TypeError("offline");
+      }
+      return Response.json({ runs: [{ ...run, workspace_id: workspace }], next_cursor: null });
+    },
+  });
+  const optionsA = runsQueryOptions(api, "A");
+  const optionsB = runsQueryOptions(api, "B");
+  const retry = client.fetchQuery({ ...optionsA, retry: 1, retryDelay: 0 });
+  await client.fetchQuery(optionsB);
+  await retry;
+  expect(headers).toEqual(["A", "B", "A"]);
+  expect(client.getQueryData(optionsA.queryKey)?.runs[0]?.workspaceId).toBe("A");
+  expect(client.getQueryData(optionsB.queryKey)?.runs[0]?.workspaceId).toBe("B");
+});
+
+test("uses the issue history cursor on the encoded identifier route", async () => {
+  const fetch = vi.fn<typeof globalThis.fetch>()
+    .mockResolvedValueOnce(Response.json({ runs: [run], next_cursor: "page +/=" }))
+    .mockResolvedValueOnce(Response.json({ runs: [{ ...run, id: "older" }], next_cursor: null }));
+  const api = createApiClient({ baseUrl: "", fetch });
+  const filters = { agentId: "agent", status: "queued", limit: 1 } as const;
+  const first = await client.fetchQuery(issueRunsQueryOptions(api, ws, "APP/1", filters));
+  const second = await client.fetchQuery(issueRunsQueryOptions(api, ws, "APP/1", { ...filters, cursor: first.nextCursor }));
+  expect(second.runs[0]?.id).toBe("older");
+  expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+    "/api/issues/APP%2F1/runs?agent_id=agent&status=queued&limit=1",
+    "/api/issues/APP%2F1/runs?agent_id=agent&status=queued&cursor=page+%2B%2F%3D&limit=1",
+  ]);
+});
+
+test("aborts a drain during a final fetch even if fetch ignores its signal", async () => {
+  const controller = new AbortController();
+  let finish!: (value: Response) => void;
+  const fetch = vi.fn<typeof globalThis.fetch>()
+    .mockResolvedValueOnce(Response.json({ events: [event(1)], has_more: true, next_after_seq: 1 }))
+    .mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+  const api = createApiClient({ baseUrl: "", fetch });
+  const pending = drainRunEvents(api, id, 0, controller.signal, ws);
+  await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
+  expect(fetch.mock.calls.map(([, init]) => init?.signal)).toEqual([controller.signal, controller.signal]);
+  controller.abort();
+  finish(Response.json({ events: [event(2)], has_more: false, next_after_seq: 2 }));
+  await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+  expect(fetch).toHaveBeenCalledTimes(2);
 });
 
 test("drains multiple pages from the supplied cursor and keeps sequence order", async () => {
@@ -133,7 +189,7 @@ test("drains multiple pages from the supplied cursor and keeps sequence order", 
   await expect(drainRunEvents({ listRunEvents }, id, 4)).resolves.toEqual({
     events: [eventView(5), eventView(6), eventView(7), eventView(8)], hasMore: false, nextAfterSeq: 8,
   });
-  expect(listRunEvents.mock.calls).toEqual([[id, { afterSeq: 4 }], [id, { afterSeq: 6 }], [id, { afterSeq: 7 }]]);
+  expect(listRunEvents.mock.calls.map(([, input]) => input?.afterSeq)).toEqual([4, 6, 7]);
 });
 
 test.each([
@@ -165,7 +221,7 @@ test("incrementally appends fetched events to the run cache across refetches", a
     expect(page.events.map(({ seq }) => seq)).toEqual([1, 2, 3]);
     expect(page.nextAfterSeq).toBe(3);
   }
-  expect(api.listRunEvents.mock.calls).toEqual([0, 1, 2, 3].map(afterSeq => [id, { afterSeq }]));
+  expect(api.listRunEvents.mock.calls.map(([, input]) => input?.afterSeq)).toEqual([0, 1, 2, 3]);
 });
 
 test("cancellation replaces a pending run read and invalidates workspace run lists", async () => {

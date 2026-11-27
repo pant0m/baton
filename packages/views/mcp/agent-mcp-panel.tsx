@@ -85,10 +85,10 @@ function PrivateMCPServers({ agentId, canManage }: { agentId: string; canManage:
         edit={canManage ? server => setDialog({ kind: "edit", server }) : undefined}
         remove={canManage ? server => setDialog({ kind: "delete", server }) : undefined} />}
       {canManage && (dialog?.kind === "create" || dialog?.kind === "edit") && (
-        <MCPForm isPrivate server={dialog.kind === "edit" ? dialog.server : undefined} onClose={close} save={async input => {
+        <MCPForm isPrivate server={dialog.kind === "edit" ? dialog.server : undefined} onClose={close} save={async submission => {
           // Write-only configuration must stay out of the mutation cache.
-          if (dialog.kind === "edit") await api.updateAgentPrivateMCP(agentId, dialog.server.id, input);
-          else await api.createAgentPrivateMCP(agentId, input);
+          if (submission.kind === "edit") await api.updateAgentPrivateMCP(agentId, submission.id, submission.input);
+          else await api.createAgentPrivateMCP(agentId, submission.input);
           await client.invalidateQueries({ queryKey: workKeys.agentPrivateMCPServers(id, agentId), exact: true });
         }} />
       )}

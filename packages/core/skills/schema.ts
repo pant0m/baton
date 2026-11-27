@@ -57,6 +57,8 @@ export const SkillImportResultSchema = z.object({
   action: z.string().transform(action => importActions.safeParse(action).data ?? "unknown"),
   skill: SkillDetailSchema.optional(),
   existing_id: z.string().optional(),
+}).refine(({ action, existing_id }) => action !== "skipped" || existing_id !== undefined, {
+  path: ["existing_id"], message: "A skipped import must identify the existing skill",
 }).refine(({ action, skill }) => action === "skipped" || skill !== undefined, {
   path: ["skill"], message: "A successful import must include the skill",
 }).transform(({ existing_id, ...result }) => ({

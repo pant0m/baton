@@ -85,13 +85,13 @@ export function MCPSettingsPage() {
         edit={canManage ? server => setDialog({ kind: "edit", server }) : undefined}
         remove={canManage ? server => setDialog({ kind: "delete", server }) : undefined} />}
       {canManage && (dialog?.kind === "create" || dialog?.kind === "edit") && (
-        <MCPForm server={dialog.kind === "edit" ? dialog.server : undefined} onClose={close} save={async input => {
+        <MCPForm server={dialog.kind === "edit" ? dialog.server : undefined} onClose={close} save={async submission => {
           // Write-only configuration must stay out of the mutation cache.
-          if (dialog.kind === "edit") await api.updateMCPServer(dialog.server.id, input);
-          else await api.createMCPServer(input);
+          if (submission.kind === "edit") await api.updateMCPServer(submission.id, submission.input);
+          else await api.createMCPServer(submission.input);
           await Promise.all([
             client.invalidateQueries({ queryKey: workKeys.mcpServers(workspace.id), exact: true }),
-            ...(dialog.kind === "edit" ? [client.invalidateQueries({ queryKey: workPrefixes.agentMCPServers(workspace.id) })] : []),
+            ...(submission.kind === "edit" ? [client.invalidateQueries({ queryKey: workPrefixes.agentMCPServers(workspace.id) })] : []),
           ]);
         }} />
       )}

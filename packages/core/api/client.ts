@@ -15,7 +15,7 @@ import {
   AgentPrivateMCPServerSchema, AgentPrivateMCPListSchema, CreateMCPServerSchema, mcpBody,
   type MCPServer, type MCPServerList, type AgentMCPBinding, type AgentMCPList,
   type AgentPrivateMCPServer, type AgentPrivateMCPList, type UpdateMCPServerInput,
-  type CreateAgentPrivateMCPInput, type UpdateAgentPrivateMCPInput,
+  type CreateMCPServerInput, type CreateAgentPrivateMCPInput, type UpdateAgentPrivateMCPInput,
 } from "../mcp/schema";
 import {
   RuntimeListSchema, BrowseDirsResponseSchema, LocalSkillScanSchema,
@@ -30,7 +30,7 @@ import {
 } from "../skills/schema";
 import {
   RunSchema, RunListSchema, RunEventPageSchema, RunUsageListSchema,
-  type Run, type RunList, type RunEventPage, type RunUsageList, type RunListFilters, type ListRunEventsInput,
+  type Run, type RunList, type RunEventPage, type RunUsageList, type RunListFilters, type IssueRunListFilters, type ListRunEventsInput,
 } from "../runs/schema";
 import { ApiError, parseErrorDetails } from "./errors";
 import {
@@ -121,12 +121,12 @@ export interface ApiClient {
   updateProjectResource(projectId: string, resourceId: string, input: UpdateProjectResourceInput): Promise<ProjectResource>;
   removeProjectResource(projectId: string, resourceId: string): Promise<void>;
   listRuntimes(): Promise<RuntimeList>;
-  listRuns(filters?: RunListFilters): Promise<RunList>;
-  listIssueRuns(issueRef: string): Promise<RunList>;
-  getRun(id: string): Promise<Run>;
+  listRuns(filters?: RunListFilters, scope?: RunReadOptions): Promise<RunList>;
+  listIssueRuns(issueRef: string, filters?: IssueRunListFilters, scope?: RunReadOptions): Promise<RunList>;
+  getRun(id: string, scope?: RunReadOptions): Promise<Run>;
   cancelRun(id: string): Promise<Run>;
-  listRunEvents(id: string, input?: ListRunEventsInput): Promise<RunEventPage>;
-  getRunUsage(id: string): Promise<RunUsageList>;
+  listRunEvents(id: string, input?: ListRunEventsInput, scope?: RunReadOptions): Promise<RunEventPage>;
+  getRunUsage(id: string, scope?: RunReadOptions): Promise<RunUsageList>;
   browseRuntimeDirs(runtimeId: string, path?: string): Promise<BrowseDirsResponse>;
   listRuntimeLocalSkills(runtimeId: string): Promise<LocalSkillScan>;
   listAgents(input?: ListAgentsInput): Promise<AgentList>;
@@ -151,7 +151,7 @@ export interface ApiClient {
   bindAgentSkill(agentId: string, skillId: string, enabled: boolean): Promise<AgentSkillBinding>;
   unbindAgentSkill(agentId: string, skillId: string): Promise<void>;
   listMCPServers(): Promise<MCPServerList>;
-  createMCPServer(input: Omit<CreateAgentPrivateMCPInput, "enabled">): Promise<MCPServer>;
+  createMCPServer(input: CreateMCPServerInput): Promise<MCPServer>;
   updateMCPServer(id: string, input: UpdateMCPServerInput): Promise<MCPServer>;
   deleteMCPServer(id: string): Promise<void>;
   listAgentMCPServers(agentId: string): Promise<AgentMCPList>;
@@ -223,7 +223,8 @@ function responseError(status: number, body: unknown, retryAfterValue: string | 
 }
 
 type RequestPath = string | (() => string);
-type RequestInput = { method?: string } & (
+type RunReadOptions = { workspaceId?: string; signal?: AbortSignal };
+type RequestInput = RunReadOptions & { method?: string } & (
   | { body?: unknown; multipart?: never }
   | { body?: never; multipart: () => FormData }
 );
@@ -275,9 +276,8 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
   const fetchImpl = options.fetch ?? globalThis.fetch;
   const baseUrl = options.baseUrl.replace(/\/+$/, "");
 
-  function requestHeaders(method: string) {
+  function requestHeaders(method: string, workspaceId = options.getWorkspaceId?.()) {
     const headers = new Headers();
-    const workspaceId = options.getWorkspaceId?.();
     if (workspaceId) headers.set("X-Workspace-ID", workspaceId);
     const csrfToken = method === "GET" ? null : options.getCsrfToken?.();
     if (csrfToken) headers.set("X-CSRF-Token", csrfToken);
@@ -295,7 +295,7 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
     let fetchOptions: RequestInit;
     try {
       const method = init.method ?? "GET";
-      const headers = requestHeaders(method);
+      const headers = requestHeaders(method, init.workspaceId);
       if (init.body !== undefined) headers.set("Content-Type", "application/json");
       url = `${baseUrl}${typeof path === "string" ? path : path()}`;
       fetchOptions = {
@@ -303,6 +303,7 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
         credentials: "include",
         redirect: "error",
         headers,
+        signal: init.signal,
         body: init.multipart?.() ?? JSON.stringify(init.body),
       };
     } catch (cause) {
@@ -316,6 +317,7 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
     try {
       response = await fetchImpl(url, fetchOptions);
     } catch (cause) {
+      init.signal?.throwIfAborted();
       throw new ApiError("The API request could not reach the server", {
         status: 0,
         code: "network",
@@ -478,25 +480,26 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
     listRuntimes() {
       return request(runtimesPath, {}, data => RuntimeListSchema.parse(data));
     },
-    listRuns({ issueId, agentId, status, cursor, limit } = {}) {
+    listRuns({ issueId, agentId, status, cursor, limit } = {}, scope = {}) {
       return request(() => withQuery(runsPath, { issue_id: issueId, agent_id: agentId, status, cursor, limit }),
-        {}, data => RunListSchema.parse(data));
+        scope, data => RunListSchema.parse(data));
     },
-    listIssueRuns(issueRef) {
-      return request(() => `${issuePath(issueRef)}/runs`, {}, data => RunListSchema.parse(data));
+    listIssueRuns(issueRef, { agentId, status, cursor, limit } = {}, scope = {}) {
+      return request(() => withQuery(`${issuePath(issueRef)}/runs`, { agent_id: agentId, status, cursor, limit }),
+        scope, data => RunListSchema.parse(data));
     },
-    getRun(id) {
-      return request(() => runPath(id), {}, data => RunSchema.parse(data));
+    getRun(id, scope = {}) {
+      return request(() => runPath(id), scope, data => RunSchema.parse(data));
     },
     cancelRun(id) {
       return request(() => `${runPath(id)}/cancel`, { method: "POST" }, data => RunSchema.parse(data));
     },
-    listRunEvents(id, { afterSeq, limit } = {}) {
+    listRunEvents(id, { afterSeq, limit } = {}, scope = {}) {
       return request(() => withQuery(`${runPath(id)}/events`, { after_seq: afterSeq, limit }),
-        {}, data => RunEventPageSchema.parse(data));
+        scope, data => RunEventPageSchema.parse(data));
     },
-    getRunUsage(id) {
-      return request(() => `${runPath(id)}/usage`, {}, data => RunUsageListSchema.parse(data));
+    getRunUsage(id, scope = {}) {
+      return request(() => `${runPath(id)}/usage`, scope, data => RunUsageListSchema.parse(data));
     },
     browseRuntimeDirs(runtimeId, path) {
       return request(() => `${runtimePath(runtimeId)}/browse-dirs`, { method: "POST", body: { path } },

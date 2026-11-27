@@ -200,7 +200,7 @@ test("normalizes enum and optional values while discarding write-only data", () 
     env: { TOKEN: "secret" }, url: "https://secret.test", headers: { Authorization: "secret" } }))
     .toEqual({ ...mcpView, transport: "unknown" });
   expect(SkillSummarySchema.parse({ ...summary, source_kind: "future" })).toEqual({ ...summaryView, sourceKind: "unknown" });
-  expect(SkillImportResultSchema.parse({ action: "skipped" })).toEqual({ action: "skipped" });
+  expect(SkillImportResultSchema.parse({ action: "skipped", existing_id: "skill" })).toEqual({ action: "skipped", existingId: "skill" });
   expect(SkillImportResultSchema.parse({ action: "future", skill })).toEqual({ action: "unknown", skill: skillView });
   expect(RuntimeSchema.parse({ ...runtime, cli_kind: "another-adapter", daemon_secret_hash: "secret" }))
     .toEqual({ ...runtimeView, cliKind: "another-adapter" });
@@ -214,7 +214,7 @@ test.each([
   [api => api.browseRuntimeDirs("r"), { ...directory, entries: undefined }],
   [api => api.listRuntimeLocalSkills("r"), { candidates: [] }],
   [api => api.generateAgentDraft({ runtimeId: "r", prompt: "Review" }), { ...draft, suggested_skill_ids: undefined }],
-  ...["created", "renamed", "overwritten", "future"].map(action =>
+  ...["created", "renamed", "overwritten", "skipped", "future"].map(action =>
     [(api: ApiClient) => api.importSkillGitHub({ url: summary.source_url }), { action }] as const),
   [api => api.listRuntimes(), { runtimes: [{ ...runtime, online: "yes" }] }],
   [api => api.listAgents(), []],
@@ -244,11 +244,15 @@ test.each([
 test.each([
   [api => api.createSkill({ name: "", description: "Review", content: "# Skill" }), "name"],
   [api => api.createSkill({ name: "review", description: "  ", content: "# Skill" }), "description"],
+  // @ts-expect-error Exercise runtime validation for untyped callers.
   [api => api.createMCPServer({ name: "Docs", transport: "stdio" }), "command"],
+  // @ts-expect-error Exercise runtime validation for untyped callers.
   [api => api.createMCPServer({ name: "Docs", transport: "http" }), "url"],
   [api => api.createAgentPrivateMCP("a", { name: "Docs", transport: "stdio", command: "" }), "command"],
   [api => api.createAgentPrivateMCP("a", { name: "Docs", transport: "http", url: "  " }), "url"],
+  // @ts-expect-error Exercise runtime validation for untyped callers.
   [api => api.createMCPServer({ name: "Docs", transport: "stdio", command: "mcp", url: "https://example.test" }), "url"],
+  // @ts-expect-error Exercise runtime validation for untyped callers.
   [api => api.createAgentPrivateMCP("a", { name: "Docs", transport: "http", url: "https://example.test", args: [] }), "args"],
 ] satisfies Array<[(api: ApiClient) => Promise<unknown>, string]>)("rejects invalid create input before fetch %#", async (call, field) => {
   const fetch = vi.fn<typeof globalThis.fetch>();

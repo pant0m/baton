@@ -1,6 +1,6 @@
 import { normalizeIssueFilters, type IssueListFilters } from "../issues/schema";
 
-import type { RunListFilters } from "../runs/schema";
+import type { IssueRunListFilters, RunListFilters } from "../runs/schema";
 
 const work = <const T extends string>(wsId: string, resource: T) => ["ws", wsId, resource] as const;
 
@@ -31,7 +31,8 @@ export const workPrefixes = {
 
 export const workKeys = {
   runs: (wsId: string, filters: RunListFilters = {}) => [...workPrefixes.runs(wsId), filters] as const,
-  issueRuns: (wsId: string, issueRef: string) => [...workPrefixes.issueRuns(wsId), issueRef] as const,
+  issueRuns: (wsId: string, issueRef: string, filters?: IssueRunListFilters) =>
+    [...workPrefixes.issueRuns(wsId), issueRef, ...(filters ? [filters] : [])] as const,
   run: (wsId: string, id: string) => [...work(wsId, "run"), id] as const,
   runEvents: (wsId: string, id: string) => [...workPrefixes.runEvents(wsId), id] as const,
   runUsage: (wsId: string, id: string) => [...work(wsId, "run-usage"), id] as const,
