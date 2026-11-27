@@ -70,7 +70,7 @@ export type MoveIssueInput = { statusKey: string; beforeId: string | null; after
 export type IssueListFilters = {
   projectId?: string;
   statusKey?: string | readonly string[];
-  assignee?: `member:${string}` | "none";
+  assignee?: "none" | `member:${string}` | `agent:${string}`;
   priority?: Exclude<Priority, "unknown">;
   parentId?: string;
   q?: string;

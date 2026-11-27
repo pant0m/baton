@@ -89,6 +89,7 @@ export interface CreateTokenInput {
 }
 
 export interface ApiClient {
+  getWorkspaceId(): string | null;
   sendCode(email: string): Promise<SendCodeResult>;
   verifyCode(email: string, code: string): Promise<VerifyCodeResult>;
   logout(): Promise<void>;
@@ -124,7 +125,7 @@ export interface ApiClient {
   listRuns(filters?: RunListFilters, scope?: RunReadOptions): Promise<RunList>;
   listIssueRuns(issueRef: string, filters?: IssueRunListFilters, scope?: RunReadOptions): Promise<RunList>;
   getRun(id: string, scope?: RunReadOptions): Promise<Run>;
-  cancelRun(id: string): Promise<Run>;
+  cancelRun(id: string, scope?: Pick<RunReadOptions, "workspaceId">): Promise<Run>;
   listRunEvents(id: string, input?: ListRunEventsInput, scope?: RunReadOptions): Promise<RunEventPage>;
   getRunUsage(id: string, scope?: RunReadOptions): Promise<RunUsageList>;
   browseRuntimeDirs(runtimeId: string, path?: string): Promise<BrowseDirsResponse>;
@@ -190,14 +191,20 @@ const errorWithDetailsSchema = ErrorResponseSchema.extend({
   }),
 });
 
-async function errorFromResponse(response: Response): Promise<ApiError> {
+async function errorFromResponse(response: Response, signal?: AbortSignal): Promise<ApiError> {
   let body: unknown;
   try {
     body = await response.json();
-  } catch {
+  } catch (cause) {
+    preserveAbort(signal, cause);
     body = undefined;
   }
   return responseError(response.status, body, response.headers.get("Retry-After"));
+}
+
+function preserveAbort(signal: AbortSignal | undefined, cause: unknown) {
+  if (cause instanceof DOMException && cause.name === "AbortError") throw cause;
+  signal?.throwIfAborted();
 }
 
 function responseError(status: number, body: unknown, retryAfterValue: string | null): ApiError {
@@ -223,7 +230,7 @@ function responseError(status: number, body: unknown, retryAfterValue: string | 
 }
 
 type RequestPath = string | (() => string);
-type RunReadOptions = { workspaceId?: string; signal?: AbortSignal };
+type RunReadOptions = { workspaceId?: string | null; signal?: AbortSignal };
 type RequestInput = RunReadOptions & { method?: string } & (
   | { body?: unknown; multipart?: never }
   | { body?: never; multipart: () => FormData }
@@ -276,7 +283,9 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
   const fetchImpl = options.fetch ?? globalThis.fetch;
   const baseUrl = options.baseUrl.replace(/\/+$/, "");
 
-  function requestHeaders(method: string, workspaceId = options.getWorkspaceId?.()) {
+  const getWorkspaceId = () => options.getWorkspaceId?.() ?? null;
+
+  function requestHeaders(method: string, workspaceId = getWorkspaceId()) {
     const headers = new Headers();
     if (workspaceId) headers.set("X-Workspace-ID", workspaceId);
     const csrfToken = method === "GET" ? null : options.getCsrfToken?.();
@@ -325,12 +334,13 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
       });
     }
     if (!response.ok) {
-      throw await errorFromResponse(response);
+      throw await errorFromResponse(response, init.signal);
     }
     if (parse) {
       try {
         return parse(await response.json(), response.headers);
       } catch (cause) {
+        preserveAbort(init.signal, cause);
         throw new ApiError("The server returned an invalid success response", {
           status: response.status,
           code: "invalid_response",
@@ -341,6 +351,7 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
   }
 
   return {
+    getWorkspaceId,
     sendCode(email) {
       return request(
         "/api/auth/send-code",
@@ -491,8 +502,8 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
     getRun(id, scope = {}) {
       return request(() => runPath(id), scope, data => RunSchema.parse(data));
     },
-    cancelRun(id) {
-      return request(() => `${runPath(id)}/cancel`, { method: "POST" }, data => RunSchema.parse(data));
+    cancelRun(id, scope = {}) {
+      return request(() => `${runPath(id)}/cancel`, { ...scope, method: "POST" }, data => RunSchema.parse(data));
     },
     listRunEvents(id, { afterSeq, limit } = {}, scope = {}) {
       return request(() => withQuery(`${runPath(id)}/events`, { after_seq: afterSeq, limit }),

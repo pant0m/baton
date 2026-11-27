@@ -1,4 +1,4 @@
-import { queryOptions } from "@tanstack/react-query";
+import { infiniteQueryOptions, queryOptions } from "@tanstack/react-query";
 import type { ApiClient } from "../api/client";
 import { ApiError } from "../api/errors";
 import { workKeys } from "../workspace/work-keys";
@@ -13,6 +13,36 @@ export function issueRunsQueryOptions(api: ApiClient, wsId: string, issueRef: st
     queryFn: () => api.listIssueRuns(issueRef, filters, { workspaceId: wsId }) });
 }
 
+export function issueRunsInfiniteQueryOptions(
+  api: ApiClient, wsId: string, issueRef: string, filters?: Omit<IssueRunListFilters, "cursor">,
+) {
+  return infiniteQueryOptions({
+    queryKey: [...workKeys.issueRuns(wsId, issueRef, filters), "infinite"],
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({ pageParam }) => api.listIssueRuns(issueRef, { ...filters, cursor: pageParam }, { workspaceId: wsId }),
+    getNextPageParam: last => last.nextCursor,
+  });
+}
+
+export function activeIssueRunsQueryOptions(
+  api: ApiClient, wsId: string, issueRef: string, status: "queued" | "claimed" | "running",
+) {
+  return queryOptions({
+    queryKey: [...workKeys.issueRuns(wsId, issueRef, { status }), "all"],
+    async queryFn({ signal }) {
+      const runs = [];
+      let cursor: string | undefined;
+      do {
+        const page = await api.listIssueRuns(issueRef, { status, cursor }, { workspaceId: wsId, signal });
+        signal.throwIfAborted();
+        runs.push(...page.runs);
+        cursor = page.nextCursor;
+      } while (cursor !== undefined);
+      return runs;
+    },
+  });
+}
+
 export function runQueryOptions(api: ApiClient, wsId: string, id: string) {
   return queryOptions({ queryKey: workKeys.run(wsId, id), queryFn: () => api.getRun(id, { workspaceId: wsId }) });
 }
@@ -21,10 +51,10 @@ export function runUsageQueryOptions(api: ApiClient, wsId: string, id: string) {
   return queryOptions({ queryKey: workKeys.runUsage(wsId, id), queryFn: () => api.getRunUsage(id, { workspaceId: wsId }) });
 }
 
-export async function drainRunEvents(
-  api: Pick<ApiClient, "listRunEvents">, runId: string, afterSeq = 0, signal?: AbortSignal, workspaceId?: string,
-): Promise<RunEventPage> {
-  const events: RunEvent[] = [];
+async function* readRunEventPages(
+  api: Pick<ApiClient, "listRunEvents">, runId: string, afterSeq: number, signal: AbortSignal | undefined,
+  workspaceId: string | null,
+) {
   for (;;) {
     signal?.throwIfAborted();
     const page = await api.listRunEvents(runId, { afterSeq }, { signal, workspaceId });
@@ -37,10 +67,23 @@ export async function drainRunEvents(
         status: 200, code: "invalid_response",
       });
     }
+    yield page;
+    afterSeq = page.nextAfterSeq;
+    if (!page.hasMore) return;
+  }
+}
+
+export async function drainRunEvents(
+  api: Pick<ApiClient, "listRunEvents"> & Partial<Pick<ApiClient, "getWorkspaceId">>,
+  runId: string, afterSeq = 0, signal?: AbortSignal, workspaceId = api.getWorkspaceId?.() ?? null,
+): Promise<RunEventPage> {
+  const events: RunEvent[] = [];
+  for await (const page of readRunEventPages(api, runId, afterSeq, signal, workspaceId)) {
+    signal?.throwIfAborted();
     events.push(...page.events);
     afterSeq = page.nextAfterSeq;
-    if (!page.hasMore) return { events, hasMore: false, nextAfterSeq: afterSeq };
   }
+  return { events, hasMore: false, nextAfterSeq: afterSeq };
 }
 
 export function runEventsQueryOptions(api: ApiClient, wsId: string, id: string) {
@@ -48,11 +91,13 @@ export function runEventsQueryOptions(api: ApiClient, wsId: string, id: string) 
   return queryOptions({
     queryKey,
     async queryFn({ client, signal }) {
-      const previous = client.getQueryData<RunEventPage>(queryKey);
-      const page = await drainRunEvents(api, id, previous?.nextAfterSeq, signal, wsId);
-      return previous && page.events.length === 0
-        ? previous
-        : { ...page, events: [...(previous?.events ?? []), ...page.events] };
+      let merged = client.getQueryData<RunEventPage>(queryKey) ?? { events: [], hasMore: false, nextAfterSeq: 0 };
+      for await (const page of readRunEventPages(api, id, merged.nextAfterSeq, signal, wsId)) {
+        signal.throwIfAborted();
+        merged = { ...page, events: page.events.length ? [...merged.events, ...page.events] : merged.events };
+        if (page.hasMore) client.setQueryData(queryKey, merged);
+      }
+      return merged;
     },
   });
 }

@@ -46,9 +46,8 @@ export function matchesIssue(issue: Issue, filters: ReturnType<typeof listFilter
   if (filters.projectId !== undefined && filters.projectId !== (issue.projectId ?? "none")) return false;
   if (filters.parentId !== undefined && filters.parentId !== issue.parentId) return false;
   if (filters.priority !== undefined && filters.priority !== issue.priority) return false;
-  if (filters.assignee === "none" && issue.assignee !== null) return false;
-  if (filters.assignee?.startsWith("member:") &&
-    (issue.assignee?.type !== "member" || filters.assignee !== `member:${issue.assignee.id}`)) return false;
+  if (filters.assignee !== undefined &&
+    filters.assignee !== (issue.assignee ? `${issue.assignee.type}:${issue.assignee.id}` : "none")) return false;
   return !filters.q || issue.title.toLowerCase().includes(filters.q.toLowerCase());
 }
 

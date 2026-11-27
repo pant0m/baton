@@ -1,7 +1,7 @@
-import { MutationObserver, QueryClient } from "@tanstack/react-query";
+import { MutationObserver, QueryClient, QueryObserver, onlineManager } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import {
-  RunSchema, RunStatusSchema, createApiClient, drainRunEvents,
+  activeIssueRunsQueryOptions, RunSchema, RunStatusSchema, createApiClient, drainRunEvents,
   issueRunsQueryOptions, runEventsQueryOptions, runQueryOptions, runUsageQueryOptions, runsQueryOptions,
   useCancelRunMutation, workKeys, type ApiClient,
 } from "../index";
@@ -45,7 +45,10 @@ vi.mock("@tanstack/react-query", async importOriginal => ({
 beforeEach(() => {
   client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, retry: false } } });
 });
-afterEach(() => client.clear());
+afterEach(() => {
+  client.clear();
+  onlineManager.setOnline(true);
+});
 
 test.each(["queued", "claimed", "running", "completed", "failed", "cancelled"])("parses status %s", status => {
   expect(RunStatusSchema.parse(status)).toBe(status);
@@ -165,6 +168,23 @@ test("uses the issue history cursor on the encoded identifier route", async () =
   ]);
 });
 
+test("active-run queries follow every status cursor within the originating workspace", async () => {
+  let workspace = "A";
+  const fetch = vi.fn<typeof globalThis.fetch>()
+    .mockImplementationOnce(async () => {
+      workspace = "B";
+      return Response.json({ runs: [run], next_cursor: "second" });
+    })
+    .mockResolvedValueOnce(Response.json({ runs: [{ ...run, id: "second" }], next_cursor: null }));
+  const api = createApiClient({ baseUrl: "", fetch, getWorkspaceId: () => workspace });
+  const results = await client.fetchQuery(activeIssueRunsQueryOptions(api, "A", "issue", "queued"));
+  expect(results.map(item => item.id)).toEqual([id, "second"]);
+  expect(fetch.mock.calls.map(([url, init]) => [url, new Headers(init?.headers).get("X-Workspace-ID")])).toEqual([
+    ["/api/issues/issue/runs?status=queued", "A"],
+    ["/api/issues/issue/runs?status=queued&cursor=second", "A"],
+  ]);
+});
+
 test("aborts a drain during a final fetch even if fetch ignores its signal", async () => {
   const controller = new AbortController();
   let finish!: (value: Response) => void;
@@ -179,6 +199,80 @@ test("aborts a drain during a final fetch even if fetch ignores its signal", asy
   finish(Response.json({ events: [event(2)], has_more: false, next_after_seq: 2 }));
   await expect(pending).rejects.toMatchObject({ name: "AbortError" });
   expect(fetch).toHaveBeenCalledTimes(2);
+});
+
+test("a direct drain keeps the workspace header it started with", async () => {
+  let active = "A";
+  const fetch = vi.fn<typeof globalThis.fetch>()
+    .mockImplementationOnce(async () => {
+      active = "B";
+      return Response.json({ events: [event(1)], has_more: true, next_after_seq: 1 });
+    })
+    .mockResolvedValueOnce(Response.json({ events: [event(2)], has_more: false, next_after_seq: 2 }));
+  const api = createApiClient({ baseUrl: "", fetch, getWorkspaceId: () => active });
+  await drainRunEvents(api, id);
+  expect(fetch.mock.calls.map(([, init]) => new Headers(init?.headers).get("X-Workspace-ID"))).toEqual(["A", "A"]);
+});
+
+test.each([200, 500])("preserves aborts while reading an HTTP %s response body", async status => {
+  const controller = new AbortController();
+  let read!: () => void;
+  const reading = new Promise<void>(resolve => { read = resolve; });
+  const response = new Response(new ReadableStream({
+    pull(stream) {
+      controller.signal.addEventListener("abort", () => stream.error(controller.signal.reason), { once: true });
+      read();
+    },
+  }, { highWaterMark: 0 }), { status });
+  const api = createApiClient({ baseUrl: "", fetch: vi.fn().mockResolvedValue(response) });
+  const pending = drainRunEvents(api, id, 0, controller.signal, ws);
+  await reading;
+  controller.abort();
+  await expect(pending).rejects.toBe(controller.signal.reason);
+});
+
+test("observers get a contiguous first page while the next event page is pending", async () => {
+  let finish!: (response: Response) => void;
+  const fetch = vi.fn<typeof globalThis.fetch>()
+    .mockResolvedValueOnce(Response.json({ events: [event(1)], has_more: true, next_after_seq: 1 }))
+    .mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+  const api = createApiClient({ baseUrl: "", fetch });
+  const observer = new QueryObserver(client, runEventsQueryOptions(api, ws, id));
+  const update = vi.fn();
+  const unsubscribe = observer.subscribe(update);
+  try {
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
+    expect(update).toHaveBeenCalledWith(expect.objectContaining({
+      data: { events: [eventView(1)], hasMore: true, nextAfterSeq: 1 },
+    }));
+    finish(Response.json({ events: [event(2)], has_more: false, next_after_seq: 2 }));
+    await vi.waitFor(() => expect(observer.getCurrentResult().data?.events).toEqual([eventView(1), eventView(2)]));
+  } finally {
+    unsubscribe();
+  }
+});
+
+test("an offline cancellation resumes in its originating workspace", async () => {
+  let active = "A";
+  onlineManager.setOnline(false);
+  const fetch = vi.fn<typeof globalThis.fetch>()
+    .mockResolvedValue(Response.json({ ...run, workspace_id: "A", status: "cancelled" }));
+  const api = createApiClient({ baseUrl: "", fetch, getWorkspaceId: () => active });
+  client.setQueryData(workKeys.runs("A"), "before");
+  client.setQueryData(workKeys.runs("B"), "before");
+  const stopping = useCancelRunMutation(api, active).mutateAsync(id);
+  await vi.waitFor(() => expect(client.getMutationCache().getAll()[0]?.state.isPaused).toBe(true));
+  expect(fetch).not.toHaveBeenCalled();
+  active = "B";
+  onlineManager.setOnline(true);
+  await client.resumePausedMutations();
+  await stopping;
+  expect(fetch).toHaveBeenCalledTimes(1);
+  const [, init] = fetch.mock.calls[0] ?? [];
+  expect(init?.method).toBe("POST");
+  expect(new Headers(init?.headers).get("X-Workspace-ID")).toBe("A");
+  expect(client.getQueryState(workKeys.runs("A"))?.isInvalidated).toBe(true);
+  expect(client.getQueryState(workKeys.runs("B"))?.isInvalidated).toBe(false);
 });
 
 test("drains multiple pages from the supplied cursor and keeps sequence order", async () => {
@@ -241,7 +335,7 @@ test("cancellation replaces a pending run read and invalidates workspace run lis
   await expect(useCancelRunMutation(api, ws).mutateAsync(id)).resolves.toBe(cancelled);
   finishInitial(RunSchema.parse(run));
   await expect(pending).resolves.toBe(cancelled);
-  expect(api.cancelRun).toHaveBeenCalledWith(id);
+  expect(api.cancelRun).toHaveBeenCalledWith(id, { workspaceId: ws });
   expect(api.getRun).toHaveBeenCalledTimes(2);
   for (const key of lists) expect(client.getQueryState(key)?.isInvalidated).toBe(true);
   for (const key of untouched) expect(client.getQueryState(key)?.isInvalidated).toBe(false);

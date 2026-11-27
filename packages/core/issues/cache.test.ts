@@ -81,6 +81,33 @@ test("work keys are scoped and the builders forward the opaque cursor", async ()
   expect(workKeys.issueChildren(ws, "card")).toEqual(["ws", ws, "issue-children", "card"]);
 });
 
+test("agent filters serialize and match both actor type and ID in optimistic board moves", async () => {
+  const { api, fetch } = apiWithFetch();
+  const agentOnly = workKeys.issues(ws, { statusKey: "review", assignee: "agent:same" });
+  const memberOnly = workKeys.issues(ws, { statusKey: "review", assignee: "member:same" });
+  const unassigned = workKeys.issues(ws, { statusKey: "review", assignee: "none" });
+  const wrongAgent = workKeys.issues(ws, { statusKey: "review", assignee: "agent:other" });
+  const agent = { ...card, assignee: { type: "agent", id: "same" } } satisfies Issue;
+  const member = { ...first, assignee: { type: "member", id: "same" } } satisfies Issue;
+  client.setQueryData(workKeys.issues(ws, { statusKey: "todo" }), pages([agent]));
+  client.setQueryData(memberOnly, pages([member]));
+  client.setQueryData(unassigned, pages([second]));
+  client.setQueryData(wrongAgent, pages([]));
+  fetch.mockResolvedValueOnce(Response.json({ issues: [], next_cursor: null }));
+  await client.fetchInfiniteQuery(boardColumnQueryOptions(api, ws, "review", { assignee: "agent:same" }));
+  expect(new URL(String(fetch.mock.calls[0]?.[0])).searchParams.get("assignee")).toBe("agent:same");
+
+  fetch.mockImplementationOnce(async () => {
+    expect(ids(agentOnly)).toEqual([["card"]]);
+    expect(ids(memberOnly)).toEqual([["first"]]);
+    expect(ids(unassigned)).toEqual([["second"]]);
+    expect(ids(wrongAgent)).toEqual([[]]);
+    return Response.json({ ...row("card", "review"), assignee: agent.assignee, rebalanced: false });
+  });
+  await useMoveIssueMutation(api, ws).mutateAsync({ id: agent.id, input: { statusKey: "review", beforeId: null, afterId: null } });
+  expect(ids(agentOnly)).toEqual([["card"]]);
+});
+
 test("cross-column move is immediate across loaded pages and rolls back on 409", async () => {
   const { api, fetch } = apiWithFetch();
   client.setQueryData(source(), pages([card]));
