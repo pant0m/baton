@@ -1,5 +1,7 @@
 -- name: ListProjects :many
-SELECT * FROM projects WHERE workspace_id = $1
+SELECT id, workspace_id, name, icon, status, priority, lead_type, lead_id,
+    start_date, target_date, workflow_id, creator_type, creator_id, created_at, updated_at
+FROM projects WHERE workspace_id = $1
 ORDER BY created_at DESC, id LIMIT @page_size;
 
 -- name: GetProject :one

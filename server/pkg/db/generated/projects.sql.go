@@ -271,7 +271,9 @@ func (q *Queries) ListProjectResources(ctx context.Context, arg ListProjectResou
 }
 
 const listProjects = `-- name: ListProjects :many
-SELECT id, workspace_id, name, icon, description, status, priority, lead_type, lead_id, start_date, target_date, workflow_id, creator_type, creator_id, created_at, updated_at FROM projects WHERE workspace_id = $1
+SELECT id, workspace_id, name, icon, status, priority, lead_type, lead_id,
+    start_date, target_date, workflow_id, creator_type, creator_id, created_at, updated_at
+FROM projects WHERE workspace_id = $1
 ORDER BY created_at DESC, id LIMIT $2
 `
 
@@ -280,21 +282,38 @@ type ListProjectsParams struct {
 	PageSize    int32     `json:"page_size"`
 }
 
-func (q *Queries) ListProjects(ctx context.Context, arg ListProjectsParams) ([]Project, error) {
+type ListProjectsRow struct {
+	ID          uuid.UUID   `json:"id"`
+	WorkspaceID uuid.UUID   `json:"workspace_id"`
+	Name        string      `json:"name"`
+	Icon        string      `json:"icon"`
+	Status      string      `json:"status"`
+	Priority    string      `json:"priority"`
+	LeadType    pgtype.Text `json:"lead_type"`
+	LeadID      pgtype.UUID `json:"lead_id"`
+	StartDate   pgtype.Date `json:"start_date"`
+	TargetDate  pgtype.Date `json:"target_date"`
+	WorkflowID  pgtype.UUID `json:"workflow_id"`
+	CreatorType string      `json:"creator_type"`
+	CreatorID   uuid.UUID   `json:"creator_id"`
+	CreatedAt   time.Time   `json:"created_at"`
+	UpdatedAt   time.Time   `json:"updated_at"`
+}
+
+func (q *Queries) ListProjects(ctx context.Context, arg ListProjectsParams) ([]ListProjectsRow, error) {
 	rows, err := q.db.Query(ctx, listProjects, arg.WorkspaceID, arg.PageSize)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []Project{}
+	items := []ListProjectsRow{}
 	for rows.Next() {
-		var i Project
+		var i ListProjectsRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.WorkspaceID,
 			&i.Name,
 			&i.Icon,
-			&i.Description,
 			&i.Status,
 			&i.Priority,
 			&i.LeadType,

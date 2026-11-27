@@ -181,12 +181,13 @@ func (s *AttachmentService) Delete(ctx context.Context, wsID, id uuid.UUID, acto
 		q := s.queries.WithTx(tx)
 		var before db.Issue
 		if description {
-			before, err = q.LockIssueForWrite(ctx, db.LockIssueForWriteParams{WorkspaceID: wsID, ID: initial.IssueID.Bytes})
-			if errors.Is(err, pgx.ErrNoRows) {
+			var lockErr error
+			before, lockErr = q.LockIssueForWrite(ctx, db.LockIssueForWriteParams{WorkspaceID: wsID, ID: initial.IssueID.Bytes})
+			if errors.Is(lockErr, pgx.ErrNoRows) {
 				return ErrAttachmentNotFound
 			}
-			if err != nil {
-				return fmt.Errorf("lock issue for attachment deletion: %w", err)
+			if lockErr != nil {
+				return fmt.Errorf("lock issue for attachment deletion: %w", lockErr)
 			}
 		}
 		rows, err := lockAttachments(ctx, q, wsID, []uuid.UUID{id}, pgtype.UUID{})

@@ -43,12 +43,13 @@ func TestJSONRejectClosesBodyBeforeClearingDeadline(t *testing.T) {
 			r := httptest.NewRequest("POST", "/api/auth/send-code", nil)
 			r.Header.Set("Content-Type", tc.contentType)
 			closed := false
+			beforeRequest := time.Now()
 			r.Body = jsonDeadlineBody{
 				read: tc.read,
 				close: func() error {
 					closed = true
-					if w.deadline.IsZero() || w.deadline.After(time.Now()) {
-						t.Error("invalid body must close with an expired read deadline")
+					if w.deadline.IsZero() || !w.deadline.Before(beforeRequest) {
+						t.Error("invalid body must close with a read deadline from before the request")
 					}
 					return nil
 				},

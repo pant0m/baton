@@ -62,7 +62,7 @@ func (h *Handler) decodeJSONLimit(w http.ResponseWriter, r *http.Request, dst an
 func rejectJSONBody(w http.ResponseWriter, r *http.Request, controller *http.ResponseController) {
 	w.Header().Set("Connection", "close")
 	// Close under an expired deadline so net/http cannot drain unread bytes later.
-	if controller.SetReadDeadline(time.Now()) == nil {
+	if controller.SetReadDeadline(time.Unix(1, 0)) == nil {
 		_ = r.Body.Close()
 	}
 }

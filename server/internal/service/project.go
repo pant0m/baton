@@ -30,6 +30,12 @@ type Project struct {
 	Progress            ProjectProgress
 }
 
+type ProjectListItem struct {
+	db.ListProjectsRow
+	EffectiveWorkflowID uuid.UUID
+	Progress            ProjectProgress
+}
+
 type ProjectProgress struct {
 	Done, Total, Cancelled, Percent int64
 }
@@ -63,7 +69,7 @@ func NewProjectService(pool *pgxpool.Pool, queries *db.Queries, now func() time.
 
 const projectListLimit = 500
 
-func (s *ProjectService) List(ctx context.Context, wsID uuid.UUID) ([]Project, bool, error) {
+func (s *ProjectService) List(ctx context.Context, wsID uuid.UUID) ([]ProjectListItem, bool, error) {
 	rows, err := s.queries.ListProjects(ctx, db.ListProjectsParams{WorkspaceID: wsID, PageSize: projectListLimit + 1})
 	if err != nil {
 		return nil, false, fmt.Errorf("list projects: %w", err)
@@ -72,7 +78,7 @@ func (s *ProjectService) List(ctx context.Context, wsID uuid.UUID) ([]Project, b
 	if truncated {
 		rows = rows[:projectListLimit]
 	}
-	out := make([]Project, 0, len(rows))
+	out := make([]ProjectListItem, 0, len(rows))
 	ids := make([]uuid.UUID, 0, len(rows))
 	for _, row := range rows {
 		ids = append(ids, row.ID)
@@ -93,7 +99,7 @@ func (s *ProjectService) List(ctx context.Context, wsID uuid.UUID) ([]Project, b
 			}
 			id = defaultID
 		}
-		out = append(out, Project{Project: row, EffectiveWorkflowID: id, Progress: progress[row.ID]})
+		out = append(out, ProjectListItem{ListProjectsRow: row, EffectiveWorkflowID: id, Progress: progress[row.ID]})
 	}
 	return out, truncated, nil
 }

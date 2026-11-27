@@ -63,10 +63,20 @@ type projectResourceResponse struct {
 }
 
 func toProjectResponse(row service.Project) projectResponse {
-	return projectResponse{projectListItem: toProjectListItem(row), Description: row.Description}
+	item := toProjectListItem(service.ProjectListItem{
+		ListProjectsRow: db.ListProjectsRow{
+			ID: row.ID, WorkspaceID: row.WorkspaceID, Name: row.Name, Icon: row.Icon,
+			Status: row.Status, Priority: row.Priority, LeadType: row.LeadType, LeadID: row.LeadID,
+			StartDate: row.StartDate, TargetDate: row.TargetDate, WorkflowID: row.WorkflowID,
+			CreatorType: row.CreatorType, CreatorID: row.CreatorID, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
+		},
+		EffectiveWorkflowID: row.EffectiveWorkflowID,
+		Progress:            row.Progress,
+	})
+	return projectResponse{projectListItem: item, Description: row.Description}
 }
 
-func toProjectListItem(row service.Project) projectListItem {
+func toProjectListItem(row service.ProjectListItem) projectListItem {
 	out := projectListItem{
 		ID: row.ID, Name: row.Name, Icon: row.Icon, Status: row.Status, Priority: row.Priority,
 		StartDate: projectDateString(row.StartDate), TargetDate: projectDateString(row.TargetDate),
