@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
+	"os"
 	"os/exec"
 	"strings"
 	"sync"
@@ -27,7 +27,6 @@ var (
 	errSessionNotReady             = errors.New("Pi RPC session is not ready for steering")
 	errSessionSettled              = errors.New("Pi RPC session has already settled")
 	errSessionCancelled            = errors.New("Pi RPC session was cancelled")
-	errStdinClosed                 = errors.New("Pi RPC stdin is closed")
 	errProcessExitedBeforeSteerAck = errors.New("Pi RPC process exited before acknowledging steer")
 )
 
@@ -64,7 +63,14 @@ type extensionUIRequest struct {
 }
 
 type pendingRPC struct {
-	ch chan rpcResponse
+	steer bool
+	ch    chan rpcResult
+}
+
+type rpcResult struct {
+	response rpcResponse
+	outcome  agent.SteerOutcome
+	err      error
 }
 
 type rpcSession struct {
@@ -79,10 +85,10 @@ type rpcSession struct {
 	stdoutDone chan struct{}
 	cancelOnce sync.Once
 
-	// Lock order: writeMu BEFORE mu (never acquire writeMu while holding mu).
-	writeMu     sync.Mutex
-	stdin       io.WriteCloser
-	stdinClosed bool
+	// Acquire writeSlot before mu when both are needed.
+	writeSlot chan struct{}
+	stdin     *os.File
+	stdinOnce sync.Once
 
 	mu             sync.Mutex
 	phase          rpcPhase
@@ -124,21 +130,12 @@ func (s *rpcSession) Cancel() {
 		s.markReady()
 
 		go func() {
-			done := make(chan struct{})
-			go func() {
-				defer close(done)
-				s.writeCancelCommandsAndCloseStdin()
-			}()
-			timer := time.NewTimer(rpcCancelGracePeriod)
-			defer timer.Stop()
+			ctx, cancel := context.WithTimeout(s.ctx, rpcCancelGracePeriod)
+			defer cancel()
+			s.writeCancelCommandsAndCloseStdin(ctx)
 			select {
 			case <-s.exited:
-			case <-done:
-				select {
-				case <-s.exited:
-				case <-timer.C:
-				}
-			case <-timer.C:
+			case <-ctx.Done():
 			}
 			s.cancel()
 		}()
@@ -156,7 +153,7 @@ func (s *rpcSession) Steer(ctx context.Context, inputID, message string) (agent.
 		return agent.SteerFailed, err
 	}
 
-	waiter := &pendingRPC{ch: make(chan rpcResponse, 1)}
+	waiter := &pendingRPC{steer: true, ch: make(chan rpcResult, 1)}
 	s.mu.Lock()
 	switch {
 	case s.userCancelled:
@@ -175,35 +172,32 @@ func (s *rpcSession) Steer(ctx context.Context, inputID, message string) (agent.
 	s.pending[inputID] = waiter
 	s.inFlightSteers++
 	s.mu.Unlock()
+	defer s.finishSteer(inputID)
 
 	written, err := s.writeSteerCommand(ctx, inputID, message)
 	if err != nil {
-		s.finishSteerAbort(inputID)
 		if written == 0 {
 			return agent.SteerFailed, err
 		}
 		return agent.SteerUncertain, err
 	}
 
+	var waitErr error
 	select {
-	case resp := <-waiter.ch:
-		return s.finishSteerResponse(inputID, resp)
+	case result := <-waiter.ch:
+		return result.outcome, result.err
 	case <-s.stdoutDone:
-		select {
-		case resp := <-waiter.ch:
-			return s.finishSteerResponse(inputID, resp)
-		default:
-			s.finishSteerAbort(inputID)
-			return agent.SteerUncertain, errProcessExitedBeforeSteerAck
-		}
+		waitErr = errProcessExitedBeforeSteerAck
 	case <-ctx.Done():
-		select {
-		case resp := <-waiter.ch:
-			return s.finishSteerResponse(inputID, resp)
-		default:
-			s.finishSteerAbort(inputID)
-			return agent.SteerUncertain, ctx.Err()
-		}
+		waitErr = ctx.Err()
+	case <-s.ctx.Done():
+		waitErr = s.ctx.Err()
+	}
+	select {
+	case result := <-waiter.ch:
+		return result.outcome, result.err
+	default:
+		return agent.SteerUncertain, waitErr
 	}
 }
 
@@ -222,17 +216,10 @@ func (s *rpcSession) writeSteerCommand(ctx context.Context, inputID, message str
 	}
 	data = append(data, '\n')
 
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
-	if err := ctx.Err(); err != nil {
+	if err := s.lockWriter(ctx); err != nil {
 		return 0, err
 	}
-	if err := s.ctx.Err(); err != nil {
-		return 0, err
-	}
-	if s.stdinClosed {
-		return 0, errSessionSettled
-	}
+	defer s.unlockWriter()
 	s.mu.Lock()
 	var stateErr error
 	switch {
@@ -245,31 +232,15 @@ func (s *rpcSession) writeSteerCommand(ctx context.Context, inputID, message str
 	if stateErr != nil {
 		return 0, stateErr
 	}
-	n, err := s.stdin.Write(data)
+	n, err := s.writeFrame(ctx, data)
 	if err != nil {
-		return n, fmt.Errorf("write steer command: %s", s.redactor.RedactString(err.Error()))
+		return n, fmt.Errorf("write steer command: %w", err)
 	}
 	return n, nil
 }
 
-func (s *rpcSession) finishSteerResponse(inputID string, resp rpcResponse) (agent.SteerOutcome, error) {
-	var data rpcPromptData
-	if len(resp.Data) > 0 {
-		_ = json.Unmarshal(resp.Data, &data)
-	}
-	s.mu.Lock()
-	delete(s.pending, inputID)
-	s.inFlightSteers--
-	settledPending := s.settledPending
-	shouldClose := false
-	if settledPending && s.inFlightSteers == 0 && s.phase == rpcRunning {
-		s.phase = rpcSettling
-		shouldClose = true
-	}
-	s.mu.Unlock()
-	if shouldClose {
-		s.closeStdin()
-	}
+// Called by the stdout handler with mu held, before the next event can change the phase.
+func (s *rpcSession) classifySteerResponse(resp rpcResponse) (agent.SteerOutcome, error) {
 	if !resp.Success {
 		msg := strings.TrimSpace(s.redactor.RedactString(resp.Error))
 		if msg == "" {
@@ -277,13 +248,23 @@ func (s *rpcSession) finishSteerResponse(inputID string, resp rpcResponse) (agen
 		}
 		return agent.SteerFailed, errors.New(msg)
 	}
-	if settledPending && data.Disposition != "handled" {
-		return agent.SteerUncertain, errSessionSettled
+	var data rpcPromptData
+	if json.Unmarshal(resp.Data, &data) == nil {
+		switch data.Disposition {
+		case "handled":
+			return agent.SteerDelivered, nil
+		case "queued":
+			if s.settledPending {
+				// Pi can acknowledge queueing even after the turn is idle.
+				return agent.SteerUncertain, errSessionSettled
+			}
+			return agent.SteerDelivered, nil
+		}
 	}
-	return agent.SteerDelivered, nil
+	return agent.SteerUncertain, fmt.Errorf("Pi steer returned unexpected disposition %q", s.redactor.RedactString(data.Disposition))
 }
 
-func (s *rpcSession) finishSteerAbort(inputID string) {
+func (s *rpcSession) finishSteer(inputID string) {
 	s.mu.Lock()
 	delete(s.pending, inputID)
 	s.inFlightSteers--
@@ -308,26 +289,64 @@ func (s *rpcSession) isUserCancelled() bool {
 	return s.userCancelled
 }
 
-func (s *rpcSession) closeStdin() {
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
-	if s.stdinClosed {
-		return
+func (s *rpcSession) lockWriter(ctx context.Context) error {
+	select {
+	case s.writeSlot <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-s.ctx.Done():
+		return s.ctx.Err()
 	}
-	s.stdinClosed = true
-	_ = s.stdin.Close()
 }
 
-func (s *rpcSession) writeCancelCommandsAndCloseStdin() {
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
-	if s.stdinClosed {
+func (s *rpcSession) unlockWriter() {
+	<-s.writeSlot
+}
+
+func (s *rpcSession) closeStdin() {
+	s.stdinOnce.Do(func() { _ = s.stdin.Close() })
+}
+
+// The writer slot keeps deadline changes and partial-frame cleanup local to this write.
+func (s *rpcSession) writeFrame(ctx context.Context, data []byte) (int, error) {
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
+	if err := s.ctx.Err(); err != nil {
+		return 0, err
+	}
+	interrupted := make(chan struct{})
+	stop := context.AfterFunc(ctx, func() {
+		if err := s.stdin.SetWriteDeadline(time.Now()); err != nil {
+			s.transitionToSettling()
+		}
+		close(interrupted)
+	})
+	n, err := s.stdin.Write(data)
+	if !stop() {
+		<-interrupted
+		_ = s.stdin.SetWriteDeadline(time.Time{})
+	}
+	if n > 0 && n < len(data) {
+		s.transitionToSettling()
+	}
+	if err != nil && ctx.Err() != nil {
+		return n, ctx.Err()
+	}
+	return n, err
+}
+
+func (s *rpcSession) writeCancelCommandsAndCloseStdin(ctx context.Context) {
+	defer s.closeStdin()
+	if err := s.lockWriter(ctx); err != nil {
 		return
 	}
-	_, _ = s.stdin.Write([]byte(`{"id":"` + rpcCancelClearID + `","type":"clear_queue"}` + "\n"))
-	_, _ = s.stdin.Write([]byte(`{"id":"` + rpcCancelAbortID + `","type":"abort"}` + "\n"))
-	s.stdinClosed = true
-	_ = s.stdin.Close()
+	defer s.unlockWriter()
+	if _, err := s.writeFrame(ctx, []byte(`{"id":"`+rpcCancelClearID+`","type":"clear_queue"}`+"\n")); err != nil {
+		return
+	}
+	_, _ = s.writeFrame(ctx, []byte(`{"id":"`+rpcCancelAbortID+`","type":"abort"}`+"\n"))
 }
 
 func (s *rpcSession) writeCommand(cmd any) error {
@@ -335,18 +354,16 @@ func (s *rpcSession) writeCommand(cmd any) error {
 	if err != nil {
 		return err
 	}
-	data = append(data, '\n')
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
-	if s.stdinClosed {
-		return errStdinClosed
+	if err := s.lockWriter(s.ctx); err != nil {
+		return err
 	}
-	_, err = s.stdin.Write(data)
+	defer s.unlockWriter()
+	_, err = s.writeFrame(s.ctx, append(data, '\n'))
 	return err
 }
 
 func (s *rpcSession) sendExtensionUICancel(id string) {
-	data, err := json.Marshal(struct {
+	_ = s.writeCommand(struct {
 		Type      string `json:"type"`
 		ID        string `json:"id"`
 		Cancelled bool   `json:"cancelled"`
@@ -355,16 +372,6 @@ func (s *rpcSession) sendExtensionUICancel(id string) {
 		ID:        id,
 		Cancelled: true,
 	})
-	if err != nil {
-		return
-	}
-	data = append(data, '\n')
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
-	if s.stdinClosed {
-		return
-	}
-	_, _ = s.stdin.Write(data)
 }
 
 func isDialogExtensionUIMethod(method string) bool {
@@ -377,7 +384,7 @@ func isDialogExtensionUIMethod(method string) bool {
 }
 
 func (s *rpcSession) registerPending(id string) *pendingRPC {
-	waiter := &pendingRPC{ch: make(chan rpcResponse, 1)}
+	waiter := &pendingRPC{ch: make(chan rpcResult, 1)}
 	s.mu.Lock()
 	s.pending[id] = waiter
 	s.mu.Unlock()
@@ -392,23 +399,21 @@ func (s *rpcSession) clearPending(id string) {
 
 func (s *rpcSession) callInitCommand(id string, cmd any) (rpcResponse, bool, error) {
 	waiter := s.registerPending(id)
+	defer s.clearPending(id)
 	if err := s.writeCommand(cmd); err != nil {
-		s.clearPending(id)
 		return rpcResponse{}, false, err
 	}
 	select {
-	case resp := <-waiter.ch:
-		return resp, true, nil
+	case result := <-waiter.ch:
+		return result.response, true, nil
 	case <-s.stdoutDone:
 		select {
-		case resp := <-waiter.ch:
-			return resp, true, nil
+		case result := <-waiter.ch:
+			return result.response, true, nil
 		default:
-			s.clearPending(id)
 			return rpcResponse{}, false, nil
 		}
 	case <-s.ctx.Done():
-		s.clearPending(id)
 		return rpcResponse{}, false, s.ctx.Err()
 	}
 }
@@ -516,9 +521,7 @@ func (s *rpcSession) transitionToSettling() {
 }
 
 func (s *rpcSession) markClosed() {
-	s.writeMu.Lock()
-	s.stdinClosed = true
-	s.writeMu.Unlock()
+	s.closeStdin()
 
 	s.mu.Lock()
 	s.phase = rpcClosed
@@ -551,6 +554,7 @@ func startRPCProcess(ctx context.Context, binary string, args, env []string, wor
 		ready:      make(chan struct{}),
 		exited:     make(chan struct{}),
 		stdoutDone: make(chan struct{}),
+		writeSlot:  make(chan struct{}, 1),
 		phase:      rpcStarting,
 		pending:    make(map[string]*pendingRPC),
 	}
@@ -567,12 +571,14 @@ func startRPCProcess(ctx context.Context, binary string, args, env []string, wor
 			return
 		}
 		rs.mu.Lock()
-		waiter := rs.pending[resp.ID]
-		delete(rs.pending, resp.ID)
-		rs.mu.Unlock()
-		if waiter != nil {
+		defer rs.mu.Unlock()
+		if waiter := rs.pending[resp.ID]; waiter != nil {
+			result := rpcResult{response: resp}
+			if waiter.steer {
+				result.outcome, result.err = rs.classifySteerResponse(resp)
+			}
 			select {
-			case waiter.ch <- resp:
+			case waiter.ch <- result:
 			default:
 			}
 		}
@@ -581,11 +587,6 @@ func startRPCProcess(ctx context.Context, binary string, args, env []string, wor
 		if req.ID != "" && isDialogExtensionUIMethod(req.Method) {
 			go rs.sendExtensionUICancel(req.ID)
 		}
-	}
-	stdout.onAgentStart = func() {
-		rs.mu.Lock()
-		rs.settledPending = false
-		rs.mu.Unlock()
 	}
 	stdout.onAgentSettled = func() {
 		shouldClose := false
@@ -614,18 +615,20 @@ func startRPCProcess(ctx context.Context, binary string, args, env []string, wor
 	cmd.WaitDelay = 4 * time.Second
 	configureProcess(cmd)
 
-	stdin, err := cmd.StdinPipe()
+	childStdin, stdin, err := os.Pipe()
 	if err != nil {
 		cancel()
 		cleanup()
 		return nil, errors.New(redactor.RedactString(err.Error()))
 	}
 	rs.stdin = stdin
+	cmd.Stdin = childStdin
 
 	err = ctx.Err()
 	if err == nil {
 		err = cmd.Start()
 	}
+	_ = childStdin.Close()
 	if err != nil {
 		_ = stdin.Close()
 		cancel()
@@ -633,6 +636,7 @@ func startRPCProcess(ctx context.Context, binary string, args, env []string, wor
 		return nil, errors.New(redactor.RedactString(err.Error()))
 	}
 
+	stopStdinClose := context.AfterFunc(ctx, rs.closeStdin)
 	terminated := make(chan struct{})
 	go func() {
 		defer close(terminated)
@@ -652,6 +656,7 @@ func startRPCProcess(ctx context.Context, binary string, args, env []string, wor
 		defer close(base.events)
 		defer cleanup()
 		defer cancel()
+		defer stopStdinClose()
 
 		waitErr := cmd.Wait()
 		ctxErr := ctx.Err()

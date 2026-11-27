@@ -63,7 +63,6 @@ type stream struct {
 
 	onResponse     func(rpcResponse)
 	onExtensionUI  func(extensionUIRequest)
-	onAgentStart   func()
 	onAgentSettled func()
 
 	deltas      *agent.StreamRedactor
@@ -114,11 +113,13 @@ func (s *stream) recordSessionID(rawID string) {
 }
 
 func (s *stream) readRecord(line []byte) {
-	var r record
-	if json.Unmarshal(line, &r) != nil {
+	var envelope struct {
+		Type string `json:"type"`
+	}
+	if json.Unmarshal(line, &envelope) != nil {
 		return
 	}
-	switch r.Type {
+	switch envelope.Type {
 	case "response":
 		if s.onResponse != nil {
 			var resp rpcResponse
@@ -126,6 +127,7 @@ func (s *stream) readRecord(line []byte) {
 				s.onResponse(resp)
 			}
 		}
+		return
 	case "extension_ui_request":
 		if s.onExtensionUI != nil {
 			var req extensionUIRequest
@@ -133,14 +135,19 @@ func (s *stream) readRecord(line []byte) {
 				s.onExtensionUI(req)
 			}
 		}
+		return
+	}
+
+	var r record
+	if json.Unmarshal(line, &r) != nil {
+		return
+	}
+	switch r.Type {
 	case "session":
 		s.recordSessionID(r.ID)
 	case "agent_start":
 		s.resetResponse()
 		s.responses, s.turnPending = 0, false
-		if s.onAgentStart != nil {
-			s.onAgentStart()
-		}
 	case "turn_start":
 		s.resetResponse()
 		s.responses++
@@ -196,10 +203,10 @@ func (s *stream) readRecord(line []byte) {
 		s.emit("status", map[string]any{"type": r.Type, "willRetry": r.WillRetry})
 	case "agent_settled":
 		s.settled, s.aborted = true, r.Aborted
-		s.emit("status", map[string]any{"type": r.Type, "aborted": r.Aborted})
 		if s.onAgentSettled != nil {
 			s.onAgentSettled()
 		}
+		s.emit("status", map[string]any{"type": r.Type, "aborted": r.Aborted})
 	}
 }
 

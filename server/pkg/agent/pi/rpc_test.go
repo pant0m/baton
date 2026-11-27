@@ -297,7 +297,7 @@ func runFakeRPCPi(scenario string) error {
 			}
 		}
 
-	case "steer_after_settled":
+	case "steer_after_settled", "steer_after_settled_full_events":
 		cmd, err := readCmd()
 		if err != nil {
 			return err
@@ -322,12 +322,73 @@ func runFakeRPCPi(scenario string) error {
 				"content": []map[string]any{{"type": "text", "text": "done quickly"}},
 			},
 		})
+		if scenario == "steer_after_settled_full_events" {
+			// Together with message_end, these fill the 32-slot event channel.
+			for range 31 {
+				_ = writeJSONLine(out, map[string]any{"type": "tool_execution_end"})
+			}
+			_ = writeJSONLine(out, map[string]any{"type": "agent_settled"})
+			data, err := io.ReadAll(in)
+			if err != nil {
+				return err
+			}
+			return os.WriteFile(filepath.Join(os.Getenv("FAKE_RPC_RECORD_DIR"), "stdin-after-settled"), data, 0600)
+		}
 		_ = writeJSONLine(out, map[string]any{"type": "agent_settled", "aborted": false})
 		for {
 			if _, err := readCmd(); err != nil {
 				return nil
 			}
 		}
+
+	case "steer_ack_then_settle", "steer_missing_disposition", "steer_unknown_disposition", "steer_handled", "steer_blocked_stdin":
+		cmd, err := readCmd()
+		if err != nil || cmd["type"] != "get_state" {
+			return fmt.Errorf("expected get_state, got %v (%v)", cmd, err)
+		}
+		_ = writeJSONLine(out, map[string]any{
+			"id": cmd["id"], "type": "response", "command": "get_state", "success": true,
+		})
+		cmd, err = readCmd()
+		if err != nil || cmd["type"] != "prompt" {
+			return fmt.Errorf("expected prompt, got %v (%v)", cmd, err)
+		}
+		_ = writeJSONLine(out, map[string]any{
+			"id": cmd["id"], "type": "response", "command": "prompt", "success": true,
+			"data": map[string]any{"disposition": "started"},
+		})
+		if scenario == "steer_blocked_stdin" {
+			time.Sleep(30 * time.Second)
+			return nil
+		}
+		cmd, err = readCmd()
+		if err != nil || cmd["type"] != "steer" {
+			return fmt.Errorf("expected steer, got %v (%v)", cmd, err)
+		}
+		ack := map[string]any{"id": cmd["id"], "type": "response", "command": "steer", "success": true}
+		switch scenario {
+		case "steer_ack_then_settle":
+			ack["data"] = map[string]any{"disposition": "queued"}
+		case "steer_unknown_disposition":
+			ack["data"] = map[string]any{"disposition": "future-value"}
+		case "steer_handled":
+			ack["data"] = map[string]any{"disposition": "handled"}
+		}
+		if scenario == "steer_missing_disposition" || scenario == "steer_unknown_disposition" {
+			_ = writeJSONLine(out, ack)
+			_, _ = io.ReadAll(in)
+			return nil
+		}
+		_ = writeJSONLine(out, map[string]any{
+			"type":    "message_end",
+			"message": map[string]any{"role": "assistant", "stopReason": "stop"},
+		})
+		var frames bytes.Buffer
+		_ = writeJSONLine(&frames, ack)
+		_ = writeJSONLine(&frames, map[string]any{"type": "agent_settled"})
+		_, _ = out.Write(frames.Bytes())
+		_, _ = io.ReadAll(in)
+		return nil
 
 	case "steer_crash_mid_steer":
 		cmd, err := readCmd()
@@ -445,15 +506,19 @@ func runFakeRPCPi(scenario string) error {
 		// Emit fire-and-forget requests (no responses expected).
 		for i, method := range []string{"notify", "setStatus", "setWidget", "setTitle", "set_editor_text"} {
 			_ = writeJSONLine(out, map[string]any{
-				"type": "extension_ui_request", "id": fmt.Sprintf("ff-%d", i), "method": method,
+				"type": "extension_ui_request", "id": fmt.Sprintf("ff-%d", i), "method": method, "message": "Notification",
 			})
 		}
 		// Emit all 4 dialog methods and wait for each cancellation response.
 		for i, method := range []string{"select", "confirm", "input", "editor"} {
 			id := fmt.Sprintf("dlg-%d", i)
-			_ = writeJSONLine(out, map[string]any{
+			request := map[string]any{
 				"type": "extension_ui_request", "id": id, "method": method, "title": "Need input",
-			})
+			}
+			if method == "confirm" {
+				request["message"] = "All messages will be lost."
+			}
+			_ = writeJSONLine(out, request)
 			reply, err := readCmd()
 			if err != nil {
 				return err
@@ -854,10 +919,144 @@ func TestRPCSteerLifecycle(t *testing.T) {
 	})
 }
 
+func TestRPCSettledWithFullEventChannel(t *testing.T) {
+	dir := t.TempDir()
+	a := fakeRPCPi(t, "steer_after_settled_full_events", fmt.Sprintf("FAKE_RPC_RECORD_DIR=%q", dir))
+	s, err := a.Start(t.Context(), agent.RunOptions{WorkDir: dir, Mode: "rpc", Prompt: "fast", Timeout: 5 * time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Cancel()
+	rs := s.(*rpcSession)
+	<-rs.Ready()
+	deadline := time.Now().Add(time.Second)
+	for (len(rs.events) != cap(rs.events) || rs.IsSteerable()) && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	if len(rs.events) != cap(rs.events) {
+		t.Fatal("fake Pi did not fill the event channel")
+	}
+
+	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+	defer cancel()
+	outcome, steerErr := rs.Steer(ctx, "inp-late", "too late")
+	_, _, _, result, err := collect(s)
+	if err != nil || result.Outcome != "completed" {
+		t.Fatalf("settled run = %+v, err = %v", result, err)
+	}
+	if data := readTestFile(t, dir, "stdin-after-settled"); len(data) != 0 {
+		t.Errorf("steer wrote bytes with the settled event blocked: %q", data)
+	}
+	if outcome != agent.SteerFailed || !errors.Is(steerErr, errSessionSettled) {
+		t.Errorf("steer = (%q, %v), want SteerFailed + errSessionSettled", outcome, steerErr)
+	}
+}
+
+func TestRPCSteerResponseDispositions(t *testing.T) {
+	for _, tc := range []struct {
+		scenario string
+		want     agent.SteerOutcome
+	}{
+		{"steer_ack_then_settle", agent.SteerDelivered},
+		{"steer_missing_disposition", agent.SteerUncertain},
+		{"steer_unknown_disposition", agent.SteerUncertain},
+		{"steer_handled", agent.SteerDelivered},
+	} {
+		t.Run(tc.scenario, func(t *testing.T) {
+			a := fakeRPCPi(t, tc.scenario)
+			s, err := a.Start(t.Context(), agent.RunOptions{
+				WorkDir: t.TempDir(), Mode: "rpc", Prompt: "start", Timeout: 5 * time.Second,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Cancel()
+			ss := s.(agent.SteerableSession)
+			<-ss.Ready()
+			outcome, steerErr := ss.Steer(t.Context(), "inp-ack", "keep going")
+			if outcome != tc.want || (steerErr == nil) != (tc.want == agent.SteerDelivered) {
+				t.Errorf("steer = (%q, %v), want %q", outcome, steerErr, tc.want)
+			}
+			wantRun := "completed"
+			if tc.want == agent.SteerUncertain {
+				s.Cancel()
+				wantRun = "cancelled"
+			}
+			_, _, _, result, err := collect(s)
+			if err != nil || result.Outcome != wantRun {
+				t.Fatalf("run = %+v, err = %v, want %s", result, err, wantRun)
+			}
+		})
+	}
+}
+
+func TestRPCSteerWriteDeadline(t *testing.T) {
+	a := fakeRPCPi(t, "steer_blocked_stdin")
+	sessionCtx, stop := context.WithCancel(t.Context())
+	defer stop()
+	s, err := a.Start(sessionCtx, agent.RunOptions{WorkDir: t.TempDir(), Mode: "rpc", Prompt: "start"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Cancel()
+	rs := s.(*rpcSession)
+	select {
+	case <-rs.Ready():
+	case <-time.After(3 * time.Second):
+		t.Fatal("fake Pi did not acknowledge startup")
+	}
+
+	type result struct {
+		outcome agent.SteerOutcome
+		err     error
+	}
+	steered := make(chan result, 1)
+	message := strings.Repeat("x", 4<<20)
+	ctx, cancel := context.WithTimeout(t.Context(), 500*time.Millisecond)
+	defer cancel()
+	go func() {
+		outcome, err := rs.Steer(ctx, "inp-blocked", message)
+		steered <- result{outcome, err}
+	}()
+	for len(rs.writeSlot) == 0 && ctx.Err() == nil {
+		time.Sleep(time.Millisecond)
+	}
+	if ctx.Err() != nil {
+		t.Fatal("large steer did not acquire the writer")
+	}
+	nextCtx, cancelNext := context.WithTimeout(t.Context(), 25*time.Millisecond)
+	defer cancelNext()
+	outcome, err := rs.Steer(nextCtx, "inp-waiting", "must not reach stdin")
+	if outcome != agent.SteerFailed || !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("waiting steer = (%q, %v), want SteerFailed + DeadlineExceeded", outcome, err)
+	}
+	select {
+	case got := <-steered:
+		if got.outcome != agent.SteerUncertain || !errors.Is(got.err, context.DeadlineExceeded) {
+			t.Errorf("blocked steer = (%q, %v), want SteerUncertain + DeadlineExceeded", got.outcome, got.err)
+		}
+		if _, err := rs.stdin.Stat(); err == nil {
+			t.Error("stdin remained open after a partial frame")
+		}
+	case <-time.After(2 * time.Second):
+		t.Error("steer did not return after its deadline")
+	}
+	s.Cancel()
+	select {
+	case <-rs.done:
+		got, err := s.Wait()
+		if err != nil || got.Outcome != "cancelled" {
+			t.Fatalf("cancelled run = %+v, err = %v", got, err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Cancel did not clean up the blocked Pi process")
+	}
+}
+
 func TestRPCExtensionUIRequests(t *testing.T) {
 	dir := t.TempDir()
 	a := fakeRPCPi(t, "extension_ui", fmt.Sprintf("FAKE_RPC_RECORD_DIR=%q", dir))
-	s, err := a.Start(t.Context(), agent.RunOptions{WorkDir: dir, Mode: "rpc", Prompt: "ui test", Timeout: 10 * time.Second})
+	s, err := a.Start(t.Context(), agent.RunOptions{WorkDir: dir, Mode: "rpc", Prompt: "ui test", Timeout: 4 * time.Second})
 	if err != nil {
 		t.Fatal(err)
 	}
