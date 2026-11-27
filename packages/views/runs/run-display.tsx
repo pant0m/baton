@@ -1,5 +1,6 @@
 import { paths, useCancelRunMutation, type Run, type RunStatus } from "@baton/core";
 import { Badge, Button, Callout } from "@baton/ui";
+import { useEffect, useState } from "react";
 import { errorMessage } from "../error-message";
 import { format, t } from "../i18n";
 import { tCollab } from "../i18n/zh-collab";
@@ -63,6 +64,22 @@ export function formatRunDuration(milliseconds: number) {
   }
   const seconds = Math.floor(milliseconds / 1_000);
   return format(t("runMinutesSeconds"), { minutes: Math.floor(seconds / 60), seconds: seconds % 60 });
+}
+
+export function RunDuration({ startedAt, finishedAt, status }: Pick<Run, "startedAt" | "finishedAt" | "status">) {
+  const live = status === "running" && Boolean(startedAt) && !finishedAt;
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!live) return;
+    setNow(Date.now());
+    const timer = setInterval(() => setNow(Date.now()), 1_000);
+    return () => clearInterval(timer);
+  }, [live]);
+
+  if (!startedAt || (!live && !finishedAt)) return t("runUnknown");
+  const end = finishedAt ? Date.parse(finishedAt) : now;
+  const duration = end - Date.parse(startedAt);
+  return Number.isFinite(duration) ? formatRunDuration(Math.max(0, duration)) : t("runUnknown");
 }
 
 export function formatRunCost(costUsd: number | null) {

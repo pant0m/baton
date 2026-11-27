@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { format, t } from "../packages/views/i18n";
+import { format, t, tCollab } from "../packages/views/i18n";
 import { releasePi, withDaemon, type TestDaemon } from "./support/daemon";
 import { signalGroup } from "./support/env";
 import { expectDialogReachableAcrossViewports } from "./support/layout";
@@ -203,21 +203,22 @@ test("agents collaborate and run on a real daemon", async ({ page, context }) =>
       const navigations = documentRequests(logs, issuePage, page);
 
       await releasePi(daemon, run.id, "stream");
+      const tool = logs.getByRole("button", { name: /baton_cli/u });
+      const reply = logs.getByRole("button", { name: tCollab("runStepReply") });
+      await expect(tool).toContainText(t("runToolRunning"));
+      await expect(tool).toHaveAttribute("aria-current", "step");
+      await reply.click();
       await expect(logs.getByText(/^Reviewing the project in real time/u)).toBeVisible();
-      const tool = logs.locator("details").filter({ hasText: "baton_cli" });
-      const summary = tool.locator("summary");
-      await expect(summary).toContainText(t("runToolRunning"));
-      await expect(tool.getByRole("heading", { name: t("runToolArguments") })).toBeHidden();
-      await summary.click();
-      await expect(tool.getByText(daemon.projectDir)).toBeVisible();
-      await summary.click();
-      await expect(tool.getByRole("heading", { name: t("runToolArguments") })).toBeHidden();
+      await expect(logs.getByRole("heading", { name: t("runToolArguments") })).toBeHidden();
+      await tool.click();
+      await expect(logs.getByText(daemon.projectDir)).toBeVisible();
 
       await releasePi(daemon, run.id, "finish");
       await expect(logs.getByText(t("runCompleted"), { exact: true })).toBeVisible();
-      await expect(summary).toContainText(t("runToolCompleted"));
-      await summary.click();
-      await expect(tool.getByText("Posted comment and moved issue")).toBeVisible();
+      await expect(tool).toContainText(t("runToolCompleted"));
+      await tool.click();
+      await expect(logs.getByText("Posted comment and moved issue")).toBeVisible();
+      await logs.getByText(t("runUsageByModel"), { exact: true }).click();
       const usage = logs.getByRole("row").filter({ hasText: "fake-pi-1.6.1" });
       await expect(usage.getByRole("cell", { name: "214", exact: true })).toBeVisible();
       const comment = issuePage.getByRole("article").filter({ hasText: "Review is ready from fake Pi." });
@@ -249,6 +250,9 @@ test("agents collaborate and run on a real daemon", async ({ page, context }) =>
       const run = await waitForRun(page, owner.id, issue.id, 1, "running");
       await page.getByRole("region", { name: t("issueActivityHeading"), exact: true })
         .getByRole("link", { name: t("runViewLogs"), exact: true }).click();
+      // The log selects the latest step (the tool call); the streamed reply is the step before it.
+      await page.getByRole("list", { name: tCollab("runSteps"), exact: true })
+        .getByRole("button", { name: new RegExp(`^${tCollab("runStepReply")}`, "u") }).click();
       await expect(page.getByText(/^Waiting for cancellation/u)).toBeVisible();
       await button(page, "runStop").click();
       await expect(page.getByText(t("runCancelled"), { exact: true })).toBeVisible();

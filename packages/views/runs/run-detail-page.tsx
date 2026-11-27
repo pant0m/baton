@@ -10,7 +10,7 @@ import { useApi } from "../platform/api-context";
 import { NavigationLink } from "../platform/navigation";
 import { RuntimeStatus, RuntimeTimestamp, useRuntimes } from "../runtimes/runtime-display";
 import { LoadFeedback } from "../settings/settings-controls";
-import { formatRunCost, formatRunDuration, runFailureKind, runFailureMessage, RunStatusBadge, RunStopButton, runTriggerLabel } from "./run-display";
+import { formatRunCost, RunDuration, runFailureKind, runFailureMessage, RunStatusBadge, RunStopButton, runTriggerLabel } from "./run-display";
 import { RunEventStream } from "./run-event-stream";
 import { RunInputs } from "./run-inputs";
 
@@ -20,7 +20,7 @@ const usageColumns = [
 ] as const;
 const tokenCount = new Intl.NumberFormat("zh-CN");
 
-function UsageSummary({ usage }: { usage: readonly RunUsageEntry[] }) {
+function UsageTable({ usage }: { usage: readonly RunUsageEntry[] }) {
   if (!usage.length) return <p className="text-muted">{t("runUsageEmpty")}</p>;
   return <div className="overflow-x-auto rounded-panel border border-divider">
     <table className="w-full text-caption">
@@ -45,6 +45,32 @@ function UsageSummary({ usage }: { usage: readonly RunUsageEntry[] }) {
   </div>;
 }
 
+function UsageTotals({ usage }: { usage: readonly RunUsageEntry[] }) {
+  let tokens = 0;
+  let cost = 0;
+  let reportedCosts = 0;
+  for (const row of usage) {
+    tokens += row.totalTokens;
+    if (row.costUsd !== null) {
+      cost += row.costUsd;
+      reportedCosts++;
+    }
+  }
+  const reportedCost = formatRunCost(reportedCosts ? cost : null);
+  return <>
+    <div>
+      <dt className="text-muted">{t("runUsageTotal")}</dt>
+      <dd>{usage.length ? tokenCount.format(tokens) : t("runUnknown")}</dd>
+    </div>
+    <div>
+      <dt className="text-muted">{t("runUsageReportedCost")}</dt>
+      <dd>{reportedCosts > 0 && reportedCosts < usage.length
+        ? format(t("runUsagePartialCost"), { cost: reportedCost })
+        : reportedCost}</dd>
+    </div>
+  </>;
+}
+
 export function RunDetailPage({ slug, id }: { slug: string; id: string }) {
   const api = useApi();
   const { id: workspaceId } = useWorkspace();
@@ -59,69 +85,80 @@ export function RunDetailPage({ slug, id }: { slug: string; id: string }) {
     ["runCreatedAt", run.createdAt], ["runClaimedAt", run.claimedAt], ["runStartedAt", run.startedAt],
     ["runFinishedAt", run.finishedAt], ["runHeartbeatAt", run.lastHeartbeatAt],
   ] as const : [];
-  const duration = run?.startedAt && run.finishedAt ? Date.parse(run.finishedAt) - Date.parse(run.startedAt) : undefined;
-  return <div className="mx-auto grid max-w-5xl min-w-0 gap-6">
-    <header className="grid min-w-0 gap-3">
-      {run?.issueId && <NavigationLink className="justify-self-start" href={paths.issue(slug, run.issueId)}>{t("runBackToIssue")}</NavigationLink>}
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-3">
-          <h1 className="text-title font-semibold tracking-tight">{t("runDetail")}</h1>
-          {run && <RunStatusBadge status={run.status} />}
+  return <div className="mx-auto grid max-w-7xl min-w-0 gap-5">
+    <div className="grid min-w-0 gap-4 lg:h-[calc(100dvh-5rem)] lg:min-h-min lg:grid-rows-[auto_minmax(18rem,1fr)]">
+      <header className="grid min-w-0 gap-3">
+        {run?.issueId && <NavigationLink className="justify-self-start" href={paths.issue(slug, run.issueId)}>{t("runBackToIssue")}</NavigationLink>}
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-3">
+            <h1 className="text-title font-semibold tracking-tight">{t("runDetail")}</h1>
+            {run && <RunStatusBadge status={run.status} />}
+          </div>
+          {run && <RunStopButton key={run.id} run={run} />}
         </div>
-        {run && <RunStopButton key={run.id} run={run} />}
-      </div>
-      <LoadFeedback queries={[detail, ...[agents, runtimes].filter(query => query.isError)]} />
-      {run && <>
-        <dl className="grid gap-3 rounded-panel border border-divider bg-surface p-4 text-caption sm:grid-cols-2 lg:grid-cols-3">
-          <div>
-            <dt className="text-muted">{t("runAgent")}</dt>
-            <dd className="wrap-anywhere">{agentName(run.agentId, agents.data?.agents)}</dd>
+        <LoadFeedback queries={[detail, ...[agents, runtimes].filter(query => query.isError)]} />
+        {run && <>
+          <dl className="flex flex-wrap gap-x-8 gap-y-2 border-y border-divider py-3 text-caption tabular-nums">
+            <div>
+              <dt className="text-muted">{t("runTotalDuration")}</dt>
+              <dd><RunDuration key={run.id} {...run} /></dd>
+            </div>
+            <UsageTotals usage={usage.data?.usage ?? []} />
+          </dl>
+          <dl className="flex flex-wrap gap-x-8 gap-y-2 text-caption">
+            <div>
+              <dt className="text-muted">{t("runAgent")}</dt>
+              <dd className="wrap-anywhere">{agentName(run.agentId, agents.data?.agents)}</dd>
+            </div>
+            <div>
+              <dt className="text-muted">{t("runRuntime")}</dt>
+              <dd className="flex flex-wrap items-center gap-2 wrap-anywhere">
+                {runtime ? <>
+                  <span>{runtime.machineName}</span>
+                  <span className="text-muted">{runtime.cliKind} {runtime.cliVersion}</span>
+                  <RuntimeStatus online={runtime.online} />
+                </> : run.runtimeId ?? t("runRuntimeUnassigned")}
+              </dd>
+            </div>
+            <div>
+              <dt className="text-muted">{t("runTrigger")}</dt>
+              <dd className="flex flex-wrap gap-2">
+                <span>{runTriggerLabel(run.triggerKind)}</span>
+                <span>{format(t("runAttempt"), { number: run.attempt })}</span>
+                {run.retryOfRunId && <NavigationLink href={paths.run(slug, run.retryOfRunId)}>{t("runRetryOf")}</NavigationLink>}
+              </dd>
+            </div>
+          </dl>
+          <div className="flex flex-wrap items-start gap-x-6 gap-y-2">
+            <details className="min-w-0 text-caption">
+              <summary className="cursor-pointer text-muted">{t("runTimestamps")}</summary>
+              <dl className="mt-2 flex flex-wrap gap-3">
+                {timestamps.map(([label, value]) => value && <div key={label}>
+                  <dt className="text-muted">{t(label)}</dt>
+                  <dd><RuntimeTimestamp value={value} /></dd>
+                </div>)}
+              </dl>
+            </details>
+            <details className="min-w-0 max-w-full text-caption">
+              <summary className="cursor-pointer text-muted">{t("runUsageByModel")}</summary>
+              <div className="mt-2 grid gap-2">
+                <LoadFeedback queries={[usage]} />
+                {usage.data && <UsageTable usage={usage.data.usage} />}
+              </div>
+            </details>
           </div>
-          <div>
-            <dt className="text-muted">{t("runRuntime")}</dt>
-            <dd className="flex flex-wrap items-center gap-2 wrap-anywhere">
-              {runtime ? <>
-                <span>{runtime.machineName}</span>
-                <span className="text-muted">{runtime.cliKind} {runtime.cliVersion}</span>
-                <RuntimeStatus online={runtime.online} />
-              </> : run.runtimeId ?? t("runRuntimeUnassigned")}
-            </dd>
-          </div>
-          <div>
-            <dt className="text-muted">{t("runTrigger")}</dt>
-            <dd className="flex flex-wrap gap-2">
-              <span>{runTriggerLabel(run.triggerKind)}</span>
-              <span>{format(t("runAttempt"), { number: run.attempt })}</span>
-              {run.retryOfRunId && <NavigationLink href={paths.run(slug, run.retryOfRunId)}>{t("runRetryOf")}</NavigationLink>}
-            </dd>
-          </div>
-          {timestamps.map(([label, value]) => value && <div key={label}>
-            <dt className="text-muted">{t(label)}</dt>
-            <dd><RuntimeTimestamp value={value} /></dd>
-          </div>)}
-          {duration !== undefined && duration >= 0 && <div>
-            <dt className="text-muted">{t("runDuration")}</dt>
-            <dd>{formatRunDuration(duration)}</dd>
-          </div>}
-        </dl>
-        {(run.failureKind || run.failureMessage) && <Callout tone="warning" role="alert">
-          {run.failureKind && <p className="font-medium wrap-anywhere">{runFailureKind(run.failureKind)}</p>}
-          {run.failureMessage && <p className="whitespace-pre-wrap wrap-anywhere">{runFailureMessage(run.failureMessage)}</p>}
-        </Callout>}
-      </>}
-    </header>
-    {run?.scope === "issue" && <RunInputs key={run.id} runId={run.id} slug={slug} />}
-    {run && <>
-      <section className="grid min-w-0 gap-3 border-t border-divider pt-5">
+          {(run.failureKind || run.failureMessage) && <Callout tone="warning" role="alert">
+            {run.failureKind && <p className="font-medium wrap-anywhere">{runFailureKind(run.failureKind)}</p>}
+            {run.failureMessage && <p className="whitespace-pre-wrap wrap-anywhere">{runFailureMessage(run.failureMessage)}</p>}
+          </Callout>}
+        </>}
+      </header>
+      {run && <section className="flex min-h-0 min-w-0 flex-col gap-2">
         <h2 className="text-heading font-semibold">{t("runLogs")}</h2>
         <LoadFeedback queries={[events]} />
-        {events.data && <RunEventStream events={events.data.events} />}
-      </section>
-      <section className="grid min-w-0 gap-3 border-t border-divider pt-5">
-        <h2 className="text-heading font-semibold">{t("runUsage")}</h2>
-        <LoadFeedback queries={[usage]} />
-        {usage.data && <UsageSummary usage={usage.data.usage} />}
-      </section>
-    </>}
+        {events.data && <RunEventStream key={run.id} events={events.data.events} />}
+      </section>}
+    </div>
+    {run?.scope === "issue" && <RunInputs key={run.id} runId={run.id} slug={slug} />}
   </div>;
 }

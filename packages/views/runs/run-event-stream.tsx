@@ -1,114 +1,62 @@
 import type { RunEvent } from "@baton/core";
-import { Badge } from "@baton/ui";
-import { useMemo } from "react";
-import { t } from "../i18n";
-import { tCollab } from "../i18n/zh-collab";
-import { IssueTime } from "../issues/issue-display";
+import { Badge, Button, Select } from "@baton/ui";
+import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent } from "react";
+import { t, tCollab } from "../i18n";
+import { RuntimeTimestamp } from "../runtimes/runtime-display";
 import { formatRunDuration } from "./run-display";
+import { assembleLog, object, type LogStep, type Payload } from "./run-log";
 
-type Payload = RunEvent["payload"];
-type Block = { kind: "text" | "thinking"; text: string };
-type Turn = { kind: "assistant"; seq: number; blocks: Block[] };
-type Tool = {
-  kind: "tool"; seq: number; name?: string; args?: Payload; result?: Payload;
-  start?: string; end?: string; durationMs?: number; isError: boolean; truncated: boolean;
-};
-type Other = { kind: "other"; event: RunEvent };
-type LogEntry = Turn | Tool | Other;
+const kinds = ["text", "thinking", "tool", "status", "error", "other"] as const;
+type StepKind = typeof kinds[number];
+type Filter = "all" | StepKind;
 
-function object(value: Payload | undefined) {
-  return value && typeof value === "object" && !Array.isArray(value) ? value : undefined;
+function stepKind(step: LogStep): StepKind {
+  if (step.kind !== "other") return step.kind;
+  switch (step.event.kind) {
+    case "message": return "text";
+    case "thinking": return "thinking";
+    case "tool_start":
+    case "tool_update":
+    case "tool_end": return "tool";
+    case "status": return "status";
+    case "error": return "error";
+    default: return "other";
+  }
 }
 
-function assistantBlocks(content: Payload[]) {
-  const blocks: Block[] = [];
-  const unsupported: Payload[] = [];
-  for (const value of content) {
-    const block = object(value);
-    if (block?.type === "text" && typeof block.text === "string") {
-      blocks.push({ kind: "text", text: block.text });
-    } else if (block?.type === "thinking" && typeof block.thinking === "string") {
-      blocks.push({ kind: "thinking", text: block.thinking });
-    } else {
-      unsupported.push(value);
-    }
+function stepLabel(kind: StepKind) {
+  switch (kind) {
+    case "text": return tCollab("runStepReply");
+    case "thinking": return t("runThinking");
+    case "tool": return t("runTool");
+    case "status": return tCollab("runEventStatus");
+    case "error": return t("runLogError");
+    case "other": return tCollab("runEventOther");
   }
-  return { blocks, unsupported };
 }
 
-function assembleLog(events: readonly RunEvent[]) {
-  const entries: LogEntry[] = [];
-  const tools = new Map<string, Tool>();
-  let turn: Turn | undefined;
-  let lastDelta: Block | undefined;
-  for (const event of events) {
-    const payload = object(event.payload);
-    const update = object(payload?.assistantMessageEvent);
-    const blockKind = payload?.type === "message_update" && (
-      event.kind === "message" && update?.type === "text_delta" ? "text" :
-        event.kind === "thinking" && update?.type === "thinking_delta" ? "thinking" : undefined
-    );
-    if (blockKind && typeof update?.delta === "string") {
-      if (!turn) {
-        turn = { kind: "assistant", seq: event.seq, blocks: [] };
-        entries.push(turn);
-      }
-      if (lastDelta?.kind === blockKind) lastDelta.text += update.delta;
-      else {
-        lastDelta = { kind: blockKind, text: update.delta };
-        turn.blocks.push(lastDelta);
-      }
-      continue;
-    }
-    lastDelta = undefined;
-    if (event.kind === "message" && payload?.type === "message_end") {
-      const message = object(payload.message);
-      const content = message?.content;
-      const { blocks: final, unsupported } = assistantBlocks(Array.isArray(content) ? content : []);
-      if (turn && final.length > 0) {
-        const replaced = new Set(final.map(block => block.kind));
-        turn.blocks = [...turn.blocks.filter(block => !replaced.has(block.kind)), ...final];
-      } else if (final.length > 0) {
-        entries.push({ kind: "assistant", seq: event.seq, blocks: final });
-      }
-      if (unsupported.length) {
-        entries.push({ kind: "other", event: { ...event, payload: unsupported } });
-      }
-      turn = undefined;
-      const error = message?.errorMessage;
-      if (typeof error === "string" && error) {
-        entries.push({ kind: "other", event: { ...event, kind: "error", payload: error } });
-      }
-      if (final.length > 0 || typeof error === "string" || Array.isArray(content)) continue;
-    }
-    if (event.kind === "status") turn = undefined;
-    const callId = payload?.toolCallId;
-    if ((event.kind === "tool_start" || event.kind === "tool_update" || event.kind === "tool_end") &&
-        payload && typeof callId === "string" && callId) {
-      let tool = tools.get(callId);
-      if (!tool) {
-        tool = { kind: "tool", seq: event.seq, isError: false, truncated: false };
-        tools.set(callId, tool);
-        entries.push(tool);
-      }
-      if (typeof payload.toolName === "string" && (!tool.end || tool.name === undefined)) tool.name = payload.toolName;
-      if (payload.args !== undefined && (!tool.end || tool.args === undefined)) tool.args = payload.args;
-      if (event.kind === "tool_start") tool.start ??= event.createdAt;
-      if (event.kind === "tool_end" && !tool.end) {
-        tool.end = event.createdAt;
-        tool.result = payload.result;
-        tool.isError = payload.isError === true;
-        if (typeof payload.durationMs === "number" && payload.durationMs >= 0) tool.durationMs = payload.durationMs;
-      }
-      const result = object(payload.result);
-      const details = object(result?.details);
-      tool.truncated ||= payload.truncated === true || result?.truncated === true || details?.truncated === true ||
-        object(payload.truncation)?.truncated === true || object(details?.truncation)?.truncated === true;
-      continue;
-    }
-    entries.push({ kind: "other", event });
+function stepKey(step: LogStep) {
+  if (step.kind === "other") return `event-${step.event.kind}-${step.event.seq}`;
+  return step.kind === "tool" ? `tool-${step.seq}` : step.key;
+}
+
+function stepStart(step: LogStep) {
+  if (step.kind === "other") return step.event.createdAt;
+  if (step.kind !== "tool") return step.start;
+  if (step.start) return step.start;
+  if (step.end && step.durationMs !== undefined) {
+    const start = new Date(Date.parse(step.end) - step.durationMs);
+    if (Number.isFinite(start.getTime())) return start.toISOString();
   }
-  return entries;
+  return step.observedAt;
+}
+
+function stepDuration(step: LogStep) {
+  if (step.kind === "other") return 0;
+  if (step.kind !== "tool") return Date.parse(step.end) - Date.parse(step.start);
+  if (step.durationMs !== undefined) return step.durationMs;
+  if (step.start && step.end) return Date.parse(step.end) - Date.parse(step.start);
+  return undefined;
 }
 
 function LogText({ value }: { value: string }) {
@@ -119,78 +67,143 @@ function describePayload(value: Payload) {
   return typeof value === "string" ? value : JSON.stringify(value, null, 2);
 }
 
-function ToolCard({ tool }: { tool: Tool }) {
-  const duration = tool.durationMs ?? (tool.start && tool.end ? Date.parse(tool.end) - Date.parse(tool.start) : undefined);
-  return <details className="min-w-0 rounded-control border border-divider px-3 py-2">
-    <summary className="cursor-pointer wrap-anywhere">
-      <span className="inline-flex flex-wrap items-center gap-2 align-middle">
-        <span className="font-medium">{tool.name || t("runTool")}</span>
-        <Badge>{t(tool.isError ? "runToolError" : tool.end ? "runToolCompleted" : "runToolRunning")}</Badge>
-        {duration !== undefined && duration >= 0 &&
-          <span className="text-caption text-muted">{formatRunDuration(duration)}</span>}
-      </span>
-    </summary>
-    <div className="mt-2 grid gap-3">
-      {tool.truncated && <p className="text-caption text-muted">{t("runToolTruncated")}</p>}
-      {tool.args !== undefined && <div className="grid gap-1">
+function StepContent({ step }: { step: LogStep }) {
+  if (step.kind === "tool") {
+    return <div className="grid gap-3">
+      {step.truncated && <p className="text-caption text-muted">{t("runToolTruncated")}</p>}
+      {step.args !== undefined && <div className="grid gap-1">
         <h3 className="text-caption font-medium">{t("runToolArguments")}</h3>
-        <LogText value={describePayload(tool.args)} />
+        <LogText value={describePayload(step.args)} />
       </div>}
-      {tool.result !== undefined && <div className="grid gap-1">
+      {step.result !== undefined && <div className="grid gap-1">
         <h3 className="text-caption font-medium">{t("runToolResult")}</h3>
-        <LogText value={describePayload(tool.result)} />
+        <LogText value={describePayload(step.result)} />
       </div>}
-    </div>
-  </details>;
-}
-
-function runEventKindLabel(kind: string) {
-  switch (kind) {
-    case "error": return t("runLogError");
-    case "status": return tCollab("runEventStatus");
-    case "message": return tCollab("runEventMessage");
-    case "thinking": return tCollab("runEventThinking");
-    case "tool_start":
-    case "tool_update":
-    case "tool_end":
-      return tCollab("runEventTool");
-    default:
-      return tCollab("runEventOther");
+    </div>;
   }
+  if (step.kind !== "other") return <LogText value={step.text} />;
+  const { event } = step;
+  const payload = object(event.payload);
+  if (event.kind === "status") {
+    if (payload?.type === "agent_end") return <p>{t(payload.willRetry === true ? "runStatusRetrying" : "runStatusAgentEnded")}</p>;
+    if (payload?.type === "agent_settled") return <p>{t(payload.aborted === true ? "runStatusAborted" : "runStatusSettled")}</p>;
+  }
+  if (event.kind === "error" && typeof payload?.message === "string") {
+    return <p className="whitespace-pre-wrap wrap-anywhere">{payload.message}</p>;
+  }
+  return <LogText value={describePayload(event.payload)} />;
 }
 
-function OtherEvent({ event }: { event: RunEvent }) {
-  const payload = object(event.payload);
-  const status = event.kind === "status" && (
-    payload?.type === "agent_end" ? t(payload.willRetry === true ? "runStatusRetrying" : "runStatusAgentEnded") :
-      payload?.type === "agent_settled" ? t(payload.aborted === true ? "runStatusAborted" : "runStatusSettled") : undefined
-  );
-  return <div className="grid gap-1 rounded-control bg-info-surface p-3">
-    <div className="flex flex-wrap justify-between gap-2 text-caption text-muted">
-      <span className="wrap-anywhere">{status || runEventKindLabel(event.kind)}</span>
-      <IssueTime value={event.createdAt} />
-    </div>
-    {event.kind === "error" && typeof payload?.message === "string"
-      ? <p className="whitespace-pre-wrap break-words">{payload.message}</p>
-      : !status && event.payload !== null && <LogText value={describePayload(event.payload)} />}
-  </div>;
+// Match the layout breakpoint so the selected content only appears once in the DOM.
+const wideQuery = "(min-width: 64rem)";
+function subscribeWide(onChange: () => void) {
+  const media = window.matchMedia?.(wideQuery);
+  media?.addEventListener("change", onChange);
+  return () => media?.removeEventListener("change", onChange);
 }
+const isWide = () => window.matchMedia?.(wideQuery).matches ?? false;
+const narrowOnServer = () => false;
 
 export function RunEventStream({ events }: { events: readonly RunEvent[] }) {
-  const entries = useMemo(() => assembleLog(events), [events]);
-  if (!entries.length) return <p className="text-muted">{t("runLogsEmpty")}</p>;
-  return <ol className="grid min-w-0 gap-3">
-    {entries.map(entry => entry.kind === "other" ? <li key={`${entry.kind}-${entry.event.kind}-${entry.event.seq}`}><OtherEvent event={entry.event} /></li> :
-      <li key={`${entry.kind}-${entry.seq}`} className="min-w-0">
-        {entry.kind === "tool" ? <ToolCard tool={entry} /> :
-          <div className="grid gap-2">
-            {entry.blocks.map((block, index) => block.kind === "thinking"
-              ? <details className="rounded-control bg-info-surface px-3 py-2" key={index}>
-                <summary className="cursor-pointer text-caption text-muted">{t("runThinking")}</summary>
-                <LogText value={block.text} />
-              </details>
-              : <LogText key={index} value={block.text} />)}
-          </div>}
-      </li>)}
-  </ol>;
+  const wide = useSyncExternalStore(subscribeWide, isWide, narrowOnServer);
+  const detailId = useId();
+  const steps = useMemo(() => assembleLog(events), [events]);
+  const [filter, setFilter] = useState<Filter>("all");
+  const [pinned, setPinned] = useState<string>();
+  const [collapsed, setCollapsed] = useState(false);
+  const visible = filter === "all" ? steps : steps.filter(step => stepKind(step) === filter);
+  const selected = visible.find(step => stepKey(step) === pinned) ?? visible.at(-1);
+  const selectedKey = selected && stepKey(selected);
+  const selectedButton = useRef<HTMLButtonElement>(null);
+  const detail = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!wide) return;
+    const button = selectedButton.current;
+    const list = button?.closest("ol");
+    if (button && list) {
+      const row = button.getBoundingClientRect();
+      const viewport = list.getBoundingClientRect();
+      if (row.bottom > viewport.bottom) list.scrollTop += row.bottom - viewport.bottom;
+      if (row.top < viewport.top) list.scrollTop -= viewport.top - row.top;
+    }
+    if (detail.current) detail.current.scrollTop = 0;
+  }, [selectedKey, wide]);
+
+  function select(step: LogStep) {
+    // A selection at the tail stays attached to the newest visible step.
+    setPinned(step === visible.at(-1) ? undefined : stepKey(step));
+    setCollapsed(false);
+  }
+
+  function move(event: KeyboardEvent<HTMLButtonElement>, index: number) {
+    if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+    event.preventDefault();
+    const direction = event.key === "ArrowUp" ? -1 : 1;
+    const next = visible[index + direction];
+    if (!next) return;
+    const sibling = direction === -1 ? event.currentTarget.closest("li")?.previousElementSibling
+      : event.currentTarget.closest("li")?.nextElementSibling;
+    select(next);
+    sibling?.querySelector("button")?.focus();
+  }
+
+  if (!steps.length) return <p className="text-muted">{t("runLogsEmpty")}</p>;
+  return <div className="grid min-h-0 min-w-0 flex-1 gap-2 lg:grid-rows-[auto_minmax(0,1fr)]">
+    <label className="flex flex-wrap items-center gap-2 text-caption text-muted">
+      {tCollab("runStepType")}
+      <Select className="w-auto! max-w-full" value={filter} onChange={event => {
+        setFilter(event.target.value as Filter);
+        setPinned(undefined);
+        setCollapsed(false);
+      }}>
+        <option value="all">{tCollab("runStepAll")}</option>
+        {kinds.map(kind => <option key={kind} value={kind}>{stepLabel(kind)}</option>)}
+      </Select>
+    </label>
+    {selected ? <div className="grid min-h-0 min-w-0 overflow-hidden rounded-panel border border-divider bg-surface lg:grid-cols-[minmax(16rem,1fr)_minmax(0,2fr)]">
+      <ol role="list" aria-label={tCollab("runSteps")} className="min-w-0 list-none divide-y divide-divider lg:overflow-y-auto lg:border-r lg:border-divider">
+        {visible.map((step, index) => {
+          const key = stepKey(step);
+          const active = key === selectedKey;
+          const expanded = active && !collapsed;
+          const duration = stepDuration(step);
+          return <li key={key} className="min-w-0">
+            <Button ref={active ? selectedButton : undefined} id={`${detailId}-${key}`} variant="ghost"
+              tabIndex={active ? 0 : -1}
+              aria-current={active && (wide || expanded) ? "step" : undefined}
+              aria-expanded={wide ? undefined : expanded}
+              aria-controls={wide || expanded ? detailId : undefined}
+              className="grid! w-full justify-start! gap-1! rounded-none! px-3! text-left text-ink! focus-visible:outline-offset-[-2px] aria-[current=step]:bg-info-surface"
+              onClick={() => {
+                if (!wide && expanded) setCollapsed(true);
+                else select(step);
+              }}
+              onKeyDown={event => move(event, index)}>
+              <span className="flex flex-wrap items-center gap-x-2 gap-y-1 wrap-anywhere">
+                <span>{stepLabel(stepKind(step))}</span>
+                {step.kind === "tool" && <>
+                  {step.name && <span className="font-mono text-caption">{step.name}</span>}
+                  <Badge>{t(step.isError ? "runToolError" : step.end ? "runToolCompleted" : "runToolRunning")}</Badge>
+                </>}
+              </span>
+              <span className="flex flex-wrap gap-x-3 text-caption font-normal text-muted tabular-nums">
+                <span><span className="sr-only">{t("runStartedAt")} </span><RuntimeTimestamp value={stepStart(step)} /></span>
+                <span><span className="sr-only">{t("runDuration")} </span>
+                  {duration !== undefined && duration >= 0 ? formatRunDuration(duration) : t("runUnknown")}
+                </span>
+              </span>
+            </Button>
+            {!wide && expanded && <div id={detailId} className="border-t border-divider p-3">
+              <StepContent step={step} />
+            </div>}
+          </li>;
+        })}
+      </ol>
+      {wide && <div ref={detail} id={detailId} role="region" aria-labelledby={`${detailId}-${selectedKey}`}
+        tabIndex={0} className="min-w-0 overflow-y-auto p-4 focus-visible:outline-offset-[-2px]">
+        <StepContent step={selected} />
+      </div>}
+    </div> : <p className="text-muted">{tCollab("runStepFilterEmpty")}</p>}
+  </div>;
 }

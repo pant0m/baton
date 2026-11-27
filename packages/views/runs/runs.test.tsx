@@ -2,7 +2,7 @@ import { ApiError, applyRealtimeEvents, createApiClient, getCurrentWorkspaceId, 
 import { onlineManager } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useState } from "react";
-import { expect, test, vi } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
 import { errorMessage } from "../error-message";
 import { format, t } from "../i18n";
 import { tCollab } from "../i18n/zh-collab";
@@ -54,7 +54,17 @@ const tail = [
   event("error", null),
 ];
 
+afterEach(() => vi.unstubAllGlobals());
+
+function wideScreen() {
+  vi.stubGlobal("matchMedia", () => Object.assign(new EventTarget(), { matches: true }));
+}
+
+const stepButton = (name: string) => screen.getByRole("button", { name: new RegExp(name, "u") });
+const timeline = () => screen.getByRole("list", { name: tCollab("runSteps") });
+
 test("run detail streams assistant and tool events, renders usage, and can stop a run", async () => {
+  wideScreen();
   let current = run;
   let log = events;
   const { client, fetch, writes } = mountSettings(<RunDetailPage slug={workspace.slug} id={run.id} />, (path, method, _body, search) => {
@@ -72,42 +82,54 @@ test("run detail streams assistant and tool events, renders usage, and can stop 
         has_more: end < log.length, next_after_seq: end });
     }
     if (path.endsWith("/inputs")) return Response.json({ inputs: [] });
-    if (path.endsWith("/usage")) return Response.json({ usage: [usage, { ...usage, model: "Free", cost_usd: 0 }] });
+    if (path.endsWith("/usage")) return Response.json({ usage: [usage, { ...usage, model: "Paid", total_tokens: 145, cost_usd: 0.0123 }] });
     return failure("unexpected", 500);
   });
-  await screen.findByText("Draft response");
+  await screen.findByRole("button", { name: /search/u });
   expect(await screen.findByText(format(t("agentArchivedName"), { name: archivedAgent.name }))).toBeTruthy();
   expect(await screen.findByText("Desk")).toBeTruthy();
   expect(screen.getByRole("link", { name: t("runBackToIssue") }).getAttribute("href")).toBe("/acme-inc/issues/issue");
   expect(screen.getByRole("link", { name: t("runRetryOf") }).getAttribute("href")).toBe("/acme-inc/runs/prior");
-  expect(screen.getByText(t("runToolRunning"))).toBeTruthy();
-  const table = await screen.findByRole("table");
+  expect(stepButton("search").getAttribute("aria-current")).toBe("step");
+  expect(within(stepButton("search")).getByText(t("runToolRunning"))).toBeTruthy();
+  expect(await screen.findByText("190")).toBeTruthy();
+  expect(screen.getByText("$0.0123（部分）")).toBeTruthy();
+  fireEvent.click(screen.getByText(t("runUsageByModel")));
+  const table = screen.getByRole("table");
   expect(within(table).getByText(t("runUnknown"))).toBeTruthy();
-  expect(within(table).getByText("$0.0000")).toBeTruthy();
-  expect(within(table).getAllByText("45")).toHaveLength(2);
+  expect(within(table).getByText("$0.0123")).toBeTruthy();
+  expect(within(table).getByText("145")).toBeTruthy();
   expect(fetch.mock.calls.some(([url]) => new URL(String(url)).searchParams.get("include_archived") === "true")).toBe(true);
 
+  fireEvent.click(stepButton(tCollab("runStepReply")));
+  expect(screen.getByText("Draft response")).toBeTruthy();
   log = [...events, ...tail];
   act(() => applyRealtimeEvents(client, workspace.id, [{
     type: "run_event:created", workspace_id: workspace.id, actor: null, payload: { run_id: run.id },
   }]));
-  expect(await screen.findAllByText("Final response")).toHaveLength(1);
+  expect(await screen.findByText("Final response")).toBeTruthy();
+  expect(stepButton(tCollab("runStepReply")).getAttribute("aria-current")).toBe("step");
   expect(screen.queryByText("Draft response")).toBeNull();
-  fireEvent.click(screen.getByText(t("runThinking")));
-  expect(screen.getAllByText("Think ahead")).toHaveLength(1);
-  const search = screen.getByText("search").closest("details");
-  if (!search) throw new Error("Expected a tool call");
-  fireEvent.click(within(search).getByText("search"));
+
+  fireEvent.keyDown(stepButton(tCollab("runStepReply")), { key: "ArrowUp" });
+  expect(document.activeElement).toBe(stepButton(t("runThinking")));
+  expect(screen.getByText("Think ahead")).toBeTruthy();
+  fireEvent.change(screen.getByRole("combobox", { name: tCollab("runStepType") }), { target: { value: "tool" } });
+  expect(within(timeline()).getAllByRole("button")).toHaveLength(2);
+  expect(stepButton("inspect").getAttribute("aria-current")).toBe("step");
+  expect(within(stepButton("inspect")).getByText(t("runToolError"))).toBeTruthy();
+  expect(screen.getByText("Read failed")).toBeTruthy();
+  fireEvent.click(stepButton("search"));
+  const search = stepButton("search");
   expect(within(search).getByText(t("runToolCompleted"))).toBeTruthy();
   expect(within(search).getByText(format(t("runSeconds"), { value: "1.2" }))).toBeTruthy();
-  expect(within(search).getByText(t("runToolTruncated"))).toBeTruthy();
-  expect(within(search).getByText(/Baton/)).toBeTruthy();
-  expect(within(search).getByText(/Search result/)).toBeTruthy();
-  expect(screen.getByText(t("runToolError"))).toBeTruthy();
-  expect(screen.getByText(tCollab("runEventOther"))).toBeTruthy();
-  expect(screen.queryByText("future_event")).toBeNull();
+  expect(search.querySelector("time")?.dateTime).toBe(time);
+  expect(screen.getByText(t("runToolTruncated"))).toBeTruthy();
+  expect(screen.getByText(/Baton/)).toBeTruthy();
+  expect(screen.getByText(/Search result/)).toBeTruthy();
+  fireEvent.change(screen.getByRole("combobox", { name: tCollab("runStepType") }), { target: { value: "other" } });
   expect(screen.getByText(/forward-compatible/)).toBeTruthy();
-  expect(screen.getByText(t("runStatusSettled"))).toBeTruthy();
+  expect(screen.queryByText("future_event")).toBeNull();
 
   click(t("runStop"));
   await waitFor(() => expect(screen.queryByRole("button", { name: t("runStop") })).toBeNull());
@@ -133,7 +155,7 @@ test.each(["tool_start", "tool_update"])("a late %s fills the existing terminal 
   ])} />);
   const rows = screen.getAllByRole("listitem");
   expect(rows).toHaveLength(1);
-  fireEvent.click(within(rows[0]!).getByText("Late tool"));
+  expect(within(rows[0]!).getByRole("button", { name: /Late tool/u }).getAttribute("aria-expanded")).toBe("true");
   expect(within(rows[0]!).getByText(t("runToolError"))).toBeTruthy();
   expect(within(rows[0]!).getByText("Failed result")).toBeTruthy();
   expect(within(rows[0]!).getByText(/example/)).toBeTruthy();
@@ -146,9 +168,11 @@ test.each([false, true])("preserves unknown final blocks alongside any recognize
   render(<RunEventStream events={renderEvents([finalMessage(mixed ? [...recognized, unknown] : [unknown])])} />);
   expect(screen.getByText(/Future detail/)).toBeTruthy();
   if (mixed) {
-    expect(screen.getAllByText("Final text")).toHaveLength(1);
-    expect(screen.getAllByText("Final thought")).toHaveLength(1);
     expect(screen.getByText(/Future detail/).textContent).not.toContain("Final text");
+    fireEvent.click(stepButton(tCollab("runStepReply")));
+    expect(screen.getAllByText("Final text")).toHaveLength(1);
+    fireEvent.click(stepButton(t("runThinking")));
+    expect(screen.getAllByText("Final thought")).toHaveLength(1);
   }
 });
 
@@ -158,10 +182,79 @@ test("a standalone final with text and an error keeps distinct keys when another
     const first = finalMessage([{ type: "text", text: "First turn" }], "Final error");
     const { rerender } = render(<RunEventStream events={renderEvents([first])} />);
     rerender(<RunEventStream events={renderEvents([first, finalMessage([{ type: "text", text: "Second turn" }])])} />);
-    for (const value of ["First turn", "Final error", "Second turn"]) expect(screen.getAllByText(value)).toHaveLength(1);
+    expect(screen.getByText("Second turn")).toBeTruthy();
+    fireEvent.click(stepButton(t("runLogError")));
+    expect(screen.getByText("Final error")).toBeTruthy();
+    fireEvent.click(screen.getAllByRole("button", { name: new RegExp(tCollab("runStepReply"), "u") })[0]!);
+    expect(screen.getByText("First turn")).toBeTruthy();
     expect(errors).not.toHaveBeenCalled();
   } finally {
     errors.mockRestore();
+  }
+});
+
+test("wide timeline follows new steps at the tail and keeps an older selection", () => {
+  wideScreen();
+  const entries = [delta("message", "First reply"), event("status", { type: "agent_settled" }),
+    event("error", { message: "Latest error" }), event("status", { type: "agent_settled", aborted: true })];
+  const { rerender } = render(<RunEventStream events={renderEvents(entries.slice(0, 1))} />);
+  expect(stepButton(tCollab("runStepReply")).getAttribute("aria-current")).toBe("step");
+
+  rerender(<RunEventStream events={renderEvents(entries.slice(0, 2))} />);
+  expect(stepButton(tCollab("runEventStatus")).getAttribute("aria-current")).toBe("step");
+  fireEvent.click(stepButton(tCollab("runStepReply")));
+  rerender(<RunEventStream events={renderEvents(entries.slice(0, 3))} />);
+  expect(screen.getByText("First reply")).toBeTruthy();
+  expect(screen.queryByText("Latest error")).toBeNull();
+
+  fireEvent.click(stepButton(t("runLogError")));
+  rerender(<RunEventStream events={renderEvents(entries)} />);
+  expect(screen.getByText(t("runStatusAborted"))).toBeTruthy();
+  expect(screen.queryByText("Latest error")).toBeNull();
+});
+
+test("narrow timeline renders only the expanded detail inside its step", () => {
+  render(<RunEventStream events={renderEvents([
+    delta("message", "Reply body"), event("error", { message: "Error body" }),
+  ])} />);
+  const [reply, error] = within(timeline()).getAllByRole("listitem");
+  expect(within(error!).getByText("Error body")).toBeTruthy();
+  expect(stepButton(t("runLogError")).getAttribute("aria-expanded")).toBe("true");
+  expect(screen.queryByText("Reply body")).toBeNull();
+
+  fireEvent.click(stepButton(tCollab("runStepReply")));
+  expect(within(reply!).getByText("Reply body")).toBeTruthy();
+  expect(stepButton(tCollab("runStepReply")).getAttribute("aria-expanded")).toBe("true");
+  expect(screen.queryByText("Error body")).toBeNull();
+
+  fireEvent.click(stepButton(tCollab("runStepReply")));
+  expect(stepButton(tCollab("runStepReply")).getAttribute("aria-expanded")).toBe("false");
+  expect(screen.queryByText("Reply body")).toBeNull();
+});
+
+test("the running summary ticks from the start time and sums reported costs including zero", async () => {
+  vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
+  vi.setSystemTime(new Date(time));
+  try {
+    mountSettings(<RunDetailPage slug={workspace.slug} id={run.id} />, path => {
+      if (path === "/api/runs/run") return Response.json(run);
+      if (path.endsWith("/events")) return Response.json({ events: [], has_more: false, next_after_seq: 0 });
+      if (path.endsWith("/inputs")) return Response.json({ inputs: [] });
+      if (path.endsWith("/usage")) return Response.json({ usage: [
+        { ...usage, cost_usd: 0.0123 }, { ...usage, model: "Second", cost_usd: 0.0234 },
+        { ...usage, model: "Free", cost_usd: 0 },
+      ] });
+      if (path === "/api/agents") return Response.json({ agents: [] });
+      if (path === "/api/runtimes") return Response.json({ runtimes: [] });
+      return failure("unexpected", 500);
+    });
+    expect(await screen.findByText("$0.0357")).toBeTruthy();
+    expect(screen.getByText("135")).toBeTruthy();
+    expect(screen.getByText(format(t("runMilliseconds"), { value: 0 }))).toBeTruthy();
+    act(() => vi.advanceTimersByTime(2_000));
+    expect(screen.getByText(format(t("runSeconds"), { value: 2 }))).toBeTruthy();
+  } finally {
+    vi.useRealTimers();
   }
 });
 

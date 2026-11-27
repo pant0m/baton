@@ -52,6 +52,11 @@ export const zhCollab = {
   runEventThinking: "思考事件",
   runEventTool: "工具事件",
   runEventOther: "其他事件",
+  runStepReply: "助手回复",
+  runSteps: "运行步骤",
+  runStepType: "步骤类型",
+  runStepAll: "全部类型",
+  runStepFilterEmpty: "没有此类型的步骤。",
   agentCreator: "创建者",
 } as const;
 
