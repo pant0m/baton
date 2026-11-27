@@ -201,7 +201,7 @@ test("aborts a drain during a final fetch even if fetch ignores its signal", asy
   expect(fetch).toHaveBeenCalledTimes(2);
 });
 
-test("a direct drain keeps the workspace header it started with", async () => {
+test.each(["full client", "method-only reader"])("a direct drain through a %s keeps its workspace header", async reader => {
   let active = "A";
   const fetch = vi.fn<typeof globalThis.fetch>()
     .mockImplementationOnce(async () => {
@@ -209,9 +209,24 @@ test("a direct drain keeps the workspace header it started with", async () => {
       return Response.json({ events: [event(1)], has_more: true, next_after_seq: 1 });
     })
     .mockResolvedValueOnce(Response.json({ events: [event(2)], has_more: false, next_after_seq: 2 }));
-  const api = createApiClient({ baseUrl: "", fetch, getWorkspaceId: () => active });
-  await drainRunEvents(api, id);
-  expect(fetch.mock.calls.map(([, init]) => new Headers(init?.headers).get("X-Workspace-ID"))).toEqual(["A", "A"]);
+  const getWorkspaceId = vi.fn(() => active);
+  const api = createApiClient({ baseUrl: "", fetch, getWorkspaceId });
+  if (reader === "full client") {
+    await drainRunEvents(api, id);
+  } else {
+    await drainRunEvents({ listRunEvents: api.listRunEvents }, id, undefined, undefined, "explicit");
+  }
+  const expected = reader === "full client" ? "A" : "explicit";
+  expect(getWorkspaceId).toHaveBeenCalledTimes(reader === "full client" ? 1 : 0);
+  expect(fetch.mock.calls.map(([, init]) => new Headers(init?.headers).get("X-Workspace-ID"))).toEqual([expected, expected]);
+});
+
+test("rejects a method-only drain without a workspace before issuing a request", async () => {
+  const fetch = vi.fn<typeof globalThis.fetch>();
+  const api = createApiClient({ baseUrl: "", fetch, getWorkspaceId: () => "configured" });
+  // @ts-expect-error Method-only readers require a workspace ID.
+  await expect(drainRunEvents({ listRunEvents: api.listRunEvents }, id)).rejects.toThrow("workspaceId");
+  expect(fetch).not.toHaveBeenCalled();
 });
 
 test.each([200, 500])("preserves aborts while reading an HTTP %s response body", async status => {
@@ -280,7 +295,7 @@ test("drains multiple pages from the supplied cursor and keeps sequence order", 
     .mockResolvedValueOnce({ events: [eventView(5), eventView(6)], hasMore: true, nextAfterSeq: 6 })
     .mockResolvedValueOnce({ events: [eventView(7)], hasMore: true, nextAfterSeq: 7 })
     .mockResolvedValueOnce({ events: [eventView(8)], hasMore: false, nextAfterSeq: 8 });
-  await expect(drainRunEvents({ listRunEvents }, id, 4)).resolves.toEqual({
+  await expect(drainRunEvents({ listRunEvents }, id, 4, undefined, ws)).resolves.toEqual({
     events: [eventView(5), eventView(6), eventView(7), eventView(8)], hasMore: false, nextAfterSeq: 8,
   });
   expect(listRunEvents.mock.calls.map(([, input]) => input?.afterSeq)).toEqual([4, 6, 7]);
@@ -293,7 +308,7 @@ test.each([
   { events: [], hasMore: true, nextAfterSeq: 0 },
 ])("rejects a page that skips, duplicates or stalls the cursor %#", async page => {
   const listRunEvents = vi.fn<ApiClient["listRunEvents"]>().mockResolvedValue(page);
-  await expect(drainRunEvents({ listRunEvents }, id)).rejects.toMatchObject({ code: "invalid_response" });
+  await expect(drainRunEvents({ listRunEvents }, id, undefined, undefined, ws)).rejects.toMatchObject({ code: "invalid_response" });
   expect(listRunEvents).toHaveBeenCalledOnce();
 });
 

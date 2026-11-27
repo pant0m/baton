@@ -73,10 +73,25 @@ async function* readRunEventPages(
   }
 }
 
+export function drainRunEvents(
+  api: Pick<ApiClient, "listRunEvents" | "getWorkspaceId">,
+  runId: string, afterSeq?: number, signal?: AbortSignal, workspaceId?: string | null,
+): Promise<RunEventPage>;
+export function drainRunEvents(
+  api: Pick<ApiClient, "listRunEvents">,
+  runId: string, afterSeq: number | undefined, signal: AbortSignal | undefined, workspaceId: string,
+): Promise<RunEventPage>;
 export async function drainRunEvents(
   api: Pick<ApiClient, "listRunEvents"> & Partial<Pick<ApiClient, "getWorkspaceId">>,
-  runId: string, afterSeq = 0, signal?: AbortSignal, workspaceId = api.getWorkspaceId?.() ?? null,
+  runId: string, afterSeq = 0, signal?: AbortSignal, workspaceId?: string | null,
 ): Promise<RunEventPage> {
+  if (typeof api.getWorkspaceId !== "function") {
+    if (typeof workspaceId !== "string" || !workspaceId) {
+      throw new TypeError("workspaceId is required for a method-only run event reader");
+    }
+  } else if (workspaceId === undefined) {
+    workspaceId = api.getWorkspaceId();
+  }
   const events: RunEvent[] = [];
   for await (const page of readRunEventPages(api, runId, afterSeq, signal, workspaceId)) {
     signal?.throwIfAborted();
