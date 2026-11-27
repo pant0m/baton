@@ -339,3 +339,21 @@ test("duplicate MCP name asks for a different name", async () => {
   click(t("save"));
   await screen.findByText(t("errorMCPNameConflict"));
 });
+
+test("renaming a shared MCP server preserves its untouched multiline description", async () => {
+  let current = { ...shared, description: "First\r\nSecond\rThird" };
+  const { writes } = mountSettings(<MCPSettingsPage />, (path, method, body) => {
+    if (path === serversPath && method === "GET") return Response.json({ mcp_servers: [current] });
+    if (path === sharedPath && method === "PATCH" && body && typeof body === "object") {
+      current = { ...current, ...body };
+      return Response.json(current);
+    }
+    return failure("unexpected", 500);
+  });
+  await screen.findByText(shared.name);
+  click(named("mcpEditNamed", shared.name));
+  fill(t("mcpName"), "renamed-server");
+  click(t("save"));
+  await waitForClose();
+  expect(writes).toEqual([{ path: sharedPath, method: "PATCH", body: { name: "renamed-server" } }]);
+});

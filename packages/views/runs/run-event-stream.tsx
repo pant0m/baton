@@ -19,22 +19,25 @@ function object(value: Payload | undefined) {
   return value && typeof value === "object" && !Array.isArray(value) ? value : undefined;
 }
 
-function assistantBlocks(message: Payload | undefined): Block[] {
-  const content = object(message)?.content;
-  if (!Array.isArray(content)) return [];
-  return content.flatMap((value): Block[] => {
+function assistantBlocks(content: Payload[]) {
+  const blocks: Block[] = [];
+  const unsupported: Payload[] = [];
+  for (const value of content) {
     const block = object(value);
-    if (block?.type === "text" && typeof block.text === "string") return [{ kind: "text", text: block.text }];
-    if (block?.type === "thinking" && typeof block.thinking === "string") {
-      return [{ kind: "thinking", text: block.thinking }];
+    if (block?.type === "text" && typeof block.text === "string") {
+      blocks.push({ kind: "text", text: block.text });
+    } else if (block?.type === "thinking" && typeof block.thinking === "string") {
+      blocks.push({ kind: "thinking", text: block.thinking });
+    } else {
+      unsupported.push(value);
     }
-    return [];
-  });
+  }
+  return { blocks, unsupported };
 }
 
 function assembleLog(events: readonly RunEvent[]) {
   const entries: LogEntry[] = [];
-  const runningTools = new Map<string, Tool>();
+  const tools = new Map<string, Tool>();
   let turn: Turn | undefined;
   let lastDelta: Block | undefined;
   for (const event of events) {
@@ -58,39 +61,43 @@ function assembleLog(events: readonly RunEvent[]) {
     }
     lastDelta = undefined;
     if (event.kind === "message" && payload?.type === "message_end") {
-      const final = assistantBlocks(payload.message);
+      const message = object(payload.message);
+      const content = message?.content;
+      const { blocks: final, unsupported } = assistantBlocks(Array.isArray(content) ? content : []);
       if (turn && final.length > 0) {
         const replaced = new Set(final.map(block => block.kind));
         turn.blocks = [...turn.blocks.filter(block => !replaced.has(block.kind)), ...final];
       } else if (final.length > 0) {
         entries.push({ kind: "assistant", seq: event.seq, blocks: final });
       }
+      if (unsupported.length) {
+        entries.push({ kind: "other", event: { ...event, payload: unsupported } });
+      }
       turn = undefined;
-      const error = object(payload.message)?.errorMessage;
+      const error = message?.errorMessage;
       if (typeof error === "string" && error) {
         entries.push({ kind: "other", event: { ...event, kind: "error", payload: error } });
       }
-      if (final.length > 0 || typeof error === "string" || Array.isArray(object(payload.message)?.content)) continue;
+      if (final.length > 0 || typeof error === "string" || Array.isArray(content)) continue;
     }
     if (event.kind === "status") turn = undefined;
     const callId = payload?.toolCallId;
     if ((event.kind === "tool_start" || event.kind === "tool_update" || event.kind === "tool_end") &&
         payload && typeof callId === "string" && callId) {
-      let tool = runningTools.get(callId);
+      let tool = tools.get(callId);
       if (!tool) {
         tool = { kind: "tool", seq: event.seq, isError: false, truncated: false };
-        runningTools.set(callId, tool);
+        tools.set(callId, tool);
         entries.push(tool);
       }
-      if (typeof payload.toolName === "string") tool.name = payload.toolName;
-      if (payload.args !== undefined) tool.args = payload.args;
-      if (event.kind === "tool_start") tool.start = event.createdAt;
-      if (event.kind === "tool_end") {
+      if (typeof payload.toolName === "string" && (!tool.end || tool.name === undefined)) tool.name = payload.toolName;
+      if (payload.args !== undefined && (!tool.end || tool.args === undefined)) tool.args = payload.args;
+      if (event.kind === "tool_start") tool.start ??= event.createdAt;
+      if (event.kind === "tool_end" && !tool.end) {
         tool.end = event.createdAt;
         tool.result = payload.result;
         tool.isError = payload.isError === true;
         if (typeof payload.durationMs === "number" && payload.durationMs >= 0) tool.durationMs = payload.durationMs;
-        runningTools.delete(callId);
       }
       const result = object(payload.result);
       const details = object(result?.details);
@@ -155,8 +162,8 @@ export function RunEventStream({ events }: { events: readonly RunEvent[] }) {
   const entries = useMemo(() => assembleLog(events), [events]);
   if (!entries.length) return <p className="text-muted">{t("runLogsEmpty")}</p>;
   return <ol className="grid min-w-0 gap-3">
-    {entries.map(entry => entry.kind === "other" ? <li key={entry.event.seq}><OtherEvent event={entry.event} /></li> :
-      <li key={entry.seq} className="min-w-0">
+    {entries.map(entry => entry.kind === "other" ? <li key={`${entry.kind}-${entry.event.kind}-${entry.event.seq}`}><OtherEvent event={entry.event} /></li> :
+      <li key={`${entry.kind}-${entry.seq}`} className="min-w-0">
         {entry.kind === "tool" ? <ToolCard tool={entry} /> :
           <div className="grid gap-2">
             {entry.blocks.map((block, index) => block.kind === "thinking"

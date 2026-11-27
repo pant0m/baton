@@ -228,3 +228,34 @@ test("a folder save waiting for dispatch cannot cross a workspace switch", async
     onlineManager.setOnline(true);
   }
 });
+
+test("saving a directory refreshes resources even while the initial empty read is pending", async () => {
+  const ref = { machine_id: runtime.machine_id, path: home, mode: "in_place" };
+  const resource = { ...repository, kind: "local_directory", label: "Saved checkout", ref };
+  let releaseInitial: ((response: Response) => void) | undefined;
+  let saved = false;
+  let reads = 0;
+  mountProject(<ProjectPage id={project.id} />, (path, method) => {
+    if (path === "/api/runtimes") return Response.json({ runtimes: [runtime] });
+    if (path === browsePath()) return directory(home);
+    if (path === resourcesPath && method === "POST") {
+      saved = true;
+      return Response.json(resource, { status: 201 });
+    }
+    if (path === resourcesPath) {
+      reads++;
+      if (reads === 1) return new Promise<Response>(resolve => { releaseInitial = resolve; });
+      return Response.json({ resources: saved ? [resource] : [] });
+    }
+  });
+  const dialog = await openPicker();
+  await dialog.findByLabelText(t("projectMachine"));
+  fill(t("projectMachine"), runtime.id);
+  await dialog.findByText(home);
+  click(t("projectChooseCurrentDirectory"));
+  await waitFor(() => expect(saved).toBe(true));
+  await act(async () => { releaseInitial?.(Response.json({ resources: [] })); });
+  await screen.findByText(resource.label);
+  expect(reads).toBe(2);
+  expect(screen.queryByRole("dialog")).toBeNull();
+});

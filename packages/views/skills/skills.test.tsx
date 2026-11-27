@@ -280,3 +280,28 @@ test("skill form validates name and description before sending a request", async
   expect(screen.getByText(t("skillDescriptionInvalid"))).toBeTruthy();
   expect(writes).toEqual([]);
 });
+
+test("changing an imported CRLF skill description preserves a concurrent body edit", async () => {
+  const imported = {
+    ...skill, source_kind: "upload", files: [],
+    content: "---\r\nname: review\r\n---\r\nLine 1\r\nLine 2\r\n",
+  };
+  let current = imported;
+  const { writes } = mountSettings(<SkillDetailPage id={skill.id} />, (path, method, body) => {
+    if (path === detail && method === "GET") return Response.json(current);
+    if (path === detail && method === "PATCH" && body && typeof body === "object") {
+      current = { ...current, ...body };
+      return Response.json(current);
+    }
+    return failure("unexpected", 500);
+  });
+  await screen.findByRole("button", { name: t("skillEdit") });
+  click(t("skillEdit"));
+  expect(screen.getByLabelText(t("skillContent"))).toHaveProperty("value", imported.content.replace(/\r/g, ""));
+  current = { ...current, content: "Saved elsewhere" };
+  fill(t("agentDescription"), "New description");
+  click(t("save"));
+  await waitForImportClose();
+  expect(writes).toEqual([{ path: detail, method: "PATCH", body: { description: "New description" } }]);
+  expect(screen.getByText("Saved elsewhere")).toBeTruthy();
+});

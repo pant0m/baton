@@ -48,7 +48,7 @@ export function RunStopButton({ run }: { run: Run }) {
   const api = useApi();
   const { id } = useWorkspace();
   const stop = useCancelRunMutation(api, id);
-  if (!isActiveRun(run.status)) return null;
+  if (run.workspaceId !== id || !isActiveRun(run.status)) return null;
   return <div className="grid justify-items-start gap-2">
     <Button variant="ghost" loading={stop.isPending} onClick={() => stop.mutate(run.id)}>{t("runStop")}</Button>
     {stop.isError && <Callout tone="warning" role="alert">{errorMessage(stop.error)}</Callout>}

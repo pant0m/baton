@@ -25,7 +25,8 @@ export function SkillForm({ skill: initialSkill, onClose }: { skill?: SkillDetai
           content: String(form.get("content")),
         };
         const nameChanged = input.name !== skill?.name;
-        const descriptionChanged = input.description !== skill?.description;
+        const descriptionChanged = input.description !== skill?.description.replace(/\r\n?/g, "\n");
+        const contentChanged = input.content !== skill?.content.replace(/\r\n?/g, "\n");
         const name = nameChanged && (input.name.length > 64 || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/u.test(input.name))
           ? t("skillNameInvalid") : undefined;
         const description = descriptionChanged && (!input.description.trim() || [...input.description].length > 1024 ||
@@ -34,11 +35,11 @@ export function SkillForm({ skill: initialSkill, onClose }: { skill?: SkillDetai
         if (name || description) return;
         if (!skill) {
           create.mutate(input, { onSuccess: onClose });
-        } else if (nameChanged || descriptionChanged || input.content !== skill.content) {
+        } else if (nameChanged || descriptionChanged || contentChanged) {
           update.mutate({ id: skill.id, input: {
             name: nameChanged ? input.name : undefined,
             description: descriptionChanged ? input.description : undefined,
-            content: input.content !== skill.content ? input.content : undefined,
+            content: contentChanged ? input.content : undefined,
           } }, { onSuccess: onClose });
         } else onClose();
       }}>

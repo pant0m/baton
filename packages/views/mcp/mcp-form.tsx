@@ -69,7 +69,7 @@ export function MCPForm({ server: initialServer, isPrivate = false, save, onClos
       if (server) {
         await save({ kind: "edit", id: server.id, input: {
           name: fields.name !== server.name ? fields.name : undefined,
-          description: fields.description !== server.description ? fields.description : undefined,
+          description: fields.description !== server.description.replace(/\r\n?/g, "\n") ? fields.description : undefined,
           enabled: fields.enabled !== initialEnabled ? fields.enabled : undefined,
           transport: !keepsTransport ? transport : undefined,
           ...(isHttp ? { url: url || undefined, headers: values } : { command: command || undefined, ...stdio }),

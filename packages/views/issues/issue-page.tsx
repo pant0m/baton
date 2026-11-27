@@ -1,12 +1,13 @@
 "use client";
 
 import {
-  ApiError, issueQueryOptions, issueRunsQueryOptions, membersQueryOptions, paths, pinsQueryOptions, projectsQueryOptions, statusesQueryOptions,
+  activeIssueRunsQueryOptions, ApiError, issueQueryOptions, issueRunsInfiniteQueryOptions, membersQueryOptions,
+  paths, pinsQueryOptions, projectsQueryOptions, statusesQueryOptions,
   useCreatePinMutation, useDeleteIssueMutation, useDeletePinMutation, useUpdateIssueMutation, workKeys,
   type IssueDetail, type Run, type RunList, type UpdateIssueInput,
 } from "@baton/core";
 import { Button, Callout, ConfirmDialog } from "@baton/ui";
-import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { useWorkspaceAgents } from "../agents/actor-options";
 import { errorMessage } from "../error-message";
@@ -75,27 +76,25 @@ function IssueActions({ issue, onDeleting, onDeleted }: {
 function useIssueRunHistory(issueId: string) {
   const api = useApi();
   const { id } = useWorkspace();
-  const first = useQuery(issueRunsQueryOptions(api, id, issueId));
-  const [cursors, setCursors] = useState<string[]>([]);
-  const pages = useQueries({ queries: cursors.map(cursor => issueRunsQueryOptions(api, id, issueId, { cursor })) });
-  const rows = new Map<string, Run>(first.data?.runs.map(run => [run.id, run]));
-  let nextCursor = first.data?.nextCursor;
-  let loaded = 0;
-  for (const [index, page] of pages.entries()) {
-    if (cursors[index] !== nextCursor || !page.data) break;
-    for (const run of page.data.runs) {
-      if (!rows.has(run.id)) rows.set(run.id, run);
-    }
-    nextCursor = page.data.nextCursor;
-    loaded++;
+  const history = useInfiniteQuery(issueRunsInfiniteQueryOptions(api, id, issueId));
+  const active = useQueries({
+    queries: (["queued", "claimed", "running"] as const).map(status => activeIssueRunsQueryOptions(api, id, issueId, status)),
+  });
+  const rows = new Map<string, Run>();
+  for (const page of history.data?.pages ?? []) {
+    for (const run of page.runs) rows.set(run.id, run);
   }
-  // If a refresh changes the cursor, continue from the new chain.
-  const next = nextCursor && cursors[loaded] === nextCursor ? pages[loaded] : undefined;
-  const runs: RunList | undefined = first.data && { runs: [...rows.values()], nextCursor };
-  return {
-    runs, first, next,
-    loadMore: nextCursor && !next ? () => setCursors([...cursors.slice(0, loaded), nextCursor]) : undefined,
-  };
+  for (const query of active) {
+    for (const run of query.data ?? []) {
+      const current = rows.get(run.id);
+      if (!current || Date.parse(run.updatedAt) > Date.parse(current.updatedAt)) rows.set(run.id, run);
+    }
+  }
+  const runs: RunList | undefined = history.data || rows.size > 0 ? {
+    runs: [...rows.values()],
+    nextCursor: history.data?.pages.at(-1)?.nextCursor,
+  } : undefined;
+  return { runs, history, active };
 }
 
 function IssueDetailView({ issue, routeRef, apiBase, onDeleting, onDeleted }: {
@@ -110,7 +109,7 @@ function IssueDetailView({ issue, routeRef, apiBase, onDeleting, onDeleted }: {
   const agentQuery = useWorkspaceAgents();
   const agents = agentQuery.data?.agents;
   const projects = useQuery(projectsQueryOptions(api, id));
-  const history = useIssueRunHistory(issue.id);
+  const { runs, history, active } = useIssueRunHistory(issue.id);
   const references = {
     statuses: statuses.data?.statuses ?? [],
     members: members.data?.members ?? [],
@@ -170,9 +169,11 @@ function IssueDetailView({ issue, routeRef, apiBase, onDeleting, onDeleted }: {
               descriptionAttachmentIds: [...new Set([...retained, ...uploaded])] };
           })} />
         <SubIssues issue={issue} {...references} />
-        <RunListSection slug={slug} runs={history.runs} agents={agents} loadMore={history.loadMore}
-          feedback={<LoadFeedback queries={[history.first, ...(history.next ? [history.next] : [])]} />} />
-        <Timeline issueId={issue.id} apiBase={apiBase} membersReady={!!members.data} runs={history.runs} {...references} />
+        <RunListSection slug={slug} runs={runs} agents={agents}
+          loadMore={() => { void history.fetchNextPage(); }}
+          fetching={history.isFetching} loadingMore={history.isFetchingNextPage}
+          feedback={<LoadFeedback queries={[history, ...active]} />} />
+        <Timeline issueId={issue.id} apiBase={apiBase} membersReady={!!members.data} runs={runs} {...references} />
       </div>
       <IssueSidebar issue={issue} {...references} save={save} apiBase={apiBase}
         membersReady={!!members.data} projectsReady={!!projects.data}

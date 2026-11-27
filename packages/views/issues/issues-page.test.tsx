@@ -430,3 +430,47 @@ test("board cards name active and archived agents and use a neutral fallback for
   expect(column.getByText(format(t("agentArchivedName"), { name: archivedAgent.name }))).toBeTruthy();
   expect(column.getByText(t("issueAgentUnavailable"))).toBeTruthy();
 });
+
+test.each([
+  { projectId: undefined, view: "board" },
+  { projectId: undefined, view: "list" },
+  { projectId: project.id, view: "board" },
+  { projectId: project.id, view: "list" },
+])("filters $view by archived agent and carries the filter across pages (project: $projectId)", async ({ projectId, view }) => {
+  const assignee = `agent:${archivedAgent.id}`;
+  const fields = { project_id: project.id };
+  const rows = [
+    issue(1, "todo", { ...fields, assignee: { type: "agent", id: archivedAgent.id } }),
+    issue(2, "todo", { ...fields, assignee: { type: "member", id: archivedAgent.id } }),
+    issue(3, "todo", fields),
+    issue(4, "todo", { ...fields, assignee: { type: "agent", id: archivedAgent.id } }),
+    issue(5, "todo", { ...fields, assignee: { type: "agent", id: activeAgent.id } }),
+  ];
+  const { reads } = mountIssues(<IssueBoard projectId={projectId} />, {
+    issues: rows,
+    respond: url => {
+      const params = url.searchParams;
+      if (url.pathname === "/api/agents") return Response.json({ agents: [activeAgent, archivedAgent] });
+      if (url.pathname !== "/api/issues" || params.get("assignee") !== assignee || params.get("status_key") !== "todo") return;
+      const matches = rows.filter(row => `${row.assignee?.type}:${row.assignee?.id}` === assignee);
+      return Response.json(params.has("cursor")
+        ? { issues: matches.slice(1), next_cursor: null }
+        : { issues: matches.slice(0, 1), next_cursor: "second" });
+    },
+  });
+  await screen.findByRole("link", { name: "Task 3" });
+  if (view === "list") click(t("issueListView"));
+  const archived = format(t("agentArchivedName"), { name: archivedAgent.name });
+  const select = within(screen.getByLabelText(t("issueAssignee")));
+  expect(await select.findByRole("option", { name: archived })).toHaveProperty("value", assignee);
+  fill(t("issueAssignee"), assignee);
+  const column = within(todo());
+  fireEvent.click(await column.findByRole("button", { name: t("issueLoadMore") }));
+  await column.findByRole("link", { name: "Task 4" });
+  expect(column.getAllByRole("link").map(link => link.textContent)).toEqual(["Task 1", "Task 4"]);
+  const requests = reads.filter(url => url.pathname === "/api/issues" &&
+    url.searchParams.get("assignee") === assignee && url.searchParams.get("status_key") === "todo");
+  expect(requests.map(url => url.searchParams.get("cursor"))).toEqual([null, "second"]);
+  expect(requests.map(url => url.searchParams.get("project_id"))).toEqual([projectId ?? null, projectId ?? null]);
+  expect(reads.some(url => url.pathname === "/api/agents" && url.searchParams.get("include_archived") === "true")).toBe(true);
+});

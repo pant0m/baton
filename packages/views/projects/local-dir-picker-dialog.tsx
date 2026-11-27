@@ -65,7 +65,9 @@ export function LocalDirPickerDialog({ projectId, onClose }: { projectId: string
         : Promise.resolve(undefined),
     onSuccess: async (resource, { seq }) => {
       if (!resource) return;
-      await client.invalidateQueries({ queryKey: workKeys.projectResources(workspaceId, projectId), exact: true });
+      const filters = { queryKey: workKeys.projectResources(workspaceId, projectId), exact: true };
+      await client.cancelQueries(filters);
+      await client.invalidateQueries(filters);
       if (seq === requestSeq.current && getCurrentWorkspaceId() === workspaceId) onClose();
     },
   });

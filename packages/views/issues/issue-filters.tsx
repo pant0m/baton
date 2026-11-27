@@ -1,13 +1,15 @@
-import type { IssueViewFilters, Member, ProjectListItem } from "@baton/core";
+import type { Agent, IssueViewFilters, Member, ProjectListItem } from "@baton/core";
 import { Button, Field, Input, Menu, Select } from "@baton/ui";
-import { t } from "../i18n";
+import { selectableActor } from "../agents/actor-options";
+import { format, t } from "../i18n";
 import { issuePriorityLabel, priorities } from "./issue-priority";
 
-export function IssueFilters({ filters, projectId, projects, members, statusKeys, statusName, onChange }: {
+export function IssueFilters({ filters, projectId, projects, members, agents, statusKeys, statusName, onChange }: {
   filters: IssueViewFilters;
   projectId?: string;
   projects: readonly ProjectListItem[];
   members: readonly Member[];
+  agents?: readonly Agent[];
   statusKeys: readonly string[];
   statusName: (key: string) => string;
   onChange: (filters: IssueViewFilters) => void;
@@ -27,12 +29,20 @@ export function IssueFilters({ filters, projectId, projects, members, statusKeys
       <Field label={t("issueAssignee")}>{props => <Select {...props} value={filters.assignee ?? ""}
         onChange={event => {
           const value = event.currentTarget.value;
-          const assignee = value === "none" ? value : value.startsWith("member:") ? `member:${value.slice(7)}` as const : undefined;
+          const actor = selectableActor(value);
+          const assignee = value === "none" ? value : actor ? `${actor.type}:${actor.id}` as const : undefined;
           onChange({ ...filters, assignee });
         }}>
         <option value="">{t("issueAnyAssignee")}</option>
         <option value="none">{t("issueUnassigned")}</option>
-        {members.map(member => <option key={member.userId} value={`member:${member.userId}`}>{member.name}</option>)}
+        {members.length > 0 && <optgroup label={t("actorMembers")}>
+          {members.map(member => <option key={member.userId} value={`member:${member.userId}`}>{member.name}</option>)}
+        </optgroup>}
+        {!!agents?.length && <optgroup label={t("agents")}>
+          {agents.map(agent => <option key={agent.id} value={`agent:${agent.id}`}>
+            {agent.archivedAt === null ? agent.name : format(t("agentArchivedName"), { name: agent.name })}
+          </option>)}
+        </optgroup>}
       </Select>}</Field>
       <Field label={t("issuePriority")}>{props => <Select {...props} value={filters.priority ?? ""}
         onChange={event => onChange({ ...filters, priority: priorities.find(priority => priority === event.currentTarget.value) })}>

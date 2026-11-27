@@ -94,7 +94,7 @@ function IssueSurface({ projectId }: { projectId?: string }) {
   const effectiveProject = projectId ?? filters.projectId;
   const selectedProjectId = effectiveProject && effectiveProject !== "none" ? effectiveProject : null;
   const apiFilters: BoardColumnFilters = { ...columnFilters, projectId: effectiveProject, q: search };
-  const list = !projectId && view === "list";
+  const list = view === "list";
   const statusesQuery = useQuery(statusesQueryOptions(api, wsId));
   const projectsQuery = useQuery(projectsQueryOptions(api, wsId));
   const fixedQuery = useQuery({ ...projectQueryOptions(api, wsId, projectId ?? ""), enabled: !!projectId });
@@ -277,17 +277,17 @@ function IssueSurface({ projectId }: { projectId?: string }) {
         <Heading className={projectId ? "text-heading font-semibold" : "text-title font-semibold tracking-tight"}>
           {t("issues")}
         </Heading>
-        {!projectId && <div role="group" aria-label={t("issueViewChoice")}
+        <div role="group" aria-label={t("issueViewChoice")}
           className="flex gap-1 rounded-panel border border-divider bg-surface p-1">
           <Button variant="ghost" className="aria-pressed:bg-info-surface"
             aria-pressed={view === "board"} onClick={() => setView("board")}>{t("issueBoardView")}</Button>
           <Button variant="ghost" className="aria-pressed:bg-info-surface"
             aria-pressed={view === "list"} onClick={() => setView("list")}>{t("issueListView")}</Button>
-        </div>}
+        </div>
       </div>
       <Button onClick={() => setCreating(true)}>{t("issueNew")}</Button>
     </header>
-    <IssueFilters filters={filters} projectId={projectId} projects={projects} members={members ?? []}
+    <IssueFilters filters={filters} projectId={projectId} projects={projects} members={members ?? []} agents={agents}
       statusKeys={statuses.map(status => status.key)} statusName={statusName} onChange={next => setFilters(projectId, next)} />
     <LoadFeedback queries={referenceQueries} />
     {keys.length > 0 && <div data-column-menu className="justify-self-start">

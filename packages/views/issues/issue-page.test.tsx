@@ -1,4 +1,4 @@
-import { createApiClient, type Me, type UploadRequest } from "@baton/core";
+import { applyRealtimeEvents, createApiClient, type Me, type UploadRequest } from "@baton/core";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
 import { format, t } from "../i18n";
@@ -811,7 +811,7 @@ test("issue details show historical agents and let users replace an archived ass
   await waitFor(() => expect(within(picker).queryByRole("option", { name: archivedLabel })).toBeNull());
 });
 
-test("issue run history pins active runs, loads older pages and interleaves them in the timeline", async () => {
+test("issue history pins an active run beyond page one and refreshes both expanded pages and the timeline", async () => {
   const at = (seconds: string) => `2026-11-27T00:00:${seconds}Z`;
   const run = (id: string, status: string, created_at: string) => ({
     id, status, created_at, updated_at: created_at, workspace_id: workspace.id, agent_id: archivedAgent.id,
@@ -821,13 +821,24 @@ test("issue run history pins active runs, loads older pages and interleaves them
   });
   let running = run("active", "running", at("55"));
   const failed = { ...run("failed", "failed", at("57")), failure_message: "Lost connection" };
-  const older = run("older", "completed", at("54"));
-  const { writes } = mount({
+  const completed = run("completed", "completed", at("56"));
+  const inserted = run("inserted", "completed", at("59"));
+  let insertion = false;
+  const cursors: (string | null)[] = [];
+  const { writes, client } = mount({
     comments: [{ ...comment({ body: "Discussion between runs" }), created_at: at("56") }],
     respond: ({ path, method }, search) => {
       if (path === "/api/agents") return Response.json({ agents: [archivedAgent] });
-      if (path === endpoint + "/runs") return Response.json(search.get("cursor") === "older cursor"
-        ? { runs: [older], next_cursor: null } : { runs: [failed, running], next_cursor: "older cursor" });
+      if (path === endpoint + "/runs") {
+        const status = search.get("status");
+        if (status) return Response.json({ runs: running.status === status ? [running] : [], next_cursor: null });
+        const cursor = search.get("cursor");
+        cursors.push(cursor);
+        const rows = insertion ? [inserted, failed, completed, running] : [failed, completed, running];
+        return Response.json(cursor
+          ? { runs: rows.slice(rows.findIndex(row => row.id === cursor) + 1), next_cursor: null }
+          : { runs: rows.slice(0, 2), next_cursor: rows[1]?.id });
+      }
       if (path === "/api/runs/active/cancel" && method === "POST") {
         running = { ...running, status: "cancelled" };
         return Response.json(running);
@@ -839,23 +850,34 @@ test("issue run history pins active runs, loads older pages and interleaves them
     },
   });
   const history = within(await screen.findByRole("region", { name: t("runHistory") }));
-  const runLinks = () => history.getAllByRole("link").map(link => link.getAttribute("href"));
+  const links = (region: ReturnType<typeof within>) =>
+    region.getAllByRole("link", { name: t("runViewLogs") }).map((link: HTMLElement) => link.getAttribute("href")?.split("/").at(-1));
+  await history.findByRole("button", { name: t("runStop") });
   await history.findByText("Lost connection");
-  expect(runLinks()).toEqual(["/acme-inc/runs/active", "/acme-inc/runs/failed"]);
-  expect(await history.findAllByText(format(t("agentArchivedName"), { name: archivedAgent.name }))).toHaveLength(2);
+  expect(links(history)).toEqual(["active", "failed", "completed"]);
+  expect(await history.findAllByText(format(t("agentArchivedName"), { name: archivedAgent.name }))).toHaveLength(3);
   click(t("issueLoadMore"));
-  await waitFor(() => expect(runLinks()).toEqual(["/acme-inc/runs/active", "/acme-inc/runs/failed", "/acme-inc/runs/older"]));
+  await waitFor(() => expect(cursors).toEqual([null, "completed"]));
+  await waitFor(() => expect(history.queryByRole("button", { name: t("issueLoadMore") })).toBeNull());
   const timeline = within(screen.getByRole("region", { name: t("issueActivityHeading") }));
-  expect(timeline.getAllByRole("link", { name: t("runViewLogs") }).map(link => link.getAttribute("href"))).toEqual([
-    "/acme-inc/runs/older", "/acme-inc/runs/active", "/acme-inc/runs/failed",
-  ]);
+  expect(links(timeline)).toEqual(["active", "completed", "failed"]);
   const discussion = timeline.getByText("Discussion between runs");
-  const [, activeLink, failedLink] = timeline.getAllByRole("link", { name: t("runViewLogs") });
+  const [activeLink, , failedLink] = timeline.getAllByRole("link", { name: t("runViewLogs") });
   expect(activeLink?.compareDocumentPosition(discussion)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
   expect(failedLink?.compareDocumentPosition(discussion)).toBe(Node.DOCUMENT_POSITION_PRECEDING);
   expect(timeline.getByText(format(t("runFailedRollback"), { to: t("statusTodo") }))).toBeTruthy();
+
+  insertion = true;
+  act(() => applyRealtimeEvents(client, workspace.id, [{
+    type: "run:changed", workspace_id: workspace.id, actor: null, payload: { id: inserted.id, issue_id: parent.id },
+  }]));
+  await waitFor(() => expect(links(history)).toEqual(["active", "inserted", "failed", "completed"]));
+  expect(cursors).toEqual([null, "completed", null, "failed"]);
+  expect(links(timeline)).toEqual(["active", "completed", "failed", "inserted"]);
+  expect(history.queryByRole("button", { name: t("issueLoadMore") })).toBeNull();
+
   click(t("runStop"));
   await waitFor(() => expect(history.queryByRole("button", { name: t("runStop") })).toBeNull());
   expect(writes.map(write => write.path)).toEqual(["/api/runs/active/cancel"]);
-  expect(runLinks()).toEqual(["/acme-inc/runs/failed", "/acme-inc/runs/active", "/acme-inc/runs/older"]);
+  await waitFor(() => expect(links(history)).toEqual(["inserted", "failed", "completed", "active"]));
 });

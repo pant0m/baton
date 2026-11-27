@@ -1,10 +1,16 @@
-import { applyRealtimeEvents } from "@baton/core";
-import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { expect, test } from "vitest";
+import { applyRealtimeEvents, createApiClient, getCurrentWorkspaceId, RunEventPageSchema, RunSchema } from "@baton/core";
+import { onlineManager } from "@tanstack/react-query";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { useState } from "react";
+import { expect, test, vi } from "vitest";
 import { format, t } from "../i18n";
+import { AuthGuard } from "../layout/auth-guard";
+import { WorkspaceGuard } from "../layout/workspace-guard";
 import { failure, mountSettings } from "../settings/settings-test-support";
-import { archivedAgent, click, workspace } from "../test-support";
+import { archivedAgent, click, me, setup, workspace } from "../test-support";
 import { RunDetailPage } from "./run-detail-page";
+import { RunStopButton } from "./run-display";
+import { RunEventStream } from "./run-event-stream";
 
 const time = "2026-11-27T00:00:00Z";
 const run = {
@@ -103,4 +109,88 @@ test("run detail streams assistant and tool events, renders usage, and can stop 
   expect(screen.getByText(t("runCancelled"))).toBeTruthy();
   expect(screen.getByText(/Stopped locally/)).toBeTruthy();
   expect(writes).toEqual([{ path: "/api/runs/run/cancel", method: "POST", body: undefined }]);
+});
+
+function renderEvents(entries: ReturnType<typeof event>[]) {
+  return RunEventPageSchema.parse({
+    events: entries.map((entry, index) => ({ ...entry, seq: index + 1 })),
+    has_more: false, next_after_seq: entries.length,
+  }).events;
+}
+
+const finalMessage = (content: unknown[], errorMessage?: string) =>
+  event("message", { type: "message_end", message: { role: "assistant", content, ...(errorMessage ? { errorMessage } : {}) } });
+
+test.each(["tool_start", "tool_update"])("a late %s fills the existing terminal tool card", kind => {
+  render(<RunEventStream events={renderEvents([
+    event("tool_end", { toolCallId: "late", isError: true, result: "Failed result" }),
+    event(kind, { toolCallId: "late", toolName: "Late tool", args: { target: "example" } }),
+  ])} />);
+  const rows = screen.getAllByRole("listitem");
+  expect(rows).toHaveLength(1);
+  fireEvent.click(within(rows[0]!).getByText("Late tool"));
+  expect(within(rows[0]!).getByText(t("runToolError"))).toBeTruthy();
+  expect(within(rows[0]!).getByText("Failed result")).toBeTruthy();
+  expect(within(rows[0]!).getByText(/example/)).toBeTruthy();
+  expect(screen.queryByText(t("runToolRunning"))).toBeNull();
+});
+
+test.each([false, true])("preserves unknown final blocks alongside any recognized blocks (mixed: %s)", mixed => {
+  const unknown = { type: "future_block", detail: "Future detail" };
+  const recognized = [{ type: "text", text: "Final text" }, { type: "thinking", thinking: "Final thought" }];
+  render(<RunEventStream events={renderEvents([finalMessage(mixed ? [...recognized, unknown] : [unknown])])} />);
+  expect(screen.getByText(/Future detail/)).toBeTruthy();
+  if (mixed) {
+    expect(screen.getAllByText("Final text")).toHaveLength(1);
+    expect(screen.getAllByText("Final thought")).toHaveLength(1);
+    expect(screen.getByText(/Future detail/).textContent).not.toContain("Final text");
+  }
+});
+
+test("a standalone final with text and an error keeps distinct keys when another turn arrives", () => {
+  const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    const first = finalMessage([{ type: "text", text: "First turn" }], "Final error");
+    const { rerender } = render(<RunEventStream events={renderEvents([first])} />);
+    rerender(<RunEventStream events={renderEvents([first, finalMessage([{ type: "text", text: "Second turn" }])])} />);
+    for (const value of ["First turn", "Final error", "Second turn"]) expect(screen.getAllByText(value)).toHaveLength(1);
+    expect(errors).not.toHaveBeenCalled();
+  } finally {
+    errors.mockRestore();
+  }
+});
+
+test("the Stop control resumes an offline cancellation under the original workspace header", async () => {
+  const other = { ...workspace, id: "two", slug: "another" };
+  const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(Response.json({ ...run, status: "cancelled" }));
+  const api = createApiClient({ baseUrl: "https://baton.test", fetch, getWorkspaceId: getCurrentWorkspaceId });
+  function SwitchWorkspace() {
+    const [slug, setSlug] = useState<string>(workspace.slug);
+    return <>
+      <button type="button" onClick={() => setSlug(other.slug)}>Switch workspace</button>
+      <WorkspaceGuard slug={slug}>{slug === workspace.slug && <RunStopButton run={RunSchema.parse(run)} />}</WorkspaceGuard>
+    </>;
+  }
+  const { client } = setup(<AuthGuard><SwitchWorkspace /></AuthGuard>,
+    { api, cachedMe: { ...me, workspaces: [workspace, other] } });
+  await screen.findByRole("button", { name: t("runStop") });
+  onlineManager.setOnline(false);
+  try {
+    click(t("runStop"));
+    await waitFor(() => expect(client.getMutationCache().getAll()[0]?.state.isPaused).toBe(true));
+    click("Switch workspace");
+    await waitFor(() => expect(getCurrentWorkspaceId()).toBe(other.id));
+    expect(fetch).not.toHaveBeenCalled();
+    await act(async () => {
+      onlineManager.setOnline(true);
+      await client.resumePausedMutations();
+    });
+    expect(fetch).toHaveBeenCalledTimes(1);
+    const [url, init] = fetch.mock.calls[0] ?? [];
+    expect(url).toBe("https://baton.test/api/runs/run/cancel");
+    expect(init?.method).toBe("POST");
+    expect(new Headers(init?.headers).get("X-Workspace-ID")).toBe(workspace.id);
+  } finally {
+    onlineManager.setOnline(true);
+  }
 });

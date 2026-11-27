@@ -8,12 +8,14 @@ import { format, t } from "../i18n";
 import { IssueTime } from "../issues/issue-display";
 import { isActiveRun, RunLogsLink, RunStatusBadge, RunStopButton, runTriggerLabel } from "./run-display";
 
-export function RunListSection({ slug, runs, agents, feedback, loadMore }: {
+export function RunListSection({ slug, runs, agents, feedback, loadMore, fetching, loadingMore }: {
   slug: string;
   runs?: RunList;
   agents?: readonly Agent[];
   feedback?: ReactNode;
-  loadMore?: () => void;
+  loadMore: () => void;
+  fetching: boolean;
+  loadingMore: boolean;
 }) {
   const heading = useId();
   const ordered = [...(runs?.runs ?? [])].sort((a, b) =>
@@ -38,7 +40,7 @@ export function RunListSection({ slug, runs, agents, feedback, loadMore }: {
         </div>
       </li>)}
     </ul> : <p className="text-muted">{t("runHistoryEmpty")}</p>)}
-    {runs?.nextCursor && loadMore && <Button variant="ghost" className="justify-self-start"
+    {runs?.nextCursor && <Button variant="ghost" className="justify-self-start" disabled={fetching} loading={loadingMore}
       onClick={loadMore}>{t("issueLoadMore")}</Button>}
   </section>;
 }
