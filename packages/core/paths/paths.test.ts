@@ -1,8 +1,21 @@
 // @vitest-environment node
 import { describe, expect, test } from "vitest";
-import { cliAuthCallbackUrl, parseCliAuthParams, paths } from "./index";
+import { cliAuthCallbackUrl, matchesSection, parseCliAuthParams, paths } from "./index";
 
 const validState = "abcdeFGH_12345-XY";
+
+test.each([
+  ["/acme/issues", true],
+  ["/acme/issues/", true],
+  ["/acme/issues/ACM-1", true],
+  ["/acme/issues/ACM-1/activity", true],
+  ["/acme/issues-archive", false],
+  ["/acme/projects", false],
+  ["/other/issues", false],
+  ["/acme", false],
+])("matchesSection handles %s", (pathname, expected) => {
+  expect(matchesSection(pathname, paths.issues("acme"))).toBe(expected);
+});
 
 test("paths match the web routes", () => {
   expect(paths.login()).toBe("/login");

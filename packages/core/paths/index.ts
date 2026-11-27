@@ -1,5 +1,9 @@
 export * from "./cli-auth";
 
+export function matchesSection(pathname: string, href: string): boolean {
+  return pathname === href || pathname.startsWith(`${href}/`);
+}
+
 export const paths = {
   login: () => "/login",
   onboarding: () => "/onboarding",
