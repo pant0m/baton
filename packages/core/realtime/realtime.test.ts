@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import {
   ApiError, applyRealtimeEvents, boardColumnQueryOptions, commentsQueryOptions, CommentSchema, createApiClient, createRealtimeBatcher, createRealtimeSocket, IssueDetailSchema,
   issueQueryOptions,
-  ProjectSchema, resyncAfterReconnect, useMoveIssueMutation, workKeys, type RealtimeEvent, type RealtimeStatus,
+  projectQueryOptions, ProjectSchema, resyncAfterReconnect, useMoveIssueMutation, workKeys, type RealtimeEvent, type RealtimeStatus,
 } from "../index";
 
 let client: QueryClient;
@@ -621,6 +621,25 @@ test("an ID-only issue delete supersedes a first read of the cached identifier",
 });
 
 test.each([
+  ["issue:deleted", issue],
+  ["project:deleted", project],
+] as const)("%s supersedes a pending first read of the deleted detail by ID", async (type, detail) => {
+  const stale = deferred<Response>();
+  const fetch = vi.fn<typeof globalThis.fetch>().mockReturnValueOnce(stale.promise)
+    .mockResolvedValueOnce(Response.json({ error: { code: "not_found", message: "Not found" } }, { status: 404 }));
+  const api = createApiClient({ baseUrl: "", fetch });
+  const pending = type === "issue:deleted"
+    ? client.fetchQuery(issueQueryOptions(api, ws, detail.id))
+    : client.fetchQuery(projectQueryOptions(api, ws, detail.id));
+
+  applyRealtimeEvent(client, ws, event(type, { id: detail.id }));
+
+  stale.resolve(Response.json(detail));
+  await expect(pending).rejects.toMatchObject({ status: 404, code: "not_found" });
+  expect(fetch.mock.calls.map(([, init]) => init?.method)).toEqual(["GET", "GET"]);
+});
+
+test.each([
   ["issue:deleted", false, issue.id, key.detail, IssueDetailSchema.parse(issue)],
   ["project:deleted", false, project.id, key.project, ProjectSchema.parse(project)],
   ["project:deleted", true, project.id, key.project, ProjectSchema.parse(project)],
@@ -656,6 +675,29 @@ test.each([
   } finally {
     stop?.();
   }
+});
+
+test("a delete replacement preserves the cache entry when a reconnect read returns 404", async () => {
+  const queryKey = key.detail();
+  const cached = IssueDetailSchema.parse(issue);
+  const stale = deferred<typeof cached>();
+  const deleted = deferred<typeof cached>();
+  const missing = new ApiError("Not found after reconnect", { status: 404, code: "not_found" });
+  const queryFn = vi.fn<() => Promise<typeof cached>>().mockReturnValueOnce(stale.promise)
+    .mockReturnValueOnce(deleted.promise).mockRejectedValueOnce(missing);
+  client.setQueryData(queryKey, cached);
+  const pending = client.fetchQuery({ queryKey, queryFn, staleTime: 0 });
+
+  applyRealtimeEvent(client, ws, event("issue:deleted", { id: issue.id }));
+  expect(queryFn).toHaveBeenCalledTimes(2);
+  const resync = resyncAfterReconnect(client, ws);
+
+  stale.resolve(cached);
+  deleted.resolve(cached);
+  await expect(pending).rejects.toBe(missing);
+  await resync;
+  expect(queryFn).toHaveBeenCalledTimes(3);
+  expect(client.getQueryState(queryKey)).toMatchObject({ status: "error", error: missing });
 });
 
 test("reconnect refreshes the workspace during a move and drains issue lists into a fresh read", async () => {

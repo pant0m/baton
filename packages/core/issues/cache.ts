@@ -160,6 +160,8 @@ export function removeUnobservedQueries(client: QueryClient, filters: QueryFilte
   });
 }
 
+const replacementGeneration = new WeakMap<Query, number>();
+
 export function invalidateWithFreshRead(
   client: QueryClient, filters: QueryFilters,
   { shouldRestart = () => true, evictUnobservedOnNotFound }: {
@@ -175,8 +177,11 @@ export function invalidateWithFreshRead(
       // Start the replacement synchronously so TanStack chains existing callers to it.
       void query.cancel({ silent: true });
       const dataUpdates = evictUnobservedOnNotFound?.(query) ? query.state.dataUpdateCount : undefined;
+      const generation = (replacementGeneration.get(query) ?? 0) + 1;
+      replacementGeneration.set(query, generation);
       const replacement = query.fetch().catch((error: unknown) => {
         if (dataUpdates !== undefined && error instanceof ApiError && error.status === 404 &&
+          replacementGeneration.get(query) === generation &&
           query.getObserversCount() === 0 && query.state.fetchStatus === "idle" &&
           query.state.dataUpdateCount === dataUpdates && query.state.error === error) {
           client.getQueryCache().remove(query);
