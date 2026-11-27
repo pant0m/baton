@@ -5,10 +5,11 @@ export type EnvRow =
   | { id: string; key: string; existing: true; value?: string | null }
   | { id: string; key: string; existing: false; value: string };
 
-export function AgentEnvFields({ rows, change, add }: {
+export function AgentEnvFields({ rows, change, add, headers = false }: {
   rows: readonly EnvRow[];
   change: (rows: EnvRow[]) => void;
   add: () => void;
+  headers?: boolean;
 }) {
   function replace(updated: EnvRow) {
     change(rows.map(row => row.id === updated.id ? updated : row));
@@ -16,7 +17,7 @@ export function AgentEnvFields({ rows, change, add }: {
 
   return (
     <fieldset className="grid gap-3 border-t border-divider pt-3">
-      <legend className="pr-2 font-medium">{t("agentEnvVars")}</legend>
+      <legend className="pr-2 font-medium">{t(headers ? "mcpHeaders" : "agentEnvVars")}</legend>
       <p className="text-caption text-muted">{t("agentEnvHint")}</p>
       {rows.map(row => (
         <div key={row.id} className="grid gap-2">
@@ -39,22 +40,22 @@ export function AgentEnvFields({ rows, change, add }: {
               )}
             </div>
           ) : (
-            <Field label={t("agentEnvKey")}>
+            <Field label={t(headers ? "mcpHeaderKey" : "agentEnvKey")}>
               {control => <Input {...control} required autoComplete="off" spellCheck={false} value={row.key}
                 onChange={event => replace({ ...row, key: event.target.value })} />}
             </Field>
           )}
           {typeof row.value === "string" && (
-            <Field label={row.existing ? format(t("agentEnvValueNamed"), { key: row.key }) : t("agentEnvValue")}>
+            <Field label={row.existing ? format(t("agentEnvValueNamed"), { key: row.key }) : t(headers ? "mcpHeaderValue" : "agentEnvValue")}>
               {control => <Input {...control} type="password" autoComplete="new-password" value={row.value ?? ""}
                 onChange={event => replace({ ...row, value: event.target.value })} />}
             </Field>
           )}
           {!row.existing && <Button variant="ghost" className="justify-self-start"
-            onClick={() => change(rows.filter(item => item.id !== row.id))}>{t("agentEnvRemove")}</Button>}
+            onClick={() => change(rows.filter(item => item.id !== row.id))}>{t(headers ? "mcpHeaderRemove" : "agentEnvRemove")}</Button>}
         </div>
       ))}
-      <Button variant="ghost" className="justify-self-start" onClick={add}>{t("agentEnvAdd")}</Button>
+      <Button variant="ghost" className="justify-self-start" onClick={add}>{t(headers ? "mcpHeaderAdd" : "agentEnvAdd")}</Button>
     </fieldset>
   );
 }

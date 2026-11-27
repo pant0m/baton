@@ -1,0 +1,238 @@
+import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { expect, test } from "vitest";
+import { format, t } from "../i18n";
+import { failure, mountSettings } from "../settings/settings-test-support";
+import { click, fill, workspace } from "../test-support";
+import { SkillDetailPage } from "./skill-detail-page";
+import { SkillsPage } from "./skills-page";
+
+const time = "2026-11-27T00:00:00Z";
+const catalogue = "/api/skills";
+const detail = `${catalogue}/skill-1`;
+const githubUrl = "https://github.com/example/guide/tree/main/review";
+const skill = {
+  id: "skill-1", workspace_id: workspace.id, name: "review", description: "Review changes", content: "# Review",
+  source_kind: "manual", source_url: "", source_ref: "", created_by: "alice", created_at: time, updated_at: time,
+};
+const file = { id: "file", rel_path: "docs/check.md", content: "Checklist", size_bytes: 9, created_at: time, updated_at: time };
+const runtime = {
+  id: "online", workspace_id: workspace.id, owner_user_id: "alice", machine_id: "machine", machine_name: "Desk",
+  cli_kind: "test", cli_version: "1", max_concurrency: 1, boot_id: "boot", generation: 1, last_heartbeat_at: time,
+  created_at: time, updated_at: time, online: true,
+};
+
+async function waitForImportClose() {
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+}
+
+function openImport(mode: "skillImportUpload" | "skillImportGitHub" | "skillImportRuntime") {
+  click(t("skillImport"));
+  expect(screen.getByText(t("skillTrustNotice"))).toBeTruthy();
+  fireEvent.click(screen.getByRole("tab", { name: t(mode) }));
+}
+
+test("creates a manual skill through the catalogue form", async () => {
+  let skills: typeof skill[] = [];
+  const { writes } = mountSettings(<SkillsPage />, (path, method) => {
+    if (path !== catalogue) return failure("unexpected", 500);
+    if (method === "GET") return Response.json({ skills });
+    skills = [skill];
+    return Response.json({ ...skill, files: [] });
+  });
+  await screen.findByText(t("skillsEmpty"));
+  click(t("skillCreate"));
+  fill(t("skillName"), skill.name);
+  fill(t("agentDescription"), skill.description);
+  fill(t("skillContent"), skill.content);
+  click(t("save"));
+  expect((await screen.findByRole("link", { name: skill.name })).getAttribute("href")).toBe("/acme-inc/skills/skill-1");
+  expect(screen.getByText(t("skillSourceManual"))).toBeTruthy();
+  expect(writes).toEqual([{ path: catalogue, method: "POST", body: {
+    name: skill.name, description: skill.description, content: skill.content,
+  } }]);
+});
+
+test("edits skill content, adds, edits and deletes a supporting file, then confirms skill deletion", async () => {
+  let current = { ...skill, files: [] as (typeof file)[] };
+  const { writes, navigation, fetch } = mountSettings(<SkillDetailPage id={skill.id} />, (path, method, body) => {
+    if (path === detail && method === "GET") return Response.json(current);
+    if (path === detail && method === "PATCH") {
+      current = { ...current, content: "# Revised" };
+      return Response.json(current);
+    }
+    if (path === `${detail}/files` && method === "PUT") {
+      const content = body && typeof body === "object" && "content" in body ? String(body.content) : "";
+      current = { ...current, files: [{ ...file, content }] };
+      return Response.json(current.files[0]);
+    }
+    if (path === `${detail}/files` && method === "DELETE") {
+      current = { ...current, files: [] };
+      return new Response(null, { status: 204 });
+    }
+    if (path === detail && method === "DELETE") return new Response(null, { status: 204 });
+    return failure("unexpected", 500);
+  });
+  await screen.findByText(skill.content);
+  click(t("skillEdit"));
+  fill(t("skillContent"), "# Revised");
+  click(t("save"));
+  await screen.findByText("# Revised");
+  await waitForImportClose();
+  click(t("skillFileAdd"));
+  fill(t("skillFilePath"), file.rel_path);
+  fill(t("skillFileContent"), file.content);
+  click(t("save"));
+  await screen.findByText(file.rel_path);
+  await waitForImportClose();
+  click(format(t("skillFileEditNamed"), { name: file.rel_path }));
+  fill(t("skillFileContent"), "Revised checklist");
+  click(t("save"));
+  await waitForImportClose();
+  click(format(t("skillFileDeleteNamed"), { name: file.rel_path }));
+  click(t("skillConfirmFileDelete"));
+  await screen.findByText(t("skillFilesEmpty"));
+  await waitForImportClose();
+  click(t("skillDelete"));
+  click(t("skillConfirmDelete"));
+  await waitFor(() => expect(navigation.push).toHaveBeenCalledWith("/acme-inc/skills"));
+  expect(writes.map(({ method, body }) => [method, body])).toEqual([
+    ["PATCH", { name: skill.name, description: skill.description, content: "# Revised" }],
+    ["PUT", { rel_path: file.rel_path, content: file.content }],
+    ["PUT", { rel_path: file.rel_path, content: "Revised checklist" }],
+    ["DELETE", undefined],
+    ["DELETE", undefined],
+  ]);
+  const deletion = fetch.mock.calls.find(([url, options]) => String(url).includes("/files?") && options?.method === "DELETE");
+  expect(new URL(String(deletion?.[0])).searchParams.get("path")).toBe(file.rel_path);
+});
+
+test.each(["zip", "folder", "files"] as const)("uploads %s with the correct multipart fields", async kind => {
+  const { fetch } = mountSettings(<SkillsPage />, (path, method) => {
+    if (path === catalogue) return Response.json({ skills: [] });
+    if (path === `${catalogue}/import/upload` && method === "POST") return Response.json({ action: "created", skill: { ...skill, files: [] } });
+    return failure("unexpected", 500);
+  });
+  openImport("skillImportUpload");
+  const entry = new File(["guide"], kind === "zip" ? "guide.zip" : "SKILL.md");
+  const other = new File(["checks"], "checks.txt");
+  if (kind === "folder") {
+    Object.defineProperty(entry, "webkitRelativePath", { value: "review/SKILL.md" });
+    Object.defineProperty(other, "webkitRelativePath", { value: "review/docs/checks.txt" });
+  }
+  fireEvent.change(screen.getByLabelText(t(kind === "folder" ? "skillUploadFolder" : "skillUploadFiles")), {
+    target: { files: kind === "zip" ? [entry] : [entry, other] },
+  });
+  click(t("skillImportSubmit"));
+  await waitForImportClose();
+  const call = fetch.mock.calls.find(([url]) => String(url).endsWith("/import/upload"));
+  const body = call?.[1]?.body;
+  expect(body).toBeInstanceOf(FormData);
+  if (!(body instanceof FormData)) throw new Error("Expected multipart request");
+  expect(body.get("on_conflict")).toBe("abort");
+  if (kind === "zip") expect(body.get("archive")).toBe(entry);
+  else {
+    expect(body.getAll("files")).toEqual([entry, other]);
+    expect(body.getAll("paths")).toEqual(kind === "folder" ? ["review/SKILL.md", "review/docs/checks.txt"] : ["SKILL.md", "checks.txt"]);
+  }
+});
+
+test.each([
+  ["overwrite", "skillConflictOverwrite"], ["rename", "skillConflictRename"], ["skip", "skillConflictSkip"], ["abort", "skillConflictAbort"],
+] as const)("GitHub import starts with abort and handles the %s conflict choice", async (policy, label) => {
+  let attempts = 0;
+  const { writes } = mountSettings(<SkillsPage />, (path, method) => {
+    if (path === catalogue) return Response.json({ skills: [] });
+    if (path === `${catalogue}/import/github` && method === "POST") {
+      if (++attempts === 1) return failure("skill_name_conflict");
+      return Response.json(policy === "skip" ? { action: "skipped" } : { action: "created", skill: { ...skill, files: [] } });
+    }
+    return failure("unexpected", 500);
+  });
+  openImport("skillImportGitHub");
+  fireEvent.change(screen.getByRole("textbox", { name: t("skillGitHubUrl") }), { target: { value: githubUrl } });
+  click(t("skillImportSubmit"));
+  await screen.findByRole("heading", { name: t("skillConflictTitle") });
+  click(t(label));
+  await waitForImportClose();
+  expect(writes.map(write => write.body)).toEqual([
+    { url: githubUrl, on_conflict: "abort" },
+    ...(policy === "abort" ? [] : [{ url: githubUrl, on_conflict: policy }]),
+  ]);
+});
+
+test("shows GitHub origin and warns before refreshing the skill", async () => {
+  let content = skill.content;
+  const { writes } = mountSettings(<SkillDetailPage id={skill.id} />, (path) => {
+    if (path === `${detail}/refresh`) content = "# Fresh";
+    else if (path !== detail) return failure("unexpected", 500);
+    return Response.json({ ...skill, content, source_kind: "github", source_url: githubUrl, source_ref: "main", files: [] });
+  });
+  await screen.findByText(githubUrl);
+  expect(screen.getByText("main")).toBeTruthy();
+  click(t("skillRefresh"));
+  expect(screen.getByText(t("skillRefreshWarning"))).toBeTruthy();
+  expect(writes).toEqual([]);
+  click(t("skillConfirmRefresh"));
+  await screen.findByText("# Fresh");
+  expect(writes).toEqual([{ path: `${detail}/refresh`, method: "POST", body: undefined }]);
+});
+
+test("scans the chosen online runtime and resolves a conflict for one candidate without rerunning completed copies", async () => {
+  let conflicted = false;
+  const { writes } = mountSettings(<SkillsPage />, (path, method, body) => {
+    if (path === catalogue) return Response.json({ skills: [] });
+    if (path === "/api/runtimes") return Response.json({ runtimes: [runtime, { ...runtime, id: "offline", online: false }] });
+    if (path === "/api/runtimes/online/local-skills") return Response.json({
+      skills: ["alpha", "beta", "gamma"].map(name => ({
+        candidate_id: `candidate-${name}`, name, description: `About ${name}`, file_count: 3, total_bytes: 15,
+      })),
+    });
+    if (path === `${catalogue}/import/runtime` && method === "POST") {
+      if (body && typeof body === "object" && "candidate_id" in body && body.candidate_id === "candidate-beta" && !conflicted) {
+        conflicted = true;
+        return failure("skill_name_conflict");
+      }
+      return Response.json({ action: "created", skill: { ...skill, files: [] } });
+    }
+    return failure("unexpected", 500);
+  });
+  openImport("skillImportRuntime");
+  await screen.findByRole("combobox", { name: t("skillRuntimeSelect") });
+  expect(screen.queryByRole("option", { name: /offline/u })).toBeNull();
+  fill(t("skillRuntimeSelect"), runtime.id);
+  await screen.findByText("About alpha");
+  expect(screen.getAllByText(format(t("skillRuntimeSize"), { count: 3, bytes: 15 }))).toHaveLength(3);
+  for (const name of ["alpha", "beta", "gamma"]) fireEvent.click(screen.getByRole("checkbox", { name: new RegExp(name, "u") }));
+  click(t("skillImportSubmit"));
+  await screen.findByText(format(t("skillImportProcessed"), { count: 1 }));
+  click(t("skillConflictOverwrite"));
+  await waitForImportClose();
+  expect(writes.map(write => write.body)).toEqual([
+    { runtime_id: runtime.id, candidate_id: "candidate-alpha", on_conflict: "abort" },
+    { runtime_id: runtime.id, candidate_id: "candidate-beta", on_conflict: "abort" },
+    { runtime_id: runtime.id, candidate_id: "candidate-beta", on_conflict: "overwrite" },
+    { runtime_id: runtime.id, candidate_id: "candidate-gamma", on_conflict: "abort" },
+  ]);
+});
+
+test("shows a hint when no execution runtime is online", async () => {
+  mountSettings(<SkillsPage />, path => path === "/api/runtimes"
+    ? Response.json({ runtimes: [{ ...runtime, online: false }] })
+    : Response.json({ skills: [] }));
+  openImport("skillImportRuntime");
+  await screen.findByText(t("skillRuntimeOffline"));
+  expect(screen.getByRole("button", { name: t("skillImportSubmit") })).toHaveProperty("disabled", true);
+});
+
+test("plain members can browse skill content and files with read-only controls", async () => {
+  mountSettings(<><SkillsPage /><SkillDetailPage id={skill.id} /></>, path => path === catalogue ?
+    Response.json({ skills: [skill] }) : Response.json({ ...skill, source_kind: "github", files: [file] }), "member");
+  await screen.findByText(skill.content);
+  expect(screen.getByText(file.rel_path)).toBeTruthy();
+  expect(screen.getByRole("link", { name: skill.name })).toBeTruthy();
+  for (const label of ["skillCreate", "skillImport", "skillEdit", "skillDelete", "skillRefresh", "skillFileAdd"] as const) {
+    expect(screen.queryByRole("button", { name: t(label) })).toBeNull();
+  }
+  expect(screen.queryByRole("button", { name: format(t("skillFileEditNamed"), { name: file.rel_path }) })).toBeNull();
+  expect(screen.queryByRole("button", { name: format(t("skillFileDeleteNamed"), { name: file.rel_path }) })).toBeNull();
+});

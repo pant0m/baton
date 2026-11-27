@@ -22,3 +22,6 @@ export { IssuePage } from "./issues/issue-page";
 export { AgentsPage } from "./agents/agents-page";
 export { AgentDetailPage } from "./agents/agent-detail-page";
 export { RuntimesPage } from "./runtimes/runtimes-page";
+export { SkillsPage } from "./skills/skills-page";
+export { SkillDetailPage } from "./skills/skill-detail-page";
+export { MCPSettingsPage } from "./mcp/mcp-settings-page";

@@ -47,6 +47,10 @@ function mountAgents(children: ReactNode, respond?: (path: string, method: strin
       case agentsPath: return Response.json({ agents: [agent, archived] });
       case agentPath: return Response.json({ ...agent, env_vars: { KEEP: "stored-secret" } });
       case "/api/runtimes": return Response.json({ runtimes });
+      case `${agentPath}/skills`: return Response.json({ skills: [] });
+      case "/api/mcp-servers":
+      case `${agentPath}/mcp-servers`: return Response.json({ mcp_servers: [] });
+      case `${agentPath}/private-mcp-servers`: return Response.json({ private_mcp_servers: [] });
       case "/api/skills": return Response.json({ skills: [skill, otherSkill, thirdSkill] });
       default: return failure("unexpected", 500);
     }

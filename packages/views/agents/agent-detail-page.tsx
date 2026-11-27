@@ -10,12 +10,14 @@ import { useState, type ReactNode } from "react";
 import { errorMessage } from "../error-message";
 import { format, t } from "../i18n";
 import { useWorkspace } from "../layout/workspace-guard";
+import { AgentMCPPanel } from "../mcp/agent-mcp-panel";
 import { useApi } from "../platform/api-context";
 import { NavigationLink } from "../platform/navigation";
 import { RuntimeTimestamp } from "../runtimes/runtime-display";
 import { LoadFeedback } from "../settings/settings-controls";
 import { AgentRuntime, canManageAgents, thinkingLabel } from "./agent-display";
 import { AgentForm } from "./agent-form";
+import { AgentSkillsPanel } from "./agent-skills-panel";
 
 export function AgentDetailPage({ id }: { id: string }) {
   const workspace = useWorkspace();
@@ -100,7 +102,8 @@ function AgentDetail({ agent, runtimes }: { agent: Agent; runtimes?: readonly Ru
         <Detail label={t("agentUpdatedAt")}><RuntimeTimestamp value={agent.updatedAt} /></Detail>
         {agent.archivedAt && <Detail label={t("agentArchivedAt")}><RuntimeTimestamp value={agent.archivedAt} /></Detail>}
       </dl>
-      {/* Agent Skills and Agent MCP panels can mount here with agent.id and canManage. */}
+      <AgentSkillsPanel agentId={agent.id} canManage={canManage} />
+      <AgentMCPPanel agentId={agent.id} canManage={canManage} />
       {canManage && dialog === "edit" && <AgentForm agent={agent} runtimes={runtimes ?? []} onClose={close} />}
       {canManage && (dialog === "archive" || dialog === "restore") && (
         <ConfirmDialog title={t(dialog === "archive" ? "agentConfirmArchive" : "agentConfirmRestore")}
