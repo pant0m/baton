@@ -1,7 +1,7 @@
 import {
   ApiError, applicableSteps, handoffTarget, useCreateIssueMutation, type CreateIssueInput, type Member, type ProjectListItem, type Workflow,
 } from "@baton/core";
-import { Button, Callout, Dialog, Field, Input, Select, Textarea } from "@baton/ui";
+import { Button, Callout, Dialog, DialogBody, DialogFooter, DialogForm, Field, Input, Select, Textarea } from "@baton/ui";
 import { useState, type FormEvent } from "react";
 import { LoadFeedback } from "../settings/settings-controls";
 import { ActorOptions, isSquadSelectable, selectableActor, useWorkspaceAgents, useWorkspaceSquads } from "../agents/actor-options";
@@ -90,8 +90,8 @@ export function CreateIssueDialog({ initialProjectId, fixedProject, projects, wo
   }
 
   return <Dialog title={t("issueNew")} busy={busy} onClose={onClose}>
-    <form noValidate onSubmit={submit} className="grid gap-4">
-      <fieldset disabled={busy} className="grid min-w-0 gap-3">
+    <DialogForm noValidate onSubmit={submit}>
+      <DialogBody><fieldset disabled={busy} className="grid min-w-0 gap-3">
         <Field label={t("issueTitle")} error={errors.title}>{props => <Input {...props} autoFocus required
           value={title} onChange={event => {
             setTitle(event.currentTarget.value);
@@ -136,12 +136,12 @@ export function CreateIssueDialog({ initialProjectId, fixedProject, projects, wo
           }} />}</Field>
         <Field label={t("issueDescription")}>{props => <Textarea {...props} value={description}
           onChange={event => setDescription(event.currentTarget.value)} />}</Field>
-      </fieldset>
+      </fieldset></DialogBody>
       {errors.submit && <Callout role="alert" tone="warning">{errors.submit}</Callout>}
-      <div className="flex flex-wrap gap-2">
+      <DialogFooter>
         <Button variant="ghost" disabled={busy} onClick={onClose}>{t("cancel")}</Button>
         <Button type="submit" disabled={unavailableAssignee} loading={busy}>{t("issueCreate")}</Button>
-      </div>
-    </form>
+      </DialogFooter>
+    </DialogForm>
   </Dialog>;
 }

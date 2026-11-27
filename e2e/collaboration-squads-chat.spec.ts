@@ -5,6 +5,7 @@ import { tChats } from "../packages/views/i18n/zh-chats";
 import { tCollab } from "../packages/views/i18n/zh-collab";
 import { formatSquads, tSquads } from "../packages/views/i18n/zh-squads";
 import { releasePi, withDaemon, type TestDaemon } from "./support/daemon";
+import { expectDialogReachableAcrossViewports } from "./support/layout";
 import { joinAsMember } from "./support/member";
 import { webUrl } from "./support/ports";
 import { observeRealtime } from "./support/realtime";
@@ -213,6 +214,11 @@ test("a squad leader dispatches to a member, receives the result, and inherits w
   await label(form, tSquads("squadMemberSelect")).selectOption(`agent:${reviewer.id}`);
   await button(form, tSquads("squadMemberAdd")).click();
   await label(form, formatSquads("squadMemberRoleNamed", { name: reviewer.name })).fill("Check the artifact");
+  await expectDialogReachableAcrossViewports(page, form, [
+    label(form, tSquads("squadLeader")),
+    label(form, formatSquads("squadMemberRoleNamed", { name: reviewer.name })),
+    button(form, tSquads("squadMemberAdd")),
+  ]);
   await button(form, t("save")).click();
   await expect(page.getByRole("heading", { name: "Release squad", exact: true })).toBeVisible();
   const squadUrl = page.url();

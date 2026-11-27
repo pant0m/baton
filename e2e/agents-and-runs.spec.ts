@@ -5,6 +5,7 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 import { format, t } from "../packages/views/i18n";
 import { releasePi, withDaemon, type TestDaemon } from "./support/daemon";
 import { signalGroup } from "./support/env";
+import { expectDialogReachableAcrossViewports } from "./support/layout";
 import { webUrl } from "./support/ports";
 import { observeRealtime } from "./support/realtime";
 import { column, createIssue, issueLink, workspace } from "./support/work";
@@ -53,6 +54,7 @@ async function generateAgent(page: Page, slug: string) {
   await expect(field(draft, "agentDescription")).toHaveValue("Review releases for the team");
   await expect(field(draft, "agentInstructions")).toHaveValue("Review changes and leave a progress comment.");
   await field(draft, "agentName").fill(agentName);
+  await expectDialogReachableAcrossViewports(page, draft, [field(draft, "agentName"), field(draft, "agentInstructions")]);
   await button(draft, "save").click();
   await expect(page.getByRole("heading", { name: agentName, exact: true })).toBeVisible();
   return page.url();

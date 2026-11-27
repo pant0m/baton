@@ -1,10 +1,20 @@
-import { useId, useLayoutEffect, useRef, type ReactNode } from "react";
+import { useId, useLayoutEffect, useRef, type ComponentProps, type ReactNode } from "react";
 
-export function Dialog({ title, children, onClose, busy }: {
+const widths = {
+  md: "max-w-md",
+  lg: "max-w-md sm:max-w-2xl",
+} as const;
+
+export type DialogSize = keyof typeof widths;
+
+// The dialog is a height-capped flex column so DialogBody can be the only scroller.
+// Do not add transform, filter or contain here: fixed-position popups inside rely on the viewport as containing block.
+export function Dialog({ title, children, onClose, busy, size = "md" }: {
   title: string;
   children: ReactNode;
   onClose: () => void;
   busy?: boolean;
+  size?: DialogSize;
 }) {
   const heading = useId();
   const dialogRef = useRef<HTMLDialogElement>(null);
@@ -24,9 +34,23 @@ export function Dialog({ title, children, onClose, busy }: {
       if (dialog.open) return;
       if (busy) dialog.showModal();
       else onClose();
-    }} className="m-auto w-[calc(100%-2rem)] max-w-md rounded-panel border border-divider bg-surface p-6 text-ink backdrop:bg-scrim">
-      <h2 id={heading} className="mb-4 text-heading font-semibold">{title}</h2>
+    }} className={`m-auto max-h-[85vh] w-[calc(100%-2rem)] flex-col rounded-panel border border-divider bg-surface p-6 text-ink backdrop:bg-scrim open:flex ${widths[size]}`}>
+      <h2 id={heading} className="mb-4 shrink-0 text-heading font-semibold">{title}</h2>
       {children}
     </dialog>
   );
+}
+
+export function DialogForm({ className = "", ...props }: ComponentProps<"form">) {
+  return <form {...props} className={`flex min-h-0 flex-1 flex-col gap-3 ${className}`} />;
+}
+
+// A fieldset cannot be the scroller: inside a max-height flex column its scroll box never engages.
+export function DialogBody({ children }: { children: ReactNode }) {
+  // p-1 keeps the focus outline of edge controls inside the scrollport.
+  return <div className="min-h-0 flex-1 overflow-y-auto p-1">{children}</div>;
+}
+
+export function DialogFooter({ children }: { children: ReactNode }) {
+  return <div className="flex shrink-0 flex-wrap gap-2 border-t border-divider pt-4">{children}</div>;
 }

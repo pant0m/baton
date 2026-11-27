@@ -1,5 +1,5 @@
 import { ApiError, useGenerateAgentDraftMutation, type GenerateAgentDraft, type Runtime } from "@baton/core";
-import { Button, Callout, Dialog, Field, Select, Textarea } from "@baton/ui";
+import { Button, Callout, Dialog, DialogBody, DialogFooter, DialogForm, Field, Select, Textarea } from "@baton/ui";
 import { useState, type FormEvent } from "react";
 import { errorMessage } from "../error-message";
 import { t } from "../i18n";
@@ -23,10 +23,10 @@ export function GenerateAgentDialog({ runtimes, onDraft, onClose }: {
   }
 
   return (
-    <div className="sm:[&>dialog]:max-w-2xl [&>dialog]:max-h-[85vh] [&>dialog[open]]:flex [&>dialog]:flex-col [&>dialog]:overflow-hidden [&>dialog>h2]:shrink-0">
-      <Dialog title={t("agentGenerate")} busy={generation.isPending} onClose={onClose}>
-        <form className="flex min-h-0 flex-col gap-3" onSubmit={submit}>
-          <div className="grid min-h-0 gap-4 overflow-y-auto p-1">
+    <Dialog title={t("agentGenerate")} size="lg" busy={generation.isPending} onClose={onClose}>
+      <DialogForm onSubmit={submit}>
+        <DialogBody>
+          <div className="grid gap-4">
             <Field label={t("agentRuntime")}>
               {control => <Select {...control} required disabled={generation.isPending} value={runtimeId}
                 onChange={event => setRuntimeId(event.target.value)}>
@@ -40,17 +40,17 @@ export function GenerateAgentDialog({ runtimes, onDraft, onClose }: {
             </Field>
             {runtimes.length === 0 && <p className="text-caption text-muted">{t("agentGenerateOfflineHint")}</p>}
             {generation.isPending && <p role="status" className="text-caption text-muted">{t("agentGenerating")}</p>}
-            {generation.isError && <Callout tone="warning" role="alert">
-              {generation.error instanceof ApiError && generation.error.status === 504
-                ? t("agentGenerateTimeout") : errorMessage(generation.error)}
-            </Callout>}
           </div>
-          <div className="sticky bottom-0 flex shrink-0 flex-wrap gap-2 border-t border-divider bg-surface pt-4">
-            <Button type="submit" disabled={!canGenerate} loading={generation.isPending}>{t("agentGenerateDraft")}</Button>
-            <Button variant="ghost" disabled={generation.isPending} onClick={onClose}>{t("cancel")}</Button>
-          </div>
-        </form>
-      </Dialog>
-    </div>
+        </DialogBody>
+        {generation.isError && <Callout tone="warning" role="alert">
+          {generation.error instanceof ApiError && generation.error.status === 504
+            ? t("agentGenerateTimeout") : errorMessage(generation.error)}
+        </Callout>}
+        <DialogFooter>
+          <Button type="submit" disabled={!canGenerate} loading={generation.isPending}>{t("agentGenerateDraft")}</Button>
+          <Button variant="ghost" disabled={generation.isPending} onClick={onClose}>{t("cancel")}</Button>
+        </DialogFooter>
+      </DialogForm>
+    </Dialog>
   );
 }

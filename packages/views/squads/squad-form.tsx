@@ -4,7 +4,7 @@ import {
   ApiError, useCreateSquadMutation, useUpdateSquadMutation,
   type Agent, type Member, type Squad, type SquadMemberInput, type SquadMode,
 } from "@baton/core";
-import { Badge, Button, Callout, Dialog, Field, Input, Select, Textarea } from "@baton/ui";
+import { Badge, Button, Callout, Dialog, DialogBody, DialogFooter, DialogForm, Field, Input, Select, Textarea } from "@baton/ui";
 import { useId, useState, type FormEvent } from "react";
 import { agentName } from "../agents/actor-options";
 import { errorMessage } from "../error-message";
@@ -236,9 +236,8 @@ export function SquadForm({ squad, agents, members, membersTruncated, inline = f
     }
   }
 
-  const formContent = (
-    <form noValidate className={inline ? "grid gap-5" : "flex min-h-0 flex-col gap-3"} onSubmit={event => { void submit(event); }}>
-      <fieldset disabled={pending} className={inline ? "grid min-w-0 gap-4" : "grid min-h-0 min-w-0 gap-4 overflow-y-auto p-1"}>
+  const fields = (
+      <>
         <Field label={tSquads("squadName")}>
           {control => <Input {...control} autoFocus={!inline} required value={name}
             onChange={event => { markEdited(); setName(event.target.value); }} />}
@@ -342,30 +341,40 @@ export function SquadForm({ squad, agents, members, membersTruncated, inline = f
             <Button variant="ghost" disabled={!candidate} onClick={addMember}>{tSquads("squadMemberAdd")}</Button>
           </div>
         </fieldset>
-        {error && <Callout tone="warning" role="alert">{error}</Callout>}
-      </fieldset>
-      <div className={inline ? "flex flex-wrap items-center gap-3" : "sticky bottom-0 flex shrink-0 flex-wrap gap-2 border-t border-divider bg-surface pt-4"}>
-        <Button type="submit" loading={pending}>{t("save")}</Button>
-        {onClose && !inline && <Button variant="ghost" disabled={pending} onClick={onClose}>{t("cancel")}</Button>}
-        {inline && savedNotice && <p role="status" className="text-muted">{t("saved")}</p>}
-      </div>
-    </form>
+      </>
   );
+  const errorCallout = error && <Callout tone="warning" role="alert">{error}</Callout>;
 
   if (inline) {
     return (
       <section className="grid gap-4 rounded-panel border border-divider bg-surface p-4">
         <h2 className="text-heading font-semibold">{tSquads("squadEdit")}</h2>
-        {formContent}
+        <form noValidate className="grid gap-5" onSubmit={event => { void submit(event); }}>
+          <fieldset disabled={pending} className="grid min-w-0 gap-4">
+            {fields}
+            {errorCallout}
+          </fieldset>
+          <div className="flex flex-wrap items-center gap-3">
+            <Button type="submit" loading={pending}>{t("save")}</Button>
+            {savedNotice && <p role="status" className="text-muted">{t("saved")}</p>}
+          </div>
+        </form>
       </section>
     );
   }
 
   return (
-    <div className="sm:[&>dialog]:max-w-2xl [&>dialog]:max-h-[85vh] [&>dialog[open]]:flex [&>dialog]:flex-col [&>dialog]:overflow-hidden [&>dialog>h2]:shrink-0">
-      <Dialog title={tSquads(squad ? "squadEdit" : "squadCreate")} busy={pending} onClose={onClose ?? (() => undefined)}>
-        {formContent}
-      </Dialog>
-    </div>
+    <Dialog title={tSquads(squad ? "squadEdit" : "squadCreate")} size="lg" busy={pending} onClose={onClose ?? (() => undefined)}>
+      <DialogForm noValidate onSubmit={event => { void submit(event); }}>
+        <DialogBody>
+          <fieldset disabled={pending} className="grid min-w-0 gap-4">{fields}</fieldset>
+        </DialogBody>
+        {errorCallout}
+        <DialogFooter>
+          <Button type="submit" loading={pending}>{t("save")}</Button>
+          {onClose && <Button variant="ghost" disabled={pending} onClick={onClose}>{t("cancel")}</Button>}
+        </DialogFooter>
+      </DialogForm>
+    </Dialog>
   );
 }
