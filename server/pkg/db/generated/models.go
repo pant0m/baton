@@ -41,6 +41,15 @@ type Agent struct {
 	UpdatedAt      time.Time          `json:"updated_at"`
 }
 
+type AgentSkill struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	AgentID     uuid.UUID `json:"agent_id"`
+	SkillID     uuid.UUID `json:"skill_id"`
+	Enabled     bool      `json:"enabled"`
+	CreatedAt   time.Time `json:"created_at"`
+	UpdatedAt   time.Time `json:"updated_at"`
+}
+
 type Attachment struct {
 	ID           uuid.UUID          `json:"id"`
 	WorkspaceID  uuid.UUID          `json:"workspace_id"`
@@ -193,6 +202,31 @@ type Runtime struct {
 	LastHeartbeatAt  time.Time `json:"last_heartbeat_at"`
 	CreatedAt        time.Time `json:"created_at"`
 	UpdatedAt        time.Time `json:"updated_at"`
+}
+
+type Skill struct {
+	ID          uuid.UUID `json:"id"`
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	Name        string    `json:"name"`
+	Description string    `json:"description"`
+	Content     string    `json:"content"`
+	SourceKind  string    `json:"source_kind"`
+	SourceUrl   string    `json:"source_url"`
+	SourceRef   string    `json:"source_ref"`
+	CreatedBy   uuid.UUID `json:"created_by"`
+	CreatedAt   time.Time `json:"created_at"`
+	UpdatedAt   time.Time `json:"updated_at"`
+}
+
+type SkillFile struct {
+	ID          uuid.UUID `json:"id"`
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	SkillID     uuid.UUID `json:"skill_id"`
+	RelPath     string    `json:"rel_path"`
+	Content     string    `json:"content"`
+	SizeBytes   int32     `json:"size_bytes"`
+	CreatedAt   time.Time `json:"created_at"`
+	UpdatedAt   time.Time `json:"updated_at"`
 }
 
 type User struct {
