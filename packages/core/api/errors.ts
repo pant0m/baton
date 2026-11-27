@@ -9,11 +9,16 @@ const staleCommentRevisionSchema = z.object({
 });
 const stepsInUseSchema = z.object({ statuses: z.array(statusUsageSchema) });
 
-export type ApiErrorDetails = z.infer<typeof staleRevisionSchema> | z.infer<typeof staleCommentRevisionSchema> | z.infer<typeof stepsInUseSchema>;
+const skillNameConflictSchema = z.object({
+  existing_id: z.string(),
+}).transform(({ existing_id }) => ({ existingId: existing_id }));
+
+export type ApiErrorDetails = z.infer<typeof staleRevisionSchema> | z.infer<typeof staleCommentRevisionSchema> | z.infer<typeof stepsInUseSchema> | z.infer<typeof skillNameConflictSchema>;
 
 export function parseErrorDetails(code: string, body: unknown): ApiErrorDetails | undefined {
   if (code === "stale_revision") return staleRevisionSchema.safeParse(body).data ?? staleCommentRevisionSchema.safeParse(body).data;
   if (code === "steps_in_use") return stepsInUseSchema.safeParse(body).data;
+  if (code === "skill_name_conflict") return skillNameConflictSchema.safeParse(body).data;
   return undefined;
 }
 

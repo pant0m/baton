@@ -1,0 +1,92 @@
+import { z } from "zod";
+
+const timestamp = z.iso.datetime({ offset: true });
+const thinkingLevels = z.enum(["", "off", "minimal", "low", "medium", "high", "xhigh", "max"]);
+const stringList = z.array(z.string()).nullish().transform(items => items ?? []);
+
+export const AgentSchema = z.object({
+  id: z.string(),
+  workspace_id: z.string(),
+  runtime_id: z.string().nullish(),
+  name: z.string(),
+  description: z.string(),
+  instructions: z.string(),
+  model: z.string(),
+  thinking_level: z.string().transform(level => thinkingLevels.safeParse(level).data ?? "unknown"),
+  env_var_keys: stringList,
+  custom_args: stringList,
+  max_concurrency: z.number().int(),
+  archived_at: timestamp.nullish(),
+  created_by: z.string(),
+  created_at: timestamp,
+  updated_at: timestamp,
+}).transform((row) => ({
+  id: row.id,
+  workspaceId: row.workspace_id,
+  runtimeId: row.runtime_id ?? null,
+  name: row.name,
+  description: row.description,
+  instructions: row.instructions,
+  model: row.model,
+  thinkingLevel: row.thinking_level,
+  envVarKeys: row.env_var_keys,
+  customArgs: row.custom_args,
+  maxConcurrency: row.max_concurrency,
+  archivedAt: row.archived_at ?? null,
+  createdBy: row.created_by,
+  createdAt: row.created_at,
+  updatedAt: row.updated_at,
+}));
+
+export const AgentListSchema = z.object({ agents: z.array(AgentSchema) });
+
+export const GenerateAgentDraftSchema = z.object({
+  name: z.string(),
+  description: z.string(),
+  instructions: z.string(),
+  suggested_skill_ids: stringList,
+}).transform(({ suggested_skill_ids, ...draft }) => ({ ...draft, suggestedSkillIds: suggested_skill_ids }));
+
+export type Agent = z.infer<typeof AgentSchema>;
+export type AgentList = z.infer<typeof AgentListSchema>;
+export type GenerateAgentDraft = z.infer<typeof GenerateAgentDraftSchema>;
+export type ThinkingLevel = z.infer<typeof thinkingLevels>;
+
+export interface ListAgentsInput {
+  includeArchived?: boolean;
+}
+
+export interface UpdateAgentInput {
+  name?: string;
+  runtimeId?: string | null;
+  description?: string;
+  instructions?: string;
+  model?: string;
+  thinkingLevel?: ThinkingLevel;
+  envVars?: Record<string, string | null>;
+  customArgs?: readonly string[];
+  maxConcurrency?: number;
+}
+
+export interface CreateAgentInput extends UpdateAgentInput {
+  name: string;
+}
+
+export interface GenerateAgentDraftInput {
+  runtimeId: string;
+  prompt: string;
+}
+
+export function agentBody(input: UpdateAgentInput) {
+  return {
+    name: input.name,
+    runtime_id: input.runtimeId,
+    description: input.description,
+    instructions: input.instructions,
+    model: input.model,
+    thinking_level: input.thinkingLevel,
+    env_vars: input.envVars,
+    custom_args: input.customArgs,
+    max_concurrency: input.maxConcurrency,
+  };
+}

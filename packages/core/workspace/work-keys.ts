@@ -3,6 +3,16 @@ import { normalizeIssueFilters, type IssueListFilters } from "../issues/schema";
 const work = <const T extends string>(wsId: string, resource: T) => ["ws", wsId, resource] as const;
 
 export const workPrefixes = {
+  runtimes: (wsId: string) => work(wsId, "runtimes"),
+  localSkills: (wsId: string) => work(wsId, "local-skills"),
+  agents: (wsId: string) => work(wsId, "agents"),
+  agent: (wsId: string) => work(wsId, "agent"),
+  skills: (wsId: string) => work(wsId, "skills"),
+  skill: (wsId: string) => work(wsId, "skill"),
+  agentSkills: (wsId: string) => work(wsId, "agent-skills"),
+  mcpServers: (wsId: string) => work(wsId, "mcp-servers"),
+  agentMCPServers: (wsId: string) => work(wsId, "agent-mcp-servers"),
+  agentPrivateMCPServers: (wsId: string) => work(wsId, "agent-private-mcp-servers"),
   comments: (wsId: string) => work(wsId, "comments"),
   activities: (wsId: string) => work(wsId, "activities"),
   issueAttachments: (wsId: string) => work(wsId, "issue-attachments"),
@@ -15,6 +25,16 @@ export const workPrefixes = {
 };
 
 export const workKeys = {
+  runtimes: workPrefixes.runtimes,
+  localSkills: (wsId: string, runtimeId: string) => [...workPrefixes.localSkills(wsId), runtimeId] as const,
+  agents: (wsId: string, includeArchived = false) => [...workPrefixes.agents(wsId), includeArchived] as const,
+  agent: (wsId: string, id: string) => [...workPrefixes.agent(wsId), id] as const,
+  skills: workPrefixes.skills,
+  skill: (wsId: string, id: string) => [...workPrefixes.skill(wsId), id] as const,
+  agentSkills: (wsId: string, agentId: string) => [...workPrefixes.agentSkills(wsId), agentId] as const,
+  mcpServers: workPrefixes.mcpServers,
+  agentMCPServers: (wsId: string, agentId: string) => [...workPrefixes.agentMCPServers(wsId), agentId] as const,
+  agentPrivateMCPServers: (wsId: string, agentId: string) => [...workPrefixes.agentPrivateMCPServers(wsId), agentId] as const,
   members: (wsId: string) => work(wsId, "members"),
   statuses: (wsId: string) => work(wsId, "statuses"),
   workflows: (wsId: string) => work(wsId, "workflows"),

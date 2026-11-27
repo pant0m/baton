@@ -156,6 +156,35 @@ export function applyRealtimeEvents(client: QueryClient, wsId: string, events: r
         includeWorkflows();
         includeProjects();
         break;
+      case "runtime:changed": {
+        include(workKeys.runtimes(wsId));
+        const parsed = deleteSchema.safeParse(payload);
+        if (parsed.success) include(workKeys.localSkills(wsId, parsed.data.id));
+        else include(workPrefixes.localSkills(wsId), false);
+        break;
+      }
+      case "agent:changed": {
+        include(workPrefixes.agents(wsId), false);
+        const parsed = deleteSchema.safeParse(payload);
+        if (parsed.success) include(workKeys.agent(wsId, parsed.data.id));
+        else include(workPrefixes.agent(wsId), false);
+        break;
+      }
+      case "skill:changed": {
+        include(workKeys.skills(wsId));
+        const parsed = deleteSchema.safeParse(payload);
+        if (parsed.success) include(workKeys.skill(wsId, parsed.data.id));
+        else include(workPrefixes.skill(wsId), false);
+        // Bind, unbind, and catalogue edits only identify the skill on the wire.
+        include(workPrefixes.agentSkills(wsId), false);
+        break;
+      }
+      case "mcp:changed":
+        include(workKeys.mcpServers(wsId));
+        // The ID may identify a shared or private server, without an agent ID.
+        include(workPrefixes.agentMCPServers(wsId), false);
+        include(workPrefixes.agentPrivateMCPServers(wsId), false);
+        break;
       case "pin:changed":
         include(workKeys.pins(wsId));
         break;

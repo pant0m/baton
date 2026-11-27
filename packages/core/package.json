@@ -19,7 +19,11 @@
     "./attachments": "./attachments/index.ts",
     "./pins": "./pins/index.ts",
     "./realtime": "./realtime/index.ts",
-    "./issues": "./issues/index.ts"
+    "./issues": "./issues/index.ts",
+    "./runtimes": "./runtimes/index.ts",
+    "./agents": "./agents/index.ts",
+    "./skills": "./skills/index.ts",
+    "./mcp": "./mcp/index.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",

@@ -5,6 +5,29 @@ import { IssueAttachmentListSchema, type Attachment, type IssueAttachmentList } 
 import { upload, type UploadAttachmentOptions, type UploadRequest } from "../attachments/upload";
 import { CommentSchema, CommentListSchema, type Comment, type CommentList, type CreateCommentInput, type UpdateCommentInput } from "../comments/schema";
 import { PinSchema, PinListSchema, type Pin, type PinList, type CreatePinInput, type PinItemType } from "../pins/schema";
+import {
+  AgentSchema, AgentListSchema, GenerateAgentDraftSchema, agentBody,
+  type Agent, type AgentList, type CreateAgentInput, type GenerateAgentDraft, type GenerateAgentDraftInput,
+  type ListAgentsInput, type UpdateAgentInput,
+} from "../agents/schema";
+import {
+  MCPServerSchema, MCPServerListSchema, AgentMCPBindingSchema, AgentMCPListSchema,
+  AgentPrivateMCPServerSchema, AgentPrivateMCPListSchema, mcpBody,
+  type MCPServer, type MCPServerList, type AgentMCPBinding, type AgentMCPList,
+  type AgentPrivateMCPServer, type AgentPrivateMCPList, type CreateMCPServerInput, type UpdateMCPServerInput,
+  type CreateAgentPrivateMCPInput, type UpdateAgentPrivateMCPInput,
+} from "../mcp/schema";
+import {
+  RuntimeListSchema, BrowseDirsResponseSchema, LocalSkillScanSchema,
+  type RuntimeList, type BrowseDirsResponse, type LocalSkillScan,
+} from "../runtimes/schema";
+import {
+  SkillListSchema, SkillDetailSchema, SkillFileSchema, SkillImportResultSchema, AgentSkillListSchema,
+  AgentSkillBindingSchema, skillFileBody, skillUploadBody,
+  type SkillList, type SkillDetail, type SkillFile, type SkillImportResult, type AgentSkillList, type AgentSkillBinding,
+  type CreateSkillInput, type UpdateSkillInput, type SkillFileInput,
+  type ImportSkillUploadInput, type ImportSkillGitHubInput, type ImportSkillRuntimeInput,
+} from "../skills/schema";
 import { ApiError, parseErrorDetails } from "./errors";
 import {
   StatusSchema, StatusListSchema, type Status, type CreateStatusInput, type UpdateStatusInput, type ReorderStatusesInput,
@@ -93,6 +116,41 @@ export interface ApiClient {
   addProjectResource(projectId: string, input: AddProjectResourceInput): Promise<ProjectResource>;
   updateProjectResource(projectId: string, resourceId: string, input: UpdateProjectResourceInput): Promise<ProjectResource>;
   removeProjectResource(projectId: string, resourceId: string): Promise<void>;
+  listRuntimes(): Promise<RuntimeList>;
+  browseRuntimeDirs(runtimeId: string, path?: string): Promise<BrowseDirsResponse>;
+  listRuntimeLocalSkills(runtimeId: string): Promise<LocalSkillScan>;
+  listAgents(input?: ListAgentsInput): Promise<AgentList>;
+  getAgent(id: string): Promise<Agent>;
+  createAgent(input: CreateAgentInput): Promise<Agent>;
+  updateAgent(id: string, input: UpdateAgentInput): Promise<Agent>;
+  archiveAgent(id: string): Promise<Agent>;
+  restoreAgent(id: string): Promise<Agent>;
+  generateAgentDraft(input: GenerateAgentDraftInput): Promise<GenerateAgentDraft>;
+  listSkills(): Promise<SkillList>;
+  getSkill(id: string): Promise<SkillDetail>;
+  createSkill(input: CreateSkillInput): Promise<SkillDetail>;
+  updateSkill(id: string, input: UpdateSkillInput): Promise<SkillDetail>;
+  deleteSkill(id: string): Promise<void>;
+  upsertSkillFile(id: string, input: SkillFileInput): Promise<SkillFile>;
+  deleteSkillFile(id: string, path: string): Promise<void>;
+  importSkillUpload(input: ImportSkillUploadInput): Promise<SkillImportResult>;
+  importSkillGitHub(input: ImportSkillGitHubInput): Promise<SkillImportResult>;
+  importSkillRuntime(input: ImportSkillRuntimeInput): Promise<SkillImportResult>;
+  refreshSkill(id: string): Promise<SkillDetail>;
+  listAgentSkills(agentId: string): Promise<AgentSkillList>;
+  bindAgentSkill(agentId: string, skillId: string, enabled: boolean): Promise<AgentSkillBinding>;
+  unbindAgentSkill(agentId: string, skillId: string): Promise<void>;
+  listMCPServers(): Promise<MCPServerList>;
+  createMCPServer(input: CreateMCPServerInput): Promise<MCPServer>;
+  updateMCPServer(id: string, input: UpdateMCPServerInput): Promise<MCPServer>;
+  deleteMCPServer(id: string): Promise<void>;
+  listAgentMCPServers(agentId: string): Promise<AgentMCPList>;
+  bindAgentMCP(agentId: string, mcpServerId: string, enabled: boolean): Promise<AgentMCPBinding>;
+  unbindAgentMCP(agentId: string, mcpServerId: string): Promise<void>;
+  listAgentPrivateMCPServers(agentId: string): Promise<AgentPrivateMCPList>;
+  createAgentPrivateMCP(agentId: string, input: CreateAgentPrivateMCPInput): Promise<AgentPrivateMCPServer>;
+  updateAgentPrivateMCP(agentId: string, id: string, input: UpdateAgentPrivateMCPInput): Promise<AgentPrivateMCPServer>;
+  deleteAgentPrivateMCP(agentId: string, id: string): Promise<void>;
   listIssues(input?: ListIssuesInput): Promise<IssueList>;
   getIssue(idOrIdentifier: string): Promise<IssueDetail>;
   createIssue(input: CreateIssueInput): Promise<IssueDetail>;
@@ -118,6 +176,7 @@ const errorWithDetailsSchema = ErrorResponseSchema.extend({
   error: ErrorResponseSchema.shape.error.extend({
     current: z.unknown().optional(),
     statuses: z.unknown().optional(),
+    existing_id: z.unknown().optional(),
   }),
 });
 
@@ -154,7 +213,10 @@ function responseError(status: number, body: unknown, retryAfterValue: string | 
 }
 
 type RequestPath = string | (() => string);
-type RequestInput = { method?: string; body?: unknown };
+type RequestInput = { method?: string } & (
+  | { body?: unknown; multipart?: never }
+  | { body?: never; multipart: () => FormData }
+);
 
 const statusPath = (key: string) => `/api/statuses/${encodeURIComponent(key)}`;
 const workflowPath = (id: string) => `/api/workflows/${encodeURIComponent(id)}`;
@@ -165,6 +227,17 @@ const issuePath = (id: string) => `/api/issues/${encodeURIComponent(id)}`;
 const commentPath = (id: string) => `/api/comments/${encodeURIComponent(id)}`;
 const attachmentsPath = "/api/attachments";
 const pinsPath = "/api/pins";
+const runtimesPath = "/api/runtimes";
+const agentsPath = "/api/agents";
+const skillsPath = "/api/skills";
+const mcpServersPath = "/api/mcp-servers";
+const runtimePath = (id: string) => `${runtimesPath}/${encodeURIComponent(id)}`;
+const agentPath = (id: string) => `${agentsPath}/${encodeURIComponent(id)}`;
+const skillPath = (id: string) => `${skillsPath}/${encodeURIComponent(id)}`;
+const mcpServerPath = (id: string) => `${mcpServersPath}/${encodeURIComponent(id)}`;
+const agentSkillsPath = (id: string) => `${agentPath(id)}/skills`;
+const agentMCPPath = (id: string) => `${agentPath(id)}/mcp-servers`;
+const agentPrivateMCPPath = (id: string) => `${agentPath(id)}/private-mcp-servers`;
 const truncated = (headers: Headers) => headers.get("X-Baton-Truncated") === "true";
 
 export function createApiClient(options: ApiClientOptions): ApiClient {
@@ -199,7 +272,7 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
         credentials: "include",
         redirect: "error",
         headers,
-        body: init.body === undefined ? undefined : JSON.stringify(init.body),
+        body: init.multipart?.() ?? JSON.stringify(init.body),
       };
     } catch (cause) {
       throw new ApiError("The API request could not be prepared", {
@@ -370,6 +443,127 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
     },
     removeProjectResource(projectId, resourceId) {
       return request(() => `${resourcesPath(projectId)}/${encodeURIComponent(resourceId)}`, { method: "DELETE" });
+    },
+    listRuntimes() {
+      return request(runtimesPath, {}, data => RuntimeListSchema.parse(data));
+    },
+    browseRuntimeDirs(runtimeId, path) {
+      return request(() => `${runtimePath(runtimeId)}/browse-dirs`, { method: "POST", body: { path } },
+        data => BrowseDirsResponseSchema.parse(data));
+    },
+    listRuntimeLocalSkills(runtimeId) {
+      return request(() => `${runtimePath(runtimeId)}/local-skills`, {}, data => LocalSkillScanSchema.parse(data));
+    },
+    listAgents({ includeArchived } = {}) {
+      return request(includeArchived === undefined ? agentsPath : `${agentsPath}?include_archived=${includeArchived}`, {},
+        data => AgentListSchema.parse(data));
+    },
+    getAgent(id) {
+      return request(() => agentPath(id), {}, data => AgentSchema.parse(data));
+    },
+    createAgent(input) {
+      return request(agentsPath, { method: "POST", body: agentBody(input) }, data => AgentSchema.parse(data));
+    },
+    updateAgent(id, input) {
+      return request(() => agentPath(id), { method: "PATCH", body: agentBody(input) }, data => AgentSchema.parse(data));
+    },
+    archiveAgent(id) {
+      return request(() => `${agentPath(id)}/archive`, { method: "POST" }, data => AgentSchema.parse(data));
+    },
+    restoreAgent(id) {
+      return request(() => `${agentPath(id)}/restore`, { method: "POST" }, data => AgentSchema.parse(data));
+    },
+    generateAgentDraft({ runtimeId, prompt }) {
+      return request(`${agentsPath}/generate`, { method: "POST", body: { runtime_id: runtimeId, prompt } },
+        data => GenerateAgentDraftSchema.parse(data));
+    },
+    listSkills() {
+      return request(skillsPath, {}, data => SkillListSchema.parse(data));
+    },
+    getSkill(id) {
+      return request(() => skillPath(id), {}, data => SkillDetailSchema.parse(data));
+    },
+    createSkill({ name, description, content, files }) {
+      return request(skillsPath, { method: "POST", body: { name, description, content, files: files?.map(skillFileBody) } },
+        data => SkillDetailSchema.parse(data));
+    },
+    updateSkill(id, { name, description, content }) {
+      return request(() => skillPath(id), { method: "PATCH", body: { name, description, content } },
+        data => SkillDetailSchema.parse(data));
+    },
+    deleteSkill(id) {
+      return request(() => skillPath(id), { method: "DELETE" });
+    },
+    upsertSkillFile(id, input) {
+      return request(() => `${skillPath(id)}/files`, { method: "PUT", body: skillFileBody(input) },
+        data => SkillFileSchema.parse(data));
+    },
+    deleteSkillFile(id, path) {
+      return request(() => `${skillPath(id)}/files?path=${encodeURIComponent(path)}`, { method: "DELETE" });
+    },
+    importSkillUpload(input) {
+      return request(`${skillsPath}/import/upload`, { method: "POST", multipart: () => skillUploadBody(input) },
+        data => SkillImportResultSchema.parse(data));
+    },
+    importSkillGitHub({ url, onConflict }) {
+      return request(`${skillsPath}/import/github`, { method: "POST", body: { url, on_conflict: onConflict } },
+        data => SkillImportResultSchema.parse(data));
+    },
+    importSkillRuntime({ runtimeId, candidateId, onConflict }) {
+      return request(`${skillsPath}/import/runtime`, {
+        method: "POST", body: { runtime_id: runtimeId, candidate_id: candidateId, on_conflict: onConflict },
+      }, data => SkillImportResultSchema.parse(data));
+    },
+    refreshSkill(id) {
+      return request(() => `${skillPath(id)}/refresh`, { method: "POST" }, data => SkillDetailSchema.parse(data));
+    },
+    listAgentSkills(agentId) {
+      return request(() => agentSkillsPath(agentId), {}, data => AgentSkillListSchema.parse(data));
+    },
+    bindAgentSkill(agentId, skillId, enabled) {
+      return request(() => `${agentSkillsPath(agentId)}/${encodeURIComponent(skillId)}`, { method: "PUT", body: { enabled } },
+        data => AgentSkillBindingSchema.parse(data));
+    },
+    unbindAgentSkill(agentId, skillId) {
+      return request(() => `${agentSkillsPath(agentId)}/${encodeURIComponent(skillId)}`, { method: "DELETE" });
+    },
+    listMCPServers() {
+      return request(mcpServersPath, {}, data => MCPServerListSchema.parse(data));
+    },
+    createMCPServer(input) {
+      return request(mcpServersPath, { method: "POST", body: mcpBody(input) }, data => MCPServerSchema.parse(data));
+    },
+    updateMCPServer(id, input) {
+      return request(() => mcpServerPath(id), { method: "PATCH", body: mcpBody(input) }, data => MCPServerSchema.parse(data));
+    },
+    deleteMCPServer(id) {
+      return request(() => mcpServerPath(id), { method: "DELETE" });
+    },
+    listAgentMCPServers(agentId) {
+      return request(() => agentMCPPath(agentId), {}, data => AgentMCPListSchema.parse(data));
+    },
+    bindAgentMCP(agentId, mcpServerId, enabled) {
+      return request(() => `${agentMCPPath(agentId)}/${encodeURIComponent(mcpServerId)}`, { method: "PUT", body: { enabled } },
+        data => AgentMCPBindingSchema.parse(data));
+    },
+    unbindAgentMCP(agentId, mcpServerId) {
+      return request(() => `${agentMCPPath(agentId)}/${encodeURIComponent(mcpServerId)}`, { method: "DELETE" });
+    },
+    listAgentPrivateMCPServers(agentId) {
+      return request(() => agentPrivateMCPPath(agentId), {}, data => AgentPrivateMCPListSchema.parse(data));
+    },
+    createAgentPrivateMCP(agentId, input) {
+      return request(() => agentPrivateMCPPath(agentId), {
+        method: "POST", body: { ...mcpBody(input), enabled: input.enabled },
+      }, data => AgentPrivateMCPServerSchema.parse(data));
+    },
+    updateAgentPrivateMCP(agentId, id, input) {
+      return request(() => `${agentPrivateMCPPath(agentId)}/${encodeURIComponent(id)}`, {
+        method: "PATCH", body: { ...mcpBody(input), enabled: input.enabled },
+      }, data => AgentPrivateMCPServerSchema.parse(data));
+    },
+    deleteAgentPrivateMCP(agentId, id) {
+      return request(() => `${agentPrivateMCPPath(agentId)}/${encodeURIComponent(id)}`, { method: "DELETE" });
     },
     listIssues(input = {}) {
       return request(() => issueListPath(input), {}, (data) => IssueListSchema.parse(data));
