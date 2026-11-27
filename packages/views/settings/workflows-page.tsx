@@ -2,7 +2,7 @@
 
 import { paths, projectsQueryOptions, statusesQueryOptions, useDeleteWorkflowMutation, workflowsQueryOptions,
   type Workflow } from "@baton/core";
-import { Badge, Button, ConfirmDialog } from "@baton/ui";
+import { Button, ConfirmDialog } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { errorMessage } from "../error-message";
@@ -11,6 +11,7 @@ import { useWorkspace } from "../layout/workspace-guard";
 import { useApi } from "../platform/api-context";
 import { NavigationLink } from "../platform/navigation";
 import { LoadFeedback } from "./settings-controls";
+import { workflowDisplayName } from "./workflow-display-name";
 import { WorkflowOverview } from "./workflow-overview";
 
 export function WorkflowsPage() {
@@ -31,7 +32,7 @@ export function WorkflowsPage() {
           <h1 className="text-title font-semibold tracking-tight">{t("workflows")}</h1>
           <p className="text-muted">{t("workflowsIntro")}</p>
         </div>
-        {canWrite && <NavigationLink href={paths.settingsWorkflowNew(slug)}>{t("workflowNew")}</NavigationLink>}
+        {canWrite && <NavigationLink href={paths.settingsWorkflowNew(slug)} variant="button">{t("workflowNew")}</NavigationLink>}
       </header>
       <LoadFeedback queries={[workflows, statuses, projects]} />
       {workflows.data?.workflows.length === 0 && <p className="text-muted">{t("workflowsEmpty")}</p>}
@@ -44,9 +45,8 @@ export function WorkflowsPage() {
               <li key={workflow.id} className="grid gap-3 p-4 md:p-6">
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div className="grid gap-1">
-                    <h2 className="flex flex-wrap items-center gap-2 text-heading font-semibold">
-                      <NavigationLink href={paths.settingsWorkflow(slug, workflow.id)}>{workflow.name}</NavigationLink>
-                      {workflow.isDefault && <Badge>{t("workflowDefault")}</Badge>}
+                    <h2 className="text-heading font-semibold">
+                      <NavigationLink href={paths.settingsWorkflow(slug, workflow.id)}>{workflowDisplayName(workflow)}</NavigationLink>
                     </h2>
                     <p className="text-caption text-muted">{count === undefined ? t("workflowProjectCountUnavailable") : format(t("workflowProjectCount"), { count })}</p>
                   </div>

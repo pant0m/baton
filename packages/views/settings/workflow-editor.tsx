@@ -5,7 +5,7 @@ import {
   statusesQueryOptions, useCreateWorkflowMutation, useUpdateWorkflowMutation, validateWorkflowDraft, workflowQueryOptions,
   type Agent, type Member, type Squad, type Status, type UpdateWorkflowInput, type Workflow, type WorkflowDraftError, type WorkflowStepInput,
 } from "@baton/core";
-import { Badge, Button, Callout, Checkbox, Field, Input, SortableList, Textarea } from "@baton/ui";
+import { Button, Callout, Checkbox, Field, Input, SortableList, Textarea } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { useWorkspaceAgents, useWorkspaceSquads } from "../agents/actor-options";
@@ -15,6 +15,7 @@ import { useApi } from "../platform/api-context";
 import { NavigationLink, useNavigation } from "../platform/navigation";
 import { statusLabel } from "../status-label";
 import { LoadFeedback, settingsError, sortLabels } from "./settings-controls";
+import { workflowDisplayName } from "./workflow-display-name";
 import { WorkflowOverview } from "./workflow-overview";
 import { StatusRemapDialog } from "../workflows/status-remap-dialog";
 import { useStatusRemap } from "../workflows/use-status-remap";
@@ -69,9 +70,8 @@ function WorkflowEditorContent({ id }: { id?: string }) {
     <section className="mx-auto grid max-w-5xl gap-6">
       <header className="grid justify-items-start gap-2">
         <NavigationLink href={paths.settingsWorkflows(workspace.slug)}>{t("workflowBackToList")}</NavigationLink>
-        <h1 className="flex flex-wrap items-center gap-2 text-title font-semibold tracking-tight wrap-anywhere">
-          {flow?.name ?? t(id === undefined ? "workflowNew" : "workflows")}
-          {flow?.isDefault && <Badge>{t("workflowDefault")}</Badge>}
+        <h1 className="text-title font-semibold tracking-tight wrap-anywhere">
+          {flow ? workflowDisplayName(flow) : t(id === undefined ? "workflowNew" : "workflows")}
         </h1>
       </header>
       {canRead ? <LoadFeedback queries={queries} pending={!workflowReady} /> :

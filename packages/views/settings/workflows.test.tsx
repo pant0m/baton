@@ -1,4 +1,4 @@
-import { AgentListSchema, SquadListSchema, StatusListSchema, WorkflowSchema, workKeys } from "@baton/core";
+import { AgentListSchema, SquadListSchema, StatusListSchema, WorkflowSchema, paths, workKeys } from "@baton/core";
 import { useState } from "react";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { expect, test } from "vitest";
@@ -153,20 +153,23 @@ test("the Default workflow shows no delete and no step editing, and can update t
     path === "/api/statuses" ? { statuses } :
       path === "/api/projects" ? { projects: [] } : { workflows: [defaultFlow] },
   ));
-  await screen.findByRole("link", { name: defaultFlow.name });
-  expect(screen.queryByRole("button", { name: /Default/ })).toBeNull();
+  await screen.findByRole("link", { name: "默认工作流" });
+  expect(screen.getByRole("link", { name: t("workflowNew") }).getAttribute("href"))
+    .toBe(paths.settingsWorkflowNew(workspace.slug));
+  expect(screen.queryByRole("button", { name: format(t("deleteWorkflow"), { name: defaultFlow.name }) })).toBeNull();
   list.unmount();
   const { writes } = mountSettings(<WorkflowEditor id="flow" />, path => Response.json(
     path === "/api/statuses" ? { statuses } : defaultFlow,
   ));
   await screen.findByText(t("workflowDefaultExplanation"));
+  expect(screen.getByRole("heading", { level: 1 }).textContent?.trim()).toBe("默认工作流");
   expect(screen.queryByRole("checkbox")).toBeNull();
   expect(screen.queryByLabelText(t("workflowHandoff"))).toBeNull();
   expect(screen.queryByLabelText(t("workflowName"))).toBeNull();
   fill(t("workflowDescription"), "Updated");
   click(t("save"));
   await waitFor(() => expect(writes).toEqual([{ method: "PUT", path: "/api/workflows/flow",
-    body: { name: defaultFlow.name, description: "Updated", steps: wireSteps(steps) } }]));
+    body: { name: "Default", description: "Updated", steps: wireSteps(steps) } }]));
 });
 
 test("creates a workflow with required steps and navigates after the response", async () => {
@@ -272,7 +275,7 @@ test("the list counts explicit and default project assignments and marks handoff
         { ...project, id: "p3", workflow_id: "", uses_default: true }] } : { workflows: [defaultFlow, customFlow] },
   ));
   const customRow = within((await screen.findByRole("link", { name: customFlow.name })).closest("li")!);
-  const defaultRow = within(screen.getByRole("link", { name: defaultFlow.name }).closest("li")!);
+  const defaultRow = within(screen.getByRole("link", { name: "默认工作流" }).closest("li")!);
   expect(await customRow.findByText(tdProjectCount(2))).toBeTruthy();
   expect(defaultRow.getByText(tdProjectCount(1))).toBeTruthy();
   expect(customRow.getByText(t("workflowHandoffMarker"))).toBeTruthy();

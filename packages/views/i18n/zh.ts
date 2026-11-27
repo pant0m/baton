@@ -238,6 +238,7 @@ export const zh = {
   workflowName: "工作流名称",
   workflowDescription: "说明",
   workflowDefault: "默认",
+  workflowDefaultName: "默认工作流",
   workflowDefaultExplanation: "默认工作流包含状态库中的所有状态，每个步骤均不交接。",
   workflowProjectCount: "{count} 个项目使用",
   workflowProjectCountUnavailable: "项目数量暂不可用",

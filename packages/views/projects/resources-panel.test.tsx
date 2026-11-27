@@ -27,7 +27,8 @@ test("adding a repository validates the url locally and shows 409 duplicate unde
     body: { kind: "repository", label: "Source", ref: { url: "git@example.test:atlas", git_ref: "main" } } }]);
 });
 
-test.each(["Build station", undefined])("local directories resolve the machine name (%s) and stay read-only", async machineName => {
+test.each(["online", "offline", "empty"])("local directories stay read-only with %s runtimes", async state => {
+  const machineName = state === "empty" ? undefined : "Build station";
   const directory = { ...repository, id: "directory", label: "Checkout", kind: "local_directory",
     ref: { machine_id: "host-1", path: "/src/atlas", mode: "worktree" } };
   const time = "2026-11-27T00:00:00Z";
@@ -36,12 +37,14 @@ test.each(["Build station", undefined])("local directories resolve the machine n
     if (path === "/api/runtimes") return Response.json({ runtimes: machineName ? [{
       id: "runtime", workspace_id: "workspace", owner_user_id: "alice", machine_id: "host-1", machine_name: machineName,
       cli_kind: "pi", cli_version: "1.6.1", max_concurrency: 1, boot_id: "boot", generation: 1,
-      created_at: time, updated_at: time, last_heartbeat_at: time, online: false,
+      created_at: time, updated_at: time, last_heartbeat_at: time, online: state === "online",
     }] : [] });
   });
-  for (const value of ["Checkout", machineName ?? "host-1", "/src/atlas", t("projectWorktree"), t("projectLocalDirectoryHint")]) {
+  for (const value of ["Checkout", machineName ?? "host-1", "/src/atlas", t("projectWorktree")]) {
     expect(await screen.findByText(value)).toBeTruthy();
   }
+  if (state === "online") expect(screen.queryByText(t("projectLocalDirectoryHint"))).toBeNull();
+  else expect(await screen.findByText(t("projectLocalDirectoryHint"))).toBeTruthy();
   expect(screen.getByRole("listitem").querySelector("button")).toBeNull();
 });
 

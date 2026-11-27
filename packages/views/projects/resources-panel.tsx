@@ -88,7 +88,8 @@ export function ResourcesPanel({ projectId, deleting = false }: { projectId: str
           ))}
         </ul>
       )}
-      <p className="text-caption text-muted">{t("projectLocalDirectoryHint")}</p>
+      {runtimes.data && !runtimes.data.runtimes.some(runtime => runtime.online) &&
+        <p className="text-caption text-muted">{t("projectLocalDirectoryHint")}</p>}
       {dialog?.type === "remove" ? <RemoveRepository projectId={projectId} resource={dialog.resource} onClose={close} /> :
         dialog?.type === "add-directory" ? <LocalDirPickerDialog key={`${workspaceId}:${projectId}`} projectId={projectId} onClose={close} /> :
         dialog && <RepositoryForm projectId={projectId} resource={dialog.type === "edit" ? dialog.resource : undefined} onClose={close} />}
