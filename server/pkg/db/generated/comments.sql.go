@@ -68,12 +68,12 @@ func (q *Queries) CommentHasReplies(ctx context.Context, arg CommentHasRepliesPa
 
 const createComment = `-- name: CreateComment :one
 INSERT INTO comments (
-    workspace_id, issue_id, root_id, reply_to_id, author_type, author_id, body, is_note, mentions, created_at, updated_at
+    workspace_id, issue_id, root_id, reply_to_id, author_type, author_id, body, is_note, mentions, client_op_id, created_at, updated_at
 )
 VALUES (
-    $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10
+    $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $11
 )
-RETURNING id, workspace_id, issue_id, root_id, reply_to_id, author_type, author_id, body, is_note, mentions, revision, deleted_at, created_at, updated_at
+RETURNING id, workspace_id, issue_id, root_id, reply_to_id, author_type, author_id, body, is_note, mentions, revision, deleted_at, created_at, updated_at, client_op_id
 `
 
 type CreateCommentParams struct {
@@ -86,6 +86,7 @@ type CreateCommentParams struct {
 	Body        string      `json:"body"`
 	IsNote      bool        `json:"is_note"`
 	Mentions    []byte      `json:"mentions"`
+	ClientOpID  pgtype.Text `json:"client_op_id"`
 	CreatedAt   time.Time   `json:"created_at"`
 }
 
@@ -100,6 +101,7 @@ func (q *Queries) CreateComment(ctx context.Context, arg CreateCommentParams) (C
 		arg.Body,
 		arg.IsNote,
 		arg.Mentions,
+		arg.ClientOpID,
 		arg.CreatedAt,
 	)
 	var i Comment
@@ -118,6 +120,7 @@ func (q *Queries) CreateComment(ctx context.Context, arg CreateCommentParams) (C
 		&i.DeletedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.ClientOpID,
 	)
 	return i, err
 }
@@ -159,7 +162,7 @@ const editComment = `-- name: EditComment :one
 UPDATE comments
 SET body = $1, is_note = $2, mentions = $3, revision = revision + 1, updated_at = $4
 WHERE workspace_id = $5 AND id = $6
-RETURNING id, workspace_id, issue_id, root_id, reply_to_id, author_type, author_id, body, is_note, mentions, revision, deleted_at, created_at, updated_at
+RETURNING id, workspace_id, issue_id, root_id, reply_to_id, author_type, author_id, body, is_note, mentions, revision, deleted_at, created_at, updated_at, client_op_id
 `
 
 type EditCommentParams struct {
@@ -196,12 +199,13 @@ func (q *Queries) EditComment(ctx context.Context, arg EditCommentParams) (Comme
 		&i.DeletedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.ClientOpID,
 	)
 	return i, err
 }
 
 const getComment = `-- name: GetComment :one
-SELECT id, workspace_id, issue_id, root_id, reply_to_id, author_type, author_id, body, is_note, mentions, revision, deleted_at, created_at, updated_at FROM comments WHERE workspace_id = $1 AND id = $2
+SELECT id, workspace_id, issue_id, root_id, reply_to_id, author_type, author_id, body, is_note, mentions, revision, deleted_at, created_at, updated_at, client_op_id FROM comments WHERE workspace_id = $1 AND id = $2
 `
 
 type GetCommentParams struct {
@@ -227,12 +231,55 @@ func (q *Queries) GetComment(ctx context.Context, arg GetCommentParams) (Comment
 		&i.DeletedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.ClientOpID,
+	)
+	return i, err
+}
+
+const getCommentByClientOpID = `-- name: GetCommentByClientOpID :one
+SELECT id, workspace_id, issue_id, root_id, reply_to_id, author_type, author_id, body, is_note, mentions, revision, deleted_at, created_at, updated_at, client_op_id FROM comments WHERE workspace_id = $1 AND issue_id = $2
+    AND author_type = $3 AND author_id = $4 AND client_op_id = $5
+`
+
+type GetCommentByClientOpIDParams struct {
+	WorkspaceID uuid.UUID   `json:"workspace_id"`
+	IssueID     uuid.UUID   `json:"issue_id"`
+	AuthorType  string      `json:"author_type"`
+	AuthorID    uuid.UUID   `json:"author_id"`
+	ClientOpID  pgtype.Text `json:"client_op_id"`
+}
+
+func (q *Queries) GetCommentByClientOpID(ctx context.Context, arg GetCommentByClientOpIDParams) (Comment, error) {
+	row := q.db.QueryRow(ctx, getCommentByClientOpID,
+		arg.WorkspaceID,
+		arg.IssueID,
+		arg.AuthorType,
+		arg.AuthorID,
+		arg.ClientOpID,
+	)
+	var i Comment
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.IssueID,
+		&i.RootID,
+		&i.ReplyToID,
+		&i.AuthorType,
+		&i.AuthorID,
+		&i.Body,
+		&i.IsNote,
+		&i.Mentions,
+		&i.Revision,
+		&i.DeletedAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.ClientOpID,
 	)
 	return i, err
 }
 
 const listIssueComments = `-- name: ListIssueComments :many
-SELECT id, workspace_id, issue_id, root_id, reply_to_id, author_type, author_id, body, is_note, mentions, revision, deleted_at, created_at, updated_at FROM comments WHERE workspace_id = $1 AND issue_id = $2
+SELECT id, workspace_id, issue_id, root_id, reply_to_id, author_type, author_id, body, is_note, mentions, revision, deleted_at, created_at, updated_at, client_op_id FROM comments WHERE workspace_id = $1 AND issue_id = $2
 ORDER BY created_at DESC, id DESC
 LIMIT $3
 `
@@ -267,6 +314,62 @@ func (q *Queries) ListIssueComments(ctx context.Context, arg ListIssueCommentsPa
 			&i.DeletedAt,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.ClientOpID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listThreadAgentAuthors = `-- name: ListThreadAgentAuthors :many
+SELECT id, workspace_id, issue_id, root_id, reply_to_id, author_type, author_id, body, is_note, mentions, revision, deleted_at, created_at, updated_at, client_op_id FROM comments WHERE workspace_id = $1 AND issue_id = $2
+    AND (id = $3 OR root_id = $3)
+    AND author_type = 'agent' AND author_id <> $4 AND deleted_at IS NULL AND NOT is_note
+ORDER BY created_at DESC, id DESC
+`
+
+type ListThreadAgentAuthorsParams struct {
+	WorkspaceID      uuid.UUID `json:"workspace_id"`
+	IssueID          uuid.UUID `json:"issue_id"`
+	ThreadRootID     uuid.UUID `json:"thread_root_id"`
+	ExcludedAuthorID uuid.UUID `json:"excluded_author_id"`
+}
+
+func (q *Queries) ListThreadAgentAuthors(ctx context.Context, arg ListThreadAgentAuthorsParams) ([]Comment, error) {
+	rows, err := q.db.Query(ctx, listThreadAgentAuthors,
+		arg.WorkspaceID,
+		arg.IssueID,
+		arg.ThreadRootID,
+		arg.ExcludedAuthorID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Comment{}
+	for rows.Next() {
+		var i Comment
+		if err := rows.Scan(
+			&i.ID,
+			&i.WorkspaceID,
+			&i.IssueID,
+			&i.RootID,
+			&i.ReplyToID,
+			&i.AuthorType,
+			&i.AuthorID,
+			&i.Body,
+			&i.IsNote,
+			&i.Mentions,
+			&i.Revision,
+			&i.DeletedAt,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.ClientOpID,
 		); err != nil {
 			return nil, err
 		}
@@ -279,7 +382,7 @@ func (q *Queries) ListIssueComments(ctx context.Context, arg ListIssueCommentsPa
 }
 
 const lockCommentForWrite = `-- name: LockCommentForWrite :one
-SELECT id, workspace_id, issue_id, root_id, reply_to_id, author_type, author_id, body, is_note, mentions, revision, deleted_at, created_at, updated_at FROM comments WHERE workspace_id = $1 AND id = $2 FOR UPDATE
+SELECT id, workspace_id, issue_id, root_id, reply_to_id, author_type, author_id, body, is_note, mentions, revision, deleted_at, created_at, updated_at, client_op_id FROM comments WHERE workspace_id = $1 AND id = $2 FOR UPDATE
 `
 
 type LockCommentForWriteParams struct {
@@ -305,6 +408,7 @@ func (q *Queries) LockCommentForWrite(ctx context.Context, arg LockCommentForWri
 		&i.DeletedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.ClientOpID,
 	)
 	return i, err
 }

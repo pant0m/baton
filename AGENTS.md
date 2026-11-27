@@ -56,13 +56,20 @@ Baton 的概念、行为和技术路线对齐 Multica。本机有一份它的代
 
 ## 锁的顺序
 
-- 同一个事务内按以下顺序获取行锁：`workspaces (1)` → `issue_statuses (2, key asc)` → `workflows (3)` → `projects (4)` → `issues (5, id asc)` → `comments (6, root, replies id asc)` → `attachments (7, id asc)` → `runtimes (8, id asc)` → `agents (9, id asc)` → `skills (10a, id asc)` → `mcp_servers (10b, id asc)` → `runs (11, id asc)`。
-- 需要锁后面一类行的代码，不得在取得该锁后再锁前面一类行。新增路径确实需要采用不同顺序时，必须同时加测试，强制复现相关事务的交错执行。
-- 更改任务的状态、所属项目或父任务（`parent_id`）、更改项目选用的工作流、更改工作流的步骤，以及每次创建任务，都先锁 `workspaces` 行。只编辑任务普通字段时，先锁该任务行。替换或直接删除描述附件时，再锁相关附件行，无需锁工作区。创建任务可以不锁它引用的父任务行或项目行，因为删除任务和删除项目都先锁工作区行。任何新增的任务删除、项目删除或重设父任务路径都必须先锁工作区行。
-- 校验新增或变更的任务负责人和工作流交接人时，完成所有前序锁（含 `bindAttachments` 取得的 `attachments (7)` 锁）后，才按 ID 升序取得 `agents (9)` 的 `FOR SHARE` 锁。
-- 任务删除钩子按 `comments (6) → attachments (7) → runs (11) → pins` 执行。删除时在事务内收集待取消的运行 ID，提交后通知执行端。
+- 同一个事务内按以下顺序获取行锁：`workspaces (1)` → `issue_statuses (2, key asc)` → `workflows (3, id asc)` → `projects (4, id asc)` → `issues (5a, id asc) / chats (5b, id asc)` → `comments (6, root, replies id asc)` → `attachments (7, id asc)` → `runtimes (8, id asc)` → `squads (9a, id asc)` → `agents (9b, id asc)` → `skills (10a, id asc) / mcp_servers (10b, id asc)` → `runs (11, id asc)` → `run_inputs (12, id asc)`。
+- 取得后序锁后不得回头取得前序锁。`issues (5a)` 与 `chats (5b)` 互斥，每个运行和运行令牌只能绑定其中一种范围，由数据库 CHECK 保证。校验小队及其队长、成员时，先按 ID 升序锁定所有涉及的小队，再按 ID 升序锁定所有涉及的智能体。
+- 更改任务的状态、所属项目或父任务（`parent_id`）、更改项目选用的工作流、更改工作流的步骤，以及每次创建任务，都先锁 `workspaces` 行。进入或离开小队指派也先锁工作区。若先锁了任务才发现原负责人是小队，回滚后从工作区锁重新开始。只编辑任务普通字段时，先锁该任务行。描述附件的绑定、替换或删除先于小队和智能体锁，单独替换或删除附件时无需锁工作区。创建任务可以不锁它引用的父任务行或项目行，因为删除任务和删除项目都先锁工作区行。任何新增的任务删除、项目删除或重设父任务路径都必须先锁工作区行。
+- 校验新增或变更的任务负责人和工作流交接人时，完成所有前序锁（含 `bindAttachments` 取得的附件锁）后，按顺序用 `FOR SHARE` 锁定小队和智能体。工作流创建和更新在 `prepareSteps (2)` 及项目与任务的映射变更（`4 → 5a`）之后才取得交接人锁。
+- `Comment.Create` 先用 `LockIssueForWrite` 取得任务的 `FOR UPDATE` 锁，以锁定后读取的状态、负责人和项目为准。随后锁定评论根与回复并绑定附件，再锁定所有相关小队和智能体。会修改队列的接收者一开始就用 `FOR UPDATE`，只读校验用 `FOR SHARE`。把来访令牌对应的运行与所有接收者的活跃及排队运行合并，按 ID 升序加锁，在已持有的运行锁下重新校验令牌。随后按 ID 升序处理 `run_inputs`，使用已锁定的行处理排队、取消及合并。
+- `Squad.Archive` 按 `workspaces → workflows → issues → squads → agents → runs` 加锁，在同一事务中转移任务和工作流步骤并处理排队运行。`Squad.Update` 也在持有小队和智能体锁时处理受影响的排队运行。
+- `Agent.Archive` 只按 `agents → runs → run_inputs` 加锁，取消未完成的任务和聊天运行，撤销令牌，并将待处理输入标为 `failed`（`failure_reason = 'agent_archived'`）。归档过程中不回锁任务、聊天或小队，也不触发聊天补发或小队失败升级。
+- `Run.Claim` 按 `runtimes → agents → runs` 加锁，不锁任务、聊天或小队。小队更新和归档负责处理受影响的排队运行，执行包在 `RepeatableRead` 下重新校验小队及成员资格。`Run.StartRun`、`HeartbeatRun`、`AppendEvents`、`ReportUsage` 和 `PutSession` 按 `runtimes → runs` 加锁。
+- `Run.AckRunInput` 先无锁读取运行的不可变范围。聊天输入确认为 `failed` 时，按 `chats → runtimes → agents → runs → run_inputs` 加锁并重新校验。其他确认按 `runtimes → runs → run_inputs` 加锁。
+- `Run.FinishRun` 与 `RunSweeper` 共用按范围处理的终结逻辑。任务运行按 `workspaces → issue_statuses (todo) → issues → runtimes → squads → agents → runs → run_inputs` 加锁。若可能重排 `todo` 列，按 ID 将该列任务纳入任务锁集合。存在小队时锁定小队，并将失败智能体和小队队长纳入智能体锁集合。聊天运行按 `chats → runtimes → agents → runs → run_inputs` 加锁。
+- 聊天发送、停止、归档、恢复和删除按 `chats → agents (发送时) → runs → run_inputs` 加锁。聊天删除在同一事务中清理从属数据并记录取消目标和所有者，提交后通知执行端和所有者。
+- 任务删除钩子按 `comments → attachments → runs → run_inputs → pins` 执行，并删除任务的小队交接记录。删除时在事务内收集待取消的运行 ID，提交后通知执行端。
 - 删除事务内运行的 `OnIssueDeleted`、`OnProjectDeleted` 钩子只能在同一个事务内执行数据库操作。评论事务内运行的 `CommentHooks.BindAttachments`、`CommentHooks.OnDeleted` 钩子也只能在同一个事务内执行数据库操作。
-- 写入置顶时先锁定请求者在该工作区的成员行（`members`）；创建置顶时，在写入 `pins` 前再用 `FOR SHARE` 锁定唯一一行目标（任务或项目）；已经取得顺序 1–11 中任何行锁的代码路径，不得再锁定 `members` 行。最后才锁定 `pins` 行。删除钩子移除置顶时不锁定 `members` 行。
+- 写入置顶时先锁定请求者在该工作区的成员行（`members`）。创建置顶时，在写入 `pins` 前再用 `FOR SHARE` 锁定唯一一行目标（任务或项目）。已经取得顺序 1–12 中任何行锁的代码路径，不得再锁定 `members` 行。最后才锁定 `pins` 行。删除钩子移除置顶时不锁定 `members` 行。
 
 ## 服务端和执行端
 

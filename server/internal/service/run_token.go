@@ -39,7 +39,7 @@ func mintRunTokenTx(ctx context.Context, q *db.Queries, wsID, runID, agentID, is
 	raw := "bat_run_" + hex.EncodeToString(random[:])
 	expires := now.Add(min(ttl, 24*time.Hour))
 	err := q.InsertRunToken(ctx, db.InsertRunTokenParams{
-		WorkspaceID: wsID, RunID: runID, AgentID: agentID, IssueID: issueID,
+		WorkspaceID: wsID, RunID: runID, AgentID: agentID, IssueID: issueUUID(issueID), Scope: "issue",
 		TokenHash: runTokenHash(raw), ExpiresAt: expires, CreatedAt: now,
 	})
 	if err != nil {
@@ -66,7 +66,7 @@ func (s *RunService) AuthenticateRunToken(ctx context.Context, raw string) (RunP
 	if err != nil {
 		return RunPrincipal{}, fmt.Errorf("authenticate run token: %w", err)
 	}
-	return RunPrincipal{RunID: row.RunID, AgentID: row.AgentID, IssueID: row.IssueID, WorkspaceID: row.WorkspaceID}, nil
+	return RunPrincipal{RunID: row.RunID, AgentID: row.AgentID, IssueID: row.IssueID.Bytes, WorkspaceID: row.WorkspaceID}, nil
 }
 
 var (

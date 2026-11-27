@@ -1,26 +1,77 @@
 -- name: GetRun :one
+SELECT * FROM runs WHERE workspace_id = $1 AND id = $2 AND issue_id IS NOT NULL;
+
+-- name: GetRunInternal :one
 SELECT * FROM runs WHERE workspace_id = $1 AND id = $2;
 
 -- name: LockRun :one
 SELECT * FROM runs WHERE workspace_id = $1 AND id = $2 FOR UPDATE;
 
+-- name: LockIssueRun :one
+SELECT * FROM runs WHERE workspace_id = $1 AND id = $2 AND issue_id IS NOT NULL FOR UPDATE;
+
+-- name: GetChatRun :one
+SELECT r.* FROM runs r
+JOIN chats c ON c.workspace_id = r.workspace_id AND c.id = r.chat_id
+WHERE r.workspace_id = @workspace_id AND r.chat_id = @chat_id AND r.id = @id AND c.owner_user_id = @owner_user_id;
+
+-- name: LockChatRun :one
+SELECT r.* FROM runs r
+JOIN chats c ON c.workspace_id = r.workspace_id AND c.id = r.chat_id
+WHERE r.workspace_id = @workspace_id AND r.chat_id = @chat_id AND r.id = @id AND c.owner_user_id = @owner_user_id
+FOR UPDATE OF r;
+
 -- name: ListClaimCandidates :many
-SELECT r.id, r.agent_id
-FROM runs r
-JOIN agents a ON a.workspace_id = r.workspace_id AND a.id = r.agent_id
-JOIN issues i ON i.workspace_id = r.workspace_id AND i.id = r.issue_id
-WHERE r.workspace_id = $1 AND r.status = 'queued'
-    AND a.runtime_id = $2 AND a.archived_at IS NULL
-    AND (SELECT count(*) FROM runs active WHERE active.workspace_id = r.workspace_id
-        AND active.agent_id = r.agent_id AND active.status IN ('claimed', 'running')) < a.max_concurrency
-    AND NOT EXISTS (
+WITH eligible AS NOT MATERIALIZED (
+    SELECT r.* FROM runs r
+    JOIN agents a ON a.workspace_id = r.workspace_id AND a.id = r.agent_id
+    WHERE r.workspace_id = $1 AND r.status = 'queued' AND a.runtime_id = $2 AND a.archived_at IS NULL
+        AND (SELECT count(*) FROM runs active WHERE active.workspace_id = r.workspace_id
+            AND active.agent_id = r.agent_id AND active.status IN ('claimed', 'running')) < a.max_concurrency
+), candidates AS (
+    SELECT r.id, r.agent_id, 0 AS branch, row_number() OVER (
+        ORDER BY CASE i.priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1
+            WHEN 'medium' THEN 2 WHEN 'low' THEN 3 ELSE 4 END, r.created_at, r.id
+    ) AS ordinal
+    FROM eligible r
+    JOIN issues i ON i.workspace_id = r.workspace_id AND i.id = r.issue_id
+    WHERE NOT EXISTS (
         SELECT 1 FROM runs live WHERE live.workspace_id = r.workspace_id
             AND live.agent_id = r.agent_id AND live.issue_id = r.issue_id
             AND live.status IN ('claimed', 'running')
     )
-ORDER BY CASE i.priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1
-    WHEN 'medium' THEN 2 WHEN 'low' THEN 3 ELSE 4 END, r.created_at, r.id
-LIMIT 20;
+    UNION ALL
+    SELECT r.id, r.agent_id, 1 AS branch, row_number() OVER (
+        ORDER BY r.chat_turn_seq ASC, r.created_at ASC, r.id ASC
+    ) AS ordinal
+    FROM eligible r
+    JOIN chats c ON c.workspace_id = r.workspace_id AND c.id = r.chat_id
+    WHERE c.archived_at IS NULL
+        AND NOT EXISTS (
+            SELECT 1 FROM runs live WHERE live.workspace_id = r.workspace_id
+                AND live.agent_id = r.agent_id AND live.chat_id = r.chat_id
+                AND live.status IN ('claimed', 'running')
+        )
+        AND NOT EXISTS (
+            SELECT 1 FROM runs earlier WHERE earlier.workspace_id = r.workspace_id
+                AND earlier.chat_id = r.chat_id AND earlier.status = 'queued'
+                AND (earlier.chat_turn_seq, earlier.created_at, earlier.id) < (r.chat_turn_seq, r.created_at, r.id)
+        )
+)
+SELECT id, agent_id FROM candidates ORDER BY ordinal, branch LIMIT 20;
+
+-- name: HasEarlierQueuedChatRun :one
+SELECT EXISTS (
+    SELECT 1 FROM runs r JOIN runs earlier ON earlier.workspace_id = r.workspace_id AND earlier.chat_id = r.chat_id
+    WHERE r.workspace_id = @workspace_id AND r.chat_id = @chat_id AND r.id = @id AND earlier.status = 'queued'
+        AND (earlier.chat_turn_seq, earlier.created_at, earlier.id) < (r.chat_turn_seq, r.created_at, r.id)
+);
+
+-- name: HasActiveAgentChatRun :one
+SELECT EXISTS (
+    SELECT 1 FROM runs WHERE workspace_id = @workspace_id AND agent_id = @agent_id AND chat_id = @chat_id
+        AND status IN ('claimed', 'running')
+);
 
 -- name: CountActiveRuntimeRuns :one
 SELECT count(*) FROM runs WHERE workspace_id = $1 AND runtime_id = $2
@@ -70,8 +121,8 @@ RETURNING *;
 
 -- name: InsertRunToken :exec
 INSERT INTO run_tokens (
-    workspace_id, run_id, agent_id, issue_id, token_hash, expires_at, created_at
-) VALUES ($1, $2, $3, $4, $5, $6, $7);
+    workspace_id, run_id, agent_id, issue_id, chat_id, scope, token_hash, expires_at, created_at
+) VALUES (@workspace_id, @run_id, @agent_id, @issue_id, @chat_id, @scope, @token_hash, @expires_at, @created_at);
 
 -- name: RevokeRunTokens :exec
 UPDATE run_tokens SET revoked_at = $3 WHERE workspace_id = $1 AND run_id = $2 AND revoked_at IS NULL;
@@ -79,7 +130,14 @@ UPDATE run_tokens SET revoked_at = $3 WHERE workspace_id = $1 AND run_id = $2 AN
 -- name: FindActiveRunToken :one
 SELECT t.* FROM run_tokens t JOIN runs r ON r.workspace_id = t.workspace_id AND r.id = t.run_id
 WHERE t.token_hash = $1 AND t.expires_at > sqlc.arg(now)::timestamptz AND t.revoked_at IS NULL
+    AND t.scope = 'issue' AND t.agent_id = r.agent_id AND t.issue_id = r.issue_id
     AND r.status IN ('claimed', 'running');
+
+-- name: FindActiveRunTokenInternal :one
+SELECT t.* FROM run_tokens t JOIN runs r ON r.workspace_id = t.workspace_id AND r.id = t.run_id
+WHERE t.token_hash = @token_hash AND t.expires_at > sqlc.arg(now)::timestamptz AND t.revoked_at IS NULL
+    AND t.agent_id = r.agent_id AND t.issue_id IS NOT DISTINCT FROM r.issue_id
+    AND t.chat_id IS NOT DISTINCT FROM r.chat_id AND r.status IN ('claimed', 'running');
 
 -- name: GetAgentIssueSession :one
 SELECT * FROM agent_issue_sessions WHERE workspace_id = $1 AND agent_id = $2 AND issue_id = $3;
@@ -93,9 +151,14 @@ SELECT * FROM agents WHERE workspace_id = $1 AND id = $2 FOR SHARE;
 
 -- name: EnqueueRun :one
 INSERT INTO runs (
-    workspace_id, issue_id, agent_id, runtime_id, trigger_kind, triggered_by_type, triggered_by_id,
-    status, attempt, retry_of_run_id, created_at, updated_at
-) VALUES ($1, $2, $3, $4, $5, $6, $7, 'queued', $8, $9, $10, $10)
+    workspace_id, issue_id, chat_id, chat_turn_seq, squad_id, is_guest, workflow_step, trigger_context,
+    run_mode, agent_id, runtime_id, trigger_kind, triggered_by_type, triggered_by_id, status,
+    attempt, retry_of_run_id, created_at, updated_at
+) VALUES (
+    @workspace_id, @issue_id, @chat_id, @chat_turn_seq, @squad_id, @is_guest, @workflow_step, @trigger_context,
+    @run_mode, @agent_id, @runtime_id, @trigger_kind, @triggered_by_type, @triggered_by_id, 'queued',
+    @attempt, @retry_of_run_id, @created_at, @created_at
+)
 RETURNING *;
 
 -- name: GetRunRetry :one
@@ -123,7 +186,7 @@ WHERE agent_issue_sessions.workspace_id = excluded.workspace_id;
 
 -- name: ListRuns :many
 SELECT * FROM runs
-WHERE workspace_id = $1
+WHERE workspace_id = $1 AND issue_id IS NOT NULL
     AND (sqlc.narg(issue_id)::uuid IS NULL OR issue_id = sqlc.narg(issue_id))
     AND (sqlc.narg(agent_id)::uuid IS NULL OR agent_id = sqlc.narg(agent_id))
     AND (sqlc.arg(filter_status)::text = '' OR status = sqlc.arg(filter_status))
@@ -161,3 +224,77 @@ SELECT id, generation FROM runs
 WHERE workspace_id = $1 AND runtime_id = $2 AND generation < $3
   AND status IN ('claimed', 'running')
 ORDER BY id;
+
+-- name: LockQueuedIssueRunByAgent :many
+SELECT * FROM runs
+WHERE workspace_id = @workspace_id AND issue_id = @issue_id AND agent_id = @agent_id AND status = 'queued'
+ORDER BY id FOR UPDATE;
+
+-- name: LockActiveIssueRunByAgent :one
+SELECT * FROM runs
+WHERE workspace_id = @workspace_id AND issue_id = @issue_id AND agent_id = @agent_id
+    AND status IN ('claimed', 'running')
+FOR UPDATE;
+
+-- name: LockRunsByID :many
+SELECT * FROM runs WHERE workspace_id = @workspace_id AND id = ANY(@ids::uuid[])
+ORDER BY id FOR UPDATE;
+
+-- name: LockQueuedSquadRuns :many
+SELECT * FROM runs WHERE workspace_id = @workspace_id AND squad_id = @squad_id AND status = 'queued'
+ORDER BY id FOR UPDATE;
+
+-- name: CancelQueuedSquadRuns :many
+WITH locked AS MATERIALIZED (
+    SELECT r.id FROM runs r
+    WHERE r.workspace_id = @workspace_id AND r.squad_id = @squad_id AND status = 'queued' AND id = ANY(@ids::uuid[])
+    ORDER BY id FOR UPDATE
+)
+UPDATE runs r SET status = 'cancelled', finished_at = @finished_at, updated_at = @finished_at
+WHERE r.workspace_id = @workspace_id AND r.id IN (SELECT id FROM locked)
+RETURNING *;
+
+-- name: TransferQueuedSquadLeaderRuns :many
+WITH locked AS MATERIALIZED (
+    SELECT r.id FROM runs r
+    WHERE r.workspace_id = @workspace_id AND r.squad_id = @squad_id AND r.agent_id = @agent_id AND r.status = 'queued'
+    ORDER BY id FOR UPDATE
+)
+UPDATE runs r SET squad_id = NULL, updated_at = @updated_at
+WHERE r.workspace_id = @workspace_id AND r.id IN (SELECT id FROM locked)
+RETURNING *;
+
+-- name: UpgradeRunSteerable :one
+UPDATE runs SET steerable = true, updated_at = @updated_at
+WHERE workspace_id = @workspace_id AND id = @id AND status = 'running' AND NOT steerable
+RETURNING *;
+
+-- name: ListUnfinishedChatRuns :many
+SELECT * FROM runs WHERE workspace_id = @workspace_id AND chat_id = @chat_id
+    AND status IN ('queued', 'claimed', 'running')
+ORDER BY chat_turn_seq ASC, created_at ASC, id ASC;
+
+-- name: LockChatRuns :many
+SELECT * FROM runs WHERE workspace_id = @workspace_id AND chat_id = @chat_id
+ORDER BY id FOR UPDATE;
+
+-- name: DeleteChatRunTokens :exec
+DELETE FROM run_tokens WHERE workspace_id = @workspace_id AND chat_id = @chat_id;
+
+-- name: DeleteChatRuns :exec
+WITH locked AS MATERIALIZED (
+    SELECT r.id FROM runs r WHERE r.workspace_id = @workspace_id AND r.chat_id = @chat_id
+    ORDER BY id FOR UPDATE
+)
+DELETE FROM runs r WHERE r.workspace_id = @workspace_id AND r.id IN (SELECT id FROM locked);
+
+-- name: ListUnfinishedIssueRunsByAgentIDs :many
+SELECT * FROM runs
+WHERE workspace_id = @workspace_id AND issue_id = @issue_id AND agent_id = ANY(@agent_ids::uuid[])
+    AND status IN ('queued', 'claimed', 'running')
+ORDER BY id;
+
+-- name: MarkQueuedIssueRunRestart :one
+UPDATE runs SET trigger_kind = 'restart', updated_at = @updated_at
+WHERE workspace_id = @workspace_id AND id = @id AND issue_id IS NOT NULL AND status = 'queued'
+RETURNING *;

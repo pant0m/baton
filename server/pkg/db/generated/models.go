@@ -41,6 +41,16 @@ type Agent struct {
 	UpdatedAt      time.Time          `json:"updated_at"`
 }
 
+type AgentChatSession struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	ChatID      uuid.UUID `json:"chat_id"`
+	OwnerUserID uuid.UUID `json:"owner_user_id"`
+	AgentID     uuid.UUID `json:"agent_id"`
+	RuntimeID   uuid.UUID `json:"runtime_id"`
+	SessionID   string    `json:"session_id"`
+	UpdatedAt   time.Time `json:"updated_at"`
+}
+
 type AgentIssueSession struct {
 	WorkspaceID uuid.UUID `json:"workspace_id"`
 	AgentID     uuid.UUID `json:"agent_id"`
@@ -109,6 +119,36 @@ type AttachmentFileDeletion struct {
 	CreatedAt   time.Time `json:"created_at"`
 }
 
+type Chat struct {
+	ID                   uuid.UUID          `json:"id"`
+	WorkspaceID          uuid.UUID          `json:"workspace_id"`
+	OwnerUserID          uuid.UUID          `json:"owner_user_id"`
+	AgentID              uuid.UUID          `json:"agent_id"`
+	Title                string             `json:"title"`
+	NextTurnSeq          int64              `json:"next_turn_seq"`
+	PendingDraftRecovery []byte             `json:"pending_draft_recovery"`
+	ArchivedAt           pgtype.Timestamptz `json:"archived_at"`
+	CreatedAt            time.Time          `json:"created_at"`
+	UpdatedAt            time.Time          `json:"updated_at"`
+}
+
+type ChatMessage struct {
+	ID           uuid.UUID   `json:"id"`
+	WorkspaceID  uuid.UUID   `json:"workspace_id"`
+	ChatID       uuid.UUID   `json:"chat_id"`
+	TurnSeq      int64       `json:"turn_seq"`
+	Role         string      `json:"role"`
+	AuthorType   string      `json:"author_type"`
+	AuthorID     uuid.UUID   `json:"author_id"`
+	Body         string      `json:"body"`
+	RunID        pgtype.UUID `json:"run_id"`
+	SteeredRunID pgtype.UUID `json:"steered_run_id"`
+	ClientOpID   pgtype.Text `json:"client_op_id"`
+	Status       string      `json:"status"`
+	CreatedAt    time.Time   `json:"created_at"`
+	UpdatedAt    time.Time   `json:"updated_at"`
+}
+
 type Comment struct {
 	ID          uuid.UUID          `json:"id"`
 	WorkspaceID uuid.UUID          `json:"workspace_id"`
@@ -124,6 +164,7 @@ type Comment struct {
 	DeletedAt   pgtype.Timestamptz `json:"deleted_at"`
 	CreatedAt   time.Time          `json:"created_at"`
 	UpdatedAt   time.Time          `json:"updated_at"`
+	ClientOpID  pgtype.Text        `json:"client_op_id"`
 }
 
 type Issue struct {
@@ -245,7 +286,7 @@ type ProjectResource struct {
 type Run struct {
 	ID              uuid.UUID          `json:"id"`
 	WorkspaceID     uuid.UUID          `json:"workspace_id"`
-	IssueID         uuid.UUID          `json:"issue_id"`
+	IssueID         pgtype.UUID        `json:"issue_id"`
 	AgentID         uuid.UUID          `json:"agent_id"`
 	RuntimeID       pgtype.UUID        `json:"runtime_id"`
 	TriggerKind     string             `json:"trigger_kind"`
@@ -265,6 +306,14 @@ type Run struct {
 	CreatedAt       time.Time          `json:"created_at"`
 	UpdatedAt       time.Time          `json:"updated_at"`
 	AckedSeq        int64              `json:"acked_seq"`
+	ChatID          pgtype.UUID        `json:"chat_id"`
+	ChatTurnSeq     pgtype.Int8        `json:"chat_turn_seq"`
+	SquadID         pgtype.UUID        `json:"squad_id"`
+	IsGuest         bool               `json:"is_guest"`
+	WorkflowStep    string             `json:"workflow_step"`
+	TriggerContext  []byte             `json:"trigger_context"`
+	RunMode         string             `json:"run_mode"`
+	Steerable       bool               `json:"steerable"`
 }
 
 type RunEvent struct {
@@ -277,16 +326,42 @@ type RunEvent struct {
 	CreatedAt   time.Time `json:"created_at"`
 }
 
+type RunInput struct {
+	ID                  uuid.UUID          `json:"id"`
+	WorkspaceID         uuid.UUID          `json:"workspace_id"`
+	RunID               uuid.UUID          `json:"run_id"`
+	Kind                string             `json:"kind"`
+	SourceCommentID     pgtype.UUID        `json:"source_comment_id"`
+	SourceChatMessageID pgtype.UUID        `json:"source_chat_message_id"`
+	SourceRunID         pgtype.UUID        `json:"source_run_id"`
+	RootID              pgtype.UUID        `json:"root_id"`
+	SquadID             pgtype.UUID        `json:"squad_id"`
+	SquadRole           string             `json:"squad_role"`
+	IsGuest             bool               `json:"is_guest"`
+	AuthorType          string             `json:"author_type"`
+	AuthorID            uuid.UUID          `json:"author_id"`
+	Body                string             `json:"body"`
+	Status              string             `json:"status"`
+	FailureReason       string             `json:"failure_reason"`
+	FallbackRunID       pgtype.UUID        `json:"fallback_run_id"`
+	BundledAt           pgtype.Timestamptz `json:"bundled_at"`
+	DeliveredAt         pgtype.Timestamptz `json:"delivered_at"`
+	CreatedAt           time.Time          `json:"created_at"`
+	UpdatedAt           time.Time          `json:"updated_at"`
+}
+
 type RunToken struct {
 	ID          uuid.UUID          `json:"id"`
 	WorkspaceID uuid.UUID          `json:"workspace_id"`
 	RunID       uuid.UUID          `json:"run_id"`
 	AgentID     uuid.UUID          `json:"agent_id"`
-	IssueID     uuid.UUID          `json:"issue_id"`
+	IssueID     pgtype.UUID        `json:"issue_id"`
 	TokenHash   string             `json:"token_hash"`
 	ExpiresAt   time.Time          `json:"expires_at"`
 	RevokedAt   pgtype.Timestamptz `json:"revoked_at"`
 	CreatedAt   time.Time          `json:"created_at"`
+	ChatID      pgtype.UUID        `json:"chat_id"`
+	Scope       string             `json:"scope"`
 }
 
 type RunUsage struct {
@@ -344,6 +419,44 @@ type SkillFile struct {
 	SizeBytes   int32     `json:"size_bytes"`
 	CreatedAt   time.Time `json:"created_at"`
 	UpdatedAt   time.Time `json:"updated_at"`
+}
+
+type Squad struct {
+	ID            uuid.UUID          `json:"id"`
+	WorkspaceID   uuid.UUID          `json:"workspace_id"`
+	Name          string             `json:"name"`
+	Description   string             `json:"description"`
+	Instructions  string             `json:"instructions"`
+	Mode          string             `json:"mode"`
+	LeaderAgentID uuid.UUID          `json:"leader_agent_id"`
+	CreatedBy     uuid.UUID          `json:"created_by"`
+	ArchivedAt    pgtype.Timestamptz `json:"archived_at"`
+	CreatedAt     time.Time          `json:"created_at"`
+	UpdatedAt     time.Time          `json:"updated_at"`
+}
+
+type SquadHandoff struct {
+	ID          uuid.UUID   `json:"id"`
+	WorkspaceID uuid.UUID   `json:"workspace_id"`
+	IssueID     uuid.UUID   `json:"issue_id"`
+	SquadID     uuid.UUID   `json:"squad_id"`
+	FromAgentID uuid.UUID   `json:"from_agent_id"`
+	ToType      string      `json:"to_type"`
+	ToID        uuid.UUID   `json:"to_id"`
+	CommentID   pgtype.UUID `json:"comment_id"`
+	RunID       pgtype.UUID `json:"run_id"`
+	Outcome     string      `json:"outcome"`
+	CreatedAt   time.Time   `json:"created_at"`
+}
+
+type SquadMember struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	SquadID     uuid.UUID `json:"squad_id"`
+	MemberType  string    `json:"member_type"`
+	MemberID    uuid.UUID `json:"member_id"`
+	Role        string    `json:"role"`
+	Position    int32     `json:"position"`
+	CreatedAt   time.Time `json:"created_at"`
 }
 
 type User struct {

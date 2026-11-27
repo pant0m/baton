@@ -86,7 +86,7 @@ func (s *RunService) finishRun(ctx context.Context, wsID, owner, runID uuid.UUID
 		if err != nil {
 			return fmt.Errorf("lock todo status for run finish: %w", err)
 		}
-		issue, position, rebalanceColumn, err := lockRunIssue(ctx, q, wsID, initial.IssueID, req.Outcome == "failed")
+		issue, position, rebalanceColumn, err := lockRunIssue(ctx, q, wsID, initial.IssueID.Bytes, req.Outcome == "failed")
 		if err != nil {
 			return err
 		}
@@ -152,7 +152,7 @@ func (s *RunService) finishRun(ctx context.Context, wsID, owner, runID uuid.UUID
 		out.Status = finished.Status
 		if req.SessionID != "" && req.Outcome != "cancelled" && issue.ID != uuid.Nil {
 			if err := q.UpsertAgentIssueSession(ctx, db.UpsertAgentIssueSessionParams{
-				WorkspaceID: wsID, AgentID: row.AgentID, IssueID: row.IssueID,
+				WorkspaceID: wsID, AgentID: row.AgentID, IssueID: row.IssueID.Bytes,
 				RuntimeID: row.RuntimeID.Bytes, SessionID: sessionID, UpdatedAt: now,
 			}); err != nil {
 				return fmt.Errorf("save agent issue session: %w", err)
@@ -165,7 +165,7 @@ func (s *RunService) finishRun(ctx context.Context, wsID, owner, runID uuid.UUID
 			retry, err = enqueueRun(ctx, q, db.EnqueueRunParams{
 				WorkspaceID: wsID, IssueID: row.IssueID, AgentID: row.AgentID, RuntimeID: agent.RuntimeID,
 				TriggerKind: "retry", TriggeredByType: row.TriggeredByType, TriggeredByID: row.TriggeredByID,
-				Attempt: row.Attempt + 1, RetryOfRunID: issueUUID(row.ID), CreatedAt: now,
+				Attempt: row.Attempt + 1, RetryOfRunID: issueUUID(row.ID), CreatedAt: now, RunMode: "json", TriggerContext: []byte("{}"),
 			})
 			if err != nil {
 				return err
@@ -176,7 +176,7 @@ func (s *RunService) finishRun(ctx context.Context, wsID, owner, runID uuid.UUID
 		if issue.StatusKey != "in_progress" {
 			return nil
 		}
-		pending, err := q.HasUnfinishedIssueRun(ctx, db.HasUnfinishedIssueRunParams{WorkspaceID: wsID, IssueID: issue.ID})
+		pending, err := q.HasUnfinishedIssueRun(ctx, db.HasUnfinishedIssueRunParams{WorkspaceID: wsID, IssueID: issueUUID(issue.ID)})
 		if err != nil {
 			return fmt.Errorf("check other unfinished issue runs: %w", err)
 		}

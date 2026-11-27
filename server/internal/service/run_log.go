@@ -221,7 +221,7 @@ func (s *RunService) UpdateSession(ctx context.Context, wsID, owner, runID uuid.
 			return fmt.Errorf("update run session: %w", err)
 		}
 		if err := q.UpsertAgentIssueSession(ctx, db.UpsertAgentIssueSessionParams{
-			WorkspaceID: wsID, AgentID: run.AgentID, IssueID: run.IssueID,
+			WorkspaceID: wsID, AgentID: run.AgentID, IssueID: run.IssueID.Bytes,
 			RuntimeID: req.RuntimeID, SessionID: req.SessionID, UpdatedAt: now,
 		}); err != nil {
 			return fmt.Errorf("save session continuation: %w", err)

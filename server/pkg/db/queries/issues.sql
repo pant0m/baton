@@ -209,3 +209,17 @@ CROSS JOIN LATERAL (
 ) counts
 WHERE i.workspace_id = @workspace_id AND i.id = ANY(@ids::uuid[])
 ORDER BY i.id;
+
+-- name: ListIssuesAssignedToSquad :many
+SELECT * FROM issues WHERE workspace_id = @workspace_id AND assignee_type = 'squad' AND assignee_id = @squad_id
+ORDER BY id FOR UPDATE;
+
+-- name: TransferIssueSquadToAgent :one
+UPDATE issues SET assignee_type = 'agent', assignee_id = @agent_id, updated_at = @updated_at, revision = revision + 1
+WHERE workspace_id = @workspace_id AND id = @id AND assignee_type = 'squad' AND assignee_id = @squad_id
+RETURNING *;
+
+-- name: ClearIssueSquadAssignee :one
+UPDATE issues SET assignee_type = NULL, assignee_id = NULL, updated_at = @updated_at, revision = revision + 1
+WHERE workspace_id = @workspace_id AND id = @id AND assignee_type = 'squad' AND assignee_id = @squad_id
+RETURNING *;

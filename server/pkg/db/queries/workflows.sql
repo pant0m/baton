@@ -66,3 +66,20 @@ SELECT EXISTS (
     JOIN workflows w ON w.workspace_id = ws.workspace_id AND w.id = ws.workflow_id
     WHERE ws.workspace_id = @workspace_id AND ws.status_key = @status_key AND NOT w.is_default AND w.deleted_at IS NULL
 );
+
+-- name: ListWorkflowsUsingSquad :many
+SELECT w.* FROM workflows w
+WHERE w.workspace_id = @workspace_id AND w.deleted_at IS NULL AND EXISTS (
+    SELECT 1 FROM workflow_steps ws
+    WHERE ws.workspace_id = w.workspace_id AND ws.workflow_id = w.id
+        AND ws.handler_type = 'squad' AND ws.handler_id = @squad_id
+)
+ORDER BY w.id FOR UPDATE;
+
+-- name: TransferWorkflowStepSquadToAgent :execrows
+UPDATE workflow_steps SET handler_type = 'agent', handler_id = @agent_id
+WHERE workspace_id = @workspace_id AND workflow_id = @workflow_id AND handler_type = 'squad' AND handler_id = @squad_id;
+
+-- name: ClearWorkflowStepSquad :execrows
+UPDATE workflow_steps SET handler_type = 'none', handler_id = NULL
+WHERE workspace_id = @workspace_id AND workflow_id = @workflow_id AND handler_type = 'squad' AND handler_id = @squad_id;

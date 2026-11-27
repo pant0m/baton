@@ -22,9 +22,9 @@ func EnqueueIssueRunTx(ctx context.Context, q *db.Queries, wsID, issueID, agentI
 		return db.Run{}, ErrAgentAlreadyArchived
 	}
 	return enqueueRun(ctx, q, db.EnqueueRunParams{
-		WorkspaceID: wsID, IssueID: issueID, AgentID: agentID, RuntimeID: agent.RuntimeID,
+		WorkspaceID: wsID, IssueID: issueUUID(issueID), AgentID: agentID, RuntimeID: agent.RuntimeID,
 		TriggerKind: triggerKind, TriggeredByType: triggeredBy.Type, TriggeredByID: triggeredBy.ID,
-		Attempt: 1, CreatedAt: now,
+		Attempt: 1, CreatedAt: now, RunMode: "json", TriggerContext: []byte("{}"),
 	})
 }
 
@@ -69,7 +69,7 @@ func (s *RunService) OnAgentArchived(ctx context.Context, tx pgx.Tx, agent db.Ag
 
 func (s *RunService) OnIssueDeleted(ctx context.Context, tx pgx.Tx, wsID, issueID uuid.UUID) ([]db.Run, error) {
 	q := s.queries.WithTx(tx)
-	rows, err := q.LockUnfinishedIssueRuns(ctx, db.LockUnfinishedIssueRunsParams{WorkspaceID: wsID, IssueID: issueID})
+	rows, err := q.LockUnfinishedIssueRuns(ctx, db.LockUnfinishedIssueRunsParams{WorkspaceID: wsID, IssueID: issueUUID(issueID)})
 	return s.cancelLockedRuns(ctx, q, rows, err)
 }
 

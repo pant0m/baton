@@ -9,10 +9,10 @@ SELECT * FROM comments WHERE workspace_id = @workspace_id AND id = @id FOR UPDAT
 
 -- name: CreateComment :one
 INSERT INTO comments (
-    workspace_id, issue_id, root_id, reply_to_id, author_type, author_id, body, is_note, mentions, created_at, updated_at
+    workspace_id, issue_id, root_id, reply_to_id, author_type, author_id, body, is_note, mentions, client_op_id, created_at, updated_at
 )
 VALUES (
-    @workspace_id, @issue_id, @root_id, @reply_to_id, @author_type, @author_id, @body, @is_note, @mentions, @created_at, @created_at
+    @workspace_id, @issue_id, @root_id, @reply_to_id, @author_type, @author_id, @body, @is_note, @mentions, @client_op_id, @created_at, @created_at
 )
 RETURNING *;
 
@@ -55,3 +55,13 @@ FROM members WHERE workspace_id = @workspace_id AND user_id = ANY(@ids::uuid[]);
 -- name: AllCommentMentionIssuesExist :one
 SELECT count(*) = cardinality(@ids::uuid[]) AS all_exist
 FROM issues WHERE workspace_id = @workspace_id AND id = ANY(@ids::uuid[]);
+
+-- name: GetCommentByClientOpID :one
+SELECT * FROM comments WHERE workspace_id = @workspace_id AND issue_id = @issue_id
+    AND author_type = @author_type AND author_id = @author_id AND client_op_id = @client_op_id;
+
+-- name: ListThreadAgentAuthors :many
+SELECT * FROM comments WHERE workspace_id = @workspace_id AND issue_id = @issue_id
+    AND (id = @thread_root_id OR root_id = @thread_root_id)
+    AND author_type = 'agent' AND author_id <> @excluded_author_id AND deleted_at IS NULL AND NOT is_note
+ORDER BY created_at DESC, id DESC;

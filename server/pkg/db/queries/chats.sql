@@ -1,0 +1,139 @@
+-- name: CreateChat :one
+INSERT INTO chats (workspace_id, owner_user_id, agent_id, title, created_at, updated_at)
+VALUES (@workspace_id, @owner_user_id, @agent_id, @title, @created_at, @created_at)
+RETURNING *;
+
+-- name: ListChats :many
+SELECT * FROM chats
+WHERE workspace_id = @workspace_id AND owner_user_id = @owner_user_id
+    AND (@include_archived::boolean OR archived_at IS NULL)
+    AND (NOT @has_cursor::boolean OR (updated_at, id) < (@after_updated_at::timestamptz, @after_id::uuid))
+ORDER BY updated_at DESC, id DESC LIMIT @page_size;
+
+-- name: GetChat :one
+SELECT * FROM chats WHERE workspace_id = @workspace_id AND owner_user_id = @owner_user_id AND id = @id;
+
+-- name: GetChatInternal :one
+SELECT * FROM chats WHERE workspace_id = @workspace_id AND id = @id;
+
+-- name: LockChat :one
+SELECT * FROM chats
+WHERE workspace_id = @workspace_id AND owner_user_id = @owner_user_id AND id = @id FOR UPDATE;
+
+-- name: LockChatInternal :one
+SELECT * FROM chats WHERE workspace_id = @workspace_id AND id = @id FOR UPDATE;
+
+-- name: UpdateChatTitle :one
+UPDATE chats SET title = @title, updated_at = @updated_at
+WHERE workspace_id = @workspace_id AND owner_user_id = @owner_user_id AND id = @id
+RETURNING *;
+
+-- name: SetChatArchivedAt :one
+UPDATE chats SET archived_at = @archived_at, updated_at = @updated_at
+WHERE workspace_id = @workspace_id AND owner_user_id = @owner_user_id AND id = @id
+RETURNING *;
+
+-- name: NextChatTurnSeq :one
+UPDATE chats SET next_turn_seq = next_turn_seq + 1, updated_at = @updated_at
+WHERE workspace_id = @workspace_id AND owner_user_id = @owner_user_id AND id = @id AND archived_at IS NULL
+RETURNING next_turn_seq;
+
+-- name: SetChatPendingDraftRecovery :one
+UPDATE chats SET pending_draft_recovery = @pending_draft_recovery, updated_at = @updated_at
+WHERE workspace_id = @workspace_id AND id = @id
+RETURNING *;
+
+-- name: ClearChatPendingDraftRecovery :exec
+UPDATE chats SET pending_draft_recovery = NULL
+WHERE workspace_id = @workspace_id AND owner_user_id = @owner_user_id AND id = @id
+    AND pending_draft_recovery->>'run_id' = CAST(sqlc.arg(run_id)::uuid AS text);
+
+-- name: DeleteChat :exec
+DELETE FROM chats WHERE workspace_id = @workspace_id AND owner_user_id = @owner_user_id AND id = @id;
+
+-- name: InsertChatMessage :one
+INSERT INTO chat_messages (
+    workspace_id, chat_id, turn_seq, role, author_type, author_id, body, run_id, steered_run_id,
+    client_op_id, status, created_at, updated_at
+)
+VALUES (
+    @workspace_id, @chat_id, @turn_seq, @role, @author_type, @author_id, @body, @run_id, @steered_run_id,
+    @client_op_id, @status, @created_at, @created_at
+)
+RETURNING *;
+
+-- name: SetChatMessageRun :one
+UPDATE chat_messages SET run_id = @run_id, updated_at = @updated_at
+WHERE workspace_id = @workspace_id AND chat_id = @chat_id AND id = @id AND role = 'user'
+RETURNING *;
+
+-- name: GetChatMessage :one
+SELECT * FROM chat_messages WHERE workspace_id = @workspace_id AND chat_id = @chat_id AND id = @id;
+
+-- name: GetChatMessageByClientOpID :one
+SELECT * FROM chat_messages
+WHERE workspace_id = @workspace_id AND chat_id = @chat_id AND author_id = @author_id AND client_op_id = @client_op_id;
+
+-- name: ListChatMessages :many
+WITH eligible AS NOT MATERIALIZED (
+    SELECT * FROM chat_messages
+    WHERE workspace_id = @workspace_id AND chat_id = @chat_id
+        AND (sqlc.narg(before_turn_seq)::bigint IS NULL OR turn_seq < sqlc.narg(before_turn_seq))
+)
+SELECT m.* FROM eligible m
+WHERE m.turn_seq >= (
+    SELECT min(page.turn_seq)
+    FROM (SELECT e.turn_seq FROM eligible e ORDER BY e.turn_seq DESC LIMIT @page_size) page
+)
+ORDER BY m.turn_seq DESC, m.created_at DESC, m.id DESC;
+
+-- name: ListChatMessagesUpToTurnSeq :many
+SELECT recent.* FROM (
+    SELECT * FROM chat_messages
+    WHERE workspace_id = @workspace_id AND chat_id = @chat_id AND turn_seq <= @turn_seq
+        AND (steered_run_id IS NULL OR steered_run_id = @run_id)
+    ORDER BY turn_seq DESC, created_at DESC, id DESC LIMIT 40
+) recent
+ORDER BY turn_seq ASC, created_at ASC, id ASC;
+
+-- name: UpsertAssistantChatMessage :one
+INSERT INTO chat_messages (
+    workspace_id, chat_id, turn_seq, role, author_type, author_id, body, run_id, status, created_at, updated_at
+)
+VALUES (@workspace_id, @chat_id, @turn_seq, 'assistant', 'agent', @author_id, @body, @run_id, @status, @created_at, @created_at)
+ON CONFLICT (workspace_id, run_id) WHERE role = 'assistant' AND run_id IS NOT NULL DO UPDATE
+SET body = excluded.body, status = excluded.status, updated_at = excluded.updated_at
+WHERE chat_messages.chat_id = excluded.chat_id
+RETURNING *;
+
+-- name: DeleteUnansweredChatMessagesForRun :many
+WITH deleted AS (
+    DELETE FROM chat_messages m
+    WHERE m.workspace_id = @workspace_id AND m.chat_id = @chat_id AND m.role = 'user'
+        AND (m.run_id = @run_id OR (m.run_id IS NULL AND m.steered_run_id = @run_id))
+        AND NOT EXISTS (
+            SELECT 1 FROM chat_messages a
+            WHERE a.workspace_id = m.workspace_id AND a.chat_id = m.chat_id AND a.run_id = @run_id AND a.role = 'assistant'
+        )
+    RETURNING m.*
+)
+SELECT * FROM deleted ORDER BY turn_seq ASC, created_at ASC, id ASC;
+
+-- name: DeleteChatMessages :exec
+DELETE FROM chat_messages WHERE workspace_id = @workspace_id AND chat_id = @chat_id;
+
+-- name: GetAgentChatSession :one
+SELECT * FROM agent_chat_sessions
+WHERE workspace_id = @workspace_id AND chat_id = @chat_id AND owner_user_id = @owner_user_id
+    AND agent_id = @agent_id AND runtime_id = @runtime_id;
+
+-- name: UpsertAgentChatSession :exec
+INSERT INTO agent_chat_sessions (workspace_id, chat_id, owner_user_id, agent_id, runtime_id, session_id, updated_at)
+VALUES (@workspace_id, @chat_id, @owner_user_id, @agent_id, @runtime_id, @session_id, @updated_at)
+ON CONFLICT (chat_id) DO UPDATE
+SET runtime_id = excluded.runtime_id, session_id = excluded.session_id, updated_at = excluded.updated_at
+WHERE agent_chat_sessions.workspace_id = excluded.workspace_id
+    AND agent_chat_sessions.owner_user_id = excluded.owner_user_id AND agent_chat_sessions.agent_id = excluded.agent_id;
+
+-- name: DeleteAgentChatSession :exec
+DELETE FROM agent_chat_sessions WHERE workspace_id = @workspace_id AND chat_id = @chat_id;

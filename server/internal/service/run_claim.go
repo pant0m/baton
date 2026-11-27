@@ -43,7 +43,7 @@ func (s *RunService) Claim(ctx context.Context, wsID, ownerUserID uuid.UUID, req
 			if err != nil {
 				return err
 			}
-			raw, expires, err = mintRunTokenTx(ctx, q, wsID, claim.ID, claim.AgentID, claim.IssueID, claim.ClaimedAt.Time, s.TokenTTL)
+			raw, expires, err = mintRunTokenTx(ctx, q, wsID, claim.ID, claim.AgentID, claim.IssueID.Bytes, claim.ClaimedAt.Time, s.TokenTTL)
 			return err
 		})
 		switch {
@@ -145,7 +145,7 @@ func claimRunCandidate(ctx context.Context, q *db.Queries, wsID, owner uuid.UUID
 		Generation: req.Generation, ClaimedAt: runTimestamp(now()),
 	})
 	var pgErr *pgconn.PgError
-	if errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == "runs_active_session_unique" {
+	if errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == "runs_active_issue_session_unique" {
 		return db.Run{}, errSkipRunCandidate
 	}
 	if err != nil {
@@ -193,7 +193,7 @@ func (s *RunService) requeueUndeliveredRun(ctx context.Context, actor Actor, cla
 func (s *RunService) loadExecutionBundle(ctx context.Context, claim db.Run, owner uuid.UUID) (*protocol.RunExecutionBundle, error) {
 	wsID, runtimeID := claim.WorkspaceID, uuid.UUID(claim.RuntimeID.Bytes)
 	out := &protocol.RunExecutionBundle{Run: protocol.RunDescriptor{
-		ID: claim.ID, WorkspaceID: wsID, IssueID: claim.IssueID, AgentID: claim.AgentID, RuntimeID: runtimeID,
+		ID: claim.ID, WorkspaceID: wsID, IssueID: claim.IssueID.Bytes, AgentID: claim.AgentID, RuntimeID: runtimeID,
 		Attempt: int(claim.Attempt), TriggerKind: claim.TriggerKind, Generation: claim.Generation,
 	}}
 	err := pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
@@ -213,7 +213,7 @@ func (s *RunService) loadExecutionBundle(ctx context.Context, claim db.Run, owne
 		if err != nil {
 			return err
 		}
-		issue, err := q.GetIssue(ctx, db.GetIssueParams{WorkspaceID: wsID, ID: claim.IssueID})
+		issue, err := q.GetIssue(ctx, db.GetIssueParams{WorkspaceID: wsID, ID: claim.IssueID.Bytes})
 		if err != nil {
 			return issueLookupError("read execution issue", err)
 		}

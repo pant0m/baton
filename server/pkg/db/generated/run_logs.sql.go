@@ -43,6 +43,36 @@ func (q *Queries) AdvanceRunEventAck(ctx context.Context, arg AdvanceRunEventAck
 	return acked_seq, err
 }
 
+const deleteChatRunEvents = `-- name: DeleteChatRunEvents :exec
+DELETE FROM run_events e USING runs r
+WHERE e.workspace_id = $1 AND e.workspace_id = r.workspace_id AND e.run_id = r.id AND r.chat_id = $2
+`
+
+type DeleteChatRunEventsParams struct {
+	WorkspaceID uuid.UUID   `json:"workspace_id"`
+	ChatID      pgtype.UUID `json:"chat_id"`
+}
+
+func (q *Queries) DeleteChatRunEvents(ctx context.Context, arg DeleteChatRunEventsParams) error {
+	_, err := q.db.Exec(ctx, deleteChatRunEvents, arg.WorkspaceID, arg.ChatID)
+	return err
+}
+
+const deleteChatRunUsage = `-- name: DeleteChatRunUsage :exec
+DELETE FROM run_usage u USING runs r
+WHERE u.workspace_id = $1 AND u.workspace_id = r.workspace_id AND u.run_id = r.id AND r.chat_id = $2
+`
+
+type DeleteChatRunUsageParams struct {
+	WorkspaceID uuid.UUID   `json:"workspace_id"`
+	ChatID      pgtype.UUID `json:"chat_id"`
+}
+
+func (q *Queries) DeleteChatRunUsage(ctx context.Context, arg DeleteChatRunUsageParams) error {
+	_, err := q.db.Exec(ctx, deleteChatRunUsage, arg.WorkspaceID, arg.ChatID)
+	return err
+}
+
 const insertRunEvent = `-- name: InsertRunEvent :execrows
 INSERT INTO run_events (workspace_id, run_id, seq, kind, payload, created_at)
 VALUES ($1, $2, $3, $4, $5, $6)
@@ -73,10 +103,68 @@ func (q *Queries) InsertRunEvent(ctx context.Context, arg InsertRunEventParams) 
 	return result.RowsAffected(), nil
 }
 
+const listChatRunEventsAfter = `-- name: ListChatRunEventsAfter :many
+SELECT e.seq, e.kind, e.payload, e.created_at FROM run_events e
+JOIN runs r ON r.workspace_id = e.workspace_id AND r.id = e.run_id
+JOIN chats c ON c.workspace_id = r.workspace_id AND c.id = r.chat_id
+WHERE e.workspace_id = $1 AND e.run_id = $2 AND r.chat_id = $3
+    AND c.owner_user_id = $4 AND e.seq > $5
+ORDER BY e.seq LIMIT $6
+`
+
+type ListChatRunEventsAfterParams struct {
+	WorkspaceID uuid.UUID   `json:"workspace_id"`
+	RunID       uuid.UUID   `json:"run_id"`
+	ChatID      pgtype.UUID `json:"chat_id"`
+	OwnerUserID uuid.UUID   `json:"owner_user_id"`
+	AfterSeq    int64       `json:"after_seq"`
+	PageSize    int32       `json:"page_size"`
+}
+
+type ListChatRunEventsAfterRow struct {
+	Seq       int64     `json:"seq"`
+	Kind      string    `json:"kind"`
+	Payload   []byte    `json:"payload"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+func (q *Queries) ListChatRunEventsAfter(ctx context.Context, arg ListChatRunEventsAfterParams) ([]ListChatRunEventsAfterRow, error) {
+	rows, err := q.db.Query(ctx, listChatRunEventsAfter,
+		arg.WorkspaceID,
+		arg.RunID,
+		arg.ChatID,
+		arg.OwnerUserID,
+		arg.AfterSeq,
+		arg.PageSize,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListChatRunEventsAfterRow{}
+	for rows.Next() {
+		var i ListChatRunEventsAfterRow
+		if err := rows.Scan(
+			&i.Seq,
+			&i.Kind,
+			&i.Payload,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listRunEventsAfter = `-- name: ListRunEventsAfter :many
-SELECT seq, kind, payload, created_at FROM run_events
-WHERE workspace_id = $1 AND run_id = $2 AND seq > $3
-ORDER BY seq LIMIT $4
+SELECT e.seq, e.kind, e.payload, e.created_at FROM run_events e
+JOIN runs r ON r.workspace_id = e.workspace_id AND r.id = e.run_id
+WHERE e.workspace_id = $1 AND e.run_id = $2 AND r.issue_id IS NOT NULL AND e.seq > $3
+ORDER BY e.seq LIMIT $4
 `
 
 type ListRunEventsAfterParams struct {
@@ -123,10 +211,53 @@ func (q *Queries) ListRunEventsAfter(ctx context.Context, arg ListRunEventsAfter
 	return items, nil
 }
 
+const listRunEventsInternal = `-- name: ListRunEventsInternal :many
+SELECT seq, kind, payload, created_at FROM run_events
+WHERE workspace_id = $1 AND run_id = $2 ORDER BY seq
+`
+
+type ListRunEventsInternalParams struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	RunID       uuid.UUID `json:"run_id"`
+}
+
+type ListRunEventsInternalRow struct {
+	Seq       int64     `json:"seq"`
+	Kind      string    `json:"kind"`
+	Payload   []byte    `json:"payload"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+func (q *Queries) ListRunEventsInternal(ctx context.Context, arg ListRunEventsInternalParams) ([]ListRunEventsInternalRow, error) {
+	rows, err := q.db.Query(ctx, listRunEventsInternal, arg.WorkspaceID, arg.RunID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListRunEventsInternalRow{}
+	for rows.Next() {
+		var i ListRunEventsInternalRow
+		if err := rows.Scan(
+			&i.Seq,
+			&i.Kind,
+			&i.Payload,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listRunUsage = `-- name: ListRunUsage :many
-SELECT provider, model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens,
-    total_tokens, cost_usd, observation_seq FROM run_usage
-WHERE workspace_id = $1 AND run_id = $2 ORDER BY provider, model
+SELECT u.provider, u.model, u.input_tokens, u.output_tokens, u.cache_read_tokens, u.cache_write_tokens,
+    u.total_tokens, u.cost_usd, u.observation_seq FROM run_usage u
+JOIN runs r ON r.workspace_id = u.workspace_id AND r.id = u.run_id
+WHERE u.workspace_id = $1 AND u.run_id = $2 AND r.issue_id IS NOT NULL ORDER BY u.provider, u.model
 `
 
 type ListRunUsageParams struct {

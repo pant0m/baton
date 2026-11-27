@@ -50,7 +50,7 @@ type RunChanged struct {
 
 func (s *RunService) publishRun(actor Actor, row db.Run) {
 	s.publish(row.WorkspaceID, actor, EventRunChanged, RunChanged{
-		ID: row.ID, IssueID: row.IssueID, AgentID: row.AgentID,
+		ID: row.ID, IssueID: row.IssueID.Bytes, AgentID: row.AgentID,
 		RuntimeID: workflowUUIDPointer(row.RuntimeID), Status: row.Status,
 	})
 }
@@ -183,7 +183,7 @@ func (s *RunService) CancelRun(ctx context.Context, wsID, runID uuid.UUID) (db.R
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
 		var err error
-		row, err = q.LockRun(ctx, db.LockRunParams{WorkspaceID: wsID, ID: runID})
+		row, err = q.LockIssueRun(ctx, db.LockIssueRunParams{WorkspaceID: wsID, ID: runID})
 		if err != nil {
 			return runLookupError(err)
 		}

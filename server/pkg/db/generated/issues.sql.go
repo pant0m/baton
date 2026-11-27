@@ -50,6 +50,51 @@ func (q *Queries) ClearIssueParents(ctx context.Context, arg ClearIssueParentsPa
 	return items, nil
 }
 
+const clearIssueSquadAssignee = `-- name: ClearIssueSquadAssignee :one
+UPDATE issues SET assignee_type = NULL, assignee_id = NULL, updated_at = $1, revision = revision + 1
+WHERE workspace_id = $2 AND id = $3 AND assignee_type = 'squad' AND assignee_id = $4
+RETURNING id, workspace_id, number, title, description, status_key, priority, assignee_type, assignee_id, creator_type, creator_id, project_id, parent_id, start_date, due_date, position, revision, created_at, updated_at
+`
+
+type ClearIssueSquadAssigneeParams struct {
+	UpdatedAt   time.Time   `json:"updated_at"`
+	WorkspaceID uuid.UUID   `json:"workspace_id"`
+	ID          uuid.UUID   `json:"id"`
+	SquadID     pgtype.UUID `json:"squad_id"`
+}
+
+func (q *Queries) ClearIssueSquadAssignee(ctx context.Context, arg ClearIssueSquadAssigneeParams) (Issue, error) {
+	row := q.db.QueryRow(ctx, clearIssueSquadAssignee,
+		arg.UpdatedAt,
+		arg.WorkspaceID,
+		arg.ID,
+		arg.SquadID,
+	)
+	var i Issue
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.Number,
+		&i.Title,
+		&i.Description,
+		&i.StatusKey,
+		&i.Priority,
+		&i.AssigneeType,
+		&i.AssigneeID,
+		&i.CreatorType,
+		&i.CreatorID,
+		&i.ProjectID,
+		&i.ParentID,
+		&i.StartDate,
+		&i.DueDate,
+		&i.Position,
+		&i.Revision,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const countIssueChildren = `-- name: CountIssueChildren :one
 SELECT count(*) AS total, count(*) FILTER (WHERE s.category IN ('done', 'closed')) AS done
 FROM issues i
@@ -675,6 +720,56 @@ func (q *Queries) ListIssues(ctx context.Context, arg ListIssuesParams) ([]ListI
 	return items, nil
 }
 
+const listIssuesAssignedToSquad = `-- name: ListIssuesAssignedToSquad :many
+SELECT id, workspace_id, number, title, description, status_key, priority, assignee_type, assignee_id, creator_type, creator_id, project_id, parent_id, start_date, due_date, position, revision, created_at, updated_at FROM issues WHERE workspace_id = $1 AND assignee_type = 'squad' AND assignee_id = $2
+ORDER BY id FOR UPDATE
+`
+
+type ListIssuesAssignedToSquadParams struct {
+	WorkspaceID uuid.UUID   `json:"workspace_id"`
+	SquadID     pgtype.UUID `json:"squad_id"`
+}
+
+func (q *Queries) ListIssuesAssignedToSquad(ctx context.Context, arg ListIssuesAssignedToSquadParams) ([]Issue, error) {
+	rows, err := q.db.Query(ctx, listIssuesAssignedToSquad, arg.WorkspaceID, arg.SquadID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Issue{}
+	for rows.Next() {
+		var i Issue
+		if err := rows.Scan(
+			&i.ID,
+			&i.WorkspaceID,
+			&i.Number,
+			&i.Title,
+			&i.Description,
+			&i.StatusKey,
+			&i.Priority,
+			&i.AssigneeType,
+			&i.AssigneeID,
+			&i.CreatorType,
+			&i.CreatorID,
+			&i.ProjectID,
+			&i.ParentID,
+			&i.StartDate,
+			&i.DueDate,
+			&i.Position,
+			&i.Revision,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listIssuesForWorkflowRemap = `-- name: ListIssuesForWorkflowRemap :many
 SELECT id, status_key FROM issues
 WHERE workspace_id = $1 AND project_id = ANY($2::uuid[])
@@ -997,6 +1092,53 @@ func (q *Queries) SetWorkflowRemapIssuePositions(ctx context.Context, arg SetWor
 		arg.IssueIds,
 	)
 	return err
+}
+
+const transferIssueSquadToAgent = `-- name: TransferIssueSquadToAgent :one
+UPDATE issues SET assignee_type = 'agent', assignee_id = $1, updated_at = $2, revision = revision + 1
+WHERE workspace_id = $3 AND id = $4 AND assignee_type = 'squad' AND assignee_id = $5
+RETURNING id, workspace_id, number, title, description, status_key, priority, assignee_type, assignee_id, creator_type, creator_id, project_id, parent_id, start_date, due_date, position, revision, created_at, updated_at
+`
+
+type TransferIssueSquadToAgentParams struct {
+	AgentID     pgtype.UUID `json:"agent_id"`
+	UpdatedAt   time.Time   `json:"updated_at"`
+	WorkspaceID uuid.UUID   `json:"workspace_id"`
+	ID          uuid.UUID   `json:"id"`
+	SquadID     pgtype.UUID `json:"squad_id"`
+}
+
+func (q *Queries) TransferIssueSquadToAgent(ctx context.Context, arg TransferIssueSquadToAgentParams) (Issue, error) {
+	row := q.db.QueryRow(ctx, transferIssueSquadToAgent,
+		arg.AgentID,
+		arg.UpdatedAt,
+		arg.WorkspaceID,
+		arg.ID,
+		arg.SquadID,
+	)
+	var i Issue
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.Number,
+		&i.Title,
+		&i.Description,
+		&i.StatusKey,
+		&i.Priority,
+		&i.AssigneeType,
+		&i.AssigneeID,
+		&i.CreatorType,
+		&i.CreatorID,
+		&i.ProjectID,
+		&i.ParentID,
+		&i.StartDate,
+		&i.DueDate,
+		&i.Position,
+		&i.Revision,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
 }
 
 const updateIssue = `-- name: UpdateIssue :one

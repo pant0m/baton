@@ -13,6 +13,25 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const clearWorkflowStepSquad = `-- name: ClearWorkflowStepSquad :execrows
+UPDATE workflow_steps SET handler_type = 'none', handler_id = NULL
+WHERE workspace_id = $1 AND workflow_id = $2 AND handler_type = 'squad' AND handler_id = $3
+`
+
+type ClearWorkflowStepSquadParams struct {
+	WorkspaceID uuid.UUID   `json:"workspace_id"`
+	WorkflowID  uuid.UUID   `json:"workflow_id"`
+	SquadID     pgtype.UUID `json:"squad_id"`
+}
+
+func (q *Queries) ClearWorkflowStepSquad(ctx context.Context, arg ClearWorkflowStepSquadParams) (int64, error) {
+	result, err := q.db.Exec(ctx, clearWorkflowStepSquad, arg.WorkspaceID, arg.WorkflowID, arg.SquadID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const createWorkflow = `-- name: CreateWorkflow :one
 INSERT INTO workflows (workspace_id, name, description, is_default, created_by, created_at, updated_at)
 VALUES ($1, $2, $3, $4, $5, $6, $6)
@@ -237,6 +256,51 @@ func (q *Queries) ListWorkflows(ctx context.Context, arg ListWorkflowsParams) ([
 	return items, nil
 }
 
+const listWorkflowsUsingSquad = `-- name: ListWorkflowsUsingSquad :many
+SELECT w.id, w.workspace_id, w.name, w.description, w.is_default, w.created_by, w.created_at, w.updated_at, w.deleted_at FROM workflows w
+WHERE w.workspace_id = $1 AND w.deleted_at IS NULL AND EXISTS (
+    SELECT 1 FROM workflow_steps ws
+    WHERE ws.workspace_id = w.workspace_id AND ws.workflow_id = w.id
+        AND ws.handler_type = 'squad' AND ws.handler_id = $2
+)
+ORDER BY w.id FOR UPDATE
+`
+
+type ListWorkflowsUsingSquadParams struct {
+	WorkspaceID uuid.UUID   `json:"workspace_id"`
+	SquadID     pgtype.UUID `json:"squad_id"`
+}
+
+func (q *Queries) ListWorkflowsUsingSquad(ctx context.Context, arg ListWorkflowsUsingSquadParams) ([]Workflow, error) {
+	rows, err := q.db.Query(ctx, listWorkflowsUsingSquad, arg.WorkspaceID, arg.SquadID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Workflow{}
+	for rows.Next() {
+		var i Workflow
+		if err := rows.Scan(
+			&i.ID,
+			&i.WorkspaceID,
+			&i.Name,
+			&i.Description,
+			&i.IsDefault,
+			&i.CreatedBy,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.DeletedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const lockWorkflowForWrite = `-- name: LockWorkflowForWrite :one
 SELECT id, workspace_id, name, description, is_default, created_by, created_at, updated_at, deleted_at FROM workflows
 WHERE workspace_id = $1 AND id = $2 AND deleted_at IS NULL
@@ -319,6 +383,31 @@ func (q *Queries) TouchDefaultWorkflow(ctx context.Context, arg TouchDefaultWork
 	var id uuid.UUID
 	err := row.Scan(&id)
 	return id, err
+}
+
+const transferWorkflowStepSquadToAgent = `-- name: TransferWorkflowStepSquadToAgent :execrows
+UPDATE workflow_steps SET handler_type = 'agent', handler_id = $1
+WHERE workspace_id = $2 AND workflow_id = $3 AND handler_type = 'squad' AND handler_id = $4
+`
+
+type TransferWorkflowStepSquadToAgentParams struct {
+	AgentID     pgtype.UUID `json:"agent_id"`
+	WorkspaceID uuid.UUID   `json:"workspace_id"`
+	WorkflowID  uuid.UUID   `json:"workflow_id"`
+	SquadID     pgtype.UUID `json:"squad_id"`
+}
+
+func (q *Queries) TransferWorkflowStepSquadToAgent(ctx context.Context, arg TransferWorkflowStepSquadToAgentParams) (int64, error) {
+	result, err := q.db.Exec(ctx, transferWorkflowStepSquadToAgent,
+		arg.AgentID,
+		arg.WorkspaceID,
+		arg.WorkflowID,
+		arg.SquadID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const updateWorkflow = `-- name: UpdateWorkflow :one
