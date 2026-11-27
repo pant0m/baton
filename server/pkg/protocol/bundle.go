@@ -1,0 +1,216 @@
+package protocol
+
+import (
+	"encoding/json"
+	"time"
+
+	"github.com/google/uuid"
+)
+
+type RegisterRuntimeSpec struct {
+	CLIKind        string `json:"cli_kind"`
+	CLIVersion     string `json:"cli_version"`
+	MaxConcurrency int    `json:"max_concurrency"`
+}
+
+type RegisterRequest struct {
+	MachineID          string                `json:"machine_id"`
+	MachineName        string                `json:"machine_name"`
+	BootID             uuid.UUID             `json:"boot_id"`
+	DaemonSecret       string                `json:"daemon_secret"`
+	ExpectedGeneration *int64                `json:"expected_generation,omitempty"`
+	Runtimes           []RegisterRuntimeSpec `json:"runtimes"`
+}
+
+type RegisteredRuntime struct {
+	ID              uuid.UUID `json:"id"`
+	WorkspaceID     uuid.UUID `json:"workspace_id"`
+	MachineID       string    `json:"machine_id"`
+	MachineName     string    `json:"machine_name"`
+	CLIKind         string    `json:"cli_kind"`
+	CLIVersion      string    `json:"cli_version"`
+	MaxConcurrency  int       `json:"max_concurrency"`
+	BootID          uuid.UUID `json:"boot_id"`
+	Generation      int64     `json:"generation"`
+	Online          bool      `json:"online"`
+	LastHeartbeatAt time.Time `json:"last_heartbeat_at"`
+}
+
+type RegisterResponse struct {
+	MachineID string              `json:"machine_id"`
+	Runtimes  []RegisteredRuntime `json:"runtimes"`
+}
+
+type ClaimRequest struct {
+	RuntimeID  uuid.UUID `json:"runtime_id"`
+	Generation int64     `json:"generation"`
+}
+
+// RunExecutionBundle contains credentials and must be served with Cache-Control: no-store.
+type RunExecutionBundle struct {
+	Run                    RunDescriptor        `json:"run"`
+	RunToken               string               `json:"run_token"`
+	RunTokenExpiresAt      time.Time            `json:"run_token_expires_at"`
+	Issue                  IssueSnapshot        `json:"issue"`
+	Project                *ProjectSnapshot     `json:"project"`
+	Agent                  AgentExecutionConfig `json:"agent"`
+	Skills                 []SkillBundle        `json:"skills"`
+	WorkspaceMCPServers    []MCPServerConfig    `json:"workspace_mcp_servers"`
+	AgentPrivateMCPServers []MCPServerConfig    `json:"agent_private_mcp_servers"`
+}
+
+type RunDescriptor struct {
+	ID          uuid.UUID `json:"id"`
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	IssueID     uuid.UUID `json:"issue_id"`
+	AgentID     uuid.UUID `json:"agent_id"`
+	RuntimeID   uuid.UUID `json:"runtime_id"`
+	Attempt     int       `json:"attempt"`
+	TriggerKind string    `json:"trigger_kind"`
+	Generation  int64     `json:"generation"`
+	SessionID   string    `json:"session_id,omitempty"`
+}
+
+type IssueSnapshot struct {
+	ID          uuid.UUID  `json:"id"`
+	Identifier  string     `json:"identifier"`
+	Title       string     `json:"title"`
+	Description string     `json:"description"`
+	StatusKey   string     `json:"status_key"`
+	Priority    string     `json:"priority"`
+	ProjectID   *uuid.UUID `json:"project_id"`
+	ParentID    *uuid.UUID `json:"parent_id"`
+}
+
+type ProjectSnapshot struct {
+	ID        uuid.UUID                 `json:"id"`
+	Name      string                    `json:"name"`
+	Resources []ProjectResourceSnapshot `json:"resources"`
+}
+
+type ProjectResourceSnapshot struct {
+	ID        uuid.UUID `json:"id"`
+	Kind      string    `json:"kind"` // repository or local_directory
+	Label     string    `json:"label"`
+	Position  int32     `json:"position"`
+	URL       string    `json:"url,omitempty"`
+	GitRef    string    `json:"git_ref,omitempty"`
+	MachineID string    `json:"machine_id,omitempty"`
+	Path      string    `json:"path,omitempty"`
+	Mode      string    `json:"mode,omitempty"`
+}
+
+type AgentExecutionConfig struct {
+	ID            uuid.UUID         `json:"id"`
+	Name          string            `json:"name"`
+	Instructions  string            `json:"instructions"`
+	Model         string            `json:"model"`
+	ThinkingLevel string            `json:"thinking_level"`
+	EnvVars       map[string]string `json:"env_vars"`
+	CustomArgs    []string          `json:"custom_args"`
+}
+
+type SkillBundle struct {
+	ID          uuid.UUID         `json:"id"`
+	Name        string            `json:"name"`
+	Description string            `json:"description"`
+	Content     string            `json:"content"`
+	Files       []SkillFileBundle `json:"files"`
+}
+
+type SkillFileBundle struct {
+	RelPath string `json:"rel_path"`
+	Content string `json:"content"`
+}
+
+type MCPServerConfig struct {
+	Name        string            `json:"name"`
+	Transport   string            `json:"transport"` // stdio or http
+	Description string            `json:"description,omitempty"`
+	Command     string            `json:"command,omitempty"`
+	Args        []string          `json:"args,omitempty"`
+	Env         map[string]string `json:"env,omitempty"`
+	Cwd         string            `json:"cwd,omitempty"`
+	URL         string            `json:"url,omitempty"`
+	Headers     map[string]string `json:"headers,omitempty"`
+}
+
+type StartRunRequest struct {
+	RuntimeID  uuid.UUID `json:"runtime_id"`
+	Generation int64     `json:"generation"`
+}
+
+type StartRunResponse struct {
+	RunID     uuid.UUID `json:"run_id"`
+	Status    string    `json:"status"`
+	StartedAt time.Time `json:"started_at"`
+}
+
+type RunHeartbeatRequest struct {
+	RuntimeID  uuid.UUID `json:"runtime_id"`
+	Generation int64     `json:"generation"`
+}
+
+type RunHeartbeatResponse struct {
+	RunID           uuid.UUID `json:"run_id"`
+	Status          string    `json:"status"`
+	CancelRequested bool      `json:"cancel_requested"`
+	LeaseUntil      time.Time `json:"lease_until"`
+}
+
+type FinishRunRequest struct {
+	RuntimeID      uuid.UUID `json:"runtime_id"`
+	Generation     int64     `json:"generation"`
+	Outcome        string    `json:"outcome"`                // completed, failed, or cancelled
+	FailureKind    string    `json:"failure_kind,omitempty"` // transient or permanent
+	FailureMessage string    `json:"failure_message,omitempty"`
+	SessionID      string    `json:"session_id,omitempty"`
+}
+
+type FinishRunResponse struct {
+	RunID      uuid.UUID  `json:"run_id"`
+	Status     string     `json:"status"`
+	RetryRunID *uuid.UUID `json:"retry_run_id"`
+}
+
+type RunEventItem struct {
+	Seq       int64           `json:"seq"`
+	Kind      string          `json:"kind"` // message, thinking, tool_start, tool_update, tool_end, status, or error
+	Payload   json.RawMessage `json:"payload"`
+	CreatedAt time.Time       `json:"created_at"`
+}
+
+type EventsBatchRequest struct {
+	RuntimeID  uuid.UUID      `json:"runtime_id"`
+	Generation int64          `json:"generation"`
+	Events     []RunEventItem `json:"events"`
+}
+
+type EventsBatchResponse struct {
+	Inserted int   `json:"inserted"`
+	AckedSeq int64 `json:"acked_seq"` // Highest contiguous persisted sequence.
+}
+
+type UsageSnapshot struct {
+	Provider         string   `json:"provider"`
+	Model            string   `json:"model"`
+	InputTokens      int64    `json:"input_tokens"`
+	OutputTokens     int64    `json:"output_tokens"`
+	CacheReadTokens  int64    `json:"cache_read_tokens"`
+	CacheWriteTokens int64    `json:"cache_write_tokens"`
+	TotalTokens      int64    `json:"total_tokens"`
+	CostUSD          *float64 `json:"cost_usd"` // A nil cost is unknown.
+	ObservationSeq   int64    `json:"observation_seq"`
+}
+
+type UsageReportRequest struct {
+	RuntimeID  uuid.UUID       `json:"runtime_id"`
+	Generation int64           `json:"generation"`
+	Usage      []UsageSnapshot `json:"usage"`
+}
+
+type SessionUpdateRequest struct {
+	RuntimeID  uuid.UUID `json:"runtime_id"`
+	Generation int64     `json:"generation"`
+	SessionID  string    `json:"session_id"`
+}

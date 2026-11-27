@@ -1,0 +1,85 @@
+package protocol
+
+import (
+	"encoding/json"
+
+	"github.com/google/uuid"
+)
+
+const (
+	RPCBrowseDirs    = "fs.list_dirs"
+	RPCScanSkills    = "skills.scan"
+	RPCReadSkill     = "skills.read"
+	RPCGenerateAgent = "agent.generate"
+)
+
+type RPCRequestPayload struct {
+	Method string          `json:"method"`
+	Params json.RawMessage `json:"params,omitempty"`
+}
+
+type RPCError struct {
+	Code    string `json:"code"`
+	Message string `json:"message"`
+}
+
+type RPCResponsePayload struct {
+	OK     bool            `json:"ok"`
+	Result json.RawMessage `json:"result,omitempty"`
+	Error  *RPCError       `json:"error,omitempty"`
+}
+
+type BrowseDirsRequest struct {
+	Path string `json:"path,omitempty"` // Empty selects the default root.
+}
+
+type DirEntry struct {
+	Name string `json:"name"`
+	Path string `json:"path"`
+}
+
+type BrowseDirsResponse struct {
+	CurrentPath string     `json:"current_path"`
+	ParentPath  string     `json:"parent_path"`
+	HomePath    string     `json:"home_path"`
+	Entries     []DirEntry `json:"entries"`
+	Truncated   bool       `json:"truncated"`
+}
+
+type LocalSkillCandidate struct {
+	CandidateID string `json:"candidate_id"` // Opaque and bound to the runtime generation.
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	FileCount   int    `json:"file_count"`
+	TotalBytes  int64  `json:"total_bytes"`
+}
+
+type ScanSkillsResponse struct {
+	Skills []LocalSkillCandidate `json:"skills"`
+}
+
+type ReadSkillRequest struct {
+	CandidateID string `json:"candidate_id"`
+}
+
+type ReadSkillResponse struct {
+	Skill SkillBundle `json:"skill"`
+}
+
+type SkillCatalogHint struct {
+	ID          uuid.UUID `json:"id"`
+	Name        string    `json:"name"`
+	Description string    `json:"description"`
+}
+
+type GenerateAgentRequest struct {
+	Prompt         string             `json:"prompt"`
+	ExistingSkills []SkillCatalogHint `json:"existing_skills"`
+}
+
+type GenerateAgentResponse struct {
+	Name              string      `json:"name"`
+	Description       string      `json:"description"`
+	Instructions      string      `json:"instructions"`
+	SuggestedSkillIDs []uuid.UUID `json:"suggested_skill_ids"`
+}
