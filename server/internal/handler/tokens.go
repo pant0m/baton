@@ -113,6 +113,7 @@ func (h *Handler) revokeToken(w http.ResponseWriter, r *http.Request) {
 		h.internalError(w, "revoke access token", err)
 	default:
 		h.deps.Realtime.DisconnectUser(user.ID)
+		h.DaemonHub.DisconnectToken(user.ID, id)
 		w.WriteHeader(http.StatusNoContent)
 	}
 }

@@ -155,7 +155,9 @@ func (s *RunService) ReportUsage(ctx context.Context, wsID, owner, runID uuid.UU
 			return ErrValidation{Field: "usage", Message: "expected nonnegative usage measurements"}
 		}
 	}
-	return s.withActiveDaemonRun(ctx, wsID, owner, runID, req.RuntimeID, req.Generation, func(q *db.Queries, _ db.Run) error {
+	var row db.Run
+	err := s.withActiveDaemonRun(ctx, wsID, owner, runID, req.RuntimeID, req.Generation, func(q *db.Queries, run db.Run) error {
+		row = run
 		now := s.now()
 		for _, usage := range req.Usage {
 			var cost pgtype.Float8
@@ -173,6 +175,10 @@ func (s *RunService) ReportUsage(ctx context.Context, wsID, owner, runID uuid.UU
 		}
 		return nil
 	})
+	if err == nil && len(req.Usage) != 0 {
+		s.publishRun(Actor{Type: "member", ID: owner}, row)
+	}
+	return err
 }
 
 func (s *RunService) ListUsage(ctx context.Context, wsID, runID uuid.UUID) ([]protocol.UsageSnapshot, error) {

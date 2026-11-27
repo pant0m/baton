@@ -60,6 +60,7 @@ func run(ctx context.Context, logger *slog.Logger) error {
 		Logger:   logger,
 		Storage:  files,
 	})
+	defer h.DaemonHub.Close()
 	address := net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port))
 	listener, err := net.Listen("tcp", address)
 	if err != nil {
@@ -68,7 +69,7 @@ func run(ctx context.Context, logger *slog.Logger) error {
 	server := &http.Server{Handler: h.Routes(), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 60 * time.Second}
 	defer server.Close()
 	workerCtx, stopWorker := context.WithCancel(ctx)
-	workerDone := h.StartAttachmentWorker(workerCtx)
+	workerDone := h.StartWorkers(workerCtx)
 	defer func() {
 		stopWorker()
 		<-workerDone
@@ -86,6 +87,7 @@ func run(ctx context.Context, logger *slog.Logger) error {
 		return fmt.Errorf("serve HTTP: %w", err)
 	case <-ctx.Done():
 		hub.Close()
+		h.DaemonHub.Close()
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		return shutdownHTTP(shutdownCtx, server, logger)

@@ -155,8 +155,8 @@ func (s *RunService) requeueUndeliveredRun(ctx context.Context, actor Actor, cla
 		}
 		return revokeRunTokensTx(ctx, q, claim.WorkspaceID, claim.ID, now)
 	})
-	if err == nil && requeued.ID != uuid.Nil {
-		s.publishRun(actor, requeued)
+	if err == nil {
+		s.publishQueued(actor, requeued)
 	}
 	return err
 }

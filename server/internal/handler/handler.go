@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"baton/server/internal/config"
+	"baton/server/internal/daemonws"
 	"baton/server/internal/middleware"
 	"baton/server/internal/realtime"
 	"baton/server/internal/service"
@@ -24,6 +25,7 @@ import (
 type Deps struct {
 	Pool             *pgxpool.Pool
 	Realtime         *realtime.Hub
+	DaemonHub        *daemonws.Hub
 	Publisher        service.Publisher
 	Queries          *db.Queries
 	Config           config.Config
@@ -48,6 +50,8 @@ type Deps struct {
 }
 
 type Handler struct {
+	DaemonHub   *daemonws.Hub
+	runSweeper  *service.RunSweeper
 	deps        Deps
 	account     *service.AccountService
 	workspaces  *service.WorkspaceService
@@ -93,7 +97,21 @@ func New(deps Deps) *Handler {
 	}
 	pins := service.NewPinService(deps.Pool, deps.Queries, deps.Now)
 	runs := service.NewRunService(deps.Pool, deps.Queries, deps.Now)
-	runs.OnRunQueued, runs.OnRunCancelled = deps.OnRunQueued, deps.OnRunCancelled
+	if deps.DaemonHub == nil {
+		deps.DaemonHub = daemonws.NewHub()
+	}
+	runs.OnRunQueued = func(wsID, runtimeID uuid.UUID) {
+		deps.DaemonHub.NotifyTaskAvailable(wsID, runtimeID)
+		if deps.OnRunQueued != nil {
+			deps.OnRunQueued(wsID, runtimeID)
+		}
+	}
+	runs.OnRunCancelled = func(wsID, runtimeID, runID uuid.UUID) {
+		deps.DaemonHub.NotifyCancelRun(wsID, runtimeID, runID, "cancelled")
+		if deps.OnRunCancelled != nil {
+			deps.OnRunCancelled(wsID, runtimeID, runID)
+		}
+	}
 	issueHooks := &service.IssueDeleteHooks{
 		Attachments: attachments.OnIssueDeleted,
 		RunService:  runs,
@@ -102,6 +120,7 @@ func New(deps Deps) *Handler {
 	}
 	projectHooks := append(slices.Clone(deps.OnProjectDeleted), pins.OnProjectDeleted)
 	h := &Handler{
+		DaemonHub:   deps.DaemonHub,
 		attachments: attachments,
 		runs:        runs,
 		runtimes:    service.NewRuntimeService(deps.Pool, deps.Queries, deps.Now),
@@ -126,7 +145,14 @@ func New(deps Deps) *Handler {
 	if publisher == nil {
 		publisher = realtimePublisher{hub: h.deps.Realtime, logger: deps.Logger}
 	}
-	h.runtimes.OnGenerationReplaced = deps.OnRuntimeGenerationReplaced
+	h.runSweeper = service.NewRunSweeper(runs, h.runtimes, deps.Logger, 0, 0)
+	h.runtimes.OnGenerationReplaced = func(ctx context.Context, wsID, runtimeID uuid.UUID, generation int64) {
+		h.DaemonHub.DisconnectSuperseded(runtimeID, generation)
+		h.runSweeper.OnGenerationReplaced(wsID, runtimeID, generation)
+		if deps.OnRuntimeGenerationReplaced != nil {
+			deps.OnRuntimeGenerationReplaced(ctx, wsID, runtimeID, generation)
+		}
+	}
 	h.agents.OnAgentArchived = slices.Clone(deps.OnAgentArchived)
 	h.agents.Runs = runs
 	h.runs.SetPublisher(publisher)
@@ -149,8 +175,16 @@ func New(deps Deps) *Handler {
 	return h
 }
 
-func (h *Handler) StartAttachmentWorker(ctx context.Context) <-chan struct{} {
-	return h.attachments.StartWorker(ctx)
+func (h *Handler) StartWorkers(ctx context.Context) <-chan struct{} {
+	attachmentsDone := h.attachments.StartWorker(ctx)
+	sweeperDone := h.runSweeper.Start(ctx)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		<-attachmentsDone
+		<-sweeperDone
+	}()
+	return done
 }
 
 func (h *Handler) Routes() http.Handler {
@@ -199,6 +233,7 @@ func (h *Handler) Routes() http.Handler {
 	requireUser := middleware.RequireUser(authDeps)
 	authDeps.SkipSessionRenewal = true
 	router.With(middleware.RequireUser(authDeps)).Get("/api/realtime", h.upgradeRealtime)
+	router.With(middleware.RequireUser(authDeps), middleware.RequirePAT, workspace).Get("/api/daemon/ws", h.upgradeDaemon)
 	router.With(attachmentDownloadHeaders, requireUser).Get("/api/attachments/{id}", h.downloadAttachment)
 	router.Group(func(protected chi.Router) {
 		protected.Use(requireUser, middleware.RequireCSRF)

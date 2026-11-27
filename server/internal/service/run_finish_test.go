@@ -127,7 +127,7 @@ func TestConcurrentOrphanAndFinishCreateOneRetry(t *testing.T) {
 	issue := f.createRunIssue(t, "in_progress")
 	id := f.seedRun(t, issue.ID)
 	bundle := f.mustClaim(t, id)
-	if out, err := f.runs.FailOrphanedRun(t.Context(), f.ws, id, f.claim.Generation, "lease expired"); err != nil || out.Status != "claimed" {
+	if out, err := f.runs.RecoverOrphanRun(t.Context(), f.ws, id, f.claim.Generation, 3*time.Minute); err != nil || out.Status != "claimed" {
 		t.Fatalf("orphaned run check with live lease = %+v, %v", out, err)
 	}
 	now = now.Add(4 * time.Minute)
@@ -136,7 +136,7 @@ func TestConcurrentOrphanAndFinishCreateOneRetry(t *testing.T) {
 	tx, pid := f.lockRunTestRow(t, ctx, "SELECT pg_backend_pid() FROM workspaces WHERE id=$1 AND id=$2 FOR UPDATE", f.ws)
 	orphaned := make(chan finishResult, 1)
 	go func() {
-		out, err := f.runs.FailOrphanedRun(ctx, f.ws, id, f.claim.Generation, "lease expired")
+		out, err := f.runs.RecoverOrphanRun(ctx, f.ws, id, f.claim.Generation, 3*time.Minute)
 		orphaned <- finishResult{out, err}
 	}()
 	f.waitRunLock(t, ctx, pid, 1)

@@ -36,3 +36,13 @@ SELECT * FROM runtimes WHERE workspace_id = $1 AND id = $2 FOR UPDATE;
 
 -- name: LockRuntimeForRun :one
 SELECT * FROM runtimes WHERE workspace_id = $1 AND id = $2 FOR SHARE;
+
+-- name: TouchRuntimeHeartbeat :exec
+UPDATE runtimes SET last_heartbeat_at = $5
+WHERE workspace_id = $1 AND id = $2 AND owner_user_id = $3 AND generation = $4;
+
+-- name: ListRuntimeHeartbeatExpirations :many
+SELECT id, owner_user_id FROM runtimes
+WHERE workspace_id = $1
+  AND last_heartbeat_at >= sqlc.arg(window_start)
+  AND last_heartbeat_at < sqlc.arg(window_end);

@@ -440,6 +440,45 @@ func (q *Queries) ListClaimCandidates(ctx context.Context, arg ListClaimCandidat
 	return items, nil
 }
 
+const listOrphanRunCandidates = `-- name: ListOrphanRunCandidates :many
+SELECT r.id, r.generation FROM runs r
+LEFT JOIN runtimes rt ON rt.workspace_id = r.workspace_id AND rt.id = r.runtime_id
+WHERE r.workspace_id = $1 AND r.status IN ('claimed', 'running')
+  AND (rt.id IS NULL OR r.generation < rt.generation OR r.last_heartbeat_at IS NULL
+       OR r.last_heartbeat_at < $2)
+ORDER BY r.id
+`
+
+type ListOrphanRunCandidatesParams struct {
+	WorkspaceID     uuid.UUID          `json:"workspace_id"`
+	HeartbeatCutoff pgtype.Timestamptz `json:"heartbeat_cutoff"`
+}
+
+type ListOrphanRunCandidatesRow struct {
+	ID         uuid.UUID `json:"id"`
+	Generation int64     `json:"generation"`
+}
+
+func (q *Queries) ListOrphanRunCandidates(ctx context.Context, arg ListOrphanRunCandidatesParams) ([]ListOrphanRunCandidatesRow, error) {
+	rows, err := q.db.Query(ctx, listOrphanRunCandidates, arg.WorkspaceID, arg.HeartbeatCutoff)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListOrphanRunCandidatesRow{}
+	for rows.Next() {
+		var i ListOrphanRunCandidatesRow
+		if err := rows.Scan(&i.ID, &i.Generation); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listRunProjectResources = `-- name: ListRunProjectResources :many
 SELECT id, workspace_id, project_id, kind, ref, label, position, created_by, created_at, updated_at FROM project_resources WHERE workspace_id = $1 AND project_id = $2
 ORDER BY position, id
@@ -544,6 +583,44 @@ func (q *Queries) ListRuns(ctx context.Context, arg ListRunsParams) ([]Run, erro
 			&i.CreatedAt,
 			&i.UpdatedAt,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSupersededRunCandidates = `-- name: ListSupersededRunCandidates :many
+SELECT id, generation FROM runs
+WHERE workspace_id = $1 AND runtime_id = $2 AND generation < $3
+  AND status IN ('claimed', 'running')
+ORDER BY id
+`
+
+type ListSupersededRunCandidatesParams struct {
+	WorkspaceID uuid.UUID   `json:"workspace_id"`
+	RuntimeID   pgtype.UUID `json:"runtime_id"`
+	Generation  int64       `json:"generation"`
+}
+
+type ListSupersededRunCandidatesRow struct {
+	ID         uuid.UUID `json:"id"`
+	Generation int64     `json:"generation"`
+}
+
+func (q *Queries) ListSupersededRunCandidates(ctx context.Context, arg ListSupersededRunCandidatesParams) ([]ListSupersededRunCandidatesRow, error) {
+	rows, err := q.db.Query(ctx, listSupersededRunCandidates, arg.WorkspaceID, arg.RuntimeID, arg.Generation)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListSupersededRunCandidatesRow{}
+	for rows.Next() {
+		var i ListSupersededRunCandidatesRow
+		if err := rows.Scan(&i.ID, &i.Generation); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

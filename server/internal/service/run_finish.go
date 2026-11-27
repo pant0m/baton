@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -53,17 +54,17 @@ func (s *RunService) FinishRun(ctx context.Context, wsID, ownerUserID, runID uui
 		return protocol.FinishRunResponse{}, ErrValidation{Field: "session_id", Message: "session ID must contain no null characters"}
 	}
 	req.FailureMessage = ""
-	return s.finishRun(ctx, wsID, ownerUserID, runID, req)
+	return s.finishRun(ctx, wsID, ownerUserID, runID, req, 0)
 }
 
-// FailOrphanedRun rechecks generation and lease under the same locks as FinishRun.
-func (s *RunService) FailOrphanedRun(ctx context.Context, wsID, runID uuid.UUID, expectedGeneration int64, _ string) (protocol.FinishRunResponse, error) {
+// RecoverOrphanRun rechecks generation and lease under the same locks as FinishRun.
+func (s *RunService) RecoverOrphanRun(ctx context.Context, wsID, runID uuid.UUID, expectedGeneration int64, orphanTimeout time.Duration) (protocol.FinishRunResponse, error) {
 	return s.finishRun(ctx, wsID, uuid.Nil, runID, protocol.FinishRunRequest{
 		Generation: expectedGeneration, Outcome: "failed", FailureKind: "transient",
-	})
+	}, orphanTimeout)
 }
 
-func (s *RunService) finishRun(ctx context.Context, wsID, owner, runID uuid.UUID, req protocol.FinishRunRequest) (protocol.FinishRunResponse, error) {
+func (s *RunService) finishRun(ctx context.Context, wsID, owner, runID uuid.UUID, req protocol.FinishRunRequest, orphanTimeout time.Duration) (protocol.FinishRunResponse, error) {
 	initial, err := s.Get(ctx, wsID, runID)
 	if err != nil {
 		return protocol.FinishRunResponse{}, err
@@ -128,11 +129,12 @@ func (s *RunService) finishRun(ctx context.Context, wsID, owner, runID uuid.UUID
 			if !activeRun(row.Status) || row.Generation != req.Generation || row.RuntimeID != initial.RuntimeID {
 				return nil
 			}
-			if runtime.Generation == row.Generation && row.LastHeartbeatAt.Valid && !row.LastHeartbeatAt.Time.Before(now.Add(-runLease)) {
+			replaced := runtime.ID == uuid.Nil || runtime.Generation > row.Generation
+			if !replaced && row.LastHeartbeatAt.Valid && !row.LastHeartbeatAt.Time.Before(now.Add(-orphanTimeout)) {
 				return nil
 			}
 			req.FailureMessage = runHeartbeatExpired
-			if runtime.Generation != row.Generation {
+			if replaced {
 				req.FailureMessage = runGenerationReplaced
 			}
 		} else if !activeRun(row.Status) {

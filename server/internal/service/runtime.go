@@ -20,6 +20,7 @@ import (
 )
 
 var (
+	ErrRuntimeNotFound  = errors.New("runtime not found")
 	ErrRuntimeForbidden = errors.New("runtime registration does not match the machine credentials")
 	ErrStaleGeneration  = errors.New("runtime generation has changed")
 	runtimeKind         = regexp.MustCompile(`^[a-z0-9_-]{1,32}$`)
@@ -75,8 +76,10 @@ func NewRuntimeService(pool *pgxpool.Pool, queries *db.Queries, now func() time.
 	return &RuntimeService{pool: pool, queries: queries, now: now}
 }
 
+const runtimeOnlineWindow = 60 * time.Second
+
 func IsRuntimeOnline(now, lastHeartbeat time.Time) bool {
-	return !now.After(lastHeartbeat.Add(60 * time.Second))
+	return !now.After(lastHeartbeat.Add(runtimeOnlineWindow))
 }
 
 func runtimeResponse(row db.Runtime, now time.Time) Runtime {
@@ -243,4 +246,39 @@ func validateRuntimeRegistration(in RegisterRuntimesInput) error {
 		}
 	}
 	return nil
+}
+
+func (s *RuntimeService) VerifyDaemonConnection(ctx context.Context, wsID, owner, id uuid.UUID, generation int64) error {
+	row, err := s.queries.GetRuntime(ctx, db.GetRuntimeParams{WorkspaceID: wsID, ID: id})
+	return verifyDaemonRuntime(row, err, owner, generation)
+}
+
+func verifyDaemonRuntime(row db.Runtime, err error, owner uuid.UUID, generation int64) error {
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrRuntimeNotFound
+	}
+	return verifyRunRuntime(row, err, owner, generation)
+}
+
+func (s *RuntimeService) TouchHeartbeat(ctx context.Context, wsID, owner, id uuid.UUID, generation int64) error {
+	var becameOnline bool
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		q := s.queries.WithTx(tx)
+		row, err := q.LockRuntimeForClaim(ctx, db.LockRuntimeForClaimParams{WorkspaceID: wsID, ID: id})
+		if err := verifyDaemonRuntime(row, err, owner, generation); err != nil {
+			return err
+		}
+		now := s.now()
+		becameOnline = !IsRuntimeOnline(now, row.LastHeartbeatAt)
+		if err := q.TouchRuntimeHeartbeat(ctx, db.TouchRuntimeHeartbeatParams{
+			WorkspaceID: wsID, ID: id, OwnerUserID: owner, Generation: generation, LastHeartbeatAt: now,
+		}); err != nil {
+			return fmt.Errorf("touch runtime heartbeat: %w", err)
+		}
+		return nil
+	})
+	if err == nil && becameOnline {
+		s.publish(wsID, Actor{Type: "member", ID: owner}, EventRuntimeChanged, id)
+	}
+	return err
 }

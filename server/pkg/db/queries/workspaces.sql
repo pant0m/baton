@@ -20,3 +20,6 @@ ORDER BY w.created_at, w.id;
 
 -- name: LockWorkspaceForWrite :one
 SELECT id FROM workspaces WHERE id = @workspace_id FOR UPDATE;
+
+-- name: ListSweepWorkspaceIDs :many
+SELECT id FROM workspaces;

@@ -100,6 +100,44 @@ func (q *Queries) GetRuntime(ctx context.Context, arg GetRuntimeParams) (Runtime
 	return i, err
 }
 
+const listRuntimeHeartbeatExpirations = `-- name: ListRuntimeHeartbeatExpirations :many
+SELECT id, owner_user_id FROM runtimes
+WHERE workspace_id = $1
+  AND last_heartbeat_at >= $2
+  AND last_heartbeat_at < $3
+`
+
+type ListRuntimeHeartbeatExpirationsParams struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	WindowStart time.Time `json:"window_start"`
+	WindowEnd   time.Time `json:"window_end"`
+}
+
+type ListRuntimeHeartbeatExpirationsRow struct {
+	ID          uuid.UUID `json:"id"`
+	OwnerUserID uuid.UUID `json:"owner_user_id"`
+}
+
+func (q *Queries) ListRuntimeHeartbeatExpirations(ctx context.Context, arg ListRuntimeHeartbeatExpirationsParams) ([]ListRuntimeHeartbeatExpirationsRow, error) {
+	rows, err := q.db.Query(ctx, listRuntimeHeartbeatExpirations, arg.WorkspaceID, arg.WindowStart, arg.WindowEnd)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListRuntimeHeartbeatExpirationsRow{}
+	for rows.Next() {
+		var i ListRuntimeHeartbeatExpirationsRow
+		if err := rows.Scan(&i.ID, &i.OwnerUserID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listRuntimes = `-- name: ListRuntimes :many
 SELECT id, workspace_id, owner_user_id, machine_id, machine_name, cli_kind, cli_version, max_concurrency, daemon_secret_hash, boot_id, generation, last_heartbeat_at, created_at, updated_at FROM runtimes
 WHERE workspace_id = $1
@@ -266,6 +304,30 @@ func (q *Queries) LockRuntimeForUse(ctx context.Context, arg LockRuntimeForUsePa
 	var id uuid.UUID
 	err := row.Scan(&id)
 	return id, err
+}
+
+const touchRuntimeHeartbeat = `-- name: TouchRuntimeHeartbeat :exec
+UPDATE runtimes SET last_heartbeat_at = $5
+WHERE workspace_id = $1 AND id = $2 AND owner_user_id = $3 AND generation = $4
+`
+
+type TouchRuntimeHeartbeatParams struct {
+	WorkspaceID     uuid.UUID `json:"workspace_id"`
+	ID              uuid.UUID `json:"id"`
+	OwnerUserID     uuid.UUID `json:"owner_user_id"`
+	Generation      int64     `json:"generation"`
+	LastHeartbeatAt time.Time `json:"last_heartbeat_at"`
+}
+
+func (q *Queries) TouchRuntimeHeartbeat(ctx context.Context, arg TouchRuntimeHeartbeatParams) error {
+	_, err := q.db.Exec(ctx, touchRuntimeHeartbeat,
+		arg.WorkspaceID,
+		arg.ID,
+		arg.OwnerUserID,
+		arg.Generation,
+		arg.LastHeartbeatAt,
+	)
+	return err
 }
 
 const updateRuntimeRegistration = `-- name: UpdateRuntimeRegistration :one

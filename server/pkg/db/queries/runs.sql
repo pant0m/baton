@@ -147,3 +147,17 @@ SELECT EXISTS (
 
 -- name: SetRunSession :exec
 UPDATE runs SET session_id = $3, updated_at = $4 WHERE workspace_id = $1 AND id = $2;
+
+-- name: ListOrphanRunCandidates :many
+SELECT r.id, r.generation FROM runs r
+LEFT JOIN runtimes rt ON rt.workspace_id = r.workspace_id AND rt.id = r.runtime_id
+WHERE r.workspace_id = $1 AND r.status IN ('claimed', 'running')
+  AND (rt.id IS NULL OR r.generation < rt.generation OR r.last_heartbeat_at IS NULL
+       OR r.last_heartbeat_at < sqlc.arg(heartbeat_cutoff))
+ORDER BY r.id;
+
+-- name: ListSupersededRunCandidates :many
+SELECT id, generation FROM runs
+WHERE workspace_id = $1 AND runtime_id = $2 AND generation < $3
+  AND status IN ('claimed', 'running')
+ORDER BY id;
