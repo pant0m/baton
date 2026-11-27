@@ -1,7 +1,7 @@
 "use client";
 
 import { membersQueryOptions, paths, useCreateChat } from "@baton/core";
-import { Button, Callout, Dialog, Field, Input } from "@baton/ui";
+import { Avatar, Button, Callout, Dialog, Field, Input, StatusDot } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { useWorkspaceAgents } from "../agents/actor-options";
@@ -101,27 +101,32 @@ export function NewChatDialog({ initialAgentId, onClose }: { initialAgentId?: st
                   return (
                     <label
                       key={agent.id}
-                      className={`grid cursor-pointer gap-1 rounded-control border p-3 ${checked ? "border-action bg-info-surface" : "border-divider bg-surface"}`}
+                      className={`flex cursor-pointer items-start gap-3 rounded-control border p-3 transition-colors ${checked ? "border-action bg-info-surface" : "border-divider bg-surface hover:border-border-strong"}`}
                     >
-                      <span className="flex flex-wrap items-center gap-2">
-                        <input
-                          type="radio"
-                          name="new-chat-agent"
-                          value={agent.id}
-                          checked={checked}
-                          disabled={createChat.isPending}
-                          onChange={() => {
-                            setSelectedAgentId(agent.id);
-                            setValidationError(undefined);
-                          }}
-                        />
-                        <span className="font-medium text-ink wrap-anywhere">{agent.name}</span>
-                        {executor.runtimeOnline !== null && <RuntimeStatus online={executor.runtimeOnline} />}
+                      <input
+                        type="radio"
+                        name="new-chat-agent"
+                        value={agent.id}
+                        checked={checked}
+                        disabled={createChat.isPending}
+                        className="mt-2 shrink-0"
+                        onChange={() => {
+                          setSelectedAgentId(agent.id);
+                          setValidationError(undefined);
+                        }}
+                      />
+                      <Avatar name={agent.name} kind="agent" size="sm" className="mt-0.5"
+                        badge={executor.runtimeOnline !== null ? <StatusDot tone={executor.runtimeOnline ? "online" : "offline"} /> : undefined} />
+                      <span className="grid min-w-0 flex-1 gap-0.5">
+                        <span className="flex flex-wrap items-center gap-2">
+                          <span className="font-medium text-ink wrap-anywhere">{agent.name}</span>
+                          {executor.runtimeOnline !== null && <RuntimeStatus online={executor.runtimeOnline} />}
+                        </span>
+                        {agent.description && (
+                          <span className="text-caption text-muted wrap-anywhere">{agent.description}</span>
+                        )}
+                        <span className="text-caption text-muted wrap-anywhere">{executor.badgeText}</span>
                       </span>
-                      {agent.description && (
-                        <span className="text-caption text-muted wrap-anywhere">{agent.description}</span>
-                      )}
-                      <span className="text-caption text-muted wrap-anywhere">{executor.badgeText}</span>
                     </label>
                   );
                 })}

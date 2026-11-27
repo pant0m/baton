@@ -1,7 +1,7 @@
 "use client";
 
 import { useChatRunEvents, type Member, type Run, type RunEvent } from "@baton/core";
-import { Badge, Button, Callout } from "@baton/ui";
+import { Avatar, Badge, Button, Callout, StatusDot } from "@baton/ui";
 import { useEffect, useMemo, useState } from "react";
 import { errorMessage } from "../error-message";
 import { format } from "../i18n";
@@ -211,9 +211,12 @@ function StreamToolCard({ tool }: { tool: ChatStreamTool }) {
       <summary className="cursor-pointer wrap-anywhere">
         <span className="inline-flex flex-wrap items-center gap-2 align-middle text-caption">
           <span className="font-medium text-ink">{tool.name || tChats("chatStreamTool")}</span>
-          <Badge>{tChats(tool.isError ? "chatStreamToolError" : tool.end ? "chatStreamToolCompleted" : "chatStreamToolRunning")}</Badge>
+          <Badge tone={tool.isError ? "danger" : tool.end ? "success" : "info"}>
+            {!tool.end && !tool.isError && <StatusDot tone="busy" pulse />}
+            {tChats(tool.isError ? "chatStreamToolError" : tool.end ? "chatStreamToolCompleted" : "chatStreamToolRunning")}
+          </Badge>
           {duration !== undefined && duration >= 0 && (
-            <span className="text-muted">{formatRunDuration(duration)}</span>
+            <span className="text-muted tabular-nums">{formatRunDuration(duration)}</span>
           )}
         </span>
       </summary>
@@ -286,14 +289,18 @@ export function ChatStreamTurn({
     : tChats("chatStreamClaimed");
 
   return (
-    <article aria-live="polite" className="grid min-w-0 gap-3 rounded-panel border border-divider bg-surface p-4">
+    <article aria-live="polite" className="grid w-full max-w-[96%] min-w-0 gap-3 rounded-2xl rounded-bl-sm border border-action/30 bg-surface p-4 shadow-(--shadow-card)">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
+          <Avatar name={agentLabel} kind="agent" size="xs" />
           <span className="font-medium text-ink">{agentLabel}</span>
-          <Badge>{statusLabel}</Badge>
+          <Badge tone="info">
+            <StatusDot tone="busy" pulse />
+            {statusLabel}
+          </Badge>
           <ElapsedTime since={activeRun.startedAt ?? activeRun.claimedAt ?? activeRun.createdAt} />
         </div>
-        <Button variant="ghost" loading={stopping} onClick={onStop}>
+        <Button variant="ghost" className="min-h-8 px-2.5 py-1 text-caption" loading={stopping} onClick={onStop}>
           {tChats("chatStop")}
         </Button>
       </div>

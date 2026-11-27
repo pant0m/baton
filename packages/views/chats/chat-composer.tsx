@@ -11,8 +11,8 @@ import {
   type Runtime,
   type SendChatMessageInput,
 } from "@baton/core";
-import { Button, Callout, Field, Textarea } from "@baton/ui";
-import { useEffect, useRef, useState } from "react";
+import { Button, Callout } from "@baton/ui";
+import { useEffect, useId, useRef, useState } from "react";
 import { errorMessage } from "../error-message";
 import { format, t } from "../i18n";
 import { tChats } from "../i18n/zh-chats";
@@ -250,10 +250,20 @@ export function ChatComposer({
   const [busyPreference, setBusyPreference] = useState<{ runId: string; mode: ChatBusyAction }>();
   const pendingOpIdRef = useRef<string | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const composerId = useId();
+  const errorId = useId();
+  const displayError = validationError ?? error;
 
   useEffect(() => {
     pendingOpIdRef.current = null;
   }, [draftScope.userId, draftScope.workspaceId, draftScope.chatId, draft]);
+
+  useEffect(() => {
+    const element = textareaRef.current;
+    if (!element) return;
+    element.style.height = "auto";
+    element.style.height = `${Math.min(element.scrollHeight, 220)}px`;
+  }, [draft]);
 
   const readOnly = chatArchived || agentArchived;
   const canSend = !readOnly && !executorBlocked;
@@ -323,56 +333,19 @@ export function ChatComposer({
       )}
 
       <form
-        className="grid min-w-0 gap-3"
+        className="grid min-w-0 gap-2.5"
         onSubmit={event => {
           event.preventDefault();
           void submit();
         }}
       >
-        {!readOnly && isBusy && (
-          isSteerable ? (
-            <div
-              role="radiogroup"
-              aria-label={tChats("chatBusyModeLabel")}
-              className="flex flex-wrap items-center gap-2"
-            >
-              <label className="inline-flex cursor-pointer items-center gap-2 rounded-control border border-divider px-3 py-1.5 text-caption">
-                <input
-                  type="radio"
-                  name={`chat-busy-mode-${draftScope.chatId}`}
-                  value="steer"
-                  checked={selectedMode === "steer"}
-                  disabled={sending}
-                  onChange={() => setBusyPreference({ runId: activeRun.id, mode: "steer" })}
-                />
-                <span>{tChats("chatBusySteer")}</span>
-              </label>
-              <label className="inline-flex cursor-pointer items-center gap-2 rounded-control border border-divider px-3 py-1.5 text-caption">
-                <input
-                  type="radio"
-                  name={`chat-busy-mode-${draftScope.chatId}`}
-                  value="queue"
-                  checked={selectedMode === "queue"}
-                  disabled={sending}
-                  onChange={() => setBusyPreference({ runId: activeRun.id, mode: "queue" })}
-                />
-                <span>{tChats("chatBusyQueue")}</span>
-              </label>
-            </div>
-          ) : (
-            <p role="status" className="text-caption text-muted">
-              {tChats("chatBusyStartingHint")}
-            </p>
-          )
-        )}
-
         {canSend && !draft && suggestions.length > 0 && (
           <div role="group" aria-label={tChats("chatSuggestionsLabel")} className="flex flex-wrap gap-2">
             {suggestions.map(suggestion => (
               <Button
                 key={suggestion}
                 variant="ghost"
-                className="min-h-8 border border-divider py-1 text-caption"
+                className="min-h-8 rounded-full border border-divider bg-canvas/60 px-3 py-1 text-caption hover:border-action/40 hover:bg-info-surface/60"
                 onClick={() => {
                   setDraft(suggestion);
                   textareaRef.current?.focus();
@@ -384,42 +357,90 @@ export function ChatComposer({
           </div>
         )}
 
-        <Field
-          label={tChats("chatComposerLabel")}
-          error={validationError ?? error}
-          hint={canSend ? tChats("chatSendShortcutHint") : undefined}
-        >
-          {props => (
-            <Textarea
-              {...props}
-              ref={textareaRef}
-              rows={3}
-              value={draft}
-              disabled={readOnly || sending}
-              placeholder={tChats("chatComposerPlaceholder")}
-              onChange={event => {
-                pendingOpIdRef.current = null;
-                setDraft(event.target.value);
-                if (validationError) setValidationError(undefined);
-              }}
-              onKeyDown={event => {
-                if ((event.metaKey || event.ctrlKey) && event.key === "Enter" && !event.nativeEvent.isComposing) {
-                  event.preventDefault();
-                  void submit();
-                }
-              }}
-            />
-          )}
-        </Field>
+        <div className={`grid min-w-0 gap-2 rounded-panel border p-2.5 transition-colors ${
+          readOnly
+            ? "border-divider bg-surface-subtle/60 opacity-80"
+            : displayError
+              ? "border-error bg-surface ring-1 ring-error/20"
+              : "border-divider bg-canvas/50 focus-within:border-action focus-within:bg-surface focus-within:ring-2 focus-within:ring-action/15"
+        }`}>
+          <label htmlFor={composerId} className="sr-only">{tChats("chatComposerLabel")}</label>
+          <textarea
+            id={composerId}
+            ref={textareaRef}
+            rows={2}
+            value={draft}
+            disabled={readOnly || sending}
+            aria-invalid={displayError ? true : undefined}
+            aria-describedby={displayError ? errorId : undefined}
+            placeholder={tChats("chatComposerPlaceholder")}
+            className="max-h-56 min-h-[3.25rem] w-full resize-none bg-transparent px-1.5 py-1 text-body text-ink placeholder:text-muted focus:outline-none disabled:cursor-not-allowed"
+            onChange={event => {
+              pendingOpIdRef.current = null;
+              setDraft(event.target.value);
+              if (validationError) setValidationError(undefined);
+            }}
+            onKeyDown={event => {
+              if ((event.metaKey || event.ctrlKey) && event.key === "Enter" && !event.nativeEvent.isComposing) {
+                event.preventDefault();
+                void submit();
+              }
+            }}
+          />
 
-        <div className="flex flex-wrap items-center justify-end gap-2">
-          {canSend && executorNotice && (
-            <p role="status" className="mr-auto text-caption text-muted">{executorNotice}</p>
-          )}
-          <Button type="submit" loading={sending} disabled={!canSend}>
-            {tChats("chatSend")}
-          </Button>
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-divider/70 pt-2">
+            <div className="flex min-w-0 flex-wrap items-center gap-2">
+              {!readOnly && isBusy ? (
+                isSteerable ? (
+                  <div
+                    role="radiogroup"
+                    aria-label={tChats("chatBusyModeLabel")}
+                    className="inline-flex flex-wrap items-center gap-0.5 rounded-control border border-divider bg-surface-subtle p-0.5"
+                  >
+                    {(["steer", "queue"] as const).map(option => {
+                      const checked = selectedMode === option;
+                      return (
+                        <label
+                          key={option}
+                          className={`inline-flex cursor-pointer items-center rounded-[0.275rem] px-2.5 py-1 text-caption font-medium transition-colors ${
+                            checked ? "bg-surface text-ink shadow-(--shadow-card)" : "text-muted hover:text-ink"
+                          }`}
+                        >
+                          <input
+                            type="radio"
+                            className="sr-only"
+                            name={`chat-busy-mode-${draftScope.chatId}`}
+                            value={option}
+                            checked={checked}
+                            disabled={sending}
+                            onChange={() => setBusyPreference({ runId: activeRun.id, mode: option })}
+                          />
+                          <span>{tChats(option === "steer" ? "chatBusySteer" : "chatBusyQueue")}</span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <p role="status" className="text-caption text-muted">
+                    {tChats("chatBusyStartingHint")}
+                  </p>
+                )
+              ) : canSend && executorNotice ? (
+                <p role="status" className="text-caption text-muted">{executorNotice}</p>
+              ) : canSend ? (
+                <span className="px-1 text-caption text-muted">{tChats("chatSendShortcutHint")}</span>
+              ) : null}
+            </div>
+
+            <Button type="submit" loading={sending} disabled={!canSend} className="min-h-8 px-4 py-1.5 text-caption">
+              {tChats("chatSend")}
+            </Button>
+          </div>
         </div>
+
+        {displayError && (
+          <p id={errorId} role="alert" className="text-caption text-error">{displayError}</p>
+        )}
       </form>
     </section>
   );

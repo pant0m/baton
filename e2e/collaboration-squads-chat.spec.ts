@@ -77,6 +77,7 @@ test("a custom workflow hands off between agents and suppresses self-runs and ba
   const { owner, daemon } = stack;
   const preparer = await createAgent(page, owner.id, daemon, "Release preparer");
   const reviewer = await createAgent(page, owner.id, daemon, mentionAgent);
+  await page.getByRole("link", { name: t("settings"), exact: true }).click();
   await page.getByRole("link", { name: t("workflows"), exact: true }).click();
   await page.getByRole("link", { name: t("workflowNew"), exact: true }).click();
   await label(page, t("workflowName")).fill("Release handoff");

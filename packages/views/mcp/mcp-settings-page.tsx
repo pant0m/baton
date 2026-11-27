@@ -75,7 +75,7 @@ export function MCPSettingsPage() {
   const close = () => setDialog(undefined);
 
   return (
-    <section className="mx-auto grid max-w-5xl gap-6">
+    <section className="grid gap-6">
       <header className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-title font-semibold tracking-tight">{t("mcpSettings")}</h1>
         {canManage && <Button onClick={() => setDialog({ kind: "create" })}>{t("mcpCreate")}</Button>}

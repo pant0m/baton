@@ -4,7 +4,7 @@ import {
   ApiError, useCreateSquadMutation, useUpdateSquadMutation,
   type Agent, type Member, type Squad, type SquadMemberInput, type SquadMode,
 } from "@baton/core";
-import { Badge, Button, Callout, Dialog, DialogBody, DialogFooter, DialogForm, Field, Input, Select, Textarea } from "@baton/ui";
+import { Avatar, Badge, Button, Callout, Dialog, DialogBody, DialogFooter, DialogForm, Field, Input, Select, Textarea } from "@baton/ui";
 import { useId, useState, type FormEvent } from "react";
 import { agentName } from "../agents/actor-options";
 import { errorMessage } from "../error-message";
@@ -13,6 +13,7 @@ import { formatSquads, tSquads } from "../i18n/zh-squads";
 import { memberName } from "../issues/issue-display";
 import { useWorkspace } from "../layout/workspace-guard";
 import { useApi } from "../platform/api-context";
+import { SquadModeDiagram } from "./squad-mode-diagram";
 
 type RosterRow = {
   memberType: "agent" | "member";
@@ -257,13 +258,16 @@ export function SquadForm({ squad, agents, members, membersTruncated, inline = f
               const checked = mode === option;
               return (
                 <label key={option}
-                  className={`flex cursor-pointer items-start gap-2.5 rounded-control border p-3 ${checked ? "border-action bg-info-surface" : "border-divider bg-surface"}`}>
-                  <input type="radio" name={modeGroup} value={option} checked={checked} className="mt-1 shrink-0"
-                    onChange={() => { markEdited(); setMode(option); }} />
-                  <span className="grid gap-1">
-                    <span className="font-medium text-ink">{squadModeLabel(option)}</span>
-                    <span className="text-caption text-muted">{squadModeDescription(option)}</span>
+                  className={`grid cursor-pointer gap-2 rounded-control border p-3 transition-colors ${checked ? "border-action bg-info-surface" : "border-divider bg-surface hover:border-border-strong"}`}>
+                  <span className="flex items-start gap-2.5">
+                    <input type="radio" name={modeGroup} value={option} checked={checked} className="mt-1 shrink-0"
+                      onChange={() => { markEdited(); setMode(option); }} />
+                    <span className="grid gap-1">
+                      <span className="font-medium text-ink">{squadModeLabel(option)}</span>
+                      <span className="text-caption text-muted">{squadModeDescription(option)}</span>
+                    </span>
                   </span>
+                  <SquadModeDiagram mode={option} compact />
                 </label>
               );
             })}
@@ -296,9 +300,10 @@ export function SquadForm({ squad, agents, members, membersTruncated, inline = f
                     className="grid gap-2 rounded-control border border-divider bg-canvas p-3">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex flex-wrap items-center gap-2">
+                        <Avatar name={rowName} kind={row.memberType} size="xs" />
                         <span className="font-medium wrap-anywhere">{rowName}</span>
-                        <Badge>{tSquads(row.memberType === "agent" ? "squadMemberTypeAgent" : "squadMemberTypeMember")}</Badge>
-                        {isLeader && <Badge>{tSquads("squadLeaderBadge")}</Badge>}
+                        <Badge tone={row.memberType === "agent" ? "info" : "neutral"}>{tSquads(row.memberType === "agent" ? "squadMemberTypeAgent" : "squadMemberTypeMember")}</Badge>
+                        {isLeader && <Badge tone="info">{tSquads("squadLeaderBadge")}</Badge>}
                       </div>
                       <Button variant="ghost" disabled={isLeader}
                         aria-label={formatSquads("squadMemberRemoveNamed", { name: rowName })}

@@ -67,7 +67,7 @@ function WorkflowEditorContent({ id }: { id?: string }) {
     ...(needsMembers && squadQuery.isError ? [squadQuery] : [])];
 
   return (
-    <section className="mx-auto grid max-w-5xl gap-6">
+    <section className="grid gap-6">
       <header className="grid justify-items-start gap-2">
         <NavigationLink href={paths.settingsWorkflows(workspace.slug)}>{t("workflowBackToList")}</NavigationLink>
         <h1 className="text-title font-semibold tracking-tight wrap-anywhere">

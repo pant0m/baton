@@ -32,7 +32,7 @@ export function TokensPage() {
   const tokens = query.data?.tokens;
 
   return (
-    <section className="mx-auto grid max-w-5xl gap-6">
+    <section className="grid gap-6">
       <header className="flex flex-wrap items-start justify-between gap-4">
         <div className="grid gap-2">
           <h1 className="text-title font-semibold tracking-tight">{t("tokens")}</h1>

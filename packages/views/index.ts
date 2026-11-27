@@ -12,6 +12,7 @@ export * from "./platform/navigation";
 export { RealtimeProvider, type RealtimeProviderProps } from "./platform/realtime";
 export * from "./projects/project-page";
 export * from "./projects/projects-page";
+export * from "./settings/settings-shell";
 export * from "./settings/tokens-page";
 export * from "./settings/statuses-page";
 export * from "./settings/workflow-editor";

@@ -2,9 +2,9 @@
 
 import { matchesSection, paths } from "@baton/core";
 import {
-  BadgeRibbonIcon, BotIcon, Button, Callout, ChecklistIcon, CollapseSidebarIcon, ConnectorIcon,
-  Drawer, ExpandSidebarIcon, FlowchartIcon, KeyIcon, LogoutIcon, MenuIcon, ProjectBoardIcon,
-  SpeechIcon, StatusListIcon, TeamIcon, TerminalIcon,
+  BadgeRibbonIcon, Button, Callout, ChecklistIcon, CollapseSidebarIcon,
+  Drawer, ExpandSidebarIcon, LogoutIcon, MenuIcon, ProjectBoardIcon,
+  SettingsGearIcon, SpeechIcon, TeamIcon, TerminalIcon,
 } from "@baton/ui";
 import { useId, useLayoutEffect, useRef, useState, type MouseEventHandler, type ReactNode } from "react";
 import { errorMessage } from "../error-message";
@@ -17,20 +17,35 @@ import { Pins } from "./pins";
 import { useSidebar } from "./sidebar-provider";
 import { useWorkspace } from "./workspace-guard";
 
-const navItems = [
+type NavItem = {
+  key: string;
+  href: (slug: string) => string;
+  matchPaths?: readonly ((slug: string) => string)[];
+  label: string;
+  icon: () => ReactNode;
+};
+
+const primaryNavItems: readonly NavItem[] = [
   { key: "issues", href: paths.issues, label: t("issues"), icon: ChecklistIcon },
   { key: "projects", href: paths.projects, label: t("projects"), icon: ProjectBoardIcon },
-  { key: "agents", href: paths.agents, label: t("agents"), icon: BotIcon },
-  { key: "squads", href: paths.squads, label: tSquads("navSquads"), icon: TeamIcon },
   { key: "chats", href: paths.chats, label: tSquads("navChats"), icon: SpeechIcon },
+  {
+    key: "workforce",
+    href: paths.agents,
+    matchPaths: [paths.agents, paths.squads],
+    label: t("navWorkforce"),
+    icon: TeamIcon,
+  },
   { key: "skills", href: paths.skills, label: t("skills"), icon: BadgeRibbonIcon },
   { key: "runtimes", href: paths.runtimes, label: t("runtimes"), icon: TerminalIcon },
-  { key: "statuses", href: paths.settingsStatuses, label: t("statuses"), icon: StatusListIcon },
-  { key: "workflows", href: paths.settingsWorkflows, label: t("workflows"), icon: FlowchartIcon },
-  { key: "tokens", href: paths.settingsTokens, label: t("tokens"), icon: KeyIcon },
-  { key: "mcpSettings", href: paths.mcpSettings, label: t("mcpSettings"), icon: ConnectorIcon },
 ];
-const settingsStart = navItems.findIndex(item => item.key === "statuses");
+
+const settingsNavItem: NavItem = {
+  key: "settings",
+  href: paths.settings,
+  label: t("settings"),
+  icon: SettingsGearIcon,
+};
 
 function ShellNav({ id, collapsed, onClick }: {
   id: string;
@@ -39,13 +54,14 @@ function ShellNav({ id, collapsed, onClick }: {
 }) {
   const { me, logout } = useAuth();
   const workspace = useWorkspace();
-  const statusesLink = useRef<HTMLAnchorElement>(null);
+  const settingsLink = useRef<HTMLAnchorElement>(null);
 
-  function renderLink({ key, href, label, icon: Glyph }: typeof navItems[number]) {
+  function renderLink({ key, href, matchPaths, label, icon: Glyph }: NavItem, isSettings = false) {
     return (
-      <NavigationLink key={key} ref={key === "statuses" ? statusesLink : undefined} href={href(workspace.slug)}
+      <NavigationLink key={key} ref={isSettings ? settingsLink : undefined} href={href(workspace.slug)}
+        matchPaths={matchPaths?.map(fn => fn(workspace.slug))}
         variant="nav" match="section" title={collapsed ? label : undefined}>
-        <span className={`flex items-center gap-2 ${collapsed ? "justify-center" : ""}`}>
+        <span className={`flex items-center gap-2.5 ${collapsed ? "justify-center" : ""}`}>
           <Glyph />
           <span className={collapsed ? "sr-only" : undefined}>{label}</span>
         </span>
@@ -55,15 +71,12 @@ function ShellNav({ id, collapsed, onClick }: {
 
   return (
     <>
-      <nav id={id} className="min-w-0 flex-1" aria-label={t("workspaceNav")} onClick={onClick}>
-        <div className="mb-4 grid gap-1">{navItems.slice(0, settingsStart).map(renderLink)}</div>
-        {!collapsed && <>
-          <Pins key={workspace.id} followingLink={statusesLink} />
-          <h2 className="mb-2 px-3 text-caption font-medium text-muted">{t("settings")}</h2>
-        </>}
-        <ul className="grid gap-1">
-          {navItems.slice(settingsStart).map(item => <li key={item.key}>{renderLink(item)}</li>)}
-        </ul>
+      <nav id={id} className="flex min-w-0 flex-1 flex-col" aria-label={t("workspaceNav")} onClick={onClick}>
+        <div className="mb-4 grid gap-1">{primaryNavItems.map(item => renderLink(item))}</div>
+        {!collapsed && <Pins key={workspace.id} followingLink={settingsLink} />}
+        <div className="mt-auto border-t border-divider pt-3">
+          {renderLink(settingsNavItem, true)}
+        </div>
       </nav>
       <div className="grid min-w-0 justify-items-start gap-2 border-t border-divider pt-3">
         {!collapsed && <p className="max-w-full wrap-break-word text-caption text-muted">{me.user.name}</p>}

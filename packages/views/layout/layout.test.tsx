@@ -105,11 +105,13 @@ test("shell shows workspace and user names; logout calls the api and navigates t
   );
   expect(await screen.findByText(workspace.name)).toBeTruthy();
   expect(screen.getByText(me.user.name)).toBeTruthy();
-  expect(screen.getByRole("link", { name: t("tokens") }).getAttribute("href")).toBe("/acme-inc/settings/tokens");
   expect(screen.getByRole("link", { name: t("projects") }).getAttribute("href")).toBe("/acme-inc/projects");
   expect(screen.getAllByRole("link")[0]?.getAttribute("href")).toBe("/acme-inc/issues");
-  expect(screen.getByRole("link", { name: t("statuses") }).getAttribute("href")).toBe("/acme-inc/settings/statuses");
-  expect(screen.getByRole("link", { name: t("workflows") }).getAttribute("href")).toBe("/acme-inc/settings/workflows");
+  expect(screen.getByRole("link", { name: t("navWorkforce") }).getAttribute("href")).toBe("/acme-inc/agents");
+  expect(screen.getByRole("link", { name: t("settings") }).getAttribute("href")).toBe("/acme-inc/settings");
+  expect(screen.queryByRole("link", { name: t("tokens") })).toBeNull();
+  expect(screen.queryByRole("link", { name: t("statuses") })).toBeNull();
+  expect(screen.queryByRole("link", { name: t("workflows") })).toBeNull();
   expect(screen.getByText("content")).toBeTruthy();
   click(t("logout"));
   await waitFor(() => expect(navigation.replace).toHaveBeenCalledWith("/login"));
@@ -180,14 +182,28 @@ test("the desktop toggle persists collapse and keeps navigation names accessible
   expect(screen.getByRole("button", { name: t("expandSidebar") })).toBe(toggle);
   expect(toggle.getAttribute("aria-expanded")).toBe("false");
   expect(JSON.parse(sidebarStorage.getItem("baton.sidebar") ?? "").state.collapsed).toBe(true);
-  expect(screen.queryByRole("heading", { name: t("settings") })).toBeNull();
   const issues = screen.getByRole("link", { name: t("issues") });
   expect(issues.getAttribute("title")).toBe(t("issues"));
+  const settings = screen.getByRole("link", { name: t("settings") });
+  expect(settings.getAttribute("title")).toBe(t("settings"));
   expect(screen.getByRole("button", { name: t("logout") })).toBeTruthy();
   click(t("expandSidebar"));
   expect(toggle.getAttribute("aria-expanded")).toBe("true");
   expect(JSON.parse(sidebarStorage.getItem("baton.sidebar") ?? "").state.collapsed).toBe(false);
-  expect(screen.getByRole("heading", { name: t("settings") })).toBeTruthy();
+  expect(screen.getByRole("link", { name: t("settings") }).getAttribute("title")).toBeNull();
+});
+
+test("workforce link highlights on both /agents and /squads routes and settings highlights on /settings/*", async () => {
+  for (const pathname of [paths.agents(workspace.slug), paths.squads(workspace.slug), paths.squad(workspace.slug, "sq-1")]) {
+    const view = mountShell(undefined, { navigation: { pathname } });
+    const nav = await screen.findByRole("navigation", { name: t("workspaceNav") });
+    expect(within(nav).getByRole("link", { name: t("navWorkforce") }).getAttribute("aria-current")).toBe("page");
+    view.unmount();
+  }
+  const settingsView = mountShell(undefined, { navigation: { pathname: paths.settingsTokens(workspace.slug) } });
+  const nav = await screen.findByRole("navigation", { name: t("workspaceNav") });
+  expect(within(nav).getByRole("link", { name: t("settings") }).getAttribute("aria-current")).toBe("page");
+  settingsView.unmount();
 });
 
 describe("navigation drawer", () => {

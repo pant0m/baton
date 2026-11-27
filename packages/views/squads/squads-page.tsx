@@ -1,16 +1,30 @@
 "use client";
 
-import { membersQueryOptions, paths, squadsQueryOptions } from "@baton/core";
-import { Badge, Button } from "@baton/ui";
+import { membersQueryOptions, paths, squadsQueryOptions, type Agent, type Member, type Runtime, type Squad, type SquadMode } from "@baton/core";
+import { Avatar, AvatarGroup, Badge, Button, EmptyState, LeadBadgeIcon, SegmentedControl, StatusDot, TeamIcon } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { agentName, useWorkspaceAgents } from "../agents/actor-options";
+import { WorkforceHeader } from "../agents/workforce-header";
 import { formatSquads, tSquads } from "../i18n/zh-squads";
+import { memberName } from "../issues/issue-display";
 import { useWorkspace } from "../layout/workspace-guard";
 import { useApi } from "../platform/api-context";
 import { NavigationLink, useNavigation } from "../platform/navigation";
+import { useRuntimes } from "../runtimes/runtime-display";
 import { LoadFeedback } from "../settings/settings-controls";
 import { canManageSquads, SquadForm, squadModeLabel } from "./squad-form";
+
+type ModeFilter = "all" | SquadMode;
+
+function memberBreakdown(squad: Squad): string {
+  const agents = squad.members.filter(item => item.memberType === "agent").length;
+  const humans = squad.members.filter(item => item.memberType === "member").length;
+  if (agents > 0 && humans > 0) return formatSquads("squadMemberBreakdown", { agents, members: humans });
+  if (agents > 0) return formatSquads("squadMemberAgentsOnly", { agents });
+  if (humans > 0) return formatSquads("squadMemberHumansOnly", { members: humans });
+  return formatSquads("squadMemberCount", { count: squad.members.length });
+}
 
 export function SquadsPage() {
   const workspace = useWorkspace();
@@ -18,74 +32,160 @@ export function SquadsPage() {
   const { push } = useNavigation();
   const squadsQuery = useQuery(squadsQueryOptions(api, workspace.id, { includeArchived: true }));
   const agentsQuery = useWorkspaceAgents();
+  const runtimesQuery = useRuntimes();
+  const membersQuery = useQuery(membersQueryOptions(api, workspace.id));
   const [archived, setArchived] = useState(false);
+  const [modeFilter, setModeFilter] = useState<ModeFilter>("all");
   const [creating, setCreating] = useState(false);
-  const membersQuery = useQuery({ ...membersQueryOptions(api, workspace.id), enabled: creating });
   const canManage = canManageSquads(workspace.role);
+
   const agents = agentsQuery.data?.agents;
-  const squads = squadsQuery.data?.squads.filter(squad => Boolean(squad.archivedAt) === archived);
+  const runtimes = runtimesQuery.data?.runtimes;
+  const members = membersQuery.data?.members;
+  const allSquads = squadsQuery.data?.squads;
+  const activeCount = allSquads?.filter(squad => !squad.archivedAt).length;
+  const archivedCount = allSquads?.filter(squad => Boolean(squad.archivedAt)).length;
+  const byArchive = allSquads?.filter(squad => Boolean(squad.archivedAt) === archived);
+  const squads = byArchive?.filter(squad => modeFilter === "all" || squad.mode === modeFilter);
 
   return (
     <section className="mx-auto grid max-w-5xl gap-6">
-      <header className="flex flex-wrap items-start justify-between gap-4">
-        <h1 className="text-title font-semibold tracking-tight">{tSquads("squads")}</h1>
-        {canManage && <Button onClick={() => setCreating(true)}>{tSquads("squadCreate")}</Button>}
-      </header>
-      <div role="group" aria-label={tSquads("squadFilter")} className="flex flex-wrap gap-2">
-        <Button variant={archived ? "ghost" : "primary"} aria-pressed={!archived}
-          onClick={() => setArchived(false)}>{tSquads("squadActive")}</Button>
-        <Button variant={archived ? "primary" : "ghost"} aria-pressed={archived}
-          onClick={() => setArchived(true)}>{tSquads("squadArchived")}</Button>
+      <WorkforceHeader
+        activeTab="squads"
+        actions={canManage && <Button onClick={() => setCreating(true)}>{tSquads("squadCreate")}</Button>}
+      />
+
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <SegmentedControl
+          label={tSquads("squadFilter")}
+          value={archived ? "archived" : "active"}
+          onChange={value => setArchived(value === "archived")}
+          options={[
+            { value: "active", label: tSquads("squadActive"), count: activeCount },
+            { value: "archived", label: tSquads("squadArchived"), count: archivedCount },
+          ]}
+        />
+        <SegmentedControl
+          label={tSquads("squadModeFilter")}
+          value={modeFilter}
+          onChange={setModeFilter}
+          size="sm"
+          options={[
+            { value: "all", label: tSquads("squadModeAll") },
+            { value: "leader_dispatch", label: tSquads("squadModeLeaderDispatch") },
+            { value: "direct_handoff", label: tSquads("squadModeDirectHandoff") },
+          ]}
+        />
       </div>
+
       <LoadFeedback queries={[squadsQuery, ...(agentsQuery.isError ? [agentsQuery] : [])]} />
+
       {squads?.length === 0 && (
-        <p className="rounded-panel border border-divider bg-surface p-6 text-muted">
-          {tSquads(archived ? "squadArchivedEmpty" : "squadActiveEmpty")}
-        </p>
+        <EmptyState
+          icon={<TeamIcon />}
+          title={modeFilter !== "all"
+            ? tSquads("squadFilteredEmpty")
+            : tSquads(archived ? "squadArchivedEmpty" : "squadActiveEmpty")}
+          action={!archived && modeFilter === "all" && canManage
+            ? <Button onClick={() => setCreating(true)}>{tSquads("squadCreate")}</Button>
+            : undefined}
+        />
       )}
+
       {!!squads?.length && (
-        <div className="overflow-x-auto rounded-panel border border-divider bg-surface">
-          <table className="w-full text-left">
-            <thead className="border-b border-divider text-caption text-muted">
-              <tr>
-                {(["squadName", "squadMode", "squadLeader", "squadMembers"] as const).map(key => (
-                  <th key={key} scope="col" className="px-4 py-3 font-medium whitespace-nowrap">{tSquads(key)}</th>
-                ))}
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-divider">
-              {squads.map(squad => (
-                <tr key={squad.id}>
-                  <th scope="row" className="min-w-44 px-4 py-3 font-medium">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <NavigationLink className="wrap-anywhere" href={paths.squad(workspace.slug, squad.id)}>
-                        {squad.name}
-                      </NavigationLink>
-                      {squad.archivedAt && <Badge>{tSquads("squadArchived")}</Badge>}
-                    </div>
-                    {squad.description && (
-                      <p className="mt-1 text-caption font-normal text-muted wrap-anywhere">{squad.description}</p>
-                    )}
-                  </th>
-                  <td className="px-4 py-3 whitespace-nowrap">
-                    <Badge>{squadModeLabel(squad.mode)}</Badge>
-                  </td>
-                  <td className="px-4 py-3 wrap-anywhere">{agentName(squad.leaderAgentId, agents)}</td>
-                  <td className="px-4 py-3 tabular-nums whitespace-nowrap">
-                    {formatSquads("squadMemberCount", { count: squad.members.length })}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <ul className="grid gap-4 md:grid-cols-2">
+          {squads.map(squad => (
+            <li key={squad.id} className="min-w-0">
+              <SquadCard
+                squad={squad}
+                slug={workspace.slug}
+                agents={agents}
+                members={members}
+                membersTruncated={membersQuery.data?.truncated}
+                runtimes={runtimes}
+              />
+            </li>
+          ))}
+        </ul>
       )}
+
       {canManage && creating && (
-        <SquadForm agents={agents ?? []} members={membersQuery.data?.members ?? []}
+        <SquadForm agents={agents ?? []} members={members ?? []}
           membersTruncated={membersQuery.data?.truncated}
           onClose={() => setCreating(false)}
           onSaved={saved => push(paths.squad(workspace.slug, saved.id))} />
       )}
     </section>
+  );
+}
+
+function SquadCard({ squad, slug, agents, members, membersTruncated, runtimes }: {
+  squad: Squad;
+  slug: string;
+  agents?: readonly Agent[];
+  members?: readonly Member[];
+  membersTruncated?: boolean;
+  runtimes?: readonly Runtime[];
+}) {
+  const leader = agents?.find(agent => agent.id === squad.leaderAgentId);
+  const leaderDisplay = agentName(squad.leaderAgentId, agents);
+  const leaderArchived = Boolean(leader?.archivedAt);
+  const leaderRuntime = leader?.runtimeId ? runtimes?.find(rt => rt.id === leader.runtimeId) : undefined;
+  const leaderDotTone = leaderArchived ? "warning" : leaderRuntime?.online ? "online" : "offline";
+
+  const avatarItems = squad.members.map(item => ({
+    key: `${item.memberType}:${item.memberId}`,
+    name: item.memberType === "agent"
+      ? agentName(item.memberId, agents)
+      : item.memberType === "member"
+        ? memberName(item.memberId, members, membersTruncated)
+        : item.memberId,
+    kind: item.memberType === "agent" ? ("agent" as const) : ("member" as const),
+  }));
+
+  return (
+    <article className="relative flex h-full flex-col gap-3 rounded-panel border border-divider bg-surface p-5 shadow-(--shadow-card) transition-colors hover:border-border-strong">
+      <div className="flex items-start gap-3">
+        <Avatar name={squad.name} kind="squad" size="md" />
+        <div className="grid min-w-0 flex-1 gap-1.5">
+          <div className="flex flex-wrap items-center gap-2">
+            <NavigationLink
+              href={paths.squad(slug, squad.id)}
+              className="font-semibold text-ink no-underline! after:absolute after:inset-0 after:rounded-panel hover:text-action wrap-anywhere"
+            >
+              {squad.name}
+            </NavigationLink>
+            <Badge tone={squad.mode === "direct_handoff" ? "success" : "info"}>
+              {squadModeLabel(squad.mode)}
+            </Badge>
+            {squad.archivedAt && <Badge tone="neutral">{tSquads("squadArchived")}</Badge>}
+            {!squad.archivedAt && leaderArchived && <Badge tone="warning">{tSquads("squadLeaderArchivedTag")}</Badge>}
+          </div>
+          {squad.description && (
+            <p className="line-clamp-2 text-caption text-muted wrap-anywhere">{squad.description}</p>
+          )}
+        </div>
+      </div>
+
+      <div className="mt-auto flex flex-wrap items-center justify-between gap-3 border-t border-divider pt-3 text-caption">
+        <div className="flex min-w-0 items-center gap-2">
+          <span className="inline-flex items-center gap-1 text-muted">
+            <LeadBadgeIcon />
+            <span>{tSquads("squadLeader")}</span>
+          </span>
+          <span className="inline-flex min-w-0 items-center gap-1.5 rounded-full bg-surface-subtle px-2 py-0.5 font-medium text-ink">
+            <StatusDot tone={leaderDotTone} />
+            <span className="truncate">{leaderDisplay}</span>
+          </span>
+        </div>
+
+        <div className="flex items-center gap-2.5">
+          {avatarItems.length > 0 && <AvatarGroup items={avatarItems} max={4} size="xs" />}
+          <span className="text-muted tabular-nums whitespace-nowrap" title={memberBreakdown(squad)}>
+            {formatSquads("squadMemberCount", { count: squad.members.length })}
+          </span>
+        </div>
+      </div>
+    </article>
   );
 }

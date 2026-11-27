@@ -79,7 +79,8 @@ test("a taken slug shows an error associated with the slug field", async ({ page
 
 test("a created API token is listed, shown in full only once, and can be revoked", async ({ page }) => {
   await signUp(page, account());
-  await page.getByRole("link", { name: t("tokens") }).click();
+  await page.getByRole("link", { name: t("settings"), exact: true }).click();
+  await page.getByRole("link", { name: t("tokens"), exact: true }).click();
   await expect(page.getByText(t("tokensEmpty"))).toBeVisible();
   await page.getByRole("button", { name: t("newToken") }).click();
   const name = "Browser smoke token";
@@ -128,7 +129,7 @@ test("narrow screens use a drawer and wide screens a collapsible sidebar that is
   await expect(collapse).toBeHidden();
   await menu.click();
   const drawer = page.getByRole("dialog", { name: t("navMenu"), exact: true });
-  await drawer.getByRole("link", { name: t("agents"), exact: true }).click();
+  await drawer.getByRole("link", { name: t("navWorkforce"), exact: true }).click();
   await expect(page).toHaveURL(`/${workspace.slug}/agents`);
   await expect(drawer).toBeHidden();
   await expect(menu).toBeFocused();
@@ -136,7 +137,7 @@ test("narrow screens use a drawer and wide screens a collapsible sidebar that is
   await page.setViewportSize({ width: 1280, height: 800 });
   await expect(menu).toBeHidden();
   await collapse.click();
-  await expect(page.getByRole("navigation", { name: t("workspaceNav") }).getByText(t("agents"), { exact: true })).not.toBeInViewport();
+  await expect(page.getByRole("navigation", { name: t("workspaceNav") }).getByText(t("navWorkforce"), { exact: true })).not.toBeInViewport();
   await page.reload();
   await expect(expand).toBeVisible();
   await expand.click();

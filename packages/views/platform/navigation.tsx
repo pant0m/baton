@@ -33,12 +33,13 @@ const linkAppearance = {
   button: buttonClassName(),
 };
 
-export function NavigationLink({ href, children, title, variant = "inline", match = "exact", className = "", ref }: {
+export function NavigationLink({ href, children, title, variant = "inline", match = "exact", matchPaths, className = "", ref }: {
   href: string; children: ReactNode; title?: string; className?: string; ref?: Ref<HTMLAnchorElement>;
-  variant?: keyof typeof linkAppearance; match?: "exact" | "section";
+  variant?: keyof typeof linkAppearance; match?: "exact" | "section"; matchPaths?: readonly string[];
 }) {
   const { pathname, push } = useNavigation();
-  const active = match === "section" ? matchesSection(pathname, href) : pathname === href;
+  const candidates = matchPaths ?? [href];
+  const active = candidates.some(target => match === "section" ? matchesSection(pathname, target) : pathname === target);
   return (
     <a ref={ref} href={href} title={title} aria-current={active ? "page" : undefined}
       className={`${linkAppearance[variant]} ${className}`}

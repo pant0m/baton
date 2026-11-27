@@ -146,7 +146,7 @@ test.each(["next", "previous", "following link"])("unpin sends one DELETE and fo
   fireEvent.click(button);
   finish(new Response(null, { status: 204 }));
   await waitFor(() => expect(screen.queryByRole("link", { name: pinName })).toBeNull());
-  const target = fallback === "following link" ? screen.getByRole("link", { name: t("statuses") }) :
+  const target = fallback === "following link" ? screen.getByRole("link", { name: t("settings") }) :
     section.getByRole("button", { name: format(t("sidebarUnpin"), { title: projectPin.title }) });
   expect(document.activeElement).toBe(target);
   expect(writes).toEqual([{ method: "DELETE", path: `/api/pins/issue/${task.id}`, body: undefined }]);

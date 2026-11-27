@@ -1,0 +1,85 @@
+"use client";
+
+import { matchesSection, paths } from "@baton/core";
+import { ConnectorIcon, FlowchartIcon, KeyIcon, NavTabs, StatusListIcon } from "@baton/ui";
+import type { ReactNode } from "react";
+import { t } from "../i18n";
+import { useWorkspace } from "../layout/workspace-guard";
+import { NavigationLink, useNavigation } from "../platform/navigation";
+
+const workspaceGroup = [
+  { key: "statuses", href: paths.settingsStatuses, label: "statuses", icon: StatusListIcon },
+  { key: "workflows", href: paths.settingsWorkflows, label: "workflows", icon: FlowchartIcon },
+  { key: "mcpSettings", href: paths.mcpSettings, label: "mcpSettings", icon: ConnectorIcon },
+] as const;
+
+const personalGroup = [
+  { key: "tokens", href: paths.settingsTokens, label: "tokens", icon: KeyIcon },
+] as const;
+
+const allSettingsItems = [...workspaceGroup, ...personalGroup] as const;
+
+export function SettingsShell({ children }: { children: ReactNode }) {
+  const { slug } = useWorkspace();
+  const { pathname, push } = useNavigation();
+
+  const tabItems = allSettingsItems.map(({ key, href, label, icon: Glyph }) => {
+    const target = href(slug);
+    return {
+      key,
+      label: t(label),
+      href: target,
+      active: matchesSection(pathname, target),
+      icon: <Glyph />,
+    };
+  });
+
+  return (
+    <div className="mx-auto grid max-w-6xl min-w-0 gap-6 lg:grid-cols-[13.5rem_minmax(0,1fr)] lg:items-start lg:gap-8">
+      <div className="grid gap-3 lg:hidden">
+        <header className="grid gap-1">
+          <h2 className="text-heading font-semibold tracking-tight">{t("settings")}</h2>
+          <p className="text-caption text-muted">{t("settingsSubtitle")}</p>
+        </header>
+        <NavTabs items={tabItems} label={t("settingsNav")} onNavigate={push} />
+      </div>
+
+      <aside className="hidden lg:sticky lg:top-8 lg:grid lg:gap-5">
+        <header className="grid gap-1 px-2">
+          <h2 className="text-heading font-semibold tracking-tight">{t("settings")}</h2>
+          <p className="text-caption text-muted">{t("settingsSubtitle")}</p>
+        </header>
+        <nav aria-label={t("settingsNav")} className="grid gap-5">
+          <SettingsGroup title={t("settingsGroupWorkspace")} items={workspaceGroup} slug={slug} />
+          <SettingsGroup title={t("settingsGroupPersonal")} items={personalGroup} slug={slug} />
+        </nav>
+      </aside>
+
+      <div className="min-w-0">{children}</div>
+    </div>
+  );
+}
+
+function SettingsGroup({ title, items, slug }: {
+  title: string;
+  items: readonly (typeof allSettingsItems)[number][];
+  slug: string;
+}) {
+  return (
+    <div className="grid gap-1">
+      <p className="px-3 pb-1 text-caption font-medium text-muted">{title}</p>
+      <ul className="grid gap-0.5">
+        {items.map(({ key, href, label, icon: Glyph }) => (
+          <li key={key}>
+            <NavigationLink href={href(slug)} variant="nav" match="section">
+              <span className="flex items-center gap-2.5">
+                <Glyph />
+                <span>{t(label)}</span>
+              </span>
+            </NavigationLink>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}

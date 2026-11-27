@@ -1,7 +1,7 @@
 "use client";
 
 import { agentsQueryOptions, paths, type GenerateAgentDraft } from "@baton/core";
-import { Badge, Button } from "@baton/ui";
+import { Avatar, Badge, BotIcon, Button, EmptyState, SegmentedControl, StatusDot } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useId, useState } from "react";
 import { t } from "../i18n";
@@ -13,6 +13,7 @@ import { LoadFeedback } from "../settings/settings-controls";
 import { AgentRuntime, canManageAgents } from "./agent-display";
 import { CreateAgentWizard } from "./create-agent-wizard";
 import { GenerateAgentDialog } from "./generate-agent-dialog";
+import { WorkforceHeader } from "./workforce-header";
 
 type DialogState = { type: "generate" } | { type: "create"; draft?: GenerateAgentDraft; runtimeId?: string };
 
@@ -28,16 +29,20 @@ export function AgentsPage() {
   const close = () => setDialog(undefined);
   const canManage = canManageAgents(workspace.role);
   const runtimes = runtimesQuery.data?.runtimes;
+  const runtimeById = new Map(runtimes?.map(runtime => [runtime.id, runtime]));
   const onlineRuntimes = runtimes?.filter(runtime => runtime.online) ?? [];
-  const agents = agentsQuery.data?.agents.filter(agent => Boolean(agent.archivedAt) === archived);
+  const allAgents = agentsQuery.data?.agents;
+  const activeCount = allAgents?.filter(agent => !agent.archivedAt).length;
+  const archivedCount = allAgents?.filter(agent => Boolean(agent.archivedAt)).length;
+  const agents = allAgents?.filter(agent => Boolean(agent.archivedAt) === archived);
   const showGenerationHint = runtimes !== undefined && onlineRuntimes.length === 0;
 
   return (
     <section className="mx-auto grid max-w-5xl gap-6">
-      <header className="flex flex-wrap items-start justify-between gap-4">
-        <h1 className="text-title font-semibold tracking-tight">{t("agents")}</h1>
-        {canManage && (
-          <div className="grid gap-2">
+      <WorkforceHeader
+        activeTab="agents"
+        actions={canManage && (
+          <div className="grid justify-items-end gap-2">
             <div className="flex flex-wrap gap-2">
               <Button onClick={() => setDialog({ type: "create" })}>{t("agentCreate")}</Button>
               <Button variant="ghost" disabled={onlineRuntimes.length === 0}
@@ -47,21 +52,30 @@ export function AgentsPage() {
             {showGenerationHint && <p id={generationHint} className="text-caption text-muted">{t("agentGenerateOfflineHint")}</p>}
           </div>
         )}
-      </header>
-      <div role="group" aria-label={t("agentFilter")} className="flex flex-wrap gap-2">
-        <Button variant={archived ? "ghost" : "primary"} aria-pressed={!archived}
-          onClick={() => setArchived(false)}>{t("agentActive")}</Button>
-        <Button variant={archived ? "primary" : "ghost"} aria-pressed={archived}
-          onClick={() => setArchived(true)}>{t("agentArchived")}</Button>
+      />
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <SegmentedControl
+          label={t("agentFilter")}
+          value={archived ? "archived" : "active"}
+          onChange={value => setArchived(value === "archived")}
+          options={[
+            { value: "active", label: t("agentActive"), count: activeCount },
+            { value: "archived", label: t("agentArchived"), count: archivedCount },
+          ]}
+        />
       </div>
       <LoadFeedback queries={[agentsQuery, runtimesQuery]} />
-      {agents?.length === 0 && <p className="rounded-panel border border-divider bg-surface p-6 text-muted">
-        {t(archived ? "agentArchivedEmpty" : "agentActiveEmpty")}
-      </p>}
+      {agents?.length === 0 && (
+        <EmptyState
+          icon={<BotIcon />}
+          title={t(archived ? "agentArchivedEmpty" : "agentActiveEmpty")}
+          action={!archived && canManage ? <Button onClick={() => setDialog({ type: "create" })}>{t("agentCreate")}</Button> : undefined}
+        />
+      )}
       {!!agents?.length && (
-        <div className="overflow-x-auto rounded-panel border border-divider bg-surface">
+        <div className="overflow-x-auto rounded-panel border border-divider bg-surface shadow-(--shadow-card)">
           <table className="w-full text-left">
-            <thead className="border-b border-divider text-caption text-muted">
+            <thead className="border-b border-divider bg-surface-subtle/60 text-caption text-muted">
               <tr>
                 {(["agentName", "agentRuntime", "agentModel", "agentConcurrency"] as const).map(key => (
                   <th key={key} scope="col" className="px-4 py-3 font-medium whitespace-nowrap">{t(key)}</th>
@@ -69,20 +83,30 @@ export function AgentsPage() {
               </tr>
             </thead>
             <tbody className="divide-y divide-divider">
-              {agents.map(agent => (
-                <tr key={agent.id}>
-                  <th scope="row" className="min-w-40 px-4 py-3 font-medium">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <NavigationLink className="wrap-anywhere" href={paths.agent(workspace.slug, agent.id)}>{agent.name}</NavigationLink>
-                      {agent.archivedAt && <Badge>{t("agentArchived")}</Badge>}
-                    </div>
-                    {agent.description && <p className="mt-1 text-caption font-normal text-muted wrap-anywhere">{agent.description}</p>}
-                  </th>
-                  <td className="px-4 py-3"><AgentRuntime runtimeId={agent.runtimeId} runtimes={runtimes} /></td>
-                  <td className="px-4 py-3 wrap-anywhere">{agent.model || t("agentDefault")}</td>
-                  <td className="px-4 py-3 tabular-nums">{agent.maxConcurrency}</td>
-                </tr>
-              ))}
+              {agents.map(agent => {
+                const boundRuntime = agent.runtimeId ? runtimeById.get(agent.runtimeId) : undefined;
+                const dotTone = agent.archivedAt ? "offline" : boundRuntime?.online ? "online" : "offline";
+                return (
+                  <tr key={agent.id} className="transition-colors hover:bg-canvas/60">
+                    <th scope="row" className="min-w-44 px-4 py-3 font-medium">
+                      <div className="flex items-start gap-3">
+                        <Avatar name={agent.name} kind="agent" size="sm" className="mt-0.5"
+                          badge={<StatusDot tone={dotTone} />} />
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <NavigationLink className="wrap-anywhere" href={paths.agent(workspace.slug, agent.id)}>{agent.name}</NavigationLink>
+                            {agent.archivedAt && <Badge tone="neutral">{t("agentArchived")}</Badge>}
+                          </div>
+                          {agent.description && <p className="mt-0.5 text-caption font-normal text-muted wrap-anywhere">{agent.description}</p>}
+                        </div>
+                      </div>
+                    </th>
+                    <td className="px-4 py-3"><AgentRuntime runtimeId={agent.runtimeId} runtimes={runtimes} /></td>
+                    <td className="px-4 py-3 text-caption wrap-anywhere">{agent.model || t("agentDefault")}</td>
+                    <td className="px-4 py-3 tabular-nums">{agent.maxConcurrency}</td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>

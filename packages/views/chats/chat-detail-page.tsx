@@ -16,7 +16,7 @@ import {
   type Member,
   type SendChatMessageInput,
 } from "@baton/core";
-import { Badge, Button, Callout, ConfirmDialog, Input } from "@baton/ui";
+import { ArrowDownIcon, Avatar, Badge, Button, Callout, CheckIcon, ConfirmDialog, CopyIcon, Input, StatusDot } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { agentName, useWorkspaceAgents } from "../agents/actor-options";
@@ -93,21 +93,33 @@ function ChatMessageCard({
 
   return (
     <article
-      className={`grid min-w-0 gap-2 rounded-panel p-4 ${isUser ? "bg-info-surface" : "border border-divider bg-surface"}`}
+      className={`group grid min-w-0 gap-2 rounded-2xl px-4 py-3.5 ${
+        isUser
+          ? "ml-auto w-full max-w-[85%] rounded-br-sm border border-action/15 bg-info-surface/85"
+          : "w-full max-w-[96%] rounded-bl-sm border border-divider bg-surface shadow-(--shadow-card)"
+      }`}
     >
       <div className="flex flex-wrap items-center justify-between gap-2 text-caption text-muted">
         <div className="flex flex-wrap items-center gap-2">
+          {!isUser && <Avatar name={agentLabel} kind="agent" size="xs" />}
           <span className="font-medium text-ink">{isUser ? tChats("chatRoleUser") : agentLabel}</span>
-          {message.status === "cancelled" && <Badge>{tChats("chatMessageCancelled")}</Badge>}
-          {message.status === "failed" && <Badge>{tChats("chatMessageFailed")}</Badge>}
-          {isUser && message.steeredRunId && <Badge>{tChats("chatMessageSteered")}</Badge>}
+          {message.status === "cancelled" && <Badge tone="warning">{tChats("chatMessageCancelled")}</Badge>}
+          {message.status === "failed" && <Badge tone="danger">{tChats("chatMessageFailed")}</Badge>}
+          {isUser && message.steeredRunId && <Badge tone="info">{tChats("chatMessageSteered")}</Badge>}
         </div>
-        <div className="flex items-center gap-1">
+        <div className="flex items-center gap-1.5">
           <IssueTime value={message.createdAt} />
-          <Button variant="ghost" className="min-h-8 px-2 py-1 text-caption" onClick={() => void copy()}>
-            {copyStatus === "copied"
-              ? tChats("chatCopied")
-              : copyStatus === "failed" ? tChats("chatCopyFailed") : tChats("chatCopyMessage")}
+          <Button
+            variant="ghost"
+            className="min-h-7 gap-1 px-2 py-0.5 text-caption opacity-70 transition-opacity group-hover:opacity-100 focus-visible:opacity-100"
+            onClick={() => void copy()}
+          >
+            {copyStatus === "copied" ? <CheckIcon /> : <CopyIcon />}
+            <span>
+              {copyStatus === "copied"
+                ? tChats("chatCopied")
+                : copyStatus === "failed" ? tChats("chatCopyFailed") : tChats("chatCopyMessage")}
+            </span>
           </Button>
         </div>
       </div>
@@ -158,6 +170,7 @@ export function ChatDetailPage({ id }: { id: string }) {
   const [titleError, setTitleError] = useState<string>();
   const [ackError, setAckError] = useState<{ runId: string; message: string } | null>(null);
   const [persistenceError, setPersistenceError] = useState<string | null>(null);
+  const [scrolledUp, setScrolledUp] = useState(false);
   const [earlier, setEarlier] = useState<EarlierMessagesState>({
     chatId: id,
     messages: [],
@@ -418,6 +431,7 @@ export function ChatDetailPage({ id }: { id: string }) {
   const followRef = useRef(true);
   useLayoutEffect(() => {
     followRef.current = true;
+    setScrolledUp(false);
   }, [id]);
   useLayoutEffect(() => {
     const scroller = scrollRef.current;
@@ -435,6 +449,14 @@ export function ChatDetailPage({ id }: { id: string }) {
     observer.observe(content);
     return () => observer.disconnect();
   }, [hasTranscript]);
+
+  function jumpToBottom() {
+    const scroller = scrollRef.current;
+    if (!scroller) return;
+    followRef.current = true;
+    setScrolledUp(false);
+    scroller.scrollTo({ top: scroller.scrollHeight, behavior: "smooth" });
+  }
 
   const backLink = (
     <div className="md:hidden">
@@ -462,78 +484,86 @@ export function ChatDetailPage({ id }: { id: string }) {
 
   const membersReady = !membersQuery.isPending;
   const membersTruncated = membersQuery.data?.truncated ?? false;
+  const headerDotTone = executor.runtimeOnline === true ? "online" : executor.runtimeOnline === false ? "offline" : undefined;
 
   return (
     <section className="flex min-h-0 min-w-0 flex-1 flex-col">
       <header className="grid shrink-0 gap-2 border-b border-divider bg-surface px-4 py-3 md:px-6">
         {backLink}
         <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="grid min-w-0 flex-1 gap-2">
-            {editingTitle ? (
-              <form
-                className="flex flex-wrap items-start gap-2"
-                onSubmit={event => {
-                  event.preventDefault();
-                  submitTitle();
-                }}
-              >
-                <div className="min-w-48 flex-1">
-                  <Input
-                    aria-label={tChats("chatTitleLabel")}
-                    value={titleDraft}
-                    disabled={updateChat.isPending}
-                    aria-invalid={titleError ? true : undefined}
-                    onChange={event => {
-                      setTitleDraft(event.target.value);
-                      if (titleError) setTitleError(undefined);
-                    }}
-                  />
-                  {(titleError || updateChat.isError) && (
-                    <p role="alert" className="mt-1 text-caption text-error">
-                      {titleError ?? chatErrorMessage(updateChat.error)}
-                    </p>
-                  )}
-                </div>
-                <Button type="submit" loading={updateChat.isPending}>{t("save")}</Button>
-                <Button
-                  variant="ghost"
-                  disabled={updateChat.isPending}
-                  onClick={() => {
-                    setEditingTitle(false);
-                    setTitleError(undefined);
-                    updateChat.reset();
+          <div className="flex min-w-0 flex-1 items-start gap-3">
+            <Avatar name={agentLabel} kind="agent" size="md" className="mt-0.5"
+              badge={headerDotTone ? <StatusDot tone={headerDotTone} /> : undefined} />
+            <div className="grid min-w-0 flex-1 gap-1.5">
+              {editingTitle ? (
+                <form
+                  className="flex flex-wrap items-start gap-2"
+                  onSubmit={event => {
+                    event.preventDefault();
+                    submitTitle();
                   }}
                 >
-                  {t("cancel")}
-                </Button>
-              </form>
-            ) : (
-              <div className="flex min-w-0 flex-wrap items-center gap-2">
-                <h2 className="text-heading font-semibold tracking-tight wrap-anywhere">
-                  {chat.title.trim() || agentLabel}
-                </h2>
-                {chat.archivedAt && <Badge>{tChats("chatArchivedBadge")}</Badge>}
-                <Button variant="ghost" onClick={openTitleEdit}>{tChats("chatRename")}</Button>
-              </div>
-            )}
+                  <div className="min-w-48 flex-1">
+                    <Input
+                      aria-label={tChats("chatTitleLabel")}
+                      value={titleDraft}
+                      disabled={updateChat.isPending}
+                      aria-invalid={titleError ? true : undefined}
+                      onChange={event => {
+                        setTitleDraft(event.target.value);
+                        if (titleError) setTitleError(undefined);
+                      }}
+                    />
+                    {(titleError || updateChat.isError) && (
+                      <p role="alert" className="mt-1 text-caption text-error">
+                        {titleError ?? chatErrorMessage(updateChat.error)}
+                      </p>
+                    )}
+                  </div>
+                  <Button type="submit" loading={updateChat.isPending}>{t("save")}</Button>
+                  <Button
+                    variant="ghost"
+                    disabled={updateChat.isPending}
+                    onClick={() => {
+                      setEditingTitle(false);
+                      setTitleError(undefined);
+                      updateChat.reset();
+                    }}
+                  >
+                    {t("cancel")}
+                  </Button>
+                </form>
+              ) : (
+                <div className="flex min-w-0 flex-wrap items-center gap-2">
+                  <h2 className="text-heading font-semibold tracking-tight wrap-anywhere">
+                    {chat.title.trim() || agentLabel}
+                  </h2>
+                  {chat.archivedAt && <Badge tone="neutral">{tChats("chatArchivedBadge")}</Badge>}
+                  <Button variant="ghost" className="min-h-7 px-2 py-0.5 text-caption" onClick={openTitleEdit}>
+                    {tChats("chatRename")}
+                  </Button>
+                </div>
+              )}
 
-            <div className="flex flex-wrap items-center gap-2 text-caption">
-              <Badge>{agentLabel}</Badge>
-              {agent && (
-                <Badge>{agent.model ? format(tChats("chatModelBadge"), { model: agent.model }) : tChats("chatModelDefault")}</Badge>
-              )}
-              {/* Trust boundary: always name the machine and owner that will see the plaintext. */}
-              {executor.status === "ready" && <Badge>{executor.badgeText}</Badge>}
-              {executor.status === "ready" && executor.runtimeOnline !== null && (
-                <RuntimeStatus online={executor.runtimeOnline} />
-              )}
+              <div className="flex flex-wrap items-center gap-1.5 text-caption">
+                <Badge tone="info">{agentLabel}</Badge>
+                {agent && (
+                  <Badge tone="neutral">{agent.model ? format(tChats("chatModelBadge"), { model: agent.model }) : tChats("chatModelDefault")}</Badge>
+                )}
+                {/* Trust boundary: always name the machine and owner that will see the plaintext. */}
+                {executor.status === "ready" && <Badge tone="neutral">{executor.badgeText}</Badge>}
+                {executor.status === "ready" && executor.runtimeOnline !== null && (
+                  <RuntimeStatus online={executor.runtimeOnline} />
+                )}
+              </div>
             </div>
           </div>
 
-          <div className="flex flex-wrap gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
             {chat.archivedAt ? (
               <Button
                 variant="ghost"
+                className="min-h-8 px-2.5 py-1 text-caption"
                 loading={restoreChat.isPending}
                 onClick={() => restoreChat.mutate(chat.id)}
               >
@@ -542,6 +572,7 @@ export function ChatDetailPage({ id }: { id: string }) {
             ) : (
               <Button
                 variant="ghost"
+                className="min-h-8 px-2.5 py-1 text-caption"
                 loading={archiveChat.isPending}
                 onClick={() => archiveChat.mutate(chat.id)}
               >
@@ -550,6 +581,7 @@ export function ChatDetailPage({ id }: { id: string }) {
             )}
             <Button
               variant="ghost"
+              className="min-h-8 px-2.5 py-1 text-caption text-danger-ink hover:bg-danger-surface"
               onClick={() => {
                 deleteChat.reset();
                 setConfirmingDelete(true);
@@ -578,114 +610,138 @@ export function ChatDetailPage({ id }: { id: string }) {
         <LoadFeedback queries={[chatQuery, ...[agentsQuery, runtimesQuery, membersQuery].filter(query => query.isError)]} />
       </header>
 
-      <div
-        ref={scrollRef}
-        className="min-h-0 flex-1 overflow-y-auto"
-        onScroll={event => {
-          const target = event.currentTarget;
-          followRef.current = target.scrollHeight - target.scrollTop - target.clientHeight <= STICK_TO_BOTTOM_THRESHOLD;
-        }}
-      >
-        <section
-          ref={contentRef}
-          className="mx-auto grid w-full max-w-3xl min-w-0 gap-3 px-4 py-4 md:px-6"
-          aria-label={tChats("chatMessagesLabel")}
+      <div className="relative flex min-h-0 flex-1 flex-col">
+        <div
+          ref={scrollRef}
+          className="min-h-0 flex-1 overflow-y-auto"
+          onScroll={event => {
+            const target = event.currentTarget;
+            const atBottom = target.scrollHeight - target.scrollTop - target.clientHeight <= STICK_TO_BOTTOM_THRESHOLD;
+            followRef.current = atBottom;
+            setScrolledUp(!atBottom);
+          }}
         >
-          {canLoadEarlier && (
-            <div className="justify-self-center">
-              <Button
-                variant="ghost"
-                loading={activeEarlier.loading}
-                onClick={() => void handleLoadEarlier()}
-              >
-                {tChats("chatLoadEarlier")}
-              </Button>
-            </div>
-          )}
-
-          {activeEarlier.error !== undefined && (
-            <Callout tone="warning" role="alert">{chatErrorMessage(activeEarlier.error)}</Callout>
-          )}
-
-          {transcriptEmpty && (
-            <p className="py-6 text-center text-muted">{tChats("chatMessagesEmpty")}</p>
-          )}
-
-          {orderedMessages.map(message => (
-            <ChatMessageCard
-              key={message.id}
-              message={message}
-              agentLabel={agentLabel}
-              slug={workspace.slug}
-              members={members}
-              membersReady={membersReady}
-              membersTruncated={membersTruncated}
-            />
-          ))}
-
-          {activeRun && (
-            <ChatStreamTurn
-              chatId={chat.id}
-              activeRun={activeRun}
-              agentLabel={agentLabel}
-              members={members}
-              membersReady={membersReady}
-              membersTruncated={membersTruncated}
-              stopping={stoppingRunId === activeRun.id}
-              stopError={stopRun.isError && stopRun.variables?.runId === activeRun.id ? chatErrorMessage(stopRun.error) : undefined}
-              onStop={() => void handleStop(activeRun.id)}
-            />
-          )}
-
-          {queuedRuns.length > 0 && (
-            <Callout tone="info" role="status">
-              <div className="grid gap-3 text-caption">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="font-medium">
-                    {format(tChats("chatQueuedCount"), { count: queuedRuns.length })}
-                  </span>
-                  <span className="text-muted">{tChats("chatQueuedHint")}</span>
-                </div>
-                <ol className="grid gap-2">
-                  {queuedRuns.map((queuedRun, index) => {
-                    const linkedMessage = orderedMessages.find(
-                      message => message.runId === queuedRun.id && message.role === "user",
-                    );
-                    return (
-                      <li
-                        key={queuedRun.id}
-                        className="flex flex-wrap items-center justify-between gap-2 rounded-control border border-divider bg-surface px-3 py-2"
-                      >
-                        <div className="grid min-w-0 gap-0.5">
-                          <span className="font-medium text-ink">
-                            {format(tChats("chatQueuedItemLabel"), { index: index + 1 })}
-                          </span>
-                          {linkedMessage && (
-                            <span className="truncate text-muted">{linkedMessage.body}</span>
-                          )}
-                        </div>
-                        <div className="flex shrink-0 items-center gap-2">
-                          <IssueTime value={queuedRun.createdAt} />
-                          <Button
-                            variant="ghost"
-                            loading={stoppingRunId === queuedRun.id}
-                            disabled={stopRun.isPending}
-                            onClick={() => void handleStop(queuedRun.id)}
-                          >
-                            {tChats("chatStop")}
-                          </Button>
-                        </div>
-                      </li>
-                    );
-                  })}
-                </ol>
-                {queuedStopError && (
-                  <Callout tone="warning" role="alert">{queuedStopError}</Callout>
-                )}
+          <section
+            ref={contentRef}
+            className="mx-auto grid w-full max-w-3xl min-w-0 gap-3.5 px-4 py-5 md:px-6"
+            aria-label={tChats("chatMessagesLabel")}
+          >
+            {canLoadEarlier && (
+              <div className="justify-self-center">
+                <Button
+                  variant="ghost"
+                  loading={activeEarlier.loading}
+                  onClick={() => void handleLoadEarlier()}
+                >
+                  {tChats("chatLoadEarlier")}
+                </Button>
               </div>
-            </Callout>
-          )}
-        </section>
+            )}
+
+            {activeEarlier.error !== undefined && (
+              <Callout tone="warning" role="alert">{chatErrorMessage(activeEarlier.error)}</Callout>
+            )}
+
+            {transcriptEmpty && (
+              <div className="grid justify-items-center gap-3 py-10 text-center">
+                <Avatar name={agentLabel} kind="agent" size="lg"
+                  badge={headerDotTone ? <StatusDot tone={headerDotTone} /> : undefined} />
+                <div className="grid max-w-md gap-1">
+                  <p className="font-semibold text-ink">{agentLabel}</p>
+                  <p className="text-caption text-muted">{tChats("chatMessagesEmpty")}</p>
+                </div>
+              </div>
+            )}
+
+            {orderedMessages.map(message => (
+              <ChatMessageCard
+                key={message.id}
+                message={message}
+                agentLabel={agentLabel}
+                slug={workspace.slug}
+                members={members}
+                membersReady={membersReady}
+                membersTruncated={membersTruncated}
+              />
+            ))}
+
+            {activeRun && (
+              <ChatStreamTurn
+                chatId={chat.id}
+                activeRun={activeRun}
+                agentLabel={agentLabel}
+                members={members}
+                membersReady={membersReady}
+                membersTruncated={membersTruncated}
+                stopping={stoppingRunId === activeRun.id}
+                stopError={stopRun.isError && stopRun.variables?.runId === activeRun.id ? chatErrorMessage(stopRun.error) : undefined}
+                onStop={() => void handleStop(activeRun.id)}
+              />
+            )}
+
+            {queuedRuns.length > 0 && (
+              <Callout tone="info" role="status">
+                <div className="grid gap-3 text-caption">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-medium">
+                      {format(tChats("chatQueuedCount"), { count: queuedRuns.length })}
+                    </span>
+                    <span className="text-muted">{tChats("chatQueuedHint")}</span>
+                  </div>
+                  <ol className="grid gap-2">
+                    {queuedRuns.map((queuedRun, index) => {
+                      const linkedMessage = orderedMessages.find(
+                        message => message.runId === queuedRun.id && message.role === "user",
+                      );
+                      return (
+                        <li
+                          key={queuedRun.id}
+                          className="flex flex-wrap items-center justify-between gap-2 rounded-control border border-divider bg-surface px-3 py-2"
+                        >
+                          <div className="grid min-w-0 gap-0.5">
+                            <span className="font-medium text-ink">
+                              {format(tChats("chatQueuedItemLabel"), { index: index + 1 })}
+                            </span>
+                            {linkedMessage && (
+                              <span className="truncate text-muted">{linkedMessage.body}</span>
+                            )}
+                          </div>
+                          <div className="flex shrink-0 items-center gap-2">
+                            <IssueTime value={queuedRun.createdAt} />
+                            <Button
+                              variant="ghost"
+                              loading={stoppingRunId === queuedRun.id}
+                              disabled={stopRun.isPending}
+                              onClick={() => void handleStop(queuedRun.id)}
+                            >
+                              {tChats("chatStop")}
+                            </Button>
+                          </div>
+                        </li>
+                      );
+                    })}
+                  </ol>
+                  {queuedStopError && (
+                    <Callout tone="warning" role="alert">{queuedStopError}</Callout>
+                  )}
+                </div>
+              </Callout>
+            )}
+          </section>
+        </div>
+
+        {scrolledUp && (
+          <div className="pointer-events-none absolute inset-x-0 bottom-3 flex justify-center">
+            <Button
+              variant="ghost"
+              className="pointer-events-auto min-h-8 gap-1.5 rounded-full border border-divider bg-surface px-3 py-1 text-caption shadow-(--shadow-popover)"
+              onClick={jumpToBottom}
+            >
+              <ArrowDownIcon />
+              <span>{tChats("chatJumpToBottom")}</span>
+            </Button>
+          </div>
+        )}
       </div>
 
       <div className="shrink-0 border-t border-divider bg-surface">

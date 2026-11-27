@@ -98,3 +98,46 @@ export function ExpandSidebarIcon() {
 export function LogoutIcon() {
   return <Icon><path d="M11 4H5v16h6m-2-8h11m-4-4 4 4-4 4" /></Icon>;
 }
+
+export function SettingsGearIcon() {
+  return <Icon>
+    <circle cx="12" cy="12" r="3" />
+    <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.08a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.08a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z" />
+  </Icon>;
+}
+
+export function LeadBadgeIcon() {
+  return <Icon className="size-3.5 shrink-0">
+    <path d="m4 17 1.5-9 4.5 4 2-6 2 6 4.5-4L20 17H4Z" />
+  </Icon>;
+}
+
+export function MoreHorizontalIcon() {
+  return <Icon>
+    <circle cx="5" cy="12" r="1.5" fill="currentColor" stroke="none" />
+    <circle cx="12" cy="12" r="1.5" fill="currentColor" stroke="none" />
+    <circle cx="19" cy="12" r="1.5" fill="currentColor" stroke="none" />
+  </Icon>;
+}
+
+export function CopyIcon() {
+  return <Icon className="size-3.5 shrink-0">
+    <rect x="9" y="9" width="11" height="11" rx="2" />
+    <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+  </Icon>;
+}
+
+export function CheckIcon() {
+  return <Icon className="size-3.5 shrink-0"><path d="m5 12 4.5 4.5L19 7" /></Icon>;
+}
+
+export function ArrowDownIcon() {
+  return <Icon className="size-3.5 shrink-0"><path d="M12 5v14m-6-6 6 6 6-6" /></Icon>;
+}
+
+export function SearchIcon() {
+  return <Icon className="size-3.5 shrink-0">
+    <circle cx="11" cy="11" r="7" />
+    <path d="m20 20-3.5-3.5" />
+  </Icon>;
+}

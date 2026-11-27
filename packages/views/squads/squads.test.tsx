@@ -12,7 +12,7 @@ import { IssueFilters } from "../issues/issue-filters";
 import { IssueSidebar } from "../issues/issue-sidebar";
 import { AppShell } from "../layout/app-shell";
 import { failure, mountSettings } from "../settings/settings-test-support";
-import { activeAgent, archivedAgent, click, fill, workspace } from "../test-support";
+import { activeAgent, archivedAgent, click, workspace } from "../test-support";
 import { SquadDetailPage } from "./squad-detail-page";
 import { SquadsPage } from "./squads-page";
 
@@ -87,6 +87,7 @@ function mountSquads(
     if (path === `/api/squads/${inactiveLeaderSquad.id}`) return Response.json({ squad: inactiveLeaderSquad });
     if (path === "/api/agents") return Response.json({ agents: [activeAgent, secondActiveAgent, archivedAgent] });
     if (path === "/api/members") return Response.json({ members: [aliceMember, bobMember] });
+    if (path === "/api/runtimes") return Response.json({ runtimes: [] });
     if (path === "/api/pins") return Response.json({ pins: [] });
     if (path === "/api/workflows") return Response.json({ workflows: [] });
     return failure("not_found", 404);
@@ -100,18 +101,26 @@ test("SquadsPage lists active squads, toggles archived squads, and creates a squ
     }
   });
 
-  const platformRow = await screen.findByRole("row", { name: /Platform/u });
-  expect(within(platformRow).getByRole("link", { name: "Platform" }).getAttribute("href")).toBe("/acme-inc/squads/squad-1");
-  expect(within(platformRow).getByText(tSquads("squadModeLeaderDispatch"))).toBeTruthy();
-  expect(within(platformRow).getByText(activeAgent.name)).toBeTruthy();
-  expect(within(platformRow).getByText(formatSquads("squadMemberCount", { count: 3 }))).toBeTruthy();
-  expect(within(platformRow).getByText(activeSquad.description)).toBeTruthy();
-  expect(screen.getByText(tSquads("squadModeDirectHandoff"))).toBeTruthy();
+  const platformCard = (await screen.findByRole("link", { name: "Platform" })).closest("article")!;
+  expect(within(platformCard).getByRole("link", { name: "Platform" }).getAttribute("href")).toBe("/acme-inc/squads/squad-1");
+  expect(within(platformCard).getByText(tSquads("squadModeLeaderDispatch"))).toBeTruthy();
+  expect(within(platformCard).getByText(activeAgent.name)).toBeTruthy();
+  expect(within(platformCard).getByText(formatSquads("squadMemberCount", { count: 3 }))).toBeTruthy();
+  expect(within(platformCard).getByText(activeSquad.description)).toBeTruthy();
+  expect(screen.getByRole("link", { name: "Frontend" })).toBeTruthy();
   expect(screen.queryByText(archivedSquad.name)).toBeNull();
 
+  // Mode filter narrows active cards cleanly.
+  const modeGroup = screen.getByRole("group", { name: tSquads("squadModeFilter") });
+  fireEvent.click(within(modeGroup).getByRole("button", { name: tSquads("squadModeDirectHandoff") }));
+  expect(screen.queryByRole("link", { name: "Platform" })).toBeNull();
+  expect(screen.getByRole("link", { name: "Frontend" })).toBeTruthy();
+  fireEvent.click(within(modeGroup).getByRole("button", { name: tSquads("squadModeAll") }));
+  expect(screen.getByRole("link", { name: "Platform" })).toBeTruthy();
+
   click(tSquads("squadArchived"));
-  const archivedRow = screen.getByRole("row", { name: /Legacy Ops/u });
-  expect(within(archivedRow).getByText(tSquads("squadArchived"))).toBeTruthy();
+  const archivedCard = screen.getByRole("link", { name: "Legacy Ops" }).closest("article")!;
+  expect(within(archivedCard).getByText(tSquads("squadArchived"))).toBeTruthy();
   expect(screen.queryByText(activeSquad.name)).toBeNull();
   click(tSquads("squadActive"));
   expect(screen.getByText(activeSquad.name)).toBeTruthy();
@@ -171,27 +180,35 @@ test("SquadDetailPage edits fields, switches mode, protects current leader until
   });
 
   await screen.findByRole("heading", { name: activeSquad.name });
-  const leaderRemove = screen.getByRole("button", {
+  // Org roster shows leader and teammates before opening edit dialog.
+  expect(screen.getByText("Tech Lead")).toBeTruthy();
+  expect(screen.getByText("Code Reviewer")).toBeTruthy();
+  expect(screen.getByText("Product Owner")).toBeTruthy();
+
+  click(tSquads("squadEdit"));
+  const dialog = within(screen.getByRole("dialog", { name: tSquads("squadEdit") }));
+  const leaderRemove = dialog.getByRole("button", {
     name: formatSquads("squadMemberRemoveNamed", { name: activeAgent.name }),
   });
   expect(leaderRemove).toHaveProperty("disabled", true);
-  expect(screen.getByText(tSquads("squadLeaderProtectedHint"))).toBeTruthy();
+  expect(dialog.getByText(tSquads("squadLeaderProtectedHint"))).toBeTruthy();
 
-  fill(tSquads("squadName"), "Platform Core");
-  fireEvent.click(screen.getByRole("radio", { name: new RegExp(tSquads("squadModeDirectHandoff"), "u") }));
-  fill(tSquads("squadLeader"), secondActiveAgent.id);
+  fireEvent.change(dialog.getByLabelText(tSquads("squadName")), { target: { value: "Platform Core" } });
+  fireEvent.click(dialog.getByRole("radio", { name: new RegExp(tSquads("squadModeDirectHandoff"), "u") }));
+  fireEvent.change(dialog.getByLabelText(tSquads("squadLeader")), { target: { value: secondActiveAgent.id } });
 
-  expect(screen.getByRole("button", {
+  expect(dialog.getByRole("button", {
     name: formatSquads("squadMemberRemoveNamed", { name: secondActiveAgent.name }),
   })).toHaveProperty("disabled", true);
-  const formerLeaderRemove = screen.getByRole("button", {
+  const formerLeaderRemove = dialog.getByRole("button", {
     name: formatSquads("squadMemberRemoveNamed", { name: activeAgent.name }),
   });
   expect(formerLeaderRemove).toHaveProperty("disabled", false);
   fireEvent.click(formerLeaderRemove);
 
-  click(t("save"));
+  fireEvent.click(dialog.getByRole("button", { name: t("save") }));
   await screen.findByText(t("saved"));
+  expect(screen.queryByRole("dialog")).toBeNull();
   expect(writes).toEqual([{
     path: `/api/squads/${activeSquad.id}`,
     method: "PATCH",
@@ -324,8 +341,9 @@ test("IssueFilters supports squad:<id> filtering, activity text handles squad_ar
   }));
 });
 
-test("AppShell renders Squads and Chats navigation links", async () => {
+test("AppShell renders unified Workforce, Chats, and Settings navigation links", async () => {
   mountSquads(<AppShell>workspace body</AppShell>);
-  expect((await screen.findByRole("link", { name: tSquads("navSquads") })).getAttribute("href")).toBe("/acme-inc/squads");
+  expect((await screen.findByRole("link", { name: t("navWorkforce") })).getAttribute("href")).toBe("/acme-inc/agents");
   expect(screen.getByRole("link", { name: tSquads("navChats") }).getAttribute("href")).toBe("/acme-inc/chats");
+  expect(screen.getByRole("link", { name: t("settings") }).getAttribute("href")).toBe("/acme-inc/settings");
 });

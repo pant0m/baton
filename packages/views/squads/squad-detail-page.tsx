@@ -2,21 +2,22 @@
 
 import {
   ApiError, membersQueryOptions, paths, squadQueryOptions, useArchiveSquadMutation,
-  type Agent, type Member, type Squad, type SquadArchiveResult,
+  type Agent, type Member, type Runtime, type Squad, type SquadArchiveResult,
 } from "@baton/core";
-import { Badge, Button, Callout, ConfirmDialog } from "@baton/ui";
+import { Avatar, Badge, Button, Callout, ConfirmDialog, StatusDot } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
 import { agentName, useWorkspaceAgents } from "../agents/actor-options";
 import { t } from "../i18n";
 import { formatSquads, tSquads } from "../i18n/zh-squads";
-import { memberName } from "../issues/issue-display";
 import { useWorkspace } from "../layout/workspace-guard";
 import { useApi } from "../platform/api-context";
 import { NavigationLink } from "../platform/navigation";
-import { RuntimeTimestamp } from "../runtimes/runtime-display";
+import { RuntimeTimestamp, useRuntimes } from "../runtimes/runtime-display";
 import { LoadFeedback } from "../settings/settings-controls";
 import { canManageSquads, squadErrorMessage, SquadForm, squadModeDescription, squadModeLabel } from "./squad-form";
+import { SquadModeDiagram } from "./squad-mode-diagram";
+import { SquadRoster } from "./squad-roster";
 
 type ArchiveFeedback = SquadArchiveResult & { leaderWasActive: boolean };
 
@@ -26,6 +27,7 @@ export function SquadDetailPage({ id }: { id: string }) {
   const squad = useQuery(squadQueryOptions(api, workspace.id, id));
   const agents = useWorkspaceAgents();
   const members = useQuery(membersQueryOptions(api, workspace.id));
+  const runtimes = useRuntimes();
   const notFound = squad.error instanceof ApiError && squad.error.status === 404;
 
   return (
@@ -41,7 +43,8 @@ export function SquadDetailPage({ id }: { id: string }) {
           <LoadFeedback queries={[squad, ...(agents.isError ? [agents] : []), ...(members.isError ? [members] : [])]} />
           {squad.data && (
             <SquadDetail key={squad.data.id} squad={squad.data} agents={agents.data?.agents}
-              members={members.data?.members} membersTruncated={members.data?.truncated} />
+              members={members.data?.members} membersTruncated={members.data?.truncated}
+              runtimes={runtimes.data?.runtimes} />
           )}
         </>
       )}
@@ -49,22 +52,28 @@ export function SquadDetailPage({ id }: { id: string }) {
   );
 }
 
-function SquadDetail({ squad, agents, members, membersTruncated }: {
+function SquadDetail({ squad, agents, members, membersTruncated, runtimes }: {
   squad: Squad;
   agents?: readonly Agent[];
   members?: readonly Member[];
   membersTruncated?: boolean;
+  runtimes?: readonly Runtime[];
 }) {
   const workspace = useWorkspace();
   const api = useApi();
   const canManage = canManageSquads(workspace.role);
   const archive = useArchiveSquadMutation(api, workspace.id);
+  const [editing, setEditing] = useState(false);
   const [confirmArchive, setConfirmArchive] = useState(false);
   const [archiveFeedback, setArchiveFeedback] = useState<ArchiveFeedback>();
+  const [savedNotice, setSavedNotice] = useState(false);
 
   const leader = agents?.find(agent => agent.id === squad.leaderAgentId);
   const leaderActive = leader ? leader.archivedAt === null : true;
   const leaderDisplay = agentName(squad.leaderAgentId, agents);
+  const leaderRuntime = leader?.runtimeId ? runtimes?.find(rt => rt.id === leader.runtimeId) : undefined;
+  const leaderDotTone = !leaderActive ? "warning" : leaderRuntime?.online ? "online" : "offline";
+  const modeDesc = squadModeDescription(squad.mode);
 
   function closeConfirmation() {
     archive.reset();
@@ -73,27 +82,47 @@ function SquadDetail({ squad, agents, members, membersTruncated }: {
 
   return (
     <>
-      <header className="grid gap-3">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-2">
-            <h1 className="text-title font-semibold tracking-tight wrap-anywhere">{squad.name}</h1>
-            <Badge>{squadModeLabel(squad.mode)}</Badge>
-            {squad.archivedAt && <Badge>{tSquads("squadArchived")}</Badge>}
+      <header className="grid gap-4 rounded-panel border border-divider bg-surface p-5 shadow-(--shadow-card)">
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div className="flex min-w-0 items-start gap-3.5">
+            <Avatar name={squad.name} kind="squad" size="lg" />
+            <div className="grid min-w-0 gap-1.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <h1 className="text-title font-semibold tracking-tight wrap-anywhere">{squad.name}</h1>
+                <Badge tone={squad.mode === "direct_handoff" ? "success" : "info"}>{squadModeLabel(squad.mode)}</Badge>
+                {squad.archivedAt && <Badge tone="neutral">{tSquads("squadArchived")}</Badge>}
+              </div>
+              {squad.description && <p className="max-w-prose whitespace-pre-wrap text-muted wrap-anywhere">{squad.description}</p>}
+            </div>
           </div>
           {canManage && !squad.archivedAt && (
-            <Button variant="ghost" onClick={() => setConfirmArchive(true)}>{tSquads("squadArchive")}</Button>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button onClick={() => { setSavedNotice(false); setEditing(true); }}>{tSquads("squadEdit")}</Button>
+              <Button variant="ghost" onClick={() => setConfirmArchive(true)}>{tSquads("squadArchive")}</Button>
+            </div>
           )}
         </div>
-        {squad.description && <p className="max-w-prose whitespace-pre-wrap wrap-anywhere">{squad.description}</p>}
-        <dl className="flex flex-wrap gap-x-8 gap-y-3">
-          <Detail label={tSquads("squadMode")}>{squadModeLabel(squad.mode)}</Detail>
-          <Detail label={tSquads("squadLeader")}>{leaderDisplay}</Detail>
+
+        <dl className="flex flex-wrap gap-x-8 gap-y-3 border-t border-divider pt-4">
+          <Detail label={tSquads("squadLeader")}>
+            <span className="inline-flex items-center gap-1.5">
+              <StatusDot tone={leaderDotTone} />
+              <span>{leaderDisplay}</span>
+            </span>
+          </Detail>
           <Detail label={tSquads("squadMembers")}>{formatSquads("squadMemberCount", { count: squad.members.length })}</Detail>
           <Detail label={tSquads("squadCreatedAt")}><RuntimeTimestamp value={squad.createdAt} /></Detail>
           <Detail label={tSquads("squadUpdatedAt")}><RuntimeTimestamp value={squad.updatedAt} /></Detail>
           {squad.archivedAt && <Detail label={tSquads("squadArchivedAt")}><RuntimeTimestamp value={squad.archivedAt} /></Detail>}
         </dl>
       </header>
+
+      {!leaderActive && !squad.archivedAt && (
+        <Callout tone="warning" role="alert">{tSquads("squadLeaderArchivedWarning")}</Callout>
+      )}
+
+      {savedNotice && <Callout tone="info" role="status">{t("saved")}</Callout>}
+
       {archiveFeedback && (
         <Callout tone="info" role="status">
           {formatSquads(archiveFeedback.leaderWasActive ? "squadArchiveSuccess" : "squadArchiveSuccessCleared", {
@@ -102,11 +131,37 @@ function SquadDetail({ squad, agents, members, membersTruncated }: {
           })}
         </Callout>
       )}
-      {canManage && !squad.archivedAt ? (
-        <SquadForm inline squad={squad} agents={agents ?? []} members={members ?? []} membersTruncated={membersTruncated} />
-      ) : (
-        <ReadonlySquadBody squad={squad} agents={agents} members={members} membersTruncated={membersTruncated} />
+
+      <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.25fr)] lg:items-start">
+        <section className="grid gap-3 rounded-panel border border-divider bg-surface p-5 shadow-(--shadow-card)">
+          <h2 className="text-heading font-semibold">{tSquads("squadOverviewHeading")}</h2>
+          <SquadModeDiagram mode={squad.mode} />
+          {modeDesc && <p className="text-caption text-muted">{modeDesc}</p>}
+          {squad.mode === "direct_handoff" && <p className="text-caption text-muted">{tSquads("squadCapRulesHint")}</p>}
+        </section>
+
+        <section className="grid gap-3 rounded-panel border border-divider bg-surface p-5 shadow-(--shadow-card)">
+          <h2 className="text-heading font-semibold">{tSquads("squadInstructions")}</h2>
+          <p className="max-w-prose whitespace-pre-wrap text-body wrap-anywhere">
+            {squad.instructions || <span className="text-muted">{tSquads("squadNone")}</span>}
+          </p>
+        </section>
+      </div>
+
+      <SquadRoster squad={squad} slug={workspace.slug} agents={agents} members={members}
+        runtimes={runtimes} membersTruncated={membersTruncated} />
+
+      {canManage && !squad.archivedAt && editing && (
+        <SquadForm
+          squad={squad}
+          agents={agents ?? []}
+          members={members ?? []}
+          membersTruncated={membersTruncated}
+          onClose={() => setEditing(false)}
+          onSaved={() => setSavedNotice(true)}
+        />
       )}
+
       {canManage && !squad.archivedAt && confirmArchive && (
         <ConfirmDialog title={tSquads("squadConfirmArchive")} cancelLabel={t("cancel")} pending={archive.isPending}
           error={archive.isError ? squadErrorMessage(archive.error) : undefined}
@@ -130,67 +185,11 @@ function SquadDetail({ squad, agents, members, membersTruncated }: {
   );
 }
 
-function ReadonlySquadBody({ squad, agents, members, membersTruncated }: {
-  squad: Squad;
-  agents?: readonly Agent[];
-  members?: readonly Member[];
-  membersTruncated?: boolean;
-}) {
-  const modeDesc = squadModeDescription(squad.mode);
-  return (
-    <>
-      {modeDesc && (
-        <section className="grid gap-2 rounded-panel border border-divider bg-surface p-4">
-          <h2 className="text-heading font-semibold">{tSquads("squadMode")}</h2>
-          <p className="max-w-prose text-muted">{modeDesc}</p>
-          {squad.mode === "direct_handoff" && <p className="text-caption text-muted">{tSquads("squadCapRulesHint")}</p>}
-        </section>
-      )}
-      <section className="grid gap-3 rounded-panel border border-divider bg-surface p-4">
-        <h2 className="text-heading font-semibold">{tSquads("squadInstructions")}</h2>
-        <p className="max-w-prose whitespace-pre-wrap wrap-anywhere">{squad.instructions || tSquads("squadNone")}</p>
-      </section>
-      <section className="grid gap-3 rounded-panel border border-divider bg-surface p-4">
-        <h2 className="text-heading font-semibold">{tSquads("squadMembers")}</h2>
-        {squad.members.length === 0 ? (
-          <p className="text-muted">{tSquads("squadMemberEmpty")}</p>
-        ) : (
-          <ul className="divide-y divide-divider">
-            {squad.members.map(item => {
-              const isLeader = item.isLeader || (item.memberType === "agent" && item.memberId === squad.leaderAgentId);
-              const name = item.memberType === "agent"
-                ? agentName(item.memberId, agents)
-                : item.memberType === "member"
-                  ? memberName(item.memberId, members, membersTruncated)
-                  : item.memberId;
-              const typeLabel = item.memberType === "agent"
-                ? tSquads("squadMemberTypeAgent")
-                : item.memberType === "member"
-                  ? tSquads("squadMemberTypeMember")
-                  : tSquads("squadMemberTypeUnknown");
-              return (
-                <li key={`${item.memberType}:${item.memberId}`} className="grid gap-1 py-3 first:pt-0 last:pb-0">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="font-medium wrap-anywhere">{name}</span>
-                    <Badge>{typeLabel}</Badge>
-                    {isLeader && <Badge>{tSquads("squadLeaderBadge")}</Badge>}
-                  </div>
-                  {item.role && <p className="text-caption text-muted wrap-anywhere">{item.role}</p>}
-                </li>
-              );
-            })}
-          </ul>
-        )}
-      </section>
-    </>
-  );
-}
-
 function Detail({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div className="min-w-0">
       <dt className="text-caption text-muted">{label}</dt>
-      <dd className="wrap-anywhere">{children}</dd>
+      <dd className="text-caption font-medium text-ink wrap-anywhere">{children}</dd>
     </div>
   );
 }

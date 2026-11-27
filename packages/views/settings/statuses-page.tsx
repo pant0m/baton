@@ -36,7 +36,7 @@ export function StatusesPage() {
   const statuses = query.data?.statuses;
 
   return (
-    <section className="mx-auto grid max-w-5xl gap-6">
+    <section className="grid gap-6">
       <header className="grid gap-2">
         <h1 className="text-title font-semibold tracking-tight">{t("statuses")}</h1>
         <p className="text-muted">{t("statusesIntro")}</p>

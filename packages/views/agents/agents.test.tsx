@@ -59,6 +59,7 @@ function mountAgents(children: ReactNode,
       case `${agentPath}/mcp-servers`: return Response.json({ mcp_servers: [] });
       case `${agentPath}/private-mcp-servers`: return Response.json({ private_mcp_servers: [] });
       case "/api/skills": return Response.json({ skills: [skill, otherSkill, thirdSkill] });
+      case "/api/squads": return Response.json({ squads: [] });
       default: return failure("unexpected", 500);
     }
   }, role);

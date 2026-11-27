@@ -25,6 +25,7 @@ export const paths = {
   skill: (slug: string, id: string) => `/${slug}/skills/${encodeURIComponent(id)}`,
   mcpSettings: (slug: string) => `/${slug}/settings/mcp`,
   run: (slug: string, id: string) => `/${slug}/runs/${encodeURIComponent(id)}`,
+  settings: (slug: string) => `/${slug}/settings`,
   settingsTokens: (slug: string) => `/${slug}/settings/tokens`,
   settingsStatuses: (slug: string) => `/${slug}/settings/statuses`,
   settingsWorkflows: (slug: string) => `/${slug}/settings/workflows`,

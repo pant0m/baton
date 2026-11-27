@@ -23,6 +23,7 @@ async function createProject(page: Page, name: string) {
 }
 
 async function createWorkflow(page: Page, name: string, handoff?: string) {
+  await page.getByRole("link", { name: t("settings"), exact: true }).click();
   await page.getByRole("link", { name: t("workflows"), exact: true }).click();
   await page.getByRole("link", { name: t("workflowNew"), exact: true }).click();
   await page.getByLabel(t("workflowName"), { exact: true }).fill(name);
@@ -43,7 +44,8 @@ async function openBoard(page: Page) {
 test("create a project, add a repository, create issues, and see them on the board", async ({ page }) => {
   await workspace(page);
 
-  await page.getByRole("link", { name: t("statuses"), exact: true }).click();
+  await page.getByRole("link", { name: t("settings"), exact: true }).click();
+  await expect(page.getByRole("heading", { name: t("statuses"), exact: true })).toBeVisible();
   const started = column(page, t("started"));
   for (const name of ["Ready to ship", "Waiting for release"]) {
     await started.getByRole("button", { name: t("newStatus"), exact: true }).click();
@@ -254,7 +256,7 @@ test("a plain member can read the status library and workflows without write con
   try {
     const member = await context.newPage();
     await joinAsMember(member, owner);
-    await member.getByRole("link", { name: t("statuses"), exact: true }).click();
+    await member.getByRole("link", { name: t("settings"), exact: true }).click();
     const library = member.getByRole("main");
     await expect(library.getByText(t("statusInProgress"), { exact: true })).toBeVisible();
     await expect(library.getByRole("button")).toHaveCount(0);

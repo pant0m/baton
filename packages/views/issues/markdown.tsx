@@ -1,9 +1,11 @@
 import { paths, type Agent, type Member, type Squad } from "@baton/core";
+import { CheckIcon, CopyIcon } from "@baton/ui";
 import ReactMarkdown, { type Components, type ExtraProps } from "react-markdown";
 import rehypeSanitize, { defaultSchema } from "rehype-sanitize";
 import remarkGfm from "remark-gfm";
-import type { ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { t } from "../i18n";
+import { tChats } from "../i18n/zh-chats";
 import { tCollab } from "../i18n/zh-collab";
 import { NavigationLink } from "../platform/navigation";
 
@@ -83,6 +85,41 @@ function literalFootnotes(node: MarkdownNode, source: string) {
 
 const SmallHeading = ({ children }: { children?: ReactNode }) => <h6 className="font-semibold">{children}</h6>;
 
+function CodeBlock({ children, raw }: { children?: ReactNode; raw: string }) {
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    if (!copied) return;
+    const timer = setTimeout(() => setCopied(false), 1_500);
+    return () => clearTimeout(timer);
+  }, [copied]);
+
+  async function copy() {
+    try {
+      await navigator.clipboard?.writeText(raw);
+      setCopied(true);
+    } catch {
+      // Ignore clipboard failure in unsupported environments.
+    }
+  }
+
+  return (
+    <div className="group relative my-2">
+      <pre className="overflow-x-auto rounded-control border border-divider bg-canvas p-3 pr-16 font-mono text-caption">{children}</pre>
+      {raw.trim().length > 0 && (
+        <button
+          type="button"
+          onClick={() => void copy()}
+          className="absolute top-2 right-2 inline-flex cursor-pointer items-center gap-1 rounded-control border border-divider bg-surface/90 px-2 py-1 text-[11px] font-medium text-muted opacity-0 shadow-(--shadow-card) transition-opacity group-hover:opacity-100 hover:text-ink focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-action"
+          aria-label={tChats(copied ? "chatCodeCopied" : "chatCopyCode")}
+        >
+          {copied ? <CheckIcon /> : <CopyIcon />}
+          <span>{tChats(copied ? "chatCodeCopied" : "chatCopyCode")}</span>
+        </button>
+      )}
+    </div>
+  );
+}
+
 export function Markdown({ source, slug, members, agents, squads, membersReady = true, membersTruncated = false, apiBase = "" }: {
   source: string;
   slug: string;
@@ -141,10 +178,11 @@ export function Markdown({ source, slug, members, agents, squads, membersReady =
         : <ExternalLink href={url}>{alt || (url && <span className="inline-block max-w-full truncate align-bottom">{url}</span>)}</ExternalLink>;
     },
     table: ({ children }) => <div className="overflow-x-auto"><table>{children}</table></div>,
+    pre: ({ children, node }) => <CodeBlock raw={node ? plainText(node) : ""}>{children}</CodeBlock>,
   };
-  return <div className="min-w-0 wrap-anywhere [&_a]:text-action [&_a]:underline [&_blockquote]:border-s [&_blockquote]:border-divider
-    [&_blockquote]:ps-3 [&_li]:ms-5 [&_ol]:list-decimal [&_p+p]:mt-2 [&_pre]:my-2 [&_pre]:overflow-x-auto
-    [&_pre]:rounded-control [&_pre]:bg-canvas [&_pre]:p-3 [&_table]:my-2 [&_td]:border [&_td]:border-divider [&_td]:p-2
+  return <div className="min-w-0 wrap-anywhere [&_a]:text-action [&_a]:underline [&_blockquote]:border-s-2 [&_blockquote]:border-border-strong
+    [&_blockquote]:ps-3 [&_blockquote]:text-muted [&_code]:font-mono [&_li]:ms-5 [&_ol]:list-decimal [&_p+p]:mt-2
+    [&_table]:my-2 [&_td]:border [&_td]:border-divider [&_td]:p-2
     [&_th]:border [&_th]:border-divider [&_th]:p-2 [&_ul]:list-disc">
     <ReactMarkdown skipHtml disallowedElements={["sup", "section"]} remarkPlugins={[remarkGfm, () => (tree: MarkdownNode) => literalFootnotes(tree, normalized)]} rehypePlugins={[
       () => (tree: { children: MarkdownElement["children"] }) => restrictMentionLinks(tree, normalized),
