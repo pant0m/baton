@@ -1,5 +1,5 @@
 import { onlineManager } from "@tanstack/react-query";
-import { setCurrentWorkspace, type Workspace } from "@baton/core";
+import { setCurrentWorkspace, workKeys, type Workspace } from "@baton/core";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { expect, test, vi } from "vitest";
@@ -38,10 +38,11 @@ const skill = {
 const otherSkill = { ...skill, id: "other-skill", name: "Release notes" };
 const thirdSkill = { ...skill, id: "third-skill", name: "Style guide" };
 
-function mountAgents(children: ReactNode, respond?: (path: string, method: string) => Response | Promise<Response> | undefined,
+function mountAgents(children: ReactNode,
+  respond?: (path: string, method: string, search: URLSearchParams) => Response | Promise<Response> | undefined,
   { role = "owner", runtimes = [runtime, offlineRuntime] }: { role?: Workspace["role"]; runtimes?: typeof runtime[] } = {}) {
-  return mountSettings(children, (path, method) => {
-    const response = respond?.(path, method);
+  return mountSettings(children, (path, method, _body, search) => {
+    const response = respond?.(path, method, search);
     if (response) return response;
     if (method !== "GET") return failure("unexpected", 500);
     switch (path) {
@@ -377,4 +378,136 @@ test("a skill binding waiting for dispatch cannot cross an offline workspace swi
     setCurrentWorkspace(workspace.slug, workspace.id);
     onlineManager.setOnline(true);
   }
+});
+
+const modelsPath = `/api/runtimes/${runtime.id}/models`;
+const models = {
+  default_model: "anthropic/opus",
+  models: [
+    { id: "anthropic/opus", provider: "anthropic", model_id: "opus", name: "Claude Opus" },
+    { id: "anthropic/haiku", provider: "anthropic", model_id: "haiku", name: "Claude Haiku" },
+    { id: "openai/gpt", provider: "openai", model_id: "gpt", name: "GPT" },
+  ],
+};
+
+function modelInput() {
+  return screen.getByRole("combobox", { name: t("agentModel") });
+}
+
+function openModels() {
+  const input = modelInput();
+  fireEvent.click(input);
+  return within(screen.getByRole("listbox", { name: t("agentModelList") }));
+}
+
+test("the model combobox suggests runtime models by provider and keeps Enter and Escape inside the list", async () => {
+  const { writes } = mountAgents(<AgentsPage />, (path, method) => {
+    if (path === modelsPath) return Response.json(models);
+    if (path === agentsPath && method === "POST") return Response.json(agent);
+  });
+  await screen.findByText(agent.name);
+  click(t("agentCreate"));
+  expect(screen.getByLabelText(t("agentRuntime"))).toHaveProperty("value", runtime.id);
+  const input = modelInput();
+  expect(input.getAttribute("aria-expanded")).toBe("false");
+  expect(input.getAttribute("aria-controls")).toBeNull();
+
+  const list = openModels();
+  expect(input.getAttribute("aria-expanded")).toBe("true");
+  expect(input.getAttribute("aria-controls")).toBe(screen.getByRole("listbox").id);
+  const opus = await list.findByRole("option", { name: /Claude Opus/u });
+  const fallback = list.getByRole("option", { name: format(t("agentModelDefaultNamed"), { model: "anthropic/opus" }) });
+  const haiku = within(list.getByRole("group", { name: "anthropic" })).getByRole("option", { name: /Claude Haiku/u });
+  expect(within(list.getByRole("group", { name: "openai" })).getByRole("option", { name: /GPT/u })).toBeTruthy();
+  expect(input.getAttribute("aria-activedescendant")).toBe(fallback.id);
+  fireEvent.keyDown(input, { key: "ArrowDown" });
+  expect(input.getAttribute("aria-activedescendant")).toBe(opus.id);
+  expect(opus.getAttribute("aria-selected")).toBe("true");
+  fireEvent.keyDown(input, { key: "ArrowDown" });
+  fireEvent.keyDown(input, { key: "ArrowUp" });
+  fireEvent.keyDown(input, { key: "ArrowDown" });
+  expect(input.getAttribute("aria-activedescendant")).toBe(haiku.id);
+  expect(fireEvent.keyDown(input, { key: "Enter", isComposing: true })).toBe(true);
+  expect(fireEvent.keyDown(input, { key: "Enter" })).toBe(false);
+  expect(input).toHaveProperty("value", "anthropic/haiku");
+  expect(input.getAttribute("aria-expanded")).toBe("false");
+  expect(screen.queryByRole("listbox")).toBeNull();
+
+  fireEvent.change(input, { target: { value: "gp" } });
+  let filtered = within(screen.getByRole("listbox"));
+  expect(filtered.queryByRole("option", { name: /Claude/u })).toBeNull();
+  expect(filtered.queryByRole("group", { name: "anthropic" })).toBeNull();
+  expect(filtered.getByRole("option", { name: /GPT/u })).toBeTruthy();
+  expect(filtered.getByRole("option", { name: format(t("agentModelCustom"), { model: "gp" }) })).toBeTruthy();
+  fireEvent.change(input, { target: { value: "GPT" } });
+  filtered = within(screen.getByRole("listbox"));
+  expect(filtered.queryByRole("option", { name: format(t("agentModelCustom"), { model: "GPT" }) })).toBeNull();
+
+  expect(fireEvent.keyDown(input, { key: "Escape" })).toBe(false);
+  expect(screen.queryByRole("listbox")).toBeNull();
+  expect(screen.getByRole("dialog", { name: t("agentCreate") })).toBeTruthy();
+  expect(fireEvent.keyDown(input, { key: "Escape" })).toBe(true);
+
+  fireEvent.change(input, { target: { value: " my/custom " } });
+  fireEvent.click(within(screen.getByRole("listbox")).getByRole("option", { name: format(t("agentModelCustom"), { model: "my/custom" }) }));
+  expect(input).toHaveProperty("value", "my/custom");
+  expect(screen.getByText(t("agentModelUnlisted"))).toBeTruthy();
+  fireEvent.click(openModels().getByRole("option", { name: format(t("agentModelDefaultNamed"), { model: "anthropic/opus" }) }));
+  expect(input).toHaveProperty("value", "");
+  fireEvent.click(openModels().getByRole("option", { name: /Claude Opus/u }));
+  expect(input).toHaveProperty("value", "anthropic/opus");
+
+  fill(t("agentName"), "Modeled");
+  click(t("save"));
+  await waitFor(() => expect(writes).toHaveLength(1));
+  expect(writes[0]?.body).toMatchObject({ runtime_id: runtime.id, model: "anthropic/opus" });
+});
+
+test("the model refresh button forces a probe and doubles as retry after a failed load", async () => {
+  const { fetch } = mountAgents(<AgentsPage />, (path, _method, search) => {
+    if (path !== modelsPath) return;
+    if (search.get("refresh") !== "true") return failure("daemon_rpc_failed", 502);
+    return Response.json({ ...models, models: [...models.models, { id: "openai/new", provider: "openai", model_id: "new", name: "Newest" }] });
+  });
+  await screen.findByText(agent.name);
+  click(t("agentCreate"));
+  expect(await screen.findByText(t("agentModelLoadFailed"))).toBeTruthy();
+  const refresh = screen.getByRole("button", { name: t("agentModelRefresh") });
+  await waitFor(() => expect(refresh).toHaveProperty("disabled", false));
+  fireEvent.click(refresh);
+  expect(await screen.findByText(t("agentModelHint"))).toBeTruthy();
+  expect(fetch.mock.calls.map(([url]) => String(url)).filter(url => url.includes("/models")))
+    .toEqual([`https://baton.test${modelsPath}`, `https://baton.test${modelsPath}?refresh=true`]);
+  expect(openModels().getByRole("option", { name: /Newest/u })).toBeTruthy();
+});
+
+test("an online runtime without models says so, and switching runtime keeps the typed model", async () => {
+  mountAgents(<AgentsPage />, path => {
+    if (path === modelsPath) return Response.json({ models: [] });
+  }, { runtimes: [offlineRuntime, runtime] });
+  await screen.findByText(agent.name);
+  click(t("agentCreate"));
+  expect(screen.getByLabelText(t("agentRuntime"))).toHaveProperty("value", runtime.id);
+  const list = openModels();
+  expect(await screen.findByText(t("agentModelEmpty"))).toBeTruthy();
+  expect(list.getByRole("option", { name: t("agentModelDefaultOption") })).toBeTruthy();
+  fireEvent.change(modelInput(), { target: { value: "local/model" } });
+  fill(t("agentRuntime"), offlineRuntime.id);
+  expect(modelInput()).toHaveProperty("value", "local/model");
+  expect(screen.getByText(t("agentModelOfflineHint"))).toBeTruthy();
+  fill(t("agentRuntime"), "");
+  expect(screen.getByLabelText(t("agentRuntime"))).toHaveProperty("value", "");
+  expect(modelInput()).toHaveProperty("value", "local/model");
+});
+
+test("editing an unbound agent keeps it unbound even when a runtime is online", async () => {
+  const { client } = mountAgents(<AgentDetailPage id={agent.id} />, path => {
+    if (path === agentPath) return Response.json({ ...agent, runtime_id: null });
+  });
+  await screen.findByRole("heading", { name: agent.name });
+  await waitFor(() => expect(client.getQueryData(workKeys.runtimes(workspace.id))).toBeTruthy());
+  click(t("agentEdit"));
+  const runtimeSelect = screen.getByLabelText(t("agentRuntime"));
+  expect(runtimeSelect).toHaveProperty("value", "");
+  expect(within(runtimeSelect).getByRole("option", { selected: true }).textContent).toBe(t("agentNoRuntime"));
 });

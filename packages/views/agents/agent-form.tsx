@@ -13,6 +13,7 @@ import { runtimeStatusLabel } from "../runtimes/runtime-display";
 import { LoadFeedback } from "../settings/settings-controls";
 import { thinkingLabels, thinkingLevels } from "./agent-display";
 import { AgentEnvFields, type EnvRow } from "./agent-env-fields";
+import { AgentModelField } from "./agent-model-field";
 
 const encoder = new TextEncoder();
 const maxArgs = 32;
@@ -35,7 +36,11 @@ export function AgentForm({ agent: initialAgent, runtimes, draft, draftRuntimeId
   const [name, setName] = useState(agent?.name ?? draft?.name ?? "");
   const [description, setDescription] = useState(agent?.description ?? draft?.description ?? "");
   const [instructions, setInstructions] = useState(agent?.instructions ?? draft?.instructions ?? "");
-  const [runtimeId, setRuntimeId] = useState(agent?.runtimeId ?? draftRuntimeId ?? "");
+  // Initial state only: a new agent starts on the first online runtime, while editing keeps the saved binding,
+  // including "unbound", and a later choice by the user is never overwritten.
+  const [runtimeId, setRuntimeId] = useState(() => agent
+    ? agent.runtimeId ?? ""
+    : draftRuntimeId ?? runtimes.find(runtime => runtime.online)?.id ?? "");
   const [model, setModel] = useState(agent?.model ?? "");
   const [thinking, setThinking] = useState(agent?.thinkingLevel ?? "");
   const [concurrency, setConcurrency] = useState(String(agent?.maxConcurrency ?? 6));
@@ -134,7 +139,7 @@ export function AgentForm({ agent: initialAgent, runtimes, draft, draftRuntimeId
         name: trimmedName,
         description,
         instructions,
-        model,
+        model: model.trim(),
         runtimeId: runtimeId || null,
         maxConcurrency,
         ...(thinkingLevel !== undefined && { thinkingLevel }),
@@ -241,9 +246,8 @@ export function AgentForm({ agent: initialAgent, runtimes, draft, draftRuntimeId
                 </option>)}
               </Select>}
             </Field>
-            <Field label={t("agentModel")} hint={t("agentModelHint")}>
-              {control => <Input {...control} value={model} onChange={event => setModel(event.target.value)} />}
-            </Field>
+            <AgentModelField workspaceId={workspaceId} runtime={runtimes.find(runtime => runtime.id === runtimeId)}
+              value={model} onChange={setModel} />
             <Field label={t("agentThinking")}>
               {control => <Select {...control} value={thinking} onChange={event => setThinking(event.target.value)}>
                 {thinking === "unknown" && <option value="unknown">{t("agentThinkingUnknown")}</option>}
