@@ -3,6 +3,7 @@ package handler_test
 import (
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"testing"
 	"time"
 
@@ -20,7 +21,7 @@ func TestCommentResponseShape(t *testing.T) {
 	member := issueFixture{editor}
 	f.server.Clock.Advance(time.Second)
 	body := fmt.Sprintf(" /NOTE [@Me](mention://member/%s)", user)
-	root := member.write(t, "POST", "/"+identifier+"/comments", fmt.Sprintf(`{"body":%s,"attachment_ids":[]}`, jsonString(body)), 201)
+	root := member.createComment(t, "/"+identifier+"/comments", fmt.Sprintf(`{"body":%s,"attachment_ids":[]}`, jsonString(body)))
 	var rootID uuid.UUID
 	if err := json.Unmarshal(root["id"], &rootID); err != nil || rootID == uuid.Nil {
 		t.Fatalf("comment id = %s, %v", root["id"], err)
@@ -48,7 +49,7 @@ func TestCommentResponseShape(t *testing.T) {
 		t.Fatalf("comment list = %v, %v", list, err)
 	}
 	issueField(t, rows[0], "id", string(root["id"]))
-	reply := f.write(t, "POST", path+"/comments", fmt.Sprintf(`{"body":"Reply","reply_to_id":"%s"}`, rootID), 201)
+	reply := f.createComment(t, path+"/comments", fmt.Sprintf(`{"body":"Reply","reply_to_id":"%s"}`, rootID))
 	issueField(t, reply, "root_id", string(root["id"]))
 	issueField(t, reply, "reply_to_id", string(root["id"]))
 	resp, response := workspaceResourceRequest(t, f.client, f.server, f.ws, f.csrf, "DELETE", "/api/comments/"+rootID.String(), "")
@@ -75,7 +76,7 @@ func TestCommentResponseShape(t *testing.T) {
 func TestCommentWriteWithoutCSRFIs403(t *testing.T) {
 	f := newIssueFixture(t)
 	path, _ := f.create(t, `{"title":"Issue"}`)
-	root := f.write(t, "POST", path+"/comments", `{"body":"Root"}`, 201)
+	root := f.createComment(t, path+"/comments", `{"body":"Root"}`)
 	var id string
 	if err := json.Unmarshal(root["id"], &id); err != nil {
 		t.Fatal(err)
@@ -95,7 +96,7 @@ func TestCommentWriteWithoutCSRFIs403(t *testing.T) {
 func TestCommentWriteErrors(t *testing.T) {
 	f := newIssueFixture(t)
 	path, _ := f.create(t, `{"title":"Issue"}`)
-	root := f.write(t, "POST", path+"/comments", `{"body":"Current"}`, 201)
+	root := f.createComment(t, path+"/comments", `{"body":"Current"}`)
 	var id string
 	if err := json.Unmarshal(root["id"], &id); err != nil {
 		t.Fatal(err)
@@ -114,7 +115,7 @@ func TestCommentWriteErrors(t *testing.T) {
 	issueField(t, failure.Error.Current, "body", `"Current"`)
 	issueField(t, failure.Error.Current, "revision", "1")
 	resp, body = f.request(t, "POST", path+"/comments", fmt.Sprintf(`{"body":"New","attachment_ids":["%s"]}`, uuid.New()))
-	assertStatusError(t, resp, body, 400, "validation", "attachment_ids")
+	assertStatusError(t, resp, body, 400, "validation_error", "attachment_ids")
 	resp, body = workspaceResourceRequest(t, f.client, f.server, f.ws, f.csrf, "DELETE", "/api/comments/not-a-uuid", "")
 	assertStatusError(t, resp, body, 400, "validation", "id")
 	resp, body = workspaceResourceRequest(t, f.client, f.server, f.otherWorkspace(t), f.csrf, "DELETE", comment, "")
@@ -125,14 +126,14 @@ func TestCommentCreateRejectsMalformedReplyID(t *testing.T) {
 	f := newIssueFixture(t)
 	path, _ := f.create(t, `{"title":"Issue"}`)
 	resp, body := f.request(t, "POST", path+"/comments", `{"body":"Reply","reply_to_id":"not-a-uuid"}`)
-	assertStatusError(t, resp, body, 400, "validation", "reply_to_id")
+	assertStatusError(t, resp, body, 400, "validation_error", "reply_to_id")
 }
 
 func TestCommentAuthorizationAndReplyErrors(t *testing.T) {
 	f := newIssueFixture(t)
 	path, _ := f.create(t, `{"title":"Issue"}`)
 	other, _ := f.create(t, `{"title":"Other issue"}`)
-	root := f.write(t, "POST", path+"/comments", `{"body":"Root"}`, 201)
+	root := f.createComment(t, path+"/comments", `{"body":"Root"}`)
 	var id string
 	if err := json.Unmarshal(root["id"], &id); err != nil {
 		t.Fatal(err)
@@ -157,7 +158,7 @@ func TestCommentAuthorizationAndReplyErrors(t *testing.T) {
 		assertStatusError(t, resp, body, 404, "not_found", "")
 	})
 	t.Run("placeholder", func(t *testing.T) {
-		f.write(t, "POST", path+"/comments", reply, 201)
+		f.createComment(t, path+"/comments", reply)
 		resp, body := workspaceResourceRequest(t, f.client, f.server, f.ws, f.csrf, "DELETE", comment, "")
 		if resp.StatusCode != 204 {
 			t.Fatalf("delete root = %d %s", resp.StatusCode, body)
@@ -176,7 +177,7 @@ func TestCommentMemberMentionValidationHidesWorkspaceMembership(t *testing.T) {
 	var responses []string
 	for _, id := range []uuid.UUID{outsider, uuid.New()} {
 		resp, body := f.request(t, "POST", path+"/comments", fmt.Sprintf(`{"body":"[@Member](mention://member/%s)"}`, id))
-		assertStatusError(t, resp, body, 400, "validation", "body")
+		assertStatusError(t, resp, body, 400, "validation_error", "body")
 		responses = append(responses, body)
 	}
 	if responses[0] != responses[1] {
@@ -189,7 +190,7 @@ func TestCommentEditValidatesNewMentionKindWithStoredID(t *testing.T) {
 	path, _ := f.create(t, `{"title":"Issue"}`)
 	id := path[1:]
 	issueLink := fmt.Sprintf("[Issue](mention://issue/%s)", id)
-	root := f.write(t, "POST", path+"/comments", fmt.Sprintf(`{"body":%s}`, jsonString(issueLink)), 201)
+	root := f.createComment(t, path+"/comments", fmt.Sprintf(`{"body":%s}`, jsonString(issueLink)))
 	issueField(t, root, "mentions", fmt.Sprintf(`[{"type":"issue","id":"%s"}]`, id))
 	var commentID string
 	if err := json.Unmarshal(root["id"], &commentID); err != nil {
@@ -225,9 +226,24 @@ func TestHTMLCommentMentionsAreIgnoredOnWrite(t *testing.T) {
 	target := uuid.New()
 	hidden := fmt.Sprintf("<!-- [@Agent](mention://agent/%s)\n\n[@Member](mention://member/%s) -->", target, target)
 	visible := fmt.Sprintf("[Issue](mention://issue/%s)", path[1:])
-	row := f.write(t, "POST", path+"/comments", fmt.Sprintf(`{"body":%s}`, jsonString(hidden+"\n"+visible)), 201)
+	row := f.createComment(t, path+"/comments", fmt.Sprintf(`{"body":%s}`, jsonString(hidden+"\n"+visible)))
 	want := fmt.Sprintf(`[{"type":"issue","id":%q}]`, path[1:])
 	issueField(t, row, "mentions", want)
 	list := f.write(t, "GET", path+"/comments", "", 200)
 	issueField(t, attachmentRows(t, list["comments"])[0], "mentions", want)
+}
+
+func (f issueFixture) createComment(t *testing.T, path, input string) map[string]json.RawMessage {
+	t.Helper()
+	resp, body := f.request(t, "POST", path, input)
+	return commentFromEnvelope(t, projectFields(t, resp, body, http.StatusCreated))
+}
+
+func commentFromEnvelope(t *testing.T, data map[string]json.RawMessage) map[string]json.RawMessage {
+	t.Helper()
+	var row map[string]json.RawMessage
+	if err := json.Unmarshal(data["comment"], &row); err != nil || row == nil || len(data) != 3 {
+		t.Fatalf("invalid comment envelope: %v (%v)", data, err)
+	}
+	return row
 }

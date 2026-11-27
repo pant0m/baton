@@ -1,0 +1,325 @@
+package handler
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/url"
+	"strconv"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
+
+	"baton/server/internal/middleware"
+	"baton/server/internal/service"
+	db "baton/server/pkg/db/generated"
+)
+
+type chatResponse struct {
+	db.Chat
+	PendingDraftRecovery json.RawMessage `json:"pending_draft_recovery"`
+}
+
+func toChatResponse(row db.Chat) chatResponse {
+	return chatResponse{row, row.PendingDraftRecovery}
+}
+
+type chatEnvelope struct {
+	Chat chatResponse `json:"chat"`
+}
+
+type chatMessageResponse struct {
+	db.ChatMessage
+	// Hide the client's idempotency key from the response.
+	ClientOpID struct{} `json:"client_op_id,omitzero"`
+}
+
+func (h *Handler) chatRoutes(scoped chi.Router) {
+	scoped.Get("/api/chats", h.listChats)
+	scoped.Post("/api/chats", h.createChat)
+	scoped.Get("/api/chats/{id}", h.getChat)
+	scoped.Patch("/api/chats/{id}", h.updateChat)
+	scoped.Delete("/api/chats/{id}", h.deleteChat)
+	scoped.Post("/api/chats/{id}/messages", h.sendChatMessage)
+	scoped.Get("/api/chats/{id}/runs/{run_id}/events", h.listChatRunEvents)
+	scoped.Post("/api/chats/{id}/runs/{run_id}/stop", h.stopChatRun)
+	scoped.Post("/api/chats/{id}/draft-recovery/ack", h.ackChatDraftRecovery)
+	scoped.Post("/api/chats/{id}/archive", h.setChatArchived(h.chats.Archive))
+	scoped.Post("/api/chats/{id}/restore", h.setChatArchived(h.chats.Restore))
+}
+
+func chatScope(r *http.Request) (workspaceID, userID uuid.UUID) {
+	ws, _, _ := middleware.WorkspaceFrom(r.Context())
+	user, _ := middleware.UserFrom(r.Context())
+	return ws.ID, user.ID
+}
+
+func chatPageLimit(w http.ResponseWriter, values url.Values) (int32, bool) {
+	if values.Get("limit") == "" {
+		return 0, true
+	}
+	limit, err := strconv.ParseInt(values.Get("limit"), 10, 32)
+	if err != nil || limit < 1 || limit > 200 {
+		writeCollaborationValidation(w, "limit", "expected a limit from 1 to 200")
+		return 0, false
+	}
+	return int32(limit), true
+}
+
+func (h *Handler) listChats(w http.ResponseWriter, r *http.Request) {
+	values, ok := readCollaborationQuery(w, r, "include_archived", "limit", "cursor")
+	if !ok {
+		return
+	}
+	includeArchived, ok := readIncludeArchived(w, values)
+	if !ok {
+		return
+	}
+	limit, ok := chatPageLimit(w, values)
+	if !ok {
+		return
+	}
+	ws, owner := chatScope(r)
+	rows, next, err := h.chats.List(r.Context(), ws, owner, service.ChatListInput{
+		IncludeArchived: includeArchived, Limit: limit, Cursor: values.Get("cursor"),
+	})
+	if err != nil {
+		h.collaborationError(w, "list chats", err)
+		return
+	}
+	chats := make([]chatResponse, 0, len(rows))
+	for _, row := range rows {
+		chats = append(chats, toChatResponse(row))
+	}
+	writeJSON(w, http.StatusOK, struct {
+		Chats      []chatResponse `json:"chats"`
+		NextCursor *string        `json:"next_cursor"`
+	}{chats, next})
+}
+
+func (h *Handler) createChat(w http.ResponseWriter, r *http.Request) {
+	var data struct {
+		AgentID uuid.UUID `json:"agent_id"`
+		Title   string    `json:"title"`
+	}
+	if !h.readCollaborationJSON(w, r, &data, 64<<10) {
+		return
+	}
+	ws, owner := chatScope(r)
+	row, err := h.chats.Create(r.Context(), ws, owner, service.CreateChatInput(data))
+	if err != nil {
+		h.collaborationError(w, "create chat", err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, chatEnvelope{toChatResponse(row)})
+}
+
+func (h *Handler) getChat(w http.ResponseWriter, r *http.Request) {
+	id, ok := readResourceID(w, r, "id")
+	if !ok {
+		return
+	}
+	values, ok := readCollaborationQuery(w, r, "limit", "before_turn_seq")
+	if !ok {
+		return
+	}
+	limit, ok := chatPageLimit(w, values)
+	if !ok {
+		return
+	}
+	in := service.ChatGetInput{Limit: limit}
+	if raw := values.Get("before_turn_seq"); raw != "" {
+		before, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || before < 1 {
+			writeCollaborationValidation(w, "before_turn_seq", "expected a positive turn sequence")
+			return
+		}
+		in.BeforeTurnSeq = &before
+	}
+	ws, owner := chatScope(r)
+	out, err := h.chats.Get(r.Context(), ws, owner, id, in)
+	if err != nil {
+		h.collaborationError(w, "get chat", err)
+		return
+	}
+	messages := make([]chatMessageResponse, 0, len(out.Messages))
+	for _, row := range out.Messages {
+		messages = append(messages, chatMessageResponse{ChatMessage: row})
+	}
+	writeJSON(w, http.StatusOK, struct {
+		Chat                 chatResponse               `json:"chat"`
+		Messages             []chatMessageResponse      `json:"messages"`
+		ActiveRun            *runResponse               `json:"active_run"`
+		QueuedRuns           []runResponse              `json:"queued_runs"`
+		PendingDraftRecovery *service.ChatDraftRecovery `json:"pending_draft_recovery"`
+	}{toChatResponse(out.Chat), messages, optionalRunResponse(out.ActiveRun), toRunResponses(out.QueuedRuns), out.PendingDraftRecovery})
+}
+
+func (h *Handler) updateChat(w http.ResponseWriter, r *http.Request) {
+	id, ok := readResourceID(w, r, "id")
+	if !ok {
+		return
+	}
+	var data struct {
+		Title *string `json:"title"`
+	}
+	if !h.readCollaborationJSON(w, r, &data, 64<<10) {
+		return
+	}
+	if data.Title == nil {
+		writeCollaborationValidation(w, "title", "expected a title")
+		return
+	}
+	ws, owner := chatScope(r)
+	row, err := h.chats.UpdateTitle(r.Context(), ws, owner, id, *data.Title)
+	if err != nil {
+		h.collaborationError(w, "update chat", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, chatEnvelope{toChatResponse(row)})
+}
+
+func (h *Handler) deleteChat(w http.ResponseWriter, r *http.Request) {
+	id, ok := readResourceID(w, r, "id")
+	if !ok {
+		return
+	}
+	ws, owner := chatScope(r)
+	if err := h.chats.Delete(r.Context(), ws, owner, id); err != nil {
+		h.collaborationError(w, "delete chat", err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *Handler) sendChatMessage(w http.ResponseWriter, r *http.Request) {
+	id, ok := readResourceID(w, r, "id")
+	if !ok {
+		return
+	}
+	var data struct {
+		Body        string     `json:"body"`
+		ClientOpID  *string    `json:"client_op_id"`
+		BusyAction  *string    `json:"busy_action"`
+		TargetRunID *uuid.UUID `json:"target_run_id"`
+	}
+	if !h.readCollaborationJSON(w, r, &data, 2<<20) {
+		return
+	}
+	in := service.SendChatMessageInput{Body: data.Body, TargetRunID: data.TargetRunID}
+	if data.ClientOpID != nil {
+		if *data.ClientOpID == "" {
+			writeCollaborationValidation(w, "client_op_id", "expected a nonempty string")
+			return
+		}
+		in.ClientOpID = *data.ClientOpID
+	}
+	if data.BusyAction != nil {
+		if *data.BusyAction == "" {
+			writeCollaborationValidation(w, "busy_action", "expected steer or queue")
+			return
+		}
+		in.BusyAction = *data.BusyAction
+	}
+	ws, owner := chatScope(r)
+	out, err := h.chats.SendMessage(r.Context(), ws, owner, id, in)
+	if err != nil {
+		h.collaborationError(w, "send chat message", err)
+		return
+	}
+	status := http.StatusCreated
+	if out.Replayed {
+		status = http.StatusOK
+	}
+	var input *runInputResponse
+	if out.RunInput != nil {
+		input = new(toRunInputResponse(*out.RunInput))
+	}
+	writeJSON(w, status, struct {
+		Message  chatMessageResponse `json:"message"`
+		Run      *runResponse        `json:"run"`
+		RunInput *runInputResponse   `json:"run_input"`
+	}{chatMessageResponse{ChatMessage: out.Message}, optionalRunResponse(out.Run), input})
+}
+
+func (h *Handler) listChatRunEvents(w http.ResponseWriter, r *http.Request) {
+	id, ok := readResourceID(w, r, "id")
+	if !ok {
+		return
+	}
+	runID, ok := readResourceID(w, r, "run_id")
+	if !ok {
+		return
+	}
+	after, limit, ok := readRunEventQuery(w, r, writeCollaborationValidation)
+	if !ok {
+		return
+	}
+	ws, owner := chatScope(r)
+	page, err := h.chats.ListRunEvents(r.Context(), ws, owner, id, runID, after, limit)
+	if err != nil {
+		h.collaborationError(w, "list chat run events", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, page)
+}
+
+func (h *Handler) stopChatRun(w http.ResponseWriter, r *http.Request) {
+	id, ok := readResourceID(w, r, "id")
+	if !ok {
+		return
+	}
+	runID, ok := readResourceID(w, r, "run_id")
+	if !ok {
+		return
+	}
+	ws, owner := chatScope(r)
+	out, err := h.chats.StopRun(r.Context(), ws, owner, id, runID)
+	if err != nil {
+		h.collaborationError(w, "stop chat run", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, struct {
+		Run           runResponse `json:"run"`
+		RestoredDraft *string     `json:"restored_draft"`
+	}{toRunResponse(out.Run), out.RestoredDraft})
+}
+
+func (h *Handler) ackChatDraftRecovery(w http.ResponseWriter, r *http.Request) {
+	id, ok := readResourceID(w, r, "id")
+	if !ok {
+		return
+	}
+	var data struct {
+		RunID uuid.UUID `json:"run_id"`
+	}
+	if !h.readCollaborationJSON(w, r, &data, 64<<10) {
+		return
+	}
+	if data.RunID == uuid.Nil {
+		writeCollaborationValidation(w, "run_id", "expected a run ID")
+		return
+	}
+	ws, owner := chatScope(r)
+	if err := h.chats.AckDraftRecovery(r.Context(), ws, owner, id, data.RunID); err != nil {
+		h.collaborationError(w, "acknowledge chat draft recovery", err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *Handler) setChatArchived(change func(context.Context, uuid.UUID, uuid.UUID, uuid.UUID) (db.Chat, error)) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		id, ok := readResourceID(w, r, "id")
+		if !ok {
+			return
+		}
+		ws, owner := chatScope(r)
+		row, err := change(r.Context(), ws, owner, id)
+		if err != nil {
+			h.collaborationError(w, "set chat archive status", err)
+			return
+		}
+		writeJSON(w, http.StatusOK, chatEnvelope{toChatResponse(row)})
+	}
+}

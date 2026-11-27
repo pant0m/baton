@@ -307,7 +307,7 @@ func TestBindToCommentOnCreate(t *testing.T) {
 	f.write(t, "PATCH", path, fmt.Sprintf(`{"revision":1,"description_attachment_ids":["%s"]}`, description), 200)
 	f.server.Clock.Advance(time.Second)
 	id := uploadAttachment(t, f.projectFixture, "comment.txt", []byte("contents"))
-	comment := f.write(t, "POST", path+"/comments", fmt.Sprintf(`{"body":"Comment","attachment_ids":["%s"]}`, id), 201)
+	comment := f.createComment(t, path+"/comments", fmt.Sprintf(`{"body":"Comment","attachment_ids":["%s"]}`, id))
 	checkAttachmentIDs(t, comment["attachments"], id)
 	commentPath := "/api/comments/" + strings.Trim(string(comment["id"]), "\"")
 	resp, body := workspaceResourceRequest(t, f.client, f.server, f.ws, f.csrf, "PATCH", commentPath, `{"body":"Edited","revision":1}`)
@@ -444,7 +444,7 @@ func TestCannotBindSomeoneElsesOrOtherWorkspaceOrAlreadyBound(t *testing.T) {
 	foreignID := uploadAttachment(t, other, "foreign.txt", []byte("foreign"))
 	otherUploader := uploadAttachment(t, member, "theirs.txt", []byte("theirs"))
 	bound := uploadAttachment(t, f.projectFixture, "bound.txt", []byte("bound"))
-	f.write(t, "POST", path+"/comments", fmt.Sprintf(`{"body":"Comment","attachment_ids":["%s"]}`, bound), 201)
+	f.createComment(t, path+"/comments", fmt.Sprintf(`{"body":"Comment","attachment_ids":["%s"]}`, bound))
 	valid := uploadAttachment(t, f.projectFixture, "own.txt", []byte("mine"))
 	cases := [][]string{{uuid.NewString()}, {foreignID}, {otherUploader}, {bound}, {valid, valid}, {"invalid-uuid"}}
 	for _, target := range []struct {
@@ -466,7 +466,11 @@ func TestCannotBindSomeoneElsesOrOtherWorkspaceOrAlreadyBound(t *testing.T) {
 					t.Fatal(err)
 				}
 				resp, body := f.request(t, target.method, path+target.suffix, fmt.Sprintf(`{%s"%s":%s}`, target.prefix, target.field, data))
-				assertStatusError(t, resp, body, 400, "validation", target.field)
+				code := "validation"
+				if target.method == "POST" {
+					code = "validation_error"
+				}
+				assertStatusError(t, resp, body, 400, code, target.field)
 				if want == "" {
 					want = body
 				} else if want != body {
@@ -482,14 +486,14 @@ func TestCannotBindSomeoneElsesOrOtherWorkspaceOrAlreadyBound(t *testing.T) {
 	if len(comments) != 1 {
 		t.Fatalf("comments after failed binding = %v", comments)
 	}
-	f.write(t, "POST", path+"/comments", `{"body":"Comment without attachments","attachment_ids":null}`, 201)
+	f.createComment(t, path+"/comments", `{"body":"Comment without attachments","attachment_ids":null}`)
 }
 
 func TestBindFailsWhenCommentWasDeleted(t *testing.T) {
 	f := newIssueFixture(t)
 	path, _ := f.create(t, `{"title":"Issue"}`)
-	root := f.write(t, "POST", path+"/comments", `{"body":"Root"}`, 201)
-	f.write(t, "POST", path+"/comments", fmt.Sprintf(`{"body":"Reply","reply_to_id":%s}`, root["id"]), 201)
+	root := f.createComment(t, path+"/comments", `{"body":"Root"}`)
+	f.createComment(t, path+"/comments", fmt.Sprintf(`{"body":"Reply","reply_to_id":%s}`, root["id"]))
 	rootPath := "/api/comments/" + strings.Trim(string(root["id"]), "\"")
 	resp, body := workspaceResourceRequest(t, f.client, f.server, f.ws, f.csrf, "DELETE", rootPath, "")
 	if resp.StatusCode != 204 {
@@ -556,7 +560,7 @@ func TestConcurrentCommentAttachmentBinding(t *testing.T) {
 			if got.response.StatusCode == 201 {
 				successes++
 			} else {
-				assertStatusError(t, got.response, got.body, 400, "validation", "attachment_ids")
+				assertStatusError(t, got.response, got.body, 400, "validation_error", "attachment_ids")
 				rejections++
 			}
 		case <-ctx.Done():
@@ -686,7 +690,7 @@ func TestDeleteRequiresUploaderOrAdmin(t *testing.T) {
 	other.ws = f.otherWorkspace(t)
 	id := uploadAttachment(t, author, "attached.txt", []byte("contents"))
 	issuePath, _ := f.create(t, `{"title":"Issue"}`)
-	issueFixture{author}.write(t, "POST", issuePath+"/comments", fmt.Sprintf(`{"body":"Attachment","attachment_ids":["%s"]}`, id), 201)
+	issueFixture{author}.createComment(t, issuePath+"/comments", fmt.Sprintf(`{"body":"Attachment","attachment_ids":["%s"]}`, id))
 	remove := func(caller projectFixture, id string) (*http.Response, string) {
 		t.Helper()
 		return workspaceResourceRequest(t, caller.client, caller.server, caller.ws, caller.csrf, "DELETE", "/api/attachments/"+id, "")
@@ -714,10 +718,10 @@ func TestDeletingCommentOrIssueRemovesFiles(t *testing.T) {
 	f := newIssueFixture(t)
 	path, _ := f.create(t, `{"title":"Issue"}`)
 	rootFile := uploadAttachment(t, f.projectFixture, "root.txt", []byte("root"))
-	root := f.write(t, "POST", path+"/comments", fmt.Sprintf(`{"body":"Root","attachment_ids":["%s"]}`, rootFile), 201)
+	root := f.createComment(t, path+"/comments", fmt.Sprintf(`{"body":"Root","attachment_ids":["%s"]}`, rootFile))
 	f.server.Clock.Advance(time.Second)
 	replyFile := uploadAttachment(t, f.projectFixture, "reply.txt", []byte("reply"))
-	f.write(t, "POST", path+"/comments", fmt.Sprintf(`{"body":"Reply","reply_to_id":%s,"attachment_ids":["%s"]}`, root["id"], replyFile), 201)
+	f.createComment(t, path+"/comments", fmt.Sprintf(`{"body":"Reply","reply_to_id":%s,"attachment_ids":["%s"]}`, root["id"], replyFile))
 	descriptionFile := uploadAttachment(t, f.projectFixture, "description.txt", []byte("description"))
 	f.write(t, "PATCH", path, fmt.Sprintf(`{"revision":1,"description_attachment_ids":["%s"]}`, descriptionFile), 200)
 	rootPath := "/api/comments/" + strings.Trim(string(root["id"]), "\"")
@@ -776,7 +780,7 @@ func TestPendingAttachmentIsInvisible(t *testing.T) {
 	}
 	resp, body := workspaceResourceRequest(t, f.client, f.server, f.ws, f.csrf, "POST", "/api/issues"+path+"/comments",
 		fmt.Sprintf(`{"body":"Pending attachment","attachment_ids":[%q]}`, id.String()))
-	assertStatusError(t, resp, body, 400, "validation", "attachment_ids")
+	assertStatusError(t, resp, body, 400, "validation_error", "attachment_ids")
 }
 
 func TestUploadReadDeadlineCleansUp(t *testing.T) {
@@ -1001,7 +1005,7 @@ func TestDeleteAttachmentPermissionsByBinding(t *testing.T) {
 				id := uploadAttachment(t, uploader, "attachment.txt", []byte("contents"))
 				switch kind {
 				case "comment":
-					issueFixture{uploader}.write(t, "POST", path+"/comments", fmt.Sprintf(`{"body":"Comment","attachment_ids":[%q]}`, id), 201)
+					issueFixture{uploader}.createComment(t, path+"/comments", fmt.Sprintf(`{"body":"Comment","attachment_ids":[%q]}`, id))
 				case "description":
 					f.server.Clock.Advance(time.Second)
 					issueFixture{uploader}.write(t, "PATCH", path, fmt.Sprintf(`{"revision":1,"description_attachment_ids":[%q]}`, id), 200)

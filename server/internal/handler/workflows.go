@@ -273,8 +273,6 @@ func (h *Handler) writeWorkflowError(w http.ResponseWriter, action string, err e
 		writeError(w, http.StatusConflict, "default_workflow", service.ErrDefaultWorkflow.Error())
 	case errors.Is(err, service.ErrWorkflowInUse):
 		writeError(w, http.StatusConflict, "workflow_in_use", service.ErrWorkflowInUse.Error())
-	case errors.Is(err, service.ErrNotSupportedYet):
-		writeError(w, http.StatusBadRequest, "not_supported_yet", service.ErrNotSupportedYet.Error())
 	default:
 		h.internalError(w, action, err)
 	}

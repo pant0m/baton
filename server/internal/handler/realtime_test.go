@@ -499,7 +499,7 @@ func TestCommentAndActivityEvents(t *testing.T) {
 	path, issue := f.create(t, `{"title":"Issue"}`)
 	conn := openRealtime(t, f.projectFixture)
 	file := uploadAttachment(t, f.projectFixture, "example.txt", []byte("attached"))
-	root := f.write(t, "POST", path+"/comments", fmt.Sprintf(`{"body":"Root","attachment_ids":[%q]}`, file), 201)
+	root := f.createComment(t, path+"/comments", fmt.Sprintf(`{"body":"Root","attachment_ids":[%q]}`, file))
 	rootURL := "/api/comments/" + strings.Trim(string(root["id"]), `"`)
 	assertComment := func(kind string) {
 		t.Helper()
@@ -515,7 +515,7 @@ func TestCommentAndActivityEvents(t *testing.T) {
 	realtimeRequest(t, f.projectFixture, "PATCH", rootURL, `{"body":"Root","revision":1}`, 200)
 	realtimeRequest(t, f.projectFixture, "PATCH", rootURL, `{"body":"Edited","revision":1}`, 200)
 	assertComment("comment:updated")
-	reply := f.write(t, "POST", path+"/comments", fmt.Sprintf(`{"body":"Reply","reply_to_id":%s}`, root["id"]), 201)
+	reply := f.createComment(t, path+"/comments", fmt.Sprintf(`{"body":"Reply","reply_to_id":%s}`, root["id"]))
 	expectRealtime(t, conn, f.ws, "comment:created")
 	realtimeRequest(t, f.projectFixture, "DELETE", rootURL, "", 204)
 	expectPayload(t, conn, f.ws, "comment:deleted", fmt.Sprintf(`{"id":%s,"issue_id":%s,"placeholder":true}`, root["id"], issue["id"]))

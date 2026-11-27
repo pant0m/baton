@@ -218,16 +218,13 @@ func TestWorkflowEndpointsScopeAndReplace(t *testing.T) {
 	}
 }
 
-func TestWorkflowUnsupportedHandlerIs400(t *testing.T) {
+func TestWorkflowSquadHandlerRequiresID(t *testing.T) {
 	server := testutil.NewServer(t)
 	client, csrf := loginClient(t, server)
 	wsID := createStatusWorkspace(t, server, client, csrf)
 	input := `{"name":"QA","steps":[{"status_key":"todo","handler":{"type":"squad"}},{"status_key":"done"},{"status_key":"cancelled"}]}`
 	resp, body := workflowRequest(t, client, server, wsID, csrf, http.MethodPost, "", input)
-	assertStatusError(t, resp, body, http.StatusBadRequest, "not_supported_yet", "")
-	if !strings.Contains(body, `"message":"squad handlers are not supported yet"`) {
-		t.Fatalf("squad error = %s", body)
-	}
+	assertStatusError(t, resp, body, http.StatusBadRequest, "validation", "steps[0].handler_id")
 }
 
 func TestWorkflowAcceptsLongInstructions(t *testing.T) {

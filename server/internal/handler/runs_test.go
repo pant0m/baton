@@ -84,7 +84,7 @@ func TestRunRoutesAndDeletedIssueHistory(t *testing.T) {
 	stale.Generation++
 	resp, body = daemon(claimPath, stale)
 	assertStatusError(t, resp, body, 409, "stale_generation", "")
-	claimBundle := func(wantIssue json.RawMessage) protocol.RunExecutionBundle {
+	claimBundle := func(wantIssue json.RawMessage, wantMode string) protocol.RunExecutionBundle {
 		t.Helper()
 		resp, body := daemon(claimPath, claim)
 		var bundle protocol.RunExecutionBundle
@@ -95,12 +95,12 @@ func TestRunRoutesAndDeletedIssueHistory(t *testing.T) {
 		}
 		event := expectRealtime(t, conn, f.ws, service.EventRunChanged)[0]
 		sameRealtimeJSON(t, event.Payload, []byte(fmt.Sprintf(
-			`{"id":%q,"issue_id":%s,"agent_id":%q,"runtime_id":%q,"status":"claimed"}`,
-			bundle.Run.ID.String(), wantIssue, agent, runtime.ID.String())))
+			`{"id":%q,"scope":"issue","issue_id":%s,"chat_id":null,"squad_id":null,"agent_id":%q,"runtime_id":%q,"status":"claimed","steerable":false,"run_mode":%q}`,
+			bundle.Run.ID.String(), wantIssue, agent, runtime.ID.String(), wantMode)))
 		return bundle
 	}
 
-	first := claimBundle(issue["id"])
+	first := claimBundle(issue["id"], "rpc")
 	firstPath := "/api/runs/" + first.Run.ID.String()
 	daemonPath := "/api/daemon/runs/" + first.Run.ID.String()
 	resp, body = daemon(daemonPath+"/start", protocol.StartRunRequest{RuntimeID: claim.RuntimeID, Generation: claim.Generation})
@@ -151,7 +151,7 @@ func TestRunRoutesAndDeletedIssueHistory(t *testing.T) {
 	resp, body = member("POST", firstPath+"/cancel", "")
 	assertStatusError(t, resp, body, 409, "run_already_finished", "")
 
-	second := claimBundle(history["id"])
+	second := claimBundle(history["id"], "json")
 	runPath := "/api/runs/" + second.Run.ID.String()
 	resp, body = f.request(t, "GET", historyPath+"/runs?status=claimed", "")
 	page = projectFields(t, resp, body, 200)

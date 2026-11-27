@@ -62,40 +62,32 @@ func (h *Handler) listComments(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) createComment(w http.ResponseWriter, r *http.Request) {
-	var data struct {
-		Body          string           `json:"body"`
-		ReplyToID     *string          `json:"reply_to_id"`
-		AttachmentIDs *json.RawMessage `json:"attachment_ids"`
-	}
-	if _, run := middleware.RunPrincipalFrom(r.Context()); run {
-		var fields map[string]json.RawMessage
-		if !h.readCommentJSON(w, r, &fields) || !allowRunFields(w, r, fields, "body", "reply_to_id") {
-			return
-		}
-		for field, dst := range map[string]any{"body": &data.Body, "reply_to_id": &data.ReplyToID} {
-			if raw, present := fields[field]; present && json.Unmarshal(raw, dst) != nil {
-				writeValidationError(w, field, "invalid comment field")
-				return
-			}
-		}
-	} else if !h.readCommentJSON(w, r, &data) {
+	var fields map[string]json.RawMessage
+	if !h.readCollaborationJSON(w, r, &fields, 2<<20) ||
+		!allowRunFields(w, r, fields, "body", "reply_to_id", "client_op_id", "busy_actions") {
 		return
 	}
-	in := service.CreateCommentInput{Body: data.Body}
-	if data.AttachmentIDs != nil {
-		var ok bool
-		in.AttachmentIDs, ok = readAttachmentIDs(w, "attachment_ids", *data.AttachmentIDs)
-		if !ok {
+	var in service.CreateCommentInput
+	for field, dst := range map[string]any{
+		"body": &in.Body, "reply_to_id": &in.ReplyToID, "attachment_ids": &in.AttachmentIDs,
+		"client_op_id": &in.ClientOpID, "busy_actions": &in.BusyActions,
+	} {
+		if raw, present := fields[field]; present && json.Unmarshal(raw, dst) != nil {
+			message := "invalid comment field"
+			if field == "attachment_ids" {
+				message = service.AttachmentIDsError(field).Message
+			}
+			writeCollaborationValidation(w, field, message)
 			return
 		}
 	}
-	if data.ReplyToID != nil {
-		id, err := uuid.Parse(*data.ReplyToID)
-		if err != nil {
-			writeValidationError(w, "reply_to_id", "expected a UUID")
-			return
-		}
-		in.ReplyToID = &id
+	if _, supplied := fields["client_op_id"]; supplied && in.ClientOpID == "" {
+		writeCollaborationValidation(w, "client_op_id", "expected a nonempty string")
+		return
+	}
+	if _, supplied := fields["busy_actions"]; supplied && in.BusyActions == nil {
+		writeCollaborationValidation(w, "busy_actions", "expected an object")
+		return
 	}
 	actor, err := service.ActorFromContext(r.Context())
 	if err != nil {
@@ -103,12 +95,26 @@ func (h *Handler) createComment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ws, _, _ := middleware.WorkspaceFrom(r.Context())
-	row, err := h.comments.Create(r.Context(), ws.ID, chi.URLParam(r, "issue"), actor, in)
+	out, err := h.comments.CreateWithRouting(r.Context(), ws.ID, chi.URLParam(r, "issue"), actor, in)
 	if err != nil {
-		h.writeCommentError(w, "create comment", err)
+		if !writeCollaborationError(w, err) {
+			h.writeCommentError(w, "create comment", err)
+		}
 		return
 	}
-	writeJSON(w, http.StatusCreated, toCommentResponse(row))
+	status := http.StatusCreated
+	if out.Replayed {
+		status = http.StatusOK
+	}
+	runs := make([]runSummaryResponse, 0, len(out.TriggeredRuns))
+	for _, run := range out.TriggeredRuns {
+		runs = append(runs, toRunSummaryResponse(run))
+	}
+	writeJSON(w, status, struct {
+		Comment       commentResponse      `json:"comment"`
+		TriggeredRuns []runSummaryResponse `json:"triggered_runs"`
+		RunInputs     []runInputResponse   `json:"run_inputs"`
+	}{toCommentResponse(out.Comment), runs, toRunInputResponses(out.RunInputs)})
 }
 
 func (h *Handler) editComment(w http.ResponseWriter, r *http.Request) {
@@ -190,8 +196,6 @@ func (h *Handler) writeCommentError(w http.ResponseWriter, action string, err er
 		writeError(w, http.StatusForbidden, "forbidden", err.Error())
 	case errors.Is(err, service.ErrCommentDeleted):
 		writeError(w, http.StatusConflict, "comment_deleted", err.Error())
-	case errors.Is(err, service.ErrNotSupportedYet):
-		writeError(w, http.StatusBadRequest, "not_supported_yet", "agent or squad mentions are not supported yet")
 	case errors.As(err, &stale):
 		type currentComment struct {
 			Body     string `json:"body"`

@@ -18,17 +18,28 @@ import (
 	"baton/server/pkg/protocol"
 )
 
+type runSummaryResponse struct {
+	ID          uuid.UUID  `json:"id"`
+	WorkspaceID uuid.UUID  `json:"workspace_id"`
+	Scope       string     `json:"scope"`
+	IssueID     *uuid.UUID `json:"issue_id"`
+	ChatID      *uuid.UUID `json:"chat_id"`
+	SquadID     *uuid.UUID `json:"squad_id"`
+	AgentID     uuid.UUID  `json:"agent_id"`
+	RuntimeID   *uuid.UUID `json:"runtime_id"`
+	TriggerKind string     `json:"trigger_kind"`
+	Status      string     `json:"status"`
+	Attempt     int32      `json:"attempt"`
+	Steerable   bool       `json:"steerable"`
+	RunMode     string     `json:"run_mode"`
+	CreatedAt   time.Time  `json:"created_at"`
+	UpdatedAt   time.Time  `json:"updated_at"`
+}
+
 type runResponse struct {
-	ID              uuid.UUID  `json:"id"`
-	WorkspaceID     uuid.UUID  `json:"workspace_id"`
-	IssueID         uuid.UUID  `json:"issue_id"`
-	AgentID         uuid.UUID  `json:"agent_id"`
-	RuntimeID       *uuid.UUID `json:"runtime_id"`
-	TriggerKind     string     `json:"trigger_kind"`
+	runSummaryResponse
 	TriggeredByType string     `json:"triggered_by_type"`
 	TriggeredByID   uuid.UUID  `json:"triggered_by_id"`
-	Status          string     `json:"status"`
-	Attempt         int32      `json:"attempt"`
 	RetryOfRunID    *uuid.UUID `json:"retry_of_run_id"`
 	FailureKind     string     `json:"failure_kind"`
 	FailureMessage  string     `json:"failure_message"`
@@ -36,19 +47,80 @@ type runResponse struct {
 	StartedAt       *time.Time `json:"started_at"`
 	FinishedAt      *time.Time `json:"finished_at"`
 	LastHeartbeatAt *time.Time `json:"last_heartbeat_at"`
-	CreatedAt       time.Time  `json:"created_at"`
-	UpdatedAt       time.Time  `json:"updated_at"`
+}
+
+func toRunSummaryResponse(row db.Run) runSummaryResponse {
+	scope := "issue"
+	if row.ChatID.Valid {
+		scope = "chat"
+	}
+	return runSummaryResponse{
+		ID: row.ID, WorkspaceID: row.WorkspaceID, Scope: scope, IssueID: issueUUIDPointer(row.IssueID),
+		ChatID: issueUUIDPointer(row.ChatID), SquadID: issueUUIDPointer(row.SquadID), AgentID: row.AgentID,
+		RuntimeID: issueUUIDPointer(row.RuntimeID), TriggerKind: row.TriggerKind, Status: row.Status,
+		Attempt: row.Attempt, Steerable: row.Steerable, RunMode: row.RunMode, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
+	}
 }
 
 func toRunResponse(row db.Run) runResponse {
 	return runResponse{
-		ID: row.ID, WorkspaceID: row.WorkspaceID, IssueID: row.IssueID.Bytes, AgentID: row.AgentID,
-		RuntimeID: issueUUIDPointer(row.RuntimeID), TriggerKind: row.TriggerKind, TriggeredByType: row.TriggeredByType,
-		TriggeredByID: row.TriggeredByID, Status: row.Status, Attempt: row.Attempt, RetryOfRunID: issueUUIDPointer(row.RetryOfRunID),
-		FailureKind: row.FailureKind, FailureMessage: service.PublicRunFailureMessage(row.Status, row.FailureKind, row.FailureMessage), ClaimedAt: tokenTimestamp(row.ClaimedAt),
-		StartedAt: tokenTimestamp(row.StartedAt), FinishedAt: tokenTimestamp(row.FinishedAt),
-		LastHeartbeatAt: tokenTimestamp(row.LastHeartbeatAt), CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
+		runSummaryResponse: toRunSummaryResponse(row),
+		TriggeredByType:    row.TriggeredByType, TriggeredByID: row.TriggeredByID, RetryOfRunID: issueUUIDPointer(row.RetryOfRunID),
+		FailureKind: row.FailureKind, FailureMessage: service.PublicRunFailureMessage(row.Status, row.FailureKind, row.FailureMessage),
+		ClaimedAt: tokenTimestamp(row.ClaimedAt), StartedAt: tokenTimestamp(row.StartedAt), FinishedAt: tokenTimestamp(row.FinishedAt),
+		LastHeartbeatAt: tokenTimestamp(row.LastHeartbeatAt),
 	}
+}
+
+func toRunResponses(rows []db.Run) []runResponse {
+	out := make([]runResponse, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, toRunResponse(row))
+	}
+	return out
+}
+
+func optionalRunResponse(row *db.Run) *runResponse {
+	if row == nil {
+		return nil
+	}
+	return new(toRunResponse(*row))
+}
+
+type runInputResponse struct {
+	ID                  uuid.UUID  `json:"id"`
+	WorkspaceID         uuid.UUID  `json:"workspace_id"`
+	RunID               uuid.UUID  `json:"run_id"`
+	Kind                string     `json:"kind"`
+	SourceCommentID     *uuid.UUID `json:"source_comment_id"`
+	SourceChatMessageID *uuid.UUID `json:"source_chat_message_id"`
+	AuthorType          string     `json:"author_type"`
+	AuthorID            uuid.UUID  `json:"author_id"`
+	Body                string     `json:"body"`
+	Status              string     `json:"status"`
+	FailureReason       string     `json:"failure_reason"`
+	FallbackRunID       *uuid.UUID `json:"fallback_run_id"`
+	DeliveredAt         *time.Time `json:"delivered_at"`
+	CreatedAt           time.Time  `json:"created_at"`
+	UpdatedAt           time.Time  `json:"updated_at"`
+}
+
+func toRunInputResponse(row db.RunInput) runInputResponse {
+	return runInputResponse{
+		ID: row.ID, WorkspaceID: row.WorkspaceID, RunID: row.RunID, Kind: row.Kind,
+		SourceCommentID: issueUUIDPointer(row.SourceCommentID), SourceChatMessageID: issueUUIDPointer(row.SourceChatMessageID),
+		AuthorType: row.AuthorType, AuthorID: row.AuthorID, Body: row.Body, Status: row.Status, FailureReason: row.FailureReason,
+		FallbackRunID: issueUUIDPointer(row.FallbackRunID), DeliveredAt: tokenTimestamp(row.DeliveredAt),
+		CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
+	}
+}
+
+func toRunInputResponses(rows []db.RunInput) []runInputResponse {
+	out := make([]runInputResponse, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, toRunInputResponse(row))
+	}
+	return out
 }
 
 func (h *Handler) runRoutes(scoped chi.Router) {
@@ -58,14 +130,17 @@ func (h *Handler) runRoutes(scoped chi.Router) {
 	scoped.Get("/api/runs/{id}/events", h.listRunEvents)
 	scoped.Get("/api/runs/{id}/usage", h.listRunUsage)
 	scoped.Post("/api/runs/{id}/cancel", h.cancelRun)
+	scoped.Get("/api/runs/{id}/inputs", h.listRunInputs)
+	scoped.Post("/api/runs/{id}/inputs/{input_id}/fallback", h.fallbackRunInput)
 	daemon := scoped.With(middleware.RequirePAT)
 	daemon.Post("/api/daemon/runs/claim", h.claimRun)
 	daemon.Post("/api/daemon/runs/{id}/events", h.ingestRunEvents)
 	daemon.Post("/api/daemon/runs/{id}/usage", daemonRunReport(h, "report run usage", h.runs.ReportUsage))
 	daemon.Put("/api/daemon/runs/{id}/session", daemonRunReport(h, "update run session", h.runs.UpdateSession))
-	daemon.Post("/api/daemon/runs/{id}/start", daemonRunAction(h, "start run", h.runs.StartRun))
-	daemon.Post("/api/daemon/runs/{id}/heartbeat", daemonRunAction(h, "heartbeat run", h.runs.HeartbeatRun))
-	daemon.Post("/api/daemon/runs/{id}/finish", daemonRunAction(h, "finish run", h.runs.FinishRun))
+	daemon.Post("/api/daemon/runs/{id}/start", daemonRunAction(h, "start run", 64<<10, h.startDaemonRun))
+	daemon.Post("/api/daemon/runs/{id}/heartbeat", daemonRunAction(h, "heartbeat run", 64<<10, h.heartbeatDaemonRun))
+	daemon.Post("/api/daemon/runs/{id}/inputs/{input_id}/ack", h.ackRunInput)
+	daemon.Post("/api/daemon/runs/{id}/finish", daemonRunAction(h, "finish run", 512<<10, h.runs.FinishRun))
 }
 
 func (h *Handler) writeRunError(w http.ResponseWriter, action string, err error) {
@@ -124,7 +199,7 @@ func (h *Handler) claimRun(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, bundle)
 }
 
-func daemonRunAction[Request, Response any](h *Handler, action string,
+func daemonRunAction[Request, Response any](h *Handler, action string, limit int64,
 	do func(context.Context, uuid.UUID, uuid.UUID, uuid.UUID, Request) (Response, error),
 ) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -133,7 +208,7 @@ func daemonRunAction[Request, Response any](h *Handler, action string,
 			return
 		}
 		var in Request
-		if !h.readRunJSON(w, r, &in) {
+		if !h.readJSONLimit(w, r, &in, limit, func() { writeValidationError(w, "", "invalid run request") }) {
 			return
 		}
 		ws, member, _ := middleware.WorkspaceFrom(r.Context())
@@ -185,14 +260,10 @@ func (h *Handler) listRuns(w http.ResponseWriter, r *http.Request) {
 		h.writeRunError(w, "list runs", err)
 		return
 	}
-	out := make([]runResponse, 0, len(runs))
-	for _, run := range runs {
-		out = append(out, toRunResponse(run))
-	}
 	writeJSON(w, http.StatusOK, struct {
 		Runs       []runResponse `json:"runs"`
 		NextCursor *string       `json:"next_cursor"`
-	}{out, next})
+	}{toRunResponses(runs), next})
 }
 
 func readRunList(w http.ResponseWriter, r *http.Request) (service.RunListInput, bool) {
@@ -242,4 +313,88 @@ func readRunList(w http.ResponseWriter, r *http.Request) (service.RunListInput, 
 		}
 	}
 	return in, true
+}
+
+type daemonRunStartResponse struct {
+	protocol.StartRunResponse
+	Steerable bool `json:"steerable"`
+}
+
+func (h *Handler) startDaemonRun(ctx context.Context, ws, owner, id uuid.UUID, in protocol.StartRunRequest) (daemonRunStartResponse, error) {
+	out, err := h.runs.StartRun(ctx, ws, owner, id, in)
+	return daemonRunStartResponse{out, out.Steerable}, err
+}
+
+type daemonRunHeartbeatResponse struct {
+	protocol.RunHeartbeatResponse
+	PendingInputs []protocol.PendingRunInput `json:"pending_inputs"`
+}
+
+func (h *Handler) heartbeatDaemonRun(ctx context.Context, ws, owner, id uuid.UUID, in protocol.RunHeartbeatRequest) (daemonRunHeartbeatResponse, error) {
+	out, err := h.runs.HeartbeatRun(ctx, ws, owner, id, in)
+	if out.PendingInputs == nil {
+		out.PendingInputs = []protocol.PendingRunInput{}
+	}
+	return daemonRunHeartbeatResponse{out, out.PendingInputs}, err
+}
+
+func (h *Handler) listRunInputs(w http.ResponseWriter, r *http.Request) {
+	id, ok := readRunID(w, r)
+	if !ok {
+		return
+	}
+	ws, _, _ := middleware.WorkspaceFrom(r.Context())
+	rows, err := h.runs.ListInputs(r.Context(), ws.ID, id)
+	if err != nil {
+		h.collaborationError(w, "list run inputs", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, struct {
+		Inputs []runInputResponse `json:"inputs"`
+	}{toRunInputResponses(rows)})
+}
+
+func (h *Handler) fallbackRunInput(w http.ResponseWriter, r *http.Request) {
+	id, ok := readRunID(w, r)
+	if !ok {
+		return
+	}
+	inputID, ok := readResourceID(w, r, "input_id")
+	if !ok {
+		return
+	}
+	ws, _, _ := middleware.WorkspaceFrom(r.Context())
+	out, err := h.runs.FallbackFailedInput(r.Context(), ws.ID, id, inputID)
+	if err != nil {
+		h.collaborationError(w, "fallback run input", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, struct {
+		Input runInputResponse   `json:"input"`
+		Run   runSummaryResponse `json:"run"`
+	}{toRunInputResponse(out.Input), toRunSummaryResponse(out.Run)})
+}
+
+func (h *Handler) ackRunInput(w http.ResponseWriter, r *http.Request) {
+	id, ok := readRunID(w, r)
+	if !ok {
+		return
+	}
+	inputID, ok := readResourceID(w, r, "input_id")
+	if !ok {
+		return
+	}
+	var in protocol.AckRunInputRequest
+	if !h.readCollaborationJSON(w, r, &in, 64<<10) {
+		return
+	}
+	ws, member, _ := middleware.WorkspaceFrom(r.Context())
+	out, err := h.runs.AckRunInput(r.Context(), ws.ID, member.UserID, id, inputID, in)
+	if err != nil {
+		if !writeCollaborationError(w, err) {
+			h.writeRunError(w, "acknowledge run input", err)
+		}
+		return
+	}
+	writeJSON(w, http.StatusOK, out)
 }

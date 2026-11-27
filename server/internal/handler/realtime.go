@@ -18,6 +18,7 @@ import (
 	"baton/server/internal/middleware"
 	"baton/server/internal/realtime"
 	"baton/server/internal/service"
+	db "baton/server/pkg/db/generated"
 )
 
 func (h *Handler) upgradeRealtime(w http.ResponseWriter, r *http.Request) {
@@ -140,6 +141,9 @@ func (p realtimePublisher) Publish(event service.Event) {
 }
 
 func realtimePayload(event service.Event) (any, error) {
+	if event.UserID == nil && privateRealtimeEvent(event) {
+		return nil, fmt.Errorf("missing chat audience")
+	}
 	switch event.Type {
 	case service.EventIssueCreated, service.EventIssueUpdated:
 		return toIssueDetailResponse(event.Value.(service.Issue)), nil
@@ -147,10 +151,28 @@ func realtimePayload(event service.Event) (any, error) {
 		return toCommentResponse(event.Value.(service.Comment)), nil
 	case service.EventProjectCreated, service.EventProjectUpdated:
 		return toProjectResponse(event.Value.(service.Project)), nil
-	case service.EventIssueDeleted, service.EventProjectDeleted, service.EventRuntimeChanged, service.EventAgentChanged, service.EventSkillChanged, service.EventMCPChanged:
+	case service.EventIssueDeleted, service.EventProjectDeleted, service.EventRuntimeChanged, service.EventAgentChanged, service.EventSkillChanged, service.EventMCPChanged, service.EventSquadChanged, service.EventChatDeleted:
 		return map[string]uuid.UUID{"id": event.Value.(uuid.UUID)}, nil
+	case service.EventChatChanged:
+		return map[string]uuid.UUID{"id": event.Value.(db.Chat).ID}, nil
+	case service.EventChatMessageChanged:
+		row := event.Value.(db.ChatMessage)
+		return map[string]uuid.UUID{"id": row.ID, "chat_id": row.ChatID}, nil
+	case service.EventRunInputChanged:
+		row := event.Value.(service.RunInputChanged)
+		return struct {
+			runInputResponse
+			Scope   string     `json:"scope"`
+			IssueID *uuid.UUID `json:"issue_id"`
+			ChatID  *uuid.UUID `json:"chat_id"`
+		}{toRunInputResponse(row.RunInput), row.Scope, row.IssueID, row.ChatID}, nil
 	case service.EventRunEventCreated:
-		return event.Value.(service.RunEventCreated), nil
+		row := event.Value.(service.RunEventCreated)
+		return struct {
+			RunID  uuid.UUID  `json:"run_id"`
+			ChatID *uuid.UUID `json:"chat_id,omitempty"`
+			Seq    int64      `json:"seq"`
+		}{row.RunID, row.ChatID, row.Seq}, nil
 	case service.EventRunChanged:
 		return event.Value.(service.RunChanged), nil
 	case service.EventCommentDeleted:
@@ -170,5 +192,22 @@ func realtimePayload(event service.Event) (any, error) {
 		return struct{}{}, nil
 	default:
 		return nil, fmt.Errorf("unknown realtime event type %q", event.Type)
+	}
+}
+
+func privateRealtimeEvent(event service.Event) bool {
+	switch event.Type {
+	case service.EventChatChanged, service.EventChatDeleted, service.EventChatMessageChanged:
+		return true
+	case service.EventRunChanged:
+		run := event.Value.(service.RunChanged)
+		return run.Scope == "chat" || run.ChatID != nil
+	case service.EventRunEventCreated:
+		return event.Value.(service.RunEventCreated).ChatID != nil
+	case service.EventRunInputChanged:
+		input := event.Value.(service.RunInputChanged)
+		return input.Scope == "chat" || input.ChatID != nil || input.SourceChatMessageID.Valid || input.Kind == "steer_chat"
+	default:
+		return false
 	}
 }

@@ -192,8 +192,8 @@ func readIssueList(w http.ResponseWriter, r *http.Request) (service.IssueListInp
 			if !in.WithoutAssignee {
 				var ok bool
 				in.AssigneeType, value, ok = strings.Cut(value, ":")
-				if !ok || (in.AssigneeType != "member" && in.AssigneeType != "agent") {
-					writeValidationError(w, key, "expected member:<id>, agent:<id>, or none")
+				if !ok || (in.AssigneeType != "member" && in.AssigneeType != "agent" && in.AssigneeType != "squad") {
+					writeValidationError(w, key, "expected member:<id>, agent:<id>, squad:<id>, or none")
 					return service.IssueListInput{}, false
 				}
 				id = &in.AssigneeID
@@ -423,8 +423,8 @@ func (h *Handler) writeIssueError(w http.ResponseWriter, action string, err erro
 		writeError(w, http.StatusUnauthorized, "unauthorized", "unauthorized")
 	case errors.Is(err, service.ErrIssueDeleteForbidden), errors.Is(err, service.ErrRunForbidden):
 		writeError(w, http.StatusForbidden, "forbidden", err.Error())
-	case errors.Is(err, service.ErrNotSupportedYet):
-		writeError(w, http.StatusBadRequest, "not_supported_yet", "squad issue assignees are not supported yet")
+	case errors.Is(err, service.ErrWorkflowStepMoved):
+		writeError(w, http.StatusConflict, "workflow_step_moved", err.Error())
 	case errors.Is(err, service.ErrStatusNotInWorkflow):
 		writeError(w, http.StatusConflict, "status_not_in_workflow", err.Error())
 	case errors.Is(err, service.ErrStaleNeighbours):

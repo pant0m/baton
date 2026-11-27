@@ -140,15 +140,16 @@ func TestDaemonRegistrationRequiresPATAndOmitsSecret(t *testing.T) {
 	issueField(t, projectFields(t, resp, body, 200), "runtime_id", "null")
 }
 
-func TestIssueAgentAssignmentAndMemberOnlyWorkflowHandoff(t *testing.T) {
+func TestIssueAgentAssignmentAndWorkflowHandoff(t *testing.T) {
 	f := newIssueFixture(t)
 	id := createAgent(t, f.projectFixture, `{"name":"Agent"}`)
 	assignee := fmt.Sprintf(`{"type":"agent","id":"%s"}`, id)
 	project, _ := f.projectWithWorkflow(t, fmt.Sprintf(`{"name":"Agent workflow","steps":[
 		{"status_key":"todo","handler":%s},{"status_key":"in_review","handler":%s},{"status_key":"done"},{"status_key":"cancelled"}]}`, assignee, assignee))
 	path, row := f.create(t, fmt.Sprintf(`{"title":"Handoff","project_id":"%s"}`, project))
-	issueField(t, row, "assignee", "null")
-	issueField(t, f.write(t, "POST", path+"/move", `{"status_key":"in_review"}`, 200), "assignee", "null")
+	issueField(t, row, "assignee", assignee)
+	row = f.write(t, "POST", path+"/move", `{"status_key":"in_review"}`, 200)
+	issueField(t, row, "assignee", assignee)
 
 	attachmentID := uploadAttachment(t, f.projectFixture, "test.txt", []byte("test"))
 	row = f.write(t, "PATCH", path, fmt.Sprintf(`{"assignee":%s,"revision":%s,"description_attachment_ids":["%s"]}`,

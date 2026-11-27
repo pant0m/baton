@@ -40,6 +40,7 @@ type Deps struct {
 	OnRuntimeGenerationReplaced service.RuntimeGenerationReplacedHook
 	OnRunQueued                 func(workspaceID, runtimeID uuid.UUID)
 	OnRunCancelled              func(workspaceID, runtimeID, runID uuid.UUID)
+	OnRunSteer                  func(workspaceID, runtimeID, runID, inputID uuid.UUID, text string)
 	CommentHooks                service.CommentHooks
 	Storage                     storage.Storage
 	JSONReadTimeout             time.Duration
@@ -62,6 +63,8 @@ type Handler struct {
 	projects    *service.ProjectService
 	issues      *service.IssueService
 	comments    *service.CommentService
+	squads      *service.SquadService
+	chats       *service.ChatService
 	attachments *service.AttachmentService
 	pins        *service.PinService
 	runtimes    *service.RuntimeService
@@ -113,6 +116,12 @@ func New(deps Deps) *Handler {
 			deps.OnRunCancelled(wsID, runtimeID, runID)
 		}
 	}
+	runs.OnRunSteer = func(wsID, runtimeID, runID, inputID uuid.UUID, text string) {
+		deps.DaemonHub.NotifySteerRun(wsID, runtimeID, runID, inputID, text)
+		if deps.OnRunSteer != nil {
+			deps.OnRunSteer(wsID, runtimeID, runID, inputID, text)
+		}
+	}
 	issueHooks := &service.IssueDeleteHooks{
 		Attachments: attachments.OnIssueDeleted,
 		RunService:  runs,
@@ -138,6 +147,8 @@ func New(deps Deps) *Handler {
 		projects:    service.NewProjectService(deps.Pool, deps.Queries, deps.Now, projectHooks),
 		issues:      service.NewIssueService(deps.Pool, deps.Queries, deps.Now, statuses, issueHooks),
 		comments:    service.NewCommentService(deps.Pool, deps.Queries, deps.Now, commentHooks),
+		squads:      service.NewSquadService(deps.Pool, deps.Queries, deps.Now),
+		chats:       service.NewChatService(deps.Pool, deps.Queries, deps.Now, runs),
 	}
 	if deps.Realtime == nil {
 		h.deps.Realtime = realtime.NewHub()
@@ -171,7 +182,12 @@ func New(deps Deps) *Handler {
 	h.workflows.SetEventLogger(deps.Logger)
 	h.issues.SetEventLogger(deps.Logger)
 	h.attachments.SetEventLogger(deps.Logger)
+	h.comments.Runs = runs
 	h.comments.SetPublisher(publisher)
+	h.squads.Runs = runs
+	h.squads.SetPublisher(publisher)
+	h.chats.SetPublisher(publisher)
+	h.runs.SetEventLogger(deps.Logger)
 	h.attachments.SetPublisher(publisher)
 	h.pins.SetPublisher(publisher)
 	return h
@@ -216,6 +232,8 @@ func (h *Handler) Routes() http.Handler {
 	workspace := middleware.RequireWorkspace(middleware.WorkspaceDeps{Workspaces: h.workspaces, Logger: h.deps.Logger})
 	actor := router.With(middleware.RequireActor(authDeps), middleware.RequireCSRF, workspace)
 	actor.Get("/api/members", h.listMembers)
+	actor.Get("/api/squads", h.listSquads)
+	actor.Get("/api/squads/{id}", h.getSquad)
 	actor.Get("/api/agents", h.listAgents)
 	actor.Get("/api/agents/{id}", h.getAgent)
 	actor.Get("/api/issues/{issue}/attachments", h.listIssueAttachments)
@@ -225,13 +243,13 @@ func (h *Handler) Routes() http.Handler {
 	actor.Get("/api/projects", h.listProjects)
 	actor.Get("/api/projects/{id}", h.getProject)
 	actor.Get("/api/issues", h.listIssues)
-	actor.Post("/api/issues", h.createIssue)
+	actor.With(denyChatRunWrites).Post("/api/issues", h.createIssue)
 	actor.Get("/api/issues/{issue}", h.getIssue)
-	actor.Post("/api/issues/{issue}/move", h.moveIssue)
+	actor.With(denyChatRunWrites).Post("/api/issues/{issue}/move", h.moveIssue)
 	actor.Get("/api/issues/{issue}/children", h.listIssueChildren)
 	actor.Get("/api/issues/{issue}/activities", h.listIssueActivities)
 	actor.Get("/api/issues/{issue}/comments", h.listComments)
-	actor.Post("/api/issues/{issue}/comments", h.createComment)
+	actor.With(denyChatRunWrites).Post("/api/issues/{issue}/comments", h.createComment)
 	requireUser := middleware.RequireUser(authDeps)
 	authDeps.SkipSessionRenewal = true
 	router.With(middleware.RequireUser(authDeps)).Get("/api/realtime", h.upgradeRealtime)
@@ -277,6 +295,10 @@ func (h *Handler) Routes() http.Handler {
 			h.daemonRPCRoutes(scoped, writes)
 			h.mcpRoutes(scoped, writes)
 			h.runRoutes(scoped)
+			h.chatRoutes(scoped)
+			writes.Post("/api/squads", h.createSquad)
+			writes.Patch("/api/squads/{id}", h.updateSquad)
+			writes.Post("/api/squads/{id}/archive", h.archiveSquad)
 			writes.Post("/api/agents", h.createAgent)
 			writes.Patch("/api/agents/{id}", h.updateAgent)
 			writes.Post("/api/agents/{id}/archive", h.archiveAgent)
@@ -310,6 +332,16 @@ func requireWorkspaceAdmin(next http.Handler) http.Handler {
 		_, member, _ := middleware.WorkspaceFrom(r.Context())
 		if member.Role != "owner" && member.Role != "admin" {
 			writeError(w, http.StatusForbidden, "forbidden", "forbidden")
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func denyChatRunWrites(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := service.DenyChatRunPrincipal(r.Context()); err != nil {
+			writeError(w, http.StatusForbidden, "forbidden", err.Error())
 			return
 		}
 		next.ServeHTTP(w, r)

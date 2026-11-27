@@ -148,10 +148,10 @@ func TestRunTokenReadAndWriteAllowlist(t *testing.T) {
 		t.Errorf("agent move activity = %d %s", resp.StatusCode, body)
 	}
 	resp, body = f.runRequest(t, "POST", f.issuePath+"/comments", `{"body":"Worker update"}`)
-	comment := projectFields(t, resp, body, 201)
+	comment := commentFromEnvelope(t, projectFields(t, resp, body, 201))
 	issueField(t, comment, "author", actor)
 	resp, body = f.runRequest(t, "POST", f.issuePath+"/comments", fmt.Sprintf(`{"body":"Reply","reply_to_id":%s}`, comment["id"]))
-	reply := projectFields(t, resp, body, 201)
+	reply := commentFromEnvelope(t, projectFields(t, resp, body, 201))
 	issueField(t, reply, "author", actor)
 	issueField(t, reply, "reply_to_id", string(comment["id"]))
 
@@ -182,14 +182,14 @@ func TestRunTokenDeniedRoutesAndFields(t *testing.T) {
 	}
 	for method, paths := range map[string][]string{
 		"GET": {"/health", attachment, f.projectPath + "/workflow-preview", resources, "/api/pins", "/api/skills", skill,
-			"/api/mcp-servers", "/api/runtimes", "/api/runs", run, run + "/events", run + "/usage", f.issuePath + "/runs",
+			"/api/mcp-servers", "/api/runtimes", "/api/runs", run, run + "/events", run + "/usage", run + "/inputs", f.issuePath + "/runs",
 			"/api/tokens", "/api/me", "/api/workspace", "/api/workspaces", "/api/realtime",
 			agent + "/skills", agent + "/mcp-servers", agent + "/private-mcp-servers"},
 		"POST": {"/api/attachments", "/api/projects", resources, "/api/pins", "/api/statuses", "/api/workflows",
 			"/api/agents", agent + "/archive", agent + "/restore", "/api/skills", "/api/skills/import/upload",
 			"/api/skills/import/github", skill + "/refresh", "/api/mcp-servers", agent + "/private-mcp-servers",
 			"/api/daemon/register", "/api/daemon/runs/claim", daemon + "/start", daemon + "/heartbeat", daemon + "/finish",
-			daemon + "/events", daemon + "/usage", run + "/cancel", "/api/tokens", "/api/tokens/renew",
+			daemon + "/events", daemon + "/usage", daemon + "/inputs/" + id + "/ack", run + "/cancel", run + "/inputs/" + id + "/fallback", "/api/tokens", "/api/tokens/renew",
 			"/api/auth/send-code", "/api/auth/verify-code", "/api/auth/logout", "/api/workspaces"},
 		"PATCH": {f.issuePath, f.projectPath, resources + "/" + id, "/api/statuses/todo", agent, skill, mcp,
 			agent + "/private-mcp-servers/" + id, "/api/me", comment},
@@ -234,7 +234,7 @@ func TestRunTokenDeniedRoutesAndFields(t *testing.T) {
 	assertStatusError(t, resp, body, 403, "forbidden", "")
 	resp, body = f.runRequest(t, "POST", "/api/issues"+other+"/comments", `{"body":"x"}`)
 	assertStatusError(t, resp, body, 403, "forbidden", "")
-	memberComment := f.write(t, "POST", other+"/comments", `{"body":"Different issue"}`, 201)
+	memberComment := f.createComment(t, other+"/comments", `{"body":"Different issue"}`)
 	resp, body = f.runRequest(t, "POST", f.issuePath+"/comments", fmt.Sprintf(`{"body":"x","reply_to_id":%s}`, memberComment["id"]))
 	assertStatusError(t, resp, body, 404, "not_found", "")
 
@@ -351,7 +351,7 @@ func assertFencedComment(t *testing.T, f runAuthFixture, revoke func()) {
 		var waiting bool
 		err := f.server.Pool.QueryRow(ctx, `
 			SELECT EXISTS (SELECT FROM pg_stat_activity
-				WHERE query LIKE '%-- name: LockIssueForComment :one%'
+				WHERE query LIKE '-- name: LockIssueForWrite :one%'
 				  AND $1 = ANY(pg_blocking_pids(pid)))`, blockerPID).Scan(&waiting)
 		if err != nil {
 			t.Fatal(err)

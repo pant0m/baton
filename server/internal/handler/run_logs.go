@@ -64,17 +64,31 @@ func (h *Handler) listRunEvents(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	after, limit, ok := readRunEventQuery(w, r, writeValidationError)
+	if !ok {
+		return
+	}
+	ws, _, _ := middleware.WorkspaceFrom(r.Context())
+	page, err := h.runs.ListEvents(r.Context(), ws.ID, id, after, limit)
+	if err != nil {
+		h.writeRunError(w, "list run events", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, page)
+}
+
+func readRunEventQuery(w http.ResponseWriter, r *http.Request, invalid func(http.ResponseWriter, string, string)) (int64, int32, bool) {
 	values, err := url.ParseQuery(r.URL.RawQuery)
 	if err != nil {
-		writeValidationError(w, "", "invalid query string")
-		return
+		invalid(w, "", "invalid query string")
+		return 0, 0, false
 	}
 	var after int64
 	limit := int32(200)
 	for key, entries := range values {
 		if len(entries) != 1 {
-			writeValidationError(w, key, "expected one value for "+key)
-			return
+			invalid(w, key, "expected one value for "+key)
+			return 0, 0, false
 		}
 		switch key {
 		case "after_seq":
@@ -84,21 +98,15 @@ func (h *Handler) listRunEvents(w http.ResponseWriter, r *http.Request) {
 			parsed, err = strconv.ParseInt(entries[0], 10, 32)
 			limit = int32(parsed)
 		default:
-			writeValidationError(w, key, "unknown run event query parameter")
-			return
+			invalid(w, key, "unknown run event query parameter")
+			return 0, 0, false
 		}
 		if err != nil {
-			writeValidationError(w, key, "expected an integer")
-			return
+			invalid(w, key, "expected an integer")
+			return 0, 0, false
 		}
 	}
-	ws, _, _ := middleware.WorkspaceFrom(r.Context())
-	page, err := h.runs.ListEvents(r.Context(), ws.ID, id, after, limit)
-	if err != nil {
-		h.writeRunError(w, "list run events", err)
-		return
-	}
-	writeJSON(w, http.StatusOK, page)
+	return after, limit, true
 }
 
 func (h *Handler) listRunUsage(w http.ResponseWriter, r *http.Request) {
