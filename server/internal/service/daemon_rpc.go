@@ -106,6 +106,22 @@ func (s *DaemonRPCService) LocalSkills(ctx context.Context, wsID, runtimeID uuid
 	return out, nil
 }
 
+func (s *DaemonRPCService) RuntimeModels(ctx context.Context, wsID, runtimeID uuid.UUID) (protocol.ListModelsResponse, error) {
+	out, err := callDaemon[protocol.ListModelsResponse](ctx, s, wsID, runtimeID, protocol.RPCListModels, nil, daemonRPCTimeout)
+	if err != nil {
+		return out, err
+	}
+	for _, model := range out.Models {
+		if strings.TrimSpace(model.ID) == "" {
+			return protocol.ListModelsResponse{}, ErrInvalidDaemonResponse
+		}
+	}
+	if out.Models == nil {
+		out.Models = []protocol.RuntimeModel{}
+	}
+	return out, nil
+}
+
 func (s *DaemonRPCService) ImportRuntimeSkill(ctx context.Context, wsID, actorID, runtimeID uuid.UUID, candidateID, policy string) (ImportSkillResult, error) {
 	if strings.TrimSpace(candidateID) == "" {
 		return ImportSkillResult{}, ErrValidation{Field: "candidate_id", Message: "candidate ID is required"}

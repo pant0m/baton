@@ -16,6 +16,7 @@ import (
 func (h *Handler) daemonRPCRoutes(scoped, writes chi.Router) {
 	scoped.Post("/api/runtimes/{id}/browse-dirs", h.browseRuntimeDirs)
 	writes.Get("/api/runtimes/{id}/local-skills", h.listRuntimeSkills)
+	writes.Get("/api/runtimes/{id}/models", h.listRuntimeModels)
 	writes.Post("/api/skills/import/runtime", h.importRuntimeSkill)
 	writes.Post("/api/agents/generate", h.generateAgent)
 }
@@ -54,6 +55,20 @@ func (h *Handler) listRuntimeSkills(w http.ResponseWriter, r *http.Request) {
 	}
 	ws, _, _ := middleware.WorkspaceFrom(r.Context())
 	out, err := h.daemonRPC.LocalSkills(r.Context(), ws.ID, id)
+	if err != nil {
+		h.writeDaemonRPCError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (h *Handler) listRuntimeModels(w http.ResponseWriter, r *http.Request) {
+	id, ok := runtimePathID(w, r)
+	if !ok {
+		return
+	}
+	ws, _, _ := middleware.WorkspaceFrom(r.Context())
+	out, err := h.daemonRPC.RuntimeModels(r.Context(), ws.ID, id)
 	if err != nil {
 		h.writeDaemonRPCError(w, err)
 		return

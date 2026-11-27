@@ -14,6 +14,12 @@ type Adapter interface {
 	Probe(context.Context) (ProbeInfo, error)
 	Start(context.Context, RunOptions) (Session, error)
 	GenerateDraft(context.Context, GenerateOptions) (protocol.GenerateAgentResponse, error)
+	ListModels(context.Context, ListModelsOptions) (protocol.ListModelsResponse, error)
+}
+
+type ListModelsOptions struct {
+	LocalUserConfigDir string
+	Timeout            time.Duration
 }
 
 type ProbeInfo struct {

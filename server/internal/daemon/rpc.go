@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -23,6 +24,8 @@ import (
 type rpcHandler struct {
 	cfg     Config
 	adapter agent.Adapter
+	// log records adapter failures locally; the wire error stays generic so it never carries local details.
+	log func(error)
 	// A new handler is constructed for each registered generation.
 	mu         sync.Mutex
 	candidates map[string]skillLocation
@@ -83,11 +86,28 @@ func (h *rpcHandler) handle(ctx context.Context, req protocol.RPCRequestPayload)
 			Prompt: in.Prompt, ExistingSkills: in.ExistingSkills, LocalUserConfigDir: h.cfg.LocalUserConfigDir, Timeout: 55 * time.Second,
 		})
 		if err != nil {
+			h.logError(fmt.Errorf("agent.generate: %w", err))
 			return rpcFailure("generation_failed", "could not generate an agent draft")
+		}
+		return rpcResult(out)
+	case protocol.RPCListModels:
+		out, err := h.adapter.ListModels(ctx, agent.ListModelsOptions{
+			LocalUserConfigDir: h.cfg.LocalUserConfigDir,
+			Timeout:            15 * time.Second,
+		})
+		if err != nil {
+			h.logError(fmt.Errorf("models.list: %w", err))
+			return rpcFailure("list_models_failed", "could not list available models")
 		}
 		return rpcResult(out)
 	default:
 		return rpcFailure("unknown_method", "unsupported daemon RPC")
+	}
+}
+
+func (h *rpcHandler) logError(err error) {
+	if h.log != nil {
+		h.log(err)
 	}
 }
 

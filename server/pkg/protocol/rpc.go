@@ -11,6 +11,7 @@ const (
 	RPCScanSkills    = "skills.scan"
 	RPCReadSkill     = "skills.read"
 	RPCGenerateAgent = "agent.generate"
+	RPCListModels    = "models.list"
 )
 
 type RPCRequestPayload struct {
@@ -82,4 +83,19 @@ type GenerateAgentResponse struct {
 	Description       string      `json:"description"`
 	Instructions      string      `json:"instructions"`
 	SuggestedSkillIDs []uuid.UUID `json:"suggested_skill_ids"`
+}
+
+type RuntimeModel struct {
+	ID            string `json:"id"`
+	Provider      string `json:"provider"`
+	ModelID       string `json:"model_id"`
+	Name          string `json:"name"`
+	Reasoning     bool   `json:"reasoning"`
+	ContextWindow int    `json:"context_window,omitempty"`
+	MaxTokens     int    `json:"max_tokens,omitempty"`
+}
+
+type ListModelsResponse struct {
+	DefaultModel string         `json:"default_model,omitempty"`
+	Models       []RuntimeModel `json:"models"`
 }

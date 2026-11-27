@@ -81,8 +81,9 @@ func TestDaemonRPCBrowseScanAndErrors(t *testing.T) {
 	rt := registerTestDaemon(t, f, token.Token, testDaemonRegistration())
 	browse := "/api/runtimes/" + rt.ID.String() + "/browse-dirs"
 	scan := "/api/runtimes/" + rt.ID.String() + "/local-skills"
+	models := "/api/runtimes/" + rt.ID.String() + "/models"
 	for _, route := range []struct{ method, path string }{
-		{"GET", scan}, {"POST", "/api/skills/import/runtime"}, {"POST", "/api/agents/generate"},
+		{"GET", scan}, {"GET", models}, {"POST", "/api/skills/import/runtime"}, {"POST", "/api/agents/generate"},
 	} {
 		resp, body := skillRequest(t, member, route.method, route.path, "{}")
 		assertStatusError(t, resp, body, 403, "forbidden", "")
@@ -117,6 +118,45 @@ func TestDaemonRPCBrowseScanAndErrors(t *testing.T) {
 	resp, body = get()
 	if resp.StatusCode != 200 || !strings.Contains(body, `"candidate_id":"opaque"`) {
 		t.Fatalf("scan returned %d %s", resp.StatusCode, body)
+	}
+
+	get = startDaemonHTTP(t, f, "GET", models, "")
+	id, _ = readDaemonRPC(t, conn, protocol.RPCListModels)
+	answerDaemonRPC(t, conn, id, protocol.ListModelsResponse{
+		DefaultModel: "magpie/claude/claude-opus-4-6",
+		Models: []protocol.RuntimeModel{{
+			ID: "magpie/claude/claude-opus-4-6", Provider: "magpie", ModelID: "claude/claude-opus-4-6",
+			Name: "Claude Opus 4.6", Reasoning: true,
+		}},
+	})
+	resp, body = get()
+	if resp.StatusCode != 200 || !strings.Contains(body, `"id":"magpie/claude/claude-opus-4-6"`) {
+		t.Fatalf("models returned %d %s", resp.StatusCode, body)
+	}
+
+	get = startDaemonHTTP(t, f, "GET", models, "")
+	id, _ = readDaemonRPC(t, conn, protocol.RPCListModels)
+	sendDaemonMessage(t, conn, protocol.TypeRPCResponse, id, protocol.RPCResponsePayload{OK: true, Result: json.RawMessage(`{"models":null}`)})
+	resp, body = get()
+	if resp.StatusCode != 200 || !strings.Contains(body, `"models":[]`) {
+		t.Fatalf("null models returned %d %s", resp.StatusCode, body)
+	}
+
+	get = startDaemonHTTP(t, f, "GET", models, "")
+	id, _ = readDaemonRPC(t, conn, protocol.RPCListModels)
+	answerDaemonRPC(t, conn, id, protocol.ListModelsResponse{Models: []protocol.RuntimeModel{{ID: " "}}})
+	resp, body = get()
+	assertStatusError(t, resp, body, 502, "invalid_daemon_response", "")
+
+	get = startDaemonHTTP(t, f, "GET", models, "")
+	id, _ = readDaemonRPC(t, conn, protocol.RPCListModels)
+	sendDaemonMessage(t, conn, protocol.TypeRPCResponse, id, protocol.RPCResponsePayload{
+		Error: &protocol.RPCError{Code: "list_models_failed", Message: "private-daemon-detail"},
+	})
+	resp, body = get()
+	assertStatusError(t, resp, body, 502, "daemon_rpc_failed", "")
+	if strings.Contains(body, "private-daemon-detail") {
+		t.Fatal("daemon error text was exposed")
 	}
 
 	get = startDaemonHTTP(t, f, "GET", scan, "")

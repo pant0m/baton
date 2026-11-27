@@ -119,6 +119,32 @@ printf '%s\n' '{"type":"agent_end","messages":[{"role":"assistant","stopReason":
 	}
 }
 
+func TestListModelsRPCWithFakePi(t *testing.T) {
+	path := fakePi(t, `
+case " $* " in *" --mode rpc "*" --no-session "*) ;; *) exit 1 ;; esac
+/bin/cat >/dev/null
+echo '{"id":"1","type":"response","command":"get_available_models","success":true,"data":{"models":[{"provider":"p","id":"m","name":"Model"}]}}'
+`)
+	rpc := rpcHandler{adapter: pi.Adapter{BinaryPath: path, LocalUserConfigDir: t.TempDir()}}
+	out := rpcDecode[protocol.ListModelsResponse](t, rpc.handle(t.Context(), protocol.RPCRequestPayload{Method: protocol.RPCListModels}))
+	if len(out.Models) != 1 || out.Models[0].ID != "p/m" || out.Models[0].Name != "Model" {
+		t.Fatalf("unexpected models: %+v", out)
+	}
+}
+
+func TestListModelsRPCFailureIsLoggedButGenericOnTheWire(t *testing.T) {
+	path := fakePi(t, "/bin/cat >/dev/null\necho 'no providers configured in /home/me/.pi' >&2\nexit 2\n")
+	var logged []error
+	rpc := rpcHandler{adapter: pi.Adapter{BinaryPath: path, LocalUserConfigDir: t.TempDir()}, log: func(err error) { logged = append(logged, err) }}
+	out := rpc.handle(t.Context(), protocol.RPCRequestPayload{Method: protocol.RPCListModels})
+	if out.OK || out.Error == nil || out.Error.Code != "list_models_failed" || strings.Contains(out.Error.Message, "/home/me") {
+		t.Fatalf("unexpected response: %+v", out)
+	}
+	if len(logged) != 1 || !strings.Contains(logged[0].Error(), "models.list: list Pi models: no providers configured") {
+		t.Fatalf("logged = %v", logged)
+	}
+}
+
 func TestScanRootSymlinkRejected(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)

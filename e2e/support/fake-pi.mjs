@@ -221,21 +221,24 @@ async function run(prompt) {
 }
 
 async function rpc() {
+  const noSession = args.includes("--no-session");
   const resumeID = arg("--session-id");
   const sessionId = resumeID ?? randomUUID();
   const sessionDir = arg("--session-dir");
-  if (!sessionDir) throw new Error("Expected Pi session directory");
-  mkdirSync(sessionDir, { recursive: true });
-  sessionFile = join(sessionDir, sessionId + ".jsonl");
-  if (resumeID) {
-    const entries = readFileSync(sessionFile, "utf8").trimEnd().split("\n").map(line => JSON.parse(line));
-    const [header, ...messages] = entries;
-    if (header.type !== "session" || header.version !== 3 || header.id !== resumeID || header.cwd !== process.cwd()) {
-      throw new Error("Invalid session header");
+  if (!noSession) {
+    if (!sessionDir) throw new Error("Expected Pi session directory");
+    mkdirSync(sessionDir, { recursive: true });
+    sessionFile = join(sessionDir, sessionId + ".jsonl");
+    if (resumeID) {
+      const entries = readFileSync(sessionFile, "utf8").trimEnd().split("\n").map(line => JSON.parse(line));
+      const [header, ...messages] = entries;
+      if (header.type !== "session" || header.version !== 3 || header.id !== resumeID || header.cwd !== process.cwd()) {
+        throw new Error("Invalid session header");
+      }
+      sessionParent = messages.at(-1)?.id ?? null;
+    } else {
+      writeFileSync(sessionFile, JSON.stringify({ type: "session", version: 3, id: sessionId, cwd: process.cwd() }) + "\n");
     }
-    sessionParent = messages.at(-1)?.id ?? null;
-  } else {
-    writeFileSync(sessionFile, JSON.stringify({ type: "session", version: 3, id: sessionId, cwd: process.cwd() }) + "\n");
   }
 
   let task;
@@ -258,9 +261,18 @@ async function rpc() {
       buffer = buffer.slice(lf + 1);
       switch (command.type) {
         case "get_state":
-          response(command, { sessionId });
+          response(command, {
+            sessionId,
+            model: { provider: assistant.provider, id: assistant.model, name: "Fake Pi 1.6.1", reasoning: true },
+          });
+          break;
+        case "get_available_models":
+          response(command, {
+            models: [{ provider: assistant.provider, id: assistant.model, name: "Fake Pi 1.6.1", reasoning: true }],
+          });
           break;
         case "prompt":
+          if (noSession) throw new Error("Session-less RPC is only for model discovery");
           if (task) throw new Error("Expected one prompt per process");
           response(command, { disposition: "started" });
           task = run(command.message).catch(error => {

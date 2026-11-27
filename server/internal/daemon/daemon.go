@@ -265,6 +265,7 @@ func Run(ctx context.Context, cfg Config) error {
 	d := daemon{cfg: cfg, client: client, runtime: runtime, adapter: adapter, skills: skills,
 		wakeup: make(chan struct{}, 1), rpcSlots: make(chan struct{}, 4), active: make(map[uuid.UUID]*activeRun),
 		rpc: &rpcHandler{cfg: cfg, adapter: adapter}}
+	d.rpc.log = d.log
 	return d.loop(ctx)
 }
 
