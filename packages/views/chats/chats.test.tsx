@@ -1,0 +1,558 @@
+import { applyRealtimeEvents, paths, RunEventPageSchema } from "@baton/core";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { beforeEach, expect, test } from "vitest";
+import { format, t } from "../i18n";
+import { tChats } from "../i18n/zh-chats";
+import { failure, mountSettings } from "../settings/settings-test-support";
+import { activeAgent, archivedAgent, click, fill, workspace } from "../test-support";
+import { ChatDetailPage } from "./chat-detail-page";
+import { mergeRecoveredDraft, resetChatDraftStore, setChatDraft } from "./chat-draft-store";
+import { reconstructChatStream } from "./chat-stream-turn";
+import { ChatsPage } from "./chats-page";
+
+const time = "2026-11-27T01:00:00Z";
+const laterTime = "2026-11-27T02:00:00Z";
+
+const runtimeMac = {
+  id: "rt-mac",
+  workspace_id: workspace.id,
+  owner_user_id: "bob",
+  machine_id: "machine-mac",
+  machine_name: "Mac mini",
+  cli_kind: "pi",
+  cli_version: "1.6.1",
+  max_concurrency: 2,
+  boot_id: "boot-1",
+  generation: 1,
+  last_heartbeat_at: time,
+  created_at: time,
+  updated_at: time,
+  online: true,
+};
+
+const boundAgent = {
+  ...activeAgent,
+  id: "agent-mac",
+  name: "Coder Bot",
+  description: "Handles code reviews",
+  runtime_id: runtimeMac.id,
+};
+
+const retiredBoundAgent = {
+  ...archivedAgent,
+  id: "agent-retired",
+  name: "Old Bot",
+  runtime_id: runtimeMac.id,
+};
+
+const memberList = [
+  { user_id: "alice", name: "Alice", email: "alice@example.test", role: "owner" },
+  { user_id: "bob", name: "Bob", email: "bob@example.test", role: "admin" },
+];
+
+function wireChat(overrides: Record<string, unknown> = {}) {
+  return {
+    id: "chat-1",
+    workspace_id: workspace.id,
+    owner_user_id: "alice",
+    agent_id: boundAgent.id,
+    title: "排查构建失败",
+    next_turn_seq: 2,
+    pending_draft_recovery: null,
+    archived_at: null,
+    created_at: time,
+    updated_at: laterTime,
+    ...overrides,
+  };
+}
+
+function wireMessage(overrides: Record<string, unknown> = {}) {
+  return {
+    id: "msg-1",
+    workspace_id: workspace.id,
+    chat_id: "chat-1",
+    turn_seq: 1,
+    role: "user",
+    author_type: "member",
+    author_id: "alice",
+    body: "请帮我检查构建日志",
+    run_id: "run-1",
+    steered_run_id: null,
+    status: "committed",
+    created_at: time,
+    updated_at: time,
+    ...overrides,
+  };
+}
+
+function wireRun(overrides: Record<string, unknown> = {}) {
+  return {
+    id: "run-1",
+    workspace_id: workspace.id,
+    scope: "chat",
+    issue_id: null,
+    chat_id: "chat-1",
+    squad_id: null,
+    agent_id: boundAgent.id,
+    runtime_id: runtimeMac.id,
+    trigger_kind: "chat",
+    triggered_by_type: "member",
+    triggered_by_id: "alice",
+    status: "running",
+    attempt: 1,
+    retry_of_run_id: null,
+    failure_kind: "",
+    failure_message: "",
+    steerable: true,
+    run_mode: "rpc",
+    claimed_at: time,
+    started_at: time,
+    finished_at: null,
+    last_heartbeat_at: time,
+    created_at: time,
+    updated_at: time,
+    ...overrides,
+  };
+}
+
+function makeDeltaEvent(kind: "message" | "thinking", value: string) {
+  return {
+    kind,
+    payload: {
+      type: "message_update",
+      assistantMessageEvent: {
+        type: kind === "message" ? "text_delta" : "thinking_delta",
+        delta: value,
+        contentIndex: 0,
+      },
+    },
+    created_at: time,
+  };
+}
+
+function makeMessageEndEvent(content: unknown[]) {
+  return {
+    kind: "message",
+    payload: {
+      type: "message_end",
+      message: { role: "assistant", content },
+    },
+    created_at: time,
+  };
+}
+
+beforeEach(() => {
+  resetChatDraftStore();
+});
+
+test("mergeRecoveredDraft sets draft when empty and preserves newer draft when non-empty", () => {
+  expect(mergeRecoveredDraft("chat-a", "初始问题")).toBe("restored");
+  setChatDraft("chat-b", "我刚写的新草稿");
+  expect(mergeRecoveredDraft("chat-b", "被停止的旧消息")).toBe("merged");
+  expect(mergeRecoveredDraft("chat-a", "初始问题")).toBe("unchanged");
+});
+
+test("reconstructChatStream replaces deltas with message_end snapshots without double-rendering", () => {
+  const parsed = RunEventPageSchema.parse({
+    events: [
+      { ...makeDeltaEvent("thinking", "先分析 "), seq: 1 },
+      { ...makeDeltaEvent("thinking", "日志"), seq: 2 },
+      { ...makeDeltaEvent("message", "第一步"), seq: 3 },
+      { ...makeDeltaEvent("message", "草稿"), seq: 4 },
+      {
+        ...makeMessageEndEvent([
+          { type: "thinking", thinking: "先分析日志" },
+          { type: "text", text: "第一步完成。" },
+        ]),
+        seq: 5,
+      },
+      { ...makeDeltaEvent("message", "第二步进行中"), seq: 6 },
+    ],
+    has_more: false,
+    next_after_seq: 6,
+  });
+
+  const stream = reconstructChatStream(parsed.events);
+  expect(stream.text).toBe("第一步完成。\n\n第二步进行中");
+  expect(stream.thinking).toEqual(["先分析日志"]);
+});
+
+test("ChatsPage lists private chats, toggles archived filter, and creates a chat with runtime owner disclosure", async () => {
+  let resolveCreate: ((response: Response) => void) | undefined;
+  const activeChat = wireChat();
+  const archivedChat = wireChat({
+    id: "chat-archived",
+    title: "",
+    archived_at: laterTime,
+  });
+
+  const { navigation, writes } = mountSettings(<ChatsPage />, (path, method, _body, search) => {
+    if (path === "/api/chats" && method === "GET") {
+      const includeArchived = search.get("include_archived") === "true";
+      return Response.json({
+        chats: includeArchived ? [activeChat, archivedChat] : [activeChat],
+        next_cursor: null,
+      });
+    }
+    if (path === "/api/chats" && method === "POST") {
+      return new Promise<Response>(resolve => {
+        resolveCreate = resolve;
+      });
+    }
+    if (path === "/api/agents") return Response.json({ agents: [boundAgent, retiredBoundAgent] });
+    if (path === "/api/runtimes") return Response.json({ runtimes: [runtimeMac] });
+    if (path === "/api/members") return Response.json({ members: memberList });
+    return failure("unexpected", 500);
+  });
+
+  expect(await screen.findByRole("link", { name: "排查构建失败" })).toBeTruthy();
+  expect(screen.getByText("Coder Bot")).toBeTruthy();
+  expect(screen.getByText(t("runtimeOnline"))).toBeTruthy();
+  expect(screen.queryByText(tChats("chatArchivedBadge"))).toBeNull();
+
+  fireEvent.click(screen.getByLabelText(tChats("chatShowArchived")));
+  expect(await screen.findByText(tChats("chatArchivedBadge"))).toBeTruthy();
+
+  click(tChats("chatNew"));
+  const dialog = await screen.findByRole("dialog");
+  expect(within(dialog).getByText("Coder Bot")).toBeTruthy();
+  expect(within(dialog).queryByText("Old Bot")).toBeNull();
+  const expectedDisclosure = format(tChats("chatPrivacyNotice"), { machine: "Mac mini", owner: "Bob" });
+  expect(within(dialog).getByText(expectedDisclosure)).toBeTruthy();
+
+  fill(tChats("chatCreateTitleLabel"), "性能排查");
+  click(tChats("chatCreateSubmit"));
+
+  await waitFor(() => expect(writes).toEqual([
+    { path: "/api/chats", method: "POST", body: { agent_id: boundAgent.id, title: "性能排查" } },
+  ]));
+  // Navigation must wait until server confirms chat creation.
+  expect(navigation.push).not.toHaveBeenCalled();
+
+  const created = wireChat({ id: "chat-new", title: "性能排查" });
+  await act(async () => {
+    resolveCreate?.(Response.json({ chat: created }, { status: 201 }));
+  });
+
+  await waitFor(() => expect(navigation.push).toHaveBeenCalledWith(paths.chatDetail(workspace.slug, "chat-new")));
+});
+
+test("ChatDetailPage renders ordered transcript, status badges, executor disclosure, live stream without duplication, and queued indicator", async () => {
+  const initialEvents = [
+    makeDeltaEvent("thinking", "思考中…"),
+    makeDeltaEvent("message", "流式"),
+    makeDeltaEvent("message", "输出"),
+    {
+      kind: "tool_start",
+      payload: { toolCallId: "tool-1", toolName: "read_logs", args: { path: "build.log" } },
+      created_at: time,
+    },
+  ];
+  const finalEvents = [
+    ...initialEvents,
+    makeMessageEndEvent([
+      { type: "thinking", thinking: "完整思考步骤" },
+      { type: "text", text: "最终流式回答" },
+    ]),
+    {
+      kind: "tool_end",
+      payload: { toolCallId: "tool-1", isError: false, result: "OK", durationMs: 420 },
+      created_at: laterTime,
+    },
+  ];
+  let currentEvents: { kind: string; payload: unknown; created_at: string }[] = initialEvents;
+
+  const { client } = mountSettings(<ChatDetailPage id="chat-1" />, (path, _method, _body, search) => {
+    if (path === "/api/chats/chat-1") {
+      return Response.json({
+        chat: wireChat(),
+        messages: [
+          wireMessage({ id: "m2", turn_seq: 2, role: "assistant", author_type: "agent", author_id: boundAgent.id, body: "部分回复内容", status: "cancelled" }),
+          wireMessage({ id: "m1", turn_seq: 1, role: "user", body: "第一条问题", status: "committed" }),
+          wireMessage({ id: "m3", turn_seq: 3, role: "assistant", author_type: "agent", author_id: boundAgent.id, body: "执行失败记录", status: "failed" }),
+        ],
+        active_run: wireRun({ id: "run-live", status: "running", steerable: true }),
+        queued_runs: [wireRun({ id: "run-q1", status: "queued", steerable: false })],
+        pending_draft_recovery: null,
+      });
+    }
+    if (path === "/api/chats/chat-1/runs/run-live/events") {
+      const after = Number(search.get("after_seq") ?? "0");
+      return Response.json({
+        events: currentEvents.slice(after).map((entry, idx) => ({ ...entry, seq: after + idx + 1 })),
+        has_more: false,
+        next_after_seq: currentEvents.length,
+      });
+    }
+    if (path === "/api/agents") return Response.json({ agents: [boundAgent] });
+    if (path === "/api/runtimes") return Response.json({ runtimes: [runtimeMac] });
+    if (path === "/api/members") return Response.json({ members: memberList });
+    return failure("unexpected", 500);
+  });
+
+  expect(await screen.findByRole("heading", { name: "排查构建失败" })).toBeTruthy();
+  expect(screen.getByText(format(tChats("chatExecutorBadge"), { machine: "Mac mini", owner: "Bob" }))).toBeTruthy();
+  expect(screen.getByText(tChats("chatMessageCancelled"))).toBeTruthy();
+  expect(screen.getByText(tChats("chatMessageFailed"))).toBeTruthy();
+  expect(screen.getByText(format(tChats("chatQueuedCount"), { count: 1 }))).toBeTruthy();
+
+  // Verify turn_seq order: m1 appears before m2 which appears before m3.
+  const firstMsg = screen.getByText("第一条问题");
+  const secondMsg = screen.getByText("部分回复内容");
+  const thirdMsg = screen.getByText("执行失败记录");
+  expect(firstMsg.compareDocumentPosition(secondMsg) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(secondMsg.compareDocumentPosition(thirdMsg) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+  // Live streaming text appears, then message_end replaces deltas without double-rendering.
+  expect(await screen.findByText("流式输出")).toBeTruthy();
+  expect(screen.getByText("read_logs")).toBeTruthy();
+
+  currentEvents = finalEvents;
+  act(() => {
+    applyRealtimeEvents(client, workspace.id, [{
+      type: "run_event:created",
+      workspace_id: workspace.id,
+      actor: null,
+      payload: { run_id: "run-live", chat_id: "chat-1" },
+    }]);
+  });
+
+  expect(await screen.findAllByText("最终流式回答")).toHaveLength(1);
+  expect(screen.queryByText("流式输出")).toBeNull();
+  fireEvent.click(screen.getByText(tChats("chatStreamThinking")));
+  expect(screen.getAllByText("完整思考步骤")).toHaveLength(1);
+  expect(screen.getByText(tChats("chatStreamToolCompleted"))).toBeTruthy();
+});
+
+test("Stop merges recovered draft with newer composer draft and calls ackChatDraftRecovery once", async () => {
+  let detailState = {
+    chat: wireChat(),
+    messages: [wireMessage()],
+    active_run: wireRun({ id: "run-stop", status: "running", steerable: true }) as ReturnType<typeof wireRun> | null,
+    queued_runs: [] as ReturnType<typeof wireRun>[],
+    pending_draft_recovery: null as { run_id: string; body: string } | null,
+  };
+
+  const { writes } = mountSettings(<ChatDetailPage id="chat-1" />, (path, method) => {
+    if (path === "/api/chats/chat-1" && method === "GET") return Response.json(detailState);
+    if (path === "/api/chats/chat-1/runs/run-stop/events") {
+      return Response.json({ events: [], has_more: false, next_after_seq: 0 });
+    }
+    if (path === "/api/chats/chat-1/runs/run-stop/stop" && method === "POST") {
+      detailState = {
+        ...detailState,
+        messages: [],
+        active_run: null,
+        pending_draft_recovery: { run_id: "run-stop", body: "原始未开始的问题" },
+      };
+      return Response.json({
+        run: wireRun({ id: "run-stop", status: "cancelled" }),
+        restored_draft: "原始未开始的问题",
+      });
+    }
+    if (path === "/api/chats/chat-1/draft-recovery/ack" && method === "POST") {
+      detailState = { ...detailState, pending_draft_recovery: null };
+      return new Response(null, { status: 204 });
+    }
+    if (path === "/api/agents") return Response.json({ agents: [boundAgent] });
+    if (path === "/api/runtimes") return Response.json({ runtimes: [runtimeMac] });
+    if (path === "/api/members") return Response.json({ members: memberList });
+    return failure("unexpected", 500);
+  });
+
+  const composer = await screen.findByLabelText(tChats("chatComposerLabel")) as HTMLTextAreaElement;
+  fireEvent.change(composer, { target: { value: "我新补充的想法" } });
+
+  click(tChats("chatStop"));
+
+  await waitFor(() => {
+    expect(composer.value).toBe("原始未开始的问题\n\n我新补充的想法");
+  });
+  expect(screen.getByText(tChats("chatDraftRecoveredMergedNotice"))).toBeTruthy();
+
+  await waitFor(() => {
+    const ackCalls = writes.filter(entry => entry.path === "/api/chats/chat-1/draft-recovery/ack");
+    expect(ackCalls).toEqual([
+      { path: "/api/chats/chat-1/draft-recovery/ack", method: "POST", body: { run_id: "run-stop" } },
+    ]);
+  });
+});
+
+test("ChatDetailPage busy send defaults to steer when steerable, allows switching to queue, and queues when not steerable", async () => {
+  let activeRun = wireRun({ id: "run-busy", status: "running", steerable: true });
+  const { writes, client } = mountSettings(<ChatDetailPage id="chat-1" />, (path, method, body) => {
+    if (path === "/api/chats/chat-1" && method === "GET") {
+      return Response.json({
+        chat: wireChat(),
+        messages: [wireMessage()],
+        active_run: activeRun,
+        queued_runs: [],
+        pending_draft_recovery: null,
+      });
+    }
+    if (path.endsWith("/events")) {
+      return Response.json({ events: [], has_more: false, next_after_seq: 0 });
+    }
+    if (path === "/api/chats/chat-1/messages" && method === "POST") {
+      const payload = body as { body: string };
+      return Response.json({
+        message: wireMessage({ id: `msg-${writes.length}`, turn_seq: writes.length + 1, body: payload.body }),
+        run: null,
+        run_input: null,
+      }, { status: 201 });
+    }
+    if (path === "/api/agents") return Response.json({ agents: [boundAgent] });
+    if (path === "/api/runtimes") return Response.json({ runtimes: [runtimeMac] });
+    if (path === "/api/members") return Response.json({ members: memberList });
+    return failure("unexpected", 500);
+  });
+
+  const composer = await screen.findByLabelText(tChats("chatComposerLabel")) as HTMLTextAreaElement;
+  const steerRadio = screen.getByRole("radio", { name: tChats("chatBusySteer") }) as HTMLInputElement;
+  const queueRadio = screen.getByRole("radio", { name: tChats("chatBusyQueue") }) as HTMLInputElement;
+  expect(steerRadio.checked).toBe(true);
+
+  // Default steer via Cmd+Enter shortcut.
+  fireEvent.change(composer, { target: { value: "请顺便检查 lint" } });
+  fireEvent.keyDown(composer, { key: "Enter", metaKey: true });
+
+  await waitFor(() => expect(writes).toHaveLength(1));
+  expect(writes[0]?.body).toMatchObject({
+    body: "请顺便检查 lint",
+    busy_action: "steer",
+    target_run_id: "run-busy",
+  });
+  expect(typeof (writes[0]?.body as { client_op_id?: unknown }).client_op_id).toBe("string");
+
+  // Switch to queue while steerable.
+  fireEvent.click(queueRadio);
+  fireEvent.change(composer, { target: { value: "下一轮做测试" } });
+  click(tChats("chatSend"));
+
+  await waitFor(() => expect(writes).toHaveLength(2));
+  expect(writes[1]?.body).toMatchObject({
+    body: "下一轮做测试",
+    busy_action: "queue",
+  });
+  expect((writes[1]?.body as { target_run_id?: unknown }).target_run_id).toBeUndefined();
+
+  // Transition to non-steerable starting run.
+  activeRun = wireRun({ id: "run-starting", status: "claimed", steerable: false });
+  act(() => {
+    applyRealtimeEvents(client, workspace.id, [{
+      type: "run:changed",
+      workspace_id: workspace.id,
+      actor: null,
+      payload: { id: "run-starting", scope: "chat", chat_id: "chat-1" },
+    }]);
+  });
+
+  expect(await screen.findByText(tChats("chatBusyStartingHint"))).toBeTruthy();
+  expect(screen.queryByRole("radiogroup")).toBeNull();
+  fireEvent.change(composer, { target: { value: "启动时排队发送" } });
+  click(tChats("chatSend"));
+
+  await waitFor(() => expect(writes).toHaveLength(3));
+  expect(writes[2]?.body).toMatchObject({
+    body: "启动时排队发送",
+    busy_action: "queue",
+  });
+  expect((writes[2]?.body as { target_run_id?: unknown }).target_run_id).toBeUndefined();
+});
+
+test("ChatDetailPage shows read-only banners for archived chat (with restore) and archived agent", async () => {
+  let chatState = wireChat({ archived_at: laterTime });
+  const { writes } = mountSettings(<ChatDetailPage id="chat-1" />, (path, method) => {
+    if (path === "/api/chats/chat-1" && method === "GET") {
+      return Response.json({
+        chat: chatState,
+        messages: [wireMessage({ body: "历史记录仍可见" })],
+        active_run: null,
+        queued_runs: [],
+        pending_draft_recovery: null,
+      });
+    }
+    if (path === "/api/chats/chat-1/restore" && method === "POST") {
+      chatState = wireChat({ archived_at: null });
+      return Response.json({ chat: chatState });
+    }
+    if (path === "/api/agents") return Response.json({ agents: [boundAgent] });
+    if (path === "/api/runtimes") return Response.json({ runtimes: [runtimeMac] });
+    if (path === "/api/members") return Response.json({ members: memberList });
+    return failure("unexpected", 500);
+  });
+
+  expect(await screen.findByText(tChats("chatArchivedBanner"))).toBeTruthy();
+  const composer = screen.getByLabelText(tChats("chatComposerLabel")) as HTMLTextAreaElement;
+  expect(composer.disabled).toBe(true);
+
+  const restoreButtons = screen.getAllByRole("button", { name: tChats("chatRestore") });
+  fireEvent.click(restoreButtons[restoreButtons.length - 1]!);
+  await waitFor(() => expect(writes).toEqual([{ path: "/api/chats/chat-1/restore", method: "POST", body: undefined }]));
+  await waitFor(() => expect(composer.disabled).toBe(false));
+});
+
+test("ChatDetailPage disables composer with archived-agent banner while preserving history", async () => {
+  mountSettings(<ChatDetailPage id="chat-retired" />, path => {
+    if (path === "/api/chats/chat-retired") {
+      return Response.json({
+        chat: wireChat({ id: "chat-retired", agent_id: retiredBoundAgent.id, title: "旧对话" }),
+        messages: [wireMessage({ chat_id: "chat-retired", body: "归档智能体的历史消息" })],
+        active_run: null,
+        queued_runs: [],
+        pending_draft_recovery: null,
+      });
+    }
+    if (path === "/api/agents") return Response.json({ agents: [retiredBoundAgent] });
+    if (path === "/api/runtimes") return Response.json({ runtimes: [runtimeMac] });
+    if (path === "/api/members") return Response.json({ members: memberList });
+    return failure("unexpected", 500);
+  });
+
+  expect(await screen.findByText("归档智能体的历史消息")).toBeTruthy();
+  expect(screen.getByText(tChats("chatAgentArchivedBanner"))).toBeTruthy();
+  expect((screen.getByLabelText(tChats("chatComposerLabel")) as HTMLTextAreaElement).disabled).toBe(true);
+  expect((screen.getByRole("button", { name: tChats("chatSend") }) as HTMLButtonElement).disabled).toBe(true);
+});
+
+test("ChatDetailPage delete flow navigates back to chats list only after server confirmation", async () => {
+  let resolveDelete: ((response: Response) => void) | undefined;
+  setChatDraft("chat-1", "即将清理的草稿");
+
+  const { navigation, writes } = mountSettings(<ChatDetailPage id="chat-1" />, (path, method) => {
+    if (path === "/api/chats/chat-1" && method === "GET") {
+      return Response.json({
+        chat: wireChat(),
+        messages: [],
+        active_run: null,
+        queued_runs: [],
+        pending_draft_recovery: null,
+      });
+    }
+    if (path === "/api/chats/chat-1" && method === "DELETE") {
+      return new Promise<Response>(resolve => {
+        resolveDelete = resolve;
+      });
+    }
+    if (path === "/api/agents") return Response.json({ agents: [boundAgent] });
+    if (path === "/api/runtimes") return Response.json({ runtimes: [runtimeMac] });
+    if (path === "/api/members") return Response.json({ members: memberList });
+    return failure("unexpected", 500);
+  });
+
+  await screen.findByRole("heading", { name: "排查构建失败" });
+  click(tChats("chatDelete"));
+
+  const dialog = await screen.findByRole("dialog");
+  expect(within(dialog).getByText(tChats("chatDeleteWarning"))).toBeTruthy();
+  fireEvent.click(within(dialog).getByRole("button", { name: tChats("chatConfirmDelete") }));
+
+  await waitFor(() => expect(writes).toEqual([{ path: "/api/chats/chat-1", method: "DELETE", body: undefined }]));
+  expect(navigation.push).not.toHaveBeenCalled();
+
+  await act(async () => {
+    resolveDelete?.(new Response(null, { status: 204 }));
+  });
+
+  await waitFor(() => expect(navigation.push).toHaveBeenCalledWith(paths.chats(workspace.slug)));
+});
