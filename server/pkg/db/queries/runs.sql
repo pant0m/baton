@@ -99,8 +99,9 @@ RETURNING *;
 
 -- name: RequeueUndeliveredRun :one
 UPDATE runs SET status = 'queued', generation = 0,
-    claimed_at = NULL, last_heartbeat_at = NULL, updated_at = $3
-WHERE workspace_id = $1 AND id = $2
+    claimed_at = NULL, last_heartbeat_at = NULL, updated_at = @updated_at,
+    squad_id = @squad_id, is_guest = @is_guest
+WHERE workspace_id = @workspace_id AND id = @id
 RETURNING *;
 
 -- name: StartRun :one
@@ -260,7 +261,7 @@ WITH locked AS MATERIALIZED (
     WHERE r.workspace_id = @workspace_id AND r.squad_id = @squad_id AND r.agent_id = @agent_id AND r.status = 'queued'
     ORDER BY id FOR UPDATE
 )
-UPDATE runs r SET squad_id = NULL, updated_at = @updated_at
+UPDATE runs r SET squad_id = NULL, is_guest = false, updated_at = @updated_at
 WHERE r.workspace_id = @workspace_id AND r.id IN (SELECT id FROM locked)
 RETURNING *;
 

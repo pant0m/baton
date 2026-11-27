@@ -44,7 +44,7 @@ func (s *RunService) notifySteer(run db.Run, input db.RunInput) {
 
 func terminalizeRunInputs(ctx context.Context, q *db.Queries, run db.Run, status, reason string, now time.Time) ([]db.RunInput, error) {
 	return q.TerminalizePendingRunInputs(ctx, db.TerminalizePendingRunInputsParams{
-		WorkspaceID: run.WorkspaceID, RunID: run.ID, Status: status, FailureReason: reason, UpdatedAt: now,
+		WorkspaceID: run.WorkspaceID, RunIds: []uuid.UUID{run.ID}, Status: status, FailureReason: reason, UpdatedAt: now,
 	})
 }
 
@@ -162,7 +162,7 @@ func (s *RunService) AckRunInput(ctx context.Context, ws, owner, runID, inputID 
 }
 
 func fallbackChatInput(ctx context.Context, q *db.Queries, chat db.Chat, agent db.Agent, input db.RunInput, now time.Time) (db.RunInput, db.Run, error) {
-	msg, err := q.GetChatMessage(ctx, db.GetChatMessageParams{WorkspaceID: chat.WorkspaceID, ChatID: chat.ID, ID: input.SourceChatMessageID.Bytes})
+	msg, err := q.GetChatMessageInternal(ctx, db.GetChatMessageInternalParams{WorkspaceID: chat.WorkspaceID, ChatID: chat.ID, ID: input.SourceChatMessageID.Bytes})
 	if err != nil {
 		return db.RunInput{}, db.Run{}, fmt.Errorf("load steered chat message for fallback: %w", err)
 	}

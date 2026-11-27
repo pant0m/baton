@@ -1,10 +1,15 @@
 DO $$
 BEGIN
-    LOCK TABLE runs, run_tokens IN ACCESS EXCLUSIVE MODE;
-    IF EXISTS (SELECT 1 FROM runs WHERE chat_id IS NOT NULL OR trigger_kind NOT IN ('assign', 'retry'))
-        OR EXISTS (SELECT 1 FROM run_tokens WHERE chat_id IS NOT NULL)
+    LOCK TABLE runs, run_tokens, run_inputs IN ACCESS EXCLUSIVE MODE;
+    IF EXISTS (
+        SELECT 1 FROM runs WHERE chat_id IS NOT NULL
+            OR trigger_kind NOT IN ('assign', 'retry') OR run_mode = 'rpc'
+            OR squad_id IS NOT NULL OR is_guest OR workflow_step <> ''
+            OR trigger_context <> '{}'::jsonb OR steerable
+    ) OR EXISTS (SELECT 1 FROM run_tokens WHERE chat_id IS NOT NULL)
+      OR EXISTS (SELECT 1 FROM run_inputs)
     THEN
-        RAISE EXCEPTION 'cannot revert migration 025 while chat runs, chat tokens, or non-legacy run triggers exist';
+        RAISE EXCEPTION 'cannot revert migration 025 while collaboration run data exists';
     END IF;
 END $$;
 

@@ -3,13 +3,11 @@ package service
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"maps"
 	"slices"
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	db "baton/server/pkg/db/generated"
@@ -57,22 +55,12 @@ func sortUUIDs(ids []uuid.UUID) []uuid.UUID {
 	return ids
 }
 
-func (s *CommentService) routeComment(ctx context.Context, q *db.Queries, issue db.Issue, parent db.Comment, actor Actor, in CreateCommentInput, out *CreateCommentResult, now time.Time) (commentRoutingEffects, error) {
+func (s *CommentService) routeComment(ctx context.Context, q *db.Queries, issue db.Issue, parent db.Comment, source db.Run, actor Actor, in CreateCommentInput, out *CreateCommentResult, now time.Time) (commentRoutingEffects, error) {
 	var effects commentRoutingEffects
 	out.TriggeredRuns, out.RunInputs = []db.Run{}, []db.RunInput{}
-	r := commentRoutingContext{issue: issue, comment: out.Comment, actor: actor}
+	r := commentRoutingContext{issue: issue, comment: out.Comment, actor: actor, source: source}
 	ws := issue.WorkspaceID
 	principal, fromRun := RunPrincipalFrom(ctx)
-	if fromRun {
-		source, err := q.GetRunInternal(ctx, db.GetRunInternalParams{WorkspaceID: ws, ID: principal.RunID})
-		if errors.Is(err, pgx.ErrNoRows) {
-			return effects, ErrRunTokenRevoked
-		}
-		if err != nil {
-			return effects, err
-		}
-		r.source = source
-	}
 	if err := validateMentionTargets(ctx, q, ws, r.comment.Mentions, nil, false); err != nil {
 		return effects, err
 	}
@@ -270,6 +258,9 @@ func (r *commentRoutingContext) lockRecipients(ctx context.Context, q *db.Querie
 		}
 		if r.reply.AuthorType == "agent" {
 			agents = append(agents, r.reply.AuthorID)
+			if r.reply.AuthorSquadID.Valid {
+				squads = append(squads, r.reply.AuthorSquadID.Bytes)
+			}
 		}
 		for _, id := range slices.Compact([]uuid.UUID{parent.ID, r.reply.ID, r.comment.RootID.Bytes}) {
 			if id == uuid.Nil {
@@ -394,6 +385,13 @@ func (r commentRoutingContext) resolve(ctx context.Context, q *db.Queries, actio
 		case len(human) > 0:
 		case r.comment.ReplyToID.Valid:
 			t = commentTarget{agent: r.reply.AuthorID, trigger: "reply"}
+			if r.reply.AuthorSquadID.Valid {
+				squad := r.squads[r.reply.AuthorSquadID.Bytes]
+				if squad.ID != uuid.Nil && squadHasAgent(squad, r.members, t.agent) {
+					t = r.squadTarget(squad, t.agent, r.reply.AuthorIsGuest, "reply")
+				}
+				break
+			}
 			for _, input := range r.thread {
 				squad := r.squads[input.SquadID.Bytes]
 				if squad.ID != uuid.Nil && squadHasAgent(squad, r.members, t.agent) {

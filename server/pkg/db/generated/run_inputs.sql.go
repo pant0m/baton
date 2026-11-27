@@ -656,21 +656,21 @@ func (q *Queries) MarkRunInputFallbackQueued(ctx context.Context, arg MarkRunInp
 const terminalizePendingRunInputs = `-- name: TerminalizePendingRunInputs :many
 WITH locked AS MATERIALIZED (
     SELECT i.id FROM run_inputs i
-    WHERE i.workspace_id = $4 AND i.run_id = $5 AND status = 'pending'
+    WHERE i.workspace_id = $4 AND i.run_id = ANY($5::uuid[]) AND status = 'pending'
     ORDER BY i.id FOR UPDATE
 )
 UPDATE run_inputs i SET status = $1, failure_reason = $2, updated_at = $3
-WHERE i.workspace_id = $4 AND i.run_id = $5 AND i.id IN (SELECT id FROM locked)
+WHERE i.workspace_id = $4 AND i.id IN (SELECT id FROM locked)
     AND $1 IN ('failed', 'uncertain', 'superseded')
 RETURNING id, workspace_id, run_id, kind, source_comment_id, source_chat_message_id, source_run_id, root_id, squad_id, squad_role, is_guest, author_type, author_id, body, status, failure_reason, fallback_run_id, bundled_at, delivered_at, created_at, updated_at
 `
 
 type TerminalizePendingRunInputsParams struct {
-	Status        string    `json:"status"`
-	FailureReason string    `json:"failure_reason"`
-	UpdatedAt     time.Time `json:"updated_at"`
-	WorkspaceID   uuid.UUID `json:"workspace_id"`
-	RunID         uuid.UUID `json:"run_id"`
+	Status        string      `json:"status"`
+	FailureReason string      `json:"failure_reason"`
+	UpdatedAt     time.Time   `json:"updated_at"`
+	WorkspaceID   uuid.UUID   `json:"workspace_id"`
+	RunIds        []uuid.UUID `json:"run_ids"`
 }
 
 func (q *Queries) TerminalizePendingRunInputs(ctx context.Context, arg TerminalizePendingRunInputsParams) ([]RunInput, error) {
@@ -679,7 +679,7 @@ func (q *Queries) TerminalizePendingRunInputs(ctx context.Context, arg Terminali
 		arg.FailureReason,
 		arg.UpdatedAt,
 		arg.WorkspaceID,
-		arg.RunID,
+		arg.RunIds,
 	)
 	if err != nil {
 		return nil, err

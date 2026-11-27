@@ -39,8 +39,8 @@ WHERE workspace_id = @workspace_id AND owner_user_id = @owner_user_id AND id = @
 RETURNING next_turn_seq;
 
 -- name: SetChatPendingDraftRecovery :one
-UPDATE chats SET pending_draft_recovery = @pending_draft_recovery, updated_at = @updated_at
-WHERE workspace_id = @workspace_id AND id = @id
+UPDATE chats SET pending_draft_recovery = $4, updated_at = $5
+WHERE workspace_id = $1 AND owner_user_id = $2 AND id = $3
 RETURNING *;
 
 -- name: ClearChatPendingDraftRecovery :exec
@@ -67,8 +67,9 @@ UPDATE chat_messages SET run_id = @run_id, updated_at = @updated_at
 WHERE workspace_id = @workspace_id AND chat_id = @chat_id AND id = @id AND role = 'user'
 RETURNING *;
 
--- name: GetChatMessage :one
-SELECT * FROM chat_messages WHERE workspace_id = @workspace_id AND chat_id = @chat_id AND id = @id;
+-- name: GetChatMessageInternal :one
+SELECT * FROM chat_messages
+WHERE workspace_id = @workspace_id AND chat_id = @chat_id AND id = @id AND withdrawn_at IS NULL;
 
 -- name: GetChatMessageByClientOpID :one
 SELECT * FROM chat_messages
@@ -76,9 +77,11 @@ WHERE workspace_id = @workspace_id AND chat_id = @chat_id AND author_id = @autho
 
 -- name: ListChatMessages :many
 WITH eligible AS NOT MATERIALIZED (
-    SELECT * FROM chat_messages
-    WHERE workspace_id = @workspace_id AND chat_id = @chat_id
-        AND (sqlc.narg(before_turn_seq)::bigint IS NULL OR turn_seq < sqlc.narg(before_turn_seq))
+    SELECT m.* FROM chats c
+    JOIN chat_messages m ON m.workspace_id = c.workspace_id AND m.chat_id = c.id
+    WHERE c.workspace_id = $1 AND c.owner_user_id = $2 AND c.id = $3
+        AND m.withdrawn_at IS NULL
+        AND (sqlc.narg(before_turn_seq)::bigint IS NULL OR m.turn_seq < sqlc.narg(before_turn_seq))
 )
 SELECT m.* FROM eligible m
 WHERE m.turn_seq >= (
@@ -87,11 +90,11 @@ WHERE m.turn_seq >= (
 )
 ORDER BY m.turn_seq DESC, m.created_at DESC, m.id DESC;
 
--- name: ListChatMessagesUpToTurnSeq :many
+-- name: ListChatMessagesUpToTurnSeqInternal :many
 SELECT recent.* FROM (
     SELECT * FROM chat_messages
     WHERE workspace_id = @workspace_id AND chat_id = @chat_id AND turn_seq <= @turn_seq
-        AND (steered_run_id IS NULL OR steered_run_id = @run_id)
+        AND withdrawn_at IS NULL AND (steered_run_id IS NULL OR steered_run_id = @run_id)
     ORDER BY turn_seq DESC, created_at DESC, id DESC LIMIT 40
 ) recent
 ORDER BY turn_seq ASC, created_at ASC, id ASC;
@@ -106,10 +109,12 @@ SET body = excluded.body, status = excluded.status, updated_at = excluded.update
 WHERE chat_messages.chat_id = excluded.chat_id
 RETURNING *;
 
--- name: DeleteUnansweredChatMessagesForRun :many
-WITH deleted AS (
-    DELETE FROM chat_messages m
+-- name: WithdrawUnansweredChatMessagesForRun :many
+WITH withdrawn AS (
+    UPDATE chat_messages m
+    SET withdrawn_at = @updated_at, updated_at = @updated_at, status = 'cancelled'
     WHERE m.workspace_id = @workspace_id AND m.chat_id = @chat_id AND m.role = 'user'
+        AND m.withdrawn_at IS NULL
         AND (m.run_id = @run_id OR (m.run_id IS NULL AND m.steered_run_id = @run_id))
         AND NOT EXISTS (
             SELECT 1 FROM chat_messages a
@@ -117,7 +122,7 @@ WITH deleted AS (
         )
     RETURNING m.*
 )
-SELECT * FROM deleted ORDER BY turn_seq ASC, created_at ASC, id ASC;
+SELECT * FROM withdrawn ORDER BY turn_seq ASC, created_at ASC, id ASC;
 
 -- name: DeleteChatMessages :exec
 DELETE FROM chat_messages WHERE workspace_id = @workspace_id AND chat_id = @chat_id;

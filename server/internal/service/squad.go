@@ -170,7 +170,7 @@ func (s *SquadService) Create(ctx context.Context, wsID, actorUserID uuid.UUID, 
 
 func (s *SquadService) Update(ctx context.Context, wsID, id uuid.UUID, in SquadInput) (SquadResponse, error) {
 	var result SquadResponse
-	var cancelled []db.Run
+	var cancelled []archivedRun
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
 		row, err := lockSquadForWrite(ctx, q, wsID, id)
@@ -219,7 +219,7 @@ func (s *SquadService) Update(ctx context.Context, wsID, id uuid.UUID, in SquadI
 					ids = append(ids, run.ID)
 				}
 			}
-			cancelled, err = cancelQueuedSquadRuns(ctx, q, wsID, id, ids, now)
+			cancelled, err = cancelQueuedSquadRuns(ctx, q, wsID, id, ids, "squad_member_removed", now)
 			if err != nil {
 				return err
 			}
@@ -240,7 +240,8 @@ func (s *SquadService) Archive(ctx context.Context, wsID, id uuid.UUID) (SquadAr
 	var result SquadArchiveResult
 	var issueIDs []uuid.UUID
 	var snapshots []Issue
-	var cancelled, transferred []db.Run
+	var cancelled []archivedRun
+	var transferred []db.Run
 	actor, actorErr := ActorFromContext(ctx)
 	squadID := issueUUID(id)
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
@@ -293,7 +294,7 @@ func (s *SquadService) Archive(ctx context.Context, wsID, id uuid.UUID) (SquadAr
 				cancelIDs = append(cancelIDs, run.ID)
 			}
 		}
-		cancelled, err = cancelQueuedSquadRuns(ctx, q, wsID, id, cancelIDs, now)
+		cancelled, err = cancelQueuedSquadRuns(ctx, q, wsID, id, cancelIDs, "squad_archived", now)
 		if err != nil {
 			return err
 		}
@@ -430,7 +431,7 @@ func lockQueuedSquadRuns(ctx context.Context, q *db.Queries, wsID, id uuid.UUID)
 	return rows, nil
 }
 
-func cancelQueuedSquadRuns(ctx context.Context, q *db.Queries, wsID, id uuid.UUID, ids []uuid.UUID, now time.Time) ([]db.Run, error) {
+func cancelQueuedSquadRuns(ctx context.Context, q *db.Queries, wsID, id uuid.UUID, ids []uuid.UUID, reason string, now time.Time) ([]archivedRun, error) {
 	if len(ids) == 0 {
 		return nil, nil
 	}
@@ -440,13 +441,34 @@ func cancelQueuedSquadRuns(ctx context.Context, q *db.Queries, wsID, id uuid.UUI
 	if err != nil {
 		return nil, fmt.Errorf("cancel queued squad runs: %w", err)
 	}
-	return rows, nil
+	changes := make([]archivedRun, 0, len(rows))
+	byRun := make(map[uuid.UUID]int, len(rows))
+	cancelledIDs := make([]uuid.UUID, 0, len(rows))
+	for _, row := range rows {
+		byRun[row.ID] = len(changes)
+		changes = append(changes, archivedRun{run: row})
+		cancelledIDs = append(cancelledIDs, row.ID)
+	}
+	inputs, err := q.TerminalizePendingRunInputs(ctx, db.TerminalizePendingRunInputsParams{
+		WorkspaceID: wsID, RunIds: cancelledIDs, Status: "failed", FailureReason: reason, UpdatedAt: now,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("fail cancelled squad run inputs: %w", err)
+	}
+	for _, input := range inputs {
+		change := &changes[byRun[input.RunID]]
+		change.inputs = append(change.inputs, input)
+	}
+	return changes, nil
 }
 
-func (s *SquadService) publishSquadCancellations(actor Actor, runs []db.Run) {
+func (s *SquadService) publishSquadCancellations(actor Actor, runs []archivedRun) {
 	if s.Runs != nil {
-		for _, run := range runs {
-			s.Runs.publishCancelled(actor, run)
+		for _, change := range runs {
+			s.Runs.publishCancelled(actor, change.run)
+			for _, input := range change.inputs {
+				s.Runs.publishRunInput(actor, change.run, input, nil)
+			}
 		}
 	}
 }

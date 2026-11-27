@@ -51,6 +51,8 @@ CREATE UNIQUE INDEX squad_handoffs_failure_run_unique ON squad_handoffs (run_id)
 CREATE INDEX issues_workspace_assignee_idx ON issues (workspace_id, assignee_type, assignee_id)
     WHERE assignee_type IS NOT NULL;
 
-ALTER TABLE comments ADD COLUMN client_op_id text;
+ALTER TABLE comments ADD COLUMN client_op_id text,
+    ADD COLUMN author_squad_id uuid,
+    ADD COLUMN author_is_guest boolean NOT NULL DEFAULT false;
 CREATE UNIQUE INDEX comments_client_op_unique ON comments (workspace_id, issue_id, author_type, author_id, client_op_id)
     WHERE client_op_id IS NOT NULL;

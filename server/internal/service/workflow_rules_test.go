@@ -137,3 +137,27 @@ func TestStepLimit(t *testing.T) {
 	}
 	requireStatusValidation(t, service.ValidateSteps(workflowSteps(keys...)), "steps")
 }
+
+func TestWorkflowRejectsStoredForbiddenHandler(t *testing.T) {
+	f := newWorkflowFixture(t)
+	for _, key := range []string{"backlog", "done", "cancelled"} {
+		t.Run(key, func(t *testing.T) {
+			in := workflowInput("Forbidden "+key, "backlog")
+			workflow := f.create(t, in)
+			id := uuid.New()
+			if _, err := f.pool.Exec(t.Context(), `UPDATE workflow_steps SET handler_type = 'agent', handler_id = $1
+				WHERE workspace_id = $2 AND workflow_id = $3 AND status_key = $4`, id, f.ws, workflow.ID, key); err != nil {
+				t.Fatal(err)
+			}
+			stored, err := f.Get(t.Context(), f.ws, workflow.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			in.Steps = stored.Steps
+			if _, err := f.Update(t.Context(), f.ws, workflow.ID, in); err == nil ||
+				!strings.Contains(err.Error(), key+" requires a none handler") {
+				t.Fatalf("resubmitting %s handler: %v", key, err)
+			}
+		})
+	}
+}

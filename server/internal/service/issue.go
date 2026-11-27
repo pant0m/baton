@@ -249,6 +249,14 @@ func (s *IssueService) Update(ctx context.Context, wsID uuid.UUID, ref string, i
 		return (in.StatusKey != nil && *in.StatusKey != row.StatusKey) ||
 			(in.ProjectID != nil && *in.ProjectID != row.ProjectID)
 	}
+	changesSquadAssignee := func(row db.Issue) bool {
+		if !in.SetAssignee {
+			return false
+		}
+		toSquad := in.Assignee != nil && in.Assignee.Type == "squad"
+		fromSquad := row.AssigneeType.String == "squad"
+		return toSquad != fromSquad || toSquad && in.Assignee.ID != row.AssigneeID.Bytes
+	}
 	var issue Issue
 	var queued db.Run
 	var fieldsChanged, activities, attachmentsChanged bool
@@ -262,7 +270,7 @@ func (s *IssueService) Update(ctx context.Context, wsID uuid.UUID, ref string, i
 		if err != nil {
 			return err
 		}
-		lockWorkspace = lockWorkspace || changesPlacement(before) || (in.Assignee != nil && in.Assignee.Type == "squad")
+		lockWorkspace = lockWorkspace || changesPlacement(before) || changesSquadAssignee(before)
 		var target string
 		var step Step
 		var movesProject bool
@@ -288,7 +296,7 @@ func (s *IssueService) Update(ctx context.Context, wsID uuid.UUID, ref string, i
 			return err
 		}
 		// A concurrent move can turn an echoed field into a change. Retry in lock order.
-		if !lockWorkspace && (changesPlacement(row) || row.AssigneeType.String == "squad") {
+		if !lockWorkspace && (changesPlacement(row) || changesSquadAssignee(row)) {
 			return errIssuePlacementChanged
 		}
 		if in.Revision != nil && *in.Revision != row.Revision &&

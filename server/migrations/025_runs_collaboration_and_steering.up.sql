@@ -14,7 +14,7 @@ ALTER TABLE runs
         'squad_escalation', 'chat', 'retry', 'restart', 'followup'
     )),
     ADD CONSTRAINT runs_issue_chat_check CHECK (
-        (issue_id IS NOT NULL AND chat_id IS NULL) OR (issue_id IS NULL AND chat_id IS NOT NULL)
+        (issue_id IS NOT NULL AND chat_id IS NULL) OR (issue_id IS NULL AND chat_id IS NOT NULL AND chat_turn_seq IS NOT NULL)
     );
 
 DROP INDEX runs_active_session_unique;

@@ -90,6 +90,9 @@ func validateSteps(steps, previous []Step) error {
 		}
 	}
 	for i, step := range steps {
+		if step.Handler.Type != "none" && (step.StatusKey == "backlog" || step.StatusKey == "done" || step.StatusKey == "cancelled") {
+			return stepValidation(i, "handler_type", fmt.Sprintf("%s requires a none handler", step.StatusKey))
+		}
 		if !unchangedStepHandler(step, previous) {
 			switch step.Handler.Type {
 			case "none":
@@ -97,10 +100,6 @@ func validateSteps(steps, previous []Step) error {
 					return stepValidation(i, "handler_id", "none handlers must have a null ID")
 				}
 			case "member", "agent", "squad":
-				switch step.StatusKey {
-				case "backlog", "done", "cancelled":
-					return stepValidation(i, "handler_type", fmt.Sprintf("%s requires a none handler", step.StatusKey))
-				}
 				if step.Handler.ID == nil || *step.Handler.ID == uuid.Nil {
 					return stepValidation(i, "handler_id", fmt.Sprintf("%s handler requires an ID", step.Handler.Type))
 				}

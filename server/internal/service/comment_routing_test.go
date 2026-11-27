@@ -489,3 +489,90 @@ func TestIssueSteerFallbackReplaysWithoutDuplicatingWork(t *testing.T) {
 		t.Fatalf("copied input = %+v, %v", inputs, err)
 	}
 }
+
+func TestCommentReplayPreservesInputFirstCoalescedOntoRetry(t *testing.T) {
+	f := newRunFixture(t)
+	ctx := t.Context()
+	issue := f.createRunIssue(t, "todo")
+	comments := service.NewCommentService(f.pool, f.q, statusClock, service.CommentHooks{})
+	comments.Runs = f.runs
+	post := func(id string) service.CreateCommentResult {
+		t.Helper()
+		out, err := comments.CreateWithRouting(ctx, f.ws, issue.Identifier, f.actor, service.CreateCommentInput{
+			Body: mentionRunTarget("agent", f.agent) + " " + id, ClientOpID: id,
+		})
+		if err != nil || len(out.TriggeredRuns) != 1 || len(out.RunInputs) != 1 {
+			t.Fatalf("post %s = %+v, %v", id, out, err)
+		}
+		return out
+	}
+	first := post("original")
+	run := f.claimCollaborationRun(t).Run.ID
+	finished, err := f.runs.FinishRun(ctx, f.ws, f.owner, run, f.finishRequest("failed", "transient"))
+	if err != nil || finished.RetryRunID == nil {
+		t.Fatalf("finish = %+v, %v", finished, err)
+	}
+	second := post("coalesced")
+	if second.TriggeredRuns[0].ID != *finished.RetryRunID || second.RunInputs[0].Kind != "coalesced_comment" {
+		t.Fatalf("coalesced = %+v", second)
+	}
+	for _, original := range []service.CreateCommentResult{first, second} {
+		replay := post(original.Comment.ClientOpID.String)
+		if !replay.Replayed || replay.TriggeredRuns[0].ID != original.TriggeredRuns[0].ID || replay.RunInputs[0].ID != original.RunInputs[0].ID {
+			t.Fatalf("replay = %+v, want original run and input from %+v", replay, original)
+		}
+	}
+}
+
+func TestCommentReplyUsesAuthoringGuestSquadWithNoRecipients(t *testing.T) {
+	f := newRunFixture(t)
+	ctx := t.Context()
+	issue := f.createRunIssue(t, "todo")
+	squads := service.NewSquadService(f.pool, f.q, statusClock)
+	alpha := createTestSquad(t, squads, f.ws, f.owner, f.agent, "Alpha", nil)
+	beta := createTestSquad(t, squads, f.ws, f.owner, f.agent, "Beta", nil)
+	comments := service.NewCommentService(f.pool, f.q, statusClock, service.CommentHooks{})
+	comments.Runs = f.runs
+	post := func(ctx context.Context, actor service.Actor, in service.CreateCommentInput) service.CreateCommentResult {
+		t.Helper()
+		out, err := comments.CreateWithRouting(ctx, f.ws, issue.Identifier, actor, in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	var roots []uuid.UUID
+	for _, squad := range []uuid.UUID{alpha.ID, beta.ID} {
+		trigger := post(ctx, f.actor, service.CreateCommentInput{Body: mentionRunTarget("squad", squad)})
+		bundle := f.claimCollaborationRun(t)
+		if bundle.Run.ID != trigger.TriggeredRuns[0].ID {
+			t.Fatalf("claim = %+v", bundle.Run)
+		}
+		token, err := f.runs.AuthenticateRunToken(ctx, bundle.RunToken)
+		if err != nil {
+			t.Fatal(err)
+		}
+		author := post(service.WithRunPrincipal(ctx, token, bundle.RunToken), service.Actor{Type: "agent", ID: f.agent},
+			service.CreateCommentInput{Body: "Guest leader update"})
+		if len(author.TriggeredRuns) != 0 || len(author.RunInputs) != 0 {
+			t.Fatalf("leader comment = %+v", author)
+		}
+		roots = append(roots, author.Comment.ID)
+		if _, err := f.runs.FinishRun(ctx, f.ws, f.owner, bundle.Run.ID, f.finishRequest("completed", "")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	plain := post(ctx, f.actor, service.CreateCommentInput{Body: mentionRunTarget("agent", f.agent)})
+	seen := map[uuid.UUID]bool{plain.TriggeredRuns[0].ID: true}
+	for i, squad := range []uuid.UUID{alpha.ID, beta.ID} {
+		reply := post(ctx, f.actor, service.CreateCommentInput{Body: "Please continue", ReplyToID: &roots[i]})
+		if len(reply.TriggeredRuns) != 1 || len(reply.RunInputs) != 1 {
+			t.Fatalf("reply = %+v", reply)
+		}
+		run, input := reply.TriggeredRuns[0], reply.RunInputs[0]
+		if seen[run.ID] || run.SquadID.Bytes != squad || !run.IsGuest || input.SquadID.Bytes != squad || !input.IsGuest {
+			t.Fatalf("reply to guest squad %s = %+v, %+v", squad, run, input)
+		}
+		seen[run.ID] = true
+	}
+}

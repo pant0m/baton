@@ -10,9 +10,7 @@ import (
 
 	"github.com/google/uuid"
 
-	"baton/server/internal/migrations"
 	"baton/server/internal/service"
-	schema "baton/server/migrations"
 	"baton/server/pkg/protocol"
 )
 
@@ -130,14 +128,8 @@ func TestRunRoutesAndDeletedIssueHistory(t *testing.T) {
 	if err := f.server.Pool.QueryRow(t.Context(), "SELECT failure_message FROM runs WHERE workspace_id = $1 AND id = $2", f.ws, runID).Scan(&stored); err != nil || stored != safeMessage {
 		t.Fatalf("stored finish diagnostics were not sanitized: %v", err)
 	}
-	if _, err := migrations.Down(t.Context(), f.server.Pool, schema.FS, 1); err != nil {
-		t.Fatal(err)
-	}
 	if _, err := f.server.Pool.Exec(t.Context(), "UPDATE runs SET failure_message = $3 WHERE workspace_id = $1 AND id = $2",
 		f.ws, runID, strings.Join(secrets, " ")); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := migrations.Up(t.Context(), f.server.Pool, schema.FS); err != nil {
 		t.Fatal(err)
 	}
 	for _, path := range []string{firstPath, "/api/runs?status=failed", "/api/issues" + issuePath + "/runs?status=failed"} {
@@ -151,6 +143,14 @@ func TestRunRoutesAndDeletedIssueHistory(t *testing.T) {
 	resp, body = member("POST", firstPath+"/cancel", "")
 	assertStatusError(t, resp, body, 409, "run_already_finished", "")
 
+	var historyID uuid.UUID
+	if err := json.Unmarshal(history["id"], &historyID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.server.Pool.Exec(t.Context(), "UPDATE runs SET run_mode = 'json' WHERE workspace_id = $1 AND issue_id = $2",
+		f.ws, historyID); err != nil {
+		t.Fatal(err)
+	}
 	second := claimBundle(history["id"], "json")
 	runPath := "/api/runs/" + second.Run.ID.String()
 	resp, body = f.request(t, "GET", historyPath+"/runs?status=claimed", "")

@@ -218,6 +218,17 @@ func (s *CommentService) CreateWithRouting(ctx context.Context, wsID uuid.UUID, 
 			parent = reply
 			params.RootID = issueUUID(rootID)
 		}
+		var source db.Run
+		if fromRun {
+			source, err = q.GetRunInternal(ctx, db.GetRunInternalParams{WorkspaceID: wsID, ID: principal.RunID})
+			if errors.Is(err, pgx.ErrNoRows) {
+				return ErrRunTokenRevoked
+			}
+			if err != nil {
+				return err
+			}
+			params.AuthorSquadID, params.AuthorIsGuest = source.SquadID, source.IsGuest
+		}
 		row, err := q.CreateComment(ctx, params)
 		if err != nil {
 			return fmt.Errorf("create comment: %w", err)
@@ -235,7 +246,7 @@ func (s *CommentService) CreateWithRouting(ctx context.Context, wsID uuid.UUID, 
 				return err
 			}
 		}
-		effects, err = s.routeComment(ctx, q, issue, parent, actor, in, &out, now)
+		effects, err = s.routeComment(ctx, q, issue, parent, source, actor, in, &out, now)
 		return err
 	})
 	if err != nil {
@@ -290,7 +301,9 @@ func replayComment(ctx context.Context, q *db.Queries, prior db.Comment, request
 	}
 	out := CreateCommentResult{Comment: comment, Replayed: true, RunInputs: []db.RunInput{}, TriggeredRuns: []db.Run{}}
 	fallbackIDs := map[uuid.UUID]bool{}
+	sourceRunIDs := make(map[uuid.UUID]bool, len(inputs))
 	for _, input := range inputs {
+		sourceRunIDs[input.RunID] = true
 		if input.FallbackRunID.Valid {
 			fallbackIDs[input.FallbackRunID.Bytes] = true
 		}
@@ -304,7 +317,7 @@ func replayComment(ctx context.Context, q *db.Queries, prior db.Comment, request
 		if err != nil {
 			return CreateCommentResult{}, runLookupError(err)
 		}
-		if run.RetryOfRunID.Valid {
+		if run.RetryOfRunID.Valid && sourceRunIDs[run.RetryOfRunID.Bytes] {
 			continue
 		}
 		out.TriggeredRuns = append(out.TriggeredRuns, run)

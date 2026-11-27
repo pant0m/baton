@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"baton/server/internal/service"
 	db "baton/server/pkg/db/generated"
@@ -193,6 +194,8 @@ func TestSquadUpdateFencesClaimForEvictedMember(t *testing.T) {
 	issue := f.createRunIssue(t, "todo")
 	evicted := seedSquadRun(t, f, issue.ID, squad.ID, f.agent, "queued")
 	retained := seedSquadRun(t, f, issue.ID, squad.ID, peer.ID, "queued")
+	seedSquadInput(t, f, evicted, "initial_comment")
+	seedSquadInput(t, f, evicted, "coalesced_comment")
 	var events []service.Event
 	f.runs.SetPublisher(runClaimObserver(func(event service.Event) { events = append(events, event) }))
 	holder, pid := f.lockRunTestRow(t, ctx, "SELECT pg_backend_pid() FROM runs WHERE workspace_id = $1 AND id = $2 FOR UPDATE", evicted)
@@ -216,8 +219,14 @@ func TestSquadUpdateFencesClaimForEvictedMember(t *testing.T) {
 	}
 	assertSquadRun(t, f, evicted, "cancelled", &squad.ID)
 	assertSquadRun(t, f, retained, "queued", &squad.ID)
-	if len(events) != 1 || events[0].Type != service.EventRunChanged || events[0].Value.(service.RunChanged).ID != evicted {
+	assertSquadInputFailures(t, f, evicted, "squad_member_removed", 2)
+	if len(events) != 3 || events[0].Type != service.EventRunChanged || events[0].Value.(service.RunChanged).ID != evicted {
 		t.Fatalf("cancellation events = %+v", events)
+	}
+	for _, event := range events[1:] {
+		if event.Type != service.EventRunInputChanged || event.Value.(service.RunInputChanged).FailureReason != "squad_member_removed" {
+			t.Fatalf("input failure event = %+v", event)
+		}
 	}
 }
 
@@ -271,6 +280,8 @@ func TestSquadArchiveTransfersReferencesAndFencesRuns(t *testing.T) {
 			peerRun := seedSquadRun(t, f, issue.ID, squad.ID, peer.ID, "queued")
 			running := seedSquadRun(t, f, issue.ID, squad.ID, peer.ID, "running")
 
+			seedSquadInput(t, f, peerRun, "initial_comment")
+			seedSquadInput(t, f, peerRun, "coalesced_comment")
 			var events []string
 			publisher := runClaimObserver(func(event service.Event) { events = append(events, event.Type) })
 			squads.SetPublisher(publisher)
@@ -301,6 +312,7 @@ func TestSquadArchiveTransfersReferencesAndFencesRuns(t *testing.T) {
 				assertSquadRun(t, f, leaderRun, "cancelled", &squad.ID)
 			}
 			assertSquadRun(t, f, peerRun, "cancelled", &squad.ID)
+			assertSquadInputFailures(t, f, peerRun, "squad_archived", 2)
 			assertSquadRun(t, f, running, "running", &squad.ID)
 			var count int
 			if err := f.pool.QueryRow(ctx, "SELECT count(*) FROM runs WHERE workspace_id = $1 AND issue_id = $2", f.ws, issue.ID).Scan(&count); err != nil || count != 3 {
@@ -326,7 +338,9 @@ func TestSquadArchiveTransfersReferencesAndFencesRuns(t *testing.T) {
 				active && *details.To != wantTo || activity.ActorID != f.owner || activity.ActorType != "member" {
 				t.Fatalf("archival activity = %s, %v", activity.Details, err)
 			}
-			wantEvents := []string{service.EventSquadChanged, service.EventWorkflowChanged, service.EventIssueUpdated, service.EventActivityCreated, service.EventRunChanged, service.EventRunChanged}
+			wantEvents := []string{service.EventSquadChanged, service.EventWorkflowChanged, service.EventIssueUpdated, service.EventActivityCreated, service.EventRunChanged, service.EventRunInputChanged, service.EventRunInputChanged, service.EventRunChanged}
+			slices.Sort(events)
+			slices.Sort(wantEvents)
 			if !slices.Equal(events, wantEvents) {
 				t.Fatalf("archive events = %v, want %v", events, wantEvents)
 			}
@@ -427,4 +441,156 @@ func TestSquadArchiveWaitsForConcurrentLeaderArchive(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertSquadReviewHandler(t, stored, "none", nil)
+}
+
+func TestSquadOwnedIssueEditsDoNotWaitForWorkspaceLock(t *testing.T) {
+	f := newRunFixture(t)
+	ctx, cancel := context.WithTimeout(service.WithMemberActor(t.Context(), f.owner), 5*time.Second)
+	defer cancel()
+	squads := service.NewSquadService(f.pool, f.q, statusClock)
+	squad := createTestSquad(t, squads, f.ws, f.owner, f.agent, "Owners", nil)
+	issue := f.createRunIssue(t, "todo")
+	assignIssueToSquad(t, f, issue.ID, squad.ID)
+	holder, _ := f.lockRunTestRow(t, ctx, "SELECT pg_backend_pid() FROM workspaces WHERE id = $1 AND id = $2 FOR UPDATE", f.ws)
+	defer holder.Rollback(ctx)
+	updated, err := f.issues.Update(ctx, f.ws, issue.Identifier, service.IssueInput{Title: new("Edited")})
+	if err != nil || updated.Title != "Edited" {
+		t.Fatalf("title edit with workspace locked = %+v, %v", updated, err)
+	}
+	updated, err = f.issues.Update(ctx, f.ws, issue.Identifier, service.IssueInput{
+		Description: new("Updated description"), DescriptionAttachmentIDs: []uuid.UUID{}, Revision: &updated.Revision,
+		SetAssignee: true, Assignee: &service.Actor{Type: "squad", ID: squad.ID},
+	})
+	if err != nil || updated.Description != "Updated description" {
+		t.Fatalf("description edit with echoed squad and workspace locked = %+v, %v", updated, err)
+	}
+}
+
+func seedSquadInput(t *testing.T, f runFixture, run uuid.UUID, kind string) db.RunInput {
+	t.Helper()
+	input, err := f.q.InsertRunInput(t.Context(), db.InsertRunInputParams{
+		WorkspaceID: f.ws, RunID: run, Kind: kind, SourceCommentID: pgtype.UUID{Bytes: uuid.New(), Valid: true},
+		AuthorType: "member", AuthorID: f.owner, Body: kind, Status: "pending", CreatedAt: statusClock(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return input
+}
+
+func assertSquadInputFailures(t *testing.T, f runFixture, run uuid.UUID, reason string, count int) {
+	t.Helper()
+	inputs, err := f.runs.ListInputs(t.Context(), f.ws, run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var failed int
+	for _, input := range inputs {
+		if input.Status == "failed" && input.FailureReason == reason {
+			failed++
+		}
+	}
+	if failed != count {
+		t.Fatalf("failed inputs for %s = %+v, want %d with reason %s", run, inputs, count, reason)
+	}
+}
+
+func TestClaimCompensationUsesCommittedSquadState(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		leader bool
+		evict  bool
+		reason string
+	}{
+		{name: "evicted member", evict: true, reason: "squad_member_removed"},
+		{name: "archived member", reason: "squad_archived"},
+		{name: "archived leader", leader: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newRunFixture(t)
+			ctx, cancel := context.WithTimeout(service.WithMemberActor(t.Context(), f.owner), 5*time.Second)
+			defer cancel()
+			squads := service.NewSquadService(f.pool, f.q, statusClock)
+			squads.Runs = f.runs
+			leader := f.agent
+			if !tc.leader {
+				leader = createSquadAgent(t, f.agents, f.ws, f.owner, "Leader").ID
+			}
+			squad := createTestSquad(t, squads, f.ws, f.owner, leader, "Dispatch", []service.SquadMemberInput{{MemberType: "agent", MemberID: f.agent}})
+			issue := f.createRunIssue(t, "todo")
+			run := seedSquadRun(t, f, issue.ID, squad.ID, f.agent, "queued")
+			if _, err := f.pool.Exec(ctx, "UPDATE runs SET is_guest = true WHERE workspace_id = $1 AND id = $2", f.ws, run); err != nil {
+				t.Fatal(err)
+			}
+			bundled := seedSquadInput(t, f, run, "initial_comment")
+			pending := seedSquadInput(t, f, run, "steer_comment")
+			committed, resume := make(chan struct{}), make(chan struct{})
+			var events []service.Event
+			f.runs.SetPublisher(runClaimObserver(func(event service.Event) {
+				events = append(events, event)
+				if change, ok := event.Value.(service.RunChanged); ok && change.ID == run && change.Status == "claimed" {
+					close(committed)
+					select {
+					case <-resume:
+					case <-ctx.Done():
+					}
+				}
+			}))
+			claimCtx, disconnect := context.WithCancel(ctx)
+			defer disconnect()
+			claim := f.claimAsync(claimCtx)
+			select {
+			case <-committed:
+			case result := <-claim:
+				t.Fatalf("claim ended before commit barrier: %+v", result)
+			case <-ctx.Done():
+				t.Fatal(ctx.Err())
+			}
+
+			var err error
+			if tc.evict {
+				members := []service.SquadMemberInput{{MemberType: "agent", MemberID: leader}}
+				_, err = squads.Update(ctx, f.ws, squad.ID, service.SquadInput{Members: &members})
+			} else {
+				_, err = squads.Archive(ctx, f.ws, squad.ID)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			assertSquadRun(t, f, run, "claimed", &squad.ID)
+			var wantErr error
+			if tc.evict {
+				// A disconnected claimant fails delivery before it can see the changed roster.
+				disconnect()
+				wantErr = context.Canceled
+			}
+			close(resume)
+			if result := <-claim; !errors.Is(result.err, wantErr) || result.bundle != nil {
+				t.Fatalf("claim after squad change = %+v, %v, want %v", result.bundle, result.err, wantErr)
+			}
+			var tokens, live int
+			if err := f.pool.QueryRow(ctx, `SELECT count(*), count(*) FILTER (WHERE revoked_at IS NULL)
+				FROM run_tokens WHERE workspace_id = $1 AND run_id = $2`, f.ws, run).Scan(&tokens, &live); err != nil || tokens != 1 || live != 0 {
+				t.Fatalf("claim tokens = %d total, %d live, %v", tokens, live, err)
+			}
+			if tc.reason != "" {
+				assertSquadRun(t, f, run, "cancelled", &squad.ID)
+				assertSquadInputFailures(t, f, run, tc.reason, 1)
+				if !slices.ContainsFunc(events, func(event service.Event) bool {
+					input, ok := event.Value.(service.RunInputChanged)
+					return event.Type == service.EventRunInputChanged && ok && input.ID == pending.ID &&
+						input.Status == "failed" && input.FailureReason == tc.reason
+				}) {
+					t.Fatalf("missing compensation input event: %+v", events)
+				}
+				return
+			}
+			assertSquadRun(t, f, run, "queued", nil)
+			f.runs.SetPublisher(nil)
+			reclaimed := f.claimCollaborationRun(t)
+			if reclaimed.Run.ID != run || reclaimed.Run.IsGuest || reclaimed.Squad != nil || len(reclaimed.Inputs) != 1 || reclaimed.Inputs[0].ID != bundled.ID {
+				t.Fatalf("reclaimed leader bundle = %+v", reclaimed)
+			}
+		})
+	}
 }

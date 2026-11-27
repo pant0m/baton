@@ -60,11 +60,11 @@ RETURNING *;
 -- name: TerminalizePendingRunInputs :many
 WITH locked AS MATERIALIZED (
     SELECT i.id FROM run_inputs i
-    WHERE i.workspace_id = @workspace_id AND i.run_id = @run_id AND status = 'pending'
+    WHERE i.workspace_id = @workspace_id AND i.run_id = ANY(@run_ids::uuid[]) AND status = 'pending'
     ORDER BY i.id FOR UPDATE
 )
 UPDATE run_inputs i SET status = @status, failure_reason = @failure_reason, updated_at = @updated_at
-WHERE i.workspace_id = @workspace_id AND i.run_id = @run_id AND i.id IN (SELECT id FROM locked)
+WHERE i.workspace_id = @workspace_id AND i.id IN (SELECT id FROM locked)
     AND @status IN ('failed', 'uncertain', 'superseded')
 RETURNING *;
 

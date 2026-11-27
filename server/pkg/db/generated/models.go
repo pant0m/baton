@@ -133,38 +133,41 @@ type Chat struct {
 }
 
 type ChatMessage struct {
-	ID           uuid.UUID   `json:"id"`
-	WorkspaceID  uuid.UUID   `json:"workspace_id"`
-	ChatID       uuid.UUID   `json:"chat_id"`
-	TurnSeq      int64       `json:"turn_seq"`
-	Role         string      `json:"role"`
-	AuthorType   string      `json:"author_type"`
-	AuthorID     uuid.UUID   `json:"author_id"`
-	Body         string      `json:"body"`
-	RunID        pgtype.UUID `json:"run_id"`
-	SteeredRunID pgtype.UUID `json:"steered_run_id"`
-	ClientOpID   pgtype.Text `json:"client_op_id"`
-	Status       string      `json:"status"`
-	CreatedAt    time.Time   `json:"created_at"`
-	UpdatedAt    time.Time   `json:"updated_at"`
+	ID           uuid.UUID          `json:"id"`
+	WorkspaceID  uuid.UUID          `json:"workspace_id"`
+	ChatID       uuid.UUID          `json:"chat_id"`
+	TurnSeq      int64              `json:"turn_seq"`
+	Role         string             `json:"role"`
+	AuthorType   string             `json:"author_type"`
+	AuthorID     uuid.UUID          `json:"author_id"`
+	Body         string             `json:"body"`
+	RunID        pgtype.UUID        `json:"run_id"`
+	SteeredRunID pgtype.UUID        `json:"steered_run_id"`
+	ClientOpID   pgtype.Text        `json:"client_op_id"`
+	WithdrawnAt  pgtype.Timestamptz `json:"withdrawn_at"`
+	Status       string             `json:"status"`
+	CreatedAt    time.Time          `json:"created_at"`
+	UpdatedAt    time.Time          `json:"updated_at"`
 }
 
 type Comment struct {
-	ID          uuid.UUID          `json:"id"`
-	WorkspaceID uuid.UUID          `json:"workspace_id"`
-	IssueID     uuid.UUID          `json:"issue_id"`
-	RootID      pgtype.UUID        `json:"root_id"`
-	ReplyToID   pgtype.UUID        `json:"reply_to_id"`
-	AuthorType  string             `json:"author_type"`
-	AuthorID    uuid.UUID          `json:"author_id"`
-	Body        string             `json:"body"`
-	IsNote      bool               `json:"is_note"`
-	Mentions    []byte             `json:"mentions"`
-	Revision    int32              `json:"revision"`
-	DeletedAt   pgtype.Timestamptz `json:"deleted_at"`
-	CreatedAt   time.Time          `json:"created_at"`
-	UpdatedAt   time.Time          `json:"updated_at"`
-	ClientOpID  pgtype.Text        `json:"client_op_id"`
+	ID            uuid.UUID          `json:"id"`
+	WorkspaceID   uuid.UUID          `json:"workspace_id"`
+	IssueID       uuid.UUID          `json:"issue_id"`
+	RootID        pgtype.UUID        `json:"root_id"`
+	ReplyToID     pgtype.UUID        `json:"reply_to_id"`
+	AuthorType    string             `json:"author_type"`
+	AuthorID      uuid.UUID          `json:"author_id"`
+	Body          string             `json:"body"`
+	IsNote        bool               `json:"is_note"`
+	Mentions      []byte             `json:"mentions"`
+	Revision      int32              `json:"revision"`
+	DeletedAt     pgtype.Timestamptz `json:"deleted_at"`
+	CreatedAt     time.Time          `json:"created_at"`
+	UpdatedAt     time.Time          `json:"updated_at"`
+	ClientOpID    pgtype.Text        `json:"client_op_id"`
+	AuthorSquadID pgtype.UUID        `json:"author_squad_id"`
+	AuthorIsGuest bool               `json:"author_is_guest"`
 }
 
 type Issue struct {

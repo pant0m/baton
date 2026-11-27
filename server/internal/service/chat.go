@@ -202,7 +202,7 @@ func (s *ChatService) Get(ctx context.Context, ws, owner, id uuid.UUID, in ChatG
 			}
 			before = pgtype.Int8{Int64: *in.BeforeTurnSeq, Valid: true}
 		}
-		out.Messages, out.NextBeforeTurnSeq, err = listChatTurnPage(ctx, q, ws, id, before, limit)
+		out.Messages, out.NextBeforeTurnSeq, err = listChatTurnPage(ctx, q, ws, owner, id, before, limit)
 		if err != nil {
 			return err
 		}
@@ -224,12 +224,12 @@ func (s *ChatService) Get(ctx context.Context, ws, owner, id uuid.UUID, in ChatG
 	return out, err
 }
 
-func listChatTurnPage(ctx context.Context, q *db.Queries, ws, id uuid.UUID, before pgtype.Int8, limit int32) ([]db.ChatMessage, *int64, error) {
+func listChatTurnPage(ctx context.Context, q *db.Queries, ws, owner, id uuid.UUID, before pgtype.Int8, limit int32) ([]db.ChatMessage, *int64, error) {
 	messages := make([]db.ChatMessage, 0, limit)
 	var turns int32
 	var last int64
 	for {
-		rows, err := q.ListChatMessages(ctx, db.ListChatMessagesParams{WorkspaceID: ws, ChatID: id, BeforeTurnSeq: before, PageSize: limit - turns + 1})
+		rows, err := q.ListChatMessages(ctx, db.ListChatMessagesParams{WorkspaceID: ws, OwnerUserID: owner, ID: id, BeforeTurnSeq: before, PageSize: limit - turns + 1})
 		if err != nil {
 			return nil, nil, err
 		}
@@ -350,7 +350,7 @@ func (s *ChatService) SendMessage(ctx context.Context, ws, owner, id uuid.UUID, 
 					out.RunInput = &inputs[0]
 				}
 				target := prior.RunID
-				if prior.SteeredRunID.Valid {
+				if prior.SteeredRunID.Valid && (!prior.WithdrawnAt.Valid || !target.Valid) {
 					target = prior.SteeredRunID
 				}
 				if target.Valid {
@@ -358,7 +358,7 @@ func (s *ChatService) SendMessage(ctx context.Context, ws, owner, id uuid.UUID, 
 					if err != nil {
 						return runLookupError(err)
 					}
-					if run.RetryOfRunID.Valid {
+					if run.RetryOfRunID.Valid && !prior.WithdrawnAt.Valid {
 						run, err = q.GetChatRun(ctx, db.GetChatRunParams{WorkspaceID: ws, OwnerUserID: owner, ChatID: issueUUID(id), ID: run.RetryOfRunID.Bytes})
 						if err != nil {
 							return runLookupError(err)
@@ -587,7 +587,7 @@ func (s *ChatService) StopRun(ctx context.Context, ws, owner, id, runID uuid.UUI
 			assistant, err = saveAssistantMessage(ctx, q, run, body, "cancelled", now)
 			return err
 		}
-		messages, err := q.DeleteUnansweredChatMessagesForRun(ctx, db.DeleteUnansweredChatMessagesForRunParams{WorkspaceID: ws, ChatID: id, RunID: issueUUID(runID)})
+		messages, err := q.WithdrawUnansweredChatMessagesForRun(ctx, db.WithdrawUnansweredChatMessagesForRunParams{WorkspaceID: ws, ChatID: id, RunID: issueUUID(runID), UpdatedAt: runTimestamp(now)})
 		if err != nil || len(messages) == 0 {
 			return err
 		}
@@ -608,7 +608,7 @@ func (s *ChatService) StopRun(ctx context.Context, ws, owner, id, runID uuid.UUI
 		if err != nil {
 			return err
 		}
-		chat, err = q.SetChatPendingDraftRecovery(ctx, db.SetChatPendingDraftRecoveryParams{WorkspaceID: ws, ID: id, PendingDraftRecovery: payload, UpdatedAt: now})
+		chat, err = q.SetChatPendingDraftRecovery(ctx, db.SetChatPendingDraftRecoveryParams{WorkspaceID: ws, OwnerUserID: owner, ID: id, PendingDraftRecovery: payload, UpdatedAt: now})
 		return err
 	})
 	if err != nil {

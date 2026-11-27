@@ -24,11 +24,13 @@ CREATE TABLE chat_messages (
     run_id uuid,
     steered_run_id uuid,
     client_op_id text,
+    withdrawn_at timestamptz,
     status text NOT NULL CHECK (status IN ('committed', 'cancelled', 'failed')),
     created_at timestamptz NOT NULL,
     updated_at timestamptz NOT NULL
 );
-CREATE INDEX chat_messages_chat_seq_idx ON chat_messages (workspace_id, chat_id, turn_seq ASC, created_at ASC, id ASC);
+CREATE INDEX chat_messages_chat_seq_idx ON chat_messages (workspace_id, chat_id, turn_seq ASC, created_at ASC, id ASC)
+    WHERE withdrawn_at IS NULL;
 CREATE UNIQUE INDEX chat_messages_assistant_run_unique ON chat_messages (workspace_id, run_id)
     WHERE role = 'assistant' AND run_id IS NOT NULL;
 CREATE UNIQUE INDEX chat_messages_client_op_unique ON chat_messages (workspace_id, chat_id, author_id, client_op_id)

@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	db "baton/server/pkg/db/generated"
 	"baton/server/pkg/protocol"
@@ -87,7 +88,7 @@ func (s *RunService) Claim(ctx context.Context, wsID, ownerUserID uuid.UUID, req
 			recovery, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 			defer cancel()
 			invalidSquad := errors.Is(err, errClaimSquadChanged)
-			requeueErr := s.requeueUndeliveredRun(recovery, actor, claim, invalidSquad)
+			requeueErr := s.requeueUndeliveredRun(recovery, actor, claim)
 			if (invalidSquad || errors.Is(err, errClaimBindingChanged)) && requeueErr == nil {
 				return nil, nil
 			}
@@ -195,8 +196,9 @@ func claimRunCandidate(ctx context.Context, q *db.Queries, wsID, owner uuid.UUID
 	return run, nil
 }
 
-func (s *RunService) requeueUndeliveredRun(ctx context.Context, actor Actor, claim db.Run, invalidSquad bool) error {
-	var requeued db.Run
+func (s *RunService) requeueUndeliveredRun(ctx context.Context, actor Actor, claim db.Run) error {
+	// The committed claim provides the scope and squad before any compensation locks.
+	var saved db.Run
 	var inputs []db.RunInput
 	var audience *uuid.UUID
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
@@ -212,6 +214,31 @@ func (s *RunService) requeueUndeliveredRun(ctx context.Context, actor Actor, cla
 		if runtime.Generation != claim.Generation {
 			return nil
 		}
+		var squad db.Squad
+		agentIDs := []uuid.UUID{claim.AgentID}
+		if claim.SquadID.Valid {
+			squads, err := q.LockSquadsForWrite(ctx, db.LockSquadsForWriteParams{WorkspaceID: claim.WorkspaceID, Ids: []uuid.UUID{claim.SquadID.Bytes}})
+			if err != nil {
+				return fmt.Errorf("lock squad for claim compensation: %w", err)
+			}
+			if len(squads) > 0 {
+				squad = squads[0]
+				if squad.LeaderAgentID != claim.AgentID {
+					agentIDs = append(agentIDs, squad.LeaderAgentID)
+				}
+			}
+		}
+		active := make(map[uuid.UUID]bool, len(agentIDs))
+		for _, id := range sortUUIDs(agentIDs) {
+			agent, err := q.LockAgentForRun(ctx, db.LockAgentForRunParams{WorkspaceID: claim.WorkspaceID, ID: id})
+			if errors.Is(err, pgx.ErrNoRows) {
+				continue
+			}
+			if err != nil {
+				return fmt.Errorf("lock agent for claim compensation: %w", err)
+			}
+			active[id] = !agent.ArchivedAt.Valid
+		}
 		row, err := q.LockRun(ctx, db.LockRunParams{WorkspaceID: claim.WorkspaceID, ID: claim.ID})
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
@@ -223,33 +250,57 @@ func (s *RunService) requeueUndeliveredRun(ctx context.Context, actor Actor, cla
 			!row.ClaimedAt.Time.Equal(claim.ClaimedAt.Time) {
 			return nil
 		}
-		now := s.now()
-		if invalidSquad {
-			requeued, err = cancelRunTx(ctx, q, row, now)
+		squadID, guest := row.SquadID, row.IsGuest
+		var reason string
+		switch {
+		case row.SquadID.Valid && (squad.ID == uuid.Nil || squad.ArchivedAt.Valid):
+			if squad.LeaderAgentID == row.AgentID && active[row.AgentID] {
+				squadID, guest = pgtype.UUID{}, false
+			} else {
+				reason = "squad_archived"
+			}
+		case !active[row.AgentID]:
+			reason = "agent_archived"
+		case row.SquadID.Valid:
+			members, err := q.ListSquadMembers(ctx, db.ListSquadMembersParams{WorkspaceID: claim.WorkspaceID, SquadIds: []uuid.UUID{squad.ID}})
 			if err != nil {
 				return err
 			}
-			inputs, err = terminalizeRunInputs(ctx, q, row, "failed", "squad_changed", now)
-			return err
-		}
-		requeued, err = q.RequeueUndeliveredRun(ctx, db.RequeueUndeliveredRunParams{WorkspaceID: claim.WorkspaceID, ID: claim.ID, UpdatedAt: now})
-		if err != nil {
-			return fmt.Errorf("requeue undelivered run: %w", err)
+			if !squadHasAgent(squad, members, row.AgentID) {
+				reason = "squad_member_removed"
+			} else if !active[squad.LeaderAgentID] {
+				reason = "squad_changed"
+			}
 		}
 		audience, err = runAudience(ctx, q, row)
 		if err != nil {
 			return err
 		}
+		now := s.now()
+		if reason != "" {
+			saved, err = cancelRunTx(ctx, q, row, now)
+			if err != nil {
+				return err
+			}
+			inputs, err = terminalizeRunInputs(ctx, q, row, "failed", reason, now)
+			return err
+		}
+		saved, err = q.RequeueUndeliveredRun(ctx, db.RequeueUndeliveredRunParams{
+			WorkspaceID: claim.WorkspaceID, ID: claim.ID, SquadID: squadID, IsGuest: guest, UpdatedAt: now,
+		})
+		if err != nil {
+			return fmt.Errorf("requeue undelivered run: %w", err)
+		}
 		return revokeRunTokensTx(ctx, q, claim.WorkspaceID, claim.ID, now)
 	})
-	if err == nil && requeued.ID != uuid.Nil {
-		if invalidSquad {
-			s.publishCancelled(actor, requeued)
+	if err == nil && saved.ID != uuid.Nil {
+		if saved.Status == "cancelled" {
+			s.publishCancelled(actor, saved, audience)
 			for _, input := range inputs {
-				s.publishRunInput(actor, requeued, input, nil)
+				s.publishRunInput(actor, saved, input, audience)
 			}
 		} else {
-			s.publishQueued(actor, requeued, audience)
+			s.publishQueued(actor, saved, audience)
 		}
 	}
 	return err
@@ -528,7 +579,7 @@ func loadChatExecution(ctx context.Context, q *db.Queries, run db.Run, out *prot
 	if err := json.Unmarshal(run.TriggerContext, &trigger); err != nil {
 		return fmt.Errorf("decode chat trigger: %w", err)
 	}
-	msg, err := q.GetChatMessage(ctx, db.GetChatMessageParams{WorkspaceID: ws, ChatID: id, ID: trigger.UserMessageID})
+	msg, err := q.GetChatMessageInternal(ctx, db.GetChatMessageInternalParams{WorkspaceID: ws, ChatID: id, ID: trigger.UserMessageID})
 	if err != nil {
 		return err
 	}
@@ -541,7 +592,7 @@ func loadChatExecution(ctx context.Context, q *db.Queries, run db.Run, out *prot
 		return err
 	}
 	out.Run.SessionID = session.SessionID
-	rows, err := q.ListChatMessagesUpToTurnSeq(ctx, db.ListChatMessagesUpToTurnSeqParams{WorkspaceID: ws, ChatID: id, RunID: issueUUID(run.ID), TurnSeq: run.ChatTurnSeq.Int64})
+	rows, err := q.ListChatMessagesUpToTurnSeqInternal(ctx, db.ListChatMessagesUpToTurnSeqInternalParams{WorkspaceID: ws, ChatID: id, RunID: issueUUID(run.ID), TurnSeq: run.ChatTurnSeq.Int64})
 	if err != nil {
 		return err
 	}

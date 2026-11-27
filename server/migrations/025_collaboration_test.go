@@ -69,6 +69,10 @@ func TestCollaborationMigratesPopulatedPlan3(t *testing.T) {
 	}
 
 	exec(t, `
+		INSERT INTO runs (workspace_id, issue_id, agent_id, trigger_kind,
+			triggered_by_type, triggered_by_id, status, created_at, updated_at)
+		SELECT workspace_id, issue_id, agent_id, 'assign', 'member', triggered_by_id, 'queued', now(), now() FROM runs;
+		DELETE FROM runs WHERE status = 'queued';
 		INSERT INTO squads (workspace_id, name, mode, leader_agent_id, created_by, created_at, updated_at)
 		SELECT workspace_id, 'Test squad', 'direct_handoff', agent_id, triggered_by_id, now(), now() FROM runs;
 		INSERT INTO squad_members (workspace_id, squad_id, member_type, member_id, position, created_at)
@@ -100,6 +104,9 @@ func TestCollaborationMigratesPopulatedPlan3(t *testing.T) {
 		{"runs_trigger_kind_check", "UPDATE runs SET trigger_kind = 'invalid'"},
 		{"runs_issue_chat_check", "UPDATE runs SET issue_id = NULL"},
 		{"runs_issue_chat_check", "UPDATE runs SET chat_id = gen_random_uuid()"},
+		{"runs_issue_chat_check", `INSERT INTO runs (workspace_id, chat_id, agent_id, trigger_kind,
+			triggered_by_type, triggered_by_id, status, created_at, updated_at)
+			SELECT workspace_id, id, agent_id, 'chat', 'member', owner_user_id, 'queued', now(), now() FROM chats`},
 		{"run_tokens_scope_binding_check", "UPDATE run_tokens SET scope = 'invalid'"},
 		{"run_tokens_scope_binding_check", "UPDATE run_tokens SET scope = 'chat'"},
 		{"run_tokens_scope_binding_check", "UPDATE run_tokens SET issue_id = NULL"},
@@ -120,7 +127,23 @@ func TestCollaborationMigratesPopulatedPlan3(t *testing.T) {
 			t.Errorf("%s: expected check %s, got %v", tc.sql, tc.constraint, err)
 		}
 	}
+	refused := func(t *testing.T, version string) {
+		t.Helper()
+		reverted, err := migrations.Down(ctx, pool, schema.FS, 1)
+		var pgErr *pgconn.PgError
+		if len(reverted) != 0 || !errors.As(err, &pgErr) || pgErr.Code != "P0001" ||
+			!strings.Contains(pgErr.Message, "cannot revert migration "+version[:3]) {
+			t.Fatalf("guarded rollback for %s = %v, %v", version, reverted, err)
+		}
+		var stillApplied bool
+		err = pool.QueryRow(ctx, `SELECT EXISTS (SELECT FROM schema_migrations WHERE version = $1)`, version).Scan(&stillApplied)
+		if err != nil || !stillApplied {
+			t.Fatalf("%s recorded after refused rollback = %t, %v", version, stillApplied, err)
+		}
+	}
 	// Keep the rollback cases independent so each guard predicate is exercised.
+	t.Run("run inputs", func(t *testing.T) { refused(t, versions[2]) })
+	exec(t, "DELETE FROM run_inputs")
 	for _, tc := range []struct {
 		name   string
 		insert string
@@ -130,7 +153,7 @@ func TestCollaborationMigratesPopulatedPlan3(t *testing.T) {
 			"chat run with a legacy trigger",
 			`INSERT INTO runs (workspace_id, chat_id, chat_turn_seq, agent_id, trigger_kind, triggered_by_type,
 			    triggered_by_id, status, run_mode, created_at, updated_at)
-			SELECT workspace_id, id, 1, agent_id, 'assign', 'member', owner_user_id, 'running', 'rpc', now(), now()
+			SELECT workspace_id, id, 1, agent_id, 'assign', 'member', owner_user_id, 'running', 'json', now(), now()
 			FROM chats`,
 			"DELETE FROM runs WHERE chat_id IS NOT NULL",
 		},
@@ -141,6 +164,12 @@ func TestCollaborationMigratesPopulatedPlan3(t *testing.T) {
 			FROM chats`,
 			"DELETE FROM run_tokens WHERE scope = 'chat'",
 		},
+		{"RPC mode", "UPDATE runs SET run_mode = 'rpc'", "UPDATE runs SET run_mode = 'json'"},
+		{"squad binding", "UPDATE runs SET squad_id = gen_random_uuid()", "UPDATE runs SET squad_id = NULL"},
+		{"workflow step", "UPDATE runs SET workflow_step = 'todo'", "UPDATE runs SET workflow_step = ''"},
+		{"trigger context", `UPDATE runs SET trigger_context = '{"source":"test"}'`, "UPDATE runs SET trigger_context = '{}'"},
+		{"guest flag", "UPDATE runs SET is_guest = true", "UPDATE runs SET is_guest = false"},
+		{"steerable flag", "UPDATE runs SET steerable = true", "UPDATE runs SET steerable = false"},
 		{
 			"non-legacy issue trigger",
 			"UPDATE runs SET trigger_kind = 'workflow'",
@@ -150,25 +179,57 @@ func TestCollaborationMigratesPopulatedPlan3(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			exec(t, tc.insert)
 			defer exec(t, tc.remove)
-			reverted, err := migrations.Down(ctx, pool, schema.FS, 1)
-			var pgErr *pgconn.PgError
-			if len(reverted) != 0 || !errors.As(err, &pgErr) || pgErr.Code != "P0001" ||
-				!strings.Contains(pgErr.Message, "cannot revert migration 025") {
-				t.Fatalf("guarded rollback = %v, %v", reverted, err)
-			}
-			var stillApplied bool
-			err = pool.QueryRow(ctx, `SELECT EXISTS (SELECT FROM schema_migrations WHERE version = $1)`, versions[2]).Scan(&stillApplied)
-			if err != nil || !stillApplied {
-				t.Fatalf("025 recorded after refused rollback = %t, %v", stillApplied, err)
-			}
+			refused(t, versions[2])
 		})
 	}
-
-	exec(t, "DELETE FROM run_inputs; DELETE FROM chat_messages; DELETE FROM chats; DELETE FROM squad_handoffs; DELETE FROM squad_members; DELETE FROM squads")
-	slices.Reverse(versions)
-	if reverted, err := migrations.Down(ctx, pool, schema.FS, 3); err != nil || !slices.Equal(reverted, versions) {
-		t.Fatalf("revert with only Plan 3 rows = %v, %v", reverted, err)
+	down := func(version string) {
+		t.Helper()
+		if reverted, err := migrations.Down(ctx, pool, schema.FS, 1); err != nil || !slices.Equal(reverted, []string{version}) {
+			t.Fatalf("revert %s = %v, %v", version, reverted, err)
+		}
 	}
+
+	down(versions[2])
+	exec(t, "DELETE FROM chats")
+	t.Run("chat messages", func(t *testing.T) { refused(t, versions[1]) })
+	exec(t, "DELETE FROM chat_messages")
+	exec(t, `INSERT INTO agent_chat_sessions (workspace_id, chat_id, owner_user_id, agent_id, runtime_id, session_id, updated_at)
+		SELECT workspace_id, gen_random_uuid(), triggered_by_id, agent_id, gen_random_uuid(), 'session', now() FROM runs`)
+	t.Run("chat sessions", func(t *testing.T) { refused(t, versions[1]) })
+	exec(t, "DELETE FROM agent_chat_sessions")
+	exec(t, `INSERT INTO chats (workspace_id, owner_user_id, agent_id, title, created_at, updated_at)
+		SELECT workspace_id, triggered_by_id, agent_id, 'Test chat', now(), now() FROM runs`)
+	t.Run("chats", func(t *testing.T) { refused(t, versions[1]) })
+	exec(t, "DELETE FROM chats")
+
+	down(versions[1])
+	exec(t, "DELETE FROM squads; DELETE FROM squad_members")
+	t.Run("squad handoffs", func(t *testing.T) { refused(t, versions[0]) })
+	exec(t, "DELETE FROM squad_handoffs")
+	exec(t, `INSERT INTO squad_members (workspace_id, squad_id, member_type, member_id, position, created_at)
+		SELECT workspace_id, gen_random_uuid(), 'agent', agent_id, 0, now() FROM runs`)
+	t.Run("squad members", func(t *testing.T) { refused(t, versions[0]) })
+	exec(t, "DELETE FROM squad_members")
+	exec(t, `INSERT INTO squads (workspace_id, name, mode, leader_agent_id, created_by, created_at, updated_at)
+		SELECT workspace_id, 'Test squad', 'direct_handoff', agent_id, triggered_by_id, now(), now() FROM runs`)
+	t.Run("squads", func(t *testing.T) { refused(t, versions[0]) })
+	exec(t, "DELETE FROM squads")
+	exec(t, `INSERT INTO issues (workspace_id, number, title, status_key, priority, assignee_type, assignee_id,
+			creator_type, creator_id, position, created_at, updated_at)
+		SELECT workspace_id, 1, 'Squad issue', 'todo', 'none', 'squad', gen_random_uuid(),
+			'member', triggered_by_id, 0, now(), now() FROM runs`)
+	t.Run("squad issue assignment", func(t *testing.T) { refused(t, versions[0]) })
+	exec(t, "DELETE FROM issues")
+	exec(t, `INSERT INTO workflow_steps (workspace_id, workflow_id, status_key, position, handler_type, handler_id)
+		SELECT workspace_id, gen_random_uuid(), 'todo', 0, 'squad', gen_random_uuid() FROM runs`)
+	t.Run("squad workflow handler", func(t *testing.T) { refused(t, versions[0]) })
+	exec(t, "DELETE FROM workflow_steps")
+	exec(t, `INSERT INTO comments (workspace_id, issue_id, author_type, author_id, body, author_squad_id, author_is_guest,
+			created_at, updated_at)
+		SELECT workspace_id, issue_id, 'agent', agent_id, 'Guest comment', gen_random_uuid(), true, now(), now() FROM runs`)
+	t.Run("comment squad context", func(t *testing.T) { refused(t, versions[0]) })
+	exec(t, "DELETE FROM comments")
+	down(versions[0])
 	err = pool.QueryRow(ctx, `
 		SELECT r.issue_id = t.issue_id AND r.status = 'running'
 		FROM runs r JOIN run_tokens t ON t.workspace_id = r.workspace_id AND t.run_id = r.id

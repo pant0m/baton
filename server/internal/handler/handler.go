@@ -169,6 +169,7 @@ func New(deps Deps) *Handler {
 	h.agents.OnAgentArchived = slices.Clone(deps.OnAgentArchived)
 	h.agents.Runs = runs
 	h.runs.SetPublisher(publisher)
+	h.runs.SetEventLogger(deps.Logger)
 	h.runtimes.SetPublisher(publisher)
 	h.agents.SetPublisher(publisher)
 	h.skills.GitHubHTTPClient = deps.GitHubHTTPClient
@@ -187,7 +188,6 @@ func New(deps Deps) *Handler {
 	h.squads.Runs = runs
 	h.squads.SetPublisher(publisher)
 	h.chats.SetPublisher(publisher)
-	h.runs.SetEventLogger(deps.Logger)
 	h.attachments.SetPublisher(publisher)
 	h.pins.SetPublisher(publisher)
 	return h

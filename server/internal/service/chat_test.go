@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"baton/server/internal/service"
 	"baton/server/internal/testutil"
@@ -548,5 +549,67 @@ func TestDelayedChatRunEventRetainsAudienceAfterDelete(t *testing.T) {
 		if event.UserID == nil || *event.UserID != f.owner {
 			t.Fatalf("event escaped its owner %+v", event)
 		}
+	}
+}
+
+func TestChatSendReplaysAfterZeroOutputStop(t *testing.T) {
+	f := newRunFixture(t)
+	ctx := t.Context()
+	chats, chat := newRunChat(t, f)
+	in := service.SendChatMessageInput{Body: "restore this draft", ClientOpID: "stopped-send"}
+	sent, err := chats.SendMessage(ctx, f.ws, f.owner, chat.ID, in)
+	if err != nil || sent.Run == nil {
+		t.Fatalf("send = %+v, %v", sent, err)
+	}
+	stopped, err := chats.StopRun(ctx, f.ws, f.owner, chat.ID, sent.Run.ID)
+	if err != nil || stopped.RestoredDraft == nil || *stopped.RestoredDraft != in.Body {
+		t.Fatalf("stop = %+v, %v", stopped, err)
+	}
+	replay, err := chats.SendMessage(ctx, f.ws, f.owner, chat.ID, in)
+	if err != nil || !replay.Replayed || replay.Message.ID != sent.Message.ID ||
+		replay.Run == nil || replay.Run.ID != sent.Run.ID || replay.Run.Status != "cancelled" {
+		t.Fatalf("send replay = %+v, %v", replay, err)
+	}
+	detail, err := chats.Get(ctx, f.ws, f.owner, chat.ID, service.ChatGetInput{})
+	if err != nil || len(detail.Messages) != 0 || detail.Chat.NextTurnSeq != 1 || detail.PendingDraftRecovery == nil ||
+		detail.PendingDraftRecovery.Body != in.Body {
+		t.Fatalf("stopped chat = %+v, %v", detail, err)
+	}
+	if err := chats.Delete(ctx, f.ws, f.owner, chat.ID); err != nil {
+		t.Fatal(err)
+	}
+	var count int
+	if err := f.pool.QueryRow(ctx, "SELECT count(*) FROM chat_messages WHERE workspace_id = $1 AND chat_id = $2", f.ws, chat.ID).Scan(&count); err != nil || count != 0 {
+		t.Fatalf("messages after chat deletion = %d, %v", count, err)
+	}
+}
+
+func TestChatQueriesRequireOwnerWithinWorkspace(t *testing.T) {
+	f := newRunFixture(t)
+	ctx := t.Context()
+	chats, chat := newRunChat(t, f)
+	if _, err := chats.SendMessage(ctx, f.ws, f.owner, chat.ID, service.SendChatMessageInput{Body: "Private message"}); err != nil {
+		t.Fatal(err)
+	}
+	other := createWorkspaceUser(t, f.q, "other-chat-owner@example.com")
+	testutil.AddWorkspaceMember(t, f.pool, f.ws, other, "admin")
+	list := db.ListChatMessagesParams{WorkspaceID: f.ws, OwnerUserID: other, ID: chat.ID, PageSize: 10}
+	if rows, err := f.q.ListChatMessages(ctx, list); err != nil || len(rows) != 0 {
+		t.Fatalf("wrong-owner message query returned %d rows, %v", len(rows), err)
+	}
+	list.OwnerUserID = f.owner
+	if rows, err := f.q.ListChatMessages(ctx, list); err != nil || len(rows) != 1 {
+		t.Fatalf("owner message query returned %d rows, %v", len(rows), err)
+	}
+	draft := db.SetChatPendingDraftRecoveryParams{
+		WorkspaceID: f.ws, OwnerUserID: other, ID: chat.ID,
+		PendingDraftRecovery: []byte(`{"body":"new draft"}`), UpdatedAt: statusClock(),
+	}
+	if _, err := f.q.SetChatPendingDraftRecovery(ctx, draft); !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatalf("wrong-owner draft write = %v", err)
+	}
+	draft.OwnerUserID = f.owner
+	if updated, err := f.q.SetChatPendingDraftRecovery(ctx, draft); err != nil || len(updated.PendingDraftRecovery) == 0 {
+		t.Fatalf("owner draft write = %s, %v", updated.PendingDraftRecovery, err)
 	}
 }

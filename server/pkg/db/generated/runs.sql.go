@@ -1839,19 +1839,28 @@ func (q *Queries) MarkQueuedIssueRunRestart(ctx context.Context, arg MarkQueuedI
 
 const requeueUndeliveredRun = `-- name: RequeueUndeliveredRun :one
 UPDATE runs SET status = 'queued', generation = 0,
-    claimed_at = NULL, last_heartbeat_at = NULL, updated_at = $3
-WHERE workspace_id = $1 AND id = $2
+    claimed_at = NULL, last_heartbeat_at = NULL, updated_at = $1,
+    squad_id = $2, is_guest = $3
+WHERE workspace_id = $4 AND id = $5
 RETURNING id, workspace_id, issue_id, agent_id, runtime_id, trigger_kind, triggered_by_type, triggered_by_id, status, attempt, retry_of_run_id, generation, failure_kind, failure_message, session_id, claimed_at, started_at, finished_at, last_heartbeat_at, created_at, updated_at, acked_seq, chat_id, chat_turn_seq, squad_id, is_guest, workflow_step, trigger_context, run_mode, steerable
 `
 
 type RequeueUndeliveredRunParams struct {
-	WorkspaceID uuid.UUID `json:"workspace_id"`
-	ID          uuid.UUID `json:"id"`
-	UpdatedAt   time.Time `json:"updated_at"`
+	UpdatedAt   time.Time   `json:"updated_at"`
+	SquadID     pgtype.UUID `json:"squad_id"`
+	IsGuest     bool        `json:"is_guest"`
+	WorkspaceID uuid.UUID   `json:"workspace_id"`
+	ID          uuid.UUID   `json:"id"`
 }
 
 func (q *Queries) RequeueUndeliveredRun(ctx context.Context, arg RequeueUndeliveredRunParams) (Run, error) {
-	row := q.db.QueryRow(ctx, requeueUndeliveredRun, arg.WorkspaceID, arg.ID, arg.UpdatedAt)
+	row := q.db.QueryRow(ctx, requeueUndeliveredRun,
+		arg.UpdatedAt,
+		arg.SquadID,
+		arg.IsGuest,
+		arg.WorkspaceID,
+		arg.ID,
+	)
 	var i Run
 	err := row.Scan(
 		&i.ID,
@@ -2044,7 +2053,7 @@ WITH locked AS MATERIALIZED (
     WHERE r.workspace_id = $2 AND r.squad_id = $3 AND r.agent_id = $4 AND r.status = 'queued'
     ORDER BY id FOR UPDATE
 )
-UPDATE runs r SET squad_id = NULL, updated_at = $1
+UPDATE runs r SET squad_id = NULL, is_guest = false, updated_at = $1
 WHERE r.workspace_id = $2 AND r.id IN (SELECT id FROM locked)
 RETURNING id, workspace_id, issue_id, agent_id, runtime_id, trigger_kind, triggered_by_type, triggered_by_id, status, attempt, retry_of_run_id, generation, failure_kind, failure_message, session_id, claimed_at, started_at, finished_at, last_heartbeat_at, created_at, updated_at, acked_seq, chat_id, chat_turn_seq, squad_id, is_guest, workflow_step, trigger_context, run_mode, steerable
 `
