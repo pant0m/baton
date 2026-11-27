@@ -19,11 +19,12 @@ import (
 )
 
 var (
-	errSkipRunCandidate    = errors.New("run candidate no longer eligible")
-	errRuntimeFull         = errors.New("runtime at capacity")
-	errClaimEnded          = errors.New("claim ended before bundle assembly")
-	errClaimBindingChanged = errors.New("agent binding changed before bundle assembly")
-	errClaimSquadChanged   = errors.New("squad eligibility changed before bundle assembly")
+	errSkipRunCandidate         = errors.New("run candidate no longer eligible")
+	errRuntimeFull              = errors.New("runtime at capacity")
+	errClaimEnded               = errors.New("claim ended before bundle assembly")
+	errClaimBindingChanged      = errors.New("agent binding changed before bundle assembly")
+	errClaimSquadChanged        = errors.New("squad eligibility changed before bundle assembly")
+	errClaimWorktreeUnsupported = errors.New("runtime does not support local worktree mode")
 )
 
 func (s *RunService) Claim(ctx context.Context, wsID, ownerUserID uuid.UUID, req protocol.ClaimRequest) (*protocol.RunExecutionBundle, error) {
@@ -87,6 +88,12 @@ func (s *RunService) Claim(ctx context.Context, wsID, ownerUserID uuid.UUID, req
 			// An undelivered claim needs compensation even if the request disconnected.
 			recovery, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 			defer cancel()
+			if errors.Is(err, errClaimWorktreeUnsupported) {
+				if failErr := s.failUnsupportedWorktreeClaim(recovery, actor, claim); failErr != nil {
+					return nil, failErr
+				}
+				continue
+			}
 			invalidSquad := errors.Is(err, errClaimSquadChanged)
 			requeueErr := s.requeueUndeliveredRun(recovery, actor, claim)
 			if (invalidSquad || errors.Is(err, errClaimBindingChanged)) && requeueErr == nil {
@@ -194,6 +201,49 @@ func claimRunCandidate(ctx context.Context, q *db.Queries, wsID, owner uuid.UUID
 		return db.Run{}, fmt.Errorf("claim queued run: %w", err)
 	}
 	return run, nil
+}
+
+func (s *RunService) failUnsupportedWorktreeClaim(ctx context.Context, actor Actor, claim db.Run) error {
+	var saved db.Run
+	var inputs []db.RunInput
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		q := s.queries.WithTx(tx)
+		runtime, err := q.LockRuntimeForRun(ctx, db.LockRuntimeForRunParams{WorkspaceID: claim.WorkspaceID, ID: claim.RuntimeID.Bytes})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("lock runtime for unsupported worktree claim: %w", err)
+		}
+		if runtime.Generation != claim.Generation {
+			return nil
+		}
+		row, err := q.LockRun(ctx, db.LockRunParams{WorkspaceID: claim.WorkspaceID, ID: claim.ID})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return runLookupError(err)
+		}
+		if row.Status != "claimed" || row.Generation != claim.Generation || row.RuntimeID != claim.RuntimeID ||
+			!row.ClaimedAt.Time.Equal(claim.ClaimedAt.Time) {
+			return nil
+		}
+		now := s.now()
+		saved, err = terminateRunTx(ctx, q, row, "failed", "permanent", runWorktreeUnsupported, row.SessionID, "", "", now)
+		if err != nil {
+			return err
+		}
+		inputs, err = terminalizeRunInputs(ctx, q, row, "failed", "runtime_worktree_unsupported", now)
+		return err
+	})
+	if err == nil && saved.ID != uuid.Nil {
+		s.publishRun(actor, saved, nil)
+		for _, input := range inputs {
+			s.publishRunInput(actor, saved, input, nil)
+		}
+	}
+	return err
 }
 
 func (s *RunService) requeueUndeliveredRun(ctx context.Context, actor Actor, claim db.Run) error {
@@ -347,6 +397,13 @@ func (s *RunService) loadExecutionBundle(ctx context.Context, claim db.Run, owne
 				out.Project, err = loadRunProject(ctx, q, wsID, *out.Issue.ProjectID)
 				if err != nil {
 					return err
+				}
+				if out.Project != nil && !parseRuntimeCapabilities(runtime.Capabilities).LocalWorktree {
+					for _, res := range out.Project.Resources {
+						if res.Kind == "local_directory" && res.MachineID == runtime.MachineID && res.Mode == "worktree" {
+							return errClaimWorktreeUnsupported
+						}
+					}
 				}
 			}
 		}

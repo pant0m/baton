@@ -317,6 +317,8 @@ type Run struct {
 	TriggerContext  []byte             `json:"trigger_context"`
 	RunMode         string             `json:"run_mode"`
 	Steerable       bool               `json:"steerable"`
+	BranchName      string             `json:"branch_name"`
+	LeftoverRef     string             `json:"leftover_ref"`
 }
 
 type RunEvent struct {
@@ -397,6 +399,7 @@ type Runtime struct {
 	LastHeartbeatAt  time.Time `json:"last_heartbeat_at"`
 	CreatedAt        time.Time `json:"created_at"`
 	UpdatedAt        time.Time `json:"updated_at"`
+	Capabilities     []byte    `json:"capabilities"`
 }
 
 type Skill struct {

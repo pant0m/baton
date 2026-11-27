@@ -1,10 +1,11 @@
 "use client";
 
 import { paths, runEventsQueryOptions, runQueryOptions, runUsageQueryOptions, type RunUsageEntry } from "@baton/core";
-import { Callout } from "@baton/ui";
+import { Button, Callout } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
+import { useState } from "react";
 import { agentName, useWorkspaceAgents } from "../agents/actor-options";
-import { format, t } from "../i18n";
+import { format, t, tCollab } from "../i18n";
 import { useWorkspace } from "../layout/workspace-guard";
 import { useApi } from "../platform/api-context";
 import { NavigationLink } from "../platform/navigation";
@@ -81,6 +82,12 @@ export function RunDetailPage({ slug, id }: { slug: string; id: string }) {
   const runtimes = useRuntimes();
   const run = detail.data;
   const runtime = runtimes.data?.runtimes.find(item => item.id === run?.runtimeId);
+  const [copiedField, setCopiedField] = useState<"branch" | "leftover">();
+  function copyText(field: "branch" | "leftover", value: string) {
+    void navigator.clipboard?.writeText(value);
+    setCopiedField(field);
+    setTimeout(() => setCopiedField(current => current === field ? undefined : current), 1500);
+  }
   const timestamps = run ? [
     ["runCreatedAt", run.createdAt], ["runClaimedAt", run.claimedAt], ["runStartedAt", run.startedAt],
     ["runFinishedAt", run.finishedAt], ["runHeartbeatAt", run.lastHeartbeatAt],
@@ -128,6 +135,33 @@ export function RunDetailPage({ slug, id }: { slug: string; id: string }) {
                 {run.retryOfRunId && <NavigationLink href={paths.run(slug, run.retryOfRunId)}>{t("runRetryOf")}</NavigationLink>}
               </dd>
             </div>
+            {run.branchName && (
+              <div>
+                <dt className="text-muted">{tCollab("runBranch")}</dt>
+                <dd className="flex flex-wrap items-center gap-2">
+                  <code className="rounded-control bg-info-surface px-1.5 py-0.5 font-mono text-caption wrap-anywhere">{run.branchName}</code>
+                  <Button variant="ghost" className="h-auto px-2 py-0.5 text-caption"
+                    onClick={() => copyText("branch", run.branchName)}>
+                    {tCollab(copiedField === "branch" ? "runCopied" : "runCopyBranch")}
+                  </Button>
+                </dd>
+              </div>
+            )}
+            {run.leftoverRef && (
+              <div>
+                <dt className="text-muted">{tCollab("runLeftoverRef")}</dt>
+                <dd className="grid gap-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <code className="rounded-control bg-info-surface px-1.5 py-0.5 font-mono text-caption wrap-anywhere">{run.leftoverRef}</code>
+                    <Button variant="ghost" className="h-auto px-2 py-0.5 text-caption"
+                      onClick={() => copyText("leftover", run.leftoverRef)}>
+                      {tCollab(copiedField === "leftover" ? "runCopied" : "runCopyLeftoverRef")}
+                    </Button>
+                  </div>
+                  <p className="text-caption text-muted">{tCollab("runLeftoverRefHint")}</p>
+                </dd>
+              </div>
+            )}
           </dl>
           <div className="flex flex-wrap items-start gap-x-6 gap-y-2">
             <details className="min-w-0 text-caption">

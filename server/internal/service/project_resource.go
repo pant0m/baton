@@ -23,6 +23,7 @@ import (
 var (
 	ErrProjectResourceNotFound = errors.New("project resource not found")
 	ErrDuplicateResource       = errors.New("resource already exists in this project")
+	ErrWorktreeUnsupported     = errors.New("runtime on this machine does not support local worktree mode")
 )
 
 type ResourceRefInput struct {
@@ -98,6 +99,11 @@ func (s *ProjectService) AddResource(ctx context.Context, wsID, projectID, actor
 		if _, err := lockProject(ctx, q, wsID, projectID); err != nil {
 			return err
 		}
+		if in.Kind == "local_directory" && ref.Mode == "worktree" {
+			if err := requireWorktreeCapabilityTx(ctx, q, wsID, ref.MachineID); err != nil {
+				return err
+			}
+		}
 		position, err := q.NextProjectResourcePosition(ctx, db.NextProjectResourcePositionParams{WorkspaceID: wsID, ProjectID: projectID})
 		if err != nil {
 			return fmt.Errorf("find next project resource position: %w", err)
@@ -163,6 +169,11 @@ func (s *ProjectService) UpdateResource(ctx context.Context, wsID, projectID, id
 		before := ref
 		if err := patchResourceRef(row.Kind, &ref, in.Ref); err != nil {
 			return err
+		}
+		if row.Kind == "local_directory" && in.Ref.Mode != nil && ref.Mode == "worktree" {
+			if err := requireWorktreeCapabilityTx(ctx, q, wsID, ref.MachineID); err != nil {
+				return err
+			}
 		}
 		changed = ref != before || (in.Label != nil && row.Label != label) || (in.Position != nil && row.Position != *in.Position)
 		if !changed {
@@ -450,6 +461,17 @@ func cleanDirectoryPath(path string) string {
 		return ""
 	}
 	return drive + separator + strings.Join(parts, separator)
+}
+
+func requireWorktreeCapabilityTx(ctx context.Context, q *db.Queries, wsID uuid.UUID, machineID string) error {
+	runtimes, err := q.ListMachineRuntimes(ctx, db.ListMachineRuntimesParams{WorkspaceID: wsID, MachineID: machineID})
+	if err != nil {
+		return fmt.Errorf("check machine worktree capability: %w", err)
+	}
+	if len(runtimes) == 0 || !parseRuntimeCapabilities(runtimes[0].Capabilities).LocalWorktree {
+		return ErrWorktreeUnsupported
+	}
+	return nil
 }
 
 func projectResourceWriteError(action string, err error) error {

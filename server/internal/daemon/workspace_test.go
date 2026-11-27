@@ -325,10 +325,13 @@ func TestLocalWorkspacesSerializeCaseAliases(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	destination := filepath.Join(cfg.DataDir, "worktrees", "test")
+	bundle := &protocol.RunExecutionBundle{
+		Run:     protocol.RunDescriptor{ID: uuid.New(), IssueID: uuid.New()},
+		Project: &protocol.ProjectSnapshot{ID: uuid.New()},
+	}
 	var locks DirLocks
 	resource := protocol.ProjectResourceSnapshot{Path: checkout, Mode: "in_place"}
-	_, release, err := prepareLocalWorkspace(t.Context(), cfg, &locks, resource, destination)
+	_, release, err := prepareLocalWorkspace(t.Context(), cfg, &locks, resource, bundle)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -338,7 +341,7 @@ func TestLocalWorkspacesSerializeCaseAliases(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
 			defer cancel()
 			_, unlock, err := prepareLocalWorkspace(ctx, cfg, &locks,
-				protocol.ProjectResourceSnapshot{Path: alias, Mode: mode}, destination)
+				protocol.ProjectResourceSnapshot{Path: alias, Mode: mode}, bundle)
 			if unlock != nil {
 				unlock()
 			}
@@ -350,9 +353,12 @@ func TestLocalWorkspacesSerializeCaseAliases(t *testing.T) {
 	release()
 	for _, mode := range []string{"in_place", "worktree"} {
 		resource.Path, resource.Mode = alias, mode
-		_, unlock, err := prepareLocalWorkspace(t.Context(), cfg, &locks, resource, destination)
+		work, unlock, err := prepareLocalWorkspace(t.Context(), cfg, &locks, resource, bundle)
 		if err != nil {
 			t.Fatalf("prepare aliased checkout in %s mode after release: %v", mode, err)
+		}
+		if work.localWorktree != nil {
+			work.localWorktree.discard(t.Context())
 		}
 		unlock()
 	}

@@ -45,6 +45,7 @@ type BrowseDirsResponse struct {
 	HomePath    string     `json:"home_path"`
 	Entries     []DirEntry `json:"entries"`
 	Truncated   bool       `json:"truncated"`
+	IsGitRepo   bool       `json:"is_git_repo,omitempty"`
 }
 
 type LocalSkillCandidate struct {

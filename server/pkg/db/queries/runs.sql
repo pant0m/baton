@@ -116,8 +116,16 @@ WHERE workspace_id = $1 AND id = $2;
 
 -- name: SetRunTerminal :one
 UPDATE runs SET status = $3, failure_kind = $4, failure_message = $5,
-    session_id = $6, finished_at = $7, updated_at = $7
+    session_id = $6, branch_name = $7, leftover_ref = $8, finished_at = $9, updated_at = $9
 WHERE workspace_id = $1 AND id = $2
+RETURNING *;
+
+-- name: SetCancelledRunDelivery :one
+UPDATE runs
+SET branch_name = CASE WHEN branch_name = '' THEN @branch_name ELSE branch_name END,
+    leftover_ref = CASE WHEN leftover_ref = '' THEN @leftover_ref ELSE leftover_ref END,
+    updated_at = @updated_at
+WHERE workspace_id = @workspace_id AND id = @id AND status = 'cancelled'
 RETURNING *;
 
 -- name: InsertRunToken :exec

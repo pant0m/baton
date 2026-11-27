@@ -54,8 +54,20 @@ func TestCollaborationMigratesPopulatedPlan3(t *testing.T) {
 		INSERT INTO run_tokens (workspace_id, run_id, agent_id, issue_id, token_hash, expires_at, created_at)
 		SELECT workspace_id, id, agent_id, issue_id, 'legacy', now() + interval '1 hour', now() FROM saved;
 	`)
+	plan4 := fstest.MapFS{}
+	for _, entry := range entries {
+		name := entry.Name()
+		if name >= "026_" {
+			continue
+		}
+		data, err := fs.ReadFile(schema.FS, name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		plan4[name] = &fstest.MapFile{Data: data}
+	}
 	versions := []string{"023_squads", "024_chats", "025_runs_collaboration_and_steering"}
-	if applied, err := migrations.Up(ctx, pool, schema.FS); err != nil || !slices.Equal(applied, versions) {
+	if applied, err := migrations.Up(ctx, pool, plan4); err != nil || !slices.Equal(applied, versions) {
 		t.Fatalf("upgrade from 022 = %v, %v", applied, err)
 	}
 	var mode, scope string
@@ -130,7 +142,7 @@ func TestCollaborationMigratesPopulatedPlan3(t *testing.T) {
 	}
 	refused := func(t *testing.T, version string) {
 		t.Helper()
-		reverted, err := migrations.Down(ctx, pool, schema.FS, 1)
+		reverted, err := migrations.Down(ctx, pool, plan4, 1)
 		var pgErr *pgconn.PgError
 		if len(reverted) != 0 || !errors.As(err, &pgErr) || pgErr.Code != "P0001" ||
 			!strings.Contains(pgErr.Message, "cannot revert migration "+version[:3]) {

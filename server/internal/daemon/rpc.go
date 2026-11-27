@@ -139,7 +139,10 @@ func browseDirs(ctx context.Context, base, requested string) protocol.RPCRespons
 		return rpcFailure("invalid_path", "could not read the directory")
 	}
 	defer dir.Close()
-	out := protocol.BrowseDirsResponse{CurrentPath: canonical, HomePath: base, Entries: []protocol.DirEntry{}}
+	out := protocol.BrowseDirsResponse{
+		CurrentPath: canonical, HomePath: base, Entries: []protocol.DirEntry{},
+		IsGitRepo: isGitRepository(ctx, canonical),
+	}
 	if rel != "." {
 		out.ParentPath = filepath.Dir(canonical)
 	}

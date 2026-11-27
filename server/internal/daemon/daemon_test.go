@@ -113,7 +113,7 @@ printf '%s\n' '{"type":"session","id":"fake-session"}'
 				case "/api/daemon/register":
 					in := readRequest[protocol.RegisterRequest](t, r)
 					machineID.Store(in.MachineID)
-					if in.BootID == uuid.Nil || len(in.DaemonSecret) != 64 || !slices.Equal(in.Runtimes, []protocol.RegisterRuntimeSpec{{CLIKind: "pi", CLIVersion: "1.6.1", MaxConcurrency: 2}}) {
+					if in.BootID == uuid.Nil || len(in.DaemonSecret) != 64 || !slices.Equal(in.Runtimes, []protocol.RegisterRuntimeSpec{{CLIKind: "pi", CLIVersion: "1.6.1", MaxConcurrency: 2, Capabilities: protocol.RuntimeCapabilities{LocalWorktree: true}}}) {
 						t.Error("incorrect daemon registration")
 					}
 					respond(t, w, protocol.RegisterResponse{Runtimes: []protocol.RegisteredRuntime{{ID: runtimeID, Generation: 1}}})
@@ -723,22 +723,31 @@ printf '%s\n' '{"type":"message_end","message":{"role":"assistant","stopReason":
 		}
 	}
 	writeTestFile(t, tracked, "dirty original")
-	bundle := &protocol.RunExecutionBundle{Run: protocol.RunDescriptor{ID: runID, IssueID: uuid.New(), RunMode: "json"},
+	bundle := &protocol.RunExecutionBundle{
+		Run:   protocol.RunDescriptor{ID: runID, WorkspaceID: uuid.New(), IssueID: uuid.New(), AgentID: uuid.New(), RunMode: "json"},
+		Issue: protocol.IssueSnapshot{ID: uuid.New(), Identifier: "BAT-7"},
+		Agent: protocol.AgentExecutionConfig{Name: "Builder"},
 		Project: &protocol.ProjectSnapshot{ID: uuid.New(), Resources: []protocol.ProjectResourceSnapshot{
 			{Kind: "local_directory", Mode: "worktree", Path: source, MachineID: d.runtime.MachineID},
-		}}}
+		}},
+	}
 	d.execute(t.Context(), t.Context(), bundle, time.Now().Add(runLease), func(err error) { t.Error(err) })
-	if in := receive(t, finished); in.Outcome != "completed" {
+	in := receive(t, finished)
+	if in.Outcome != "completed" {
 		t.Fatalf("worktree run failed: %+v", in)
 	}
-	worktree := filepath.Join(d.cfg.DataDir, "worktrees", bundle.Project.ID.String(), bundle.Run.IssueID.String())
-	for file, want := range map[string]string{tracked: "dirty original", filepath.Join(worktree, "pi-saw.txt"): "committed"} {
-		if got, err := os.ReadFile(file); err != nil || string(got) != want {
-			t.Fatalf("%s = %q: %v", file, got, err)
-		}
+	if in.BranchName != "baton/builder/bat-7" {
+		t.Fatalf("branch_name = %q, want baton/builder/bat-7", in.BranchName)
+	}
+	if got, err := os.ReadFile(tracked); err != nil || string(got) != "dirty original" {
+		t.Fatalf("original tracked.txt = %q: %v", got, err)
 	}
 	if _, err := os.Stat(filepath.Join(source, "pi-saw.txt")); !os.IsNotExist(err) {
 		t.Fatal("Pi wrote into the original checkout")
+	}
+	delivered, err := git(t.Context(), WorkspaceConfig{}, "-C", source, "show", in.BranchName+":pi-saw.txt")
+	if err != nil || delivered != "dirty original" {
+		t.Fatalf("delivered pi-saw.txt on %s = %q, err=%v", in.BranchName, delivered, err)
 	}
 }
 

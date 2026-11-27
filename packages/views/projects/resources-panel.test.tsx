@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { expect, test } from "vitest";
 import { format, t } from "../i18n";
 import { failure } from "../settings/settings-test-support";
@@ -27,7 +27,7 @@ test("adding a repository validates the url locally and shows 409 duplicate unde
     body: { kind: "repository", label: "Source", ref: { url: "git@example.test:atlas", git_ref: "main" } } }]);
 });
 
-test.each(["online", "offline", "empty"])("local directories stay read-only with %s runtimes", async state => {
+test.each(["online", "offline", "empty"])("local directories resolve machine names and allow mode switching with %s runtimes", async state => {
   const machineName = state === "empty" ? undefined : "Build station";
   const directory = { ...repository, id: "directory", label: "Checkout", kind: "local_directory",
     ref: { machine_id: "host-1", path: "/src/atlas", mode: "worktree" } };
@@ -36,16 +36,18 @@ test.each(["online", "offline", "empty"])("local directories stay read-only with
     if (path === resourcesPath) return Response.json({ resources: [directory] });
     if (path === "/api/runtimes") return Response.json({ runtimes: machineName ? [{
       id: "runtime", workspace_id: "workspace", owner_user_id: "alice", machine_id: "host-1", machine_name: machineName,
-      cli_kind: "pi", cli_version: "1.6.1", max_concurrency: 1, boot_id: "boot", generation: 1,
+      cli_kind: "pi", cli_version: "1.6.1", max_concurrency: 1, capabilities: { local_worktree: true }, boot_id: "boot", generation: 1,
       created_at: time, updated_at: time, last_heartbeat_at: time, online: state === "online",
     }] : [] });
   });
-  for (const value of ["Checkout", machineName ?? "host-1", "/src/atlas", t("projectWorktree")]) {
+  for (const value of ["Checkout", machineName ?? "host-1", "/src/atlas"]) {
     expect(await screen.findByText(value)).toBeTruthy();
   }
   if (state === "online") expect(screen.queryByText(t("projectLocalDirectoryHint"))).toBeNull();
   else expect(await screen.findByText(t("projectLocalDirectoryHint"))).toBeTruthy();
-  expect(screen.getByRole("listitem").querySelector("button")).toBeNull();
+  const modeSelect = screen.getByLabelText(`${t("projectDirectoryMode")} Checkout`) as HTMLSelectElement;
+  expect(modeSelect.value).toBe("worktree");
+  expect(screen.getByRole("button", { name: format(t("projectRemoveResource"), { name: "Checkout" }) })).toBeTruthy();
 });
 
 test("unknown resource kinds display their label or a fallback and remain read-only", async () => {
@@ -142,4 +144,51 @@ test("adding a repository accepts an HTTP address", async () => {
   click(t("projectAdd"));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   expect(writes).toEqual([{ path: resourcesPath, method: "POST", body: { kind: "repository", ref: { url } } }]);
+});
+
+test("local directories can switch between in_place and worktree, surface 422 errors, and be removed", async () => {
+  const time = "2026-11-27T00:00:00Z";
+  let directory = {
+    ...repository, id: "directory", label: "Checkout", kind: "local_directory",
+    ref: { machine_id: "host-1", path: "/src/atlas", mode: "in_place" },
+  };
+  let removed = false;
+  let rejectWorktree = true;
+  const { writes } = mountProject(<ProjectPage id={project.id} />, (path, method) => {
+    if (path === resourcesPath && method === "GET") return Response.json({ resources: removed ? [] : [directory] });
+    if (path === "/api/runtimes") return Response.json({ runtimes: [{
+      id: "runtime", workspace_id: "workspace", owner_user_id: "alice", machine_id: "host-1", machine_name: "Build station",
+      cli_kind: "pi", cli_version: "1.6.1", max_concurrency: 1, capabilities: { local_worktree: true }, boot_id: "boot", generation: 1,
+      created_at: time, updated_at: time, last_heartbeat_at: time, online: true,
+    }] });
+    if (path === `${resourcesPath}/directory` && method === "PATCH") {
+      if (rejectWorktree) return failure("runtime_worktree_unsupported", 422);
+      directory = { ...directory, ref: { ...directory.ref, mode: "worktree" } };
+      return Response.json(directory);
+    }
+    if (path === `${resourcesPath}/directory` && method === "DELETE") {
+      removed = true;
+      return new Response(null, { status: 204 });
+    }
+  });
+  const modeSelect = await screen.findByLabelText(`${t("projectDirectoryMode")} Checkout`) as HTMLSelectElement;
+  expect(modeSelect.value).toBe("in_place");
+
+  fireEvent.change(modeSelect, { target: { value: "worktree" } });
+  expect((await screen.findByRole("alert")).textContent).toBe(t("errorRuntimeWorktreeUnsupported"));
+
+  rejectWorktree = false;
+  fireEvent.change(modeSelect, { target: { value: "worktree" } });
+  await waitFor(() => expect(modeSelect.value).toBe("worktree"));
+
+  click(format(t("projectRemoveResource"), { name: "Checkout" }));
+  const dialog = screen.getByRole("dialog");
+  expect(within(dialog).getByText(t("projectRemoveLocalDirectoryWarning"))).toBeTruthy();
+  click(t("projectConfirmRemoveLocalDirectory"));
+  await screen.findByText(t("projectResourcesEmpty"));
+  expect(writes).toEqual([
+    { path: `${resourcesPath}/directory`, method: "PATCH", body: { ref: { mode: "worktree" } } },
+    { path: `${resourcesPath}/directory`, method: "PATCH", body: { ref: { mode: "worktree" } } },
+    { path: `${resourcesPath}/directory`, method: "DELETE", body: undefined },
+  ]);
 });

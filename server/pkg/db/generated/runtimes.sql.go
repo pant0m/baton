@@ -15,10 +15,10 @@ import (
 const createRuntime = `-- name: CreateRuntime :one
 INSERT INTO runtimes (
     workspace_id, owner_user_id, machine_id, machine_name, cli_kind,
-    cli_version, max_concurrency, daemon_secret_hash, boot_id, generation, last_heartbeat_at,
+    cli_version, max_concurrency, capabilities, daemon_secret_hash, boot_id, generation, last_heartbeat_at,
     created_at, updated_at
-) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $11, $11)
-RETURNING id, workspace_id, owner_user_id, machine_id, machine_name, cli_kind, cli_version, max_concurrency, daemon_secret_hash, boot_id, generation, last_heartbeat_at, created_at, updated_at
+) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $12, $12)
+RETURNING id, workspace_id, owner_user_id, machine_id, machine_name, cli_kind, cli_version, max_concurrency, daemon_secret_hash, boot_id, generation, last_heartbeat_at, created_at, updated_at, capabilities
 `
 
 type CreateRuntimeParams struct {
@@ -29,6 +29,7 @@ type CreateRuntimeParams struct {
 	CliKind          string    `json:"cli_kind"`
 	CliVersion       string    `json:"cli_version"`
 	MaxConcurrency   int32     `json:"max_concurrency"`
+	Capabilities     []byte    `json:"capabilities"`
 	DaemonSecretHash string    `json:"daemon_secret_hash"`
 	BootID           uuid.UUID `json:"boot_id"`
 	Generation       int64     `json:"generation"`
@@ -44,6 +45,7 @@ func (q *Queries) CreateRuntime(ctx context.Context, arg CreateRuntimeParams) (R
 		arg.CliKind,
 		arg.CliVersion,
 		arg.MaxConcurrency,
+		arg.Capabilities,
 		arg.DaemonSecretHash,
 		arg.BootID,
 		arg.Generation,
@@ -65,12 +67,13 @@ func (q *Queries) CreateRuntime(ctx context.Context, arg CreateRuntimeParams) (R
 		&i.LastHeartbeatAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Capabilities,
 	)
 	return i, err
 }
 
 const getRuntime = `-- name: GetRuntime :one
-SELECT id, workspace_id, owner_user_id, machine_id, machine_name, cli_kind, cli_version, max_concurrency, daemon_secret_hash, boot_id, generation, last_heartbeat_at, created_at, updated_at FROM runtimes WHERE workspace_id = $1 AND id = $2
+SELECT id, workspace_id, owner_user_id, machine_id, machine_name, cli_kind, cli_version, max_concurrency, daemon_secret_hash, boot_id, generation, last_heartbeat_at, created_at, updated_at, capabilities FROM runtimes WHERE workspace_id = $1 AND id = $2
 `
 
 type GetRuntimeParams struct {
@@ -96,8 +99,56 @@ func (q *Queries) GetRuntime(ctx context.Context, arg GetRuntimeParams) (Runtime
 		&i.LastHeartbeatAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Capabilities,
 	)
 	return i, err
+}
+
+const listMachineRuntimes = `-- name: ListMachineRuntimes :many
+SELECT id, workspace_id, owner_user_id, machine_id, machine_name, cli_kind, cli_version, max_concurrency, daemon_secret_hash, boot_id, generation, last_heartbeat_at, created_at, updated_at, capabilities FROM runtimes
+WHERE workspace_id = $1 AND machine_id = $2
+ORDER BY generation DESC, updated_at DESC, id DESC
+`
+
+type ListMachineRuntimesParams struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	MachineID   string    `json:"machine_id"`
+}
+
+func (q *Queries) ListMachineRuntimes(ctx context.Context, arg ListMachineRuntimesParams) ([]Runtime, error) {
+	rows, err := q.db.Query(ctx, listMachineRuntimes, arg.WorkspaceID, arg.MachineID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Runtime{}
+	for rows.Next() {
+		var i Runtime
+		if err := rows.Scan(
+			&i.ID,
+			&i.WorkspaceID,
+			&i.OwnerUserID,
+			&i.MachineID,
+			&i.MachineName,
+			&i.CliKind,
+			&i.CliVersion,
+			&i.MaxConcurrency,
+			&i.DaemonSecretHash,
+			&i.BootID,
+			&i.Generation,
+			&i.LastHeartbeatAt,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.Capabilities,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listRuntimeHeartbeatExpirations = `-- name: ListRuntimeHeartbeatExpirations :many
@@ -139,7 +190,7 @@ func (q *Queries) ListRuntimeHeartbeatExpirations(ctx context.Context, arg ListR
 }
 
 const listRuntimes = `-- name: ListRuntimes :many
-SELECT id, workspace_id, owner_user_id, machine_id, machine_name, cli_kind, cli_version, max_concurrency, daemon_secret_hash, boot_id, generation, last_heartbeat_at, created_at, updated_at FROM runtimes
+SELECT id, workspace_id, owner_user_id, machine_id, machine_name, cli_kind, cli_version, max_concurrency, daemon_secret_hash, boot_id, generation, last_heartbeat_at, created_at, updated_at, capabilities FROM runtimes
 WHERE workspace_id = $1
 ORDER BY lower(machine_name), cli_kind, id
 `
@@ -168,6 +219,7 @@ func (q *Queries) ListRuntimes(ctx context.Context, workspaceID uuid.UUID) ([]Ru
 			&i.LastHeartbeatAt,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.Capabilities,
 		); err != nil {
 			return nil, err
 		}
@@ -180,7 +232,7 @@ func (q *Queries) ListRuntimes(ctx context.Context, workspaceID uuid.UUID) ([]Ru
 }
 
 const lockMachineRuntimes = `-- name: LockMachineRuntimes :many
-SELECT id, workspace_id, owner_user_id, machine_id, machine_name, cli_kind, cli_version, max_concurrency, daemon_secret_hash, boot_id, generation, last_heartbeat_at, created_at, updated_at FROM runtimes
+SELECT id, workspace_id, owner_user_id, machine_id, machine_name, cli_kind, cli_version, max_concurrency, daemon_secret_hash, boot_id, generation, last_heartbeat_at, created_at, updated_at, capabilities FROM runtimes
 WHERE workspace_id = $1 AND machine_id = $2
 ORDER BY id
 FOR UPDATE
@@ -215,6 +267,7 @@ func (q *Queries) LockMachineRuntimes(ctx context.Context, arg LockMachineRuntim
 			&i.LastHeartbeatAt,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.Capabilities,
 		); err != nil {
 			return nil, err
 		}
@@ -227,7 +280,7 @@ func (q *Queries) LockMachineRuntimes(ctx context.Context, arg LockMachineRuntim
 }
 
 const lockRuntimeForClaim = `-- name: LockRuntimeForClaim :one
-SELECT id, workspace_id, owner_user_id, machine_id, machine_name, cli_kind, cli_version, max_concurrency, daemon_secret_hash, boot_id, generation, last_heartbeat_at, created_at, updated_at FROM runtimes WHERE workspace_id = $1 AND id = $2 FOR UPDATE
+SELECT id, workspace_id, owner_user_id, machine_id, machine_name, cli_kind, cli_version, max_concurrency, daemon_secret_hash, boot_id, generation, last_heartbeat_at, created_at, updated_at, capabilities FROM runtimes WHERE workspace_id = $1 AND id = $2 FOR UPDATE
 `
 
 type LockRuntimeForClaimParams struct {
@@ -253,12 +306,13 @@ func (q *Queries) LockRuntimeForClaim(ctx context.Context, arg LockRuntimeForCla
 		&i.LastHeartbeatAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Capabilities,
 	)
 	return i, err
 }
 
 const lockRuntimeForRun = `-- name: LockRuntimeForRun :one
-SELECT id, workspace_id, owner_user_id, machine_id, machine_name, cli_kind, cli_version, max_concurrency, daemon_secret_hash, boot_id, generation, last_heartbeat_at, created_at, updated_at FROM runtimes WHERE workspace_id = $1 AND id = $2 FOR SHARE
+SELECT id, workspace_id, owner_user_id, machine_id, machine_name, cli_kind, cli_version, max_concurrency, daemon_secret_hash, boot_id, generation, last_heartbeat_at, created_at, updated_at, capabilities FROM runtimes WHERE workspace_id = $1 AND id = $2 FOR SHARE
 `
 
 type LockRuntimeForRunParams struct {
@@ -284,6 +338,7 @@ func (q *Queries) LockRuntimeForRun(ctx context.Context, arg LockRuntimeForRunPa
 		&i.LastHeartbeatAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Capabilities,
 	)
 	return i, err
 }
@@ -331,10 +386,10 @@ func (q *Queries) TouchRuntimeHeartbeat(ctx context.Context, arg TouchRuntimeHea
 }
 
 const updateRuntimeRegistration = `-- name: UpdateRuntimeRegistration :one
-UPDATE runtimes SET machine_name = $3, cli_version = $4, max_concurrency = $5,
-    boot_id = $6, generation = $7, last_heartbeat_at = $8, updated_at = $9
+UPDATE runtimes SET machine_name = $3, cli_version = $4, max_concurrency = $5, capabilities = $6,
+    boot_id = $7, generation = $8, last_heartbeat_at = $9, updated_at = $10
 WHERE workspace_id = $1 AND id = $2
-RETURNING id, workspace_id, owner_user_id, machine_id, machine_name, cli_kind, cli_version, max_concurrency, daemon_secret_hash, boot_id, generation, last_heartbeat_at, created_at, updated_at
+RETURNING id, workspace_id, owner_user_id, machine_id, machine_name, cli_kind, cli_version, max_concurrency, daemon_secret_hash, boot_id, generation, last_heartbeat_at, created_at, updated_at, capabilities
 `
 
 type UpdateRuntimeRegistrationParams struct {
@@ -343,6 +398,7 @@ type UpdateRuntimeRegistrationParams struct {
 	MachineName     string    `json:"machine_name"`
 	CliVersion      string    `json:"cli_version"`
 	MaxConcurrency  int32     `json:"max_concurrency"`
+	Capabilities    []byte    `json:"capabilities"`
 	BootID          uuid.UUID `json:"boot_id"`
 	Generation      int64     `json:"generation"`
 	LastHeartbeatAt time.Time `json:"last_heartbeat_at"`
@@ -356,6 +412,7 @@ func (q *Queries) UpdateRuntimeRegistration(ctx context.Context, arg UpdateRunti
 		arg.MachineName,
 		arg.CliVersion,
 		arg.MaxConcurrency,
+		arg.Capabilities,
 		arg.BootID,
 		arg.Generation,
 		arg.LastHeartbeatAt,
@@ -377,6 +434,7 @@ func (q *Queries) UpdateRuntimeRegistration(ctx context.Context, arg UpdateRunti
 		&i.LastHeartbeatAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Capabilities,
 	)
 	return i, err
 }

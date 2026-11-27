@@ -273,7 +273,10 @@ func register(ctx context.Context, client *Client, cfg Config, id identity, prob
 	var empty protocol.RegisteredRuntime
 	req := protocol.RegisterRequest{MachineID: id.MachineID, MachineName: cfg.MachineName, BootID: uuid.New(),
 		DaemonSecret: id.DaemonSecret, ExpectedGeneration: id.LastGeneration,
-		Runtimes: []protocol.RegisterRuntimeSpec{{CLIKind: probe.CLIKind, CLIVersion: probe.Version, MaxConcurrency: cfg.MaxConcurrency}}}
+		Runtimes: []protocol.RegisterRuntimeSpec{{
+			CLIKind: probe.CLIKind, CLIVersion: probe.Version, MaxConcurrency: cfg.MaxConcurrency,
+			Capabilities: protocol.RuntimeCapabilities{LocalWorktree: true},
+		}}}
 	out, err := client.Register(ctx, req)
 	var stale *apiError
 	if errors.As(err, &stale) && stale.code == "stale_generation" {
@@ -748,9 +751,12 @@ func (d *daemon) execute(parent, ctx context.Context, bundle *protocol.RunExecut
 		Generation:     d.runtime.Generation,
 		Outcome:        result.Outcome,
 		FailureKind:    result.FailureKind,
+		FailureCode:    result.FailureCode,
 		FailureMessage: result.FailureMessage,
 		SessionID:      result.SessionID,
 		FinalText:      result.FinalText,
+		BranchName:     result.BranchName,
+		LeftoverRef:    result.LeftoverRef,
 	}
 	in = fitFinishRunRequest(in, maxFinalTextBytes, maxFinishRequestBytes)
 	d.log(retryDelivery(finishCtx, func() error {
@@ -846,18 +852,38 @@ func sanitizeRunText(s string, redactor *agent.Redactor) string {
 	return s
 }
 
-func (d *daemon) runSession(parent, ctx context.Context, ar *activeRun, bundle *protocol.RunExecutionBundle, fail func(error)) (agent.Result, func()) {
+type runExecutionOutcome struct {
+	agent.Result
+	FailureCode string
+	BranchName  string
+	LeftoverRef string
+}
+
+func safeWorktreeFailureCode(kind string) string {
+	switch kind {
+	case "worktree_not_git_repo", "worktree_no_commits", "worktree_untracked_limit",
+		"worktree_replay_failed", "worktree_unresolved_conflict", "worktree_delivery_refused":
+		return kind
+	default:
+		return ""
+	}
+}
+
+func (d *daemon) runSession(parent, ctx context.Context, ar *activeRun, bundle *protocol.RunExecutionBundle, fail func(error)) (runExecutionOutcome, func()) {
 	defer ar.closeSessionReady()
 	runID := bundle.Run.ID
 	runRedactor := buildRunRedactor(d.client, bundle)
 	redact := func(s string) string {
 		return sanitizeRunText(s, runRedactor)
 	}
-	failed := func(err error, kind string) agent.Result {
+	failed := func(err error, kind, code string) runExecutionOutcome {
 		if ctx.Err() != nil {
-			return agent.Result{Outcome: "cancelled"}
+			return runExecutionOutcome{Result: agent.Result{Outcome: "cancelled"}}
 		}
-		return agent.Result{Outcome: "failed", FailureKind: kind, FailureMessage: redact(err.Error())}
+		return runExecutionOutcome{
+			Result:      agent.Result{Outcome: "failed", FailureKind: kind, FailureMessage: redact(err.Error())},
+			FailureCode: code,
+		}
 	}
 	work, release, err := prepareWorkspace(ctx, WorkspaceConfig{
 		DataDir: d.cfg.DataDir, BrowseRoot: d.cfg.BrowseRoot, MachineID: d.runtime.MachineID, AllowFileGitURLs: d.cfg.AllowFileGitURLs,
@@ -865,37 +891,58 @@ func (d *daemon) runSession(parent, ctx context.Context, ar *activeRun, bundle *
 	if err != nil {
 		var preparation *PreparationError
 		kind := agent.FailureTransient
+		code := ""
 		if errors.As(err, &preparation) {
 			kind = agent.FailurePermanent
+			code = safeWorktreeFailureCode(preparation.FailureKind)
 		}
-		return failed(err, kind), nil
+		return failed(err, kind, code), nil
+	}
+	discardWorktree := func() {
+		if work.localWorktree != nil {
+			cleanCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+			defer cancel()
+			work.localWorktree.discard(cleanCtx)
+		}
 	}
 	skills, err := d.skills.inject(ctx, runID, work.Root, bundle.Skills)
 	if err != nil {
-		return failed(err, agent.FailurePermanent), release
+		discardWorktree()
+		return failed(err, agent.FailurePermanent, ""), release
 	}
-	defer func() { d.log(d.skills.Cleanup(runID)) }()
+	skillsCleaned := false
+	cleanupSkills := func() {
+		if skillsCleaned {
+			return
+		}
+		skillsCleaned = true
+		d.log(d.skills.Cleanup(runID))
+	}
+	defer cleanupSkills()
 	dir := filepath.Join(d.cfg.DataDir, "sessions", bundle.Run.AgentID.String())
 	if err := os.MkdirAll(dir, 0700); err != nil {
-		return failed(err, agent.FailureTransient), release
+		discardWorktree()
+		return failed(err, agent.FailureTransient, ""), release
 	}
 	ack, err := d.client.StartRun(ctx, runID, d.runtime.ID, d.runtime.Generation, false)
 	if err != nil {
+		discardWorktree()
 		if terminalRuntimeError(err) {
 			fail(err)
-			return agent.Result{}, release
+			return runExecutionOutcome{}, release
 		}
 		if serverRunEnded(err) {
-			return agent.Result{}, release
+			return runExecutionOutcome{}, release
 		}
 		var api *apiError
 		if errors.As(err, &api) && api.code == "run_not_startable" {
-			return agent.Result{Outcome: "cancelled"}, release
+			return runExecutionOutcome{Result: agent.Result{Outcome: "cancelled"}}, release
 		}
-		return failed(err, agent.FailureTransient), release
+		return failed(err, agent.FailureTransient, ""), release
 	}
 	if ack.RunID != runID || ack.Status != "running" {
-		return failed(errors.New("invalid run start acknowledgement"), agent.FailureTransient), release
+		discardWorktree()
+		return failed(errors.New("invalid run start acknowledgement"), agent.FailureTransient, ""), release
 	}
 
 	sessionID := bundle.Run.SessionID
@@ -918,7 +965,7 @@ func (d *daemon) runSession(parent, ctx context.Context, ar *activeRun, bundle *
 
 	options := agent.RunOptions{
 		WorkDir: work.Name(), SessionDir: dir, SessionID: sessionID,
-		Prompt: buildRunPrompt(bundle, resumed), SystemPrompt: bundle.Agent.Instructions, Model: bundle.Agent.Model, ThinkingLevel: bundle.Agent.ThinkingLevel,
+		Prompt: buildRunPromptWithWorktree(bundle, resumed, work.localWorktree), SystemPrompt: bundle.Agent.Instructions, Model: bundle.Agent.Model, ThinkingLevel: bundle.Agent.ThinkingLevel,
 		WorkspaceMCP: bundle.WorkspaceMCPServers, AgentPrivateMCP: bundle.AgentPrivateMCPServers,
 		EnvVars: bundle.Agent.EnvVars, CustomArgs: bundle.Agent.CustomArgs, SkillPaths: skills, LocalUserConfigDir: d.cfg.LocalUserConfigDir,
 		Mode: mode,
@@ -928,14 +975,17 @@ func (d *daemon) runSession(parent, ctx context.Context, ar *activeRun, bundle *
 		},
 	}
 	if ctx.Err() != nil {
-		return agent.Result{Outcome: "cancelled"}, release
+		discardWorktree()
+		return runExecutionOutcome{Result: agent.Result{Outcome: "cancelled"}}, release
 	}
 	if err := work.verify(); err != nil {
-		return failed(err, agent.FailurePermanent), release
+		discardWorktree()
+		return failed(err, agent.FailurePermanent, ""), release
 	}
 	session, err := d.adapter.Start(ctx, options)
 	if err != nil {
-		return failed(err, agent.ClassifyFailure(err.Error())), release
+		discardWorktree()
+		return failed(err, agent.ClassifyFailure(err.Error()), ""), release
 	}
 
 	delivery, stopDelivery := context.WithCancel(parent)
@@ -1074,9 +1124,40 @@ func (d *daemon) runSession(parent, ctx context.Context, ar *activeRun, bundle *
 	eventsErr, usageErr, update, steerableErr := <-events, <-usage, <-updated, <-steerableErrCh
 	steerFenceErr := ar.closeAndWait()
 	var deliveryErr error
+	finalizeWorktree := func(out *runExecutionOutcome) {
+		if work.localWorktree == nil {
+			return
+		}
+		cleanupSkills()
+		if out.Outcome == "completed" && ctx.Err() == nil {
+			if plan := work.localWorktree.checkDelivery(ctx); plan != nil {
+				d.runWorktreeRepairTurn(ctx, options, plan)
+			}
+		}
+		finCtx, cancelFin := context.WithTimeout(context.WithoutCancel(ctx), localWorktreeGitTimeout)
+		defer cancelFin()
+		wtOut, wtErr := work.localWorktree.finalize(finCtx)
+		out.BranchName = wtOut.Branch
+		out.LeftoverRef = wtOut.LeftoverRef
+		if wtErr != nil {
+			d.log(wtErr)
+			if out.Outcome == "completed" {
+				out.Outcome = "failed"
+				out.FailureKind = agent.FailurePermanent
+				out.FailureCode = wtOut.FailureCode
+				out.FailureMessage = redact(wtErr.Error())
+				out.FinalText = ""
+			} else if out.FailureCode == "" {
+				out.FailureCode = wtOut.FailureCode
+			}
+		}
+	}
+
 	for _, err := range []error{eventsErr, usageErr, update.err, steerableErr, steerFenceErr} {
 		if terminalRuntimeError(err) || serverRunEnded(err) {
-			return agent.Result{}, release
+			var ignored runExecutionOutcome
+			finalizeWorktree(&ignored)
+			return runExecutionOutcome{}, release
 		}
 	}
 	flushCtx, stopFlush := context.WithTimeout(parent, 15*time.Second)
@@ -1084,31 +1165,70 @@ func (d *daemon) runSession(parent, ctx context.Context, ar *activeRun, bundle *
 	stopFlush()
 	if flushErr != nil {
 		if terminalRuntimeError(flushErr) || serverRunEnded(flushErr) {
-			return agent.Result{}, release
+			var ignored runExecutionOutcome
+			finalizeWorktree(&ignored)
+			return runExecutionOutcome{}, release
 		}
 	}
 	for _, err := range []error{eventsErr, usageErr, update.err} {
 		deliveryErr = errors.Join(deliveryErr, err)
 	}
+	outcome := runExecutionOutcome{Result: result}
 	switch {
 	case ctx.Err() != nil:
-		result = agent.Result{Outcome: "cancelled"}
+		outcome = runExecutionOutcome{Result: agent.Result{Outcome: "cancelled"}}
 	case deliveryErr != nil:
-		result = failed(fmt.Errorf("deliver run output: %w", deliveryErr), agent.FailureTransient)
+		outcome = failed(fmt.Errorf("deliver run output: %w", deliveryErr), agent.FailureTransient, "")
 	case waitErr != nil:
-		result = failed(waitErr, agent.FailureTransient)
+		outcome = failed(waitErr, agent.FailureTransient, "")
 	}
-	result.SessionID = ""
+	outcome.SessionID = ""
 	if validSessionID(update.id) {
-		result.SessionID = update.id
+		outcome.SessionID = update.id
 	}
-	result.FailureMessage = redact(result.FailureMessage)
-	if result.Outcome == "completed" {
-		result.FinalText = truncateUTF8(redact(result.FinalText), maxFinalTextBytes)
+	outcome.FailureMessage = redact(outcome.FailureMessage)
+	if outcome.Outcome == "completed" {
+		outcome.FinalText = truncateUTF8(redact(outcome.FinalText), maxFinalTextBytes)
 	} else {
-		result.FinalText = ""
+		outcome.FinalText = ""
 	}
-	return result, release
+	finalizeWorktree(&outcome)
+	return outcome, release
+}
+
+func (d *daemon) runWorktreeRepairTurn(ctx context.Context, base agent.RunOptions, plan *deliveryRepairPlan) {
+	repairCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	repairOpts := base
+	repairOpts.SessionID = ""
+	repairOpts.Prompt = buildWorktreeRepairPrompt(plan)
+	repairOpts.Mode = "json"
+	session, err := d.adapter.Start(repairCtx, repairOpts)
+	if err != nil {
+		d.log(fmt.Errorf("start worktree delivery repair turn: %w", err))
+		return
+	}
+	var drain sync.WaitGroup
+	drain.Add(3)
+	go func() {
+		defer drain.Done()
+		for range session.Events() {
+		}
+	}()
+	go func() {
+		defer drain.Done()
+		for range session.Usage() {
+		}
+	}()
+	go func() {
+		defer drain.Done()
+		for range session.SessionID() {
+		}
+	}()
+	if _, err := session.Wait(); err != nil {
+		d.log(fmt.Errorf("worktree delivery repair turn failed: %w", err))
+	}
+	drain.Wait()
 }
 
 func validSessionID(id string) bool {

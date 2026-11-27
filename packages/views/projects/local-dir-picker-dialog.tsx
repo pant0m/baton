@@ -3,7 +3,7 @@ import {
 } from "@baton/core";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Button, Callout, Dialog, Field, Input, Select } from "@baton/ui";
-import { useLayoutEffect, useRef, useState, type FormEvent } from "react";
+import { useId, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { errorMessage } from "../error-message";
 import { format, t } from "../i18n";
 import { useWorkspace } from "../layout/workspace-guard";
@@ -11,7 +11,8 @@ import { useApi } from "../platform/api-context";
 import { runtimeStatusLabel, useRuntimes } from "../runtimes/runtime-display";
 import { LoadFeedback } from "../settings/settings-controls";
 
-type Machine = Pick<Runtime, "id" | "machineId" | "machineName" | "generation">;
+type Machine = Pick<Runtime, "id" | "machineId" | "machineName" | "generation" | "capabilities">;
+type DirectoryMode = "in_place" | "worktree";
 type BrowseState = {
   seq: number;
   machine: Machine;
@@ -30,9 +31,12 @@ export function LocalDirPickerDialog({ projectId, onClose }: { projectId: string
   const { id: workspaceId } = useWorkspace();
   const query = useRuntimes();
   const client = useQueryClient();
+  const modeGroup = useId();
   const [browser, setBrowser] = useState<BrowseState>();
   const [manualPath, setManualPath] = useState("");
   const [label, setLabel] = useState("");
+  const [mode, setMode] = useState<DirectoryMode>("in_place");
+  const [modeTouched, setModeTouched] = useState(false);
   const requestSeq = useRef(0);
   const selected = useRef<Machine | undefined>(undefined);
   useLayoutEffect(() => () => { requestSeq.current++; }, [workspaceId, projectId]);
@@ -47,6 +51,8 @@ export function LocalDirPickerDialog({ projectId, onClose }: { projectId: string
   const onlineRuntime = machine && machines.get(machine.machineId);
   const online = machine && sameRuntime(onlineRuntime, machine);
   const directory = online ? browser?.directory : undefined;
+  const supportsWorktree = Boolean(onlineRuntime?.capabilities.localWorktree);
+  const effectiveMode: DirectoryMode = supportsWorktree ? mode : "in_place";
   const canSave = browser?.status === "ready" && !!directory?.currentPath && directory.currentPath === manualPath;
   const absolutePath = /^(?:\/|[a-z]:[\\/]|\\\\)/iu.test(manualPath);
 
@@ -59,9 +65,11 @@ export function LocalDirPickerDialog({ projectId, onClose }: { projectId: string
 
   const add = useMutation({
     networkMode: "always",
-    mutationFn: ({ seq, machineId, path, label }: { seq: number; machineId: string; path: string; label?: string }) =>
+    mutationFn: ({ seq, machineId, path, mode, label }: {
+      seq: number; machineId: string; path: string; mode: DirectoryMode; label?: string;
+    }) =>
       seq === requestSeq.current && getCurrentWorkspaceId() === workspaceId
-        ? api.addProjectResource(projectId, { kind: "local_directory", ref: { machineId, path, mode: "in_place" }, label })
+        ? api.addProjectResource(projectId, { kind: "local_directory", ref: { machineId, path, mode }, label })
         : Promise.resolve(undefined),
     onSuccess: async (resource, { seq }) => {
       if (!resource) return;
@@ -85,6 +93,11 @@ export function LocalDirPickerDialog({ projectId, onClose }: { projectId: string
       const result = await api.browseRuntimeDirs(target.id, path);
       if (current()) {
         setManualPath(result.currentPath);
+        if (!modeTouched) {
+          setMode(result.isGitRepo && target.capabilities.localWorktree ? "worktree" : "in_place");
+        } else if (!target.capabilities.localWorktree) {
+          setMode("in_place");
+        }
         setBrowser({ seq, machine: target, path, directory: result, status: "ready" });
       }
     } catch (cause) {
@@ -97,7 +110,7 @@ export function LocalDirPickerDialog({ projectId, onClose }: { projectId: string
     if (!canSave || browser.seq !== requestSeq.current || !directory || !machine || add.isPending || !sameRuntime(selected.current, machine) ||
       getCurrentWorkspaceId() !== workspaceId) return;
     add.mutate({
-      seq: browser.seq, machineId: machine.machineId, path: directory.currentPath, label: label.trim() || undefined,
+      seq: browser.seq, machineId: machine.machineId, path: directory.currentPath, mode: effectiveMode, label: label.trim() || undefined,
     });
   }
 
@@ -161,6 +174,30 @@ export function LocalDirPickerDialog({ projectId, onClose }: { projectId: string
         <Field label={t("projectResourceLabel")}>
           {control => <Input {...control} disabled={add.isPending} value={label} onChange={event => setLabel(event.target.value)} />}
         </Field>
+        <fieldset className="grid gap-2">
+          <legend className="mb-1 text-caption font-medium text-muted">{t("projectDirectoryMode")}</legend>
+          <div className="grid gap-2 sm:grid-cols-2">
+            {(["in_place", "worktree"] as const).map(option => {
+              const disabled = add.isPending || (option === "worktree" && !supportsWorktree);
+              const checked = effectiveMode === option;
+              return (
+                <label key={option}
+                  className={`flex items-start gap-2 rounded-control border p-3 ${disabled ? "cursor-not-allowed opacity-60" : "cursor-pointer"} ${checked ? "border-action bg-info-surface" : "border-divider bg-surface"}`}>
+                  <input type="radio" name={modeGroup} value={option} checked={checked} disabled={disabled} className="mt-1 shrink-0"
+                    onChange={() => { setModeTouched(true); setMode(option); }} />
+                  <span className="grid gap-0.5">
+                    <span className="text-caption font-medium text-ink">{t(option === "worktree" ? "projectWorktree" : "projectInPlace")}</span>
+                    <span className="text-caption text-muted">{t(option === "worktree" ? "projectWorktreeHint" : "projectInPlaceHint")}</span>
+                  </span>
+                </label>
+              );
+            })}
+          </div>
+          {!supportsWorktree && <p className="text-caption text-muted">{t("projectWorktreeUnsupportedHint")}</p>}
+          {supportsWorktree && !directory.isGitRepo && effectiveMode === "worktree" && (
+            <p className="text-caption text-warning-ink">{t("projectWorktreeRequiresGitHint")}</p>
+          )}
+        </fieldset>
       </div>}
       {add.isError && <Callout tone="warning" role="alert">{errorMessage(add.error)}</Callout>}
       <div className="flex flex-wrap gap-2">

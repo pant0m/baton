@@ -377,4 +377,34 @@ test("localizes all Plan 4 run trigger kinds and maps validation_error in errorM
 
   expect(errorMessage(new ApiError("bad", { status: 400, code: "validation" }))).toBe(t("errorValidation"));
   expect(errorMessage(new ApiError("bad", { status: 400, code: "validation_error" }))).toBe(t("errorValidation"));
+  expect(errorMessage(new ApiError("old daemon", { status: 422, code: "runtime_worktree_unsupported" }))).toBe(t("errorRuntimeWorktreeUnsupported"));
+});
+
+test("run detail renders worktree delivered branch, leftover ref, copy controls, and localized worktree errors", async () => {
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+  mountSettings(<RunDetailPage slug={workspace.slug} id={run.id} />, path => {
+    if (path === "/api/runs/run") return Response.json({
+      ...run,
+      status: "failed",
+      failure_kind: "permanent",
+      failure_message: "run failed (local directory is not a git repository)",
+      branch_name: "baton/pi/BAT-42",
+      leftover_ref: "refs/baton/leftovers/baton/pi/BAT-42/run",
+    });
+    if (path.endsWith("/events")) return Response.json({ events: [], has_more: false, next_after_seq: 0 });
+    if (path.endsWith("/usage")) return Response.json({ usage: [] });
+    if (path.endsWith("/inputs")) return Response.json({ inputs: [] });
+    if (path === "/api/agents") return Response.json({ agents: [] });
+    if (path === "/api/runtimes") return Response.json({ runtimes: [] });
+    return failure("unexpected", 500);
+  });
+  expect(await screen.findByText("baton/pi/BAT-42")).toBeTruthy();
+  expect(screen.getByText("refs/baton/leftovers/baton/pi/BAT-42/run")).toBeTruthy();
+  expect(screen.getByText(tCollab("runLeftoverRefHint"))).toBeTruthy();
+  expect(screen.getByText(tCollab("runFailedWorktreeNotGitRepo"))).toBeTruthy();
+  click(tCollab("runCopyBranch"));
+  expect(writeText).toHaveBeenCalledWith("baton/pi/BAT-42");
+  click(tCollab("runCopyLeftoverRef"));
+  expect(writeText).toHaveBeenCalledWith("refs/baton/leftovers/baton/pi/BAT-42/run");
 });

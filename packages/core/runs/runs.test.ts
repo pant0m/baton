@@ -22,6 +22,7 @@ const runView = {
   agentId: "agent", runtimeId: null,
   triggerKind: "assignment", triggeredBy: { type: "member", id: "owner" },
   status: "queued", attempt: 1, retryOfRunId: null, failureKind: "", failureMessage: "",
+  branchName: "", leftoverRef: "",
   steerable: false, runMode: "json",
   claimedAt: null, startedAt: null, finishedAt: null, lastHeartbeatAt: null, createdAt: now, updatedAt: now,
 };

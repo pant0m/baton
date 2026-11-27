@@ -70,8 +70,7 @@ func prepareWorkspace(ctx context.Context, cfg WorkspaceConfig, locks *DirLocks,
 					otherMachine = true
 					continue
 				}
-				path := filepath.Join(cfg.DataDir, "worktrees", bundle.Project.ID.String(), issueID)
-				return prepareLocalWorkspace(ctx, cfg, locks, res, path)
+				return prepareLocalWorkspace(ctx, cfg, locks, res, bundle)
 			case "repository":
 				if repo == nil || res.Position < repo.Position ||
 					(res.Position == repo.Position && res.ID.String() < repo.ID.String()) {
@@ -99,9 +98,10 @@ func prepareWorkspace(ctx context.Context, cfg WorkspaceConfig, locks *DirLocks,
 
 type workspace struct {
 	*os.Root
-	browse   *os.Root
-	rel      string
-	intended string
+	browse        *os.Root
+	rel           string
+	intended      string
+	localWorktree *localWorktreeSession
 }
 
 func prepareChatWorkspace(ctx context.Context, cfg WorkspaceConfig, locks *DirLocks, chatID uuid.UUID) (*workspace, func(), error) {
@@ -222,7 +222,7 @@ func lockWorkspace(ctx context.Context, locks *DirLocks, path, extra string, pre
 	return openWorkspace(key, held[key])
 }
 
-func prepareLocalWorkspace(ctx context.Context, cfg WorkspaceConfig, locks *DirLocks, res protocol.ProjectResourceSnapshot, destination string) (*workspace, func(), error) {
+func prepareLocalWorkspace(ctx context.Context, cfg WorkspaceConfig, locks *DirLocks, res protocol.ProjectResourceSnapshot, bundle *protocol.RunExecutionBundle) (*workspace, func(), error) {
 	work, err := openLocalWorkspace(cfg, res.Path)
 	if err != nil {
 		return nil, nil, err
@@ -249,23 +249,17 @@ func prepareLocalWorkspace(ctx context.Context, cfg WorkspaceConfig, locks *DirL
 		return work, release, nil
 	case "worktree":
 		defer work.close()
-		target, err := canonicalPath(destination)
+		session, err := prepareLocalWorktreeSession(ctx, cfg, locks, work, bundle)
 		if err != nil {
 			return nil, nil, err
 		}
-		if target == source {
-			return nil, nil, &PreparationError{"invalid_path", "local checkout overlaps its managed worktree"}
-		}
-		held, err := locks.acquireMany(ctx, sourceKey, target)
+		root, err := os.OpenRoot(session.workDir)
 		if err != nil {
+			session.discard(context.WithoutCancel(ctx))
 			return nil, nil, err
 		}
-		defer held[sourceKey]()
-		if err := prepareLocalWorktree(ctx, cfg, work, destination); err != nil {
-			held[target]()
-			return nil, nil, err
-		}
-		return openWorkspace(target, held[target])
+		wtWork := &workspace{Root: root, intended: filepath.Clean(session.workDir), localWorktree: session}
+		return wtWork, func() { root.Close() }, nil
 	default:
 		work.close()
 		return nil, nil, &PreparationError{"invalid_path", "unsupported local directory mode"}
@@ -494,33 +488,6 @@ func prepareWorktree(ctx context.Context, cfg WorkspaceConfig, path, mirror stri
 		return err
 	}
 	return addWorktree(runGit, path, mirror, ref)
-}
-
-func prepareLocalWorktree(ctx context.Context, cfg WorkspaceConfig, work *workspace, path string) error {
-	source := filepath.Clean(work.Name())
-	runGit := func(args ...string) (string, error) {
-		if err := work.verify(); err != nil {
-			return "", err
-		}
-		return git(ctx, cfg, args...)
-	}
-	top, err := runGit("-C", source, "rev-parse", "--show-toplevel")
-	if err != nil {
-		return gitPreparationError(err, "invalid_repository", "local worktree mode requires the root of a Git checkout")
-	}
-	held, heldErr := work.Stat(".")
-	topDir, topErr := os.Stat(top)
-	if heldErr != nil || topErr != nil || !os.SameFile(held, topDir) {
-		return &PreparationError{"invalid_repository", "local worktree mode requires the root of a Git checkout"}
-	}
-	common, err := runGit("-C", source, "rev-parse", "--path-format=absolute", "--git-common-dir")
-	if err != nil {
-		return gitPreparationError(err, "invalid_repository", "local worktree mode requires the root of a Git checkout")
-	}
-	if exists, err := reusedWorktree(runGit, path, common, "HEAD"); exists || err != nil {
-		return err
-	}
-	return addWorktree(runGit, path, source, "HEAD")
 }
 
 func gitPreparationError(err error, kind, detail string) error {

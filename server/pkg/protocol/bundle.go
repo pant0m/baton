@@ -7,10 +7,15 @@ import (
 	"github.com/google/uuid"
 )
 
+type RuntimeCapabilities struct {
+	LocalWorktree bool `json:"local_worktree,omitempty"`
+}
+
 type RegisterRuntimeSpec struct {
-	CLIKind        string `json:"cli_kind"`
-	CLIVersion     string `json:"cli_version"`
-	MaxConcurrency int    `json:"max_concurrency"`
+	CLIKind        string              `json:"cli_kind"`
+	CLIVersion     string              `json:"cli_version"`
+	MaxConcurrency int                 `json:"max_concurrency"`
+	Capabilities   RuntimeCapabilities `json:"capabilities,omitzero"`
 }
 
 type RegisterRequest struct {
@@ -23,17 +28,18 @@ type RegisterRequest struct {
 }
 
 type RegisteredRuntime struct {
-	ID              uuid.UUID `json:"id"`
-	WorkspaceID     uuid.UUID `json:"workspace_id"`
-	MachineID       string    `json:"machine_id"`
-	MachineName     string    `json:"machine_name"`
-	CLIKind         string    `json:"cli_kind"`
-	CLIVersion      string    `json:"cli_version"`
-	MaxConcurrency  int       `json:"max_concurrency"`
-	BootID          uuid.UUID `json:"boot_id"`
-	Generation      int64     `json:"generation"`
-	Online          bool      `json:"online"`
-	LastHeartbeatAt time.Time `json:"last_heartbeat_at"`
+	ID              uuid.UUID           `json:"id"`
+	WorkspaceID     uuid.UUID           `json:"workspace_id"`
+	MachineID       string              `json:"machine_id"`
+	MachineName     string              `json:"machine_name"`
+	CLIKind         string              `json:"cli_kind"`
+	CLIVersion      string              `json:"cli_version"`
+	MaxConcurrency  int                 `json:"max_concurrency"`
+	Capabilities    RuntimeCapabilities `json:"capabilities"`
+	BootID          uuid.UUID           `json:"boot_id"`
+	Generation      int64               `json:"generation"`
+	Online          bool                `json:"online"`
+	LastHeartbeatAt time.Time           `json:"last_heartbeat_at"`
 }
 
 type RegisterResponse struct {
@@ -251,9 +257,12 @@ type FinishRunRequest struct {
 	Generation     int64     `json:"generation"`
 	Outcome        string    `json:"outcome"`                // completed, failed, or cancelled
 	FailureKind    string    `json:"failure_kind,omitempty"` // transient or permanent
+	FailureCode    string    `json:"failure_code,omitempty"` // optional safe machine-readable code
 	FailureMessage string    `json:"failure_message,omitempty"`
 	SessionID      string    `json:"session_id,omitempty"`
 	FinalText      string    `json:"final_text,omitempty"`
+	BranchName     string    `json:"branch_name,omitempty"`
+	LeftoverRef    string    `json:"leftover_ref,omitempty"`
 }
 
 type FinishRunResponse struct {

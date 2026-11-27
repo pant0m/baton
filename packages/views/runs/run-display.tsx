@@ -52,6 +52,13 @@ export function runFailureMessage(message: string) {
     case "run failed (permanent error)": return tCollab("runFailedPermanent");
     case "run failed (runtime heartbeat expired)": return tCollab("runFailedHeartbeat");
     case "run failed (runtime generation replaced)": return tCollab("runFailedGenerationReplaced");
+    case "run failed (runtime does not support local worktree mode)": return tCollab("runFailedWorktreeUnsupported");
+    case "run failed (local directory is not a git repository)": return tCollab("runFailedWorktreeNotGitRepo");
+    case "run failed (git repository has no commits)": return tCollab("runFailedWorktreeNoCommits");
+    case "run failed (untracked files exceed worktree replay limit)": return tCollab("runFailedWorktreeUntrackedLimit");
+    case "run failed (could not replay uncommitted local changes)": return tCollab("runFailedWorktreeReplayFailed");
+    case "run failed (unresolved merge conflicts remain; worktree preserved on disk)": return tCollab("runFailedWorktreeUnresolvedConflict");
+    case "run failed (worktree could not be finalized; changes preserved on disk)": return tCollab("runFailedWorktreeDeliveryRefused");
     case "run failed": return tCollab("runFailed");
     default: return message;
   }

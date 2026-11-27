@@ -432,6 +432,8 @@ func (h *Handler) writeProjectError(w http.ResponseWriter, action string, err er
 		writeError(w, http.StatusBadRequest, "not_supported_yet", "agent and squad project leads are not supported yet")
 	case errors.Is(err, service.ErrDuplicateResource):
 		writeError(w, http.StatusConflict, "duplicate_resource", service.ErrDuplicateResource.Error())
+	case errors.Is(err, service.ErrWorktreeUnsupported):
+		writeError(w, http.StatusUnprocessableEntity, "runtime_worktree_unsupported", service.ErrWorktreeUnsupported.Error())
 	default:
 		h.internalError(w, action, err)
 	}

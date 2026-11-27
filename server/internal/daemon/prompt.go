@@ -123,16 +123,20 @@ func sessionFileMatches(root *os.Root, name string, expected os.FileInfo, sessio
 }
 
 func buildRunPrompt(bundle *protocol.RunExecutionBundle, resumed bool) string {
+	return buildRunPromptWithWorktree(bundle, resumed, nil)
+}
+
+func buildRunPromptWithWorktree(bundle *protocol.RunExecutionBundle, resumed bool, worktree *localWorktreeSession) string {
 	if bundle == nil {
 		return ""
 	}
 	if bundle.Run.Scope == "chat" {
 		return buildChatPrompt(bundle, resumed)
 	}
-	return buildIssuePrompt(bundle)
+	return buildIssuePrompt(bundle, worktree)
 }
 
-func buildIssuePrompt(bundle *protocol.RunExecutionBundle) string {
+func buildIssuePrompt(bundle *protocol.RunExecutionBundle, worktree *localWorktreeSession) string {
 	issue := bundle.Issue
 	var prompt strings.Builder
 	fmt.Fprintf(&prompt, "Baton issue %s: %s\nPriority: %s\nStatus: %s\n", issue.Identifier, issue.Title, issue.Priority, issue.StatusKey)
@@ -185,7 +189,66 @@ func buildIssuePrompt(bundle *protocol.RunExecutionBundle) string {
 		prompt.WriteByte('\n')
 	}
 
+	if worktree != nil {
+		writeWorktreeSections(&prompt, worktree)
+	}
+
 	return prompt.String()
+}
+
+const maxPromptConflictBytes = 4 << 10
+
+func writeWorktreeSections(prompt *strings.Builder, wt *localWorktreeSession) {
+	if len(wt.replayConflicts) > 0 {
+		prompt.WriteString("\n## Unresolved Merge Conflicts\n")
+		prompt.WriteString("This branch continues your earlier work. Local edits made in the user's directory since the previous turn conflicted with the branch on these files (Go-quoted paths):\n")
+		used := 0
+		listed := 0
+		for _, path := range wt.replayConflicts {
+			line := fmt.Sprintf("- %q\n", path)
+			if used+len(line) > maxPromptConflictBytes {
+				break
+			}
+			prompt.WriteString(line)
+			used += len(line)
+			listed++
+		}
+		if listed < len(wt.replayConflicts) {
+			fmt.Fprintf(prompt, "- ...and %d more (run `git status` to inspect all)\n", len(wt.replayConflicts)-listed)
+		}
+		prompt.WriteString("Resolve every unmerged file first (`git status` / `git add`), then finish the task. If any file remains unmerged when the run ends, the branch will not be delivered.\n")
+	}
+	if wt.branch != "" && wt.baseCommit != "" {
+		prompt.WriteString("\n## Task Branch & Delivery Rules\n")
+		fmt.Fprintf(prompt, "You are working in an isolated git worktree on branch `%s` starting from commit `%s`.\n", wt.branch, wt.baseCommit)
+		fmt.Fprintf(prompt, "- Keep HEAD on `%s` and add commits only on top of `%s`. Do not switch branches, detach HEAD, squash, amend, rebase, or reset past `%s`.\n", wt.branch, wt.baseCommit, wt.baseCommit)
+		if wt.commitsAllLeftovers() {
+			prompt.WriteString("- Because this run starts by completing a merge of local edits, all non-ignored files left at the end will be committed onto this branch (without commit hooks). Remove temporary files before finishing.\n")
+		} else {
+			prompt.WriteString("- If you make commits, only your commits are delivered on this branch; any remaining uncommitted files are saved off-branch under a hidden ref.\n")
+			prompt.WriteString("- If you make no commits, all non-ignored changes left at the end are auto-committed onto this branch (without commit hooks). Remove temporary files before finishing.\n")
+		}
+	}
+}
+
+func buildWorktreeRepairPrompt(plan *deliveryRepairPlan) string {
+	var b strings.Builder
+	b.WriteString("Your previous turn in this git worktree finished, but the branch cannot be delivered yet.\n\n")
+	fmt.Fprintf(&b, "Reason: %s\n", plan.Reason)
+	fmt.Fprintf(&b, "Final HEAD must be attached to `%s` with commits on top of `%s`. Run the following git commands to place your work back onto the branch without losing changes:\n\n```sh\n", plan.Branch, plan.BaseCommit)
+	for _, step := range plan.Steps() {
+		b.WriteString("git")
+		for _, arg := range step {
+			if strings.ContainsAny(arg, " '\"") {
+				arg = "'" + strings.ReplaceAll(arg, "'", `'\''`) + "'"
+			}
+			b.WriteByte(' ')
+			b.WriteString(arg)
+		}
+		b.WriteByte('\n')
+	}
+	b.WriteString("```\n\nDo only this repair — do not post comments or change issue status. Reply briefly once done.\n")
+	return b.String()
 }
 
 func writeSquadSection(prompt *strings.Builder, sq *protocol.SquadBriefingSnapshot) {

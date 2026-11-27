@@ -591,6 +591,16 @@ func TestLocalDirectoryRules(t *testing.T) {
 		t.Fatalf("local directories = %d %s", resp.StatusCode, body)
 	}
 	resp, body = f.request(t, http.MethodPatch, path+"/resources"+res, `{"ref":{"mode":"worktree"}}`)
+	assertStatusError(t, resp, body, http.StatusUnprocessableEntity, "runtime_worktree_unsupported", "")
+	// Register a capable runtime for "machine" so worktree mode is allowed.
+	if _, err := f.server.Pool.Exec(t.Context(), `
+		INSERT INTO runtimes (workspace_id, owner_user_id, machine_id, machine_name, cli_kind, cli_version,
+		    max_concurrency, capabilities, daemon_secret_hash, boot_id, generation, last_heartbeat_at, created_at, updated_at)
+		VALUES ($1, (SELECT user_id FROM members WHERE workspace_id = $1 LIMIT 1), 'machine', 'Build Host', 'pi', '1.6.1',
+		    4, '{"local_worktree":true}'::jsonb, 'hash', gen_random_uuid(), 1, now(), now(), now())`, f.ws); err != nil {
+		t.Fatal(err)
+	}
+	resp, body = f.request(t, http.MethodPatch, path+"/resources"+res, `{"ref":{"mode":"worktree"}}`)
 	if resp.StatusCode != http.StatusOK || !strings.Contains(body, `"mode":"worktree"`) {
 		t.Fatalf("update mode = %d %s", resp.StatusCode, body)
 	}

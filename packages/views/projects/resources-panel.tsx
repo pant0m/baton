@@ -2,7 +2,7 @@ import {
   ApiError, projectResourcesQueryOptions, useAddProjectResourceMutation, useRemoveProjectResourceMutation,
   useUpdateProjectResourceMutation, type LocalDirectoryMode, type ProjectResource, type UpdateProjectResourceInput,
 } from "@baton/core";
-import { Button, Callout, ConfirmDialog, Dialog, Field, Input } from "@baton/ui";
+import { Button, Callout, ConfirmDialog, Dialog, Field, Input, Select } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useId, useState, type FormEvent } from "react";
 import { errorMessage } from "../error-message";
@@ -14,7 +14,11 @@ import { LoadFeedback, type SettingsError } from "../settings/settings-controls"
 import { LocalDirPickerDialog } from "./local-dir-picker-dialog";
 
 type Repository = Extract<ProjectResource, { kind: "repository" }>;
-type ResourceDialog = { type: "add" | "add-directory" } | { type: "edit" | "remove"; resource: Repository };
+type LocalDirectory = Extract<ProjectResource, { kind: "local_directory" }>;
+type ResourceDialog =
+  | { type: "add" | "add-directory" }
+  | { type: "edit"; resource: Repository }
+  | { type: "remove"; resource: Repository | LocalDirectory };
 
 const modes = {
   in_place: "projectInPlace", worktree: "projectWorktree", unknown: "projectUnknownMode",
@@ -32,6 +36,26 @@ export function ResourcesPanel({ projectId, deleting = false }: { projectId: str
 
   const machineNames = new Map(runtimes.data?.runtimes.filter(runtime => runtime.machineName)
     .map(runtime => [runtime.machineId, runtime.machineName]));
+  const latestMachineRuntimes = new Map<string, (NonNullable<typeof runtimes.data>["runtimes"])[number]>();
+  for (const runtime of runtimes.data?.runtimes ?? []) {
+    const prev = latestMachineRuntimes.get(runtime.machineId);
+    if (!prev || runtime.generation > prev.generation ||
+      (runtime.generation === prev.generation && runtime.updatedAt > prev.updatedAt)) {
+      latestMachineRuntimes.set(runtime.machineId, runtime);
+    }
+  }
+  const updateMode = useUpdateProjectResourceMutation(api, workspaceId);
+  const [modeError, setModeError] = useState<{ id: string; message: string }>();
+
+  async function changeDirectoryMode(resource: LocalDirectory, nextMode: "in_place" | "worktree") {
+    if (resource.ref.mode === nextMode || updateMode.isPending) return;
+    setModeError(undefined);
+    try {
+      await updateMode.mutateAsync({ projectId, resourceId: resource.id, input: { ref: { mode: nextMode } } });
+    } catch (cause) {
+      setModeError({ id: resource.id, message: errorMessage(cause) });
+    }
+  }
 
   return (
     <section aria-labelledby={heading} className="grid gap-3">
@@ -74,15 +98,44 @@ export function ResourcesPanel({ projectId, deleting = false }: { projectId: str
                   </div>
                 </div>
               ) : resource.kind === "local_directory" ? (
-                <>
-                  <p className="text-caption text-muted">{t("projectLocalDirectory")}</p>
-                  {resource.label && <p className="font-medium">{resource.label}</p>}
-                  <dl className="grid gap-1">
-                    <div className="flex flex-wrap gap-x-2"><dt className="text-muted">{t("projectMachine")}</dt><dd>{machineNames.get(resource.ref.machineId) ?? resource.ref.machineId}</dd></div>
-                    <div className="flex flex-wrap gap-x-2"><dt className="text-muted">{t("projectDirectoryPath")}</dt><dd>{resource.ref.path}</dd></div>
-                    <div className="flex flex-wrap gap-x-2"><dt className="text-muted">{t("projectDirectoryMode")}</dt><dd>{t(modes[resource.ref.mode])}</dd></div>
-                  </dl>
-                </>
+                <div className="grid gap-2">
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div className="grid min-w-0 gap-1">
+                      <p className="text-caption text-muted">{t("projectLocalDirectory")}</p>
+                      {resource.label && <p className="font-medium">{resource.label}</p>}
+                      <dl className="grid gap-1">
+                        <div className="flex flex-wrap gap-x-2"><dt className="text-muted">{t("projectMachine")}</dt><dd>{machineNames.get(resource.ref.machineId) ?? resource.ref.machineId}</dd></div>
+                        <div className="flex flex-wrap gap-x-2"><dt className="text-muted">{t("projectDirectoryPath")}</dt><dd>{resource.ref.path}</dd></div>
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                          <dt className="text-muted">{t("projectDirectoryMode")}</dt>
+                          <dd>
+                            {resource.ref.mode === "unknown" ? t(modes[resource.ref.mode]) : (
+                              <Select aria-label={`${t("projectDirectoryMode")} ${resource.label || resource.ref.path}`}
+                                className="w-auto! py-1 text-caption"
+                                value={resource.ref.mode}
+                                disabled={updateMode.isPending}
+                                onChange={event => {
+                                  const next = event.target.value;
+                                  if (next === "in_place" || next === "worktree") void changeDirectoryMode(resource, next);
+                                }}>
+                                <option value="in_place">{t("projectInPlace")}</option>
+                                <option value="worktree" disabled={!latestMachineRuntimes.get(resource.ref.machineId)?.capabilities.localWorktree && resource.ref.mode !== "worktree"}>
+                                  {t("projectWorktree")}
+                                </option>
+                              </Select>
+                            )}
+                          </dd>
+                        </div>
+                      </dl>
+                    </div>
+                    {resource.ref.mode !== "unknown" && (
+                      <Button variant="ghost" onClick={() => setDialog({ type: "remove", resource })}>
+                        {format(t("projectRemoveResource"), { name: resource.label || resource.ref.path })}
+                      </Button>
+                    )}
+                  </div>
+                  {modeError?.id === resource.id && <Callout tone="warning" role="alert">{modeError.message}</Callout>}
+                </div>
               ) : resource.label || t("projectUnknownResource")}
             </li>
           ))}
@@ -164,11 +217,12 @@ function RepositoryForm({ projectId, resource, onClose }: { projectId: string; r
   );
 }
 
-function RemoveRepository({ projectId, resource, onClose }: { projectId: string; resource: Repository; onClose: () => void }) {
+function RemoveRepository({ projectId, resource, onClose }: { projectId: string; resource: Repository | LocalDirectory; onClose: () => void }) {
   const remove = useRemoveProjectResourceMutation(useApi(), useWorkspace().id);
-  return <ConfirmDialog title={t("projectConfirmRemoveResource")} cancelLabel={t("cancel")} pending={remove.isPending}
+  const isLocal = resource.kind === "local_directory";
+  return <ConfirmDialog title={t(isLocal ? "projectConfirmRemoveLocalDirectory" : "projectConfirmRemoveResource")} cancelLabel={t("cancel")} pending={remove.isPending}
     error={remove.isError ? errorMessage(remove.error) : undefined} onClose={onClose}
     onConfirm={() => remove.mutate({ projectId, resourceId: resource.id }, { onSuccess: onClose })}>
-    <p className="text-muted">{t("projectRemoveResourceWarning")}</p>
+    <p className="text-muted">{t(isLocal ? "projectRemoveLocalDirectoryWarning" : "projectRemoveResourceWarning")}</p>
   </ConfirmDialog>;
 }

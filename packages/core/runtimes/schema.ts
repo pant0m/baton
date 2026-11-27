@@ -2,6 +2,12 @@ import { z } from "zod";
 
 const timestamp = z.iso.datetime({ offset: true });
 
+export const RuntimeCapabilitiesSchema = z.object({
+  local_worktree: z.boolean().optional().default(false),
+}).transform(row => ({
+  localWorktree: row.local_worktree,
+}));
+
 export const RuntimeSchema = z.object({
   id: z.string(),
   workspace_id: z.string(),
@@ -11,6 +17,7 @@ export const RuntimeSchema = z.object({
   cli_kind: z.string(),
   cli_version: z.string(),
   max_concurrency: z.number().int(),
+  capabilities: RuntimeCapabilitiesSchema.optional().default({ localWorktree: false }),
   boot_id: z.string(),
   generation: z.number().int(),
   last_heartbeat_at: timestamp,
@@ -26,6 +33,7 @@ export const RuntimeSchema = z.object({
   cliKind: row.cli_kind,
   cliVersion: row.cli_version,
   maxConcurrency: row.max_concurrency,
+  capabilities: row.capabilities,
   bootId: row.boot_id,
   generation: row.generation,
   lastHeartbeatAt: row.last_heartbeat_at,
@@ -42,12 +50,14 @@ export const BrowseDirsResponseSchema = z.object({
   home_path: z.string(),
   entries: z.array(z.object({ name: z.string(), path: z.string() })).nullable(),
   truncated: z.boolean(),
+  is_git_repo: z.boolean().optional().default(false),
 }).transform((row) => ({
   currentPath: row.current_path,
   parentPath: row.parent_path,
   homePath: row.home_path,
   entries: row.entries ?? [],
   truncated: row.truncated,
+  isGitRepo: row.is_git_repo,
 }));
 
 export const LocalSkillCandidateSchema = z.object({

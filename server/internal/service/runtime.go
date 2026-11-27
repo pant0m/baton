@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
@@ -17,6 +18,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	db "baton/server/pkg/db/generated"
+	"baton/server/pkg/protocol"
 )
 
 var (
@@ -27,26 +29,28 @@ var (
 )
 
 type Runtime struct {
-	ID              uuid.UUID `json:"id"`
-	WorkspaceID     uuid.UUID `json:"workspace_id"`
-	OwnerUserID     uuid.UUID `json:"owner_user_id"`
-	MachineID       string    `json:"machine_id"`
-	MachineName     string    `json:"machine_name"`
-	CLIKind         string    `json:"cli_kind"`
-	CLIVersion      string    `json:"cli_version"`
-	MaxConcurrency  int32     `json:"max_concurrency"`
-	BootID          uuid.UUID `json:"boot_id"`
-	Generation      int64     `json:"generation"`
-	LastHeartbeatAt time.Time `json:"last_heartbeat_at"`
-	CreatedAt       time.Time `json:"created_at"`
-	UpdatedAt       time.Time `json:"updated_at"`
-	Online          bool      `json:"online"`
+	ID              uuid.UUID                    `json:"id"`
+	WorkspaceID     uuid.UUID                    `json:"workspace_id"`
+	OwnerUserID     uuid.UUID                    `json:"owner_user_id"`
+	MachineID       string                       `json:"machine_id"`
+	MachineName     string                       `json:"machine_name"`
+	CLIKind         string                       `json:"cli_kind"`
+	CLIVersion      string                       `json:"cli_version"`
+	MaxConcurrency  int32                        `json:"max_concurrency"`
+	Capabilities    protocol.RuntimeCapabilities `json:"capabilities"`
+	BootID          uuid.UUID                    `json:"boot_id"`
+	Generation      int64                        `json:"generation"`
+	LastHeartbeatAt time.Time                    `json:"last_heartbeat_at"`
+	CreatedAt       time.Time                    `json:"created_at"`
+	UpdatedAt       time.Time                    `json:"updated_at"`
+	Online          bool                         `json:"online"`
 }
 
 type RegisterRuntimeInput struct {
-	CLIKind        string `json:"cli_kind"`
-	CLIVersion     string `json:"cli_version"`
-	MaxConcurrency *int32 `json:"max_concurrency"`
+	CLIKind        string                       `json:"cli_kind"`
+	CLIVersion     string                       `json:"cli_version"`
+	MaxConcurrency *int32                       `json:"max_concurrency"`
+	Capabilities   protocol.RuntimeCapabilities `json:"capabilities"`
 }
 
 type RegisterRuntimesInput struct {
@@ -82,11 +86,24 @@ func IsRuntimeOnline(now, lastHeartbeat time.Time) bool {
 	return !now.After(lastHeartbeat.Add(runtimeOnlineWindow))
 }
 
+func parseRuntimeCapabilities(raw []byte) protocol.RuntimeCapabilities {
+	var caps protocol.RuntimeCapabilities
+	if len(raw) > 0 {
+		_ = json.Unmarshal(raw, &caps)
+	}
+	return caps
+}
+
+func encodeRuntimeCapabilities(caps protocol.RuntimeCapabilities) ([]byte, error) {
+	return json.Marshal(caps)
+}
+
 func runtimeResponse(row db.Runtime, now time.Time) Runtime {
 	return Runtime{
 		ID: row.ID, WorkspaceID: row.WorkspaceID, OwnerUserID: row.OwnerUserID,
 		MachineID: row.MachineID, MachineName: row.MachineName, CLIKind: row.CliKind, CLIVersion: row.CliVersion,
-		MaxConcurrency: row.MaxConcurrency, BootID: row.BootID, Generation: row.Generation,
+		MaxConcurrency: row.MaxConcurrency, Capabilities: parseRuntimeCapabilities(row.Capabilities),
+		BootID: row.BootID, Generation: row.Generation,
 		LastHeartbeatAt: row.LastHeartbeatAt, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
 		Online: IsRuntimeOnline(now, row.LastHeartbeatAt),
 	}
@@ -166,17 +183,21 @@ func (s *RuntimeService) Register(ctx context.Context, wsID, ownerUserID uuid.UU
 			}
 			before, exists := byKind[entry.CLIKind]
 			delete(byKind, entry.CLIKind)
+			capabilities, err := encodeRuntimeCapabilities(entry.Capabilities)
+			if err != nil {
+				return fmt.Errorf("encode runtime capabilities: %w", err)
+			}
 			var row db.Runtime
 			if !exists {
 				row, err = q.CreateRuntime(ctx, db.CreateRuntimeParams{
 					WorkspaceID: wsID, OwnerUserID: ownerUserID, MachineID: in.MachineID, MachineName: name,
 					CliKind: entry.CLIKind, CliVersion: entry.CLIVersion, MaxConcurrency: concurrency,
-					DaemonSecretHash: hash, BootID: in.BootID, Generation: generation, LastHeartbeatAt: now,
+					Capabilities: capabilities, DaemonSecretHash: hash, BootID: in.BootID, Generation: generation, LastHeartbeatAt: now,
 				})
 			} else {
 				row, err = q.UpdateRuntimeRegistration(ctx, db.UpdateRuntimeRegistrationParams{
 					WorkspaceID: wsID, ID: before.ID, MachineName: name, CliVersion: entry.CLIVersion,
-					MaxConcurrency: concurrency, BootID: in.BootID, Generation: generation, LastHeartbeatAt: now, UpdatedAt: now,
+					MaxConcurrency: concurrency, Capabilities: capabilities, BootID: in.BootID, Generation: generation, LastHeartbeatAt: now, UpdatedAt: now,
 				})
 			}
 			if err != nil {
@@ -195,7 +216,7 @@ func (s *RuntimeService) Register(ctx context.Context, wsID, ownerUserID uuid.UU
 				}
 				row, err := q.UpdateRuntimeRegistration(ctx, db.UpdateRuntimeRegistrationParams{
 					WorkspaceID: wsID, ID: before.ID, MachineName: name, CliVersion: before.CliVersion,
-					MaxConcurrency: before.MaxConcurrency, BootID: in.BootID, Generation: generation,
+					MaxConcurrency: before.MaxConcurrency, Capabilities: before.Capabilities, BootID: in.BootID, Generation: generation,
 					LastHeartbeatAt: time.Unix(0, 0).UTC(), UpdatedAt: now,
 				})
 				if err != nil {

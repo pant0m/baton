@@ -24,9 +24,9 @@ const child = `${home}/Source`;
 const otherChild = `${home}/Docs`;
 const choose = () => screen.getByRole("button", { name: t("projectChooseCurrentDirectory") });
 
-function directory(current_path: string, parent_path = "", entries: string[] = [], truncated = false) {
+function directory(current_path: string, parent_path = "", entries: string[] = [], truncated = false, is_git_repo = false) {
   return Response.json({
-    current_path, parent_path, home_path: home, truncated,
+    current_path, parent_path, home_path: home, truncated, is_git_repo,
     entries: entries.map(path => ({ name: path.split("/").at(-1), path })),
   });
 }
@@ -258,4 +258,44 @@ test("saving a directory refreshes resources even while the initial empty read i
   await screen.findByText(resource.label);
   expect(reads).toBe(2);
   expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+test("directory picker preselects worktree on git repos when runtime supports it and blocks unsupported runtimes", async () => {
+  const capable = { ...runtime, capabilities: { local_worktree: true } };
+  const legacy = { ...other, capabilities: { local_worktree: false } };
+  const ref = { machine_id: capable.machine_id, path: child, mode: "worktree" };
+  const { writes } = mountProject(<ProjectPage id={project.id} />, (path, method, body) => {
+    if (path === "/api/runtimes") return Response.json({ runtimes: [capable, legacy] });
+    if (path === browsePath(capable.id)) {
+      if (JSON.stringify(body) === JSON.stringify({ path: child })) return directory(child, home, [], false, true);
+      return directory(home, "", [child], false, false);
+    }
+    if (path === browsePath(legacy.id)) return directory("/home/legacy", "", [], false, true);
+    if (path === resourcesPath && method === "POST") {
+      return Response.json({ ...repository, kind: "local_directory", label: "", ref }, { status: 201 });
+    }
+  });
+  const dialog = await openPicker();
+  await dialog.findByLabelText(t("projectMachine"));
+  fill(t("projectMachine"), legacy.id);
+  await dialog.findByText("/home/legacy");
+  expect(dialog.getByText(t("projectWorktreeUnsupportedHint"))).toBeTruthy();
+  const legacyWorktree = dialog.getByRole("radio", { name: new RegExp(t("projectWorktree"), "u") }) as HTMLInputElement;
+  expect(legacyWorktree.disabled).toBe(true);
+  expect(legacyWorktree.checked).toBe(false);
+
+  fill(t("projectMachine"), capable.id);
+  await dialog.findByText(home);
+  const inPlaceRadio = dialog.getByRole("radio", { name: new RegExp(t("projectInPlace"), "u") }) as HTMLInputElement;
+  const worktreeRadio = dialog.getByRole("radio", { name: new RegExp(t("projectWorktree"), "u") }) as HTMLInputElement;
+  expect(inPlaceRadio.checked).toBe(true);
+  expect(worktreeRadio.disabled).toBe(false);
+
+  click("Source");
+  await dialog.findByText(child);
+  expect(worktreeRadio.checked).toBe(true);
+  click(t("projectChooseCurrentDirectory"));
+  await waitFor(() => expect(writes.at(-1)).toEqual({
+    method: "POST", path: resourcesPath, body: { kind: "local_directory", ref },
+  }));
 });

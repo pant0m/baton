@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/google/uuid"
@@ -17,16 +18,44 @@ import (
 )
 
 const (
-	runHeartbeatExpired   = "run failed (runtime heartbeat expired)"
-	runGenerationReplaced = "run failed (runtime generation replaced)"
+	runHeartbeatExpired        = "run failed (runtime heartbeat expired)"
+	runGenerationReplaced      = "run failed (runtime generation replaced)"
+	runWorktreeUnsupported     = "run failed (runtime does not support local worktree mode)"
+	runWorktreeNotGitRepo      = "run failed (local directory is not a git repository)"
+	runWorktreeNoCommits       = "run failed (git repository has no commits)"
+	runWorktreeUntrackedLimit  = "run failed (untracked files exceed worktree replay limit)"
+	runWorktreeReplayFailed    = "run failed (could not replay uncommitted local changes)"
+	runWorktreeUnresolvedMerge = "run failed (unresolved merge conflicts remain; worktree preserved on disk)"
+	runWorktreeDeliveryRefused = "run failed (worktree could not be finalized; changes preserved on disk)"
 )
+
+func failureMessageForCode(code string) string {
+	switch code {
+	case "worktree_not_git_repo":
+		return runWorktreeNotGitRepo
+	case "worktree_no_commits":
+		return runWorktreeNoCommits
+	case "worktree_untracked_limit":
+		return runWorktreeUntrackedLimit
+	case "worktree_replay_failed":
+		return runWorktreeReplayFailed
+	case "worktree_unresolved_conflict":
+		return runWorktreeUnresolvedMerge
+	case "worktree_delivery_refused":
+		return runWorktreeDeliveryRefused
+	default:
+		return ""
+	}
+}
 
 func PublicRunFailureMessage(status, kind, stored string) string {
 	if status != "failed" {
 		return ""
 	}
 	switch stored {
-	case runHeartbeatExpired, runGenerationReplaced:
+	case runHeartbeatExpired, runGenerationReplaced, runWorktreeUnsupported,
+		runWorktreeNotGitRepo, runWorktreeNoCommits, runWorktreeUntrackedLimit,
+		runWorktreeReplayFailed, runWorktreeUnresolvedMerge, runWorktreeDeliveryRefused:
 		return stored
 	}
 	switch kind {
@@ -37,6 +66,10 @@ func PublicRunFailureMessage(status, kind, stored string) string {
 	default:
 		return "run failed"
 	}
+}
+
+func validRunGitRef(value string, maxBytes int) bool {
+	return len(value) <= maxBytes && utf8.ValidString(value) && !strings.ContainsFunc(value, unicode.IsControl)
 }
 
 func (s *RunService) FinishRun(ctx context.Context, wsID, ownerUserID, runID uuid.UUID, req protocol.FinishRunRequest) (protocol.FinishRunResponse, error) {
@@ -58,7 +91,15 @@ func (s *RunService) FinishRun(ctx context.Context, wsID, ownerUserID, runID uui
 	if !utf8.ValidString(req.FinalText) || len(req.FinalText) > 256*1024 {
 		return protocol.FinishRunResponse{}, ErrValidation{Field: "final_text", Message: "expected at most 256 KiB of UTF-8 text"}
 	}
-	req.FailureMessage = ""
+	req.BranchName = strings.TrimSpace(req.BranchName)
+	if !validRunGitRef(req.BranchName, 256) {
+		return protocol.FinishRunResponse{}, ErrValidation{Field: "branch_name", Message: "branch name must be valid UTF-8 of at most 256 bytes without control characters"}
+	}
+	req.LeftoverRef = strings.TrimSpace(req.LeftoverRef)
+	if !validRunGitRef(req.LeftoverRef, 512) {
+		return protocol.FinishRunResponse{}, ErrValidation{Field: "leftover_ref", Message: "leftover ref must be valid UTF-8 of at most 512 bytes without control characters"}
+	}
+	req.FailureMessage = failureMessageForCode(req.FailureCode)
 	return s.finishRun(ctx, wsID, ownerUserID, runID, req, 0)
 }
 
@@ -151,6 +192,18 @@ func (s *RunService) finishRun(ctx context.Context, wsID, owner, runID uuid.UUID
 		}
 		out.Status = row.Status
 		if terminalRun(row.Status) {
+			if row.Status == "cancelled" && owner != uuid.Nil && (req.BranchName != "" || req.LeftoverRef != "") &&
+				(row.BranchName == "" || row.LeftoverRef == "") {
+				updated, err := q.SetCancelledRunDelivery(ctx, db.SetCancelledRunDeliveryParams{
+					WorkspaceID: wsID, ID: runID, BranchName: req.BranchName, LeftoverRef: req.LeftoverRef, UpdatedAt: s.now(),
+				})
+				if err != nil {
+					return fmt.Errorf("record cancelled run delivery: %w", err)
+				}
+				if updated.BranchName != row.BranchName || updated.LeftoverRef != row.LeftoverRef {
+					finished = updated
+				}
+			}
 			retryID, err := q.GetRunRetry(ctx, db.GetRunRetryParams{WorkspaceID: wsID, RetryOfRunID: issueUUID(runID)})
 			if err == nil {
 				out.RetryRunID = &retryID
@@ -180,7 +233,7 @@ func (s *RunService) finishRun(ctx context.Context, wsID, owner, runID uuid.UUID
 		if req.SessionID != "" && req.Outcome != "cancelled" {
 			sessionID = req.SessionID
 		}
-		finished, err = terminateRunTx(ctx, q, row, req.Outcome, req.FailureKind, PublicRunFailureMessage(req.Outcome, req.FailureKind, req.FailureMessage), sessionID, now)
+		finished, err = terminateRunTx(ctx, q, row, req.Outcome, req.FailureKind, PublicRunFailureMessage(req.Outcome, req.FailureKind, req.FailureMessage), sessionID, req.BranchName, req.LeftoverRef, now)
 		if err != nil {
 			return err
 		}

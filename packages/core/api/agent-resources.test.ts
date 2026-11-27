@@ -14,7 +14,7 @@ const runtime = {
 };
 const runtimeView = {
   id: "runtime", workspaceId: "ws", ownerUserId: "owner", machineId: "machine", machineName: "Host",
-  cliKind: "pi", cliVersion: "1.6.1", maxConcurrency: 3, bootId: "boot", generation: 2,
+  cliKind: "pi", cliVersion: "1.6.1", maxConcurrency: 3, capabilities: { localWorktree: false }, bootId: "boot", generation: 2,
   lastHeartbeatAt: now, online: true, createdAt: now, updatedAt: now,
 };
 const directory = {
@@ -22,7 +22,7 @@ const directory = {
   entries: [{ name: "src", path: "/home/src" }],
 };
 const directoryView = {
-  currentPath: "/home", parentPath: "", homePath: "/home", truncated: false, entries: directory.entries,
+  currentPath: "/home", parentPath: "", homePath: "/home", truncated: false, isGitRepo: false, entries: directory.entries,
 };
 const candidate = { candidate_id: "opaque", name: "review", description: "", file_count: 2, total_bytes: 91 };
 const candidateView = { candidateId: "opaque", name: "review", description: "", fileCount: 2, totalBytes: 91 };
