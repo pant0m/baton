@@ -2,12 +2,16 @@ package daemon
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
+	"unicode"
 	"unicode/utf8"
 
 	"baton/server/pkg/protocol"
@@ -40,54 +44,94 @@ func truncateUTF8(s string, maxBytes int) string {
 	return s[:end]
 }
 
-// hasLocalSession checks whether sessionDir contains a local .jsonl session file
-// matching sessionID by filename or JSON header "id".
-func hasLocalSession(sessionDir, sessionID string) bool {
-	if sessionDir == "" || !validSessionID(sessionID) {
+func validPiSessionID(id string) bool {
+	if !validSessionID(id) {
 		return false
 	}
-	entries, err := os.ReadDir(sessionDir)
+	if id == "." || id == ".." || strings.Contains(id, "..") || strings.ContainsAny(id, "/\\") ||
+		strings.HasSuffix(id, ".jsonl") || strings.ContainsFunc(id, unicode.IsSpace) {
+		return false
+	}
+	return true
+}
+
+// hasLocalSession checks whether sessionDir contains a regular .jsonl session file
+// matching Pi 1.6.1's exact-ID session discovery: safe Pi session ID, pinned non-symlink
+// directory, regular non-symlink .jsonl file, JSON header type == "session", id == sessionID,
+// and resolved cwd matching canonicalized workDir.
+func hasLocalSession(sessionDir, sessionID, workDir string) bool {
+	if sessionDir == "" || workDir == "" || !validPiSessionID(sessionID) {
+		return false
+	}
+	wantCwd, err := canonicalPath(workDir)
+	if err != nil || wantCwd == "" {
+		return false
+	}
+	dirInfo, err := os.Lstat(sessionDir)
+	if err != nil || dirInfo.Mode()&os.ModeSymlink != 0 || !dirInfo.IsDir() {
+		return false
+	}
+	root, err := os.OpenRoot(sessionDir)
+	if err != nil {
+		return false
+	}
+	defer root.Close()
+	rootInfo, err := root.Stat(".")
+	if err != nil || !os.SameFile(dirInfo, rootInfo) {
+		return false
+	}
+	entries, err := fs.ReadDir(root.FS(), ".")
 	if err != nil {
 		return false
 	}
 	for _, entry := range entries {
-		if entry.IsDir() || !entry.Type().IsRegular() {
-			continue
-		}
 		name := entry.Name()
 		if !strings.HasSuffix(name, ".jsonl") {
 			continue
 		}
-		base := strings.TrimSuffix(name, ".jsonl")
-		if base == sessionID || strings.HasSuffix(base, "_"+sessionID) {
-			return true
+		entryInfo, err := root.Lstat(name)
+		if err != nil || entryInfo.Mode()&os.ModeSymlink != 0 || !entryInfo.Mode().IsRegular() {
+			continue
 		}
-		if sessionFileHasID(filepath.Join(sessionDir, name), sessionID) {
+		if sessionFileMatches(root, name, entryInfo, sessionID, wantCwd) {
 			return true
 		}
 	}
 	return false
 }
 
-func sessionFileHasID(path, sessionID string) bool {
-	f, err := os.Open(path)
+func sessionFileMatches(root *os.Root, name string, expected os.FileInfo, sessionID, wantCwd string) bool {
+	f, err := root.OpenFile(name, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return false
 	}
 	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil || !fi.Mode().IsRegular() || !os.SameFile(expected, fi) {
+		return false
+	}
 	reader := bufio.NewReader(io.LimitReader(f, 64<<10))
 	line, err := reader.ReadBytes('\n')
 	if err != nil && len(line) == 0 {
 		return false
 	}
+	line = bytes.TrimSpace(line)
+	if len(line) == 0 {
+		return false
+	}
 	var header struct {
 		Type string `json:"type"`
 		ID   string `json:"id"`
+		Cwd  string `json:"cwd"`
 	}
 	if json.Unmarshal(line, &header) != nil {
 		return false
 	}
-	return header.ID == sessionID && (header.Type == "" || header.Type == "session")
+	if header.Type != "session" || header.ID != sessionID || header.Cwd == "" || !filepath.IsAbs(header.Cwd) {
+		return false
+	}
+	gotCwd, err := canonicalPath(header.Cwd)
+	return err == nil && gotCwd == wantCwd
 }
 
 func buildRunPrompt(bundle *protocol.RunExecutionBundle, resumed bool) string {
@@ -212,7 +256,8 @@ func writeSquadRoster(prompt *strings.Builder, heading string, members []protoco
 		if name == "" {
 			name = m.MemberID.String()
 		}
-		token := fmt.Sprintf("[%s](mention://%s/%s)", name, mentionKind, m.MemberID.String())
+		label := sanitizeMentionLabel(name, m.MemberID.String())
+		token := fmt.Sprintf("[%s](mention://%s/%s)", label, mentionKind, m.MemberID.String())
 		role := m.Role
 		if m.IsLeader {
 			if role != "" {
@@ -224,6 +269,36 @@ func writeSquadRoster(prompt *strings.Builder, heading string, members []protoco
 		fmt.Fprintf(prompt, "| %s | %s | %s | %s |\n",
 			escapeTableCell(name), token, escapeTableCell(m.MemberType), escapeTableCell(role))
 	}
+}
+
+// sanitizeMentionLabel builds a parser-safe markdown link label for [Label](mention://...)
+// by removing characters that could terminate or break mention parsing or table cells.
+func sanitizeMentionLabel(name, fallback string) string {
+	var b strings.Builder
+	prevSpace := true
+	for _, r := range name {
+		if unicode.IsControl(r) || r == '[' || r == ']' || r == '\\' || r == '`' || r == '<' || r == '>' || r == '|' {
+			if !prevSpace {
+				b.WriteByte(' ')
+				prevSpace = true
+			}
+			continue
+		}
+		if unicode.IsSpace(r) {
+			if !prevSpace {
+				b.WriteByte(' ')
+				prevSpace = true
+			}
+			continue
+		}
+		b.WriteRune(r)
+		prevSpace = false
+	}
+	label := strings.TrimSpace(b.String())
+	if label == "" {
+		return fallback
+	}
+	return label
 }
 
 func escapeTableCell(s string) string {
@@ -282,15 +357,8 @@ func buildChatPrompt(bundle *protocol.RunExecutionBundle, resumed bool) string {
 		entries = append(entries, label+":\n"+msg.Body)
 	}
 
-	triggerSection := "\n\nCurrent message:\n" + chat.TriggerBody
-	historyHeader := "Conversation history:\n"
-	overhead := prefix.Len() + len(historyHeader) + len(triggerSection)
-	historyBudget := maxPromptInputsBytes - overhead
-	if historyBudget <= 0 {
-		return truncateUTF8(prefix.String()+chat.TriggerBody, maxPromptInputsBytes)
-	}
-	boundedHistory := formatBoundedEntries(entries, historyBudget, chatHistoryTruncatedNotice)
-	return prefix.String() + historyHeader + boundedHistory + triggerSection
+	boundedHistory := formatBoundedEntries(entries, maxPromptInputsBytes, chatHistoryTruncatedNotice)
+	return prefix.String() + "Conversation history:\n" + boundedHistory + "\n\nCurrent message:\n" + chat.TriggerBody
 }
 
 // formatBoundedEntries joins entries with "\n\n" up to maxBytes. If the full list exceeds

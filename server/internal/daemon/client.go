@@ -20,6 +20,7 @@ import (
 type Client struct {
 	base            *url.URL
 	pat, workspace  string
+	secrets         []string
 	http, claimHTTP *http.Client
 	redactor        *agent.Redactor
 }
@@ -56,6 +57,7 @@ func newClient(cfg Config, secret string) (*Client, error) {
 	claim := *control
 	claim.Timeout = 60 * time.Second
 	return &Client{base: base, pat: cfg.PAT, workspace: cfg.WorkspaceID,
+		secrets:  []string{cfg.PAT, secret},
 		redactor: agent.NewRedactor(cfg.PAT, secret), http: control, claimHTTP: &claim}, nil
 }
 
@@ -88,7 +90,7 @@ func (c *Client) do(ctx context.Context, method, route string, body, out any, st
 	var raw []byte
 	if body != nil {
 		var err error
-		raw, err = json.Marshal(body)
+		raw, err = encodeJSON(body)
 		if err != nil {
 			return 0, errors.New("encode daemon API request")
 		}

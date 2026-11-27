@@ -274,6 +274,203 @@ func runFakeDaemonRPCPi(scenario string, passedArgs []string) error {
 		_ = writeLine(map[string]any{"type": "agent_settled", "aborted": false})
 		_, _ = io.ReadAll(in)
 		return nil
+
+	case "settle_hold_exit":
+		cmd, err := readCmd()
+		if err != nil {
+			return err
+		}
+		_ = writeLine(map[string]any{
+			"id": cmd["id"], "type": "response", "command": "get_state", "success": true,
+			"data": map[string]any{"sessionId": "settle-hold-sess"},
+		})
+		cmd, err = readCmd()
+		if err != nil {
+			return err
+		}
+		_ = writeLine(map[string]any{
+			"id": cmd["id"], "type": "response", "command": "prompt", "success": true,
+			"data": map[string]any{"disposition": "started"},
+		})
+		// Wait until test signals it paused the StartRun(steerable=true) handler.
+		gateFile := os.Getenv("FAKE_SETTLE_GATE_FILE")
+		releaseFile := os.Getenv("FAKE_EXIT_RELEASE_FILE")
+		for gateFile != "" {
+			if _, err := os.Stat(gateFile); err == nil {
+				break
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		_ = writeLine(map[string]any{
+			"type": "message_end",
+			"message": map[string]any{
+				"role": "assistant", "provider": "test", "model": "test", "stopReason": "stop",
+				"content": []map[string]any{{"type": "text", "text": "settled before exit"}},
+			},
+		})
+		_ = writeLine(map[string]any{"type": "agent_settled", "aborted": false})
+		// Stay alive after agent_settled until test confirms upgrade HTTP was cancelled!
+		for releaseFile != "" {
+			if _, err := os.Stat(releaseFile); err == nil {
+				break
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		return nil
+
+	case "cancel_hold_upgrade":
+		cmd, err := readCmd()
+		if err != nil {
+			return err
+		}
+		_ = writeLine(map[string]any{
+			"id": cmd["id"], "type": "response", "command": "get_state", "success": true,
+			"data": map[string]any{"sessionId": "cancel-hold-sess"},
+		})
+		cmd, err = readCmd()
+		if err != nil {
+			return err
+		}
+		_ = writeLine(map[string]any{
+			"id": cmd["id"], "type": "response", "command": "prompt", "success": true,
+			"data": map[string]any{"disposition": "started"},
+		})
+		for {
+			c, err := readCmd()
+			if err != nil {
+				return nil
+			}
+			if c["type"] == "abort" {
+				_ = writeLine(map[string]any{"id": c["id"], "type": "response", "command": "abort", "success": true})
+				_ = writeLine(map[string]any{"type": "agent_settled", "aborted": true})
+			}
+		}
+
+	case "steer_reject_and_finish":
+		cmd, err := readCmd()
+		if err != nil {
+			return err
+		}
+		_ = writeLine(map[string]any{
+			"id": cmd["id"], "type": "response", "command": "get_state", "success": true,
+			"data": map[string]any{"sessionId": "reject-sess"},
+		})
+		cmd, err = readCmd()
+		if err != nil {
+			return err
+		}
+		_ = writeLine(map[string]any{
+			"id": cmd["id"], "type": "response", "command": "prompt", "success": true,
+			"data": map[string]any{"disposition": "started"},
+		})
+		steer, err := readCmd()
+		if err != nil {
+			return err
+		}
+		reason := os.Getenv("FAKE_STEER_ERROR")
+		if reason == "" {
+			reason = "rejected by pi"
+		}
+		_ = writeLine(map[string]any{
+			"id": steer["id"], "type": "response", "command": "steer", "success": false,
+			"error": reason,
+		})
+		gateFile := os.Getenv("FAKE_SETTLE_GATE_FILE")
+		for gateFile != "" {
+			if _, err := os.Stat(gateFile); err == nil {
+				break
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		finalText := os.Getenv("FAKE_FINAL_TEXT")
+		if finalText == "" {
+			finalText = "done after reject"
+		}
+		if path := os.Getenv("FAKE_FINAL_TEXT_FILE"); path != "" {
+			if raw, err := os.ReadFile(path); err == nil {
+				finalText = string(raw)
+			}
+		}
+		_ = writeLine(map[string]any{
+			"type": "message_end",
+			"message": map[string]any{
+				"role": "assistant", "provider": "test", "model": "test", "stopReason": "stop",
+				"content": []map[string]any{{"type": "text", "text": finalText}},
+			},
+		})
+		_ = writeLine(map[string]any{"type": "agent_settled", "aborted": false})
+		_, _ = io.ReadAll(in)
+		return nil
+
+	case "steer_fifo_three":
+		cmd, err := readCmd()
+		if err != nil {
+			return err
+		}
+		_ = writeLine(map[string]any{
+			"id": cmd["id"], "type": "response", "command": "get_state", "success": true,
+			"data": map[string]any{"sessionId": "fifo-sess"},
+		})
+		cmd, err = readCmd()
+		if err != nil {
+			return err
+		}
+		_ = writeLine(map[string]any{
+			"id": cmd["id"], "type": "response", "command": "prompt", "success": true,
+			"data": map[string]any{"disposition": "started"},
+		})
+		for range 3 {
+			steer, err := readCmd()
+			if err != nil {
+				return err
+			}
+			_ = writeLine(map[string]any{
+				"id": steer["id"], "type": "response", "command": "steer", "success": true,
+				"data": map[string]any{"disposition": "queued"},
+			})
+		}
+		_ = writeLine(map[string]any{
+			"type": "message_end",
+			"message": map[string]any{
+				"role": "assistant", "provider": "test", "model": "test", "stopReason": "stop",
+				"content": []map[string]any{{"type": "text", "text": "fifo ok"}},
+			},
+		})
+		_ = writeLine(map[string]any{"type": "agent_settled", "aborted": false})
+		_, _ = io.ReadAll(in)
+		return nil
+
+	case "final_text_from_file":
+		cmd, err := readCmd()
+		if err != nil {
+			return err
+		}
+		_ = writeLine(map[string]any{
+			"id": cmd["id"], "type": "response", "command": "get_state", "success": true,
+			"data": map[string]any{"sessionId": "wire-budget-sess"},
+		})
+		cmd, err = readCmd()
+		if err != nil {
+			return err
+		}
+		_ = writeLine(map[string]any{
+			"id": cmd["id"], "type": "response", "command": "prompt", "success": true,
+			"data": map[string]any{"disposition": "started"},
+		})
+		raw, err := os.ReadFile(os.Getenv("FAKE_FINAL_TEXT_FILE"))
+		if err != nil {
+			return err
+		}
+		_ = writeLine(map[string]any{
+			"type": "message_end",
+			"message": map[string]any{
+				"role": "assistant", "provider": "test", "model": "test", "stopReason": "stop",
+				"content": []map[string]any{{"type": "text", "text": string(raw)}},
+			},
+		})
+		_ = writeLine(map[string]any{"type": "agent_settled", "aborted": false})
+		_, _ = io.ReadAll(in)
+		return nil
 	}
 	return fmt.Errorf("unknown fake daemon RPC scenario %q", scenario)
 }
@@ -643,12 +840,16 @@ func TestDaemonRPCSteerUncertainOnCrash(t *testing.T) {
 }
 
 func TestDaemonRPCChatLocalSessionFallbackAndResumed(t *testing.T) {
-	for _, hasFile := range []bool{false, true} {
-		name := "missing_local_session_uses_transcript"
-		if hasFile {
-			name = "existing_local_session_resumes"
-		}
-		t.Run(name, func(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		setupMode string
+		wantReuse bool
+	}{
+		{name: "missing_local_session_uses_transcript", setupMode: "missing", wantReuse: false},
+		{name: "wrong_cwd_falls_back_to_transcript", setupMode: "wrong_cwd", wantReuse: false},
+		{name: "existing_local_session_resumes", setupMode: "matching_cwd", wantReuse: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			recordDir := t.TempDir()
 			dataDir, err := canonicalPath(t.TempDir())
 			if err != nil {
@@ -656,9 +857,14 @@ func TestDaemonRPCChatLocalSessionFallbackAndResumed(t *testing.T) {
 			}
 			runID, agentID, chatID := uuid.New(), uuid.New(), uuid.New()
 			storedSess := "chat-saved-session-9"
-			if hasFile {
+			wantCwd := filepath.Join(dataDir, "chats", chatID.String())
+			switch tc.setupMode {
+			case "matching_cwd":
 				writeTestFile(t, filepath.Join(dataDir, "sessions", agentID.String(), "2026-11-27_"+storedSess+".jsonl"),
-					`{"type":"session","id":"`+storedSess+`"}`+"\n")
+					piSessionHeaderLine(t, storedSess, wantCwd))
+			case "wrong_cwd":
+				writeTestFile(t, filepath.Join(dataDir, "sessions", agentID.String(), "2026-11-27_"+storedSess+".jsonl"),
+					piSessionHeaderLine(t, storedSess, filepath.Join(dataDir, "chats", uuid.NewString())))
 			}
 
 			finishedCh := make(chan protocol.FinishRunRequest, 1)
@@ -734,7 +940,6 @@ func TestDaemonRPCChatLocalSessionFallbackAndResumed(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			wantCwd := filepath.Join(dataDir, "chats", chatID.String())
 			gotCwd, err := canonicalPath(string(cwdBytes))
 			if err != nil || gotCwd != wantCwd {
 				t.Fatalf("chat cwd = %q, want %q", gotCwd, wantCwd)
@@ -743,7 +948,7 @@ func TestDaemonRPCChatLocalSessionFallbackAndResumed(t *testing.T) {
 				t.Fatal("chat run missing BATON_RUN_SCOPE=chat")
 			}
 
-			if hasFile {
+			if tc.wantReuse {
 				if !strings.Contains(argv, "--session-id\n"+storedSess+"\n") {
 					t.Fatalf("resumed chat omitted --session-id:\n%s", argv)
 				}
@@ -752,7 +957,7 @@ func TestDaemonRPCChatLocalSessionFallbackAndResumed(t *testing.T) {
 				}
 			} else {
 				if strings.Contains(argv, "--session-id") {
-					t.Fatalf("missing local session still passed --session-id:\n%s", argv)
+					t.Fatalf("missing/mismatched local session still passed --session-id:\n%s", argv)
 				}
 				if !strings.Contains(prompt, "Prior turn context") || !strings.Contains(prompt, "Summarize step 2") {
 					t.Fatalf("fresh fallback chat prompt missing transcript or trigger:\n%s", prompt)
@@ -880,4 +1085,634 @@ func TestDaemonChatRestartHoldsDirLockThroughFinishRun(t *testing.T) {
 func newRPCAdapterForTest(t *testing.T, scenario string, extraEnv ...string) pi.Adapter {
 	t.Helper()
 	return pi.Adapter{BinaryPath: fakeDaemonRPCPi(t, scenario, extraEnv...), LocalUserConfigDir: t.TempDir()}
+}
+
+func TestDaemonRPCSteerableUpgradeCancelledOnSettleAndCancel(t *testing.T) {
+	t.Run("cancelled_on_agent_settled_before_process_exit", func(t *testing.T) {
+		dataDir, err := canonicalPath(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		gateDir := t.TempDir()
+		settleGate := filepath.Join(gateDir, "settle-now")
+		exitRelease := filepath.Join(gateDir, "exit-now")
+
+		runID, agentID := uuid.New(), uuid.New()
+		upgradeEntered := make(chan struct{})
+		upgradeCancelled := make(chan struct{})
+		finishedCh := make(chan protocol.FinishRunRequest, 1)
+		var upgradeOnce sync.Once
+
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, action := filepath.Split(r.URL.Path)
+			switch action {
+			case "start":
+				in := readRequest[protocol.StartRunRequest](t, r)
+				if in.Steerable {
+					upgradeOnce.Do(func() { close(upgradeEntered) })
+					<-r.Context().Done()
+					close(upgradeCancelled)
+					return
+				}
+				respond(t, w, protocol.StartRunResponse{RunID: runID, Status: "running", Steerable: false})
+			case "heartbeat":
+				respond(t, w, protocol.RunHeartbeatResponse{RunID: runID, Status: "running", LeaseUntil: time.Now().Add(runLease)})
+			case "events":
+				in := readRequest[protocol.EventsBatchRequest](t, r)
+				respond(t, w, protocol.EventsBatchResponse{AckedSeq: in.Events[len(in.Events)-1].Seq})
+			case "session":
+				w.WriteHeader(http.StatusNoContent)
+			case "finish":
+				in := readRequest[protocol.FinishRunRequest](t, r)
+				respond(t, w, protocol.FinishRunResponse{RunID: runID, Status: in.Outcome})
+				finishedCh <- in
+			}
+		}))
+		defer server.Close()
+
+		cfg := Config{APIURL: server.URL, PAT: testPAT, WorkspaceID: uuid.NewString(), DataDir: dataDir, Log: io.Discard, RunHeartbeatInterval: 30 * time.Millisecond}
+		client, err := newClient(cfg, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		d := &daemon{
+			cfg:     cfg,
+			client:  client,
+			runtime: protocol.RegisteredRuntime{ID: uuid.New(), MachineID: "here", Generation: 1},
+			adapter: newRPCAdapterForTest(t, "settle_hold_exit",
+				fmt.Sprintf("FAKE_SETTLE_GATE_FILE=%q", settleGate),
+				fmt.Sprintf("FAKE_EXIT_RELEASE_FILE=%q", exitRelease),
+			),
+			skills: SkillManager{DataDir: dataDir},
+		}
+		bundle := &protocol.RunExecutionBundle{
+			Run:      protocol.RunDescriptor{ID: runID, AgentID: agentID, IssueID: uuid.New()},
+			RunToken: testRunToken,
+			Issue:    protocol.IssueSnapshot{Identifier: "UPG-1", Title: "Barrier settle", StatusKey: "in_progress", Priority: "high"},
+		}
+
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			d.execute(t.Context(), t.Context(), bundle, time.Now().Add(runLease), func(err error) { t.Error(err) })
+		}()
+
+		// Wait until StartRun(steerable=true) is blocked in the handler, then tell Pi to emit agent_settled while staying alive.
+		receive(t, upgradeEntered)
+		writeTestFile(t, settleGate, "go")
+
+		// The paused StartRun(steerable=true) HTTP request MUST be cancelled before Pi exits!
+		receive(t, upgradeCancelled)
+
+		// Now allow Pi to exit and confirm FinishRun completes cleanly.
+		writeTestFile(t, exitRelease, "exit")
+		fin := receive(t, finishedCh)
+		receive(t, done)
+		if fin.Outcome != "completed" || fin.FinalText != "settled before exit" {
+			t.Fatalf("unexpected finish: %+v", fin)
+		}
+	})
+
+	t.Run("cancelled_on_runCtx_cancel", func(t *testing.T) {
+		dataDir, err := canonicalPath(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		runID, agentID := uuid.New(), uuid.New()
+		upgradeEntered := make(chan struct{})
+		upgradeCancelled := make(chan struct{})
+		finishedCh := make(chan protocol.FinishRunRequest, 1)
+		var upgradeOnce sync.Once
+
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, action := filepath.Split(r.URL.Path)
+			switch action {
+			case "start":
+				in := readRequest[protocol.StartRunRequest](t, r)
+				if in.Steerable {
+					upgradeOnce.Do(func() { close(upgradeEntered) })
+					<-r.Context().Done()
+					close(upgradeCancelled)
+					return
+				}
+				respond(t, w, protocol.StartRunResponse{RunID: runID, Status: "running", Steerable: false})
+			case "heartbeat":
+				respond(t, w, protocol.RunHeartbeatResponse{RunID: runID, Status: "running", LeaseUntil: time.Now().Add(runLease)})
+			case "events":
+				in := readRequest[protocol.EventsBatchRequest](t, r)
+				respond(t, w, protocol.EventsBatchResponse{AckedSeq: in.Events[len(in.Events)-1].Seq})
+			case "session":
+				w.WriteHeader(http.StatusNoContent)
+			case "finish":
+				in := readRequest[protocol.FinishRunRequest](t, r)
+				respond(t, w, protocol.FinishRunResponse{RunID: runID, Status: in.Outcome})
+				finishedCh <- in
+			}
+		}))
+		defer server.Close()
+
+		cfg := Config{APIURL: server.URL, PAT: testPAT, WorkspaceID: uuid.NewString(), DataDir: dataDir, Log: io.Discard, RunHeartbeatInterval: 30 * time.Millisecond}
+		client, err := newClient(cfg, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		d := &daemon{
+			cfg:     cfg,
+			client:  client,
+			runtime: protocol.RegisteredRuntime{ID: uuid.New(), MachineID: "here", Generation: 1},
+			adapter: newRPCAdapterForTest(t, "cancel_hold_upgrade"),
+			skills:  SkillManager{DataDir: dataDir},
+		}
+		bundle := &protocol.RunExecutionBundle{
+			Run:      protocol.RunDescriptor{ID: runID, AgentID: agentID, IssueID: uuid.New()},
+			RunToken: testRunToken,
+			Issue:    protocol.IssueSnapshot{Identifier: "UPG-2", Title: "Barrier cancel", StatusKey: "in_progress", Priority: "high"},
+		}
+
+		runCtx, cancelRun := context.WithCancel(t.Context())
+		defer cancelRun()
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			d.execute(t.Context(), runCtx, bundle, time.Now().Add(runLease), func(err error) { t.Error(err) })
+		}()
+
+		receive(t, upgradeEntered)
+		cancelRun()
+		receive(t, upgradeCancelled)
+		fin := receive(t, finishedCh)
+		receive(t, done)
+		if fin.Outcome != "cancelled" {
+			t.Fatalf("expected cancelled finish, got %+v", fin)
+		}
+	})
+}
+
+func TestDaemonRPCRetriesUnackedSteerOutcomeBeforeFinishRun(t *testing.T) {
+	dataDir, err := canonicalPath(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	settleGate := filepath.Join(t.TempDir(), "settle")
+	runID, agentID, inputID := uuid.New(), uuid.New(), uuid.New()
+
+	var (
+		ackAttempts   atomic.Int32
+		firstAckDone  = make(chan struct{})
+		steerableUp   = make(chan struct{})
+		steerableOnce sync.Once
+		orderMu       sync.Mutex
+		order         []string
+		finishedCh    = make(chan protocol.FinishRunRequest, 1)
+	)
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case runRoute(runID, "start"):
+			in := readRequest[protocol.StartRunRequest](t, r)
+			if in.Steerable {
+				steerableOnce.Do(func() { close(steerableUp) })
+			}
+			respond(t, w, protocol.StartRunResponse{RunID: runID, Status: "running", Steerable: in.Steerable})
+		case runRoute(runID, "heartbeat"):
+			respond(t, w, protocol.RunHeartbeatResponse{RunID: runID, Status: "running", LeaseUntil: time.Now().Add(runLease)})
+		case runRoute(runID, "inputs/"+inputID.String()+"/ack"):
+			in := readRequest[protocol.AckRunInputRequest](t, r)
+			if in.Status != "failed" {
+				t.Errorf("ack status = %q, want failed", in.Status)
+			}
+			n := ackAttempts.Add(1)
+			if n == 1 {
+				// Permanent non-fencing error ends the initial ack worker while leaving outcome unacked.
+				w.WriteHeader(http.StatusUnprocessableEntity)
+				respond(t, w, map[string]any{"error": map[string]string{"code": "temporary_reject"}})
+				close(firstAckDone)
+				return
+			}
+			if n == 2 {
+				// Transient 503 during pre-finish flush must be retried.
+				w.WriteHeader(http.StatusServiceUnavailable)
+				respond(t, w, map[string]any{"error": map[string]string{"code": "unavailable"}})
+				return
+			}
+			orderMu.Lock()
+			order = append(order, "ack_ok")
+			orderMu.Unlock()
+			respond(t, w, protocol.AckRunInputResponse{InputID: inputID, Status: in.Status})
+		case runRoute(runID, "events"):
+			in := readRequest[protocol.EventsBatchRequest](t, r)
+			respond(t, w, protocol.EventsBatchResponse{AckedSeq: in.Events[len(in.Events)-1].Seq})
+		case runRoute(runID, "session"):
+			w.WriteHeader(http.StatusNoContent)
+		case runRoute(runID, "finish"):
+			in := readRequest[protocol.FinishRunRequest](t, r)
+			orderMu.Lock()
+			order = append(order, "finish")
+			orderMu.Unlock()
+			respond(t, w, protocol.FinishRunResponse{RunID: runID, Status: in.Outcome})
+			finishedCh <- in
+		}
+	}))
+	defer server.Close()
+
+	cfg := Config{APIURL: server.URL, PAT: testPAT, WorkspaceID: uuid.NewString(), DataDir: dataDir, Log: io.Discard, RunHeartbeatInterval: 30 * time.Millisecond}
+	client, err := newClient(cfg, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := &daemon{
+		cfg:     cfg,
+		client:  client,
+		runtime: protocol.RegisteredRuntime{ID: uuid.New(), MachineID: "here", Generation: 1},
+		adapter: newRPCAdapterForTest(t, "steer_reject_and_finish", fmt.Sprintf("FAKE_SETTLE_GATE_FILE=%q", settleGate)),
+		skills:  SkillManager{DataDir: dataDir},
+	}
+	bundle := &protocol.RunExecutionBundle{
+		Run:      protocol.RunDescriptor{ID: runID, AgentID: agentID, IssueID: uuid.New()},
+		RunToken: testRunToken,
+		Issue:    protocol.IssueSnapshot{Identifier: "ACK-1", Title: "Flush unacked steer", StatusKey: "in_progress", Priority: "high"},
+	}
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		d.execute(t.Context(), t.Context(), bundle, time.Now().Add(runLease), func(err error) { t.Error(err) })
+	}()
+
+	receive(t, steerableUp)
+	d.steerRun(runID, inputID, "please adjust")
+	receive(t, firstAckDone)
+	// No heartbeat/WS replay happens; let Pi settle so only pre-finish flush can deliver the cached ack!
+	writeTestFile(t, settleGate, "go")
+
+	fin := receive(t, finishedCh)
+	receive(t, done)
+	if fin.Outcome != "completed" {
+		t.Fatalf("unexpected finish: %+v", fin)
+	}
+	if ackAttempts.Load() != 3 {
+		t.Fatalf("ack attempts = %d, want 3 (1 initial 422 + 1 flush 503 + 1 flush 200)", ackAttempts.Load())
+	}
+	orderMu.Lock()
+	gotOrder := slices.Clone(order)
+	orderMu.Unlock()
+	if !slices.Equal(gotOrder, []string{"ack_ok", "finish"}) {
+		t.Fatalf("order = %v, want [ack_ok finish]", gotOrder)
+	}
+}
+
+func TestDaemonRPCSteerReasonAndFinalTextSanitizeRedactAndTruncate(t *testing.T) {
+	dataDir, err := canonicalPath(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	daemonSecret := "daemon-super-secret-value-123456"
+	envSecret := "agent-env-secret-987654"
+	mcpEnvSecret := "mcp-env-secret-abcdef"
+	mcpHeaderToken := "mcp-bearer-token-xyz987"
+
+	// Build a rejection reason containing NUL-split secrets AND multibyte runes > 1024 bytes.
+	// Note: env vars cannot contain literal NUL bytes, so we also test NUL-split redaction
+	// directly in sanitizeRunText AND via FinalText read from a file containing literal NUL bytes!
+	nulSplitText := strings.Join([]string{
+		"pat=" + testPAT[:10] + "\x00" + testPAT[10:],
+		"daemon=" + daemonSecret[:6] + "\x00" + daemonSecret[6:],
+		"run=" + testRunToken[:12] + "\x00" + testRunToken[12:],
+		"env=" + envSecret[:5] + "\x00" + envSecret[5:],
+		"mcpenv=" + mcpEnvSecret[:4] + "\x00" + mcpEnvSecret[4:],
+		"mcphdr=" + mcpHeaderToken[:5] + "\x00" + mcpHeaderToken[5:],
+	}, " | ")
+
+	bundle := &protocol.RunExecutionBundle{
+		Run:      protocol.RunDescriptor{ID: uuid.New(), AgentID: uuid.New(), IssueID: uuid.New()},
+		RunToken: testRunToken,
+		Issue:    protocol.IssueSnapshot{Identifier: "RED-1", Title: "Redaction & truncation", StatusKey: "in_progress", Priority: "high"},
+		Agent: protocol.AgentExecutionConfig{
+			EnvVars: map[string]string{"MY_API_SECRET": envSecret},
+		},
+		WorkspaceMCPServers: []protocol.MCPServerConfig{
+			{Name: "ws-mcp", Transport: "stdio", Command: "echo", Env: map[string]string{"MCP_KEY": mcpEnvSecret}},
+		},
+		AgentPrivateMCPServers: []protocol.MCPServerConfig{
+			{Name: "priv-mcp", Transport: "http", URL: "https://example.test/mcp", Headers: map[string]string{"Authorization": "Bearer " + mcpHeaderToken}},
+		},
+	}
+
+	// Unit check: NUL-split secrets are fully redacted when normalized BEFORE redaction,
+	// and multibyte rejection reason truncates cleanly to <= 1024 valid UTF-8 bytes.
+	cfg := Config{APIURL: "http://127.0.0.1:1", PAT: testPAT, WorkspaceID: uuid.NewString(), DataDir: dataDir, Log: io.Discard}
+	client, err := newClient(cfg, daemonSecret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runRedactor := buildRunRedactor(client, bundle)
+	sanitized := sanitizeRunText(nulSplitText, runRedactor)
+	for _, secret := range []string{testPAT, daemonSecret, testRunToken, envSecret, mcpEnvSecret, mcpHeaderToken} {
+		if strings.Contains(sanitized, secret) {
+			t.Fatalf("NUL-split secret %q survived sanitizeRunText: %q", secret, sanitized)
+		}
+	}
+	if strings.ContainsRune(sanitized, 0) || !utf8.ValidString(sanitized) {
+		t.Fatalf("sanitized text contains NUL or invalid UTF-8: %q", sanitized)
+	}
+	longSteerErr := sanitized + " " + strings.Repeat("界", 500)
+	truncatedReason := truncateUTF8(sanitizeRunText(longSteerErr, runRedactor), maxSteerFailureReasonBytes)
+	if len(truncatedReason) > 1024 || !utf8.ValidString(truncatedReason) || strings.ContainsRune(truncatedReason, 0) {
+		t.Fatalf("truncated steer reason violates server 1024-byte UTF-8 contract: len=%d valid=%v", len(truncatedReason), utf8.ValidString(truncatedReason))
+	}
+
+	// End-to-end check through daemon RPC: long multibyte steer rejection with secrets + NUL-split secrets in FinalText.
+	finalTextFile := filepath.Join(t.TempDir(), "final.txt")
+	if err := os.WriteFile(finalTextFile, []byte(nulSplitText), 0600); err != nil {
+		t.Fatal(err)
+	}
+	runID := bundle.Run.ID
+	inputID := uuid.New()
+	steerableUp := make(chan struct{})
+	var steerableOnce sync.Once
+	ackCh := make(chan protocol.AckRunInputRequest, 1)
+	finishedCh := make(chan protocol.FinishRunRequest, 1)
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case runRoute(runID, "start"):
+			in := readRequest[protocol.StartRunRequest](t, r)
+			if in.Steerable {
+				steerableOnce.Do(func() { close(steerableUp) })
+			}
+			respond(t, w, protocol.StartRunResponse{RunID: runID, Status: "running", Steerable: in.Steerable})
+		case runRoute(runID, "heartbeat"):
+			respond(t, w, protocol.RunHeartbeatResponse{RunID: runID, Status: "running", LeaseUntil: time.Now().Add(runLease)})
+		case runRoute(runID, "inputs/"+inputID.String()+"/ack"):
+			in := readRequest[protocol.AckRunInputRequest](t, r)
+			// Enforce exact server validation rule from service/run_inputs.go:82!
+			if len(in.FailureReason) > 1024 || !utf8.ValidString(in.FailureReason) || strings.ContainsRune(in.FailureReason, 0) {
+				w.WriteHeader(http.StatusBadRequest)
+				respond(t, w, map[string]any{"error": map[string]string{"code": "validation_error", "message": "invalid failure reason"}})
+				return
+			}
+			ackCh <- in
+			respond(t, w, protocol.AckRunInputResponse{InputID: inputID, Status: in.Status})
+		case runRoute(runID, "events"):
+			in := readRequest[protocol.EventsBatchRequest](t, r)
+			respond(t, w, protocol.EventsBatchResponse{AckedSeq: in.Events[len(in.Events)-1].Seq})
+		case runRoute(runID, "session"):
+			w.WriteHeader(http.StatusNoContent)
+		case runRoute(runID, "finish"):
+			in := readRequest[protocol.FinishRunRequest](t, r)
+			respond(t, w, protocol.FinishRunResponse{RunID: runID, Status: in.Outcome})
+			finishedCh <- in
+		}
+	}))
+	defer server.Close()
+
+	cfg.APIURL = server.URL
+	cfg.RunHeartbeatInterval = 30 * time.Millisecond
+	client, err = newClient(cfg, daemonSecret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	steerReasonWithSecrets := "err " + envSecret + " " + mcpHeaderToken + " " + strings.Repeat("你", 500)
+	d := &daemon{
+		cfg:     cfg,
+		client:  client,
+		runtime: protocol.RegisteredRuntime{ID: uuid.New(), MachineID: "here", Generation: 1},
+		adapter: newRPCAdapterForTest(t, "steer_reject_and_finish",
+			fmt.Sprintf("FAKE_STEER_ERROR=%q", steerReasonWithSecrets),
+			fmt.Sprintf("FAKE_FINAL_TEXT_FILE=%q", finalTextFile),
+		),
+		skills: SkillManager{DataDir: dataDir},
+	}
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		d.execute(t.Context(), t.Context(), bundle, time.Now().Add(runLease), func(err error) { t.Error(err) })
+	}()
+
+	receive(t, steerableUp)
+	d.steerRun(runID, inputID, "steer with verbose rejection")
+	ack := receive(t, ackCh)
+	fin := receive(t, finishedCh)
+	receive(t, done)
+
+	if ack.Status != "failed" || len(ack.FailureReason) == 0 || len(ack.FailureReason) > 1024 || !utf8.ValidString(ack.FailureReason) {
+		t.Fatalf("invalid truncated ack reason: len=%d valid=%v ack=%+v", len(ack.FailureReason), utf8.ValidString(ack.FailureReason), ack)
+	}
+	for _, secret := range []string{envSecret, mcpHeaderToken} {
+		if strings.Contains(ack.FailureReason, secret) {
+			t.Fatalf("steer failure reason leaked secret %q: %q", secret, ack.FailureReason)
+		}
+	}
+	for _, secret := range []string{testPAT, daemonSecret, testRunToken, envSecret, mcpEnvSecret, mcpHeaderToken} {
+		if strings.Contains(fin.FinalText, secret) {
+			t.Fatalf("FinalText leaked NUL-split secret %q: %q", secret, fin.FinalText)
+		}
+	}
+	if strings.ContainsRune(fin.FinalText, 0) || !utf8.ValidString(fin.FinalText) {
+		t.Fatalf("FinalText contains NUL or invalid UTF-8: %q", fin.FinalText)
+	}
+}
+
+func TestDaemonFinishRunWireBudgetWithHeavyEscaping(t *testing.T) {
+	for _, tc := range []struct {
+		name            string
+		finalText       string
+		expectUnchanged bool
+	}{
+		{
+			name:            "100KiB_angle_brackets_and_quotes_fit_under_512KiB",
+			finalText:       strings.Repeat("<", 100<<10) + strings.Repeat(`"`, 100<<10),
+			expectUnchanged: true,
+		},
+		{
+			name:            "256KiB_control_chars_and_multibyte_fits_under_500KiB_encoded",
+			finalText:       strings.Repeat("\x01你", 70000),
+			expectUnchanged: false,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dataDir, err := canonicalPath(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			textFile := filepath.Join(t.TempDir(), "final.txt")
+			if err := os.WriteFile(textFile, []byte(tc.finalText), 0600); err != nil {
+				t.Fatal(err)
+			}
+			runID, agentID := uuid.New(), uuid.New()
+			finishedCh := make(chan protocol.FinishRunRequest, 1)
+			var wireBytes atomic.Int64
+
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				_, action := filepath.Split(r.URL.Path)
+				switch action {
+				case "start":
+					in := readRequest[protocol.StartRunRequest](t, r)
+					respond(t, w, protocol.StartRunResponse{RunID: runID, Status: "running", Steerable: in.Steerable})
+				case "heartbeat":
+					respond(t, w, protocol.RunHeartbeatResponse{RunID: runID, Status: "running", LeaseUntil: time.Now().Add(runLease)})
+				case "events":
+					in := readRequest[protocol.EventsBatchRequest](t, r)
+					respond(t, w, protocol.EventsBatchResponse{AckedSeq: in.Events[len(in.Events)-1].Seq})
+				case "session":
+					w.WriteHeader(http.StatusNoContent)
+				case "finish":
+					r.Body = http.MaxBytesReader(w, r.Body, 512<<10)
+					raw, err := io.ReadAll(r.Body)
+					if err != nil {
+						w.WriteHeader(http.StatusRequestEntityTooLarge)
+						respond(t, w, map[string]any{"error": map[string]string{"code": "body_too_large"}})
+						return
+					}
+					wireBytes.Store(int64(len(raw)))
+					var in protocol.FinishRunRequest
+					if err := json.Unmarshal(raw, &in); err != nil {
+						t.Errorf("decode finish body: %v", err)
+						w.WriteHeader(http.StatusBadRequest)
+						return
+					}
+					respond(t, w, protocol.FinishRunResponse{RunID: runID, Status: in.Outcome})
+					finishedCh <- in
+				}
+			}))
+			defer server.Close()
+
+			cfg := Config{APIURL: server.URL, PAT: testPAT, WorkspaceID: uuid.NewString(), DataDir: dataDir, Log: io.Discard, RunHeartbeatInterval: 30 * time.Millisecond}
+			client, err := newClient(cfg, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			d := &daemon{
+				cfg:     cfg,
+				client:  client,
+				runtime: protocol.RegisteredRuntime{ID: uuid.New(), MachineID: "here", Generation: 1},
+				adapter: newRPCAdapterForTest(t, "final_text_from_file", fmt.Sprintf("FAKE_FINAL_TEXT_FILE=%q", textFile)),
+				skills:  SkillManager{DataDir: dataDir},
+			}
+			bundle := &protocol.RunExecutionBundle{
+				Run:      protocol.RunDescriptor{ID: runID, AgentID: agentID, IssueID: uuid.New()},
+				RunToken: testRunToken,
+				Issue:    protocol.IssueSnapshot{Identifier: "WIRE-1", Title: "Wire budget", StatusKey: "in_progress", Priority: "high"},
+			}
+
+			d.execute(t.Context(), t.Context(), bundle, time.Now().Add(runLease), func(err error) { t.Error(err) })
+			fin := receive(t, finishedCh)
+
+			if wireBytes.Load() > maxFinishRequestBytes || wireBytes.Load() > 512<<10 {
+				t.Fatalf("FinishRun encoded wire size = %d, exceeds limit", wireBytes.Load())
+			}
+			if len(fin.FinalText) == 0 || len(fin.FinalText) > maxFinalTextBytes || !utf8.ValidString(fin.FinalText) {
+				t.Fatalf("FinishRun FinalText invalid: len=%d valid=%v", len(fin.FinalText), utf8.ValidString(fin.FinalText))
+			}
+			if tc.expectUnchanged && fin.FinalText != tc.finalText {
+				t.Fatalf("expected FinalText unchanged (len=%d), got len=%d", len(tc.finalText), len(fin.FinalText))
+			}
+		})
+	}
+}
+
+func TestDaemonRPCHeartbeatPendingInputsPreservesFIFOOrder(t *testing.T) {
+	recordDir := t.TempDir()
+	dataDir, err := canonicalPath(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	runID, agentID := uuid.New(), uuid.New()
+	inputA, inputB, inputC := uuid.New(), uuid.New(), uuid.New()
+
+	var (
+		hbReady    atomic.Bool
+		acked      sync.Map
+		finishedCh = make(chan protocol.FinishRunRequest, 1)
+	)
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case runRoute(runID, "start"):
+			in := readRequest[protocol.StartRunRequest](t, r)
+			if in.Steerable {
+				hbReady.Store(true)
+			}
+			respond(t, w, protocol.StartRunResponse{RunID: runID, Status: "running", Steerable: in.Steerable})
+		case runRoute(runID, "heartbeat"):
+			var pending []protocol.PendingRunInput
+			if hbReady.Load() {
+				for _, item := range []protocol.PendingRunInput{
+					{ID: inputA, Text: "first instruction A"},
+					{ID: inputB, Text: "correction B"},
+					{ID: inputC, Text: "final note C"},
+				} {
+					if _, done := acked.Load(item.ID); !done {
+						pending = append(pending, item)
+					}
+				}
+			}
+			respond(t, w, protocol.RunHeartbeatResponse{
+				RunID: runID, Status: "running", LeaseUntil: time.Now().Add(runLease), PendingInputs: pending,
+			})
+		case runRoute(runID, "inputs/"+inputA.String()+"/ack"):
+			acked.Store(inputA, true)
+			respond(t, w, protocol.AckRunInputResponse{InputID: inputA, Status: "delivered"})
+		case runRoute(runID, "inputs/"+inputB.String()+"/ack"):
+			acked.Store(inputB, true)
+			respond(t, w, protocol.AckRunInputResponse{InputID: inputB, Status: "delivered"})
+		case runRoute(runID, "inputs/"+inputC.String()+"/ack"):
+			acked.Store(inputC, true)
+			respond(t, w, protocol.AckRunInputResponse{InputID: inputC, Status: "delivered"})
+		case runRoute(runID, "events"):
+			in := readRequest[protocol.EventsBatchRequest](t, r)
+			respond(t, w, protocol.EventsBatchResponse{AckedSeq: in.Events[len(in.Events)-1].Seq})
+		case runRoute(runID, "session"):
+			w.WriteHeader(http.StatusNoContent)
+		case runRoute(runID, "finish"):
+			in := readRequest[protocol.FinishRunRequest](t, r)
+			respond(t, w, protocol.FinishRunResponse{RunID: runID, Status: in.Outcome})
+			finishedCh <- in
+		}
+	}))
+	defer server.Close()
+
+	cfg := Config{APIURL: server.URL, PAT: testPAT, WorkspaceID: uuid.NewString(), DataDir: dataDir, Log: io.Discard, RunHeartbeatInterval: 20 * time.Millisecond}
+	client, err := newClient(cfg, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := &daemon{
+		cfg:     cfg,
+		client:  client,
+		runtime: protocol.RegisteredRuntime{ID: uuid.New(), MachineID: "here", Generation: 1},
+		adapter: newRPCAdapterForTest(t, "steer_fifo_three", fmt.Sprintf("FAKE_DAEMON_RPC_RECORD_DIR=%q", recordDir)),
+		skills:  SkillManager{DataDir: dataDir},
+	}
+	bundle := &protocol.RunExecutionBundle{
+		Run:      protocol.RunDescriptor{ID: runID, AgentID: agentID, IssueID: uuid.New()},
+		RunToken: testRunToken,
+		Issue:    protocol.IssueSnapshot{Identifier: "FIFO-1", Title: "FIFO steer order", StatusKey: "in_progress", Priority: "high"},
+	}
+
+	d.execute(t.Context(), t.Context(), bundle, time.Now().Add(runLease), func(err error) { t.Error(err) })
+	fin := receive(t, finishedCh)
+	if fin.Outcome != "completed" || fin.FinalText != "fifo ok" {
+		t.Fatalf("unexpected finish: %+v", fin)
+	}
+
+	rawCmds, err := os.ReadFile(filepath.Join(recordDir, "stdin-"+runID.String()+".json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cmds []map[string]any
+	if err := json.Unmarshal(rawCmds, &cmds); err != nil {
+		t.Fatal(err)
+	}
+	var gotOrder []string
+	for _, c := range cmds {
+		if c["type"] == "steer" {
+			gotOrder = append(gotOrder, fmt.Sprint(c["id"]))
+		}
+	}
+	wantOrder := []string{inputA.String(), inputB.String(), inputC.String()}
+	if !slices.Equal(gotOrder, wantOrder) {
+		t.Fatalf("Pi stdin steer order = %v, want strict FIFO %v", gotOrder, wantOrder)
+	}
 }

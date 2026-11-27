@@ -119,3 +119,61 @@ func TestHubNotifySteerRun(t *testing.T) {
 		t.Fatal("unexpected extra frames")
 	}
 }
+
+func TestHubNotifySteerRunForGeneration(t *testing.T) {
+	h := NewHub()
+	defer h.Close()
+
+	wsID := uuid.New()
+	ownerID := uuid.New()
+	runtimeID := uuid.New()
+	runID := uuid.New()
+	inputID := uuid.New()
+
+	gen1 := activateTestConnection(t, h, Target{WorkspaceID: wsID, OwnerUserID: ownerID, RuntimeID: runtimeID, Generation: 1}, uuid.New())
+
+	// Wrong generation or wrong workspace must not deliver.
+	h.NotifySteerRunForGeneration(wsID, runtimeID, 2, runID, inputID, "future gen")
+	h.NotifySteerRunForGeneration(uuid.New(), runtimeID, 1, runID, inputID, "wrong ws")
+	if len(gen1.send) != 0 {
+		t.Fatal("steer delivered to mismatched generation or workspace")
+	}
+
+	// Matching generation 1 delivers cleanly.
+	h.NotifySteerRunForGeneration(wsID, runtimeID, 1, runID, inputID, "for gen 1")
+	select {
+	case msg := <-gen1.send:
+		var payload protocol.SteerRunPayload
+		if msg.Type != protocol.TypeSteerRun || json.Unmarshal(msg.Payload, &payload) != nil ||
+			payload.RunID != runID || payload.InputID != inputID || payload.Text != "for gen 1" {
+			t.Fatalf("unexpected gen 1 steer frame: %+v payload=%+v", msg, payload)
+		}
+	default:
+		t.Fatal("gen 1 steer was not delivered")
+	}
+
+	// Promote generation 2 (superseding generation 1). A delayed steer for generation 1
+	// MUST NOT be sent to the promoted generation 2 socket!
+	gen2 := activateTestConnection(t, h, Target{WorkspaceID: wsID, OwnerUserID: ownerID, RuntimeID: runtimeID, Generation: 2}, uuid.New())
+	assertStopped(t, gen1)
+	gen1.Release()
+
+	h.NotifySteerRunForGeneration(wsID, runtimeID, 1, runID, uuid.New(), "stale gen 1 secret text")
+	if len(gen2.send) != 0 {
+		t.Fatal("stale generation 1 steer text leaked to promoted generation 2 socket")
+	}
+
+	// Generation 2 steer delivers to gen2.
+	input2 := uuid.New()
+	h.NotifySteerRunForGeneration(wsID, runtimeID, 2, runID, input2, "for gen 2")
+	select {
+	case msg := <-gen2.send:
+		var payload protocol.SteerRunPayload
+		if msg.Type != protocol.TypeSteerRun || json.Unmarshal(msg.Payload, &payload) != nil ||
+			payload.RunID != runID || payload.InputID != input2 || payload.Text != "for gen 2" {
+			t.Fatalf("unexpected gen 2 steer frame: %+v payload=%+v", msg, payload)
+		}
+	default:
+		t.Fatal("gen 2 steer was not delivered")
+	}
+}

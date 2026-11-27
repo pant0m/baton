@@ -76,7 +76,7 @@ func TestDaemonRunLifecycle(t *testing.T) {
 				BrowseRoot: work, MachineName: "test", MaxConcurrency: 2,
 				SkillScanDirs: []string{}, LocalUserConfigDir: t.TempDir(),
 				PollInterval: time.Hour, WSHeartbeatInterval: 100 * time.Millisecond, RunHeartbeatInterval: 30 * time.Millisecond}
-			writeTestFile(t, filepath.Join(cfg.DataDir, "sessions", agentID.String(), "resume.jsonl"), `{"type":"session","id":"resume"}`+"\n")
+			writeTestFile(t, filepath.Join(cfg.DataDir, "sessions", agentID.String(), "resume.jsonl"), piSessionHeaderLine(t, "resume", work))
 			body := `
 /bin/cat > prompt.txt
 test "${BATON_RUN_TOKEN-}" = "` + testRunToken + `"

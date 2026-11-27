@@ -34,23 +34,34 @@ type Config struct {
 type cachedSteerOutcome struct {
 	status        string
 	failureReason string
+	acked         bool
+}
+
+type queuedSteer struct {
+	runID   uuid.UUID
+	inputID uuid.UUID
+	text    string
 }
 
 type activeRun struct {
 	cancel context.CancelFunc
 
-	mu           sync.Mutex
-	session      agent.SteerableSession
-	sessionReady chan struct{}
-	readyClosed  bool
-	deliveryCtx  context.Context
-	stopOnFence  func(error)
-	redact       func(string) string
-	fenceErr     error
-	inFlight     map[uuid.UUID]struct{}
-	outcomes     map[uuid.UUID]cachedSteerOutcome
-	closed       bool
-	wg           sync.WaitGroup
+	mu                 sync.Mutex
+	session            agent.SteerableSession
+	sessionReady       chan struct{}
+	readyClosed        bool
+	deliveryCtx        context.Context
+	stopOnFence        func(error)
+	redact             func(string) string
+	fenceErr           error
+	inFlight           map[uuid.UUID]struct{}
+	outcomes           map[uuid.UUID]cachedSteerOutcome
+	outcomeOrder       []uuid.UUID
+	steerQueue         []queuedSteer
+	steerNotify        chan struct{}
+	steerWorkerStarted bool
+	closed             bool
+	wg                 sync.WaitGroup
 }
 
 func newActiveRun(cancel context.CancelFunc) *activeRun {
@@ -59,6 +70,7 @@ func newActiveRun(cancel context.CancelFunc) *activeRun {
 		sessionReady: make(chan struct{}),
 		inFlight:     make(map[uuid.UUID]struct{}),
 		outcomes:     make(map[uuid.UUID]cachedSteerOutcome),
+		steerNotify:  make(chan struct{}, 1),
 	}
 }
 
@@ -92,12 +104,60 @@ func (ar *activeRun) recordFence(err error) {
 	}
 }
 
+func (ar *activeRun) recordOutcome(inputID uuid.UUID, outcome cachedSteerOutcome) {
+	ar.mu.Lock()
+	defer ar.mu.Unlock()
+	if _, exists := ar.outcomes[inputID]; !exists {
+		ar.outcomeOrder = append(ar.outcomeOrder, inputID)
+	}
+	ar.outcomes[inputID] = outcome
+}
+
+func (ar *activeRun) markOutcomeAcked(inputID uuid.UUID) {
+	ar.mu.Lock()
+	defer ar.mu.Unlock()
+	if outcome, exists := ar.outcomes[inputID]; exists {
+		outcome.acked = true
+		ar.outcomes[inputID] = outcome
+	}
+}
+
+type pendingSteerAck struct {
+	id      uuid.UUID
+	outcome cachedSteerOutcome
+}
+
+func (ar *activeRun) unackedOutcomes() []pendingSteerAck {
+	ar.mu.Lock()
+	defer ar.mu.Unlock()
+	var pending []pendingSteerAck
+	for _, id := range ar.outcomeOrder {
+		if outcome, ok := ar.outcomes[id]; ok && !outcome.acked {
+			pending = append(pending, pendingSteerAck{id: id, outcome: outcome})
+		}
+	}
+	return pending
+}
+
+func (ar *activeRun) clearQueuedSteers() {
+	ar.mu.Lock()
+	defer ar.mu.Unlock()
+	for _, item := range ar.steerQueue {
+		delete(ar.inFlight, item.inputID)
+	}
+	ar.steerQueue = nil
+}
+
 func (ar *activeRun) closeAndWait() error {
 	ar.mu.Lock()
 	ar.closed = true
 	if !ar.readyClosed {
 		ar.readyClosed = true
 		close(ar.sessionReady)
+	}
+	select {
+	case ar.steerNotify <- struct{}{}:
+	default:
 	}
 	ar.mu.Unlock()
 	ar.wg.Wait()
@@ -267,7 +327,11 @@ func (d *daemon) cancelRun(id uuid.UUID) {
 	}
 }
 
-const steerAckTimeout = 15 * time.Second
+const (
+	steerAckTimeout            = 15 * time.Second
+	maxSteerFailureReasonBytes = 1024
+	maxFinishRequestBytes      = 500 << 10
+)
 
 func (d *daemon) steerRun(runID, inputID uuid.UUID, text string) {
 	if runID == uuid.Nil || inputID == uuid.Nil {
@@ -288,26 +352,35 @@ func (d *daemon) steerRun(runID, inputID uuid.UUID, text string) {
 		ar.mu.Unlock()
 		return
 	}
-	cached, hasCached := ar.outcomes[inputID]
+	if cached, hasCached := ar.outcomes[inputID]; hasCached {
+		if cached.acked {
+			ar.mu.Unlock()
+			return
+		}
+		ar.inFlight[inputID] = struct{}{}
+		sessionReady := ar.sessionReady
+		ar.wg.Add(1)
+		ar.mu.Unlock()
+		go d.ackCachedSteer(ar, runID, inputID, cached, sessionReady)
+		return
+	}
 	ar.inFlight[inputID] = struct{}{}
-	sessionReady := ar.sessionReady
-	ar.wg.Add(1)
+	ar.steerQueue = append(ar.steerQueue, queuedSteer{runID: runID, inputID: inputID, text: text})
+	if !ar.steerWorkerStarted {
+		ar.steerWorkerStarted = true
+		ar.wg.Add(1)
+		go d.runSteerQueue(ar)
+	}
+	select {
+	case ar.steerNotify <- struct{}{}:
+	default:
+	}
 	ar.mu.Unlock()
-
-	go d.executeSteer(ar, runID, inputID, text, cached, hasCached, sessionReady)
 }
 
-func (d *daemon) executeSteer(ar *activeRun, runID, inputID uuid.UUID, text string,
-	cached cachedSteerOutcome, hasCached bool, sessionReady <-chan struct{},
-) {
-	defer func() {
-		ar.mu.Lock()
-		delete(ar.inFlight, inputID)
-		ar.mu.Unlock()
-		ar.wg.Done()
-	}()
-
-	<-sessionReady
+func (d *daemon) runSteerQueue(ar *activeRun) {
+	defer ar.wg.Done()
+	<-ar.sessionReady
 
 	ar.mu.Lock()
 	ss := ar.session
@@ -316,45 +389,112 @@ func (d *daemon) executeSteer(ar *activeRun, runID, inputID uuid.UUID, text stri
 	redact := ar.redact
 	ar.mu.Unlock()
 	if deliveryCtx == nil {
+		ar.clearQueuedSteers()
 		return
 	}
+	if ss != nil {
+		select {
+		case <-ss.Ready():
+		case <-deliveryCtx.Done():
+			ar.clearQueuedSteers()
+			return
+		}
+	}
 
-	outcome := cached
-	if !hasCached {
+	for {
+		ar.mu.Lock()
+		if len(ar.steerQueue) == 0 {
+			if ar.closed {
+				ar.mu.Unlock()
+				return
+			}
+			ar.mu.Unlock()
+			select {
+			case <-ar.steerNotify:
+				continue
+			case <-deliveryCtx.Done():
+				ar.clearQueuedSteers()
+				return
+			}
+		}
+		item := ar.steerQueue[0]
+		ar.steerQueue = ar.steerQueue[1:]
+		ar.mu.Unlock()
+
+		if deliveryCtx.Err() != nil {
+			ar.mu.Lock()
+			delete(ar.inFlight, item.inputID)
+			ar.mu.Unlock()
+			ar.clearQueuedSteers()
+			return
+		}
+
+		var outcome cachedSteerOutcome
 		if ss == nil {
 			outcome = cachedSteerOutcome{
 				status:        string(agent.SteerFailed),
 				failureReason: "run session is not steerable",
 			}
 		} else {
-			select {
-			case <-ss.Ready():
-			case <-deliveryCtx.Done():
-				return
-			}
 			steerCtx, cancelSteer := context.WithTimeout(deliveryCtx, steerAckTimeout)
-			steerOutcome, steerErr := ss.Steer(steerCtx, inputID.String(), text)
+			steerOutcome, steerErr := ss.Steer(steerCtx, item.inputID.String(), item.text)
 			cancelSteer()
 			reason := ""
 			if steerErr != nil {
 				if redact != nil {
 					reason = redact(steerErr.Error())
 				} else {
-					reason = d.client.redactor.RedactString(steerErr.Error())
+					reason = sanitizeRunText(steerErr.Error(), d.client.redactor)
 				}
+				reason = truncateUTF8(reason, maxSteerFailureReasonBytes)
 			}
 			outcome = cachedSteerOutcome{
 				status:        string(steerOutcome),
 				failureReason: reason,
 			}
 		}
-		ar.mu.Lock()
-		ar.outcomes[inputID] = outcome
-		ar.mu.Unlock()
+		ar.recordOutcome(item.inputID, outcome)
+		ar.wg.Add(1)
+		go d.deliverSteerAck(ar, item.runID, item.inputID, outcome, deliveryCtx, stopOnFence)
 	}
+}
 
-	ackErr := retryRunDelivery(deliveryCtx, func(reqCtx context.Context) error {
-		_, err := d.client.AckRunInput(reqCtx, runID, inputID, protocol.AckRunInputRequest{
+func (d *daemon) ackCachedSteer(ar *activeRun, runID, inputID uuid.UUID, outcome cachedSteerOutcome, sessionReady <-chan struct{}) {
+	<-sessionReady
+	ar.mu.Lock()
+	deliveryCtx := ar.deliveryCtx
+	stopOnFence := ar.stopOnFence
+	ar.mu.Unlock()
+	if deliveryCtx == nil {
+		ar.mu.Lock()
+		delete(ar.inFlight, inputID)
+		ar.mu.Unlock()
+		ar.wg.Done()
+		return
+	}
+	d.deliverSteerAck(ar, runID, inputID, outcome, deliveryCtx, stopOnFence)
+}
+
+func (d *daemon) deliverSteerAck(ar *activeRun, runID, inputID uuid.UUID, outcome cachedSteerOutcome,
+	deliveryCtx context.Context, stopOnFence func(error),
+) {
+	defer func() {
+		ar.mu.Lock()
+		delete(ar.inFlight, inputID)
+		ar.mu.Unlock()
+		ar.wg.Done()
+	}()
+	ackErr := d.sendSteerAck(deliveryCtx, ar, runID, inputID, outcome, stopOnFence)
+	if ackErr != nil && !terminalRuntimeError(ackErr) && !serverRunEnded(ackErr) && deliveryCtx.Err() == nil {
+		d.log(ackErr)
+	}
+}
+
+func (d *daemon) sendSteerAck(ctx context.Context, ar *activeRun, runID, inputID uuid.UUID,
+	outcome cachedSteerOutcome, stopOnFence func(error),
+) error {
+	ackErr := retryDelivery(ctx, func() error {
+		_, err := d.client.AckRunInput(ctx, runID, inputID, protocol.AckRunInputRequest{
 			RuntimeID:     d.runtime.ID,
 			Generation:    d.runtime.Generation,
 			Status:        outcome.status,
@@ -362,18 +502,30 @@ func (d *daemon) executeSteer(ar *activeRun, runID, inputID uuid.UUID, text stri
 		})
 		return err
 	})
-	if ackErr != nil {
-		if terminalRuntimeError(ackErr) || serverRunEnded(ackErr) {
-			ar.recordFence(ackErr)
-			if stopOnFence != nil {
-				stopOnFence(ackErr)
-			}
-			return
-		}
-		if deliveryCtx.Err() == nil {
-			d.log(ackErr)
+	if ackErr == nil {
+		ar.markOutcomeAcked(inputID)
+		return nil
+	}
+	if terminalRuntimeError(ackErr) || serverRunEnded(ackErr) {
+		ar.recordFence(ackErr)
+		if stopOnFence != nil {
+			stopOnFence(ackErr)
 		}
 	}
+	return ackErr
+}
+
+func (d *daemon) flushUnackedSteers(ctx context.Context, ar *activeRun, runID uuid.UUID, stopOnFence func(error)) error {
+	for _, pending := range ar.unackedOutcomes() {
+		err := d.sendSteerAck(ctx, ar, runID, pending.id, pending.outcome, stopOnFence)
+		if err != nil {
+			if terminalRuntimeError(err) || serverRunEnded(err) {
+				return err
+			}
+			d.log(fmt.Errorf("acknowledge run input %s (%s) before finish: %w", pending.id, pending.outcome.status, err))
+		}
+	}
+	return nil
 }
 
 func (d *daemon) log(err error) {
@@ -598,6 +750,7 @@ func (d *daemon) execute(parent, ctx context.Context, bundle *protocol.RunExecut
 		SessionID:      result.SessionID,
 		FinalText:      result.FinalText,
 	}
+	in = fitFinishRunRequest(in, maxFinalTextBytes, maxFinishRequestBytes)
 	d.log(retryDelivery(finishCtx, func() error {
 		_, err := d.client.FinishRun(finishCtx, runID, in)
 		if terminalRuntimeError(err) {
@@ -607,14 +760,106 @@ func (d *daemon) execute(parent, ctx context.Context, bundle *protocol.RunExecut
 	}))
 }
 
+func fitFinishRunRequest(in protocol.FinishRunRequest, maxDecodedFinalText, maxEncodedBytes int) protocol.FinishRunRequest {
+	in.FinalText = truncateUTF8(in.FinalText, maxDecodedFinalText)
+	if raw, err := encodeJSON(in); err == nil && len(raw) <= maxEncodedBytes {
+		return in
+	}
+	orig := in.FinalText
+	lo, hi := 0, len(orig)
+	best := ""
+	for lo <= hi {
+		mid := lo + (hi-lo)/2
+		cand := truncateUTF8(orig, mid)
+		trial := in
+		trial.FinalText = cand
+		raw, err := encodeJSON(trial)
+		if err == nil && len(raw) <= maxEncodedBytes {
+			best = cand
+			lo = mid + 1
+		} else {
+			hi = mid - 1
+		}
+	}
+	in.FinalText = best
+	return in
+}
+
+func buildRunRedactor(client *Client, bundle *protocol.RunExecutionBundle) *agent.Redactor {
+	var secrets []string
+	if client != nil {
+		secrets = append(secrets, client.secrets...)
+	}
+	if bundle != nil {
+		if bundle.RunToken != "" {
+			secrets = append(secrets, bundle.RunToken)
+		}
+		for _, v := range bundle.Agent.EnvVars {
+			if v != "" {
+				secrets = append(secrets, v)
+			}
+		}
+		for _, layer := range [][]protocol.MCPServerConfig{bundle.WorkspaceMCPServers, bundle.AgentPrivateMCPServers} {
+			for _, srv := range layer {
+				for _, v := range srv.Env {
+					secrets = appendMCPSecretValues(secrets, "", v, false)
+				}
+				for k, v := range srv.Headers {
+					secrets = appendMCPSecretValues(secrets, k, v, true)
+				}
+			}
+		}
+	}
+	return agent.NewRedactor(secrets...)
+}
+
+func appendMCPSecretValues(secrets []string, key, value string, isHeader bool) []string {
+	if value == "" {
+		return secrets
+	}
+	spellings := []string{value}
+	decoded := strings.ReplaceAll(strings.ReplaceAll(value, "$$", "$"), "$!", "!")
+	if decoded != value {
+		spellings = append(spellings, decoded)
+	}
+	secrets = append(secrets, spellings...)
+	if isHeader && strings.EqualFold(key, "Authorization") {
+		for _, spelling := range spellings {
+			scheme, credential, found := strings.Cut(strings.TrimSpace(spelling), " ")
+			if found && (strings.EqualFold(scheme, "Bearer") || strings.EqualFold(scheme, "Basic")) {
+				if cred := strings.TrimSpace(credential); cred != "" {
+					secrets = append(secrets, cred)
+				}
+			}
+		}
+	}
+	return secrets
+}
+
+func sanitizeRunText(s string, redactor *agent.Redactor) string {
+	s = strings.ToValidUTF8(strings.ReplaceAll(s, "\x00", ""), "\uFFFD")
+	if redactor != nil {
+		return redactor.RedactString(s)
+	}
+	return s
+}
+
+func isAgentSettledEvent(ev agent.Event) bool {
+	if ev.Kind != "status" {
+		return false
+	}
+	var payload struct {
+		Type string `json:"type"`
+	}
+	return json.Unmarshal(ev.Payload, &payload) == nil && payload.Type == "agent_settled"
+}
+
 func (d *daemon) runSession(parent, ctx context.Context, ar *activeRun, bundle *protocol.RunExecutionBundle, fail func(error)) (agent.Result, func()) {
 	defer ar.closeSessionReady()
 	runID := bundle.Run.ID
-	runTokenRedactor := agent.NewRedactor(bundle.RunToken)
+	runRedactor := buildRunRedactor(d.client, bundle)
 	redact := func(s string) string {
-		s = d.client.redactor.RedactString(s)
-		s = runTokenRedactor.RedactString(s)
-		return strings.ReplaceAll(s, "\x00", "")
+		return sanitizeRunText(s, runRedactor)
 	}
 	failed := func(err error, kind string) agent.Result {
 		if ctx.Err() != nil {
@@ -664,7 +909,7 @@ func (d *daemon) runSession(parent, ctx context.Context, ar *activeRun, bundle *
 	sessionID := bundle.Run.SessionID
 	resumed := false
 	if sessionID != "" {
-		if hasLocalSession(dir, sessionID) {
+		if hasLocalSession(dir, sessionID, work.Name()) {
 			resumed = true
 		} else {
 			sessionID = ""
@@ -733,8 +978,10 @@ func (d *daemon) runSession(parent, ctx context.Context, ar *activeRun, bundle *
 	ss, _ := session.(agent.SteerableSession)
 	ar.attachSession(ss, delivery, stopOnFence, redact)
 
-	readyCtx, stopReady := context.WithCancel(delivery)
-	defer stopReady()
+	upgradeCtx, stopUpgrade := context.WithCancel(ctx)
+	defer stopUpgrade()
+	stopUpgradeOnDelivery := context.AfterFunc(delivery, stopUpgrade)
+	defer stopUpgradeOnDelivery()
 	steerableErrCh := make(chan error, 1)
 	if ss != nil {
 		go func() {
@@ -742,16 +989,14 @@ func (d *daemon) runSession(parent, ctx context.Context, ar *activeRun, bundle *
 			defer func() { steerableErrCh <- err }()
 			select {
 			case <-ss.Ready():
-			case <-ctx.Done():
-				return
-			case <-readyCtx.Done():
+			case <-upgradeCtx.Done():
 				return
 			}
-			if !ss.IsSteerable() || ctx.Err() != nil || readyCtx.Err() != nil {
+			if !ss.IsSteerable() || upgradeCtx.Err() != nil {
 				return
 			}
-			err = retryRunDelivery(readyCtx, func(reqCtx context.Context) error {
-				if !ss.IsSteerable() || ctx.Err() != nil {
+			err = retryRunDelivery(upgradeCtx, func(reqCtx context.Context) error {
+				if !ss.IsSteerable() || reqCtx.Err() != nil {
 					return nil
 				}
 				_, startErr := d.client.StartRun(reqCtx, runID, d.runtime.ID, d.runtime.Generation, true)
@@ -760,7 +1005,7 @@ func (d *daemon) runSession(parent, ctx context.Context, ar *activeRun, bundle *
 			if err != nil {
 				stopOnFence(err)
 				if !terminalRuntimeError(err) && !serverRunEnded(err) {
-					if readyCtx.Err() == nil && ctx.Err() == nil {
+					if upgradeCtx.Err() == nil && ctx.Err() == nil {
 						d.log(err)
 					}
 					err = nil
@@ -778,13 +1023,23 @@ func (d *daemon) runSession(parent, ctx context.Context, ar *activeRun, bundle *
 		err error
 	}
 	updated := make(chan sessionUpdate, 1)
+	rawEvents := session.Events()
+	tappedEvents := make(chan agent.Event, 32)
 	go func() {
-		source := session.Events()
-		err := d.sendEvents(delivery, runID, source)
+		defer close(tappedEvents)
+		for ev := range rawEvents {
+			if isAgentSettledEvent(ev) {
+				stopUpgrade()
+			}
+			tappedEvents <- ev
+		}
+	}()
+	go func() {
+		err := d.sendEventsWithRedactor(delivery, runID, tappedEvents, runRedactor)
 		if err != nil {
 			stopOnFence(err)
 			session.Cancel()
-			for range source {
+			for range tappedEvents {
 			}
 		}
 		events <- err
@@ -795,8 +1050,8 @@ func (d *daemon) runSession(parent, ctx context.Context, ar *activeRun, bundle *
 			if err != nil {
 				continue
 			}
-			snapshot.Provider = d.client.redactor.RedactString(snapshot.Provider)
-			snapshot.Model = d.client.redactor.RedactString(snapshot.Model)
+			snapshot.Provider = runRedactor.RedactString(snapshot.Provider)
+			snapshot.Model = runRedactor.RedactString(snapshot.Model)
 			err = retryRunDelivery(delivery, func(ctx context.Context) error {
 				return d.client.PostUsage(ctx, runID, protocol.UsageReportRequest{
 					RuntimeID: d.runtime.ID, Generation: d.runtime.Generation, Usage: []protocol.UsageSnapshot{snapshot},
@@ -809,7 +1064,7 @@ func (d *daemon) runSession(parent, ctx context.Context, ar *activeRun, bundle *
 	go func() {
 		var update sessionUpdate
 		for id := range session.SessionID() {
-			if update.err != nil || !validSessionID(id) || d.client.redactor.RedactString(id) != id {
+			if update.err != nil || !validSessionID(id) || runRedactor.RedactString(id) != id {
 				continue
 			}
 			update.err = retryRunDelivery(delivery, func(ctx context.Context) error {
@@ -826,12 +1081,17 @@ func (d *daemon) runSession(parent, ctx context.Context, ar *activeRun, bundle *
 	}()
 	result, waitErr := session.Wait()
 	close(settled)
-	stopReady()
+	stopUpgrade()
 	eventsErr, usageErr, update, steerableErr := <-events, <-usage, <-updated, <-steerableErrCh
 	steerFenceErr := ar.closeAndWait()
 	var deliveryErr error
 	for _, err := range []error{eventsErr, usageErr, update.err, steerableErr, steerFenceErr} {
 		if terminalRuntimeError(err) || serverRunEnded(err) {
+			return agent.Result{}, release
+		}
+	}
+	if flushErr := d.flushUnackedSteers(delivery, ar, runID, stopOnFence); flushErr != nil {
+		if terminalRuntimeError(flushErr) || serverRunEnded(flushErr) {
 			return agent.Result{}, release
 		}
 	}
@@ -864,7 +1124,14 @@ func validSessionID(id string) bool {
 }
 
 func (d *daemon) sendEvents(ctx context.Context, runID uuid.UUID, source <-chan agent.Event) error {
+	return d.sendEventsWithRedactor(ctx, runID, source, d.client.redactor)
+}
+
+func (d *daemon) sendEventsWithRedactor(ctx context.Context, runID uuid.UUID, source <-chan agent.Event, redactor *agent.Redactor) error {
 	const maxBatch = 950 << 10
+	if redactor == nil {
+		redactor = d.client.redactor
+	}
 	ticker := time.NewTicker(250 * time.Millisecond)
 	defer ticker.Stop()
 	var seq int64
@@ -902,7 +1169,7 @@ func (d *daemon) sendEvents(ctx context.Context, runID uuid.UUID, source <-chan 
 			}
 			seq++
 			item := protocol.RunEventItem{Seq: seq, Kind: event.Kind, CreatedAt: event.CreatedAt,
-				Payload: json.RawMessage(d.client.redactor.RedactString(string(event.Payload)))}
+				Payload: json.RawMessage(redactor.RedactString(string(event.Payload)))}
 			raw, err := json.Marshal(item)
 			if err != nil || len(raw)+257 >= maxBatch {
 				code := "event_too_large"

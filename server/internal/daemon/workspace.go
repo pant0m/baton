@@ -5,10 +5,12 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net/netip"
 	"net/url"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -55,15 +57,7 @@ func prepareWorkspace(ctx context.Context, cfg WorkspaceConfig, locks *DirLocks,
 		if chatID == uuid.Nil {
 			return nil, nil, &PreparationError{"invalid_chat", "chat run is missing a chat ID"}
 		}
-		path := filepath.Join(cfg.DataDir, "chats", chatID.String())
-		return lockWorkspace(ctx, locks, path, "", func() error {
-			if err := os.MkdirAll(path, 0700); err != nil {
-				return err
-			}
-			now := time.Now()
-			_ = os.Chtimes(path, now, now)
-			return nil
-		})
+		return prepareChatWorkspace(ctx, cfg, locks, chatID)
 	}
 	issueID := bundle.Run.IssueID.String()
 	var repo *protocol.ProjectResourceSnapshot
@@ -105,8 +99,90 @@ func prepareWorkspace(ctx context.Context, cfg WorkspaceConfig, locks *DirLocks,
 
 type workspace struct {
 	*os.Root
-	browse *os.Root
-	rel    string
+	browse   *os.Root
+	rel      string
+	intended string
+}
+
+func prepareChatWorkspace(ctx context.Context, cfg WorkspaceConfig, locks *DirLocks, chatID uuid.UUID) (*workspace, func(), error) {
+	if cfg.DataDir == "" {
+		return nil, nil, &PreparationError{"invalid_path", "daemon data directory is not configured"}
+	}
+	dataDir, err := canonicalPath(cfg.DataDir)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := os.MkdirAll(dataDir, 0700); err != nil {
+		return nil, nil, err
+	}
+	dataDir, err = filepath.EvalSymlinks(dataDir)
+	if err != nil {
+		return nil, nil, err
+	}
+	intended := filepath.Join(dataDir, "chats", chatID.String())
+	unlock, err := locks.acquire(ctx, intended)
+	if err != nil {
+		return nil, nil, err
+	}
+	dataRoot, err := os.OpenRoot(dataDir)
+	if err != nil {
+		unlock()
+		return nil, nil, err
+	}
+	if err := ensureRealDir(dataRoot, "chats"); err != nil {
+		dataRoot.Close()
+		unlock()
+		return nil, nil, err
+	}
+	chatsRoot, err := openDirectoryTree(dataRoot, "chats")
+	if err != nil {
+		dataRoot.Close()
+		unlock()
+		return nil, nil, &PreparationError{"invalid_path", "chat workspace root is unavailable or not a real directory"}
+	}
+	defer chatsRoot.Close()
+	if err := ensureRealDir(chatsRoot, chatID.String()); err != nil {
+		dataRoot.Close()
+		unlock()
+		return nil, nil, err
+	}
+	chatRoot, err := openDirectoryTree(chatsRoot, chatID.String())
+	if err != nil {
+		dataRoot.Close()
+		unlock()
+		return nil, nil, &PreparationError{"invalid_path", "chat workspace directory is unavailable or not a real directory"}
+	}
+	now := time.Now()
+	_ = chatRoot.Chtimes(".", now, now)
+	work := &workspace{
+		Root:     chatRoot,
+		browse:   dataRoot,
+		rel:      path.Join("chats", chatID.String()),
+		intended: intended,
+	}
+	release := func() { work.close(); unlock() }
+	if err := work.verify(); err != nil {
+		release()
+		return nil, nil, err
+	}
+	return work, release, nil
+}
+
+func ensureRealDir(parent *os.Root, name string) error {
+	info, err := parent.Lstat(name)
+	if errors.Is(err, os.ErrNotExist) {
+		if err := parent.Mkdir(name, 0700); err != nil && !errors.Is(err, os.ErrExist) {
+			return err
+		}
+		info, err = parent.Lstat(name)
+	}
+	if err != nil {
+		return err
+	}
+	if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+		return &PreparationError{"invalid_path", "workspace component is not a real directory"}
+	}
+	return nil
 }
 
 func openWorkspace(path string, unlock func()) (*workspace, func(), error) {
@@ -258,15 +334,22 @@ func (w *workspace) close() {
 
 func (w *workspace) verify() error {
 	invalid := &PreparationError{"invalid_path", "workspace directory changed after preparation"}
+	name := filepath.Clean(w.Name())
+	if w.intended != "" && name != w.intended {
+		return invalid
+	}
 	held, heldErr := w.Stat(".")
-	current, currentErr := os.Stat(w.Name())
-	real, realErr := filepath.EvalSymlinks(w.Name())
-	if heldErr != nil || currentErr != nil || realErr != nil || real != filepath.Clean(w.Name()) || !os.SameFile(held, current) {
+	current, currentErr := os.Stat(name)
+	real, realErr := filepath.EvalSymlinks(name)
+	if heldErr != nil || currentErr != nil || realErr != nil || real != name || !os.SameFile(held, current) {
 		return invalid
 	}
 	if w.browse != nil {
-		relative, err := w.browse.Stat(w.rel)
-		if err != nil || !os.SameFile(held, relative) {
+		if err := checkDirs(w.browse, w.rel); err != nil {
+			return invalid
+		}
+		relative, err := w.browse.Lstat(w.rel)
+		if err != nil || relative.Mode()&os.ModeSymlink != 0 || !relative.IsDir() || !os.SameFile(held, relative) {
 			return invalid
 		}
 	}
@@ -510,48 +593,44 @@ func gitEnv() []string {
 
 const staleChatWorkdirTTL = 7 * 24 * time.Hour
 
-// sweepStaleChatWorkdirs removes inactive <dataDir>/chats/* directories older than 7 days.
-// Errors are skipped cleanly and deletions are strictly confined inside <dataDir>/chats.
+// sweepStaleChatWorkdirs removes inactive <dataDir>/chats/<uuid> directories older than 7 days.
+// Errors are skipped cleanly and deletions are strictly confined to canonical UUID entries
+// relative to a pinned handle on <dataDir>/chats.
 func sweepStaleChatWorkdirs(dataDir string, now time.Time) {
 	if dataDir == "" {
 		return
 	}
-	canonData, err := canonicalPath(dataDir)
+	dataRoot, err := os.OpenRoot(dataDir)
 	if err != nil {
 		return
 	}
-	chatsDir := filepath.Join(canonData, "chats")
-	info, err := os.Lstat(chatsDir)
-	if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
-		return
-	}
-	canonChats, err := filepath.EvalSymlinks(chatsDir)
+	defer dataRoot.Close()
+	chatsRoot, err := openDirectoryTree(dataRoot, "chats")
 	if err != nil {
 		return
 	}
-	if _, ok := within(canonData, canonChats); !ok || canonChats == canonData {
-		return
-	}
-	entries, err := os.ReadDir(canonChats)
+	defer chatsRoot.Close()
+	sweepChatsRoot(chatsRoot, now)
+}
+
+func sweepChatsRoot(chatsRoot *os.Root, now time.Time) {
+	entries, err := fs.ReadDir(chatsRoot.FS(), ".")
 	if err != nil {
 		return
 	}
 	cutoff := now.Add(-staleChatWorkdirTTL)
 	for _, entry := range entries {
 		name := entry.Name()
-		if name == "" || name == "." || name == ".." || strings.ContainsRune(name, os.PathSeparator) {
+		id, err := uuid.Parse(name)
+		if err != nil || id == uuid.Nil || id.String() != name {
 			continue
 		}
-		target := filepath.Join(canonChats, name)
-		if rel, ok := within(canonChats, target); !ok || rel == "." || strings.ContainsRune(rel, os.PathSeparator) {
-			continue
-		}
-		entryInfo, err := os.Lstat(target)
+		entryInfo, err := chatsRoot.Lstat(name)
 		if err != nil || entryInfo.Mode()&os.ModeSymlink != 0 || !entryInfo.IsDir() {
 			continue
 		}
 		if entryInfo.ModTime().Before(cutoff) {
-			_ = os.RemoveAll(target)
+			_ = chatsRoot.RemoveAll(name)
 		}
 	}
 }

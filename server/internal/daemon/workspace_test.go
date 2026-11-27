@@ -598,6 +598,89 @@ func TestPrepareChatWorkspaceAndLockSerialization(t *testing.T) {
 	releaseA2()
 }
 
+func TestPrepareChatWorkspaceRejectsSymlinksAndSwaps(t *testing.T) {
+	data, err := canonicalPath(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	outside, err := canonicalPath(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := WorkspaceConfig{DataDir: data, BrowseRoot: data, MachineID: "here"}
+	var locks DirLocks
+	var prepErr *PreparationError
+
+	// Symlinked <DataDir>/chats root must be rejected.
+	if err := os.Symlink(outside, filepath.Join(data, "chats")); err != nil {
+		t.Fatal(err)
+	}
+	chatA := uuid.New()
+	bundleA := protocol.RunExecutionBundle{
+		Run:  protocol.RunDescriptor{Scope: "chat", ChatID: &chatA},
+		Chat: &protocol.ChatExecutionSnapshot{ID: chatA},
+	}
+	if _, _, err := PrepareWorkspace(t.Context(), cfg, &locks, &bundleA); !errors.As(err, &prepErr) || prepErr.FailureKind != "invalid_path" {
+		t.Fatalf("expected invalid_path for symlinked chats root, got %v", err)
+	}
+	if err := os.Remove(filepath.Join(data, "chats")); err != nil {
+		t.Fatal(err)
+	}
+
+	// Prepare real chatB, then point chatA symlink at chatB: chatA must be rejected
+	// and must not collide with or touch chatB's lock or mtime.
+	chatB := uuid.New()
+	bundleB := protocol.RunExecutionBundle{
+		Run:  protocol.RunDescriptor{Scope: "chat", ChatID: &chatB},
+		Chat: &protocol.ChatExecutionSnapshot{ID: chatB},
+	}
+	dirB, releaseB, err := PrepareWorkspace(t.Context(), cfg, &locks, &bundleB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer releaseB()
+
+	oldTime := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	if err := os.Chtimes(dirB, oldTime, oldTime); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(dirB, filepath.Join(data, "chats", chatA.String())); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	if _, _, err := PrepareWorkspace(ctx, cfg, &locks, &bundleA); !errors.As(err, &prepErr) || prepErr.FailureKind != "invalid_path" {
+		t.Fatalf("expected invalid_path for symlinked chat dir, got %v", err)
+	}
+	infoB, err := os.Stat(dirB)
+	if err != nil || !infoB.ModTime().Equal(oldTime) {
+		t.Fatalf("symlinked chatA modified chatB mtime: %v %v", infoB.ModTime(), err)
+	}
+	if err := os.Remove(filepath.Join(data, "chats", chatA.String())); err != nil {
+		t.Fatal(err)
+	}
+
+	// Prepare real chatA, then swap chatA with a symlink to outside: verify() must reject it.
+	workA, releaseA, err := prepareWorkspace(t.Context(), cfg, &locks, &bundleA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer releaseA()
+	if err := workA.verify(); err != nil {
+		t.Fatalf("verify on untouched chat workspace failed: %v", err)
+	}
+	chatAPath := filepath.Join(data, "chats", chatA.String())
+	if err := os.Rename(chatAPath, chatAPath+"-moved"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, chatAPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := workA.verify(); !errors.As(err, &prepErr) || prepErr.FailureKind != "invalid_path" {
+		t.Fatalf("verify accepted swapped chat workspace: %v", err)
+	}
+}
+
 func TestSweepStaleChatWorkdirs(t *testing.T) {
 	data := t.TempDir()
 	chatsDir := filepath.Join(data, "chats")
@@ -608,28 +691,38 @@ func TestSweepStaleChatWorkdirs(t *testing.T) {
 
 	staleDir := filepath.Join(chatsDir, uuid.NewString())
 	freshDir := filepath.Join(chatsDir, uuid.NewString())
+	nonUUIDDir := filepath.Join(chatsDir, "not-a-uuid-dir")
+	upperUUIDDir := filepath.Join(chatsDir, strings.ToUpper(uuid.NewString()))
 	outsideDir := filepath.Join(t.TempDir(), "outside-target")
-	for _, d := range []string{staleDir, freshDir, outsideDir} {
+	for _, d := range []string{staleDir, freshDir, nonUUIDDir, upperUUIDDir, outsideDir} {
 		if err := os.MkdirAll(d, 0700); err != nil {
 			t.Fatal(err)
 		}
 		writeTestFile(t, filepath.Join(d, "note.txt"), "data")
 	}
-	// Symlink inside chats pointing outside must NEVER be followed or remove outsideDir.
+	// Regular file with a canonical UUID name must also be preserved.
+	uuidFile := filepath.Join(chatsDir, uuid.NewString())
+	writeTestFile(t, uuidFile, "keep-file")
+
+	// Symlinks inside chats (both non-UUID and canonical-UUID named) pointing outside
+	// must NEVER be followed or remove outsideDir.
 	symlinkEntry := filepath.Join(chatsDir, "escape-link")
 	if err := os.Symlink(outsideDir, symlinkEntry); err != nil {
+		t.Fatal(err)
+	}
+	uuidSymlinkEntry := filepath.Join(chatsDir, uuid.NewString())
+	if err := os.Symlink(outsideDir, uuidSymlinkEntry); err != nil {
 		t.Fatal(err)
 	}
 
 	oldTime := now.Add(-8 * 24 * time.Hour)
 	recentTime := now.Add(-6 * 24 * time.Hour)
-	if err := os.Chtimes(staleDir, oldTime, oldTime); err != nil {
-		t.Fatal(err)
+	for _, p := range []string{staleDir, nonUUIDDir, upperUUIDDir, uuidFile, outsideDir} {
+		if err := os.Chtimes(p, oldTime, oldTime); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if err := os.Chtimes(freshDir, recentTime, recentTime); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chtimes(outsideDir, oldTime, oldTime); err != nil {
 		t.Fatal(err)
 	}
 
@@ -640,6 +733,15 @@ func TestSweepStaleChatWorkdirs(t *testing.T) {
 	}
 	if _, err := os.Stat(freshDir); err != nil {
 		t.Fatalf("fresh chat workdir was erroneously removed: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(nonUUIDDir, "note.txt")); err != nil {
+		t.Fatalf("non-UUID dir was erroneously removed: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(upperUUIDDir, "note.txt")); err != nil {
+		t.Fatalf("non-canonical uppercase UUID dir was erroneously removed: %v", err)
+	}
+	if _, err := os.Stat(uuidFile); err != nil {
+		t.Fatalf("regular file with UUID name was erroneously removed: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(outsideDir, "note.txt")); err != nil {
 		t.Fatalf("sweep escaped outside chats dir: %v", err)
@@ -653,5 +755,57 @@ func TestSweepStaleChatWorkdirs(t *testing.T) {
 	sweepStaleChatWorkdirs(symData, now)
 	if _, err := os.Stat(filepath.Join(outsideDir, "note.txt")); err != nil {
 		t.Fatalf("sweep followed symlinked chats root: %v", err)
+	}
+
+	// Parent containment across directory replacement:
+	// Pin <DataDir>/chats, then swap the path to a symlink pointing at an external dir
+	// containing a stale canonical UUID dir. Sweeping the pinned handle must delete only
+	// from the original pinned directory and never touch the replacement target.
+	swapData := t.TempDir()
+	origChats := filepath.Join(swapData, "chats")
+	origStaleID := uuid.NewString()
+	origStale := filepath.Join(origChats, origStaleID)
+	if err := os.MkdirAll(origStale, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(origStale, oldTime, oldTime); err != nil {
+		t.Fatal(err)
+	}
+	extChats := filepath.Join(t.TempDir(), "external-chats")
+	extStale := filepath.Join(extChats, origStaleID)
+	if err := os.MkdirAll(extStale, 0700); err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, filepath.Join(extStale, "precious.txt"), "do-not-delete")
+	if err := os.Chtimes(extStale, oldTime, oldTime); err != nil {
+		t.Fatal(err)
+	}
+
+	dataRoot, err := os.OpenRoot(swapData)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dataRoot.Close()
+	pinnedChats, err := openDirectoryTree(dataRoot, "chats")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pinnedChats.Close()
+
+	movedChats := filepath.Join(swapData, "chats-moved")
+	if err := os.Rename(origChats, movedChats); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(extChats, origChats); err != nil {
+		t.Fatal(err)
+	}
+
+	sweepChatsRoot(pinnedChats, now)
+
+	if _, err := os.Stat(filepath.Join(movedChats, origStaleID)); !os.IsNotExist(err) {
+		t.Fatalf("pinned sweep did not remove stale dir from original pinned directory: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(extStale, "precious.txt")); err != nil {
+		t.Fatalf("pinned sweep followed replaced parent symlink and deleted outside data: %v", err)
 	}
 }

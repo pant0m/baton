@@ -145,11 +145,24 @@ func (h *Hub) NotifySteerRun(wsID, runtimeID, runID, inputID uuid.UUID, text str
 	h.notify(wsID, runtimeID, protocol.TypeSteerRun, protocol.SteerRunPayload{RunID: runID, InputID: inputID, Text: text})
 }
 
+func (h *Hub) NotifySteerRunForGeneration(wsID, runtimeID uuid.UUID, generation int64, runID, inputID uuid.UUID, text string) {
+	h.notifyForGeneration(wsID, runtimeID, generation, protocol.TypeSteerRun, protocol.SteerRunPayload{RunID: runID, InputID: inputID, Text: text})
+}
+
 func (h *Hub) notify(wsID, runtimeID uuid.UUID, kind string, payload any) {
 	h.mu.Lock()
 	c := h.current[runtimeID]
 	h.mu.Unlock()
 	if c != nil && c.target.WorkspaceID == wsID {
+		c.enqueue(message(kind, payload))
+	}
+}
+
+func (h *Hub) notifyForGeneration(wsID, runtimeID uuid.UUID, generation int64, kind string, payload any) {
+	h.mu.Lock()
+	c := h.current[runtimeID]
+	h.mu.Unlock()
+	if c != nil && c.target.WorkspaceID == wsID && c.target.Generation == generation {
 		c.enqueue(message(kind, payload))
 	}
 }

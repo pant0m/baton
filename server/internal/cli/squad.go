@@ -13,15 +13,15 @@ const squadsPath = "/api/squads"
 
 var (
 	squadColumns       = []string{"ID", "NAME", "MODE", "LEADER", "STATUS"}
-	squadMemberColumns = []string{"TYPE", "ID", "NAME", "ROLE"}
+	squadMemberColumns = []string{"TYPE", "ID", "ROLE", "LEADER"}
 )
 
 type squadMemberRow struct {
 	MemberType string `json:"member_type"`
 	MemberID   string `json:"member_id"`
-	Name       string `json:"name"`
 	Role       string `json:"role"`
 	Position   int    `json:"position"`
+	IsLeader   bool   `json:"is_leader"`
 }
 
 type squadRow struct {
@@ -117,7 +117,11 @@ func squadGetCommand(deps Deps) *cobra.Command {
 						return err
 					}
 					return printTable(cmd, squadMemberColumns, sq.Members, func(m squadMemberRow) []string {
-						return []string{m.MemberType, m.MemberID, m.Name, m.Role}
+						leader := "no"
+						if m.IsLeader {
+							leader = "yes"
+						}
+						return []string{m.MemberType, m.MemberID, m.Role, leader}
 					})
 				}
 				return nil

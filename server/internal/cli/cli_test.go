@@ -419,7 +419,7 @@ func TestSquadListAndGetCLI(t *testing.T) {
 	squadID := "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
 	leaderID := "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
 	memberID := "cccccccc-cccc-cccc-cccc-cccccccccccc"
-	squadJSON := `{"id":"` + squadID + `","name":"Core Squad","description":"Handles core","instructions":"Write tests","mode":"direct_handoff","leader_agent_id":"` + leaderID + `","archived_at":null,"members":[{"member_type":"agent","member_id":"` + leaderID + `","name":"Lead","role":"Coordinator","position":0},{"member_type":"member","member_id":"` + memberID + `","name":"Ada","role":"Reviewer","position":1}]}`
+	squadJSON := `{"id":"` + squadID + `","name":"Core Squad","description":"Handles core","instructions":"Write tests","mode":"direct_handoff","leader_agent_id":"` + leaderID + `","archived_at":null,"members":[{"member_type":"agent","member_id":"` + leaderID + `","role":"Coordinator","position":0,"is_leader":true},{"member_type":"member","member_id":"` + memberID + `","role":"Reviewer","position":1,"is_leader":false}]}`
 	archivedJSON := `{"id":"dddddddd-dddd-dddd-dddd-dddddddddddd","name":"Old Squad","mode":"leader_dispatch","leader_agent_id":"` + leaderID + `","archived_at":"2026-11-20T00:00:00Z"}`
 
 	listResp := `{"squads":[` + squadJSON + `]}`
@@ -452,14 +452,20 @@ func TestSquadListAndGetCLI(t *testing.T) {
 		t.Fatalf("squad list json = %q, %q, %v", stdout, stderr, err)
 	}
 
-	// Table get (shows details + members).
+	// Table get (shows details + members with ID, role, leader columns matching SquadMemberResponse).
 	stdout, stderr, err = runIssueCLI(t, "", "squad", "get", squadID)
 	if err != nil || stderr != "" ||
 		!strings.Contains(stdout, "Core Squad") ||
 		!strings.Contains(stdout, "Description: Handles core") ||
 		!strings.Contains(stdout, "Instructions: Write tests") ||
+		!strings.Contains(stdout, "TYPE") ||
+		!strings.Contains(stdout, "LEADER") ||
+		!strings.Contains(stdout, leaderID) ||
+		!strings.Contains(stdout, memberID) ||
 		!strings.Contains(stdout, "Coordinator") ||
-		!strings.Contains(stdout, "Reviewer") {
+		!strings.Contains(stdout, "Reviewer") ||
+		!strings.Contains(stdout, "yes") ||
+		!strings.Contains(stdout, "no") {
 		t.Fatalf("squad get table = %q, %q, %v", stdout, stderr, err)
 	}
 

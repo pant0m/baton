@@ -1,12 +1,14 @@
 package daemon
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"unicode/utf8"
 
+	"baton/server/internal/service"
 	"baton/server/pkg/protocol"
 	"github.com/google/uuid"
 )
@@ -26,31 +28,58 @@ func TestTruncateUTF8PreservesRunes(t *testing.T) {
 	}
 }
 
+func piSessionHeaderLine(t *testing.T, id, cwd string) string {
+	t.Helper()
+	raw, err := json.Marshal(map[string]any{
+		"type":      "session",
+		"version":   3,
+		"id":        id,
+		"timestamp": "2026-11-27T12:00:00.000Z",
+		"cwd":       cwd,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(raw) + "\n"
+}
+
 func TestHasLocalSession(t *testing.T) {
 	dir := t.TempDir()
-	if hasLocalSession(dir, "missing") {
+	workDir := t.TempDir()
+	otherWorkDir := t.TempDir()
+
+	if hasLocalSession(dir, "missing", workDir) {
 		t.Fatal("matched non-existent session")
 	}
-	if hasLocalSession("", "abc") || hasLocalSession(dir, "") || hasLocalSession(dir, "bad\x01id") {
-		t.Fatal("accepted invalid session lookup")
+	for _, bad := range []string{"", "bad\x01id", "../escape", "a/b", `a\b`, ".", "..", "foo.jsonl", "bad id"} {
+		if hasLocalSession(dir, bad, workDir) {
+			t.Fatalf("accepted invalid session ID %q", bad)
+		}
+	}
+	if hasLocalSession("", "abc", workDir) || hasLocalSession(dir, "abc", "") {
+		t.Fatal("accepted empty sessionDir or workDir")
 	}
 
-	// Exact filename match and timestamp-prefixed filename match.
-	writeTestFile(t, filepath.Join(dir, "sess-exact.jsonl"), `{}`)
-	writeTestFile(t, filepath.Join(dir, "2026-11-27_sess-ts.jsonl"), `{}`)
-	// Arbitrary filename with matching JSON header.
-	writeTestFile(t, filepath.Join(dir, "opaque.jsonl"), `{"type":"session","id":"sess-header"}`+"\n"+`{"type":"message"}`+"\n")
-	// Non-matching prefix and non-jsonl file.
-	writeTestFile(t, filepath.Join(dir, "sess-12.jsonl"), `{}`)
-	writeTestFile(t, filepath.Join(dir, "sess-txt.txt"), `{"type":"session","id":"sess-txt"}`+"\n")
+	// Valid Pi 1.6.1 JSONL session headers matching workDir.
+	writeTestFile(t, filepath.Join(dir, "2026-11-27T12-00-00-000Z_sess-ts.jsonl"), piSessionHeaderLine(t, "sess-ts", workDir)+`{"type":"message"}`+"\n")
+	writeTestFile(t, filepath.Join(dir, "opaque.jsonl"), piSessionHeaderLine(t, "sess-header", workDir)+`{"type":"message"}`+"\n")
 
-	for _, id := range []string{"sess-exact", "sess-ts", "sess-header"} {
-		if !hasLocalSession(dir, id) {
+	// Empty file or filename-only match MUST NOT match.
+	writeTestFile(t, filepath.Join(dir, "sess-empty.jsonl"), "")
+	writeTestFile(t, filepath.Join(dir, "sess-braces.jsonl"), `{}`+"\n")
+	writeTestFile(t, filepath.Join(dir, "2026-11-27_sess-notype.jsonl"), `{"id":"sess-notype","cwd":"`+workDir+`"}`+"\n")
+	// Wrong cwd MUST NOT match (Pi would create a fresh session).
+	writeTestFile(t, filepath.Join(dir, "2026-11-27_sess-wrong-cwd.jsonl"), piSessionHeaderLine(t, "sess-wrong-cwd", otherWorkDir))
+	// Non-jsonl file MUST NOT match.
+	writeTestFile(t, filepath.Join(dir, "sess-txt.txt"), piSessionHeaderLine(t, "sess-txt", workDir))
+
+	for _, id := range []string{"sess-ts", "sess-header"} {
+		if !hasLocalSession(dir, id, workDir) {
 			t.Errorf("expected local session %q to be found", id)
 		}
 	}
-	for _, id := range []string{"sess-1", "12", "sess-txt", "unknown"} {
-		if hasLocalSession(dir, id) {
+	for _, id := range []string{"sess-empty", "sess-braces", "sess-notype", "sess-wrong-cwd", "sess-txt", "unknown"} {
+		if hasLocalSession(dir, id, workDir) {
 			t.Errorf("unexpectedly matched session %q", id)
 		}
 	}
@@ -265,34 +294,119 @@ func TestBuildChatPromptResumedVsFreshAnd64KiBCap(t *testing.T) {
 	bundle.Chat.TriggerBody = "Latest question"
 
 	capped := buildRunPrompt(bundle, false)
-	if len(capped) > maxPromptInputsBytes {
-		t.Fatalf("fresh chat prompt length = %d, exceeds 64 KiB (%d)", len(capped), maxPromptInputsBytes)
+	_, rest, ok := strings.Cut(capped, "Conversation history:\n")
+	if !ok {
+		t.Fatal("capped chat prompt missing Conversation history header")
+	}
+	historyPart, triggerPart, ok := strings.Cut(rest, "\n\nCurrent message:\n")
+	if !ok {
+		t.Fatal("capped chat prompt missing Current message section")
+	}
+	if len(historyPart) > maxPromptInputsBytes {
+		t.Fatalf("history section length = %d, exceeds 64 KiB (%d)", len(historyPart), maxPromptInputsBytes)
 	}
 	if !utf8.ValidString(capped) {
 		t.Fatal("capped chat prompt is not valid UTF-8")
 	}
-	if !strings.Contains(capped, chatHistoryTruncatedNotice) {
+	if !strings.Contains(historyPart, chatHistoryTruncatedNotice) {
 		t.Fatal("capped chat prompt missing truncation notice")
 	}
-	if !strings.Contains(capped, "TURN-6:") || !strings.Contains(capped, "TURN-5:") || !strings.Contains(capped, "Latest question") {
+	if !strings.Contains(historyPart, "TURN-6:") || !strings.Contains(historyPart, "TURN-5:") || triggerPart != "Latest question" {
 		t.Fatal("capped chat prompt did not preserve newest history turns and trigger body")
 	}
-	if strings.Contains(capped, "TURN-1:") || strings.Contains(capped, "TURN-2:") {
+	if strings.Contains(historyPart, "TURN-1:") || strings.Contains(historyPart, "TURN-2:") {
 		t.Fatal("capped chat prompt kept oldest history turns")
+	}
+
+	// Regression: trigger body > 64 KiB with history MUST preserve the full trigger intact.
+	longTrigger := "START-TRIGGER:" + strings.Repeat("x", maxPromptInputsBytes+8192) + ":END-TRIGGER"
+	bundle.Chat.TriggerBody = longTrigger
+	withLongTrigger := buildRunPrompt(bundle, false)
+	if !strings.Contains(withLongTrigger, longTrigger) {
+		t.Fatalf("fresh chat prompt truncated >64 KiB trigger body (prompt len=%d, trigger len=%d)", len(withLongTrigger), len(longTrigger))
+	}
+	_, restLong, ok := strings.Cut(withLongTrigger, "Conversation history:\n")
+	if !ok {
+		t.Fatal("long-trigger chat prompt missing Conversation history header")
+	}
+	histLong, trigLong, ok := strings.Cut(restLong, "\n\nCurrent message:\n")
+	if !ok || trigLong != longTrigger {
+		t.Fatal("long-trigger chat prompt did not append full trigger body verbatim")
+	}
+	if len(histLong) > maxPromptInputsBytes {
+		t.Fatalf("long-trigger history section = %d, exceeds 64 KiB", len(histLong))
 	}
 }
 
 func TestHasLocalSessionIgnoresSymlinkAndDirectory(t *testing.T) {
 	dir := t.TempDir()
+	workDir := t.TempDir()
 	outside := t.TempDir()
-	writeTestFile(t, filepath.Join(outside, "escaped.jsonl"), `{"type":"session","id":"escaped"}`+"\n")
+	writeTestFile(t, filepath.Join(outside, "escaped.jsonl"), piSessionHeaderLine(t, "escaped", workDir))
 	if err := os.Symlink(filepath.Join(outside, "escaped.jsonl"), filepath.Join(dir, "escaped.jsonl")); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Mkdir(filepath.Join(dir, "dir.jsonl"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	if hasLocalSession(dir, "escaped") || hasLocalSession(dir, "dir") {
+	if hasLocalSession(dir, "escaped", workDir) || hasLocalSession(dir, "dir", workDir) {
 		t.Fatal("hasLocalSession matched symlink or directory")
+	}
+
+	// Symlinked sessionDir itself must also be rejected.
+	symDir := filepath.Join(t.TempDir(), "sessions-link")
+	if err := os.Symlink(outside, symDir); err != nil {
+		t.Fatal(err)
+	}
+	if hasLocalSession(symDir, "escaped", workDir) {
+		t.Fatal("hasLocalSession followed symlinked sessionDir")
+	}
+}
+
+func TestSquadRosterMentionTokensParseCleanly(t *testing.T) {
+	devTeamID := uuid.New()
+	backslashID := uuid.New()
+	backtickID := uuid.New()
+	specialOnlyID := uuid.New()
+	humanID := uuid.New()
+
+	bundle := &protocol.RunExecutionBundle{
+		Run:   protocol.RunDescriptor{Scope: "issue"},
+		Issue: protocol.IssueSnapshot{Identifier: "ENG-7", Title: "Mention safety", Priority: "medium", StatusKey: "in_progress"},
+		Squad: &protocol.SquadBriefingSnapshot{
+			ID:            uuid.New(),
+			Name:          "Platform",
+			Mode:          "direct_handoff",
+			Role:          "leader",
+			LeaderAgentID: devTeamID,
+			Members: []protocol.SquadMemberSnapshot{
+				{MemberType: "agent", MemberID: devTeamID, Name: "Dev [Team]", Role: "Lead", IsLeader: true},
+				{MemberType: "agent", MemberID: backslashID, Name: `Ops\Bot\`, Role: "Infra"},
+				{MemberType: "agent", MemberID: backtickID, Name: "Code `]` <!--Bot", Role: "Tools"},
+				{MemberType: "agent", MemberID: specialOnlyID, Name: "[]\\|`", Role: "Edge"},
+				{MemberType: "member", MemberID: humanID, Name: "Ada [Admin]\nLead", Role: "Owner"},
+			},
+		},
+	}
+
+	prompt := buildRunPrompt(bundle, false)
+	// Raw display name remains visible in its own table cell.
+	if !strings.Contains(prompt, "| Dev [Team] |") {
+		t.Fatalf("roster did not keep raw display name in Member cell:\n%s", prompt)
+	}
+
+	mentions := service.ParseMentions(prompt)
+	want := map[service.Mention]bool{
+		{Type: "agent", ID: devTeamID}:     true,
+		{Type: "agent", ID: backslashID}:   true,
+		{Type: "agent", ID: backtickID}:    true,
+		{Type: "agent", ID: specialOnlyID}: true,
+		{Type: "member", ID: humanID}:      true,
+	}
+	for _, m := range mentions {
+		delete(want, m)
+	}
+	if len(want) != 0 {
+		t.Fatalf("service.ParseMentions missed generated squad tokens: %+v\nparsed=%+v\nprompt=\n%s", want, mentions, prompt)
 	}
 }
