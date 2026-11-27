@@ -20,12 +20,21 @@ import { ProjectWorkflowSwitch } from "./workflow-switch-dialog";
 export function ProjectPage({ id, board }: { id: string; board?: ReactNode }) {
   const workspace = useWorkspace();
   const api = useApi();
+  const { push } = useNavigation();
   const remove = useDeleteProjectMutation(api, workspace.id);
-  const deleting = remove.variables === id && remove.isPending;
+  const [deletingId, setDeletingId] = useState<string>();
+  const deleting = deletingId === id;
   const deleted = remove.variables === id && remove.isSuccess;
-  // Suspend the page’s own detail read while its delete is pending.
+  // Suspend the detail readers as soon as the user confirms, before mutation notifications.
   const query = useQuery({ ...projectQueryOptions(api, workspace.id, id), enabled: !deleting && !deleted });
   const notFound = query.error instanceof ApiError && query.error.status === 404;
+  function confirmDelete() {
+    setDeletingId(id);
+    remove.mutate(id, {
+      onError: () => setDeletingId(current => current === id ? undefined : current),
+      onSuccess: () => push(paths.projects(workspace.slug)),
+    });
+  }
 
   return (
     <section className="mx-auto grid max-w-5xl gap-6">
@@ -35,24 +44,25 @@ export function ProjectPage({ id, board }: { id: string; board?: ReactNode }) {
       {!deleted && (notFound && !deleting ? <h1 className="text-title font-semibold tracking-tight">{t("projectNotFound")}</h1> : (
         <>
           {!query.data && <h1 className="text-title font-semibold tracking-tight">{t("projects")}</h1>}
-          <LoadFeedback queries={[query]} />
-          {query.data && <ProjectContent key={`${workspace.id}:${id}`} project={query.data} board={board} remove={remove} deleting={deleting} />}
+          {!deleting && <LoadFeedback queries={[query]} />}
+          {query.data && <ProjectContent key={`${workspace.id}:${id}`} project={query.data} board={board}
+            remove={remove} deleting={deleting} onConfirmDelete={confirmDelete} />}
         </>
       ))}
     </section>
   );
 }
 
-function ProjectContent({ project, board, remove, deleting }: {
+function ProjectContent({ project, board, remove, deleting, onConfirmDelete }: {
   project: Project;
   board?: ReactNode;
   remove: ReturnType<typeof useDeleteProjectMutation>;
   deleting: boolean;
+  onConfirmDelete: () => void;
 }) {
   const api = useApi();
   const workspace = useWorkspace();
   const { me } = useAuth();
-  const { push } = useNavigation();
   const members = useQuery(membersQueryOptions(api, workspace.id));
   const update = useUpdateProjectMutation(api, workspace.id);
   const [dialog, setDialog] = useState<"edit" | "delete">();
@@ -109,15 +119,13 @@ function ProjectContent({ project, board, remove, deleting }: {
         </dl>
       </section>
       <ResourcesPanel projectId={project.id} deleting={deleting} />
-      {board}
+      {!deleting && board}
       {dialog === "edit" && members.data && <ProjectForm project={project} members={members.data.members}
         membersTruncated={members.data.truncated} canChangeLead={canChangeLead}
         pending={update.isPending} onClose={close} onSave={input => update.mutateAsync({ id: project.id, input })} />}
       {dialog === "delete" && canDelete && <ConfirmDialog title={t("projectConfirmDelete")} cancelLabel={t("cancel")}
-        pending={remove.isPending} error={remove.isError ? errorMessage(remove.error) : undefined}
-        onClose={() => { remove.reset(); close(); }} onConfirm={() => remove.mutate(project.id, {
-          onSuccess: () => push(paths.projects(workspace.slug)),
-        })}>
+        pending={deleting} error={remove.isError ? errorMessage(remove.error) : undefined}
+        onClose={() => { remove.reset(); close(); }} onConfirm={onConfirmDelete}>
         <p className="text-muted">{t("projectDeleteWarning")}</p>
       </ConfirmDialog>}
     </>

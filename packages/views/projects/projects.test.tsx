@@ -1,7 +1,9 @@
-import { workKeys } from "@baton/core";
+import { createMemoryStorage, workKeys } from "@baton/core";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { expect, test } from "vitest";
 import { format, t } from "../i18n";
+import { IssueViewProvider } from "../issues/issue-view-provider";
+import { IssueBoard } from "../issues/issues-page";
 import { failure } from "../settings/settings-test-support";
 import { click, expectFieldError, fill, me, workspace } from "../test-support";
 import { ProjectPage } from "./project-page";
@@ -127,10 +129,22 @@ test("project 404 shows the not-found state with a link back", async () => {
   expect(screen.queryByRole("button", { name: t("retry") })).toBeNull();
 });
 
-test("delete asks for confirmation and explains issues are kept", async () => {
+function projectWithBoard() {
+  return <IssueViewProvider storage={createMemoryStorage()}>
+    <ProjectPage id={project.id} board={<IssueBoard projectId={project.id} />} />
+  </IssueViewProvider>;
+}
+
+test("confirmed project delete keeps issues and avoids detail reads or alerts before navigation", async () => {
   let deleted = false;
+  let finishRefresh!: (response: Response) => void;
+  const refresh = new Promise<Response>(resolve => { finishRefresh = resolve; });
   const readsAfterDelete: string[] = [];
-  const { writes, navigation } = mountProject(<ProjectPage id={project.id} />, (path, method) => {
+  const { writes, navigation } = mountProject(<>
+    {projectWithBoard()}
+    <ProjectsPage />
+  </>, (path, method) => {
+    if (path === "/api/issues") return Response.json({ issues: [], next_cursor: null });
     if (path === projectPath && method === "DELETE") {
       deleted = true;
       return new Response(null, { status: 204 });
@@ -138,31 +152,42 @@ test("delete asks for confirmation and explains issues are kept", async () => {
     if (deleted && method === "GET") {
       readsAfterDelete.push(path);
       if (path === projectPath) return failure("not_found", 404);
+      if (path === projectsPath) return refresh;
     }
   }, "member");
   await screen.findByRole("heading", { name: "Atlas" });
   await screen.findByText(t("projectResourcesEmpty"));
+  await screen.findByRole("link", { name: "Atlas" });
+  expect(screen.getByRole("heading", { name: t("issues") })).toBeTruthy();
   click(t("projectDelete"));
   const dialog = screen.getByRole("dialog");
   expect(within(dialog).getByText(t("projectDeleteWarning"))).toBeTruthy();
   expect(writes).toEqual([]);
-  fireEvent.click(within(dialog).getByRole("button", { name: t("projectConfirmDelete") }));
+  const confirm = within(dialog).getByRole("button", { name: t("projectConfirmDelete") });
+  fireEvent.click(confirm);
+  await waitFor(() => expect(readsAfterDelete).toContain(projectsPath));
+  expect(navigation.push).not.toHaveBeenCalled();
+  expect(screen.queryAllByRole("alert")).toHaveLength(0);
+  expect(readsAfterDelete.filter(path => [projectPath, resourcesPath, previewPath].includes(path))).toEqual([]);
+  finishRefresh(Response.json({ projects: [] }));
   await waitFor(() => expect(navigation.push).toHaveBeenCalledWith("/acme-inc/projects"));
   expect(writes).toEqual([{ path: projectPath, method: "DELETE", body: undefined }]);
-  expect(readsAfterDelete.filter(path => [resourcesPath, previewPath].includes(path))).toEqual([]);
+  expect(readsAfterDelete.filter(path => [projectPath, resourcesPath, previewPath].includes(path))).toEqual([]);
 });
 
-test("a failed project delete resumes suspended detail and resource reads", async () => {
+test("a failed project delete restores the board and resumes detail and resource reads", async () => {
   let finish!: (response: Response) => void;
   const deletion = new Promise<Response>(resolve => { finish = resolve; });
   let refreshed = false;
-  const { client, fetch, navigation, writes } = mountProject(<ProjectPage id={project.id} />, (path, method) => {
+  const { client, fetch, navigation, writes } = mountProject(projectWithBoard(), (path, method) => {
+    if (path === "/api/issues") return Response.json({ issues: [], next_cursor: null });
     if (path === projectPath && method === "DELETE") return deletion;
     if (path === projectPath && refreshed) return Response.json({ ...project, progress: { ...project.progress, percent: 75 } });
     if (path === resourcesPath && refreshed) return Response.json({ resources: [repository] });
   });
   await screen.findByRole("heading", { name: "Atlas" });
   await screen.findByText(t("projectResourcesEmpty"));
+  expect(screen.getByRole("heading", { name: t("issues") })).toBeTruthy();
   click(t("projectDelete"));
   const dialog = within(screen.getByRole("dialog"));
   const confirm = dialog.getByRole("button", { name: t("projectConfirmDelete") });
@@ -176,11 +201,13 @@ test("a failed project delete resumes suspended detail and resource reads", asyn
     await client.invalidateQueries({ queryKey: workKeys.projectResources(workspace.id, project.id), exact: true });
   });
   expect(fetch).not.toHaveBeenCalled();
+  expect(screen.queryByRole("heading", { name: t("issues") })).toBeNull();
   finish(failure("forbidden", 403));
   await dialog.findByText(t("errorForbidden"));
   expect(await screen.findByText(repository.label)).toBeTruthy();
   expect(await screen.findByText("75%")).toBeTruthy();
   expect(screen.getByRole("heading", { name: "Atlas" })).toBeTruthy();
+  expect(screen.getByRole("heading", { name: t("issues") })).toBeTruthy();
   expect(navigation.push).not.toHaveBeenCalled();
 });
 

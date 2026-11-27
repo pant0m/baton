@@ -1,4 +1,4 @@
-import { notifyManager, type InfiniteData, type QueryClient, type QueryFilters, type QueryKey } from "@tanstack/react-query";
+import { notifyManager, type InfiniteData, type Query, type QueryClient, type QueryFilters, type QueryKey } from "@tanstack/react-query";
 import { workKeys, workPrefixes } from "../workspace/work-keys";
 import type { Issue, IssueChildren, IssueDetail, IssueList, normalizeIssueFilters } from "./schema";
 
@@ -141,13 +141,13 @@ export async function refreshProjectIssues(
   ]);
 }
 
-export function issueDetailFilter(client: QueryClient, wsId: string, issueId: string): QueryFilters {
-  const issue = cachedIssue(client, wsId, issueId);
+export function issueDetailFilter(client: QueryClient, wsId: string, issueId: string, identifier?: string): QueryFilters {
+  const alias = identifier ?? cachedIssue(client, wsId, issueId)?.identifier;
   return {
     queryKey: workPrefixes.issue(wsId),
     predicate: ({ queryKey }) =>
       queryKey[3] === issueId ||
-      (issue?.identifier !== undefined && queryKey[3] === issue.identifier) ||
+      (alias !== undefined && queryKey[3] === alias) ||
       client.getQueryData<Issue>(queryKey)?.id === issueId,
   };
 }
@@ -159,10 +159,13 @@ export function removeUnobservedQueries(client: QueryClient, filters: QueryFilte
   });
 }
 
-export function invalidateWithFreshRead(client: QueryClient, filters: QueryFilters): Promise<void> {
+export function invalidateWithFreshRead(
+  client: QueryClient, filters: QueryFilters,
+  { shouldRestart = () => true }: { shouldRestart?: (query: Query) => boolean } = {},
+): Promise<void> {
   return notifyManager.batch(() => {
     const inFlight = new Set(client.getQueryCache().findAll(filters)
-      .filter(query => query.state.fetchStatus !== "idle"));
+      .filter(query => query.state.fetchStatus !== "idle" && shouldRestart(query)));
     const replacements = Array.from(inFlight, query => {
       query.invalidate();
       // Start the replacement synchronously so TanStack chains existing callers to it.

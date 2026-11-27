@@ -521,14 +521,18 @@ test("issue_positions:changed supersedes the first issue list read", async () =>
   }
 });
 
-test.each(["fetchQuery", "ensureQueryData"] as const)(
-  "%s resolves with the fresh issue detail when an event supersedes its first read", async load => {
+test.each([
+  ["fetchQuery", issue.id],
+  ["ensureQueryData", issue.id],
+  ["fetchQuery", issue.identifier],
+] as const)(
+  "%s for %s resolves with the fresh issue detail when an event supersedes its first read", async (load, ref) => {
     const stale = deferred<Response>();
     const newest = { ...issue, title: "Newest", revision: 2 };
     const fetch = vi.fn<typeof globalThis.fetch>().mockReturnValueOnce(stale.promise)
       .mockResolvedValueOnce(Response.json(newest));
     const api = createApiClient({ baseUrl: "", fetch });
-    const options = issueQueryOptions(api, ws, issue.id);
+    const options = issueQueryOptions(api, ws, ref);
     const pending = load === "fetchQuery" ? client.fetchQuery(options) : client.ensureQueryData(options);
     expect(client.getQueryState(options.queryKey)).toMatchObject({ data: undefined, fetchStatus: "fetching" });
     applyRealtimeEvent(client, ws, event("issue:updated", newest));
@@ -537,6 +541,57 @@ test.each(["fetchQuery", "ensureQueryData"] as const)(
     expect(fetch).toHaveBeenCalledTimes(2);
   },
 );
+
+test.each([
+  ["issue_positions:changed", { status_key: "todo" }],
+  ["issue:updated", { ...issue, id: "other", identifier: "BAT-9" }],
+] as const)("%s marks an unrelated imperative detail stale without restarting it", async (type, payload) => {
+  const response = deferred<Response>();
+  const fetch = vi.fn<typeof globalThis.fetch>().mockReturnValue(response.promise);
+  const api = createApiClient({ baseUrl: "", fetch });
+  const options = issueQueryOptions(api, ws, issue.id);
+  const pending = client.fetchQuery(options);
+
+  applyRealtimeEvent(client, ws, event(type, payload));
+
+  expect(client.getQueryState(options.queryKey)).toMatchObject({ isInvalidated: true, fetchStatus: "fetching" });
+  expect(fetch).toHaveBeenCalledOnce();
+  response.resolve(Response.json(issue));
+  await expect(pending).resolves.toEqual(IssueDetailSchema.parse(issue));
+  expect(fetch).toHaveBeenCalledOnce();
+});
+
+test("issue_positions:changed restarts an observed detail's first read", async () => {
+  const stale = deferred<Response>();
+  const newest = { ...issue, position: 10 };
+  const fetch = vi.fn<typeof globalThis.fetch>().mockReturnValueOnce(stale.promise)
+    .mockResolvedValueOnce(Response.json(newest));
+  const api = createApiClient({ baseUrl: "", fetch });
+  const observer = new QueryObserver(client, issueQueryOptions(api, ws, issue.id));
+  const stop = observer.subscribe(() => {});
+  try {
+    applyRealtimeEvent(client, ws, event("issue_positions:changed", { status_key: "todo" }));
+    stale.resolve(Response.json(issue));
+    await vi.waitFor(() => expect(observer.getCurrentResult().data).toEqual(IssueDetailSchema.parse(newest)));
+    expect(fetch).toHaveBeenCalledTimes(2);
+  } finally {
+    stop();
+  }
+});
+
+test.each([
+  ["issue:deleted", issue.id, key.detail],
+  ["project:deleted", project.id, key.project],
+] as const)("%s supersedes a pending imperative read of the deleted detail", async (type, id, target) => {
+  const stale = deferred<string>();
+  const missing = new Error("Not found");
+  const queryFn = vi.fn().mockReturnValueOnce(stale.promise).mockRejectedValueOnce(missing);
+  const pending = client.fetchQuery({ queryKey: target(), queryFn });
+  applyRealtimeEvent(client, ws, event(type, { id }));
+  stale.resolve("old");
+  await expect(pending).rejects.toBe(missing);
+  expect(queryFn).toHaveBeenCalledTimes(2);
+});
 
 test("reconnect refreshes the workspace during a move and drains issue lists into a fresh read", async () => {
   const moveResponse = deferred<Response>();

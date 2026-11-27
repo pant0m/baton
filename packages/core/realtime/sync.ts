@@ -8,6 +8,7 @@ import { workKeys, workPrefixes } from "../workspace/work-keys";
 import type { RealtimeEvent } from "./socket";
 
 const deleteSchema = z.object({ id: z.string() });
+const issueChangeSchema = deleteSchema.extend({ identifier: z.string().optional().catch(undefined) });
 const issueRefSchema = z.object({ issue_id: z.string() });
 const commentDeleteSchema = issueRefSchema.extend({ id: z.string(), placeholder: z.boolean() });
 const projectRefSchema = z.object({ project_id: z.string() });
@@ -15,17 +16,23 @@ const positionChangeSchema = z.object({ status_key: z.string() });
 
 export function applyRealtimeEvents(client: QueryClient, wsId: string, events: readonly RealtimeEvent[]): void {
   const byKey = new Map<string, QueryFilters>();
-  const detailIds = new Set<string>();
+  const detailRefs = new Map<string, string | undefined>();
   const positionStatuses = new Set<string>();
+  const broad: QueryFilters[] = [];
   let allLists = false;
 
   const include = (queryKey: QueryKey, exact = true) => {
     byKey.set(hashKey([queryKey, exact]), { queryKey, exact });
   };
+  const includeIssueDetail = (id: string, identifier?: string) => {
+    detailRefs.set(id, identifier ?? detailRefs.get(id));
+  };
   const includeIssueFamilies = () => {
-    include(workPrefixes.issue(wsId), false);
-    include(workPrefixes.issueChildren(wsId), false);
-    include(workPrefixes.activities(wsId), false);
+    if (broad.length === 0) broad.push(
+      { queryKey: workPrefixes.issue(wsId) },
+      { queryKey: workPrefixes.issueChildren(wsId) },
+      { queryKey: workPrefixes.activities(wsId) },
+    );
   };
   const includeProjects = () => {
     include(workKeys.projects(wsId));
@@ -35,6 +42,13 @@ export function applyRealtimeEvents(client: QueryClient, wsId: string, events: r
     include(workKeys.workflows(wsId));
     include(workPrefixes.workflows(wsId), false);
   };
+  const removeIdleDetail = (filter: QueryFilters) => {
+    // Keep pending imperative reads so their callers receive the replacement result.
+    removeUnobservedQueries(client, {
+      ...filter,
+      predicate: query => query.state.fetchStatus === "idle" && (filter.predicate?.(query) ?? true),
+    });
+  };
 
   for (const { type, payload, workspace_id } of events) {
     if (workspace_id !== wsId) continue;
@@ -42,11 +56,12 @@ export function applyRealtimeEvents(client: QueryClient, wsId: string, events: r
       case "issue:created":
       case "issue:updated":
       case "issue:deleted": {
-        if (type === "issue:deleted") {
-          const parsed = deleteSchema.safeParse(payload);
-          if (parsed.success) {
-            const { id } = parsed.data;
-            removeUnobservedQueries(client, issueDetailFilter(client, wsId, id));
+        const parsed = issueChangeSchema.safeParse(payload);
+        if (parsed.success) {
+          const { id, identifier } = parsed.data;
+          includeIssueDetail(id, type === "issue:deleted" ? undefined : identifier);
+          if (type === "issue:deleted") {
+            removeIdleDetail(issueDetailFilter(client, wsId, id));
             include(workKeys.comments(wsId, id));
             include(workKeys.issueAttachments(wsId, id));
           }
@@ -89,7 +104,7 @@ export function applyRealtimeEvents(client: QueryClient, wsId: string, events: r
         const parsed = issueRefSchema.safeParse(payload);
         if (parsed.success) {
           const issueId = parsed.data.issue_id;
-          detailIds.add(issueId);
+          includeIssueDetail(issueId);
           include(workKeys.issueAttachments(wsId, issueId));
           include(workKeys.comments(wsId, issueId));
         } else {
@@ -112,7 +127,7 @@ export function applyRealtimeEvents(client: QueryClient, wsId: string, events: r
         const parsed = deleteSchema.safeParse(payload);
         if (parsed.success) {
           const detail = workKeys.project(wsId, parsed.data.id);
-          removeUnobservedQueries(client, { queryKey: detail, exact: true });
+          removeIdleDetail({ queryKey: detail, exact: true });
           include(detail);
         } else include(workPrefixes.projects(wsId), false);
         includeIssueFamilies();
@@ -142,7 +157,8 @@ export function applyRealtimeEvents(client: QueryClient, wsId: string, events: r
     }
   }
 
-  const filters = [...byKey.values(), ...Array.from(detailIds, id => issueDetailFilter(client, wsId, id))];
+  const targeted = [...byKey.values(), ...Array.from(detailRefs, ([id, identifier]) =>
+    issueDetailFilter(client, wsId, id, identifier))];
   if (allLists || positionStatuses.size > 0) {
     const lists: QueryFilters = {
       queryKey: workPrefixes.issues(wsId),
@@ -151,12 +167,15 @@ export function applyRealtimeEvents(client: QueryClient, wsId: string, events: r
         return !statuses?.length || statuses.some(status => positionStatuses.has(status));
       },
     };
-    if (!deferIssueListInvalidation(client, wsId, lists)) filters.push(lists);
+    if (!deferIssueListInvalidation(client, wsId, lists)) targeted.push(lists);
   }
+  const filters = [...targeted, ...broad];
   if (filters.length > 0) {
     void invalidateWithFreshRead(client, {
       queryKey: ["ws", wsId],
       predicate: query => filters.some(filter => matchQuery(filter, query)),
+    }, {
+      shouldRestart: query => query.getObserversCount() > 0 || targeted.some(filter => matchQuery(filter, query)),
     });
   }
 }
