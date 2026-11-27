@@ -69,23 +69,18 @@ export const RuntimeModelSchema = z.object({
   provider: z.string().default(""),
   model_id: z.string().default(""),
   name: z.string().default(""),
-  reasoning: z.boolean().default(false),
-  context_window: z.number().int().nonnegative().optional(),
-  max_tokens: z.number().int().nonnegative().optional(),
-}).transform(({ model_id, context_window, max_tokens, ...model }) => ({
-  ...model,
-  modelId: model_id,
-  ...(context_window !== undefined && { contextWindow: context_window }),
-  ...(max_tokens !== undefined && { maxTokens: max_tokens }),
-}));
+}).transform(({ model_id, ...model }) => ({ ...model, modelId: model_id }));
 
+// An empty defaultModel means the runtime did not report which model it falls back to.
 export const RuntimeModelListSchema = z.object({
-  default_model: z.string().optional(),
+  default_model: z.string().default(""),
   models: z.array(RuntimeModelSchema).nullable().transform(models => models ?? []),
-}).transform(({ default_model, models }) => ({
-  ...(default_model ? { defaultModel: default_model } : {}),
-  models,
-}));
+}).transform(({ default_model, models }) => ({ defaultModel: default_model, models }));
+
+export interface ListRuntimeModelsInput {
+  /** Bypass the server's model cache and probe the runtime now. */
+  refresh?: boolean;
+}
 
 export type Runtime = z.infer<typeof RuntimeSchema>;
 export type RuntimeList = z.infer<typeof RuntimeListSchema>;

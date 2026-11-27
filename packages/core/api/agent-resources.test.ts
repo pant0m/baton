@@ -1,6 +1,7 @@
 import { expect, test, vi } from "vitest";
 import {
-  AgentSchema, BrowseDirsResponseSchema, GenerateAgentDraftSchema, LocalSkillScanSchema, MCPServerSchema, RuntimeSchema,
+  AgentSchema, BrowseDirsResponseSchema, GenerateAgentDraftSchema, LocalSkillScanSchema, MCPServerSchema, RuntimeModelListSchema,
+  RuntimeSchema,
   SkillImportResultSchema, SkillSummarySchema, createApiClient, type ApiClient,
 } from "../index";
 
@@ -25,6 +26,10 @@ const directoryView = {
 };
 const candidate = { candidate_id: "opaque", name: "review", description: "", file_count: 2, total_bytes: 91 };
 const candidateView = { candidateId: "opaque", name: "review", description: "", fileCount: 2, totalBytes: 91 };
+const model = { id: "auto/flash", provider: "auto", model_id: "flash", name: "Flash", reasoning: true, context_window: 1000 };
+const modelView = { id: "auto/flash", provider: "auto", modelId: "flash", name: "Flash" };
+const models = { default_model: "auto/flash", models: [model] };
+const modelsView = { defaultModel: "auto/flash", models: [modelView] };
 const agent = {
   id: "agent", workspace_id: "ws", runtime_id: null, name: "Review", description: "", instructions: "Review",
   model: "", thinking_level: "xhigh", env_var_keys: ["TOKEN"], custom_args: [], max_concurrency: 1,
@@ -82,6 +87,10 @@ test.each<Endpoint>([
   [api => api.browseRuntimeDirs("r", "/dir"), "POST", "/runtimes/r/browse-dirs", { path: "/dir" }, directory, directoryView],
   [api => api.listRuntimeLocalSkills("r"), "GET", "/runtimes/r/local-skills", undefined,
     { skills: [candidate] }, { skills: [candidateView] }],
+  [api => api.listRuntimeModels("a/b"), "GET", "/runtimes/a%2Fb/models", undefined, models, modelsView],
+  [api => api.listRuntimeModels("r", { refresh: false }), "GET", "/runtimes/r/models", undefined, models, modelsView],
+  [api => api.listRuntimeModels("r", { refresh: true }, { workspaceId: "ws" }), "GET", "/runtimes/r/models?refresh=true",
+    undefined, models, modelsView],
   [api => api.listAgents(), "GET", "/agents", undefined, { agents: [agent] }, { agents: [agentView] }],
   [api => api.listAgents({ includeArchived: false }), "GET", "/agents?include_archived=false", undefined, { agents: [] }, { agents: [] }],
   [api => api.listAgents({ includeArchived: true }), "GET", "/agents?include_archived=true", undefined, { agents: [] }, { agents: [] }],
@@ -206,6 +215,9 @@ test("normalizes enum and optional values while discarding write-only data", () 
     .toEqual({ ...runtimeView, cliKind: "another-adapter" });
   expect(BrowseDirsResponseSchema.parse({ ...directory, entries: null })).toEqual({ ...directoryView, entries: [] });
   expect(LocalSkillScanSchema.parse({ skills: null })).toEqual({ skills: [] });
+  expect(RuntimeModelListSchema.parse({ models: null })).toEqual({ defaultModel: "", models: [] });
+  expect(RuntimeModelListSchema.parse({ models: [{ id: "custom" }] }))
+    .toEqual({ defaultModel: "", models: [{ id: "custom", provider: "", modelId: "", name: "" }] });
   expect(GenerateAgentDraftSchema.parse({ ...draft, suggested_skill_ids: null }))
     .toEqual({ ...draftView, suggestedSkillIds: [] });
 });
@@ -213,6 +225,8 @@ test("normalizes enum and optional values while discarding write-only data", () 
 test.each([
   [api => api.browseRuntimeDirs("r"), { ...directory, entries: undefined }],
   [api => api.listRuntimeLocalSkills("r"), { candidates: [] }],
+  [api => api.listRuntimeModels("r"), { models: [{ name: "No id" }] }],
+  [api => api.listRuntimeModels("r"), { default_model: "m" }],
   [api => api.generateAgentDraft({ runtimeId: "r", prompt: "Review" }), { ...draft, suggested_skill_ids: undefined }],
   ...["created", "renamed", "overwritten", "skipped", "future"].map(action =>
     [(api: ApiClient) => api.importSkillGitHub({ url: summary.source_url }), { action }] as const),

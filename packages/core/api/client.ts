@@ -31,7 +31,7 @@ import {
 } from "../mcp/schema";
 import {
   RuntimeListSchema, BrowseDirsResponseSchema, LocalSkillScanSchema, RuntimeModelListSchema,
-  type RuntimeList, type BrowseDirsResponse, type LocalSkillScan, type RuntimeModelList,
+  type RuntimeList, type BrowseDirsResponse, type LocalSkillScan, type RuntimeModelList, type ListRuntimeModelsInput,
 } from "../runtimes/schema";
 import {
   SkillListSchema, SkillDetailSchema, SkillFileSchema, SkillImportResultSchema, AgentSkillListSchema,
@@ -145,7 +145,7 @@ export interface ApiClient {
   getRunUsage(id: string, scope?: RunReadOptions): Promise<RunUsageList>;
   browseRuntimeDirs(runtimeId: string, path?: string): Promise<BrowseDirsResponse>;
   listRuntimeLocalSkills(runtimeId: string): Promise<LocalSkillScan>;
-  listRuntimeModels(runtimeId: string): Promise<RuntimeModelList>;
+  listRuntimeModels(runtimeId: string, input?: ListRuntimeModelsInput, scope?: RunReadOptions): Promise<RuntimeModelList>;
   listAgents(input?: ListAgentsInput): Promise<AgentList>;
   getAgent(id: string): Promise<Agent>;
   createAgent(input: CreateAgentInput): Promise<Agent>;
@@ -563,8 +563,9 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
     listRuntimeLocalSkills(runtimeId) {
       return request(() => `${runtimePath(runtimeId)}/local-skills`, {}, data => LocalSkillScanSchema.parse(data));
     },
-    listRuntimeModels(runtimeId) {
-      return request(() => `${runtimePath(runtimeId)}/models`, {}, data => RuntimeModelListSchema.parse(data));
+    listRuntimeModels(runtimeId, { refresh } = {}, scope = {}) {
+      return request(() => withQuery(`${runtimePath(runtimeId)}/models`, { refresh: refresh || undefined }), scope,
+        data => RuntimeModelListSchema.parse(data));
     },
     listAgents({ includeArchived } = {}) {
       return request(includeArchived === undefined ? agentsPath : `${agentsPath}?include_archived=${includeArchived}`, {},

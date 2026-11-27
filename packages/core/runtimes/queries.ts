@@ -10,6 +10,14 @@ export function localSkillsQueryOptions(api: ApiClient, wsId: string, runtimeId:
   return queryOptions({ queryKey: workKeys.localSkills(wsId, runtimeId), queryFn: () => api.listRuntimeLocalSkills(runtimeId) });
 }
 
+// Listing models may probe the runtime's CLI, so every consumer shares one policy: reuse a result for a minute
+// and never retry automatically (a 502/504 retry would run the slow probe again). The abort signal is left
+// unused on purpose: switching runtime or closing the form lets an in-flight probe finish and land in the cache.
 export function runtimeModelsQueryOptions(api: ApiClient, wsId: string, runtimeId: string) {
-  return queryOptions({ queryKey: workKeys.runtimeModels(wsId, runtimeId), queryFn: () => api.listRuntimeModels(runtimeId) });
+  return queryOptions({
+    queryKey: workKeys.runtimeModels(wsId, runtimeId),
+    queryFn: () => api.listRuntimeModels(runtimeId, {}, { workspaceId: wsId }),
+    staleTime: 60_000,
+    retry: false,
+  });
 }

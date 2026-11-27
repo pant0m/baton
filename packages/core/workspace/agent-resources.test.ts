@@ -2,13 +2,14 @@ import { MutationObserver, QueryClient, QueryObserver, type FetchQueryOptions, t
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import {
   agentMCPServersQueryOptions, agentPrivateMCPServersQueryOptions, agentQueryOptions, agentSkillsQueryOptions,
-  agentsQueryOptions, createApiClient, localSkillsQueryOptions, mcpServersQueryOptions, paths, runtimesQueryOptions,
+  agentsQueryOptions, createApiClient, localSkillsQueryOptions, mcpServersQueryOptions, paths, runtimeModelsQueryOptions,
+  runtimesQueryOptions,
   skillQueryOptions, skillsQueryOptions,
   useArchiveAgentMutation, useBindAgentMCPMutation, useBindAgentSkillMutation, useCreateAgentMutation,
   useCreateAgentPrivateMCPMutation, useCreateMCPServerMutation, useCreateSkillMutation, useDeleteAgentPrivateMCPMutation,
   useDeleteMCPServerMutation, useDeleteSkillFileMutation, useDeleteSkillMutation, useGenerateAgentDraftMutation,
   useImportSkillGitHubMutation, useImportSkillRuntimeMutation, useImportSkillUploadMutation, useRefreshSkillMutation,
-  useRestoreAgentMutation, useUnbindAgentMCPMutation, useUnbindAgentSkillMutation, useUpdateAgentMutation,
+  useRefreshRuntimeModelsMutation, useRestoreAgentMutation, useUnbindAgentMCPMutation, useUnbindAgentSkillMutation, useUpdateAgentMutation,
   useUpdateAgentPrivateMCPMutation, useUpdateMCPServerMutation, useUpdateSkillMutation, useUpsertSkillFileMutation,
   workKeys, type ApiClient,
 } from "../index";
@@ -57,6 +58,7 @@ test("query options pair workspace-scoped keys with the corresponding API reques
   const fetch = vi.fn<typeof globalThis.fetch>().mockImplementation(async url => {
     switch (url) {
       case "/api/runtimes": return Response.json({ runtimes: [] });
+      case "/api/runtimes/r/models": return Response.json({ models: [] });
       case "/api/runtimes/r/local-skills":
       case "/api/skills":
       case "/api/agents/a/skills": return Response.json({ skills: [] });
@@ -75,6 +77,7 @@ test("query options pair workspace-scoped keys with the corresponding API reques
   }
   const listKeys = await Promise.all([
     fetchKey(runtimesQueryOptions(api, ws)), fetchKey(localSkillsQueryOptions(api, ws, "r")),
+    fetchKey(runtimeModelsQueryOptions(api, ws, "r")),
     fetchKey(agentsQueryOptions(api, ws)), fetchKey(agentsQueryOptions(api, ws, { includeArchived: true })),
     fetchKey(skillsQueryOptions(api, ws)), fetchKey(agentSkillsQueryOptions(api, ws, agentId)),
     fetchKey(mcpServersQueryOptions(api, ws)), fetchKey(agentMCPServersQueryOptions(api, ws, agentId)),
@@ -85,14 +88,44 @@ test("query options pair workspace-scoped keys with the corresponding API reques
   await expect(client.fetchQuery(agentOptions)).rejects.toMatchObject({ code: "not_found" });
   await expect(client.fetchQuery(skillOptions)).rejects.toMatchObject({ code: "not_found" });
   expect(fetch.mock.calls.map(([path]) => path)).toEqual([
-    "/api/runtimes", "/api/runtimes/r/local-skills", "/api/agents", "/api/agents?include_archived=true",
+    "/api/runtimes", "/api/runtimes/r/local-skills", "/api/runtimes/r/models", "/api/agents", "/api/agents?include_archived=true",
     "/api/skills", "/api/agents/a/skills", "/api/mcp-servers", "/api/agents/a/mcp-servers",
     "/api/agents/a/private-mcp-servers", "/api/agents/a", "/api/skills/s",
   ]);
   expect([...listKeys, agentOptions.queryKey, skillOptions.queryKey]).toEqual([
-    workKeys.runtimes(ws), workKeys.localSkills(ws, "r"), agentList, archivedList,
+    workKeys.runtimes(ws), workKeys.localSkills(ws, "r"), workKeys.runtimeModels(ws, "r"), agentList, archivedList,
     skillList, agentSkills, mcpList, agentMCP, privateMCP, agentDetail, skillDetail,
   ]);
+});
+
+test("runtime models share the probe policy and a forced refresh replaces an in-flight read on the same key", async () => {
+  const otherModelsKey = workKeys.runtimeModels(ws, other);
+  client.setQueryData(otherModelsKey, "before");
+  let finishInitial!: (response: Response) => void;
+  const initial = new Promise<Response>(resolve => { finishInitial = resolve; });
+  const requests: Array<[string, string | null]> = [];
+  const fetch = vi.fn<typeof globalThis.fetch>().mockImplementation(async (url, init) => {
+    requests.push([String(url), new Headers(init?.headers).get("X-Workspace-ID")]);
+    return requests.length === 1 ? initial : Response.json({ default_model: "fresh", models: [{ id: "fresh" }] });
+  });
+  const api = createApiClient({ baseUrl: "", fetch, getWorkspaceId: () => other });
+  const options = runtimeModelsQueryOptions(api, ws, "r");
+  expect(options).toMatchObject({ staleTime: 60_000, retry: false });
+  const observer = new QueryObserver(client, options);
+  const unsubscribe = observer.subscribe(() => {});
+  try {
+    await vi.waitFor(() => expect(requests).toHaveLength(1));
+    await useRefreshRuntimeModelsMutation(api, ws).mutateAsync("r");
+    finishInitial(Response.json({ models: [{ id: "stale" }] }));
+    await new Promise(resolve => setTimeout(resolve, 20));
+    expect(observer.getCurrentResult().data)
+      .toEqual({ defaultModel: "fresh", models: [{ id: "fresh", provider: "", modelId: "", name: "" }] });
+    expect(requests).toEqual([["/api/runtimes/r/models", ws], ["/api/runtimes/r/models?refresh=true", ws]]);
+    expect(client.getQueryData(otherModelsKey)).toBe("before");
+  } finally {
+    finishInitial(Response.json({ models: [] }));
+    unsubscribe();
+  }
 });
 
 test("domain routes encode IDs and use the workspace slug", () => {
