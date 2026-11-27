@@ -137,3 +137,14 @@ func TestMCPEndpointsRolesAndWriteOnlyFields(t *testing.T) {
 	list(assignmentPath, "mcp_servers", assignmentFields, 0)
 	list(privatePath, "private_mcp_servers", privateFields, 0)
 }
+
+func TestMCPArgumentNull(t *testing.T) {
+	f := newProjectFixture(t)
+	path := "/api/mcp-servers"
+	resp, body := workspaceResourceRequest(t, f.client, f.server, f.ws, f.csrf, "POST", path,
+		`{"name":"tool","transport":"stdio","command":"tool","args":[null]}`)
+	assertStatusError(t, resp, body, 400, "validation", "args")
+	resp, body = workspaceResourceRequest(t, f.client, f.server, f.ws, f.csrf, "POST", path,
+		`{"name":"tool","transport":"stdio","command":"tool","args":[""]}`)
+	projectFields(t, resp, body, 201)
+}

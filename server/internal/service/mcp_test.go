@@ -70,7 +70,7 @@ func TestMCPPatchAndEnabledSnapshotLayers(t *testing.T) {
 		t.Fatalf("updated workspace projection = %+v, %v", updated, err)
 	}
 	_, err = mcp.UpdatePrivate(ctx, f.ws, agent.ID, private.ID, service.PrivateMCPInput{MCPInput: service.MCPInput{
-		Headers: map[string]*string{"X-Remove": nil, "Authorization": new("new")},
+		Headers: map[string]*string{"x-remove": nil, "authorization": new("new")},
 	}})
 	if err != nil {
 		t.Fatal(err)
@@ -91,7 +91,7 @@ func TestMCPPatchAndEnabledSnapshotLayers(t *testing.T) {
 		t.Fatal("workspace snapshot lost an omitted field or applied an incorrect environment patch")
 	}
 	if server := personal[0]; server.Name != "review_tools" || server.URL != "https://example.test/private" ||
-		!maps.Equal(server.Headers, map[string]string{"X-Keep": "keep", "Authorization": "new"}) {
+		!maps.Equal(server.Headers, map[string]string{"X-Keep": "keep", "authorization": "new"}) {
 		t.Fatal("private snapshot lost the URL or applied an incorrect header patch")
 	}
 
@@ -153,6 +153,7 @@ func TestMCPTransportValidation(t *testing.T) {
 		{"HTTP with whitespace", "url", func(in *service.MCPInput) {
 			in.Transport, in.Command, in.URL = new("http"), nil, new("https://example.test/a b")
 		}},
+		{"ambiguous header keys", "headers", func(in *service.MCPInput) { in.Headers = map[string]*string{"X-Key": nil, "x-key": new("value")} }},
 		{"invalid header key", "headers", func(in *service.MCPInput) { in.Headers = map[string]*string{"Bad:Key": new("value")} }},
 		{"header line break", "headers", func(in *service.MCPInput) { in.Headers = map[string]*string{"X-Header": new("a\r\nb")} }},
 	} {

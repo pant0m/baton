@@ -57,6 +57,19 @@ func (h *Handler) readMCPJSON(w http.ResponseWriter, r *http.Request, dst any) b
 		invalid()
 		return false
 	}
+	var arguments struct {
+		Args []*string `json:"args"`
+	}
+	if err := json.Unmarshal(raw, &arguments); err != nil {
+		invalid()
+		return false
+	}
+	for _, arg := range arguments.Args {
+		if arg == nil {
+			writeValidationError(w, "args", "arguments must be strings")
+			return false
+		}
+	}
 	return true
 }
 

@@ -171,9 +171,35 @@ func TestRuntimeRegistrationSharesMachineGeneration(t *testing.T) {
 	in.BootID = uuid.New()
 	in.ExpectedGeneration = new(int64(2))
 	allKinds := in.Runtimes
+	var omitted uuid.UUID
+	for _, row := range mustRuntimeList(t, s, f.ws) {
+		if row.CLIKind == "third" {
+			omitted = row.ID
+		}
+	}
+	var notified bool
+	s.OnGenerationReplaced = func(_ context.Context, _ uuid.UUID, id uuid.UUID, generation int64) {
+		if id == omitted && generation == 3 {
+			notified = true
+		}
+	}
 	in.Runtimes = allKinds[:2]
 	register(3)
+	for _, row := range mustRuntimeList(t, s, f.ws) {
+		if row.ID == omitted && (row.Online || row.Generation != 3 || row.BootID != in.BootID || row.LastHeartbeatAt.Unix() != 0 || !notified) {
+			t.Fatalf("omitted runtime was not fenced: %+v, notified=%v", row, notified)
+		}
+	}
 	in.Runtimes = allKinds
 	in.ExpectedGeneration = nil
 	register(3)
+}
+
+func mustRuntimeList(t *testing.T, s *service.RuntimeService, ws uuid.UUID) []service.Runtime {
+	t.Helper()
+	rows, err := s.List(t.Context(), ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return rows
 }

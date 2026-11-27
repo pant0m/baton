@@ -117,7 +117,7 @@ func (s *RuntimeService) Register(ctx context.Context, wsID, ownerUserID uuid.UU
 	digest := sha256.Sum256([]byte(in.DaemonSecret))
 	hash := hex.EncodeToString(digest[:])
 	result := RegisterRuntimesResult{Runtimes: make([]Runtime, 0, len(in.Runtimes))}
-	var replaced []Runtime
+	var replaced, omitted []Runtime
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
 		// The workspace lock also serializes first registrations when no machine rows exist yet.
@@ -144,7 +144,7 @@ func (s *RuntimeService) Register(ctx context.Context, wsID, ownerUserID uuid.UU
 			}
 			generation = 1
 		} else {
-			// A kind omitted from a later registration can still carry an older boot.
+			// Use the latest generation to recognize the current machine boot.
 			for _, row := range rows {
 				if row.Generation == maxGen && row.BootID != in.BootID {
 					if in.ExpectedGeneration == nil || *in.ExpectedGeneration != maxGen {
@@ -162,6 +162,7 @@ func (s *RuntimeService) Register(ctx context.Context, wsID, ownerUserID uuid.UU
 				concurrency = *entry.MaxConcurrency
 			}
 			before, exists := byKind[entry.CLIKind]
+			delete(byKind, entry.CLIKind)
 			var row db.Runtime
 			if !exists {
 				row, err = q.CreateRuntime(ctx, db.CreateRuntimeParams{
@@ -184,12 +185,30 @@ func (s *RuntimeService) Register(ctx context.Context, wsID, ownerUserID uuid.UU
 				replaced = append(replaced, runtime)
 			}
 		}
+		if generation > maxGen {
+			for _, before := range rows {
+				if _, missing := byKind[before.CliKind]; !missing {
+					continue
+				}
+				row, err := q.UpdateRuntimeRegistration(ctx, db.UpdateRuntimeRegistrationParams{
+					WorkspaceID: wsID, ID: before.ID, MachineName: name, CliVersion: before.CliVersion,
+					MaxConcurrency: before.MaxConcurrency, BootID: in.BootID, Generation: generation,
+					LastHeartbeatAt: time.Unix(0, 0).UTC(),
+				})
+				if err != nil {
+					return fmt.Errorf("fence omitted runtime: %w", err)
+				}
+				runtime := runtimeResponse(row, now)
+				omitted = append(omitted, runtime)
+				replaced = append(replaced, runtime)
+			}
+		}
 		return nil
 	})
 	if err != nil {
 		return RegisterRuntimesResult{}, err
 	}
-	for _, row := range result.Runtimes {
+	for _, row := range append(result.Runtimes, omitted...) {
 		s.publish(wsID, Actor{Type: "member", ID: ownerUserID}, EventRuntimeChanged, row.ID)
 	}
 	if s.OnGenerationReplaced != nil {

@@ -121,9 +121,25 @@ func mergeMCPValues(values map[string]string, patch map[string]*string, field st
 	if values == nil {
 		values = make(map[string]string)
 	}
+	var headerKeys map[string]bool
+	if field == "headers" {
+		headerKeys = make(map[string]bool, len(patch))
+	}
 	for key, value := range patch {
 		if !keyPattern.MatchString(key) {
 			return nil, ErrValidation{Field: field, Message: "invalid key"}
+		}
+		if headerKeys != nil {
+			normalized := strings.ToLower(key)
+			if headerKeys[normalized] {
+				return nil, ErrValidation{Field: field, Message: "duplicate HTTP header name"}
+			}
+			headerKeys[normalized] = true
+			for existing := range values {
+				if strings.EqualFold(key, existing) {
+					delete(values, existing)
+				}
+			}
 		}
 		if value == nil {
 			delete(values, key)
