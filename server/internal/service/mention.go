@@ -21,9 +21,15 @@ type Mention struct {
 // It skips fenced code blocks, including quoted fences that end when quote
 // depth drops. A closer permits only trailing spaces and tabs. A backtick
 // opener requires an info string without backticks. Matching backtick runs
-// form inline code spans within a paragraph, where only empty or space/tab
-// lines break the paragraph. Image openers and escaped brackets cannot serve
-// as link delimiters. Outside code, HTML comments end at the first --> or EOF.
+// form inline code spans within a paragraph. Image openers and escaped brackets
+// cannot serve as link delimiters.
+//
+// Outside fences, <!-- after optional blockquote prefixes and up to three
+// spaces starts an HTML block and interrupts the paragraph. The block includes
+// the entire line containing the first -->. Without a closer, it ends before
+// quote depth drops or at EOF. Within a paragraph, an unescaped <!-- starts
+// an inline comment only if --> follows in that paragraph and the opener is
+// outside a code span.
 //
 // It does not recognize indented code blocks, list-item fence structure, other HTML,
 // image alt text, link titles or destinations, autolinks, reference definitions,
@@ -40,13 +46,18 @@ func ParseMentions(body string) []Mention {
 	seen := make(map[Mention]struct{})
 	var fence, fenceDepth int
 	var marker byte
+	commentDepth := -1
 	paragraph := 0
 	for start := 0; start < len(body); {
 		end, next := mentionLineEnd(body, start)
 		line := body[start:end]
-		depth, char, run, tail := mentionFence(line)
+		depth, content := mentionBlockPrefix(line)
+		char, run, tail := mentionFence(content)
 		if fence > 0 && depth < fenceDepth {
 			fence = 0
+		}
+		if commentDepth >= 0 && depth < commentDepth {
+			commentDepth = -1
 		}
 		switch {
 		case fence > 0:
@@ -54,27 +65,24 @@ func ParseMentions(body string) []Mention {
 				fence = 0
 			}
 			paragraph = next
+		case commentDepth >= 0, strings.HasPrefix(content, "<!--"):
+			if commentDepth < 0 {
+				mentions = scanMentionParagraph(body[paragraph:start], mentions, seen)
+				commentDepth = depth
+			}
+			if strings.Contains(content, "-->") {
+				commentDepth = -1
+			}
+			paragraph = next
 		case run >= 3 && (char != '`' || strings.IndexByte(tail, '`') < 0),
 			strings.Trim(line, " \t") == "":
-			var unclosedComment bool
-			mentions, unclosedComment = scanMentionParagraph(body[paragraph:start], mentions, seen)
-			if unclosedComment {
-				// Blank lines and fence markers inside comments have no effect.
-				close := strings.Index(body[start:], "-->")
-				if close < 0 {
-					return mentions
-				}
-				paragraph = start + close + len("-->")
-				_, start = mentionLineEnd(body, paragraph)
-				continue
-			}
+			mentions = scanMentionParagraph(body[paragraph:start], mentions, seen)
 			fence, fenceDepth, marker = run, depth, char
 			paragraph = next
 		}
 		start = next
 	}
-	mentions, _ = scanMentionParagraph(body[paragraph:], mentions, seen)
-	return mentions
+	return scanMentionParagraph(body[paragraph:], mentions, seen)
 }
 
 func mentionLineEnd(body string, start int) (int, int) {
@@ -92,8 +100,8 @@ func mentionLineEnd(body string, start int) (int, int) {
 	return end, next
 }
 
-// Fence recognition also accepts block quote prefixes for quoted code blocks.
-func mentionFence(line string) (depth int, marker byte, run int, tail string) {
+// Fences and HTML comment blocks use the same quote prefixes and indentation.
+func mentionBlockPrefix(line string) (depth int, content string) {
 	for {
 		spaces := 0
 		for spaces < 3 && spaces < len(line) && line[spaces] == ' ' {
@@ -109,16 +117,20 @@ func mentionFence(line string) (depth int, marker byte, run int, tail string) {
 			line = line[1:]
 		}
 	}
+	return depth, line
+}
+
+func mentionFence(line string) (marker byte, run int, tail string) {
 	if len(line) > 0 && (line[0] == '`' || line[0] == '~') {
 		marker = line[0]
 		for run < len(line) && line[run] == marker {
 			run++
 		}
 	}
-	return depth, marker, run, line[run:]
+	return marker, run, line[run:]
 }
 
-func scanMentionParagraph(body string, mentions []Mention, seen map[Mention]struct{}) ([]Mention, bool) {
+func scanMentionParagraph(body string, mentions []Mention, seen map[Mention]struct{}) []Mention {
 	// Index the next compatible closer for each run so unmatched runs
 	// never have to search ahead through the paragraph.
 	last := make(map[int]int)
@@ -143,13 +155,15 @@ func scanMentionParagraph(body string, mentions []Mention, seen map[Mention]stru
 	label := false
 	escaped := false
 	imageOpener := false
+	noCommentClose := false
 	for i := 0; i < len(body); i++ {
 		switch body[i] {
 		case '<':
-			if strings.HasPrefix(body[i:], "<!--") {
+			if !escaped && !noCommentClose && strings.HasPrefix(body[i:], "<!--") {
 				close := strings.Index(body[i+len("<!--"):], "-->")
 				if close < 0 {
-					return mentions, true
+					noCommentClose = true
+					break
 				}
 				end := i + len("<!--") + close + len("-->")
 				if label && strings.ContainsAny(body[i:end], "\r\n") {
@@ -187,7 +201,7 @@ func scanMentionParagraph(body string, mentions []Mention, seen map[Mention]stru
 		imageOpener = !escaped && body[i] == '!'
 		escaped = !escaped && body[i] == '\\'
 	}
-	return mentions, false
+	return mentions
 }
 
 func inlineMention(suffix string) (Mention, bool) {

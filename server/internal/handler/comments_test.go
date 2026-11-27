@@ -225,7 +225,7 @@ func TestHTMLCommentMentionsAreIgnoredOnWrite(t *testing.T) {
 	target := uuid.New()
 	hidden := fmt.Sprintf("<!-- [@Agent](mention://agent/%s)\n\n[@Member](mention://member/%s) -->", target, target)
 	visible := fmt.Sprintf("[Issue](mention://issue/%s)", path[1:])
-	row := f.write(t, "POST", path+"/comments", fmt.Sprintf(`{"body":%s}`, jsonString(hidden+" "+visible)), 201)
+	row := f.write(t, "POST", path+"/comments", fmt.Sprintf(`{"body":%s}`, jsonString(hidden+"\n"+visible)), 201)
 	want := fmt.Sprintf(`[{"type":"issue","id":%q}]`, path[1:])
 	issueField(t, row, "mentions", want)
 	list := f.write(t, "GET", path+"/comments", "", 200)
