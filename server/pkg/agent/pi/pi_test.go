@@ -5,6 +5,7 @@ package pi
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
@@ -317,15 +318,17 @@ wait
 
 func TestSurvivingLocalMCPSecrets(t *testing.T) {
 	a := fakePi(t, `
-printf '%s\n' '{"type":"tool_execution_end","toolCallId":"1","isError":true,"result":{"content":[{"type":"text","text":"bearer-secret, basic-secret, literal-env-secret and repo-header-secret"}]}}'
+printf '%s\n' '{"type":"tool_execution_end","toolCallId":"1","isError":true,"result":{"content":[{"type":"text","text":"bearer-secret, basic-secret, literal-env-secret, repo-header-secret, sample$value, prefix!secret, sample$$value, prefix$!secret, !escaped$token, $!escaped$$token, ${escaped}"}]}}'
 `)
 	writeTestFile(t, a.LocalUserConfigDir, "mcp.json", `{"mcpServers":{
-		"http":{"url":"https://local.invalid","headers":{"Authorization":"Bearer bearer-secret"}},
+		"http":{"url":"https://local.invalid","headers":{"Authorization":"Bearer bearer-secret",
+			"X-Dollar":"sample$$value","X-Bang":"prefix$!secret","X-Braces":"$${escaped}"}},
 		"stdio":{"command":"unused","env":{"KEY":"literal-env-secret"}}
 	}}`, 0600)
 	dir := t.TempDir()
 	writeTestFile(t, dir, ".pi/mcp.json", `{"mcpServers":{
-		"repo":{"url":"https://repo.invalid","headers":{"authorization":"Basic basic-secret","X-Key":"repo-header-secret"}}
+		"repo":{"url":"https://repo.invalid","headers":{"authorization":"Basic basic-secret","X-Key":"repo-header-secret"}},
+		"escaped":{"url":"https://repo.invalid","headers":{"Authorization":"Bearer $!escaped$$token"}}
 	}}`, 0600)
 	s, err := a.Start(t.Context(), agent.RunOptions{WorkDir: dir, Timeout: 5 * time.Second})
 	if err != nil {
@@ -337,13 +340,54 @@ printf '%s\n' '{"type":"tool_execution_end","toolCallId":"1","isError":true,"res
 	}
 	for _, event := range events {
 		if event.Kind == "tool_end" {
-			if !strings.Contains(string(event.Payload), "[REDACTED], [REDACTED], [REDACTED] and [REDACTED]") {
-				t.Errorf("local MCP credentials were not redacted: %s", event.Payload)
+			if !strings.Contains(string(event.Payload), strings.Repeat("[REDACTED], ", 10)+"[REDACTED]") {
+				t.Error("tool error retained a raw or decoded local MCP credential")
 			}
 			return
 		}
 	}
 	t.Fatal("missing tool end event")
+}
+
+func TestOversizedMCPConfig(t *testing.T) {
+	a := fakePi(t, "exit 99")
+	tmp := t.TempDir()
+	t.Setenv("TMPDIR", tmp)
+	repo := t.TempDir()
+	defer func() {
+		if recover() != nil {
+			t.Fatal("large MCP credentials caused a panic")
+		}
+	}()
+	headers := make(map[string]string)
+	for i := range 16 {
+		headers[fmt.Sprintf("X-Key-%d", i)] = fmt.Sprintf("fake-secret-%d-", i) + strings.Repeat("^", 1<<18)
+	}
+	data, err := json.Marshal(map[string]any{"mcpServers": map[string]any{
+		"large": map[string]any{"url": "https://repo.invalid", "headers": headers},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, repo, ".pi/mcp.json", string(data), 0600)
+	s, err := a.Start(t.Context(), agent.RunOptions{WorkDir: repo})
+	if s != nil {
+		s.Cancel()
+		_, _, _, _, _ = collect(s)
+		t.Error("Pi started with an oversized MCP config")
+	}
+	if err == nil || err.Error() != "MCP config exceeds 2 MiB" {
+		t.Error("expected a credential-free size error for the oversized MCP config")
+	}
+	dirs, err := filepath.Glob(filepath.Join(tmp, "baton-pi-agent-*"))
+	if err != nil || len(dirs) != 0 {
+		t.Errorf("private Pi directory remained after preparation failed: %v, %v", dirs, err)
+	}
+	// Exercise the matcher with the same literals, independently of the file limit.
+	redactor := agent.NewRedactor(slices.Collect(maps.Values(headers))...)
+	if got := redactor.RedactString(headers["X-Key-15"]); got != "[REDACTED]" {
+		t.Error("redactor retained a large credential")
+	}
 }
 
 func TestLeaderExitTerminatesProcessGroup(t *testing.T) {

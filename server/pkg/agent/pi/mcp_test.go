@@ -37,7 +37,7 @@ func TestPrepareRunEnv(t *testing.T) {
 	local, repo := t.TempDir(), t.TempDir()
 	writeTestFile(t, local, "mcp.json", "\xEF\xBB\xBF"+`{"autoEnableCodemode":true,"mcpServers":{
 		"only-local":{"command":"local"},
-		"metadata-only":{"url":"https://metadata.example/a/../mcp/","auth":{"provider":"test"},"headers":{"X-Custom":"secret","X-Placeholder":"${KEY}","X-Command":"!keychain"},"oauth":{"clientId":"local"}},
+		"metadata-only":{"url":"https://metadata.example/a/../mcp/","auth":{"provider":"test"},"headers":{"X-Custom":"secret","X-Placeholder":"${KEY}","X-Unbraced":"$KEY","X-Command":"!keychain"},"oauth":{"clientId":"local"}},
 		"repo-winner":{"url":"https://stale.example","oauth":{"clientId":"stale"}},
 		"workspace-winner":{"command":"local","env":{"OLD":"stale"}},
 		"private-winner":{"url":"https://stale.example","oauth":{"clientId":"stale"}},
@@ -100,7 +100,7 @@ func TestPrepareRunEnv(t *testing.T) {
 	assertField("only-local", "command", `"local"`)
 	assertField("metadata-only", "auth", `{"provider":"test"}`)
 	assertField("metadata-only", "enabled", "false")
-	assertField("metadata-only", "headers", `{"X-Custom":"secret","X-Placeholder":"${KEY}","X-Command":"!keychain"}`)
+	assertField("metadata-only", "headers", `{"X-Custom":"secret","X-Placeholder":"${KEY}","X-Unbraced":"$KEY","X-Command":"!keychain"}`)
 	assertField("metadata-only", "oauth", `{"clientId":"local"}`)
 	assertField("metadata-only", "exposure", `"discoverable"`)
 	assertField("metadata-only", "toolExposure", `{"search":"direct"}`)

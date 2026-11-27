@@ -30,6 +30,39 @@ func TestRedactStreamAtEveryBoundary(t *testing.T) {
 	}
 }
 
+func TestRedactOverlappingCredentials(t *testing.T) {
+	tokenBody := "run_" + strings.Repeat("a", 40)
+	r := NewRedactor("key-", "key-long", "key-long", "\x00key", "bat_run_bbbb", tokenBody+"/secret")
+	input := "left \x00 key-long \x00key bat_run_" + strings.Repeat("b", 40) + " bat_" + tokenBody + "/secret right"
+	want := "left \x00 [REDACTED] [REDACTED] [REDACTED] [REDACTED] right"
+	if got := r.RedactString(input); got != want {
+		t.Fatalf("redaction = %q, want %q", got, want)
+	}
+	for boundary := 0; boundary <= len(input); boundary++ {
+		stream := r.Stream()
+		if got := stream.Write(input[:boundary]) + stream.Write(input[boundary:]) + stream.Flush(); got != want {
+			t.Fatalf("cut %d: %q, want %q", boundary, got, want)
+		}
+	}
+}
+
+func TestRedactContinuousOverlap(t *testing.T) {
+	token := "bat_" + strings.Repeat("a", 40)
+	r := NewRedactor("aaaabat_")
+	stream := r.Stream()
+	var got strings.Builder
+	for range 100 {
+		got.WriteString(stream.Write(token))
+		if len(stream.tail) > r.tail {
+			t.Fatal("overlapping credentials grew the stream tail")
+		}
+	}
+	got.WriteString(stream.Flush())
+	if got.String() != "[REDACTED]" {
+		t.Fatalf("unexpected redaction for overlapping credentials: %q", got.String())
+	}
+}
+
 func TestClassifyFailure(t *testing.T) {
 	for _, message := range []string{
 		"HTTP 401", "status 403", "invalid API key", "expired credentials", "billing quota",

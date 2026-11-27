@@ -32,11 +32,15 @@ func TestRedactAcrossContentBlocks(t *testing.T) {
 		`{"type":"message_update","assistantMessageEvent":{"type":"thinking_delta","contentIndex":1,"delta":"secret after"}}`,
 		`{"type":"tool_execution_update","toolCallId":"1","toolName":"demo","args":{"key":"split-secret"},"partialResult":{"content":[{"type":"text","text":"split-"}]}}`,
 		`{"type":"tool_execution_update","toolCallId":"1","toolName":"demo","partialResult":{"content":[{"type":"text","text":"secret"}]}}`,
-		`{"type":"tool_execution_end","toolCallId":"1","result":{"content":[{"type":"text","text":"before split-"},{"type":"text","text":"secret after"}]}}`,
+		`{"type":"tool_execution_end","toolCallId":"1","result":{`+
+			`"content":[{"type":"text","text":"before split-"},{"type":"text","text":"secret after"}],`+
+			`"structuredContent":{"content":[{"type":"text","text":"before split-"},{"type":"text","text":"secret after"}]},`+
+			`"details":{"nested":[{"content":[{"type":"text","text":"before split-"},{"type":"text","text":"secret after"}],"error":"split-secret"}]}}}`,
 		`{"type":"message_end","message":{"role":"assistant","stopReason":"stop","content":[{"type":"text","text":"before split-"},{"type":"thinking","thinking":"secret after"},{"type":"text","text":" before split-"},{"type":"text","text":"secret after"}]}}`,
 		`{"type":"agent_settled"}`,
 	)
-	var deltas, final, tool []string
+	var deltas, final []string
+	want := []string{"before [REDACTED]", " after"}
 	content := func(raw json.RawMessage) []string {
 		t.Helper()
 		var blocks []struct{ Text, Thinking string }
@@ -50,6 +54,7 @@ func TestRedactAcrossContentBlocks(t *testing.T) {
 		return parts
 	}
 	updates := 0
+	toolEnd := false
 	for event := range s.session.events {
 		var r struct {
 			record
@@ -59,7 +64,16 @@ func TestRedactAcrossContentBlocks(t *testing.T) {
 			Partial    bool            `json:"partial"`
 			RawPartial json.RawMessage `json:"partialResult"`
 			Result     struct {
-				Content json.RawMessage `json:"content"`
+				Content           json.RawMessage `json:"content"`
+				StructuredContent struct {
+					Content json.RawMessage `json:"content"`
+				} `json:"structuredContent"`
+				Details struct {
+					Nested []struct {
+						Content json.RawMessage `json:"content"`
+						Error   string          `json:"error"`
+					} `json:"nested"`
+				} `json:"details"`
 			} `json:"result"`
 		}
 		if err := json.Unmarshal(event.Payload, &r); err != nil {
@@ -77,13 +91,22 @@ func TestRedactAcrossContentBlocks(t *testing.T) {
 				t.Errorf("unexpected tool progress: %s", event.Payload)
 			}
 		case "tool_execution_end":
-			tool = content(r.Result.Content)
+			toolEnd = true
+			if len(r.Result.Details.Nested) != 1 || r.Result.Details.Nested[0].Error != "[REDACTED]" {
+				t.Fatal("missing or unredacted nested tool details")
+			}
+			for _, raw := range []json.RawMessage{
+				r.Result.Content, r.Result.StructuredContent.Content, r.Result.Details.Nested[0].Content,
+			} {
+				if !slices.Equal(content(raw), want) {
+					t.Error("tool content retained part of a split credential or lost surrounding text")
+				}
+			}
 		}
 	}
-	want := []string{"before [REDACTED]", " after"}
-	if updates != 2 || !slices.Equal(deltas, want) || !slices.Equal(tool, want) ||
+	if !toolEnd || updates != 2 || !slices.Equal(deltas, want) ||
 		!slices.Equal(final, append(slices.Clone(want), " before [REDACTED]", " after")) {
-		t.Fatalf("progress updates = %d, deltas = %q, final = %q, tool = %q", updates, deltas, final, tool)
+		t.Fatalf("progress updates = %d, deltas = %q, final = %q", updates, deltas, final)
 	}
 }
 

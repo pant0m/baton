@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -15,6 +16,8 @@ import (
 	"baton/server/pkg/agent"
 	"baton/server/pkg/protocol"
 )
+
+const maxMCPFileBytes = 2 << 20
 
 type mcpFields map[string]json.RawMessage
 
@@ -69,12 +72,20 @@ func (a Adapter) PrepareRunEnv(opts agent.RunOptions) (string, func(), []string,
 }
 
 func overlayLocal(entries map[string]mcpEntry, path string, project bool, autoEnableCodemode **bool) error {
-	data, err := os.ReadFile(path)
+	file, err := os.Open(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
 	if err != nil {
 		return fmt.Errorf("read MCP config: %w", err)
+	}
+	defer file.Close()
+	data, err := io.ReadAll(io.LimitReader(file, maxMCPFileBytes+1))
+	if err != nil {
+		return fmt.Errorf("read MCP config: %w", err)
+	}
+	if len(data) > maxMCPFileBytes {
+		return errors.New("MCP config exceeds 2 MiB")
 	}
 	var config mcpConfig
 	if err := json.Unmarshal(bytes.TrimPrefix(data, []byte("\xEF\xBB\xBF")), &config); err != nil {
@@ -159,16 +170,24 @@ func literalMCPSecrets(entries map[string]mcpEntry) []string {
 			}
 			for key, raw := range values {
 				var value string
-				if json.Unmarshal(raw, &value) != nil || !literalValue(value) {
+				if json.Unmarshal(raw, &value) != nil {
 					continue
 				}
-				secrets = append(secrets, value)
+				decoded, literal := decodeMCPLiteral(value)
+				if !literal {
+					continue
+				}
+				spellings := []string{value}
+				if decoded != value {
+					spellings = append(spellings, decoded)
+				}
+				secrets = append(secrets, spellings...)
 				if field == "headers" && strings.EqualFold(key, "Authorization") {
-					scheme, credential, found := strings.Cut(strings.TrimSpace(value), " ")
-					credential = strings.TrimSpace(credential)
-					if found && literalValue(credential) &&
-						(strings.EqualFold(scheme, "Bearer") || strings.EqualFold(scheme, "Basic")) {
-						secrets = append(secrets, credential)
+					for _, spelling := range spellings {
+						scheme, credential, found := strings.Cut(strings.TrimSpace(spelling), " ")
+						if found && (strings.EqualFold(scheme, "Bearer") || strings.EqualFold(scheme, "Basic")) {
+							secrets = append(secrets, strings.TrimSpace(credential))
+						}
 					}
 				}
 			}
@@ -177,10 +196,49 @@ func literalMCPSecrets(entries map[string]mcpEntry) []string {
 	return secrets
 }
 
-var envPlaceholder = regexp.MustCompile(`\$\{[A-Za-z_][A-Za-z0-9_]*\}`)
+var envName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
-func literalValue(value string) bool {
-	return value != "" && !strings.HasPrefix(value, "!") && !envPlaceholder.MatchString(value)
+// decodeMCPLiteral follows Pi's template escaping and skips environment and command references.
+func decodeMCPLiteral(value string) (string, bool) {
+	if value == "" || strings.HasPrefix(value, "!") {
+		return "", false
+	}
+	prefix, rest, dollar := strings.Cut(value, "$")
+	if !dollar {
+		return value, true
+	}
+	var decoded strings.Builder
+	// A failed closing-brace search also rules out any later closing brace.
+	hasClosingBrace := true
+	for dollar {
+		decoded.WriteString(prefix)
+		switch {
+		case strings.HasPrefix(rest, "$") || strings.HasPrefix(rest, "!"):
+			decoded.WriteByte(rest[0])
+			rest = rest[1:]
+		case hasClosingBrace && strings.HasPrefix(rest, "{"):
+			end := strings.IndexByte(rest, '}')
+			hasClosingBrace = end >= 0
+			if hasClosingBrace {
+				if envName.MatchString(rest[1:end]) {
+					return "", false
+				}
+				decoded.WriteByte('$')
+				decoded.WriteString(rest[:end+1])
+				rest = rest[end+1:]
+				break
+			}
+			decoded.WriteByte('$')
+		default:
+			if rest != "" && envName.MatchString(rest[:1]) {
+				return "", false
+			}
+			decoded.WriteByte('$')
+		}
+		prefix, rest, dollar = strings.Cut(rest, "$")
+	}
+	decoded.WriteString(prefix)
+	return decoded.String(), true
 }
 
 func prepareProviderDir(local string) (string, func(), error) {

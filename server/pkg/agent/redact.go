@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"encoding/binary"
 	"regexp"
 	"sort"
 	"strings"
@@ -9,36 +10,54 @@ import (
 
 const redacted = "[REDACTED]"
 
+var batonToken = regexp.MustCompile(`bat_(?:run_)?[0-9a-f]{40}`)
+
 type Redactor struct {
-	pattern *regexp.Regexp
-	tail    int
+	literals *strings.Replacer
+	tail     int
 }
 
 // NewRedactor matches literal secret values of at least four bytes and Baton
 // tokens. Short environment values such as "1" are often ordinary settings.
 func NewRedactor(secrets ...string) *Redactor {
-	patterns := []string{`bat_(?:run_)?[0-9a-f]{40}`}
-	seen := make(map[string]bool)
+	seen := make(map[string]struct{})
+	var literals []string
 	tail := 48
-	for _, secret := range secrets {
-		if len(secret) >= 4 && !seen[secret] {
-			seen[secret] = true
-			// Go's regexp engine decodes invalid input bytes as RuneError.
-			if !utf8.ValidString(secret) {
-				secret = string([]rune(secret))
-			}
-			patterns = append(patterns, regexp.QuoteMeta(secret))
+	add := func(secret string) {
+		if _, duplicate := seen[secret]; !duplicate {
+			seen[secret] = struct{}{}
+			literals = append(literals, secret)
 			tail = max(tail, len(secret)-1)
 		}
 	}
-	sort.Strings(patterns)
-	pattern := regexp.MustCompile(strings.Join(patterns, "|"))
-	pattern.Longest()
-	return &Redactor{pattern: pattern, tail: tail}
+	for _, secret := range secrets {
+		if len(secret) < 4 {
+			continue
+		}
+		add(secret)
+		if !utf8.ValidString(secret) {
+			// JSON encodes invalid UTF-8 bytes as replacement characters.
+			add(string([]rune(secret)))
+		}
+	}
+	r := &Redactor{tail: tail}
+	if len(literals) == 0 {
+		return r
+	}
+	sort.Slice(literals, func(i, j int) bool { return len(literals[i]) > len(literals[j]) })
+	// NUL followed by a length records the offsets needed for streamed blocks.
+	pairs := make([]string, 0, 2*(len(literals)+1))
+	for _, secret := range literals {
+		pairs = append(pairs, secret, string(binary.AppendUvarint([]byte{0}, uint64(len(secret)))))
+	}
+	pairs = append(pairs, "\x00", "\x00\x00")
+	r.literals = strings.NewReplacer(pairs...)
+	return r
 }
 
 func (r *Redactor) RedactString(s string) string {
-	return r.pattern.ReplaceAllLiteralString(s, redacted)
+	stream := StreamRedactor{redactor: r}
+	return stream.redact(s, len(s))
 }
 
 func (r *Redactor) Stream() *StreamRedactor {
@@ -61,10 +80,20 @@ func (r *Redactor) RedactParts(parts []string) []string {
 // StreamRedactor holds back the suffix that could begin a secret. Use Write
 // and Flush for plain text, or WritePart and FlushParts to retain block boundaries.
 type StreamRedactor struct {
-	redactor *Redactor
-	tail     string
-	parts    []redactionPart
+	redactor       *Redactor
+	tail           string
+	parts          []redactionPart
+	literalPending int
+	tokenPending   int
 }
+
+type redactionKind int
+
+const (
+	keep redactionKind = iota
+	mask
+	omit
+)
 
 type redactionPart struct {
 	size int
@@ -73,22 +102,25 @@ type redactionPart struct {
 
 func (s *StreamRedactor) Write(chunk string) string {
 	input := s.tail + chunk
+	return s.redact(input, s.redactor.safePrefix(input))
+}
+
+func (s *StreamRedactor) redact(input string, cut int) string {
 	var output strings.Builder
-	consumed := s.redactor.redactPrefix(input, s.redactor.safePrefix(input), func(start, end int, replace bool) {
-		if replace {
+	s.redactPrefix(input, cut, func(start, end int, kind redactionKind) {
+		switch kind {
+		case mask:
 			output.WriteString(redacted)
-		} else {
+		case keep:
 			output.WriteString(input[start:end])
 		}
 	})
-	s.tail = strings.Clone(input[consumed:])
+	s.tail = strings.Clone(input[cut:])
 	return output.String()
 }
 
 func (s *StreamRedactor) Flush() string {
-	tail := s.redactor.RedactString(s.tail)
-	s.tail = ""
-	return tail
+	return s.redact(s.tail, len(s.tail))
 }
 
 // WritePart emits available text through each part's callback, which may be
@@ -112,14 +144,14 @@ func (s *StreamRedactor) FlushParts() {
 func (s *StreamRedactor) drainParts(cut int) {
 	var output strings.Builder
 	index := 0
-	consumed := s.redactor.redactPrefix(s.tail, cut, func(start, end int, replace bool) {
-		if replace {
+	s.redactPrefix(s.tail, cut, func(start, end int, kind redactionKind) {
+		if kind == mask {
 			output.WriteString(redacted)
 		}
 		for start < end {
 			part := &s.parts[index]
 			n := min(end-start, part.size)
-			if !replace {
+			if kind == keep {
 				output.WriteString(s.tail[start : start+n])
 			}
 			start += n
@@ -138,7 +170,7 @@ func (s *StreamRedactor) drainParts(cut int) {
 	}
 	clear(s.parts[:index])
 	s.parts = s.parts[index:]
-	s.tail = strings.Clone(s.tail[consumed:])
+	s.tail = strings.Clone(s.tail[cut:])
 }
 
 func (r *Redactor) safePrefix(input string) int {
@@ -149,21 +181,75 @@ func (r *Redactor) safePrefix(input string) int {
 	return cut
 }
 
-func (r *Redactor) redactPrefix(input string, cut int, emit func(start, end int, replace bool)) int {
+func (s *StreamRedactor) redactPrefix(input string, cut int, emit func(start, end int, kind redactionKind)) {
 	if cut == 0 {
-		return 0
+		return
 	}
+	continuation := max(s.literalPending, s.tokenPending)
+	matches := s.findMatches(input, cut)
 	pos := 0
-	for _, match := range r.pattern.FindAllStringIndex(input, -1) {
-		if match[0] >= cut {
-			break
+	for i := 0; i < len(matches); i++ {
+		start, end := matches[i][0], matches[i][1]
+		for i+1 < len(matches) && matches[i+1][0] < end {
+			i++
+			end = max(end, matches[i][1])
 		}
-		emit(pos, match[0], false)
-		emit(match[0], match[1], true)
-		pos = match[1]
+		kind := mask
+		if start == 0 && continuation != 0 {
+			kind = omit
+		}
+		end = min(end, cut)
+		emit(pos, start, keep)
+		emit(start, end, kind)
+		pos = end
 	}
 	if pos < cut {
-		emit(pos, cut, false)
+		emit(pos, cut, keep)
 	}
-	return max(cut, pos)
+}
+
+func (s *StreamRedactor) findMatches(input string, cut int) [][2]int {
+	var matches [][2]int
+	// Track each matcher's continuation so overlapping matches leave a bounded tail.
+	if pending := max(s.literalPending, s.tokenPending); pending > 0 {
+		matches = append(matches, [2]int{0, pending})
+	}
+	tokenOffset := s.tokenPending
+	s.tokenPending = max(0, tokenOffset-cut)
+	for _, match := range batonToken.FindAllStringIndex(input[tokenOffset:], -1) {
+		start, end := match[0]+tokenOffset, match[1]+tokenOffset
+		if start >= cut {
+			break
+		}
+		matches = append(matches, [2]int{start, end})
+		s.tokenPending = max(0, end-cut)
+	}
+	if s.redactor.literals == nil {
+		return matches
+	}
+	tokenCount := len(matches)
+	offset := s.literalPending
+	s.literalPending = max(0, offset-cut)
+	marked := s.redactor.literals.Replace(input[offset:])
+	for marker := strings.IndexByte(marked, 0); marker >= 0; marker = strings.IndexByte(marked, 0) {
+		offset += marker
+		if offset >= cut {
+			break
+		}
+		marked = marked[marker+1:]
+		length, width := binary.Uvarint([]byte(marked[:min(len(marked), binary.MaxVarintLen64)]))
+		marked = marked[width:]
+		if length == 0 {
+			offset++ // Escaped NUL from the input.
+			continue
+		}
+		end := offset + int(length)
+		matches = append(matches, [2]int{offset, end})
+		s.literalPending = max(0, end-cut)
+		offset = end
+	}
+	if tokenCount != 0 && len(matches) > tokenCount {
+		sort.Slice(matches, func(i, j int) bool { return matches[i][0] < matches[j][0] })
+	}
+	return matches
 }

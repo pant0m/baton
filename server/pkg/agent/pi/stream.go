@@ -236,8 +236,7 @@ func (s *stream) emitRecord(kind string, line []byte) {
 	if decoder.Decode(&value) != nil {
 		return
 	}
-	switch kind {
-	case "tool_update":
+	if kind == "tool_update" {
 		// Tool update payloads have no common append or replacement semantics.
 		progress := map[string]any{"partial": true}
 		for _, key := range []string{"type", "toolCallId", "toolName", "args"} {
@@ -246,12 +245,6 @@ func (s *stream) emitRecord(kind string, line []byte) {
 			}
 		}
 		value = progress
-	case "tool_end":
-		result, _ := value["result"].(map[string]any)
-		s.redactContent(result)
-	case "message":
-		message, _ := value["message"].(map[string]any)
-		s.redactContent(message)
 	}
 	s.emit(kind, s.redactValue(value))
 }
@@ -293,6 +286,7 @@ func (s *stream) redactValue(value any) any {
 			value[i] = s.redactValue(item)
 		}
 	case map[string]any:
+		s.redactContent(value)
 		result := make(map[string]any, len(value))
 		for key, item := range value {
 			result[s.redactor.RedactString(key)] = s.redactValue(item)
