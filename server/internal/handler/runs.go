@@ -45,7 +45,7 @@ func toRunResponse(row db.Run) runResponse {
 		ID: row.ID, WorkspaceID: row.WorkspaceID, IssueID: row.IssueID, AgentID: row.AgentID,
 		RuntimeID: issueUUIDPointer(row.RuntimeID), TriggerKind: row.TriggerKind, TriggeredByType: row.TriggeredByType,
 		TriggeredByID: row.TriggeredByID, Status: row.Status, Attempt: row.Attempt, RetryOfRunID: issueUUIDPointer(row.RetryOfRunID),
-		FailureKind: row.FailureKind, FailureMessage: row.FailureMessage, ClaimedAt: tokenTimestamp(row.ClaimedAt),
+		FailureKind: row.FailureKind, FailureMessage: service.PublicRunFailureMessage(row.Status, row.FailureKind, row.FailureMessage), ClaimedAt: tokenTimestamp(row.ClaimedAt),
 		StartedAt: tokenTimestamp(row.StartedAt), FinishedAt: tokenTimestamp(row.FinishedAt),
 		LastHeartbeatAt: tokenTimestamp(row.LastHeartbeatAt), CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
 	}

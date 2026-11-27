@@ -58,6 +58,8 @@ func (h *Handler) writeSkillError(w http.ResponseWriter, action string, err erro
 		}})
 	case errors.Is(err, service.ErrSkillStaleRevision):
 		writeError(w, http.StatusConflict, "stale_revision", err.Error())
+	case errors.Is(err, service.ErrSkillFileExists):
+		writeError(w, http.StatusConflict, "skill_file_exists", err.Error())
 	case errors.Is(err, service.ErrSkillNotFound), errors.Is(err, service.ErrAgentNotFound), errors.Is(err, service.ErrSkillFileNotFound):
 		writeError(w, http.StatusNotFound, "not_found", err.Error())
 	default:
@@ -196,8 +198,9 @@ func (h *Handler) putSkillFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var input struct {
-		RelPath string  `json:"rel_path"`
-		Content *string `json:"content"`
+		RelPath    string  `json:"rel_path"`
+		Content    *string `json:"content"`
+		CreateOnly bool    `json:"create_only"`
 	}
 	if !h.readSkillJSON(w, r, &input, service.MaxSkillUploadBytes) {
 		return
@@ -207,7 +210,9 @@ func (h *Handler) putSkillFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ws, _, _ := middleware.WorkspaceFrom(r.Context())
-	file, err := h.skills.PutFile(r.Context(), ws.ID, id, service.SkillFileInput{RelPath: input.RelPath, Content: *input.Content})
+	file, err := h.skills.PutFile(r.Context(), ws.ID, id, service.UpsertSkillFileInput{
+		SkillFileInput: service.SkillFileInput{RelPath: input.RelPath, Content: *input.Content}, CreateOnly: input.CreateOnly,
+	})
 	if err != nil {
 		h.writeSkillError(w, "put skill file", err)
 		return

@@ -186,7 +186,7 @@ func TestRuntimeRegistrationSharesMachineGeneration(t *testing.T) {
 	in.Runtimes = allKinds[:2]
 	register(3)
 	for _, row := range mustRuntimeList(t, s, f.ws) {
-		if row.ID == omitted && (row.Online || row.Generation != 3 || row.BootID != in.BootID || row.LastHeartbeatAt.Unix() != 0 || !notified) {
+		if row.ID == omitted && (row.Online || row.Generation != 3 || row.BootID != in.BootID || row.LastHeartbeatAt.Unix() != 0 || !row.UpdatedAt.Equal(statusClock()) || !notified) {
 			t.Fatalf("omitted runtime was not fenced: %+v, notified=%v", row, notified)
 		}
 	}

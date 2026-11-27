@@ -78,6 +78,12 @@ func TestSkillRoutesRolesBindingAndFiles(t *testing.T) {
 	if resp.StatusCode != 200 || !strings.Contains(body, `"size_bytes":71680`) {
 		t.Fatalf("put file status = %d", resp.StatusCode)
 	}
+	resp, body = skillRequest(t, admin, "PUT", path+"/files", `{"rel_path":"DOCS/B.md","content":"replacement","create_only":true}`)
+	assertStatusError(t, resp, body, 409, "skill_file_exists", "")
+	resp, body = skillRequest(t, admin, "GET", path, "")
+	if resp.StatusCode != 200 || !strings.Contains(body, strings.Repeat("b", 70<<10)) || strings.Contains(body, "replacement") {
+		t.Fatal("create-only conflict changed the existing file")
+	}
 	resp, body = skillRequest(t, admin, "PUT", path+"/files", `{"rel_path":"docs/a.md/child","content":"bad"}`)
 	assertStatusError(t, resp, body, 400, "validation", "files")
 	resp, body = skillRequest(t, admin, "DELETE", path+"/files?path=docs%2Fa.md", "")

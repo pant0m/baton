@@ -173,7 +173,7 @@ func (s *RuntimeService) Register(ctx context.Context, wsID, ownerUserID uuid.UU
 			} else {
 				row, err = q.UpdateRuntimeRegistration(ctx, db.UpdateRuntimeRegistrationParams{
 					WorkspaceID: wsID, ID: before.ID, MachineName: name, CliVersion: entry.CLIVersion,
-					MaxConcurrency: concurrency, BootID: in.BootID, Generation: generation, LastHeartbeatAt: now,
+					MaxConcurrency: concurrency, BootID: in.BootID, Generation: generation, LastHeartbeatAt: now, UpdatedAt: now,
 				})
 			}
 			if err != nil {
@@ -193,7 +193,7 @@ func (s *RuntimeService) Register(ctx context.Context, wsID, ownerUserID uuid.UU
 				row, err := q.UpdateRuntimeRegistration(ctx, db.UpdateRuntimeRegistrationParams{
 					WorkspaceID: wsID, ID: before.ID, MachineName: name, CliVersion: before.CliVersion,
 					MaxConcurrency: before.MaxConcurrency, BootID: in.BootID, Generation: generation,
-					LastHeartbeatAt: time.Unix(0, 0).UTC(),
+					LastHeartbeatAt: time.Unix(0, 0).UTC(), UpdatedAt: now,
 				})
 				if err != nil {
 					return fmt.Errorf("fence omitted runtime: %w", err)

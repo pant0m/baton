@@ -177,7 +177,7 @@ func (deps Deps) requirePrincipal(allowRun bool) func(http.Handler) http.Handler
 func RequirePAT(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if AuthMethodFrom(r.Context()) != tokenAuth {
-			httpresponse.Error(w, http.StatusForbidden, "forbidden", "daemon registration requires a personal access token", "")
+			httpresponse.Error(w, http.StatusForbidden, "forbidden", "daemon requests require a personal access token", "")
 			return
 		}
 		next.ServeHTTP(w, r)

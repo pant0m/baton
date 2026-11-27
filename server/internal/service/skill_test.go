@@ -67,7 +67,7 @@ func TestSkillConflictsBindingsAndAtomicLimits(t *testing.T) {
 	bad.Files = []service.SkillFileInput{{RelPath: "oversized", Content: tooLarge}}
 	_, err = importSkill(f.owner, bad, "overwrite")
 	requireStatusValidation(t, err, "files")
-	if _, err := s.PutFile(t.Context(), f.ws, original.ID, bad.Files[0]); err == nil {
+	if _, err := s.PutFile(t.Context(), f.ws, original.ID, service.UpsertSkillFileInput{SkillFileInput: bad.Files[0]}); err == nil {
 		t.Fatal("oversized file upsert succeeded")
 	}
 	bad.Files = make([]service.SkillFileInput, 9)
@@ -447,7 +447,7 @@ func TestSkillGitHubPinnedRefreshAndRejectedTrees(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal(ctx.Err())
 	}
-	_, err = s.PutFile(t.Context(), f.ws, id, service.SkillFileInput{RelPath: "old.md", Content: "local edit"})
+	_, err = s.PutFile(t.Context(), f.ws, id, service.UpsertSkillFileInput{SkillFileInput: service.SkillFileInput{RelPath: "old.md", Content: "local edit"}})
 	close(resumeFetch)
 	if err != nil {
 		t.Fatal(err)
@@ -501,5 +501,43 @@ func TestSkillGitHubPinnedRefreshAndRejectedTrees(t *testing.T) {
 	root, err := s.ImportFromGitHub(t.Context(), f.ws, f.owner, "https://github.com/example/skills", "rename")
 	if err != nil || root.Skill == nil || root.Skill.SourceRef != "main" || root.Skill.Name != "review-next-2" {
 		t.Fatalf("default branch import = %+v, %v", root, err)
+	}
+}
+
+func TestSkillCreateOnlySerializesEquivalentPaths(t *testing.T) {
+	f := newWorkflowFixture(t)
+	s := service.NewSkillService(f.pool, db.New(f.pool), statusClock)
+	out, err := s.ImportBundle(t.Context(), f.ws, f.owner, service.SkillImportBundle{
+		Name: "create-only", Description: "Concurrent create", Content: "Body",
+	}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	type result struct {
+		file service.SkillFile
+		err  error
+	}
+	start := make(chan struct{})
+	results := make(chan result, 2)
+	for _, path := range []string{"docs/Café.md", "DOCS/cafe\u0301.md"} {
+		go func() {
+			<-start
+			file, err := s.PutFile(t.Context(), f.ws, out.Skill.ID, service.UpsertSkillFileInput{
+				SkillFileInput: service.SkillFileInput{RelPath: path, Content: path}, CreateOnly: true,
+			})
+			results <- result{file, err}
+		}()
+	}
+	close(start)
+	winner, loser := <-results, <-results
+	if winner.err != nil {
+		winner, loser = loser, winner
+	}
+	if winner.err != nil || !errors.Is(loser.err, service.ErrSkillFileExists) {
+		t.Fatalf("concurrent puts: %v, %v", winner.err, loser.err)
+	}
+	detail, err := s.Get(t.Context(), f.ws, out.Skill.ID)
+	if err != nil || len(detail.Files) != 1 || detail.Files[0].Content != winner.file.Content {
+		t.Fatalf("winning file was not preserved: %+v, %v", detail.Files, err)
 	}
 }

@@ -24,7 +24,7 @@ RETURNING *;
 
 -- name: UpdateRuntimeRegistration :one
 UPDATE runtimes SET machine_name = $3, cli_version = $4, max_concurrency = $5,
-    boot_id = $6, generation = $7, last_heartbeat_at = $8, updated_at = $8
+    boot_id = $6, generation = $7, last_heartbeat_at = $8, updated_at = $9
 WHERE workspace_id = $1 AND id = $2
 RETURNING *;
 

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"regexp"
 	"strings"
 
 	"github.com/google/uuid"
@@ -14,7 +13,28 @@ import (
 	"baton/server/pkg/protocol"
 )
 
-var runTokenInText = regexp.MustCompile(`bat_run_[0-9a-f]{40}`)
+const (
+	runHeartbeatExpired   = "run failed (runtime heartbeat expired)"
+	runGenerationReplaced = "run failed (runtime generation replaced)"
+)
+
+func PublicRunFailureMessage(status, kind, stored string) string {
+	if status != "failed" {
+		return ""
+	}
+	switch stored {
+	case runHeartbeatExpired, runGenerationReplaced:
+		return stored
+	}
+	switch kind {
+	case "transient":
+		return "run failed (transient error)"
+	case "permanent":
+		return "run failed (permanent error)"
+	default:
+		return "run failed"
+	}
+}
 
 func (s *RunService) FinishRun(ctx context.Context, wsID, ownerUserID, runID uuid.UUID, req protocol.FinishRunRequest) (protocol.FinishRunResponse, error) {
 	if ownerUserID == uuid.Nil {
@@ -32,15 +52,14 @@ func (s *RunService) FinishRun(ctx context.Context, wsID, ownerUserID, runID uui
 	if strings.ContainsRune(req.SessionID, 0) {
 		return protocol.FinishRunResponse{}, ErrValidation{Field: "session_id", Message: "session ID must contain no null characters"}
 	}
-	req.FailureMessage = runTokenInText.ReplaceAllString(req.FailureMessage, "[redacted]")
+	req.FailureMessage = ""
 	return s.finishRun(ctx, wsID, ownerUserID, runID, req)
 }
 
 // FailOrphanedRun rechecks generation and lease under the same locks as FinishRun.
-func (s *RunService) FailOrphanedRun(ctx context.Context, wsID, runID uuid.UUID, expectedGeneration int64, reason string) (protocol.FinishRunResponse, error) {
+func (s *RunService) FailOrphanedRun(ctx context.Context, wsID, runID uuid.UUID, expectedGeneration int64, _ string) (protocol.FinishRunResponse, error) {
 	return s.finishRun(ctx, wsID, uuid.Nil, runID, protocol.FinishRunRequest{
 		Generation: expectedGeneration, Outcome: "failed", FailureKind: "transient",
-		FailureMessage: runTokenInText.ReplaceAllString(reason, "[redacted]"),
 	})
 }
 
@@ -112,6 +131,10 @@ func (s *RunService) finishRun(ctx context.Context, wsID, owner, runID uuid.UUID
 			if runtime.Generation == row.Generation && row.LastHeartbeatAt.Valid && !row.LastHeartbeatAt.Time.Before(now.Add(-runLease)) {
 				return nil
 			}
+			req.FailureMessage = runHeartbeatExpired
+			if runtime.Generation != row.Generation {
+				req.FailureMessage = runGenerationReplaced
+			}
 		} else if !activeRun(row.Status) {
 			return ErrRunNotActive
 		}
@@ -120,7 +143,7 @@ func (s *RunService) finishRun(ctx context.Context, wsID, owner, runID uuid.UUID
 		if req.SessionID != "" && req.Outcome != "cancelled" {
 			sessionID = req.SessionID
 		}
-		finished, err = terminateRunTx(ctx, q, row, req.Outcome, req.FailureKind, req.FailureMessage, sessionID, now)
+		finished, err = terminateRunTx(ctx, q, row, req.Outcome, req.FailureKind, PublicRunFailureMessage(req.Outcome, req.FailureKind, req.FailureMessage), sessionID, now)
 		if err != nil {
 			return err
 		}

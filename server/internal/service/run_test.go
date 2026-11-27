@@ -333,3 +333,79 @@ func TestClaimSkipsLockedHigherPriorityRun(t *testing.T) {
 		t.Fatal("run token TTL exceeded the 24-hour maximum")
 	}
 }
+
+func TestClaimBundleCancellationRequeuesAndRevokes(t *testing.T) {
+	f := newRunFixture(t)
+	ctx, stop := context.WithTimeout(t.Context(), 5*time.Second)
+	defer stop()
+	projects := service.NewProjectService(f.pool, f.q, statusClock, nil)
+	project, err := projects.Create(ctx, f.ws, f.owner, service.ProjectInput{Name: new("Blocked project")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	issue, err := f.issues.Create(ctx, f.ws, f.actor, service.IssueInput{
+		Title: new("Run issue"), ProjectID: &pgtype.UUID{Bytes: project.ID, Valid: true},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := f.seedRun(t, issue.ID)
+	tx, err := f.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(t.Context())
+	if _, err := tx.Exec(ctx, "LOCK TABLE project_resources IN ACCESS EXCLUSIVE MODE"); err != nil {
+		t.Fatal(err)
+	}
+	var pid int
+	if err := tx.QueryRow(ctx, "SELECT pg_backend_pid()").Scan(&pid); err != nil {
+		t.Fatal(err)
+	}
+	claimCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	result := f.claimAsync(claimCtx)
+	f.waitRunLock(t, ctx, pid, 1)
+
+	// Only the digest is stored. Substitute a known digest to exercise the auth
+	// path with the exact token row that phase one committed.
+	oldToken := "bat_run_0123456789abcdef0123456789abcdef01234567"
+	digest := sha256.Sum256([]byte(oldToken))
+	tag, err := f.pool.Exec(ctx, "UPDATE run_tokens SET token_hash=$3 WHERE workspace_id=$1 AND run_id=$2", f.ws, id, hex.EncodeToString(digest[:]))
+	if err != nil || tag.RowsAffected() != 1 {
+		t.Fatalf("phase one token missing: %v", err)
+	}
+	if _, err := f.runs.AuthenticateRunToken(ctx, oldToken); err != nil {
+		t.Fatalf("phase one token inactive before cancellation: %v", err)
+	}
+	cancel()
+	if got := <-result; got.bundle != nil || !errors.Is(got.err, context.Canceled) {
+		t.Fatalf("cancelled bundle read: %v", got.err)
+	}
+	row, err := f.runs.Get(ctx, f.ws, id)
+	if err != nil || row.Status != "queued" || row.ClaimedAt.Valid || row.StartedAt.Valid ||
+		row.LastHeartbeatAt.Valid || row.Generation != 0 {
+		t.Fatalf("claim was not cleared: %+v, %v", row, err)
+	}
+	var revoked bool
+	if err := f.pool.QueryRow(ctx, "SELECT revoked_at IS NOT NULL FROM run_tokens WHERE workspace_id=$1 AND run_id=$2", f.ws, id).Scan(&revoked); err != nil || !revoked {
+		t.Fatalf("first token was not revoked: %v", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	bundle, err := f.runs.Claim(ctx, f.ws, f.owner, f.claim)
+	if err != nil || bundle == nil || bundle.Run.ID != id {
+		t.Fatalf("reclaim: %v", err)
+	}
+	var active int
+	if err := f.pool.QueryRow(ctx, "SELECT count(*) FROM run_tokens WHERE workspace_id=$1 AND run_id=$2 AND revoked_at IS NULL", f.ws, id).Scan(&active); err != nil || active != 1 {
+		t.Fatalf("active token count = %d, %v", active, err)
+	}
+	if _, err := f.runs.AuthenticateRunToken(ctx, bundle.RunToken); err != nil {
+		t.Fatalf("new token rejected: %v", err)
+	}
+	if _, err := f.runs.AuthenticateRunToken(ctx, oldToken); !errors.Is(err, service.ErrInvalidRunToken) {
+		t.Fatalf("old token accepted after reclaim: %v", err)
+	}
+}

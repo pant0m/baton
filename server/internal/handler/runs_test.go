@@ -106,11 +106,30 @@ func TestRunRoutesAndDeletedIssueHistory(t *testing.T) {
 	expectRealtime(t, conn, f.ws, service.EventRunChanged)
 	resp, body = daemon(daemonPath+"/heartbeat", protocol.RunHeartbeatRequest(claim))
 	issueField(t, projectFields(t, resp, body, 200), "cancel_requested", `false`)
+	secrets := []string{"bat_" + strings.Repeat("a", 40), first.RunToken, "test-credential-value", "Bearer example-mcp-secret"}
 	resp, body = daemon(daemonPath+"/finish", protocol.FinishRunRequest{
-		RuntimeID: runtime.ID, Generation: runtime.Generation, Outcome: "completed",
+		RuntimeID: runtime.ID, Generation: runtime.Generation, Outcome: "failed", FailureKind: "permanent",
+		FailureMessage: strings.Join(secrets, " "),
 	})
-	issueField(t, projectFields(t, resp, body, 200), "status", `"completed"`)
-	expectRealtime(t, conn, f.ws, service.EventRunChanged)
+	issueField(t, projectFields(t, resp, body, 200), "status", `"failed"`)
+	event := expectRealtime(t, conn, f.ws, service.EventRunChanged)[0]
+	assertSafe := func(body string) {
+		t.Helper()
+		for _, secret := range secrets {
+			if strings.Contains(body, secret) {
+				t.Fatal("public run response exposed a diagnostic secret")
+			}
+		}
+	}
+	assertSafe(string(event.Payload))
+	for _, path := range []string{firstPath, "/api/runs?status=failed", "/api/issues" + issuePath + "/runs?status=failed"} {
+		resp, body := member("GET", path, "")
+		projectFields(t, resp, body, 200)
+		assertSafe(body)
+		if !strings.Contains(body, `"failure_message":"run failed (permanent error)"`) {
+			t.Fatal("public run response omitted the safe failure message")
+		}
+	}
 	resp, body = member("POST", firstPath+"/cancel", "")
 	assertStatusError(t, resp, body, 409, "run_already_finished", "")
 
@@ -135,7 +154,7 @@ func TestRunRoutesAndDeletedIssueHistory(t *testing.T) {
 		}
 		issueField(t, projectFields(t, resp, body, 200), "status", `"cancelled"`)
 	}
-	resp, body = f.request(t, "GET", issuePath+"/runs?status=completed", "")
+	resp, body = f.request(t, "GET", issuePath+"/runs?status=failed", "")
 	projectFields(t, resp, body, 200)
 	other := f.projectFixture.otherWorkspace(t)
 	resp, body = workspaceResourceRequest(t, f.client, f.server, other, f.csrf, "GET", runPath, "")

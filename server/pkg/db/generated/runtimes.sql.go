@@ -270,7 +270,7 @@ func (q *Queries) LockRuntimeForUse(ctx context.Context, arg LockRuntimeForUsePa
 
 const updateRuntimeRegistration = `-- name: UpdateRuntimeRegistration :one
 UPDATE runtimes SET machine_name = $3, cli_version = $4, max_concurrency = $5,
-    boot_id = $6, generation = $7, last_heartbeat_at = $8, updated_at = $8
+    boot_id = $6, generation = $7, last_heartbeat_at = $8, updated_at = $9
 WHERE workspace_id = $1 AND id = $2
 RETURNING id, workspace_id, owner_user_id, machine_id, machine_name, cli_kind, cli_version, max_concurrency, daemon_secret_hash, boot_id, generation, last_heartbeat_at, created_at, updated_at
 `
@@ -284,6 +284,7 @@ type UpdateRuntimeRegistrationParams struct {
 	BootID          uuid.UUID `json:"boot_id"`
 	Generation      int64     `json:"generation"`
 	LastHeartbeatAt time.Time `json:"last_heartbeat_at"`
+	UpdatedAt       time.Time `json:"updated_at"`
 }
 
 func (q *Queries) UpdateRuntimeRegistration(ctx context.Context, arg UpdateRuntimeRegistrationParams) (Runtime, error) {
@@ -296,6 +297,7 @@ func (q *Queries) UpdateRuntimeRegistration(ctx context.Context, arg UpdateRunti
 		arg.BootID,
 		arg.Generation,
 		arg.LastHeartbeatAt,
+		arg.UpdatedAt,
 	)
 	var i Runtime
 	err := row.Scan(

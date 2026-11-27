@@ -31,6 +31,7 @@ const (
 
 var (
 	ErrSkillNotFound      = errors.New("skill not found")
+	ErrSkillFileExists    = errors.New("skill file already exists")
 	ErrSkillFileNotFound  = errors.New("skill file not found")
 	ErrSkillStaleRevision = errors.New("skill changed during refresh, retry the request")
 	skillNamePattern      = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
@@ -47,6 +48,11 @@ func (e ErrSkillNameConflict) Error() string { return "a skill already uses this
 type SkillFileInput struct {
 	RelPath string `json:"rel_path"`
 	Content string `json:"content"`
+}
+
+type UpsertSkillFileInput struct {
+	SkillFileInput
+	CreateOnly bool
 }
 
 type SkillImportBundle struct {
@@ -148,12 +154,15 @@ type skillPathEntry struct {
 	explicit  bool
 }
 
+func skillPathKey(path string) string {
+	// Decompose before folding so combining marks are ordered before they change case.
+	return norm.NFC.String(cases.Fold().String(norm.NFD.String(path)))
+}
+
 // Check directory prefixes and case aliases before a bundle is materialized on disk.
 func addSkillPath(paths map[string]skillPathEntry, path string, directory bool) error {
-	fold := cases.Fold()
 	for prefix, explicit := path, true; prefix != ""; explicit = false {
-		// Decompose before folding so combining marks are ordered before they change case.
-		key := norm.NFC.String(fold.String(norm.NFD.String(prefix)))
+		key := skillPathKey(prefix)
 		dir := directory || !explicit
 		previous, exists := paths[key]
 		if exists && (previous.path != prefix || !previous.directory || !dir || previous.explicit && explicit) {
@@ -365,15 +374,23 @@ func putSkillFile(ctx context.Context, q *db.Queries, wsID, id uuid.UUID, file S
 	})
 }
 
-func (s *SkillService) PutFile(ctx context.Context, wsID, id uuid.UUID, file SkillFileInput) (SkillFile, error) {
+func (s *SkillService) PutFile(ctx context.Context, wsID, id uuid.UUID, input UpsertSkillFileInput) (SkillFile, error) {
 	var saved db.SkillFile
 	err := s.writeLocked(ctx, wsID, id, func(q *db.Queries, _ db.Skill) error {
 		rows, err := q.ListSkillFiles(ctx, db.ListSkillFilesParams{WorkspaceID: wsID, SkillID: id})
 		if err != nil {
 			return err
 		}
+		file := input.SkillFileInput
+		if err := validateSkillPath(file.RelPath); err != nil {
+			return err
+		}
+		key := skillPathKey(file.RelPath)
 		files := []SkillFileInput{file}
 		for _, row := range rows {
+			if input.CreateOnly && skillPathKey(row.RelPath) == key {
+				return ErrSkillFileExists
+			}
 			if row.RelPath != file.RelPath {
 				files = append(files, SkillFileInput{RelPath: row.RelPath, Content: row.Content})
 			}
