@@ -62,7 +62,7 @@ func parseSkillFrontmatter(content string) (skillFrontmatter, error) {
 
 var (
 	skillYAMLInt     = regexp.MustCompile(`^[+-]?[0-9]+$`)
-	skillYAMLDecimal = regexp.MustCompile(`^[+-]?([0-9]+(\.[0-9]*)?|\.[0-9]+)([eE][+-]?[0-9]+)?$`)
+	skillYAMLFloat   = regexp.MustCompile(`^[+-]?((\.[0-9]+|[0-9]+(\.[0-9]*)?)[eE][+-]?[0-9]+|\.[0-9]+|[0-9]+\.[0-9]*)$`)
 	skillYAMLBaseInt = regexp.MustCompile(`^(0o[0-7]+|0x[0-9a-fA-F]+)$`)
 )
 
@@ -119,8 +119,8 @@ func skillYAMLScalar(node *yaml.Node) (any, bool) {
 			return math.Inf(-1), true
 		}
 	}
-	if ((tag == "" || tag == "!!float") && skillYAMLDecimal.MatchString(value)) ||
-		(tag == "!!int" && skillYAMLInt.MatchString(value)) {
+	if ((tag == "" || tag == "!!float") && skillYAMLFloat.MatchString(value)) ||
+		((tag == "" || tag == "!!int") && skillYAMLInt.MatchString(value)) {
 		number, _ := strconv.ParseFloat(value, 64)
 		return number, true
 	}

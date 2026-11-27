@@ -170,14 +170,19 @@ func TestDaemonWebSocketFencingNotificationsAndRevocation(t *testing.T) {
 }
 
 func TestDaemonHandshakeCancellationWhileHeartbeatWaits(t *testing.T) {
-	for _, action := range []string{"revoke candidate PAT", "shut down hub"} {
+	for _, action := range []string{"revoke candidate PAT", "expire candidate PAT", "expire before promotion", "shut down hub"} {
 		t.Run(action, func(t *testing.T) {
 			f := newIssueFixture(t)
 			first := createAccessToken(t, f.server, f.client, f.csrf, tokenPayload)
 			second := createAccessToken(t, f.server, f.client, f.csrf, tokenPayload)
 			rt := registerTestDaemon(t, f.projectFixture, first.Token, testDaemonRegistration())
+			now := f.server.Clock.Now
+			if action == "expire candidate PAT" {
+				started := time.Now()
+				now = func() time.Time { return f.server.Clock.Now().Add(time.Since(started)) }
+			}
 			h := handler.New(handler.Deps{
-				Pool: f.server.Pool, Queries: db.New(f.server.Pool), Now: f.server.Clock.Now, Logger: slog.Default(),
+				Pool: f.server.Pool, Queries: db.New(f.server.Pool), Now: now, Logger: slog.Default(),
 				Config: config.Config{JWTSecret: []byte("0123456789abcdef0123456789abcdef"),
 					AppURL: url.URL{Scheme: "http", Host: "127.0.0.1:3000"}},
 			})
@@ -198,7 +203,7 @@ func TestDaemonHandshakeCancellationWhileHeartbeatWaits(t *testing.T) {
 			var incumbent *websocket.Conn
 			var readRPC func() (*http.Response, string)
 			var requestID string
-			if action == "revoke candidate PAT" {
+			if action != "shut down hub" {
 				incumbent = openDaemon(t, f.projectFixture, first.Token, rt)
 				readRPC = startDaemonHTTP(t, f.projectFixture, "POST", "/api/runtimes/"+rt.ID.String()+"/browse-dirs", "{}")
 				requestID, _ = readDaemonRPC(t, incumbent, protocol.RPCBrowseDirs)
@@ -215,6 +220,19 @@ func TestDaemonHandshakeCancellationWhileHeartbeatWaits(t *testing.T) {
 			if err := lock.QueryRow(ctx, "SELECT pg_backend_pid() FROM runtimes WHERE workspace_id = $1 AND id = $2 FOR UPDATE", f.ws, rt.ID).Scan(&pid); err != nil {
 				t.Fatal(err)
 			}
+			var lifetime time.Duration
+			switch action {
+			case "expire candidate PAT":
+				lifetime = time.Second
+			case "expire before promotion":
+				lifetime = 10 * time.Second
+			}
+			if lifetime != 0 {
+				expires := now().Add(lifetime)
+				if _, err := f.server.Pool.Exec(ctx, "UPDATE access_tokens SET expires_at = $1 WHERE id = $2", expires, second.ID); err != nil {
+					t.Fatal(err)
+				}
+			}
 			headers := daemonHeaders(f.projectFixture, second.Token)
 			headers.Set("X-Test-Candidate", "true")
 			candidate, resp, err := websocket.DefaultDialer.DialContext(ctx, daemonURL(f.projectFixture, rt), headers)
@@ -224,15 +242,21 @@ func TestDaemonHandshakeCancellationWhileHeartbeatWaits(t *testing.T) {
 			defer candidate.Close()
 			waitForIssueBlocker(t, ctx, f, pid, "name: LockRuntimeForClaim")
 
-			if action == "revoke candidate PAT" {
+			switch action {
+			case "revoke candidate PAT":
 				revokeAccessToken(t, f.server, f.client, f.csrf, second.ID)
-			} else {
+			case "expire before promotion":
+				f.server.Clock.Advance(lifetime)
+				if err := lock.Rollback(ctx); err != nil {
+					t.Fatal(err)
+				}
+			case "shut down hub":
 				h.DaemonHub.Close()
 			}
 			select {
 			case <-candidateDone:
 			case <-time.After(2 * time.Second):
-				t.Fatal("candidate handler did not return while the runtime lock was held")
+				t.Fatal("candidate handler did not return after verification was cancelled or expired")
 			}
 			expectDaemonClosed(t, candidate)
 			if incumbent != nil {

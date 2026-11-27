@@ -12,9 +12,9 @@ import (
 )
 
 const (
-	readLimit   = 64 << 20
-	idleTimeout = 60 * time.Second
-	writeLimit  = 5 * time.Second
+	readLimit      = 64 << 20
+	heartbeatLease = 60 * time.Second
+	writeLimit     = 5 * time.Second
 )
 
 type Connection struct {
@@ -47,11 +47,11 @@ func (c *Connection) enqueue(frame protocol.Envelope) bool {
 }
 
 // Serve owns the socket. The writer closes it to unblock the reader on shutdown.
-func (c *Connection) Serve(socket *websocket.Conn, expires time.Time, now func() time.Time, heartbeat func(context.Context) error) {
-	c.serve(socket, expires, now, heartbeat, idleTimeout)
+func (c *Connection) Serve(socket *websocket.Conn, verifiedAt, expires time.Time, now func() time.Time, heartbeat func(context.Context) error) {
+	c.serve(socket, verifiedAt, expires, now, heartbeat, heartbeatLease)
 }
 
-func (c *Connection) serve(socket *websocket.Conn, expires time.Time, now func() time.Time, heartbeat func(context.Context) error, timeout time.Duration) {
+func (c *Connection) serve(socket *websocket.Conn, verifiedAt, expires time.Time, now func() time.Time, heartbeat func(context.Context) error, timeout time.Duration) {
 	writerDone := make(chan struct{})
 	go func() {
 		defer close(writerDone)
@@ -65,9 +65,9 @@ func (c *Connection) serve(socket *websocket.Conn, expires time.Time, now func()
 	}()
 
 	socket.SetReadLimit(readLimit)
-	if err := socket.SetReadDeadline(time.Now().Add(timeout)); err != nil {
-		return
-	}
+	deadline := verifiedAt.Add(timeout)
+	lease := time.AfterFunc(time.Until(deadline), c.Release)
+	defer func() { lease.Stop() }()
 	for c.ctx.Err() == nil {
 		var frame protocol.Envelope
 		if err := socket.ReadJSON(&frame); err != nil {
@@ -86,9 +86,13 @@ func (c *Connection) serve(socket *websocket.Conn, expires time.Time, now func()
 				heartbeat(c.ctx) != nil {
 				return
 			}
-			if err := socket.SetReadDeadline(time.Now().Add(timeout)); err != nil {
+			verifiedAt = time.Now()
+			// A heartbeat that finishes after expiry cannot re-arm the lease.
+			if !verifiedAt.Before(deadline) || !lease.Stop() {
 				return
 			}
+			deadline = verifiedAt.Add(timeout)
+			lease = time.AfterFunc(time.Until(deadline), c.Release)
 			if !c.enqueue(message(protocol.TypeHeartbeatAck, protocol.HeartbeatAckPayload{ServerTime: now(), Online: true})) {
 				return
 			}

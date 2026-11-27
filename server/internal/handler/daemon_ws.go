@@ -71,7 +71,12 @@ func (h *Handler) upgradeDaemon(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer conn.Release()
-	verification, cancel := context.WithTimeout(conn.Context(), 10*time.Second)
+	authExpiry := middleware.AuthExpiryFrom(ctx)
+	verifyTimeout := 10 * time.Second
+	if !authExpiry.IsZero() {
+		verifyTimeout = min(verifyTimeout, authExpiry.Sub(h.deps.Now()))
+	}
+	verification, cancel := context.WithTimeout(conn.Context(), verifyTimeout)
 	defer cancel()
 	if _, err := h.tokens.GetUsable(verification, token.TokenHash, h.deps.Now()); err != nil {
 		closePolicy()
@@ -80,12 +85,14 @@ func (h *Handler) upgradeDaemon(w http.ResponseWriter, r *http.Request) {
 	heartbeat := func(ctx context.Context) error {
 		return h.runtimes.TouchHeartbeat(ctx, ws.ID, member.UserID, id, generation)
 	}
-	if err := heartbeat(verification); err != nil || !conn.Promote(verification) {
+	err = heartbeat(verification)
+	verifiedAt := time.Now()
+	if err != nil || !conn.Promote(verification, authExpiry, h.deps.Now) {
 		closePolicy()
 		return
 	}
 	cancel()
 	// Wake a newly connected daemon to claim any backlog over HTTP.
 	h.DaemonHub.NotifyTaskAvailable(ws.ID, id)
-	conn.Serve(socket, middleware.AuthExpiryFrom(ctx), h.deps.Now, heartbeat)
+	conn.Serve(socket, verifiedAt, authExpiry, h.deps.Now, heartbeat)
 }

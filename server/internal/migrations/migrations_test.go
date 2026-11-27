@@ -299,8 +299,34 @@ func TestMCPServersMigrateUpDownUp(t *testing.T) {
 	}
 }
 
+func newRunMigrationDB(t *testing.T) (*pgxpool.Pool, fs.FS) {
+	t.Helper()
+	entries, err := fs.ReadDir(schema.FS, ".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fsys := fstest.MapFS{}
+	for _, entry := range entries {
+		name := entry.Name()
+		number, _, _ := strings.Cut(name, "_")
+		if number > "022" {
+			continue
+		}
+		body, err := fs.ReadFile(schema.FS, name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		fsys[name] = &fstest.MapFile{Data: body}
+	}
+	pool := testutil.NewEmptyDB(t)
+	if _, err := migrations.Up(t.Context(), pool, fsys); err != nil {
+		t.Fatalf("migrate test database through 022: %v", err)
+	}
+	return pool, fsys
+}
+
 func TestRunsMigrateUpDownUp(t *testing.T) {
-	pool := testutil.NewDB(t)
+	pool, fsys := newRunMigrationDB(t)
 	tables := []string{"runs", "run_events", "run_usage", "run_tokens", "agent_issue_sessions"}
 	check := func(want bool) {
 		t.Helper()
@@ -311,12 +337,12 @@ func TestRunsMigrateUpDownUp(t *testing.T) {
 		}
 	}
 	check(true)
-	versions, err := migrations.Down(t.Context(), pool, schema.FS, 2)
+	versions, err := migrations.Down(t.Context(), pool, fsys, 2)
 	if err != nil || !slices.Equal(versions, []string{"022_run_hygiene", "021_runs"}) {
 		t.Fatalf("Down = %v, %v", versions, err)
 	}
 	check(false)
-	versions, err = migrations.Up(t.Context(), pool, schema.FS)
+	versions, err = migrations.Up(t.Context(), pool, fsys)
 	if err != nil || !slices.Equal(versions, []string{"021_runs", "022_run_hygiene"}) {
 		t.Fatalf("Up = %v, %v", versions, err)
 	}
@@ -324,12 +350,12 @@ func TestRunsMigrateUpDownUp(t *testing.T) {
 }
 
 func TestRunHygieneMigratesLegacyMessagesAndAcknowledgements(t *testing.T) {
-	pool := testutil.NewDB(t)
+	pool, fsys := newRunMigrationDB(t)
 	ctx := t.Context()
 	version := []string{"022_run_hygiene"}
 	down := func() {
 		t.Helper()
-		if got, err := migrations.Down(ctx, pool, schema.FS, 1); err != nil || !slices.Equal(got, version) {
+		if got, err := migrations.Down(ctx, pool, fsys, 1); err != nil || !slices.Equal(got, version) {
 			t.Fatalf("down = %v, %v", got, err)
 		}
 		var present bool
@@ -363,7 +389,7 @@ func TestRunHygieneMigratesLegacyMessagesAndAcknowledgements(t *testing.T) {
 		}
 	}
 	for pass := range 2 {
-		if got, err := migrations.Up(ctx, pool, schema.FS); err != nil || !slices.Equal(got, version) {
+		if got, err := migrations.Up(ctx, pool, fsys); err != nil || !slices.Equal(got, version) {
 			t.Fatalf("up = %v, %v", got, err)
 		}
 		for _, tc := range cases {
@@ -374,7 +400,7 @@ func TestRunHygieneMigratesLegacyMessagesAndAcknowledgements(t *testing.T) {
 				t.Fatalf("%s/%s = %q, %d, %v", tc.status, tc.kind, message, ack, err)
 			}
 		}
-		if got, err := migrations.Up(ctx, pool, schema.FS); err != nil || len(got) != 0 {
+		if got, err := migrations.Up(ctx, pool, fsys); err != nil || len(got) != 0 {
 			t.Fatalf("repeat up = %v, %v", got, err)
 		}
 		if pass == 0 {

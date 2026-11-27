@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"sync"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -54,12 +55,13 @@ func canReplace(old *Connection, target Target) bool {
 		old.target.WorkspaceID == target.WorkspaceID && old.target.OwnerUserID == target.OwnerUserID)
 }
 
-func (c *Connection) Promote(verification context.Context) bool {
+func (c *Connection) Promote(verification context.Context, authExpiry time.Time, now func() time.Time) bool {
 	h := c.hub
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	id := c.target.RuntimeID
-	if h.pending[id] != c || verification.Err() != nil || c.ctx.Err() != nil {
+	if h.pending[id] != c || verification.Err() != nil || c.ctx.Err() != nil ||
+		(!authExpiry.IsZero() && !now().Before(authExpiry)) {
 		return false
 	}
 	delete(h.pending, id)

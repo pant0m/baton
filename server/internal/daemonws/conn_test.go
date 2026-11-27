@@ -15,9 +15,10 @@ import (
 	"baton/server/pkg/protocol"
 )
 
-func TestRPCFramesDoNotKeepDaemonConnectedWithoutHeartbeat(t *testing.T) {
+func openTestDaemon(t *testing.T, heartbeat func(context.Context) error) (*Hub, Target, *websocket.Conn, <-chan struct{}) {
+	t.Helper()
 	h := NewHub()
-	defer h.Close()
+	t.Cleanup(h.Close)
 	target := Target{WorkspaceID: uuid.New(), OwnerUserID: uuid.New(), RuntimeID: uuid.New(), Generation: 1}
 	handlerDone := make(chan struct{})
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -33,16 +34,21 @@ func TestRPCFramesDoNotKeepDaemonConnectedWithoutHeartbeat(t *testing.T) {
 			return
 		}
 		defer c.Release()
-		if c.Promote(r.Context()) {
-			c.serve(socket, time.Time{}, time.Now, func(context.Context) error { return nil }, 300*time.Millisecond)
+		if c.Promote(r.Context(), time.Time{}, time.Now) {
+			c.serve(socket, time.Now(), time.Time{}, time.Now, heartbeat, 300*time.Millisecond)
 		}
 	}))
-	defer server.Close()
+	t.Cleanup(server.Close)
 	socket, _, err := websocket.DefaultDialer.DialContext(t.Context(), "ws"+strings.TrimPrefix(server.URL, "http"), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer socket.Close()
+	t.Cleanup(func() { _ = socket.Close() })
+	return h, target, socket, handlerDone
+}
+
+func sendTestHeartbeat(t *testing.T, socket *websocket.Conn, target Target) {
+	t.Helper()
 	beat := message(protocol.TypeHeartbeat, protocol.HeartbeatPayload{RuntimeID: target.RuntimeID, Generation: target.Generation})
 	if err := socket.WriteJSON(beat); err != nil {
 		t.Fatal(err)
@@ -54,6 +60,11 @@ func TestRPCFramesDoNotKeepDaemonConnectedWithoutHeartbeat(t *testing.T) {
 	if err := socket.ReadJSON(&ack); err != nil || ack.Type != protocol.TypeHeartbeatAck {
 		t.Fatalf("heartbeat acknowledgement = %q, %v", ack.Type, err)
 	}
+}
+
+func TestRPCFramesDoNotKeepDaemonConnectedWithoutHeartbeat(t *testing.T) {
+	h, target, socket, handlerDone := openTestDaemon(t, func(context.Context) error { return nil })
+	sendTestHeartbeat(t, socket, target)
 
 	ctx, stop := context.WithCancel(t.Context())
 	defer stop()
@@ -77,7 +88,7 @@ func TestRPCFramesDoNotKeepDaemonConnectedWithoutHeartbeat(t *testing.T) {
 			}
 		}
 	}()
-	_, _, err = socket.ReadMessage()
+	_, _, err := socket.ReadMessage()
 	stop()
 	if sent := <-writes; sent < 2 {
 		t.Fatalf("only %d RPC frames sent before disconnect", sent)
@@ -92,5 +103,50 @@ func TestRPCFramesDoNotKeepDaemonConnectedWithoutHeartbeat(t *testing.T) {
 	}
 	if _, err := h.CallRPC(t.Context(), target, protocol.RPCBrowseDirs, nil, time.Second); !errors.Is(err, ErrRuntimeOffline) {
 		t.Fatalf("expired daemon still handles RPC: %v", err)
+	}
+}
+
+func TestBlockedHeartbeatExpiresEstablishedConnection(t *testing.T) {
+	entered := make(chan struct{})
+	cancelled := make(chan error, 1)
+	beats := 0
+	h, target, socket, handlerDone := openTestDaemon(t, func(ctx context.Context) error {
+		beats++
+		if beats == 1 {
+			return nil
+		}
+		close(entered)
+		<-ctx.Done()
+		cancelled <- ctx.Err()
+		return ctx.Err()
+	})
+	sendTestHeartbeat(t, socket, target)
+	beat := message(protocol.TypeHeartbeat, protocol.HeartbeatPayload{RuntimeID: target.RuntimeID, Generation: target.Generation})
+	if err := socket.WriteJSON(beat); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-entered:
+	case <-time.After(time.Second):
+		t.Fatal("second heartbeat did not start")
+	}
+	select {
+	case err := <-cancelled:
+		if !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("blocked heartbeat returned %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("heartbeat lease did not cancel the blocked heartbeat")
+	}
+	if _, err := h.CallRPC(t.Context(), target, protocol.RPCBrowseDirs, nil, time.Second); !errors.Is(err, ErrRuntimeOffline) {
+		t.Fatalf("expired daemon still handles RPC: %v", err)
+	}
+	if _, _, err := socket.ReadMessage(); !websocket.IsCloseError(err, websocket.ClosePolicyViolation) {
+		t.Fatalf("expired daemon socket did not close: %v", err)
+	}
+	select {
+	case <-handlerDone:
+	case <-time.After(time.Second):
+		t.Fatal("expired daemon handler is still running")
 	}
 }

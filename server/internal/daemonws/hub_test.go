@@ -3,6 +3,7 @@ package daemonws
 import (
 	"encoding/json"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -59,7 +60,7 @@ func TestHubFencesConnectionReplacement(t *testing.T) {
 func activateTestConnection(t *testing.T, h *Hub, target Target, token uuid.UUID) *Connection {
 	t.Helper()
 	c := h.Reserve(t.Context(), target, token)
-	if c == nil || !c.Promote(t.Context()) {
+	if c == nil || !c.Promote(t.Context(), time.Time{}, time.Now) {
 		t.Fatal("test connection could not be activated")
 	}
 	return c
