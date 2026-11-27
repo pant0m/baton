@@ -168,6 +168,20 @@ test("filters combine in a debounced API query and clearing restores the full bo
   expect(screen.getByLabelText(t("issueSearch"))).toHaveProperty("value", "");
 });
 
+test("one compact toolbar holds the heading, labelled filters, column choice, view switch and new issue", async () => {
+  mountIssues(<IssuesPage />);
+  await screen.findByRole("region", { name: t("statusDone") });
+  const toolbar = within(screen.getByRole("group", { name: t("issueToolbar") }));
+  expect(toolbar.getByRole("heading", { name: t("issues") })).toBeTruthy();
+  for (const label of ["issueSearch", "projects", "issueAssignee", "issuePriority"] as const) {
+    const control = toolbar.getByLabelText(t(label), { exact: true });
+    const labelElement = control.ownerDocument.querySelector(`label[for="${control.id}"]`);
+    expect(labelElement?.classList.contains("sr-only")).toBe(true);
+  }
+  for (const name of [t("issueStatusFilter"), t("issueClearFilters"), t("issueColumns"),
+    t("issueBoardView"), t("issueListView"), t("issueNew")]) expect(toolbar.getByRole("button", { name })).toBeTruthy();
+});
+
 test("view choice and shown or hidden columns persist, and the list follows workflow order", async () => {
   const storage = createMemoryStorage();
   const issues = [issue(3, "done"), issue(1), issue(2, "review")];

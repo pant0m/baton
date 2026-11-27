@@ -6,8 +6,10 @@ type ControlProps = {
   "aria-invalid"?: true;
 };
 
-export function Field({ label, error, hint, children }: {
+export function Field({ label, hideLabel = false, error, hint, children }: {
   label: string;
+  /** Keeps the label for assistive technology only, for compact toolbars. */
+  hideLabel?: boolean;
   error?: string;
   hint?: string;
   children: (props: ControlProps) => ReactNode;
@@ -17,7 +19,7 @@ export function Field({ label, error, hint, children }: {
   const hintId = `${id}-hint`;
   return (
     <div className="grid gap-1.5">
-      <label className="font-medium" htmlFor={id}>{label}</label>
+      <label className={hideLabel ? "sr-only" : "font-medium"} htmlFor={id}>{label}</label>
       {children({
         id,
         "aria-describedby": error ? errorId : hint ? hintId : undefined,

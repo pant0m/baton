@@ -5,6 +5,8 @@ import { format, t } from "../i18n";
 import { formatSquads, tSquads } from "../i18n/zh-squads";
 import { issuePriorityLabel, priorities } from "./issue-priority";
 
+const selectBox = "min-w-32 flex-1 sm:w-36 sm:flex-none";
+
 export function IssueFilters({ filters, projectId, projects, members, agents, squads: squadsProp, statusKeys, statusName, onChange }: {
   filters: IssueViewFilters;
   projectId?: string;
@@ -22,17 +24,19 @@ export function IssueFilters({ filters, projectId, projects, members, agents, sq
   const hasFilters = Boolean(selected.length || filters.q || filters.assignee || filters.priority || (!projectId && filters.projectId));
   const missingSquadFilter = filters.assignee?.startsWith("squad:") &&
     !squads?.some(squad => `squad:${squad.id}` === filters.assignee);
+  // Items join the surrounding toolbar row so the whole bar wraps as one line on narrow screens.
   return (
-    <div className="flex flex-wrap items-end gap-3">
-      <Field label={t("issueSearch")}>{props => <Input {...props} type="search" value={filters.q ?? ""}
-        onChange={event => onChange({ ...filters, q: event.currentTarget.value })} />}</Field>
-      {!projectId && <Field label={t("projects")}>{props => <Select {...props} value={filters.projectId ?? ""}
+    <>
+      <div className="w-full sm:w-48"><Field label={t("issueSearch")} hideLabel>{props => <Input {...props} type="search"
+        placeholder={t("issueSearch")} value={filters.q ?? ""}
+        onChange={event => onChange({ ...filters, q: event.currentTarget.value })} />}</Field></div>
+      {!projectId && <div className={selectBox}><Field label={t("projects")} hideLabel>{props => <Select {...props} title={t("projects")} value={filters.projectId ?? ""}
         onChange={event => onChange({ ...filters, projectId: event.currentTarget.value || undefined })}>
         <option value="">{t("issueAnyProject")}</option>
         <option value="none">{t("issueNoProject")}</option>
         {projects.map(project => <option key={project.id} value={project.id}>{project.name}</option>)}
-      </Select>}</Field>}
-      <Field label={t("issueAssignee")}>{props => <Select {...props} value={filters.assignee ?? ""}
+      </Select>}</Field></div>}
+      <div className={selectBox}><Field label={t("issueAssignee")} hideLabel>{props => <Select {...props} title={t("issueAssignee")} value={filters.assignee ?? ""}
         onChange={event => {
           const value = event.currentTarget.value;
           const actor = selectableActor(value);
@@ -57,12 +61,12 @@ export function IssueFilters({ filters, projectId, projects, members, agents, sq
               : formatSquads("squadArchivedName", { name: squad.name })}
           </option>)}
         </optgroup>}
-      </Select>}</Field>
-      <Field label={t("issuePriority")}>{props => <Select {...props} value={filters.priority ?? ""}
+      </Select>}</Field></div>
+      <div className={selectBox}><Field label={t("issuePriority")} hideLabel>{props => <Select {...props} title={t("issuePriority")} value={filters.priority ?? ""}
         onChange={event => onChange({ ...filters, priority: priorities.find(priority => priority === event.currentTarget.value) })}>
         <option value="">{t("issueAnyPriority")}</option>
         {priorities.map(priority => <option key={priority} value={priority}>{issuePriorityLabel(priority)}</option>)}
-      </Select>}</Field>
+      </Select>}</Field></div>
       <Menu label={t("issueStatusFilter") + (selected.length > 0 ? ` (${selected.length})` : "")}
         triggerClassName="border border-divider bg-surface px-3 text-ink"
         items={statusKeys.map(key => ({
@@ -73,6 +77,6 @@ export function IssueFilters({ filters, projectId, projects, members, agents, sq
       <Button variant="ghost" disabled={!hasFilters} onClick={() => onChange({})}>
         {t("issueClearFilters")}
       </Button>
-    </div>
+    </>
   );
 }

@@ -221,6 +221,32 @@ test("a failed project delete restores the board and resumes detail and resource
   expect(navigation.push).not.toHaveBeenCalled();
 });
 
+test("project details sit in a collapsible side panel next to the board", async () => {
+  mountProject(projectWithBoard(), path =>
+    path === "/api/issues" ? Response.json({ issues: [], next_cursor: null }) : undefined);
+  await screen.findByRole("heading", { name: "Atlas" });
+  const toggle = screen.getByRole("button", { name: t("projectDetails") });
+  expect(toggle.getAttribute("aria-expanded")).toBe("true");
+  const panel = screen.getByRole("complementary", { name: t("projectDetails") });
+  expect(toggle.getAttribute("aria-controls")).toBe(panel.id);
+  expect(within(panel).getByRole("heading", { name: t("projectProgress") })).toBeTruthy();
+  expect(await within(panel).findByText(t("projectResourcesEmpty"))).toBeTruthy();
+  expect(within(panel).getByText(t("projectInProgress"))).toBeTruthy();
+  expect(within(panel).queryByRole("heading", { name: t("issues") })).toBeNull();
+
+  fireEvent.click(toggle);
+  expect(toggle.getAttribute("aria-expanded")).toBe("false");
+  expect(screen.queryByRole("complementary", { name: t("projectDetails") })).toBeNull();
+  expect(screen.queryByRole("heading", { name: t("projectResources") })).toBeNull();
+  expect(screen.getByRole("heading", { name: t("issues") })).toBeTruthy();
+  expect(screen.getByRole("button", { name: t("projectEdit") })).toBeTruthy();
+
+  fireEvent.click(toggle);
+  expect(toggle.getAttribute("aria-expanded")).toBe("true");
+  expect(within(screen.getByRole("complementary", { name: t("projectDetails") }))
+    .getByRole("heading", { name: t("projectResources") })).toBeTruthy();
+});
+
 test("known status and priority open as selected options without placeholders", async () => {
   mountProject(<ProjectPage id={project.id} />);
   await screen.findByText("Alice");

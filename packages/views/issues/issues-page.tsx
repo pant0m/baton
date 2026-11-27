@@ -272,30 +272,31 @@ function IssueSurface({ projectId }: { projectId?: string }) {
   const referenceQueries = [statusesQuery, workflowsQuery, projectsQuery, membersQuery, ...(agentQuery.isError ? [agentQuery] : []), ...(projectId ? [fixedQuery] : [])];
 
   return <section ref={root} className="grid min-w-0 gap-4">
-    <header className="flex flex-wrap items-center justify-between gap-3">
-      <div className="flex flex-wrap items-center gap-3">
-        <Heading className={projectId ? "text-heading font-semibold" : "text-title font-semibold tracking-tight"}>
-          {t("issues")}
-        </Heading>
+    <header role="group" aria-label={t("issueToolbar")} className="flex flex-wrap items-center gap-2">
+      <Heading className={`mr-2 ${projectId ? "text-heading font-semibold" : "text-title font-semibold tracking-tight"}`}>
+        {t("issues")}
+      </Heading>
+      <IssueFilters filters={filters} projectId={projectId} projects={projects} members={members ?? []} agents={agents}
+        statusKeys={statuses.map(status => status.key)} statusName={statusName} onChange={next => setFilters(projectId, next)} />
+      <div className="ml-auto flex flex-wrap items-center gap-2">
+        {keys.length > 0 && <div data-column-menu>
+          <Menu label={t("issueColumns")} triggerClassName="border border-divider bg-surface px-3 text-ink"
+            panelClassName="right-0 w-48"
+            items={keys.map(key => ({
+              id: key, label: statusName(key), checked: !hiddenColumns.includes(key), onSelect: () => toggleColumn(key),
+            }))} />
+        </div>}
         <div role="group" aria-label={t("issueViewChoice")}
-          className="flex gap-1 rounded-panel border border-divider bg-surface p-1">
+          className="flex gap-1 rounded-panel border border-divider bg-surface p-0.5">
           <Button variant="ghost" className="aria-pressed:bg-info-surface"
             aria-pressed={view === "board"} onClick={() => setView("board")}>{t("issueBoardView")}</Button>
           <Button variant="ghost" className="aria-pressed:bg-info-surface"
             aria-pressed={view === "list"} onClick={() => setView("list")}>{t("issueListView")}</Button>
         </div>
+        <Button onClick={() => setCreating(true)}>{t("issueNew")}</Button>
       </div>
-      <Button onClick={() => setCreating(true)}>{t("issueNew")}</Button>
     </header>
-    <IssueFilters filters={filters} projectId={projectId} projects={projects} members={members ?? []} agents={agents}
-      statusKeys={statuses.map(status => status.key)} statusName={statusName} onChange={next => setFilters(projectId, next)} />
     <LoadFeedback queries={referenceQueries} />
-    {keys.length > 0 && <div data-column-menu className="justify-self-start">
-      <Menu label={t("issueColumns")} triggerClassName="border border-divider bg-surface px-3 text-ink"
-        items={keys.map(key => ({
-          id: key, label: statusName(key), checked: !hiddenColumns.includes(key), onSelect: () => toggleColumn(key),
-        }))} />
-    </div>}
     <div aria-live="polite">
       <span className="sr-only" key={announcement.sequence}>{announcement.text}</span>
       {refusal && <Callout tone="warning"><div className="flex flex-wrap items-center justify-between gap-2">
