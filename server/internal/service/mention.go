@@ -25,15 +25,17 @@ type Mention struct {
 // cannot serve as link delimiters.
 //
 // Outside fences, <!-- at the start of a line, blockquote, or list item starts
-// an HTML block and interrupts the paragraph. The block includes the entire
-// closing line and ends at the containing quote or list item's boundary or
-// at EOF if unclosed. Within a paragraph and outside code spans, unescaped
-// <!--> and <!---> are complete inline comments. Other inline comments
-// require a --> before the paragraph ends.
+// an HTML block. An ordered list that interrupts a paragraph must start with
+// 1. or 1). The block includes the entire closing line and ends at the
+// containing quote or list item's boundary or at EOF if unclosed. Block-level
+// <!--> and <!---> contain --> on the opening line, so Markdown resumes on
+// the next line. Within a paragraph and outside code spans, unescaped <!-->
+// and <!---> are complete inline comments. Other inline comments require a
+// --> before the paragraph ends.
 //
 // It does not recognize indented code blocks, list-item fence structure, other HTML,
-// image alt text, link titles or destinations, autolinks, reference definitions,
-// or tabs as indentation after a quote marker (including between nested markers).
+// image alt text, link titles or destinations, autolinks, or reference definitions.
+// Quoted fence detection supports space indentation only.
 // It also matches backtick runs without adjusting for escapes or for block
 // boundaries such as headings, quote boundaries, and list items. The stored
 // list can contain a mention that does not render as a link, and in these
@@ -48,17 +50,18 @@ func ParseMentions(body string) []Mention {
 	var marker byte
 	commentDepth := -1
 	commentIndent := 0
-	paragraph := 0
+	var paragraph, paragraphDepth, paragraphIndent int
 	for start := 0; start < len(body); {
 		end, next := mentionLineEnd(body, start)
 		line := body[start:end]
-		depth, content := mentionBlockPrefix(line, commentDepth)
+		blockLine := mentionBlockLine{text: line}
+		depth, content := blockLine.quotePrefix(commentDepth, true)
+		width, indent := content.leadingIndent()
 		if commentDepth >= 0 {
 			// A quote marker inside the comment is text, so only consume
 			// the quote prefixes belonging to its opening line.
-			width, indent := mentionLeadingIndent(content, len(line)-len(content))
-			if depth == commentDepth && (commentIndent == 0 || width == len(content) || indent >= commentIndent) {
-				if strings.Contains(content, "-->") {
+			if depth == commentDepth && (commentIndent == 0 || width == len(content.text) || indent >= commentIndent) {
+				if strings.Contains(content.text, "-->") {
 					commentDepth, commentIndent = -1, 0
 				}
 				paragraph = next
@@ -66,32 +69,45 @@ func ParseMentions(body string) []Mention {
 				continue
 			}
 			commentDepth, commentIndent = -1, 0
-			moreDepth, rest := mentionBlockPrefix(content, -1)
+			moreDepth, rest := content.quotePrefix(-1, true)
 			depth, content = depth+moreDepth, rest
+			width, indent = content.leadingIndent()
 		}
-		block := content[mentionBlockSpaces(content):]
-		char, run, tail := mentionFence(block)
-		listIndent := mentionListCommentIndent(content, len(line)-len(content))
-		if fence > 0 && depth < fenceDepth {
+		block := content.text[width:]
+		// A dedent can start a sibling item without interrupting its paragraph.
+		interrupts := paragraph < start && depth >= paragraphDepth &&
+			(paragraphIndent == 0 || depth > paragraphDepth || indent >= paragraphIndent)
+		itemIndent, listComment := mentionListItem(block, content.column+indent, indent, interrupts)
+		lineFenceDepth, fenceContent := depth, content
+		// Fence recognition uses the original space-only quote prefixes.
+		if strings.IndexByte(line, '\t') >= 0 {
+			lineFenceDepth, fenceContent = blockLine.quotePrefix(-1, false)
+		}
+		char, run, tail := mentionFence(fenceContent.text[mentionBlockSpaces(fenceContent.text):])
+		if fence > 0 && lineFenceDepth < fenceDepth {
 			fence = 0
 		}
 		switch {
 		case fence > 0:
-			if depth == fenceDepth && char == marker && run >= fence && strings.Trim(tail, " \t") == "" {
+			if lineFenceDepth == fenceDepth && char == marker && run >= fence && strings.Trim(tail, " \t") == "" {
 				fence = 0
 			}
 			paragraph = next
-		case strings.HasPrefix(block, "<!--"), listIndent > 0:
+		case indent <= 3 && strings.HasPrefix(block, "<!--"), listComment:
 			mentions = scanMentionParagraph(body[paragraph:start], mentions, seen)
-			if !strings.Contains(content, "-->") {
-				commentDepth, commentIndent = depth, listIndent
+			if !strings.Contains(block, "-->") {
+				commentDepth, commentIndent = depth, itemIndent
 			}
 			paragraph = next
 		case run >= 3 && (char != '`' || strings.IndexByte(tail, '`') < 0),
-			strings.Trim(content, " \t") == "":
+			block == "":
 			mentions = scanMentionParagraph(body[paragraph:start], mentions, seen)
-			fence, fenceDepth, marker = run, depth, char
+			fence, fenceDepth, marker = run, lineFenceDepth, char
 			paragraph = next
+		default:
+			if paragraph == start || depth > paragraphDepth || itemIndent > 0 {
+				paragraphDepth, paragraphIndent = depth, itemIndent
+			}
 		}
 		start = next
 	}
@@ -120,18 +136,46 @@ func mentionBlockSpaces(line string) (spaces int) {
 	return spaces
 }
 
-// A negative limit consumes all quote prefixes. Preserve the indentation
-// after the last prefix for list-item continuation checks.
-func mentionBlockPrefix(line string, limit int) (depth int, content string) {
+type mentionBlockLine struct {
+	text        string
+	column      int
+	extraIndent int
+}
+
+func (line mentionBlockLine) leadingIndent() (width, indent int) {
+	width, indent = mentionLeadingIndent(line.text, line.column+line.extraIndent)
+	return width, indent + line.extraIndent
+}
+
+// A negative limit consumes all quote prefixes. A tab can supply the quote
+// delimiter's optional space and leave virtual indentation in its content.
+func (line mentionBlockLine) quotePrefix(limit int, expandTabs bool) (depth int, content mentionBlockLine) {
 	for depth != limit {
-		rest := line[mentionBlockSpaces(line):]
-		if len(rest) == 0 || rest[0] != '>' {
+		var width, indent int
+		if expandTabs {
+			width, indent = line.leadingIndent()
+		} else {
+			width = mentionBlockSpaces(line.text)
+			indent = width
+		}
+		if indent > 3 || width == len(line.text) || line.text[width] != '>' {
 			break
 		}
 		depth++
-		line = rest[1:]
-		if len(line) > 0 && line[0] == ' ' {
-			line = line[1:]
+		line.text = line.text[width+1:]
+		line.column += indent + 1
+		line.extraIndent = 0
+		if len(line.text) == 0 {
+			break
+		}
+		switch {
+		case line.text[0] == ' ':
+			line.text = line.text[1:]
+			line.column++
+		case expandTabs && line.text[0] == '\t':
+			line.extraIndent = 3 - line.column%4
+			line.text = line.text[1:]
+			line.column++
 		}
 	}
 	return depth, line
@@ -152,32 +196,35 @@ func mentionLeadingIndent(line string, column int) (width, indent int) {
 	return width, indent
 }
 
-func mentionListCommentIndent(line string, column int) int {
-	start, indent := mentionLeadingIndent(line, column)
-	if indent > 3 || start == len(line) {
-		return 0
+func mentionListItem(line string, column, indent int, interrupts bool) (int, bool) {
+	if indent > 3 || len(line) == 0 {
+		return 0, false
 	}
-	end := start
-	switch line[end] {
+	end := 0
+	switch line[0] {
 	case '-', '*', '+':
 		end++
 	default:
-		for end < len(line) && end-start < 9 && line[end] >= '0' && line[end] <= '9' {
+		for end < len(line) && end < 9 && line[end] >= '0' && line[end] <= '9' {
 			end++
 		}
-		if end == start || end == len(line) || (line[end] != '.' && line[end] != ')') {
-			return 0
+		if end == 0 || end == len(line) || (line[end] != '.' && line[end] != ')') ||
+			(interrupts && line[:end] != "1") {
+			return 0, false
 		}
 		end++
 	}
-	markerIndent := indent + end - start
-	width, padding := mentionLeadingIndent(line[end:], column+markerIndent)
+	markerIndent := indent + end
+	width, padding := mentionLeadingIndent(line[end:], column+end)
+	if padding == 0 || end+width == len(line) {
+		return 0, false
+	}
 	// Five or more spaces give one column of list padding and leave at
 	// least four columns of indented code before the opener.
-	if padding >= 1 && padding <= 4 && strings.HasPrefix(line[end+width:], "<!--") {
-		return markerIndent + padding
+	if padding > 4 {
+		return markerIndent + 1, false
 	}
-	return 0
+	return markerIndent + padding, strings.HasPrefix(line[end+width:], "<!--")
 }
 
 func mentionFence(line string) (marker byte, run int, tail string) {
