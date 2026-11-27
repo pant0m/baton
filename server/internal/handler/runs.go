@@ -208,7 +208,7 @@ func daemonRunAction[Request, Response any](h *Handler, action string, limit int
 			return
 		}
 		var in Request
-		if !h.readJSONLimit(w, r, &in, limit, func() { writeValidationError(w, "", "invalid run request") }) {
+		if !h.readJSONLimit(w, r, &in, limit, func() { writeCollaborationValidation(w, "", "invalid run request") }) {
 			return
 		}
 		ws, member, _ := middleware.WorkspaceFrom(r.Context())

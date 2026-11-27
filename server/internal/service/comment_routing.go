@@ -119,7 +119,9 @@ func (s *CommentService) routeComment(ctx context.Context, q *db.Queries, issue 
 	busy := make([]BusyRecipient, 0, len(active))
 	for _, target := range targets {
 		if run := active[target.agent]; run.ID != uuid.Nil {
-			busy = append(busy, busyRecipient(r.agents[target.agent], run))
+			rec := busyRecipient(r.agents[target.agent], run)
+			rec.Steerable = rec.Steerable && run.Status == "running" && len(in.AttachmentIDs) == 0 && run.SquadID == target.squad && run.IsGuest == target.guest
+			busy = append(busy, rec)
 		}
 	}
 	var requiresAction, stale, unsteerable bool

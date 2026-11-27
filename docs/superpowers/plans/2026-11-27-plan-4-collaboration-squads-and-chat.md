@@ -326,7 +326,7 @@ Gemini (`antigravity/gemini-4-neon`) and Codex (`codex/gpt-6.2-sol`) implement i
    - Chat deletion with 1 terminal + 1 active run deletes all child rows (`runs`, `run_events`, `run_usage`, `run_inputs`, `run_tokens`, `chat_messages`, `agent_chat_sessions`) and rejects late daemon HTTP calls.
 2. **Lock Order & Concurrency Barriers (`B5–B8`, `B12`, `B13`)**:
    - Reversed mention order on two issues simultaneously (deadlock-free).
-   - Agent-token comment with attachments (`5a → 6 → 7 → 9a → 9b → 11 → 12`).
+   - Agent-token comment with attachments (`5a → 6 → 7 → 9a → 9b → 11 → 12`; service-layer lock-order test, while HTTP run tokens retain the existing `403` fence on `attachment_ids`).
    - Two comments on distinct roots at 19 handoffs serialize cleanly: one gets slot 20, one escalates (`escalated_window_limit`).
    - Move into `backlog` racing between comment lookup and exclusive issue lock produces zero runs.
    - `Issue.Update` assigning an unrelated issue to a squad racing against `Squad.Archive` (both orders transfer cleanly or reject archived squad).
