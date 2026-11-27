@@ -1,9 +1,9 @@
 "use client";
 
 import {
-  createApiClient, createLastWorkspaceStore, getCurrentWorkspaceId, shouldRetryRequest,
+  createApiClient, createLastWorkspaceStore, createSidebarStore, getCurrentWorkspaceId, shouldRetryRequest,
 } from "@baton/core";
-import { ApiProvider, ChatDraftProvider, IssueViewProvider, LastWorkspaceProvider } from "@baton/views";
+import { ApiProvider, ChatDraftProvider, IssueViewProvider, LastWorkspaceProvider, SidebarProvider } from "@baton/views";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
 import { getCsrfToken } from "../platform/cookies";
@@ -21,6 +21,7 @@ export function Providers({ children }: { children: ReactNode }) {
   const [storage] = useState(createBrowserStorage);
   const [chatDraftStorage] = useState(createDurableBrowserStorage);
   const [workspaces] = useState(() => createLastWorkspaceStore(storage));
+  const [sidebar] = useState(() => createSidebarStore(storage));
 
   return (
     <QueryClientProvider client={client}>
@@ -28,7 +29,9 @@ export function Providers({ children }: { children: ReactNode }) {
         <LastWorkspaceProvider store={workspaces}>
           <IssueViewProvider storage={storage}>
             <ChatDraftProvider storage={chatDraftStorage}>
-              <WebNavigation>{children}</WebNavigation>
+              <SidebarProvider store={sidebar}>
+                <WebNavigation>{children}</WebNavigation>
+              </SidebarProvider>
             </ChatDraftProvider>
           </IssueViewProvider>
         </LastWorkspaceProvider>

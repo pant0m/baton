@@ -3,6 +3,7 @@ export * from "./auth/login-page";
 export * from "./layout/app-shell";
 export * from "./layout/auth-guard";
 export * from "./layout/root-redirect";
+export * from "./layout/sidebar-provider";
 export * from "./layout/workspace-guard";
 export * from "./onboarding/onboarding-page";
 export * from "./platform/api-context";

@@ -66,7 +66,7 @@ export function Pins({ followingLink }: { followingLink: RefObject<HTMLAnchorEle
           }}
           renderItem={pin => (
             <div className="flex min-w-0 items-center gap-1">
-              <NavigationLink href={pin.href} title={pin.label} className="block min-w-0 flex-1 truncate text-caption">
+              <NavigationLink href={pin.href} title={pin.label} variant="nav" className="min-w-0 flex-1 truncate text-caption">
                 {pin.itemType === "project" && pin.icon && <span aria-hidden="true" className="mr-1">{pin.icon}</span>}
                 {pin.label}
               </NavigationLink>

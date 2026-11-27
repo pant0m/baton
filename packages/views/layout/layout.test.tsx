@@ -1,8 +1,9 @@
-import { ApiError, getCurrentWorkspaceId } from "@baton/core";
-import { act, screen, waitFor } from "@testing-library/react";
-import { useState } from "react";
-import { expect, test, vi } from "vitest";
+import { ApiError, createMemoryStorage, getCurrentWorkspaceId, paths } from "@baton/core";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { useState, type ReactNode } from "react";
+import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import { t } from "../i18n";
+import { NavigationLink, NavigationProvider, useNavigation } from "../platform/navigation";
 import { click, fill, me, setup, workspace } from "../test-support";
 import { AppShell } from "./app-shell";
 import { AuthGuard } from "./auth-guard";
@@ -129,4 +130,126 @@ test("logging out of a guarded workspace redirects directly to login after me re
   await screen.findByRole("status");
   await waitFor(() => expect(navigation.replace).toHaveBeenCalledWith("/login"));
   expect(navigation.replace).toHaveBeenCalledExactlyOnceWith("/login");
+});
+
+function mountShell(children: ReactNode = <AppShell>content</AppShell>, options: Parameters<typeof setup>[1] = {}) {
+  return setup(<AuthGuard><WorkspaceGuard slug={workspace.slug}>{children}</WorkspaceGuard></AuthGuard>, {
+    cachedMe: me,
+    api: { listPins: vi.fn().mockResolvedValue({ pins: [] }) },
+    ...options,
+  });
+}
+
+test("the shell highlights a section while inline links keep exact matching", async () => {
+  const projects = paths.projects(workspace.slug);
+  const detail = paths.project(workspace.slug, "atlas");
+  mountShell(<AppShell>
+    <NavigationLink href={projects}>Back to projects</NavigationLink>
+    <NavigationLink href={detail}>Project permalink</NavigationLink>
+  </AppShell>, { navigation: { pathname: detail } });
+  const nav = await screen.findByRole("navigation", { name: t("workspaceNav") });
+  expect(within(nav).getByRole("link", { name: t("projects") }).getAttribute("aria-current")).toBe("page");
+  expect(within(nav).getByRole("link", { name: t("issues") }).hasAttribute("aria-current")).toBe(false);
+  const back = screen.getByRole("link", { name: "Back to projects" });
+  expect(back.hasAttribute("aria-current")).toBe(false);
+  expect(screen.getByRole("link", { name: "Project permalink" }).getAttribute("aria-current")).toBe("page");
+});
+
+test("the desktop toggle persists collapse and keeps navigation names accessible", async () => {
+  const sidebarStorage = createMemoryStorage();
+  mountShell(undefined, { sidebarStorage });
+  const toggle = await screen.findByRole("button", { name: t("collapseSidebar") });
+  expect(toggle.getAttribute("aria-expanded")).toBe("true");
+  click(t("collapseSidebar"));
+  expect(screen.getByRole("button", { name: t("expandSidebar") })).toBe(toggle);
+  expect(toggle.getAttribute("aria-expanded")).toBe("false");
+  expect(JSON.parse(sidebarStorage.getItem("baton.sidebar") ?? "").state.collapsed).toBe(true);
+  expect(screen.queryByRole("heading", { name: t("settings") })).toBeNull();
+  const issues = screen.getByRole("link", { name: t("issues") });
+  expect(issues.getAttribute("title")).toBe(t("issues"));
+  expect(screen.getByRole("button", { name: t("logout") })).toBeTruthy();
+  click(t("expandSidebar"));
+  expect(toggle.getAttribute("aria-expanded")).toBe("true");
+  expect(JSON.parse(sidebarStorage.getItem("baton.sidebar") ?? "").state.collapsed).toBe(false);
+  expect(screen.getByRole("heading", { name: t("settings") })).toBeTruthy();
+});
+
+describe("navigation drawer", () => {
+  beforeAll(() => {
+    Object.defineProperties(HTMLDialogElement.prototype, {
+      showModal: { configurable: true, value(this: HTMLDialogElement) { this.open = true; } },
+      close: { configurable: true, value(this: HTMLDialogElement) { this.open = false; } },
+    });
+  });
+  beforeEach(() => {
+    vi.stubGlobal("matchMedia", () => Object.assign(new EventTarget(), { matches: false }));
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  test("opens a single labelled nav and returns focus after button, backdrop, or Escape dismissal", async () => {
+    mountShell();
+    const trigger = await screen.findByRole("button", { name: t("openNavMenu") });
+    expect(trigger.getAttribute("aria-haspopup")).toBe("dialog");
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
+    expect(trigger.hasAttribute("aria-controls")).toBe(false);
+    const dismiss = [
+      () => click(t("closeNavMenu")),
+      (dialog: HTMLElement) => fireEvent.click(dialog),
+      (dialog: HTMLElement) => fireEvent(dialog, new Event("cancel", { cancelable: true })),
+    ];
+    for (const close of dismiss) {
+      fireEvent.click(trigger);
+      const dialog = screen.getByRole("dialog", { name: t("navMenu") });
+      const nav = screen.getByRole("navigation", { name: t("workspaceNav") });
+      expect(dialog.contains(nav)).toBe(true);
+      expect(trigger.getAttribute("aria-expanded")).toBe("true");
+      expect(trigger.getAttribute("aria-controls")).toBe(dialog.id);
+      expect(document.activeElement).toBe(within(dialog).getByRole("button", { name: t("closeNavMenu") }));
+      expect(screen.getByRole("complementary")).toBeTruthy();
+      expect(screen.getByRole("main")).toBeTruthy();
+      expect(screen.getByRole("button", { name: t("logout") })).toBeTruthy();
+      close(dialog);
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(trigger.getAttribute("aria-expanded")).toBe("false");
+      expect(trigger.hasAttribute("aria-controls")).toBe(false);
+      expect(document.activeElement).toBe(trigger);
+    }
+  });
+
+  test("closes on intercepted link clicks and stays open for modified clicks", async () => {
+    const { navigation } = mountShell();
+    await screen.findByRole("button", { name: t("openNavMenu") });
+    click(t("openNavMenu"));
+    const issues = within(screen.getByRole("dialog")).getByRole("link", { name: t("issues") });
+    window.addEventListener("click", event => event.preventDefault(), { once: true });
+    fireEvent.click(issues, { ctrlKey: true });
+    expect(screen.getByRole("dialog")).toBeTruthy();
+    expect(navigation.push).not.toHaveBeenCalled();
+    fireEvent.click(issues);
+    expect(navigation.push).toHaveBeenCalledExactlyOnceWith(paths.issues(workspace.slug));
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  test("closes on route change and stays closed when the previous route returns", async () => {
+    const issues = paths.issues(workspace.slug);
+    const projects = paths.projects(workspace.slug);
+    let changePathname: (path: string) => void = () => {};
+    function RoutedShell() {
+      const navigation = useNavigation();
+      const [pathname, setPathname] = useState(issues);
+      changePathname = setPathname;
+      return (
+        <NavigationProvider navigation={{ ...navigation, pathname }}><AppShell>content</AppShell></NavigationProvider>
+      );
+    }
+    mountShell(<RoutedShell />);
+    const trigger = await screen.findByRole("button", { name: t("openNavMenu") });
+    fireEvent.click(trigger);
+    expect(screen.getByRole("dialog")).toBeTruthy();
+    act(() => changePathname(projects));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+    act(() => changePathname(issues));
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
 });

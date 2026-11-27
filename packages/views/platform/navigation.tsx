@@ -1,5 +1,7 @@
 "use client";
 
+import { matchesSection } from "@baton/core";
+import { buttonClassName } from "@baton/ui";
 import { createContext, useContext, type ReactNode, type Ref } from "react";
 
 export interface NavigationAdapter {
@@ -25,13 +27,21 @@ export function useNavigation(): NavigationAdapter {
   return navigation;
 }
 
-export function NavigationLink({ href, children, title, className = "", ref }: {
+const linkAppearance = {
+  inline: "rounded-control text-action underline decoration-divider underline-offset-4 hover:decoration-action aria-[current=page]:font-semibold",
+  nav: "block rounded-control px-3 py-2 text-action hover:bg-canvas aria-[current=page]:bg-info-surface aria-[current=page]:font-semibold",
+  button: buttonClassName(),
+};
+
+export function NavigationLink({ href, children, title, variant = "inline", match = "exact", className = "", ref }: {
   href: string; children: ReactNode; title?: string; className?: string; ref?: Ref<HTMLAnchorElement>;
+  variant?: keyof typeof linkAppearance; match?: "exact" | "section";
 }) {
   const { pathname, push } = useNavigation();
+  const active = match === "section" ? matchesSection(pathname, href) : pathname === href;
   return (
-    <a ref={ref} href={href} title={title} aria-current={pathname === href ? "page" : undefined}
-      className={`rounded-control text-action underline decoration-divider underline-offset-4 hover:decoration-action aria-[current=page]:font-semibold ${className}`}
+    <a ref={ref} href={href} title={title} aria-current={active ? "page" : undefined}
+      className={`${linkAppearance[variant]} ${className}`}
       onClick={(event) => {
         if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
         event.preventDefault();
