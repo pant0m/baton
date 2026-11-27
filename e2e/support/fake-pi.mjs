@@ -1,9 +1,10 @@
 #!/usr/bin/env node
+/* global AbortController */
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import process from "node:process";
-import { clearInterval, setInterval } from "node:timers";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath, URL } from "node:url";
 
@@ -13,13 +14,14 @@ if (args.includes("--version")) {
   process.exit(0);
 }
 
-if (!args.includes("--mode") || args[args.indexOf("--mode") + 1] !== "json") throw new Error("Expected Pi JSON mode");
+const arg = (flag) => args.includes(flag) ? args[args.indexOf(flag) + 1] : undefined;
+const mode = arg("--mode");
+if (mode !== "rpc" && mode !== "json") throw new Error("Expected Pi RPC or JSON mode");
 const { HOME, TMPDIR, BATON_RUN_ID, BATON_RUN_TOKEN, BATON_API_URL, BATON_WORKSPACE_ID } = process.env;
 const marker = (suffix) => join(TMPDIR, `${BATON_RUN_ID}-${suffix}`);
 const groupMarker = join(TMPDIR, `pi-${process.pid}.pid`);
 writeFileSync(groupMarker, "");
 process.once("exit", () => rmSync(groupMarker, { force: true }));
-const prompt = readFileSync(0, "utf8");
 const assistant = { role: "assistant", provider: "baton-e2e", model: "fake-pi-1.6.1" };
 const tool = { toolCallId: "collaboration", toolName: "baton_cli", args: { cwd: process.cwd() } };
 
@@ -27,11 +29,28 @@ function emit(type, fields = {}) {
   process.stdout.write(JSON.stringify({ type, ...fields }) + "\n");
 }
 
+const controller = new AbortController();
+const { signal } = controller;
+let sessionFile;
+let sessionParent = null;
+let streamedText = "";
+
+function saveMessage(message) {
+  if (!sessionFile) return;
+  const id = randomUUID();
+  appendFileSync(sessionFile, JSON.stringify({
+    type: "message", id, parentId: sessionParent, timestamp: new Date().toISOString(), message: { ...message, timestamp: Date.now() },
+  }) + "\n");
+  sessionParent = id;
+}
+
 function delta(text) {
+  streamedText += text;
   emit("message_update", { assistantMessageEvent: { type: "text_delta", contentIndex: 0, delta: text } });
 }
 
 function finish(text, errorMessage) {
+  if (mode === "rpc" && text && !streamedText) delta(text);
   const message = {
     ...assistant,
     stopReason: errorMessage ? "error" : "stop",
@@ -39,6 +58,7 @@ function finish(text, errorMessage) {
     content: [{ type: "text", text }],
     usage: { input: 125, output: 25, cacheRead: 64, cacheWrite: 0, totalTokens: 214, cost: { total: 0.0012 } },
   };
+  saveMessage(message);
   emit("message_end", { message });
   emit("agent_end", { messages: [message] });
   emit("agent_settled", { aborted: false });
@@ -47,15 +67,26 @@ function finish(text, errorMessage) {
 async function checkpoint(name) {
   for (let i = 0; i < 600; i++) {
     if (existsSync(marker(name))) return;
-    await delay(50);
+    await delay(50, undefined, { signal });
   }
   throw new Error(`Timed out waiting for test checkpoint ${name}`);
 }
 
-emit("session", { id: BATON_RUN_ID ?? "fake-draft" });
-emit("message_start", { message: assistant });
+function issueCLI(...command) {
+  const baton = fileURLToPath(new URL("../../server/bin/baton", import.meta.url));
+  return execFileSync(baton, ["issue", ...command], {
+    env: { HOME, BATON_RUN_TOKEN, BATON_API_URL, BATON_WORKSPACE_ID },
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "inherit"],
+    timeout: 5000,
+  });
+}
 
-if (args.includes("--no-tools")) {
+function comment(issue, body, ...flags) {
+  issueCLI("comment", "add", issue, "--body", body, ...flags);
+}
+
+function generateDraft(prompt) {
   for (const flag of ["--no-session", "--no-mcp", "--no-extensions"]) {
     if (!args.includes(flag)) throw new Error(`Missing draft flag ${flag}`);
   }
@@ -67,25 +98,101 @@ if (args.includes("--no-tools")) {
     instructions: "Review changes and leave a progress comment.",
     suggested_skill_ids: skills.filter(skill => skill.name === "release-check").map(skill => skill.id),
   }));
-} else {
-  const [, issue, scenario] = /^Baton issue ([\w-]+): \[e2e:(collaborate|cancel|retry)\]/u.exec(prompt) ?? [];
+}
+
+async function run(prompt) {
+  emit("agent_start");
+  emit("message_start", { message: assistant });
+  saveMessage({ role: "user", content: [{ type: "text", text: prompt }] });
+
+  if (args.includes("--no-tools")) {
+    generateDraft(prompt);
+    return;
+  }
+  if (process.env.BATON_RUN_SCOPE === "chat") {
+    const resumed = Boolean(arg("--session-id"));
+    if (prompt === "Resume the private conversation") {
+      if (!resumed) throw new Error("Expected the saved Pi session to be resumed");
+      delta("Resumed the private conversation.");
+    } else if (prompt === "Save my unfinished draft") {
+      await checkpoint("stream");
+    } else if (prompt.endsWith("Start the private conversation")) {
+      // The stream redactor holds a suffix until it receives more text.
+      delta("Streaming the first reply. I will review the release notes and summarize the important changes for our private conversation.");
+      await checkpoint("finish");
+    } else {
+      throw new Error("Unknown chat prompt");
+    }
+    finish(streamedText);
+    return;
+  }
+
+  const [, issue, scenario] = /^Baton issue ([\w-]+): \[e2e:(collaborate|cancel|retry|workflow|busy|squad)\]/u.exec(prompt) ?? [];
   if (!issue || !BATON_RUN_ID) throw new Error("Unknown test issue");
 
   if (scenario === "cancel") {
-    const keepAlive = setInterval(() => {}, 1000);
-    const terminated = new Promise(resolve => process.once("SIGTERM", resolve));
     writeFileSync(marker("pid"), String(process.pid));
     delta("Waiting for cancellation. The subprocess will report when it receives the termination signal.");
     emit("tool_execution_start", tool);
-    await terminated;
-    clearInterval(keepAlive);
-    writeFileSync(marker("terminated"), "");
-    emit("agent_settled", { aborted: true });
+    try {
+      await delay(30_000, undefined, { signal });
+      throw new Error("Timed out waiting for cancellation");
+    } finally {
+      if (signal.aborted) writeFileSync(marker("terminated"), "");
+    }
   } else if (scenario === "retry") {
     await checkpoint("finish");
     delta("Calling the fake provider");
     finish("Provider temporarily unavailable", "rate limit 429");
     process.exitCode = 1;
+  } else if (scenario === "workflow") {
+    const step = /## Workflow Step\nStatus: ([\w-]+)/u.exec(prompt)?.[1];
+    const instruction = /\nInstructions:\n([^\n]+)/u.exec(prompt)?.[1];
+    if (step === "in_progress" && instruction === "Prepare the release." && prompt.includes("\nNext status: in_review\n")) {
+      comment(issue, "/note " + instruction);
+      await checkpoint("finish");
+      issueCLI("status", issue, "in_review");
+    } else if (step === "in_review" && instruction === "Approve the release.") {
+      comment(issue, "/note " + instruction);
+      issueCLI("status", issue, "todo");
+    } else {
+      throw new Error("Missing expected workflow step instructions");
+    }
+    finish(instruction);
+  } else if (scenario === "busy") {
+    const inputs = prompt.split("\n## Triggering Comments\n")[1];
+    if (!inputs) throw new Error("Missing triggering comments");
+    delta(inputs);
+    if (inputs.includes("Hold initial reply") || inputs.includes("Hold queued follow-up")) {
+      await checkpoint("finish");
+    } else {
+      comment(issue, "/note Processed: " + inputs);
+    }
+    finish(streamedText);
+  } else if (scenario === "squad") {
+    if (!prompt.includes("Mode: leader_dispatch")) throw new Error("Missing squad mode");
+    if (prompt.includes("Your role: member")) {
+      if (!prompt.includes("Verify the release") || !prompt.includes("Your Role Description:\nCheck the artifact")) {
+        throw new Error("Missing squad dispatch or member role");
+      }
+      const dispatch = JSON.parse(issueCLI("comment", "list", issue, "--output", "json"))
+        .find(entry => entry.body.startsWith("Verify the release"));
+      comment(issue, "The artifact is verified.", "--reply-to", dispatch.id);
+      finish("Member returned the result.");
+    } else if (prompt.includes("Your role: leader")) {
+      if (prompt.includes("The artifact is verified.")) {
+        comment(issue, "The squad review is complete.");
+        finish("Leader received the result.");
+      } else {
+        const member = /\[Squad reviewer\]\(mention:\/\/agent\/[\w-]+\)/u.exec(prompt)?.[0];
+        if (!prompt.includes("Active Squad Roster:") || !member) throw new Error("Missing squad roster");
+        await checkpoint("finish");
+        comment(issue, "Verify the release " + member);
+        finish("Leader dispatched to the member.");
+      }
+    } else {
+      throw new Error("Missing squad role");
+    }
   } else {
     await checkpoint("stream");
     delta("Reviewing the project in real time. I will post the result and move the issue into review.");
@@ -106,18 +213,97 @@ if (args.includes("--no-tools")) {
     if (mcpServers.release_service?.headers?.Authorization !== "Bearer e2e-write-only-header") {
       throw new Error("Expected the shared MCP header in the private Pi config");
     }
-    const baton = fileURLToPath(new URL("../../server/bin/baton", import.meta.url));
-    for (const command of [
-      ["comment", "add", issue, "--body", "Review is ready from fake Pi."],
-      ["status", issue, "in_review"],
-    ]) {
-      execFileSync(baton, ["issue", ...command], {
-        env: { HOME, BATON_RUN_TOKEN, BATON_API_URL, BATON_WORKSPACE_ID },
-        stdio: ["ignore", "ignore", "inherit"],
-        timeout: 5000,
-      });
-    }
+    comment(issue, "Review is ready from fake Pi.");
+    issueCLI("status", issue, "in_review");
     emit("tool_execution_end", { ...tool, result: "Posted comment and moved issue", isError: false, durationMs: 125 });
     finish("Review finished");
+  }
+}
+
+async function rpc() {
+  const resumeID = arg("--session-id");
+  const sessionId = resumeID ?? randomUUID();
+  const sessionDir = arg("--session-dir");
+  if (!sessionDir) throw new Error("Expected Pi session directory");
+  mkdirSync(sessionDir, { recursive: true });
+  sessionFile = join(sessionDir, sessionId + ".jsonl");
+  if (resumeID) {
+    const entries = readFileSync(sessionFile, "utf8").trimEnd().split("\n").map(line => JSON.parse(line));
+    const [header, ...messages] = entries;
+    if (header.type !== "session" || header.version !== 3 || header.id !== resumeID || header.cwd !== process.cwd()) {
+      throw new Error("Invalid session header");
+    }
+    sessionParent = messages.at(-1)?.id ?? null;
+  } else {
+    writeFileSync(sessionFile, JSON.stringify({ type: "session", version: 3, id: sessionId, cwd: process.cwd() }) + "\n");
+  }
+
+  let task;
+  let settled = false;
+  let buffer = "";
+  function abort() {
+    if (settled) return;
+    settled = true;
+    controller.abort();
+    emit("agent_settled", { aborted: true });
+  }
+  const response = (command, data) => emit("response", { id: command.id, command: command.type, success: true, data });
+  process.once("SIGTERM", abort);
+  process.stdin.setEncoding("utf8");
+  for await (const chunk of process.stdin) {
+    buffer += chunk;
+    // RPC frames are delimited by LF. Unicode line separators can be part of a prompt.
+    for (let lf = buffer.indexOf("\n"); lf !== -1; lf = buffer.indexOf("\n")) {
+      const command = JSON.parse(buffer.slice(0, lf));
+      buffer = buffer.slice(lf + 1);
+      switch (command.type) {
+        case "get_state":
+          response(command, { sessionId });
+          break;
+        case "prompt":
+          if (task) throw new Error("Expected one prompt per process");
+          response(command, { disposition: "started" });
+          task = run(command.message).catch(error => {
+            if (error.name === "AbortError" && signal.aborted) return;
+            process.stderr.write(String(error.stack ?? error) + "\n");
+            process.exitCode = 1;
+            abort();
+          }).finally(() => { settled = true; });
+          break;
+        case "steer":
+          if (!task || settled) throw new Error("Steer received outside a turn");
+          response(command, { disposition: "queued" });
+          saveMessage({ role: "user", content: [{ type: "text", text: command.message }] });
+          delta("\nSteered: " + command.message);
+          if (process.env.BATON_RUN_SCOPE === "chat") {
+            delta("\nI will incorporate these details into the review and summarize the remaining questions.");
+          }
+          break;
+        case "clear_queue":
+          response(command);
+          break;
+        case "abort":
+          response(command);
+          abort();
+          break;
+        default:
+          throw new Error("Unknown RPC command " + command.type);
+      }
+    }
+  }
+  if (!settled) abort();
+  await task;
+}
+
+if (mode === "rpc") {
+  await rpc();
+} else {
+  process.once("SIGTERM", () => controller.abort());
+  emit("session", { id: BATON_RUN_ID ?? "fake-draft" });
+  try {
+    await run(readFileSync(0, "utf8"));
+  } catch (error) {
+    if (error.name !== "AbortError" || !signal.aborted) throw error;
+    emit("agent_settled", { aborted: true });
   }
 }
