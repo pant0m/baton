@@ -191,9 +191,9 @@ func readIssueList(w http.ResponseWriter, r *http.Request) (service.IssueListInp
 			in.WithoutAssignee = value == "none"
 			if !in.WithoutAssignee {
 				var ok bool
-				value, ok = strings.CutPrefix(value, "member:")
-				if !ok {
-					writeValidationError(w, key, "expected member:<id> or none")
+				in.AssigneeType, value, ok = strings.Cut(value, ":")
+				if !ok || (in.AssigneeType != "member" && in.AssigneeType != "agent") {
+					writeValidationError(w, key, "expected member:<id>, agent:<id>, or none")
 					return service.IssueListInput{}, false
 				}
 				id = &in.AssigneeID

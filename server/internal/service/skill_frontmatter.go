@@ -35,7 +35,7 @@ func parseSkillFrontmatter(content string) (skillFrontmatter, error) {
 		decoder := yaml.NewDecoder(strings.NewReader(rest[:len(rest)-len(remaining)]))
 		var doc, extra yaml.Node
 		if decoder.Decode(&doc) != nil || len(doc.Content) != 1 || doc.Content[0].Kind != yaml.MappingNode ||
-			decoder.Decode(&extra) != io.EOF || !uniqueSkillYAMLKeys(doc.Content[0]) {
+			decoder.Decode(&extra) != io.EOF || !validSkillYAMLAliases(doc.Content[0]) || !uniqueSkillYAMLKeys(doc.Content[0]) {
 			return skillFrontmatter{}, invalid
 		}
 		meta := skillFrontmatter{mapping: doc.Content[0], body: body}
@@ -61,11 +61,10 @@ func parseSkillFrontmatter(content string) (skillFrontmatter, error) {
 }
 
 var (
+	skillYAMLInt     = regexp.MustCompile(`^[+-]?[0-9]+$`)
 	skillYAMLDecimal = regexp.MustCompile(`^[+-]?([0-9]+(\.[0-9]*)?|\.[0-9]+)([eE][+-]?[0-9]+)?$`)
 	skillYAMLBaseInt = regexp.MustCompile(`^(0o[0-7]+|0x[0-9a-fA-F]+)$`)
 )
-
-type skillYAMLNaN struct{}
 
 func skillYAMLScalar(node *yaml.Node) (any, bool) {
 	// Alias nodes reference earlier anchors. Bound traversal independently of the parser.
@@ -79,63 +78,109 @@ func skillYAMLScalar(node *yaml.Node) (any, bool) {
 		return nil, false
 	}
 	value := node.Value
+
+	var tag string
 	if node.Style&yaml.TaggedStyle != 0 {
-		switch node.ShortTag() {
+		tag = node.ShortTag()
+		switch tag {
 		case "!!str":
 			return value, true
 		case "!!null", "!!bool", "!!int", "!!float":
-			var canonical any
-			if node.Decode(&canonical) != nil {
-				return nil, false
-			}
-			switch v := canonical.(type) {
-			case int:
-				return float64(v), true
-			case int64:
-				return float64(v), true
-			case uint64:
-				return float64(v), true
-			case float64:
-				if math.IsNaN(v) {
-					return skillYAMLNaN{}, true
-				}
-				return v, true
-			case nil, bool:
-				return v, true
-			}
+		default:
+			return nil, false
 		}
-		return nil, false
-	}
-	if node.Style != 0 {
+	} else if node.Style != 0 {
 		return value, true
 	}
-	// YAML 1.2 core treats timestamps and YAML 1.1-only numeric spellings as strings.
+	// Resolve plain and explicitly tagged scalars with YAML 1.2 Core rules.
 	switch value {
 	case "", "~", "null", "Null", "NULL":
-		return nil, true
+		if tag == "" || tag == "!!null" {
+			return nil, true
+		}
 	case "true", "True", "TRUE":
-		return true, true
+		if tag == "" || tag == "!!bool" {
+			return true, true
+		}
 	case "false", "False", "FALSE":
-		return false, true
+		if tag == "" || tag == "!!bool" {
+			return false, true
+		}
 	case ".nan", ".NaN", ".NAN":
-		return skillYAMLNaN{}, true
+		if tag == "" || tag == "!!float" {
+			return math.NaN(), true
+		}
 	case ".inf", ".Inf", ".INF", "+.inf", "+.Inf", "+.INF":
-		return math.Inf(1), true
+		if tag == "" || tag == "!!float" {
+			return math.Inf(1), true
+		}
 	case "-.inf", "-.Inf", "-.INF":
-		return math.Inf(-1), true
+		if tag == "" || tag == "!!float" {
+			return math.Inf(-1), true
+		}
 	}
-	if skillYAMLDecimal.MatchString(value) {
+	if ((tag == "" || tag == "!!float") && skillYAMLDecimal.MatchString(value)) ||
+		(tag == "!!int" && skillYAMLInt.MatchString(value)) {
 		number, _ := strconv.ParseFloat(value, 64)
 		return number, true
 	}
-	if skillYAMLBaseInt.MatchString(value) {
-		number, ok := new(big.Int).SetString(value, 0)
-		if ok {
-			canonical, _ := number.Float64()
-			return canonical, true
+	if (tag == "" || tag == "!!int") && skillYAMLBaseInt.MatchString(value) {
+		number, _ := new(big.Int).SetString(value, 0)
+		canonical, _ := number.Float64()
+		return canonical, true
+	}
+	// Pi treats a supported tag with an unmatched spelling as a string.
+	return value, true
+}
+
+func validSkillYAMLAliases(root *yaml.Node) bool {
+	const maxAliasCount = 100
+	type anchorUsage struct{ count, weight int }
+	anchors := map[*yaml.Node]*anchorUsage{}
+
+	var weight func(*yaml.Node) int
+	weight = func(node *yaml.Node) int {
+		switch node.Kind {
+		case yaml.AliasNode:
+			if anchor := anchors[node.Alias]; anchor != nil {
+				return anchor.count * anchor.weight
+			}
+			return 0
+		case yaml.MappingNode, yaml.SequenceNode:
+			largest := 0
+			for _, child := range node.Content {
+				largest = max(largest, weight(child))
+			}
+			return largest
+		default:
+			return 1
 		}
 	}
-	return value, true
+
+	var visit func(*yaml.Node) bool
+	visit = func(node *yaml.Node) bool {
+		if node.Anchor != "" {
+			anchors[node] = &anchorUsage{count: 1}
+		}
+		if node.Kind == yaml.AliasNode {
+			anchor := anchors[node.Alias]
+			if anchor == nil {
+				return false
+			}
+			anchor.count++
+			if anchor.weight == 0 {
+				anchor.weight = weight(node.Alias)
+			}
+			return anchor.count*anchor.weight <= maxAliasCount
+		}
+		for _, child := range node.Content {
+			if !visit(child) {
+				return false
+			}
+		}
+		return true
+	}
+	return visit(root)
 }
 
 func uniqueSkillYAMLKeys(node *yaml.Node) bool {
@@ -157,21 +202,20 @@ func uniqueSkillYAMLKeys(node *yaml.Node) bool {
 	return true
 }
 
-func setSkillYAMLField(mapping *yaml.Node, key, value string) {
+func skillYAMLField(mapping *yaml.Node, key string) *yaml.Node {
 	for i := 0; i < len(mapping.Content); i += 2 {
 		if canonical, _ := skillYAMLScalar(mapping.Content[i]); canonical == key {
-			node := mapping.Content[i+1]
-			if canonical, _ := skillYAMLScalar(node); canonical != value {
-				node.Kind, node.Tag, node.Style, node.Value = yaml.ScalarNode, "!!str", yaml.DoubleQuotedStyle, value
-				node.Alias = nil
-			}
-			return
+			return mapping.Content[i+1]
 		}
 	}
-	mapping.Content = append(mapping.Content,
-		&yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: key},
-		&yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Style: yaml.DoubleQuotedStyle, Value: value},
-	)
+	node := &yaml.Node{}
+	mapping.Content = append(mapping.Content, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: key}, node)
+	return node
+}
+
+func setSkillYAMLString(node *yaml.Node, value string) {
+	node.Kind, node.Tag, node.Style, node.Value = yaml.ScalarNode, "!!str", yaml.DoubleQuotedStyle, value
+	node.Alias = nil
 }
 
 // EnsureSkillFrontmatter keeps the catalogue name and description in sync with SKILL.md.
@@ -196,8 +240,15 @@ func EnsureSkillFrontmatter(name, description, content string) (string, error) {
 	if meta.mapping == nil {
 		meta.mapping = &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
 	}
-	setSkillYAMLField(meta.mapping, "name", name)
-	setSkillYAMLField(meta.mapping, "description", description)
+	nameNode := skillYAMLField(meta.mapping, "name")
+	descriptionNode := skillYAMLField(meta.mapping, "description")
+	// Detach a catalogue alias before its anchor changes underneath it.
+	if meta.name != name || nameNode.Kind == 0 || (nameNode.Alias == descriptionNode && meta.description != description) {
+		setSkillYAMLString(nameNode, name)
+	}
+	if meta.description != description || descriptionNode.Kind == 0 || (descriptionNode.Alias == nameNode && meta.name != name) {
+		setSkillYAMLString(descriptionNode, description)
+	}
 	var header bytes.Buffer
 	encoder := yaml.NewEncoder(&header)
 	encoder.SetIndent(2)

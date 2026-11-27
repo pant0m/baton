@@ -2,6 +2,7 @@ package handler_test
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -171,8 +172,16 @@ func TestRunTokenDeniedRoutesAndFields(t *testing.T) {
 	skill := "/api/skills/" + id
 	mcp := "/api/mcp-servers/" + id
 	resources := f.projectPath + "/resources"
+	resp, err := http.Get(f.server.URL + "/health")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != 200 {
+		t.Fatalf("anonymous health = %d", resp.StatusCode)
+	}
 	for method, paths := range map[string][]string{
-		"GET": {attachment, f.projectPath + "/workflow-preview", resources, "/api/pins", "/api/skills", skill,
+		"GET": {"/health", attachment, f.projectPath + "/workflow-preview", resources, "/api/pins", "/api/skills", skill,
 			"/api/mcp-servers", "/api/runtimes", "/api/runs", run, run + "/events", run + "/usage", f.issuePath + "/runs",
 			"/api/tokens", "/api/me", "/api/workspace", "/api/workspaces", "/api/realtime",
 			agent + "/skills", agent + "/mcp-servers", agent + "/private-mcp-servers"},
@@ -274,6 +283,39 @@ func TestRunTokenInvalidNeverFallsBackToCookie(t *testing.T) {
 
 func TestCancelRunFencesCommentAfterHTTPAuthentication(t *testing.T) {
 	f := newRunAuthFixture(t)
+	assertFencedComment(t, f, func() {
+		resp, body := workspaceResourceRequest(t, f.client, f.server, f.ws, f.csrf, "POST", "/api/runs/"+f.bundle.Run.ID.String()+"/cancel", "")
+		issueField(t, projectFields(t, resp, body, 200), "status", `"cancelled"`)
+	})
+}
+
+func TestRevokedPresentedRunTokenFencesCommentAfterHTTPAuthentication(t *testing.T) {
+	f := newRunAuthFixture(t)
+	run := f.bundle.Run.ID
+	presented := fmt.Sprintf("%x", sha256.Sum256([]byte(f.bundle.RunToken)))
+	other := "bat_run_" + strings.Repeat("a", 40)
+	otherHash := fmt.Sprintf("%x", sha256.Sum256([]byte(other)))
+	if _, err := f.server.Pool.Exec(t.Context(), `
+		INSERT INTO run_tokens (workspace_id, run_id, agent_id, issue_id, expires_at, created_at, token_hash)
+		SELECT workspace_id, run_id, agent_id, issue_id, expires_at, created_at, $3
+		FROM run_tokens WHERE workspace_id = $1 AND run_id = $2 AND token_hash = $4`, f.ws, run, otherHash, presented); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.server.Pool.Exec(t.Context(), "UPDATE runs SET status = 'running' WHERE workspace_id = $1 AND id = $2", f.ws, run); err != nil {
+		t.Fatal(err)
+	}
+	assertFencedComment(t, f, func() {
+		tag, err := f.server.Pool.Exec(t.Context(), "UPDATE run_tokens SET revoked_at = now() WHERE workspace_id = $1 AND run_id = $2 AND token_hash = $3", f.ws, run, presented)
+		if err != nil || tag.RowsAffected() != 1 {
+			t.Fatalf("revoke presented token = %v, %v", tag, err)
+		}
+		resp, body := f.bearer(t, other, "GET", f.issuePath, "")
+		projectFields(t, resp, body, 200)
+	})
+}
+
+func assertFencedComment(t *testing.T, f runAuthFixture, revoke func()) {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	blocker, err := f.server.Pool.Begin(ctx)
@@ -329,8 +371,7 @@ func TestCancelRunFencesCommentAfterHTTPAuthentication(t *testing.T) {
 		}
 	}
 
-	resp, body := workspaceResourceRequest(t, f.client, f.server, f.ws, f.csrf, "POST", "/api/runs/"+f.bundle.Run.ID.String()+"/cancel", "")
-	issueField(t, projectFields(t, resp, body, 200), "status", `"cancelled"`)
+	revoke()
 	if err := blocker.Commit(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -345,7 +386,7 @@ func TestCancelRunFencesCommentAfterHTTPAuthentication(t *testing.T) {
 	if err := json.NewDecoder(ret.response.Body).Decode(&wire); err != nil || ret.response.StatusCode != 401 || wire.Error.Code != "unauthorized" {
 		t.Fatalf("waiting comment got %d %q (decode %v)", ret.response.StatusCode, wire.Error.Code, err)
 	}
-	resp, body = f.request(t, "GET", strings.TrimPrefix(f.issuePath, "/api/issues")+"/comments", "")
+	resp, body := f.request(t, "GET", strings.TrimPrefix(f.issuePath, "/api/issues")+"/comments", "")
 	issueField(t, projectFields(t, resp, body, 200), "comments", "[]")
 }
 

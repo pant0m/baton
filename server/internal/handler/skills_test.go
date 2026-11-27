@@ -160,6 +160,13 @@ func TestSkillMultipartRoutes(t *testing.T) {
 	}{
 		{"name: 2026-11-27\nsummary: &summary Release notes\ndescription: *summary\nmetadata: {true: a, \"TRUE\": b}\n", 201},
 		{"name: duplicate-key\ndescription: Release notes\nmetadata: {true: a, TRUE: b}\n", 400},
+		{"name: int-duplicate\ndescription: Release notes\nmetadata: {!!int 010: a, 10: b}\n", 400},
+		{"name: int-distinct\ndescription: Release notes\nmetadata: {!!int 010: a, 8: b}\n", 201},
+		{"name: octal-duplicate\ndescription: Release notes\nmetadata: {!!int 0o10: a, 8: b}\n", 400},
+		{"name: hex-duplicate\ndescription: Release notes\nmetadata: {!!int 0x10: a, 16: b}\n", 400},
+		{"name: nan-distinct\ndescription: Release notes\nmetadata: {!!float .nan: a, .NaN: b}\n", 201},
+		{"name: aliases-allowed\ndescription: &summary Release notes\nmetadata: [" + strings.Repeat("*summary, ", 99) + "]\n", 201},
+		{"name: aliases-excessive\ndescription: &summary Release notes\nmetadata: [" + strings.Repeat("*summary, ", 101) + "]\n", 400},
 	} {
 		content := "---\n" + tc.header + "---\n"
 		resp, body := upload(func(w *multipart.Writer) {
@@ -172,9 +179,10 @@ func TestSkillMultipartRoutes(t *testing.T) {
 			assertStatusError(t, resp, body, 400, "validation", "content")
 			continue
 		}
-		if resp.StatusCode != 201 || !strings.Contains(body, `"name":"2026-11-27"`) ||
-			!strings.Contains(body, `"description":"Release notes"`) || !strings.Contains(body, `description: *summary\n`) {
-			t.Fatalf("date and alias upload = %d %s", resp.StatusCode, body)
+		var stored struct{ Skill service.SkillDetail }
+		if err := json.Unmarshal([]byte(body), &stored); resp.StatusCode != 201 || err != nil ||
+			stored.Skill.Description != "Release notes" || stored.Skill.Content != content {
+			t.Fatalf("upload = %d %s", resp.StatusCode, body)
 		}
 	}
 
@@ -288,5 +296,24 @@ func TestSkillFileJSONSurrogates(t *testing.T) {
 		if err := json.Unmarshal([]byte(body), &file); resp.StatusCode != 200 || err != nil || file.Content != pair[1] {
 			t.Fatalf("put %s = %d %s", pair[0], resp.StatusCode, body)
 		}
+	}
+}
+
+func TestSkillPatchPreservesNameAliasedToDescription(t *testing.T) {
+	f := newProjectFixture(t)
+	const manifest = "---\ndescription: &label checklist\nname: *label\n---\n# Checklist"
+	raw, err := json.Marshal(service.SkillImportBundle{Name: "checklist", Description: "checklist", Content: manifest})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, body := skillRequest(t, f, "POST", "/api/skills", string(raw))
+	created := projectFields(t, resp, body, 201)
+	path := "/api/skills/" + strings.Trim(string(created["id"]), `"`)
+	resp, body = skillRequest(t, f, "PATCH", path, `{"description":"New description"}`)
+	var stored service.SkillDetail
+	if err := json.Unmarshal([]byte(body), &stored); resp.StatusCode != 200 || err != nil ||
+		stored.Name != "checklist" || stored.Description != "New description" ||
+		!strings.Contains(stored.Content, "name: \"checklist\"") || !strings.HasSuffix(stored.Content, "# Checklist") {
+		t.Fatalf("patch = %d %s", resp.StatusCode, body)
 	}
 }

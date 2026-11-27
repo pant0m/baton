@@ -18,6 +18,7 @@ import (
 
 type IssueListInput struct {
 	ProjectID, AssigneeID, ParentID      pgtype.UUID
+	AssigneeType                         string
 	WithoutProject, WithoutAssignee      bool
 	StatusKeys                           []string
 	Priority, Query, Sort, Order, Cursor string
@@ -54,7 +55,7 @@ func (s *IssueService) List(ctx context.Context, wsID uuid.UUID, in IssueListInp
 	}
 	params := db.ListIssuesParams{
 		WorkspaceID: wsID, ProjectID: in.ProjectID, WithoutProject: in.WithoutProject,
-		StatusKeys: in.StatusKeys, AssigneeID: in.AssigneeID, WithoutAssignee: in.WithoutAssignee,
+		StatusKeys: in.StatusKeys, AssigneeType: in.AssigneeType, AssigneeID: in.AssigneeID, WithoutAssignee: in.WithoutAssignee,
 		Priority: in.Priority, ParentID: in.ParentID, SortKey: sortKey, Direction: direction, PageSize: in.Limit + 1,
 	}
 	if in.Query != "" {

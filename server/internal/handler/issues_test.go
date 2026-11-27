@@ -682,3 +682,45 @@ func TestIssueDateOrder(t *testing.T) {
 	issueField(t, row, "start_date", `"2026-12-03"`)
 	issueField(t, row, "due_date", "null")
 }
+
+func TestListIssuesByAssigneeAcrossPages(t *testing.T) {
+	f := newIssueFixture(t)
+	project, _ := f.projectFixture.create(t, `{"name":"Mixed"}`)
+	_, member := f.member(t, f.ws, "mixed-assignees@x.com", "member")
+	active := createAgent(t, f.projectFixture, `{"name":"Active agent"}`)
+	archived := createAgent(t, f.projectFixture, `{"name":"Archived agent"}`)
+	assign := func(kind, id string) {
+		f.create(t, fmt.Sprintf(`{"title":"Assigned","status_key":"backlog","project_id":%q,"assignee":{"type":%q,"id":%q}}`, project[1:], kind, id))
+	}
+	assign("agent", active)
+	assign("member", member.String())
+	assign("agent", archived)
+	f.create(t, fmt.Sprintf(`{"title":"Unassigned","project_id":%q}`, project[1:]))
+	assign("agent", active)
+	assign("agent", archived)
+	resp, body := agentRequest(t, f.projectFixture, "POST", "/"+archived+"/archive", "")
+	projectFields(t, resp, body, 200)
+	for filter, want := range map[string][]int{
+		"agent:" + active: {1, 5}, "agent:" + archived: {3, 6},
+		"member:" + member.String(): {2}, "none": {4},
+	} {
+		for _, projectFilter := range []string{"", "&project_id=" + project[1:]} {
+			query := "?sort=number&limit=1&assignee=" + filter + projectFilter
+			var got []int
+			for page := query; ; {
+				rows, next := f.list(t, page)
+				got = append(got, issueNumbers(rows)...)
+				if next == nil {
+					break
+				}
+				if len(got) >= len(want) {
+					t.Fatalf("%s returned extra pages after %v", query, got)
+				}
+				page = query + "&cursor=" + url.QueryEscape(*next)
+			}
+			if !slices.Equal(got, want) {
+				t.Errorf("%s got %v, want %v", query, got, want)
+			}
+		}
+	}
+}

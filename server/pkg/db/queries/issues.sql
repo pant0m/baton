@@ -114,7 +114,7 @@ WITH entries AS (
         AND (sqlc.narg(project_id)::uuid IS NULL OR i.project_id = sqlc.narg(project_id))
         AND (NOT @without_project::boolean OR i.project_id IS NULL)
         AND (COALESCE(cardinality(@status_keys::text[]), 0) = 0 OR i.status_key = ANY(@status_keys::text[]))
-        AND (sqlc.narg(assignee_id)::uuid IS NULL OR (i.assignee_type = 'member' AND i.assignee_id = sqlc.narg(assignee_id)))
+        AND (sqlc.narg(assignee_id)::uuid IS NULL OR (i.assignee_type = @assignee_type::text AND i.assignee_id = sqlc.narg(assignee_id)))
         AND (NOT @without_assignee::boolean OR (i.assignee_type IS NULL AND i.assignee_id IS NULL))
         AND (@priority::text = '' OR i.priority = @priority::text)
         AND (sqlc.narg(parent_id)::uuid IS NULL OR i.parent_id = sqlc.narg(parent_id))

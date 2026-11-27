@@ -561,17 +561,17 @@ WITH entries AS (
         AND ($4::uuid IS NULL OR i.project_id = $4)
         AND (NOT $5::boolean OR i.project_id IS NULL)
         AND (COALESCE(cardinality($6::text[]), 0) = 0 OR i.status_key = ANY($6::text[]))
-        AND ($7::uuid IS NULL OR (i.assignee_type = 'member' AND i.assignee_id = $7))
-        AND (NOT $8::boolean OR (i.assignee_type IS NULL AND i.assignee_id IS NULL))
-        AND ($9::text = '' OR i.priority = $9::text)
-        AND ($10::uuid IS NULL OR i.parent_id = $10)
-        AND ($11::text = '' OR i.title ILIKE $11::text)
+        AND ($7::uuid IS NULL OR (i.assignee_type = $8::text AND i.assignee_id = $7))
+        AND (NOT $9::boolean OR (i.assignee_type IS NULL AND i.assignee_id IS NULL))
+        AND ($10::text = '' OR i.priority = $10::text)
+        AND ($11::uuid IS NULL OR i.parent_id = $11)
+        AND ($12::text = '' OR i.title ILIKE $12::text)
 ), page AS (
     SELECT id, workspace_id, sort_primary, sort_value, sort_position FROM entries
-    WHERE NOT $12::boolean
-        OR (sort_primary, sort_value, sort_position, id) > ($13::double precision, $14::bigint, $15::double precision, $16::uuid)
+    WHERE NOT $13::boolean
+        OR (sort_primary, sort_value, sort_position, id) > ($14::double precision, $15::bigint, $16::double precision, $17::uuid)
     ORDER BY sort_primary, sort_value, sort_position, id
-    LIMIT $17
+    LIMIT $18
 )
 SELECT i.id, i.workspace_id, i.number, i.title, i.description, i.status_key, i.priority, i.assignee_type, i.assignee_id, i.creator_type, i.creator_id, i.project_id, i.parent_id, i.start_date, i.due_date, i.position, i.revision, i.created_at, i.updated_at, page.sort_primary, page.sort_value, page.sort_position,
     (SELECT count(*) FROM issues c WHERE c.workspace_id = i.workspace_id AND c.parent_id = i.id) AS sub_issue_count,
@@ -589,6 +589,7 @@ type ListIssuesParams struct {
 	WithoutProject  bool        `json:"without_project"`
 	StatusKeys      []string    `json:"status_keys"`
 	AssigneeID      pgtype.UUID `json:"assignee_id"`
+	AssigneeType    string      `json:"assignee_type"`
 	WithoutAssignee bool        `json:"without_assignee"`
 	Priority        string      `json:"priority"`
 	ParentID        pgtype.UUID `json:"parent_id"`
@@ -619,6 +620,7 @@ func (q *Queries) ListIssues(ctx context.Context, arg ListIssuesParams) ([]ListI
 		arg.WithoutProject,
 		arg.StatusKeys,
 		arg.AssigneeID,
+		arg.AssigneeType,
 		arg.WithoutAssignee,
 		arg.Priority,
 		arg.ParentID,
