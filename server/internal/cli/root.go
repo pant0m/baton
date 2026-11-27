@@ -52,6 +52,7 @@ func NewRootCmd(deps Deps) *cobra.Command {
 			return err
 		},
 	}, configCommand(), loginCommand(deps), whoamiCommand(deps), workspaceCommand(deps), issueCommand(deps),
+		daemonCommand(deps), skillCommand(deps),
 		collectionCommand[statusRow]("status", "statuses", []string{"KEY", "NAME", "CATEGORY"}, deps),
 		collectionCommand[projectRow]("project", "projects", []string{"ID", "STATUS", "NAME"}, deps),
 	)
@@ -81,6 +82,21 @@ func authenticatedProfile(cmd *cobra.Command, deps Deps) (profile, Config, error
 }
 
 func loggedInClient(cmd *cobra.Command, deps Deps, requireWorkspace bool) (*Client, Config, error) {
+	if token := os.Getenv("BATON_RUN_TOKEN"); token != "" {
+		if !strings.HasPrefix(token, "bat_run_") || len(token) != len("bat_run_")+40 || !tokenPattern.MatchString(token) {
+			return nil, Config{}, errors.New("invalid BATON_RUN_TOKEN format")
+		}
+		cfg := Config{Token: token, ServerURL: os.Getenv("BATON_API_URL"), WorkspaceID: strings.TrimSpace(os.Getenv("BATON_WORKSPACE_ID"))}
+		if _, err := parseBaseURL(cfg.ServerURL); err != nil {
+			return nil, Config{}, fmt.Errorf("invalid BATON_API_URL: %w", err)
+		}
+		if cfg.WorkspaceID == "" {
+			return nil, Config{}, errors.New("BATON_WORKSPACE_ID is required with BATON_RUN_TOKEN")
+		}
+		client := NewClient(cfg)
+		client.unauthorized = errors.New("the BATON_RUN_TOKEN value was rejected by the server")
+		return client, cfg, nil
+	}
 	cfg, err := loadConfig()
 	if err != nil {
 		return nil, Config{}, err

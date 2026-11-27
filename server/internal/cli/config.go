@@ -33,6 +33,9 @@ func configPath() (string, error) {
 }
 
 func loadConfig() (Config, error) {
+	if os.Getenv("BATON_RUN_TOKEN") != "" {
+		return Config{}, errors.New("this command requires a personal login and is unavailable with BATON_RUN_TOKEN")
+	}
 	cfg := Config{ServerURL: "http://127.0.0.1:8080", AppURL: "http://127.0.0.1:3000"}
 	path, err := configPath()
 	if err != nil {

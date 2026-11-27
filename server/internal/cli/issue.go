@@ -188,6 +188,9 @@ func issueCreateCommand(deps Deps) *cobra.Command {
 				return err
 			}
 
+			if client.runAuthenticated() && (cmd.Flags().Changed("project") || cmd.Flags().Changed("assignee")) {
+				return errors.New("--project and --assignee require a personal login")
+			}
 			input := map[string]any{"title": cmd.Flag("title").Value.String()}
 			if description != nil {
 				input["description"] = *description
@@ -239,6 +242,9 @@ func issueStatusCommand(deps Deps) *cobra.Command {
 			}
 			path := issuePath(args[0])
 			input := map[string]string{"status_key": args[1]}
+			if client.runAuthenticated() {
+				return requestIssue(cmd, client, http.MethodPost, path+"/move", input, false)
+			}
 			if jsonOutput(cmd) {
 				return requestIssue(cmd, client, http.MethodPatch, path, input, false)
 			}

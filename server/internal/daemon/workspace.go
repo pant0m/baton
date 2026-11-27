@@ -36,12 +36,14 @@ func within(root, path string) (string, bool) {
 func PrepareWorkspace(ctx context.Context, cfg WorkspaceConfig, locks *DirLocks, bundle *protocol.RunExecutionBundle) (string, func(), error) {
 	issueID := bundle.Run.IssueID.String()
 	var repo *protocol.ProjectResourceSnapshot
+	var otherMachine bool
 	if bundle.Project != nil {
 		for _, res := range bundle.Project.Resources {
 			switch res.Kind {
 			case "local_directory":
 				if res.MachineID != cfg.MachineID {
-					return "", nil, &PreparationError{"machine_mismatch", "local directory belongs to another machine"}
+					otherMachine = true
+					continue
 				}
 				root, rootErr := filepath.EvalSymlinks(cfg.BrowseRoot)
 				path, err := filepath.EvalSymlinks(res.Path)
@@ -61,6 +63,9 @@ func PrepareWorkspace(ctx context.Context, cfg WorkspaceConfig, locks *DirLocks,
 				}
 			}
 		}
+	}
+	if otherMachine {
+		return "", nil, &PreparationError{"machine_mismatch", "local directory belongs to another machine"}
 	}
 	if repo == nil {
 		path := filepath.Join(cfg.DataDir, "scratch", issueID)
@@ -128,7 +133,16 @@ func prepareWorktree(ctx context.Context, cfg WorkspaceConfig, locks *DirLocks, 
 	}
 	defer unlock()
 
+	ref := repo.GitRef
+	if ref == "" {
+		ref = "HEAD"
+	}
+	refPath := path + ".json"
 	if _, err := os.Lstat(path); err == nil {
+		var originalRef string
+		if err := readJSONFile(refPath, &originalRef); err != nil || originalRef != ref {
+			return &PreparationError{"incompatible_worktree", "existing issue worktree uses a different or unknown repository ref"}
+		}
 		common, gitErr := git(ctx, cfg, "-C", path, "rev-parse", "--path-format=absolute", "--git-common-dir")
 		top, topErr := git(ctx, cfg, "-C", path, "rev-parse", "--show-toplevel")
 		realMirror, mirrorErr := canonicalPath(mirror)
@@ -163,13 +177,12 @@ func prepareWorktree(ctx context.Context, cfg WorkspaceConfig, locks *DirLocks, 
 	} else if _, err := git(ctx, cfg, "-C", mirror, "fetch", "--prune", "--", repo.URL, "+refs/*:refs/*"); err != nil {
 		return err
 	}
-	ref := repo.GitRef
-	if ref == "" {
-		ref = "HEAD"
-	}
 	commit, err := git(ctx, cfg, "-C", mirror, "rev-parse", "--verify", "--end-of-options", ref+"^{commit}")
 	if err != nil {
 		return &PreparationError{"invalid_ref", "repository ref does not identify a commit"}
+	}
+	if err := writeJSONAtomic(refPath, ref); err != nil {
+		return err
 	}
 	_, err = git(ctx, cfg, "-C", mirror, "worktree", "add", "--detach", "--", path, commit)
 	return err

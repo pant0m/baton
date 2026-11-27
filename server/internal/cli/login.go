@@ -16,7 +16,7 @@ import (
 	"golang.org/x/term"
 )
 
-var tokenPattern = regexp.MustCompile(`bat_[0-9a-f]{40}`)
+var tokenPattern = regexp.MustCompile(`bat_(?:run_)?[0-9a-f]{40}`)
 
 func validToken(value string) bool {
 	return len(value) == len("bat_")+40 && tokenPattern.MatchString(value)

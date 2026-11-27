@@ -63,25 +63,36 @@ func (c *Client) Do(ctx context.Context, method, path string, body, out any) err
 }
 
 func (c *Client) do(ctx context.Context, method, path string, body, out any, headers *http.Header) error {
-	base, err := parseBaseURL(c.cfg.ServerURL)
-	if err != nil {
-		return fmt.Errorf("invalid server_url: %w", err)
-	}
 	var payload []byte
+	var contentType string
 	if body != nil {
+		var err error
 		payload, err = json.Marshal(body)
 		if err != nil {
 			return errors.New("encode API request")
 		}
+		contentType = "application/json"
+	}
+	return c.send(ctx, method, path, bytes.NewReader(payload), contentType, out, headers)
+}
+
+func (c *Client) runAuthenticated() bool {
+	return strings.HasPrefix(c.cfg.Token, "bat_run_")
+}
+
+func (c *Client) send(ctx context.Context, method, path string, body io.Reader, contentType string, out any, headers *http.Header) error {
+	base, err := parseBaseURL(c.cfg.ServerURL)
+	if err != nil {
+		return fmt.Errorf("invalid server_url: %w", err)
 	}
 	endpoint := strings.TrimRight(base.String(), "/") + "/" + strings.TrimLeft(path, "/")
-	req, err := http.NewRequestWithContext(ctx, method, endpoint, bytes.NewReader(payload))
+	req, err := http.NewRequestWithContext(ctx, method, endpoint, body)
 	if err != nil {
 		return errors.New("build API request")
 	}
 	req.Header.Set("Accept", "application/json")
-	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
+	if contentType != "" {
+		req.Header.Set("Content-Type", contentType)
 	}
 	if c.cfg.Token != "" {
 		req.Header.Set("Authorization", "Bearer "+c.cfg.Token)

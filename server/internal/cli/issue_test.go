@@ -546,3 +546,64 @@ func TestCLIImportsOnlyHTTPClientSidePackages(t *testing.T) {
 		}
 	}
 }
+
+func TestRunTokenAuthIsIsolatedAndUsesAllowedRoutes(t *testing.T) {
+	config := testHome(t)
+	if err := os.WriteFile(config, []byte("unreadable as JSON"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	runToken := "bat_run_" + strings.Repeat("a", 40)
+	t.Setenv("BATON_TOKEN", testToken)
+	t.Setenv("BATON_RUN_TOKEN", runToken)
+	t.Setenv("BATON_WORKSPACE_ID", workspaceID)
+	requests := []expectedRequest{
+		{"POST", "/api/issues/ALP-12/move", `{"status_key":"in_progress"}`, testIssue, 200, false},
+		{"POST", "/api/issues", `{"priority":"high","title":"child"}`, testIssue, 201, false},
+		{"POST", "/api/issues/ALP-12/comments", `{"body":"progress"}`, `{"body":"` + runToken + `"}`, 201, false},
+		{"GET", "/api/issues/ALP-12", "", `{"error":{"message":"` + runToken + ` ` + testToken + `"}}`, 403, false},
+	}
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		index := int(calls.Add(1)) - 1
+		if index >= len(requests) {
+			t.Errorf("unexpected request %s", r.URL)
+			w.WriteHeader(500)
+			return
+		}
+		want := requests[index]
+		body, err := io.ReadAll(r.Body)
+		if err != nil || r.Method != want.method || r.URL.Path != want.path || string(body) != want.body ||
+			r.Header.Get("Authorization") != "Bearer "+runToken || r.Header.Get("X-Workspace-ID") != workspaceID {
+			t.Errorf("unexpected run-token request %s %s %s: %v", r.Method, r.URL, body, err)
+		}
+		w.WriteHeader(want.status)
+		fmt.Fprint(w, want.response)
+	}))
+	defer server.Close()
+	t.Setenv("BATON_API_URL", server.URL)
+	for _, args := range [][]string{
+		{"issue", "status", "ALP-12", "in_progress"},
+		{"issue", "create", "--title", "child", "--priority", "high"},
+		{"issue", "comment", "add", "ALP-12", "--body", "progress", "--output", "json"},
+	} {
+		out, errOut, err := runIssueCLI(t, "", args...)
+		if err != nil || errOut != "" || out == "" || strings.Contains(out, runToken) {
+			t.Fatalf("command %v: stdout %q stderr %q error %v", args, out, errOut, err)
+		}
+	}
+	expectCLIError(t, "[redacted] [redacted]", "issue", "get", "ALP-12")
+	expectCLIError(t, "require a personal login", "issue", "create", "--title", "child", "--project", "none")
+	expectCLIError(t, "unavailable with BATON_RUN_TOKEN", "config", "get", "workspace_id")
+
+	t.Setenv("BATON_WORKSPACE_ID", "")
+	expectCLIError(t, "BATON_WORKSPACE_ID is required", "issue", "get", "ALP-12")
+	t.Setenv("BATON_WORKSPACE_ID", workspaceID)
+	t.Setenv("BATON_API_URL", "file:///tmp")
+	expectCLIError(t, "invalid BATON_API_URL", "issue", "get", "ALP-12")
+	t.Setenv("BATON_API_URL", server.URL)
+	t.Setenv("BATON_RUN_TOKEN", testToken)
+	expectCLIError(t, "invalid BATON_RUN_TOKEN format", "issue", "get", "ALP-12")
+	if got := calls.Load(); got != int32(len(requests)) {
+		t.Fatalf("made %d requests, want %d", got, len(requests))
+	}
+}

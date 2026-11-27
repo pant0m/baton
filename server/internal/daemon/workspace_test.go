@@ -160,6 +160,7 @@ func TestPrepareWorkspace(t *testing.T) {
 		t.Fatalf("workspace escaped browse root: %v", err)
 	}
 	resource.Path = dir
+	bundle.Project.Resources = append([]protocol.ProjectResourceSnapshot{local}, bundle.Project.Resources...)
 	path, release, err = PrepareWorkspace(t.Context(), cfg, &locks, &bundle)
 	if err != nil || path != dir {
 		t.Fatalf("local directory: %s %v", path, err)
@@ -208,6 +209,13 @@ func TestRepositoryWorkspaceReusesDirtyWorktree(t *testing.T) {
 	if contents, err := os.ReadFile(dirty); err != nil || string(contents) != "working" {
 		t.Fatalf("dirty work was lost: %q %v", contents, err)
 	}
+	bundle.Project.Resources[1].GitRef = "different-ref"
+	var failure *PreparationError
+	if _, _, err := PrepareWorkspace(t.Context(), cfg, &locks, &bundle); !errors.As(err, &failure) ||
+		failure.FailureKind != "incompatible_worktree" {
+		t.Fatalf("accepted a worktree for a different ref: %v", err)
+	}
+	bundle.Project.Resources[1].GitRef = "main"
 	bundle.Run.IssueID = uuid.New()
 	if _, done, err := PrepareWorkspace(t.Context(), cfg, &locks, &bundle); err != nil {
 		t.Fatal(err)
