@@ -27,3 +27,7 @@ export { SkillDetailPage } from "./skills/skill-detail-page";
 export { MCPSettingsPage } from "./mcp/mcp-settings-page";
 export { RunDetailPage } from "./runs/run-detail-page";
 export { RunListSection } from "./runs/run-list-section";
+export { SquadsPage } from "./squads/squads-page";
+export { SquadDetailPage } from "./squads/squad-detail-page";
+export { ChatsPage } from "./chats/chats-page";
+export { ChatDetailPage } from "./chats/chat-detail-page";

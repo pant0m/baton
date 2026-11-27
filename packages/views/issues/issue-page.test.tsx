@@ -1,7 +1,7 @@
 import { applyRealtimeEvents, createApiClient, type Me, type UploadRequest } from "@baton/core";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
-import { format, t } from "../i18n";
+import { format, t, tCollab } from "../i18n";
 import { AuthGuard } from "../layout/auth-guard";
 import { WorkspaceGuard } from "../layout/workspace-guard";
 import { activeAgent, archivedAgent, click, fill, me, setup, workspace } from "../test-support";
@@ -337,14 +337,14 @@ test("keyboard mention escapes brackets, backslash and backtick and shows the cu
   const { writes } = mount();
   const textarea = await screen.findByRole("textbox", { name: t("issueCommentBody") });
   fireEvent.change(textarea, { target: { value: "@", selectionStart: 1, selectionEnd: 1 } });
-  expect(await screen.findByRole("listbox", { name: t("issueMentionMembers") })).toBeTruthy();
+  expect(await screen.findByRole("listbox", { name: tCollab("mentionActors") })).toBeTruthy();
   fireEvent.keyDown(textarea, { key: "ArrowDown" });
   fireEvent.keyDown(textarea, { key: "ArrowUp" });
   fireEvent.keyDown(textarea, { key: "Enter" });
   const body = String.raw`[@Alice \[QA\] \\ \`team](mention://member/${aliceId}) `;
   expect((textarea as HTMLTextAreaElement).value).toBe(body);
   click(t("issueSend"));
-  await waitFor(() => expect(writes[0]?.body).toEqual({ body, attachment_ids: [] }));
+  await waitFor(() => expect(writes[0]?.body).toEqual({ body, attachment_ids: [], client_op_id: expect.any(String) }));
   expect(await screen.findByText("@" + aliceName)).toBeTruthy();
 });
 
@@ -369,7 +369,7 @@ test("attachment upload shows progress, aborts, and retries while keeping the dr
   await screen.findByDisplayValue(/!\[Photo.png\]/);
   click(t("issueSend"));
   await waitFor(() => expect(writes[0]?.body).toEqual({
-    body: `Draft![Photo.png](${upload.url})`, attachment_ids: [newFileId],
+    body: `Draft![Photo.png](${upload.url})`, attachment_ids: [newFileId], client_op_id: expect.any(String),
   }));
 });
 
@@ -524,7 +524,7 @@ test("reply posts the target and removes finished uploads before sending", async
   fireEvent.click(within(reply).getByRole("button", { name: t("issueSend") }));
   await waitFor(() => expect(writes).toEqual([
     { path: upload.url, method: "DELETE", body: undefined },
-    { path: endpoint + "/comments", method: "POST", body: { body: "Reply draft", reply_to_id: "root", attachment_ids: [] } },
+    { path: endpoint + "/comments", method: "POST", body: { body: "Reply draft", reply_to_id: "root", attachment_ids: [], client_op_id: expect.any(String) } },
   ]));
 });
 
@@ -648,11 +648,11 @@ test("mention picker exposes a filtered listbox to the editor and Escape keeps t
   await screen.findByRole("option", { name: aliceName });
   const editor = screen.getByLabelText(t("issueCommentBody"));
   fireEvent.change(editor, { target: { value: "@bo", selectionStart: 3, selectionEnd: 3 } });
-  const list = await screen.findByRole("listbox", { name: t("issueMentionMembers") });
-  expect(within(list).getAllByRole("option").map(option => option.textContent)).toEqual(["Bob"]);
+  const list = await screen.findByRole("listbox", { name: tCollab("mentionActors") });
+  expect(within(list).getAllByRole("option").map(option => option.textContent)).toEqual([`Bob${tCollab("mentionMember")}`]);
   expect(editor.getAttribute("aria-controls")).toBe(list.id);
   expect(editor.getAttribute("aria-activedescendant")).toBe(within(list).getByRole("option").id);
-  expect(screen.getByText(format(t("issueMentionSuggestionCount"), { count: 1 })).getAttribute("role")).toBe("status");
+  expect(screen.getByText(format(tCollab("mentionCount"), { count: 1 })).getAttribute("role")).toBe("status");
   fireEvent.keyDown(editor, { key: "Escape" });
   expect(editor.getAttribute("aria-activedescendant")).toBeNull();
   expect(screen.queryByRole("listbox")).toBeNull();
@@ -680,7 +680,10 @@ test("a failed upload cleanup leaves the comment ready to send without the remov
   await screen.findByDisplayValue("Draft");
   expect(screen.queryByText(t("errorForbidden"))).toBeNull();
   click(t("issueSend"));
-  await waitFor(() => expect(writes.map(write => write.body)).toEqual([undefined, { body: "Draft", attachment_ids: [] }]));
+  await waitFor(() => expect(writes.map(write => write.body)).toEqual([
+    undefined,
+    { body: "Draft", attachment_ids: [], client_op_id: expect.any(String) },
+  ]));
 });
 
 test("two comments with footnotes produce no duplicate IDs and user headings are demoted", async () => {

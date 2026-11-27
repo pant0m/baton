@@ -1,5 +1,9 @@
 import { zh } from "./zh";
 
+export { formatSquads, tSquads, zhSquads } from "./zh-squads";
+export { tCollab, zhCollab } from "./zh-collab";
+export { tChats, zhChats } from "./zh-chats";
+
 export function t(key: keyof typeof zh): string {
   return zh[key];
 }
