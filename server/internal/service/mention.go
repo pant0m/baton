@@ -24,12 +24,12 @@ type Mention struct {
 // form inline code spans within a paragraph. Image openers and escaped brackets
 // cannot serve as link delimiters.
 //
-// Outside fences, <!-- after optional blockquote prefixes and up to three
-// spaces starts an HTML block and interrupts the paragraph. The block includes
-// the entire line containing the first -->. Without a closer, it ends before
-// quote depth drops or at EOF. Within a paragraph, an unescaped <!-- starts
-// an inline comment only if --> follows in that paragraph and the opener is
-// outside a code span.
+// Outside fences, <!-- at the start of a line, blockquote, or list item starts
+// an HTML block and interrupts the paragraph. The block includes the entire
+// closing line and ends at the containing quote or list item's boundary or
+// at EOF if unclosed. Within a paragraph and outside code spans, unescaped
+// <!--> and <!---> are complete inline comments. Other inline comments
+// require a --> before the paragraph ends.
 //
 // It does not recognize indented code blocks, list-item fence structure, other HTML,
 // image alt text, link titles or destinations, autolinks, reference definitions,
@@ -47,17 +47,33 @@ func ParseMentions(body string) []Mention {
 	var fence, fenceDepth int
 	var marker byte
 	commentDepth := -1
+	commentIndent := 0
 	paragraph := 0
 	for start := 0; start < len(body); {
 		end, next := mentionLineEnd(body, start)
 		line := body[start:end]
-		depth, content := mentionBlockPrefix(line)
-		char, run, tail := mentionFence(content)
+		depth, content := mentionBlockPrefix(line, commentDepth)
+		if commentDepth >= 0 {
+			// A quote marker inside the comment is text, so only consume
+			// the quote prefixes belonging to its opening line.
+			width, indent := mentionLeadingIndent(content, len(line)-len(content))
+			if depth == commentDepth && (commentIndent == 0 || width == len(content) || indent >= commentIndent) {
+				if strings.Contains(content, "-->") {
+					commentDepth, commentIndent = -1, 0
+				}
+				paragraph = next
+				start = next
+				continue
+			}
+			commentDepth, commentIndent = -1, 0
+			moreDepth, rest := mentionBlockPrefix(content, -1)
+			depth, content = depth+moreDepth, rest
+		}
+		block := content[mentionBlockSpaces(content):]
+		char, run, tail := mentionFence(block)
+		listIndent := mentionListCommentIndent(content, len(line)-len(content))
 		if fence > 0 && depth < fenceDepth {
 			fence = 0
-		}
-		if commentDepth >= 0 && depth < commentDepth {
-			commentDepth = -1
 		}
 		switch {
 		case fence > 0:
@@ -65,17 +81,14 @@ func ParseMentions(body string) []Mention {
 				fence = 0
 			}
 			paragraph = next
-		case commentDepth >= 0, strings.HasPrefix(content, "<!--"):
-			if commentDepth < 0 {
-				mentions = scanMentionParagraph(body[paragraph:start], mentions, seen)
-				commentDepth = depth
-			}
-			if strings.Contains(content, "-->") {
-				commentDepth = -1
+		case strings.HasPrefix(block, "<!--"), listIndent > 0:
+			mentions = scanMentionParagraph(body[paragraph:start], mentions, seen)
+			if !strings.Contains(content, "-->") {
+				commentDepth, commentIndent = depth, listIndent
 			}
 			paragraph = next
 		case run >= 3 && (char != '`' || strings.IndexByte(tail, '`') < 0),
-			strings.Trim(line, " \t") == "":
+			strings.Trim(content, " \t") == "":
 			mentions = scanMentionParagraph(body[paragraph:start], mentions, seen)
 			fence, fenceDepth, marker = run, depth, char
 			paragraph = next
@@ -100,24 +113,71 @@ func mentionLineEnd(body string, start int) (int, int) {
 	return end, next
 }
 
-// Fences and HTML comment blocks use the same quote prefixes and indentation.
-func mentionBlockPrefix(line string) (depth int, content string) {
-	for {
-		spaces := 0
-		for spaces < 3 && spaces < len(line) && line[spaces] == ' ' {
-			spaces++
-		}
-		line = line[spaces:]
-		if len(line) == 0 || line[0] != '>' {
+func mentionBlockSpaces(line string) (spaces int) {
+	for spaces < 3 && spaces < len(line) && line[spaces] == ' ' {
+		spaces++
+	}
+	return spaces
+}
+
+// A negative limit consumes all quote prefixes. Preserve the indentation
+// after the last prefix for list-item continuation checks.
+func mentionBlockPrefix(line string, limit int) (depth int, content string) {
+	for depth != limit {
+		rest := line[mentionBlockSpaces(line):]
+		if len(rest) == 0 || rest[0] != '>' {
 			break
 		}
 		depth++
-		line = line[1:]
+		line = rest[1:]
 		if len(line) > 0 && line[0] == ' ' {
 			line = line[1:]
 		}
 	}
 	return depth, line
+}
+
+func mentionLeadingIndent(line string, column int) (width, indent int) {
+	for width < len(line) {
+		switch line[width] {
+		case ' ':
+			indent++
+		case '\t':
+			indent += 4 - (column+indent)%4
+		default:
+			return width, indent
+		}
+		width++
+	}
+	return width, indent
+}
+
+func mentionListCommentIndent(line string, column int) int {
+	start, indent := mentionLeadingIndent(line, column)
+	if indent > 3 || start == len(line) {
+		return 0
+	}
+	end := start
+	switch line[end] {
+	case '-', '*', '+':
+		end++
+	default:
+		for end < len(line) && end-start < 9 && line[end] >= '0' && line[end] <= '9' {
+			end++
+		}
+		if end == start || end == len(line) || (line[end] != '.' && line[end] != ')') {
+			return 0
+		}
+		end++
+	}
+	markerIndent := indent + end - start
+	width, padding := mentionLeadingIndent(line[end:], column+markerIndent)
+	// Five or more spaces give one column of list padding and leave at
+	// least four columns of indented code before the opener.
+	if padding >= 1 && padding <= 4 && strings.HasPrefix(line[end+width:], "<!--") {
+		return markerIndent + padding
+	}
+	return 0
 }
 
 func mentionFence(line string) (marker byte, run int, tail string) {
@@ -159,7 +219,15 @@ func scanMentionParagraph(body string, mentions []Mention, seen map[Mention]stru
 	for i := 0; i < len(body); i++ {
 		switch body[i] {
 		case '<':
-			if !escaped && !noCommentClose && strings.HasPrefix(body[i:], "<!--") {
+			if escaped {
+				break
+			}
+			switch {
+			case strings.HasPrefix(body[i:], "<!-->"):
+				i += len("<!-->") - 1
+			case strings.HasPrefix(body[i:], "<!--->"):
+				i += len("<!--->") - 1
+			case !noCommentClose && strings.HasPrefix(body[i:], "<!--"):
 				close := strings.Index(body[i+len("<!--"):], "-->")
 				if close < 0 {
 					noCommentClose = true
