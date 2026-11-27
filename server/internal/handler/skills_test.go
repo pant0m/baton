@@ -148,6 +148,30 @@ func TestSkillMultipartRoutes(t *testing.T) {
 	if !strings.Contains(body, `metadata: {author: team}\n---\n# Checklist`) {
 		t.Fatalf("upload changed manifest bytes: %s", body)
 	}
+	for _, tc := range []struct {
+		header string
+		status int
+	}{
+		{"name: 2026-11-27\nsummary: &summary Release notes\ndescription: *summary\nmetadata: {true: a, \"TRUE\": b}\n", 201},
+		{"name: duplicate-key\ndescription: Release notes\nmetadata: {true: a, TRUE: b}\n", 400},
+	} {
+		content := "---\n" + tc.header + "---\n"
+		resp, body := upload(func(w *multipart.Writer) {
+			writeFile(w, "files", "SKILL.md", content)
+			if err := w.WriteField("paths", "SKILL.md"); err != nil {
+				t.Fatal(err)
+			}
+		})
+		if tc.status == 400 {
+			assertStatusError(t, resp, body, 400, "validation", "content")
+			continue
+		}
+		if resp.StatusCode != 201 || !strings.Contains(body, `"name":"2026-11-27"`) ||
+			!strings.Contains(body, `"description":"Release notes"`) || !strings.Contains(body, `description: *summary\n`) {
+			t.Fatalf("date and alias upload = %d %s", resp.StatusCode, body)
+		}
+	}
+
 	resp, body = upload(func(w *multipart.Writer) {
 		writeFile(w, "files", "SKILL.md", strings.Replace(manifest, "{author: team}", "]", 1))
 		if err := w.WriteField("paths", "SKILL.md"); err != nil {
