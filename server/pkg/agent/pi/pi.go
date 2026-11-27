@@ -1,4 +1,4 @@
-// Package pi adapts the Pi 1.6.1 JSON event stream to the agent contract.
+// Package pi adapts the Pi 1.6.1 JSON and RPC event streams to the agent contract.
 package pi
 
 import (
@@ -82,8 +82,12 @@ func ValidateCustomArgs(args []string) error {
 }
 
 func (a Adapter) Start(ctx context.Context, opts agent.RunOptions) (agent.Session, error) {
-	if opts.Mode != "" && opts.Mode != "json" {
-		return nil, errors.New("unsupported Pi run mode; only json is supported")
+	mode := opts.Mode
+	if mode == "" {
+		mode = "json"
+	}
+	if mode != "json" && mode != "rpc" {
+		return nil, errors.New("unsupported Pi run mode; only json and rpc are supported")
 	}
 	if len(opts.Prompt) > maxPromptBytes {
 		return nil, errors.New("Pi prompt exceeds 1 MiB")
@@ -110,9 +114,18 @@ func (a Adapter) Start(ctx context.Context, opts agent.RunOptions) (agent.Sessio
 	env["BATON_RUN_ID"] = opts.BatonEnv.RunID
 	env["BATON_AGENT_ID"] = opts.BatonEnv.AgentID
 	env["BATON_WORKSPACE_ID"] = opts.BatonEnv.WorkspaceID
+	if opts.BatonEnv.Scope != "" {
+		env["BATON_RUN_SCOPE"] = opts.BatonEnv.Scope
+	}
 
-	args := []string{"--mode", "json", "--print", "--no-approve",
-		"--extension", "builtin:mcp", "--extension", filepath.Join(dir, "baton-tools.ts")}
+	var args []string
+	if mode == "rpc" {
+		args = []string{"--mode", "rpc", "--no-approve",
+			"--extension", "builtin:mcp", "--extension", filepath.Join(dir, "baton-tools.ts")}
+	} else {
+		args = []string{"--mode", "json", "--print", "--no-approve",
+			"--extension", "builtin:mcp", "--extension", filepath.Join(dir, "baton-tools.ts")}
+	}
 	for _, option := range []struct{ flag, value string }{
 		{"--model", opts.Model},
 		{"--thinking", opts.ThinkingLevel},
@@ -131,6 +144,9 @@ func (a Adapter) Start(ctx context.Context, opts agent.RunOptions) (agent.Sessio
 		args = append(args, "--skill", path)
 	}
 	args = append(args, opts.CustomArgs...)
+	if mode == "rpc" {
+		return startRPCProcess(ctx, a.binary(), args, envList(env), opts.WorkDir, opts.Prompt, opts.Timeout, redactor, cleanup)
+	}
 	return startProcess(ctx, a.binary(), args, envList(env), opts.WorkDir, opts.Prompt, opts.Timeout, redactor, cleanup)
 }
 

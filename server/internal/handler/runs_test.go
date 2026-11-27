@@ -103,7 +103,7 @@ func TestRunRoutesAndDeletedIssueHistory(t *testing.T) {
 	first := claimBundle(issue["id"])
 	firstPath := "/api/runs/" + first.Run.ID.String()
 	daemonPath := "/api/daemon/runs/" + first.Run.ID.String()
-	resp, body = daemon(daemonPath+"/start", protocol.StartRunRequest(claim))
+	resp, body = daemon(daemonPath+"/start", protocol.StartRunRequest{RuntimeID: claim.RuntimeID, Generation: claim.Generation})
 	issueField(t, projectFields(t, resp, body, 200), "status", `"running"`)
 	expectRealtime(t, conn, f.ws, service.EventRunChanged)
 	resp, body = daemon(daemonPath+"/heartbeat", protocol.RunHeartbeatRequest(claim))

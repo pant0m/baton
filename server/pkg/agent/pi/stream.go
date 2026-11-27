@@ -61,6 +61,11 @@ type stream struct {
 	line     []byte
 	discard  bool
 
+	onResponse     func(rpcResponse)
+	onExtensionUI  func(extensionUIRequest)
+	onAgentStart   func()
+	onAgentSettled func()
+
 	deltas      *agent.StreamRedactor
 	responses   int
 	turnPending bool
@@ -100,21 +105,42 @@ func (s *stream) Write(p []byte) (int, error) {
 	return length, nil
 }
 
+func (s *stream) recordSessionID(rawID string) {
+	id := s.redactor.RedactString(rawID)
+	if id != "" && id != s.id {
+		s.id = id
+		send(s.ctx, s.session.ids, id)
+	}
+}
+
 func (s *stream) readRecord(line []byte) {
 	var r record
 	if json.Unmarshal(line, &r) != nil {
 		return
 	}
 	switch r.Type {
-	case "session":
-		id := s.redactor.RedactString(r.ID)
-		if id != "" && id != s.id {
-			s.id = id
-			send(s.ctx, s.session.ids, id)
+	case "response":
+		if s.onResponse != nil {
+			var resp rpcResponse
+			if json.Unmarshal(line, &resp) == nil {
+				s.onResponse(resp)
+			}
 		}
+	case "extension_ui_request":
+		if s.onExtensionUI != nil {
+			var req extensionUIRequest
+			if json.Unmarshal(line, &req) == nil {
+				s.onExtensionUI(req)
+			}
+		}
+	case "session":
+		s.recordSessionID(r.ID)
 	case "agent_start":
 		s.resetResponse()
 		s.responses, s.turnPending = 0, false
+		if s.onAgentStart != nil {
+			s.onAgentStart()
+		}
 	case "turn_start":
 		s.resetResponse()
 		s.responses++
@@ -171,6 +197,9 @@ func (s *stream) readRecord(line []byte) {
 	case "agent_settled":
 		s.settled, s.aborted = true, r.Aborted
 		s.emit("status", map[string]any{"type": r.Type, "aborted": r.Aborted})
+		if s.onAgentSettled != nil {
+			s.onAgentSettled()
+		}
 	}
 }
 
@@ -297,6 +326,10 @@ func (s *stream) redactValue(value any) any {
 }
 
 func (s *stream) result(waitErr, ctxErr error, stderr string) agent.Result {
+	return s.resultWithRPC(waitErr, ctxErr, false, "", false, false, stderr)
+}
+
+func (s *stream) resultWithRPC(waitErr, ctxErr error, userCancelled bool, rpcCommandErr string, rpcHandled, rpcInitEOF bool, stderr string) agent.Result {
 	result := agent.Result{SessionID: s.id}
 	if s.final != nil {
 		result.FinalText = s.redactor.RedactString(s.final.text())
@@ -305,19 +338,26 @@ func (s *stream) result(waitErr, ctxErr error, stderr string) agent.Result {
 	switch {
 	case errors.Is(ctxErr, context.DeadlineExceeded):
 		failure = "Pi run timed out"
-	case errors.Is(ctxErr, context.Canceled):
+	case errors.Is(ctxErr, context.Canceled) || userCancelled:
 		result.Outcome = "cancelled"
 		return result
 	case s.settled && s.aborted:
 		result.Outcome = "cancelled"
 		return result
+	case rpcCommandErr != "":
+		failure = rpcCommandErr
 	case s.final != nil && s.final.ErrorMessage != "":
 		failure = s.final.ErrorMessage
+	case rpcHandled && waitErr == nil:
+		result.Outcome = "completed"
+		return result
 	case waitErr != nil:
 		failure = waitErr.Error()
 		if stderr != "" {
 			failure += ": " + stderr
 		}
+	case rpcInitEOF:
+		failure = "Pi RPC stream ended before prompt was accepted"
 	case !s.settled:
 		failure = "Pi event stream ended before agent_settled"
 	case s.final == nil:

@@ -47,6 +47,7 @@ type BatonRunEnv struct {
 	RunID       string
 	AgentID     string
 	WorkspaceID string
+	Scope       string
 }
 
 type GenerateOptions struct {
@@ -65,6 +66,21 @@ type Session interface {
 	SessionID() <-chan string
 	Wait() (Result, error)
 	Cancel()
+}
+
+type SteerOutcome string
+
+const (
+	SteerDelivered SteerOutcome = "delivered"
+	SteerFailed    SteerOutcome = "failed"
+	SteerUncertain SteerOutcome = "uncertain"
+)
+
+type SteerableSession interface {
+	Session
+	Ready() <-chan struct{} // closed once initial RPC prompt is accepted & steerable (or closed on failure/exit)
+	IsSteerable() bool
+	Steer(ctx context.Context, inputID, message string) (SteerOutcome, error)
 }
 
 type Event struct {

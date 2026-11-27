@@ -39,6 +39,16 @@ func TestEnvelopeRoundTrip(t *testing.T) {
 			"payload":{"run_id":"00000000-0000-4000-8000-000000000001","reason":"cancelled by member"}
 		}`)
 	})
+	t.Run("steer run", func(t *testing.T) {
+		checkEnvelope[SteerRunPayload](t, TypeSteerRun, `{
+			"type":"daemon:steer_run",
+			"payload":{
+				"run_id":"00000000-0000-4000-8000-000000000001",
+				"input_id":"00000000-0000-4000-8000-000000000002",
+				"text":"Please check edge cases too"
+			}
+		}`)
+	})
 	t.Run("RPC request", func(t *testing.T) {
 		request := checkEnvelope[RPCRequestPayload](t, TypeRPCRequest, `{
 			"type":"daemon:rpc_request","request_id":"request-1",
@@ -165,7 +175,108 @@ func TestRuntimeGenerationAndRunAcknowledgements(t *testing.T) {
 		"run_id":"00000000-0000-4000-8000-000000000002","status":"running",
 		"cancel_requested":true,"lease_until":"2026-11-27T04:03:00Z"
 	}`)
+	checkJSONRoundTrip[RunHeartbeatResponse](t, `{
+		"run_id":"00000000-0000-4000-8000-000000000002","status":"running",
+		"cancel_requested":false,"lease_until":"2026-11-27T04:03:00Z",
+		"pending_inputs":[{"id":"00000000-0000-4000-8000-000000000003","text":"Focus on tests"}]
+	}`)
+	checkJSONRoundTrip[StartRunRequest](t, `{
+		"runtime_id":"00000000-0000-4000-8000-000000000001","generation":2,"steerable":true
+	}`)
+	checkJSONRoundTrip[StartRunResponse](t, `{
+		"run_id":"00000000-0000-4000-8000-000000000002","status":"running",
+		"steerable":true,"started_at":"2026-11-27T04:00:00Z"
+	}`)
+	checkJSONRoundTrip[AckRunInputRequest](t, `{
+		"runtime_id":"00000000-0000-4000-8000-000000000001","generation":2,
+		"status":"failed","failure_reason":"session already settled"
+	}`)
+	checkJSONRoundTrip[AckRunInputResponse](t, `{
+		"input_id":"00000000-0000-4000-8000-000000000003","status":"fallback_queued",
+		"fallback_run_id":"00000000-0000-4000-8000-000000000004"
+	}`)
+	checkJSONRoundTrip[FinishRunRequest](t, `{
+		"runtime_id":"00000000-0000-4000-8000-000000000001","generation":2,
+		"outcome":"completed","session_id":"sess-1","final_text":"All done."
+	}`)
 	checkJSONRoundTrip[EventsBatchResponse](t, `{"inserted":2,"acked_seq":7}`)
+}
+
+func TestCollaborationAndChatExecutionBundlesRoundTrip(t *testing.T) {
+	t.Run("issue bundle with workflow step, squad briefing, and inputs", func(t *testing.T) {
+		checkJSONRoundTrip[RunExecutionBundle](t, `{
+			"run":{
+				"id":"00000000-0000-4000-8000-000000000001","workspace_id":"00000000-0000-4000-8000-000000000002",
+				"scope":"issue","issue_id":"00000000-0000-4000-8000-000000000003",
+				"agent_id":"00000000-0000-4000-8000-000000000004","runtime_id":"00000000-0000-4000-8000-000000000005",
+				"squad_id":"00000000-0000-4000-8000-000000000006","is_guest":true,
+				"workflow_step":"in_progress","run_mode":"rpc","attempt":1,"trigger_kind":"squad_dispatch","generation":4
+			},
+			"run_token":"test-token","run_token_expires_at":"2026-11-27T05:00:00Z",
+			"issue":{
+				"id":"00000000-0000-4000-8000-000000000003","identifier":"BAT-9","title":"Squad task",
+				"description":"Coordinate review","status_key":"in_progress","priority":"high",
+				"project_id":null,"parent_id":null
+			},
+			"project":null,
+			"agent":{
+				"id":"00000000-0000-4000-8000-000000000004","name":"Lead","instructions":"Coordinate",
+				"model":"p1/m1","thinking_level":"medium","env_vars":{},"custom_args":[]
+			},
+			"skills":[],
+			"workspace_mcp_servers":[],
+			"agent_private_mcp_servers":[],
+			"workflow_step":{
+				"workflow_id":"00000000-0000-4000-8000-000000000010","status_key":"in_progress",
+				"instructions":"Implement and move to review","next_status_key":"in_review","back_status_key":"todo"
+			},
+			"squad":{
+				"id":"00000000-0000-4000-8000-000000000006","name":"Core Squad","mode":"direct_handoff",
+				"role":"leader","role_description":"Leads architecture","instructions":"Keep changes focused",
+				"is_guest":true,"leader_agent_id":"00000000-0000-4000-8000-000000000004",
+				"members":[
+					{"member_type":"agent","member_id":"00000000-0000-4000-8000-000000000004","name":"Lead","role":"Lead","is_leader":true},
+					{"member_type":"member","member_id":"00000000-0000-4000-8000-000000000011","name":"Alice","role":"Product"}
+				]
+			},
+			"inputs":[{
+				"id":"00000000-0000-4000-8000-000000000012","kind":"initial_comment",
+				"author_type":"member","author_name":"Alice","body":"Please review this",
+				"created_at":"2026-11-27T04:01:00Z"
+			}]
+		}`)
+	})
+
+	t.Run("chat bundle omits zero issue_id and issue snapshot", func(t *testing.T) {
+		got := checkJSONRoundTrip[RunExecutionBundle](t, `{
+			"run":{
+				"id":"00000000-0000-4000-8000-000000000021","workspace_id":"00000000-0000-4000-8000-000000000002",
+				"scope":"chat","chat_id":"00000000-0000-4000-8000-000000000022",
+				"agent_id":"00000000-0000-4000-8000-000000000004","runtime_id":"00000000-0000-4000-8000-000000000005",
+				"run_mode":"rpc","attempt":1,"trigger_kind":"chat","generation":4
+			},
+			"run_token":"test-token","run_token_expires_at":"2026-11-27T05:00:00Z",
+			"project":null,
+			"agent":{
+				"id":"00000000-0000-4000-8000-000000000004","name":"Assistant","instructions":"Be helpful",
+				"model":"p1/m1","thinking_level":"low","env_vars":{},"custom_args":[]
+			},
+			"skills":[],
+			"workspace_mcp_servers":[],
+			"agent_private_mcp_servers":[],
+			"chat":{
+				"id":"00000000-0000-4000-8000-000000000022","title":"Architecture Chat","turn_seq":2,
+				"trigger_message_id":"00000000-0000-4000-8000-000000000023","trigger_body":"How does RPC work?",
+				"history":[
+					{"turn_seq":1,"role":"user","author_name":"Alice","body":"Hi","created_at":"2026-11-27T04:00:00Z"},
+					{"turn_seq":1,"role":"assistant","author_name":"Assistant","body":"Hello!","created_at":"2026-11-27T04:00:05Z"}
+				]
+			}
+		}`)
+		if got.Run.ChatID == nil || got.Chat == nil || len(got.Chat.History) != 2 {
+			t.Fatalf("unexpected chat bundle: %+v", got)
+		}
+	})
 }
 
 func TestUnknownFields(t *testing.T) {

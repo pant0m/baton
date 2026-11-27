@@ -88,7 +88,7 @@ func TestValidateCustomArgs(t *testing.T) {
 func TestStartValidation(t *testing.T) {
 	a := fakePi(t, "exit 99")
 	for _, opts := range []agent.RunOptions{
-		{Mode: "rpc"}, {Prompt: strings.Repeat("x", maxPromptBytes+1)}, {SessionID: "no-dir"},
+		{Mode: "interactive"}, {Prompt: strings.Repeat("x", maxPromptBytes+1)}, {SessionID: "no-dir"},
 		{CustomArgs: []string{"--approve"}},
 		{EnvVars: map[string]string{"BATON_TOKEN": "private"}},
 		{EnvVars: map[string]string{"PI_CODING_AGENT_DIR": "private"}},

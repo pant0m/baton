@@ -70,6 +70,10 @@ export default function (pi: ExtensionAPI) {
     },
   });
 
+  if (process.env.BATON_RUN_SCOPE === "chat") {
+    return;
+  }
+
   pi.registerTool({
     name: "baton_issue_create",
     label: "Create Baton issue",

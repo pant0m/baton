@@ -169,7 +169,7 @@ func TestCompetingRunClaimsAndTokenLifecycle(t *testing.T) {
 	if err != nil || token != (service.RunTokenIdentity{RunID: id, AgentID: f.agent, IssueID: issue.ID, WorkspaceID: f.ws}) {
 		t.Fatalf("token identity = %+v, %v", token, err)
 	}
-	req := protocol.StartRunRequest(f.claim)
+	req := protocol.StartRunRequest{RuntimeID: f.claim.RuntimeID, Generation: f.claim.Generation}
 	stale := req
 	stale.Generation++
 	if _, err := f.runs.StartRun(ctx, f.ws, f.owner, id, stale); !errors.Is(err, service.ErrStaleGeneration) {

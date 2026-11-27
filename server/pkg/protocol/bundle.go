@@ -51,27 +51,91 @@ const MaxClaimBundleBytes = 64 << 20
 
 // RunExecutionBundle contains credentials and must be served with Cache-Control: no-store.
 type RunExecutionBundle struct {
-	Run                    RunDescriptor        `json:"run"`
-	RunToken               string               `json:"run_token"`
-	RunTokenExpiresAt      time.Time            `json:"run_token_expires_at"`
-	Issue                  IssueSnapshot        `json:"issue"`
-	Project                *ProjectSnapshot     `json:"project"`
-	Agent                  AgentExecutionConfig `json:"agent"`
-	Skills                 []SkillBundle        `json:"skills"`
-	WorkspaceMCPServers    []MCPServerConfig    `json:"workspace_mcp_servers"`
-	AgentPrivateMCPServers []MCPServerConfig    `json:"agent_private_mcp_servers"`
+	Run                    RunDescriptor          `json:"run"`
+	RunToken               string                 `json:"run_token"`
+	RunTokenExpiresAt      time.Time              `json:"run_token_expires_at"`
+	Issue                  IssueSnapshot          `json:"issue,omitzero"`
+	Project                *ProjectSnapshot       `json:"project"`
+	Agent                  AgentExecutionConfig   `json:"agent"`
+	Skills                 []SkillBundle          `json:"skills"`
+	WorkspaceMCPServers    []MCPServerConfig      `json:"workspace_mcp_servers"`
+	AgentPrivateMCPServers []MCPServerConfig      `json:"agent_private_mcp_servers"`
+	WorkflowStep           *WorkflowStepSnapshot  `json:"workflow_step,omitempty"`
+	Squad                  *SquadBriefingSnapshot `json:"squad,omitempty"`
+	Inputs                 []RunInputSnapshot     `json:"inputs,omitempty"`
+	Chat                   *ChatExecutionSnapshot `json:"chat,omitempty"`
 }
 
 type RunDescriptor struct {
-	ID          uuid.UUID `json:"id"`
-	WorkspaceID uuid.UUID `json:"workspace_id"`
-	IssueID     uuid.UUID `json:"issue_id"`
-	AgentID     uuid.UUID `json:"agent_id"`
-	RuntimeID   uuid.UUID `json:"runtime_id"`
-	Attempt     int       `json:"attempt"`
-	TriggerKind string    `json:"trigger_kind"`
-	Generation  int64     `json:"generation"`
-	SessionID   string    `json:"session_id,omitempty"`
+	ID           uuid.UUID  `json:"id"`
+	WorkspaceID  uuid.UUID  `json:"workspace_id"`
+	Scope        string     `json:"scope,omitempty"` // "issue" or "chat"
+	IssueID      uuid.UUID  `json:"issue_id,omitempty,omitzero"`
+	ChatID       *uuid.UUID `json:"chat_id,omitempty"`
+	AgentID      uuid.UUID  `json:"agent_id"`
+	RuntimeID    uuid.UUID  `json:"runtime_id"`
+	SquadID      *uuid.UUID `json:"squad_id,omitempty"`
+	IsGuest      bool       `json:"is_guest,omitempty"`
+	WorkflowStep string     `json:"workflow_step,omitempty"`
+	RunMode      string     `json:"run_mode,omitempty"` // "json" or "rpc"
+	Attempt      int        `json:"attempt"`
+	TriggerKind  string     `json:"trigger_kind"`
+	Generation   int64      `json:"generation"`
+	SessionID    string     `json:"session_id,omitempty"`
+}
+
+type WorkflowStepSnapshot struct {
+	WorkflowID    uuid.UUID `json:"workflow_id"`
+	StatusKey     string    `json:"status_key"`
+	Instructions  string    `json:"instructions,omitempty"`
+	NextStatusKey string    `json:"next_status_key,omitempty"`
+	BackStatusKey string    `json:"back_status_key,omitempty"`
+}
+
+type SquadBriefingSnapshot struct {
+	ID              uuid.UUID             `json:"id"`
+	Name            string                `json:"name"`
+	Mode            string                `json:"mode"` // "leader_dispatch" or "direct_handoff"
+	Role            string                `json:"role"` // "leader" or "member"
+	RoleDescription string                `json:"role_description,omitempty"`
+	Instructions    string                `json:"instructions,omitempty"`
+	IsGuest         bool                  `json:"is_guest,omitempty"`
+	LeaderAgentID   uuid.UUID             `json:"leader_agent_id"`
+	Members         []SquadMemberSnapshot `json:"members"`
+}
+
+type SquadMemberSnapshot struct {
+	MemberType string    `json:"member_type"` // "agent" or "member"
+	MemberID   uuid.UUID `json:"member_id"`
+	Name       string    `json:"name"`
+	Role       string    `json:"role,omitempty"`
+	IsLeader   bool      `json:"is_leader,omitempty"`
+}
+
+type RunInputSnapshot struct {
+	ID         uuid.UUID `json:"id"`
+	Kind       string    `json:"kind"`
+	AuthorType string    `json:"author_type"`
+	AuthorName string    `json:"author_name"`
+	Body       string    `json:"body"`
+	CreatedAt  time.Time `json:"created_at"`
+}
+
+type ChatExecutionSnapshot struct {
+	ID               uuid.UUID            `json:"id"`
+	Title            string               `json:"title"`
+	TurnSeq          int64                `json:"turn_seq"`
+	TriggerMessageID uuid.UUID            `json:"trigger_message_id"`
+	TriggerBody      string               `json:"trigger_body"`
+	History          []ChatHistoryMessage `json:"history,omitempty"`
+}
+
+type ChatHistoryMessage struct {
+	TurnSeq    int64     `json:"turn_seq"`
+	Role       string    `json:"role"` // "user" or "assistant"
+	AuthorName string    `json:"author_name"`
+	Body       string    `json:"body"`
+	CreatedAt  time.Time `json:"created_at"`
 }
 
 type IssueSnapshot struct {
@@ -141,11 +205,13 @@ type MCPServerConfig struct {
 type StartRunRequest struct {
 	RuntimeID  uuid.UUID `json:"runtime_id"`
 	Generation int64     `json:"generation"`
+	Steerable  bool      `json:"steerable,omitempty"`
 }
 
 type StartRunResponse struct {
 	RunID     uuid.UUID `json:"run_id"`
 	Status    string    `json:"status"`
+	Steerable bool      `json:"steerable,omitempty"`
 	StartedAt time.Time `json:"started_at"`
 }
 
@@ -154,11 +220,30 @@ type RunHeartbeatRequest struct {
 	Generation int64     `json:"generation"`
 }
 
+type PendingRunInput struct {
+	ID   uuid.UUID `json:"id"`
+	Text string    `json:"text"`
+}
+
 type RunHeartbeatResponse struct {
-	RunID           uuid.UUID `json:"run_id"`
-	Status          string    `json:"status"`
-	CancelRequested bool      `json:"cancel_requested"`
-	LeaseUntil      time.Time `json:"lease_until"`
+	RunID           uuid.UUID         `json:"run_id"`
+	Status          string            `json:"status"`
+	CancelRequested bool              `json:"cancel_requested"`
+	LeaseUntil      time.Time         `json:"lease_until"`
+	PendingInputs   []PendingRunInput `json:"pending_inputs,omitempty"`
+}
+
+type AckRunInputRequest struct {
+	RuntimeID     uuid.UUID `json:"runtime_id"`
+	Generation    int64     `json:"generation"`
+	Status        string    `json:"status"` // "delivered", "failed", or "uncertain"
+	FailureReason string    `json:"failure_reason,omitempty"`
+}
+
+type AckRunInputResponse struct {
+	InputID       uuid.UUID  `json:"input_id"`
+	Status        string     `json:"status"`
+	FallbackRunID *uuid.UUID `json:"fallback_run_id,omitempty"`
 }
 
 type FinishRunRequest struct {
@@ -168,6 +253,7 @@ type FinishRunRequest struct {
 	FailureKind    string    `json:"failure_kind,omitempty"` // transient or permanent
 	FailureMessage string    `json:"failure_message,omitempty"`
 	SessionID      string    `json:"session_id,omitempty"`
+	FinalText      string    `json:"final_text,omitempty"`
 }
 
 type FinishRunResponse struct {

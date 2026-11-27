@@ -13,6 +13,7 @@ const (
 	TypeHeartbeatAck  = "daemon:heartbeat_ack"
 	TypeTaskAvailable = "daemon:task_available"
 	TypeCancelRun     = "daemon:cancel_run"
+	TypeSteerRun      = "daemon:steer_run"
 	TypeRPCRequest    = "daemon:rpc_request"
 	TypeRPCResponse   = "daemon:rpc_response"
 )
@@ -44,4 +45,10 @@ type TaskAvailablePayload struct {
 type CancelRunPayload struct {
 	RunID  uuid.UUID `json:"run_id"`
 	Reason string    `json:"reason"`
+}
+
+type SteerRunPayload struct {
+	RunID   uuid.UUID `json:"run_id"`
+	InputID uuid.UUID `json:"input_id"`
+	Text    string    `json:"text"`
 }
