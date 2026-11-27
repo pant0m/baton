@@ -298,3 +298,27 @@ func TestMCPServersMigrateUpDownUp(t *testing.T) {
 		}
 	}
 }
+
+func TestRunsMigrateUpDownUp(t *testing.T) {
+	pool := testutil.NewDB(t)
+	tables := []string{"runs", "run_events", "run_usage", "run_tokens", "agent_issue_sessions"}
+	check := func(want bool) {
+		t.Helper()
+		for _, table := range tables {
+			if tableExists(t, pool, table) != want {
+				t.Fatalf("presence of %s after migration, want %t", table, want)
+			}
+		}
+	}
+	check(true)
+	versions, err := migrations.Down(t.Context(), pool, schema.FS, 1)
+	if err != nil || !slices.Equal(versions, []string{"021_runs"}) {
+		t.Fatalf("Down = %v, %v", versions, err)
+	}
+	check(false)
+	versions, err = migrations.Up(t.Context(), pool, schema.FS)
+	if err != nil || !slices.Equal(versions, []string{"021_runs"}) {
+		t.Fatalf("Up = %v, %v", versions, err)
+	}
+	check(true)
+}

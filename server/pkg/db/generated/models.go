@@ -41,6 +41,15 @@ type Agent struct {
 	UpdatedAt      time.Time          `json:"updated_at"`
 }
 
+type AgentIssueSession struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	AgentID     uuid.UUID `json:"agent_id"`
+	IssueID     uuid.UUID `json:"issue_id"`
+	RuntimeID   uuid.UUID `json:"runtime_id"`
+	SessionID   string    `json:"session_id"`
+	UpdatedAt   time.Time `json:"updated_at"`
+}
+
 type AgentMcpServer struct {
 	WorkspaceID uuid.UUID `json:"workspace_id"`
 	AgentID     uuid.UUID `json:"agent_id"`
@@ -231,6 +240,67 @@ type ProjectResource struct {
 	CreatedBy   uuid.UUID `json:"created_by"`
 	CreatedAt   time.Time `json:"created_at"`
 	UpdatedAt   time.Time `json:"updated_at"`
+}
+
+type Run struct {
+	ID              uuid.UUID          `json:"id"`
+	WorkspaceID     uuid.UUID          `json:"workspace_id"`
+	IssueID         uuid.UUID          `json:"issue_id"`
+	AgentID         uuid.UUID          `json:"agent_id"`
+	RuntimeID       pgtype.UUID        `json:"runtime_id"`
+	TriggerKind     string             `json:"trigger_kind"`
+	TriggeredByType string             `json:"triggered_by_type"`
+	TriggeredByID   uuid.UUID          `json:"triggered_by_id"`
+	Status          string             `json:"status"`
+	Attempt         int32              `json:"attempt"`
+	RetryOfRunID    pgtype.UUID        `json:"retry_of_run_id"`
+	Generation      int64              `json:"generation"`
+	FailureKind     string             `json:"failure_kind"`
+	FailureMessage  string             `json:"failure_message"`
+	SessionID       string             `json:"session_id"`
+	ClaimedAt       pgtype.Timestamptz `json:"claimed_at"`
+	StartedAt       pgtype.Timestamptz `json:"started_at"`
+	FinishedAt      pgtype.Timestamptz `json:"finished_at"`
+	LastHeartbeatAt pgtype.Timestamptz `json:"last_heartbeat_at"`
+	CreatedAt       time.Time          `json:"created_at"`
+	UpdatedAt       time.Time          `json:"updated_at"`
+}
+
+type RunEvent struct {
+	ID          uuid.UUID `json:"id"`
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	RunID       uuid.UUID `json:"run_id"`
+	Seq         int64     `json:"seq"`
+	Kind        string    `json:"kind"`
+	Payload     []byte    `json:"payload"`
+	CreatedAt   time.Time `json:"created_at"`
+}
+
+type RunToken struct {
+	ID          uuid.UUID          `json:"id"`
+	WorkspaceID uuid.UUID          `json:"workspace_id"`
+	RunID       uuid.UUID          `json:"run_id"`
+	AgentID     uuid.UUID          `json:"agent_id"`
+	IssueID     uuid.UUID          `json:"issue_id"`
+	TokenHash   string             `json:"token_hash"`
+	ExpiresAt   time.Time          `json:"expires_at"`
+	RevokedAt   pgtype.Timestamptz `json:"revoked_at"`
+	CreatedAt   time.Time          `json:"created_at"`
+}
+
+type RunUsage struct {
+	WorkspaceID      uuid.UUID     `json:"workspace_id"`
+	RunID            uuid.UUID     `json:"run_id"`
+	Provider         string        `json:"provider"`
+	Model            string        `json:"model"`
+	InputTokens      int64         `json:"input_tokens"`
+	OutputTokens     int64         `json:"output_tokens"`
+	CacheReadTokens  int64         `json:"cache_read_tokens"`
+	CacheWriteTokens int64         `json:"cache_write_tokens"`
+	TotalTokens      int64         `json:"total_tokens"`
+	CostUsd          pgtype.Float8 `json:"cost_usd"`
+	ObservationSeq   int64         `json:"observation_seq"`
+	UpdatedAt        time.Time     `json:"updated_at"`
 }
 
 type Runtime struct {

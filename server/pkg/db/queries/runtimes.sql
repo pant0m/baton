@@ -27,3 +27,12 @@ UPDATE runtimes SET machine_name = $3, cli_version = $4, max_concurrency = $5,
     boot_id = $6, generation = $7, last_heartbeat_at = $8, updated_at = $8
 WHERE workspace_id = $1 AND id = $2
 RETURNING *;
+
+-- name: GetRuntime :one
+SELECT * FROM runtimes WHERE workspace_id = $1 AND id = $2;
+
+-- name: LockRuntimeForClaim :one
+SELECT * FROM runtimes WHERE workspace_id = $1 AND id = $2 FOR UPDATE;
+
+-- name: LockRuntimeForRun :one
+SELECT * FROM runtimes WHERE workspace_id = $1 AND id = $2 FOR SHARE;

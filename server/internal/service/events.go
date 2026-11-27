@@ -34,6 +34,7 @@ const (
 	EventAgentChanged            = "agent:changed"
 	EventSkillChanged            = "skill:changed"
 	EventMCPChanged              = "mcp:changed"
+	EventRunChanged              = "run:changed"
 	EventPinChanged              = "pin:changed"
 	EventIssuePositionsChanged   = "issue_positions:changed"
 )

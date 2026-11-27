@@ -69,6 +69,37 @@ func (q *Queries) CreateRuntime(ctx context.Context, arg CreateRuntimeParams) (R
 	return i, err
 }
 
+const getRuntime = `-- name: GetRuntime :one
+SELECT id, workspace_id, owner_user_id, machine_id, machine_name, cli_kind, cli_version, max_concurrency, daemon_secret_hash, boot_id, generation, last_heartbeat_at, created_at, updated_at FROM runtimes WHERE workspace_id = $1 AND id = $2
+`
+
+type GetRuntimeParams struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	ID          uuid.UUID `json:"id"`
+}
+
+func (q *Queries) GetRuntime(ctx context.Context, arg GetRuntimeParams) (Runtime, error) {
+	row := q.db.QueryRow(ctx, getRuntime, arg.WorkspaceID, arg.ID)
+	var i Runtime
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.OwnerUserID,
+		&i.MachineID,
+		&i.MachineName,
+		&i.CliKind,
+		&i.CliVersion,
+		&i.MaxConcurrency,
+		&i.DaemonSecretHash,
+		&i.BootID,
+		&i.Generation,
+		&i.LastHeartbeatAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const listRuntimes = `-- name: ListRuntimes :many
 SELECT id, workspace_id, owner_user_id, machine_id, machine_name, cli_kind, cli_version, max_concurrency, daemon_secret_hash, boot_id, generation, last_heartbeat_at, created_at, updated_at FROM runtimes
 WHERE workspace_id = $1
@@ -155,6 +186,68 @@ func (q *Queries) LockMachineRuntimes(ctx context.Context, arg LockMachineRuntim
 		return nil, err
 	}
 	return items, nil
+}
+
+const lockRuntimeForClaim = `-- name: LockRuntimeForClaim :one
+SELECT id, workspace_id, owner_user_id, machine_id, machine_name, cli_kind, cli_version, max_concurrency, daemon_secret_hash, boot_id, generation, last_heartbeat_at, created_at, updated_at FROM runtimes WHERE workspace_id = $1 AND id = $2 FOR UPDATE
+`
+
+type LockRuntimeForClaimParams struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	ID          uuid.UUID `json:"id"`
+}
+
+func (q *Queries) LockRuntimeForClaim(ctx context.Context, arg LockRuntimeForClaimParams) (Runtime, error) {
+	row := q.db.QueryRow(ctx, lockRuntimeForClaim, arg.WorkspaceID, arg.ID)
+	var i Runtime
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.OwnerUserID,
+		&i.MachineID,
+		&i.MachineName,
+		&i.CliKind,
+		&i.CliVersion,
+		&i.MaxConcurrency,
+		&i.DaemonSecretHash,
+		&i.BootID,
+		&i.Generation,
+		&i.LastHeartbeatAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const lockRuntimeForRun = `-- name: LockRuntimeForRun :one
+SELECT id, workspace_id, owner_user_id, machine_id, machine_name, cli_kind, cli_version, max_concurrency, daemon_secret_hash, boot_id, generation, last_heartbeat_at, created_at, updated_at FROM runtimes WHERE workspace_id = $1 AND id = $2 FOR SHARE
+`
+
+type LockRuntimeForRunParams struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	ID          uuid.UUID `json:"id"`
+}
+
+func (q *Queries) LockRuntimeForRun(ctx context.Context, arg LockRuntimeForRunParams) (Runtime, error) {
+	row := q.db.QueryRow(ctx, lockRuntimeForRun, arg.WorkspaceID, arg.ID)
+	var i Runtime
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.OwnerUserID,
+		&i.MachineID,
+		&i.MachineName,
+		&i.CliKind,
+		&i.CliVersion,
+		&i.MaxConcurrency,
+		&i.DaemonSecretHash,
+		&i.BootID,
+		&i.Generation,
+		&i.LastHeartbeatAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
 }
 
 const lockRuntimeForUse = `-- name: LockRuntimeForUse :one
