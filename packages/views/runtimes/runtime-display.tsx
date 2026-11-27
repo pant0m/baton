@@ -7,10 +7,10 @@ import { useApi } from "../platform/api-context";
 
 const dateFormat = new Intl.DateTimeFormat("zh-CN", { dateStyle: "medium", timeStyle: "medium" });
 
-export function useRuntimes() {
+export function useRuntimes({ refetchInterval = 30_000 }: { refetchInterval?: number } = {}) {
   const api = useApi();
   const { id } = useWorkspace();
-  return useQuery({ ...runtimesQueryOptions(api, id), refetchInterval: 30_000 });
+  return useQuery({ ...runtimesQueryOptions(api, id), refetchInterval });
 }
 
 export function runtimeStatusLabel(online: boolean) {
