@@ -25,6 +25,8 @@ openssl rand -hex 32
 
 运行 `make status` 可查看本地服务状态。用完后运行 `make down` 停止本次开发环境启动的进程。
 
+开发模式下，React StrictMode 会挂载工作区布局两次，并关闭第一次挂载中尚在连接的实时 WebSocket。因此，每次重新加载页面时，浏览器控制台可能出现一次 “WebSocket is closed before the connection is established”，实时连接仍会正常建立。
+
 在 `.env` 中设置 `BATON_DEV_VERIFICATION_CODE` 才会启用固定验证码。示例配置已将它设为 `888888`。启用后，任何能打开登录页面的人都能以任意邮箱身份登录，因此 `BATON_HOST` 和 `BATON_APP_URL` 都必须使用回环主机名。删除该设置后，开发模式会生成随机验证码，并写入服务端日志。
 
 **接力目前仅供开发者在自己的机器上运行，生产模式也不宜暴露在互联网上。** 目前没有邮件投递，验证码会写入服务端日志，且发送频率只按邮箱地址限制。服务端无法撤销会话，命令行登录会通过本机重定向网址返回令牌。
