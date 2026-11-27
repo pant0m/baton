@@ -524,3 +524,134 @@ func TestAcquireManyCancelsAndReleasesEarlierKeys(t *testing.T) {
 		t.Fatal("cancellation leaked the first lock")
 	}
 }
+
+func TestPrepareChatWorkspaceAndLockSerialization(t *testing.T) {
+	data, err := canonicalPath(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	browse, err := canonicalPath(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := WorkspaceConfig{DataDir: data, BrowseRoot: browse, MachineID: "here"}
+	var locks DirLocks
+
+	// Missing chat ID fails cleanly with PreparationError.
+	badBundle := protocol.RunExecutionBundle{Run: protocol.RunDescriptor{Scope: "chat"}}
+	var prepErr *PreparationError
+	if _, _, err := PrepareWorkspace(t.Context(), cfg, &locks, &badBundle); !errors.As(err, &prepErr) || prepErr.FailureKind != "invalid_chat" {
+		t.Fatalf("expected invalid_chat PreparationError, got %v", err)
+	}
+
+	chatA := uuid.New()
+	chatB := uuid.New()
+	bundleA := protocol.RunExecutionBundle{
+		Run:  protocol.RunDescriptor{Scope: "chat", ChatID: &chatA},
+		Chat: &protocol.ChatExecutionSnapshot{ID: chatA},
+	}
+	bundleB := protocol.RunExecutionBundle{
+		Run:  protocol.RunDescriptor{Scope: "chat", ChatID: &chatB},
+		Chat: &protocol.ChatExecutionSnapshot{ID: chatB},
+	}
+
+	dirA, releaseA, err := PrepareWorkspace(t.Context(), cfg, &locks, &bundleA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantA := filepath.Join(data, "chats", chatA.String())
+	if dirA != wantA {
+		t.Fatalf("chat workspace = %q, want %q", dirA, wantA)
+	}
+
+	// Different chat ID runs concurrently without blocking.
+	dirB, releaseB, err := PrepareWorkspace(t.Context(), cfg, &locks, &bundleB)
+	if err != nil || dirB != filepath.Join(data, "chats", chatB.String()) {
+		t.Fatalf("second chat workspace = %q, %v", dirB, err)
+	}
+	releaseB()
+
+	// Same chat ID blocks on DirLocks until releaseA() is called.
+	waitCtx, cancelWait := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancelWait()
+	if _, _, err := PrepareWorkspace(waitCtx, cfg, &locks, &bundleA); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("same chat ID bypassed DirLocks: %v", err)
+	}
+
+	// Local directory resource cannot point inside <DataDir>/chats.
+	cfgSameRoot := WorkspaceConfig{DataDir: data, BrowseRoot: data, MachineID: "here"}
+	escapeBundle := protocol.RunExecutionBundle{
+		Run: protocol.RunDescriptor{Scope: "issue", IssueID: uuid.New()},
+		Project: &protocol.ProjectSnapshot{Resources: []protocol.ProjectResourceSnapshot{
+			{Kind: "local_directory", MachineID: "here", Path: dirA},
+		}},
+	}
+	if _, _, err := PrepareWorkspace(t.Context(), cfgSameRoot, &locks, &escapeBundle); !errors.As(err, &prepErr) || prepErr.FailureKind != "invalid_path" {
+		t.Fatalf("allowed local directory inside managed chats dir: %v", err)
+	}
+
+	releaseA()
+	dirA2, releaseA2, err := PrepareWorkspace(t.Context(), cfg, &locks, &bundleA)
+	if err != nil || dirA2 != wantA {
+		t.Fatalf("re-acquire chat workspace after release: %q, %v", dirA2, err)
+	}
+	releaseA2()
+}
+
+func TestSweepStaleChatWorkdirs(t *testing.T) {
+	data := t.TempDir()
+	chatsDir := filepath.Join(data, "chats")
+	if err := os.MkdirAll(chatsDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 11, 27, 12, 0, 0, 0, time.UTC)
+
+	staleDir := filepath.Join(chatsDir, uuid.NewString())
+	freshDir := filepath.Join(chatsDir, uuid.NewString())
+	outsideDir := filepath.Join(t.TempDir(), "outside-target")
+	for _, d := range []string{staleDir, freshDir, outsideDir} {
+		if err := os.MkdirAll(d, 0700); err != nil {
+			t.Fatal(err)
+		}
+		writeTestFile(t, filepath.Join(d, "note.txt"), "data")
+	}
+	// Symlink inside chats pointing outside must NEVER be followed or remove outsideDir.
+	symlinkEntry := filepath.Join(chatsDir, "escape-link")
+	if err := os.Symlink(outsideDir, symlinkEntry); err != nil {
+		t.Fatal(err)
+	}
+
+	oldTime := now.Add(-8 * 24 * time.Hour)
+	recentTime := now.Add(-6 * 24 * time.Hour)
+	if err := os.Chtimes(staleDir, oldTime, oldTime); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(freshDir, recentTime, recentTime); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(outsideDir, oldTime, oldTime); err != nil {
+		t.Fatal(err)
+	}
+
+	sweepStaleChatWorkdirs(data, now)
+
+	if _, err := os.Stat(staleDir); !os.IsNotExist(err) {
+		t.Fatalf("stale chat workdir was not removed: %v", err)
+	}
+	if _, err := os.Stat(freshDir); err != nil {
+		t.Fatalf("fresh chat workdir was erroneously removed: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(outsideDir, "note.txt")); err != nil {
+		t.Fatalf("sweep escaped outside chats dir: %v", err)
+	}
+
+	// If <DataDir>/chats itself is a symlink to another dir, sweep must do nothing.
+	symData := t.TempDir()
+	if err := os.Symlink(outsideDir, filepath.Join(symData, "chats")); err != nil {
+		t.Fatal(err)
+	}
+	sweepStaleChatWorkdirs(symData, now)
+	if _, err := os.Stat(filepath.Join(outsideDir, "note.txt")); err != nil {
+		t.Fatalf("sweep followed symlinked chats root: %v", err)
+	}
+}

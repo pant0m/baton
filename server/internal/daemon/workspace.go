@@ -13,8 +13,10 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"baton/server/pkg/protocol"
+	"github.com/google/uuid"
 )
 
 type WorkspaceConfig struct {
@@ -43,6 +45,26 @@ func PrepareWorkspace(ctx context.Context, cfg WorkspaceConfig, locks *DirLocks,
 }
 
 func prepareWorkspace(ctx context.Context, cfg WorkspaceConfig, locks *DirLocks, bundle *protocol.RunExecutionBundle) (*workspace, func(), error) {
+	if bundle.Run.Scope == "chat" {
+		var chatID uuid.UUID
+		if bundle.Chat != nil && bundle.Chat.ID != uuid.Nil {
+			chatID = bundle.Chat.ID
+		} else if bundle.Run.ChatID != nil && *bundle.Run.ChatID != uuid.Nil {
+			chatID = *bundle.Run.ChatID
+		}
+		if chatID == uuid.Nil {
+			return nil, nil, &PreparationError{"invalid_chat", "chat run is missing a chat ID"}
+		}
+		path := filepath.Join(cfg.DataDir, "chats", chatID.String())
+		return lockWorkspace(ctx, locks, path, "", func() error {
+			if err := os.MkdirAll(path, 0700); err != nil {
+				return err
+			}
+			now := time.Now()
+			_ = os.Chtimes(path, now, now)
+			return nil
+		})
+	}
 	issueID := bundle.Run.IssueID.String()
 	var repo *protocol.ProjectResourceSnapshot
 	var otherMachine bool
@@ -185,7 +207,7 @@ func openLocalWorkspace(cfg WorkspaceConfig, requested string) (*workspace, erro
 	if err != nil || !filepath.IsAbs(path) || !contained {
 		return nil, invalid
 	}
-	for _, subdir := range []string{"worktrees", "repos", "scratch", "run-skills"} {
+	for _, subdir := range []string{"worktrees", "repos", "scratch", "run-skills", "chats"} {
 		managed, err := canonicalPath(filepath.Join(cfg.DataDir, subdir))
 		if err != nil {
 			return nil, err
@@ -484,4 +506,52 @@ func gitEnv() []string {
 		}
 	}
 	return env
+}
+
+const staleChatWorkdirTTL = 7 * 24 * time.Hour
+
+// sweepStaleChatWorkdirs removes inactive <dataDir>/chats/* directories older than 7 days.
+// Errors are skipped cleanly and deletions are strictly confined inside <dataDir>/chats.
+func sweepStaleChatWorkdirs(dataDir string, now time.Time) {
+	if dataDir == "" {
+		return
+	}
+	canonData, err := canonicalPath(dataDir)
+	if err != nil {
+		return
+	}
+	chatsDir := filepath.Join(canonData, "chats")
+	info, err := os.Lstat(chatsDir)
+	if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+		return
+	}
+	canonChats, err := filepath.EvalSymlinks(chatsDir)
+	if err != nil {
+		return
+	}
+	if _, ok := within(canonData, canonChats); !ok || canonChats == canonData {
+		return
+	}
+	entries, err := os.ReadDir(canonChats)
+	if err != nil {
+		return
+	}
+	cutoff := now.Add(-staleChatWorkdirTTL)
+	for _, entry := range entries {
+		name := entry.Name()
+		if name == "" || name == "." || name == ".." || strings.ContainsRune(name, os.PathSeparator) {
+			continue
+		}
+		target := filepath.Join(canonChats, name)
+		if rel, ok := within(canonChats, target); !ok || rel == "." || strings.ContainsRune(rel, os.PathSeparator) {
+			continue
+		}
+		entryInfo, err := os.Lstat(target)
+		if err != nil || entryInfo.Mode()&os.ModeSymlink != 0 || !entryInfo.IsDir() {
+			continue
+		}
+		if entryInfo.ModTime().Before(cutoff) {
+			_ = os.RemoveAll(target)
+		}
+	}
 }

@@ -31,6 +31,81 @@ type Config struct {
 	Log                                                     io.Writer
 }
 
+type cachedSteerOutcome struct {
+	status        string
+	failureReason string
+}
+
+type activeRun struct {
+	cancel context.CancelFunc
+
+	mu           sync.Mutex
+	session      agent.SteerableSession
+	sessionReady chan struct{}
+	readyClosed  bool
+	deliveryCtx  context.Context
+	stopOnFence  func(error)
+	redact       func(string) string
+	fenceErr     error
+	inFlight     map[uuid.UUID]struct{}
+	outcomes     map[uuid.UUID]cachedSteerOutcome
+	closed       bool
+	wg           sync.WaitGroup
+}
+
+func newActiveRun(cancel context.CancelFunc) *activeRun {
+	return &activeRun{
+		cancel:       cancel,
+		sessionReady: make(chan struct{}),
+		inFlight:     make(map[uuid.UUID]struct{}),
+		outcomes:     make(map[uuid.UUID]cachedSteerOutcome),
+	}
+}
+
+func (ar *activeRun) attachSession(ss agent.SteerableSession, deliveryCtx context.Context, stopOnFence func(error), redact func(string) string) {
+	ar.mu.Lock()
+	defer ar.mu.Unlock()
+	ar.session = ss
+	ar.deliveryCtx = deliveryCtx
+	ar.stopOnFence = stopOnFence
+	ar.redact = redact
+	if !ar.readyClosed {
+		ar.readyClosed = true
+		close(ar.sessionReady)
+	}
+}
+
+func (ar *activeRun) closeSessionReady() {
+	ar.mu.Lock()
+	defer ar.mu.Unlock()
+	if !ar.readyClosed {
+		ar.readyClosed = true
+		close(ar.sessionReady)
+	}
+}
+
+func (ar *activeRun) recordFence(err error) {
+	ar.mu.Lock()
+	defer ar.mu.Unlock()
+	if ar.fenceErr == nil {
+		ar.fenceErr = err
+	}
+}
+
+func (ar *activeRun) closeAndWait() error {
+	ar.mu.Lock()
+	ar.closed = true
+	if !ar.readyClosed {
+		ar.readyClosed = true
+		close(ar.sessionReady)
+	}
+	ar.mu.Unlock()
+	ar.wg.Wait()
+	ar.mu.Lock()
+	defer ar.mu.Unlock()
+	return ar.fenceErr
+}
+
 type daemon struct {
 	cfg        Config
 	client     *Client
@@ -43,7 +118,7 @@ type daemon struct {
 	skills     SkillManager
 	wakeup     chan struct{}
 	mu         sync.Mutex
-	active     map[uuid.UUID]context.CancelFunc
+	active     map[uuid.UUID]*activeRun
 	logMu      sync.Mutex
 }
 
@@ -96,6 +171,7 @@ func Run(ctx context.Context, cfg Config) error {
 	if err := skills.sweepStagedSkills(); err != nil {
 		return fmt.Errorf("recover staged daemon skills: %w", err)
 	}
+	sweepStaleChatWorkdirs(cfg.DataDir, time.Now())
 	id, err := loadIdentity(cfg.DataDir)
 	if err != nil {
 		return fmt.Errorf("load daemon identity: %w", err)
@@ -126,7 +202,7 @@ func Run(ctx context.Context, cfg Config) error {
 		return err
 	}
 	d := daemon{cfg: cfg, client: client, runtime: runtime, adapter: adapter, skills: skills,
-		wakeup: make(chan struct{}, 1), rpcSlots: make(chan struct{}, 4), active: make(map[uuid.UUID]context.CancelFunc),
+		wakeup: make(chan struct{}, 1), rpcSlots: make(chan struct{}, 4), active: make(map[uuid.UUID]*activeRun),
 		rpc: &rpcHandler{cfg: cfg, adapter: adapter}}
 	return d.loop(ctx)
 }
@@ -184,10 +260,119 @@ func (d *daemon) activeIDs() []uuid.UUID {
 
 func (d *daemon) cancelRun(id uuid.UUID) {
 	d.mu.Lock()
-	cancel := d.active[id]
+	ar := d.active[id]
 	d.mu.Unlock()
-	if cancel != nil {
-		cancel()
+	if ar != nil && ar.cancel != nil {
+		ar.cancel()
+	}
+}
+
+const steerAckTimeout = 15 * time.Second
+
+func (d *daemon) steerRun(runID, inputID uuid.UUID, text string) {
+	if runID == uuid.Nil || inputID == uuid.Nil {
+		return
+	}
+	d.mu.Lock()
+	ar := d.active[runID]
+	d.mu.Unlock()
+	if ar == nil {
+		return
+	}
+	ar.mu.Lock()
+	if ar.closed {
+		ar.mu.Unlock()
+		return
+	}
+	if _, busy := ar.inFlight[inputID]; busy {
+		ar.mu.Unlock()
+		return
+	}
+	cached, hasCached := ar.outcomes[inputID]
+	ar.inFlight[inputID] = struct{}{}
+	sessionReady := ar.sessionReady
+	ar.wg.Add(1)
+	ar.mu.Unlock()
+
+	go d.executeSteer(ar, runID, inputID, text, cached, hasCached, sessionReady)
+}
+
+func (d *daemon) executeSteer(ar *activeRun, runID, inputID uuid.UUID, text string,
+	cached cachedSteerOutcome, hasCached bool, sessionReady <-chan struct{},
+) {
+	defer func() {
+		ar.mu.Lock()
+		delete(ar.inFlight, inputID)
+		ar.mu.Unlock()
+		ar.wg.Done()
+	}()
+
+	<-sessionReady
+
+	ar.mu.Lock()
+	ss := ar.session
+	deliveryCtx := ar.deliveryCtx
+	stopOnFence := ar.stopOnFence
+	redact := ar.redact
+	ar.mu.Unlock()
+	if deliveryCtx == nil {
+		return
+	}
+
+	outcome := cached
+	if !hasCached {
+		if ss == nil {
+			outcome = cachedSteerOutcome{
+				status:        string(agent.SteerFailed),
+				failureReason: "run session is not steerable",
+			}
+		} else {
+			select {
+			case <-ss.Ready():
+			case <-deliveryCtx.Done():
+				return
+			}
+			steerCtx, cancelSteer := context.WithTimeout(deliveryCtx, steerAckTimeout)
+			steerOutcome, steerErr := ss.Steer(steerCtx, inputID.String(), text)
+			cancelSteer()
+			reason := ""
+			if steerErr != nil {
+				if redact != nil {
+					reason = redact(steerErr.Error())
+				} else {
+					reason = d.client.redactor.RedactString(steerErr.Error())
+				}
+			}
+			outcome = cachedSteerOutcome{
+				status:        string(steerOutcome),
+				failureReason: reason,
+			}
+		}
+		ar.mu.Lock()
+		ar.outcomes[inputID] = outcome
+		ar.mu.Unlock()
+	}
+
+	ackErr := retryRunDelivery(deliveryCtx, func(reqCtx context.Context) error {
+		_, err := d.client.AckRunInput(reqCtx, runID, inputID, protocol.AckRunInputRequest{
+			RuntimeID:     d.runtime.ID,
+			Generation:    d.runtime.Generation,
+			Status:        outcome.status,
+			FailureReason: outcome.failureReason,
+		})
+		return err
+	})
+	if ackErr != nil {
+		if terminalRuntimeError(ackErr) || serverRunEnded(ackErr) {
+			ar.recordFence(ackErr)
+			if stopOnFence != nil {
+				stopOnFence(ackErr)
+			}
+			return
+		}
+		if deliveryCtx.Err() == nil {
+			d.log(ackErr)
+		}
 	}
 }
 
@@ -249,7 +434,10 @@ func (d *daemon) loop(parent context.Context) error {
 			runCtx, runCancel := context.WithCancel(ctx)
 			runID := bundle.Run.ID
 			d.mu.Lock()
-			d.active[runID] = runCancel
+			if d.active == nil {
+				d.active = make(map[uuid.UUID]*activeRun)
+			}
+			d.active[runID] = newActiveRun(runCancel)
 			d.mu.Unlock()
 			workers.Go(func() {
 				defer func() {
@@ -332,6 +520,11 @@ func (d *daemon) renewLease(ctx context.Context, runID uuid.UUID, deadline time.
 					return
 				}
 				expiry.Reset(time.Until(deadline))
+				for _, inp := range out.PendingInputs {
+					if inp.ID != uuid.Nil {
+						d.steerRun(runID, inp.ID, inp.Text)
+					}
+				}
 			} else {
 				if err == nil {
 					err = errors.New("invalid run heartbeat acknowledgement")
@@ -349,13 +542,38 @@ func (d *daemon) execute(parent, ctx context.Context, bundle *protocol.RunExecut
 	if !time.Now().Before(leaseDeadline) {
 		return
 	}
+	d.mu.Lock()
+	if d.active == nil {
+		d.active = make(map[uuid.UUID]*activeRun)
+	}
+	ar := d.active[runID]
+	ownedActive := false
+	if ar == nil {
+		ar = newActiveRun(func() { stopRun(context.Canceled) })
+		d.active[runID] = ar
+		ownedActive = true
+	}
+	d.mu.Unlock()
+	if ownedActive {
+		defer func() {
+			d.mu.Lock()
+			if d.active[runID] == ar {
+				delete(d.active, runID)
+			}
+			d.mu.Unlock()
+		}()
+	}
+
 	heartbeatCtx, stopHeartbeat := context.WithCancel(ctx)
 	heartbeatsDone := make(chan struct{})
 	go func() {
 		defer close(heartbeatsDone)
 		d.renewLease(heartbeatCtx, runID, leaseDeadline, stopRun, fail)
 	}()
-	result := d.runSession(parent, ctx, bundle, fail)
+	result, release := d.runSession(parent, ctx, ar, bundle, fail)
+	if release != nil {
+		defer release()
+	}
 	stopHeartbeat()
 	<-heartbeatsDone
 	if cause := context.Cause(ctx); cause != nil && !errors.Is(cause, context.Canceled) {
@@ -371,8 +589,15 @@ func (d *daemon) execute(parent, ctx context.Context, bundle *protocol.RunExecut
 	if result.FailureMessage != "" {
 		d.log(errors.New(result.FailureMessage))
 	}
-	in := protocol.FinishRunRequest{RuntimeID: d.runtime.ID, Generation: d.runtime.Generation,
-		Outcome: result.Outcome, FailureKind: result.FailureKind, FailureMessage: result.FailureMessage, SessionID: result.SessionID}
+	in := protocol.FinishRunRequest{
+		RuntimeID:      d.runtime.ID,
+		Generation:     d.runtime.Generation,
+		Outcome:        result.Outcome,
+		FailureKind:    result.FailureKind,
+		FailureMessage: result.FailureMessage,
+		SessionID:      result.SessionID,
+		FinalText:      result.FinalText,
+	}
 	d.log(retryDelivery(finishCtx, func() error {
 		_, err := d.client.FinishRun(finishCtx, runID, in)
 		if terminalRuntimeError(err) {
@@ -382,15 +607,20 @@ func (d *daemon) execute(parent, ctx context.Context, bundle *protocol.RunExecut
 	}))
 }
 
-func (d *daemon) runSession(parent, ctx context.Context, bundle *protocol.RunExecutionBundle, fail func(error)) agent.Result {
+func (d *daemon) runSession(parent, ctx context.Context, ar *activeRun, bundle *protocol.RunExecutionBundle, fail func(error)) (agent.Result, func()) {
+	defer ar.closeSessionReady()
 	runID := bundle.Run.ID
+	runTokenRedactor := agent.NewRedactor(bundle.RunToken)
+	redact := func(s string) string {
+		s = d.client.redactor.RedactString(s)
+		s = runTokenRedactor.RedactString(s)
+		return strings.ReplaceAll(s, "\x00", "")
+	}
 	failed := func(err error, kind string) agent.Result {
 		if ctx.Err() != nil {
 			return agent.Result{Outcome: "cancelled"}
 		}
-		message := d.client.redactor.RedactString(err.Error())
-		message = agent.NewRedactor(bundle.RunToken).RedactString(message)
-		return agent.Result{Outcome: "failed", FailureKind: kind, FailureMessage: strings.ReplaceAll(message, "\x00", "")}
+		return agent.Result{Outcome: "failed", FailureKind: kind, FailureMessage: redact(err.Error())}
 	}
 	work, release, err := prepareWorkspace(ctx, WorkspaceConfig{
 		DataDir: d.cfg.DataDir, BrowseRoot: d.cfg.BrowseRoot, MachineID: d.runtime.MachineID, AllowFileGitURLs: d.cfg.AllowFileGitURLs,
@@ -401,53 +631,74 @@ func (d *daemon) runSession(parent, ctx context.Context, bundle *protocol.RunExe
 		if errors.As(err, &preparation) {
 			kind = agent.FailurePermanent
 		}
-		return failed(err, kind)
+		return failed(err, kind), nil
 	}
-	defer release()
 	skills, err := d.skills.inject(ctx, runID, work.Root, bundle.Skills)
 	if err != nil {
-		return failed(err, agent.FailurePermanent)
+		return failed(err, agent.FailurePermanent), release
 	}
 	defer func() { d.log(d.skills.Cleanup(runID)) }()
 	dir := filepath.Join(d.cfg.DataDir, "sessions", bundle.Run.AgentID.String())
 	if err := os.MkdirAll(dir, 0700); err != nil {
-		return failed(err, agent.FailureTransient)
+		return failed(err, agent.FailureTransient), release
 	}
-	ack, err := d.client.StartRun(ctx, runID, d.runtime.ID, d.runtime.Generation)
+	ack, err := d.client.StartRun(ctx, runID, d.runtime.ID, d.runtime.Generation, false)
 	if err != nil {
 		if terminalRuntimeError(err) {
 			fail(err)
-			return agent.Result{}
+			return agent.Result{}, release
 		}
 		if serverRunEnded(err) {
-			return agent.Result{}
+			return agent.Result{}, release
 		}
 		var api *apiError
 		if errors.As(err, &api) && api.code == "run_not_startable" {
-			return agent.Result{Outcome: "cancelled"}
+			return agent.Result{Outcome: "cancelled"}, release
 		}
-		return failed(err, agent.FailureTransient)
+		return failed(err, agent.FailureTransient), release
 	}
 	if ack.RunID != runID || ack.Status != "running" {
-		return failed(errors.New("invalid run start acknowledgement"), agent.FailureTransient)
+		return failed(errors.New("invalid run start acknowledgement"), agent.FailureTransient), release
 	}
+
+	sessionID := bundle.Run.SessionID
+	resumed := false
+	if sessionID != "" {
+		if hasLocalSession(dir, sessionID) {
+			resumed = true
+		} else {
+			sessionID = ""
+		}
+	}
+	mode := bundle.Run.RunMode
+	if mode == "" {
+		mode = "rpc"
+	}
+	scope := bundle.Run.Scope
+	if scope == "" {
+		scope = "issue"
+	}
+
 	options := agent.RunOptions{
-		WorkDir: work.Name(), SessionDir: dir, SessionID: bundle.Run.SessionID,
-		Prompt: runPrompt(bundle), SystemPrompt: bundle.Agent.Instructions, Model: bundle.Agent.Model, ThinkingLevel: bundle.Agent.ThinkingLevel,
+		WorkDir: work.Name(), SessionDir: dir, SessionID: sessionID,
+		Prompt: buildRunPrompt(bundle, resumed), SystemPrompt: bundle.Agent.Instructions, Model: bundle.Agent.Model, ThinkingLevel: bundle.Agent.ThinkingLevel,
 		WorkspaceMCP: bundle.WorkspaceMCPServers, AgentPrivateMCP: bundle.AgentPrivateMCPServers,
 		EnvVars: bundle.Agent.EnvVars, CustomArgs: bundle.Agent.CustomArgs, SkillPaths: skills, LocalUserConfigDir: d.cfg.LocalUserConfigDir,
-		BatonEnv: agent.BatonRunEnv{APIURL: d.cfg.APIURL, RunToken: bundle.RunToken, RunID: runID.String(),
-			AgentID: bundle.Run.AgentID.String(), WorkspaceID: d.cfg.WorkspaceID},
+		Mode: mode,
+		BatonEnv: agent.BatonRunEnv{
+			APIURL: d.cfg.APIURL, RunToken: bundle.RunToken, RunID: runID.String(),
+			AgentID: bundle.Run.AgentID.String(), WorkspaceID: d.cfg.WorkspaceID, Scope: scope,
+		},
 	}
 	if ctx.Err() != nil {
-		return agent.Result{Outcome: "cancelled"}
+		return agent.Result{Outcome: "cancelled"}, release
 	}
 	if err := work.verify(); err != nil {
-		return failed(err, agent.FailurePermanent)
+		return failed(err, agent.FailurePermanent), release
 	}
 	session, err := d.adapter.Start(ctx, options)
 	if err != nil {
-		return failed(err, agent.ClassifyFailure(err.Error()))
+		return failed(err, agent.ClassifyFailure(err.Error())), release
 	}
 
 	delivery, stopDelivery := context.WithCancel(parent)
@@ -457,6 +708,7 @@ func (d *daemon) runSession(parent, ctx context.Context, bundle *protocol.RunExe
 		select {
 		case <-settled:
 		case <-ctx.Done():
+			session.Cancel()
 		case <-delivery.Done():
 			return
 		}
@@ -477,6 +729,48 @@ func (d *daemon) runSession(parent, ctx context.Context, bundle *protocol.RunExe
 		stopDelivery()
 		session.Cancel()
 	}
+
+	ss, _ := session.(agent.SteerableSession)
+	ar.attachSession(ss, delivery, stopOnFence, redact)
+
+	readyCtx, stopReady := context.WithCancel(delivery)
+	defer stopReady()
+	steerableErrCh := make(chan error, 1)
+	if ss != nil {
+		go func() {
+			var err error
+			defer func() { steerableErrCh <- err }()
+			select {
+			case <-ss.Ready():
+			case <-ctx.Done():
+				return
+			case <-readyCtx.Done():
+				return
+			}
+			if !ss.IsSteerable() || ctx.Err() != nil || readyCtx.Err() != nil {
+				return
+			}
+			err = retryRunDelivery(readyCtx, func(reqCtx context.Context) error {
+				if !ss.IsSteerable() || ctx.Err() != nil {
+					return nil
+				}
+				_, startErr := d.client.StartRun(reqCtx, runID, d.runtime.ID, d.runtime.Generation, true)
+				return startErr
+			})
+			if err != nil {
+				stopOnFence(err)
+				if !terminalRuntimeError(err) && !serverRunEnded(err) {
+					if readyCtx.Err() == nil && ctx.Err() == nil {
+						d.log(err)
+					}
+					err = nil
+				}
+			}
+		}()
+	} else {
+		steerableErrCh <- nil
+	}
+
 	events := make(chan error, 1)
 	usage := make(chan error, 1)
 	type sessionUpdate struct {
@@ -532,12 +826,16 @@ func (d *daemon) runSession(parent, ctx context.Context, bundle *protocol.RunExe
 	}()
 	result, waitErr := session.Wait()
 	close(settled)
-	eventsErr, usageErr, update := <-events, <-usage, <-updated
+	stopReady()
+	eventsErr, usageErr, update, steerableErr := <-events, <-usage, <-updated, <-steerableErrCh
+	steerFenceErr := ar.closeAndWait()
 	var deliveryErr error
-	for _, err := range []error{eventsErr, usageErr, update.err} {
+	for _, err := range []error{eventsErr, usageErr, update.err, steerableErr, steerFenceErr} {
 		if terminalRuntimeError(err) || serverRunEnded(err) {
-			return agent.Result{}
+			return agent.Result{}, release
 		}
+	}
+	for _, err := range []error{eventsErr, usageErr, update.err} {
 		deliveryErr = errors.Join(deliveryErr, err)
 	}
 	switch {
@@ -552,23 +850,17 @@ func (d *daemon) runSession(parent, ctx context.Context, bundle *protocol.RunExe
 	if validSessionID(update.id) {
 		result.SessionID = update.id
 	}
-	result.FailureMessage = strings.ReplaceAll(d.client.redactor.RedactString(result.FailureMessage), "\x00", "")
-	return result
+	result.FailureMessage = redact(result.FailureMessage)
+	if result.Outcome == "completed" {
+		result.FinalText = truncateUTF8(redact(result.FinalText), maxFinalTextBytes)
+	} else {
+		result.FinalText = ""
+	}
+	return result, release
 }
 
 func validSessionID(id string) bool {
 	return id != "" && len(id) <= 256 && utf8.ValidString(id) && !strings.ContainsFunc(id, unicode.IsControl)
-}
-
-func runPrompt(bundle *protocol.RunExecutionBundle) string {
-	issue := bundle.Issue
-	var prompt strings.Builder
-	fmt.Fprintf(&prompt, "Baton issue %s: %s\nPriority: %s\nStatus: %s\n", issue.Identifier, issue.Title, issue.Priority, issue.StatusKey)
-	if bundle.Project != nil {
-		fmt.Fprintf(&prompt, "Project: %s\n", bundle.Project.Name)
-	}
-	fmt.Fprintf(&prompt, "\nUse the baton_* tools or the baton CLI to read the issue, post progress comments, or update its status.\n\nDescription:\n%s\n", issue.Description)
-	return prompt.String()
 }
 
 func (d *daemon) sendEvents(ctx context.Context, runID uuid.UUID, source <-chan agent.Event) error {

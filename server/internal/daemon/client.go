@@ -151,15 +151,20 @@ func (c *Client) Claim(ctx context.Context, runtimeID uuid.UUID, generation int6
 	return &out, nil
 }
 
-func (c *Client) StartRun(ctx context.Context, runID, runtimeID uuid.UUID, generation int64) (out protocol.StartRunResponse, err error) {
+func (c *Client) StartRun(ctx context.Context, runID, runtimeID uuid.UUID, generation int64, steerable bool) (out protocol.StartRunResponse, err error) {
 	_, err = c.do(ctx, http.MethodPost, runRoute(runID, "start"),
-		protocol.StartRunRequest{RuntimeID: runtimeID, Generation: generation}, &out, http.StatusOK)
+		protocol.StartRunRequest{RuntimeID: runtimeID, Generation: generation, Steerable: steerable}, &out, http.StatusOK)
 	return
 }
 
 func (c *Client) HeartbeatRun(ctx context.Context, runID, runtimeID uuid.UUID, generation int64) (out protocol.RunHeartbeatResponse, err error) {
 	_, err = c.do(ctx, http.MethodPost, runRoute(runID, "heartbeat"),
 		protocol.RunHeartbeatRequest{RuntimeID: runtimeID, Generation: generation}, &out, http.StatusOK)
+	return
+}
+
+func (c *Client) AckRunInput(ctx context.Context, runID, inputID uuid.UUID, in protocol.AckRunInputRequest) (out protocol.AckRunInputResponse, err error) {
+	_, err = c.do(ctx, http.MethodPost, runRoute(runID, "inputs/"+inputID.String()+"/ack"), in, &out, http.StatusOK)
 	return
 }
 

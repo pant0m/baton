@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"baton/server/pkg/protocol"
+	"github.com/google/uuid"
 	"github.com/gorilla/websocket"
 )
 
@@ -183,6 +184,12 @@ func (d *daemon) serveSocket(parent context.Context, socket *websocket.Conn) err
 			var payload protocol.CancelRunPayload
 			if json.Unmarshal(message.Payload, &payload) == nil {
 				d.cancelRun(payload.RunID)
+			}
+		case protocol.TypeSteerRun:
+			var payload protocol.SteerRunPayload
+			if json.Unmarshal(message.Payload, &payload) == nil &&
+				payload.RunID != uuid.Nil && payload.InputID != uuid.Nil {
+				d.steerRun(payload.RunID, payload.InputID, payload.Text)
 			}
 		case protocol.TypeRPCRequest:
 			d.dispatchRPC(ctx, message, out)

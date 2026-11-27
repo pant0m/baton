@@ -141,6 +141,10 @@ func (h *Hub) NotifyCancelRun(wsID, runtimeID, runID uuid.UUID, reason string) {
 	h.notify(wsID, runtimeID, protocol.TypeCancelRun, protocol.CancelRunPayload{RunID: runID, Reason: reason})
 }
 
+func (h *Hub) NotifySteerRun(wsID, runtimeID, runID, inputID uuid.UUID, text string) {
+	h.notify(wsID, runtimeID, protocol.TypeSteerRun, protocol.SteerRunPayload{RunID: runID, InputID: inputID, Text: text})
+}
+
 func (h *Hub) notify(wsID, runtimeID uuid.UUID, kind string, payload any) {
 	h.mu.Lock()
 	c := h.current[runtimeID]

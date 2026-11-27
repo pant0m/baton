@@ -76,6 +76,7 @@ func TestDaemonRunLifecycle(t *testing.T) {
 				BrowseRoot: work, MachineName: "test", MaxConcurrency: 2,
 				SkillScanDirs: []string{}, LocalUserConfigDir: t.TempDir(),
 				PollInterval: time.Hour, WSHeartbeatInterval: 100 * time.Millisecond, RunHeartbeatInterval: 30 * time.Millisecond}
+			writeTestFile(t, filepath.Join(cfg.DataDir, "sessions", agentID.String(), "resume.jsonl"), `{"type":"session","id":"resume"}`+"\n")
 			body := `
 /bin/cat > prompt.txt
 test "${BATON_RUN_TOKEN-}" = "` + testRunToken + `"
@@ -182,7 +183,7 @@ printf '%s\n' '{"type":"session","id":"fake-session"}'
 						return
 					}
 					respond(t, w, protocol.RunExecutionBundle{
-						Run:      protocol.RunDescriptor{ID: id, AgentID: agentID, WorkspaceID: workspaceID, SessionID: "resume"},
+						Run:      protocol.RunDescriptor{ID: id, AgentID: agentID, WorkspaceID: workspaceID, SessionID: "resume", RunMode: "json"},
 						RunToken: testRunToken,
 						Issue:    protocol.IssueSnapshot{Identifier: "TEST-2", Title: "A task", StatusKey: "in_progress", Priority: "high", Description: "task description"},
 						Project: &protocol.ProjectSnapshot{Name: "Test project", Resources: []protocol.ProjectResourceSnapshot{
@@ -538,7 +539,7 @@ func TestRunCancelsLocallyWhenHeartbeatLeaseExpires(t *testing.T) {
 				}
 			})
 			d.cfg.BrowseRoot = work
-			bundle := &protocol.RunExecutionBundle{Run: protocol.RunDescriptor{ID: runID},
+			bundle := &protocol.RunExecutionBundle{Run: protocol.RunDescriptor{ID: runID, RunMode: "json"},
 				Project: &protocol.ProjectSnapshot{Resources: []protocol.ProjectResourceSnapshot{
 					{Kind: "local_directory", Path: work, MachineID: d.runtime.MachineID},
 				}}}
@@ -610,7 +611,7 @@ printf '%s\n' '{"type":"message_end","message":{"role":"assistant","provider":"t
 				}
 			})
 			fenced := make(chan error, 3)
-			d.execute(t.Context(), t.Context(), &protocol.RunExecutionBundle{Run: protocol.RunDescriptor{ID: runID}},
+			d.execute(t.Context(), t.Context(), &protocol.RunExecutionBundle{Run: protocol.RunDescriptor{ID: runID, RunMode: "json"}},
 				time.Now().Add(runLease), func(err error) { fenced <- err })
 			switch tc.status {
 			case http.StatusConflict, http.StatusForbidden:
@@ -672,7 +673,7 @@ printf '%s\n' '{"type":"message_end","message":{"role":"assistant","stopReason":
 		}
 	}
 	writeTestFile(t, tracked, "dirty original")
-	bundle := &protocol.RunExecutionBundle{Run: protocol.RunDescriptor{ID: runID, IssueID: uuid.New()},
+	bundle := &protocol.RunExecutionBundle{Run: protocol.RunDescriptor{ID: runID, IssueID: uuid.New(), RunMode: "json"},
 		Project: &protocol.ProjectSnapshot{ID: uuid.New(), Resources: []protocol.ProjectResourceSnapshot{
 			{Kind: "local_directory", Mode: "worktree", Path: source, MachineID: d.runtime.MachineID},
 		}}}
@@ -711,7 +712,7 @@ printf '%s\n' '{"type":"message_end","message":{"role":"assistant","stopReason":
 			w.WriteHeader(400)
 		}
 	})
-	d.execute(ctx, ctx, &protocol.RunExecutionBundle{Run: protocol.RunDescriptor{ID: runID}},
+	d.execute(ctx, ctx, &protocol.RunExecutionBundle{Run: protocol.RunDescriptor{ID: runID, RunMode: "json"}},
 		time.Now().Add(runLease), func(err error) { t.Error(err) })
 	if ctx.Err() == nil {
 		t.Fatal("did not exercise shutdown during event delivery")

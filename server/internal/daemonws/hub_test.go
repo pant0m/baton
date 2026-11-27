@@ -74,3 +74,48 @@ func assertStopped(t *testing.T, c *Connection) {
 		t.Fatal("connection is still active")
 	}
 }
+
+func TestHubNotifySteerRun(t *testing.T) {
+	h := NewHub()
+	defer h.Close()
+
+	target := Target{WorkspaceID: uuid.New(), OwnerUserID: uuid.New(), RuntimeID: uuid.New(), Generation: 1}
+	runID := uuid.New()
+	inputID := uuid.New()
+
+	// Pending (unpromoted) connection must not receive steer notifications.
+	pending := h.Reserve(t.Context(), target, uuid.New())
+	if pending == nil {
+		t.Fatal("reserve failed")
+	}
+	h.NotifySteerRun(target.WorkspaceID, target.RuntimeID, runID, inputID, "too early")
+	if len(pending.send) != 0 {
+		t.Fatal("steer delivered to unpromoted connection")
+	}
+	if !pending.Promote(t.Context(), time.Time{}, time.Now) {
+		t.Fatal("promote failed")
+	}
+
+	// Wrong workspace and wrong runtime must be ignored.
+	h.NotifySteerRun(uuid.New(), target.RuntimeID, runID, inputID, "wrong workspace")
+	h.NotifySteerRun(target.WorkspaceID, uuid.New(), runID, inputID, "wrong runtime")
+	if len(pending.send) != 0 {
+		t.Fatal("steer delivered across workspace or runtime boundary")
+	}
+
+	// Matching workspace and runtime receives exact payload.
+	h.NotifySteerRun(target.WorkspaceID, target.RuntimeID, runID, inputID, "focus on edge cases")
+	select {
+	case msg := <-pending.send:
+		var payload protocol.SteerRunPayload
+		if msg.Type != protocol.TypeSteerRun || json.Unmarshal(msg.Payload, &payload) != nil ||
+			payload.RunID != runID || payload.InputID != inputID || payload.Text != "focus on edge cases" {
+			t.Fatalf("unexpected steer frame: %+v payload=%+v", msg, payload)
+		}
+	default:
+		t.Fatal("steer notification was not delivered")
+	}
+	if len(pending.send) != 0 {
+		t.Fatal("unexpected extra frames")
+	}
+}

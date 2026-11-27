@@ -414,3 +414,77 @@ func TestDefaultAppURLHostMatchesServer(t *testing.T) {
 		t.Errorf("CLI default app host = %q, server default app host = %q, want both to be 127.0.0.1", app.Hostname(), server.AppURL.Hostname())
 	}
 }
+
+func TestSquadListAndGetCLI(t *testing.T) {
+	squadID := "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+	leaderID := "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
+	memberID := "cccccccc-cccc-cccc-cccc-cccccccccccc"
+	squadJSON := `{"id":"` + squadID + `","name":"Core Squad","description":"Handles core","instructions":"Write tests","mode":"direct_handoff","leader_agent_id":"` + leaderID + `","archived_at":null,"members":[{"member_type":"agent","member_id":"` + leaderID + `","name":"Lead","role":"Coordinator","position":0},{"member_type":"member","member_id":"` + memberID + `","name":"Ada","role":"Reviewer","position":1}]}`
+	archivedJSON := `{"id":"dddddddd-dddd-dddd-dddd-dddddddddddd","name":"Old Squad","mode":"leader_dispatch","leader_agent_id":"` + leaderID + `","archived_at":"2026-11-20T00:00:00Z"}`
+
+	listResp := `{"squads":[` + squadJSON + `]}`
+	listArchivedResp := `{"squads":[` + squadJSON + `,` + archivedJSON + `]}`
+	getResp := `{"squad":` + squadJSON + `}`
+
+	issueTestServer(t,
+		expectedRequest{method: "GET", path: "/api/squads", response: listResp},
+		expectedRequest{method: "GET", path: "/api/squads?include_archived=true", response: listArchivedResp},
+		expectedRequest{method: "GET", path: "/api/squads", response: listResp},
+		expectedRequest{method: "GET", path: "/api/squads/" + squadID, response: getResp},
+		expectedRequest{method: "GET", path: "/api/squads/" + squadID, response: getResp},
+	)
+
+	// Table list.
+	stdout, stderr, err := runIssueCLI(t, "", "squad", "list")
+	if err != nil || stderr != "" || !strings.Contains(stdout, "Core Squad") || !strings.Contains(stdout, "direct_handoff") || !strings.Contains(stdout, "active") {
+		t.Fatalf("squad list table = %q, %q, %v", stdout, stderr, err)
+	}
+
+	// Table list with --include-archived.
+	stdout, stderr, err = runIssueCLI(t, "", "squad", "list", "--include-archived")
+	if err != nil || stderr != "" || !strings.Contains(stdout, "Old Squad") || !strings.Contains(stdout, "archived") {
+		t.Fatalf("squad list --include-archived = %q, %q, %v", stdout, stderr, err)
+	}
+
+	// JSON list.
+	stdout, stderr, err = runIssueCLI(t, "", "squad", "--output", "json", "list")
+	if err != nil || stderr != "" || strings.TrimSpace(stdout) != "["+squadJSON+"]" {
+		t.Fatalf("squad list json = %q, %q, %v", stdout, stderr, err)
+	}
+
+	// Table get (shows details + members).
+	stdout, stderr, err = runIssueCLI(t, "", "squad", "get", squadID)
+	if err != nil || stderr != "" ||
+		!strings.Contains(stdout, "Core Squad") ||
+		!strings.Contains(stdout, "Description: Handles core") ||
+		!strings.Contains(stdout, "Instructions: Write tests") ||
+		!strings.Contains(stdout, "Coordinator") ||
+		!strings.Contains(stdout, "Reviewer") {
+		t.Fatalf("squad get table = %q, %q, %v", stdout, stderr, err)
+	}
+
+	// JSON get.
+	stdout, stderr, err = runIssueCLI(t, "", "squad", "--output", "json", "get", squadID)
+	if err != nil || stderr != "" || strings.TrimSpace(stdout) != squadJSON {
+		t.Fatalf("squad get json = %q, %q, %v", stdout, stderr, err)
+	}
+
+	// Works with BATON_RUN_TOKEN (read-only agent access).
+	runToken := "bat_run_" + strings.Repeat("b", 40)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer "+runToken || r.Header.Get("X-Workspace-ID") != workspaceID || r.URL.Path != "/api/squads" {
+			t.Errorf("unexpected run-token squad request: %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		fmt.Fprint(w, listResp)
+	}))
+	defer srv.Close()
+	t.Setenv("BATON_RUN_TOKEN", runToken)
+	t.Setenv("BATON_API_URL", srv.URL)
+	t.Setenv("BATON_WORKSPACE_ID", workspaceID)
+	stdout, stderr, err = runIssueCLI(t, "", "squad", "list")
+	if err != nil || stderr != "" || !strings.Contains(stdout, "Core Squad") {
+		t.Fatalf("squad list with run token = %q, %q, %v", stdout, stderr, err)
+	}
+}
