@@ -44,7 +44,7 @@ export const GenerateAgentDraftSchema = z.object({
   name: z.string(),
   description: z.string(),
   instructions: z.string(),
-  suggested_skill_ids: stringList,
+  suggested_skill_ids: z.array(z.string()).nullable().transform(ids => ids ?? []),
 }).transform(({ suggested_skill_ids, ...draft }) => ({ ...draft, suggestedSkillIds: suggested_skill_ids }));
 
 export type Agent = z.infer<typeof AgentSchema>;

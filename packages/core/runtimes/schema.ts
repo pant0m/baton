@@ -40,7 +40,7 @@ export const BrowseDirsResponseSchema = z.object({
   current_path: z.string(),
   parent_path: z.string(),
   home_path: z.string(),
-  entries: z.array(z.object({ name: z.string(), path: z.string() })).nullish(),
+  entries: z.array(z.object({ name: z.string(), path: z.string() })).nullable(),
   truncated: z.boolean(),
 }).transform((row) => ({
   currentPath: row.current_path,
@@ -61,7 +61,7 @@ export const LocalSkillCandidateSchema = z.object({
 }));
 
 export const LocalSkillScanSchema = z.object({
-  skills: z.array(LocalSkillCandidateSchema).nullish().transform(skills => skills ?? []),
+  skills: z.array(LocalSkillCandidateSchema).nullable().transform(skills => skills ?? []),
 });
 
 export type Runtime = z.infer<typeof RuntimeSchema>;

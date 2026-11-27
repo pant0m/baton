@@ -1,0 +1,202 @@
+import { MutationObserver, QueryClient } from "@tanstack/react-query";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import {
+  RunSchema, RunStatusSchema, createApiClient, drainRunEvents,
+  issueRunsQueryOptions, runEventsQueryOptions, runQueryOptions, runUsageQueryOptions, runsQueryOptions,
+  useCancelRunMutation, workKeys, type ApiClient,
+} from "../index";
+
+const now = "2026-11-27T01:00:00.123456Z";
+const ws = "ws";
+const id = "run/#";
+const run = {
+  id, workspace_id: ws, issue_id: "issue", agent_id: "agent", runtime_id: null,
+  trigger_kind: "assignment", triggered_by_type: "member", triggered_by_id: "owner",
+  status: "queued", attempt: 1, retry_of_run_id: null, failure_kind: "", failure_message: "",
+  claimed_at: null, started_at: null, finished_at: null, last_heartbeat_at: null,
+  created_at: now, updated_at: now,
+};
+const runView = {
+  id, workspaceId: ws, issueId: "issue", agentId: "agent", runtimeId: null,
+  triggerKind: "assignment", triggeredBy: { type: "member", id: "owner" },
+  status: "queued", attempt: 1, retryOfRunId: null, failureKind: "", failureMessage: "",
+  claimedAt: null, startedAt: null, finishedAt: null, lastHeartbeatAt: null, createdAt: now, updatedAt: now,
+};
+const event = (seq: number) => ({ seq, kind: "message", payload: { text: "hello" }, created_at: now });
+const eventView = (seq: number) => ({ seq, kind: "message", payload: { text: "hello" }, createdAt: now });
+const usage = {
+  provider: "provider", model: "model", input_tokens: 1, output_tokens: 2, cache_read_tokens: 3,
+  cache_write_tokens: 4, total_tokens: 10, cost_usd: null, observation_seq: 7,
+};
+const usageView = {
+  provider: "provider", model: "model", inputTokens: 1, outputTokens: 2, cacheReadTokens: 3,
+  cacheWriteTokens: 4, totalTokens: 10, costUsd: null, observationSeq: 7,
+};
+
+let client: QueryClient;
+vi.mock("@tanstack/react-query", async importOriginal => ({
+  ...await importOriginal<typeof import("@tanstack/react-query")>(),
+  useQueryClient: () => client,
+  useMutation: (options: ConstructorParameters<typeof MutationObserver>[1]) => ({
+    mutateAsync: new MutationObserver(client, options).mutate,
+  }),
+}));
+
+beforeEach(() => {
+  client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, retry: false } } });
+});
+afterEach(() => client.clear());
+
+test.each(["queued", "claimed", "running", "completed", "failed", "cancelled"])("parses status %s", status => {
+  expect(RunStatusSchema.parse(status)).toBe(status);
+});
+
+test("maps future statuses and the optional session field and strips private data", () => {
+  expect(RunSchema.parse({ ...run, status: "future", session_id: "session", token_hash: "secret" }))
+    .toEqual({ ...runView, status: "unknown", sessionId: "session" });
+  expect(RunStatusSchema.safeParse(null).success).toBe(false);
+});
+
+type Endpoint = [(api: ApiClient) => Promise<unknown>, string, string, unknown, unknown];
+test.each<Endpoint>([
+  [api => api.listRuns(), "GET", "/runs", { runs: [run], next_cursor: null }, { runs: [runView] }],
+  [api => api.listRuns({ issueId: "issue", agentId: "agent", status: "running", cursor: "a +/=", limit: 20 }),
+    "GET", "/runs?issue_id=issue&agent_id=agent&status=running&cursor=a+%2B%2F%3D&limit=20",
+    { runs: [], next_cursor: "next" }, { runs: [], nextCursor: "next" }],
+  [api => api.listIssueRuns("APP/1"), "GET", "/issues/APP%2F1/runs", { runs: [run], next_cursor: null }, { runs: [runView] }],
+  [api => api.getRun(id), "GET", "/runs/run%2F%23", run, runView],
+  [api => api.cancelRun(id), "POST", "/runs/run%2F%23/cancel",
+    { ...run, status: "cancelled", finished_at: now }, { ...runView, status: "cancelled", finishedAt: now }],
+  [api => api.listRunEvents(id), "GET", "/runs/run%2F%23/events",
+    { events: [], has_more: false, next_after_seq: 0 }, { events: [], hasMore: false, nextAfterSeq: 0 }],
+  [api => api.listRunEvents(id, { afterSeq: 0, limit: 1 }), "GET", "/runs/run%2F%23/events?after_seq=0&limit=1",
+    { events: [event(1)], has_more: true, next_after_seq: 1 },
+    { events: [eventView(1)], hasMore: true, nextAfterSeq: 1 }],
+  [api => api.listRunEvents(id), "GET", "/runs/run%2F%23/events",
+    { events: [{ ...event(1), id: "event", run_id: id }], has_more: false, next_after_seq: 1 },
+    { events: [{ ...eventView(1), id: "event", runId: id }], hasMore: false, nextAfterSeq: 1 }],
+  [api => api.getRunUsage(id), "GET", "/runs/run%2F%23/usage",
+    { usage: [usage, { ...usage, cost_usd: 0, updated_at: now }] },
+    { usage: [usageView, { ...usageView, costUsd: 0, updatedAt: now }] }],
+])("parses and scopes run endpoint %#", async (call, method, path, response, result) => {
+  const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(Response.json(response));
+  const api = createApiClient({ baseUrl: "", fetch, getWorkspaceId: () => ws, getCsrfToken: () => "csrf" });
+  await expect(call(api)).resolves.toEqual(result);
+  expect(fetch).toHaveBeenCalledOnce();
+  const [url, init] = fetch.mock.calls[0] ?? [];
+  expect(url).toBe(`/api${path}`);
+  expect(init).toMatchObject({ method, credentials: "include" });
+  expect(init?.body).toBeUndefined();
+  const headers = new Headers(init?.headers);
+  expect(headers.get("X-Workspace-ID")).toBe(ws);
+  expect(headers.get("X-CSRF-Token")).toBe(method === "POST" ? "csrf" : null);
+});
+
+test.each([
+  [api => api.listRuns(), { runs: [], next_cursor: 2 }],
+  [api => api.getRun(id), { ...run, started_at: "last night" }],
+  [api => api.listRunEvents(id), { events: [{ ...event(1), payload: undefined }], has_more: false, next_after_seq: 1 }],
+  [api => api.getRunUsage(id), { usage: [{ ...usage, cost_usd: undefined }] }],
+] satisfies Array<[(api: ApiClient) => Promise<unknown>, unknown]>)("rejects malformed run response %#", async (call, response) => {
+  const api = createApiClient({ baseUrl: "", fetch: vi.fn().mockResolvedValue(Response.json(response)) });
+  await expect(call(api)).rejects.toMatchObject({ status: 200, code: "invalid_response" });
+});
+
+test("keys reads by workspace, filters and run or issue reference", async () => {
+  const api = {
+    ...createApiClient({ baseUrl: "" }),
+    listRuns: vi.fn<ApiClient["listRuns"]>().mockResolvedValue({ runs: [] }),
+    listIssueRuns: vi.fn<ApiClient["listIssueRuns"]>().mockResolvedValue({ runs: [] }),
+    getRun: vi.fn<ApiClient["getRun"]>().mockResolvedValue(RunSchema.parse(run)),
+    getRunUsage: vi.fn<ApiClient["getRunUsage"]>().mockResolvedValue({ usage: [] }),
+  };
+  const filters = { status: "queued" } as const;
+  await client.fetchQuery(runsQueryOptions(api, ws, filters));
+  await client.fetchQuery(runsQueryOptions(api, ws));
+  await client.fetchQuery(issueRunsQueryOptions(api, ws, "APP-1"));
+  await client.fetchQuery(runQueryOptions(api, ws, id));
+  await client.fetchQuery(runUsageQueryOptions(api, ws, id));
+  expect(api.listRuns.mock.calls).toEqual([[filters], [undefined]]);
+  expect(api.listIssueRuns).toHaveBeenCalledWith("APP-1");
+  expect(api.getRun).toHaveBeenCalledWith(id);
+  expect(api.getRunUsage).toHaveBeenCalledWith(id);
+  expect(client.getQueryCache().getAll().map(query => query.queryKey)).toEqual([
+    workKeys.runs(ws, filters), workKeys.runs(ws), workKeys.issueRuns(ws, "APP-1"), workKeys.run(ws, id), workKeys.runUsage(ws, id),
+  ]);
+});
+
+test("drains multiple pages from the supplied cursor and keeps sequence order", async () => {
+  const listRunEvents = vi.fn<ApiClient["listRunEvents"]>()
+    .mockResolvedValueOnce({ events: [eventView(5), eventView(6)], hasMore: true, nextAfterSeq: 6 })
+    .mockResolvedValueOnce({ events: [eventView(7)], hasMore: true, nextAfterSeq: 7 })
+    .mockResolvedValueOnce({ events: [eventView(8)], hasMore: false, nextAfterSeq: 8 });
+  await expect(drainRunEvents({ listRunEvents }, id, 4)).resolves.toEqual({
+    events: [eventView(5), eventView(6), eventView(7), eventView(8)], hasMore: false, nextAfterSeq: 8,
+  });
+  expect(listRunEvents.mock.calls).toEqual([[id, { afterSeq: 4 }], [id, { afterSeq: 6 }], [id, { afterSeq: 7 }]]);
+});
+
+test.each([
+  { events: [eventView(2)], hasMore: false, nextAfterSeq: 2 },
+  { events: [eventView(1), eventView(1)], hasMore: true, nextAfterSeq: 1 },
+  { events: [eventView(1)], hasMore: true, nextAfterSeq: 2 },
+  { events: [], hasMore: true, nextAfterSeq: 0 },
+])("rejects a page that skips, duplicates or stalls the cursor %#", async page => {
+  const listRunEvents = vi.fn<ApiClient["listRunEvents"]>().mockResolvedValue(page);
+  await expect(drainRunEvents({ listRunEvents }, id)).rejects.toMatchObject({ code: "invalid_response" });
+  expect(listRunEvents).toHaveBeenCalledOnce();
+});
+
+test("incrementally appends fetched events to the run cache across refetches", async () => {
+  const api = {
+    ...createApiClient({ baseUrl: "" }),
+    listRunEvents: vi.fn<ApiClient["listRunEvents"]>()
+      .mockResolvedValueOnce({ events: [eventView(1)], hasMore: false, nextAfterSeq: 1 })
+      .mockResolvedValueOnce({ events: [eventView(2)], hasMore: true, nextAfterSeq: 2 })
+      .mockResolvedValueOnce({ events: [eventView(3)], hasMore: false, nextAfterSeq: 3 })
+      .mockResolvedValueOnce({ events: [], hasMore: false, nextAfterSeq: 3 }),
+  };
+  const options = runEventsQueryOptions(api, ws, id);
+  expect(options.queryKey).toEqual(workKeys.runEvents(ws, id));
+  await client.fetchQuery(options);
+  for (let i = 0; i < 2; i++) {
+    await client.invalidateQueries({ queryKey: options.queryKey });
+    const page = await client.fetchQuery(options);
+    expect(page.events.map(({ seq }) => seq)).toEqual([1, 2, 3]);
+    expect(page.nextAfterSeq).toBe(3);
+  }
+  expect(api.listRunEvents.mock.calls).toEqual([0, 1, 2, 3].map(afterSeq => [id, { afterSeq }]));
+});
+
+test("cancellation replaces a pending run read and invalidates workspace run lists", async () => {
+  const cancelled = RunSchema.parse({ ...run, status: "cancelled" });
+  let finishInitial!: (value: typeof cancelled) => void;
+  const api = {
+    ...createApiClient({ baseUrl: "" }),
+    cancelRun: vi.fn<ApiClient["cancelRun"]>().mockResolvedValue(cancelled),
+    getRun: vi.fn<ApiClient["getRun"]>()
+      .mockReturnValueOnce(new Promise(resolve => { finishInitial = resolve; })).mockResolvedValue(cancelled),
+  };
+  const lists = [workKeys.runs(ws), workKeys.runs(ws, { agentId: "agent" }),
+    workKeys.issueRuns(ws, "issue"), workKeys.issueRuns(ws, "APP-1")];
+  const untouched = [workKeys.runs("other"), workKeys.run(ws, "other"), workKeys.runEvents(ws, id)];
+  for (const key of [...lists, ...untouched]) client.setQueryData(key, "before");
+  const pending = client.fetchQuery(runQueryOptions(api, ws, id));
+  await expect(useCancelRunMutation(api, ws).mutateAsync(id)).resolves.toBe(cancelled);
+  finishInitial(RunSchema.parse(run));
+  await expect(pending).resolves.toBe(cancelled);
+  expect(api.cancelRun).toHaveBeenCalledWith(id);
+  expect(api.getRun).toHaveBeenCalledTimes(2);
+  for (const key of lists) expect(client.getQueryState(key)?.isInvalidated).toBe(true);
+  for (const key of untouched) expect(client.getQueryState(key)?.isInvalidated).toBe(false);
+});
+
+test("failed cancellation leaves the cached run untouched", async () => {
+  const runKey = workKeys.run(ws, id);
+  client.setQueryData(runKey, runView);
+  const api = createApiClient({ baseUrl: "", fetch: vi.fn().mockResolvedValue(Response.json({
+    error: { code: "run_already_finished", message: "Already finished" },
+  }, { status: 409 })) });
+  await expect(useCancelRunMutation(api, ws).mutateAsync(id)).rejects.toMatchObject({ code: "run_already_finished" });
+  expect(client.getQueryState(runKey)).toMatchObject({ data: runView, isInvalidated: false });
+});

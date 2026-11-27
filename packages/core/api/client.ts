@@ -12,9 +12,9 @@ import {
 } from "../agents/schema";
 import {
   MCPServerSchema, MCPServerListSchema, AgentMCPBindingSchema, AgentMCPListSchema,
-  AgentPrivateMCPServerSchema, AgentPrivateMCPListSchema, mcpBody,
+  AgentPrivateMCPServerSchema, AgentPrivateMCPListSchema, CreateMCPServerSchema, mcpBody,
   type MCPServer, type MCPServerList, type AgentMCPBinding, type AgentMCPList,
-  type AgentPrivateMCPServer, type AgentPrivateMCPList, type CreateMCPServerInput, type UpdateMCPServerInput,
+  type AgentPrivateMCPServer, type AgentPrivateMCPList, type UpdateMCPServerInput,
   type CreateAgentPrivateMCPInput, type UpdateAgentPrivateMCPInput,
 } from "../mcp/schema";
 import {
@@ -23,11 +23,15 @@ import {
 } from "../runtimes/schema";
 import {
   SkillListSchema, SkillDetailSchema, SkillFileSchema, SkillImportResultSchema, AgentSkillListSchema,
-  AgentSkillBindingSchema, skillFileBody, skillUploadBody,
+  AgentSkillBindingSchema, CreateSkillFieldsSchema, skillFileBody, skillUploadBody,
   type SkillList, type SkillDetail, type SkillFile, type SkillImportResult, type AgentSkillList, type AgentSkillBinding,
-  type CreateSkillInput, type UpdateSkillInput, type SkillFileInput,
+  type CreateSkillInput, type UpdateSkillInput, type UpsertSkillFileInput,
   type ImportSkillUploadInput, type ImportSkillGitHubInput, type ImportSkillRuntimeInput,
 } from "../skills/schema";
+import {
+  RunSchema, RunListSchema, RunEventPageSchema, RunUsageListSchema,
+  type Run, type RunList, type RunEventPage, type RunUsageList, type RunListFilters, type ListRunEventsInput,
+} from "../runs/schema";
 import { ApiError, parseErrorDetails } from "./errors";
 import {
   StatusSchema, StatusListSchema, type Status, type CreateStatusInput, type UpdateStatusInput, type ReorderStatusesInput,
@@ -117,6 +121,12 @@ export interface ApiClient {
   updateProjectResource(projectId: string, resourceId: string, input: UpdateProjectResourceInput): Promise<ProjectResource>;
   removeProjectResource(projectId: string, resourceId: string): Promise<void>;
   listRuntimes(): Promise<RuntimeList>;
+  listRuns(filters?: RunListFilters): Promise<RunList>;
+  listIssueRuns(issueRef: string): Promise<RunList>;
+  getRun(id: string): Promise<Run>;
+  cancelRun(id: string): Promise<Run>;
+  listRunEvents(id: string, input?: ListRunEventsInput): Promise<RunEventPage>;
+  getRunUsage(id: string): Promise<RunUsageList>;
   browseRuntimeDirs(runtimeId: string, path?: string): Promise<BrowseDirsResponse>;
   listRuntimeLocalSkills(runtimeId: string): Promise<LocalSkillScan>;
   listAgents(input?: ListAgentsInput): Promise<AgentList>;
@@ -131,7 +141,7 @@ export interface ApiClient {
   createSkill(input: CreateSkillInput): Promise<SkillDetail>;
   updateSkill(id: string, input: UpdateSkillInput): Promise<SkillDetail>;
   deleteSkill(id: string): Promise<void>;
-  upsertSkillFile(id: string, input: SkillFileInput): Promise<SkillFile>;
+  upsertSkillFile(id: string, input: UpsertSkillFileInput): Promise<SkillFile>;
   deleteSkillFile(id: string, path: string): Promise<void>;
   importSkillUpload(input: ImportSkillUploadInput): Promise<SkillImportResult>;
   importSkillGitHub(input: ImportSkillGitHubInput): Promise<SkillImportResult>;
@@ -141,7 +151,7 @@ export interface ApiClient {
   bindAgentSkill(agentId: string, skillId: string, enabled: boolean): Promise<AgentSkillBinding>;
   unbindAgentSkill(agentId: string, skillId: string): Promise<void>;
   listMCPServers(): Promise<MCPServerList>;
-  createMCPServer(input: CreateMCPServerInput): Promise<MCPServer>;
+  createMCPServer(input: Omit<CreateAgentPrivateMCPInput, "enabled">): Promise<MCPServer>;
   updateMCPServer(id: string, input: UpdateMCPServerInput): Promise<MCPServer>;
   deleteMCPServer(id: string): Promise<void>;
   listAgentMCPServers(agentId: string): Promise<AgentMCPList>;
@@ -227,6 +237,8 @@ const issuePath = (id: string) => `/api/issues/${encodeURIComponent(id)}`;
 const commentPath = (id: string) => `/api/comments/${encodeURIComponent(id)}`;
 const attachmentsPath = "/api/attachments";
 const pinsPath = "/api/pins";
+const runsPath = "/api/runs";
+const runPath = (id: string) => `${runsPath}/${encodeURIComponent(id)}`;
 const runtimesPath = "/api/runtimes";
 const agentsPath = "/api/agents";
 const skillsPath = "/api/skills";
@@ -239,6 +251,25 @@ const agentSkillsPath = (id: string) => `${agentPath(id)}/skills`;
 const agentMCPPath = (id: string) => `${agentPath(id)}/mcp-servers`;
 const agentPrivateMCPPath = (id: string) => `${agentPath(id)}/private-mcp-servers`;
 const truncated = (headers: Headers) => headers.get("X-Baton-Truncated") === "true";
+
+function withQuery(path: string, params: Record<string, string | number | undefined>) {
+  const query = new URLSearchParams();
+  for (const [key, value] of Object.entries(params)) {
+    if (value !== undefined) query.set(key, String(value));
+  }
+  return query.size ? `${path}?${query}` : path;
+}
+
+function parseCreateInput<T>(schema: z.ZodType<T>, input: unknown): T {
+  const parsed = schema.safeParse(input);
+  if (parsed.success) return parsed.data;
+  const issue = parsed.error.issues[0];
+  throw new ApiError("Invalid create input", {
+    status: 400,
+    code: "validation",
+    field: issue?.path[0]?.toString(),
+  });
+}
 
 export function createApiClient(options: ApiClientOptions): ApiClient {
   const fetchImpl = options.fetch ?? globalThis.fetch;
@@ -447,6 +478,26 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
     listRuntimes() {
       return request(runtimesPath, {}, data => RuntimeListSchema.parse(data));
     },
+    listRuns({ issueId, agentId, status, cursor, limit } = {}) {
+      return request(() => withQuery(runsPath, { issue_id: issueId, agent_id: agentId, status, cursor, limit }),
+        {}, data => RunListSchema.parse(data));
+    },
+    listIssueRuns(issueRef) {
+      return request(() => `${issuePath(issueRef)}/runs`, {}, data => RunListSchema.parse(data));
+    },
+    getRun(id) {
+      return request(() => runPath(id), {}, data => RunSchema.parse(data));
+    },
+    cancelRun(id) {
+      return request(() => `${runPath(id)}/cancel`, { method: "POST" }, data => RunSchema.parse(data));
+    },
+    listRunEvents(id, { afterSeq, limit } = {}) {
+      return request(() => withQuery(`${runPath(id)}/events`, { after_seq: afterSeq, limit }),
+        {}, data => RunEventPageSchema.parse(data));
+    },
+    getRunUsage(id) {
+      return request(() => `${runPath(id)}/usage`, {}, data => RunUsageListSchema.parse(data));
+    },
     browseRuntimeDirs(runtimeId, path) {
       return request(() => `${runtimePath(runtimeId)}/browse-dirs`, { method: "POST", body: { path } },
         data => BrowseDirsResponseSchema.parse(data));
@@ -483,8 +534,9 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
     getSkill(id) {
       return request(() => skillPath(id), {}, data => SkillDetailSchema.parse(data));
     },
-    createSkill({ name, description, content, files }) {
-      return request(skillsPath, { method: "POST", body: { name, description, content, files: files?.map(skillFileBody) } },
+    async createSkill(input) {
+      const fields = parseCreateInput(CreateSkillFieldsSchema, input);
+      return request(skillsPath, { method: "POST", body: { ...fields, files: input.files?.map(skillFileBody) } },
         data => SkillDetailSchema.parse(data));
     },
     updateSkill(id, { name, description, content }) {
@@ -495,8 +547,9 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
       return request(() => skillPath(id), { method: "DELETE" });
     },
     upsertSkillFile(id, input) {
-      return request(() => `${skillPath(id)}/files`, { method: "PUT", body: skillFileBody(input) },
-        data => SkillFileSchema.parse(data));
+      return request(() => `${skillPath(id)}/files`, {
+        method: "PUT", body: { ...skillFileBody(input), create_only: input.createOnly ? true : undefined },
+      }, data => SkillFileSchema.parse(data));
     },
     deleteSkillFile(id, path) {
       return request(() => `${skillPath(id)}/files?path=${encodeURIComponent(path)}`, { method: "DELETE" });
@@ -530,8 +583,9 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
     listMCPServers() {
       return request(mcpServersPath, {}, data => MCPServerListSchema.parse(data));
     },
-    createMCPServer(input) {
-      return request(mcpServersPath, { method: "POST", body: mcpBody(input) }, data => MCPServerSchema.parse(data));
+    async createMCPServer(input) {
+      const config = parseCreateInput(CreateMCPServerSchema, input);
+      return request(mcpServersPath, { method: "POST", body: mcpBody(config) }, data => MCPServerSchema.parse(data));
     },
     updateMCPServer(id, input) {
       return request(() => mcpServerPath(id), { method: "PATCH", body: mcpBody(input) }, data => MCPServerSchema.parse(data));
@@ -552,9 +606,10 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
     listAgentPrivateMCPServers(agentId) {
       return request(() => agentPrivateMCPPath(agentId), {}, data => AgentPrivateMCPListSchema.parse(data));
     },
-    createAgentPrivateMCP(agentId, input) {
+    async createAgentPrivateMCP(agentId, input) {
+      const config = parseCreateInput(CreateMCPServerSchema, input);
       return request(() => agentPrivateMCPPath(agentId), {
-        method: "POST", body: { ...mcpBody(input), enabled: input.enabled },
+        method: "POST", body: { ...mcpBody(config), enabled: input.enabled },
       }, data => AgentPrivateMCPServerSchema.parse(data));
     },
     updateAgentPrivateMCP(agentId, id, input) {

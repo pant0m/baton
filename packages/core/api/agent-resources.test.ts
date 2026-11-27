@@ -1,6 +1,6 @@
 import { expect, test, vi } from "vitest";
 import {
-  AgentSchema, BrowseDirsResponseSchema, LocalSkillScanSchema, MCPServerSchema, RuntimeSchema,
+  AgentSchema, BrowseDirsResponseSchema, GenerateAgentDraftSchema, LocalSkillScanSchema, MCPServerSchema, RuntimeSchema,
   SkillImportResultSchema, SkillSummarySchema, createApiClient, type ApiClient,
 } from "../index";
 
@@ -105,6 +105,10 @@ test.each<Endpoint>([
   [api => api.deleteSkill("s"), "DELETE", "/skills/s", undefined, undefined, undefined],
   [api => api.upsertSkillFile("s", { ...fileInput, content: "" }), "PUT", "/skills/s/files",
     { rel_path: file.rel_path, content: "" }, file, fileView],
+  [api => api.upsertSkillFile("s", { ...fileInput, createOnly: true }), "PUT", "/skills/s/files",
+    { rel_path: file.rel_path, content: file.content, create_only: true }, file, fileView],
+  [api => api.upsertSkillFile("s", { ...fileInput, createOnly: false }), "PUT", "/skills/s/files",
+    { rel_path: file.rel_path, content: file.content }, file, fileView],
   [api => api.deleteSkillFile("s", file.rel_path), "DELETE", "/skills/s/files?path=refs%2Fa%20%2B%20%23.md", undefined, undefined, undefined],
   [api => api.importSkillGitHub({ url: summary.source_url, onConflict: "skip" }), "POST", "/skills/import/github",
     { url: summary.source_url, on_conflict: "skip" }, { action: "skipped", existing_id: "skill" }, { action: "skipped", existingId: "skill" }],
@@ -196,19 +200,27 @@ test("normalizes enum and optional values while discarding write-only data", () 
     env: { TOKEN: "secret" }, url: "https://secret.test", headers: { Authorization: "secret" } }))
     .toEqual({ ...mcpView, transport: "unknown" });
   expect(SkillSummarySchema.parse({ ...summary, source_kind: "future" })).toEqual({ ...summaryView, sourceKind: "unknown" });
-  expect(SkillImportResultSchema.parse({ action: "future" })).toEqual({ action: "unknown" });
+  expect(SkillImportResultSchema.parse({ action: "skipped" })).toEqual({ action: "skipped" });
+  expect(SkillImportResultSchema.parse({ action: "future", skill })).toEqual({ action: "unknown", skill: skillView });
   expect(RuntimeSchema.parse({ ...runtime, cli_kind: "another-adapter", daemon_secret_hash: "secret" }))
     .toEqual({ ...runtimeView, cliKind: "another-adapter" });
   expect(BrowseDirsResponseSchema.parse({ ...directory, entries: null })).toEqual({ ...directoryView, entries: [] });
   expect(LocalSkillScanSchema.parse({ skills: null })).toEqual({ skills: [] });
+  expect(GenerateAgentDraftSchema.parse({ ...draft, suggested_skill_ids: null }))
+    .toEqual({ ...draftView, suggestedSkillIds: [] });
 });
 
 test.each([
+  [api => api.browseRuntimeDirs("r"), { ...directory, entries: undefined }],
+  [api => api.listRuntimeLocalSkills("r"), { candidates: [] }],
+  [api => api.generateAgentDraft({ runtimeId: "r", prompt: "Review" }), { ...draft, suggested_skill_ids: undefined }],
+  ...["created", "renamed", "overwritten", "future"].map(action =>
+    [(api: ApiClient) => api.importSkillGitHub({ url: summary.source_url }), { action }] as const),
   [api => api.listRuntimes(), { runtimes: [{ ...runtime, online: "yes" }] }],
   [api => api.listAgents(), []],
   [api => api.getSkill("s"), { ...skill, files: [{ ...file, size_bytes: -5 }] }],
   [api => api.listMCPServers(), { servers: [mcp] }],
-] satisfies Array<[(api: ApiClient) => Promise<unknown>, unknown]>)("rejects malformed success responses", async (call, response) => {
+] satisfies Array<readonly [(api: ApiClient) => Promise<unknown>, unknown]>)("rejects malformed success responses", async (call, response) => {
   const api = createApiClient({ baseUrl: "", fetch: vi.fn().mockResolvedValue(Response.json(response)) });
   await expect(call(api)).rejects.toMatchObject({ status: 200, code: "invalid_response" });
 });
@@ -227,4 +239,20 @@ test.each([
   });
   await expect(api.importSkillRuntime({ runtimeId: "r", candidateId: "opaque" })).rejects
     .toMatchObject({ status, code: error.code, message: error.message, ...details });
+});
+
+test.each([
+  [api => api.createSkill({ name: "", description: "Review", content: "# Skill" }), "name"],
+  [api => api.createSkill({ name: "review", description: "  ", content: "# Skill" }), "description"],
+  [api => api.createMCPServer({ name: "Docs", transport: "stdio" }), "command"],
+  [api => api.createMCPServer({ name: "Docs", transport: "http" }), "url"],
+  [api => api.createAgentPrivateMCP("a", { name: "Docs", transport: "stdio", command: "" }), "command"],
+  [api => api.createAgentPrivateMCP("a", { name: "Docs", transport: "http", url: "  " }), "url"],
+  [api => api.createMCPServer({ name: "Docs", transport: "stdio", command: "mcp", url: "https://example.test" }), "url"],
+  [api => api.createAgentPrivateMCP("a", { name: "Docs", transport: "http", url: "https://example.test", args: [] }), "args"],
+] satisfies Array<[(api: ApiClient) => Promise<unknown>, string]>)("rejects invalid create input before fetch %#", async (call, field) => {
+  const fetch = vi.fn<typeof globalThis.fetch>();
+  const api = createApiClient({ baseUrl: "", fetch });
+  await expect(call(api)).rejects.toMatchObject({ status: 400, code: "validation", field });
+  expect(fetch).not.toHaveBeenCalled();
 });

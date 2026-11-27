@@ -4,7 +4,7 @@ import { invalidateWithFreshRead, removeUnobservedQueries } from "../issues/cach
 import { workKeys, workPrefixes } from "../workspace/work-keys";
 import type {
   CreateSkillInput, ImportSkillGitHubInput, SkillImportResult,
-  ImportSkillRuntimeInput, ImportSkillUploadInput, SkillFileInput, UpdateSkillInput,
+  ImportSkillRuntimeInput, ImportSkillUploadInput, UpsertSkillFileInput, UpdateSkillInput,
 } from "./schema";
 
 function useSkillWrite<TInput, TData>(
@@ -52,7 +52,7 @@ export function useDeleteSkillMutation(api: ApiClient, wsId: string) {
 }
 
 export function useUpsertSkillFileMutation(api: ApiClient, wsId: string) {
-  return useSkillWrite(wsId, ({ id, input }: { id: string; input: SkillFileInput }) => api.upsertSkillFile(id, input),
+  return useSkillWrite(wsId, ({ id, input }: { id: string; input: UpsertSkillFileInput }) => api.upsertSkillFile(id, input),
     (_, { id }) => id);
 }
 

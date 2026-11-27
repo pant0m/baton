@@ -10,6 +10,8 @@ import type { RealtimeEvent } from "./socket";
 const deleteSchema = z.object({ id: z.string() });
 const issueChangeSchema = deleteSchema.extend({ identifier: z.string().optional().catch(undefined) });
 const issueRefSchema = z.object({ issue_id: z.string() });
+const runChangeSchema = issueRefSchema.extend({ id: z.string() });
+const runEventSchema = z.object({ run_id: z.string() });
 const commentDeleteSchema = issueRefSchema.extend({ id: z.string(), placeholder: z.boolean() });
 const projectRefSchema = z.object({ project_id: z.string() });
 const positionChangeSchema = z.object({ status_key: z.string() });
@@ -185,6 +187,26 @@ export function applyRealtimeEvents(client: QueryClient, wsId: string, events: r
         include(workPrefixes.agentMCPServers(wsId), false);
         include(workPrefixes.agentPrivateMCPServers(wsId), false);
         break;
+      case "run:changed": {
+        include(workPrefixes.runs(wsId), false);
+        include(workPrefixes.issueRuns(wsId), false);
+        const change = runChangeSchema.safeParse(payload).data;
+        if (change) {
+          include(workKeys.run(wsId, change.id));
+          include(workKeys.runUsage(wsId, change.id));
+          include(workKeys.issueRuns(wsId, change.issue_id));
+          include(workKeys.activities(wsId, change.issue_id));
+        }
+        break;
+      }
+      case "run_event:created": {
+        const event = runEventSchema.safeParse(payload).data;
+        if (event) {
+          include(workKeys.runEvents(wsId, event.run_id));
+          include(workKeys.runUsage(wsId, event.run_id));
+        }
+        break;
+      }
       case "pin:changed":
         include(workKeys.pins(wsId));
         break;

@@ -1,4 +1,4 @@
-import { MutationObserver, QueryClient, type FetchQueryOptions, type QueryKey } from "@tanstack/react-query";
+import { MutationObserver, QueryClient, QueryObserver, type FetchQueryOptions, type QueryKey } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import {
   agentMCPServersQueryOptions, agentPrivateMCPServersQueryOptions, agentQueryOptions, agentSkillsQueryOptions,
@@ -111,7 +111,7 @@ test.each<MutationCase>([
   ["archive agent", api => useArchiveAgentMutation(api, ws).mutateAsync(agentId), [agentList, archivedList, agentDetail]],
   ["restore agent", api => useRestoreAgentMutation(api, ws).mutateAsync(agentId), [agentList, archivedList, agentDetail]],
   ["generate draft", api => useGenerateAgentDraftMutation(api).mutateAsync({ runtimeId: "r", prompt: "Review" }), []],
-  ["create skill", api => useCreateSkillMutation(api, ws).mutateAsync({ content: "# Skill" }), [skillList, skillDetail]],
+  ["create skill", api => useCreateSkillMutation(api, ws).mutateAsync({ name: "review", description: "Review", content: "# Skill" }), [skillList, skillDetail]],
   ["update skill", api => useUpdateSkillMutation(api, ws).mutateAsync({ id: skillId, input: { description: "Updated" } }),
     [skillList, skillDetail, agentSkills, otherAgentSkills]],
   ["delete skill", api => useDeleteSkillMutation(api, ws).mutateAsync(skillId), [skillList, skillDetail, agentSkills, otherAgentSkills]],
@@ -126,14 +126,14 @@ test.each<MutationCase>([
   ["refresh skill", api => useRefreshSkillMutation(api, ws).mutateAsync(skillId), [skillList, skillDetail, agentSkills, otherAgentSkills]],
   ["bind skill", api => useBindAgentSkillMutation(api, ws).mutateAsync({ agentId, skillId, enabled: false }), [agentSkills]],
   ["unbind skill", api => useUnbindAgentSkillMutation(api, ws).mutateAsync({ agentId, skillId }), [agentSkills]],
-  ["create MCP", api => useCreateMCPServerMutation(api, ws).mutateAsync({ name: "Docs", transport: "stdio" }), [mcpList]],
+  ["create MCP", api => useCreateMCPServerMutation(api, ws).mutateAsync({ name: "Docs", transport: "stdio", command: "mcp" }), [mcpList]],
   ["update MCP", api => useUpdateMCPServerMutation(api, ws).mutateAsync({ id: serverId, input: { name: "Changed" } }),
     [mcpList, agentMCP, otherAgentMCP]],
   ["delete MCP", api => useDeleteMCPServerMutation(api, ws).mutateAsync(serverId), [mcpList, agentMCP, otherAgentMCP]],
   ["bind MCP", api => useBindAgentMCPMutation(api, ws).mutateAsync({ agentId, mcpServerId: serverId, enabled: false }), [mcpList, agentMCP]],
   ["unbind MCP", api => useUnbindAgentMCPMutation(api, ws).mutateAsync({ agentId, mcpServerId: serverId }), [mcpList, agentMCP]],
   ["create private MCP", api => useCreateAgentPrivateMCPMutation(api, ws).mutateAsync({
-    agentId, input: { name: "Docs", transport: "http", enabled: false },
+    agentId, input: { name: "Docs", transport: "http", url: "https://example.test", enabled: false },
   }), [privateMCP]],
   ["update private MCP", api => useUpdateAgentPrivateMCPMutation(api, ws).mutateAsync({ agentId, id: serverId, input: {} }), [privateMCP]],
   ["delete private MCP", api => useDeleteAgentPrivateMCPMutation(api, ws).mutateAsync({ agentId, id: serverId }), [privateMCP]],
@@ -167,7 +167,49 @@ test("failed writes and skipped imports preserve cached reads", async () => {
     .mockResolvedValueOnce(Response.json({ error: { code: "mcp_name_conflict", message: "Conflict" } }, { status: 409 }));
   const api = createApiClient({ baseUrl: "", fetch });
   await useImportSkillRuntimeMutation(api, ws).mutateAsync({ runtimeId: "r", candidateId: "opaque", onConflict: "skip" });
-  await expect(useCreateMCPServerMutation(api, ws).mutateAsync({ name: "Docs", transport: "stdio" }))
+  await expect(useCreateMCPServerMutation(api, ws).mutateAsync({ name: "Docs", transport: "stdio", command: "mcp" }))
     .rejects.toMatchObject({ code: "mcp_name_conflict" });
   for (const key of stateKeys) expect(client.getQueryState(key)?.isInvalidated).toBe(false);
+});
+
+test.each(["shared", "private"] as const)("creating a %s MCP server replaces a delayed initial list read", async scope => {
+  const shared = scope === "shared";
+  const path = shared ? "/api/mcp-servers" : "/api/agents/a/private-mcp-servers";
+  const row = {
+    id: serverId, name: "Docs", description: "", transport: "stdio",
+    env_keys: [], header_keys: [], created_at: "2026-11-27T01:00:00Z", updated_at: "2026-11-27T01:00:00Z",
+    ...(shared ? { assigned_agent_count: 0 } : { agent_id: agentId, enabled: true }),
+  };
+  const listKey = shared ? "mcp_servers" : "private_mcp_servers";
+  let finishInitial!: (response: Response) => void;
+  const initial = new Promise<Response>(resolve => { finishInitial = resolve; });
+  let reads = 0;
+  const fetch = vi.fn<typeof globalThis.fetch>().mockImplementation(async (url, init) => {
+    expect(url).toBe(path);
+    if (init?.method === "POST") return Response.json(row, { status: 201 });
+    return ++reads === 1 ? initial : Response.json({ [listKey]: [row] });
+  });
+  const api = createApiClient({ baseUrl: "", fetch });
+  async function observe<TData, TKey extends QueryKey>(options: FetchQueryOptions<TData, Error, TData, TKey>) {
+    const observer = new QueryObserver(client, options);
+    const unsubscribe = observer.subscribe(() => {});
+    try {
+      expect(observer.getCurrentResult().isPending).toBe(true);
+      expect(reads).toBe(1);
+      const input = { name: "Docs", transport: "stdio", command: "mcp" } as const;
+      const save = shared
+        ? useCreateMCPServerMutation(api, ws).mutateAsync(input)
+        : useCreateAgentPrivateMCPMutation(api, ws).mutateAsync({ agentId, input });
+      await vi.waitFor(() => expect(reads).toBe(2), { timeout: 500 });
+      finishInitial(Response.json({ [listKey]: [] }));
+      await save;
+      expect(observer.getCurrentResult().data)
+        .toMatchObject({ [shared ? "mcpServers" : "privateMCPServers"]: [{ id: serverId }] });
+    } finally {
+      finishInitial(Response.json({ [listKey]: [] }));
+      unsubscribe();
+    }
+  }
+  if (shared) await observe(mcpServersQueryOptions(api, ws));
+  else await observe(agentPrivateMCPServersQueryOptions(api, ws, agentId));
 });

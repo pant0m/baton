@@ -1,8 +1,13 @@
 import { normalizeIssueFilters, type IssueListFilters } from "../issues/schema";
 
+import type { RunListFilters } from "../runs/schema";
+
 const work = <const T extends string>(wsId: string, resource: T) => ["ws", wsId, resource] as const;
 
 export const workPrefixes = {
+  runs: (wsId: string) => work(wsId, "runs"),
+  issueRuns: (wsId: string) => work(wsId, "issue-runs"),
+  runEvents: (wsId: string) => work(wsId, "run-events"),
   runtimes: (wsId: string) => work(wsId, "runtimes"),
   localSkills: (wsId: string) => work(wsId, "local-skills"),
   agents: (wsId: string) => work(wsId, "agents"),
@@ -25,6 +30,11 @@ export const workPrefixes = {
 };
 
 export const workKeys = {
+  runs: (wsId: string, filters: RunListFilters = {}) => [...workPrefixes.runs(wsId), filters] as const,
+  issueRuns: (wsId: string, issueRef: string) => [...workPrefixes.issueRuns(wsId), issueRef] as const,
+  run: (wsId: string, id: string) => [...work(wsId, "run"), id] as const,
+  runEvents: (wsId: string, id: string) => [...workPrefixes.runEvents(wsId), id] as const,
+  runUsage: (wsId: string, id: string) => [...work(wsId, "run-usage"), id] as const,
   runtimes: workPrefixes.runtimes,
   localSkills: (wsId: string, runtimeId: string) => [...workPrefixes.localSkills(wsId), runtimeId] as const,
   agents: (wsId: string, includeArchived = false) => [...workPrefixes.agents(wsId), includeArchived] as const,

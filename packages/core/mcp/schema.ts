@@ -80,12 +80,44 @@ export interface UpdateMCPServerInput {
   headers?: Record<string, string | null>;
 }
 
-export interface CreateMCPServerInput extends UpdateMCPServerInput {
+const createFields = {
+  name: z.string(),
+  description: z.string().optional(),
+};
+
+const nonBlank = z.string().refine(value => value.trim().length > 0);
+const configPatch = z.record(z.string(), z.string().nullable());
+
+export const CreateMCPServerSchema = z.discriminatedUnion("transport", [
+  z.object({
+    ...createFields,
+    transport: z.literal("stdio"),
+    command: nonBlank,
+    args: z.array(z.string()).readonly().optional(),
+    env: configPatch.optional(),
+    cwd: z.string().optional(),
+    url: z.never().optional(),
+    headers: z.never().optional(),
+  }),
+  z.object({
+    ...createFields,
+    transport: z.literal("http"),
+    url: nonBlank,
+    headers: configPatch.optional(),
+    command: z.never().optional(),
+    args: z.never().optional(),
+    env: z.never().optional(),
+    cwd: z.never().optional(),
+  }),
+]);
+
+export type CreateMCPServerInput = z.output<typeof CreateMCPServerSchema>;
+export type CreateAgentPrivateMCPServerInput = CreateMCPServerInput & { enabled?: boolean };
+
+// The existing editor shares a draft between POST and PATCH. Validate it on POST.
+export interface CreateAgentPrivateMCPInput extends UpdateMCPServerInput {
   name: string;
   transport: MCPTransport;
-}
-
-export interface CreateAgentPrivateMCPInput extends CreateMCPServerInput {
   enabled?: boolean;
 }
 

@@ -2,7 +2,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import type { ApiClient } from "../api/client";
 import { invalidateWithFreshRead } from "../issues/cache";
 import { workKeys, workPrefixes } from "../workspace/work-keys";
-import type { CreateAgentPrivateMCPInput, CreateMCPServerInput, UpdateAgentPrivateMCPInput, UpdateMCPServerInput } from "./schema";
+import type { CreateAgentPrivateMCPServerInput, CreateMCPServerInput, UpdateAgentPrivateMCPInput, UpdateMCPServerInput } from "./schema";
 
 function useMCPServerWrite<TInput, TData>(wsId: string, mutationFn: (input: TInput) => Promise<TData>, affectsBindings = false) {
   const client = useQueryClient();
@@ -59,7 +59,7 @@ export function useUnbindAgentMCPMutation(api: ApiClient, wsId: string) {
 }
 
 export function useCreateAgentPrivateMCPMutation(api: ApiClient, wsId: string) {
-  return useAgentMCPWrite(wsId, ({ agentId, input }: { agentId: string; input: CreateAgentPrivateMCPInput }) =>
+  return useAgentMCPWrite(wsId, ({ agentId, input }: { agentId: string; input: CreateAgentPrivateMCPServerInput }) =>
     api.createAgentPrivateMCP(agentId, input), true);
 }
 

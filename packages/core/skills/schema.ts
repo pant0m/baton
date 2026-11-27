@@ -57,6 +57,8 @@ export const SkillImportResultSchema = z.object({
   action: z.string().transform(action => importActions.safeParse(action).data ?? "unknown"),
   skill: SkillDetailSchema.optional(),
   existing_id: z.string().optional(),
+}).refine(({ action, skill }) => action === "skipped" || skill !== undefined, {
+  path: ["skill"], message: "A successful import must include the skill",
 }).transform(({ existing_id, ...result }) => ({
   ...result, ...(existing_id === undefined ? {} : { existingId: existing_id }),
 }));
@@ -113,10 +115,19 @@ export interface SkillFileInput {
   content: string;
 }
 
-export interface CreateSkillInput extends UpdateSkillInput {
-  content: string;
-  files?: readonly SkillFileInput[];
+export interface UpsertSkillFileInput extends SkillFileInput {
+  createOnly?: boolean;
 }
+
+export const CreateSkillFieldsSchema = z.object({
+  name: z.string().refine(value => value.trim().length > 0),
+  description: z.string().refine(value => value.trim().length > 0),
+  content: z.string(),
+});
+
+export type CreateSkillInput = z.infer<typeof CreateSkillFieldsSchema> & {
+  files?: readonly SkillFileInput[];
+};
 
 export type SkillConflictPolicy = "abort" | "overwrite" | "rename" | "skip";
 

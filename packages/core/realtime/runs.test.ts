@@ -1,0 +1,120 @@
+import { QueryClient, QueryObserver, type QueryKey } from "@tanstack/react-query";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { applyRealtimeEvents, createApiClient, resyncAfterReconnect, runEventsQueryOptions, workKeys, type ApiClient } from "../index";
+
+const ws = "ws";
+const id = "run";
+const issue = "issue";
+const changed = {
+  workspace_id: ws, type: "run:changed", actor: null,
+  payload: { id, issue_id: issue, agent_id: "agent", runtime_id: null, status: "failed" },
+};
+const created = {
+  workspace_id: ws, type: "run_event:created", actor: null, payload: { run_id: id, seq: 1 },
+};
+const detail = workKeys.run(ws, id);
+const issueRuns = workKeys.issueRuns(ws, issue);
+const activities = workKeys.activities(ws, issue);
+const events = workKeys.runEvents(ws, id);
+const usage = workKeys.runUsage(ws, id);
+const alias = workKeys.issueRuns(ws, "APP-1");
+const filtered = workKeys.runs(ws, { agentId: "agent" });
+const general = workKeys.runs(ws);
+const keys = [
+  detail, usage, events, issueRuns, alias, activities, general, filtered,
+  workKeys.run(ws, "other"), workKeys.runUsage(ws, "other"), workKeys.runEvents(ws, "other"),
+  workKeys.activities(ws, "other"), workKeys.run("other", id), workKeys.issueRuns("other", issue),
+];
+
+let client: QueryClient;
+beforeEach(() => {
+  client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+});
+afterEach(() => client.clear());
+
+test.each<[typeof changed | typeof created, QueryKey[]]>([
+  [changed, [detail, usage, issueRuns, alias, activities, general, filtered]],
+  [created, [usage, events]],
+])("$type invalidates the relevant run and issue caches in the matching workspace", (event, expected) => {
+  for (const key of keys) client.setQueryData(key, "initial");
+  applyRealtimeEvents(client, ws, [{ ...event, workspace_id: "other" }]);
+  expect(keys.some(key => client.getQueryState(key)?.isInvalidated)).toBe(false);
+  applyRealtimeEvents(client, ws, [event]);
+  expect(keys.filter(key => client.getQueryState(key)?.isInvalidated)).toEqual(expected);
+});
+
+test.each([
+  [changed, detail], [changed, issueRuns], [changed, activities], [changed, usage],
+  [created, events], [created, usage],
+] as const)("$type restarts a targeted imperative read once per batch", async (event, queryKey) => {
+  let finishInitial!: (value: string) => void;
+  const queryFn = vi.fn<() => Promise<string>>()
+    .mockReturnValueOnce(new Promise(resolve => { finishInitial = resolve; })).mockResolvedValue("fresh");
+  const pending = client.fetchQuery({ queryKey, queryFn });
+  applyRealtimeEvents(client, ws, [event, event]);
+  finishInitial("stale");
+  await expect(pending).resolves.toBe("fresh");
+  expect(queryFn).toHaveBeenCalledTimes(2);
+});
+
+test("run changes restart observed list reads and leave unobserved broad reads in flight", async () => {
+  let finishUnobserved!: (value: string) => void;
+  let finishAlias!: (value: string) => void;
+  let finishFiltered!: (value: string) => void;
+  const unobservedRead = new Promise<string>(resolve => { finishUnobserved = resolve; });
+  const initialAlias = new Promise<string>(resolve => { finishAlias = resolve; });
+  const initialFiltered = new Promise<string>(resolve => { finishFiltered = resolve; });
+  const unobservedFn = vi.fn(() => unobservedRead);
+  const aliasFn = vi.fn<() => Promise<string>>().mockReturnValueOnce(initialAlias).mockResolvedValue("alias");
+  const filteredFn = vi.fn<() => Promise<string>>().mockReturnValueOnce(initialFiltered).mockResolvedValue("filtered");
+  const aliasObserver = new QueryObserver(client, { queryKey: alias, queryFn: aliasFn });
+  const filteredObserver = new QueryObserver(client, { queryKey: filtered, queryFn: filteredFn });
+  const unsubscribeAlias = aliasObserver.subscribe(() => {});
+  const unsubscribeFiltered = filteredObserver.subscribe(() => {});
+  try {
+    const unobserved = client.fetchQuery({ queryKey: general, queryFn: unobservedFn });
+    applyRealtimeEvents(client, ws, [changed, changed]);
+    expect(client.getQueryState(general)?.isInvalidated).toBe(true);
+    finishAlias("stale");
+    finishFiltered("stale");
+    finishUnobserved("original");
+    await expect(unobserved).resolves.toBe("original");
+    await vi.waitFor(() => {
+      expect(aliasObserver.getCurrentResult().data).toBe("alias");
+      expect(filteredObserver.getCurrentResult().data).toBe("filtered");
+    });
+    expect(aliasFn).toHaveBeenCalledTimes(2);
+    expect(filteredFn).toHaveBeenCalledTimes(2);
+    expect(unobservedFn).toHaveBeenCalledOnce();
+  } finally {
+    unsubscribeAlias();
+    unsubscribeFiltered();
+  }
+});
+
+test("realtime events and reconnect append log pages from the cached sequence", async () => {
+  const listRunEvents = vi.fn<ApiClient["listRunEvents"]>();
+  const addEvent = (seq: number, hasMore = false) =>
+    listRunEvents.mockResolvedValueOnce({
+      events: [{ seq, kind: "message", payload: null, createdAt: "2026-11-27T01:00:00Z" }],
+      hasMore, nextAfterSeq: seq,
+    });
+  addEvent(1);
+  addEvent(2);
+  addEvent(3, true);
+  addEvent(4);
+  const api = { ...createApiClient({ baseUrl: "" }), listRunEvents };
+  const options = runEventsQueryOptions(api, ws, id);
+  const observer = new QueryObserver(client, options);
+  const unsubscribe = observer.subscribe(() => {});
+  try {
+    await vi.waitFor(() => expect(observer.getCurrentResult().data?.nextAfterSeq).toBe(1));
+    applyRealtimeEvents(client, ws, [{ ...created, payload: { run_id: id, seq: 2 } }]);
+    await vi.waitFor(() => expect(observer.getCurrentResult().data?.nextAfterSeq).toBe(2));
+    await resyncAfterReconnect(client, ws);
+    expect(observer.getCurrentResult().data?.events.map(({ seq }) => seq)).toEqual([1, 2, 3, 4]);
+    expect(listRunEvents.mock.calls).toEqual([0, 1, 2, 3].map(afterSeq => [id, { afterSeq }]));
+  } finally {
+    unsubscribe();
+  }
+});
