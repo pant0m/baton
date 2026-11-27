@@ -204,8 +204,13 @@ export function applyRealtimeEvents(client: QueryClient, wsId: string, events: r
       case "runtime:changed": {
         include(workKeys.runtimes(wsId));
         const parsed = deleteSchema.safeParse(payload);
-        if (parsed.success) include(workKeys.localSkills(wsId, parsed.data.id));
-        else include(workPrefixes.localSkills(wsId), false);
+        if (parsed.success) {
+          include(workKeys.localSkills(wsId, parsed.data.id));
+          include(workKeys.runtimeModels(wsId, parsed.data.id));
+        } else {
+          include(workPrefixes.localSkills(wsId), false);
+          include(workPrefixes.runtimeModels(wsId), false);
+        }
         break;
       }
       case "agent:changed": {

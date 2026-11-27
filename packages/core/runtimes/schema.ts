@@ -64,8 +64,33 @@ export const LocalSkillScanSchema = z.object({
   skills: z.array(LocalSkillCandidateSchema).nullable().transform(skills => skills ?? []),
 });
 
+export const RuntimeModelSchema = z.object({
+  id: z.string(),
+  provider: z.string().default(""),
+  model_id: z.string().default(""),
+  name: z.string().default(""),
+  reasoning: z.boolean().default(false),
+  context_window: z.number().int().nonnegative().optional(),
+  max_tokens: z.number().int().nonnegative().optional(),
+}).transform(({ model_id, context_window, max_tokens, ...model }) => ({
+  ...model,
+  modelId: model_id,
+  ...(context_window !== undefined && { contextWindow: context_window }),
+  ...(max_tokens !== undefined && { maxTokens: max_tokens }),
+}));
+
+export const RuntimeModelListSchema = z.object({
+  default_model: z.string().optional(),
+  models: z.array(RuntimeModelSchema).nullable().transform(models => models ?? []),
+}).transform(({ default_model, models }) => ({
+  ...(default_model ? { defaultModel: default_model } : {}),
+  models,
+}));
+
 export type Runtime = z.infer<typeof RuntimeSchema>;
 export type RuntimeList = z.infer<typeof RuntimeListSchema>;
 export type BrowseDirsResponse = z.infer<typeof BrowseDirsResponseSchema>;
 export type LocalSkillCandidate = z.infer<typeof LocalSkillCandidateSchema>;
 export type LocalSkillScan = z.infer<typeof LocalSkillScanSchema>;
+export type RuntimeModel = z.infer<typeof RuntimeModelSchema>;
+export type RuntimeModelList = z.infer<typeof RuntimeModelListSchema>;

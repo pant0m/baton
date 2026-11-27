@@ -9,3 +9,7 @@ export function runtimesQueryOptions(api: ApiClient, wsId: string) {
 export function localSkillsQueryOptions(api: ApiClient, wsId: string, runtimeId: string) {
   return queryOptions({ queryKey: workKeys.localSkills(wsId, runtimeId), queryFn: () => api.listRuntimeLocalSkills(runtimeId) });
 }
+
+export function runtimeModelsQueryOptions(api: ApiClient, wsId: string, runtimeId: string) {
+  return queryOptions({ queryKey: workKeys.runtimeModels(wsId, runtimeId), queryFn: () => api.listRuntimeModels(runtimeId) });
+}

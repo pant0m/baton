@@ -9,6 +9,8 @@ const otherId = "other";
 const runtimeList = workKeys.runtimes(ws);
 const localSkills = workKeys.localSkills(ws, id);
 const otherLocalSkills = workKeys.localSkills(ws, otherId);
+const runtimeModels = workKeys.runtimeModels(ws, id);
+const otherRuntimeModels = workKeys.runtimeModels(ws, otherId);
 const agentList = workKeys.agents(ws);
 const archiveList = workKeys.agents(ws, true);
 const agentDetail = workKeys.agent(ws, id);
@@ -22,7 +24,7 @@ const mcpList = workKeys.mcpServers(ws);
 const agentMCP = workKeys.agentMCPServers(ws, id);
 const privateMCP = workKeys.agentPrivateMCPServers(ws, otherId);
 const keys = [
-  runtimeList, localSkills, otherLocalSkills, agentList, archiveList, agentDetail, otherAgentDetail,
+  runtimeList, localSkills, otherLocalSkills, runtimeModels, otherRuntimeModels, agentList, archiveList, agentDetail, otherAgentDetail,
   skillList, skillDetail, otherSkillDetail, agentSkills, otherAgentSkills,
   mcpList, agentMCP, privateMCP, workKeys.skills(otherWs), workKeys.agent(otherWs, id), workKeys.pins(ws),
 ];
@@ -39,7 +41,7 @@ beforeEach(() => {
 afterEach(() => client.clear());
 
 test.each<[string, QueryKey[], QueryKey[]]>([
-  ["runtime:changed", [runtimeList, localSkills], [runtimeList, localSkills, otherLocalSkills]],
+  ["runtime:changed", [runtimeList, localSkills, runtimeModels], [runtimeList, localSkills, otherLocalSkills, runtimeModels, otherRuntimeModels]],
   ["agent:changed", [agentList, archiveList, agentDetail], [agentList, archiveList, agentDetail, otherAgentDetail]],
   ["skill:changed", [skillList, skillDetail, agentSkills, otherAgentSkills],
     [skillList, skillDetail, otherSkillDetail, agentSkills, otherAgentSkills]],
