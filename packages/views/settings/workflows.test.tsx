@@ -1,14 +1,27 @@
-import { AgentListSchema, StatusListSchema, WorkflowSchema, workKeys } from "@baton/core";
+import { AgentListSchema, SquadListSchema, StatusListSchema, WorkflowSchema, workKeys } from "@baton/core";
 import { useState } from "react";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { expect, test } from "vitest";
 import { format, t } from "../i18n";
+import { formatSquads, tSquads } from "../i18n/zh-squads";
 import { activeAgent, archivedAgent, click, fill, workspace } from "../test-support";
 import { failure, library, mountSettings, status, step, wireSteps, workflow, type WireStep } from "./settings-test-support";
 import { WorkflowEditor } from "./workflow-editor";
 import { WorkflowsPage } from "./workflows-page";
 
 const alice = { user_id: "alice", name: "Alice", email: "alice@example.test", role: "member" };
+const squadTime = "2026-11-27T00:00:00Z";
+const activeSquad = {
+  id: "active-squad", workspace_id: workspace.id, name: "Review Squad", description: "", instructions: "",
+  mode: "direct_handoff", leader_agent_id: activeAgent.id,
+  members: [{ member_type: "agent", member_id: activeAgent.id, role: "Lead", position: 0, is_leader: true, created_at: squadTime }],
+  created_by: "alice", archived_at: null as string | null, created_at: squadTime, updated_at: squadTime,
+};
+const archivedSquad = { ...activeSquad, id: "archived-squad", name: "Retired Squad", archived_at: squadTime };
+const inactiveLeaderSquad = {
+  ...activeSquad, id: "inactive-leader-squad", name: "Stale Squad", leader_agent_id: archivedAgent.id,
+  members: [{ member_type: "agent", member_id: archivedAgent.id, role: "Lead", position: 0, is_leader: true, created_at: squadTime }],
+};
 
 const full = ["backlog", "todo", "doing", "review", "blocked", "done", "cancelled"].map((key, i) => step(key, i));
 const wd = workflow(full);
@@ -20,6 +33,7 @@ function edit(steps = full, save: (body: unknown) => Response = () => Response.j
     if (path === "/api/statuses") return Response.json({ statuses: library });
     if (path === "/api/members") return Response.json({ members: [alice] });
     if (path === "/api/agents") return Response.json({ agents: [activeAgent, archivedAgent] });
+    if (path === "/api/squads") return Response.json({ squads: [activeSquad, archivedSquad, inactiveLeaderSquad] });
     return method === "GET" ? Response.json(workflow(steps)) : save(body);
   });
 }
@@ -124,6 +138,7 @@ test.each(["member", "agent", "squad", "future_handler"])("a stored %s handler i
   await screen.findByRole("group", { name: "Doing" });
   if (type === "member") expect(row("Doing").getByRole("option", { name: t("workflowFormerMember") })).toBeTruthy();
   else if (type === "agent") expect(row("Doing").getByRole("option", { name: t("issueAgentUnavailable") })).toHaveProperty("disabled", true);
+  else if (type === "squad") expect(row("Doing").getByRole("option", { name: tSquads("squadUnavailable") })).toHaveProperty("disabled", true);
   else expect(row("Doing").queryByLabelText(t("workflowHandoff"))).toBeNull();
   click(t("save"));
   await waitFor(() => expect(writes).toEqual([{ method: "PUT", path: "/api/workflows/flow",
@@ -158,6 +173,8 @@ test("creates a workflow with required steps and navigates after the response", 
   let finish!: (response: Response) => void;
   const { navigation, writes } = mountSettings(<WorkflowEditor />, (path, method) => {
     if (path === "/api/statuses") return Response.json({ statuses: library });
+    if (path === "/api/agents") return Response.json({ agents: [] });
+    if (path === "/api/squads") return Response.json({ squads: [] });
     if (method === "GET") return Response.json({ members: [{ user_id: "alice", name: "Alice", email: "alice@example.test", role: "member" }] });
     return new Promise<Response>(resolve => { finish = resolve; });
   }, "admin");
@@ -203,6 +220,7 @@ test("members see named and former handlers with no write controls", async () =>
   }));
   const { fetch } = mountSettings(<WorkflowEditor id="flow" />, path => {
     if (path === "/api/agents") return Response.json({ agents: [] });
+    if (path === "/api/squads") return Response.json({ squads: [] });
     if (path === "/api/statuses") return Response.json({ statuses: library });
     if (path === "/api/members") return Response.json({ members: [alice] });
     return Response.json(workflow(steps));
@@ -344,6 +362,8 @@ test("the editor waits for a fresh workflow before initializing the draft", asyn
   const { client } = mountSettings(<OpenEditor />, path => {
     if (path === "/api/statuses") return Response.json({ statuses: library });
     if (path === "/api/members") return Response.json({ members: [] });
+    if (path === "/api/agents") return Response.json({ agents: [] });
+    if (path === "/api/squads") return Response.json({ squads: [] });
     return new Promise<Response>(resolve => { finish = resolve; });
   });
   client.setQueryData(workKeys.workflow(workspace.id, "flow"), WorkflowSchema.parse(wd));
@@ -521,6 +541,7 @@ test.each(["member", "owner"] as const)("workflow details after a member lookup 
     ? { ...item, handler: { type: "member", id: "alice" } } : item);
   mountSettings(<WorkflowEditor id="flow" />, path => {
     if (path === "/api/agents") return Response.json({ agents: [] });
+    if (path === "/api/squads") return Response.json({ squads: [] });
     if (path === "/api/statuses") return Response.json({ statuses: library });
     if (path === "/api/members") {
       return ++memberReads === 1 ? failure("request_failed", 503) : Response.json({ members: [alice] });
@@ -553,6 +574,8 @@ test("a read-only workflow keeps known member names after a background lookup fa
     ? { ...item, handler: { type: "member", id: "alice" } } : item);
   const { client } = mountSettings(<WorkflowEditor id="flow" />, path => {
     if (path === "/api/statuses") return Response.json({ statuses: library });
+    if (path === "/api/agents") return Response.json({ agents: [] });
+    if (path === "/api/squads") return Response.json({ squads: [] });
     if (path === "/api/members") return fail ? failure("request_failed", 503) : Response.json({ members: [alice] });
     return Response.json(workflow(steps));
   }, "member");
@@ -611,6 +634,7 @@ test("workflow agent lookup failure can be retried and leaves ordinary edits ava
     if (path === "/api/statuses") return Response.json({ statuses: library });
     if (path === "/api/members") return Response.json({ members: [alice] });
     if (path === "/api/agents") return fail ? failure("network", 503) : Response.json({ agents: [activeAgent] });
+    if (path === "/api/squads") return Response.json({ squads: [] });
     return Response.json(method === "GET" ? wd : { ...wd, name: "Updated workflow" });
   });
   await screen.findByText(t("errorNetwork"));
@@ -620,4 +644,74 @@ test("workflow agent lookup failure can be retried and leaves ordinary edits ava
   await row("Review").findByRole("option", { name: activeAgent.name });
   click(t("save"));
   await waitFor(() => expect(writes[0]?.body).toMatchObject({ name: "Updated workflow" }));
+});
+
+test("workflow editor unlocks squad handlers on non-terminal steps including in_review and displays archived squads gracefully", async () => {
+  const withInReview = [
+    ...library,
+    status("in_review", "In Review", "started", 3, true),
+  ];
+  const steps: WireStep[] = [
+    step("backlog", 0),
+    step("todo", 1),
+    { ...step("doing", 2, { type: "squad", id: archivedSquad.id }), instructions: "Historical squad step" },
+    step("in_review", 3),
+    step("done", 4),
+    step("cancelled", 5),
+  ];
+  const { writes } = mountSettings(<WorkflowEditor id="flow" />, (path, method) => {
+    if (path === "/api/statuses") return Response.json({ statuses: withInReview });
+    if (path === "/api/members") return Response.json({ members: [alice] });
+    if (path === "/api/agents") return Response.json({ agents: [activeAgent, archivedAgent] });
+    if (path === "/api/squads") return Response.json({ squads: [activeSquad, archivedSquad, inactiveLeaderSquad] });
+    return Response.json(method === "GET" ? workflow(steps) : workflow(steps));
+  });
+
+  await screen.findByRole("group", { name: t("statusInReview") });
+  const archivedLabel = formatSquads("squadArchivedName", { name: archivedSquad.name });
+  const doingArchived = await row("Doing").findByRole("option", { name: archivedLabel });
+  expect(doingArchived).toHaveProperty("disabled", true);
+  expect(doingArchived).toHaveProperty("selected", true);
+
+  const reviewPicker = row(t("statusInReview")).getByLabelText(t("workflowHandoff"));
+  const activeSquadLabel = formatSquads("squadOptionLabel", { name: activeSquad.name });
+  expect(within(reviewPicker).getByRole("group", { name: tSquads("actorSquads") })).toBeTruthy();
+  expect(within(reviewPicker).getByRole("option", { name: activeSquadLabel })).toBeTruthy();
+  expect(within(reviewPicker).queryByRole("option", { name: archivedLabel })).toBeNull();
+  expect(within(reviewPicker).queryByRole("option", {
+    name: formatSquads("squadOptionLabel", { name: inactiveLeaderSquad.name }),
+  })).toBeNull();
+
+  fireEvent.change(reviewPicker, { target: { value: `squad:${activeSquad.id}` } });
+  fireEvent.change(row(t("statusInReview")).getByLabelText(t("workflowInstructions")), {
+    target: { value: "Review PR carefully" },
+  });
+  click(t("save"));
+
+  const expected = steps.map(item => item.status_key === "in_review"
+    ? { ...item, handler: { type: "squad", id: activeSquad.id }, instructions: "Review PR carefully" }
+    : item);
+  await waitFor(() => expect(writes).toEqual([{
+    method: "PUT",
+    path: "/api/workflows/flow",
+    body: { name: wd.name, description: "", steps: wireSteps(expected) },
+  }]));
+});
+
+test("archiving a newly selected squad workflow handler blocks saving until changed", async () => {
+  const { client, writes } = edit();
+  const review = await screen.findByRole("group", { name: "Review" });
+  const picker = within(review).getByRole("combobox", { name: t("workflowHandoff") });
+  await within(picker).findByRole("option", { name: formatSquads("squadOptionLabel", { name: activeSquad.name }) });
+  fireEvent.change(picker, { target: { value: `squad:${activeSquad.id}` } });
+  await act(async () => {
+    client.setQueryData(workKeys.squads(workspace.id, true),
+      SquadListSchema.parse({ squads: [{ ...activeSquad, archived_at: squadTime }] }));
+  });
+  expect(await row("Review").findByText(tSquads("workflowArchivedNewSquadHandler"))).toBeTruthy();
+  expect(screen.getByRole("button", { name: t("save") })).toHaveProperty("disabled", true);
+  expect(writes).toEqual([]);
+  fireEvent.change(picker, { target: { value: "" } });
+  click(t("save"));
+  await waitFor(() => expect(writes).toHaveLength(1));
 });

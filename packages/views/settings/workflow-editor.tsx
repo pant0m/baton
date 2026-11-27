@@ -3,12 +3,12 @@
 import {
   ApiError, effectiveNext, fixedWorkflowStep, membersQueryOptions, normalizeSteps, paths, requiredWorkflowStatusKeys,
   statusesQueryOptions, useCreateWorkflowMutation, useUpdateWorkflowMutation, validateWorkflowDraft, workflowQueryOptions,
-  type Agent, type Member, type Status, type UpdateWorkflowInput, type Workflow, type WorkflowDraftError, type WorkflowStepInput,
+  type Agent, type Member, type Squad, type Status, type UpdateWorkflowInput, type Workflow, type WorkflowDraftError, type WorkflowStepInput,
 } from "@baton/core";
 import { Badge, Button, Callout, Checkbox, Field, Input, SortableList, Textarea } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import { useWorkspaceAgents } from "../agents/actor-options";
+import { useWorkspaceAgents, useWorkspaceSquads } from "../agents/actor-options";
 import { format, t } from "../i18n";
 import { useWorkspace } from "../layout/workspace-guard";
 import { useApi } from "../platform/api-context";
@@ -54,13 +54,16 @@ function WorkflowEditorContent({ id }: { id?: string }) {
   const members = useQuery({ ...membersQueryOptions(api, workspace.id), enabled: needsMembers });
   const agentQuery = useWorkspaceAgents(needsMembers);
   const agents = agentQuery.data?.agents;
+  const squadQuery = useWorkspaceSquads(needsMembers);
+  const squads = squadQuery.data?.squads;
   const library = new Map(statuses.data?.statuses.map(status => [status.key, status]));
   const memberNamesUnavailable = !canWrite && needsMembers && members.isError;
   const ready = canRead && statuses.data && (id === undefined || flow) &&
     (!needsMembers || members.data || memberNamesUnavailable);
   const queries = [statuses, ...(id === undefined ? [] : [workflow]),
     ...(needsMembers && !memberNamesUnavailable ? [members] : []),
-    ...(needsMembers && agentQuery.isError ? [agentQuery] : [])];
+    ...(needsMembers && agentQuery.isError ? [agentQuery] : []),
+    ...(needsMembers && squadQuery.isError ? [squadQuery] : [])];
 
   return (
     <section className="mx-auto grid max-w-5xl gap-6">
@@ -74,7 +77,7 @@ function WorkflowEditorContent({ id }: { id?: string }) {
       {canRead ? <LoadFeedback queries={queries} pending={!workflowReady} /> :
         <Callout tone="warning" role="alert">{t("errorForbidden")}</Callout>}
       {ready && (canWrite ?
-        <WorkflowForm workflow={flow} library={library} members={members.data?.members ?? []} membersTruncated={members.data?.truncated} agents={agents}
+        <WorkflowForm workflow={flow} library={library} members={members.data?.members ?? []} membersTruncated={members.data?.truncated} agents={agents} squads={squads}
           refetchWorkflow={workflow.refetch} refreshingWorkflow={workflow.isFetching} /> :
         flow && <>
           {memberNamesUnavailable && <div className="flex flex-wrap items-center gap-2 text-caption text-muted">
@@ -83,18 +86,19 @@ function WorkflowEditorContent({ id }: { id?: string }) {
               {t("retry")}
             </Button>
           </div>}
-          <ReadonlyWorkflow workflow={flow} library={library} members={members.data?.members ?? []} membersTruncated={members.data?.truncated} agents={agents} />
+          <ReadonlyWorkflow workflow={flow} library={library} members={members.data?.members ?? []} membersTruncated={members.data?.truncated} agents={agents} squads={squads} />
         </>)}
     </section>
   );
 }
 
-function ReadonlyWorkflow({ workflow, library, members, membersTruncated, agents }: {
+function ReadonlyWorkflow({ workflow, library, members, membersTruncated, agents, squads }: {
   workflow: Workflow;
   library: ReadonlyMap<string, Status>;
   members: readonly Member[];
   membersTruncated?: boolean;
   agents?: readonly Agent[];
+  squads?: readonly Squad[];
 }) {
   const statusName = (key: string) => statusLabel(library.get(key) ?? key);
   return (
@@ -113,7 +117,7 @@ function ReadonlyWorkflow({ workflow, library, members, membersTruncated, agents
             {[...workflow.steps].sort((a, b) => a.position - b.position).map(step => (
               <li className="grid gap-2 py-3" key={step.statusKey}>
                 <h3 className="font-medium">{statusName(step.statusKey)}</h3>
-                <HandlerText label={handlerLabel(step.handler, members, membersTruncated, agents)} instructions={step.instructions} />
+                <HandlerText label={handlerLabel(step.handler, members, membersTruncated, agents, squads)} instructions={step.instructions} />
                 <dl className="grid gap-1 text-caption">
                   <div className="flex flex-wrap gap-2">
                     <dt className="text-muted">{t("workflowNext")}</dt>
@@ -184,12 +188,13 @@ function workflowErrors(cause: unknown, steps: readonly WorkflowStepInput[], mem
   return matching.length === 1 ? [{ ...error, statusKey: matching[0]?.statusKey }] : [listError];
 }
 
-function WorkflowForm({ workflow, library, members, membersTruncated, agents, refetchWorkflow, refreshingWorkflow }: {
+function WorkflowForm({ workflow, library, members, membersTruncated, agents, squads, refetchWorkflow, refreshingWorkflow }: {
   workflow?: Workflow;
   library: ReadonlyMap<string, Status>;
   members: readonly Member[];
   membersTruncated?: boolean;
   agents?: readonly Agent[];
+  squads?: readonly Squad[];
   refetchWorkflow: () => Promise<unknown>;
   refreshingWorkflow: boolean;
 }) {
@@ -213,7 +218,7 @@ function WorkflowForm({ workflow, library, members, membersTruncated, agents, re
   const categories = Object.fromEntries([...library].map(([key, status]) => [key, status.category]));
   const ordered = normalizeSteps(draft, categories);
   const persistedHandlers = new Map(workflow?.steps.map(step => [step.statusKey, step.handler]));
-  const invalidHandler = (step: Pick<Step, "statusKey"> & { handler?: Step["handler"] }) => archivedNewHandler(step, persistedHandlers.get(step.statusKey), agents);
+  const invalidHandler = (step: Pick<Step, "statusKey"> & { handler?: Step["handler"] }) => archivedNewHandler(step, persistedHandlers.get(step.statusKey), agents, squads);
   const selected = new Set(ordered.map(step => step.statusKey));
   const defaultSteps = ordered.map(step => ({ statusKey: step.statusKey, nextStatusKey: null }));
   const statusName = (key: string) => statusLabel(library.get(key) ?? key);
@@ -312,7 +317,7 @@ function WorkflowForm({ workflow, library, members, membersTruncated, agents, re
                       const next = effectiveNext(defaultSteps, step.statusKey, categories);
                       return (
                         <fieldset disabled={pending} className="min-w-0">
-                          <WorkflowStepFields step={step} persistedHandler={persistedHandlers.get(step.statusKey)} name={label} fixed={fixedWorkflowStep(step.statusKey)} members={members} membersTruncated={membersTruncated} agents={agents}
+                          <WorkflowStepFields step={step} persistedHandler={persistedHandlers.get(step.statusKey)} name={label} fixed={fixedWorkflowStep(step.statusKey)} members={members} membersTruncated={membersTruncated} agents={agents} squads={squads}
                             targets={targets.filter(option => option.value !== step.statusKey)} statusName={statusName}
                             defaultNextLabel={next ? format(t("workflowDefaultNext"), { name: statusName(next) }) :
                               t("workflowDefaultNoNext")}

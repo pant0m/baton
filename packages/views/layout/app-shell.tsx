@@ -5,11 +5,33 @@ import { Button, Callout } from "@baton/ui";
 import { useRef, type ReactNode } from "react";
 import { errorMessage } from "../error-message";
 import { t } from "../i18n";
+import { tSquads } from "../i18n/zh-squads";
 import { NavigationLink } from "../platform/navigation";
 import { useRealtimeDisconnected } from "../platform/realtime";
 import { useAuth } from "./auth-guard";
 import { Pins } from "./pins";
 import { useWorkspace } from "./workspace-guard";
+
+function SquadsIcon() {
+  return (
+    <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75"
+      strokeLinecap="round" strokeLinejoin="round" className="size-4 shrink-0">
+      <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+      <circle cx="9" cy="7" r="4" />
+      <path d="M22 21v-2a4 4 0 0 0-3-3.87" />
+      <path d="M16 3.13a4 4 0 0 1 0 7.75" />
+    </svg>
+  );
+}
+
+function ChatsIcon() {
+  return (
+    <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75"
+      strokeLinecap="round" strokeLinejoin="round" className="size-4 shrink-0">
+      <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+    </svg>
+  );
+}
 
 export function AppShell({ children }: { children: ReactNode }) {
   const { me, logout } = useAuth();
@@ -26,6 +48,18 @@ export function AppShell({ children }: { children: ReactNode }) {
           <div className="mb-2"><NavigationLink href={paths.issues(workspace.slug)}>{t("issues")}</NavigationLink></div>
           <div className="mb-2"><NavigationLink href={paths.projects(workspace.slug)}>{t("projects")}</NavigationLink></div>
           <div className="mb-2"><NavigationLink href={paths.agents(workspace.slug)}>{t("agents")}</NavigationLink></div>
+          <div className="mb-2">
+            <NavigationLink href={paths.squads(workspace.slug)} className="inline-flex items-center gap-1.5">
+              <SquadsIcon />
+              <span>{tSquads("navSquads")}</span>
+            </NavigationLink>
+          </div>
+          <div className="mb-2">
+            <NavigationLink href={paths.chats(workspace.slug)} className="inline-flex items-center gap-1.5">
+              <ChatsIcon />
+              <span>{tSquads("navChats")}</span>
+            </NavigationLink>
+          </div>
           <div className="mb-2"><NavigationLink href={paths.skills(workspace.slug)}>{t("skills")}</NavigationLink></div>
           <div className="mb-5"><NavigationLink href={paths.runtimes(workspace.slug)}>{t("runtimes")}</NavigationLink></div>
           <Pins key={workspace.id} followingLink={statusesLink} />
