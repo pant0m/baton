@@ -50,9 +50,10 @@ export function NewChatDialog({ initialAgentId, onClose }: { initialAgentId?: st
   const [title, setTitle] = useState("");
   const [validationError, setValidationError] = useState<string>();
 
+  // Never swap a preselected agent for another one: a just-created agent can be missing from a stale list.
   const resolvedAgentId = activeAgents.some(agent => agent.id === selectedAgentId)
     ? selectedAgentId
-    : (activeAgents[0]?.id ?? "");
+    : selectedAgentId && selectedAgentId === initialAgentId ? "" : (activeAgents[0]?.id ?? "");
   const selectedAgent = activeAgents.find(agent => agent.id === resolvedAgentId);
   const selectedExecutor = describeChatExecutor(selectedAgent, runtimes, members, executorContext);
 

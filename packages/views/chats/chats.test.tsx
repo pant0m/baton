@@ -21,6 +21,7 @@ import { activeAgent, archivedAgent, click, fill, me, setup, workspace } from ".
 import { ChatDetailPage } from "./chat-detail-page";
 import { reconstructChatStream } from "./chat-stream-turn";
 import { ChatsPage, ChatsWorkbench } from "./chats-page";
+import { NewChatDialog } from "./new-chat-dialog";
 
 afterEach(() => {
   vi.useRealTimers();
@@ -1132,4 +1133,24 @@ test("only the in-progress turn shows elapsed time; past turns offer their time 
   // The other past turn stays copyable; the live turn has no copy button.
   expect(screen.getAllByRole("button", { name: tChats("chatCopyMessage") })).toHaveLength(1);
   expect(within(elapsed.closest("article")!).queryByRole("button", { name: tChats("chatCopyMessage") })).toBeNull();
+});
+
+test("a preselected agent missing from a stale agent list is not swapped for another agent", async () => {
+  const fresh = { ...boundAgent, id: "agent-new", name: "Fresh Bot" };
+  let agents = [boundAgent];
+  const { writes, client } = mountSettings(<NewChatDialog initialAgentId={fresh.id} onClose={() => {}} />, path => {
+    if (path === "/api/agents") return Response.json({ agents });
+    if (path === "/api/runtimes") return Response.json({ runtimes: [runtimeMac] });
+    if (path === "/api/members") return Response.json({ members: memberList });
+    return failure("unexpected", 500);
+  });
+  const dialog = await screen.findByRole("dialog");
+  const stale = await within(dialog).findByRole("radio", { name: /Coder Bot/u });
+  expect(stale).toHaveProperty("checked", false);
+  click(tChats("chatCreateSubmit"));
+  expect(writes).toEqual([]);
+
+  agents = [boundAgent, fresh];
+  await act(async () => { await client.invalidateQueries(); });
+  expect(await within(dialog).findByRole("radio", { name: /Fresh Bot/u })).toHaveProperty("checked", true);
 });
