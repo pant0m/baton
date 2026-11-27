@@ -4,7 +4,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { useState } from "react";
 import { expect, test } from "vitest";
 import { format, t } from "../i18n";
-import { click, fill } from "../test-support";
+import { activeAgent, archivedAgent, click, fill } from "../test-support";
 import { IssueBoard, IssuesPage } from "./issues-page";
 import { failure, issue, membersWithoutHandler, mountIssues, project } from "./issue-test-support";
 
@@ -416,4 +416,17 @@ test("workspace and fixed project boards retain separate search filters across n
   expect(search()).toHaveProperty("value", "Workspace draft");
   click("Switch board");
   expect(search()).toHaveProperty("value", "Project draft");
+});
+
+test("board cards name active and archived agents and use a neutral fallback for unknown IDs", async () => {
+  mountIssues(<IssuesPage />, {
+    issues: [activeAgent.id, archivedAgent.id, "missing-agent"].map((id, index) =>
+      issue(index + 1, "todo", { assignee: { type: "agent", id } })),
+    respond: url => url.pathname === "/api/agents" ? Response.json({ agents: [activeAgent, archivedAgent] }) : undefined,
+  });
+  await screen.findByRole("link", { name: "Task 1" });
+  const column = within(todo());
+  expect(await column.findByText(activeAgent.name)).toBeTruthy();
+  expect(column.getByText(format(t("agentArchivedName"), { name: archivedAgent.name }))).toBeTruthy();
+  expect(column.getByText(t("issueAgentUnavailable"))).toBeTruthy();
 });

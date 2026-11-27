@@ -1,4 +1,4 @@
-import { issueChildrenQueryOptions, paths, useCreateIssueMutation, type IssueDetail, type Member, type Status } from "@baton/core";
+import { issueChildrenQueryOptions, paths, useCreateIssueMutation, type Agent, type IssueDetail, type Member, type Status } from "@baton/core";
 import { Button, Field, Input } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useId, useState } from "react";
@@ -11,11 +11,12 @@ import { LoadFeedback } from "../settings/settings-controls";
 import { statusLabel } from "../status-label";
 import { actorLabel } from "./issue-display";
 
-export function SubIssues({ issue, statuses, members, membersTruncated }: {
+export function SubIssues({ issue, statuses, members, membersTruncated, agents }: {
   issue: IssueDetail;
   statuses: readonly Status[];
   members: readonly Member[];
   membersTruncated?: boolean;
+  agents?: readonly Agent[];
 }) {
   const api = useApi();
   const { id, slug } = useWorkspace();
@@ -48,7 +49,7 @@ export function SubIssues({ issue, statuses, members, membersTruncated }: {
           <span className="wrap-anywhere">{child.title}</span>
         </NavigationLink>
         <span className="text-caption text-muted">
-          {statusLabel(statuses.find(status => status.key === child.statusKey) ?? child.statusKey)} · {actorLabel(child.assignee, members, membersTruncated)}
+          {statusLabel(statuses.find(status => status.key === child.statusKey) ?? child.statusKey)} · {actorLabel(child.assignee, members, membersTruncated, agents)}
         </span>
       </li>)}
     </ul> : <p className="text-muted">{t("issueChildrenEmpty")}</p>)}

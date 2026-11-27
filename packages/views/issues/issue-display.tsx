@@ -1,12 +1,17 @@
-import type { Actor, Member } from "@baton/core";
+import type { Actor, Agent, Member } from "@baton/core";
 import { t } from "../i18n";
-import { memberName } from "./issue-card";
+import { agentName } from "../agents/actor-options";
 
-export function actorLabel(actor: Actor | null, members: readonly Member[] | undefined, truncated = false) {
+export function memberName(id: string, members: readonly Member[] | undefined, truncated = false) {
+  if (!members) return t("issueMemberUnavailable");
+  return members.find(member => member.userId === id)?.name ?? t(truncated ? "issueMemberUnavailable" : "issueFormerMember");
+}
+
+export function actorLabel(actor: Actor | null, members: readonly Member[] | undefined, truncated = false, agents?: readonly Agent[]) {
   if (!actor) return t("issueUnassigned");
   if (actor.type === "member") return memberName(actor.id, members, truncated);
-  return t(actor.type === "agent" ? "workflowAgentHandler" :
-    actor.type === "squad" ? "workflowSquadHandler" : "workflowUnknownHandler");
+  if (actor.type === "agent") return agentName(actor.id, agents);
+  return t(actor.type === "squad" ? "workflowSquadHandler" : "workflowUnknownHandler");
 }
 
 export function IssueTime({ value }: { value: string }) {

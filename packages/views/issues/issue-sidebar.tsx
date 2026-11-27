@@ -1,10 +1,11 @@
 import {
   ApiError, applicableSteps, handoffTarget, issueQueryOptions, projectQueryOptions, workflowsQueryOptions,
-  type IssueDetail, type Member, type ProjectListItem, type Status, type UpdateIssueInput,
+  type Agent, type IssueDetail, type Member, type ProjectListItem, type Status, type UpdateIssueInput,
 } from "@baton/core";
 import { Button, Field, Input, Select } from "@baton/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { ActorOptions, actorOption, selectableActor } from "../agents/actor-options";
 import { errorMessage } from "../error-message";
 import { t } from "../i18n";
 import { useWorkspace } from "../layout/workspace-guard";
@@ -14,8 +15,7 @@ import { LoadFeedback } from "../settings/settings-controls";
 import { statusLabel } from "../status-label";
 import { AttachmentList } from "./attachment-list";
 import { HandoffConfirm } from "./handoff-confirm";
-import { memberName } from "./issue-card";
-import { actorLabel } from "./issue-display";
+import { actorLabel, memberName } from "./issue-display";
 
 type Save = (input: UpdateIssueInput | ((current: IssueDetail) => UpdateIssueInput)) => Promise<unknown>;
 
@@ -231,10 +231,11 @@ function DateField({ name, issue, save }: { name: DateName; issue: IssueDetail; 
   </Field>;
 }
 
-export function IssueSidebar({ issue, statuses, members, projects, membersReady, membersTruncated, projectsReady, lookupFeedback, apiBase, save }: {
+export function IssueSidebar({ issue, statuses, members, agents, projects, membersReady, membersTruncated, projectsReady, lookupFeedback, apiBase, save }: {
   issue: IssueDetail;
   statuses: readonly Status[];
   members: readonly Member[];
+  agents?: readonly Agent[];
   projects: readonly ProjectListItem[];
   membersReady: boolean;
   membersTruncated?: boolean;
@@ -245,8 +246,10 @@ export function IssueSidebar({ issue, statuses, members, projects, membersReady,
 }) {
   const heading = useId();
   const [projectPending, setProjectPending] = useState(false);
-  const assignee = issue.assignee ? `${issue.assignee.type}:${issue.assignee.id}` : "";
-  const knownAssignee = issue.assignee?.type === "member" && members.some(member => member.userId === issue.assignee?.id);
+  const assignee = actorOption(issue.assignee);
+  const selectableAssignee = issue.assignee?.type === "agent"
+    ? agents?.some(agent => agent.id === issue.assignee?.id && agent.archivedAt === null)
+    : issue.assignee?.type === "member" && members.some(member => member.userId === issue.assignee?.id);
   return <aside aria-labelledby={heading} className="grid min-w-0 content-start gap-4 border-t border-divider pt-5">
     <h2 id={heading} className="text-heading font-semibold">{t("issueFields")}</h2>
     {lookupFeedback}
@@ -259,11 +262,13 @@ export function IssueSidebar({ issue, statuses, members, projects, membersReady,
       {issue.priority === "unknown" && <option value="unknown" disabled>{projectPriorityLabel("unknown")}</option>}
       {Object.entries(projectPriorities).map(([value, label]) => <option value={value} key={value}>{t(label)}</option>)}
     </SelectField>
-    <SelectField label={t("issueAssignee")} value={assignee} disabled={!membersReady}
-      onChange={value => save({ assignee: value ? { type: "member", id: value.slice("member:".length) } : null })}>
+    <SelectField label={t("issueAssignee")} value={assignee} disabled={!membersReady && !agents}
+      onChange={value => save({ assignee: selectableActor(value) })}>
       <option value="">{t("issueUnassigned")}</option>
-      {issue.assignee && !knownAssignee && <option value={assignee} disabled>{actorLabel(issue.assignee, membersReady ? members : undefined, membersTruncated)}</option>}
-      {members.map(member => <option key={member.userId} value={`member:${member.userId}`}>{member.name}</option>)}
+      {issue.assignee && !selectableAssignee && <option value={assignee} disabled>
+        {actorLabel(issue.assignee, membersReady ? members : undefined, membersTruncated, agents)}
+      </option>}
+      <ActorOptions members={members} agents={agents} />
     </SelectField>
     <SelectField label={t("projects")} value={issue.projectId ?? ""} disabled={!projectsReady}
       onChange={async value => {

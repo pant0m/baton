@@ -3,7 +3,7 @@ import { useState } from "react";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { expect, test } from "vitest";
 import { format, t } from "../i18n";
-import { click, fill, workspace } from "../test-support";
+import { activeAgent, archivedAgent, click, fill, workspace } from "../test-support";
 import { failure, library, mountSettings, status, step, wireSteps, workflow, type WireStep } from "./settings-test-support";
 import { WorkflowEditor } from "./workflow-editor";
 import { WorkflowsPage } from "./workflows-page";
@@ -19,6 +19,7 @@ function edit(steps = full, save: (body: unknown) => Response = () => Response.j
   return mountSettings(<WorkflowEditor id="flow" />, (path, method, body) => {
     if (path === "/api/statuses") return Response.json({ statuses: library });
     if (path === "/api/members") return Response.json({ members: [alice] });
+    if (path === "/api/agents") return Response.json({ agents: [activeAgent, archivedAgent] });
     return method === "GET" ? Response.json(workflow(steps)) : save(body);
   });
 }
@@ -122,6 +123,7 @@ test.each(["member", "agent", "squad", "future_handler"])("a stored %s handler i
   const { writes } = edit(steps);
   await screen.findByRole("group", { name: "Doing" });
   if (type === "member") expect(row("Doing").getByRole("option", { name: t("workflowFormerMember") })).toBeTruthy();
+  else if (type === "agent") expect(row("Doing").getByRole("option", { name: t("issueAgentUnavailable") })).toHaveProperty("disabled", true);
   else expect(row("Doing").queryByLabelText(t("workflowHandoff"))).toBeNull();
   click(t("save"));
   await waitFor(() => expect(writes).toEqual([{ method: "PUT", path: "/api/workflows/flow",
@@ -166,7 +168,7 @@ test("creates a workflow with required steps and navigates after the response", 
     expect(screen.getByRole("checkbox", { name })).toHaveProperty("disabled", true);
   }
   fill(t("workflowName"), wd.name + "\t");
-  fireEvent.change(row(t("statusTodo")).getByLabelText(t("workflowHandoff")), { target: { value: "alice" } });
+  fireEvent.change(row(t("statusTodo")).getByLabelText(t("workflowHandoff")), { target: { value: "member:alice" } });
   fireEvent.change(row(t("statusTodo")).getByLabelText(t("workflowInstructions")), { target: { value: "Handle this" } });
   click(t("save"));
   const steps: WireStep[] = [step("todo", 0, { type: "member", id: "alice" }), step("done", 1), step("cancelled", 2)];
@@ -559,4 +561,26 @@ test("a read-only workflow keeps known member names after a background lookup fa
   await screen.findByText(t("workflowMemberNamesUnavailable"));
   expect(screen.getByText("Alice")).toBeTruthy();
   expect(screen.queryByText(t("workflowFormerMember"))).toBeNull();
+});
+
+test("workflow steps preserve the selected archived agent and offer only active agents for new handoffs", async () => {
+  const steps = full.map(item => item.status_key === "doing" ? { ...item,
+    handler: { type: "agent", id: archivedAgent.id }, instructions: "Keep this",
+  } : item);
+  const { writes } = edit(steps);
+  const archivedLabel = format(t("agentArchivedName"), { name: archivedAgent.name });
+  await screen.findByRole("group", { name: "Doing" });
+  const archived = await row("Doing").findByRole("option", { name: archivedLabel });
+  expect(archived).toHaveProperty("disabled", true);
+  expect(archived).toHaveProperty("selected", true);
+  expect(row("Review").queryByRole("option", { name: archivedLabel })).toBeNull();
+  const reviewPicker = row("Review").getByLabelText(t("workflowHandoff"));
+  expect(within(reviewPicker).getByRole("group", { name: t("actorMembers") })).toBeTruthy();
+  expect(within(reviewPicker).getByRole("group", { name: t("agents") })).toBeTruthy();
+  fireEvent.change(reviewPicker, { target: { value: `agent:${activeAgent.id}` } });
+  click(t("save"));
+  await waitFor(() => expect(writes).toEqual([{ method: "PUT", path: "/api/workflows/flow",
+    body: { name: wd.name, description: "", steps: wireSteps(steps.map(item => item.status_key === "review" ?
+      { ...item, handler: { type: "agent", id: activeAgent.id } } : item)) },
+  }]));
 });

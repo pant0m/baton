@@ -1,7 +1,7 @@
 "use client";
 
 import {
-  agentQueryOptions, paths, runtimesQueryOptions, useArchiveAgentMutation, useRestoreAgentMutation,
+  agentQueryOptions, paths, useArchiveAgentMutation, useRestoreAgentMutation,
   type Agent, type Runtime,
 } from "@baton/core";
 import { Badge, Button, ConfirmDialog } from "@baton/ui";
@@ -13,7 +13,7 @@ import { useWorkspace } from "../layout/workspace-guard";
 import { AgentMCPPanel } from "../mcp/agent-mcp-panel";
 import { useApi } from "../platform/api-context";
 import { NavigationLink } from "../platform/navigation";
-import { RuntimeTimestamp } from "../runtimes/runtime-display";
+import { RuntimeTimestamp, useRuntimes } from "../runtimes/runtime-display";
 import { LoadFeedback } from "../settings/settings-controls";
 import { AgentRuntime, canManageAgents, thinkingLabel } from "./agent-display";
 import { AgentForm } from "./agent-form";
@@ -23,7 +23,7 @@ export function AgentDetailPage({ id }: { id: string }) {
   const workspace = useWorkspace();
   const api = useApi();
   const agent = useQuery(agentQueryOptions(api, workspace.id, id));
-  const runtimes = useQuery(runtimesQueryOptions(api, workspace.id));
+  const runtimes = useRuntimes();
 
   return (
     <section className="mx-auto grid max-w-5xl gap-6">

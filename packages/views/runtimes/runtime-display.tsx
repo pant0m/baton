@@ -1,7 +1,17 @@
+import { runtimesQueryOptions } from "@baton/core";
+import { useQuery } from "@tanstack/react-query";
 import { Badge } from "@baton/ui";
 import { t } from "../i18n";
+import { useWorkspace } from "../layout/workspace-guard";
+import { useApi } from "../platform/api-context";
 
 const dateFormat = new Intl.DateTimeFormat("zh-CN", { dateStyle: "medium", timeStyle: "medium" });
+
+export function useRuntimes() {
+  const api = useApi();
+  const { id } = useWorkspace();
+  return useQuery({ ...runtimesQueryOptions(api, id), refetchInterval: 30_000 });
+}
 
 export function runtimeStatusLabel(online: boolean) {
   return t(online ? "runtimeOnline" : "runtimeOffline");

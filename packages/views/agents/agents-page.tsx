@@ -1,6 +1,6 @@
 "use client";
 
-import { agentsQueryOptions, paths, runtimesQueryOptions, type GenerateAgentDraft } from "@baton/core";
+import { agentsQueryOptions, paths, type GenerateAgentDraft } from "@baton/core";
 import { Badge, Button } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useId, useState } from "react";
@@ -8,6 +8,7 @@ import { t } from "../i18n";
 import { useWorkspace } from "../layout/workspace-guard";
 import { useApi } from "../platform/api-context";
 import { NavigationLink, useNavigation } from "../platform/navigation";
+import { useRuntimes } from "../runtimes/runtime-display";
 import { LoadFeedback } from "../settings/settings-controls";
 import { AgentRuntime, canManageAgents } from "./agent-display";
 import { AgentForm } from "./agent-form";
@@ -20,7 +21,7 @@ export function AgentsPage() {
   const api = useApi();
   const { push } = useNavigation();
   const agentsQuery = useQuery(agentsQueryOptions(api, workspace.id, { includeArchived: true }));
-  const runtimesQuery = useQuery(runtimesQueryOptions(api, workspace.id));
+  const runtimesQuery = useRuntimes();
   const [archived, setArchived] = useState(false);
   const [dialog, setDialog] = useState<DialogState>();
   const generationHint = useId();

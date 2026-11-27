@@ -84,6 +84,7 @@ export function mountIssues(children: ReactNode, options: {
       workflows: [workflow("default", options.defaultKeys ?? ["todo", "review", "done", "cancelled"]),
         workflow("custom", ["todo", "done", "cancelled"], options.handoff)],
     });
+    if (path === "/api/agents") return Response.json({ agents: [] });
     if (path === "/api/projects") return Response.json({ projects: [project] });
     if (path === "/api/projects/atlas") return Response.json(project);
     if (path === "/api/members") return Response.json({

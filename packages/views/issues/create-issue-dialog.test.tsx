@@ -1,7 +1,7 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { expect, test } from "vitest";
 import { format, t } from "../i18n";
-import { click, expectFieldError, fill } from "../test-support";
+import { activeAgent, archivedAgent, click, expectFieldError, fill } from "../test-support";
 import { IssueBoard, IssuesPage } from "./issues-page";
 import { failure, issue, membersWithoutHandler, mountIssues, project } from "./issue-test-support";
 
@@ -56,7 +56,7 @@ test("create sends explicit choices and resolved parent, retaining the draft aft
   field(dialog, t("projects"), project.id);
   field(dialog, t("issueStatus"), "done");
   expect(within(dialog).getByText(format(t("issueHandoffCreate"), { member: "Alice" }))).toBeTruthy();
-  field(dialog, t("issueAssignee"), "alice");
+  field(dialog, t("issueAssignee"), "member:alice");
   expect(within(dialog).queryByText(format(t("issueHandoffCreate"), { member: "Alice" }))).toBeNull();
   field(dialog, t("issuePriority"), "urgent");
   fill(t("issueTitle"), "Draft");
@@ -115,4 +115,27 @@ test("create on the fixed project board sends that project and no other unchosen
   expect(writes).toEqual([{ path: "/api/issues", method: "POST", body: {
     title: "Fixed project draft", project_id: project.id,
   } }]);
+});
+
+test("create groups assignees and sends an active agent without offering archived agents", async () => {
+  const { reads, writes } = mountIssues(<IssuesPage />, { respond: (url, method) => {
+    if (url.pathname === "/api/agents") return Response.json({ agents: [activeAgent, archivedAgent] });
+    if (url.pathname === "/api/issues" && method === "POST") return Response.json(issue(1));
+  } });
+  await screen.findByRole("region", { name: t("statusTodo") });
+  const dialog = await open();
+  const picker = within(within(dialog).getByLabelText(t("issueAssignee")));
+  const agents = within(await picker.findByRole("group", { name: t("agents") }));
+  expect(agents.getByRole("option", { name: activeAgent.name })).toBeTruthy();
+  expect(picker.queryByRole("option", { name: new RegExp(archivedAgent.name, "u") })).toBeNull();
+  const members = within(await picker.findByRole("group", { name: t("actorMembers") }));
+  expect(members.getByRole("option", { name: "Alice" })).toBeTruthy();
+
+  field(dialog, t("issueAssignee"), `agent:${activeAgent.id}`);
+  fill(t("issueTitle"), "Assigned to agent");
+  click(t("issueCreate"));
+  await waitFor(() => expect(writes).toEqual([{ path: "/api/issues", method: "POST", body: {
+    title: "Assigned to agent", assignee: { type: "agent", id: activeAgent.id },
+  } }]));
+  expect(reads.some(url => url.pathname === "/api/agents" && url.searchParams.get("include_archived") === "true")).toBe(true);
 });

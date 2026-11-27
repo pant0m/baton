@@ -1,5 +1,5 @@
 import {
-  boardColumnQueryOptions, type BoardColumnFilters, type Issue, type Member,
+  boardColumnQueryOptions, type Agent, type BoardColumnFilters, type Issue, type Member,
 } from "@baton/core";
 import { Button } from "@baton/ui";
 import { useDroppable } from "@dnd-kit/core";
@@ -26,13 +26,14 @@ function DropArea({ statusKey, slot, disabled, pointerOnly, children }: {
   return <div ref={setNodeRef} className={isOver ? "rounded-control bg-info-surface" : undefined}>{children}</div>;
 }
 
-export function BoardColumn({ statusKey, filters, other, list, blocked, members, membersTruncated, statusName, destinations, onMove, restoreMenuFocus }: {
+export function BoardColumn({ statusKey, filters, other, list, blocked, members, membersTruncated, agents, statusName, destinations, onMove, restoreMenuFocus }: {
   statusKey: string;
   filters: BoardColumnFilters;
   other?: boolean;
   list: boolean;
   blocked: boolean;
   members?: readonly Member[];
+  agents?: readonly Agent[];
   membersTruncated?: boolean;
   statusName: (key: string) => string;
   destinations: (issue: Issue) => string[];
@@ -52,7 +53,7 @@ export function BoardColumn({ statusKey, filters, other, list, blocked, members,
   }
   const Card = list ? IssueRow : IssueCard;
   const listItems = <ul className="grid gap-2" aria-labelledby={heading}>
-    {cards.map((issue, index) => <Card key={issue.id} issue={issue} members={members} membersTruncated={membersTruncated} statusName={statusName}
+    {cards.map((issue, index) => <Card key={issue.id} issue={issue} members={members} membersTruncated={membersTruncated} agents={agents} statusName={statusName}
         statuses={destinations(issue)} blocked={blocked} other={other}
         previous={other ? undefined : cards[index - 1]?.id} next={other ? undefined : cards[index + 1]?.id}
         onMove={target => onMove(issue, target)} />)}

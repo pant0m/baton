@@ -3,12 +3,13 @@ import {
 } from "@baton/core";
 import { Button, Callout, Dialog, Field, Input, Select, Textarea } from "@baton/ui";
 import { useState, type FormEvent } from "react";
+import { ActorOptions, selectableActor, useWorkspaceAgents } from "../agents/actor-options";
 import { errorMessage } from "../error-message";
 import { format, t } from "../i18n";
 import { useWorkspace } from "../layout/workspace-guard";
 import { useApi } from "../platform/api-context";
 import { issuePriorityLabel, priorities } from "./issue-priority";
-import { memberName } from "./issue-card";
+import { actorLabel, memberName } from "./issue-display";
 
 export function CreateIssueDialog({ initialProjectId, fixedProject, projects, workflows, members, membersTruncated, statusName, onClose }: {
   initialProjectId?: string;
@@ -27,7 +28,8 @@ export function CreateIssueDialog({ initialProjectId, fixedProject, projects, wo
   const [projectId, setProjectId] = useState(initialProjectId ?? "");
   const [statusKey, setStatusKey] = useState("");
   const [priority, setPriority] = useState<CreateIssueInput["priority"]>();
-  const [member, setMember] = useState("");
+  const agents = useWorkspaceAgents().data?.agents;
+  const [assigneeValue, setAssigneeValue] = useState("");
   const [parent, setParent] = useState("");
   const [description, setDescription] = useState("");
   const [busy, setBusy] = useState(false);
@@ -35,17 +37,19 @@ export function CreateIssueDialog({ initialProjectId, fixedProject, projects, wo
 
   const project = fixedProject ?? projects.find(item => item.id === projectId);
   const chosenProject = projectId === "none" ? null : projectId || undefined;
-  const assignee = member === "none" ? null : member ? { type: "member" as const, id: member } : undefined;
+  const assignee = assigneeValue ? selectableActor(assigneeValue) : undefined;
+  const unavailableAssignee = assignee?.type === "agent" &&
+    !agents?.some(agent => agent.id === assignee.id && agent.archivedAt === null);
   const subject = { projectId: chosenProject ?? null, project };
   const steps = applicableSteps(subject, workflows);
   const memberIds = members && !membersTruncated ? new Set(members.map(item => item.userId)) : undefined;
   const handler = handoffTarget({ ...subject, statusKey: "" }, statusKey || "todo", steps, {
-    memberIds, setsAssignee: !!member,
+    memberIds, setsAssignee: assigneeValue !== "",
   });
 
   async function submit(event: FormEvent) {
     event.preventDefault();
-    if (busy) return;
+    if (busy || unavailableAssignee) return;
     if (!title.trim()) {
       setErrors({ title: t("issueTitleRequired") });
       return;
@@ -109,10 +113,11 @@ export function CreateIssueDialog({ initialProjectId, fixedProject, projects, wo
             <option value="">{t("issuePriorityUnset")}</option>
             {priorities.map(value => <option key={value} value={value}>{issuePriorityLabel(value)}</option>)}
           </Select>}</Field>
-          <Field label={t("issueAssignee")}>{props => <Select {...props} value={member} onChange={event => setMember(event.currentTarget.value)}>
+          <Field label={t("issueAssignee")}>{props => <Select {...props} value={assigneeValue} onChange={event => setAssigneeValue(event.currentTarget.value)}>
             <option value="">{t("issueDefaultAssignee")}</option>
             <option value="none">{t("issueCreateNoAssignee")}</option>
-            {members?.map(item => <option key={item.userId} value={item.userId}>{item.name}</option>)}
+            {unavailableAssignee && <option value={assigneeValue} disabled>{actorLabel(assignee ?? null, members, membersTruncated, agents)}</option>}
+            <ActorOptions members={members} agents={agents} />
           </Select>}</Field>
         </div>
         <div aria-live="polite">
@@ -129,7 +134,7 @@ export function CreateIssueDialog({ initialProjectId, fixedProject, projects, wo
       {errors.submit && <Callout role="alert" tone="warning">{errors.submit}</Callout>}
       <div className="flex flex-wrap gap-2">
         <Button variant="ghost" disabled={busy} onClick={onClose}>{t("cancel")}</Button>
-        <Button type="submit" loading={busy}>{t("issueCreate")}</Button>
+        <Button type="submit" disabled={unavailableAssignee} loading={busy}>{t("issueCreate")}</Button>
       </div>
     </form>
   </Dialog>;

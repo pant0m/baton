@@ -1,7 +1,7 @@
-import type { Workspace } from "@baton/core";
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { setCurrentWorkspace, type Workspace } from "@baton/core";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import type { ReactNode } from "react";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { format, t } from "../i18n";
 import { failure, mountSettings } from "../settings/settings-test-support";
 import { click, fill, workspace } from "../test-support";
@@ -37,7 +37,7 @@ const skill = {
 const otherSkill = { ...skill, id: "other-skill", name: "Release notes" };
 const thirdSkill = { ...skill, id: "third-skill", name: "Style guide" };
 
-function mountAgents(children: ReactNode, respond?: (path: string, method: string) => Response | undefined,
+function mountAgents(children: ReactNode, respond?: (path: string, method: string) => Response | Promise<Response> | undefined,
   { role = "owner", runtimes = [runtime, offlineRuntime] }: { role?: Workspace["role"]; runtimes?: typeof runtime[] } = {}) {
   return mountSettings(children, (path, method) => {
     const response = respond?.(path, method);
@@ -255,4 +255,95 @@ test("generation shows progress and keeps the runtime and prompt after a timeout
   expect(screen.getByLabelText(t("agentGeneratePrompt"))).toHaveProperty("value", "Keep this prompt");
   expect(screen.getByRole("button", { name: t("agentGenerateDraft") })).toHaveProperty("disabled", false);
   expect(writes).toHaveLength(1);
+});
+
+test("a stopped daemon becomes offline while the agent page stays open", async () => {
+  vi.useFakeTimers();
+  try {
+    const startedAt = Date.now();
+    mountAgents(<AgentsPage />, path => path === "/api/runtimes" ? Response.json({
+      runtimes: [{ ...runtime, online: Date.now() - startedAt < 60_000 }],
+    }) : undefined);
+    await act(async () => { await vi.advanceTimersByTimeAsync(100); });
+    expect(screen.getByText(t("runtimeOnline"))).toBeTruthy();
+    expect(screen.getByRole("button", { name: t("agentGenerate") })).toHaveProperty("disabled", false);
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(60_100); });
+    expect(screen.getByText(t("runtimeOffline"))).toBeTruthy();
+    expect(screen.getByRole("button", { name: t("agentGenerate") })).toHaveProperty("disabled", true);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test.each(["unmount during creation", "switch during binding"])("an interrupted draft save stops after %s", async phase => {
+  let resolve!: (response: Response) => void;
+  const pending = new Promise<Response>(finish => { resolve = finish; });
+  const firstBinding = agentPath + "/skills/" + skill.id;
+  const binding = Response.json({ workspace_id: workspace.id, agent_id: agent.id,
+    skill_id: skill.id, enabled: true, created_at: timestamp, updated_at: timestamp });
+  const { unmount, writes, navigation } = mountAgents(<AgentsPage />, (path, method) => {
+    if (path === generatePath && method === "POST") return Response.json(generated);
+    if (path === agentsPath && method === "POST") {
+      return phase === "unmount during creation" ? pending : Response.json(agent);
+    }
+    if (path === firstBinding && method === "PUT") return pending;
+  });
+
+  await screen.findByText(runtime.machine_name);
+  click(t("agentGenerate"));
+  fill(t("agentGeneratePrompt"), "Review changes");
+  click(t("agentGenerateDraft"));
+  fireEvent.click(await screen.findByRole("checkbox", { name: skill.name }));
+  fireEvent.click(screen.getByRole("checkbox", { name: otherSkill.name }));
+  click(t("save"));
+  if (phase === "unmount during creation") {
+    await waitFor(() => expect(writes.at(-1)?.path).toBe(agentsPath));
+    unmount();
+    await act(async () => { resolve(Response.json(agent)); });
+  } else {
+    await waitFor(() => expect(writes.at(-1)?.path).toBe(firstBinding));
+    setCurrentWorkspace("other", "other");
+    try {
+      await act(async () => { resolve(binding); });
+    } finally {
+      setCurrentWorkspace(workspace.slug, workspace.id);
+    }
+  }
+  expect(writes.map(write => write.path)).toEqual(
+    phase === "unmount during creation" ? [generatePath, agentsPath] : [generatePath, agentsPath, firstBinding],
+  );
+  expect(navigation.push).not.toHaveBeenCalled();
+});
+
+test("editing an agent preserves untouched whitespace arguments", async () => {
+  const stored = { ...agent, custom_args: [" "] };
+  const { writes } = mountAgents(<AgentDetailPage id={agent.id} />, path =>
+    path === agentPath ? Response.json(stored) : undefined);
+  await screen.findByRole("heading", { name: agent.name });
+  click(t("agentEdit"));
+  fill(t("agentDescription"), "Updated description");
+  click(t("save"));
+  await waitFor(() => expect(writes).toEqual([
+    { path: agentPath, method: "PATCH", body: { description: "Updated description" } },
+  ]));
+});
+
+test.each([
+  { key: "BATON_API_URL", message: format(t("agentEnvKeyReserved"), { key: "BATON_API_URL" }) },
+  { key: "PI_TOKEN", message: format(t("agentEnvKeyReserved"), { key: "PI_TOKEN" }) },
+  { key: "LD_PRELOAD", message: format(t("agentEnvKeyReserved"), { key: "LD_PRELOAD" }) },
+  { key: "DYLD_LIBRARY_PATH", message: format(t("agentEnvKeyReserved"), { key: "DYLD_LIBRARY_PATH" }) },
+  { key: "A".repeat(129), message: t("agentEnvKeyTooLong") },
+])("rejects a reserved or overlong environment variable key before saving ($key)", async ({ key, message }) => {
+  const { writes } = mountAgents(<AgentsPage />);
+  await screen.findByText(agent.name);
+  click(t("agentCreate"));
+  fill(t("agentName"), "New agent");
+  click(t("agentEnvAdd"));
+  fill(t("agentEnvKey"), key);
+  fill(t("agentEnvValue"), "value");
+  click(t("save"));
+  expect(screen.getByRole("alert").textContent).toBe(message);
+  expect(writes).toEqual([]);
 });

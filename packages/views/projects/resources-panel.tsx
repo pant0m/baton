@@ -10,9 +10,10 @@ import { format, t } from "../i18n";
 import { useWorkspace } from "../layout/workspace-guard";
 import { useApi } from "../platform/api-context";
 import { LoadFeedback, type SettingsError } from "../settings/settings-controls";
+import { LocalDirPickerDialog } from "./local-dir-picker-dialog";
 
 type Repository = Extract<ProjectResource, { kind: "repository" }>;
-type ResourceDialog = { type: "add" } | { type: "edit" | "remove"; resource: Repository };
+type ResourceDialog = { type: "add" | "add-directory" } | { type: "edit" | "remove"; resource: Repository };
 
 const modes = {
   in_place: "projectInPlace", worktree: "projectWorktree", unknown: "projectUnknownMode",
@@ -31,7 +32,10 @@ export function ResourcesPanel({ projectId, deleting = false }: { projectId: str
     <section aria-labelledby={heading} className="grid gap-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 id={heading} className="text-heading font-semibold">{t("projectResources")}</h2>
-        <Button variant="ghost" onClick={() => setDialog({ type: "add" })}>{t("projectAddRepository")}</Button>
+        <div className="flex flex-wrap gap-2">
+          <Button variant="ghost" onClick={() => setDialog({ type: "add" })}>{t("projectAddRepository")}</Button>
+          <Button variant="ghost" onClick={() => setDialog({ type: "add-directory" })}>{t("projectAddLocalDirectory")}</Button>
+        </div>
       </div>
       <LoadFeedback queries={[query]} />
       {query.data?.truncated && <p className="text-caption text-muted">{t("projectResourcesTruncated")}</p>}
@@ -81,6 +85,7 @@ export function ResourcesPanel({ projectId, deleting = false }: { projectId: str
       )}
       <p className="text-caption text-muted">{t("projectLocalDirectoryHint")}</p>
       {dialog?.type === "remove" ? <RemoveRepository projectId={projectId} resource={dialog.resource} onClose={close} /> :
+        dialog?.type === "add-directory" ? <LocalDirPickerDialog key={`${workspaceId}:${projectId}`} projectId={projectId} onClose={close} /> :
         dialog && <RepositoryForm projectId={projectId} resource={dialog.type === "edit" ? dialog.resource : undefined} onClose={close} />}
     </section>
   );

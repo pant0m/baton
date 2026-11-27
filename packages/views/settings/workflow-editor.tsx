@@ -3,11 +3,12 @@
 import {
   ApiError, effectiveNext, fixedWorkflowStep, membersQueryOptions, normalizeSteps, paths, requiredWorkflowStatusKeys,
   statusesQueryOptions, useCreateWorkflowMutation, useUpdateWorkflowMutation, validateWorkflowDraft, workflowQueryOptions,
-  type Member, type Status, type UpdateWorkflowInput, type Workflow, type WorkflowDraftError, type WorkflowStepInput,
+  type Agent, type Member, type Status, type UpdateWorkflowInput, type Workflow, type WorkflowDraftError, type WorkflowStepInput,
 } from "@baton/core";
 import { Badge, Button, Callout, Checkbox, Field, Input, SortableList, Textarea } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
+import { useWorkspaceAgents } from "../agents/actor-options";
 import { format, t } from "../i18n";
 import { useWorkspace } from "../layout/workspace-guard";
 import { useApi } from "../platform/api-context";
@@ -51,6 +52,7 @@ function WorkflowEditorContent({ id }: { id?: string }) {
   const flow = workflowReady ? workflow.data : undefined;
   const needsMembers = canRead && (id === undefined || flow?.isDefault === false);
   const members = useQuery({ ...membersQueryOptions(api, workspace.id), enabled: needsMembers });
+  const agents = useWorkspaceAgents(needsMembers).data?.agents;
   const library = new Map(statuses.data?.statuses.map(status => [status.key, status]));
   const memberNamesUnavailable = !canWrite && needsMembers && members.isError;
   const ready = canRead && statuses.data && (id === undefined || flow) &&
@@ -70,7 +72,7 @@ function WorkflowEditorContent({ id }: { id?: string }) {
       {canRead ? <LoadFeedback queries={queries} pending={!workflowReady} /> :
         <Callout tone="warning" role="alert">{t("errorForbidden")}</Callout>}
       {ready && (canWrite ?
-        <WorkflowForm workflow={flow} library={library} members={members.data?.members ?? []} membersTruncated={members.data?.truncated}
+        <WorkflowForm workflow={flow} library={library} members={members.data?.members ?? []} membersTruncated={members.data?.truncated} agents={agents}
           refetchWorkflow={workflow.refetch} refreshingWorkflow={workflow.isFetching} /> :
         flow && <>
           {memberNamesUnavailable && <div className="flex flex-wrap items-center gap-2 text-caption text-muted">
@@ -79,17 +81,18 @@ function WorkflowEditorContent({ id }: { id?: string }) {
               {t("retry")}
             </Button>
           </div>}
-          <ReadonlyWorkflow workflow={flow} library={library} members={members.data?.members ?? []} membersTruncated={members.data?.truncated} />
+          <ReadonlyWorkflow workflow={flow} library={library} members={members.data?.members ?? []} membersTruncated={members.data?.truncated} agents={agents} />
         </>)}
     </section>
   );
 }
 
-function ReadonlyWorkflow({ workflow, library, members, membersTruncated }: {
+function ReadonlyWorkflow({ workflow, library, members, membersTruncated, agents }: {
   workflow: Workflow;
   library: ReadonlyMap<string, Status>;
   members: readonly Member[];
   membersTruncated?: boolean;
+  agents?: readonly Agent[];
 }) {
   const statusName = (key: string) => statusLabel(library.get(key) ?? key);
   return (
@@ -108,7 +111,7 @@ function ReadonlyWorkflow({ workflow, library, members, membersTruncated }: {
             {[...workflow.steps].sort((a, b) => a.position - b.position).map(step => (
               <li className="grid gap-2 py-3" key={step.statusKey}>
                 <h3 className="font-medium">{statusName(step.statusKey)}</h3>
-                <HandlerText label={handlerLabel(step.handler, members, membersTruncated)} instructions={step.instructions} />
+                <HandlerText label={handlerLabel(step.handler, members, membersTruncated, agents)} instructions={step.instructions} />
                 <dl className="grid gap-1 text-caption">
                   <div className="flex flex-wrap gap-2">
                     <dt className="text-muted">{t("workflowNext")}</dt>
@@ -179,11 +182,12 @@ function workflowErrors(cause: unknown, steps: readonly WorkflowStepInput[], mem
   return matching.length === 1 ? [{ ...error, statusKey: matching[0]?.statusKey }] : [listError];
 }
 
-function WorkflowForm({ workflow, library, members, membersTruncated, refetchWorkflow, refreshingWorkflow }: {
+function WorkflowForm({ workflow, library, members, membersTruncated, agents, refetchWorkflow, refreshingWorkflow }: {
   workflow?: Workflow;
   library: ReadonlyMap<string, Status>;
   members: readonly Member[];
   membersTruncated?: boolean;
+  agents?: readonly Agent[];
   refetchWorkflow: () => Promise<unknown>;
   refreshingWorkflow: boolean;
 }) {
@@ -303,7 +307,7 @@ function WorkflowForm({ workflow, library, members, membersTruncated, refetchWor
                       const next = effectiveNext(defaultSteps, step.statusKey, categories);
                       return (
                         <fieldset disabled={pending} className="min-w-0">
-                          <WorkflowStepFields step={step} name={label} fixed={fixedWorkflowStep(step.statusKey)} members={members} membersTruncated={membersTruncated}
+                          <WorkflowStepFields step={step} name={label} fixed={fixedWorkflowStep(step.statusKey)} members={members} membersTruncated={membersTruncated} agents={agents}
                             targets={targets.filter(option => option.value !== step.statusKey)} statusName={statusName}
                             defaultNextLabel={next ? format(t("workflowDefaultNext"), { name: statusName(next) }) :
                               t("workflowDefaultNoNext")}

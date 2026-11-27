@@ -1,6 +1,6 @@
 import {
   useCreateCommentMutation, useDeleteCommentMutation, useUpdateCommentMutation, workKeys,
-  type Comment, type CommentList, type Member,
+  type Agent, type Comment, type CommentList, type Member,
 } from "@baton/core";
 import { Badge, Button, ConfirmDialog } from "@baton/ui";
 import { useQueryClient } from "@tanstack/react-query";
@@ -16,7 +16,7 @@ import { useRevisionSave } from "./conflict-dialog";
 import { actorLabel, IssueTime } from "./issue-display";
 import { Markdown } from "./markdown";
 
-type Context = { issueId: string; members: readonly Member[]; membersReady: boolean; membersTruncated?: boolean; apiBase: string };
+type Context = { issueId: string; agents?: readonly Agent[]; members: readonly Member[]; membersReady: boolean; membersTruncated?: boolean; apiBase: string };
 
 export function NewComment({ issueId, members, membersReady, membersTruncated, replyToId, close }: Context & { replyToId?: string; close?: () => void }) {
   const api = useApi();
@@ -81,7 +81,7 @@ function LiveComment({ comment, ...context }: Context & { comment: Comment }) {
   const close = () => setAction(undefined);
   return <article className="grid min-w-0 gap-2">
     <header className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-caption text-muted">
-      <span className="font-medium text-ink">{actorLabel(comment.author, context.membersReady ? context.members : undefined, context.membersTruncated)}</span>
+      <span className="font-medium text-ink">{actorLabel(comment.author, context.membersReady ? context.members : undefined, context.membersTruncated, context.agents)}</span>
       <IssueTime value={comment.createdAt} />
       {comment.isNote && <Badge>{t("issueCommentNote")}</Badge>}
     </header>

@@ -17,6 +17,14 @@ export const me: Me = {
   workspaces: [workspace],
 };
 
+const timestamp = "2026-11-27T00:00:00Z";
+export const activeAgent = {
+  id: "active-agent", workspace_id: workspace.id, runtime_id: null, name: "Dispatch Bot", description: "",
+  instructions: "", model: "", thinking_level: "", env_var_keys: [], custom_args: [], max_concurrency: 1,
+  archived_at: null, created_by: "alice", created_at: timestamp, updated_at: timestamp,
+};
+export const archivedAgent = { ...activeAgent, id: "archived-agent", name: "Retired Bot", archived_at: timestamp };
+
 export function setup(children: ReactNode, options: {
   api?: Partial<ApiClient>;
   navigation?: Partial<NavigationAdapter>;

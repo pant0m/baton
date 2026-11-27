@@ -1,19 +1,13 @@
 "use client";
 
-import { runtimesQueryOptions } from "@baton/core";
-import { useQuery } from "@tanstack/react-query";
 import { format, t } from "../i18n";
-import { useWorkspace } from "../layout/workspace-guard";
-import { useApi } from "../platform/api-context";
 import { LoadFeedback } from "../settings/settings-controls";
-import { RuntimeStatus, RuntimeTimestamp } from "./runtime-display";
+import { RuntimeStatus, RuntimeTimestamp, useRuntimes } from "./runtime-display";
 
 const startCommand = "baton daemon start";
 
 export function RuntimesPage() {
-  const workspace = useWorkspace();
-  const api = useApi();
-  const query = useQuery(runtimesQueryOptions(api, workspace.id));
+  const query = useRuntimes();
   const runtimes = query.data?.runtimes;
 
   return (

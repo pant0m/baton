@@ -1,23 +1,20 @@
-import { paths, type Issue, type Member } from "@baton/core";
+import { paths, type Agent, type Issue, type Member } from "@baton/core";
 import { Badge, Button, Menu } from "@baton/ui";
 import { useSortable } from "@dnd-kit/sortable";
 import { type ReactNode } from "react";
 import { format, t } from "../i18n";
 import { useWorkspace } from "../layout/workspace-guard";
 import { NavigationLink } from "../platform/navigation";
+import { actorLabel } from "./issue-display";
 import { issuePriorityLabel } from "./issue-priority";
 import type { DropSlot } from "./drop-plan";
 
 export type MoveTarget = { statusKey: string; slot: DropSlot; other?: boolean; menuTrigger?: HTMLButtonElement };
 
-export function memberName(id: string, members: readonly Member[] | undefined, truncated = false) {
-  if (!members) return t("issueMemberUnavailable");
-  return members.find(member => member.userId === id)?.name ?? t(truncated ? "issueMemberUnavailable" : "issueFormerMember");
-}
-
 type CardProps = {
   issue: Issue;
   members?: readonly Member[];
+  agents?: readonly Agent[];
   membersTruncated?: boolean;
   statuses: readonly string[];
   statusName: (key: string) => string;
@@ -28,15 +25,14 @@ type CardProps = {
 
 const panel = "flex min-w-0 items-start justify-between gap-2 rounded-control border border-divider bg-surface p-3";
 
-function CardContent({ issue, members, membersTruncated, statuses, statusName, previous, next, onMove, handle, row }: CardProps & {
+function CardContent({ issue, members, membersTruncated, agents, statuses, statusName, previous, next, onMove, handle, row }: CardProps & {
   handle?: ReactNode;
   row?: boolean;
 }) {
   const { slug } = useWorkspace();
   const assignee = issue.assignee;
-  const assigneeName = assignee?.type === "member" ? memberName(assignee.id, members, membersTruncated) :
-    assignee && t(assignee.type === "agent" ? "issueAgentAssignee" :
-      assignee.type === "squad" ? "issueSquadAssignee" : "issueUnknownAssignee");
+  const assigneeName = assignee && (assignee.type === "squad" ? t("issueSquadAssignee") :
+    assignee.type === "unknown" ? t("issueUnknownAssignee") : actorLabel(assignee, members, membersTruncated, agents));
   const reorder = (id: string | undefined, direction: "moveUp" | "moveDown") => ({
     id: direction, label: format(t(direction), { name: issue.identifier }), disabled: !id,
     onSelect: (menuTrigger: HTMLButtonElement) => {

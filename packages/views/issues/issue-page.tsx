@@ -8,14 +8,16 @@ import {
 import { Button, Callout, ConfirmDialog } from "@baton/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
+import { useWorkspaceAgents } from "../agents/actor-options";
 import { errorMessage } from "../error-message";
-import { t } from "../i18n";
+import { format, t } from "../i18n";
 import { useAuth } from "../layout/auth-guard";
 import { useWorkspace } from "../layout/workspace-guard";
 import { useApi } from "../platform/api-context";
 import { NavigationLink, useNavigation } from "../platform/navigation";
 import { LoadFeedback } from "../settings/settings-controls";
 import { DescriptionEditor } from "./description-editor";
+import { actorLabel } from "./issue-display";
 import { IssueSidebar } from "./issue-sidebar";
 import { IssueTitle } from "./issue-title";
 import { SubIssues } from "./sub-issues";
@@ -78,11 +80,13 @@ function IssueDetailView({ issue, routeRef, apiBase, onDeleting, onDeleted }: {
   const cache = useQueryClient();
   const statuses = useQuery(statusesQueryOptions(api, id));
   const members = useQuery(membersQueryOptions(api, id));
+  const agents = useWorkspaceAgents().data?.agents;
   const projects = useQuery(projectsQueryOptions(api, id));
   const references = {
     statuses: statuses.data?.statuses ?? [],
     members: members.data?.members ?? [],
     membersTruncated: members.data?.truncated,
+    agents,
     projects: projects.data?.projects ?? [],
   };
   const update = useUpdateIssueMutation(api, id);
@@ -123,7 +127,12 @@ function IssueDetailView({ issue, routeRef, apiBase, onDeleting, onDeleted }: {
     </header>
     <div className="grid gap-7 xl:grid-cols-[minmax(0,1fr)_17rem]">
       <div className="grid min-w-0 content-start gap-6">
-        <IssueTitle issue={issue} save={save} discard={discard} />
+        <div className="grid gap-1">
+          <IssueTitle issue={issue} save={save} discard={discard} />
+          <p className="text-caption text-muted wrap-anywhere">{format(t("issueCreatedBy"), {
+            name: actorLabel(issue.creator, members.data?.members, references.membersTruncated, agents),
+          })}</p>
+        </div>
         <DescriptionEditor issue={issue} members={references.members} membersTruncated={references.membersTruncated} membersReady={!!members.data} apiBase={apiBase} refetch={refetch}
           save={({ description, revision, removed, uploaded, overwrite }) => save(async cached => {
             const current = overwrite ? await refetch() : cached;

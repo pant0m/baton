@@ -1,6 +1,7 @@
-import { canSetWorkflowHandoff, type Member, type WorkflowStepInput } from "@baton/core";
+import { canSetWorkflowHandoff, type Agent, type Member, type WorkflowStepInput } from "@baton/core";
 import { Callout, Field, Select, Textarea } from "@baton/ui";
 import { useId } from "react";
+import { ActorOptions, actorOption, agentName, selectableActor } from "../agents/actor-options";
 import { format, t } from "../i18n";
 
 type Step = Required<WorkflowStepInput>;
@@ -9,17 +10,17 @@ type Option = { value: string; label: string };
 export type StepErrors = Partial<Record<string, string>>;
 
 const handlerLabels = {
-  agent: "workflowAgentHandler",
   squad: "workflowSquadHandler",
   unknown: "workflowUnknownHandler",
 } as const;
 
-export function WorkflowStepFields({ step, name, fixed, members, membersTruncated, targets, statusName, defaultNextLabel, error, change }: {
+export function WorkflowStepFields({ step, name, fixed, members, membersTruncated, agents, targets, statusName, defaultNextLabel, error, change }: {
   step: Step;
   name: string;
   fixed: "head" | "tail" | undefined;
   members: readonly Member[];
   membersTruncated?: boolean;
+  agents?: readonly Agent[];
   targets: readonly Option[];
   statusName: (key: string) => string;
   defaultNextLabel: string;
@@ -29,7 +30,8 @@ export function WorkflowStepFields({ step, name, fixed, members, membersTruncate
   const heading = useId();
   const handlerError = error.handler_type ?? error.handler_id;
   const { type, id } = step.handler;
-  const legacy = type === "agent" || type === "squad" || type === "unknown";
+  const editable = type !== "squad" && type !== "unknown" && canSetWorkflowHandoff(step.statusKey);
+  const activeAgent = type === "agent" && agents?.some(agent => agent.id === id && agent.archivedAt === null);
 
   function targetField(field: "next_status_key" | "back_status_key", key: "nextStatusKey" | "backStatusKey",
     label: string, empty: string) {
@@ -53,29 +55,31 @@ export function WorkflowStepFields({ step, name, fixed, members, membersTruncate
         {fixed && <p className="text-caption text-muted">{t(fixed === "head" ? "workflowFixedHead" : "workflowFixedTail")}</p>}
       </div>
       {error.status_key && <Callout role="alert" tone="warning">{error.status_key}</Callout>}
-      {legacy ? <HandlerText label={t(handlerLabels[type])} instructions={step.instructions} /> :
-        canSetWorkflowHandoff(step.statusKey) ? (
-          <>
-            <Field label={t("workflowHandoff")} error={handlerError}>
-              {props => <Select {...props} value={type === "member" ? id ?? "" : ""} onChange={event => {
-                const userId = event.target.value;
-                change(userId ? { handler: { type: "member", id: userId } } :
-                  { handler: { type: "none", id: null }, instructions: "" });
-              }}>
-                <option value="">{t("workflowNoHandoff")}</option>
-                {type === "member" && id && !members.some(member => member.userId === id) &&
-                  <option value={id}>{t(membersTruncated ? "issueMemberUnavailable" : "workflowFormerMember")}</option>}
-                {members.map(member => <option key={member.userId} value={member.userId}>{member.name} · {member.email}</option>)}
-              </Select>}
-            </Field>
-            {type !== "none" && <Field label={t("workflowInstructions")} error={error.instructions}>
-              {props => <Textarea {...props} value={step.instructions} onChange={event => change({ instructions: event.target.value })} />}
-            </Field>}
-          </>
-        ) : null}
-      {handlerError && (legacy || !canSetWorkflowHandoff(step.statusKey)) &&
+      {editable ? (
+        <>
+          <Field label={t("workflowHandoff")} error={handlerError}>
+            {props => <Select {...props} value={actorOption(step.handler)} onChange={event => {
+              const handler = selectableActor(event.target.value);
+              change(handler ? { handler } :
+                { handler: { type: "none", id: null }, instructions: "" });
+            }}>
+              <option value="">{t("workflowNoHandoff")}</option>
+              {type === "member" && id && !members.some(member => member.userId === id) &&
+                <option value={actorOption(step.handler)}>{handlerLabel(step.handler, members, membersTruncated)}</option>}
+              {type === "agent" && id && !activeAgent &&
+                <option value={actorOption(step.handler)} disabled>{agentName(id, agents)}</option>}
+              <ActorOptions members={members} agents={agents} showEmail />
+            </Select>}
+          </Field>
+          {type !== "none" && <Field label={t("workflowInstructions")} error={error.instructions}>
+            {props => <Textarea {...props} value={step.instructions} onChange={event => change({ instructions: event.target.value })} />}
+          </Field>}
+        </>
+      ) : type !== "none" && <HandlerText label={handlerLabel(step.handler, members, membersTruncated, agents)}
+        instructions={step.instructions} />}
+      {handlerError && !editable &&
         <Callout role="alert" tone="warning">{handlerError}</Callout>}
-      {error.instructions && (legacy || type === "none" || !canSetWorkflowHandoff(step.statusKey)) &&
+      {error.instructions && (!editable || type === "none") &&
         <Callout role="alert" tone="warning">{error.instructions}</Callout>}
       <div className="grid gap-3 sm:grid-cols-2">
         {targetField("next_status_key", "nextStatusKey", t("workflowNext"), defaultNextLabel)}
@@ -95,8 +99,9 @@ export function HandlerText({ label, instructions }: { label: string; instructio
   </dl>;
 }
 
-export function handlerLabel({ type, id }: Step["handler"], members: readonly Member[], membersTruncated = false) {
+export function handlerLabel({ type, id }: Step["handler"], members: readonly Member[], membersTruncated = false, agents?: readonly Agent[]) {
   if (type === "none") return t("workflowNoHandoff");
   if (type === "member") return members.find(member => member.userId === id)?.name ?? t(membersTruncated ? "issueMemberUnavailable" : "workflowFormerMember");
+  if (type === "agent") return agentName(id, agents);
   return t(handlerLabels[type]);
 }

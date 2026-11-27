@@ -8,6 +8,7 @@ import {
 import { Button, Callout, Menu } from "@baton/ui";
 import { useQuery, useQueryClient, type InfiniteData } from "@tanstack/react-query";
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useWorkspaceAgents } from "../agents/actor-options";
 import { errorMessage } from "../error-message";
 import { format, t } from "../i18n";
 import { useWorkspace } from "../layout/workspace-guard";
@@ -19,7 +20,8 @@ import { BoardColumn } from "./board-column";
 import { CreateIssueDialog } from "./create-issue-dialog";
 import { acceptsIssue, planDrop, plannedPosition } from "./drop-plan";
 import { HandoffConfirm } from "./handoff-confirm";
-import { memberName, type MoveTarget } from "./issue-card";
+import type { MoveTarget } from "./issue-card";
+import { memberName } from "./issue-display";
 import { IssueFilters } from "./issue-filters";
 import { IssueList } from "./issue-list";
 import { useIssueView } from "./issue-view-provider";
@@ -98,6 +100,7 @@ function IssueSurface({ projectId }: { projectId?: string }) {
   const fixedQuery = useQuery({ ...projectQueryOptions(api, wsId, projectId ?? ""), enabled: !!projectId });
   const workflowsQuery = useQuery(workflowsQueryOptions(api, wsId));
   const membersQuery = useQuery(membersQueryOptions(api, wsId));
+  const agents = useWorkspaceAgents().data?.agents;
   const move = useMoveIssueMutation(api, wsId);
   const [creating, setCreating] = useState(false);
   const [pendingMove, setPendingMove] = useState<PendingMove>();
@@ -248,7 +251,7 @@ function IssueSurface({ projectId }: { projectId?: string }) {
     const column = (statusKey: string, other = false) => (
       <BoardColumn key={statusKey} statusKey={statusKey} filters={apiFilters} other={other}
         list={list} blocked={!!dragged && !acceptsIssue(dragged, { statusKey, other }, draggedSteps)}
-        members={members} membersTruncated={membersTruncated} statusName={statusName} destinations={destinations} onMove={onMove} restoreMenuFocus={restoreMenuFocus} />
+        members={members} membersTruncated={membersTruncated} agents={agents} statusName={statusName} destinations={destinations} onMove={onMove} restoreMenuFocus={restoreMenuFocus} />
     );
     return <>
       <div className={list ? "grid gap-3" : "flex items-stretch gap-3"}>

@@ -4,7 +4,7 @@ import { expect, test, vi } from "vitest";
 import { format, t } from "../i18n";
 import { AuthGuard } from "../layout/auth-guard";
 import { WorkspaceGuard } from "../layout/workspace-guard";
-import { click, fill, me, setup, workspace } from "../test-support";
+import { activeAgent, archivedAgent, click, fill, me, setup, workspace } from "../test-support";
 import { failure, issue, project } from "./issue-test-support";
 import { IssuePage } from "./issue-page";
 
@@ -54,6 +54,7 @@ const endpoint = `/api/issues/${parent.id}`;
 function mount(options: {
   ref?: string;
   creator?: { type: string; id: string };
+  assignee?: { type: string; id: string };
   role?: Me["workspaces"][number]["role"];
   comments?: ReturnType<typeof comment>[];
   projectUnavailable?: boolean;
@@ -62,7 +63,7 @@ function mount(options: {
 } = {}) {
   const ref = options.ref ?? parent.identifier;
   const writes: Write[] = [];
-  let record = { ...parent, creator: options.creator ?? parent.creator, attachments: [file] };
+  let record = { ...parent, creator: options.creator ?? parent.creator, assignee: options.assignee ?? parent.assignee, attachments: [file] };
   let comments = options.comments ?? [comment()];
   let pins: object[] = [];
   const fetch = vi.fn<typeof globalThis.fetch>(async (input, init) => {
@@ -73,6 +74,7 @@ function mount(options: {
     if (method !== "GET") writes.push(req);
     const overridden = options.respond?.(req);
     if (overridden) return overridden;
+    if (path === "/api/agents") return Response.json({ agents: [] });
     if (path === "/api/members") return Response.json({ members: [
       { user_id: aliceId, name: aliceName, email: "a@example.test", role: "member" },
       { user_id: "bob", name: "Bob", email: "b@example.test", role: "member" },
@@ -770,4 +772,39 @@ test("a truncated files panel shows a note and a truncated member list keeps nam
   const thread = screen.getByRole("article");
   expect(within(thread).getAllByText(t("issueMemberUnavailable"))).toHaveLength(2);
   expect(within(thread).queryByText("@Missing")).toBeNull();
+});
+
+test("issue details show historical agents and let users replace an archived assignee with an active agent", async () => {
+  const archivedLabel = format(t("agentArchivedName"), { name: archivedAgent.name });
+  const archivedActor = { type: "agent", id: archivedAgent.id };
+  const activeActor = { type: "agent", id: activeAgent.id };
+  const { writes } = mount({
+    creator: activeActor, assignee: archivedActor, comments: [comment({ author: archivedActor })],
+    respond: ({ path }) => {
+      if (path === "/api/agents") return Response.json({
+        agents: [activeAgent, archivedAgent, { ...archivedAgent, id: "another-archived", name: "Unavailable Bot" }],
+      });
+      if (path === endpoint + "/children") return Response.json({ issues: [issue(13, "todo", { assignee: archivedActor })] });
+      if (path === endpoint + "/activities") return Response.json({ activities: [
+        { id: "12345678-dddd-4ddd-addd-123456789abc", issue_id: parent.id, action: "created", actor: archivedActor,
+          created_at: "2026-11-27T00:00:01Z", details: {} },
+      ] });
+    },
+  });
+  expect(await screen.findByText(format(t("issueCreatedBy"), { name: activeAgent.name }))).toBeTruthy();
+  const picker = screen.getByLabelText(t("issueAssignee"));
+  const archived = within(picker).getByRole("option", { name: archivedLabel });
+  expect(archived).toHaveProperty("selected", true);
+  expect(archived).toHaveProperty("disabled", true);
+  expect(within(picker).queryByRole("option", { name: /Unavailable Bot/u })).toBeNull();
+  expect(await screen.findByText(archivedLabel, { selector: "span" })).toBeTruthy();
+  expect(await screen.findByText(format(t("issueActivityCreated"), { actor: archivedLabel }))).toBeTruthy();
+  const children = within(screen.getByRole("region", { name: t("issueChildren") }));
+  expect(await children.findByText(text => text.endsWith(archivedLabel))).toBeTruthy();
+
+  fill(t("issueAssignee"), `agent:${activeAgent.id}`);
+  await waitFor(() => expect(writes).toEqual([
+    { path: endpoint, method: "PATCH", body: { assignee: activeActor } },
+  ]));
+  await waitFor(() => expect(within(picker).queryByRole("option", { name: archivedLabel })).toBeNull());
 });

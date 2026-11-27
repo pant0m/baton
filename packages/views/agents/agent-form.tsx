@@ -1,10 +1,10 @@
 import {
-  skillsQueryOptions, useBindAgentSkillMutation, workKeys, workPrefixes,
+  getCurrentWorkspaceId, skillsQueryOptions, useBindAgentSkillMutation, workKeys, workPrefixes,
   type Agent, type CreateAgentInput, type GenerateAgentDraft, type Runtime,
 } from "@baton/core";
 import { Button, Callout, Checkbox, Dialog, Field, Input, Select, Textarea } from "@baton/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useRef, useState, type FormEvent } from "react";
+import { useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { errorMessage } from "../error-message";
 import { format, t } from "../i18n";
 import { useWorkspace } from "../layout/workspace-guard";
@@ -17,6 +17,7 @@ import { AgentEnvFields, type EnvRow } from "./agent-env-fields";
 const encoder = new TextEncoder();
 const maxArgs = 32;
 
+type SaveScope = { workspaceId: string };
 type BindingFailure = { skillId: string; message: string };
 
 export function AgentForm({ agent: initialAgent, runtimes, draft, draftRuntimeId, onSaved, onClose }: {
@@ -52,31 +53,45 @@ export function AgentForm({ agent: initialAgent, runtimes, draft, draftRuntimeId
   const [createdId, setCreatedId] = useState<string>();
   const [bindingFailures, setBindingFailures] = useState<BindingFailure[]>([]);
 
+  const activeScope = useRef<SaveScope | null>(null);
+  useLayoutEffect(() => {
+    activeScope.current = { workspaceId };
+    return () => { activeScope.current = null; };
+  }, [workspaceId]);
+
+  function isCurrent(scope: SaveScope | null): scope is SaveScope {
+    return scope !== null && scope === activeScope.current && scope.workspaceId === getCurrentWorkspaceId();
+  }
+
   function finish(id: string) {
+    if (!isCurrent(activeScope.current)) return;
     onClose();
     onSaved?.(id);
   }
 
-  async function bindSelected(id: string, skillIds: readonly string[]) {
+  async function bindSelected(scope: SaveScope, id: string, skillIds: readonly string[]) {
     const failures: BindingFailure[] = [];
     for (const skillId of skillIds) {
+      if (!isCurrent(scope)) return;
       try {
         await bindSkill.mutateAsync({ agentId: id, skillId, enabled: true });
       } catch (cause) {
         failures.push({ skillId, message: errorMessage(cause) });
       }
     }
+    if (!isCurrent(scope)) return;
     setBindingFailures(failures);
     if (failures.length === 0) finish(id);
   }
 
   async function retryBindings(id: string) {
-    if (pending) return;
+    const scope = activeScope.current;
+    if (pending || !isCurrent(scope)) return;
     setPending(true);
     try {
-      await bindSelected(id, bindingFailures.map(failure => failure.skillId));
+      await bindSelected(scope, id, bindingFailures.map(failure => failure.skillId));
     } finally {
-      setPending(false);
+      if (isCurrent(scope)) setPending(false);
     }
   }
 
@@ -85,12 +100,18 @@ export function AgentForm({ agent: initialAgent, runtimes, draft, draftRuntimeId
     const maxConcurrency = Number(concurrency);
     const customArgs = args.map(arg => arg.value);
     const keys = envRows.map(row => row.key.trim());
+    const newKeys = envRows.filter(row => !row.existing).map(row => row.key.trim());
+    const reservedKey = newKeys.find(key => /^(BATON_|PI_|LD_|DYLD_)/u.test(key));
     if (!trimmedName) setError(t("agentNameRequired"));
     else if (!Number.isInteger(maxConcurrency) || maxConcurrency < 1 || maxConcurrency > 50) {
       setError(t("agentConcurrencyInvalid"));
-    } else if (customArgs.some(arg => !arg.trim() || encoder.encode(arg).length > 256)) {
+    } else if (customArgs.some(arg => !arg || arg.includes("\0") || /[\r\n]/u.test(arg) || encoder.encode(arg).length > 256)) {
       setError(t("agentArgsInvalid"));
-    } else if (keys.some((key, index) => !envRows[index]?.existing && !/^[A-Za-z_][A-Za-z0-9_]*$/u.test(key))) {
+    } else if (newKeys.some(key => key.length > 128)) {
+      setError(t("agentEnvKeyTooLong"));
+    } else if (reservedKey) {
+      setError(format(t("agentEnvKeyReserved"), { key: reservedKey }));
+    } else if (newKeys.some(key => !/^[A-Za-z_][A-Za-z0-9_]*$/u.test(key))) {
       setError(t("agentEnvKeyInvalid"));
     } else if (new Set(keys).size !== keys.length) {
       setError(t("agentEnvKeyDuplicate"));
@@ -114,7 +135,8 @@ export function AgentForm({ agent: initialAgent, runtimes, draft, draftRuntimeId
 
   async function submit(event: FormEvent) {
     event.preventDefault();
-    if (pending || createdId) return;
+    const scope = activeScope.current;
+    if (pending || createdId || !isCurrent(scope)) return;
     setError(undefined);
     const input = buildInput();
     if (!input) return;
@@ -134,24 +156,26 @@ export function AgentForm({ agent: initialAgent, runtimes, draft, draftRuntimeId
           envVars: input.envVars,
         })
         : await api.createAgent(input);
-      setEnvRows([]);
       const list = { queryKey: workPrefixes.agents(workspaceId) };
       const detail = { queryKey: workKeys.agent(workspaceId, saved.id), exact: true };
       await Promise.all([client.cancelQueries(list), client.cancelQueries(detail)]);
       client.setQueryData(detail.queryKey, saved);
-      void client.invalidateQueries(list);
-      void client.invalidateQueries(detail);
+      const refetchType = isCurrent(scope) ? "active" : "none";
+      void client.invalidateQueries({ ...list, refetchType });
+      void client.invalidateQueries({ ...detail, refetchType });
+      if (!isCurrent(scope)) return;
+      setEnvRows([]);
 
       if (!agent && selected.length > 0) {
         setCreatedId(saved.id);
-        await bindSelected(saved.id, selected);
+        await bindSelected(scope, saved.id, selected);
       } else {
         finish(saved.id);
       }
     } catch (cause) {
-      setError(errorMessage(cause));
+      if (isCurrent(scope)) setError(errorMessage(cause));
     } finally {
-      setPending(false);
+      if (isCurrent(scope)) setPending(false);
     }
   }
 
