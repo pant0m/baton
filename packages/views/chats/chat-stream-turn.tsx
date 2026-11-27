@@ -2,8 +2,9 @@
 
 import { useChatRunEvents, type Member, type Run, type RunEvent } from "@baton/core";
 import { Badge, Button, Callout } from "@baton/ui";
-import { useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { errorMessage } from "../error-message";
+import { format } from "../i18n";
 import { tChats } from "../i18n/zh-chats";
 import { Markdown } from "../issues/markdown";
 import { useWorkspace } from "../layout/workspace-guard";
@@ -235,6 +236,21 @@ function StreamToolCard({ tool }: { tool: ChatStreamTool }) {
   );
 }
 
+function ElapsedTime({ since }: { since: string }) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 1_000);
+    return () => clearInterval(timer);
+  }, []);
+  const seconds = Math.max(0, Math.floor((now - Date.parse(since)) / 1_000));
+  // The turn is a live region; a ticking clock inside it must not be announced every second.
+  return (
+    <span aria-live="off" className="text-caption text-muted tabular-nums">
+      {format(tChats("chatTurnElapsed"), { duration: formatRunDuration(seconds * 1_000) })}
+    </span>
+  );
+}
+
 export function ChatStreamTurn({
   chatId,
   activeRun,
@@ -275,6 +291,7 @@ export function ChatStreamTurn({
         <div className="flex flex-wrap items-center gap-2">
           <span className="font-medium text-ink">{agentLabel}</span>
           <Badge>{statusLabel}</Badge>
+          <ElapsedTime since={activeRun.startedAt ?? activeRun.claimedAt ?? activeRun.createdAt} />
         </div>
         <Button variant="ghost" loading={stopping} onClick={onStop}>
           {tChats("chatStop")}

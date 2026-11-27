@@ -1,6 +1,7 @@
 import {
   applyRealtimeEvents,
   chatDraftStorageKey,
+  createApiClient,
   createChatDraftStore,
   createMemoryStorage,
   paths,
@@ -8,14 +9,46 @@ import {
   type StorageAdapter,
 } from "@baton/core";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { expect, test, vi } from "vitest";
+import type { ReactNode } from "react";
+import { afterEach, expect, test, vi } from "vitest";
 import { format, t } from "../i18n";
 import { tChats } from "../i18n/zh-chats";
+import { AuthGuard } from "../layout/auth-guard";
+import { WorkspaceGuard } from "../layout/workspace-guard";
+import { formatRunDuration } from "../runs/run-display";
 import { failure, mountSettings } from "../settings/settings-test-support";
-import { activeAgent, archivedAgent, click, fill, me, workspace } from "../test-support";
+import { activeAgent, archivedAgent, click, fill, me, setup, workspace } from "../test-support";
 import { ChatDetailPage } from "./chat-detail-page";
 import { reconstructChatStream } from "./chat-stream-turn";
-import { ChatsPage } from "./chats-page";
+import { ChatsPage, ChatsWorkbench } from "./chats-page";
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+/** Like mountSettings, but at a given route so the workbench can tell which chat is selected. */
+function mountChatRoute(
+  children: ReactNode,
+  pathname: string,
+  respond: (path: string, method: string, search: URLSearchParams) => Response | Promise<Response>,
+) {
+  const writes: { path: string; method: string; body: unknown }[] = [];
+  const fetch = vi.fn<typeof globalThis.fetch>(async (url, options) => {
+    const requestUrl = new URL(String(url));
+    const method = options?.method ?? "GET";
+    const body: unknown = typeof options?.body === "string" ? JSON.parse(options.body) : undefined;
+    if (method !== "GET") writes.push({ path: requestUrl.pathname, method, body });
+    return respond(requestUrl.pathname, method, requestUrl.searchParams);
+  });
+  const api = createApiClient({ baseUrl: "https://baton.test", fetch, getWorkspaceId: () => workspace.id });
+  return {
+    writes,
+    ...setup(<AuthGuard><WorkspaceGuard slug={workspace.slug}>{children}</WorkspaceGuard></AuthGuard>, {
+      api, cachedMe: me, navigation: { pathname },
+    }),
+  };
+}
 
 const time = "2026-11-27T01:00:00Z";
 const laterTime = "2026-11-27T02:00:00Z";
@@ -194,7 +227,7 @@ test("ChatsPage lists private chats, toggles archived filter, and creates a chat
     archived_at: laterTime,
   });
 
-  const { navigation, writes } = mountSettings(<ChatsPage />, (path, method, _body, search) => {
+  const { navigation, writes } = mountSettings(<ChatsWorkbench><ChatsPage /></ChatsWorkbench>, (path, method, _body, search) => {
     if (path === "/api/chats" && method === "GET") {
       const includeArchived = search.get("include_archived") === "true";
       return Response.json({
@@ -214,6 +247,7 @@ test("ChatsPage lists private chats, toggles archived filter, and creates a chat
   });
 
   expect(await screen.findByRole("link", { name: "排查构建失败" })).toBeTruthy();
+  expect(screen.getByText(tChats("chatSelectPrompt"))).toBeTruthy();
   expect(screen.getByText("Coder Bot")).toBeTruthy();
   expect(screen.getByText(t("runtimeOnline"))).toBeTruthy();
   expect(screen.queryByText(tChats("chatArchivedBadge"))).toBeNull();
@@ -300,6 +334,8 @@ test("ChatDetailPage renders ordered transcript, status badges, executor disclos
 
   expect(await screen.findByRole("heading", { name: "排查构建失败" })).toBeTruthy();
   expect(screen.getByText(format(tChats("chatExecutorBadge"), { machine: "Mac mini", owner: "Bob" }))).toBeTruthy();
+  expect(screen.queryByText(format(tChats("chatPrivacyNotice"), { machine: "Mac mini", owner: "Bob" }))).toBeNull();
+  expect(screen.getByText(tChats("chatModelDefault"))).toBeTruthy();
   expect(screen.getByText(tChats("chatMessageCancelled"))).toBeTruthy();
   expect(screen.getByText(tChats("chatMessageFailed"))).toBeTruthy();
   expect(screen.getByText(format(tChats("chatQueuedCount"), { count: 1 }))).toBeTruthy();
@@ -680,7 +716,7 @@ test("persistent ACK failure stops after bounded retries and renders a manual re
 
 test("gates chat creation and plaintext send while runtime or owner lookup is pending or failed, and distinguishes unbound agents", async () => {
   let resolveRuntimes: ((response: Response) => void) | undefined;
-  mountSettings(<ChatsPage />, path => {
+  mountSettings(<ChatsWorkbench><ChatsPage /></ChatsWorkbench>, path => {
     if (path === "/api/chats") return Response.json({ chats: [], next_cursor: null });
     if (path === "/api/agents") return Response.json({ agents: [boundAgent, activeAgent] });
     if (path === "/api/runtimes") {
@@ -742,7 +778,7 @@ test("ChatsPage loads older chats with nextCursor and ChatDetailPage loads earli
   const page1Chat = wireChat({ id: "chat-p1", title: "第一页对话" });
   const page2Chat = wireChat({ id: "chat-p2", title: "第二页对话" });
 
-  const listMount = mountSettings(<ChatsPage />, (path, _method, _body, search) => {
+  const listMount = mountSettings(<ChatsWorkbench><ChatsPage /></ChatsWorkbench>, (path, _method, _body, search) => {
     if (path === "/api/chats") {
       if (search.get("cursor") === "cur-2") {
         return Response.json({ chats: [page1Chat, page2Chat], next_cursor: null });
@@ -988,4 +1024,112 @@ test("hides stale transcript and composer immediately when a deleted chat return
   expect(await screen.findByText(tChats("chatNotFound"))).toBeTruthy();
   expect(screen.queryByText("即将失效的私密消息")).toBeNull();
   expect(screen.queryByLabelText(tChats("chatComposerLabel"))).toBeNull();
+});
+
+function chatRouteResponder(detail: Record<string, unknown>, agents: unknown[] = [boundAgent]) {
+  return (path: string, method: string) => {
+    if (path === "/api/chats" && method === "GET") {
+      return Response.json({ chats: [wireChat(), wireChat({ id: "chat-2", title: "第二个对话" })], next_cursor: null });
+    }
+    if (path === "/api/chats/chat-1" && method === "GET") return Response.json(detail);
+    if (path.endsWith("/events")) return Response.json({ events: [], has_more: false, next_after_seq: 0 });
+    if (path === "/api/agents") return Response.json({ agents });
+    if (path === "/api/runtimes") return Response.json({ runtimes: [runtimeMac] });
+    if (path === "/api/members") return Response.json({ members: memberList });
+    return failure("unexpected", 500);
+  };
+}
+
+const emptyDetail = {
+  chat: wireChat(),
+  messages: [],
+  active_run: null,
+  queued_runs: [],
+  pending_draft_recovery: null,
+};
+
+test("the workbench shows the list beside the selected chat and keeps a single pane on narrow screens", async () => {
+  const selected = mountChatRoute(
+    <ChatsWorkbench><ChatDetailPage id="chat-1" /></ChatsWorkbench>,
+    paths.chatDetail(workspace.slug, "chat-1"),
+    chatRouteResponder(emptyDetail),
+  );
+  const list = await screen.findByRole("region", { name: tChats("chatListLabel") });
+  const current = await within(list).findByRole("link", { name: "排查构建失败" });
+  expect(current.getAttribute("aria-current")).toBe("page");
+  expect(within(list).getByRole("link", { name: "第二个对话" }).hasAttribute("aria-current")).toBe(false);
+  expect(await screen.findByRole("heading", { name: "排查构建失败" })).toBeTruthy();
+  // Narrow screens show only the detail, with a way back to the list.
+  expect(list.className).toContain("max-md:hidden");
+  const back = screen.getByRole("link", { name: tChats("chatBackToList") });
+  expect(back.getAttribute("href")).toBe(paths.chats(workspace.slug));
+  expect(back.closest(".md\\:hidden")).toBeTruthy();
+  selected.unmount();
+
+  mountChatRoute(<ChatsWorkbench><ChatsPage /></ChatsWorkbench>, paths.chats(workspace.slug), chatRouteResponder(emptyDetail));
+  const fullList = await screen.findByRole("region", { name: tChats("chatListLabel") });
+  expect(await within(fullList).findByRole("link", { name: "排查构建失败" })).toBeTruthy();
+  expect(fullList.className).not.toContain("max-md:hidden");
+  expect(screen.getByText(tChats("chatSelectPrompt")).closest(".max-md\\:hidden")).toBeTruthy();
+});
+
+test("opening suggestions only fill the composer and the model badge shows the agent model", async () => {
+  const { writes } = mountChatRoute(
+    <ChatDetailPage id="chat-1" />,
+    paths.chatDetail(workspace.slug, "chat-1"),
+    chatRouteResponder(emptyDetail, [{ ...boundAgent, model: "auto/flash" }]),
+  );
+  expect(await screen.findByText(format(tChats("chatModelBadge"), { model: "auto/flash" }))).toBeTruthy();
+  const suggestions = await screen.findByRole("group", { name: tChats("chatSuggestionsLabel") });
+  fireEvent.click(within(suggestions).getByRole("button", { name: tChats("chatSuggestionPlan") }));
+  const composer = screen.getByLabelText(tChats("chatComposerLabel")) as HTMLTextAreaElement;
+  expect(composer.value).toBe(tChats("chatSuggestionPlan"));
+  expect(document.activeElement).toBe(composer);
+  // Suggestions disappear once there is a draft, so they never overwrite typed text.
+  expect(screen.queryByRole("group", { name: tChats("chatSuggestionsLabel") })).toBeNull();
+  expect(writes).toEqual([]);
+});
+
+test("the unbound-agent hint sits beside the composer instead of the header", async () => {
+  mountChatRoute(
+    <ChatDetailPage id="chat-1" />,
+    paths.chatDetail(workspace.slug, "chat-1"),
+    chatRouteResponder({ ...emptyDetail, chat: wireChat({ agent_id: activeAgent.id }) }, [activeAgent]),
+  );
+  const hint = await screen.findByText(tChats("chatComposerUnboundHint"));
+  const composer = screen.getByLabelText(tChats("chatComposerLabel"));
+  expect(hint.closest("form")).toBe(composer.closest("form"));
+  expect(screen.queryByText(tChats("chatExecutorNoRuntime"))).toBeNull();
+  expect(screen.queryByText(tChats("chatPrivacyNoticeNoRuntime"))).toBeNull();
+  expect((screen.getByRole("button", { name: tChats("chatSend") }) as HTMLButtonElement).disabled).toBe(false);
+});
+
+test("only the in-progress turn shows elapsed time; past turns offer their time and a copy button", async () => {
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-11-27T01:00:05Z") });
+  const writeText = vi.fn<(text: string) => Promise<void>>().mockResolvedValue(undefined);
+  vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText } });
+  mountChatRoute(
+    <ChatDetailPage id="chat-1" />,
+    paths.chatDetail(workspace.slug, "chat-1"),
+    chatRouteResponder({
+      ...emptyDetail,
+      messages: [
+        wireMessage({ id: "m1", body: "第一条问题" }),
+        wireMessage({ id: "m2", role: "assistant", author_type: "agent", author_id: boundAgent.id, body: "历史回复" }),
+      ],
+      active_run: wireRun({ id: "run-live", started_at: "2026-11-27T01:00:00Z" }),
+    }),
+  );
+  const elapsed = await screen.findByText(format(tChats("chatTurnElapsed"), { duration: formatRunDuration(5_000) }));
+  expect(elapsed.closest("article")?.textContent).toContain(tChats("chatStreamRunning"));
+  expect(screen.getAllByText(new RegExp(format(tChats("chatTurnElapsed"), { duration: "" })))).toHaveLength(1);
+
+  const reply = screen.getByText("历史回复").closest("article")!;
+  expect(reply.querySelector("time")).toBeTruthy();
+  fireEvent.click(within(reply).getByRole("button", { name: tChats("chatCopyMessage") }));
+  await waitFor(() => expect(writeText).toHaveBeenCalledExactlyOnceWith("历史回复"));
+  expect(await within(reply).findByText(tChats("chatCopied"))).toBeTruthy();
+  // The other past turn stays copyable; the live turn has no copy button.
+  expect(screen.getAllByRole("button", { name: tChats("chatCopyMessage") })).toHaveLength(1);
+  expect(within(elapsed.closest("article")!).queryByRole("button", { name: tChats("chatCopyMessage") })).toBeNull();
 });

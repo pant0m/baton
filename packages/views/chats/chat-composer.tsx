@@ -214,6 +214,8 @@ export function ChatComposer({
   executorBlocked = false,
   executorBlockedTone = "info",
   executorBlockedMessage,
+  executorNotice,
+  suggestions = [],
   activeRun,
   sending,
   restoringChat,
@@ -227,6 +229,10 @@ export function ChatComposer({
   executorBlocked?: boolean;
   executorBlockedTone?: "info" | "warning";
   executorBlockedMessage?: string;
+  /** Non-blocking executor hint shown beside the send button, e.g. the agent has no runtime yet. */
+  executorNotice?: string;
+  /** Opening prompts that only fill an empty composer; they never send on their own. */
+  suggestions?: readonly string[];
   activeRun: Run | null;
   sending: boolean;
   restoringChat: boolean;
@@ -243,6 +249,7 @@ export function ChatComposer({
   const [validationError, setValidationError] = useState<string>();
   const [busyPreference, setBusyPreference] = useState<{ runId: string; mode: ChatBusyAction }>();
   const pendingOpIdRef = useRef<string | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => {
     pendingOpIdRef.current = null;
@@ -281,7 +288,7 @@ export function ChatComposer({
   }
 
   return (
-    <section className="grid min-w-0 gap-3 rounded-panel border border-divider bg-surface p-4">
+    <section className="mx-auto grid w-full max-w-3xl min-w-0 gap-3 px-4 py-3 md:px-6">
       {chatArchived && (
         <Callout tone="warning" role="status">
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -359,6 +366,24 @@ export function ChatComposer({
           )
         )}
 
+        {canSend && !draft && suggestions.length > 0 && (
+          <div role="group" aria-label={tChats("chatSuggestionsLabel")} className="flex flex-wrap gap-2">
+            {suggestions.map(suggestion => (
+              <Button
+                key={suggestion}
+                variant="ghost"
+                className="min-h-8 border border-divider py-1 text-caption"
+                onClick={() => {
+                  setDraft(suggestion);
+                  textareaRef.current?.focus();
+                }}
+              >
+                {suggestion}
+              </Button>
+            ))}
+          </div>
+        )}
+
         <Field
           label={tChats("chatComposerLabel")}
           error={validationError ?? error}
@@ -367,6 +392,7 @@ export function ChatComposer({
           {props => (
             <Textarea
               {...props}
+              ref={textareaRef}
               rows={3}
               value={draft}
               disabled={readOnly || sending}
@@ -387,6 +413,9 @@ export function ChatComposer({
         </Field>
 
         <div className="flex flex-wrap items-center justify-end gap-2">
+          {canSend && executorNotice && (
+            <p role="status" className="mr-auto text-caption text-muted">{executorNotice}</p>
+          )}
           <Button type="submit" loading={sending} disabled={!canSend}>
             {tChats("chatSend")}
           </Button>

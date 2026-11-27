@@ -155,6 +155,22 @@ test("the shell highlights a section while inline links keep exact matching", as
   expect(screen.getByRole("link", { name: "Project permalink" }).getAttribute("aria-current")).toBe("page");
 });
 
+test("chat routes get a fixed-height main without padding so only their panes scroll", async () => {
+  const chats = paths.chats(workspace.slug);
+  const view = mountShell(undefined, { navigation: { pathname: paths.chatDetail(workspace.slug, "chat-1") } });
+  const chatMain = await screen.findByRole("main");
+  expect(chatMain.className).toContain("overflow-hidden");
+  expect(chatMain.className).not.toMatch(/(^|\s)p-5(\s|$)/u);
+  view.unmount();
+
+  for (const pathname of [chats, paths.issues(workspace.slug)]) {
+    const shell = mountShell(undefined, { navigation: { pathname } });
+    const main = await screen.findByRole("main");
+    expect(main.className.includes("overflow-hidden")).toBe(pathname === chats);
+    shell.unmount();
+  }
+});
+
 test("the desktop toggle persists collapse and keeps navigation names accessible", async () => {
   const sidebarStorage = createMemoryStorage();
   mountShell(undefined, { sidebarStorage });

@@ -1,6 +1,6 @@
 "use client";
 
-import { paths } from "@baton/core";
+import { matchesSection, paths } from "@baton/core";
 import {
   BadgeRibbonIcon, BotIcon, Button, Callout, ChecklistIcon, CollapseSidebarIcon, ConnectorIcon,
   Drawer, ExpandSidebarIcon, FlowchartIcon, KeyIcon, LogoutIcon, MenuIcon, ProjectBoardIcon,
@@ -115,6 +115,8 @@ export function AppShell({ children }: { children: ReactNode }) {
     return () => desktop.removeEventListener("change", closeOnDesktop);
   }, [drawerOpen]);
 
+  // Chat panes manage their own scrolling, so the page itself must not scroll.
+  const fullHeight = matchesSection(pathname, paths.chats(workspace.slug));
   const toggleLabel = t(collapsed ? "expandSidebar" : "collapseSidebar");
   const closeDrawer = () => setDrawerOpen(false);
   const closeOnNavigation: MouseEventHandler<HTMLElement> = event => {
@@ -122,7 +124,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   };
 
   return (
-    <div className={`min-h-dvh md:grid ${collapsed ? "md:grid-cols-[4rem_minmax(0,1fr)]" : "md:grid-cols-[14rem_minmax(0,1fr)]"}`}>
+    <div className={`${fullHeight ? "flex h-dvh flex-col" : "min-h-dvh"} md:grid ${collapsed ? "md:grid-cols-[4rem_minmax(0,1fr)]" : "md:grid-cols-[14rem_minmax(0,1fr)]"}`}>
       <aside className={`border-b border-divider bg-surface md:sticky md:top-0 md:flex md:h-dvh md:flex-col
         md:gap-4 md:overflow-y-auto md:border-r md:border-b-0 ${collapsed ? "md:p-3" : "md:p-4"}`}>
         <div className="flex min-h-[52px] items-center justify-between gap-2 px-4 md:min-h-0 md:px-0">
@@ -147,7 +149,9 @@ export function AppShell({ children }: { children: ReactNode }) {
           </div>
         )}
       </aside>
-      <main className="relative min-w-0 p-5 md:p-10">
+      <main className={`relative min-w-0 ${fullHeight
+        ? "flex min-h-0 flex-1 flex-col overflow-hidden md:h-dvh"
+        : "p-5 md:p-10"}`}>
         <div aria-live="polite" className="pointer-events-none absolute inset-x-5 top-0 z-30 md:inset-x-10">
           {disconnected && <p className="rounded-control bg-warning-surface px-3 py-2 text-caption text-warning-ink">
             {t("realtimeDisconnected")}
