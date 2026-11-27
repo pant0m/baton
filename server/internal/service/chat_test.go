@@ -204,8 +204,12 @@ func TestChatOwnershipFIFOAndFullCleanup(t *testing.T) {
 }
 
 func TestChatStopWaitsForCommittedOutputAndRecoversDraft(t *testing.T) {
-	for _, output := range []bool{false, true} {
-		t.Run(map[bool]string{false: "thinking only", true: "completed block and trailing delta"}[output], func(t *testing.T) {
+	for name, wantText := range map[string]string{
+		"thinking only":                      "",
+		"completed block and trailing delta": "first second",
+		"partial redacted delta":             "partial [REDACTED] [REDACTED]",
+	} {
+		t.Run(name, func(t *testing.T) {
 			f := newRunFixture(t)
 			chats, chat := newRunChat(t, f)
 			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
@@ -218,7 +222,10 @@ func TestChatStopWaitsForCommittedOutputAndRecoversDraft(t *testing.T) {
 			tx, pid := f.lockRunTestRow(t, ctx, "SELECT pg_backend_pid() FROM runs WHERE workspace_id=$1 AND id=$2 FOR UPDATE", sent.Run.ID)
 			q := f.q.WithTx(tx)
 			events := []protocol.RunEventItem{{Kind: "thinking", Payload: json.RawMessage(`{"delta":"private reasoning"}`)}}
-			if output {
+			switch name {
+			case "partial redacted delta":
+				events = append(events, protocol.RunEventItem{Kind: "message", Payload: json.RawMessage(`{"type":"message_update","assistantMessageEvent":{"type":"text_delta","delta":"partial [REDACTED] [REDACTED]"}}`)})
+			case "completed block and trailing delta":
 				events = append(events,
 					protocol.RunEventItem{Kind: "message", Payload: json.RawMessage(`{"type":"message_update","assistantMessageEvent":{"type":"text_delta","delta":"first"}}`)},
 					protocol.RunEventItem{Kind: "message", Payload: json.RawMessage(`{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"first"}]}}`)},
@@ -250,12 +257,12 @@ func TestChatStopWaitsForCommittedOutputAndRecoversDraft(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if output {
+			if wantText != "" {
 				if got.result.RestoredDraft != nil || len(detail.Messages) != 2 || detail.PendingDraftRecovery != nil {
 					t.Fatalf("stop detail = %+v", detail)
 				}
 				for _, msg := range detail.Messages {
-					if msg.Role == "assistant" && msg.Body != "first second" {
+					if msg.Role == "assistant" && msg.Body != wantText {
 						t.Fatalf("assistant = %+v", msg)
 					}
 				}
@@ -581,6 +588,73 @@ func TestChatSendReplaysAfterZeroOutputStop(t *testing.T) {
 	var count int
 	if err := f.pool.QueryRow(ctx, "SELECT count(*) FROM chat_messages WHERE workspace_id = $1 AND chat_id = $2", f.ws, chat.ID).Scan(&count); err != nil || count != 0 {
 		t.Fatalf("messages after chat deletion = %d, %v", count, err)
+	}
+}
+
+func TestChatWithdrawnReceiptKeepsOriginalRun(t *testing.T) {
+	for _, fallback := range []bool{false, true} {
+		name := "transient retry"
+		if fallback {
+			name = "failed steer fallback"
+		}
+		t.Run(name, func(t *testing.T) {
+			f := newRunFixture(t)
+			ctx := t.Context()
+			chats, chat := newRunChat(t, f)
+			in := service.SendChatMessageInput{Body: "restore this draft", ClientOpID: "withdrawn-run"}
+			if fallback {
+				initial, err := chats.SendMessage(ctx, f.ws, f.owner, chat.ID, service.SendChatMessageInput{Body: "Initial"})
+				if err != nil {
+					t.Fatal(err)
+				}
+				f.mustClaim(t, initial.Run.ID)
+				f.startSteerable(t, initial.Run.ID)
+				in.BusyAction = "steer"
+			}
+			send := func() service.SendChatMessageResult {
+				t.Helper()
+				out, err := chats.SendMessage(ctx, f.ws, f.owner, chat.ID, in)
+				if err != nil || out.Run == nil {
+					t.Fatalf("send = %+v, %v", out, err)
+				}
+				return out
+			}
+			sent := send()
+			originalID := sent.Run.ID
+			var stopID uuid.UUID
+			if fallback {
+				ack, err := f.runs.AckRunInput(ctx, f.ws, f.owner, originalID, sent.RunInput.ID, protocol.AckRunInputRequest{
+					RuntimeID: f.claim.RuntimeID, Generation: f.claim.Generation, Status: "failed",
+				})
+				if err != nil || ack.FallbackRunID == nil {
+					t.Fatalf("ack = %+v, %v", ack, err)
+				}
+				stopID = *ack.FallbackRunID
+			} else {
+				f.mustClaim(t, originalID)
+				finished, err := f.runs.FinishRun(ctx, f.ws, f.owner, originalID, f.finishRequest("failed", "transient"))
+				if err != nil || finished.RetryRunID == nil {
+					t.Fatalf("finish = %+v, %v", finished, err)
+				}
+				stopID = *finished.RetryRunID
+				if retry := f.mustClaim(t, stopID); retry.Run.Attempt != 2 {
+					t.Fatalf("retry attempt = %d, want 2", retry.Run.Attempt)
+				}
+			}
+
+			stopped, err := chats.StopRun(ctx, f.ws, f.owner, chat.ID, stopID)
+			if err != nil || stopped.RestoredDraft == nil || *stopped.RestoredDraft != in.Body {
+				t.Fatalf("stop = %+v, %v", stopped, err)
+			}
+			replay := send()
+			if !replay.Replayed || !replay.Message.WithdrawnAt.Valid || replay.Message.ID != sent.Message.ID ||
+				!replay.Message.RunID.Valid || replay.Message.RunID.Bytes != originalID || replay.Run.ID != originalID {
+				t.Fatalf("replay = %+v, want original run %s", replay, originalID)
+			}
+			if fallback && (replay.RunInput == nil || replay.RunInput.ID != sent.RunInput.ID || replay.RunInput.RunID != originalID) {
+				t.Fatalf("replayed input = %+v, want original input %+v", replay.RunInput, sent.RunInput)
+			}
+		})
 	}
 }
 

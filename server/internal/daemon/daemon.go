@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -844,16 +845,6 @@ func sanitizeRunText(s string, redactor *agent.Redactor) string {
 	return s
 }
 
-func isAgentSettledEvent(ev agent.Event) bool {
-	if ev.Kind != "status" {
-		return false
-	}
-	var payload struct {
-		Type string `json:"type"`
-	}
-	return json.Unmarshal(ev.Payload, &payload) == nil && payload.Type == "agent_settled"
-}
-
 func (d *daemon) runSession(parent, ctx context.Context, ar *activeRun, bundle *protocol.RunExecutionBundle, fail func(error)) (agent.Result, func()) {
 	defer ar.closeSessionReady()
 	runID := bundle.Run.ID
@@ -985,6 +976,13 @@ func (d *daemon) runSession(parent, ctx context.Context, ar *activeRun, bundle *
 	steerableErrCh := make(chan error, 1)
 	if ss != nil {
 		go func() {
+			select {
+			case <-ss.Settled():
+				stopUpgrade()
+			case <-upgradeCtx.Done():
+			}
+		}()
+		go func() {
 			var err error
 			defer func() { steerableErrCh <- err }()
 			select {
@@ -1024,22 +1022,12 @@ func (d *daemon) runSession(parent, ctx context.Context, ar *activeRun, bundle *
 	}
 	updated := make(chan sessionUpdate, 1)
 	rawEvents := session.Events()
-	tappedEvents := make(chan agent.Event, 32)
 	go func() {
-		defer close(tappedEvents)
-		for ev := range rawEvents {
-			if isAgentSettledEvent(ev) {
-				stopUpgrade()
-			}
-			tappedEvents <- ev
-		}
-	}()
-	go func() {
-		err := d.sendEventsWithRedactor(delivery, runID, tappedEvents, runRedactor)
+		err := d.sendEventsWithRedactor(delivery, runID, rawEvents, runRedactor)
 		if err != nil {
 			stopOnFence(err)
 			session.Cancel()
-			for range tappedEvents {
+			for range rawEvents {
 			}
 		}
 		events <- err
@@ -1090,7 +1078,10 @@ func (d *daemon) runSession(parent, ctx context.Context, ar *activeRun, bundle *
 			return agent.Result{}, release
 		}
 	}
-	if flushErr := d.flushUnackedSteers(delivery, ar, runID, stopOnFence); flushErr != nil {
+	flushCtx, stopFlush := context.WithTimeout(parent, 15*time.Second)
+	flushErr := d.flushUnackedSteers(flushCtx, ar, runID, stopOnFence)
+	stopFlush()
+	if flushErr != nil {
 		if terminalRuntimeError(flushErr) || serverRunEnded(flushErr) {
 			return agent.Result{}, release
 		}
@@ -1169,7 +1160,7 @@ func (d *daemon) sendEventsWithRedactor(ctx context.Context, runID uuid.UUID, so
 			}
 			seq++
 			item := protocol.RunEventItem{Seq: seq, Kind: event.Kind, CreatedAt: event.CreatedAt,
-				Payload: json.RawMessage(redactor.RedactString(string(event.Payload)))}
+				Payload: redactEventPayload(event.Payload, redactor)}
 			raw, err := json.Marshal(item)
 			if err != nil || len(raw)+257 >= maxBatch {
 				code := "event_too_large"
@@ -1191,6 +1182,55 @@ func (d *daemon) sendEventsWithRedactor(ctx context.Context, runID uuid.UUID, so
 			bytes += len(raw) + 1
 		}
 	}
+}
+
+func redactEventPayload(payload json.RawMessage, redactor *agent.Redactor) json.RawMessage {
+	if !json.Valid(payload) {
+		return payload
+	}
+	decoder := json.NewDecoder(bytes.NewReader(payload))
+	decoder.UseNumber()
+	var value any
+	if err := decoder.Decode(&value); err != nil {
+		return payload
+	}
+	encoded, err := json.Marshal(redactEventValue(value, "event", redactor))
+	if err != nil {
+		return nil
+	}
+	return encoded
+}
+
+func redactEventValue(value any, shape string, redactor *agent.Redactor) any {
+	switch value := value.(type) {
+	case string:
+		return sanitizeRunText(value, redactor)
+	case map[string]any:
+		for key, item := range value {
+			if (key == "type" && shape != "" && shape != "toolResult") || (key == "role" && shape == "message") {
+				if _, ok := item.(string); ok {
+					continue
+				}
+			}
+			childShape := ""
+			switch {
+			case shape == "event" && (key == "message" || key == "messages"):
+				childShape = "message"
+			case shape == "event" && key == "assistantMessageEvent":
+				childShape = "update"
+			case shape == "event" && (key == "result" || key == "partialResult"):
+				childShape = "toolResult"
+			case (shape == "message" || shape == "event" || shape == "toolResult") && key == "content":
+				childShape = "content"
+			}
+			value[key] = redactEventValue(item, childShape, redactor)
+		}
+	case []any:
+		for index, item := range value {
+			value[index] = redactEventValue(item, shape, redactor)
+		}
+	}
+	return value
 }
 
 func retryRunDelivery(parent context.Context, send func(context.Context) error) error {

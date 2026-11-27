@@ -103,6 +103,7 @@ func TestCollaborationMigratesPopulatedPlan3(t *testing.T) {
 		{"runs_run_mode_check", "UPDATE runs SET run_mode = 'invalid'"},
 		{"runs_trigger_kind_check", "UPDATE runs SET trigger_kind = 'invalid'"},
 		{"runs_issue_chat_check", "UPDATE runs SET issue_id = NULL"},
+		{"runs_issue_chat_check", "UPDATE runs SET chat_turn_seq = 1"},
 		{"runs_issue_chat_check", "UPDATE runs SET chat_id = gen_random_uuid()"},
 		{"runs_issue_chat_check", `INSERT INTO runs (workspace_id, chat_id, agent_id, trigger_kind,
 			triggered_by_type, triggered_by_id, status, created_at, updated_at)
@@ -228,6 +229,10 @@ func TestCollaborationMigratesPopulatedPlan3(t *testing.T) {
 			created_at, updated_at)
 		SELECT workspace_id, issue_id, 'agent', agent_id, 'Guest comment', gen_random_uuid(), true, now(), now() FROM runs`)
 	t.Run("comment squad context", func(t *testing.T) { refused(t, versions[0]) })
+	exec(t, "DELETE FROM comments")
+	exec(t, `INSERT INTO comments (workspace_id, issue_id, author_type, author_id, body, client_op_id, created_at, updated_at)
+		SELECT workspace_id, issue_id, 'member', triggered_by_id, 'Human note', 'comment-op', now(), now() FROM runs`)
+	t.Run("comment operation receipt", func(t *testing.T) { refused(t, versions[0]) })
 	exec(t, "DELETE FROM comments")
 	down(versions[0])
 	err = pool.QueryRow(ctx, `

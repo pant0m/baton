@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"syscall"
 	"unicode"
@@ -44,29 +45,17 @@ func truncateUTF8(s string, maxBytes int) string {
 	return s[:end]
 }
 
-func validPiSessionID(id string) bool {
-	if !validSessionID(id) {
-		return false
-	}
-	if id == "." || id == ".." || strings.Contains(id, "..") || strings.ContainsAny(id, "/\\") ||
-		strings.HasSuffix(id, ".jsonl") || strings.ContainsFunc(id, unicode.IsSpace) {
-		return false
-	}
-	return true
-}
+var piSessionID = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9._-]*[A-Za-z0-9])?$`)
 
 // hasLocalSession checks whether sessionDir contains a regular .jsonl session file
 // matching Pi 1.6.1's exact-ID session discovery: safe Pi session ID, pinned non-symlink
 // directory, regular non-symlink .jsonl file, JSON header type == "session", id == sessionID,
-// and resolved cwd matching canonicalized workDir.
+// and matching cwd after path normalization.
 func hasLocalSession(sessionDir, sessionID, workDir string) bool {
-	if sessionDir == "" || workDir == "" || !validPiSessionID(sessionID) {
+	if sessionDir == "" || workDir == "" || !validSessionID(sessionID) || !piSessionID.MatchString(sessionID) {
 		return false
 	}
-	wantCwd, err := canonicalPath(workDir)
-	if err != nil || wantCwd == "" {
-		return false
-	}
+	wantCwd := filepath.Clean(workDir)
 	dirInfo, err := os.Lstat(sessionDir)
 	if err != nil || dirInfo.Mode()&os.ModeSymlink != 0 || !dirInfo.IsDir() {
 		return false
@@ -130,8 +119,7 @@ func sessionFileMatches(root *os.Root, name string, expected os.FileInfo, sessio
 	if header.Type != "session" || header.ID != sessionID || header.Cwd == "" || !filepath.IsAbs(header.Cwd) {
 		return false
 	}
-	gotCwd, err := canonicalPath(header.Cwd)
-	return err == nil && gotCwd == wantCwd
+	return filepath.Clean(header.Cwd) == wantCwd
 }
 
 func buildRunPrompt(bundle *protocol.RunExecutionBundle, resumed bool) string {

@@ -78,7 +78,8 @@ const (
 
 type SteerableSession interface {
 	Session
-	Ready() <-chan struct{} // closed once initial RPC prompt is accepted & steerable (or closed on failure/exit)
+	Ready() <-chan struct{}   // closed once initial RPC prompt is accepted & steerable (or closed on failure/exit)
+	Settled() <-chan struct{} // closed when the agent reports settling, before publishing the event
 	IsSteerable() bool
 	Steer(ctx context.Context, inputID, message string) (SteerOutcome, error)
 }

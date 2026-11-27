@@ -279,7 +279,7 @@ func runFakeRPCPi(scenario string) error {
 		}
 		_ = writeJSONLine(out, map[string]any{
 			"id": steer2["id"], "type": "response", "command": "steer", "success": false,
-			"error": "extension rejected secret-steer-token",
+			"error": "extension rejected secret-steer-\x00token",
 		})
 		_ = writeJSONLine(out, map[string]any{
 			"type": "message_end",
@@ -797,10 +797,10 @@ func TestRPCPromptDispositionsAndErrors(t *testing.T) {
 
 func TestRPCSteerLifecycle(t *testing.T) {
 	t.Run("delivered and rejected steer", func(t *testing.T) {
+		t.Setenv("OPENAI_API_KEY", "secret-steer-token")
 		a := fakeRPCPi(t, "steer_delivered_and_rejected")
 		s, err := a.Start(t.Context(), agent.RunOptions{
 			WorkDir: t.TempDir(), Mode: "rpc", Prompt: "start", Timeout: 10 * time.Second,
-			EnvVars: map[string]string{"SECRET": "secret-steer-token"},
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -811,7 +811,7 @@ func TestRPCSteerLifecycle(t *testing.T) {
 			t.Fatal("expected session to be steerable after prompt accepted")
 		}
 
-		outcome, err := ss.Steer(t.Context(), "inp-1", "focus on tests")
+		outcome, err := ss.Steer(t.Context(), "inp-1", "focus on secret-steer-\x00token")
 		if err != nil || outcome != agent.SteerDelivered {
 			t.Fatalf("steer 1 = (%q, %v), want delivered", outcome, err)
 		}
@@ -824,7 +824,7 @@ func TestRPCSteerLifecycle(t *testing.T) {
 		}
 
 		_, _, _, res, err := collect(s)
-		if err != nil || res.Outcome != "completed" || res.FinalText != "steered: focus on tests" {
+		if err != nil || res.Outcome != "completed" || res.FinalText != "steered: focus on [REDACTED]" {
 			t.Fatalf("got res=%+v err=%v", res, err)
 		}
 	})
@@ -929,9 +929,10 @@ func TestRPCSettledWithFullEventChannel(t *testing.T) {
 	defer s.Cancel()
 	rs := s.(*rpcSession)
 	<-rs.Ready()
-	deadline := time.Now().Add(time.Second)
-	for (len(rs.events) != cap(rs.events) || rs.IsSteerable()) && time.Now().Before(deadline) {
-		time.Sleep(time.Millisecond)
+	select {
+	case <-rs.Settled():
+	case <-time.After(time.Second):
+		t.Fatal("settle signal waited for the full event channel")
 	}
 	if len(rs.events) != cap(rs.events) {
 		t.Fatal("fake Pi did not fill the event channel")
@@ -1041,7 +1042,6 @@ func TestRPCSteerWriteDeadline(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Error("steer did not return after its deadline")
 	}
-	s.Cancel()
 	select {
 	case <-rs.done:
 		got, err := s.Wait()
@@ -1049,7 +1049,7 @@ func TestRPCSteerWriteDeadline(t *testing.T) {
 			t.Fatalf("cancelled run = %+v, err = %v", got, err)
 		}
 	case <-time.After(5 * time.Second):
-		t.Fatal("Cancel did not clean up the blocked Pi process")
+		t.Fatal("steer write deadline did not clean up the blocked Pi process")
 	}
 }
 

@@ -870,13 +870,16 @@ func (q *Queries) UpsertAssistantChatMessage(ctx context.Context, arg UpsertAssi
 const withdrawUnansweredChatMessagesForRun = `-- name: WithdrawUnansweredChatMessagesForRun :many
 WITH withdrawn AS (
     UPDATE chat_messages m
-    SET withdrawn_at = $1, updated_at = $1, status = 'cancelled'
-    WHERE m.workspace_id = $2 AND m.chat_id = $3 AND m.role = 'user'
+    SET withdrawn_at = $1, updated_at = $1, status = 'cancelled',
+        run_id = COALESCE(m.steered_run_id, r.retry_of_run_id, r.id)
+    FROM runs r
+    WHERE r.workspace_id = m.workspace_id AND r.chat_id = m.chat_id AND r.id = $2
+        AND m.workspace_id = $3 AND m.chat_id = $4 AND m.role = 'user'
         AND m.withdrawn_at IS NULL
-        AND (m.run_id = $4 OR (m.run_id IS NULL AND m.steered_run_id = $4))
+        AND (m.run_id = $2 OR (m.run_id IS NULL AND m.steered_run_id = $2))
         AND NOT EXISTS (
             SELECT 1 FROM chat_messages a
-            WHERE a.workspace_id = m.workspace_id AND a.chat_id = m.chat_id AND a.run_id = $4 AND a.role = 'assistant'
+            WHERE a.workspace_id = m.workspace_id AND a.chat_id = m.chat_id AND a.run_id = $2 AND a.role = 'assistant'
         )
     RETURNING m.id, m.workspace_id, m.chat_id, m.turn_seq, m.role, m.author_type, m.author_id, m.body, m.run_id, m.steered_run_id, m.client_op_id, m.withdrawn_at, m.status, m.created_at, m.updated_at
 )
@@ -885,9 +888,9 @@ SELECT id, workspace_id, chat_id, turn_seq, role, author_type, author_id, body, 
 
 type WithdrawUnansweredChatMessagesForRunParams struct {
 	UpdatedAt   pgtype.Timestamptz `json:"updated_at"`
+	RunID       uuid.UUID          `json:"run_id"`
 	WorkspaceID uuid.UUID          `json:"workspace_id"`
 	ChatID      uuid.UUID          `json:"chat_id"`
-	RunID       pgtype.UUID        `json:"run_id"`
 }
 
 type WithdrawUnansweredChatMessagesForRunRow struct {
@@ -911,9 +914,9 @@ type WithdrawUnansweredChatMessagesForRunRow struct {
 func (q *Queries) WithdrawUnansweredChatMessagesForRun(ctx context.Context, arg WithdrawUnansweredChatMessagesForRunParams) ([]WithdrawUnansweredChatMessagesForRunRow, error) {
 	rows, err := q.db.Query(ctx, withdrawUnansweredChatMessagesForRun,
 		arg.UpdatedAt,
+		arg.RunID,
 		arg.WorkspaceID,
 		arg.ChatID,
-		arg.RunID,
 	)
 	if err != nil {
 		return nil, err

@@ -4,7 +4,7 @@ import {
 import { Button, Callout, Dialog, Field, Input, Select, Textarea } from "@baton/ui";
 import { useState, type FormEvent } from "react";
 import { LoadFeedback } from "../settings/settings-controls";
-import { ActorOptions, selectableActor, useWorkspaceAgents } from "../agents/actor-options";
+import { ActorOptions, isSquadSelectable, selectableActor, useWorkspaceAgents, useWorkspaceSquads } from "../agents/actor-options";
 import { errorMessage } from "../error-message";
 import { format, t } from "../i18n";
 import { useWorkspace } from "../layout/workspace-guard";
@@ -30,7 +30,9 @@ export function CreateIssueDialog({ initialProjectId, fixedProject, projects, wo
   const [statusKey, setStatusKey] = useState("");
   const [priority, setPriority] = useState<CreateIssueInput["priority"]>();
   const agentQuery = useWorkspaceAgents();
+  const squadQuery = useWorkspaceSquads();
   const agents = agentQuery.data?.agents;
+  const squads = squadQuery.data?.squads;
   const [assigneeValue, setAssigneeValue] = useState("");
   const [parent, setParent] = useState("");
   const [description, setDescription] = useState("");
@@ -40,8 +42,9 @@ export function CreateIssueDialog({ initialProjectId, fixedProject, projects, wo
   const project = fixedProject ?? projects.find(item => item.id === projectId);
   const chosenProject = projectId === "none" ? null : projectId || undefined;
   const assignee = assigneeValue ? selectableActor(assigneeValue) : undefined;
-  const unavailableAssignee = assignee?.type === "agent" &&
-    !agents?.some(agent => agent.id === assignee.id && agent.archivedAt === null);
+  const unavailableAssignee = (assignee?.type === "agent" &&
+    !agents?.some(agent => agent.id === assignee.id && agent.archivedAt === null)) ||
+    (assignee?.type === "squad" && !squads?.some(squad => squad.id === assignee.id && isSquadSelectable(squad, agents)));
   const subject = { projectId: chosenProject ?? null, project };
   const steps = applicableSteps(subject, workflows);
   const memberIds = members && !membersTruncated ? new Set(members.map(item => item.userId)) : undefined;
@@ -118,11 +121,11 @@ export function CreateIssueDialog({ initialProjectId, fixedProject, projects, wo
           <Field label={t("issueAssignee")}>{props => <Select {...props} value={assigneeValue} onChange={event => setAssigneeValue(event.currentTarget.value)}>
             <option value="">{t("issueDefaultAssignee")}</option>
             <option value="none">{t("issueCreateNoAssignee")}</option>
-            {unavailableAssignee && <option value={assigneeValue} disabled>{actorLabel(assignee ?? null, members, membersTruncated, agents)}</option>}
-            <ActorOptions members={members} agents={agents} />
+            {unavailableAssignee && <option value={assigneeValue} disabled>{actorLabel(assignee ?? null, members, membersTruncated, agents, squads)}</option>}
+            <ActorOptions members={members} agents={agents} squads={squads} />
           </Select>}</Field>
         </div>
-        {agentQuery.isError && <LoadFeedback queries={[agentQuery]} />}
+        {(agentQuery.isError || squadQuery.isError) && <LoadFeedback queries={[agentQuery, squadQuery]} />}
         <div aria-live="polite">
           {handler && <p className="text-caption text-muted">{format(t("issueHandoffCreate"), { member: members ? memberName(handler.id, members, membersTruncated) : t("issueConfiguredHandler") })}</p>}
         </div>

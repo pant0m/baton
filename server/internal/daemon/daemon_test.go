@@ -70,7 +70,10 @@ func TestDaemonRunLifecycle(t *testing.T) {
 			wsCancel := strings.HasPrefix(mode, "WS")
 			runID, runtimeID, agentID, workspaceID := uuid.New(), uuid.New(), uuid.New(), uuid.New()
 			holderID := uuid.New()
-			work := t.TempDir()
+			work, err := canonicalPath(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
 			marker := filepath.Join(work, "pi-started")
 			cfg := Config{PAT: testPAT, WorkspaceID: workspaceID.String(), DataDir: t.TempDir(),
 				BrowseRoot: work, MachineName: "test", MaxConcurrency: 2,
@@ -488,6 +491,44 @@ func TestSendEventsPreservesLargeEventAndSequence(t *testing.T) {
 	}
 }
 
+func TestSendEventsRedactsValuesAndPreservesProtocol(t *testing.T) {
+	items := make(chan []protocol.RunEventItem, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		in := readRequest[protocol.EventsBatchRequest](t, r)
+		items <- in.Events
+		respond(t, w, protocol.EventsBatchResponse{AckedSeq: in.Events[len(in.Events)-1].Seq})
+	}))
+	defer server.Close()
+	client, err := newClient(Config{APIURL: server.URL}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := daemon{client: client}
+	bundle := &protocol.RunExecutionBundle{Agent: protocol.AgentExecutionConfig{
+		EnvVars: map[string]string{"LOG_FORMAT": "text", "SECRET": "escaped\"secret", "ACTOR": "assistant"},
+	}}
+	events := make(chan agent.Event, 2)
+	events <- agent.Event{Kind: "message", Payload: json.RawMessage(`{"type":"message_update","assistantMessageEvent":{"type":"text_delta","delta":"partial text escaped\"secret"}}`)}
+	events <- agent.Event{Kind: "message", Payload: json.RawMessage(`{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"unfinished text"}],"details":{"type":"text","role":"assistant"}}}`)}
+	close(events)
+	if err := d.sendEventsWithRedactor(t.Context(), uuid.New(), events, buildRunRedactor(client, bundle)); err != nil {
+		t.Fatal(err)
+	}
+	got := receive(t, items)
+	want := []string{
+		`{"assistantMessageEvent":{"delta":"partial [REDACTED] [REDACTED]","type":"text_delta"},"type":"message_update"}`,
+		`{"message":{"content":[{"text":"unfinished [REDACTED]","type":"text"}],"details":{"role":"[REDACTED]","type":"[REDACTED]"},"role":"assistant"},"type":"message_end"}`,
+	}
+	if len(got) != len(want) {
+		t.Fatalf("got %d events, want %d", len(got), len(want))
+	}
+	for i, item := range got {
+		if string(item.Payload) != want[i] {
+			t.Errorf("event %d = %s, want %s", i, item.Payload, want[i])
+		}
+	}
+}
+
 func newRunTestDaemon(t *testing.T, script string, runID uuid.UUID, handle func(string, http.ResponseWriter, *http.Request)) *daemon {
 	t.Helper()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -529,6 +570,15 @@ func TestRunCancelsLocallyWhenHeartbeatLeaseExpires(t *testing.T) {
 				_ = readRequest[protocol.RunHeartbeatRequest](t, r)
 				switch heartbeats.Add(1) {
 				case 1:
+					// Exercise expiry while the process is running regardless of launch speed.
+					for !waiting {
+						if _, err := os.Stat(marker); err == nil {
+							break
+						}
+						if !waitContext(r.Context(), 10*time.Millisecond) {
+							return
+						}
+					}
 					respond(t, w, protocol.RunHeartbeatResponse{RunID: runID, Status: "claimed", LeaseUntil: time.Now().Add(450 * time.Millisecond)})
 				case 2:
 					respond(t, w, protocol.RunHeartbeatResponse{RunID: uuid.New(), Status: "running", LeaseUntil: time.Now().Add(3 * time.Minute)})

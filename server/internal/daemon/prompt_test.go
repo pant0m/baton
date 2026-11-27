@@ -85,6 +85,29 @@ func TestHasLocalSession(t *testing.T) {
 	}
 }
 
+func TestHasLocalSessionMatchesPiLookup(t *testing.T) {
+	dir, workDir := t.TempDir(), t.TempDir()
+	alias := filepath.Join(t.TempDir(), "work-alias")
+	if err := os.Symlink(workDir, alias); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		id, cwd string
+		want    bool
+	}{
+		{"-abc", workDir, false},
+		{"a..b", workDir + "/./", true},
+		{"a.jsonl", workDir, true},
+		{"tail-", workDir, false},
+		{"alias", alias, false},
+	} {
+		writeTestFile(t, filepath.Join(dir, tc.id+".jsonl"), piSessionHeaderLine(t, tc.id, tc.cwd))
+		if got := hasLocalSession(dir, tc.id, workDir); got != tc.want {
+			t.Errorf("hasLocalSession for %q with cwd %q = %t, want %t", tc.id, tc.cwd, got, tc.want)
+		}
+	}
+}
+
 func TestBuildIssuePromptWorkflowSquadAndGuest(t *testing.T) {
 	leaderID := uuid.New()
 	memberAgentID := uuid.New()

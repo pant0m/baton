@@ -350,7 +350,7 @@ func (s *ChatService) SendMessage(ctx context.Context, ws, owner, id uuid.UUID, 
 					out.RunInput = &inputs[0]
 				}
 				target := prior.RunID
-				if prior.SteeredRunID.Valid && (!prior.WithdrawnAt.Valid || !target.Valid) {
+				if prior.SteeredRunID.Valid {
 					target = prior.SteeredRunID
 				}
 				if target.Valid {
@@ -358,7 +358,7 @@ func (s *ChatService) SendMessage(ctx context.Context, ws, owner, id uuid.UUID, 
 					if err != nil {
 						return runLookupError(err)
 					}
-					if run.RetryOfRunID.Valid && !prior.WithdrawnAt.Valid {
+					if run.RetryOfRunID.Valid && !prior.SteeredRunID.Valid {
 						run, err = q.GetChatRun(ctx, db.GetChatRunParams{WorkspaceID: ws, OwnerUserID: owner, ChatID: issueUUID(id), ID: run.RetryOfRunID.Bytes})
 						if err != nil {
 							return runLookupError(err)
@@ -587,7 +587,8 @@ func (s *ChatService) StopRun(ctx context.Context, ws, owner, id, runID uuid.UUI
 			assistant, err = saveAssistantMessage(ctx, q, run, body, "cancelled", now)
 			return err
 		}
-		messages, err := q.WithdrawUnansweredChatMessagesForRun(ctx, db.WithdrawUnansweredChatMessagesForRunParams{WorkspaceID: ws, ChatID: id, RunID: issueUUID(runID), UpdatedAt: runTimestamp(now)})
+		// The visible turn can move to a retry or fallback, but its withdrawn receipt belongs to the original send.
+		messages, err := q.WithdrawUnansweredChatMessagesForRun(ctx, db.WithdrawUnansweredChatMessagesForRunParams{WorkspaceID: ws, ChatID: id, RunID: runID, UpdatedAt: runTimestamp(now)})
 		if err != nil || len(messages) == 0 {
 			return err
 		}

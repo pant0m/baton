@@ -142,7 +142,7 @@ printf 'harmless warning\n' >&2
 		Model: "p1/m1", ThinkingLevel: "medium", SessionDir: filepath.Join(dir, "sessions"), SessionID: "test-id",
 		SkillPaths: []string{"/local/skill", "/managed/skill"}, CustomArgs: []string{"--offline"},
 		BatonEnv: agent.BatonRunEnv{APIURL: "http://baton.invalid", RunToken: "custom-run-token", RunID: "run", AgentID: "agent", WorkspaceID: "ws"},
-		EnvVars:  map[string]string{"CUSTOM_KEY": "split-secret"},
+		EnvVars:  map[string]string{"CUSTOM_KEY": "split-secret", "LOG_FORMAT": "text"},
 		WorkspaceMCP: []protocol.MCPServerConfig{
 			{Name: "test", Transport: "stdio", Command: "unused", Env: map[string]string{"CUSTOM": "managed-env-secret"}},
 		},
@@ -187,11 +187,15 @@ printf 'harmless warning\n' >&2
 	}
 
 	var text strings.Builder
+	var completedText string
 	kinds := make(map[string]int)
 	for _, event := range events {
 		var r record
 		if err := json.Unmarshal(event.Payload, &r); err != nil || event.CreatedAt.IsZero() {
 			t.Fatalf("invalid event: %v", err)
+		}
+		if r.Type == "message_end" && r.Message != nil && r.Message.Role == "assistant" && r.Message.StopReason == "stop" {
+			completedText = r.Message.text()
 		}
 		if r.Update != nil {
 			if r.Update.Type == "text_delta" {
@@ -213,6 +217,9 @@ printf 'harmless warning\n' >&2
 	}
 	if !maps.Equal(kinds, map[string]int{"message": 2, "tool_start": 1, "tool_update": 1, "tool_end": 1, "status": 2}) {
 		t.Errorf("unexpected event kinds: %v", kinds)
+	}
+	if completedText != "[REDACTED] and [REDACTED]" {
+		t.Errorf("message_end text = %q, want redacted text with intact protocol fields", completedText)
 	}
 	if text.String() != "before [REDACTED] after"+large {
 		t.Errorf("unexpected text length %d and prefix %q", text.Len(), text.String()[:min(80, text.Len())])

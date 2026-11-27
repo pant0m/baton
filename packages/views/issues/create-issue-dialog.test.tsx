@@ -1,7 +1,8 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { expect, test } from "vitest";
 import { format, t } from "../i18n";
-import { activeAgent, archivedAgent, click, expectFieldError, fill } from "../test-support";
+import { formatSquads } from "../i18n/zh-squads";
+import { activeAgent, archivedAgent, click, expectFieldError, fill, workspace } from "../test-support";
 import { IssueBoard, IssuesPage } from "./issues-page";
 import { failure, issue, membersWithoutHandler, mountIssues, project } from "./issue-test-support";
 
@@ -138,4 +139,31 @@ test("create groups assignees and sends an active agent without offering archive
     title: "Assigned to agent", assignee: { type: "agent", id: activeAgent.id },
   } }]));
   expect(reads.some(url => url.pathname === "/api/agents" && url.searchParams.get("include_archived") === "true")).toBe(true);
+});
+
+test("create sends a squad assignee and omits archived squads from the picker", async () => {
+  const timestamp = "2026-11-27T00:00:00Z";
+  const squad = {
+    id: "squad-1", workspace_id: workspace.id, name: "Platform", mode: "direct_handoff",
+    leader_agent_id: activeAgent.id, members: [], created_by: "alice",
+    archived_at: null, created_at: timestamp, updated_at: timestamp,
+  };
+  const archivedSquad = { ...squad, id: "squad-2", name: "Retired Squad", archived_at: timestamp };
+  const { writes } = mountIssues(<IssuesPage />, { respond: (url, method) => {
+    if (url.pathname === "/api/agents") return Response.json({ agents: [activeAgent] });
+    if (url.pathname === "/api/squads") return Response.json({ squads: [squad, archivedSquad] });
+    if (url.pathname === "/api/issues" && method === "POST") return Response.json(issue(1));
+  } });
+  await screen.findByRole("region", { name: t("statusTodo") });
+  const dialog = await open();
+  const picker = within(within(dialog).getByLabelText(t("issueAssignee")));
+  expect(await picker.findByRole("option", { name: formatSquads("squadOptionLabel", { name: squad.name }) })).toBeTruthy();
+  expect(picker.queryByRole("option", { name: /Retired Squad/u })).toBeNull();
+
+  field(dialog, t("issueAssignee"), `squad:${squad.id}`);
+  fill(t("issueTitle"), "Assigned to squad");
+  click(t("issueCreate"));
+  await waitFor(() => expect(writes).toEqual([{ path: "/api/issues", method: "POST", body: {
+    title: "Assigned to squad", assignee: { type: "squad", id: squad.id },
+  } }]));
 });

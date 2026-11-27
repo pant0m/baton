@@ -106,6 +106,10 @@ func TestRunRoutesAndDeletedIssueHistory(t *testing.T) {
 	expectRealtime(t, conn, f.ws, service.EventRunChanged)
 	resp, body = daemon(daemonPath+"/heartbeat", protocol.RunHeartbeatRequest(claim))
 	issueField(t, projectFields(t, resp, body, 200), "cancel_requested", `false`)
+	resp, body = daemon(daemonPath+"/finish", protocol.FinishRunRequest{
+		RuntimeID: runtime.ID, Generation: runtime.Generation, Outcome: "invalid",
+	})
+	assertStatusError(t, resp, body, 400, "validation_error", "outcome")
 	secrets := []string{"bat_" + strings.Repeat("a", 40), first.RunToken, "test-credential-value", "Bearer example-mcp-secret"}
 	resp, body = daemon(daemonPath+"/finish", protocol.FinishRunRequest{
 		RuntimeID: runtime.ID, Generation: runtime.Generation, Outcome: "failed", FailureKind: "permanent",

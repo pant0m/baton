@@ -112,8 +112,11 @@ RETURNING *;
 -- name: WithdrawUnansweredChatMessagesForRun :many
 WITH withdrawn AS (
     UPDATE chat_messages m
-    SET withdrawn_at = @updated_at, updated_at = @updated_at, status = 'cancelled'
-    WHERE m.workspace_id = @workspace_id AND m.chat_id = @chat_id AND m.role = 'user'
+    SET withdrawn_at = @updated_at, updated_at = @updated_at, status = 'cancelled',
+        run_id = COALESCE(m.steered_run_id, r.retry_of_run_id, r.id)
+    FROM runs r
+    WHERE r.workspace_id = m.workspace_id AND r.chat_id = m.chat_id AND r.id = @run_id
+        AND m.workspace_id = @workspace_id AND m.chat_id = @chat_id AND m.role = 'user'
         AND m.withdrawn_at IS NULL
         AND (m.run_id = @run_id OR (m.run_id IS NULL AND m.steered_run_id = @run_id))
         AND NOT EXISTS (

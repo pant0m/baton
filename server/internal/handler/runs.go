@@ -214,7 +214,12 @@ func daemonRunAction[Request, Response any](h *Handler, action string, limit int
 		ws, member, _ := middleware.WorkspaceFrom(r.Context())
 		out, err := do(r.Context(), ws.ID, member.UserID, id, in)
 		if err != nil {
-			h.writeRunError(w, action, err)
+			var validation service.ErrValidation
+			if errors.As(err, &validation) {
+				writeCollaborationValidation(w, validation.Field, validation.Message)
+			} else {
+				h.writeRunError(w, action, err)
+			}
 			return
 		}
 		writeJSON(w, http.StatusOK, out)

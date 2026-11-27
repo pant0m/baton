@@ -223,7 +223,7 @@ func (s *stream) update(update messageUpdate) {
 	if s.deltas == nil {
 		s.deltas = s.redactor.Stream()
 	}
-	delta := update.Delta
+	delta := strings.ReplaceAll(update.Delta, "\x00", "")
 	update.Delta = ""
 	s.deltas.WritePart(delta, func(text string) {
 		public := update
@@ -282,7 +282,7 @@ func (s *stream) emitRecord(kind string, line []byte) {
 		}
 		value = progress
 	}
-	s.emit(kind, s.redactValue(value))
+	s.emit(kind, s.redactValue(value, "event"))
 }
 
 func (s *stream) redactContent(record map[string]any) {
@@ -300,7 +300,7 @@ func (s *stream) redactContent(record map[string]any) {
 			continue
 		}
 		if text, ok := block[kind].(string); ok {
-			parts = append(parts, text)
+			parts = append(parts, strings.ReplaceAll(text, "\x00", ""))
 			fields = append(fields, contentField{block, kind})
 		}
 	}
@@ -309,27 +309,48 @@ func (s *stream) redactContent(record map[string]any) {
 	}
 }
 
-func (s *stream) redactValue(value any) any {
+func (s *stream) redactValue(value any, shape string) any {
 	switch value := value.(type) {
 	case string:
-		return s.redactor.RedactString(value)
+		return redactPiText(s.redactor, value)
 	case json.Number:
 		if redacted := s.redactor.RedactString(string(value)); redacted != string(value) {
 			return redacted
 		}
 	case []any:
 		for i, item := range value {
-			value[i] = s.redactValue(item)
+			value[i] = s.redactValue(item, shape)
 		}
 	case map[string]any:
 		s.redactContent(value)
 		result := make(map[string]any, len(value))
 		for key, item := range value {
-			result[s.redactor.RedactString(key)] = s.redactValue(item)
+			switch {
+			case key == "type" && (shape == "event" || shape == "content"), key == "role" && shape == "message":
+				if _, ok := item.(string); ok {
+					result[key] = item
+					continue
+				}
+				result[key] = s.redactValue(item, "")
+			case shape == "event" && key == "message":
+				result[key] = s.redactValue(item, "message")
+			case shape == "event" && key == "result":
+				result[key] = s.redactValue(item, "toolResult")
+			case (shape == "message" || shape == "toolResult") && key == "content":
+				result[key] = s.redactValue(item, "content")
+			case shape == "content" && (key == "text" || key == "thinking"):
+				result[key] = s.redactValue(item, "")
+			default:
+				result[s.redactor.RedactString(key)] = s.redactValue(item, "")
+			}
 		}
 		return result
 	}
 	return value
+}
+
+func redactPiText(redactor *agent.Redactor, text string) string {
+	return redactor.RedactString(strings.ReplaceAll(text, "\x00", ""))
 }
 
 func (s *stream) result(waitErr, ctxErr error, stderr string) agent.Result {
@@ -339,7 +360,7 @@ func (s *stream) result(waitErr, ctxErr error, stderr string) agent.Result {
 func (s *stream) resultWithRPC(waitErr, ctxErr error, userCancelled bool, rpcCommandErr string, rpcHandled, rpcInitEOF bool, stderr string) agent.Result {
 	result := agent.Result{SessionID: s.id}
 	if s.final != nil {
-		result.FinalText = s.redactor.RedactString(s.final.text())
+		result.FinalText = redactPiText(s.redactor, s.final.text())
 	}
 	var failure string
 	switch {
@@ -379,6 +400,6 @@ func (s *stream) resultWithRPC(waitErr, ctxErr error, userCancelled bool, rpcCom
 	}
 	result.Outcome = "failed"
 	result.FailureKind = agent.ClassifyFailure(failure)
-	result.FailureMessage = s.redactor.RedactString(failure)
+	result.FailureMessage = redactPiText(s.redactor, failure)
 	return result
 }

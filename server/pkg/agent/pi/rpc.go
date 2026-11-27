@@ -79,11 +79,13 @@ type rpcSession struct {
 	ctx      context.Context
 	redactor *agent.Redactor
 
-	ready      chan struct{}
-	readyOnce  sync.Once
-	exited     chan struct{}
-	stdoutDone chan struct{}
-	cancelOnce sync.Once
+	ready       chan struct{}
+	readyOnce   sync.Once
+	settled     chan struct{}
+	settledOnce sync.Once
+	exited      chan struct{}
+	stdoutDone  chan struct{}
+	cancelOnce  sync.Once
 
 	// Acquire writeSlot before mu when both are needed.
 	writeSlot chan struct{}
@@ -109,6 +111,10 @@ var _ agent.SteerableSession = (*rpcSession)(nil)
 
 func (s *rpcSession) Ready() <-chan struct{} {
 	return s.ready
+}
+
+func (s *rpcSession) Settled() <-chan struct{} {
+	return s.settled
 }
 
 func (s *rpcSession) IsSteerable() bool {
@@ -242,7 +248,7 @@ func (s *rpcSession) writeSteerCommand(ctx context.Context, inputID, message str
 // Called by the stdout handler with mu held, before the next event can change the phase.
 func (s *rpcSession) classifySteerResponse(resp rpcResponse) (agent.SteerOutcome, error) {
 	if !resp.Success {
-		msg := strings.TrimSpace(s.redactor.RedactString(resp.Error))
+		msg := strings.TrimSpace(redactPiText(s.redactor, resp.Error))
 		if msg == "" {
 			msg = "Pi rejected steer command"
 		}
@@ -261,7 +267,7 @@ func (s *rpcSession) classifySteerResponse(resp rpcResponse) (agent.SteerOutcome
 			return agent.SteerDelivered, nil
 		}
 	}
-	return agent.SteerUncertain, fmt.Errorf("Pi steer returned unexpected disposition %q", s.redactor.RedactString(data.Disposition))
+	return agent.SteerUncertain, fmt.Errorf("Pi steer returned unexpected disposition %q", redactPiText(s.redactor, data.Disposition))
 }
 
 func (s *rpcSession) finishSteer(inputID string) {
@@ -324,11 +330,15 @@ func (s *rpcSession) writeFrame(ctx context.Context, data []byte) (int, error) {
 		close(interrupted)
 	})
 	n, err := s.stdin.Write(data)
-	if !stop() {
+	interruptedWrite := !stop()
+	if interruptedWrite {
 		<-interrupted
 		_ = s.stdin.SetWriteDeadline(time.Time{})
 	}
-	if n > 0 && n < len(data) {
+	if interruptedWrite && err != nil {
+		s.transitionToSettling()
+		s.Cancel()
+	} else if n > 0 && n < len(data) {
 		s.transitionToSettling()
 	}
 	if err != nil && ctx.Err() != nil {
@@ -439,7 +449,7 @@ func (s *rpcSession) runInit(prompt string) {
 		return
 	}
 	if !stateResp.Success {
-		msg := strings.TrimSpace(s.redactor.RedactString(stateResp.Error))
+		msg := strings.TrimSpace(redactPiText(s.redactor, stateResp.Error))
 		if msg == "" {
 			msg = "Pi get_state failed"
 		} else {
@@ -470,7 +480,7 @@ func (s *rpcSession) runInit(prompt string) {
 		return
 	}
 	if !promptResp.Success {
-		msg := strings.TrimSpace(s.redactor.RedactString(promptResp.Error))
+		msg := strings.TrimSpace(redactPiText(s.redactor, promptResp.Error))
 		if msg == "" {
 			msg = "Pi prompt failed"
 		} else {
@@ -506,7 +516,7 @@ func (s *rpcSession) runInit(prompt string) {
 			s.closeStdin()
 		}
 	default:
-		s.rpcCommandErr = fmt.Sprintf("Pi prompt returned unexpected disposition %q", s.redactor.RedactString(data.Disposition))
+		s.rpcCommandErr = fmt.Sprintf("Pi prompt returned unexpected disposition %q", redactPiText(s.redactor, data.Disposition))
 		s.transitionToSettling()
 	}
 }
@@ -552,6 +562,7 @@ func startRPCProcess(ctx context.Context, binary string, args, env []string, wor
 		ctx:        ctx,
 		redactor:   redactor,
 		ready:      make(chan struct{}),
+		settled:    make(chan struct{}),
 		exited:     make(chan struct{}),
 		stdoutDone: make(chan struct{}),
 		writeSlot:  make(chan struct{}, 1),
@@ -602,6 +613,7 @@ func startRPCProcess(ctx context.Context, binary string, args, env []string, wor
 				rs.settledPending = true
 			}
 		}
+		rs.settledOnce.Do(func() { close(rs.settled) })
 		rs.mu.Unlock()
 		if shouldClose {
 			go rs.closeStdin()
@@ -619,7 +631,7 @@ func startRPCProcess(ctx context.Context, binary string, args, env []string, wor
 	if err != nil {
 		cancel()
 		cleanup()
-		return nil, errors.New(redactor.RedactString(err.Error()))
+		return nil, errors.New(redactPiText(redactor, err.Error()))
 	}
 	rs.stdin = stdin
 	cmd.Stdin = childStdin
@@ -633,7 +645,7 @@ func startRPCProcess(ctx context.Context, binary string, args, env []string, wor
 		_ = stdin.Close()
 		cancel()
 		cleanup()
-		return nil, errors.New(redactor.RedactString(err.Error()))
+		return nil, errors.New(redactPiText(redactor, err.Error()))
 	}
 
 	stopStdinClose := context.AfterFunc(ctx, rs.closeStdin)
