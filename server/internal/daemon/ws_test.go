@@ -1,11 +1,13 @@
 package daemon
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -109,4 +111,28 @@ func TestWebSocketReconnectDispatchAndSupersession(t *testing.T) {
 		t.Fatalf("failed to stop the superseded daemon: %v after %d connects", err, connects.Load())
 	}
 	d.rpcWorkers.Wait()
+}
+
+func TestSocketFrameEscapingAndOversizeFallback(t *testing.T) {
+	const limit = 1024
+	response := frame(protocol.TypeRPCResponse, "read-skill", rpcResult(strings.Repeat("<>&", 200)))
+	raw, err := encodeSocketFrame(response, limit)
+	if err != nil || len(raw) >= limit || !bytes.Contains(raw, []byte("<>&")) || bytes.Contains(raw, []byte(`\u003c`)) {
+		t.Fatalf("markup expanded while encoding a valid frame: len=%d err=%v", len(raw), err)
+	}
+
+	// The payload fits by itself, but the encoded envelope exceeds the budget.
+	response = frame(protocol.TypeRPCResponse, "read-skill", rpcResult(strings.Repeat("x", limit-30)))
+	if len(response.Payload) >= limit {
+		t.Fatal("test payload must fit before envelope encoding")
+	}
+	raw, err = encodeSocketFrame(response, limit)
+	var decoded protocol.Envelope
+	if err != nil || len(raw) >= limit || json.Unmarshal(raw, &decoded) != nil || decoded.RequestID != response.RequestID {
+		t.Fatalf("could not decode bounded fallback: len=%d %v", len(raw), err)
+	}
+	var out protocol.RPCResponsePayload
+	if err := json.Unmarshal(decoded.Payload, &out); err != nil || out.OK || out.Error == nil || out.Error.Code != "too_large" {
+		t.Fatalf("unexpected overflow response: %+v %v", out, err)
+	}
 }

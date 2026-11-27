@@ -11,6 +11,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"baton/server/pkg/agent"
 	"baton/server/pkg/agent/pi"
@@ -71,7 +73,7 @@ func Run(ctx context.Context, cfg Config) error {
 		if err != nil {
 			return err
 		}
-		cfg.SkillScanDirs = []string{filepath.Join(home, ".pi", "agent", "skills"), filepath.Join(cfg.BrowseRoot, skillBase)}
+		cfg.SkillScanDirs = []string{filepath.Join(home, ".pi", "agent", "skills"), filepath.Join(home, ".agents", "skills")}
 	}
 	if cfg.Log == nil {
 		cfg.Log = io.Discard
@@ -232,6 +234,7 @@ func (d *daemon) loop(parent context.Context) error {
 		case <-d.wakeup:
 		}
 		for ctx.Err() == nil && len(d.activeIDs()) < d.cfg.MaxConcurrency {
+			claimTime := time.Now()
 			bundle, err := d.client.Claim(ctx, d.runtime.ID, d.runtime.Generation)
 			if terminalRuntimeError(err) {
 				fail(err)
@@ -256,7 +259,7 @@ func (d *daemon) loop(parent context.Context) error {
 					d.mu.Unlock()
 					d.wake()
 				}()
-				d.execute(runCtx, runCancel, bundle, fail)
+				d.execute(ctx, runCtx, bundle, claimTime.Add(runLease), fail)
 			})
 		}
 	}
@@ -268,40 +271,101 @@ func (d *daemon) loop(parent context.Context) error {
 	}
 }
 
-func (d *daemon) execute(ctx context.Context, cancel context.CancelFunc, bundle *protocol.RunExecutionBundle, fail func(error)) {
+const (
+	runLease       = 3 * time.Minute
+	deliveryWindow = 30 * time.Second
+)
+
+var errLeaseExpired = errors.New("run lease expired locally")
+
+func serverRunEnded(err error) bool {
+	var api *apiError
+	return errors.As(err, &api) && (api.status == 404 || api.status == 409 &&
+		(api.code == "run_not_active" || api.code == "run_already_finished"))
+}
+
+func (d *daemon) renewLease(ctx context.Context, runID uuid.UUID, deadline time.Time, stopRun context.CancelCauseFunc, fail func(error)) {
+	ticker := time.NewTicker(d.cfg.RunHeartbeatInterval)
+	defer ticker.Stop()
+	expiry := time.NewTimer(time.Until(deadline))
+	defer expiry.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-expiry.C:
+			stopRun(errLeaseExpired)
+			return
+		case <-ticker.C:
+			requestTime := time.Now()
+			reqCtx, cancel := context.WithDeadline(ctx, deadline)
+			out, err := d.client.HeartbeatRun(reqCtx, runID, d.runtime.ID, d.runtime.Generation)
+			cancel()
+			if terminalRuntimeError(err) {
+				fail(err)
+				stopRun(err)
+				return
+			}
+			if serverRunEnded(err) {
+				stopRun(err)
+				return
+			}
+			if ctx.Err() != nil {
+				return
+			}
+			if !time.Now().Before(deadline) {
+				stopRun(errLeaseExpired)
+				return
+			}
+			if err == nil && out.RunID == runID && out.CancelRequested {
+				stopRun(context.Canceled)
+				return
+			}
+			if err == nil && out.RunID == runID &&
+				(out.Status == "claimed" || out.Status == "running") && !out.LeaseUntil.IsZero() {
+				deadline = out.LeaseUntil
+				if latest := requestTime.Add(runLease); latest.Before(deadline) {
+					deadline = latest
+				}
+				if !time.Now().Before(deadline) {
+					stopRun(errLeaseExpired)
+					return
+				}
+				expiry.Reset(time.Until(deadline))
+			} else {
+				if err == nil {
+					err = errors.New("invalid run heartbeat acknowledgement")
+				}
+				d.log(err)
+			}
+		}
+	}
+}
+
+func (d *daemon) execute(parent, ctx context.Context, bundle *protocol.RunExecutionBundle, leaseDeadline time.Time, fail func(error)) {
 	runID := bundle.Run.ID
+	ctx, stopRun := context.WithCancelCause(ctx)
+	defer stopRun(nil)
+	if !time.Now().Before(leaseDeadline) {
+		return
+	}
 	heartbeatCtx, stopHeartbeat := context.WithCancel(ctx)
 	heartbeatsDone := make(chan struct{})
 	go func() {
 		defer close(heartbeatsDone)
-		ticker := time.NewTicker(d.cfg.RunHeartbeatInterval)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-heartbeatCtx.Done():
-				return
-			case <-ticker.C:
-				out, err := d.client.HeartbeatRun(heartbeatCtx, runID, d.runtime.ID, d.runtime.Generation)
-				if terminalRuntimeError(err) {
-					fail(err)
-					return
-				}
-				var serverErr *apiError
-				if out.CancelRequested || (errors.As(err, &serverErr) &&
-					(serverErr.code == "run_not_active" || serverErr.status == 404)) {
-					cancel()
-					return
-				}
-				if heartbeatCtx.Err() == nil {
-					d.log(err)
-				}
-			}
-		}
+		d.renewLease(heartbeatCtx, runID, leaseDeadline, stopRun, fail)
 	}()
-	result := d.runSession(ctx, bundle, fail)
+	result := d.runSession(parent, ctx, bundle, fail)
 	stopHeartbeat()
 	<-heartbeatsDone
-	finishCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	if cause := context.Cause(ctx); cause != nil && !errors.Is(cause, context.Canceled) {
+		d.log(cause)
+		return
+	}
+	if parent.Err() != nil || result.Outcome == "" {
+		return
+	}
+	finishCtx, stop := context.WithTimeout(parent, 5*time.Second)
 	defer stop()
 	// Report preparation failures locally because the server publishes generic failure text.
 	if result.FailureMessage != "" {
@@ -318,13 +382,8 @@ func (d *daemon) execute(ctx context.Context, cancel context.CancelFunc, bundle 
 	}))
 }
 
-func (d *daemon) runSession(ctx context.Context, bundle *protocol.RunExecutionBundle, fail func(error)) (result agent.Result) {
+func (d *daemon) runSession(parent, ctx context.Context, bundle *protocol.RunExecutionBundle, fail func(error)) agent.Result {
 	runID := bundle.Run.ID
-	defer func() {
-		if ctx.Err() != nil {
-			result.Outcome, result.FailureKind, result.FailureMessage = "cancelled", "", ""
-		}
-	}()
 	failed := func(err error, kind string) agent.Result {
 		if ctx.Err() != nil {
 			return agent.Result{Outcome: "cancelled"}
@@ -333,7 +392,7 @@ func (d *daemon) runSession(ctx context.Context, bundle *protocol.RunExecutionBu
 		message = agent.NewRedactor(bundle.RunToken).RedactString(message)
 		return agent.Result{Outcome: "failed", FailureKind: kind, FailureMessage: strings.ReplaceAll(message, "\x00", "")}
 	}
-	work, release, err := PrepareWorkspace(ctx, WorkspaceConfig{
+	work, release, err := prepareWorkspace(ctx, WorkspaceConfig{
 		DataDir: d.cfg.DataDir, BrowseRoot: d.cfg.BrowseRoot, MachineID: d.runtime.MachineID, AllowFileGitURLs: d.cfg.AllowFileGitURLs,
 	}, &d.locks, bundle)
 	if err != nil {
@@ -345,8 +404,8 @@ func (d *daemon) runSession(ctx context.Context, bundle *protocol.RunExecutionBu
 		return failed(err, kind)
 	}
 	defer release()
-	defer func() { d.log(d.skills.Cleanup(runID)) }()
-	skills, err := d.skills.Inject(runID, work, bundle.Skills)
+	defer func() { d.log(d.skills.cleanup(runID, work)) }()
+	skills, err := d.skills.inject(runID, work, bundle.Skills)
 	if err != nil {
 		return failed(err, agent.FailurePermanent)
 	}
@@ -354,9 +413,14 @@ func (d *daemon) runSession(ctx context.Context, bundle *protocol.RunExecutionBu
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return failed(err, agent.FailureTransient)
 	}
-	if _, err := d.client.StartRun(ctx, runID, d.runtime.ID, d.runtime.Generation); err != nil {
+	ack, err := d.client.StartRun(ctx, runID, d.runtime.ID, d.runtime.Generation)
+	if err != nil {
 		if terminalRuntimeError(err) {
 			fail(err)
+			return agent.Result{}
+		}
+		if serverRunEnded(err) {
+			return agent.Result{}
 		}
 		var api *apiError
 		if errors.As(err, &api) && api.code == "run_not_startable" {
@@ -364,11 +428,17 @@ func (d *daemon) runSession(ctx context.Context, bundle *protocol.RunExecutionBu
 		}
 		return failed(err, agent.FailureTransient)
 	}
+	if ack.RunID != runID || ack.Status != "running" {
+		return failed(errors.New("invalid run start acknowledgement"), agent.FailureTransient)
+	}
 	if ctx.Err() != nil {
 		return agent.Result{Outcome: "cancelled"}
 	}
+	if err := verifyWorkspace(work); err != nil {
+		return failed(err, agent.FailurePermanent)
+	}
 	session, err := d.adapter.Start(ctx, agent.RunOptions{
-		WorkDir: work, SessionDir: dir, SessionID: bundle.Run.SessionID,
+		WorkDir: work.Name(), SessionDir: dir, SessionID: bundle.Run.SessionID,
 		Prompt: runPrompt(bundle), SystemPrompt: bundle.Agent.Instructions, Model: bundle.Agent.Model, ThinkingLevel: bundle.Agent.ThinkingLevel,
 		WorkspaceMCP: bundle.WorkspaceMCPServers, AgentPrivateMCP: bundle.AgentPrivateMCPServers,
 		EnvVars: bundle.Agent.EnvVars, CustomArgs: bundle.Agent.CustomArgs, SkillPaths: skills, LocalUserConfigDir: d.cfg.LocalUserConfigDir,
@@ -379,33 +449,45 @@ func (d *daemon) runSession(ctx context.Context, bundle *protocol.RunExecutionBu
 		return failed(err, agent.ClassifyFailure(err.Error()))
 	}
 
-	// Give a cancelled run a bounded window to flush already-produced events.
-	delivery, stopDelivery := context.WithCancel(context.WithoutCancel(ctx))
-	flushDone := make(chan struct{})
-	defer close(flushDone)
+	delivery, stopDelivery := context.WithCancel(parent)
 	defer stopDelivery()
+	settled := make(chan struct{})
 	go func() {
 		select {
+		case <-settled:
 		case <-ctx.Done():
-			if waitContext(delivery, 5*time.Second) {
-				stopDelivery()
-			}
-		case <-flushDone:
+		case <-delivery.Done():
+			return
+		}
+		if cause := context.Cause(ctx); cause != nil && !errors.Is(cause, context.Canceled) {
+			stopDelivery()
+			return
+		}
+		if waitContext(delivery, deliveryWindow) {
+			stopDelivery()
 		}
 	}()
+	stopOnFence := func(err error) {
+		if terminalRuntimeError(err) {
+			fail(err)
+		} else if !serverRunEnded(err) {
+			return
+		}
+		stopDelivery()
+		session.Cancel()
+	}
 	events := make(chan error, 1)
-	usage := make(chan struct{})
-	sessionID := make(chan string, 1)
+	usage := make(chan error, 1)
+	type sessionUpdate struct {
+		id  string
+		err error
+	}
+	updated := make(chan sessionUpdate, 1)
 	go func() {
 		source := session.Events()
 		err := d.sendEvents(delivery, runID, source)
 		if err != nil {
-			var api *apiError
-			if terminalRuntimeError(err) {
-				fail(err)
-			} else if errors.As(err, &api) && api.code == "run_not_active" {
-				err = nil
-			}
+			stopOnFence(err)
 			session.Cancel()
 			for range source {
 			}
@@ -413,52 +495,68 @@ func (d *daemon) runSession(ctx context.Context, bundle *protocol.RunExecutionBu
 		events <- err
 	}()
 	go func() {
-		defer close(usage)
+		var err error
 		for snapshot := range session.Usage() {
-			snapshot.Provider = d.client.redactor.RedactString(snapshot.Provider)
-			snapshot.Model = d.client.redactor.RedactString(snapshot.Model)
-			d.log(retryDelivery(delivery, func() error {
-				return d.client.PostUsage(delivery, runID, protocol.UsageReportRequest{
-					RuntimeID: d.runtime.ID, Generation: d.runtime.Generation, Usage: []protocol.UsageSnapshot{snapshot},
-				})
-			}))
-		}
-	}()
-	go func() {
-		var last string
-		for id := range session.SessionID() {
-			if id == "" || d.client.redactor.RedactString(id) != id || strings.ContainsRune(id, 0) {
+			if err != nil {
 				continue
 			}
-			last = id
-			d.log(retryDelivery(delivery, func() error {
-				return d.client.PutSession(delivery, runID, protocol.SessionUpdateRequest{
+			snapshot.Provider = d.client.redactor.RedactString(snapshot.Provider)
+			snapshot.Model = d.client.redactor.RedactString(snapshot.Model)
+			err = retryRunDelivery(delivery, func(ctx context.Context) error {
+				return d.client.PostUsage(ctx, runID, protocol.UsageReportRequest{
+					RuntimeID: d.runtime.ID, Generation: d.runtime.Generation, Usage: []protocol.UsageSnapshot{snapshot},
+				})
+			})
+			stopOnFence(err)
+		}
+		usage <- err
+	}()
+	go func() {
+		var update sessionUpdate
+		for id := range session.SessionID() {
+			if update.err != nil || !validSessionID(id) || d.client.redactor.RedactString(id) != id {
+				continue
+			}
+			update.err = retryRunDelivery(delivery, func(ctx context.Context) error {
+				return d.client.PutSession(ctx, runID, protocol.SessionUpdateRequest{
 					RuntimeID: d.runtime.ID, Generation: d.runtime.Generation, SessionID: id,
 				})
-			}))
+			})
+			if update.err == nil {
+				update.id = id
+			}
+			stopOnFence(update.err)
 		}
-		sessionID <- last
+		updated <- update
 	}()
 	result, waitErr := session.Wait()
-	eventsErr := <-events
-	<-usage
-	id := <-sessionID
+	close(settled)
+	eventsErr, usageErr, update := <-events, <-usage, <-updated
+	var deliveryErr error
+	for _, err := range []error{eventsErr, usageErr, update.err} {
+		if terminalRuntimeError(err) || serverRunEnded(err) {
+			return agent.Result{}
+		}
+		deliveryErr = errors.Join(deliveryErr, err)
+	}
 	switch {
-	case eventsErr != nil:
-		result = agent.Result{Outcome: "failed", FailureKind: agent.FailureTransient, FailureMessage: eventsErr.Error()}
 	case ctx.Err() != nil:
 		result = agent.Result{Outcome: "cancelled"}
+	case deliveryErr != nil:
+		result = failed(fmt.Errorf("deliver run output: %w", deliveryErr), agent.FailureTransient)
 	case waitErr != nil:
 		result = failed(waitErr, agent.FailureTransient)
 	}
-	if id != "" {
-		result.SessionID = id
-	}
-	if d.client.redactor.RedactString(result.SessionID) != result.SessionID || strings.ContainsRune(result.SessionID, 0) {
-		result.SessionID = ""
+	result.SessionID = ""
+	if validSessionID(update.id) {
+		result.SessionID = update.id
 	}
 	result.FailureMessage = strings.ReplaceAll(d.client.redactor.RedactString(result.FailureMessage), "\x00", "")
 	return result
+}
+
+func validSessionID(id string) bool {
+	return id != "" && len(id) <= 256 && utf8.ValidString(id) && !strings.ContainsFunc(id, unicode.IsControl)
 }
 
 func runPrompt(bundle *protocol.RunExecutionBundle) string {
@@ -473,7 +571,7 @@ func runPrompt(bundle *protocol.RunExecutionBundle) string {
 }
 
 func (d *daemon) sendEvents(ctx context.Context, runID uuid.UUID, source <-chan agent.Event) error {
-	const maxBatch = 512 << 10
+	const maxBatch = 950 << 10
 	ticker := time.NewTicker(250 * time.Millisecond)
 	defer ticker.Stop()
 	var seq int64
@@ -483,17 +581,19 @@ func (d *daemon) sendEvents(ctx context.Context, runID uuid.UUID, source <-chan 
 		if len(batch) == 0 {
 			return nil
 		}
-		err := retryDelivery(ctx, func() error {
+		if err := retryRunDelivery(ctx, func(ctx context.Context) error {
 			ack, err := d.client.PostEvents(ctx, runID, protocol.EventsBatchRequest{
 				RuntimeID: d.runtime.ID, Generation: d.runtime.Generation, Events: batch,
 			})
-			if err == nil && ack.AckedSeq < batch[len(batch)-1].Seq {
+			if err == nil && ack.AckedSeq != batch[len(batch)-1].Seq {
 				return errors.New("daemon API did not acknowledge the entire event batch")
 			}
 			return err
-		})
+		}); err != nil {
+			return err
+		}
 		batch, bytes = batch[:0], 256
-		return err
+		return nil
 	}
 	for {
 		select {
@@ -512,8 +612,14 @@ func (d *daemon) sendEvents(ctx context.Context, runID uuid.UUID, source <-chan 
 				Payload: json.RawMessage(d.client.redactor.RedactString(string(event.Payload)))}
 			raw, err := json.Marshal(item)
 			if err != nil || len(raw)+257 >= maxBatch {
+				code := "event_too_large"
+				if err != nil {
+					code = "invalid_event"
+				}
 				item.Kind = "error"
-				item.Payload = json.RawMessage(`{"message":"Agent event exceeded the delivery limit or contained invalid JSON"}`)
+				item.Payload, _ = json.Marshal(map[string]string{
+					"code": code, "message": "Agent event payload was omitted",
+				})
 				raw, _ = json.Marshal(item)
 			}
 			if len(batch) == 50 || bytes+len(raw)+1 >= maxBatch {
@@ -525,6 +631,12 @@ func (d *daemon) sendEvents(ctx context.Context, runID uuid.UUID, source <-chan 
 			bytes += len(raw) + 1
 		}
 	}
+}
+
+func retryRunDelivery(parent context.Context, send func(context.Context) error) error {
+	ctx, cancel := context.WithTimeout(parent, deliveryWindow)
+	defer cancel()
+	return retryDelivery(ctx, func() error { return send(ctx) })
 }
 
 func retryDelivery(ctx context.Context, send func() error) error {

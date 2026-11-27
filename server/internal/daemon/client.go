@@ -107,14 +107,19 @@ func (c *Client) do(ctx context.Context, method, route string, body, out any, st
 		return 0, fmt.Errorf("send daemon API request: %s", c.redactor.RedactString(err.Error()))
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode == http.StatusNoContent && route == "/api/daemon/runs/claim" {
+	claim := route == "/api/daemon/runs/claim"
+	if resp.StatusCode == http.StatusNoContent && claim {
 		return resp.StatusCode, nil
 	}
 	if resp.StatusCode != status {
 		return resp.StatusCode, c.responseError(resp)
 	}
 	if out != nil {
-		if err := json.NewDecoder(io.LimitReader(resp.Body, 32<<20)).Decode(out); err != nil {
+		limit := int64(32 << 20)
+		if claim {
+			limit = 256 << 20
+		}
+		if err := json.NewDecoder(io.LimitReader(resp.Body, limit)).Decode(out); err != nil {
 			return resp.StatusCode, errors.New("invalid JSON from daemon API")
 		}
 	}

@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -80,8 +81,36 @@ func (d *daemon) connectSocket(ctx context.Context) (bool, error) {
 	return true, err
 }
 
+const maxSocketFrame = 60 << 20
+
+func encodeJSON(value any) ([]byte, error) {
+	var buffer bytes.Buffer
+	encoder := json.NewEncoder(&buffer)
+	encoder.SetEscapeHTML(false)
+	err := encoder.Encode(value)
+	return buffer.Bytes(), err
+}
+
+func encodeSocketFrame(message protocol.Envelope, limit int) ([]byte, error) {
+	if len(message.Payload) < limit {
+		raw, err := encodeJSON(message)
+		if err != nil || len(raw) < limit {
+			return raw, err
+		}
+	}
+	if message.Type != protocol.TypeRPCResponse {
+		return nil, errors.New("daemon WebSocket frame exceeds the size limit")
+	}
+	raw, err := encodeJSON(frame(protocol.TypeRPCResponse, message.RequestID,
+		rpcFailure("too_large", "RPC response exceeds the WebSocket size limit")))
+	if len(raw) >= limit {
+		return nil, errors.New("daemon WebSocket error frame exceeds the size limit")
+	}
+	return raw, err
+}
+
 func frame(kind, requestID string, payload any) protocol.Envelope {
-	raw, _ := json.Marshal(payload)
+	raw, _ := encodeJSON(payload)
 	return protocol.Envelope{Type: kind, RequestID: requestID, Payload: raw}
 }
 
@@ -95,7 +124,9 @@ func (d *daemon) serveSocket(parent context.Context, socket *websocket.Conn) err
 		ticker := time.NewTicker(d.cfg.WSHeartbeatInterval)
 		defer ticker.Stop()
 		write := func(message protocol.Envelope) bool {
-			return socket.SetWriteDeadline(time.Now().Add(5*time.Second)) == nil && socket.WriteJSON(message) == nil
+			raw, err := encodeSocketFrame(message, maxSocketFrame)
+			return err == nil && socket.SetWriteDeadline(time.Now().Add(5*time.Second)) == nil &&
+				socket.WriteMessage(websocket.TextMessage, raw) == nil
 		}
 		heartbeat := func() bool {
 			return write(frame(protocol.TypeHeartbeat, "", protocol.HeartbeatPayload{

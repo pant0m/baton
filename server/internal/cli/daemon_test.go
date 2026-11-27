@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -155,4 +156,47 @@ func TestSkillImportCLI(t *testing.T) {
 		}
 	}
 	expectCLIError(t, "Use --on-conflict=overwrite, rename, or skip", append(args, root)...)
+}
+
+func TestSkillDirectoryUploadUsesOpenedRoot(t *testing.T) {
+	directory := filepath.Join(t.TempDir(), "selected")
+	if err := os.Mkdir(directory, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(directory, "SKILL.md"), []byte("original document"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	outside := t.TempDir()
+	if err := os.WriteFile(filepath.Join(outside, "SKILL.md"), []byte("outside document"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(directory, "escape")); err != nil {
+		t.Fatal(err)
+	}
+	var payload bytes.Buffer
+	if err := addSkillUpload(multipart.NewWriter(&payload), &payload, directory); err == nil ||
+		strings.Contains(payload.String(), "outside document") {
+		t.Fatal("directory upload accepted a symlink escape")
+	}
+	if err := os.Remove(filepath.Join(directory, "escape")); err != nil {
+		t.Fatal(err)
+	}
+	root, err := os.OpenRoot(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	if err := os.Rename(directory, directory+"-moved"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, directory); err != nil {
+		t.Fatal(err)
+	}
+	payload.Reset()
+	if err := addSkillDirectoryUpload(multipart.NewWriter(&payload), &payload, root); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(payload.String(), "original document") || strings.Contains(payload.String(), "outside document") {
+		t.Fatal("directory upload reopened the selected pathname")
+	}
 }

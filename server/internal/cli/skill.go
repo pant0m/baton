@@ -86,61 +86,83 @@ func addSkillUpload(form *multipart.Writer, payload *bytes.Buffer, path string) 
 	if err != nil {
 		return err
 	}
-	writePart := func(field, filename, rel string, limit int64) error {
-		file, err := os.OpenFile(filename, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	openSingle := func(field string, limit int64) error {
+		file, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 		if err != nil {
 			return err
 		}
 		defer file.Close()
-		info, err := file.Stat()
-		if err != nil || !info.Mode().IsRegular() {
-			return errors.New("skill upload requires regular files")
-		}
-		limit = min(limit, int64(maxSkillUpload-payload.Len()))
-		if info.Size() > limit {
-			return errors.New("skill upload exceeds its size limit")
-		}
-		part, err := form.CreateFormFile(field, filepath.Base(rel))
-		if err != nil {
-			return err
-		}
-		n, err := io.Copy(part, io.LimitReader(file, limit+1))
-		if err != nil {
-			return err
-		}
-		if n > limit {
-			return errors.New("skill upload exceeds its size limit")
-		}
-		if field == "files" {
-			return form.WriteField("paths", rel)
-		}
-		return nil
+		return writeSkillPart(form, payload, file, field, filepath.Base(path), limit)
 	}
 	switch {
 	case info.Mode().IsRegular() && strings.EqualFold(filepath.Ext(path), ".zip"):
-		return writePart("archive", path, filepath.Base(path), maxSkillUpload)
+		return openSingle("archive", maxSkillUpload)
 	case info.Mode().IsRegular() && filepath.Base(path) == "SKILL.md":
-		return writePart("files", path, "SKILL.md", 1<<20)
+		return openSingle("files", 1<<20)
 	case info.IsDir():
-		count := 0
-		return filepath.WalkDir(path, func(filename string, entry fs.DirEntry, err error) error {
-			if err != nil || entry.IsDir() {
-				return err
-			}
-			if !entry.Type().IsRegular() {
-				return fmt.Errorf("skill contains a non-regular file %s", filename)
-			}
-			count++
-			if count > 513 {
-				return errors.New("skill upload exceeds its file count limit")
-			}
-			rel, err := filepath.Rel(path, filename)
-			if err != nil {
-				return err
-			}
-			return writePart("files", filename, filepath.ToSlash(rel), 1<<20)
-		})
+		absDir, err := filepath.Abs(path)
+		if err != nil {
+			return err
+		}
+		root, err := os.OpenRoot(absDir)
+		if err != nil {
+			return err
+		}
+		defer root.Close()
+		opened, err := root.Stat(".")
+		if err != nil || !os.SameFile(info, opened) {
+			return errors.New("skill directory changed while opening")
+		}
+		return addSkillDirectoryUpload(form, payload, root)
 	default:
 		return errors.New("expected a skill directory, SKILL.md, or ZIP archive")
 	}
+}
+
+func addSkillDirectoryUpload(form *multipart.Writer, payload *bytes.Buffer, root *os.Root) error {
+	count := 0
+	return fs.WalkDir(root.FS(), ".", func(rel string, entry fs.DirEntry, err error) error {
+		if err != nil || entry.IsDir() {
+			return err
+		}
+		if !entry.Type().IsRegular() {
+			return fmt.Errorf("skill contains a non-regular file %s", rel)
+		}
+		count++
+		if count > 513 {
+			return errors.New("skill upload exceeds its file count limit")
+		}
+		file, err := root.OpenFile(rel, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+		if err != nil {
+			return err
+		}
+		defer file.Close()
+		return writeSkillPart(form, payload, file, "files", rel, 1<<20)
+	})
+}
+
+func writeSkillPart(form *multipart.Writer, payload *bytes.Buffer, file *os.File, field, rel string, limit int64) error {
+	info, err := file.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		return errors.New("skill upload requires regular files")
+	}
+	limit = min(limit, int64(maxSkillUpload-payload.Len()))
+	if limit < 0 || info.Size() > limit {
+		return errors.New("skill upload exceeds its size limit")
+	}
+	part, err := form.CreateFormFile(field, filepath.Base(rel))
+	if err != nil {
+		return err
+	}
+	n, err := io.Copy(part, io.LimitReader(file, limit+1))
+	if err != nil {
+		return err
+	}
+	if n > limit {
+		return errors.New("skill upload exceeds its size limit")
+	}
+	if field == "files" {
+		return form.WriteField("paths", rel)
+	}
+	return nil
 }

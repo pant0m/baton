@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -34,7 +36,7 @@ func rpcFailure(code, message string) protocol.RPCResponsePayload {
 }
 
 func rpcResult(value any) protocol.RPCResponsePayload {
-	raw, err := json.Marshal(value)
+	raw, err := encodeJSON(value)
 	if err != nil {
 		return rpcFailure("internal_error", "encode RPC result")
 	}
@@ -52,7 +54,7 @@ func (h *rpcHandler) handle(ctx context.Context, req protocol.RPCRequestPayload)
 		if !rpcParams(req.Params, &in) {
 			return rpcFailure("invalid_path", "invalid directory request")
 		}
-		return browseDirs(h.cfg.BrowseRoot, in.Path)
+		return browseDirs(ctx, h.cfg.BrowseRoot, in.Path)
 	case protocol.RPCScanSkills:
 		return h.scanSkills(ctx)
 	case protocol.RPCReadSkill:
@@ -88,7 +90,7 @@ func (h *rpcHandler) handle(ctx context.Context, req protocol.RPCRequestPayload)
 	}
 }
 
-func browseDirs(base, requested string) protocol.RPCResponsePayload {
+func browseDirs(ctx context.Context, base, requested string) protocol.RPCResponsePayload {
 	if requested == "" {
 		requested = base
 	}
@@ -116,23 +118,40 @@ func browseDirs(base, requested string) protocol.RPCResponsePayload {
 		return rpcFailure("invalid_path", "browse root is unavailable")
 	}
 	defer root.Close()
-	entries, err := fs.ReadDir(root.FS(), filepath.ToSlash(rel))
+	dir, err := root.Open(filepath.ToSlash(rel))
 	if err != nil {
 		return rpcFailure("invalid_path", "could not read the directory")
 	}
+	defer dir.Close()
 	out := protocol.BrowseDirsResponse{CurrentPath: canonical, HomePath: base, Entries: []protocol.DirEntry{}}
 	if rel != "." {
 		out.ParentPath = filepath.Dir(canonical)
 	}
-	for _, entry := range entries {
-		if !entry.IsDir() {
-			continue
+	const maxEntries = 500
+	for {
+		if ctx.Err() != nil {
+			return rpcFailure("cancelled", "directory browse was cancelled")
 		}
-		if len(out.Entries) == 500 {
+		entries, err := dir.ReadDir(256)
+		for _, entry := range entries {
+			if entry.IsDir() {
+				out.Entries = append(out.Entries, protocol.DirEntry{Name: entry.Name()})
+			}
+		}
+		slices.SortFunc(out.Entries, func(a, b protocol.DirEntry) int { return strings.Compare(a.Name, b.Name) })
+		if len(out.Entries) > maxEntries {
 			out.Truncated = true
+			out.Entries = out.Entries[:maxEntries]
+		}
+		if errors.Is(err, io.EOF) {
 			break
 		}
-		out.Entries = append(out.Entries, protocol.DirEntry{Name: entry.Name(), Path: filepath.Join(canonical, entry.Name())})
+		if err != nil {
+			return rpcFailure("invalid_path", "could not read the directory")
+		}
+	}
+	for i := range out.Entries {
+		out.Entries[i].Path = filepath.Join(canonical, out.Entries[i].Name)
 	}
 	return rpcResult(out)
 }
@@ -146,11 +165,7 @@ func (h *rpcHandler) scanSkills(ctx context.Context) protocol.RPCResponsePayload
 		if err != nil {
 			continue
 		}
-		base, err := filepath.EvalSymlinks(abs)
-		if err != nil {
-			continue
-		}
-		root, err := os.OpenRoot(base)
+		root, err := openSkillScanRoot(abs)
 		if err != nil {
 			continue
 		}
@@ -166,7 +181,7 @@ func (h *rpcHandler) scanSkills(ctx context.Context) protocol.RPCResponsePayload
 			if !entry.IsDir() {
 				continue
 			}
-			location := skillLocation{root: base, rel: entry.Name()}
+			location := skillLocation{root: abs, rel: entry.Name()}
 			if visited[location] {
 				continue
 			}
@@ -201,26 +216,35 @@ func (h *rpcHandler) scanSkills(ctx context.Context) protocol.RPCResponsePayload
 	return rpcResult(out)
 }
 
-func loadLocalSkill(ctx context.Context, location skillLocation) (protocol.SkillBundle, int64, error) {
-	var skill protocol.SkillBundle
-	base, err := filepath.EvalSymlinks(location.root)
-	if err != nil || base != location.root {
-		return skill, 0, errors.New("skill scan directory changed")
+func openSkillScanRoot(abs string) (*os.Root, error) {
+	base, rel := filepath.Dir(abs), filepath.Base(abs)
+	if home, err := os.UserHomeDir(); err == nil {
+		if fromHome, ok := within(home, abs); ok {
+			base, rel = home, fromHome
+		}
 	}
 	parent, err := os.OpenRoot(base)
+	if err != nil {
+		return nil, err
+	}
+	defer parent.Close()
+	return openDirectoryTree(parent, rel)
+}
+
+func loadLocalSkill(ctx context.Context, location skillLocation) (protocol.SkillBundle, int64, error) {
+	var skill protocol.SkillBundle
+	parent, err := openSkillScanRoot(location.root)
 	if err != nil {
 		return skill, 0, err
 	}
 	defer parent.Close()
-	if err := checkDirs(parent, location.rel); err != nil {
-		return skill, 0, err
-	}
-	root, err := parent.OpenRoot(location.rel)
+	root, err := openDirectoryTree(parent, location.rel)
 	if err != nil {
 		return skill, 0, err
 	}
 	defer root.Close()
-	var total int64
+	const maxSkillFile, maxSupporting = 1 << 20, 8 << 20
+	var supporting int64
 	count := 0
 	err = fs.WalkDir(root.FS(), ".", func(rel string, entry fs.DirEntry, err error) error {
 		if err != nil {
@@ -236,14 +260,18 @@ func loadLocalSkill(ctx context.Context, location skillLocation) (protocol.Skill
 		if count > 100 || strings.ContainsAny(rel, "\\\x00") {
 			return errors.New("invalid skill path or too many skill files")
 		}
-		content, err := readSkillFile(root, rel, min(1<<20, (9<<20)-total))
+		limit := int64(maxSkillFile)
+		if rel != "SKILL.md" {
+			limit = min(limit, maxSupporting-supporting)
+		}
+		content, err := readSkillFile(root, rel, limit)
 		if err != nil || !utf8.ValidString(content) || strings.ContainsRune(content, 0) {
 			return errors.New("skill contains an invalid text file")
 		}
-		total += int64(len(content))
 		if rel == "SKILL.md" {
 			skill.Content = content
 		} else {
+			supporting += int64(len(content))
 			skill.Files = append(skill.Files, protocol.SkillFileBundle{RelPath: rel, Content: content})
 		}
 		return nil
@@ -257,5 +285,5 @@ func loadLocalSkill(ctx context.Context, location skillLocation) (protocol.Skill
 	if err != nil || strings.TrimSpace(skill.Name) == "" || strings.TrimSpace(skill.Description) == "" {
 		return skill, 0, errors.New("skill frontmatter must supply a name and description")
 	}
-	return skill, total, nil
+	return skill, int64(len(skill.Content)) + supporting, nil
 }

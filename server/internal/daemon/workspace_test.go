@@ -136,7 +136,11 @@ func TestPrepareWorkspace(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg := WorkspaceConfig{DataDir: t.TempDir(), BrowseRoot: dir, MachineID: "here"}
+	data, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := WorkspaceConfig{DataDir: data, BrowseRoot: dir, MachineID: "here"}
 	bundle := protocol.RunExecutionBundle{Run: protocol.RunDescriptor{IssueID: uuid.New()}}
 	path, release, err := PrepareWorkspace(t.Context(), cfg, &locks, &bundle)
 	if err != nil || path != filepath.Join(cfg.DataDir, "scratch", bundle.Run.IssueID.String()) {
@@ -230,6 +234,81 @@ func TestRepositoryWorkspaceReusesDirtyWorktree(t *testing.T) {
 	for _, invalid := range strings.Fields("-main main..next main^ main:main main? refs/* refs/[x]") {
 		if validGitRef(invalid) {
 			t.Errorf("accepted invalid ref %q", invalid)
+		}
+	}
+}
+
+func TestLocalWorkspaceRejectsSwapWhileWaiting(t *testing.T) {
+	browse, err := canonicalPath(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(browse, "checkout")
+	if err := os.Mkdir(target, 0700); err != nil {
+		t.Fatal(err)
+	}
+	var locks DirLocks
+	cfg := WorkspaceConfig{BrowseRoot: browse, MachineID: "here"}
+	bundle := protocol.RunExecutionBundle{Project: &protocol.ProjectSnapshot{Resources: []protocol.ProjectResourceSnapshot{
+		{Kind: "local_directory", MachineID: "here", Path: target},
+	}}}
+	_, release, err := PrepareWorkspace(t.Context(), cfg, &locks, &bundle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	done := make(chan error, 1)
+	go func() {
+		_, release, err := PrepareWorkspace(t.Context(), cfg, &locks, &bundle)
+		if release != nil {
+			release()
+		}
+		done <- err
+	}()
+	for deadline := time.Now().Add(time.Second); ; runtime.Gosched() {
+		locks.mu.Lock()
+		queue := locks.queues[target]
+		waiting := queue != nil && queue.Len() == 2
+		locks.mu.Unlock()
+		if waiting {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("run did not wait on the directory lock")
+		}
+	}
+	if err := os.Rename(target, target+"-moved"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(t.TempDir(), target); err != nil {
+		t.Fatal(err)
+	}
+	release()
+	var failure *PreparationError
+	if err := receive(t, done); !errors.As(err, &failure) || failure.FailureKind != "invalid_path" {
+		t.Fatalf("workspace accepted the swapped path: %v", err)
+	}
+}
+
+func TestGitValidationMatchesResourceAPI(t *testing.T) {
+	for _, raw := range []string{"alice@example.test:team/repo.git", "ssh://alice@[::1]:22/team/repo.git", "https://example.test"} {
+		if !validGitURL(raw, false) {
+			t.Errorf("rejected %q", raw)
+		}
+	}
+	for _, raw := range []string{"https://alice@example.test/repo", "https://example.test/repo?foo=bar", "ssh://alice@example.test/-option", "alice@example.test:../repo", "ssh://host:65536/repo"} {
+		if validGitURL(raw, false) {
+			t.Errorf("accepted %q", raw)
+		}
+	}
+	for _, ref := range []string{"", "HEAD", "refs/heads/topic", "foo/part.lock/branch"} {
+		if !validGitRef(ref) {
+			t.Errorf("rejected ref %q", ref)
+		}
+	}
+	for _, ref := range []string{"refs//main", "main/", "main.lock", ".hidden", "refs/.hidden", "refs/ends./main", strings.Repeat("a", 201)} {
+		if validGitRef(ref) {
+			t.Errorf("accepted ref %q", ref)
 		}
 	}
 }

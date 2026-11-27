@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -40,17 +41,27 @@ func TestBrowseDirsLimitAndEscape(t *testing.T) {
 	if err := os.Symlink("dir-001", filepath.Join(root, "inside")); err != nil {
 		t.Fatal(err)
 	}
-	out := rpcDecode[protocol.BrowseDirsResponse](t, browseDirs(root, ""))
+	out := rpcDecode[protocol.BrowseDirsResponse](t, browseDirs(t.Context(), root, ""))
 	if out.CurrentPath != root || out.HomePath != root || out.ParentPath != "" ||
 		len(out.Entries) != 500 || !out.Truncated || out.Entries[0].Name != "dir-001" || out.Entries[499].Name != "dir-500" {
 		t.Fatalf("incorrect root directory response: %s %d %t", out.CurrentPath, len(out.Entries), out.Truncated)
 	}
-	child := rpcDecode[protocol.BrowseDirsResponse](t, browseDirs(root, "inside"))
+	for i, entry := range out.Entries {
+		if entry.Name != fmt.Sprintf("dir-%03d", i+1) {
+			t.Fatalf("directory %d was out of order: %s", i, entry.Name)
+		}
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if response := browseDirs(ctx, root, ""); response.OK || response.Error.Code != "cancelled" {
+		t.Fatal("directory listing did not observe cancellation")
+	}
+	child := rpcDecode[protocol.BrowseDirsResponse](t, browseDirs(t.Context(), root, "inside"))
 	if child.CurrentPath != filepath.Join(root, "dir-001") || child.ParentPath != root {
 		t.Fatalf("directory path not canonical: %+v", child)
 	}
 	for _, path := range []string{outside, "escape", "../escape"} {
-		if out := browseDirs(root, path); out.OK || out.Error.Code != "forbidden" {
+		if out := browseDirs(t.Context(), root, path); out.OK || out.Error.Code != "forbidden" {
 			t.Fatalf("accepted escaped path %q", path)
 		}
 	}
@@ -105,5 +116,48 @@ printf '%s\n' '{"type":"agent_end","messages":[{"role":"assistant","stopReason":
 		protocol.RPCRequestPayload{Method: protocol.RPCGenerateAgent, Params: input}))
 	if out.Name != "Triage" || out.Instructions != "File relevant issues" {
 		t.Fatalf("unexpected draft: %+v", out)
+	}
+}
+
+func TestScanRootSymlinkRejected(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	base := filepath.Join(home, ".agents", "skills")
+	outside := t.TempDir()
+	writeTestFile(t, filepath.Join(outside, "one", "SKILL.md"), "---\nname: one\ndescription: One\n---\nbody")
+	if err := os.MkdirAll(filepath.Dir(base), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, base); err != nil {
+		t.Fatal(err)
+	}
+	rpc := rpcHandler{cfg: Config{SkillScanDirs: []string{base}}}
+	out := rpcDecode[protocol.ScanSkillsResponse](t, rpc.scanSkills(t.Context()))
+	if len(out.Skills) != 0 {
+		t.Fatalf("scanned a symlinked root: %+v", out.Skills)
+	}
+}
+
+func TestSkillRPCSupportingBudget(t *testing.T) {
+	base := t.TempDir()
+	dir := filepath.Join(base, "one")
+	writeTestFile(t, filepath.Join(dir, "SKILL.md"), "---\nname: one\ndescription: One\n---\nbody")
+	rpc := rpcHandler{cfg: Config{SkillScanDirs: []string{base}}}
+	out := rpcDecode[protocol.ScanSkillsResponse](t, rpc.scanSkills(t.Context()))
+	if len(out.Skills) != 1 {
+		t.Fatalf("expected one skill: %+v", out)
+	}
+	params, _ := json.Marshal(protocol.ReadSkillRequest{CandidateID: out.Skills[0].CandidateID})
+	content := strings.Repeat("a", 1<<20)
+	for i := range 8 {
+		writeTestFile(t, filepath.Join(dir, fmt.Sprintf("part-%d", i)), content)
+	}
+	writeTestFile(t, filepath.Join(dir, "extra"), "x")
+	response := rpc.handle(t.Context(), protocol.RPCRequestPayload{Method: protocol.RPCReadSkill, Params: params})
+	if response.OK || response.Error.Code != "invalid_skill" {
+		t.Fatal("read accepted more than 8 MiB of supporting files")
+	}
+	if out := rpcDecode[protocol.ScanSkillsResponse](t, rpc.scanSkills(t.Context())); len(out.Skills) != 0 {
+		t.Fatal("scan advertised more than 8 MiB of supporting files")
 	}
 }

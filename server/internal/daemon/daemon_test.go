@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"baton/server/pkg/agent"
+	"baton/server/pkg/agent/pi"
 	"baton/server/pkg/protocol"
 	"github.com/google/uuid"
 	"github.com/gorilla/websocket"
@@ -62,7 +63,7 @@ func receive[T any](t *testing.T, ch <-chan T) T {
 }
 
 func TestDaemonRunLifecycle(t *testing.T) {
-	for _, mode := range []string{"complete", "start rejected", "WS cancel", "HTTP cancel", "WS cancel while waiting", "HTTP cancel while waiting"} {
+	for _, mode := range []string{"complete", "start rejected", "start mismatched", "events rejected", "usage rejected", "WS cancel", "HTTP cancel", "WS cancel while waiting", "HTTP cancel while waiting"} {
 		t.Run(mode, func(t *testing.T) {
 			waiting := strings.Contains(mode, "while waiting")
 			httpCancel := strings.HasPrefix(mode, "HTTP")
@@ -84,7 +85,7 @@ printf '%s\n' "$@" > args.txt
 printf '%s' "$BATON_RUN_ID" > pi-started
 printf '%s\n' '{"type":"session","id":"fake-session"}'
 `
-			if mode == "complete" {
+			if mode == "complete" || strings.HasSuffix(mode, "rejected") && mode != "start rejected" {
 				body += `printf '%s\n' '{"type":"message_end","message":{"role":"assistant","provider":"test","model":"test","stopReason":"stop","content":[{"type":"text","text":"` + testRunToken + `"}],"usage":{"input":2,"output":3,"totalTokens":5}}}' '{"type":"agent_settled"}'`
 			} else {
 				body += "\nexec /bin/sleep 30\n"
@@ -209,6 +210,9 @@ printf '%s\n' '{"type":"session","id":"fake-session"}'
 							fmt.Fprint(w, `{"error":{"code":"run_not_startable"}}`)
 							return
 						}
+						if mode == "start mismatched" {
+							id = uuid.New()
+						}
 						respond(t, w, protocol.StartRunResponse{RunID: id, Status: "running"})
 					case runRoute(id, "heartbeat"):
 						_ = readRequest[protocol.RunHeartbeatRequest](t, r)
@@ -220,7 +224,7 @@ printf '%s\n' '{"type":"session","id":"fake-session"}'
 							default:
 							}
 						}
-						respond(t, w, protocol.RunHeartbeatResponse{RunID: id, CancelRequested: ready && httpCancel})
+						respond(t, w, protocol.RunHeartbeatResponse{RunID: id, Status: "running", LeaseUntil: time.Now().Add(runLease), CancelRequested: ready && httpCancel})
 					case runRoute(id, "events"):
 						body, err := io.ReadAll(r.Body)
 						if err != nil || bytes.Contains(body, []byte(testRunToken)) || bytes.Contains(body, []byte(testPAT)) {
@@ -230,6 +234,10 @@ printf '%s\n' '{"type":"session","id":"fake-session"}'
 						if err := json.Unmarshal(body, &in); err != nil || len(in.Events) == 0 {
 							t.Error("invalid event batch", err)
 							w.WriteHeader(400)
+							return
+						}
+						if mode == "events rejected" {
+							w.WriteHeader(http.StatusUnprocessableEntity)
 							return
 						}
 						switch postCalls.Add(1) {
@@ -256,6 +264,10 @@ printf '%s\n' '{"type":"session","id":"fake-session"}'
 							t.Errorf("incorrect usage: %+v", in.Usage)
 						}
 						reports.Add(1)
+						if mode == "usage rejected" {
+							w.WriteHeader(http.StatusUnprocessableEntity)
+							return
+						}
 						w.WriteHeader(http.StatusNoContent)
 					case runRoute(id, "session"):
 						in := readRequest[protocol.SessionUpdateRequest](t, r)
@@ -311,10 +323,16 @@ printf '%s\n' '{"type":"session","id":"fake-session"}'
 					}
 				}
 			}
+			if mode == "start mismatched" || mode == "events rejected" || mode == "usage rejected" {
+				want = "failed"
+				if in.FailureKind != "transient" {
+					t.Fatalf("expected transient failure, got %+v", in)
+				}
+			}
 			if in.Outcome != want || starts.Load() != 1 {
 				t.Fatalf("outcome %s with %d starts, want %s with one start", in.Outcome, starts.Load(), want)
 			}
-			if mode == "start rejected" {
+			if mode == "start rejected" || mode == "start mismatched" {
 				if _, err := os.Stat(marker); !os.IsNotExist(err) {
 					t.Fatal("Pi ran after start was rejected")
 				}
@@ -382,5 +400,300 @@ func TestRegisterRecoversStaleGenerationAndRedactsErrors(t *testing.T) {
 	_, err = client.Claim(t.Context(), rt.ID, rt.Generation)
 	if err == nil || strings.Count(err.Error(), "[REDACTED]") != 3 {
 		t.Fatal("daemon client did not redact credentials from the server error")
+	}
+}
+
+func TestClaimDecodesLargeSkillBundle(t *testing.T) {
+	runID := uuid.New()
+	skill := protocol.SkillBundle{Name: "large", Content: "body"}
+	content := strings.Repeat("a", 1<<20)
+	for i := range 8 {
+		skill.Files = append(skill.Files, protocol.SkillFileBundle{RelPath: fmt.Sprint(i), Content: content})
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		respond(t, w, protocol.RunExecutionBundle{
+			Run: protocol.RunDescriptor{ID: runID}, Skills: []protocol.SkillBundle{skill, skill, skill, skill},
+		})
+	}))
+	defer server.Close()
+	client, err := newClient(Config{APIURL: server.URL}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := client.Claim(t.Context(), uuid.New(), 1)
+	if err != nil || out.Run.ID != runID || len(out.Skills) != 4 ||
+		out.Skills[3].Files[7].Content != content {
+		t.Fatalf("large claim was not decoded: %v", err)
+	}
+}
+
+func TestSendEventsPreservesLargeEventAndSequence(t *testing.T) {
+	var items []protocol.RunEventItem
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
+		if err != nil {
+			t.Error(err)
+			w.WriteHeader(http.StatusRequestEntityTooLarge)
+			return
+		}
+		var in protocol.EventsBatchRequest
+		if err := json.Unmarshal(body, &in); err != nil || len(in.Events) == 0 {
+			t.Error("invalid event batch", err)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		items = append(items, in.Events...)
+		respond(t, w, protocol.EventsBatchResponse{AckedSeq: in.Events[len(in.Events)-1].Seq})
+	}))
+	defer server.Close()
+	client, err := newClient(Config{APIURL: server.URL}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := daemon{client: client}
+	events := make(chan agent.Event, 3)
+	for _, length := range []int{600 << 10, 960 << 10, 10} {
+		events <- agent.Event{Kind: "assistant_text", Payload: json.RawMessage(`{"text":"` + strings.Repeat("a", length) + `"}`)}
+	}
+	close(events)
+	if err := d.sendEvents(t.Context(), uuid.New(), events); err != nil {
+		t.Fatal(err)
+	}
+	server.Close()
+	if len(items) != 3 || items[0].Seq != 1 || items[0].Kind != "assistant_text" || len(items[0].Payload) < 600<<10 ||
+		items[1].Seq != 2 || items[1].Kind != "error" || !bytes.Contains(items[1].Payload, []byte("event_too_large")) ||
+		items[2].Seq != 3 || items[2].Kind != "assistant_text" {
+		t.Fatal("event delivery changed payloads that fit or lost sequence continuity")
+	}
+}
+
+func newRunTestDaemon(t *testing.T, script string, runID uuid.UUID, handle func(string, http.ResponseWriter, *http.Request)) *daemon {
+	t.Helper()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, action := filepath.Split(r.URL.Path)
+		switch action {
+		case "start":
+			respond(t, w, protocol.StartRunResponse{RunID: runID, Status: "running"})
+		default:
+			handle(action, w, r)
+		}
+	}))
+	t.Cleanup(server.Close)
+	cfg := Config{APIURL: server.URL, PAT: testPAT, DataDir: t.TempDir(), Log: io.Discard, RunHeartbeatInterval: 20 * time.Millisecond}
+	client, err := newClient(cfg, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &daemon{cfg: cfg, client: client, runtime: protocol.RegisteredRuntime{ID: uuid.New(), MachineID: "here", Generation: 1},
+		adapter: pi.Adapter{BinaryPath: fakePi(t, script), LocalUserConfigDir: t.TempDir()},
+		skills:  SkillManager{DataDir: cfg.DataDir}}
+}
+
+func TestRunCancelsLocallyWhenHeartbeatLeaseExpires(t *testing.T) {
+	for _, waiting := range []bool{false, true} {
+		t.Run(fmt.Sprint("waiting=", waiting), func(t *testing.T) {
+			work, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			marker := filepath.Join(work, "started")
+			runID := uuid.New()
+			var heartbeats atomic.Int32
+			d := newRunTestDaemon(t, "touch started\nexec /bin/sleep 30", runID, func(action string, w http.ResponseWriter, r *http.Request) {
+				if action != "heartbeat" {
+					t.Errorf("unexpected %s after lease loss", action)
+					w.WriteHeader(500)
+					return
+				}
+				_ = readRequest[protocol.RunHeartbeatRequest](t, r)
+				switch heartbeats.Add(1) {
+				case 1:
+					respond(t, w, protocol.RunHeartbeatResponse{RunID: runID, Status: "claimed", LeaseUntil: time.Now().Add(450 * time.Millisecond)})
+				case 2:
+					respond(t, w, protocol.RunHeartbeatResponse{RunID: uuid.New(), Status: "running", LeaseUntil: time.Now().Add(3 * time.Minute)})
+				case 3:
+					w.WriteHeader(http.StatusServiceUnavailable)
+				default:
+					<-r.Context().Done()
+				}
+			})
+			d.cfg.BrowseRoot = work
+			bundle := &protocol.RunExecutionBundle{Run: protocol.RunDescriptor{ID: runID},
+				Project: &protocol.ProjectSnapshot{Resources: []protocol.ProjectResourceSnapshot{
+					{Kind: "local_directory", Path: work, MachineID: d.runtime.MachineID},
+				}}}
+			if waiting {
+				release, err := d.locks.Acquire(t.Context(), work)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer release()
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+			defer cancel()
+			begin := time.Now()
+			d.execute(ctx, ctx, bundle, begin.Add(runLease), func(err error) { t.Error(err) })
+			if ctx.Err() != nil || time.Since(begin) > 2*time.Second || heartbeats.Load() < 3 {
+				t.Fatal("run outlived its last valid lease")
+			}
+			_, err = os.Stat(marker)
+			if waiting && !os.IsNotExist(err) || !waiting && err != nil {
+				t.Fatalf("unexpected Pi launch state: %v", err)
+			}
+		})
+	}
+}
+
+func TestRunDeliveryFencesAndSessionValidation(t *testing.T) {
+	for _, tc := range []struct {
+		action, code string
+		status       int
+	}{
+		{"usage", "stale_generation", http.StatusConflict},
+		{"session", "forbidden", http.StatusForbidden},
+		{"events", "run_not_active", http.StatusConflict},
+		{"session", "validation_failed", http.StatusUnprocessableEntity},
+		{"", "", 0},
+	} {
+		t.Run(fmt.Sprint(tc.action, "-", tc.status), func(t *testing.T) {
+			runID := uuid.New()
+			script := `/bin/cat >/dev/null
+printf '%s\n' '{"type":"session","id":"` + strings.Repeat("x", 257) + `"}' '{"type":"session","id":"bad\u0001id"}' '{"type":"session","id":"accepted"}'
+printf '%s\n' '{"type":"message_end","message":{"role":"assistant","provider":"test","model":"test","stopReason":"stop","content":[{"type":"text","text":"done"}],"usage":{"input":2,"output":3,"totalTokens":5}}}' '{"type":"agent_settled"}'
+`
+			finished := make(chan protocol.FinishRunRequest, 1)
+			var updates atomic.Int32
+			d := newRunTestDaemon(t, script, runID, func(action string, w http.ResponseWriter, r *http.Request) {
+				if action == "session" {
+					updates.Add(1)
+					if in := readRequest[protocol.SessionUpdateRequest](t, r); in.SessionID != "accepted" {
+						t.Errorf("attempted to post invalid session ID %q", in.SessionID)
+					}
+				}
+				if action == tc.action {
+					w.WriteHeader(tc.status)
+					respond(t, w, map[string]any{"error": map[string]string{"code": tc.code}})
+					return
+				}
+				switch action {
+				case "heartbeat":
+					respond(t, w, protocol.RunHeartbeatResponse{RunID: runID, Status: "running", LeaseUntil: time.Now().Add(runLease)})
+				case "events":
+					in := readRequest[protocol.EventsBatchRequest](t, r)
+					respond(t, w, protocol.EventsBatchResponse{AckedSeq: in.Events[len(in.Events)-1].Seq})
+				case "usage", "session":
+					w.WriteHeader(http.StatusNoContent)
+				case "finish":
+					in := readRequest[protocol.FinishRunRequest](t, r)
+					respond(t, w, protocol.FinishRunResponse{RunID: runID, Status: in.Outcome})
+					finished <- in
+				}
+			})
+			fenced := make(chan error, 3)
+			d.execute(t.Context(), t.Context(), &protocol.RunExecutionBundle{Run: protocol.RunDescriptor{ID: runID}},
+				time.Now().Add(runLease), func(err error) { fenced <- err })
+			switch tc.status {
+			case http.StatusConflict, http.StatusForbidden:
+				wantFence := tc.action != "events"
+				if len(finished) != 0 || (len(fenced) == 1) != wantFence {
+					t.Fatalf("server refusal did not stop delivery and finish: fences=%d finishes=%d", len(fenced), len(finished))
+				}
+			default:
+				wantSession, wantOutcome := "accepted", "completed"
+				if tc.status != 0 {
+					wantSession, wantOutcome = "", "failed"
+				}
+				in := receive(t, finished)
+				if updates.Load() != 1 || in.SessionID != wantSession || in.Outcome != wantOutcome || len(fenced) != 0 {
+					t.Fatalf("unexpected finish after session delivery: %+v with %d updates", in, updates.Load())
+				}
+			}
+		})
+	}
+}
+
+func TestRunUsesLocalWorktreeWithDirtyCheckout(t *testing.T) {
+	source, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	runID := uuid.New()
+	finished := make(chan protocol.FinishRunRequest, 1)
+	d := newRunTestDaemon(t, `
+/bin/cat >/dev/null
+/bin/cat tracked.txt > pi-saw.txt
+printf '%s\n' '{"type":"message_end","message":{"role":"assistant","stopReason":"stop","content":[{"type":"text","text":"done"}]}}' '{"type":"agent_settled"}'
+`, runID, func(action string, w http.ResponseWriter, r *http.Request) {
+		switch action {
+		case "heartbeat":
+			respond(t, w, protocol.RunHeartbeatResponse{RunID: runID, Status: "running", LeaseUntil: time.Now().Add(runLease)})
+		case "events":
+			in := readRequest[protocol.EventsBatchRequest](t, r)
+			respond(t, w, protocol.EventsBatchResponse{AckedSeq: in.Events[len(in.Events)-1].Seq})
+		case "finish":
+			in := readRequest[protocol.FinishRunRequest](t, r)
+			respond(t, w, protocol.FinishRunResponse{RunID: runID, Status: in.Outcome})
+			finished <- in
+		default:
+			t.Errorf("unexpected request %s", action)
+			w.WriteHeader(400)
+		}
+	})
+	d.cfg.BrowseRoot = source
+	tracked := filepath.Join(source, "tracked.txt")
+	writeTestFile(t, tracked, "committed")
+	for _, args := range [][]string{
+		{"init", "-b", "main"},
+		{"add", "--", "tracked.txt"},
+		{"-c", "user.name=Test", "-c", "user.email=test@example.test", "commit", "-m", "first"},
+	} {
+		if _, err := git(t.Context(), WorkspaceConfig{}, append([]string{"-C", source}, args...)...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeTestFile(t, tracked, "dirty original")
+	bundle := &protocol.RunExecutionBundle{Run: protocol.RunDescriptor{ID: runID, IssueID: uuid.New()},
+		Project: &protocol.ProjectSnapshot{ID: uuid.New(), Resources: []protocol.ProjectResourceSnapshot{
+			{Kind: "local_directory", Mode: "worktree", Path: source, MachineID: d.runtime.MachineID},
+		}}}
+	d.execute(t.Context(), t.Context(), bundle, time.Now().Add(runLease), func(err error) { t.Error(err) })
+	if in := receive(t, finished); in.Outcome != "completed" {
+		t.Fatalf("worktree run failed: %+v", in)
+	}
+	worktree := filepath.Join(d.cfg.DataDir, "worktrees", bundle.Project.ID.String(), bundle.Run.IssueID.String())
+	for file, want := range map[string]string{tracked: "dirty original", filepath.Join(worktree, "pi-saw.txt"): "committed"} {
+		if got, err := os.ReadFile(file); err != nil || string(got) != want {
+			t.Fatalf("%s = %q: %v", file, got, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(source, "pi-saw.txt")); !os.IsNotExist(err) {
+		t.Fatal("Pi wrote into the original checkout")
+	}
+}
+
+func TestRunShutdownSkipsFinishWithPendingEvents(t *testing.T) {
+	runID := uuid.New()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	d := newRunTestDaemon(t, `
+/bin/cat >/dev/null
+printf '%s\n' '{"type":"message_end","message":{"role":"assistant","stopReason":"stop","content":[{"type":"text","text":"done"}]}}' '{"type":"agent_settled"}'
+`, runID, func(action string, w http.ResponseWriter, r *http.Request) {
+		switch action {
+		case "heartbeat":
+			respond(t, w, protocol.RunHeartbeatResponse{RunID: runID, Status: "running", LeaseUntil: time.Now().Add(runLease)})
+		case "events":
+			_ = readRequest[protocol.EventsBatchRequest](t, r)
+			cancel()
+			w.WriteHeader(http.StatusServiceUnavailable)
+		default:
+			t.Errorf("unexpected %s during daemon shutdown", action)
+			w.WriteHeader(400)
+		}
+	})
+	d.execute(ctx, ctx, &protocol.RunExecutionBundle{Run: protocol.RunDescriptor{ID: runID}},
+		time.Now().Add(runLease), func(err error) { t.Error(err) })
+	if ctx.Err() == nil {
+		t.Fatal("did not exercise shutdown during event delivery")
 	}
 }

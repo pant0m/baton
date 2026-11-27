@@ -37,11 +37,15 @@ func resolvePath(abs string) string {
 }
 
 func (l *DirLocks) Acquire(ctx context.Context, path string) (func(), error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
 	key, err := canonicalPath(path)
 	if err != nil {
+		return nil, err
+	}
+	return l.acquire(ctx, key)
+}
+
+func (l *DirLocks) acquire(ctx context.Context, key string) (func(), error) {
+	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	l.mu.Lock()

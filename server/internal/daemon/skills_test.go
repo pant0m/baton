@@ -100,3 +100,70 @@ func TestSkillsRejectAliasAndSweepUnownedPaths(t *testing.T) {
 		t.Fatalf("pre-write manifest removed unowned file: %q %v", got, err)
 	}
 }
+
+func TestCleanupPreservesChangedManifestFiles(t *testing.T) {
+	for _, sweep := range []bool{false, true} {
+		work := t.TempDir()
+		manager := SkillManager{DataDir: t.TempDir()}
+		id := uuid.New()
+		paths, err := manager.Inject(id, work, []protocol.SkillBundle{{Name: "test", Content: "body",
+			Files: []protocol.SkillFileBundle{{RelPath: "edited.txt", Content: "before"}}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		document := filepath.Join(paths[0], "SKILL.md")
+		content, err := os.ReadFile(document)
+		if err != nil {
+			t.Fatal(err)
+		}
+		replacement := filepath.Join(work, "replacement")
+		writeTestFile(t, replacement, string(content))
+		if err := os.Rename(replacement, document); err != nil {
+			t.Fatal(err)
+		}
+		edited := filepath.Join(paths[0], "edited.txt")
+		writeTestFile(t, edited, "edited")
+		if sweep {
+			err = manager.SweepLeftoverManifests()
+		} else {
+			err = manager.Cleanup(id)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		for file, want := range map[string]string{document: string(content), edited: "edited"} {
+			if got, err := os.ReadFile(file); err != nil || string(got) != want {
+				t.Fatalf("sweep=%t changed user file %s: %q %v", sweep, file, got, err)
+			}
+		}
+	}
+}
+
+func TestRepoSkillDiscovery(t *testing.T) {
+	work := t.TempDir()
+	fixtures := map[string]string{
+		"top.md":                "---\ndescription: Top level\n---\nbody",
+		"nested/tools/SKILL.md": "---\ndescription: Nested\n---\nbody",
+		"bom/SKILL.md":          "\ufeff---\r\nname: bom-name\r\ndescription: BOM\r\n---\r\nbody",
+		"date/SKILL.md":         "---\nname: 2026-11-27\ndescription: 2026-11-28\n---\nbody",
+	}
+	for file, content := range fixtures {
+		writeTestFile(t, filepath.Join(work, skillBase, file), content)
+	}
+	manager := SkillManager{DataDir: t.TempDir()}
+	paths, err := manager.Inject(uuid.New(), work, nil)
+	if err != nil || len(paths) != len(fixtures) {
+		t.Fatalf("discovered %v: %v", paths, err)
+	}
+	root, err := os.OpenRoot(work)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	_, names, err := repoSkills(root)
+	for _, name := range []string{"skills", "tools", "bom-name", "2026-11-27"} {
+		if err != nil || !names[name] {
+			t.Errorf("missing effective name %q: %v, %v", name, names, err)
+		}
+	}
+}
