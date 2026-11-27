@@ -31,6 +31,13 @@ const messages = new Map<string, Parameters<typeof t>[0]>([
   ["file_too_large", "errorFileTooLarge"],
   ["already_pinned", "errorAlreadyPinned"],
   ["pin_limit", "errorPinLimit"],
+  ["agent_already_archived", "errorAgentAlreadyArchived"],
+  ["agent_not_archived", "errorAgentNotArchived"],
+  ["runtime_offline", "errorRuntimeOffline"],
+  ["skill_name_conflict", "errorSkillNameConflict"],
+  ["stale_generation", "errorStaleGeneration"],
+  ["run_not_startable", "errorRunNotStartable"],
+  ["run_already_finished", "errorRunAlreadyFinished"],
 ]);
 
 export function errorMessage(error: unknown): string {

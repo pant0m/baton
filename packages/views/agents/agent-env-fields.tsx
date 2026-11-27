@@ -1,0 +1,60 @@
+import { Button, Field, Input } from "@baton/ui";
+import { format, t } from "../i18n";
+
+export type EnvRow =
+  | { id: string; key: string; existing: true; value?: string | null }
+  | { id: string; key: string; existing: false; value: string };
+
+export function AgentEnvFields({ rows, change, add }: {
+  rows: readonly EnvRow[];
+  change: (rows: EnvRow[]) => void;
+  add: () => void;
+}) {
+  function replace(updated: EnvRow) {
+    change(rows.map(row => row.id === updated.id ? updated : row));
+  }
+
+  return (
+    <fieldset className="grid gap-3 border-t border-divider pt-3">
+      <legend className="pr-2 font-medium">{t("agentEnvVars")}</legend>
+      <p className="text-caption text-muted">{t("agentEnvHint")}</p>
+      {rows.map(row => (
+        <div key={row.id} className="grid gap-2">
+          {row.existing ? (
+            <div className="flex flex-wrap items-center gap-x-3">
+              <code className="min-w-0 wrap-anywhere">{row.key}</code>
+              <span className="text-caption text-muted">
+                {t(row.value === null ? "agentEnvWillClear" : row.value === undefined ? "agentEnvConfigured" : "agentEnvWillReplace")}
+              </span>
+              {row.value === undefined ? (
+                <>
+                  <Button variant="ghost" aria-label={format(t("agentEnvReplaceNamed"), { key: row.key })}
+                    onClick={() => replace({ ...row, value: "" })}>{t("agentEnvReplace")}</Button>
+                  <Button variant="ghost" aria-label={format(t("agentEnvClearNamed"), { key: row.key })}
+                    onClick={() => replace({ ...row, value: null })}>{t("agentEnvClear")}</Button>
+                </>
+              ) : (
+                <Button variant="ghost" aria-label={format(t("agentEnvUndoNamed"), { key: row.key })}
+                  onClick={() => replace({ ...row, value: undefined })}>{t("agentEnvUndo")}</Button>
+              )}
+            </div>
+          ) : (
+            <Field label={t("agentEnvKey")}>
+              {control => <Input {...control} required autoComplete="off" spellCheck={false} value={row.key}
+                onChange={event => replace({ ...row, key: event.target.value })} />}
+            </Field>
+          )}
+          {typeof row.value === "string" && (
+            <Field label={row.existing ? format(t("agentEnvValueNamed"), { key: row.key }) : t("agentEnvValue")}>
+              {control => <Input {...control} type="password" autoComplete="new-password" value={row.value ?? ""}
+                onChange={event => replace({ ...row, value: event.target.value })} />}
+            </Field>
+          )}
+          {!row.existing && <Button variant="ghost" className="justify-self-start"
+            onClick={() => change(rows.filter(item => item.id !== row.id))}>{t("agentEnvRemove")}</Button>}
+        </div>
+      ))}
+      <Button variant="ghost" className="justify-self-start" onClick={add}>{t("agentEnvAdd")}</Button>
+    </fieldset>
+  );
+}

@@ -24,13 +24,17 @@ export function AppShell({ children }: { children: ReactNode }) {
         <p className="break-words text-heading font-semibold">{workspace.name}</p>
         <nav className="min-w-0 max-w-full md:flex-1" aria-label={t("workspaceNav")}>
           <div className="mb-2"><NavigationLink href={paths.issues(workspace.slug)}>{t("issues")}</NavigationLink></div>
-          <div className="mb-5"><NavigationLink href={paths.projects(workspace.slug)}>{t("projects")}</NavigationLink></div>
+          <div className="mb-2"><NavigationLink href={paths.projects(workspace.slug)}>{t("projects")}</NavigationLink></div>
+          <div className="mb-2"><NavigationLink href={paths.agents(workspace.slug)}>{t("agents")}</NavigationLink></div>
+          <div className="mb-2"><NavigationLink href={paths.skills(workspace.slug)}>{t("skills")}</NavigationLink></div>
+          <div className="mb-5"><NavigationLink href={paths.runtimes(workspace.slug)}>{t("runtimes")}</NavigationLink></div>
           <Pins key={workspace.id} followingLink={statusesLink} />
           <h2 className="mb-2 text-caption font-medium text-muted">{t("settings")}</h2>
           <ul className="grid gap-2">
             <li><NavigationLink ref={statusesLink} href={paths.settingsStatuses(workspace.slug)}>{t("statuses")}</NavigationLink></li>
             <li><NavigationLink href={paths.settingsWorkflows(workspace.slug)}>{t("workflows")}</NavigationLink></li>
             <li><NavigationLink href={paths.settingsTokens(workspace.slug)}>{t("tokens")}</NavigationLink></li>
+            <li><NavigationLink href={paths.mcpSettings(workspace.slug)}>{t("mcpSettings")}</NavigationLink></li>
           </ul>
         </nav>
         <div className="grid min-w-0 justify-items-start gap-2 md:border-t md:border-divider md:pt-4">

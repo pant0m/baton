@@ -19,3 +19,6 @@ export * from "./status-label";
 export { IssueBoard, IssuesPage } from "./issues/issues-page";
 export { IssueViewProvider } from "./issues/issue-view-provider";
 export { IssuePage } from "./issues/issue-page";
+export { AgentsPage } from "./agents/agents-page";
+export { AgentDetailPage } from "./agents/agent-detail-page";
+export { RuntimesPage } from "./runtimes/runtimes-page";
