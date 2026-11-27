@@ -1,0 +1,214 @@
+package service
+
+import (
+	"context"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"regexp"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	db "baton/server/pkg/db/generated"
+)
+
+var (
+	ErrRuntimeForbidden = errors.New("runtime registration does not match the machine credentials")
+	ErrStaleGeneration  = errors.New("runtime generation has changed")
+	runtimeKind         = regexp.MustCompile(`^[a-z0-9_-]{1,32}$`)
+)
+
+type Runtime struct {
+	ID              uuid.UUID `json:"id"`
+	WorkspaceID     uuid.UUID `json:"workspace_id"`
+	OwnerUserID     uuid.UUID `json:"owner_user_id"`
+	MachineID       string    `json:"machine_id"`
+	MachineName     string    `json:"machine_name"`
+	CLIKind         string    `json:"cli_kind"`
+	CLIVersion      string    `json:"cli_version"`
+	MaxConcurrency  int32     `json:"max_concurrency"`
+	BootID          uuid.UUID `json:"boot_id"`
+	Generation      int64     `json:"generation"`
+	LastHeartbeatAt time.Time `json:"last_heartbeat_at"`
+	CreatedAt       time.Time `json:"created_at"`
+	UpdatedAt       time.Time `json:"updated_at"`
+	Online          bool      `json:"online"`
+}
+
+type RegisterRuntimeInput struct {
+	CLIKind        string `json:"cli_kind"`
+	CLIVersion     string `json:"cli_version"`
+	MaxConcurrency *int32 `json:"max_concurrency"`
+}
+
+type RegisterRuntimesInput struct {
+	MachineID          string                 `json:"machine_id"`
+	MachineName        string                 `json:"machine_name"`
+	BootID             uuid.UUID              `json:"boot_id"`
+	DaemonSecret       string                 `json:"daemon_secret"`
+	ExpectedGeneration *int64                 `json:"expected_generation"`
+	Runtimes           []RegisterRuntimeInput `json:"runtimes"`
+}
+
+type RegisterRuntimesResult struct {
+	Runtimes []Runtime `json:"runtimes"`
+}
+
+type RuntimeGenerationReplacedHook func(ctx context.Context, wsID, runtimeID uuid.UUID, newGeneration int64)
+
+type RuntimeService struct {
+	eventSource
+	pool                 *pgxpool.Pool
+	queries              *db.Queries
+	now                  func() time.Time
+	OnGenerationReplaced RuntimeGenerationReplacedHook
+}
+
+func NewRuntimeService(pool *pgxpool.Pool, queries *db.Queries, now func() time.Time) *RuntimeService {
+	return &RuntimeService{pool: pool, queries: queries, now: now}
+}
+
+func IsRuntimeOnline(now, lastHeartbeat time.Time) bool {
+	return !now.After(lastHeartbeat.Add(60 * time.Second))
+}
+
+func runtimeResponse(row db.Runtime, now time.Time) Runtime {
+	return Runtime{
+		ID: row.ID, WorkspaceID: row.WorkspaceID, OwnerUserID: row.OwnerUserID,
+		MachineID: row.MachineID, MachineName: row.MachineName, CLIKind: row.CliKind, CLIVersion: row.CliVersion,
+		MaxConcurrency: row.MaxConcurrency, BootID: row.BootID, Generation: row.Generation,
+		LastHeartbeatAt: row.LastHeartbeatAt, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
+		Online: IsRuntimeOnline(now, row.LastHeartbeatAt),
+	}
+}
+
+func (s *RuntimeService) List(ctx context.Context, wsID uuid.UUID) ([]Runtime, error) {
+	rows, err := s.queries.ListRuntimes(ctx, wsID)
+	if err != nil {
+		return nil, fmt.Errorf("list runtimes: %w", err)
+	}
+	now := s.now()
+	runtimes := make([]Runtime, 0, len(rows))
+	for _, row := range rows {
+		runtimes = append(runtimes, runtimeResponse(row, now))
+	}
+	return runtimes, nil
+}
+
+func (s *RuntimeService) Register(ctx context.Context, wsID, ownerUserID uuid.UUID, in RegisterRuntimesInput) (RegisterRuntimesResult, error) {
+	in.MachineID = strings.TrimSpace(in.MachineID)
+	if len(in.MachineID) > 128 || !resourceMachineID.MatchString(in.MachineID) {
+		return RegisterRuntimesResult{}, ErrValidation{Field: "machine_id", Message: "invalid machine ID"}
+	}
+	name, err := validateName(in.MachineName, "machine_name", maxDisplayNameRunes)
+	if err != nil {
+		return RegisterRuntimesResult{}, err
+	}
+	if err := validateRuntimeRegistration(in); err != nil {
+		return RegisterRuntimesResult{}, err
+	}
+	digest := sha256.Sum256([]byte(in.DaemonSecret))
+	hash := hex.EncodeToString(digest[:])
+	result := RegisterRuntimesResult{Runtimes: make([]Runtime, 0, len(in.Runtimes))}
+	var replaced []Runtime
+	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		q := s.queries.WithTx(tx)
+		// The workspace lock also serializes first registrations when no machine rows exist yet.
+		if _, err := q.LockWorkspaceForWrite(ctx, wsID); err != nil {
+			return fmt.Errorf("lock workspace for runtime registration: %w", err)
+		}
+		rows, err := q.LockMachineRuntimes(ctx, db.LockMachineRuntimesParams{WorkspaceID: wsID, MachineID: in.MachineID})
+		if err != nil {
+			return fmt.Errorf("lock machine runtimes: %w", err)
+		}
+		byKind := make(map[string]db.Runtime, len(rows))
+		for _, row := range rows {
+			if row.OwnerUserID != ownerUserID || subtle.ConstantTimeCompare([]byte(row.DaemonSecretHash), []byte(hash)) != 1 {
+				return ErrRuntimeForbidden
+			}
+			byKind[row.CliKind] = row
+		}
+		now := s.now()
+		for _, entry := range in.Runtimes {
+			concurrency := int32(20)
+			if entry.MaxConcurrency != nil {
+				concurrency = *entry.MaxConcurrency
+			}
+			before, exists := byKind[entry.CLIKind]
+			var row db.Runtime
+			if !exists {
+				row, err = q.CreateRuntime(ctx, db.CreateRuntimeParams{
+					WorkspaceID: wsID, OwnerUserID: ownerUserID, MachineID: in.MachineID, MachineName: name,
+					CliKind: entry.CLIKind, CliVersion: entry.CLIVersion, MaxConcurrency: concurrency,
+					DaemonSecretHash: hash, BootID: in.BootID, LastHeartbeatAt: now,
+				})
+			} else {
+				generation := before.Generation
+				if before.BootID != in.BootID {
+					if in.ExpectedGeneration != nil && *in.ExpectedGeneration != generation {
+						return ErrStaleGeneration
+					}
+					generation++
+				}
+				row, err = q.UpdateRuntimeRegistration(ctx, db.UpdateRuntimeRegistrationParams{
+					WorkspaceID: wsID, ID: before.ID, MachineName: name, CliVersion: entry.CLIVersion,
+					MaxConcurrency: concurrency, BootID: in.BootID, Generation: generation, LastHeartbeatAt: now,
+				})
+			}
+			if err != nil {
+				return fmt.Errorf("write runtime registration: %w", err)
+			}
+			runtime := runtimeResponse(row, now)
+			result.Runtimes = append(result.Runtimes, runtime)
+			if exists && runtime.Generation != before.Generation {
+				replaced = append(replaced, runtime)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return RegisterRuntimesResult{}, err
+	}
+	for _, row := range result.Runtimes {
+		s.publish(wsID, Actor{Type: "member", ID: ownerUserID}, EventRuntimeChanged, row.ID)
+	}
+	if s.OnGenerationReplaced != nil {
+		for _, row := range replaced {
+			s.OnGenerationReplaced(ctx, wsID, row.ID, row.Generation)
+		}
+	}
+	return result, nil
+}
+
+func validateRuntimeRegistration(in RegisterRuntimesInput) error {
+	if in.BootID == uuid.Nil {
+		return ErrValidation{Field: "boot_id", Message: "boot ID must be a non-nil UUID"}
+	}
+	if size := utf8.RuneCountInString(in.DaemonSecret); size < 16 || size > 256 || strings.TrimSpace(in.DaemonSecret) == "" {
+		return ErrValidation{Field: "daemon_secret", Message: "daemon secret must contain text and be 16 to 256 characters"}
+	}
+	if len(in.Runtimes) < 1 || len(in.Runtimes) > 16 {
+		return ErrValidation{Field: "runtimes", Message: "register 1 to 16 runtimes"}
+	}
+	kinds := make(map[string]bool, len(in.Runtimes))
+	for i, entry := range in.Runtimes {
+		if !runtimeKind.MatchString(entry.CLIKind) || kinds[entry.CLIKind] {
+			return ErrValidation{Field: fmt.Sprintf("runtimes[%d].cli_kind", i), Message: "CLI kind must be valid and unique"}
+		}
+		kinds[entry.CLIKind] = true
+		if utf8.RuneCountInString(entry.CLIVersion) > 64 || strings.ContainsRune(entry.CLIVersion, 0) {
+			return ErrValidation{Field: fmt.Sprintf("runtimes[%d].cli_version", i), Message: "CLI version must be at most 64 characters and contain no null characters"}
+		}
+		if entry.MaxConcurrency != nil && (*entry.MaxConcurrency < 1 || *entry.MaxConcurrency > 100) {
+			return ErrValidation{Field: fmt.Sprintf("runtimes[%d].max_concurrency", i), Message: "max concurrency must be 1 to 100"}
+		}
+	}
+	return nil
+}

@@ -135,6 +135,16 @@ func RequireUser(deps Deps) func(http.Handler) http.Handler {
 	}
 }
 
+func RequirePAT(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if AuthMethodFrom(r.Context()) != tokenAuth {
+			httpresponse.Error(w, http.StatusForbidden, "forbidden", "daemon registration requires a personal access token", "")
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
 func RequireSession(message string) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

@@ -30,6 +30,8 @@ const (
 	EventProjectResourceChanged  = "project_resource:changed"
 	EventStatusChanged           = "issue_status:changed"
 	EventWorkflowChanged         = "issue_workflow:changed"
+	EventRuntimeChanged          = "runtime:changed"
+	EventAgentChanged            = "agent:changed"
 	EventPinChanged              = "pin:changed"
 	EventIssuePositionsChanged   = "issue_positions:changed"
 )

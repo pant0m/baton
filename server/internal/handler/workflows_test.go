@@ -222,11 +222,9 @@ func TestWorkflowUnsupportedHandlerIs400(t *testing.T) {
 	server := testutil.NewServer(t)
 	client, csrf := loginClient(t, server)
 	wsID := createStatusWorkspace(t, server, client, csrf)
-	for _, kind := range []string{"agent", "squad"} {
-		input := fmt.Sprintf(`{"name":"QA","steps":[{"status_key":"todo","handler":{"type":%q}},{"status_key":"done","handler":{"type":"none"}},{"status_key":"cancelled","handler":{"type":"none"}}]}`, kind)
-		resp, body := workflowRequest(t, client, server, wsID, csrf, http.MethodPost, "", input)
-		assertStatusError(t, resp, body, http.StatusBadRequest, "not_supported_yet", "")
-	}
+	input := `{"name":"QA","steps":[{"status_key":"todo","handler":{"type":"squad"}},{"status_key":"done"},{"status_key":"cancelled"}]}`
+	resp, body := workflowRequest(t, client, server, wsID, csrf, http.MethodPost, "", input)
+	assertStatusError(t, resp, body, http.StatusBadRequest, "not_supported_yet", "")
 }
 
 func TestWorkflowAcceptsLongInstructions(t *testing.T) {

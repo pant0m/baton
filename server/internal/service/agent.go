@@ -1,0 +1,341 @@
+package service
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	db "baton/server/pkg/db/generated"
+)
+
+var (
+	ErrAgentNotFound        = errors.New("agent not found")
+	ErrAgentNameConflict    = errors.New("an active agent already uses this name")
+	ErrAgentAlreadyArchived = errors.New("agent is already archived")
+	ErrAgentNotArchived     = errors.New("agent is not archived")
+	agentEnvKey             = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,127}$`)
+)
+
+type AgentResponse struct {
+	ID             uuid.UUID  `json:"id"`
+	WorkspaceID    uuid.UUID  `json:"workspace_id"`
+	RuntimeID      *uuid.UUID `json:"runtime_id"`
+	Name           string     `json:"name"`
+	Description    string     `json:"description"`
+	Instructions   string     `json:"instructions"`
+	Model          string     `json:"model"`
+	ThinkingLevel  string     `json:"thinking_level"`
+	EnvVarKeys     []string   `json:"env_var_keys"`
+	CustomArgs     []string   `json:"custom_args"`
+	MaxConcurrency int32      `json:"max_concurrency"`
+	ArchivedAt     *time.Time `json:"archived_at"`
+	CreatedBy      uuid.UUID  `json:"created_by"`
+	CreatedAt      time.Time  `json:"created_at"`
+	UpdatedAt      time.Time  `json:"updated_at"`
+}
+
+type AgentInput struct {
+	Name           *string            `json:"name"`
+	Description    *string            `json:"description"`
+	Instructions   *string            `json:"instructions"`
+	Model          *string            `json:"model"`
+	ThinkingLevel  *string            `json:"thinking_level"`
+	MaxConcurrency *int32             `json:"max_concurrency"`
+	CustomArgs     []string           `json:"custom_args"`
+	EnvVars        map[string]*string `json:"env_vars"`
+	// A nil pointer leaves the binding alone. An invalid UUID clears it.
+	RuntimeID *pgtype.UUID `json:"-"`
+}
+
+type AgentArchivedHook func(ctx context.Context, tx pgx.Tx, agent db.Agent) error
+
+type AgentService struct {
+	eventSource
+	pool            *pgxpool.Pool
+	queries         *db.Queries
+	now             func() time.Time
+	OnAgentArchived []AgentArchivedHook
+}
+
+func NewAgentService(pool *pgxpool.Pool, queries *db.Queries, now func() time.Time) *AgentService {
+	return &AgentService{pool: pool, queries: queries, now: now}
+}
+
+func agentResponse(row db.Agent) (AgentResponse, error) {
+	out := AgentResponse{
+		ID: row.ID, WorkspaceID: row.WorkspaceID, RuntimeID: workflowUUIDPointer(row.RuntimeID), Name: row.Name,
+		Description: row.Description, Instructions: row.Instructions, Model: row.Model, ThinkingLevel: row.ThinkingLevel,
+		EnvVarKeys: []string{}, CustomArgs: []string{}, MaxConcurrency: row.MaxConcurrency,
+		CreatedBy: row.CreatedBy, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
+	}
+	if row.ArchivedAt.Valid {
+		out.ArchivedAt = &row.ArchivedAt.Time
+	}
+	var env map[string]string
+	if err := json.Unmarshal(row.EnvVars, &env); err != nil {
+		return AgentResponse{}, errors.New("decode stored agent environment")
+	}
+	out.EnvVarKeys = append(out.EnvVarKeys, slices.Sorted(maps.Keys(env))...)
+	if err := json.Unmarshal(row.CustomArgs, &out.CustomArgs); err != nil {
+		return AgentResponse{}, errors.New("decode stored agent arguments")
+	}
+	return out, nil
+}
+
+func (s *AgentService) List(ctx context.Context, wsID uuid.UUID, includeArchived bool) ([]AgentResponse, error) {
+	rows, err := s.queries.ListAgents(ctx, db.ListAgentsParams{WorkspaceID: wsID, IncludeArchived: includeArchived})
+	if err != nil {
+		return nil, fmt.Errorf("list agents: %w", err)
+	}
+	agents := make([]AgentResponse, 0, len(rows))
+	for _, row := range rows {
+		view, err := agentResponse(row)
+		if err != nil {
+			return nil, err
+		}
+		agents = append(agents, view)
+	}
+	return agents, nil
+}
+
+func (s *AgentService) Get(ctx context.Context, wsID, id uuid.UUID) (AgentResponse, error) {
+	row, err := s.queries.GetAgent(ctx, db.GetAgentParams{WorkspaceID: wsID, ID: id})
+	if err != nil {
+		return AgentResponse{}, agentWriteError("get agent", err)
+	}
+	return agentResponse(row)
+}
+
+func (s *AgentService) Create(ctx context.Context, wsID, actor uuid.UUID, in AgentInput) (AgentResponse, error) {
+	if in.Name == nil {
+		return AgentResponse{}, ErrValidation{Field: "name", Message: "name is required"}
+	}
+	if err := validateAgentInput(&in); err != nil {
+		return AgentResponse{}, err
+	}
+	return s.write(ctx, wsID, func(_ pgx.Tx, q *db.Queries) (db.Agent, error) {
+		if err := lockAgentRuntime(ctx, q, wsID, in.RuntimeID); err != nil {
+			return db.Agent{}, err
+		}
+		row := db.Agent{MaxConcurrency: 6, EnvVars: []byte("{}"), CustomArgs: []byte("[]")}
+		if err := applyAgentInput(&row, in); err != nil {
+			return db.Agent{}, err
+		}
+		row, err := q.CreateAgent(ctx, db.CreateAgentParams{
+			WorkspaceID: wsID, RuntimeID: row.RuntimeID, Name: row.Name, Description: row.Description,
+			Instructions: row.Instructions, Model: row.Model, ThinkingLevel: row.ThinkingLevel,
+			EnvVars: row.EnvVars, CustomArgs: row.CustomArgs, MaxConcurrency: row.MaxConcurrency,
+			CreatedBy: actor, CreatedAt: s.now(),
+		})
+		return row, agentWriteError("create agent", err)
+	})
+}
+
+func (s *AgentService) Update(ctx context.Context, wsID, id uuid.UUID, in AgentInput) (AgentResponse, error) {
+	if err := validateAgentInput(&in); err != nil {
+		return AgentResponse{}, err
+	}
+	return s.write(ctx, wsID, func(_ pgx.Tx, q *db.Queries) (db.Agent, error) {
+		if err := lockAgentRuntime(ctx, q, wsID, in.RuntimeID); err != nil {
+			return db.Agent{}, err
+		}
+		row, err := q.LockAgentForWrite(ctx, db.LockAgentForWriteParams{WorkspaceID: wsID, ID: id})
+		if err != nil {
+			return db.Agent{}, agentWriteError("lock agent for update", err)
+		}
+		if err := applyAgentInput(&row, in); err != nil {
+			return db.Agent{}, err
+		}
+		row, err = q.UpdateAgent(ctx, db.UpdateAgentParams{
+			WorkspaceID: wsID, ID: id, RuntimeID: row.RuntimeID, Name: row.Name, Description: row.Description,
+			Instructions: row.Instructions, Model: row.Model, ThinkingLevel: row.ThinkingLevel,
+			EnvVars: row.EnvVars, CustomArgs: row.CustomArgs, MaxConcurrency: row.MaxConcurrency, UpdatedAt: s.now(),
+		})
+		return row, agentWriteError("update agent", err)
+	})
+}
+
+func (s *AgentService) Archive(ctx context.Context, wsID, id uuid.UUID) (AgentResponse, error) {
+	return s.setArchived(ctx, wsID, id, true)
+}
+
+func (s *AgentService) Restore(ctx context.Context, wsID, id uuid.UUID) (AgentResponse, error) {
+	return s.setArchived(ctx, wsID, id, false)
+}
+
+func (s *AgentService) setArchived(ctx context.Context, wsID, id uuid.UUID, archive bool) (AgentResponse, error) {
+	return s.write(ctx, wsID, func(tx pgx.Tx, q *db.Queries) (db.Agent, error) {
+		row, err := q.LockAgentForWrite(ctx, db.LockAgentForWriteParams{WorkspaceID: wsID, ID: id})
+		if err != nil {
+			return db.Agent{}, agentWriteError("lock agent for archive or restore", err)
+		}
+		if archive && row.ArchivedAt.Valid {
+			return db.Agent{}, ErrAgentAlreadyArchived
+		}
+		if !archive && !row.ArchivedAt.Valid {
+			return db.Agent{}, ErrAgentNotArchived
+		}
+		now := s.now()
+		row, err = q.SetAgentArchivedAt(ctx, db.SetAgentArchivedAtParams{
+			WorkspaceID: wsID, ID: id, ArchivedAt: pgtype.Timestamptz{Time: now, Valid: archive}, UpdatedAt: now,
+		})
+		if err != nil {
+			return db.Agent{}, agentWriteError("set agent archive state", err)
+		}
+		if archive {
+			for _, hook := range s.OnAgentArchived {
+				if err := hook(ctx, tx, row); err != nil {
+					return db.Agent{}, fmt.Errorf("run agent archive hook: %w", err)
+				}
+			}
+		}
+		return row, nil
+	})
+}
+
+func (s *AgentService) write(ctx context.Context, wsID uuid.UUID, change func(pgx.Tx, *db.Queries) (db.Agent, error)) (AgentResponse, error) {
+	var view AgentResponse
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		row, err := change(tx, s.queries.WithTx(tx))
+		if err != nil {
+			return err
+		}
+		view, err = agentResponse(row)
+		return err
+	})
+	if err != nil {
+		return AgentResponse{}, err
+	}
+	s.publishByContext(ctx, wsID, EventAgentChanged, view.ID)
+	return view, nil
+}
+
+func lockAgentRuntime(ctx context.Context, q *db.Queries, wsID uuid.UUID, id *pgtype.UUID) error {
+	if id == nil || !id.Valid {
+		return nil
+	}
+	_, err := q.LockRuntimeForUse(ctx, db.LockRuntimeForUseParams{WorkspaceID: wsID, ID: id.Bytes})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrValidation{Field: "runtime_id", Message: "runtime must belong to this workspace"}
+	}
+	if err != nil {
+		return fmt.Errorf("lock agent runtime: %w", err)
+	}
+	return nil
+}
+
+func agentWriteError(action string, err error) error {
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrAgentNotFound
+	}
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == "agents_workspace_active_name" {
+		return ErrAgentNameConflict
+	}
+	return fmt.Errorf("%s: %w", action, err)
+}
+
+func validateAgentInput(in *AgentInput) error {
+	if in.Name != nil {
+		name, err := validateDisplayName(*in.Name)
+		if err != nil {
+			return err
+		}
+		in.Name = &name
+	}
+	for _, field := range []struct {
+		name  string
+		value *string
+		limit int
+	}{{"description", in.Description, 500}, {"instructions", in.Instructions, 32000}, {"model", in.Model, 128}} {
+		if field.value != nil && (utf8.RuneCountInString(*field.value) > field.limit || strings.ContainsRune(*field.value, 0)) {
+			return ErrValidation{Field: field.name, Message: fmt.Sprintf("%s must be at most %d characters and contain no null characters", field.name, field.limit)}
+		}
+	}
+	if in.Model != nil && strings.ContainsFunc(*in.Model, unicode.IsControl) {
+		return ErrValidation{Field: "model", Message: "model must not contain control characters"}
+	}
+	if in.ThinkingLevel != nil {
+		switch *in.ThinkingLevel {
+		case "", "off", "minimal", "low", "medium", "high", "xhigh", "max":
+		default:
+			return ErrValidation{Field: "thinking_level", Message: "invalid thinking level"}
+		}
+	}
+	if in.MaxConcurrency != nil && (*in.MaxConcurrency < 1 || *in.MaxConcurrency > 50) {
+		return ErrValidation{Field: "max_concurrency", Message: "max concurrency must be 1 to 50"}
+	}
+	if len(in.CustomArgs) > 32 {
+		return ErrValidation{Field: "custom_args", Message: "at most 32 custom arguments are allowed"}
+	}
+	for _, arg := range in.CustomArgs {
+		if len(arg) < 1 || len(arg) > 256 || strings.ContainsAny(arg, "\x00\r\n") {
+			return ErrValidation{Field: "custom_args", Message: "arguments must be 1 to 256 bytes and contain no null characters or line breaks"}
+		}
+	}
+	for key, value := range in.EnvVars {
+		if !agentEnvKey.MatchString(key) || strings.HasPrefix(key, "BATON_") || strings.HasPrefix(key, "PI_") ||
+			strings.HasPrefix(key, "LD_") || strings.HasPrefix(key, "DYLD_") {
+			return ErrValidation{Field: "env_vars", Message: "invalid or reserved environment variable name"}
+		}
+		if value != nil && (len(*value) > 8192 || strings.ContainsRune(*value, 0)) {
+			return ErrValidation{Field: "env_vars", Message: "environment values must be at most 8192 bytes and contain no null characters"}
+		}
+	}
+	return nil
+}
+
+func applyAgentInput(row *db.Agent, in AgentInput) error {
+	if in.RuntimeID != nil {
+		row.RuntimeID = *in.RuntimeID
+	}
+	for _, field := range []struct{ dst, src *string }{
+		{&row.Name, in.Name}, {&row.Description, in.Description}, {&row.Instructions, in.Instructions},
+		{&row.Model, in.Model}, {&row.ThinkingLevel, in.ThinkingLevel},
+	} {
+		if field.src != nil {
+			*field.dst = *field.src
+		}
+	}
+	if in.MaxConcurrency != nil {
+		row.MaxConcurrency = *in.MaxConcurrency
+	}
+	if in.CustomArgs != nil {
+		row.CustomArgs, _ = json.Marshal(in.CustomArgs)
+	}
+	if len(in.EnvVars) > 0 {
+		env := make(map[string]string)
+		if err := json.Unmarshal(row.EnvVars, &env); err != nil || env == nil {
+			return errors.New("decode stored agent environment")
+		}
+		for key, value := range in.EnvVars {
+			if value == nil {
+				delete(env, key)
+			} else {
+				env[key] = *value
+			}
+		}
+		if len(env) > 64 {
+			return ErrValidation{Field: "env_vars", Message: "at most 64 environment variables are allowed"}
+		}
+		row.EnvVars, _ = json.Marshal(env)
+	}
+	return nil
+}

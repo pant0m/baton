@@ -92,22 +92,22 @@ func validateSteps(steps, previous []Step) error {
 	for i, step := range steps {
 		if !unchangedStepHandler(step, previous) {
 			switch step.Handler.Type {
-			case "agent", "squad":
+			case "squad":
 				return ErrNotSupportedYet
 			case "none":
 				if step.Handler.ID != nil {
 					return stepValidation(i, "handler_id", "none handlers must have a null ID")
 				}
-			case "member":
+			case "member", "agent":
 				switch step.StatusKey {
 				case "backlog", "done", "cancelled":
 					return stepValidation(i, "handler_type", fmt.Sprintf("%s requires a none handler", step.StatusKey))
 				}
-				if step.Handler.ID == nil {
-					return stepValidation(i, "handler_id", "member handler requires a workspace member ID")
+				if step.Handler.ID == nil || *step.Handler.ID == uuid.Nil {
+					return stepValidation(i, "handler_id", fmt.Sprintf("%s handler requires an ID", step.Handler.Type))
 				}
 			default:
-				return stepValidation(i, "handler_type", "handler type must be none or member")
+				return stepValidation(i, "handler_type", "handler type must be none, member or agent")
 			}
 		}
 		if utf8.RuneCountInString(step.Instructions) > 8000 || strings.ContainsRune(step.Instructions, 0) {

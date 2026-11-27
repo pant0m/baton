@@ -2,10 +2,13 @@ package handler
 
 import (
 	"bytes"
+	"encoding/json"
 	"log/slog"
 	"math"
 	"strings"
 	"testing"
+
+	"github.com/google/uuid"
 
 	"baton/server/internal/realtime"
 	"baton/server/internal/service"
@@ -21,5 +24,19 @@ func TestRealtimePublisherDropsAndLogsEncodingFailures(t *testing.T) {
 	output := logs.String()
 	if strings.Count(output, "encode realtime event") != 2 || !strings.Contains(output, "panic=") || !strings.Contains(output, "error=") {
 		t.Fatalf("encoding error log = %s", output)
+	}
+}
+
+func TestRuntimeAndAgentRealtimePayloadsContainOnlyID(t *testing.T) {
+	id := uuid.New()
+	for _, kind := range []string{service.EventRuntimeChanged, service.EventAgentChanged} {
+		payload, err := realtimePayload(service.Event{Type: kind, Value: id})
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, err := json.Marshal(payload)
+		if err != nil || string(body) != `{"id":"`+id.String()+`"}` {
+			t.Fatalf("%s payload = %s, %v", kind, body, err)
+		}
 	}
 }

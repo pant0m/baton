@@ -170,6 +170,9 @@ func (s *WorkflowService) Create(ctx context.Context, wsID, actor uuid.UUID, in 
 		if err != nil {
 			return workflowWriteError("create workflow", err)
 		}
+		if err := lockWorkflowAgents(ctx, q, wsID, in.Steps, nil); err != nil {
+			return err
+		}
 		if err := insertWorkflowSteps(ctx, q, wsID, row.ID, steps); err != nil {
 			return err
 		}
@@ -266,6 +269,9 @@ func (s *WorkflowService) UpdateWithRemap(ctx context.Context, wsID, id uuid.UUI
 				if err != nil {
 					return err
 				}
+			}
+			if err := lockWorkflowAgents(ctx, q, wsID, in.Steps, steps); err != nil {
+				return err
 			}
 			if err := deleteWorkflowSteps(ctx, q, wsID, id); err != nil {
 				return err
@@ -366,6 +372,30 @@ func (s *WorkflowService) prepareSteps(ctx context.Context, tx pgx.Tx, q *db.Que
 		}
 	}
 	return NormalizeSteps(steps), nil
+}
+
+func lockWorkflowAgents(ctx context.Context, q *db.Queries, wsID uuid.UUID, input, previous []Step) error {
+	var ids []uuid.UUID
+	var indices []int
+	for i, step := range input {
+		if step.Handler.Type == "agent" && !unchangedStepHandler(step, previous) {
+			ids = append(ids, *step.Handler.ID)
+			indices = append(indices, i)
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	active, err := q.LockActiveAgentsForUse(ctx, db.LockActiveAgentsForUseParams{WorkspaceID: wsID, Ids: ids})
+	if err != nil {
+		return fmt.Errorf("validate workflow agents: %w", err)
+	}
+	for i, id := range ids {
+		if !slices.Contains(active, id) {
+			return stepValidation(indices[i], "handler_id", "handler must be an active agent in this workspace")
+		}
+	}
+	return nil
 }
 
 func (s *WorkflowService) removedStepUsage(ctx context.Context, tx pgx.Tx, wsID, id uuid.UUID, before, after []Step) ([]StepUsage, error) {

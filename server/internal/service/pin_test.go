@@ -19,7 +19,12 @@ func TestPinCleanupRollsBackWithTargetDeletion(t *testing.T) {
 	actor := service.Actor{Type: "member", ID: f.owner}
 	failure := errors.New("later delete hook failed")
 	fail := func(context.Context, pgx.Tx, uuid.UUID, uuid.UUID) error { return failure }
-	issues := service.NewIssueService(f.pool, q, statusClock, f.statuses, []service.IssueDeletedHook{pins.OnIssueDeleted, fail})
+	issues := service.NewIssueService(f.pool, q, statusClock, f.statuses, &service.IssueDeleteHooks{Pins: func(ctx context.Context, tx pgx.Tx, wsID, id uuid.UUID) error {
+		if err := pins.OnIssueDeleted(ctx, tx, wsID, id); err != nil {
+			return err
+		}
+		return fail(ctx, tx, wsID, id)
+	}})
 	projects := service.NewProjectService(f.pool, q, statusClock, []service.ProjectDeletedHook{pins.OnProjectDeleted, fail})
 	issue, err := issues.Create(t.Context(), f.ws, actor, service.IssueInput{Title: new("Pinned issue")})
 	if err != nil {

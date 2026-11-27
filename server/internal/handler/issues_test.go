@@ -355,12 +355,12 @@ func TestIssuePatchRechecksPlacementAfterWaitingForIssueLock(t *testing.T) {
 	wg.Wait()
 }
 
-func TestAssigneeMustBeMember(t *testing.T) {
+func TestAssigneeMustBeAnEligibleWorkspaceActor(t *testing.T) {
 	f := newIssueFixture(t)
 	_, outside := f.member(t, f.otherWorkspace(t), "issue-outside@x.com", "member")
 	for _, kind := range []string{"member", "agent", "squad", "other"} {
 		resp, body := f.request(t, "POST", "", fmt.Sprintf(`{"title":"Issue","assignee":{"type":"%s","id":"%s"}}`, kind, outside))
-		if kind == "agent" || kind == "squad" {
+		if kind == "squad" {
 			assertStatusError(t, resp, body, 400, "not_supported_yet", "")
 		} else {
 			assertStatusError(t, resp, body, 400, "validation", "assignee")

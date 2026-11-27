@@ -1,6 +1,7 @@
 package migrations_test
 
 import (
+	"io/fs"
 	"slices"
 	"strings"
 	"testing"
@@ -10,6 +11,7 @@ import (
 
 	"baton/server/internal/migrations"
 	"baton/server/internal/testutil"
+	schema "baton/server/migrations"
 )
 
 func sqlFile(sql string) *fstest.MapFile {
@@ -201,5 +203,38 @@ func TestDownRevertsLatestFirst(t *testing.T) {
 	}
 	if got, want := recordedVersions(t, pool), []string{"001_a"}; !slices.Equal(got, want) {
 		t.Errorf("schema_migrations has %v, want %v", got, want)
+	}
+}
+
+func TestRuntimesAndAgentsMigrateUpDownUp(t *testing.T) {
+	pool := testutil.NewEmptyDB(t)
+	fsys := fstest.MapFS{}
+	for _, version := range []string{"017_runtimes", "018_agents"} {
+		for _, direction := range []string{"up", "down"} {
+			name := version + "." + direction + ".sql"
+			body, err := fs.ReadFile(schema.FS, name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			fsys[name] = &fstest.MapFile{Data: body}
+		}
+	}
+	for _, up := range []bool{true, false, true} {
+		if up {
+			applied, err := migrations.Up(t.Context(), pool, fsys)
+			if err != nil || !slices.Equal(applied, []string{"017_runtimes", "018_agents"}) {
+				t.Fatalf("Up = %v, %v", applied, err)
+			}
+		} else {
+			reverted, err := migrations.Down(t.Context(), pool, fsys, 2)
+			if err != nil || !slices.Equal(reverted, []string{"018_agents", "017_runtimes"}) {
+				t.Fatalf("Down = %v, %v", reverted, err)
+			}
+		}
+		for _, table := range []string{"runtimes", "agents"} {
+			if tableExists(t, pool, table) != up {
+				t.Fatalf("presence of %s after migration, want %t", table, up)
+			}
+		}
 	}
 }

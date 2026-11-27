@@ -39,6 +39,16 @@ func validateIssueAssignee(ctx context.Context, q *db.Queries, wsID uuid.UUID, a
 	if assignee == nil {
 		return nil
 	}
+	if assignee.Type == "agent" {
+		ids, err := q.LockActiveAgentsForUse(ctx, db.LockActiveAgentsForUseParams{WorkspaceID: wsID, Ids: []uuid.UUID{assignee.ID}})
+		if err != nil {
+			return fmt.Errorf("validate issue assignee: %w", err)
+		}
+		if len(ids) == 0 {
+			return ErrValidation{Field: "assignee", Message: "assignee must be an active agent in this workspace"}
+		}
+		return nil
+	}
 	member, err := isIssueMember(ctx, q, wsID, assignee.ID)
 	if err != nil {
 		return err

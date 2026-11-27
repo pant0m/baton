@@ -176,14 +176,31 @@ func TestHandoffToNonMemberIsRejected(t *testing.T) {
 	}
 }
 
-func TestAgentAndSquadHandlersAreNotSupportedYet(t *testing.T) {
+func TestAgentHandlerValidationPreservesUnchangedArchivedHandler(t *testing.T) {
 	f := newWorkflowFixture(t)
-	for _, kind := range []string{"agent", "squad"} {
-		in := workflowInput("QA")
-		in.Steps[1].Handler.Type = kind
-		if _, err := f.Create(t.Context(), f.ws, f.owner, in); !errors.Is(err, service.ErrNotSupportedYet) {
-			t.Errorf("handler type %s = %v, want not supported", kind, err)
-		}
+	ctx := t.Context()
+	agents := service.NewAgentService(f.pool, db.New(f.pool), statusClock)
+	agent, err := agents.Create(ctx, f.ws, f.owner, service.AgentInput{Name: new("Reviewer")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := workflowInput("QA", "in_review")
+	in.Steps[1].Handler = service.StepHandler{Type: "agent", ID: &agent.ID}
+	workflow := f.create(t, in)
+	if _, err := agents.Archive(ctx, f.ws, agent.ID); err != nil {
+		t.Fatal(err)
+	}
+	in.Name = "QA Revised"
+	in.Steps[1].Instructions = "Updated instructions"
+	if _, err := f.Update(ctx, f.ws, workflow.ID, in); err != nil {
+		t.Fatalf("edit with unchanged archived handler: %v", err)
+	}
+	in.Steps[3].Handler = in.Steps[1].Handler
+	_, err = f.Update(ctx, f.ws, workflow.ID, in)
+	requireStatusValidation(t, err, "steps[3].handler_id")
+	in.Steps[1].Handler = service.StepHandler{Type: "squad", ID: &agent.ID}
+	if _, err := f.Update(ctx, f.ws, workflow.ID, in); !errors.Is(err, service.ErrNotSupportedYet) {
+		t.Fatalf("squad handler = %v", err)
 	}
 }
 

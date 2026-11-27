@@ -21,22 +21,25 @@ import (
 )
 
 type Deps struct {
-	Pool              *pgxpool.Pool
-	Realtime          *realtime.Hub
-	Publisher         service.Publisher
-	Queries           *db.Queries
-	Config            config.Config
-	Now               func() time.Time
-	Logger            *slog.Logger
-	StatusUsage       service.StatusUsage
-	WorkflowUsage     service.WorkflowUsage
-	OnProjectDeleted  []service.ProjectDeletedHook
-	OnIssueDeleted    []service.IssueDeletedHook
-	CommentHooks      service.CommentHooks
-	Storage           storage.Storage
-	JSONReadTimeout   time.Duration
-	UploadIdleTimeout time.Duration
-	UploadMaxDuration time.Duration
+	Pool             *pgxpool.Pool
+	Realtime         *realtime.Hub
+	Publisher        service.Publisher
+	Queries          *db.Queries
+	Config           config.Config
+	Now              func() time.Time
+	Logger           *slog.Logger
+	StatusUsage      service.StatusUsage
+	WorkflowUsage    service.WorkflowUsage
+	OnProjectDeleted []service.ProjectDeletedHook
+	// OnIssueDeleted handles runs after attachment cleanup and before pin cleanup.
+	OnIssueDeleted              []service.IssueDeletedHook
+	OnAgentArchived             []service.AgentArchivedHook
+	OnRuntimeGenerationReplaced service.RuntimeGenerationReplacedHook
+	CommentHooks                service.CommentHooks
+	Storage                     storage.Storage
+	JSONReadTimeout             time.Duration
+	UploadIdleTimeout           time.Duration
+	UploadMaxDuration           time.Duration
 }
 
 type Handler struct {
@@ -51,6 +54,8 @@ type Handler struct {
 	comments    *service.CommentService
 	attachments *service.AttachmentService
 	pins        *service.PinService
+	runtimes    *service.RuntimeService
+	agents      *service.AgentService
 }
 
 func New(deps Deps) *Handler {
@@ -79,10 +84,16 @@ func New(deps Deps) *Handler {
 		return attachments.OnCommentDeleted(ctx, tx, comment)
 	}
 	pins := service.NewPinService(deps.Pool, deps.Queries, deps.Now)
-	issueHooks := append(slices.Clone(deps.OnIssueDeleted), attachments.OnIssueDeleted, pins.OnIssueDeleted)
+	issueHooks := &service.IssueDeleteHooks{
+		Attachments: attachments.OnIssueDeleted,
+		Runs:        deps.OnIssueDeleted,
+		Pins:        pins.OnIssueDeleted,
+	}
 	projectHooks := append(slices.Clone(deps.OnProjectDeleted), pins.OnProjectDeleted)
 	h := &Handler{
 		attachments: attachments,
+		runtimes:    service.NewRuntimeService(deps.Pool, deps.Queries, deps.Now),
+		agents:      service.NewAgentService(deps.Pool, deps.Queries, deps.Now),
 		pins:        pins,
 		deps:        deps,
 		account:     service.NewAccountService(deps.Pool, deps.Queries, deps.Config, deps.Now, deps.Logger),
@@ -101,6 +112,10 @@ func New(deps Deps) *Handler {
 	if publisher == nil {
 		publisher = realtimePublisher{hub: h.deps.Realtime, logger: deps.Logger}
 	}
+	h.runtimes.OnGenerationReplaced = deps.OnRuntimeGenerationReplaced
+	h.agents.OnAgentArchived = slices.Clone(deps.OnAgentArchived)
+	h.runtimes.SetPublisher(publisher)
+	h.agents.SetPublisher(publisher)
 	h.statuses.SetPublisher(publisher)
 	h.workflows.SetPublisher(publisher)
 	h.projects.SetPublisher(publisher)
@@ -162,6 +177,10 @@ func (h *Handler) Routes() http.Handler {
 			}))
 			scoped.Get("/api/workspace", h.getWorkspace)
 			scoped.Get("/api/members", h.listMembers)
+			scoped.Get("/api/runtimes", h.listRuntimes)
+			scoped.With(middleware.RequirePAT).Post("/api/daemon/register", h.registerRuntimes)
+			scoped.Get("/api/agents", h.listAgents)
+			scoped.Get("/api/agents/{id}", h.getAgent)
 			scoped.Get("/api/pins", h.listPins)
 			scoped.Post("/api/pins", h.createPin)
 			scoped.Delete("/api/pins/{item_type}/{item_id}", h.deletePin)
@@ -196,6 +215,10 @@ func (h *Handler) Routes() http.Handler {
 			scoped.Patch("/api/comments/{id}", h.editComment)
 			scoped.Delete("/api/comments/{id}", h.deleteComment)
 			writes := scoped.With(requireWorkspaceAdmin)
+			writes.Post("/api/agents", h.createAgent)
+			writes.Patch("/api/agents/{id}", h.updateAgent)
+			writes.Post("/api/agents/{id}/archive", h.archiveAgent)
+			writes.Post("/api/agents/{id}/restore", h.restoreAgent)
 			writes.Post("/api/workflows", h.createWorkflow)
 			writes.Put("/api/workflows/{id}", h.updateWorkflow)
 			writes.Delete("/api/workflows/{id}", h.deleteWorkflow)

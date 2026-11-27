@@ -56,11 +56,13 @@ Baton 的概念、行为和技术路线对齐 Multica。本机有一份它的代
 
 ## 锁的顺序
 
-- 同一个事务内按以下顺序获取行锁：先锁 `workspaces` 行，再按键升序锁 `issue_statuses` 行，接着锁 `workflows` 行、`projects` 行，再按 ID 升序锁 `issues` 行，锁 `comments` 行（同一讨论串先锁顶层评论，再按 ID 升序锁回复），再按 ID 升序锁 `attachments` 行。
+- 同一个事务内按以下顺序获取行锁：`workspaces (1)` → `issue_statuses (2, key asc)` → `workflows (3)` → `projects (4)` → `issues (5, id asc)` → `comments (6, root, replies id asc)` → `attachments (7, id asc)` → `runtimes (8, id asc)` → `agents (9, id asc)` → `skills (10a, id asc)` → `mcp_servers (10b, id asc)` → `runs (11, id asc)`。
 - 需要锁后面一类行的代码，不得在取得该锁后再锁前面一类行。新增路径确实需要采用不同顺序时，必须同时加测试，强制复现相关事务的交错执行。
 - 更改任务的状态、所属项目或父任务（`parent_id`）、更改项目选用的工作流、更改工作流的步骤，以及每次创建任务，都先锁 `workspaces` 行。只编辑任务普通字段时，先锁该任务行。替换或直接删除描述附件时，再锁相关附件行，无需锁工作区。创建任务可以不锁它引用的父任务行或项目行，因为删除任务和删除项目都先锁工作区行。任何新增的任务删除、项目删除或重设父任务路径都必须先锁工作区行。
+- 校验新增或变更的任务负责人和工作流交接人时，完成所有前序锁（含 `bindAttachments` 取得的 `attachments (7)` 锁）后，才按 ID 升序取得 `agents (9)` 的 `FOR SHARE` 锁。
+- 任务删除钩子按 `comments (6) → attachments (7) → runs (11) → pins` 执行。删除时在事务内收集待取消的运行 ID，提交后通知执行端。
 - 删除事务内运行的 `OnIssueDeleted`、`OnProjectDeleted` 钩子只能在同一个事务内执行数据库操作。评论事务内运行的 `CommentHooks.BindAttachments`、`CommentHooks.OnDeleted` 钩子也只能在同一个事务内执行数据库操作。
-- 写入置顶时先锁定请求者在该工作区的成员行（`members`）；创建置顶时，在写入 `pins` 前再用 `FOR SHARE` 锁定唯一一行目标（任务或项目）；已经锁定工作区、状态、工作流、项目、任务、评论或附件行的代码路径，不得再锁定 `members` 行。最后才锁定 `pins` 行。删除钩子移除置顶时不锁定 `members` 行。
+- 写入置顶时先锁定请求者在该工作区的成员行（`members`）；创建置顶时，在写入 `pins` 前再用 `FOR SHARE` 锁定唯一一行目标（任务或项目）；已经取得顺序 1–11 中任何行锁的代码路径，不得再锁定 `members` 行。最后才锁定 `pins` 行。删除钩子移除置顶时不锁定 `members` 行。
 
 ## 服务端和执行端
 
@@ -69,6 +71,7 @@ Baton 的概念、行为和技术路线对齐 Multica。本机有一份它的代
 - 运行令牌只放进子进程的环境变量，不写进提示词、日志、仓库文件或持久配置。
 - 执行端写进工作目录的东西（技能、配置）跑完后只清理自己创建的文件，不覆盖也不删除仓库里原有的同名内容。
 - 本机 CLI 的配置（MCP 服务的命令、地址、密钥）在执行端合并，不上传。
+- 单机和自托管部署信任数据库的静态存储。智能体环境变量值保存在数据库中，公开接口只返回排序后的键名。
 - 平台不做沙箱。不要加"权限档位"之类看起来像安全边界、实际挡不住的东西。
 
 ## 前端状态

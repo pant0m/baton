@@ -19,7 +19,7 @@ func TestIssueDeleteHookRollsBack(t *testing.T) {
 	actor := service.Actor{Type: "member", ID: f.owner}
 	hookFailure := errors.New("hook failed")
 	var parentID uuid.UUID
-	s := service.NewIssueService(f.pool, q, statusClock, f.statuses, []service.IssueDeletedHook{
+	s := service.NewIssueService(f.pool, q, statusClock, f.statuses, &service.IssueDeleteHooks{Runs: []service.IssueDeletedHook{
 		func(ctx context.Context, tx pgx.Tx, ws, id uuid.UUID) error {
 			if ws != f.ws || id != parentID {
 				t.Errorf("hook workspace = %s, issue = %s", ws, id)
@@ -27,7 +27,7 @@ func TestIssueDeleteHookRollsBack(t *testing.T) {
 			return q.WithTx(tx).DeleteIssue(ctx, db.DeleteIssueParams{WorkspaceID: ws, ID: id})
 		},
 		func(context.Context, pgx.Tx, uuid.UUID, uuid.UUID) error { return hookFailure },
-	})
+	}})
 	parent, err := s.Create(t.Context(), f.ws, actor, service.IssueInput{Title: new("Parent")})
 	if err != nil {
 		t.Fatal(err)

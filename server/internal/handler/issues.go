@@ -403,7 +403,7 @@ func (h *Handler) writeIssueError(w http.ResponseWriter, action string, err erro
 	case errors.Is(err, service.ErrIssueDeleteForbidden):
 		writeError(w, http.StatusForbidden, "forbidden", err.Error())
 	case errors.Is(err, service.ErrNotSupportedYet):
-		writeError(w, http.StatusBadRequest, "not_supported_yet", "agent and squad issue assignees are not supported yet")
+		writeError(w, http.StatusBadRequest, "not_supported_yet", "squad issue assignees are not supported yet")
 	case errors.Is(err, service.ErrStatusNotInWorkflow):
 		writeError(w, http.StatusConflict, "status_not_in_workflow", err.Error())
 	case errors.Is(err, service.ErrStaleNeighbours):

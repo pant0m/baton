@@ -23,6 +23,24 @@ type AccessToken struct {
 	CreatedAt   time.Time          `json:"created_at"`
 }
 
+type Agent struct {
+	ID             uuid.UUID          `json:"id"`
+	WorkspaceID    uuid.UUID          `json:"workspace_id"`
+	RuntimeID      pgtype.UUID        `json:"runtime_id"`
+	Name           string             `json:"name"`
+	Description    string             `json:"description"`
+	Instructions   string             `json:"instructions"`
+	Model          string             `json:"model"`
+	ThinkingLevel  string             `json:"thinking_level"`
+	EnvVars        []byte             `json:"env_vars"`
+	CustomArgs     []byte             `json:"custom_args"`
+	MaxConcurrency int32              `json:"max_concurrency"`
+	ArchivedAt     pgtype.Timestamptz `json:"archived_at"`
+	CreatedBy      uuid.UUID          `json:"created_by"`
+	CreatedAt      time.Time          `json:"created_at"`
+	UpdatedAt      time.Time          `json:"updated_at"`
+}
+
 type Attachment struct {
 	ID           uuid.UUID          `json:"id"`
 	WorkspaceID  uuid.UUID          `json:"workspace_id"`
@@ -158,6 +176,23 @@ type ProjectResource struct {
 	CreatedBy   uuid.UUID `json:"created_by"`
 	CreatedAt   time.Time `json:"created_at"`
 	UpdatedAt   time.Time `json:"updated_at"`
+}
+
+type Runtime struct {
+	ID               uuid.UUID `json:"id"`
+	WorkspaceID      uuid.UUID `json:"workspace_id"`
+	OwnerUserID      uuid.UUID `json:"owner_user_id"`
+	MachineID        string    `json:"machine_id"`
+	MachineName      string    `json:"machine_name"`
+	CliKind          string    `json:"cli_kind"`
+	CliVersion       string    `json:"cli_version"`
+	MaxConcurrency   int32     `json:"max_concurrency"`
+	DaemonSecretHash string    `json:"daemon_secret_hash"`
+	BootID           uuid.UUID `json:"boot_id"`
+	Generation       int64     `json:"generation"`
+	LastHeartbeatAt  time.Time `json:"last_heartbeat_at"`
+	CreatedAt        time.Time `json:"created_at"`
+	UpdatedAt        time.Time `json:"updated_at"`
 }
 
 type User struct {

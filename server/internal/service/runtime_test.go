@@ -1,0 +1,126 @@
+package service_test
+
+import (
+	"context"
+	"crypto/sha256"
+	"errors"
+	"fmt"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+
+	"baton/server/internal/service"
+	db "baton/server/pkg/db/generated"
+)
+
+func runtimeInput() service.RegisterRuntimesInput {
+	return service.RegisterRuntimesInput{
+		MachineID: "laptop:one", MachineName: " Laptop ", BootID: uuid.New(),
+		DaemonSecret: "test-daemon-secret",
+		Runtimes:     []service.RegisterRuntimeInput{{CLIKind: "test-cli", CLIVersion: "1"}},
+	}
+}
+
+func TestRuntimeRegistrationFencesStaleBoots(t *testing.T) {
+	f := newWorkflowFixture(t)
+	q := db.New(f.pool)
+	now := statusNow
+	s := service.NewRuntimeService(f.pool, q, func() time.Time { return now })
+	in := runtimeInput()
+	register := func(in service.RegisterRuntimesInput) service.Runtime {
+		t.Helper()
+		out, err := s.Register(t.Context(), f.ws, f.owner, in)
+		if err != nil || len(out.Runtimes) != 1 {
+			t.Fatalf("register = %+v, %v", out, err)
+		}
+		return out.Runtimes[0]
+	}
+	first := register(in)
+	if first.Generation != 1 || !first.Online || first.MaxConcurrency != 20 || first.MachineName != "Laptop" || first.BootID != in.BootID {
+		t.Fatalf("first runtime = %+v", first)
+	}
+	stored, err := q.ListRuntimes(t.Context(), f.ws)
+	if err != nil || len(stored) != 1 || stored[0].DaemonSecretHash != fmt.Sprintf("%x", sha256.Sum256([]byte(in.DaemonSecret))) {
+		t.Fatal("stored runtime should have a SHA-256 hash")
+	}
+	for _, tc := range []struct {
+		owner  uuid.UUID
+		secret string
+	}{
+		{uuid.New(), in.DaemonSecret}, {f.owner, "different-daemon-secret"},
+	} {
+		request := in
+		request.DaemonSecret = tc.secret
+		// Changing the requested kind must not bypass existing machine ownership.
+		request.Runtimes = []service.RegisterRuntimeInput{{CLIKind: "other-cli"}}
+		if _, err := s.Register(t.Context(), f.ws, tc.owner, request); !errors.Is(err, service.ErrRuntimeForbidden) {
+			t.Fatalf("wrong credentials = %v", err)
+		}
+	}
+
+	var calls int
+	s.OnGenerationReplaced = func(ctx context.Context, ws, id uuid.UUID, generation int64) {
+		calls++
+		rows, err := s.List(ctx, ws)
+		if err != nil || len(rows) != 1 || rows[0].ID != id || rows[0].Generation != generation || generation != 2 {
+			t.Fatalf("generation hook could not read committed runtime: %+v, %v", rows, err)
+		}
+	}
+	now = now.Add(time.Second)
+	repeat := register(in)
+	if repeat.ID != first.ID || repeat.Generation != 1 || !repeat.LastHeartbeatAt.Equal(now) || calls != 0 {
+		t.Fatalf("same boot registration = %+v, hook calls %d", repeat, calls)
+	}
+	originalBoot := in.BootID
+	in.BootID = uuid.New()
+	in.ExpectedGeneration = &first.Generation
+	replacement := register(in)
+	if replacement.ID != first.ID || replacement.Generation != 2 || calls != 1 {
+		t.Fatalf("replacement = %+v, hook calls %d", replacement, calls)
+	}
+	if repeat := register(in); repeat.Generation != 2 || calls != 1 {
+		t.Fatalf("retry with old expectation = %+v, hook calls %d", repeat, calls)
+	}
+	in.BootID = originalBoot
+	in.Runtimes = append([]service.RegisterRuntimeInput{{CLIKind: "new-kind"}}, in.Runtimes...)
+	if _, err := s.Register(t.Context(), f.ws, f.owner, in); !errors.Is(err, service.ErrStaleGeneration) {
+		t.Fatalf("delayed registration = %v", err)
+	}
+
+	now = now.Add(time.Minute)
+	rows, err := s.List(t.Context(), f.ws)
+	if err != nil || len(rows) != 1 || rows[0].BootID != replacement.BootID || !rows[0].Online || calls != 1 {
+		t.Fatalf("runtime at online boundary = %+v, %v, hook calls %d", rows, err, calls)
+	}
+	now = now.Add(time.Nanosecond)
+	rows, err = s.List(t.Context(), f.ws)
+	if err != nil || len(rows) != 1 || rows[0].Online {
+		t.Fatalf("runtime after online boundary = %+v, %v", rows, err)
+	}
+}
+
+func TestRuntimeConcurrentFirstRegistrationBindsWholeMachine(t *testing.T) {
+	f := newWorkflowFixture(t)
+	s := service.NewRuntimeService(f.pool, db.New(f.pool), statusClock)
+	start := make(chan struct{})
+	results := make(chan error, 2)
+	for _, kind := range []string{"first-cli", "second-cli"} {
+		in := runtimeInput()
+		in.Runtimes[0].CLIKind = kind
+		owner := uuid.New()
+		go func() {
+			<-start
+			_, err := s.Register(t.Context(), f.ws, owner, in)
+			results <- err
+		}()
+	}
+	close(start)
+	first, second := <-results, <-results
+	if first != nil {
+		first, second = second, first
+	}
+	if first != nil || !errors.Is(second, service.ErrRuntimeForbidden) {
+		t.Fatalf("concurrent registrations = %v, %v", first, second)
+	}
+}

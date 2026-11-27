@@ -57,6 +57,12 @@ type IssueInput struct {
 // IssueDeletedHook runs inside the delete transaction after locking the issue and its children.
 type IssueDeletedHook func(ctx context.Context, tx pgx.Tx, workspaceID, issueID uuid.UUID) error
 
+type IssueDeleteHooks struct {
+	Attachments IssueDeletedHook
+	Runs        []IssueDeletedHook
+	Pins        IssueDeletedHook
+}
+
 type IssueService struct {
 	eventSource
 	pool           *pgxpool.Pool
@@ -66,9 +72,18 @@ type IssueService struct {
 	onIssueDeleted []IssueDeletedHook
 }
 
-func NewIssueService(pool *pgxpool.Pool, queries *db.Queries, now func() time.Time, statuses *StatusService, onIssueDeleted []IssueDeletedHook) *IssueService {
+func NewIssueService(pool *pgxpool.Pool, queries *db.Queries, now func() time.Time, statuses *StatusService, hooks *IssueDeleteHooks) *IssueService {
 	s := &IssueService{pool: pool, queries: queries, now: now, statuses: statuses}
-	s.onIssueDeleted = append([]IssueDeletedHook{s.deleteActivities, s.deleteComments}, onIssueDeleted...)
+	s.onIssueDeleted = []IssueDeletedHook{s.deleteActivities, s.deleteComments}
+	if hooks != nil {
+		if hooks.Attachments != nil {
+			s.onIssueDeleted = append(s.onIssueDeleted, hooks.Attachments)
+		}
+		s.onIssueDeleted = append(s.onIssueDeleted, hooks.Runs...)
+		if hooks.Pins != nil {
+			s.onIssueDeleted = append(s.onIssueDeleted, hooks.Pins)
+		}
+	}
 	return s
 }
 
@@ -170,9 +185,6 @@ func (s *IssueService) Create(ctx context.Context, wsID uuid.UUID, actor Actor, 
 		if !ok {
 			return ErrStatusNotInWorkflow
 		}
-		if err := validateIssueAssignee(ctx, q, wsID, in.Assignee); err != nil {
-			return err
-		}
 		if _, err := s.applyHandoff(ctx, q, &row, step, HandoffInput{Creating: true, SetsAssignee: in.SetAssignee}); err != nil {
 			return err
 		}
@@ -188,6 +200,9 @@ func (s *IssueService) Create(ctx context.Context, wsID uuid.UUID, actor Actor, 
 		})
 		if err != nil {
 			return fmt.Errorf("create issue: %w", err)
+		}
+		if err := validateIssueAssignee(ctx, q, wsID, in.Assignee); err != nil {
+			return err
 		}
 		if err := RecordIssueActivities(ctx, q, actor, nil, created, IssueActivityContext{}); err != nil {
 			return err
@@ -262,8 +277,10 @@ func (s *IssueService) Update(ctx context.Context, wsID uuid.UUID, ref string, i
 			(in.DescriptionAttachmentIDs != nil || (in.Title != nil && *in.Title != row.Title) || (in.Description != nil && *in.Description != row.Description)) {
 			return ErrStaleRevision{Title: row.Title, Description: row.Description, Revision: row.Revision}
 		}
-		if err := validateIssueAssignee(ctx, q, wsID, in.Assignee); err != nil {
-			return err
+		if in.Assignee != nil && in.Assignee.Type == "member" {
+			if err := validateIssueAssignee(ctx, q, wsID, in.Assignee); err != nil {
+				return err
+			}
 		}
 		changed := lockWorkspace && target != row.StatusKey
 		if in.Position != nil && !changed {
@@ -294,6 +311,12 @@ func (s *IssueService) Update(ctx context.Context, wsID uuid.UUID, ref string, i
 		if in.DescriptionAttachmentIDs != nil {
 			attachmentsChanged, err = bindAttachments(ctx, q, wsID, row.ID, pgtype.UUID{}, actor, in.DescriptionAttachmentIDs, updatedAt)
 			if err != nil {
+				return err
+			}
+		}
+		if in.Assignee != nil && in.Assignee.Type == "agent" &&
+			(row.AssigneeType != before.AssigneeType || row.AssigneeID != before.AssigneeID) {
+			if err := validateIssueAssignee(ctx, q, wsID, in.Assignee); err != nil {
 				return err
 			}
 		}
@@ -496,11 +519,11 @@ func validateIssueInput(in *IssueInput) error {
 	if in.Assignee != nil {
 		in.SetAssignee = true
 		switch in.Assignee.Type {
-		case "agent", "squad":
+		case "squad":
 			return ErrNotSupportedYet
-		case "member":
+		case "member", "agent":
 		default:
-			return ErrValidation{Field: "assignee", Message: "assignee type must be member"}
+			return ErrValidation{Field: "assignee", Message: "assignee type must be member or agent"}
 		}
 	}
 	return nil
