@@ -25,7 +25,7 @@ var (
 	ErrWorkflowNotFound = errors.New("workflow not found")
 	ErrDefaultWorkflow  = errors.New("default workflow name and steps are fixed and it cannot be deleted")
 	ErrWorkflowInUse    = errors.New("workflow is in use by a project")
-	ErrNotSupportedYet  = errors.New("agent and squad handlers are not supported yet")
+	ErrNotSupportedYet  = errors.New("squad handlers are not supported yet")
 )
 
 type StepUsage struct {

@@ -121,12 +121,17 @@ func TestDaemonRegistrationRequiresPATAndOmitsSecret(t *testing.T) {
 
 	resp, body = send(input)
 	row := checkRuntime(resp, body, 1)
-	resp, body = send(register(uuid.New(), new(int64(1))))
+	currentBoot := uuid.New()
+	resp, body = send(register(currentBoot, new(int64(1))))
 	checkRuntime(resp, body, 2)
+	resp, body = send(input)
+	assertStatusError(t, resp, body, 409, "stale_generation", "")
 	resp, body = send(register(firstBoot, new(int64(1))))
 	assertStatusError(t, resp, body, 409, "stale_generation", "")
 	resp, body = workspaceResourceRequest(t, member.client, f.server, f.ws, "", "GET", "/api/runtimes", "")
-	checkRuntime(resp, body, 2)
+	if got := checkRuntime(resp, body, 2); got.BootID != currentBoot {
+		t.Fatalf("current boot = %s, want %s", got.BootID, currentBoot)
+	}
 
 	agentID := createAgent(t, f, fmt.Sprintf(`{"name":"Agent","runtime_id":"%s"}`, row.ID))
 	resp, body = agentRequest(t, f, "GET", "/"+agentID, "")

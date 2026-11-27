@@ -225,6 +225,9 @@ func TestWorkflowUnsupportedHandlerIs400(t *testing.T) {
 	input := `{"name":"QA","steps":[{"status_key":"todo","handler":{"type":"squad"}},{"status_key":"done"},{"status_key":"cancelled"}]}`
 	resp, body := workflowRequest(t, client, server, wsID, csrf, http.MethodPost, "", input)
 	assertStatusError(t, resp, body, http.StatusBadRequest, "not_supported_yet", "")
+	if !strings.Contains(body, `"message":"squad handlers are not supported yet"`) {
+		t.Fatalf("squad error = %s", body)
+	}
 }
 
 func TestWorkflowAcceptsLongInstructions(t *testing.T) {

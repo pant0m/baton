@@ -15,9 +15,9 @@ import (
 const createRuntime = `-- name: CreateRuntime :one
 INSERT INTO runtimes (
     workspace_id, owner_user_id, machine_id, machine_name, cli_kind,
-    cli_version, max_concurrency, daemon_secret_hash, boot_id, last_heartbeat_at,
+    cli_version, max_concurrency, daemon_secret_hash, boot_id, generation, last_heartbeat_at,
     created_at, updated_at
-) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10, $10)
+) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $11, $11)
 RETURNING id, workspace_id, owner_user_id, machine_id, machine_name, cli_kind, cli_version, max_concurrency, daemon_secret_hash, boot_id, generation, last_heartbeat_at, created_at, updated_at
 `
 
@@ -31,6 +31,7 @@ type CreateRuntimeParams struct {
 	MaxConcurrency   int32     `json:"max_concurrency"`
 	DaemonSecretHash string    `json:"daemon_secret_hash"`
 	BootID           uuid.UUID `json:"boot_id"`
+	Generation       int64     `json:"generation"`
 	LastHeartbeatAt  time.Time `json:"last_heartbeat_at"`
 }
 
@@ -45,6 +46,7 @@ func (q *Queries) CreateRuntime(ctx context.Context, arg CreateRuntimeParams) (R
 		arg.MaxConcurrency,
 		arg.DaemonSecretHash,
 		arg.BootID,
+		arg.Generation,
 		arg.LastHeartbeatAt,
 	)
 	var i Runtime

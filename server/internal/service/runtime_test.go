@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 
 	"baton/server/internal/service"
+	"baton/server/internal/testutil"
 	db "baton/server/pkg/db/generated"
 )
 
@@ -67,12 +68,14 @@ func TestRuntimeRegistrationFencesStaleBoots(t *testing.T) {
 			t.Fatalf("generation hook could not read committed runtime: %+v, %v", rows, err)
 		}
 	}
+	publisher := &testutil.RecordingPublisher{}
+	s.SetPublisher(publisher)
 	now = now.Add(time.Second)
 	repeat := register(in)
 	if repeat.ID != first.ID || repeat.Generation != 1 || !repeat.LastHeartbeatAt.Equal(now) || calls != 0 {
 		t.Fatalf("same boot registration = %+v, hook calls %d", repeat, calls)
 	}
-	originalBoot := in.BootID
+	original := in
 	in.BootID = uuid.New()
 	in.ExpectedGeneration = &first.Generation
 	replacement := register(in)
@@ -82,10 +85,18 @@ func TestRuntimeRegistrationFencesStaleBoots(t *testing.T) {
 	if repeat := register(in); repeat.Generation != 2 || calls != 1 {
 		t.Fatalf("retry with old expectation = %+v, hook calls %d", repeat, calls)
 	}
-	in.BootID = originalBoot
+	publisher.Drain()
+	if _, err := s.Register(t.Context(), f.ws, f.owner, original); !errors.Is(err, service.ErrStaleGeneration) {
+		t.Fatalf("delayed first registration = %v", err)
+	}
+	in.BootID = original.BootID
 	in.Runtimes = append([]service.RegisterRuntimeInput{{CLIKind: "new-kind"}}, in.Runtimes...)
 	if _, err := s.Register(t.Context(), f.ws, f.owner, in); !errors.Is(err, service.ErrStaleGeneration) {
 		t.Fatalf("delayed registration = %v", err)
+	}
+
+	if events := publisher.Drain(); len(events) != 0 {
+		t.Fatalf("rejected registrations published %d events", len(events))
 	}
 
 	now = now.Add(time.Minute)
@@ -123,4 +134,46 @@ func TestRuntimeConcurrentFirstRegistrationBindsWholeMachine(t *testing.T) {
 	if first != nil || !errors.Is(second, service.ErrRuntimeForbidden) {
 		t.Fatalf("concurrent registrations = %v, %v", first, second)
 	}
+}
+
+func TestRuntimeRegistrationSharesMachineGeneration(t *testing.T) {
+	f := newWorkflowFixture(t)
+	s := service.NewRuntimeService(f.pool, db.New(f.pool), statusClock)
+	in := runtimeInput()
+	register := func(want int64) {
+		t.Helper()
+		out, err := s.Register(t.Context(), f.ws, f.owner, in)
+		if err != nil || len(out.Runtimes) != len(in.Runtimes) {
+			t.Fatalf("register = %+v, %v", out, err)
+		}
+		for _, row := range out.Runtimes {
+			if row.Generation != want || row.BootID != in.BootID {
+				t.Fatalf("runtime = %+v, want generation %d", row, want)
+			}
+		}
+	}
+
+	in.ExpectedGeneration = new(int64(1))
+	if _, err := s.Register(t.Context(), f.ws, f.owner, in); !errors.Is(err, service.ErrStaleGeneration) {
+		t.Fatalf("new machine with nonzero expectation = %v", err)
+	}
+	in.ExpectedGeneration = new(int64(0))
+	register(1)
+
+	in.BootID = uuid.New()
+	in.ExpectedGeneration = new(int64(1))
+	in.Runtimes = append(in.Runtimes, service.RegisterRuntimeInput{CLIKind: "second"})
+	register(2)
+
+	in.Runtimes = append(in.Runtimes, service.RegisterRuntimeInput{CLIKind: "third"})
+	register(2)
+
+	in.BootID = uuid.New()
+	in.ExpectedGeneration = new(int64(2))
+	allKinds := in.Runtimes
+	in.Runtimes = allKinds[:2]
+	register(3)
+	in.Runtimes = allKinds
+	in.ExpectedGeneration = nil
+	register(3)
 }

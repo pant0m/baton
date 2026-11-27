@@ -129,11 +129,31 @@ func (s *RuntimeService) Register(ctx context.Context, wsID, ownerUserID uuid.UU
 			return fmt.Errorf("lock machine runtimes: %w", err)
 		}
 		byKind := make(map[string]db.Runtime, len(rows))
+		var maxGen int64
 		for _, row := range rows {
 			if row.OwnerUserID != ownerUserID || subtle.ConstantTimeCompare([]byte(row.DaemonSecretHash), []byte(hash)) != 1 {
 				return ErrRuntimeForbidden
 			}
 			byKind[row.CliKind] = row
+			maxGen = max(maxGen, row.Generation)
+		}
+		generation := maxGen
+		if len(rows) == 0 {
+			if in.ExpectedGeneration != nil && *in.ExpectedGeneration != 0 {
+				return ErrStaleGeneration
+			}
+			generation = 1
+		} else {
+			// A kind omitted from a later registration can still carry an older boot.
+			for _, row := range rows {
+				if row.Generation == maxGen && row.BootID != in.BootID {
+					if in.ExpectedGeneration == nil || *in.ExpectedGeneration != maxGen {
+						return ErrStaleGeneration
+					}
+					generation++
+					break
+				}
+			}
 		}
 		now := s.now()
 		for _, entry := range in.Runtimes {
@@ -147,16 +167,9 @@ func (s *RuntimeService) Register(ctx context.Context, wsID, ownerUserID uuid.UU
 				row, err = q.CreateRuntime(ctx, db.CreateRuntimeParams{
 					WorkspaceID: wsID, OwnerUserID: ownerUserID, MachineID: in.MachineID, MachineName: name,
 					CliKind: entry.CLIKind, CliVersion: entry.CLIVersion, MaxConcurrency: concurrency,
-					DaemonSecretHash: hash, BootID: in.BootID, LastHeartbeatAt: now,
+					DaemonSecretHash: hash, BootID: in.BootID, Generation: generation, LastHeartbeatAt: now,
 				})
 			} else {
-				generation := before.Generation
-				if before.BootID != in.BootID {
-					if in.ExpectedGeneration != nil && *in.ExpectedGeneration != generation {
-						return ErrStaleGeneration
-					}
-					generation++
-				}
 				row, err = q.UpdateRuntimeRegistration(ctx, db.UpdateRuntimeRegistrationParams{
 					WorkspaceID: wsID, ID: before.ID, MachineName: name, CliVersion: entry.CLIVersion,
 					MaxConcurrency: concurrency, BootID: in.BootID, Generation: generation, LastHeartbeatAt: now,
