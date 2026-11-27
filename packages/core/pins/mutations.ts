@@ -10,6 +10,11 @@ export function useCreatePinMutation(api: ApiClient, wsId: string) {
   return useMutation({
     mutationFn: (input: CreatePinInput) => api.createPin(input),
     onSuccess: () => client.invalidateQueries({ queryKey: workKeys.pins(wsId), exact: true }),
+    onError: error => {
+      if (error instanceof ApiError && error.code === "already_pinned") {
+        void client.invalidateQueries({ queryKey: workKeys.pins(wsId), exact: true });
+      }
+    },
   });
 }
 

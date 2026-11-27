@@ -123,6 +123,18 @@ test.each(["create", "delete"] as const)("%s pin affects only this workspace's p
   expectInvalidations(pins());
 });
 
+test("already_pinned invalidates the workspace's pins once and preserves the create error", async () => {
+  seed();
+  const invalidate = vi.spyOn(client, "invalidateQueries");
+  const { api, fetch } = apiWithFetch();
+  fetch.mockResolvedValueOnce(Response.json({ error: { code: "already_pinned", message: "Already pinned" } }, { status: 409 }));
+
+  await expect(useCreatePinMutation(api, ws).mutateAsync({ itemType: "issue", itemId: issueId }))
+    .rejects.toMatchObject({ status: 409, code: "already_pinned" });
+  expect(invalidate).toHaveBeenCalledExactlyOnceWith({ queryKey: pins(), exact: true });
+  expectInvalidations(pins());
+});
+
 test.each(["success", "changed set", "network"] as const)("pin reorder shows the requested order and settles on %s", async outcome => {
   seed();
   const { api, fetch } = apiWithFetch();

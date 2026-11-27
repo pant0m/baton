@@ -43,9 +43,7 @@ function IssueActions({ issue, onDeleting, onDeleted }: {
           createPin.reset();
           deletePin.reset();
           const mutation = pinned ? deletePin : createPin;
-          mutation.mutate({ itemType: "issue", itemId: issue.id }, { onError: cause => {
-            if (cause instanceof ApiError && cause.code === "already_pinned") void pins.refetch();
-          } });
+          mutation.mutate({ itemType: "issue", itemId: issue.id });
         }}>{t(pinned ? "issueUnpin" : "issuePin")}</Button>
       {canDelete && <Button variant="ghost" onClick={() => {
         remove.reset();

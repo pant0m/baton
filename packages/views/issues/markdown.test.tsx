@@ -56,6 +56,33 @@ test("renders parsed mentions using current names and safe internal issue links"
   expect(screen.getByText(/@Literal/).tagName).toBe("CODE");
 });
 
+test("mention labels with nested images or unescaped delimiters render as plain text", () => {
+  const { container } = setup(<Markdown slug="acme" members={[member]} source={[
+    `[![Avatar](https://example.com/a.png)](mention://member/${id})`,
+    `[**![Icon](https://example.com/a.png)**](mention://issue/${id})`,
+    "[`Closing ] bracket`](mention://issue/" + id + ")",
+    "[`Image ![ opener`](mention://member/" + id + ")",
+  ].join("\n\n")} />);
+  for (const label of ["Avatar", "Icon", "Closing ] bracket", "Image ![ opener"]) {
+    expect(screen.getByText(label).tagName).toBe("SPAN");
+  }
+  expect(container.querySelectorAll("a, img, .bg-info-surface, .bg-canvas, .border-divider")).toHaveLength(0);
+});
+
+test.each(["issue", "member"] as const)("a leading BOM preserves a valid %s mention", kind => {
+  setup(<Markdown slug="acme" members={[member]} source={`\uFEFF[Label](mention://${kind}/${id})`} />);
+  if (kind === "issue") {
+    expect(screen.getByRole("link", { name: "Label" }).getAttribute("href")).toBe(`/acme/issues/${id}`);
+  } else {
+    expect(screen.getByText("@Current name").classList.contains("bg-info-surface")).toBe(true);
+  }
+});
+
+test("escaped delimiters are allowed inside mention labels", () => {
+  setup(<Markdown slug="acme" members={[]} source={`[Closing \\] bracket and \\!\\[image](mention://issue/${id})`} />);
+  expect(screen.getByRole("link", { name: "Closing ] bracket and ![image" })).toBeTruthy();
+});
+
 test("only fetches exact attachment images and preserves GFM and code", () => {
   const source = [
     `![own](${own}?download=1)`, "![foreign](https://other.test/a.png)",

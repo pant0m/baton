@@ -31,6 +31,10 @@ function plainText(node: MarkdownElement["children"][number]): string {
   return node.children.map(plainText).join("");
 }
 
+function containsImage(node: MarkdownElement["children"][number]): boolean {
+  return node.type === "element" && (node.tagName === "img" || node.children.some(containsImage));
+}
+
 function restrictMentionLinks(parent: { children: MarkdownElement["children"] }, source: string) {
   parent.children = parent.children.map(child => {
     if (child.type !== "element") return child;
@@ -40,9 +44,13 @@ function restrictMentionLinks(parent: { children: MarkdownElement["children"] },
       const end = child.position?.end.offset;
       const raw = start === undefined || end === undefined ? "" : source.slice(start, end);
       const kind = href.match(mention)?.[1];
+      const suffix = `](${href})`;
+      const label = raw.slice(1, -suffix.length);
+      // A delimiter is unescaped after an even number of backslashes, including zero.
+      const invalidLabel = /(?<!\\)(?:\\\\)*(?:\]|!\[)/.test(label) || child.children.some(containsImage);
       // The parsed URL alone loses the distinction between inline links and other Markdown forms.
       if ((kind !== "member" && kind !== "issue") || !raw.startsWith("[") ||
-          !raw.endsWith(`](${href})`) || /[\r\n]/.test(raw)) {
+          !raw.endsWith(suffix) || /[\r\n]/.test(raw) || invalidLabel) {
         return { type: "element", tagName: "span", properties: {}, children: [{ type: "text", value: plainText(child) }] };
       }
     }
@@ -82,6 +90,7 @@ export function Markdown({ source, slug, members, membersReady = true, membersTr
   membersTruncated?: boolean;
   apiBase?: string;
 }) {
+  const normalized = source.replace(/^\uFEFF/, "");
   const components: Components = {
     h1: ({ children }) => <h3 className="text-heading font-semibold">{children}</h3>,
     h2: ({ children }) => <h4 className="font-semibold">{children}</h4>,
@@ -120,11 +129,11 @@ export function Markdown({ source, slug, members, membersReady = true, membersTr
     [&_blockquote]:ps-3 [&_li]:ms-5 [&_ol]:list-decimal [&_p+p]:mt-2 [&_pre]:my-2 [&_pre]:overflow-x-auto
     [&_pre]:rounded-control [&_pre]:bg-canvas [&_pre]:p-3 [&_table]:my-2 [&_td]:border [&_td]:border-divider [&_td]:p-2
     [&_th]:border [&_th]:border-divider [&_th]:p-2 [&_ul]:list-disc">
-    <ReactMarkdown skipHtml disallowedElements={["sup", "section"]} remarkPlugins={[remarkGfm, () => (tree: MarkdownNode) => literalFootnotes(tree, source)]} rehypePlugins={[
-      () => (tree: { children: MarkdownElement["children"] }) => restrictMentionLinks(tree, source),
+    <ReactMarkdown skipHtml disallowedElements={["sup", "section"]} remarkPlugins={[remarkGfm, () => (tree: MarkdownNode) => literalFootnotes(tree, normalized)]} rehypePlugins={[
+      () => (tree: { children: MarkdownElement["children"] }) => restrictMentionLinks(tree, normalized),
       [rehypeSanitize, schema],
     ]}
       urlTransform={(url, key) =>
-        external.test(url) || attachment.test(url) || (key === "href" && mention.test(url)) ? url : undefined} components={components}>{source}</ReactMarkdown>
+        external.test(url) || attachment.test(url) || (key === "href" && mention.test(url)) ? url : undefined} components={components}>{normalized}</ReactMarkdown>
   </div>;
 }

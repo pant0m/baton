@@ -11,10 +11,11 @@ import { LoadFeedback } from "../settings/settings-controls";
 import { statusLabel } from "../status-label";
 import { actorLabel } from "./issue-display";
 
-export function SubIssues({ issue, statuses, members }: {
+export function SubIssues({ issue, statuses, members, membersTruncated }: {
   issue: IssueDetail;
   statuses: readonly Status[];
   members: readonly Member[];
+  membersTruncated?: boolean;
 }) {
   const api = useApi();
   const { id, slug } = useWorkspace();
@@ -47,7 +48,7 @@ export function SubIssues({ issue, statuses, members }: {
           <span className="wrap-anywhere">{child.title}</span>
         </NavigationLink>
         <span className="text-caption text-muted">
-          {statusLabel(statuses.find(status => status.key === child.statusKey) ?? child.statusKey)} · {actorLabel(child.assignee, members)}
+          {statusLabel(statuses.find(status => status.key === child.statusKey) ?? child.statusKey)} · {actorLabel(child.assignee, members, membersTruncated)}
         </span>
       </li>)}
     </ul> : <p className="text-muted">{t("issueChildrenEmpty")}</p>)}

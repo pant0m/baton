@@ -693,14 +693,22 @@ test("two comments with footnotes produce no duplicate IDs and user headings are
 });
 
 test.each([
-  { code: "pin_limit", message: t("errorPinLimit") },
-  { code: "already_pinned", message: t("errorAlreadyPinned") },
-])("pin error $code appears with a named action button", async ({ code, message }) => {
-  mount({ respond: ({ path, method }) => path === "/api/pins" && method === "POST" ? failure(code) : undefined });
+  { code: "pin_limit", message: t("errorPinLimit"), refreshes: 0 },
+  { code: "already_pinned", message: t("errorAlreadyPinned"), refreshes: 1 },
+])("pin error $code remains visible with $refreshes pins refreshes", async ({ code, message, refreshes }) => {
+  let reads = 0;
+  mount({ respond: ({ path, method }) => {
+    if (path !== "/api/pins") return;
+    if (method === "POST") return failure(code, 409);
+    reads++;
+    return Response.json({ pins: [] });
+  } });
   const pin = await getButton(t("issuePin"));
   await waitFor(() => expect((pin as HTMLButtonElement).disabled).toBe(false));
+  const initialReads = reads;
   fireEvent.click(pin);
-  expect(await screen.findByText(message)).toBeTruthy();
+  expect((await screen.findByText(message)).closest('[role="alert"]')).toBeTruthy();
+  expect(reads - initialReads).toBe(refreshes);
   expect(pin.getAttribute("aria-pressed")).toBeNull();
 });
 
@@ -735,6 +743,21 @@ test("unresolved parents show loading then a fallback with no raw IDs", async ()
   await waitFor(() => expect(field.placeholder).toBe(t("issueUnknownParent")));
   expect(await screen.findByText(text => text.includes(t("issueUnknownParent")) && text.includes(aliceName))).toBeTruthy();
   expect(screen.queryByDisplayValue(parentId)).toBeNull();
+});
+
+test.each([
+  { truncated: false, label: t("workflowFormerMember") },
+  { truncated: true, label: t("issueMemberUnavailable") },
+])("sub-issue assignee falls back to $label when members truncated is $truncated", async ({ truncated, label }) => {
+  mount({ respond: ({ path }) => {
+    if (path === "/api/members") {
+      return Response.json({ members: [] }, { headers: { "X-Baton-Truncated": String(truncated) } });
+    }
+    if (path === endpoint + "/children") return Response.json({ issues: [issue(13, "done", { assignee: actor })] });
+  } });
+  const children = within(await screen.findByRole("region", { name: t("issueChildren") }));
+  const row = within(await children.findByRole("listitem"));
+  expect(await row.findByText(text => text.endsWith(label))).toBeTruthy();
 });
 
 test("a truncated files panel shows a note and a truncated member list keeps names neutral", async () => {
