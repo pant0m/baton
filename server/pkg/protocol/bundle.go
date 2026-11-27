@@ -46,6 +46,9 @@ type ClaimRequest struct {
 	Generation int64     `json:"generation"`
 }
 
+// MaxClaimBundleBytes bounds the encoded JSON body of a successful claim.
+const MaxClaimBundleBytes = 64 << 20
+
 // RunExecutionBundle contains credentials and must be served with Cache-Control: no-store.
 type RunExecutionBundle struct {
 	Run                    RunDescriptor        `json:"run"`

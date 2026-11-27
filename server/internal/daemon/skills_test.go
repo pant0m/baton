@@ -97,6 +97,25 @@ func TestSkillsStagePrivatelyAndPreserveRepo(t *testing.T) {
 	}
 }
 
+func TestSkillStagingPreservesDistinctFloatAndIntegerKeys(t *testing.T) {
+	manager := SkillManager{DataDir: t.TempDir()}
+	const content = "---\nname: float-int-distinct\ndescription: Release notes\nmetadata: {!!float 10: a, 10: b}\n---\n"
+	paths, err := injectSkills(t, t.Context(), manager, uuid.New(), t.TempDir(), []protocol.SkillBundle{
+		{Name: "float-int-distinct", Content: content},
+	})
+	if err != nil || len(paths) != 1 {
+		t.Fatalf("staging: %v %v", paths, err)
+	}
+	doc, err := os.ReadFile(filepath.Join(paths[0], "SKILL.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(doc), "name: "+filepath.Base(paths[0])+"\n") ||
+		!strings.Contains(string(doc), "metadata: {!!float 10: a, 10: b}") {
+		t.Fatalf("staged skill lost its name or metadata: %s", doc)
+	}
+}
+
 type cancelWhenStaged struct {
 	context.Context
 	cancel              context.CancelFunc
@@ -154,6 +173,7 @@ func TestSkillDiscoveryRejectsSymlink(t *testing.T) {
 
 func TestLegacySkillRecoveryPreservesAndExcludesRoots(t *testing.T) {
 	work := t.TempDir()
+	otherWork := t.TempDir()
 	data := t.TempDir()
 	id := uuid.New()
 	content := "---\ndescription: Ambiguous legacy skill\n---\nEdited"
@@ -163,9 +183,14 @@ func TestLegacySkillRecoveryPreservesAndExcludesRoots(t *testing.T) {
 	for _, file := range files {
 		writeTestFile(t, filepath.Join(work, file), content)
 	}
+	writeTestFile(t, filepath.Join(otherWork, legacy, "SKILL.md"), "---\ndescription: Independently maintained\n---\nbody")
+	alias := filepath.Join(t.TempDir(), "checkout")
+	if err := os.Symlink(work, alias); err != nil {
+		t.Fatal(err)
+	}
 	writeTestFile(t, filepath.Join(work, skillBase, "legitimate", "SKILL.md"), "---\ndescription: Legitimate\n---\nbody")
 	if err := writeJSONAtomic(filepath.Join(data, "manifests", id.String()+".json"), skillManifest{
-		RunID: id, WorkDir: work, Dirs: []string{legacy, preWrite}, Files: files, OwnedRoots: []string{legacy},
+		RunID: id, WorkDir: alias, Dirs: []string{legacy, preWrite}, Files: files, OwnedRoots: []string{legacy},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -176,6 +201,10 @@ func TestLegacySkillRecoveryPreservesAndExcludesRoots(t *testing.T) {
 	paths, err := injectSkills(t, t.Context(), manager, uuid.New(), work, nil)
 	if err != nil || !slices.Equal(paths, []string{filepath.Join(work, skillBase, "legitimate")}) {
 		t.Fatalf("unbound run discovered legacy skills: %v %v", paths, err)
+	}
+	paths, err = injectSkills(t, t.Context(), manager, uuid.New(), otherWork, nil)
+	if err != nil || !slices.Equal(paths, []string{filepath.Join(otherWork, legacy)}) {
+		t.Fatalf("excluded an unrelated checkout's skill: %v %v", paths, err)
 	}
 	for _, file := range files {
 		if got, err := os.ReadFile(filepath.Join(work, file)); err != nil || string(got) != content {
@@ -218,7 +247,7 @@ func TestRepoSkillDiscoveryHonorsScopedIgnores(t *testing.T) {
 	base := filepath.Join(work, skillBase)
 	for file, content := range map[string]string{
 		".gitignore":             "# archived skills\n/archived/\n**/disabled*/\n",
-		".ignore":                "retired/\n*.md\n!top.md\n!other.md\n!SKILL.md\n",
+		".ignore":                "retired/\nretired-[0-9]/\nvariant-[a-z]/\nlegacy-[!a-z]/\nobsolete-[^a-z]/\n*.md\n!top.md\n!other.md\n!SKILL.md\n",
 		".fdignore":              "/OTHER.MD\n",
 		"nested/.ignore":         "/SKILL.md\n",
 		"nested/child/.fdignore": "/skip/\n",
@@ -228,14 +257,15 @@ func TestRepoSkillDiscoveryHonorsScopedIgnores(t *testing.T) {
 	for _, file := range []string{
 		"archived/SKILL.md", "retired/SKILL.md", "nested/retired/SKILL.md", "nested/SKILL.md",
 		"nested/child/skip/SKILL.md", "nested/child/keep/SKILL.md", "nested/disabled-one/SKILL.md",
-		"nested/archived/SKILL.md",
+		"nested/archived/SKILL.md", "retired-2/SKILL.md", "variant-x/SKILL.md", "legacy-_/SKILL.md", "obsolete-9/SKILL.md",
+		"retired-a/SKILL.md",
 		"top.md", "other.md",
 	} {
 		writeTestFile(t, filepath.Join(base, file), "---\ndescription: Repository skill\n---\nbody")
 	}
 	manager := SkillManager{DataDir: t.TempDir()}
 	paths, err := injectSkills(t, t.Context(), manager, uuid.New(), work, nil)
-	want := []string{filepath.Join(base, "nested/archived"), filepath.Join(base, "nested/child/keep"), filepath.Join(base, "top.md")}
+	want := []string{filepath.Join(base, "nested/child/keep"), filepath.Join(base, "retired-a"), filepath.Join(base, "top.md")}
 	if err != nil || !slices.Equal(paths, want) {
 		t.Fatalf("discovered %v, want %v: %v", paths, want, err)
 	}

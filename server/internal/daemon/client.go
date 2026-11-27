@@ -124,7 +124,7 @@ func (c *Client) do(ctx context.Context, method, route string, body, out any, st
 	if out != nil {
 		limit := int64(32 << 20)
 		if claim {
-			limit = 256 << 20
+			limit = protocol.MaxClaimBundleBytes
 		}
 		if err := json.NewDecoder(io.LimitReader(resp.Body, limit)).Decode(out); err != nil {
 			return resp.StatusCode, errors.New("invalid JSON from daemon API")

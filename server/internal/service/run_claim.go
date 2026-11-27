@@ -60,6 +60,10 @@ func (s *RunService) Claim(ctx context.Context, wsID, ownerUserID uuid.UUID, req
 		if errors.Is(err, errClaimEnded) {
 			return nil, nil
 		}
+		if err == nil {
+			bundle.RunToken, bundle.RunTokenExpiresAt = raw, expires
+			err = s.checkClaimBundleSize(bundle)
+		}
 		if err != nil {
 			// An undelivered claim needs compensation even if the request disconnected.
 			recovery, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
@@ -70,10 +74,24 @@ func (s *RunService) Claim(ctx context.Context, wsID, ownerUserID uuid.UUID, req
 			}
 			return nil, errors.Join(err, requeueErr)
 		}
-		bundle.RunToken, bundle.RunTokenExpiresAt = raw, expires
 		return bundle, nil
 	}
 	return nil, nil
+}
+
+func (s *RunService) checkClaimBundleSize(bundle *protocol.RunExecutionBundle) error {
+	limit := protocol.MaxClaimBundleBytes
+	if s.MaxClaimBundleBytes > 0 {
+		limit = min(limit, s.MaxClaimBundleBytes)
+	}
+	encoded, err := json.Marshal(bundle)
+	if err != nil {
+		return fmt.Errorf("encode claim bundle: %w", err)
+	}
+	if len(encoded) > limit {
+		return fmt.Errorf("claim bundle exceeds %d-byte limit (%d bytes)", limit, len(encoded))
+	}
+	return nil
 }
 
 func claimRunCandidate(ctx context.Context, q *db.Queries, wsID, owner uuid.UUID, req protocol.ClaimRequest, candidate db.ListClaimCandidatesRow, now func() time.Time) (db.Run, error) {

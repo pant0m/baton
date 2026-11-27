@@ -4,7 +4,9 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -331,6 +333,60 @@ func TestClaimSkipsLockedHigherPriorityRun(t *testing.T) {
 	}
 	if !bundle.RunTokenExpiresAt.Equal(statusClock().Add(24 * time.Hour)) {
 		t.Fatal("run token TTL exceeded the 24-hour maximum")
+	}
+}
+
+func TestClaimBundleBudgetRequeuesAndRevokes(t *testing.T) {
+	f := newRunFixture(t)
+	ctx := t.Context()
+	issue, err := f.issues.Create(ctx, f.ws, f.actor, service.IssueInput{
+		Title: new("Run issue"), Description: new("Quotes, newline and HTML: \"\n<&>"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := f.seedRun(t, issue.ID)
+	baseline, err := json.Marshal(f.mustClaim(t, first))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.runs.FinishRun(ctx, f.ws, f.owner, first, f.finishRequest("cancelled", "")); err != nil {
+		t.Fatal(err)
+	}
+
+	id := f.seedRun(t, issue.ID)
+	f.runs.MaxClaimBundleBytes = len(baseline) - 1
+	bundle, err := f.runs.Claim(ctx, f.ws, f.owner, f.claim)
+	if bundle != nil || err == nil || !strings.Contains(err.Error(), "claim bundle exceeds") {
+		t.Fatalf("oversize claim returned bundle=%t, err=%v", bundle != nil, err)
+	}
+	row, err := f.runs.Get(ctx, f.ws, id)
+	if err != nil || row.Status != "queued" || row.ClaimedAt.Valid || row.Generation != 0 ||
+		row.StartedAt.Valid || row.LastHeartbeatAt.Valid {
+		t.Fatalf("oversize claim was not cleared: %+v, %v", row, err)
+	}
+	var revoked bool
+	err = f.pool.QueryRow(ctx, "SELECT revoked_at IS NOT NULL FROM run_tokens WHERE workspace_id=$1 AND run_id=$2", f.ws, id).Scan(&revoked)
+	if err != nil || !revoked {
+		t.Fatalf("oversize claim token was not revoked: %v", err)
+	}
+
+	f.runs.MaxClaimBundleBytes = len(baseline) + 1
+	bundle = f.mustClaim(t, id)
+	encoded, err := json.Marshal(bundle)
+	if err != nil || len(encoded) != f.runs.MaxClaimBundleBytes-1 {
+		t.Fatalf("accepted bundle is %d bytes, want %d: %v", len(encoded), f.runs.MaxClaimBundleBytes-1, err)
+	}
+	var decoded protocol.RunExecutionBundle
+	if err := json.Unmarshal(encoded, &decoded); err != nil || decoded.Run.ID != id {
+		t.Fatalf("decode accepted bundle: %v", err)
+	}
+	row, err = f.runs.Get(ctx, f.ws, id)
+	if err != nil || row.Status != "claimed" {
+		t.Fatalf("accepted bundle claim state: %s, %v", row.Status, err)
+	}
+	if _, err := f.runs.AuthenticateRunToken(ctx, decoded.RunToken); err != nil {
+		t.Fatalf("accepted bundle token rejected: %v", err)
 	}
 }
 

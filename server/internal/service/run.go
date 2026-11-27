@@ -30,13 +30,14 @@ type RunService struct {
 	queries *db.Queries
 	now     func() time.Time
 
-	TokenTTL       time.Duration
-	OnRunQueued    func(workspaceID, runtimeID uuid.UUID)
-	OnRunCancelled func(workspaceID, runtimeID, runID uuid.UUID)
+	TokenTTL            time.Duration
+	MaxClaimBundleBytes int
+	OnRunQueued         func(workspaceID, runtimeID uuid.UUID)
+	OnRunCancelled      func(workspaceID, runtimeID, runID uuid.UUID)
 }
 
 func NewRunService(pool *pgxpool.Pool, queries *db.Queries, now func() time.Time) *RunService {
-	return &RunService{pool: pool, queries: queries, now: now}
+	return &RunService{pool: pool, queries: queries, now: now, MaxClaimBundleBytes: protocol.MaxClaimBundleBytes}
 }
 
 type RunChanged struct {

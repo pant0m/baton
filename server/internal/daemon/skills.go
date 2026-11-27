@@ -31,7 +31,7 @@ type skillManifest struct {
 }
 
 func (m SkillManager) inject(ctx context.Context, runID uuid.UUID, root *os.Root, skills []protocol.SkillBundle) (_ []string, err error) {
-	excluded, err := m.legacySkillRoots(ctx)
+	excluded, err := m.legacySkillRoots(ctx, root)
 	if err != nil {
 		return nil, err
 	}
@@ -296,26 +296,37 @@ func normalizeYAMLCore(node *yaml.Node) {
 
 func parseSkillDocument(content string) (map[string]any, string, error) {
 	metadata := make(map[string]any)
+	mapping, body, err := parseSkillMapping(content)
+	if err == nil && mapping != nil {
+		normalizeYAMLCore(mapping)
+		err = mapping.Decode(&metadata)
+	}
+	return metadata, body, err
+}
+
+func parseSkillMapping(content string) (*yaml.Node, string, error) {
 	content = strings.TrimPrefix(content, "\ufeff")
 	content = strings.ReplaceAll(strings.ReplaceAll(content, "\r\n", "\n"), "\r", "\n")
 	line, rest, _ := strings.Cut(content, "\n")
 	if line != "---" {
-		return metadata, content, nil
+		return nil, content, nil
 	}
 	header := rest
 	for {
 		line, next, more := strings.Cut(rest, "\n")
 		if line == "---" {
 			var document yaml.Node
-			err := yaml.Unmarshal([]byte(header[:len(header)-len(rest)]), &document)
-			if err == nil && len(document.Content) != 0 {
-				normalizeYAMLCore(&document)
-				err = document.Decode(&metadata)
+			if err := yaml.Unmarshal([]byte(header[:len(header)-len(rest)]), &document); err != nil {
+				return nil, "", err
 			}
-			if metadata == nil {
-				metadata = make(map[string]any)
+			if len(document.Content) == 0 {
+				return nil, next, nil
 			}
-			return metadata, next, err
+			mapping := document.Content[0]
+			if mapping.Kind != yaml.MappingNode {
+				return nil, "", errors.New("expected a YAML mapping")
+			}
+			return mapping, next, nil
 		}
 		if !more {
 			return nil, "", errors.New("unclosed SKILL.md frontmatter")
@@ -343,12 +354,37 @@ func skillSlug(name string) string {
 }
 
 func skillDocument(skill protocol.SkillBundle, name string) (string, error) {
-	metadata, body, err := parseSkillDocument(skill.Content)
+	mapping, body, err := parseSkillMapping(skill.Content)
 	if err != nil {
 		return "", fmt.Errorf("invalid SKILL.md frontmatter: %w", err)
 	}
-	metadata["name"] = name
-	if desc, ok := metadata["description"].(string); !ok || strings.TrimSpace(desc) == "" {
+	if mapping == nil {
+		mapping = &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
+	}
+	var nameNode *yaml.Node
+	hasDescription := false
+	for i := 0; i < len(mapping.Content); i += 2 {
+		key := mapping.Content[i]
+		if key.Kind == yaml.AliasNode {
+			key = key.Alias
+		}
+		if key.Kind != yaml.ScalarNode {
+			continue
+		}
+		switch key.Value {
+		case "name":
+			nameNode = mapping.Content[i+1]
+		case "description":
+			hasDescription = true
+		}
+	}
+	if nameNode == nil {
+		nameNode = &yaml.Node{}
+		mapping.Content = append(mapping.Content, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "name"}, nameNode)
+	}
+	nameNode.Kind, nameNode.Tag, nameNode.Style, nameNode.Value = yaml.ScalarNode, "!!str", 0, name
+	nameNode.Alias, nameNode.Content = nil, nil
+	if !hasDescription {
 		description := strings.TrimSpace(skill.Description)
 		if description == "" {
 			description = strings.TrimSpace(skill.Name)
@@ -356,9 +392,11 @@ func skillDocument(skill protocol.SkillBundle, name string) (string, error) {
 		if description == "" {
 			description = "Baton skill"
 		}
-		metadata["description"] = description
+		mapping.Content = append(mapping.Content,
+			&yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "description"},
+			&yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: description})
 	}
-	encoded, err := yaml.Marshal(metadata)
+	encoded, err := yaml.Marshal(mapping)
 	return "---\n" + string(encoded) + "---\n" + body, err
 }
 
@@ -398,7 +436,7 @@ func (m SkillManager) sweepStagedSkills() error {
 
 // A legacy manifest cannot establish ownership at unlink time. Keep it as
 // an exclusion record and leave the checkout untouched during recovery.
-func (m SkillManager) legacySkillRoots(ctx context.Context) (map[string]bool, error) {
+func (m SkillManager) legacySkillRoots(ctx context.Context, work *os.Root) (map[string]bool, error) {
 	excluded := make(map[string]bool)
 	dir := filepath.Join(m.DataDir, "manifests")
 	entries, err := os.ReadDir(dir)
@@ -408,6 +446,11 @@ func (m SkillManager) legacySkillRoots(ctx context.Context) (map[string]bool, er
 	if err != nil {
 		return nil, err
 	}
+	info, err := work.Stat(".")
+	if err != nil {
+		return nil, err
+	}
+	workKey := directoryIdentity(resolvePath(filepath.Clean(work.Name())), info)
 	for _, entry := range entries {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -423,6 +466,13 @@ func (m SkillManager) legacySkillRoots(ctx context.Context) (map[string]bool, er
 		}
 		if manifest.RunID != id || !filepath.IsAbs(manifest.WorkDir) {
 			return nil, errors.New("invalid skill manifest")
+		}
+		key, err := directoryKey(manifest.WorkDir)
+		if err != nil {
+			return nil, err
+		}
+		if key != workKey {
+			continue
 		}
 		for _, paths := range [][]string{manifest.OwnedRoots, manifest.Dirs, manifest.Files} {
 			for _, rel := range paths {

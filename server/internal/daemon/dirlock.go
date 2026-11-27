@@ -4,10 +4,12 @@ import (
 	"container/list"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
 	"sync"
+	"syscall"
 )
 
 type DirLocks struct {
@@ -37,8 +39,26 @@ func resolvePath(abs string) string {
 	return abs
 }
 
+func directoryIdentity(path string, info os.FileInfo) string {
+	if info != nil && info.IsDir() {
+		if stat, ok := info.Sys().(*syscall.Stat_t); ok {
+			return fmt.Sprintf("fsid:%d:%d", stat.Dev, stat.Ino)
+		}
+	}
+	return path
+}
+
+func directoryKey(path string) (string, error) {
+	canonical, err := canonicalPath(path)
+	if err != nil {
+		return "", err
+	}
+	info, _ := os.Stat(canonical)
+	return directoryIdentity(canonical, info), nil
+}
+
 func (l *DirLocks) Acquire(ctx context.Context, path string) (func(), error) {
-	key, err := canonicalPath(path)
+	key, err := directoryKey(path)
 	if err != nil {
 		return nil, err
 	}
@@ -56,7 +76,7 @@ func (held directoryLocks) release() {
 func (l *DirLocks) AcquireMany(ctx context.Context, paths ...string) (func(), error) {
 	keys := make([]string, 0, len(paths))
 	for _, path := range paths {
-		key, err := canonicalPath(path)
+		key, err := directoryKey(path)
 		if err != nil {
 			return nil, err
 		}

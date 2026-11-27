@@ -63,7 +63,7 @@ func TestDirLocksCanonicalFIFOAndCancellation(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer release()
-	key, err := canonicalPath(dir)
+	key, err := directoryKey(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -258,6 +258,10 @@ func TestLocalWorkspaceRejectsSwapWhileWaiting(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer release()
+	key, err := directoryKey(target)
+	if err != nil {
+		t.Fatal(err)
+	}
 	done := make(chan error, 1)
 	go func() {
 		_, release, err := PrepareWorkspace(t.Context(), cfg, &locks, &bundle)
@@ -268,7 +272,7 @@ func TestLocalWorkspaceRejectsSwapWhileWaiting(t *testing.T) {
 	}()
 	for deadline := time.Now().Add(time.Second); ; runtime.Gosched() {
 		locks.mu.Lock()
-		queue := locks.queues[target]
+		queue := locks.queues[key]
 		waiting := queue != nil && queue.Len() == 2
 		locks.mu.Unlock()
 		if waiting {
@@ -288,6 +292,69 @@ func TestLocalWorkspaceRejectsSwapWhileWaiting(t *testing.T) {
 	var failure *PreparationError
 	if err := receive(t, done); !errors.As(err, &failure) || failure.FailureKind != "invalid_path" {
 		t.Fatalf("workspace accepted the swapped path: %v", err)
+	}
+}
+
+func TestLocalWorkspacesSerializeCaseAliases(t *testing.T) {
+	browse, err := canonicalPath(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkout, alias := filepath.Join(browse, "Checkout"), filepath.Join(browse, "checkout")
+	if err := os.Mkdir(checkout, 0700); err != nil {
+		t.Fatal(err)
+	}
+	original, err := os.Stat(checkout)
+	if err != nil {
+		t.Fatal(err)
+	}
+	aliased, err := os.Stat(alias)
+	if os.IsNotExist(err) {
+		t.Skip("case-sensitive filesystem")
+	}
+	if err != nil || !os.SameFile(original, aliased) {
+		t.Fatalf("expected case aliases for the same checkout: %v", err)
+	}
+
+	cfg := WorkspaceConfig{DataDir: filepath.Join(browse, "data"), BrowseRoot: browse, MachineID: "here"}
+	for _, args := range [][]string{
+		{"init", "-b", "main"},
+		{"-c", "user.name=Test", "-c", "user.email=test@example.test", "commit", "--allow-empty", "-m", "first"},
+	} {
+		if _, err := git(t.Context(), cfg, append([]string{"-C", checkout}, args...)...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	destination := filepath.Join(cfg.DataDir, "worktrees", "test")
+	var locks DirLocks
+	resource := protocol.ProjectResourceSnapshot{Path: checkout, Mode: "in_place"}
+	_, release, err := prepareLocalWorkspace(t.Context(), cfg, &locks, resource, destination)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	for _, mode := range []string{"in_place", "worktree"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+			defer cancel()
+			_, unlock, err := prepareLocalWorkspace(ctx, cfg, &locks,
+				protocol.ProjectResourceSnapshot{Path: alias, Mode: mode}, destination)
+			if unlock != nil {
+				unlock()
+			}
+			if !errors.Is(err, context.DeadlineExceeded) {
+				t.Fatalf("aliased checkout bypassed the held lock: %v", err)
+			}
+		})
+	}
+	release()
+	for _, mode := range []string{"in_place", "worktree"} {
+		resource.Path, resource.Mode = alias, mode
+		_, unlock, err := prepareLocalWorkspace(t.Context(), cfg, &locks, resource, destination)
+		if err != nil {
+			t.Fatalf("prepare aliased checkout in %s mode after release: %v", mode, err)
+		}
+		unlock()
 	}
 }
 

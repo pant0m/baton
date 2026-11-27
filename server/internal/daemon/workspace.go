@@ -97,6 +97,7 @@ func openWorkspace(path string, unlock func()) (*workspace, func(), error) {
 }
 
 func lockWorkspace(ctx context.Context, locks *DirLocks, path, extra string, prepare func() error) (*workspace, func(), error) {
+	// Managed paths keep the same key before and after preparation creates them.
 	key, err := canonicalPath(path)
 	if err != nil {
 		return nil, nil, err
@@ -129,9 +130,15 @@ func prepareLocalWorkspace(ctx context.Context, cfg WorkspaceConfig, locks *DirL
 		return nil, nil, err
 	}
 	source := filepath.Clean(work.Name())
+	info, err := work.Stat(".")
+	if err != nil {
+		work.close()
+		return nil, nil, err
+	}
+	sourceKey := directoryIdentity(source, info)
 	switch res.Mode {
 	case "", "in_place":
-		unlock, err := locks.acquire(ctx, source)
+		unlock, err := locks.acquire(ctx, sourceKey)
 		if err != nil {
 			work.close()
 			return nil, nil, err
@@ -151,11 +158,11 @@ func prepareLocalWorkspace(ctx context.Context, cfg WorkspaceConfig, locks *DirL
 		if target == source {
 			return nil, nil, &PreparationError{"invalid_path", "local checkout overlaps its managed worktree"}
 		}
-		held, err := locks.acquireMany(ctx, source, target)
+		held, err := locks.acquireMany(ctx, sourceKey, target)
 		if err != nil {
 			return nil, nil, err
 		}
-		defer held[source]()
+		defer held[sourceKey]()
 		if err := prepareLocalWorktree(ctx, cfg, work, destination); err != nil {
 			held[target]()
 			return nil, nil, err
@@ -393,8 +400,13 @@ func prepareLocalWorktree(ctx context.Context, cfg WorkspaceConfig, work *worksp
 		return git(ctx, cfg, args...)
 	}
 	top, err := runGit("-C", source, "rev-parse", "--show-toplevel")
-	if err != nil || top != source {
+	if err != nil {
 		return gitPreparationError(err, "invalid_repository", "local worktree mode requires the root of a Git checkout")
+	}
+	held, heldErr := work.Stat(".")
+	topDir, topErr := os.Stat(top)
+	if heldErr != nil || topErr != nil || !os.SameFile(held, topDir) {
+		return &PreparationError{"invalid_repository", "local worktree mode requires the root of a Git checkout"}
 	}
 	common, err := runGit("-C", source, "rev-parse", "--path-format=absolute", "--git-common-dir")
 	if err != nil {
