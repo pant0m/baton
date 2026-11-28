@@ -3,15 +3,10 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import {
   SquadArchiveResultSchema,
   SquadSchema,
-  archiveSquad,
   createApiClient,
-  createSquad,
-  getSquad,
-  listSquads,
   squadKeys,
   squadQueryOptions,
   squadsQueryOptions,
-  updateSquad,
   useArchiveSquad,
   useCreateSquad,
   useUpdateSquad,
@@ -138,10 +133,10 @@ test("squad client functions map endpoints, methods, payloads, and envelopes", a
     }));
   const api = createApiClient({ baseUrl: "", fetch, getWorkspaceId: () => ws, getCsrfToken: () => "csrf" });
 
-  await expect(listSquads(api)).resolves.toEqual({ squads: [parsedSquad] });
-  await expect(listSquads(api, { includeArchived: true })).resolves.toEqual({ squads: [parsedSquad] });
-  await expect(getSquad(api, squadId)).resolves.toEqual(parsedSquad);
-  await expect(createSquad(api, {
+  await expect(api.listSquads()).resolves.toEqual({ squads: [parsedSquad] });
+  await expect(api.listSquads({ includeArchived: true })).resolves.toEqual({ squads: [parsedSquad] });
+  await expect(api.getSquad(squadId)).resolves.toEqual(parsedSquad);
+  await expect(api.createSquad({
     name: "Platform",
     description: "Backend & infra",
     instructions: "Ship reliably",
@@ -149,8 +144,8 @@ test("squad client functions map endpoints, methods, payloads, and envelopes", a
     leaderAgentId: "agent-1",
     members: [{ memberType: "agent", memberId: "agent-1", role: "Tech Lead" }],
   })).resolves.toEqual(parsedSquad);
-  await expect(updateSquad(api, squadId, { name: "Renamed" })).resolves.toEqual({ ...parsedSquad, name: "Renamed" });
-  await expect(archiveSquad(api, squadId)).resolves.toEqual({
+  await expect(api.updateSquad(squadId, { name: "Renamed" })).resolves.toEqual({ ...parsedSquad, name: "Renamed" });
+  await expect(api.archiveSquad(squadId)).resolves.toEqual({
     squad: { ...parsedSquad, archivedAt: now },
     transferredIssues: 3,
     transferredWorkflowSteps: 2,

@@ -168,7 +168,7 @@ test("the shell highlights a section while inline links keep exact matching", as
 
 test("chat routes get a fixed-height main without padding so only their panes scroll", async () => {
   const chats = paths.chats(workspace.slug);
-  const view = mountShell(undefined, { navigation: { pathname: paths.chatDetail(workspace.slug, "chat-1") } });
+  const view = mountShell(undefined, { navigation: { pathname: paths.chat(workspace.slug, "chat-1") } });
   const chatMain = await screen.findByRole("main");
   expect(chatMain.className).toContain("overflow-hidden");
   expect(chatMain.className).not.toMatch(/(^|\s)p-5(\s|$)/u);

@@ -2,7 +2,8 @@ import { MutationObserver, QueryClient, QueryObserver } from "@tanstack/react-qu
 import { beforeEach, expect, test, vi } from "vitest";
 import { ApiError, createApiClient, type Me } from "../api/index";
 import { tokenKeys } from "../workspace/tokens";
-import { useCreateWorkspaceMutation, useLogoutMutation, useVerifyCodeMutation } from "./mutations";
+import { useCreateWorkspaceMutation } from "../workspace/mutations";
+import { useLogoutMutation, useVerifyCodeMutation } from "./mutations";
 import { authKeys, meQueryOptions } from "./queries";
 
 let queryClient: QueryClient;

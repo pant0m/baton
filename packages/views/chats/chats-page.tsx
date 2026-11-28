@@ -104,7 +104,7 @@ function ChatList({ selected }: { selected: boolean }) {
         {!!visibleChats?.length && (
           <ul className="grid gap-1">
             {visibleChats.map(chat => {
-              const href = paths.chatDetail(workspace.slug, chat.id);
+              const href = paths.chat(workspace.slug, chat.id);
               const current = pathname === href;
               const agent = agents?.find(item => item.id === chat.agentId);
               const displayAgentName = agentName(chat.agentId, agents);
@@ -225,7 +225,7 @@ export function ChatsPage() {
             runtimes={runtimes}
             members={members}
             executorContext={executorContext}
-            onCreated={chat => push(paths.chatDetail(workspace.slug, chat.id))}
+            onCreated={chat => push(paths.chat(workspace.slug, chat.id))}
           />
         </div>
       </section>

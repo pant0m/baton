@@ -123,8 +123,6 @@ test("issue collection and detail paths match the workspace slug and encode the 
 test("squad and chat paths match the workspace slug and encode IDs", () => {
   expect(paths.squads("acme")).toBe("/acme/squads");
   expect(paths.squad("acme", "sq/1")).toBe("/acme/squads/sq%2F1");
-  expect(paths.squadDetail("acme", "sq/1")).toBe("/acme/squads/sq%2F1");
   expect(paths.chats("acme")).toBe("/acme/chats");
   expect(paths.chat("acme", "ch #1")).toBe("/acme/chats/ch%20%231");
-  expect(paths.chatDetail("acme", "ch #1")).toBe("/acme/chats/ch%20%231");
 });

@@ -123,7 +123,7 @@ test("the floating launcher, ⌘J and Ctrl+J toggle the drawer, Escape closes it
   expect(drawer()).toBeNull();
   unmount();
 
-  for (const pathname of [paths.chats(workspace.slug), paths.chatDetail(workspace.slug, "chat-1")]) {
+  for (const pathname of [paths.chats(workspace.slug), paths.chat(workspace.slug, "chat-1")]) {
     const mounted = mountShell(pathname);
     await screen.findByText("content");
     expect(launcher()).toBeNull();
@@ -213,9 +213,9 @@ test("the drawer switches between recent chats and hands off to the full chat pa
   expect(await within(panel).findByText(tChats("quickChatPickerHeading"))).toBeTruthy();
   fireEvent.change(switcher, { target: { value: "chat-2" } });
   const full = await within(panel).findByRole("link", { name: tChats("quickChatOpenFull") });
-  expect(full.getAttribute("href")).toBe(paths.chatDetail(workspace.slug, "chat-2"));
+  expect(full.getAttribute("href")).toBe(paths.chat(workspace.slug, "chat-2"));
   fireEvent.click(full);
-  expect(navigation.push).toHaveBeenCalledWith(paths.chatDetail(workspace.slug, "chat-2"));
+  expect(navigation.push).toHaveBeenCalledWith(paths.chat(workspace.slug, "chat-2"));
   await waitFor(() => expect(drawer()).toBeNull());
 });
 

@@ -2,7 +2,7 @@ import { MutationObserver, QueryClient, type QueryKey } from "@tanstack/react-qu
 import { beforeEach, expect, test, vi } from "vitest";
 import { ApiError, createApiClient, type Me } from "../api/index";
 import { authKeys } from "../auth/queries";
-import { useUpdateWorkspaceMutation } from "../auth/mutations";
+import { useUpdateWorkspaceMutation } from "../workspace/mutations";
 import { applyRealtimeEvents } from "../realtime/sync";
 import { workKeys } from "../workspace/work-keys";
 import { useCreateLabelMutation, useDeleteLabelMutation, useUpdateLabelMutation } from "./mutations";

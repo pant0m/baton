@@ -81,15 +81,17 @@ test("arrow keys wrap across groups and Enter opens the active page", async () =
   const dialog = await openWithShortcut();
   const input = search("settings");
   expect(optionNames(dialog)).toEqual([
-    t("settingsGeneral"), t("labels"), t("settingsProfile"),
-    t("usage"), t("appearance"), t("statuses"), t("workflows"), t("mcpSettings"), t("tokens"),
+    t("settingsGeneral"), t("statuses"), t("labels"), t("workflows"), t("mcpSettings"),
+    t("usage"), t("settingsProfile"), t("tokens"), t("appearance"),
   ]);
   const selected = () => within(dialog).getAllByRole("option").find(option => option.getAttribute("aria-selected") === "true");
   expect(selected()?.textContent).toBe(t("settingsGeneral"));
   expect(input.getAttribute("aria-activedescendant")).toBe(selected()?.id);
 
   fireEvent.keyDown(input, { key: "ArrowUp" });
-  expect(selected()?.textContent).toBe(t("tokens"));
+  expect(selected()?.textContent).toBe(t("appearance"));
+  fireEvent.keyDown(input, { key: "ArrowDown" });
+  expect(selected()?.textContent).toBe(t("settingsGeneral"));
   fireEvent.keyDown(input, { key: "ArrowDown" });
   fireEvent.keyDown(input, { key: "ArrowDown" });
   expect(selected()?.textContent).toBe(t("labels"));

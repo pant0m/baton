@@ -78,7 +78,7 @@ export function NewChatDialog({ initialAgentId, onClose }: { initialAgentId?: st
       {
         onSuccess: created => {
           onClose();
-          push(paths.chatDetail(workspace.slug, created.id));
+          push(paths.chat(workspace.slug, created.id));
         },
       },
     );

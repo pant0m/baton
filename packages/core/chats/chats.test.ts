@@ -7,23 +7,12 @@ import {
   ChatSchema,
   SendChatMessageResponseSchema,
   StopChatRunResponseSchema,
-  ackChatDraftRecovery,
-  archiveChat,
   chatKeys,
   chatQueryOptions,
   chatRunEventsQueryOptions,
   chatsInfiniteQueryOptions,
   chatsQueryOptions,
   createApiClient,
-  createChat,
-  deleteChat,
-  getChat,
-  listChatRunEvents,
-  listChats,
-  restoreChat,
-  sendChatMessage,
-  stopChatRun,
-  updateChat,
   useAckChatDraftRecovery,
   useArchiveChat,
   useCreateChat,
@@ -233,38 +222,38 @@ test("chat API client functions call the frozen endpoints and serialize paramete
     .mockResolvedValueOnce(new Response(null, { status: 204 }));
   const api = createApiClient({ baseUrl: "", fetch, getWorkspaceId: () => ws, getCsrfToken: () => "csrf" });
 
-  await expect(listChats(api, { includeArchived: true, limit: 25, cursor: "c0" })).resolves.toEqual({
+  await expect(api.listChats({ includeArchived: true, limit: 25, cursor: "c0" })).resolves.toEqual({
     chats: [parsedChat],
     nextCursor: "cur-1",
   });
-  await expect(createChat(api, { agent_id: "agent-1", title: "Debug build" })).resolves.toEqual(parsedChat);
-  await expect(getChat(api, chatId, { limit: 50, beforeTurnSeq: 10 })).resolves.toMatchObject({
+  await expect(api.createChat({ agent_id: "agent-1", title: "Debug build" })).resolves.toEqual(parsedChat);
+  await expect(api.getChat(chatId, { limit: 50, beforeTurnSeq: 10 })).resolves.toMatchObject({
     chat: parsedChat,
     messages: [parsedMessage],
     activeRun: { id: runId },
     queuedRuns: [],
     pendingDraftRecovery: null,
   });
-  await expect(updateChat(api, chatId, { title: "Updated" })).resolves.toEqual({ ...parsedChat, title: "Updated" });
-  await expect(sendChatMessage(api, chatId, {
+  await expect(api.updateChat(chatId, { title: "Updated" })).resolves.toEqual({ ...parsedChat, title: "Updated" });
+  await expect(api.sendChatMessage(chatId, {
     body: "Hello",
     client_op_id: "op-1",
     busy_action: "steer",
     target_run_id: runId,
   })).resolves.toMatchObject({ message: parsedMessage, run: { id: runId }, runInput: null });
-  await expect(listChatRunEvents(api, chatId, runId, { afterSeq: 0, limit: 100 })).resolves.toEqual({
+  await expect(api.listChatRunEvents(chatId, runId, { afterSeq: 0, limit: 100 })).resolves.toEqual({
     events: [{ seq: 1, kind: "text_delta", payload: { text: "hi" }, createdAt: now }],
     hasMore: false,
     nextAfterSeq: 1,
   });
-  await expect(stopChatRun(api, chatId, runId)).resolves.toMatchObject({
+  await expect(api.stopChatRun(chatId, runId)).resolves.toMatchObject({
     run: { id: runId, status: "cancelled" },
     restoredDraft: "Hello",
   });
-  await expect(ackChatDraftRecovery(api, chatId, runId)).resolves.toBeUndefined();
-  await expect(archiveChat(api, chatId)).resolves.toMatchObject({ archivedAt: now });
-  await expect(restoreChat(api, chatId)).resolves.toEqual(parsedChat);
-  await expect(deleteChat(api, chatId)).resolves.toBeUndefined();
+  await expect(api.ackChatDraftRecovery(chatId, runId)).resolves.toBeUndefined();
+  await expect(api.archiveChat(chatId)).resolves.toMatchObject({ archivedAt: now });
+  await expect(api.restoreChat(chatId)).resolves.toEqual(parsedChat);
+  await expect(api.deleteChat(chatId)).resolves.toBeUndefined();
 
   expect(fetch.mock.calls.map(([url, init]) => [init?.method, url])).toEqual([
     ["GET", "/api/chats?include_archived=true&limit=25&cursor=c0"],

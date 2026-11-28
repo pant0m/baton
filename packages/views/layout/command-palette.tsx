@@ -4,9 +4,8 @@ import {
   paths, projectsQueryOptions, skillsQueryOptions, statusesQueryOptions, type ThemePreference,
 } from "@baton/core";
 import {
-  BadgeRibbonIcon, BarChartIcon, BotIcon, CheckIcon, ChecklistIcon, ConnectorIcon, FlowchartIcon, InboxIcon, KeyIcon,
-  MonitorIcon, MoonIcon, PaletteIcon, PlusIcon, ProjectBoardIcon, SearchIcon, SlidersIcon, SpeechIcon, StatusListIcon,
-  SunIcon, TagIcon, TeamIcon, TerminalIcon, UserIcon,
+  BadgeRibbonIcon, BotIcon, CheckIcon, ChecklistIcon, InboxIcon, MonitorIcon, MoonIcon, PlusIcon, ProjectBoardIcon,
+  SearchIcon, SpeechIcon, SunIcon, TeamIcon, TerminalIcon,
 } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
@@ -15,6 +14,7 @@ import { t, tSquads } from "../i18n";
 import { useApi } from "../platform/api-context";
 import { useNavigation } from "../platform/navigation";
 import { useTheme } from "../platform/theme-provider";
+import { SETTINGS_SECTIONS } from "../settings/settings-sections";
 import { statusKeyLabel, statusLabel } from "../status-label";
 import { useWorkspace } from "./workspace-guard";
 
@@ -48,7 +48,6 @@ type Command = {
 
 type PageEntry = { key: string; label: string; keywords: string; href: (slug: string) => string; icon: () => ReactNode };
 
-const settingsKeywords = "settings 设置";
 const pageEntries: readonly PageEntry[] = [
   { key: "issues", label: t("issues"), keywords: "issues tasks board", href: paths.issues, icon: ChecklistIcon },
   { key: "myIssues", label: t("myIssues"), keywords: "my issues assigned created inbox 我的 指派 创建", href: paths.myIssues, icon: InboxIcon },
@@ -59,15 +58,7 @@ const pageEntries: readonly PageEntry[] = [
   { key: "squads", label: tSquads("squads"), keywords: "squads teams", href: paths.squads, icon: TeamIcon },
   { key: "skills", label: t("skills"), keywords: "skills", href: paths.skills, icon: BadgeRibbonIcon },
   { key: "runtimes", label: t("runtimes"), keywords: "runtimes machines daemons", href: paths.runtimes, icon: TerminalIcon },
-  { key: "general", label: t("settingsGeneral"), keywords: `general workspace name 工作区 ${settingsKeywords}`, href: paths.settingsGeneral, icon: SlidersIcon },
-  { key: "labels", label: t("labels"), keywords: `labels tags ${settingsKeywords}`, href: paths.settingsLabels, icon: TagIcon },
-  { key: "profile", label: t("settingsProfile"), keywords: `profile account name 姓名 ${settingsKeywords}`, href: paths.settingsProfile, icon: UserIcon },
-  { key: "usage", label: t("usage"), keywords: `usage analytics cost ${settingsKeywords}`, href: paths.settingsUsage, icon: BarChartIcon },
-  { key: "appearance", label: t("appearance"), keywords: `appearance theme ${settingsKeywords}`, href: paths.settingsAppearance, icon: PaletteIcon },
-  { key: "statuses", label: t("statuses"), keywords: `statuses ${settingsKeywords}`, href: paths.settingsStatuses, icon: StatusListIcon },
-  { key: "workflows", label: t("workflows"), keywords: `workflows ${settingsKeywords}`, href: paths.settingsWorkflows, icon: FlowchartIcon },
-  { key: "mcp", label: t("mcpSettings"), keywords: `mcp servers connectors ${settingsKeywords}`, href: paths.mcpSettings, icon: ConnectorIcon },
-  { key: "tokens", label: t("tokens"), keywords: `tokens api keys ${settingsKeywords}`, href: paths.settingsTokens, icon: KeyIcon },
+  ...SETTINGS_SECTIONS.map(({ key, labelKey, keywords, href, icon }) => ({ key, label: t(labelKey), keywords, href, icon })),
 ];
 
 // Shared terms list every theme; specific ones ("dark", "深色") narrow to a single choice.

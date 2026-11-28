@@ -80,7 +80,7 @@ export function QuickChatDrawer({ quickChat }: { quickChat: QuickChatValue }) {
               <NavigationLink
                 variant="title"
                 className="rounded-control px-2 py-1 text-caption text-muted! hover:bg-surface-subtle hover:text-ink!"
-                href={paths.chatDetail(workspace.slug, chatId)}
+                href={paths.chat(workspace.slug, chatId)}
                 onClick={closeDrawer}
               >
                 {tChats("quickChatOpenFull")}

@@ -280,7 +280,7 @@ test("ChatsPage lists private chats, toggles archived filter, and creates a chat
     resolveCreate?.(Response.json({ chat: created }, { status: 201 }));
   });
 
-  await waitFor(() => expect(navigation.push).toHaveBeenCalledWith(paths.chatDetail(workspace.slug, "chat-new")));
+  await waitFor(() => expect(navigation.push).toHaveBeenCalledWith(paths.chat(workspace.slug, "chat-new")));
 });
 
 test("ChatDetailPage renders ordered transcript, status badges, executor disclosure, live stream without duplication, and queued indicator", async () => {
@@ -1075,7 +1075,7 @@ test("the chats launchpad starts a chat with an active agent in one click and na
   expect(await within(card).findByText(format(tChats("chatExecutorBadge"), { machine: "Mac mini", owner: "Bob" }))).toBeTruthy();
 
   fireEvent.click(start);
-  await waitFor(() => expect(navigation.push).toHaveBeenCalledWith(paths.chatDetail(workspace.slug, "chat-launch")));
+  await waitFor(() => expect(navigation.push).toHaveBeenCalledWith(paths.chat(workspace.slug, "chat-launch")));
   expect(writes).toEqual([{ path: "/api/chats", method: "POST", body: { agent_id: boundAgent.id } }]);
 });
 
@@ -1095,7 +1095,7 @@ test("the chats pane stays a calm empty state without active agents", async () =
 test("the workbench shows the list beside the selected chat and keeps a single pane on narrow screens", async () => {
   const selected = mountChatRoute(
     <ChatsWorkbench><ChatDetailPage id="chat-1" /></ChatsWorkbench>,
-    paths.chatDetail(workspace.slug, "chat-1"),
+    paths.chat(workspace.slug, "chat-1"),
     chatRouteResponder(emptyDetail),
   );
   const list = await screen.findByRole("region", { name: tChats("chatListLabel") });
@@ -1120,7 +1120,7 @@ test("the workbench shows the list beside the selected chat and keeps a single p
 test("opening suggestions only fill the composer and the model badge shows the agent model", async () => {
   const { writes } = mountChatRoute(
     <ChatDetailPage id="chat-1" />,
-    paths.chatDetail(workspace.slug, "chat-1"),
+    paths.chat(workspace.slug, "chat-1"),
     chatRouteResponder(emptyDetail, [{ ...boundAgent, model: "auto/flash" }]),
   );
   expect(await screen.findByText(format(tChats("chatModelBadge"), { model: "auto/flash" }))).toBeTruthy();
@@ -1137,7 +1137,7 @@ test("opening suggestions only fill the composer and the model badge shows the a
 test("the unbound-agent hint sits beside the composer instead of the header", async () => {
   mountChatRoute(
     <ChatDetailPage id="chat-1" />,
-    paths.chatDetail(workspace.slug, "chat-1"),
+    paths.chat(workspace.slug, "chat-1"),
     chatRouteResponder({ ...emptyDetail, chat: wireChat({ agent_id: activeAgent.id }) }, [activeAgent]),
   );
   const hint = await screen.findByText(tChats("chatComposerUnboundHint"));
@@ -1154,7 +1154,7 @@ test("only the in-progress turn shows elapsed time; past turns offer their time 
   vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText } });
   mountChatRoute(
     <ChatDetailPage id="chat-1" />,
-    paths.chatDetail(workspace.slug, "chat-1"),
+    paths.chat(workspace.slug, "chat-1"),
     chatRouteResponder({
       ...emptyDetail,
       messages: [
