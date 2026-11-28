@@ -20,6 +20,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	db "baton/server/pkg/db/generated"
+	"baton/server/pkg/db/pgconv"
 )
 
 var (
@@ -78,14 +79,12 @@ func NewAgentService(pool *pgxpool.Pool, queries *db.Queries, now func() time.Ti
 
 func agentResponse(row db.Agent) (AgentResponse, error) {
 	out := AgentResponse{
-		ID: row.ID, WorkspaceID: row.WorkspaceID, RuntimeID: workflowUUIDPointer(row.RuntimeID), Name: row.Name,
+		ID: row.ID, WorkspaceID: row.WorkspaceID, RuntimeID: pgconv.PtrUUID(row.RuntimeID), Name: row.Name,
 		Description: row.Description, Instructions: row.Instructions, Model: row.Model, ThinkingLevel: row.ThinkingLevel,
 		EnvVarKeys: []string{}, CustomArgs: []string{}, MaxConcurrency: row.MaxConcurrency,
 		CreatedBy: row.CreatedBy, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
 	}
-	if row.ArchivedAt.Valid {
-		out.ArchivedAt = &row.ArchivedAt.Time
-	}
+	out.ArchivedAt = pgconv.PtrTimestamptz(row.ArchivedAt)
 	var env map[string]string
 	if err := json.Unmarshal(row.EnvVars, &env); err != nil {
 		return AgentResponse{}, errors.New("decode stored agent environment")

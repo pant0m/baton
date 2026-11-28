@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	db "baton/server/pkg/db/generated"
+	"baton/server/pkg/db/pgconv"
 )
 
 const maxIssueDependencies = 50
@@ -304,7 +305,7 @@ func (s *RunService) releaseHeldIssue(ctx context.Context, ws, id uuid.UUID, act
 		if actor.ID == uuid.Nil {
 			actor = Actor{Type: issue.CreatorType, ID: issue.CreatorID}
 		}
-		params := db.EnqueueRunParams{WorkspaceID: ws, IssueID: issueUUID(id), AgentID: agentID,
+		params := db.EnqueueRunParams{WorkspaceID: ws, IssueID: pgconv.UUID(id), AgentID: agentID,
 			SquadID: squadID, RuntimeID: agents[agentID].RuntimeID, TriggerKind: "dependency",
 			TriggeredByType: actor.Type, TriggeredByID: actor.ID, CreatedAt: s.now(), Attempt: 1,
 			RunMode: "rpc", TriggerContext: []byte("{}")}

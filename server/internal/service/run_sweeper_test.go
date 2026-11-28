@@ -8,11 +8,11 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5/pgtype"
 
 	"baton/server/internal/service"
 	"baton/server/internal/testutil"
 	db "baton/server/pkg/db/generated"
+	"baton/server/pkg/db/pgconv"
 	"baton/server/pkg/protocol"
 )
 
@@ -127,7 +127,7 @@ func waitForRecoveredRun(t *testing.T, f runFixture, id uuid.UUID, reason string
 			if row.FailureKind != "transient" || row.FailureMessage != reason {
 				t.Fatalf("orphan failure = %q %q", row.FailureKind, row.FailureMessage)
 			}
-			retry, err := f.q.GetRunRetry(ctx, db.GetRunRetryParams{WorkspaceID: f.ws, RetryOfRunID: pgtype.UUID{Bytes: id, Valid: true}})
+			retry, err := f.q.GetRunRetry(ctx, db.GetRunRetryParams{WorkspaceID: f.ws, RetryOfRunID: pgconv.UUID(id)})
 			if err != nil || retry == uuid.Nil {
 				t.Fatalf("missing retry: %v", err)
 			}

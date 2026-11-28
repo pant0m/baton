@@ -9,11 +9,11 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"baton/server/internal/service"
 	db "baton/server/pkg/db/generated"
+	"baton/server/pkg/db/pgconv"
 )
 
 type queryCounter struct {
@@ -81,7 +81,7 @@ func TestIssueLabelsLoadInOneQueryPerRead(t *testing.T) {
 	addChild := func() {
 		t.Helper()
 		_, err := issues.Create(ctx, f.ws, actor, service.IssueInput{
-			Title: new("Child"), ParentID: &pgtype.UUID{Bytes: parent.ID, Valid: true}, LabelIDs: ids, SetLabels: true,
+			Title: new("Child"), ParentID: new(pgconv.UUID(parent.ID)), LabelIDs: ids, SetLabels: true,
 		})
 		if err != nil {
 			t.Fatal(err)

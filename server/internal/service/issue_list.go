@@ -49,7 +49,7 @@ func (s *IssueService) List(ctx context.Context, wsID uuid.UUID, in IssueListInp
 	if in.Limit < 1 || in.Limit > 200 {
 		return nil, nil, ErrValidation{Field: "limit", Message: "limit must be 1 to 200"}
 	}
-	if in.Priority != "" && !validPriority(in.Priority) {
+	if in.Priority != "" && !ValidPriority(in.Priority) {
 		return nil, nil, ErrValidation{Field: "priority", Message: "invalid issue priority"}
 	}
 	if !utf8.ValidString(in.Query) || strings.ContainsRune(in.Query, 0) {
@@ -75,7 +75,7 @@ func (s *IssueService) List(ctx context.Context, wsID uuid.UUID, in IssueListInp
 		params.HasCursor, params.AfterID = true, cursor.ID
 		params.AfterPrimary, params.AfterValue, params.AfterPosition = cursor.Primary, cursor.Value, cursor.Position
 	}
-	if in.CreatorID.Valid && in.CreatorType != "member" && in.CreatorType != "agent" {
+	if in.CreatorID.Valid && !ValidActorType(in.CreatorType) {
 		return nil, nil, ErrValidation{Field: "creator", Message: "creator type must be member or agent"}
 	}
 	var rows []db.ListIssuesRow

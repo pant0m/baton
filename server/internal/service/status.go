@@ -13,10 +13,10 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	db "baton/server/pkg/db/generated"
+	"baton/server/pkg/db/pgconv"
 )
 
 const (
@@ -282,7 +282,7 @@ func (s *StatusService) Archive(ctx context.Context, wsID uuid.UUID, key string)
 		}
 		now := s.now()
 		if err := q.ArchiveIssueStatus(ctx, db.ArchiveIssueStatusParams{
-			WorkspaceID: wsID, Key: key, UpdatedAt: pgtype.Timestamptz{Time: now, Valid: true},
+			WorkspaceID: wsID, Key: key, UpdatedAt: pgconv.Timestamptz(now),
 		}); err != nil {
 			return fmt.Errorf("archive issue status: %w", err)
 		}

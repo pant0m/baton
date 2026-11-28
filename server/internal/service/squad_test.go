@@ -10,10 +10,10 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5/pgtype"
 
 	"baton/server/internal/service"
 	db "baton/server/pkg/db/generated"
+	"baton/server/pkg/db/pgconv"
 )
 
 func createSquadAgent(t *testing.T, agents *service.AgentService, ws, owner uuid.UUID, name string) service.AgentResponse {
@@ -469,7 +469,7 @@ func TestSquadOwnedIssueEditsDoNotWaitForWorkspaceLock(t *testing.T) {
 func seedSquadInput(t *testing.T, f runFixture, run uuid.UUID, kind string) db.RunInput {
 	t.Helper()
 	input, err := f.q.InsertRunInput(t.Context(), db.InsertRunInputParams{
-		WorkspaceID: f.ws, RunID: run, Kind: kind, SourceCommentID: pgtype.UUID{Bytes: uuid.New(), Valid: true},
+		WorkspaceID: f.ws, RunID: run, Kind: kind, SourceCommentID: pgconv.UUID(uuid.New()),
 		AuthorType: "member", AuthorID: f.owner, Body: kind, Status: "pending", CreatedAt: statusClock(),
 	})
 	if err != nil {

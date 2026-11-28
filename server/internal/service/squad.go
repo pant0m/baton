@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	db "baton/server/pkg/db/generated"
+	"baton/server/pkg/db/pgconv"
 )
 
 var (
@@ -243,7 +244,7 @@ func (s *SquadService) Archive(ctx context.Context, wsID, id uuid.UUID) (SquadAr
 	var cancelled []archivedRun
 	var transferred []db.Run
 	actor, actorErr := ActorFromContext(ctx)
-	squadID := issueUUID(id)
+	squadID := pgconv.UUID(id)
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
 		// The workspace lock stabilizes the references while their rows are locked.
@@ -306,7 +307,7 @@ func (s *SquadService) Archive(ctx context.Context, wsID, id uuid.UUID) (SquadAr
 				return fmt.Errorf("transfer queued squad leader runs: %w", err)
 			}
 		}
-		row, err = q.ArchiveSquad(ctx, db.ArchiveSquadParams{WorkspaceID: wsID, ID: id, ArchivedAt: runTimestamp(now)})
+		row, err = q.ArchiveSquad(ctx, db.ArchiveSquadParams{WorkspaceID: wsID, ID: id, ArchivedAt: pgconv.Timestamptz(now)})
 		if err != nil {
 			return squadWriteError("archive squad", err)
 		}
@@ -345,11 +346,11 @@ func transferSquadWorkflowSteps(ctx context.Context, q *db.Queries, workflow db.
 	var err error
 	if active {
 		count, err = q.TransferWorkflowStepSquadToAgent(ctx, db.TransferWorkflowStepSquadToAgentParams{
-			WorkspaceID: squad.WorkspaceID, WorkflowID: workflow.ID, SquadID: issueUUID(squad.ID), AgentID: issueUUID(squad.LeaderAgentID),
+			WorkspaceID: squad.WorkspaceID, WorkflowID: workflow.ID, SquadID: pgconv.UUID(squad.ID), AgentID: pgconv.UUID(squad.LeaderAgentID),
 		})
 	} else {
 		count, err = q.ClearWorkflowStepSquad(ctx, db.ClearWorkflowStepSquadParams{
-			WorkspaceID: squad.WorkspaceID, WorkflowID: workflow.ID, SquadID: issueUUID(squad.ID),
+			WorkspaceID: squad.WorkspaceID, WorkflowID: workflow.ID, SquadID: pgconv.UUID(squad.ID),
 		})
 	}
 	if err != nil {
@@ -379,11 +380,11 @@ func transferSquadIssues(ctx context.Context, q *db.Queries, squad db.Squad, iss
 		var err error
 		if active {
 			_, err = q.TransferIssueSquadToAgent(ctx, db.TransferIssueSquadToAgentParams{
-				WorkspaceID: squad.WorkspaceID, ID: issue.ID, SquadID: issueUUID(squad.ID), AgentID: issueUUID(squad.LeaderAgentID), UpdatedAt: now,
+				WorkspaceID: squad.WorkspaceID, ID: issue.ID, SquadID: pgconv.UUID(squad.ID), AgentID: pgconv.UUID(squad.LeaderAgentID), UpdatedAt: now,
 			})
 		} else {
 			_, err = q.ClearIssueSquadAssignee(ctx, db.ClearIssueSquadAssigneeParams{
-				WorkspaceID: squad.WorkspaceID, ID: issue.ID, SquadID: issueUUID(squad.ID), UpdatedAt: now,
+				WorkspaceID: squad.WorkspaceID, ID: issue.ID, SquadID: pgconv.UUID(squad.ID), UpdatedAt: now,
 			})
 		}
 		if err != nil {
@@ -424,7 +425,7 @@ func lockSquadForWrite(ctx context.Context, q *db.Queries, wsID, id uuid.UUID) (
 }
 
 func lockQueuedSquadRuns(ctx context.Context, q *db.Queries, wsID, id uuid.UUID) ([]db.Run, error) {
-	rows, err := q.LockQueuedSquadRuns(ctx, db.LockQueuedSquadRunsParams{WorkspaceID: wsID, SquadID: issueUUID(id)})
+	rows, err := q.LockQueuedSquadRuns(ctx, db.LockQueuedSquadRunsParams{WorkspaceID: wsID, SquadID: pgconv.UUID(id)})
 	if err != nil {
 		return nil, fmt.Errorf("lock queued squad runs: %w", err)
 	}
@@ -436,7 +437,7 @@ func cancelQueuedSquadRuns(ctx context.Context, q *db.Queries, wsID, id uuid.UUI
 		return nil, nil
 	}
 	rows, err := q.CancelQueuedSquadRuns(ctx, db.CancelQueuedSquadRunsParams{
-		WorkspaceID: wsID, SquadID: issueUUID(id), Ids: ids, FinishedAt: runTimestamp(now),
+		WorkspaceID: wsID, SquadID: pgconv.UUID(id), Ids: ids, FinishedAt: pgconv.Timestamptz(now),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("cancel queued squad runs: %w", err)
@@ -484,9 +485,19 @@ func squadWriteError(action string, err error) error {
 	return fmt.Errorf("%s: %w", action, err)
 }
 
+// Squad field limits, in runes.
+const (
+	maxSquadNameRunes         = 64
+	maxSquadDescriptionRunes  = 500
+	maxSquadInstructionsRunes = 32000
+	// maxSquadMemberRoleRunes bounds the free-text role a member plays in the
+	// squad; it is shown to every collaborating agent in its run brief.
+	maxSquadMemberRoleRunes = 500
+)
+
 func applySquadInput(row *db.Squad, in SquadInput) error {
 	if in.Name != nil {
-		name, err := validateName(*in.Name, "name", 64)
+		name, err := validateName(*in.Name, "name", maxSquadNameRunes)
 		if err != nil {
 			return err
 		}
@@ -497,7 +508,7 @@ func applySquadInput(row *db.Squad, in SquadInput) error {
 		dst   *string
 		value *string
 		limit int
-	}{{"description", &row.Description, in.Description, 500}, {"instructions", &row.Instructions, in.Instructions, 32000}} {
+	}{{"description", &row.Description, in.Description, maxSquadDescriptionRunes}, {"instructions", &row.Instructions, in.Instructions, maxSquadInstructionsRunes}} {
 		if field.value == nil {
 			continue
 		}
@@ -539,11 +550,11 @@ func squadRoster(input *[]SquadMemberInput, previous []db.SquadMember, oldLeader
 	}
 	seen := make(map[squadMemberKey]bool, len(members))
 	for _, member := range members {
-		if (member.MemberType != "agent" && member.MemberType != "member") || member.MemberID == uuid.Nil {
+		if !ValidActorType(member.MemberType) || member.MemberID == uuid.Nil {
 			return nil, ErrValidation{Field: "members", Message: "each member requires a valid member type and ID"}
 		}
-		if utf8.RuneCountInString(member.Role) > 500 || strings.ContainsRune(member.Role, 0) {
-			return nil, ErrValidation{Field: "members", Message: "member role must be at most 500 characters and contain no null characters"}
+		if utf8.RuneCountInString(member.Role) > maxSquadMemberRoleRunes || strings.ContainsRune(member.Role, 0) {
+			return nil, ErrValidation{Field: "members", Message: fmt.Sprintf("member role must be at most %d characters and contain no null characters", maxSquadMemberRoleRunes)}
 		}
 		key := squadMemberKey{member.MemberType, member.MemberID}
 		if seen[key] {
@@ -649,9 +660,7 @@ func squadResponse(row db.Squad, members []db.SquadMember) SquadResponse {
 		CreatedBy: row.CreatedBy, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
 		Members: make([]SquadMemberResponse, 0, len(members)),
 	}
-	if row.ArchivedAt.Valid {
-		out.ArchivedAt = &row.ArchivedAt.Time
-	}
+	out.ArchivedAt = pgconv.PtrTimestamptz(row.ArchivedAt)
 	for _, member := range members {
 		out.Members = append(out.Members, SquadMemberResponse{
 			MemberType: member.MemberType, MemberID: member.MemberID, Role: member.Role, Position: member.Position,

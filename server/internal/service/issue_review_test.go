@@ -7,6 +7,7 @@ import (
 	"baton/server/internal/service"
 	"baton/server/internal/testutil"
 	schema "baton/server/migrations"
+	"baton/server/pkg/db/pgconv"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
 )
@@ -36,7 +37,7 @@ func TestReviewRoundsFreezeDeliveryEnforceAllMovesAndSerializeDecisions(t *testi
 	if _, err = f.SwitchProjectWorkflow(ctx, f.ws, project.ID, "owner", &wf.ID, nil); err != nil {
 		t.Fatal(err)
 	}
-	pgID := pgtype.UUID{Bytes: project.ID, Valid: true}
+	pgID := pgconv.UUID(project.ID)
 	in := service.IssueInput{Title: new("Regional release"), ProjectID: &pgID, AcceptanceCriteria: new("0.8%"), StatusKey: new("done")}
 	if _, err := f.issues.Create(ctx, f.ws, f.actor, in); !errors.Is(err, service.ErrReviewRequired) {
 		t.Fatalf("create past gate: %v", err)
@@ -150,7 +151,7 @@ func TestRunReviewRequiresThisRunsSignedDeliveryAndLateFailurePreservesGate(t *t
 		t.Fatal(err)
 	}
 	agent := service.Actor{Type: "agent", ID: f.agent}
-	projectID := pgtype.UUID{Bytes: project.ID, Valid: true}
+	projectID := pgconv.UUID(project.ID)
 	issue, err := f.issues.Create(ctx, f.ws, f.actor, service.IssueInput{Title: new("Signed delivery"), ProjectID: &projectID, SetAssignee: true, Assignee: &agent})
 	if err != nil {
 		t.Fatal(err)
@@ -226,7 +227,7 @@ func TestReviewApprovalExpiresAfterWorkflowSwitchAndRejectedVersionCannotBeResub
 	if _, err := f.SwitchProjectWorkflow(ctx, f.ws, proj.ID, "owner", &wf.ID, nil); err != nil {
 		t.Fatal(err)
 	}
-	projectID := pgtype.UUID{Bytes: proj.ID, Valid: true}
+	projectID := pgconv.UUID(proj.ID)
 	issue, err := f.issues.Create(ctx, f.ws, f.actor, service.IssueInput{Title: new("Delivery"), ProjectID: &projectID})
 	if err != nil {
 		t.Fatal(err)
@@ -310,7 +311,7 @@ func TestReviewAllowsEarlyProjectChangesAndFreezesExplicitMemberDelivery(t *test
 		if _, err := f.SwitchProjectWorkflow(ctx, f.ws, row.ID, "owner", &wf.ID, nil); err != nil {
 			t.Fatal(err)
 		}
-		return pgtype.UUID{Bytes: row.ID, Valid: true}
+		return pgconv.UUID(row.ID)
 	}
 	a, b := project("Preparation"), project("Publication")
 	historical, err := f.issues.Create(ctx, f.ws, f.actor, service.IssueInput{Title: new("Previously finished"), StatusKey: new("done")})
@@ -422,7 +423,7 @@ func TestReviewEnablingAWorkflowPreservesAlreadyCompletedProjectHistory(t *testi
 	if err != nil {
 		t.Fatal(err)
 	}
-	projectID := pgtype.UUID{Bytes: project.ID, Valid: true}
+	projectID := pgconv.UUID(project.ID)
 	old, err := f.issues.Create(ctx, f.ws, f.actor, service.IssueInput{Title: new("Previous release"), ProjectID: &projectID, StatusKey: new("done")})
 	if err != nil {
 		t.Fatal(err)
@@ -507,7 +508,7 @@ func TestReviewRejectsWorkCompletedOutsideTheProjectAndReturnedUnsigned(t *testi
 	if _, err := f.SwitchProjectWorkflow(ctx, f.ws, row.ID, "owner", &wf.ID, nil); err != nil {
 		t.Fatal(err)
 	}
-	project := pgtype.UUID{Bytes: row.ID, Valid: true}
+	project := pgconv.UUID(row.ID)
 	issue, err := f.issues.Create(ctx, f.ws, f.actor, service.IssueInput{Title: new("Unsigned release"), ProjectID: &project})
 	if err != nil {
 		t.Fatal(err)

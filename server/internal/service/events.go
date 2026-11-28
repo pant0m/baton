@@ -97,7 +97,7 @@ func (s eventSource) publishByContext(ctx context.Context, wsID uuid.UUID, kind 
 
 func (s eventSource) publishPin(wsID, userID uuid.UUID) {
 	if s.publisher != nil {
-		s.publisher.Publish(Event{Type: EventPinChanged, WorkspaceID: wsID, Actor: Actor{Type: "member", ID: userID}, UserID: &userID})
+		s.publisher.Publish(Event{Type: EventPinChanged, WorkspaceID: wsID, Actor: Actor{Type: ActorMember, ID: userID}, UserID: &userID})
 	}
 }
 

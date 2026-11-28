@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	db "baton/server/pkg/db/generated"
+	"baton/server/pkg/db/pgconv"
 )
 
 var ErrProjectWorkflowForbidden = errors.New("only an owner, admin, or the project's member lead may switch its workflow")
@@ -36,10 +37,10 @@ func (s *WorkflowService) PreviewProjectWorkflow(ctx context.Context, wsID, proj
 			return err
 		}
 		missing, err = projectWorkflowMissing(ctx, q, wsID, projectID, target)
-		if err != nil || project.WorkflowID == issueUUID(target.ID) || !project.WorkflowID.Valid && target.IsDefault {
+		if err != nil || project.WorkflowID == pgconv.UUID(target.ID) || !project.WorkflowID.Valid && target.IsDefault {
 			return err
 		}
-		oldSteps, err := ApplicableIssueSteps(ctx, q, wsID, issueUUID(projectID))
+		oldSteps, err := ApplicableIssueSteps(ctx, q, wsID, pgconv.UUID(projectID))
 		if err != nil {
 			return err
 		}
@@ -76,7 +77,7 @@ func (s *WorkflowService) SwitchProjectWorkflow(ctx context.Context, wsID, proje
 		if err != nil {
 			return err
 		}
-		sameWorkflow := project.WorkflowID == issueUUID(target.ID) || (!project.WorkflowID.Valid && target.IsDefault)
+		sameWorkflow := project.WorkflowID == pgconv.UUID(target.ID) || (!project.WorkflowID.Valid && target.IsDefault)
 		var missing []StepUsage
 		var applicable map[string]string
 		if !sameWorkflow {
@@ -116,7 +117,7 @@ func (s *WorkflowService) SwitchProjectWorkflow(ctx context.Context, wsID, proje
 		}
 		if !sameWorkflow {
 			now := s.now()
-			oldSteps, err := ApplicableIssueSteps(ctx, q, wsID, issueUUID(projectID))
+			oldSteps, err := ApplicableIssueSteps(ctx, q, wsID, pgconv.UUID(projectID))
 			if err != nil {
 				return err
 			}
@@ -136,7 +137,7 @@ func (s *WorkflowService) SwitchProjectWorkflow(ctx context.Context, wsID, proje
 				workflowID = &target.ID
 			}
 			project, err = q.SetProjectWorkflow(ctx, db.SetProjectWorkflowParams{
-				WorkspaceID: wsID, ID: projectID, WorkflowID: nullableWorkflowUUID(workflowID), UpdatedAt: now,
+				WorkspaceID: wsID, ID: projectID, WorkflowID: pgconv.UUIDPtr(workflowID), UpdatedAt: now,
 			})
 			if err != nil {
 				return fmt.Errorf("set project workflow: %w", err)
@@ -159,8 +160,8 @@ func (s *WorkflowService) SwitchProjectWorkflow(ctx context.Context, wsID, proje
 }
 
 func canSwitchWorkflow(project db.Project, actor uuid.UUID, role string) bool {
-	return role == "owner" || role == "admin" ||
-		(project.LeadType.Valid && project.LeadType.String == "member" && project.LeadID == issueUUID(actor))
+	return CanAdministerWorkspace(role) ||
+		(project.LeadType.Valid && project.LeadType.String == "member" && project.LeadID == pgconv.UUID(actor))
 }
 
 func projectWorkflowTarget(ctx context.Context, q *db.Queries, wsID uuid.UUID, targetID *uuid.UUID) (db.Workflow, error) {
@@ -168,7 +169,7 @@ func projectWorkflowTarget(ctx context.Context, q *db.Queries, wsID uuid.UUID, t
 		id, err := defaultWorkflowID(ctx, q, wsID)
 		return db.Workflow{ID: id, IsDefault: true}, err
 	}
-	rows, err := q.ListWorkflows(ctx, db.ListWorkflowsParams{WorkspaceID: wsID, WorkflowID: issueUUID(*targetID)})
+	rows, err := q.ListWorkflows(ctx, db.ListWorkflowsParams{WorkspaceID: wsID, WorkflowID: pgconv.UUID(*targetID)})
 	if err != nil {
 		return db.Workflow{}, fmt.Errorf("find target workflow: %w", err)
 	}
@@ -183,7 +184,7 @@ func projectWorkflowMissing(ctx context.Context, q *db.Queries, wsID, projectID 
 		return nil, nil
 	}
 	rows, err := q.ProjectWorkflowMissingStatuses(ctx, db.ProjectWorkflowMissingStatusesParams{
-		WorkspaceID: wsID, ProjectID: issueUUID(projectID), WorkflowID: target.ID,
+		WorkspaceID: wsID, ProjectID: pgconv.UUID(projectID), WorkflowID: target.ID,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("count statuses missing from project workflow: %w", err)

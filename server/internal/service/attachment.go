@@ -20,6 +20,7 @@ import (
 
 	"baton/server/internal/storage"
 	db "baton/server/pkg/db/generated"
+	"baton/server/pkg/db/pgconv"
 )
 
 var (
@@ -203,7 +204,7 @@ func (s *AttachmentService) Delete(ctx context.Context, wsID, id uuid.UUID, acto
 			initial, description = row, true
 			return bindingChanged
 		}
-		if !description && (row.UploaderType != actor.Type || row.UploaderID != actor.ID) && role != "admin" && role != "owner" {
+		if !description && (row.UploaderType != actor.Type || row.UploaderID != actor.ID) && !CanAdministerWorkspace(role) {
 			return ErrAttachmentForbidden
 		}
 		issueID = row.IssueID
@@ -243,7 +244,7 @@ func (s *AttachmentService) Delete(ctx context.Context, wsID, id uuid.UUID, acto
 
 func (s *AttachmentService) OnIssueDeleted(ctx context.Context, tx pgx.Tx, wsID, issueID uuid.UUID) error {
 	return queueAttachmentFiles(ctx, s.queries.WithTx(tx), db.DeleteAttachmentsAndQueueFilesParams{
-		WorkspaceID: wsID, IssueID: issueUUID(issueID), CreatedAt: s.now(),
+		WorkspaceID: wsID, IssueID: pgconv.UUID(issueID), CreatedAt: s.now(),
 	})
 }
 
@@ -268,7 +269,7 @@ func (s *AttachmentService) CommentHooks(base CommentHooks) CommentHooks {
 
 func (s *AttachmentService) OnCommentDeleted(ctx context.Context, tx pgx.Tx, comment Comment) error {
 	return queueAttachmentFiles(ctx, s.queries.WithTx(tx), db.DeleteAttachmentsAndQueueFilesParams{
-		WorkspaceID: comment.WorkspaceID, CommentID: issueUUID(comment.ID), CreatedAt: s.now(),
+		WorkspaceID: comment.WorkspaceID, CommentID: pgconv.UUID(comment.ID), CreatedAt: s.now(),
 	})
 }
 
@@ -285,7 +286,7 @@ func AttachmentIDsError(field string) ErrValidation {
 }
 
 func (s *AttachmentService) BindCommentAttachments(ctx context.Context, tx pgx.Tx, comment Comment, ids []uuid.UUID) error {
-	_, err := bindAttachments(ctx, s.queries.WithTx(tx), comment.WorkspaceID, comment.IssueID, issueUUID(comment.ID),
+	_, err := bindAttachments(ctx, s.queries.WithTx(tx), comment.WorkspaceID, comment.IssueID, pgconv.UUID(comment.ID),
 		Actor{Type: comment.AuthorType, ID: comment.AuthorID}, ids, comment.CreatedAt)
 	return err
 }
@@ -295,7 +296,7 @@ func bindAttachments(ctx context.Context, q *db.Queries, wsID, issueID uuid.UUID
 	var descriptionIssueID pgtype.UUID
 	if !commentID.Valid {
 		field, limit = "description_attachment_ids", descriptionAttachmentLimit
-		descriptionIssueID = issueUUID(issueID)
+		descriptionIssueID = pgconv.UUID(issueID)
 	}
 	if len(ids) > limit {
 		return false, AttachmentIDsError(field)
@@ -335,8 +336,8 @@ func bindAttachments(ctx context.Context, q *db.Queries, wsID, issueID uuid.UUID
 	}
 	if len(bind) > 0 {
 		if err := q.BindAttachments(ctx, db.BindAttachmentsParams{
-			WorkspaceID: wsID, IssueID: issueUUID(issueID), CommentID: commentID, Ids: bind,
-			BoundAt: pgtype.Timestamptz{Time: now, Valid: true},
+			WorkspaceID: wsID, IssueID: pgconv.UUID(issueID), CommentID: commentID, Ids: bind,
+			BoundAt: pgconv.Timestamptz(now),
 		}); err != nil {
 			return false, fmt.Errorf("bind attachment rows: %w", err)
 		}
@@ -383,7 +384,7 @@ func (s *AttachmentService) ListIssue(ctx context.Context, wsID uuid.UUID, ref s
 
 func listIssueAttachments(ctx context.Context, q *db.Queries, issue db.Issue, descriptionOnly bool) ([]db.Attachment, error) {
 	rows, err := q.ListIssueAttachments(ctx, db.ListIssueAttachmentsParams{
-		WorkspaceID: issue.WorkspaceID, IssueID: issueUUID(issue.ID), DescriptionOnly: descriptionOnly, PageSize: issueAttachmentListLimit + 1,
+		WorkspaceID: issue.WorkspaceID, IssueID: pgconv.UUID(issue.ID), DescriptionOnly: descriptionOnly, PageSize: issueAttachmentListLimit + 1,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("list issue attachments: %w", err)

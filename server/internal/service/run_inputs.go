@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	db "baton/server/pkg/db/generated"
+	"baton/server/pkg/db/pgconv"
 	"baton/server/pkg/protocol"
 )
 
@@ -31,7 +32,7 @@ type RunInputChanged struct {
 func (s *RunService) publishRunInput(actor Actor, row db.Run, input db.RunInput, audience *uuid.UUID) {
 	if s != nil && s.canPublishRun(row, audience) {
 		s.publishScoped(row.WorkspaceID, actor, audience, EventRunInputChanged, RunInputChanged{
-			RunInput: input, Scope: runScope(row), IssueID: workflowUUIDPointer(row.IssueID), ChatID: workflowUUIDPointer(row.ChatID),
+			RunInput: input, Scope: runScope(row), IssueID: pgconv.PtrUUID(row.IssueID), ChatID: pgconv.PtrUUID(row.ChatID),
 		})
 	}
 }
@@ -158,7 +159,7 @@ func (s *RunService) AckRunInput(ctx context.Context, ws, owner, runID, inputID 
 		s.publishRunInput(actor, run, input, audience)
 		s.publishQueued(actor, queued, audience)
 	}
-	return protocol.AckRunInputResponse{InputID: input.ID, Status: input.Status, FallbackRunID: workflowUUIDPointer(input.FallbackRunID)}, nil
+	return protocol.AckRunInputResponse{InputID: input.ID, Status: input.Status, FallbackRunID: pgconv.PtrUUID(input.FallbackRunID)}, nil
 }
 
 func fallbackChatInput(ctx context.Context, q *db.Queries, chat db.Chat, agent db.Agent, input db.RunInput, now time.Time) (db.RunInput, db.Run, error) {
@@ -171,7 +172,7 @@ func fallbackChatInput(ctx context.Context, q *db.Queries, chat db.Chat, agent d
 		return db.RunInput{}, db.Run{}, err
 	}
 	input, err = q.MarkRunInputFallbackQueued(ctx, db.MarkRunInputFallbackQueuedParams{
-		WorkspaceID: input.WorkspaceID, RunID: input.RunID, ID: input.ID, FallbackRunID: issueUUID(queued.ID), UpdatedAt: now,
+		WorkspaceID: input.WorkspaceID, RunID: input.RunID, ID: input.ID, FallbackRunID: pgconv.UUID(queued.ID), UpdatedAt: now,
 	})
 	return input, queued, err
 }
@@ -256,7 +257,7 @@ func (s *RunService) FallbackFailedInput(ctx context.Context, ws, runID, inputID
 			return err
 		}
 		out.Input, err = q.MarkRunInputFallbackQueued(ctx, db.MarkRunInputFallbackQueuedParams{
-			WorkspaceID: ws, RunID: runID, ID: inputID, FallbackRunID: issueUUID(out.Run.ID), UpdatedAt: now,
+			WorkspaceID: ws, RunID: runID, ID: inputID, FallbackRunID: pgconv.UUID(out.Run.ID), UpdatedAt: now,
 		})
 		return err
 	})

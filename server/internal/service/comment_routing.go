@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	db "baton/server/pkg/db/generated"
+	"baton/server/pkg/db/pgconv"
 )
 
 type commentTarget struct {
@@ -76,7 +77,7 @@ func (s *CommentService) routeComment(ctx context.Context, q *db.Queries, issue 
 	for _, target := range targets {
 		ids = append(ids, target.agent)
 	}
-	candidates, err := q.ListUnfinishedIssueRunsByAgentIDs(ctx, db.ListUnfinishedIssueRunsByAgentIDsParams{WorkspaceID: ws, IssueID: issueUUID(issue.ID), AgentIds: ids})
+	candidates, err := q.ListUnfinishedIssueRunsByAgentIDs(ctx, db.ListUnfinishedIssueRunsByAgentIDsParams{WorkspaceID: ws, IssueID: pgconv.UUID(issue.ID), AgentIds: ids})
 	if err != nil {
 		return effects, err
 	}
@@ -198,8 +199,8 @@ func (s *CommentService) routeComment(ctx context.Context, q *db.Queries, issue 
 			inputTime = existing[len(existing)-1].CreatedAt.Add(time.Microsecond)
 		}
 		input, err := q.InsertRunInput(ctx, db.InsertRunInputParams{
-			WorkspaceID: ws, RunID: run.ID, Kind: kind, SourceCommentID: issueUUID(r.comment.ID), SourceRunID: r.sourceID(),
-			RootID: issueUUID(commentRootID(r.comment.Comment)), SquadID: target.squad, SquadRole: target.role, IsGuest: target.guest,
+			WorkspaceID: ws, RunID: run.ID, Kind: kind, SourceCommentID: pgconv.UUID(r.comment.ID), SourceRunID: r.sourceID(),
+			RootID: pgconv.UUID(commentRootID(r.comment.Comment)), SquadID: target.squad, SquadRole: target.role, IsGuest: target.guest,
 			AuthorType: actor.Type, AuthorID: actor.ID, Body: r.comment.Body, Status: "pending", CreatedAt: inputTime,
 		})
 		if err != nil {
@@ -271,7 +272,7 @@ func (r *commentRoutingContext) lockRecipients(ctx context.Context, q *db.Querie
 			if id == uuid.Nil {
 				continue
 			}
-			inputs, err := q.ListRunInputsByComment(ctx, db.ListRunInputsByCommentParams{WorkspaceID: ws, SourceCommentID: issueUUID(id)})
+			inputs, err := q.ListRunInputsByComment(ctx, db.ListRunInputsByCommentParams{WorkspaceID: ws, SourceCommentID: pgconv.UUID(id)})
 			if err != nil {
 				return err
 			}
@@ -375,7 +376,7 @@ func (r commentRoutingContext) resolve(ctx context.Context, q *db.Queries, actio
 			if r.actor.ID == acting.LeaderAgentID {
 				break
 			}
-			if r.source.SquadID != issueUUID(acting.ID) || !squadHasAgent(acting, r.members, r.actor.ID) {
+			if r.source.SquadID != pgconv.UUID(acting.ID) || !squadHasAgent(acting, r.members, r.actor.ID) {
 				break
 			}
 			if acting.Mode == "direct_handoff" && r.humanSquadMention(acting.ID, human) {
@@ -426,7 +427,7 @@ func (r commentRoutingContext) resolve(ctx context.Context, q *db.Queries, actio
 		}
 		if !haveCount {
 			var err error
-			count, err = q.CountRecentDirectSquadHandoffs(ctx, db.CountRecentDirectSquadHandoffsParams{WorkspaceID: r.issue.WorkspaceID, IssueID: r.issue.ID, Since: now.Add(-24 * time.Hour)})
+			count, err = q.CountRecentDirectSquadHandoffs(ctx, db.CountRecentDirectSquadHandoffsParams{WorkspaceID: r.issue.WorkspaceID, IssueID: r.issue.ID, Since: now.Add(-squadHandoffWindow)})
 			if err != nil {
 				return nil, err
 			}
@@ -461,6 +462,25 @@ func (r commentRoutingContext) resolve(ctx context.Context, q *db.Queries, actio
 	return selected, nil
 }
 
+// Direct-handoff caps for squads in direct_handoff mode. When a peer-to-peer
+// handoff would exceed one, the comment is redirected to the squad leader
+// instead, so two agents cannot ping-pong an issue forever.
+const (
+	// squadHandoffPairRounds caps completed alternating exchanges (A→B then
+	// B→A) between one pair since the leader last intervened.
+	squadHandoffPairRounds = 3
+	// squadHandoffPairLegs caps direct legs in either direction between one
+	// pair since the leader last intervened, so same-direction spam is caught
+	// too.
+	squadHandoffPairLegs = 6
+	// squadHandoffWindowLimit caps effected direct handoffs on one issue
+	// within squadHandoffWindow, across every pair and squad.
+	squadHandoffWindowLimit = 20
+	// squadHandoffWindow is the rolling window of squadHandoffWindowLimit. A
+	// handoff exactly this old has expired.
+	squadHandoffWindow = 24 * time.Hour
+)
+
 func directHandoffOutcome(legs []db.SquadHandoff, windowCount int64) string {
 	rounds := 0
 	var previous uuid.UUID
@@ -473,9 +493,9 @@ func directHandoffOutcome(legs []db.SquadHandoff, windowCount int64) string {
 		}
 	}
 	switch {
-	case rounds >= 3 || len(legs) >= 6:
+	case rounds >= squadHandoffPairRounds || len(legs) >= squadHandoffPairLegs:
 		return "escalated_pair_limit"
-	case windowCount >= 20:
+	case windowCount >= squadHandoffWindowLimit:
 		return "escalated_window_limit"
 	default:
 		return "direct"
@@ -528,7 +548,7 @@ func (r commentRoutingContext) queueComment(ctx context.Context, q *db.Queries, 
 		if err != nil {
 			return db.Run{}, "", err
 		}
-		run, err = enqueueRun(ctx, q, db.EnqueueRunParams{WorkspaceID: r.issue.WorkspaceID, IssueID: issueUUID(r.issue.ID), AgentID: target.agent,
+		run, err = enqueueRun(ctx, q, db.EnqueueRunParams{WorkspaceID: r.issue.WorkspaceID, IssueID: pgconv.UUID(r.issue.ID), AgentID: target.agent,
 			RuntimeID: r.agents[target.agent].RuntimeID, TriggerKind: trigger, TriggeredByType: r.actor.Type, TriggeredByID: r.actor.ID,
 			SquadID: target.squad, IsGuest: target.guest, TriggerContext: context, RunMode: "rpc", Attempt: 1, CreatedAt: now})
 		if err != nil {
@@ -544,7 +564,7 @@ func (r commentRoutingContext) squadTarget(squad db.Squad, agent uuid.UUID, gues
 	if squad.LeaderAgentID == agent {
 		role = "leader"
 	}
-	return commentTarget{agent: agent, squad: issueUUID(squad.ID), role: role, guest: guest, trigger: trigger}
+	return commentTarget{agent: agent, squad: pgconv.UUID(squad.ID), role: role, guest: guest, trigger: trigger}
 }
 
 func (r commentRoutingContext) isGuest(squad uuid.UUID) bool {
@@ -555,7 +575,7 @@ func (r commentRoutingContext) sourceID() pgtype.UUID {
 	if r.source.ID == uuid.Nil {
 		return pgtype.UUID{}
 	}
-	return issueUUID(r.source.ID)
+	return pgconv.UUID(r.source.ID)
 }
 
 func (r commentRoutingContext) humanSquadMention(squad uuid.UUID, mentioned []uuid.UUID) bool {
@@ -573,9 +593,9 @@ func (r commentRoutingContext) threadHasSquad(id uuid.UUID) bool {
 
 func (r commentRoutingContext) recordHandoff(ctx context.Context, q *db.Queries, squad, target, run uuid.UUID, outcome string, now time.Time) error {
 	p := db.InsertSquadHandoffParams{WorkspaceID: r.issue.WorkspaceID, IssueID: r.issue.ID, SquadID: squad, FromAgentID: r.actor.ID,
-		ToType: "agent", ToID: target, CommentID: issueUUID(r.comment.ID), Outcome: outcome, CreatedAt: now}
+		ToType: "agent", ToID: target, CommentID: pgconv.UUID(r.comment.ID), Outcome: outcome, CreatedAt: now}
 	if run != uuid.Nil {
-		p.RunID = issueUUID(run)
+		p.RunID = pgconv.UUID(run)
 	}
 	_, err := q.InsertSquadHandoff(ctx, p)
 	return err

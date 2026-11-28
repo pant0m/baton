@@ -8,10 +8,10 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	db "baton/server/pkg/db/generated"
+	"baton/server/pkg/db/pgconv"
 	"baton/server/pkg/protocol"
 )
 
@@ -97,8 +97,8 @@ func (s *RunService) publishRun(actor Actor, row db.Run, audiences ...*uuid.UUID
 		return
 	}
 	s.publishScoped(row.WorkspaceID, actor, audience, EventRunChanged, RunChanged{
-		ID: row.ID, Scope: runScope(row), IssueID: workflowUUIDPointer(row.IssueID), ChatID: workflowUUIDPointer(row.ChatID),
-		SquadID: workflowUUIDPointer(row.SquadID), AgentID: row.AgentID, RuntimeID: workflowUUIDPointer(row.RuntimeID),
+		ID: row.ID, Scope: runScope(row), IssueID: pgconv.PtrUUID(row.IssueID), ChatID: pgconv.PtrUUID(row.ChatID),
+		SquadID: pgconv.PtrUUID(row.SquadID), AgentID: row.AgentID, RuntimeID: pgconv.PtrUUID(row.RuntimeID),
 		Status: row.Status, Steerable: row.Steerable, RunMode: row.RunMode,
 	})
 }
@@ -119,10 +119,6 @@ func activeRun(status string) bool {
 
 func terminalRun(status string) bool {
 	return status == "completed" || status == "failed" || status == "cancelled"
-}
-
-func runTimestamp(at time.Time) pgtype.Timestamptz {
-	return pgtype.Timestamptz{Time: at, Valid: true}
 }
 
 func verifyRunRuntime(row db.Runtime, err error, owner uuid.UUID, generation int64) error {
@@ -148,7 +144,7 @@ func runLookupError(err error) error {
 }
 
 func checkRunIdentity(row db.Run, runtimeID uuid.UUID, generation int64) error {
-	if row.RuntimeID != issueUUID(runtimeID) {
+	if row.RuntimeID != pgconv.UUID(runtimeID) {
 		return ErrRuntimeForbidden
 	}
 	if row.Generation != generation {
@@ -186,7 +182,7 @@ func (s *RunService) StartRun(ctx context.Context, wsID, ownerUserID, runID uuid
 		}
 		switch row.Status {
 		case "claimed":
-			row, err = q.StartRun(ctx, db.StartRunParams{WorkspaceID: wsID, ID: runID, StartedAt: runTimestamp(s.now())})
+			row, err = q.StartRun(ctx, db.StartRunParams{WorkspaceID: wsID, ID: runID, StartedAt: pgconv.Timestamptz(s.now())})
 			if err != nil {
 				return fmt.Errorf("start run: %w", err)
 			}
@@ -238,7 +234,7 @@ func (s *RunService) HeartbeatRun(ctx context.Context, wsID, ownerUserID, runID 
 			return ErrRunNotActive
 		}
 		now := s.now()
-		if err := q.HeartbeatRun(ctx, db.HeartbeatRunParams{WorkspaceID: wsID, ID: runID, LastHeartbeatAt: runTimestamp(now)}); err != nil {
+		if err := q.HeartbeatRun(ctx, db.HeartbeatRunParams{WorkspaceID: wsID, ID: runID, LastHeartbeatAt: pgconv.Timestamptz(now)}); err != nil {
 			return fmt.Errorf("heartbeat run: %w", err)
 		}
 		out.LeaseUntil = now.Add(runLease)
@@ -305,7 +301,7 @@ func terminateRunTx(ctx context.Context, q *db.Queries, row db.Run, status, kind
 	saved, err := q.SetRunTerminal(ctx, db.SetRunTerminalParams{
 		WorkspaceID: row.WorkspaceID, ID: row.ID, Status: status, FailureKind: kind,
 		FailureMessage: message, SessionID: session, BranchName: branchName, LeftoverRef: leftoverRef,
-		FinishedAt: runTimestamp(now),
+		FinishedAt: pgconv.Timestamptz(now),
 	})
 	if err != nil {
 		return db.Run{}, fmt.Errorf("set terminal run state: %w", err)

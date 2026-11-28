@@ -15,10 +15,10 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	db "baton/server/pkg/db/generated"
+	"baton/server/pkg/db/pgconv"
 	"baton/server/pkg/protocol"
 )
 
@@ -341,21 +341,21 @@ func (s *RuntimeService) Delete(ctx context.Context, wsID, id uuid.UUID) (Delete
 		if IsRuntimeOnline(now, row.LastHeartbeatAt) {
 			return ErrRuntimeOnline
 		}
-		agents, err := q.LockRuntimeAgents(ctx, db.LockRuntimeAgentsParams{WorkspaceID: wsID, RuntimeID: pgtype.UUID{Bytes: id, Valid: true}})
+		agents, err := q.LockRuntimeAgents(ctx, db.LockRuntimeAgentsParams{WorkspaceID: wsID, RuntimeID: pgconv.UUID(id)})
 		if err != nil {
 			return fmt.Errorf("lock runtime agents: %w", err)
 		}
-		active, err := q.HasActiveRuntimeRun(ctx, db.HasActiveRuntimeRunParams{WorkspaceID: wsID, RuntimeID: pgtype.UUID{Bytes: id, Valid: true}})
+		active, err := q.HasActiveRuntimeRun(ctx, db.HasActiveRuntimeRunParams{WorkspaceID: wsID, RuntimeID: pgconv.UUID(id)})
 		if err != nil {
 			return fmt.Errorf("check active runtime runs: %w", err)
 		}
 		if active {
 			return ErrRuntimeInUse
 		}
-		if err := q.ClearRunsRuntime(ctx, db.ClearRunsRuntimeParams{WorkspaceID: wsID, RuntimeID: pgtype.UUID{Bytes: id, Valid: true}}); err != nil {
+		if err := q.ClearRunsRuntime(ctx, db.ClearRunsRuntimeParams{WorkspaceID: wsID, RuntimeID: pgconv.UUID(id)}); err != nil {
 			return fmt.Errorf("clear run runtime references: %w", err)
 		}
-		if err := q.UnbindRuntimeAgents(ctx, db.UnbindRuntimeAgentsParams{WorkspaceID: wsID, RuntimeID: pgtype.UUID{Bytes: id, Valid: true}, UpdatedAt: now}); err != nil {
+		if err := q.UnbindRuntimeAgents(ctx, db.UnbindRuntimeAgentsParams{WorkspaceID: wsID, RuntimeID: pgconv.UUID(id), UpdatedAt: now}); err != nil {
 			return fmt.Errorf("unbind runtime agents: %w", err)
 		}
 		deleted, err := q.DeleteRuntime(ctx, db.DeleteRuntimeParams{WorkspaceID: wsID, ID: id})

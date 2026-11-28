@@ -100,6 +100,14 @@ func TestLayerImports(t *testing.T) {
 			why:       "middleware maps service sentinel errors; database errors such as pgx.ErrNoRows stay in service",
 		},
 		{
+			layer: module + "/internal/service",
+			forbidden: []string{
+				module + "/internal/daemonws", module + "/internal/realtime",
+				module + "/internal/handler", module + "/internal/middleware",
+			},
+			why: "services own domain rules; transports (daemon websocket, realtime) and HTTP layers depend on service, never the reverse",
+		},
+		{
 			layer:      module + "/internal/daemon",
 			transitive: true,
 			forbidden:  []string{module + "/pkg/db", module + "/internal/service", "github.com/jackc/pgx/v5"},

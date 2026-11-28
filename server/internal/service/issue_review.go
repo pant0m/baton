@@ -11,9 +11,9 @@ import (
 	"unicode/utf8"
 
 	db "baton/server/pkg/db/generated"
+	"baton/server/pkg/db/pgconv"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgtype"
 )
 
 var ErrReviewRequired = errors.New("this delivery requires a human review")
@@ -156,7 +156,7 @@ func (s *IssueService) ReassignReview(ctx context.Context, ws uuid.UUID, ref str
 		if err != nil {
 			return issueLookupError("get review", err)
 		}
-		if actor.ID != round.ReviewerID && role != "owner" && role != "admin" {
+		if actor.ID != round.ReviewerID && !CanAdministerWorkspace(role) {
 			return ErrReviewForbidden
 		}
 		if round.State != "pending" || round.StatusKey != row.StatusKey {
@@ -180,7 +180,7 @@ func (s *IssueService) ReassignReview(ctx context.Context, ws uuid.UUID, ref str
 		}
 		now := s.now()
 		current, err := q.MoveIssue(ctx, db.MoveIssueParams{WorkspaceID: ws, ID: row.ID, StatusKey: row.StatusKey, Position: row.Position,
-			AssigneeType: pgtype.Text{String: "member", Valid: true}, AssigneeID: issueUUID(reviewer), UpdatedAt: now})
+			AssigneeType: pgconv.Text("member"), AssigneeID: pgconv.UUID(reviewer), UpdatedAt: now})
 		if err != nil {
 			return err
 		}
@@ -257,7 +257,7 @@ func signReview(ctx context.Context, q *db.Queries, actor Actor, r db.IssueRevie
 		}
 	}
 	r, err := q.DecideIssueReview(ctx, db.DecideIssueReviewParams{WorkspaceID: r.WorkspaceID, IssueID: r.IssueID, ID: r.ID, State: decision.State,
-		DecisionBy: issueUUID(actor.ID), DecisionReason: decision.Reason, DecidedAt: runTimestamp(now)})
+		DecisionBy: pgconv.UUID(actor.ID), DecisionReason: decision.Reason, DecidedAt: pgconv.Timestamptz(now)})
 	if err != nil {
 		return r, err
 	}
@@ -281,7 +281,7 @@ func submitReview(ctx context.Context, q *db.Queries, actor Actor, before, after
 	p := db.CreateIssueReviewParams{WorkspaceID: after.WorkspaceID, IssueID: after.ID, WorkflowID: workflowID, StatusKey: step.StatusKey,
 		ReviewerID: *step.Handler.ID, StepCriteria: step.Instructions, IssueCriteria: after.AcceptanceCriteria,
 		SubmittedByType: actor.Type, SubmittedByID: actor.ID, ReturnToType: actor.Type, ReturnToID: actor.ID,
-		Delivery: summary, NextStatusKey: *step.EffectiveNextStatusKey, BackStatusKey: nullableWorkflowKey(step.BackStatusKey), SubmittedAt: now}
+		Delivery: summary, NextStatusKey: *step.EffectiveNextStatusKey, BackStatusKey: pgconv.TextPtr(step.BackStatusKey), SubmittedAt: now}
 	if before.AssigneeID.Valid && (before.AssigneeType.String == "squad" || before.AssigneeID.Bytes == actor.ID) {
 		p.ReturnToType, p.ReturnToID = before.AssigneeType.String, before.AssigneeID.Bytes
 	}
@@ -296,16 +296,16 @@ func submitReview(ctx context.Context, q *db.Queries, actor Actor, before, after
 		case delivery.CommentID != nil:
 			c, err = q.GetComment(ctx, db.GetCommentParams{WorkspaceID: after.WorkspaceID, ID: *delivery.CommentID})
 		default:
-			c, err = q.LatestRunDelivery(ctx, db.LatestRunDeliveryParams{WorkspaceID: after.WorkspaceID, IssueID: after.ID, SourceRunID: issueUUID(principal.RunID)})
+			c, err = q.LatestRunDelivery(ctx, db.LatestRunDeliveryParams{WorkspaceID: after.WorkspaceID, IssueID: after.ID, SourceRunID: pgconv.UUID(principal.RunID)})
 		}
-		if errors.Is(err, pgx.ErrNoRows) || err == nil && (c.IssueID != after.ID || c.DeletedAt.Valid || c.IsNote || isRun && c.SourceRunID != issueUUID(principal.RunID)) {
+		if errors.Is(err, pgx.ErrNoRows) || err == nil && (c.IssueID != after.ID || c.DeletedAt.Valid || c.IsNote || isRun && c.SourceRunID != pgconv.UUID(principal.RunID)) {
 			return ErrValidation{Field: "review_delivery", Message: "submit a delivery summary or an identifiable delivery comment"}
 		}
 		if err != nil {
 			return err
 		}
 		p.Delivery = c.Body
-		p.SourceCommentID, p.CommentRevision, p.SourceRunID = issueUUID(c.ID), pgtype.Int4{Int32: c.Revision, Valid: true}, c.SourceRunID
+		p.SourceCommentID, p.CommentRevision, p.SourceRunID = pgconv.UUID(c.ID), pgconv.Int4(c.Revision), c.SourceRunID
 	} else if summary == "" {
 		return ErrValidation{Field: "review_delivery", Message: "choose a delivery comment or provide a summary"}
 	}
@@ -400,7 +400,7 @@ func (s *IssueService) transitionReview(ctx context.Context, q *db.Queries, acto
 		}
 	}
 	if len(invalidate) > 0 {
-		if err := q.InvalidateReviewApprovals(ctx, db.InvalidateReviewApprovalsParams{WorkspaceID: after.WorkspaceID, IssueID: after.ID, Keys: invalidate, InvalidatedAt: runTimestamp(s.now())}); err != nil {
+		if err := q.InvalidateReviewApprovals(ctx, db.InvalidateReviewApprovalsParams{WorkspaceID: after.WorkspaceID, IssueID: after.ID, Keys: invalidate, InvalidatedAt: pgconv.Timestamptz(s.now())}); err != nil {
 			return nil, err
 		}
 	}
@@ -491,5 +491,5 @@ func applyReviewMigration(ctx context.Context, q *db.Queries, ws uuid.UUID, proj
 	if err != nil || len(ids) == 0 {
 		return err
 	}
-	return q.InvalidateReviewRounds(ctx, db.InvalidateReviewRoundsParams{WorkspaceID: ws, Ids: ids, InvalidatedAt: runTimestamp(now)})
+	return q.InvalidateReviewRounds(ctx, db.InvalidateReviewRoundsParams{WorkspaceID: ws, Ids: ids, InvalidatedAt: pgconv.Timestamptz(now)})
 }

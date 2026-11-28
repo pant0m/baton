@@ -8,8 +8,7 @@ import (
 	"time"
 
 	"baton/server/internal/service"
-
-	"github.com/jackc/pgx/v5/pgtype"
+	"baton/server/pkg/db/pgconv"
 )
 
 func createWaitingIssue(t *testing.T, f runFixture, blockers ...string) service.Issue {
@@ -200,7 +199,7 @@ func TestIssueDependencyHeldWorkflowKeepsStepInstructions(t *testing.T) {
 	}
 	blocker := f.createRunIssue(t, "todo")
 	dependent, err := f.issues.Create(ctx, f.ws, f.actor, service.IssueInput{
-		Title: new("Workflow dependent"), ProjectID: &pgtype.UUID{Bytes: project.ID, Valid: true},
+		Title: new("Workflow dependent"), ProjectID: new(pgconv.UUID(project.ID)),
 		DependsOn: []string{blocker.Identifier},
 	})
 	if err != nil {

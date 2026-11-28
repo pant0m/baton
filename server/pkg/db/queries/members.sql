@@ -14,7 +14,7 @@ FROM members m
 JOIN users u ON u.id = m.user_id
 WHERE m.workspace_id = @workspace_id
 ORDER BY lower(u.name), m.user_id
-LIMIT 1001;
+LIMIT sqlc.arg(limit_rows);
 
 -- name: LockPinMember :one
 SELECT user_id FROM members

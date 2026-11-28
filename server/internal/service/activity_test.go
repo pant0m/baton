@@ -10,14 +10,15 @@ import (
 
 	"baton/server/internal/service"
 	db "baton/server/pkg/db/generated"
+	"baton/server/pkg/db/pgconv"
 )
 
 func TestChangedIssueActivities(t *testing.T) {
 	id := uuid.MustParse("10000000-0000-0000-0000-000000000001")
 	person := service.Actor{Type: "member", ID: id}
 	assigned := db.Issue{
-		AssigneeType: pgtype.Text{String: person.Type, Valid: true},
-		AssigneeID:   pgtype.UUID{Bytes: id, Valid: true},
+		AssigneeType: pgconv.Text(person.Type),
+		AssigneeID:   pgconv.UUID(id),
 	}
 	linked := db.Issue{ParentID: assigned.AssigneeID, ProjectID: assigned.AssigneeID}
 	dated := db.Issue{StartDate: pgtype.Date{Valid: true, Time: time.Date(2026, 11, 27, 0, 0, 0, 0, time.UTC)},

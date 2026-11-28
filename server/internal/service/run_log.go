@@ -17,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	db "baton/server/pkg/db/generated"
+	"baton/server/pkg/db/pgconv"
 	"baton/server/pkg/protocol"
 )
 
@@ -121,7 +122,7 @@ func (s *RunService) IngestEvents(ctx context.Context, wsID, owner, runID uuid.U
 	}
 	for _, seq := range inserted {
 		if s.canPublishRun(row, audience) {
-			s.publishScoped(wsID, Actor{Type: "member", ID: owner}, audience, EventRunEventCreated, RunEventCreated{RunID: runID, ChatID: workflowUUIDPointer(row.ChatID), Seq: seq})
+			s.publishScoped(wsID, Actor{Type: "member", ID: owner}, audience, EventRunEventCreated, RunEventCreated{RunID: runID, ChatID: pgconv.PtrUUID(row.ChatID), Seq: seq})
 		}
 	}
 	return protocol.EventsBatchResponse{Inserted: len(inserted), AckedSeq: ack}, nil
@@ -198,7 +199,7 @@ func (s *RunService) ReportUsage(ctx context.Context, wsID, owner, runID uuid.UU
 		for _, usage := range req.Usage {
 			var cost pgtype.Float8
 			if usage.CostUSD != nil {
-				cost = pgtype.Float8{Float64: *usage.CostUSD, Valid: true}
+				cost = pgconv.Float8(*usage.CostUSD)
 			}
 			if err := q.UpsertRunUsage(ctx, db.UpsertRunUsageParams{
 				WorkspaceID: wsID, RunID: runID, Provider: usage.Provider, Model: usage.Model,
@@ -227,10 +228,7 @@ func (s *RunService) ListUsage(ctx context.Context, wsID, runID uuid.UUID) ([]pr
 	}
 	usage := make([]protocol.UsageSnapshot, 0, len(rows))
 	for _, row := range rows {
-		var cost *float64
-		if row.CostUsd.Valid {
-			cost = new(row.CostUsd.Float64)
-		}
+		cost := pgconv.PtrFloat8(row.CostUsd)
 		usage = append(usage, protocol.UsageSnapshot{
 			Provider: row.Provider, Model: row.Model, InputTokens: row.InputTokens, OutputTokens: row.OutputTokens,
 			CacheReadTokens: row.CacheReadTokens, CacheWriteTokens: row.CacheWriteTokens,

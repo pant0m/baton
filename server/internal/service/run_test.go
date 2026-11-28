@@ -12,10 +12,10 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgtype"
 
 	"baton/server/internal/service"
 	db "baton/server/pkg/db/generated"
+	"baton/server/pkg/db/pgconv"
 	"baton/server/pkg/protocol"
 )
 
@@ -42,7 +42,7 @@ func newRunFixture(t *testing.T) runFixture {
 	runtime := runtimes.Runtimes[0]
 	agents := service.NewAgentService(f.pool, q, statusClock)
 	agent, err := agents.Create(ctx, f.ws, f.owner, service.AgentInput{
-		Name: new("Runner"), RuntimeID: &pgtype.UUID{Bytes: runtime.ID, Valid: true},
+		Name: new("Runner"), RuntimeID: new(pgconv.UUID(runtime.ID)),
 		EnvVars: map[string]*string{"TEST_SECRET": new("secret-value")}, CustomArgs: []string{"--test"},
 	})
 	if err != nil {
@@ -268,7 +268,7 @@ func TestClaimReadsCoherentExecutionSnapshot(t *testing.T) {
 		t.Fatal(err)
 	}
 	issue, err := f.issues.Create(ctx, f.ws, f.actor, service.IssueInput{
-		Title: new("Before issue"), ProjectID: &pgtype.UUID{Bytes: project.ID, Valid: true},
+		Title: new("Before issue"), ProjectID: new(pgconv.UUID(project.ID)),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -400,7 +400,7 @@ func TestClaimBundleCancellationRequeuesAndRevokes(t *testing.T) {
 		t.Fatal(err)
 	}
 	issue, err := f.issues.Create(ctx, f.ws, f.actor, service.IssueInput{
-		Title: new("Run issue"), ProjectID: &pgtype.UUID{Bytes: project.ID, Valid: true},
+		Title: new("Run issue"), ProjectID: new(pgconv.UUID(project.ID)),
 	})
 	if err != nil {
 		t.Fatal(err)

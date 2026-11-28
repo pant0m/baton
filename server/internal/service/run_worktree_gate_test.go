@@ -5,9 +5,9 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5/pgtype"
 
 	"baton/server/internal/service"
+	"baton/server/pkg/db/pgconv"
 	"baton/server/pkg/protocol"
 )
 
@@ -66,7 +66,7 @@ func TestLocalWorktreeCapabilityGatesAndBranchDelivery(t *testing.T) {
 
 	// 2. Claim succeeds on capable runtime, and FinishRun persists branch_name & leftover_ref.
 	issue, err := f.issues.Create(ctx, f.ws, f.actor, service.IssueInput{
-		Title: new("Worktree task"), ProjectID: &pgtype.UUID{Bytes: project.ID, Valid: true}, StatusKey: new("todo"),
+		Title: new("Worktree task"), ProjectID: new(pgconv.UUID(project.ID)), StatusKey: new("todo"),
 	})
 	if err != nil {
 		t.Fatal(err)

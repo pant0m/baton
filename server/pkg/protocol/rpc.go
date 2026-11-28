@@ -2,6 +2,7 @@ package protocol
 
 import (
 	"encoding/json"
+	"errors"
 	"time"
 
 	"github.com/google/uuid"
@@ -14,6 +15,23 @@ const (
 	RPCGenerateAgent  = "agent.generate"
 	RPCListModels     = "models.list"
 	RPCProviderStatus = "providers.status"
+)
+
+// RuntimeTarget identifies one connected daemon generation. The server routes
+// RPC calls by it and drops replies from a replaced generation.
+type RuntimeTarget struct {
+	WorkspaceID uuid.UUID
+	OwnerUserID uuid.UUID
+	RuntimeID   uuid.UUID
+	Generation  int64
+}
+
+// Daemon RPC transport errors. They live here so the websocket hub that
+// raises them and the services that interpret them share one sentinel without
+// the service layer importing the transport.
+var (
+	ErrRuntimeOffline = errors.New("runtime is offline")
+	ErrRPCTimeout     = errors.New("daemon RPC timed out")
 )
 
 type RPCRequestPayload struct {

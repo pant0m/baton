@@ -8,7 +8,6 @@ import (
 	"testing/synctest"
 	"time"
 
-	"baton/server/internal/daemonws"
 	"baton/server/pkg/protocol"
 )
 
@@ -111,7 +110,7 @@ func TestRuntimeProvidersCache(t *testing.T) {
 				t.Fatalf("null providers = %+v, %v", out, err)
 			}
 			f.runtime.connected = false
-			if _, err := f.service.RuntimeProviders(t.Context(), f.key.WorkspaceID, f.key.ID, false); !errors.Is(err, daemonws.ErrRuntimeOffline) {
+			if _, err := f.service.RuntimeProviders(t.Context(), f.key.WorkspaceID, f.key.ID, false); !errors.Is(err, ErrRuntimeOffline) {
 				t.Fatalf("offline err = %v", err)
 			}
 		})

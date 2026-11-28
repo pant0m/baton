@@ -12,10 +12,10 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	db "baton/server/pkg/db/generated"
+	"baton/server/pkg/db/pgconv"
 )
 
 const issueCommentsLimit = 1000
@@ -187,10 +187,10 @@ func (s *CommentService) CreateWithRouting(ctx context.Context, wsID uuid.UUID, 
 		params := db.CreateCommentParams{WorkspaceID: wsID, IssueID: issue.ID, AuthorType: actor.Type, AuthorID: actor.ID,
 			Body: body, IsNote: IsNote(body), Mentions: payload, ClientOpID: op, CreatedAt: now}
 		if fromRun {
-			params.SourceRunID = issueUUID(principal.RunID)
+			params.SourceRunID = pgconv.UUID(principal.RunID)
 		}
 		if in.ReplyToID != nil {
-			params.ReplyToID = issueUUID(*in.ReplyToID)
+			params.ReplyToID = pgconv.UUID(*in.ReplyToID)
 		}
 		if op.Valid {
 			prior, err := q.GetCommentByClientOpID(ctx, db.GetCommentByClientOpIDParams{WorkspaceID: wsID, IssueID: issue.ID, AuthorType: actor.Type, AuthorID: actor.ID, ClientOpID: op})
@@ -219,7 +219,7 @@ func (s *CommentService) CreateWithRouting(ctx context.Context, wsID uuid.UUID, 
 				return err
 			}
 			parent = reply
-			params.RootID = issueUUID(rootID)
+			params.RootID = pgconv.UUID(rootID)
 		}
 		var source db.Run
 		if fromRun {
@@ -251,7 +251,7 @@ func (s *CommentService) CreateWithRouting(ctx context.Context, wsID uuid.UUID, 
 		}
 		effects, err = s.routeComment(ctx, q, issue, parent, source, actor, in, &out, now)
 		if err == nil && fromRun && !row.IsNote {
-			err = q.MarkRunDelivery(ctx, db.MarkRunDeliveryParams{WorkspaceID: wsID, IssueID: issueUUID(issue.ID), ID: principal.RunID, ReceivedAt: runTimestamp(now)})
+			err = q.MarkRunDelivery(ctx, db.MarkRunDeliveryParams{WorkspaceID: wsID, IssueID: pgconv.UUID(issue.ID), ID: principal.RunID, ReceivedAt: pgconv.Timestamptz(now)})
 		}
 		return err
 	})
@@ -301,7 +301,7 @@ func replayComment(ctx context.Context, q *db.Queries, prior db.Comment, request
 		}
 		delete(actual, id)
 	}
-	inputs, err := q.ListRunInputsByComment(ctx, db.ListRunInputsByCommentParams{WorkspaceID: prior.WorkspaceID, SourceCommentID: issueUUID(prior.ID)})
+	inputs, err := q.ListRunInputsByComment(ctx, db.ListRunInputsByCommentParams{WorkspaceID: prior.WorkspaceID, SourceCommentID: pgconv.UUID(prior.ID)})
 	if err != nil {
 		return CreateCommentResult{}, err
 	}
@@ -439,7 +439,7 @@ func (s *CommentService) Delete(ctx context.Context, wsID, id uuid.UUID, actor A
 			}
 		}
 		deleted = CommentDeletion{ID: row.ID, IssueID: row.IssueID}
-		replies := db.CommentHasRepliesParams{WorkspaceID: wsID, IssueID: root.IssueID, RootID: issueUUID(root.ID)}
+		replies := db.CommentHasRepliesParams{WorkspaceID: wsID, IssueID: root.IssueID, RootID: pgconv.UUID(root.ID)}
 		if row.ID == root.ID {
 			hasReplies, err := q.CommentHasReplies(ctx, replies)
 			if err != nil {
@@ -448,7 +448,7 @@ func (s *CommentService) Delete(ctx context.Context, wsID, id uuid.UUID, actor A
 			if hasReplies {
 				deleted.Placeholder = true
 				err := q.MarkCommentDeleted(ctx, db.MarkCommentDeletedParams{
-					WorkspaceID: wsID, ID: row.ID, DeletedAt: pgtype.Timestamptz{Time: s.now(), Valid: true},
+					WorkspaceID: wsID, ID: row.ID, DeletedAt: pgconv.Timestamptz(s.now()),
 				})
 				if err != nil {
 					return fmt.Errorf("mark comment deleted: %w", err)
@@ -542,7 +542,7 @@ func commentWithMentions(row db.Comment) (Comment, error) {
 }
 
 func canModifyComment(row db.Comment, actor Actor, role string) bool {
-	return (row.AuthorType == actor.Type && row.AuthorID == actor.ID) || role == "owner" || role == "admin"
+	return (row.AuthorType == actor.Type && row.AuthorID == actor.ID) || CanAdministerWorkspace(role)
 }
 
 func validateCommentBody(body string) (string, error) {

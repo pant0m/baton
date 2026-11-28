@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	db "baton/server/pkg/db/generated"
+	"baton/server/pkg/db/pgconv"
 )
 
 const (
@@ -88,10 +89,10 @@ func (s *UsageService) UpdateBudget(ctx context.Context, wsID uuid.UUID, in Usag
 	}
 	params := db.UpsertUsageBudgetParams{WorkspaceID: wsID, Period: in.Period, UpdatedAt: s.now().UTC()}
 	if in.TokenLimit != nil {
-		params.TokenLimit = pgtype.Int8{Int64: *in.TokenLimit, Valid: true}
+		params.TokenLimit = pgconv.Int8(*in.TokenLimit)
 	}
 	if in.CostUSDLimit != nil {
-		params.CostUsdLimit = pgtype.Float8{Float64: *in.CostUSDLimit, Valid: true}
+		params.CostUsdLimit = pgconv.Float8(*in.CostUSDLimit)
 	}
 	var out UsageBudget
 	err := pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
@@ -112,14 +113,8 @@ func (s *UsageService) UpdateBudget(ctx context.Context, wsID uuid.UUID, in Usag
 
 func usageBudgetFromRow(row db.WorkspaceUsageBudget) UsageBudget {
 	out := UsageBudget{Period: row.Period}
-	if row.TokenLimit.Valid {
-		v := row.TokenLimit.Int64
-		out.TokenLimit = &v
-	}
-	if row.CostUsdLimit.Valid {
-		v := row.CostUsdLimit.Float64
-		out.CostUSDLimit = &v
-	}
+	out.TokenLimit = pgconv.PtrInt8(row.TokenLimit)
+	out.CostUSDLimit = pgconv.PtrFloat8(row.CostUsdLimit)
 	updated := row.UpdatedAt.UTC()
 	out.UpdatedAt = &updated
 	out.Configured = out.TokenLimit != nil || out.CostUSDLimit != nil
@@ -134,7 +129,7 @@ func (s *UsageService) budgetCurrent(ctx context.Context, q *db.Queries, wsID uu
 	}
 	now := s.now().UTC()
 	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
-	since := pgtype.Timestamptz{Time: today.AddDate(0, 0, -(days - 1)), Valid: true}
+	since := pgconv.Timestamptz(today.AddDate(0, 0, -(days - 1)))
 	totals, err := q.UsageTotals(ctx, db.UsageTotalsParams{WorkspaceID: wsID, Since: since, ChatOwner: pgtype.UUID{}})
 	if err != nil {
 		return UsageBudgetCurrent{}, fmt.Errorf("usage budget totals: %w", err)

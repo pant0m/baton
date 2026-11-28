@@ -12,9 +12,11 @@ import (
 	"baton/server/pkg/protocol"
 )
 
+// The hub raises the shared protocol sentinels so callers outside the
+// transport match them without importing daemonws.
 var (
-	ErrRuntimeOffline = errors.New("runtime is offline")
-	ErrRPCTimeout     = errors.New("daemon RPC timed out")
+	ErrRuntimeOffline = protocol.ErrRuntimeOffline
+	ErrRPCTimeout     = protocol.ErrRPCTimeout
 )
 
 type rpcWaiter struct {

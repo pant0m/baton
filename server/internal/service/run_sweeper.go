@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 
 	db "baton/server/pkg/db/generated"
+	"baton/server/pkg/db/pgconv"
 )
 
 type runtimeReplacement struct {
@@ -85,7 +86,7 @@ func (s *RunSweeper) recoverReplacements(ctx context.Context) {
 	s.mu.Unlock()
 	for key, generation := range pending {
 		rows, err := s.runs.queries.ListSupersededRunCandidates(ctx, db.ListSupersededRunCandidatesParams{
-			WorkspaceID: key.workspaceID, RuntimeID: issueUUID(key.runtimeID), Generation: generation,
+			WorkspaceID: key.workspaceID, RuntimeID: pgconv.UUID(key.runtimeID), Generation: generation,
 		})
 		if err != nil {
 			s.logError(ctx, "scan superseded runs", err)
@@ -114,7 +115,7 @@ func (s *RunSweeper) sweep(ctx context.Context, started time.Time, lastSweep map
 			lastSweep[wsID] = now
 		}
 		rows, err := s.runs.queries.ListOrphanRunCandidates(ctx, db.ListOrphanRunCandidatesParams{
-			WorkspaceID: wsID, HeartbeatCutoff: runTimestamp(now.Add(-s.timeout)),
+			WorkspaceID: wsID, HeartbeatCutoff: pgconv.Timestamptz(now.Add(-s.timeout)),
 		})
 		if err != nil {
 			s.logError(ctx, "scan orphan runs", err)

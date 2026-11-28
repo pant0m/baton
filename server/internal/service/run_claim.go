@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	db "baton/server/pkg/db/generated"
+	"baton/server/pkg/db/pgconv"
 	"baton/server/pkg/protocol"
 )
 
@@ -32,7 +33,7 @@ func (s *RunService) Claim(ctx context.Context, wsID, ownerUserID uuid.UUID, req
 	if err := verifyRunRuntime(runtime, err, ownerUserID, req.Generation); err != nil {
 		return nil, err
 	}
-	candidates, err := s.queries.ListClaimCandidates(ctx, db.ListClaimCandidatesParams{WorkspaceID: wsID, RuntimeID: issueUUID(req.RuntimeID)})
+	candidates, err := s.queries.ListClaimCandidates(ctx, db.ListClaimCandidatesParams{WorkspaceID: wsID, RuntimeID: pgconv.UUID(req.RuntimeID)})
 	if err != nil {
 		return nil, fmt.Errorf("list run claim candidates: %w", err)
 	}
@@ -132,7 +133,7 @@ func claimRunCandidate(ctx context.Context, q *db.Queries, wsID, owner uuid.UUID
 	if err := verifyRunRuntime(runtime, err, owner, req.Generation); err != nil {
 		return db.Run{}, err
 	}
-	runtimeID := issueUUID(req.RuntimeID)
+	runtimeID := pgconv.UUID(req.RuntimeID)
 	active, err := q.CountActiveRuntimeRuns(ctx, db.CountActiveRuntimeRunsParams{WorkspaceID: wsID, RuntimeID: runtimeID})
 	if err != nil {
 		return db.Run{}, fmt.Errorf("count active runtime runs: %w", err)
@@ -197,7 +198,7 @@ func claimRunCandidate(ctx context.Context, q *db.Queries, wsID, owner uuid.UUID
 	}
 	run, err = q.ClaimRun(ctx, db.ClaimRunParams{
 		WorkspaceID: wsID, ID: run.ID, RuntimeID: runtimeID,
-		Generation: req.Generation, ClaimedAt: runTimestamp(now()),
+		Generation: req.Generation, ClaimedAt: pgconv.Timestamptz(now()),
 	})
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.Code == "23505" && (pgErr.ConstraintName == "runs_active_issue_session_unique" || pgErr.ConstraintName == "runs_active_chat_session_unique") {
@@ -366,7 +367,7 @@ func (s *RunService) loadExecutionBundle(ctx context.Context, claim db.Run, owne
 	wsID, runtimeID := claim.WorkspaceID, uuid.UUID(claim.RuntimeID.Bytes)
 	out := &protocol.RunExecutionBundle{Run: protocol.RunDescriptor{
 		ID: claim.ID, WorkspaceID: wsID, IssueID: claim.IssueID.Bytes, AgentID: claim.AgentID, RuntimeID: runtimeID,
-		Scope: runScope(claim), ChatID: workflowUUIDPointer(claim.ChatID), SquadID: workflowUUIDPointer(claim.SquadID), IsGuest: claim.IsGuest, WorkflowStep: claim.WorkflowStep, RunMode: claim.RunMode,
+		Scope: runScope(claim), ChatID: pgconv.PtrUUID(claim.ChatID), SquadID: pgconv.PtrUUID(claim.SquadID), IsGuest: claim.IsGuest, WorkflowStep: claim.WorkflowStep, RunMode: claim.RunMode,
 		Attempt: int(claim.Attempt), TriggerKind: claim.TriggerKind, Generation: claim.Generation,
 	}}
 	err := pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
@@ -395,11 +396,11 @@ func (s *RunService) loadExecutionBundle(ctx context.Context, claim db.Run, owne
 				return issueLookupError("read execution issue", err)
 			}
 			out.Issue = protocol.IssueSnapshot{
-				DirectAssignee:     issue.AssigneeType.String == "agent" && issue.AssigneeID == issueUUID(claim.AgentID),
+				DirectAssignee:     issue.AssigneeType.String == "agent" && issue.AssigneeID == pgconv.UUID(claim.AgentID),
 				AcceptanceCriteria: issue.AcceptanceCriteria,
 				ID:                 issue.ID, Identifier: FormatIssueIdentifier(workspace.IssuePrefix, issue.Number),
 				Title: issue.Title, Description: issue.Description, StatusKey: issue.StatusKey, Priority: issue.Priority,
-				ProjectID: workflowUUIDPointer(issue.ProjectID), ParentID: workflowUUIDPointer(issue.ParentID),
+				ProjectID: pgconv.PtrUUID(issue.ProjectID), ParentID: pgconv.PtrUUID(issue.ParentID),
 			}
 			if out.Issue.ProjectID != nil {
 				round, err := q.LatestReviewState(ctx, db.LatestReviewStateParams{WorkspaceID: wsID, IssueID: issue.ID})
@@ -664,7 +665,7 @@ func loadChatExecution(ctx context.Context, q *db.Queries, run db.Run, out *prot
 		return err
 	}
 	out.Run.SessionID = session.SessionID
-	rows, err := q.ListChatMessagesUpToTurnSeqInternal(ctx, db.ListChatMessagesUpToTurnSeqInternalParams{WorkspaceID: ws, ChatID: id, RunID: issueUUID(run.ID), TurnSeq: run.ChatTurnSeq.Int64})
+	rows, err := q.ListChatMessagesUpToTurnSeqInternal(ctx, db.ListChatMessagesUpToTurnSeqInternalParams{WorkspaceID: ws, ChatID: id, RunID: pgconv.UUID(run.ID), TurnSeq: run.ChatTurnSeq.Int64})
 	if err != nil {
 		return err
 	}

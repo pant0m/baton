@@ -7,10 +7,10 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgtype"
 
 	"baton/server/internal/service"
 	db "baton/server/pkg/db/generated"
+	"baton/server/pkg/db/pgconv"
 )
 
 func TestIssueDeleteHookRollsBack(t *testing.T) {
@@ -34,7 +34,7 @@ func TestIssueDeleteHookRollsBack(t *testing.T) {
 	}
 	parentID = parent.ID
 	child, err := s.Create(t.Context(), f.ws, actor, service.IssueInput{
-		Title: new("Child"), ParentID: &pgtype.UUID{Bytes: parent.ID, Valid: true},
+		Title: new("Child"), ParentID: new(pgconv.UUID(parent.ID)),
 	})
 	if err != nil {
 		t.Fatal(err)

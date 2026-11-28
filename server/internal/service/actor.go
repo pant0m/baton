@@ -43,11 +43,11 @@ var errMissingActor = errors.New("missing authenticated actor")
 
 func ActorFromContext(ctx context.Context) (Actor, error) {
 	if run, ok := RunPrincipalFrom(ctx); ok {
-		return Actor{Type: "agent", ID: run.AgentID}, nil
+		return Actor{Type: ActorAgent, ID: run.AgentID}, nil
 	}
 	id, _ := ctx.Value(actorContextKey{}).(uuid.UUID)
 	if id == uuid.Nil {
 		return Actor{}, errMissingActor
 	}
-	return Actor{Type: "member", ID: id}, nil
+	return Actor{Type: ActorMember, ID: id}, nil
 }

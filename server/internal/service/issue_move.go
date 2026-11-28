@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	db "baton/server/pkg/db/generated"
+	"baton/server/pkg/db/pgconv"
 )
 
 var ErrStaleNeighbours = errors.New("neighbours no longer identify a slot in the target column")
@@ -73,7 +74,7 @@ func (s *IssueService) Move(ctx context.Context, wsID uuid.UUID, ref string, in 
 				if len(history) == 0 || history[0].ID != r.ID || r.InvalidatedAt.Valid {
 					return ErrReviewConflict
 				}
-				if r.State != in.decision.State || r.DecisionBy != issueUUID(actor.ID) {
+				if r.State != in.decision.State || r.DecisionBy != pgconv.UUID(actor.ID) {
 					return ErrReviewConflict
 				}
 				result.Issue, err = readIssueDetailWithAttachments(ctx, q, workspace.IssuePrefix, row)
@@ -238,7 +239,7 @@ func rebalanceIssueColumn(ctx context.Context, q *db.Queries, wsID uuid.UUID, st
 		ordered[slot+1+i] = card.ID
 	}
 	if err := q.RebalanceIssueColumn(ctx, db.RebalanceIssueColumnParams{
-		WorkspaceID: wsID, StatusKey: statusKey, OrderedIds: ordered, MovedID: issueUUID(movedID),
+		WorkspaceID: wsID, StatusKey: statusKey, OrderedIds: ordered, MovedID: pgconv.UUID(movedID),
 	}); err != nil {
 		return 0, fmt.Errorf("rebalance issue column: %w", err)
 	}

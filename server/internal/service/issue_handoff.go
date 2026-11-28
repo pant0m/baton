@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	db "baton/server/pkg/db/generated"
+	"baton/server/pkg/db/pgconv"
 )
 
 type HandoffInput struct {
@@ -21,7 +22,7 @@ type HandoffInput struct {
 
 func ShouldHandoff(in HandoffInput, handler StepHandler, handlerActive bool) bool {
 	return in.HasProject && !in.SetsAssignee && (in.Creating || in.StatusChanged && !in.ChangesProject) &&
-		(handler.Type == "member" || handler.Type == "agent" || handler.Type == "squad") && handler.ID != nil && handlerActive
+		ValidAssigneeActorType(handler.Type) && handler.ID != nil && handlerActive
 }
 
 var ErrWorkflowStepMoved = errors.New("issue left the run's workflow step")
@@ -50,7 +51,7 @@ func (t issueRunTrigger) persist(ctx context.Context, q *db.Queries, issue *db.I
 		return db.Run{}, nil
 	}
 	p := *t.enqueue
-	p.IssueID, p.CreatedAt = issueUUID(issue.ID), issue.UpdatedAt
+	p.IssueID, p.CreatedAt = pgconv.UUID(issue.ID), issue.UpdatedAt
 	return enqueueRun(ctx, q, p)
 }
 
@@ -142,7 +143,7 @@ func resolveIssueRunTrigger(ctx context.Context, q *db.Queries, actor Actor, bef
 		}
 		recipient = uuid.Nil
 	case "squad":
-		squadID = issueUUID(candidate.ID)
+		squadID = pgconv.UUID(candidate.ID)
 		recipient = leaderFor[candidate.ID]
 		valid = agents[recipient].ID != uuid.Nil
 	case "agent":
@@ -234,5 +235,5 @@ func setIssueAssignee(row *db.Issue, assignee *Actor) {
 		row.AssigneeType, row.AssigneeID = pgtype.Text{}, pgtype.UUID{}
 		return
 	}
-	row.AssigneeType, row.AssigneeID = pgtype.Text{String: assignee.Type, Valid: true}, issueUUID(assignee.ID)
+	row.AssigneeType, row.AssigneeID = pgconv.Text(assignee.Type), pgconv.UUID(assignee.ID)
 }

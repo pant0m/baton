@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	db "baton/server/pkg/db/generated"
+	"baton/server/pkg/db/pgconv"
 )
 
 var ErrParentCycle = errors.New("an issue cannot have one of its descendants as its parent")
@@ -68,7 +69,7 @@ func (s *IssueService) Children(ctx context.Context, wsID uuid.UUID, ref string)
 			return err
 		}
 		rows, err := q.ListIssueChildren(ctx, db.ListIssueChildrenParams{
-			WorkspaceID: wsID, ParentID: issueUUID(parent.ID), PageSize: issueChildrenLimit + 1,
+			WorkspaceID: wsID, ParentID: pgconv.UUID(parent.ID), PageSize: issueChildrenLimit + 1,
 		})
 		if err != nil {
 			return fmt.Errorf("list issue children: %w", err)

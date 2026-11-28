@@ -66,8 +66,13 @@ FROM members m
 JOIN users u ON u.id = m.user_id
 WHERE m.workspace_id = $1
 ORDER BY lower(u.name), m.user_id
-LIMIT 1001
+LIMIT $2
 `
+
+type ListWorkspaceMembersParams struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	LimitRows   int32     `json:"limit_rows"`
+}
 
 type ListWorkspaceMembersRow struct {
 	UserID uuid.UUID `json:"user_id"`
@@ -76,8 +81,8 @@ type ListWorkspaceMembersRow struct {
 	Role   string    `json:"role"`
 }
 
-func (q *Queries) ListWorkspaceMembers(ctx context.Context, workspaceID uuid.UUID) ([]ListWorkspaceMembersRow, error) {
-	rows, err := q.db.Query(ctx, listWorkspaceMembers, workspaceID)
+func (q *Queries) ListWorkspaceMembers(ctx context.Context, arg ListWorkspaceMembersParams) ([]ListWorkspaceMembersRow, error) {
+	rows, err := q.db.Query(ctx, listWorkspaceMembers, arg.WorkspaceID, arg.LimitRows)
 	if err != nil {
 		return nil, err
 	}

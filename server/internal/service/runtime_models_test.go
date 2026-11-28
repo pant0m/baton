@@ -11,7 +11,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
-	"baton/server/internal/daemonws"
 	db "baton/server/pkg/db/generated"
 	"baton/server/pkg/protocol"
 )
@@ -33,17 +32,17 @@ func (r *modelTestRuntime) GetRuntime(ctx context.Context, key db.GetRuntimePara
 	return r.row, nil
 }
 
-func (r *modelTestRuntime) IsConnected(target daemonws.Target) bool {
+func (r *modelTestRuntime) IsConnected(target protocol.RuntimeTarget) bool {
 	return r.connected && target.Generation == r.row.Generation
 }
 
 type modelTestCall struct {
-	target daemonws.Target
+	target protocol.RuntimeTarget
 	method string
 	reply  chan protocol.RPCResponsePayload
 }
 
-func (r *modelTestRuntime) CallRPC(ctx context.Context, target daemonws.Target, method string, _ json.RawMessage, _ time.Duration) (protocol.RPCResponsePayload, error) {
+func (r *modelTestRuntime) CallRPC(ctx context.Context, target protocol.RuntimeTarget, method string, _ json.RawMessage, _ time.Duration) (protocol.RPCResponsePayload, error) {
 	call := modelTestCall{target: target, method: method, reply: make(chan protocol.RPCResponsePayload, 1)}
 	r.calls <- call
 	select {
@@ -255,12 +254,12 @@ func TestRuntimeModelsCache(t *testing.T) {
 			f := newModelCacheTest(t)
 			f.seed()
 			f.runtime.connected = false
-			if err := f.result(f.request(t.Context(), false)).err; !errors.Is(err, daemonws.ErrRuntimeOffline) {
+			if err := f.result(f.request(t.Context(), false)).err; !errors.Is(err, ErrRuntimeOffline) {
 				t.Fatalf("disconnected runtime = %v", err)
 			}
 			f.runtime.connected = true
 			f.runtime.row.LastHeartbeatAt = f.now.Add(-time.Hour)
-			if err := f.result(f.request(t.Context(), false)).err; !errors.Is(err, daemonws.ErrRuntimeOffline) {
+			if err := f.result(f.request(t.Context(), false)).err; !errors.Is(err, ErrRuntimeOffline) {
 				t.Fatalf("expired heartbeat = %v", err)
 			}
 			f.runtime.row.ID = uuid.Nil

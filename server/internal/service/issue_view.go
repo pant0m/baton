@@ -21,6 +21,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	db "baton/server/pkg/db/generated"
+	"baton/server/pkg/db/pgconv"
 )
 
 var (
@@ -139,13 +140,13 @@ func ParseIssueViewFilters(raw json.RawMessage, projectScoped bool) (IssueViewFi
 				if out.Assignee = *text; out.Assignee != "none" {
 					kind, ref, _ := strings.Cut(*text, ":")
 					id, ok := parseIssueViewID(ref)
-					if !ok || (kind != "member" && kind != "agent" && kind != "squad") {
+					if !ok || !ValidAssigneeActorType(kind) {
 						return invalid("assignee must be member:<id>, agent:<id>, squad:<id>, or none")
 					}
 					out.Assignee = kind + ":" + id.String()
 				}
 			case "priority":
-				if !validPriority(*text) {
+				if !ValidPriority(*text) {
 					return invalid("invalid issue priority")
 				}
 				out.Priority = *text
@@ -205,11 +206,11 @@ func (r *issueViewReferences) add(filters IssueViewFilters) {
 	if kind, ref, found := strings.Cut(filters.Assignee, ":"); found {
 		if id, ok := parseIssueViewID(ref); ok {
 			switch kind {
-			case "member":
+			case ActorMember:
 				r.params.MemberIds = append(r.params.MemberIds, id)
-			case "agent":
+			case ActorAgent:
 				r.params.AgentIds = append(r.params.AgentIds, id)
-			case "squad":
+			case ActorSquad:
 				r.params.SquadIds = append(r.params.SquadIds, id)
 			}
 		}
@@ -287,7 +288,7 @@ func (s *IssueViewService) present(ctx context.Context, wsID uuid.UUID, rows []d
 // A nil projectID selects the workspace issues page.
 func (s *IssueViewService) List(ctx context.Context, wsID, viewerID uuid.UUID, projectID *uuid.UUID) ([]IssueView, bool, error) {
 	rows, err := s.queries.ListVisibleIssueViews(ctx, db.ListVisibleIssueViewsParams{
-		WorkspaceID: wsID, ViewerID: viewerID, ProjectID: issueViewProject(projectID), PageSize: IssueViewListLimit + 1,
+		WorkspaceID: wsID, ViewerID: viewerID, ProjectID: pgconv.UUIDPtr(projectID), PageSize: IssueViewListLimit + 1,
 	})
 	if err != nil {
 		return nil, false, fmt.Errorf("list issue views: %w", err)
@@ -361,7 +362,7 @@ func (s *IssueViewService) Create(ctx context.Context, wsID, ownerID uuid.UUID, 
 			return ErrIssueViewLimit
 		}
 		row, err = q.CreateIssueView(ctx, db.CreateIssueViewParams{
-			WorkspaceID: wsID, OwnerID: ownerID, Name: name, ProjectID: issueViewProject(in.ProjectID),
+			WorkspaceID: wsID, OwnerID: ownerID, Name: name, ProjectID: pgconv.UUIDPtr(in.ProjectID),
 			Layout: in.Layout, Filters: filters, Shared: in.Shared, CreatedAt: s.now(),
 		})
 		return issueViewWriteError("create issue view", err)
@@ -495,7 +496,7 @@ func (s *IssueViewService) writableFilters(ctx context.Context, wsID uuid.UUID, 
 // OnProjectDeleted removes the views of a deleted project page inside the delete transaction.
 func (s *IssueViewService) OnProjectDeleted(ctx context.Context, tx pgx.Tx, wsID, projectID uuid.UUID) error {
 	return s.queries.WithTx(tx).DeleteIssueViewsByProject(ctx, db.DeleteIssueViewsByProjectParams{
-		WorkspaceID: wsID, ProjectID: pgtype.UUID{Bytes: projectID, Valid: true},
+		WorkspaceID: wsID, ProjectID: pgconv.UUID(projectID),
 	})
 }
 
@@ -513,13 +514,6 @@ func validateIssueViewLayout(layout string) error {
 		return ErrValidation{Field: "layout", Message: "layout must be board or list"}
 	}
 	return nil
-}
-
-func issueViewProject(id *uuid.UUID) pgtype.UUID {
-	if id == nil {
-		return pgtype.UUID{}
-	}
-	return pgtype.UUID{Bytes: *id, Valid: true}
 }
 
 func issueViewWriteError(action string, err error) error {

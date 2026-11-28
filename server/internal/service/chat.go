@@ -18,6 +18,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	db "baton/server/pkg/db/generated"
+	"baton/server/pkg/db/pgconv"
 	"baton/server/pkg/protocol"
 )
 
@@ -198,9 +199,9 @@ func (s *ChatService) IssueReceipt(ctx context.Context, ws, owner, chatID, messa
 		return ChatIssueReceipt{}, chatLookupError(err)
 	}
 	if receipt.IssueDeleted {
-		return ChatIssueReceipt{DeletedIssueID: workflowUUIDPointer(receipt.PublishedIssueID)}, nil
+		return ChatIssueReceipt{DeletedIssueID: pgconv.PtrUUID(receipt.PublishedIssueID)}, nil
 	}
-	return ChatIssueReceipt{IssueID: workflowUUIDPointer(receipt.PublishedIssueID)}, nil
+	return ChatIssueReceipt{IssueID: pgconv.PtrUUID(receipt.PublishedIssueID)}, nil
 }
 
 type ChatDraftRecovery struct {
@@ -235,13 +236,13 @@ func (s *ChatService) Get(ctx context.Context, ws, owner, id uuid.UUID, in ChatG
 			if *in.BeforeTurnSeq <= 0 {
 				return ErrValidation{Field: "before_turn_seq", Message: "expected a positive turn sequence"}
 			}
-			before = pgtype.Int8{Int64: *in.BeforeTurnSeq, Valid: true}
+			before = pgconv.Int8(*in.BeforeTurnSeq)
 		}
 		out.Messages, out.NextBeforeTurnSeq, err = listChatTurnPage(ctx, q, ws, owner, id, before, limit)
 		if err != nil {
 			return err
 		}
-		runs, err := q.ListUnfinishedChatRuns(ctx, db.ListUnfinishedChatRunsParams{WorkspaceID: ws, ChatID: issueUUID(id)})
+		runs, err := q.ListUnfinishedChatRuns(ctx, db.ListUnfinishedChatRunsParams{WorkspaceID: ws, ChatID: pgconv.UUID(id)})
 		if err != nil {
 			return err
 		}
@@ -282,7 +283,7 @@ func listChatTurnPage(ctx context.Context, q *db.Queries, ws, owner, id uuid.UUI
 			}
 			messages = append(messages, db.ChatMessage(row))
 		}
-		before = pgtype.Int8{Int64: last, Valid: true}
+		before = pgconv.Int8(last)
 	}
 	slices.Reverse(messages)
 	return messages, nil, nil
@@ -348,7 +349,7 @@ func clientOperationID(raw string) (pgtype.Text, error) {
 	if id == "" || !utf8.ValidString(id) || utf8.RuneCountInString(id) > 64 || strings.ContainsFunc(id, unicode.IsControl) {
 		return pgtype.Text{}, ErrValidation{Field: "client_op_id", Message: "expected 1 to 64 characters without controls"}
 	}
-	return pgtype.Text{String: id, Valid: true}, nil
+	return pgconv.Text(id), nil
 }
 
 func (s *ChatService) SendMessage(ctx context.Context, ws, owner, id uuid.UUID, in SendChatMessageInput) (SendChatMessageResult, error) {
@@ -377,7 +378,7 @@ func (s *ChatService) SendMessage(ctx context.Context, ws, owner, id uuid.UUID, 
 					return ErrClientOpConflict
 				}
 				out.Message, out.Replayed = prior, true
-				inputs, err := q.ListRunInputsByChatMessage(ctx, db.ListRunInputsByChatMessageParams{WorkspaceID: ws, SourceChatMessageID: issueUUID(prior.ID)})
+				inputs, err := q.ListRunInputsByChatMessage(ctx, db.ListRunInputsByChatMessageParams{WorkspaceID: ws, SourceChatMessageID: pgconv.UUID(prior.ID)})
 				if err != nil {
 					return err
 				}
@@ -389,12 +390,12 @@ func (s *ChatService) SendMessage(ctx context.Context, ws, owner, id uuid.UUID, 
 					target = prior.SteeredRunID
 				}
 				if target.Valid {
-					run, err := q.GetChatRun(ctx, db.GetChatRunParams{WorkspaceID: ws, OwnerUserID: owner, ChatID: issueUUID(id), ID: target.Bytes})
+					run, err := q.GetChatRun(ctx, db.GetChatRunParams{WorkspaceID: ws, OwnerUserID: owner, ChatID: pgconv.UUID(id), ID: target.Bytes})
 					if err != nil {
 						return runLookupError(err)
 					}
 					if run.RetryOfRunID.Valid && !prior.SteeredRunID.Valid {
-						run, err = q.GetChatRun(ctx, db.GetChatRunParams{WorkspaceID: ws, OwnerUserID: owner, ChatID: issueUUID(id), ID: run.RetryOfRunID.Bytes})
+						run, err = q.GetChatRun(ctx, db.GetChatRunParams{WorkspaceID: ws, OwnerUserID: owner, ChatID: pgconv.UUID(id), ID: run.RetryOfRunID.Bytes})
 						if err != nil {
 							return runLookupError(err)
 						}
@@ -457,14 +458,14 @@ func (s *ChatService) SendMessage(ctx context.Context, ws, owner, id uuid.UUID, 
 		chat.NextTurnSeq, chat.UpdatedAt = seq, now
 		params := db.InsertChatMessageParams{WorkspaceID: ws, ChatID: id, TurnSeq: seq, Role: "user", AuthorType: "member", AuthorID: owner, Body: body, ClientOpID: op, Status: "committed", CreatedAt: now}
 		if steer {
-			params.SteeredRunID = issueUUID(active.ID)
+			params.SteeredRunID = pgconv.UUID(active.ID)
 		}
 		out.Message, err = q.InsertChatMessage(ctx, params)
 		if err != nil {
 			return err
 		}
 		if steer {
-			input, err := q.InsertRunInput(ctx, db.InsertRunInputParams{WorkspaceID: ws, RunID: active.ID, Kind: "steer_chat", SourceChatMessageID: issueUUID(out.Message.ID), AuthorType: actor.Type, AuthorID: owner, Body: body, Status: "pending", CreatedAt: now})
+			input, err := q.InsertRunInput(ctx, db.InsertRunInputParams{WorkspaceID: ws, RunID: active.ID, Kind: "steer_chat", SourceChatMessageID: pgconv.UUID(out.Message.ID), AuthorType: actor.Type, AuthorID: owner, Body: body, Status: "pending", CreatedAt: now})
 			if err != nil {
 				return err
 			}
@@ -475,7 +476,7 @@ func (s *ChatService) SendMessage(ctx context.Context, ws, owner, id uuid.UUID, 
 				return err
 			}
 			out.Run = &queued
-			out.Message.RunID = issueUUID(queued.ID)
+			out.Message.RunID = pgconv.UUID(queued.ID)
 		}
 		if seq == 1 && chat.Title == "" {
 			title := []rune(strings.Join(strings.Fields(strings.Map(func(r rune) rune {
@@ -518,14 +519,14 @@ func enqueueChatMessage(ctx context.Context, q *db.Queries, chat db.Chat, agent 
 		return db.Run{}, err
 	}
 	run, err := enqueueRun(ctx, q, db.EnqueueRunParams{
-		WorkspaceID: chat.WorkspaceID, ChatID: issueUUID(chat.ID), ChatTurnSeq: pgtype.Int8{Int64: msg.TurnSeq, Valid: true},
+		WorkspaceID: chat.WorkspaceID, ChatID: pgconv.UUID(chat.ID), ChatTurnSeq: pgconv.Int8(msg.TurnSeq),
 		AgentID: agent.ID, RuntimeID: agent.RuntimeID, TriggerKind: kind, TriggerContext: payload,
 		TriggeredByType: msg.AuthorType, TriggeredByID: msg.AuthorID, RunMode: "rpc", Attempt: 1, CreatedAt: now,
 	})
 	if err != nil {
 		return db.Run{}, err
 	}
-	_, err = q.SetChatMessageRun(ctx, db.SetChatMessageRunParams{WorkspaceID: chat.WorkspaceID, ChatID: chat.ID, ID: msg.ID, RunID: issueUUID(run.ID), UpdatedAt: now})
+	_, err = q.SetChatMessageRun(ctx, db.SetChatMessageRunParams{WorkspaceID: chat.WorkspaceID, ChatID: chat.ID, ID: msg.ID, RunID: pgconv.UUID(run.ID), UpdatedAt: now})
 	return run, err
 }
 
@@ -533,13 +534,13 @@ func (s *ChatService) ListRunEvents(ctx context.Context, ws, owner, id, runID uu
 	var out RunEventPage
 	err := pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
-		if _, err := q.GetChatRun(ctx, db.GetChatRunParams{WorkspaceID: ws, OwnerUserID: owner, ChatID: issueUUID(id), ID: runID}); err != nil {
+		if _, err := q.GetChatRun(ctx, db.GetChatRunParams{WorkspaceID: ws, OwnerUserID: owner, ChatID: pgconv.UUID(id), ID: runID}); err != nil {
 			return chatLookupError(err)
 		}
 		if err := validateRunEventPage(after, limit); err != nil {
 			return err
 		}
-		rows, err := q.ListChatRunEventsAfter(ctx, db.ListChatRunEventsAfterParams{WorkspaceID: ws, OwnerUserID: owner, ChatID: issueUUID(id), RunID: runID, AfterSeq: after, PageSize: limit + 1})
+		rows, err := q.ListChatRunEventsAfter(ctx, db.ListChatRunEventsAfterParams{WorkspaceID: ws, OwnerUserID: owner, ChatID: pgconv.UUID(id), RunID: runID, AfterSeq: after, PageSize: limit + 1})
 		if err != nil {
 			return err
 		}
@@ -571,7 +572,7 @@ func (s *ChatService) StopRun(ctx context.Context, ws, owner, id, runID uuid.UUI
 		if err != nil {
 			return chatLookupError(err)
 		}
-		run, err := q.LockChatRun(ctx, db.LockChatRunParams{WorkspaceID: ws, OwnerUserID: owner, ChatID: issueUUID(id), ID: runID})
+		run, err := q.LockChatRun(ctx, db.LockChatRunParams{WorkspaceID: ws, OwnerUserID: owner, ChatID: pgconv.UUID(id), ID: runID})
 		if err != nil {
 			return chatLookupError(err)
 		}
@@ -627,7 +628,7 @@ func (s *ChatService) StopRun(ctx context.Context, ws, owner, id, runID uuid.UUI
 			return err
 		}
 		// The visible turn can move to a retry or fallback, but its withdrawn receipt belongs to the original send.
-		messages, err := q.WithdrawUnansweredChatMessagesForRun(ctx, db.WithdrawUnansweredChatMessagesForRunParams{WorkspaceID: ws, ChatID: id, RunID: runID, UpdatedAt: runTimestamp(now)})
+		messages, err := q.WithdrawUnansweredChatMessagesForRun(ctx, db.WithdrawUnansweredChatMessagesForRunParams{WorkspaceID: ws, ChatID: id, RunID: runID, UpdatedAt: pgconv.Timestamptz(now)})
 		if err != nil || len(messages) == 0 {
 			return err
 		}
@@ -681,7 +682,7 @@ func reconstructChatOutput(rows []db.ListRunEventsInternalRow) (string, bool) {
 func saveAssistantMessage(ctx context.Context, q *db.Queries, run db.Run, body, status string, now time.Time) (db.ChatMessage, error) {
 	return q.UpsertAssistantChatMessage(ctx, db.UpsertAssistantChatMessageParams{
 		WorkspaceID: run.WorkspaceID, ChatID: run.ChatID.Bytes, TurnSeq: run.ChatTurnSeq.Int64, AuthorID: run.AgentID,
-		Body: strings.ReplaceAll(body, "\x00", ""), RunID: issueUUID(run.ID), Status: status, CreatedAt: now,
+		Body: strings.ReplaceAll(body, "\x00", ""), RunID: pgconv.UUID(run.ID), Status: status, CreatedAt: now,
 	})
 }
 
@@ -738,7 +739,7 @@ func (s *ChatService) setArchived(ctx context.Context, ws, owner, id uuid.UUID, 
 }
 
 func lockUnfinishedChatRuns(ctx context.Context, q *db.Queries, ws, id uuid.UUID) ([]db.Run, error) {
-	runs, err := q.ListUnfinishedChatRuns(ctx, db.ListUnfinishedChatRunsParams{WorkspaceID: ws, ChatID: issueUUID(id)})
+	runs, err := q.ListUnfinishedChatRuns(ctx, db.ListUnfinishedChatRunsParams{WorkspaceID: ws, ChatID: pgconv.UUID(id)})
 	if err != nil || len(runs) == 0 {
 		return runs, err
 	}
@@ -751,7 +752,7 @@ func lockUnfinishedChatRuns(ctx context.Context, q *db.Queries, ws, id uuid.UUID
 
 func (s *ChatService) Delete(ctx context.Context, ws, owner, id uuid.UUID) error {
 	var runs []db.Run
-	chatID := issueUUID(id)
+	chatID := pgconv.UUID(id)
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
 		if _, err := q.LockChat(ctx, db.LockChatParams{WorkspaceID: ws, OwnerUserID: owner, ID: id}); err != nil {

@@ -17,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	db "baton/server/pkg/db/generated"
+	"baton/server/pkg/db/pgconv"
 )
 
 var (
@@ -186,7 +187,7 @@ func (s *IssueService) Create(ctx context.Context, wsID uuid.UUID, actor Actor, 
 	if err := validateIssueInput(&in); err != nil {
 		return Issue{}, err
 	}
-	row := db.Issue{WorkspaceID: wsID, StatusKey: "todo", Priority: "none", CreatorType: actor.Type, CreatorID: actor.ID}
+	row := db.Issue{WorkspaceID: wsID, StatusKey: "todo", Priority: PriorityNone, CreatorType: actor.Type, CreatorID: actor.ID}
 	applyIssueInput(&row, in)
 	if err := validateIssueDates(row.StartDate, row.DueDate); err != nil {
 		return Issue{}, err
@@ -220,7 +221,7 @@ func (s *IssueService) Create(ctx context.Context, wsID uuid.UUID, actor Actor, 
 				return err
 			}
 			// A delayed retry must never recreate a task its workspace has deleted.
-			if owned.PublishedIssueID != nullableWorkflowUUID(source.ReplaceDeletedIssueID) {
+			if owned.PublishedIssueID != pgconv.UUIDPtr(source.ReplaceDeletedIssueID) {
 				return ErrChatIssueDeleted
 			}
 		}
@@ -326,7 +327,7 @@ func (s *IssueService) Create(ctx context.Context, wsID uuid.UUID, actor Actor, 
 		issue = issues[0]
 		if source := in.ChatSource; source != nil {
 			receipt, err = q.SetChatIssueReceipt(ctx, db.SetChatIssueReceiptParams{WorkspaceID: wsID, ChatID: source.ChatID,
-				ID: source.MessageID, IssueID: issueUUID(created.ID), PreviousIssueID: nullableWorkflowUUID(source.ReplaceDeletedIssueID), UpdatedAt: s.now()})
+				ID: source.MessageID, IssueID: pgconv.UUID(created.ID), PreviousIssueID: pgconv.UUIDPtr(source.ReplaceDeletedIssueID), UpdatedAt: s.now()})
 			if errors.Is(err, pgx.ErrNoRows) {
 				return ErrChatNotFound
 			}
@@ -370,8 +371,8 @@ func (s *IssueService) Update(ctx context.Context, wsID uuid.UUID, ref string, i
 		if !in.SetAssignee {
 			return false
 		}
-		toSquad := in.Assignee != nil && in.Assignee.Type == "squad"
-		fromSquad := row.AssigneeType.String == "squad"
+		toSquad := in.Assignee != nil && in.Assignee.Type == ActorSquad
+		fromSquad := row.AssigneeType.String == ActorSquad
 		return toSquad != fromSquad || toSquad && in.Assignee.ID != row.AssigneeID.Bytes
 	}
 	var issue Issue
@@ -554,7 +555,7 @@ func (s *IssueService) Delete(ctx context.Context, wsID uuid.UUID, ref string, a
 		if err != nil {
 			return err
 		}
-		if (row.CreatorType != actor.Type || row.CreatorID != actor.ID) && role != "owner" && role != "admin" {
+		if (row.CreatorType != actor.Type || row.CreatorID != actor.ID) && !CanAdministerWorkspace(role) {
 			return ErrIssueDeleteForbidden
 		}
 		if _, err := q.LockIssueAndChildren(ctx, db.LockIssueAndChildrenParams{WorkspaceID: wsID, ID: row.ID}); err != nil {
@@ -571,7 +572,7 @@ func (s *IssueService) Delete(ctx context.Context, wsID uuid.UUID, ref string, a
 		if err != nil {
 			return err
 		}
-		if err := q.DeleteRunInputsByIssue(ctx, db.DeleteRunInputsByIssueParams{WorkspaceID: wsID, IssueID: issueUUID(row.ID)}); err != nil {
+		if err := q.DeleteRunInputsByIssue(ctx, db.DeleteRunInputsByIssueParams{WorkspaceID: wsID, IssueID: pgconv.UUID(row.ID)}); err != nil {
 			return err
 		}
 		if err := q.DeleteIssueSquadHandoffs(ctx, db.DeleteIssueSquadHandoffsParams{WorkspaceID: wsID, IssueID: row.ID}); err != nil {
@@ -594,7 +595,7 @@ func (s *IssueService) Delete(ctx context.Context, wsID uuid.UUID, ref string, a
 			}
 		}
 		detached := db.Issue{WorkspaceID: wsID, UpdatedAt: s.now()}
-		parentID := issueUUID(row.ID)
+		parentID := pgconv.UUID(row.ID)
 		children, err = q.ClearIssueParents(ctx, db.ClearIssueParentsParams{
 			WorkspaceID: wsID, ParentID: parentID, UpdatedAt: detached.UpdatedAt,
 		})
@@ -704,7 +705,7 @@ func readIssueDetailWithAttachments(ctx context.Context, q *db.Queries, prefix s
 }
 
 func readIssueDetails(ctx context.Context, q *db.Queries, prefix string, row db.Issue) (Issue, error) {
-	counts, err := q.CountIssueChildren(ctx, db.CountIssueChildrenParams{WorkspaceID: row.WorkspaceID, ParentID: issueUUID(row.ID)})
+	counts, err := q.CountIssueChildren(ctx, db.CountIssueChildrenParams{WorkspaceID: row.WorkspaceID, ParentID: pgconv.UUID(row.ID)})
 	if err != nil {
 		return Issue{}, fmt.Errorf("count issue children: %w", err)
 	}
@@ -727,10 +728,6 @@ func FormatIssueIdentifier(prefix string, number int32) string {
 	return prefix + "-" + strconv.FormatInt(int64(number), 10)
 }
 
-func issueUUID(id uuid.UUID) pgtype.UUID {
-	return pgtype.UUID{Bytes: id, Valid: true}
-}
-
 func validateIssueInput(in *IssueInput) error {
 	if in.AcceptanceCriteria != nil && (utf8.RuneCountInString(*in.AcceptanceCriteria) > 8000 || strings.ContainsRune(*in.AcceptanceCriteria, 0)) {
 		return ErrValidation{Field: "acceptance_criteria", Message: "acceptance criteria must be at most 8000 characters without nulls"}
@@ -749,7 +746,7 @@ func validateIssueInput(in *IssueInput) error {
 		}
 		in.Description = &desc
 	}
-	if in.Priority != nil && !validPriority(*in.Priority) {
+	if in.Priority != nil && !ValidPriority(*in.Priority) {
 		return ErrValidation{Field: "priority", Message: "invalid issue priority"}
 	}
 	if in.Position != nil && (math.IsNaN(*in.Position) || math.IsInf(*in.Position, 0)) {
@@ -764,22 +761,11 @@ func validateIssueInput(in *IssueInput) error {
 	}
 	if in.Assignee != nil {
 		in.SetAssignee = true
-		switch in.Assignee.Type {
-		case "member", "agent", "squad":
-		default:
+		if !ValidAssigneeActorType(in.Assignee.Type) {
 			return ErrValidation{Field: "assignee", Message: "assignee type must be member, agent or squad"}
 		}
 	}
 	return nil
-}
-
-func validPriority(priority string) bool {
-	switch priority {
-	case "urgent", "high", "medium", "low", "none":
-		return true
-	default:
-		return false
-	}
 }
 
 func validateIssueDates(start, due pgtype.Date) error {

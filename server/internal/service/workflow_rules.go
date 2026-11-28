@@ -8,6 +8,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/google/uuid"
+
+	"baton/server/pkg/db/pgconv"
 )
 
 type StepHandler struct {
@@ -61,7 +63,7 @@ func ValidateSteps(steps []Step) error {
 func unchangedStepHandler(step Step, previous []Step) bool {
 	for _, stored := range previous {
 		if stored.StatusKey == step.StatusKey {
-			return stored.Handler.Type == step.Handler.Type && nullableWorkflowUUID(stored.Handler.ID) == nullableWorkflowUUID(step.Handler.ID)
+			return stored.Handler.Type == step.Handler.Type && pgconv.UUIDPtr(stored.Handler.ID) == pgconv.UUIDPtr(step.Handler.ID)
 		}
 	}
 	return false
@@ -103,7 +105,7 @@ func validateSteps(steps, previous []Step) error {
 				if step.Handler.ID != nil {
 					return stepValidation(i, "handler_id", "none handlers must have a null ID")
 				}
-			case "member", "agent", "squad":
+			case ActorMember, ActorAgent, ActorSquad:
 				if step.Handler.ID == nil || *step.Handler.ID == uuid.Nil {
 					return stepValidation(i, "handler_id", fmt.Sprintf("%s handler requires an ID", step.Handler.Type))
 				}

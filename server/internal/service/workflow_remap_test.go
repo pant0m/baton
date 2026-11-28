@@ -7,10 +7,10 @@ import (
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/jackc/pgx/v5/pgtype"
 
 	"baton/server/internal/service"
 	db "baton/server/pkg/db/generated"
+	"baton/server/pkg/db/pgconv"
 )
 
 func TestWorkflowRemapRollsBackLateFailureAndCanRetry(t *testing.T) {
@@ -26,7 +26,7 @@ func TestWorkflowRemapRollsBackLateFailureAndCanRetry(t *testing.T) {
 	}
 	target := f.create(t, workflowInput("Target", "in_review"))
 	duplicate := f.create(t, workflowInput("Taken"))
-	projectID := pgtype.UUID{Bytes: project.ID, Valid: true}
+	projectID := pgconv.UUID(project.ID)
 	makeIssue := func(status string) service.Issue {
 		t.Helper()
 		issue, err := issues.Create(ctx, f.ws, actor, service.IssueInput{

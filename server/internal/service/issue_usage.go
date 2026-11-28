@@ -8,6 +8,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	db "baton/server/pkg/db/generated"
+	"baton/server/pkg/db/pgconv"
 )
 
 type IssueUsageTotals struct {
@@ -44,7 +45,7 @@ func (s *UsageService) IssueSummary(ctx context.Context, wsID uuid.UUID, ref str
 		if err != nil {
 			return err
 		}
-		rows, err := q.UsageByAgent(ctx, db.UsageByAgentParams{WorkspaceID: wsID, IssueID: issueUUID(issue.ID)})
+		rows, err := q.UsageByAgent(ctx, db.UsageByAgentParams{WorkspaceID: wsID, IssueID: pgconv.UUID(issue.ID)})
 		if err != nil {
 			return fmt.Errorf("issue usage by agent: %w", err)
 		}

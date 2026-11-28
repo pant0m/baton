@@ -9,10 +9,10 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgtype"
 
 	"baton/server/internal/service"
 	db "baton/server/pkg/db/generated"
+	"baton/server/pkg/db/pgconv"
 	"baton/server/pkg/protocol"
 )
 
@@ -325,7 +325,7 @@ func TestRunSessionResumesOnlyOnSameRuntime(t *testing.T) {
 		t.Fatal(err)
 	}
 	runtime := runtimes.Runtimes[0]
-	if _, err := f.agents.Update(ctx, f.ws, f.agent, service.AgentInput{RuntimeID: &pgtype.UUID{Bytes: runtime.ID, Valid: true}}); err != nil {
+	if _, err := f.agents.Update(ctx, f.ws, f.agent, service.AgentInput{RuntimeID: new(pgconv.UUID(runtime.ID))}); err != nil {
 		t.Fatal(err)
 	}
 	f.claim = protocol.ClaimRequest{RuntimeID: runtime.ID, Generation: runtime.Generation}

@@ -12,12 +12,12 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5/pgtype"
 
 	"baton/server/internal/service"
 	"baton/server/internal/storage"
 	"baton/server/internal/testutil"
 	db "baton/server/pkg/db/generated"
+	"baton/server/pkg/db/pgconv"
 )
 
 func TestOrphanSweepRemovesOnlyOldUnbound(t *testing.T) {
@@ -49,8 +49,8 @@ func TestOrphanSweepRemovesOnlyOldUnbound(t *testing.T) {
 	fresh := uploadAt(23 * time.Hour)
 	exactly24 := uploadAt(24 * time.Hour)
 	if err := q.BindAttachments(t.Context(), db.BindAttachmentsParams{
-		WorkspaceID: f.ws, Ids: []uuid.UUID{bound.ID}, IssueID: pgtype.UUID{Bytes: uuid.New(), Valid: true},
-		BoundAt: pgtype.Timestamptz{Time: now, Valid: true},
+		WorkspaceID: f.ws, Ids: []uuid.UUID{bound.ID}, IssueID: pgconv.UUID(uuid.New()),
+		BoundAt: pgconv.Timestamptz(now),
 	}); err != nil {
 		t.Fatal(err)
 	}

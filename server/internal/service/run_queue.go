@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	db "baton/server/pkg/db/generated"
+	"baton/server/pkg/db/pgconv"
 )
 
 // EnqueueIssueRunTx requires the caller to hold the issue lock (or to have just inserted it).
@@ -21,7 +22,7 @@ func EnqueueIssueRunTx(ctx context.Context, q *db.Queries, wsID, issueID, agentI
 		return db.Run{}, ErrAgentAlreadyArchived
 	}
 	return enqueueRun(ctx, q, db.EnqueueRunParams{
-		WorkspaceID: wsID, IssueID: issueUUID(issueID), AgentID: agentID, RuntimeID: agent.RuntimeID,
+		WorkspaceID: wsID, IssueID: pgconv.UUID(issueID), AgentID: agentID, RuntimeID: agent.RuntimeID,
 		TriggerKind: triggerKind, TriggeredByType: triggeredBy.Type, TriggeredByID: triggeredBy.ID,
 		Attempt: 1, CreatedAt: now, RunMode: "rpc", TriggerContext: []byte("{}"),
 	})
@@ -108,7 +109,7 @@ func (s *RunService) archiveAgentRuns(ctx context.Context, tx pgx.Tx, agent db.A
 
 func (s *RunService) OnIssueDeleted(ctx context.Context, tx pgx.Tx, wsID, issueID uuid.UUID) ([]db.Run, error) {
 	q := s.queries.WithTx(tx)
-	rows, err := q.LockUnfinishedIssueRuns(ctx, db.LockUnfinishedIssueRunsParams{WorkspaceID: wsID, IssueID: issueUUID(issueID)})
+	rows, err := q.LockUnfinishedIssueRuns(ctx, db.LockUnfinishedIssueRunsParams{WorkspaceID: wsID, IssueID: pgconv.UUID(issueID)})
 	return s.cancelLockedRuns(ctx, q, rows, err)
 }
 

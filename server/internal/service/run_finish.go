@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	db "baton/server/pkg/db/generated"
+	"baton/server/pkg/db/pgconv"
 	"baton/server/pkg/protocol"
 )
 
@@ -115,7 +116,7 @@ func (s *RunService) finishRun(ctx context.Context, wsID, owner, runID uuid.UUID
 	if err != nil {
 		return protocol.FinishRunResponse{}, err
 	}
-	if owner != uuid.Nil && initial.RuntimeID != issueUUID(req.RuntimeID) {
+	if owner != uuid.Nil && initial.RuntimeID != pgconv.UUID(req.RuntimeID) {
 		return protocol.FinishRunResponse{}, ErrRuntimeForbidden
 	}
 	actor := Actor{Type: "agent", ID: initial.AgentID}
@@ -204,7 +205,7 @@ func (s *RunService) finishRun(ctx context.Context, wsID, owner, runID uuid.UUID
 					finished = updated
 				}
 			}
-			retryID, err := q.GetRunRetry(ctx, db.GetRunRetryParams{WorkspaceID: wsID, RetryOfRunID: issueUUID(runID)})
+			retryID, err := q.GetRunRetry(ctx, db.GetRunRetryParams{WorkspaceID: wsID, RetryOfRunID: pgconv.UUID(runID)})
 			if err == nil {
 				out.RetryRunID = &retryID
 			} else if !errors.Is(err, pgx.ErrNoRows) {
@@ -264,7 +265,7 @@ func (s *RunService) finishRun(ctx context.Context, wsID, owner, runID uuid.UUID
 				if err := json.Unmarshal(row.TriggerContext, &trigger); err != nil {
 					return err
 				}
-				if _, err := q.SetChatMessageRun(ctx, db.SetChatMessageRunParams{WorkspaceID: wsID, ChatID: chat.ID, ID: trigger.UserMessageID, RunID: issueUUID(retry.ID), UpdatedAt: now}); err != nil {
+				if _, err := q.SetChatMessageRun(ctx, db.SetChatMessageRunParams{WorkspaceID: wsID, ChatID: chat.ID, ID: trigger.UserMessageID, RunID: pgconv.UUID(retry.ID), UpdatedAt: now}); err != nil {
 					return err
 				}
 			}
@@ -328,7 +329,7 @@ func (s *RunService) finishRun(ctx context.Context, wsID, owner, runID uuid.UUID
 		leader := agents[squad.LeaderAgentID]
 		if leader.ID != uuid.Nil && leader.ID != row.AgentID {
 			_, err := q.InsertSquadHandoff(ctx, db.InsertSquadHandoffParams{WorkspaceID: wsID, IssueID: issue.ID, SquadID: squad.ID, FromAgentID: row.AgentID,
-				ToType: "agent", ToID: leader.ID, RunID: issueUUID(row.ID), Outcome: "escalated_failure", CreatedAt: now})
+				ToType: "agent", ToID: leader.ID, RunID: pgconv.UUID(row.ID), Outcome: "escalated_failure", CreatedAt: now})
 			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 				return err
 			}
@@ -343,7 +344,7 @@ func (s *RunService) finishRun(ctx context.Context, wsID, owner, runID uuid.UUID
 		if issue.StatusKey != "in_progress" {
 			return nil
 		}
-		pending, err := q.HasUnfinishedIssueRun(ctx, db.HasUnfinishedIssueRunParams{WorkspaceID: wsID, IssueID: issueUUID(issue.ID)})
+		pending, err := q.HasUnfinishedIssueRun(ctx, db.HasUnfinishedIssueRunParams{WorkspaceID: wsID, IssueID: pgconv.UUID(issue.ID)})
 		if err != nil {
 			return fmt.Errorf("check other unfinished issue runs: %w", err)
 		}
@@ -472,7 +473,7 @@ func enqueueRunRetry(ctx context.Context, q *db.Queries, row db.Run, agent db.Ag
 		WorkspaceID: row.WorkspaceID, IssueID: row.IssueID, ChatID: row.ChatID, ChatTurnSeq: row.ChatTurnSeq,
 		SquadID: row.SquadID, IsGuest: row.IsGuest, WorkflowStep: row.WorkflowStep, TriggerContext: row.TriggerContext,
 		AgentID: row.AgentID, RuntimeID: agent.RuntimeID, TriggerKind: "retry", TriggeredByType: row.TriggeredByType, TriggeredByID: row.TriggeredByID,
-		Attempt: row.Attempt + 1, RetryOfRunID: issueUUID(row.ID), CreatedAt: now, RunMode: "rpc",
+		Attempt: row.Attempt + 1, RetryOfRunID: pgconv.UUID(row.ID), CreatedAt: now, RunMode: "rpc",
 	})
 }
 

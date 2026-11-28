@@ -8,6 +8,7 @@ import (
 	"time"
 
 	db "baton/server/pkg/db/generated"
+	"baton/server/pkg/db/pgconv"
 )
 
 // Kick schedules a drain without waiting for file I/O.
@@ -107,7 +108,7 @@ func (s *AttachmentService) Drain(ctx context.Context) error {
 			if len(rows) < attachmentBatchSize {
 				break
 			}
-			params.AfterID = issueUUID(rows[len(rows)-1].ID)
+			params.AfterID = pgconv.UUID(rows[len(rows)-1].ID)
 		}
 	}
 	return nil

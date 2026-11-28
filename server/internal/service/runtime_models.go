@@ -7,7 +7,6 @@ import (
 
 	"github.com/google/uuid"
 
-	"baton/server/internal/daemonws"
 	"baton/server/pkg/protocol"
 )
 
@@ -24,7 +23,7 @@ func (s *DaemonRPCService) RuntimeModels(ctx context.Context, wsID, runtimeID uu
 	return s.models.get(ctx, s, wsID, runtimeID, refresh)
 }
 
-func probeRuntimeModels(ctx context.Context, s *DaemonRPCService, target daemonws.Target) (protocol.ListModelsResponse, error) {
+func probeRuntimeModels(ctx context.Context, s *DaemonRPCService, target protocol.RuntimeTarget) (protocol.ListModelsResponse, error) {
 	out, err := callDaemonTarget[protocol.ListModelsResponse](ctx, s, target, protocol.RPCListModels, nil, daemonRPCTimeout)
 	if err != nil {
 		return out, err

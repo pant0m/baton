@@ -63,7 +63,7 @@ func (s *WorkspaceService) Create(ctx context.Context, userID uuid.UUID, in Crea
 			return fmt.Errorf("insert workspace: %w", err)
 		}
 		if _, err := q.CreateMember(ctx, db.CreateMemberParams{
-			WorkspaceID: created.ID, UserID: userID, Role: "owner",
+			WorkspaceID: created.ID, UserID: userID, Role: RoleOwner,
 		}); err != nil {
 			return fmt.Errorf("insert owner membership: %w", err)
 		}
@@ -125,10 +125,12 @@ func (s *WorkspaceService) UpdateName(ctx context.Context, wsID uuid.UUID, actor
 	return workspace, nil
 }
 
+// workspaceMembersLimit caps ListMembers; the query reads one extra row to
+// tell the caller the list was truncated.
 const workspaceMembersLimit = 1000
 
 func (s *WorkspaceService) ListMembers(ctx context.Context, workspaceID uuid.UUID) ([]db.ListWorkspaceMembersRow, bool, error) {
-	rows, err := s.queries.ListWorkspaceMembers(ctx, workspaceID)
+	rows, err := s.queries.ListWorkspaceMembers(ctx, db.ListWorkspaceMembersParams{WorkspaceID: workspaceID, LimitRows: workspaceMembersLimit + 1})
 	if err != nil {
 		return nil, false, fmt.Errorf("list workspace members: %w", err)
 	}

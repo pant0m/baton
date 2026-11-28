@@ -13,10 +13,10 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	db "baton/server/pkg/db/generated"
+	"baton/server/pkg/db/pgconv"
 )
 
 const defaultWorkflowName = "Default"
@@ -81,7 +81,7 @@ func NewWorkflowService(pool *pgxpool.Pool, queries *db.Queries, now func() time
 	if usage.UsedByProject == nil {
 		usage.UsedByProject = func(ctx context.Context, tx pgx.Tx, wsID, id uuid.UUID) (bool, error) {
 			return queries.WithTx(tx).IsWorkflowUsedByProject(ctx, db.IsWorkflowUsedByProjectParams{
-				WorkspaceID: wsID, WorkflowID: pgtype.UUID{Bytes: id, Valid: true},
+				WorkspaceID: wsID, WorkflowID: pgconv.UUID(id),
 			})
 		}
 	}
@@ -93,7 +93,7 @@ func (s *WorkflowService) List(ctx context.Context, wsID uuid.UUID) ([]Workflow,
 }
 
 func (s *WorkflowService) Get(ctx context.Context, wsID, id uuid.UUID) (Workflow, error) {
-	rows, err := s.read(ctx, db.ListWorkflowsParams{WorkspaceID: wsID, WorkflowID: pgtype.UUID{Bytes: id, Valid: true}})
+	rows, err := s.read(ctx, db.ListWorkflowsParams{WorkspaceID: wsID, WorkflowID: pgconv.UUID(id)})
 	if err != nil {
 		return Workflow{}, err
 	}
@@ -166,7 +166,7 @@ func (s *WorkflowService) Create(ctx context.Context, wsID, actor uuid.UUID, in 
 		}
 		row, err := q.CreateWorkflow(ctx, db.CreateWorkflowParams{
 			WorkspaceID: wsID, Name: name, Description: in.Description,
-			CreatedBy: pgtype.UUID{Bytes: actor, Valid: true}, CreatedAt: s.now(),
+			CreatedBy: pgconv.UUID(actor), CreatedAt: s.now(),
 		})
 		if err != nil {
 			return workflowWriteError("create workflow", err)
@@ -209,7 +209,7 @@ func (s *WorkflowService) UpdateWithRemap(ctx context.Context, wsID, id uuid.UUI
 		// The default flag is immutable. Read it before locking statuses so that
 		// the workflow row can be locked after all status locks are held.
 		rows, err := q.ListWorkflows(ctx, db.ListWorkflowsParams{
-			WorkspaceID: wsID, WorkflowID: pgtype.UUID{Bytes: id, Valid: true},
+			WorkspaceID: wsID, WorkflowID: pgconv.UUID(id),
 		})
 		if err != nil {
 			return fmt.Errorf("find workflow for update: %w", err)
@@ -258,7 +258,7 @@ func (s *WorkflowService) UpdateWithRemap(ctx context.Context, wsID, id uuid.UUI
 			}
 			if len(applicable) > 0 || slices.ContainsFunc(steps, func(v Step) bool { return v.RequiresReview }) || slices.ContainsFunc(replacement, func(v Step) bool { return v.RequiresReview }) {
 				projects, err := q.LockProjectsUsingWorkflow(ctx, db.LockProjectsUsingWorkflowParams{
-					WorkspaceID: wsID, WorkflowID: issueUUID(id),
+					WorkspaceID: wsID, WorkflowID: pgconv.UUID(id),
 				})
 				if err != nil {
 					return fmt.Errorf("lock projects for workflow step removal: %w", err)
@@ -336,7 +336,7 @@ func (s *WorkflowService) Delete(ctx context.Context, wsID, id uuid.UUID) error 
 			return err
 		}
 		if err := q.DeleteWorkflow(ctx, db.DeleteWorkflowParams{
-			WorkspaceID: wsID, ID: id, DeletedAt: pgtype.Timestamptz{Time: s.now(), Valid: true},
+			WorkspaceID: wsID, ID: id, DeletedAt: pgconv.Timestamptz(s.now()),
 		}); err != nil {
 			return fmt.Errorf("delete workflow: %w", err)
 		}
@@ -537,9 +537,9 @@ func insertWorkflowSteps(ctx context.Context, q *db.Queries, wsID, id uuid.UUID,
 	for _, step := range steps {
 		err := q.CreateWorkflowStep(ctx, db.CreateWorkflowStepParams{
 			WorkspaceID: wsID, WorkflowID: id, StatusKey: step.StatusKey, Position: step.Position,
-			HandlerType: step.Handler.Type, HandlerID: nullableWorkflowUUID(step.Handler.ID), Instructions: step.Instructions,
+			HandlerType: step.Handler.Type, HandlerID: pgconv.UUIDPtr(step.Handler.ID), Instructions: step.Instructions,
 			RequiresReview: step.RequiresReview,
-			NextStatusKey:  nullableWorkflowKey(step.NextStatusKey), BackStatusKey: nullableWorkflowKey(step.BackStatusKey),
+			NextStatusKey:  pgconv.TextPtr(step.NextStatusKey), BackStatusKey: pgconv.TextPtr(step.BackStatusKey),
 		})
 		if err != nil {
 			return fmt.Errorf("insert workflow step %q: %w", step.StatusKey, err)
@@ -559,14 +559,10 @@ func loadWorkflowSteps(ctx context.Context, q *db.Queries, wsID uuid.UUID, ids [
 		step := Step{
 			StatusKey: v.StatusKey, Position: v.Position, Category: row.Category, Instructions: v.Instructions,
 			RequiresReview: v.RequiresReview,
-			Handler:        StepHandler{Type: v.HandlerType, ID: workflowUUIDPointer(v.HandlerID)},
+			Handler:        StepHandler{Type: v.HandlerType, ID: pgconv.PtrUUID(v.HandlerID)},
 		}
-		if v.NextStatusKey.Valid {
-			step.NextStatusKey = &v.NextStatusKey.String
-		}
-		if v.BackStatusKey.Valid {
-			step.BackStatusKey = &v.BackStatusKey.String
-		}
+		step.NextStatusKey = pgconv.PtrText(v.NextStatusKey)
+		step.BackStatusKey = pgconv.PtrText(v.BackStatusKey)
 		steps[v.WorkflowID] = append(steps[v.WorkflowID], step)
 	}
 	return steps, nil
@@ -588,36 +584,14 @@ func toWorkflow(row db.Workflow, steps []Step) Workflow {
 	resolveStepNext(steps)
 	return Workflow{
 		ID: row.ID, Name: row.Name, Description: row.Description, IsDefault: row.IsDefault,
-		CreatedBy: workflowUUIDPointer(row.CreatedBy), CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt, Steps: steps,
+		CreatedBy: pgconv.PtrUUID(row.CreatedBy), CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt, Steps: steps,
 	}
-}
-
-func nullableWorkflowUUID(value *uuid.UUID) pgtype.UUID {
-	if value == nil {
-		return pgtype.UUID{}
-	}
-	return pgtype.UUID{Bytes: *value, Valid: true}
-}
-
-func workflowUUIDPointer(value pgtype.UUID) *uuid.UUID {
-	if !value.Valid {
-		return nil
-	}
-	id := uuid.UUID(value.Bytes)
-	return &id
-}
-
-func nullableWorkflowKey(value *string) pgtype.Text {
-	if value == nil {
-		return pgtype.Text{}
-	}
-	return pgtype.Text{String: *value, Valid: true}
 }
 
 func seedDefaultWorkflow(ctx context.Context, q *db.Queries, wsID, actor uuid.UUID, now time.Time) error {
 	workflow, err := q.CreateWorkflow(ctx, db.CreateWorkflowParams{
 		WorkspaceID: wsID, Name: defaultWorkflowName, IsDefault: true,
-		CreatedBy: pgtype.UUID{Bytes: actor, Valid: true}, CreatedAt: now,
+		CreatedBy: pgconv.UUID(actor), CreatedAt: now,
 	})
 	if err != nil {
 		return fmt.Errorf("create default workflow: %w", err)

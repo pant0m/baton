@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	db "baton/server/pkg/db/generated"
+	"baton/server/pkg/db/pgconv"
 )
 
 var (
@@ -49,7 +50,7 @@ func mintRunTokenTx(ctx context.Context, q *db.Queries, run db.Run, now time.Tim
 }
 
 func revokeRunTokensTx(ctx context.Context, q *db.Queries, wsID, runID uuid.UUID, now time.Time) error {
-	if err := q.RevokeRunTokens(ctx, db.RevokeRunTokensParams{WorkspaceID: wsID, RunID: runID, RevokedAt: runTimestamp(now)}); err != nil {
+	if err := q.RevokeRunTokens(ctx, db.RevokeRunTokensParams{WorkspaceID: wsID, RunID: runID, RevokedAt: pgconv.Timestamptz(now)}); err != nil {
 		return fmt.Errorf("revoke run tokens: %w", err)
 	}
 	return nil

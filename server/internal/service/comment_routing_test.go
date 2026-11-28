@@ -10,9 +10,9 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5/pgtype"
 
 	"baton/server/internal/service"
+	"baton/server/pkg/db/pgconv"
 	"baton/server/pkg/protocol"
 )
 
@@ -246,7 +246,7 @@ func TestReverseMentionOrderAcrossIssuesDoesNotDeadlock(t *testing.T) {
 func TestIssueWorkflowRunSnapshotsAndMoveFences(t *testing.T) {
 	f := newRunFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
-	reviewer, err := f.agents.Create(ctx, f.ws, f.owner, service.AgentInput{Name: new("Reviewer"), RuntimeID: &pgtype.UUID{Bytes: f.claim.RuntimeID, Valid: true}})
+	reviewer, err := f.agents.Create(ctx, f.ws, f.owner, service.AgentInput{Name: new("Reviewer"), RuntimeID: new(pgconv.UUID(f.claim.RuntimeID))})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -270,7 +270,7 @@ func TestIssueWorkflowRunSnapshotsAndMoveFences(t *testing.T) {
 	if _, err := f.SwitchProjectWorkflow(ctx, f.ws, project.ID, "owner", &wf.ID, nil); err != nil {
 		t.Fatal(err)
 	}
-	projectID := pgtype.UUID{Bytes: project.ID, Valid: true}
+	projectID := pgconv.UUID(project.ID)
 	issue, err := f.issues.Create(ctx, f.ws, f.actor, service.IssueInput{Title: new("Workflow issue"), StatusKey: new("backlog"), ProjectID: &projectID})
 	if err != nil {
 		t.Fatal(err)
@@ -368,7 +368,7 @@ func TestMoveAndWorkflowSwitchSerializeAtStepEntry(t *testing.T) {
 			if _, err := f.SwitchProjectWorkflow(setup, f.ws, project.ID, "owner", &old.ID, nil); err != nil {
 				t.Fatal(err)
 			}
-			issue, err := f.issues.Create(setup, f.ws, f.actor, service.IssueInput{Title: new("Card"), ProjectID: &pgtype.UUID{Bytes: project.ID, Valid: true}})
+			issue, err := f.issues.Create(setup, f.ws, f.actor, service.IssueInput{Title: new("Card"), ProjectID: new(pgconv.UUID(project.ID))})
 			if err != nil {
 				t.Fatal(err)
 			}

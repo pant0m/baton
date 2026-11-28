@@ -10,10 +10,10 @@ import (
 	"testing"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgtype"
 
 	"baton/server/internal/service"
 	db "baton/server/pkg/db/generated"
+	"baton/server/pkg/db/pgconv"
 )
 
 func TestAgentArchiveHookAndNameReuse(t *testing.T) {
@@ -76,7 +76,7 @@ func TestAgentEnvironmentMergeAndRuntimeWorkspace(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	in := service.AgentInput{Name: new("Agent"), RuntimeID: &pgtype.UUID{Bytes: runtime.Runtimes[0].ID, Valid: true}}
+	in := service.AgentInput{Name: new("Agent"), RuntimeID: new(pgconv.UUID(runtime.Runtimes[0].ID))}
 	_, err = s.Create(t.Context(), f.ws, f.owner, in)
 	requireStatusValidation(t, err, "runtime_id")
 	in.RuntimeID = nil

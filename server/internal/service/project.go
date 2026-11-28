@@ -17,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	db "baton/server/pkg/db/generated"
+	"baton/server/pkg/db/pgconv"
 )
 
 var (
@@ -121,7 +122,7 @@ func (s *ProjectService) Create(ctx context.Context, wsID, actor uuid.UUID, in P
 	if err := validateProjectInput(&in); err != nil {
 		return Project{}, err
 	}
-	row := db.Project{WorkspaceID: wsID, Status: "planned", Priority: "none"}
+	row := db.Project{WorkspaceID: wsID, Status: "planned", Priority: PriorityNone}
 	applyProjectInput(&row, in)
 	var project Project
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
@@ -163,7 +164,7 @@ func (s *ProjectService) Update(ctx context.Context, wsID, id, actor uuid.UUID, 
 		before := row
 		applyProjectInput(&row, in)
 		if (row.LeadType != before.LeadType || row.LeadID != before.LeadID) &&
-			!canSwitchWorkflow(before, actor, role) && (before.CreatorType != "member" || before.CreatorID != actor) {
+			!canSwitchWorkflow(before, actor, role) && (before.CreatorType != ActorMember || before.CreatorID != actor) {
 			return ErrProjectLeadForbidden
 		}
 		if err := validateProjectDates(row.StartDate, row.TargetDate); err != nil {
@@ -210,11 +211,11 @@ func (s *ProjectService) Delete(ctx context.Context, wsID, id, actor uuid.UUID, 
 		if err != nil {
 			return err
 		}
-		if (row.CreatorType != "member" || row.CreatorID != actor) && role != "owner" && role != "admin" {
+		if (row.CreatorType != ActorMember || row.CreatorID != actor) && !CanAdministerWorkspace(role) {
 			return ErrProjectDeleteForbidden
 		}
 		if row.WorkflowID.Valid {
-			steps, err := ApplicableIssueSteps(ctx, q, wsID, issueUUID(id))
+			steps, err := ApplicableIssueSteps(ctx, q, wsID, pgconv.UUID(id))
 			if err != nil {
 				return err
 			}
@@ -306,9 +307,7 @@ func validateProjectInput(in *ProjectInput) error {
 		}
 	}
 	if in.Priority != nil {
-		switch *in.Priority {
-		case "urgent", "high", "medium", "low", "none":
-		default:
+		if !ValidPriority(*in.Priority) {
 			return ErrValidation{Field: "priority", Message: "invalid project priority"}
 		}
 	}
@@ -319,9 +318,9 @@ func validateProjectInput(in *ProjectInput) error {
 	}
 	if in.SetLead && in.Lead != nil {
 		switch in.Lead.Type {
-		case "agent", "squad":
+		case ActorAgent, ActorSquad:
 			return ErrNotSupportedYet
-		case "member":
+		case ActorMember:
 		default:
 			return ErrValidation{Field: "lead", Message: "lead type must be member"}
 		}
@@ -361,8 +360,8 @@ func applyProjectInput(row *db.Project, in ProjectInput) {
 	if in.SetLead {
 		row.LeadType, row.LeadID = pgtype.Text{}, pgtype.UUID{}
 		if in.Lead != nil {
-			row.LeadType = pgtype.Text{String: in.Lead.Type, Valid: true}
-			row.LeadID = pgtype.UUID{Bytes: in.Lead.ID, Valid: true}
+			row.LeadType = pgconv.Text(in.Lead.Type)
+			row.LeadID = pgconv.UUID(in.Lead.ID)
 		}
 	}
 }
@@ -382,11 +381,11 @@ func validateProjectLead(ctx context.Context, q *db.Queries, wsID uuid.UUID, in 
 }
 
 func (s *ProjectService) detachIssues(ctx context.Context, q *db.Queries, wsID, projectID uuid.UUID) ([]uuid.UUID, error) {
-	if _, err := q.LockProjectIssues(ctx, db.LockProjectIssuesParams{WorkspaceID: wsID, ProjectID: issueUUID(projectID)}); err != nil {
+	if _, err := q.LockProjectIssues(ctx, db.LockProjectIssuesParams{WorkspaceID: wsID, ProjectID: pgconv.UUID(projectID)}); err != nil {
 		return nil, fmt.Errorf("lock project issues: %w", err)
 	}
 	detached := db.Issue{WorkspaceID: wsID, UpdatedAt: s.now()}
-	previousProject := issueUUID(projectID)
+	previousProject := pgconv.UUID(projectID)
 	ids, err := q.DetachProjectIssues(ctx, db.DetachProjectIssuesParams{
 		WorkspaceID: wsID, ProjectID: previousProject, UpdatedAt: detached.UpdatedAt,
 	})

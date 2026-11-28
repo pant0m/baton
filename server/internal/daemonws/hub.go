@@ -12,12 +12,8 @@ import (
 	"baton/server/pkg/protocol"
 )
 
-type Target struct {
-	WorkspaceID uuid.UUID
-	OwnerUserID uuid.UUID
-	RuntimeID   uuid.UUID
-	Generation  int64
-}
+// Target is the shared daemon RPC routing key.
+type Target = protocol.RuntimeTarget
 
 type Hub struct {
 	mu      sync.Mutex

@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	db "baton/server/pkg/db/generated"
+	"baton/server/pkg/db/pgconv"
 )
 
 type RunListInput struct {
@@ -78,7 +79,7 @@ func (s *RunService) List(ctx context.Context, wsID uuid.UUID, in RunListInput) 
 			if err != nil {
 				return err
 			}
-			params.IssueID = issueUUID(issue.ID)
+			params.IssueID = pgconv.UUID(issue.ID)
 			rows, err = q.ListRuns(ctx, params)
 			return err
 		})

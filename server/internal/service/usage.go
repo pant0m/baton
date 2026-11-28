@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	db "baton/server/pkg/db/generated"
+	"baton/server/pkg/db/pgconv"
 )
 
 const (
@@ -131,7 +132,7 @@ func (s *UsageService) Summary(ctx context.Context, wsID, caller uuid.UUID, rang
 		if caller == uuid.Nil {
 			return UsageSummary{}, fmt.Errorf("usage summary: my_chats scope requires a caller")
 		}
-		chatOwner = pgtype.UUID{Bytes: caller, Valid: true}
+		chatOwner = pgconv.UUID(caller)
 	default:
 		return UsageSummary{}, ErrValidation{Field: "scope", Message: "scope must be issue or my_chats"}
 	}
@@ -141,7 +142,7 @@ func (s *UsageService) Summary(ctx context.Context, wsID, caller uuid.UUID, rang
 	var start time.Time
 	if days > 0 {
 		start = today.AddDate(0, 0, -(days - 1))
-		since = pgtype.Timestamptz{Time: start, Valid: true}
+		since = pgconv.Timestamptz(start)
 	}
 
 	out := UsageSummary{Range: rangeKey, Scope: scope, Daily: []UsageDay{}, ByModel: []UsageModel{}, ByAgent: []UsageAgent{}}

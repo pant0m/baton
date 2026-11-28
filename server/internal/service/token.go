@@ -12,6 +12,7 @@ import (
 
 	"baton/server/internal/auth"
 	db "baton/server/pkg/db/generated"
+	"baton/server/pkg/db/pgconv"
 )
 
 const (
@@ -41,7 +42,7 @@ func (s *TokenService) Create(ctx context.Context, userID uuid.UUID, name string
 	if days != nil {
 		switch *days {
 		case 30, DefaultAccessTokenExpiryDays, 365:
-			expiry = pgtype.Timestamptz{Time: s.now().Add(time.Duration(*days) * tokenDay), Valid: true}
+			expiry = pgconv.Timestamptz(s.now().Add(time.Duration(*days) * tokenDay))
 		default:
 			return db.AccessToken{}, "", ErrValidation{Field: "expires_in_days", Message: "expires_in_days must be 30, 90, 365, or null"}
 		}
@@ -104,7 +105,7 @@ func (s *TokenService) Renew(ctx context.Context, authenticatedToken db.AccessTo
 		return expiry, nil
 	}
 	token, err := s.queries.ExtendAccessToken(ctx, db.ExtendAccessTokenParams{
-		ID: authenticatedToken.ID, ExpiresAt: pgtype.Timestamptz{Time: now.Add(DefaultAccessTokenExpiryDays * tokenDay), Valid: true},
+		ID: authenticatedToken.ID, ExpiresAt: pgconv.Timestamptz(now.Add(DefaultAccessTokenExpiryDays * tokenDay)),
 	})
 	if err != nil {
 		return pgtype.Timestamptz{}, fmt.Errorf("extend access token: %w", err)

@@ -8,8 +8,8 @@ import (
 
 	"github.com/google/uuid"
 
-	"baton/server/internal/daemonws"
 	db "baton/server/pkg/db/generated"
+	"baton/server/pkg/protocol"
 )
 
 const (
@@ -24,7 +24,7 @@ type runtimeRPCSnapshot[T any] struct {
 }
 
 type runtimeRPCProbe[T any] struct {
-	target   daemonws.Target
+	target   protocol.RuntimeTarget
 	done     chan struct{}
 	response T
 	err      error
@@ -38,11 +38,11 @@ type runtimeRPCCache[T any] struct {
 	snapshots map[db.GetRuntimeParams]runtimeRPCSnapshot[T]
 	inFlight  map[db.GetRuntimeParams]*runtimeRPCProbe[T]
 	probes    sync.WaitGroup
-	probe     func(context.Context, *DaemonRPCService, daemonws.Target) (T, error)
+	probe     func(context.Context, *DaemonRPCService, protocol.RuntimeTarget) (T, error)
 	clone     func(T) T
 }
 
-func newRuntimeRPCCache[T any](probe func(context.Context, *DaemonRPCService, daemonws.Target) (T, error), clone func(T) T) runtimeRPCCache[T] {
+func newRuntimeRPCCache[T any](probe func(context.Context, *DaemonRPCService, protocol.RuntimeTarget) (T, error), clone func(T) T) runtimeRPCCache[T] {
 	return runtimeRPCCache[T]{
 		snapshots: make(map[db.GetRuntimeParams]runtimeRPCSnapshot[T]),
 		inFlight:  make(map[db.GetRuntimeParams]*runtimeRPCProbe[T]),
@@ -65,7 +65,7 @@ func (c *runtimeRPCCache[T]) get(ctx context.Context, s *DaemonRPCService, wsID,
 			return zero, err
 		}
 		if !s.hub.IsConnected(target) {
-			return zero, daemonws.ErrRuntimeOffline
+			return zero, ErrRuntimeOffline
 		}
 		response, probe := c.lookup(ctx, s, key, target, refresh)
 		if probe != nil {
@@ -87,7 +87,7 @@ func (c *runtimeRPCCache[T]) get(ctx context.Context, s *DaemonRPCService, wsID,
 	}
 }
 
-func (c *runtimeRPCCache[T]) lookup(ctx context.Context, s *DaemonRPCService, key db.GetRuntimeParams, target daemonws.Target, refresh bool) (T, *runtimeRPCProbe[T]) {
+func (c *runtimeRPCCache[T]) lookup(ctx context.Context, s *DaemonRPCService, key db.GetRuntimeParams, target protocol.RuntimeTarget, refresh bool) (T, *runtimeRPCProbe[T]) {
 	var zero T
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -121,7 +121,7 @@ func (c *runtimeRPCCache[T]) refresh(ctx context.Context, s *DaemonRPCService, k
 	defer cancel()
 	probe.response, probe.err = c.probe(ctx, s, probe.target)
 	if errors.Is(probe.err, context.DeadlineExceeded) {
-		probe.err = daemonws.ErrRPCTimeout
+		probe.err = ErrRPCTimeout
 	}
 
 	c.mu.Lock()

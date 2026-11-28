@@ -13,7 +13,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
-	"baton/server/internal/daemonws"
 	db "baton/server/pkg/db/generated"
 	"baton/server/pkg/protocol"
 )
@@ -33,21 +32,31 @@ type daemonRPCQueries interface {
 	ListSkillCatalogHints(context.Context, uuid.UUID) ([]db.ListSkillCatalogHintsRow, error)
 }
 
-type daemonRPCHub interface {
-	IsConnected(daemonws.Target) bool
-	CallRPC(context.Context, daemonws.Target, string, json.RawMessage, time.Duration) (protocol.RPCResponsePayload, error)
+// Daemon RPC transport errors, re-exported so handlers map them from the
+// service layer.
+var (
+	ErrRuntimeOffline = protocol.ErrRuntimeOffline
+	ErrRPCTimeout     = protocol.ErrRPCTimeout
+)
+
+// DaemonRPCHub is the daemon transport the RPC service calls through; the
+// websocket hub implements it. Keeping it an interface keeps the service layer
+// independent of internal/daemonws.
+type DaemonRPCHub interface {
+	IsConnected(protocol.RuntimeTarget) bool
+	CallRPC(context.Context, protocol.RuntimeTarget, string, json.RawMessage, time.Duration) (protocol.RPCResponsePayload, error)
 }
 
 type DaemonRPCService struct {
 	q         daemonRPCQueries
-	hub       daemonRPCHub
+	hub       DaemonRPCHub
 	skills    *SkillService
 	now       func() time.Time
 	models    runtimeModelsCache
 	providers runtimeProvidersCache
 }
 
-func NewDaemonRPCService(q *db.Queries, hub *daemonws.Hub, skills *SkillService, now func() time.Time) *DaemonRPCService {
+func NewDaemonRPCService(q *db.Queries, hub DaemonRPCHub, skills *SkillService, now func() time.Time) *DaemonRPCService {
 	return &DaemonRPCService{q: q, hub: hub, skills: skills, now: now, models: newRuntimeModelsCache(), providers: newRuntimeProvidersCache()}
 }
 
@@ -59,27 +68,27 @@ func callDaemon[T any](ctx context.Context, s *DaemonRPCService, wsID, runtimeID
 	}
 	out, err := callDaemonTarget[T](ctx, s, target, method, params, timeout)
 	if errors.Is(err, ErrRuntimeNotFound) {
-		return out, daemonws.ErrRuntimeOffline
+		return out, ErrRuntimeOffline
 	}
 	return out, err
 }
 
-func (s *DaemonRPCService) onlineDaemonTarget(ctx context.Context, key db.GetRuntimeParams) (daemonws.Target, error) {
+func (s *DaemonRPCService) onlineDaemonTarget(ctx context.Context, key db.GetRuntimeParams) (protocol.RuntimeTarget, error) {
 	row, err := s.q.GetRuntime(ctx, key)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
-		return daemonws.Target{}, ErrRuntimeNotFound
+		return protocol.RuntimeTarget{}, ErrRuntimeNotFound
 	case err != nil:
-		return daemonws.Target{}, fmt.Errorf("read RPC runtime: %w", err)
+		return protocol.RuntimeTarget{}, fmt.Errorf("read RPC runtime: %w", err)
 	case !IsRuntimeOnline(s.now(), row.LastHeartbeatAt):
-		return daemonws.Target{}, daemonws.ErrRuntimeOffline
+		return protocol.RuntimeTarget{}, ErrRuntimeOffline
 	}
-	return daemonws.Target{
+	return protocol.RuntimeTarget{
 		WorkspaceID: key.WorkspaceID, OwnerUserID: row.OwnerUserID, RuntimeID: key.ID, Generation: row.Generation,
 	}, nil
 }
 
-func callDaemonTarget[T any](ctx context.Context, s *DaemonRPCService, target daemonws.Target, method string, params any, timeout time.Duration) (T, error) {
+func callDaemonTarget[T any](ctx context.Context, s *DaemonRPCService, target protocol.RuntimeTarget, method string, params any, timeout time.Duration) (T, error) {
 	var out T
 	raw, err := json.Marshal(params)
 	if err != nil {
@@ -97,7 +106,7 @@ func callDaemonTarget[T any](ctx context.Context, s *DaemonRPCService, target da
 	case err != nil:
 		return out, fmt.Errorf("recheck RPC runtime: %w", err)
 	case current.OwnerUserID != target.OwnerUserID || current.Generation != target.Generation:
-		return out, daemonws.ErrRuntimeOffline
+		return out, ErrRuntimeOffline
 	}
 	if !response.OK {
 		code := ""
