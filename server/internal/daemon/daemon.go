@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -16,6 +17,8 @@ import (
 	"unicode/utf8"
 
 	"baton/server/pkg/agent"
+	"baton/server/pkg/agent/claude"
+	"baton/server/pkg/agent/codex"
 	"baton/server/pkg/agent/pi"
 	"baton/server/pkg/protocol"
 	"github.com/google/uuid"
@@ -24,12 +27,16 @@ import (
 type Config struct {
 	APIURL, PAT, WorkspaceID                                string
 	DataDir, MachineName, BrowseRoot, PiBinary              string
+	ClaudeBinary, CodexBinary                               string
 	MaxConcurrency                                          int
 	AllowFileGitURLs                                        bool
 	SkillScanDirs                                           []string
 	LocalUserConfigDir                                      string
 	WSHeartbeatInterval, RunHeartbeatInterval, PollInterval time.Duration
 	Log                                                     io.Writer
+	// CLIs selects runtime kinds (pi, claude, codex). When empty, only kinds
+	// with a binary override run, or every kind when no override is set.
+	CLIs []string
 }
 
 type cachedSteerOutcome struct {
@@ -176,11 +183,13 @@ type daemon struct {
 	rpcSlots   chan struct{}
 	rpcWorkers sync.WaitGroup
 	locks      DirLocks
-	skills     SkillManager
-	wakeup     chan struct{}
-	mu         sync.Mutex
-	active     map[uuid.UUID]*activeRun
-	logMu      sync.Mutex
+	// sharedLocks, when set, serializes directories across all runtimes of one daemon.
+	sharedLocks *DirLocks
+	skills      SkillManager
+	wakeup      chan struct{}
+	mu          sync.Mutex
+	active      map[uuid.UUID]*activeRun
+	logMu       sync.Mutex
 }
 
 func Run(ctx context.Context, cfg Config) error {
@@ -214,6 +223,8 @@ func Run(ctx context.Context, cfg Config) error {
 	if cfg.Log == nil {
 		cfg.Log = io.Discard
 	}
+	// Runtime workers share one log stream.
+	cfg.Log = &syncWriter{w: cfg.Log}
 	if cfg.WSHeartbeatInterval <= 0 {
 		cfg.WSHeartbeatInterval = 15 * time.Second
 	}
@@ -241,42 +252,162 @@ func Run(ctx context.Context, cfg Config) error {
 	if err != nil {
 		return err
 	}
-	if cfg.PiBinary != "" && strings.ContainsRune(cfg.PiBinary, os.PathSeparator) {
-		cfg.PiBinary, err = filepath.Abs(cfg.PiBinary)
+	adapters, err := resolveAdapters(cfg)
+	if err != nil {
+		return err
+	}
+	var available []agent.Adapter
+	var probes []agent.ProbeInfo
+	var probeErrs []error
+	for _, adapter := range adapters {
+		probe, err := adapter.Probe(ctx)
+		if ctx.Err() != nil {
+			return nil
+		}
+		if err == nil && !probe.Available {
+			err = fmt.Errorf("%s CLI reported it is unavailable", adapter.Kind())
+		}
 		if err != nil {
-			return err
+			probeErrs = append(probeErrs, err)
+			if len(adapters) > 1 {
+				fmt.Fprintln(cfg.Log, client.redactor.RedactString(fmt.Sprintf("skipping %s runtime: %v", adapter.Kind(), err)))
+			}
+			continue
 		}
+		probe.CLIKind = adapter.Kind()
+		available = append(available, adapter)
+		probes = append(probes, probe)
 	}
-	adapter := pi.Adapter{BinaryPath: cfg.PiBinary, LocalUserConfigDir: cfg.LocalUserConfigDir}
-	probe, err := adapter.Probe(ctx)
+	if len(available) == 0 {
+		if len(probeErrs) == 1 {
+			return probeErrs[0]
+		}
+		return fmt.Errorf("no agent CLI is available: %w", errors.Join(probeErrs...))
+	}
+	runtimes, err := registerAll(ctx, client, cfg, id, probes)
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil
 		}
 		return err
 	}
-	runtime, err := register(ctx, client, cfg, id, probe)
-	if err != nil {
-		if ctx.Err() != nil {
-			return nil
-		}
-		return err
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	locks := &DirLocks{}
+	errs := make(chan error, len(available))
+	for i, adapter := range available {
+		d := &daemon{cfg: cfg, client: client, runtime: runtimes[i], adapter: adapter, skills: skills, sharedLocks: locks,
+			wakeup: make(chan struct{}, 1), rpcSlots: make(chan struct{}, 4), active: make(map[uuid.UUID]*activeRun),
+			rpc: &rpcHandler{cfg: cfg, adapter: adapter}}
+		d.rpc.log = d.log
+		go func() {
+			err := d.loop(ctx)
+			if err != nil {
+				cancel()
+			}
+			errs <- err
+		}()
 	}
-	d := daemon{cfg: cfg, client: client, runtime: runtime, adapter: adapter, skills: skills,
-		wakeup: make(chan struct{}, 1), rpcSlots: make(chan struct{}, 4), active: make(map[uuid.UUID]*activeRun),
-		rpc: &rpcHandler{cfg: cfg, adapter: adapter}}
-	d.rpc.log = d.log
-	return d.loop(ctx)
+	var first error
+	for range available {
+		if err := <-errs; err != nil && first == nil {
+			first = err
+		}
+	}
+	return first
+}
+
+type syncWriter struct {
+	mu sync.Mutex
+	w  io.Writer
+}
+
+func (s *syncWriter) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.w.Write(p)
+}
+
+// resolveAdapters selects the runtimes to probe. Explicit CLIs win; otherwise
+// binary overrides restrict the set, and with neither every kind is tried.
+func resolveAdapters(cfg Config) ([]agent.Adapter, error) {
+	binaries := map[string]*string{"pi": &cfg.PiBinary, "claude": &cfg.ClaudeBinary, "codex": &cfg.CodexBinary}
+	for _, binary := range binaries {
+		if *binary != "" && strings.ContainsRune(*binary, os.PathSeparator) {
+			abs, err := filepath.Abs(*binary)
+			if err != nil {
+				return nil, err
+			}
+			*binary = abs
+		}
+	}
+	build := func(kind string) agent.Adapter {
+		switch kind {
+		case "pi":
+			return pi.Adapter{BinaryPath: cfg.PiBinary, LocalUserConfigDir: cfg.LocalUserConfigDir}
+		case "claude":
+			return claude.Adapter{BinaryPath: cfg.ClaudeBinary}
+		default:
+			return codex.Adapter{BinaryPath: cfg.CodexBinary}
+		}
+	}
+	order := []string{"pi", "claude", "codex"}
+	var kinds []string
+	switch {
+	case len(cfg.CLIs) > 0:
+		seen := make(map[string]bool)
+		for _, raw := range cfg.CLIs {
+			kind := strings.ToLower(strings.TrimSpace(raw))
+			if kind == "" {
+				continue
+			}
+			if _, known := binaries[kind]; !known {
+				return nil, fmt.Errorf("unknown agent CLI %q; expected pi, claude, or codex", raw)
+			}
+			if !seen[kind] {
+				seen[kind] = true
+				kinds = append(kinds, kind)
+			}
+		}
+		if len(kinds) == 0 {
+			return nil, errors.New("no agent CLI selected")
+		}
+	case cfg.PiBinary != "" || cfg.ClaudeBinary != "" || cfg.CodexBinary != "":
+		for _, kind := range order {
+			if *binaries[kind] != "" {
+				kinds = append(kinds, kind)
+			}
+		}
+	default:
+		kinds = order
+	}
+	adapters := make([]agent.Adapter, len(kinds))
+	for i, kind := range kinds {
+		adapters[i] = build(kind)
+	}
+	return adapters, nil
 }
 
 func register(ctx context.Context, client *Client, cfg Config, id identity, probe agent.ProbeInfo) (protocol.RegisteredRuntime, error) {
-	var empty protocol.RegisteredRuntime
-	req := protocol.RegisterRequest{MachineID: id.MachineID, MachineName: cfg.MachineName, BootID: uuid.New(),
-		DaemonSecret: id.DaemonSecret, ExpectedGeneration: id.LastGeneration,
-		Runtimes: []protocol.RegisterRuntimeSpec{{
+	runtimes, err := registerAll(ctx, client, cfg, id, []agent.ProbeInfo{probe})
+	if err != nil {
+		return protocol.RegisteredRuntime{}, err
+	}
+	return runtimes[0], nil
+}
+
+// registerAll registers every probed runtime in one request and returns the
+// registrations in probe order.
+func registerAll(ctx context.Context, client *Client, cfg Config, id identity, probes []agent.ProbeInfo) ([]protocol.RegisteredRuntime, error) {
+	specs := make([]protocol.RegisterRuntimeSpec, len(probes))
+	for i, probe := range probes {
+		specs[i] = protocol.RegisterRuntimeSpec{
 			CLIKind: probe.CLIKind, CLIVersion: probe.Version, MaxConcurrency: cfg.MaxConcurrency,
 			Capabilities: protocol.RuntimeCapabilities{LocalWorktree: true},
-		}}}
+		}
+	}
+	req := protocol.RegisterRequest{MachineID: id.MachineID, MachineName: cfg.MachineName, BootID: uuid.New(),
+		DaemonSecret: id.DaemonSecret, ExpectedGeneration: id.LastGeneration, Runtimes: specs}
 	out, err := client.Register(ctx, req)
 	var stale *apiError
 	if errors.As(err, &stale) && stale.code == "stale_generation" {
@@ -284,7 +415,7 @@ func register(ctx context.Context, client *Client, cfg Config, id identity, prob
 		if expected == nil {
 			generation, lookupErr := client.currentGeneration(ctx, id.MachineID, "")
 			if lookupErr != nil {
-				return empty, fmt.Errorf("recover daemon registration generation: %w", lookupErr)
+				return nil, fmt.Errorf("recover daemon registration generation: %w", lookupErr)
 			}
 			expected = &generation
 		}
@@ -292,18 +423,54 @@ func register(ctx context.Context, client *Client, cfg Config, id identity, prob
 		out, err = client.Register(ctx, req)
 	}
 	if err != nil {
-		return empty, fmt.Errorf("register daemon: %w", err)
+		return nil, fmt.Errorf("register daemon: %w", err)
 	}
-	if len(out.Runtimes) != 1 || out.Runtimes[0].ID == uuid.Nil || out.Runtimes[0].Generation < 1 {
-		return empty, errors.New("server returned an invalid daemon runtime")
+	runtimes, err := matchRuntimes(probes, out.Runtimes)
+	if err != nil {
+		return nil, err
 	}
-	runtime := out.Runtimes[0]
-	runtime.MachineID, runtime.CLIKind = id.MachineID, probe.CLIKind
-	id.LastGeneration = &runtime.Generation
+	var generation int64
+	for i := range runtimes {
+		runtimes[i].MachineID, runtimes[i].CLIKind = id.MachineID, probes[i].CLIKind
+		generation = max(generation, runtimes[i].Generation)
+	}
+	id.LastGeneration = &generation
 	if err := writeJSONAtomic(filepath.Join(cfg.DataDir, "identity.json"), id); err != nil {
-		return empty, fmt.Errorf("save daemon generation: %w", err)
+		return nil, fmt.Errorf("save daemon generation: %w", err)
 	}
-	return runtime, nil
+	return runtimes, nil
+}
+
+// matchRuntimes pairs server registrations with probes by CLI kind, falling
+// back to request order for responses that omit the kind.
+func matchRuntimes(probes []agent.ProbeInfo, registered []protocol.RegisteredRuntime) ([]protocol.RegisteredRuntime, error) {
+	invalid := errors.New("server returned an invalid daemon runtime")
+	if len(registered) != len(probes) {
+		return nil, invalid
+	}
+	out := make([]protocol.RegisteredRuntime, len(probes))
+	filled := make([]bool, len(probes))
+	for i, runtime := range registered {
+		if runtime.ID == uuid.Nil || runtime.Generation < 1 {
+			return nil, invalid
+		}
+		index := i
+		if runtime.CLIKind != "" {
+			index = slices.IndexFunc(probes, func(p agent.ProbeInfo) bool { return p.CLIKind == runtime.CLIKind })
+		}
+		if index < 0 || filled[index] {
+			return nil, invalid
+		}
+		out[index], filled[index] = runtime, true
+	}
+	return out, nil
+}
+
+func (d *daemon) dirLocks() *DirLocks {
+	if d.sharedLocks != nil {
+		return d.sharedLocks
+	}
+	return &d.locks
 }
 
 func (d *daemon) wake() {
@@ -890,7 +1057,7 @@ func (d *daemon) runSession(parent, ctx context.Context, ar *activeRun, bundle *
 	}
 	work, release, err := prepareWorkspace(ctx, WorkspaceConfig{
 		DataDir: d.cfg.DataDir, BrowseRoot: d.cfg.BrowseRoot, MachineID: d.runtime.MachineID, AllowFileGitURLs: d.cfg.AllowFileGitURLs,
-	}, &d.locks, bundle)
+	}, d.dirLocks(), bundle)
 	if err != nil {
 		var preparation *PreparationError
 		kind := agent.FailureTransient
@@ -928,7 +1095,9 @@ func (d *daemon) runSession(parent, ctx context.Context, ar *activeRun, bundle *
 		return failed(err, agent.FailureTransient, ""), release
 	}
 	sessionID := bundle.Run.SessionID
-	resumed := sessionID != "" && hasLocalSession(dir, sessionID, work.Name())
+	// Pi keeps sessions in Baton's private directory; the other CLIs keep
+	// their own session stores and resume by ID.
+	resumed := sessionID != "" && (d.adapter.Kind() != "pi" || hasLocalSession(dir, sessionID, work.Name()))
 	if !resumed {
 		sessionID = ""
 	}

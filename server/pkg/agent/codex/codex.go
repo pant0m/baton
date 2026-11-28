@@ -1,0 +1,220 @@
+// Package codex adapts the Codex CLI non-interactive exec mode and its JSONL
+// event stream to the agent contract.
+package codex
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"regexp"
+	"slices"
+	"strings"
+
+	"baton/server/pkg/agent"
+	"baton/server/pkg/agent/internal/cliproc"
+	"baton/server/pkg/protocol"
+)
+
+const kind = "codex"
+
+type Adapter struct {
+	BinaryPath string
+}
+
+var _ agent.Adapter = Adapter{}
+
+func (a Adapter) Kind() string { return kind }
+
+func (a Adapter) binary() string {
+	if a.BinaryPath == "" {
+		return "codex"
+	}
+	return a.BinaryPath
+}
+
+func (a Adapter) Probe(ctx context.Context) (agent.ProbeInfo, error) {
+	return cliproc.Probe(ctx, kind, "Codex", a.binary())
+}
+
+// effort maps Baton thinking levels onto Codex reasoning effort values.
+var effort = map[string]string{
+	"minimal": "low", "low": "low", "medium": "medium", "high": "high", "xhigh": "xhigh", "max": "xhigh",
+}
+
+func cliModel(model string) string {
+	model = strings.TrimSpace(model)
+	for _, prefix := range []string{"openai/", "codex/"} {
+		if rest, ok := strings.CutPrefix(model, prefix); ok {
+			return rest
+		}
+	}
+	return model
+}
+
+func (a Adapter) Start(ctx context.Context, opts agent.RunOptions) (agent.Session, error) {
+	if opts.Mode != "" && opts.Mode != "json" && opts.Mode != "rpc" {
+		return nil, errors.New("unsupported Codex run mode")
+	}
+	env, secrets, err := cliproc.Env(opts.EnvVars, &opts.BatonEnv)
+	if err != nil {
+		return nil, err
+	}
+	servers := cliproc.MergeMCP(opts.WorkspaceMCP, opts.AgentPrivateMCP)
+	redactor := agent.NewRedactor(append(secrets, cliproc.MCPSecrets(servers)...)...)
+	prompt := buildPrompt(opts)
+	if len(prompt) > cliproc.MaxPromptBytes {
+		return nil, errors.New("Codex prompt exceeds 1 MiB")
+	}
+	var args []string
+	if opts.SessionID != "" {
+		args = []string{"exec", "resume", opts.SessionID, "--json", "--dangerously-bypass-approvals-and-sandbox", "--skip-git-repo-check"}
+	} else {
+		args = []string{"exec", "--json", "--dangerously-bypass-approvals-and-sandbox", "--skip-git-repo-check", "-C", opts.WorkDir}
+	}
+	model := cliModel(opts.Model)
+	if model != "" {
+		args = append(args, "-m", model)
+	}
+	if level := strings.TrimSpace(opts.ThinkingLevel); level != "" && level != "off" {
+		mapped, ok := effort[level]
+		if !ok {
+			return nil, errors.New("invalid argument: unsupported thinking level")
+		}
+		args = append(args, "-c", "model_reasoning_effort="+tomlString(mapped))
+	}
+	overrides, mcpEnv, err := mcpOverrides(servers, env)
+	if err != nil {
+		return nil, errors.New(redactor.RedactString(err.Error()))
+	}
+	args = append(args, overrides...)
+	env = append(env, mcpEnv...)
+	args = append(args, opts.CustomArgs...)
+	args = append(args, "-")
+	return cliproc.Start(ctx, cliproc.Spec{
+		Name: "Codex", Binary: a.binary(), Args: args, Env: env, Dir: opts.WorkDir, Stdin: prompt,
+		Timeout: opts.Timeout, Redactor: redactor, Parser: &parser{model: model},
+	})
+}
+
+// buildPrompt carries agent instructions and staged skills in the prompt
+// because exec mode has no separate system prompt option.
+func buildPrompt(opts agent.RunOptions) string {
+	var prompt strings.Builder
+	if strings.TrimSpace(opts.SystemPrompt) != "" {
+		prompt.WriteString("<agent_instructions>\n")
+		prompt.WriteString(opts.SystemPrompt)
+		prompt.WriteString("\n</agent_instructions>\n\n")
+	}
+	if len(opts.SkillPaths) > 0 {
+		prompt.WriteString("Baton made these skills available for this run. Each path is a skill directory or SKILL.md file; " +
+			"read a skill's SKILL.md before doing work it covers.\n")
+		for _, path := range opts.SkillPaths {
+			prompt.WriteString("- ")
+			prompt.WriteString(path)
+			prompt.WriteByte('\n')
+		}
+		prompt.WriteByte('\n')
+	}
+	prompt.WriteString(opts.Prompt)
+	return prompt.String()
+}
+
+var safeServerName = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+
+// envName matches variable names Codex can forward to a stdio server.
+var envName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
+// mcpOverrides renders managed servers as -c overrides. Secret values never
+// enter argv: stdio variables are forwarded by name from the Codex process
+// environment and HTTP headers are read from private environment variables.
+func mcpOverrides(servers []protocol.MCPServerConfig, base []string) ([]string, []string, error) {
+	inherited := make(map[string]string, len(base))
+	for _, entry := range base {
+		key, value, _ := strings.Cut(entry, "=")
+		inherited[key] = value
+	}
+	var args, env []string
+	set := func(key, value string) {
+		args = append(args, "-c", key+"="+value)
+	}
+	for i, server := range servers {
+		if !safeServerName.MatchString(server.Name) {
+			continue
+		}
+		prefix := "mcp_servers." + server.Name
+		switch server.Transport {
+		case "stdio":
+			if server.Command == "" {
+				continue
+			}
+			set(prefix+".command", tomlString(server.Command))
+			if len(server.Args) > 0 {
+				set(prefix+".args", tomlArray(server.Args))
+			}
+			if server.Cwd != "" {
+				set(prefix+".cwd", tomlString(server.Cwd))
+			}
+			if len(server.Env) > 0 {
+				names := make([]string, 0, len(server.Env))
+				for key, value := range server.Env {
+					if !envName.MatchString(key) || strings.HasPrefix(strings.ToUpper(key), "BATON_") {
+						return nil, nil, fmt.Errorf("invalid argument: MCP server %q has an unsupported environment variable name", server.Name)
+					}
+					if current, exists := inherited[key]; exists && current != value {
+						return nil, nil, fmt.Errorf("invalid argument: MCP server %q environment variable %s conflicts with the agent environment", server.Name, key)
+					}
+					inherited[key] = value
+					env = append(env, key+"="+value)
+					names = append(names, key)
+				}
+				slices.Sort(names)
+				set(prefix+".env_vars", tomlArray(names))
+			}
+		case "http":
+			if server.URL == "" {
+				continue
+			}
+			set(prefix+".url", tomlString(server.URL))
+			if len(server.Headers) > 0 {
+				keys := make([]string, 0, len(server.Headers))
+				for key := range server.Headers {
+					keys = append(keys, key)
+				}
+				slices.Sort(keys)
+				refs := make(map[string]string, len(keys))
+				for j, key := range keys {
+					name := fmt.Sprintf("BATON_MCP_HEADER_%d_%d", i, j)
+					env = append(env, name+"="+server.Headers[key])
+					refs[key] = name
+				}
+				set(prefix+".env_http_headers", tomlTable(keys, refs))
+			}
+		default:
+			return nil, nil, fmt.Errorf("unsupported managed MCP transport for server %q", server.Name)
+		}
+	}
+	return args, env, nil
+}
+
+// JSON string escapes are a subset of TOML basic string escapes.
+func tomlString(value string) string {
+	raw, _ := json.Marshal(value)
+	return string(raw)
+}
+
+func tomlArray(values []string) string {
+	parts := make([]string, len(values))
+	for i, value := range values {
+		parts[i] = tomlString(value)
+	}
+	return "[" + strings.Join(parts, ",") + "]"
+}
+
+func tomlTable(keys []string, values map[string]string) string {
+	parts := make([]string, len(keys))
+	for i, key := range keys {
+		parts[i] = tomlString(key) + "=" + tomlString(values[key])
+	}
+	return "{" + strings.Join(parts, ",") + "}"
+}

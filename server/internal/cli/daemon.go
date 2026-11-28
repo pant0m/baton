@@ -52,6 +52,12 @@ func daemonCommand(deps Deps) *cobra.Command {
 			if !cmd.Flags().Changed("pi-binary") {
 				cfg.PiBinary = os.Getenv("BATON_PI_BINARY")
 			}
+			if !cmd.Flags().Changed("claude-binary") {
+				cfg.ClaudeBinary = os.Getenv("BATON_CLAUDE_BINARY")
+			}
+			if !cmd.Flags().Changed("codex-binary") {
+				cfg.CodexBinary = os.Getenv("BATON_CODEX_BINARY")
+			}
 			cfg.Log = cmd.ErrOrStderr()
 			return daemon.Run(cmd.Context(), cfg)
 		},
@@ -61,6 +67,10 @@ func daemonCommand(deps Deps) *cobra.Command {
 	start.Flags().StringVar(&cfg.MachineName, "machine-name", "", "Machine display name (default: hostname)")
 	start.Flags().StringVar(&cfg.BrowseRoot, "browse-root", "", "Allowed directory root (default: home directory)")
 	start.Flags().StringVar(&cfg.PiBinary, "pi-binary", "", "Pi executable override (default: BATON_PI_BINARY or pi)")
+	start.Flags().StringVar(&cfg.ClaudeBinary, "claude-binary", "", "Claude Code executable override (default: BATON_CLAUDE_BINARY or claude)")
+	start.Flags().StringVar(&cfg.CodexBinary, "codex-binary", "", "Codex executable override (default: BATON_CODEX_BINARY or codex)")
+	start.Flags().StringSliceVar(&cfg.CLIs, "clis", nil,
+		"Agent CLIs to run, comma-separated: pi, claude, codex (default: CLIs with a binary override, else all available)")
 	command.AddCommand(start)
 	return command
 }
