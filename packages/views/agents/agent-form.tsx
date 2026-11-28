@@ -1,4 +1,4 @@
-import type { Agent, Runtime } from "@baton/core";
+import { cliKindLabel, type Agent, type Runtime } from "@baton/core";
 import { Button, Callout, Dialog, DialogBody, DialogFooter, DialogForm, Field, Select } from "@baton/ui";
 import { useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
@@ -6,7 +6,7 @@ import { errorMessage } from "../error-message";
 import { format, t } from "../i18n";
 import { useWorkspace } from "../layout/workspace-guard";
 import { useApi } from "../platform/api-context";
-import { cliKindLabel, runtimeStatusLabel } from "../runtimes/runtime-display";
+import { runtimeStatusLabel } from "../runtimes/runtime-display";
 import { AgentExecutionFields, AgentIdentityFields, agentInput, useAgentFields } from "./agent-fields";
 import { cacheSavedAgent, useSaveScope } from "./agent-save";
 

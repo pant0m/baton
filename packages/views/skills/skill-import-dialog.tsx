@@ -1,5 +1,5 @@
 import {
-  ApiError, localSkillsQueryOptions, runtimesQueryOptions,
+  ApiError, cliKindLabel, localSkillsQueryOptions, runtimesQueryOptions,
   useImportSkillGitHubMutation, useImportSkillRuntimeMutation, useImportSkillUploadMutation,
   type ImportSkillUploadInput, type SkillConflictPolicy, type SkillImportResult, type SkillSummary,
 } from "@baton/core";
@@ -179,7 +179,7 @@ export function SkillImportDialog({ skills, onClose }: { skills: readonly SkillS
                     }}>
                       <option value="">{t("skillRuntimeChoose")}</option>
                       {online.map(runtime => <option key={runtime.id} value={runtime.id}>
-                        {format(t("skillRuntimeOption"), { name: runtime.machineName, cli: runtime.cliKind })}
+                        {format(t("skillRuntimeOption"), { name: runtime.machineName, cli: cliKindLabel(runtime.cliKind) })}
                       </option>)}
                     </Select>}
                   </Field>}

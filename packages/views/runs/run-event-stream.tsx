@@ -1,10 +1,11 @@
-import type { RunEvent } from "@baton/core";
+import {
+  assembleRunLog, describeRunEventPayload, normalizeRunEvent, payloadObject, type LogStep, type RunEvent,
+} from "@baton/core";
 import { Badge, Button, Select, StatusDot } from "@baton/ui";
 import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent } from "react";
 import { t, tCollab } from "../i18n";
 import { RuntimeTimestamp } from "../runtimes/runtime-display";
 import { formatRunDuration } from "./run-display";
-import { assembleLog, object, type LogStep, type Payload } from "./run-log";
 
 const kinds = ["text", "thinking", "tool", "status", "error", "other"] as const;
 type StepKind = typeof kinds[number];
@@ -75,35 +76,30 @@ function LogText({ value }: { value: string }) {
   return <pre className="min-w-0 whitespace-pre-wrap wrap-anywhere rounded-control border border-divider bg-canvas p-3 font-mono text-caption">{value}</pre>;
 }
 
-function describePayload(value: Payload) {
-  return typeof value === "string" ? value : JSON.stringify(value, null, 2);
-}
-
 function StepContent({ step }: { step: LogStep }) {
   if (step.kind === "tool") {
     return <div className="grid gap-3">
       {step.truncated && <p className="text-caption text-muted">{t("runToolTruncated")}</p>}
       {step.args !== undefined && <div className="grid gap-1">
         <h3 className="text-caption font-medium text-muted">{t("runToolArguments")}</h3>
-        <LogText value={describePayload(step.args)} />
+        <LogText value={describeRunEventPayload(step.args)} />
       </div>}
       {step.result !== undefined && <div className="grid gap-1">
         <h3 className="text-caption font-medium text-muted">{t("runToolResult")}</h3>
-        <LogText value={describePayload(step.result)} />
+        <LogText value={describeRunEventPayload(step.result)} />
       </div>}
     </div>;
   }
   if (step.kind !== "other") return <LogText value={step.text} />;
   const { event } = step;
-  const payload = object(event.payload);
-  if (event.kind === "status") {
-    if (payload?.type === "agent_end") return <p>{t(payload.willRetry === true ? "runStatusRetrying" : "runStatusAgentEnded")}</p>;
-    if (payload?.type === "agent_settled") return <p>{t(payload.aborted === true ? "runStatusAborted" : "runStatusSettled")}</p>;
+  const normalized = normalizeRunEvent(event);
+  if (normalized.kind === "status") {
+    if (normalized.phase === "turn_end") return <p>{t(normalized.willRetry ? "runStatusRetrying" : "runStatusAgentEnded")}</p>;
+    if (normalized.phase === "settled") return <p>{t(normalized.aborted ? "runStatusAborted" : "runStatusSettled")}</p>;
   }
-  if (event.kind === "error" && typeof payload?.message === "string") {
-    return <p className="whitespace-pre-wrap wrap-anywhere">{payload.message}</p>;
-  }
-  return <LogText value={describePayload(event.payload)} />;
+  const message = event.kind === "error" ? payloadObject(event.payload)?.message : undefined;
+  if (typeof message === "string") return <p className="whitespace-pre-wrap wrap-anywhere">{message}</p>;
+  return <LogText value={describeRunEventPayload(event.payload)} />;
 }
 
 // Match the layout breakpoint so the selected content only appears once in the DOM.
@@ -119,7 +115,7 @@ const narrowOnServer = () => false;
 export function RunEventStream({ events }: { events: readonly RunEvent[] }) {
   const wide = useSyncExternalStore(subscribeWide, isWide, narrowOnServer);
   const detailId = useId();
-  const steps = useMemo(() => assembleLog(events), [events]);
+  const steps = useMemo(() => assembleRunLog(events), [events]);
   const [filter, setFilter] = useState<Filter>("all");
   const [pinned, setPinned] = useState<string>();
   const [collapsed, setCollapsed] = useState(false);

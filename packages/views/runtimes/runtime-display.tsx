@@ -1,4 +1,4 @@
-import { runtimesQueryOptions } from "@baton/core";
+import { cliKindLabel, cliKindTone as coreCliKindTone, runtimesQueryOptions } from "@baton/core";
 import { useQuery } from "@tanstack/react-query";
 import { Badge, StatusDot, type BadgeTone } from "@baton/ui";
 import { t } from "../i18n";
@@ -30,25 +30,9 @@ export function RuntimeTimestamp({ value }: { value: string }) {
   return <time dateTime={value}>{dateFormat.format(new Date(value))}</time>;
 }
 
-/** Human-facing product name for a runtime's CLI kind; unknown kinds show exactly as reported. */
-export function cliKindLabel(cliKind: string): string {
-  switch (cliKind) {
-    case "pi": return "Pi";
-    case "claude": return "Claude Code";
-    case "codex": return "Codex";
-    case "grok": return "Grok";
-    default: return cliKind;
-  }
-}
-
-/** Each known engine gets its own tint so mixed teams read at a glance; unknown kinds stay neutral. */
+/** Badge tint for a runtime's CLI kind, from the shared `CLI_KINDS` registry; unknown kinds stay neutral. */
 export function cliKindTone(cliKind: string): BadgeTone {
-  switch (cliKind) {
-    case "pi": return "info";
-    case "claude": return "warning";
-    case "codex": return "success";
-    default: return "neutral";
-  }
+  return coreCliKindTone(cliKind);
 }
 
 /**

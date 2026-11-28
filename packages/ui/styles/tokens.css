@@ -19,6 +19,8 @@
   --color-warning-ink: #b45309;
   --color-danger-surface: #fef2f2;
   --color-danger-ink: #b91c1c;
+  --color-accent-surface: #f5f3ff;
+  --color-accent-ink: #6d28d9;
   --color-error: #b91c1c;
   --color-online: #10b981;
   --color-scrim: rgb(24 24 27 / 0.36);
@@ -62,6 +64,8 @@
   --color-warning-ink: #fcd34d;
   --color-danger-surface: rgb(239 68 68 / 0.16);
   --color-danger-ink: #fca5a5;
+  --color-accent-surface: rgb(139 92 246 / 0.16);
+  --color-accent-ink: #c4b5fd;
   --color-error: #f87171;
   --color-online: #34d399;
   --color-scrim: rgb(0 0 0 / 0.65);
@@ -92,6 +96,8 @@
     --color-warning-ink: #fcd34d;
     --color-danger-surface: rgb(239 68 68 / 0.16);
     --color-danger-ink: #fca5a5;
+    --color-accent-surface: rgb(139 92 246 / 0.16);
+    --color-accent-ink: #c4b5fd;
     --color-error: #f87171;
     --color-online: #34d399;
     --color-scrim: rgb(0 0 0 / 0.65);

@@ -1,4 +1,6 @@
-import { ApiError, applyRealtimeEvents, createApiClient, getCurrentWorkspaceId, RunEventPageSchema, RunSchema } from "@baton/core";
+import {
+  ApiError, applyRealtimeEvents, assembleRunLog, createApiClient, getCurrentWorkspaceId, RunEventPageSchema, RunSchema,
+} from "@baton/core";
 import { onlineManager } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useState } from "react";
@@ -13,7 +15,6 @@ import { archivedAgent, click, me, setup, workspace } from "../test-support";
 import { RunDetailPage } from "./run-detail-page";
 import { RunStatusBadge, runStatusTones, RunStopButton, runTriggerLabel } from "./run-display";
 import { RunEventStream } from "./run-event-stream";
-import { assembleLog } from "./run-log";
 
 const time = "2026-11-27T00:00:00Z";
 const run = {
@@ -231,6 +232,24 @@ test("narrow timeline renders only the expanded detail inside its step", () => {
   fireEvent.click(stepButton(tCollab("runStepReply")));
   expect(stepButton(tCollab("runStepReply")).getAttribute("aria-expanded")).toBe("false");
   expect(screen.queryByText("Reply body")).toBeNull();
+});
+
+test("canonical run events render like their legacy equivalents", () => {
+  render(<RunEventStream events={renderEvents([
+    event("message", { type: "delta", delta: "Draft reply" }),
+    event("tool_start", { callId: "call", name: "search", args: { term: "Baton" } }),
+    event("tool_end", { callId: "call", result: "Found", isError: false, truncated: true, durationMs: 40 }),
+    event("message", { type: "turn_end", texts: ["Final reply"], thinkings: [] }),
+    event("status", { phase: "settled", aborted: true }),
+  ])} />);
+  expect(screen.getByText(t("runStatusAborted"))).toBeTruthy();
+  fireEvent.click(stepButton(tCollab("runStepReply")));
+  expect(screen.getByText("Final reply")).toBeTruthy();
+  expect(screen.queryByText("Draft reply")).toBeNull();
+  fireEvent.click(stepButton("search"));
+  expect(within(stepButton("search")).getByText(t("runToolCompleted"))).toBeTruthy();
+  expect(screen.getByText(t("runToolTruncated"))).toBeTruthy();
+  expect(screen.getByText("Found")).toBeTruthy();
 });
 
 test("the running summary ticks from the start time and sums reported costs including zero", async () => {
@@ -623,8 +642,8 @@ test.each([
   expect(within(card).queryByRole("time")).toBeNull();
 });
 
-test("assembleLog normalizes Claude Code and Codex text, thinking, and paired tool events", () => {
-  const steps = assembleLog([
+test("assembleRunLog normalizes Claude Code and Codex text, thinking, and paired tool events", () => {
+  const steps = assembleRunLog([
     { seq: 1, kind: "thinking", payload: { text: "Check git diff" }, createdAt: time },
     { seq: 2, kind: "tool_start", payload: { id: "tu-1", name: "Bash", input: { command: "git status" } }, createdAt: time },
     { seq: 3, kind: "tool_end", payload: { tool_use_id: "tu-1", is_error: false, output: "clean" }, createdAt: "2026-11-27T00:00:01Z" },

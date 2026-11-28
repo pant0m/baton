@@ -17,7 +17,7 @@ const skill = {
 const file = { id: "file", rel_path: "docs/check.md", content: "Checklist", size_bytes: 9, created_at: time, updated_at: time };
 const runtime = {
   id: "online", workspace_id: workspace.id, owner_user_id: "alice", machine_id: "machine", machine_name: "Desk",
-  cli_kind: "test", cli_version: "1", max_concurrency: 1, boot_id: "boot", generation: 1, last_heartbeat_at: time,
+  cli_kind: "claude", cli_version: "1", max_concurrency: 1, boot_id: "boot", generation: 1, last_heartbeat_at: time,
   created_at: time, updated_at: time, online: true,
 };
 
@@ -199,6 +199,7 @@ test("scans the chosen online runtime and resolves a conflict for one candidate 
   openImport("skillImportRuntime");
   await screen.findByRole("combobox", { name: t("skillRuntimeSelect") });
   expect(screen.queryByRole("option", { name: /offline/u })).toBeNull();
+  expect(screen.getByRole("option", { name: format(t("skillRuntimeOption"), { name: "Desk", cli: "Claude Code" }) })).toBeTruthy();
   fill(t("skillRuntimeSelect"), runtime.id);
   await screen.findByText("About alpha");
   expect(screen.getAllByText(format(t("skillRuntimeSize"), { count: 3, bytes: 15 }))).toHaveLength(3);

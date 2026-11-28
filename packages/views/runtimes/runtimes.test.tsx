@@ -1,11 +1,11 @@
-import { RuntimeSchema, workKeys } from "@baton/core";
+import { cliKindLabel, RuntimeSchema, workKeys } from "@baton/core";
 import { act, fireEvent, screen, within } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
 import { format, t } from "../i18n";
 import { failure, mountSettings } from "../settings/settings-test-support";
 import { activeAgent, archivedAgent, workspace } from "../test-support";
 import { connectCommands, newOnlineRuntime, onlineRuntimeIds } from "./connect-commands";
-import { cliKindLabel, cliKindTone } from "./runtime-display";
+import { cliKindTone } from "./runtime-display";
 import { RuntimesPage } from "./runtimes-page";
 
 const timestamp = "2026-11-27T00:00:00Z";
@@ -266,8 +266,14 @@ test("the providers toggle is hidden when no runtime is online", async () => {
 
 test("known CLI kinds map to product names and tints; unknown kinds pass through neutrally", () => {
   expect(["pi", "claude", "codex", "grok", "another-adapter"].map(kind => [cliKindLabel(kind), cliKindTone(kind)])).toEqual([
-    ["Pi", "info"], ["Claude Code", "warning"], ["Codex", "success"], ["Grok", "neutral"], ["another-adapter", "neutral"],
+    ["Pi", "info"], ["Claude Code", "warning"], ["Codex", "success"], ["Grok", "accent"], ["another-adapter", "neutral"],
   ]);
+});
+
+test("every known engine has its own non-neutral tint", () => {
+  const tones = ["pi", "claude", "codex", "grok"].map(cliKindTone);
+  expect(tones).not.toContain("neutral");
+  expect(new Set(tones).size).toBe(tones.length);
 });
 
 test("each runtime shows a tinted engine badge with its version while keeping the raw identity accessible", async () => {
@@ -275,12 +281,14 @@ test("each runtime shows a tinted engine badge with its version while keeping th
     { ...runtime, id: "runtime-pi", machine_id: "machine-pi", machine_name: "Pi box" },
     { ...runtime, id: "runtime-claude", machine_id: "machine-claude", machine_name: "Claude box", cli_kind: "claude", cli_version: "2.1.0" },
     { ...runtime, id: "runtime-codex", machine_id: "machine-codex", machine_name: "Codex box", cli_kind: "codex", cli_version: "0.42.0" },
+    { ...runtime, id: "runtime-grok", machine_id: "machine-grok", machine_name: "Grok box", cli_kind: "grok", cli_version: "1.0.92" },
   ];
   mountSettings(<RuntimesPage />, () => Response.json({ runtimes: engines }), "member");
   const expected = [
     ["Pi box", "Pi", "1.6.1", "pi 1.6.1", "text-info-ink"],
     ["Claude box", "Claude Code", "2.1.0", "claude 2.1.0", "text-warning-ink"],
     ["Codex box", "Codex", "0.42.0", "codex 0.42.0", "text-success-ink"],
+    ["Grok box", "Grok", "1.0.92", "grok 1.0.92", "text-accent-ink"],
   ] as const;
   for (const [machine, label, version, raw, tint] of expected) {
     const row = within(await screen.findByRole("row", { name: new RegExp(machine, "u") }));

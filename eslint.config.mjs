@@ -103,12 +103,19 @@ const clipboardAccess = accessRule((object, property) =>
   property === "clipboard" && isPlatformObject(object, "navigator"),
 "Clipboard access goes through useCopy or CopyButton from @baton/ui.");
 
+// Engine-specific payload fields that only the run event normalizer in @baton/core may read.
+const runEventDialectFields = new Set(["assistantMessageEvent", "toolCallId", "tool_use_id", "toolName"]);
+
+const runEventDialect = accessRule((_object, property) => runEventDialectFields.has(property),
+"Read run events through normalizeRunEvent from @baton/core instead of the raw {{property}} field.");
+
 export default tseslint.config(
   { ignores: ["**/dist/**", "**/.next/**", "**/.turbo/**", "**/coverage/**"] },
   eslint.configs.recommended,
   ...tseslint.configs.recommended,
   { plugins: { baton: { rules: {
     "package-imports": packageImports, "platform-access": platformAccess, "clipboard-access": clipboardAccess,
+    "no-raw-run-event-dialect": runEventDialect,
   } } } },
   ...Object.keys(packageRestrictions).map((pkg) => ({
     files: [`packages/${pkg}/**/*.{js,jsx,mjs,cjs,ts,tsx,mts,cts}`],
@@ -124,5 +131,9 @@ export default tseslint.config(
   {
     files: ["packages/views/**/*.{js,jsx,mjs,cjs,ts,tsx,mts,cts}"],
     rules: { "baton/clipboard-access": "error" },
+  },
+  {
+    files: ["packages/views/**/*.{ts,tsx}"],
+    rules: { "baton/no-raw-run-event-dialect": "error" },
   },
 );

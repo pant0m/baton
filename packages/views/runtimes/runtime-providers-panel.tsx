@@ -1,7 +1,7 @@
 "use client";
 
 import {
-  runtimeProvidersQueryOptions, useRefreshRuntimeProvidersMutation,
+  cliKindLabel, runtimeProvidersQueryOptions, useRefreshRuntimeProvidersMutation,
   type Runtime, type RuntimeProviderAuthType, type RuntimeProviderReadiness, type RuntimeProviderStatus,
 } from "@baton/core";
 import { Badge, Button, Callout, Field, Select, type BadgeTone } from "@baton/ui";
@@ -128,7 +128,7 @@ export function RuntimeProvidersInspector({ runtimes, compact = false }: {
           {control => (
             <Select {...control} value={current.id} onChange={event => setSelected(event.target.value)}>
               {online.map(runtime => (
-                <option key={runtime.id} value={runtime.id}>{runtime.machineName} · {runtime.cliKind}</option>
+                <option key={runtime.id} value={runtime.id}>{runtime.machineName} · {cliKindLabel(runtime.cliKind)}</option>
               ))}
             </Select>
           )}

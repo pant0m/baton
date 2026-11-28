@@ -356,7 +356,7 @@ test("online runtime providers show readiness, auth, expiry and reasons, and ref
   expect(card.getByText(t("runtimeProvidersNote"))).toBeTruthy();
 
   const select = card.getByLabelText(t("runtimeProvidersSelect"));
-  expect([...select.querySelectorAll("option")].map(option => option.textContent)).toEqual(["Build station · pi", "Laptop · pi"]);
+  expect([...select.querySelectorAll("option")].map(option => option.textContent)).toEqual(["Build station · Pi", "Laptop · Pi"]);
 
   fireEvent.click(card.getByRole("button", { name: t("runtimeProvidersRefresh") }));
   await vi.waitFor(() => expect(rows()).toHaveLength(4));
