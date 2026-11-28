@@ -73,6 +73,7 @@ type Handler struct {
 	skills      *service.SkillService
 	mcp         *service.MCPService
 	usage       *service.UsageService
+	labels      *service.LabelService
 }
 
 func New(deps Deps) *Handler {
@@ -151,6 +152,7 @@ func New(deps Deps) *Handler {
 		squads:      service.NewSquadService(deps.Pool, deps.Queries, deps.Now),
 		chats:       service.NewChatService(deps.Pool, deps.Queries, deps.Now, runs),
 		usage:       service.NewUsageService(deps.Pool, deps.Queries, deps.Now),
+		labels:      service.NewLabelService(deps.Pool, deps.Queries, deps.Now),
 	}
 	if deps.Realtime == nil {
 		h.deps.Realtime = realtime.NewHub()
@@ -192,6 +194,8 @@ func New(deps Deps) *Handler {
 	h.chats.SetPublisher(publisher)
 	h.attachments.SetPublisher(publisher)
 	h.pins.SetPublisher(publisher)
+	h.labels.SetPublisher(publisher)
+	h.workspaces.SetPublisher(publisher)
 	return h
 }
 
@@ -240,6 +244,7 @@ func (h *Handler) Routes() http.Handler {
 	actor.Get("/api/agents/{id}", h.getAgent)
 	actor.Get("/api/issues/{issue}/attachments", h.listIssueAttachments)
 	actor.Get("/api/statuses", h.listStatuses)
+	actor.Get("/api/labels", h.listLabels)
 	actor.Get("/api/workflows", h.listWorkflows)
 	actor.Get("/api/workflows/{id}", h.getWorkflow)
 	actor.Get("/api/projects", h.listProjects)
@@ -296,6 +301,10 @@ func (h *Handler) Routes() http.Handler {
 			scoped.Delete("/api/comments/{id}", h.deleteComment)
 			writes := scoped.With(requireWorkspaceAdmin)
 			writes.Put("/api/usage/budget", h.updateUsageBudget)
+			writes.Patch("/api/workspace", h.updateWorkspace)
+			writes.Post("/api/labels", h.createLabel)
+			writes.Patch("/api/labels/{id}", h.updateLabel)
+			writes.Delete("/api/labels/{id}", h.deleteLabel)
 			h.skillRoutes(scoped, writes)
 			h.daemonRPCRoutes(scoped, writes)
 			h.mcpRoutes(scoped, writes)

@@ -19,25 +19,26 @@ import (
 )
 
 type issueResponse struct {
-	ID                uuid.UUID      `json:"id"`
-	Number            int32          `json:"number"`
-	Identifier        string         `json:"identifier"`
-	Title             string         `json:"title"`
-	Description       string         `json:"description"`
-	StatusKey         string         `json:"status_key"`
-	Priority          string         `json:"priority"`
-	Assignee          *projectPerson `json:"assignee"`
-	Creator           projectPerson  `json:"creator"`
-	ProjectID         *uuid.UUID     `json:"project_id"`
-	ParentID          *uuid.UUID     `json:"parent_id"`
-	StartDate         *string        `json:"start_date"`
-	DueDate           *string        `json:"due_date"`
-	Position          float64        `json:"position"`
-	Revision          int32          `json:"revision"`
-	CreatedAt         time.Time      `json:"created_at"`
-	UpdatedAt         time.Time      `json:"updated_at"`
-	SubIssueCount     int64          `json:"sub_issue_count"`
-	SubIssueDoneCount int64          `json:"sub_issue_done_count"`
+	ID                uuid.UUID              `json:"id"`
+	Number            int32                  `json:"number"`
+	Identifier        string                 `json:"identifier"`
+	Title             string                 `json:"title"`
+	Description       string                 `json:"description"`
+	StatusKey         string                 `json:"status_key"`
+	Priority          string                 `json:"priority"`
+	Assignee          *projectPerson         `json:"assignee"`
+	Creator           projectPerson          `json:"creator"`
+	ProjectID         *uuid.UUID             `json:"project_id"`
+	ParentID          *uuid.UUID             `json:"parent_id"`
+	StartDate         *string                `json:"start_date"`
+	DueDate           *string                `json:"due_date"`
+	Position          float64                `json:"position"`
+	Revision          int32                  `json:"revision"`
+	CreatedAt         time.Time              `json:"created_at"`
+	UpdatedAt         time.Time              `json:"updated_at"`
+	SubIssueCount     int64                  `json:"sub_issue_count"`
+	SubIssueDoneCount int64                  `json:"sub_issue_done_count"`
+	Labels            []labelSummaryResponse `json:"labels"`
 }
 
 type issueDetailResponse struct {
@@ -57,6 +58,7 @@ func toIssueResponse(row service.Issue) issueResponse {
 		StartDate: projectDateString(row.StartDate), DueDate: projectDateString(row.DueDate), Position: row.Position,
 		Revision: row.Revision, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
 		SubIssueCount: row.SubIssueCount, SubIssueDoneCount: row.SubIssueDoneCount,
+		Labels: toLabelSummaryResponses(row.Labels),
 	}
 	if row.AssigneeType.Valid && row.AssigneeID.Valid {
 		out.Assignee = &projectPerson{Type: row.AssigneeType.String, ID: row.AssigneeID.Bytes}
@@ -95,6 +97,9 @@ func (h *Handler) readIssueInput(w http.ResponseWriter, r *http.Request) (servic
 			in.Description, ok = readIssueValue[string](w, field, raw)
 		case "description_attachment_ids":
 			in.DescriptionAttachmentIDs, ok = readAttachmentIDs(w, field, raw)
+		case "label_ids":
+			in.LabelIDs, ok = readLabelIDs(w, field, raw)
+			in.SetLabels = ok
 		case "status_key":
 			in.StatusKey, ok = readIssueValue[string](w, field, raw)
 		case "priority":
@@ -198,6 +203,16 @@ func readIssueList(w http.ResponseWriter, r *http.Request) (service.IssueListInp
 				}
 				id = &in.AssigneeID
 			}
+		case "creator":
+			var ok bool
+			in.CreatorType, value, ok = strings.Cut(value, ":")
+			if !ok || (in.CreatorType != "member" && in.CreatorType != "agent") {
+				writeValidationError(w, key, "expected member:<id> or agent:<id>")
+				return service.IssueListInput{}, false
+			}
+			id = &in.CreatorID
+		case "label_id":
+			id = &in.LabelID
 		case "parent_id":
 			id = &in.ParentID
 		case "priority":

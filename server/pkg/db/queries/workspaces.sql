@@ -23,3 +23,8 @@ SELECT id FROM workspaces WHERE id = @workspace_id FOR UPDATE;
 
 -- name: ListSweepWorkspaceIDs :many
 SELECT id FROM workspaces;
+
+-- name: UpdateWorkspaceName :one
+UPDATE workspaces SET name = @name
+WHERE id = @id
+RETURNING *;

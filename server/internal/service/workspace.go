@@ -24,6 +24,7 @@ type CreateWorkspaceInput struct {
 }
 
 type WorkspaceService struct {
+	eventSource
 	pool     *pgxpool.Pool
 	queries  *db.Queries
 	statuses *StatusService
@@ -105,6 +106,23 @@ func (s *WorkspaceService) GetForRun(ctx context.Context, principal RunPrincipal
 		return db.Workspace{}, ErrNotMember
 	}
 	return workspace, err
+}
+
+// UpdateName renames the workspace. The single-row update takes the workspace lock (1) itself.
+func (s *WorkspaceService) UpdateName(ctx context.Context, wsID uuid.UUID, actor Actor, name string) (db.Workspace, error) {
+	name, err := validateDisplayName(name)
+	if err != nil {
+		return db.Workspace{}, err
+	}
+	workspace, err := s.queries.UpdateWorkspaceName(ctx, db.UpdateWorkspaceNameParams{ID: wsID, Name: name})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return db.Workspace{}, ErrNotMember
+	}
+	if err != nil {
+		return db.Workspace{}, fmt.Errorf("update workspace name: %w", err)
+	}
+	s.publish(wsID, actor, EventWorkspaceChanged, wsID)
+	return workspace, nil
 }
 
 const workspaceMembersLimit = 1000

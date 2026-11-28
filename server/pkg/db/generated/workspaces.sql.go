@@ -154,3 +154,28 @@ func (q *Queries) LockWorkspaceForWrite(ctx context.Context, workspaceID uuid.UU
 	err := row.Scan(&id)
 	return id, err
 }
+
+const updateWorkspaceName = `-- name: UpdateWorkspaceName :one
+UPDATE workspaces SET name = $1
+WHERE id = $2
+RETURNING id, name, slug, issue_prefix, created_at, issue_counter
+`
+
+type UpdateWorkspaceNameParams struct {
+	Name string    `json:"name"`
+	ID   uuid.UUID `json:"id"`
+}
+
+func (q *Queries) UpdateWorkspaceName(ctx context.Context, arg UpdateWorkspaceNameParams) (Workspace, error) {
+	row := q.db.QueryRow(ctx, updateWorkspaceName, arg.Name, arg.ID)
+	var i Workspace
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.Slug,
+		&i.IssuePrefix,
+		&i.CreatedAt,
+		&i.IssueCounter,
+	)
+	return i, err
+}

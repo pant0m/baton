@@ -40,6 +40,8 @@ type Issue struct {
 	SubIssueCount     int64
 	SubIssueDoneCount int64
 	Attachments       []db.Attachment
+	// Labels is never nil once an issue has been read for a response.
+	Labels []LabelSummary
 }
 
 type IssueInput struct {
@@ -53,6 +55,9 @@ type IssueInput struct {
 	Position            *float64
 	// DescriptionAttachmentIDs replaces the set and requires Revision when non-nil.
 	DescriptionAttachmentIDs []uuid.UUID
+	// LabelIDs replaces the issue's labels when SetLabels is true. An empty set clears them.
+	LabelIDs  []uuid.UUID
+	SetLabels bool
 }
 
 // IssueDeletedHook runs inside the delete transaction after locking the issue and its children.
@@ -196,6 +201,11 @@ func (s *IssueService) Create(ctx context.Context, wsID uuid.UUID, actor Actor, 
 		if !ok {
 			return ErrStatusNotInWorkflow
 		}
+		if in.SetLabels {
+			if err := lockIssueLabels(ctx, q, wsID, in.LabelIDs); err != nil {
+				return err
+			}
+		}
 		trigger, err := resolveIssueRunTrigger(ctx, q, actor, nil, &row, step, in.SetAssignee, false, s.now)
 		if err != nil {
 			return err
@@ -213,6 +223,11 @@ func (s *IssueService) Create(ctx context.Context, wsID uuid.UUID, actor Actor, 
 		if err != nil {
 			return fmt.Errorf("create issue: %w", err)
 		}
+		if in.SetLabels {
+			if _, err := replaceIssueLabels(ctx, q, wsID, created.ID, in.LabelIDs, created.CreatedAt); err != nil {
+				return err
+			}
+		}
 		queued, err = trigger.persist(ctx, q, created)
 		if err != nil {
 			return err
@@ -224,6 +239,11 @@ func (s *IssueService) Create(ctx context.Context, wsID uuid.UUID, actor Actor, 
 			return err
 		}
 		issue = issueDetails(workspace.IssuePrefix, created, 0, 0)
+		issues := []Issue{issue}
+		if err := attachIssueLabels(ctx, q, wsID, issues); err != nil {
+			return err
+		}
+		issue = issues[0]
 		return nil
 	})
 	if err == nil {
@@ -259,7 +279,7 @@ func (s *IssueService) Update(ctx context.Context, wsID uuid.UUID, ref string, i
 	}
 	var issue Issue
 	var queued db.Run
-	var fieldsChanged, activities, attachmentsChanged bool
+	var fieldsChanged, activities, attachmentsChanged, labelsChanged bool
 	update := func(tx pgx.Tx, lockWorkspace bool) error {
 		q := s.queries.WithTx(tx)
 		workspace, err := issueWorkspace(ctx, q, wsID)
@@ -325,6 +345,16 @@ func (s *IssueService) Update(ctx context.Context, wsID uuid.UUID, ref string, i
 			row.ParentID = *in.ParentID
 		}
 		updatedAt := s.now()
+		labelsChanged = false
+		if in.SetLabels {
+			if err := lockIssueLabels(ctx, q, wsID, in.LabelIDs); err != nil {
+				return err
+			}
+			labelsChanged, err = replaceIssueLabels(ctx, q, wsID, row.ID, in.LabelIDs, updatedAt)
+			if err != nil {
+				return err
+			}
+		}
 		if in.DescriptionAttachmentIDs != nil {
 			attachmentsChanged, err = bindAttachments(ctx, q, wsID, row.ID, pgtype.UUID{}, actor, in.DescriptionAttachmentIDs, updatedAt)
 			if err != nil {
@@ -335,7 +365,7 @@ func (s *IssueService) Update(ctx context.Context, wsID uuid.UUID, ref string, i
 		if err != nil {
 			return err
 		}
-		fieldsChanged = row != before || attachmentsChanged
+		fieldsChanged = row != before || attachmentsChanged || labelsChanged
 		if !fieldsChanged {
 			issue, err = readIssueDetailWithAttachments(ctx, q, workspace.IssuePrefix, row)
 			return err
@@ -426,6 +456,9 @@ func (s *IssueService) Delete(ctx context.Context, wsID uuid.UUID, ref string, a
 		if err := q.DeleteIssueSquadHandoffs(ctx, db.DeleteIssueSquadHandoffsParams{WorkspaceID: wsID, IssueID: row.ID}); err != nil {
 			return err
 		}
+		if err := q.DeleteIssueLabelsByIssue(ctx, db.DeleteIssueLabelsByIssueParams{WorkspaceID: wsID, IssueID: row.ID}); err != nil {
+			return fmt.Errorf("clean up issue labels: %w", err)
+		}
 		for _, hook := range s.deleteHooks.Runs {
 			if err := hook(ctx, tx, wsID, row.ID); err != nil {
 				return fmt.Errorf("run issue delete hook: %w", err)
@@ -514,7 +547,14 @@ func readIssueDetailWithAttachments(ctx context.Context, q *db.Queries, prefix s
 		return Issue{}, err
 	}
 	issue.Attachments, err = listIssueAttachments(ctx, q, row, true)
-	return issue, err
+	if err != nil {
+		return Issue{}, err
+	}
+	issues := []Issue{issue}
+	if err := attachIssueLabels(ctx, q, row.WorkspaceID, issues); err != nil {
+		return Issue{}, err
+	}
+	return issues[0], nil
 }
 
 func readIssueDetails(ctx context.Context, q *db.Queries, prefix string, row db.Issue) (Issue, error) {
@@ -561,6 +601,13 @@ func validateIssueInput(in *IssueInput) error {
 	}
 	if in.Position != nil && (math.IsNaN(*in.Position) || math.IsInf(*in.Position, 0)) {
 		return ErrValidation{Field: "position", Message: "position must be finite"}
+	}
+	if in.SetLabels {
+		ids, err := normalizeIssueLabelIDs(in.LabelIDs)
+		if err != nil {
+			return err
+		}
+		in.LabelIDs = ids
 	}
 	if in.Assignee != nil {
 		in.SetAssignee = true

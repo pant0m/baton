@@ -29,7 +29,7 @@ func TestRealtimePublisherDropsAndLogsEncodingFailures(t *testing.T) {
 
 func TestRuntimeAndAgentRealtimePayloadsContainOnlyID(t *testing.T) {
 	id := uuid.New()
-	for _, kind := range []string{service.EventRuntimeChanged, service.EventAgentChanged} {
+	for _, kind := range []string{service.EventRuntimeChanged, service.EventAgentChanged, service.EventLabelChanged, service.EventWorkspaceChanged} {
 		payload, err := realtimePayload(service.Event{Type: kind, Value: id})
 		if err != nil {
 			t.Fatal(err)
@@ -38,5 +38,16 @@ func TestRuntimeAndAgentRealtimePayloadsContainOnlyID(t *testing.T) {
 		if err != nil || string(body) != `{"id":"`+id.String()+`"}` {
 			t.Fatalf("%s payload = %s, %v", kind, body, err)
 		}
+	}
+}
+
+func TestIssueRealtimePayloadAlwaysHasLabelArray(t *testing.T) {
+	payload, err := realtimePayload(service.Event{Type: service.EventIssueUpdated, Value: service.Issue{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := json.Marshal(payload)
+	if err != nil || !strings.Contains(string(body), `"labels":[]`) {
+		t.Fatalf("issue payload = %s, %v, want an empty labels array", body, err)
 	}
 }

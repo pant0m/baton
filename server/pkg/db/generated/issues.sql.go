@@ -611,12 +611,17 @@ WITH entries AS (
         AND ($10::text = '' OR i.priority = $10::text)
         AND ($11::uuid IS NULL OR i.parent_id = $11)
         AND ($12::text = '' OR i.title ILIKE $12::text)
+        AND ($13::uuid IS NULL OR (i.creator_type = $14::text AND i.creator_id = $13))
+        AND ($15::uuid IS NULL OR EXISTS (
+            SELECT 1 FROM issue_labels il
+            WHERE il.workspace_id = i.workspace_id AND il.issue_id = i.id AND il.label_id = $15
+        ))
 ), page AS (
     SELECT id, workspace_id, sort_primary, sort_value, sort_position FROM entries
-    WHERE NOT $13::boolean
-        OR (sort_primary, sort_value, sort_position, id) > ($14::double precision, $15::bigint, $16::double precision, $17::uuid)
+    WHERE NOT $16::boolean
+        OR (sort_primary, sort_value, sort_position, id) > ($17::double precision, $18::bigint, $19::double precision, $20::uuid)
     ORDER BY sort_primary, sort_value, sort_position, id
-    LIMIT $18
+    LIMIT $21
 )
 SELECT i.id, i.workspace_id, i.number, i.title, i.description, i.status_key, i.priority, i.assignee_type, i.assignee_id, i.creator_type, i.creator_id, i.project_id, i.parent_id, i.start_date, i.due_date, i.position, i.revision, i.created_at, i.updated_at, page.sort_primary, page.sort_value, page.sort_position,
     (SELECT count(*) FROM issues c WHERE c.workspace_id = i.workspace_id AND c.parent_id = i.id) AS sub_issue_count,
@@ -639,6 +644,9 @@ type ListIssuesParams struct {
 	Priority        string      `json:"priority"`
 	ParentID        pgtype.UUID `json:"parent_id"`
 	Pattern         string      `json:"pattern"`
+	CreatorID       pgtype.UUID `json:"creator_id"`
+	CreatorType     string      `json:"creator_type"`
+	LabelID         pgtype.UUID `json:"label_id"`
 	HasCursor       bool        `json:"has_cursor"`
 	AfterPrimary    float64     `json:"after_primary"`
 	AfterValue      int64       `json:"after_value"`
@@ -670,6 +678,9 @@ func (q *Queries) ListIssues(ctx context.Context, arg ListIssuesParams) ([]ListI
 		arg.Priority,
 		arg.ParentID,
 		arg.Pattern,
+		arg.CreatorID,
+		arg.CreatorType,
+		arg.LabelID,
 		arg.HasCursor,
 		arg.AfterPrimary,
 		arg.AfterValue,

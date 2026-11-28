@@ -43,6 +43,8 @@ const (
 	EventRunEventCreated         = "run_event:created"
 	EventPinChanged              = "pin:changed"
 	EventIssuePositionsChanged   = "issue_positions:changed"
+	EventLabelChanged            = "label:changed"
+	EventWorkspaceChanged        = "workspace:changed"
 )
 
 type CommentDeletion struct {
@@ -144,6 +146,9 @@ func issueEventSnapshots(ctx context.Context, q *db.Queries, wsID uuid.UUID, ids
 		issue := issueDetails(workspace.IssuePrefix, row.Issue, row.Total, row.Done)
 		issue.Attachments = byIssue[issue.ID]
 		out = append(out, issue)
+	}
+	if err := attachIssueLabels(ctx, q, wsID, out); err != nil {
+		return nil, err
 	}
 	return out, nil
 }

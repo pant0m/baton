@@ -119,6 +119,11 @@ WITH entries AS (
         AND (@priority::text = '' OR i.priority = @priority::text)
         AND (sqlc.narg(parent_id)::uuid IS NULL OR i.parent_id = sqlc.narg(parent_id))
         AND (@pattern::text = '' OR i.title ILIKE @pattern::text)
+        AND (sqlc.narg(creator_id)::uuid IS NULL OR (i.creator_type = @creator_type::text AND i.creator_id = sqlc.narg(creator_id)))
+        AND (sqlc.narg(label_id)::uuid IS NULL OR EXISTS (
+            SELECT 1 FROM issue_labels il
+            WHERE il.workspace_id = i.workspace_id AND il.issue_id = i.id AND il.label_id = sqlc.narg(label_id)
+        ))
 ), page AS (
     SELECT * FROM entries
     WHERE NOT @has_cursor::boolean

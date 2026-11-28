@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
 
@@ -46,6 +47,50 @@ func (h *Handler) getWorkspace(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, workspaceResponse{
 		ID: workspace.ID, Name: workspace.Name, Slug: workspace.Slug, IssuePrefix: workspace.IssuePrefix, Role: member.Role,
 	})
+}
+
+func (h *Handler) updateWorkspace(w http.ResponseWriter, r *http.Request) {
+	var fields map[string]json.RawMessage
+	if !h.readJSON(w, r, &fields, func() {
+		writeValidationError(w, "name", "expected a JSON object with a name")
+	}) {
+		return
+	}
+	var name *string
+	for field, raw := range fields {
+		if field != "name" {
+			writeValidationError(w, field, "unknown workspace field")
+			return
+		}
+		var ok bool
+		if name, ok = readIssueValue[string](w, field, raw); !ok {
+			return
+		}
+	}
+	if name == nil {
+		writeValidationError(w, "name", "name is required")
+		return
+	}
+	actor, err := service.ActorFromContext(r.Context())
+	if err != nil {
+		h.internalError(w, "update workspace", err)
+		return
+	}
+	current, member, _ := middleware.WorkspaceFrom(r.Context())
+	workspace, err := h.workspaces.UpdateName(r.Context(), current.ID, actor, *name)
+	var validation service.ErrValidation
+	switch {
+	case errors.As(err, &validation):
+		writeValidationError(w, validation.Field, validation.Message)
+	case errors.Is(err, service.ErrNotMember):
+		writeError(w, http.StatusForbidden, "forbidden", "forbidden")
+	case err != nil:
+		h.internalError(w, "update workspace", err)
+	default:
+		writeJSON(w, http.StatusOK, workspaceResponse{
+			ID: workspace.ID, Name: workspace.Name, Slug: workspace.Slug, IssuePrefix: workspace.IssuePrefix, Role: member.Role,
+		})
+	}
 }
 
 type memberResponse struct {

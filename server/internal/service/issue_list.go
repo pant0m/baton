@@ -19,6 +19,8 @@ import (
 type IssueListInput struct {
 	ProjectID, AssigneeID, ParentID      pgtype.UUID
 	AssigneeType                         string
+	CreatorID, LabelID                   pgtype.UUID
+	CreatorType                          string
 	WithoutProject, WithoutAssignee      bool
 	StatusKeys                           []string
 	Priority, Query, Sort, Order, Cursor string
@@ -57,6 +59,7 @@ func (s *IssueService) List(ctx context.Context, wsID uuid.UUID, in IssueListInp
 		WorkspaceID: wsID, ProjectID: in.ProjectID, WithoutProject: in.WithoutProject,
 		StatusKeys: in.StatusKeys, AssigneeType: in.AssigneeType, AssigneeID: in.AssigneeID, WithoutAssignee: in.WithoutAssignee,
 		Priority: in.Priority, ParentID: in.ParentID, SortKey: sortKey, Direction: direction, PageSize: in.Limit + 1,
+		CreatorType: in.CreatorType, CreatorID: in.CreatorID, LabelID: in.LabelID,
 	}
 	if in.Query != "" {
 		pattern := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(in.Query)
@@ -72,15 +75,17 @@ func (s *IssueService) List(ctx context.Context, wsID uuid.UUID, in IssueListInp
 		params.HasCursor, params.AfterID = true, cursor.ID
 		params.AfterPrimary, params.AfterValue, params.AfterPosition = cursor.Primary, cursor.Value, cursor.Position
 	}
+	if in.CreatorID.Valid && in.CreatorType != "member" && in.CreatorType != "agent" {
+		return nil, nil, ErrValidation{Field: "creator", Message: "creator type must be member or agent"}
+	}
 	var rows []db.ListIssuesRow
-	var prefix string
+	var out []Issue
 	err = pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
 		workspace, err := issueWorkspace(ctx, q, wsID)
 		if err != nil {
 			return err
 		}
-		prefix = workspace.IssuePrefix
 		if len(in.StatusKeys) > 0 {
 			statuses, err := q.ListIssueStatuses(ctx, wsID)
 			if err != nil {
@@ -96,7 +101,12 @@ func (s *IssueService) List(ctx context.Context, wsID uuid.UUID, in IssueListInp
 		if err != nil {
 			return fmt.Errorf("list issues: %w", err)
 		}
-		return nil
+		page := rows[:min(len(rows), int(in.Limit))]
+		out = make([]Issue, 0, len(page))
+		for _, row := range page {
+			out = append(out, issueDetails(workspace.IssuePrefix, row.Issue, row.SubIssueCount, row.SubIssueDoneCount))
+		}
+		return attachIssueLabels(ctx, q, wsID, out)
 	})
 	if err != nil {
 		return nil, nil, err
@@ -113,10 +123,6 @@ func (s *IssueService) List(ctx context.Context, wsID uuid.UUID, in IssueListInp
 			return nil, nil, fmt.Errorf("encode issue cursor: %w", err)
 		}
 		next = new(base64.RawURLEncoding.EncodeToString(raw))
-	}
-	out := make([]Issue, 0, len(rows))
-	for _, row := range rows {
-		out = append(out, issueDetails(prefix, row.Issue, row.SubIssueCount, row.SubIssueDoneCount))
 	}
 	return out, next, nil
 }

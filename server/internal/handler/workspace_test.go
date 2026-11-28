@@ -148,3 +148,44 @@ func TestCreateWorkspaceRequiresJSONContentType(t *testing.T) {
 	resp, body := performAuthRequest(t, client, req, csrf)
 	assertCreateWorkspaceError(t, resp.StatusCode, body, http.StatusUnsupportedMediaType, "unsupported_media_type", "")
 }
+
+func TestUpdateWorkspaceName(t *testing.T) {
+	f := newProjectFixture(t)
+	conn := openRealtime(t, f)
+	resp, body := workspaceResourceRequest(t, f.client, f.server, f.ws, f.csrf, http.MethodPatch, "/api/workspace", `{"name":"  Renamed Inc  "}`)
+	want := fmt.Sprintf(`{"id":%q,"name":"Renamed Inc","slug":"acme-inc","issue_prefix":"ACM","role":"owner"}`, f.ws.String())
+	checkJSON(t, resp.StatusCode, resp.Header, body, http.StatusOK, want)
+	expectPayload(t, conn, f.ws, "workspace:changed", fmt.Sprintf(`{"id":%q}`, f.ws))
+	resp, body = workspaceResourceRequest(t, f.client, f.server, f.ws, "", http.MethodGet, "/api/workspace", "")
+	checkJSON(t, resp.StatusCode, resp.Header, body, http.StatusOK, want)
+
+	admin, _ := f.member(t, f.ws, "workspace-admin@x.com", "admin")
+	resp, body = workspaceResourceRequest(t, admin.client, f.server, f.ws, admin.csrf, http.MethodPatch, "/api/workspace", `{"name":"By Admin"}`)
+	checkJSON(t, resp.StatusCode, resp.Header, body, http.StatusOK,
+		fmt.Sprintf(`{"id":%q,"name":"By Admin","slug":"acme-inc","issue_prefix":"ACM","role":"admin"}`, f.ws.String()))
+
+	member, _ := f.member(t, f.ws, "workspace-member@x.com", "member")
+	resp, body = workspaceResourceRequest(t, member.client, f.server, f.ws, member.csrf, http.MethodPatch, "/api/workspace", `{"name":"By Member"}`)
+	assertStatusError(t, resp, body, http.StatusForbidden, "forbidden", "")
+
+	for _, tc := range []struct{ field, input string }{
+		{"name", `{"name":""}`},
+		{"name", `{"name":"   "}`},
+		{"name", fmt.Sprintf(`{"name":%q}`, strings.Repeat("界", 81))},
+		{"name", `{"name":"bad\nname"}`},
+		{"name", `{"name":null}`},
+		{"name", `{"name":7}`},
+		{"name", `{}`},
+		{"slug", `{"name":"Valid","slug":"other"}`},
+		{"name", `[]`},
+	} {
+		resp, body := workspaceResourceRequest(t, f.client, f.server, f.ws, f.csrf, http.MethodPatch, "/api/workspace", tc.input)
+		assertStatusError(t, resp, body, http.StatusBadRequest, "validation", tc.field)
+	}
+	resp, body = workspaceResourceRequest(t, f.client, f.server, f.ws, "", http.MethodGet, "/api/workspace", "")
+	if !strings.Contains(body, `"name":"By Admin"`) {
+		t.Fatalf("workspace after rejected renames = %s", body)
+	}
+	resp, body = workspaceResourceRequest(t, f.client, f.server, f.ws, "", http.MethodPatch, "/api/workspace", `{"name":"No CSRF"}`)
+	assertStatusError(t, resp, body, http.StatusForbidden, "csrf", "")
+}
