@@ -1,5 +1,8 @@
-import { issueChildrenQueryOptions, paths, useCreateIssueMutation, type Agent, type IssueDetail, type Member, type Status } from "@baton/core";
-import { Button, Field, Input } from "@baton/ui";
+import {
+  issueChildrenQueryOptions, paths, useCreateIssueMutation,
+  type Agent, type IssueDetail, type Member, type Status, type StatusCategory,
+} from "@baton/core";
+import { Badge, Button, Field, Input, type BadgeTone } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useId, useState } from "react";
 import { errorMessage } from "../error-message";
@@ -10,6 +13,10 @@ import { NavigationLink } from "../platform/navigation";
 import { LoadFeedback } from "../settings/settings-controls";
 import { statusLabel } from "../status-label";
 import { actorLabel } from "./issue-display";
+
+const categoryTones: Record<StatusCategory, BadgeTone> = {
+  unstarted: "neutral", started: "info", done: "success", closed: "neutral", unknown: "neutral",
+};
 
 export function SubIssues({ issue, statuses, members, membersTruncated, agents }: {
   issue: IssueDetail;
@@ -30,7 +37,7 @@ export function SubIssues({ issue, statuses, members, membersTruncated, agents }
     <div className="flex flex-wrap items-center justify-between gap-2">
       <div className="flex items-baseline gap-3">
         <h2 id={heading} className="text-heading font-semibold">{t("issueChildren")}</h2>
-        <span className="text-caption tabular-nums text-muted" aria-label={format(t("issueSubtaskProgress"), {
+        <span className="rounded-control bg-surface-subtle px-2 py-0.5 text-caption font-medium tabular-nums text-muted" aria-label={format(t("issueSubtaskProgress"), {
           done: issue.subIssueDoneCount, total: issue.subIssueCount,
         })}>{issue.subIssueDoneCount}/{issue.subIssueCount}</span>
       </div>
@@ -42,16 +49,20 @@ export function SubIssues({ issue, statuses, members, membersTruncated, agents }
     </div>
     <LoadFeedback queries={[query]} />
     {query.data?.truncated && <p className="text-caption text-muted">{t("issueChildrenTruncated")}</p>}
-    {query.data && (query.data.issues.length ? <ul className="divide-y divide-divider">
-      {query.data.issues.map(child => <li key={child.id} className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-4 gap-y-1 py-2">
-        <NavigationLink href={paths.issue(slug, child.identifier)}>
-          <span className="me-2 text-caption text-muted">{child.identifier}</span>
-          <span className="wrap-anywhere">{child.title}</span>
-        </NavigationLink>
-        <span className="text-caption text-muted">
-          {statusLabel(statuses.find(status => status.key === child.statusKey) ?? child.statusKey)} · {actorLabel(child.assignee, members, membersTruncated, agents)}
-        </span>
-      </li>)}
+    {query.data && (query.data.issues.length ? <ul className="divide-y divide-divider overflow-hidden rounded-control border border-divider">
+      {query.data.issues.map(child => {
+        const status = statuses.find(item => item.key === child.statusKey);
+        return <li key={child.id} className="flex min-w-0 flex-wrap items-center justify-between gap-x-4 gap-y-1 px-3 py-2 transition-colors hover:bg-canvas/60">
+          <NavigationLink href={paths.issue(slug, child.identifier)}>
+            <span className="me-2 font-mono text-caption tabular-nums text-muted">{child.identifier}</span>
+            <span className="wrap-anywhere">{child.title}</span>
+          </NavigationLink>
+          <div className="flex flex-wrap items-center gap-2 text-caption text-muted">
+            <Badge tone={categoryTones[status?.category ?? "unknown"]}>{statusLabel(status ?? child.statusKey)}</Badge>
+            {actorLabel(child.assignee, members, membersTruncated, agents)}
+          </div>
+        </li>;
+      })}
     </ul> : <p className="text-muted">{t("issueChildrenEmpty")}</p>)}
     {draft !== undefined && <form className="grid gap-2" onSubmit={event => {
       event.preventDefault();

@@ -48,7 +48,7 @@ function IssueActions({ issue, onDeleting, onDeleted }: {
           const mutation = pinned ? deletePin : createPin;
           mutation.mutate({ itemType: "issue", itemId: issue.id });
         }}>{t(pinned ? "issueUnpin" : "issuePin")}</Button>
-      {canDelete && <Button variant="ghost" onClick={() => {
+      {canDelete && <Button variant="ghost" className="text-danger-ink! hover:bg-danger-surface!" onClick={() => {
         remove.reset();
         setConfirm(true);
       }}>{t("issueDelete")}</Button>}
@@ -121,14 +121,14 @@ function IssueDetailView({ issue, routeRef, apiBase, onDeleting, onDeleted }: {
 
   return <div className="@container mx-auto grid max-w-6xl gap-6">
     <header className="flex flex-wrap items-start justify-between gap-x-5 gap-y-2">
-      <div className="flex flex-wrap items-baseline gap-3">
+      <div className="flex flex-wrap items-center gap-3">
         <NavigationLink href={paths.issues(slug)}>{t("issues")}</NavigationLink>
-        <span className="text-caption tabular-nums text-muted">{issue.identifier}</span>
+        <span className="rounded-control bg-surface-subtle px-2 py-0.5 font-mono text-caption font-medium tabular-nums text-muted">{issue.identifier}</span>
       </div>
       <IssueActions issue={issue} onDeleting={onDeleting} onDeleted={onDeleted} />
     </header>
     <div className="grid gap-7 @4xl:grid-cols-[minmax(0,1fr)_17rem] @4xl:grid-rows-[auto_1fr]">
-      <div className="grid min-w-0 content-start gap-6">
+      <div className="grid min-w-0 content-start gap-6 rounded-panel border border-divider bg-surface p-5 shadow-(--shadow-card)">
         <div className="grid gap-1">
           <IssueTitle issue={issue} save={save} discard={discard} />
           <p className="text-caption text-muted wrap-anywhere">{format(t("issueCreatedBy"), {

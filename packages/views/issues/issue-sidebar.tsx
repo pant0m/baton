@@ -255,8 +255,8 @@ export function IssueSidebar({ issue, statuses, members, agents, squads: squadsP
     : issue.assignee?.type === "squad"
       ? squads?.some(squad => squad.id === issue.assignee?.id && isSquadSelectable(squad, agents))
       : issue.assignee?.type === "member" && members.some(member => member.userId === issue.assignee?.id);
-  return <aside aria-labelledby={heading} className="grid min-w-0 content-start gap-4 border-t border-divider pt-5
-    @4xl:col-start-2 @4xl:row-span-2 @4xl:row-start-1 @4xl:border-s @4xl:border-t-0 @4xl:ps-6 @4xl:pt-0">
+  return <aside aria-labelledby={heading} className="grid min-w-0 content-start gap-4 self-start rounded-panel border border-divider bg-surface p-4
+    shadow-(--shadow-card) @4xl:col-start-2 @4xl:row-span-2 @4xl:row-start-1">
     <h2 id={heading} className="text-heading font-semibold">{t("issueFields")}</h2>
     {lookupFeedback}
     <StatusField issue={issue} statuses={statuses} members={membersReady ? members : undefined} membersTruncated={membersTruncated} save={save} projectPending={projectPending} />
