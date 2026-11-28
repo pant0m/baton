@@ -212,3 +212,53 @@ test.each([
   expect(writes).toHaveLength(1);
   expect(screen.getByRole("row", { name: /Laptop/u })).toBeTruthy();
 });
+
+test("the providers toggle inspects any online runtime without adding buttons to its row", async () => {
+  const second = { ...offline, id: "runtime-3", machine_id: "machine-3", machine_name: "GPU box", online: true };
+  const probes: string[] = [];
+  mountSettings(<RuntimesPage />, (path, _method, _body, search) => {
+    if (path.endsWith("/providers")) {
+      probes.push(`${path}?${search}`);
+      return Response.json({
+        checked_at: timestamp, default_model: "claude/sonnet",
+        providers: path.includes(second.id) ? [] : [
+          { provider: "claude", status: "ready", auth_type: "oauth", expires_at: "2026-12-28T00:00:00Z", model_count: 3 },
+          { provider: "openai", status: "not_ready", reason: "credentials_not_configured" },
+        ],
+      });
+    }
+    return Response.json({ runtimes: [runtime, offline, second] });
+  }, "member");
+  const toggle = await screen.findByRole("button", { name: t("runtimeProvidersShow") });
+  expect(within(screen.getByRole("row", { name: /Build station/u })).queryByRole("button")).toBeNull();
+  expect(toggle.getAttribute("aria-expanded")).toBe("false");
+  expect(probes).toEqual([]);
+
+  fireEvent.click(toggle);
+  expect(screen.getByRole("button", { name: t("runtimeProvidersHide") }).getAttribute("aria-expanded")).toBe("true");
+  const panel = within(screen.getByRole("region", { name: t("runtimeProvidersTitle") }));
+  const list = within(await panel.findByRole("list", { name: t("runtimeProvidersList") }));
+  const [claude, openai] = list.getAllByRole("listitem").map(item => within(item));
+  expect(claude?.getByText("claude")).toBeTruthy();
+  expect(claude?.getByText(t("runtimeProviderReady"))).toBeTruthy();
+  expect(claude?.getByText(t("runtimeProviderAuthOauth"))).toBeTruthy();
+  expect(openai?.getByText(t("runtimeProviderNotReady"))).toBeTruthy();
+  expect(openai?.getByText(t("runtimeProviderReasonNotConfigured"))).toBeTruthy();
+  expect(panel.getByText("claude/sonnet")).toBeTruthy();
+
+  // Offline runtimes cannot be probed, so they are not offered.
+  const select = panel.getByLabelText(t("runtimeProvidersSelect"));
+  expect([...select.querySelectorAll("option")].map(option => option.value)).toEqual([runtime.id, second.id]);
+  fireEvent.change(select, { target: { value: second.id } });
+  expect(await panel.findByText(t("runtimeProvidersEmpty"))).toBeTruthy();
+  expect(probes).toEqual([`/api/runtimes/${runtime.id}/providers?`, `/api/runtimes/${second.id}/providers?`]);
+
+  fireEvent.click(screen.getByRole("button", { name: t("runtimeProvidersHide") }));
+  expect(screen.queryByRole("region", { name: t("runtimeProvidersTitle") })).toBeNull();
+});
+
+test("the providers toggle is hidden when no runtime is online", async () => {
+  mountSettings(<RuntimesPage />, () => Response.json({ runtimes: [offline] }));
+  expect(await screen.findByText(t("runtimesNoneOnline"))).toBeTruthy();
+  expect(screen.queryByRole("button", { name: t("runtimeProvidersShow") })).toBeNull();
+});

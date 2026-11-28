@@ -14,6 +14,7 @@ import { useApi } from "../platform/api-context";
 import { NavigationLink } from "../platform/navigation";
 import { formatRunCost } from "../runs/run-display";
 import { LoadFeedback } from "./settings-controls";
+import { UsageQuotaSection } from "./usage-quota-section";
 
 type DailyMetric = "tokens" | "runs";
 
@@ -102,6 +103,7 @@ export function UsagePage() {
           <SegmentedControl label={t("usageScope")} options={scopeOptions} value={scope} onChange={setScope} />
         </div>
       </header>
+      <UsageQuotaSection />
       {scope === "my_chats" && (
         <p className="rounded-control border border-divider bg-surface-subtle/60 px-4 py-2.5 text-caption text-muted">
           {t("usageScopeMyChatsHint")}

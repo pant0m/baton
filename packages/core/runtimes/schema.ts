@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { withUnknown } from "../api/work-fields";
 
 const timestamp = z.iso.datetime({ offset: true });
 
@@ -87,6 +88,33 @@ export const RuntimeModelListSchema = z.object({
   models: z.array(RuntimeModelSchema).nullable().transform(models => models ?? []),
 }).transform(({ default_model, models }) => ({ defaultModel: default_model, models }));
 
+export const RuntimeProviderReadinessSchema = withUnknown(["ready", "not_ready", "invalid"]);
+export const RuntimeProviderAuthTypeSchema = withUnknown(["oauth", "api_key", "env"]);
+
+// Readiness only: the runtime checks that credentials are present and valid, it never reports remaining quota.
+export const RuntimeProviderStatusSchema = z.object({
+  provider: z.string(),
+  status: RuntimeProviderReadinessSchema,
+  auth_type: z.string().nullish().transform(value => value ? RuntimeProviderAuthTypeSchema.parse(value) : null),
+  reason: z.string().nullish().transform(value => value ?? ""),
+  expires_at: timestamp.nullish().transform(value => value ?? null),
+  model_count: z.number().int().nonnegative().nullish().transform(value => value ?? 0),
+}).transform(row => ({
+  provider: row.provider,
+  status: row.status,
+  authType: row.auth_type,
+  reason: row.reason,
+  expiresAt: row.expires_at,
+  modelCount: row.model_count,
+}));
+
+// checkedAt is when the runtime last probed; an empty defaultModel means it did not report one.
+export const RuntimeProviderListSchema = z.object({
+  checked_at: timestamp.nullish().transform(value => value ?? null),
+  default_model: z.string().nullish().transform(value => value ?? ""),
+  providers: z.array(RuntimeProviderStatusSchema).nullish().transform(providers => providers ?? []),
+}).transform(row => ({ checkedAt: row.checked_at, defaultModel: row.default_model, providers: row.providers }));
+
 export const DeleteRuntimeResultSchema = z.object({
   deleted_runtime_id: z.string(),
   unbound_agent_ids: z.array(z.string()).nullish().transform(ids => ids ?? []),
@@ -94,6 +122,11 @@ export const DeleteRuntimeResultSchema = z.object({
 
 export interface ListRuntimeModelsInput {
   /** Bypass the server's model cache and probe the runtime now. */
+  refresh?: boolean;
+}
+
+export interface ListRuntimeProvidersInput {
+  /** Bypass the server's cached readiness and probe the runtime now. */
   refresh?: boolean;
 }
 
@@ -105,3 +138,7 @@ export type LocalSkillScan = z.infer<typeof LocalSkillScanSchema>;
 export type RuntimeModel = z.infer<typeof RuntimeModelSchema>;
 export type DeleteRuntimeResult = z.infer<typeof DeleteRuntimeResultSchema>;
 export type RuntimeModelList = z.infer<typeof RuntimeModelListSchema>;
+export type RuntimeProviderReadiness = z.infer<typeof RuntimeProviderReadinessSchema>;
+export type RuntimeProviderAuthType = z.infer<typeof RuntimeProviderAuthTypeSchema>;
+export type RuntimeProviderStatus = z.infer<typeof RuntimeProviderStatusSchema>;
+export type RuntimeProviderList = z.infer<typeof RuntimeProviderListSchema>;

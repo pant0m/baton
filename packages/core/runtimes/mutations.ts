@@ -18,6 +18,19 @@ export function useRefreshRuntimeModelsMutation(api: ApiClient, wsId: string) {
   });
 }
 
+// Same reasoning as the model refresh: a forced probe is written into the shared key instead of refetching.
+export function useRefreshRuntimeProvidersMutation(api: ApiClient, wsId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (runtimeId: string) => api.listRuntimeProviders(runtimeId, { refresh: true }, { workspaceId: wsId }),
+    onSuccess: async (data, runtimeId) => {
+      const queryKey = workKeys.runtimeProviders(wsId, runtimeId);
+      await client.cancelQueries({ queryKey, exact: true });
+      client.setQueryData(queryKey, data);
+    },
+  });
+}
+
 // Deleting a runtime unbinds its agents on the server, so both lists and any cached agent detail go stale.
 export function useDeleteRuntimeMutation(api: ApiClient, wsId: string) {
   const client = useQueryClient();
@@ -26,6 +39,7 @@ export function useDeleteRuntimeMutation(api: ApiClient, wsId: string) {
     mutationFn: (runtimeId: string) => api.deleteRuntime(runtimeId, { workspaceId: wsId }),
     onSuccess: async ({ deletedRuntimeId }) => {
       client.removeQueries({ queryKey: workKeys.runtimeModels(wsId, deletedRuntimeId), exact: true });
+      client.removeQueries({ queryKey: workKeys.runtimeProviders(wsId, deletedRuntimeId), exact: true });
       client.removeQueries({ queryKey: workKeys.localSkills(wsId, deletedRuntimeId), exact: true });
       await Promise.all([
         invalidateWithFreshRead(client, { queryKey: workPrefixes.runtimes(wsId) }),

@@ -106,6 +106,48 @@ export const UsageSummarySchema = z.object({
   byAgent: row.by_agent,
 }));
 
+export const UsageBudgetPeriodSchema = z.enum(["7d", "30d"]);
+
+// Consumption inside the budget period. A null cost means no counted run reported one.
+export const UsageBudgetCurrentSchema = z.object({
+  scope: UsageScopeSchema,
+  total_tokens: count,
+  cost_usd: cost,
+  cost_reported_rows: count,
+  cost_total_rows: count,
+}).transform(row => ({
+  scope: row.scope,
+  totalTokens: row.total_tokens,
+  costUsd: row.cost_usd,
+  costReportedRows: row.cost_reported_rows,
+  costTotalRows: row.cost_total_rows,
+}));
+
+// A null limit means that dimension is not capped; configured is false until an admin saves a budget.
+export const UsageBudgetSchema = z.object({
+  configured: z.boolean(),
+  period: UsageBudgetPeriodSchema,
+  token_limit: count.nullable(),
+  cost_usd_limit: z.number().nonnegative().nullable(),
+  updated_at: z.iso.datetime({ offset: true }).nullish().transform(value => value ?? null),
+  current: UsageBudgetCurrentSchema,
+}).transform(row => ({
+  configured: row.configured,
+  period: row.period,
+  tokenLimit: row.token_limit,
+  costUsdLimit: row.cost_usd_limit,
+  updatedAt: row.updated_at,
+  current: row.current,
+}));
+
+export interface UsageBudgetUpdateInput {
+  period: UsageBudgetPeriod;
+  /** Null removes the token cap. */
+  tokenLimit: number | null;
+  /** Null removes the cost cap. */
+  costUsdLimit: number | null;
+}
+
 export interface UsageSummaryInput {
   range: UsageRange;
   scope: UsageScope;
@@ -118,3 +160,6 @@ export type UsageDaily = z.infer<typeof UsageDailySchema>;
 export type UsageByModel = z.infer<typeof UsageByModelSchema>;
 export type UsageByAgent = z.infer<typeof UsageByAgentSchema>;
 export type UsageSummary = z.infer<typeof UsageSummarySchema>;
+export type UsageBudgetPeriod = z.infer<typeof UsageBudgetPeriodSchema>;
+export type UsageBudgetCurrent = z.infer<typeof UsageBudgetCurrentSchema>;
+export type UsageBudget = z.infer<typeof UsageBudgetSchema>;

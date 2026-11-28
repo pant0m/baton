@@ -2,7 +2,7 @@
 
 import { useDeleteRuntimeMutation, type Runtime } from "@baton/core";
 import { Avatar, Badge, Button, Checkbox, ConfirmDialog, EmptyState, TerminalIcon } from "@baton/ui";
-import { useState } from "react";
+import { useId, useState } from "react";
 import { useWorkspaceAgents } from "../agents/actor-options";
 import { canManageAgents } from "../agents/agent-display";
 import { errorMessage } from "../error-message";
@@ -13,6 +13,7 @@ import { LoadFeedback } from "../settings/settings-controls";
 import { onlineRuntimeIds } from "./connect-commands";
 import { ConnectRuntimeDialog } from "./connect-runtime-dialog";
 import { RuntimeStatus, RuntimeTimestamp, useRuntimes } from "./runtime-display";
+import { RuntimeProvidersInspector } from "./runtime-providers-panel";
 
 export function RuntimesPage() {
   const query = useRuntimes();
@@ -27,13 +28,32 @@ export function RuntimesPage() {
   // Only offline runtimes can be deleted, so the action column appears only once one is on screen.
   const showActions = showOffline && canManage && !!visible?.some(runtime => !runtime.online);
   const connectButton = runtimes && <Button onClick={() => setConnectFrom(onlineRuntimeIds(runtimes))}>{t("runtimeConnect")}</Button>;
+  // Provider readiness sits beside the table, not in a row, so table rows keep only their row-level actions.
+  const [showProviders, setShowProviders] = useState(false);
+  const providersId = useId();
+  const anyOnline = !!runtimes?.some(runtime => runtime.online);
 
   return (
     <section className="mx-auto grid max-w-5xl gap-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-title font-semibold tracking-tight">{t("runtimes")}</h1>
-        {visible?.length !== 0 && connectButton}
+        <div className="flex flex-wrap items-center gap-2">
+          {anyOnline && (
+            <Button variant="ghost" aria-expanded={showProviders} aria-controls={showProviders ? providersId : undefined}
+              onClick={() => setShowProviders(open => !open)}>
+              {t(showProviders ? "runtimeProvidersHide" : "runtimeProvidersShow")}
+            </Button>
+          )}
+          {visible?.length !== 0 && connectButton}
+        </div>
       </div>
+      {anyOnline && showProviders && runtimes && (
+        <section id={providersId} aria-label={t("runtimeProvidersTitle")}
+          className="grid gap-4 rounded-panel border border-divider bg-surface p-5 shadow-(--shadow-card)">
+          <h2 className="font-semibold">{t("runtimeProvidersTitle")}</h2>
+          <RuntimeProvidersInspector runtimes={runtimes} />
+        </section>
+      )}
       <LoadFeedback queries={[query]} />
       {offlineCount > 0 && (
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1">

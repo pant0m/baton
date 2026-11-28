@@ -21,3 +21,13 @@ export function runtimeModelsQueryOptions(api: ApiClient, wsId: string, runtimeI
     retry: false,
   });
 }
+
+// Provider readiness runs the same CLI probe as the model list, so it shares that policy.
+export function runtimeProvidersQueryOptions(api: ApiClient, wsId: string, runtimeId: string) {
+  return queryOptions({
+    queryKey: workKeys.runtimeProviders(wsId, runtimeId),
+    queryFn: () => api.listRuntimeProviders(runtimeId, {}, { workspaceId: wsId }),
+    staleTime: 60_000,
+    retry: false,
+  });
+}

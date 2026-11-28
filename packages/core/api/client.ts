@@ -31,7 +31,9 @@ import {
 } from "../mcp/schema";
 import {
   RuntimeListSchema, BrowseDirsResponseSchema, LocalSkillScanSchema, RuntimeModelListSchema, DeleteRuntimeResultSchema,
+  RuntimeProviderListSchema,
   type DeleteRuntimeResult, type RuntimeList, type BrowseDirsResponse, type LocalSkillScan, type RuntimeModelList, type ListRuntimeModelsInput,
+  type RuntimeProviderList, type ListRuntimeProvidersInput,
 } from "../runtimes/schema";
 import {
   SkillListSchema, SkillDetailSchema, SkillFileSchema, SkillImportResultSchema, AgentSkillListSchema,
@@ -45,7 +47,10 @@ import {
   type Run, type RunList, type RunEventPage, type RunUsageList, type RunInputList, type FallbackRunInputResult,
   type RunListFilters, type IssueRunListFilters, type ListRunEventsInput,
 } from "../runs/schema";
-import { UsageSummarySchema, type UsageSummary, type UsageSummaryInput } from "../usage/schema";
+import {
+  UsageBudgetSchema, UsageSummarySchema,
+  type UsageBudget, type UsageBudgetUpdateInput, type UsageSummary, type UsageSummaryInput,
+} from "../usage/schema";
 import { ApiError, parseErrorDetails } from "./errors";
 import {
   StatusSchema, StatusListSchema, type Status, type CreateStatusInput, type UpdateStatusInput, type ReorderStatusesInput,
@@ -147,8 +152,11 @@ export interface ApiClient {
   browseRuntimeDirs(runtimeId: string, path?: string): Promise<BrowseDirsResponse>;
   listRuntimeLocalSkills(runtimeId: string): Promise<LocalSkillScan>;
   listRuntimeModels(runtimeId: string, input?: ListRuntimeModelsInput, scope?: RunReadOptions): Promise<RuntimeModelList>;
+  listRuntimeProviders(runtimeId: string, input?: ListRuntimeProvidersInput, scope?: RunReadOptions): Promise<RuntimeProviderList>;
   deleteRuntime(runtimeId: string, scope?: Pick<RunReadOptions, "workspaceId">): Promise<DeleteRuntimeResult>;
   getUsageSummary(input: UsageSummaryInput, scope?: RunReadOptions): Promise<UsageSummary>;
+  getUsageBudget(scope?: RunReadOptions): Promise<UsageBudget>;
+  updateUsageBudget(input: UsageBudgetUpdateInput, scope?: Pick<RunReadOptions, "workspaceId">): Promise<UsageBudget>;
   listAgents(input?: ListAgentsInput): Promise<AgentList>;
   getAgent(id: string): Promise<Agent>;
   createAgent(input: CreateAgentInput): Promise<Agent>;
@@ -570,11 +578,23 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
       return request(() => withQuery(`${runtimePath(runtimeId)}/models`, { refresh: refresh || undefined }), scope,
         data => RuntimeModelListSchema.parse(data));
     },
+    listRuntimeProviders(runtimeId, { refresh } = {}, scope = {}) {
+      return request(() => withQuery(`${runtimePath(runtimeId)}/providers`, { refresh: refresh || undefined }), scope,
+        data => RuntimeProviderListSchema.parse(data));
+    },
     deleteRuntime(runtimeId, scope = {}) {
       return request(() => runtimePath(runtimeId), { ...scope, method: "DELETE" }, data => DeleteRuntimeResultSchema.parse(data));
     },
     getUsageSummary({ range, scope }, options = {}) {
       return request(() => withQuery("/api/usage/summary", { range, scope }), options, data => UsageSummarySchema.parse(data));
+    },
+    getUsageBudget(scope = {}) {
+      return request("/api/usage/budget", scope, data => UsageBudgetSchema.parse(data));
+    },
+    updateUsageBudget({ period, tokenLimit, costUsdLimit }, scope = {}) {
+      return request("/api/usage/budget", {
+        ...scope, method: "PUT", body: { period, token_limit: tokenLimit, cost_usd_limit: costUsdLimit },
+      }, data => UsageBudgetSchema.parse(data));
     },
     listAgents({ includeArchived } = {}) {
       return request(includeArchived === undefined ? agentsPath : `${agentsPath}?include_archived=${includeArchived}`, {},
