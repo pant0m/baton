@@ -10,6 +10,7 @@ test.each([
   ["/acme/issues/ACM-1", true],
   ["/acme/issues/ACM-1/activity", true],
   ["/acme/issues-archive", false],
+  ["/acme/my-issues", false],
   ["/acme/projects", false],
   ["/other/issues", false],
   ["/acme", false],
@@ -24,6 +25,10 @@ test("paths match the web routes", () => {
   expect(paths.projects("acme")).toBe("/acme/projects");
   expect(paths.project("acme", "id / x")).toBe("/acme/projects/id%20%2F%20x");
   expect(paths.settings("acme")).toBe("/acme/settings");
+  expect(paths.myIssues("acme")).toBe("/acme/my-issues");
+  expect(paths.settingsGeneral("acme")).toBe("/acme/settings/general");
+  expect(paths.settingsLabels("acme")).toBe("/acme/settings/labels");
+  expect(paths.settingsProfile("acme")).toBe("/acme/settings/profile");
   expect(paths.settingsTokens("acme")).toBe("/acme/settings/tokens");
   expect(paths.settingsAppearance("acme")).toBe("/acme/settings/appearance");
   expect(paths.settingsStatuses("acme")).toBe("/acme/settings/statuses");

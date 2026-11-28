@@ -37,9 +37,19 @@ function workflow(id: string, keys: string[], handler?: string) {
   };
 }
 
+export const labels = [
+  { id: "bug", name: "Bug", color: "#ef4444", description: "", created_at: date, updated_at: date },
+  { id: "ui", name: "UI", color: "#3b82f6", description: "", created_at: date, updated_at: date },
+];
+export const labelSummary = (id: string) => {
+  const found = labels.find(label => label.id === id);
+  return { id, name: found?.name ?? id, color: found?.color ?? "#71717a" };
+};
+
 export function issue(number: number, status_key = "todo", fields: Partial<{
-  project_id: string; priority: string; title: string; assignee: typeof alice;
-  sub_issue_count: number; sub_issue_done_count: number;
+  project_id: string; priority: string; title: string; assignee: typeof alice; creator: { type: string; id: string };
+  sub_issue_count: number; sub_issue_done_count: number; labels: { id: string; name: string; color: string }[];
+  updated_at: string;
 }> = {}) {
   return {
     id: `id-${number}`, number, identifier: `ACM-${number}`, title: `Task ${number}`, description: "",
@@ -86,6 +96,7 @@ export function mountIssues(children: ReactNode, options: {
     });
     if (path === "/api/agents") return Response.json({ agents: [] });
     if (path === "/api/squads") return Response.json({ squads: [] });
+    if (path === "/api/labels") return Response.json({ labels });
     if (path === "/api/projects") return Response.json({ projects: [project] });
     if (path === "/api/projects/atlas") return Response.json(project);
     if (path === "/api/members") return Response.json({
@@ -96,6 +107,8 @@ export function mountIssues(children: ReactNode, options: {
         (!params.has("project_id") || params.get("project_id") === (row.project_id ?? "none")) &&
         (!params.has("assignee") || params.get("assignee") === (row.assignee ? `member:${row.assignee.id}` : "none")) &&
         (!params.has("priority") || params.get("priority") === row.priority) &&
+        (!params.has("label_id") || (row.labels ?? []).some(label => label.id === params.get("label_id"))) &&
+        (!params.has("creator") || params.get("creator") === `${row.creator.type}:${row.creator.id}`) &&
         (!params.has("q") || row.title.includes(params.get("q") ?? ""))),
       next_cursor: null,
     });

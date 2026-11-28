@@ -124,8 +124,14 @@ test("issue schema maps fields and handles unfamiliar priority and actor types",
     id: "issue", number: 12, identifier: "ACM-12", title: "Issue", description: "", statusKey: "review",
     priority: "unknown", assignee: { type: "unknown", id: "user" }, creator: user, projectId: "project",
     parentId: "parent", startDate: null, dueDate: "2026-12-01", position: 1024.5, revision: 3,
-    createdAt: time, updatedAt: time, subIssueCount: 2, subIssueDoneCount: 1,
+    createdAt: time, updatedAt: time, subIssueCount: 2, subIssueDoneCount: 1, labels: [],
   });
+});
+
+test("issue schema keeps label summaries and defaults them to an empty list", () => {
+  const labels = [{ id: "bug", name: "Bug", color: "#ef4444" }];
+  expect(IssueSchema.parse({ ...issue, labels }).labels).toEqual(labels);
+  expect(IssueSchema.parse(issue).labels).toEqual([]);
 });
 
 const workflowInput = {
@@ -184,6 +190,8 @@ const requests: [string, (api: ApiClient) => Promise<unknown>, string, string, u
     priority: "high", parentId: "parent", q: "a & b", sort: "number", order: "desc", limit: 200, cursor: "a+/=" }),
     "GET", "/issues?project_id=none&status_key=review&status_key=todo&assignee=member%3A123&priority=high&parent_id=parent&q=a+%26+b&sort=number&order=desc&limit=200&cursor=a%2B%2F%3D",
     undefined, { issues: [issue], next_cursor: "next" }],
+  ["listIssues by label and creator", api => api.listIssues({ labelId: "bug", creator: "member:alice", sort: "updated", order: "desc" }),
+    "GET", "/issues?label_id=bug&creator=member%3Aalice&sort=updated&order=desc", undefined, { issues: [], next_cursor: null }],
   ["listIssues without filters", api => api.listIssues(), "GET", "/issues", undefined, { issues: [], next_cursor: null }],
   ["listIssues without assignee", api => api.listIssues({ statusKey: "review", assignee: "none", sort: "position", limit: 50 }),
     "GET", "/issues?status_key=review&assignee=none", undefined, { issues: [], next_cursor: null }],
@@ -196,6 +204,10 @@ const requests: [string, (api: ApiClient) => Promise<unknown>, string, string, u
     assignee: user, projectId: "project", priority: "urgent", startDate: "2026-11-27", dueDate: "2026-12-01" }),
     "POST", "/issues", { title: "Issue", description: "Details", status_key: "todo", assignee: user,
       project_id: "project", priority: "urgent", start_date: "2026-11-27", due_date: "2026-12-01" }, issue],
+  ["createIssue with labels", api => api.createIssue({ title: "Issue", labelIds: ["bug", "ui"] }),
+    "POST", "/issues", { title: "Issue", label_ids: ["bug", "ui"] }, issue],
+  ["updateIssue replaces labels", api => api.updateIssue("issue", { labelIds: [] }),
+    "PATCH", "/issues/issue", { label_ids: [] }, issue],
   ["updateIssue clears nullable fields", api => api.updateIssue("issue", { startDate: null, dueDate: null,
     assignee: null, projectId: null, parentId: null }),
     "PATCH", "/issues/issue", { start_date: null, due_date: null, assignee: null, project_id: null, parent_id: null }, issue],

@@ -1,5 +1,6 @@
 import { hashKey, matchQuery, type Query, type QueryClient, type QueryFilters, type QueryKey } from "@tanstack/react-query";
 import { z } from "zod";
+import { authKeys } from "../auth/queries";
 import { CommentSchema } from "../comments/schema";
 import { cachedIssue, invalidateWithFreshRead, issueDetailFilter, listFilters, removeUnobservedQueries } from "../issues/cache";
 import { deferIssueListInvalidation } from "../issues/move";
@@ -66,6 +67,7 @@ export function applyRealtimeEvents(client: QueryClient, wsId: string, events: r
   const deletedFilters: QueryFilters[] = [];
   const positionStatuses = new Set<string>();
   let allLists = false;
+  let workspaceChanged = false;
 
   const include = (queryKey: QueryKey, exact = true) => {
     const filters = exact ? byKey : broadPrefixes;
@@ -192,6 +194,15 @@ export function applyRealtimeEvents(client: QueryClient, wsId: string, events: r
         else include(workPrefixes.projectResources(wsId), false);
         break;
       }
+      case "label:changed":
+        include(workKeys.labels(wsId));
+        // Issues embed label summaries, so renames, recolours and deletions reach every issue cache.
+        allLists = true;
+        includeIssueFamilies();
+        break;
+      case "workspace:changed":
+        workspaceChanged = true;
+        break;
       case "issue_status:changed":
         include(workKeys.statuses(wsId));
         includeWorkflows();
@@ -361,6 +372,8 @@ export function applyRealtimeEvents(client: QueryClient, wsId: string, events: r
   }
 
   for (const key of logKeys.values()) refreshRunEvents(client, key);
+  // The workspace record lives in the account-wide me query, outside the workspace key space.
+  if (workspaceChanged) void client.invalidateQueries({ queryKey: authKeys.me });
 
   const targeted = [...byKey.values(), ...Array.from(detailRefs, ([id, identifier]) =>
     issueDetailFilter(client, wsId, id, identifier))];

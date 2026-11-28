@@ -17,7 +17,10 @@ test("SettingsShell renders workspace and personal settings navigation and highl
   const navs = screen.getAllByRole("navigation", { name: t("settingsNav") });
   expect(navs.length).toBeGreaterThanOrEqual(1);
   for (const nav of navs) {
+    expect(within(nav).getByRole("link", { name: t("settingsGeneral") }).getAttribute("href")).toBe("/acme-inc/settings/general");
     expect(within(nav).getByRole("link", { name: t("statuses") }).getAttribute("href")).toBe("/acme-inc/settings/statuses");
+    expect(within(nav).getByRole("link", { name: t("labels") }).getAttribute("href")).toBe("/acme-inc/settings/labels");
+    expect(within(nav).getByRole("link", { name: t("settingsProfile") }).getAttribute("href")).toBe("/acme-inc/settings/profile");
     expect(within(nav).getByRole("link", { name: t("workflows") }).getAttribute("aria-current")).toBe("page");
     expect(within(nav).getByRole("link", { name: t("mcpSettings") }).getAttribute("href")).toBe("/acme-inc/settings/mcp");
     expect(within(nav).getByRole("link", { name: t("usage") }).getAttribute("href")).toBe("/acme-inc/settings/usage");

@@ -58,3 +58,17 @@ export function useCreateWorkspaceMutation(api: ApiClient) {
     },
   });
 }
+
+export function useUpdateWorkspaceMutation(api: ApiClient) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (input: Parameters<ApiClient["updateWorkspace"]>[0]) => api.updateWorkspace(input),
+    onSuccess: async (workspace) => {
+      queryClient.setQueryData<Me>(authKeys.me, (me) => me && {
+        ...me,
+        workspaces: me.workspaces.map(item => item.id === workspace.id ? workspace : item),
+      });
+      await queryClient.invalidateQueries({ queryKey: authKeys.me });
+    },
+  });
+}

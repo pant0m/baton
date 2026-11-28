@@ -6,7 +6,7 @@ import { expect, test } from "vitest";
 import { format, t } from "../i18n";
 import { activeAgent, archivedAgent, click, fill } from "../test-support";
 import { IssueBoard, IssuesPage } from "./issues-page";
-import { failure, issue, membersWithoutHandler, mountIssues, project } from "./issue-test-support";
+import { failure, issue, labelSummary, membersWithoutHandler, mountIssues, project } from "./issue-test-support";
 
 const todo = () => screen.getByRole("region", { name: t("statusTodo") });
 const done = () => screen.getByRole("region", { name: t("statusDone") });
@@ -487,4 +487,33 @@ test.each([
   expect(requests.map(url => url.searchParams.get("cursor"))).toEqual([null, "second"]);
   expect(requests.map(url => url.searchParams.get("project_id"))).toEqual([projectId ?? null, projectId ?? null]);
   expect(reads.some(url => url.pathname === "/api/agents" && url.searchParams.get("include_archived") === "true")).toBe(true);
+});
+
+test("cards show up to three label chips with an overflow count and the label filter narrows the board", async () => {
+  const many = ["bug", "ui", "docs", "infra"].map(labelSummary);
+  const { reads } = mountIssues(<IssuesPage />, {
+    issues: [issue(1, "todo", { labels: many }), issue(2, "todo", { labels: [labelSummary("ui")] }), issue(3, "todo")],
+  });
+  const card = (await screen.findByRole("link", { name: "Task 1" })).closest("li");
+  if (!card) throw new Error("Issue card is missing");
+  expect(Array.from(card.querySelectorAll("[data-label-chip]"), chip => chip.textContent)).toEqual(["Bug", "UI", "docs"]);
+  expect(within(card).getByLabelText(format(t("labelMore"), { count: 1 })).textContent).toBe("+1");
+
+  await screen.findByRole("option", { name: "Bug" });
+  expect((screen.getByLabelText(t("labelFilter")) as HTMLSelectElement).value).toBe("");
+  fill(t("labelFilter"), "ui");
+  await waitFor(() => expect(reads.some(url => url.searchParams.get("label_id") === "ui")).toBe(true));
+  await waitFor(() => expect(within(todo()).queryByRole("link", { name: "Task 1" })).toBeTruthy());
+  await waitFor(() => expect(within(todo()).queryByRole("link", { name: "Task 3" })).toBeNull());
+  expect(within(todo()).getByRole("link", { name: "Task 2" })).toBeTruthy();
+  click(t("issueClearFilters"));
+  expect(await within(todo()).findByRole("link", { name: "Task 3" })).toBeTruthy();
+});
+
+test("list rows render label chips beside the title", async () => {
+  mountIssues(<IssuesPage />, { issues: [issue(1, "todo", { labels: [labelSummary("bug")] })] });
+  await screen.findByRole("link", { name: "Task 1" });
+  click(t("issueListView"));
+  const row = (await screen.findByRole("link", { name: "Task 1" })).closest("li");
+  expect(row?.querySelector("[data-label-chip]")?.textContent).toBe("Bug");
 });

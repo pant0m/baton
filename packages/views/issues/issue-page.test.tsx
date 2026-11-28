@@ -76,6 +76,10 @@ function mount(options: {
     const overridden = options.respond?.(req, url.searchParams);
     if (overridden) return overridden;
     if (path === "/api/agents") return Response.json({ agents: [] });
+    if (path === "/api/labels") return Response.json({ labels: [
+      { id: "bug", name: "Bug", color: "#ef4444", description: "", created_at: date, updated_at: date },
+      { id: "ui", name: "UI", color: "#3b82f6", description: "", created_at: date, updated_at: date },
+    ] });
     if (path === "/api/members") return Response.json({ members: [
       { user_id: aliceId, name: aliceName, email: "a@example.test", role: "member" },
       { user_id: "bob", name: "Bob", email: "b@example.test", role: "member" },
@@ -933,4 +937,22 @@ test("the timeline jump button scrolls to the comment composer at the end", asyn
   expect(within(timeline).getByRole("textbox", { name: t("issueCommentBody") })).toBeTruthy();
   fireEvent.click(within(timeline).getByRole("button", { name: t("issueJumpToBottom") }));
   expect(scroll).toHaveBeenCalledWith({ block: "end" });
+});
+
+test("the labels picker toggles labels with a single label_ids patch and reflects the saved issue", async () => {
+  const bug = { id: "bug", name: "Bug", color: "#ef4444" };
+  const { writes } = mount({
+    respond: ({ method, path, body }) => method === "PATCH" && path === endpoint && body && typeof body === "object" && "label_ids" in body
+      ? Response.json({ ...parent, revision: 2, attachments: [], labels: (body.label_ids as string[]).includes("bug") ? [bug] : [] })
+      : undefined,
+  });
+  const picker = await screen.findByRole("group", { name: t("labelPicker") });
+  const bugToggle = within(picker).getByRole("button", { name: "Bug" });
+  expect(bugToggle.getAttribute("aria-pressed")).toBe("false");
+  fireEvent.click(bugToggle);
+  await waitFor(() => expect(writes.at(-1)).toEqual({ path: endpoint, method: "PATCH", body: { label_ids: ["bug"] } }));
+  await waitFor(() => expect(within(picker).getByRole("button", { name: "Bug" }).getAttribute("aria-pressed")).toBe("true"));
+  fireEvent.click(within(picker).getByRole("button", { name: "Bug" }));
+  await waitFor(() => expect(writes.at(-1)?.body).toEqual({ label_ids: [] }));
+  await waitFor(() => expect(within(picker).getByRole("button", { name: "Bug" }).getAttribute("aria-pressed")).toBe("false"));
 });

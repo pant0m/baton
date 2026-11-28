@@ -3,7 +3,7 @@
 import { matchesSection, paths } from "@baton/core";
 import {
   Avatar, BadgeRibbonIcon, Button, Callout, ChecklistIcon, CollapseSidebarIcon,
-  Drawer, ExpandSidebarIcon, LogoutIcon, MenuIcon, PlusIcon, ProjectBoardIcon,
+  Drawer, ExpandSidebarIcon, InboxIcon, LogoutIcon, MenuIcon, PlusIcon, ProjectBoardIcon,
   SearchIcon, SettingsGearIcon, SpeechIcon, TeamIcon, TerminalIcon,
 } from "@baton/ui";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type MouseEventHandler, type ReactNode } from "react";
@@ -15,6 +15,7 @@ import { useRealtimeDisconnected } from "../platform/realtime";
 import { useAuth } from "./auth-guard";
 import { CommandPalette } from "./command-palette";
 import { GlobalCreateIssue } from "./global-create-issue";
+import { monogramOf } from "./monogram";
 import { Pins } from "./pins";
 import { useSidebar } from "./sidebar-provider";
 import { useWorkspace } from "./workspace-guard";
@@ -29,6 +30,7 @@ type NavItem = {
 
 const primaryNavItems: readonly NavItem[] = [
   { key: "issues", href: paths.issues, label: t("issues"), icon: ChecklistIcon },
+  { key: "myIssues", href: paths.myIssues, label: t("myIssues"), icon: InboxIcon },
   { key: "projects", href: paths.projects, label: t("projects"), icon: ProjectBoardIcon },
   { key: "chats", href: paths.chats, label: tSquads("navChats"), icon: SpeechIcon },
   {
@@ -49,15 +51,6 @@ const settingsNavItem: NavItem = {
   icon: SettingsGearIcon,
 };
 
-// First user-perceived character of the workspace name, for the decorative monogram.
-function monogramOf(name: string): string {
-  const trimmed = name.trim();
-  if (!trimmed) return "?";
-  const first = typeof Intl.Segmenter === "function"
-    ? new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(trimmed)[Symbol.iterator]().next().value?.segment
-    : [...trimmed][0];
-  return (first ?? "?").toLocaleUpperCase();
-}
 
 function QuickActions({ collapsed, onOpenSearch, onOpenCreate }: {
   collapsed: boolean;

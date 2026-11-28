@@ -1,1 +1,1 @@
-export { useCreateWorkspaceMutation } from "../auth/mutations";
+export { useCreateWorkspaceMutation, useUpdateWorkspaceMutation } from "../auth/mutations";

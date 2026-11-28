@@ -8,6 +8,8 @@ import { actorOption, ActorOptions, isSquadSelectable, selectableActor, useWorks
 import { errorMessage } from "../error-message";
 import { format, t } from "../i18n";
 import { useWorkspace } from "../layout/workspace-guard";
+import { LabelPicker } from "../labels/label-picker";
+import { useWorkspaceLabels } from "../labels/use-labels";
 import { useApi } from "../platform/api-context";
 import { issuePriorityLabel, priorities } from "./issue-priority";
 import { actorLabel, memberName } from "./issue-display";
@@ -38,6 +40,9 @@ export function CreateIssueDialog({
   const agents = agentQuery.data?.agents;
   const squads = squadQuery.data?.squads;
   const [assigneeValue, setAssigneeValue] = useState(() => actorOption(initialAssignee ?? null));
+  const labelQuery = useWorkspaceLabels();
+  const labels = labelQuery.data?.labels;
+  const [labelIds, setLabelIds] = useState<readonly string[]>([]);
   const [parent, setParent] = useState("");
   const [description, setDescription] = useState("");
   const [busy, setBusy] = useState(false);
@@ -78,6 +83,7 @@ export function CreateIssueDialog({
       await create.mutateAsync({
         title: title.trim(), description: description || undefined, projectId: chosenProject,
         statusKey: statusKey || undefined, priority, assignee, parentId,
+        labelIds: labelIds.length ? labelIds : undefined,
       });
       onClose();
     } catch (cause) {
@@ -129,6 +135,11 @@ export function CreateIssueDialog({
             <ActorOptions members={members} agents={agents} squads={squads} />
           </Select>}</Field>
         </div>
+        {!!labels?.length && <div className="grid gap-1.5">
+          <span className="font-medium">{t("labels")}</span>
+          <LabelPicker label={t("labelPicker")} labels={labels} selected={labelIds} onToggle={id => setLabelIds(previous =>
+            previous.includes(id) ? previous.filter(item => item !== id) : [...previous, id])} />
+        </div>}
         {lookupFeedback}
         {(agentQuery.isError || squadQuery.isError) && <LoadFeedback queries={[agentQuery, squadQuery]} />}
         <div aria-live="polite">

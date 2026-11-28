@@ -188,3 +188,22 @@ test("create sends a squad assignee and omits archived squads from the picker", 
     title: "Assigned to squad", assignee: { type: "squad", id: squad.id },
   } }]));
 });
+
+test("create sends the toggled workspace labels as label_ids", async () => {
+  const { writes } = mountIssues(<IssuesPage />, {
+    respond: (url, method) => url.pathname === "/api/issues" && method === "POST" ? Response.json(issue(1)) : undefined,
+  });
+  await screen.findByRole("region", { name: t("statusTodo") });
+  const dialog = await open();
+  const picker = await within(dialog).findByRole("group", { name: t("labelPicker") });
+  fireEvent.click(within(picker).getByRole("button", { name: "UI" }));
+  fireEvent.click(within(picker).getByRole("button", { name: "Bug" }));
+  fireEvent.click(within(picker).getByRole("button", { name: "UI" }));
+  fireEvent.click(within(picker).getByRole("button", { name: "UI" }));
+  expect(within(picker).getByRole("button", { name: "Bug" }).getAttribute("aria-pressed")).toBe("true");
+  fill(t("issueTitle"), "Labelled");
+  click(t("issueCreate"));
+  await waitFor(() => expect(writes).toEqual([{
+    path: "/api/issues", method: "POST", body: { title: "Labelled", label_ids: ["bug", "ui"] },
+  }]));
+});

@@ -44,6 +44,7 @@ const messages = new Map<string, Parameters<typeof t>[0]>([
   ["stale_generation", "errorStaleGeneration"],
   ["run_not_startable", "errorRunNotStartable"],
   ["run_already_finished", "errorRunAlreadyFinished"],
+  ["label_name_taken", "errorLabelNameTaken"],
 ]);
 
 export function errorMessage(error: unknown): string {

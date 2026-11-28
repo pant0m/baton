@@ -4,9 +4,9 @@ import {
   paths, projectsQueryOptions, skillsQueryOptions, statusesQueryOptions, type ThemePreference,
 } from "@baton/core";
 import {
-  BadgeRibbonIcon, BarChartIcon, BotIcon, CheckIcon, ChecklistIcon, ConnectorIcon, FlowchartIcon, KeyIcon,
-  MonitorIcon, MoonIcon, PaletteIcon, PlusIcon, ProjectBoardIcon, SearchIcon, SpeechIcon, StatusListIcon,
-  SunIcon, TeamIcon, TerminalIcon,
+  BadgeRibbonIcon, BarChartIcon, BotIcon, CheckIcon, ChecklistIcon, ConnectorIcon, FlowchartIcon, InboxIcon, KeyIcon,
+  MonitorIcon, MoonIcon, PaletteIcon, PlusIcon, ProjectBoardIcon, SearchIcon, SlidersIcon, SpeechIcon, StatusListIcon,
+  SunIcon, TagIcon, TeamIcon, TerminalIcon, UserIcon,
 } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
@@ -51,12 +51,16 @@ type PageEntry = { key: string; label: string; keywords: string; href: (slug: st
 const settingsKeywords = "settings 设置";
 const pageEntries: readonly PageEntry[] = [
   { key: "issues", label: t("issues"), keywords: "issues tasks board", href: paths.issues, icon: ChecklistIcon },
+  { key: "myIssues", label: t("myIssues"), keywords: "my issues assigned created inbox 我的 指派 创建", href: paths.myIssues, icon: InboxIcon },
   { key: "projects", label: t("projects"), keywords: "projects", href: paths.projects, icon: ProjectBoardIcon },
   { key: "chats", label: tSquads("navChats"), keywords: "chats conversations messages", href: paths.chats, icon: SpeechIcon },
   { key: "agents", label: t("agents"), keywords: "agents bots", href: paths.agents, icon: BotIcon },
   { key: "squads", label: tSquads("squads"), keywords: "squads teams", href: paths.squads, icon: TeamIcon },
   { key: "skills", label: t("skills"), keywords: "skills", href: paths.skills, icon: BadgeRibbonIcon },
   { key: "runtimes", label: t("runtimes"), keywords: "runtimes machines daemons", href: paths.runtimes, icon: TerminalIcon },
+  { key: "general", label: t("settingsGeneral"), keywords: `general workspace name 工作区 ${settingsKeywords}`, href: paths.settingsGeneral, icon: SlidersIcon },
+  { key: "labels", label: t("labels"), keywords: `labels tags ${settingsKeywords}`, href: paths.settingsLabels, icon: TagIcon },
+  { key: "profile", label: t("settingsProfile"), keywords: `profile account name 姓名 ${settingsKeywords}`, href: paths.settingsProfile, icon: UserIcon },
   { key: "usage", label: t("usage"), keywords: `usage analytics cost ${settingsKeywords}`, href: paths.settingsUsage, icon: BarChartIcon },
   { key: "appearance", label: t("appearance"), keywords: `appearance theme ${settingsKeywords}`, href: paths.settingsAppearance, icon: PaletteIcon },
   { key: "statuses", label: t("statuses"), keywords: `statuses ${settingsKeywords}`, href: paths.settingsStatuses, icon: StatusListIcon },

@@ -56,6 +56,9 @@ import {
   StatusSchema, StatusListSchema, type Status, type CreateStatusInput, type UpdateStatusInput, type ReorderStatusesInput,
 } from "../statuses/schema";
 import {
+  LabelSchema, LabelListSchema, labelBody, type CreateLabelInput, type Label, type LabelList, type UpdateLabelInput,
+} from "../labels/schema";
+import {
   WorkflowSchema, WorkflowListSchema, workflowBody, type Workflow, type CreateWorkflowInput, type UpdateWorkflowInput,
 } from "../workflows/schema";
 import {
@@ -102,6 +105,10 @@ export interface CreateWorkspaceInput {
   issuePrefix?: string;
 }
 
+export interface UpdateWorkspaceInput {
+  name: string;
+}
+
 export interface CreateTokenInput {
   name: string;
   expiresInDays: 30 | 90 | 365 | null;
@@ -115,6 +122,7 @@ export interface ApiClient {
   getMe(): Promise<Me>;
   updateName(name: string): Promise<{ user: User }>;
   createWorkspace(input: CreateWorkspaceInput): Promise<Workspace>;
+  updateWorkspace(input: UpdateWorkspaceInput): Promise<Workspace>;
   listTokens(): Promise<{ tokens: AccessToken[] }>;
   createToken(input: CreateTokenInput): Promise<CreatedAccessToken>;
   revokeToken(id: string): Promise<void>;
@@ -124,6 +132,10 @@ export interface ApiClient {
   updateStatus(key: string, input: UpdateStatusInput): Promise<Status>;
   reorderStatuses(input: ReorderStatusesInput): Promise<void>;
   archiveStatus(key: string): Promise<void>;
+  listLabels(): Promise<LabelList>;
+  createLabel(input: CreateLabelInput): Promise<Label>;
+  updateLabel(id: string, input: UpdateLabelInput): Promise<Label>;
+  deleteLabel(id: string): Promise<void>;
   listWorkflows(): Promise<{ workflows: Workflow[] }>;
   getWorkflow(id: string): Promise<Workflow>;
   createWorkflow(input: CreateWorkflowInput): Promise<Workflow>;
@@ -281,6 +293,7 @@ type RequestInput = RunReadOptions & { method?: string } & (
 );
 
 const statusPath = (key: string) => `/api/statuses/${encodeURIComponent(key)}`;
+const labelPath = (id: string) => `/api/labels/${encodeURIComponent(id)}`;
 const workflowPath = (id: string) => `/api/workflows/${encodeURIComponent(id)}`;
 const projectPath = (id: string) => `/api/projects/${encodeURIComponent(id)}`;
 const resourcesPath = (id: string) => `${projectPath(id)}/resources`;
@@ -441,6 +454,9 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
         (data) => WorkspaceSchema.parse(data),
       );
     },
+    updateWorkspace({ name }) {
+      return request("/api/workspace", { method: "PATCH", body: { name } }, (data) => WorkspaceSchema.parse(data));
+    },
     listTokens() {
       return request(
         "/api/tokens",
@@ -478,6 +494,18 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
     },
     archiveStatus(key) {
       return request(() => statusPath(key), { method: "DELETE" });
+    },
+    listLabels() {
+      return request("/api/labels", {}, (data) => LabelListSchema.parse(data));
+    },
+    createLabel(input) {
+      return request("/api/labels", { method: "POST", body: labelBody(input) }, (data) => LabelSchema.parse(data));
+    },
+    updateLabel(id, input) {
+      return request(() => labelPath(id), { method: "PATCH", body: labelBody(input) }, (data) => LabelSchema.parse(data));
+    },
+    deleteLabel(id) {
+      return request(() => labelPath(id), { method: "DELETE" });
     },
     listWorkflows() {
       return request("/api/workflows", {}, (data) => WorkflowListSchema.parse(data));

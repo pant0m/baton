@@ -5,6 +5,7 @@ export * from "./platform/index";
 export * from "./workspace/index";
 export * from "./members/index";
 export * from "./statuses/index";
+export * from "./labels/index";
 export * from "./workflows/index";
 export * from "./projects/index";
 export * from "./issues/index";

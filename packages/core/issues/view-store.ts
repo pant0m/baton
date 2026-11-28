@@ -4,7 +4,7 @@ import type { StorageAdapter } from "../platform/storage";
 import type { IssueListFilters } from "./schema";
 
 export type IssueView = "board" | "list";
-export type IssueViewFilters = Pick<IssueListFilters, "projectId" | "assignee" | "priority" | "q"> & {
+export type IssueViewFilters = Pick<IssueListFilters, "projectId" | "assignee" | "priority" | "labelId" | "q"> & {
   statusKey?: readonly string[];
 };
 

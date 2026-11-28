@@ -3,6 +3,7 @@ import { Avatar, Badge, Button, Menu, type BadgeTone } from "@baton/ui";
 import { useSortable } from "@dnd-kit/sortable";
 import { type ReactNode } from "react";
 import { format, t } from "../i18n";
+import { LabelChips } from "../labels/label-chip";
 import { useWorkspace } from "../layout/workspace-guard";
 import { NavigationLink } from "../platform/navigation";
 import { actorLabel } from "./issue-display";
@@ -23,7 +24,7 @@ type CardProps = {
   onMove: (target: MoveTarget) => void;
 };
 
-const priorityTones: Record<Issue["priority"], BadgeTone> = {
+export const priorityTones: Record<Issue["priority"], BadgeTone> = {
   urgent: "danger", high: "warning", medium: "info", low: "neutral", none: "neutral", unknown: "neutral",
 };
 
@@ -59,6 +60,7 @@ function CardContent({ issue, members, membersTruncated, agents, statuses, statu
     aria-label={format(t("issueSubtaskProgress"), { done: issue.subIssueDoneCount, total: issue.subIssueCount })}>
     {issue.subIssueDoneCount}/{issue.subIssueCount}
   </span>;
+  const labels = issue.labels.length > 0 && <LabelChips labels={issue.labels} className={row ? "shrink-0 flex-nowrap" : ""} />;
   const person = assignee && assigneeName && <span className="inline-flex min-w-0 items-center gap-1.5 text-caption text-muted">
     {assigneeName !== t("issueMemberUnavailable") && <Avatar name={assigneeName} size="xs"
       kind={assignee.type === "agent" ? "agent" : assignee.type === "squad" ? "squad" : "member"} />}
@@ -80,6 +82,7 @@ function CardContent({ issue, members, membersTruncated, agents, statuses, statu
     {identifier}
     {title}
     <div className="flex shrink-0 items-center gap-2.5">
+      {labels}
       {progress}
       {priority}
       {person}
@@ -93,6 +96,7 @@ function CardContent({ issue, members, membersTruncated, agents, statuses, statu
       <div className="-me-1 -mt-0.5 flex shrink-0 items-center">{menu}{handle}</div>
     </div>
     {title}
+    {labels}
     <div className="mt-1 flex min-w-0 flex-wrap items-center justify-between gap-2">
       <div className="flex min-w-0 flex-wrap items-center gap-1.5">{priority}{progress}</div>
       {person}

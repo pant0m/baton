@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { AttachmentSchema } from "../attachments/schema";
+import { LabelSummarySchema } from "../labels/schema";
 import { actorSchema, date, prioritySchema, timestamp, type ActorInput, type Priority } from "../api/work-fields";
 
 const issueFields = z.object({
@@ -22,6 +23,7 @@ const issueFields = z.object({
   updated_at: timestamp,
   sub_issue_count: z.number().int(),
   sub_issue_done_count: z.number().int(),
+  labels: z.array(LabelSummarySchema).default([]),
 });
 
 function mapIssue<T extends z.infer<typeof issueFields>>({
@@ -55,6 +57,7 @@ type IssueFields = {
   parentId?: string | null;
   startDate?: string | null;
   dueDate?: string | null;
+  labelIds?: readonly string[];
 };
 export type CreateIssueInput = IssueFields & { title: string; description?: string };
 export type UpdateIssueInput = IssueFields & (
@@ -72,6 +75,8 @@ export type IssueListFilters = {
   statusKey?: string | readonly string[];
   assignee?: "none" | `member:${string}` | `agent:${string}` | `squad:${string}`;
   priority?: Exclude<Priority, "unknown">;
+  labelId?: string;
+  creator?: `member:${string}` | `agent:${string}`;
   parentId?: string;
   q?: string;
   limit?: number;
@@ -86,13 +91,15 @@ export function issueBody(input: CreateIssueInput | UpdateIssueInput) {
   return {
     title: input.title, description: input.description, status_key: input.statusKey, priority: input.priority,
     assignee: input.assignee, project_id: input.projectId, parent_id: input.parentId,
-    start_date: input.startDate, due_date: input.dueDate,
+    start_date: input.startDate, due_date: input.dueDate, label_ids: input.labelIds,
   };
 }
 
-export function normalizeIssueFilters({ statusKey, sort, limit, projectId, assignee, priority, parentId, q, order }: IssueListFilters) {
+export function normalizeIssueFilters({
+  statusKey, sort, limit, projectId, assignee, priority, labelId, creator, parentId, q, order,
+}: IssueListFilters) {
   const filters = {
-    projectId, assignee, priority, parentId, q, order,
+    projectId, assignee, priority, labelId, creator, parentId, q, order,
     statusKey: [...new Set(typeof statusKey === "string" ? [statusKey] : statusKey)].sort(),
     sort: sort === "position" ? undefined : sort,
     limit: limit === 50 ? undefined : limit,
@@ -110,6 +117,8 @@ export function issueListPath({ cursor, ...input }: ListIssuesInput) {
   for (const key of filters.statusKey) query.append("status_key", key);
   if (filters.assignee !== undefined) query.set("assignee", filters.assignee);
   if (filters.priority !== undefined) query.set("priority", filters.priority);
+  if (filters.labelId !== undefined) query.set("label_id", filters.labelId);
+  if (filters.creator !== undefined) query.set("creator", filters.creator);
   if (filters.parentId !== undefined) query.set("parent_id", filters.parentId);
   if (filters.q !== undefined) query.set("q", filters.q);
   if (filters.sort !== undefined) query.set("sort", filters.sort);

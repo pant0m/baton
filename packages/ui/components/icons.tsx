@@ -174,3 +174,27 @@ export function PaletteIcon() {
     <path d="M12 3.5v17a8.5 8.5 0 0 0 0-17Z" fill="currentColor" stroke="none" />
   </Icon>;
 }
+
+export function TagIcon() {
+  return <Icon><path d="M3.5 12.1V4.75c0-.69.56-1.25 1.25-1.25h7.35c.33 0 .65.13.88.37l7.4 7.4a1.25 1.25 0 0 1 0 1.77l-7.35 7.35a1.25 1.25 0 0 1-1.77 0l-7.4-7.4a1.25 1.25 0 0 1-.36-.89Z" />
+    <circle cx="8.25" cy="8.25" r="1.5" />
+  </Icon>;
+}
+
+export function UserIcon() {
+  return <Icon><circle cx="12" cy="8" r="4" />
+    <path d="M4.5 20.5c.9-3.6 3.9-5.75 7.5-5.75s6.6 2.15 7.5 5.75" />
+  </Icon>;
+}
+
+export function SlidersIcon() {
+  return <Icon><path d="M4 6h9m4 0h3M4 12h3m4 0h9M4 18h11m4 0h1" />
+    <circle cx="15" cy="6" r="2" /><circle cx="9" cy="12" r="2" /><circle cx="17" cy="18" r="2" />
+  </Icon>;
+}
+
+export function InboxIcon() {
+  return <Icon><path d="M3.5 13.5 6 5.25A1.25 1.25 0 0 1 7.2 4.5h9.6c.55 0 1.03.36 1.2.88l2.5 8.12" />
+    <path d="M3.5 13.5v5a1.5 1.5 0 0 0 1.5 1.5h14a1.5 1.5 0 0 0 1.5-1.5v-5h-5l-1.5 2.5h-4L8.5 13.5h-5Z" />
+  </Icon>;
+}

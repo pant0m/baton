@@ -14,6 +14,9 @@ export { RealtimeProvider, type RealtimeProviderProps } from "./platform/realtim
 export * from "./projects/project-page";
 export * from "./projects/projects-page";
 export * from "./settings/appearance-page";
+export { GeneralSettingsPage } from "./settings/general-settings-page";
+export { ProfileSettingsPage } from "./settings/profile-settings-page";
+export { LabelsSettingsPage } from "./labels/labels-settings-page";
 export * from "./settings/settings-shell";
 export * from "./settings/tokens-page";
 export * from "./settings/statuses-page";
@@ -24,6 +27,7 @@ export * from "./status-label";
 export { IssueBoard, IssuesPage } from "./issues/issues-page";
 export { IssueViewProvider } from "./issues/issue-view-provider";
 export { IssuePage } from "./issues/issue-page";
+export { MyIssuesPage } from "./issues/my-issues-page";
 export { AgentsPage } from "./agents/agents-page";
 export { AgentDetailPage } from "./agents/agent-detail-page";
 export { RuntimesPage } from "./runtimes/runtimes-page";

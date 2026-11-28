@@ -1,20 +1,25 @@
 "use client";
 
 import { matchesSection, paths } from "@baton/core";
-import { BarChartIcon, ConnectorIcon, FlowchartIcon, KeyIcon, NavTabs, PaletteIcon, StatusListIcon } from "@baton/ui";
+import {
+  BarChartIcon, ConnectorIcon, FlowchartIcon, KeyIcon, NavTabs, PaletteIcon, SlidersIcon, StatusListIcon, TagIcon, UserIcon,
+} from "@baton/ui";
 import type { ReactNode } from "react";
 import { t } from "../i18n";
 import { useWorkspace } from "../layout/workspace-guard";
 import { NavigationLink, useNavigation } from "../platform/navigation";
 
 const workspaceGroup = [
+  { key: "general", href: paths.settingsGeneral, label: "settingsGeneral", icon: SlidersIcon },
   { key: "statuses", href: paths.settingsStatuses, label: "statuses", icon: StatusListIcon },
+  { key: "labels", href: paths.settingsLabels, label: "labels", icon: TagIcon },
   { key: "workflows", href: paths.settingsWorkflows, label: "workflows", icon: FlowchartIcon },
   { key: "mcpSettings", href: paths.mcpSettings, label: "mcpSettings", icon: ConnectorIcon },
   { key: "usage", href: paths.settingsUsage, label: "usage", icon: BarChartIcon },
 ] as const;
 
 const personalGroup = [
+  { key: "profile", href: paths.settingsProfile, label: "settingsProfile", icon: UserIcon },
   { key: "tokens", href: paths.settingsTokens, label: "tokens", icon: KeyIcon },
   { key: "appearance", href: paths.settingsAppearance, label: "appearance", icon: PaletteIcon },
 ] as const;

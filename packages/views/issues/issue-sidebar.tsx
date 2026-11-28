@@ -8,6 +8,9 @@ import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { ActorOptions, actorOption, isSquadSelectable, selectableActor, useWorkspaceSquads } from "../agents/actor-options";
 import { errorMessage } from "../error-message";
 import { t } from "../i18n";
+import { LabelChips } from "../labels/label-chip";
+import { LabelPicker } from "../labels/label-picker";
+import { useWorkspaceLabels } from "../labels/use-labels";
 import { useWorkspace } from "../layout/workspace-guard";
 import { useApi } from "../platform/api-context";
 import { projectPriorities, projectPriorityLabel } from "../projects/project-display";
@@ -166,6 +169,32 @@ function ParentField({ issue, save }: { issue: IssueDetail; save: Save }) {
   </form>;
 }
 
+function LabelsField({ issue, save }: { issue: IssueDetail; save: Save }) {
+  const heading = useId();
+  const query = useWorkspaceLabels();
+  const field = useFieldSave();
+  const [selected, setSelected] = useState<readonly string[]>();
+  const current = selected ?? issue.labels.map(label => label.id);
+  const workspaceLabels = query.data?.labels;
+  // Keep labels the workspace list no longer has visible until the server drops them.
+  const orphaned = issue.labels.filter(label => workspaceLabels && !workspaceLabels.some(item => item.id === label.id));
+  return <div role="group" aria-labelledby={heading} className="grid gap-1.5">
+    <span id={heading} className="font-medium">{t("labels")}</span>
+    {workspaceLabels?.length
+      ? <LabelPicker label={t("labelPicker")} labels={[...workspaceLabels, ...orphaned]} selected={current} disabled={field.pending}
+        onToggle={id => {
+          const next = current.includes(id) ? current.filter(item => item !== id) : [...current, id];
+          setSelected(next);
+          void field.run(() => save({ labelIds: next })).finally(() => setSelected(undefined));
+        }} />
+      : issue.labels.length
+        ? <LabelChips labels={issue.labels} max={issue.labels.length} size="sm" />
+        : <p className="text-caption text-muted">{t(query.isError ? "labelsUnavailable" : query.isPending ? "loading" : "labelsNoneDefined")}</p>}
+    {field.pending && <p role="status" className="text-caption text-muted">{t("saving")}</p>}
+    {field.error && <p role="alert" className="text-caption text-error">{field.error}</p>}
+  </div>;
+}
+
 type DateName = "start" | "due";
 
 class DateOrderError extends Error {}
@@ -295,6 +324,7 @@ export function IssueSidebar({ issue, statuses, members, agents, squads: squadsP
         <option value={issue.projectId} disabled>{t("issueUnknownProject")}</option>}
       {projects.map(project => <option key={project.id} value={project.id}>{project.name}</option>)}
     </SelectField>
+    <LabelsField issue={issue} save={save} />
     <ParentField issue={issue} save={save} />
     <DateField name="start" issue={issue} save={save} />
     <DateField name="due" issue={issue} save={save} />

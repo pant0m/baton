@@ -80,23 +80,24 @@ test("arrow keys wrap across groups and Enter opens the active page", async () =
   const dialog = await openWithShortcut();
   const input = search("settings");
   expect(optionNames(dialog)).toEqual([
+    t("settingsGeneral"), t("labels"), t("settingsProfile"),
     t("usage"), t("appearance"), t("statuses"), t("workflows"), t("mcpSettings"), t("tokens"),
   ]);
   const selected = () => within(dialog).getAllByRole("option").find(option => option.getAttribute("aria-selected") === "true");
-  expect(selected()?.textContent).toBe(t("usage"));
+  expect(selected()?.textContent).toBe(t("settingsGeneral"));
   expect(input.getAttribute("aria-activedescendant")).toBe(selected()?.id);
 
   fireEvent.keyDown(input, { key: "ArrowUp" });
   expect(selected()?.textContent).toBe(t("tokens"));
   fireEvent.keyDown(input, { key: "ArrowDown" });
   fireEvent.keyDown(input, { key: "ArrowDown" });
-  expect(selected()?.textContent).toBe(t("appearance"));
+  expect(selected()?.textContent).toBe(t("labels"));
   expect(input.getAttribute("aria-activedescendant")).toBe(selected()?.id);
 
   fireEvent.keyDown(input, { key: "Enter", keyCode: 229 });
   expect(navigation.push).not.toHaveBeenCalled();
   fireEvent.keyDown(input, { key: "Enter" });
-  expect(navigation.push).toHaveBeenCalledExactlyOnceWith(paths.settingsAppearance(workspace.slug));
+  expect(navigation.push).toHaveBeenCalledExactlyOnceWith(paths.settingsLabels(workspace.slug));
   expect(screen.queryByRole("dialog")).toBeNull();
 });
 
