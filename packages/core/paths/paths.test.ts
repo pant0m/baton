@@ -25,6 +25,7 @@ test("paths match the web routes", () => {
   expect(paths.project("acme", "id / x")).toBe("/acme/projects/id%20%2F%20x");
   expect(paths.settings("acme")).toBe("/acme/settings");
   expect(paths.settingsTokens("acme")).toBe("/acme/settings/tokens");
+  expect(paths.settingsAppearance("acme")).toBe("/acme/settings/appearance");
   expect(paths.settingsStatuses("acme")).toBe("/acme/settings/statuses");
   expect(paths.settingsUsage("acme")).toBe("/acme/settings/usage");
   expect(paths.settingsWorkflows("acme")).toBe("/acme/settings/workflows");

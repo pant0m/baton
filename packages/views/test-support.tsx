@@ -1,5 +1,5 @@
 import {
-  createApiClient, createLastWorkspaceStore, createMemoryStorage, createSidebarStore,
+  createApiClient, createLastWorkspaceStore, createMemoryStorage, createSidebarStore, createThemeStore,
   type ApiClient, type Me, type StorageAdapter,
 } from "@baton/core";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -11,6 +11,7 @@ import { SidebarProvider } from "./layout/sidebar-provider";
 import { ApiProvider } from "./platform/api-context";
 import { NavigationProvider, type NavigationAdapter } from "./platform/navigation";
 import { LastWorkspaceProvider } from "./platform/last-workspace";
+import { ThemeProvider } from "./platform/theme-provider";
 
 afterEach(cleanup);
 
@@ -38,6 +39,7 @@ export function setup(children: ReactNode, options: {
   staleTime?: number;
   chatDraftStorage?: StorageAdapter;
   sidebarStorage?: StorageAdapter;
+  themeStorage?: StorageAdapter;
 } = {}) {
   const api = {
     ...createApiClient({
@@ -66,6 +68,8 @@ export function setup(children: ReactNode, options: {
   const store = createLastWorkspaceStore(createMemoryStorage());
   const chatDraftStorage = options.chatDraftStorage ?? createMemoryStorage();
   const sidebar = createSidebarStore(options.sidebarStorage ?? createMemoryStorage());
+  const themeStorage = options.themeStorage ?? createMemoryStorage();
+  const theme = createThemeStore(themeStorage);
   if (options.lastSlug) store.getState().setSlug(options.lastSlug);
   const result = render(
     <QueryClientProvider client={client}>
@@ -73,14 +77,16 @@ export function setup(children: ReactNode, options: {
         <NavigationProvider navigation={navigation}>
           <LastWorkspaceProvider store={store}>
             <ChatDraftProvider storage={chatDraftStorage}>
-              <SidebarProvider store={sidebar}>{children}</SidebarProvider>
+              <ThemeProvider store={theme}>
+                <SidebarProvider store={sidebar}>{children}</SidebarProvider>
+              </ThemeProvider>
             </ChatDraftProvider>
           </LastWorkspaceProvider>
         </NavigationProvider>
       </ApiProvider>
     </QueryClientProvider>,
   );
-  return { ...result, api, navigation, store, client, chatDraftStorage };
+  return { ...result, api, navigation, store, client, chatDraftStorage, theme, themeStorage };
 }
 
 export function fill(label: string, value: string) {

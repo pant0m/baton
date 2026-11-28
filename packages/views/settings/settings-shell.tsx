@@ -1,7 +1,7 @@
 "use client";
 
 import { matchesSection, paths } from "@baton/core";
-import { BarChartIcon, ConnectorIcon, FlowchartIcon, KeyIcon, NavTabs, StatusListIcon } from "@baton/ui";
+import { BarChartIcon, ConnectorIcon, FlowchartIcon, KeyIcon, NavTabs, PaletteIcon, StatusListIcon } from "@baton/ui";
 import type { ReactNode } from "react";
 import { t } from "../i18n";
 import { useWorkspace } from "../layout/workspace-guard";
@@ -16,6 +16,7 @@ const workspaceGroup = [
 
 const personalGroup = [
   { key: "tokens", href: paths.settingsTokens, label: "tokens", icon: KeyIcon },
+  { key: "appearance", href: paths.settingsAppearance, label: "appearance", icon: PaletteIcon },
 ] as const;
 
 const allSettingsItems = [...workspaceGroup, ...personalGroup] as const;

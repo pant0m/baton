@@ -148,3 +148,29 @@ export function SearchIcon() {
     <path d="m20 20-3.5-3.5" />
   </Icon>;
 }
+
+export function PlusIcon() {
+  return <Icon><path d="M12 5v14M5 12h14" /></Icon>;
+}
+
+export function SunIcon() {
+  return <Icon><circle cx="12" cy="12" r="3.75" />
+    <path d="M12 2.75v2m0 14.5v2M2.75 12h2m14.5 0h2M5.46 5.46l1.41 1.41m10.26 10.26 1.41 1.41M5.46 18.54l1.41-1.41M17.13 6.87l1.41-1.41" />
+  </Icon>;
+}
+
+export function MoonIcon() {
+  return <Icon><path d="M19.5 14.6A7.75 7.75 0 0 1 9.4 4.5a7.75 7.75 0 1 0 10.1 10.1Z" /></Icon>;
+}
+
+export function MonitorIcon() {
+  return <Icon><rect x="3" y="4" width="18" height="12.5" rx="2" />
+    <path d="M9 20.5h6m-3-4v4" />
+  </Icon>;
+}
+
+export function PaletteIcon() {
+  return <Icon><circle cx="12" cy="12" r="8.5" />
+    <path d="M12 3.5v17a8.5 8.5 0 0 0 0-17Z" fill="currentColor" stroke="none" />
+  </Icon>;
+}

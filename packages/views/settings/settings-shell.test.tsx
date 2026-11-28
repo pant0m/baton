@@ -22,5 +22,6 @@ test("SettingsShell renders workspace and personal settings navigation and highl
     expect(within(nav).getByRole("link", { name: t("mcpSettings") }).getAttribute("href")).toBe("/acme-inc/settings/mcp");
     expect(within(nav).getByRole("link", { name: t("usage") }).getAttribute("href")).toBe("/acme-inc/settings/usage");
     expect(within(nav).getByRole("link", { name: t("tokens") }).getAttribute("href")).toBe("/acme-inc/settings/tokens");
+    expect(within(nav).getByRole("link", { name: t("appearance") }).getAttribute("href")).toBe("/acme-inc/settings/appearance");
   }
 });

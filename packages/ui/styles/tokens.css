@@ -32,3 +32,83 @@
   --text-heading: 1.0625rem;
   --text-title: 1.375rem;
 }
+
+/*
+ * Dark appearance. An explicit data-theme attribute always wins; without one,
+ * the operating system preference decides, so "system" needs no script.
+ */
+:root[data-theme="light"] {
+  color-scheme: light;
+}
+
+:root[data-theme="dark"] {
+  --color-canvas: #09090b;
+  --color-surface: #111113;
+  --color-surface-subtle: #1c1c1f;
+  --color-chrome: #0d0d10;
+  --color-ink: #f4f4f5;
+  --color-muted: #a1a1aa;
+  --color-divider: #27272a;
+  --color-border-strong: #3f3f46;
+  --color-control: #3f3f46;
+  --color-action: #f4f4f5;
+  --color-action-hover: #e4e4e7;
+  --color-on-action: #09090b;
+  --color-info-surface: rgb(99 102 241 / 0.16);
+  --color-info-ink: #a5b4fc;
+  --color-success-surface: rgb(16 185 129 / 0.16);
+  --color-success-ink: #6ee7b7;
+  --color-warning-surface: rgb(245 158 11 / 0.16);
+  --color-warning-ink: #fcd34d;
+  --color-danger-surface: rgb(239 68 68 / 0.16);
+  --color-danger-ink: #fca5a5;
+  --color-error: #f87171;
+  --color-online: #34d399;
+  --color-scrim: rgb(0 0 0 / 0.65);
+  --shadow-card: 0 1px 2px rgb(0 0 0 / 0.35), 0 0 0 1px rgb(255 255 255 / 0.04);
+  --shadow-popover: 0 16px 40px -8px rgb(0 0 0 / 0.65), 0 4px 12px -4px rgb(0 0 0 / 0.45);
+  color-scheme: dark;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --color-canvas: #09090b;
+    --color-surface: #111113;
+    --color-surface-subtle: #1c1c1f;
+    --color-chrome: #0d0d10;
+    --color-ink: #f4f4f5;
+    --color-muted: #a1a1aa;
+    --color-divider: #27272a;
+    --color-border-strong: #3f3f46;
+    --color-control: #3f3f46;
+    --color-action: #f4f4f5;
+    --color-action-hover: #e4e4e7;
+    --color-on-action: #09090b;
+    --color-info-surface: rgb(99 102 241 / 0.16);
+    --color-info-ink: #a5b4fc;
+    --color-success-surface: rgb(16 185 129 / 0.16);
+    --color-success-ink: #6ee7b7;
+    --color-warning-surface: rgb(245 158 11 / 0.16);
+    --color-warning-ink: #fcd34d;
+    --color-danger-surface: rgb(239 68 68 / 0.16);
+    --color-danger-ink: #fca5a5;
+    --color-error: #f87171;
+    --color-online: #34d399;
+    --color-scrim: rgb(0 0 0 / 0.65);
+    --shadow-card: 0 1px 2px rgb(0 0 0 / 0.35), 0 0 0 1px rgb(255 255 255 / 0.04);
+    --shadow-popover: 0 16px 40px -8px rgb(0 0 0 / 0.65), 0 4px 12px -4px rgb(0 0 0 / 0.45);
+    color-scheme: dark;
+  }
+}
+
+/* `dark:` utilities follow the same resolution as the tokens above. */
+@custom-variant dark {
+  &:where([data-theme="dark"], [data-theme="dark"] *) {
+    @slot;
+  }
+  @media (prefers-color-scheme: dark) {
+    &:where(:root:not([data-theme="light"]), :root:not([data-theme="light"]) *) {
+      @slot;
+    }
+  }
+}

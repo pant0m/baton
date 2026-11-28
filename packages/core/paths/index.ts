@@ -27,6 +27,7 @@ export const paths = {
   run: (slug: string, id: string) => `/${slug}/runs/${encodeURIComponent(id)}`,
   settings: (slug: string) => `/${slug}/settings`,
   settingsTokens: (slug: string) => `/${slug}/settings/tokens`,
+  settingsAppearance: (slug: string) => `/${slug}/settings/appearance`,
   settingsStatuses: (slug: string) => `/${slug}/settings/statuses`,
   settingsUsage: (slug: string) => `/${slug}/settings/usage`,
   settingsWorkflows: (slug: string) => `/${slug}/settings/workflows`,

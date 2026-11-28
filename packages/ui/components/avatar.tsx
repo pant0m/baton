@@ -3,13 +3,14 @@ import type { ReactNode } from "react";
 export type AvatarKind = "agent" | "member" | "squad";
 export type AvatarSize = "xs" | "sm" | "md" | "lg";
 
+// Each tint pairs a pale light-mode chip with a deep, low-glare dark-mode chip of the same hue.
 const palettes = [
-  "bg-[#e6f3f2] text-[#115051] ring-[#cde5e4]",
-  "bg-[#e8eff7] text-[#1d466d] ring-[#d0e0f0]",
-  "bg-[#eef2e8] text-[#355622] ring-[#dae5cd]",
-  "bg-[#f5eee4] text-[#6d4517] ring-[#e8dac5]",
-  "bg-[#f1ebf5] text-[#4f326b] ring-[#dfd3ea]",
-  "bg-[#f6eaec] text-[#782c39] ring-[#ead2d7]",
+  "bg-[#e6f3f2] text-[#115051] ring-[#cde5e4] dark:bg-[#132826] dark:text-[#9fd8d4] dark:ring-[#1f3d3b]",
+  "bg-[#e8eff7] text-[#1d466d] ring-[#d0e0f0] dark:bg-[#15212f] dark:text-[#a9c6e6] dark:ring-[#223246]",
+  "bg-[#eef2e8] text-[#355622] ring-[#dae5cd] dark:bg-[#1b2616] dark:text-[#b6d29f] dark:ring-[#2a3a22]",
+  "bg-[#f5eee4] text-[#6d4517] ring-[#e8dac5] dark:bg-[#2a2016] dark:text-[#e3c39a] dark:ring-[#3d2f20]",
+  "bg-[#f1ebf5] text-[#4f326b] ring-[#dfd3ea] dark:bg-[#231b2c] dark:text-[#cdb5e3] dark:ring-[#342842]",
+  "bg-[#f6eaec] text-[#782c39] ring-[#ead2d7] dark:bg-[#2b1a1e] dark:text-[#e8b0ba] dark:ring-[#40262c]",
 ] as const;
 
 const sizeClasses: Record<AvatarSize, string> = {

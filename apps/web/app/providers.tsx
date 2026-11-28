@@ -1,9 +1,12 @@
 "use client";
 
 import {
-  createApiClient, createLastWorkspaceStore, createSidebarStore, getCurrentWorkspaceId, shouldRetryRequest,
+  createApiClient, createLastWorkspaceStore, createSidebarStore, createThemeStore, getCurrentWorkspaceId,
+  shouldRetryRequest,
 } from "@baton/core";
-import { ApiProvider, ChatDraftProvider, IssueViewProvider, LastWorkspaceProvider, SidebarProvider } from "@baton/views";
+import {
+  ApiProvider, ChatDraftProvider, IssueViewProvider, LastWorkspaceProvider, SidebarProvider, ThemeProvider,
+} from "@baton/views";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
 import { getCsrfToken } from "../platform/cookies";
@@ -22,6 +25,7 @@ export function Providers({ children }: { children: ReactNode }) {
   const [chatDraftStorage] = useState(createDurableBrowserStorage);
   const [workspaces] = useState(() => createLastWorkspaceStore(storage));
   const [sidebar] = useState(() => createSidebarStore(storage));
+  const [theme] = useState(() => createThemeStore(storage));
 
   return (
     <QueryClientProvider client={client}>
@@ -29,9 +33,11 @@ export function Providers({ children }: { children: ReactNode }) {
         <LastWorkspaceProvider store={workspaces}>
           <IssueViewProvider storage={storage}>
             <ChatDraftProvider storage={chatDraftStorage}>
-              <SidebarProvider store={sidebar}>
-                <WebNavigation>{children}</WebNavigation>
-              </SidebarProvider>
+              <ThemeProvider store={theme}>
+                <SidebarProvider store={sidebar}>
+                  <WebNavigation>{children}</WebNavigation>
+                </SidebarProvider>
+              </ThemeProvider>
             </ChatDraftProvider>
           </IssueViewProvider>
         </LastWorkspaceProvider>
