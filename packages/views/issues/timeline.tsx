@@ -1,6 +1,6 @@
 import {
   activeIssueRunsQueryOptions, activitiesQueryOptions, commentsQueryOptions, issueQueryOptions, issueRunsInfiniteQueryOptions,
-  type Activity, type Agent, type Actor, type Member, type ProjectListItem, type Run, type Status,
+  type Activity, type Agent, type Actor, type IssueDetail, type Member, type ProjectListItem, type Run, type Status,
 } from "@baton/core";
 import { Avatar, Button } from "@baton/ui";
 import { useInfiniteQuery, useQueries, useQuery } from "@tanstack/react-query";
@@ -10,7 +10,7 @@ import { format, t, tCollab } from "../i18n";
 import { useWorkspace } from "../layout/workspace-guard";
 import { useApi } from "../platform/api-context";
 import { projectPriorityLabel } from "../projects/project-display";
-import { isActiveRun, runFailureKind, runFailureMessage, RunLogsLink, RunStatusBadge, RunStopButton, runTriggerLabel } from "../runs/run-display";
+import { isActiveRun, runFailureKind, runFailureMessage, RunLogsLink, RunStatusBadge, RunStopButton, runTriggerLabel, RunWaitReasonText } from "../runs/run-display";
 import { LoadFeedback } from "../settings/settings-controls";
 import { statusLabel } from "../status-label";
 import { buildTimeline } from "./build-timeline";
@@ -104,13 +104,15 @@ function useIssueRunHistory(issueId: string) {
   for (const query of active) {
     for (const run of query.data ?? []) {
       const current = rows.get(run.id);
-      if (!current || Date.parse(run.updatedAt) > Date.parse(current.updatedAt)) rows.set(run.id, run);
+      if (!current || Date.parse(run.updatedAt) >= Date.parse(current.updatedAt)) rows.set(run.id, run);
     }
   }
   return { runs: [...rows.values()], history, active };
 }
 
-export function Timeline({ issueId, apiBase, ...names }: Names & { issueId: string; apiBase: string }) {
+export function Timeline({ issueId, apiBase, assignee, waitReason, ...names }: Names & {
+  issueId: string; apiBase: string; assignee: IssueDetail["assignee"]; waitReason?: IssueDetail["waitReason"];
+}) {
   const api = useApi();
   const { id, slug } = useWorkspace();
   const heading = useId();
@@ -123,6 +125,13 @@ export function Timeline({ issueId, apiBase, ...names }: Names & { issueId: stri
   const context = { issueId, apiBase, members: names.members, membersReady: names.membersReady,
     membersTruncated: names.membersTruncated, agents: names.agents };
   const queries = [comments, activities, history, ...active];
+  const hasExecutor = assignee?.type === "agent" || assignee?.type === "squad";
+  const current = [...active].reverse().find(query => query.data?.some(matchesAssignee))
+    ?.data?.find(matchesAssignee);
+
+  function matchesAssignee(run: Run) {
+    return assignee?.type === "agent" ? assignee.id === run.agentId : assignee?.type === "squad" && assignee.id === run.squadId;
+  }
   return <section ref={section} aria-labelledby={heading}
     className="grid min-w-0 self-start gap-4 border-t border-divider pt-5 @4xl:col-start-1 @4xl:row-start-2">
     <h2 id={heading} className="text-heading font-semibold tracking-tight">{t("issueActivityHeading")}</h2>
@@ -142,6 +151,7 @@ export function Timeline({ issueId, apiBase, ...names }: Names & { issueId: stri
             <div className="grid min-w-0 gap-2 rounded-panel border border-divider bg-surface p-3 shadow-(--shadow-card)">
               <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-caption">
                 <RunStatusBadge status={run.status} />
+                <RunWaitReasonText {...run} />
                 <span className="inline-flex min-w-0 items-center gap-1.5 self-center">
                   <Avatar name={runAgent} kind="agent" size="xs" />
                   <span className="font-medium wrap-anywhere">{runAgent}</span>
@@ -181,6 +191,15 @@ export function Timeline({ issueId, apiBase, ...names }: Names & { issueId: stri
       [@media(min-height:56rem)]:sticky [&_[role=listbox]]:top-auto [&_[role=listbox]]:bottom-full">
       <Button variant="ghost" className="justify-self-end [@media(max-height:55.99rem)]:hidden"
         onClick={() => section.current?.scrollIntoView({ block: "end" })}>{t("issueJumpToBottom")}</Button>
+      {hasExecutor && (current || waitReason || active.every(query => query.isSuccess)) &&
+        <div aria-live="polite" className="flex flex-wrap items-center gap-x-2 gap-y-1 text-caption">
+          <span className="font-medium">{t("issueCurrentRun")}</span>
+          {current ? <>
+            <RunStatusBadge status={current.status} />
+            <span className="text-muted wrap-anywhere">{agentName(current.agentId, names.agents)}</span>
+            <RunWaitReasonText {...current} />
+          </> : waitReason ? <RunWaitReasonText waitReason={waitReason} /> : <span className="text-muted">{t("issueNoCurrentRun")}</span>}
+        </div>}
       <NewComment {...context} />
     </div>
   </section>;

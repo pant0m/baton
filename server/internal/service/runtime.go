@@ -230,6 +230,17 @@ func (s *RuntimeService) Register(ctx context.Context, wsID, ownerUserID uuid.UU
 				replaced = append(replaced, runtime)
 			}
 		}
+		if len(replaced) != 0 {
+			runtimeIDs := make([]uuid.UUID, 0, len(replaced))
+			for _, row := range replaced {
+				runtimeIDs = append(runtimeIDs, row.ID)
+			}
+			if err := q.ClearSupersededDirectoryWaits(ctx, db.ClearSupersededDirectoryWaitsParams{
+				WorkspaceID: wsID, RuntimeIds: runtimeIDs, Generation: generation,
+			}); err != nil {
+				return fmt.Errorf("clear superseded directory waits: %w", err)
+			}
+		}
 		return nil
 	})
 	if err != nil {

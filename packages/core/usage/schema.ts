@@ -163,3 +163,37 @@ export type UsageSummary = z.infer<typeof UsageSummarySchema>;
 export type UsageBudgetPeriod = z.infer<typeof UsageBudgetPeriodSchema>;
 export type UsageBudgetCurrent = z.infer<typeof UsageBudgetCurrentSchema>;
 export type UsageBudget = z.infer<typeof UsageBudgetSchema>;
+
+const issueUsageFields = z.object({
+  run_count: count,
+  retry_count: count,
+  input_tokens: count,
+  output_tokens: count,
+  cache_read_tokens: count,
+  cache_write_tokens: count,
+  total_tokens: count,
+  cost_usd: cost,
+  cost_missing_runs: count,
+});
+
+function mapIssueUsage(row: z.infer<typeof issueUsageFields>) {
+  return {
+    runCount: row.run_count,
+    retryCount: row.retry_count,
+    inputTokens: row.input_tokens,
+    outputTokens: row.output_tokens,
+    cacheReadTokens: row.cache_read_tokens,
+    cacheWriteTokens: row.cache_write_tokens,
+    totalTokens: row.total_tokens,
+    costUsd: row.cost_usd,
+    costMissingRuns: row.cost_missing_runs,
+  };
+}
+
+export const IssueUsageSchema = z.object({
+  totals: issueUsageFields.transform(mapIssueUsage),
+  by_agent: list(issueUsageFields.extend({ agent_id: z.string() })
+    .transform(({ agent_id, ...row }) => ({ agentId: agent_id, ...mapIssueUsage(row) }))),
+}).transform(({ totals, by_agent }) => ({ totals, byAgent: by_agent }));
+
+export type IssueUsage = z.infer<typeof IssueUsageSchema>;

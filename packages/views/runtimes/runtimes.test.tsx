@@ -265,8 +265,8 @@ test("the providers toggle is hidden when no runtime is online", async () => {
 });
 
 test("known CLI kinds map to product names and tints; unknown kinds pass through neutrally", () => {
-  expect(["pi", "claude", "codex", "another-adapter"].map(kind => [cliKindLabel(kind), cliKindTone(kind)])).toEqual([
-    ["Pi", "info"], ["Claude Code", "warning"], ["Codex", "success"], ["another-adapter", "neutral"],
+  expect(["pi", "claude", "codex", "grok", "another-adapter"].map(kind => [cliKindLabel(kind), cliKindTone(kind)])).toEqual([
+    ["Pi", "info"], ["Claude Code", "warning"], ["Codex", "success"], ["Grok", "neutral"], ["another-adapter", "neutral"],
   ]);
 });
 

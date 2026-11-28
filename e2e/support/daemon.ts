@@ -11,6 +11,7 @@ import { write } from "./work";
 const baton = fileURLToPath(new URL("../../server/bin/baton", import.meta.url));
 const fakePi = fileURLToPath(new URL("./fake-pi.mjs", import.meta.url));
 const fakeClaude = fileURLToPath(new URL("./fake-claude.mjs", import.meta.url));
+const fakeGrok = fileURLToPath(new URL("./fake-grok.mjs", import.meta.url));
 const fakeCodex = fileURLToPath(new URL("./fake-codex.mjs", import.meta.url));
 
 export type TestDaemon = {
@@ -87,13 +88,13 @@ async function launchDaemon<T>(page: Page, workspaceId: string, launch: Launch<T
   } finally {
     try {
       await stopProcessGroup(daemon?.pid, 6000);
-      // Pi runs in a separate process group, which can survive a forced daemon shutdown.
+      // A fake CLI in its own process group can survive a forced daemon shutdown.
       const entries = await readdir(markers).catch(error => {
         if (error.code !== "ENOENT") throw error;
         return [];
       });
       await Promise.all(entries.flatMap(entry => {
-        const pid = /^pi-([1-9]\d*)\.pid$/u.exec(entry)?.[1];
+        const pid = /^(?:pi|grok)-([1-9]\d*)\.pid$/u.exec(entry)?.[1];
         return pid ? [stopProcessGroup(Number(pid))] : [];
       }));
     } finally {
@@ -107,6 +108,14 @@ export async function withDaemon(page: Page, workspaceId: string, use: (daemon: 
   await launchDaemon(page, workspaceId, {
     machineName, piAuth, args: ["--pi-binary", fakePi, "--max-concurrency", "1"],
     ready: runtimes => runtimes[0]?.id,
+  }, (runtimeId, dirs) => use({ runtimeId, machineName, ...dirs }));
+}
+
+export async function withGrokDaemon(page: Page, workspaceId: string, use: (daemon: TestDaemon) => Promise<void>) {
+  const machineName = "Baton E2E Grok workstation";
+  await launchDaemon(page, workspaceId, {
+    machineName, args: ["--grok-binary", fakeGrok, "--clis", "grok"],
+    ready: runtimes => runtimes.find(runtime => runtime.cli_kind === "grok")?.id,
   }, (runtimeId, dirs) => use({ runtimeId, machineName, ...dirs }));
 }
 

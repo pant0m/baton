@@ -137,3 +137,23 @@ test("deleting a runtime refreshes runtimes and agents and drops the runtime's p
   expect(client.getQueryData(workKeys.runtimeModels(ws, "r"))).toBeUndefined();
   expect(client.getQueryData(workKeys.runtimeModels(ws, "kept"))).toBe("models");
 });
+
+test("issue usage and workload reads scope and validate their responses", async () => {
+  const issueTotals = { ...totals, retry_count: 3, cost_missing_runs: 2, cost_usd: 0 };
+  const fetch = vi.fn<typeof globalThis.fetch>()
+    .mockResolvedValueOnce(Response.json({ totals: issueTotals, by_agent: [{ ...issueTotals, agent_id: "agent-1" }] }))
+    .mockResolvedValueOnce(Response.json({ agents: [{ agent_id: "agent-1", online: true, queued: 1, running: 2 }] }))
+    .mockResolvedValueOnce(Response.json({ agents: [{ agent_id: "agent-1", online: true, queued: -1, running: 2 }] }));
+  const api = createApiClient({ baseUrl: "", fetch, getWorkspaceId: () => "active" });
+  await expect(api.getIssueUsage("BAT/12", { workspaceId: ws })).resolves.toMatchObject({
+    totals: { retryCount: 3, costMissingRuns: 2, costUsd: 0 },
+    byAgent: [{ agentId: "agent-1", totalTokens: 27700 }],
+  });
+  await expect(api.getAgentWorkload({ workspaceId: ws })).resolves.toEqual({
+    agents: [{ agentId: "agent-1", online: true, queued: 1, running: 2 }],
+  });
+  await expect(api.getAgentWorkload({ workspaceId: ws })).rejects.toMatchObject({ code: "invalid_response" });
+  expect(fetch.mock.calls.map(([url, init]) => [url, new Headers(init?.headers).get("X-Workspace-ID")])).toEqual([
+    ["/api/issues/BAT%2F12/usage", ws], ["/api/agents/workload", ws], ["/api/agents/workload", ws],
+  ]);
+});

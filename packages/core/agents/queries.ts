@@ -10,3 +10,10 @@ export function agentsQueryOptions(api: ApiClient, wsId: string, options: ListAg
 export function agentQueryOptions(api: ApiClient, wsId: string, id: string) {
   return queryOptions({ queryKey: workKeys.agent(wsId, id), queryFn: () => api.getAgent(id) });
 }
+
+export function agentWorkloadQueryOptions(api: ApiClient, wsId: string) {
+  return queryOptions({
+    queryKey: workKeys.agentWorkload(wsId),
+    queryFn: ({ signal }) => api.getAgentWorkload({ workspaceId: wsId, signal }),
+  });
+}

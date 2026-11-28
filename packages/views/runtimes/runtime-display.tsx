@@ -36,6 +36,7 @@ export function cliKindLabel(cliKind: string): string {
     case "pi": return "Pi";
     case "claude": return "Claude Code";
     case "codex": return "Codex";
+    case "grok": return "Grok";
     default: return cliKind;
   }
 }

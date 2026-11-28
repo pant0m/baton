@@ -31,3 +31,10 @@ export function useUpdateUsageBudgetMutation(api: ApiClient, wsId: string) {
     },
   });
 }
+
+export function issueUsageQueryOptions(api: ApiClient, wsId: string, issueRef: string) {
+  return queryOptions({
+    queryKey: workKeys.issueUsage(wsId, issueRef),
+    queryFn: ({ signal }) => api.getIssueUsage(issueRef, { workspaceId: wsId, signal }),
+  });
+}

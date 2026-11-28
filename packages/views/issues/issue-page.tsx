@@ -150,7 +150,7 @@ function IssueDetailView({ issue, routeRef, apiBase, onDeleting, onDeleted }: {
       <IssueSidebar issue={issue} {...references} save={save} apiBase={apiBase}
         membersReady={!!members.data} projectsReady={!!projects.data}
         lookupFeedback={<LoadFeedback queries={[statuses, members, projects, ...(agentQuery.isError ? [agentQuery] : [])]} />} />
-      <Timeline issueId={issue.id} apiBase={apiBase} membersReady={!!members.data} {...references} />
+      <Timeline issueId={issue.id} assignee={issue.assignee} waitReason={issue.waitReason} apiBase={apiBase} membersReady={!!members.data} {...references} />
     </div>
   </div>;
 }

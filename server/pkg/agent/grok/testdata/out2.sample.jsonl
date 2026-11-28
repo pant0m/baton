@@ -1,0 +1,21 @@
+{"type": "available_commands", "tools": ["run_terminal_command", "read_file", "search_replace"], "commands": ["compact", "always-approve"]}
+{"type": "available_commands", "tools": ["run_terminal_command", "read_file", "search_replace"], "commands": ["compact", "always-approve"]}
+{"type": "available_commands", "tools": ["run_terminal_command", "read_file", "search_replace"], "commands": ["compact", "always-approve"]}
+{"type": "usage", "usage": {"input_tokens": 11912, "output_tokens": 67, "cache_read_input_tokens": 8832, "cache_creation_input_tokens": 0, "reasoning_tokens": 41}, "signature": "REDACTED"}
+{"type": "tool_call", "toolCallId": "call-7ef5d33a-d7d5-4b7f-b3cd-d365ebc213a7-0", "title": "run_terminal_command", "kind": "execute", "status": "pending", "toolName": "run_terminal_command", "rawInput": {"command": "echo baton-probe", "description": "Print baton-probe marker"}, "content": [], "locations": []}
+{"type": "tool_call_update", "toolCallId": "call-7ef5d33a-d7d5-4b7f-b3cd-d365ebc213a7-0", "status": null, "content": [{"type": "content", "content": {"type": "text", "text": "Print baton-probe marker"}}], "rawOutput": null, "locations": []}
+{"type": "tool_call_update", "toolCallId": "call-7ef5d33a-d7d5-4b7f-b3cd-d365ebc213a7-0", "status": "in_progress", "content": [{"type": "content", "content": {"type": "text", "text": ""}}], "rawOutput": {"type": "Bash", "output": [], "output_for_prompt": "", "exit_code": 0, "command": "echo baton-probe", "truncated": false, "signal": null, "timed_out": false, "description": null, "current_dir": "/tmp/grok-probe/work", "output_file": "", "total_bytes": 0}, "locations": []}
+{"type": "tool_call_update", "toolCallId": "call-7ef5d33a-d7d5-4b7f-b3cd-d365ebc213a7-0", "status": "in_progress", "content": [{"type": "content", "content": {"type": "text", "text": "baton-probe\n"}}], "rawOutput": {"type": "Bash", "output": [98, 97, 116, 111, 110, 45, 112, 114, 111, 98, 101, 10], "output_for_prompt": "baton-probe\n", "exit_code": 0, "command": "echo baton-probe", "truncated": false, "signal": null, "timed_out": false, "description": null, "current_dir": "/tmp/grok-probe/work", "output_file": "", "total_bytes": 12}, "locations": []}
+{"type": "tool_call_update", "toolCallId": "call-7ef5d33a-d7d5-4b7f-b3cd-d365ebc213a7-0", "status": "completed", "content": [{"type": "content", "content": {"type": "text", "text": "baton-probe\n"}}], "rawOutput": {"type": "Bash", "output": [98, 97, 116, 111, 110, 45, 112, 114, 111, 98, 101, 10], "output_for_prompt": "exit: 0\nbaton-probe\n", "exit_code": 0, "command": "echo baton-probe", "truncated": false, "signal": null, "timed_out": false, "description": "Print baton-probe marker", "current_dir": "/tmp/grok-probe/work", "output_file": "/home/user/.grok/sessions/REDACTED", "total_bytes": 12, "was_bare_echo": true}, "locations": []}
+{"type": "text", "data": "The"}
+{"type": "text", "data": " command"}
+{"type": "text", "data": " printed"}
+{"type": "text", "data": " `"}
+{"type": "text", "data": "bat"}
+{"type": "text", "data": "on"}
+{"type": "text", "data": "-"}
+{"type": "text", "data": "probe"}
+{"type": "text", "data": "`."}
+{"type": "available_commands", "tools": ["run_terminal_command", "read_file", "search_replace"], "commands": ["compact", "always-approve"]}
+{"type": "usage", "usage": {"input_tokens": 93, "output_tokens": 32, "cache_read_input_tokens": 20736, "cache_creation_input_tokens": 0, "reasoning_tokens": 23}, "signature": "REDACTED"}
+{"type": "end", "stopReason": "end_turn", "sessionId": "01a222a5-5fe6-7fe3-80ed-16f417ea2926", "requestId": "cbee13d3-5223-4d12-8389-52dd1dcafce9", "cwd": "/tmp/grok-probe/work", "usage": {"input_tokens": 12005, "cache_read_input_tokens": 29568, "cache_creation_input_tokens": 0, "output_tokens": 99, "reasoning_tokens": 64, "total_tokens": 41672}, "num_turns": 2, "total_cost_usd": 0.078776, "total_cost_usd_ticks": 787760000, "modelUsage": {"grok-4.7-build-fast": {"inputTokens": 12005, "outputTokens": 99, "cacheReadInputTokens": 29568, "cacheCreationInputTokens": 0, "modelCalls": 2, "costUSD": 0.078776}}}

@@ -11,6 +11,7 @@ import {
 } from "../comments/schema";
 import { PinSchema, PinListSchema, type Pin, type PinList, type CreatePinInput, type PinItemType } from "../pins/schema";
 import {
+  AgentWorkloadListSchema, type AgentWorkloadList,
   AgentSchema, AgentListSchema, GenerateAgentDraftSchema, agentBody,
   type Agent, type AgentList, type CreateAgentInput, type GenerateAgentDraft, type GenerateAgentDraftInput,
   type ListAgentsInput, type UpdateAgentInput,
@@ -50,6 +51,7 @@ import {
   type RunListFilters, type IssueRunListFilters, type ListRunEventsInput,
 } from "../runs/schema";
 import {
+  IssueUsageSchema, type IssueUsage,
   UsageBudgetSchema, UsageSummarySchema,
   type UsageBudget, type UsageBudgetUpdateInput, type UsageSummary, type UsageSummaryInput,
 } from "../usage/schema";
@@ -175,6 +177,8 @@ export interface ApiClient {
   getUsageSummary(input: UsageSummaryInput, scope?: RunReadOptions): Promise<UsageSummary>;
   getUsageBudget(scope?: RunReadOptions): Promise<UsageBudget>;
   updateUsageBudget(input: UsageBudgetUpdateInput, scope?: Pick<RunReadOptions, "workspaceId">): Promise<UsageBudget>;
+  getAgentWorkload(scope?: RunReadOptions): Promise<AgentWorkloadList>;
+  getIssueUsage(issueRef: string, scope?: RunReadOptions): Promise<IssueUsage>;
   listAgents(input?: ListAgentsInput): Promise<AgentList>;
   getAgent(id: string): Promise<Agent>;
   createAgent(input: CreateAgentInput): Promise<Agent>;
@@ -646,6 +650,12 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
       return request("/api/usage/budget", {
         ...scope, method: "PUT", body: { period, token_limit: tokenLimit, cost_usd_limit: costUsdLimit },
       }, data => UsageBudgetSchema.parse(data));
+    },
+    getAgentWorkload(scope = {}) {
+      return request(`${agentsPath}/workload`, scope, data => AgentWorkloadListSchema.parse(data));
+    },
+    getIssueUsage(issueRef, scope = {}) {
+      return request(() => `${issuePath(issueRef)}/usage`, scope, data => IssueUsageSchema.parse(data));
     },
     listAgents({ includeArchived } = {}) {
       return request(includeArchived === undefined ? agentsPath : `${agentsPath}?include_archived=${includeArchived}`, {},

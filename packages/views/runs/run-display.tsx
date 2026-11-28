@@ -1,4 +1,4 @@
-import { paths, useCancelRunMutation, type Run, type RunStatus } from "@baton/core";
+import { paths, useCancelRunMutation, type Run, type RunStatus, type RunWaitReason } from "@baton/core";
 import { Badge, Button, Callout, StatusDot, type BadgeTone } from "@baton/ui";
 import { useEffect, useState } from "react";
 import { errorMessage } from "../error-message";
@@ -30,6 +30,25 @@ export function RunStatusBadge({ status }: { status: RunStatus }) {
       {t(statusLabels[status])}
     </Badge>
   );
+}
+
+const waitLabels = {
+  runtime_offline: "runWaitRuntimeOffline",
+  agent_at_capacity: "runWaitAgentCapacity",
+  runtime_at_capacity: "runWaitRuntimeCapacity",
+  working_directory: "runWaitDirectory",
+  prerequisites: "runWaitPrerequisites",
+} as const;
+
+export function runWaitLabel(reason?: RunWaitReason, issue?: string) {
+  if (!reason || reason === "unknown") return null;
+  if (reason === "working_directory" && issue) return format(t("runWaitDirectoryIssue"), { issue });
+  return t(waitLabels[reason]);
+}
+
+export function RunWaitReasonText({ waitReason, waitIssueIdentifier }: Pick<Run, "waitReason" | "waitIssueIdentifier">) {
+  const label = runWaitLabel(waitReason, waitIssueIdentifier);
+  return label && <span className="text-caption text-muted wrap-anywhere">{label}</span>;
 }
 
 export function runTriggerLabel(kind: string) {
@@ -103,6 +122,17 @@ export function RunDuration({ startedAt, finishedAt, status }: Pick<Run, "starte
 
 export function formatRunCost(costUsd: number | null) {
   return costUsd === null ? t("runUnknown") : `$${costUsd.toFixed(4)}`;
+}
+
+const usageNumberFormat = new Intl.NumberFormat("zh-CN");
+
+export function formatUsageCount(value: number) {
+  return usageNumberFormat.format(value);
+}
+
+export function formatReportedCost(costUsd: number | null, partial: boolean) {
+  const cost = formatRunCost(costUsd);
+  return costUsd !== null && partial ? format(t("runUsagePartialCost"), { cost }) : cost;
 }
 
 export function RunLogsLink({ slug, id }: { slug: string; id: string }) {

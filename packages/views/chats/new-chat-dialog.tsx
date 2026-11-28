@@ -4,6 +4,7 @@ import { membersQueryOptions, paths, useCreateChat } from "@baton/core";
 import { Avatar, Button, Callout, Dialog, Field, Input, StatusDot } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
+import { AgentWorkloadBadges, useAgentWorkload } from "../agents/agent-workload";
 import { useWorkspaceAgents } from "../agents/actor-options";
 import { t } from "../i18n";
 import { tChats } from "../i18n/zh-chats";
@@ -45,6 +46,7 @@ export function NewChatDialog({ initialAgentId, onClose }: { initialAgentId?: st
   const workspace = useWorkspace();
   const { push } = useNavigation();
   const createChat = useCreateChat(api, workspace.id);
+  const workload = useAgentWorkload();
   const activeAgents = agents.filter(agent => agent.archivedAt === null);
   const preferredAgent = activeAgents.find(agent =>
     Boolean(agent.runtimeId && runtimes?.some(rt => rt.id === agent.runtimeId && rt.online)),
@@ -100,6 +102,8 @@ export function NewChatDialog({ initialAgentId, onClose }: { initialAgentId?: st
               <div className="grid max-h-64 gap-2 overflow-y-auto">
                 {activeAgents.map(agent => {
                   const executor = describeChatExecutor(agent, runtimes, members, executorContext);
+                  const load = workload.get(agent.id);
+                  const online = load?.online ?? executor.runtimeOnline;
                   const checked = agent.id === resolvedAgentId;
                   const runtime = agent.runtimeId ? runtimes?.find(item => item.id === agent.runtimeId) : undefined;
                   return (
@@ -120,12 +124,13 @@ export function NewChatDialog({ initialAgentId, onClose }: { initialAgentId?: st
                         }}
                       />
                       <Avatar name={agent.name} kind="agent" size="sm" className="mt-0.5"
-                        badge={executor.runtimeOnline !== null ? <StatusDot tone={executor.runtimeOnline ? "online" : "offline"} /> : undefined} />
+                        badge={online !== null ? <StatusDot tone={online ? "online" : "offline"} /> : undefined} />
                       <span className="grid min-w-0 flex-1 gap-0.5">
                         <span className="flex flex-wrap items-center gap-2">
                           <span className="font-medium text-ink wrap-anywhere">{agent.name}</span>
                           {runtime && <RuntimeCLIBadge cliKind={runtime.cliKind} />}
-                          {executor.runtimeOnline !== null && <RuntimeStatus online={executor.runtimeOnline} />}
+                          {online !== null && load?.online !== false && <RuntimeStatus online={online} />}
+                          <AgentWorkloadBadges workload={load} />
                         </span>
                         {agent.description && (
                           <span className="text-caption text-muted wrap-anywhere">{agent.description}</span>

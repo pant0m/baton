@@ -60,7 +60,7 @@ func TestRunEventAcknowledgementReplayAndPaging(t *testing.T) {
 	expectBatch(1, 1, first, first)
 	expectPage(0, 1, false, 1)
 	expectPage(1, 200, false)
-	second := event(2, "thinking", `"second"`)
+	second := event(2, "other", `{"type":"future_cli_event","details":{"text":"second"}}`)
 	expectBatch(1, 3, second)
 	expectBatch(0, 3, first, second, third)
 	expectPage(0, 2, true, 1, 2)

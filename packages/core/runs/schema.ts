@@ -148,7 +148,25 @@ export const RunContextReceiptSchema = z.object({
   daemonAck: row.daemon_ack ?? null,
 }));
 
+export const RunWaitReasonSchema = withUnknown([
+  "runtime_offline", "agent_at_capacity", "runtime_at_capacity", "working_directory", "prerequisites",
+]);
+export type RunWaitReason = z.infer<typeof RunWaitReasonSchema>;
+
+const runWaitFields = {
+  wait_reason: RunWaitReasonSchema.nullish(),
+  wait_issue_identifier: z.string().nullish(),
+};
+
+function mapRunWait(row: { wait_reason?: RunWaitReason | null; wait_issue_identifier?: string | null }) {
+  return {
+    ...(row.wait_reason ? { waitReason: row.wait_reason } : {}),
+    ...(row.wait_issue_identifier ? { waitIssueIdentifier: row.wait_issue_identifier } : {}),
+  };
+}
+
 export const RunSchema = z.object({
+  ...runWaitFields,
   id: z.string(),
   workspace_id: z.string(),
   scope: RunScopeSchema.optional(),
@@ -180,6 +198,7 @@ export const RunSchema = z.object({
   created_at: timestamp,
   updated_at: timestamp,
 }).transform(row => ({
+  ...mapRunWait(row),
   id: row.id,
   workspaceId: row.workspace_id,
   scope: row.scope ?? (row.chat_id ? "chat" : "issue"),
@@ -212,6 +231,7 @@ export const RunSchema = z.object({
 }));
 
 export const RunSummarySchema = z.object({
+  ...runWaitFields,
   id: z.string(),
   workspace_id: z.string().optional(),
   scope: RunScopeSchema.optional(),
@@ -228,6 +248,7 @@ export const RunSummarySchema = z.object({
   created_at: timestamp.optional(),
   updated_at: timestamp.optional(),
 }).transform(row => ({
+  ...mapRunWait(row),
   id: row.id,
   ...(row.workspace_id === undefined ? {} : { workspaceId: row.workspace_id }),
   scope: row.scope ?? (row.chat_id ? "chat" : "issue"),

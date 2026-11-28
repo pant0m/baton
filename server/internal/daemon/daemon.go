@@ -20,6 +20,7 @@ import (
 	"baton/server/pkg/agent"
 	"baton/server/pkg/agent/claude"
 	"baton/server/pkg/agent/codex"
+	"baton/server/pkg/agent/grok"
 	"baton/server/pkg/agent/pi"
 	"baton/server/pkg/protocol"
 	"github.com/google/uuid"
@@ -28,14 +29,14 @@ import (
 type Config struct {
 	APIURL, PAT, WorkspaceID                                string
 	DataDir, MachineName, BrowseRoot, PiBinary              string
-	ClaudeBinary, CodexBinary                               string
+	ClaudeBinary, CodexBinary, GrokBinary                   string
 	MaxConcurrency                                          int
 	AllowFileGitURLs                                        bool
 	SkillScanDirs                                           []string
 	LocalUserConfigDir                                      string
 	WSHeartbeatInterval, RunHeartbeatInterval, PollInterval time.Duration
 	Log                                                     io.Writer
-	// CLIs selects runtime kinds (pi, claude, codex). When empty, only kinds
+	// CLIs selects runtime kinds (pi, claude, codex, grok). When empty, only kinds
 	// with a binary override run, or every kind when no override is set.
 	CLIs []string
 }
@@ -332,7 +333,7 @@ func (s *syncWriter) Write(p []byte) (int, error) {
 // resolveAdapters selects the runtimes to probe. Explicit CLIs win; otherwise
 // binary overrides restrict the set, and with neither every kind is tried.
 func resolveAdapters(cfg Config) ([]agent.Adapter, error) {
-	binaries := map[string]*string{"pi": &cfg.PiBinary, "claude": &cfg.ClaudeBinary, "codex": &cfg.CodexBinary}
+	binaries := map[string]*string{"pi": &cfg.PiBinary, "claude": &cfg.ClaudeBinary, "codex": &cfg.CodexBinary, "grok": &cfg.GrokBinary}
 	for _, binary := range binaries {
 		if *binary != "" && strings.ContainsRune(*binary, os.PathSeparator) {
 			abs, err := filepath.Abs(*binary)
@@ -348,11 +349,13 @@ func resolveAdapters(cfg Config) ([]agent.Adapter, error) {
 			return pi.Adapter{BinaryPath: cfg.PiBinary, LocalUserConfigDir: cfg.LocalUserConfigDir}
 		case "claude":
 			return claude.Adapter{BinaryPath: cfg.ClaudeBinary}
+		case "grok":
+			return grok.Adapter{BinaryPath: cfg.GrokBinary}
 		default:
 			return codex.Adapter{BinaryPath: cfg.CodexBinary}
 		}
 	}
-	order := []string{"pi", "claude", "codex"}
+	order := []string{"pi", "claude", "codex", "grok"}
 	var kinds []string
 	switch {
 	case len(cfg.CLIs) > 0:
@@ -363,7 +366,7 @@ func resolveAdapters(cfg Config) ([]agent.Adapter, error) {
 				continue
 			}
 			if _, known := binaries[kind]; !known {
-				return nil, fmt.Errorf("unknown agent CLI %q; expected pi, claude, or codex", raw)
+				return nil, fmt.Errorf("unknown agent CLI %q; expected pi, claude, codex, or grok", raw)
 			}
 			if !seen[kind] {
 				seen[kind] = true
@@ -373,7 +376,7 @@ func resolveAdapters(cfg Config) ([]agent.Adapter, error) {
 		if len(kinds) == 0 {
 			return nil, errors.New("no agent CLI selected")
 		}
-	case cfg.PiBinary != "" || cfg.ClaudeBinary != "" || cfg.CodexBinary != "":
+	case cfg.PiBinary != "" || cfg.ClaudeBinary != "" || cfg.CodexBinary != "" || cfg.GrokBinary != "":
 		for _, kind := range order {
 			if *binaries[kind] != "" {
 				kinds = append(kinds, kind)
@@ -1056,7 +1059,7 @@ func (d *daemon) runSession(parent, ctx context.Context, ar *activeRun, bundle *
 			FailureCode: code,
 		}
 	}
-	work, release, err := prepareWorkspace(ctx, WorkspaceConfig{
+	work, release, err := prepareWorkspace(d.directoryWaitContext(ctx, runID), WorkspaceConfig{
 		DataDir: d.cfg.DataDir, BrowseRoot: d.cfg.BrowseRoot, MachineID: d.runtime.MachineID, AllowFileGitURLs: d.cfg.AllowFileGitURLs,
 	}, d.dirLocks(), bundle)
 	if err != nil {
@@ -1073,7 +1076,7 @@ func (d *daemon) runSession(parent, ctx context.Context, ar *activeRun, bundle *
 		if work.localWorktree != nil {
 			cleanCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 			defer cancel()
-			work.localWorktree.discard(cleanCtx)
+			work.localWorktree.discard(withDirectoryWait(cleanCtx, runID, nil))
 		}
 	}
 	skills, err := d.skills.inject(ctx, runID, work.Root, bundle.Skills)
@@ -1318,7 +1321,7 @@ func (d *daemon) runSession(parent, ctx context.Context, ar *activeRun, bundle *
 		}
 		finCtx, cancelFin := context.WithTimeout(context.WithoutCancel(ctx), localWorktreeGitTimeout)
 		defer cancelFin()
-		wtOut, wtErr := work.localWorktree.finalize(finCtx)
+		wtOut, wtErr := work.localWorktree.finalize(withDirectoryWait(finCtx, runID, nil))
 		out.BranchName = wtOut.Branch
 		out.LeftoverRef = wtOut.LeftoverRef
 		if wtErr != nil {

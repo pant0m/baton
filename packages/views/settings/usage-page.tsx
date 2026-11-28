@@ -12,7 +12,7 @@ import { format, t } from "../i18n";
 import { useWorkspace } from "../layout/workspace-guard";
 import { useApi } from "../platform/api-context";
 import { NavigationLink } from "../platform/navigation";
-import { formatRunCost } from "../runs/run-display";
+import { formatReportedCost, formatRunCost, formatUsageCount as count } from "../runs/run-display";
 import { LoadFeedback } from "./settings-controls";
 import { UsageQuotaSection } from "./usage-quota-section";
 
@@ -33,19 +33,14 @@ const metricOptions = [
 ] as const satisfies readonly { value: DailyMetric; label: string }[];
 const rangeDays: Partial<Record<UsageRange, number>> = { "7d": 7, "30d": 30 };
 
-const numberFormat = new Intl.NumberFormat("zh-CN");
 const dayLabel = new Intl.DateTimeFormat("zh-CN", { month: "long", day: "numeric", timeZone: "UTC" });
 const dayTick = new Intl.DateTimeFormat("zh-CN", { month: "numeric", day: "numeric", timeZone: "UTC" });
 const dayMs = 86_400_000;
 
-const count = (value: number) => numberFormat.format(value);
-
 export function formatUsageCost({ costUsd, costReportedRows, costTotalRows }: {
   costUsd: number | null; costReportedRows: number; costTotalRows: number;
 }) {
-  if (costUsd === null || costReportedRows === 0) return t("runUnknown");
-  const cost = formatRunCost(costUsd);
-  return costReportedRows < costTotalRows ? format(t("runUsagePartialCost"), { cost }) : cost;
+  return formatReportedCost(costReportedRows === 0 ? null : costUsd, costReportedRows < costTotalRows);
 }
 
 const isoDay = (time: number) => new Date(time).toISOString().slice(0, 10);

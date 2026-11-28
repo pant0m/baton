@@ -83,8 +83,9 @@ ORDER BY total_tokens DESC, u.provider ASC, u.model ASC;
 
 -- name: UsageByAgent :many
 WITH matched AS (
-    SELECT r.id, r.workspace_id, r.agent_id, r.status FROM runs r
+    SELECT r.id, r.workspace_id, r.agent_id, r.status, r.retry_of_run_id FROM runs r
     WHERE r.workspace_id = @workspace_id
+        AND (sqlc.narg(issue_id)::uuid IS NULL OR r.issue_id = sqlc.narg(issue_id)::uuid)
         AND (sqlc.narg(since)::timestamptz IS NULL OR r.created_at >= sqlc.narg(since)::timestamptz)
         AND CASE WHEN sqlc.narg(chat_owner)::uuid IS NULL THEN r.issue_id IS NOT NULL
             ELSE r.chat_id IS NOT NULL AND EXISTS (
@@ -93,18 +94,27 @@ WITH matched AS (
             ) END
 )
 SELECT
-    m.agent_id,
+    COALESCE(m.agent_id, '00000000-0000-0000-0000-000000000000'::uuid)::uuid AS agent_id,
+    (GROUPING(m.agent_id) = 1)::boolean AS is_total,
     count(DISTINCT m.id)::bigint AS run_count,
     (count(DISTINCT m.id) FILTER (WHERE m.status = 'completed'))::bigint AS completed_runs,
     (count(DISTINCT m.id) FILTER (WHERE m.status = 'failed'))::bigint AS failed_runs,
+    (count(DISTINCT m.id) FILTER (WHERE m.status = 'cancelled'))::bigint AS cancelled_runs,
+    (count(DISTINCT m.id) FILTER (WHERE m.retry_of_run_id IS NOT NULL))::bigint AS retry_count,
+    COALESCE(sum(u.input_tokens), 0)::bigint AS input_tokens,
+    COALESCE(sum(u.output_tokens), 0)::bigint AS output_tokens,
+    COALESCE(sum(u.cache_read_tokens), 0)::bigint AS cache_read_tokens,
+    COALESCE(sum(u.cache_write_tokens), 0)::bigint AS cache_write_tokens,
     COALESCE(sum(u.total_tokens), 0)::bigint AS total_tokens,
     COALESCE(sum(u.cost_usd), 0)::double precision AS cost_usd,
     count(u.cost_usd)::bigint AS cost_reported_rows,
-    count(u.run_id)::bigint AS cost_total_rows
+    count(u.run_id)::bigint AS cost_total_rows,
+    (count(DISTINCT m.id) - count(DISTINCT m.id) FILTER (WHERE u.cost_usd IS NOT NULL))::bigint AS cost_missing_runs
 FROM matched m
 LEFT JOIN run_usage u ON u.workspace_id = m.workspace_id AND u.run_id = m.id
-GROUP BY m.agent_id
-ORDER BY total_tokens DESC, run_count DESC, m.agent_id ASC;
+GROUP BY GROUPING SETS ((m.agent_id), ())
+HAVING GROUPING(m.agent_id) = 0 OR sqlc.narg(issue_id)::uuid IS NOT NULL
+ORDER BY is_total DESC, total_tokens DESC, run_count DESC, agent_id ASC;
 
 -- name: GetUsageBudget :one
 SELECT * FROM workspace_usage_budgets WHERE workspace_id = $1;

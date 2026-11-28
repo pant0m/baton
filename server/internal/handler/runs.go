@@ -20,6 +20,7 @@ import (
 )
 
 type runSummaryResponse struct {
+	service.RunWait
 	ID          uuid.UUID  `json:"id"`
 	WorkspaceID uuid.UUID  `json:"workspace_id"`
 	Scope       string     `json:"scope"`
@@ -154,9 +155,6 @@ func toRunInputResponses(rows []db.RunInput) []runInputResponse {
 }
 
 func (h *Handler) runRoutes(scoped chi.Router) {
-	scoped.Get("/api/runs", h.listRuns)
-	scoped.Get("/api/issues/{issue}/runs", h.listRuns)
-	scoped.Get("/api/runs/{id}", h.getRun)
 	scoped.Get("/api/runs/{id}/events", h.listRunEvents)
 	scoped.Get("/api/runs/{id}/usage", h.listRunUsage)
 	scoped.Post("/api/runs/{id}/cancel", h.cancelRun)
@@ -166,6 +164,7 @@ func (h *Handler) runRoutes(scoped chi.Router) {
 	daemon.Post("/api/daemon/runs/claim", h.claimRun)
 	daemon.Post("/api/daemon/runs/{id}/events", h.ingestRunEvents)
 	daemon.Post("/api/daemon/runs/{id}/usage", daemonRunReport(h, "report run usage", h.runs.ReportUsage))
+	daemon.Put("/api/daemon/runs/{id}/directory-wait", daemonRunReport(h, "report directory wait", h.runs.ReportDirectoryWait))
 	daemon.Put("/api/daemon/runs/{id}/session", daemonRunReport(h, "update run session", h.runs.UpdateSession))
 	daemon.Post("/api/daemon/runs/{id}/start", daemonRunAction(h, "start run", 64<<10, h.startDaemonRun))
 	daemon.Post("/api/daemon/runs/{id}/heartbeat", daemonRunAction(h, "heartbeat run", 64<<10, h.heartbeatDaemonRun))
@@ -267,7 +266,13 @@ func (h *Handler) getRun(w http.ResponseWriter, r *http.Request) {
 		h.writeRunError(w, "get run", err)
 		return
 	}
-	writeJSON(w, http.StatusOK, toRunDetailResponse(run))
+	waits, ok := h.readRunWaits(w, r, ws.ID, []db.Run{run})
+	if !ok {
+		return
+	}
+	out := toRunDetailResponse(run)
+	out.RunWait = waits[run.ID]
+	writeJSON(w, http.StatusOK, out)
 }
 
 func (h *Handler) cancelRun(w http.ResponseWriter, r *http.Request) {
@@ -295,10 +300,18 @@ func (h *Handler) listRuns(w http.ResponseWriter, r *http.Request) {
 		h.writeRunError(w, "list runs", err)
 		return
 	}
+	waits, ok := h.readRunWaits(w, r, ws.ID, runs)
+	if !ok {
+		return
+	}
+	responses := toRunResponses(runs)
+	for i := range responses {
+		responses[i].RunWait = waits[responses[i].ID]
+	}
 	writeJSON(w, http.StatusOK, struct {
 		Runs       []runResponse `json:"runs"`
 		NextCursor *string       `json:"next_cursor"`
-	}{toRunResponses(runs), next})
+	}{responses, next})
 }
 
 func readRunList(w http.ResponseWriter, r *http.Request) (service.RunListInput, bool) {

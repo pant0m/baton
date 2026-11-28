@@ -8,6 +8,8 @@ const work = <const T extends string>(wsId: string, resource: T) => ["ws", wsId,
 
 export const workPrefixes = {
   runs: (wsId: string) => work(wsId, "runs"),
+  run: (wsId: string) => work(wsId, "run"),
+  issueUsage: (wsId: string) => work(wsId, "issue-usage"),
   issueRuns: (wsId: string) => work(wsId, "issue-runs"),
   runEvents: (wsId: string) => work(wsId, "run-events"),
   runInputs: (wsId: string) => work(wsId, "run-inputs"),
@@ -47,7 +49,9 @@ export const workKeys = {
   runs: (wsId: string, filters: RunListFilters = {}) => [...workPrefixes.runs(wsId), filters] as const,
   issueRuns: (wsId: string, issueRef: string, filters?: IssueRunListFilters) =>
     [...workPrefixes.issueRuns(wsId), issueRef, ...(filters ? [filters] : [])] as const,
-  run: (wsId: string, id: string) => [...work(wsId, "run"), id] as const,
+  run: (wsId: string, id: string) => [...workPrefixes.run(wsId), id] as const,
+  issueUsage: (wsId: string, issueRef: string) => [...workPrefixes.issueUsage(wsId), issueRef] as const,
+  agentWorkload: (wsId: string) => work(wsId, "agent-workload"),
   runEvents: (wsId: string, id: string) => [...workPrefixes.runEvents(wsId), id] as const,
   runInputs: (wsId: string, id: string) => [...workPrefixes.runInputs(wsId), id] as const,
   runUsage: (wsId: string, id: string) => [...work(wsId, "run-usage"), id] as const,

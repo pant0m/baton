@@ -92,3 +92,14 @@ export function agentBody(input: UpdateAgentInput) {
     max_concurrency: input.maxConcurrency,
   };
 }
+
+const AgentWorkloadSchema = z.object({
+  agent_id: z.string(),
+  online: z.boolean(),
+  queued: z.int().nonnegative(),
+  running: z.int().nonnegative(),
+}).transform(({ agent_id, ...workload }) => ({ agentId: agent_id, ...workload }));
+
+export const AgentWorkloadListSchema = z.object({ agents: z.array(AgentWorkloadSchema) });
+export type AgentWorkload = z.infer<typeof AgentWorkloadSchema>;
+export type AgentWorkloadList = z.infer<typeof AgentWorkloadListSchema>;

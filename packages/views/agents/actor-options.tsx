@@ -1,9 +1,10 @@
-import { agentsQueryOptions, squadsQueryOptions, type Agent, type Member, type Squad } from "@baton/core";
+import { agentsQueryOptions, squadsQueryOptions, type Agent, type AgentWorkload, type Member, type Squad } from "@baton/core";
 import { useQuery } from "@tanstack/react-query";
 import { format, t } from "../i18n";
 import { formatSquads, tSquads } from "../i18n/zh-squads";
 import { useWorkspace } from "../layout/workspace-guard";
 import { useApi } from "../platform/api-context";
+import { workloadOptionLabel } from "./agent-workload";
 
 export function useWorkspaceAgents(enabled = true) {
   const api = useApi();
@@ -51,10 +52,11 @@ export function selectableActor(value: string): { type: "member" | "agent" | "sq
   return id && (type === "member" || type === "agent" || type === "squad") ? { type, id } : null;
 }
 
-export function ActorOptions({ members, agents, squads, showEmail = false }: {
+export function ActorOptions({ members, agents, squads, workload, showEmail = false }: {
   members?: readonly Member[];
   agents?: readonly Agent[];
   squads?: readonly Squad[];
+  workload?: ReadonlyMap<string, AgentWorkload>;
   showEmail?: boolean;
 }) {
   const active = agents?.filter(agent => agent.archivedAt === null);
@@ -66,7 +68,7 @@ export function ActorOptions({ members, agents, squads, showEmail = false }: {
       </option>)}
     </optgroup>}
     {!!active?.length && <optgroup label={t("agents")}>
-      {active.map(agent => <option key={agent.id} value={`agent:${agent.id}`}>{agent.name}</option>)}
+      {active.map(agent => <option key={agent.id} value={`agent:${agent.id}`}>{workloadOptionLabel(agent.name, workload?.get(agent.id))}</option>)}
     </optgroup>}
     {!!activeSquads?.length && <optgroup label={tSquads("actorSquads")}>
       {activeSquads.map(squad => <option key={squad.id} value={`squad:${squad.id}`}>

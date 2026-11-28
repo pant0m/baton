@@ -46,11 +46,16 @@ type issueResponse struct {
 type issueDetailResponse struct {
 	issueResponse
 	AcceptanceCriteria string               `json:"acceptance_criteria,omitempty"`
+	WaitReason         string               `json:"wait_reason,omitempty"`
 	Attachments        []attachmentResponse `json:"attachments"`
 }
 
 func toIssueDetailResponse(row service.Issue) issueDetailResponse {
-	return issueDetailResponse{issueResponse: toIssueResponse(row), AcceptanceCriteria: row.AcceptanceCriteria, Attachments: toAttachmentResponses(row.Attachments)}
+	out := issueDetailResponse{issueResponse: toIssueResponse(row), AcceptanceCriteria: row.AcceptanceCriteria, Attachments: toAttachmentResponses(row.Attachments)}
+	if row.DependencyStartHeld {
+		out.WaitReason = "prerequisites"
+	}
+	return out
 }
 
 func toIssueResponse(row service.Issue) issueResponse {

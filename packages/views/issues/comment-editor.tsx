@@ -2,6 +2,7 @@ import { agentsQueryOptions, useSquads, type Attachment, type Member } from "@ba
 import { Button, Field, Textarea } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useId, useLayoutEffect, useRef, useState } from "react";
+import { useAgentWorkload } from "../agents/agent-workload";
 import { t } from "../i18n";
 import { tCollab } from "../i18n/zh-collab";
 import { useWorkspace } from "../layout/workspace-guard";
@@ -53,6 +54,7 @@ export function CommentEditor({
   const [active, setActive] = useState(0);
   const loadActors = !!comment && !!mention && !pending && !preview;
   const agents = useQuery({ ...agentsQueryOptions(api, id), enabled: loadActors });
+  const workload = useAgentWorkload(loadActors);
   const squads = useSquads(api, id, { enabled: loadActors });
   const suggestions: MentionOption[] = [];
   if (mention) {
@@ -63,7 +65,7 @@ export function CommentEditor({
     if (comment) {
       const activeAgents = (agents.data?.agents ?? []).filter(agent => !agent.archivedAt);
       for (const agent of activeAgents) {
-        if (agent.name.toLowerCase().includes(term)) suggestions.push({ type: "agent", id: agent.id, name: agent.name });
+        if (agent.name.toLowerCase().includes(term)) suggestions.push({ type: "agent", id: agent.id, name: agent.name, workload: workload.get(agent.id) });
       }
       const activeAgentIds = new Set(activeAgents.map(agent => agent.id));
       for (const squad of squads.data?.squads ?? []) {

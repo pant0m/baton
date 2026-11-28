@@ -58,6 +58,9 @@ func daemonCommand(deps Deps) *cobra.Command {
 			if !cmd.Flags().Changed("codex-binary") {
 				cfg.CodexBinary = os.Getenv("BATON_CODEX_BINARY")
 			}
+			if !cmd.Flags().Changed("grok-binary") {
+				cfg.GrokBinary = os.Getenv("BATON_GROK_BINARY")
+			}
 			cfg.Log = cmd.ErrOrStderr()
 			return daemon.Run(cmd.Context(), cfg)
 		},
@@ -69,8 +72,9 @@ func daemonCommand(deps Deps) *cobra.Command {
 	start.Flags().StringVar(&cfg.PiBinary, "pi-binary", "", "Pi executable override (default: BATON_PI_BINARY or pi)")
 	start.Flags().StringVar(&cfg.ClaudeBinary, "claude-binary", "", "Claude Code executable override (default: BATON_CLAUDE_BINARY or claude)")
 	start.Flags().StringVar(&cfg.CodexBinary, "codex-binary", "", "Codex executable override (default: BATON_CODEX_BINARY or codex)")
+	start.Flags().StringVar(&cfg.GrokBinary, "grok-binary", "", "Grok executable override (default: BATON_GROK_BINARY or grok)")
 	start.Flags().StringSliceVar(&cfg.CLIs, "clis", nil,
-		"Agent CLIs to run, comma-separated: pi, claude, codex (default: CLIs with a binary override, else all available)")
+		"Agent CLIs to run, comma-separated: pi, claude, codex, grok (default: CLIs with a binary override, else all available)")
 	command.AddCommand(start)
 	return command
 }

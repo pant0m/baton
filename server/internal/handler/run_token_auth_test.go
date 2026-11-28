@@ -84,6 +84,7 @@ func TestRunTokenReadAndWriteAllowlist(t *testing.T) {
 		"/api/issues", f.issuePath, f.issuePath + "/children", f.issuePath + "/comments",
 		f.issuePath + "/activities", f.issuePath + "/attachments", f.issuePath + "/dependencies", "/api/statuses",
 		"/api/workflows", f.workflowPath, "/api/projects", f.projectPath, "/api/members", "/api/agents", agentPath,
+		"/api/agents/workload", "/api/runs", "/api/runs/" + f.bundle.Run.ID.String(), f.issuePath + "/runs", f.issuePath + "/usage",
 	} {
 		resp, body := f.runRequest(t, "GET", path, "")
 		if resp.StatusCode != 200 {
@@ -182,7 +183,7 @@ func TestRunTokenDeniedRoutesAndFields(t *testing.T) {
 	}
 	for method, paths := range map[string][]string{
 		"GET": {"/health", attachment, f.projectPath + "/workflow-preview", resources, "/api/pins", "/api/skills", skill,
-			"/api/mcp-servers", "/api/runtimes", "/api/runs", run, run + "/events", run + "/usage", run + "/inputs", f.issuePath + "/runs",
+			"/api/mcp-servers", "/api/runtimes", run + "/events", run + "/usage", run + "/inputs",
 			"/api/tokens", "/api/me", "/api/workspace", "/api/workspaces", "/api/realtime",
 			agent + "/skills", agent + "/mcp-servers", agent + "/private-mcp-servers"},
 		"POST": {f.issuePath + "/dependencies", "/api/attachments", "/api/projects", resources, "/api/pins", "/api/statuses", "/api/workflows",
@@ -194,7 +195,7 @@ func TestRunTokenDeniedRoutesAndFields(t *testing.T) {
 		"PATCH": {f.issuePath, f.projectPath, resources + "/" + id, "/api/statuses/todo", agent, skill, mcp,
 			agent + "/private-mcp-servers/" + id, "/api/me", comment},
 		"PUT": {f.projectPath + "/workflow", "/api/pins/order", "/api/statuses/order", f.workflowPath,
-			skill + "/files", agent + "/skills/" + id, agent + "/mcp-servers/" + id, daemon + "/session"},
+			skill + "/files", agent + "/skills/" + id, agent + "/mcp-servers/" + id, daemon + "/session", daemon + "/directory-wait"},
 		"DELETE": {f.issuePath, f.issuePath + "/dependencies/" + id, attachment, f.projectPath, resources + "/" + id, "/api/pins/issue/" + id,
 			"/api/statuses/todo", f.workflowPath, skill, skill + "/files", agent + "/skills/" + id, mcp,
 			agent + "/mcp-servers/" + id, agent + "/private-mcp-servers/" + id, "/api/tokens/" + id, comment},

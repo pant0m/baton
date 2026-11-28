@@ -202,6 +202,22 @@ func (h *Handler) getChat(w http.ResponseWriter, r *http.Request) {
 		h.collaborationError(w, "get chat", err)
 		return
 	}
+	activeRun := optionalRunResponse(out.ActiveRun)
+	queuedRuns := toRunResponses(out.QueuedRuns)
+	runs := out.QueuedRuns
+	if out.ActiveRun != nil {
+		runs = append(runs, *out.ActiveRun)
+	}
+	waits, ok := h.readRunWaits(w, r, ws, runs)
+	if !ok {
+		return
+	}
+	if activeRun != nil {
+		activeRun.RunWait = waits[activeRun.ID]
+	}
+	for i := range queuedRuns {
+		queuedRuns[i].RunWait = waits[queuedRuns[i].ID]
+	}
 	messages := make([]chatMessageResponse, 0, len(out.Messages))
 	for _, row := range out.Messages {
 		messages = append(messages, chatMessageResponse{ChatMessage: row})
@@ -212,7 +228,7 @@ func (h *Handler) getChat(w http.ResponseWriter, r *http.Request) {
 		ActiveRun            *runResponse               `json:"active_run"`
 		QueuedRuns           []runResponse              `json:"queued_runs"`
 		PendingDraftRecovery *service.ChatDraftRecovery `json:"pending_draft_recovery"`
-	}{toChatResponse(out.Chat), messages, optionalRunResponse(out.ActiveRun), toRunResponses(out.QueuedRuns), out.PendingDraftRecovery})
+	}{toChatResponse(out.Chat), messages, activeRun, queuedRuns, out.PendingDraftRecovery})
 }
 
 func (h *Handler) updateChat(w http.ResponseWriter, r *http.Request) {

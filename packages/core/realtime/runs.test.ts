@@ -146,3 +146,30 @@ test("busy notifications allow a pending drain to finish before fetching its tai
     unsubscribe();
   }
 });
+
+test("run events refresh workload and issue usage while chat events refresh only workload", () => {
+  const workload = workKeys.agentWorkload(ws);
+  const issueUsage = workKeys.issueUsage(ws, issue);
+  client.setQueryData(workload, []);
+  client.setQueryData(issueUsage, {});
+  applyRealtimeEvents(client, ws, [{ ...changed, payload: { ...changed.payload, scope: "chat", chat_id: "chat" } }]);
+  expect(client.getQueryState(workload)?.isInvalidated).toBe(true);
+  expect(client.getQueryState(issueUsage)?.isInvalidated).toBe(false);
+  applyRealtimeEvents(client, ws, [changed]);
+  expect(client.getQueryState(issueUsage)?.isInvalidated).toBe(true);
+});
+
+test("runtime events refresh the workload and pending run reasons without invalidating completed details", () => {
+  const queued = workKeys.run(ws, "queued");
+  const finished = workKeys.run(ws, "finished");
+  const workload = workKeys.agentWorkload(ws);
+  client.setQueryData(queued, { status: "queued" });
+  client.setQueryData(finished, { status: "completed" });
+  client.setQueryData(workload, []);
+  client.setQueryData(issueRuns, []);
+  applyRealtimeEvents(client, ws, [{ workspace_id: ws, type: "runtime:changed", actor: null, payload: { id: "runtime" } }]);
+  expect(client.getQueryState(queued)?.isInvalidated).toBe(true);
+  expect(client.getQueryState(workload)?.isInvalidated).toBe(true);
+  expect(client.getQueryState(issueRuns)?.isInvalidated).toBe(true);
+  expect(client.getQueryState(finished)?.isInvalidated).toBe(false);
+});

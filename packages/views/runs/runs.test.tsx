@@ -599,3 +599,8 @@ test("assembleLog normalizes Claude Code and Codex text, thinking, and paired to
   expect(steps[2]).toMatchObject({ kind: "tool", name: "command_execution", args: { command: "go test" }, result: "FAIL", isError: true });
   expect(steps[3]).toMatchObject({ kind: "text", text: "All reviewed." });
 });
+
+test("run details identify the issue holding the directory lock", async () => {
+  mountReceiptRun({ status: "claimed", wait_reason: "working_directory", wait_issue_identifier: "BAT-42" });
+  expect(await screen.findByText(format(t("runWaitDirectoryIssue"), { issue: "BAT-42" }))).toBeTruthy();
+});

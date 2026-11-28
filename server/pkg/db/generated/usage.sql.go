@@ -70,31 +70,42 @@ func (q *Queries) UpsertUsageBudget(ctx context.Context, arg UpsertUsageBudgetPa
 
 const usageByAgent = `-- name: UsageByAgent :many
 WITH matched AS (
-    SELECT r.id, r.workspace_id, r.agent_id, r.status FROM runs r
-    WHERE r.workspace_id = $1
-        AND ($2::timestamptz IS NULL OR r.created_at >= $2::timestamptz)
-        AND CASE WHEN $3::uuid IS NULL THEN r.issue_id IS NOT NULL
+    SELECT r.id, r.workspace_id, r.agent_id, r.status, r.retry_of_run_id FROM runs r
+    WHERE r.workspace_id = $2
+        AND ($1::uuid IS NULL OR r.issue_id = $1::uuid)
+        AND ($3::timestamptz IS NULL OR r.created_at >= $3::timestamptz)
+        AND CASE WHEN $4::uuid IS NULL THEN r.issue_id IS NOT NULL
             ELSE r.chat_id IS NOT NULL AND EXISTS (
                 SELECT 1 FROM chats c
-                WHERE c.workspace_id = r.workspace_id AND c.id = r.chat_id AND c.owner_user_id = $3::uuid
+                WHERE c.workspace_id = r.workspace_id AND c.id = r.chat_id AND c.owner_user_id = $4::uuid
             ) END
 )
 SELECT
-    m.agent_id,
+    COALESCE(m.agent_id, '00000000-0000-0000-0000-000000000000'::uuid)::uuid AS agent_id,
+    (GROUPING(m.agent_id) = 1)::boolean AS is_total,
     count(DISTINCT m.id)::bigint AS run_count,
     (count(DISTINCT m.id) FILTER (WHERE m.status = 'completed'))::bigint AS completed_runs,
     (count(DISTINCT m.id) FILTER (WHERE m.status = 'failed'))::bigint AS failed_runs,
+    (count(DISTINCT m.id) FILTER (WHERE m.status = 'cancelled'))::bigint AS cancelled_runs,
+    (count(DISTINCT m.id) FILTER (WHERE m.retry_of_run_id IS NOT NULL))::bigint AS retry_count,
+    COALESCE(sum(u.input_tokens), 0)::bigint AS input_tokens,
+    COALESCE(sum(u.output_tokens), 0)::bigint AS output_tokens,
+    COALESCE(sum(u.cache_read_tokens), 0)::bigint AS cache_read_tokens,
+    COALESCE(sum(u.cache_write_tokens), 0)::bigint AS cache_write_tokens,
     COALESCE(sum(u.total_tokens), 0)::bigint AS total_tokens,
     COALESCE(sum(u.cost_usd), 0)::double precision AS cost_usd,
     count(u.cost_usd)::bigint AS cost_reported_rows,
-    count(u.run_id)::bigint AS cost_total_rows
+    count(u.run_id)::bigint AS cost_total_rows,
+    (count(DISTINCT m.id) - count(DISTINCT m.id) FILTER (WHERE u.cost_usd IS NOT NULL))::bigint AS cost_missing_runs
 FROM matched m
 LEFT JOIN run_usage u ON u.workspace_id = m.workspace_id AND u.run_id = m.id
-GROUP BY m.agent_id
-ORDER BY total_tokens DESC, run_count DESC, m.agent_id ASC
+GROUP BY GROUPING SETS ((m.agent_id), ())
+HAVING GROUPING(m.agent_id) = 0 OR $1::uuid IS NOT NULL
+ORDER BY is_total DESC, total_tokens DESC, run_count DESC, agent_id ASC
 `
 
 type UsageByAgentParams struct {
+	IssueID     pgtype.UUID        `json:"issue_id"`
 	WorkspaceID uuid.UUID          `json:"workspace_id"`
 	Since       pgtype.Timestamptz `json:"since"`
 	ChatOwner   pgtype.UUID        `json:"chat_owner"`
@@ -102,17 +113,30 @@ type UsageByAgentParams struct {
 
 type UsageByAgentRow struct {
 	AgentID          uuid.UUID `json:"agent_id"`
+	IsTotal          bool      `json:"is_total"`
 	RunCount         int64     `json:"run_count"`
 	CompletedRuns    int64     `json:"completed_runs"`
 	FailedRuns       int64     `json:"failed_runs"`
+	CancelledRuns    int64     `json:"cancelled_runs"`
+	RetryCount       int64     `json:"retry_count"`
+	InputTokens      int64     `json:"input_tokens"`
+	OutputTokens     int64     `json:"output_tokens"`
+	CacheReadTokens  int64     `json:"cache_read_tokens"`
+	CacheWriteTokens int64     `json:"cache_write_tokens"`
 	TotalTokens      int64     `json:"total_tokens"`
 	CostUsd          float64   `json:"cost_usd"`
 	CostReportedRows int64     `json:"cost_reported_rows"`
 	CostTotalRows    int64     `json:"cost_total_rows"`
+	CostMissingRuns  int64     `json:"cost_missing_runs"`
 }
 
 func (q *Queries) UsageByAgent(ctx context.Context, arg UsageByAgentParams) ([]UsageByAgentRow, error) {
-	rows, err := q.db.Query(ctx, usageByAgent, arg.WorkspaceID, arg.Since, arg.ChatOwner)
+	rows, err := q.db.Query(ctx, usageByAgent,
+		arg.IssueID,
+		arg.WorkspaceID,
+		arg.Since,
+		arg.ChatOwner,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -122,13 +146,21 @@ func (q *Queries) UsageByAgent(ctx context.Context, arg UsageByAgentParams) ([]U
 		var i UsageByAgentRow
 		if err := rows.Scan(
 			&i.AgentID,
+			&i.IsTotal,
 			&i.RunCount,
 			&i.CompletedRuns,
 			&i.FailedRuns,
+			&i.CancelledRuns,
+			&i.RetryCount,
+			&i.InputTokens,
+			&i.OutputTokens,
+			&i.CacheReadTokens,
+			&i.CacheWriteTokens,
 			&i.TotalTokens,
 			&i.CostUsd,
 			&i.CostReportedRows,
 			&i.CostTotalRows,
+			&i.CostMissingRuns,
 		); err != nil {
 			return nil, err
 		}

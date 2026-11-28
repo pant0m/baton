@@ -5,6 +5,7 @@ import { Button, Callout, Dialog, DialogBody, DialogFooter, DialogForm, Field, I
 import { useState, type FormEvent, type ReactNode } from "react";
 import { LoadFeedback } from "../settings/settings-controls";
 import { actorOption, ActorOptions, isSquadSelectable, selectableActor, useWorkspaceAgents, useWorkspaceSquads } from "../agents/actor-options";
+import { useAgentWorkload } from "../agents/agent-workload";
 import { errorMessage } from "../error-message";
 import { tChats } from "../i18n/zh-chats";
 import { format, t } from "../i18n";
@@ -42,6 +43,7 @@ export function CreateIssueDialog({
   const squadQuery = useWorkspaceSquads();
   const agents = agentQuery.data?.agents;
   const squads = squadQuery.data?.squads;
+  const workload = useAgentWorkload();
   const [assigneeValue, setAssigneeValue] = useState(() => fields?.assignee ?? actorOption(initialAssignee ?? null));
   const labelQuery = useWorkspaceLabels();
   const labels = labelQuery.data?.labels;
@@ -154,7 +156,7 @@ export function CreateIssueDialog({
             <option value="">{t("issueDefaultAssignee")}</option>
             <option value="none">{t("issueCreateNoAssignee")}</option>
             {unavailableAssignee && <option value={assigneeValue} disabled>{actorLabel(assignee ?? null, members, membersTruncated, agents, squads)}</option>}
-            <ActorOptions members={members} agents={agents} squads={squads} />
+            <ActorOptions members={members} agents={agents} squads={squads} workload={workload} />
           </Select>}</Field>
         </div>
         {!!labels?.length && <div className="grid gap-1.5">

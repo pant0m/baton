@@ -595,3 +595,10 @@ test("falls back to unknown for future receipt enum values", () => {
   expect(parsed.mcpServers[0]).toMatchObject({ scope: "unknown", transport: "unknown" });
   expect(parsed.daemonAck?.workspaceStrategy).toBe("unknown");
 });
+
+test("pending runs parse wait reasons and blocker references with a fallback for new reasons", () => {
+  expect(RunSchema.parse({ ...run, wait_reason: "working_directory", wait_issue_identifier: "BAT-12" }))
+    .toMatchObject({ waitReason: "working_directory", waitIssueIdentifier: "BAT-12" });
+  expect(RunSchema.parse({ ...run, wait_reason: "future" }).waitReason).toBe("unknown");
+  expect(RunSchema.parse(run).waitReason).toBeUndefined();
+});

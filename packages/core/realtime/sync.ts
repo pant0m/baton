@@ -6,6 +6,7 @@ import { cachedIssue, invalidateWithFreshRead, issueDetailFilter, listFilters, r
 import { reviewKeys } from "../issues/reviews";
 import { deferIssueListInvalidation } from "../issues/move";
 import { ProjectSchema } from "../projects/schema";
+import type { Run } from "../runs/schema";
 import { workKeys, workPrefixes } from "../workspace/work-keys";
 import type { RealtimeEvent } from "./socket";
 
@@ -69,6 +70,7 @@ export function applyRealtimeEvents(client: QueryClient, wsId: string, events: r
   const positionStatuses = new Set<string>();
   let allLists = false;
   let workspaceChanged = false;
+  let waitReasonsChanged = false;
 
   const include = (queryKey: QueryKey, exact = true) => {
     const filters = exact ? byKey : broadPrefixes;
@@ -222,6 +224,8 @@ export function applyRealtimeEvents(client: QueryClient, wsId: string, events: r
         includeProjects();
         break;
       case "runtime:changed": {
+        include(workKeys.agentWorkload(wsId));
+        waitReasonsChanged = true;
         include(workKeys.runtimes(wsId));
         const parsed = deleteSchema.safeParse(payload);
         if (parsed.success) {
@@ -234,6 +238,8 @@ export function applyRealtimeEvents(client: QueryClient, wsId: string, events: r
         break;
       }
       case "agent:changed": {
+        include(workKeys.agentWorkload(wsId));
+        waitReasonsChanged = true;
         include(workPrefixes.agents(wsId), false);
         const parsed = deleteSchema.safeParse(payload);
         if (parsed.success) include(workKeys.agent(wsId, parsed.data.id));
@@ -260,6 +266,7 @@ export function applyRealtimeEvents(client: QueryClient, wsId: string, events: r
         break;
       }
       case "chat:deleted": {
+        include(workKeys.agentWorkload(wsId));
         include(workPrefixes.chats(wsId), false);
         const parsed = deleteSchema.safeParse(payload);
         if (parsed.success) {
@@ -305,8 +312,11 @@ export function applyRealtimeEvents(client: QueryClient, wsId: string, events: r
         include(workPrefixes.agentPrivateMCPServers(wsId), false);
         break;
       case "run:changed": {
+        include(workKeys.agentWorkload(wsId));
         const change = runChangeSchema.safeParse(payload).data;
         if (!change) {
+          waitReasonsChanged = true;
+          include(workPrefixes.issueUsage(wsId), false);
           include(workPrefixes.runs(wsId), false);
           include(workPrefixes.issueRuns(wsId), false);
           include(workPrefixes.chat(wsId), false);
@@ -325,13 +335,15 @@ export function applyRealtimeEvents(client: QueryClient, wsId: string, events: r
           }
           break;
         }
-        include(workPrefixes.runs(wsId), false);
-        include(workPrefixes.issueRuns(wsId), false);
+        waitReasonsChanged = true;
         include(workKeys.run(wsId, change.id));
         include(workKeys.runUsage(wsId, change.id));
         include(workKeys.runInputs(wsId, change.id));
         if (change.issue_id) {
           include(workKeys.issueRuns(wsId, change.issue_id));
+          include(workKeys.issueUsage(wsId, change.issue_id));
+          const identifier = cachedIssue(client, wsId, change.issue_id)?.identifier;
+          if (identifier) include(workKeys.issueUsage(wsId, identifier));
           include(workKeys.activities(wsId, change.issue_id));
         }
         break;
@@ -383,6 +395,13 @@ export function applyRealtimeEvents(client: QueryClient, wsId: string, events: r
     }
   }
 
+  if (waitReasonsChanged) {
+    include(workPrefixes.runs(wsId), false);
+    include(workPrefixes.issueRuns(wsId), false);
+    for (const [key, run] of client.getQueriesData<Run>({ queryKey: workPrefixes.run(wsId) })) {
+      if (run?.status === "queued" || run?.status === "claimed") include(key);
+    }
+  }
   for (const key of logKeys.values()) refreshRunEvents(client, key);
   // The workspace record lives in the account-wide me query, outside the workspace key space.
   if (workspaceChanged) void client.invalidateQueries({ queryKey: authKeys.me });

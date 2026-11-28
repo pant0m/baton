@@ -71,17 +71,33 @@ printf '%s\n' '{"type":"item.completed","item":{"id":"m","type":"agent_message",
 printf '%s\n' '{"type":"turn.completed","usage":{"input_tokens":5,"cached_input_tokens":1,"output_tokens":2}}'
 `
 
+const multiGrokScript = `
+case "$1" in
+--version) echo 'grok 1.0.92'; exit ;;
+models) printf '%s\n' 'You are logged in with grok.com.' 'Available models:' '  - grok-4.7'; exit ;;
+esac
+test "$BATON_RUN_TOKEN" = "` + testRunToken + `"
+test -x "$BATON_CLI"
+printf '%s\n' "$@" > args.txt
+while [ "$1" != --prompt-file ]; do shift; done
+/bin/cat "$2" > prompt.txt
+printf '%s\n' '{"type":"text","data":"grok done"}'
+printf '%s\n' '{"type":"end","sessionId":"grok-sess","usage":{"input_tokens":5,"output_tokens":2}}'
+`
+
 func TestDaemonRunsMultipleCLIRuntimes(t *testing.T) {
+	baton := fakeCLI(t, "baton", "exit 0")
+	t.Setenv("PATH", filepath.Dir(baton)+string(os.PathListSeparator)+os.Getenv("PATH"))
 	root, err := canonicalPath(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
 	workspaceID, agentID := uuid.New(), uuid.New()
-	kinds := []string{"pi", "claude", "codex"}
+	kinds := []string{"pi", "claude", "codex", "grok"}
 	runtimeIDs := map[string]uuid.UUID{}
 	runIDs := map[string]uuid.UUID{}
 	works := map[string]string{}
-	sessions := map[string]string{"pi": "", "claude": "claude-prev", "codex": "codex-prev"}
+	sessions := map[string]string{"pi": "", "claude": "claude-prev", "codex": "codex-prev", "grok": "grok-prev"}
 	kindByRuntime := map[uuid.UUID]string{}
 	kindByRun := map[uuid.UUID]string{}
 	for _, kind := range kinds {
@@ -110,7 +126,7 @@ func TestDaemonRunsMultipleCLIRuntimes(t *testing.T) {
 			for _, spec := range in.Runtimes {
 				got = append(got, spec.CLIKind+"@"+spec.CLIVersion)
 			}
-			if !slices.Equal(got, []string{"pi@1.6.1", "claude@2.1.332", "codex@0.171.0"}) {
+			if !slices.Equal(got, []string{"pi@1.6.1", "claude@2.1.332", "codex@0.171.0", "grok@1.0.92"}) {
 				t.Errorf("registration runtimes = %v", got)
 			}
 			mu.Lock()
@@ -119,6 +135,7 @@ func TestDaemonRunsMultipleCLIRuntimes(t *testing.T) {
 			// Answer out of order so the daemon must match by CLI kind.
 			respond(t, w, protocol.RegisterResponse{Runtimes: []protocol.RegisteredRuntime{
 				{ID: runtimeIDs["codex"], CLIKind: "codex", Generation: 2},
+				{ID: runtimeIDs["grok"], CLIKind: "grok", Generation: 2},
 				{ID: runtimeIDs["pi"], CLIKind: "pi", Generation: 2},
 				{ID: runtimeIDs["claude"], CLIKind: "claude", Generation: 2},
 			}})
@@ -223,6 +240,8 @@ func TestDaemonRunsMultipleCLIRuntimes(t *testing.T) {
 				in := readRequest[protocol.UsageReportRequest](t, r)
 				if in.RuntimeID != runtimeIDs[kind] || len(in.Usage) != 1 {
 					t.Errorf("%s usage = %+v", kind, in)
+				} else if kind == "grok" && (in.Usage[0].Provider != "xai" || in.Usage[0].TotalTokens != 7 || in.Usage[0].CostUSD != nil) {
+					t.Errorf("unexpected Grok usage: %+v", in.Usage[0])
 				}
 				w.WriteHeader(http.StatusNoContent)
 			case "session":
@@ -246,13 +265,14 @@ func TestDaemonRunsMultipleCLIRuntimes(t *testing.T) {
 	cfg := Config{APIURL: server.URL, PAT: testPAT, WorkspaceID: workspaceID.String(), DataDir: t.TempDir(), BrowseRoot: root,
 		MachineName: "multi", MaxConcurrency: 1, SkillScanDirs: []string{}, LocalUserConfigDir: t.TempDir(),
 		PiBinary: fakePi(t, multiPiScript), ClaudeBinary: fakeCLI(t, "claude", multiClaudeScript), CodexBinary: fakeCLI(t, "codex", multiCodexScript),
+		GrokBinary:   fakeCLI(t, "grok", multiGrokScript),
 		PollInterval: time.Hour, WSHeartbeatInterval: time.Hour, RunHeartbeatInterval: 50 * time.Millisecond}
 	done := make(chan error, 1)
 	go func() { done <- Run(ctx, cfg) }()
 
 	results := map[string]protocol.FinishRunRequest{}
 	statuses := map[string]string{}
-	for len(results) < 3 || len(statuses) < 3 {
+	for len(results) < len(kinds) || len(statuses) < len(kinds) {
 		select {
 		case in := <-finished:
 			results[<-finishKinds] = in
@@ -271,13 +291,14 @@ func TestDaemonRunsMultipleCLIRuntimes(t *testing.T) {
 
 	for kind, want := range map[string][2]string{
 		"pi": {"pi done", "pi-sess"}, "claude": {"claude done", "claude-sess"}, "codex": {"codex done", "codex-thread"},
+		"grok": {"grok done", "grok-sess"},
 	} {
 		got := results[kind]
 		if got.Outcome != "completed" || got.FinalText != want[0] || got.SessionID != want[1] {
 			t.Errorf("%s finish = %+v", kind, got)
 		}
 	}
-	if want := map[string]string{"pi": "p:ready", "claude": "anthropic:ready", "codex": "openai:ready"}; !mapsEqual(statuses, want) {
+	if want := map[string]string{"pi": "p:ready", "claude": "anthropic:ready", "codex": "openai:ready", "grok": "xai:ready"}; !mapsEqual(statuses, want) {
 		t.Errorf("provider statuses = %v", statuses)
 	}
 	claudeArgs := readMultiFile(t, works["claude"], "args.txt")
@@ -289,6 +310,14 @@ func TestDaemonRunsMultipleCLIRuntimes(t *testing.T) {
 	}
 	if prompt := readMultiFile(t, works["codex"], "prompt.txt"); !strings.Contains(prompt, "Be brief") || !strings.Contains(prompt, "Task for codex") {
 		t.Errorf("codex prompt = %q", prompt)
+	}
+	if args := readMultiFile(t, works["grok"], "args.txt"); !strings.Contains(args, "--resume\ngrok-prev\n") ||
+		!strings.Contains(args, "--rules\nBe brief\n") || strings.Contains(args, testRunToken) {
+		t.Error("Grok args did not carry rule and resume flags safely")
+	}
+	if prompt := readMultiFile(t, works["grok"], "prompt.txt"); !strings.Contains(prompt, "Task for grok") ||
+		!strings.Contains(prompt, `"$BATON_CLI" issue comment add`) || strings.Contains(prompt, testRunToken) {
+		t.Error("Grok prompt did not carry the task and write-back instructions safely")
 	}
 	if piArgs := readMultiFile(t, works["pi"], "args.txt"); strings.Contains(piArgs, "--session-id") {
 		t.Errorf("pi resumed without a local session: %q", piArgs)
@@ -394,7 +423,7 @@ func TestResolveAdapters(t *testing.T) {
 		}
 		return out
 	}
-	if got := kindsOf(Config{}); !slices.Equal(got, []string{"pi", "claude", "codex"}) {
+	if got := kindsOf(Config{}); !slices.Equal(got, []string{"pi", "claude", "codex", "grok"}) {
 		t.Errorf("default = %v", got)
 	}
 	if got := kindsOf(Config{PiBinary: "/x/pi"}); !slices.Equal(got, []string{"pi"}) {

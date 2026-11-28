@@ -6,6 +6,7 @@ import { Button, Field, Input, Select } from "@baton/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { ActorOptions, actorOption, isSquadSelectable, selectableActor, useWorkspaceSquads } from "../agents/actor-options";
+import { useAgentWorkload } from "../agents/agent-workload";
 import { errorMessage } from "../error-message";
 import { format, t } from "../i18n";
 import { LabelChips } from "../labels/label-chip";
@@ -20,6 +21,7 @@ import { AttachmentList } from "./attachment-list";
 import { IssueDependenciesSection } from "./issue-dependencies";
 import { HandoffConfirm, ReviewDeliveryConfirm } from "./handoff-confirm";
 import { actorLabel, memberName, SquadAssigneeBadge } from "./issue-display";
+import { IssueUsageSection } from "./issue-usage";
 
 type Save = (input: UpdateIssueInput | ((current: IssueDetail) => UpdateIssueInput)) => Promise<unknown>;
 
@@ -305,6 +307,7 @@ export function IssueSidebar({ issue, statuses, members, agents, squads: squadsP
   }
   const squadQuery = useWorkspaceSquads(squadsProp === undefined);
   const squads = squadsProp ?? squadQuery.data?.squads;
+  const workload = useAgentWorkload();
   const assignee = actorOption(issue.assignee);
   const selectableAssignee = issue.assignee?.type === "agent"
     ? agents?.some(agent => agent.id === issue.assignee?.id && agent.archivedAt === null)
@@ -331,7 +334,7 @@ export function IssueSidebar({ issue, statuses, members, agents, squads: squadsP
         {issue.assignee && !selectableAssignee && <option value={assignee} disabled>
           {actorLabel(issue.assignee, membersReady ? members : undefined, membersTruncated, agents, squads)}
         </option>}
-        <ActorOptions members={members} agents={agents} squads={squads} />
+        <ActorOptions members={members} agents={agents} squads={squads} workload={workload} />
       </SelectField>
       {issue.assignee?.type === "squad" && (
         <SquadAssigneeBadge squadId={issue.assignee.id} squads={squads} agents={agents} />
@@ -359,5 +362,6 @@ export function IssueSidebar({ issue, statuses, members, agents, squads: squadsP
     <DateField name="start" issue={issue} save={save} />
     <DateField name="due" issue={issue} save={save} />
     <AttachmentList issueId={issue.id} apiBase={apiBase} />
+    <IssueUsageSection issueId={issue.id} agents={agents} />
   </aside>;
 }

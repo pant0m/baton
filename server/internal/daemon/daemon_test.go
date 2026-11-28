@@ -231,6 +231,12 @@ printf '%s\n' '{"type":"session","id":"fake-session"}'
 							}
 						}
 						respond(t, w, protocol.StartRunResponse{RunID: id, Status: "running"})
+					case runRoute(id, "directory-wait"):
+						in := readRequest[protocol.DirectoryWaitRequest](t, r)
+						if !waiting || id != runID || !in.Waiting || in.BlockerRunID != holderID {
+							t.Errorf("unexpected directory wait report: %+v", in)
+						}
+						w.WriteHeader(http.StatusNoContent)
 					case runRoute(id, "heartbeat"):
 						_ = readRequest[protocol.RunHeartbeatRequest](t, r)
 						_, markerErr := os.Stat(marker)
@@ -576,6 +582,10 @@ func TestRunCancelsLocallyWhenHeartbeatLeaseExpires(t *testing.T) {
 			runID := uuid.New()
 			var heartbeats atomic.Int32
 			d := newRunTestDaemon(t, "touch started\nexec /bin/sleep 30", runID, func(action string, w http.ResponseWriter, r *http.Request) {
+				if action == "directory-wait" && waiting {
+					w.WriteHeader(http.StatusNoContent)
+					return
+				}
 				if action != "heartbeat" {
 					t.Errorf("unexpected %s after lease loss", action)
 					w.WriteHeader(500)

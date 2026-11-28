@@ -11,7 +11,7 @@ import { useApi } from "../platform/api-context";
 import { NavigationLink } from "../platform/navigation";
 import { RuntimeCLIBadge, RuntimeStatus, RuntimeTimestamp, useRuntimes } from "../runtimes/runtime-display";
 import { LoadFeedback } from "../settings/settings-controls";
-import { formatRunCost, RunDuration, runFailureKind, runFailureMessage, RunStatusBadge, RunStopButton, runTriggerLabel } from "./run-display";
+import { formatRunCost, formatUsageCount, RunDuration, runFailureKind, runFailureMessage, RunStatusBadge, RunStopButton, runTriggerLabel, RunWaitReasonText } from "./run-display";
 import { RunContextReceipt } from "./run-context-receipt";
 import { RunEventStream } from "./run-event-stream";
 import { RunInputs } from "./run-inputs";
@@ -20,8 +20,6 @@ const usageColumns = [
   ["runUsageInput", "inputTokens"], ["runUsageOutput", "outputTokens"], ["runUsageCacheRead", "cacheReadTokens"],
   ["runUsageCacheWrite", "cacheWriteTokens"], ["runUsageTotal", "totalTokens"],
 ] as const;
-const tokenCount = new Intl.NumberFormat("zh-CN");
-
 function UsageTable({ usage }: { usage: readonly RunUsageEntry[] }) {
   if (!usage.length) return <p className="text-muted">{t("runUsageEmpty")}</p>;
   return <div className="overflow-x-auto rounded-panel border border-divider bg-surface shadow-(--shadow-card)">
@@ -39,7 +37,7 @@ function UsageTable({ usage }: { usage: readonly RunUsageEntry[] }) {
             <span className="block">{row.model}</span>
             <span className="block font-normal text-muted">{row.provider}</span>
           </th>
-          {usageColumns.map(([, field]) => <td key={field} className="px-3 py-2 text-right tabular-nums">{tokenCount.format(row[field])}</td>)}
+          {usageColumns.map(([, field]) => <td key={field} className="px-3 py-2 text-right tabular-nums">{formatUsageCount(row[field])}</td>)}
           <td className="px-3 py-2 text-right tabular-nums">{formatRunCost(row.costUsd)}</td>
         </tr>)}
       </tbody>
@@ -62,7 +60,7 @@ function UsageTotals({ usage }: { usage: readonly RunUsageEntry[] }) {
   return <>
     <div className="grid gap-1">
       <dt className="text-caption text-muted">{t("runUsageTotal")}</dt>
-      <dd className="text-heading font-semibold">{usage.length ? tokenCount.format(tokens) : t("runUnknown")}</dd>
+      <dd className="text-heading font-semibold">{usage.length ? formatUsageCount(tokens) : t("runUnknown")}</dd>
     </div>
     <div className="grid gap-1">
       <dt className="text-caption text-muted">{t("runUsageReportedCost")}</dt>
@@ -101,7 +99,7 @@ export function RunDetailPage({ slug, id }: { slug: string; id: string }) {
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex min-w-0 flex-wrap items-center gap-3">
             <h1 className="text-title font-semibold tracking-tight">{t("runDetail")}</h1>
-            {run && <RunStatusBadge status={run.status} />}
+            {run && <><RunStatusBadge status={run.status} /><RunWaitReasonText {...run} /></>}
           </div>
           {run && <RunStopButton key={run.id} run={run} />}
         </div>

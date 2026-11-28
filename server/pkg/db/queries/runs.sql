@@ -100,7 +100,7 @@ RETURNING *;
 -- name: RequeueUndeliveredRun :one
 UPDATE runs SET status = 'queued', generation = 0,
     claimed_at = NULL, last_heartbeat_at = NULL, updated_at = @updated_at,
-    squad_id = @squad_id, is_guest = @is_guest, context_receipt = NULL
+    squad_id = @squad_id, is_guest = @is_guest, context_receipt = NULL, directory_wait_blocker_id = NULL
 WHERE workspace_id = @workspace_id AND id = @id
 RETURNING *;
 
@@ -114,7 +114,7 @@ WHERE workspace_id = @workspace_id AND id = @id
 RETURNING *;
 
 -- name: StartRun :one
-UPDATE runs SET status = 'running', started_at = $3,
+UPDATE runs SET status = 'running', started_at = $3, directory_wait_blocker_id = NULL,
     last_heartbeat_at = $3, updated_at = $3
 WHERE workspace_id = $1 AND id = $2
 RETURNING *;
@@ -125,7 +125,7 @@ WHERE workspace_id = $1 AND id = $2;
 
 -- name: SetRunTerminal :one
 UPDATE runs SET status = $3, failure_kind = $4, failure_message = $5,
-    session_id = $6, branch_name = $7, leftover_ref = $8, finished_at = $9, updated_at = $9
+    session_id = $6, branch_name = $7, leftover_ref = $8, finished_at = $9, updated_at = $9, directory_wait_blocker_id = NULL
 WHERE workspace_id = $1 AND id = $2
 RETURNING *;
 

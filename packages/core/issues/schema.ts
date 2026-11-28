@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { AttachmentSchema } from "../attachments/schema";
 import { LabelSummarySchema } from "../labels/schema";
+import { RunWaitReasonSchema } from "../runs/schema";
 import { actorSchema, date, prioritySchema, timestamp, type ActorInput, type Priority } from "../api/work-fields";
 
 const issueFields = z.object({
@@ -40,8 +41,12 @@ function mapIssue<T extends z.infer<typeof issueFields>>({
 }
 
 export const IssueSchema = issueFields.transform(mapIssue);
-export const IssueDetailSchema = issueFields.extend({ acceptance_criteria: z.string().optional(), attachments: z.array(AttachmentSchema).default([]) })
-  .transform(({ acceptance_criteria, ...row }) => ({ ...mapIssue(row), ...(acceptance_criteria ? { acceptanceCriteria: acceptance_criteria } : {}) }));
+export const IssueDetailSchema = issueFields.extend({ wait_reason: RunWaitReasonSchema.nullish(), acceptance_criteria: z.string().optional(), attachments: z.array(AttachmentSchema).default([]) })
+  .transform(({ acceptance_criteria, wait_reason, ...row }) => ({
+    ...mapIssue(row),
+    ...(acceptance_criteria ? { acceptanceCriteria: acceptance_criteria } : {}),
+    ...(wait_reason ? { waitReason: wait_reason } : {}),
+  }));
 export const MovedIssueSchema = issueFields.extend({ rebalanced: z.boolean() }).transform(mapIssue);
 export const IssueChildrenSchema = z.object({ issues: z.array(IssueSchema) });
 export const IssueListSchema = IssueChildrenSchema.extend({ next_cursor: z.string().nullable() })

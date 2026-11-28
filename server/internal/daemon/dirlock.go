@@ -10,6 +10,8 @@ import (
 	"slices"
 	"sync"
 	"syscall"
+
+	"github.com/google/uuid"
 )
 
 type DirLocks struct {
@@ -103,10 +105,27 @@ func (l *DirLocks) acquireMany(ctx context.Context, keys ...string) (directoryLo
 	return held, nil
 }
 
+type directoryWaitKey struct{}
+
+type directoryWait struct {
+	runID  uuid.UUID
+	report func(waiting bool, blocker uuid.UUID)
+}
+
+func withDirectoryWait(ctx context.Context, runID uuid.UUID, report func(bool, uuid.UUID)) context.Context {
+	return context.WithValue(ctx, directoryWaitKey{}, directoryWait{runID: runID, report: report})
+}
+
+type directoryEntry struct {
+	runID    uuid.UUID
+	released chan struct{}
+}
+
 func (l *DirLocks) acquire(ctx context.Context, key string) (func(), error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	wait, _ := ctx.Value(directoryWaitKey{}).(directoryWait)
 	l.mu.Lock()
 	if l.queues == nil {
 		l.queues = make(map[string]*list.List)
@@ -116,31 +135,43 @@ func (l *DirLocks) acquire(ctx context.Context, key string) (func(), error) {
 		queue = list.New()
 		l.queues[key] = queue
 	}
-	ready := make(chan struct{})
-	entry := queue.PushBack(ready)
-	if queue.Front() == entry {
-		close(ready)
-	}
+	acquisition := directoryEntry{runID: wait.runID, released: make(chan struct{})}
+	entry := queue.PushBack(acquisition)
 	l.mu.Unlock()
 
 	release := sync.OnceFunc(func() {
 		l.mu.Lock()
 		defer l.mu.Unlock()
-		first := queue.Front() == entry
 		queue.Remove(entry)
+		close(acquisition.released)
 		if queue.Len() == 0 {
 			delete(l.queues, key)
-		} else if first {
-			close(queue.Front().Value.(chan struct{}))
 		}
 	})
-	select {
-	case <-ctx.Done():
-	case <-ready:
+	var reported *directoryEntry
+	for ctx.Err() == nil {
+		l.mu.Lock()
+		front := queue.Front()
+		holder := front.Value.(directoryEntry)
+		l.mu.Unlock()
+		if front == entry {
+			if reported != nil {
+				wait.report(false, uuid.Nil)
+			}
+			if ctx.Err() == nil {
+				return release, nil
+			}
+			break
+		}
+		if wait.report != nil && (reported == nil || holder.released != reported.released) {
+			wait.report(true, holder.runID)
+			reported = &holder
+		}
+		select {
+		case <-ctx.Done():
+		case <-holder.released:
+		}
 	}
-	if err := ctx.Err(); err != nil {
-		release()
-		return nil, err
-	}
-	return release, nil
+	release()
+	return nil, ctx.Err()
 }

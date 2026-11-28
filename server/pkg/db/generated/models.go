@@ -393,6 +393,7 @@ type Run struct {
 	ContextReceipt          []byte             `json:"context_receipt"`
 	FirstDeliveryAt         pgtype.Timestamptz `json:"first_delivery_at"`
 	DeliveryTrackingEnabled bool               `json:"delivery_tracking_enabled"`
+	DirectoryWaitBlockerID  pgtype.UUID        `json:"directory_wait_blocker_id"`
 }
 
 type RunEvent struct {

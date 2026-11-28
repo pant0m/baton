@@ -104,6 +104,11 @@ function mount(options: {
       }
       return Response.json(record);
     }
+    if (path === endpoint + "/usage") return Response.json({ totals: {
+      run_count: 0, retry_count: 0, input_tokens: 0, output_tokens: 0, cache_read_tokens: 0,
+      cache_write_tokens: 0, total_tokens: 0, cost_usd: null, cost_missing_runs: 0,
+    }, by_agent: [] });
+    if (path === "/api/agents/workload") return Response.json({ agents: [] });
     if (path === endpoint + "/runs") return Response.json({ runs: [], next_cursor: null });
     if (path === endpoint + "/children") return Response.json({ issues: [issue(13, "done")] }, { headers: { "X-Baton-Truncated": "true" } });
     if (path === endpoint + "/comments") {
@@ -992,4 +997,33 @@ test("the dependency sidebar links both directions and adds or removes blockers"
     { path: endpoint + "/dependencies", method: "POST", body: { blocker: "ACM-5" } },
     { path: endpoint + "/dependencies/blocker", method: "DELETE", body: undefined },
   ]);
+});
+
+test("shows workload in the native assignee option and renders partial issue usage", async () => {
+  mount({ respond: ({ path }) => {
+    if (path === "/api/agents") return Response.json({ agents: [activeAgent] });
+    if (path === "/api/agents/workload") {
+      return Response.json({ agents: [{ agent_id: activeAgent.id, online: false, queued: 2, running: 1 }] });
+    }
+    if (path === endpoint + "/usage") {
+      const totals = { run_count: 3, retry_count: 1, input_tokens: 1000, output_tokens: 20, cache_read_tokens: 4,
+        cache_write_tokens: 2, total_tokens: 1026, cost_usd: 0, cost_missing_runs: 2 };
+      return Response.json({ totals, by_agent: [{ ...totals, total_tokens: 24, cost_missing_runs: 1, agent_id: activeAgent.id }] });
+    }
+  } });
+  expect(await screen.findByRole("option", { name: /离线.*排队 2.*执行中 1/ })).toBeTruthy();
+  const usage = within(await screen.findByRole("region", { name: t("issueUsageHeading") }));
+  expect(await usage.findByText("2 次运行未上报费用")).toBeTruthy();
+  expect(usage.getByText("1,026")).toBeTruthy();
+  expect(usage.getAllByText("$0.0000（部分）")).toHaveLength(2);
+});
+
+test("shows a held prerequisite beside the composer before any run exists", async () => {
+  mount({ respond: ({ path }) => {
+    if (path === `/api/issues/${parent.identifier}` || path === endpoint) {
+      return Response.json({ ...parent, assignee: { type: "agent", id: activeAgent.id }, wait_reason: "prerequisites" });
+    }
+  } });
+  expect(await screen.findByText(t("issueCurrentRun"))).toBeTruthy();
+  expect(screen.getByText(t("runWaitPrerequisites"))).toBeTruthy();
 });
