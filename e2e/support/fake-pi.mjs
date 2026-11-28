@@ -15,6 +15,35 @@ if (args.includes("--version")) {
 }
 
 const arg = (flag) => args.includes(flag) ? args[args.indexOf(flag) + 1] : undefined;
+
+// Mirrors `pi auth check --json`: a verdict on stdout, exit 0 when ready and 1 when not.
+function authCheck() {
+  const verdict = (code, fields) => {
+    process.stdout.write(JSON.stringify(fields) + "\n");
+    process.exit(code);
+  };
+  const provider = arg("--provider");
+  if (args.includes("--credentials")) {
+    process.stderr.write("Provider checks must never ask for credentials\n");
+    process.exit(2);
+  }
+  const expected = ["auth", "check", "--provider", provider, "--json", "--no-refresh"];
+  if (!provider || args.length !== expected.length || args.some((value, index) => value !== expected[index])) {
+    process.stderr.write(`Unexpected auth check: ${args.join(" ")}\n`);
+    process.exit(2);
+  }
+  // Baton points the check at a private copy of the provider config, never the user's own directory.
+  if (!process.env.PI_CODING_AGENT_DIR) {
+    process.stderr.write("Expected a private Pi config directory\n");
+    process.exit(2);
+  }
+  if (provider === "baton-e2e") verdict(0, { status: "ready", provider, authType: "api_key" });
+  const authFile = join(process.env.PI_CODING_AGENT_DIR, "auth.json");
+  const stored = existsSync(authFile) ? JSON.parse(readFileSync(authFile, "utf8"))[provider] : undefined;
+  if (stored?.type === "oauth") verdict(0, { status: "ready", provider, authType: "oauth" });
+  verdict(1, { status: "not_ready", provider, reason: "credentials_not_configured" });
+}
+if (args[0] === "auth") authCheck();
 const mode = arg("--mode");
 if (mode !== "rpc" && mode !== "json") throw new Error("Expected Pi RPC or JSON mode");
 const { HOME, TMPDIR, BATON_RUN_ID, BATON_RUN_TOKEN, BATON_API_URL, BATON_WORKSPACE_ID } = process.env;

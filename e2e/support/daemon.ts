@@ -19,7 +19,7 @@ export type TestDaemon = {
 };
 
 export async function withDaemon(page: Page, workspaceId: string, use: (daemon: TestDaemon) => Promise<void>,
-  { machineName = "Baton E2E workstation" }: { machineName?: string } = {}) {
+  { machineName = "Baton E2E workstation", piAuth }: { machineName?: string; piAuth?: object } = {}) {
   const root = await mkdtemp(join(tmpdir(), "baton-e2e-daemon-"));
   const markers = join(root, "tmp");
   let daemon: ChildProcess | undefined;
@@ -31,6 +31,12 @@ export async function withDaemon(page: Page, workspaceId: string, use: (daemon: 
     const browseRoot = join(root, "browse");
     const projectDir = join(browseRoot, "example-project");
     await Promise.all([home, batonHome, dataDir, projectDir, markers].map(path => mkdir(path, { recursive: true })));
+    if (piAuth) {
+      // The daemon reads the machine's own Pi credentials from the default config directory.
+      const piConfig = join(home, ".pi", "agent");
+      await mkdir(piConfig, { recursive: true });
+      await writeFile(join(piConfig, "auth.json"), JSON.stringify(piAuth), { mode: 0o600 });
+    }
 
     const pat = await write(page, "POST", "/api/tokens", workspaceId, { name: machineName, expires_in_days: 30 });
     expect(pat.status()).toBe(201);
