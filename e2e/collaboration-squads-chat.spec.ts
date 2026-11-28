@@ -15,6 +15,7 @@ const button = (root: Page | Locator, name: string) => root.getByRole("button", 
 const label = (root: Page | Locator, name: string) => root.getByLabel(name, { exact: true });
 const idFromUrl = (page: Page) => new URL(page.url()).pathname.split("/").at(-1)!;
 const mentionAgent = "Release reviewer";
+const escapeRegExp = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
 
 const test = base.extend<{ stack: { owner: Awaited<ReturnType<typeof workspace>>; daemon: TestDaemon } }>({
   stack: async ({ page, context }, use) => {
@@ -66,7 +67,9 @@ function documentNavigations(page: Page) {
 async function mention(page: Page, agent: string, text: string) {
   const editor = label(page, t("issueCommentBody"));
   await editor.fill(text + " @");
-  await page.getByRole("option", { name: agent + " " + t("mentionAgent"), exact: true }).click();
+  // The option label gains live workload (" · 执行中 1") while the agent is busy.
+  const name = new RegExp(`^${escapeRegExp(`${agent} ${t("mentionAgent")}`)}(?: · |$)`, "u");
+  await page.getByRole("option", { name }).click();
   await expect(editor).toHaveValue(/mention:\/\/agent\//u);
   await button(page, t("issueSend")).click();
 }

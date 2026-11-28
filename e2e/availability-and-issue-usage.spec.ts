@@ -39,6 +39,7 @@ test("held and offline run reasons recur in the composer, timeline and run detai
   await expect(page.getByText(t("runWaitRuntimeOffline"), { exact: true })).toHaveCount(2);
   await expect(option).toHaveText(`Offline reviewer · ${t("workloadOffline")} · ${t("workloadQueued", { count: 1 })}`);
   await page.getByRole("link", { name: t("runViewLogs"), exact: true }).click();
+  await expect(page.getByRole("heading", { name: t("runDetail"), exact: true })).toBeVisible();
   await expect(page.getByText(t("runWaitRuntimeOffline"), { exact: true })).toBeVisible();
 });
 
