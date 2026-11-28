@@ -2,22 +2,16 @@
 // A deterministic stand-in for the Claude Code CLI. It speaks only the print-mode surface Baton uses:
 // `--version`, `auth status`, and `-p --output-format stream-json|json` with the prompt on stdin, either
 // as plain text or, with `--input-format stream-json`, as a stream of user messages that stays open.
-import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { readFileSync } from "node:fs";
 import process from "node:process";
 import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
+import {
+  assertRunEnvAndNoTokenLeak, assertScrubbedDaemonEnv, draftRequest, emitJSON as emit, fail, parseOptions, requireIssue,
+  triggeringComments, waitForRelease,
+} from "./fake-cli-kit.mjs";
 
 const args = process.argv.slice(2);
-
-function fail(message) {
-  process.stderr.write(message + "\n");
-  process.exit(2);
-}
-
-function emit(record) {
-  process.stdout.write(JSON.stringify(record) + "\n");
-}
 
 if (args.length === 1 && args[0] === "--version") {
   process.stdout.write("2.1.332 (Claude Code)\n");
@@ -31,26 +25,15 @@ if (args.length === 2 && args[0] === "auth" && args[1] === "status") {
   process.exit(0);
 }
 
-const valued = new Set([
-  "--output-format", "--input-format", "--permission-mode", "--effort", "--model", "--append-system-prompt", "--resume",
-  "--mcp-config", "--tools",
-]);
-const switches = new Set(["-p", "--verbose", "--no-session-persistence", "--replay-user-messages"]);
-const options = {};
-const addDirs = [];
-for (let i = 0; i < args.length; i++) {
-  const flag = args[i];
-  if (switches.has(flag)) {
-    options[flag] = true;
-  } else if (flag === "--add-dir" || valued.has(flag)) {
-    if (i + 1 >= args.length) fail(`Missing value for ${flag}`);
-    const value = args[++i];
-    if (flag === "--add-dir") addDirs.push(value);
-    else options[flag] = value;
-  } else {
-    fail(`Unexpected Claude Code argument: ${flag}`);
-  }
-}
+const { options } = parseOptions(args, {
+  engine: "Claude Code",
+  switches: ["-p", "--verbose", "--no-session-persistence", "--replay-user-messages"],
+  valued: [
+    "--output-format", "--input-format", "--permission-mode", "--effort", "--model", "--append-system-prompt", "--resume",
+    "--mcp-config", "--tools",
+  ],
+  repeated: ["--add-dir"],
+});
 if (!options["-p"]) fail("Expected print mode (-p)");
 
 const streaming = options["--input-format"] === "stream-json";
@@ -81,7 +64,7 @@ const model = options["--model"] ?? "claude-sonnet-4-6";
 if (options["--output-format"] === "json") {
   // Draft generation: a single JSON result whose text is the draft object.
   if (streaming || !options["--no-session-persistence"] || options["--tools"] !== "") fail("Expected a tool-less, session-less draft");
-  const { prompt: description, existing_skills: skills } = JSON.parse(prompt.slice(prompt.lastIndexOf("\n") + 1));
+  const { prompt: description, existing_skills: skills } = draftRequest(prompt);
   if (!description || !Array.isArray(skills)) fail("Invalid draft prompt");
   const draft = { name: "Draft Claude Code reviewer", description, instructions: "Review changes.", suggested_skill_ids: [] };
   emit({ type: "result", subtype: "success", is_error: false, session_id: "claude-draft", result: JSON.stringify(draft) });
@@ -91,11 +74,11 @@ if (options["--output-format"] === "json") {
 if (options["--output-format"] !== "stream-json" || !options["--verbose"] || options["--permission-mode"] !== "bypassPermissions") {
   fail("Expected streaming print mode with bypassed permissions");
 }
-const { BATON_RUN_ID, BATON_RUN_TOKEN, BATON_API_URL, BATON_WORKSPACE_ID } = process.env;
-if (!BATON_RUN_ID || !BATON_RUN_TOKEN || !BATON_API_URL || !BATON_WORKSPACE_ID) fail("Expected the Baton run environment");
-if (process.env.BATON_HOME || process.env.BATON_TOKEN) fail("Daemon credentials must not reach the agent CLI");
-const issue = /Baton issue ([\w-]+):/u.exec(prompt)?.[1];
-if (!issue) fail("Expected a Baton issue prompt");
+const { BATON_RUN_ID } = assertRunEnvAndNoTokenLeak({
+  args, prompt, required: ["BATON_RUN_ID", "BATON_RUN_TOKEN", "BATON_API_URL", "BATON_WORKSPACE_ID"],
+});
+assertScrubbedDaemonEnv();
+const issue = requireIssue(prompt);
 if (options["--mcp-config"]) JSON.parse(readFileSync(options["--mcp-config"], "utf8"));
 
 const sessionId = options["--resume"] ?? `claude-session-${BATON_RUN_ID}`;
@@ -122,22 +105,20 @@ function declineWithdrawal(request) {
 emit({ type: "system", subtype: "init", session_id: sessionId, model, cwd: process.cwd(), tools: ["Bash"] });
 if (opening) replay(opening);
 
-if (prompt.split("\n## Triggering Comments\n")[1]?.includes("Hold engine reply")) {
+if (triggeringComments(prompt)?.includes("Hold engine reply")) {
   // Stays inside its turn until the test writes the release marker, taking in input sent meanwhile.
-  const release = join(process.env.TMPDIR ?? "", `${BATON_RUN_ID}-finish`);
   const idle = Symbol("idle");
   say("Holding the reply.");
-  for (let waited = 0; !existsSync(release); waited++) {
-    if (waited > 600) fail("Timed out waiting for the test to release the run");
+  await waitForRelease(BATON_RUN_ID, async () => {
     const next = pending ? await Promise.race([pending, delay(50, idle)]) : await delay(50, idle);
-    if (next === idle) continue;
+    if (next === idle) return;
     pending = next ? nextMessage() : null;
     if (next?.type === "control_request") declineWithdrawal(next);
     else if (next?.type === "user" && next.uuid) {
       replay(next);
       say(`Steered: ${messageText(next)}`);
     }
-  }
+  });
 }
 emit({
   type: "assistant", session_id: sessionId,

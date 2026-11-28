@@ -13,7 +13,7 @@
     "build": "turbo run build",
     "dev:web": "turbo run dev --filter @baton/web",
     "test:e2e": "playwright test",
-    "test:lint-rules": "node --test scripts/eslint-boundaries.test.mjs"
+    "test:lint-rules": "node --test scripts/eslint-boundaries.test.mjs e2e/support/fake-cli-kit.smoke.mjs"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",

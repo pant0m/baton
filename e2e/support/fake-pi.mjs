@@ -7,6 +7,9 @@ import { join } from "node:path";
 import process from "node:process";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath, URL } from "node:url";
+import {
+  assertRunEnvAndNoTokenLeak, assertScrubbedDaemonEnv, draftRequest, emitEvent as emit, parseFlag, triggeringComments,
+} from "./fake-cli-kit.mjs";
 
 const args = process.argv.slice(2);
 if (args.includes("--version")) {
@@ -14,7 +17,9 @@ if (args.includes("--version")) {
   process.exit(0);
 }
 
-const arg = (flag) => args.includes(flag) ? args[args.indexOf(flag) + 1] : undefined;
+const arg = (flag) => parseFlag(args, flag);
+// Pi failures surface as thrown errors so the RPC loop reports them and settles the run.
+const raise = (message) => { throw new Error(message); };
 
 // Mirrors `pi auth check --json`: a verdict on stdout, exit 0 when ready and 1 when not.
 function authCheck() {
@@ -53,10 +58,6 @@ writeFileSync(groupMarker, "");
 process.once("exit", () => rmSync(groupMarker, { force: true }));
 const assistant = { role: "assistant", provider: "baton-e2e", model: "fake-pi-1.6.1" };
 const tool = { toolCallId: "collaboration", toolName: "baton_cli", args: { cwd: process.cwd() } };
-
-function emit(type, fields = {}) {
-  process.stdout.write(JSON.stringify({ type, ...fields }) + "\n");
-}
 
 const controller = new AbortController();
 const { signal } = controller;
@@ -119,8 +120,7 @@ function generateDraft(prompt) {
   for (const flag of ["--no-session", "--no-mcp", "--no-extensions"]) {
     if (!args.includes(flag)) throw new Error(`Missing draft flag ${flag}`);
   }
-  const { prompt: description, existing_skills: skills, current_draft: current } =
-    JSON.parse(prompt.slice(prompt.lastIndexOf("\n") + 1));
+  const { prompt: description, existing_skills: skills, current_draft: current } = draftRequest(prompt);
   if (!description || !Array.isArray(skills)) throw new Error("Invalid draft prompt");
   // A revision keeps the hand-edited name and instructions and only rewrites the description.
   finish(JSON.stringify({
@@ -192,7 +192,7 @@ async function run(prompt) {
     }
     finish(instruction);
   } else if (scenario === "busy") {
-    const inputs = prompt.split("\n## Triggering Comments\n")[1];
+    const inputs = triggeringComments(prompt);
     if (!inputs) throw new Error("Missing triggering comments");
     delta(inputs);
     if (inputs.includes("Hold initial reply") || inputs.includes("Hold queued follow-up")) {
@@ -257,10 +257,12 @@ async function run(prompt) {
     delta("Reviewing the project in real time. I will post the result and move the issue into review.");
     emit("tool_execution_start", tool);
     await checkpoint("finish");
-    if (!BATON_RUN_TOKEN || !BATON_WORKSPACE_ID || new URL(BATON_API_URL).hostname !== "127.0.0.1" ||
-        existsSync(join(HOME, ".baton", "config.json")) || process.env.BATON_HOME || process.env.BATON_TOKEN) {
-      throw new Error("Expected a loopback run token and an isolated home");
-    }
+    const isolation = "Expected a loopback run token and an isolated home";
+    assertRunEnvAndNoTokenLeak({
+      args, prompt, required: ["BATON_RUN_TOKEN", "BATON_WORKSPACE_ID", "BATON_API_URL"], message: isolation, fail: raise,
+    });
+    assertScrubbedDaemonEnv({ message: isolation, fail: raise });
+    if (new URL(BATON_API_URL).hostname !== "127.0.0.1" || existsSync(join(HOME, ".baton", "config.json"))) raise(isolation);
     const skills = args.flatMap((arg, index) => arg === "--skill" ? [args[index + 1]] : []);
     if (!skills.some(path => {
       const document = statSync(path).isDirectory() ? join(path, "SKILL.md") : path;

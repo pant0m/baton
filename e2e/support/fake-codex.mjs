@@ -1,21 +1,14 @@
 #!/usr/bin/env node
 // A deterministic stand-in for the Codex CLI. It speaks only the exec surface Baton uses:
 // `--version`, `login status`, and `exec [resume <id>] --json ... -` with the prompt on stdin.
-import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { readFileSync } from "node:fs";
 import process from "node:process";
-import { setTimeout as delay } from "node:timers/promises";
+import {
+  assertRunEnvAndNoTokenLeak, assertScrubbedDaemonEnv, draftRequest, emitEvent as emit, fail, parseOptions, requireIssue,
+  triggeringComments, waitForRelease,
+} from "./fake-cli-kit.mjs";
 
 const args = process.argv.slice(2);
-
-function fail(message) {
-  process.stderr.write(message + "\n");
-  process.exit(2);
-}
-
-function emit(type, fields = {}) {
-  process.stdout.write(JSON.stringify({ type, ...fields }) + "\n");
-}
 
 if (args.length === 1 && args[0] === "--version") {
   process.stdout.write("codex-cli 0.171.0\n");
@@ -37,23 +30,12 @@ if (rest[0] === "resume") {
 if (rest.at(-1) !== "-") fail("Expected the prompt on stdin");
 rest = rest.slice(0, -1);
 
-const valued = new Set(["-C", "-m", "-s"]);
-const switches = new Set(["--json", "--dangerously-bypass-approvals-and-sandbox", "--skip-git-repo-check", "--ephemeral"]);
-const options = {};
-const overrides = [];
-for (let i = 0; i < rest.length; i++) {
-  const flag = rest[i];
-  if (switches.has(flag)) {
-    options[flag] = true;
-  } else if (flag === "-c" || valued.has(flag)) {
-    if (i + 1 >= rest.length) fail(`Missing value for ${flag}`);
-    const value = rest[++i];
-    if (flag === "-c") overrides.push(value);
-    else options[flag] = value;
-  } else {
-    fail(`Unexpected Codex argument: ${flag}`);
-  }
-}
+const { options, repeated: { "-c": overrides } } = parseOptions(rest, {
+  engine: "Codex",
+  switches: ["--json", "--dangerously-bypass-approvals-and-sandbox", "--skip-git-repo-check", "--ephemeral"],
+  valued: ["-C", "-m", "-s"],
+  repeated: ["-c"],
+});
 if (!options["--json"] || !options["--skip-git-repo-check"]) fail("Expected JSONL output outside a git check");
 if (resumeId && options["-C"]) fail("Resumed sessions keep their original working directory");
 
@@ -64,7 +46,7 @@ const threadId = resumeId ?? `codex-thread-${process.env.BATON_RUN_ID ?? "draft"
 if (options["--ephemeral"]) {
   // Draft generation: a read-only, ephemeral turn whose final message is the draft object.
   if (options["-s"] !== "read-only") fail("Expected a read-only draft sandbox");
-  const { prompt: description, existing_skills: skills } = JSON.parse(prompt.slice(prompt.lastIndexOf("\n") + 1));
+  const { prompt: description, existing_skills: skills } = draftRequest(prompt);
   if (!description || !Array.isArray(skills)) fail("Invalid draft prompt");
   const draft = { name: "Draft Codex reviewer", description, instructions: "Review changes.", suggested_skill_ids: [] };
   emit("thread.started", { thread_id: threadId });
@@ -75,11 +57,11 @@ if (options["--ephemeral"]) {
 }
 
 if (!options["--dangerously-bypass-approvals-and-sandbox"]) fail("Expected an unsandboxed agent run");
-const { BATON_RUN_ID, BATON_RUN_TOKEN, BATON_API_URL, BATON_WORKSPACE_ID } = process.env;
-if (!BATON_RUN_ID || !BATON_RUN_TOKEN || !BATON_API_URL || !BATON_WORKSPACE_ID) fail("Expected the Baton run environment");
-if (process.env.BATON_HOME || process.env.BATON_TOKEN) fail("Daemon credentials must not reach the agent CLI");
-const issue = /Baton issue ([\w-]+):/u.exec(prompt)?.[1];
-if (!issue) fail("Expected a Baton issue prompt");
+const { BATON_RUN_ID } = assertRunEnvAndNoTokenLeak({
+  args, prompt, required: ["BATON_RUN_ID", "BATON_RUN_TOKEN", "BATON_API_URL", "BATON_WORKSPACE_ID"],
+});
+assertScrubbedDaemonEnv();
+const issue = requireIssue(prompt);
 
 const effort = /^model_reasoning_effort="(\w+)"$/u.exec(overrides.find(value => value.startsWith("model_reasoning_effort=")) ?? "")?.[1]
   ?? "default";
@@ -90,13 +72,9 @@ const command = { id: "item_0", type: "command_execution", command: `baton issue
 
 emit("thread.started", { thread_id: threadId });
 emit("turn.started");
-if (prompt.split("\n## Triggering Comments\n")[1]?.includes("Hold engine reply")) {
+if (triggeringComments(prompt)?.includes("Hold engine reply")) {
   // Stays inside its turn until the test writes the release marker. Nothing reads stdin again.
-  const release = join(process.env.TMPDIR ?? "", `${BATON_RUN_ID}-finish`);
-  for (let waited = 0; !existsSync(release); waited++) {
-    if (waited > 600) fail("Timed out waiting for the test to release the run");
-    await delay(50);
-  }
+  await waitForRelease(BATON_RUN_ID);
 }
 emit("item.started", { item: { ...command, aggregated_output: "", exit_code: null, status: "in_progress" } });
 emit("item.completed", { item: { ...command, aggregated_output: `Viewed ${issue}\n`, exit_code: 0, status: "completed" } });

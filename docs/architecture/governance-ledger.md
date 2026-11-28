@@ -24,7 +24,7 @@ This document tracks the systematic architecture entropy-reduction, normalizatio
 ## Wave Progress
 - [x] Wave 0: Baseline verification (`a334105`) & 3-track full-codebase audit
 - [x] Wave 1: Schema remediation (`036`), lock-order tracer, Go `archtest`, dead-code deletion, `@baton/ui` `CopyButton`, settings registry & Node 22 toolchain guardrails (`ab418d7`..`bf06965`) + Plan 18C engine-aware mid-run steering sync
-- [ ] Wave 2: Canonical `RunEvent` protocol, `pi` -> `cliproc` migration, unified agent security & capability registry, Daemon `gitRunner` & CLI output sanitization
+- [x] Wave 2: Canonical `RunEvent` protocol, `pi` -> `cliproc` migration, unified agent security & capability registry, Daemon `gitRunner` & CLI output sanitization
 - [ ] Wave 3: Backend domain SSOT, `service`/`daemonws` decoupling, `realtimePayload` exhaustiveness & handler normalization
 - [ ] Wave 4: `@baton/core` query keys, entity invalidation recipes, explicit workspace scope/signal & modular API endpoints
 - [ ] Wave 5: Unified type-safe i18n + `format.ts`, `@baton/ui` primitives (`IconButton`, `DataTable`, `useModalDialog`), `views/shared` boundaries & E2E fake-CLI kit
