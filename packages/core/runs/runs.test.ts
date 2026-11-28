@@ -1,7 +1,8 @@
 import { MutationObserver, QueryClient, QueryObserver, onlineManager } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import {
-  activeIssueRunsQueryOptions, fallbackRunInput, listRunInputs, RunInputSchema, RunSchema, RunStatusSchema,
+  activeIssueRunsQueryOptions, fallbackRunInput, listRunInputs, RunContextReceiptSchema, RunInputSchema, RunSchema,
+  RunStatusSchema,
   createApiClient, drainRunEvents, issueRunsQueryOptions, runEventsQueryOptions, runInputsQueryOptions,
   runQueryOptions, runUsageQueryOptions, runsQueryOptions, useCancelRunMutation, useFallbackRunInput,
   workKeys, type ApiClient,
@@ -23,7 +24,7 @@ const runView = {
   triggerKind: "assignment", triggeredBy: { type: "member", id: "owner" },
   status: "queued", attempt: 1, retryOfRunId: null, failureKind: "", failureMessage: "",
   branchName: "", leftoverRef: "",
-  steerable: false, runMode: "json",
+  steerable: false, runMode: "json", contextReceipt: null,
   claimedAt: null, startedAt: null, finishedAt: null, lastHeartbeatAt: null, createdAt: now, updatedAt: now,
 };
 const event = (seq: number) => ({ seq, kind: "message", payload: { text: "hello" }, created_at: now });
@@ -512,4 +513,85 @@ test("listRunInputs, runInputsQueryOptions, fallbackRunInput, and useFallbackRun
   const listSpy = vi.fn<ApiClient["listRunInputs"]>().mockResolvedValue({ inputs: [] });
   await expect(listRunInputs({ listRunInputs: listSpy }, id)).resolves.toEqual({ inputs: [] });
   expect(listSpy).toHaveBeenCalledWith(id, undefined);
+});
+
+const receipt = {
+  recorded_at: "2026-11-28T10:00:00Z",
+  execution: {
+    run_mode: "rpc", model: "claude-sonnet-4-5", thinking_level: "medium", has_instructions: true,
+    session_requested: false, custom_args_count: 0, env_var_keys: ["FOO_ENV", "LOG_LEVEL"],
+  },
+  issue: { identifier: "BAT-12", title: "Fix bug", status_key: "in_progress", priority: "high" },
+  project: { id: "project", name: "Baton", resources: [
+    { id: "resource", kind: "local_directory", label: "Baton 本地仓库", mode: "worktree" },
+  ] },
+  workflow_step: { status_key: "in_review", has_instructions: true, next_status_key: "done", back_status_key: "in_progress" },
+  squad: { id: "squad", name: "Core Team", mode: "leader_dispatch", role: "leader", is_guest: false,
+    has_instructions: true, member_count: 3 },
+  skills: [{ id: "skill", name: "go-testing", file_count: 2 }],
+  mcp_servers: [{ name: "github", scope: "workspace", transport: "http", env_keys: [], header_keys: ["Authorization"] }],
+  bundled_inputs_count: 1,
+  inputs_truncated: false,
+  daemon_ack: { received_at: "2026-11-28T10:00:01Z", workspace_strategy: "local_worktree",
+    worktree_branch: "baton/bat-12-abc123", staged_skill_count: 1, session_resumed: false },
+};
+const receiptView = {
+  recordedAt: "2026-11-28T10:00:00Z",
+  execution: {
+    runMode: "rpc", model: "claude-sonnet-4-5", thinkingLevel: "medium", hasInstructions: true,
+    sessionRequested: false, customArgsCount: 0, envVarKeys: ["FOO_ENV", "LOG_LEVEL"],
+  },
+  issue: { identifier: "BAT-12", title: "Fix bug", statusKey: "in_progress", priority: "high" },
+  project: { id: "project", name: "Baton", resources: [
+    { id: "resource", kind: "local_directory", label: "Baton 本地仓库", mode: "worktree" },
+  ] },
+  workflowStep: { statusKey: "in_review", hasInstructions: true, nextStatusKey: "done", backStatusKey: "in_progress" },
+  squad: { id: "squad", name: "Core Team", mode: "leader_dispatch", role: "leader", isGuest: false,
+    hasInstructions: true, memberCount: 3 },
+  skills: [{ id: "skill", name: "go-testing", fileCount: 2 }],
+  mcpServers: [{ name: "github", scope: "workspace", transport: "http", envKeys: [], headerKeys: ["Authorization"] }],
+  bundledInputsCount: 1,
+  inputsTruncated: false,
+  daemonAck: { receivedAt: "2026-11-28T10:00:01Z", workspaceStrategy: "local_worktree",
+    worktreeBranch: "baton/bat-12-abc123", stagedSkillCount: 1, sessionResumed: false },
+};
+
+test("parses a full run context receipt into camelCase", () => {
+  expect(RunSchema.parse({ ...run, context_receipt: receipt })).toEqual({ ...runView, contextReceipt: receiptView });
+});
+
+test.each([undefined, null])("treats a %s context receipt as null", contextReceipt => {
+  expect(RunSchema.parse({ ...run, context_receipt: contextReceipt }).contextReceipt).toBeNull();
+});
+
+test("keeps nullable receipt sections null and defaults missing lists", () => {
+  expect(RunContextReceiptSchema.parse({
+    ...receipt, skills: undefined, mcp_servers: undefined, issue: null, project: null, workflow_step: null, squad: null, daemon_ack: null,
+    execution: { ...receipt.execution, env_var_keys: null },
+  })).toEqual({
+    ...receiptView, issue: null, project: null, workflowStep: null, squad: null, daemonAck: null,
+    skills: [], mcpServers: [], execution: { ...receiptView.execution, envVarKeys: [] },
+  });
+});
+
+test("falls back to unknown for future receipt enum values", () => {
+  const parsed = RunContextReceiptSchema.parse({
+    ...receipt,
+    execution: { ...receipt.execution, run_mode: "stream" },
+    project: { ...receipt.project, resources: [
+      { id: "future", kind: "bucket", label: "Future", mode: "mirror" },
+      { id: "repo", kind: "repository", label: "Repo", mode: "" },
+    ] },
+    squad: { ...receipt.squad, mode: "swarm", role: "observer" },
+    mcp_servers: [{ ...receipt.mcp_servers[0], scope: "global", transport: "sse" }],
+    daemon_ack: { ...receipt.daemon_ack, workspace_strategy: "container" },
+  });
+  expect(parsed.execution.runMode).toBe("unknown");
+  expect(parsed.project?.resources).toEqual([
+    { id: "future", kind: "unknown", label: "Future", mode: "unknown" },
+    { id: "repo", kind: "repository", label: "Repo", mode: null },
+  ]);
+  expect(parsed.squad).toMatchObject({ mode: "unknown", role: "unknown" });
+  expect(parsed.mcpServers[0]).toMatchObject({ scope: "unknown", transport: "unknown" });
+  expect(parsed.daemonAck?.workspaceStrategy).toBe("unknown");
 });

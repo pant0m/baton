@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { withUnknown } from "../api/work-fields";
+import { prioritySchema, withUnknown } from "../api/work-fields";
 
 const statuses = z.enum(["queued", "claimed", "running", "completed", "failed", "cancelled"]);
 const timestamp = z.iso.datetime({ offset: true });
@@ -10,6 +10,143 @@ export const RunStatusSchema = z.string().transform((status): z.infer<typeof sta
 
 export const RunScopeSchema = withUnknown(["issue", "chat"]);
 export const RunModeSchema = withUnknown(["json", "rpc"]);
+
+export const RunContextWorkspaceStrategySchema = withUnknown(["scratch", "repo_worktree", "local_in_place", "local_worktree", "chat"]);
+export const RunContextResourceKindSchema = withUnknown(["repository", "local_directory"]);
+export const RunContextResourceModeSchema = withUnknown(["worktree", "in_place"]);
+export const RunContextSquadModeSchema = withUnknown(["leader_dispatch", "direct_handoff"]);
+export const RunContextSquadRoleSchema = withUnknown(["leader", "member"]);
+export const RunContextMCPScopeSchema = withUnknown(["workspace", "agent_private"]);
+export const RunContextMCPTransportSchema = withUnknown(["stdio", "http"]);
+
+const keyList = z.array(z.string()).nullish().transform(keys => keys ?? []);
+const count = z.int().nonnegative().default(0);
+
+export const RunContextExecutionSchema = z.object({
+  run_mode: RunModeSchema.optional(),
+  model: z.string().default(""),
+  thinking_level: z.string().default(""),
+  has_instructions: z.boolean().default(false),
+  session_requested: z.boolean().default(false),
+  custom_args_count: count,
+  env_var_keys: keyList,
+}).transform(row => ({
+  runMode: row.run_mode ?? "json",
+  model: row.model,
+  thinkingLevel: row.thinking_level,
+  hasInstructions: row.has_instructions,
+  sessionRequested: row.session_requested,
+  customArgsCount: row.custom_args_count,
+  envVarKeys: row.env_var_keys,
+}));
+
+export const RunContextIssueSchema = z.object({
+  identifier: z.string(),
+  title: z.string(),
+  status_key: z.string(),
+  priority: prioritySchema,
+}).transform(row => ({
+  identifier: row.identifier, title: row.title, statusKey: row.status_key, priority: row.priority,
+}));
+
+export const RunContextResourceSchema = z.object({
+  id: z.string(),
+  kind: RunContextResourceKindSchema,
+  label: z.string().default(""),
+  mode: z.string().nullish().transform(mode => mode ? RunContextResourceModeSchema.parse(mode) : null),
+}).transform(row => ({ id: row.id, kind: row.kind, label: row.label, mode: row.mode }));
+
+export const RunContextProjectSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  resources: z.array(RunContextResourceSchema).nullish().transform(items => items ?? []),
+});
+
+export const RunContextWorkflowStepSchema = z.object({
+  status_key: z.string(),
+  has_instructions: z.boolean().default(false),
+  next_status_key: z.string().default(""),
+  back_status_key: z.string().default(""),
+}).transform(row => ({
+  statusKey: row.status_key,
+  hasInstructions: row.has_instructions,
+  nextStatusKey: row.next_status_key,
+  backStatusKey: row.back_status_key,
+}));
+
+export const RunContextSquadSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  mode: RunContextSquadModeSchema,
+  role: RunContextSquadRoleSchema,
+  is_guest: z.boolean().default(false),
+  has_instructions: z.boolean().default(false),
+  member_count: count,
+}).transform(row => ({
+  id: row.id,
+  name: row.name,
+  mode: row.mode,
+  role: row.role,
+  isGuest: row.is_guest,
+  hasInstructions: row.has_instructions,
+  memberCount: row.member_count,
+}));
+
+export const RunContextSkillSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  file_count: count,
+}).transform(row => ({ id: row.id, name: row.name, fileCount: row.file_count }));
+
+export const RunContextMCPServerSchema = z.object({
+  name: z.string(),
+  scope: RunContextMCPScopeSchema,
+  transport: RunContextMCPTransportSchema,
+  env_keys: keyList,
+  header_keys: keyList,
+}).transform(row => ({
+  name: row.name, scope: row.scope, transport: row.transport, envKeys: row.env_keys, headerKeys: row.header_keys,
+}));
+
+export const RunContextDaemonAckSchema = z.object({
+  received_at: timestamp,
+  workspace_strategy: RunContextWorkspaceStrategySchema,
+  worktree_branch: z.string().default(""),
+  staged_skill_count: count,
+  session_resumed: z.boolean().default(false),
+}).transform(row => ({
+  receivedAt: row.received_at,
+  workspaceStrategy: row.workspace_strategy,
+  worktreeBranch: row.worktree_branch,
+  stagedSkillCount: row.staged_skill_count,
+  sessionResumed: row.session_resumed,
+}));
+
+export const RunContextReceiptSchema = z.object({
+  recorded_at: timestamp,
+  execution: RunContextExecutionSchema,
+  issue: RunContextIssueSchema.nullish(),
+  project: RunContextProjectSchema.nullish(),
+  workflow_step: RunContextWorkflowStepSchema.nullish(),
+  squad: RunContextSquadSchema.nullish(),
+  skills: z.array(RunContextSkillSchema).nullish(),
+  mcp_servers: z.array(RunContextMCPServerSchema).nullish(),
+  bundled_inputs_count: count,
+  inputs_truncated: z.boolean().default(false),
+  daemon_ack: RunContextDaemonAckSchema.nullish(),
+}).transform(row => ({
+  recordedAt: row.recorded_at,
+  execution: row.execution,
+  issue: row.issue ?? null,
+  project: row.project ?? null,
+  workflowStep: row.workflow_step ?? null,
+  squad: row.squad ?? null,
+  skills: row.skills ?? [],
+  mcpServers: row.mcp_servers ?? [],
+  bundledInputsCount: row.bundled_inputs_count,
+  inputsTruncated: row.inputs_truncated,
+  daemonAck: row.daemon_ack ?? null,
+}));
 
 export const RunSchema = z.object({
   id: z.string(),
@@ -33,6 +170,7 @@ export const RunSchema = z.object({
   steerable: z.boolean().default(false),
   run_mode: RunModeSchema.optional(),
   session_id: z.string().optional(),
+  context_receipt: RunContextReceiptSchema.nullish(),
   claimed_at: timestamp.nullable(),
   started_at: timestamp.nullable(),
   finished_at: timestamp.nullable(),
@@ -60,6 +198,7 @@ export const RunSchema = z.object({
   steerable: row.steerable,
   runMode: row.run_mode ?? "json",
   ...(row.session_id === undefined ? {} : { sessionId: row.session_id }),
+  contextReceipt: row.context_receipt ?? null,
   claimedAt: row.claimed_at,
   startedAt: row.started_at,
   finishedAt: row.finished_at,
@@ -219,6 +358,23 @@ export type RunStatus = z.infer<typeof RunStatusSchema>;
 export type RunScope = z.infer<typeof RunScopeSchema>;
 export type RunMode = z.infer<typeof RunModeSchema>;
 export type Run = z.infer<typeof RunSchema>;
+export type RunContextWorkspaceStrategy = z.infer<typeof RunContextWorkspaceStrategySchema>;
+export type RunContextResourceKind = z.infer<typeof RunContextResourceKindSchema>;
+export type RunContextResourceMode = z.infer<typeof RunContextResourceModeSchema>;
+export type RunContextSquadMode = z.infer<typeof RunContextSquadModeSchema>;
+export type RunContextSquadRole = z.infer<typeof RunContextSquadRoleSchema>;
+export type RunContextMCPScope = z.infer<typeof RunContextMCPScopeSchema>;
+export type RunContextMCPTransport = z.infer<typeof RunContextMCPTransportSchema>;
+export type RunContextExecution = z.infer<typeof RunContextExecutionSchema>;
+export type RunContextIssue = z.infer<typeof RunContextIssueSchema>;
+export type RunContextResource = z.infer<typeof RunContextResourceSchema>;
+export type RunContextProject = z.infer<typeof RunContextProjectSchema>;
+export type RunContextWorkflowStep = z.infer<typeof RunContextWorkflowStepSchema>;
+export type RunContextSquad = z.infer<typeof RunContextSquadSchema>;
+export type RunContextSkill = z.infer<typeof RunContextSkillSchema>;
+export type RunContextMCPServer = z.infer<typeof RunContextMCPServerSchema>;
+export type RunContextDaemonAck = z.infer<typeof RunContextDaemonAckSchema>;
+export type RunContextReceipt = z.infer<typeof RunContextReceiptSchema>;
 export type RunSummary = z.infer<typeof RunSummarySchema>;
 export type RunInputKind = z.infer<typeof RunInputKindSchema>;
 export type RunInputStatus = z.infer<typeof RunInputStatusSchema>;

@@ -12,6 +12,7 @@ import { NavigationLink } from "../platform/navigation";
 import { RuntimeStatus, RuntimeTimestamp, useRuntimes } from "../runtimes/runtime-display";
 import { LoadFeedback } from "../settings/settings-controls";
 import { formatRunCost, RunDuration, runFailureKind, runFailureMessage, RunStatusBadge, RunStopButton, runTriggerLabel } from "./run-display";
+import { RunContextReceipt } from "./run-context-receipt";
 import { RunEventStream } from "./run-event-stream";
 import { RunInputs } from "./run-inputs";
 
@@ -199,6 +200,9 @@ export function RunDetailPage({ slug, id }: { slug: string; id: string }) {
         {events.data && <RunEventStream key={run.id} events={events.data.events} />}
       </section>}
     </div>
-    {run?.scope === "issue" && <RunInputs key={run.id} runId={run.id} slug={slug} />}
+    {run?.scope === "issue" && <>
+      <RunContextReceipt run={run} />
+      <RunInputs key={run.id} runId={run.id} slug={slug} />
+    </>}
   </div>;
 }

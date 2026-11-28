@@ -11,3 +11,8 @@ export function statusLabel(status: Pick<Status, "key" | "name" | "isBuiltin"> |
   const label = status.isBuiltin ? builtinNames.get(status.key) : undefined;
   return label ? t(label) : status.name;
 }
+
+export function statusKeyLabel(key: string): string {
+  const label = builtinNames.get(key);
+  return label ? t(label) : key;
+}

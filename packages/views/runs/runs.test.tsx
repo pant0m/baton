@@ -424,3 +424,150 @@ test("run status badges use semantic tones and pulse only while work is in fligh
     unmount();
   }
 });
+
+const contextReceipt = {
+  recorded_at: "2026-11-28T10:00:00Z",
+  execution: {
+    run_mode: "rpc", model: "claude-sonnet-4-5", thinking_level: "medium", has_instructions: true,
+    session_requested: false, custom_args_count: 2, env_var_keys: ["FOO_ENV", "LOG_LEVEL"],
+  },
+  issue: { identifier: "BAT-12", title: "Fix bug", status_key: "in_progress", priority: "high" },
+  project: { id: "project", name: "Baton", resources: [
+    { id: "dir", kind: "local_directory", label: "Baton 本地仓库", mode: "worktree" },
+    { id: "repo", kind: "repository", label: "baton-remote", mode: "" },
+  ] },
+  workflow_step: { status_key: "in_review", has_instructions: true, next_status_key: "done", back_status_key: "in_progress" },
+  squad: { id: "squad", name: "Core Team", mode: "leader_dispatch", role: "member", is_guest: true,
+    has_instructions: false, member_count: 3 },
+  skills: [{ id: "skill", name: "go-testing", file_count: 2 }, { id: "plain", name: "plain-skill", file_count: 0 }],
+  mcp_servers: [
+    { name: "github", scope: "workspace", transport: "http", env_keys: [], header_keys: ["Authorization"] },
+    { name: "local-db", scope: "agent_private", transport: "stdio", env_keys: ["DB_URL"], header_keys: [] },
+  ],
+  bundled_inputs_count: 4,
+  inputs_truncated: true,
+  daemon_ack: { received_at: "2026-11-28T10:00:01Z", workspace_strategy: "local_worktree",
+    worktree_branch: "baton/bat-12-abc123", staged_skill_count: 1, session_resumed: true },
+};
+
+function mountReceiptRun(detail: Record<string, unknown>) {
+  return mountSettings(<RunDetailPage slug={workspace.slug} id={run.id} />, path => {
+    if (path === "/api/runs/run") return Response.json({ ...run, ...detail });
+    if (path.endsWith("/events")) return Response.json({ events: [], has_more: false, next_after_seq: 0 });
+    if (path.endsWith("/usage")) return Response.json({ usage: [] });
+    if (path.endsWith("/inputs")) return Response.json({ inputs: [] });
+    if (path === "/api/agents") return Response.json({ agents: [] });
+    if (path === "/api/runtimes") return Response.json({ runtimes: [] });
+    return failure("unexpected", 500);
+  });
+}
+
+const receiptRegion = () => screen.findByRole("region", { name: tCollab("runContext") });
+const group = (card: HTMLElement, name: Parameters<typeof tCollab>[0]) => within(card).getByRole("region", { name: tCollab(name) });
+const term = (scope: HTMLElement, name: Parameters<typeof tCollab>[0]) => {
+  const dt = within(scope).getByText(tCollab(name), { selector: "dt" });
+  const dd = dt.nextElementSibling;
+  if (!(dd instanceof HTMLElement)) throw new Error(`Expected a value for ${name}`);
+  return dd;
+};
+
+test("run detail renders the full context receipt with the executor acknowledgement", async () => {
+  mountReceiptRun({ status: "completed", context_receipt: contextReceipt });
+  const card = await receiptRegion();
+  expect(within(card).getByText(tCollab("runContextAcked"))).toBeTruthy();
+  expect(within(card).getByText(tCollab("runContextHint"))).toBeTruthy();
+  expect(within(card).getAllByRole("time")[0]?.getAttribute("datetime")).toBe("2026-11-28T10:00:01Z");
+
+  const ack = within(card).getByLabelText(tCollab("runContextAck"));
+  expect(term(ack, "runContextWorkspace").textContent).toBe(tCollab("runContextStrategyLocalWorktree"));
+  expect(term(ack, "runContextBranch").textContent).toBe("baton/bat-12-abc123");
+  expect(term(ack, "runContextStagedSkills").textContent).toBe(format(tCollab("runContextSkillCount"), { count: 1 }));
+
+  const execution = group(card, "runContextExecution");
+  expect(term(execution, "runContextModel").textContent).toBe("claude-sonnet-4-5");
+  expect(term(execution, "runContextThinking").textContent).toBe(t("agentThinkingMedium"));
+  expect(term(execution, "runContextRunMode").textContent).toBe(tCollab("runContextRunModeRpc"));
+  expect(term(execution, "runContextSession").textContent).toBe(tCollab("runContextSessionResumed"));
+  expect(term(execution, "runContextInstructions").textContent).toBe(tCollab("runContextInjected"));
+  expect(term(execution, "runContextCustomArgs").textContent).toBe(format(tCollab("runContextItemCount"), { count: 2 }));
+  const inputs = term(execution, "runContextInputs");
+  expect(within(inputs).getByText(format(tCollab("runContextInputsCount"), { count: 4 }))).toBeTruthy();
+  expect(within(inputs).getByText(tCollab("runContextInputsTruncated"))).toBeTruthy();
+  const envKeys = within(execution).getByRole("list", { name: tCollab("runContextEnvKeys") });
+  expect(within(envKeys).getAllByRole("listitem").map(item => item.textContent)).toEqual(["FOO_ENV", "LOG_LEVEL"]);
+  expect(within(execution).getByText(tCollab("runContextKeysOnly"))).toBeTruthy();
+
+  const collaboration = group(card, "runContextCollaboration");
+  expect(within(collaboration).getByText("BAT-12")).toBeTruthy();
+  expect(within(collaboration).getByText("Fix bug")).toBeTruthy();
+  expect(term(collaboration, "runContextProject").textContent).toBe("Baton");
+  const resources = within(term(collaboration, "runContextResources")).getAllByRole("listitem");
+  expect(within(resources[0]!).getByText("Baton 本地仓库")).toBeTruthy();
+  expect(within(resources[0]!).getByText(tCollab("runContextResourceDirectory"))).toBeTruthy();
+  expect(within(resources[0]!).getByText(tCollab("runContextResourceWorktree"))).toBeTruthy();
+  expect(within(resources[1]!).getByText(tCollab("runContextResourceRepository"))).toBeTruthy();
+  expect(within(resources[1]!).queryByText(tCollab("runContextResourceInPlace"))).toBeNull();
+  expect(term(collaboration, "runContextStage").textContent).toBe(t("statusInReview"));
+  expect(term(collaboration, "runContextStepInstructions").textContent).toBe(tCollab("runContextInjected"));
+  expect(term(collaboration, "runContextNextStatus").textContent).toBe(t("statusDone"));
+  expect(term(collaboration, "runContextBackStatus").textContent).toBe(t("statusInProgress"));
+  expect(term(collaboration, "runContextSquadName").textContent).toBe("Core Team");
+  expect(term(collaboration, "runContextSquadMode").textContent).toBe(tCollab("runContextSquadLeaderDispatch"));
+  const role = term(collaboration, "runContextSquadRole");
+  expect(within(role).getByText(tCollab("runContextSquadMember"))).toBeTruthy();
+  expect(within(role).getByText(tCollab("runContextSquadGuest"))).toBeTruthy();
+  expect(term(collaboration, "runContextSquadMembers").textContent).toBe(format(tCollab("runContextSquadMemberCount"), { count: 3 }));
+  expect(term(collaboration, "runContextSquadInstructions").textContent).toBe(tCollab("runContextNone"));
+
+  const skills = within(group(card, "runContextSkills")).getAllByRole("listitem");
+  expect(within(skills[0]!).getByText("go-testing")).toBeTruthy();
+  expect(within(skills[0]!).getByText(format(tCollab("runContextSkillFiles"), { count: 2 }))).toBeTruthy();
+  expect(skills[1]?.textContent).toBe("plain-skill");
+
+  const mcp = group(card, "runContextMcp");
+  const github = within(mcp).getByText("github").closest("li");
+  const localDb = within(mcp).getByText("local-db").closest("li");
+  if (!github || !localDb) throw new Error("Expected MCP server rows");
+  expect(within(github).getByText(tCollab("runContextMcpWorkspace"))).toBeTruthy();
+  expect(within(github).getByText("http")).toBeTruthy();
+  expect(within(within(github).getByRole("list", { name: `github ${tCollab("runContextMcpHeaderKeys")}` })).getByText("Authorization")).toBeTruthy();
+  expect(within(github).queryByText(tCollab("runContextMcpEnvKeys"))).toBeNull();
+  expect(within(localDb).getByText(tCollab("runContextMcpAgentPrivate"))).toBeTruthy();
+  expect(within(localDb).getByText("stdio")).toBeTruthy();
+  expect(within(within(localDb).getByRole("list", { name: `local-db ${tCollab("runContextMcpEnvKeys")}` })).getByText("DB_URL")).toBeTruthy();
+});
+
+test("a receipt without an executor acknowledgement shows the waiting state and defaults", async () => {
+  mountReceiptRun({ status: "claimed", context_receipt: {
+    ...contextReceipt,
+    execution: { ...contextReceipt.execution, model: "", thinking_level: "", session_requested: true, env_var_keys: [] },
+    project: null, workflow_step: null, squad: null, issue: null, skills: [], mcp_servers: [], inputs_truncated: false,
+    daemon_ack: null,
+  } });
+  const card = await receiptRegion();
+  expect(within(card).getByText(tCollab("runContextAwaitingAck"))).toBeTruthy();
+  expect(within(card).getByRole("status").textContent).toBe(tCollab("runContextAwaitingAckHint"));
+  expect(within(card).queryByLabelText(tCollab("runContextAck"))).toBeNull();
+  expect(within(card).getByRole("time").getAttribute("datetime")).toBe("2026-11-28T10:00:00Z");
+  const execution = group(card, "runContextExecution");
+  expect(term(execution, "runContextModel").textContent).toBe(tCollab("runContextModelDefault"));
+  expect(term(execution, "runContextThinking").textContent).toBe(tCollab("runContextThinkingDefault"));
+  expect(term(execution, "runContextSession").textContent).toBe(tCollab("runContextSessionRequested"));
+  expect(term(execution, "runContextEnvKeys").textContent).toBe(tCollab("runContextNone"));
+  expect(within(execution).queryByText(tCollab("runContextInputsTruncated"))).toBeNull();
+  for (const name of ["runContextCollaboration", "runContextSkills", "runContextMcp"] as const) {
+    expect(within(group(card, name)).getByText(tCollab("runContextNone"))).toBeTruthy();
+  }
+});
+
+test.each([
+  ["queued", "runContextQueued"],
+  ["completed", "runContextMissing"],
+] as const)("a %s run without a context receipt explains the empty state", async (status, message) => {
+  mountReceiptRun({ status, claimed_at: null, context_receipt: null });
+  const card = await receiptRegion();
+  expect(within(card).getByText(tCollab(message))).toBeTruthy();
+  expect(within(card).queryByText(tCollab("runContextAcked"))).toBeNull();
+  expect(within(card).queryByText(tCollab("runContextAwaitingAck"))).toBeNull();
+  expect(within(card).queryByRole("time")).toBeNull();
+});
