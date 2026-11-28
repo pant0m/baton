@@ -41,6 +41,33 @@ export function Dialog({ title, children, onClose, busy, size = "md" }: {
   );
 }
 
+// A large modal surface without Dialog's title and padding, for multi-pane panels that bring their own chrome.
+// Children are laid out as a flex row; on narrow screens the panel fills the viewport.
+export function PanelDialog({ label, children, onClose }: {
+  label: string;
+  children: ReactNode;
+  onClose: () => void;
+}) {
+  const dialogRef = useRef<HTMLDialogElement>(null);
+
+  useLayoutEffect(() => {
+    const dialog = dialogRef.current;
+    dialog?.showModal();
+    return () => dialog?.close();
+  }, []);
+
+  return (
+    <dialog ref={dialogRef} aria-label={label} onCancel={(event) => {
+      event.preventDefault();
+      onClose();
+    }} onClose={(event) => {
+      if (!event.currentTarget.open) onClose();
+    }} className="m-auto h-[min(52rem,calc(100dvh-3rem))] max-h-none w-[min(72rem,calc(100vw-3rem))] max-w-none overflow-hidden rounded-panel border border-divider bg-surface p-0 text-ink shadow-(--shadow-popover) backdrop:bg-scrim backdrop:backdrop-blur-[2px] open:flex max-md:h-dvh max-md:w-screen max-md:rounded-none max-md:border-0">
+      {children}
+    </dialog>
+  );
+}
+
 export function DialogForm({ className = "", ...props }: ComponentProps<"form">) {
   return <form {...props} className={`flex min-h-0 flex-1 flex-col gap-3 ${className}`} />;
 }

@@ -10,6 +10,13 @@ import { AuthGuard } from "./auth-guard";
 import { RootRedirect } from "./root-redirect";
 import { WorkspaceGuard } from "./workspace-guard";
 
+beforeAll(() => {
+  Object.defineProperties(HTMLDialogElement.prototype, {
+    showModal: { configurable: true, value(this: HTMLDialogElement) { this.open = true; } },
+    close: { configurable: true, value(this: HTMLDialogElement) { this.open = false; } },
+  });
+});
+
 test("auth guard redirects to /login with next when me returns 401", async () => {
   const { navigation } = setup(<AuthGuard>content</AuthGuard>, {
     api: { getMe: vi.fn().mockRejectedValue(new ApiError("private", { status: 401, code: "unauthorized" })) },
@@ -208,13 +215,20 @@ test("workforce link highlights on both /agents and /squads routes and settings 
   settingsView.unmount();
 });
 
+test("the sidebar settings entry opens the settings dialog over the page and leaves the URL alone", async () => {
+  const { navigation } = mountShell(<AppShell>board content</AppShell>, { navigation: { pathname: paths.issues(workspace.slug) } });
+  const nav = await screen.findByRole("navigation", { name: t("workspaceNav") });
+  fireEvent.click(within(nav).getByRole("link", { name: t("settings") }));
+  const dialog = screen.getByRole("dialog", { name: t("settings") });
+  const sections = within(dialog).getAllByRole("navigation", { name: t("settingsNav") })[0]!;
+  expect(within(sections).getByRole("link", { name: t("statuses") }).getAttribute("aria-current")).toBe("page");
+  expect(screen.getByText("board content")).toBeTruthy();
+  expect(navigation.push).not.toHaveBeenCalled();
+  fireEvent.click(within(dialog).getByRole("button", { name: t("settingsClose") }));
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
 describe("navigation drawer", () => {
-  beforeAll(() => {
-    Object.defineProperties(HTMLDialogElement.prototype, {
-      showModal: { configurable: true, value(this: HTMLDialogElement) { this.open = true; } },
-      close: { configurable: true, value(this: HTMLDialogElement) { this.open = false; } },
-    });
-  });
   beforeEach(() => {
     vi.stubGlobal("matchMedia", () => Object.assign(new EventTarget(), { matches: false }));
   });

@@ -9,6 +9,7 @@ import { expectDialogReachableAcrossViewports } from "./support/layout";
 import { joinAsMember } from "./support/member";
 import { webUrl } from "./support/ports";
 import { observeRealtime } from "./support/realtime";
+import { closeSettings, openSettings } from "./support/settings";
 import { createIssue, issueLink, workspace, write } from "./support/work";
 
 type Run = { id: string; agent_id: string; squad_id: string | null; status: string; steerable: boolean; trigger_kind: string; run_mode: string };
@@ -77,9 +78,8 @@ test("a custom workflow hands off between agents and suppresses self-runs and ba
   const { owner, daemon } = stack;
   const preparer = await createAgent(page, owner.id, daemon, "Release preparer");
   const reviewer = await createAgent(page, owner.id, daemon, mentionAgent);
-  await page.getByRole("link", { name: t("settings"), exact: true }).click();
-  await page.getByRole("link", { name: t("workflows"), exact: true }).click();
-  await page.getByRole("link", { name: t("workflowNew"), exact: true }).click();
+  const settings = await openSettings(page, "workflows");
+  await settings.getByRole("link", { name: t("workflowNew"), exact: true }).click();
   await label(page, t("workflowName")).fill("Release handoff");
   await page.getByRole("checkbox", { name: t("statusBacklog"), exact: true }).check();
   for (const [step, agent, instructions] of [
@@ -96,6 +96,7 @@ test("a custom workflow hands off between agents and suppresses self-runs and ba
   await label(preparation, t("workflowNext")).selectOption("in_review");
   await button(page, t("save")).click();
   await expect(page.getByRole("link", { name: "Release handoff", exact: true })).toBeVisible();
+  await closeSettings(page);
   await page.getByRole("link", { name: t("projects"), exact: true }).click();
   await button(page, t("projectCreate")).click();
   const create = page.getByRole("dialog");

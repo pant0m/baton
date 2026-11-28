@@ -508,7 +508,7 @@ export const zh = {
   settingsNav: "设置导航",
   settingsGroupWorkspace: "工作区配置",
   settingsGroupPersonal: "个人与凭证",
-  settingsSubtitle: "集中管理工作区信息、状态库、标签、工作流、MCP 服务，以及个人资料、API 令牌与外观偏好。",
+  settingsClose: "关闭设置",
   skills: "技能",
   runtimes: "运行时",
   mcpSettings: "MCP 服务",

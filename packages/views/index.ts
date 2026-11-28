@@ -17,7 +17,7 @@ export * from "./settings/appearance-page";
 export { GeneralSettingsPage } from "./settings/general-settings-page";
 export { ProfileSettingsPage } from "./settings/profile-settings-page";
 export { LabelsSettingsPage } from "./labels/labels-settings-page";
-export * from "./settings/settings-shell";
+export { SettingsDialogProvider } from "./settings/settings-dialog";
 export * from "./settings/tokens-page";
 export * from "./settings/statuses-page";
 export * from "./settings/workflow-editor";

@@ -15,6 +15,7 @@ import { tChats } from "../i18n/zh-chats";
 import { tSquads } from "../i18n/zh-squads";
 import { NavigationLink, useNavigation } from "../platform/navigation";
 import { useRealtimeDisconnected } from "../platform/realtime";
+import { SettingsDialogProvider } from "../settings/settings-dialog";
 import { useAuth } from "./auth-guard";
 import { useMyReviews } from "../issues/my-reviews-page";
 import { CommandPalette } from "./command-palette";
@@ -171,7 +172,9 @@ function QuickChatLauncher({ quickChat, restoreFocus }: { quickChat: QuickChatVa
 export function AppShell({ children }: { children: ReactNode }) {
   return (
     <QuickChatProvider>
-      <AppShellFrame>{children}</AppShellFrame>
+      <SettingsDialogProvider>
+        <AppShellFrame>{children}</AppShellFrame>
+      </SettingsDialogProvider>
     </QuickChatProvider>
   );
 }

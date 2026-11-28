@@ -2,6 +2,7 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 import { t } from "../packages/views/i18n";
 import { formatSquads, tSquads } from "../packages/views/i18n/zh-squads";
 import { webUrl } from "./support/ports";
+import { closeSettings, openSettings, settingsContent } from "./support/settings";
 import { workspace, write } from "./support/work";
 
 const link = (root: Page | Locator, name: string) => root.getByRole("link", { name, exact: true });
@@ -64,29 +65,46 @@ test("the workforce tabs switch between agents and squads and the squad roster e
   await expect(roster.getByText("Check the artifact", { exact: true })).toBeHidden();
 });
 
-test("the settings hub opens on statuses and switches between its sections", async ({ page, context }) => {
+test("settings open as a dialog over the current page, switch sections, and close back to it", async ({ page, context }) => {
   await context.route(url => url.origin !== webUrl, route => route.abort());
   const owner = await workspace(page);
+  const projects = `/${owner.slug}/projects`;
+  await link(sidebar(page), t("projects")).click();
+  await expect(page).toHaveURL(projects);
 
-  await link(sidebar(page), t("settings")).click();
-  await expect(page).toHaveURL(`/${owner.slug}/settings/statuses`);
-  const sections = page.getByRole("navigation", { name: t("settingsNav"), exact: true });
-  await expect(page.getByRole("heading", { name: t("statuses"), level: 1 })).toBeVisible();
+  const settings = await openSettings(page);
+  const sections = settings.getByRole("navigation", { name: t("settingsNav"), exact: true });
+  await expect(settings.getByRole("heading", { name: t("statuses"), level: 1 })).toBeVisible();
   await expect(link(sections, t("statuses"))).toHaveAttribute("aria-current", "page");
+  // The dialog is a large panel over the page, which stays in place underneath.
+  const [panel, viewport] = [await settings.boundingBox(), page.viewportSize()!];
+  expect(panel!.width).toBeGreaterThan(viewport.width * 0.7);
+  expect(panel!.width).toBeLessThan(viewport.width);
+  expect(panel!.height).toBeGreaterThan(viewport.height * 0.8);
+  await expect(page.getByRole("heading", { name: t("projects"), level: 1 })).toBeVisible();
 
-  for (const [key, path] of [
-    ["settingsGeneral", "general"], ["labels", "labels"], ["workflows", "workflows"], ["mcpSettings", "mcp"],
-    ["settingsProfile", "profile"], ["tokens", "tokens"], ["usage", "usage"], ["appearance", "appearance"],
-    ["statuses", "statuses"],
+  for (const key of [
+    "settingsGeneral", "labels", "workflows", "mcpSettings", "settingsProfile", "tokens", "usage", "appearance", "statuses",
   ] as const) {
     await link(sections, t(key)).click();
-    await expect(page).toHaveURL(`/${owner.slug}/settings/${path}`);
-    await expect(page.getByRole("heading", { name: t(key), level: 1 })).toBeVisible();
+    await expect(settingsContent(page, key).getByRole("heading", { name: t(key), level: 1 })).toBeVisible();
     await expect(link(sections, t(key))).toHaveAttribute("aria-current", "page");
-    // The sidebar keeps the single settings entry active for every section.
-    await expect(link(sidebar(page), t("settings"))).toHaveAttribute("aria-current", "page");
+    await expect(page).toHaveURL(projects);
   }
 
+  await page.keyboard.press("Escape");
+  await expect(settings).toBeHidden();
+  await expect(page).toHaveURL(projects);
+  await link(sidebar(page), t("issues")).click();
+  await expect(page).toHaveURL(`/${owner.slug}/issues`);
+
+  // A settings URL opens the same dialog on that section and follows it; closing leads to the board.
+  await page.goto(`/${owner.slug}/settings/tokens`);
+  await expect(settingsContent(page, "tokens").getByRole("heading", { name: t("tokens"), level: 1 })).toBeVisible();
+  await link(sections, t("appearance")).click();
+  await expect(page).toHaveURL(`/${owner.slug}/settings/appearance`);
   await page.goto(`/${owner.slug}/settings`);
-  await expect(page).toHaveURL(`/${owner.slug}/settings/statuses`);
+  await expect(link(sections, t("statuses"))).toHaveAttribute("aria-current", "page");
+  await closeSettings(page);
+  await expect(page).toHaveURL(`/${owner.slug}/issues`);
 });

@@ -6,6 +6,7 @@ import { controlStack } from "./support/control";
 import { releasePi, withDaemon, type TestDaemon } from "./support/daemon";
 import { joinAsMember } from "./support/member";
 import { webUrl } from "./support/ports";
+import { openSettings } from "./support/settings";
 import { createIssue, workspace, write } from "./support/work";
 
 const oauthSecret = "e2e-oauth-access-secret-123";
@@ -111,10 +112,7 @@ test("usage analytics separate task runs from the caller's private chats", async
   });
 
   await test.step("Read task-run usage from the settings hub across every range", async () => {
-    await page.getByRole("link", { name: t("settings"), exact: true }).click();
-    await page.getByRole("navigation", { name: t("settingsNav"), exact: true })
-      .getByRole("link", { name: t("usage"), exact: true }).click();
-    await expect(page).toHaveURL(`/${owner.slug}/settings/usage`);
+    await openSettings(page, "usage");
     await expect(page.getByRole("heading", { name: t("usage"), level: 1 })).toBeVisible();
     const scope = page.getByRole("group", { name: t("usageScope"), exact: true });
     await expect(button(scope, t("usageScopeIssue"))).toHaveAttribute("aria-pressed", "true");
@@ -161,6 +159,7 @@ test("usage analytics separate task runs from the caller's private chats", async
 
     // The chat turn spent another 214 tokens, so 86% of 250 only holds if private chats stay out of the budget.
     await page.reload();
+    await openSettings(page, "usage");
     await expect(card.getByText(t("usageQuotaPeriod7d"), { exact: true })).toBeVisible();
     await expect(card.getByText(t("usageQuotaStatusOver"), { exact: true })).toBeVisible();
     const tokens = card.getByRole("progressbar", { name: t("usageQuotaTokens"), exact: true });
@@ -193,6 +192,7 @@ test("usage analytics separate task runs from the caller's private chats", async
     expect((await cleared).status()).toBe(200);
     await expect(edit).toBeHidden();
     await page.reload();
+    await openSettings(page, "usage");
     await expect(card.getByText(t("usageQuotaStatusUnset"), { exact: true })).toBeVisible();
     await expect(card.getByText(t("usageQuotaEmpty"), { exact: true })).toBeVisible();
     await expect(card.getByRole("progressbar")).toHaveCount(0);

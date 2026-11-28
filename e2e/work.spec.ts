@@ -8,6 +8,7 @@ import { format, t } from "../packages/views/i18n";
 import { childEnv } from "./support/child-env";
 import { joinAsMember } from "./support/member";
 import { serverUrl } from "./support/ports";
+import { closeSettings, openSettings, settingsContent, settingsDialog } from "./support/settings";
 import { observeRealtime } from "./support/realtime";
 import { column, comment, createIssue, editDescription, issueLink, moveButton, startDrag, workspace, write } from "./support/work";
 
@@ -23,9 +24,8 @@ async function createProject(page: Page, name: string) {
 }
 
 async function createWorkflow(page: Page, name: string, handoff?: string) {
-  await page.getByRole("link", { name: t("settings"), exact: true }).click();
-  await page.getByRole("link", { name: t("workflows"), exact: true }).click();
-  await page.getByRole("link", { name: t("workflowNew"), exact: true }).click();
+  const settings = await openSettings(page, "workflows");
+  await settings.getByRole("link", { name: t("workflowNew"), exact: true }).click();
   await page.getByLabel(t("workflowName"), { exact: true }).fill(name);
   if (handoff) {
     await page.getByRole("checkbox", { name: t("statusInProgress"), exact: true }).check();
@@ -34,6 +34,7 @@ async function createWorkflow(page: Page, name: string, handoff?: string) {
   }
   await page.getByRole("button", { name: t("save"), exact: true }).click();
   await expect(page.getByRole("link", { name, exact: true })).toBeVisible();
+  await closeSettings(page);
 }
 
 async function openBoard(page: Page) {
@@ -44,12 +45,12 @@ async function openBoard(page: Page) {
 test("create a project, add a repository, create issues, and see them on the board", async ({ page }) => {
   await workspace(page);
 
-  await page.getByRole("link", { name: t("settings"), exact: true }).click();
+  await openSettings(page);
   await expect(page.getByRole("heading", { name: t("statuses"), exact: true })).toBeVisible();
   const started = column(page, t("started"));
   for (const name of ["Ready to ship", "Waiting for release"]) {
     await started.getByRole("button", { name: t("newStatus"), exact: true }).click();
-    const status = page.getByRole("dialog");
+    const status = settingsDialog(page).getByRole("dialog");
     await status.getByLabel(t("statusName"), { exact: true }).fill(name);
     await status.getByRole("button", { name: t("save"), exact: true }).click();
     await expect(started.getByText(name, { exact: true })).toBeVisible();
@@ -75,6 +76,7 @@ test("create a project, add a repository, create issues, and see them on the boa
   await expect(started.getByText(t("saving"), { exact: true })).toBeHidden();
   await expect(down).toBeFocused();
 
+  await closeSettings(page);
   await openBoard(page);
   await expect(column(page, "Ready to ship")).toBeVisible();
   await createProject(page, "Atlas");
@@ -242,8 +244,8 @@ test("a plain member can read the status library and workflows without write con
   try {
     const member = await context.newPage();
     await joinAsMember(member, owner);
-    await member.getByRole("link", { name: t("settings"), exact: true }).click();
-    const library = member.getByRole("main");
+    await openSettings(member);
+    const library = settingsContent(member, "statuses");
     await expect(library.getByText(t("statusInProgress"), { exact: true })).toBeVisible();
     await expect(library.getByRole("button")).toHaveCount(0);
 
@@ -253,7 +255,7 @@ test("a plain member can read the status library and workflows without write con
     await expect(member.getByRole("link", { name: t("workflowNew"), exact: true })).toHaveCount(0);
     await expect(member.getByRole("button", { name: format(t("deleteWorkflow"), { name: "Shared review flow" }) })).toHaveCount(0);
     await shared.click();
-    const flow = member.getByRole("main");
+    const flow = settingsContent(member, "workflows");
     await expect(flow.getByRole("heading", { name: "Shared review flow", exact: true })).toBeVisible();
     await expect(flow.getByRole("heading", { name: t("statusTodo"), exact: true })).toBeVisible();
     await expect(flow.getByRole("button")).toHaveCount(0);

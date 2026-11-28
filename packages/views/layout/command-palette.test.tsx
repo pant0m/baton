@@ -98,8 +98,13 @@ test("arrow keys wrap across groups and Enter opens the active page", async () =
   fireEvent.keyDown(input, { key: "Enter", keyCode: 229 });
   expect(navigation.push).not.toHaveBeenCalled();
   fireEvent.keyDown(input, { key: "Enter" });
-  expect(navigation.push).toHaveBeenCalledExactlyOnceWith(paths.settingsLabels(workspace.slug));
-  expect(screen.queryByRole("dialog")).toBeNull();
+  // Settings pages open in the settings dialog rather than navigating away.
+  expect(navigation.push).not.toHaveBeenCalled();
+  expect(screen.queryByRole("dialog", { name: t("commandPaletteLabel") })).toBeNull();
+  const settings = screen.getByRole("dialog", { name: t("settings") });
+  const sections = within(settings).getAllByRole("navigation", { name: t("settingsNav") })[0]!;
+  expect(within(sections).getByRole("link", { name: t("labels") }).getAttribute("href")).toBe(paths.settingsLabels(workspace.slug));
+  expect(within(sections).getByRole("link", { name: t("labels") }).getAttribute("aria-current")).toBe("page");
 });
 
 test("theme commands switch the document theme and mark the current choice", async () => {

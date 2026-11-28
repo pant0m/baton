@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { format, t } from "../packages/views/i18n";
 import { account, createWorkspace, signUp, verifyEmail } from "./support/browser";
+import { openSettings, settingsDialog } from "./support/settings";
 
 test("first run creates a workspace, logs out, and returns to it on login", async ({ page }) => {
   const workspace = account();
@@ -79,12 +80,11 @@ test("a taken slug shows an error associated with the slug field", async ({ page
 
 test("a created API token is listed, shown in full only once, and can be revoked", async ({ page }) => {
   await signUp(page, account());
-  await page.getByRole("link", { name: t("settings"), exact: true }).click();
-  await page.getByRole("link", { name: t("tokens"), exact: true }).click();
+  await openSettings(page, "tokens");
   await expect(page.getByText(t("tokensEmpty"))).toBeVisible();
   await page.getByRole("button", { name: t("newToken") }).click();
   const name = "Browser smoke token";
-  const form = page.getByRole("dialog");
+  const form = settingsDialog(page).getByRole("dialog");
   await form.getByLabel(t("tokenName")).fill(name);
   await form.getByRole("button", { name: t("createToken"), exact: true }).click();
 
@@ -98,7 +98,10 @@ test("a created API token is listed, shown in full only once, and can be revoked
   await expect(row).toBeVisible();
   await expect(page.getByText(plaintext)).toHaveCount(0);
 
+  // The dialog is not part of the URL, so a reload returns to the page underneath.
   await page.reload();
+  await expect(settingsDialog(page)).toHaveCount(0);
+  await openSettings(page, "tokens");
   await expect(row).toBeVisible();
   await expect(page.getByText(plaintext)).toHaveCount(0);
   await row.getByRole("button", { name: t("revokeToken") }).click();
