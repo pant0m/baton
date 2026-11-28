@@ -130,7 +130,7 @@ async function run(prompt) {
     return;
   }
 
-  const [, issue, scenario] = /^Baton issue ([\w-]+): \[e2e:(collaborate|cancel|retry|workflow|busy|squad)\]/u.exec(prompt) ?? [];
+  const [, issue, scenario] = /^Baton issue ([\w-]+): \[e2e:(collaborate|cancel|retry|workflow|busy|squad|worktree)\]/u.exec(prompt) ?? [];
   if (!issue || !BATON_RUN_ID) throw new Error("Unknown test issue");
 
   if (scenario === "cancel") {
@@ -172,6 +172,13 @@ async function run(prompt) {
       comment(issue, "/note Processed: " + inputs);
     }
     finish(streamedText);
+  } else if (scenario === "worktree") {
+    // A linked worktree has a .git file pointing back at the user's repository instead of a .git directory.
+    if (!statSync(join(process.cwd(), ".git")).isFile()) throw new Error("Expected an isolated git worktree");
+    emit("tool_execution_start", tool);
+    writeFileSync(join(process.cwd(), "release-notes.md"), "Drafted in an isolated worktree.\n");
+    emit("tool_execution_end", { ...tool, result: "Wrote release-notes.md", isError: false, durationMs: 5 });
+    finish("Drafted the release notes on a task branch.");
   } else if (scenario === "squad") {
     if (!prompt.includes("Mode: leader_dispatch")) throw new Error("Missing squad mode");
     if (prompt.includes("Your role: member")) {
