@@ -1,5 +1,5 @@
 import { paths, useFallbackRunInput, useRunInputs, type RunInput, type RunInputStatus } from "@baton/core";
-import { Badge, Button, Callout } from "@baton/ui";
+import { Badge, Button, Callout, type BadgeTone } from "@baton/ui";
 import { errorMessage } from "../error-message";
 import { t } from "../i18n";
 import { tCollab } from "../i18n/zh-collab";
@@ -16,6 +16,16 @@ const labels = {
   fallback_queued: "runInputFallbackQueued",
   superseded: "runInputSuperseded",
 } as const satisfies Record<Exclude<RunInputStatus, "unknown">, Parameters<typeof tCollab>[0]>;
+
+const tones = {
+  pending: "info",
+  delivered: "success",
+  failed: "danger",
+  uncertain: "warning",
+  fallback_queued: "neutral",
+  superseded: "neutral",
+  unknown: "neutral",
+} as const satisfies Record<RunInputStatus, BadgeTone>;
 
 function RecoverInput({ input }: { input: RunInput }) {
   const fallback = useFallbackRunInput(useApi(), useWorkspace().id);
@@ -34,11 +44,11 @@ export function RunInputs({ runId, slug }: { runId: string; slug: string }) {
   return <section className="grid min-w-0 gap-3 border-t border-divider pt-5">
     <h2 className="text-heading font-semibold">{tCollab("runInputs")}</h2>
     <LoadFeedback queries={[query]} />
-    {inputs && (inputs.length ? <ul className="divide-y divide-divider rounded-panel border border-divider bg-surface px-4">
+    {inputs && (inputs.length ? <ul className="divide-y divide-divider rounded-panel border border-divider bg-surface px-4 shadow-(--shadow-card)">
       {inputs.map(input => <li key={input.id} className="grid min-w-0 gap-2 py-3">
         <p className="whitespace-pre-wrap wrap-anywhere">{input.body}</p>
         <div className="flex flex-wrap items-center gap-2">
-          <Badge>{input.status === "unknown" ? t("runUnknown") : tCollab(labels[input.status])}</Badge>
+          <Badge tone={tones[input.status]}>{input.status === "unknown" ? t("runUnknown") : tCollab(labels[input.status])}</Badge>
           {input.status === "fallback_queued" && input.fallbackRunId && <NavigationLink href={paths.run(slug, input.fallbackRunId)}>
             {t("runViewLogs")}
           </NavigationLink>}

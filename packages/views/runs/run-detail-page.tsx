@@ -1,7 +1,7 @@
 "use client";
 
 import { paths, runEventsQueryOptions, runQueryOptions, runUsageQueryOptions, type RunUsageEntry } from "@baton/core";
-import { Button, Callout } from "@baton/ui";
+import { Avatar, Button, Callout, CheckIcon, CopyIcon } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { agentName, useWorkspaceAgents } from "../agents/actor-options";
@@ -23,9 +23,9 @@ const tokenCount = new Intl.NumberFormat("zh-CN");
 
 function UsageTable({ usage }: { usage: readonly RunUsageEntry[] }) {
   if (!usage.length) return <p className="text-muted">{t("runUsageEmpty")}</p>;
-  return <div className="overflow-x-auto rounded-panel border border-divider">
+  return <div className="overflow-x-auto rounded-panel border border-divider bg-surface shadow-(--shadow-card)">
     <table className="w-full text-caption">
-      <thead className="bg-info-surface text-muted">
+      <thead className="bg-surface-subtle/60 text-muted">
         <tr>
           <th scope="col" className="px-3 py-2 text-left">{t("runUsageModel")}</th>
           {usageColumns.map(([label]) => <th scope="col" key={label} className="whitespace-nowrap px-3 py-2 text-right">{t(label)}</th>)}
@@ -59,13 +59,13 @@ function UsageTotals({ usage }: { usage: readonly RunUsageEntry[] }) {
   }
   const reportedCost = formatRunCost(reportedCosts ? cost : null);
   return <>
-    <div>
-      <dt className="text-muted">{t("runUsageTotal")}</dt>
-      <dd>{usage.length ? tokenCount.format(tokens) : t("runUnknown")}</dd>
+    <div className="grid gap-1">
+      <dt className="text-caption text-muted">{t("runUsageTotal")}</dt>
+      <dd className="text-heading font-semibold">{usage.length ? tokenCount.format(tokens) : t("runUnknown")}</dd>
     </div>
-    <div>
-      <dt className="text-muted">{t("runUsageReportedCost")}</dt>
-      <dd>{reportedCosts > 0 && reportedCosts < usage.length
+    <div className="grid gap-1">
+      <dt className="text-caption text-muted">{t("runUsageReportedCost")}</dt>
+      <dd className="text-heading font-semibold">{reportedCosts > 0 && reportedCosts < usage.length
         ? format(t("runUsagePartialCost"), { cost: reportedCost })
         : reportedCost}</dd>
     </div>
@@ -82,6 +82,7 @@ export function RunDetailPage({ slug, id }: { slug: string; id: string }) {
   const runtimes = useRuntimes();
   const run = detail.data;
   const runtime = runtimes.data?.runtimes.find(item => item.id === run?.runtimeId);
+  const agent = agents.data?.agents.find(item => item.id === run?.agentId);
   const [copiedField, setCopiedField] = useState<"branch" | "leftover">();
   function copyText(field: "branch" | "leftover", value: string) {
     void navigator.clipboard?.writeText(value);
@@ -94,10 +95,10 @@ export function RunDetailPage({ slug, id }: { slug: string; id: string }) {
   ] as const : [];
   return <div className="mx-auto grid max-w-7xl min-w-0 gap-5">
     <div className="grid min-w-0 gap-4 lg:h-[calc(100dvh-5rem)] lg:min-h-min lg:grid-rows-[auto_minmax(18rem,1fr)]">
-      <header className="grid min-w-0 gap-3">
-        {run?.issueId && <NavigationLink className="justify-self-start" href={paths.issue(slug, run.issueId)}>{t("runBackToIssue")}</NavigationLink>}
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-3">
+      <header className="grid min-w-0 gap-4 rounded-panel border border-divider bg-surface p-5 shadow-(--shadow-card)">
+        {run?.issueId && <NavigationLink className="justify-self-start text-caption" href={paths.issue(slug, run.issueId)}>{t("runBackToIssue")}</NavigationLink>}
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex min-w-0 flex-wrap items-center gap-3">
             <h1 className="text-title font-semibold tracking-tight">{t("runDetail")}</h1>
             {run && <RunStatusBadge status={run.status} />}
           </div>
@@ -105,19 +106,22 @@ export function RunDetailPage({ slug, id }: { slug: string; id: string }) {
         </div>
         <LoadFeedback queries={[detail, ...[agents, runtimes].filter(query => query.isError)]} />
         {run && <>
-          <dl className="flex flex-wrap gap-x-8 gap-y-2 border-y border-divider py-3 text-caption tabular-nums">
-            <div>
-              <dt className="text-muted">{t("runTotalDuration")}</dt>
-              <dd><RunDuration key={run.id} {...run} /></dd>
+          <dl className="grid grid-cols-1 gap-3 border-y border-divider py-4 tabular-nums sm:grid-cols-3">
+            <div className="grid gap-1">
+              <dt className="text-caption text-muted">{t("runTotalDuration")}</dt>
+              <dd className="text-heading font-semibold"><RunDuration key={run.id} {...run} /></dd>
             </div>
             <UsageTotals usage={usage.data?.usage ?? []} />
           </dl>
-          <dl className="flex flex-wrap gap-x-8 gap-y-2 text-caption">
-            <div>
+          <dl className="flex flex-wrap gap-x-8 gap-y-3 text-caption">
+            <div className="grid gap-1">
               <dt className="text-muted">{t("runAgent")}</dt>
-              <dd className="wrap-anywhere">{agentName(run.agentId, agents.data?.agents)}</dd>
+              <dd className="flex min-w-0 items-center gap-1.5 wrap-anywhere">
+                {agent && <Avatar size="xs" kind="agent" name={agent.name} />}
+                <span>{agentName(run.agentId, agents.data?.agents)}</span>
+              </dd>
             </div>
-            <div>
+            <div className="grid gap-1">
               <dt className="text-muted">{t("runRuntime")}</dt>
               <dd className="flex flex-wrap items-center gap-2 wrap-anywhere">
                 {runtime ? <>
@@ -127,7 +131,7 @@ export function RunDetailPage({ slug, id }: { slug: string; id: string }) {
                 </> : run.runtimeId ?? t("runRuntimeUnassigned")}
               </dd>
             </div>
-            <div>
+            <div className="grid gap-1">
               <dt className="text-muted">{t("runTrigger")}</dt>
               <dd className="flex flex-wrap gap-2">
                 <span>{runTriggerLabel(run.triggerKind)}</span>
@@ -136,25 +140,27 @@ export function RunDetailPage({ slug, id }: { slug: string; id: string }) {
               </dd>
             </div>
             {run.branchName && (
-              <div>
+              <div className="grid gap-1">
                 <dt className="text-muted">{tCollab("runBranch")}</dt>
                 <dd className="flex flex-wrap items-center gap-2">
-                  <code className="rounded-control bg-info-surface px-1.5 py-0.5 font-mono text-caption wrap-anywhere">{run.branchName}</code>
-                  <Button variant="ghost" className="h-auto px-2 py-0.5 text-caption"
+                  <code className="rounded-control border border-divider bg-canvas px-1.5 py-0.5 font-mono text-caption wrap-anywhere">{run.branchName}</code>
+                  <Button variant="ghost" className="h-auto gap-1! px-2 py-0.5 text-caption"
                     onClick={() => copyText("branch", run.branchName)}>
+                    {copiedField === "branch" ? <CheckIcon /> : <CopyIcon />}
                     {tCollab(copiedField === "branch" ? "runCopied" : "runCopyBranch")}
                   </Button>
                 </dd>
               </div>
             )}
             {run.leftoverRef && (
-              <div>
+              <div className="grid gap-1">
                 <dt className="text-muted">{tCollab("runLeftoverRef")}</dt>
                 <dd className="grid gap-1">
                   <div className="flex flex-wrap items-center gap-2">
-                    <code className="rounded-control bg-info-surface px-1.5 py-0.5 font-mono text-caption wrap-anywhere">{run.leftoverRef}</code>
-                    <Button variant="ghost" className="h-auto px-2 py-0.5 text-caption"
+                    <code className="rounded-control border border-divider bg-canvas px-1.5 py-0.5 font-mono text-caption wrap-anywhere">{run.leftoverRef}</code>
+                    <Button variant="ghost" className="h-auto gap-1! px-2 py-0.5 text-caption"
                       onClick={() => copyText("leftover", run.leftoverRef)}>
+                      {copiedField === "leftover" ? <CheckIcon /> : <CopyIcon />}
                       {tCollab(copiedField === "leftover" ? "runCopied" : "runCopyLeftoverRef")}
                     </Button>
                   </div>
@@ -163,10 +169,10 @@ export function RunDetailPage({ slug, id }: { slug: string; id: string }) {
               </div>
             )}
           </dl>
-          <div className="flex flex-wrap items-start gap-x-6 gap-y-2">
+          <div className="flex flex-wrap items-start gap-x-6 gap-y-2 border-t border-divider pt-3">
             <details className="min-w-0 text-caption">
-              <summary className="cursor-pointer text-muted">{t("runTimestamps")}</summary>
-              <dl className="mt-2 flex flex-wrap gap-3">
+              <summary className="cursor-pointer text-muted hover:text-ink">{t("runTimestamps")}</summary>
+              <dl className="mt-2 flex flex-wrap gap-x-6 gap-y-2">
                 {timestamps.map(([label, value]) => value && <div key={label}>
                   <dt className="text-muted">{t(label)}</dt>
                   <dd><RuntimeTimestamp value={value} /></dd>
@@ -174,7 +180,7 @@ export function RunDetailPage({ slug, id }: { slug: string; id: string }) {
               </dl>
             </details>
             <details className="min-w-0 max-w-full text-caption">
-              <summary className="cursor-pointer text-muted">{t("runUsageByModel")}</summary>
+              <summary className="cursor-pointer text-muted hover:text-ink">{t("runUsageByModel")}</summary>
               <div className="mt-2 grid gap-2">
                 <LoadFeedback queries={[usage]} />
                 {usage.data && <UsageTable usage={usage.data.usage} />}

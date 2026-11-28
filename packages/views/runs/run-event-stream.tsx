@@ -1,5 +1,5 @@
 import type { RunEvent } from "@baton/core";
-import { Badge, Button, Select } from "@baton/ui";
+import { Badge, Button, Select, StatusDot } from "@baton/ui";
 import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent } from "react";
 import { t, tCollab } from "../i18n";
 import { RuntimeTimestamp } from "../runtimes/runtime-display";
@@ -35,6 +35,18 @@ function stepLabel(kind: StepKind) {
   }
 }
 
+function StepKindLabel({ kind }: { kind: StepKind }) {
+  const label = stepLabel(kind);
+  if (kind === "text" || kind === "tool") return <span>{label}</span>;
+  return <Badge tone={kind === "error" ? "danger" : "neutral"}>{label}</Badge>;
+}
+
+function ToolStatusBadge({ step }: { step: Extract<LogStep, { kind: "tool" }> }) {
+  if (step.isError) return <Badge tone="danger">{t("runToolError")}</Badge>;
+  if (step.end) return <Badge tone="success">{t("runToolCompleted")}</Badge>;
+  return <Badge tone="info"><StatusDot tone="busy" pulse />{t("runToolRunning")}</Badge>;
+}
+
 function stepKey(step: LogStep) {
   if (step.kind === "other") return `event-${step.event.kind}-${step.event.seq}`;
   return step.kind === "tool" ? `tool-${step.seq}` : step.key;
@@ -60,7 +72,7 @@ function stepDuration(step: LogStep) {
 }
 
 function LogText({ value }: { value: string }) {
-  return <pre className="min-w-0 whitespace-pre-wrap wrap-anywhere font-mono text-caption">{value}</pre>;
+  return <pre className="min-w-0 whitespace-pre-wrap wrap-anywhere rounded-control border border-divider bg-canvas p-3 font-mono text-caption">{value}</pre>;
 }
 
 function describePayload(value: Payload) {
@@ -72,11 +84,11 @@ function StepContent({ step }: { step: LogStep }) {
     return <div className="grid gap-3">
       {step.truncated && <p className="text-caption text-muted">{t("runToolTruncated")}</p>}
       {step.args !== undefined && <div className="grid gap-1">
-        <h3 className="text-caption font-medium">{t("runToolArguments")}</h3>
+        <h3 className="text-caption font-medium text-muted">{t("runToolArguments")}</h3>
         <LogText value={describePayload(step.args)} />
       </div>}
       {step.result !== undefined && <div className="grid gap-1">
-        <h3 className="text-caption font-medium">{t("runToolResult")}</h3>
+        <h3 className="text-caption font-medium text-muted">{t("runToolResult")}</h3>
         <LogText value={describePayload(step.result)} />
       </div>}
     </div>;
@@ -161,7 +173,7 @@ export function RunEventStream({ events }: { events: readonly RunEvent[] }) {
         {kinds.map(kind => <option key={kind} value={kind}>{stepLabel(kind)}</option>)}
       </Select>
     </label>
-    {selected ? <div className="grid min-h-0 min-w-0 overflow-hidden rounded-panel border border-divider bg-surface lg:grid-cols-[minmax(16rem,1fr)_minmax(0,2fr)]">
+    {selected ? <div className="grid min-h-0 min-w-0 overflow-hidden rounded-panel border border-divider bg-surface shadow-(--shadow-card) lg:grid-cols-[minmax(16rem,1fr)_minmax(0,2fr)]">
       <ol role="list" aria-label={tCollab("runSteps")} className="min-w-0 list-none divide-y divide-divider lg:overflow-y-auto lg:border-r lg:border-divider">
         {visible.map((step, index) => {
           const key = stepKey(step);
@@ -174,17 +186,17 @@ export function RunEventStream({ events }: { events: readonly RunEvent[] }) {
               aria-current={active && (wide || expanded) ? "step" : undefined}
               aria-expanded={wide ? undefined : expanded}
               aria-controls={wide || expanded ? detailId : undefined}
-              className="grid! w-full justify-start! gap-1! rounded-none! px-3! text-left text-ink! focus-visible:outline-offset-[-2px] aria-[current=step]:bg-info-surface"
+              className="grid! w-full justify-start! gap-1! rounded-none! border-l-2 border-l-transparent px-3! text-left text-ink! hover:bg-surface-subtle/60! focus-visible:outline-offset-[-2px] aria-[current=step]:border-l-action aria-[current=step]:bg-info-surface/70!"
               onClick={() => {
                 if (!wide && expanded) setCollapsed(true);
                 else select(step);
               }}
               onKeyDown={event => move(event, index)}>
               <span className="flex flex-wrap items-center gap-x-2 gap-y-1 wrap-anywhere">
-                <span>{stepLabel(stepKind(step))}</span>
+                <StepKindLabel kind={stepKind(step)} />
                 {step.kind === "tool" && <>
                   {step.name && <span className="font-mono text-caption">{step.name}</span>}
-                  <Badge>{t(step.isError ? "runToolError" : step.end ? "runToolCompleted" : "runToolRunning")}</Badge>
+                  <ToolStatusBadge step={step} />
                 </>}
               </span>
               <span className="flex flex-wrap gap-x-3 text-caption font-normal text-muted tabular-nums">
@@ -194,7 +206,7 @@ export function RunEventStream({ events }: { events: readonly RunEvent[] }) {
                 </span>
               </span>
             </Button>
-            {!wide && expanded && <div id={detailId} className="border-t border-divider p-3">
+            {!wide && expanded && <div id={detailId} className="border-t border-divider bg-surface p-3">
               <StepContent step={step} />
             </div>}
           </li>;
