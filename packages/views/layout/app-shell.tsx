@@ -3,16 +3,18 @@
 import { matchesSection, paths } from "@baton/core";
 import {
   Avatar, BadgeRibbonIcon, Button, Callout, ChecklistIcon, CollapseSidebarIcon,
-  Drawer, ExpandSidebarIcon, LogoutIcon, MenuIcon, ProjectBoardIcon,
-  SettingsGearIcon, SpeechIcon, TeamIcon, TerminalIcon,
+  Drawer, ExpandSidebarIcon, LogoutIcon, MenuIcon, PlusIcon, ProjectBoardIcon,
+  SearchIcon, SettingsGearIcon, SpeechIcon, TeamIcon, TerminalIcon,
 } from "@baton/ui";
-import { useId, useLayoutEffect, useRef, useState, type MouseEventHandler, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type MouseEventHandler, type ReactNode } from "react";
 import { errorMessage } from "../error-message";
 import { t } from "../i18n";
 import { tSquads } from "../i18n/zh-squads";
 import { NavigationLink, useNavigation } from "../platform/navigation";
 import { useRealtimeDisconnected } from "../platform/realtime";
 import { useAuth } from "./auth-guard";
+import { CommandPalette } from "./command-palette";
+import { GlobalCreateIssue } from "./global-create-issue";
 import { Pins } from "./pins";
 import { useSidebar } from "./sidebar-provider";
 import { useWorkspace } from "./workspace-guard";
@@ -57,10 +59,49 @@ function monogramOf(name: string): string {
   return (first ?? "?").toLocaleUpperCase();
 }
 
-function ShellNav({ id, collapsed, onClick }: {
+function QuickActions({ collapsed, onOpenSearch, onOpenCreate }: {
+  collapsed: boolean;
+  onOpenSearch: () => void;
+  onOpenCreate: () => void;
+}) {
+  if (collapsed) {
+    return (
+      <div className="mb-3 grid gap-1">
+        <Button variant="ghost" className="h-8 w-full px-0!" aria-label={t("quickSearch")} title={t("quickSearch")}
+          aria-haspopup="dialog" onClick={onOpenSearch}>
+          <SearchIcon />
+        </Button>
+        <Button variant="ghost" className="h-8 w-full px-0!" aria-label={t("quickNewIssue")} title={t("quickNewIssue")}
+          aria-haspopup="dialog" onClick={onOpenCreate}>
+          <PlusIcon />
+        </Button>
+      </div>
+    );
+  }
+  return (
+    <div className="mb-3 flex items-center gap-1.5">
+      <button type="button" aria-haspopup="dialog" aria-keyshortcuts="Meta+K Control+K" onClick={onOpenSearch}
+        className="flex h-8 min-w-0 flex-1 cursor-pointer items-center justify-between gap-2 rounded-control border border-divider bg-surface px-2.5
+          text-[13px] text-muted shadow-[0_1px_1px_rgb(24_24_27/0.02)] transition-colors hover:border-border-strong hover:text-ink
+          focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-action">
+        <SearchIcon />
+        <span className="truncate">{t("quickSearch")}</span>
+        <kbd aria-hidden="true" className="ml-auto rounded border border-divider bg-surface-subtle px-1 py-0.5 font-mono text-[10px] leading-none text-muted">⌘K</kbd>
+      </button>
+      <Button variant="secondary" className="h-8 w-8 shrink-0 px-0!" aria-label={t("quickNewIssue")} title={t("quickNewIssue")}
+        aria-haspopup="dialog" onClick={onOpenCreate}>
+        <PlusIcon />
+      </Button>
+    </div>
+  );
+}
+
+function ShellNav({ id, collapsed, onClick, onOpenSearch, onOpenCreate }: {
   id: string;
   collapsed: boolean;
   onClick?: MouseEventHandler<HTMLElement>;
+  onOpenSearch: () => void;
+  onOpenCreate: () => void;
 }) {
   const { me, logout } = useAuth();
   const workspace = useWorkspace();
@@ -82,6 +123,7 @@ function ShellNav({ id, collapsed, onClick }: {
   return (
     <>
       <nav id={id} className="flex min-w-0 flex-1 flex-col" aria-label={t("workspaceNav")} onClick={onClick}>
+        <QuickActions collapsed={collapsed} onOpenSearch={onOpenSearch} onOpenCreate={onOpenCreate} />
         <div className="mb-5 grid gap-0.5">{primaryNavItems.map(item => renderLink(item))}</div>
         {!collapsed && <Pins key={workspace.id} followingLink={settingsLink} />}
         <div className="mt-auto border-t border-divider pt-2">
@@ -116,6 +158,8 @@ export function AppShell({ children }: { children: ReactNode }) {
   const navId = useId();
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [lastPathname, setLastPathname] = useState(pathname);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [createOpen, setCreateOpen] = useState(false);
 
   if (pathname !== lastPathname) {
     setLastPathname(pathname);
@@ -140,6 +184,33 @@ export function AppShell({ children }: { children: ReactNode }) {
     desktop.addEventListener("change", closeOnDesktop);
     return () => desktop.removeEventListener("change", closeOnDesktop);
   }, [drawerOpen]);
+
+  useEffect(() => {
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.isComposing || event.altKey || event.shiftKey || !(event.metaKey || event.ctrlKey)) return;
+      if (event.key.toLowerCase() !== "k") return;
+      event.preventDefault();
+      // The drawer is modal too; it must not steal focus back once the palette opens.
+      restoreMenuFocus.current = false;
+      setDrawerOpen(false);
+      setPaletteOpen(open => !open);
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+
+  function openPalette() {
+    restoreMenuFocus.current = false;
+    setDrawerOpen(false);
+    setPaletteOpen(true);
+  }
+
+  function openCreate() {
+    restoreMenuFocus.current = false;
+    setDrawerOpen(false);
+    setPaletteOpen(false);
+    setCreateOpen(true);
+  }
 
   // Chat panes manage their own scrolling, so the page itself must not scroll.
   const fullHeight = matchesSection(pathname, paths.chats(workspace.slug));
@@ -170,11 +241,11 @@ export function AppShell({ children }: { children: ReactNode }) {
         </div>
         {drawerOpen ? (
           <Drawer id={drawerId} label={t("navMenu")} closeLabel={t("closeNavMenu")} onClose={closeDrawer}>
-            <ShellNav id={navId} collapsed={false} onClick={closeOnNavigation} />
+            <ShellNav id={navId} collapsed={false} onClick={closeOnNavigation} onOpenSearch={openPalette} onOpenCreate={openCreate} />
           </Drawer>
         ) : (
           <div className="hidden flex-1 flex-col gap-4 md:flex">
-            <ShellNav id={navId} collapsed={collapsed} />
+            <ShellNav id={navId} collapsed={collapsed} onOpenSearch={openPalette} onOpenCreate={openCreate} />
           </div>
         )}
       </aside>
@@ -188,6 +259,8 @@ export function AppShell({ children }: { children: ReactNode }) {
         </div>
         {children}
       </main>
+      {paletteOpen && <CommandPalette onClose={() => setPaletteOpen(false)} onCreateIssue={openCreate} />}
+      {createOpen && <GlobalCreateIssue onClose={() => setCreateOpen(false)} />}
     </div>
   );
 }
