@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
 	"os/exec"
 	"strings"
 	"time"
@@ -42,6 +43,10 @@ type Spec struct {
 	Redactor *agent.Redactor
 	Cleanup  func()
 	Parser   Parser
+
+	// StdinFile, when set, replaces Stdin with the read end of a pipe whose write end
+	// the caller keeps. Start closes it in this process once the child holds it.
+	StdinFile *os.File
 }
 
 type session struct {
@@ -89,11 +94,17 @@ func Start(ctx context.Context, spec Spec) (agent.Session, error) {
 	cmd := exec.Command(spec.Binary, spec.Args...)
 	cmd.Env, cmd.Dir = spec.Env, spec.Dir
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = strings.NewReader(spec.Stdin), stdout, stderr
+	if spec.StdinFile != nil {
+		cmd.Stdin = spec.StdinFile
+	}
 	cmd.WaitDelay = 4 * time.Second
 	configureProcess(cmd)
 	err := ctx.Err()
 	if err == nil {
 		err = cmd.Start()
+	}
+	if spec.StdinFile != nil {
+		_ = spec.StdinFile.Close()
 	}
 	if err != nil {
 		cancel()

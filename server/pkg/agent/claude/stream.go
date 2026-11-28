@@ -12,6 +12,9 @@ import (
 type record struct {
 	Type         string                `json:"type"`
 	Subtype      string                `json:"subtype"`
+	UUID         string                `json:"uuid"`
+	IsReplay     bool                  `json:"isReplay"`
+	Response     json.RawMessage       `json:"response"` // Decoded only for control responses.
 	SessionID    string                `json:"session_id"`
 	Model        string                `json:"model"`
 	Message      *message              `json:"message"`
@@ -21,6 +24,14 @@ type record struct {
 	Usage        *tokenUsage           `json:"usage"`
 	TotalCostUSD *float64              `json:"total_cost_usd"`
 	ModelUsage   map[string]modelUsage `json:"modelUsage"`
+}
+
+type controlResponse struct {
+	Subtype   string `json:"subtype"`
+	RequestID string `json:"request_id"`
+	Response  *struct {
+		Cancelled *bool `json:"cancelled"`
+	} `json:"response"`
 }
 
 type message struct {
@@ -62,6 +73,8 @@ type parser struct {
 	result    *record
 	fallback  string // A bare JSON object, accepted only for drafts.
 	acceptRaw bool
+	steer     *steerSession // Set in stream-json input mode.
+	turns     tokenUsage    // Per-turn usage summed over results that carry no per-model totals.
 }
 
 func (p *parser) Line(e *cliproc.Emitter, line []byte) {
@@ -104,6 +117,12 @@ func (p *parser) Line(e *cliproc.Emitter, line []byte) {
 			p.lastText = text.String()
 		}
 	case "user":
+		if r.IsReplay {
+			if p.steer != nil {
+				p.steer.replayed(r.UUID)
+			}
+			return
+		}
 		if r.Message == nil {
 			return
 		}
@@ -116,10 +135,29 @@ func (p *parser) Line(e *cliproc.Emitter, line []byte) {
 		p.result = &r
 		p.reportUsage(e, &r)
 		e.Event("status", map[string]any{"type": "result", "subtype": r.Subtype, "is_error": r.IsError})
+		if p.steer != nil {
+			p.steer.turnEnded()
+		}
+	case "control_response":
+		var response controlResponse
+		if p.steer != nil && json.Unmarshal(r.Response, &response) == nil {
+			p.steer.withdrawalAnswered(response.RequestID, response.withdrawal())
+		}
 	case "":
 		if p.acceptRaw {
 			p.fallback = string(line)
 		}
+	}
+}
+
+func (c controlResponse) withdrawal() withdrawal {
+	switch {
+	case c.Subtype != "success" || c.Response == nil || c.Response.Cancelled == nil:
+		return refused
+	case *c.Response.Cancelled:
+		return withdrawn
+	default:
+		return alreadyTaken
 	}
 }
 
@@ -165,10 +203,14 @@ func (p *parser) reportUsage(e *cliproc.Emitter, r *record) {
 	if r.Usage == nil && r.TotalCostUSD == nil {
 		return
 	}
-	var u tokenUsage
+	// total_cost_usd is already cumulative for the process; token counts are per turn.
 	if r.Usage != nil {
-		u = *r.Usage
+		p.turns.InputTokens += r.Usage.InputTokens
+		p.turns.OutputTokens += r.Usage.OutputTokens
+		p.turns.CacheReadInputTokens += r.Usage.CacheReadInputTokens
+		p.turns.CacheCreationInputTokens += r.Usage.CacheCreationInputTokens
 	}
+	u := p.turns
 	model := p.model
 	if model == "" {
 		model = "default"

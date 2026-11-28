@@ -27,6 +27,8 @@ export const BusyRecipientSchema = z.object({
   run_id: z.string(),
   status: RunStatusSchema,
   steerable: z.boolean(),
+  // False only when the run's engine can never take input during a run.
+  engine_steerable: z.boolean().optional().default(true),
 });
 export type BusyRecipient = z.infer<typeof BusyRecipientSchema>;
 

@@ -1,8 +1,10 @@
 #!/usr/bin/env node
 // A deterministic stand-in for the Codex CLI. It speaks only the exec surface Baton uses:
 // `--version`, `login status`, and `exec [resume <id>] --json ... -` with the prompt on stdin.
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import process from "node:process";
+import { setTimeout as delay } from "node:timers/promises";
 
 const args = process.argv.slice(2);
 
@@ -88,6 +90,14 @@ const command = { id: "item_0", type: "command_execution", command: `baton issue
 
 emit("thread.started", { thread_id: threadId });
 emit("turn.started");
+if (prompt.split("\n## Triggering Comments\n")[1]?.includes("Hold engine reply")) {
+  // Stays inside its turn until the test writes the release marker. Nothing reads stdin again.
+  const release = join(process.env.TMPDIR ?? "", `${BATON_RUN_ID}-finish`);
+  for (let waited = 0; !existsSync(release); waited++) {
+    if (waited > 600) fail("Timed out waiting for the test to release the run");
+    await delay(50);
+  }
+}
 emit("item.started", { item: { ...command, aggregated_output: "", exit_code: null, status: "in_progress" } });
 emit("item.completed", { item: { ...command, aggregated_output: `Viewed ${issue}\n`, exit_code: 0, status: "completed" } });
 emit("item.completed", { item: { id: "item_1", type: "agent_message", text: reply } });

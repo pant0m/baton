@@ -32,6 +32,8 @@ type ProbeInfo struct {
 	CLIKind   string
 	Version   string
 	Available bool
+	// MidRunInput reports that this CLI can accept acknowledged input during a run.
+	MidRunInput bool
 }
 
 type RunOptions struct {
@@ -96,6 +98,12 @@ type SteerableSession interface {
 	Settled() <-chan struct{} // closed when the agent reports settling, before publishing the event
 	IsSteerable() bool
 	Steer(ctx context.Context, inputID, message string) (SteerOutcome, error)
+}
+
+// DeferredSteerAck is implemented by steerable sessions whose engine confirms an input only
+// when it takes the input up, which can be a whole tool call or reply after it was written.
+type DeferredSteerAck interface {
+	AcksSteerOnTakeUp() bool
 }
 
 type Event struct {

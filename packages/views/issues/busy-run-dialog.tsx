@@ -51,7 +51,8 @@ export function BusyRunDialog({ conflict, hasAttachments, pending, error, onConf
           <div className="flex flex-wrap items-center gap-2">
             <RunStatusBadge status={recipient.status} />
             <p id={help} className="text-caption text-muted">
-              {tCollab(canSteer ? "busyRunSteerable" : "busyRunNotSteerable")}
+              {tCollab(canSteer ? "busyRunSteerable"
+                : recipient.engine_steerable ? "busyRunNotSteerable" : "busyRunEngineNotSteerable")}
               {hasAttachments && <> {tCollab("busyRunWithAttachments")}</>}
             </p>
           </div>

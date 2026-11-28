@@ -41,6 +41,9 @@ type BusyRecipient struct {
 	RunID     uuid.UUID `json:"run_id"`
 	Status    string    `json:"status"`
 	Steerable bool      `json:"steerable"`
+	// EngineSteerable is false when the run's runtime can never take input during a run,
+	// as opposed to a run whose session is not ready for it yet.
+	EngineSteerable bool `json:"engine_steerable"`
 }
 
 type BusyRunError struct {
@@ -51,8 +54,23 @@ type BusyRunError struct {
 func (e *BusyRunError) Error() string { return e.Cause.Error() }
 func (e *BusyRunError) Unwrap() error { return e.Cause }
 
-func busyRecipient(agent db.Agent, run db.Run) BusyRecipient {
-	return BusyRecipient{AgentID: agent.ID, AgentName: agent.Name, RunID: run.ID, Status: run.Status, Steerable: run.Steerable}
+func busyRecipient(ctx context.Context, q *db.Queries, agent db.Agent, run db.Run) (BusyRecipient, error) {
+	rec := BusyRecipient{AgentID: agent.ID, AgentName: agent.Name, RunID: run.ID, Status: run.Status,
+		Steerable: run.Steerable, EngineSteerable: true}
+	// A run already taking input proves its engine can, whatever an older daemon registered.
+	if run.Steerable || !run.RuntimeID.Valid {
+		return rec, nil
+	}
+	// An unlocked read: the capability only words the explanation and never gates a write.
+	runtime, err := q.GetRuntime(ctx, db.GetRuntimeParams{WorkspaceID: run.WorkspaceID, ID: run.RuntimeID.Bytes})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return rec, nil
+	}
+	if err != nil {
+		return rec, fmt.Errorf("read runtime capabilities for busy run: %w", err)
+	}
+	rec.EngineSteerable = parseRuntimeCapabilities(runtime.Capabilities).MidRunInput
+	return rec, nil
 }
 
 type ChatService struct {
@@ -416,7 +434,11 @@ func (s *ChatService) SendMessage(ctx context.Context, ws, owner, id uuid.UUID, 
 		}
 		busy := []BusyRecipient{}
 		if active.ID != uuid.Nil {
-			busy = append(busy, busyRecipient(agent, active))
+			rec, err := busyRecipient(ctx, q, agent, active)
+			if err != nil {
+				return err
+			}
+			busy = append(busy, rec)
 		}
 		steer := in.BusyAction == "steer"
 		switch {

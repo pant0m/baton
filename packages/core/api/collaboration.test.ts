@@ -254,6 +254,13 @@ test.each([
     run_id: "run-1",
     status: "future_state",
     steerable: true,
+  }, {
+    agent_id: "agent-2",
+    agent_name: "Single-shot engine",
+    run_id: "run-2",
+    status: "running",
+    steerable: false,
+    engine_steerable: false,
   }];
   const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(Response.json({
     error: { code, message: "Busy", details: { busy_recipients: recipients } },
@@ -263,7 +270,8 @@ test.each([
   expect(err).toBeInstanceOf(ApiError);
   expect(parseBusyRunConflict(err)).toEqual({
     code,
-    busy_recipients: [{ ...recipients[0], status: "unknown" }],
+    // A server that does not report the engine's capability leaves the reason unknown.
+    busy_recipients: [{ ...recipients[0], status: "unknown", engine_steerable: true }, recipients[1]],
   });
 });
 

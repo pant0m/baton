@@ -76,11 +76,11 @@ func kinds(events []agent.Event) []string {
 func TestProbe(t *testing.T) {
 	a := fakeClaude(t, `test "$1" = --version; printf '2.1.332 (Claude Code)\n'`)
 	info, err := a.Probe(t.Context())
-	if err != nil || info != (agent.ProbeInfo{CLIKind: "claude", Version: "2.1.332", Available: true}) {
+	if err != nil || info != (agent.ProbeInfo{CLIKind: "claude", Version: "2.1.332", Available: true, MidRunInput: true}) {
 		t.Fatalf("probe = %+v, %v", info, err)
 	}
 	a.BinaryPath = filepath.Join(t.TempDir(), "missing")
-	if info, err := a.Probe(t.Context()); err == nil || info.Available {
+	if info, err := a.Probe(t.Context()); err == nil || info.Available || info.MidRunInput {
 		t.Fatalf("missing binary probe = %+v, %v", info, err)
 	}
 	if _, err := fakeClaude(t, `printf 'no version here\n'`).Probe(t.Context()); err == nil {

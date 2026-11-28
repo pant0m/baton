@@ -407,7 +407,7 @@ func registerAll(ctx context.Context, client *Client, cfg Config, id identity, p
 	for i, probe := range probes {
 		specs[i] = protocol.RegisterRuntimeSpec{
 			CLIKind: probe.CLIKind, CLIVersion: probe.Version, MaxConcurrency: cfg.MaxConcurrency,
-			Capabilities: protocol.RuntimeCapabilities{LocalWorktree: true},
+			Capabilities: protocol.RuntimeCapabilities{LocalWorktree: true, MidRunInput: probe.MidRunInput},
 		}
 	}
 	req := protocol.RegisterRequest{MachineID: id.MachineID, MachineName: cfg.MachineName, BootID: uuid.New(),
@@ -501,6 +501,16 @@ func (d *daemon) cancelRun(id uuid.UUID) {
 	if ar != nil && ar.cancel != nil {
 		ar.cancel()
 	}
+}
+
+// An engine that confirms an input only when it takes it up may sit through a tool call first.
+var steerTakeUpTimeout = 2 * time.Minute
+
+func steerWait(ss agent.SteerableSession) time.Duration {
+	if deferred, ok := ss.(agent.DeferredSteerAck); ok && deferred.AcksSteerOnTakeUp() {
+		return steerTakeUpTimeout
+	}
+	return steerAckTimeout
 }
 
 const (
@@ -612,7 +622,7 @@ func (d *daemon) runSteerQueue(ar *activeRun) {
 				failureReason: "run session is not steerable",
 			}
 		} else {
-			steerCtx, cancelSteer := context.WithTimeout(deliveryCtx, steerAckTimeout)
+			steerCtx, cancelSteer := context.WithTimeout(deliveryCtx, steerWait(ss))
 			steerOutcome, steerErr := ss.Steer(steerCtx, item.inputID.String(), item.text)
 			cancelSteer()
 			reason := ""

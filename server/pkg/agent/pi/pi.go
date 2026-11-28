@@ -64,6 +64,7 @@ func (a Adapter) Probe(ctx context.Context) (agent.ProbeInfo, error) {
 	}
 	info.Version = strings.TrimSpace(redactor.RedactString(string(output)))
 	info.Available = info.Version != ""
+	info.MidRunInput = info.Available
 	if !info.Available {
 		return info, errors.New("Pi reported an empty version")
 	}

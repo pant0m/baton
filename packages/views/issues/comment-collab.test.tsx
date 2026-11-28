@@ -15,7 +15,8 @@ const squad = { id: "12345678-cccc-4ccc-accc-123456789abc", name: "Release Crew"
   workspace_id: workspace.id, mode: "leader_dispatch", created_by: member.userId, created_at: agent.created_at,
   updated_at: agent.updated_at, archived_at: null };
 const commentPath = "/api/issues/issue/comments";
-const recipient = { agent_id: agent.id, agent_name: agent.name, run_id: "old-run", status: "running", steerable: true } as const;
+const recipient = { agent_id: agent.id, agent_name: agent.name, run_id: "old-run", status: "running", steerable: true,
+  engine_steerable: true } as const;
 const claimed = { ...recipient, agent_id: "claimed-agent", agent_name: "Claimed Bot", run_id: "claimed-run",
   status: "claimed", steerable: false } as const;
 const queued = { ...recipient, agent_id: "queue-agent", agent_name: "Queue Bot", run_id: "queue-run" };
@@ -126,6 +127,47 @@ test("resends all four choices with pinned targets and refreshes a stale conflic
   await waitFor(() => expect(writes).toHaveLength(4));
   expect(writes[3]?.body).toEqual({ body: comment.body, attachment_ids: [], client_op_id: opId });
   expect(writes[3]?.body).not.toEqual(writes[0]?.body);
+});
+
+test("explains an engine that cannot take input during a run and offers the next turn instead", async () => {
+  const singleShot = { ...recipient, agent_id: "single-shot-agent", agent_name: "Single-shot Bot", run_id: "single-shot-run",
+    steerable: false, engine_steerable: false };
+  const warming = { ...recipient, agent_id: "warming-agent", agent_name: "Warming Bot", run_id: "warming-run",
+    steerable: false, engine_steerable: true };
+  const { writes } = mountSettings(editor, (path, method) => {
+    if (path !== commentPath || method !== "POST") return failure("unexpected", 500);
+    if (writes.length > 1) return Response.json({ comment, triggered_runs: [], run_inputs: [] }, { status: 201 });
+    return failure("busy_runs_require_action", 409, { details: { busy_recipients: [singleShot, warming, claimed] } });
+  });
+
+  await screen.findByRole("textbox", { name: t("issueCommentBody") });
+  fill(t("issueCommentBody"), comment.body);
+  click(t("issueSend"));
+  const dialog = await screen.findByRole("dialog", { name: tCollab("busyRunTitle") });
+  expect(within(dialog).queryByText("等它跑完再处理")).toBeNull();
+
+  const engine = within(dialog).getByRole("group", { name: singleShot.agent_name });
+  expect(within(engine).getByText("此引擎不支持加入当前运行。")).toBeTruthy();
+  expect(within(engine).queryByText(tCollab("busyRunNotSteerable"))).toBeNull();
+  expect(within(engine).getByRole("radio", { name: "加入当前运行" })).toHaveProperty("disabled", true);
+  expect(within(engine).getByRole("radio", { name: "下一轮处理" })).toHaveProperty("disabled", false);
+
+  // A capable engine whose session is not ready yet keeps the generic line, running or only claimed.
+  for (const name of [warming.agent_name, claimed.agent_name]) {
+    const group = within(dialog).getByRole("group", { name });
+    expect(within(group).getByText(tCollab("busyRunNotSteerable"))).toBeTruthy();
+    expect(within(group).queryByText(tCollab("busyRunEngineNotSteerable"))).toBeNull();
+    expect(within(group).getByRole("radio", { name: tCollab("busyRunSteer") })).toHaveProperty("disabled", true);
+  }
+
+  for (const name of [singleShot.agent_name, warming.agent_name, claimed.agent_name]) {
+    fireEvent.click(within(within(dialog).getByRole("group", { name })).getByRole("radio", { name: "下一轮处理" }));
+  }
+  click(tCollab("busyRunConfirm"));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(writes[1]?.body).toMatchObject({ busy_actions: {
+    [singleShot.agent_id]: { action: "queue" }, [warming.agent_id]: { action: "queue" }, [claimed.agent_id]: { action: "queue" },
+  } });
 });
 
 test("an uploaded attachment disables steer even when the active run supports it", async () => {

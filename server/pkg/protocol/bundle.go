@@ -9,6 +9,8 @@ import (
 
 type RuntimeCapabilities struct {
 	LocalWorktree bool `json:"local_worktree,omitempty"`
+	// MidRunInput reports that the runtime's CLI can accept acknowledged input during a run.
+	MidRunInput bool `json:"mid_run_input,omitempty"`
 }
 
 type RegisterRuntimeSpec struct {

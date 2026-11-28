@@ -1,5 +1,5 @@
 // Package claude adapts the Claude Code CLI print mode and its stream-json
-// output to the agent contract.
+// input and output to the agent contract.
 package claude
 
 import (
@@ -34,7 +34,9 @@ func (a Adapter) binary() string {
 }
 
 func (a Adapter) Probe(ctx context.Context) (agent.ProbeInfo, error) {
-	return cliproc.Probe(ctx, kind, "Claude", a.binary())
+	info, err := cliproc.Probe(ctx, kind, "Claude", a.binary())
+	info.MidRunInput = info.Available
+	return info, err
 }
 
 // effort maps Baton thinking levels onto Claude Code effort levels.
@@ -68,7 +70,13 @@ func (a Adapter) Start(ctx context.Context, opts agent.RunOptions) (agent.Sessio
 		return nil, errors.New("Claude prompt exceeds 1 MiB")
 	}
 
-	args := []string{"-p", "--output-format", "stream-json", "--verbose", "--permission-mode", "bypassPermissions"}
+	// In rpc mode stdin stays open as a message stream, so the CLI can take input during the run.
+	steerable := opts.Mode == "rpc"
+	args := []string{"-p", "--output-format", "stream-json", "--verbose"}
+	if steerable {
+		args = append(args, "--input-format", "stream-json", "--replay-user-messages")
+	}
+	args = append(args, "--permission-mode", "bypassPermissions")
 	if level := strings.TrimSpace(opts.ThinkingLevel); level != "" && level != "off" {
 		mapped, ok := effort[level]
 		if !ok {
@@ -98,10 +106,14 @@ func (a Adapter) Start(ctx context.Context, opts agent.RunOptions) (agent.Sessio
 		args = append(args, "--mcp-config", path)
 	}
 	args = append(args, opts.CustomArgs...)
-	return cliproc.Start(ctx, cliproc.Spec{
+	spec := cliproc.Spec{
 		Name: "Claude", Binary: a.binary(), Args: args, Env: env, Dir: opts.WorkDir, Stdin: prompt,
 		Timeout: opts.Timeout, Redactor: redactor, Cleanup: cleanup, Parser: &parser{},
-	})
+	}
+	if steerable {
+		return startSteerable(ctx, spec, prompt)
+	}
+	return cliproc.Start(ctx, spec)
 }
 
 // withSkills points the agent at staged skills instead of copying them into the repository.
