@@ -76,6 +76,15 @@ func toIssueResponse(row service.Issue) issueResponse {
 	return out
 }
 
+// issueInputFields lists every field readIssueInput knows: the fields it
+// decodes plus position, which it knows and refuses (moves set it). Keep it in
+// step with the switch below: CLI-facing routes drop fields outside this list.
+var issueInputFields = []string{
+	"depends_on", "title", "description", "acceptance_criteria", "review_summary", "review_comment_id",
+	"description_attachment_ids", "label_ids", "status_key", "priority", "revision", "project_id",
+	"parent_id", "start_date", "due_date", "assignee", "position",
+}
+
 func (h *Handler) readIssueInput(w http.ResponseWriter, r *http.Request) (service.IssueInput, bool) {
 	var fields map[string]json.RawMessage
 	if !h.readJSONLimit(w, r, &fields, 2<<20, func() {
@@ -87,6 +96,7 @@ func (h *Handler) readIssueInput(w http.ResponseWriter, r *http.Request) (servic
 		writeValidationError(w, "", "expected a JSON object with issue fields")
 		return service.IssueInput{}, false
 	}
+	dropUnknownJSONFields(r, fields, issueInputFields...)
 	if !allowRunFields(w, r, fields, "title", "description", "priority", "status_key", "parent_id") {
 		return service.IssueInput{}, false
 	}
@@ -358,6 +368,8 @@ func (h *Handler) moveIssue(w http.ResponseWriter, r *http.Request) {
 	}) {
 		return
 	}
+	// position is known and refused: a move places the issue between neighbours.
+	dropUnknownJSONFields(r, fields, "status_key", "before_id", "after_id", "review_summary", "review_comment_id", "position")
 	if !allowRunFields(w, r, fields, "status_key", "review_comment_id") {
 		return
 	}

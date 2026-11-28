@@ -291,7 +291,7 @@ func (s *RunService) releaseHeldIssue(ctx context.Context, ws, id uuid.UUID, act
 		}
 		agentID := uuid.UUID(issue.AssigneeID.Bytes)
 		var squadID pgtype.UUID
-		if issue.AssigneeType.String == "squad" {
+		if issue.AssigneeType.String == ActorSquad {
 			squads, err := q.LockActiveSquadsForUse(ctx, db.LockActiveSquadsForUseParams{WorkspaceID: ws, Ids: []uuid.UUID{agentID}})
 			if err != nil || len(squads) == 0 {
 				return err

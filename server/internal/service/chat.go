@@ -306,7 +306,7 @@ func chatLookupError(err error) error {
 }
 
 func (s *ChatService) publishChat(chat db.Chat) {
-	s.publishScoped(chat.WorkspaceID, Actor{Type: "member", ID: chat.OwnerUserID}, &chat.OwnerUserID, EventChatChanged, chat)
+	s.publishScoped(chat.WorkspaceID, Actor{Type: ActorMember, ID: chat.OwnerUserID}, &chat.OwnerUserID, EventChatChanged, chat)
 }
 
 func (s *ChatService) UpdateTitle(ctx context.Context, ws, owner, id uuid.UUID, title string) (db.Chat, error) {
@@ -355,7 +355,7 @@ func clientOperationID(raw string) (pgtype.Text, error) {
 func (s *ChatService) SendMessage(ctx context.Context, ws, owner, id uuid.UUID, in SendChatMessageInput) (SendChatMessageResult, error) {
 	var out SendChatMessageResult
 	var chat db.Chat
-	actor := Actor{Type: "member", ID: owner}
+	actor := Actor{Type: ActorMember, ID: owner}
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
 		var err error
@@ -456,7 +456,7 @@ func (s *ChatService) SendMessage(ctx context.Context, ws, owner, id uuid.UUID, 
 			return err
 		}
 		chat.NextTurnSeq, chat.UpdatedAt = seq, now
-		params := db.InsertChatMessageParams{WorkspaceID: ws, ChatID: id, TurnSeq: seq, Role: "user", AuthorType: "member", AuthorID: owner, Body: body, ClientOpID: op, Status: "committed", CreatedAt: now}
+		params := db.InsertChatMessageParams{WorkspaceID: ws, ChatID: id, TurnSeq: seq, Role: "user", AuthorType: ActorMember, AuthorID: owner, Body: body, ClientOpID: op, Status: "committed", CreatedAt: now}
 		if steer {
 			params.SteeredRunID = pgconv.UUID(active.ID)
 		}
@@ -656,7 +656,7 @@ func (s *ChatService) StopRun(ctx context.Context, ws, owner, id, runID uuid.UUI
 		return StopChatRunResult{}, err
 	}
 	if changed {
-		actor := Actor{Type: "member", ID: owner}
+		actor := Actor{Type: ActorMember, ID: owner}
 		s.Runs.publishCancelled(actor, out.Run, &owner)
 		for _, input := range inputs {
 			s.Runs.publishRunInput(actor, out.Run, input, &owner)
@@ -729,7 +729,7 @@ func (s *ChatService) setArchived(ctx context.Context, ws, owner, id uuid.UUID, 
 			return err
 		}
 		now := s.now()
-		chat, err = q.SetChatArchivedAt(ctx, db.SetChatArchivedAtParams{WorkspaceID: ws, OwnerUserID: owner, ID: id, ArchivedAt: pgtype.Timestamptz{Time: now, Valid: archive}, UpdatedAt: now})
+		chat, err = q.SetChatArchivedAt(ctx, db.SetChatArchivedAtParams{WorkspaceID: ws, OwnerUserID: owner, ID: id, ArchivedAt: pgconv.TimestamptzIf(now, archive), UpdatedAt: now})
 		return err
 	})
 	if err == nil {
@@ -796,6 +796,6 @@ func (s *ChatService) Delete(ctx context.Context, ws, owner, id uuid.UUID) error
 			}
 		}
 	}
-	s.publishScoped(ws, Actor{Type: "member", ID: owner}, &owner, EventChatDeleted, id)
+	s.publishScoped(ws, Actor{Type: ActorMember, ID: owner}, &owner, EventChatDeleted, id)
 	return nil
 }

@@ -18,6 +18,18 @@ func TestUUID(t *testing.T) {
 	if got := pgconv.UUID(uuid.Nil); !got.Valid {
 		t.Fatal("UUID(uuid.Nil) must stay a non-NULL zero UUID")
 	}
+	if got := pgconv.UUIDIf(id, true); !got.Valid || got.Bytes != id {
+		t.Fatalf("UUIDIf(id, true) = %+v", got)
+	}
+	if got := pgconv.UUIDIf(id, false); got.Valid || got.Bytes != uuid.Nil {
+		t.Fatalf("UUIDIf(id, false) = %+v, want NULL", got)
+	}
+	if got := pgconv.NonNilUUID(id); !got.Valid || got.Bytes != id {
+		t.Fatalf("NonNilUUID(id) = %+v", got)
+	}
+	if got := pgconv.NonNilUUID(uuid.Nil); got.Valid {
+		t.Fatalf("NonNilUUID(uuid.Nil) = %+v, want NULL", got)
+	}
 	if got := pgconv.UUIDPtr(nil); got.Valid {
 		t.Fatalf("UUIDPtr(nil) = %+v, want NULL", got)
 	}
@@ -96,6 +108,12 @@ func TestTimestamptz(t *testing.T) {
 	now := time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC)
 	if got := pgconv.Timestamptz(now); !got.Valid || !got.Time.Equal(now) {
 		t.Fatalf("Timestamptz = %+v", got)
+	}
+	if got := pgconv.TimestamptzIf(now, true); !got.Valid || !got.Time.Equal(now) {
+		t.Fatalf("TimestamptzIf(now, true) = %+v", got)
+	}
+	if got := pgconv.TimestamptzIf(now, false); got.Valid || !got.Time.IsZero() {
+		t.Fatalf("TimestamptzIf(now, false) = %+v, want NULL", got)
 	}
 	if got := pgconv.TimestamptzPtr(nil); got.Valid {
 		t.Fatalf("TimestamptzPtr(nil) = %+v, want NULL", got)

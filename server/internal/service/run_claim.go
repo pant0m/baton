@@ -37,7 +37,7 @@ func (s *RunService) Claim(ctx context.Context, wsID, ownerUserID uuid.UUID, req
 	if err != nil {
 		return nil, fmt.Errorf("list run claim candidates: %w", err)
 	}
-	actor := Actor{Type: "member", ID: ownerUserID}
+	actor := Actor{Type: ActorMember, ID: ownerUserID}
 	for _, candidate := range candidates {
 		var claim db.Run
 		var raw string
@@ -396,7 +396,7 @@ func (s *RunService) loadExecutionBundle(ctx context.Context, claim db.Run, owne
 				return issueLookupError("read execution issue", err)
 			}
 			out.Issue = protocol.IssueSnapshot{
-				DirectAssignee:     issue.AssigneeType.String == "agent" && issue.AssigneeID == pgconv.UUID(claim.AgentID),
+				DirectAssignee:     issue.AssigneeType.String == ActorAgent && issue.AssigneeID == pgconv.UUID(claim.AgentID),
 				AcceptanceCriteria: issue.AcceptanceCriteria,
 				ID:                 issue.ID, Identifier: FormatIssueIdentifier(workspace.IssuePrefix, issue.Number),
 				Title: issue.Title, Description: issue.Description, StatusKey: issue.StatusKey, Priority: issue.Priority,
@@ -603,13 +603,13 @@ func loadIssueRunContext(ctx context.Context, q *db.Queries, run db.Run, out *pr
 	if !squadHasAgent(squad, members, run.AgentID) {
 		return errClaimSquadChanged
 	}
-	brief := &protocol.SquadBriefingSnapshot{ID: squad.ID, Name: squad.Name, Mode: squad.Mode, Role: "member", IsGuest: run.IsGuest, Instructions: squad.Instructions, LeaderAgentID: squad.LeaderAgentID, Members: []protocol.SquadMemberSnapshot{}}
+	brief := &protocol.SquadBriefingSnapshot{ID: squad.ID, Name: squad.Name, Mode: squad.Mode, Role: SquadRoleMember, IsGuest: run.IsGuest, Instructions: squad.Instructions, LeaderAgentID: squad.LeaderAgentID, Members: []protocol.SquadMemberSnapshot{}}
 	if run.AgentID == squad.LeaderAgentID {
-		brief.Role = "leader"
+		brief.Role = SquadRoleLeader
 	}
 	for _, member := range members {
 		var name string
-		if member.MemberType == "agent" {
+		if member.MemberType == ActorAgent {
 			agent, err := q.GetAgent(ctx, db.GetAgentParams{WorkspaceID: ws, ID: member.MemberID})
 			if errors.Is(err, pgx.ErrNoRows) || agent.ArchivedAt.Valid {
 				continue
@@ -627,10 +627,10 @@ func loadIssueRunContext(ctx context.Context, q *db.Queries, run db.Run, out *pr
 				continue
 			}
 		}
-		if member.MemberType == "agent" && member.MemberID == run.AgentID {
+		if member.MemberType == ActorAgent && member.MemberID == run.AgentID {
 			brief.RoleDescription = member.Role
 		}
-		brief.Members = append(brief.Members, protocol.SquadMemberSnapshot{MemberType: member.MemberType, MemberID: member.MemberID, Name: name, Role: member.Role, IsLeader: member.MemberType == "agent" && member.MemberID == squad.LeaderAgentID})
+		brief.Members = append(brief.Members, protocol.SquadMemberSnapshot{MemberType: member.MemberType, MemberID: member.MemberID, Name: name, Role: member.Role, IsLeader: member.MemberType == ActorAgent && member.MemberID == squad.LeaderAgentID})
 	}
 	out.Squad = brief
 	return nil
@@ -702,7 +702,7 @@ func runTextTail(body string, budget int) string {
 }
 
 func runAuthorName(ctx context.Context, q *db.Queries, ws uuid.UUID, kind string, id uuid.UUID) (string, error) {
-	if kind == "agent" {
+	if kind == ActorAgent {
 		row, err := q.GetAgent(ctx, db.GetAgentParams{WorkspaceID: ws, ID: id})
 		if errors.Is(err, pgx.ErrNoRows) {
 			return "", nil

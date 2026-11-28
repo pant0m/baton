@@ -183,7 +183,7 @@ func (s *WorkflowService) Create(ctx context.Context, wsID, actor uuid.UUID, in 
 	if err != nil {
 		return Workflow{}, err
 	}
-	s.publish(wsID, Actor{Type: "member", ID: actor}, EventWorkflowChanged, nil)
+	s.publish(wsID, Actor{Type: ActorMember, ID: actor}, EventWorkflowChanged, nil)
 	return workflow, nil
 }
 
@@ -366,7 +366,7 @@ func (s *WorkflowService) prepareSteps(ctx context.Context, tx pgx.Tx, q *db.Que
 			return nil, err
 		}
 		step.Category = status.Category
-		if step.Handler.Type == "member" && (step.RequiresReview || !unchangedStepHandler(*step, previous)) {
+		if step.Handler.Type == ActorMember && (step.RequiresReview || !unchangedStepHandler(*step, previous)) {
 			_, err := q.GetMember(ctx, db.GetMemberParams{WorkspaceID: wsID, UserID: *step.Handler.ID})
 			if errors.Is(err, pgx.ErrNoRows) {
 				return nil, stepValidation(i, "handler_id", "handler must be a member of this workspace")
@@ -418,10 +418,10 @@ func lockWorkflowHandlers(ctx context.Context, q *db.Queries, wsID uuid.UUID, in
 			continue
 		}
 		switch step.Handler.Type {
-		case "squad":
+		case ActorSquad:
 			squadIDs = append(squadIDs, *step.Handler.ID)
 			squadIndices = append(squadIndices, i)
-		case "agent":
+		case ActorAgent:
 			agentIDs = append(agentIDs, *step.Handler.ID)
 			agentIndices = append(agentIndices, i)
 		}
@@ -454,7 +454,7 @@ func lockWorkflowHandlers(ctx context.Context, q *db.Queries, wsID uuid.UUID, in
 	for i, id := range agentIDs {
 		if !slices.Contains(active, id) {
 			index := agentIndices[i]
-			if input[index].Handler.Type == "squad" {
+			if input[index].Handler.Type == ActorSquad {
 				return stepValidation(index, "handler_id", "squad leader must be an active agent in this workspace")
 			}
 			return stepValidation(index, "handler_id", "handler must be an active agent in this workspace")

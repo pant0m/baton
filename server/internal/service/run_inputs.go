@@ -155,7 +155,7 @@ func (s *RunService) AckRunInput(ctx context.Context, ws, owner, runID, inputID 
 		return protocol.AckRunInputResponse{}, err
 	}
 	if changed {
-		actor := Actor{Type: "agent", ID: run.AgentID}
+		actor := Actor{Type: ActorAgent, ID: run.AgentID}
 		s.publishRunInput(actor, run, input, audience)
 		s.publishQueued(actor, queued, audience)
 	}
@@ -187,7 +187,7 @@ func (s *RunService) FallbackFailedInput(ctx context.Context, ws, runID, inputID
 	if err != nil {
 		return FallbackRunInputResult{}, err
 	}
-	if actor.Type != "member" {
+	if actor.Type != ActorMember {
 		return FallbackRunInputResult{}, ErrRunForbidden
 	}
 	initial, err := s.Get(ctx, ws, runID)
@@ -285,7 +285,7 @@ func squadHasAgent(squad db.Squad, members []db.SquadMember, agent uuid.UUID) bo
 		return true
 	}
 	for _, m := range members {
-		if m.SquadID == squad.ID && m.MemberType == "agent" && m.MemberID == agent {
+		if m.SquadID == squad.ID && m.MemberType == ActorAgent && m.MemberID == agent {
 			return true
 		}
 	}

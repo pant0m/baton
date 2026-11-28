@@ -83,12 +83,18 @@ func (h *Handler) decodeJSONLimit(w http.ResponseWriter, r *http.Request, dst an
 
 type allowUnknownJSONFieldsKey struct{}
 
-// allowUnknownJSONFields marks the daemon protocol routes (/api/daemon/*),
-// the only requests whose unknown JSON fields are ignored rather than
-// rejected. The daemon and the server upgrade independently, so a newer
-// daemon may send pkg/protocol fields this server does not know yet; an older
-// server must keep serving it. Every other route decodes strictly, so a
-// misspelled or stale client field fails loudly instead of being dropped.
+// allowUnknownJSONFields marks the routes whose unknown JSON fields are
+// ignored rather than rejected: the daemon protocol routes (/api/daemon/*)
+// and the write routes the baton CLI calls (issue create, update and move,
+// comment create, token renewal). The daemon and the CLI upgrade independently
+// of the server, so a newer client may send fields this server does not know
+// yet; an older server must keep serving it. Every other route decodes
+// strictly, so a misspelled or stale browser field fails loudly instead of
+// being dropped.
+//
+// Handlers that decode into map[string]json.RawMessage never see
+// DisallowUnknownFields, so they must also call dropUnknownJSONFields with the
+// fields they read.
 func allowUnknownJSONFields(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), allowUnknownJSONFieldsKey{}, true)))
@@ -98,6 +104,21 @@ func allowUnknownJSONFields(next http.Handler) http.Handler {
 func unknownJSONFieldsAllowed(r *http.Request) bool {
 	allowed, _ := r.Context().Value(allowUnknownJSONFieldsKey{}).(bool)
 	return allowed
+}
+
+// dropUnknownJSONFields deletes every field outside known when the route
+// tolerates unknown fields, so a field-by-field decoder (and the run-token
+// field allowlist) only sees the fields this server understands. On strict
+// routes it leaves fields untouched so the decoder still rejects them.
+func dropUnknownJSONFields(r *http.Request, fields map[string]json.RawMessage, known ...string) {
+	if !unknownJSONFieldsAllowed(r) {
+		return
+	}
+	for field := range fields {
+		if !slices.Contains(known, field) {
+			delete(fields, field)
+		}
+	}
 }
 
 func rejectJSONBody(w http.ResponseWriter, r *http.Request, controller *http.ResponseController) {

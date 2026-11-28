@@ -165,7 +165,7 @@ func (s *SquadService) Create(ctx context.Context, wsID, actorUserID uuid.UUID, 
 	if err != nil {
 		return SquadResponse{}, err
 	}
-	s.publish(wsID, Actor{Type: "member", ID: actorUserID}, EventSquadChanged, result.ID)
+	s.publish(wsID, Actor{Type: ActorMember, ID: actorUserID}, EventSquadChanged, result.ID)
 	return result, nil
 }
 
@@ -374,7 +374,7 @@ func transferSquadIssues(ctx context.Context, q *db.Queries, squad db.Squad, iss
 	ids := make([]uuid.UUID, 0, len(issues))
 	var assignee *activityPerson
 	if active {
-		assignee = &activityPerson{Type: "agent", ID: squad.LeaderAgentID}
+		assignee = &activityPerson{Type: ActorAgent, ID: squad.LeaderAgentID}
 	}
 	for _, issue := range issues {
 		var err error
@@ -396,7 +396,7 @@ func transferSquadIssues(ctx context.Context, q *db.Queries, squad db.Squad, iss
 		activityDifference[*activityPerson]
 		Reason IssueActivityReason `json:"reason"`
 	}{
-		activityDifference: activityDifference[*activityPerson]{From: &activityPerson{Type: "squad", ID: squad.ID}, To: assignee},
+		activityDifference: activityDifference[*activityPerson]{From: &activityPerson{Type: ActorSquad, ID: squad.ID}, To: assignee},
 		Reason:             IssueActivityReasonSquadArchived,
 	}}})
 	if err != nil {
@@ -562,11 +562,11 @@ func squadRoster(input *[]SquadMemberInput, previous []db.SquadMember, oldLeader
 		}
 		seen[key] = true
 	}
-	if !seen[squadMemberKey{"agent", leader}] {
+	if !seen[squadMemberKey{ActorAgent, leader}] {
 		if input != nil && oldLeader == leader {
 			return nil, ErrValidation{Field: "members", Message: "removing the leader requires a replacement leader"}
 		}
-		members = append(members, SquadMemberInput{MemberType: "agent", MemberID: leader})
+		members = append(members, SquadMemberInput{MemberType: ActorAgent, MemberID: leader})
 	}
 	return members, nil
 }
@@ -574,7 +574,7 @@ func squadRoster(input *[]SquadMemberInput, previous []db.SquadMember, oldLeader
 func squadAgentsWithChangedEligibility(previous []db.SquadMember, members []SquadMemberInput, oldLeader, leader uuid.UUID) []uuid.UUID {
 	retained := make(map[uuid.UUID]bool, len(members))
 	for _, member := range members {
-		if member.MemberType == "agent" {
+		if member.MemberType == ActorAgent {
 			retained[member.MemberID] = true
 		}
 	}
@@ -583,7 +583,7 @@ func squadAgentsWithChangedEligibility(previous []db.SquadMember, members []Squa
 		affected = append(affected, oldLeader, leader)
 	}
 	for _, member := range previous {
-		if member.MemberType == "agent" && !retained[member.MemberID] && member.MemberID != oldLeader {
+		if member.MemberType == ActorAgent && !retained[member.MemberID] && member.MemberID != oldLeader {
 			affected = append(affected, member.MemberID)
 		}
 	}
@@ -593,7 +593,7 @@ func squadAgentsWithChangedEligibility(previous []db.SquadMember, members []Squa
 func lockSquadRoster(ctx context.Context, q *db.Queries, wsID, leader uuid.UUID, members []SquadMemberInput, affected []uuid.UUID) error {
 	ids := append([]uuid.UUID{leader}, affected...)
 	for _, member := range members {
-		if member.MemberType == "agent" {
+		if member.MemberType == ActorAgent {
 			ids = append(ids, member.MemberID)
 			continue
 		}
@@ -613,7 +613,7 @@ func lockSquadRoster(ctx context.Context, q *db.Queries, wsID, leader uuid.UUID,
 		return ErrValidation{Field: "leader_agent_id", Message: "leader must be an active agent in this workspace"}
 	}
 	for _, member := range members {
-		if member.MemberType == "agent" && !slices.Contains(active, member.MemberID) {
+		if member.MemberType == ActorAgent && !slices.Contains(active, member.MemberID) {
 			return ErrValidation{Field: "members", Message: "agent must be active in this workspace"}
 		}
 	}
@@ -664,7 +664,7 @@ func squadResponse(row db.Squad, members []db.SquadMember) SquadResponse {
 	for _, member := range members {
 		out.Members = append(out.Members, SquadMemberResponse{
 			MemberType: member.MemberType, MemberID: member.MemberID, Role: member.Role, Position: member.Position,
-			IsLeader: member.MemberType == "agent" && member.MemberID == row.LeaderAgentID, CreatedAt: member.CreatedAt,
+			IsLeader: member.MemberType == ActorAgent && member.MemberID == row.LeaderAgentID, CreatedAt: member.CreatedAt,
 		})
 	}
 	return out

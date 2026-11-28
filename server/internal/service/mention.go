@@ -329,7 +329,7 @@ func inlineMention(suffix string) (Mention, bool) {
 		return Mention{}, false
 	}
 	switch kind {
-	case "member", "agent", "squad", "issue":
+	case ActorMember, ActorAgent, ActorSquad, "issue":
 	default:
 		return Mention{}, false
 	}
@@ -375,13 +375,13 @@ func validateMentionTargets(ctx context.Context, q *db.Queries, wsID uuid.UUID, 
 			continue
 		}
 		switch mention.Type {
-		case "member":
+		case ActorMember:
 			members = append(members, mention.ID)
 		case "issue":
 			issues = append(issues, mention.ID)
-		case "agent":
+		case ActorAgent:
 			agents = append(agents, mention.ID)
-		case "squad":
+		case ActorSquad:
 			squads = append(squads, mention.ID)
 		}
 	}

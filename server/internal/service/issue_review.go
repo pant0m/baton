@@ -131,7 +131,7 @@ func (s *IssueService) ReassignReview(ctx context.Context, ws uuid.UUID, ref str
 	if err != nil {
 		return err
 	}
-	if actor.Type != "member" {
+	if actor.Type != ActorMember {
 		return ErrReviewForbidden
 	}
 	var issueID uuid.UUID
@@ -172,7 +172,7 @@ func (s *IssueService) ReassignReview(ctx context.Context, ws uuid.UUID, ref str
 		if round.ReviewerID == reviewer {
 			return nil
 		}
-		if round.SubmittedByType == "member" && round.SubmittedByID == reviewer {
+		if round.SubmittedByType == ActorMember && round.SubmittedByID == reviewer {
 			return ErrValidation{Field: "reviewer_id", Message: "a round cannot be reassigned to its submitter"}
 		}
 		if _, err := q.ReassignIssueReview(ctx, db.ReassignIssueReviewParams{WorkspaceID: ws, IssueID: row.ID, ID: id, ReviewerID: reviewer}); err != nil {
@@ -180,7 +180,7 @@ func (s *IssueService) ReassignReview(ctx context.Context, ws uuid.UUID, ref str
 		}
 		now := s.now()
 		current, err := q.MoveIssue(ctx, db.MoveIssueParams{WorkspaceID: ws, ID: row.ID, StatusKey: row.StatusKey, Position: row.Position,
-			AssigneeType: pgconv.Text("member"), AssigneeID: pgconv.UUID(reviewer), UpdatedAt: now})
+			AssigneeType: pgconv.Text(ActorMember), AssigneeID: pgconv.UUID(reviewer), UpdatedAt: now})
 		if err != nil {
 			return err
 		}
@@ -205,7 +205,7 @@ func (s *IssueService) DecideReview(ctx context.Context, ws uuid.UUID, ref strin
 	if err != nil {
 		return IssueMoveResult{}, err
 	}
-	if actor.Type != "member" {
+	if actor.Type != ActorMember {
 		return IssueMoveResult{}, ErrReviewForbidden
 	}
 	row, err := s.reviewIssue(ctx, ws, ref)
@@ -244,7 +244,7 @@ func (s *IssueService) DecideReview(ctx context.Context, ws uuid.UUID, ref strin
 }
 
 func signReview(ctx context.Context, q *db.Queries, actor Actor, r db.IssueReview, target Step, steps []Step, decision ReviewDecision, now time.Time) (db.IssueReview, error) {
-	if actor.Type != "member" || decision.State != "cancelled" && r.ReviewerID != actor.ID {
+	if actor.Type != ActorMember || decision.State != "cancelled" && r.ReviewerID != actor.ID {
 		return r, ErrReviewForbidden
 	}
 	if r.ID != decision.ID || r.State != "pending" {
@@ -282,7 +282,7 @@ func submitReview(ctx context.Context, q *db.Queries, actor Actor, before, after
 		ReviewerID: *step.Handler.ID, StepCriteria: step.Instructions, IssueCriteria: after.AcceptanceCriteria,
 		SubmittedByType: actor.Type, SubmittedByID: actor.ID, ReturnToType: actor.Type, ReturnToID: actor.ID,
 		Delivery: summary, NextStatusKey: *step.EffectiveNextStatusKey, BackStatusKey: pgconv.TextPtr(step.BackStatusKey), SubmittedAt: now}
-	if before.AssigneeID.Valid && (before.AssigneeType.String == "squad" || before.AssigneeID.Bytes == actor.ID) {
+	if before.AssigneeID.Valid && (before.AssigneeType.String == ActorSquad || before.AssigneeID.Bytes == actor.ID) {
 		p.ReturnToType, p.ReturnToID = before.AssigneeType.String, before.AssigneeID.Bytes
 	}
 	principal, isRun := RunPrincipalFrom(ctx)

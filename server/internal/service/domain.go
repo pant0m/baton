@@ -25,6 +25,13 @@ const (
 	ActorSquad = "squad"
 )
 
+// Squad run roles: the part an agent plays in a squad run (runs.squad_role and
+// protocol.SquadBriefingSnapshot.Role). Unrelated to the workspace RoleMember.
+const (
+	SquadRoleLeader = "leader"
+	SquadRoleMember = "member"
+)
+
 // ValidActorType reports whether t names a principal that can act or author
 // on its own: a member or an agent. Use it for creators, authors and squad
 // members.

@@ -141,7 +141,7 @@ func (s *CommentService) routeComment(ctx context.Context, q *db.Queries, issue 
 				unsteerable = true
 			}
 		case "":
-			if run.ID != uuid.Nil && actor.Type == "member" {
+			if run.ID != uuid.Nil && actor.Type == ActorMember {
 				requiresAction = true
 			}
 		}
@@ -215,10 +215,10 @@ func (s *CommentService) routeComment(ctx context.Context, q *db.Queries, issue 
 		out.RunInputs = append(out.RunInputs, input)
 		effects.inputs = append(effects.inputs, routedRunInput{run, input})
 	}
-	if !r.comment.IsNote && actor.Type == "agent" {
+	if !r.comment.IsNote && actor.Type == ActorAgent {
 		for _, id := range sortUUIDs(slices.Collect(maps.Keys(r.squads))) {
 			squad := r.squads[id]
-			if squad.LeaderAgentID == actor.ID && (issue.AssigneeType.String == "squad" && issue.AssigneeID.Bytes == id || r.source.SquadID.Bytes == id || r.threadHasSquad(id)) {
+			if squad.LeaderAgentID == actor.ID && (issue.AssigneeType.String == ActorSquad && issue.AssigneeID.Bytes == id || r.source.SquadID.Bytes == id || r.threadHasSquad(id)) {
 				if err := r.recordHandoff(ctx, q, id, actor.ID, uuid.Nil, "leader_intervention", now); err != nil {
 					return effects, err
 				}
@@ -233,9 +233,9 @@ func (r *commentRoutingContext) lockRecipients(ctx context.Context, q *db.Querie
 	var squads, agents []uuid.UUID
 	for _, m := range r.comment.Mentions {
 		switch m.Type {
-		case "agent":
+		case ActorAgent:
 			agents = append(agents, m.ID)
-		case "squad":
+		case ActorSquad:
 			squads = append(squads, m.ID)
 		}
 	}
@@ -244,15 +244,15 @@ func (r *commentRoutingContext) lockRecipients(ctx context.Context, q *db.Querie
 	}
 	if r.issue.AssigneeID.Valid {
 		switch r.issue.AssigneeType.String {
-		case "squad":
+		case ActorSquad:
 			squads = append(squads, r.issue.AssigneeID.Bytes)
-		case "agent":
+		case ActorAgent:
 			agents = append(agents, r.issue.AssigneeID.Bytes)
 		}
 	}
 	if parent.ID != uuid.Nil {
 		r.reply = parent
-		if parent.AuthorType != "agent" || parent.AuthorID == r.actor.ID {
+		if parent.AuthorType != ActorAgent || parent.AuthorID == r.actor.ID {
 			rows, err := q.ListThreadAgentAuthors(ctx, db.ListThreadAgentAuthorsParams{WorkspaceID: ws, IssueID: r.issue.ID, ThreadRootID: r.comment.RootID.Bytes, ExcludedAuthorID: r.actor.ID})
 			if err != nil {
 				return err
@@ -262,7 +262,7 @@ func (r *commentRoutingContext) lockRecipients(ctx context.Context, q *db.Querie
 				r.reply = rows[0]
 			}
 		}
-		if r.reply.AuthorType == "agent" {
+		if r.reply.AuthorType == ActorAgent {
 			agents = append(agents, r.reply.AuthorID)
 			if r.reply.AuthorSquadID.Valid {
 				squads = append(squads, r.reply.AuthorSquadID.Bytes)
@@ -300,7 +300,7 @@ func (r *commentRoutingContext) lockRecipients(ctx context.Context, q *db.Querie
 		return err
 	}
 	for _, member := range r.members {
-		if member.MemberType == "agent" {
+		if member.MemberType == ActorAgent {
 			agents = append(agents, member.MemberID)
 		}
 	}
@@ -310,7 +310,7 @@ func (r *commentRoutingContext) lockRecipients(ctx context.Context, q *db.Querie
 	}
 	invalid := ErrValidation{Field: "body", Message: "agent and squad mentions must refer to active targets in this workspace"}
 	for _, m := range r.comment.Mentions {
-		if m.Type == "agent" && r.agents[m.ID].ID == uuid.Nil || m.Type == "squad" && r.agents[r.squads[m.ID].LeaderAgentID].ID == uuid.Nil {
+		if m.Type == ActorAgent && r.agents[m.ID].ID == uuid.Nil || m.Type == ActorSquad && r.agents[r.squads[m.ID].LeaderAgentID].ID == uuid.Nil {
 			return invalid
 		}
 	}
@@ -322,7 +322,7 @@ func (r commentRoutingContext) resolve(ctx context.Context, q *db.Queries, actio
 		return nil, nil
 	}
 	acting := r.squads[r.source.SquadID.Bytes]
-	if acting.ID == uuid.Nil && r.actor.Type == "agent" && r.issue.AssigneeType.String == "squad" {
+	if acting.ID == uuid.Nil && r.actor.Type == ActorAgent && r.issue.AssigneeType.String == ActorSquad {
 		squad := r.squads[r.issue.AssigneeID.Bytes]
 		if squadHasAgent(squad, r.members, r.actor.ID) {
 			acting = squad
@@ -333,7 +333,7 @@ func (r commentRoutingContext) resolve(ctx context.Context, q *db.Queries, actio
 	explicit := false
 	for _, m := range r.comment.Mentions {
 		switch m.Type {
-		case "agent":
+		case ActorAgent:
 			explicit = true
 			if _, ok := targets[m.ID]; ok {
 				continue
@@ -343,7 +343,7 @@ func (r commentRoutingContext) resolve(ctx context.Context, q *db.Queries, actio
 			switch {
 			case acting.ID != uuid.Nil && m.ID == acting.LeaderAgentID:
 				t = r.squadTarget(acting, m.ID, r.source.IsGuest, "mention")
-			case r.issue.AssigneeType.String == "squad" && ownerSquad.ID != uuid.Nil && m.ID == ownerSquad.LeaderAgentID:
+			case r.issue.AssigneeType.String == ActorSquad && ownerSquad.ID != uuid.Nil && m.ID == ownerSquad.LeaderAgentID:
 				t = r.squadTarget(ownerSquad, m.ID, false, "mention")
 			case acting.ID != uuid.Nil && r.agents[acting.LeaderAgentID].ID != uuid.Nil &&
 				r.agents[r.actor.ID].ID != uuid.Nil && squadHasAgent(acting, r.members, r.actor.ID) && squadHasAgent(acting, r.members, m.ID):
@@ -355,7 +355,7 @@ func (r commentRoutingContext) resolve(ctx context.Context, q *db.Queries, actio
 				}
 			}
 			targets[m.ID] = t
-		case "squad":
+		case ActorSquad:
 			explicit = true
 			squad := r.squads[m.ID]
 			agent := squad.LeaderAgentID
@@ -365,14 +365,14 @@ func (r commentRoutingContext) resolve(ctx context.Context, q *db.Queries, actio
 			}
 			t.aliases = append(t.aliases, m.ID)
 			targets[agent] = t
-		case "member":
+		case ActorMember:
 			human = append(human, m.ID)
 		}
 	}
 	if !explicit {
 		t := commentTarget{}
 		switch {
-		case r.actor.Type == "agent" && acting.ID != uuid.Nil:
+		case r.actor.Type == ActorAgent && acting.ID != uuid.Nil:
 			if r.actor.ID == acting.LeaderAgentID {
 				break
 			}
@@ -405,9 +405,9 @@ func (r commentRoutingContext) resolve(ctx context.Context, q *db.Queries, actio
 					break
 				}
 			}
-		case r.issue.AssigneeType.String == "agent":
+		case r.issue.AssigneeType.String == ActorAgent:
 			t = commentTarget{agent: r.issue.AssigneeID.Bytes, trigger: "reply"}
-		case r.issue.AssigneeType.String == "squad":
+		case r.issue.AssigneeType.String == ActorSquad:
 			squad := r.squads[r.issue.AssigneeID.Bytes]
 			t = r.squadTarget(squad, squad.LeaderAgentID, false, "reply")
 		}
@@ -415,7 +415,7 @@ func (r commentRoutingContext) resolve(ctx context.Context, q *db.Queries, actio
 			targets[t.agent] = t
 		}
 	}
-	if r.actor.Type == "agent" {
+	if r.actor.Type == ActorAgent {
 		delete(targets, r.actor.ID)
 	}
 	var count int64
@@ -560,15 +560,15 @@ func (r commentRoutingContext) queueComment(ctx context.Context, q *db.Queries, 
 }
 
 func (r commentRoutingContext) squadTarget(squad db.Squad, agent uuid.UUID, guest bool, trigger string) commentTarget {
-	role := "member"
+	role := SquadRoleMember
 	if squad.LeaderAgentID == agent {
-		role = "leader"
+		role = SquadRoleLeader
 	}
 	return commentTarget{agent: agent, squad: pgconv.UUID(squad.ID), role: role, guest: guest, trigger: trigger}
 }
 
 func (r commentRoutingContext) isGuest(squad uuid.UUID) bool {
-	return r.issue.AssigneeType.String != "squad" || r.issue.AssigneeID.Bytes != squad
+	return r.issue.AssigneeType.String != ActorSquad || r.issue.AssigneeID.Bytes != squad
 }
 
 func (r commentRoutingContext) sourceID() pgtype.UUID {
@@ -580,7 +580,7 @@ func (r commentRoutingContext) sourceID() pgtype.UUID {
 
 func (r commentRoutingContext) humanSquadMention(squad uuid.UUID, mentioned []uuid.UUID) bool {
 	for _, m := range r.members {
-		if m.SquadID == squad && m.MemberType == "member" && slices.Contains(mentioned, m.MemberID) {
+		if m.SquadID == squad && m.MemberType == ActorMember && slices.Contains(mentioned, m.MemberID) {
 			return true
 		}
 	}
@@ -593,7 +593,7 @@ func (r commentRoutingContext) threadHasSquad(id uuid.UUID) bool {
 
 func (r commentRoutingContext) recordHandoff(ctx context.Context, q *db.Queries, squad, target, run uuid.UUID, outcome string, now time.Time) error {
 	p := db.InsertSquadHandoffParams{WorkspaceID: r.issue.WorkspaceID, IssueID: r.issue.ID, SquadID: squad, FromAgentID: r.actor.ID,
-		ToType: "agent", ToID: target, CommentID: pgconv.UUID(r.comment.ID), Outcome: outcome, CreatedAt: now}
+		ToType: ActorAgent, ToID: target, CommentID: pgconv.UUID(r.comment.ID), Outcome: outcome, CreatedAt: now}
 	if run != uuid.Nil {
 		p.RunID = pgconv.UUID(run)
 	}

@@ -137,7 +137,7 @@ func (s *RunSweeper) publishOffline(ctx context.Context, wsID uuid.UUID, start, 
 		return false
 	}
 	for _, row := range rows {
-		s.runtimes.publish(wsID, Actor{Type: "member", ID: row.OwnerUserID}, EventRuntimeChanged, row.ID)
+		s.runtimes.publish(wsID, Actor{Type: ActorMember, ID: row.OwnerUserID}, EventRuntimeChanged, row.ID)
 	}
 	return true
 }

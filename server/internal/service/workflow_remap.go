@@ -11,7 +11,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgtype"
 
 	db "baton/server/pkg/db/generated"
 	"baton/server/pkg/db/pgconv"
@@ -161,7 +160,7 @@ func (s *WorkflowService) SwitchProjectWorkflow(ctx context.Context, wsID, proje
 
 func canSwitchWorkflow(project db.Project, actor uuid.UUID, role string) bool {
 	return CanAdministerWorkspace(role) ||
-		(project.LeadType.Valid && project.LeadType.String == "member" && project.LeadID == pgconv.UUID(actor))
+		(project.LeadType.Valid && project.LeadType.String == ActorMember && project.LeadID == pgconv.UUID(actor))
 }
 
 func projectWorkflowTarget(ctx context.Context, q *db.Queries, wsID uuid.UUID, targetID *uuid.UUID) (db.Workflow, error) {
@@ -312,7 +311,7 @@ func (s *WorkflowService) moveWorkflowIssues(ctx context.Context, q *db.Queries,
 	for _, column := range columns {
 		if column.rebalance != nil {
 			if err := q.RebalanceIssueColumn(ctx, db.RebalanceIssueColumnParams{
-				WorkspaceID: wsID, StatusKey: column.statusKey, OrderedIds: column.rebalance, MovedID: pgtype.UUID{Valid: false},
+				WorkspaceID: wsID, StatusKey: column.statusKey, OrderedIds: column.rebalance, MovedID: pgconv.UUIDPtr(nil),
 			}); err != nil {
 				return workflowIssueMoves{}, fmt.Errorf("rebalance workflow remap column: %w", err)
 			}

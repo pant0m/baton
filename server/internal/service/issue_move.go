@@ -63,7 +63,7 @@ func (s *IssueService) Move(ctx context.Context, wsID uuid.UUID, ref string, in 
 			if err != nil {
 				return issueLookupError("read review round", err)
 			}
-			if actor.Type != "member" || in.decision.State != "cancelled" && actor.ID != r.ReviewerID {
+			if actor.Type != ActorMember || in.decision.State != "cancelled" && actor.ID != r.ReviewerID {
 				return ErrReviewForbidden
 			}
 			if r.State != "pending" {

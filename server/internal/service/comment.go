@@ -175,7 +175,7 @@ func (s *CommentService) CreateWithRouting(ctx context.Context, wsID uuid.UUID, 
 			return err
 		}
 		principal, fromRun := RunPrincipalFrom(ctx)
-		if fromRun && (issue.ID != principal.IssueID || wsID != principal.WorkspaceID || actor.Type != "agent" || actor.ID != principal.AgentID) {
+		if fromRun && (issue.ID != principal.IssueID || wsID != principal.WorkspaceID || actor.Type != ActorAgent || actor.ID != principal.AgentID) {
 			return ErrRunForbidden
 		}
 

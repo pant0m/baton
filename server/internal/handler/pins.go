@@ -89,7 +89,10 @@ func (h *Handler) createPin(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) deletePin(w http.ResponseWriter, r *http.Request) {
 	kind := chi.URLParam(r, "item_type")
-	id, ok := parsePinTarget(w, kind, chi.URLParam(r, "item_id"))
+	if !validPinKind(w, kind) {
+		return
+	}
+	id, ok := readValidatedID(w, r, "item_id", pinItemIDMessage)
 	if !ok {
 		return
 	}
@@ -122,14 +125,25 @@ func (h *Handler) reorderPins(w http.ResponseWriter, r *http.Request) {
 	writePinList(w, pins, workspace.IssuePrefix)
 }
 
-func parsePinTarget(w http.ResponseWriter, kind, item string) (uuid.UUID, bool) {
+const pinItemIDMessage = "item_id must be a UUID"
+
+func validPinKind(w http.ResponseWriter, kind string) bool {
 	if kind != "issue" && kind != "project" {
 		writeValidationError(w, "item_type", "item_type must be issue or project")
+		return false
+	}
+	return true
+}
+
+// parsePinTarget validates a pin target from a request body. Path targets go
+// through validPinKind and readValidatedID.
+func parsePinTarget(w http.ResponseWriter, kind, item string) (uuid.UUID, bool) {
+	if !validPinKind(w, kind) {
 		return uuid.Nil, false
 	}
 	id, err := uuid.Parse(item)
 	if err != nil {
-		writeValidationError(w, "item_id", "item_id must be a UUID")
+		writeValidationError(w, "item_id", pinItemIDMessage)
 		return uuid.Nil, false
 	}
 	return id, true

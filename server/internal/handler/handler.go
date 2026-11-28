@@ -218,6 +218,9 @@ func (h *Handler) Routes() http.Handler {
 	router.With(rejectRun).Post("/api/auth/verify-code", h.verifyCode)
 	workspace := middleware.RequireWorkspace(middleware.WorkspaceDeps{Workspaces: h.workspaces, Logger: h.deps.Logger})
 	actor := router.With(middleware.RequireActor(authDeps), middleware.RequireCSRF, workspace)
+	// Routes marked allowUnknownJSONFields are the ones the baton CLI writes
+	// to; they tolerate fields added by a newer CLI. Browser-only routes stay
+	// strict.
 	actor.Get("/api/members", h.listMembers)
 	actor.Get("/api/squads", h.listSquads)
 	actor.Get("/api/squads/{id}", h.getSquad)
@@ -232,9 +235,9 @@ func (h *Handler) Routes() http.Handler {
 	actor.Get("/api/projects", h.listProjects)
 	actor.Get("/api/projects/{id}", h.getProject)
 	actor.Get("/api/issues", h.listIssues)
-	actor.With(denyChatRunWrites).Post("/api/issues", h.createIssue)
+	actor.With(denyChatRunWrites, allowUnknownJSONFields).Post("/api/issues", h.createIssue)
 	actor.Get("/api/issues/{issue}", h.getIssue)
-	actor.With(denyChatRunWrites).Post("/api/issues/{issue}/move", h.moveIssue)
+	actor.With(denyChatRunWrites, allowUnknownJSONFields).Post("/api/issues/{issue}/move", h.moveIssue)
 	actor.Get("/api/issues/{issue}/children", h.listIssueChildren)
 	actor.Get("/api/issues/{issue}/dependencies", h.listIssueDependencies)
 	actor.Get("/api/issues/{issue}/activities", h.listIssueActivities)
@@ -243,7 +246,7 @@ func (h *Handler) Routes() http.Handler {
 	actor.Get("/api/runs", h.listRuns)
 	actor.Get("/api/runs/{id}", h.getRun)
 	actor.Get("/api/issues/{issue}/comments", h.listComments)
-	actor.With(denyChatRunWrites).Post("/api/issues/{issue}/comments", h.createComment)
+	actor.With(denyChatRunWrites, allowUnknownJSONFields).Post("/api/issues/{issue}/comments", h.createComment)
 	requireUser := middleware.RequireUser(authDeps)
 	authDeps.SkipSessionRenewal = true
 	router.With(middleware.RequireUser(authDeps)).Get("/api/realtime", h.upgradeRealtime)
@@ -258,7 +261,7 @@ func (h *Handler) Routes() http.Handler {
 			Post("/api/tokens", h.createToken)
 		protected.Get("/api/tokens", h.listTokens)
 		protected.Delete("/api/tokens/{id}", h.revokeToken)
-		protected.Post("/api/tokens/renew", h.renewToken)
+		protected.With(allowUnknownJSONFields).Post("/api/tokens/renew", h.renewToken)
 		protected.Post("/api/workspaces", h.createWorkspace)
 		protected.Group(func(scoped chi.Router) {
 			scoped.Use(workspace)
@@ -287,7 +290,7 @@ func (h *Handler) Routes() http.Handler {
 			scoped.Post("/api/projects/{id}/resources", h.addProjectResource)
 			scoped.Patch("/api/projects/{id}/resources/{rid}", h.updateProjectResource)
 			scoped.Delete("/api/projects/{id}/resources/{rid}", h.removeProjectResource)
-			scoped.Patch("/api/issues/{issue}", h.updateIssue)
+			scoped.With(allowUnknownJSONFields).Patch("/api/issues/{issue}", h.updateIssue)
 			scoped.Post("/api/issues/{issue}/dependencies", h.addIssueDependency)
 			scoped.Delete("/api/issues/{issue}/dependencies/{blocker_id}", h.removeIssueDependency)
 			scoped.Get("/api/reviews/mine", h.myIssueReviews)

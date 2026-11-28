@@ -134,7 +134,7 @@ func (s *ProjectService) Create(ctx context.Context, wsID, actor uuid.UUID, in P
 			WorkspaceID: wsID, Name: row.Name, Icon: row.Icon, Description: row.Description,
 			Status: row.Status, Priority: row.Priority, LeadType: row.LeadType, LeadID: row.LeadID,
 			StartDate: row.StartDate, TargetDate: row.TargetDate,
-			CreatorType: "member", CreatorID: actor, CreatedAt: s.now(),
+			CreatorType: ActorMember, CreatorID: actor, CreatedAt: s.now(),
 		})
 		if err != nil {
 			return fmt.Errorf("create project: %w", err)
@@ -145,7 +145,7 @@ func (s *ProjectService) Create(ctx context.Context, wsID, actor uuid.UUID, in P
 	if err != nil {
 		return Project{}, err
 	}
-	s.publish(wsID, Actor{Type: "member", ID: actor}, EventProjectCreated, project)
+	s.publish(wsID, Actor{Type: ActorMember, ID: actor}, EventProjectCreated, project)
 	return project, nil
 }
 
@@ -242,7 +242,7 @@ func (s *ProjectService) Delete(ctx context.Context, wsID, id, actor uuid.UUID, 
 	})
 	if err == nil {
 		s.publishByContext(ctx, wsID, EventProjectDeleted, id)
-		s.Runs.checkChangedIssueDependencies(ctx, wsID, Actor{Type: "member", ID: actor}, detachedIDs)
+		s.Runs.checkChangedIssueDependencies(ctx, wsID, Actor{Type: ActorMember, ID: actor}, detachedIDs)
 	}
 	return err
 }

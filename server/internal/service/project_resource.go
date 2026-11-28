@@ -123,7 +123,7 @@ func (s *ProjectService) AddResource(ctx context.Context, wsID, projectID, actor
 	if err != nil {
 		return db.ProjectResource{}, err
 	}
-	s.publish(wsID, Actor{Type: "member", ID: actor}, EventProjectResourceChanged, projectID)
+	s.publish(wsID, Actor{Type: ActorMember, ID: actor}, EventProjectResourceChanged, projectID)
 	return result, nil
 }
 

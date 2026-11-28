@@ -247,7 +247,7 @@ func (s *RuntimeService) Register(ctx context.Context, wsID, ownerUserID uuid.UU
 		return RegisterRuntimesResult{}, err
 	}
 	for _, row := range append(result.Runtimes, omitted...) {
-		s.publish(wsID, Actor{Type: "member", ID: ownerUserID}, EventRuntimeChanged, row.ID)
+		s.publish(wsID, Actor{Type: ActorMember, ID: ownerUserID}, EventRuntimeChanged, row.ID)
 	}
 	if s.OnGenerationReplaced != nil {
 		for _, row := range replaced {
@@ -313,7 +313,7 @@ func (s *RuntimeService) TouchHeartbeat(ctx context.Context, wsID, owner, id uui
 		return nil
 	})
 	if err == nil && becameOnline {
-		s.publish(wsID, Actor{Type: "member", ID: owner}, EventRuntimeChanged, id)
+		s.publish(wsID, Actor{Type: ActorMember, ID: owner}, EventRuntimeChanged, id)
 	}
 	return err
 }

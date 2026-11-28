@@ -159,7 +159,7 @@ func (s *IssueService) Create(ctx context.Context, wsID uuid.UUID, actor Actor, 
 	if err := DenyChatRunPrincipal(ctx); err != nil {
 		return Issue{}, err
 	}
-	if _, fromRun := RunPrincipalFrom(ctx); in.ChatSource != nil && (fromRun || actor.Type != "member") {
+	if _, fromRun := RunPrincipalFrom(ctx); in.ChatSource != nil && (fromRun || actor.Type != ActorMember) {
 		return Issue{}, ErrRunForbidden
 	}
 	if run, ok := RunPrincipalFrom(ctx); ok && in.ParentID != nil &&
@@ -448,7 +448,7 @@ func (s *IssueService) Update(ctx context.Context, wsID uuid.UUID, ref string, i
 				return err
 			}
 			if step.RequiresReview {
-				setIssueAssignee(&row, &Actor{Type: "member", ID: *step.Handler.ID})
+				setIssueAssignee(&row, &Actor{Type: ActorMember, ID: *step.Handler.ID})
 				in.SetAssignee = true
 			}
 		} else if in.SetAssignee && (before.AssigneeID != row.AssigneeID || before.AssigneeType != row.AssigneeType) && before.ProjectID.Valid {

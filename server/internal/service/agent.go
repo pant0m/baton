@@ -192,7 +192,7 @@ func (s *AgentService) setArchived(ctx context.Context, wsID, id uuid.UUID, arch
 		}
 		now := s.now()
 		row, err = q.SetAgentArchivedAt(ctx, db.SetAgentArchivedAtParams{
-			WorkspaceID: wsID, ID: id, ArchivedAt: pgtype.Timestamptz{Time: now, Valid: archive}, UpdatedAt: now,
+			WorkspaceID: wsID, ID: id, ArchivedAt: pgconv.TimestamptzIf(now, archive), UpdatedAt: now,
 		})
 		if err != nil {
 			return db.Agent{}, agentWriteError("set agent archive state", err)

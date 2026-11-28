@@ -122,7 +122,7 @@ func (s *RunService) IngestEvents(ctx context.Context, wsID, owner, runID uuid.U
 	}
 	for _, seq := range inserted {
 		if s.canPublishRun(row, audience) {
-			s.publishScoped(wsID, Actor{Type: "member", ID: owner}, audience, EventRunEventCreated, RunEventCreated{RunID: runID, ChatID: pgconv.PtrUUID(row.ChatID), Seq: seq})
+			s.publishScoped(wsID, Actor{Type: ActorMember, ID: owner}, audience, EventRunEventCreated, RunEventCreated{RunID: runID, ChatID: pgconv.PtrUUID(row.ChatID), Seq: seq})
 		}
 	}
 	return protocol.EventsBatchResponse{Inserted: len(inserted), AckedSeq: ack}, nil
@@ -213,7 +213,7 @@ func (s *RunService) ReportUsage(ctx context.Context, wsID, owner, runID uuid.UU
 		return nil
 	})
 	if err == nil && len(req.Usage) != 0 {
-		s.publishRun(Actor{Type: "member", ID: owner}, row, audience)
+		s.publishRun(Actor{Type: ActorMember, ID: owner}, row, audience)
 	}
 	return err
 }

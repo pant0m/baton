@@ -212,15 +212,14 @@ func TestRunTokenDeniedRoutesAndFields(t *testing.T) {
 		"/api/issues": {
 			`{"title":"x","assignee":null}`, `{"title":"x","position":null}`, `{"title":"x","description_attachment_ids":[]}`,
 			`{"title":"x","project_id":null}`, `{"title":"x","start_date":null}`, `{"title":"x","due_date":null}`,
-			`{"title":"x","parent_id":null}`, `{"title":"x","creator_id":null}`, `{"title":"x","workspace_id":null}`,
-			`{"title":"x","depends_on":["BAT-1"]}`,
+			`{"title":"x","parent_id":null}`, `{"title":"x","depends_on":["BAT-1"]}`,
 		},
 		f.issuePath + "/move": {
 			`{"status_key":"todo","before_id":null}`, `{"status_key":"todo","after_id":null}`, `{"status_key":"todo","position":null}`,
 			`{"status_key":"done"}`,
 		},
 		f.issuePath + "/comments": {
-			`{"body":"x","attachment_ids":[]}`, `{"body":"x","attachment_ids":null}`, `{"body":"x","author":null}`,
+			`{"body":"x","attachment_ids":[]}`, `{"body":"x","attachment_ids":null}`,
 		},
 	} {
 		for _, input := range inputs {
@@ -229,8 +228,15 @@ func TestRunTokenDeniedRoutesAndFields(t *testing.T) {
 		}
 	}
 
+	// Fields this server does not know (a newer CLI's additions, or identity
+	// fields the server never trusts) are dropped, not applied or rejected.
+	resp, body := f.runRequest(t, "POST", "/api/issues", `{"title":"x","creator_id":null,"workspace_id":null}`)
+	issueField(t, projectFields(t, resp, body, 201), "title", `"x"`)
+	resp, body = f.runRequest(t, "POST", f.issuePath+"/comments", `{"body":"x","author":{"type":"member","id":null}}`)
+	commentFromEnvelope(t, projectFields(t, resp, body, 201))
+
 	other, otherIssue := f.create(t, `{"title":"Other task"}`)
-	resp, body := f.runRequest(t, "POST", "/api/issues", fmt.Sprintf(`{"title":"x","parent_id":%s}`, otherIssue["id"]))
+	resp, body = f.runRequest(t, "POST", "/api/issues", fmt.Sprintf(`{"title":"x","parent_id":%s}`, otherIssue["id"]))
 	assertStatusError(t, resp, body, 403, "forbidden", "")
 	resp, body = f.runRequest(t, "POST", "/api/issues"+other+"/move", `{"status_key":"in_progress"}`)
 	assertStatusError(t, resp, body, 403, "forbidden", "")

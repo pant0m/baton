@@ -61,8 +61,11 @@ func (h *Handler) listComments(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) createComment(w http.ResponseWriter, r *http.Request) {
 	var fields map[string]json.RawMessage
-	if !h.readCollaborationJSON(w, r, &fields, 2<<20) ||
-		!allowRunFields(w, r, fields, "body", "reply_to_id", "client_op_id", "busy_actions") {
+	if !h.readCollaborationJSON(w, r, &fields, 2<<20) {
+		return
+	}
+	dropUnknownJSONFields(r, fields, "body", "reply_to_id", "attachment_ids", "client_op_id", "busy_actions")
+	if !allowRunFields(w, r, fields, "body", "reply_to_id", "client_op_id", "busy_actions") {
 		return
 	}
 	var in service.CreateCommentInput

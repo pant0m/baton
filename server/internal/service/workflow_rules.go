@@ -93,7 +93,7 @@ func validateSteps(steps, previous []Step) error {
 		}
 	}
 	for i, step := range steps {
-		if step.RequiresReview && (step.Handler.Type != "member" || step.Handler.ID == nil || step.StatusKey == "todo" || step.StatusKey == "blocked") {
+		if step.RequiresReview && (step.Handler.Type != ActorMember || step.Handler.ID == nil || step.StatusKey == "todo" || step.StatusKey == "blocked") {
 			return stepValidation(i, "requires_review", "review requires a dedicated step with a member handler")
 		}
 		if step.Handler.Type != "none" && (step.StatusKey == "backlog" || step.StatusKey == "done" || step.StatusKey == "cancelled") {

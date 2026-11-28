@@ -119,7 +119,7 @@ func (s *RunService) finishRun(ctx context.Context, wsID, owner, runID uuid.UUID
 	if owner != uuid.Nil && initial.RuntimeID != pgconv.UUID(req.RuntimeID) {
 		return protocol.FinishRunResponse{}, ErrRuntimeForbidden
 	}
-	actor := Actor{Type: "agent", ID: initial.AgentID}
+	actor := Actor{Type: ActorAgent, ID: initial.AgentID}
 	out := protocol.FinishRunResponse{RunID: runID}
 	var finished, retry, escalated db.Run
 	var audience *uuid.UUID
@@ -295,7 +295,7 @@ func (s *RunService) finishRun(ctx context.Context, wsID, owner, runID uuid.UUID
 		if req.Outcome != "failed" || issue.ID == uuid.Nil {
 			return nil
 		}
-		if issue.ProjectID.Valid && issue.AssigneeType.String == "member" {
+		if issue.ProjectID.Valid && issue.AssigneeType.String == ActorMember {
 			round, err := q.LatestReviewState(ctx, db.LatestReviewStateParams{WorkspaceID: wsID, IssueID: issue.ID})
 			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 				return err
@@ -329,13 +329,13 @@ func (s *RunService) finishRun(ctx context.Context, wsID, owner, runID uuid.UUID
 		leader := agents[squad.LeaderAgentID]
 		if leader.ID != uuid.Nil && leader.ID != row.AgentID {
 			_, err := q.InsertSquadHandoff(ctx, db.InsertSquadHandoffParams{WorkspaceID: wsID, IssueID: issue.ID, SquadID: squad.ID, FromAgentID: row.AgentID,
-				ToType: "agent", ToID: leader.ID, RunID: pgconv.UUID(row.ID), Outcome: "escalated_failure", CreatedAt: now})
+				ToType: ActorAgent, ToID: leader.ID, RunID: pgconv.UUID(row.ID), Outcome: "escalated_failure", CreatedAt: now})
 			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 				return err
 			}
 			if err == nil {
 				escalated, err = enqueueRun(ctx, q, db.EnqueueRunParams{WorkspaceID: wsID, IssueID: row.IssueID, SquadID: row.SquadID, IsGuest: row.IsGuest,
-					AgentID: leader.ID, RuntimeID: leader.RuntimeID, TriggerKind: "squad_escalation", TriggeredByType: "agent", TriggeredByID: row.AgentID,
+					AgentID: leader.ID, RuntimeID: leader.RuntimeID, TriggerKind: "squad_escalation", TriggeredByType: ActorAgent, TriggeredByID: row.AgentID,
 					Attempt: 1, CreatedAt: now, RunMode: "rpc", TriggerContext: []byte("{}")})
 				return err
 			}

@@ -506,7 +506,7 @@ func (s *IssueViewService) publishView(wsID, ownerID, id uuid.UUID, shared bool)
 	if !shared {
 		audience = &ownerID
 	}
-	s.publishScoped(wsID, Actor{Type: "member", ID: ownerID}, audience, EventIssueViewChanged, id)
+	s.publishScoped(wsID, Actor{Type: ActorMember, ID: ownerID}, audience, EventIssueViewChanged, id)
 }
 
 func validateIssueViewLayout(layout string) error {

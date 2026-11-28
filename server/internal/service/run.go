@@ -213,7 +213,7 @@ func (s *RunService) StartRun(ctx context.Context, wsID, ownerUserID, runID uuid
 		return protocol.StartRunResponse{}, err
 	}
 	if changed {
-		s.publishRun(Actor{Type: "member", ID: ownerUserID}, row, audience)
+		s.publishRun(Actor{Type: ActorMember, ID: ownerUserID}, row, audience)
 	}
 	return protocol.StartRunResponse{RunID: row.ID, Status: row.Status, StartedAt: row.StartedAt.Time, Steerable: row.Steerable}, nil
 }

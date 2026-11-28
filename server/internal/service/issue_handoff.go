@@ -76,15 +76,15 @@ func resolveIssueRunTrigger(ctx context.Context, q *db.Queries, actor Actor, bef
 	var squadIDs, agentIDs []uuid.UUID
 	if candidate != nil {
 		switch candidate.Type {
-		case "squad":
+		case ActorSquad:
 			squadIDs = append(squadIDs, candidate.ID)
-		case "agent":
+		case ActorAgent:
 			agentIDs = append(agentIDs, candidate.ID)
 		}
 	}
 	principal, isRun := RunPrincipalFrom(ctx)
 	checking := checkOwner && isRun
-	if checking && before.AssigneeType.String == "squad" {
+	if checking && before.AssigneeType.String == ActorSquad {
 		squadIDs = append(squadIDs, before.AssigneeID.Bytes)
 	}
 	squads, err := q.LockActiveSquadsForUse(ctx, db.LockActiveSquadsForUseParams{WorkspaceID: ws, Ids: squadIDs})
@@ -117,8 +117,8 @@ func resolveIssueRunTrigger(ctx context.Context, q *db.Queries, actor Actor, bef
 		if source.WorkflowStep != "" && before.StatusKey != source.WorkflowStep {
 			return out, ErrWorkflowStepMoved
 		}
-		owner := agents[source.AgentID].ID != uuid.Nil && before.AssigneeType.String == "agent" && before.AssigneeID.Bytes == source.AgentID
-		if before.AssigneeType.String == "squad" && source.SquadID == before.AssigneeID && agents[source.AgentID].ID != uuid.Nil && agents[leaderFor[source.SquadID.Bytes]].ID != uuid.Nil {
+		owner := agents[source.AgentID].ID != uuid.Nil && before.AssigneeType.String == ActorAgent && before.AssigneeID.Bytes == source.AgentID
+		if before.AssigneeType.String == ActorSquad && source.SquadID == before.AssigneeID && agents[source.AgentID].ID != uuid.Nil && agents[leaderFor[source.SquadID.Bytes]].ID != uuid.Nil {
 			members, err := q.ListSquadMembers(ctx, db.ListSquadMembersParams{WorkspaceID: ws, SquadIds: []uuid.UUID{source.SquadID.Bytes}})
 			if err != nil {
 				return out, err
@@ -136,17 +136,17 @@ func resolveIssueRunTrigger(ctx context.Context, q *db.Queries, actor Actor, bef
 	var squadID pgtype.UUID
 	valid := false
 	switch candidate.Type {
-	case "member":
+	case ActorMember:
 		valid, err = isIssueMember(ctx, q, ws, candidate.ID)
 		if err != nil {
 			return out, err
 		}
 		recipient = uuid.Nil
-	case "squad":
+	case ActorSquad:
 		squadID = pgconv.UUID(candidate.ID)
 		recipient = leaderFor[candidate.ID]
 		valid = agents[recipient].ID != uuid.Nil
-	case "agent":
+	case ActorAgent:
 		valid = agents[recipient].ID != uuid.Nil
 	}
 	if !valid {
@@ -159,7 +159,7 @@ func resolveIssueRunTrigger(ctx context.Context, q *db.Queries, actor Actor, bef
 		setIssueAssignee(row, candidate)
 		out.handoff = candidate
 	}
-	if !mayTrigger || recipient == uuid.Nil || (actor.Type == "agent" && actor.ID == recipient) || (actor.Type == "agent" && !fromStep) {
+	if !mayTrigger || recipient == uuid.Nil || (actor.Type == ActorAgent && actor.ID == recipient) || (actor.Type == ActorAgent && !fromStep) {
 		return out, nil
 	}
 	p := &db.EnqueueRunParams{WorkspaceID: ws, AgentID: recipient, RuntimeID: agents[recipient].RuntimeID, SquadID: squadID,

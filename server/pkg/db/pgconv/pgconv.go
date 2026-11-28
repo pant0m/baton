@@ -20,6 +20,19 @@ func UUID(id uuid.UUID) pgtype.UUID {
 	return pgtype.UUID{Bytes: id, Valid: true}
 }
 
+// UUIDIf returns id when valid is true, or NULL otherwise.
+func UUIDIf(id uuid.UUID, valid bool) pgtype.UUID {
+	if !valid {
+		return pgtype.UUID{}
+	}
+	return UUID(id)
+}
+
+// NonNilUUID returns id, or NULL when id is uuid.Nil.
+func NonNilUUID(id uuid.UUID) pgtype.UUID {
+	return UUIDIf(id, id != uuid.Nil)
+}
+
 // UUIDPtr returns *id, or NULL when id is nil.
 func UUIDPtr(id *uuid.UUID) pgtype.UUID {
 	if id == nil {
@@ -111,6 +124,14 @@ func PtrFloat8(v pgtype.Float8) *float64 {
 // Timestamptz returns t as a non-NULL timestamptz.
 func Timestamptz(t time.Time) pgtype.Timestamptz {
 	return pgtype.Timestamptz{Time: t, Valid: true}
+}
+
+// TimestamptzIf returns t when valid is true, or NULL otherwise.
+func TimestamptzIf(t time.Time, valid bool) pgtype.Timestamptz {
+	if !valid {
+		return pgtype.Timestamptz{}
+	}
+	return Timestamptz(t)
 }
 
 // TimestamptzPtr returns *t, or NULL when t is nil.

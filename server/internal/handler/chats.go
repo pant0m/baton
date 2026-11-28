@@ -92,7 +92,7 @@ func (h *Handler) createIssueFromMessage(w http.ResponseWriter, r *http.Request)
 		}
 		in.ChatSource.ReplaceDeletedIssueID = &previous
 	}
-	issue, err := h.issues.Create(r.Context(), ws, service.Actor{Type: "member", ID: owner}, in)
+	issue, err := h.issues.Create(r.Context(), ws, service.Actor{Type: service.ActorMember, ID: owner}, in)
 	if errors.Is(err, service.ErrChatIssueDeleted) {
 		writeError(w, http.StatusGone, "chat_issue_deleted", err.Error())
 		return

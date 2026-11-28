@@ -6,15 +6,15 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgtype"
 
 	db "baton/server/pkg/db/generated"
+	"baton/server/pkg/db/pgconv"
 	"baton/server/pkg/protocol"
 )
 
 func (s *AgentService) Workload(ctx context.Context, wsID, caller uuid.UUID) ([]db.ListAgentWorkloadRow, error) {
 	rows, err := s.queries.ListAgentWorkload(ctx, db.ListAgentWorkloadParams{
-		WorkspaceID: wsID, ChatOwner: pgtype.UUID{Bytes: caller, Valid: caller != uuid.Nil},
+		WorkspaceID: wsID, ChatOwner: pgconv.NonNilUUID(caller),
 		OnlineSince: s.now().Add(-runtimeOnlineWindow),
 	})
 	if err != nil {
@@ -72,7 +72,7 @@ func (s *RunService) ReportDirectoryWait(ctx context.Context, wsID, owner, runID
 			return ErrRunNotStartable
 		}
 		// A valid zero UUID records a wait when the holder has no attributable run.
-		blocker := pgtype.UUID{Bytes: req.BlockerRunID, Valid: req.Waiting}
+		blocker := pgconv.UUIDIf(req.BlockerRunID, req.Waiting)
 		if !req.Waiting || req.BlockerRunID == runID {
 			blocker.Bytes = uuid.Nil
 		}
@@ -93,7 +93,7 @@ func (s *RunService) ReportDirectoryWait(ctx context.Context, wsID, owner, runID
 		return nil
 	})
 	if err == nil && changed {
-		s.publishRun(Actor{Type: "member", ID: owner}, row, audience)
+		s.publishRun(Actor{Type: ActorMember, ID: owner}, row, audience)
 	}
 	return err
 }
