@@ -130,7 +130,7 @@ async function run(prompt) {
     return;
   }
 
-  const [, issue, scenario] = /^Baton issue ([\w-]+): \[e2e:(collaborate|cancel|retry|workflow|busy|squad|worktree|usage)\]/u.exec(prompt) ?? [];
+  const [, issue, scenario] = /^Baton issue ([\w-]+): \[e2e:(collaborate|cancel|retry|workflow|busy|squad|worktree|usage|receipt)\]/u.exec(prompt) ?? [];
   if (!issue || !BATON_RUN_ID) throw new Error("Unknown test issue");
 
   if (scenario === "cancel") {
@@ -179,6 +179,23 @@ async function run(prompt) {
     writeFileSync(join(process.cwd(), "release-notes.md"), "Drafted in an isolated worktree.\n");
     emit("tool_execution_end", { ...tool, result: "Wrote release-notes.md", isError: false, durationMs: 5 });
     finish("Drafted the release notes on a task branch.");
+  } else if (scenario === "receipt") {
+    // The secrets reach Pi itself; only their key names may surface on the run page.
+    if (arg("--model") !== "baton-e2e/fake-pi-1.6.1" || arg("--thinking") !== "high") {
+      throw new Error("Expected the agent's model and thinking level");
+    }
+    if (process.env.AGENT_ENV_KEY !== "e2e-agent-secret-val-abc") throw new Error("Expected the agent env var");
+    const staged = args.flatMap((arg, index) => arg === "--skill" ? [args[index + 1]] : []);
+    if (!staged.some(path => statSync(path).isDirectory() && existsSync(join(path, "scripts", "verify.sh")))) {
+      throw new Error("Expected the bound skill and its extra file to be staged");
+    }
+    const { mcpServers } = JSON.parse(readFileSync(join(process.env.PI_CODING_AGENT_DIR, "mcp.json"), "utf8"));
+    if (mcpServers.receipt_http?.headers?.Authorization !== "Bearer e2e-mcp-secret-token-xyz" ||
+        mcpServers.receipt_stdio?.env?.MCP_SECRET_KEY !== "e2e-mcp-secret-val-xyz") {
+      throw new Error("Expected the shared MCP secrets in the private Pi config");
+    }
+    delta("Checked the delivered context.");
+    finish(streamedText);
   } else if (scenario === "usage") {
     delta("Summarized the release usage.");
     finish(streamedText);
