@@ -113,9 +113,9 @@ export function Timeline({ issueId, apiBase, ...names }: Names & { issueId: stri
   const queries = [comments, activities, history, ...active];
   return <section ref={section} aria-labelledby={heading}
     className="grid min-w-0 self-start gap-4 border-t border-divider pt-5 @4xl:col-start-1 @4xl:row-start-2">
-    <h2 id={heading} className="text-heading font-semibold">{t("issueActivityHeading")}</h2>
+    <h2 id={heading} className="text-heading font-semibold tracking-tight">{t("issueActivityHeading")}</h2>
     <LoadFeedback queries={queries} />
-    {history.hasNextPage && <Button variant="ghost" className="justify-self-start" disabled={history.isFetching}
+    {history.hasNextPage && <Button variant="ghost" size="sm" className="justify-self-start" disabled={history.isFetching}
       loading={history.isFetchingNextPage} onClick={() => { void history.fetchNextPage(); }}>{t("runLoadMore")}</Button>}
     {timeline.truncated && <p className="text-caption text-muted">{t("issueTimelineTruncated")}</p>}
     {timeline.rows.length > 0 ? <ol className="grid min-w-0 divide-y divide-divider">

@@ -157,8 +157,8 @@ function ParentField({ issue, save }: { issue: IssueDetail; save: Save }) {
         }} />}
     </Field>
     <div className="flex flex-wrap gap-1">
-      {draft !== undefined && draft.trim() !== current && <Button type="submit" variant="ghost" loading={field.pending}>{t("issueSetParent")}</Button>}
-      {parent.data && <Button variant="ghost" disabled={field.pending} onClick={() => {
+      {draft !== undefined && draft.trim() !== current && <Button type="submit" variant="secondary" size="sm" loading={field.pending}>{t("issueSetParent")}</Button>}
+      {parent.data && <Button variant="ghost" size="sm" disabled={field.pending} onClick={() => {
         setDraft("");
         void apply(null);
       }}>{t("issueClearParent")}</Button>}
@@ -255,9 +255,9 @@ export function IssueSidebar({ issue, statuses, members, agents, squads: squadsP
     : issue.assignee?.type === "squad"
       ? squads?.some(squad => squad.id === issue.assignee?.id && isSquadSelectable(squad, agents))
       : issue.assignee?.type === "member" && members.some(member => member.userId === issue.assignee?.id);
-  return <aside aria-labelledby={heading} className="grid min-w-0 content-start gap-4 self-start rounded-panel border border-divider bg-surface p-4
+  return <aside aria-labelledby={heading} className="grid min-w-0 content-start gap-4 self-start rounded-panel border border-divider/80 bg-surface p-4
     shadow-(--shadow-card) @4xl:col-start-2 @4xl:row-span-2 @4xl:row-start-1">
-    <h2 id={heading} className="text-heading font-semibold">{t("issueFields")}</h2>
+    <h2 id={heading} className="text-[13px] font-semibold tracking-wide text-muted">{t("issueFields")}</h2>
     {lookupFeedback}
     <StatusField issue={issue} statuses={statuses} members={membersReady ? members : undefined} membersTruncated={membersTruncated} save={save} projectPending={projectPending} />
     <SelectField label={t("projectPriority")} value={issue.priority} onChange={async priority => {

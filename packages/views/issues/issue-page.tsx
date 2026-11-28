@@ -41,14 +41,14 @@ function IssueActions({ issue, onDeleting, onDeleted }: {
     (issue.creator.type === "member" && issue.creator.id === me.user.id);
   return <div className="grid justify-items-end gap-2">
     <div className="flex flex-wrap justify-end gap-2">
-      <Button variant="ghost" disabled={!pins.data} loading={createPin.isPending || deletePin.isPending}
+      <Button variant="secondary" size="sm" disabled={!pins.data} loading={createPin.isPending || deletePin.isPending}
         onClick={() => {
           createPin.reset();
           deletePin.reset();
           const mutation = pinned ? deletePin : createPin;
           mutation.mutate({ itemType: "issue", itemId: issue.id });
         }}>{t(pinned ? "issueUnpin" : "issuePin")}</Button>
-      {canDelete && <Button variant="ghost" className="text-danger-ink! hover:bg-danger-surface!" onClick={() => {
+      {canDelete && <Button variant="ghost" size="sm" className="text-danger-ink! hover:bg-danger-surface!" onClick={() => {
         remove.reset();
         setConfirm(true);
       }}>{t("issueDelete")}</Button>}
@@ -120,15 +120,16 @@ function IssueDetailView({ issue, routeRef, apiBase, onDeleting, onDeleted }: {
   }
 
   return <div className="@container mx-auto grid max-w-6xl gap-6">
-    <header className="flex flex-wrap items-start justify-between gap-x-5 gap-y-2">
-      <div className="flex flex-wrap items-center gap-3">
-        <NavigationLink href={paths.issues(slug)}>{t("issues")}</NavigationLink>
-        <span className="rounded-control bg-surface-subtle px-2 py-0.5 font-mono text-caption font-medium tabular-nums text-muted">{issue.identifier}</span>
+    <header className="flex flex-wrap items-center justify-between gap-x-5 gap-y-2">
+      <div className="flex min-w-0 flex-wrap items-center gap-2 text-[13px]">
+        <NavigationLink variant="title" href={paths.issues(slug)} className="text-muted! hover:text-ink!">{t("issues")}</NavigationLink>
+        <span aria-hidden="true" className="text-border-strong">/</span>
+        <span className="rounded-control bg-surface px-2 py-0.5 font-mono text-caption font-medium tabular-nums text-muted ring-1 ring-inset ring-divider">{issue.identifier}</span>
       </div>
       <IssueActions issue={issue} onDeleting={onDeleting} onDeleted={onDeleted} />
     </header>
     <div className="grid gap-7 @4xl:grid-cols-[minmax(0,1fr)_17rem] @4xl:grid-rows-[auto_1fr]">
-      <div className="grid min-w-0 content-start gap-6 rounded-panel border border-divider bg-surface p-5 shadow-(--shadow-card)">
+      <div className="grid min-w-0 content-start gap-6 rounded-panel border border-divider/80 bg-surface p-5 shadow-(--shadow-card) sm:p-6">
         <div className="grid gap-1">
           <IssueTitle issue={issue} save={save} discard={discard} />
           <p className="text-caption text-muted wrap-anywhere">{format(t("issueCreatedBy"), {
@@ -172,7 +173,7 @@ export function IssuePage({ issue, apiBase = "" }: { issue: string; apiBase?: st
 
   if (deleting && removal.state === "done") return null;
   if (notFound && !deleting) return <div className="grid justify-items-start gap-3">
-    <h1 className="text-title font-semibold">{t("issueNotFound")}</h1>
+    <h1 className="text-title font-semibold tracking-tight">{t("issueNotFound")}</h1>
     <NavigationLink href={paths.issues(slug)}>{t("issueBackToList")}</NavigationLink>
   </div>;
   if (!details) return <LoadFeedback queries={[query]} />;

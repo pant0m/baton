@@ -27,8 +27,8 @@ export function DescriptionEditor({ issue, members, membersReady, membersTruncat
 
   return <section aria-labelledby={heading} className="grid gap-3 border-t border-divider pt-5">
     <div className="flex flex-wrap items-center justify-between gap-2">
-      <h2 id={heading} className="text-heading font-semibold">{t("issueDescription")}</h2>
-      {!editing && <Button variant="ghost" onClick={() => {
+      <h2 id={heading} className="text-heading font-semibold tracking-tight">{t("issueDescription")}</h2>
+      {!editing && <Button variant="ghost" size="sm" onClick={() => {
         revisionSave.clearError();
         setRemoved([]);
         setEditing(issue);

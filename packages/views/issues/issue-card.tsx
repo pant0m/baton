@@ -23,11 +23,12 @@ type CardProps = {
   onMove: (target: MoveTarget) => void;
 };
 
-const panel = "flex min-w-0 items-start justify-between gap-2 rounded-control border border-divider bg-surface p-3 shadow-(--shadow-card) transition-colors hover:border-border-strong";
-
 const priorityTones: Record<Issue["priority"], BadgeTone> = {
   urgent: "danger", high: "warning", medium: "info", low: "neutral", none: "neutral", unknown: "neutral",
 };
+
+// Quiet icon-sized trigger; it stays in the DOM and clickable so keyboard and pointer users always reach it.
+const moveTrigger = "min-h-0! px-0! text-muted opacity-70 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 aria-expanded:opacity-100";
 
 function CardContent({ issue, members, membersTruncated, agents, statuses, statusName, previous, next, onMove, handle, row }: CardProps & {
   handle?: ReactNode;
@@ -44,45 +45,66 @@ function CardContent({ issue, members, membersTruncated, agents, statuses, statu
     },
   });
 
-  return (
-    <>
-      <div className={row ? "flex min-w-0 flex-1 flex-wrap items-center gap-x-4 gap-y-1" : "grid min-w-0 flex-1 gap-1"}>
-        <span className="text-caption font-medium text-muted">{issue.identifier}</span>
-        <span className="min-w-0 font-medium wrap-anywhere">
-          <NavigationLink href={paths.issue(slug, issue.identifier)}>{issue.title}</NavigationLink>
-        </span>
-        <div className="flex min-w-0 flex-wrap items-center gap-2 text-caption text-muted">
-          <Badge tone={priorityTones[issue.priority]}>{issuePriorityLabel(issue.priority)}</Badge>
-          {assignee && assigneeName && <span className="inline-flex min-w-0 items-center gap-1.5">
-            {assigneeName !== t("issueMemberUnavailable") && <Avatar name={assigneeName} size="xs"
-              kind={assignee.type === "agent" ? "agent" : assignee.type === "squad" ? "squad" : "member"} />}
-            <span className="wrap-anywhere">{assigneeName}</span>
-          </span>}
-          {issue.subIssueCount > 0 && <span className="tabular-nums" aria-label={format(t("issueSubtaskProgress"), {
-            done: issue.subIssueDoneCount, total: issue.subIssueCount,
-          })}>{issue.subIssueDoneCount}/{issue.subIssueCount}</span>}
-        </div>
-      </div>
-      <div className="flex shrink-0 items-start">
-        <Menu label={format(t("issueMove"), { name: issue.identifier })} icon="⋯"
-          triggerClassName="min-w-10 px-2 text-muted" panelClassName="end-0 w-44"
-          items={[
-            reorder(previous, "moveUp"),
-            reorder(next, "moveDown"),
-            ...statuses.map(statusKey => ({
-              id: statusKey,
-              label: format(t("issueMoveToTop"), { status: statusName(statusKey) }),
-              onSelect: (menuTrigger: HTMLButtonElement) => onMove({ statusKey, slot: { kind: "top" }, menuTrigger }),
-            })),
-          ]} />
-        {handle}
-      </div>
-    </>
-  );
+  const identifier = <span className={`shrink-0 font-mono tabular-nums text-muted ${row ? "min-w-16 text-caption" : "text-[11.5px] leading-4"}`}>
+    {issue.identifier}
+  </span>;
+  const title = <NavigationLink variant="title" href={paths.issue(slug, issue.identifier)} title={row ? issue.title : undefined}
+    className={row ? "min-w-0 flex-1 basis-40 truncate text-[13.5px] leading-5" : "block text-[13.5px] leading-snug wrap-anywhere"}>
+    {issue.title}
+  </NavigationLink>;
+  const priority = issue.priority === "none"
+    ? <span className="shrink-0 text-caption text-muted/65">{issuePriorityLabel(issue.priority)}</span>
+    : <Badge tone={priorityTones[issue.priority]}>{issuePriorityLabel(issue.priority)}</Badge>;
+  const progress = issue.subIssueCount > 0 && <span className="inline-flex shrink-0 items-center rounded-full bg-surface-subtle px-1.5 py-0.5 text-[11px] leading-4 font-medium tabular-nums text-muted ring-1 ring-inset ring-divider"
+    aria-label={format(t("issueSubtaskProgress"), { done: issue.subIssueDoneCount, total: issue.subIssueCount })}>
+    {issue.subIssueDoneCount}/{issue.subIssueCount}
+  </span>;
+  const person = assignee && assigneeName && <span className="inline-flex min-w-0 items-center gap-1.5 text-caption text-muted">
+    {assigneeName !== t("issueMemberUnavailable") && <Avatar name={assigneeName} size="xs"
+      kind={assignee.type === "agent" ? "agent" : assignee.type === "squad" ? "squad" : "member"} />}
+    <span className={row ? "max-w-36 truncate" : "wrap-anywhere"}>{assigneeName}</span>
+  </span>;
+  const menu = <Menu label={format(t("issueMove"), { name: issue.identifier })} icon="⋯"
+    triggerClassName={`${moveTrigger} ${row ? "h-7 w-7" : "h-6 w-6"}`} panelClassName="end-0 w-44"
+    items={[
+      reorder(previous, "moveUp"),
+      reorder(next, "moveDown"),
+      ...statuses.map(statusKey => ({
+        id: statusKey,
+        label: format(t("issueMoveToTop"), { status: statusName(statusKey) }),
+        onSelect: (menuTrigger: HTMLButtonElement) => onMove({ statusKey, slot: { kind: "top" }, menuTrigger }),
+      })),
+    ]} />;
+
+  if (row) return <>
+    {identifier}
+    {title}
+    <div className="flex shrink-0 items-center gap-2.5">
+      {progress}
+      {priority}
+      {person}
+    </div>
+    <div className="flex shrink-0 items-center">{menu}{handle}</div>
+  </>;
+
+  return <>
+    <div className="flex min-w-0 items-center justify-between gap-2">
+      {identifier}
+      <div className="-me-1 -mt-0.5 flex shrink-0 items-center">{menu}{handle}</div>
+    </div>
+    {title}
+    <div className="mt-1 flex min-w-0 flex-wrap items-center justify-between gap-2">
+      <div className="flex min-w-0 flex-wrap items-center gap-1.5">{priority}{progress}</div>
+      {person}
+    </div>
+  </>;
 }
 
 export function IssueRow(props: CardProps) {
-  return <li className={panel} data-issue-id={props.issue.id}><CardContent {...props} row /></li>;
+  return <li data-issue-id={props.issue.id} className="group flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 px-3.5 py-2 transition-colors
+    last:rounded-b-[calc(var(--radius-panel)-1px)] hover:bg-surface-subtle/50 focus-within:bg-surface-subtle/40 sm:flex-nowrap">
+    <CardContent {...props} row />
+  </li>;
 }
 
 export function IssueCard({ other, blocked, ...props }: CardProps & { other?: boolean; blocked: boolean }) {
@@ -93,10 +115,13 @@ export function IssueCard({ other, blocked, ...props }: CardProps & { other?: bo
     disabled: { droppable: !!other || blocked },
   });
 
-  return <li ref={setNodeRef} data-issue-id={issue.id} className={`${panel} ${isDragging ? "opacity-50" : isOver ? "border-action" : ""}`}
+  return <li ref={setNodeRef} data-issue-id={issue.id}
+    className={`group grid min-w-0 gap-1.5 rounded-control border bg-surface p-3 shadow-(--shadow-card) transition-[border-color,box-shadow]
+      hover:border-border-strong hover:shadow-sm ${isDragging ? "border-divider/90 opacity-50" : isOver ? "border-action" : "border-divider/90"}`}
     style={{ transform: transform ? `translate3d(${transform.x}px, ${transform.y}px, 0)` : undefined, transition }}>
     <CardContent {...props} handle={<Button ref={setActivatorNodeRef} {...attributes} {...listeners} variant="ghost"
-      className="touch-none px-2" aria-label={format(t("issueDrag"), { name: issue.identifier })}
+      className="h-6 min-h-0! w-6 cursor-grab touch-none px-0! text-muted opacity-70 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 active:cursor-grabbing"
+      aria-label={format(t("issueDrag"), { name: issue.identifier })}
       aria-roledescription={t("issueDragHandle")}><span aria-hidden="true">⠿</span></Button>} />
   </li>;
 }

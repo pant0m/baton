@@ -23,15 +23,21 @@ function DropArea({ statusKey, slot, disabled, pointerOnly, children }: {
   const { setNodeRef, isOver } = useDroppable({
     id: `column:${statusKey}:${pointerOnly ? "body" : slot.kind}`, disabled, data: { target: { statusKey, slot }, pointerOnly },
   });
-  return <div ref={setNodeRef} className={isOver ? "rounded-control bg-info-surface" : undefined}>{children}</div>;
+  return <div ref={setNodeRef} className={isOver ? "rounded-control bg-info-surface/70 ring-1 ring-info-ink/15" : undefined}>{children}</div>;
 }
 
-export function BoardColumn({ statusKey, filters, other, list, blocked, members, membersTruncated, agents, statusName, destinations, onMove, restoreMenuFocus }: {
+function StatusDot({ color }: { color?: string }) {
+  return <span aria-hidden="true" className={`inline-block size-2 shrink-0 rounded-full ring-2 ring-surface ${color ? "" : "bg-control"}`}
+    style={color ? { backgroundColor: color } : undefined} />;
+}
+
+export function BoardColumn({ statusKey, filters, other, list, blocked, color, members, membersTruncated, agents, statusName, destinations, onMove, restoreMenuFocus }: {
   statusKey: string;
   filters: BoardColumnFilters;
   other?: boolean;
   list: boolean;
   blocked: boolean;
+  color?: string;
   members?: readonly Member[];
   agents?: readonly Agent[];
   membersTruncated?: boolean;
@@ -46,41 +52,66 @@ export function BoardColumn({ statusKey, filters, other, list, blocked, members,
   useLayoutEffect(() => restoreMenuFocus());
   const cards = query.data?.pages.flatMap(page => page.issues) ?? [];
   if (other && cards.length === 0) {
-    return query.isError ? <div className="p-3">
-      <p className="font-medium">{statusName(statusKey)}</p>
+    return query.isError ? <div className="grid gap-2 rounded-panel border border-divider/80 bg-surface px-3.5 py-2.5">
+      <p className="flex items-center gap-2 text-[13px] font-medium text-ink"><StatusDot color={color} />{statusName(statusKey)}</p>
       <LoadFeedback queries={[query]} />
     </div> : null;
   }
   const Card = list ? IssueRow : IssueCard;
-  const listItems = <ul className="grid gap-2" aria-labelledby={heading}>
+  const empty = !!query.data && cards.length === 0;
+  const emptyText = t("issueColumnEmpty");
+  const listItems = <ul className={list ? "divide-y divide-divider/80" : "grid gap-2"} aria-labelledby={heading}>
     {cards.map((issue, index) => <Card key={issue.id} issue={issue} members={members} membersTruncated={membersTruncated} agents={agents} statusName={statusName}
         statuses={destinations(issue)} blocked={blocked} other={other}
         previous={other ? undefined : cards[index - 1]?.id} next={other ? undefined : cards[index + 1]?.id}
         onMove={target => onMove(issue, target)} />)}
   </ul>;
   const more = query.hasNextPage && (
-    <Button variant="ghost" className="w-full" loading={query.isFetchingNextPage}
+    <Button variant="ghost" size="sm" className="w-full" loading={query.isFetchingNextPage}
       disabled={query.isFetching} onClick={() => { void query.fetchNextPage(); }}>{t("issueLoadMore")}</Button>
   );
   const disabled = !!other || blocked || !query.data;
-  const content = <>
-    <div className="mb-3 flex items-baseline gap-2">
-      <h3 id={heading} tabIndex={-1} className="min-w-0 flex-1 font-semibold wrap-anywhere">{statusName(statusKey)}</h3>
-      {query.data && <span className="shrink-0 rounded-full bg-surface px-2 py-0.5 text-caption tabular-nums text-muted ring-1 ring-divider">{cards.length}{query.hasNextPage ? "+" : ""}</span>}
-    </div>
-    {blocked && <p className="mb-2 text-caption font-medium text-warning-ink">{t("issueCannotDrop")}</p>}
-    <LoadFeedback queries={[query]} />
-    {query.data && cards.length === 0 && <p className="py-2 text-caption text-muted">{t("issueColumnEmpty")}</p>}
-    {list ? listItems : <SortableContext id={`status:${statusKey}`} items={cards.map(card => card.id)}
-      strategy={verticalListSortingStrategy}>{listItems}</SortableContext>}
-    {list ? more : <DropArea statusKey={statusKey} slot={{ kind: "end" }} disabled={disabled || cards.length === 0}>
-      <div className={cards.length > 0 ? "mt-1 min-h-5" : undefined}>{more}</div>
-    </DropArea>}
+  const title = <>
+    <StatusDot color={color} />
+    <h3 id={heading} tabIndex={-1} className="min-w-0 rounded-sm text-[13px] font-semibold text-ink wrap-anywhere focus:outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-action">
+      {statusName(statusKey)}
+    </h3>
+    {query.data && <span className="shrink-0 rounded-full bg-surface px-2 py-0.5 text-[11px] leading-4 font-medium tabular-nums text-muted ring-1 ring-divider">
+      {cards.length}{query.hasNextPage ? "+" : ""}
+    </span>}
   </>;
 
-  return <section data-issue-column={statusKey} aria-labelledby={heading} className={`rounded-panel border p-3 ${list ? "min-w-0" : "min-h-36 w-72 shrink-0"}
-    ${blocked ? "border-control bg-warning-surface" : "border-divider bg-surface-subtle/60"}`}>
-    {list ? content : <DropArea statusKey={statusKey} slot={{ kind: cards.length ? "end" : "top" }} disabled={disabled}
-      pointerOnly={cards.length > 0}><div className="min-h-28">{content}</div></DropArea>}
+  if (list) {
+    // A flat grouped list: one hairline card per status, with an inline note when the status is empty.
+    return <section data-issue-column={statusKey} aria-labelledby={heading}
+      className="min-w-0 rounded-panel border border-divider/80 bg-surface shadow-(--shadow-card)">
+      <div className={`flex min-w-0 items-center gap-2 px-3.5 py-2 ${empty
+        ? "rounded-[calc(var(--radius-panel)-1px)] bg-surface-subtle/50"
+        : "rounded-t-[calc(var(--radius-panel)-1px)] border-b border-divider bg-surface-subtle/70"}`}>
+        {title}
+        {empty && <p className="ms-auto min-w-0 truncate ps-3 text-caption text-muted/75">{emptyText}</p>}
+      </div>
+      <div className="px-3.5 py-2 empty:hidden"><LoadFeedback queries={[query]} /></div>
+      {listItems}
+      {more && <div className="border-t border-divider/80 p-1">{more}</div>}
+    </section>;
+  }
+
+  const content = <>
+    <div className="flex min-w-0 items-center gap-2 px-1 pb-2">{title}</div>
+    {blocked && <p className="mb-2 px-1 text-caption font-medium text-warning-ink">{t("issueCannotDrop")}</p>}
+    <div className="px-1 empty:hidden"><LoadFeedback queries={[query]} /></div>
+    {empty && <p className="rounded-control border border-dashed border-divider px-3 py-5 text-center text-caption text-muted/75">{emptyText}</p>}
+    <SortableContext id={`status:${statusKey}`} items={cards.map(card => card.id)}
+      strategy={verticalListSortingStrategy}>{listItems}</SortableContext>
+    <DropArea statusKey={statusKey} slot={{ kind: "end" }} disabled={disabled || cards.length === 0}>
+      <div className={cards.length > 0 ? "mt-1.5 min-h-5" : undefined}>{more}</div>
+    </DropArea>
+  </>;
+
+  return <section data-issue-column={statusKey} aria-labelledby={heading} className={`min-h-36 w-[17.5rem] shrink-0 rounded-panel border p-2.5 transition-colors
+    ${blocked ? "border-warning-ink/25 bg-warning-surface" : "border-divider/70 bg-surface-subtle/60"}`}>
+    <DropArea statusKey={statusKey} slot={{ kind: cards.length ? "end" : "top" }} disabled={disabled}
+      pointerOnly={cards.length > 0}><div className="min-h-28">{content}</div></DropArea>
   </section>;
 }

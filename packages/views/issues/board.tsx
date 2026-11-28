@@ -135,9 +135,9 @@ export function Board({ children, onMove, statusName, dropPosition }: {
       {children(dragged)}
       <span aria-live="polite" className="sr-only">{preview}</span>
       <DragOverlay dropAnimation={null}>{dragged && <div aria-hidden="true"
-        className="pointer-events-none grid gap-1 rounded-control border border-action bg-surface p-3 shadow-md">
-        <span className="text-caption text-muted">{dragged.identifier}</span>
-        <span className="font-medium wrap-anywhere">{dragged.title}</span>
+        className="pointer-events-none grid gap-1.5 rounded-control border border-border-strong bg-surface p-3 shadow-(--shadow-popover)">
+        <span className="font-mono text-[11.5px] leading-4 tabular-nums text-muted">{dragged.identifier}</span>
+        <span className="text-[13.5px] leading-snug font-medium text-ink wrap-anywhere">{dragged.title}</span>
       </div>}</DragOverlay>
     </DndContext>
   );

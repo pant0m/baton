@@ -36,12 +36,12 @@ export function SubIssues({ issue, statuses, members, membersTruncated, agents }
   return <section aria-labelledby={heading} className="grid gap-3 border-t border-divider pt-5">
     <div className="flex flex-wrap items-center justify-between gap-2">
       <div className="flex items-baseline gap-3">
-        <h2 id={heading} className="text-heading font-semibold">{t("issueChildren")}</h2>
-        <span className="rounded-control bg-surface-subtle px-2 py-0.5 text-caption font-medium tabular-nums text-muted" aria-label={format(t("issueSubtaskProgress"), {
+        <h2 id={heading} className="text-heading font-semibold tracking-tight">{t("issueChildren")}</h2>
+        <span className="rounded-full bg-surface-subtle px-2 py-0.5 text-[11px] leading-4 font-medium tabular-nums text-muted ring-1 ring-inset ring-divider" aria-label={format(t("issueSubtaskProgress"), {
           done: issue.subIssueDoneCount, total: issue.subIssueCount,
         })}>{issue.subIssueDoneCount}/{issue.subIssueCount}</span>
       </div>
-      {draft === undefined && <Button variant="ghost" onClick={() => {
+      {draft === undefined && <Button variant="secondary" size="sm" onClick={() => {
         create.reset();
         setInvalid(undefined);
         setDraft("");
@@ -49,12 +49,12 @@ export function SubIssues({ issue, statuses, members, membersTruncated, agents }
     </div>
     <LoadFeedback queries={[query]} />
     {query.data?.truncated && <p className="text-caption text-muted">{t("issueChildrenTruncated")}</p>}
-    {query.data && (query.data.issues.length ? <ul className="divide-y divide-divider overflow-hidden rounded-control border border-divider">
+    {query.data && (query.data.issues.length ? <ul className="divide-y divide-divider/80 overflow-hidden rounded-control border border-divider/80">
       {query.data.issues.map(child => {
         const status = statuses.find(item => item.key === child.statusKey);
-        return <li key={child.id} className="flex min-w-0 flex-wrap items-center justify-between gap-x-4 gap-y-1 px-3 py-2 transition-colors hover:bg-canvas/60">
-          <NavigationLink href={paths.issue(slug, child.identifier)}>
-            <span className="me-2 font-mono text-caption tabular-nums text-muted">{child.identifier}</span>
+        return <li key={child.id} className="flex min-w-0 flex-wrap items-center justify-between gap-x-4 gap-y-1 px-3 py-2 transition-colors hover:bg-surface-subtle/50">
+          <NavigationLink variant="title" href={paths.issue(slug, child.identifier)} className="min-w-0 text-[13.5px]">
+            <span className="me-2.5 font-mono text-caption font-normal tabular-nums text-muted">{child.identifier}</span>
             <span className="wrap-anywhere">{child.title}</span>
           </NavigationLink>
           <div className="flex flex-wrap items-center gap-2 text-caption text-muted">
@@ -63,7 +63,7 @@ export function SubIssues({ issue, statuses, members, membersTruncated, agents }
           </div>
         </li>;
       })}
-    </ul> : <p className="text-muted">{t("issueChildrenEmpty")}</p>)}
+    </ul> : <p className="text-[13px] text-muted">{t("issueChildrenEmpty")}</p>)}
     {draft !== undefined && <form className="grid gap-2" onSubmit={event => {
       event.preventDefault();
       const title = draft.trim();
@@ -81,8 +81,8 @@ export function SubIssues({ issue, statuses, members, membersTruncated, agents }
         }} />}
       </Field>
       <div className="flex flex-wrap gap-2">
-        <Button type="submit" loading={create.isPending}>{t("issueCreate")}</Button>
-        <Button variant="ghost" disabled={create.isPending} onClick={() => setDraft(undefined)}>{t("cancel")}</Button>
+        <Button type="submit" size="sm" loading={create.isPending}>{t("issueCreate")}</Button>
+        <Button variant="ghost" size="sm" disabled={create.isPending} onClick={() => setDraft(undefined)}>{t("cancel")}</Button>
       </div>
     </form>}
   </section>;

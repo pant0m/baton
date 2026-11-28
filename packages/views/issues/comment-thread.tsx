@@ -118,10 +118,10 @@ function LiveComment({ comment, ...context }: Context & { comment: Comment }) {
       <Markdown source={comment.body} slug={slug} members={context.members} agents={context.agents} membersReady={context.membersReady} membersTruncated={context.membersTruncated} apiBase={context.apiBase} />
       {comment.attachments.length > 0 && <AttachmentLinks files={comment.attachments} apiBase={context.apiBase} compact />}
       {!action && <div className="flex flex-wrap gap-1">
-        <Button variant="ghost" onClick={() => setAction("reply")}>{t("issueReply")}</Button>
+        <Button variant="ghost" size="sm" onClick={() => setAction("reply")}>{t("issueReply")}</Button>
         {canManage && <>
-          <Button variant="ghost" onClick={() => setAction("edit")}>{t("issueEditComment")}</Button>
-          <Button variant="ghost" onClick={() => {
+          <Button variant="ghost" size="sm" onClick={() => setAction("edit")}>{t("issueEditComment")}</Button>
+          <Button variant="ghost" size="sm" className="hover:bg-danger-surface! hover:text-danger-ink!" onClick={() => {
             remove.reset();
             setAction("delete");
           }}>{t("issueDeleteComment")}</Button>

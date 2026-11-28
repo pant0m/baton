@@ -5,7 +5,7 @@ import {
   projectsQueryOptions, statusesQueryOptions, useMoveIssueMutation, workflowsQueryOptions,
   type BoardColumnFilters, type Issue, type IssueList as IssuePage, type WorkflowStep,
 } from "@baton/core";
-import { Button, Callout, Menu } from "@baton/ui";
+import { Button, Callout, Menu, SegmentedControl } from "@baton/ui";
 import { useQuery, useQueryClient, type InfiniteData } from "@tanstack/react-query";
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useWorkspaceAgents } from "../agents/actor-options";
@@ -38,6 +38,9 @@ type MenuFocus = {
 
 type PendingMove = { issue: Issue; target: MoveTarget; memberId: string };
 
+// Mirrors the secondary button so the column menu sits flush beside the view switch and primary action.
+const toolbarTrigger = "border border-divider bg-surface! px-2.5! text-ink! shadow-xs hover:border-border-strong hover:bg-surface-subtle!";
+
 function useSearchTerm(value: string) {
   const term = value.trim();
   const [debounced, setDebounced] = useState("");
@@ -66,10 +69,10 @@ function OtherColumns({ keys, cardsIn, discoveryComplete, noWorkflowColumns, lis
     () => "loading");
   const hasCards = state === "populated";
   return <div role={hasCards ? "region" : undefined} aria-label={hasCards ? t("issueOtherStatuses") : undefined}>
-    {hasCards && <h3 className="mb-2 font-semibold text-muted">{t("issueOtherStatuses")}</h3>}
-    <div className={list ? "grid gap-3" : "flex items-stretch gap-3"}>{children}</div>
-    {noWorkflowColumns && state === "empty" && <p className="text-muted">{t("issueNoColumns")}</p>}
-    {noWorkflowColumns && state === "loading" && <p role="status" className="text-muted">{t("loading")}</p>}
+    {hasCards && <h3 className="mb-2.5 px-0.5 text-caption font-semibold tracking-wide text-muted">{t("issueOtherStatuses")}</h3>}
+    <div className={list ? "grid gap-2.5" : "flex items-stretch gap-3"}>{children}</div>
+    {noWorkflowColumns && state === "empty" && <p className="text-[13px] text-muted">{t("issueNoColumns")}</p>}
+    {noWorkflowColumns && state === "loading" && <p role="status" className="text-[13px] text-muted">{t("loading")}</p>}
   </div>;
 }
 
@@ -132,6 +135,7 @@ function IssueSurface({ projectId }: { projectId?: string }) {
   const steps = applicableSteps({ projectId: selectedProjectId, project: getProject(selectedProjectId) }, workflows);
   const stepsFor = (issue: Issue) => applicableSteps({ ...issue, project: getProject(issue.projectId) }, workflows);
   const statusName = (key: string) => statusLabel(statuses.find(status => status.key === key) ?? key);
+  const statusColor = (key: string) => statuses.find(status => status.key === key)?.color;
   const workflowKeys = steps?.map(step => step.statusKey) ?? [];
   const otherKeys = steps ? statuses.map(status => status.key)
     .filter(key => !workflowKeys.includes(key)) : [];
@@ -251,11 +255,11 @@ function IssueSurface({ projectId }: { projectId?: string }) {
     const draggedSteps: readonly WorkflowStep[] | null = dragged ? stepsFor(dragged) : null;
     const column = (statusKey: string, other = false) => (
       <BoardColumn key={statusKey} statusKey={statusKey} filters={apiFilters} other={other}
-        list={list} blocked={!!dragged && !acceptsIssue(dragged, { statusKey, other }, draggedSteps)}
+        list={list} blocked={!!dragged && !acceptsIssue(dragged, { statusKey, other }, draggedSteps)} color={statusColor(statusKey)}
         members={members} membersTruncated={membersTruncated} agents={agents} statusName={statusName} destinations={destinations} onMove={onMove} restoreMenuFocus={restoreMenuFocus} />
     );
     return <>
-      <div className={list ? "grid gap-3" : "flex items-stretch gap-3"}>
+      <div className={list ? "grid gap-2.5" : "flex items-stretch gap-3"}>
         {visibleWorkflow.map(key => column(key))}
       </div>
       {visibleOther.length > 0 && <OtherColumns keys={visibleOther} cardsIn={cardsIn} list={list}
@@ -272,28 +276,28 @@ function IssueSurface({ projectId }: { projectId?: string }) {
   const referenceQueries = [statusesQuery, workflowsQuery, projectsQuery, membersQuery, ...(agentQuery.isError ? [agentQuery] : []), ...(projectId ? [fixedQuery] : [])];
 
   return <section ref={root} className="grid min-w-0 gap-4">
-    <header role="group" aria-label={t("issueToolbar")} className="flex flex-wrap items-center gap-2">
-      <Heading className={`mr-2 ${projectId ? "text-heading font-semibold" : "text-title font-semibold tracking-tight"}`}>
-        {t("issues")}
-      </Heading>
-      <IssueFilters filters={filters} projectId={projectId} projects={projects} members={members ?? []} agents={agents}
-        statusKeys={statuses.map(status => status.key)} statusName={statusName} onChange={next => setFilters(projectId, next)} />
-      <div className="ml-auto flex flex-wrap items-center gap-2">
-        {keys.length > 0 && <div data-column-menu>
-          <Menu label={t("issueColumns")} triggerClassName="border border-divider bg-surface px-3 text-ink"
-            panelClassName="right-0 w-48"
-            items={keys.map(key => ({
-              id: key, label: statusName(key), checked: !hiddenColumns.includes(key), onSelect: () => toggleColumn(key),
-            }))} />
-        </div>}
-        <div role="group" aria-label={t("issueViewChoice")}
-          className="flex gap-1 rounded-panel border border-divider bg-surface p-0.5">
-          <Button variant="ghost" className="aria-pressed:bg-info-surface"
-            aria-pressed={view === "board"} onClick={() => setView("board")}>{t("issueBoardView")}</Button>
-          <Button variant="ghost" className="aria-pressed:bg-info-surface"
-            aria-pressed={view === "list"} onClick={() => setView("list")}>{t("issueListView")}</Button>
+    <header role="group" aria-label={t("issueToolbar")} className="grid min-w-0 gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <Heading className={`min-w-0 font-semibold tracking-tight text-ink ${projectId ? "text-heading" : "text-title"}`}>
+          {t("issues")}
+        </Heading>
+        <div className="flex flex-wrap items-center gap-2">
+          {keys.length > 0 && <div data-column-menu>
+            <Menu label={t("issueColumns")} triggerClassName={toolbarTrigger} panelClassName="end-0 w-48"
+              items={keys.map(key => ({
+                id: key, label: statusName(key), checked: !hiddenColumns.includes(key), onSelect: () => toggleColumn(key),
+              }))} />
+          </div>}
+          <SegmentedControl label={t("issueViewChoice")} value={view} onChange={setView} options={[
+            { value: "board", label: t("issueBoardView") },
+            { value: "list", label: t("issueListView") },
+          ]} />
+          <Button onClick={() => setCreating(true)}>{t("issueNew")}</Button>
         </div>
-        <Button onClick={() => setCreating(true)}>{t("issueNew")}</Button>
+      </div>
+      <div className="flex min-w-0 flex-wrap items-center gap-2 rounded-panel border border-divider/80 bg-surface p-2 shadow-(--shadow-card)">
+        <IssueFilters filters={filters} projectId={projectId} projects={projects} members={members ?? []} agents={agents}
+          statusKeys={statuses.map(status => status.key)} statusName={statusName} onChange={next => setFilters(projectId, next)} />
       </div>
     </header>
     <LoadFeedback queries={referenceQueries} />
@@ -301,11 +305,11 @@ function IssueSurface({ projectId }: { projectId?: string }) {
       <span className="sr-only" key={announcement.sequence}>{announcement.text}</span>
       {refusal && <Callout tone="warning"><div className="flex flex-wrap items-center justify-between gap-2">
         <p>{refusal}</p>
-        <Button variant="ghost" onClick={() => setRefusal(undefined)}>{t("close")}</Button>
+        <Button variant="ghost" size="sm" onClick={() => setRefusal(undefined)}>{t("close")}</Button>
       </div></Callout>}
     </div>
     {steps && visibleWorkflow.length === 0 && visibleOther.length === 0 &&
-      <p className="text-muted">{t("issueNoColumns")}</p>}
+      <p className="rounded-panel border border-dashed border-divider px-4 py-6 text-center text-[13px] text-muted">{t("issueNoColumns")}</p>}
     {steps && (list ? <IssueList>{showColumns(null)}</IssueList> : (
       <Board statusName={statusName} onMove={onMove} dropPosition={dropPosition}>
         {dragged => <div className="grid min-w-0 content-start gap-4 overflow-x-auto pb-2">{showColumns(dragged)}</div>}

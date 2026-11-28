@@ -51,7 +51,7 @@ export function IssueTitle({ issue, save, discard }: {
             setEdit(undefined);
           }
         }} />}
-    </Field></div> : <Button variant="ghost" onClick={() => {
+    </Field></div> : <Button variant="ghost" size="sm" onClick={() => {
       setInvalid(undefined);
       revisionSave.clearError();
       setEdit({ text: issue.title, revision: issue.revision });

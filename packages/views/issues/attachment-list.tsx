@@ -25,8 +25,8 @@ export function AttachmentList({ issueId, apiBase }: { issueId: string; apiBase:
   const api = useApi();
   const { id } = useWorkspace();
   const query = useQuery(issueAttachmentsQueryOptions(api, id, issueId));
-  return <section aria-label={t("issueAttachments")} className="grid gap-2 border-t border-divider pt-5">
-    <h2 className="font-semibold">{t("issueAttachments")}</h2>
+  return <section aria-label={t("issueAttachments")} className="grid gap-2 border-t border-divider pt-4">
+    <h2 className="text-[13px] font-semibold tracking-wide text-muted">{t("issueAttachments")}</h2>
     <LoadFeedback queries={[query]} />
     {query.data?.truncated && <p className="text-caption text-muted">{t("issueFilesTruncated")}</p>}
     {query.data && (query.data.attachments.length
