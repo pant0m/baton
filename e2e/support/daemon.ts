@@ -18,7 +18,8 @@ export type TestDaemon = {
   markers: string;
 };
 
-export async function withDaemon(page: Page, workspaceId: string, use: (daemon: TestDaemon) => Promise<void>) {
+export async function withDaemon(page: Page, workspaceId: string, use: (daemon: TestDaemon) => Promise<void>,
+  { machineName = "Baton E2E workstation" }: { machineName?: string } = {}) {
   const root = await mkdtemp(join(tmpdir(), "baton-e2e-daemon-"));
   const markers = join(root, "tmp");
   let daemon: ChildProcess | undefined;
@@ -31,7 +32,6 @@ export async function withDaemon(page: Page, workspaceId: string, use: (daemon: 
     const projectDir = join(browseRoot, "example-project");
     await Promise.all([home, batonHome, dataDir, projectDir, markers].map(path => mkdir(path, { recursive: true })));
 
-    const machineName = "Baton E2E workstation";
     const pat = await write(page, "POST", "/api/tokens", workspaceId, { name: machineName, expires_in_days: 30 });
     expect(pat.status()).toBe(201);
     const { token } = await pat.json() as { token: string };

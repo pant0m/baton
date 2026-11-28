@@ -1,4 +1,8 @@
-// Command reset-db prepares the isolated Playwright database and its member fixtures.
+// Command reset-db prepares the isolated Playwright database and its fixtures.
+//
+// With no arguments it recreates baton_e2e. "member <workspace> <user>" adds a workspace member, and
+// "expire-runtime <workspace> <runtime>" moves a stopped runtime's last heartbeat outside the online window
+// so tests do not have to wait for it to go offline.
 package main
 
 import (
@@ -20,7 +24,7 @@ func main() {
 	}
 }
 
-func prepareDatabase(ctx context.Context, membership []string) error {
+func prepareDatabase(ctx context.Context, fixture []string) error {
 	cfg, err := pgx.ParseConfig(os.Getenv("BATON_DATABASE_URL"))
 	if err != nil {
 		return errors.New("invalid BATON_DATABASE_URL for the end-to-end database")
@@ -30,13 +34,13 @@ func prepareDatabase(ctx context.Context, membership []string) error {
 	default:
 		return errors.New("BATON_DATABASE_URL must use a loopback host")
 	}
-	switch len(membership) {
-	case 0:
+	switch {
+	case len(fixture) == 0:
 		cfg.Database = "postgres"
-	case 2:
+	case len(fixture) == 3 && (fixture[0] == "member" || fixture[0] == "expire-runtime"):
 		cfg.Database = "baton_e2e"
 	default:
-		return errors.New("expected a workspace ID and user ID")
+		return errors.New("expected member or expire-runtime with a workspace ID and a row ID")
 	}
 	cfg.Fallbacks = nil
 
@@ -45,14 +49,29 @@ func prepareDatabase(ctx context.Context, membership []string) error {
 		return err
 	}
 	defer conn.Close(ctx)
-	if len(membership) == 2 {
-		_, err := conn.Exec(ctx, "INSERT INTO members (workspace_id, user_id, role) VALUES ($1::uuid, $2::uuid, 'member')",
-			membership[0], membership[1])
-		return err
+	if len(fixture) == 3 {
+		return applyFixture(ctx, conn, fixture[0], fixture[1], fixture[2])
 	}
 	if _, err := conn.Exec(ctx, "DROP DATABASE IF EXISTS baton_e2e"); err != nil {
 		return err
 	}
 	_, err = conn.Exec(ctx, "CREATE DATABASE baton_e2e")
 	return err
+}
+
+func applyFixture(ctx context.Context, conn *pgx.Conn, kind, workspaceID, id string) error {
+	if kind == "member" {
+		_, err := conn.Exec(ctx, "INSERT INTO members (workspace_id, user_id, role) VALUES ($1::uuid, $2::uuid, 'member')",
+			workspaceID, id)
+		return err
+	}
+	tag, err := conn.Exec(ctx, `UPDATE runtimes SET last_heartbeat_at = now() - interval '10 minutes'
+		WHERE workspace_id = $1::uuid AND id = $2::uuid`, workspaceID, id)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() != 1 {
+		return errors.New("runtime not found")
+	}
+	return nil
 }

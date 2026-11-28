@@ -75,7 +75,7 @@ test("the settings hub opens on statuses and switches between its sections", asy
   await expect(link(sections, t("statuses"))).toHaveAttribute("aria-current", "page");
 
   for (const [key, path] of [
-    ["workflows", "workflows"], ["mcpSettings", "mcp"], ["tokens", "tokens"], ["statuses", "statuses"],
+    ["workflows", "workflows"], ["mcpSettings", "mcp"], ["tokens", "tokens"], ["usage", "usage"], ["statuses", "statuses"],
   ] as const) {
     await link(sections, t(key)).click();
     await expect(page).toHaveURL(`/${owner.slug}/settings/${path}`);

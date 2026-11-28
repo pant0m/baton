@@ -178,10 +178,10 @@ export default async function setup() {
         if (command === "stop") await stopServer();
         else if (command === "start") {
           if (!server) await startServer();
-        } else if (command.startsWith("member ")) {
-          const ids = command.slice("member ".length).split(" ");
-          if (ids.length !== 2) throw new Error("Expected a workspace ID and user ID");
-          run("membership", go, ["run", "../e2e/support/reset-db.go", ...ids], serverDir, {
+        } else if (command.startsWith("member ") || command.startsWith("expire-runtime ")) {
+          const args = command.split(" ");
+          if (args.length !== 3) throw new Error("Expected a workspace ID and a row ID");
+          run("fixture", go, ["run", "../e2e/support/reset-db.go", ...args], serverDir, {
             ...cleanEnv, BATON_DATABASE_URL: database.test,
           });
         } else throw new Error("Invalid server lifecycle command");
