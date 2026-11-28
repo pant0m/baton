@@ -1,0 +1,123 @@
+import { z } from "zod";
+import { ActivityListSchema } from "../../activities/schema";
+import { IssueAttachmentListSchema } from "../../attachments/schema";
+import { upload } from "../../attachments/upload";
+import { CommentSchema, CommentListSchema, CreateCommentResponseSchema } from "../../comments/schema";
+import { SquadEnvelopeSchema, SquadListSchema, SquadArchiveResultSchema, squadBody } from "../../squads/schema";
+import { ChatEnvelopeSchema, ChatDetailSchema, ChatListPageSchema, SendChatMessageResponseSchema, StopChatRunResponseSchema } from "../../chats/schema";
+import { RunEventPageSchema } from "../../runs/schema";
+import { IssueDetailSchema, issueBody } from "../../issues/schema";
+import type { ApiClient } from "../client";
+import { type RequestContext, responseError, truncated, withQuery } from "../request";
+import { issuePath, commentPath, attachmentsPath, squadsPath, chatsPath, squadPath, chatPath, chatIssuePath } from "./paths";
+
+/** Squads, chats, issues published from chats, comments, activities, and attachments. */
+export function collaborationEndpoints({ request, baseUrl, options, requestHeaders }: RequestContext) {
+  return {
+    listSquads({ includeArchived } = {}, scope = {}) {
+      return request(() => withQuery(squadsPath, { include_archived: includeArchived }), scope,
+        data => SquadListSchema.parse(data));
+    },
+    getSquad(id, scope = {}) {
+      return request(() => squadPath(id), scope, data => SquadEnvelopeSchema.parse(data));
+    },
+    createSquad(input) {
+      return request(squadsPath, { method: "POST", body: squadBody(input) }, data => SquadEnvelopeSchema.parse(data));
+    },
+    updateSquad(id, input) {
+      return request(() => squadPath(id), { method: "PATCH", body: squadBody(input) }, data => SquadEnvelopeSchema.parse(data));
+    },
+    archiveSquad(id) {
+      return request(() => `${squadPath(id)}/archive`, { method: "POST" }, data => SquadArchiveResultSchema.parse(data));
+    },
+    listChats({ includeArchived, limit, cursor } = {}, scope = {}) {
+      return request(() => withQuery(chatsPath, { include_archived: includeArchived, limit, cursor }), scope,
+        data => ChatListPageSchema.parse(data));
+    },
+    createChat({ agent_id, title }) {
+      return request(chatsPath, { method: "POST", body: { agent_id, title } }, data => ChatEnvelopeSchema.parse(data));
+    },
+    getChat(id, { limit, beforeTurnSeq } = {}, scope = {}) {
+      return request(() => withQuery(chatPath(id), { limit, before_turn_seq: beforeTurnSeq }), scope,
+        data => ChatDetailSchema.parse(data));
+    },
+    updateChat(id, { title }) {
+      return request(() => chatPath(id), { method: "PATCH", body: { title } }, data => ChatEnvelopeSchema.parse(data));
+    },
+    sendChatMessage(id, { body, client_op_id, busy_action, target_run_id }) {
+      return request(() => `${chatPath(id)}/messages`, {
+        method: "POST",
+        body: { body, client_op_id, busy_action, target_run_id },
+      }, data => SendChatMessageResponseSchema.parse(data));
+    },
+    listChatRunEvents(chatId, runId, { afterSeq, limit } = {}, scope = {}) {
+      return request(() => withQuery(`${chatPath(chatId)}/runs/${encodeURIComponent(runId)}/events`, {
+        after_seq: afterSeq, limit,
+      }), scope, data => RunEventPageSchema.parse(data));
+    },
+    stopChatRun(chatId, runId) {
+      return request(() => `${chatPath(chatId)}/runs/${encodeURIComponent(runId)}/stop`, { method: "POST" },
+        data => StopChatRunResponseSchema.parse(data));
+    },
+    ackChatDraftRecovery(chatId, runId) {
+      return request(() => `${chatPath(chatId)}/draft-recovery/ack`, { method: "POST", body: { run_id: runId } });
+    },
+    archiveChat(id) {
+      return request(() => `${chatPath(id)}/archive`, { method: "POST" }, data => ChatEnvelopeSchema.parse(data));
+    },
+    restoreChat(id) {
+      return request(() => `${chatPath(id)}/restore`, { method: "POST" }, data => ChatEnvelopeSchema.parse(data));
+    },
+    deleteChat(id) {
+      return request(() => chatPath(id), { method: "DELETE" });
+    },
+    publishChatIssue(chatId, messageId, input, replaceDeletedIssueId) {
+      const query = replaceDeletedIssueId ? "?replace_deleted_issue_id=" + encodeURIComponent(replaceDeletedIssueId) : "";
+      return request(() => chatIssuePath(chatId, messageId) + query, { method: "POST", body: issueBody(input) }, data => IssueDetailSchema.parse(data));
+    },
+    getChatIssueReceipt(chatId, messageId, scope = {}) {
+      return request(() => chatIssuePath(chatId, messageId), scope, data => {
+        const row = z.object({ issue_id: z.string().nullable(), deleted_issue_id: z.string().optional() }).parse(data);
+        return { issueId: row.issue_id, deletedIssueId: row.deleted_issue_id };
+      });
+    },
+    listComments(issueId, scope = {}) {
+      return request(() => `${issuePath(issueId)}/comments`, scope, (data, headers) => ({
+        ...CommentListSchema.parse(data), truncated: truncated(headers),
+      }));
+    },
+    createComment(issueId, { body, replyToId, attachmentIds, client_op_id, busy_actions }) {
+      return request(() => `${issuePath(issueId)}/comments`, {
+        method: "POST",
+        body: {
+          body,
+          reply_to_id: replyToId,
+          attachment_ids: attachmentIds,
+          client_op_id,
+          busy_actions,
+        },
+      }, (data) => CreateCommentResponseSchema.parse(data));
+    },
+    updateComment(id, { body, revision }) {
+      return request(() => commentPath(id), { method: "PATCH", body: { body, revision } }, (data) => CommentSchema.parse(data));
+    },
+    deleteComment(id) {
+      return request(() => commentPath(id), { method: "DELETE" });
+    },
+    listActivities(issueId, scope = {}) {
+      return request(() => `${issuePath(issueId)}/activities`, scope, (data, headers) => ({
+        ...ActivityListSchema.parse(data), truncated: truncated(headers),
+      }));
+    },
+    uploadAttachment(file, uploadOptions = {}) {
+      return upload(baseUrl + attachmentsPath, file, uploadOptions, options.XMLHttpRequestImpl ?? globalThis.XMLHttpRequest,
+        () => requestHeaders("POST"), responseError);
+    },
+    deleteAttachment(id) {
+      return request(() => `${attachmentsPath}/${encodeURIComponent(id)}`, { method: "DELETE" });
+    },
+    listIssueAttachments(issueId, scope = {}) {
+      return request(() => `${issuePath(issueId)}/attachments`, scope, (data, headers) => ({ ...IssueAttachmentListSchema.parse(data), truncated: truncated(headers) }));
+    },
+  } satisfies Partial<ApiClient>;
+}

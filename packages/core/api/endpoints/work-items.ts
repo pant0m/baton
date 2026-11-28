@@ -1,0 +1,183 @@
+import { IssueDependenciesSchema } from "../../issues/dependencies-schema";
+import { PendingReviewsSchema, ReviewListSchema } from "../../issues/reviews";
+import { PinSchema, PinListSchema } from "../../pins/schema";
+import { StatusSchema, StatusListSchema } from "../../statuses/schema";
+import { LabelSchema, LabelListSchema, labelBody } from "../../labels/schema";
+import { SavedIssueViewSchema, SavedIssueViewListSchema, savedIssueViewBody } from "../../issue-views/schema";
+import { WorkflowSchema, WorkflowListSchema, workflowBody } from "../../workflows/schema";
+import { ProjectSchema, ProjectListSchema, ProjectWorkflowPreviewSchema, projectBody } from "../../projects/schema";
+import { ProjectResourceSchema, ProjectResourceListSchema, addProjectResourceBody } from "../../projects/resource-schema";
+import { IssueDetailSchema, IssueListSchema, MovedIssueSchema, IssueChildrenSchema, issueBody, issueListPath } from "../../issues/schema";
+import type { ApiClient } from "../client";
+import { type RequestContext, truncated } from "../request";
+import { statusPath, labelPath, issueViewPath, workflowPath, projectPath, resourcesPath, issuePath, pinsPath } from "./paths";
+
+/** Statuses, labels, workflows, projects and their resources, issues, reviews, pins, and saved issue views. */
+export function workItemEndpoints({ request }: RequestContext) {
+  return {
+    listStatuses(scope = {}) {
+      return request("/api/statuses", scope, (data) => StatusListSchema.parse(data));
+    },
+    createStatus({ name, category, color }) {
+      return request("/api/statuses", { method: "POST", body: { name, category, color } }, (data) => StatusSchema.parse(data));
+    },
+    updateStatus(key, { name, color }) {
+      return request(() => statusPath(key), { method: "PATCH", body: { name, color } }, (data) => StatusSchema.parse(data));
+    },
+    reorderStatuses({ category, keys }) {
+      return request("/api/statuses/order", { method: "PUT", body: { category, keys } });
+    },
+    archiveStatus(key) {
+      return request(() => statusPath(key), { method: "DELETE" });
+    },
+    listLabels(scope = {}) {
+      return request("/api/labels", scope, (data) => LabelListSchema.parse(data));
+    },
+    createLabel(input) {
+      return request("/api/labels", { method: "POST", body: labelBody(input) }, (data) => LabelSchema.parse(data));
+    },
+    updateLabel(id, input) {
+      return request(() => labelPath(id), { method: "PATCH", body: labelBody(input) }, (data) => LabelSchema.parse(data));
+    },
+    deleteLabel(id) {
+      return request(() => labelPath(id), { method: "DELETE" });
+    },
+    listWorkflows(scope = {}) {
+      return request("/api/workflows", scope, (data) => WorkflowListSchema.parse(data));
+    },
+    getWorkflow(id, scope = {}) {
+      return request(() => workflowPath(id), scope, (data) => WorkflowSchema.parse(data));
+    },
+    createWorkflow(input) {
+      return request("/api/workflows", { method: "POST", body: workflowBody(input) }, (data) => WorkflowSchema.parse(data));
+    },
+    updateWorkflow(id, input) {
+      return request(() => workflowPath(id), {
+        method: "PUT", body: { ...workflowBody(input), remap: input.remap },
+      }, (data) => WorkflowSchema.parse(data));
+    },
+    deleteWorkflow(id) {
+      return request(() => workflowPath(id), { method: "DELETE" });
+    },
+    listProjects(scope = {}) {
+      return request("/api/projects", scope, (data, headers) => ({ ...ProjectListSchema.parse(data), truncated: truncated(headers) }));
+    },
+    getProject(id, scope = {}) {
+      return request(() => projectPath(id), scope, (data) => ProjectSchema.parse(data));
+    },
+    createProject(input) {
+      return request("/api/projects", { method: "POST", body: projectBody(input) }, (data) => ProjectSchema.parse(data));
+    },
+    updateProject(id, input) {
+      return request(() => projectPath(id), { method: "PATCH", body: projectBody(input) }, (data) => ProjectSchema.parse(data));
+    },
+    deleteProject(id) {
+      return request(() => projectPath(id), { method: "DELETE" });
+    },
+    previewProjectWorkflow(id, workflowId, scope = {}) {
+      return request(() => `${projectPath(id)}/workflow-preview?workflow_id=${encodeURIComponent(workflowId ?? "")}`,
+        scope, (data) => ProjectWorkflowPreviewSchema.parse(data));
+    },
+    updateProjectWorkflow(id, { workflowId, remap }) {
+      return request(() => `${projectPath(id)}/workflow`, {
+        method: "PUT", body: { workflow_id: workflowId, remap },
+      }, (data) => ProjectSchema.parse(data));
+    },
+    listProjectResources(projectId, scope = {}) {
+      return request(() => resourcesPath(projectId), scope, (data, headers) => ({ ...ProjectResourceListSchema.parse(data), truncated: truncated(headers) }));
+    },
+    addProjectResource(projectId, input) {
+      return request(() => resourcesPath(projectId), {
+        method: "POST", body: addProjectResourceBody(input),
+      }, (data) => ProjectResourceSchema.parse(data));
+    },
+    updateProjectResource(projectId, resourceId, { ref, label, position }) {
+      return request(() => `${resourcesPath(projectId)}/${encodeURIComponent(resourceId)}`, {
+        method: "PATCH", body: { ref: ref && { git_ref: ref.gitRef, mode: ref.mode }, label, position },
+      }, (data) => ProjectResourceSchema.parse(data));
+    },
+    removeProjectResource(projectId, resourceId) {
+      return request(() => `${resourcesPath(projectId)}/${encodeURIComponent(resourceId)}`, { method: "DELETE" });
+    },
+    listIssues(input = {}, scope = {}) {
+      return request(() => issueListPath(input), scope, (data) => IssueListSchema.parse(data));
+    },
+    getIssue(id, scope = {}) {
+      return request(() => issuePath(id), scope, (data) => IssueDetailSchema.parse(data));
+    },
+    listIssueDependencies(id, scope = {}) {
+      return request(() => `${issuePath(id)}/dependencies`, scope, data => IssueDependenciesSchema.parse(data));
+    },
+    addIssueDependency(id, blocker) {
+      return request(() => `${issuePath(id)}/dependencies`, { method: "POST", body: { blocker } });
+    },
+    removeIssueDependency(id, blockerId) {
+      return request(() => `${issuePath(id)}/dependencies/${encodeURIComponent(blockerId)}`, { method: "DELETE" });
+    },
+    createIssue(input, scope = {}) {
+      return request("/api/issues", { ...scope, method: "POST", body: issueBody(input) }, (data) => IssueDetailSchema.parse(data));
+    },
+    listIssueReviews(id, scope = {}) {
+      return request(() => `${issuePath(id)}/reviews`,scope,data=>ReviewListSchema.parse(data));
+    },
+    listMyReviews(scope = {}) {
+      return request("/api/reviews/mine",scope,data=>PendingReviewsSchema.parse(data));
+    },
+    decideIssueReview(issueId,id,input) {
+      return request(()=>`${issuePath(issueId)}/reviews/${encodeURIComponent(id)}/decision`,{method:"POST",
+        body:{state:input.state,reason:input.reason,back_status_key:input.backStatusKey}},data=>IssueDetailSchema.parse(data));
+    },
+    reassignIssueReview(issueId,id,reviewerId) {
+      return request(()=>`${issuePath(issueId)}/reviews/${encodeURIComponent(id)}/reviewer`,{method:"POST",body:{reviewer_id:reviewerId}});
+    },
+    updateIssue(id, input) {
+      return request(() => issuePath(id), { method: "PATCH", body: {
+        ...issueBody(input), description_attachment_ids: input.descriptionAttachmentIds,
+        revision: input.title !== undefined || input.description !== undefined || input.descriptionAttachmentIds !== undefined
+          ? input.revision : undefined,
+      } }, (data) => IssueDetailSchema.parse(data));
+    },
+    deleteIssue(id) {
+      return request(() => issuePath(id), { method: "DELETE" });
+    },
+    moveIssue(id, { statusKey, beforeId, afterId, reviewSummary, reviewCommentId }) {
+      return request(() => `${issuePath(id)}/move`, {
+        method: "POST", body: { status_key: statusKey, before_id: beforeId, after_id: afterId, review_summary: reviewSummary, review_comment_id: reviewCommentId },
+      }, (data) => MovedIssueSchema.parse(data));
+    },
+    listChildren(id, scope = {}) {
+      return request(() => `${issuePath(id)}/children`, scope, (data, headers) => ({
+        ...IssueChildrenSchema.parse(data),
+        truncated: truncated(headers),
+      }));
+    },
+    listPins(scope = {}) {
+      return request(pinsPath, scope, (data) => PinListSchema.parse(data));
+    },
+    createPin({ itemType, itemId }) {
+      return request(pinsPath, { method: "POST", body: { item_type: itemType, item_id: itemId } }, (data) => PinSchema.parse(data));
+    },
+    deletePin(itemType, itemId) {
+      return request(() => `${pinsPath}/${encodeURIComponent(itemType)}/${encodeURIComponent(itemId)}`, { method: "DELETE" });
+    },
+    reorderPins(ids) {
+      return request(`${pinsPath}/order`, { method: "PUT", body: { ids } }, (data) => PinListSchema.parse(data));
+    },
+    listIssueViews(projectId, scope = {}) {
+      return request(() => projectId === undefined ? "/api/issue-views" : `/api/issue-views?project_id=${encodeURIComponent(projectId)}`,
+        scope, (data) => SavedIssueViewListSchema.parse(data));
+    },
+    getIssueView(id, scope = {}) {
+      return request(() => issueViewPath(id), scope, (data) => SavedIssueViewSchema.parse(data));
+    },
+    createIssueView(input) {
+      return request("/api/issue-views", { method: "POST", body: savedIssueViewBody(input) }, (data) => SavedIssueViewSchema.parse(data));
+    },
+    updateIssueView(id, input) {
+      return request(() => issueViewPath(id), { method: "PATCH", body: savedIssueViewBody(input) }, (data) => SavedIssueViewSchema.parse(data));
+    },
+    deleteIssueView(id) {
+      return request(() => issueViewPath(id), { method: "DELETE" });
+    },
+  } satisfies Partial<ApiClient>;
+}

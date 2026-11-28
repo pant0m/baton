@@ -1,0 +1,79 @@
+import { AgentWorkloadListSchema } from "../../agents/schema";
+import { RuntimeListSchema, BrowseDirsResponseSchema, LocalSkillScanSchema, RuntimeModelListSchema, DeleteRuntimeResultSchema, RuntimeProviderListSchema } from "../../runtimes/schema";
+import { RunSchema, RunListSchema, RunEventPageSchema, RunUsageListSchema, RunInputListSchema, FallbackRunInputResultSchema } from "../../runs/schema";
+import { IssueUsageSchema, UsageBudgetSchema, UsageSummarySchema } from "../../usage/schema";
+import type { ApiClient } from "../client";
+import { type RequestContext, withQuery } from "../request";
+import { issuePath, runsPath, runPath, runtimesPath, agentsPath, runtimePath } from "./paths";
+
+/** Runtimes, runs and their events, inputs, and usage, budgets, and agent workload. */
+export function runtimeAndRunEndpoints({ request }: RequestContext) {
+  return {
+    listRuntimes(scope = {}) {
+      return request(runtimesPath, scope, data => RuntimeListSchema.parse(data));
+    },
+    listRuns({ issueId, agentId, status, cursor, limit } = {}, scope = {}) {
+      return request(() => withQuery(runsPath, { issue_id: issueId, agent_id: agentId, status, cursor, limit }),
+        scope, data => RunListSchema.parse(data));
+    },
+    listIssueRuns(issueRef, { agentId, status, cursor, limit } = {}, scope = {}) {
+      return request(() => withQuery(`${issuePath(issueRef)}/runs`, { agent_id: agentId, status, cursor, limit }),
+        scope, data => RunListSchema.parse(data));
+    },
+    getRun(id, scope = {}) {
+      return request(() => runPath(id), scope, data => RunSchema.parse(data));
+    },
+    cancelRun(id, scope = {}) {
+      return request(() => `${runPath(id)}/cancel`, { ...scope, method: "POST" }, data => RunSchema.parse(data));
+    },
+    listRunEvents(id, { afterSeq, limit } = {}, scope = {}) {
+      return request(() => withQuery(`${runPath(id)}/events`, { after_seq: afterSeq, limit }),
+        scope, data => RunEventPageSchema.parse(data));
+    },
+    listRunInputs(id, scope = {}) {
+      return request(() => `${runPath(id)}/inputs`, scope, data => RunInputListSchema.parse(data));
+    },
+    fallbackRunInput(runId, inputId, scope = {}) {
+      return request(() => `${runPath(runId)}/inputs/${encodeURIComponent(inputId)}/fallback`,
+        { ...scope, method: "POST" }, data => FallbackRunInputResultSchema.parse(data));
+    },
+    getRunUsage(id, scope = {}) {
+      return request(() => `${runPath(id)}/usage`, scope, data => RunUsageListSchema.parse(data));
+    },
+    browseRuntimeDirs(runtimeId, path) {
+      return request(() => `${runtimePath(runtimeId)}/browse-dirs`, { method: "POST", body: { path } },
+        data => BrowseDirsResponseSchema.parse(data));
+    },
+    listRuntimeLocalSkills(runtimeId, scope = {}) {
+      return request(() => `${runtimePath(runtimeId)}/local-skills`, scope, data => LocalSkillScanSchema.parse(data));
+    },
+    listRuntimeModels(runtimeId, { refresh } = {}, scope = {}) {
+      return request(() => withQuery(`${runtimePath(runtimeId)}/models`, { refresh: refresh || undefined }), scope,
+        data => RuntimeModelListSchema.parse(data));
+    },
+    listRuntimeProviders(runtimeId, { refresh } = {}, scope = {}) {
+      return request(() => withQuery(`${runtimePath(runtimeId)}/providers`, { refresh: refresh || undefined }), scope,
+        data => RuntimeProviderListSchema.parse(data));
+    },
+    deleteRuntime(runtimeId, scope = {}) {
+      return request(() => runtimePath(runtimeId), { ...scope, method: "DELETE" }, data => DeleteRuntimeResultSchema.parse(data));
+    },
+    getUsageSummary({ range, scope }, options = {}) {
+      return request(() => withQuery("/api/usage/summary", { range, scope }), options, data => UsageSummarySchema.parse(data));
+    },
+    getUsageBudget(scope = {}) {
+      return request("/api/usage/budget", scope, data => UsageBudgetSchema.parse(data));
+    },
+    updateUsageBudget({ period, tokenLimit, costUsdLimit }, scope = {}) {
+      return request("/api/usage/budget", {
+        ...scope, method: "PUT", body: { period, token_limit: tokenLimit, cost_usd_limit: costUsdLimit },
+      }, data => UsageBudgetSchema.parse(data));
+    },
+    getAgentWorkload(scope = {}) {
+      return request(`${agentsPath}/workload`, scope, data => AgentWorkloadListSchema.parse(data));
+    },
+    getIssueUsage(issueRef, scope = {}) {
+      return request(() => `${issuePath(issueRef)}/usage`, scope, data => IssueUsageSchema.parse(data));
+    },
+  } satisfies Partial<ApiClient>;
+}
