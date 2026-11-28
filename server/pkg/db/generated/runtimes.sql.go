@@ -10,7 +10,23 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
 )
+
+const clearRunsRuntime = `-- name: ClearRunsRuntime :exec
+UPDATE runs SET runtime_id = NULL
+WHERE workspace_id = $1 AND runtime_id = $2
+`
+
+type ClearRunsRuntimeParams struct {
+	WorkspaceID uuid.UUID   `json:"workspace_id"`
+	RuntimeID   pgtype.UUID `json:"runtime_id"`
+}
+
+func (q *Queries) ClearRunsRuntime(ctx context.Context, arg ClearRunsRuntimeParams) error {
+	_, err := q.db.Exec(ctx, clearRunsRuntime, arg.WorkspaceID, arg.RuntimeID)
+	return err
+}
 
 const createRuntime = `-- name: CreateRuntime :one
 INSERT INTO runtimes (
@@ -72,6 +88,23 @@ func (q *Queries) CreateRuntime(ctx context.Context, arg CreateRuntimeParams) (R
 	return i, err
 }
 
+const deleteRuntime = `-- name: DeleteRuntime :execrows
+DELETE FROM runtimes WHERE workspace_id = $1 AND id = $2
+`
+
+type DeleteRuntimeParams struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	ID          uuid.UUID `json:"id"`
+}
+
+func (q *Queries) DeleteRuntime(ctx context.Context, arg DeleteRuntimeParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteRuntime, arg.WorkspaceID, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const getRuntime = `-- name: GetRuntime :one
 SELECT id, workspace_id, owner_user_id, machine_id, machine_name, cli_kind, cli_version, max_concurrency, daemon_secret_hash, boot_id, generation, last_heartbeat_at, created_at, updated_at, capabilities FROM runtimes WHERE workspace_id = $1 AND id = $2
 `
@@ -102,6 +135,25 @@ func (q *Queries) GetRuntime(ctx context.Context, arg GetRuntimeParams) (Runtime
 		&i.Capabilities,
 	)
 	return i, err
+}
+
+const hasActiveRuntimeRun = `-- name: HasActiveRuntimeRun :one
+SELECT EXISTS (
+    SELECT 1 FROM runs WHERE workspace_id = $1 AND runtime_id = $2
+        AND status IN ('claimed', 'running')
+)
+`
+
+type HasActiveRuntimeRunParams struct {
+	WorkspaceID uuid.UUID   `json:"workspace_id"`
+	RuntimeID   pgtype.UUID `json:"runtime_id"`
+}
+
+func (q *Queries) HasActiveRuntimeRun(ctx context.Context, arg HasActiveRuntimeRunParams) (bool, error) {
+	row := q.db.QueryRow(ctx, hasActiveRuntimeRun, arg.WorkspaceID, arg.RuntimeID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
 }
 
 const listMachineRuntimes = `-- name: ListMachineRuntimes :many
@@ -279,6 +331,38 @@ func (q *Queries) LockMachineRuntimes(ctx context.Context, arg LockMachineRuntim
 	return items, nil
 }
 
+const lockRuntimeAgents = `-- name: LockRuntimeAgents :many
+SELECT id FROM agents
+WHERE workspace_id = $1 AND runtime_id = $2
+ORDER BY id
+FOR UPDATE
+`
+
+type LockRuntimeAgentsParams struct {
+	WorkspaceID uuid.UUID   `json:"workspace_id"`
+	RuntimeID   pgtype.UUID `json:"runtime_id"`
+}
+
+func (q *Queries) LockRuntimeAgents(ctx context.Context, arg LockRuntimeAgentsParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, lockRuntimeAgents, arg.WorkspaceID, arg.RuntimeID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []uuid.UUID{}
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const lockRuntimeForClaim = `-- name: LockRuntimeForClaim :one
 SELECT id, workspace_id, owner_user_id, machine_id, machine_name, cli_kind, cli_version, max_concurrency, daemon_secret_hash, boot_id, generation, last_heartbeat_at, created_at, updated_at, capabilities FROM runtimes WHERE workspace_id = $1 AND id = $2 FOR UPDATE
 `
@@ -382,6 +466,22 @@ func (q *Queries) TouchRuntimeHeartbeat(ctx context.Context, arg TouchRuntimeHea
 		arg.Generation,
 		arg.LastHeartbeatAt,
 	)
+	return err
+}
+
+const unbindRuntimeAgents = `-- name: UnbindRuntimeAgents :exec
+UPDATE agents SET runtime_id = NULL, updated_at = $3
+WHERE workspace_id = $1 AND runtime_id = $2
+`
+
+type UnbindRuntimeAgentsParams struct {
+	WorkspaceID uuid.UUID   `json:"workspace_id"`
+	RuntimeID   pgtype.UUID `json:"runtime_id"`
+	UpdatedAt   time.Time   `json:"updated_at"`
+}
+
+func (q *Queries) UnbindRuntimeAgents(ctx context.Context, arg UnbindRuntimeAgentsParams) error {
+	_, err := q.db.Exec(ctx, unbindRuntimeAgents, arg.WorkspaceID, arg.RuntimeID, arg.UpdatedAt)
 	return err
 }
 

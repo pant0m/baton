@@ -4,6 +4,9 @@ import (
 	"errors"
 	"net/http"
 
+	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
+
 	"baton/server/internal/middleware"
 	"baton/server/internal/service"
 )
@@ -39,5 +42,27 @@ func (h *Handler) registerRuntimes(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, "stale_generation", err.Error())
 	default:
 		h.internalError(w, "register runtimes", err)
+	}
+}
+
+func (h *Handler) deleteRuntime(w http.ResponseWriter, r *http.Request) {
+	id, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		writeError(w, http.StatusNotFound, "not_found", "runtime not found")
+		return
+	}
+	ws, _, _ := middleware.WorkspaceFrom(r.Context())
+	result, err := h.runtimes.Delete(r.Context(), ws.ID, id)
+	switch {
+	case err == nil:
+		writeJSON(w, http.StatusOK, result)
+	case errors.Is(err, service.ErrRuntimeNotFound):
+		writeError(w, http.StatusNotFound, "not_found", "runtime not found")
+	case errors.Is(err, service.ErrRuntimeOnline):
+		writeError(w, http.StatusConflict, "runtime_online", err.Error())
+	case errors.Is(err, service.ErrRuntimeInUse):
+		writeError(w, http.StatusConflict, "runtime_in_use", err.Error())
+	default:
+		h.internalError(w, "delete runtime", err)
 	}
 }

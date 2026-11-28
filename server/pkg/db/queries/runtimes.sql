@@ -51,3 +51,26 @@ SELECT id, owner_user_id FROM runtimes
 WHERE workspace_id = $1
   AND last_heartbeat_at >= sqlc.arg(window_start)
   AND last_heartbeat_at < sqlc.arg(window_end);
+
+-- name: LockRuntimeAgents :many
+SELECT id FROM agents
+WHERE workspace_id = $1 AND runtime_id = $2
+ORDER BY id
+FOR UPDATE;
+
+-- name: HasActiveRuntimeRun :one
+SELECT EXISTS (
+    SELECT 1 FROM runs WHERE workspace_id = $1 AND runtime_id = $2
+        AND status IN ('claimed', 'running')
+);
+
+-- name: ClearRunsRuntime :exec
+UPDATE runs SET runtime_id = NULL
+WHERE workspace_id = $1 AND runtime_id = $2;
+
+-- name: UnbindRuntimeAgents :exec
+UPDATE agents SET runtime_id = NULL, updated_at = $3
+WHERE workspace_id = $1 AND runtime_id = $2;
+
+-- name: DeleteRuntime :execrows
+DELETE FROM runtimes WHERE workspace_id = $1 AND id = $2;

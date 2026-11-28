@@ -72,6 +72,7 @@ type Handler struct {
 	agents      *service.AgentService
 	skills      *service.SkillService
 	mcp         *service.MCPService
+	usage       *service.UsageService
 }
 
 func New(deps Deps) *Handler {
@@ -149,6 +150,7 @@ func New(deps Deps) *Handler {
 		comments:    service.NewCommentService(deps.Pool, deps.Queries, deps.Now, commentHooks),
 		squads:      service.NewSquadService(deps.Pool, deps.Queries, deps.Now),
 		chats:       service.NewChatService(deps.Pool, deps.Queries, deps.Now, runs),
+		usage:       service.NewUsageService(deps.Pool, deps.Queries, deps.Now),
 	}
 	if deps.Realtime == nil {
 		h.deps.Realtime = realtime.NewHub()
@@ -270,6 +272,7 @@ func (h *Handler) Routes() http.Handler {
 			scoped.Use(workspace)
 			scoped.Get("/api/workspace", h.getWorkspace)
 			scoped.Get("/api/runtimes", h.listRuntimes)
+			scoped.Get("/api/usage/summary", h.getUsageSummary)
 			scoped.With(middleware.RequirePAT).Post("/api/daemon/register", h.registerRuntimes)
 			scoped.Get("/api/pins", h.listPins)
 			scoped.Post("/api/pins", h.createPin)
@@ -296,6 +299,7 @@ func (h *Handler) Routes() http.Handler {
 			h.mcpRoutes(scoped, writes)
 			h.runRoutes(scoped)
 			h.chatRoutes(scoped)
+			writes.Delete("/api/runtimes/{id}", h.deleteRuntime)
 			writes.Post("/api/squads", h.createSquad)
 			writes.Patch("/api/squads/{id}", h.updateSquad)
 			writes.Post("/api/squads/{id}/archive", h.archiveSquad)

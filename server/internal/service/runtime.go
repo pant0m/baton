@@ -15,6 +15,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	db "baton/server/pkg/db/generated"
@@ -25,6 +26,8 @@ var (
 	ErrRuntimeNotFound  = errors.New("runtime not found")
 	ErrRuntimeForbidden = errors.New("runtime registration does not match the machine credentials")
 	ErrStaleGeneration  = errors.New("runtime generation has changed")
+	ErrRuntimeOnline    = errors.New("runtime is online; stop its daemon before deleting it")
+	ErrRuntimeInUse     = errors.New("runtime has claimed or running runs")
 	runtimeKind         = regexp.MustCompile(`^[a-z0-9_-]{1,32}$`)
 )
 
@@ -302,4 +305,64 @@ func (s *RuntimeService) TouchHeartbeat(ctx context.Context, wsID, owner, id uui
 		s.publish(wsID, Actor{Type: "member", ID: owner}, EventRuntimeChanged, id)
 	}
 	return err
+}
+
+type DeleteRuntimeResult struct {
+	DeletedRuntimeID uuid.UUID   `json:"deleted_runtime_id"`
+	UnboundAgentIDs  []uuid.UUID `json:"unbound_agent_ids"`
+}
+
+// Delete removes an offline runtime that has no claimed or running runs. Agents bound to it,
+// including archived agents, are unbound; historical runs stay but no longer reference it.
+// Locks follow the canonical order runtimes, then agents, then runs.
+func (s *RuntimeService) Delete(ctx context.Context, wsID, id uuid.UUID) (DeleteRuntimeResult, error) {
+	result := DeleteRuntimeResult{DeletedRuntimeID: id, UnboundAgentIDs: []uuid.UUID{}}
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		q := s.queries.WithTx(tx)
+		row, err := q.LockRuntimeForClaim(ctx, db.LockRuntimeForClaimParams{WorkspaceID: wsID, ID: id})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrRuntimeNotFound
+		}
+		if err != nil {
+			return fmt.Errorf("lock runtime for delete: %w", err)
+		}
+		now := s.now()
+		if IsRuntimeOnline(now, row.LastHeartbeatAt) {
+			return ErrRuntimeOnline
+		}
+		agents, err := q.LockRuntimeAgents(ctx, db.LockRuntimeAgentsParams{WorkspaceID: wsID, RuntimeID: pgtype.UUID{Bytes: id, Valid: true}})
+		if err != nil {
+			return fmt.Errorf("lock runtime agents: %w", err)
+		}
+		active, err := q.HasActiveRuntimeRun(ctx, db.HasActiveRuntimeRunParams{WorkspaceID: wsID, RuntimeID: pgtype.UUID{Bytes: id, Valid: true}})
+		if err != nil {
+			return fmt.Errorf("check active runtime runs: %w", err)
+		}
+		if active {
+			return ErrRuntimeInUse
+		}
+		if err := q.ClearRunsRuntime(ctx, db.ClearRunsRuntimeParams{WorkspaceID: wsID, RuntimeID: pgtype.UUID{Bytes: id, Valid: true}}); err != nil {
+			return fmt.Errorf("clear run runtime references: %w", err)
+		}
+		if err := q.UnbindRuntimeAgents(ctx, db.UnbindRuntimeAgentsParams{WorkspaceID: wsID, RuntimeID: pgtype.UUID{Bytes: id, Valid: true}, UpdatedAt: now}); err != nil {
+			return fmt.Errorf("unbind runtime agents: %w", err)
+		}
+		deleted, err := q.DeleteRuntime(ctx, db.DeleteRuntimeParams{WorkspaceID: wsID, ID: id})
+		if err != nil {
+			return fmt.Errorf("delete runtime: %w", err)
+		}
+		if deleted != 1 {
+			return ErrRuntimeNotFound
+		}
+		result.UnboundAgentIDs = append(result.UnboundAgentIDs, agents...)
+		return nil
+	})
+	if err != nil {
+		return DeleteRuntimeResult{UnboundAgentIDs: []uuid.UUID{}}, err
+	}
+	s.publishByContext(ctx, wsID, EventRuntimeChanged, id)
+	for _, agentID := range result.UnboundAgentIDs {
+		s.publishByContext(ctx, wsID, EventAgentChanged, agentID)
+	}
+	return result, nil
 }
