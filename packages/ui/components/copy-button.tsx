@@ -85,13 +85,19 @@ export function CopyButton({
   const label = status === "copied" ? copiedLabel : status === "failed" ? failedLabel ?? copyLabel : copyLabel;
 
   return (
-    <Button {...props} variant={variant} size={size} className={className}
-      aria-label={iconOnly ? label : props["aria-label"]} title={iconOnly ? label : props.title}
-      onClick={() => {
-        void copy(typeof value === "function" ? value() : value).then(copied => { if (copied) onCopied?.(); });
-      }}>
-      {status === "copied" ? <CheckIcon /> : <CopyIcon />}
-      {!iconOnly && <span>{label}</span>}
-    </Button>
+    <>
+      <Button {...props} variant={variant} size={size} className={className}
+        aria-label={iconOnly ? label : props["aria-label"]} title={iconOnly ? label : props.title}
+        onClick={() => {
+          void copy(typeof value === "function" ? value() : value).then(copied => { if (copied) onCopied?.(); });
+        }}>
+        {status === "copied" ? <CheckIcon /> : <CopyIcon />}
+        {!iconOnly && <span>{label}</span>}
+      </Button>
+      {/* An icon-only button changes only its accessible name, which screen readers do not announce. */}
+      {iconOnly && <span role="status" className="sr-only">
+        {status === "copied" ? copiedLabel : status === "failed" ? failedLabel ?? "" : ""}
+      </span>}
+    </>
   );
 }

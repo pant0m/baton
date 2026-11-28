@@ -230,7 +230,6 @@ export const issueMessages = {
   labelSwatchPurple: "紫色",
   labelSwatchPink: "粉色",
   labelAny: "所有标签",
-  labelNone: "无标签",
   labelUnavailable: "已删除的标签",
   labelFilter: "标签",
   labelPicker: "选择标签",

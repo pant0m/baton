@@ -1,5 +1,5 @@
 import type { AgentWorkload } from "@baton/core";
-import { AgentWorkloadBadges, workloadOptionLabel } from "../agents/agent-workload";
+import { AgentWorkloadBadges, workloadOptionLabel } from "../shared/agent-workload";
 import { t } from "../i18n";
 
 export type MentionOption = { type: "member" | "agent" | "squad"; id: string; name: string; workload?: AgentWorkload };

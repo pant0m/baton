@@ -9,7 +9,7 @@ import { errorMessage, validationField } from "../shared/error-message";
 import { t, type MessageKey } from "../i18n";
 import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
-import { useRuntimes } from "../runtimes/runtime-display";
+import { useRuntimes } from "../shared/runtime-display";
 import type { SettingsError } from "../settings/settings-controls";
 import { LoadFeedback } from "../shared/load-feedback";
 import { LocalDirPickerDialog } from "./local-dir-picker-dialog";

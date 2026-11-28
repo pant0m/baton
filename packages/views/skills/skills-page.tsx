@@ -6,12 +6,12 @@ import {
 } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import { canManageAgents } from "../agents/agent-display";
+import { canManageAgents } from "../shared/agent-display";
 import { t, type MessageKey } from "../i18n";
 import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
 import { NavigationLink } from "../platform/navigation";
-import { RuntimeTimestamp } from "../runtimes/runtime-display";
+import { RuntimeTimestamp } from "../shared/runtime-display";
 import { LoadFeedback } from "../shared/load-feedback";
 import { SkillForm } from "./skill-form";
 import { SkillImportDialog } from "./skill-import-dialog";

@@ -8,7 +8,7 @@ import {
 import { Button, Callout, Checkbox, Field, Input, SortableList, Textarea } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import { useWorkspaceAgents, useWorkspaceSquads } from "../agents/actor-options";
+import { useWorkspaceAgents, useWorkspaceSquads } from "../shared/actor-options";
 import { t, type MessageKey } from "../i18n";
 import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";

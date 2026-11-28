@@ -2,7 +2,7 @@ import { AgentWorkloadListSchema } from "../../agents/schema";
 import { RuntimeListSchema, BrowseDirsResponseSchema, LocalSkillScanSchema, RuntimeModelListSchema, DeleteRuntimeResultSchema, RuntimeProviderListSchema } from "../../runtimes/schema";
 import { RunSchema, RunListSchema, RunEventPageSchema, RunUsageListSchema, RunInputListSchema, FallbackRunInputResultSchema } from "../../runs/schema";
 import { IssueUsageSchema, UsageBudgetSchema, UsageSummarySchema } from "../../usage/schema";
-import type { ApiClient } from "../client";
+import type { ApiClient } from "../client-contract";
 import { type RequestContext, withQuery } from "../request";
 import { issuePath, runsPath, runPath, runtimesPath, agentsPath, runtimePath } from "./paths";
 

@@ -34,7 +34,8 @@
       ],
       "inputs": [
         "$TURBO_DEFAULT$",
-        "$TURBO_ROOT$/server/internal/service/reserved_slugs.go"
+        "$TURBO_ROOT$/server/internal/service/reserved_slugs.go",
+        "$TURBO_ROOT$/server/pkg/protocol/testdata/runevent_cases.json"
       ]
     }
   }

@@ -86,7 +86,6 @@ export const projectMessages = {
   projectWorktreeHint: "每次运行在独立 git worktree 中并发执行，不修改原目录，成果交回任务分支。",
   projectWorktreeUnsupportedHint: "该机器的执行端暂不支持并行隔离模式，请升级执行端后再开启。",
   projectWorktreeRequiresGitHint: "仅支持至少有一次提交的 Git 仓库目录。",
-  projectDirectoryModeSwitch: "切换使用方式",
   projectUnknownMode: "其他方式",
   errorRuntimeWorktreeUnsupported: "该机器的执行端不支持本地目录并行隔离（worktree）模式，请先升级执行端或使用原地修改模式。",
   projectWorkflowMissing: "当前工作流不可用",

@@ -2,7 +2,7 @@ import { ApiError, AttachmentSchema } from "@baton/core";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
 import { t } from "../i18n";
-import { AuthGuard } from "../platform/auth-guard";
+import { AuthGuard } from "../shared/auth-guard";
 import { WorkspaceGuard } from "../platform/workspace-guard";
 import { failure, mountSettings } from "../settings/settings-test-support";
 import { activeAgent, archivedAgent, click, fill, me, setup, workspace } from "../test-support";

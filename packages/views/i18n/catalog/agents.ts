@@ -73,7 +73,6 @@ export const agentMessages = {
   agentCreate: "新建智能体",
   agentEdit: "编辑智能体",
   agentCreated: "智能体已创建",
-  agentCreatedBy: "创建者 ID",
   agentCreatedAt: "创建时间",
   agentUpdatedAt: "更新时间",
   agentArchivedAt: "归档时间",

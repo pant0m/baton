@@ -5,7 +5,7 @@ import {
 import { Button, Callout, ConfirmDialog } from "@baton/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { BindingControls, BindingPicker } from "../agents/binding-controls";
+import { BindingControls, BindingPicker } from "../shared/binding-controls";
 import { errorMessage } from "../shared/error-message";
 import { t } from "../i18n";
 import { useWorkspace } from "../platform/workspace-guard";

@@ -14,7 +14,7 @@ import { t } from "../i18n";
 import { NavigationLink, useNavigation } from "../platform/navigation";
 import { useRealtimeDisconnected } from "../platform/realtime";
 import { SettingsDialogProvider } from "../settings/settings-dialog";
-import { useAuth } from "../platform/auth-guard";
+import { useAuth } from "../platform/auth-context";
 import { useMyReviews } from "../issues/my-reviews-page";
 import { CommandPalette } from "./command-palette";
 import { GlobalCreateIssue } from "../issues/global-create-issue";

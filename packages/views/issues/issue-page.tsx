@@ -10,10 +10,10 @@ import {
 import { Button, Callout, ConfirmDialog } from "@baton/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
-import { useWorkspaceAgents } from "../agents/actor-options";
+import { useWorkspaceAgents } from "../shared/actor-options";
 import { errorMessage } from "../shared/error-message";
 import { t } from "../i18n";
-import { useAuth } from "../platform/auth-guard";
+import { useAuth } from "../platform/auth-context";
 import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
 import { NavigationLink, useNavigation } from "../platform/navigation";

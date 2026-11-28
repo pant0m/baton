@@ -1,8 +1,12 @@
 import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
+import { dirname, join, relative, resolve, sep } from "node:path";
 import { test } from "node:test";
 import { ESLint } from "eslint";
+import ts from "typescript";
 
 const eslint = new ESLint();
+const isParentPath = (path) => path === ".." || path.startsWith(`..${sep}`);
 
 const queryClient = "declare const client: Record<string, (...args: unknown[]) => Promise<void>>;";
 
@@ -183,39 +187,73 @@ const sharedViewImports = {
     'export * from "../chats/chat-composer";',
     'export { SquadsPage } from "../squads/squads-page";',
     'void import("../settings/settings-controls");',
+    'export type Issue = import("../issues/issue-display").IssueDisplay;',
+    'export type Page = typeof import("../squads/squads-page");',
     'import "../index";',
     'import "..";',
     'import "@baton/views";',
     'import "@baton/views/issues/issue-display";',
+    'export type Views = typeof import("@baton/views");',
     'import "../test-support";',
   ],
   allowed: [
     'import "./sibling";',
-    'import "../shared/markdown";',
-    'import "../platform/navigation";',
     'import "../i18n";',
     'import "../i18n/catalog/common";',
     'import "@baton/views/i18n";',
+    'export type Key = import("../i18n").MessageKey;',
     'import "@baton/core"; import "@baton/ui"; import "react";',
   ],
 };
 
-for (const layer of ["shared", "platform"]) {
+// Lowest first: each layer may import itself and the layers below it.
+const sharedViewLayers = ["i18n", "platform", "shared"];
+const layerImports = {
+  i18n: ['import "../i18n/format";', 'export type T = import("../i18n/catalog/common").Messages;'],
+  platform: ['import "../platform/navigation";', 'export type N = import("../platform/navigation").Navigation;'],
+  shared: ['import "../shared/markdown";', 'export type M = import("../shared/markdown").MarkdownProps;'],
+};
+
+async function sharedViewMessages(layer, source) {
+  const [result] = await eslint.lintText(source, { filePath: `packages/views/${layer}/example.ts` });
+  assert.equal(result.fatalErrorCount, 0, JSON.stringify(result.messages));
+  return result.messages;
+}
+
+for (const [rank, layer] of sharedViewLayers.entries()) {
   for (const source of sharedViewImports.forbidden) {
     test(`rejects ${source} in views/${layer}`, async () => {
-      const [result] = await eslint.lintText(source, { filePath: `packages/views/${layer}/example.ts` });
-      assert.equal(result.fatalErrorCount, 0, JSON.stringify(result.messages));
-      assert.ok(result.messages.some(({ ruleId, severity }) => severity === 2 && ruleId === "baton/shared-view-boundaries"),
-        JSON.stringify(result.messages));
+      const messages = await sharedViewMessages(layer, source);
+      assert.ok(messages.some(({ ruleId, severity }) => severity === 2 && ruleId === "baton/shared-view-boundaries"),
+        JSON.stringify(messages));
     });
   }
   for (const source of sharedViewImports.allowed) {
     test(`allows ${source} in views/${layer}`, async () => {
-      const [result] = await eslint.lintText(source, { filePath: `packages/views/${layer}/example.ts` });
-      assert.deepEqual(result.messages, []);
+      assert.deepEqual(await sharedViewMessages(layer, source), []);
     });
   }
+  for (const [other, sources] of Object.entries(layerImports)) {
+    const allowedDirection = sharedViewLayers.indexOf(other) <= rank;
+    for (const source of sources) {
+      test(`${allowedDirection ? "allows" : "rejects"} ${source} in views/${layer}`, async () => {
+        const messages = await sharedViewMessages(layer, source);
+        if (allowedDirection) assert.deepEqual(messages, []);
+        else assert.deepEqual(messages.map(({ ruleId }) => ruleId), ["baton/shared-view-boundaries"]);
+      });
+    }
+  }
 }
+
+test("TSImportType sources are checked by baton/package-imports", async () => {
+  for (const [filePath, source] of [
+    ["packages/core/nested/example.ts", 'export type Settings = import("@baton/views/settings").Settings;'],
+    ["packages/ui/nested/example.ts", 'export type Api = typeof import("@baton/core/api");'],
+  ]) {
+    const [result] = await eslint.lintText(source, { filePath });
+    assert.deepEqual(result.messages.map(({ ruleId }) => ruleId), ["baton/package-imports"], filePath);
+  }
+});
 
 test("features and shared-layer tests may import feature modules", async () => {
   for (const [filePath, source] of [
@@ -226,4 +264,96 @@ test("features and shared-layer tests may import feature modules", async () => {
     const [result] = await eslint.lintText(source, { filePath });
     assert.deepEqual(result.messages, [], filePath);
   }
+});
+
+// The real import graph: every non-test module in packages/{core,ui,views}, with relative and @baton/* imports
+// (static, dynamic, re-exports and `import("…")` types) resolved to files. Lint rules keep layers apart; this keeps
+// the whole graph acyclic, both between files and between packages/views feature folders.
+const packagesRoot = join(import.meta.dirname, "..", "packages");
+const graphPackages = ["core", "ui", "views"];
+const isTestModule = (name) => /\.test\.tsx?$|(?:^|-)test-support\.tsx?$/u.test(name);
+
+function sourceFiles(dir) {
+  return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    const path = join(dir, entry.name);
+    if (entry.isDirectory()) return entry.name === "node_modules" ? [] : sourceFiles(path);
+    return /\.tsx?$/u.test(entry.name) && !entry.name.endsWith(".d.ts") && !isTestModule(entry.name) ? [path] : [];
+  });
+}
+
+function importGraph() {
+  const files = new Set(graphPackages.flatMap((pkg) => sourceFiles(join(packagesRoot, pkg))));
+  const aliases = new Map(graphPackages.flatMap((pkg) => {
+    const { exports } = JSON.parse(readFileSync(join(packagesRoot, pkg, "package.json"), "utf8"));
+    return Object.entries(exports).map(([key, target]) =>
+      [`@baton/${pkg}${key.slice(1)}`, join(packagesRoot, pkg, target)]);
+  }));
+  const resolveModule = (from, specifier) => {
+    if (aliases.has(specifier)) return aliases.get(specifier);
+    if (!specifier.startsWith(".")) return undefined;
+    const base = resolve(dirname(from), specifier);
+    return [base, `${base}.ts`, `${base}.tsx`, join(base, "index.ts"), join(base, "index.tsx")].find((path) => files.has(path));
+  };
+  return new Map([...files].map((file) => {
+    const { importedFiles } = ts.preProcessFile(readFileSync(file, "utf8"), true, true);
+    const targets = importedFiles.map(({ fileName }) => resolveModule(file, fileName)).filter((path) => files.has(path));
+    return [file, new Set(targets)];
+  }));
+}
+
+/** Tarjan's strongly connected components; every component with more than one node (or a self-edge) is a cycle. */
+function cycles(graph) {
+  const index = new Map(), low = new Map(), stack = [], onStack = new Set(), found = [];
+  const visit = (node) => {
+    index.set(node, index.size); low.set(node, index.get(node)); stack.push(node); onStack.add(node);
+    for (const next of graph.get(node) ?? []) {
+      if (!index.has(next)) { visit(next); low.set(node, Math.min(low.get(node), low.get(next))); }
+      else if (onStack.has(next)) low.set(node, Math.min(low.get(node), index.get(next)));
+    }
+    if (low.get(node) !== index.get(node)) return;
+    const component = [];
+    let member;
+    do { member = stack.pop(); onStack.delete(member); component.push(member); } while (member !== node);
+    if (component.length > 1 || graph.get(node)?.has(node)) found.push(component.sort());
+  };
+  for (const node of graph.keys()) if (!index.has(node)) visit(node);
+  return found;
+}
+
+test("cycle detection reports file and folder cycles", () => {
+  const graph = new Map([["a", new Set(["b"])], ["b", new Set(["c"])], ["c", new Set(["a"])], ["d", new Set(["d"])], ["e", new Set()]]);
+  assert.deepEqual(cycles(graph), [["a", "b", "c"], ["d"]]);
+});
+
+test("packages/core, ui and views have no circular file imports", () => {
+  const graph = importGraph();
+  assert.ok(graph.size > 200, `only ${graph.size} modules found`);
+  const found = cycles(graph).map((cycle) => cycle.map((file) => relative(packagesRoot, file)));
+  assert.deepEqual(found, []);
+});
+
+test("packages/views feature folders have no circular imports", () => {
+  const viewsDir = join(packagesRoot, "views");
+  const folderOf = (file) => {
+    const parts = relative(viewsDir, file).split(sep);
+    return parts.length > 1 && !isParentPath(parts[0]) ? parts[0] : undefined;
+  };
+  const folders = new Map();
+  const edges = new Map();
+  for (const [file, targets] of importGraph()) {
+    const from = folderOf(file);
+    if (!from) continue;
+    folders.set(from, folders.get(from) ?? new Set());
+    for (const target of targets) {
+      const to = folderOf(target);
+      if (!to || to === from) continue;
+      folders.get(from).add(to);
+      edges.set(`${from} -> ${to}`, `${relative(viewsDir, file)} -> ${relative(viewsDir, target)}`);
+    }
+  }
+  assert.ok(folders.size > 10, `only ${folders.size} view folders found`);
+  const found = cycles(folders).map((cycle) => ({ folders: cycle,
+    imports: [...edges].filter(([edge]) => cycle.includes(edge.split(" -> ")[0]) && cycle.includes(edge.split(" -> ")[1]))
+      .map(([, example]) => example) }));
+  assert.deepEqual(found, []);
 });

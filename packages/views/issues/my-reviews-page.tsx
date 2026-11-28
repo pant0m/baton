@@ -2,7 +2,7 @@
 import { myReviewsQuery, paths } from "@baton/core";
 import { useQuery } from "@tanstack/react-query";
 import { t } from "../i18n";
-import { useAuth } from "../platform/auth-guard";
+import { useAuth } from "../platform/auth-context";
 import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
 import { NavigationLink } from "../platform/navigation";

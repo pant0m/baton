@@ -1,7 +1,7 @@
 import { actorKeyOf, canSetWorkflowHandoff, decodeActorKey, type Agent, type Member, type Squad, type WorkflowStepInput } from "@baton/core";
 import { Callout, Field, Select, Textarea } from "@baton/ui";
 import { useId } from "react";
-import { ActorOptions, agentName, isSquadSelectable, squadName } from "../agents/actor-options";
+import { ActorOptions, agentName, isSquadSelectable, squadName } from "../shared/actor-options";
 import { t } from "../i18n";
 import { findById, findMember } from "../shared/actor-directory";
 

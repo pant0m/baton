@@ -7,7 +7,7 @@ import { SquadEnvelopeSchema, SquadListSchema, SquadArchiveResultSchema, squadBo
 import { ChatEnvelopeSchema, ChatDetailSchema, ChatListPageSchema, SendChatMessageResponseSchema, StopChatRunResponseSchema } from "../../chats/schema";
 import { RunEventPageSchema } from "../../runs/schema";
 import { IssueDetailSchema, issueBody } from "../../issues/schema";
-import type { ApiClient } from "../client";
+import type { ApiClient } from "../client-contract";
 import { type RequestContext, responseError, truncated, withQuery } from "../request";
 import { issuePath, commentPath, attachmentsPath, squadsPath, chatsPath, squadPath, chatPath, chatIssuePath } from "./paths";
 

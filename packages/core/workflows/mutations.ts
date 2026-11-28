@@ -35,7 +35,7 @@ export function useUpdateWorkflowMutation(api: ApiClient, wsId: string) {
           refreshProjectIssues(client, wsId, affectsProject),
           client.invalidateQueries({ queryKey: workKeys.projects(wsId) }),
           client.invalidateQueries({
-            queryKey: workPrefixes.projects(wsId),
+            queryKey: workPrefixes.project(wsId),
             predicate: ({ queryKey }) => affectsProject(workKeyEntityId(queryKey) ?? ""),
           }),
         );

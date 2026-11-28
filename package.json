@@ -9,11 +9,12 @@
   "scripts": {
     "typecheck": "turbo run typecheck && tsc -p tsconfig.e2e.json",
     "lint": "turbo run lint && eslint e2e playwright.config.ts --max-warnings 0",
-    "test": "pnpm test:lint-rules && turbo run test",
+    "test": "pnpm test:lint-rules && pnpm test:fake-clis && turbo run test",
     "build": "turbo run build",
     "dev:web": "turbo run dev --filter @baton/web",
     "test:e2e": "playwright test",
-    "test:lint-rules": "node --test scripts/eslint-boundaries.test.mjs e2e/support/fake-cli-kit.smoke.mjs"
+    "test:lint-rules": "node --test scripts/eslint-boundaries.test.mjs",
+    "test:fake-clis": "node --test e2e/support/fake-cli-kit.smoke.mjs"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",

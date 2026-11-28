@@ -3,13 +3,13 @@
 import { matchesSection, paths, useInfiniteChats, type Chat } from "@baton/core";
 import { Avatar, Badge, Button, Checkbox, EmptyState, Input, SearchIcon, SpeechIcon, StatusDot } from "@baton/ui";
 import { useId, useMemo, useState, type ReactNode } from "react";
-import { agentName } from "../agents/actor-options";
+import { agentName } from "../shared/actor-options";
 import { t } from "../i18n";
 import { IssueTime } from "../issues/issue-display";
 import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
 import { NavigationLink, useNavigation } from "../platform/navigation";
-import { RuntimeCLIBadge, RuntimeStatus } from "../runtimes/runtime-display";
+import { RuntimeCLIBadge, RuntimeStatus } from "../shared/runtime-display";
 import { LoadFeedback } from "../shared/load-feedback";
 import { ChatAgentStartCards, orderStartableAgents } from "./chat-agent-start";
 import { describeChatExecutor } from "./chat-composer";

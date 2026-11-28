@@ -105,7 +105,7 @@ export function issueChangeFilters(
     filters.push(
       { queryKey: workKeys.projects(wsId) },
       {
-        queryKey: workPrefixes.projects(wsId),
+        queryKey: workPrefixes.project(wsId),
         predicate: query => projectIds.has(workKeyEntityId(query.queryKey) ?? ""),
       },
     );

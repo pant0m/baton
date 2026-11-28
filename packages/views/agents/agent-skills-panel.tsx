@@ -8,7 +8,7 @@ import { useApi } from "../platform/api-context";
 import { NavigationLink } from "../platform/navigation";
 import { LoadFeedback } from "../shared/load-feedback";
 import { SkillSource } from "../skills/skills-page";
-import { BindingControls, BindingPicker } from "./binding-controls";
+import { BindingControls, BindingPicker } from "../shared/binding-controls";
 
 export function AgentSkillsPanel({ agentId, canManage }: { agentId: string; canManage: boolean }) {
   const api = useApi();

@@ -5,7 +5,7 @@ import { t } from "../i18n";
 import { failure, mountSettings } from "../settings/settings-test-support";
 import { activeAgent, archivedAgent, workspace } from "../test-support";
 import { connectCommands, newOnlineRuntime, onlineRuntimeIds } from "./connect-commands";
-import { cliKindTone } from "./runtime-display";
+import { cliKindTone } from "../shared/runtime-display";
 import { RuntimesPage } from "./runtimes-page";
 
 const timestamp = "2026-11-27T00:00:00Z";

@@ -81,7 +81,10 @@ export function errorDescriber(codes: ErrorCodeMessages): (cause: unknown) => st
   return (cause) => describeError(cause, codes);
 }
 
+// Older endpoints report validation failures as `validation_error`.
+const validationCodes = new Set(["validation", "validation_error"]);
+
 /** The request field a validation error points at, so forms can attach the message to that input. */
 export function validationField(cause: unknown): string | undefined {
-  return cause instanceof ApiError && cause.code === "validation" ? cause.field : undefined;
+  return cause instanceof ApiError && validationCodes.has(cause.code) ? cause.field : undefined;
 }

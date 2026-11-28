@@ -1,7 +1,7 @@
 import { issueUsageQueryOptions, type Agent, type IssueUsage } from "@baton/core";
 import { useQuery } from "@tanstack/react-query";
 import { useId } from "react";
-import { agentName } from "../agents/actor-options";
+import { agentName } from "../shared/actor-options";
 import { formatCount, t } from "../i18n";
 import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";

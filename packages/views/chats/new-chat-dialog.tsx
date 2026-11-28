@@ -4,14 +4,14 @@ import { membersQueryOptions, paths, useCreateChat } from "@baton/core";
 import { Avatar, Button, Callout, Dialog, Field, Input, StatusDot } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import { AgentWorkloadBadges, useAgentWorkload } from "../agents/agent-workload";
-import { useWorkspaceAgents } from "../agents/actor-options";
+import { AgentWorkloadBadges, useAgentWorkload } from "../shared/agent-workload";
+import { useWorkspaceAgents } from "../shared/actor-options";
 import { t } from "../i18n";
-import { useAuth } from "../platform/auth-guard";
+import { useAuth } from "../platform/auth-context";
 import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
 import { useNavigation } from "../platform/navigation";
-import { RuntimeCLIBadge, RuntimeStatus, useRuntimes } from "../runtimes/runtime-display";
+import { RuntimeCLIBadge, RuntimeStatus, useRuntimes } from "../shared/runtime-display";
 import { chatErrorMessage, describeChatExecutor, type ChatExecutorContext } from "./chat-composer";
 import { findById } from "../shared/actor-directory";
 

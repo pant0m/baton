@@ -131,12 +131,15 @@ const noCjkOutsideI18n = {
 };
 
 const viewsRoot = resolve(import.meta.dirname, "packages/views");
-// Layers every feature builds on. They may import each other, but never a feature module or the package barrel.
-const sharedViewLayers = ["shared", "platform", "i18n"];
+// Layers every feature builds on, lowest first. A layer may import itself and the layers below it,
+// but never a layer above it, a feature module, or the package barrel.
+const sharedViewLayers = ["i18n", "platform", "shared"];
 
 const sharedViewBoundaries = {
   create(context) {
     const folder = dirname(context.filename);
+    const [own] = relative(viewsRoot, context.filename).split(/[\\/]/u);
+    const ownRank = sharedViewLayers.indexOf(own);
 
     function check(source) {
       const specifier = stringValue(source);
@@ -147,9 +150,13 @@ const sharedViewBoundaries = {
       const target = selfImport ? specifier.slice("@baton/views/".length) : relative(viewsRoot, resolve(folder, specifier));
       if (!selfImport && isParentPath(target)) return;
       const [top] = target.split(/[\\/]/u);
-      if (!sharedViewLayers.includes(top)) {
+      const rank = sharedViewLayers.indexOf(top);
+      if (rank < 0) {
         context.report({ node: source, data: { specifier },
           message: "Shared view layers must not import the feature module {{specifier}}; move the code into shared/ instead." });
+      } else if (rank > ownRank) {
+        context.report({ node: source, data: { specifier, own, top },
+          message: "views/{{own}} must not import {{specifier}} from the higher views/{{top}} layer (i18n < platform < shared)." });
       }
     }
 
@@ -158,6 +165,7 @@ const sharedViewBoundaries = {
       ExportNamedDeclaration: (node) => check(node.source),
       ExportAllDeclaration: (node) => check(node.source),
       ImportExpression: (node) => check(node.source),
+      TSImportType: (node) => check(node.source),
     };
   },
 };
@@ -201,7 +209,7 @@ export default tseslint.config(
     rules: { "baton/no-cjk-outside-i18n": "error" },
   },
   {
-    files: ["packages/views/shared/**/*.{ts,tsx}", "packages/views/platform/**/*.{ts,tsx}"],
+    files: sharedViewLayers.map((layer) => `packages/views/${layer}/**/*.{ts,tsx}`),
     ignores: ["**/*.test.{ts,tsx}"],
     rules: { "baton/shared-view-boundaries": "error" },
   },

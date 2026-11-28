@@ -7,7 +7,7 @@ import {
 import { Badge, Button, ConfirmDialog, ConnectorIcon, EmptyState, type BadgeTone } from "@baton/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { canManageAgents } from "../agents/agent-display";
+import { canManageAgents } from "../shared/agent-display";
 import { errorMessage } from "../shared/error-message";
 import { t } from "../i18n";
 import { useWorkspace } from "../platform/workspace-guard";

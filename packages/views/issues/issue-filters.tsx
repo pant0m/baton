@@ -3,7 +3,7 @@ import {
   type Agent, type IssueViewFilters, type LabelSummary, type Member, type ProjectListItem, type Squad,
 } from "@baton/core";
 import { Button, Field, Input, Menu, Select } from "@baton/ui";
-import { useWorkspaceSquads } from "../agents/actor-options";
+import { useWorkspaceSquads } from "../shared/actor-options";
 import { t } from "../i18n";
 import { useWorkspaceLabels } from "../labels/use-labels";
 import { issuePriorityLabel, priorities } from "./issue-priority";

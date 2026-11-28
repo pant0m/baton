@@ -4,7 +4,7 @@ import { paths, useUpdateNameMutation } from "@baton/core";
 import { Avatar, Badge, Button, Callout, Field, Input } from "@baton/ui";
 import { useState, type FormEvent } from "react";
 import { t } from "../i18n";
-import { useAuth } from "../platform/auth-guard";
+import { useAuth } from "../platform/auth-context";
 import { monogramOf } from "../shared/monogram";
 import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";

@@ -10,7 +10,7 @@ import {
 } from "@baton/ui";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
-import { useWorkspaceAgents } from "../agents/actor-options";
+import { useWorkspaceAgents } from "../shared/actor-options";
 import { formatCount as count, formatUtcMonthDay, formatUtcShortDate, t } from "../i18n";
 import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";

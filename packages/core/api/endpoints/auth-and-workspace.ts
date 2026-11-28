@@ -1,6 +1,6 @@
 import { MemberListSchema } from "../../members/schema";
 import { AccessTokenListSchema, CreatedAccessTokenSchema, MeSchema, SendCodeSchema, VerifyCodeSchema, WorkspaceSchema } from "../schema";
-import type { ApiClient } from "../client";
+import type { ApiClient } from "../client-contract";
 import { type RequestContext, truncated } from "../request";
 
 const updateNameResponseSchema = MeSchema.pick({ user: true });

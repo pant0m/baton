@@ -1,7 +1,7 @@
 import type { AgentPrivateMCPServer, CreateAgentPrivateMCPInput, MCPServer, MCPTransport, UpdateAgentPrivateMCPInput } from "@baton/core";
 import { Button, Callout, Checkbox, Dialog, Field, Input, Select, Textarea } from "@baton/ui";
 import { useRef, useState, type FormEvent } from "react";
-import { AgentEnvFields, type EnvRow } from "../agents/agent-env-fields";
+import { AgentEnvFields, type EnvRow } from "../shared/agent-env-fields";
 import { errorMessage } from "../shared/error-message";
 import { t } from "../i18n";
 

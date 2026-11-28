@@ -12,7 +12,7 @@ import { t, type MessageKey } from "../i18n";
 import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
 import { LoadFeedback } from "../shared/load-feedback";
-import { RuntimeTimestamp } from "./runtime-display";
+import { RuntimeTimestamp } from "../shared/runtime-display";
 
 const readiness: Record<RuntimeProviderReadiness, { tone: BadgeTone; label: MessageKey }> = {
   ready: { tone: "success", label: "runtimeProviderReady" },

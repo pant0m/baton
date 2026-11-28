@@ -2,8 +2,8 @@ import type { Agent, CreateAgentInput, GenerateAgentDraft, Runtime } from "@bato
 import { Button, Field, Input, Select, Textarea } from "@baton/ui";
 import { useRef, useState } from "react";
 import { t } from "../i18n";
-import { thinkingLabels, thinkingLevels } from "./agent-display";
-import { AgentEnvFields, type EnvRow } from "./agent-env-fields";
+import { thinkingLabels, thinkingLevels } from "../shared/agent-display";
+import { AgentEnvFields, type EnvRow } from "../shared/agent-env-fields";
 import { AgentModelField } from "./agent-model-field";
 import { findById } from "../shared/actor-directory";
 

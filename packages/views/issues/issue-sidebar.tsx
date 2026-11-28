@@ -5,8 +5,8 @@ import {
 import { Button, Field, Input, Select } from "@baton/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
-import { ActorOptions, isSquadSelectable, useWorkspaceSquads } from "../agents/actor-options";
-import { useAgentWorkload } from "../agents/agent-workload";
+import { ActorOptions, isSquadSelectable, useWorkspaceSquads } from "../shared/actor-options";
+import { useAgentWorkload } from "../shared/agent-workload";
 import { errorMessage } from "../shared/error-message";
 import { t } from "../i18n";
 import { LabelChips } from "../labels/label-chip";

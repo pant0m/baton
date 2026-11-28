@@ -1,21 +1,14 @@
 "use client";
 
-import { ApiError, meQueryOptions, paths, useLogoutMutation, type Me } from "@baton/core";
+import { ApiError, meQueryOptions, paths, useLogoutMutation } from "@baton/core";
 import { useQuery } from "@tanstack/react-query";
-import { createContext, useContext, useEffect, type ReactNode } from "react";
-import { errorMessage } from "../shared/error-message";
+import { useEffect, type ReactNode } from "react";
 import { t } from "../i18n";
-import { useApi } from "./api-context";
-import { useNavigation } from "./navigation";
-import { RetryCallout } from "../shared/load-feedback";
-
-const AuthContext = createContext<{ me: Me; logout: ReturnType<typeof useLogoutMutation> } | null>(null);
-
-export function useAuth() {
-  const auth = useContext(AuthContext);
-  if (!auth) throw new Error("AuthGuard is required");
-  return auth;
-}
+import { useApi } from "../platform/api-context";
+import { AuthContext } from "../platform/auth-context";
+import { useNavigation } from "../platform/navigation";
+import { errorMessage } from "./error-message";
+import { RetryCallout } from "./load-feedback";
 
 export function AuthGuard({ children }: { children: ReactNode }) {
   const api = useApi();

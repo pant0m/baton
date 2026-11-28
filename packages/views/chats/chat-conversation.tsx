@@ -15,14 +15,14 @@ import {
 import { ArrowDownIcon, Avatar, Badge, Button, Callout, CopyButton, StatusDot } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { agentName, useWorkspaceAgents } from "../agents/actor-options";
+import { agentName, useWorkspaceAgents } from "../shared/actor-options";
 import { t } from "../i18n";
 import { IssueTime } from "../issues/issue-display";
 import { Markdown } from "../shared/markdown";
-import { useAuth } from "../platform/auth-guard";
+import { useAuth } from "../platform/auth-context";
 import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
-import { useRuntimes } from "../runtimes/runtime-display";
+import { useRuntimes } from "../shared/runtime-display";
 import { ChatComposer, chatErrorMessage, describeChatExecutor, type ChatExecutorContext } from "./chat-composer";
 import { useChatDraftScopeStore } from "./chat-draft-store";
 import { ChatStreamTurn } from "./chat-stream-turn";

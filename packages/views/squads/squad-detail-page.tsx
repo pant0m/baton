@@ -7,12 +7,12 @@ import {
 import { Avatar, Badge, Button, Callout, ConfirmDialog, StatusDot } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
-import { agentName, useWorkspaceAgents } from "../agents/actor-options";
+import { agentName, useWorkspaceAgents } from "../shared/actor-options";
 import { t } from "../i18n";
 import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
 import { NavigationLink } from "../platform/navigation";
-import { RuntimeTimestamp, useRuntimes } from "../runtimes/runtime-display";
+import { RuntimeTimestamp, useRuntimes } from "../shared/runtime-display";
 import { LoadFeedback } from "../shared/load-feedback";
 import { canManageSquads, squadErrorMessage, SquadForm, squadModeDescription, squadModeLabel } from "./squad-form";
 import { SquadModeDiagram } from "./squad-mode-diagram";

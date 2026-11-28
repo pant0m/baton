@@ -5,7 +5,7 @@ import { Avatar, Badge, Button, Callout, StatusDot } from "@baton/ui";
 import { t } from "../i18n";
 import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
-import { RuntimeCLIBadge } from "../runtimes/runtime-display";
+import { RuntimeCLIBadge } from "../shared/runtime-display";
 import { chatErrorMessage, describeChatExecutor, type ChatExecutorContext } from "./chat-composer";
 import { findById } from "../shared/actor-directory";
 

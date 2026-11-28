@@ -4,8 +4,8 @@ import {
 import { Button, Callout, Dialog, DialogBody, DialogFooter, DialogForm, Field, Input, Select, Textarea } from "@baton/ui";
 import { useState, type FormEvent, type ReactNode } from "react";
 import { LoadFeedback } from "../shared/load-feedback";
-import { ActorOptions, isSquadSelectable, useWorkspaceAgents, useWorkspaceSquads } from "../agents/actor-options";
-import { useAgentWorkload } from "../agents/agent-workload";
+import { ActorOptions, isSquadSelectable, useWorkspaceAgents, useWorkspaceSquads } from "../shared/actor-options";
+import { useAgentWorkload } from "../shared/agent-workload";
 import { errorMessage } from "../shared/error-message";
 import { t } from "../i18n";
 import { useWorkspace } from "../platform/workspace-guard";

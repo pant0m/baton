@@ -6,7 +6,7 @@ import { errorMessage } from "../shared/error-message";
 import { t } from "../i18n";
 import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
-import { runtimeStatusLabel } from "../runtimes/runtime-display";
+import { runtimeStatusLabel } from "../shared/runtime-display";
 import { AgentExecutionFields, AgentIdentityFields, agentInput, useAgentFields } from "./agent-fields";
 import { useSaveScope } from "./agent-save";
 

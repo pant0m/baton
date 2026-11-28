@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { ActorKey } from "../actors";
 import { AttachmentSchema } from "../attachments/schema";
 import { LabelSummarySchema } from "../labels/schema";
 import { RunWaitReasonSchema } from "../runs/schema";
@@ -84,10 +85,10 @@ export type MoveIssueInput = { statusKey: string; beforeId: string | null; after
 export type IssueListFilters = {
   projectId?: string;
   statusKey?: string | readonly string[];
-  assignee?: "none" | `member:${string}` | `agent:${string}` | `squad:${string}`;
+  assignee?: "none" | ActorKey;
   priority?: Exclude<Priority, "unknown">;
   labelId?: string;
-  creator?: `member:${string}` | `agent:${string}`;
+  creator?: ActorKey<"member" | "agent">;
   parentId?: string;
   q?: string;
   limit?: number;

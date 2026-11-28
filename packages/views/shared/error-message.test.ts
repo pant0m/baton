@@ -20,6 +20,8 @@ test("inherited object keys are not treated as error codes", () => {
 
 test("validation errors expose the offending field", () => {
   expect(validationField(apiError("validation", "name"))).toBe("name");
+  expect(validationField(apiError("validation_error", "members"))).toBe("members");
+  expect(validationField(apiError("validation"))).toBeUndefined();
   expect(validationField(apiError("slug_taken", "slug"))).toBeUndefined();
   expect(validationField(new Error("boom"))).toBeUndefined();
 });

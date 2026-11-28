@@ -4,9 +4,9 @@ import type {
 } from "@baton/core";
 import { Badge, Callout } from "@baton/ui";
 import { useId, type ReactNode } from "react";
-import { thinkingLabel } from "../agents/agent-display";
+import { thinkingLabel } from "../shared/agent-display";
 import { t, type MessageKey } from "../i18n";
-import { RuntimeTimestamp } from "../runtimes/runtime-display";
+import { RuntimeTimestamp } from "../shared/runtime-display";
 import { statusKeyLabel } from "../shared/status-label";
 
 type CollabKey = MessageKey;

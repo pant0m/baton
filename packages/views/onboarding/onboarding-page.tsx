@@ -8,7 +8,7 @@ import { Button, Callout, Checkbox, Field, Input } from "@baton/ui";
 import { useId, useState, type FormEvent } from "react";
 import { errorMessage } from "../shared/error-message";
 import { t } from "../i18n";
-import { useAuth } from "../platform/auth-guard";
+import { useAuth } from "../platform/auth-context";
 import { FormPage } from "../shared/form-page";
 import { useApi } from "../platform/api-context";
 import { useNavigation } from "../platform/navigation";

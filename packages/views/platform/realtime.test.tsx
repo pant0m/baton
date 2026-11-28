@@ -8,7 +8,7 @@ import { IssueViewProvider } from "../issues/issue-view-provider";
 import { IssuePage } from "../issues/issue-page";
 import { IssueBoard } from "../issues/issues-page";
 import { AppShell } from "../layout/app-shell";
-import { AuthGuard } from "./auth-guard";
+import { AuthGuard } from "../shared/auth-guard";
 import { WorkspaceGuard } from "./workspace-guard";
 import { click, me, setup, workspace } from "../test-support";
 import { ProjectPage } from "../projects/project-page";

@@ -9,7 +9,7 @@ import {
 } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { useWorkspaceAgents, useWorkspaceSquads } from "../agents/actor-options";
+import { useWorkspaceAgents, useWorkspaceSquads } from "../shared/actor-options";
 import { t } from "../i18n";
 import { useApi } from "../platform/api-context";
 import { useNavigation } from "../platform/navigation";

@@ -2,7 +2,7 @@ import { agentsQueryOptions, useSquads, type Attachment, type Member } from "@ba
 import { Button, Field, Textarea } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useId, useLayoutEffect, useRef, useState } from "react";
-import { useAgentWorkload } from "../agents/agent-workload";
+import { useAgentWorkload } from "../shared/agent-workload";
 import { t } from "../i18n";
 import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";

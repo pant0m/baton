@@ -6,8 +6,8 @@ import {
   TableHeaderCell, TableRow, TerminalIcon,
 } from "@baton/ui";
 import { useId, useState } from "react";
-import { useWorkspaceAgents } from "../agents/actor-options";
-import { canManageAgents } from "../agents/agent-display";
+import { useWorkspaceAgents } from "../shared/actor-options";
+import { canManageAgents } from "../shared/agent-display";
 import { errorMessage } from "../shared/error-message";
 import { t } from "../i18n";
 import { useWorkspace } from "../platform/workspace-guard";
@@ -15,7 +15,7 @@ import { useApi } from "../platform/api-context";
 import { LoadFeedback } from "../shared/load-feedback";
 import { onlineRuntimeIds } from "./connect-commands";
 import { ConnectRuntimeDialog } from "./connect-runtime-dialog";
-import { RuntimeCLIBadge, RuntimeStatus, RuntimeTimestamp, useRuntimes } from "./runtime-display";
+import { RuntimeCLIBadge, RuntimeStatus, RuntimeTimestamp, useRuntimes } from "../shared/runtime-display";
 import { RuntimeProvidersInspector } from "./runtime-providers-panel";
 
 export function RuntimesPage() {

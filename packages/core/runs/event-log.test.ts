@@ -1,8 +1,22 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, test } from "vitest";
 import {
-  assembleRunLog, normalizeRunEvent, normalizeRunEvents, reconstructChatStream, type RunEventPayload,
+  assembleRunLog, joinReplySegments, normalizeRunEvent, normalizeRunEvents, reconstructChatStream, type RunEventPayload,
 } from "./event-log";
 import type { RunEvent } from "./schema";
+
+interface SharedRunEventFixture {
+  cases: {
+    name: string;
+    events: { kind: string; payload: RunEventPayload }[];
+    reconstructedText: string;
+    hadActivity: boolean;
+  }[];
+}
+
+const sharedFixtures = JSON.parse(
+  readFileSync(new URL("../../../server/pkg/protocol/testdata/runevent_cases.json", import.meta.url), "utf8"),
+) as SharedRunEventFixture;
 
 const at = (second: number) => `2026-11-28T00:00:${String(second).padStart(2, "0")}Z`;
 const ev = (seq: number, kind: string, payload: RunEventPayload, createdAt = at(seq)): RunEvent =>
@@ -330,8 +344,59 @@ describe("reconstructChatStream", () => {
       .toEqual(["Plain", "Object", JSON.stringify({ code: 7 }, null, 2), "Unknown", "Turn failed"]);
   });
 
+  // The same cases as server/pkg/protocol TestReconstructAssistantText, so live and persisted replies never differ.
+  const pi = (seq: number, payload: RunEventPayload) => ev(seq, "message", payload);
+  test.each<[string, RunEvent[], string]>([
+    ["deltas", [delta(1, "message", "Hel"), delta(2, "message", "lo")], "Hello"],
+    ["blocks", [ev(1, "message", { type: "block", text: "One" }), ev(2, "message", { type: "block", text: "Two" })], "One\n\nTwo"],
+    ["turn end replaces deltas", [delta(1, "message", "draf"), ev(2, "message", { type: "turn_end", texts: ["final"], thinkings: [] })], "final"],
+    ["turns", [ev(1, "message", { type: "turn_end", texts: ["a", "b"], thinkings: [] }),
+      ev(2, "message", { type: "turn_end", texts: ["c"], thinkings: [] })], "ab\n\nc"],
+    ["empty turn", [delta(1, "message", "x"), ev(2, "message", { type: "turn_end", texts: [], thinkings: ["t"] })], ""],
+    ["new turn after a turn end", [ev(1, "message", { type: "turn_end", texts: ["Done."], thinkings: [] }), delta(2, "message", "Next")],
+      "Done.\n\nNext"],
+    ["continuation keeps its whitespace", [
+      pi(1, { type: "message_update", assistantMessageEvent: { type: "text_delta", delta: "first" } }),
+      pi(2, { type: "message_end", message: { role: "assistant", content: [{ type: "text", text: "first" }] } }),
+      pi(3, { type: "message_update", assistantMessageEvent: { type: "text_delta", delta: " second" } }),
+    ], "first second"],
+    ["deltas before a block", [delta(1, "message", "streamed"), ev(2, "message", { type: "block", text: "block" })], "streamed\n\nblock"],
+    ["legacy kinds", [ev(1, "message_end", { message: { role: "assistant", content: [{ type: "text", text: "x" }] } }),
+      ev(2, "text_delta", { text: "y" })], "x\n\ny"],
+  ])("matches the server reconstruction: %s", (_name, events, text) => {
+    expect(reconstructChatStream(events).text).toBe(text);
+  });
+
+  test("segments get a blank line only when no whitespace already separates them", () => {
+    expect(joinReplySegments([])).toBe("");
+    expect(joinReplySegments(["Hello", " world"])).toBe("Hello world");
+    expect(joinReplySegments(["First paragraph.", "Second paragraph."])).toBe("First paragraph.\n\nSecond paragraph.");
+    expect(joinReplySegments(["List:\n", "- item", "\tindented"])).toBe("List:\n- item\tindented");
+    // Go's unicode.IsSpace: U+0085 and U+3000 separate, U+FEFF does not.
+    expect(joinReplySegments(["a\u0085", "b", "\u3000c", "\ufeffd"])).toBe("a\u0085b\u3000c\n\n\ufeffd");
+  });
+
+  test("a message_end another role sent is not reply text", () => {
+    for (const role of ["user", "toolResult"]) {
+      for (const event of [
+        ev(2, "message", { type: "message_end", message: { role, content: [{ type: "text", text: "Prompt" }] } }),
+        ev(2, "message_end", { message: { role, content: [{ type: "text", text: "Prompt" }] } }),
+      ]) {
+        expect(normalizeRunEvent(event).kind).toBe("other");
+        const stream = reconstructChatStream([delta(1, "message", "Reply"), event]);
+        expect(stream).toMatchObject({ text: "Reply", completedTexts: [], trailingText: "Reply" });
+      }
+    }
+  });
+
   test("legacy message_end text fallback replaces trailing deltas", () => {
     const stream = reconstructChatStream([delta(1, "message", "Dra"), ev(2, "message_end", { text: "Draft" })]);
     expect(stream.text).toBe("Draft");
+  });
+
+  test.each(sharedFixtures.cases)("matches shared Go/TS protocol fixture: $name", ({ events, reconstructedText, hadActivity }) => {
+    const stream = reconstructChatStream(events.map((item, index) => ev(index + 1, item.kind, item.payload)));
+    expect(stream.text).toBe(reconstructedText);
+    expect(stream.text !== "" || stream.tools.length > 0).toBe(hadActivity);
   });
 });

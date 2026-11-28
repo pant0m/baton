@@ -7,13 +7,13 @@ import {
 import { BadgeRibbonIcon, Button, Callout, ConfirmDialog, Dialog, EmptyState, Field, Input, Textarea } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import { canManageAgents } from "../agents/agent-display";
+import { canManageAgents } from "../shared/agent-display";
 import { errorMessage } from "../shared/error-message";
 import { t } from "../i18n";
 import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
 import { NavigationLink, useNavigation } from "../platform/navigation";
-import { RuntimeTimestamp } from "../runtimes/runtime-display";
+import { RuntimeTimestamp } from "../shared/runtime-display";
 import { LoadFeedback } from "../shared/load-feedback";
 import { SkillForm } from "./skill-form";
 import { SkillSource } from "./skills-page";

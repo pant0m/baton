@@ -12,7 +12,7 @@ import { t } from "../i18n";
 import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
 import { NavigationLink, useNavigation } from "../platform/navigation";
-import { RuntimeCLIBadge, RuntimeStatus } from "../runtimes/runtime-display";
+import { RuntimeCLIBadge, RuntimeStatus } from "../shared/runtime-display";
 import { LoadFeedback } from "../shared/load-feedback";
 import { chatErrorMessage } from "./chat-composer";
 import { ChatConversationAlerts, ChatConversationPane, useChatConversation } from "./chat-conversation";

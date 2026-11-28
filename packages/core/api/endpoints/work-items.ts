@@ -1,5 +1,5 @@
 import { IssueDependenciesSchema } from "../../issues/dependencies-schema";
-import { PendingReviewsSchema, ReviewListSchema } from "../../issues/reviews";
+import { PendingReviewsSchema, ReviewListSchema } from "../../issues/reviews-schema";
 import { PinSchema, PinListSchema } from "../../pins/schema";
 import { StatusSchema, StatusListSchema } from "../../statuses/schema";
 import { LabelSchema, LabelListSchema, labelBody } from "../../labels/schema";
@@ -8,7 +8,7 @@ import { WorkflowSchema, WorkflowListSchema, workflowBody } from "../../workflow
 import { ProjectSchema, ProjectListSchema, ProjectWorkflowPreviewSchema, projectBody } from "../../projects/schema";
 import { ProjectResourceSchema, ProjectResourceListSchema, addProjectResourceBody } from "../../projects/resource-schema";
 import { IssueDetailSchema, IssueListSchema, MovedIssueSchema, IssueChildrenSchema, issueBody, issueListPath } from "../../issues/schema";
-import type { ApiClient } from "../client";
+import type { ApiClient } from "../client-contract";
 import { type RequestContext, truncated } from "../request";
 import { statusPath, labelPath, issueViewPath, workflowPath, projectPath, resourcesPath, issuePath, pinsPath } from "./paths";
 

@@ -5,12 +5,12 @@ import {
   Avatar, Callout, CopyButton, DataTable, TableBody, TableCell, TableHead, TableHeaderCell, TableRow,
 } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
-import { agentName, useWorkspaceAgents } from "../agents/actor-options";
+import { agentName, useWorkspaceAgents } from "../shared/actor-options";
 import { formatCount, t } from "../i18n";
 import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
 import { NavigationLink } from "../platform/navigation";
-import { RuntimeCLIBadge, RuntimeStatus, RuntimeTimestamp, useRuntimes } from "../runtimes/runtime-display";
+import { RuntimeCLIBadge, RuntimeStatus, RuntimeTimestamp, useRuntimes } from "../shared/runtime-display";
 import { LoadFeedback } from "../shared/load-feedback";
 import { formatRunCost, RunDuration, runFailureKind, runFailureMessage, RunStatusBadge, RunStopButton, runTriggerLabel, RunWaitReasonText } from "./run-display";
 import { RunContextReceipt } from "./run-context-receipt";

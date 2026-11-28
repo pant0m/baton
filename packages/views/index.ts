@@ -1,7 +1,8 @@
 export * from "./auth/cli-auth-page";
 export * from "./auth/login-page";
 export * from "./layout/app-shell";
-export * from "./platform/auth-guard";
+export { useAuth } from "./platform/auth-context";
+export * from "./shared/auth-guard";
 export * from "./layout/root-redirect";
 export * from "./layout/sidebar-provider";
 export * from "./platform/workspace-guard";

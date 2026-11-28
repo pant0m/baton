@@ -16,7 +16,7 @@ function useStatusMutation<TInput, TData>(wsId: string, mutationFn: (input: TInp
         invalidations.push(
           client.invalidateQueries({ queryKey: workKeys.workflows(wsId) }),
           client.invalidateQueries({
-            queryKey: workPrefixes.workflows(wsId),
+            queryKey: workPrefixes.workflow(wsId),
             predicate: ({ queryKey }) => (defaultId !== undefined && workKeyEntityId(queryKey) === defaultId) || client.getQueryData<Workflow>(queryKey)?.isDefault === true,
           }),
         );

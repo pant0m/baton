@@ -85,7 +85,7 @@ export function useDeleteIssueMutation(api: ApiClient, wsId: string) {
           client.invalidateQueries({ queryKey: workPrefixes.issues(wsId) }),
           client.invalidateQueries({ queryKey: workPrefixes.issueChildren(wsId) }),
           client.invalidateQueries({ queryKey: workKeys.projects(wsId) }),
-          client.invalidateQueries({ queryKey: workPrefixes.projects(wsId) }),
+          client.invalidateQueries({ queryKey: workPrefixes.project(wsId) }),
         ]);
         return;
       }

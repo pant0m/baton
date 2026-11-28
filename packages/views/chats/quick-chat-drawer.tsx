@@ -3,12 +3,12 @@
 import { paths, useChat, useInfiniteChats, type Chat } from "@baton/core";
 import { Avatar, Badge, Button, Callout, CloseIcon, IconButton, Input, PlusIcon, Select, SpeechIcon, StatusDot } from "@baton/ui";
 import { useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
-import { agentName } from "../agents/actor-options";
+import { agentName } from "../shared/actor-options";
 import { t } from "../i18n";
 import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
 import { NavigationLink } from "../platform/navigation";
-import { RuntimeCLIBadge } from "../runtimes/runtime-display";
+import { RuntimeCLIBadge } from "../shared/runtime-display";
 import { LoadFeedback } from "../shared/load-feedback";
 import { ChatAgentStartCards, orderStartableAgents } from "./chat-agent-start";
 import { ChatConversationAlerts, ChatConversationPane, useChatConversation } from "./chat-conversation";

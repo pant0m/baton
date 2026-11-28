@@ -6,7 +6,7 @@ import { t } from "../i18n";
 import { NavigationLink, NavigationProvider, useNavigation } from "../platform/navigation";
 import { click, fill, me, setup, workspace } from "../test-support";
 import { AppShell } from "./app-shell";
-import { AuthGuard } from "../platform/auth-guard";
+import { AuthGuard } from "../shared/auth-guard";
 import { RootRedirect } from "./root-redirect";
 import { WorkspaceGuard } from "../platform/workspace-guard";
 

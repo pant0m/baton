@@ -5,7 +5,7 @@ import {
 import { Avatar, Button } from "@baton/ui";
 import { useInfiniteQuery, useQueries, useQuery } from "@tanstack/react-query";
 import { useId, useRef } from "react";
-import { agentName } from "../agents/actor-options";
+import { agentName } from "../shared/actor-options";
 import { t } from "../i18n";
 import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";

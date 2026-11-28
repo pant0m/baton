@@ -6,8 +6,8 @@ import {
 } from "@baton/core";
 import { Avatar, Badge, Button, Callout, Dialog, DialogBody, DialogFooter, DialogForm, Field, Input, Select, Textarea } from "@baton/ui";
 import { useId, useState, type FormEvent } from "react";
-import { agentName } from "../agents/actor-options";
-import { describeError } from "../shared/error-message";
+import { agentName } from "../shared/actor-options";
+import { describeError, validationField } from "../shared/error-message";
 import { t } from "../i18n";
 import { memberName } from "../issues/issue-display";
 import { useWorkspace } from "../platform/workspace-guard";
@@ -45,8 +45,7 @@ const squadErrorCodes = {
 } as const;
 
 export function squadErrorMessage(cause: unknown): string {
-  if (cause instanceof ApiError && (cause.code === "validation_error" || cause.code === "validation")
-    && cause.field === "members" && /leader/iu.test(cause.message)) {
+  if (cause instanceof ApiError && validationField(cause) === "members" && /leader/iu.test(cause.message)) {
     return t("errorSquadLeaderProtected");
   }
   return describeError(cause, squadErrorCodes);

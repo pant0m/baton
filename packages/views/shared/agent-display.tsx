@@ -1,7 +1,7 @@
 import type { Agent, Runtime, ThinkingLevel } from "@baton/core";
 import { t, type MessageKey } from "../i18n";
-import { RuntimeCLIBadge, RuntimeStatus } from "../runtimes/runtime-display";
-import { findById } from "../shared/actor-directory";
+import { RuntimeCLIBadge, RuntimeStatus } from "./runtime-display";
+import { findById } from "./actor-directory";
 
 export const thinkingLabels = {
   "": "agentDefault",

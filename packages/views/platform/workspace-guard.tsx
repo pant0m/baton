@@ -6,7 +6,7 @@ import { createContext, useContext, useEffect, useState, type ReactNode } from "
 import { t } from "../i18n";
 import { useLastWorkspace } from "./last-workspace";
 import { NavigationLink } from "./navigation";
-import { useAuth } from "./auth-guard";
+import { useAuth } from "./auth-context";
 
 const WorkspaceContext = createContext<Workspace | null>(null);
 

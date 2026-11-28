@@ -1,7 +1,7 @@
 import type { Actor, Agent, Member, Squad } from "@baton/core";
 import { Badge } from "@baton/ui";
 import { t } from "../i18n";
-import { agentName, isSquadSelectable, squadName } from "../agents/actor-options";
+import { agentName, isSquadSelectable, squadName } from "../shared/actor-options";
 import { findById, findMember } from "../shared/actor-directory";
 
 export function memberName(id: string, members: readonly Member[] | undefined, truncated = false) {

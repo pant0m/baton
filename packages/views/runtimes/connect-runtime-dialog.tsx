@@ -9,7 +9,7 @@ import { NavigationLink } from "../platform/navigation";
 import {
   connectCommands, defaultServerUrl, newOnlineRuntime, type ConnectStep, type ConnectTarget,
 } from "./connect-commands";
-import { useRuntimes } from "./runtime-display";
+import { useRuntimes } from "../shared/runtime-display";
 
 const targets = [["this", "runtimeConnectThis"], ["other", "runtimeConnectOther"]] as const;
 

@@ -12,7 +12,7 @@ import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import type { ReactNode } from "react";
 import { afterEach, expect, test, vi } from "vitest";
 import { t } from "../i18n";
-import { AuthGuard } from "../platform/auth-guard";
+import { AuthGuard } from "../shared/auth-guard";
 import { WorkspaceGuard } from "../platform/workspace-guard";
 import { formatRunDuration } from "../runs/run-display";
 import { failure, mountSettings } from "../settings/settings-test-support";

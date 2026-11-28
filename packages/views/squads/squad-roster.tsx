@@ -1,11 +1,11 @@
 import { paths, type Agent, type Member, type Runtime, type Squad, type SquadMember } from "@baton/core";
 import { Avatar, Badge, Button, LeadBadgeIcon, SpeechIcon, StatusDot } from "@baton/ui";
-import { agentName } from "../agents/actor-options";
+import { agentName } from "../shared/actor-options";
 import { useQuickChat } from "../chats/quick-chat-context";
 import { t } from "../i18n";
 import { memberName } from "../issues/issue-display";
 import { NavigationLink } from "../platform/navigation";
-import { RuntimeCLIBadge } from "../runtimes/runtime-display";
+import { RuntimeCLIBadge } from "../shared/runtime-display";
 import { findById } from "../shared/actor-directory";
 
 function resolveMemberInfo(

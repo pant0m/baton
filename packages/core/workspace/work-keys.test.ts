@@ -94,8 +94,8 @@ test("keys sit under their prefixes", () => {
   under(workKeys.chatRunEvents(ws, "chat-1", "run-1"), workPrefixes.chatRunEvents(ws, "chat-1"));
   under(workKeys.chatsInfinite(ws), workKeys.chats(ws));
   under(workKeys.issueRunsInfinite(ws, "APP-1"), workKeys.issueRuns(ws, "APP-1"));
-  under(workKeys.workflow(ws, "workflow-1"), workPrefixes.workflows(ws));
-  under(workKeys.project(ws, "project-1"), workPrefixes.projects(ws));
+  under(workKeys.workflow(ws, "workflow-1"), workPrefixes.workflow(ws));
+  under(workKeys.project(ws, "project-1"), workPrefixes.project(ws));
   // Search results are not issue lists: list predicates read every key under workPrefixes.issues as filters.
   expect(workPrefixes.issueSearch(ws)).not.toEqual(workPrefixes.issues(ws));
 });

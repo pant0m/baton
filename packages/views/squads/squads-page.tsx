@@ -4,14 +4,14 @@ import { membersQueryOptions, paths, squadsQueryOptions, type Agent, type Member
 import { Avatar, AvatarGroup, Badge, Button, EmptyState, LeadBadgeIcon, SegmentedControl, StatusDot, TeamIcon } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import { agentName, useWorkspaceAgents } from "../agents/actor-options";
+import { agentName, useWorkspaceAgents } from "../shared/actor-options";
 import { WorkforceHeader } from "../agents/workforce-header";
 import { t } from "../i18n";
 import { memberName } from "../issues/issue-display";
 import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
 import { NavigationLink, useNavigation } from "../platform/navigation";
-import { useRuntimes } from "../runtimes/runtime-display";
+import { useRuntimes } from "../shared/runtime-display";
 import { LoadFeedback } from "../shared/load-feedback";
 import { canManageSquads, SquadForm, squadModeLabel } from "./squad-form";
 import { findById } from "../shared/actor-directory";

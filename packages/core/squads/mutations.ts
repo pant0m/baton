@@ -45,7 +45,7 @@ export function useArchiveSquad(api: ApiClient, wsId: string) {
       if (transferredWorkflowSteps > 0) {
         invalidations.push(
           invalidateWithFreshRead(client, { queryKey: workKeys.workflows(wsId), exact: true }),
-          invalidateWithFreshRead(client, { queryKey: workPrefixes.workflows(wsId) }),
+          invalidateWithFreshRead(client, { queryKey: workPrefixes.workflow(wsId) }),
         );
       }
       await Promise.all(invalidations);

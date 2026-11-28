@@ -150,6 +150,8 @@ function turnEnd(event: RunEvent, payload: RunEventPayloadObject): NormalizedTur
   }
   if (!((event.kind === "message" && payload.type === "message_end") || event.kind === "message_end")) return undefined;
   const message = payloadObject(payload.message);
+  // A message another role ended (the user's prompt echoed back, a tool result) is not reply text.
+  if (typeof message?.role === "string" && message.role !== "assistant") return undefined;
   const content = message?.content;
   const error = nonEmpty(message?.errorMessage);
   const blocks: RunEventContentBlock[] = [];
@@ -386,7 +388,7 @@ export interface ChatStreamTool extends ToolState {
 }
 
 export interface ReconstructedChatStream {
-  /** Every finished text segment followed by the text still streaming, separated by blank lines. */
+  /** Every finished text segment followed by the text still streaming, joined by {@link joinReplySegments}. */
   text: string;
   completedTexts: string[];
   /** Text streamed since the last finished segment; empty once a snapshot supersedes it. */
@@ -399,6 +401,24 @@ export interface ReconstructedChatStream {
 export interface ReconstructChatStreamOptions {
   /** Shown for an error event that carries no detail at all. */
   fallbackErrorLabel?: string;
+}
+
+// Unicode White_Space, the set Go's unicode.IsSpace tests; JavaScript's \s differs (it has U+FEFF, lacks U+0085).
+const leadingSpace = /^\p{White_Space}/u;
+const trailingSpace = /\p{White_Space}$/u;
+
+/**
+ * Joins reply text segments the way the server's protocol.ReconstructAssistantText does, so live and persisted
+ * replies are byte-identical: a blank line separates two segments unless whitespace already ends the text so far
+ * or starts the next segment, as when a delta continues the previous text.
+ */
+export function joinReplySegments(segments: readonly string[]): string {
+  let joined = "";
+  for (const segment of segments) {
+    if (joined !== "" && !trailingSpace.test(joined) && !leadingSpace.test(segment)) joined += "\n\n";
+    joined += segment;
+  }
+  return joined;
 }
 
 /**
@@ -466,7 +486,7 @@ export function reconstructChatStream(
 
   const allTexts = trailingText ? [...completedTexts, trailingText] : completedTexts;
   return {
-    text: allTexts.join("\n\n"),
+    text: joinReplySegments(allTexts),
     completedTexts,
     trailingText,
     thinking: trailingThinking ? [...completedThinkings, trailingThinking] : completedThinkings,

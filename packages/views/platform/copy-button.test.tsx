@@ -78,6 +78,33 @@ test("unmounting clears the pending reset timer and ignores a write that settles
   errors.mockRestore();
 });
 
+test("icon-only CopyButton announces the outcome through a status region", async () => {
+  vi.useFakeTimers();
+  stubClipboard(vi.fn().mockResolvedValue(undefined));
+  const first = render(<CopyButton {...labels} value="x" resetMs={1_000} iconOnly />);
+  const status = () => screen.getByRole("status");
+  expect(status().textContent).toBe("");
+  await act(async () => fireEvent.click(button("Copy")));
+  expect(status().textContent).toBe("Copied");
+  await act(async () => vi.advanceTimersByTime(1_000));
+  expect(status().textContent).toBe("");
+  first.unmount();
+
+  stubClipboard(vi.fn().mockRejectedValue(new Error("denied")));
+  const second = render(<CopyButton {...labels} value="x" iconOnly />);
+  await act(async () => fireEvent.click(button("Copy")));
+  expect(status().textContent).toBe("Copy failed");
+  second.unmount();
+
+  // Without a failed label nothing is announced, and labelled buttons need no extra region.
+  render(<CopyButton copyLabel="Copy" copiedLabel="Copied" value="x" iconOnly />);
+  await act(async () => fireEvent.click(button("Copy")));
+  expect(status().textContent).toBe("");
+  cleanup();
+  render(<CopyButton {...labels} value="x" />);
+  expect(screen.queryByRole("status")).toBeNull();
+});
+
 function Sticky() {
   const { status, copy, reset } = useCopy(null);
   return <>

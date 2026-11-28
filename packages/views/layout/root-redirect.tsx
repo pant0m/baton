@@ -5,7 +5,7 @@ import { useEffect } from "react";
 import { t } from "../i18n";
 import { useLastWorkspace } from "../platform/last-workspace";
 import { useNavigation } from "../platform/navigation";
-import { useAuth } from "../platform/auth-guard";
+import { useAuth } from "../platform/auth-context";
 
 export function RootRedirect() {
   const { me } = useAuth();

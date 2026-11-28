@@ -3,7 +3,7 @@ import { fireEvent, screen, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { expect, test } from "vitest";
 import { t } from "../i18n";
-import { AuthGuard } from "../platform/auth-guard";
+import { AuthGuard } from "../shared/auth-guard";
 import { WorkspaceGuard } from "../platform/workspace-guard";
 import { NavigationLink, useNavigation } from "../platform/navigation";
 import { me, setup, workspace } from "../test-support";

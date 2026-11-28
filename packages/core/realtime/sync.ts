@@ -86,11 +86,11 @@ export function applyRealtimeEvents(client: QueryClient, wsId: string, events: r
   };
   const includeProjects = () => {
     include(workKeys.projects(wsId));
-    include(workPrefixes.projects(wsId), false);
+    include(workPrefixes.project(wsId), false);
   };
   const includeWorkflows = () => {
     include(workKeys.workflows(wsId));
-    include(workPrefixes.workflows(wsId), false);
+    include(workPrefixes.workflow(wsId), false);
   };
   const removeIdleDetail = (filter: QueryFilters) => {
     // Keep pending imperative reads so their callers receive the replacement result.
@@ -174,7 +174,7 @@ export function applyRealtimeEvents(client: QueryClient, wsId: string, events: r
         if (type === "project:updated") include(workPrefixes.issueReviews(wsId), false);
         const parsed = ProjectSchema.safeParse(payload);
         if (parsed.success) include(workKeys.project(wsId, parsed.data.id));
-        else include(workPrefixes.projects(wsId), false);
+        else include(workPrefixes.project(wsId), false);
         include(workKeys.projects(wsId));
         include(workKeys.pins(wsId));
         break;
@@ -188,7 +188,7 @@ export function applyRealtimeEvents(client: QueryClient, wsId: string, events: r
           deletedFilters.push(filter);
           removeIdleDetail(filter);
           include(detail);
-        } else include(workPrefixes.projects(wsId), false);
+        } else include(workPrefixes.project(wsId), false);
         includeIssueFamilies();
         include(workKeys.projects(wsId));
         allLists = true;

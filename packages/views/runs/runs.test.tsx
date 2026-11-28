@@ -7,7 +7,7 @@ import { useState } from "react";
 import { afterEach, expect, test, vi } from "vitest";
 import { errorMessage } from "../shared/error-message";
 import { t, type MessageKey } from "../i18n";
-import { AuthGuard } from "../platform/auth-guard";
+import { AuthGuard } from "../shared/auth-guard";
 import { WorkspaceGuard } from "../platform/workspace-guard";
 import { failure, mountSettings } from "../settings/settings-test-support";
 import { archivedAgent, click, me, setup, workspace } from "../test-support";

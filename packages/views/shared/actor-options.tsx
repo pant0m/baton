@@ -4,7 +4,7 @@ import { t } from "../i18n";
 import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
 import { workloadOptionLabel } from "./agent-workload";
-import { findById } from "../shared/actor-directory";
+import { findById } from "./actor-directory";
 
 export function useWorkspaceAgents(enabled = true) {
   const api = useApi();

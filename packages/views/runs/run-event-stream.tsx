@@ -4,7 +4,7 @@ import {
 import { Badge, Button, Select, StatusDot } from "@baton/ui";
 import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent } from "react";
 import { t } from "../i18n";
-import { RuntimeTimestamp } from "../runtimes/runtime-display";
+import { RuntimeTimestamp } from "../shared/runtime-display";
 import { formatRunDuration } from "./run-display";
 
 const kinds = ["text", "thinking", "tool", "status", "error", "other"] as const;

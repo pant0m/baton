@@ -8,7 +8,7 @@ import { errorMessage } from "../shared/error-message";
 import { t } from "../i18n";
 import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
-import { runtimeStatusLabel, useRuntimes } from "../runtimes/runtime-display";
+import { runtimeStatusLabel, useRuntimes } from "../shared/runtime-display";
 import { LoadFeedback, RetryCallout } from "../shared/load-feedback";
 
 type Machine = Pick<Runtime, "id" | "machineId" | "machineName" | "generation" | "capabilities">;

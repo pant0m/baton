@@ -8,13 +8,13 @@ import {
 } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useState, type FormEvent, type ReactNode } from "react";
-import { canManageAgents } from "../agents/agent-display";
+import { canManageAgents } from "../shared/agent-display";
 import { errorMessage } from "../shared/error-message";
 import { formatCount, formatUsd, t } from "../i18n";
 import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
 import { RuntimeProvidersInspector } from "../runtimes/runtime-providers-panel";
-import { useRuntimes } from "../runtimes/runtime-display";
+import { useRuntimes } from "../shared/runtime-display";
 import { LoadFeedback } from "../shared/load-feedback";
 
 export type QuotaLevel = "ok" | "near" | "over";

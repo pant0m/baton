@@ -3,7 +3,7 @@ import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import { afterEach, expect, test, vi } from "vitest";
 import { t } from "../i18n";
 import { AppShell } from "../layout/app-shell";
-import { AuthGuard } from "../platform/auth-guard";
+import { AuthGuard } from "../shared/auth-guard";
 import { WorkspaceGuard } from "../platform/workspace-guard";
 import { failure } from "../settings/settings-test-support";
 import { activeAgent, me, setup, workspace } from "../test-support";

@@ -2,7 +2,7 @@ import { ApiError, type ApiClient } from "@baton/core";
 import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
 import { t } from "../i18n";
-import { AuthGuard } from "../platform/auth-guard";
+import { AuthGuard } from "../shared/auth-guard";
 import { click, expectFieldError, fill, me, setup } from "../test-support";
 import { OnboardingPage } from "./onboarding-page";
 

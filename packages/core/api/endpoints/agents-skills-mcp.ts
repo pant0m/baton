@@ -1,7 +1,7 @@
 import { AgentSchema, AgentListSchema, GenerateAgentDraftSchema, agentBody } from "../../agents/schema";
 import { MCPServerSchema, MCPServerListSchema, AgentMCPBindingSchema, AgentMCPListSchema, AgentPrivateMCPServerSchema, AgentPrivateMCPListSchema, CreateMCPServerSchema, mcpBody } from "../../mcp/schema";
 import { SkillListSchema, SkillDetailSchema, SkillFileSchema, SkillImportResultSchema, AgentSkillListSchema, AgentSkillBindingSchema, CreateSkillFieldsSchema, skillFileBody, skillUploadBody } from "../../skills/schema";
-import type { ApiClient } from "../client";
+import type { ApiClient } from "../client-contract";
 import { type RequestContext, parseCreateInput } from "../request";
 import { agentsPath, skillsPath, mcpServersPath, agentPath, skillPath, mcpServerPath, agentSkillsPath, agentMCPPath, agentPrivateMCPPath } from "./paths";
 
