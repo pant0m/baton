@@ -11,7 +11,7 @@ import { WorkspaceGuard } from "../layout/workspace-guard";
 import { failure, mountSettings } from "../settings/settings-test-support";
 import { archivedAgent, click, me, setup, workspace } from "../test-support";
 import { RunDetailPage } from "./run-detail-page";
-import { RunStopButton, runTriggerLabel } from "./run-display";
+import { RunStatusBadge, runStatusTones, RunStopButton, runTriggerLabel } from "./run-display";
 import { RunEventStream } from "./run-event-stream";
 
 const time = "2026-11-27T00:00:00Z";
@@ -407,4 +407,20 @@ test("run detail renders worktree delivered branch, leftover ref, copy controls,
   expect(writeText).toHaveBeenCalledWith("baton/pi/BAT-42");
   click(tCollab("runCopyLeftoverRef"));
   expect(writeText).toHaveBeenCalledWith("refs/baton/leftovers/baton/pi/BAT-42/run");
+});
+
+test("run status badges use semantic tones and pulse only while work is in flight", () => {
+  expect(runStatusTones).toEqual({
+    queued: "neutral", claimed: "info", running: "info", completed: "success",
+    failed: "danger", cancelled: "warning", unknown: "neutral",
+  });
+  for (const [status, label, pulsing] of [
+    ["running", "runRunning", true], ["claimed", "runClaimed", true], ["queued", "runQueued", false],
+    ["completed", "runCompleted", false], ["failed", "runFailed", false],
+  ] as const) {
+    const { container, unmount } = render(<RunStatusBadge status={status} />);
+    expect(screen.getByText(t(label))).toBeTruthy();
+    expect(container.querySelector(".animate-ping") !== null).toBe(pulsing);
+    unmount();
+  }
 });

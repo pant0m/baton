@@ -115,3 +115,13 @@ test("the connect dialog lists copyable commands and reports a newly online runt
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(screen.getByRole("row", { name: /Laptop/u })).toBeTruthy();
 });
+
+test("runtimes that support local worktree mode carry a capability badge", async () => {
+  const capable = { ...runtime, capabilities: { local_worktree: true } };
+  const legacy = { ...offline, id: "runtime-3", machine_id: "machine-3", machine_name: "Old box", online: true };
+  mountSettings(<RuntimesPage />, () => Response.json({ runtimes: [capable, legacy] }), "member");
+  const capableRow = within(await screen.findByRole("row", { name: /Build station/u }));
+  expect(capableRow.getByRole("rowheader").textContent).toContain(t("runtimeWorktreeCapable"));
+  expect(capableRow.getByText("pi 1.6.1")).toBeTruthy();
+  expect(within(screen.getByRole("row", { name: /Old box/u })).queryByText(t("runtimeWorktreeCapable"))).toBeNull();
+});

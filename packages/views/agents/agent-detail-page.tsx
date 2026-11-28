@@ -4,7 +4,7 @@ import {
   agentQueryOptions, membersQueryOptions, paths, useArchiveAgentMutation, useRestoreAgentMutation,
   type Agent, type Runtime,
 } from "@baton/core";
-import { Badge, Button, ConfirmDialog } from "@baton/ui";
+import { Avatar, Badge, Button, ConfirmDialog, StatusDot } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
 import { NewChatDialog } from "../chats/new-chat-dialog";
@@ -54,6 +54,7 @@ function AgentDetail({ agent, runtimes }: { agent: Agent; runtimes?: readonly Ru
   const [dialog, setDialog] = useState<"edit" | "archive" | "restore" | "chat" | "assign">();
   const close = () => setDialog(undefined);
   const statusMutation = dialog === "archive" ? archive : restore;
+  const dotTone = agent.archivedAt ? "warning" : runtime ? (runtime.online ? "online" : "offline") : undefined;
 
   function closeConfirmation() {
     statusMutation.reset();
@@ -62,11 +63,14 @@ function AgentDetail({ agent, runtimes }: { agent: Agent; runtimes?: readonly Ru
 
   return (
     <>
-      <header className="grid gap-3">
+      <header className="grid gap-4 rounded-panel border border-divider bg-surface p-5 shadow-(--shadow-card)">
         <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-2">
-            <h1 className="text-title font-semibold tracking-tight wrap-anywhere">{agent.name}</h1>
-            {agent.archivedAt && <Badge>{t("agentArchived")}</Badge>}
+          <div className="flex min-w-0 items-center gap-3">
+            <Avatar name={agent.name} kind="agent" size="lg" badge={dotTone ? <StatusDot tone={dotTone} /> : undefined} />
+            <div className="flex min-w-0 flex-wrap items-center gap-2">
+              <h1 className="text-title font-semibold tracking-tight wrap-anywhere">{agent.name}</h1>
+              {agent.archivedAt && <Badge tone="neutral">{t("agentArchived")}</Badge>}
+            </div>
           </div>
           {canManage && (
             <div className="flex flex-wrap gap-2">
@@ -77,7 +81,7 @@ function AgentDetail({ agent, runtimes }: { agent: Agent; runtimes?: readonly Ru
             </div>
           )}
         </div>
-        {agent.description && <p className="max-w-prose whitespace-pre-wrap wrap-anywhere">{agent.description}</p>}
+        {agent.description && <p className="max-w-prose whitespace-pre-wrap text-muted wrap-anywhere">{agent.description}</p>}
         {canUseActions && <div className="flex flex-wrap gap-2">
           <Button onClick={() => setDialog("chat")}>{t("agentStartChat")}</Button>
           <Button variant="ghost" onClick={() => setDialog("assign")}>{t("agentAssignIssue")}</Button>
@@ -86,19 +90,19 @@ function AgentDetail({ agent, runtimes }: { agent: Agent; runtimes?: readonly Ru
       <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,17rem)]">
         <div className="grid min-w-0 gap-6">
           <AgentRecentRuns agentId={agent.id} />
-          <section className="grid gap-3 rounded-panel border border-divider bg-surface p-4">
+          <section className="grid gap-3 rounded-panel border border-divider bg-surface p-4 shadow-(--shadow-card)">
             <h2 className="text-heading font-semibold">{t("agentInstructions")}</h2>
             <p className="max-w-prose whitespace-pre-wrap wrap-anywhere">{agent.instructions || t("agentNone")}</p>
           </section>
           <AgentSkillsPanel agentId={agent.id} canManage={canManage} />
           <AgentMCPPanel agentId={agent.id} canManage={canManage} />
         </div>
-        <section className="grid gap-4 rounded-panel border border-divider bg-surface p-4">
+        <section className="grid gap-4 rounded-panel border border-divider bg-surface p-4 shadow-(--shadow-card)">
           <h2 className="text-heading font-semibold">{t("agentExecutionConfig")}</h2>
           <dl className="grid gap-3">
             <Detail label={t("agentRuntime")}>
               <span className="flex items-start gap-2">
-                {runtime && <span aria-hidden="true" className={`mt-2 size-2 shrink-0 rounded-full ${runtime.online ? "bg-online" : "bg-muted"}`} />}
+                {runtime && <StatusDot tone={runtime.online ? "online" : "offline"} className="mt-2" />}
                 <AgentRuntime runtimeId={agent.runtimeId} runtimes={runtimes} />
               </span>
             </Detail>
@@ -112,7 +116,7 @@ function AgentDetail({ agent, runtimes }: { agent: Agent; runtimes?: readonly Ru
             </Detail>
             <Detail label={format(t("agentEnvCount"), { count: agent.envVarKeys.length })}>
               {agent.envVarKeys.length ? <ul className="flex flex-wrap gap-2">
-                {agent.envVarKeys.map(key => <li key={key}><Badge><code>{key}</code></Badge></li>)}
+                {agent.envVarKeys.map(key => <li key={key}><Badge tone="neutral"><code>{key}</code></Badge></li>)}
               </ul> : t("agentNone")}
             </Detail>
           </dl>

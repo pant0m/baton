@@ -1,7 +1,9 @@
 "use client";
 
 import { paths, skillsQueryOptions, type SkillSummary } from "@baton/core";
-import { Badge, Button } from "@baton/ui";
+import {
+  BadgeRibbonIcon, Badge, Button, EmptyState, Input, SearchIcon, SegmentedControl, type BadgeTone,
+} from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { canManageAgents } from "../agents/agent-display";
@@ -14,37 +16,89 @@ import { LoadFeedback } from "../settings/settings-controls";
 import { SkillForm } from "./skill-form";
 import { SkillImportDialog } from "./skill-import-dialog";
 
-const sources: Partial<Record<string, Parameters<typeof t>[0]>> = {
+const sources = {
   manual: "skillSourceManual",
   upload: "skillSourceUpload",
   github: "skillSourceGitHub",
   runtime: "skillSourceRuntime",
   unknown: "skillSourceUnknown",
-} as const;
+} as const satisfies Record<string, Parameters<typeof t>[0]>;
+
+type SourceKind = keyof typeof sources;
+
+const sourceTones = {
+  manual: "neutral", upload: "neutral", github: "info", runtime: "success", unknown: "neutral",
+} as const satisfies Record<SourceKind, BadgeTone>;
+
+const sourceOrder = Object.keys(sources) as SourceKind[];
+
+function sourceKindOf(kind: string): SourceKind {
+  return sourceOrder.find(item => item === kind) ?? "unknown";
+}
 
 export function SkillSource({ kind }: { kind: SkillSummary["sourceKind"] }) {
-  return <Badge>{t(sources[kind] ?? "skillSourceUnknown")}</Badge>;
+  const source = sourceKindOf(kind);
+  return <Badge tone={sourceTones[source]}>{t(sources[source])}</Badge>;
+}
+
+export function filterSkills(skills: readonly SkillSummary[], search: string, source: SourceKind | "all") {
+  const needle = search.trim().toLocaleLowerCase();
+  return skills.filter(skill => (source === "all" || sourceKindOf(skill.sourceKind) === source) &&
+    (!needle || skill.name.toLocaleLowerCase().includes(needle) || skill.description.toLocaleLowerCase().includes(needle)));
 }
 
 export function SkillsPage() {
   const workspace = useWorkspace();
   const skills = useQuery(skillsQueryOptions(useApi(), workspace.id));
   const [dialog, setDialog] = useState<"create" | "import">();
+  const [search, setSearch] = useState("");
+  const [source, setSource] = useState<SourceKind | "all">("all");
   const canManage = canManageAgents(workspace.role);
+  const all = skills.data?.skills;
+  const presentSources = sourceOrder.filter(kind => all?.some(skill => sourceKindOf(skill.sourceKind) === kind));
+  const activeSource = source !== "all" && presentSources.includes(source) ? source : "all";
+  const visible = all && filterSkills(all, search, activeSource);
+  const actions = canManage && <div className="flex flex-wrap gap-2">
+    <Button variant="ghost" onClick={() => setDialog("import")}>{t("skillImport")}</Button>
+    <Button onClick={() => setDialog("create")}>{t("skillCreate")}</Button>
+  </div>;
+
   return (
     <section className="mx-auto grid max-w-5xl gap-6">
       <header className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-title font-semibold tracking-tight">{t("skills")}</h1>
-        {canManage && <div className="flex flex-wrap gap-2">
-          <Button variant="ghost" onClick={() => setDialog("import")}>{t("skillImport")}</Button>
-          <Button onClick={() => setDialog("create")}>{t("skillCreate")}</Button>
-        </div>}
+        {all?.length !== 0 && actions}
       </header>
       <LoadFeedback queries={[skills]} />
-      {skills.data && (skills.data.skills.length ? (
-        <ul className="divide-y divide-divider rounded-panel border border-divider bg-surface">
-          {skills.data.skills.map(skill => (
-            <li key={skill.id} className="flex flex-wrap items-start justify-between gap-x-6 gap-y-2 p-4">
+      {all?.length === 0 && (
+        <EmptyState icon={<BadgeRibbonIcon />} title={t("skillsEmptyTitle")} description={t("skillsEmpty")}
+          action={actions || undefined} />
+      )}
+      {!!all?.length && (
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="relative min-w-48 flex-1 sm:max-w-xs">
+            <span className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-muted">
+              <SearchIcon />
+            </span>
+            <Input type="search" aria-label={t("skillSearchLabel")} placeholder={t("skillSearchPlaceholder")}
+              value={search} onChange={event => setSearch(event.target.value)} className="h-9 pl-8 text-caption" />
+          </div>
+          {presentSources.length > 1 && (
+            <SegmentedControl label={t("skillSourceFilter")} size="sm" value={activeSource} onChange={setSource}
+              options={[
+                { value: "all", label: t("skillSourceAll"), count: all.length },
+                ...presentSources.map(kind => ({
+                  value: kind, label: t(sources[kind]), count: all.filter(skill => sourceKindOf(skill.sourceKind) === kind).length,
+                })),
+              ]} />
+          )}
+        </div>
+      )}
+      {!!all?.length && visible?.length === 0 && <p className="text-muted">{t("skillSearchEmpty")}</p>}
+      {!!visible?.length && (
+        <ul aria-label={t("skills")} className="divide-y divide-divider overflow-hidden rounded-panel border border-divider bg-surface shadow-(--shadow-card)">
+          {visible.map(skill => (
+            <li key={skill.id} className="flex flex-wrap items-start justify-between gap-x-6 gap-y-2 p-4 transition-colors hover:bg-surface-subtle/50">
               <div className="min-w-0">
                 <NavigationLink className="font-medium wrap-anywhere" href={paths.skill(workspace.slug, skill.id)}>
                   {skill.name}
@@ -60,9 +114,9 @@ export function SkillsPage() {
             </li>
           ))}
         </ul>
-      ) : <p className="text-muted">{t("skillsEmpty")}</p>)}
+      )}
       {canManage && dialog === "create" && <SkillForm onClose={() => setDialog(undefined)} />}
-      {canManage && dialog === "import" && <SkillImportDialog skills={skills.data?.skills ?? []} onClose={() => setDialog(undefined)} />}
+      {canManage && dialog === "import" && <SkillImportDialog skills={all ?? []} onClose={() => setDialog(undefined)} />}
     </section>
   );
 }

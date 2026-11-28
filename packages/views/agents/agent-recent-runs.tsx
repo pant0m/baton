@@ -27,7 +27,7 @@ export function AgentRecentRuns({ agentId }: { agentId: string }) {
     </div>
     <LoadFeedback queries={[recent, running, claimed]} />
     {runs && (runs.length ? (
-      <ul className="divide-y divide-divider rounded-panel border border-divider bg-surface px-4">
+      <ul className="divide-y divide-divider rounded-panel border border-divider bg-surface px-4 shadow-(--shadow-card)">
         {runs.map(run => <li key={run.id} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 py-3">
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
             <RunStatusBadge status={run.status} />

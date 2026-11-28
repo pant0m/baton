@@ -23,7 +23,7 @@ export function AgentSkillsPanel({ agentId, canManage }: { agentId: string; canM
   const error = bind.error ?? unbind.error;
 
   return (
-    <section className="grid gap-3 rounded-panel border border-divider bg-surface p-4">
+    <section className="grid gap-3 rounded-panel border border-divider bg-surface p-4 shadow-(--shadow-card)">
       <h2 className="text-heading font-semibold">{t("skills")}</h2>
       <LoadFeedback queries={canManage ? [bindings, catalogue] : [bindings]} />
       {error && <Callout tone="warning" role="alert">{errorMessage(error)}</Callout>}

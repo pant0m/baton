@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { expect, test } from "vitest";
 import { format, t } from "../i18n";
 import { failure, mountSettings } from "../settings/settings-test-support";
@@ -304,4 +304,34 @@ test("changing an imported CRLF skill description preserves a concurrent body ed
   await waitForImportClose();
   expect(writes).toEqual([{ path: detail, method: "PATCH", body: { description: "New description" } }]);
   expect(screen.getByText("Saved elsewhere")).toBeTruthy();
+});
+
+test("the catalogue filters skills by search text and source", async () => {
+  const github = { ...skill, id: "skill-2", name: "deploy", description: "Ship a release", source_kind: "github" };
+  const runtimeCopy = { ...skill, id: "skill-3", name: "triage", description: "Sort incoming bugs", source_kind: "runtime" };
+  mountSettings(<SkillsPage />, () => Response.json({ skills: [skill, github, runtimeCopy] }), "member");
+  const list = await screen.findByRole("list", { name: t("skills") });
+  const names = () => within(list).getAllByRole("link").map(link => link.textContent);
+  expect(names()).toEqual(["review", "deploy", "triage"]);
+
+  const filter = within(screen.getByRole("group", { name: t("skillSourceFilter") }));
+  expect(filter.getAllByRole("button").map(option => option.textContent)).toEqual([
+    `${t("skillSourceAll")}3`, `${t("skillSourceManual")}1`, `${t("skillSourceGitHub")}1`, `${t("skillSourceRuntime")}1`,
+  ]);
+  fireEvent.click(filter.getByRole("button", { name: new RegExp(t("skillSourceGitHub"), "u") }));
+  expect(names()).toEqual(["deploy"]);
+  fireEvent.click(filter.getByRole("button", { name: new RegExp(t("skillSourceAll"), "u") }));
+
+  fireEvent.change(screen.getByRole("searchbox", { name: t("skillSearchLabel") }), { target: { value: "BUGS" } });
+  expect(names()).toEqual(["triage"]);
+  fireEvent.change(screen.getByRole("searchbox", { name: t("skillSearchLabel") }), { target: { value: "nothing" } });
+  expect(screen.getByText(t("skillSearchEmpty"))).toBeTruthy();
+  expect(screen.queryByRole("list", { name: t("skills") })).toBeNull();
+});
+
+test("a single-source catalogue offers search without a source filter", async () => {
+  mountSettings(<SkillsPage />, () => Response.json({ skills: [skill] }), "member");
+  await screen.findByRole("link", { name: skill.name });
+  expect(screen.getByRole("searchbox", { name: t("skillSearchLabel") })).toBeTruthy();
+  expect(screen.queryByRole("group", { name: t("skillSourceFilter") })).toBeNull();
 });

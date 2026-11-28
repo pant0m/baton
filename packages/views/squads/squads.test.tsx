@@ -167,6 +167,14 @@ test("SquadsPage lists active squads, toggles archived squads, and creates a squ
   }]);
 });
 
+test("an empty squad list offers exactly one create action, inside the empty state", async () => {
+  mountSquads(<SquadsPage />, (path, method) => path === "/api/squads" && method === "GET" ? Response.json({ squads: [] }) : undefined);
+  expect(await screen.findByText(tSquads("squadActiveEmpty"))).toBeTruthy();
+  expect(screen.getAllByRole("button", { name: tSquads("squadCreate") })).toHaveLength(1);
+  click(tSquads("squadCreate"));
+  expect(screen.getByRole("dialog", { name: tSquads("squadCreate") })).toBeTruthy();
+});
+
 test("SquadDetailPage edits fields, switches mode, protects current leader until changed, and saves", async () => {
   let stored = activeSquad;
   const { writes } = mountSquads(<SquadDetailPage id={activeSquad.id} />, (path, method, body) => {

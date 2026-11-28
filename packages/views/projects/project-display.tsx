@@ -1,4 +1,5 @@
 import type { Member, Project, ProjectListItem } from "@baton/core";
+import type { BadgeTone } from "@baton/ui";
 import { format, t } from "../i18n";
 
 type Translation = Parameters<typeof t>[0];
@@ -12,6 +13,10 @@ export const projectPriorities = {
   none: "projectPriorityNone", urgent: "projectPriorityUrgent", high: "projectPriorityHigh", medium: "projectPriorityMedium",
   low: "projectPriorityLow",
 } as const satisfies Record<Exclude<Project["priority"], "unknown">, Translation>;
+
+export const projectStatusTones = {
+  planned: "neutral", in_progress: "info", paused: "warning", completed: "success", cancelled: "neutral", unknown: "neutral",
+} as const satisfies Record<Project["status"], BadgeTone>;
 
 export function projectStatusLabel(status: Project["status"]) {
   return t(status === "unknown" ? "projectUnknownStatus" : projectStatuses[status]);

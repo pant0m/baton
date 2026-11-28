@@ -1,6 +1,6 @@
 "use client";
 
-import { Button, Checkbox } from "@baton/ui";
+import { Badge, Button, Checkbox, EmptyState, TerminalIcon } from "@baton/ui";
 import { useState } from "react";
 import { format, t } from "../i18n";
 import { LoadFeedback } from "../settings/settings-controls";
@@ -15,12 +15,13 @@ export function RuntimesPage() {
   const [connectFrom, setConnectFrom] = useState<ReadonlySet<string>>();
   const offlineCount = runtimes?.filter(runtime => !runtime.online).length ?? 0;
   const visible = showOffline ? runtimes : runtimes?.filter(runtime => runtime.online);
+  const connectButton = runtimes && <Button onClick={() => setConnectFrom(onlineRuntimeIds(runtimes))}>{t("runtimeConnect")}</Button>;
 
   return (
     <section className="mx-auto grid max-w-5xl gap-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-title font-semibold tracking-tight">{t("runtimes")}</h1>
-        {runtimes && <Button onClick={() => setConnectFrom(onlineRuntimeIds(runtimes))}>{t("runtimeConnect")}</Button>}
+        {visible?.length !== 0 && connectButton}
       </div>
       <LoadFeedback queries={[query]} />
       {offlineCount > 0 && (
@@ -33,15 +34,13 @@ export function RuntimesPage() {
         </div>
       )}
       {visible?.length === 0 && (
-        <div className="grid justify-items-start gap-2 rounded-panel border border-divider bg-surface p-6">
-          <h2 className="text-heading font-medium">{t(runtimes?.length ? "runtimesNoneOnline" : "runtimesEmpty")}</h2>
-          <p className="text-muted">{t("runtimesConnectHint")}</p>
-        </div>
+        <EmptyState icon={<TerminalIcon />} title={t(runtimes?.length ? "runtimesNoneOnline" : "runtimesEmpty")}
+          description={t("runtimesConnectHint")} action={connectButton} />
       )}
       {!!visible?.length && (
-        <div className="overflow-x-auto rounded-panel border border-divider bg-surface">
+        <div className="overflow-x-auto rounded-panel border border-divider bg-surface shadow-(--shadow-card)">
           <table className="w-full text-left">
-            <thead className="border-b border-divider text-caption text-muted">
+            <thead className="border-b border-divider bg-surface-subtle/60 text-caption text-muted">
               <tr>
                 {(["runtimeMachine", "runtimeCli", "agentConcurrency", "runtimeStatus", "runtimeHeartbeat"] as const).map(key => (
                   <th key={key} scope="col" className="px-4 py-3 font-medium whitespace-nowrap">{t(key)}</th>
@@ -50,10 +49,13 @@ export function RuntimesPage() {
             </thead>
             <tbody className="divide-y divide-divider">
               {visible.map(runtime => (
-                <tr key={runtime.id}>
+                <tr key={runtime.id} className="transition-colors hover:bg-surface-subtle/50">
                   <th scope="row" className="px-4 py-3 font-medium">
                     <span className="block wrap-anywhere">{runtime.machineName}</span>
                     <code className="block text-caption font-normal text-muted wrap-anywhere">{runtime.machineId}</code>
+                    {runtime.capabilities.localWorktree && (
+                      <Badge tone="info" className="mt-1.5">{t("runtimeWorktreeCapable")}</Badge>
+                    )}
                   </th>
                   <td className="px-4 py-3 whitespace-nowrap">{runtime.cliKind} {runtime.cliVersion}</td>
                   <td className="px-4 py-3 tabular-nums">{runtime.maxConcurrency}</td>

@@ -36,7 +36,7 @@ function SharedMCPAssignments({ agentId, canManage }: { agentId: string; canMana
   const error = bind.error ?? unbind.error;
 
   return (
-    <section className="grid gap-3 rounded-panel border border-divider bg-surface p-4">
+    <section className="grid gap-3 rounded-panel border border-divider bg-surface p-4 shadow-(--shadow-card)">
       <h2 className="text-heading font-semibold">{t("agentSharedMCP")}</h2>
       <LoadFeedback queries={canManage ? [assignments, shared] : [assignments]} />
       {error && <Callout tone="warning" role="alert">{errorMessage(error)}</Callout>}
@@ -74,7 +74,7 @@ function PrivateMCPServers({ agentId, canManage }: { agentId: string; canManage:
   const close = () => setDialog(undefined);
 
   return (
-    <section className="grid gap-3 rounded-panel border border-divider bg-surface p-4">
+    <section className="grid gap-3 rounded-panel border border-divider bg-surface p-4 shadow-(--shadow-card)">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-heading font-semibold">{t("agentPrivateMCP")}</h2>
         {canManage && <Button variant="ghost" onClick={() => setDialog({ kind: "create" })}>{t("agentPrivateMCPCreate")}</Button>}

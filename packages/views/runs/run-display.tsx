@@ -1,5 +1,5 @@
 import { paths, useCancelRunMutation, type Run, type RunStatus } from "@baton/core";
-import { Badge, Button, Callout } from "@baton/ui";
+import { Badge, Button, Callout, StatusDot, type BadgeTone } from "@baton/ui";
 import { useEffect, useState } from "react";
 import { errorMessage } from "../error-message";
 import { format, t } from "../i18n";
@@ -17,8 +17,19 @@ export function isActiveRun(status: RunStatus) {
   return status === "queued" || status === "claimed" || status === "running";
 }
 
+export const runStatusTones = {
+  queued: "neutral", claimed: "info", running: "info", completed: "success",
+  failed: "danger", cancelled: "warning", unknown: "neutral",
+} as const satisfies Record<RunStatus, BadgeTone>;
+
 export function RunStatusBadge({ status }: { status: RunStatus }) {
-  return <Badge>{t(statusLabels[status])}</Badge>;
+  const busy = status === "running" || status === "claimed";
+  return (
+    <Badge tone={runStatusTones[status]}>
+      {busy && <StatusDot tone="busy" pulse />}
+      {t(statusLabels[status])}
+    </Badge>
+  );
 }
 
 export function runTriggerLabel(kind: string) {

@@ -75,6 +75,16 @@ test("project list uses API order and displays a former-member lead", async () =
   expect(screen.getByText(t("workflowFormerMember"))).toBeTruthy();
 });
 
+test("an empty project list shows one create action inside the empty state", async () => {
+  mountProject(<ProjectsPage />, path => path === projectsPath ? Response.json({ projects: [] }) : undefined);
+  expect(await screen.findByText(t("projectEmptyTitle"))).toBeTruthy();
+  expect(screen.getByText(t("projectEmpty"))).toBeTruthy();
+  await waitFor(() => expect(screen.getByRole("button", { name: t("projectCreate") })).toHaveProperty("disabled", false));
+  expect(screen.queryByRole("table")).toBeNull();
+  click(t("projectCreate"));
+  expect(screen.getByRole("dialog", { name: t("projectCreate") })).toBeTruthy();
+});
+
 test("a member save sends only changed fields and preserves unknown status and priority", async () => {
   let current: Omit<typeof project, "target_date"> & { target_date: string | null } = {
     ...project, status: "incoming", priority: "new-priority",

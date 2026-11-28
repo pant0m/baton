@@ -47,12 +47,15 @@ export function SquadsPage() {
   const archivedCount = allSquads?.filter(squad => Boolean(squad.archivedAt)).length;
   const byArchive = allSquads?.filter(squad => Boolean(squad.archivedAt) === archived);
   const squads = byArchive?.filter(squad => modeFilter === "all" || squad.mode === modeFilter);
+  // The empty state carries the create action itself, so the header must not render a second one.
+  const emptyStateCreates = canManage && squads?.length === 0 && !archived && modeFilter === "all";
+  const createButton = <Button onClick={() => setCreating(true)}>{tSquads("squadCreate")}</Button>;
 
   return (
     <section className="mx-auto grid max-w-5xl gap-6">
       <WorkforceHeader
         activeTab="squads"
-        actions={canManage && <Button onClick={() => setCreating(true)}>{tSquads("squadCreate")}</Button>}
+        actions={canManage && !emptyStateCreates && createButton}
       />
 
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -86,9 +89,7 @@ export function SquadsPage() {
           title={modeFilter !== "all"
             ? tSquads("squadFilteredEmpty")
             : tSquads(archived ? "squadArchivedEmpty" : "squadActiveEmpty")}
-          action={!archived && modeFilter === "all" && canManage
-            ? <Button onClick={() => setCreating(true)}>{tSquads("squadCreate")}</Button>
-            : undefined}
+          action={emptyStateCreates ? createButton : undefined}
         />
       )}
 
