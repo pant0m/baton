@@ -231,7 +231,8 @@ func issueCreateCommand(deps Deps) *cobra.Command {
 }
 
 func issueStatusCommand(deps Deps) *cobra.Command {
-	return &cobra.Command{
+	var summary, comment string
+	cmd := &cobra.Command{
 		Use:   "status <id|identifier> <status_key>",
 		Short: "Change an issue's status",
 		Args:  cobra.ExactArgs(2),
@@ -242,6 +243,12 @@ func issueStatusCommand(deps Deps) *cobra.Command {
 			}
 			path := issuePath(args[0])
 			input := map[string]string{"status_key": args[1]}
+			if summary != "" {
+				input["review_summary"] = summary
+			}
+			if comment != "" {
+				input["review_comment_id"] = comment
+			}
 			if client.runAuthenticated() {
 				return requestIssue(cmd, client, http.MethodPost, path+"/move", input, false)
 			}
@@ -266,6 +273,9 @@ func issueStatusCommand(deps Deps) *cobra.Command {
 			return nil
 		},
 	}
+	cmd.Flags().StringVar(&summary, "review-summary", "", "Delivery summary for a human review")
+	cmd.Flags().StringVar(&comment, "review-comment", "", "Delivery comment UUID for a human review")
+	return cmd
 }
 
 func issueAssignCommand(deps Deps) *cobra.Command {

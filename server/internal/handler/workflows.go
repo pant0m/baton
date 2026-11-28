@@ -21,11 +21,12 @@ type workflowHandler struct {
 }
 
 type workflowStepFields struct {
-	StatusKey     string          `json:"status_key"`
-	Handler       workflowHandler `json:"handler"`
-	Instructions  string          `json:"instructions"`
-	NextStatusKey *string         `json:"next_status_key"`
-	BackStatusKey *string         `json:"back_status_key"`
+	RequiresReview bool            `json:"requires_review,omitempty"`
+	StatusKey      string          `json:"status_key"`
+	Handler        workflowHandler `json:"handler"`
+	Instructions   string          `json:"instructions"`
+	NextStatusKey  *string         `json:"next_status_key"`
+	BackStatusKey  *string         `json:"back_status_key"`
 }
 
 type workflowStepResponse struct {
@@ -54,7 +55,8 @@ func toWorkflowResponse(workflow service.Workflow) workflowResponse {
 	for _, step := range workflow.Steps {
 		out.Steps = append(out.Steps, workflowStepResponse{
 			workflowStepFields: workflowStepFields{
-				StatusKey: step.StatusKey, Handler: workflowHandler(step.Handler), Instructions: step.Instructions,
+				RequiresReview: step.RequiresReview,
+				StatusKey:      step.StatusKey, Handler: workflowHandler(step.Handler), Instructions: step.Instructions,
 				NextStatusKey: step.NextStatusKey, BackStatusKey: step.BackStatusKey,
 			},
 			Position: step.Position, EffectiveNextStatusKey: step.EffectiveNextStatusKey,
@@ -96,8 +98,9 @@ func (h *Handler) readWorkflowInput(w http.ResponseWriter, r *http.Request) (ser
 
 func readWorkflowStep(w http.ResponseWriter, index int, raw json.RawMessage) (service.Step, bool) {
 	var step struct {
-		StatusKey string `json:"status_key"`
-		Handler   *struct {
+		RequiresReview bool   `json:"requires_review"`
+		StatusKey      string `json:"status_key"`
+		Handler        *struct {
 			Type string  `json:"type"`
 			ID   *string `json:"id"`
 		} `json:"handler"`
@@ -131,7 +134,8 @@ func readWorkflowStep(w http.ResponseWriter, index int, raw json.RawMessage) (se
 		}
 	}
 	return service.Step{
-		StatusKey: step.StatusKey, Handler: handler, Instructions: step.Instructions,
+		RequiresReview: step.RequiresReview,
+		StatusKey:      step.StatusKey, Handler: handler, Instructions: step.Instructions,
 		NextStatusKey: step.NextStatusKey, BackStatusKey: step.BackStatusKey,
 	}, true
 }

@@ -39,17 +39,19 @@ type runSummaryResponse struct {
 
 type runResponse struct {
 	runSummaryResponse
-	TriggeredByType string     `json:"triggered_by_type"`
-	TriggeredByID   uuid.UUID  `json:"triggered_by_id"`
-	RetryOfRunID    *uuid.UUID `json:"retry_of_run_id"`
-	FailureKind     string     `json:"failure_kind"`
-	FailureMessage  string     `json:"failure_message"`
-	BranchName      string     `json:"branch_name"`
-	LeftoverRef     string     `json:"leftover_ref"`
-	ClaimedAt       *time.Time `json:"claimed_at"`
-	StartedAt       *time.Time `json:"started_at"`
-	FinishedAt      *time.Time `json:"finished_at"`
-	LastHeartbeatAt *time.Time `json:"last_heartbeat_at"`
+	TriggeredByType         string     `json:"triggered_by_type"`
+	TriggeredByID           uuid.UUID  `json:"triggered_by_id"`
+	RetryOfRunID            *uuid.UUID `json:"retry_of_run_id"`
+	FailureKind             string     `json:"failure_kind"`
+	FailureMessage          string     `json:"failure_message"`
+	BranchName              string     `json:"branch_name"`
+	LeftoverRef             string     `json:"leftover_ref"`
+	ClaimedAt               *time.Time `json:"claimed_at"`
+	StartedAt               *time.Time `json:"started_at"`
+	FinishedAt              *time.Time `json:"finished_at"`
+	LastHeartbeatAt         *time.Time `json:"last_heartbeat_at"`
+	FirstDeliveryAt         *time.Time `json:"first_delivery_at"`
+	DeliveryTrackingEnabled bool       `json:"delivery_tracking_enabled"`
 }
 
 func toRunSummaryResponse(row db.Run) runSummaryResponse {
@@ -72,7 +74,9 @@ func toRunResponse(row db.Run) runResponse {
 		FailureKind: row.FailureKind, FailureMessage: service.PublicRunFailureMessage(row.Status, row.FailureKind, row.FailureMessage),
 		BranchName: row.BranchName, LeftoverRef: row.LeftoverRef,
 		ClaimedAt: tokenTimestamp(row.ClaimedAt), StartedAt: tokenTimestamp(row.StartedAt), FinishedAt: tokenTimestamp(row.FinishedAt),
-		LastHeartbeatAt: tokenTimestamp(row.LastHeartbeatAt),
+		LastHeartbeatAt:         tokenTimestamp(row.LastHeartbeatAt),
+		FirstDeliveryAt:         tokenTimestamp(row.FirstDeliveryAt),
+		DeliveryTrackingEnabled: row.DeliveryTrackingEnabled,
 	}
 }
 

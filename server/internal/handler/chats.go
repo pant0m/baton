@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -41,11 +42,70 @@ func (h *Handler) chatRoutes(scoped chi.Router) {
 	scoped.Patch("/api/chats/{id}", h.updateChat)
 	scoped.Delete("/api/chats/{id}", h.deleteChat)
 	scoped.Post("/api/chats/{id}/messages", h.sendChatMessage)
+	scoped.Post("/api/chats/{id}/messages/{message}/issue", h.createIssueFromMessage)
+	scoped.Get("/api/chats/{id}/messages/{message}/issue", h.getChatIssueReceipt)
 	scoped.Get("/api/chats/{id}/runs/{run_id}/events", h.listChatRunEvents)
 	scoped.Post("/api/chats/{id}/runs/{run_id}/stop", h.stopChatRun)
 	scoped.Post("/api/chats/{id}/draft-recovery/ack", h.ackChatDraftRecovery)
 	scoped.Post("/api/chats/{id}/archive", h.setChatArchived(h.chats.Archive))
 	scoped.Post("/api/chats/{id}/restore", h.setChatArchived(h.chats.Restore))
+}
+
+func (h *Handler) getChatIssueReceipt(w http.ResponseWriter, r *http.Request) {
+	chatID, ok := readResourceID(w, r, "id")
+	if !ok {
+		return
+	}
+	messageID, ok := readResourceID(w, r, "message")
+	if !ok {
+		return
+	}
+	ws, owner := chatScope(r)
+	receipt, err := h.chats.IssueReceipt(r.Context(), ws, owner, chatID, messageID)
+	if err != nil {
+		h.collaborationError(w, "get chat issue receipt", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, receipt)
+}
+
+func (h *Handler) createIssueFromMessage(w http.ResponseWriter, r *http.Request) {
+	chatID, ok := readResourceID(w, r, "id")
+	if !ok {
+		return
+	}
+	messageID, ok := readResourceID(w, r, "message")
+	if !ok {
+		return
+	}
+	in, ok := h.readIssueInput(w, r)
+	if !ok {
+		return
+	}
+	ws, owner := chatScope(r)
+	in.ChatSource = &service.ChatIssueSource{ChatID: chatID, MessageID: messageID}
+	if raw := r.URL.Query().Get("replace_deleted_issue_id"); raw != "" {
+		previous, err := uuid.Parse(raw)
+		if err != nil || previous == uuid.Nil {
+			writeValidationError(w, "replace_deleted_issue_id", "expected a deleted issue UUID")
+			return
+		}
+		in.ChatSource.ReplaceDeletedIssueID = &previous
+	}
+	issue, err := h.issues.Create(r.Context(), ws, service.Actor{Type: "member", ID: owner}, in)
+	if errors.Is(err, service.ErrChatIssueDeleted) {
+		writeError(w, http.StatusGone, "chat_issue_deleted", err.Error())
+		return
+	}
+	if errors.Is(err, service.ErrChatNotFound) {
+		h.collaborationError(w, "publish chat issue", err)
+		return
+	}
+	if err != nil {
+		h.writeIssueError(w, "publish chat issue", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, toIssueDetailResponse(issue))
 }
 
 func chatScope(r *http.Request) (workspaceID, userID uuid.UUID) {

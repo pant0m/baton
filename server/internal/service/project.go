@@ -210,6 +210,15 @@ func (s *ProjectService) Delete(ctx context.Context, wsID, id, actor uuid.UUID, 
 		if (row.CreatorType != "member" || row.CreatorID != actor) && role != "owner" && role != "admin" {
 			return ErrProjectDeleteForbidden
 		}
+		if row.WorkflowID.Valid {
+			steps, err := ApplicableIssueSteps(ctx, q, wsID, issueUUID(id))
+			if err != nil {
+				return err
+			}
+			if err := applyReviewMigration(ctx, q, wsID, []uuid.UUID{id}, steps, nil, row.WorkflowID.Bytes, uuid.Nil, nil, s.now()); err != nil {
+				return err
+			}
+		}
 		for _, hook := range s.onProjectDeleted {
 			if err := hook(ctx, tx, wsID, id); err != nil {
 				return fmt.Errorf("run project delete hook: %w", err)

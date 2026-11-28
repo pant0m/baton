@@ -17,6 +17,8 @@ var ErrStaleNeighbours = errors.New("neighbours no longer identify a slot in the
 type IssueMoveInput struct {
 	StatusKey         string
 	BeforeID, AfterID *uuid.UUID
+	Delivery          ReviewDelivery
+	decision          *ReviewDecision
 }
 
 type IssueMoveResult struct {
@@ -54,6 +56,29 @@ func (s *IssueService) Move(ctx context.Context, wsID uuid.UUID, ref string, in 
 		}
 		if run && row.ID != principal.IssueID {
 			return ErrRunForbidden
+		}
+		if in.decision != nil {
+			r, err := q.GetIssueReview(ctx, db.GetIssueReviewParams{WorkspaceID: wsID, IssueID: row.ID, ID: in.decision.ID})
+			if err != nil {
+				return issueLookupError("read review round", err)
+			}
+			if actor.Type != "member" || in.decision.State != "cancelled" && actor.ID != r.ReviewerID {
+				return ErrReviewForbidden
+			}
+			if r.State != "pending" {
+				history, err := q.ListIssueReviews(ctx, db.ListIssueReviewsParams{WorkspaceID: wsID, IssueID: row.ID})
+				if err != nil {
+					return err
+				}
+				if len(history) == 0 || history[0].ID != r.ID || r.InvalidatedAt.Valid {
+					return ErrReviewConflict
+				}
+				if r.State != in.decision.State || r.DecisionBy != issueUUID(actor.ID) {
+					return ErrReviewConflict
+				}
+				result.Issue, err = readIssueDetailWithAttachments(ctx, q, workspace.IssuePrefix, row)
+				return err
+			}
 		}
 		target, step, _, statusErr := s.issueUpdateStatus(ctx, tx, q, row, IssueInput{StatusKey: &in.StatusKey})
 		if run && in.StatusKey != row.StatusKey && (statusErr == nil || errors.Is(statusErr, ErrStatusNotInWorkflow)) {
@@ -122,7 +147,17 @@ func (s *IssueService) Move(ctx context.Context, wsID uuid.UUID, ref string, in 
 			moved = true
 			statusChanged = target != row.StatusKey
 			row.StatusKey = target
-			trigger, err := resolveIssueRunTrigger(ctx, q, actor, &previous, &row, step, false, statusChanged, s.now)
+			var fallback *Actor
+			if statusChanged {
+				fallback, err = s.transitionReview(ctx, q, actor, previous, row, in.Delivery, in.decision)
+				if err != nil {
+					return err
+				}
+				if fallback != nil {
+					setIssueAssignee(&row, fallback)
+				}
+			}
+			trigger, err := resolveIssueRunTrigger(ctx, q, actor, &previous, &row, step, fallback != nil, statusChanged, s.now)
 			if err != nil {
 				return err
 			}

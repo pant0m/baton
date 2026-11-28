@@ -115,6 +115,8 @@ export function RunDetailPage({ slug, id }: { slug: string; id: string }) {
             <UsageTotals usage={usage.data?.usage ?? []} />
           </dl>
           <dl className="flex flex-wrap gap-x-8 gap-y-3 text-caption">
+            {run.issueId && <div className="grid gap-1"><dt className="text-muted">{t("runDeliveryLabel")}</dt>
+              <dd>{t(run.firstDeliveryAt ? "runDeliveryRecorded" : run.deliveryTrackingEnabled ? "runDeliveryPending" : "runDeliveryUnknown")}</dd></div>}
             <div className="grid gap-1">
               <dt className="text-muted">{t("runAgent")}</dt>
               <dd className="flex min-w-0 items-center gap-1.5 wrap-anywhere">

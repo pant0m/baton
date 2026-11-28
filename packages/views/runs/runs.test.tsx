@@ -464,6 +464,16 @@ function mountReceiptRun(detail: Record<string, unknown>) {
 }
 
 const receiptRegion = () => screen.findByRole("region", { name: tCollab("runContext") });
+
+test.each([
+  [{}, "runDeliveryUnknown"],
+  [{ delivery_tracking_enabled: false, first_delivery_at: null }, "runDeliveryUnknown"],
+  [{ delivery_tracking_enabled: true, first_delivery_at: null }, "runDeliveryPending"],
+  [{ delivery_tracking_enabled: false, first_delivery_at: time }, "runDeliveryRecorded"],
+] as const)("run detail distinguishes missing historical tracking from an actual delivery record (%j)", async (detail, label) => {
+  mountReceiptRun(detail);
+  expect(await screen.findByText(t(label))).toBeTruthy();
+});
 const group = (card: HTMLElement, name: Parameters<typeof tCollab>[0]) => within(card).getByRole("region", { name: tCollab(name) });
 const term = (scope: HTMLElement, name: Parameters<typeof tCollab>[0]) => {
   const dt = within(scope).getByText(tCollab(name), { selector: "dt" });

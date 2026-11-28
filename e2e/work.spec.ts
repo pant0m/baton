@@ -3,13 +3,13 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { expect, test, type Locator, type Page } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { format, t } from "../packages/views/i18n";
 import { childEnv } from "./support/child-env";
 import { joinAsMember } from "./support/member";
 import { serverUrl } from "./support/ports";
 import { observeRealtime } from "./support/realtime";
-import { column, comment, createIssue, editDescription, issueLink, moveButton, workspace, write } from "./support/work";
+import { column, comment, createIssue, editDescription, issueLink, moveButton, startDrag, workspace, write } from "./support/work";
 
 test.use({ locale: "en-US" });
 
@@ -92,20 +92,6 @@ test("create a project, add a repository, create issues, and see them on the boa
   ]);
   await expect(page.getByText("https://git.example.test/atlas", { exact: true })).toBeVisible();
 });
-
-async function startDrag(page: Page, identifier: string, target: Locator, verticalFraction: number, offset = 0) {
-  const handle = page.getByRole("button", { name: format(t("issueDrag"), { name: identifier }), exact: true });
-  await handle.scrollIntoViewIfNeeded();
-  const from = await handle.boundingBox();
-  const to = await target.boundingBox();
-  if (!from || !to) throw new Error("Drag endpoints are missing");
-  const x = from.x + from.width / 2;
-  const y = from.y + from.height / 2;
-  await page.mouse.move(x, y);
-  await page.mouse.down();
-  await page.mouse.move(x, y + 8);
-  await page.mouse.move(to.x + to.width / 2, to.y + to.height * verticalFraction + offset, { steps: 10 });
-}
 
 function moveResponse(page: Page, id: string) {
   return page.waitForResponse(response => new URL(response.url()).pathname === `/api/issues/${id}/move` &&

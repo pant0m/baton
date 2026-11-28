@@ -71,6 +71,20 @@ RETURNING *;
 SELECT * FROM chat_messages
 WHERE workspace_id = @workspace_id AND chat_id = @chat_id AND id = @id AND withdrawn_at IS NULL;
 
+-- name: SetChatIssueReceipt :one
+UPDATE chat_messages SET published_issue_id = @issue_id, updated_at = @updated_at
+WHERE workspace_id = @workspace_id AND chat_id = @chat_id AND id = @id AND withdrawn_at IS NULL
+    AND published_issue_id IS NOT DISTINCT FROM sqlc.narg('previous_issue_id')::uuid
+RETURNING *;
+
+-- name: GetOwnedChatIssueReceipt :one
+SELECT m.published_issue_id, (m.published_issue_id IS NOT NULL AND i.id IS NULL)::boolean AS issue_deleted
+FROM chats c JOIN chat_messages m
+    ON m.workspace_id = c.workspace_id AND m.chat_id = c.id
+LEFT JOIN issues i ON i.workspace_id = m.workspace_id AND i.id = m.published_issue_id
+WHERE c.workspace_id = @workspace_id AND c.owner_user_id = @owner_user_id AND c.id = @chat_id
+    AND m.id = @message_id AND m.withdrawn_at IS NULL;
+
 -- name: GetChatMessageByClientOpID :one
 SELECT * FROM chat_messages
 WHERE workspace_id = @workspace_id AND chat_id = @chat_id AND author_id = @author_id AND client_op_id = @client_op_id;

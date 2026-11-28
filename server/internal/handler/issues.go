@@ -43,11 +43,12 @@ type issueResponse struct {
 
 type issueDetailResponse struct {
 	issueResponse
-	Attachments []attachmentResponse `json:"attachments"`
+	AcceptanceCriteria string               `json:"acceptance_criteria,omitempty"`
+	Attachments        []attachmentResponse `json:"attachments"`
 }
 
 func toIssueDetailResponse(row service.Issue) issueDetailResponse {
-	return issueDetailResponse{toIssueResponse(row), toAttachmentResponses(row.Attachments)}
+	return issueDetailResponse{issueResponse: toIssueResponse(row), AcceptanceCriteria: row.AcceptanceCriteria, Attachments: toAttachmentResponses(row.Attachments)}
 }
 
 func toIssueResponse(row service.Issue) issueResponse {
@@ -95,6 +96,20 @@ func (h *Handler) readIssueInput(w http.ResponseWriter, r *http.Request) (servic
 			in.Title, ok = readIssueValue[string](w, field, raw)
 		case "description":
 			in.Description, ok = readIssueValue[string](w, field, raw)
+		case "acceptance_criteria":
+			in.AcceptanceCriteria, ok = readIssueValue[string](w, field, raw)
+		case "review_summary":
+			var value *string
+			value, ok = readIssueValue[string](w, field, raw)
+			if ok {
+				in.ReviewDelivery.Summary = *value
+			}
+		case "review_comment_id":
+			var value *pgtype.UUID
+			value, ok = readIssueUUID(w, field, raw)
+			if ok {
+				in.ReviewDelivery.CommentID = issueUUIDPointer(*value)
+			}
 		case "description_attachment_ids":
 			in.DescriptionAttachmentIDs, ok = readAttachmentIDs(w, field, raw)
 		case "label_ids":
@@ -337,7 +352,7 @@ func (h *Handler) moveIssue(w http.ResponseWriter, r *http.Request) {
 	}) {
 		return
 	}
-	if !allowRunFields(w, r, fields, "status_key") {
+	if !allowRunFields(w, r, fields, "status_key", "review_comment_id") {
 		return
 	}
 	var in service.IssueMoveInput
@@ -359,6 +374,18 @@ func (h *Handler) moveIssue(w http.ResponseWriter, r *http.Request) {
 			} else {
 				in.AfterID = issueUUIDPointer(*id)
 			}
+		case "review_summary":
+			value, ok := readIssueValue[string](w, field, raw)
+			if !ok {
+				return
+			}
+			in.Delivery.Summary = *value
+		case "review_comment_id":
+			value, ok := readIssueUUID(w, field, raw)
+			if !ok {
+				return
+			}
+			in.Delivery.CommentID = issueUUIDPointer(*value)
 		default:
 			writeValidationError(w, field, "unknown move field")
 			return
@@ -430,6 +457,12 @@ func (h *Handler) writeIssueError(w http.ResponseWriter, action string, err erro
 	var validation service.ErrValidation
 	var stale service.ErrStaleRevision
 	switch {
+	case errors.Is(err, service.ErrReviewRequired):
+		writeError(w, http.StatusConflict, "review_required", err.Error())
+	case errors.Is(err, service.ErrReviewConflict):
+		writeError(w, http.StatusConflict, "review_conflict", err.Error())
+	case errors.Is(err, service.ErrReviewForbidden):
+		writeError(w, http.StatusForbidden, "forbidden", err.Error())
 	case errors.As(err, &validation):
 		writeValidationError(w, validation.Field, validation.Message)
 	case errors.Is(err, service.ErrIssueNotFound):

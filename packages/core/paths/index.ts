@@ -10,6 +10,7 @@ export const paths = {
   workspace: (slug: string) => `/${slug}`,
   issues: (slug: string) => `/${slug}/issues`,
   myIssues: (slug: string) => `/${slug}/my-issues`,
+  myReviews: (slug:string) => `/${slug}/reviews`,
   issue: (slug: string, identifier: string) => `/${slug}/issues/${encodeURIComponent(identifier)}`,
   projects: (slug: string) => `/${slug}/projects`,
   project: (slug: string, id: string) => `/${slug}/projects/${encodeURIComponent(id)}`,

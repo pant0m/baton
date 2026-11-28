@@ -53,7 +53,7 @@ func (q *Queries) ClearIssueParents(ctx context.Context, arg ClearIssueParentsPa
 const clearIssueSquadAssignee = `-- name: ClearIssueSquadAssignee :one
 UPDATE issues SET assignee_type = NULL, assignee_id = NULL, updated_at = $1, revision = revision + 1
 WHERE workspace_id = $2 AND id = $3 AND assignee_type = 'squad' AND assignee_id = $4
-RETURNING id, workspace_id, number, title, description, status_key, priority, assignee_type, assignee_id, creator_type, creator_id, project_id, parent_id, start_date, due_date, position, revision, created_at, updated_at
+RETURNING id, workspace_id, number, title, description, status_key, priority, assignee_type, assignee_id, creator_type, creator_id, project_id, parent_id, start_date, due_date, position, revision, created_at, updated_at, acceptance_criteria
 `
 
 type ClearIssueSquadAssigneeParams struct {
@@ -91,6 +91,7 @@ func (q *Queries) ClearIssueSquadAssignee(ctx context.Context, arg ClearIssueSqu
 		&i.Revision,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.AcceptanceCriteria,
 	)
 	return i, err
 }
@@ -191,32 +192,33 @@ func (q *Queries) CountProjectIssueProgress(ctx context.Context, arg CountProjec
 const createIssue = `-- name: CreateIssue :one
 INSERT INTO issues (
     workspace_id, number, title, description, status_key, priority, assignee_type, assignee_id,
-    creator_type, creator_id, project_id, parent_id, start_date, due_date, position, created_at, updated_at
+    creator_type, creator_id, project_id, parent_id, start_date, due_date, position, created_at, updated_at, acceptance_criteria
 )
 VALUES (
     $1, $2, $3, $4, $5, $6, $7, $8,
-    $9, $10, $11, $12, $13, $14, $15, $16, $16
+    $9, $10, $11, $12, $13, $14, $15, $16, $16, $17
 )
-RETURNING id, workspace_id, number, title, description, status_key, priority, assignee_type, assignee_id, creator_type, creator_id, project_id, parent_id, start_date, due_date, position, revision, created_at, updated_at
+RETURNING id, workspace_id, number, title, description, status_key, priority, assignee_type, assignee_id, creator_type, creator_id, project_id, parent_id, start_date, due_date, position, revision, created_at, updated_at, acceptance_criteria
 `
 
 type CreateIssueParams struct {
-	WorkspaceID  uuid.UUID   `json:"workspace_id"`
-	Number       int32       `json:"number"`
-	Title        string      `json:"title"`
-	Description  string      `json:"description"`
-	StatusKey    string      `json:"status_key"`
-	Priority     string      `json:"priority"`
-	AssigneeType pgtype.Text `json:"assignee_type"`
-	AssigneeID   pgtype.UUID `json:"assignee_id"`
-	CreatorType  string      `json:"creator_type"`
-	CreatorID    uuid.UUID   `json:"creator_id"`
-	ProjectID    pgtype.UUID `json:"project_id"`
-	ParentID     pgtype.UUID `json:"parent_id"`
-	StartDate    pgtype.Date `json:"start_date"`
-	DueDate      pgtype.Date `json:"due_date"`
-	Position     float64     `json:"position"`
-	CreatedAt    time.Time   `json:"created_at"`
+	WorkspaceID        uuid.UUID   `json:"workspace_id"`
+	Number             int32       `json:"number"`
+	Title              string      `json:"title"`
+	Description        string      `json:"description"`
+	StatusKey          string      `json:"status_key"`
+	Priority           string      `json:"priority"`
+	AssigneeType       pgtype.Text `json:"assignee_type"`
+	AssigneeID         pgtype.UUID `json:"assignee_id"`
+	CreatorType        string      `json:"creator_type"`
+	CreatorID          uuid.UUID   `json:"creator_id"`
+	ProjectID          pgtype.UUID `json:"project_id"`
+	ParentID           pgtype.UUID `json:"parent_id"`
+	StartDate          pgtype.Date `json:"start_date"`
+	DueDate            pgtype.Date `json:"due_date"`
+	Position           float64     `json:"position"`
+	CreatedAt          time.Time   `json:"created_at"`
+	AcceptanceCriteria string      `json:"acceptance_criteria"`
 }
 
 func (q *Queries) CreateIssue(ctx context.Context, arg CreateIssueParams) (Issue, error) {
@@ -237,6 +239,7 @@ func (q *Queries) CreateIssue(ctx context.Context, arg CreateIssueParams) (Issue
 		arg.DueDate,
 		arg.Position,
 		arg.CreatedAt,
+		arg.AcceptanceCriteria,
 	)
 	var i Issue
 	err := row.Scan(
@@ -259,6 +262,7 @@ func (q *Queries) CreateIssue(ctx context.Context, arg CreateIssueParams) (Issue
 		&i.Revision,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.AcceptanceCriteria,
 	)
 	return i, err
 }
@@ -310,7 +314,7 @@ func (q *Queries) DetachProjectIssues(ctx context.Context, arg DetachProjectIssu
 }
 
 const getIssue = `-- name: GetIssue :one
-SELECT id, workspace_id, number, title, description, status_key, priority, assignee_type, assignee_id, creator_type, creator_id, project_id, parent_id, start_date, due_date, position, revision, created_at, updated_at FROM issues WHERE workspace_id = $1 AND id = $2
+SELECT id, workspace_id, number, title, description, status_key, priority, assignee_type, assignee_id, creator_type, creator_id, project_id, parent_id, start_date, due_date, position, revision, created_at, updated_at, acceptance_criteria FROM issues WHERE workspace_id = $1 AND id = $2
 `
 
 type GetIssueParams struct {
@@ -341,12 +345,13 @@ func (q *Queries) GetIssue(ctx context.Context, arg GetIssueParams) (Issue, erro
 		&i.Revision,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.AcceptanceCriteria,
 	)
 	return i, err
 }
 
 const getIssueByNumber = `-- name: GetIssueByNumber :one
-SELECT id, workspace_id, number, title, description, status_key, priority, assignee_type, assignee_id, creator_type, creator_id, project_id, parent_id, start_date, due_date, position, revision, created_at, updated_at FROM issues WHERE workspace_id = $1 AND number = $2
+SELECT id, workspace_id, number, title, description, status_key, priority, assignee_type, assignee_id, creator_type, creator_id, project_id, parent_id, start_date, due_date, position, revision, created_at, updated_at, acceptance_criteria FROM issues WHERE workspace_id = $1 AND number = $2
 `
 
 type GetIssueByNumberParams struct {
@@ -377,6 +382,7 @@ func (q *Queries) GetIssueByNumber(ctx context.Context, arg GetIssueByNumberPara
 		&i.Revision,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.AcceptanceCriteria,
 	)
 	return i, err
 }
@@ -453,7 +459,7 @@ func (q *Queries) IssuePositionAtTop(ctx context.Context, arg IssuePositionAtTop
 }
 
 const listIssueChildren = `-- name: ListIssueChildren :many
-SELECT i.id, i.workspace_id, i.number, i.title, i.description, i.status_key, i.priority, i.assignee_type, i.assignee_id, i.creator_type, i.creator_id, i.project_id, i.parent_id, i.start_date, i.due_date, i.position, i.revision, i.created_at, i.updated_at,
+SELECT i.id, i.workspace_id, i.number, i.title, i.description, i.status_key, i.priority, i.assignee_type, i.assignee_id, i.creator_type, i.creator_id, i.project_id, i.parent_id, i.start_date, i.due_date, i.position, i.revision, i.created_at, i.updated_at, i.acceptance_criteria,
     (SELECT count(*) FROM issues c WHERE c.workspace_id = i.workspace_id AND c.parent_id = i.id) AS sub_issue_count,
     (SELECT count(*) FROM issues c JOIN issue_statuses s ON s.workspace_id = c.workspace_id AND s.key = c.status_key
         WHERE c.workspace_id = i.workspace_id AND c.parent_id = i.id AND s.category IN ('done', 'closed')) AS sub_issue_done_count
@@ -504,6 +510,7 @@ func (q *Queries) ListIssueChildren(ctx context.Context, arg ListIssueChildrenPa
 			&i.Issue.Revision,
 			&i.Issue.CreatedAt,
 			&i.Issue.UpdatedAt,
+			&i.Issue.AcceptanceCriteria,
 			&i.SubIssueCount,
 			&i.SubIssueDoneCount,
 		); err != nil {
@@ -518,7 +525,7 @@ func (q *Queries) ListIssueChildren(ctx context.Context, arg ListIssueChildrenPa
 }
 
 const listIssueEventRows = `-- name: ListIssueEventRows :many
-SELECT i.id, i.workspace_id, i.number, i.title, i.description, i.status_key, i.priority, i.assignee_type, i.assignee_id, i.creator_type, i.creator_id, i.project_id, i.parent_id, i.start_date, i.due_date, i.position, i.revision, i.created_at, i.updated_at, counts.total, counts.done
+SELECT i.id, i.workspace_id, i.number, i.title, i.description, i.status_key, i.priority, i.assignee_type, i.assignee_id, i.creator_type, i.creator_id, i.project_id, i.parent_id, i.start_date, i.due_date, i.position, i.revision, i.created_at, i.updated_at, i.acceptance_criteria, counts.total, counts.done
 FROM issues i
 CROSS JOIN LATERAL (
     SELECT count(*) AS total,
@@ -571,6 +578,7 @@ func (q *Queries) ListIssueEventRows(ctx context.Context, arg ListIssueEventRows
 			&i.Issue.Revision,
 			&i.Issue.CreatedAt,
 			&i.Issue.UpdatedAt,
+			&i.Issue.AcceptanceCriteria,
 			&i.Total,
 			&i.Done,
 		); err != nil {
@@ -610,20 +618,21 @@ WITH entries AS (
         AND (NOT $9::boolean OR (i.assignee_type IS NULL AND i.assignee_id IS NULL))
         AND ($10::text = '' OR i.priority = $10::text)
         AND ($11::uuid IS NULL OR i.parent_id = $11)
-        AND ($12::text = '' OR i.title ILIKE $12::text)
-        AND ($13::uuid IS NULL OR (i.creator_type = $14::text AND i.creator_id = $13))
-        AND ($15::uuid IS NULL OR EXISTS (
+        AND (CASE WHEN $12::int > 0 THEN i.number = $12
+                  ELSE $13::text = '' OR i.title ILIKE $13::text END)
+        AND ($14::uuid IS NULL OR (i.creator_type = $15::text AND i.creator_id = $14))
+        AND ($16::uuid IS NULL OR EXISTS (
             SELECT 1 FROM issue_labels il
-            WHERE il.workspace_id = i.workspace_id AND il.issue_id = i.id AND il.label_id = $15
+            WHERE il.workspace_id = i.workspace_id AND il.issue_id = i.id AND il.label_id = $16
         ))
 ), page AS (
     SELECT id, workspace_id, sort_primary, sort_value, sort_position FROM entries
-    WHERE NOT $16::boolean
-        OR (sort_primary, sort_value, sort_position, id) > ($17::double precision, $18::bigint, $19::double precision, $20::uuid)
+    WHERE NOT $17::boolean
+        OR (sort_primary, sort_value, sort_position, id) > ($18::double precision, $19::bigint, $20::double precision, $21::uuid)
     ORDER BY sort_primary, sort_value, sort_position, id
-    LIMIT $21
+    LIMIT $22
 )
-SELECT i.id, i.workspace_id, i.number, i.title, i.description, i.status_key, i.priority, i.assignee_type, i.assignee_id, i.creator_type, i.creator_id, i.project_id, i.parent_id, i.start_date, i.due_date, i.position, i.revision, i.created_at, i.updated_at, page.sort_primary, page.sort_value, page.sort_position,
+SELECT i.id, i.workspace_id, i.number, i.title, i.description, i.status_key, i.priority, i.assignee_type, i.assignee_id, i.creator_type, i.creator_id, i.project_id, i.parent_id, i.start_date, i.due_date, i.position, i.revision, i.created_at, i.updated_at, i.acceptance_criteria, page.sort_primary, page.sort_value, page.sort_position,
     (SELECT count(*) FROM issues c WHERE c.workspace_id = i.workspace_id AND c.parent_id = i.id) AS sub_issue_count,
     (SELECT count(*) FROM issues c JOIN issue_statuses s ON s.workspace_id = c.workspace_id AND s.key = c.status_key
         WHERE c.workspace_id = i.workspace_id AND c.parent_id = i.id AND s.category IN ('done', 'closed')) AS sub_issue_done_count
@@ -643,6 +652,7 @@ type ListIssuesParams struct {
 	WithoutAssignee bool        `json:"without_assignee"`
 	Priority        string      `json:"priority"`
 	ParentID        pgtype.UUID `json:"parent_id"`
+	ExactNumber     int32       `json:"exact_number"`
 	Pattern         string      `json:"pattern"`
 	CreatorID       pgtype.UUID `json:"creator_id"`
 	CreatorType     string      `json:"creator_type"`
@@ -677,6 +687,7 @@ func (q *Queries) ListIssues(ctx context.Context, arg ListIssuesParams) ([]ListI
 		arg.WithoutAssignee,
 		arg.Priority,
 		arg.ParentID,
+		arg.ExactNumber,
 		arg.Pattern,
 		arg.CreatorID,
 		arg.CreatorType,
@@ -715,6 +726,7 @@ func (q *Queries) ListIssues(ctx context.Context, arg ListIssuesParams) ([]ListI
 			&i.Issue.Revision,
 			&i.Issue.CreatedAt,
 			&i.Issue.UpdatedAt,
+			&i.Issue.AcceptanceCriteria,
 			&i.SortPrimary,
 			&i.SortValue,
 			&i.SortPosition,
@@ -732,7 +744,7 @@ func (q *Queries) ListIssues(ctx context.Context, arg ListIssuesParams) ([]ListI
 }
 
 const listIssuesAssignedToSquad = `-- name: ListIssuesAssignedToSquad :many
-SELECT id, workspace_id, number, title, description, status_key, priority, assignee_type, assignee_id, creator_type, creator_id, project_id, parent_id, start_date, due_date, position, revision, created_at, updated_at FROM issues WHERE workspace_id = $1 AND assignee_type = 'squad' AND assignee_id = $2
+SELECT id, workspace_id, number, title, description, status_key, priority, assignee_type, assignee_id, creator_type, creator_id, project_id, parent_id, start_date, due_date, position, revision, created_at, updated_at, acceptance_criteria FROM issues WHERE workspace_id = $1 AND assignee_type = 'squad' AND assignee_id = $2
 ORDER BY id FOR UPDATE
 `
 
@@ -770,6 +782,7 @@ func (q *Queries) ListIssuesAssignedToSquad(ctx context.Context, arg ListIssuesA
 			&i.Revision,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.AcceptanceCriteria,
 		); err != nil {
 			return nil, err
 		}
@@ -850,7 +863,7 @@ func (q *Queries) LockIssueAndChildren(ctx context.Context, arg LockIssueAndChil
 }
 
 const lockIssueForWrite = `-- name: LockIssueForWrite :one
-SELECT id, workspace_id, number, title, description, status_key, priority, assignee_type, assignee_id, creator_type, creator_id, project_id, parent_id, start_date, due_date, position, revision, created_at, updated_at FROM issues WHERE workspace_id = $1 AND id = $2
+SELECT id, workspace_id, number, title, description, status_key, priority, assignee_type, assignee_id, creator_type, creator_id, project_id, parent_id, start_date, due_date, position, revision, created_at, updated_at, acceptance_criteria FROM issues WHERE workspace_id = $1 AND id = $2
 FOR UPDATE
 `
 
@@ -882,6 +895,7 @@ func (q *Queries) LockIssueForWrite(ctx context.Context, arg LockIssueForWritePa
 		&i.Revision,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.AcceptanceCriteria,
 	)
 	return i, err
 }
@@ -952,7 +966,7 @@ UPDATE issues
 SET status_key = $1, position = $2, assignee_type = $3,
     assignee_id = $4, updated_at = $5
 WHERE workspace_id = $6 AND id = $7
-RETURNING id, workspace_id, number, title, description, status_key, priority, assignee_type, assignee_id, creator_type, creator_id, project_id, parent_id, start_date, due_date, position, revision, created_at, updated_at
+RETURNING id, workspace_id, number, title, description, status_key, priority, assignee_type, assignee_id, creator_type, creator_id, project_id, parent_id, start_date, due_date, position, revision, created_at, updated_at, acceptance_criteria
 `
 
 type MoveIssueParams struct {
@@ -996,6 +1010,7 @@ func (q *Queries) MoveIssue(ctx context.Context, arg MoveIssueParams) (Issue, er
 		&i.Revision,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.AcceptanceCriteria,
 	)
 	return i, err
 }
@@ -1108,7 +1123,7 @@ func (q *Queries) SetWorkflowRemapIssuePositions(ctx context.Context, arg SetWor
 const transferIssueSquadToAgent = `-- name: TransferIssueSquadToAgent :one
 UPDATE issues SET assignee_type = 'agent', assignee_id = $1, updated_at = $2, revision = revision + 1
 WHERE workspace_id = $3 AND id = $4 AND assignee_type = 'squad' AND assignee_id = $5
-RETURNING id, workspace_id, number, title, description, status_key, priority, assignee_type, assignee_id, creator_type, creator_id, project_id, parent_id, start_date, due_date, position, revision, created_at, updated_at
+RETURNING id, workspace_id, number, title, description, status_key, priority, assignee_type, assignee_id, creator_type, creator_id, project_id, parent_id, start_date, due_date, position, revision, created_at, updated_at, acceptance_criteria
 `
 
 type TransferIssueSquadToAgentParams struct {
@@ -1148,6 +1163,7 @@ func (q *Queries) TransferIssueSquadToAgent(ctx context.Context, arg TransferIss
 		&i.Revision,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.AcceptanceCriteria,
 	)
 	return i, err
 }
@@ -1155,12 +1171,13 @@ func (q *Queries) TransferIssueSquadToAgent(ctx context.Context, arg TransferIss
 const updateIssue = `-- name: UpdateIssue :one
 UPDATE issues
 SET title = $1, description = $2, status_key = $3, priority = $4,
-    assignee_type = $5, assignee_id = $6, project_id = $7,
-    parent_id = $8, start_date = $9, due_date = $10, position = $11,
-    revision = revision + CASE WHEN title <> $1 OR description <> $2 OR $12::boolean THEN 1 ELSE 0 END,
-    updated_at = $13
-WHERE workspace_id = $14 AND id = $15
-RETURNING id, workspace_id, number, title, description, status_key, priority, assignee_type, assignee_id, creator_type, creator_id, project_id, parent_id, start_date, due_date, position, revision, created_at, updated_at
+    acceptance_criteria = $5,
+    assignee_type = $6, assignee_id = $7, project_id = $8,
+    parent_id = $9, start_date = $10, due_date = $11, position = $12,
+    revision = revision + CASE WHEN title <> $1 OR description <> $2 OR $13::boolean THEN 1 ELSE 0 END,
+    updated_at = $14
+WHERE workspace_id = $15 AND id = $16
+RETURNING id, workspace_id, number, title, description, status_key, priority, assignee_type, assignee_id, creator_type, creator_id, project_id, parent_id, start_date, due_date, position, revision, created_at, updated_at, acceptance_criteria
 `
 
 type UpdateIssueParams struct {
@@ -1168,6 +1185,7 @@ type UpdateIssueParams struct {
 	Description        string      `json:"description"`
 	StatusKey          string      `json:"status_key"`
 	Priority           string      `json:"priority"`
+	AcceptanceCriteria string      `json:"acceptance_criteria"`
 	AssigneeType       pgtype.Text `json:"assignee_type"`
 	AssigneeID         pgtype.UUID `json:"assignee_id"`
 	ProjectID          pgtype.UUID `json:"project_id"`
@@ -1187,6 +1205,7 @@ func (q *Queries) UpdateIssue(ctx context.Context, arg UpdateIssueParams) (Issue
 		arg.Description,
 		arg.StatusKey,
 		arg.Priority,
+		arg.AcceptanceCriteria,
 		arg.AssigneeType,
 		arg.AssigneeID,
 		arg.ProjectID,
@@ -1220,6 +1239,7 @@ func (q *Queries) UpdateIssue(ctx context.Context, arg UpdateIssueParams) (Issue
 		&i.Revision,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.AcceptanceCriteria,
 	)
 	return i, err
 }
@@ -1227,7 +1247,7 @@ func (q *Queries) UpdateIssue(ctx context.Context, arg UpdateIssueParams) (Issue
 const updateIssueAttachmentRevision = `-- name: UpdateIssueAttachmentRevision :one
 UPDATE issues SET revision = revision + 1, updated_at = $1
 WHERE workspace_id = $2 AND id = $3
-RETURNING id, workspace_id, number, title, description, status_key, priority, assignee_type, assignee_id, creator_type, creator_id, project_id, parent_id, start_date, due_date, position, revision, created_at, updated_at
+RETURNING id, workspace_id, number, title, description, status_key, priority, assignee_type, assignee_id, creator_type, creator_id, project_id, parent_id, start_date, due_date, position, revision, created_at, updated_at, acceptance_criteria
 `
 
 type UpdateIssueAttachmentRevisionParams struct {
@@ -1259,6 +1279,7 @@ func (q *Queries) UpdateIssueAttachmentRevision(ctx context.Context, arg UpdateI
 		&i.Revision,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.AcceptanceCriteria,
 	)
 	return i, err
 }

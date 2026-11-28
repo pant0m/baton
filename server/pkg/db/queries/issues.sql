@@ -28,17 +28,18 @@ FROM issues WHERE workspace_id = @workspace_id AND status_key = @status_key;
 -- name: CreateIssue :one
 INSERT INTO issues (
     workspace_id, number, title, description, status_key, priority, assignee_type, assignee_id,
-    creator_type, creator_id, project_id, parent_id, start_date, due_date, position, created_at, updated_at
+    creator_type, creator_id, project_id, parent_id, start_date, due_date, position, created_at, updated_at, acceptance_criteria
 )
 VALUES (
     @workspace_id, @number, @title, @description, @status_key, @priority, @assignee_type, @assignee_id,
-    @creator_type, @creator_id, @project_id, @parent_id, @start_date, @due_date, @position, @created_at, @created_at
+    @creator_type, @creator_id, @project_id, @parent_id, @start_date, @due_date, @position, @created_at, @created_at, @acceptance_criteria
 )
 RETURNING *;
 
 -- name: UpdateIssue :one
 UPDATE issues
 SET title = @title, description = @description, status_key = @status_key, priority = @priority,
+    acceptance_criteria = @acceptance_criteria,
     assignee_type = @assignee_type, assignee_id = @assignee_id, project_id = @project_id,
     parent_id = @parent_id, start_date = @start_date, due_date = @due_date, position = @position,
     revision = revision + CASE WHEN title <> @title OR description <> @description OR @attachments_changed::boolean THEN 1 ELSE 0 END,
@@ -118,7 +119,8 @@ WITH entries AS (
         AND (NOT @without_assignee::boolean OR (i.assignee_type IS NULL AND i.assignee_id IS NULL))
         AND (@priority::text = '' OR i.priority = @priority::text)
         AND (sqlc.narg(parent_id)::uuid IS NULL OR i.parent_id = sqlc.narg(parent_id))
-        AND (@pattern::text = '' OR i.title ILIKE @pattern::text)
+        AND (CASE WHEN @exact_number::int > 0 THEN i.number = @exact_number
+                  ELSE @pattern::text = '' OR i.title ILIKE @pattern::text END)
         AND (sqlc.narg(creator_id)::uuid IS NULL OR (i.creator_type = @creator_type::text AND i.creator_id = sqlc.narg(creator_id)))
         AND (sqlc.narg(label_id)::uuid IS NULL OR EXISTS (
             SELECT 1 FROM issue_labels il

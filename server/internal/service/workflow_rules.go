@@ -16,6 +16,7 @@ type StepHandler struct {
 }
 
 type Step struct {
+	RequiresReview         bool
 	StatusKey              string
 	Category               string
 	Position               int32
@@ -90,6 +91,9 @@ func validateSteps(steps, previous []Step) error {
 		}
 	}
 	for i, step := range steps {
+		if step.RequiresReview && (step.Handler.Type != "member" || step.Handler.ID == nil || step.StatusKey == "todo" || step.StatusKey == "blocked") {
+			return stepValidation(i, "requires_review", "review requires a dedicated step with a member handler")
+		}
 		if step.Handler.Type != "none" && (step.StatusKey == "backlog" || step.StatusKey == "done" || step.StatusKey == "cancelled") {
 			return stepValidation(i, "handler_type", fmt.Sprintf("%s requires a none handler", step.StatusKey))
 		}

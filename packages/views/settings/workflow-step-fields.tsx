@@ -5,7 +5,7 @@ import { ActorOptions, actorOption, agentName, isSquadSelectable, selectableActo
 import { format, t } from "../i18n";
 import { tSquads } from "../i18n/zh-squads";
 
-type Step = Required<WorkflowStepInput>;
+type Step = Required<Omit<WorkflowStepInput,"requiresReview">> & Pick<WorkflowStepInput,"requiresReview">;
 type Option = { value: string; label: string };
 
 export type StepErrors = Partial<Record<string, string>>;
@@ -79,8 +79,8 @@ export function WorkflowStepFields({ step, persistedHandler, name, fixed, member
           <Field label={t("workflowHandoff")} error={handlerError}>
             {props => <Select {...props} value={actorOption(step.handler)} onChange={event => {
               const handler = selectableActor(event.target.value);
-              change(handler ? { handler } :
-                { handler: { type: "none", id: null }, instructions: "" });
+              change(handler ? { handler, requiresReview: handler.type === "member" && step.requiresReview } :
+                { handler: { type: "none", id: null }, instructions: "", requiresReview: false });
             }}>
               <option value="">{t("workflowNoHandoff")}</option>
               {type === "member" && id && !members.some(member => member.userId === id) &&
@@ -92,7 +92,11 @@ export function WorkflowStepFields({ step, persistedHandler, name, fixed, member
               <ActorOptions members={members} agents={agents} squads={squads} showEmail />
             </Select>}
           </Field>
-          {type !== "none" && <Field label={t("workflowInstructions")} error={error.instructions}>
+          {type === "member" && !fixed && step.statusKey !== "blocked" && <label className="flex items-center gap-2">
+            <input type="checkbox" checked={!!step.requiresReview} onChange={event=>change({requiresReview:event.target.checked})}/>
+            {t("reviewRequiredStep")}
+          </label>}
+          {type !== "none" && <Field label={t(step.requiresReview ? "reviewStepCriteria" : "workflowInstructions")} error={error.instructions}>
             {props => <Textarea {...props} value={step.instructions} onChange={event => change({ instructions: event.target.value })} />}
           </Field>}
         </>
@@ -102,6 +106,7 @@ export function WorkflowStepFields({ step, persistedHandler, name, fixed, member
         <Callout role="alert" tone="warning">{handlerError}</Callout>}
       {error.instructions && (!editable || type === "none") &&
         <Callout role="alert" tone="warning">{error.instructions}</Callout>}
+      {error.requires_review && <Callout role="alert" tone="warning">{error.requires_review}</Callout>}
       <div className="grid gap-3 sm:grid-cols-2">
         {targetField("next_status_key", "nextStatusKey", t("workflowNext"), defaultNextLabel)}
         {targetField("back_status_key", "backStatusKey", t("workflowBack"), t("workflowNoBack"))}

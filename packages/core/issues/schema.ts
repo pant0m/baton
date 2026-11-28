@@ -37,7 +37,8 @@ function mapIssue<T extends z.infer<typeof issueFields>>({
 }
 
 export const IssueSchema = issueFields.transform(mapIssue);
-export const IssueDetailSchema = issueFields.extend({ attachments: z.array(AttachmentSchema).default([]) }).transform(mapIssue);
+export const IssueDetailSchema = issueFields.extend({ acceptance_criteria: z.string().optional(), attachments: z.array(AttachmentSchema).default([]) })
+  .transform(({ acceptance_criteria, ...row }) => ({ ...mapIssue(row), ...(acceptance_criteria ? { acceptanceCriteria: acceptance_criteria } : {}) }));
 export const MovedIssueSchema = issueFields.extend({ rebalanced: z.boolean() }).transform(mapIssue);
 export const IssueChildrenSchema = z.object({ issues: z.array(IssueSchema) });
 export const IssueListSchema = IssueChildrenSchema.extend({ next_cursor: z.string().nullable() })
@@ -50,6 +51,7 @@ export type IssueList = z.infer<typeof IssueListSchema>;
 export type IssueChildren = z.infer<typeof IssueChildrenSchema> & { truncated: boolean };
 
 type IssueFields = {
+  acceptanceCriteria?: string;
   statusKey?: string;
   priority?: Exclude<Priority, "unknown">;
   assignee?: ActorInput | null;
@@ -60,7 +62,8 @@ type IssueFields = {
   labelIds?: readonly string[];
 };
 export type CreateIssueInput = IssueFields & { title: string; description?: string };
-export type UpdateIssueInput = IssueFields & (
+export type ReviewDeliveryInput = { reviewSummary?: string; reviewCommentId?: string };
+export type UpdateIssueInput = IssueFields & ReviewDeliveryInput & (
   | ({ revision: number } & (
     | { title: string; description?: string; descriptionAttachmentIds?: readonly string[] }
     | { title?: string; description: string; descriptionAttachmentIds?: readonly string[] }
@@ -69,7 +72,7 @@ export type UpdateIssueInput = IssueFields & (
   | { title?: undefined; description?: undefined; descriptionAttachmentIds?: undefined; revision?: number }
 );
 /** Anchors come from the visible column and may be nonadjacent on the server. With both anchors, the server places the card directly below beforeId. */
-export type MoveIssueInput = { statusKey: string; beforeId: string | null; afterId: string | null };
+export type MoveIssueInput = { statusKey: string; beforeId: string | null; afterId: string | null } & ReviewDeliveryInput;
 export type IssueListFilters = {
   projectId?: string;
   statusKey?: string | readonly string[];
@@ -89,6 +92,9 @@ export type ListIssuesInput = IssueListFilters & { cursor?: string };
 
 export function issueBody(input: CreateIssueInput | UpdateIssueInput) {
   return {
+    acceptance_criteria: input.acceptanceCriteria,
+    ...("reviewSummary" in input && { review_summary: input.reviewSummary }),
+    ...("reviewCommentId" in input && { review_comment_id: input.reviewCommentId }),
     title: input.title, description: input.description, status_key: input.statusKey, priority: input.priority,
     assignee: input.assignee, project_id: input.projectId, parent_id: input.parentId,
     start_date: input.startDate, due_date: input.dueDate, label_ids: input.labelIds,

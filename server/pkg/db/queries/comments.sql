@@ -9,10 +9,10 @@ SELECT * FROM comments WHERE workspace_id = @workspace_id AND id = @id FOR UPDAT
 
 -- name: CreateComment :one
 INSERT INTO comments (
-    workspace_id, issue_id, root_id, reply_to_id, author_type, author_id, body, is_note, mentions, client_op_id, author_squad_id, author_is_guest, created_at, updated_at
+    workspace_id, issue_id, root_id, reply_to_id, author_type, author_id, body, is_note, mentions, client_op_id, author_squad_id, author_is_guest, created_at, updated_at, source_run_id
 )
 VALUES (
-    @workspace_id, @issue_id, @root_id, @reply_to_id, @author_type, @author_id, @body, @is_note, @mentions, @client_op_id, @author_squad_id, @author_is_guest, @created_at, @created_at
+    @workspace_id, @issue_id, @root_id, @reply_to_id, @author_type, @author_id, @body, @is_note, @mentions, @client_op_id, @author_squad_id, @author_is_guest, @created_at, @created_at, @source_run_id
 )
 RETURNING *;
 

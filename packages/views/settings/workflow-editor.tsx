@@ -21,7 +21,7 @@ import { StatusRemapDialog } from "../workflows/status-remap-dialog";
 import { useStatusRemap } from "../workflows/use-status-remap";
 import { archivedNewHandler, HandlerText, handlerLabel, WorkflowStepFields } from "./workflow-step-fields";
 
-type Step = Required<WorkflowStepInput>;
+type Step = Required<Omit<WorkflowStepInput,"requiresReview">> & Pick<WorkflowStepInput,"requiresReview">;
 type DraftError = { message: string; field?: string; statusKey?: string };
 const required = new Set<string>(requiredWorkflowStatusKeys);
 

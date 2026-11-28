@@ -20,6 +20,9 @@ export interface ApplyRecoveredDraftResult {
 
 export interface ChatDraftState {
   draft: string;
+  issueDrafts: Readonly<Record<string, ChatIssueFields | undefined>>;
+  getIssueDraft: (messageId: string) => ChatIssueFields | undefined;
+  setIssueDraft: (messageId: string, patch: ChatIssueFields | null) => void;
   recoveredRunIds: readonly string[];
   recoveryNotice: DraftRecoveryNotice | undefined;
   setDraft: (body: string) => void;
@@ -33,6 +36,14 @@ export interface ChatDraftState {
 export type ChatDraftStore = StoreApi<ChatDraftState>;
 
 const MAX_RECOVERED_RUN_IDS = 50;
+
+const chatIssueFields = z.object({
+  title:z.string().optional(), description:z.string().optional(), projectId:z.string().optional(), assignee:z.string().optional(),
+  statusKey:z.string().optional(), priority:z.enum(["none","low","medium","high","urgent"]).optional(),
+  parent:z.string().optional(), labelIds:z.array(z.string()).optional(),
+});
+export type ChatIssueFields = z.infer<typeof chatIssueFields>;
+const chatIssueDrafts = z.record(z.string(),chatIssueFields);
 
 const persistedChatDraftSchema = z.object({
   draft: z.string(),
@@ -101,11 +112,76 @@ function tryWritePersistedDraft(storage: StorageAdapter, key: string, payload: P
 export function createChatDraftStore(storage: StorageAdapter, scope: ChatDraftScope): ChatDraftStore {
   const key = chatDraftStorageKey(scope);
   const initial = readPersistedDraft(storage, key);
+  const issueKey = key + ":issues";
+  const messagePrefix = issueKey + ":";
+  const pendingIssueEdits = new Map<string, ChatIssueFields | null>();
+  function legacyIssueDrafts(): Record<string, ChatIssueFields> {
+    const raw = storage.getItem(issueKey);
+    if (raw === null) return {};
+    try {
+      return chatIssueDrafts.parse(JSON.parse(raw));
+    } catch {
+      // A damaged old index must not hide drafts already stored under individual message keys.
+      return {};
+    }
+  }
+  function readIssueDraft(id: string, fallback?: ChatIssueFields): ChatIssueFields | undefined {
+    let value: ChatIssueFields | undefined;
+    try {
+      const raw = storage.getItem(messagePrefix + id);
+      value = raw === null ? legacyIssueDrafts()[id] : chatIssueFields.nullable().parse(JSON.parse(raw)) ?? undefined;
+    } catch { value = fallback; }
+    const edit = pendingIssueEdits.get(id);
+    if (edit === null) return undefined;
+    return edit ? { ...value, ...edit } : value;
+  }
+  function initialIssueDrafts(): Record<string, ChatIssueFields | undefined> {
+    try {
+      const drafts = legacyIssueDrafts();
+      for (const key of storage.keys?.(messagePrefix) ?? []) {
+        const id = key.slice(messagePrefix.length);
+        const value = readIssueDraft(id);
+        if (value) drafts[id] = value;
+        else delete drafts[id];
+      }
+      return drafts;
+    } catch { return {}; }
+  }
+  function purgeIssueDrafts(known: ChatDraftState["issueDrafts"]) {
+    const keys = new Set([...Object.keys(known), ...pendingIssueEdits.keys()].map((id) => messagePrefix + id));
+    pendingIssueEdits.clear();
+    try {
+      for (const key of storage.keys?.(messagePrefix) ?? []) keys.add(key);
+      storage.removeItem(issueKey);
+      for (const key of keys) storage.removeItem(key);
+    } catch { /* Best-effort cleanup when browser storage is unavailable. */ }
+  }
   // Tracks run IDs merged in memory when durable storage write failed so retries do not duplicate text.
   const inMemoryMergedRunIds = new Set<string>();
 
   return createStore<ChatDraftState>()((set, get) => ({
     draft: initial.draft,
+    issueDrafts: initialIssueDrafts(),
+    getIssueDraft(messageId) {
+      return readIssueDraft(messageId, get().issueDrafts[messageId]);
+    },
+    setIssueDraft(messageId, patch) {
+      pendingIssueEdits.set(messageId, patch ? { ...pendingIssueEdits.get(messageId), ...patch } : null);
+      const drafts = { ...get().issueDrafts };
+      // Each message has its own key. An overlapping write to another tab's draft cannot restore this one.
+      for (const id of pendingIssueEdits.keys()) {
+        const value = readIssueDraft(id, drafts[id]);
+        if (value) drafts[id] = value;
+        else delete drafts[id];
+        try {
+          if (value) storage.setItem(messagePrefix + id, JSON.stringify(value));
+          else if (storage.getItem(issueKey) !== null) storage.setItem(messagePrefix + id, "null");
+          else storage.removeItem(messagePrefix + id);
+          pendingIssueEdits.delete(id);
+        } catch { /* Retry this unpersisted edit on the next write. */ }
+      }
+      set({ issueDrafts: drafts });
+    },
     recoveredRunIds: initial.recoveredRunIds,
     recoveryNotice: initial.recoveryNotice,
 
@@ -126,6 +202,8 @@ export function createChatDraftStore(storage: StorageAdapter, scope: ChatDraftSc
       const nextRecoveredRunIds = purge ? [] : [...current.recoveredRunIds];
       if (purge) inMemoryMergedRunIds.clear();
       if (purge) {
+        purgeIssueDrafts(current.issueDrafts);
+        set({issueDrafts:{}});
         try {
           storage.removeItem(key);
         } catch {
@@ -226,12 +304,13 @@ export function createChatDraftStore(storage: StorageAdapter, scope: ChatDraftSc
 
     reset() {
       inMemoryMergedRunIds.clear();
+      purgeIssueDrafts(get().issueDrafts);
       try {
         storage.removeItem(key);
       } catch {
         // Ignore storage errors during reset.
       }
-      set({ draft: "", recoveredRunIds: [], recoveryNotice: undefined });
+      set({ draft: "", recoveredRunIds: [], recoveryNotice: undefined, issueDrafts:{} });
     },
   }));
 }

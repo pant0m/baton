@@ -3,6 +3,7 @@ import { z } from "zod";
 import { authKeys } from "../auth/queries";
 import { CommentSchema } from "../comments/schema";
 import { cachedIssue, invalidateWithFreshRead, issueDetailFilter, listFilters, removeUnobservedQueries } from "../issues/cache";
+import { reviewKeys } from "../issues/reviews";
 import { deferIssueListInvalidation } from "../issues/move";
 import { ProjectSchema } from "../projects/schema";
 import { workKeys, workPrefixes } from "../workspace/work-keys";
@@ -103,6 +104,7 @@ export function applyRealtimeEvents(client: QueryClient, wsId: string, events: r
       case "issue:created":
       case "issue:updated":
       case "issue:deleted": {
+        if (type === "issue:deleted") include(reviewKeys.all(wsId), false);
         const parsed = issueChangeSchema.safeParse(payload);
         if (parsed.success) {
           const { id, identifier } = parsed.data;
@@ -145,6 +147,7 @@ export function applyRealtimeEvents(client: QueryClient, wsId: string, events: r
         break;
       }
       case "activity:created": {
+        include(reviewKeys.all(wsId),false);
         const parsed = issueRefSchema.safeParse(payload);
         if (parsed.success) include(workKeys.activities(wsId, parsed.data.issue_id));
         else include(workPrefixes.activities(wsId), false);
@@ -166,6 +169,7 @@ export function applyRealtimeEvents(client: QueryClient, wsId: string, events: r
       }
       case "project:created":
       case "project:updated": {
+        if (type === "project:updated") include(reviewKeys.all(wsId), false);
         const parsed = ProjectSchema.safeParse(payload);
         if (parsed.success) include(workKeys.project(wsId, parsed.data.id));
         else include(workPrefixes.projects(wsId), false);
@@ -174,6 +178,7 @@ export function applyRealtimeEvents(client: QueryClient, wsId: string, events: r
         break;
       }
       case "project:deleted": {
+        include(reviewKeys.all(wsId), false);
         const parsed = deleteSchema.safeParse(payload);
         if (parsed.success) {
           const detail = workKeys.project(wsId, parsed.data.id);
@@ -208,6 +213,7 @@ export function applyRealtimeEvents(client: QueryClient, wsId: string, events: r
         includeWorkflows();
         break;
       case "issue_workflow:changed":
+        include(reviewKeys.all(wsId), false);
         includeIssueFamilies();
         includeWorkflows();
         includeProjects();

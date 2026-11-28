@@ -1,4 +1,5 @@
 import { createJSONStorage, persist } from "zustand/middleware";
+import { z } from "zod";
 import { createStore } from "zustand/vanilla";
 import type { StorageAdapter } from "../platform/storage";
 import type { IssueListFilters } from "./schema";
@@ -20,7 +21,27 @@ export type IssueViewState = {
   setFilters(projectId: string | undefined, filters: IssueViewFilters): void;
 };
 
-export function createIssueViewStore(storage: StorageAdapter, workspaceId: string) {
+const savedFilter = z.object({
+  projectId: z.string().optional(), labelId: z.string().optional(), q: z.string().optional(),
+  statusKey: z.array(z.string()).optional(), priority: z.enum(["none", "low", "medium", "high", "urgent"]).optional(),
+  assignee: z.union([z.literal("none"), z.templateLiteral([z.enum(["member", "agent", "squad"]), ":", z.string()])]).optional(),
+});
+const savedFilters = z.object({ workspace: savedFilter, projects: z.record(z.string(), savedFilter) });
+
+export function createIssueViewStore(storage: StorageAdapter, workspaceId: string, memberId: string) {
+  const oldKey = `baton.issue-view.${workspaceId}`;
+  const key = `${oldKey}.${memberId}`;
+  if (storage.getItem(key) === null) {
+    // Earlier versions only persisted display preferences in the workspace-wide key.
+    const old = storage.getItem(oldKey);
+    if (old !== null) {
+      try {
+        const value = z.object({ state: z.object({ view: z.enum(["board", "list"]), hiddenColumns: z.array(z.string()) }) })
+          .strict().safeParse({ state: JSON.parse(old)?.state });
+        if (value.success) storage.setItem(key, JSON.stringify({ ...value.data, version: 0 }));
+      } catch { /* Invalid stored preferences use the defaults. */ }
+    }
+  }
   return createStore<IssueViewState>()(persist((set) => ({
     view: "board",
     hiddenColumns: ["cancelled"],
@@ -35,14 +56,16 @@ export function createIssueViewStore(storage: StorageAdapter, workspaceId: strin
         { ...filters, projects: { ...filters.projects, [projectId]: next } },
     })),
   }), {
-    name: `baton.issue-view.${workspaceId}`,
+    name: key,
     storage: createJSONStorage(() => storage),
-    partialize: ({ view, hiddenColumns }) => ({ view, hiddenColumns }),
+    partialize: ({ view, hiddenColumns, filters }) => ({ view, hiddenColumns, filters }),
     merge: (stored, current) => {
       if (!stored || typeof stored !== "object") return current;
-      const { view, hiddenColumns } = stored as Partial<Record<"view" | "hiddenColumns", unknown>>;
+      const { view, hiddenColumns, filters } = stored as Partial<Record<"view" | "hiddenColumns" | "filters", unknown>>;
+      const parsed = savedFilters.safeParse(filters);
       return {
         ...current,
+        filters: parsed.success ? parsed.data : current.filters,
         view: view === "list" ? "list" : "board",
         hiddenColumns: Array.isArray(hiddenColumns) && hiddenColumns.every(key => typeof key === "string")
           ? [...new Set(hiddenColumns)] : current.hiddenColumns,

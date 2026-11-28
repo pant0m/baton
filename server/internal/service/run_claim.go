@@ -395,11 +395,20 @@ func (s *RunService) loadExecutionBundle(ctx context.Context, claim db.Run, owne
 				return issueLookupError("read execution issue", err)
 			}
 			out.Issue = protocol.IssueSnapshot{
-				ID: issue.ID, Identifier: FormatIssueIdentifier(workspace.IssuePrefix, issue.Number),
+				DirectAssignee:     issue.AssigneeType.String == "agent" && issue.AssigneeID == issueUUID(claim.AgentID),
+				AcceptanceCriteria: issue.AcceptanceCriteria,
+				ID:                 issue.ID, Identifier: FormatIssueIdentifier(workspace.IssuePrefix, issue.Number),
 				Title: issue.Title, Description: issue.Description, StatusKey: issue.StatusKey, Priority: issue.Priority,
 				ProjectID: workflowUUIDPointer(issue.ProjectID), ParentID: workflowUUIDPointer(issue.ParentID),
 			}
 			if out.Issue.ProjectID != nil {
+				round, err := q.LatestReviewState(ctx, db.LatestReviewStateParams{WorkspaceID: wsID, IssueID: issue.ID})
+				if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+					return fmt.Errorf("read delivery feedback: %w", err)
+				}
+				if round.State == "returned" {
+					out.Issue.ReviewFeedback = round.DecisionReason
+				}
 				out.Project, err = loadRunProject(ctx, q, wsID, *out.Issue.ProjectID)
 				if err != nil {
 					return err

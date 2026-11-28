@@ -52,6 +52,7 @@ const settingsKeywords = "settings 设置";
 const pageEntries: readonly PageEntry[] = [
   { key: "issues", label: t("issues"), keywords: "issues tasks board", href: paths.issues, icon: ChecklistIcon },
   { key: "myIssues", label: t("myIssues"), keywords: "my issues assigned created inbox 我的 指派 创建", href: paths.myIssues, icon: InboxIcon },
+  { key: "myReviews", label: t("myReviews"), keywords: "review 审核 验收", href: paths.myReviews, icon: InboxIcon },
   { key: "projects", label: t("projects"), keywords: "projects", href: paths.projects, icon: ProjectBoardIcon },
   { key: "chats", label: tSquads("navChats"), keywords: "chats conversations messages", href: paths.chats, icon: SpeechIcon },
   { key: "agents", label: t("agents"), keywords: "agents bots", href: paths.agents, icon: BotIcon },

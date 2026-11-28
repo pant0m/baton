@@ -86,6 +86,7 @@ func (s *IssueService) List(ctx context.Context, wsID uuid.UUID, in IssueListInp
 		if err != nil {
 			return err
 		}
+		params.ExactNumber, _ = parseIssueIdentifier(workspace.IssuePrefix, strings.TrimSpace(in.Query))
 		if len(in.StatusKeys) > 0 {
 			statuses, err := q.ListIssueStatuses(ctx, wsID)
 			if err != nil {

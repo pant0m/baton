@@ -2,9 +2,9 @@ import { expect, test } from "vitest";
 import { createMemoryStorage } from "../platform/storage";
 import { createIssueViewStore } from "./view-store";
 
-test("persists view and hidden columns by workspace, with session-only filters", () => {
+test("restores board filters only within the same workspace, member and project", () => {
   const storage = createMemoryStorage();
-  const store = createIssueViewStore(storage, "one");
+  const store = createIssueViewStore(storage, "one", "owner");
   expect(store.getState()).toMatchObject({ view: "board", hiddenColumns: ["cancelled"], filters: { workspace: {}, projects: {} } });
   store.getState().setView("list");
   store.getState().toggleColumn("cancelled");
@@ -17,13 +17,11 @@ test("persists view and hidden columns by workspace, with session-only filters",
     workspace: { q: "draft", statusKey: ["done"] },
     projects: { atlas: {}, boreal: { q: "release" } },
   });
-  expect(JSON.parse(storage.getItem("baton.issue-view.one")!)).toEqual({
-    state: { view: "list", hiddenColumns: ["done"] }, version: 0,
+  expect(createIssueViewStore(storage, "one", "owner").getState()).toMatchObject({
+    view: "list", hiddenColumns: ["done"], filters: store.getState().filters,
   });
-  expect(createIssueViewStore(storage, "one").getState()).toMatchObject({
-    view: "list", hiddenColumns: ["done"], filters: { workspace: {}, projects: {} },
-  });
-  expect(createIssueViewStore(storage, "two").getState()).toMatchObject({
+  expect(createIssueViewStore(storage, "one", "other").getState().filters).toEqual({ workspace: {}, projects: {} });
+  expect(createIssueViewStore(storage, "two", "owner").getState()).toMatchObject({
     view: "board", hiddenColumns: ["cancelled"], filters: { workspace: {}, projects: {} },
   });
 });

@@ -9,13 +9,15 @@ const handlerSchema = z.object({ type: z.string(), id: z.string().nullable() }).
 
 export const WorkflowStepSchema = z.object({
   status_key: z.string(),
+  requires_review: z.boolean().optional(),
   position: z.number().int(),
   handler: handlerSchema,
   instructions: z.string(),
   next_status_key: z.string().nullable(),
   back_status_key: z.string().nullable(),
   effective_next_status_key: z.string().nullable(),
-}).transform(({ status_key, next_status_key, back_status_key, effective_next_status_key, ...step }) => ({
+}).transform(({ status_key, next_status_key, back_status_key, effective_next_status_key, requires_review, ...step }) => ({
+  ...(requires_review ? { requiresReview: true } : {}),
   ...step, statusKey: status_key, nextStatusKey: next_status_key, backStatusKey: back_status_key,
   effectiveNextStatusKey: effective_next_status_key,
 }));
@@ -38,6 +40,7 @@ export const WorkflowListSchema = z.object({ workflows: z.array(WorkflowSchema) 
 export type Workflow = z.infer<typeof WorkflowSchema>;
 export type WorkflowStep = z.infer<typeof WorkflowStepSchema>;
 export type WorkflowStepInput = {
+  requiresReview?: boolean;
   statusKey: string;
   handler?: WorkflowStep["handler"];
   instructions?: string;
@@ -52,7 +55,8 @@ export function workflowBody(input: CreateWorkflowInput) {
   return {
     name: input.name,
     description: input.description,
-    steps: input.steps.map(({ statusKey, handler, instructions, nextStatusKey, backStatusKey }) => ({
+    steps: input.steps.map(({ statusKey, handler, instructions, nextStatusKey, backStatusKey, requiresReview }) => ({
+      ...(requiresReview ? { requires_review:true } : {}),
       status_key: statusKey,
       handler: handler?.type === "unknown" ? { type: handler.wireType, id: handler.id } : handler,
       instructions, next_status_key: nextStatusKey, back_status_key: backStatusKey,

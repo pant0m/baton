@@ -215,6 +215,18 @@ func TestBuildIssuePromptWorkflowSquadAndGuest(t *testing.T) {
 	}
 }
 
+func TestIssuePromptIdentifiesDirectHandoffForASquadMember(t *testing.T) {
+	bundle := protocol.RunExecutionBundle{Issue: protocol.IssueSnapshot{Identifier: "ENG-42", DirectAssignee: true}}
+	prompt := buildRunPrompt(&bundle, false)
+	if !strings.Contains(prompt, "assigned directly to you") || !strings.Contains(prompt, `"$BATON_CLI" issue status ENG-42`) {
+		t.Fatalf("direct run has no handoff instructions: %s", prompt)
+	}
+	bundle.Squad = &protocol.SquadBriefingSnapshot{Role: "member", Mode: "leader_dispatch"}
+	if strings.Contains(buildRunPrompt(&bundle, false), "assigned directly to you") {
+		t.Fatal("squad member received the direct owner's handoff")
+	}
+}
+
 func TestBuildIssuePromptCommentsTruncatesOldestAt64KiB(t *testing.T) {
 	// 5 comments of 20 KiB each -> 100 KiB total; newest 2 (~40 KiB) fit in 64 KiB, oldest are dropped.
 	var inputs []protocol.RunInputSnapshot

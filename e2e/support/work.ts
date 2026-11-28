@@ -13,7 +13,7 @@ export async function workspace(page: Page) {
   return { ...owner, id };
 }
 
-export async function write(page: Page, method: "POST" | "PATCH" | "PUT", path: string, workspaceId: string, data: object) {
+export async function write(page: Page, method: "POST" | "PATCH" | "PUT" | "DELETE", path: string, workspaceId: string, data?: object) {
   const csrf = (await page.context().cookies(page.url())).find(cookie => cookie.name === "baton_csrf");
   if (!csrf) throw new Error("Missing CSRF cookie");
   return page.request.fetch(path, { method, data, headers: { "X-Workspace-ID": workspaceId, "X-CSRF-Token": csrf.value } });
@@ -52,6 +52,20 @@ export function column(page: Page, name: string) {
 
 export function moveButton(page: Page, identifier: string) {
   return page.getByRole("button", { name: format(t("issueMove"), { name: identifier }), exact: true });
+}
+
+export async function startDrag(page: Page, identifier: string, target: Locator, verticalFraction: number, offset = 0) {
+  const handle = page.getByRole("button", { name: format(t("issueDrag"), { name: identifier }), exact: true });
+  await handle.scrollIntoViewIfNeeded();
+  const from = await handle.boundingBox();
+  const to = await target.boundingBox();
+  if (!from || !to) throw new Error("Drag endpoints are missing");
+  const x = from.x + from.width / 2;
+  const y = from.y + from.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x, y + 8);
+  await page.mouse.move(to.x + to.width / 2, to.y + to.height * verticalFraction + offset, { steps: 10 });
 }
 
 export async function comment(page: Page, body: string) {

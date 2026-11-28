@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -1139,14 +1140,19 @@ func (d *daemon) runSession(parent, ctx context.Context, ar *activeRun, bundle *
 		scope = "issue"
 	}
 
+	instructions := bundle.Agent.Instructions
+	if scope == "chat" {
+		instructions += "\nThis private chat has read-only access to Baton. For a request to create a Baton issue, propose a draft and ask the member to confirm the message's create action. Harness task lists are private scratchpads and cannot provide a Baton issue number."
+	}
 	options := agent.RunOptions{
 		WorkDir: work.Name(), SessionDir: dir, SessionID: sessionID,
-		Prompt: buildRunPromptWithWorktree(bundle, resumed, work.localWorktree), SystemPrompt: bundle.Agent.Instructions, Model: bundle.Agent.Model, ThinkingLevel: bundle.Agent.ThinkingLevel,
+		Prompt: buildRunPromptWithWorktree(bundle, resumed, work.localWorktree), SystemPrompt: instructions, Model: bundle.Agent.Model, ThinkingLevel: bundle.Agent.ThinkingLevel,
 		WorkspaceMCP: bundle.WorkspaceMCPServers, AgentPrivateMCP: bundle.AgentPrivateMCPServers,
 		EnvVars: bundle.Agent.EnvVars, CustomArgs: bundle.Agent.CustomArgs, SkillPaths: skills, LocalUserConfigDir: d.cfg.LocalUserConfigDir,
 		Mode: mode,
 		BatonEnv: agent.BatonRunEnv{
-			APIURL: d.cfg.APIURL, RunToken: bundle.RunToken, RunID: runID.String(),
+			CLIPath: batonCLIPath(),
+			APIURL:  d.cfg.APIURL, RunToken: bundle.RunToken, RunID: runID.String(),
 			AgentID: bundle.Run.AgentID.String(), WorkspaceID: d.cfg.WorkspaceID, Scope: scope,
 		},
 	}
@@ -1559,4 +1565,15 @@ func waitContext(ctx context.Context, delay time.Duration) bool {
 	case <-timer.C:
 		return true
 	}
+}
+
+func batonCLIPath() string {
+	if binary, err := os.Executable(); err == nil {
+		name := filepath.Base(binary)
+		if strings.EqualFold(name, "baton") || strings.EqualFold(name, "baton.exe") {
+			return binary
+		}
+	}
+	path, _ := exec.LookPath("baton")
+	return path
 }

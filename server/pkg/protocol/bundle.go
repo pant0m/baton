@@ -145,14 +145,17 @@ type ChatHistoryMessage struct {
 }
 
 type IssueSnapshot struct {
-	ID          uuid.UUID  `json:"id"`
-	Identifier  string     `json:"identifier"`
-	Title       string     `json:"title"`
-	Description string     `json:"description"`
-	StatusKey   string     `json:"status_key"`
-	Priority    string     `json:"priority"`
-	ProjectID   *uuid.UUID `json:"project_id"`
-	ParentID    *uuid.UUID `json:"parent_id"`
+	DirectAssignee     bool       `json:"direct_assignee,omitempty"`
+	AcceptanceCriteria string     `json:"acceptance_criteria,omitempty"`
+	ReviewFeedback     string     `json:"review_feedback,omitempty"`
+	ID                 uuid.UUID  `json:"id"`
+	Identifier         string     `json:"identifier"`
+	Title              string     `json:"title"`
+	Description        string     `json:"description"`
+	StatusKey          string     `json:"status_key"`
+	Priority           string     `json:"priority"`
+	ProjectID          *uuid.UUID `json:"project_id"`
+	ParentID           *uuid.UUID `json:"parent_id"`
 }
 
 type ProjectSnapshot struct {

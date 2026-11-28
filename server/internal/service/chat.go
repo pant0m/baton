@@ -168,6 +168,23 @@ type ChatGetInput struct {
 	BeforeTurnSeq *int64
 }
 
+type ChatIssueReceipt struct {
+	IssueID        *uuid.UUID `json:"issue_id"`
+	DeletedIssueID *uuid.UUID `json:"deleted_issue_id,omitempty"`
+}
+
+// IssueReceipt is an owner-scoped read that also works for older, paginated messages.
+func (s *ChatService) IssueReceipt(ctx context.Context, ws, owner, chatID, messageID uuid.UUID) (ChatIssueReceipt, error) {
+	receipt, err := s.queries.GetOwnedChatIssueReceipt(ctx, db.GetOwnedChatIssueReceiptParams{WorkspaceID: ws, OwnerUserID: owner, ChatID: chatID, MessageID: messageID})
+	if err != nil {
+		return ChatIssueReceipt{}, chatLookupError(err)
+	}
+	if receipt.IssueDeleted {
+		return ChatIssueReceipt{DeletedIssueID: workflowUUIDPointer(receipt.PublishedIssueID)}, nil
+	}
+	return ChatIssueReceipt{IssueID: workflowUUIDPointer(receipt.PublishedIssueID)}, nil
+}
+
 type ChatDraftRecovery struct {
 	RunID uuid.UUID `json:"run_id"`
 	Body  string    `json:"body"`

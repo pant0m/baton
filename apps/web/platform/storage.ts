@@ -1,5 +1,14 @@
 import { createMemoryStorage, type StorageAdapter } from "@baton/core";
 
+function keysWithPrefix(storage: Storage, prefix: string): string[] {
+  const keys: string[] = [];
+  for (let index = 0; index < storage.length; index++) {
+    const key = storage.key(index);
+    if (key?.startsWith(prefix)) keys.push(key);
+  }
+  return keys;
+}
+
 export function createBrowserStorage(): StorageAdapter {
   const memory = createMemoryStorage();
   if (typeof window === "undefined") return memory;
@@ -12,6 +21,14 @@ export function createBrowserStorage(): StorageAdapter {
   }
 
   return {
+    keys(prefix) {
+      try {
+        if (storage) return keysWithPrefix(storage, prefix);
+      } catch {
+        storage = null;
+      }
+      return memory.keys?.(prefix) ?? [];
+    },
     getItem(key) {
       if (storage) {
         try {
@@ -46,6 +63,10 @@ export function createBrowserStorage(): StorageAdapter {
 
 export function createDurableBrowserStorage(): StorageAdapter {
   return {
+    keys(prefix) {
+      if (typeof window === "undefined") return [];
+      return keysWithPrefix(window.localStorage, prefix);
+    },
     getItem(key) {
       if (typeof window === "undefined") return null;
       try {

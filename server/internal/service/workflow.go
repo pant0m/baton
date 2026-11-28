@@ -255,12 +255,15 @@ func (s *WorkflowService) UpdateWithRemap(ctx context.Context, wsID, id uuid.UUI
 			if err != nil {
 				return err
 			}
-			if len(applicable) > 0 {
+			if len(applicable) > 0 || slices.ContainsFunc(steps, func(v Step) bool { return v.RequiresReview }) || slices.ContainsFunc(replacement, func(v Step) bool { return v.RequiresReview }) {
 				projects, err := q.LockProjectsUsingWorkflow(ctx, db.LockProjectsUsingWorkflowParams{
 					WorkspaceID: wsID, WorkflowID: issueUUID(id),
 				})
 				if err != nil {
 					return fmt.Errorf("lock projects for workflow step removal: %w", err)
+				}
+				if err := applyReviewMigration(ctx, q, wsID, projects, steps, replacement, id, id, applicable, now); err != nil {
+					return err
 				}
 				if err := sortRemapSources(ctx, q, wsID, required); err != nil {
 					return err
@@ -361,7 +364,7 @@ func (s *WorkflowService) prepareSteps(ctx context.Context, tx pgx.Tx, q *db.Que
 			return nil, err
 		}
 		step.Category = status.Category
-		if step.Handler.Type == "member" && !unchangedStepHandler(*step, previous) {
+		if step.Handler.Type == "member" && (step.RequiresReview || !unchangedStepHandler(*step, previous)) {
 			_, err := q.GetMember(ctx, db.GetMemberParams{WorkspaceID: wsID, UserID: *step.Handler.ID})
 			if errors.Is(err, pgx.ErrNoRows) {
 				return nil, stepValidation(i, "handler_id", "handler must be a member of this workspace")
@@ -371,7 +374,36 @@ func (s *WorkflowService) prepareSteps(ctx context.Context, tx pgx.Tx, q *db.Que
 			}
 		}
 	}
-	return NormalizeSteps(steps), nil
+	steps = NormalizeSteps(steps)
+	for i, step := range steps {
+		if !step.RequiresReview {
+			continue
+		}
+		next := step.NextStatusKey
+		if next == nil {
+			value, ok := defaultNextAt(steps, i)
+			if ok {
+				next = &value
+			}
+		}
+		if next == nil || !slices.ContainsFunc(steps[i+1:], func(s Step) bool { return s.StatusKey == *next && s.Category != "closed" && s.StatusKey != "blocked" }) {
+			return nil, stepValidation(i, "next_status_key", "review must advance to a later step")
+		}
+		if !slices.ContainsFunc(steps[:i], func(s Step) bool {
+			return reviewReturnTarget(s) && (step.BackStatusKey == nil || *step.BackStatusKey == s.StatusKey)
+		}) {
+			return nil, stepValidation(i, "back_status_key", "review needs an earlier work step for returned deliveries")
+		}
+		for _, skipped := range steps[i+1:] {
+			if skipped.StatusKey == *next {
+				break
+			}
+			if skipped.RequiresReview {
+				return nil, stepValidation(i, "next_status_key", "approval cannot skip another review")
+			}
+		}
+	}
+	return steps, nil
 }
 
 func lockWorkflowHandlers(ctx context.Context, q *db.Queries, wsID uuid.UUID, input, previous []Step) error {
@@ -448,6 +480,7 @@ func (s *WorkflowService) removedStepUsage(ctx context.Context, tx pgx.Tx, wsID,
 
 func sameDefaultStep(current, requested Step) bool {
 	return current.StatusKey == requested.StatusKey && requested.Handler.Type == "none" &&
+		!requested.RequiresReview &&
 		requested.Handler.ID == nil && requested.Instructions == "" &&
 		requested.NextStatusKey == nil && requested.BackStatusKey == nil
 }
@@ -503,7 +536,8 @@ func insertWorkflowSteps(ctx context.Context, q *db.Queries, wsID, id uuid.UUID,
 		err := q.CreateWorkflowStep(ctx, db.CreateWorkflowStepParams{
 			WorkspaceID: wsID, WorkflowID: id, StatusKey: step.StatusKey, Position: step.Position,
 			HandlerType: step.Handler.Type, HandlerID: nullableWorkflowUUID(step.Handler.ID), Instructions: step.Instructions,
-			NextStatusKey: nullableWorkflowKey(step.NextStatusKey), BackStatusKey: nullableWorkflowKey(step.BackStatusKey),
+			RequiresReview: step.RequiresReview,
+			NextStatusKey:  nullableWorkflowKey(step.NextStatusKey), BackStatusKey: nullableWorkflowKey(step.BackStatusKey),
 		})
 		if err != nil {
 			return fmt.Errorf("insert workflow step %q: %w", step.StatusKey, err)
@@ -522,7 +556,8 @@ func loadWorkflowSteps(ctx context.Context, q *db.Queries, wsID uuid.UUID, ids [
 		v := row.WorkflowStep
 		step := Step{
 			StatusKey: v.StatusKey, Position: v.Position, Category: row.Category, Instructions: v.Instructions,
-			Handler: StepHandler{Type: v.HandlerType, ID: workflowUUIDPointer(v.HandlerID)},
+			RequiresReview: v.RequiresReview,
+			Handler:        StepHandler{Type: v.HandlerType, ID: workflowUUIDPointer(v.HandlerID)},
 		}
 		if v.NextStatusKey.Valid {
 			step.NextStatusKey = &v.NextStatusKey.String

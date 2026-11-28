@@ -144,7 +144,17 @@ func buildIssuePrompt(bundle *protocol.RunExecutionBundle, worktree *localWorktr
 		fmt.Fprintf(&prompt, "Project: %s\n", bundle.Project.Name)
 	}
 	prompt.WriteString("\nUse the baton_* tools or the baton CLI to read the issue, post progress comments, or update its status.\n")
+	fmt.Fprintf(&prompt, "For a signed delivery, use baton_issue_comment or run the CLI at BATON_CLI: \"$BATON_CLI\" issue comment add %s --body-file <report>. Use the run's environment. A harness task list cannot publish a Baton issue or delivery.\n", issue.Identifier)
+	if issue.DirectAssignee && bundle.Squad == nil {
+		fmt.Fprintf(&prompt, "Assignment: this issue is assigned directly to you. You own the delivery and the requested handoff. After posting the report, use baton_issue_status or \"$BATON_CLI\" issue status %s <status-key> for the requested next step.\n", issue.Identifier)
+	}
 	fmt.Fprintf(&prompt, "\nDescription:\n%s\n", issue.Description)
+	if issue.AcceptanceCriteria != "" {
+		fmt.Fprintf(&prompt, "\nAcceptance criteria:\n%s\n", issue.AcceptanceCriteria)
+	}
+	if issue.ReviewFeedback != "" {
+		fmt.Fprintf(&prompt, "\nReviewer requested changes:\n%s\n", issue.ReviewFeedback)
+	}
 
 	if step := bundle.WorkflowStep; step != nil {
 		prompt.WriteString("\n## Workflow Step\n")

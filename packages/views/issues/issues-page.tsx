@@ -3,7 +3,7 @@
 import {
   applicableSteps, boardColumnQueryOptions, handoffTarget, membersQueryOptions, projectQueryOptions,
   projectsQueryOptions, statusesQueryOptions, useMoveIssueMutation, workflowsQueryOptions,
-  type BoardColumnFilters, type Issue, type IssueList as IssuePage, type WorkflowStep,
+  type BoardColumnFilters, type Issue, type IssueList as IssuePage, type ReviewDeliveryInput, type WorkflowStep,
 } from "@baton/core";
 import { Button, Callout, Menu, SegmentedControl } from "@baton/ui";
 import { useQuery, useQueryClient, type InfiniteData } from "@tanstack/react-query";
@@ -36,7 +36,7 @@ type MenuFocus = {
   settled: boolean;
 };
 
-type PendingMove = { issue: Issue; target: MoveTarget; memberId: string };
+type PendingMove = { issue: Issue; target: MoveTarget; memberId: string; requiresReview: boolean };
 
 // Mirrors the secondary button so the column menu sits flush beside the view switch and primary action.
 const toolbarTrigger = "border border-divider bg-surface! px-2.5! text-ink! shadow-xs hover:border-border-strong hover:bg-surface-subtle!";
@@ -192,7 +192,7 @@ function IssueSurface({ projectId }: { projectId?: string }) {
     return input && plannedPosition(cards, issue.id, input);
   };
 
-  async function send(issue: Issue, target: MoveTarget, confirmedMember?: string) {
+  async function send(issue: Issue, target: MoveTarget, confirmedMember?: string, delivery?: ReviewDeliveryInput) {
     // Re-read both columns. Earlier optimistic moves may have changed their displayed order.
     const current = cardsIn(issue.statusKey)?.find(card => card.id === issue.id);
     const displayed = visibleWorkflow.includes(target.statusKey);
@@ -207,8 +207,9 @@ function IssueSurface({ projectId }: { projectId?: string }) {
     const input = planDrop(current, { ...target, cards: cards ?? [] }, target.slot, issueSteps);
     if (!input) return unchanged();
     const handler = handoffTarget(current, target.statusKey, issueSteps, { memberIds });
-    if (handler && handler.id !== confirmedMember) {
-      setPendingMove({ issue: current, target, memberId: handler.id });
+    const requiresReview = !!issueSteps?.find((step) => step.statusKey === target.statusKey)?.requiresReview;
+    if (handler && (handler.id !== confirmedMember || (requiresReview && !delivery))) {
+      setPendingMove({ issue: current, target, memberId: handler.id, requiresReview });
       return;
     }
     const button = target.menuTrigger;
@@ -221,7 +222,7 @@ function IssueSurface({ projectId }: { projectId?: string }) {
     } : null;
     if (focus) menuFocus.current = focus;
     try {
-      await move.mutateAsync({ id: current.id, input });
+      await move.mutateAsync({ id: current.id, input: { ...input, ...delivery } });
       setRefusal(undefined);
       const status = statusName(target.statusKey);
       if (!button) {
@@ -319,9 +320,10 @@ function IssueSurface({ projectId }: { projectId?: string }) {
       workflows={workflows} projects={projects} members={members} membersTruncated={membersTruncated} statusName={statusName} onClose={() => setCreating(false)} />}
     {pendingMove && !pendingMemberDeparted && <HandoffConfirm
       member={members ? memberName(pendingMove.memberId, members, membersTruncated) : t("issueConfiguredHandler")} status={statusName(pendingMove.target.statusKey)}
-      onClose={() => setPendingMove(undefined)} onConfirm={() => {
+      reviewIssueId={pendingMove.requiresReview ? pendingMove.issue.id : undefined}
+      onClose={() => setPendingMove(undefined)} onConfirm={(delivery) => {
         setPendingMove(undefined);
-        void send(pendingMove.issue, pendingMove.target, pendingMove.memberId);
+        void send(pendingMove.issue, pendingMove.target, pendingMove.memberId, delivery);
       }} />}
   </section>;
 }

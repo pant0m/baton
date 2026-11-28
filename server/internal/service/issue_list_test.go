@@ -2,6 +2,7 @@ package service_test
 
 import (
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -9,6 +10,25 @@ import (
 
 	"baton/server/internal/service"
 )
+
+func TestIssueListFullIdentifierRespectsBoardFilters(t *testing.T) {
+	f := newRunFixture(t)
+	ctx := t.Context()
+	row, err := f.issues.Create(ctx, f.ws, f.actor, service.IssueInput{Title: new("Delivery note"), Priority: new("high")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, query := range []string{row.Identifier, strings.ToLower(row.Identifier), "Delivery"} {
+		found, _, err := f.issues.List(ctx, f.ws, service.IssueListInput{Query: query, Priority: "high"})
+		if err != nil || len(found) != 1 || found[0].ID != row.ID {
+			t.Errorf("query %q: got %v, %v", query, found, err)
+		}
+	}
+	found, _, err := f.issues.List(ctx, f.ws, service.IssueListInput{Query: row.Identifier, Priority: "low"})
+	if err != nil || len(found) != 0 {
+		t.Fatalf("filtered lookup: %v, %v", found, err)
+	}
+}
 
 func TestIssueListAssigneeTypeAndHistoryAcrossPages(t *testing.T) {
 	f := newRunFixture(t)

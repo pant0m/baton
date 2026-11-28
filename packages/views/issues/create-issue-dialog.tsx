@@ -1,11 +1,12 @@
 import {
-  ApiError, applicableSteps, handoffTarget, useCreateIssueMutation, type CreateIssueInput, type Member, type ProjectListItem, type Workflow,
+  ApiError, applicableSteps, handoffTarget, useCreateIssueMutation, type ChatIssueFields, type CreateIssueInput, type Member, type ProjectListItem, type Workflow,
 } from "@baton/core";
 import { Button, Callout, Dialog, DialogBody, DialogFooter, DialogForm, Field, Input, Select, Textarea } from "@baton/ui";
 import { useState, type FormEvent, type ReactNode } from "react";
 import { LoadFeedback } from "../settings/settings-controls";
 import { actorOption, ActorOptions, isSquadSelectable, selectableActor, useWorkspaceAgents, useWorkspaceSquads } from "../agents/actor-options";
 import { errorMessage } from "../error-message";
+import { tChats } from "../i18n/zh-chats";
 import { format, t } from "../i18n";
 import { useWorkspace } from "../layout/workspace-guard";
 import { LabelPicker } from "../labels/label-picker";
@@ -15,8 +16,9 @@ import { issuePriorityLabel, priorities } from "./issue-priority";
 import { actorLabel, memberName } from "./issue-display";
 
 export function CreateIssueDialog({
-  initialProjectId, fixedProject, initialAssignee, projects, workflows, members, membersTruncated, statusName, lookupFeedback, onClose,
+  initialProjectId, fixedProject, initialAssignee, projects, workflows, members, membersTruncated, statusName, lookupFeedback, onClose, chatDraft,
 }: {
+  chatDraft?: ChatIssueDraft;
   initialProjectId?: string;
   fixedProject?: ProjectListItem;
   initialAssignee?: NonNullable<CreateIssueInput["assignee"]>;
@@ -30,21 +32,22 @@ export function CreateIssueDialog({
 }) {
   const api = useApi();
   const workspace = useWorkspace();
-  const create = useCreateIssueMutation(api, workspace.id);
-  const [title, setTitle] = useState("");
-  const [projectId, setProjectId] = useState(initialProjectId ?? "");
-  const [statusKey, setStatusKey] = useState("");
-  const [priority, setPriority] = useState<CreateIssueInput["priority"]>();
+  const create = useCreateIssueMutation(api, workspace.id, chatDraft);
+  const fields = chatDraft?.fields;
+  const [title, setTitle] = useState(fields?.title ?? chatDraft?.title ?? "");
+  const [projectId, setProjectId] = useState(fields?.projectId ?? initialProjectId ?? "");
+  const [statusKey, setStatusKey] = useState(fields?.statusKey ?? "");
+  const [priority, setPriority] = useState<CreateIssueInput["priority"]>(fields?.priority);
   const agentQuery = useWorkspaceAgents();
   const squadQuery = useWorkspaceSquads();
   const agents = agentQuery.data?.agents;
   const squads = squadQuery.data?.squads;
-  const [assigneeValue, setAssigneeValue] = useState(() => actorOption(initialAssignee ?? null));
+  const [assigneeValue, setAssigneeValue] = useState(() => fields?.assignee ?? actorOption(initialAssignee ?? null));
   const labelQuery = useWorkspaceLabels();
   const labels = labelQuery.data?.labels;
-  const [labelIds, setLabelIds] = useState<readonly string[]>([]);
-  const [parent, setParent] = useState("");
-  const [description, setDescription] = useState("");
+  const [labelIds, setLabelIds] = useState<readonly string[]>(fields?.labelIds ?? []);
+  const [parent, setParent] = useState(fields?.parent ?? "");
+  const [description, setDescription] = useState(fields?.description ?? chatDraft?.description ?? "");
   const [busy, setBusy] = useState(false);
   const [errors, setErrors] = useState<{ title?: string; parent?: string; submit?: string }>({});
 
@@ -80,14 +83,26 @@ export function CreateIssueDialog({
           return;
         }
       }
-      await create.mutateAsync({
+      const issue = await create.mutateAsync({
         title: title.trim(), description: description || undefined, projectId: chosenProject,
         statusKey: statusKey || undefined, priority, assignee, parentId,
         labelIds: labelIds.length ? labelIds : undefined,
       });
+      chatDraft?.onReceipt(issue.id);
       onClose();
     } catch (cause) {
-      if (cause instanceof ApiError && cause.code === "validation" && cause.field === "parent_id") {
+      if (chatDraft && (!(cause instanceof ApiError) || cause.status === 0 || cause.status >= 500 || cause.code === "chat_issue_deleted")) {
+        try {
+          const receipt = await api.getChatIssueReceipt(chatDraft.chatId, chatDraft.messageId);
+          if (receipt.issueId) { chatDraft.onReceipt(receipt.issueId); onClose(); return; }
+          if (receipt.deletedIssueId && receipt.deletedIssueId !== chatDraft.replaceDeletedIssueId) {
+            chatDraft.onDeleted(receipt.deletedIssueId);
+            onClose();
+            return;
+          }
+          setErrors({ submit: tChats("chatIssueNotCreated") });
+        } catch { setErrors({ submit: tChats("chatIssueUnconfirmed") }); }
+      } else if (cause instanceof ApiError && cause.code === "validation" && cause.field === "parent_id") {
         setErrors({ parent: errorMessage(cause) });
       } else if (cause instanceof ApiError && cause.code === "validation" && cause.field === "title") {
         setErrors({ title: errorMessage(cause) });
@@ -102,14 +117,16 @@ export function CreateIssueDialog({
   return <Dialog title={t("issueNew")} busy={busy} onClose={onClose}>
     <DialogForm noValidate onSubmit={submit}>
       <DialogBody><fieldset disabled={busy} className="grid min-w-0 gap-3">
+        {chatDraft && <p className="text-caption text-muted">{tChats("chatIssuePublishNotice")}</p>}
         <Field label={t("issueTitle")} error={errors.title}>{props => <Input {...props} autoFocus required
           value={title} onChange={event => {
             setTitle(event.currentTarget.value);
+            chatDraft?.onEdit({title:event.currentTarget.value});
             setErrors(previous => ({ ...previous, title: undefined }));
           }} />}</Field>
         <div className="grid gap-3 sm:grid-cols-2">
           <Field label={t("projects")}>{props => <Select {...props} value={projectId} disabled={!!initialProjectId}
-            onChange={event => { setProjectId(event.currentTarget.value); setStatusKey(""); }}>
+            onChange={event => { setProjectId(event.currentTarget.value); setStatusKey(""); chatDraft?.onEdit({projectId:event.currentTarget.value,statusKey:""}); }}>
             {initialProjectId
               ? <option value={initialProjectId}>{fixedProject?.name ?? t("loading")}</option>
               : <>
@@ -119,16 +136,16 @@ export function CreateIssueDialog({
               </>}
           </Select>}</Field>
           <Field label={t("issueStatus")}>{props => <Select {...props} value={statusKey} disabled={!steps?.length}
-            onChange={event => setStatusKey(event.currentTarget.value)}>
+            onChange={event => {setStatusKey(event.currentTarget.value);chatDraft?.onEdit({statusKey:event.currentTarget.value});}}>
             <option value="">{t("issueStatusDefault")}</option>
             {steps?.map(step => <option key={step.statusKey} value={step.statusKey}>{statusName(step.statusKey)}</option>)}
           </Select>}</Field>
           <Field label={t("issuePriority")}>{props => <Select {...props} value={priority ?? ""}
-            onChange={event => setPriority(priorities.find(value => value === event.currentTarget.value))}>
+            onChange={event => {const priority=priorities.find(value=>value===event.currentTarget.value);setPriority(priority);chatDraft?.onEdit({priority});}}>
             <option value="">{t("issuePriorityUnset")}</option>
             {priorities.map(value => <option key={value} value={value}>{issuePriorityLabel(value)}</option>)}
           </Select>}</Field>
-          <Field label={t("issueAssignee")}>{props => <Select {...props} value={assigneeValue} onChange={event => setAssigneeValue(event.currentTarget.value)}>
+          <Field label={t("issueAssignee")}>{props => <Select {...props} value={assigneeValue} onChange={event => {setAssigneeValue(event.currentTarget.value);chatDraft?.onEdit({assignee:event.currentTarget.value});}}>
             <option value="">{t("issueDefaultAssignee")}</option>
             <option value="none">{t("issueCreateNoAssignee")}</option>
             {unavailableAssignee && <option value={assigneeValue} disabled>{actorLabel(assignee ?? null, members, membersTruncated, agents, squads)}</option>}
@@ -137,8 +154,10 @@ export function CreateIssueDialog({
         </div>
         {!!labels?.length && <div className="grid gap-1.5">
           <span className="font-medium">{t("labels")}</span>
-          <LabelPicker label={t("labelPicker")} labels={labels} selected={labelIds} onToggle={id => setLabelIds(previous =>
-            previous.includes(id) ? previous.filter(item => item !== id) : [...previous, id])} />
+          <LabelPicker label={t("labelPicker")} labels={labels} selected={labelIds} onToggle={id => {
+            const selected=labelIds.includes(id) ? labelIds.filter(item=>item!==id) : [...labelIds,id];
+            setLabelIds(selected);chatDraft?.onEdit({labelIds:selected});
+          }} />
         </div>}
         {lookupFeedback}
         {(agentQuery.isError || squadQuery.isError) && <LoadFeedback queries={[agentQuery, squadQuery]} />}
@@ -148,10 +167,11 @@ export function CreateIssueDialog({
         <Field label={t("issueParent")} error={errors.parent}>{props => <Input {...props} value={parent}
           onChange={event => {
             setParent(event.currentTarget.value);
+            chatDraft?.onEdit({parent:event.currentTarget.value});
             setErrors(previous => ({ ...previous, parent: undefined }));
           }} />}</Field>
         <Field label={t("issueDescription")}>{props => <Textarea {...props} value={description}
-          onChange={event => setDescription(event.currentTarget.value)} />}</Field>
+          onChange={event => {setDescription(event.currentTarget.value);chatDraft?.onEdit({description:event.currentTarget.value});}} />}</Field>
       </fieldset></DialogBody>
       {errors.submit && <Callout role="alert" tone="warning">{errors.submit}</Callout>}
       <DialogFooter>
@@ -160,4 +180,16 @@ export function CreateIssueDialog({
       </DialogFooter>
     </DialogForm>
   </Dialog>;
+}
+
+export interface ChatIssueDraft {
+  replaceDeletedIssueId?: string;
+  onDeleted: (issueId: string) => void;
+  fields?: ChatIssueFields;
+  onEdit: (patch:ChatIssueFields)=>void;
+  chatId: string;
+  messageId: string;
+  title: string;
+  description: string;
+  onReceipt: (issueId: string) => void;
 }

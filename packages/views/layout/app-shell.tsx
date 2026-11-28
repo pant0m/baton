@@ -16,6 +16,7 @@ import { tSquads } from "../i18n/zh-squads";
 import { NavigationLink, useNavigation } from "../platform/navigation";
 import { useRealtimeDisconnected } from "../platform/realtime";
 import { useAuth } from "./auth-guard";
+import { useMyReviews } from "../issues/my-reviews-page";
 import { CommandPalette } from "./command-palette";
 import { GlobalCreateIssue } from "./global-create-issue";
 import { monogramOf } from "./monogram";
@@ -34,6 +35,7 @@ type NavItem = {
 const primaryNavItems: readonly NavItem[] = [
   { key: "issues", href: paths.issues, label: t("issues"), icon: ChecklistIcon },
   { key: "myIssues", href: paths.myIssues, label: t("myIssues"), icon: InboxIcon },
+  { key: "myReviews", href: paths.myReviews, label: t("myReviews"), icon: BadgeRibbonIcon },
   { key: "projects", href: paths.projects, label: t("projects"), icon: ProjectBoardIcon },
   { key: "chats", href: paths.chats, label: tSquads("navChats"), icon: SpeechIcon },
   {
@@ -102,6 +104,7 @@ function ShellNav({ id, collapsed, onClick, onOpenSearch, onOpenCreate }: {
   const { me, logout } = useAuth();
   const workspace = useWorkspace();
   const settingsLink = useRef<HTMLAnchorElement>(null);
+  const reviews = useMyReviews();
 
   function renderLink({ key, href, matchPaths, label, icon: Glyph }: NavItem, isSettings = false) {
     return (
@@ -111,6 +114,7 @@ function ShellNav({ id, collapsed, onClick, onOpenSearch, onOpenCreate }: {
         <span className={`flex items-center gap-2.5 ${collapsed ? "justify-center" : ""}`}>
           <Glyph />
           <span className={collapsed ? "sr-only" : undefined}>{label}</span>
+          {key === "myReviews" && !!reviews.data?.reviews.length && <span className={collapsed ? "sr-only" : "ml-auto text-caption tabular-nums"}>{reviews.data.reviews.length}</span>}
         </span>
       </NavigationLink>
     );

@@ -133,21 +133,22 @@ type Chat struct {
 }
 
 type ChatMessage struct {
-	ID           uuid.UUID          `json:"id"`
-	WorkspaceID  uuid.UUID          `json:"workspace_id"`
-	ChatID       uuid.UUID          `json:"chat_id"`
-	TurnSeq      int64              `json:"turn_seq"`
-	Role         string             `json:"role"`
-	AuthorType   string             `json:"author_type"`
-	AuthorID     uuid.UUID          `json:"author_id"`
-	Body         string             `json:"body"`
-	RunID        pgtype.UUID        `json:"run_id"`
-	SteeredRunID pgtype.UUID        `json:"steered_run_id"`
-	ClientOpID   pgtype.Text        `json:"client_op_id"`
-	WithdrawnAt  pgtype.Timestamptz `json:"withdrawn_at"`
-	Status       string             `json:"status"`
-	CreatedAt    time.Time          `json:"created_at"`
-	UpdatedAt    time.Time          `json:"updated_at"`
+	ID               uuid.UUID          `json:"id"`
+	WorkspaceID      uuid.UUID          `json:"workspace_id"`
+	ChatID           uuid.UUID          `json:"chat_id"`
+	TurnSeq          int64              `json:"turn_seq"`
+	Role             string             `json:"role"`
+	AuthorType       string             `json:"author_type"`
+	AuthorID         uuid.UUID          `json:"author_id"`
+	Body             string             `json:"body"`
+	RunID            pgtype.UUID        `json:"run_id"`
+	SteeredRunID     pgtype.UUID        `json:"steered_run_id"`
+	ClientOpID       pgtype.Text        `json:"client_op_id"`
+	WithdrawnAt      pgtype.Timestamptz `json:"withdrawn_at"`
+	Status           string             `json:"status"`
+	CreatedAt        time.Time          `json:"created_at"`
+	UpdatedAt        time.Time          `json:"updated_at"`
+	PublishedIssueID pgtype.UUID        `json:"published_issue_id"`
 }
 
 type Comment struct {
@@ -168,28 +169,30 @@ type Comment struct {
 	ClientOpID    pgtype.Text        `json:"client_op_id"`
 	AuthorSquadID pgtype.UUID        `json:"author_squad_id"`
 	AuthorIsGuest bool               `json:"author_is_guest"`
+	SourceRunID   pgtype.UUID        `json:"source_run_id"`
 }
 
 type Issue struct {
-	ID           uuid.UUID   `json:"id"`
-	WorkspaceID  uuid.UUID   `json:"workspace_id"`
-	Number       int32       `json:"number"`
-	Title        string      `json:"title"`
-	Description  string      `json:"description"`
-	StatusKey    string      `json:"status_key"`
-	Priority     string      `json:"priority"`
-	AssigneeType pgtype.Text `json:"assignee_type"`
-	AssigneeID   pgtype.UUID `json:"assignee_id"`
-	CreatorType  string      `json:"creator_type"`
-	CreatorID    uuid.UUID   `json:"creator_id"`
-	ProjectID    pgtype.UUID `json:"project_id"`
-	ParentID     pgtype.UUID `json:"parent_id"`
-	StartDate    pgtype.Date `json:"start_date"`
-	DueDate      pgtype.Date `json:"due_date"`
-	Position     float64     `json:"position"`
-	Revision     int32       `json:"revision"`
-	CreatedAt    time.Time   `json:"created_at"`
-	UpdatedAt    time.Time   `json:"updated_at"`
+	ID                 uuid.UUID   `json:"id"`
+	WorkspaceID        uuid.UUID   `json:"workspace_id"`
+	Number             int32       `json:"number"`
+	Title              string      `json:"title"`
+	Description        string      `json:"description"`
+	StatusKey          string      `json:"status_key"`
+	Priority           string      `json:"priority"`
+	AssigneeType       pgtype.Text `json:"assignee_type"`
+	AssigneeID         pgtype.UUID `json:"assignee_id"`
+	CreatorType        string      `json:"creator_type"`
+	CreatorID          uuid.UUID   `json:"creator_id"`
+	ProjectID          pgtype.UUID `json:"project_id"`
+	ParentID           pgtype.UUID `json:"parent_id"`
+	StartDate          pgtype.Date `json:"start_date"`
+	DueDate            pgtype.Date `json:"due_date"`
+	Position           float64     `json:"position"`
+	Revision           int32       `json:"revision"`
+	CreatedAt          time.Time   `json:"created_at"`
+	UpdatedAt          time.Time   `json:"updated_at"`
+	AcceptanceCriteria string      `json:"acceptance_criteria"`
 }
 
 type IssueActivity struct {
@@ -209,6 +212,34 @@ type IssueLabel struct {
 	IssueID     uuid.UUID `json:"issue_id"`
 	LabelID     uuid.UUID `json:"label_id"`
 	CreatedAt   time.Time `json:"created_at"`
+}
+
+type IssueReview struct {
+	ID              uuid.UUID          `json:"id"`
+	WorkspaceID     uuid.UUID          `json:"workspace_id"`
+	IssueID         uuid.UUID          `json:"issue_id"`
+	WorkflowID      uuid.UUID          `json:"workflow_id"`
+	StatusKey       string             `json:"status_key"`
+	RoundNo         int32              `json:"round_no"`
+	ReviewerID      uuid.UUID          `json:"reviewer_id"`
+	SubmittedByType string             `json:"submitted_by_type"`
+	SubmittedByID   uuid.UUID          `json:"submitted_by_id"`
+	ReturnToType    string             `json:"return_to_type"`
+	ReturnToID      uuid.UUID          `json:"return_to_id"`
+	StepCriteria    string             `json:"step_criteria"`
+	IssueCriteria   string             `json:"issue_criteria"`
+	Delivery        string             `json:"delivery"`
+	SourceCommentID pgtype.UUID        `json:"source_comment_id"`
+	CommentRevision pgtype.Int4        `json:"comment_revision"`
+	SourceRunID     pgtype.UUID        `json:"source_run_id"`
+	NextStatusKey   string             `json:"next_status_key"`
+	BackStatusKey   pgtype.Text        `json:"back_status_key"`
+	SubmittedAt     time.Time          `json:"submitted_at"`
+	State           string             `json:"state"`
+	DecisionBy      pgtype.UUID        `json:"decision_by"`
+	DecisionReason  string             `json:"decision_reason"`
+	DecidedAt       pgtype.Timestamptz `json:"decided_at"`
+	InvalidatedAt   pgtype.Timestamptz `json:"invalidated_at"`
 }
 
 type IssueStatus struct {
@@ -304,39 +335,41 @@ type ProjectResource struct {
 }
 
 type Run struct {
-	ID              uuid.UUID          `json:"id"`
-	WorkspaceID     uuid.UUID          `json:"workspace_id"`
-	IssueID         pgtype.UUID        `json:"issue_id"`
-	AgentID         uuid.UUID          `json:"agent_id"`
-	RuntimeID       pgtype.UUID        `json:"runtime_id"`
-	TriggerKind     string             `json:"trigger_kind"`
-	TriggeredByType string             `json:"triggered_by_type"`
-	TriggeredByID   uuid.UUID          `json:"triggered_by_id"`
-	Status          string             `json:"status"`
-	Attempt         int32              `json:"attempt"`
-	RetryOfRunID    pgtype.UUID        `json:"retry_of_run_id"`
-	Generation      int64              `json:"generation"`
-	FailureKind     string             `json:"failure_kind"`
-	FailureMessage  string             `json:"failure_message"`
-	SessionID       string             `json:"session_id"`
-	ClaimedAt       pgtype.Timestamptz `json:"claimed_at"`
-	StartedAt       pgtype.Timestamptz `json:"started_at"`
-	FinishedAt      pgtype.Timestamptz `json:"finished_at"`
-	LastHeartbeatAt pgtype.Timestamptz `json:"last_heartbeat_at"`
-	CreatedAt       time.Time          `json:"created_at"`
-	UpdatedAt       time.Time          `json:"updated_at"`
-	AckedSeq        int64              `json:"acked_seq"`
-	ChatID          pgtype.UUID        `json:"chat_id"`
-	ChatTurnSeq     pgtype.Int8        `json:"chat_turn_seq"`
-	SquadID         pgtype.UUID        `json:"squad_id"`
-	IsGuest         bool               `json:"is_guest"`
-	WorkflowStep    string             `json:"workflow_step"`
-	TriggerContext  []byte             `json:"trigger_context"`
-	RunMode         string             `json:"run_mode"`
-	Steerable       bool               `json:"steerable"`
-	BranchName      string             `json:"branch_name"`
-	LeftoverRef     string             `json:"leftover_ref"`
-	ContextReceipt  []byte             `json:"context_receipt"`
+	ID                      uuid.UUID          `json:"id"`
+	WorkspaceID             uuid.UUID          `json:"workspace_id"`
+	IssueID                 pgtype.UUID        `json:"issue_id"`
+	AgentID                 uuid.UUID          `json:"agent_id"`
+	RuntimeID               pgtype.UUID        `json:"runtime_id"`
+	TriggerKind             string             `json:"trigger_kind"`
+	TriggeredByType         string             `json:"triggered_by_type"`
+	TriggeredByID           uuid.UUID          `json:"triggered_by_id"`
+	Status                  string             `json:"status"`
+	Attempt                 int32              `json:"attempt"`
+	RetryOfRunID            pgtype.UUID        `json:"retry_of_run_id"`
+	Generation              int64              `json:"generation"`
+	FailureKind             string             `json:"failure_kind"`
+	FailureMessage          string             `json:"failure_message"`
+	SessionID               string             `json:"session_id"`
+	ClaimedAt               pgtype.Timestamptz `json:"claimed_at"`
+	StartedAt               pgtype.Timestamptz `json:"started_at"`
+	FinishedAt              pgtype.Timestamptz `json:"finished_at"`
+	LastHeartbeatAt         pgtype.Timestamptz `json:"last_heartbeat_at"`
+	CreatedAt               time.Time          `json:"created_at"`
+	UpdatedAt               time.Time          `json:"updated_at"`
+	AckedSeq                int64              `json:"acked_seq"`
+	ChatID                  pgtype.UUID        `json:"chat_id"`
+	ChatTurnSeq             pgtype.Int8        `json:"chat_turn_seq"`
+	SquadID                 pgtype.UUID        `json:"squad_id"`
+	IsGuest                 bool               `json:"is_guest"`
+	WorkflowStep            string             `json:"workflow_step"`
+	TriggerContext          []byte             `json:"trigger_context"`
+	RunMode                 string             `json:"run_mode"`
+	Steerable               bool               `json:"steerable"`
+	BranchName              string             `json:"branch_name"`
+	LeftoverRef             string             `json:"leftover_ref"`
+	ContextReceipt          []byte             `json:"context_receipt"`
+	FirstDeliveryAt         pgtype.Timestamptz `json:"first_delivery_at"`
+	DeliveryTrackingEnabled bool               `json:"delivery_tracking_enabled"`
 }
 
 type RunEvent struct {
@@ -514,16 +547,17 @@ type Workflow struct {
 }
 
 type WorkflowStep struct {
-	ID            uuid.UUID   `json:"id"`
-	WorkspaceID   uuid.UUID   `json:"workspace_id"`
-	WorkflowID    uuid.UUID   `json:"workflow_id"`
-	StatusKey     string      `json:"status_key"`
-	Position      int32       `json:"position"`
-	HandlerType   string      `json:"handler_type"`
-	HandlerID     pgtype.UUID `json:"handler_id"`
-	Instructions  string      `json:"instructions"`
-	NextStatusKey pgtype.Text `json:"next_status_key"`
-	BackStatusKey pgtype.Text `json:"back_status_key"`
+	ID             uuid.UUID   `json:"id"`
+	WorkspaceID    uuid.UUID   `json:"workspace_id"`
+	WorkflowID     uuid.UUID   `json:"workflow_id"`
+	StatusKey      string      `json:"status_key"`
+	Position       int32       `json:"position"`
+	HandlerType    string      `json:"handler_type"`
+	HandlerID      pgtype.UUID `json:"handler_id"`
+	Instructions   string      `json:"instructions"`
+	NextStatusKey  pgtype.Text `json:"next_status_key"`
+	BackStatusKey  pgtype.Text `json:"back_status_key"`
+	RequiresReview bool        `json:"requires_review"`
 }
 
 type Workspace struct {

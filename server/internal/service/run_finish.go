@@ -294,6 +294,15 @@ func (s *RunService) finishRun(ctx context.Context, wsID, owner, runID uuid.UUID
 		if req.Outcome != "failed" || issue.ID == uuid.Nil {
 			return nil
 		}
+		if issue.ProjectID.Valid && issue.AssigneeType.String == "member" {
+			round, err := q.LatestReviewState(ctx, db.LatestReviewStateParams{WorkspaceID: wsID, IssueID: issue.ID})
+			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+				return err
+			}
+			if round.State == "pending" {
+				return nil
+			}
+		}
 		if req.FailureKind == "transient" && row.Attempt < 2 && agent.ID != uuid.Nil {
 			retry, err = enqueueRunRetry(ctx, q, row, agent, now)
 			if err != nil {

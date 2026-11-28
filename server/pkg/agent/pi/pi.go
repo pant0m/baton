@@ -109,6 +109,9 @@ func (a Adapter) Start(ctx context.Context, opts agent.RunOptions) (agent.Sessio
 		return nil, errors.New(redactor.RedactString(err.Error()))
 	}
 	env["PI_CODING_AGENT_DIR"] = dir
+	if opts.BatonEnv.CLIPath != "" {
+		env["BATON_CLI"] = opts.BatonEnv.CLIPath
+	}
 	env["BATON_API_URL"] = opts.BatonEnv.APIURL
 	env["BATON_RUN_TOKEN"] = opts.BatonEnv.RunToken
 	env["BATON_RUN_ID"] = opts.BatonEnv.RunID

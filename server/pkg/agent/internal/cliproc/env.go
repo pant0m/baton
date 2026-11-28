@@ -38,6 +38,9 @@ func Env(overrides map[string]string, baton *agent.BatonRunEnv) ([]string, []str
 		secrets = append(secrets, value)
 	}
 	if baton != nil {
+		if baton.CLIPath != "" {
+			env["BATON_CLI"] = baton.CLIPath
+		}
 		env["BATON_API_URL"] = baton.APIURL
 		env["BATON_RUN_TOKEN"] = baton.RunToken
 		env["BATON_RUN_ID"] = baton.RunID

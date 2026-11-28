@@ -72,20 +72,21 @@ func (q *Queries) CreateWorkflow(ctx context.Context, arg CreateWorkflowParams) 
 }
 
 const createWorkflowStep = `-- name: CreateWorkflowStep :exec
-INSERT INTO workflow_steps (workspace_id, workflow_id, status_key, position, handler_type, handler_id, instructions, next_status_key, back_status_key)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+INSERT INTO workflow_steps (workspace_id, workflow_id, status_key, position, handler_type, handler_id, instructions, next_status_key, back_status_key, requires_review)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
 `
 
 type CreateWorkflowStepParams struct {
-	WorkspaceID   uuid.UUID   `json:"workspace_id"`
-	WorkflowID    uuid.UUID   `json:"workflow_id"`
-	StatusKey     string      `json:"status_key"`
-	Position      int32       `json:"position"`
-	HandlerType   string      `json:"handler_type"`
-	HandlerID     pgtype.UUID `json:"handler_id"`
-	Instructions  string      `json:"instructions"`
-	NextStatusKey pgtype.Text `json:"next_status_key"`
-	BackStatusKey pgtype.Text `json:"back_status_key"`
+	WorkspaceID    uuid.UUID   `json:"workspace_id"`
+	WorkflowID     uuid.UUID   `json:"workflow_id"`
+	StatusKey      string      `json:"status_key"`
+	Position       int32       `json:"position"`
+	HandlerType    string      `json:"handler_type"`
+	HandlerID      pgtype.UUID `json:"handler_id"`
+	Instructions   string      `json:"instructions"`
+	NextStatusKey  pgtype.Text `json:"next_status_key"`
+	BackStatusKey  pgtype.Text `json:"back_status_key"`
+	RequiresReview bool        `json:"requires_review"`
 }
 
 func (q *Queries) CreateWorkflowStep(ctx context.Context, arg CreateWorkflowStepParams) error {
@@ -99,6 +100,7 @@ func (q *Queries) CreateWorkflowStep(ctx context.Context, arg CreateWorkflowStep
 		arg.Instructions,
 		arg.NextStatusKey,
 		arg.BackStatusKey,
+		arg.RequiresReview,
 	)
 	return err
 }
@@ -165,7 +167,7 @@ func (q *Queries) IsStatusUsedByWorkflow(ctx context.Context, arg IsStatusUsedBy
 }
 
 const listWorkflowSteps = `-- name: ListWorkflowSteps :many
-SELECT ws.id, ws.workspace_id, ws.workflow_id, ws.status_key, ws.position, ws.handler_type, ws.handler_id, ws.instructions, ws.next_status_key, ws.back_status_key, s.category
+SELECT ws.id, ws.workspace_id, ws.workflow_id, ws.status_key, ws.position, ws.handler_type, ws.handler_id, ws.instructions, ws.next_status_key, ws.back_status_key, ws.requires_review, s.category
 FROM workflow_steps ws
 JOIN issue_statuses s ON s.workspace_id = ws.workspace_id AND s.key = ws.status_key
 WHERE ws.workspace_id = $1 AND ws.workflow_id = ANY($2::uuid[])
@@ -202,6 +204,7 @@ func (q *Queries) ListWorkflowSteps(ctx context.Context, arg ListWorkflowStepsPa
 			&i.WorkflowStep.Instructions,
 			&i.WorkflowStep.NextStatusKey,
 			&i.WorkflowStep.BackStatusKey,
+			&i.WorkflowStep.RequiresReview,
 			&i.Category,
 		); err != nil {
 			return nil, err

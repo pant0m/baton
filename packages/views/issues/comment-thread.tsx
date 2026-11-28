@@ -104,7 +104,7 @@ function LiveComment({ comment, ...context }: Context & { comment: Comment }) {
     (comment.author.type === "member" && comment.author.id === me.user.id);
   const close = () => setAction(undefined);
   const author = actorLabel(comment.author, context.membersReady ? context.members : undefined, context.membersTruncated, context.agents);
-  return <article className="grid min-w-0 gap-2 rounded-panel border border-divider bg-surface p-3 shadow-(--shadow-card)">
+  return <article id={`comment-${comment.id}`} className="grid min-w-0 gap-2 rounded-panel border border-divider bg-surface p-3 shadow-(--shadow-card)">
     <header className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-caption text-muted">
       <span className="inline-flex min-w-0 items-center gap-1.5 self-center">
         {author !== t("issueMemberUnavailable") &&

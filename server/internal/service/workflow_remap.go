@@ -27,7 +27,8 @@ func (s *WorkflowService) PreviewProjectWorkflow(ctx context.Context, wsID, proj
 	var missing []StepUsage
 	err := pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
-		if _, err := q.GetProject(ctx, db.GetProjectParams{WorkspaceID: wsID, ID: projectID}); err != nil {
+		project, err := q.GetProject(ctx, db.GetProjectParams{WorkspaceID: wsID, ID: projectID})
+		if err != nil {
 			return projectLookupError("get project for workflow preview", err)
 		}
 		target, err := projectWorkflowTarget(ctx, q, wsID, targetID)
@@ -35,6 +36,18 @@ func (s *WorkflowService) PreviewProjectWorkflow(ctx context.Context, wsID, proj
 			return err
 		}
 		missing, err = projectWorkflowMissing(ctx, q, wsID, projectID, target)
+		if err != nil || project.WorkflowID == issueUUID(target.ID) || !project.WorkflowID.Valid && target.IsDefault {
+			return err
+		}
+		oldSteps, err := ApplicableIssueSteps(ctx, q, wsID, issueUUID(projectID))
+		if err != nil {
+			return err
+		}
+		newSteps, err := loadWorkflowSteps(ctx, q, wsID, []uuid.UUID{target.ID})
+		if err != nil {
+			return err
+		}
+		_, err = planReviewMigration(ctx, q, wsID, []uuid.UUID{projectID}, oldSteps, newSteps[target.ID], project.WorkflowID.Bytes, target.ID, nil)
 		return err
 	})
 	return missing, err
@@ -103,6 +116,17 @@ func (s *WorkflowService) SwitchProjectWorkflow(ctx context.Context, wsID, proje
 		}
 		if !sameWorkflow {
 			now := s.now()
+			oldSteps, err := ApplicableIssueSteps(ctx, q, wsID, issueUUID(projectID))
+			if err != nil {
+				return err
+			}
+			targetSteps, err := loadWorkflowSteps(ctx, q, wsID, []uuid.UUID{target.ID})
+			if err != nil {
+				return err
+			}
+			if err := applyReviewMigration(ctx, q, wsID, []uuid.UUID{projectID}, oldSteps, targetSteps[target.ID], project.WorkflowID.Bytes, target.ID, applicable, now); err != nil {
+				return err
+			}
 			moves, err = s.moveWorkflowIssues(ctx, q, wsID, []uuid.UUID{projectID}, missing, applicable, now, IssueActivityReasonWorkflowSwitch)
 			if err != nil {
 				return err

@@ -1,0 +1,88 @@
+package handler
+
+import (
+	"baton/server/internal/middleware"
+	"baton/server/internal/service"
+	db "baton/server/pkg/db/generated"
+	"fmt"
+	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
+	"net/http"
+)
+
+func (h *Handler) issueReviewHistory(w http.ResponseWriter, r *http.Request) {
+	ws, _, _ := middleware.WorkspaceFrom(r.Context())
+	rows, err := h.issues.Reviews(r.Context(), ws.ID, chi.URLParam(r, "issue"))
+	if err != nil {
+		h.writeIssueError(w, "read review history", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, struct {
+		Reviews []db.IssueReview `json:"reviews"`
+	}{rows})
+}
+
+func (h *Handler) myIssueReviews(w http.ResponseWriter, r *http.Request) {
+	ws, owner := chatScope(r)
+	rows, err := h.issues.MyReviews(r.Context(), ws, owner)
+	if err != nil {
+		h.writeIssueError(w, "read personal review queue", err)
+		return
+	}
+	type item struct {
+		ID         uuid.UUID `json:"id"`
+		IssueID    uuid.UUID `json:"issue_id"`
+		Identifier string    `json:"identifier"`
+		Title      string    `json:"title"`
+		RoundNo    int32     `json:"round_no"`
+	}
+	out := make([]item, 0, len(rows))
+	for _, x := range rows {
+		out = append(out, item{x.ID, x.IssueID, fmt.Sprintf("%s-%d", x.IssuePrefix, x.Number), x.Title, x.RoundNo})
+	}
+	writeJSON(w, http.StatusOK, struct {
+		Reviews []item `json:"reviews"`
+	}{out})
+}
+
+func (h *Handler) decideIssueReview(w http.ResponseWriter, r *http.Request) {
+	id, ok := readResourceID(w, r, "review")
+	if !ok {
+		return
+	}
+	var data struct {
+		State  string `json:"state"`
+		Reason string `json:"reason"`
+		Back   string `json:"back_status_key"`
+	}
+	if !h.readCollaborationJSON(w, r, &data, 64<<10) {
+		return
+	}
+	ws, _, _ := middleware.WorkspaceFrom(r.Context())
+	result, err := h.issues.DecideReview(r.Context(), ws.ID, chi.URLParam(r, "issue"), service.ReviewDecision{ID: id, State: data.State, Reason: data.Reason, BackStatusKey: data.Back})
+	if err != nil {
+		h.writeIssueError(w, "decide review", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, toIssueDetailResponse(result.Issue))
+}
+
+func (h *Handler) reassignIssueReview(w http.ResponseWriter, r *http.Request) {
+	id, ok := readResourceID(w, r, "review")
+	if !ok {
+		return
+	}
+	var data struct {
+		Reviewer uuid.UUID `json:"reviewer_id"`
+	}
+	if !h.readCollaborationJSON(w, r, &data, 8<<10) {
+		return
+	}
+	ws, member, _ := middleware.WorkspaceFrom(r.Context())
+	err := h.issues.ReassignReview(r.Context(), ws.ID, chi.URLParam(r, "issue"), id, data.Reviewer, member.Role)
+	if err != nil {
+		h.writeIssueError(w, "reassign reviewer", err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}

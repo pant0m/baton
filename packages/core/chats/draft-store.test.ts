@@ -5,6 +5,82 @@ import { chatDraftStorageKey, createChatDraftStore, mergeDraftText } from "./dra
 const scope = { userId: "alice", workspaceId: "ws-1", chatId: "chat-1" };
 
 describe("chatDraftStore", () => {
+  test("publication edits survive switching surfaces, stay private and are purged with their chat", () => {
+    const storage=createMemoryStorage();
+    const drawer=createChatDraftStore(storage,scope);
+    drawer.getState().setIssueDraft("message", {title:"edited",description:"public excerpt",projectId:"alpha",assignee:"member:alice"});
+    const full=createChatDraftStore(storage,scope);
+    expect(full.getState().issueDrafts.message).toEqual(drawer.getState().issueDrafts.message);
+    expect(createChatDraftStore(storage,{...scope,userId:"other"}).getState().issueDrafts.message).toBeUndefined();
+    full.getState().clearDraft({purge:true});
+    expect(createChatDraftStore(storage,scope).getState().issueDrafts).toEqual({});
+  });
+  test("a stale tab cannot restore a published draft when editing another message", () => {
+    const storage = createMemoryStorage();
+    const first = createChatDraftStore(storage, scope);
+    first.getState().setIssueDraft("published", { title: "Published title" });
+    const second = createChatDraftStore(storage, scope);
+    first.getState().setIssueDraft("published", null);
+    expect(second.getState().getIssueDraft("published")).toBeUndefined();
+    second.getState().setIssueDraft("other", { title: "Second message" });
+    first.getState().setIssueDraft("other", { description: "Edited in the first tab" });
+    expect(second.getState().getIssueDraft("other")).toEqual({ title: "Second message", description: "Edited in the first tab" });
+    expect(createChatDraftStore(storage, scope).getState().issueDrafts.published).toBeUndefined();
+  });
+
+  test("unpersisted fields survive a storage error and merge with subsequent edits from another tab", () => {
+    const shared = createMemoryStorage();
+    let full = true;
+    const tab = createChatDraftStore({ ...shared, setItem(key, value) {
+      if (full) throw new Error("quota");
+      shared.setItem(key, value);
+    } }, scope);
+    tab.getState().setIssueDraft("one", { title: "Unsaved title" });
+    expect(tab.getState().getIssueDraft("one")?.title).toBe("Unsaved title");
+    const other = createChatDraftStore(shared, scope);
+    other.getState().setIssueDraft("one", { description: "Shared description" });
+    full = false;
+    tab.getState().setIssueDraft("two", { title: "Another draft" });
+    expect(other.getState().getIssueDraft("one")).toEqual({ title: "Unsaved title", description: "Shared description" });
+  });
+
+  test("overlapping writes to different messages cannot reinstate a legacy draft deleted in another tab", () => {
+    const shared = createMemoryStorage();
+    const legacyKey = chatDraftStorageKey(scope) + ":issues";
+    shared.setItem(legacyKey, JSON.stringify({ published: { title: "Old-format draft" } }));
+    const publisher = createChatDraftStore(shared, scope);
+    let interleave = true;
+    const editor = createChatDraftStore({ ...shared, setItem(key, value) {
+      if (interleave) {
+        interleave = false;
+        publisher.getState().setIssueDraft("published", null);
+      }
+      shared.setItem(key, value);
+    } }, scope);
+    expect(editor.getState().getIssueDraft("published")?.title).toBe("Old-format draft");
+    editor.getState().setIssueDraft("next", { title: "Fresh draft" });
+    const restored = createChatDraftStore(shared, scope);
+    expect(restored.getState().issueDrafts).toEqual({ next: { title: "Fresh draft" } });
+    publisher.getState().clearDraft({ purge: true });
+    expect(shared.keys?.(legacyKey)).toEqual([]);
+  });
+
+  test("clearing a draft with a damaged legacy index survives reload and later recovery of the index", () => {
+    const storage = createMemoryStorage();
+    const legacyKey = chatDraftStorageKey(scope) + ":issues";
+    const writer = createChatDraftStore(storage, scope);
+    writer.getState().setIssueDraft("published", { title: "Old report" });
+    writer.getState().setIssueDraft("next", { title: "Next draft" });
+    storage.setItem(legacyKey, "{broken");
+    const editor = createChatDraftStore(storage, scope);
+    expect(editor.getState().issueDrafts.next?.title).toBe("Next draft");
+    editor.getState().setIssueDraft("published", null);
+    storage.setItem(legacyKey, JSON.stringify({ published: { title: "Restored old backup" } }));
+    const reloaded = createChatDraftStore(storage, scope);
+    expect(reloaded.getState().getIssueDraft("published")).toBeUndefined();
+    expect(reloaded.getState().getIssueDraft("next")).toEqual({ title: "Next draft" });
+  });
+
   test("mergeDraftText sets draft when empty, merges when non-empty, and avoids duplicates", () => {
     expect(mergeDraftText("", "初始问题")).toEqual({ text: "初始问题", outcome: "restored" });
     expect(mergeDraftText("我刚写的新草稿", "被停止的旧消息")).toEqual({

@@ -1,13 +1,13 @@
 import {
   ApiError, applicableSteps, handoffTarget, issueQueryOptions, projectQueryOptions, workflowsQueryOptions,
-  type Agent, type IssueDetail, type Member, type ProjectListItem, type Squad, type Status, type UpdateIssueInput,
+  type Agent, type IssueDetail, type Member, type ProjectListItem, type ReviewDeliveryInput, type Squad, type Status, type UpdateIssueInput,
 } from "@baton/core";
 import { Button, Field, Input, Select } from "@baton/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { ActorOptions, actorOption, isSquadSelectable, selectableActor, useWorkspaceSquads } from "../agents/actor-options";
 import { errorMessage } from "../error-message";
-import { t } from "../i18n";
+import { format, t } from "../i18n";
 import { LabelChips } from "../labels/label-chip";
 import { LabelPicker } from "../labels/label-picker";
 import { useWorkspaceLabels } from "../labels/use-labels";
@@ -17,7 +17,7 @@ import { projectPriorities, projectPriorityLabel } from "../projects/project-dis
 import { LoadFeedback } from "../settings/settings-controls";
 import { statusLabel } from "../status-label";
 import { AttachmentList } from "./attachment-list";
-import { HandoffConfirm } from "./handoff-confirm";
+import { HandoffConfirm, ReviewDeliveryConfirm } from "./handoff-confirm";
 import { actorLabel, memberName, SquadAssigneeBadge } from "./issue-display";
 
 type Save = (input: UpdateIssueInput | ((current: IssueDetail) => UpdateIssueInput)) => Promise<unknown>;
@@ -82,10 +82,10 @@ function StatusField({ issue, statuses, members, membersTruncated, save, project
   const [handoff, setHandoff] = useState<{ status: string; member: string }>();
   const memberIds = members && !membersTruncated ? new Set(members.map(member => member.userId)) : undefined;
   const pendingMemberDeparted = !!handoff && memberIds?.has(handoff.member) === false;
-  const apply = (statusKey: string) => {
+  const apply = (statusKey: string, delivery?: ReviewDeliveryInput) => {
     if (steps?.some(step => step.statusKey === statusKey)) {
       setSelected(statusKey);
-      void field.run(() => save({ statusKey }));
+      void field.run(() => save({ statusKey, ...delivery }));
     }
   };
   useEffect(() => {
@@ -114,8 +114,9 @@ function StatusField({ issue, statuses, members, membersTruncated, save, project
     <LoadFeedback queries={issue.projectId ? [project, workflows] : [workflows]} />
     {handoff && !pendingMemberDeparted && <HandoffConfirm
       member={members ? memberName(handoff.member, members, membersTruncated) : t("issueConfiguredHandler")} status={status(handoff.status)}
-      onClose={() => setHandoff(undefined)} onConfirm={() => {
-        apply(handoff.status);
+      reviewIssueId={steps?.find((step) => step.statusKey === handoff.status)?.requiresReview ? issue.id : undefined}
+      onClose={() => setHandoff(undefined)} onConfirm={(delivery) => {
+        apply(handoff.status, delivery);
         setHandoff(undefined);
       }} />}
   </>;
@@ -275,7 +276,32 @@ export function IssueSidebar({ issue, statuses, members, agents, squads: squadsP
   save: Save;
 }) {
   const heading = useId();
-  const [projectPending, setProjectPending] = useState(false);
+  const [selectedProject, setSelectedProject] = useState("");
+  const [needsDelivery, setNeedsDelivery] = useState(false);
+  const projectField = useFieldSave((cause) => {
+    if (cause instanceof ApiError && cause.code === "review_required" &&
+      statuses.some((status) => status.key === issue.statusKey && status.category === "done")) {
+      return t("reviewFinishedTransfer");
+    }
+    return errorMessage(cause);
+  });
+  const projectPending = projectField.pending || needsDelivery;
+  function changeProject(id: string, delivery?: ReviewDeliveryInput) {
+    setSelectedProject(id);
+    void projectField.run(async () => {
+      try {
+        await save({ projectId: id || null, ...delivery });
+        setNeedsDelivery(false);
+      } catch (cause) {
+        // The server resolves the destination step and rolls back a transfer that needs delivery.
+        if (id && !delivery && cause instanceof ApiError && cause.field === "review_delivery") {
+          setNeedsDelivery(true);
+          return;
+        }
+        throw cause;
+      }
+    });
+  }
   const squadQuery = useWorkspaceSquads(squadsProp === undefined);
   const squads = squadsProp ?? squadQuery.data?.squads;
   const assignee = actorOption(issue.assignee);
@@ -310,20 +336,22 @@ export function IssueSidebar({ issue, statuses, members, agents, squads: squadsP
         <SquadAssigneeBadge squadId={issue.assignee.id} squads={squads} agents={agents} />
       )}
     </div>
-    <SelectField label={t("projects")} value={issue.projectId ?? ""} disabled={!projectsReady}
-      onChange={async value => {
-        setProjectPending(true);
-        try {
-          await save({ projectId: value || null });
-        } finally {
-          setProjectPending(false);
-        }
-      }}>
-      <option value="">{t("issueNoProject")}</option>
-      {issue.projectId && !projects.some(project => project.id === issue.projectId) &&
-        <option value={issue.projectId} disabled>{t("issueUnknownProject")}</option>}
-      {projects.map(project => <option key={project.id} value={project.id}>{project.name}</option>)}
-    </SelectField>
+    <Field label={t("projects")} error={needsDelivery ? undefined : projectField.error}
+      hint={projectField.pending ? t("saving") : undefined}>
+      {props => <Select {...props} value={projectPending ? selectedProject : (issue.projectId ?? "")}
+        disabled={!projectsReady || projectPending} aria-busy={projectField.pending || undefined}
+        onChange={event => changeProject(event.currentTarget.value)}>
+        <option value="">{t("issueNoProject")}</option>
+        {issue.projectId && !projects.some(project => project.id === issue.projectId) &&
+          <option value={issue.projectId} disabled>{t("issueUnknownProject")}</option>}
+        {projects.map(project => <option key={project.id} value={project.id}>{project.name}</option>)}
+      </Select>}
+    </Field>
+    {needsDelivery && <ReviewDeliveryConfirm issueId={issue.id}
+      explanation={format(t("reviewProjectTransfer"), { project: projects.find(p => p.id === selectedProject)?.name ?? t("issueUnknownProject") })}
+      pending={projectField.pending} error={projectField.error}
+      onClose={() => { setNeedsDelivery(false); projectField.setError(undefined); }}
+      onConfirm={delivery => changeProject(selectedProject, delivery)} />}
     <LabelsField issue={issue} save={save} />
     <ParentField issue={issue} save={save} />
     <DateField name="start" issue={issue} save={save} />

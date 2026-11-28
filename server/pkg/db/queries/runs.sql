@@ -171,11 +171,11 @@ SELECT * FROM agents WHERE workspace_id = $1 AND id = $2 FOR SHARE;
 INSERT INTO runs (
     workspace_id, issue_id, chat_id, chat_turn_seq, squad_id, is_guest, workflow_step, trigger_context,
     run_mode, agent_id, runtime_id, trigger_kind, triggered_by_type, triggered_by_id, status,
-    attempt, retry_of_run_id, created_at, updated_at
+    attempt, retry_of_run_id, created_at, updated_at, delivery_tracking_enabled
 ) VALUES (
-    @workspace_id, @issue_id, @chat_id, @chat_turn_seq, @squad_id, @is_guest, @workflow_step, @trigger_context,
+    @workspace_id, sqlc.narg('issue_id')::uuid, @chat_id, @chat_turn_seq, @squad_id, @is_guest, @workflow_step, @trigger_context,
     @run_mode, @agent_id, @runtime_id, @trigger_kind, @triggered_by_type, @triggered_by_id, 'queued',
-    @attempt, @retry_of_run_id, @created_at, @created_at
+    @attempt, @retry_of_run_id, @created_at, @created_at, sqlc.narg('issue_id')::uuid IS NOT NULL
 )
 RETURNING *;
 

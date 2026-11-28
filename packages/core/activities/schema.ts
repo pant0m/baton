@@ -8,8 +8,14 @@ const difference = <T extends z.ZodType>(value: T) => z.object({ from: value, to
 const entry = <const Action extends string, Details extends z.ZodType>(action: Action, details: Details) =>
   z.object({ action: z.literal(action), details });
 
+const reviewDetails = z.object({ review_id:z.string(), round_no:z.number().int(), reviewer_id:z.string(), reason:z.string() });
 const known = z.discriminatedUnion("action", [
   entry("created", z.object({})),
+  entry("review_submitted", reviewDetails),
+  entry("review_approved", reviewDetails),
+  entry("review_returned", reviewDetails),
+  entry("review_cancelled", reviewDetails),
+  entry("review_reassigned", reviewDetails),
   entry("status_changed", difference(z.string()).extend({
     handoff: z.object({ ...actorSchema.shape, from: actorSchema.nullable() }).optional(),
     reason: withUnknown(["workflow_switch", "workflow_step_removed", "project_move", "run_failed"]).optional(),

@@ -3,11 +3,12 @@ import { Button } from "./button";
 import { Callout } from "./callout";
 import { Dialog } from "./dialog";
 
-export function ConfirmDialog({ title, cancelLabel, children, pending, error, onConfirm, onClose }: {
+export function ConfirmDialog({ title, cancelLabel, children, pending, confirmDisabled, error, onConfirm, onClose }: {
   title: string;
   cancelLabel: string;
   children: ReactNode;
   pending: boolean;
+  confirmDisabled?: boolean;
   error?: string;
   onConfirm: () => void;
   onClose: () => void;
@@ -19,7 +20,7 @@ export function ConfirmDialog({ title, cancelLabel, children, pending, error, on
         {error && <Callout tone="warning" role="alert">{error}</Callout>}
         <div className="flex flex-wrap gap-2">
           <Button variant="ghost" autoFocus disabled={pending} onClick={onClose}>{cancelLabel}</Button>
-          <Button loading={pending} onClick={onConfirm}>{title}</Button>
+          <Button loading={pending} disabled={confirmDisabled || pending} onClick={onConfirm}>{title}</Button>
         </div>
       </div>
     </Dialog>

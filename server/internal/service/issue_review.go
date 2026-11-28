@@ -1,0 +1,495 @@
+package service
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	db "baton/server/pkg/db/generated"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
+)
+
+var ErrReviewRequired = errors.New("this delivery requires a human review")
+var ErrReviewConflict = errors.New("this review round is no longer pending")
+var ErrReviewForbidden = errors.New("only the designated reviewer can sign this round")
+
+type ReviewDelivery struct {
+	Summary   string
+	CommentID *uuid.UUID
+}
+
+type ReviewDecision struct {
+	ID                           uuid.UUID
+	State, Reason, BackStatusKey string
+}
+
+func reviewReturnTarget(step Step) bool {
+	return step.StatusKey != "backlog" && step.StatusKey != "blocked" && !step.RequiresReview && step.Category != "done" && step.Category != "closed"
+}
+
+func validatedReviewText(text, field string, required bool) (string, error) {
+	text = strings.TrimSpace(text)
+	if required && text == "" || utf8.RuneCountInString(text) > 8000 || strings.ContainsRune(text, 0) {
+		return "", ErrValidation{Field: field, Message: "expected text of up to 8000 characters"}
+	}
+	return text, nil
+}
+
+func reviewActivity(ctx context.Context, q *db.Queries, actor Actor, round db.IssueReview, action string, now time.Time) error {
+	details := map[string]any{"review_id": round.ID, "round_no": round.RoundNo, "reviewer_id": round.ReviewerID, "reason": round.DecisionReason}
+	changes, err := json.Marshal([]IssueActivityChange{{Action: "review_" + action, Details: details}})
+	if err != nil {
+		return err
+	}
+	return q.InsertIssueActivities(ctx, db.InsertIssueActivitiesParams{WorkspaceID: round.WorkspaceID, IssueIds: []uuid.UUID{round.IssueID},
+		ActorType: actor.Type, ActorID: actor.ID, Changes: changes, CreatedAt: now})
+}
+
+func approvedReview(rounds []db.IssueReview, workflowID uuid.UUID, key string) bool {
+	for _, r := range rounds {
+		if r.WorkflowID == workflowID && r.StatusKey == key {
+			return r.State == "approved" && !r.InvalidatedAt.Valid
+		}
+	}
+	return false
+}
+
+func checkReviewPosition(steps []Step, target Step, workflowID uuid.UUID, rounds []db.IssueReview) error {
+	if target.Category == "closed" {
+		return nil
+	}
+	for _, gate := range steps {
+		if gate.RequiresReview && gate.StatusKey != target.StatusKey && (gate.Position < target.Position || target.Category == "done") &&
+			!approvedReview(rounds, workflowID, gate.StatusKey) {
+			return ErrReviewRequired
+		}
+	}
+	return nil
+}
+
+// A future gate does not prevent reorganizing work. A transfer must not discard an outstanding
+// delivery or combine a workflow change with a jump through an unapproved gate.
+func abandonsReview(oldSteps, newSteps []Step, fromKey string, target Step, oldWorkflow, newWorkflow uuid.UUID, rounds []db.IssueReview) bool {
+	from, hasFrom := findIssueStep(oldSteps, fromKey)
+	// Filing finished work does not advance it in the source. The destination still checks its own approvals.
+	if target.Category == "closed" || (target.Category == "done" && (fromKey == target.StatusKey || from.Category == "done")) {
+		return false
+	}
+	toInOld, hasTo := findIssueStep(oldSteps, target.StatusKey)
+	for _, gate := range oldSteps {
+		if !gate.RequiresReview || approvedReview(rounds, oldWorkflow, gate.StatusKey) {
+			continue
+		}
+		retained, ok := findIssueStep(newSteps, gate.StatusKey)
+		if oldWorkflow == newWorkflow && ok && retained.RequiresReview {
+			continue
+		}
+		if hasFrom && from.Position >= gate.Position || hasTo && toInOld.Position >= gate.Position || target.Category == "done" {
+			return true
+		}
+		for _, round := range rounds {
+			if round.WorkflowID == oldWorkflow && round.StatusKey == gate.StatusKey {
+				if round.State == "returned" || round.State == "pending" {
+					return true
+				}
+				break
+			}
+		}
+	}
+	return false
+}
+
+func (s *IssueService) reviewIssue(ctx context.Context, ws uuid.UUID, ref string) (db.Issue, error) {
+	workspace, err := issueWorkspace(ctx, s.queries, ws)
+	if err != nil {
+		return db.Issue{}, err
+	}
+	return LoadIssue(ctx, s.queries, workspace, ref)
+}
+
+func (s *IssueService) Reviews(ctx context.Context, ws uuid.UUID, ref string) ([]db.IssueReview, error) {
+	row, err := s.reviewIssue(ctx, ws, ref)
+	if err != nil {
+		return nil, err
+	}
+	return s.queries.ListIssueReviews(ctx, db.ListIssueReviewsParams{WorkspaceID: ws, IssueID: row.ID})
+}
+
+func (s *IssueService) MyReviews(ctx context.Context, ws, member uuid.UUID) ([]db.ListMyPendingReviewsRow, error) {
+	return s.queries.ListMyPendingReviews(ctx, db.ListMyPendingReviewsParams{WorkspaceID: ws, ReviewerID: member})
+}
+
+func (s *IssueService) ReassignReview(ctx context.Context, ws uuid.UUID, ref string, id, reviewer uuid.UUID, role string) error {
+	actor, err := ActorFromContext(ctx)
+	if err != nil {
+		return err
+	}
+	if actor.Type != "member" {
+		return ErrReviewForbidden
+	}
+	var issueID uuid.UUID
+	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		q := s.queries.WithTx(tx)
+		if err := lockIssueWorkspace(ctx, q, ws); err != nil {
+			return err
+		}
+		workspace, err := issueWorkspace(ctx, q, ws)
+		if err != nil {
+			return err
+		}
+		row, err := LoadIssue(ctx, q, workspace, ref)
+		if err != nil {
+			return err
+		}
+		row, err = q.LockIssueForWrite(ctx, db.LockIssueForWriteParams{WorkspaceID: ws, ID: row.ID})
+		if err != nil {
+			return err
+		}
+		round, err := q.GetIssueReview(ctx, db.GetIssueReviewParams{WorkspaceID: ws, IssueID: row.ID, ID: id})
+		if err != nil {
+			return issueLookupError("get review", err)
+		}
+		if actor.ID != round.ReviewerID && role != "owner" && role != "admin" {
+			return ErrReviewForbidden
+		}
+		if round.State != "pending" || round.StatusKey != row.StatusKey {
+			return ErrReviewConflict
+		}
+		exists, err := isIssueMember(ctx, q, ws, reviewer)
+		if err != nil {
+			return err
+		}
+		if !exists {
+			return ErrValidation{Field: "reviewer_id", Message: "reviewer must be a workspace member"}
+		}
+		if round.ReviewerID == reviewer {
+			return nil
+		}
+		if round.SubmittedByType == "member" && round.SubmittedByID == reviewer {
+			return ErrValidation{Field: "reviewer_id", Message: "a round cannot be reassigned to its submitter"}
+		}
+		if _, err := q.ReassignIssueReview(ctx, db.ReassignIssueReviewParams{WorkspaceID: ws, IssueID: row.ID, ID: id, ReviewerID: reviewer}); err != nil {
+			return err
+		}
+		now := s.now()
+		current, err := q.MoveIssue(ctx, db.MoveIssueParams{WorkspaceID: ws, ID: row.ID, StatusKey: row.StatusKey, Position: row.Position,
+			AssigneeType: pgtype.Text{String: "member", Valid: true}, AssigneeID: issueUUID(reviewer), UpdatedAt: now})
+		if err != nil {
+			return err
+		}
+		if err := RecordIssueActivities(ctx, q, actor, &row, current, IssueActivityContext{}); err != nil {
+			return err
+		}
+		issueID = row.ID
+		round.ReviewerID = reviewer
+		return reviewActivity(ctx, q, actor, round, "reassigned", now)
+	})
+	if err == nil && issueID != uuid.Nil {
+		s.publish(ws, actor, EventActivityCreated, issueID)
+		if row, readErr := s.Get(ctx, ws, issueID.String()); readErr == nil {
+			s.publish(ws, actor, EventIssueUpdated, row)
+		}
+	}
+	return err
+}
+
+func (s *IssueService) DecideReview(ctx context.Context, ws uuid.UUID, ref string, decision ReviewDecision) (IssueMoveResult, error) {
+	actor, err := ActorFromContext(ctx)
+	if err != nil {
+		return IssueMoveResult{}, err
+	}
+	if actor.Type != "member" {
+		return IssueMoveResult{}, ErrReviewForbidden
+	}
+	row, err := s.reviewIssue(ctx, ws, ref)
+	if err != nil {
+		return IssueMoveResult{}, err
+	}
+	round, err := s.queries.GetIssueReview(ctx, db.GetIssueReviewParams{WorkspaceID: ws, IssueID: row.ID, ID: decision.ID})
+	if err != nil {
+		return IssueMoveResult{}, issueLookupError("read review round", err)
+	}
+	if decision.State != "cancelled" && actor.ID != round.ReviewerID {
+		return IssueMoveResult{}, ErrReviewForbidden
+	}
+	decision.Reason, err = validatedReviewText(decision.Reason, "reason", decision.State != "approved")
+	if err != nil {
+		return IssueMoveResult{}, err
+	}
+	var target string
+	switch decision.State {
+	case "approved":
+		target = round.NextStatusKey
+	case "returned":
+		target = round.BackStatusKey.String
+		if !round.BackStatusKey.Valid {
+			target = decision.BackStatusKey
+		}
+		if target == "" {
+			return IssueMoveResult{}, ErrValidation{Field: "back_status_key", Message: "choose a return step"}
+		}
+	case "cancelled":
+		target = "cancelled"
+	default:
+		return IssueMoveResult{}, ErrValidation{Field: "state", Message: "expected approved, returned or cancelled"}
+	}
+	return s.Move(ctx, ws, ref, IssueMoveInput{StatusKey: target, decision: &decision})
+}
+
+func signReview(ctx context.Context, q *db.Queries, actor Actor, r db.IssueReview, target Step, steps []Step, decision ReviewDecision, now time.Time) (db.IssueReview, error) {
+	if actor.Type != "member" || decision.State != "cancelled" && r.ReviewerID != actor.ID {
+		return r, ErrReviewForbidden
+	}
+	if r.ID != decision.ID || r.State != "pending" {
+		return r, ErrReviewConflict
+	}
+	if decision.State == "returned" {
+		gate, found := findIssueStep(steps, r.StatusKey)
+		if !found || !reviewReturnTarget(target) || target.Position >= gate.Position || r.BackStatusKey.Valid && r.BackStatusKey.String != target.StatusKey {
+			return r, ErrValidation{Field: "back_status_key", Message: "choose an earlier executable step"}
+		}
+	}
+	r, err := q.DecideIssueReview(ctx, db.DecideIssueReviewParams{WorkspaceID: r.WorkspaceID, IssueID: r.IssueID, ID: r.ID, State: decision.State,
+		DecisionBy: issueUUID(actor.ID), DecisionReason: decision.Reason, DecidedAt: runTimestamp(now)})
+	if err != nil {
+		return r, err
+	}
+	return r, reviewActivity(ctx, q, actor, r, decision.State, now)
+}
+
+func submitReview(ctx context.Context, q *db.Queries, actor Actor, before, after db.Issue, step Step, workflowID uuid.UUID, delivery ReviewDelivery, latest *db.IssueReview, forwardApproval bool, now time.Time) error {
+	if step.Handler.ID == nil || step.EffectiveNextStatusKey == nil {
+		return ErrReviewRequired
+	}
+	if _, err := q.GetMember(ctx, db.GetMemberParams{WorkspaceID: after.WorkspaceID, UserID: *step.Handler.ID}); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrValidation{Field: "reviewer", Message: "reviewer is no longer a workspace member"}
+		}
+		return err
+	}
+	summary, err := validatedReviewText(delivery.Summary, "review_summary", false)
+	if err != nil {
+		return err
+	}
+	p := db.CreateIssueReviewParams{WorkspaceID: after.WorkspaceID, IssueID: after.ID, WorkflowID: workflowID, StatusKey: step.StatusKey,
+		ReviewerID: *step.Handler.ID, StepCriteria: step.Instructions, IssueCriteria: after.AcceptanceCriteria,
+		SubmittedByType: actor.Type, SubmittedByID: actor.ID, ReturnToType: actor.Type, ReturnToID: actor.ID,
+		Delivery: summary, NextStatusKey: *step.EffectiveNextStatusKey, BackStatusKey: nullableWorkflowKey(step.BackStatusKey), SubmittedAt: now}
+	if before.AssigneeID.Valid && (before.AssigneeType.String == "squad" || before.AssigneeID.Bytes == actor.ID) {
+		p.ReturnToType, p.ReturnToID = before.AssigneeType.String, before.AssigneeID.Bytes
+	}
+	principal, isRun := RunPrincipalFrom(ctx)
+	if forwardApproval && latest != nil {
+		// Consecutive review steps inspect the signed version even if the original comment was edited.
+		p.Delivery, p.SourceCommentID, p.CommentRevision, p.SourceRunID = latest.Delivery, latest.SourceCommentID, latest.CommentRevision, latest.SourceRunID
+		p.ReturnToType, p.ReturnToID = latest.ReturnToType, latest.ReturnToID
+	} else if delivery.CommentID != nil || isRun {
+		var c db.Comment
+		switch {
+		case delivery.CommentID != nil:
+			c, err = q.GetComment(ctx, db.GetCommentParams{WorkspaceID: after.WorkspaceID, ID: *delivery.CommentID})
+		default:
+			c, err = q.LatestRunDelivery(ctx, db.LatestRunDeliveryParams{WorkspaceID: after.WorkspaceID, IssueID: after.ID, SourceRunID: issueUUID(principal.RunID)})
+		}
+		if errors.Is(err, pgx.ErrNoRows) || err == nil && (c.IssueID != after.ID || c.DeletedAt.Valid || c.IsNote || isRun && c.SourceRunID != issueUUID(principal.RunID)) {
+			return ErrValidation{Field: "review_delivery", Message: "submit a delivery summary or an identifiable delivery comment"}
+		}
+		if err != nil {
+			return err
+		}
+		p.Delivery = c.Body
+		p.SourceCommentID, p.CommentRevision, p.SourceRunID = issueUUID(c.ID), pgtype.Int4{Int32: c.Revision, Valid: true}, c.SourceRunID
+	} else if summary == "" {
+		return ErrValidation{Field: "review_delivery", Message: "choose a delivery comment or provide a summary"}
+	}
+	if latest != nil && latest.State == "returned" && latest.WorkflowID == workflowID && latest.StatusKey == step.StatusKey &&
+		latest.Delivery == p.Delivery && latest.SourceCommentID == p.SourceCommentID && latest.CommentRevision == p.CommentRevision &&
+		latest.IssueCriteria == p.IssueCriteria && latest.StepCriteria == p.StepCriteria {
+		return ErrValidation{Field: "review_delivery", Message: "revise the returned delivery or its acceptance criteria before submitting again"}
+	}
+	round, err := q.CreateIssueReview(ctx, p)
+	if err != nil {
+		return fmt.Errorf("create review round: %w", err)
+	}
+	return reviewActivity(ctx, q, actor, round, "submitted", now)
+}
+
+// Called after locking the issue and before enqueueing an assignee. Decisions, handoffs and snapshots commit together.
+func (s *IssueService) transitionReview(ctx context.Context, q *db.Queries, actor Actor, before, after db.Issue, delivery ReviewDelivery, decision *ReviewDecision) (*Actor, error) {
+	if !before.ProjectID.Valid && !after.ProjectID.Valid {
+		return nil, nil
+	}
+	steps, err := ApplicableIssueSteps(ctx, q, after.WorkspaceID, after.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	target, ok := findIssueStep(steps, after.StatusKey)
+	if !ok {
+		return nil, ErrStatusNotInWorkflow
+	}
+	projectChanged := before.ProjectID != after.ProjectID
+	if !projectChanged && !slices.ContainsFunc(steps, func(s Step) bool { return s.RequiresReview }) && decision == nil {
+		return nil, nil
+	}
+	rounds, err := q.ListIssueReviews(ctx, db.ListIssueReviewsParams{WorkspaceID: after.WorkspaceID, IssueID: after.ID})
+	if err != nil {
+		return nil, err
+	}
+	var workflowID uuid.UUID
+	if after.ProjectID.Valid {
+		project, err := q.GetProject(ctx, db.GetProjectParams{WorkspaceID: after.WorkspaceID, ID: after.ProjectID.Bytes})
+		if err != nil {
+			return nil, err
+		}
+		workflowID = project.WorkflowID.Bytes
+	}
+	var oldWorkflow uuid.UUID
+	if projectChanged && before.ProjectID.Valid {
+		source, err := q.GetProject(ctx, db.GetProjectParams{WorkspaceID: after.WorkspaceID, ID: before.ProjectID.Bytes})
+		if err != nil {
+			return nil, err
+		}
+		oldSteps, err := ApplicableIssueSteps(ctx, q, after.WorkspaceID, before.ProjectID)
+		if err != nil {
+			return nil, err
+		}
+		oldWorkflow = source.WorkflowID.Bytes
+		if abandonsReview(oldSteps, steps, before.StatusKey, target, oldWorkflow, workflowID, rounds) {
+			return nil, ErrReviewRequired
+		}
+	}
+	var fallback *Actor
+	if len(rounds) > 0 && rounds[0].State == "pending" {
+		prior := rounds[0]
+		if decision == nil || before.StatusKey != prior.StatusKey || projectChanged {
+			return nil, ErrReviewRequired
+		}
+		rounds[0], err = signReview(ctx, q, actor, prior, target, steps, *decision, s.now())
+		if err != nil {
+			return nil, err
+		}
+		if decision.State == "returned" && target.Handler.Type == "none" {
+			fallback = &Actor{Type: prior.ReturnToType, ID: prior.ReturnToID}
+		}
+	} else if decision != nil {
+		return nil, ErrReviewConflict
+	}
+	var invalidate []string
+	if projectChanged && oldWorkflow != workflowID {
+		// Approval remains attached to this issue while the same workflow governs its delivery.
+		for _, r := range rounds {
+			if r.State == "approved" && !r.InvalidatedAt.Valid {
+				invalidate = append(invalidate, r.StatusKey)
+			}
+		}
+		rounds = nil
+	}
+	if err := checkReviewPosition(steps, target, workflowID, rounds); err != nil {
+		return nil, err
+	}
+	for _, gate := range steps {
+		if gate.RequiresReview && (target.Position <= gate.Position || target.Category == "closed") && approvedReview(rounds, workflowID, gate.StatusKey) {
+			invalidate = append(invalidate, gate.StatusKey)
+		}
+	}
+	if len(invalidate) > 0 {
+		if err := q.InvalidateReviewApprovals(ctx, db.InvalidateReviewApprovalsParams{WorkspaceID: after.WorkspaceID, IssueID: after.ID, Keys: invalidate, InvalidatedAt: runTimestamp(s.now())}); err != nil {
+			return nil, err
+		}
+	}
+	if target.RequiresReview {
+		var latest *db.IssueReview
+		if len(rounds) > 0 {
+			latest = &rounds[0]
+		}
+		return fallback, submitReview(ctx, q, actor, before, after, target, workflowID, delivery, latest, decision != nil && decision.State == "approved", s.now())
+	}
+	return fallback, nil
+}
+
+// Project switches and workflow edits can move many issues without calling Move. Check those placements before applying the remap.
+func planReviewMigration(ctx context.Context, q *db.Queries, ws uuid.UUID, projectIDs []uuid.UUID, oldSteps, newSteps []Step, oldWorkflow, newWorkflow uuid.UUID, remap map[string]string) ([]uuid.UUID, error) {
+	if len(projectIDs) == 0 || !slices.ContainsFunc(oldSteps, func(s Step) bool { return s.RequiresReview }) && !slices.ContainsFunc(newSteps, func(s Step) bool { return s.RequiresReview }) {
+		return nil, nil
+	}
+	rows, err := q.ListOpenProjectReviewPlacements(ctx, db.ListOpenProjectReviewPlacementsParams{WorkspaceID: ws, ProjectIds: projectIDs})
+	if err != nil {
+		return nil, err
+	}
+	history, err := q.ListOpenProjectReviewRounds(ctx, db.ListOpenProjectReviewRoundsParams{WorkspaceID: ws, ProjectIds: projectIDs})
+	if err != nil {
+		return nil, err
+	}
+	byIssue := make(map[uuid.UUID][]db.IssueReview)
+	for _, r := range history {
+		byIssue[r.IssueID] = append(byIssue[r.IssueID], r)
+	}
+	var blocked []string
+	var invalidate []uuid.UUID
+	for _, row := range rows {
+		rounds := byIssue[row.ID]
+		key := row.StatusKey
+		if mapped, ok := remap[key]; ok {
+			key = mapped
+		}
+		target, exists := findIssueStep(newSteps, key)
+		if !exists {
+			// Deleting a project detaches its issues without changing their status.
+			target.StatusKey = key
+		}
+		invalid := abandonsReview(oldSteps, newSteps, row.StatusKey, target, oldWorkflow, newWorkflow, rounds)
+		for i := range rounds {
+			r := &rounds[i]
+			if r.State != "approved" || r.InvalidatedAt.Valid {
+				continue
+			}
+			gate, retained := findIssueStep(newSteps, r.StatusKey)
+			if r.WorkflowID != newWorkflow || !retained || !gate.RequiresReview || target.Position <= gate.Position {
+				invalidate = append(invalidate, r.ID)
+				r.InvalidatedAt.Valid = true
+			}
+		}
+		if target.RequiresReview && (len(rounds) == 0 || rounds[0].State != "pending" || rounds[0].StatusKey != key) {
+			invalid = true
+		}
+		if len(rounds) > 0 && rounds[0].State == "pending" {
+			r := rounds[0]
+			next, ok := findIssueStep(newSteps, r.NextStatusKey)
+			if oldWorkflow != newWorkflow || !target.RequiresReview || key != r.StatusKey || !ok || next.Position <= target.Position {
+				invalid = true
+			}
+			if r.BackStatusKey.Valid {
+				back, ok := findIssueStep(newSteps, r.BackStatusKey.String)
+				if !ok || back.Position >= target.Position || !reviewReturnTarget(back) {
+					invalid = true
+				}
+			}
+		}
+		oldTarget, _ := findIssueStep(oldSteps, row.StatusKey)
+		if !invalid && (oldWorkflow != newWorkflow || key != row.StatusKey || oldTarget.Position != target.Position || !slices.EqualFunc(oldSteps, newSteps, func(a, b Step) bool { return a.StatusKey == b.StatusKey && a.RequiresReview == b.RequiresReview })) {
+			invalid = checkReviewPosition(newSteps, target, newWorkflow, rounds) != nil
+		}
+		if invalid {
+			blocked = append(blocked, fmt.Sprint(row.Number))
+		}
+	}
+	if len(blocked) > 0 {
+		return nil, ErrValidation{Field: "reviews", Message: "resolve review placement for issue numbers " + strings.Join(blocked, ", ")}
+	}
+	return invalidate, nil
+}
+
+func applyReviewMigration(ctx context.Context, q *db.Queries, ws uuid.UUID, projects []uuid.UUID, oldSteps, newSteps []Step, oldWorkflow, newWorkflow uuid.UUID, remap map[string]string, now time.Time) error {
+	ids, err := planReviewMigration(ctx, q, ws, projects, oldSteps, newSteps, oldWorkflow, newWorkflow, remap)
+	if err != nil || len(ids) == 0 {
+		return err
+	}
+	return q.InvalidateReviewRounds(ctx, db.InvalidateReviewRoundsParams{WorkspaceID: ws, Ids: ids, InvalidatedAt: runTimestamp(now)})
+}

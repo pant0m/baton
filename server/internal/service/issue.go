@@ -45,6 +45,9 @@ type Issue struct {
 }
 
 type IssueInput struct {
+	ChatSource                              *ChatIssueSource
+	AcceptanceCriteria                      *string
+	ReviewDelivery                          ReviewDelivery
 	Title, Description, StatusKey, Priority *string
 	Assignee                                *Actor
 	SetAssignee                             bool
@@ -59,6 +62,13 @@ type IssueInput struct {
 	LabelIDs  []uuid.UUID
 	SetLabels bool
 }
+
+type ChatIssueSource struct {
+	ChatID, MessageID     uuid.UUID
+	ReplaceDeletedIssueID *uuid.UUID
+}
+
+var ErrChatIssueDeleted = errors.New("the previously published issue was deleted")
 
 // IssueDeletedHook runs inside the delete transaction after locking the issue and its children.
 type IssueDeletedHook func(ctx context.Context, tx pgx.Tx, workspaceID, issueID uuid.UUID) error
@@ -102,18 +112,25 @@ func LoadIssue(ctx context.Context, q *db.Queries, workspace db.Workspace, ref s
 	if err == nil {
 		row, err = q.GetIssue(ctx, db.GetIssueParams{WorkspaceID: workspace.ID, ID: id})
 	} else {
-		prefix, suffix, ok := strings.Cut(ref, "-")
-		number, parseErr := strconv.ParseInt(suffix, 10, 32)
-		if !ok || !strings.EqualFold(prefix, workspace.IssuePrefix) || parseErr != nil ||
-			number < 1 || strconv.FormatInt(number, 10) != suffix {
+		number, ok := parseIssueIdentifier(workspace.IssuePrefix, ref)
+		if !ok {
 			return db.Issue{}, ErrIssueNotFound
 		}
-		row, err = q.GetIssueByNumber(ctx, db.GetIssueByNumberParams{WorkspaceID: workspace.ID, Number: int32(number)})
+		row, err = q.GetIssueByNumber(ctx, db.GetIssueByNumberParams{WorkspaceID: workspace.ID, Number: number})
 	}
 	if err != nil {
 		return db.Issue{}, issueLookupError("load issue", err)
 	}
 	return row, nil
+}
+
+func parseIssueIdentifier(expectedPrefix, ref string) (int32, bool) {
+	prefix, suffix, ok := strings.Cut(ref, "-")
+	number, err := strconv.ParseInt(suffix, 10, 32)
+	if !ok || !strings.EqualFold(prefix, expectedPrefix) || err != nil || number < 1 || strconv.FormatInt(number, 10) != suffix {
+		return 0, false
+	}
+	return int32(number), true
 }
 
 func (s *IssueService) Get(ctx context.Context, wsID uuid.UUID, ref string) (Issue, error) {
@@ -137,6 +154,9 @@ func (s *IssueService) Get(ctx context.Context, wsID uuid.UUID, ref string) (Iss
 func (s *IssueService) Create(ctx context.Context, wsID uuid.UUID, actor Actor, in IssueInput) (Issue, error) {
 	if err := DenyChatRunPrincipal(ctx); err != nil {
 		return Issue{}, err
+	}
+	if _, fromRun := RunPrincipalFrom(ctx); in.ChatSource != nil && (fromRun || actor.Type != "member") {
+		return Issue{}, ErrRunForbidden
 	}
 	if run, ok := RunPrincipalFrom(ctx); ok && in.ParentID != nil &&
 		(!in.ParentID.Valid || in.ParentID.Bytes != run.IssueID) {
@@ -164,18 +184,35 @@ func (s *IssueService) Create(ctx context.Context, wsID uuid.UUID, actor Actor, 
 	}
 	var issue Issue
 	var queued db.Run
+	var receipt db.ChatMessage
+	var replayed bool
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
 		if err := lockIssueWorkspace(ctx, q, wsID); err != nil {
 			return err
 		}
-		number, err := q.NextIssueNumber(ctx, wsID)
-		if err != nil {
-			return issueLookupError("allocate issue number", err)
-		}
 		workspace, err := issueWorkspace(ctx, q, wsID)
 		if err != nil {
 			return err
+		}
+		if source := in.ChatSource; source != nil {
+			owned, err := q.GetOwnedChatIssueReceipt(ctx, db.GetOwnedChatIssueReceiptParams{WorkspaceID: wsID, OwnerUserID: actor.ID, ChatID: source.ChatID, MessageID: source.MessageID})
+			if err != nil {
+				return chatLookupError(err)
+			}
+			if owned.PublishedIssueID.Valid && !owned.IssueDeleted {
+				row, err := q.GetIssue(ctx, db.GetIssueParams{WorkspaceID: wsID, ID: owned.PublishedIssueID.Bytes})
+				if err != nil {
+					return issueLookupError("load published issue", err)
+				}
+				replayed = true
+				issue, err = readIssueDetailWithAttachments(ctx, q, workspace.IssuePrefix, row)
+				return err
+			}
+			// A delayed retry must never recreate a task its workspace has deleted.
+			if owned.PublishedIssueID != nullableWorkflowUUID(source.ReplaceDeletedIssueID) {
+				return ErrChatIssueDeleted
+			}
 		}
 		if err := s.lockIssueStatus(ctx, tx, wsID, row.StatusKey); err != nil {
 			return err
@@ -201,6 +238,22 @@ func (s *IssueService) Create(ctx context.Context, wsID uuid.UUID, actor Actor, 
 		if !ok {
 			return ErrStatusNotInWorkflow
 		}
+		if step.RequiresReview {
+			return ErrReviewRequired
+		}
+		if err := checkReviewPosition(steps, step, uuid.Nil, nil); err != nil {
+			return err
+		}
+		if source := in.ChatSource; source != nil {
+			// Chat mutations serialize on this row. Deleting the private source cannot race publication.
+			if _, err := q.LockChat(ctx, db.LockChatParams{WorkspaceID: wsID, OwnerUserID: actor.ID, ID: source.ChatID}); err != nil {
+				return chatLookupError(err)
+			}
+		}
+		number, err := q.NextIssueNumber(ctx, wsID)
+		if err != nil {
+			return issueLookupError("allocate issue number", err)
+		}
 		if in.SetLabels {
 			if err := lockIssueLabels(ctx, q, wsID, in.LabelIDs); err != nil {
 				return err
@@ -216,7 +269,8 @@ func (s *IssueService) Create(ctx context.Context, wsID uuid.UUID, actor Actor, 
 		}
 		created, err := q.CreateIssue(ctx, db.CreateIssueParams{
 			WorkspaceID: wsID, Number: number, Title: row.Title, Description: row.Description,
-			StatusKey: row.StatusKey, Priority: row.Priority, AssigneeType: row.AssigneeType, AssigneeID: row.AssigneeID,
+			AcceptanceCriteria: row.AcceptanceCriteria,
+			StatusKey:          row.StatusKey, Priority: row.Priority, AssigneeType: row.AssigneeType, AssigneeID: row.AssigneeID,
 			CreatorType: row.CreatorType, CreatorID: row.CreatorID, ProjectID: row.ProjectID, ParentID: row.ParentID,
 			StartDate: row.StartDate, DueDate: row.DueDate, Position: position, CreatedAt: s.now(),
 		})
@@ -244,12 +298,25 @@ func (s *IssueService) Create(ctx context.Context, wsID uuid.UUID, actor Actor, 
 			return err
 		}
 		issue = issues[0]
+		if source := in.ChatSource; source != nil {
+			receipt, err = q.SetChatIssueReceipt(ctx, db.SetChatIssueReceiptParams{WorkspaceID: wsID, ChatID: source.ChatID,
+				ID: source.MessageID, IssueID: issueUUID(created.ID), PreviousIssueID: nullableWorkflowUUID(source.ReplaceDeletedIssueID), UpdatedAt: s.now()})
+			if errors.Is(err, pgx.ErrNoRows) {
+				return ErrChatNotFound
+			}
+			if err != nil {
+				return fmt.Errorf("write chat issue receipt: %w", err)
+			}
+		}
 		return nil
 	})
-	if err == nil {
+	if err == nil && !replayed {
 		s.publish(wsID, actor, EventIssueCreated, issue)
 		s.publish(wsID, actor, EventActivityCreated, issue.ID)
 		s.Runs.publishQueued(actor, queued)
+		if in.ChatSource != nil {
+			s.publishScoped(wsID, actor, &actor.ID, EventChatMessageChanged, receipt)
+		}
 	}
 	return issue, err
 }
@@ -345,6 +412,23 @@ func (s *IssueService) Update(ctx context.Context, wsID uuid.UUID, ref string, i
 			row.ParentID = *in.ParentID
 		}
 		updatedAt := s.now()
+		if changed || movesProject {
+			if _, err := s.transitionReview(ctx, q, actor, before, row, in.ReviewDelivery, nil); err != nil {
+				return err
+			}
+			if step.RequiresReview {
+				setIssueAssignee(&row, &Actor{Type: "member", ID: *step.Handler.ID})
+				in.SetAssignee = true
+			}
+		} else if in.SetAssignee && (before.AssigneeID != row.AssigneeID || before.AssigneeType != row.AssigneeType) && before.ProjectID.Valid {
+			rounds, err := q.ListIssueReviews(ctx, db.ListIssueReviewsParams{WorkspaceID: wsID, IssueID: row.ID})
+			if err != nil {
+				return err
+			}
+			if len(rounds) > 0 && rounds[0].State == "pending" {
+				return ErrReviewRequired
+			}
+		}
 		labelsChanged = false
 		if in.SetLabels {
 			if err := lockIssueLabels(ctx, q, wsID, in.LabelIDs); err != nil {
@@ -372,7 +456,8 @@ func (s *IssueService) Update(ctx context.Context, wsID uuid.UUID, ref string, i
 		}
 		updated, err := q.UpdateIssue(ctx, db.UpdateIssueParams{
 			WorkspaceID: wsID, ID: row.ID, Title: row.Title, Description: row.Description,
-			StatusKey: row.StatusKey, Priority: row.Priority, AssigneeType: row.AssigneeType, AssigneeID: row.AssigneeID,
+			AcceptanceCriteria: row.AcceptanceCriteria,
+			StatusKey:          row.StatusKey, Priority: row.Priority, AssigneeType: row.AssigneeType, AssigneeID: row.AssigneeID,
 			ProjectID: row.ProjectID, ParentID: row.ParentID, StartDate: row.StartDate, DueDate: row.DueDate,
 			Position: row.Position, UpdatedAt: updatedAt, AttachmentsChanged: attachmentsChanged,
 		})
@@ -458,6 +543,9 @@ func (s *IssueService) Delete(ctx context.Context, wsID uuid.UUID, ref string, a
 		}
 		if err := q.DeleteIssueLabelsByIssue(ctx, db.DeleteIssueLabelsByIssueParams{WorkspaceID: wsID, IssueID: row.ID}); err != nil {
 			return fmt.Errorf("clean up issue labels: %w", err)
+		}
+		if err := q.DeleteIssueReviews(ctx, db.DeleteIssueReviewsParams{WorkspaceID: wsID, IssueID: row.ID}); err != nil {
+			return err
 		}
 		for _, hook := range s.deleteHooks.Runs {
 			if err := hook(ctx, tx, wsID, row.ID); err != nil {
@@ -582,6 +670,9 @@ func issueUUID(id uuid.UUID) pgtype.UUID {
 }
 
 func validateIssueInput(in *IssueInput) error {
+	if in.AcceptanceCriteria != nil && (utf8.RuneCountInString(*in.AcceptanceCriteria) > 8000 || strings.ContainsRune(*in.AcceptanceCriteria, 0)) {
+		return ErrValidation{Field: "acceptance_criteria", Message: "acceptance criteria must be at most 8000 characters without nulls"}
+	}
 	if in.Title != nil {
 		title, err := validateName(strings.ReplaceAll(*in.Title, "\x00", ""), "title", 200)
 		if err != nil {
@@ -637,6 +728,9 @@ func validateIssueDates(start, due pgtype.Date) error {
 }
 
 func applyIssueInput(row *db.Issue, in IssueInput) {
+	if in.AcceptanceCriteria != nil {
+		row.AcceptanceCriteria = *in.AcceptanceCriteria
+	}
 	if in.Title != nil {
 		row.Title = *in.Title
 	}

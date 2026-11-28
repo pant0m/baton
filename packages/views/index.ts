@@ -26,6 +26,7 @@ export { UsagePage } from "./settings/usage-page";
 export * from "./status-label";
 export { IssueBoard, IssuesPage } from "./issues/issues-page";
 export { IssueViewProvider } from "./issues/issue-view-provider";
+export { MyReviewsPage } from "./issues/my-reviews-page";
 export { IssuePage } from "./issues/issue-page";
 export { MyIssuesPage } from "./issues/my-issues-page";
 export { AgentsPage } from "./agents/agents-page";

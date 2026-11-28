@@ -25,6 +25,8 @@ const messages = new Map<string, Parameters<typeof t>[0]>([
   ["duplicate_resource", "errorDuplicateResource"],
   ["status_not_in_workflow", "errorStatusNotInWorkflow"],
   ["stale_revision", "errorStaleRevision"],
+  ["review_required", "reviewRequiredError"],
+  ["review_conflict", "reviewConflictError"],
   ["stale_neighbours", "errorStaleNeighbours"],
   ["parent_cycle", "errorParentCycle"],
   ["network", "errorNetwork"],
@@ -49,6 +51,12 @@ const messages = new Map<string, Parameters<typeof t>[0]>([
 
 export function errorMessage(error: unknown): string {
   if (!(error instanceof ApiError)) return t("errorGeneric");
+  if (error.field === "review_delivery") return t("reviewDeliveryError");
+  if (error.field === "reviewer_id") return t("reviewReviewerError");
+  if (error.field === "reviews") {
+    const issues = /issue numbers ([\d, ]+)$/u.exec(error.message)?.[1];
+    if (issues) return format(t("reviewMigrationError"), { issues });
+  }
   if (error.code === "rate_limited" && error.retryAfter !== undefined) {
     return format(t("errorRetryAfter"), { seconds: error.retryAfter });
   }

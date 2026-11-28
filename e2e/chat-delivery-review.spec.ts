@@ -1,0 +1,338 @@
+import { expect, test, type Page, type Request } from "@playwright/test";
+import { t, tChats } from "../packages/views/i18n";
+import { joinAsMember } from "./support/member";
+import { webUrl } from "./support/ports";
+import { column, startDrag, workspace, write } from "./support/work";
+
+async function reviewProject(page: Page, workspaceId: string, reviewerId: string, beforeReview = ["todo", "in_progress"]) {
+  const flow = await write(page, "POST", "/api/workflows", workspaceId, {
+    name: "Release acceptance",
+    steps: [
+      ...beforeReview.map(statusKey => ({ status_key: statusKey })),
+      { status_key: "in_review", handler: { type: "member", id: reviewerId }, requires_review: true,
+        instructions: "Recalculate severe errors.", next_status_key: "done", back_status_key: beforeReview.at(-1) },
+      { status_key: "done" },
+      { status_key: "cancelled" },
+    ],
+  });
+  expect(flow.status()).toBe(201);
+  const { id: workflowId } = await flow.json() as { id: string };
+  const project = await write(page, "POST", "/api/projects", workspaceId, { name: "Release" });
+  expect(project.status()).toBe(201);
+  const { id } = await project.json() as { id: string };
+  expect((await write(page, "PUT", `/api/projects/${id}/workflow`, workspaceId, { workflow_id: workflowId })).ok()).toBeTruthy();
+  return id;
+}
+
+async function privateDraft(page: Page, workspaceId: string, body: string) {
+  const agent = await write(page, "POST", "/api/agents", workspaceId, { name: "Private planner" });
+  const { id: agentId } = await agent.json() as { id: string };
+  const created = await write(page, "POST", "/api/chats", workspaceId, { agent_id: agentId, title: "Private planning" });
+  const { chat } = await created.json() as { chat: { id: string } };
+  const sent = await write(page, "POST", `/api/chats/${chat.id}/messages`, workspaceId, { body });
+  expect(sent.ok()).toBeTruthy();
+  const { message } = await sent.json() as { message: { id: string } };
+  return { chatId: chat.id, messageId: message.id, path: `/api/chats/${chat.id}/messages/${message.id}/issue` };
+}
+
+test("recovers the real issue after losing the private publication response and opens it by its number", async ({
+  page,
+}) => {
+  const ws = await workspace(page);
+  const agentResponse = await write(page, "POST", "/api/agents", ws.id, { name: "Offline planner" });
+  expect(agentResponse.status()).toBe(201);
+  const agent = (await agentResponse.json()) as { id: string };
+  const chatResponse = await write(page, "POST", "/api/chats", ws.id, { agent_id: agent.id, title: "Release request" });
+  expect(chatResponse.status()).toBe(201);
+  const { chat } = (await chatResponse.json()) as { chat: { id: string } };
+  const sent = await write(page, "POST", `/api/chats/${chat.id}/messages`, ws.id, {
+    body: "请把发布条件建为任务「审核灰度发布」",
+  });
+  expect(sent.ok()).toBeTruthy();
+  await page.goto(`/${ws.slug}/chats/${chat.id}`);
+  await page.getByRole("button", { name: tChats("chatIssueSuggested") }).click();
+  const dialog = page.getByRole("dialog", { name: t("issueNew") });
+  await expect(dialog.getByLabel(t("issueTitle"), { exact: true })).toHaveValue("审核灰度发布");
+  await dialog.getByLabel(t("issueDescription"), { exact: true }).fill("Publish only the acceptance conditions.");
+  await page.route("**/messages/*/issue", async (route) => {
+    if (route.request().method() !== "POST") {
+      await route.continue();
+      return;
+    }
+    const response = await route.fetch();
+    expect(response.ok()).toBeTruthy();
+    await route.abort("failed");
+  });
+  await dialog.getByRole("button", { name: t("issueCreate"), exact: true }).click();
+  const receipt = page.getByRole("link", { name: /审核灰度发布/u });
+  await expect(receipt).toBeVisible();
+  const identifier = (await receipt.innerText()).split(" · ")[0]!;
+  await page.reload();
+  await expect(receipt).toContainText(identifier);
+  await receipt.click();
+  await expect(page).toHaveURL(`/${ws.slug}/issues/${identifier}`);
+  await expect(page.getByText("Publish only the acceptance conditions.")).toBeVisible();
+  const lookup = await page.request.get(`/api/issues?q=${identifier.toLowerCase()}`, {
+    headers: { "X-Workspace-ID": ws.id },
+  });
+  const { issues } = (await lookup.json()) as { issues: { identifier: string; title: string }[] };
+  expect(issues.map((i) => i.identifier)).toEqual([identifier]);
+});
+
+test("a private draft survives switching surfaces and the issue reference stays editable", async ({ page }) => {
+  const ws = await workspace(page);
+  const parent = await write(page, "POST", "/api/issues", ws.id, { title: "Gray release" });
+  const { identifier } = (await parent.json()) as { identifier: string };
+  const agent = await write(page, "POST", "/api/agents", ws.id, { name: "Private planner" });
+  const { id: agentId } = (await agent.json()) as { id: string };
+  const chat = await write(page, "POST", "/api/chats", ws.id, { agent_id: agentId, title: "Private draft" });
+  const {
+    chat: { id },
+  } = (await chat.json()) as { chat: { id: string } };
+  await write(page, "POST", `/api/chats/${id}/messages`, ws.id, { body: "Release note with private context." });
+  const detail = `/${ws.slug}/issues/${identifier}`;
+  await page.goto(detail);
+  await page.getByRole("button", { name: tChats("quickChatLauncher"), exact: true }).click();
+  const drawer = page.getByRole("region", { name: tChats("quickChatTitle") });
+  await drawer.getByLabel(tChats("quickChatSwitchLabel")).selectOption(id);
+  const editor = drawer.getByLabel(tChats("chatComposerLabel"), { exact: true });
+  await editor.fill("Please check this task.");
+  await drawer.getByRole("button", { name: `${tChats("chatAttachIssue")} · ${identifier}` }).click();
+  await expect(editor).toHaveValue(new RegExp(identifier));
+  await drawer.getByRole("button", { name: tChats("chatRemoveIssue") }).click();
+  await expect(editor).toHaveValue("Please check this task.");
+  await drawer.getByRole("button", { name: tChats("chatIssueCreate") }).click();
+  const dialog = page.getByRole("dialog", { name: t("issueNew") });
+  await dialog.getByLabel(t("issueTitle"), { exact: true }).fill("Public release note");
+  await dialog.getByLabel(t("issueDescription"), { exact: true }).fill("Only the edited public excerpt.");
+  await dialog.getByRole("button", { name: t("cancel"), exact: true }).click();
+  await drawer.getByRole("link", { name: tChats("quickChatOpenFull") }).click();
+  await expect(page).toHaveURL(`/${ws.slug}/chats/${id}`);
+  await page.reload();
+  await page.getByRole("button", { name: tChats("chatIssueCreate") }).click();
+  await expect(dialog.getByLabel(t("issueDescription"), { exact: true })).toHaveValue(
+    "Only the edited public excerpt.",
+  );
+  await dialog.getByRole("button", { name: t("issueCreate"), exact: true }).click();
+  const receipt = page.getByRole("link", { name: /Public release note/u });
+  await expect(receipt).toBeVisible();
+  const receiptText = await receipt.innerText();
+  await page.goto(detail);
+  await page.getByRole("button", { name: tChats("quickChatLauncher"), exact: true }).click();
+  await drawer.getByLabel(tChats("quickChatSwitchLabel")).selectOption(id);
+  await expect(drawer.getByRole("link", { name: receiptText })).toBeVisible();
+});
+
+test("a second member receives a frozen delivery, returns it and approves the revised round", async ({
+  page,
+  browser,
+}) => {
+  const ws = await workspace(page);
+  const other = await browser.newContext({ baseURL: webUrl });
+  try {
+    const reviewerPage = await other.newPage();
+    const reviewer = await joinAsMember(reviewerPage, ws);
+    const projectId = await reviewProject(page, ws.id, reviewer.id);
+    const created = await write(page, "POST", "/api/issues", ws.id, {
+      title: "Gray release",
+      project_id: projectId,
+      status_key: "in_progress",
+      acceptance_criteria: "0.8%",
+    });
+    expect(created.status()).toBe(201);
+    const { identifier } = (await created.json()) as { identifier: string };
+    const detail = `/${ws.slug}/issues/${identifier}`;
+    await page.goto(detail);
+    const ownerPanel = page.getByRole("region", { name: t("reviewTitle") });
+    await ownerPanel.getByLabel(t("reviewDelivery")).fill("1.0% severe errors. Hold.");
+    await ownerPanel.getByRole("button", { name: t("reviewSubmit"), exact: true }).click();
+    await expect(ownerPanel.getByText(t("reviewPending"), { exact: false }).first()).toBeVisible();
+    await ownerPanel.getByLabel(t("reviewTaskCriteria")).fill("1.2%");
+    await ownerPanel.getByRole("button", { name: t("reviewSaveCriteria") }).click();
+    await reviewerPage.goto(`/${ws.slug}/reviews`);
+    await reviewerPage.getByRole("link", { name: `${identifier} · Gray release` }).click();
+    let panel = reviewerPage.getByRole("region", { name: t("reviewTitle") });
+    await expect(panel.getByText("0.8%", { exact: true })).toBeVisible();
+    await panel.getByLabel(t("reviewReason")).fill("Explain uncertainty.");
+    await panel.getByRole("button", { name: t("reviewReturn"), exact: true }).click();
+    await expect(panel.getByText(/第 1 轮 · 已退回/u)).toBeVisible();
+    await page.reload();
+    await page.getByLabel(t("issueStatus"), { exact: true }).selectOption("in_review");
+    const submit = page.getByRole("dialog", { name: t("reviewSubmit") });
+    await expect(submit.getByRole("button", { name: t("reviewSubmit") })).toBeDisabled();
+    await submit.getByLabel(t("reviewDelivery")).fill("Cause unknown. Recomputed against 1.2%.");
+    await submit.getByRole("button", { name: t("reviewSubmit"), exact: true }).click();
+    await expect(submit).toBeHidden();
+    await reviewerPage.reload();
+    panel = reviewerPage.getByRole("region", { name: t("reviewTitle") });
+    await expect(panel.getByText(/第 2 轮 · 待审核/u)).toBeVisible();
+    await expect(panel.getByRole("paragraph").filter({ hasText: /^1\.2%$/u })).toBeVisible();
+    await panel.getByRole("button", { name: t("reviewApprove"), exact: true }).click();
+    await expect(panel.getByText(/第 2 轮 · 已通过/u)).toBeVisible();
+    const prior = panel.locator("details").filter({ hasText: /第 1 轮 · 已退回/u });
+    await expect(prior).not.toHaveAttribute("open", "");
+    await reviewerPage.getByRole("link", { name: /第 1 轮 · 已退回/u }).click();
+    await expect(prior.getByText("1.0% severe errors. Hold.", { exact: true })).toBeVisible();
+    await reviewerPage.goto(`/${ws.slug}/reviews`);
+    await expect(reviewerPage.getByText(t("reviewEmpty"))).toBeVisible();
+  } finally {
+    await other.close();
+  }
+});
+
+test("dragging to a review gate explicitly freezes the selected delivery even after a reviewer question", async ({ page, browser }) => {
+  const ws = await workspace(page);
+  const other = await browser.newContext({ baseURL: webUrl });
+  try {
+    const checker = await other.newPage();
+    const reviewer = await joinAsMember(checker, ws);
+    const projectId = await reviewProject(page, ws.id, reviewer.id);
+    const created = await write(page, "POST", "/api/issues", ws.id, { title: "Report totals", project_id: projectId });
+    const task = await created.json() as { id: string; identifier: string };
+    const source = await write(page, "POST", `/api/issues/${task.id}/comments`, ws.id, { body: "Published totals, revision one" });
+    expect(source.ok()).toBeTruthy();
+    const { comment } = await source.json() as { comment: { id: string } };
+    expect((await write(checker, "POST", `/api/issues/${task.id}/comments`, ws.id, { body: "What about EU?" })).ok()).toBeTruthy();
+    await page.goto(`/${ws.slug}/projects/${projectId}`);
+    await startDrag(page, task.identifier, column(page, t("statusInReview")).getByText(t("issueColumnEmpty")), 0.5);
+    await page.mouse.up();
+    const dialog = page.getByRole("dialog", { name: t("reviewSubmit") });
+    const submit = dialog.getByRole("button", { name: t("reviewSubmit"), exact: true });
+    await expect(submit).toBeDisabled();
+    // The drag library swallows clicks for 50 ms after a drop. Only a script is fast enough to click inside that window.
+    await page.waitForTimeout(100);
+    await dialog.getByLabel(t("reviewComment")).selectOption({ label: "Published totals, revision one" });
+    await expect(dialog.getByRole("paragraph").filter({ hasText: "Published totals, revision one" })).toBeVisible();
+    await submit.click();
+    await expect(column(page, t("statusInReview")).getByRole("link", { name: "Report totals" })).toBeVisible();
+    await checker.goto(`/${ws.slug}/issues/${task.identifier}`);
+    const panel = checker.getByRole("region", { name: t("reviewTitle") });
+    await expect(panel.getByText("Published totals, revision one", { exact: true })).toBeVisible();
+    await expect(panel.getByText("What about EU?", { exact: true })).toHaveCount(0);
+    await expect(panel.getByRole("link", { name: /查看原评论/u })).toHaveAttribute("href", "#comment-" + comment.id);
+    await expect(panel.getByRole("button", { name: t("reviewReassign") })).toHaveCount(0);
+  } finally {
+    await other.close();
+  }
+});
+
+test("an empty receipt read before a delayed publication remains unresolved and retry returns the one real issue", async ({ page }) => {
+  const ws = await workspace(page);
+  const draft = await privateDraft(page, ws.id, "Deferred publication");
+  await page.goto(`/${ws.slug}/chats/${draft.chatId}`);
+  await page.getByRole("button", { name: tChats("chatIssueCreate") }).click();
+  const dialog = page.getByRole("dialog", { name: t("issueNew") });
+  let delayed: Request | undefined;
+  let originalId: string | undefined;
+  await page.route("**" + draft.path, async (route) => {
+    if (route.request().method() !== "POST") return route.continue();
+    if (!delayed) {
+      delayed = route.request();
+      await route.abort("connectionreset");
+      return;
+    }
+    const original = await page.request.fetch(delayed);
+    expect(original.ok()).toBeTruthy();
+    originalId = (await original.json() as { id: string }).id;
+    await route.continue();
+  });
+  const submit = dialog.getByRole("button", { name: t("issueCreate"), exact: true });
+  await submit.click();
+  await expect(dialog.getByText(tChats("chatIssueNotCreated"))).toBeVisible();
+  await submit.click();
+  await expect(page.getByRole("link", { name: /Deferred publication/u })).toBeVisible();
+  const lookup = await page.request.get(draft.path, { headers: { "X-Workspace-ID": ws.id } });
+  expect(await lookup.json()).toEqual({ issue_id: originalId });
+  const list = await page.request.get("/api/issues?q=Deferred%20publication", { headers: { "X-Workspace-ID": ws.id } });
+  expect((await list.json() as { issues: { id: string }[] }).issues.map((issue) => issue.id)).toEqual([originalId]);
+});
+
+test("project transfers check completed placements and offer delivery when the destination maps active work into review", async ({ page, browser }) => {
+  const ws = await workspace(page);
+  const other = await browser.newContext({ baseURL: webUrl });
+  try {
+    const reviewerPage = await other.newPage();
+    const reviewer = await joinAsMember(reviewerPage, ws);
+    const projectId = await reviewProject(page, ws.id, reviewer.id, ["todo"]);
+    const finishedResponse = await write(page, "POST", "/api/issues", ws.id, { title: "Previous release", status_key: "done" });
+    const finished = await finishedResponse.json() as { identifier: string };
+    await page.goto(`/${ws.slug}/issues/${finished.identifier}`);
+    const projectSelect = page.getByLabel(t("projects"), { exact: true });
+    await projectSelect.selectOption(projectId);
+    await expect(page.getByText(t("reviewFinishedTransfer"))).toBeVisible();
+    await expect(projectSelect).toHaveValue("");
+
+    const created = await write(page, "POST", "/api/issues", ws.id, { title: "Transfer the release report", status_key: "in_progress" });
+    const task = await created.json() as { id: string; identifier: string };
+    await page.goto(`/${ws.slug}/issues/${task.identifier}`);
+    await projectSelect.selectOption(projectId);
+    const dialog = page.getByRole("dialog", { name: t("reviewSubmit") });
+    const submit = dialog.getByRole("button", { name: t("reviewSubmit"), exact: true });
+    await expect(dialog.getByText(/移入项目「Release」/u)).toBeVisible();
+    await expect(submit).toBeDisabled();
+    await dialog.getByRole("button", { name: t("cancel"), exact: true }).click();
+    await expect(projectSelect).toHaveValue("");
+    const original = await page.request.get(`/api/issues/${task.id}`, { headers: { "X-Workspace-ID": ws.id } });
+    expect(await original.json()).toMatchObject({ project_id: null, status_key: "in_progress" });
+    const historyUrl = `/api/issues/${task.id}/reviews`;
+    const history = await page.request.get(historyUrl, { headers: { "X-Workspace-ID": ws.id } });
+    expect(await history.json()).toMatchObject({ reviews: [] });
+
+    await projectSelect.selectOption(projectId);
+    await dialog.getByLabel(t("reviewDelivery")).fill("Release totals reconciled for handoff.");
+    await submit.click();
+    await expect(dialog).toBeHidden();
+    await expect(projectSelect).toHaveValue(projectId);
+    await expect(page.getByLabel(t("issueStatus"), { exact: true })).toHaveValue("in_review");
+    await reviewerPage.goto(`/${ws.slug}/reviews`);
+    await reviewerPage.getByRole("link", { name: `${task.identifier} · Transfer the release report` }).click();
+    await expect(reviewerPage.getByRole("region", { name: t("reviewTitle") })
+      .getByText("Release totals reconciled for handoff.", { exact: true })).toBeVisible();
+    const result = await reviewerPage.request.get(historyUrl, { headers: { "X-Workspace-ID": ws.id } });
+    expect((await result.json()).reviews).toEqual([expect.objectContaining({ state: "pending", reviewer_id: reviewer.id, status_key: "in_review" })]);
+  } finally {
+    await other.close();
+  }
+});
+
+test("a deleted chat task can be deliberately recreated and a stale browser tab cannot restore its draft", async ({ page, context }) => {
+  const ws = await workspace(page);
+  const draft = await privateDraft(page, ws.id, "First private excerpt");
+  const second = await write(page, "POST", `/api/chats/${draft.chatId}/messages`, ws.id, { body: "Second private excerpt" });
+  expect(second.ok()).toBeTruthy();
+  const url = `/${ws.slug}/chats/${draft.chatId}`;
+  await page.goto(url);
+  const first = page.getByRole("article").filter({ hasText: "First private excerpt" });
+  await first.getByRole("button", { name: tChats("chatIssueCreate") }).click();
+  const dialog = page.getByRole("dialog", { name: t("issueNew") });
+  await dialog.getByLabel(t("issueTitle"), { exact: true }).fill("Published sample");
+  const stale = await context.newPage();
+  try {
+    await stale.goto(url);
+    await stale.getByRole("article").filter({ hasText: "Second private excerpt" })
+      .getByRole("button", { name: tChats("chatIssueCreate") }).click();
+    const published = page.waitForResponse((r) => new URL(r.url()).pathname === draft.path && r.request().method() === "POST");
+    await dialog.getByRole("button", { name: t("issueCreate"), exact: true }).click();
+    const original = await (await published).json() as { id: string; identifier: string };
+    await expect(first.getByRole("link", { name: /Published sample/u })).toBeVisible();
+    const otherDialog = stale.getByRole("dialog", { name: t("issueNew") });
+    await otherDialog.getByLabel(t("issueTitle"), { exact: true }).fill("Another draft");
+    await otherDialog.getByRole("button", { name: t("cancel"), exact: true }).click();
+    expect((await write(stale, "DELETE", `/api/issues/${original.id}`, ws.id)).status()).toBe(204);
+    expect((await write(stale, "POST", draft.path, ws.id, { title: "Old automatic retry" })).status()).toBe(410);
+    await expect(first.getByText(tChats("chatIssueDeleted"))).toBeVisible();
+    await page.reload();
+    await expect(first.getByText(tChats("chatIssueDeleted"))).toBeVisible();
+    await first.getByRole("button", { name: tChats("chatIssueRecreate") }).click();
+    await expect(dialog.getByLabel(t("issueTitle"), { exact: true })).toHaveValue("First private excerpt");
+    await dialog.getByLabel(t("issueTitle"), { exact: true }).fill("Replacement sample");
+    await dialog.getByRole("button", { name: t("issueCreate"), exact: true }).click();
+    const replacement = first.getByRole("link", { name: /Replacement sample/u });
+    await expect(replacement).toBeVisible();
+    expect(await replacement.innerText()).not.toContain(original.identifier);
+    await page.reload();
+    await expect(replacement).toBeVisible();
+  } finally {
+    await stale.close();
+  }
+});

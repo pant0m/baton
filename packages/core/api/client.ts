@@ -1,5 +1,6 @@
 import { MemberListSchema, type MemberList } from "../members/schema";
 import { z } from "zod";
+import { PendingReviewsSchema, ReviewListSchema, type IssueReviews, type PendingReviews, type ReviewDecisionInput } from "../issues/reviews";
 import { ActivityListSchema, type ActivityList } from "../activities/schema";
 import { IssueAttachmentListSchema, type Attachment, type IssueAttachmentList } from "../attachments/schema";
 import { upload, type UploadAttachmentOptions, type UploadRequest } from "../attachments/upload";
@@ -220,6 +221,12 @@ export interface ApiClient {
   listIssues(input?: ListIssuesInput): Promise<IssueList>;
   getIssue(idOrIdentifier: string): Promise<IssueDetail>;
   createIssue(input: CreateIssueInput, scope?: Pick<RunReadOptions, "workspaceId">): Promise<IssueDetail>;
+  publishChatIssue(chatId: string, messageId: string, input: CreateIssueInput, replaceDeletedIssueId?: string): Promise<IssueDetail>;
+  getChatIssueReceipt(chatId: string, messageId: string): Promise<{ issueId: string | null; deletedIssueId?: string }>;
+  listIssueReviews(issueId: string): Promise<IssueReviews>;
+  listMyReviews(): Promise<PendingReviews>;
+  decideIssueReview(issueId: string, id: string, input: ReviewDecisionInput): Promise<IssueDetail>;
+  reassignIssueReview(issueId: string, id: string, reviewerId: string): Promise<void>;
   updateIssue(idOrIdentifier: string, input: UpdateIssueInput): Promise<IssueDetail>;
   deleteIssue(idOrIdentifier: string): Promise<void>;
   moveIssue(idOrIdentifier: string, input: MoveIssueInput): Promise<MovedIssue>;
@@ -314,6 +321,7 @@ const runtimePath = (id: string) => `${runtimesPath}/${encodeURIComponent(id)}`;
 const agentPath = (id: string) => `${agentsPath}/${encodeURIComponent(id)}`;
 const squadPath = (id: string) => `${squadsPath}/${encodeURIComponent(id)}`;
 const chatPath = (id: string) => `${chatsPath}/${encodeURIComponent(id)}`;
+const chatIssuePath = (chatId: string, messageId: string) => `${chatPath(chatId)}/messages/${encodeURIComponent(messageId)}/issue`;
 const skillPath = (id: string) => `${skillsPath}/${encodeURIComponent(id)}`;
 const mcpServerPath = (id: string) => `${mcpServersPath}/${encodeURIComponent(id)}`;
 const agentSkillsPath = (id: string) => `${agentPath(id)}/skills`;
@@ -809,6 +817,29 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
     createIssue(input, scope = {}) {
       return request("/api/issues", { ...scope, method: "POST", body: issueBody(input) }, (data) => IssueDetailSchema.parse(data));
     },
+    publishChatIssue(chatId, messageId, input, replaceDeletedIssueId) {
+      const query = replaceDeletedIssueId ? "?replace_deleted_issue_id=" + encodeURIComponent(replaceDeletedIssueId) : "";
+      return request(() => chatIssuePath(chatId, messageId) + query, { method: "POST", body: issueBody(input) }, data => IssueDetailSchema.parse(data));
+    },
+    getChatIssueReceipt(chatId, messageId) {
+      return request(() => chatIssuePath(chatId, messageId), {}, data => {
+        const row = z.object({ issue_id: z.string().nullable(), deleted_issue_id: z.string().optional() }).parse(data);
+        return { issueId: row.issue_id, deletedIssueId: row.deleted_issue_id };
+      });
+    },
+    listIssueReviews(id) {
+      return request(() => `${issuePath(id)}/reviews`,{},data=>ReviewListSchema.parse(data));
+    },
+    listMyReviews() {
+      return request("/api/reviews/mine",{},data=>PendingReviewsSchema.parse(data));
+    },
+    decideIssueReview(issueId,id,input) {
+      return request(()=>`${issuePath(issueId)}/reviews/${encodeURIComponent(id)}/decision`,{method:"POST",
+        body:{state:input.state,reason:input.reason,back_status_key:input.backStatusKey}},data=>IssueDetailSchema.parse(data));
+    },
+    reassignIssueReview(issueId,id,reviewerId) {
+      return request(()=>`${issuePath(issueId)}/reviews/${encodeURIComponent(id)}/reviewer`,{method:"POST",body:{reviewer_id:reviewerId}});
+    },
     updateIssue(id, input) {
       return request(() => issuePath(id), { method: "PATCH", body: {
         ...issueBody(input), description_attachment_ids: input.descriptionAttachmentIds,
@@ -819,9 +850,9 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
     deleteIssue(id) {
       return request(() => issuePath(id), { method: "DELETE" });
     },
-    moveIssue(id, { statusKey, beforeId, afterId }) {
+    moveIssue(id, { statusKey, beforeId, afterId, reviewSummary, reviewCommentId }) {
       return request(() => `${issuePath(id)}/move`, {
-        method: "POST", body: { status_key: statusKey, before_id: beforeId, after_id: afterId },
+        method: "POST", body: { status_key: statusKey, before_id: beforeId, after_id: afterId, review_summary: reviewSummary, review_comment_id: reviewCommentId },
       }, (data) => MovedIssueSchema.parse(data));
     },
     listChildren(id) {

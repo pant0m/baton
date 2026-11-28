@@ -22,6 +22,7 @@ import { actorLabel } from "./issue-display";
 import { IssueSidebar } from "./issue-sidebar";
 import { IssueTitle } from "./issue-title";
 import { SubIssues } from "./sub-issues";
+import { IssueReviewPanel } from "./issue-reviews";
 import { Timeline } from "./timeline";
 
 function IssueActions({ issue, onDeleting, onDeleted }: {
@@ -144,6 +145,7 @@ function IssueDetailView({ issue, routeRef, apiBase, onDeleting, onDeleted }: {
               descriptionAttachmentIds: [...new Set([...retained, ...uploaded])] };
           })} />
         <SubIssues issue={issue} {...references} />
+        <IssueReviewPanel key={issue.id} issue={issue} statuses={references.statuses} members={references.members} agents={agents} />
       </div>
       <IssueSidebar issue={issue} {...references} save={save} apiBase={apiBase}
         membersReady={!!members.data} projectsReady={!!projects.data}

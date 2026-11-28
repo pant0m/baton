@@ -94,6 +94,9 @@ func (s *IssueService) issueUpdateStatus(ctx context.Context, tx pgx.Tx, q *db.Q
 	if err := s.lockIssueStatus(ctx, tx, row.WorkspaceID, target); err != nil {
 		return "", Step{}, false, err
 	}
+	if step, ok := findIssueStep(steps, target); ok && step.RequiresReview {
+		return target, step, true, nil
+	}
 	return target, Step{}, true, nil
 }
 

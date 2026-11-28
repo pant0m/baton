@@ -31,8 +31,8 @@ UPDATE workflows SET deleted_at = @deleted_at, updated_at = @deleted_at
 WHERE workspace_id = @workspace_id AND id = @id AND deleted_at IS NULL;
 
 -- name: CreateWorkflowStep :exec
-INSERT INTO workflow_steps (workspace_id, workflow_id, status_key, position, handler_type, handler_id, instructions, next_status_key, back_status_key)
-VALUES (@workspace_id, @workflow_id, @status_key, @position, @handler_type, @handler_id, @instructions, @next_status_key, @back_status_key);
+INSERT INTO workflow_steps (workspace_id, workflow_id, status_key, position, handler_type, handler_id, instructions, next_status_key, back_status_key, requires_review)
+VALUES (@workspace_id, @workflow_id, @status_key, @position, @handler_type, @handler_id, @instructions, @next_status_key, @back_status_key, @requires_review);
 
 -- name: DeleteWorkflowSteps :exec
 DELETE FROM workflow_steps WHERE workspace_id = @workspace_id AND workflow_id = @workflow_id;

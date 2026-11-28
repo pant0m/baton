@@ -27,6 +27,7 @@ import { useRuntimes } from "../runtimes/runtime-display";
 import { ChatComposer, chatErrorMessage, describeChatExecutor, type ChatExecutorContext } from "./chat-composer";
 import { useChatDraftScopeStore } from "./chat-draft-store";
 import { ChatStreamTurn } from "./chat-stream-turn";
+import { ChatIssueAction, ChatIssueAttachment } from "./chat-issue-action";
 
 const CHAT_MESSAGES_PAGE_LIMIT = 100;
 const MAX_AUTO_ACK_ATTEMPTS = 2;
@@ -54,6 +55,7 @@ function sortMessages(messages: readonly ChatMessage[]): ChatMessage[] {
 
 export function ChatMessageCard({
   message,
+  previous,
   agentLabel,
   slug,
   members,
@@ -62,6 +64,7 @@ export function ChatMessageCard({
   compact = false,
 }: {
   message: ChatMessage;
+  previous?: ChatMessage;
   agentLabel: string;
   slug: string;
   members: readonly Member[];
@@ -126,6 +129,7 @@ export function ChatMessageCard({
         membersReady={membersReady}
         membersTruncated={membersTruncated}
       />
+      {message.body.trim() && <ChatIssueAction message={message} previous={previous} />}
     </article>
   );
 }
@@ -527,10 +531,11 @@ export function ChatConversationPane({ conversation, compact = false }: {
               </div>
             )}
 
-            {orderedMessages.map(message => (
+            {orderedMessages.map((message, index) => (
               <ChatMessageCard
                 key={message.id}
                 message={message}
+                previous={orderedMessages[index - 1]}
                 agentLabel={agentLabel}
                 slug={workspace.slug}
                 members={members}
@@ -620,6 +625,7 @@ export function ChatConversationPane({ conversation, compact = false }: {
       </div>
 
       <div className="shrink-0 border-t border-divider bg-surface">
+        {!chat.archivedAt && <ChatIssueAttachment scope={draftScope} />}
         <ChatComposer
           draftScope={draftScope}
           compact={compact}

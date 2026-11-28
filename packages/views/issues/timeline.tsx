@@ -27,6 +27,15 @@ function activityMessage(activity: Activity, { members, membersReady, membersTru
   const project = (id: string | null) => id ? projects.find(item => item.id === id)?.name ?? t("issueUnknownProject") : unset;
   switch (activity.action) {
     case "created": return format(t("issueActivityCreated"), { actor });
+    case "review_submitted": case "review_approved": case "review_returned": case "review_cancelled": case "review_reassigned": {
+      const labels = {
+        review_submitted: "reviewSubmitted", review_approved: "reviewApproved", review_returned: "reviewReturned",
+        review_cancelled: "reviewCancelled", review_reassigned: "reviewReassign",
+      } as const;
+      const text = format(t("reviewActivity"), { actor, round: activity.details.round_no, decision: t(labels[activity.action]) });
+      return <><a href={`#review-${activity.details.review_id}`} className="text-info-ink underline">{text}</a>
+        {activity.details.reason && ` · ${activity.details.reason}`}</>;
+    }
     case "description_changed": return format(t("issueActivityDescription"), { actor });
     case "status_changed": {
       const { from, to, handoff, reason } = activity.details;

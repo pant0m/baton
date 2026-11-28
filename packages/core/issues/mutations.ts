@@ -27,10 +27,11 @@ async function refreshUpdateWithoutBaseline(client: QueryClient, wsId: string, i
   await Promise.all(queries);
 }
 
-export function useCreateIssueMutation(api: ApiClient, wsId: string) {
+export function useCreateIssueMutation(api: ApiClient, wsId: string, source?: { chatId: string; messageId: string; replaceDeletedIssueId?: string }) {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: (input: CreateIssueInput) => api.createIssue(input),
+    mutationFn: (input: CreateIssueInput) => source
+      ? api.publishChatIssue(source.chatId, source.messageId, input, source.replaceDeletedIssueId) : api.createIssue(input),
     onSuccess: async (issue) => {
       writeIssue(client, wsId, issue);
       await refreshIssueChange(client, wsId, { after: issue });

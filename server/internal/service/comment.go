@@ -186,6 +186,9 @@ func (s *CommentService) CreateWithRouting(ctx context.Context, wsID uuid.UUID, 
 		now := s.now()
 		params := db.CreateCommentParams{WorkspaceID: wsID, IssueID: issue.ID, AuthorType: actor.Type, AuthorID: actor.ID,
 			Body: body, IsNote: IsNote(body), Mentions: payload, ClientOpID: op, CreatedAt: now}
+		if fromRun {
+			params.SourceRunID = issueUUID(principal.RunID)
+		}
 		if in.ReplyToID != nil {
 			params.ReplyToID = issueUUID(*in.ReplyToID)
 		}
@@ -247,6 +250,9 @@ func (s *CommentService) CreateWithRouting(ctx context.Context, wsID uuid.UUID, 
 			}
 		}
 		effects, err = s.routeComment(ctx, q, issue, parent, source, actor, in, &out, now)
+		if err == nil && fromRun && !row.IsNote {
+			err = q.MarkRunDelivery(ctx, db.MarkRunDeliveryParams{WorkspaceID: wsID, IssueID: issueUUID(issue.ID), ID: principal.RunID, ReceivedAt: runTimestamp(now)})
+		}
 		return err
 	})
 	if err != nil {
@@ -271,7 +277,7 @@ func (s *CommentService) CreateWithRouting(ctx context.Context, wsID uuid.UUID, 
 }
 
 func replayComment(ctx context.Context, q *db.Queries, prior db.Comment, request db.CreateCommentParams, attachments []uuid.UUID) (CreateCommentResult, error) {
-	if prior.Body != request.Body || prior.ReplyToID != request.ReplyToID {
+	if prior.Body != request.Body || prior.ReplyToID != request.ReplyToID || prior.SourceRunID.Valid && prior.SourceRunID != request.SourceRunID {
 		return CreateCommentResult{}, ErrClientOpConflict
 	}
 	comment, err := commentWithMentions(prior)

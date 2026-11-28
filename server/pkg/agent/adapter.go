@@ -54,6 +54,7 @@ type RunOptions struct {
 }
 
 type BatonRunEnv struct {
+	CLIPath     string
 	APIURL      string
 	RunToken    string
 	RunID       string
