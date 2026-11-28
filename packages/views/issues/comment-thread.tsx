@@ -1,6 +1,7 @@
 import {
-  generateClientOpId, parseBusyRunConflict, useCreateCommentMutation, useDeleteCommentMutation, useUpdateCommentMutation, workKeys,
-  type Agent, type BusyRunConflict, type Comment, type CommentList, type CreateCommentInput, type Member,
+  adoptCommentRevision, generateClientOpId, parseBusyRunConflict, useCreateCommentMutation, useDeleteCommentMutation,
+  useUpdateCommentMutation,
+  type Agent, type BusyRunConflict, type Comment, type CreateCommentInput, type Member,
 } from "@baton/core";
 import { Avatar, Badge, Button, ConfirmDialog } from "@baton/ui";
 import { useQueryClient } from "@tanstack/react-query";
@@ -71,14 +72,7 @@ function EditComment({ comment, issueId, members, membersReady, membersTruncated
   const [initial] = useState(comment);
   const revisionSave = useRevisionSave("body", current => {
     if ("body" in current) {
-      const key = workKeys.comments(id, issueId);
-      void cache.cancelQueries({ queryKey: key, exact: true });
-      cache.setQueryData<CommentList>(key, list => list && ({
-        ...list, comments: list.comments.map(entry => entry.id === initial.id && entry.revision <= current.revision
-          ? { ...entry, ...current }
-          : entry),
-      }));
-      void cache.invalidateQueries({ queryKey: key, exact: true });
+      adoptCommentRevision(cache, id, issueId, initial.id, current);
     }
     close();
   });

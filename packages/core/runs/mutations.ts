@@ -1,7 +1,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import type { ApiClient } from "../api/client";
 import { invalidateWithFreshRead } from "../issues/cache";
-import { workKeys, workPrefixes } from "../workspace/work-keys";
+import { workKeyEntityId, workKeys, workPrefixes } from "../workspace/work-keys";
 import type { FallbackRunInputResult } from "./schema";
 
 export function fallbackRunInput(
@@ -22,7 +22,7 @@ export function useCancelRunMutation(api: ApiClient, wsId: string) {
       await Promise.all([
         invalidateWithFreshRead(client, { queryKey: workKeys.run(wsId, id), exact: true }),
         invalidateWithFreshRead(client, { queryKey: workPrefixes.issueRuns(wsId) }, {
-          shouldRestart: query => query.getObserversCount() > 0 || (issueId !== null && query.queryKey[3] === issueId),
+          shouldRestart: query => query.getObserversCount() > 0 || (issueId !== null && workKeyEntityId(query.queryKey) === issueId),
         }),
         invalidateWithFreshRead(client, { queryKey: workPrefixes.runs(wsId) }, {
           shouldRestart: query => query.getObserversCount() > 0,
@@ -44,7 +44,7 @@ export function useFallbackRunInput(api: ApiClient, wsId: string) {
         invalidateWithFreshRead(client, { queryKey: workKeys.run(wsId, input.runId), exact: true }),
         invalidateWithFreshRead(client, { queryKey: workKeys.run(wsId, run.id), exact: true }),
         invalidateWithFreshRead(client, { queryKey: workPrefixes.issueRuns(wsId) }, {
-          shouldRestart: query => query.getObserversCount() > 0 || (run.issueId !== null && query.queryKey[3] === run.issueId),
+          shouldRestart: query => query.getObserversCount() > 0 || (run.issueId !== null && workKeyEntityId(query.queryKey) === run.issueId),
         }),
         invalidateWithFreshRead(client, { queryKey: workPrefixes.runs(wsId) }, {
           shouldRestart: query => query.getObserversCount() > 0,

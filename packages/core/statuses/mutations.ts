@@ -1,6 +1,6 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import type { ApiClient } from "../api/client";
-import { workKeys, workPrefixes } from "../workspace/work-keys";
+import { workKeyEntityId, workKeys, workPrefixes } from "../workspace/work-keys";
 import type { Workflow } from "../workflows/schema";
 import type { CreateStatusInput, ReorderStatusesInput, UpdateStatusInput } from "./schema";
 
@@ -17,7 +17,7 @@ function useStatusMutation<TInput, TData>(wsId: string, mutationFn: (input: TInp
           client.invalidateQueries({ queryKey: workKeys.workflows(wsId) }),
           client.invalidateQueries({
             queryKey: workPrefixes.workflows(wsId),
-            predicate: ({ queryKey }) => queryKey[3] === defaultId || client.getQueryData<Workflow>(queryKey)?.isDefault === true,
+            predicate: ({ queryKey }) => (defaultId !== undefined && workKeyEntityId(queryKey) === defaultId) || client.getQueryData<Workflow>(queryKey)?.isDefault === true,
           }),
         );
       }

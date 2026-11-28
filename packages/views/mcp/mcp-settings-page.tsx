@@ -1,11 +1,11 @@
 "use client";
 
 import {
-  mcpServersQueryOptions, useDeleteMCPServerMutation, workKeys, workPrefixes,
+  mcpServersQueryOptions, refreshMCPServers, useDeleteMCPServerMutation,
   type AgentPrivateMCPServer, type MCPServer,
 } from "@baton/core";
 import { Badge, Button, ConfirmDialog, ConnectorIcon, EmptyState, type BadgeTone } from "@baton/ui";
-import { useQuery, useQueryClient, type QueryFilters } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { canManageAgents } from "../agents/agent-display";
 import { errorMessage } from "../error-message";
@@ -93,10 +93,7 @@ export function MCPSettingsPage() {
           // Write-only configuration must stay out of the mutation cache.
           if (submission.kind === "edit") await api.updateMCPServer(submission.id, submission.input);
           else await api.createMCPServer(submission.input);
-          const filters: QueryFilters[] = [{ queryKey: workKeys.mcpServers(workspace.id), exact: true },
-            ...(submission.kind === "edit" ? [{ queryKey: workPrefixes.agentMCPServers(workspace.id) }] : [])];
-          await Promise.all(filters.map(filter => client.cancelQueries(filter)));
-          await Promise.all(filters.map(filter => client.invalidateQueries(filter)));
+          await refreshMCPServers(client, workspace.id, { edited: submission.kind === "edit" });
         }} />
       )}
       {canManage && dialog?.kind === "delete" && (

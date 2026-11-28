@@ -2,21 +2,12 @@ import { infiniteQueryOptions, queryOptions, useInfiniteQuery, useQuery } from "
 import type { ApiClient } from "../api/client";
 import { ApiError } from "../api/errors";
 import type { RunEvent, RunEventPage } from "../runs/schema";
-import { workKeys, workPrefixes } from "../workspace/work-keys";
+import { workKeys } from "../workspace/work-keys";
 import type { GetChatInput, ListChatsInput } from "./schema";
-
-export const chatKeys = {
-  all: (wsId: string) => workPrefixes.chats(wsId),
-  list: (wsId: string, filters: ListChatsInput = {}) => workKeys.chats(wsId, filters),
-  detailPrefix: (wsId: string) => workPrefixes.chat(wsId),
-  detail: (wsId: string, id: string, options?: GetChatInput) => workKeys.chat(wsId, id, options),
-  runEventsPrefix: (wsId: string, chatId?: string) => workPrefixes.chatRunEvents(wsId, chatId),
-  runEvents: (wsId: string, chatId: string, runId: string) => workKeys.chatRunEvents(wsId, chatId, runId),
-} as const;
 
 export function chatsQueryOptions(api: ApiClient, wsId: string, options: ListChatsInput = {}) {
   return queryOptions({
-    queryKey: chatKeys.list(wsId, options),
+    queryKey: workKeys.chats(wsId, options),
     queryFn: ({ signal }) => api.listChats(options, { workspaceId: wsId, signal }),
   });
 }
@@ -27,7 +18,7 @@ export function chatsInfiniteQueryOptions(
   options: Omit<ListChatsInput, "cursor"> = {},
 ) {
   return infiniteQueryOptions({
-    queryKey: [...chatKeys.list(wsId, options), "infinite"],
+    queryKey: workKeys.chatsInfinite(wsId, options),
     initialPageParam: undefined as string | undefined,
     queryFn: ({ pageParam, signal }) => api.listChats({ ...options, cursor: pageParam }, { workspaceId: wsId, signal }),
     getNextPageParam: last => last.nextCursor ?? undefined,
@@ -36,7 +27,7 @@ export function chatsInfiniteQueryOptions(
 
 export function chatQueryOptions(api: ApiClient, wsId: string, id: string, options?: GetChatInput) {
   return queryOptions({
-    queryKey: chatKeys.detail(wsId, id, options),
+    queryKey: workKeys.chat(wsId, id, options),
     queryFn: ({ signal }) => api.getChat(id, options, { workspaceId: wsId, signal }),
   });
 }
@@ -92,7 +83,7 @@ export async function drainChatRunEvents(
 }
 
 export function chatRunEventsQueryOptions(api: ApiClient, wsId: string, chatId: string, runId: string) {
-  const queryKey = chatKeys.runEvents(wsId, chatId, runId);
+  const queryKey = workKeys.chatRunEvents(wsId, chatId, runId);
   return queryOptions({
     queryKey,
     async queryFn({ client, signal }) {
@@ -103,6 +94,30 @@ export function chatRunEventsQueryOptions(api: ApiClient, wsId: string, chatId: 
         if (page.hasMore) client.setQueryData(queryKey, merged);
       }
       return merged;
+    },
+  });
+}
+
+export type ChatIssueReceiptInput = {
+  userId: string;
+  chatId: string;
+  messageId: string;
+  /** The issue the chat message last published, which the receipt is checked against. */
+  issueId: string | null;
+};
+
+/**
+ * Reads the publish receipt of a chat message whose issue could not be loaded. When the receipt names another
+ * live issue (the message was republished), that issue is read too.
+ */
+export function chatIssueReceiptQueryOptions(api: ApiClient, wsId: string, { userId, chatId, messageId, issueId }: ChatIssueReceiptInput) {
+  return queryOptions({
+    queryKey: workKeys.chatIssueReceipt(wsId, userId, chatId, messageId, issueId),
+    async queryFn({ signal }) {
+      const scope = { workspaceId: wsId, signal };
+      const status = await api.getChatIssueReceipt(chatId, messageId, scope);
+      const liveIssue = status.issueId && status.issueId !== issueId ? await api.getIssue(status.issueId, scope) : null;
+      return { ...status, liveIssue };
     },
   });
 }

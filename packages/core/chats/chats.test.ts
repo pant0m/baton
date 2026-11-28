@@ -7,7 +7,6 @@ import {
   ChatSchema,
   SendChatMessageResponseSchema,
   StopChatRunResponseSchema,
-  chatKeys,
   chatQueryOptions,
   chatRunEventsQueryOptions,
   chatsInfiniteQueryOptions,
@@ -277,7 +276,7 @@ test("chat API client functions call the frozen endpoints and serialize paramete
   expect(JSON.parse(String(fetch.mock.calls[7]?.[1]?.body))).toEqual({ run_id: runId });
 });
 
-test("chatKeys and chatRunEventsQueryOptions drain event pages incrementally", async () => {
+test("chat work keys and chatRunEventsQueryOptions drain event pages incrementally", async () => {
   const listEvents = vi.fn<ApiClient["listChatRunEvents"]>()
     .mockResolvedValueOnce({
       events: [{ seq: 1, kind: "text_delta", payload: { text: "a" }, createdAt: now }],
@@ -296,8 +295,8 @@ test("chatKeys and chatRunEventsQueryOptions drain event pages incrementally", a
     });
   const api = { ...createApiClient({ baseUrl: "" }), listChatRunEvents: listEvents };
 
-  expect(chatsQueryOptions(api, ws).queryKey).toEqual(chatKeys.list(ws));
-  expect(chatQueryOptions(api, ws, chatId).queryKey).toEqual(chatKeys.detail(ws, chatId));
+  expect(chatsQueryOptions(api, ws).queryKey).toEqual(workKeys.chats(ws));
+  expect(chatQueryOptions(api, ws, chatId).queryKey).toEqual(workKeys.chat(ws, chatId));
 
   const opts = chatRunEventsQueryOptions(api, ws, chatId, runId);
   expect(opts.queryKey).toEqual(workKeys.chatRunEvents(ws, chatId, runId));
@@ -311,14 +310,14 @@ test("chatKeys and chatRunEventsQueryOptions drain event pages incrementally", a
 });
 
 test("chat mutations invalidate or remove the expected workspace query caches", async () => {
-  const listActive = chatKeys.list(ws);
-  const listArchived = chatKeys.list(ws, { includeArchived: true });
-  const detail = chatKeys.detail(ws, chatId);
-  const pagedDetail = chatKeys.detail(ws, chatId, { beforeTurnSeq: 5 });
-  const runEvents = chatKeys.runEvents(ws, chatId, runId);
+  const listActive = workKeys.chats(ws);
+  const listArchived = workKeys.chats(ws, { includeArchived: true });
+  const detail = workKeys.chat(ws, chatId);
+  const pagedDetail = workKeys.chat(ws, chatId, { beforeTurnSeq: 5 });
+  const runEvents = workKeys.chatRunEvents(ws, chatId, runId);
   const runInputs = workKeys.runInputs(ws, runId);
-  const otherDetail = chatKeys.detail(ws, "other-chat");
-  const otherWsList = chatKeys.list("other-ws");
+  const otherDetail = workKeys.chat(ws, "other-chat");
+  const otherWsList = workKeys.chats("other-ws");
   const allKeys: QueryKey[] = [
     listActive, listArchived, detail, pagedDetail, runEvents, runInputs, otherDetail, otherWsList,
   ];
@@ -404,8 +403,8 @@ test("chat queries pin the captured workspaceId and pass signal even when active
 });
 
 test("useSendChatMessage refreshes chat detail on 409 busy-run conflict but not unrelated errors", async () => {
-  const detail = chatKeys.detail(ws, chatId);
-  const listActive = chatKeys.list(ws);
+  const detail = workKeys.chat(ws, chatId);
+  const listActive = workKeys.chats(ws);
   const busyError = new ApiError("busy", {
     status: 409,
     code: "busy_runs_require_action",

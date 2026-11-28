@@ -124,10 +124,11 @@ test("keys reads by workspace, filters and run or issue reference", async () => 
   await client.fetchQuery(issueRunsQueryOptions(api, ws, "APP-1"));
   await client.fetchQuery(runQueryOptions(api, ws, id));
   await client.fetchQuery(runUsageQueryOptions(api, ws, id));
-  expect(api.listRuns.mock.calls).toEqual([[filters, { workspaceId: ws }], [undefined, { workspaceId: ws }]]);
-  expect(api.listIssueRuns).toHaveBeenCalledWith("APP-1", undefined, { workspaceId: ws });
-  expect(api.getRun).toHaveBeenCalledWith(id, { workspaceId: ws });
-  expect(api.getRunUsage).toHaveBeenCalledWith(id, { workspaceId: ws });
+  const scope = { workspaceId: ws, signal: expect.any(AbortSignal) };
+  expect(api.listRuns.mock.calls).toEqual([[filters, scope], [undefined, scope]]);
+  expect(api.listIssueRuns).toHaveBeenCalledWith("APP-1", undefined, scope);
+  expect(api.getRun).toHaveBeenCalledWith(id, scope);
+  expect(api.getRunUsage).toHaveBeenCalledWith(id, scope);
   expect(client.getQueryCache().getAll().map(query => query.queryKey)).toEqual([
     workKeys.runs(ws, filters), workKeys.runs(ws), workKeys.issueRuns(ws, "APP-1"), workKeys.run(ws, id), workKeys.runUsage(ws, id),
   ]);

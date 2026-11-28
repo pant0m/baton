@@ -1,7 +1,8 @@
 import { notifyManager, type InfiniteData, type Query, type QueryClient, type QueryFilters, type QueryKey } from "@tanstack/react-query";
 import { ApiError } from "../api/errors";
-import { workKeys, workPrefixes } from "../workspace/work-keys";
-import type { Issue, IssueChildren, IssueDetail, IssueList, normalizeIssueFilters } from "./schema";
+import { encodeActorKey } from "../actors/index";
+import { issueListKeyFilters, workKeyEntityId, workKeys, workPrefixes } from "../workspace/work-keys";
+import type { Issue, IssueChildren, IssueDetail, IssueList } from "./schema";
 
 export type CachedIssues = InfiniteData<IssueList, string | null>;
 
@@ -36,8 +37,7 @@ export function writeIssue(client: QueryClient, wsId: string, issue: IssueDetail
 }
 
 export function listFilters(key: QueryKey) {
-  // The prefix is reserved for workKeys.issues, whose fourth element is the filters.
-  return key[3] as ReturnType<typeof normalizeIssueFilters>;
+  return issueListKeyFilters(key);
 }
 
 export function matchesIssue(issue: Issue, filters: ReturnType<typeof listFilters>) {
@@ -47,9 +47,9 @@ export function matchesIssue(issue: Issue, filters: ReturnType<typeof listFilter
   if (filters.parentId !== undefined && filters.parentId !== issue.parentId) return false;
   if (filters.priority !== undefined && filters.priority !== issue.priority) return false;
   if (filters.labelId !== undefined && !issue.labels.some(label => label.id === filters.labelId)) return false;
-  if (filters.creator !== undefined && filters.creator !== `${issue.creator.type}:${issue.creator.id}`) return false;
+  if (filters.creator !== undefined && filters.creator !== encodeActorKey(issue.creator.type, issue.creator.id)) return false;
   if (filters.assignee !== undefined &&
-    filters.assignee !== (issue.assignee ? `${issue.assignee.type}:${issue.assignee.id}` : "none")) return false;
+    filters.assignee !== (issue.assignee ? encodeActorKey(issue.assignee.type, issue.assignee.id) : "none")) return false;
   return !filters.q || issue.title.toLowerCase().includes(filters.q.toLowerCase());
 }
 
@@ -92,12 +92,12 @@ export function issueChangeFilters(
       queryKey: workPrefixes.issue(wsId),
       predicate: query => {
         const issue = client.getQueryData<Issue>(query.queryKey);
-        return parentRefs.has(String(query.queryKey[3])) ||
+        return parentRefs.has(workKeyEntityId(query.queryKey) ?? "") ||
           (!!issue && childrenOfDeleted !== undefined && issue.parentId === childrenOfDeleted);
       },
     }, {
       queryKey: workPrefixes.issueChildren(wsId),
-      predicate: query => parentRefs.has(String(query.queryKey[3])) ||
+      predicate: query => parentRefs.has(workKeyEntityId(query.queryKey) ?? "") ||
         !!client.getQueryData<IssueChildren>(query.queryKey)?.issues.some(containsChanged),
     });
   }
@@ -106,7 +106,7 @@ export function issueChangeFilters(
       { queryKey: workKeys.projects(wsId) },
       {
         queryKey: workPrefixes.projects(wsId),
-        predicate: query => projectIds.has(String(query.queryKey[3])),
+        predicate: query => projectIds.has(workKeyEntityId(query.queryKey) ?? ""),
       },
     );
   }
@@ -147,10 +147,11 @@ export function issueDetailFilter(client: QueryClient, wsId: string, issueId: st
   const alias = identifier ?? cachedIssue(client, wsId, issueId)?.identifier;
   return {
     queryKey: workPrefixes.issue(wsId),
-    predicate: ({ queryKey }) =>
-      queryKey[3] === issueId ||
-      (alias !== undefined && queryKey[3] === alias) ||
-      client.getQueryData<Issue>(queryKey)?.id === issueId,
+    predicate: ({ queryKey }) => {
+      const ref = workKeyEntityId(queryKey);
+      return ref === issueId || (alias !== undefined && ref === alias) ||
+        client.getQueryData<Issue>(queryKey)?.id === issueId;
+    },
   };
 }
 

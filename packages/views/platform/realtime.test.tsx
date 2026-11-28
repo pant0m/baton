@@ -83,7 +83,10 @@ function mountRealtime(children: ReactNode = "Content", getMe = vi.fn().mockReso
     </>;
   }
   const listPins = vi.fn().mockResolvedValue({ pins: [] });
-  return { listPins, ...setup(<StrictMode><SwitchableWorkspace /></StrictMode>, {
+  // StrictMode mounts twice. The read started by the discarded mount is aborted through its query signal and
+  // replaced, so only reads whose signal was not aborted count as (re)syncs.
+  const pinReads = () => listPins.mock.calls.filter(([scope]) => !scope?.signal?.aborted).length;
+  return { listPins, pinReads, ...setup(<StrictMode><SwitchableWorkspace /></StrictMode>, {
     cachedMe, api: { listPins, getMe },
   }) };
 }
@@ -190,9 +193,9 @@ test("a comment:created frame refetches the open issue thread and shows the repl
 });
 
 test("the overlay waits two seconds after disconnect and clears on reconnect with a resync", async () => {
-  const { listPins } = mountRealtime(<input aria-label="Draft" />);
+  const { pinReads } = mountRealtime(<input aria-label="Draft" />);
   const draft = await screen.findByRole("textbox", { name: "Draft" });
-  await waitFor(() => expect(listPins).toHaveBeenCalledOnce());
+  await waitFor(() => expect(pinReads()).toBe(1));
   draft.focus();
   vi.useFakeTimers();
   expect(screen.queryByText(t("realtimeDisconnected"))).toBeNull();
@@ -210,14 +213,15 @@ test("the overlay waits two seconds after disconnect and clears on reconnect wit
   expect(screen.getByText(t("realtimeDisconnected"))).toBeTruthy();
   await act(async () => socket().open());
   expect(screen.queryByText(t("realtimeDisconnected"))).toBeNull();
-  expect(listPins).toHaveBeenCalledTimes(2);
+  expect(pinReads()).toBe(2);
 });
 
 test.each(["clean", "failed attempt", "deadline"])("first open resync behavior after %s", async firstAttempt => {
   vi.useFakeTimers();
-  const { listPins } = mountRealtime();
+  const { listPins, pinReads } = mountRealtime();
   await act(async () => vi.advanceTimersByTimeAsync(0));
-  expect(listPins).toHaveBeenCalledOnce();
+  expect(pinReads()).toBe(1);
+  expect(listPins.mock.calls.every(([scope]) => scope?.workspaceId === first.id)).toBe(true);
   if (firstAttempt === "failed attempt") {
     act(() => socket().disconnect());
     act(() => vi.advanceTimersByTime(9_999));
@@ -233,7 +237,7 @@ test.each(["clean", "failed attempt", "deadline"])("first open resync behavior a
   }
   await act(async () => socket().open());
   expect(screen.queryByText(t("realtimeDisconnected"))).toBeNull();
-  expect(listPins).toHaveBeenCalledTimes(firstAttempt === "clean" ? 1 : 2);
+  expect(pinReads()).toBe(firstAttempt === "clean" ? 1 : 2);
 });
 
 test("a brief disconnect recovers without showing the overlay", async () => {

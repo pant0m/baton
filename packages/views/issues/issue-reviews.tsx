@@ -2,13 +2,11 @@
 
 import {
   applicableSteps,
+  invalidateIssueReviewState,
   issueReviewsQuery,
   paths,
   projectsQueryOptions,
-  reviewKeys,
   squadsQueryOptions,
-  workKeys,
-  workPrefixes,
   workflowsQueryOptions,
   type Agent,
   type IssueDetail,
@@ -243,12 +241,7 @@ export function IssueReviewPanel({
     setError("");
     try {
       await operation();
-      await Promise.all([
-        cache.invalidateQueries({ queryKey: reviewKeys.all(ws.id) }),
-        cache.invalidateQueries({ queryKey: workPrefixes.issue(ws.id) }),
-        cache.invalidateQueries({ queryKey: workPrefixes.issues(ws.id) }),
-        cache.invalidateQueries({ queryKey: workKeys.activities(ws.id, issue.id) }),
-      ]);
+      await invalidateIssueReviewState(cache, ws.id, issue.id);
     } catch (cause) {
       setError(errorMessage(cause));
       void history.refetch();

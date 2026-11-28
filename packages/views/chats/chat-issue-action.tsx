@@ -1,4 +1,6 @@
-import { ApiError, issueQueryOptions, paths, type ChatDraftScope, type ChatMessage } from "@baton/core";
+import {
+  ApiError, chatIssueIntent, chatIssueReceiptQueryOptions, issueQueryOptions, paths, type ChatDraftScope, type ChatMessage,
+} from "@baton/core";
 import { Button } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
@@ -9,9 +11,6 @@ import { useWorkspace } from "../layout/workspace-guard";
 import { useApi } from "../platform/api-context";
 import { NavigationLink, useNavigation } from "../platform/navigation";
 import { useChatDraftStore, useChatDraftScopeStore } from "./chat-draft-store";
-
-const createRequest =
-  /^(?:请(?:你)?|麻烦(?:你)?|帮我|请帮我)?\s*(?:(?:把|将|用)[^\n]{1,240}?(?:(?:建(?:立)?|创(?:建|立)|转)(?:成|为)?)|(?:新建|创建|建立|建个|建一条|建一个))\s*(?:一[条个项份]|个)?(?:Baton\s*)?(?:本地|工作区)?(?:的)?(?:任务|待办|工单)/iu;
 
 export function ChatIssueAction({ message, previous }: { message: ChatMessage; previous?: ChatMessage }) {
   const workspace = useWorkspace();
@@ -25,20 +24,13 @@ export function ChatIssueAction({ message, previous }: { message: ChatMessage; p
   const issue = useQuery({ ...issueQueryOptions(api, workspace.id, id ?? ""), enabled: !!id });
   const missing = issue.error instanceof ApiError && issue.error.status === 404 && issue.error.code === "not_found";
   const receipt = useQuery({
-    queryKey: ["chatIssueReceipt", me.user.id, workspace.id, message.chatId, message.id, id],
-    queryFn: async () => {
-      const status = await api.getChatIssueReceipt(message.chatId, message.id);
-      const liveIssue = status.issueId && status.issueId !== id ? await api.getIssue(status.issueId) : null;
-      return { ...status, liveIssue };
-    },
+    ...chatIssueReceiptQueryOptions(api, workspace.id, {
+      userId: me.user.id, chatId: message.chatId, messageId: message.id, issueId: id ?? null,
+    }),
     enabled: !!id && missing,
   });
   const deleted = missing && receipt.data?.deletedIssueId === id;
-  const requested = message.role === "user" && createRequest.test(message.body.trim());
-  const content =
-    requested && previous && /(?:上(?:一条|面|述)|刚才)/u.test(message.body) ? previous.body : message.body;
-  const quotedTitle = requested ? /[「『“"]([^」』”"\n]+)[」』”"]/u.exec(message.body)?.[1] : undefined;
-  const title = (quotedTitle ?? content.trim().split(/\r?\n/u)[0] ?? "").slice(0, 160);
+  const { requested, title, description: content } = chatIssueIntent(message, previous);
   if (id && !deleted) {
     const live = missing ? receipt.data?.liveIssue : issue.data;
     if (live)

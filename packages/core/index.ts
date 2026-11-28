@@ -1,3 +1,4 @@
+export * from "./actors/index";
 export * from "./api/index";
 export * from "./auth/index";
 export * from "./paths/index";
@@ -10,7 +11,7 @@ export * from "./workflows/index";
 export * from "./projects/index";
 export * from "./issues/index";
 export * from "./issue-views/index";
-export { workKeys, workPrefixes } from "./workspace/work-keys";
+export * from "./workspace/work-keys";
 export * from "./comments/index";
 export * from "./activities/index";
 export * from "./attachments/index";

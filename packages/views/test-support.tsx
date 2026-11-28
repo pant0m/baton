@@ -1,5 +1,5 @@
 import {
-  createApiClient, createLastWorkspaceStore, createMemoryStorage, createSidebarStore, createThemeStore,
+  createApiClient, createLastWorkspaceStore, createMemoryStorage, createSidebarStore, createThemeStore, setCachedMe,
   type ApiClient, type Me, type StorageAdapter,
 } from "@baton/core";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -64,7 +64,7 @@ export function setup(children: ReactNode, options: {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, retryDelay: 0, staleTime: options.staleTime ?? Infinity }, mutations: { retry: false } },
   });
-  if (options.cachedMe) client.setQueryData(["me"], options.cachedMe);
+  if (options.cachedMe) setCachedMe(client, options.cachedMe);
   const store = createLastWorkspaceStore(createMemoryStorage());
   const chatDraftStorage = options.chatDraftStorage ?? createMemoryStorage();
   const sidebar = createSidebarStore(options.sidebarStorage ?? createMemoryStorage());

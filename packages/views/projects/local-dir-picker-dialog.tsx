@@ -1,5 +1,5 @@
 import {
-  getCurrentWorkspaceId, workKeys, type BrowseDirsResponse, type Runtime,
+  getCurrentWorkspaceId, refreshProjectResources, type BrowseDirsResponse, type Runtime,
 } from "@baton/core";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Button, Callout, Dialog, DialogBody, DialogFooter, DialogForm, Field, Input, Select } from "@baton/ui";
@@ -73,9 +73,7 @@ export function LocalDirPickerDialog({ projectId, onClose }: { projectId: string
         : Promise.resolve(undefined),
     onSuccess: async (resource, { seq }) => {
       if (!resource) return;
-      const filters = { queryKey: workKeys.projectResources(workspaceId, projectId), exact: true };
-      await client.cancelQueries(filters);
-      await client.invalidateQueries(filters);
+      await refreshProjectResources(client, workspaceId, projectId);
       if (seq === requestSeq.current && getCurrentWorkspaceId() === workspaceId) onClose();
     },
   });

@@ -8,7 +8,7 @@ export type BoardColumnFilters = Omit<IssueListFilters, "statusKey" | "sort" | "
 export function issuesQueryOptions(api: ApiClient, wsId: string, filters: IssueListFilters = {}) {
   return infiniteQueryOptions({
     queryKey: workKeys.issues(wsId, filters),
-    queryFn: ({ pageParam }) => api.listIssues({ ...filters, cursor: pageParam ?? undefined }),
+    queryFn: ({ pageParam, signal }) => api.listIssues({ ...filters, cursor: pageParam ?? undefined }, { workspaceId: wsId, signal }),
     initialPageParam: null as string | null,
     getNextPageParam: (last) => last.nextCursor,
   });
@@ -19,13 +19,21 @@ export function boardColumnQueryOptions(api: ApiClient, wsId: string, statusKey:
 }
 
 export function issueQueryOptions(api: ApiClient, wsId: string, idOrIdentifier: string) {
-  return queryOptions({ queryKey: workKeys.issue(wsId, idOrIdentifier), queryFn: () => api.getIssue(idOrIdentifier) });
+  return queryOptions({ queryKey: workKeys.issue(wsId, idOrIdentifier), queryFn: ({ signal }) => api.getIssue(idOrIdentifier, { workspaceId: wsId, signal }) });
 }
 
 export function issueChildrenQueryOptions(api: ApiClient, wsId: string, issueId: string) {
-  return queryOptions({ queryKey: workKeys.issueChildren(wsId, issueId), queryFn: () => api.listChildren(issueId) });
+  return queryOptions({ queryKey: workKeys.issueChildren(wsId, issueId), queryFn: ({ signal }) => api.listChildren(issueId, { workspaceId: wsId, signal }) });
 }
 
 export function issueDependenciesQueryOptions(api: ApiClient, wsId: string, issueId: string) {
-  return queryOptions({ queryKey: workKeys.issueDependencies(wsId, issueId), queryFn: () => api.listIssueDependencies(issueId) });
+  return queryOptions({ queryKey: workKeys.issueDependencies(wsId, issueId), queryFn: ({ signal }) => api.listIssueDependencies(issueId, { workspaceId: wsId, signal }) });
+}
+
+/** A quick search of issues by text, used by the command palette. Kept apart from `issuesQueryOptions` lists. */
+export function issueSearchQueryOptions(api: ApiClient, wsId: string, q: string, limit: number) {
+  return queryOptions({
+    queryKey: workKeys.issueSearch(wsId, q, limit),
+    queryFn: ({ signal }) => api.listIssues({ q, limit }, { workspaceId: wsId, signal }),
+  });
 }

@@ -1,7 +1,7 @@
 "use client";
 
 import {
-  paths, projectsQueryOptions, skillsQueryOptions, statusesQueryOptions, type ThemePreference,
+  issueSearchQueryOptions, paths, projectsQueryOptions, skillsQueryOptions, statusesQueryOptions, type ThemePreference,
 } from "@baton/core";
 import {
   BadgeRibbonIcon, BotIcon, CheckIcon, ChecklistIcon, InboxIcon, MonitorIcon, MoonIcon, PlusIcon, ProjectBoardIcon,
@@ -107,8 +107,7 @@ export function CommandPalette({ onClose, onCreateIssue, onOpenQuickChat }: {
   const terms = trimmed.toLocaleLowerCase().split(/\s+/u).filter(Boolean);
 
   const issueSearch = useQuery({
-    queryKey: ["command-palette", "issues", workspace.id, debounced],
-    queryFn: () => api.listIssues({ q: debounced, limit: ISSUE_LIMIT }),
+    ...issueSearchQueryOptions(api, workspace.id, debounced, ISSUE_LIMIT),
     enabled: debounced.length > 0,
     staleTime: 10_000,
   });

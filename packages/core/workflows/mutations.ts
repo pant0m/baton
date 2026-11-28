@@ -2,7 +2,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import type { ApiClient } from "../api/client";
 import { refreshProjectIssues } from "../issues/cache";
 import type { Project, ProjectList } from "../projects/schema";
-import { workKeys, workPrefixes } from "../workspace/work-keys";
+import { workKeyEntityId, workKeys, workPrefixes } from "../workspace/work-keys";
 import type { CreateWorkflowInput, UpdateWorkflowInput } from "./schema";
 
 export function useCreateWorkflowMutation(api: ApiClient, wsId: string) {
@@ -36,7 +36,7 @@ export function useUpdateWorkflowMutation(api: ApiClient, wsId: string) {
           client.invalidateQueries({ queryKey: workKeys.projects(wsId) }),
           client.invalidateQueries({
             queryKey: workPrefixes.projects(wsId),
-            predicate: ({ queryKey }) => affectsProject(String(queryKey[3])),
+            predicate: ({ queryKey }) => affectsProject(workKeyEntityId(queryKey) ?? ""),
           }),
         );
       }

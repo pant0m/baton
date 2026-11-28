@@ -1,10 +1,19 @@
+import type { QueryKey } from "@tanstack/react-query";
 import { normalizeChatListFilters, type GetChatInput, type ListChatsInput } from "../chats/schema";
 import { normalizeIssueFilters, type IssueListFilters } from "../issues/schema";
 
 import type { IssueRunListFilters, RunListFilters } from "../runs/schema";
 import type { UsageRange, UsageScope } from "../usage/schema";
 
+/**
+ * The single registry of workspace-scoped TanStack Query keys. Every key starts with `["ws", wsId, resource]`,
+ * so a workspace switch, a reconnect resync, or a realtime event can address one workspace's caches at once.
+ * Key layout is private to this file: other modules read key segments through the inspectors at the bottom.
+ */
 const work = <const T extends string>(wsId: string, resource: T) => ["ws", wsId, resource] as const;
+
+/** The root of every query that belongs to one workspace. */
+export const workspaceKey = (wsId: string) => ["ws", wsId] as const;
 
 export const workPrefixes = {
   runs: (wsId: string) => work(wsId, "runs"),
@@ -26,6 +35,7 @@ export const workPrefixes = {
   chat: (wsId: string) => work(wsId, "chat"),
   chatRunEvents: (wsId: string, chatId?: string) =>
     chatId === undefined ? work(wsId, "chat-run-events") : [...work(wsId, "chat-run-events"), chatId] as const,
+  chatIssueReceipts: (wsId: string) => work(wsId, "chat-issue-receipt"),
   skills: (wsId: string) => work(wsId, "skills"),
   skill: (wsId: string) => work(wsId, "skill"),
   agentSkills: (wsId: string) => work(wsId, "agent-skills"),
@@ -40,15 +50,21 @@ export const workPrefixes = {
   projects: (wsId: string) => work(wsId, "project"),
   issues: (wsId: string) => work(wsId, "issues"),
   issue: (wsId: string) => work(wsId, "issue"),
+  issueSearch: (wsId: string) => work(wsId, "issue-search"),
   issueChildren: (wsId: string) => work(wsId, "issue-children"),
   issueViews: (wsId: string) => work(wsId, "issue-views"),
   issueDependencies: (wsId: string) => work(wsId, "issue-dependencies"),
+  issueReviews: (wsId: string) => work(wsId, "issue-reviews"),
 };
 
 export const workKeys = {
   runs: (wsId: string, filters: RunListFilters = {}) => [...workPrefixes.runs(wsId), filters] as const,
   issueRuns: (wsId: string, issueRef: string, filters?: IssueRunListFilters) =>
     [...workPrefixes.issueRuns(wsId), issueRef, ...(filters ? [filters] : [])] as const,
+  issueRunsInfinite: (wsId: string, issueRef: string, filters?: IssueRunListFilters) =>
+    [...workKeys.issueRuns(wsId, issueRef, filters), "infinite"] as const,
+  issueRunsAll: (wsId: string, issueRef: string, filters: IssueRunListFilters) =>
+    [...workKeys.issueRuns(wsId, issueRef, filters), "all"] as const,
   run: (wsId: string, id: string) => [...workPrefixes.run(wsId), id] as const,
   issueUsage: (wsId: string, issueRef: string) => [...workPrefixes.issueUsage(wsId), issueRef] as const,
   agentWorkload: (wsId: string) => work(wsId, "agent-workload"),
@@ -67,9 +83,13 @@ export const workKeys = {
   squads: (wsId: string, includeArchived = false) => [...workPrefixes.squads(wsId), includeArchived] as const,
   squad: (wsId: string, id: string) => [...workPrefixes.squad(wsId), id] as const,
   chats: (wsId: string, filters: ListChatsInput = {}) => [...workPrefixes.chats(wsId), normalizeChatListFilters(filters)] as const,
+  chatsInfinite: (wsId: string, filters: Omit<ListChatsInput, "cursor"> = {}) =>
+    [...workKeys.chats(wsId, filters), "infinite"] as const,
   chat: (wsId: string, id: string, options?: GetChatInput) =>
     [...workPrefixes.chat(wsId), id, ...(options && (options.limit !== undefined || options.beforeTurnSeq !== undefined) ? [options] : [])] as const,
   chatRunEvents: (wsId: string, chatId: string, runId: string) => [...workPrefixes.chatRunEvents(wsId, chatId), runId] as const,
+  chatIssueReceipt: (wsId: string, userId: string, chatId: string, messageId: string, issueId: string | null) =>
+    [...workPrefixes.chatIssueReceipts(wsId), userId, chatId, messageId, issueId] as const,
   skills: workPrefixes.skills,
   skill: (wsId: string, id: string) => [...workPrefixes.skill(wsId), id] as const,
   agentSkills: (wsId: string, agentId: string) => [...workPrefixes.agentSkills(wsId), agentId] as const,
@@ -86,6 +106,7 @@ export const workKeys = {
   projectResources: (wsId: string, projectId: string) => [...workPrefixes.projectResources(wsId), projectId] as const,
   issues: (wsId: string, filters: IssueListFilters) => [...workPrefixes.issues(wsId), normalizeIssueFilters(filters)] as const,
   issue: (wsId: string, idOrIdentifier: string) => [...workPrefixes.issue(wsId), idOrIdentifier] as const,
+  issueSearch: (wsId: string, q: string, limit: number) => [...workPrefixes.issueSearch(wsId), q, limit] as const,
   comments: (wsId: string, issueId: string) => [...workPrefixes.comments(wsId), issueId] as const,
   activities: (wsId: string, issueId: string) => [...workPrefixes.activities(wsId), issueId] as const,
   issueAttachments: (wsId: string, issueId: string) => [...workPrefixes.issueAttachments(wsId), issueId] as const,
@@ -94,4 +115,40 @@ export const workKeys = {
   issueView: (wsId: string, id: string) => [...workPrefixes.issueViews(wsId), "detail", id] as const,
   issueDependencies: (wsId: string, issueId: string) => [...workPrefixes.issueDependencies(wsId), issueId] as const,
   issueChildren: (wsId: string, issueId: string) => [...workPrefixes.issueChildren(wsId), issueId] as const,
+  issueReviews: (wsId: string, issueId: string) => [...workPrefixes.issueReviews(wsId), "issue", issueId] as const,
+  myIssueReviews: (wsId: string, userId: string) => [...workPrefixes.issueReviews(wsId), "mine", userId] as const,
 };
+
+// Key inspectors. Cache predicates read key segments through these instead of positional indexes.
+
+/** The workspace a work key belongs to, or `undefined` for keys outside the workspace key space. */
+export function workKeyWorkspaceId(queryKey: QueryKey): string | undefined {
+  return queryKey[0] === "ws" && typeof queryKey[1] === "string" ? queryKey[1] : undefined;
+}
+
+/** The resource segment of a work key, such as `"issue"` or `"agent-skills"`. */
+export function workKeyResource(queryKey: QueryKey): string | undefined {
+  return workKeyWorkspaceId(queryKey) !== undefined && typeof queryKey[2] === "string" ? queryKey[2] : undefined;
+}
+
+/**
+ * The entity segment that follows the resource, such as the issue reference of `workKeys.issue`, the project ID of
+ * `workKeys.project`, the workflow ID of `workKeys.workflow`, or the issue reference of `workKeys.issueRuns`.
+ */
+export function workKeyEntityId(queryKey: QueryKey): string | undefined {
+  return workKeyResource(queryKey) !== undefined && typeof queryKey[3] === "string" ? queryKey[3] : undefined;
+}
+
+export type NormalizedIssueListFilters = ReturnType<typeof normalizeIssueFilters>;
+
+/** The normalized filters of a `workKeys.issues` key. The `workPrefixes.issues` prefix is reserved for those keys. */
+export function issueListKeyFilters(queryKey: QueryKey): NormalizedIssueListFilters {
+  return queryKey[3] as NormalizedIssueListFilters;
+}
+
+/** The chat and run of a `workKeys.chatRunEvents` key, or `undefined` for other keys. */
+export function chatRunEventsKeyIds(queryKey: QueryKey): { chatId: string; runId: string } | undefined {
+  if (workKeyResource(queryKey) !== "chat-run-events") return undefined;
+  const [, , , chatId, runId] = queryKey;
+  return typeof chatId === "string" && typeof runId === "string" ? { chatId, runId } : undefined;
+}

@@ -2,10 +2,8 @@ import { QueryClient, QueryObserver, type QueryKey } from "@tanstack/react-query
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import {
   applyRealtimeEvents,
-  chatKeys,
   chatRunEventsQueryOptions,
   createApiClient,
-  squadKeys,
   workKeys,
   type ApiClient,
   type RealtimeEvent,
@@ -33,11 +31,11 @@ beforeEach(() => {
 afterEach(() => client.clear());
 
 test("squad:changed invalidates squad caches only in the matching workspace", () => {
-  const active = squadKeys.list(ws, false);
-  const archived = squadKeys.list(ws, true);
-  const detail = squadKeys.detail(ws, squadId);
-  const otherDetail = squadKeys.detail(ws, "other");
-  const otherWsKey = squadKeys.list(otherWs);
+  const active = workKeys.squads(ws, false);
+  const archived = workKeys.squads(ws, true);
+  const detail = workKeys.squad(ws, squadId);
+  const otherDetail = workKeys.squad(ws, "other");
+  const otherWsKey = workKeys.squads(otherWs);
   const keys: QueryKey[] = [active, archived, detail, otherDetail, otherWsKey];
 
   for (const key of keys) client.setQueryData(key, "initial");
@@ -57,9 +55,9 @@ test("run_input:changed invalidates issue and chat run input caches appropriatel
   const otherInputs = workKeys.runInputs(ws, "other-run");
   const runDetail = workKeys.run(ws, runId);
   const issueRuns = workKeys.issueRuns(ws, issueId);
-  const chatDetail = chatKeys.detail(ws, chatId);
-  const chatPaged = chatKeys.detail(ws, chatId, { beforeTurnSeq: 4 });
-  const otherChat = chatKeys.detail(ws, "other-chat");
+  const chatDetail = workKeys.chat(ws, chatId);
+  const chatPaged = workKeys.chat(ws, chatId, { beforeTurnSeq: 4 });
+  const otherChat = workKeys.chat(ws, "other-chat");
   const keys: QueryKey[] = [inputs, otherInputs, runDetail, issueRuns, chatDetail, chatPaged, otherChat];
 
   for (const key of keys) client.setQueryData(key, "initial");
@@ -72,12 +70,12 @@ test("run_input:changed invalidates issue and chat run input caches appropriatel
 });
 
 test("chat:changed, chat_message:changed, and chat:deleted sync chat caches", () => {
-  const list = chatKeys.list(ws);
-  const detail = chatKeys.detail(ws, chatId);
-  const paged = chatKeys.detail(ws, chatId, { beforeTurnSeq: 10 });
-  const eventsKey = chatKeys.runEvents(ws, chatId, runId);
-  const otherDetail = chatKeys.detail(ws, "other-chat");
-  const otherWsList = chatKeys.list(otherWs);
+  const list = workKeys.chats(ws);
+  const detail = workKeys.chat(ws, chatId);
+  const paged = workKeys.chat(ws, chatId, { beforeTurnSeq: 10 });
+  const eventsKey = workKeys.chatRunEvents(ws, chatId, runId);
+  const otherDetail = workKeys.chat(ws, "other-chat");
+  const otherWsList = workKeys.chats(otherWs);
   const keys: QueryKey[] = [list, detail, paged, eventsKey, otherDetail, otherWsList];
 
   for (const key of keys) client.setQueryData(key, "initial");
@@ -99,13 +97,13 @@ test("chat:changed, chat_message:changed, and chat:deleted sync chat caches", ()
 });
 
 test("chat-scoped run:changed updates chat caches without invalidating issue runs", () => {
-  const chatList = chatKeys.list(ws);
-  const chatDetail = chatKeys.detail(ws, chatId);
-  const chatPaged = chatKeys.detail(ws, chatId, { limit: 20 });
+  const chatList = workKeys.chats(ws);
+  const chatDetail = workKeys.chat(ws, chatId);
+  const chatPaged = workKeys.chat(ws, chatId, { limit: 20 });
   const runInputs = workKeys.runInputs(ws, runId);
   const issueRuns = workKeys.issueRuns(ws, issueId);
   const generalRuns = workKeys.runs(ws);
-  const otherChat = chatKeys.detail(ws, "other-chat");
+  const otherChat = workKeys.chat(ws, "other-chat");
   const keys: QueryKey[] = [chatList, chatDetail, chatPaged, runInputs, issueRuns, generalRuns, otherChat];
 
   for (const key of keys) client.setQueryData(key, "initial");

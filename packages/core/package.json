@@ -6,6 +6,7 @@
   "exports": {
     ".": "./index.ts",
     "./api": "./api/index.ts",
+    "./actors": "./actors/index.ts",
     "./auth": "./auth/index.ts",
     "./paths": "./paths/index.ts",
     "./platform": "./platform/index.ts",

@@ -1,11 +1,11 @@
 import {
-  ApiError, applicableSteps, handoffTarget, issueQueryOptions, projectQueryOptions, workflowsQueryOptions,
+  ApiError, actorKeyOf, applicableSteps, decodeActorKey, handoffTarget, issueQueryOptions, projectQueryOptions, workflowsQueryOptions,
   type Agent, type IssueDetail, type Member, type ProjectListItem, type ReviewDeliveryInput, type Squad, type Status, type UpdateIssueInput,
 } from "@baton/core";
 import { Button, Field, Input, Select } from "@baton/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
-import { ActorOptions, actorOption, isSquadSelectable, selectableActor, useWorkspaceSquads } from "../agents/actor-options";
+import { ActorOptions, isSquadSelectable, useWorkspaceSquads } from "../agents/actor-options";
 import { useAgentWorkload } from "../agents/agent-workload";
 import { errorMessage } from "../error-message";
 import { format, t } from "../i18n";
@@ -308,7 +308,7 @@ export function IssueSidebar({ issue, statuses, members, agents, squads: squadsP
   const squadQuery = useWorkspaceSquads(squadsProp === undefined);
   const squads = squadsProp ?? squadQuery.data?.squads;
   const workload = useAgentWorkload();
-  const assignee = actorOption(issue.assignee);
+  const assignee = actorKeyOf(issue.assignee);
   const selectableAssignee = issue.assignee?.type === "agent"
     ? agents?.some(agent => agent.id === issue.assignee?.id && agent.archivedAt === null)
     : issue.assignee?.type === "squad"
@@ -329,7 +329,7 @@ export function IssueSidebar({ issue, statuses, members, agents, squads: squadsP
     </SelectField>
     <div className="grid gap-1.5">
       <SelectField label={t("issueAssignee")} value={assignee} disabled={!membersReady && !agents && !squads}
-        onChange={value => save({ assignee: selectableActor(value) })}>
+        onChange={value => save({ assignee: decodeActorKey(value) })}>
         <option value="">{t("issueUnassigned")}</option>
         {issue.assignee && !selectableAssignee && <option value={assignee} disabled>
           {actorLabel(issue.assignee, membersReady ? members : undefined, membersTruncated, agents, squads)}

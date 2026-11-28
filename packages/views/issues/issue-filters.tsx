@@ -1,6 +1,9 @@
-import type { Agent, IssueViewFilters, LabelSummary, Member, ProjectListItem, Squad } from "@baton/core";
+import {
+  decodeActorKey, encodeActorKey, isActorKeyOfKind,
+  type Agent, type IssueViewFilters, type LabelSummary, type Member, type ProjectListItem, type Squad,
+} from "@baton/core";
 import { Button, Field, Input, Menu, Select } from "@baton/ui";
-import { selectableActor, useWorkspaceSquads } from "../agents/actor-options";
+import { useWorkspaceSquads } from "../agents/actor-options";
 import { format, t } from "../i18n";
 import { formatSquads, tSquads } from "../i18n/zh-squads";
 import { useWorkspaceLabels } from "../labels/use-labels";
@@ -32,8 +35,8 @@ export function IssueFilters({
   const missingLabelFilter = filters.labelId !== undefined && !labels.some(label => label.id === filters.labelId);
   const selected = filters.statusKey ?? [];
   const hasFilters = Boolean(selected.length || filters.q || filters.assignee || filters.priority || filters.labelId || (!projectId && filters.projectId));
-  const missingSquadFilter = filters.assignee?.startsWith("squad:") &&
-    !squads?.some(squad => `squad:${squad.id}` === filters.assignee);
+  const missingSquadFilter = isActorKeyOfKind(filters.assignee, "squad") &&
+    !squads?.some(squad => encodeActorKey("squad", squad.id) === filters.assignee);
   // Items join the surrounding filter strip so it wraps as one line on narrow screens.
   return (
     <>
@@ -49,23 +52,23 @@ export function IssueFilters({
       <div className={selectBox}><Field label={t("issueAssignee")} hideLabel>{props => <Select {...props} className={compactSelect} title={t("issueAssignee")} value={filters.assignee ?? ""}
         onChange={event => {
           const value = event.currentTarget.value;
-          const actor = selectableActor(value);
-          const assignee = value === "none" ? value : actor ? `${actor.type}:${actor.id}` as const : undefined;
+          const actor = decodeActorKey(value);
+          const assignee = value === "none" ? value : actor ? encodeActorKey(actor.type, actor.id) : undefined;
           onChange({ ...filters, assignee });
         }}>
         <option value="">{t("issueAnyAssignee")}</option>
         <option value="none">{t("issueUnassigned")}</option>
         {missingSquadFilter && <option value={filters.assignee} disabled>{tSquads("squadUnavailable")}</option>}
         {members.length > 0 && <optgroup label={t("actorMembers")}>
-          {members.map(member => <option key={member.userId} value={`member:${member.userId}`}>{member.name}</option>)}
+          {members.map(member => <option key={member.userId} value={encodeActorKey("member", member.userId)}>{member.name}</option>)}
         </optgroup>}
         {!!agents?.length && <optgroup label={t("agents")}>
-          {agents.map(agent => <option key={agent.id} value={`agent:${agent.id}`}>
+          {agents.map(agent => <option key={agent.id} value={encodeActorKey("agent", agent.id)}>
             {agent.archivedAt === null ? agent.name : format(t("agentArchivedName"), { name: agent.name })}
           </option>)}
         </optgroup>}
         {!!squads?.length && <optgroup label={tSquads("actorSquads")}>
-          {squads.map(squad => <option key={squad.id} value={`squad:${squad.id}`}>
+          {squads.map(squad => <option key={squad.id} value={encodeActorKey("squad", squad.id)}>
             {squad.archivedAt === null
               ? formatSquads("squadOptionLabel", { name: squad.name })
               : formatSquads("squadArchivedName", { name: squad.name })}

@@ -2,7 +2,7 @@
 
 import { IssueWaitingBadge } from "./issue-dependencies";
 import {
-  issuesQueryOptions, membersQueryOptions, paths, projectsQueryOptions, statusesQueryOptions, workflowsQueryOptions,
+  encodeActorKey, issuesQueryOptions, membersQueryOptions, paths, projectsQueryOptions, statusesQueryOptions, workflowsQueryOptions,
   type Issue, type IssueListFilters, type ProjectListItem, type Status,
 } from "@baton/core";
 import { Badge, Button, EmptyState, InboxIcon, PlusIcon, SegmentedControl } from "@baton/ui";
@@ -39,8 +39,8 @@ export function MyIssuesPage() {
   const [creating, setCreating] = useState(false);
   const userId = me.user.id;
   const listFilters = (filters: IssueListFilters): IssueListFilters => ({ ...filters, sort: "updated", order: "desc", limit: LIMIT });
-  const assignedQuery = useInfiniteQuery(issuesQueryOptions(api, workspace.id, listFilters({ assignee: `member:${userId}` })));
-  const createdQuery = useInfiniteQuery(issuesQueryOptions(api, workspace.id, listFilters({ creator: `member:${userId}` })));
+  const assignedQuery = useInfiniteQuery(issuesQueryOptions(api, workspace.id, listFilters({ assignee: encodeActorKey("member", userId) })));
+  const createdQuery = useInfiniteQuery(issuesQueryOptions(api, workspace.id, listFilters({ creator: encodeActorKey("member", userId) })));
   const statusesQuery = useQuery(statusesQueryOptions(api, workspace.id));
   const projectsQuery = useQuery(projectsQueryOptions(api, workspace.id));
   const workflowsQuery = useQuery({ ...workflowsQueryOptions(api, workspace.id), enabled: creating });

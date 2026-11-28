@@ -4,6 +4,8 @@ import { ESLint } from "eslint";
 
 const eslint = new ESLint();
 
+const queryClient = "declare const client: Record<string, (...args: unknown[]) => Promise<void>>;";
+
 const forbidden = {
   core: [
     'import "react-dom";',
@@ -55,6 +57,14 @@ const forbidden = {
     'declare const payload: Record<string, unknown>; void payload["tool_use_id"];',
     'declare const payload: Record<string, unknown>; void payload.toolName;',
     'declare const payload: Record<string, unknown>; const { toolName } = payload; void toolName;',
+    `${queryClient} void client.invalidateQueries({ queryKey: ["ws", "w"] });`,
+    `${queryClient} client.setQueryData(["me"], null);`,
+    `${queryClient} client.setQueriesData({ queryKey: ["ws"] }, null);`,
+    `${queryClient} client.removeQueries({ queryKey: ["ws"] });`,
+    `${queryClient} void client.resetQueries();`,
+    `${queryClient} void client?.invalidateQueries();`,
+    `${queryClient} void client["setQueryData"](["me"], null);`,
+    `${queryClient} const { invalidateQueries } = client; void invalidateQueries;`,
   ],
 };
 
@@ -82,6 +92,8 @@ const allowed = {
     'const payload = { toolCallId: "call", toolName: "search", tool_use_id: "call" }; void payload;',
     'declare const tool: { callId?: string; name?: string }; void tool.callId; void tool.name;',
     'import { normalizeRunEvent } from "@baton/core"; void normalizeRunEvent;',
+    `${queryClient} void client.fetchQuery({}); void client.getQueryData(["me"]); void client.cancelQueries();`,
+    'import { invalidateIssueReviewState } from "@baton/core"; void invalidateIssueReviewState;',
   ],
 };
 
@@ -91,6 +103,21 @@ test("raw run event dialect fields stay readable outside packages/views", async 
     { filePath: "packages/core/runs/example.ts" },
   );
   assert.deepEqual(result.messages, []);
+});
+
+test("view tests and @baton/core may mutate the QueryClient", async () => {
+  const source = `${queryClient} void client.invalidateQueries(); void client.setQueryData(["me"], null);`;
+  for (const filePath of ["packages/views/nested/example.test.tsx", "packages/views/nested/example.test.ts",
+    "packages/core/workspace/example.ts"]) {
+    const [result] = await eslint.lintText(source, { filePath });
+    assert.deepEqual(result.messages, [], filePath);
+  }
+});
+
+test("view cache mutations report baton/no-view-cache-mutation", async () => {
+  const [result] = await eslint.lintText(`${queryClient} void client.invalidateQueries();`,
+    { filePath: "packages/views/issues/example.tsx" });
+  assert.deepEqual(result.messages.map(({ ruleId }) => ruleId), ["baton/no-view-cache-mutation"]);
 });
 
 for (const [pkg, sources] of Object.entries(forbidden)) {

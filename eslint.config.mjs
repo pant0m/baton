@@ -109,13 +109,19 @@ const runEventDialectFields = new Set(["assistantMessageEvent", "toolCallId", "t
 const runEventDialect = accessRule((_object, property) => runEventDialectFields.has(property),
 "Read run events through normalizeRunEvent from @baton/core instead of the raw {{property}} field.");
 
+// QueryClient writes whose entity rules live in @baton/core cache helpers and mutation hooks.
+const cacheMutationMethods = new Set(["invalidateQueries", "setQueryData", "setQueriesData", "removeQueries", "resetQueries"]);
+
+const viewCacheMutation = accessRule((_object, property) => cacheMutationMethods.has(property),
+"{{property}} belongs in @baton/core: call its cache helper or mutation hook instead of mutating the QueryClient in a view.");
+
 export default tseslint.config(
   { ignores: ["**/dist/**", "**/.next/**", "**/.turbo/**", "**/coverage/**"] },
   eslint.configs.recommended,
   ...tseslint.configs.recommended,
   { plugins: { baton: { rules: {
     "package-imports": packageImports, "platform-access": platformAccess, "clipboard-access": clipboardAccess,
-    "no-raw-run-event-dialect": runEventDialect,
+    "no-raw-run-event-dialect": runEventDialect, "no-view-cache-mutation": viewCacheMutation,
   } } } },
   ...Object.keys(packageRestrictions).map((pkg) => ({
     files: [`packages/${pkg}/**/*.{js,jsx,mjs,cjs,ts,tsx,mts,cts}`],
@@ -135,5 +141,10 @@ export default tseslint.config(
   {
     files: ["packages/views/**/*.{ts,tsx}"],
     rules: { "baton/no-raw-run-event-dialect": "error" },
+  },
+  {
+    files: ["packages/views/**/*.{ts,tsx}"],
+    ignores: ["**/*.test.{ts,tsx}"],
+    rules: { "baton/no-view-cache-mutation": "error" },
   },
 );

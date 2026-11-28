@@ -1,7 +1,7 @@
 "use client";
 
 import {
-  ApiError, useCreateSquadMutation, useUpdateSquadMutation,
+  ApiError, decodeActorKey, encodeActorKey, useCreateSquadMutation, useUpdateSquadMutation,
   type Agent, type Member, type Squad, type SquadMemberInput, type SquadMode,
 } from "@baton/core";
 import { Avatar, Badge, Button, Callout, Dialog, DialogBody, DialogFooter, DialogForm, Field, Input, Select, Textarea } from "@baton/ui";
@@ -51,16 +51,11 @@ export function squadErrorMessage(cause: unknown): string {
   return errorMessage(cause);
 }
 
-function memberKey(memberType: "agent" | "member", memberId: string) {
-  return `${memberType}:${memberId}`;
-}
+const memberKey = (memberType: "agent" | "member", memberId: string) => encodeActorKey(memberType, memberId);
 
 function parseCandidate(value: string): { memberType: "agent" | "member"; memberId: string } | null {
-  const separator = value.indexOf(":");
-  if (separator === -1) return null;
-  const type = value.slice(0, separator);
-  const memberId = value.slice(separator + 1);
-  return memberId && (type === "agent" || type === "member") ? { memberType: type, memberId } : null;
+  const actor = decodeActorKey(value, ["agent", "member"]);
+  return actor && { memberType: actor.type, memberId: actor.id };
 }
 
 function initialRoster(squad?: Squad): RosterRow[] {

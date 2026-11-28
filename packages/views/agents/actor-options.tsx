@@ -1,4 +1,4 @@
-import { agentsQueryOptions, squadsQueryOptions, type Agent, type AgentWorkload, type Member, type Squad } from "@baton/core";
+import { agentsQueryOptions, encodeActorKey, squadsQueryOptions, type Agent, type AgentWorkload, type Member, type Squad } from "@baton/core";
 import { useQuery } from "@tanstack/react-query";
 import { format, t } from "../i18n";
 import { formatSquads, tSquads } from "../i18n/zh-squads";
@@ -40,18 +40,6 @@ export function squadName(id: string | null, squads?: readonly Squad[], agents?:
   return formatSquads("squadOptionLabel", { name: squad.name });
 }
 
-export function actorOption(actor: { type: string; id: string | null } | null) {
-  return actor?.id ? `${actor.type}:${actor.id}` : "";
-}
-
-export function selectableActor(value: string): { type: "member" | "agent" | "squad"; id: string } | null {
-  const separator = value.indexOf(":");
-  if (separator === -1) return null;
-  const type = value.slice(0, separator);
-  const id = value.slice(separator + 1);
-  return id && (type === "member" || type === "agent" || type === "squad") ? { type, id } : null;
-}
-
 export function ActorOptions({ members, agents, squads, workload, showEmail = false }: {
   members?: readonly Member[];
   agents?: readonly Agent[];
@@ -63,15 +51,15 @@ export function ActorOptions({ members, agents, squads, workload, showEmail = fa
   const activeSquads = squads?.filter(squad => isSquadSelectable(squad, agents));
   return <>
     {!!members?.length && <optgroup label={t("actorMembers")}>
-      {members.map(member => <option key={member.userId} value={`member:${member.userId}`}>
+      {members.map(member => <option key={member.userId} value={encodeActorKey("member", member.userId)}>
         {showEmail ? `${member.name} · ${member.email}` : member.name}
       </option>)}
     </optgroup>}
     {!!active?.length && <optgroup label={t("agents")}>
-      {active.map(agent => <option key={agent.id} value={`agent:${agent.id}`}>{workloadOptionLabel(agent.name, workload?.get(agent.id))}</option>)}
+      {active.map(agent => <option key={agent.id} value={encodeActorKey("agent", agent.id)}>{workloadOptionLabel(agent.name, workload?.get(agent.id))}</option>)}
     </optgroup>}
     {!!activeSquads?.length && <optgroup label={tSquads("actorSquads")}>
-      {activeSquads.map(squad => <option key={squad.id} value={`squad:${squad.id}`}>
+      {activeSquads.map(squad => <option key={squad.id} value={encodeActorKey("squad", squad.id)}>
         {formatSquads("squadOptionLabel", { name: squad.name })}
       </option>)}
     </optgroup>}

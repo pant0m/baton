@@ -1,0 +1,143 @@
+import type { QueryClient, QueryFilters, QueryKey } from "@tanstack/react-query";
+import type { Agent } from "../agents/schema";
+import type { Me } from "../api/schema";
+import { authKeys } from "../auth/queries";
+import type { CommentList } from "../comments/schema";
+import type { SavedIssueView, SavedIssueViewList } from "../issue-views/schema";
+import type { IssueDetail } from "../issues/schema";
+import { tokenKeys } from "./tokens";
+import { workKeys, workPrefixes } from "./work-keys";
+
+/**
+ * Cache rules for writes that views perform outside a `@baton/core` mutation hook (for example, to keep write-only
+ * secrets out of the mutation cache). Views call these instead of touching the `QueryClient` directly, so every
+ * entity's invalidation rule lives in `@baton/core`.
+ */
+
+async function refreshQueries(client: QueryClient, filters: readonly QueryFilters[]) {
+  // Cancel first so a read that started before the write cannot land after the invalidation.
+  await Promise.all(filters.map(filter => client.cancelQueries(filter)));
+  await Promise.all(filters.map(filter => client.invalidateQueries(filter)));
+}
+
+/** Cancels an in-flight read of one exact key, then marks it stale so its observers refetch. */
+export function refreshExactQuery(client: QueryClient, queryKey: QueryKey): Promise<void> {
+  return refreshQueries(client, [{ queryKey, exact: true }]);
+}
+
+// Account
+
+export function setCachedMe(client: QueryClient, me: Me): void {
+  client.setQueryData(authKeys.me, me);
+}
+
+export function invalidateAccessTokens(client: QueryClient): Promise<void> {
+  return client.invalidateQueries({ queryKey: tokenKeys.all });
+}
+
+// Projects
+
+export function refreshProjectResources(client: QueryClient, wsId: string, projectId: string): Promise<void> {
+  return refreshExactQuery(client, workKeys.projectResources(wsId, projectId));
+}
+
+// Agents, skills, and MCP servers
+
+/**
+ * Writes a saved agent into its detail cache and marks the agent lists and detail stale. When the saving dialog is
+ * no longer on screen (`isCurrent` is false), nothing refetches until the caches are observed again.
+ */
+export async function cacheSavedAgent(client: QueryClient, wsId: string, saved: Agent, isCurrent: () => boolean) {
+  const list = { queryKey: workPrefixes.agents(wsId) };
+  const detail = { queryKey: workKeys.agent(wsId, saved.id), exact: true };
+  await Promise.all([client.cancelQueries(list), client.cancelQueries(detail)]);
+  client.setQueryData(detail.queryKey, saved);
+  const refetchType = isCurrent() ? "active" : "none";
+  void client.invalidateQueries({ ...list, refetchType });
+  void client.invalidateQueries({ ...detail, refetchType });
+}
+
+export function refreshAgentSkills(client: QueryClient, wsId: string, agentId: string): Promise<void> {
+  return refreshExactQuery(client, workKeys.agentSkills(wsId, agentId));
+}
+
+export function refreshAgentPrivateMCPServers(client: QueryClient, wsId: string, agentId: string): Promise<void> {
+  return refreshExactQuery(client, workKeys.agentPrivateMCPServers(wsId, agentId));
+}
+
+/** Refreshes the shared MCP server list; an edit also changes every agent binding that embeds the server. */
+export function refreshMCPServers(client: QueryClient, wsId: string, { edited = false } = {}): Promise<void> {
+  return refreshQueries(client, [
+    { queryKey: workKeys.mcpServers(wsId), exact: true },
+    ...(edited ? [{ queryKey: workPrefixes.agentMCPServers(wsId) }] : []),
+  ]);
+}
+
+// Issues, comments, and reviews
+
+export function invalidateIssueActivities(client: QueryClient, wsId: string, issueId: string): Promise<void> {
+  return client.invalidateQueries({ queryKey: workKeys.activities(wsId, issueId), exact: true });
+}
+
+/** A review decision, reassignment, or gate change moves the issue and records activity. */
+export async function invalidateIssueReviewState(client: QueryClient, wsId: string, issueId: string): Promise<void> {
+  await Promise.all([
+    client.invalidateQueries({ queryKey: workPrefixes.issueReviews(wsId) }),
+    client.invalidateQueries({ queryKey: workPrefixes.issue(wsId) }),
+    client.invalidateQueries({ queryKey: workPrefixes.issues(wsId) }),
+    client.invalidateQueries({ queryKey: workKeys.activities(wsId, issueId) }),
+  ]);
+}
+
+/** Seeds the detail cache under another reference (such as the identifier) unless it already holds a snapshot. */
+export function primeIssueDetail(client: QueryClient, wsId: string, ref: string, issue: IssueDetail): void {
+  const key = workKeys.issue(wsId, ref);
+  if (!client.getQueryData(key)) client.setQueryData(key, issue);
+}
+
+/**
+ * After a revision conflict is resolved by keeping the server's text, adopts that text in every cached detail of
+ * the issue that is not newer, then refetches a complete snapshot (the conflict response has no attachment set).
+ */
+export function adoptIssueText(
+  client: QueryClient, wsId: string, refs: Iterable<string>,
+  current: { title: string; description: string; revision: number },
+): void {
+  for (const ref of new Set(refs)) {
+    const key = workKeys.issue(wsId, ref);
+    void client.cancelQueries({ queryKey: key, exact: true });
+    client.setQueryData<IssueDetail>(key, previous => previous && previous.revision <= current.revision
+      ? { ...previous, title: current.title, description: current.description }
+      : previous);
+    void client.invalidateQueries({ queryKey: key, exact: true });
+  }
+}
+
+/** Adopts a comment revision in the issue's comment list unless the cached comment is newer, then refetches. */
+export function adoptCommentRevision(
+  client: QueryClient, wsId: string, issueId: string, commentId: string,
+  current: { body: string; revision: number },
+): void {
+  const key = workKeys.comments(wsId, issueId);
+  void client.cancelQueries({ queryKey: key, exact: true });
+  client.setQueryData<CommentList>(key, list => list && ({
+    ...list, comments: list.comments.map(entry => entry.id === commentId && entry.revision <= current.revision
+      ? { ...entry, ...current }
+      : entry),
+  }));
+  void client.invalidateQueries({ queryKey: key, exact: true });
+}
+
+// Saved issue views
+
+/** Adds or replaces one saved view in the cached list of its page (the issues page or one project page). */
+export function upsertCachedIssueView(client: QueryClient, wsId: string, projectId: string | undefined, view: SavedIssueView) {
+  client.setQueryData<SavedIssueViewList>(workKeys.issueViews(wsId, projectId), current => current && {
+    views: current.views.some(row => row.id === view.id)
+      ? current.views.map(row => row.id === view.id ? view : row) : [...current.views, view],
+  });
+}
+
+export function invalidateIssueViews(client: QueryClient, wsId: string, projectId: string | undefined): Promise<void> {
+  return client.invalidateQueries({ queryKey: workKeys.issueViews(wsId, projectId) });
+}

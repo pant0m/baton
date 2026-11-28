@@ -3,7 +3,8 @@
 import {
   ApiError, issueQueryOptions, membersQueryOptions,
   paths, pinsQueryOptions, projectsQueryOptions, statusesQueryOptions,
-  useCreatePinMutation, useDeleteIssueMutation, useDeletePinMutation, useUpdateIssueMutation, workKeys,
+  useCreatePinMutation, useDeleteIssueMutation, useDeletePinMutation, useUpdateIssueMutation,
+  adoptIssueText, invalidateIssueActivities, primeIssueDetail,
   type IssueDetail, type UpdateIssueInput,
 } from "@baton/core";
 import { Button, Callout, ConfirmDialog } from "@baton/ui";
@@ -104,20 +105,12 @@ function IssueDetailView({ issue, routeRef, apiBase, onDeleting, onDeleted }: {
     // The API returns a full issue snapshot for each patch. Apply responses in the same order as writes.
     const saved = queue.current.then(async () => update.mutateAsync({ id: issue.id, input: typeof input === "function" ? await input(currentIssue()) : input }));
     queue.current = saved.catch(() => undefined);
-    void saved.then(() => cache.invalidateQueries({ queryKey: workKeys.activities(id, issue.id), exact: true }), () => undefined);
+    void saved.then(() => invalidateIssueActivities(cache, id, issue.id), () => undefined);
     return saved;
   }
 
   function discard(current: { title: string; description: string; revision: number }) {
-    for (const ref of new Set([routeRef, issue.id, issue.identifier])) {
-      const key = workKeys.issue(id, ref);
-      void cache.cancelQueries({ queryKey: key, exact: true });
-      cache.setQueryData<IssueDetail>(key, previous => previous && previous.revision <= current.revision
-        ? { ...previous, title: current.title, description: current.description }
-        : previous);
-      // The conflict response has no attachment set. Fetch a complete snapshot before adopting its revision.
-      void cache.invalidateQueries({ queryKey: key, exact: true });
-    }
+    adoptIssueText(cache, id, [routeRef, issue.id, issue.identifier], current);
   }
 
   return <div className="@container mx-auto grid max-w-6xl gap-6">
@@ -168,8 +161,7 @@ export function IssuePage({ issue, apiBase = "" }: { issue: string; apiBase?: st
 
   useEffect(() => {
     if (!details || deleting || details.identifier === issue) return;
-    const key = workKeys.issue(id, details.identifier);
-    if (!cache.getQueryData(key)) cache.setQueryData(key, details);
+    primeIssueDetail(cache, id, details.identifier, details);
     replace(paths.issue(slug, details.identifier));
   }, [cache, deleting, details, id, issue, replace, slug]);
 

@@ -1,6 +1,6 @@
 import {
-  agentMCPServersQueryOptions, agentPrivateMCPServersQueryOptions, mcpServersQueryOptions, useBindAgentMCPMutation,
-  useDeleteAgentPrivateMCPMutation, useUnbindAgentMCPMutation, workKeys, type AgentPrivateMCPServer,
+  agentMCPServersQueryOptions, agentPrivateMCPServersQueryOptions, mcpServersQueryOptions, refreshAgentPrivateMCPServers,
+  useBindAgentMCPMutation, useDeleteAgentPrivateMCPMutation, useUnbindAgentMCPMutation, type AgentPrivateMCPServer,
 } from "@baton/core";
 import { Button, Callout, ConfirmDialog } from "@baton/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -89,9 +89,7 @@ function PrivateMCPServers({ agentId, canManage }: { agentId: string; canManage:
           // Write-only configuration must stay out of the mutation cache.
           if (submission.kind === "edit") await api.updateAgentPrivateMCP(agentId, submission.id, submission.input);
           else await api.createAgentPrivateMCP(agentId, submission.input);
-          const filter = { queryKey: workKeys.agentPrivateMCPServers(id, agentId), exact: true };
-          await client.cancelQueries(filter);
-          await client.invalidateQueries(filter);
+          await refreshAgentPrivateMCPServers(client, id, agentId);
         }} />
       )}
       {canManage && dialog?.kind === "delete" && (

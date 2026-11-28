@@ -1,9 +1,9 @@
 "use client";
 
 import {
-  ApiError, issueViewSnapshot, sameIssueViewSnapshot, savedIssueViewQueryOptions, savedIssueViewsQueryOptions,
-  useCreateSavedIssueViewMutation, useDeleteSavedIssueViewMutation, useUpdateSavedIssueViewMutation,
-  type IssueViewSnapshot, type SavedIssueView, type SavedIssueViewList, type UnavailableIssueViewFilter,
+  ApiError, invalidateIssueViews, issueViewSnapshot, sameIssueViewSnapshot, savedIssueViewQueryOptions, savedIssueViewsQueryOptions,
+  upsertCachedIssueView, useCreateSavedIssueViewMutation, useDeleteSavedIssueViewMutation, useUpdateSavedIssueViewMutation,
+  type IssueViewSnapshot, type SavedIssueView, type UnavailableIssueViewFilter,
 } from "@baton/core";
 import {
   Button, Callout, Checkbox, ConfirmDialog, Dialog, DialogBody, DialogFooter, DialogForm, Field, Input, Menu, useCopy,
@@ -105,14 +105,11 @@ export function useIssueViewMenu(projectId: string | undefined, triggerClassName
       if (!mounted.current) return;
       if (view && view.projectId === (projectId ?? null)) {
         const opened = view;
-        client.setQueryData<SavedIssueViewList>(listOptions.queryKey, current => current && {
-          views: current.views.some(row => row.id === opened.id)
-            ? current.views.map(row => row.id === opened.id ? opened : row) : [...current.views, opened],
-        });
+        upsertCachedIssueView(client, wsId, projectId, opened);
         open(opened);
       } else {
         setNotice({ tone: "warning", text: tViews("viewUnavailable") });
-        void client.invalidateQueries({ queryKey: listOptions.queryKey });
+        void invalidateIssueViews(client, wsId, projectId);
       }
       const rest = new URLSearchParams(search);
       rest.delete("view");

@@ -1,5 +1,5 @@
 import {
-  skillsQueryOptions, workKeys, type Agent, type GenerateAgentDraft, type Runtime,
+  cacheSavedAgent, refreshAgentSkills, skillsQueryOptions, type Agent, type GenerateAgentDraft, type Runtime,
 } from "@baton/core";
 import { Button, Callout, Checkbox, Dialog, DialogBody, DialogFooter, DialogForm } from "@baton/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -12,7 +12,7 @@ import { useApi } from "../platform/api-context";
 import { RuntimeCLIBadge, RuntimeStatus } from "../runtimes/runtime-display";
 import { LoadFeedback } from "../settings/settings-controls";
 import { AgentExecutionFields, AgentIdentityFields, agentInput, useAgentFields } from "./agent-fields";
-import { cacheSavedAgent, useSaveScope, type SaveScope } from "./agent-save";
+import { useSaveScope, type SaveScope } from "./agent-save";
 import { AssignIssueDialog } from "./assign-issue-dialog";
 
 type Step = "runtime" | "details" | "done";
@@ -57,9 +57,7 @@ export function CreateAgentWizard({ runtimes, draft, draftRuntimeId, onOpen, onC
       isCurrent(scope) ? api.bindAgentSkill(id, skillId, true) : Promise.resolve(undefined),
     onSuccess: async (saved, { scope, id }) => {
       if (!saved) return;
-      const filter = { queryKey: workKeys.agentSkills(scope.workspaceId, id), exact: true };
-      await client.cancelQueries(filter);
-      await client.invalidateQueries(filter);
+      await refreshAgentSkills(client, scope.workspaceId, id);
     },
   });
 

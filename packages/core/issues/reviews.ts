@@ -2,6 +2,7 @@ import { queryOptions } from "@tanstack/react-query";
 import { z } from "zod";
 import type { ApiClient } from "../api/client";
 import { timestamp } from "../api/work-fields";
+import { workKeys } from "../workspace/work-keys";
 
 export const ReviewListSchema = z.object({
   reviews: z.array(
@@ -84,18 +85,13 @@ export type ReviewDecisionInput = {
   reason?: string;
   backStatusKey?: string;
 };
-export const reviewKeys = {
-  all: (ws: string) => ["ws", ws, "issue-reviews"] as const,
-  issue: (ws: string, id: string) => ["ws", ws, "issue-reviews", "issue", id] as const,
-  mine: (ws: string, user: string) => ["ws", ws, "issue-reviews", "mine", user] as const,
-};
 export const issueReviewsQuery = (api: ApiClient, ws: string, id: string) =>
   queryOptions({
-    queryKey: reviewKeys.issue(ws, id),
-    queryFn: () => api.listIssueReviews(id),
+    queryKey: workKeys.issueReviews(ws, id),
+    queryFn: ({ signal }) => api.listIssueReviews(id, { workspaceId: ws, signal }),
   });
 export const myReviewsQuery = (api: ApiClient, ws: string, user: string) =>
   queryOptions({
-    queryKey: reviewKeys.mine(ws, user),
-    queryFn: () => api.listMyReviews(),
+    queryKey: workKeys.myIssueReviews(ws, user),
+    queryFn: ({ signal }) => api.listMyReviews({ workspaceId: ws, signal }),
   });

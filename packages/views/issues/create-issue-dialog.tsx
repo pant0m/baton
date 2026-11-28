@@ -1,10 +1,10 @@
 import {
-  ApiError, applicableSteps, handoffTarget, useCreateIssueMutation, type ChatIssueFields, type CreateIssueInput, type Member, type ProjectListItem, type Workflow,
+  ApiError, actorKeyOf, applicableSteps, decodeActorKey, handoffTarget, useCreateIssueMutation, type ChatIssueFields, type CreateIssueInput, type Member, type ProjectListItem, type Workflow,
 } from "@baton/core";
 import { Button, Callout, Dialog, DialogBody, DialogFooter, DialogForm, Field, Input, Select, Textarea } from "@baton/ui";
 import { useState, type FormEvent, type ReactNode } from "react";
 import { LoadFeedback } from "../settings/settings-controls";
-import { actorOption, ActorOptions, isSquadSelectable, selectableActor, useWorkspaceAgents, useWorkspaceSquads } from "../agents/actor-options";
+import { ActorOptions, isSquadSelectable, useWorkspaceAgents, useWorkspaceSquads } from "../agents/actor-options";
 import { useAgentWorkload } from "../agents/agent-workload";
 import { errorMessage } from "../error-message";
 import { tChats } from "../i18n/zh-chats";
@@ -44,7 +44,7 @@ export function CreateIssueDialog({
   const agents = agentQuery.data?.agents;
   const squads = squadQuery.data?.squads;
   const workload = useAgentWorkload();
-  const [assigneeValue, setAssigneeValue] = useState(() => fields?.assignee ?? actorOption(initialAssignee ?? null));
+  const [assigneeValue, setAssigneeValue] = useState(() => fields?.assignee ?? actorKeyOf(initialAssignee ?? null));
   const labelQuery = useWorkspaceLabels();
   const labels = labelQuery.data?.labels;
   const [labelIds, setLabelIds] = useState<readonly string[]>(fields?.labelIds ?? []);
@@ -56,7 +56,7 @@ export function CreateIssueDialog({
 
   const project = fixedProject ?? projects.find(item => item.id === projectId);
   const chosenProject = projectId === "none" ? null : projectId || undefined;
-  const assignee = assigneeValue ? selectableActor(assigneeValue) : undefined;
+  const assignee = assigneeValue ? decodeActorKey(assigneeValue) : undefined;
   const unavailableAssignee = (assignee?.type === "agent" &&
     !agents?.some(agent => agent.id === assignee.id && agent.archivedAt === null)) ||
     (assignee?.type === "squad" && !squads?.some(squad => squad.id === assignee.id && isSquadSelectable(squad, agents)));

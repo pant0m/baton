@@ -1,6 +1,6 @@
 import { useMutation, useQueryClient, type QueryClient, type QueryFilters } from "@tanstack/react-query";
 import type { ApiClient } from "../api/client";
-import { workKeys, workPrefixes } from "../workspace/work-keys";
+import { workKeyEntityId, workKeys, workPrefixes } from "../workspace/work-keys";
 import { cachedIssue, invalidateWithFreshRead, issueLists, issueRefs, refreshIssueChange, removeUnobservedQueries, writeIssue } from "./cache";
 import type { CreateIssueInput, Issue, UpdateIssueInput } from "./schema";
 
@@ -71,7 +71,7 @@ export function useDeleteIssueMutation(api: ApiClient, wsId: string) {
       const refs = new Set([id, ...(issue ? issueRefs(issue) : [])]);
       const detail: QueryFilters = {
         queryKey: workPrefixes.issue(wsId),
-        predicate: ({ queryKey }) => refs.has(String(queryKey[3])),
+        predicate: ({ queryKey }) => refs.has(workKeyEntityId(queryKey) ?? ""),
       };
       removeUnobservedQueries(client, detail);
       await client.cancelQueries({ ...detail, type: "inactive" });

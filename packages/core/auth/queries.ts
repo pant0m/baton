@@ -15,7 +15,7 @@ export function shouldRetryRequest(failureCount: number, error: unknown): boolea
 export function meQueryOptions(api: ApiClient) {
   return queryOptions({
     queryKey: authKeys.me,
-    queryFn: () => api.getMe(),
+    queryFn: ({ signal }) => api.getMe({ signal }),
     retry: shouldRetryRequest,
   });
 }

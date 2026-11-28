@@ -3,11 +3,11 @@ import type { ApiClient } from "../api/client";
 import { workKeys } from "../workspace/work-keys";
 
 export function runtimesQueryOptions(api: ApiClient, wsId: string) {
-  return queryOptions({ queryKey: workKeys.runtimes(wsId), queryFn: () => api.listRuntimes() });
+  return queryOptions({ queryKey: workKeys.runtimes(wsId), queryFn: ({ signal }) => api.listRuntimes({ workspaceId: wsId, signal }) });
 }
 
 export function localSkillsQueryOptions(api: ApiClient, wsId: string, runtimeId: string) {
-  return queryOptions({ queryKey: workKeys.localSkills(wsId, runtimeId), queryFn: () => api.listRuntimeLocalSkills(runtimeId) });
+  return queryOptions({ queryKey: workKeys.localSkills(wsId, runtimeId), queryFn: ({ signal }) => api.listRuntimeLocalSkills(runtimeId, { workspaceId: wsId, signal }) });
 }
 
 // Listing models may probe the runtime's CLI, so every consumer shares one policy: reuse a result for a minute

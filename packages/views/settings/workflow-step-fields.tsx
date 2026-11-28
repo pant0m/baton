@@ -1,7 +1,7 @@
-import { canSetWorkflowHandoff, type Agent, type Member, type Squad, type WorkflowStepInput } from "@baton/core";
+import { actorKeyOf, canSetWorkflowHandoff, decodeActorKey, type Agent, type Member, type Squad, type WorkflowStepInput } from "@baton/core";
 import { Callout, Field, Select, Textarea } from "@baton/ui";
 import { useId } from "react";
-import { ActorOptions, actorOption, agentName, isSquadSelectable, selectableActor, squadName } from "../agents/actor-options";
+import { ActorOptions, agentName, isSquadSelectable, squadName } from "../agents/actor-options";
 import { format, t } from "../i18n";
 import { tSquads } from "../i18n/zh-squads";
 
@@ -77,18 +77,18 @@ export function WorkflowStepFields({ step, persistedHandler, name, fixed, member
       {editable ? (
         <>
           <Field label={t("workflowHandoff")} error={handlerError}>
-            {props => <Select {...props} value={actorOption(step.handler)} onChange={event => {
-              const handler = selectableActor(event.target.value);
+            {props => <Select {...props} value={actorKeyOf(step.handler)} onChange={event => {
+              const handler = decodeActorKey(event.target.value);
               change(handler ? { handler, requiresReview: handler.type === "member" && step.requiresReview } :
                 { handler: { type: "none", id: null }, instructions: "", requiresReview: false });
             }}>
               <option value="">{t("workflowNoHandoff")}</option>
               {type === "member" && id && !members.some(member => member.userId === id) &&
-                <option value={actorOption(step.handler)}>{handlerLabel(step.handler, members, membersTruncated, agents, squads)}</option>}
+                <option value={actorKeyOf(step.handler)}>{handlerLabel(step.handler, members, membersTruncated, agents, squads)}</option>}
               {type === "agent" && id && !activeAgent &&
-                <option value={actorOption(step.handler)} disabled>{agentName(id, agents)}</option>}
+                <option value={actorKeyOf(step.handler)} disabled>{agentName(id, agents)}</option>}
               {type === "squad" && id && !activeSquad &&
-                <option value={actorOption(step.handler)} disabled>{squadName(id, squads, agents)}</option>}
+                <option value={actorKeyOf(step.handler)} disabled>{squadName(id, squads, agents)}</option>}
               <ActorOptions members={members} agents={agents} squads={squads} showEmail />
             </Select>}
           </Field>

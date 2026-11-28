@@ -1,7 +1,7 @@
 "use client";
 
 import {
-  ApiError, tokenKeys, tokensQueryOptions, useRevokeTokenMutation, type AccessToken, type CreateTokenInput,
+  ApiError, invalidateAccessTokens, tokensQueryOptions, useRevokeTokenMutation, type AccessToken, type CreateTokenInput,
 } from "@baton/core";
 import { Button, Callout, Dialog, EmptyState, Field, Input, KeyIcon, inputClassName, useCopy } from "@baton/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -100,7 +100,7 @@ function CreateTokenDialog({ onClose }: { onClose: () => void }) {
       // Keep plaintext out of the shared mutation cache.
       const { token } = await api.createToken({ name: name.trim(), expiresInDays: option.days });
       setSecret(token);
-      void queryClient.invalidateQueries({ queryKey: tokenKeys.all });
+      void invalidateAccessTokens(queryClient);
     } catch (cause) {
       setError({
         message: errorMessage(cause),

@@ -2,12 +2,11 @@ import { hashKey, matchQuery, type Query, type QueryClient, type QueryFilters, t
 import { z } from "zod";
 import { authKeys } from "../auth/queries";
 import { CommentSchema } from "../comments/schema";
-import { cachedIssue, invalidateWithFreshRead, issueDetailFilter, listFilters, removeUnobservedQueries } from "../issues/cache";
-import { reviewKeys } from "../issues/reviews";
+import { cachedIssue, invalidateWithFreshRead, issueDetailFilter, removeUnobservedQueries } from "../issues/cache";
 import { deferIssueListInvalidation } from "../issues/move";
 import { ProjectSchema } from "../projects/schema";
 import type { Run } from "../runs/schema";
-import { workKeys, workPrefixes } from "../workspace/work-keys";
+import { chatRunEventsKeyIds, issueListKeyFilters, workKeys, workPrefixes, workspaceKey } from "../workspace/work-keys";
 import type { RealtimeEvent } from "./socket";
 
 const deleteSchema = z.object({ id: z.string() });
@@ -107,7 +106,7 @@ export function applyRealtimeEvents(client: QueryClient, wsId: string, events: r
       case "issue:created":
       case "issue:updated":
       case "issue:deleted": {
-        if (type === "issue:deleted") include(reviewKeys.all(wsId), false);
+        if (type === "issue:deleted") include(workPrefixes.issueReviews(wsId), false);
         const parsed = issueChangeSchema.safeParse(payload);
         if (parsed.success) {
           const { id, identifier } = parsed.data;
@@ -150,7 +149,7 @@ export function applyRealtimeEvents(client: QueryClient, wsId: string, events: r
         break;
       }
       case "activity:created": {
-        include(reviewKeys.all(wsId),false);
+        include(workPrefixes.issueReviews(wsId),false);
         const parsed = issueRefSchema.safeParse(payload);
         if (parsed.success) include(workKeys.activities(wsId, parsed.data.issue_id));
         else include(workPrefixes.activities(wsId), false);
@@ -172,7 +171,7 @@ export function applyRealtimeEvents(client: QueryClient, wsId: string, events: r
       }
       case "project:created":
       case "project:updated": {
-        if (type === "project:updated") include(reviewKeys.all(wsId), false);
+        if (type === "project:updated") include(workPrefixes.issueReviews(wsId), false);
         const parsed = ProjectSchema.safeParse(payload);
         if (parsed.success) include(workKeys.project(wsId, parsed.data.id));
         else include(workPrefixes.projects(wsId), false);
@@ -181,7 +180,7 @@ export function applyRealtimeEvents(client: QueryClient, wsId: string, events: r
         break;
       }
       case "project:deleted": {
-        include(reviewKeys.all(wsId), false);
+        include(workPrefixes.issueReviews(wsId), false);
         const parsed = deleteSchema.safeParse(payload);
         if (parsed.success) {
           const detail = workKeys.project(wsId, parsed.data.id);
@@ -218,7 +217,7 @@ export function applyRealtimeEvents(client: QueryClient, wsId: string, events: r
         includeWorkflows();
         break;
       case "issue_workflow:changed":
-        include(reviewKeys.all(wsId), false);
+        include(workPrefixes.issueReviews(wsId), false);
         includeIssueFamilies();
         includeWorkflows();
         includeProjects();
@@ -378,7 +377,7 @@ export function applyRealtimeEvents(client: QueryClient, wsId: string, events: r
             logKeys.set(hashKey(key), key);
             include(workKeys.runUsage(wsId, event.run_id));
             for (const query of client.getQueryCache().findAll({ queryKey: workPrefixes.chatRunEvents(wsId) })) {
-              if (query.queryKey[4] === event.run_id) {
+              if (chatRunEventsKeyIds(query.queryKey)?.runId === event.run_id) {
                 logKeys.set(hashKey(query.queryKey), query.queryKey);
               }
             }
@@ -413,7 +412,7 @@ export function applyRealtimeEvents(client: QueryClient, wsId: string, events: r
     const lists: QueryFilters = {
       queryKey: workPrefixes.issues(wsId),
       predicate: allLists ? undefined : ({ queryKey }) => {
-        const statuses = listFilters(queryKey)?.statusKey;
+        const statuses = issueListKeyFilters(queryKey)?.statusKey;
         return !statuses?.length || statuses.some(status => positionStatuses.has(status));
       },
     };
@@ -422,7 +421,7 @@ export function applyRealtimeEvents(client: QueryClient, wsId: string, events: r
   const filters = [...targeted, ...broad];
   if (filters.length > 0) {
     void invalidateWithFreshRead(client, {
-      queryKey: ["ws", wsId],
+      queryKey: workspaceKey(wsId),
       predicate: query => filters.some(filter => matchQuery(filter, query)),
     }, {
       shouldRestart: query => query.getObserversCount() > 0 || targeted.some(filter => matchQuery(filter, query)),
@@ -435,7 +434,7 @@ export function resyncAfterReconnect(client: QueryClient, wsId: string): Promise
   const lists = { queryKey: workPrefixes.issues(wsId) };
   const deferred = deferIssueListInvalidation(client, wsId, lists);
   return invalidateWithFreshRead(client, {
-    queryKey: ["ws", wsId],
+    queryKey: workspaceKey(wsId),
     predicate: deferred ? query => !matchQuery(lists, query) : undefined,
   });
 }

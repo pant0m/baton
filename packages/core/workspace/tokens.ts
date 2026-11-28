@@ -8,7 +8,7 @@ export const tokenKeys = {
 export function tokensQueryOptions(api: ApiClient) {
   return queryOptions({
     queryKey: tokenKeys.all,
-    queryFn: () => api.listTokens(),
+    queryFn: ({ signal }) => api.listTokens({ signal }),
   });
 }
 

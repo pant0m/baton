@@ -4,7 +4,6 @@ import {
   SquadArchiveResultSchema,
   SquadSchema,
   createApiClient,
-  squadKeys,
   squadQueryOptions,
   squadsQueryOptions,
   useArchiveSquad,
@@ -169,7 +168,7 @@ test("squad client functions map endpoints, methods, payloads, and envelopes", a
   });
 });
 
-test("squadKeys and query options scope caches by workspace", async () => {
+test("squad work keys and query options scope caches by workspace", async () => {
   const fetch = vi.fn<typeof globalThis.fetch>()
     .mockResolvedValueOnce(Response.json({ squads: [wireSquad] }))
     .mockResolvedValueOnce(Response.json({ squad: wireSquad }));
@@ -177,9 +176,7 @@ test("squadKeys and query options scope caches by workspace", async () => {
 
   const listOpts = squadsQueryOptions(api, ws, { includeArchived: true });
   const detailOpts = squadQueryOptions(api, ws, squadId);
-  expect(listOpts.queryKey).toEqual(squadKeys.list(ws, true));
   expect(listOpts.queryKey).toEqual(workKeys.squads(ws, true));
-  expect(detailOpts.queryKey).toEqual(squadKeys.detail(ws, squadId));
   expect(detailOpts.queryKey).toEqual(workKeys.squad(ws, squadId));
 
   await expect(client.fetchQuery(listOpts)).resolves.toEqual({ squads: [parsedSquad] });
@@ -203,11 +200,11 @@ test("squad queries pin captured workspaceId and pass signal even when active wo
 });
 
 test("squad mutations invalidate the expected workspace query families", async () => {
-  const listActive = squadKeys.list(ws, false);
-  const listArchived = squadKeys.list(ws, true);
-  const detail = squadKeys.detail(ws, squadId);
-  const otherDetail = squadKeys.detail(ws, "other");
-  const otherWsList = squadKeys.list("other-ws");
+  const listActive = workKeys.squads(ws, false);
+  const listArchived = workKeys.squads(ws, true);
+  const detail = workKeys.squad(ws, squadId);
+  const otherDetail = workKeys.squad(ws, "other");
+  const otherWsList = workKeys.squads("other-ws");
   const issuesList = workKeys.issues(ws, {});
   const issueDetail = workKeys.issue(ws, "issue-1");
   const workflowsList = workKeys.workflows(ws);

@@ -1,5 +1,5 @@
 import { infiniteQueryOptions, queryOptions, useQuery } from "@tanstack/react-query";
-import type { ApiClient } from "../api/client";
+import type { ApiClient, RequestScope } from "../api/client";
 import { ApiError } from "../api/errors";
 import { workKeys } from "../workspace/work-keys";
 import type { IssueRunListFilters, RunEvent, RunEventPage, RunInputList, RunListFilters } from "./schema";
@@ -7,27 +7,27 @@ import type { IssueRunListFilters, RunEvent, RunEventPage, RunInputList, RunList
 export function listRunInputs(
   client: Pick<ApiClient, "listRunInputs">,
   runId: string,
-  scope?: { workspaceId?: string | null; signal?: AbortSignal },
+  scope?: RequestScope,
 ): Promise<RunInputList> {
   return client.listRunInputs(runId, scope);
 }
 
 export function runsQueryOptions(api: ApiClient, wsId: string, filters?: RunListFilters) {
-  return queryOptions({ queryKey: workKeys.runs(wsId, filters), queryFn: () => api.listRuns(filters, { workspaceId: wsId }) });
+  return queryOptions({ queryKey: workKeys.runs(wsId, filters), queryFn: ({ signal }) => api.listRuns(filters, { workspaceId: wsId, signal }) });
 }
 
 export function issueRunsQueryOptions(api: ApiClient, wsId: string, issueRef: string, filters?: IssueRunListFilters) {
   return queryOptions({ queryKey: workKeys.issueRuns(wsId, issueRef, filters),
-    queryFn: () => api.listIssueRuns(issueRef, filters, { workspaceId: wsId }) });
+    queryFn: ({ signal }) => api.listIssueRuns(issueRef, filters, { workspaceId: wsId, signal }) });
 }
 
 export function issueRunsInfiniteQueryOptions(
   api: ApiClient, wsId: string, issueRef: string, filters?: Omit<IssueRunListFilters, "cursor">,
 ) {
   return infiniteQueryOptions({
-    queryKey: [...workKeys.issueRuns(wsId, issueRef, filters), "infinite"],
+    queryKey: workKeys.issueRunsInfinite(wsId, issueRef, filters),
     initialPageParam: undefined as string | undefined,
-    queryFn: ({ pageParam }) => api.listIssueRuns(issueRef, { ...filters, cursor: pageParam }, { workspaceId: wsId }),
+    queryFn: ({ pageParam, signal }) => api.listIssueRuns(issueRef, { ...filters, cursor: pageParam }, { workspaceId: wsId, signal }),
     getNextPageParam: last => last.nextCursor,
   });
 }
@@ -36,7 +36,7 @@ export function activeIssueRunsQueryOptions(
   api: ApiClient, wsId: string, issueRef: string, status: "queued" | "claimed" | "running",
 ) {
   return queryOptions({
-    queryKey: [...workKeys.issueRuns(wsId, issueRef, { status }), "all"],
+    queryKey: workKeys.issueRunsAll(wsId, issueRef, { status }),
     async queryFn({ signal }) {
       const runs = [];
       let cursor: string | undefined;
@@ -52,7 +52,7 @@ export function activeIssueRunsQueryOptions(
 }
 
 export function runQueryOptions(api: ApiClient, wsId: string, id: string) {
-  return queryOptions({ queryKey: workKeys.run(wsId, id), queryFn: () => api.getRun(id, { workspaceId: wsId }) });
+  return queryOptions({ queryKey: workKeys.run(wsId, id), queryFn: ({ signal }) => api.getRun(id, { workspaceId: wsId, signal }) });
 }
 
 export function runInputsQueryOptions(api: ApiClient, wsId: string, runId: string) {
@@ -67,7 +67,7 @@ export function useRunInputs(api: ApiClient, wsId: string, runId: string, option
 }
 
 export function runUsageQueryOptions(api: ApiClient, wsId: string, id: string) {
-  return queryOptions({ queryKey: workKeys.runUsage(wsId, id), queryFn: () => api.getRunUsage(id, { workspaceId: wsId }) });
+  return queryOptions({ queryKey: workKeys.runUsage(wsId, id), queryFn: ({ signal }) => api.getRunUsage(id, { workspaceId: wsId, signal }) });
 }
 
 async function* readRunEventPages(

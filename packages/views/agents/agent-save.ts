@@ -1,5 +1,4 @@
-import { getCurrentWorkspaceId, workKeys, workPrefixes, type Agent } from "@baton/core";
-import type { QueryClient } from "@tanstack/react-query";
+import { getCurrentWorkspaceId } from "@baton/core";
 import { useLayoutEffect, useRef } from "react";
 
 export type SaveScope = { workspaceId: string };
@@ -19,14 +18,4 @@ export function useSaveScope(workspaceId: string) {
     isCurrent: (scope: SaveScope | null): scope is SaveScope =>
       scope !== null && scope === active.current && scope.workspaceId === getCurrentWorkspaceId(),
   };
-}
-
-export async function cacheSavedAgent(client: QueryClient, workspaceId: string, saved: Agent, isCurrent: () => boolean) {
-  const list = { queryKey: workPrefixes.agents(workspaceId) };
-  const detail = { queryKey: workKeys.agent(workspaceId, saved.id), exact: true };
-  await Promise.all([client.cancelQueries(list), client.cancelQueries(detail)]);
-  client.setQueryData(detail.queryKey, saved);
-  const refetchType = isCurrent() ? "active" : "none";
-  void client.invalidateQueries({ ...list, refetchType });
-  void client.invalidateQueries({ ...detail, refetchType });
 }
