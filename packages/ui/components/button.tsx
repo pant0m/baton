@@ -10,9 +10,9 @@ type ButtonProps = ComponentProps<"button"> & {
 };
 
 const variantClassNames: Record<ButtonVariant, string> = {
-  primary: "bg-action text-on-action shadow-xs hover:bg-action-hover",
-  secondary: "border border-divider bg-surface text-ink shadow-xs hover:border-border-strong hover:bg-surface-subtle",
-  ghost: "bg-transparent text-muted hover:bg-surface-subtle hover:text-ink",
+  primary: "bg-action text-on-action shadow-xs enabled:hover:bg-action-hover",
+  secondary: "border border-divider bg-surface text-ink shadow-xs enabled:hover:border-border-strong enabled:hover:bg-surface-subtle",
+  ghost: "bg-transparent text-muted enabled:hover:bg-surface-subtle enabled:hover:text-ink",
 };
 
 // min-height (not a fixed height) keeps multi-line labels and caller size overrides working.
@@ -23,7 +23,7 @@ const sizeClassNames: Record<ButtonSize, string> = {
 
 export function buttonClassName({ variant = "primary", size = "md" }: Pick<ButtonProps, "variant" | "size"> = {}) {
   return "inline-flex shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-control font-medium leading-5 transition-colors "
-    + "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-action disabled:pointer-events-none disabled:opacity-50 "
+    + "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-action disabled:cursor-not-allowed disabled:opacity-50 "
     + `${sizeClassNames[size]} ${variantClassNames[variant]}`;
 }
 
