@@ -517,3 +517,11 @@ type Workspace struct {
 	CreatedAt    time.Time `json:"created_at"`
 	IssueCounter int32     `json:"issue_counter"`
 }
+
+type WorkspaceUsageBudget struct {
+	WorkspaceID  uuid.UUID     `json:"workspace_id"`
+	Period       string        `json:"period"`
+	TokenLimit   pgtype.Int8   `json:"token_limit"`
+	CostUsdLimit pgtype.Float8 `json:"cost_usd_limit"`
+	UpdatedAt    time.Time     `json:"updated_at"`
+}

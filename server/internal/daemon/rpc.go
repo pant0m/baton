@@ -100,6 +100,19 @@ func (h *rpcHandler) handle(ctx context.Context, req protocol.RPCRequestPayload)
 			return rpcFailure("list_models_failed", "could not list available models")
 		}
 		return rpcResult(out)
+	case protocol.RPCProviderStatus:
+		out, err := h.adapter.ProviderStatus(ctx, agent.ProviderStatusOptions{
+			LocalUserConfigDir: h.cfg.LocalUserConfigDir,
+			Timeout:            20 * time.Second,
+		})
+		if err != nil {
+			h.logError(fmt.Errorf("providers.status: %w", err))
+			return rpcFailure("provider_status_failed", "could not inspect provider status")
+		}
+		if out.Providers == nil {
+			out.Providers = []protocol.RuntimeProviderStatus{}
+		}
+		return rpcResult(out)
 	default:
 		return rpcFailure("unknown_method", "unsupported daemon RPC")
 	}

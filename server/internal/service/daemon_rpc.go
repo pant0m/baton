@@ -39,15 +39,16 @@ type daemonRPCHub interface {
 }
 
 type DaemonRPCService struct {
-	q      daemonRPCQueries
-	hub    daemonRPCHub
-	skills *SkillService
-	now    func() time.Time
-	models runtimeModelsCache
+	q         daemonRPCQueries
+	hub       daemonRPCHub
+	skills    *SkillService
+	now       func() time.Time
+	models    runtimeModelsCache
+	providers runtimeProvidersCache
 }
 
 func NewDaemonRPCService(q *db.Queries, hub *daemonws.Hub, skills *SkillService, now func() time.Time) *DaemonRPCService {
-	return &DaemonRPCService{q: q, hub: hub, skills: skills, now: now, models: newRuntimeModelsCache()}
+	return &DaemonRPCService{q: q, hub: hub, skills: skills, now: now, models: newRuntimeModelsCache(), providers: newRuntimeProvidersCache()}
 }
 
 func callDaemon[T any](ctx context.Context, s *DaemonRPCService, wsID, runtimeID uuid.UUID, method string, params any, timeout time.Duration) (T, error) {

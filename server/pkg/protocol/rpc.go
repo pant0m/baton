@@ -2,16 +2,18 @@ package protocol
 
 import (
 	"encoding/json"
+	"time"
 
 	"github.com/google/uuid"
 )
 
 const (
-	RPCBrowseDirs    = "fs.list_dirs"
-	RPCScanSkills    = "skills.scan"
-	RPCReadSkill     = "skills.read"
-	RPCGenerateAgent = "agent.generate"
-	RPCListModels    = "models.list"
+	RPCBrowseDirs     = "fs.list_dirs"
+	RPCScanSkills     = "skills.scan"
+	RPCReadSkill      = "skills.read"
+	RPCGenerateAgent  = "agent.generate"
+	RPCListModels     = "models.list"
+	RPCProviderStatus = "providers.status"
 )
 
 type RPCRequestPayload struct {
@@ -108,4 +110,21 @@ type RuntimeModel struct {
 type ListModelsResponse struct {
 	DefaultModel string         `json:"default_model,omitempty"`
 	Models       []RuntimeModel `json:"models"`
+}
+
+// RuntimeProviderStatus reports whether a runtime can authenticate to one provider.
+// It never carries credentials; Reason is a short machine code.
+type RuntimeProviderStatus struct {
+	Provider   string     `json:"provider"`
+	Status     string     `json:"status"`              // "ready", "not_ready", "invalid", "unknown"
+	AuthType   string     `json:"auth_type,omitempty"` // "oauth", "api_key", "env"
+	Reason     string     `json:"reason,omitempty"`
+	ExpiresAt  *time.Time `json:"expires_at,omitempty"`
+	ModelCount int        `json:"model_count"`
+}
+
+type ProviderStatusResponse struct {
+	CheckedAt    time.Time               `json:"checked_at"`
+	DefaultModel string                  `json:"default_model,omitempty"`
+	Providers    []RuntimeProviderStatus `json:"providers"`
 }

@@ -7,10 +7,66 @@ package db
 
 import (
 	"context"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
 )
+
+const getUsageBudget = `-- name: GetUsageBudget :one
+SELECT workspace_id, period, token_limit, cost_usd_limit, updated_at FROM workspace_usage_budgets WHERE workspace_id = $1
+`
+
+func (q *Queries) GetUsageBudget(ctx context.Context, workspaceID uuid.UUID) (WorkspaceUsageBudget, error) {
+	row := q.db.QueryRow(ctx, getUsageBudget, workspaceID)
+	var i WorkspaceUsageBudget
+	err := row.Scan(
+		&i.WorkspaceID,
+		&i.Period,
+		&i.TokenLimit,
+		&i.CostUsdLimit,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const upsertUsageBudget = `-- name: UpsertUsageBudget :one
+INSERT INTO workspace_usage_budgets (workspace_id, period, token_limit, cost_usd_limit, updated_at)
+VALUES ($1, $2, $3, $4, $5)
+ON CONFLICT (workspace_id) DO UPDATE SET
+    period = excluded.period,
+    token_limit = excluded.token_limit,
+    cost_usd_limit = excluded.cost_usd_limit,
+    updated_at = excluded.updated_at
+RETURNING workspace_id, period, token_limit, cost_usd_limit, updated_at
+`
+
+type UpsertUsageBudgetParams struct {
+	WorkspaceID  uuid.UUID     `json:"workspace_id"`
+	Period       string        `json:"period"`
+	TokenLimit   pgtype.Int8   `json:"token_limit"`
+	CostUsdLimit pgtype.Float8 `json:"cost_usd_limit"`
+	UpdatedAt    time.Time     `json:"updated_at"`
+}
+
+func (q *Queries) UpsertUsageBudget(ctx context.Context, arg UpsertUsageBudgetParams) (WorkspaceUsageBudget, error) {
+	row := q.db.QueryRow(ctx, upsertUsageBudget,
+		arg.WorkspaceID,
+		arg.Period,
+		arg.TokenLimit,
+		arg.CostUsdLimit,
+		arg.UpdatedAt,
+	)
+	var i WorkspaceUsageBudget
+	err := row.Scan(
+		&i.WorkspaceID,
+		&i.Period,
+		&i.TokenLimit,
+		&i.CostUsdLimit,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
 
 const usageByAgent = `-- name: UsageByAgent :many
 WITH matched AS (

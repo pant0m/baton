@@ -16,6 +16,7 @@ import (
 
 func (h *Handler) daemonRPCRoutes(scoped, writes chi.Router) {
 	scoped.Post("/api/runtimes/{id}/browse-dirs", h.browseRuntimeDirs)
+	scoped.Get("/api/runtimes/{id}/providers", h.listRuntimeProviders)
 	writes.Get("/api/runtimes/{id}/local-skills", h.listRuntimeSkills)
 	writes.Get("/api/runtimes/{id}/models", h.listRuntimeModels)
 	writes.Post("/api/skills/import/runtime", h.importRuntimeSkill)
@@ -63,20 +64,47 @@ func (h *Handler) listRuntimeSkills(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
+// refreshQuery accepts an absent refresh parameter or exactly one true/false value.
+func refreshQuery(w http.ResponseWriter, r *http.Request) (refresh, ok bool) {
+	query, err := url.ParseQuery(r.URL.RawQuery)
+	values := query["refresh"]
+	value := query.Get("refresh")
+	if err != nil || len(values) > 1 || len(values) == 1 && value != "true" && value != "false" {
+		writeValidationError(w, "refresh", "expected true or false")
+		return false, false
+	}
+	return value == "true", true
+}
+
 func (h *Handler) listRuntimeModels(w http.ResponseWriter, r *http.Request) {
 	id, ok := runtimePathID(w, r)
 	if !ok {
 		return
 	}
-	query, err := url.ParseQuery(r.URL.RawQuery)
-	values := query["refresh"]
-	refresh := query.Get("refresh")
-	if err != nil || len(values) > 1 || len(values) == 1 && refresh != "true" && refresh != "false" {
-		writeValidationError(w, "refresh", "expected true or false")
+	refresh, ok := refreshQuery(w, r)
+	if !ok {
 		return
 	}
 	ws, _, _ := middleware.WorkspaceFrom(r.Context())
-	out, err := h.daemonRPC.RuntimeModels(r.Context(), ws.ID, id, refresh == "true")
+	out, err := h.daemonRPC.RuntimeModels(r.Context(), ws.ID, id, refresh)
+	if err != nil {
+		h.writeDaemonRPCError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (h *Handler) listRuntimeProviders(w http.ResponseWriter, r *http.Request) {
+	id, ok := runtimePathID(w, r)
+	if !ok {
+		return
+	}
+	refresh, ok := refreshQuery(w, r)
+	if !ok {
+		return
+	}
+	ws, _, _ := middleware.WorkspaceFrom(r.Context())
+	out, err := h.daemonRPC.RuntimeProviders(r.Context(), ws.ID, id, refresh)
 	if err != nil {
 		h.writeDaemonRPCError(w, err)
 		return

@@ -105,3 +105,16 @@ FROM matched m
 LEFT JOIN run_usage u ON u.workspace_id = m.workspace_id AND u.run_id = m.id
 GROUP BY m.agent_id
 ORDER BY total_tokens DESC, run_count DESC, m.agent_id ASC;
+
+-- name: GetUsageBudget :one
+SELECT * FROM workspace_usage_budgets WHERE workspace_id = $1;
+
+-- name: UpsertUsageBudget :one
+INSERT INTO workspace_usage_budgets (workspace_id, period, token_limit, cost_usd_limit, updated_at)
+VALUES (@workspace_id, @period, @token_limit, @cost_usd_limit, @updated_at)
+ON CONFLICT (workspace_id) DO UPDATE SET
+    period = excluded.period,
+    token_limit = excluded.token_limit,
+    cost_usd_limit = excluded.cost_usd_limit,
+    updated_at = excluded.updated_at
+RETURNING *;

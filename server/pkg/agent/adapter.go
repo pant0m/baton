@@ -15,6 +15,12 @@ type Adapter interface {
 	Start(context.Context, RunOptions) (Session, error)
 	GenerateDraft(context.Context, GenerateOptions) (protocol.GenerateAgentResponse, error)
 	ListModels(context.Context, ListModelsOptions) (protocol.ListModelsResponse, error)
+	ProviderStatus(context.Context, ProviderStatusOptions) (protocol.ProviderStatusResponse, error)
+}
+
+type ProviderStatusOptions struct {
+	LocalUserConfigDir string
+	Timeout            time.Duration
 }
 
 type ListModelsOptions struct {
