@@ -75,6 +75,13 @@ export function ConnectorIcon() {
   return <Icon><path d="M8 3v5m8-5v5M5 8h14m-2 0v3a5 5 0 0 1-10 0V8m5 8v2c0 2-1.5 3-4 3" /></Icon>;
 }
 
+export function BarChartIcon() {
+  return <Icon><path d="M3.5 20.5h17" />
+    <rect x="5" y="11" width="3.5" height="7" rx="0.75" /><rect x="10.25" y="5" width="3.5" height="13" rx="0.75" />
+    <rect x="15.5" y="8.5" width="3.5" height="9.5" rx="0.75" />
+  </Icon>;
+}
+
 export function MenuIcon() {
   return <Icon><path d="M4 6h16M4 12h16M4 18h16" /></Icon>;
 }

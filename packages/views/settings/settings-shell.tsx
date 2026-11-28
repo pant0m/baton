@@ -1,7 +1,7 @@
 "use client";
 
 import { matchesSection, paths } from "@baton/core";
-import { ConnectorIcon, FlowchartIcon, KeyIcon, NavTabs, StatusListIcon } from "@baton/ui";
+import { BarChartIcon, ConnectorIcon, FlowchartIcon, KeyIcon, NavTabs, StatusListIcon } from "@baton/ui";
 import type { ReactNode } from "react";
 import { t } from "../i18n";
 import { useWorkspace } from "../layout/workspace-guard";
@@ -11,6 +11,7 @@ const workspaceGroup = [
   { key: "statuses", href: paths.settingsStatuses, label: "statuses", icon: StatusListIcon },
   { key: "workflows", href: paths.settingsWorkflows, label: "workflows", icon: FlowchartIcon },
   { key: "mcpSettings", href: paths.mcpSettings, label: "mcpSettings", icon: ConnectorIcon },
+  { key: "usage", href: paths.settingsUsage, label: "usage", icon: BarChartIcon },
 ] as const;
 
 const personalGroup = [

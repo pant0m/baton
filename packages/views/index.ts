@@ -17,6 +17,7 @@ export * from "./settings/tokens-page";
 export * from "./settings/statuses-page";
 export * from "./settings/workflow-editor";
 export * from "./settings/workflows-page";
+export { UsagePage } from "./settings/usage-page";
 export * from "./status-label";
 export { IssueBoard, IssuesPage } from "./issues/issues-page";
 export { IssueViewProvider } from "./issues/issue-view-provider";

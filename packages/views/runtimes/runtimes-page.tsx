@@ -1,8 +1,14 @@
 "use client";
 
-import { Badge, Button, Checkbox, EmptyState, TerminalIcon } from "@baton/ui";
+import { useDeleteRuntimeMutation, type Runtime } from "@baton/core";
+import { Avatar, Badge, Button, Checkbox, ConfirmDialog, EmptyState, TerminalIcon } from "@baton/ui";
 import { useState } from "react";
+import { useWorkspaceAgents } from "../agents/actor-options";
+import { canManageAgents } from "../agents/agent-display";
+import { errorMessage } from "../error-message";
 import { format, t } from "../i18n";
+import { useWorkspace } from "../layout/workspace-guard";
+import { useApi } from "../platform/api-context";
 import { LoadFeedback } from "../settings/settings-controls";
 import { onlineRuntimeIds } from "./connect-commands";
 import { ConnectRuntimeDialog } from "./connect-runtime-dialog";
@@ -10,11 +16,16 @@ import { RuntimeStatus, RuntimeTimestamp, useRuntimes } from "./runtime-display"
 
 export function RuntimesPage() {
   const query = useRuntimes();
+  const workspace = useWorkspace();
+  const canManage = canManageAgents(workspace.role);
+  const [deleting, setDeleting] = useState<Runtime>();
   const runtimes = query.data?.runtimes;
   const [showOffline, setShowOffline] = useState(false);
   const [connectFrom, setConnectFrom] = useState<ReadonlySet<string>>();
   const offlineCount = runtimes?.filter(runtime => !runtime.online).length ?? 0;
   const visible = showOffline ? runtimes : runtimes?.filter(runtime => runtime.online);
+  // Only offline runtimes can be deleted, so the action column appears only once one is on screen.
+  const showActions = showOffline && canManage && !!visible?.some(runtime => !runtime.online);
   const connectButton = runtimes && <Button onClick={() => setConnectFrom(onlineRuntimeIds(runtimes))}>{t("runtimeConnect")}</Button>;
 
   return (
@@ -45,6 +56,7 @@ export function RuntimesPage() {
                 {(["runtimeMachine", "runtimeCli", "agentConcurrency", "runtimeStatus", "runtimeHeartbeat"] as const).map(key => (
                   <th key={key} scope="col" className="px-4 py-3 font-medium whitespace-nowrap">{t(key)}</th>
                 ))}
+                {showActions && <th scope="col" className="px-4 py-3"><span className="sr-only">{t("runtimeActions")}</span></th>}
               </tr>
             </thead>
             <tbody className="divide-y divide-divider">
@@ -61,13 +73,55 @@ export function RuntimesPage() {
                   <td className="px-4 py-3 tabular-nums">{runtime.maxConcurrency}</td>
                   <td className="px-4 py-3 whitespace-nowrap"><RuntimeStatus online={runtime.online} /></td>
                   <td className="px-4 py-3 whitespace-nowrap tabular-nums"><RuntimeTimestamp value={runtime.lastHeartbeatAt} /></td>
+                  {showActions && (
+                    <td className="px-4 py-2 text-right whitespace-nowrap">
+                      {!runtime.online && (
+                        <Button variant="ghost" className="text-danger-ink! hover:bg-danger-surface!"
+                          aria-label={format(t("runtimeDeleteNamed"), { name: runtime.machineName })}
+                          onClick={() => setDeleting(runtime)}>{t("runtimeDelete")}</Button>
+                      )}
+                    </td>
+                  )}
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
       )}
+      {canManage && deleting && <DeleteRuntimeDialog runtime={deleting} onClose={() => setDeleting(undefined)} />}
       {connectFrom && <ConnectRuntimeDialog knownOnline={connectFrom} onClose={() => setConnectFrom(undefined)} />}
     </section>
+  );
+}
+
+function DeleteRuntimeDialog({ runtime, onClose }: { runtime: Runtime; onClose: () => void }) {
+  const api = useApi();
+  const workspace = useWorkspace();
+  const remove = useDeleteRuntimeMutation(api, workspace.id);
+  const agents = useWorkspaceAgents();
+  const bound = agents.data?.agents.filter(agent => agent.runtimeId === runtime.id) ?? [];
+  return (
+    <ConfirmDialog title={t("runtimeConfirmDelete")} cancelLabel={t("cancel")} pending={remove.isPending}
+      error={remove.isError ? errorMessage(remove.error) : undefined}
+      onClose={onClose} onConfirm={() => remove.mutate(runtime.id, { onSuccess: onClose })}>
+      <p>{format(t("runtimeDeleteWarning"), { name: runtime.machineName })}</p>
+      <LoadFeedback queries={[agents]} />
+      {agents.data && (bound.length ? (
+        <div className="grid gap-2">
+          <p className="text-muted">{t("runtimeDeleteAffectedAgents")}</p>
+          <ul aria-label={t("runtimeDeleteAffectedAgents")}
+            className="grid divide-y divide-divider rounded-control border border-divider">
+            {bound.map(agent => (
+              <li key={agent.id} className="flex min-w-0 items-center gap-2 px-3 py-2">
+                <Avatar kind="agent" size="xs" name={agent.name} />
+                <span className="min-w-0 font-medium wrap-anywhere">{agent.name}</span>
+                {agent.archivedAt && <Badge tone="neutral">{t("agentArchived")}</Badge>}
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : <p className="text-muted">{t("runtimeDeleteNoAgents")}</p>)}
+      <p className="text-caption text-muted">{t("runtimeDeleteRestartNote")}</p>
+    </ConfirmDialog>
   );
 }

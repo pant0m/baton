@@ -2,6 +2,7 @@ import { normalizeChatListFilters, type GetChatInput, type ListChatsInput } from
 import { normalizeIssueFilters, type IssueListFilters } from "../issues/schema";
 
 import type { IssueRunListFilters, RunListFilters } from "../runs/schema";
+import type { UsageRange, UsageScope } from "../usage/schema";
 
 const work = <const T extends string>(wsId: string, resource: T) => ["ws", wsId, resource] as const;
 
@@ -11,6 +12,7 @@ export const workPrefixes = {
   runEvents: (wsId: string) => work(wsId, "run-events"),
   runInputs: (wsId: string) => work(wsId, "run-inputs"),
   runtimes: (wsId: string) => work(wsId, "runtimes"),
+  usage: (wsId: string) => work(wsId, "usage"),
   localSkills: (wsId: string) => work(wsId, "local-skills"),
   runtimeModels: (wsId: string) => work(wsId, "runtime-models"),
   agents: (wsId: string) => work(wsId, "agents"),
@@ -46,6 +48,8 @@ export const workKeys = {
   runEvents: (wsId: string, id: string) => [...workPrefixes.runEvents(wsId), id] as const,
   runInputs: (wsId: string, id: string) => [...workPrefixes.runInputs(wsId), id] as const,
   runUsage: (wsId: string, id: string) => [...work(wsId, "run-usage"), id] as const,
+  usageSummary: (wsId: string, range: UsageRange, scope: UsageScope) =>
+    [...workPrefixes.usage(wsId), "summary", range, scope] as const,
   runtimes: workPrefixes.runtimes,
   localSkills: (wsId: string, runtimeId: string) => [...workPrefixes.localSkills(wsId), runtimeId] as const,
   runtimeModels: (wsId: string, runtimeId: string) => [...workPrefixes.runtimeModels(wsId), runtimeId] as const,

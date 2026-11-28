@@ -87,6 +87,11 @@ export const RuntimeModelListSchema = z.object({
   models: z.array(RuntimeModelSchema).nullable().transform(models => models ?? []),
 }).transform(({ default_model, models }) => ({ defaultModel: default_model, models }));
 
+export const DeleteRuntimeResultSchema = z.object({
+  deleted_runtime_id: z.string(),
+  unbound_agent_ids: z.array(z.string()).nullish().transform(ids => ids ?? []),
+}).transform(row => ({ deletedRuntimeId: row.deleted_runtime_id, unboundAgentIds: row.unbound_agent_ids }));
+
 export interface ListRuntimeModelsInput {
   /** Bypass the server's model cache and probe the runtime now. */
   refresh?: boolean;
@@ -98,4 +103,5 @@ export type BrowseDirsResponse = z.infer<typeof BrowseDirsResponseSchema>;
 export type LocalSkillCandidate = z.infer<typeof LocalSkillCandidateSchema>;
 export type LocalSkillScan = z.infer<typeof LocalSkillScanSchema>;
 export type RuntimeModel = z.infer<typeof RuntimeModelSchema>;
+export type DeleteRuntimeResult = z.infer<typeof DeleteRuntimeResultSchema>;
 export type RuntimeModelList = z.infer<typeof RuntimeModelListSchema>;

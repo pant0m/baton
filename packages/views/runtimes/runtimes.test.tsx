@@ -2,8 +2,8 @@ import { RuntimeSchema, workKeys } from "@baton/core";
 import { act, fireEvent, screen, within } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
 import { format, t } from "../i18n";
-import { mountSettings } from "../settings/settings-test-support";
-import { workspace } from "../test-support";
+import { failure, mountSettings } from "../settings/settings-test-support";
+import { activeAgent, archivedAgent, workspace } from "../test-support";
 import { connectCommands, newOnlineRuntime, onlineRuntimeIds } from "./connect-commands";
 import { RuntimesPage } from "./runtimes-page";
 
@@ -124,4 +124,91 @@ test("runtimes that support local worktree mode carry a capability badge", async
   expect(capableRow.getByRole("rowheader").textContent).toContain(t("runtimeWorktreeCapable"));
   expect(capableRow.getByText("pi 1.6.1")).toBeTruthy();
   expect(within(screen.getByRole("row", { name: /Old box/u })).queryByText(t("runtimeWorktreeCapable"))).toBeNull();
+});
+
+const deleteLabel = (name: string) => format(t("runtimeDeleteNamed"), { name });
+
+function mountDeletion(role: "owner" | "admin" | "member", respondDelete?: () => Response) {
+  let runtimes = [runtime, offline];
+  const agents = [
+    { ...activeAgent, runtime_id: offline.id },
+    { ...archivedAgent, runtime_id: offline.id },
+    { ...activeAgent, id: "elsewhere", name: "Other Bot", runtime_id: runtime.id },
+  ];
+  const mounted = mountSettings(<RuntimesPage />, (path, method) => {
+    if (path === "/api/agents") return Response.json({ agents });
+    if (method === "DELETE") {
+      const response = respondDelete?.();
+      if (response) return response;
+      runtimes = runtimes.filter(item => item.id !== offline.id);
+      return Response.json({ deleted_runtime_id: offline.id, unbound_agent_ids: [activeAgent.id, archivedAgent.id] });
+    }
+    return Response.json({ runtimes });
+  }, role);
+  return mounted;
+}
+
+test("admins delete an offline runtime after reviewing the agents bound to it", async () => {
+  const { writes, fetch } = mountDeletion("admin");
+  await screen.findByRole("row", { name: /Build station/u });
+  expect(screen.queryByRole("button", { name: deleteLabel("Laptop") })).toBeNull();
+  expect(screen.queryByText(t("runtimeActions"))).toBeNull();
+
+  fireEvent.click(screen.getByLabelText(t("runtimeShowOffline")));
+  expect(screen.getByText(t("runtimeActions"))).toBeTruthy();
+  expect(within(screen.getByRole("row", { name: /Build station/u })).queryByRole("button", { name: /删除/u })).toBeNull();
+  fireEvent.click(within(screen.getByRole("row", { name: /Laptop/u })).getByRole("button", { name: deleteLabel("Laptop") }));
+
+  const dialog = within(screen.getByRole("dialog", { name: t("runtimeConfirmDelete") }));
+  expect(dialog.getByText(format(t("runtimeDeleteWarning"), { name: "Laptop" }))).toBeTruthy();
+  const list = within(await dialog.findByRole("list", { name: t("runtimeDeleteAffectedAgents") }));
+  const [first, second, ...rest] = list.getAllByRole("listitem").map(item => within(item));
+  expect(rest).toEqual([]);
+  expect(first?.getByText(activeAgent.name)).toBeTruthy();
+  expect(first?.queryByText(t("agentArchived"))).toBeNull();
+  expect(second?.getByText(archivedAgent.name)).toBeTruthy();
+  expect(second?.getByText(t("agentArchived"))).toBeTruthy();
+  expect(dialog.queryByText("Other Bot")).toBeNull();
+  expect(dialog.getByText(t("runtimeDeleteRestartNote"))).toBeTruthy();
+  expect(fetch.mock.calls.some(([url]) => String(url).endsWith("/api/agents?include_archived=true"))).toBe(true);
+
+  fireEvent.click(dialog.getByRole("button", { name: t("runtimeConfirmDelete") }));
+  await vi.waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(writes).toEqual([{ path: `/api/runtimes/${offline.id}`, method: "DELETE", body: undefined }]);
+  await vi.waitFor(() => expect(screen.queryByRole("row", { name: /Laptop/u })).toBeNull());
+  expect(screen.getByRole("row", { name: /Build station/u })).toBeTruthy();
+});
+
+test("deleting a runtime with no bound agents says nothing is affected", async () => {
+  mountSettings(<RuntimesPage />, path => path === "/api/agents"
+    ? Response.json({ agents: [activeAgent] })
+    : Response.json({ runtimes: [runtime, offline] }));
+  fireEvent.click(await screen.findByLabelText(t("runtimeShowOffline")));
+  fireEvent.click(screen.getByRole("button", { name: deleteLabel("Laptop") }));
+  const dialog = within(screen.getByRole("dialog", { name: t("runtimeConfirmDelete") }));
+  expect(await dialog.findByText(t("runtimeDeleteNoAgents"))).toBeTruthy();
+  expect(dialog.queryByRole("list")).toBeNull();
+});
+
+test("members never see the delete action, even for offline runtimes", async () => {
+  mountDeletion("member");
+  fireEvent.click(await screen.findByLabelText(t("runtimeShowOffline")));
+  expect(screen.getByRole("row", { name: /Laptop/u })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: deleteLabel("Laptop") })).toBeNull();
+  expect(screen.queryByText(t("runtimeActions"))).toBeNull();
+});
+
+test.each([
+  ["runtime_online", "errorRuntimeOnline"],
+  ["runtime_in_use", "errorRuntimeInUse"],
+] as const)("a %s conflict keeps the dialog open with an explanation", async (code, message) => {
+  const { writes } = mountDeletion("owner", () => failure(code));
+  fireEvent.click(await screen.findByLabelText(t("runtimeShowOffline")));
+  fireEvent.click(screen.getByRole("button", { name: deleteLabel("Laptop") }));
+  const dialog = within(screen.getByRole("dialog", { name: t("runtimeConfirmDelete") }));
+  await dialog.findByRole("list", { name: t("runtimeDeleteAffectedAgents") });
+  fireEvent.click(dialog.getByRole("button", { name: t("runtimeConfirmDelete") }));
+  expect((await dialog.findByRole("alert")).textContent).toBe(t(message));
+  expect(writes).toHaveLength(1);
+  expect(screen.getByRole("row", { name: /Laptop/u })).toBeTruthy();
 });

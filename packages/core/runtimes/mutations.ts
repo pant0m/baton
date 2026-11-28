@@ -1,6 +1,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import type { ApiClient } from "../api/client";
-import { workKeys } from "../workspace/work-keys";
+import { invalidateWithFreshRead } from "../issues/cache";
+import { workKeys, workPrefixes } from "../workspace/work-keys";
 
 // A forced refresh is a mutation rather than a refetch with different options: TanStack keeps the options of
 // the last fetch, so a refresh queryFn could be replayed by later invalidations. Writing the result into the
@@ -13,6 +14,24 @@ export function useRefreshRuntimeModelsMutation(api: ApiClient, wsId: string) {
       const queryKey = workKeys.runtimeModels(wsId, runtimeId);
       await client.cancelQueries({ queryKey, exact: true });
       client.setQueryData(queryKey, data);
+    },
+  });
+}
+
+// Deleting a runtime unbinds its agents on the server, so both lists and any cached agent detail go stale.
+export function useDeleteRuntimeMutation(api: ApiClient, wsId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationKey: [...workKeys.runtimes(wsId), "delete"],
+    mutationFn: (runtimeId: string) => api.deleteRuntime(runtimeId, { workspaceId: wsId }),
+    onSuccess: async ({ deletedRuntimeId }) => {
+      client.removeQueries({ queryKey: workKeys.runtimeModels(wsId, deletedRuntimeId), exact: true });
+      client.removeQueries({ queryKey: workKeys.localSkills(wsId, deletedRuntimeId), exact: true });
+      await Promise.all([
+        invalidateWithFreshRead(client, { queryKey: workPrefixes.runtimes(wsId) }),
+        invalidateWithFreshRead(client, { queryKey: workPrefixes.agents(wsId) }),
+        invalidateWithFreshRead(client, { queryKey: workPrefixes.agent(wsId) }),
+      ]);
     },
   });
 }
