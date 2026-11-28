@@ -13,6 +13,7 @@ import { archivedAgent, click, me, setup, workspace } from "../test-support";
 import { RunDetailPage } from "./run-detail-page";
 import { RunStatusBadge, runStatusTones, RunStopButton, runTriggerLabel } from "./run-display";
 import { RunEventStream } from "./run-event-stream";
+import { assembleLog } from "./run-log";
 
 const time = "2026-11-27T00:00:00Z";
 const run = {
@@ -570,4 +571,20 @@ test.each([
   expect(within(card).queryByText(tCollab("runContextAcked"))).toBeNull();
   expect(within(card).queryByText(tCollab("runContextAwaitingAck"))).toBeNull();
   expect(within(card).queryByRole("time")).toBeNull();
+});
+
+test("assembleLog normalizes Claude Code and Codex text, thinking, and paired tool events", () => {
+  const steps = assembleLog([
+    { seq: 1, kind: "thinking", payload: { text: "Check git diff" }, createdAt: time },
+    { seq: 2, kind: "tool_start", payload: { id: "tu-1", name: "Bash", input: { command: "git status" } }, createdAt: time },
+    { seq: 3, kind: "tool_end", payload: { tool_use_id: "tu-1", is_error: false, output: "clean" }, createdAt: "2026-11-27T00:00:01Z" },
+    { seq: 4, kind: "tool_start", payload: { id: "cmd-1", name: "command_execution", input: { command: "go test" } }, createdAt: "2026-11-27T00:00:02Z" },
+    { seq: 5, kind: "tool_end", payload: { tool_use_id: "cmd-1", is_error: true, output: "FAIL" }, createdAt: "2026-11-27T00:00:03Z" },
+    { seq: 6, kind: "message", payload: { role: "assistant", text: "All reviewed." }, createdAt: "2026-11-27T00:00:04Z" },
+  ]);
+  expect(steps).toHaveLength(4);
+  expect(steps[0]).toMatchObject({ kind: "thinking", text: "Check git diff" });
+  expect(steps[1]).toMatchObject({ kind: "tool", name: "Bash", args: { command: "git status" }, result: "clean", isError: false });
+  expect(steps[2]).toMatchObject({ kind: "tool", name: "command_execution", args: { command: "go test" }, result: "FAIL", isError: true });
+  expect(steps[3]).toMatchObject({ kind: "text", text: "All reviewed." });
 });

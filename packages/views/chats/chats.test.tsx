@@ -1154,3 +1154,28 @@ test("a preselected agent missing from a stale agent list is not swapped for ano
   await act(async () => { await client.invalidateQueries(); });
   expect(await within(dialog).findByRole("radio", { name: /Fresh Bot/u })).toHaveProperty("checked", true);
 });
+
+test("reconstructChatStream normalizes Claude Code and Codex message, thinking, and paired tool events", () => {
+  const stream = reconstructChatStream([
+    { seq: 1, kind: "thinking", payload: { text: "Inspect repo" }, createdAt: time },
+    { seq: 2, kind: "tool_start", payload: { id: "tu-1", name: "Bash", input: { command: "ls" } }, createdAt: time },
+    { seq: 3, kind: "tool_end", payload: { tool_use_id: "tu-1", is_error: false, output: "README.md" }, createdAt: laterTime },
+    { seq: 4, kind: "message", payload: { role: "assistant", text: "Here is the summary." }, createdAt: laterTime },
+  ]);
+  expect(stream.thinking).toEqual(["Inspect repo"]);
+  expect(stream.text).toBe("Here is the summary.");
+  expect(stream.tools).toEqual([
+    {
+      id: "tu-1",
+      seq: 2,
+      name: "Bash",
+      args: { command: "ls" },
+      result: "README.md",
+      start: time,
+      end: laterTime,
+      isError: false,
+      truncated: false,
+    },
+  ]);
+  expect(stream.errors).toEqual([]);
+});

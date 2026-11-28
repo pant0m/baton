@@ -141,9 +141,21 @@ export function reconstructChatStream(events: readonly RunEvent[]): Reconstructe
       continue;
     }
 
+    if (event.kind === "message" && typeof payload?.text === "string" && payload.text.length > 0) {
+      completedTexts.push(payload.text);
+      trailingText = "";
+      continue;
+    }
+    if (event.kind === "thinking" && typeof payload?.text === "string" && payload.text.length > 0) {
+      completedThinkings.push(payload.text);
+      trailingThinking = "";
+      continue;
+    }
+
     if (event.kind === "tool_start" || event.kind === "tool_update" || event.kind === "tool_end") {
-      const callId = typeof payload?.toolCallId === "string" && payload.toolCallId
-        ? payload.toolCallId
+      const rawCallId = payload?.toolCallId ?? payload?.id ?? payload?.tool_use_id;
+      const callId = typeof rawCallId === "string" && rawCallId
+        ? rawCallId
         : `tool-${event.seq}`;
       let tool = toolMap.get(callId);
       if (!tool) {
@@ -152,24 +164,26 @@ export function reconstructChatStream(events: readonly RunEvent[]): Reconstructe
         tools.push(tool);
       }
       if (payload) {
-        if (typeof payload.toolName === "string" && (!tool.end || tool.name === undefined)) {
-          tool.name = payload.toolName;
+        const rawName = payload.toolName ?? payload.name;
+        if (typeof rawName === "string" && rawName && (!tool.end || tool.name === undefined)) {
+          tool.name = rawName;
         }
-        if (payload.args !== undefined && (!tool.end || tool.args === undefined)) {
-          tool.args = payload.args;
+        const rawArgs = payload.args !== undefined ? payload.args : payload.input;
+        if (rawArgs !== undefined && (!tool.end || tool.args === undefined)) {
+          tool.args = rawArgs;
         }
         if (event.kind === "tool_start") {
           tool.start ??= event.createdAt;
         }
         if (event.kind === "tool_end" && !tool.end) {
           tool.end = event.createdAt;
-          tool.result = payload.result;
-          tool.isError = payload.isError === true;
+          tool.result = payload.result !== undefined ? payload.result : payload.output;
+          tool.isError = payload.isError === true || payload.is_error === true;
           if (typeof payload.durationMs === "number" && payload.durationMs >= 0) {
             tool.durationMs = payload.durationMs;
           }
         }
-        const result = asObject(payload.result);
+        const result = asObject(tool.result);
         const details = asObject(result?.details);
         tool.truncated ||= payload.truncated === true
           || result?.truncated === true

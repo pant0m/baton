@@ -100,26 +100,44 @@ export function assembleLog(events: readonly RunEvent[]) {
       }
       if (final.length > 0 || typeof error === "string" || Array.isArray(content)) continue;
     }
+    if ((event.kind === "message" || event.kind === "thinking") && typeof payload?.text === "string" && payload.text.length > 0) {
+      if (!turn) {
+        turn = { kind: "assistant", blocks: [] };
+        entries.push(turn);
+      }
+      turn.blocks.push({
+        kind: event.kind === "thinking" ? "thinking" : "text",
+        text: payload.text,
+        seq: event.seq,
+        key: `block-${event.seq}`,
+        start: event.createdAt,
+        end: event.createdAt,
+      });
+      continue;
+    }
     if (event.kind === "status") turn = undefined;
-    const callId = payload?.toolCallId;
+    const rawCallId = payload?.toolCallId ?? payload?.id ?? payload?.tool_use_id;
+    const callId = typeof rawCallId === "string" && rawCallId ? rawCallId : undefined;
     if ((event.kind === "tool_start" || event.kind === "tool_update" || event.kind === "tool_end") &&
-        payload && typeof callId === "string" && callId) {
+        payload && callId) {
       let tool = tools.get(callId);
       if (!tool) {
         tool = { kind: "tool", seq: event.seq, observedAt: event.createdAt, isError: false, truncated: false };
         tools.set(callId, tool);
         entries.push(tool);
       }
-      if (typeof payload.toolName === "string" && (!tool.end || tool.name === undefined)) tool.name = payload.toolName;
-      if (payload.args !== undefined && (!tool.end || tool.args === undefined)) tool.args = payload.args;
+      const rawName = payload.toolName ?? payload.name;
+      if (typeof rawName === "string" && rawName && (!tool.end || tool.name === undefined)) tool.name = rawName;
+      const rawArgs = payload.args !== undefined ? payload.args : payload.input;
+      if (rawArgs !== undefined && (!tool.end || tool.args === undefined)) tool.args = rawArgs;
       if (event.kind === "tool_start") tool.start ??= event.createdAt;
       if (event.kind === "tool_end" && !tool.end) {
         tool.end = event.createdAt;
-        tool.result = payload.result;
-        tool.isError = payload.isError === true;
+        tool.result = payload.result !== undefined ? payload.result : payload.output;
+        tool.isError = payload.isError === true || payload.is_error === true;
         if (typeof payload.durationMs === "number" && payload.durationMs >= 0) tool.durationMs = payload.durationMs;
       }
-      const result = object(payload.result);
+      const result = object(tool.result);
       const details = object(result?.details);
       tool.truncated ||= payload.truncated === true || result?.truncated === true || details?.truncated === true ||
         object(payload.truncation)?.truncated === true || object(details?.truncation)?.truncated === true;

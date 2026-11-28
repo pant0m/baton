@@ -127,8 +127,8 @@ test("Claude Code and Codex agents show their CLI and complete issue runs with a
   });
 
   const cases = [
-    { kind: "claude", label: "Claude Code", version: "2.1.332", tokens: "200", cost: "$0.0021" },
-    { kind: "codex", label: "Codex", version: "0.171.0", tokens: "185", cost: t("runUnknown") },
+    { kind: "claude", label: "Claude Code", version: "2.1.332", toolName: "Bash", tokens: "200", cost: "$0.0021" },
+    { kind: "codex", label: "Codex", version: "0.171.0", toolName: "command_execution", tokens: "185", cost: t("runUnknown") },
   ] as const;
   const issues = [] as { kind: keyof typeof agents; identifier: string; id: string }[];
   await test.step("Assign one issue to each agent", async () => {
@@ -178,7 +178,7 @@ test("Claude Code and Codex agents show their CLI and complete issue runs with a
 
       const steps = page.getByRole("list", { name: tCollab("runSteps"), exact: true });
       const stepType = page.getByRole("combobox", { name: tCollab("runStepType"), exact: true });
-      await expect(steps.getByText(t("runTool"), { exact: true }).first()).toBeVisible();
+      await expect(steps.getByRole("button", { name: new RegExp(engine.toolName, "u") })).toHaveCount(1);
       await stepType.selectOption("tool");
       await expect(page.getByText(`Viewed ${issue.identifier}`)).toBeVisible();
       await stepType.selectOption("text");
