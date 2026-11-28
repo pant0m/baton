@@ -92,69 +92,6 @@ func (q *Queries) DeleteLabel(ctx context.Context, arg DeleteLabelParams) (int64
 	return result.RowsAffected(), nil
 }
 
-const getLabel = `-- name: GetLabel :one
-SELECT id, workspace_id, name, color, description, created_at, updated_at FROM labels WHERE workspace_id = $1 AND id = $2
-`
-
-type GetLabelParams struct {
-	WorkspaceID uuid.UUID `json:"workspace_id"`
-	ID          uuid.UUID `json:"id"`
-}
-
-func (q *Queries) GetLabel(ctx context.Context, arg GetLabelParams) (Label, error) {
-	row := q.db.QueryRow(ctx, getLabel, arg.WorkspaceID, arg.ID)
-	var i Label
-	err := row.Scan(
-		&i.ID,
-		&i.WorkspaceID,
-		&i.Name,
-		&i.Color,
-		&i.Description,
-		&i.CreatedAt,
-		&i.UpdatedAt,
-	)
-	return i, err
-}
-
-const getLabelsByIDs = `-- name: GetLabelsByIDs :many
-SELECT id, workspace_id, name, color, description, created_at, updated_at FROM labels
-WHERE workspace_id = $1 AND id = ANY($2::uuid[])
-ORDER BY lower(name), id
-`
-
-type GetLabelsByIDsParams struct {
-	WorkspaceID uuid.UUID   `json:"workspace_id"`
-	Ids         []uuid.UUID `json:"ids"`
-}
-
-func (q *Queries) GetLabelsByIDs(ctx context.Context, arg GetLabelsByIDsParams) ([]Label, error) {
-	rows, err := q.db.Query(ctx, getLabelsByIDs, arg.WorkspaceID, arg.Ids)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []Label{}
-	for rows.Next() {
-		var i Label
-		if err := rows.Scan(
-			&i.ID,
-			&i.WorkspaceID,
-			&i.Name,
-			&i.Color,
-			&i.Description,
-			&i.CreatedAt,
-			&i.UpdatedAt,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const insertIssueLabels = `-- name: InsertIssueLabels :exec
 INSERT INTO issue_labels (workspace_id, issue_id, label_id, created_at)
 SELECT $1, $2, label_id, $3

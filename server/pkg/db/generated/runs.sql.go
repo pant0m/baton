@@ -345,37 +345,6 @@ func (q *Queries) EnqueueRun(ctx context.Context, arg EnqueueRunParams) (Run, er
 	return i, err
 }
 
-const findActiveRunToken = `-- name: FindActiveRunToken :one
-SELECT t.id, t.workspace_id, t.run_id, t.agent_id, t.issue_id, t.token_hash, t.expires_at, t.revoked_at, t.created_at, t.chat_id, t.scope FROM run_tokens t JOIN runs r ON r.workspace_id = t.workspace_id AND r.id = t.run_id
-WHERE t.token_hash = $1 AND t.expires_at > $2::timestamptz AND t.revoked_at IS NULL
-    AND t.scope = 'issue' AND t.agent_id = r.agent_id AND t.issue_id = r.issue_id
-    AND r.status IN ('claimed', 'running')
-`
-
-type FindActiveRunTokenParams struct {
-	TokenHash string    `json:"token_hash"`
-	Now       time.Time `json:"now"`
-}
-
-func (q *Queries) FindActiveRunToken(ctx context.Context, arg FindActiveRunTokenParams) (RunToken, error) {
-	row := q.db.QueryRow(ctx, findActiveRunToken, arg.TokenHash, arg.Now)
-	var i RunToken
-	err := row.Scan(
-		&i.ID,
-		&i.WorkspaceID,
-		&i.RunID,
-		&i.AgentID,
-		&i.IssueID,
-		&i.TokenHash,
-		&i.ExpiresAt,
-		&i.RevokedAt,
-		&i.CreatedAt,
-		&i.ChatID,
-		&i.Scope,
-	)
-	return i, err
-}
-
 const findActiveRunTokenInternal = `-- name: FindActiveRunTokenInternal :one
 SELECT t.id, t.workspace_id, t.run_id, t.agent_id, t.issue_id, t.token_hash, t.expires_at, t.revoked_at, t.created_at, t.chat_id, t.scope FROM run_tokens t JOIN runs r ON r.workspace_id = t.workspace_id AND r.id = t.run_id
 WHERE t.token_hash = $1 AND t.expires_at > $2::timestamptz AND t.revoked_at IS NULL
@@ -1175,63 +1144,6 @@ func (q *Queries) ListUnfinishedIssueRunsByAgentIDs(ctx context.Context, arg Lis
 	return items, nil
 }
 
-const lockActiveIssueRunByAgent = `-- name: LockActiveIssueRunByAgent :one
-SELECT id, workspace_id, issue_id, agent_id, runtime_id, trigger_kind, triggered_by_type, triggered_by_id, status, attempt, retry_of_run_id, generation, failure_kind, failure_message, session_id, claimed_at, started_at, finished_at, last_heartbeat_at, created_at, updated_at, acked_seq, chat_id, chat_turn_seq, squad_id, is_guest, workflow_step, trigger_context, run_mode, steerable, branch_name, leftover_ref, context_receipt, first_delivery_at, delivery_tracking_enabled, directory_wait_blocker_id FROM runs
-WHERE workspace_id = $1 AND issue_id = $2 AND agent_id = $3
-    AND status IN ('claimed', 'running')
-FOR UPDATE
-`
-
-type LockActiveIssueRunByAgentParams struct {
-	WorkspaceID uuid.UUID   `json:"workspace_id"`
-	IssueID     pgtype.UUID `json:"issue_id"`
-	AgentID     uuid.UUID   `json:"agent_id"`
-}
-
-func (q *Queries) LockActiveIssueRunByAgent(ctx context.Context, arg LockActiveIssueRunByAgentParams) (Run, error) {
-	row := q.db.QueryRow(ctx, lockActiveIssueRunByAgent, arg.WorkspaceID, arg.IssueID, arg.AgentID)
-	var i Run
-	err := row.Scan(
-		&i.ID,
-		&i.WorkspaceID,
-		&i.IssueID,
-		&i.AgentID,
-		&i.RuntimeID,
-		&i.TriggerKind,
-		&i.TriggeredByType,
-		&i.TriggeredByID,
-		&i.Status,
-		&i.Attempt,
-		&i.RetryOfRunID,
-		&i.Generation,
-		&i.FailureKind,
-		&i.FailureMessage,
-		&i.SessionID,
-		&i.ClaimedAt,
-		&i.StartedAt,
-		&i.FinishedAt,
-		&i.LastHeartbeatAt,
-		&i.CreatedAt,
-		&i.UpdatedAt,
-		&i.AckedSeq,
-		&i.ChatID,
-		&i.ChatTurnSeq,
-		&i.SquadID,
-		&i.IsGuest,
-		&i.WorkflowStep,
-		&i.TriggerContext,
-		&i.RunMode,
-		&i.Steerable,
-		&i.BranchName,
-		&i.LeftoverRef,
-		&i.ContextReceipt,
-		&i.FirstDeliveryAt,
-		&i.DeliveryTrackingEnabled,
-		&i.DirectoryWaitBlockerID,
-	)
-	return i, err
-}
-
 const lockAgentForRun = `-- name: LockAgentForRun :one
 SELECT id, workspace_id, runtime_id, name, description, instructions, model, thinking_level, env_vars, custom_args, max_concurrency, archived_at, created_by, created_at, updated_at FROM agents WHERE workspace_id = $1 AND id = $2 FOR SHARE
 `
@@ -1445,75 +1357,6 @@ func (q *Queries) LockIssueRun(ctx context.Context, arg LockIssueRunParams) (Run
 		&i.DirectoryWaitBlockerID,
 	)
 	return i, err
-}
-
-const lockQueuedIssueRunByAgent = `-- name: LockQueuedIssueRunByAgent :many
-SELECT id, workspace_id, issue_id, agent_id, runtime_id, trigger_kind, triggered_by_type, triggered_by_id, status, attempt, retry_of_run_id, generation, failure_kind, failure_message, session_id, claimed_at, started_at, finished_at, last_heartbeat_at, created_at, updated_at, acked_seq, chat_id, chat_turn_seq, squad_id, is_guest, workflow_step, trigger_context, run_mode, steerable, branch_name, leftover_ref, context_receipt, first_delivery_at, delivery_tracking_enabled, directory_wait_blocker_id FROM runs
-WHERE workspace_id = $1 AND issue_id = $2 AND agent_id = $3 AND status = 'queued'
-ORDER BY id FOR UPDATE
-`
-
-type LockQueuedIssueRunByAgentParams struct {
-	WorkspaceID uuid.UUID   `json:"workspace_id"`
-	IssueID     pgtype.UUID `json:"issue_id"`
-	AgentID     uuid.UUID   `json:"agent_id"`
-}
-
-func (q *Queries) LockQueuedIssueRunByAgent(ctx context.Context, arg LockQueuedIssueRunByAgentParams) ([]Run, error) {
-	rows, err := q.db.Query(ctx, lockQueuedIssueRunByAgent, arg.WorkspaceID, arg.IssueID, arg.AgentID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []Run{}
-	for rows.Next() {
-		var i Run
-		if err := rows.Scan(
-			&i.ID,
-			&i.WorkspaceID,
-			&i.IssueID,
-			&i.AgentID,
-			&i.RuntimeID,
-			&i.TriggerKind,
-			&i.TriggeredByType,
-			&i.TriggeredByID,
-			&i.Status,
-			&i.Attempt,
-			&i.RetryOfRunID,
-			&i.Generation,
-			&i.FailureKind,
-			&i.FailureMessage,
-			&i.SessionID,
-			&i.ClaimedAt,
-			&i.StartedAt,
-			&i.FinishedAt,
-			&i.LastHeartbeatAt,
-			&i.CreatedAt,
-			&i.UpdatedAt,
-			&i.AckedSeq,
-			&i.ChatID,
-			&i.ChatTurnSeq,
-			&i.SquadID,
-			&i.IsGuest,
-			&i.WorkflowStep,
-			&i.TriggerContext,
-			&i.RunMode,
-			&i.Steerable,
-			&i.BranchName,
-			&i.LeftoverRef,
-			&i.ContextReceipt,
-			&i.FirstDeliveryAt,
-			&i.DeliveryTrackingEnabled,
-			&i.DirectoryWaitBlockerID,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
 }
 
 const lockQueuedRun = `-- name: LockQueuedRun :one

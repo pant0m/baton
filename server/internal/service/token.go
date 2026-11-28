@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"baton/server/internal/auth"
@@ -80,6 +81,9 @@ func (s *TokenService) Revoke(ctx context.Context, userID, tokenID uuid.UUID) er
 
 func (s *TokenService) GetUsable(ctx context.Context, hash string, now time.Time) (db.AccessToken, error) {
 	token, err := s.queries.GetUsableAccessTokenByHash(ctx, db.GetUsableAccessTokenByHashParams{TokenHash: hash, Now: now})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return db.AccessToken{}, ErrAccessTokenNotFound
+	}
 	if err != nil {
 		return db.AccessToken{}, fmt.Errorf("load usable access token: %w", err)
 	}

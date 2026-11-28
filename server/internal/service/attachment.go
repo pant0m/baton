@@ -247,6 +247,25 @@ func (s *AttachmentService) OnIssueDeleted(ctx context.Context, tx pgx.Tx, wsID,
 	})
 }
 
+// CommentHooks fills in attachment binding when base leaves it unset and runs
+// attachment cleanup after base's own delete hook.
+func (s *AttachmentService) CommentHooks(base CommentHooks) CommentHooks {
+	hooks := base
+	if hooks.BindAttachments == nil {
+		hooks.BindAttachments = s.BindCommentAttachments
+	}
+	previous := base.OnDeleted
+	hooks.OnDeleted = func(ctx context.Context, tx pgx.Tx, comment Comment) error {
+		if previous != nil {
+			if err := previous(ctx, tx, comment); err != nil {
+				return err
+			}
+		}
+		return s.OnCommentDeleted(ctx, tx, comment)
+	}
+	return hooks
+}
+
 func (s *AttachmentService) OnCommentDeleted(ctx context.Context, tx pgx.Tx, comment Comment) error {
 	return queueAttachmentFiles(ctx, s.queries.WithTx(tx), db.DeleteAttachmentsAndQueueFilesParams{
 		WorkspaceID: comment.WorkspaceID, CommentID: issueUUID(comment.ID), CreatedAt: s.now(),

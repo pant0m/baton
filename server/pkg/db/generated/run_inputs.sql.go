@@ -195,24 +195,6 @@ func (q *Queries) DeleteRunInputsByIssue(ctx context.Context, arg DeleteRunInput
 	return err
 }
 
-const deleteRunInputsByRun = `-- name: DeleteRunInputsByRun :exec
-WITH locked AS MATERIALIZED (
-    SELECT i.id FROM run_inputs i WHERE i.workspace_id = $1 AND i.run_id = $2
-    ORDER BY i.id FOR UPDATE
-)
-DELETE FROM run_inputs i WHERE i.workspace_id = $1 AND i.id IN (SELECT id FROM locked)
-`
-
-type DeleteRunInputsByRunParams struct {
-	WorkspaceID uuid.UUID `json:"workspace_id"`
-	RunID       uuid.UUID `json:"run_id"`
-}
-
-func (q *Queries) DeleteRunInputsByRun(ctx context.Context, arg DeleteRunInputsByRunParams) error {
-	_, err := q.db.Exec(ctx, deleteRunInputsByRun, arg.WorkspaceID, arg.RunID)
-	return err
-}
-
 const insertRunInput = `-- name: InsertRunInput :one
 INSERT INTO run_inputs (
     workspace_id, run_id, kind, source_comment_id, source_chat_message_id, source_run_id, root_id,

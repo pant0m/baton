@@ -10,7 +10,6 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"baton/server/internal/config"
@@ -26,7 +25,6 @@ type Deps struct {
 	Pool             *pgxpool.Pool
 	Realtime         *realtime.Hub
 	DaemonHub        *daemonws.Hub
-	Publisher        service.Publisher
 	Queries          *db.Queries
 	Config           config.Config
 	Now              func() time.Time
@@ -35,19 +33,17 @@ type Deps struct {
 	WorkflowUsage    service.WorkflowUsage
 	OnProjectDeleted []service.ProjectDeletedHook
 	// OnIssueDeleted handles runs after attachment cleanup and before pin cleanup.
-	OnIssueDeleted              []service.IssueDeletedHook
-	OnAgentArchived             []service.AgentArchivedHook
-	OnRuntimeGenerationReplaced service.RuntimeGenerationReplacedHook
-	OnRunQueued                 func(workspaceID, runtimeID uuid.UUID)
-	OnRunCancelled              func(workspaceID, runtimeID, runID uuid.UUID)
-	OnRunSteer                  func(workspaceID, runtimeID uuid.UUID, generation int64, runID, inputID uuid.UUID, text string)
-	CommentHooks                service.CommentHooks
-	Storage                     storage.Storage
-	JSONReadTimeout             time.Duration
-	UploadIdleTimeout           time.Duration
-	UploadMaxDuration           time.Duration
-	GitHubHTTPClient            *http.Client
-	GitHubAPIBase               string
+	OnIssueDeleted    []service.IssueDeletedHook
+	OnAgentArchived   []service.AgentArchivedHook
+	OnRunQueued       func(workspaceID, runtimeID uuid.UUID)
+	OnRunCancelled    func(workspaceID, runtimeID, runID uuid.UUID)
+	CommentHooks      service.CommentHooks
+	Storage           storage.Storage
+	JSONReadTimeout   time.Duration
+	UploadIdleTimeout time.Duration
+	UploadMaxDuration time.Duration
+	GitHubHTTPClient  *http.Client
+	GitHubAPIBase     string
 }
 
 type Handler struct {
@@ -89,19 +85,7 @@ func New(deps Deps) *Handler {
 	}
 	statuses := service.NewStatusService(deps.Pool, deps.Queries, deps.Now, deps.StatusUsage)
 	attachments := service.NewAttachmentService(deps.Pool, deps.Queries, deps.Storage, deps.Now, deps.Logger)
-	commentHooks := deps.CommentHooks
-	if commentHooks.BindAttachments == nil {
-		commentHooks.BindAttachments = attachments.BindCommentAttachments
-	}
-	previousCommentDelete := commentHooks.OnDeleted
-	commentHooks.OnDeleted = func(ctx context.Context, tx pgx.Tx, comment service.Comment) error {
-		if previousCommentDelete != nil {
-			if err := previousCommentDelete(ctx, tx, comment); err != nil {
-				return err
-			}
-		}
-		return attachments.OnCommentDeleted(ctx, tx, comment)
-	}
+	commentHooks := attachments.CommentHooks(deps.CommentHooks)
 	pins := service.NewPinService(deps.Pool, deps.Queries, deps.Now)
 	runs := service.NewRunService(deps.Pool, deps.Queries, deps.Now)
 	if deps.DaemonHub == nil {
@@ -121,9 +105,6 @@ func New(deps Deps) *Handler {
 	}
 	runs.OnRunSteer = func(wsID, runtimeID uuid.UUID, generation int64, runID, inputID uuid.UUID, text string) {
 		deps.DaemonHub.NotifySteerRunForGeneration(wsID, runtimeID, generation, runID, inputID, text)
-		if deps.OnRunSteer != nil {
-			deps.OnRunSteer(wsID, runtimeID, generation, runID, inputID, text)
-		}
 	}
 	issueHooks := &service.IssueDeleteHooks{
 		Attachments: attachments.OnIssueDeleted,
@@ -160,18 +141,12 @@ func New(deps Deps) *Handler {
 	if deps.Realtime == nil {
 		h.deps.Realtime = realtime.NewHub()
 	}
-	publisher := deps.Publisher
-	if publisher == nil {
-		publisher = realtimePublisher{hub: h.deps.Realtime, logger: deps.Logger}
-	}
+	publisher := realtimePublisher{hub: h.deps.Realtime, logger: deps.Logger}
 	h.daemonRPC = service.NewDaemonRPCService(deps.Queries, deps.DaemonHub, h.skills, deps.Now)
 	h.runSweeper = service.NewRunSweeper(runs, h.runtimes, deps.Logger, 0, 0)
-	h.runtimes.OnGenerationReplaced = func(ctx context.Context, wsID, runtimeID uuid.UUID, generation int64) {
+	h.runtimes.OnGenerationReplaced = func(_ context.Context, wsID, runtimeID uuid.UUID, generation int64) {
 		h.DaemonHub.DisconnectSuperseded(runtimeID, generation)
 		h.runSweeper.OnGenerationReplaced(wsID, runtimeID, generation)
-		if deps.OnRuntimeGenerationReplaced != nil {
-			deps.OnRuntimeGenerationReplaced(ctx, wsID, runtimeID, generation)
-		}
 	}
 	h.agents.OnAgentArchived = slices.Clone(deps.OnAgentArchived)
 	h.agents.Runs = runs

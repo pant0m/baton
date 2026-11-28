@@ -10,8 +10,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-
 	"baton/server/internal/auth"
 	"baton/server/internal/config"
 	"baton/server/internal/httpresponse"
@@ -137,7 +135,7 @@ func (deps Deps) requirePrincipal(allowRun bool) func(http.Handler) http.Handler
 				return
 			}
 			user, err := deps.Account.GetUserByID(r.Context(), id)
-			if errors.Is(err, pgx.ErrNoRows) {
+			if errors.Is(err, service.ErrUserNotFound) {
 				httpresponse.Error(w, http.StatusUnauthorized, "unauthorized", "unauthorized", "")
 				return
 			}
@@ -230,7 +228,7 @@ func (deps Deps) requireToken(w http.ResponseWriter, r *http.Request, next http.
 }
 
 func (deps Deps) tokenAuthError(w http.ResponseWriter, err error) {
-	if errors.Is(err, pgx.ErrNoRows) {
+	if errors.Is(err, service.ErrAccessTokenNotFound) || errors.Is(err, service.ErrUserNotFound) {
 		httpresponse.Error(w, http.StatusUnauthorized, "unauthorized", "unauthorized", "")
 		return
 	}

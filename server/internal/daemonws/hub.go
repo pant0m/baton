@@ -108,10 +108,6 @@ func (h *Hub) DisconnectSuperseded(runtimeID uuid.UUID, generation int64) {
 	h.DisconnectRuntime(runtimeID, generation-1)
 }
 
-func (h *Hub) DisconnectByUser(userID uuid.UUID) {
-	h.disconnect(func(c *Connection) bool { return c.target.OwnerUserID == userID })
-}
-
 func (h *Hub) DisconnectToken(userID, tokenID uuid.UUID) {
 	h.disconnect(func(c *Connection) bool { return c.target.OwnerUserID == userID && c.tokenID == tokenID })
 }

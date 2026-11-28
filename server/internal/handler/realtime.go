@@ -12,7 +12,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/gorilla/websocket"
-	"github.com/jackc/pgx/v5"
 
 	"baton/server/internal/config"
 	"baton/server/internal/middleware"
@@ -64,7 +63,7 @@ func (h *Handler) upgradeRealtime(w http.ResponseWriter, r *http.Request) {
 	// After reservation, DisconnectUser can find the connection.
 	if token, bearer := middleware.AccessTokenFrom(r.Context()); bearer {
 		if _, err := h.tokens.GetUsable(r.Context(), token.TokenHash, h.deps.Now()); err != nil {
-			if errors.Is(err, pgx.ErrNoRows) {
+			if errors.Is(err, service.ErrAccessTokenNotFound) {
 				writeError(w, http.StatusUnauthorized, "unauthorized", "unauthorized")
 			} else {
 				h.internalError(w, "recheck realtime access token", err)

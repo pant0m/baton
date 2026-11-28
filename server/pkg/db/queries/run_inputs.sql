@@ -73,13 +73,6 @@ UPDATE run_inputs SET status = 'fallback_queued', fallback_run_id = @fallback_ru
 WHERE workspace_id = @workspace_id AND run_id = @run_id AND id = @id AND status IN ('failed', 'uncertain')
 RETURNING *;
 
--- name: DeleteRunInputsByRun :exec
-WITH locked AS MATERIALIZED (
-    SELECT i.id FROM run_inputs i WHERE i.workspace_id = @workspace_id AND i.run_id = @run_id
-    ORDER BY i.id FOR UPDATE
-)
-DELETE FROM run_inputs i WHERE i.workspace_id = @workspace_id AND i.id IN (SELECT id FROM locked);
-
 -- name: DeleteRunInputsByIssue :exec
 WITH locked AS MATERIALIZED (
     SELECT i.id FROM run_inputs i JOIN runs r ON r.workspace_id = i.workspace_id AND r.id = i.run_id

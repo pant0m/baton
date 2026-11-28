@@ -28,6 +28,7 @@ const (
 var (
 	ErrInvalidCode      = errors.New("invalid or expired code")
 	ErrSignupNotAllowed = errors.New("signup not allowed")
+	ErrUserNotFound     = errors.New("user not found")
 )
 
 type ErrValidation struct {
@@ -217,6 +218,9 @@ func (s *AccountService) UpdateName(ctx context.Context, userID uuid.UUID, name 
 
 func (s *AccountService) GetUserByID(ctx context.Context, id uuid.UUID) (db.User, error) {
 	user, err := s.queries.GetUserByID(ctx, id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return db.User{}, ErrUserNotFound
+	}
 	if err != nil {
 		return db.User{}, fmt.Errorf("get user by ID: %w", err)
 	}

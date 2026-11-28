@@ -23,7 +23,9 @@ const defaultAdminURL = "postgres://baton:baton@127.0.0.1:5433/postgres?sslmode=
 const adminTimeout = 30 * time.Second
 
 // NewDB returns a pool on a freshly created database with every migration
-// applied. The database is dropped when the test finishes.
+// applied. The database is dropped when the test finishes. Every pool from
+// NewDB and NewEmptyDB fails the test when a transaction takes row locks out
+// of the order AGENTS.md defines.
 func NewDB(t *testing.T) *pgxpool.Pool {
 	t.Helper()
 	pool := NewEmptyDB(t)
@@ -54,10 +56,14 @@ func NewEmptyDB(t *testing.T) *pgxpool.Pool {
 		t.Fatalf("parse BATON_TEST_DATABASE_URL: %v", err)
 	}
 	cfg.ConnConfig.Database = name
+	locks := newLockOrderTracer()
+	cfg.ConnConfig.Tracer = locks
 	pool, err := pgxpool.NewWithConfig(t.Context(), cfg)
 	if err != nil {
 		t.Fatalf("open test database %s: %v", name, err)
 	}
+	// Runs after pool.Close below, once no statement can still be in flight.
+	t.Cleanup(func() { locks.report(t) })
 	// Registered after the drop, so it runs first and the drop finds no
 	// connections of ours left.
 	t.Cleanup(pool.Close)

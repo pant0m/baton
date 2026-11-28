@@ -348,8 +348,7 @@ func TestMoveAndWorkflowSwitchSerializeAtStepEntry(t *testing.T) {
 	for _, switchFirst := range []bool{false, true} {
 		t.Run(map[bool]string{false: "move first", true: "switch first"}[switchFirst], func(t *testing.T) {
 			f := newRunFixture(t)
-			ctx, cancel := context.WithTimeout(service.WithMemberActor(t.Context(), f.owner), 5*time.Second)
-			defer cancel()
+			setup := service.WithMemberActor(t.Context(), f.owner)
 			replacement := createSquadAgent(t, f.agents, f.ws, f.owner, "New workflow handler")
 			createWorkflow := func(name string, agent uuid.UUID) service.Workflow {
 				input := workflowInput(name, "in_progress")
@@ -362,17 +361,21 @@ func TestMoveAndWorkflowSwitchSerializeAtStepEntry(t *testing.T) {
 			}
 			old, newWF := createWorkflow("Original", f.agent), createWorkflow("Replacement", replacement.ID)
 			projects := service.NewProjectService(f.pool, f.q, statusClock, nil)
-			project, err := projects.Create(ctx, f.ws, f.owner, service.ProjectInput{Name: new("Project")})
+			project, err := projects.Create(setup, f.ws, f.owner, service.ProjectInput{Name: new("Project")})
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := f.SwitchProjectWorkflow(ctx, f.ws, project.ID, "owner", &old.ID, nil); err != nil {
+			if _, err := f.SwitchProjectWorkflow(setup, f.ws, project.ID, "owner", &old.ID, nil); err != nil {
 				t.Fatal(err)
 			}
-			issue, err := f.issues.Create(ctx, f.ws, f.actor, service.IssueInput{Title: new("Card"), ProjectID: &pgtype.UUID{Bytes: project.ID, Valid: true}})
+			issue, err := f.issues.Create(setup, f.ws, f.actor, service.IssueInput{Title: new("Card"), ProjectID: &pgtype.UUID{Bytes: project.ID, Valid: true}})
 			if err != nil {
 				t.Fatal(err)
 			}
+			// Only the serialization below is timed, so fixture setup under
+			// parallel database load cannot eat into the lock waits.
+			ctx, cancel := context.WithTimeout(setup, 10*time.Second)
+			defer cancel()
 			tx, err := f.pool.Begin(ctx)
 			if err != nil {
 				t.Fatal(err)

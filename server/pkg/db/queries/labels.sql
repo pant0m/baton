@@ -4,14 +4,6 @@ WHERE workspace_id = @workspace_id
 ORDER BY lower(name), id
 LIMIT @page_size;
 
--- name: GetLabel :one
-SELECT * FROM labels WHERE workspace_id = @workspace_id AND id = @id;
-
--- name: GetLabelsByIDs :many
-SELECT * FROM labels
-WHERE workspace_id = @workspace_id AND id = ANY(@ids::uuid[])
-ORDER BY lower(name), id;
-
 -- name: LockLabelsForShare :many
 SELECT id FROM labels
 WHERE workspace_id = @workspace_id AND id = ANY(@ids::uuid[])

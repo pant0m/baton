@@ -145,12 +145,6 @@ INSERT INTO run_tokens (
 -- name: RevokeRunTokens :exec
 UPDATE run_tokens SET revoked_at = $3 WHERE workspace_id = $1 AND run_id = $2 AND revoked_at IS NULL;
 
--- name: FindActiveRunToken :one
-SELECT t.* FROM run_tokens t JOIN runs r ON r.workspace_id = t.workspace_id AND r.id = t.run_id
-WHERE t.token_hash = $1 AND t.expires_at > sqlc.arg(now)::timestamptz AND t.revoked_at IS NULL
-    AND t.scope = 'issue' AND t.agent_id = r.agent_id AND t.issue_id = r.issue_id
-    AND r.status IN ('claimed', 'running');
-
 -- name: FindActiveRunTokenInternal :one
 SELECT t.* FROM run_tokens t JOIN runs r ON r.workspace_id = t.workspace_id AND r.id = t.run_id
 WHERE t.token_hash = @token_hash AND t.expires_at > sqlc.arg(now)::timestamptz AND t.revoked_at IS NULL
@@ -242,17 +236,6 @@ SELECT id, generation FROM runs
 WHERE workspace_id = $1 AND runtime_id = $2 AND generation < $3
   AND status IN ('claimed', 'running')
 ORDER BY id;
-
--- name: LockQueuedIssueRunByAgent :many
-SELECT * FROM runs
-WHERE workspace_id = @workspace_id AND issue_id = @issue_id AND agent_id = @agent_id AND status = 'queued'
-ORDER BY id FOR UPDATE;
-
--- name: LockActiveIssueRunByAgent :one
-SELECT * FROM runs
-WHERE workspace_id = @workspace_id AND issue_id = @issue_id AND agent_id = @agent_id
-    AND status IN ('claimed', 'running')
-FOR UPDATE;
 
 -- name: LockRunsByID :many
 SELECT * FROM runs WHERE workspace_id = @workspace_id AND id = ANY(@ids::uuid[])
