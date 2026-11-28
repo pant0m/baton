@@ -2,6 +2,7 @@ import { paths } from "@baton/core";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, test } from "vitest";
 import { t } from "../i18n";
+import { tChats } from "../i18n/zh-chats";
 import { issue, mountIssues } from "../issues/issue-test-support";
 import { activeAgent, archivedAgent, click, fill, workspace } from "../test-support";
 import { AppShell } from "./app-shell";
@@ -197,4 +198,14 @@ test("the palette action and the sidebar quick-create button both open the creat
   expect(screen.queryByRole("button", { name: t("issueNew") })).toBeNull();
   click(t("cancel"));
   expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+test("the quick-chat action only appears inside the app shell and matches chat keywords", async () => {
+  mountShell({ respond: url => (url.pathname === "/api/chats" ? Response.json({ chats: [], next_cursor: null }) : undefined) });
+  const dialog = await openWithShortcut();
+  search("quick chat");
+  expect(optionNames(dialog)).toEqual([t("commandOpenQuickChat")]);
+  fireEvent.click(within(dialog).getByRole("option", { name: t("commandOpenQuickChat") }));
+  expect(screen.queryByRole("dialog", { name: t("commandPaletteLabel") })).toBeNull();
+  expect(screen.getByRole("region", { name: tChats("quickChatTitle") })).toBeTruthy();
 });

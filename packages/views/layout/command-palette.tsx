@@ -77,6 +77,7 @@ const themeEntries: readonly { value: ThemePreference; label: string; keywords: 
   { value: "system", label: t("commandSwitchSystem"), keywords: `${themeKeywords} system auto 系统 自动`, icon: MonitorIcon },
 ];
 const createKeywords = "new create issue task 新建 任务";
+const quickChatKeywords = "chat quick chat 对话 快捷对话";
 
 /** Every whitespace-separated term must appear somewhere in the haystack. */
 function matches(terms: readonly string[], ...haystack: readonly string[]): boolean {
@@ -93,7 +94,12 @@ function useDebounced(value: string, delay: number): string {
   return debounced;
 }
 
-export function CommandPalette({ onClose, onCreateIssue }: { onClose: () => void; onCreateIssue: () => void }) {
+export function CommandPalette({ onClose, onCreateIssue, onOpenQuickChat }: {
+  onClose: () => void;
+  onCreateIssue: () => void;
+  /** Present only inside the app shell, which owns the quick-chat drawer. */
+  onOpenQuickChat?: () => void;
+}) {
   const api = useApi();
   const workspace = useWorkspace();
   const { push } = useNavigation();
@@ -135,6 +141,15 @@ export function CommandPalette({ onClose, onCreateIssue }: { onClose: () => void
   const commands: Command[] = [];
   if (matches(terms, t("issueNew"), createKeywords)) {
     commands.push({ id: "create-issue", group: "actions", label: t("issueNew"), icon: PlusIcon, run: onCreateIssue });
+  }
+  if (onOpenQuickChat && matches(terms, t("commandOpenQuickChat"), quickChatKeywords)) {
+    commands.push({
+      id: "open-quick-chat", group: "actions", label: t("commandOpenQuickChat"), icon: SpeechIcon,
+      run: () => {
+        onClose();
+        onOpenQuickChat();
+      },
+    });
   }
   for (const entry of themeEntries) {
     if (!matches(terms, entry.label, entry.keywords)) continue;

@@ -9,6 +9,7 @@ import { tCollab } from "../i18n/zh-collab";
 import { issue, project } from "../issues/issue-test-support";
 import { failure, library, mountSettings, step, workflow } from "../settings/settings-test-support";
 import { click, fill, workspace } from "../test-support";
+import { AppShell } from "../layout/app-shell";
 import { AgentDetailPage } from "./agent-detail-page";
 import { AgentsPage } from "./agents-page";
 
@@ -383,6 +384,30 @@ test("starts a private chat with the detail agent and waits for the server befor
     } }, { status: 201 }));
   });
   await waitFor(() => expect(navigation.push).toHaveBeenCalledWith("/acme-inc/chats/new-chat"));
+});
+
+test("the quick-chat button sits beside the private chat dialog and opens the drawer with the detail agent suggested", async () => {
+  const standalone = mountAgents(<AgentDetailPage id={agent.id} />);
+  await screen.findByRole("heading", { name: agent.name });
+  expect(screen.queryByRole("button", { name: format(tChats("quickChatWithNamedAgent"), { name: agent.name }) })).toBeNull();
+  standalone.unmount();
+
+  mountAgents(<AppShell><AgentDetailPage id={agent.id} /></AppShell>, path => {
+    if (path === "/api/pins") return Response.json({ pins: [] });
+    if (path === "/api/chats") return Response.json({ chats: [], next_cursor: null });
+    if (path === agentsPath) return Response.json({ agents: [{ ...agent, id: "agent-other", name: "First agent" }, agent, archived] });
+  });
+  await screen.findByRole("heading", { name: agent.name });
+  expect(screen.getByRole("button", { name: t("agentStartChat") })).toBeTruthy();
+  const quick = screen.getByRole("button", { name: format(tChats("quickChatWithNamedAgent"), { name: agent.name }) });
+  expect(quick.textContent).toBe(tChats("quickChatWithAgent"));
+  fireEvent.click(quick);
+  const drawer = screen.getByRole("region", { name: tChats("quickChatTitle") });
+  const starts = await within(drawer).findAllByRole("button", { name: /^与 .+ 开始对话$/u });
+  expect(starts.map(button => button.getAttribute("aria-label"))).toEqual([
+    format(tChats("chatLaunchpadStartWith"), { name: agent.name }),
+    format(tChats("chatLaunchpadStartWith"), { name: "First agent" }),
+  ]);
 });
 
 test("opens issue creation with the detail agent and loads project, workflow and status choices", async () => {

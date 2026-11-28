@@ -1,7 +1,9 @@
 import { paths, type Agent, type Member, type Runtime, type Squad, type SquadMember } from "@baton/core";
-import { Avatar, Badge, LeadBadgeIcon, StatusDot } from "@baton/ui";
+import { Avatar, Badge, Button, LeadBadgeIcon, SpeechIcon, StatusDot } from "@baton/ui";
 import { agentName } from "../agents/actor-options";
-import { t } from "../i18n";
+import { useQuickChat } from "../chats/quick-chat-context";
+import { format, t } from "../i18n";
+import { tChats } from "../i18n/zh-chats";
 import { tSquads } from "../i18n/zh-squads";
 import { memberName } from "../issues/issue-display";
 import { NavigationLink } from "../platform/navigation";
@@ -116,6 +118,8 @@ function MemberCard({ item, isLeader, slug, agents, members, runtimes, membersTr
   membersTruncated?: boolean;
 }) {
   const info = resolveMemberInfo(item, agents, members, runtimes, membersTruncated);
+  const quickChat = useQuickChat();
+  const chatAgent = quickChat && info.agent && !info.archived ? info.agent : undefined;
   const dotTone = info.archived ? "warning" : info.runtimeOnline === true ? "online" : info.runtimeOnline === false ? "offline" : undefined;
 
   return (
@@ -149,6 +153,15 @@ function MemberCard({ item, isLeader, slug, agents, members, runtimes, membersTr
           {item.role || tSquads("squadRoleUnset")}
         </p>
       </div>
+      {quickChat && chatAgent && (
+        <Button variant="ghost" size="sm" className="-mt-0.5 -mr-1 border border-divider bg-surface"
+          aria-label={format(tChats("quickChatWithNamedAgent"), { name: info.name })}
+          title={format(tChats("quickChatWithNamedAgent"), { name: info.name })}
+          onClick={() => quickChat.openDrawer({ agentId: chatAgent.id })}>
+          <SpeechIcon />
+          {tChats("quickChatRosterShort")}
+        </Button>
+      )}
     </div>
   );
 }

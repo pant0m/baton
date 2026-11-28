@@ -330,6 +330,7 @@ export const zh = {
   commandSwitchLight: "切换浅色外观",
   commandSwitchDark: "切换深色外观",
   commandSwitchSystem: "外观跟随系统",
+  commandOpenQuickChat: "打开快捷对话",
   commandOpenIssue: "打开任务",
   commandActiveTheme: "当前",
   tokens: "API 令牌",

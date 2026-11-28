@@ -2,7 +2,7 @@
 
 import { matchesSection } from "@baton/core";
 import { buttonClassName } from "@baton/ui";
-import { createContext, useContext, type ReactNode, type Ref } from "react";
+import { createContext, useContext, type MouseEventHandler, type ReactNode, type Ref } from "react";
 
 export interface NavigationAdapter {
   push(path: string): void;
@@ -35,9 +35,11 @@ const linkAppearance = {
   button: buttonClassName(),
 };
 
-export function NavigationLink({ href, children, title, variant = "inline", match = "exact", matchPaths, className = "", ref }: {
+export function NavigationLink({ href, children, title, variant = "inline", match = "exact", matchPaths, className = "", ref, onClick }: {
   href: string; children: ReactNode; title?: string; className?: string; ref?: Ref<HTMLAnchorElement>;
   variant?: keyof typeof linkAppearance; match?: "exact" | "section"; matchPaths?: readonly string[];
+  /** Runs before navigation; call `preventDefault()` to keep the link from navigating. */
+  onClick?: MouseEventHandler<HTMLAnchorElement>;
 }) {
   const { pathname, push } = useNavigation();
   const candidates = matchPaths ?? [href];
@@ -46,6 +48,7 @@ export function NavigationLink({ href, children, title, variant = "inline", matc
     <a ref={ref} href={href} title={title} aria-current={active ? "page" : undefined}
       className={`${linkAppearance[variant]} ${className}`}
       onClick={(event) => {
+        onClick?.(event);
         if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
         event.preventDefault();
         push(href);

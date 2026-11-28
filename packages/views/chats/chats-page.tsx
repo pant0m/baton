@@ -9,8 +9,9 @@ import { IssueTime } from "../issues/issue-display";
 import { useWorkspace } from "../layout/workspace-guard";
 import { useApi } from "../platform/api-context";
 import { NavigationLink, useNavigation } from "../platform/navigation";
-import { RuntimeStatus } from "../runtimes/runtime-display";
+import { RuntimeCLIBadge, RuntimeStatus } from "../runtimes/runtime-display";
 import { LoadFeedback } from "../settings/settings-controls";
+import { ChatAgentStartCards, orderStartableAgents } from "./chat-agent-start";
 import { describeChatExecutor } from "./chat-composer";
 import { NewChatDialog, useChatExecutorData } from "./new-chat-dialog";
 
@@ -107,6 +108,7 @@ function ChatList({ selected }: { selected: boolean }) {
               const current = pathname === href;
               const agent = agents?.find(item => item.id === chat.agentId);
               const displayAgentName = agentName(chat.agentId, agents);
+              const runtime = agent?.runtimeId ? runtimes?.find(item => item.id === agent.runtimeId) : undefined;
               const executor = describeChatExecutor(agent, runtimes, members, executorContext);
               const dotTone = executor.runtimeOnline === true ? "online" : executor.runtimeOnline === false ? "offline" : undefined;
               return (
@@ -131,6 +133,7 @@ function ChatList({ selected }: { selected: boolean }) {
                     </div>
                     <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-caption text-muted">
                       <span className="truncate">{displayAgentName}</span>
+                      {runtime && <RuntimeCLIBadge cliKind={runtime.cliKind} />}
                       {executor.runtimeOnline !== null && <RuntimeStatus online={executor.runtimeOnline} />}
                       <span className="ml-auto inline-flex shrink-0 items-center gap-1 text-[12px]">
                         <span className="sr-only">{tChats("chatUpdatedAt")}</span>
@@ -180,16 +183,52 @@ export function ChatsWorkbench({ children }: { children: ReactNode }) {
   );
 }
 
-/** The chat list route's main pane: nothing is selected yet. */
+/**
+ * The chat list route's main pane: nothing is selected yet. With active agents it doubles as a launchpad that
+ * starts a chat in one click; otherwise it stays a calm empty state.
+ */
 export function ChatsPage() {
+  const workspace = useWorkspace();
+  const { push } = useNavigation();
+  const { agents, runtimes, members, executorContext } = useChatExecutorData();
+  const startable = orderStartableAgents(agents);
+
+  if (startable.length === 0) {
+    return (
+      <div className="grid flex-1 place-items-center p-6">
+        <EmptyState
+          icon={<SpeechIcon />}
+          title={tChats("chatsTitle")}
+          description={tChats("chatSelectPrompt")}
+          className="w-full max-w-md"
+        />
+      </div>
+    );
+  }
+
   return (
-    <div className="grid flex-1 place-items-center p-6">
-      <EmptyState
-        icon={<SpeechIcon />}
-        title={tChats("chatsTitle")}
-        description={tChats("chatSelectPrompt")}
-        className="w-full max-w-md"
-      />
+    <div className="min-h-0 flex-1 overflow-y-auto">
+      <section className="mx-auto grid w-full max-w-3xl content-start gap-5 px-4 py-8 md:px-6 md:py-12">
+        <div className="grid justify-items-start gap-3">
+          <span aria-hidden="true" className="flex size-10 items-center justify-center rounded-panel border border-divider bg-surface text-muted shadow-(--shadow-card)">
+            <SpeechIcon />
+          </span>
+          <div className="grid gap-1">
+            <h2 className="text-title font-semibold tracking-tight">{tChats("chatsTitle")}</h2>
+            <p className="max-w-prose text-muted">{tChats("chatSelectPrompt")}</p>
+          </div>
+        </div>
+        <div className="grid gap-2.5">
+          <p className="text-caption font-medium text-muted">{tChats("chatLaunchpadAgentsLabel")}</p>
+          <ChatAgentStartCards
+            agents={startable}
+            runtimes={runtimes}
+            members={members}
+            executorContext={executorContext}
+            onCreated={chat => push(paths.chatDetail(workspace.slug, chat.id))}
+          />
+        </div>
+      </section>
     </div>
   );
 }

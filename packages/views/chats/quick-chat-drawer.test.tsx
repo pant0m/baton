@@ -1,0 +1,237 @@
+import { createApiClient, paths } from "@baton/core";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, expect, test, vi } from "vitest";
+import { format, t } from "../i18n";
+import { tChats } from "../i18n/zh-chats";
+import { AppShell } from "../layout/app-shell";
+import { AuthGuard } from "../layout/auth-guard";
+import { WorkspaceGuard } from "../layout/workspace-guard";
+import { failure } from "../settings/settings-test-support";
+import { activeAgent, me, setup, workspace } from "../test-support";
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+const time = "2026-11-27T01:00:00Z";
+const runtime = {
+  id: "rt-mac", workspace_id: workspace.id, owner_user_id: "bob", machine_id: "machine-mac", machine_name: "Mac mini",
+  cli_kind: "claude", cli_version: "2.1.0", max_concurrency: 2, boot_id: "boot-1", generation: 1,
+  last_heartbeat_at: time, created_at: time, updated_at: time, online: true,
+};
+const coder = { ...activeAgent, id: "agent-coder", name: "Coder Bot", runtime_id: runtime.id };
+const writer = { ...activeAgent, id: "agent-writer", name: "Writer Bot", runtime_id: runtime.id };
+const members = [
+  { user_id: "alice", name: "Alice", email: "alice@example.test", role: "owner" },
+  { user_id: "bob", name: "Bob", email: "bob@example.test", role: "admin" },
+];
+
+function wireChat(overrides: Record<string, unknown> = {}) {
+  return {
+    id: "chat-1", workspace_id: workspace.id, owner_user_id: "alice", agent_id: coder.id, title: "Release notes",
+    next_turn_seq: 1, pending_draft_recovery: null, archived_at: null, created_at: time, updated_at: time, ...overrides,
+  };
+}
+
+function wireMessage(overrides: Record<string, unknown> = {}) {
+  return {
+    id: "msg-1", workspace_id: workspace.id, chat_id: "chat-1", turn_seq: 1, role: "user", author_type: "member",
+    author_id: "alice", body: "hello", run_id: "run-1", steered_run_id: null, status: "committed",
+    created_at: time, updated_at: time, ...overrides,
+  };
+}
+
+function wireRun(overrides: Record<string, unknown> = {}) {
+  return {
+    id: "run-1", workspace_id: workspace.id, scope: "chat", issue_id: null, chat_id: "chat-1", squad_id: null,
+    agent_id: coder.id, runtime_id: runtime.id, trigger_kind: "chat", triggered_by_type: "member", triggered_by_id: "alice",
+    status: "running", attempt: 1, retry_of_run_id: null, failure_kind: "", failure_message: "", steerable: true,
+    run_mode: "rpc", claimed_at: time, started_at: time, finished_at: null, last_heartbeat_at: time,
+    created_at: time, updated_at: time, ...overrides,
+  };
+}
+
+type Detail = { chat: ReturnType<typeof wireChat>; messages: unknown[]; active_run: unknown; queued_runs: unknown[] };
+
+function mountShell(pathname: string, options: {
+  chats?: ReturnType<typeof wireChat>[];
+  details?: Record<string, Detail>;
+  events?: unknown[];
+  respond?: (path: string, method: string, body: unknown) => Response | undefined;
+} = {}) {
+  const writes: { path: string; method: string; body: unknown }[] = [];
+  const fetch = vi.fn<typeof globalThis.fetch>(async (url, init) => {
+    const { pathname: path } = new URL(String(url));
+    const method = init?.method ?? "GET";
+    const body: unknown = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
+    if (method !== "GET") writes.push({ path, method, body });
+    const custom = options.respond?.(path, method, body);
+    if (custom) return custom;
+    if (path === "/api/pins") return Response.json({ pins: [] });
+    if (path === "/api/agents") return Response.json({ agents: [coder, writer] });
+    if (path === "/api/runtimes") return Response.json({ runtimes: [runtime] });
+    if (path === "/api/members") return Response.json({ members });
+    if (path === "/api/chats" && method === "GET") return Response.json({ chats: options.chats ?? [], next_cursor: null });
+    if (path.endsWith("/events")) {
+      const events = (options.events ?? []).map((event, index) => ({ ...(event as object), seq: index + 1 }));
+      return Response.json({ events, has_more: false, next_after_seq: events.length });
+    }
+    const detail = options.details?.[path.replace("/api/chats/", "")];
+    if (detail && method === "GET") return Response.json({ ...detail, pending_draft_recovery: null });
+    return failure("unexpected", 500);
+  });
+  const api = createApiClient({ baseUrl: "https://baton.test", fetch, getWorkspaceId: () => workspace.id });
+  return {
+    writes,
+    fetch,
+    ...setup(
+      <AuthGuard><WorkspaceGuard slug={workspace.slug}><AppShell>content</AppShell></WorkspaceGuard></AuthGuard>,
+      { api, cachedMe: me, navigation: { pathname } },
+    ),
+  };
+}
+
+const launcher = () => screen.queryByRole("button", { name: tChats("quickChatLauncher") });
+const drawer = () => screen.queryByRole("region", { name: tChats("quickChatTitle") });
+
+test("the floating launcher, ⌘J and Ctrl+J toggle the drawer, Escape closes it, and /chats keeps them out of the way", async () => {
+  const { fetch, unmount } = mountShell(paths.issues(workspace.slug));
+  await screen.findByText("content");
+  const button = launcher()!;
+  expect(button.getAttribute("aria-keyshortcuts")).toBe("Meta+J Control+J");
+  // Nothing about chats loads until the drawer opens.
+  expect(fetch.mock.calls.some(([url]) => String(url).includes("/api/chats"))).toBe(false);
+
+  fireEvent.click(button);
+  const panel = drawer()!;
+  expect(document.activeElement).toBe(panel);
+  expect(launcher()).toBeNull();
+  expect(await within(panel).findByText(tChats("quickChatPickerHeading"))).toBeTruthy();
+  fireEvent.keyDown(panel, { key: "Escape" });
+  expect(drawer()).toBeNull();
+  expect(document.activeElement).toBe(launcher());
+
+  fireEvent.keyDown(window, { key: "j", metaKey: true, shiftKey: true });
+  fireEvent.keyDown(window, { key: "j" });
+  expect(drawer()).toBeNull();
+  fireEvent.keyDown(window, { key: "j", metaKey: true });
+  expect(drawer()).toBeTruthy();
+  fireEvent.keyDown(window, { key: "J", ctrlKey: true });
+  expect(drawer()).toBeNull();
+  fireEvent.keyDown(window, { key: "j", ctrlKey: true });
+  fireEvent.click(within(drawer()!).getByRole("button", { name: tChats("quickChatClose") }));
+  expect(drawer()).toBeNull();
+  unmount();
+
+  for (const pathname of [paths.chats(workspace.slug), paths.chatDetail(workspace.slug, "chat-1")]) {
+    const mounted = mountShell(pathname);
+    await screen.findByText("content");
+    expect(launcher()).toBeNull();
+    fireEvent.keyDown(window, { key: "j", metaKey: true });
+    expect(drawer()).toBeNull();
+    mounted.unmount();
+  }
+});
+
+test("starting a chat inside the drawer streams the reply in place without leaving the page", async () => {
+  const created = wireChat({ id: "chat-new", title: "Ship it" });
+  let detail: Detail = { chat: created, messages: [], active_run: null, queued_runs: [] };
+  const events = [{
+    kind: "message",
+    payload: { type: "message_update", assistantMessageEvent: { type: "text_delta", delta: "Streaming in the drawer", contentIndex: 0 } },
+    created_at: time,
+  }];
+  const { writes, navigation, client } = mountShell(paths.issues(workspace.slug), {
+    events,
+    details: { get "chat-new"() { return detail; } },
+    respond: (path, method, body) => {
+      if (path === "/api/chats" && method === "POST") return Response.json({ chat: created }, { status: 201 });
+      if (path === "/api/chats/chat-new/messages" && method === "POST") {
+        const message = wireMessage({ id: "m-user", chat_id: "chat-new", body: (body as { body: string }).body, run_id: "run-1" });
+        detail = { ...detail, messages: [message], active_run: wireRun({ chat_id: "chat-new" }) };
+        return Response.json({ message, run: wireRun({ chat_id: "chat-new" }), run_input: null }, { status: 201 });
+      }
+    },
+  });
+  await screen.findByText("content");
+  fireEvent.keyDown(window, { key: "j", metaKey: true });
+  const panel = drawer()!;
+  const start = await within(panel).findByRole("button", { name: format(tChats("chatLaunchpadStartWith"), { name: "Coder Bot" }) });
+  const card = start.closest("li")!;
+  expect(within(card).getByText("claude")).toBeTruthy();
+  expect(await within(card).findByText(format(tChats("chatExecutorBadge"), { machine: "Mac mini", owner: "Bob" }))).toBeTruthy();
+
+  fireEvent.change(within(panel).getByLabelText(tChats("chatCreateTitleLabel")), { target: { value: "Ship it" } });
+  fireEvent.click(start);
+  expect(await within(panel).findByRole("heading", { name: "Ship it" })).toBeTruthy();
+  expect(writes).toEqual([{ path: "/api/chats", method: "POST", body: { agent_id: coder.id, title: "Ship it" } }]);
+  expect(within(panel).getByText(format(tChats("chatExecutorBadge"), { machine: "Mac mini", owner: "Bob" }))).toBeTruthy();
+
+  const composer = within(panel).getByLabelText(tChats("chatComposerLabel"));
+  fireEvent.change(composer, { target: { value: "Draft the changelog" } });
+  fireEvent.click(within(panel).getByRole("button", { name: tChats("chatSend") }));
+  expect(await within(panel).findByText("Streaming in the drawer")).toBeTruthy();
+  expect(within(panel).getByText("Draft the changelog")).toBeTruthy();
+  expect(within(panel).getByRole("button", { name: tChats("chatStop") })).toBeTruthy();
+
+  detail = {
+    ...detail,
+    active_run: null,
+    messages: [
+      ...detail.messages,
+      wireMessage({ id: "m-agent", chat_id: "chat-new", turn_seq: 2, role: "assistant", author_type: "agent", author_id: coder.id, body: "Changelog drafted" }),
+    ],
+  };
+  await act(async () => { await client.invalidateQueries(); });
+  expect(await within(panel).findByText("Changelog drafted")).toBeTruthy();
+  expect(within(panel).queryByRole("button", { name: tChats("chatStop") })).toBeNull();
+  expect(navigation.push).not.toHaveBeenCalled();
+});
+
+test("the drawer switches between recent chats and hands off to the full chat page", async () => {
+  const first = wireChat();
+  const second = wireChat({ id: "chat-2", title: "Weekly sync", agent_id: writer.id });
+  const { navigation } = mountShell(paths.projects(workspace.slug), {
+    chats: [first, second],
+    details: {
+      "chat-1": { chat: first, messages: [wireMessage({ body: "First transcript" })], active_run: null, queued_runs: [] },
+      "chat-2": { chat: second, messages: [wireMessage({ id: "m-2", chat_id: "chat-2", body: "Second transcript" })], active_run: null, queued_runs: [] },
+    },
+  });
+  await screen.findByText("content");
+  fireEvent.click(launcher()!);
+  const panel = drawer()!;
+  const switcher = await within(panel).findByRole("combobox", { name: tChats("quickChatSwitchLabel") });
+  await within(switcher).findByRole("option", { name: "Weekly sync" });
+  fireEvent.change(switcher, { target: { value: "chat-1" } });
+  expect(await within(panel).findByText("First transcript")).toBeTruthy();
+  fireEvent.change(switcher, { target: { value: "chat-2" } });
+  expect(await within(panel).findByText("Second transcript")).toBeTruthy();
+  expect(within(panel).queryByText("First transcript")).toBeNull();
+
+  fireEvent.click(within(panel).getByRole("button", { name: tChats("quickChatNew") }));
+  expect(await within(panel).findByText(tChats("quickChatPickerHeading"))).toBeTruthy();
+  fireEvent.change(switcher, { target: { value: "chat-2" } });
+  const full = await within(panel).findByRole("link", { name: tChats("quickChatOpenFull") });
+  expect(full.getAttribute("href")).toBe(paths.chatDetail(workspace.slug, "chat-2"));
+  fireEvent.click(full);
+  expect(navigation.push).toHaveBeenCalledWith(paths.chatDetail(workspace.slug, "chat-2"));
+  await waitFor(() => expect(drawer()).toBeNull());
+});
+
+test("the command palette opens the quick-chat drawer", async () => {
+  mountShell(paths.issues(workspace.slug), {
+    respond: path => {
+      if (["/api/projects", "/api/skills", "/api/squads", "/api/statuses"].includes(path)) {
+        return Response.json({ projects: [], skills: [], squads: [], statuses: [] });
+      }
+    },
+  });
+  await screen.findByText("content");
+  fireEvent.keyDown(window, { key: "k", metaKey: true });
+  const palette = screen.getByRole("dialog", { name: t("commandPaletteLabel") });
+  fireEvent.change(within(palette).getByRole("combobox", { name: t("quickSearch") }), { target: { value: "快捷" } });
+  fireEvent.click(within(palette).getByRole("option", { name: t("commandOpenQuickChat") }));
+  expect(screen.queryByRole("dialog", { name: t("commandPaletteLabel") })).toBeNull();
+  expect(drawer()).toBeTruthy();
+});

@@ -209,6 +209,7 @@ export function chatErrorMessage(error: unknown): string {
 
 export function ChatComposer({
   draftScope,
+  compact = false,
   chatArchived,
   agentArchived,
   executorBlocked = false,
@@ -224,6 +225,8 @@ export function ChatComposer({
   onRestoreChat,
 }: {
   draftScope: ChatDraftScope;
+  /** Tighter spacing for narrow surfaces such as the quick-chat drawer. */
+  compact?: boolean;
   chatArchived: boolean;
   agentArchived: boolean;
   executorBlocked?: boolean;
@@ -298,7 +301,9 @@ export function ChatComposer({
   }
 
   return (
-    <section className="mx-auto grid w-full max-w-3xl min-w-0 gap-3 px-4 py-3 md:px-6">
+    <section className={compact
+      ? "grid w-full min-w-0 gap-2.5 px-3 py-2.5"
+      : "mx-auto grid w-full max-w-3xl min-w-0 gap-3 px-4 py-3 md:px-6"}>
       {chatArchived && (
         <Callout tone="warning" role="status">
           <div className="flex flex-wrap items-center justify-between gap-3">

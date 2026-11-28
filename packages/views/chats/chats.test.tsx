@@ -249,8 +249,10 @@ test("ChatsPage lists private chats, toggles archived filter, and creates a chat
 
   expect(await screen.findByRole("link", { name: "排查构建失败" })).toBeTruthy();
   expect(screen.getByText(tChats("chatSelectPrompt"))).toBeTruthy();
-  expect(screen.getByText("Coder Bot")).toBeTruthy();
-  expect(screen.getByText(t("runtimeOnline"))).toBeTruthy();
+  const list = screen.getByRole("region", { name: tChats("chatListLabel") });
+  expect(within(list).getByText("Coder Bot")).toBeTruthy();
+  expect(within(list).getByText(t("runtimeOnline"))).toBeTruthy();
+  expect(within(list).getByText("pi")).toBeTruthy();
   expect(screen.queryByText(tChats("chatArchivedBadge"))).toBeNull();
 
   fireEvent.click(screen.getByLabelText(tChats("chatShowArchived")));
@@ -259,6 +261,7 @@ test("ChatsPage lists private chats, toggles archived filter, and creates a chat
   click(tChats("chatNew"));
   const dialog = await screen.findByRole("dialog");
   expect(within(dialog).getByText("Coder Bot")).toBeTruthy();
+  expect(within(dialog).getByText("pi")).toBeTruthy();
   expect(within(dialog).queryByText("Old Bot")).toBeNull();
   const expectedDisclosure = format(tChats("chatPrivacyNotice"), { machine: "Mac mini", owner: "Bob" });
   expect(within(dialog).getByText(expectedDisclosure)).toBeTruthy();
@@ -337,6 +340,7 @@ test("ChatDetailPage renders ordered transcript, status badges, executor disclos
   expect(screen.getByText(format(tChats("chatExecutorBadge"), { machine: "Mac mini", owner: "Bob" }))).toBeTruthy();
   expect(screen.queryByText(format(tChats("chatPrivacyNotice"), { machine: "Mac mini", owner: "Bob" }))).toBeNull();
   expect(screen.getByText(tChats("chatModelDefault"))).toBeTruthy();
+  expect(screen.getByText("pi 1.6.1")).toBeTruthy();
   expect(screen.getByText(tChats("chatMessageCancelled"))).toBeTruthy();
   expect(screen.getByText(tChats("chatMessageFailed"))).toBeTruthy();
   expect(screen.getByText(format(tChats("chatQueuedCount"), { count: 1 }))).toBeTruthy();
@@ -1048,6 +1052,45 @@ const emptyDetail = {
   queued_runs: [],
   pending_draft_recovery: null,
 };
+
+test("the chats launchpad starts a chat with an active agent in one click and names its executor", async () => {
+  const { writes, navigation } = mountSettings(<ChatsWorkbench><ChatsPage /></ChatsWorkbench>, (path, method) => {
+    if (path === "/api/chats" && method === "GET") return Response.json({ chats: [], next_cursor: null });
+    if (path === "/api/chats" && method === "POST") {
+      return Response.json({ chat: wireChat({ id: "chat-launch", title: "" }) }, { status: 201 });
+    }
+    if (path === "/api/agents") return Response.json({ agents: [{ ...boundAgent, model: "auto/flash" }, retiredBoundAgent] });
+    if (path === "/api/runtimes") return Response.json({ runtimes: [runtimeMac] });
+    if (path === "/api/members") return Response.json({ members: memberList });
+    return failure("unexpected", 500);
+  });
+
+  const start = await screen.findByRole("button", { name: format(tChats("chatLaunchpadStartWith"), { name: "Coder Bot" }) });
+  expect(screen.getByRole("heading", { name: tChats("chatsTitle"), level: 2 })).toBeTruthy();
+  expect(screen.getByText(tChats("chatSelectPrompt"))).toBeTruthy();
+  expect(screen.queryByRole("button", { name: format(tChats("chatLaunchpadStartWith"), { name: "Old Bot" }) })).toBeNull();
+  const card = start.closest("li")!;
+  expect(within(card).getByText(format(tChats("chatModelBadge"), { model: "auto/flash" }))).toBeTruthy();
+  expect(within(card).getByText("pi")).toBeTruthy();
+  expect(await within(card).findByText(format(tChats("chatExecutorBadge"), { machine: "Mac mini", owner: "Bob" }))).toBeTruthy();
+
+  fireEvent.click(start);
+  await waitFor(() => expect(navigation.push).toHaveBeenCalledWith(paths.chatDetail(workspace.slug, "chat-launch")));
+  expect(writes).toEqual([{ path: "/api/chats", method: "POST", body: { agent_id: boundAgent.id } }]);
+});
+
+test("the chats pane stays a calm empty state without active agents", async () => {
+  mountSettings(<ChatsWorkbench><ChatsPage /></ChatsWorkbench>, path => {
+    if (path === "/api/chats") return Response.json({ chats: [], next_cursor: null });
+    if (path === "/api/agents") return Response.json({ agents: [retiredBoundAgent] });
+    if (path === "/api/runtimes") return Response.json({ runtimes: [runtimeMac] });
+    if (path === "/api/members") return Response.json({ members: memberList });
+    return failure("unexpected", 500);
+  });
+  expect(await screen.findByText(tChats("chatsEmpty"))).toBeTruthy();
+  expect(screen.getByText(tChats("chatSelectPrompt"))).toBeTruthy();
+  expect(screen.queryByText(tChats("chatLaunchpadAgentsLabel"))).toBeNull();
+});
 
 test("the workbench shows the list beside the selected chat and keeps a single pane on narrow screens", async () => {
   const selected = mountChatRoute(

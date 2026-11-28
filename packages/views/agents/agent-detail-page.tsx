@@ -4,12 +4,14 @@ import {
   agentQueryOptions, membersQueryOptions, paths, useArchiveAgentMutation, useRestoreAgentMutation,
   type Agent, type Runtime,
 } from "@baton/core";
-import { Avatar, Badge, Button, ConfirmDialog, StatusDot } from "@baton/ui";
+import { Avatar, Badge, Button, ConfirmDialog, SpeechIcon, StatusDot } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
 import { NewChatDialog } from "../chats/new-chat-dialog";
+import { useQuickChat } from "../chats/quick-chat-context";
 import { errorMessage } from "../error-message";
 import { format, t } from "../i18n";
+import { tChats } from "../i18n/zh-chats";
 import { tCollab } from "../i18n/zh-collab";
 import { useWorkspace } from "../layout/workspace-guard";
 import { AgentMCPPanel } from "../mcp/agent-mcp-panel";
@@ -49,6 +51,7 @@ function AgentDetail({ agent, runtimes }: { agent: Agent; runtimes?: readonly Ru
   const runtime = runtimes?.find(item => item.id === agent.runtimeId);
   const canManage = canManageAgents(workspace.role);
   const canUseActions = canManage && !agent.archivedAt;
+  const quickChat = useQuickChat();
   const archive = useArchiveAgentMutation(api, workspace.id);
   const restore = useRestoreAgentMutation(api, workspace.id);
   const [dialog, setDialog] = useState<"edit" | "archive" | "restore" | "chat" | "assign">();
@@ -84,6 +87,13 @@ function AgentDetail({ agent, runtimes }: { agent: Agent; runtimes?: readonly Ru
         {agent.description && <p className="max-w-prose text-[13.5px] whitespace-pre-wrap text-muted wrap-anywhere">{agent.description}</p>}
         {canUseActions && <div className="flex flex-wrap gap-2">
           <Button onClick={() => setDialog("chat")}>{t("agentStartChat")}</Button>
+          {quickChat && (
+            <Button variant="secondary" aria-label={format(tChats("quickChatWithNamedAgent"), { name: agent.name })}
+              onClick={() => quickChat.openDrawer({ agentId: agent.id })}>
+              <SpeechIcon />
+              {tChats("quickChatWithAgent")}
+            </Button>
+          )}
           <Button variant="secondary" onClick={() => setDialog("assign")}>{t("agentAssignIssue")}</Button>
         </div>}
       </header>

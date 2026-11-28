@@ -7,8 +7,11 @@ import {
   SearchIcon, SettingsGearIcon, SpeechIcon, TeamIcon, TerminalIcon,
 } from "@baton/ui";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type MouseEventHandler, type ReactNode } from "react";
+import { QuickChatProvider, useQuickChat, type QuickChatValue } from "../chats/quick-chat-context";
+import { QuickChatDrawer } from "../chats/quick-chat-drawer";
 import { errorMessage } from "../error-message";
 import { t } from "../i18n";
+import { tChats } from "../i18n/zh-chats";
 import { tSquads } from "../i18n/zh-squads";
 import { NavigationLink, useNavigation } from "../platform/navigation";
 import { useRealtimeDisconnected } from "../platform/realtime";
@@ -140,9 +143,46 @@ function ShellNav({ id, collapsed, onClick, onOpenSearch, onOpenCreate }: {
   );
 }
 
+function QuickChatLauncher({ quickChat, restoreFocus }: { quickChat: QuickChatValue; restoreFocus: boolean }) {
+  const launcher = useRef<HTMLButtonElement>(null);
+  // Closing the drawer removes whatever was focused inside it; hand focus back unless it already moved on.
+  useLayoutEffect(() => {
+    if (restoreFocus && (!document.activeElement || document.activeElement === document.body)) {
+      launcher.current?.focus({ preventScroll: true });
+    }
+  }, [restoreFocus]);
+  return (
+    <button ref={launcher} type="button" aria-haspopup="dialog" aria-keyshortcuts="Meta+J Control+J"
+      onClick={() => quickChat.openDrawer()}
+      className="fixed right-5 bottom-5 z-40 inline-flex h-10 cursor-pointer items-center gap-2 rounded-full border border-divider bg-surface px-3.5
+        text-[13px] font-medium text-ink shadow-(--shadow-popover) transition-colors hover:border-border-strong hover:bg-surface-subtle
+        focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-action max-sm:right-4 max-sm:bottom-4">
+      <span className="text-info-ink"><SpeechIcon /></span>
+      <span>{tChats("quickChatLauncher")}</span>
+      <kbd aria-hidden="true" className="rounded border border-divider bg-surface-subtle px-1 py-0.5 font-mono text-[10px] leading-none text-muted max-sm:hidden">⌘J</kbd>
+    </button>
+  );
+}
+
 export function AppShell({ children }: { children: ReactNode }) {
+  return (
+    <QuickChatProvider>
+      <AppShellFrame>{children}</AppShellFrame>
+    </QuickChatProvider>
+  );
+}
+
+function AppShellFrame({ children }: { children: ReactNode }) {
   const workspace = useWorkspace();
-  const { pathname } = useNavigation();
+  const { pathname, push } = useNavigation();
+  const quickChat = useQuickChat();
+  const quickChatOpen = quickChat?.open ?? false;
+  const [lastQuickChatOpen, setLastQuickChatOpen] = useState(quickChatOpen);
+  const [restoreLauncherFocus, setRestoreLauncherFocus] = useState(false);
+  if (quickChatOpen !== lastQuickChatOpen) {
+    setLastQuickChatOpen(quickChatOpen);
+    setRestoreLauncherFocus(!quickChatOpen);
+  }
   const { collapsed, toggle } = useSidebar();
   const disconnected = useRealtimeDisconnected();
   const menuButton = useRef<HTMLButtonElement>(null);
@@ -192,6 +232,24 @@ export function AppShell({ children }: { children: ReactNode }) {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
 
+  const onChatsRoute = matchesSection(pathname, paths.chats(workspace.slug));
+  const toggleQuickChat = quickChat?.toggleDrawer;
+  useEffect(() => {
+    // The full chat workbench already is the conversation surface, so the shortcut stays out of its way there.
+    if (!toggleQuickChat || onChatsRoute) return;
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.isComposing || event.altKey || event.shiftKey || !(event.metaKey || event.ctrlKey)) return;
+      if (event.key.toLowerCase() !== "j") return;
+      event.preventDefault();
+      restoreMenuFocus.current = false;
+      setDrawerOpen(false);
+      setPaletteOpen(false);
+      toggleQuickChat?.();
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [toggleQuickChat, onChatsRoute]);
+
   function openPalette() {
     restoreMenuFocus.current = false;
     setDrawerOpen(false);
@@ -205,8 +263,14 @@ export function AppShell({ children }: { children: ReactNode }) {
     setCreateOpen(true);
   }
 
+  function openQuickChat() {
+    setPaletteOpen(false);
+    if (onChatsRoute) push(paths.chats(workspace.slug));
+    else quickChat?.openDrawer();
+  }
+
   // Chat panes manage their own scrolling, so the page itself must not scroll.
-  const fullHeight = matchesSection(pathname, paths.chats(workspace.slug));
+  const fullHeight = onChatsRoute;
   const toggleLabel = t(collapsed ? "expandSidebar" : "collapseSidebar");
   const closeDrawer = () => setDrawerOpen(false);
   const closeOnNavigation: MouseEventHandler<HTMLElement> = event => {
@@ -242,9 +306,10 @@ export function AppShell({ children }: { children: ReactNode }) {
           </div>
         )}
       </aside>
+      {/* Scrolling pages keep extra bottom room so their last row can clear the floating quick-chat launcher. */}
       <main className={`relative min-w-0 ${fullHeight
         ? "flex min-h-0 flex-1 flex-col overflow-hidden md:h-dvh"
-        : "px-5 py-5 md:px-8 md:py-6"}`}>
+        : "px-5 pt-5 pb-20 md:px-8 md:pt-6"}`}>
         <div aria-live="polite" className="pointer-events-none absolute inset-x-5 top-0 z-30 md:inset-x-8">
           {disconnected && <p className="rounded-control bg-warning-surface px-3 py-2 text-caption text-warning-ink">
             {t("realtimeDisconnected")}
@@ -252,7 +317,13 @@ export function AppShell({ children }: { children: ReactNode }) {
         </div>
         {children}
       </main>
-      {paletteOpen && <CommandPalette onClose={() => setPaletteOpen(false)} onCreateIssue={openCreate} />}
+      {quickChat && !onChatsRoute && (quickChat.open
+        ? <QuickChatDrawer quickChat={quickChat} />
+        : <QuickChatLauncher quickChat={quickChat} restoreFocus={restoreLauncherFocus} />)}
+      {paletteOpen && (
+        <CommandPalette onClose={() => setPaletteOpen(false)} onCreateIssue={openCreate}
+          onOpenQuickChat={quickChat ? openQuickChat : undefined} />
+      )}
       {createOpen && <GlobalCreateIssue onClose={() => setCreateOpen(false)} />}
     </div>
   );

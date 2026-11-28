@@ -1,0 +1,98 @@
+"use client";
+
+import { useCreateChat, type Agent, type Chat, type Member, type Runtime } from "@baton/core";
+import { Avatar, Badge, Button, Callout, StatusDot } from "@baton/ui";
+import { format } from "../i18n";
+import { tChats } from "../i18n/zh-chats";
+import { useWorkspace } from "../layout/workspace-guard";
+import { useApi } from "../platform/api-context";
+import { RuntimeCLIBadge } from "../runtimes/runtime-display";
+import { chatErrorMessage, describeChatExecutor, type ChatExecutorContext } from "./chat-composer";
+
+/** Active agents first in the given order, with an optional highlighted agent moved to the front. */
+export function orderStartableAgents(agents: readonly Agent[] | undefined, highlightedAgentId?: string): Agent[] {
+  const active = (agents ?? []).filter(agent => agent.archivedAt === null);
+  if (!highlightedAgentId) return active;
+  const highlighted = active.find(agent => agent.id === highlightedAgentId);
+  return highlighted ? [highlighted, ...active.filter(agent => agent !== highlighted)] : active;
+}
+
+/**
+ * One-click chat starters: each card names the agent, its CLI engine and model, and the machine and owner
+ * that will receive the plaintext, so the trust boundary is visible before anything is sent.
+ */
+export function ChatAgentStartCards({
+  agents, runtimes, members, executorContext, highlightedAgentId, title, compact = false, onCreated,
+}: {
+  agents: readonly Agent[];
+  runtimes: readonly Runtime[] | undefined;
+  members: readonly Member[] | undefined;
+  executorContext: ChatExecutorContext;
+  highlightedAgentId?: string;
+  title?: string;
+  compact?: boolean;
+  onCreated: (chat: Chat) => void;
+}) {
+  const api = useApi();
+  const workspace = useWorkspace();
+  const createChat = useCreateChat(api, workspace.id);
+  const pendingAgentId = createChat.isPending ? createChat.variables?.agent_id : undefined;
+
+  function start(agentId: string) {
+    const trimmedTitle = title?.trim();
+    createChat.mutate(
+      { agent_id: agentId, ...(trimmedTitle ? { title: trimmedTitle } : {}) },
+      { onSuccess: onCreated },
+    );
+  }
+
+  return (
+    <div className="grid gap-2.5">
+      <ul className={`grid gap-2 ${compact ? "" : "sm:grid-cols-2"}`}>
+        {agents.map(agent => {
+          const executor = describeChatExecutor(agent, runtimes, members, executorContext);
+          const runtime = agent.runtimeId ? runtimes?.find(item => item.id === agent.runtimeId) : undefined;
+          const highlighted = agent.id === highlightedAgentId;
+          const dotTone = executor.runtimeOnline === true ? "online" : executor.runtimeOnline === false ? "offline" : undefined;
+          return (
+            <li
+              key={agent.id}
+              className={`flex min-w-0 items-start gap-3 rounded-control border p-3 transition-colors ${
+                highlighted
+                  ? "border-action/50 bg-info-surface ring-1 ring-action/20"
+                  : "border-divider bg-surface hover:border-border-strong"
+              }`}
+            >
+              <Avatar name={agent.name} kind="agent" size="sm" className="mt-0.5"
+                badge={dotTone ? <StatusDot tone={dotTone} /> : undefined} />
+              <div className="grid min-w-0 flex-1 gap-1">
+                <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                  <span className="font-medium text-ink wrap-anywhere">{agent.name}</span>
+                  {highlighted && <Badge tone="info">{tChats("quickChatSuggested")}</Badge>}
+                  {runtime && <RuntimeCLIBadge cliKind={runtime.cliKind} />}
+                  <Badge tone="neutral">
+                    {agent.model ? format(tChats("chatModelBadge"), { model: agent.model }) : tChats("chatModelDefault")}
+                  </Badge>
+                </div>
+                <p className="text-caption text-muted wrap-anywhere">{executor.badgeText}</p>
+              </div>
+              <Button
+                variant={highlighted ? "primary" : "secondary"}
+                size="sm"
+                className="mt-0.5"
+                aria-label={format(tChats("chatLaunchpadStartWith"), { name: agent.name })}
+                title={executor.gateHint}
+                loading={pendingAgentId === agent.id}
+                disabled={!executor.canProceed || createChat.isPending}
+                onClick={() => start(agent.id)}
+              >
+                {tChats("chatLaunchpadStart")}
+              </Button>
+            </li>
+          );
+        })}
+      </ul>
+      {createChat.isError && <Callout tone="warning" role="alert">{chatErrorMessage(createChat.error)}</Callout>}
+    </div>
+  );
+}

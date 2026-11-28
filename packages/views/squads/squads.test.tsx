@@ -4,7 +4,8 @@ import {
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { expect, test, vi } from "vitest";
-import { t } from "../i18n";
+import { format, t } from "../i18n";
+import { tChats } from "../i18n/zh-chats";
 import { formatSquads, tSquads } from "../i18n/zh-squads";
 import { HandoffConfirm } from "../issues/handoff-confirm";
 import { assigneeActivityText } from "../issues/issue-display";
@@ -372,4 +373,26 @@ test("AppShell renders unified Workforce, Chats, and Settings navigation links",
   expect((await screen.findByRole("link", { name: t("navWorkforce") })).getAttribute("href")).toBe("/acme-inc/agents");
   expect(screen.getByRole("link", { name: tSquads("navChats") }).getAttribute("href")).toBe("/acme-inc/chats");
   expect(screen.getByRole("link", { name: t("settings") }).getAttribute("href")).toBe("/acme-inc/settings");
+});
+
+test("roster agents open the quick-chat drawer with that agent suggested, while people and standalone rosters get no button", async () => {
+  const standalone = mountSquads(<SquadDetailPage id={activeSquad.id} />);
+  await screen.findByRole("link", { name: secondActiveAgent.name });
+  expect(screen.queryByRole("button", { name: format(tChats("quickChatWithNamedAgent"), { name: secondActiveAgent.name }) })).toBeNull();
+  standalone.unmount();
+
+  mountSquads(<AppShell><SquadDetailPage id={activeSquad.id} /></AppShell>, path => {
+    if (path === "/api/chats") return Response.json({ chats: [], next_cursor: null });
+  });
+  const chat = await screen.findByRole("button", { name: format(tChats("quickChatWithNamedAgent"), { name: secondActiveAgent.name }) });
+  expect(chat.textContent).toBe(tChats("quickChatRosterShort"));
+  expect(screen.getByRole("button", { name: format(tChats("quickChatWithNamedAgent"), { name: activeAgent.name }) })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: format(tChats("quickChatWithNamedAgent"), { name: "Bob" }) })).toBeNull();
+
+  fireEvent.click(chat);
+  const drawer = screen.getByRole("region", { name: tChats("quickChatTitle") });
+  const starts = await within(drawer).findAllByRole("button", { name: /^与 .+ 开始对话$/u });
+  expect(starts[0]?.getAttribute("aria-label")).toBe(format(tChats("chatLaunchpadStartWith"), { name: secondActiveAgent.name }));
+  expect(within(starts[0]!.closest("li")!).getByText(tChats("quickChatSuggested"))).toBeTruthy();
+  expect(starts).toHaveLength(2);
 });

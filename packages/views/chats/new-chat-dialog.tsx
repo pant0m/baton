@@ -11,7 +11,7 @@ import { useAuth } from "../layout/auth-guard";
 import { useWorkspace } from "../layout/workspace-guard";
 import { useApi } from "../platform/api-context";
 import { useNavigation } from "../platform/navigation";
-import { RuntimeStatus, useRuntimes } from "../runtimes/runtime-display";
+import { RuntimeCLIBadge, RuntimeStatus, useRuntimes } from "../runtimes/runtime-display";
 import { chatErrorMessage, describeChatExecutor, type ChatExecutorContext } from "./chat-composer";
 
 /** Loads what the executor disclosure needs: agents, runtimes and members, plus their loading state. */
@@ -101,6 +101,7 @@ export function NewChatDialog({ initialAgentId, onClose }: { initialAgentId?: st
                 {activeAgents.map(agent => {
                   const executor = describeChatExecutor(agent, runtimes, members, executorContext);
                   const checked = agent.id === resolvedAgentId;
+                  const runtime = agent.runtimeId ? runtimes?.find(item => item.id === agent.runtimeId) : undefined;
                   return (
                     <label
                       key={agent.id}
@@ -123,6 +124,7 @@ export function NewChatDialog({ initialAgentId, onClose }: { initialAgentId?: st
                       <span className="grid min-w-0 flex-1 gap-0.5">
                         <span className="flex flex-wrap items-center gap-2">
                           <span className="font-medium text-ink wrap-anywhere">{agent.name}</span>
+                          {runtime && <RuntimeCLIBadge cliKind={runtime.cliKind} />}
                           {executor.runtimeOnline !== null && <RuntimeStatus online={executor.runtimeOnline} />}
                         </span>
                         {agent.description && (

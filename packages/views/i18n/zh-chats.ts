@@ -102,6 +102,22 @@ export const zhChats = {
   chatErrorNotSteerable: "当前回复暂不支持实时引导，请改用排队等待或稍后重试。",
   chatErrorStateChanged: "当前运行状态已变化，请确认后重新发送。",
   chatErrorClientOpConflict: "发送请求冲突，请重试。",
+  chatLaunchpadAgentsLabel: "或直接选择一位智能体开始",
+  chatLaunchpadStart: "开始",
+  chatLaunchpadStartWith: "与 {name} 开始对话",
+  quickChatTitle: "快捷对话",
+  quickChatLauncher: "快捷对话",
+  quickChatClose: "关闭快捷对话",
+  quickChatNew: "新对话",
+  quickChatOpenFull: "打开完整页",
+  quickChatSwitchLabel: "切换对话",
+  quickChatSwitchPlaceholder: "选择最近的对话…",
+  quickChatPickerHeading: "选择一位智能体开始对话",
+  quickChatPickerIntro: "对话仅自己可见，可随时打开完整页继续。",
+  quickChatSuggested: "推荐",
+  quickChatWithAgent: "快捷对话",
+  quickChatWithNamedAgent: "与 {name} 快捷对话",
+  quickChatRosterShort: "对话",
 } as const;
 
 export function tChats(key: keyof typeof zhChats): string {
