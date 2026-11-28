@@ -101,7 +101,7 @@ export function AgentsPage() {
                         </div>
                       </div>
                     </th>
-                    <td className="px-4 py-2.5"><AgentRuntime runtimeId={agent.runtimeId} runtimes={runtimes} /></td>
+                    <td className="px-4 py-2.5"><AgentRuntime runtimeId={agent.runtimeId} runtimes={runtimes} cli="kind" /></td>
                     <td className="px-4 py-2.5 text-caption text-muted wrap-anywhere">{agent.model || t("agentDefault")}</td>
                     <td className="px-4 py-2.5 tabular-nums">{agent.maxConcurrency}</td>
                   </tr>

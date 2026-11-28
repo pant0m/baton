@@ -6,7 +6,7 @@ import { errorMessage } from "../error-message";
 import { format, t } from "../i18n";
 import { useWorkspace } from "../layout/workspace-guard";
 import { useApi } from "../platform/api-context";
-import { runtimeStatusLabel } from "../runtimes/runtime-display";
+import { cliKindLabel, runtimeStatusLabel } from "../runtimes/runtime-display";
 import { AgentExecutionFields, AgentIdentityFields, agentInput, useAgentFields } from "./agent-fields";
 import { cacheSavedAgent, useSaveScope } from "./agent-save";
 
@@ -74,7 +74,10 @@ export function AgentForm({ agent, runtimes, onClose }: {
                   <option value={values.runtimeId}>{t("agentRuntimeUnavailable")}</option>
                 )}
                 {runtimes.map(runtime => <option key={runtime.id} value={runtime.id}>
-                  {format(t("agentRuntimeOption"), { name: runtime.machineName, status: runtimeStatusLabel(runtime.online) })}
+                  {format(t("agentRuntimeOptionCli"), {
+                    name: runtime.machineName, cli: cliKindLabel(runtime.cliKind), version: runtime.cliVersion,
+                    status: runtimeStatusLabel(runtime.online),
+                  })}
                 </option>)}
               </Select>}
             </Field>

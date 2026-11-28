@@ -5,6 +5,7 @@ import { t } from "../i18n";
 import { tSquads } from "../i18n/zh-squads";
 import { memberName } from "../issues/issue-display";
 import { NavigationLink } from "../platform/navigation";
+import { RuntimeCLIBadge } from "../runtimes/runtime-display";
 
 function resolveMemberInfo(
   item: SquadMember,
@@ -21,6 +22,7 @@ function resolveMemberInfo(
       kind: "agent" as const,
       typeLabel: tSquads("squadMemberTypeAgent"),
       agent,
+      runtime,
       runtimeOnline: agent?.archivedAt ? false : runtime ? runtime.online : null,
       archived: Boolean(agent?.archivedAt),
     };
@@ -31,6 +33,7 @@ function resolveMemberInfo(
       kind: "member" as const,
       typeLabel: tSquads("squadMemberTypeMember"),
       agent: undefined,
+      runtime: undefined,
       runtimeOnline: null,
       archived: false,
     };
@@ -40,6 +43,7 @@ function resolveMemberInfo(
     kind: "member" as const,
     typeLabel: tSquads("squadMemberTypeUnknown"),
     agent: undefined,
+    runtime: undefined,
     runtimeOnline: null,
     archived: false,
   };
@@ -138,6 +142,7 @@ function MemberCard({ item, isLeader, slug, agents, members, runtimes, membersTr
             </Badge>
           )}
           <Badge tone={item.memberType === "agent" ? "info" : "neutral"}>{info.typeLabel}</Badge>
+          {info.runtime && <RuntimeCLIBadge cliKind={info.runtime.cliKind} />}
           {info.archived && <Badge tone="warning">{t("agentArchived")}</Badge>}
         </div>
         <p className="text-caption text-muted wrap-anywhere">

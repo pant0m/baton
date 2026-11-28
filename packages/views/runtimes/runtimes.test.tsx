@@ -5,6 +5,7 @@ import { format, t } from "../i18n";
 import { failure, mountSettings } from "../settings/settings-test-support";
 import { activeAgent, archivedAgent, workspace } from "../test-support";
 import { connectCommands, newOnlineRuntime, onlineRuntimeIds } from "./connect-commands";
+import { cliKindLabel, cliKindTone } from "./runtime-display";
 import { RuntimesPage } from "./runtimes-page";
 
 const timestamp = "2026-11-27T00:00:00Z";
@@ -261,4 +262,31 @@ test("the providers toggle is hidden when no runtime is online", async () => {
   mountSettings(<RuntimesPage />, () => Response.json({ runtimes: [offline] }));
   expect(await screen.findByText(t("runtimesNoneOnline"))).toBeTruthy();
   expect(screen.queryByRole("button", { name: t("runtimeProvidersShow") })).toBeNull();
+});
+
+test("known CLI kinds map to product names and tints; unknown kinds pass through neutrally", () => {
+  expect(["pi", "claude", "codex", "another-adapter"].map(kind => [cliKindLabel(kind), cliKindTone(kind)])).toEqual([
+    ["Pi", "info"], ["Claude Code", "warning"], ["Codex", "success"], ["another-adapter", "neutral"],
+  ]);
+});
+
+test("each runtime shows a tinted engine badge with its version while keeping the raw identity accessible", async () => {
+  const engines = [
+    { ...runtime, id: "runtime-pi", machine_id: "machine-pi", machine_name: "Pi box" },
+    { ...runtime, id: "runtime-claude", machine_id: "machine-claude", machine_name: "Claude box", cli_kind: "claude", cli_version: "2.1.0" },
+    { ...runtime, id: "runtime-codex", machine_id: "machine-codex", machine_name: "Codex box", cli_kind: "codex", cli_version: "0.42.0" },
+  ];
+  mountSettings(<RuntimesPage />, () => Response.json({ runtimes: engines }), "member");
+  const expected = [
+    ["Pi box", "Pi", "1.6.1", "pi 1.6.1", "text-info-ink"],
+    ["Claude box", "Claude Code", "2.1.0", "claude 2.1.0", "text-warning-ink"],
+    ["Codex box", "Codex", "0.42.0", "codex 0.42.0", "text-success-ink"],
+  ] as const;
+  for (const [machine, label, version, raw, tint] of expected) {
+    const row = within(await screen.findByRole("row", { name: new RegExp(machine, "u") }));
+    const cell = row.getByRole("cell", { name: raw });
+    expect(within(cell).getByText(label).className).toContain(tint);
+    expect(within(cell).getByText(version)).toBeTruthy();
+    expect(row.queryAllByRole("button")).toHaveLength(0);
+  }
 });

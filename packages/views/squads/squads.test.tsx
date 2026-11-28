@@ -234,6 +234,24 @@ test("SquadDetailPage edits fields, switches mode, protects current leader until
   }]);
 });
 
+test("SquadDetailPage roster tags each agent with the engine of its bound runtime", async () => {
+  const runtime = (id: string, cliKind: string) => ({
+    id, workspace_id: workspace.id, owner_user_id: "alice", machine_id: `machine-${id}`, machine_name: `Box ${id}`,
+    cli_kind: cliKind, cli_version: "1.0.0", max_concurrency: 1, boot_id: "boot", generation: 1,
+    last_heartbeat_at: timestamp, created_at: timestamp, updated_at: timestamp, online: true,
+  });
+  mountSquads(<SquadDetailPage id={activeSquad.id} />, path => {
+    if (path === "/api/agents") {
+      return Response.json({ agents: [{ ...activeAgent, runtime_id: "claude" }, { ...secondActiveAgent, runtime_id: "codex" }, archivedAgent] });
+    }
+    if (path === "/api/runtimes") return Response.json({ runtimes: [runtime("claude", "claude"), runtime("codex", "codex")] });
+  });
+  const card = (name: string) => screen.getByRole("link", { name }).parentElement!;
+  await waitFor(() => expect(within(card(activeAgent.name)).getByText("Claude Code").className).toContain("text-warning-ink"));
+  expect(within(card(secondActiveAgent.name)).getByText("Codex").className).toContain("text-success-ink");
+  expect(within(card(secondActiveAgent.name)).queryByText("1.0.0")).toBeNull();
+});
+
 test("SquadDetailPage archives irreversibly with leader transfer confirmation and count feedback", async () => {
   let current = activeSquad;
   const { writes } = mountSquads(<SquadDetailPage id={activeSquad.id} />, (path, method) => {

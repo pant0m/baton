@@ -96,6 +96,8 @@ test("filters active and archived agents and shows their runtime status", async 
   expect(within(row).getByText(agent.model)).toBeTruthy();
   expect(within(row).getByText("3")).toBeTruthy();
   expect(await within(row).findByText(t("runtimeOnline"))).toBeTruthy();
+  expect(within(row).getByText("Pi").className).toContain("text-info-ink");
+  expect(within(row).queryByText(runtime.cli_version)).toBeNull();
   expect(screen.queryByText(archived.name)).toBeNull();
   expect(fetch.mock.calls.some(([url]) => new URL(String(url)).searchParams.get("include_archived") === "true")).toBe(true);
 
@@ -286,9 +288,14 @@ test("edits only changed fields and sends replacement values and null for cleare
   expect(screen.getByText("very quiet")).toBeTruthy();
   const runtimeStatus = await screen.findByText(t("runtimeOnline"));
   expect(runtimeStatus.closest("dd")?.querySelector(".bg-online")?.getAttribute("aria-hidden")).toBe("true");
+  expect(within(runtimeStatus.closest("dd")!).getByText("pi 1.6.1")).toBeTruthy();
+  expect(within(runtimeStatus.closest("dd")!).getByText("Pi")).toBeTruthy();
 
   click(t("agentEdit"));
   const dialog = within(screen.getByRole("dialog"));
+  expect(dialog.getByRole("option", {
+    name: format(t("agentRuntimeOptionCli"), { name: "Build station", cli: "Pi", version: "1.6.1", status: t("runtimeOnline") }),
+  })).toBeTruthy();
   expect(dialog.getAllByText(t("agentEnvConfigured"))).toHaveLength(3);
   expect(dialog.queryByDisplayValue("stored-secret")).toBeNull();
   expect(dialog.queryByLabelText(t("agentEnvValue"))).toBeNull();

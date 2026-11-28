@@ -1,6 +1,6 @@
 import type { Agent, Runtime, ThinkingLevel } from "@baton/core";
 import { t } from "../i18n";
-import { RuntimeStatus } from "../runtimes/runtime-display";
+import { RuntimeCLIBadge, RuntimeStatus } from "../runtimes/runtime-display";
 
 export const thinkingLabels = {
   "": "agentDefault",
@@ -24,7 +24,12 @@ export function canManageAgents(role: string) {
   return role === "owner" || role === "admin";
 }
 
-export function AgentRuntime({ runtimeId, runtimes }: { runtimeId: Agent["runtimeId"]; runtimes?: readonly Runtime[] }) {
+/** `cli` adds the engine badge: `kind` for dense lists, `full` to include the reported version. */
+export function AgentRuntime({ runtimeId, runtimes, cli }: {
+  runtimeId: Agent["runtimeId"];
+  runtimes?: readonly Runtime[];
+  cli?: "kind" | "full";
+}) {
   if (!runtimeId) return <span className="text-muted">{t("agentNoRuntime")}</span>;
   if (runtimes === undefined) return <code className="wrap-anywhere">{runtimeId}</code>;
   const runtime = runtimes.find(item => item.id === runtimeId);
@@ -32,6 +37,7 @@ export function AgentRuntime({ runtimeId, runtimes }: { runtimeId: Agent["runtim
   return (
     <span className="flex flex-wrap items-center gap-2">
       <span className="wrap-anywhere">{runtime.machineName}</span>
+      {cli && <RuntimeCLIBadge cliKind={runtime.cliKind} version={cli === "full" ? runtime.cliVersion : undefined} />}
       <RuntimeStatus online={runtime.online} />
     </span>
   );

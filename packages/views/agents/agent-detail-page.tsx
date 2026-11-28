@@ -103,7 +103,7 @@ function AgentDetail({ agent, runtimes }: { agent: Agent; runtimes?: readonly Ru
             <Detail label={t("agentRuntime")}>
               <span className="flex items-start gap-2">
                 {runtime && <StatusDot tone={runtime.online ? "online" : "offline"} className="mt-2" />}
-                <AgentRuntime runtimeId={agent.runtimeId} runtimes={runtimes} />
+                <AgentRuntime runtimeId={agent.runtimeId} runtimes={runtimes} cli="full" />
               </span>
             </Detail>
             <Detail label={t("agentModel")}>{agent.model || t("agentDefault")}</Detail>

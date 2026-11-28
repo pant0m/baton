@@ -12,7 +12,7 @@ import { useApi } from "../platform/api-context";
 import { LoadFeedback } from "../settings/settings-controls";
 import { onlineRuntimeIds } from "./connect-commands";
 import { ConnectRuntimeDialog } from "./connect-runtime-dialog";
-import { RuntimeStatus, RuntimeTimestamp, useRuntimes } from "./runtime-display";
+import { RuntimeCLIBadge, RuntimeStatus, RuntimeTimestamp, useRuntimes } from "./runtime-display";
 import { RuntimeProvidersInspector } from "./runtime-providers-panel";
 
 export function RuntimesPage() {
@@ -89,7 +89,7 @@ export function RuntimesPage() {
                       <Badge tone="info" className="mt-1.5">{t("runtimeWorktreeCapable")}</Badge>
                     )}
                   </th>
-                  <td className="px-4 py-2.5 whitespace-nowrap">{runtime.cliKind} {runtime.cliVersion}</td>
+                  <td className="px-4 py-2.5 whitespace-nowrap"><RuntimeCLIBadge cliKind={runtime.cliKind} version={runtime.cliVersion} /></td>
                   <td className="px-4 py-2.5 tabular-nums">{runtime.maxConcurrency}</td>
                   <td className="px-4 py-2.5 whitespace-nowrap"><RuntimeStatus online={runtime.online} /></td>
                   <td className="px-4 py-2.5 whitespace-nowrap tabular-nums text-muted"><RuntimeTimestamp value={runtime.lastHeartbeatAt} /></td>

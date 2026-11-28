@@ -9,7 +9,7 @@ import { format, t, tCollab } from "../i18n";
 import { useWorkspace } from "../layout/workspace-guard";
 import { useApi } from "../platform/api-context";
 import { NavigationLink } from "../platform/navigation";
-import { RuntimeStatus, RuntimeTimestamp, useRuntimes } from "../runtimes/runtime-display";
+import { RuntimeCLIBadge, RuntimeStatus, RuntimeTimestamp, useRuntimes } from "../runtimes/runtime-display";
 import { LoadFeedback } from "../settings/settings-controls";
 import { formatRunCost, RunDuration, runFailureKind, runFailureMessage, RunStatusBadge, RunStopButton, runTriggerLabel } from "./run-display";
 import { RunContextReceipt } from "./run-context-receipt";
@@ -127,7 +127,7 @@ export function RunDetailPage({ slug, id }: { slug: string; id: string }) {
               <dd className="flex flex-wrap items-center gap-2 wrap-anywhere">
                 {runtime ? <>
                   <span>{runtime.machineName}</span>
-                  <span className="text-muted">{runtime.cliKind} {runtime.cliVersion}</span>
+                  <RuntimeCLIBadge cliKind={runtime.cliKind} version={runtime.cliVersion} />
                   <RuntimeStatus online={runtime.online} />
                 </> : run.runtimeId ?? t("runRuntimeUnassigned")}
               </dd>

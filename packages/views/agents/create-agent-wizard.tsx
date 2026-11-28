@@ -9,7 +9,7 @@ import { errorMessage } from "../error-message";
 import { format, t } from "../i18n";
 import { useWorkspace } from "../layout/workspace-guard";
 import { useApi } from "../platform/api-context";
-import { RuntimeStatus } from "../runtimes/runtime-display";
+import { RuntimeCLIBadge, RuntimeStatus } from "../runtimes/runtime-display";
 import { LoadFeedback } from "../settings/settings-controls";
 import { AgentExecutionFields, AgentIdentityFields, agentInput, useAgentFields } from "./agent-fields";
 import { cacheSavedAgent, useSaveScope, type SaveScope } from "./agent-save";
@@ -236,7 +236,7 @@ function RuntimeStep({ runtimes, value, onChange }: {
         <RuntimeChoice key={runtime.id} value={runtime.id} checked={runtime.id === value} onChange={onChange}>
           <span className="font-medium wrap-anywhere">{runtime.machineName}</span>
           <RuntimeStatus online={runtime.online} />
-          <span className="text-caption text-muted">{runtime.cliKind} {runtime.cliVersion}</span>
+          <RuntimeCLIBadge cliKind={runtime.cliKind} version={runtime.cliVersion} />
         </RuntimeChoice>
       ))}
       <RuntimeChoice value="" checked={value === ""} onChange={onChange} describedBy={laterHint}>{t("agentRuntimeLater")}</RuntimeChoice>
