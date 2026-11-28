@@ -116,9 +116,14 @@ test("a local git directory in worktree mode delivers the run's work on a task b
 
       await page.goto(`/${owner.slug}/runs/${run!.id}`);
       await expect(page.getByText(t("runCompleted"), { exact: true }).first()).toBeVisible();
-      await expect(page.getByText(tCollab("runBranch"), { exact: true })).toBeVisible();
-      await expect(page.getByText(branch, { exact: true })).toBeVisible();
-      await expect(page.getByRole("button", { name: tCollab("runCopyBranch"), exact: true })).toBeVisible();
+      const delivered = page.locator("dl > div").filter({ has: page.getByText(tCollab("runBranch"), { exact: true }) });
+      await expect(delivered.getByText(branch, { exact: true })).toBeVisible();
+      await expect(delivered.getByRole("button", { name: tCollab("runCopyBranch"), exact: true })).toBeVisible();
+      // The daemon's start acknowledgement reports the same isolated branch in the context receipt.
+      const receipt = page.getByRole("region", { name: tCollab("runContext"), exact: true });
+      await expect(receipt.getByText(tCollab("runContextAcked"), { exact: true })).toBeVisible();
+      await expect(receipt.getByText(tCollab("runContextStrategyLocalWorktree"), { exact: true })).toBeVisible();
+      await expect(receipt.getByText(branch, { exact: true })).toBeVisible();
 
       // The work lives on the task branch; the user's checkout and worktree list are untouched.
       expect(git(repo, "show", `${branch}:release-notes.md`)).toBe("Drafted in an isolated worktree.");
