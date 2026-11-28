@@ -168,7 +168,7 @@ func (s *IssueService) Move(ctx context.Context, wsID uuid.UUID, ref string, in 
 			if err != nil {
 				return fmt.Errorf("move issue: %w", err)
 			}
-			queued, err = trigger.persist(ctx, q, row)
+			queued, err = trigger.persist(ctx, q, &row)
 			if err != nil {
 				return err
 			}
@@ -191,6 +191,7 @@ func (s *IssueService) Move(ctx context.Context, wsID uuid.UUID, ref string, in 
 		s.Runs.publishQueued(actor, queued)
 		if statusChanged {
 			s.publish(wsID, actor, EventActivityCreated, result.Issue.ID)
+			s.Runs.checkChangedIssueDependencies(ctx, wsID, actor, []uuid.UUID{result.Issue.ID})
 		}
 		if result.Rebalanced {
 			s.publish(wsID, actor, EventIssuePositionsChanged, result.Issue.StatusKey)

@@ -107,6 +107,9 @@ func (s *IssueService) List(ctx context.Context, wsID uuid.UUID, in IssueListInp
 		for _, row := range page {
 			out = append(out, issueDetails(workspace.IssuePrefix, row.Issue, row.SubIssueCount, row.SubIssueDoneCount))
 		}
+		if err := attachIssueDependencyCounts(ctx, q, wsID, out); err != nil {
+			return err
+		}
 		return attachIssueLabels(ctx, q, wsID, out)
 	})
 	if err != nil {

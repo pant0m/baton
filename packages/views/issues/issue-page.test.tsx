@@ -120,6 +120,7 @@ function mount(options: {
       return Response.json(edited);
     }
     if (path === endpoint + "/activities") return Response.json({ activities: [] });
+    if (path === endpoint + "/dependencies") return Response.json({ waiting_on: [], blocking: [] });
     if (path === endpoint + "/attachments") return Response.json({ attachments: [
       { ...file, comment_id: null }, { ...upload, comment_id: "root" },
     ] });
@@ -955,4 +956,40 @@ test("the labels picker toggles labels with a single label_ids patch and reflect
   fireEvent.click(within(picker).getByRole("button", { name: "Bug" }));
   await waitFor(() => expect(writes.at(-1)?.body).toEqual({ label_ids: [] }));
   await waitFor(() => expect(within(picker).getByRole("button", { name: "Bug" }).getAttribute("aria-pressed")).toBe("false"));
+});
+
+test("the dependency sidebar links both directions and adds or removes blockers", async () => {
+  let waiting = [{ id: "blocker", identifier: "ACM-4", title: "Cancelled work", status_key: "cancelled", state: "cancelled" }];
+  const { writes } = mount({
+    respond: ({ path, method }) => {
+      if (path === endpoint + "/dependencies") {
+        if (method === "POST") {
+          waiting.push({ id: "more", identifier: "ACM-5", title: "More work", status_key: "todo", state: "waiting" });
+          return new Response(null, { status: 204 });
+        }
+        return Response.json({
+          waiting_on: waiting, blocking: [{ id: "dependent", identifier: "ACM-6", title: "Follow-on", status_key: "todo", state: "waiting" }],
+        });
+      }
+      if (path === endpoint + "/dependencies/blocker" && method === "DELETE") {
+        waiting = waiting.filter(item => item.id !== "blocker");
+        return new Response(null, { status: 204 });
+      }
+    },
+  });
+  const section = await screen.findByRole("region", { name: t("issueDependencies") });
+  expect(await within(section).findByRole("link", { name: "ACM-4 Cancelled work" })).toBeTruthy();
+  expect(within(section).getByText(t("issueDependencyCancelled"))).toBeTruthy();
+  expect(within(section).getByRole("link", { name: "ACM-6 Follow-on" }).getAttribute("href")).toBe("/acme-inc/issues/ACM-6");
+  fireEvent.change(within(section).getByLabelText(t("issueDependencyIdentifier")), { target: { value: "ACM-5" } });
+  fireEvent.click(within(section).getByRole("button", { name: t("issueDependencyAdd") }));
+  expect(await within(section).findByRole("link", { name: "ACM-5 More work" })).toBeTruthy();
+  const remove = within(section).getByRole<HTMLButtonElement>("button", { name: format(t("issueDependencyRemoveNamed"), { issue: "ACM-4" }) });
+  await waitFor(() => expect(remove.disabled).toBe(false));
+  fireEvent.click(remove);
+  await waitFor(() => expect(within(section).queryByRole("link", { name: "ACM-4 Cancelled work" })).toBeNull());
+  expect(writes).toEqual([
+    { path: endpoint + "/dependencies", method: "POST", body: { blocker: "ACM-5" } },
+    { path: endpoint + "/dependencies/blocker", method: "DELETE", body: undefined },
+  ]);
 });

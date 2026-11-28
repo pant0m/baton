@@ -1,0 +1,350 @@
+package service
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"slices"
+	"strings"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	db "baton/server/pkg/db/generated"
+)
+
+const maxIssueDependencies = 50
+
+var (
+	ErrDependencyCycle    = errors.New("issue dependency would form a cycle")
+	ErrDependencyExists   = errors.New("issue already depends on this blocker")
+	ErrDependencyNotFound = errors.New("issue dependency not found")
+)
+
+type IssueDependencyItem struct {
+	ID         uuid.UUID `json:"id"`
+	Identifier string    `json:"identifier"`
+	Title      string    `json:"title"`
+	StatusKey  string    `json:"status_key"`
+	State      string    `json:"state"`
+}
+
+type IssueDependencies struct {
+	WaitingOn []IssueDependencyItem `json:"waiting_on"`
+	Blocking  []IssueDependencyItem `json:"blocking"`
+}
+
+func (s *IssueService) Dependencies(ctx context.Context, ws uuid.UUID, ref string) (IssueDependencies, error) {
+	out := IssueDependencies{WaitingOn: []IssueDependencyItem{}, Blocking: []IssueDependencyItem{}}
+	err := pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+		q := s.queries.WithTx(tx)
+		workspace, err := issueWorkspace(ctx, q, ws)
+		if err != nil {
+			return err
+		}
+		issue, err := LoadIssue(ctx, q, workspace, ref)
+		if err != nil {
+			return err
+		}
+		links, err := q.ListIssueDependencyLinks(ctx, db.ListIssueDependencyLinksParams{WorkspaceID: ws, ID: issue.ID})
+		if err != nil {
+			return fmt.Errorf("list issue dependencies: %w", err)
+		}
+		for _, link := range links {
+			item := IssueDependencyItem{Identifier: FormatIssueIdentifier(workspace.IssuePrefix, link.Number), Title: link.Title, StatusKey: link.StatusKey, State: "waiting"}
+			if link.IssueID == issue.ID {
+				item.ID = link.BlockerID
+				item.State = dependencyState(link.Category)
+				out.WaitingOn = append(out.WaitingOn, item)
+			} else {
+				item.ID = link.IssueID
+				out.Blocking = append(out.Blocking, item)
+			}
+		}
+		if len(out.Blocking) > 0 {
+			category, err := q.GetIssueStatusCategory(ctx, db.GetIssueStatusCategoryParams{WorkspaceID: ws, Key: issue.StatusKey})
+			if err != nil {
+				return fmt.Errorf("read blocker status: %w", err)
+			}
+			for i := range out.Blocking {
+				out.Blocking[i].State = dependencyState(category)
+			}
+		}
+		return nil
+	})
+	return out, err
+}
+
+func dependencyState(category string) string {
+	switch category {
+	case "done":
+		return "satisfied"
+	case "closed":
+		return "cancelled"
+	default:
+		return "waiting"
+	}
+}
+
+func (s *IssueService) AddDependency(ctx context.Context, ws uuid.UUID, ref, blocker string) error {
+	return s.changeDependency(ctx, ws, ref, blocker, nil)
+}
+
+func (s *IssueService) RemoveDependency(ctx context.Context, ws uuid.UUID, ref string, blockerID uuid.UUID) error {
+	return s.changeDependency(ctx, ws, ref, "", &blockerID)
+}
+
+func (s *IssueService) changeDependency(ctx context.Context, ws uuid.UUID, ref, blockerRef string, remove *uuid.UUID) error {
+	if _, isRun := RunPrincipalFrom(ctx); isRun {
+		return ErrRunForbidden
+	}
+	actor, err := ActorFromContext(ctx)
+	if err != nil {
+		return err
+	}
+	var issueID, blockerID uuid.UUID
+	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		q := s.queries.WithTx(tx)
+		if err := lockIssueWorkspace(ctx, q, ws); err != nil {
+			return err
+		}
+		workspace, err := issueWorkspace(ctx, q, ws)
+		if err != nil {
+			return err
+		}
+		issue, err := LoadIssue(ctx, q, workspace, ref)
+		if err != nil {
+			return err
+		}
+		issueID = issue.ID
+		// A normal assignee edit can take the issue lock without the workspace lock.
+		if _, err := q.LockIssueForWrite(ctx, db.LockIssueForWriteParams{WorkspaceID: ws, ID: issueID}); err != nil {
+			return issueLookupError("lock dependent issue", err)
+		}
+		if remove == nil {
+			blocker, err := loadIssueBlocker(ctx, q, workspace, blockerRef, "blocker")
+			if err != nil {
+				return err
+			}
+			blockerID = blocker.ID
+			count, err := q.CountIssueDependencies(ctx, db.CountIssueDependenciesParams{WorkspaceID: ws, IssueID: issueID})
+			if err != nil {
+				return fmt.Errorf("count issue dependencies: %w", err)
+			}
+			if count >= maxIssueDependencies {
+				return ErrValidation{Field: "blocker", Message: "an issue can wait on at most 50 issues"}
+			}
+			cycle, err := q.WouldCreateIssueDependencyCycle(ctx, db.WouldCreateIssueDependencyCycleParams{WorkspaceID: ws, IssueID: issueID, BlockerID: blockerID})
+			if err != nil {
+				return fmt.Errorf("check issue dependency cycle: %w", err)
+			}
+			if cycle {
+				return ErrDependencyCycle
+			}
+			return s.insertIssueDependency(ctx, q, actor, ws, issueID, blockerID)
+		}
+		blockerID = *remove
+		deleted, err := q.DeleteIssueDependency(ctx, db.DeleteIssueDependencyParams{WorkspaceID: ws, IssueID: issueID, BlockerID: blockerID})
+		if err != nil {
+			return fmt.Errorf("remove issue dependency: %w", err)
+		}
+		if deleted == 0 {
+			return ErrDependencyNotFound
+		}
+		return s.Runs.recordDependencyActivity(ctx, q, actor, ws, issueID, "dependency_removed", blockerID)
+	})
+	if err != nil {
+		return err
+	}
+	s.publish(ws, actor, EventActivityCreated, issueID)
+	s.publishDependencyIssues(ctx, s.pool, s.queries, ws, actor, []uuid.UUID{issueID, blockerID})
+	if remove != nil {
+		s.Runs.checkHeldIssues(ctx, ws, actor, []uuid.UUID{issueID})
+	}
+	return nil
+}
+
+func loadIssueBlocker(ctx context.Context, q *db.Queries, workspace db.Workspace, ref, field string) (db.Issue, error) {
+	blocker, err := LoadIssue(ctx, q, workspace, strings.TrimSpace(ref))
+	if errors.Is(err, ErrIssueNotFound) {
+		return db.Issue{}, ErrValidation{Field: field, Message: "blocker must be an issue in this workspace"}
+	}
+	return blocker, err
+}
+
+func (s *IssueService) insertIssueDependency(ctx context.Context, q *db.Queries, actor Actor, ws, issueID, blockerID uuid.UUID) error {
+	inserted, err := q.InsertIssueDependency(ctx, db.InsertIssueDependencyParams{
+		WorkspaceID: ws, IssueID: issueID, BlockerID: blockerID, CreatedByType: actor.Type, CreatedByID: actor.ID, CreatedAt: s.now(),
+	})
+	if err != nil {
+		return fmt.Errorf("add issue dependency: %w", err)
+	}
+	if inserted == 0 {
+		return ErrDependencyExists
+	}
+	return s.Runs.recordDependencyActivity(ctx, q, actor, ws, issueID, "dependency_added", blockerID)
+}
+
+func (s *RunService) recordDependencyActivity(ctx context.Context, q *db.Queries, actor Actor, ws, issueID uuid.UUID, action string, blockerID uuid.UUID) error {
+	details := map[string]uuid.UUID{}
+	if blockerID != uuid.Nil {
+		details["blocker_id"] = blockerID
+	}
+	changes, err := json.Marshal([]IssueActivityChange{{Action: action, Details: details}})
+	if err != nil {
+		return err
+	}
+	if err := q.InsertIssueActivities(ctx, db.InsertIssueActivitiesParams{
+		WorkspaceID: ws, IssueIds: []uuid.UUID{issueID}, ActorType: actor.Type, ActorID: actor.ID, Changes: changes, CreatedAt: s.now(),
+	}); err != nil {
+		return fmt.Errorf("record issue dependency activity: %w", err)
+	}
+	return nil
+}
+
+func attachIssueDependencyCounts(ctx context.Context, q *db.Queries, ws uuid.UUID, issues []Issue) error {
+	if len(issues) == 0 {
+		return nil
+	}
+	ids := make([]uuid.UUID, len(issues))
+	index := make(map[uuid.UUID]int, len(issues))
+	for i := range issues {
+		ids[i] = issues[i].ID
+		index[ids[i]] = i
+	}
+	rows, err := q.IssueDependencyCounts(ctx, db.IssueDependencyCountsParams{WorkspaceID: ws, IssueIds: ids})
+	if err != nil {
+		return fmt.Errorf("count unsatisfied issue dependencies: %w", err)
+	}
+	for _, row := range rows {
+		i := index[row.IssueID]
+		issues[i].WaitingCount, issues[i].HasCancelledBlocker = row.WaitingCount, row.HasCancelledBlocker
+	}
+	return nil
+}
+
+func (s eventSource) publishDependencyIssues(ctx context.Context, pool *pgxpool.Pool, q *db.Queries, ws uuid.UUID, actor Actor, ids []uuid.UUID) {
+	if s.publisher == nil {
+		return
+	}
+	for batch := range slices.Chunk(ids, maxIndividualIssueEvents) {
+		s.publishBulkIssues(ws, actor, nil, s.readIssueEventSnapshots(ctx, pool, q, ws, batch))
+	}
+}
+
+func (s *RunService) checkChangedIssueDependencies(ctx context.Context, ws uuid.UUID, actor Actor, ids []uuid.UUID) {
+	if len(ids) == 0 {
+		return
+	}
+	dependents, err := s.queries.ListIssueDependents(ctx, db.ListIssueDependentsParams{WorkspaceID: ws, BlockerIds: ids})
+	if err != nil {
+		s.logDependencyReleaseError(ctx, ws, err)
+		return
+	}
+	s.publishDependencyIssues(ctx, s.pool, s.queries, ws, actor, dependents)
+	s.checkHeldIssues(ctx, ws, actor, append(dependents, ids...))
+}
+
+func (s *RunService) checkHeldIssues(ctx context.Context, ws uuid.UUID, actor Actor, ids []uuid.UUID) {
+	ready, err := s.queries.ListReadyHeldIssues(ctx, db.ListReadyHeldIssuesParams{WorkspaceID: ws, FilterIds: ids != nil, Ids: ids})
+	if err != nil {
+		s.logDependencyReleaseError(ctx, ws, err)
+		return
+	}
+	for _, id := range ready {
+		if err := s.releaseHeldIssue(ctx, ws, id, actor); err != nil {
+			s.logDependencyReleaseError(ctx, ws, err)
+		}
+	}
+}
+
+func (s *RunService) logDependencyReleaseError(ctx context.Context, ws uuid.UUID, err error) {
+	logger := s.logger
+	if logger == nil {
+		logger = slog.Default()
+	}
+	logger.WarnContext(ctx, "check held issue starts", "workspace_id", ws, "error", err)
+}
+
+func (s *RunService) releaseHeldIssue(ctx context.Context, ws, id uuid.UUID, actor Actor) error {
+	var queued db.Run
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		q := s.queries.WithTx(tx)
+		if err := lockIssueWorkspace(ctx, q, ws); err != nil {
+			return err
+		}
+		issue, err := q.LockIssueForWrite(ctx, db.LockIssueForWriteParams{WorkspaceID: ws, ID: id})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("lock held issue: %w", err)
+		}
+		ready, err := q.ListReadyHeldIssues(ctx, db.ListReadyHeldIssuesParams{WorkspaceID: ws, FilterIds: true, Ids: []uuid.UUID{id}})
+		if err != nil || len(ready) == 0 {
+			return err
+		}
+		agentID := uuid.UUID(issue.AssigneeID.Bytes)
+		var squadID pgtype.UUID
+		if issue.AssigneeType.String == "squad" {
+			squads, err := q.LockActiveSquadsForUse(ctx, db.LockActiveSquadsForUseParams{WorkspaceID: ws, Ids: []uuid.UUID{agentID}})
+			if err != nil || len(squads) == 0 {
+				return err
+			}
+			squadID, agentID = issue.AssigneeID, squads[0].LeaderAgentID
+		}
+		agents, err := lockCollaborationAgents(ctx, q, ws, []uuid.UUID{agentID}, false)
+		if err != nil || len(agents) == 0 {
+			return err
+		}
+		if actor.ID == uuid.Nil {
+			actor = Actor{Type: issue.CreatorType, ID: issue.CreatorID}
+		}
+		params := db.EnqueueRunParams{WorkspaceID: ws, IssueID: issueUUID(id), AgentID: agentID,
+			SquadID: squadID, RuntimeID: agents[agentID].RuntimeID, TriggerKind: "dependency",
+			TriggeredByType: actor.Type, TriggeredByID: actor.ID, CreatedAt: s.now(), Attempt: 1,
+			RunMode: "rpc", TriggerContext: []byte("{}")}
+		if issue.ProjectID.Valid {
+			steps, err := ApplicableIssueSteps(ctx, q, ws, issue.ProjectID)
+			if err != nil {
+				return err
+			}
+			if step, ok := findIssueStep(steps, issue.StatusKey); ok && step.Handler.ID != nil &&
+				step.Handler.Type == issue.AssigneeType.String && *step.Handler.ID == issue.AssigneeID.Bytes {
+				if err := setIssueWorkflowRunContext(ctx, q, issue, step, &params); err != nil {
+					return err
+				}
+			}
+		}
+		queued, err = enqueueRun(ctx, q, params)
+		if err != nil {
+			return err
+		}
+		if err := q.SetIssueDependencyStartHeld(ctx, db.SetIssueDependencyStartHeldParams{WorkspaceID: ws, ID: id}); err != nil {
+			return fmt.Errorf("consume held issue start: %w", err)
+		}
+		return s.recordDependencyActivity(ctx, q, actor, ws, id, "dependency_released", uuid.Nil)
+	})
+	if err == nil && queued.ID != uuid.Nil {
+		s.publishQueued(actor, queued)
+		s.publish(ws, actor, EventActivityCreated, id)
+		if s.publisher != nil {
+			ids := []uuid.UUID{id}
+			links, err := s.queries.ListIssueDependencyLinks(ctx, db.ListIssueDependencyLinksParams{WorkspaceID: ws, ID: id})
+			if err != nil {
+				s.logDependencyReleaseError(ctx, ws, err)
+			}
+			for _, link := range links {
+				if link.IssueID == id {
+					ids = append(ids, link.BlockerID)
+				}
+			}
+			s.publishDependencyIssues(ctx, s.pool, s.queries, ws, actor, ids)
+		}
+	}
+	return err
+}

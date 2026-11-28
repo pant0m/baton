@@ -66,6 +66,7 @@ type WorkflowService struct {
 	now      func() time.Time
 	statuses *StatusService
 	usage    WorkflowUsage
+	Runs     *RunService
 }
 
 func NewWorkflowService(pool *pgxpool.Pool, queries *db.Queries, now func() time.Time, statuses *StatusService, usage WorkflowUsage) *WorkflowService {
@@ -84,7 +85,7 @@ func NewWorkflowService(pool *pgxpool.Pool, queries *db.Queries, now func() time
 			})
 		}
 	}
-	return &WorkflowService{pool: pool, queries: queries, now: now, statuses: statuses, usage: usage}
+	return &WorkflowService{pool: pool, queries: queries, now: now, statuses: statuses, usage: usage, Runs: NewRunService(pool, queries, now)}
 }
 
 func (s *WorkflowService) List(ctx context.Context, wsID uuid.UUID) ([]Workflow, error) {
@@ -306,6 +307,7 @@ func (s *WorkflowService) UpdateWithRemap(ctx context.Context, wsID, id uuid.UUI
 		s.publish(wsID, actor, EventWorkflowChanged, nil)
 		updates := s.readIssueEventSnapshots(ctx, s.pool, s.queries, wsID, moves.ids)
 		s.publishBulkIssues(wsID, actor, moves.positions, updates)
+		s.Runs.checkChangedIssueDependencies(ctx, wsID, actor, moves.ids)
 	}
 	return result, nil
 }

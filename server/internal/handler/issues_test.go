@@ -79,9 +79,9 @@ func TestCreateIssueDefaultsAndNumbering(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertWorkflowKeys(t, first, "id", "number", "identifier", "title", "description", "status_key", "priority", "assignee",
-		"creator", "project_id", "parent_id", "start_date", "due_date", "position", "revision", "created_at", "updated_at", "sub_issue_count", "sub_issue_done_count", "labels", "attachments")
+		"creator", "project_id", "parent_id", "start_date", "due_date", "position", "revision", "created_at", "updated_at", "sub_issue_count", "sub_issue_done_count", "waiting_count", "has_cancelled_blocker", "labels", "attachments")
 	for key, want := range map[string]string{"number": "1", "title": `"First"`, "identifier": `"ACM-1"`, "status_key": `"todo"`,
-		"priority": `"none"`, "assignee": "null", "position": "0", "revision": "1", "creator": fmt.Sprintf(`{"type":"member","id":"%s"}`, owner)} {
+		"priority": `"none"`, "assignee": "null", "position": "0", "revision": "1", "waiting_count": "0", "has_cancelled_blocker": "false", "creator": fmt.Sprintf(`{"type":"member","id":"%s"}`, owner)} {
 		issueField(t, first, key, want)
 	}
 	for _, key := range []string{"created_at", "updated_at"} {

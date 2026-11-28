@@ -38,6 +38,7 @@ export type ChatDraftStore = StoreApi<ChatDraftState>;
 const MAX_RECOVERED_RUN_IDS = 50;
 
 const chatIssueFields = z.object({
+  dependencies: z.string().optional(),
   title:z.string().optional(), description:z.string().optional(), projectId:z.string().optional(), assignee:z.string().optional(),
   statusKey:z.string().optional(), priority:z.enum(["none","low","medium","high","urgent"]).optional(),
   parent:z.string().optional(), labelIds:z.array(z.string()).optional(),

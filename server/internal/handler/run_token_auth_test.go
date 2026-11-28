@@ -82,7 +82,7 @@ func TestRunTokenReadAndWriteAllowlist(t *testing.T) {
 	agentPath := "/api/agents/" + f.bundle.Run.AgentID.String()
 	for _, path := range []string{
 		"/api/issues", f.issuePath, f.issuePath + "/children", f.issuePath + "/comments",
-		f.issuePath + "/activities", f.issuePath + "/attachments", "/api/statuses",
+		f.issuePath + "/activities", f.issuePath + "/attachments", f.issuePath + "/dependencies", "/api/statuses",
 		"/api/workflows", f.workflowPath, "/api/projects", f.projectPath, "/api/members", "/api/agents", agentPath,
 	} {
 		resp, body := f.runRequest(t, "GET", path, "")
@@ -185,7 +185,7 @@ func TestRunTokenDeniedRoutesAndFields(t *testing.T) {
 			"/api/mcp-servers", "/api/runtimes", "/api/runs", run, run + "/events", run + "/usage", run + "/inputs", f.issuePath + "/runs",
 			"/api/tokens", "/api/me", "/api/workspace", "/api/workspaces", "/api/realtime",
 			agent + "/skills", agent + "/mcp-servers", agent + "/private-mcp-servers"},
-		"POST": {"/api/attachments", "/api/projects", resources, "/api/pins", "/api/statuses", "/api/workflows",
+		"POST": {f.issuePath + "/dependencies", "/api/attachments", "/api/projects", resources, "/api/pins", "/api/statuses", "/api/workflows",
 			"/api/agents", agent + "/archive", agent + "/restore", "/api/skills", "/api/skills/import/upload",
 			"/api/skills/import/github", skill + "/refresh", "/api/mcp-servers", agent + "/private-mcp-servers",
 			"/api/daemon/register", "/api/daemon/runs/claim", daemon + "/start", daemon + "/heartbeat", daemon + "/finish",
@@ -195,7 +195,7 @@ func TestRunTokenDeniedRoutesAndFields(t *testing.T) {
 			agent + "/private-mcp-servers/" + id, "/api/me", comment},
 		"PUT": {f.projectPath + "/workflow", "/api/pins/order", "/api/statuses/order", f.workflowPath,
 			skill + "/files", agent + "/skills/" + id, agent + "/mcp-servers/" + id, daemon + "/session"},
-		"DELETE": {f.issuePath, attachment, f.projectPath, resources + "/" + id, "/api/pins/issue/" + id,
+		"DELETE": {f.issuePath, f.issuePath + "/dependencies/" + id, attachment, f.projectPath, resources + "/" + id, "/api/pins/issue/" + id,
 			"/api/statuses/todo", f.workflowPath, skill, skill + "/files", agent + "/skills/" + id, mcp,
 			agent + "/mcp-servers/" + id, agent + "/private-mcp-servers/" + id, "/api/tokens/" + id, comment},
 	} {
@@ -212,6 +212,7 @@ func TestRunTokenDeniedRoutesAndFields(t *testing.T) {
 			`{"title":"x","assignee":null}`, `{"title":"x","position":null}`, `{"title":"x","description_attachment_ids":[]}`,
 			`{"title":"x","project_id":null}`, `{"title":"x","start_date":null}`, `{"title":"x","due_date":null}`,
 			`{"title":"x","parent_id":null}`, `{"title":"x","creator_id":null}`, `{"title":"x","workspace_id":null}`,
+			`{"title":"x","depends_on":["BAT-1"]}`,
 		},
 		f.issuePath + "/move": {
 			`{"status_key":"todo","before_id":null}`, `{"status_key":"todo","after_id":null}`, `{"status_key":"todo","position":null}`,

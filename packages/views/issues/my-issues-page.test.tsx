@@ -89,3 +89,8 @@ test("an empty tab explains itself and new issues are pre-assigned to the curren
   }]));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 });
+
+test("my issues shows the waiting count", async () => {
+  mountMyIssues([issue(1, "todo", { assignee: alice, waiting_count: 1 })]);
+  expect(await screen.findByText(format(t("issueWaitingCount"), { count: 1 }))).toBeTruthy();
+});

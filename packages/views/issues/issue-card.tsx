@@ -6,6 +6,7 @@ import { format, t } from "../i18n";
 import { LabelChips } from "../labels/label-chip";
 import { useWorkspace } from "../layout/workspace-guard";
 import { NavigationLink } from "../platform/navigation";
+import { IssueWaitingBadge } from "./issue-dependencies";
 import { actorLabel } from "./issue-display";
 import { issuePriorityLabel } from "./issue-priority";
 import type { DropSlot } from "./drop-plan";
@@ -84,6 +85,7 @@ function CardContent({ issue, members, membersTruncated, agents, statuses, statu
     <div className="flex shrink-0 items-center gap-2.5">
       {labels}
       {progress}
+      <IssueWaitingBadge issue={issue} />
       {priority}
       {person}
     </div>
@@ -98,7 +100,7 @@ function CardContent({ issue, members, membersTruncated, agents, statuses, statu
     {title}
     {labels}
     <div className="mt-1 flex min-w-0 flex-wrap items-center justify-between gap-2">
-      <div className="flex min-w-0 flex-wrap items-center gap-1.5">{priority}{progress}</div>
+      <div className="flex min-w-0 flex-wrap items-center gap-1.5">{priority}{progress}<IssueWaitingBadge issue={issue} /></div>
       {person}
     </div>
   </>;

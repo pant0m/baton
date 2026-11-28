@@ -125,6 +125,7 @@ test("issue schema maps fields and handles unfamiliar priority and actor types",
     priority: "unknown", assignee: { type: "unknown", id: "user" }, creator: user, projectId: "project",
     parentId: "parent", startDate: null, dueDate: "2026-12-01", position: 1024.5, revision: 3,
     createdAt: time, updatedAt: time, subIssueCount: 2, subIssueDoneCount: 1, labels: [],
+    waitingCount: 0, hasCancelledBlocker: false,
   });
 });
 

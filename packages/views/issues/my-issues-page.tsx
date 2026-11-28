@@ -1,5 +1,6 @@
 "use client";
 
+import { IssueWaitingBadge } from "./issue-dependencies";
 import {
   issuesQueryOptions, membersQueryOptions, paths, projectsQueryOptions, statusesQueryOptions, workflowsQueryOptions,
   type Issue, type IssueListFilters, type ProjectListItem, type Status,
@@ -113,6 +114,7 @@ function MyIssueRow({ issue, status, statusName, project, slug }: {
       <LabelChips labels={issue.labels} className="shrink-0 flex-nowrap" />
       <div className="flex shrink-0 flex-wrap items-center gap-2">
         <Badge tone="neutral">{statusName(issue.statusKey)}</Badge>
+        <IssueWaitingBadge issue={issue} />
         {issue.priority !== "none" && <Badge tone={priorityTones[issue.priority]}>{issuePriorityLabel(issue.priority)}</Badge>}
         {project && <NavigationLink variant="title" href={paths.project(slug, project.id)} title={project.name}
           className="max-w-32 truncate rounded-full bg-surface-subtle px-2 py-0.5 text-[11.5px]! leading-4 text-muted! ring-1 ring-divider ring-inset hover:text-ink!">

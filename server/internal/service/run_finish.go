@@ -402,6 +402,14 @@ func (s *RunService) finishRun(ctx context.Context, wsID, owner, runID uuid.UUID
 			s.publish(wsID, actor, EventIssuePositionsChanged, "todo")
 		}
 	}
+	if finished.IssueID.Valid {
+		id := uuid.UUID(finished.IssueID.Bytes)
+		if moved != nil {
+			s.checkChangedIssueDependencies(ctx, wsID, actor, []uuid.UUID{id})
+		} else {
+			s.checkHeldIssues(ctx, wsID, actor, []uuid.UUID{id})
+		}
+	}
 	return out, nil
 }
 

@@ -29,6 +29,8 @@ const messages = new Map<string, Parameters<typeof t>[0]>([
   ["review_conflict", "reviewConflictError"],
   ["stale_neighbours", "errorStaleNeighbours"],
   ["parent_cycle", "errorParentCycle"],
+  ["dependency_cycle", "errorDependencyCycle"],
+  ["dependency_exists", "errorDependencyExists"],
   ["network", "errorNetwork"],
   ["comment_deleted", "errorCommentDeleted"],
   ["file_too_large", "errorFileTooLarge"],
@@ -51,6 +53,7 @@ const messages = new Map<string, Parameters<typeof t>[0]>([
 
 export function errorMessage(error: unknown): string {
   if (!(error instanceof ApiError)) return t("errorGeneric");
+  if (error.field === "blocker" || error.field === "depends_on") return t("errorDependencyBlocker");
   if (error.field === "review_delivery") return t("reviewDeliveryError");
   if (error.field === "reviewer_id") return t("reviewReviewerError");
   if (error.field === "reviews") {

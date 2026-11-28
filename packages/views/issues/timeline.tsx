@@ -26,6 +26,9 @@ function activityMessage(activity: Activity, { members, membersReady, membersTru
   const status = (key: string) => statusLabel(statuses.find(item => item.key === key) ?? key);
   const project = (id: string | null) => id ? projects.find(item => item.id === id)?.name ?? t("issueUnknownProject") : unset;
   switch (activity.action) {
+    case "dependency_added": return format(t("issueDependencyActivityAdded"), { actor });
+    case "dependency_removed": return format(t("issueDependencyActivityRemoved"), { actor });
+    case "dependency_released": return t("issueDependencyActivityReleased");
     case "created": return format(t("issueActivityCreated"), { actor });
     case "review_submitted": case "review_approved": case "review_returned": case "review_cancelled": case "review_reassigned": {
       const labels = {

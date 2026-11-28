@@ -153,6 +153,7 @@ func (s *WorkflowService) SwitchProjectWorkflow(ctx context.Context, wsID, proje
 		s.publish(wsID, actor, EventProjectUpdated, result.Project)
 		updates := s.readIssueEventSnapshots(ctx, s.pool, s.queries, wsID, moves.ids)
 		s.publishBulkIssues(wsID, actor, moves.positions, updates)
+		s.Runs.checkChangedIssueDependencies(ctx, wsID, actor, moves.ids)
 	}
 	return result, nil
 }

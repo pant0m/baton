@@ -46,10 +46,11 @@ export function CreateIssueDialog({
   const labelQuery = useWorkspaceLabels();
   const labels = labelQuery.data?.labels;
   const [labelIds, setLabelIds] = useState<readonly string[]>(fields?.labelIds ?? []);
+  const [dependencies, setDependencies] = useState(fields?.dependencies ?? "");
   const [parent, setParent] = useState(fields?.parent ?? "");
   const [description, setDescription] = useState(fields?.description ?? chatDraft?.description ?? "");
   const [busy, setBusy] = useState(false);
-  const [errors, setErrors] = useState<{ title?: string; parent?: string; submit?: string }>({});
+  const [errors, setErrors] = useState<{ title?: string; parent?: string; dependencies?: string; submit?: string }>({});
 
   const project = fixedProject ?? projects.find(item => item.id === projectId);
   const chosenProject = projectId === "none" ? null : projectId || undefined;
@@ -83,9 +84,11 @@ export function CreateIssueDialog({
           return;
         }
       }
+      const dependsOn = dependencies.trim().split(/[\s,，、]+/u).filter(Boolean);
       const issue = await create.mutateAsync({
         title: title.trim(), description: description || undefined, projectId: chosenProject,
         statusKey: statusKey || undefined, priority, assignee, parentId,
+        dependsOn: dependsOn.length ? dependsOn : undefined,
         labelIds: labelIds.length ? labelIds : undefined,
       });
       chatDraft?.onReceipt(issue.id);
@@ -102,6 +105,8 @@ export function CreateIssueDialog({
           }
           setErrors({ submit: tChats("chatIssueNotCreated") });
         } catch { setErrors({ submit: tChats("chatIssueUnconfirmed") }); }
+      } else if (cause instanceof ApiError && (cause.field === "depends_on" || cause.code === "dependency_cycle" || cause.code === "dependency_exists")) {
+        setErrors({ dependencies: errorMessage(cause) });
       } else if (cause instanceof ApiError && cause.code === "validation" && cause.field === "parent_id") {
         setErrors({ parent: errorMessage(cause) });
       } else if (cause instanceof ApiError && cause.code === "validation" && cause.field === "title") {
@@ -170,6 +175,13 @@ export function CreateIssueDialog({
             chatDraft?.onEdit({parent:event.currentTarget.value});
             setErrors(previous => ({ ...previous, parent: undefined }));
           }} />}</Field>
+        <Field label={t("issueDependencyCreate")} hint={t("issueDependencyCreateHint")} error={errors.dependencies}>
+          {props => <Input {...props} value={dependencies} onChange={event => {
+            setDependencies(event.target.value);
+            chatDraft?.onEdit({ dependencies: event.target.value });
+            setErrors(previous => ({ ...previous, dependencies: undefined }));
+          }} />}
+        </Field>
         <Field label={t("issueDescription")}>{props => <Textarea {...props} value={description}
           onChange={event => {setDescription(event.currentTarget.value);chatDraft?.onEdit({description:event.currentTarget.value});}} />}</Field>
       </fieldset></DialogBody>

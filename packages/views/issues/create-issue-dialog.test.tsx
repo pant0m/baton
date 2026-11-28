@@ -207,3 +207,17 @@ test("create sends the toggled workspace labels as label_ids", async () => {
     path: "/api/issues", method: "POST", body: { title: "Labelled", label_ids: ["bug", "ui"] },
   }]));
 });
+
+test("the create dialog sends multiple prerequisite identifiers", async () => {
+  const { writes } = mountIssues(<IssuesPage />, {
+    respond: (url, method) => url.pathname === "/api/issues" && method === "POST" ? Response.json(issue(9)) : undefined,
+  });
+  await open();
+  fill(t("issueTitle"), "Release");
+  fill(t("issueDependencyCreate"), " ACM-2，ACM-3  ACM-4 ");
+  click(t("issueCreate"));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(writes).toEqual([{
+    path: "/api/issues", method: "POST", body: { title: "Release", depends_on: ["ACM-2", "ACM-3", "ACM-4"] },
+  }]);
+});

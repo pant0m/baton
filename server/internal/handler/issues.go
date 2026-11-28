@@ -19,26 +19,28 @@ import (
 )
 
 type issueResponse struct {
-	ID                uuid.UUID              `json:"id"`
-	Number            int32                  `json:"number"`
-	Identifier        string                 `json:"identifier"`
-	Title             string                 `json:"title"`
-	Description       string                 `json:"description"`
-	StatusKey         string                 `json:"status_key"`
-	Priority          string                 `json:"priority"`
-	Assignee          *projectPerson         `json:"assignee"`
-	Creator           projectPerson          `json:"creator"`
-	ProjectID         *uuid.UUID             `json:"project_id"`
-	ParentID          *uuid.UUID             `json:"parent_id"`
-	StartDate         *string                `json:"start_date"`
-	DueDate           *string                `json:"due_date"`
-	Position          float64                `json:"position"`
-	Revision          int32                  `json:"revision"`
-	CreatedAt         time.Time              `json:"created_at"`
-	UpdatedAt         time.Time              `json:"updated_at"`
-	SubIssueCount     int64                  `json:"sub_issue_count"`
-	SubIssueDoneCount int64                  `json:"sub_issue_done_count"`
-	Labels            []labelSummaryResponse `json:"labels"`
+	ID                  uuid.UUID              `json:"id"`
+	Number              int32                  `json:"number"`
+	Identifier          string                 `json:"identifier"`
+	Title               string                 `json:"title"`
+	Description         string                 `json:"description"`
+	StatusKey           string                 `json:"status_key"`
+	Priority            string                 `json:"priority"`
+	Assignee            *projectPerson         `json:"assignee"`
+	Creator             projectPerson          `json:"creator"`
+	ProjectID           *uuid.UUID             `json:"project_id"`
+	ParentID            *uuid.UUID             `json:"parent_id"`
+	StartDate           *string                `json:"start_date"`
+	DueDate             *string                `json:"due_date"`
+	Position            float64                `json:"position"`
+	Revision            int32                  `json:"revision"`
+	CreatedAt           time.Time              `json:"created_at"`
+	UpdatedAt           time.Time              `json:"updated_at"`
+	SubIssueCount       int64                  `json:"sub_issue_count"`
+	SubIssueDoneCount   int64                  `json:"sub_issue_done_count"`
+	WaitingCount        int64                  `json:"waiting_count"`
+	HasCancelledBlocker bool                   `json:"has_cancelled_blocker"`
+	Labels              []labelSummaryResponse `json:"labels"`
 }
 
 type issueDetailResponse struct {
@@ -59,6 +61,7 @@ func toIssueResponse(row service.Issue) issueResponse {
 		StartDate: projectDateString(row.StartDate), DueDate: projectDateString(row.DueDate), Position: row.Position,
 		Revision: row.Revision, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
 		SubIssueCount: row.SubIssueCount, SubIssueDoneCount: row.SubIssueDoneCount,
+		WaitingCount: row.WaitingCount, HasCancelledBlocker: row.HasCancelledBlocker,
 		Labels: toLabelSummaryResponses(row.Labels),
 	}
 	if row.AssigneeType.Valid && row.AssigneeID.Valid {
@@ -92,6 +95,12 @@ func (h *Handler) readIssueInput(w http.ResponseWriter, r *http.Request) (servic
 	for field, raw := range fields {
 		var ok bool
 		switch field {
+		case "depends_on":
+			var refs *[]string
+			refs, ok = readIssueValue[[]string](w, field, raw)
+			if ok {
+				in.DependsOn = *refs
+			}
 		case "title":
 			in.Title, ok = readIssueValue[string](w, field, raw)
 		case "description":
@@ -465,7 +474,7 @@ func (h *Handler) writeIssueError(w http.ResponseWriter, action string, err erro
 		writeError(w, http.StatusForbidden, "forbidden", err.Error())
 	case errors.As(err, &validation):
 		writeValidationError(w, validation.Field, validation.Message)
-	case errors.Is(err, service.ErrIssueNotFound):
+	case errors.Is(err, service.ErrIssueNotFound), errors.Is(err, service.ErrDependencyNotFound):
 		writeError(w, http.StatusNotFound, "not_found", err.Error())
 	case errors.Is(err, service.ErrRunTokenRevoked):
 		writeError(w, http.StatusUnauthorized, "unauthorized", "unauthorized")
@@ -477,6 +486,10 @@ func (h *Handler) writeIssueError(w http.ResponseWriter, action string, err erro
 		writeError(w, http.StatusConflict, "status_not_in_workflow", err.Error())
 	case errors.Is(err, service.ErrStaleNeighbours):
 		writeError(w, http.StatusConflict, "stale_neighbours", err.Error())
+	case errors.Is(err, service.ErrDependencyCycle):
+		writeError(w, http.StatusConflict, "dependency_cycle", err.Error())
+	case errors.Is(err, service.ErrDependencyExists):
+		writeError(w, http.StatusConflict, "dependency_exists", err.Error())
 	case errors.Is(err, service.ErrParentCycle):
 		writeError(w, http.StatusConflict, "parent_cycle", err.Error())
 	case errors.As(err, &stale):

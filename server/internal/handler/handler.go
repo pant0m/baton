@@ -184,6 +184,8 @@ func New(deps Deps) *Handler {
 	h.workflows.SetPublisher(publisher)
 	h.projects.SetPublisher(publisher)
 	h.issues.SetPublisher(publisher)
+	h.workflows.Runs = runs
+	h.projects.Runs = runs
 	h.workflows.SetEventLogger(deps.Logger)
 	h.issues.SetEventLogger(deps.Logger)
 	h.attachments.SetEventLogger(deps.Logger)
@@ -254,6 +256,7 @@ func (h *Handler) Routes() http.Handler {
 	actor.Get("/api/issues/{issue}", h.getIssue)
 	actor.With(denyChatRunWrites).Post("/api/issues/{issue}/move", h.moveIssue)
 	actor.Get("/api/issues/{issue}/children", h.listIssueChildren)
+	actor.Get("/api/issues/{issue}/dependencies", h.listIssueDependencies)
 	actor.Get("/api/issues/{issue}/activities", h.listIssueActivities)
 	actor.Get("/api/issues/{issue}/comments", h.listComments)
 	actor.With(denyChatRunWrites).Post("/api/issues/{issue}/comments", h.createComment)
@@ -296,6 +299,8 @@ func (h *Handler) Routes() http.Handler {
 			scoped.Patch("/api/projects/{id}/resources/{rid}", h.updateProjectResource)
 			scoped.Delete("/api/projects/{id}/resources/{rid}", h.removeProjectResource)
 			scoped.Patch("/api/issues/{issue}", h.updateIssue)
+			scoped.Post("/api/issues/{issue}/dependencies", h.addIssueDependency)
+			scoped.Delete("/api/issues/{issue}/dependencies/{blocker_id}", h.removeIssueDependency)
 			scoped.Get("/api/reviews/mine", h.myIssueReviews)
 			scoped.Get("/api/issues/{issue}/reviews", h.issueReviewHistory)
 			scoped.Post("/api/issues/{issue}/reviews/{review}/decision", h.decideIssueReview)

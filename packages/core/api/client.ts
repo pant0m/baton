@@ -1,5 +1,6 @@
 import { MemberListSchema, type MemberList } from "../members/schema";
 import { z } from "zod";
+import { IssueDependenciesSchema, type IssueDependencies } from "../issues/dependencies-schema";
 import { PendingReviewsSchema, ReviewListSchema, type IssueReviews, type PendingReviews, type ReviewDecisionInput } from "../issues/reviews";
 import { ActivityListSchema, type ActivityList } from "../activities/schema";
 import { IssueAttachmentListSchema, type Attachment, type IssueAttachmentList } from "../attachments/schema";
@@ -220,6 +221,9 @@ export interface ApiClient {
   deleteAgentPrivateMCP(agentId: string, id: string): Promise<void>;
   listIssues(input?: ListIssuesInput): Promise<IssueList>;
   getIssue(idOrIdentifier: string): Promise<IssueDetail>;
+  listIssueDependencies(idOrIdentifier: string): Promise<IssueDependencies>;
+  addIssueDependency(idOrIdentifier: string, blocker: string): Promise<void>;
+  removeIssueDependency(idOrIdentifier: string, blockerId: string): Promise<void>;
   createIssue(input: CreateIssueInput, scope?: Pick<RunReadOptions, "workspaceId">): Promise<IssueDetail>;
   publishChatIssue(chatId: string, messageId: string, input: CreateIssueInput, replaceDeletedIssueId?: string): Promise<IssueDetail>;
   getChatIssueReceipt(chatId: string, messageId: string): Promise<{ issueId: string | null; deletedIssueId?: string }>;
@@ -813,6 +817,15 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
     },
     getIssue(id) {
       return request(() => issuePath(id), {}, (data) => IssueDetailSchema.parse(data));
+    },
+    listIssueDependencies(id) {
+      return request(() => `${issuePath(id)}/dependencies`, {}, data => IssueDependenciesSchema.parse(data));
+    },
+    addIssueDependency(id, blocker) {
+      return request(() => `${issuePath(id)}/dependencies`, { method: "POST", body: { blocker } });
+    },
+    removeIssueDependency(id, blockerId) {
+      return request(() => `${issuePath(id)}/dependencies/${encodeURIComponent(blockerId)}`, { method: "DELETE" });
     },
     createIssue(input, scope = {}) {
       return request("/api/issues", { ...scope, method: "POST", body: issueBody(input) }, (data) => IssueDetailSchema.parse(data));

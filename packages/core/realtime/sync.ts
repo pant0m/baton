@@ -80,6 +80,7 @@ export function applyRealtimeEvents(client: QueryClient, wsId: string, events: r
   const includeIssueFamilies = () => {
     include(workPrefixes.issue(wsId), false);
     include(workPrefixes.issueChildren(wsId), false);
+    include(workPrefixes.issueDependencies(wsId), false);
     include(workPrefixes.activities(wsId), false);
   };
   const includeProjects = () => {

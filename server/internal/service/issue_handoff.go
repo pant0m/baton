@@ -31,8 +31,22 @@ type issueRunTrigger struct {
 	enqueue *db.EnqueueRunParams
 }
 
-func (t issueRunTrigger) persist(ctx context.Context, q *db.Queries, issue db.Issue) (db.Run, error) {
+func (t issueRunTrigger) persist(ctx context.Context, q *db.Queries, issue *db.Issue) (db.Run, error) {
 	if t.enqueue == nil {
+		return db.Run{}, nil
+	}
+	if issue.DependencyStartHeld {
+		return db.Run{}, nil
+	}
+	counts, err := q.IssueDependencyCounts(ctx, db.IssueDependencyCountsParams{WorkspaceID: issue.WorkspaceID, IssueIds: []uuid.UUID{issue.ID}})
+	if err != nil {
+		return db.Run{}, fmt.Errorf("check dependencies before issue start: %w", err)
+	}
+	if len(counts) > 0 {
+		if err := q.SetIssueDependencyStartHeld(ctx, db.SetIssueDependencyStartHeldParams{WorkspaceID: issue.WorkspaceID, ID: issue.ID, Held: true}); err != nil {
+			return db.Run{}, fmt.Errorf("hold issue start: %w", err)
+		}
+		issue.DependencyStartHeld = true
 		return db.Run{}, nil
 	}
 	p := *t.enqueue
@@ -150,29 +164,34 @@ func resolveIssueRunTrigger(ctx context.Context, q *db.Queries, actor Actor, bef
 	p := &db.EnqueueRunParams{WorkspaceID: ws, AgentID: recipient, RuntimeID: agents[recipient].RuntimeID, SquadID: squadID,
 		TriggerKind: "assign", TriggeredByType: actor.Type, TriggeredByID: actor.ID, RunMode: "rpc", Attempt: 1, TriggerContext: []byte("{}")}
 	if fromStep {
-		wf, err := q.GetProject(ctx, db.GetProjectParams{WorkspaceID: ws, ID: row.ProjectID.Bytes})
-		if err != nil {
-			return out, err
-		}
-		workflowID := uuid.UUID(wf.WorkflowID.Bytes)
-		if !wf.WorkflowID.Valid {
-			workflowID, err = defaultWorkflowID(ctx, q, ws)
-			if err != nil {
-				return out, err
-			}
-		}
-		next := step.NextStatusKey
-		if next == nil {
-			next = step.EffectiveNextStatusKey
-		}
-		p.TriggerKind, p.WorkflowStep = "workflow", step.StatusKey
-		p.TriggerContext, err = json.Marshal(workflowRunContext{WorkflowID: workflowID, StatusKey: step.StatusKey, Instructions: step.Instructions, NextStatusKey: next, BackStatusKey: step.BackStatusKey})
-		if err != nil {
+		p.TriggerKind = "workflow"
+		if err := setIssueWorkflowRunContext(ctx, q, *row, step, p); err != nil {
 			return out, err
 		}
 	}
 	out.enqueue = p
 	return out, nil
+}
+
+func setIssueWorkflowRunContext(ctx context.Context, q *db.Queries, issue db.Issue, step Step, p *db.EnqueueRunParams) error {
+	wf, err := q.GetProject(ctx, db.GetProjectParams{WorkspaceID: issue.WorkspaceID, ID: issue.ProjectID.Bytes})
+	if err != nil {
+		return err
+	}
+	workflowID := uuid.UUID(wf.WorkflowID.Bytes)
+	if !wf.WorkflowID.Valid {
+		workflowID, err = defaultWorkflowID(ctx, q, issue.WorkspaceID)
+		if err != nil {
+			return err
+		}
+	}
+	next := step.NextStatusKey
+	if next == nil {
+		next = step.EffectiveNextStatusKey
+	}
+	p.WorkflowStep = step.StatusKey
+	p.TriggerContext, err = json.Marshal(workflowRunContext{WorkflowID: workflowID, StatusKey: step.StatusKey, Instructions: step.Instructions, NextStatusKey: next, BackStatusKey: step.BackStatusKey})
+	return err
 }
 
 func lockCollaborationAgents(ctx context.Context, q *db.Queries, ws uuid.UUID, ids []uuid.UUID, exclusive bool) (map[uuid.UUID]db.Agent, error) {

@@ -36,10 +36,12 @@ func (ErrStaleRevision) Error() string { return "issue revision is stale" }
 
 type Issue struct {
 	db.Issue
-	Identifier        string
-	SubIssueCount     int64
-	SubIssueDoneCount int64
-	Attachments       []db.Attachment
+	Identifier          string
+	SubIssueCount       int64
+	SubIssueDoneCount   int64
+	WaitingCount        int64
+	HasCancelledBlocker bool
+	Attachments         []db.Attachment
 	// Labels is never nil once an issue has been read for a response.
 	Labels []LabelSummary
 }
@@ -59,6 +61,7 @@ type IssueInput struct {
 	// DescriptionAttachmentIDs replaces the set and requires Revision when non-nil.
 	DescriptionAttachmentIDs []uuid.UUID
 	// LabelIDs replaces the issue's labels when SetLabels is true. An empty set clears them.
+	DependsOn []string
 	LabelIDs  []uuid.UUID
 	SetLabels bool
 }
@@ -162,6 +165,12 @@ func (s *IssueService) Create(ctx context.Context, wsID uuid.UUID, actor Actor, 
 		(!in.ParentID.Valid || in.ParentID.Bytes != run.IssueID) {
 		return Issue{}, ErrRunForbidden
 	}
+	if len(in.DependsOn) > maxIssueDependencies {
+		return Issue{}, ErrValidation{Field: "depends_on", Message: "an issue can wait on at most 50 issues"}
+	}
+	if _, fromRun := RunPrincipalFrom(ctx); fromRun && len(in.DependsOn) > 0 {
+		return Issue{}, ErrRunForbidden
+	}
 	if in.DescriptionAttachmentIDs != nil {
 		return Issue{}, ErrValidation{Field: "description_attachment_ids", Message: "description attachments require an existing issue"}
 	}
@@ -186,6 +195,7 @@ func (s *IssueService) Create(ctx context.Context, wsID uuid.UUID, actor Actor, 
 	var queued db.Run
 	var receipt db.ChatMessage
 	var replayed bool
+	var blockerIDs []uuid.UUID
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
 		if err := lockIssueWorkspace(ctx, q, wsID); err != nil {
@@ -282,11 +292,24 @@ func (s *IssueService) Create(ctx context.Context, wsID uuid.UUID, actor Actor, 
 				return err
 			}
 		}
-		queued, err = trigger.persist(ctx, q, created)
-		if err != nil {
+		if err := RecordIssueActivities(ctx, q, actor, nil, created, IssueActivityContext{}); err != nil {
 			return err
 		}
-		if err := RecordIssueActivities(ctx, q, actor, nil, created, IssueActivityContext{}); err != nil {
+		for _, ref := range in.DependsOn {
+			blocker, err := loadIssueBlocker(ctx, q, workspace, ref, "depends_on")
+			if err != nil {
+				return err
+			}
+			if blocker.ID == created.ID {
+				return ErrDependencyCycle
+			}
+			if err := s.insertIssueDependency(ctx, q, actor, wsID, created.ID, blocker.ID); err != nil {
+				return err
+			}
+			blockerIDs = append(blockerIDs, blocker.ID)
+		}
+		queued, err = trigger.persist(ctx, q, &created)
+		if err != nil {
 			return err
 		}
 		if err := fenceRunWrite(ctx, q, wsID, s.now); err != nil {
@@ -295,6 +318,9 @@ func (s *IssueService) Create(ctx context.Context, wsID uuid.UUID, actor Actor, 
 		issue = issueDetails(workspace.IssuePrefix, created, 0, 0)
 		issues := []Issue{issue}
 		if err := attachIssueLabels(ctx, q, wsID, issues); err != nil {
+			return err
+		}
+		if err := attachIssueDependencyCounts(ctx, q, wsID, issues); err != nil {
 			return err
 		}
 		issue = issues[0]
@@ -312,6 +338,7 @@ func (s *IssueService) Create(ctx context.Context, wsID uuid.UUID, actor Actor, 
 	})
 	if err == nil && !replayed {
 		s.publish(wsID, actor, EventIssueCreated, issue)
+		s.publishDependencyIssues(ctx, s.pool, s.queries, wsID, actor, blockerIDs)
 		s.publish(wsID, actor, EventActivityCreated, issue.ID)
 		s.Runs.publishQueued(actor, queued)
 		if in.ChatSource != nil {
@@ -322,6 +349,9 @@ func (s *IssueService) Create(ctx context.Context, wsID uuid.UUID, actor Actor, 
 }
 
 func (s *IssueService) Update(ctx context.Context, wsID uuid.UUID, ref string, in IssueInput) (Issue, error) {
+	if in.DependsOn != nil {
+		return Issue{}, ErrValidation{Field: "depends_on", Message: "use the issue dependencies endpoint"}
+	}
 	actor, err := ActorFromContext(ctx)
 	if err != nil {
 		return Issue{}, err
@@ -464,7 +494,7 @@ func (s *IssueService) Update(ctx context.Context, wsID uuid.UUID, ref string, i
 		if err != nil {
 			return fmt.Errorf("update issue: %w", err)
 		}
-		queued, err = trigger.persist(ctx, q, updated)
+		queued, err = trigger.persist(ctx, q, &updated)
 		if err != nil {
 			return err
 		}
@@ -496,12 +526,18 @@ func (s *IssueService) Update(ctx context.Context, wsID uuid.UUID, ref string, i
 		if attachmentsChanged {
 			s.publish(wsID, actor, EventIssueAttachmentsChanged, issue.ID)
 		}
+		if in.StatusKey != nil || in.ProjectID != nil {
+			s.Runs.checkChangedIssueDependencies(ctx, wsID, actor, []uuid.UUID{issue.ID})
+		} else if in.SetAssignee && issue.DependencyStartHeld {
+			s.Runs.checkHeldIssues(ctx, wsID, actor, []uuid.UUID{issue.ID})
+		}
 	}
 	return issue, err
 }
 
 func (s *IssueService) Delete(ctx context.Context, wsID uuid.UUID, ref string, actor Actor, role string) error {
 	var deletedID uuid.UUID
+	var dependents, dependencyNeighbors []uuid.UUID
 	var cancelled []db.Run
 	var children []db.ClearIssueParentsRow
 	var childIDs []uuid.UUID
@@ -572,6 +608,21 @@ func (s *IssueService) Delete(ctx context.Context, wsID uuid.UUID, ref string, a
 		if err := recordIssueActivitySet(ctx, q, actor, childIDs, &db.Issue{ParentID: parentID}, detached, IssueActivityContext{}); err != nil {
 			return err
 		}
+		links, err := q.DeleteIssueDependencyLinks(ctx, db.DeleteIssueDependencyLinksParams{WorkspaceID: wsID, ID: row.ID})
+		if err != nil {
+			return fmt.Errorf("clear deleted issue dependencies: %w", err)
+		}
+		for _, link := range links {
+			if link.BlockerID == row.ID {
+				dependents = append(dependents, link.IssueID)
+				dependencyNeighbors = append(dependencyNeighbors, link.IssueID)
+				if err := s.Runs.recordDependencyActivity(ctx, q, actor, wsID, link.IssueID, "dependency_removed", row.ID); err != nil {
+					return err
+				}
+			} else {
+				dependencyNeighbors = append(dependencyNeighbors, link.BlockerID)
+			}
+		}
 		if err := q.DeleteIssue(ctx, db.DeleteIssueParams{WorkspaceID: wsID, ID: row.ID}); err != nil {
 			return fmt.Errorf("delete issue: %w", err)
 		}
@@ -582,6 +633,13 @@ func (s *IssueService) Delete(ctx context.Context, wsID uuid.UUID, ref string, a
 		return err
 	}
 	s.publish(wsID, actor, EventIssueDeleted, deletedID)
+	s.publishDependencyIssues(ctx, s.pool, s.queries, wsID, actor, dependencyNeighbors)
+	for _, id := range dependents {
+		s.publish(wsID, actor, EventActivityCreated, id)
+	}
+	if len(dependents) > 0 {
+		s.Runs.checkHeldIssues(ctx, wsID, actor, dependents)
+	}
 	for _, run := range cancelled {
 		s.Runs.publishCancelled(actor, run)
 	}
@@ -650,7 +708,11 @@ func readIssueDetails(ctx context.Context, q *db.Queries, prefix string, row db.
 	if err != nil {
 		return Issue{}, fmt.Errorf("count issue children: %w", err)
 	}
-	return issueDetails(prefix, row, counts.Total, counts.Done), nil
+	issues := []Issue{issueDetails(prefix, row, counts.Total, counts.Done)}
+	if err := attachIssueDependencyCounts(ctx, q, row.WorkspaceID, issues); err != nil {
+		return Issue{}, err
+	}
+	return issues[0], nil
 }
 
 func issueDetails(prefix string, row db.Issue, total, done int64) Issue {

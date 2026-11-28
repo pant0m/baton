@@ -39,6 +39,7 @@ export const workPrefixes = {
   issues: (wsId: string) => work(wsId, "issues"),
   issue: (wsId: string) => work(wsId, "issue"),
   issueChildren: (wsId: string) => work(wsId, "issue-children"),
+  issueDependencies: (wsId: string) => work(wsId, "issue-dependencies"),
 };
 
 export const workKeys = {
@@ -84,5 +85,6 @@ export const workKeys = {
   activities: (wsId: string, issueId: string) => [...workPrefixes.activities(wsId), issueId] as const,
   issueAttachments: (wsId: string, issueId: string) => [...workPrefixes.issueAttachments(wsId), issueId] as const,
   pins: (wsId: string) => work(wsId, "pins"),
+  issueDependencies: (wsId: string, issueId: string) => [...workPrefixes.issueDependencies(wsId), issueId] as const,
   issueChildren: (wsId: string, issueId: string) => [...workPrefixes.issueChildren(wsId), issueId] as const,
 };

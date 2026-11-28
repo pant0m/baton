@@ -6,3 +6,4 @@ export * from "./workflow-rules";
 export * from "./position";
 export * from "./view-store";
 export * from "./reviews";
+export type { IssueDependencies } from "./dependencies-schema";

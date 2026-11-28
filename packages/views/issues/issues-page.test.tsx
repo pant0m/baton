@@ -517,3 +517,10 @@ test("list rows render label chips beside the title", async () => {
   const row = (await screen.findByRole("link", { name: "Task 1" })).closest("li");
   expect(row?.querySelector("[data-label-chip]")?.textContent).toBe("Bug");
 });
+
+test.each(["board", "list"])("waiting badge appears in the %s layout", async view => {
+  mountIssues(<IssuesPage />, { issues: [issue(1, "todo", { waiting_count: 2, has_cancelled_blocker: true })] });
+  await screen.findByRole("link", { name: "Task 1" });
+  if (view === "list") fireEvent.click(screen.getByRole("button", { name: t("issueListView") }));
+  expect(await screen.findByText(format(t("issueWaitingCount"), { count: 2 }))).toBeTruthy();
+});

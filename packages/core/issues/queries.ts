@@ -25,3 +25,7 @@ export function issueQueryOptions(api: ApiClient, wsId: string, idOrIdentifier: 
 export function issueChildrenQueryOptions(api: ApiClient, wsId: string, issueId: string) {
   return queryOptions({ queryKey: workKeys.issueChildren(wsId, issueId), queryFn: () => api.listChildren(issueId) });
 }
+
+export function issueDependenciesQueryOptions(api: ApiClient, wsId: string, issueId: string) {
+  return queryOptions({ queryKey: workKeys.issueDependencies(wsId, issueId), queryFn: () => api.listIssueDependencies(issueId) });
+}

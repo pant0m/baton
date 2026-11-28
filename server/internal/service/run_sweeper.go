@@ -105,6 +105,7 @@ func (s *RunSweeper) sweep(ctx context.Context, started time.Time, lastSweep map
 		return
 	}
 	for _, wsID := range workspaces {
+		s.runs.checkHeldIssues(ctx, wsID, Actor{}, nil)
 		start, found := lastSweep[wsID]
 		if !found {
 			start = started

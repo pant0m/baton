@@ -35,6 +35,7 @@ export function RunStatusBadge({ status }: { status: RunStatus }) {
 export function runTriggerLabel(kind: string) {
   switch (kind) {
     case "assign": return tCollab("runTriggerAssign");
+    case "dependency": return tCollab("runTriggerDependency");
     case "workflow": return tCollab("runTriggerWorkflow");
     case "mention": return tCollab("runTriggerMention");
     case "reply": return tCollab("runTriggerReply");

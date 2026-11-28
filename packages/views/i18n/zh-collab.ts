@@ -50,6 +50,7 @@ export const zhCollab = {
   runLeftoverRefHint: "智能体已自行提交成果，其余未提交文件已另存至隐藏引用，可用 git show / git restore 查看或恢复。",
   runTriggerAssign: "任务分配",
   runTriggerWorkflow: "工作流交接",
+  runTriggerDependency: "前置完成",
   runTriggerMention: "评论提及",
   runTriggerReply: "评论回复",
   runTriggerSquadDispatch: "小队派发",

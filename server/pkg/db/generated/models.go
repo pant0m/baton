@@ -173,26 +173,27 @@ type Comment struct {
 }
 
 type Issue struct {
-	ID                 uuid.UUID   `json:"id"`
-	WorkspaceID        uuid.UUID   `json:"workspace_id"`
-	Number             int32       `json:"number"`
-	Title              string      `json:"title"`
-	Description        string      `json:"description"`
-	StatusKey          string      `json:"status_key"`
-	Priority           string      `json:"priority"`
-	AssigneeType       pgtype.Text `json:"assignee_type"`
-	AssigneeID         pgtype.UUID `json:"assignee_id"`
-	CreatorType        string      `json:"creator_type"`
-	CreatorID          uuid.UUID   `json:"creator_id"`
-	ProjectID          pgtype.UUID `json:"project_id"`
-	ParentID           pgtype.UUID `json:"parent_id"`
-	StartDate          pgtype.Date `json:"start_date"`
-	DueDate            pgtype.Date `json:"due_date"`
-	Position           float64     `json:"position"`
-	Revision           int32       `json:"revision"`
-	CreatedAt          time.Time   `json:"created_at"`
-	UpdatedAt          time.Time   `json:"updated_at"`
-	AcceptanceCriteria string      `json:"acceptance_criteria"`
+	ID                  uuid.UUID   `json:"id"`
+	WorkspaceID         uuid.UUID   `json:"workspace_id"`
+	Number              int32       `json:"number"`
+	Title               string      `json:"title"`
+	Description         string      `json:"description"`
+	StatusKey           string      `json:"status_key"`
+	Priority            string      `json:"priority"`
+	AssigneeType        pgtype.Text `json:"assignee_type"`
+	AssigneeID          pgtype.UUID `json:"assignee_id"`
+	CreatorType         string      `json:"creator_type"`
+	CreatorID           uuid.UUID   `json:"creator_id"`
+	ProjectID           pgtype.UUID `json:"project_id"`
+	ParentID            pgtype.UUID `json:"parent_id"`
+	StartDate           pgtype.Date `json:"start_date"`
+	DueDate             pgtype.Date `json:"due_date"`
+	Position            float64     `json:"position"`
+	Revision            int32       `json:"revision"`
+	CreatedAt           time.Time   `json:"created_at"`
+	UpdatedAt           time.Time   `json:"updated_at"`
+	AcceptanceCriteria  string      `json:"acceptance_criteria"`
+	DependencyStartHeld bool        `json:"dependency_start_held"`
 }
 
 type IssueActivity struct {
@@ -205,6 +206,15 @@ type IssueActivity struct {
 	Details     []byte    `json:"details"`
 	CreatedAt   time.Time `json:"created_at"`
 	PublicID    uuid.UUID `json:"public_id"`
+}
+
+type IssueDependency struct {
+	WorkspaceID   uuid.UUID `json:"workspace_id"`
+	IssueID       uuid.UUID `json:"issue_id"`
+	BlockerID     uuid.UUID `json:"blocker_id"`
+	CreatedByType string    `json:"created_by_type"`
+	CreatedByID   uuid.UUID `json:"created_by_id"`
+	CreatedAt     time.Time `json:"created_at"`
 }
 
 type IssueLabel struct {

@@ -361,6 +361,7 @@ test("localizes all Plan 4 run trigger kinds and maps validation_error in errorM
   const cases = [
     ["assign", "runTriggerAssign"],
     ["workflow", "runTriggerWorkflow"],
+    ["dependency", "runTriggerDependency"],
     ["mention", "runTriggerMention"],
     ["reply", "runTriggerReply"],
     ["squad_dispatch", "runTriggerSquadDispatch"],

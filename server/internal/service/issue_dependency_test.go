@@ -1,0 +1,222 @@
+package service_test
+
+import (
+	"context"
+	"errors"
+	"sync"
+	"testing"
+	"time"
+
+	"baton/server/internal/service"
+
+	"github.com/jackc/pgx/v5/pgtype"
+)
+
+func createWaitingIssue(t *testing.T, f runFixture, blockers ...string) service.Issue {
+	t.Helper()
+	issue, err := f.issues.Create(t.Context(), f.ws, f.actor, service.IssueInput{
+		Title: new("Dependent"), SetAssignee: true, Assignee: &service.Actor{Type: "agent", ID: f.agent}, DependsOn: blockers,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return issue
+}
+
+func dependencyRunCount(t *testing.T, f runFixture, issue service.Issue) (int, int) {
+	t.Helper()
+	var total, released int
+	err := f.pool.QueryRow(t.Context(), "SELECT count(*), count(*) FILTER (WHERE trigger_kind='dependency') FROM runs WHERE workspace_id=$1 AND issue_id=$2", f.ws, issue.ID).Scan(&total, &released)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return total, released
+}
+
+func requireDependencyRuns(t *testing.T, f runFixture, issue service.Issue, n int) {
+	t.Helper()
+	if total, released := dependencyRunCount(t, f, issue); total != n || released != n {
+		t.Fatalf("runs total=%d dependency=%d, want %d of each", total, released, n)
+	}
+}
+
+func TestIssueDependencyRelease(t *testing.T) {
+	f := newRunFixture(t)
+	ctx := service.WithMemberActor(t.Context(), f.owner)
+	b, c := f.createRunIssue(t, "todo"), f.createRunIssue(t, "todo")
+	d := createWaitingIssue(t, f, b.Identifier, c.ID.String())
+	if d.WaitingCount != 2 {
+		t.Fatalf("create waiting count = %d", d.WaitingCount)
+	}
+	requireDependencyRuns(t, f, d, 0)
+	setStatus := func(ref, status string) error {
+		_, err := f.issues.Update(ctx, f.ws, ref, service.IssueInput{StatusKey: &status})
+		return err
+	}
+	if err := setStatus(b.Identifier, "done"); err != nil {
+		t.Fatal(err)
+	}
+	after, err := f.issues.Get(ctx, f.ws, d.Identifier)
+	if err != nil || after.WaitingCount != 1 {
+		t.Fatalf("after one completion: waiting=%d, err=%v", after.WaitingCount, err)
+	}
+	requireDependencyRuns(t, f, d, 0)
+	if err := setStatus(b.Identifier, "todo"); err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	for _, ref := range []string{b.Identifier, c.Identifier} {
+		wg.Go(func() {
+			if err := setStatus(ref, "done"); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	wg.Wait()
+	requireDependencyRuns(t, f, d, 1)
+	if _, err := f.pool.Exec(ctx, "UPDATE runs SET status='completed' WHERE workspace_id=$1 AND issue_id=$2", f.ws, d.ID); err != nil {
+		t.Fatal(err)
+	}
+	for _, status := range []string{"todo", "done"} {
+		if err := setStatus(c.Identifier, status); err != nil {
+			t.Fatal(err)
+		}
+	}
+	requireDependencyRuns(t, f, d, 1)
+}
+
+func TestIssueDependencyConcurrentCycle(t *testing.T) {
+	f := newRunFixture(t)
+	ctx := service.WithMemberActor(t.Context(), f.owner)
+	a, b := f.createRunIssue(t, "todo"), f.createRunIssue(t, "todo")
+	workspace, err := service.NewWorkspaceService(f.pool, f.q, statusClock).Create(ctx, f.owner,
+		service.CreateWorkspaceInput{Name: "Second Workspace", Slug: "second-workspace"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	external, err := f.issues.Create(ctx, workspace.ID, f.actor, service.IssueInput{Title: new("External issue")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.issues.AddDependency(ctx, f.ws, a.Identifier, external.ID.String()); err == nil {
+		t.Fatal("accepted a dependency outside this workspace")
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	tx, pid := f.lockRunTestRow(t, ctx, "SELECT pg_backend_pid() FROM workspaces WHERE id=$1 AND id=$2 FOR UPDATE", f.ws)
+	start := make(chan struct{})
+	results := make(chan error, 2)
+	for _, pair := range [][2]string{{a.Identifier, b.Identifier}, {b.Identifier, a.Identifier}} {
+		go func() {
+			<-start
+			results <- f.issues.AddDependency(ctx, f.ws, pair[0], pair[1])
+		}()
+	}
+	close(start)
+	f.waitRunLock(t, ctx, pid, 2)
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	first, second := <-results, <-results
+	if !(first == nil && errors.Is(second, service.ErrDependencyCycle) || second == nil && errors.Is(first, service.ErrDependencyCycle)) {
+		t.Fatalf("concurrent adds = %v, %v", first, second)
+	}
+}
+
+func TestIssueDependencyCancelledThenRemoved(t *testing.T) {
+	f := newRunFixture(t)
+	ctx := service.WithMemberActor(t.Context(), f.owner)
+	blocker := f.createRunIssue(t, "todo")
+	d := createWaitingIssue(t, f, blocker.Identifier)
+	if _, err := f.issues.Move(ctx, f.ws, blocker.Identifier, service.IssueMoveInput{StatusKey: "cancelled"}); err != nil {
+		t.Fatal(err)
+	}
+	after, err := f.issues.Get(ctx, f.ws, d.Identifier)
+	if err != nil || after.WaitingCount != 1 || !after.HasCancelledBlocker {
+		t.Fatalf("after cancellation: %+v, %v", after, err)
+	}
+	requireDependencyRuns(t, f, d, 0)
+	if err := f.issues.RemoveDependency(ctx, f.ws, d.Identifier, blocker.ID); err != nil {
+		t.Fatal(err)
+	}
+	requireDependencyRuns(t, f, d, 1)
+}
+
+func TestIssueDependencySweeperCatchUp(t *testing.T) {
+	f := newRunFixture(t)
+	blocker := f.createRunIssue(t, "todo")
+	d := createWaitingIssue(t, f, blocker.Identifier)
+	// Simulate exiting after changing the blocker and before checking dependents.
+	if _, err := f.pool.Exec(t.Context(), "UPDATE issues SET status_key='done' WHERE workspace_id=$1 AND id=$2", f.ws, blocker.ID); err != nil {
+		t.Fatal(err)
+	}
+	sweeper := service.NewRunSweeper(f.runs, service.NewRuntimeService(f.pool, f.q, statusClock), nil, 5*time.Millisecond, time.Minute)
+	done := sweeper.Start(t.Context())
+	t.Cleanup(func() { <-done })
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if total, _ := dependencyRunCount(t, f, d); total != 0 {
+			requireDependencyRuns(t, f, d, 1)
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("sweeper did not release the held issue")
+}
+
+func TestIssueDependencyDeleteBlocker(t *testing.T) {
+	f := newRunFixture(t)
+	ctx := service.WithMemberActor(t.Context(), f.owner)
+	blocker := f.createRunIssue(t, "cancelled")
+	d := createWaitingIssue(t, f, blocker.Identifier)
+	requireDependencyRuns(t, f, d, 0)
+	if err := f.issues.Delete(ctx, f.ws, blocker.Identifier, f.actor, "owner"); err != nil {
+		t.Fatal(err)
+	}
+	links, err := f.issues.Dependencies(ctx, f.ws, d.Identifier)
+	if err != nil || len(links.WaitingOn) != 0 {
+		t.Fatalf("dependencies after delete = %+v, %v", links, err)
+	}
+	requireDependencyRuns(t, f, d, 1)
+}
+
+func TestIssueDependencyHeldWorkflowKeepsStepInstructions(t *testing.T) {
+	f := newRunFixture(t)
+	ctx := service.WithMemberActor(t.Context(), f.owner)
+	flow := workflowInput("Dependency workflow", "in_progress")
+	for i := range flow.Steps {
+		if flow.Steps[i].StatusKey == "in_progress" {
+			flow.Steps[i].Handler = service.StepHandler{Type: "agent", ID: &f.agent}
+			flow.Steps[i].Instructions = "Verify the release"
+		}
+	}
+	wf := f.create(t, flow)
+	project, err := service.NewProjectService(f.pool, f.q, statusClock, nil).Create(ctx, f.ws, f.owner, service.ProjectInput{Name: new("Release")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.SwitchProjectWorkflow(ctx, f.ws, project.ID, "owner", &wf.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	blocker := f.createRunIssue(t, "todo")
+	dependent, err := f.issues.Create(ctx, f.ws, f.actor, service.IssueInput{
+		Title: new("Workflow dependent"), ProjectID: &pgtype.UUID{Bytes: project.ID, Valid: true},
+		DependsOn: []string{blocker.Identifier},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.issues.Move(ctx, f.ws, dependent.Identifier, service.IssueMoveInput{StatusKey: "in_progress"}); err != nil {
+		t.Fatal(err)
+	}
+	requireDependencyRuns(t, f, dependent, 0)
+	if _, err := f.issues.Move(ctx, f.ws, blocker.Identifier, service.IssueMoveInput{StatusKey: "done"}); err != nil {
+		t.Fatal(err)
+	}
+	requireDependencyRuns(t, f, dependent, 1)
+	var step, instructions string
+	err = f.pool.QueryRow(ctx, "SELECT workflow_step, trigger_context->>'step_instructions' FROM runs WHERE workspace_id=$1 AND issue_id=$2", f.ws, dependent.ID).Scan(&step, &instructions)
+	if err != nil || step != "in_progress" || instructions != "Verify the release" {
+		t.Fatalf("released workflow step=%q instructions=%q error=%v", step, instructions, err)
+	}
+}

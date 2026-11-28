@@ -23,15 +23,18 @@ const issueFields = z.object({
   updated_at: timestamp,
   sub_issue_count: z.number().int(),
   sub_issue_done_count: z.number().int(),
+  waiting_count: z.number().int().nonnegative().default(0),
+  has_cancelled_blocker: z.boolean().default(false),
   labels: z.array(LabelSummarySchema).default([]),
 });
 
 function mapIssue<T extends z.infer<typeof issueFields>>({
   status_key, project_id, parent_id, start_date, due_date, created_at, updated_at,
-  sub_issue_count, sub_issue_done_count, ...issue
+  sub_issue_count, sub_issue_done_count, waiting_count, has_cancelled_blocker, ...issue
 }: T) {
   return {
     ...issue, statusKey: status_key, projectId: project_id, parentId: parent_id, startDate: start_date, dueDate: due_date,
+    waitingCount: waiting_count, hasCancelledBlocker: has_cancelled_blocker,
     createdAt: created_at, updatedAt: updated_at, subIssueCount: sub_issue_count, subIssueDoneCount: sub_issue_done_count,
   };
 }
@@ -61,7 +64,7 @@ type IssueFields = {
   dueDate?: string | null;
   labelIds?: readonly string[];
 };
-export type CreateIssueInput = IssueFields & { title: string; description?: string };
+export type CreateIssueInput = IssueFields & { title: string; description?: string; dependsOn?: readonly string[] };
 export type ReviewDeliveryInput = { reviewSummary?: string; reviewCommentId?: string };
 export type UpdateIssueInput = IssueFields & ReviewDeliveryInput & (
   | ({ revision: number } & (
@@ -93,6 +96,7 @@ export type ListIssuesInput = IssueListFilters & { cursor?: string };
 export function issueBody(input: CreateIssueInput | UpdateIssueInput) {
   return {
     acceptance_criteria: input.acceptanceCriteria,
+    ...("dependsOn" in input && { depends_on: input.dependsOn }),
     ...("reviewSummary" in input && { review_summary: input.reviewSummary }),
     ...("reviewCommentId" in input && { review_comment_id: input.reviewCommentId }),
     title: input.title, description: input.description, status_key: input.statusKey, priority: input.priority,

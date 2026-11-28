@@ -81,6 +81,9 @@ func (s *IssueService) Children(ctx context.Context, wsID uuid.UUID, ref string)
 		for _, row := range rows {
 			children = append(children, issueDetails(workspace.IssuePrefix, row.Issue, row.SubIssueCount, row.SubIssueDoneCount))
 		}
+		if err := attachIssueDependencyCounts(ctx, q, wsID, children); err != nil {
+			return err
+		}
 		return attachIssueLabels(ctx, q, wsID, children)
 	})
 	return children, truncated, err

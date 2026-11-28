@@ -17,6 +17,7 @@ import { projectPriorities, projectPriorityLabel } from "../projects/project-dis
 import { LoadFeedback } from "../settings/settings-controls";
 import { statusLabel } from "../status-label";
 import { AttachmentList } from "./attachment-list";
+import { IssueDependenciesSection } from "./issue-dependencies";
 import { HandoffConfirm, ReviewDeliveryConfirm } from "./handoff-confirm";
 import { actorLabel, memberName, SquadAssigneeBadge } from "./issue-display";
 
@@ -354,6 +355,7 @@ export function IssueSidebar({ issue, statuses, members, agents, squads: squadsP
       onConfirm={delivery => changeProject(selectedProject, delivery)} />}
     <LabelsField issue={issue} save={save} />
     <ParentField issue={issue} save={save} />
+    <IssueDependenciesSection issue={issue} statuses={statuses} />
     <DateField name="start" issue={issue} save={save} />
     <DateField name="due" issue={issue} save={save} />
     <AttachmentList issueId={issue.id} apiBase={apiBase} />

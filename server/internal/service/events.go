@@ -147,6 +147,9 @@ func issueEventSnapshots(ctx context.Context, q *db.Queries, wsID uuid.UUID, ids
 		issue.Attachments = byIssue[issue.ID]
 		out = append(out, issue)
 	}
+	if err := attachIssueDependencyCounts(ctx, q, wsID, out); err != nil {
+		return nil, err
+	}
 	if err := attachIssueLabels(ctx, q, wsID, out); err != nil {
 		return nil, err
 	}
