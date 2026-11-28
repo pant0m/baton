@@ -2,7 +2,7 @@ import {
   ApiError, projectResourcesQueryOptions, useAddProjectResourceMutation, useRemoveProjectResourceMutation,
   useUpdateProjectResourceMutation, type LocalDirectoryMode, type ProjectResource, type UpdateProjectResourceInput,
 } from "@baton/core";
-import { Button, Callout, ConfirmDialog, Dialog, Field, Input, Select } from "@baton/ui";
+import { Badge, Button, Callout, ConfirmDialog, Dialog, EmptyState, Field, Input, Select } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useId, useState, type FormEvent } from "react";
 import { errorMessage } from "../error-message";
@@ -68,16 +68,16 @@ export function ResourcesPanel({ projectId, deleting = false }: { projectId: str
       </div>
       <LoadFeedback queries={[query]} />
       {query.data?.truncated && <p className="text-caption text-muted">{t("projectResourcesTruncated")}</p>}
-      {resources?.length === 0 && <p className="text-muted">{t("projectResourcesEmpty")}</p>}
+      {resources?.length === 0 && <EmptyState title={t("projectResourcesEmpty")} className="py-6" />}
       {!!resources?.length && (
-        <ul className="divide-y divide-divider rounded-panel border border-divider bg-surface px-4">
+        <ul className="divide-y divide-divider overflow-hidden rounded-panel border border-divider bg-surface shadow-(--shadow-card)">
           {resources.map(resource => (
-            <li key={resource.id} className="grid gap-1 py-3 wrap-anywhere">
+            <li key={resource.id} className="grid gap-1 px-4 py-3 transition-colors wrap-anywhere hover:bg-surface-subtle/50">
               {resource.kind === "repository" ? (
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <dl className="grid min-w-0 gap-1">
                     <div>
-                      <dt className="text-caption text-muted">{t("projectRepository")}</dt>
+                      <dt><Badge tone="neutral">{t("projectRepository")}</Badge></dt>
                       <dd className="font-medium">{resource.label || resource.ref.url}</dd>
                     </div>
                     {resource.label && <div>
@@ -92,7 +92,7 @@ export function ResourcesPanel({ projectId, deleting = false }: { projectId: str
                     <Button variant="ghost" onClick={() => setDialog({ type: "edit", resource })}>
                       {format(t("projectEditResource"), { name: resource.label || resource.ref.url })}
                     </Button>
-                    <Button variant="ghost" onClick={() => setDialog({ type: "remove", resource })}>
+                    <Button variant="ghost" className="text-danger-ink! hover:bg-danger-surface!" onClick={() => setDialog({ type: "remove", resource })}>
                       {format(t("projectRemoveResource"), { name: resource.label || resource.ref.url })}
                     </Button>
                   </div>
@@ -101,7 +101,7 @@ export function ResourcesPanel({ projectId, deleting = false }: { projectId: str
                 <div className="grid gap-2">
                   <div className="flex flex-wrap items-start justify-between gap-2">
                     <div className="grid min-w-0 gap-1">
-                      <p className="text-caption text-muted">{t("projectLocalDirectory")}</p>
+                      <p><Badge tone="info">{t("projectLocalDirectory")}</Badge></p>
                       {resource.label && <p className="font-medium">{resource.label}</p>}
                       <dl className="grid gap-1">
                         <div className="flex flex-wrap gap-x-2"><dt className="text-muted">{t("projectMachine")}</dt><dd>{machineNames.get(resource.ref.machineId) ?? resource.ref.machineId}</dd></div>
@@ -129,7 +129,7 @@ export function ResourcesPanel({ projectId, deleting = false }: { projectId: str
                       </dl>
                     </div>
                     {resource.ref.mode !== "unknown" && (
-                      <Button variant="ghost" onClick={() => setDialog({ type: "remove", resource })}>
+                      <Button variant="ghost" className="text-danger-ink! hover:bg-danger-surface!" onClick={() => setDialog({ type: "remove", resource })}>
                         {format(t("projectRemoveResource"), { name: resource.label || resource.ref.path })}
                       </Button>
                     )}

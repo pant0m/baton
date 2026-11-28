@@ -2,7 +2,7 @@
 
 import { ApiError, membersQueryOptions, paths, projectQueryOptions, useDeleteProjectMutation,
   useUpdateProjectMutation, type Project } from "@baton/core";
-import { Badge, Button, ConfirmDialog } from "@baton/ui";
+import { Avatar, Badge, Button, ConfirmDialog } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useId, useState, type ReactNode } from "react";
 import { errorMessage } from "../error-message";
@@ -12,7 +12,9 @@ import { useWorkspace } from "../layout/workspace-guard";
 import { useApi } from "../platform/api-context";
 import { NavigationLink, useNavigation } from "../platform/navigation";
 import { LoadFeedback } from "../settings/settings-controls";
-import { ProjectDate, ProjectIcon, projectLeadLabel, projectPriorityLabel, ProjectProgressBar, projectStatusLabel } from "./project-display";
+import {
+  ProjectDate, ProjectIcon, projectLeadLabel, projectPriorityLabel, ProjectProgressBar, projectStatusLabel, projectStatusTones,
+} from "./project-display";
 import { ProjectForm } from "./project-form";
 import { ResourcesPanel } from "./resources-panel";
 import { ProjectWorkflowSwitch } from "./workflow-switch-dialog";
@@ -76,6 +78,8 @@ function ProjectContent({ project, board, remove, deleting, onConfirmDelete }: {
   const canChangeLead = canSwitch || canDelete;
   const { done, total, cancelled, percent } = project.progress;
   const close = () => setDialog(undefined);
+  const leadMember = project.lead?.type === "member" && members.data
+    ? members.data.members.find(member => member.userId === project.lead?.id) : undefined;
 
   return (
     <>
@@ -86,7 +90,8 @@ function ProjectContent({ project, board, remove, deleting, onConfirmDelete }: {
         </h1>
         <div className="flex flex-wrap gap-2">
           <Button variant="ghost" disabled={!members.data} onClick={() => setDialog("edit")}>{t("projectEdit")}</Button>
-          {canDelete && <Button variant="ghost" onClick={() => setDialog("delete")}>{t("projectDelete")}</Button>}
+          {canDelete && <Button variant="ghost" className="text-danger-ink! hover:bg-danger-surface!"
+            onClick={() => setDialog("delete")}>{t("projectDelete")}</Button>}
           <Button variant="ghost" className="border border-divider aria-expanded:bg-info-surface" aria-expanded={detailsOpen}
             aria-controls={detailsOpen ? detailsId : undefined} onClick={() => setDetailsOpen(open => !open)}>
             {t("projectDetails")}
@@ -97,19 +102,26 @@ function ProjectContent({ project, board, remove, deleting, onConfirmDelete }: {
       <div className={`grid items-start gap-6 ${detailsOpen ? "lg:grid-cols-[minmax(0,1fr)_20rem]" : ""}`}>
         <div className="min-w-0">{!deleting && board}</div>
         {detailsOpen && <aside id={detailsId} aria-label={t("projectDetails")} className="grid min-w-0 gap-6">
-          {project.description && <p className="whitespace-pre-wrap wrap-anywhere">{project.description}</p>}
-          <dl className="grid grid-cols-2 gap-x-4 gap-y-3">
-            <div><dt className="text-caption text-muted">{t("projectStatus")}</dt><dd><Badge>{projectStatusLabel(project.status)}</Badge></dd></div>
-            <div><dt className="text-caption text-muted">{t("projectPriority")}</dt><dd>{projectPriorityLabel(project.priority)}</dd></div>
-            {members.data && <div className="col-span-2">
-              <dt className="text-caption text-muted">{t("projectLead")}</dt>
-              <dd className="wrap-anywhere">{projectLeadLabel(project.lead, members.data.members, members.data.truncated)}</dd>
-            </div>}
-            <div><dt className="text-caption text-muted">{t("projectStartDate")}</dt><dd><ProjectDate value={project.startDate} /></dd></div>
-            <div><dt className="text-caption text-muted">{t("projectTargetDate")}</dt><dd><ProjectDate value={project.targetDate} /></dd></div>
-          </dl>
-          {canSwitch && <ProjectWorkflowSwitch project={project} />}
-          <section aria-labelledby={progressHeading} className="grid gap-3 rounded-panel border border-divider bg-surface p-4">
+          <div className="grid gap-4 rounded-panel border border-divider bg-surface p-4 shadow-(--shadow-card)">
+            {project.description && <p className="whitespace-pre-wrap wrap-anywhere">{project.description}</p>}
+            <dl className="grid grid-cols-2 gap-x-4 gap-y-3">
+              <div><dt className="text-caption text-muted">{t("projectStatus")}</dt>
+                <dd><Badge tone={projectStatusTones[project.status]}>{projectStatusLabel(project.status)}</Badge></dd></div>
+              <div><dt className="text-caption text-muted">{t("projectPriority")}</dt><dd>{projectPriorityLabel(project.priority)}</dd></div>
+              {members.data && <div className="col-span-2">
+                <dt className="text-caption text-muted">{t("projectLead")}</dt>
+                <dd className="flex min-w-0 items-center gap-2 wrap-anywhere">
+                  {leadMember && <Avatar name={leadMember.name} kind="member" size="xs" />}
+                  <span className="min-w-0">{projectLeadLabel(project.lead, members.data.members, members.data.truncated)}</span>
+                </dd>
+              </div>}
+              <div><dt className="text-caption text-muted">{t("projectStartDate")}</dt><dd><ProjectDate value={project.startDate} /></dd></div>
+              <div><dt className="text-caption text-muted">{t("projectTargetDate")}</dt><dd><ProjectDate value={project.targetDate} /></dd></div>
+            </dl>
+            {canSwitch && <ProjectWorkflowSwitch project={project} />}
+          </div>
+          <section aria-labelledby={progressHeading}
+            className="grid gap-3 rounded-panel border border-divider bg-surface p-4 shadow-(--shadow-card)">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 id={progressHeading} className="text-heading font-semibold">{t("projectProgress")}</h2>
               <p className="font-medium tabular-nums">{format(t("projectPercent"), { percent })}</p>

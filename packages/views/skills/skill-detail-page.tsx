@@ -4,7 +4,7 @@ import {
   paths, skillQueryOptions, useDeleteSkillFileMutation, useDeleteSkillMutation,
   useRefreshSkillMutation, useUpsertSkillFileMutation, type SkillDetail, type SkillFile,
 } from "@baton/core";
-import { Button, Callout, ConfirmDialog, Dialog, Field, Input, Textarea } from "@baton/ui";
+import { BadgeRibbonIcon, Button, Callout, ConfirmDialog, Dialog, EmptyState, Field, Input, Textarea } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { canManageAgents } from "../agents/agent-display";
@@ -50,16 +50,21 @@ function SkillDetailView({ skill }: { skill: SkillDetail }) {
   const isGitHub = skill.sourceKind === "github";
   return (
     <>
-      <header className="grid gap-3">
+      <header className="grid gap-4 rounded-panel border border-divider bg-surface p-5 shadow-(--shadow-card)">
         <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="flex min-w-0 flex-wrap items-center gap-2">
-            <h1 className="text-title font-semibold tracking-tight wrap-anywhere">{skill.name}</h1>
-            <SkillSource kind={skill.sourceKind} />
+          <div className="flex min-w-0 items-center gap-3">
+            <div aria-hidden="true" className="flex size-11 shrink-0 items-center justify-center rounded-xl bg-info-surface text-action">
+              <BadgeRibbonIcon />
+            </div>
+            <div className="flex min-w-0 flex-wrap items-center gap-2">
+              <h1 className="text-title font-semibold tracking-tight wrap-anywhere">{skill.name}</h1>
+              <SkillSource kind={skill.sourceKind} />
+            </div>
           </div>
           {canManage && <div className="flex flex-wrap gap-2">
             <Button variant="ghost" onClick={() => setAction({ kind: "edit" })}>{t("skillEdit")}</Button>
             {isGitHub && <Button variant="ghost" onClick={() => setAction({ kind: "refresh" })}>{t("skillRefresh")}</Button>}
-            <Button variant="ghost" onClick={() => setAction({ kind: "delete" })}>{t("skillDelete")}</Button>
+            <Button variant="ghost" className="text-danger-ink! hover:bg-danger-surface!" onClick={() => setAction({ kind: "delete" })}>{t("skillDelete")}</Button>
           </div>}
         </div>
         {skill.description && <p className="max-w-prose whitespace-pre-wrap wrap-anywhere">{skill.description}</p>}
@@ -74,35 +79,39 @@ function SkillDetailView({ skill }: { skill: SkillDetail }) {
             <dd><RuntimeTimestamp value={skill.updatedAt} /></dd></div>
         </dl>
       </header>
-      <section className="grid min-w-0 gap-3 rounded-panel border border-divider bg-surface p-4">
+      <section className="grid min-w-0 gap-3 rounded-panel border border-divider bg-surface p-4 shadow-(--shadow-card)">
         <h2 className="text-heading font-semibold">{t("skillContent")}</h2>
-        <pre className="whitespace-pre-wrap text-body wrap-anywhere">{skill.content}</pre>
+        <pre className="rounded-control border border-divider bg-canvas p-3.5 font-mono text-caption whitespace-pre-wrap wrap-anywhere">
+          {skill.content}
+        </pre>
       </section>
       <section className="grid gap-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-heading font-semibold">{t("skillFiles")}</h2>
           {canManage && <Button variant="ghost" onClick={() => setAction({ kind: "addFile" })}>{t("skillFileAdd")}</Button>}
         </div>
-        {skill.files.length ? <ul className="divide-y divide-divider rounded-panel border border-divider bg-surface">
+        {skill.files.length ? <ul className="divide-y divide-divider overflow-hidden rounded-panel border border-divider bg-surface shadow-(--shadow-card)">
           {skill.files.map(file => (
-            <li key={file.id} className="grid gap-2 p-4">
+            <li key={file.id} className="grid gap-2 p-4 transition-colors hover:bg-surface-subtle/50">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <details className="min-w-0">
                   <summary className="cursor-pointer wrap-anywhere"><code>{file.relPath}</code>
                     <span className="ml-2 text-caption text-muted">{format(t("skillBytes"), { count: file.sizeBytes })}</span>
                   </summary>
-                  <pre className="mt-2 whitespace-pre-wrap text-body wrap-anywhere">{file.content}</pre>
+                  <pre className="mt-2 rounded-control border border-divider bg-canvas p-3.5 font-mono text-caption whitespace-pre-wrap wrap-anywhere">
+                    {file.content}
+                  </pre>
                 </details>
                 {canManage && <div className="flex flex-wrap gap-1">
                   <Button variant="ghost" aria-label={format(t("skillFileEditNamed"), { name: file.relPath })}
                     onClick={() => setAction({ kind: "editFile", file })}>{t("skillFileEdit")}</Button>
-                  <Button variant="ghost" aria-label={format(t("skillFileDeleteNamed"), { name: file.relPath })}
+                  <Button variant="ghost" className="text-danger-ink! hover:bg-danger-surface!" aria-label={format(t("skillFileDeleteNamed"), { name: file.relPath })}
                     onClick={() => setAction({ kind: "deleteFile", file })}>{t("skillFileDelete")}</Button>
                 </div>}
               </div>
             </li>
           ))}
-        </ul> : <p className="text-muted">{t("skillFilesEmpty")}</p>}
+        </ul> : <EmptyState title={t("skillFilesEmpty")} className="py-6" />}
       </section>
       {canManage && action?.kind === "edit" && <SkillForm skill={skill} onClose={close} />}
       {canManage && (action?.kind === "addFile" || action?.kind === "editFile") &&
