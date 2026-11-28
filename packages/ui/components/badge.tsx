@@ -3,11 +3,11 @@ import type { ReactNode } from "react";
 export type BadgeTone = "info" | "neutral" | "success" | "warning" | "danger";
 
 const toneClassNames: Record<BadgeTone, string> = {
-  info: "bg-info-surface text-action",
-  neutral: "bg-surface-subtle text-muted",
-  success: "bg-success-surface text-success-ink",
-  warning: "bg-warning-surface text-warning-ink",
-  danger: "bg-danger-surface text-danger-ink",
+  info: "bg-info-surface text-info-ink ring-info-ink/15",
+  neutral: "bg-surface-subtle text-muted ring-divider",
+  success: "bg-success-surface text-success-ink ring-success-ink/15",
+  warning: "bg-warning-surface text-warning-ink ring-warning-ink/15",
+  danger: "bg-danger-surface text-danger-ink ring-danger-ink/15",
 };
 
 export function Badge({ children, tone = "info", className = "" }: {
@@ -16,7 +16,7 @@ export function Badge({ children, tone = "info", className = "" }: {
   className?: string;
 }) {
   return (
-    <span className={`inline-flex items-center gap-1 rounded-control px-2 py-0.5 text-caption font-medium ${toneClassNames[tone]} ${className}`}>
+    <span className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[11.5px] leading-4 font-medium ring-1 ring-inset ${toneClassNames[tone]} ${className}`}>
       {children}
     </span>
   );

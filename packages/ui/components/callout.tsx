@@ -1,10 +1,17 @@
 import type { ReactNode } from "react";
 
+export type CalloutTone = "info" | "warning" | "danger";
+
+const toneClassNames: Record<CalloutTone, string> = {
+  info: "border-info-ink/15 bg-info-surface text-info-ink",
+  warning: "border-warning-ink/20 bg-warning-surface text-warning-ink",
+  danger: "border-danger-ink/20 bg-danger-surface text-danger-ink",
+};
+
 export function Callout({ tone = "info", role, children }: {
-  tone?: "info" | "warning";
+  tone?: CalloutTone;
   role?: "status" | "alert";
   children: ReactNode;
 }) {
-  const appearance = tone === "info" ? "bg-info-surface text-ink" : "bg-warning-surface text-warning-ink";
-  return <div role={role} className={`rounded-control px-4 py-3 text-body ${appearance}`}>{children}</div>;
+  return <div role={role} className={`rounded-panel border px-3.5 py-2.5 text-[13px] leading-5 ${toneClassNames[tone]}`}>{children}</div>;
 }

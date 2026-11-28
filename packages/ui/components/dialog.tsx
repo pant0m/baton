@@ -34,8 +34,8 @@ export function Dialog({ title, children, onClose, busy, size = "md" }: {
       if (dialog.open) return;
       if (busy) dialog.showModal();
       else onClose();
-    }} className={`m-auto max-h-[85vh] w-[calc(100%-2rem)] flex-col rounded-panel border border-divider bg-surface p-6 text-ink backdrop:bg-scrim open:flex ${widths[size]}`}>
-      <h2 id={heading} className="mb-4 shrink-0 text-heading font-semibold">{title}</h2>
+    }} className={`m-auto max-h-[85vh] w-[calc(100%-2rem)] flex-col rounded-panel border border-divider bg-surface p-5 text-ink shadow-(--shadow-popover) backdrop:bg-scrim backdrop:backdrop-blur-[2px] open:flex ${widths[size]}`}>
+      <h2 id={heading} className="mb-4 shrink-0 text-heading font-semibold tracking-tight">{title}</h2>
       {children}
     </dialog>
   );

@@ -1,6 +1,13 @@
 import type { ComponentProps } from "react";
 
-export const inputClassName = "min-h-10 w-full rounded-control border border-control bg-surface px-3 py-2 text-body text-ink aria-invalid:border-error disabled:opacity-60";
+// Shared hairline field surface for every text-like control.
+export const fieldSurfaceClassName = "w-full rounded-control border border-control bg-surface text-ink shadow-[0_1px_1px_rgb(24_24_27/0.02)] "
+  + "placeholder:text-muted/70 transition-colors hover:border-border-strong focus:border-action focus:outline-none focus:ring-2 focus:ring-action/10 "
+  + "aria-invalid:border-error aria-invalid:focus:ring-error/15 disabled:cursor-not-allowed disabled:opacity-60";
+
+export const inputClassName = `${fieldSurfaceClassName} h-8 px-2.5 py-1 text-[13px]`;
+
+export const textareaClassName = `${fieldSurfaceClassName} min-h-20 px-3 py-2 text-body`;
 
 export function Input({ className = "", ...props }: ComponentProps<"input">) {
   return <input {...props} className={`${inputClassName} ${className}`} />;

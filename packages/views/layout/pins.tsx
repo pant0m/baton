@@ -55,7 +55,7 @@ export function Pins({ followingLink }: { followingLink: RefObject<HTMLAnchorEle
     ? t("sidebarPinsChanged") : errorMessage(error);
   return (
     <section ref={section} aria-labelledby={heading} className="mb-5">
-      <h2 id={heading} className="mb-1 text-caption font-medium text-muted">{t("sidebarPins")}</h2>
+      <h2 id={heading} className="mb-1 px-2.5 text-[11px] font-medium tracking-wider text-muted/80 uppercase">{t("sidebarPins")}</h2>
       {visible.length > 0 && <>
         <SortableList compact items={visible} labels={sortLabels} pending={pending}
           onReorder={ids => {
@@ -65,12 +65,12 @@ export function Pins({ followingLink }: { followingLink: RefObject<HTMLAnchorEle
             reorder.mutate(pins.map(pin => pin.itemType === "unknown" ? pin.id : (remaining.next().value ?? pin.id)));
           }}
           renderItem={pin => (
-            <div className="flex min-w-0 items-center gap-1">
-              <NavigationLink href={pin.href} title={pin.label} variant="nav" className="min-w-0 flex-1 truncate text-caption">
+            <div className="group/pin flex min-w-0 items-center gap-0.5">
+              <NavigationLink href={pin.href} title={pin.label} variant="nav" className="min-w-0 flex-1 truncate py-1! text-[13px]! font-normal!">
                 {pin.itemType === "project" && pin.icon && <span aria-hidden="true" className="mr-1">{pin.icon}</span>}
                 {pin.label}
               </NavigationLink>
-              <Button variant="ghost" className="min-h-7! min-w-7 px-0! py-0! aria-disabled:opacity-60"
+              <Button variant="ghost" size="sm" className="size-6 min-h-6! px-0! py-0! opacity-60 group-hover/pin:opacity-100 focus-visible:opacity-100 aria-disabled:opacity-40!"
                 aria-disabled={pending} data-unpin-id={pin.id} aria-label={format(t("sidebarUnpin"), { title: pin.title })}
                 onBlur={event => {
                   if (event.relatedTarget && unpinFocus.current?.button === event.currentTarget) unpinFocus.current = null;
@@ -88,12 +88,12 @@ export function Pins({ followingLink }: { followingLink: RefObject<HTMLAnchorEle
                 }}><span aria-hidden="true">×</span></Button>
             </div>
           )} />
-        {error && <p role="alert" className="mt-2 text-caption text-warning-ink">{message}</p>}
+        {error && <p role="alert" className="mt-2 px-2.5 text-caption text-warning-ink">{message}</p>}
       </>}
       {query.isError && (
-        <div className="flex flex-wrap items-center gap-x-2 text-caption text-muted">
+        <div className="flex flex-wrap items-center gap-x-2 px-2.5 text-caption text-muted">
           <p>{t("sidebarPinsLoadFailed")}</p>
-          <Button variant="ghost" loading={query.isFetching} className="min-h-7! px-2! py-0!"
+          <Button variant="ghost" size="sm" loading={query.isFetching} className="min-h-6! px-2! py-0!"
             onClick={() => { void query.refetch(); }}>{t("retry")}</Button>
         </div>
       )}

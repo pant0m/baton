@@ -28,8 +28,10 @@ export function useNavigation(): NavigationAdapter {
 }
 
 const linkAppearance = {
-  inline: "rounded-control text-action underline decoration-divider underline-offset-4 hover:decoration-action aria-[current=page]:font-semibold",
-  nav: "block rounded-control px-3 py-2 text-action hover:bg-canvas aria-[current=page]:bg-info-surface aria-[current=page]:font-semibold",
+  inline: "rounded-control text-info-ink underline decoration-info-ink/30 underline-offset-4 transition-colors hover:decoration-info-ink aria-[current=page]:font-semibold",
+  title: "rounded-control font-medium text-ink transition-colors hover:text-info-ink aria-[current=page]:font-semibold",
+  nav: "block rounded-control px-2.5 py-1.5 text-[13.5px] font-medium text-muted transition-colors hover:bg-surface-subtle/90 hover:text-ink "
+    + "aria-[current=page]:bg-surface aria-[current=page]:text-ink aria-[current=page]:shadow-(--shadow-card) aria-[current=page]:ring-1 aria-[current=page]:ring-divider/70",
   button: buttonClassName(),
 };
 

@@ -24,16 +24,16 @@ export function NavTabs({ items, label, onNavigate, className = "" }: {
             event.preventDefault();
             onNavigate(item.href);
           }}
-          className={`relative -mb-px inline-flex shrink-0 items-center gap-2 border-b-2 px-3 py-2.5 text-body transition-colors focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-action ${
+          className={`relative -mb-px inline-flex shrink-0 items-center gap-2 border-b-2 px-3 py-2 text-[13.5px] transition-colors focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-action ${
             item.active
-              ? "border-action font-semibold text-action"
+              ? "border-action font-medium text-ink"
               : "border-transparent text-muted hover:border-border-strong hover:text-ink"
           }`}>
           {item.icon}
           <span>{item.label}</span>
           {item.count !== undefined && (
             <span aria-hidden="true" className={`rounded-full px-1.5 py-0.5 text-[11px] leading-none font-medium tabular-nums ${
-              item.active ? "bg-info-surface text-action" : "bg-surface-subtle text-muted"
+              item.active ? "bg-action text-on-action" : "bg-surface-subtle text-muted"
             }`}>
               {item.count}
             </span>
@@ -68,10 +68,11 @@ export function SegmentedControl<T extends string>({
   size?: "sm" | "md";
   className?: string;
 }) {
-  const padding = size === "sm" ? "px-2.5 py-1 text-caption" : "px-3 py-1.5 text-caption";
+  // Container heights land on 28px (sm) and 32px (md) including the 2px padding and hairline border.
+  const padding = size === "sm" ? "h-[1.375rem] px-2 text-caption" : "h-[1.625rem] px-2.5 text-[13px]";
   return (
     <div role={mode} aria-label={label}
-      className={`inline-flex flex-wrap items-center gap-0.5 rounded-control border border-divider bg-surface-subtle p-0.5 ${className}`}>
+      className={`inline-flex flex-wrap items-center gap-0.5 rounded-control border border-divider/80 bg-surface-subtle p-0.5 ${className}`}>
       {options.map(option => {
         const selected = option.value === value;
         return (
@@ -80,7 +81,7 @@ export function SegmentedControl<T extends string>({
             aria-checked={mode === "radiogroup" ? selected : undefined}
             aria-pressed={mode === "group" ? selected : undefined}
             onClick={() => onChange(option.value)}
-            className={`inline-flex cursor-pointer items-center gap-1.5 rounded-[0.275rem] font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-action disabled:cursor-not-allowed disabled:opacity-50 ${padding} ${
+            className={`inline-flex cursor-pointer items-center gap-1.5 rounded-[0.3125rem] font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-action disabled:cursor-not-allowed disabled:opacity-50 ${padding} ${
               selected
                 ? "bg-surface text-ink shadow-(--shadow-card)"
                 : "text-muted hover:text-ink"

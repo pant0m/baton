@@ -1,14 +1,14 @@
 import type { ComponentProps } from "react";
-import { inputClassName } from "./input";
+import { inputClassName, textareaClassName } from "./input";
 
 export function Select({ className = "", ...props }: ComponentProps<"select">) {
   return <select {...props} className={`${inputClassName} ${className}`} />;
 }
 
 export function Textarea({ className = "", ...props }: ComponentProps<"textarea">) {
-  return <textarea rows={3} {...props} className={`${inputClassName} ${className}`} />;
+  return <textarea rows={3} {...props} className={`${textareaClassName} ${className}`} />;
 }
 
 export function Checkbox(props: Omit<ComponentProps<"input">, "type">) {
-  return <input {...props} type="checkbox" className="size-4 shrink-0 accent-action disabled:opacity-60" />;
+  return <input {...props} type="checkbox" className="size-4 shrink-0 cursor-pointer rounded-[0.25rem] accent-action disabled:cursor-not-allowed disabled:opacity-60" />;
 }

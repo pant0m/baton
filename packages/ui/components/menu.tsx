@@ -74,10 +74,10 @@ export function Menu({ label, icon, items, triggerClassName, panelClassName, cla
       {icon === undefined ? label : <span aria-hidden="true">{icon}</span>}
     </Button>
     {open && <div ref={panel} id={id} role="menu" aria-label={label} onKeyDown={navigate}
-      className={`absolute z-20 mt-1 grid max-h-64 gap-1 overflow-auto rounded-control border border-divider bg-surface p-1 shadow-md ${panelClassName ?? "w-48"}`}>
-      {items.map(item => <Button key={item.id} variant="ghost" tabIndex={-1}
+      className={`absolute z-20 mt-1 grid max-h-64 gap-px overflow-auto rounded-panel border border-divider bg-surface p-1 shadow-(--shadow-popover) ${panelClassName ?? "w-48"}`}>
+      {items.map(item => <button key={item.id} type="button" tabIndex={-1}
         role={item.checked === undefined ? "menuitem" : "menuitemcheckbox"} aria-checked={item.checked}
-        disabled={item.disabled} className="w-full justify-start whitespace-normal text-left" onClick={() => {
+        disabled={item.disabled} className="flex w-full cursor-pointer items-center gap-1.5 rounded-control px-2.5 py-1.5 text-left text-[13px] leading-5 whitespace-normal text-ink transition-colors hover:bg-surface-subtle focus-visible:bg-surface-subtle focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-action disabled:cursor-not-allowed disabled:opacity-50" onClick={() => {
           const button = trigger.current;
           if (item.checked === undefined) {
             setOpen(null);
@@ -87,7 +87,7 @@ export function Menu({ label, icon, items, triggerClassName, panelClassName, cla
         }}>
         {item.checked !== undefined && <span aria-hidden="true" className="inline-block w-4 shrink-0">{item.checked ? "✓" : ""}</span>}
         {item.label}
-      </Button>)}
+      </button>)}
     </div>}
   </div>;
 }

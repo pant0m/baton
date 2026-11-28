@@ -2,7 +2,7 @@
 
 import { matchesSection, paths } from "@baton/core";
 import {
-  BadgeRibbonIcon, Button, Callout, ChecklistIcon, CollapseSidebarIcon,
+  Avatar, BadgeRibbonIcon, Button, Callout, ChecklistIcon, CollapseSidebarIcon,
   Drawer, ExpandSidebarIcon, LogoutIcon, MenuIcon, ProjectBoardIcon,
   SettingsGearIcon, SpeechIcon, TeamIcon, TerminalIcon,
 } from "@baton/ui";
@@ -47,6 +47,16 @@ const settingsNavItem: NavItem = {
   icon: SettingsGearIcon,
 };
 
+// First user-perceived character of the workspace name, for the decorative monogram.
+function monogramOf(name: string): string {
+  const trimmed = name.trim();
+  if (!trimmed) return "?";
+  const first = typeof Intl.Segmenter === "function"
+    ? new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(trimmed)[Symbol.iterator]().next().value?.segment
+    : [...trimmed][0];
+  return (first ?? "?").toLocaleUpperCase();
+}
+
 function ShellNav({ id, collapsed, onClick }: {
   id: string;
   collapsed: boolean;
@@ -72,21 +82,24 @@ function ShellNav({ id, collapsed, onClick }: {
   return (
     <>
       <nav id={id} className="flex min-w-0 flex-1 flex-col" aria-label={t("workspaceNav")} onClick={onClick}>
-        <div className="mb-4 grid gap-1">{primaryNavItems.map(item => renderLink(item))}</div>
+        <div className="mb-5 grid gap-0.5">{primaryNavItems.map(item => renderLink(item))}</div>
         {!collapsed && <Pins key={workspace.id} followingLink={settingsLink} />}
-        <div className="mt-auto border-t border-divider pt-3">
+        <div className="mt-auto border-t border-divider pt-2">
           {renderLink(settingsNavItem, true)}
         </div>
       </nav>
-      <div className="grid min-w-0 justify-items-start gap-2 border-t border-divider pt-3">
-        {!collapsed && <p className="max-w-full wrap-break-word text-caption text-muted">{me.user.name}</p>}
+      <div className="grid min-w-0 gap-2 border-t border-divider pt-2.5">
         {logout.isError && <Callout tone="warning" role="alert">{errorMessage(logout.error)}</Callout>}
-        <Button variant="ghost" loading={logout.isPending} onClick={() => logout.mutate()}
-          aria-label={collapsed ? t("logout") : undefined} title={collapsed ? t("logout") : undefined}
-          className={collapsed ? "h-10 w-full px-0!" : undefined}>
-          <LogoutIcon />
-          {!collapsed && t("logout")}
-        </Button>
+        <div className={`flex min-w-0 items-center gap-2 ${collapsed ? "flex-col" : "pl-1"}`}>
+          <Avatar kind="member" size="xs" name={me.user.name} />
+          {!collapsed && <p title={me.user.name} className="min-w-0 flex-1 truncate text-[13px] font-medium text-ink">{me.user.name}</p>}
+          <Button variant="ghost" size="sm" loading={logout.isPending} onClick={() => logout.mutate()}
+            aria-label={collapsed ? t("logout") : undefined} title={collapsed ? t("logout") : undefined}
+            className={collapsed ? "size-8 px-0!" : "-mr-1"}>
+            <LogoutIcon />
+            {!collapsed && t("logout")}
+          </Button>
+        </div>
       </div>
     </>
   );
@@ -137,17 +150,20 @@ export function AppShell({ children }: { children: ReactNode }) {
   };
 
   return (
-    <div className={`${fullHeight ? "flex h-dvh flex-col" : "min-h-dvh"} md:grid ${collapsed ? "md:grid-cols-[4rem_minmax(0,1fr)]" : "md:grid-cols-[14rem_minmax(0,1fr)]"}`}>
-      <aside className={`border-b border-divider bg-surface md:sticky md:top-0 md:flex md:h-dvh md:flex-col
-        md:gap-4 md:overflow-y-auto md:border-r md:border-b-0 ${collapsed ? "md:p-3" : "md:p-4"}`}>
-        <div className="flex min-h-[52px] items-center justify-between gap-2 px-4 md:min-h-0 md:px-0">
-          <p className={`min-w-0 truncate text-heading font-semibold ${collapsed ? "md:sr-only" : ""}`}>{workspace.name}</p>
-          <Button ref={menuButton} variant="ghost" className="size-10 shrink-0 px-0! md:hidden"
+    <div className={`${fullHeight ? "flex h-dvh flex-col" : "min-h-dvh"} md:grid ${collapsed ? "md:grid-cols-[3.5rem_minmax(0,1fr)]" : "md:grid-cols-[13.75rem_minmax(0,1fr)]"}`}>
+      <aside className={`border-b border-divider bg-chrome md:sticky md:top-0 md:flex md:h-dvh md:flex-col
+        md:gap-4 md:overflow-y-auto md:border-r md:border-b-0 ${collapsed ? "md:px-2 md:py-3" : "md:p-3"}`}>
+        <div className={`flex min-h-12 items-center gap-2 px-4 md:min-h-8 md:px-0 ${collapsed ? "md:flex-col md:gap-2" : "md:pl-1"}`}>
+          <span aria-hidden="true" className="flex size-[1.625rem] shrink-0 items-center justify-center rounded-md bg-action text-xs font-semibold text-on-action select-none">
+            {monogramOf(workspace.name)}
+          </span>
+          <p className={`min-w-0 flex-1 truncate text-[14px] font-semibold tracking-tight text-ink ${collapsed ? "md:sr-only" : ""}`}>{workspace.name}</p>
+          <Button ref={menuButton} variant="ghost" className="size-9 shrink-0 px-0! md:hidden"
             aria-label={t("openNavMenu")} aria-expanded={drawerOpen} aria-controls={drawerOpen ? drawerId : undefined}
             aria-haspopup="dialog" onClick={() => setDrawerOpen(true)}>
             <MenuIcon />
           </Button>
-          <Button variant="ghost" className="size-10 shrink-0 px-0! max-md:hidden"
+          <Button variant="ghost" size="sm" className="size-7 shrink-0 px-0! max-md:hidden"
             aria-label={toggleLabel} title={toggleLabel} aria-expanded={!collapsed} aria-controls={navId} onClick={toggle}>
             {collapsed ? <ExpandSidebarIcon /> : <CollapseSidebarIcon />}
           </Button>
@@ -164,8 +180,8 @@ export function AppShell({ children }: { children: ReactNode }) {
       </aside>
       <main className={`relative min-w-0 ${fullHeight
         ? "flex min-h-0 flex-1 flex-col overflow-hidden md:h-dvh"
-        : "p-5 md:p-10"}`}>
-        <div aria-live="polite" className="pointer-events-none absolute inset-x-5 top-0 z-30 md:inset-x-10">
+        : "px-5 py-5 md:px-8 md:py-6"}`}>
+        <div aria-live="polite" className="pointer-events-none absolute inset-x-5 top-0 z-30 md:inset-x-8">
           {disconnected && <p className="rounded-control bg-warning-surface px-3 py-2 text-caption text-warning-ink">
             {t("realtimeDisconnected")}
           </p>}

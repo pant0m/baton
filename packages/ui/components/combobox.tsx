@@ -167,7 +167,7 @@ export function Combobox({
     const isActive = index === active;
     return <li key={`${row.kind}:${row.option.value}`} id={rowId(index)} role="option" aria-selected={isActive}
       ref={node => { if (isActive) node?.scrollIntoView?.({ block: "nearest" }); }}
-      className="flex cursor-pointer items-baseline gap-2 rounded-control px-3 py-2 aria-selected:bg-info-surface hover:bg-canvas"
+      className="flex cursor-pointer items-baseline gap-2 rounded-control px-2.5 py-1.5 text-[13px] aria-selected:bg-surface-subtle hover:bg-surface-subtle"
       onMouseDown={event => event.preventDefault()} onClick={() => choose(row)}>
       <span aria-hidden="true" className="inline-block w-4 shrink-0">{row.kind !== "custom" && row.option.value === value ? "✓" : ""}</span>
       <span className="min-w-0 flex-1 wrap-anywhere">{row.kind === "custom" ? labels.custom(row.option.value) : row.option.label}</span>
@@ -199,7 +199,7 @@ export function Combobox({
         onKeyDown={keyDown} />
       {trailing}
     </div>
-    {expanded && <div ref={panel} className="max-h-64 overflow-auto rounded-control border border-divider bg-surface p-1 shadow-sm">
+    {expanded && <div ref={panel} className="max-h-64 overflow-auto rounded-panel border border-divider bg-surface p-1 shadow-(--shadow-popover)">
       <ul id={listId} role="listbox" aria-label={labels.list} className="grid gap-0.5">
         {rows.pinned.map(renderRow)}
         {rows.groups.map((group, groupIndex) => group.label === undefined
