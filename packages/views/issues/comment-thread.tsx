@@ -6,17 +6,17 @@ import {
 import { Avatar, Badge, Button, ConfirmDialog } from "@baton/ui";
 import { useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
-import { errorMessage } from "../error-message";
+import { errorMessage } from "../shared/error-message";
 import { t } from "../i18n";
-import { useAuth } from "../layout/auth-guard";
-import { useWorkspace } from "../layout/workspace-guard";
+import { useAuth } from "../platform/auth-guard";
+import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
 import { AttachmentLinks } from "./attachment-list";
 import { BusyRunDialog } from "./busy-run-dialog";
 import { CommentEditor } from "./comment-editor";
 import { useRevisionSave } from "./conflict-dialog";
 import { actorLabel, IssueTime } from "./issue-display";
-import { Markdown } from "./markdown";
+import { Markdown } from "../shared/markdown";
 
 type Context = { issueId: string; agents?: readonly Agent[]; members: readonly Member[]; membersReady: boolean; membersTruncated?: boolean; apiBase: string };
 

@@ -3,11 +3,11 @@ import { statusesQueryOptions, useUpdateProjectWorkflowMutation, workflowsQueryO
 import { Field, Select } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import { errorMessage } from "../error-message";
+import { errorMessage } from "../shared/error-message";
 import { t } from "../i18n";
-import { useWorkspace } from "../layout/workspace-guard";
+import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
-import { LoadFeedback } from "../settings/settings-controls";
+import { LoadFeedback } from "../shared/load-feedback";
 import { StatusRemapDialog } from "../workflows/status-remap-dialog";
 import { useStatusRemap } from "../workflows/use-status-remap";
 

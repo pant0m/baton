@@ -1,8 +1,8 @@
 import { ApiError, type ApiClient } from "@baton/core";
 import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
-import { format, t } from "../i18n";
-import { AuthGuard } from "../layout/auth-guard";
+import { t } from "../i18n";
+import { AuthGuard } from "../platform/auth-guard";
 import { click, expectFieldError, fill, me, setup } from "../test-support";
 import { OnboardingPage } from "./onboarding-page";
 
@@ -66,9 +66,9 @@ test("the prefix field previews the first issue identifier", async () => {
   await fillWorkspace();
   const prefix = screen.getByLabelText(t("issuePrefix"));
   const preview = () => document.getElementById(prefix.getAttribute("aria-describedby") ?? "")?.textContent;
-  expect(preview()).toBe(format(t("issueIdentifierPreview"), { identifier: "ACM-1" }));
+  expect(preview()).toBe(t("issueIdentifierPreview", { identifier: "ACM-1" }));
   fill(t("issuePrefix"), "OPS");
-  expect(preview()).toBe(format(t("issueIdentifierPreview"), { identifier: "OPS-1" }));
+  expect(preview()).toBe(t("issueIdentifierPreview", { identifier: "OPS-1" }));
   fill(t("issuePrefix"), "1x");
   expect(prefix.getAttribute("aria-describedby")).toBeNull();
 });

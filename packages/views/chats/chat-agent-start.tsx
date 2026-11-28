@@ -2,12 +2,12 @@
 
 import { useCreateChat, type Agent, type Chat, type Member, type Runtime } from "@baton/core";
 import { Avatar, Badge, Button, Callout, StatusDot } from "@baton/ui";
-import { format } from "../i18n";
-import { tChats } from "../i18n/zh-chats";
-import { useWorkspace } from "../layout/workspace-guard";
+import { t } from "../i18n";
+import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
 import { RuntimeCLIBadge } from "../runtimes/runtime-display";
 import { chatErrorMessage, describeChatExecutor, type ChatExecutorContext } from "./chat-composer";
+import { findById } from "../shared/actor-directory";
 
 /** Active agents first in the given order, with an optional highlighted agent moved to the front. */
 export function orderStartableAgents(agents: readonly Agent[] | undefined, highlightedAgentId?: string): Agent[] {
@@ -51,7 +51,7 @@ export function ChatAgentStartCards({
       <ul className={`grid gap-2 ${compact ? "" : "sm:grid-cols-2"}`}>
         {agents.map(agent => {
           const executor = describeChatExecutor(agent, runtimes, members, executorContext);
-          const runtime = agent.runtimeId ? runtimes?.find(item => item.id === agent.runtimeId) : undefined;
+          const runtime = agent.runtimeId ? findById(runtimes, agent.runtimeId) : undefined;
           const highlighted = agent.id === highlightedAgentId;
           const dotTone = executor.runtimeOnline === true ? "online" : executor.runtimeOnline === false ? "offline" : undefined;
           return (
@@ -68,10 +68,10 @@ export function ChatAgentStartCards({
               <div className="grid min-w-0 flex-1 gap-1">
                 <div className="flex min-w-0 flex-wrap items-center gap-1.5">
                   <span className="font-medium text-ink wrap-anywhere">{agent.name}</span>
-                  {highlighted && <Badge tone="info">{tChats("quickChatSuggested")}</Badge>}
+                  {highlighted && <Badge tone="info">{t("quickChatSuggested")}</Badge>}
                   {runtime && <RuntimeCLIBadge cliKind={runtime.cliKind} />}
                   <Badge tone="neutral">
-                    {agent.model ? format(tChats("chatModelBadge"), { model: agent.model }) : tChats("chatModelDefault")}
+                    {agent.model ? t("chatModelBadge", { model: agent.model }) : t("chatModelDefault")}
                   </Badge>
                 </div>
                 <p className="text-caption text-muted wrap-anywhere">{executor.badgeText}</p>
@@ -80,13 +80,13 @@ export function ChatAgentStartCards({
                 variant={highlighted ? "primary" : "secondary"}
                 size="sm"
                 className="mt-0.5"
-                aria-label={format(tChats("chatLaunchpadStartWith"), { name: agent.name })}
+                aria-label={t("chatLaunchpadStartWith", { name: agent.name })}
                 title={executor.gateHint}
                 loading={pendingAgentId === agent.id}
                 disabled={!executor.canProceed || createChat.isPending}
                 onClick={() => start(agent.id)}
               >
-                {tChats("chatLaunchpadStart")}
+                {t("chatLaunchpadStart")}
               </Button>
             </li>
           );

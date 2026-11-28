@@ -1,7 +1,7 @@
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, test as base, type Page } from "@playwright/test";
-import { t, tCollab } from "../packages/views/i18n";
+import { t } from "../packages/views/i18n";
 import { withMultiCLIDaemon, type MultiCLITestDaemon } from "./support/daemon";
 import { webUrl } from "./support/ports";
 import { createIssue, workspace, write } from "./support/work";
@@ -73,19 +73,19 @@ test("a comment joins a running Claude Code run once the CLI takes it up", async
   }, { timeout: 15_000 }).toBeDefined();
 
   await mention(page, agent, "Use the new summary");
-  const dialog = page.getByRole("dialog", { name: tCollab("busyRunTitle"), exact: true });
+  const dialog = page.getByRole("dialog", { name: t("busyRunTitle"), exact: true });
   const group = dialog.getByRole("group", { name: agent.name, exact: true });
-  await expect(group.getByText(tCollab("busyRunSteerable"), { exact: true })).toBeVisible();
-  await expect(group.getByRole("radio", { name: tCollab("busyRunQueue"), exact: true })).toBeEnabled();
-  await group.getByRole("radio", { name: tCollab("busyRunSteer"), exact: true }).check();
-  await dialog.getByRole("button", { name: tCollab("busyRunConfirm"), exact: true }).click();
+  await expect(group.getByText(t("busyRunSteerable"), { exact: true })).toBeVisible();
+  await expect(group.getByRole("radio", { name: t("busyRunQueue"), exact: true })).toBeEnabled();
+  await group.getByRole("radio", { name: t("busyRunSteer"), exact: true }).check();
+  await dialog.getByRole("button", { name: t("busyRunConfirm"), exact: true }).click();
   await expect(dialog).toBeHidden();
   await expect(page.getByRole("article").filter({ hasText: "Use the new summary" })).toBeVisible();
 
   await test.step("The input shows as delivered only because the CLI replayed it", async () => {
     await page.goto(`/${owner.slug}/runs/${first!.id}`);
     const input = page.getByRole("listitem").filter({ hasText: "Use the new summary" });
-    await expect(input.getByText(tCollab("runInputDelivered"), { exact: true })).toBeVisible();
+    await expect(input.getByText(t("runInputDelivered"), { exact: true })).toBeVisible();
     await expect(page.getByText(/Steered:.*Use the new summary/su).first()).toBeVisible();
   });
 
@@ -107,13 +107,13 @@ test("a single-shot engine explains why a comment cannot join its run and takes 
   expect(first.steerable).toBe(false);
 
   await mention(page, agent, "Check the changelog next");
-  const dialog = page.getByRole("dialog", { name: tCollab("busyRunTitle"), exact: true });
+  const dialog = page.getByRole("dialog", { name: t("busyRunTitle"), exact: true });
   const group = dialog.getByRole("group", { name: agent.name, exact: true });
-  await expect(group.getByText(tCollab("busyRunEngineNotSteerable"), { exact: true })).toBeVisible();
-  await expect(group.getByText(tCollab("busyRunNotSteerable"), { exact: true })).toBeHidden();
-  await expect(group.getByRole("radio", { name: tCollab("busyRunSteer"), exact: true })).toBeDisabled();
+  await expect(group.getByText(t("busyRunEngineNotSteerable"), { exact: true })).toBeVisible();
+  await expect(group.getByText(t("busyRunNotSteerable"), { exact: true })).toBeHidden();
+  await expect(group.getByRole("radio", { name: t("busyRunSteer"), exact: true })).toBeDisabled();
   await group.getByRole("radio", { name: "下一轮处理", exact: true }).check();
-  await dialog.getByRole("button", { name: tCollab("busyRunConfirm"), exact: true }).click();
+  await dialog.getByRole("button", { name: t("busyRunConfirm"), exact: true }).click();
   await expect(dialog).toBeHidden();
 
   await expect.poll(() => issueRuns(page, owner.id, issue.id), { timeout: 15_000 }).toMatchObject([

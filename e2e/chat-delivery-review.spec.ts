@@ -1,5 +1,5 @@
 import { expect, test, type Page, type Request } from "@playwright/test";
-import { t, tChats } from "../packages/views/i18n";
+import { t } from "../packages/views/i18n";
 import { joinAsMember } from "./support/member";
 import { webUrl } from "./support/ports";
 import { column, startDrag, workspace, write } from "./support/work";
@@ -50,7 +50,7 @@ test("recovers the real issue after losing the private publication response and 
   });
   expect(sent.ok()).toBeTruthy();
   await page.goto(`/${ws.slug}/chats/${chat.id}`);
-  await page.getByRole("button", { name: tChats("chatIssueSuggested") }).click();
+  await page.getByRole("button", { name: t("chatIssueSuggested") }).click();
   const dialog = page.getByRole("dialog", { name: t("issueNew") });
   await expect(dialog.getByLabel(t("issueTitle"), { exact: true })).toHaveValue("审核灰度发布");
   await dialog.getByLabel(t("issueDescription"), { exact: true }).fill("Publish only the acceptance conditions.");
@@ -92,24 +92,24 @@ test("a private draft survives switching surfaces and the issue reference stays 
   await write(page, "POST", `/api/chats/${id}/messages`, ws.id, { body: "Release note with private context." });
   const detail = `/${ws.slug}/issues/${identifier}`;
   await page.goto(detail);
-  await page.getByRole("button", { name: tChats("quickChatLauncher"), exact: true }).click();
-  const drawer = page.getByRole("region", { name: tChats("quickChatTitle") });
-  await drawer.getByLabel(tChats("quickChatSwitchLabel")).selectOption(id);
-  const editor = drawer.getByLabel(tChats("chatComposerLabel"), { exact: true });
+  await page.getByRole("button", { name: t("quickChatLauncher"), exact: true }).click();
+  const drawer = page.getByRole("region", { name: t("quickChatTitle") });
+  await drawer.getByLabel(t("quickChatSwitchLabel")).selectOption(id);
+  const editor = drawer.getByLabel(t("chatComposerLabel"), { exact: true });
   await editor.fill("Please check this task.");
-  await drawer.getByRole("button", { name: `${tChats("chatAttachIssue")} · ${identifier}` }).click();
+  await drawer.getByRole("button", { name: `${t("chatAttachIssue")} · ${identifier}` }).click();
   await expect(editor).toHaveValue(new RegExp(identifier));
-  await drawer.getByRole("button", { name: tChats("chatRemoveIssue") }).click();
+  await drawer.getByRole("button", { name: t("chatRemoveIssue") }).click();
   await expect(editor).toHaveValue("Please check this task.");
-  await drawer.getByRole("button", { name: tChats("chatIssueCreate") }).click();
+  await drawer.getByRole("button", { name: t("chatIssueCreate") }).click();
   const dialog = page.getByRole("dialog", { name: t("issueNew") });
   await dialog.getByLabel(t("issueTitle"), { exact: true }).fill("Public release note");
   await dialog.getByLabel(t("issueDescription"), { exact: true }).fill("Only the edited public excerpt.");
   await dialog.getByRole("button", { name: t("cancel"), exact: true }).click();
-  await drawer.getByRole("link", { name: tChats("quickChatOpenFull") }).click();
+  await drawer.getByRole("link", { name: t("quickChatOpenFull") }).click();
   await expect(page).toHaveURL(`/${ws.slug}/chats/${id}`);
   await page.reload();
-  await page.getByRole("button", { name: tChats("chatIssueCreate") }).click();
+  await page.getByRole("button", { name: t("chatIssueCreate") }).click();
   await expect(dialog.getByLabel(t("issueDescription"), { exact: true })).toHaveValue(
     "Only the edited public excerpt.",
   );
@@ -118,8 +118,8 @@ test("a private draft survives switching surfaces and the issue reference stays 
   await expect(receipt).toBeVisible();
   const receiptText = await receipt.innerText();
   await page.goto(detail);
-  await page.getByRole("button", { name: tChats("quickChatLauncher"), exact: true }).click();
-  await drawer.getByLabel(tChats("quickChatSwitchLabel")).selectOption(id);
+  await page.getByRole("button", { name: t("quickChatLauncher"), exact: true }).click();
+  await drawer.getByLabel(t("quickChatSwitchLabel")).selectOption(id);
   await expect(drawer.getByRole("link", { name: receiptText })).toBeVisible();
 });
 
@@ -220,7 +220,7 @@ test("an empty receipt read before a delayed publication remains unresolved and 
   const ws = await workspace(page);
   const draft = await privateDraft(page, ws.id, "Deferred publication");
   await page.goto(`/${ws.slug}/chats/${draft.chatId}`);
-  await page.getByRole("button", { name: tChats("chatIssueCreate") }).click();
+  await page.getByRole("button", { name: t("chatIssueCreate") }).click();
   const dialog = page.getByRole("dialog", { name: t("issueNew") });
   let delayed: Request | undefined;
   let originalId: string | undefined;
@@ -238,7 +238,7 @@ test("an empty receipt read before a delayed publication remains unresolved and 
   });
   const submit = dialog.getByRole("button", { name: t("issueCreate"), exact: true });
   await submit.click();
-  await expect(dialog.getByText(tChats("chatIssueNotCreated"))).toBeVisible();
+  await expect(dialog.getByText(t("chatIssueNotCreated"))).toBeVisible();
   await submit.click();
   await expect(page.getByRole("link", { name: /Deferred publication/u })).toBeVisible();
   const lookup = await page.request.get(draft.path, { headers: { "X-Workspace-ID": ws.id } });
@@ -303,14 +303,14 @@ test("a deleted chat task can be deliberately recreated and a stale browser tab 
   const url = `/${ws.slug}/chats/${draft.chatId}`;
   await page.goto(url);
   const first = page.getByRole("article").filter({ hasText: "First private excerpt" });
-  await first.getByRole("button", { name: tChats("chatIssueCreate") }).click();
+  await first.getByRole("button", { name: t("chatIssueCreate") }).click();
   const dialog = page.getByRole("dialog", { name: t("issueNew") });
   await dialog.getByLabel(t("issueTitle"), { exact: true }).fill("Published sample");
   const stale = await context.newPage();
   try {
     await stale.goto(url);
     await stale.getByRole("article").filter({ hasText: "Second private excerpt" })
-      .getByRole("button", { name: tChats("chatIssueCreate") }).click();
+      .getByRole("button", { name: t("chatIssueCreate") }).click();
     const published = page.waitForResponse((r) => new URL(r.url()).pathname === draft.path && r.request().method() === "POST");
     await dialog.getByRole("button", { name: t("issueCreate"), exact: true }).click();
     const original = await (await published).json() as { id: string; identifier: string };
@@ -320,10 +320,10 @@ test("a deleted chat task can be deliberately recreated and a stale browser tab 
     await otherDialog.getByRole("button", { name: t("cancel"), exact: true }).click();
     expect((await write(stale, "DELETE", `/api/issues/${original.id}`, ws.id)).status()).toBe(204);
     expect((await write(stale, "POST", draft.path, ws.id, { title: "Old automatic retry" })).status()).toBe(410);
-    await expect(first.getByText(tChats("chatIssueDeleted"))).toBeVisible();
+    await expect(first.getByText(t("chatIssueDeleted"))).toBeVisible();
     await page.reload();
-    await expect(first.getByText(tChats("chatIssueDeleted"))).toBeVisible();
-    await first.getByRole("button", { name: tChats("chatIssueRecreate") }).click();
+    await expect(first.getByText(t("chatIssueDeleted"))).toBeVisible();
+    await first.getByRole("button", { name: t("chatIssueRecreate") }).click();
     await expect(dialog.getByLabel(t("issueTitle"), { exact: true })).toHaveValue("First private excerpt");
     await dialog.getByLabel(t("issueTitle"), { exact: true }).fill("Replacement sample");
     await dialog.getByRole("button", { name: t("issueCreate"), exact: true }).click();

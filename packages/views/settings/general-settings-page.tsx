@@ -4,7 +4,7 @@ import { useUpdateWorkspaceMutation } from "@baton/core";
 import { Button, Callout, Field, Input } from "@baton/ui";
 import { useState, type FormEvent, type ReactNode } from "react";
 import { t } from "../i18n";
-import { useWorkspace } from "../layout/workspace-guard";
+import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
 import { RoleBadge, SavedStatus, SettingsCard, settingsError, type SettingsError } from "./settings-controls";
 

@@ -3,9 +3,7 @@ import { setCurrentWorkspace, workKeys, type Workspace } from "@baton/core";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { expect, test, vi } from "vitest";
-import { format, t } from "../i18n";
-import { tChats } from "../i18n/zh-chats";
-import { tCollab } from "../i18n/zh-collab";
+import { t } from "../i18n";
 import { issue, project } from "../issues/issue-test-support";
 import { failure, library, mountSettings, step, workflow } from "../settings/settings-test-support";
 import { click, fill, workspace } from "../test-support";
@@ -132,9 +130,9 @@ test("manual creation works without an online runtime and sends password fields 
   fill(t("agentThinking"), "max");
   fill(t("agentConcurrency"), "50");
   click(t("agentArgAdd"));
-  fill(format(t("agentArgNumber"), { number: 1 }), "--label");
+  fill(t("agentArgNumber", { number: 1 }), "--label");
   click(t("agentArgAdd"));
-  fill(format(t("agentArgNumber"), { number: 2 }), "${EXAMPLE} has spaces");
+  fill(t("agentArgNumber", { number: 2 }), "${EXAMPLE} has spaces");
   click(t("agentEnvAdd"));
   fill(t("agentEnvKey"), "TOKEN");
   expect(screen.getByLabelText(t("agentEnvValue"))).toHaveProperty("type", "password");
@@ -173,7 +171,7 @@ test("the wizard validates the current step and keeps entered values when going 
   fill(t("agentName"), "Altair");
   fill(t("agentInstructions"), "Check twice.");
   click(t("agentArgAdd"));
-  fill(format(t("agentArgNumber"), { number: 1 }), "x".repeat(257));
+  fill(t("agentArgNumber", { number: 1 }), "x".repeat(257));
   click(t("agentCreateSubmit"));
   expect(screen.getByRole("alert").textContent).toBe(t("agentArgsInvalid"));
   expect(writes).toEqual([]);
@@ -185,8 +183,8 @@ test("the wizard validates the current step and keeps entered values when going 
   click(t("agentNext"));
   expect(screen.getByLabelText(t("agentName"))).toHaveProperty("value", "Altair");
   expect(screen.getByLabelText(t("agentInstructions"))).toHaveProperty("value", "Check twice.");
-  expect(screen.getByLabelText(format(t("agentArgNumber"), { number: 1 }))).toHaveProperty("value", "x".repeat(257));
-  fill(format(t("agentArgNumber"), { number: 1 }), "--strict");
+  expect(screen.getByLabelText(t("agentArgNumber", { number: 1 }))).toHaveProperty("value", "x".repeat(257));
+  fill(t("agentArgNumber", { number: 1 }), "--strict");
   fill(t("agentConcurrency"), "2");
   click(t("agentCreateSubmit"));
   await screen.findByRole("dialog", { name: t("agentCreated") });
@@ -215,11 +213,11 @@ test.each(["chat", "assign"] as const)("the done step continues into the %s dial
   fill(t("agentName"), "Altair");
   click(t("agentCreateSubmit"));
   const done = within(await screen.findByRole("dialog", { name: t("agentCreated") }));
-  expect(done.getByText(format(t("agentCreatedNamed"), { name: created.name }))).toBeTruthy();
+  expect(done.getByText(t("agentCreatedNamed", { name: created.name }))).toBeTruthy();
   expect(done.getByRole("button", { name: t("agentOpenCreated") })).toBeTruthy();
   if (action === "chat") {
     fireEvent.click(done.getByRole("button", { name: t("agentStartChat") }));
-    const chat = within(await screen.findByRole("dialog", { name: tChats("chatCreateTitle") }));
+    const chat = within(await screen.findByRole("dialog", { name: t("chatCreateTitle") }));
     expect(await chat.findByRole("radio", { name: /Altair/u, checked: true })).toBeTruthy();
   } else {
     fireEvent.click(done.getByRole("button", { name: t("agentAssignIssue") }));
@@ -251,7 +249,7 @@ test("generation revises the current draft with manual edits and continues into 
   expect(await screen.findByText(skill.name)).toBeTruthy();
 
   fill(t("agentName"), "Hand edited");
-  fireEvent.click(screen.getByRole("button", { name: format(t("agentDraftSkillRemove"), { name: thirdSkill.name }) }));
+  fireEvent.click(screen.getByRole("button", { name: t("agentDraftSkillRemove", { name: thirdSkill.name }) }));
   fill(t("agentGeneratePrompt"), "Be stricter");
   click(t("agentGenerateRevise"));
   await waitFor(() => expect(screen.getByLabelText(t("agentInstructions"))).toHaveProperty("value", revised.instructions));
@@ -284,7 +282,7 @@ test("edits only changed fields and sends replacement values and null for cleare
   await screen.findByRole("heading", { name: agent.name });
   expect((await screen.findByText("Alice Chen")).closest("dd")).toBeTruthy();
   expect(screen.getByText(agent.instructions, { normalizer: value => value })).toBeTruthy();
-  expect(screen.getByText(format(t("agentEnvCount"), { count: 3 }))).toBeTruthy();
+  expect(screen.getByText(t("agentEnvCount", { count: 3 }))).toBeTruthy();
   expect(screen.getByText(t("agentThinkingXhigh"))).toBeTruthy();
   expect(screen.getByText("very quiet")).toBeTruthy();
   const runtimeStatus = await screen.findByText(t("runtimeOnline"));
@@ -295,16 +293,16 @@ test("edits only changed fields and sends replacement values and null for cleare
   click(t("agentEdit"));
   const dialog = within(screen.getByRole("dialog"));
   expect(dialog.getByRole("option", {
-    name: format(t("agentRuntimeOptionCli"), { name: "Build station", cli: "Pi", version: "1.6.1", status: t("runtimeOnline") }),
+    name: t("agentRuntimeOptionCli", { name: "Build station", cli: "Pi", version: "1.6.1", status: t("runtimeOnline") }),
   })).toBeTruthy();
   expect(dialog.getAllByText(t("agentEnvConfigured"))).toHaveLength(3);
   expect(dialog.queryByDisplayValue("stored-secret")).toBeNull();
   expect(dialog.queryByLabelText(t("agentEnvValue"))).toBeNull();
-  click(format(t("agentEnvReplaceNamed"), { key: "REPLACE" }));
-  const replacement = format(t("agentEnvValueNamed"), { key: "REPLACE" });
+  click(t("agentEnvReplaceNamed", { key: "REPLACE" }));
+  const replacement = t("agentEnvValueNamed", { key: "REPLACE" });
   expect(dialog.getByLabelText(replacement)).toHaveProperty("value", "");
   fill(replacement, "replacement-secret");
-  click(format(t("agentEnvClearNamed"), { key: "REMOVE" }));
+  click(t("agentEnvClearNamed", { key: "REMOVE" }));
   expect(dialog.getByText(t("agentEnvWillClear"))).toBeTruthy();
 
   fill(t("agentName"), "Altair");
@@ -371,10 +369,10 @@ test("starts a private chat with the detail agent and waits for the server befor
   click(t("agentStartChat"));
   const dialog = within(screen.getByRole("dialog"));
   expect(await dialog.findByRole("radio", { name: /Atlas/u, checked: true })).toBeTruthy();
-  expect(await dialog.findByText(format(tChats("chatPrivacyNotice"), {
+  expect(await dialog.findByText(t("chatPrivacyNotice", {
     machine: runtime.machine_name, owner: "Alice Chen",
   }))).toBeTruthy();
-  click(tChats("chatCreateSubmit"));
+  click(t("chatCreateSubmit"));
   await waitFor(() => expect(writes).toEqual([{ path: "/api/chats", method: "POST", body: { agent_id: agent.id } }]));
   expect(navigation.push).not.toHaveBeenCalled();
   await act(async () => {
@@ -389,7 +387,7 @@ test("starts a private chat with the detail agent and waits for the server befor
 test("the quick-chat button sits beside the private chat dialog and opens the drawer with the detail agent suggested", async () => {
   const standalone = mountAgents(<AgentDetailPage id={agent.id} />);
   await screen.findByRole("heading", { name: agent.name });
-  expect(screen.queryByRole("button", { name: format(tChats("quickChatWithNamedAgent"), { name: agent.name }) })).toBeNull();
+  expect(screen.queryByRole("button", { name: t("quickChatWithNamedAgent", { name: agent.name }) })).toBeNull();
   standalone.unmount();
 
   mountAgents(<AppShell><AgentDetailPage id={agent.id} /></AppShell>, path => {
@@ -399,14 +397,14 @@ test("the quick-chat button sits beside the private chat dialog and opens the dr
   });
   await screen.findByRole("heading", { name: agent.name });
   expect(screen.getByRole("button", { name: t("agentStartChat") })).toBeTruthy();
-  const quick = screen.getByRole("button", { name: format(tChats("quickChatWithNamedAgent"), { name: agent.name }) });
-  expect(quick.textContent).toBe(tChats("quickChatWithAgent"));
+  const quick = screen.getByRole("button", { name: t("quickChatWithNamedAgent", { name: agent.name }) });
+  expect(quick.textContent).toBe(t("quickChatWithAgent"));
   fireEvent.click(quick);
-  const drawer = screen.getByRole("region", { name: tChats("quickChatTitle") });
+  const drawer = screen.getByRole("region", { name: t("quickChatTitle") });
   const starts = await within(drawer).findAllByRole("button", { name: /^与 .+ 开始对话$/u });
   expect(starts.map(button => button.getAttribute("aria-label"))).toEqual([
-    format(tChats("chatLaunchpadStartWith"), { name: agent.name }),
-    format(tChats("chatLaunchpadStartWith"), { name: "First agent" }),
+    t("chatLaunchpadStartWith", { name: agent.name }),
+    t("chatLaunchpadStartWith", { name: "First agent" }),
   ]);
 });
 
@@ -448,7 +446,7 @@ test.each(["running", "claimed"])("shows recent issue runs and detects a %s run 
   expect(await section.findByRole("link", { name: task.identifier })).toHaveProperty("pathname", "/acme-inc/issues/ACM-7");
   expect(section.getByRole("link", { name: t("runViewLogs") })).toHaveProperty("pathname", "/acme-inc/runs/run-new");
   expect(section.getByText(t("runCompleted"))).toBeTruthy();
-  expect(section.getByText(tCollab("runTriggerAssign"))).toBeTruthy();
+  expect(section.getByText(t("runTriggerAssign"))).toBeTruthy();
   expect(section.getByText((_, element) => element?.getAttribute("datetime") === timestamp)).toBeTruthy();
   expect(await section.findByText(t("agentRunningNow"))).toBeTruthy();
   expect(section.getAllByRole("link", { name: t("runViewLogs") })).toHaveLength(1);
@@ -499,7 +497,7 @@ test("reviews a generated draft before saving and retries only failed skill bind
   fireEvent.click(release);
   click(t("agentCreateSubmit"));
   await screen.findByText(t("agentBindingsFailed"));
-  expect(screen.getByText(format(t("agentBindingFailure"), { name: otherSkill.name, message: t("errorNotFound") }))).toBeTruthy();
+  expect(screen.getByText(t("agentBindingFailure", { name: otherSkill.name, message: t("errorNotFound") }))).toBeTruthy();
   expect(navigation.push).not.toHaveBeenCalled();
   click(t("agentRetryBindings"));
   await waitFor(() => expect(screen.queryByText(t("agentBindingsFailed"))).toBeNull());
@@ -609,10 +607,10 @@ test("editing an agent preserves untouched whitespace arguments", async () => {
 });
 
 test.each([
-  { key: "BATON_API_URL", message: format(t("agentEnvKeyReserved"), { key: "BATON_API_URL" }) },
-  { key: "PI_TOKEN", message: format(t("agentEnvKeyReserved"), { key: "PI_TOKEN" }) },
-  { key: "LD_PRELOAD", message: format(t("agentEnvKeyReserved"), { key: "LD_PRELOAD" }) },
-  { key: "DYLD_LIBRARY_PATH", message: format(t("agentEnvKeyReserved"), { key: "DYLD_LIBRARY_PATH" }) },
+  { key: "BATON_API_URL", message: t("agentEnvKeyReserved", { key: "BATON_API_URL" }) },
+  { key: "PI_TOKEN", message: t("agentEnvKeyReserved", { key: "PI_TOKEN" }) },
+  { key: "LD_PRELOAD", message: t("agentEnvKeyReserved", { key: "LD_PRELOAD" }) },
+  { key: "DYLD_LIBRARY_PATH", message: t("agentEnvKeyReserved", { key: "DYLD_LIBRARY_PATH" }) },
   { key: "A".repeat(129), message: t("agentEnvKeyTooLong") },
 ])("rejects a reserved or overlong environment variable key before saving ($key)", async ({ key, message }) => {
   const { writes } = mountAgents(<AgentsPage />);
@@ -690,7 +688,7 @@ test("the model combobox suggests runtime models by provider and keeps Enter and
   expect(input.getAttribute("aria-expanded")).toBe("true");
   expect(input.getAttribute("aria-controls")).toBe(screen.getByRole("listbox").id);
   const opus = await list.findByRole("option", { name: /Claude Opus/u });
-  const fallback = list.getByRole("option", { name: format(t("agentModelDefaultNamed"), { model: "anthropic/opus" }) });
+  const fallback = list.getByRole("option", { name: t("agentModelDefaultNamed", { model: "anthropic/opus" }) });
   const haiku = within(list.getByRole("group", { name: "anthropic" })).getByRole("option", { name: /Claude Haiku/u });
   expect(within(list.getByRole("group", { name: "openai" })).getByRole("option", { name: /GPT/u })).toBeTruthy();
   expect(input.getAttribute("aria-activedescendant")).toBe(fallback.id);
@@ -712,10 +710,10 @@ test("the model combobox suggests runtime models by provider and keeps Enter and
   expect(filtered.queryByRole("option", { name: /Claude/u })).toBeNull();
   expect(filtered.queryByRole("group", { name: "anthropic" })).toBeNull();
   expect(filtered.getByRole("option", { name: /GPT/u })).toBeTruthy();
-  expect(filtered.getByRole("option", { name: format(t("agentModelCustom"), { model: "gp" }) })).toBeTruthy();
+  expect(filtered.getByRole("option", { name: t("agentModelCustom", { model: "gp" }) })).toBeTruthy();
   fireEvent.change(input, { target: { value: "GPT" } });
   filtered = within(screen.getByRole("listbox"));
-  expect(filtered.queryByRole("option", { name: format(t("agentModelCustom"), { model: "GPT" }) })).toBeNull();
+  expect(filtered.queryByRole("option", { name: t("agentModelCustom", { model: "GPT" }) })).toBeNull();
 
   expect(fireEvent.keyDown(input, { key: "Escape" })).toBe(false);
   expect(screen.queryByRole("listbox")).toBeNull();
@@ -723,10 +721,10 @@ test("the model combobox suggests runtime models by provider and keeps Enter and
   expect(fireEvent.keyDown(input, { key: "Escape" })).toBe(true);
 
   fireEvent.change(input, { target: { value: " my/custom " } });
-  fireEvent.click(within(screen.getByRole("listbox")).getByRole("option", { name: format(t("agentModelCustom"), { model: "my/custom" }) }));
+  fireEvent.click(within(screen.getByRole("listbox")).getByRole("option", { name: t("agentModelCustom", { model: "my/custom" }) }));
   expect(input).toHaveProperty("value", "my/custom");
   expect(screen.getByText(t("agentModelUnlisted"))).toBeTruthy();
-  fireEvent.click(openModels().getByRole("option", { name: format(t("agentModelDefaultNamed"), { model: "anthropic/opus" }) }));
+  fireEvent.click(openModels().getByRole("option", { name: t("agentModelDefaultNamed", { model: "anthropic/opus" }) }));
   expect(input).toHaveProperty("value", "");
   fireEvent.click(openModels().getByRole("option", { name: /Claude Opus/u }));
   expect(input).toHaveProperty("value", "anthropic/opus");

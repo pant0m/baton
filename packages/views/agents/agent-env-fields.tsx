@@ -1,5 +1,5 @@
 import { Button, Field, Input } from "@baton/ui";
-import { format, t } from "../i18n";
+import { t } from "../i18n";
 
 export type EnvRow =
   | { id: string; key: string; existing: true; value?: string | null }
@@ -29,13 +29,13 @@ export function AgentEnvFields({ rows, change, add, headers = false }: {
               </span>
               {row.value === undefined ? (
                 <>
-                  <Button variant="ghost" aria-label={format(t("agentEnvReplaceNamed"), { key: row.key })}
+                  <Button variant="ghost" aria-label={t("agentEnvReplaceNamed", { key: row.key })}
                     onClick={() => replace({ ...row, value: "" })}>{t("agentEnvReplace")}</Button>
-                  <Button variant="ghost" aria-label={format(t("agentEnvClearNamed"), { key: row.key })}
+                  <Button variant="ghost" aria-label={t("agentEnvClearNamed", { key: row.key })}
                     onClick={() => replace({ ...row, value: null })}>{t("agentEnvClear")}</Button>
                 </>
               ) : (
-                <Button variant="ghost" aria-label={format(t("agentEnvUndoNamed"), { key: row.key })}
+                <Button variant="ghost" aria-label={t("agentEnvUndoNamed", { key: row.key })}
                   onClick={() => replace({ ...row, value: undefined })}>{t("agentEnvUndo")}</Button>
               )}
             </div>
@@ -46,7 +46,7 @@ export function AgentEnvFields({ rows, change, add, headers = false }: {
             </Field>
           )}
           {typeof row.value === "string" && (
-            <Field label={row.existing ? format(t("agentEnvValueNamed"), { key: row.key }) : t(headers ? "mcpHeaderValue" : "agentEnvValue")}>
+            <Field label={row.existing ? t("agentEnvValueNamed", { key: row.key }) : t(headers ? "mcpHeaderValue" : "agentEnvValue")}>
               {control => <Input {...control} type="password" autoComplete="new-password" value={row.value ?? ""}
                 onChange={event => replace({ ...row, value: event.target.value })} />}
             </Field>

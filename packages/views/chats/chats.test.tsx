@@ -11,10 +11,9 @@ import {
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, expect, test, vi } from "vitest";
-import { format, t } from "../i18n";
-import { tChats } from "../i18n/zh-chats";
-import { AuthGuard } from "../layout/auth-guard";
-import { WorkspaceGuard } from "../layout/workspace-guard";
+import { t } from "../i18n";
+import { AuthGuard } from "../platform/auth-guard";
+import { WorkspaceGuard } from "../platform/workspace-guard";
 import { formatRunDuration } from "../runs/run-display";
 import { failure, mountSettings } from "../settings/settings-test-support";
 import { activeAgent, archivedAgent, click, fill, me, setup, workspace } from "../test-support";
@@ -248,26 +247,26 @@ test("ChatsPage lists private chats, toggles archived filter, and creates a chat
   });
 
   expect(await screen.findByRole("link", { name: "排查构建失败" })).toBeTruthy();
-  expect(screen.getByText(tChats("chatSelectPrompt"))).toBeTruthy();
-  const list = screen.getByRole("region", { name: tChats("chatListLabel") });
+  expect(screen.getByText(t("chatSelectPrompt"))).toBeTruthy();
+  const list = screen.getByRole("region", { name: t("chatListLabel") });
   expect(within(list).getByText("Coder Bot")).toBeTruthy();
   expect(within(list).getByText(t("runtimeOnline"))).toBeTruthy();
   expect(within(list).getByText("pi")).toBeTruthy();
-  expect(screen.queryByText(tChats("chatArchivedBadge"))).toBeNull();
+  expect(screen.queryByText(t("chatArchivedBadge"))).toBeNull();
 
-  fireEvent.click(screen.getByLabelText(tChats("chatShowArchived")));
-  expect(await screen.findByText(tChats("chatArchivedBadge"))).toBeTruthy();
+  fireEvent.click(screen.getByLabelText(t("chatShowArchived")));
+  expect(await screen.findByText(t("chatArchivedBadge"))).toBeTruthy();
 
-  click(tChats("chatNew"));
+  click(t("chatNew"));
   const dialog = await screen.findByRole("dialog");
   expect(within(dialog).getByText("Coder Bot")).toBeTruthy();
   expect(within(dialog).getByText("pi")).toBeTruthy();
   expect(within(dialog).queryByText("Old Bot")).toBeNull();
-  const expectedDisclosure = format(tChats("chatPrivacyNotice"), { machine: "Mac mini", owner: "Bob" });
+  const expectedDisclosure = t("chatPrivacyNotice", { machine: "Mac mini", owner: "Bob" });
   expect(within(dialog).getByText(expectedDisclosure)).toBeTruthy();
 
-  fill(tChats("chatCreateTitleLabel"), "性能排查");
-  click(tChats("chatCreateSubmit"));
+  fill(t("chatCreateTitleLabel"), "性能排查");
+  click(t("chatCreateSubmit"));
 
   await waitFor(() => expect(writes).toEqual([
     { path: "/api/chats", method: "POST", body: { agent_id: boundAgent.id, title: "性能排查" } },
@@ -337,13 +336,13 @@ test("ChatDetailPage renders ordered transcript, status badges, executor disclos
   });
 
   expect(await screen.findByRole("heading", { name: "排查构建失败" })).toBeTruthy();
-  expect(screen.getByText(format(tChats("chatExecutorBadge"), { machine: "Mac mini", owner: "Bob" }))).toBeTruthy();
-  expect(screen.queryByText(format(tChats("chatPrivacyNotice"), { machine: "Mac mini", owner: "Bob" }))).toBeNull();
-  expect(screen.getByText(tChats("chatModelDefault"))).toBeTruthy();
+  expect(screen.getByText(t("chatExecutorBadge", { machine: "Mac mini", owner: "Bob" }))).toBeTruthy();
+  expect(screen.queryByText(t("chatPrivacyNotice", { machine: "Mac mini", owner: "Bob" }))).toBeNull();
+  expect(screen.getByText(t("chatModelDefault"))).toBeTruthy();
   expect(screen.getByText("pi 1.6.1")).toBeTruthy();
-  expect(screen.getByText(tChats("chatMessageCancelled"))).toBeTruthy();
-  expect(screen.getByText(tChats("chatMessageFailed"))).toBeTruthy();
-  expect(screen.getByText(format(tChats("chatQueuedCount"), { count: 1 }))).toBeTruthy();
+  expect(screen.getByText(t("chatMessageCancelled"))).toBeTruthy();
+  expect(screen.getByText(t("chatMessageFailed"))).toBeTruthy();
+  expect(screen.getByText(t("chatQueuedCount", { count: 1 }))).toBeTruthy();
 
   // Verify turn_seq order: m1 appears before m2 which appears before m3.
   const firstMsg = screen.getByText("第一条问题");
@@ -368,9 +367,9 @@ test("ChatDetailPage renders ordered transcript, status badges, executor disclos
 
   expect(await screen.findAllByText("最终流式回答")).toHaveLength(1);
   expect(screen.queryByText("流式输出")).toBeNull();
-  fireEvent.click(screen.getByText(tChats("chatStreamThinking")));
+  fireEvent.click(screen.getByText(t("chatStreamThinking")));
   expect(screen.getAllByText("完整思考步骤")).toHaveLength(1);
-  expect(screen.getByText(tChats("chatStreamToolCompleted"))).toBeTruthy();
+  expect(screen.getByText(t("chatStreamToolCompleted"))).toBeTruthy();
 });
 
 test("Stop merges recovered draft with newer composer draft and calls ackChatDraftRecovery once", async () => {
@@ -409,15 +408,15 @@ test("Stop merges recovered draft with newer composer draft and calls ackChatDra
     return failure("unexpected", 500);
   });
 
-  const composer = await screen.findByLabelText(tChats("chatComposerLabel")) as HTMLTextAreaElement;
+  const composer = await screen.findByLabelText(t("chatComposerLabel")) as HTMLTextAreaElement;
   fireEvent.change(composer, { target: { value: "我新补充的想法" } });
 
-  click(tChats("chatStop"));
+  click(t("chatStop"));
 
   await waitFor(() => {
     expect(composer.value).toBe("原始未开始的问题\n\n我新补充的想法");
   });
-  expect(screen.getByText(tChats("chatDraftRecoveredMergedNotice"))).toBeTruthy();
+  expect(screen.getByText(t("chatDraftRecoveredMergedNotice"))).toBeTruthy();
 
   await waitFor(() => {
     const ackCalls = writes.filter(entry => entry.path === "/api/chats/chat-1/draft-recovery/ack");
@@ -456,9 +455,9 @@ test("ChatDetailPage busy send defaults to steer when steerable, allows switchin
     return failure("unexpected", 500);
   });
 
-  const composer = await screen.findByLabelText(tChats("chatComposerLabel")) as HTMLTextAreaElement;
-  const steerRadio = screen.getByRole("radio", { name: tChats("chatBusySteer") }) as HTMLInputElement;
-  const queueRadio = screen.getByRole("radio", { name: tChats("chatBusyQueue") }) as HTMLInputElement;
+  const composer = await screen.findByLabelText(t("chatComposerLabel")) as HTMLTextAreaElement;
+  const steerRadio = screen.getByRole("radio", { name: t("chatBusySteer") }) as HTMLInputElement;
+  const queueRadio = screen.getByRole("radio", { name: t("chatBusyQueue") }) as HTMLInputElement;
   expect(steerRadio.checked).toBe(true);
 
   // Default steer via Cmd+Enter shortcut.
@@ -476,7 +475,7 @@ test("ChatDetailPage busy send defaults to steer when steerable, allows switchin
   // Switch to queue while steerable.
   fireEvent.click(queueRadio);
   fireEvent.change(composer, { target: { value: "下一轮做测试" } });
-  click(tChats("chatSend"));
+  click(t("chatSend"));
 
   await waitFor(() => expect(writes).toHaveLength(2));
   expect(writes[1]?.body).toMatchObject({
@@ -496,10 +495,10 @@ test("ChatDetailPage busy send defaults to steer when steerable, allows switchin
     }]);
   });
 
-  expect(await screen.findByText(tChats("chatBusyStartingHint"))).toBeTruthy();
+  expect(await screen.findByText(t("chatBusyStartingHint"))).toBeTruthy();
   expect(screen.queryByRole("radiogroup")).toBeNull();
   fireEvent.change(composer, { target: { value: "启动时排队发送" } });
-  click(tChats("chatSend"));
+  click(t("chatSend"));
 
   await waitFor(() => expect(writes).toHaveLength(3));
   expect(writes[2]?.body).toMatchObject({
@@ -531,11 +530,11 @@ test("ChatDetailPage shows read-only banners for archived chat (with restore) an
     return failure("unexpected", 500);
   });
 
-  expect(await screen.findByText(tChats("chatArchivedBanner"))).toBeTruthy();
-  const composer = screen.getByLabelText(tChats("chatComposerLabel")) as HTMLTextAreaElement;
+  expect(await screen.findByText(t("chatArchivedBanner"))).toBeTruthy();
+  const composer = screen.getByLabelText(t("chatComposerLabel")) as HTMLTextAreaElement;
   expect(composer.disabled).toBe(true);
 
-  const restoreButtons = screen.getAllByRole("button", { name: tChats("chatRestore") });
+  const restoreButtons = screen.getAllByRole("button", { name: t("chatRestore") });
   fireEvent.click(restoreButtons[restoreButtons.length - 1]!);
   await waitFor(() => expect(writes).toEqual([{ path: "/api/chats/chat-1/restore", method: "POST", body: undefined }]));
   await waitFor(() => expect(composer.disabled).toBe(false));
@@ -559,9 +558,9 @@ test("ChatDetailPage disables composer with archived-agent banner while preservi
   });
 
   expect(await screen.findByText("归档智能体的历史消息")).toBeTruthy();
-  expect(screen.getByText(tChats("chatAgentArchivedBanner"))).toBeTruthy();
-  expect((screen.getByLabelText(tChats("chatComposerLabel")) as HTMLTextAreaElement).disabled).toBe(true);
-  expect((screen.getByRole("button", { name: tChats("chatSend") }) as HTMLButtonElement).disabled).toBe(true);
+  expect(screen.getByText(t("chatAgentArchivedBanner"))).toBeTruthy();
+  expect((screen.getByLabelText(t("chatComposerLabel")) as HTMLTextAreaElement).disabled).toBe(true);
+  expect((screen.getByRole("button", { name: t("chatSend") }) as HTMLButtonElement).disabled).toBe(true);
 });
 
 test("ChatDetailPage delete flow navigates back to chats list only after server confirmation", async () => {
@@ -592,11 +591,11 @@ test("ChatDetailPage delete flow navigates back to chats list only after server 
   }, "owner", { chatDraftStorage });
 
   await screen.findByRole("heading", { name: "排查构建失败" });
-  click(tChats("chatDelete"));
+  click(t("chatDelete"));
 
   const dialog = await screen.findByRole("dialog");
-  expect(within(dialog).getByText(tChats("chatDeleteWarning"))).toBeTruthy();
-  fireEvent.click(within(dialog).getByRole("button", { name: tChats("chatConfirmDelete") }));
+  expect(within(dialog).getByText(t("chatDeleteWarning"))).toBeTruthy();
+  fireEvent.click(within(dialog).getByRole("button", { name: t("chatConfirmDelete") }));
 
   await waitFor(() => expect(writes).toEqual([{ path: "/api/chats/chat-1", method: "DELETE", body: undefined }]));
   expect(navigation.push).not.toHaveBeenCalled();
@@ -647,9 +646,9 @@ test("recovered draft persists before ACK, survives remount reload, and skips AC
   const firstMount = mountSettings(<ChatDetailPage id="chat-1" />, responder, "owner", {
     chatDraftStorage: sharedStorage,
   });
-  const composer = await screen.findByLabelText(tChats("chatComposerLabel")) as HTMLTextAreaElement;
+  const composer = await screen.findByLabelText(t("chatComposerLabel")) as HTMLTextAreaElement;
   fireEvent.change(composer, { target: { value: "新写的补充" } });
-  click(tChats("chatStop"));
+  click(t("chatStop"));
 
   await waitFor(() => expect(composer.value).toBe("已停止的原消息\n\n新写的补充"));
   await waitFor(() => {
@@ -661,7 +660,7 @@ test("recovered draft persists before ACK, survives remount reload, and skips AC
   mountSettings(<ChatDetailPage id="chat-1" />, responder, "owner", {
     chatDraftStorage: sharedStorage,
   });
-  const reloadedComposer = await screen.findByLabelText(tChats("chatComposerLabel")) as HTMLTextAreaElement;
+  const reloadedComposer = await screen.findByLabelText(t("chatComposerLabel")) as HTMLTextAreaElement;
   expect(reloadedComposer.value).toBe("已停止的原消息\n\n新写的补充");
 
   // Failing storage must NOT call ACK so the server retains pending_draft_recovery.
@@ -686,7 +685,7 @@ test("recovered draft persists before ACK, survives remount reload, and skips AC
     return failure("unexpected", 500);
   }, "owner", { chatDraftStorage: failingStorage });
 
-  expect(await screen.findByText(tChats("chatDraftPersistFailed"))).toBeTruthy();
+  expect(await screen.findByText(t("chatDraftPersistFailed"))).toBeTruthy();
   expect(failingWrites.filter(w => w.path.endsWith("/draft-recovery/ack"))).toHaveLength(0);
 });
 
@@ -710,7 +709,7 @@ test("persistent ACK failure stops after bounded retries and renders a manual re
     return failure("unexpected", 500);
   });
 
-  expect(await screen.findByRole("button", { name: tChats("chatDraftAckRetry") })).toBeTruthy();
+  expect(await screen.findByRole("button", { name: t("chatDraftAckRetry") })).toBeTruthy();
   await act(async () => {
     await new Promise(resolve => setTimeout(resolve, 30));
   });
@@ -731,17 +730,17 @@ test("gates chat creation and plaintext send while runtime or owner lookup is pe
     return failure("unexpected", 500);
   });
 
-  click(tChats("chatNew"));
+  click(t("chatNew"));
   const dialog = await screen.findByRole("dialog");
   await within(dialog).findByText("Coder Bot");
-  const submitButton = within(dialog).getByRole("button", { name: tChats("chatCreateSubmit") }) as HTMLButtonElement;
+  const submitButton = within(dialog).getByRole("button", { name: t("chatCreateSubmit") }) as HTMLButtonElement;
   expect(submitButton.disabled).toBe(true);
-  expect(within(dialog).getByText(tChats("chatExecutorGateLoading"))).toBeTruthy();
+  expect(within(dialog).getByText(t("chatExecutorGateLoading"))).toBeTruthy();
 
   // Selecting the unbound agent immediately allows creating a chat without waiting on runtime lookup.
   fireEvent.click(within(dialog).getByRole("radio", { name: /Dispatch Bot/ }));
   expect(submitButton.disabled).toBe(false);
-  expect(within(dialog).getByText(tChats("chatPrivacyNoticeNoRuntime"))).toBeTruthy();
+  expect(within(dialog).getByText(t("chatPrivacyNoticeNoRuntime"))).toBeTruthy();
 
   // Switch back to bound agent and fail runtime lookup -> stays gated with error hint.
   fireEvent.click(within(dialog).getByRole("radio", { name: /Coder Bot/ }));
@@ -750,7 +749,7 @@ test("gates chat creation and plaintext send while runtime or owner lookup is pe
     resolveRuntimes?.(failure("internal", 500));
   });
   await waitFor(() => {
-    expect(within(dialog).getByText(tChats("chatExecutorGateFailed"))).toBeTruthy();
+    expect(within(dialog).getByText(t("chatExecutorGateFailed"))).toBeTruthy();
     expect(submitButton.disabled).toBe(true);
   });
 
@@ -770,10 +769,10 @@ test("gates chat creation and plaintext send while runtime or owner lookup is pe
     if (path === "/api/members") return Response.json({ members: memberList });
     return failure("unexpected", 500);
   });
-  const sendButtons = await screen.findAllByRole("button", { name: tChats("chatSend") });
+  const sendButtons = await screen.findAllByRole("button", { name: t("chatSend") });
   const sendButton = sendButtons[sendButtons.length - 1] as HTMLButtonElement;
   await waitFor(() => expect(sendButton.disabled).toBe(true));
-  const composer = screen.getByLabelText(tChats("chatComposerLabel"));
+  const composer = screen.getByLabelText(t("chatComposerLabel"));
   fireEvent.change(composer, { target: { value: "机密内容" } });
   fireEvent.keyDown(composer, { key: "Enter", metaKey: true });
   expect(detail.writes).toHaveLength(0);
@@ -797,10 +796,10 @@ test("ChatsPage loads older chats with nextCursor and ChatDetailPage loads earli
   });
 
   expect(await screen.findByRole("link", { name: "第一页对话" })).toBeTruthy();
-  click(tChats("chatLoadMore"));
+  click(t("chatLoadMore"));
   expect(await screen.findByRole("link", { name: "第二页对话" })).toBeTruthy();
   expect(screen.getAllByRole("link", { name: "第一页对话" })).toHaveLength(1);
-  expect(screen.queryByRole("button", { name: tChats("chatLoadMore") })).toBeNull();
+  expect(screen.queryByRole("button", { name: t("chatLoadMore") })).toBeNull();
   listMount.unmount();
 
   const recentMessages = Array.from({ length: 100 }, (_, idx) =>
@@ -837,11 +836,11 @@ test("ChatsPage loads older chats with nextCursor and ChatDetailPage loads earli
   });
 
   expect(await screen.findByText("消息 #104")).toBeTruthy();
-  click(tChats("chatLoadEarlier"));
+  click(t("chatLoadEarlier"));
   expect(await screen.findByText("更早消息 #3")).toBeTruthy();
   expect(screen.getByText("更早消息 #4")).toBeTruthy();
   expect(screen.getByText("消息 #104")).toBeTruthy();
-  expect(screen.queryByRole("button", { name: tChats("chatLoadEarlier") })).toBeNull();
+  expect(screen.queryByRole("button", { name: t("chatLoadEarlier") })).toBeNull();
   expect(fetch.mock.calls.some(([url]) => new URL(String(url)).searchParams.get("before_turn_seq") === "5")).toBe(true);
 });
 
@@ -884,11 +883,11 @@ test("queued chat turns render individual Stop buttons that recover draft even w
     return failure("unexpected", 500);
   });
 
-  const stopButtons = await screen.findAllByRole("button", { name: tChats("chatStop") });
+  const stopButtons = await screen.findAllByRole("button", { name: t("chatStop") });
   expect(stopButtons).toHaveLength(2);
   fireEvent.click(stopButtons[1]!);
 
-  const composer = screen.getByLabelText(tChats("chatComposerLabel")) as HTMLTextAreaElement;
+  const composer = screen.getByLabelText(t("chatComposerLabel")) as HTMLTextAreaElement;
   await waitFor(() => expect(composer.value).toBe("离线排队第二条"));
   await waitFor(() => {
     expect(writes).toEqual([
@@ -959,19 +958,19 @@ test("409 busy conflict refreshes chat detail, preserves draft and client_op_id,
     return failure("unexpected", 500);
   });
 
-  const composer = await screen.findByLabelText(tChats("chatComposerLabel")) as HTMLTextAreaElement;
+  const composer = await screen.findByLabelText(t("chatComposerLabel")) as HTMLTextAreaElement;
   fireEvent.change(composer, { target: { value: "消息 A" } });
-  click(tChats("chatSend"));
+  click(t("chatSend"));
 
   // After 409 conflict, chat detail refreshed, draft preserved, and claimed run does NOT offer steer radio.
-  expect(await screen.findByText(tChats("chatErrorBusyRequiresAction"))).toBeTruthy();
-  expect(await screen.findByText(tChats("chatBusyStartingHint"))).toBeTruthy();
+  expect(await screen.findByText(t("chatErrorBusyRequiresAction"))).toBeTruthy();
+  expect(await screen.findByText(t("chatBusyStartingHint"))).toBeTruthy();
   expect(screen.queryByRole("radiogroup")).toBeNull();
   expect(composer.value).toBe("消息 A");
 
   // Retry unchanged: preserves exact same client_op_id and sends busy_action: queue.
-  click(tChats("chatSend"));
-  expect(await screen.findByRole("radiogroup", { name: tChats("chatBusyModeLabel") })).toBeTruthy();
+  click(t("chatSend"));
+  expect(await screen.findByRole("radiogroup", { name: t("chatBusyModeLabel") })).toBeTruthy();
   expect(writes).toHaveLength(2);
   const firstOpId = (writes[0]?.body as { client_op_id?: string }).client_op_id;
   const secondOpId = (writes[1]?.body as { client_op_id?: string }).client_op_id;
@@ -981,7 +980,7 @@ test("409 busy conflict refreshes chat detail, preserves draft and client_op_id,
   // Edit A -> B -> A must rotate client_op_id!
   fireEvent.change(composer, { target: { value: "消息 B" } });
   fireEvent.change(composer, { target: { value: "消息 A" } });
-  click(tChats("chatSend"));
+  click(t("chatSend"));
 
   await waitFor(() => expect(writes).toHaveLength(3));
   const thirdOpId = (writes[2]?.body as { client_op_id?: string }).client_op_id;
@@ -1014,7 +1013,7 @@ test("hides stale transcript and composer immediately when a deleted chat return
   });
 
   expect(await screen.findByText("即将失效的私密消息")).toBeTruthy();
-  expect(screen.getByLabelText(tChats("chatComposerLabel"))).toBeTruthy();
+  expect(screen.getByLabelText(t("chatComposerLabel"))).toBeTruthy();
 
   deletedOnServer = true;
   act(() => {
@@ -1026,9 +1025,9 @@ test("hides stale transcript and composer immediately when a deleted chat return
     }]);
   });
 
-  expect(await screen.findByText(tChats("chatNotFound"))).toBeTruthy();
+  expect(await screen.findByText(t("chatNotFound"))).toBeTruthy();
   expect(screen.queryByText("即将失效的私密消息")).toBeNull();
-  expect(screen.queryByLabelText(tChats("chatComposerLabel"))).toBeNull();
+  expect(screen.queryByLabelText(t("chatComposerLabel"))).toBeNull();
 });
 
 function chatRouteResponder(detail: Record<string, unknown>, agents: unknown[] = [boundAgent]) {
@@ -1065,14 +1064,14 @@ test("the chats launchpad starts a chat with an active agent in one click and na
     return failure("unexpected", 500);
   });
 
-  const start = await screen.findByRole("button", { name: format(tChats("chatLaunchpadStartWith"), { name: "Coder Bot" }) });
-  expect(screen.getByRole("heading", { name: tChats("chatsTitle"), level: 2 })).toBeTruthy();
-  expect(screen.getByText(tChats("chatSelectPrompt"))).toBeTruthy();
-  expect(screen.queryByRole("button", { name: format(tChats("chatLaunchpadStartWith"), { name: "Old Bot" }) })).toBeNull();
+  const start = await screen.findByRole("button", { name: t("chatLaunchpadStartWith", { name: "Coder Bot" }) });
+  expect(screen.getByRole("heading", { name: t("chatsTitle"), level: 2 })).toBeTruthy();
+  expect(screen.getByText(t("chatSelectPrompt"))).toBeTruthy();
+  expect(screen.queryByRole("button", { name: t("chatLaunchpadStartWith", { name: "Old Bot" }) })).toBeNull();
   const card = start.closest("li")!;
-  expect(within(card).getByText(format(tChats("chatModelBadge"), { model: "auto/flash" }))).toBeTruthy();
+  expect(within(card).getByText(t("chatModelBadge", { model: "auto/flash" }))).toBeTruthy();
   expect(within(card).getByText("pi")).toBeTruthy();
-  expect(await within(card).findByText(format(tChats("chatExecutorBadge"), { machine: "Mac mini", owner: "Bob" }))).toBeTruthy();
+  expect(await within(card).findByText(t("chatExecutorBadge", { machine: "Mac mini", owner: "Bob" }))).toBeTruthy();
 
   fireEvent.click(start);
   await waitFor(() => expect(navigation.push).toHaveBeenCalledWith(paths.chat(workspace.slug, "chat-launch")));
@@ -1087,9 +1086,9 @@ test("the chats pane stays a calm empty state without active agents", async () =
     if (path === "/api/members") return Response.json({ members: memberList });
     return failure("unexpected", 500);
   });
-  expect(await screen.findByText(tChats("chatsEmpty"))).toBeTruthy();
-  expect(screen.getByText(tChats("chatSelectPrompt"))).toBeTruthy();
-  expect(screen.queryByText(tChats("chatLaunchpadAgentsLabel"))).toBeNull();
+  expect(await screen.findByText(t("chatsEmpty"))).toBeTruthy();
+  expect(screen.getByText(t("chatSelectPrompt"))).toBeTruthy();
+  expect(screen.queryByText(t("chatLaunchpadAgentsLabel"))).toBeNull();
 });
 
 test("the workbench shows the list beside the selected chat and keeps a single pane on narrow screens", async () => {
@@ -1098,23 +1097,23 @@ test("the workbench shows the list beside the selected chat and keeps a single p
     paths.chat(workspace.slug, "chat-1"),
     chatRouteResponder(emptyDetail),
   );
-  const list = await screen.findByRole("region", { name: tChats("chatListLabel") });
+  const list = await screen.findByRole("region", { name: t("chatListLabel") });
   const current = await within(list).findByRole("link", { name: "排查构建失败" });
   expect(current.getAttribute("aria-current")).toBe("page");
   expect(within(list).getByRole("link", { name: "第二个对话" }).hasAttribute("aria-current")).toBe(false);
   expect(await screen.findByRole("heading", { name: "排查构建失败" })).toBeTruthy();
   // Narrow screens show only the detail, with a way back to the list.
   expect(list.className).toContain("max-md:hidden");
-  const back = screen.getByRole("link", { name: tChats("chatBackToList") });
+  const back = screen.getByRole("link", { name: t("chatBackToList") });
   expect(back.getAttribute("href")).toBe(paths.chats(workspace.slug));
   expect(back.closest(".md\\:hidden")).toBeTruthy();
   selected.unmount();
 
   mountChatRoute(<ChatsWorkbench><ChatsPage /></ChatsWorkbench>, paths.chats(workspace.slug), chatRouteResponder(emptyDetail));
-  const fullList = await screen.findByRole("region", { name: tChats("chatListLabel") });
+  const fullList = await screen.findByRole("region", { name: t("chatListLabel") });
   expect(await within(fullList).findByRole("link", { name: "排查构建失败" })).toBeTruthy();
   expect(fullList.className).not.toContain("max-md:hidden");
-  expect(screen.getByText(tChats("chatSelectPrompt")).closest(".max-md\\:hidden")).toBeTruthy();
+  expect(screen.getByText(t("chatSelectPrompt")).closest(".max-md\\:hidden")).toBeTruthy();
 });
 
 test("opening suggestions only fill the composer and the model badge shows the agent model", async () => {
@@ -1123,14 +1122,14 @@ test("opening suggestions only fill the composer and the model badge shows the a
     paths.chat(workspace.slug, "chat-1"),
     chatRouteResponder(emptyDetail, [{ ...boundAgent, model: "auto/flash" }]),
   );
-  expect(await screen.findByText(format(tChats("chatModelBadge"), { model: "auto/flash" }))).toBeTruthy();
-  const suggestions = await screen.findByRole("group", { name: tChats("chatSuggestionsLabel") });
-  fireEvent.click(within(suggestions).getByRole("button", { name: tChats("chatSuggestionPlan") }));
-  const composer = screen.getByLabelText(tChats("chatComposerLabel")) as HTMLTextAreaElement;
-  expect(composer.value).toBe(tChats("chatSuggestionPlan"));
+  expect(await screen.findByText(t("chatModelBadge", { model: "auto/flash" }))).toBeTruthy();
+  const suggestions = await screen.findByRole("group", { name: t("chatSuggestionsLabel") });
+  fireEvent.click(within(suggestions).getByRole("button", { name: t("chatSuggestionPlan") }));
+  const composer = screen.getByLabelText(t("chatComposerLabel")) as HTMLTextAreaElement;
+  expect(composer.value).toBe(t("chatSuggestionPlan"));
   expect(document.activeElement).toBe(composer);
   // Suggestions disappear once there is a draft, so they never overwrite typed text.
-  expect(screen.queryByRole("group", { name: tChats("chatSuggestionsLabel") })).toBeNull();
+  expect(screen.queryByRole("group", { name: t("chatSuggestionsLabel") })).toBeNull();
   expect(writes).toEqual([]);
 });
 
@@ -1140,12 +1139,12 @@ test("the unbound-agent hint sits beside the composer instead of the header", as
     paths.chat(workspace.slug, "chat-1"),
     chatRouteResponder({ ...emptyDetail, chat: wireChat({ agent_id: activeAgent.id }) }, [activeAgent]),
   );
-  const hint = await screen.findByText(tChats("chatComposerUnboundHint"));
-  const composer = screen.getByLabelText(tChats("chatComposerLabel"));
+  const hint = await screen.findByText(t("chatComposerUnboundHint"));
+  const composer = screen.getByLabelText(t("chatComposerLabel"));
   expect(hint.closest("form")).toBe(composer.closest("form"));
-  expect(screen.queryByText(tChats("chatExecutorNoRuntime"))).toBeNull();
-  expect(screen.queryByText(tChats("chatPrivacyNoticeNoRuntime"))).toBeNull();
-  expect((screen.getByRole("button", { name: tChats("chatSend") }) as HTMLButtonElement).disabled).toBe(false);
+  expect(screen.queryByText(t("chatExecutorNoRuntime"))).toBeNull();
+  expect(screen.queryByText(t("chatPrivacyNoticeNoRuntime"))).toBeNull();
+  expect((screen.getByRole("button", { name: t("chatSend") }) as HTMLButtonElement).disabled).toBe(false);
 });
 
 test("only the in-progress turn shows elapsed time; past turns offer their time and a copy button", async () => {
@@ -1164,18 +1163,18 @@ test("only the in-progress turn shows elapsed time; past turns offer their time 
       active_run: wireRun({ id: "run-live", started_at: "2026-11-27T01:00:00Z" }),
     }),
   );
-  const elapsed = await screen.findByText(format(tChats("chatTurnElapsed"), { duration: formatRunDuration(5_000) }));
-  expect(elapsed.closest("article")?.textContent).toContain(tChats("chatStreamRunning"));
-  expect(screen.getAllByText(new RegExp(format(tChats("chatTurnElapsed"), { duration: "" })))).toHaveLength(1);
+  const elapsed = await screen.findByText(t("chatTurnElapsed", { duration: formatRunDuration(5_000) }));
+  expect(elapsed.closest("article")?.textContent).toContain(t("chatStreamRunning"));
+  expect(screen.getAllByText(new RegExp(t("chatTurnElapsed", { duration: "" })))).toHaveLength(1);
 
   const reply = screen.getByText("历史回复").closest("article")!;
   expect(reply.querySelector("time")).toBeTruthy();
-  fireEvent.click(within(reply).getByRole("button", { name: tChats("chatCopyMessage") }));
+  fireEvent.click(within(reply).getByRole("button", { name: t("chatCopyMessage") }));
   await waitFor(() => expect(writeText).toHaveBeenCalledExactlyOnceWith("历史回复"));
-  expect(await within(reply).findByText(tChats("chatCopied"))).toBeTruthy();
+  expect(await within(reply).findByText(t("chatCopied"))).toBeTruthy();
   // The other past turn stays copyable; the live turn has no copy button.
-  expect(screen.getAllByRole("button", { name: tChats("chatCopyMessage") })).toHaveLength(1);
-  expect(within(elapsed.closest("article")!).queryByRole("button", { name: tChats("chatCopyMessage") })).toBeNull();
+  expect(screen.getAllByRole("button", { name: t("chatCopyMessage") })).toHaveLength(1);
+  expect(within(elapsed.closest("article")!).queryByRole("button", { name: t("chatCopyMessage") })).toBeNull();
 });
 
 test("a preselected agent missing from a stale agent list is not swapped for another agent", async () => {
@@ -1190,7 +1189,7 @@ test("a preselected agent missing from a stale agent list is not swapped for ano
   const dialog = await screen.findByRole("dialog");
   const stale = await within(dialog).findByRole("radio", { name: /Coder Bot/u });
   expect(stale).toHaveProperty("checked", false);
-  click(tChats("chatCreateSubmit"));
+  click(t("chatCreateSubmit"));
   expect(writes).toEqual([]);
 
   agents = [boundAgent, fresh];

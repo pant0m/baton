@@ -1,10 +1,10 @@
 "use client";
 
 import { matchesSection, paths } from "@baton/core";
-import { Button, CloseIcon, NavTabs, PanelDialog } from "@baton/ui";
+import { CloseIcon, IconButton, NavTabs, PanelDialog } from "@baton/ui";
 import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { t } from "../i18n";
-import { useWorkspace } from "../layout/workspace-guard";
+import { useWorkspace } from "../platform/workspace-guard";
 import { NavigationLink, NavigationProvider, useNavigation, type NavigationAdapter } from "../platform/navigation";
 import {
   SETTINGS_SECTIONS, settingsSection, type SettingsSection, type SettingsSectionKey, type SettingsView,
@@ -39,7 +39,7 @@ export function settingsViewOf(slug: string, pathname: string): SettingsView | u
 function SectionGroup({ title, items, slug }: { title: string; items: readonly SettingsSection[]; slug: string }) {
   return (
     <div className="grid gap-1">
-      <p className="px-2.5 pb-1 text-[11px] font-medium tracking-wider text-muted/80 uppercase">{title}</p>
+      <p className="px-2.5 pb-1 text-dense font-medium tracking-wider text-muted/80 uppercase">{title}</p>
       <ul className="grid gap-0.5">
         {items.map(({ key, href, labelKey, icon: Glyph }) => (
           <li key={key}>
@@ -81,13 +81,13 @@ function SettingsDialog({ onClose }: { onClose: () => void }) {
       </aside>
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-divider pr-2 pl-5 md:pl-7">
-          <p className="min-w-0 truncate text-[13px] text-muted">
+          <p className="min-w-0 truncate text-control text-muted">
             {t("settings")}<span aria-hidden="true" className="px-1.5">/</span><span className="font-medium text-ink">{t(current.labelKey)}</span>
           </p>
-          <Button variant="ghost" size="sm" className="size-8 shrink-0 px-0!" aria-label={t("settingsClose")} title={t("settingsClose")}
+          <IconButton aria-label={t("settingsClose")} title={t("settingsClose")}
             onClick={onClose}>
             <CloseIcon />
-          </Button>
+          </IconButton>
         </header>
         <NavTabs className="shrink-0 px-3 md:hidden" label={t("settingsNav")} onNavigate={push}
           items={SETTINGS_SECTIONS.map(({ key, href, labelKey, icon: Glyph }) => ({

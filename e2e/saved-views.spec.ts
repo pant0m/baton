@@ -1,6 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { t } from "../packages/views/i18n";
-import { formatViews, tViews } from "../packages/views/i18n/zh-views";
 import { verifyEmail } from "./support/browser";
 import { joinAsMember } from "./support/member";
 import { webUrl } from "./support/ports";
@@ -8,7 +7,7 @@ import { issueLink, workspace, write } from "./support/work";
 
 const button = (root: Page | Locator, name: string) => root.getByRole("button", { name, exact: true });
 const viewMenu = (page: Page, name?: string, state: "viewMenuActive" | "viewMenuModified" = "viewMenuActive") =>
-  button(page, name === undefined ? tViews("viewMenu") : formatViews(state, { name }));
+  button(page, name === undefined ? t("viewMenu") : t(state, { name }));
 const priority = (page: Page) => page.getByLabel(t("issuePriority"), { exact: true });
 const listView = (page: Page) => button(page, t("issueListView"));
 
@@ -21,13 +20,13 @@ function responseTo(page: Page, method: string, pathname: string | RegExp) {
 
 async function openMenu(page: Page, name?: string, state?: "viewMenuActive" | "viewMenuModified") {
   await viewMenu(page, name, state).click();
-  return page.getByRole("menu", { name: name === undefined ? tViews("viewMenu") : formatViews(state ?? "viewMenuActive", { name }), exact: true });
+  return page.getByRole("menu", { name: name === undefined ? t("viewMenu") : t(state ?? "viewMenuActive", { name }), exact: true });
 }
 
 async function saveView(page: Page, name: string, saveItem: "viewSave" | "viewSaveAsNew" | "viewSaveAsMine" = "viewSave") {
-  const dialog = page.getByRole("dialog", { name: tViews("viewSaveTitle"), exact: true });
-  await page.getByRole("menuitem", { name: tViews(saveItem), exact: true }).click();
-  await dialog.getByLabel(tViews("viewName"), { exact: true }).fill(name);
+  const dialog = page.getByRole("dialog", { name: t("viewSaveTitle"), exact: true });
+  await page.getByRole("menuitem", { name: t(saveItem), exact: true }).click();
+  await dialog.getByLabel(t("viewName"), { exact: true }).fill(name);
   return dialog;
 }
 
@@ -69,7 +68,7 @@ test("a saved view restores its conditions, is shared by link, and stops opening
   const conflict = responseTo(page, "POST", "/api/issue-views");
   await button(dialog, t("save")).click();
   expect((await conflict).status()).toBe(409);
-  await expect(dialog.getByText(tViews("viewNameTaken"), { exact: true })).toBeVisible();
+  await expect(dialog.getByText(t("viewNameTaken"), { exact: true })).toBeVisible();
   await button(dialog, t("cancel")).click();
 
   // A reload keeps the view; editing a filter marks it as modified without changing what is stored.
@@ -86,11 +85,11 @@ test("a saved view restores its conditions, is shared by link, and stops opening
   // Share it and copy the link.
   let menu = await openMenu(page, "高优任务");
   const shared = responseTo(page, "PATCH", /^\/api\/issue-views\/[\w-]+$/u);
-  await menu.getByRole("menuitemcheckbox", { name: tViews("viewShare"), exact: true }).click();
+  await menu.getByRole("menuitemcheckbox", { name: t("viewShare"), exact: true }).click();
   expect((await shared).status()).toBe(200);
-  await expect(menu.getByRole("menuitemcheckbox", { name: tViews("viewShare"), exact: true })).toBeChecked();
-  await menu.getByRole("menuitem", { name: tViews("viewCopyLink"), exact: true }).click();
-  await expect(page.getByText(formatViews("viewLinkCopied", { name: "高优任务" }), { exact: true })).toBeVisible();
+  await expect(menu.getByRole("menuitemcheckbox", { name: t("viewShare"), exact: true })).toBeChecked();
+  await menu.getByRole("menuitem", { name: t("viewCopyLink"), exact: true }).click();
+  await expect(page.getByText(t("viewLinkCopied", { name: "高优任务" }), { exact: true })).toBeVisible();
   const link = await page.evaluate(() => navigator.clipboard.readText());
   expect(link).toMatch(new RegExp(`^${webUrl}/${owner.slug}/issues\\?view=[\\w-]+$`, "u"));
 
@@ -121,22 +120,22 @@ test("a saved view restores its conditions, is shared by link, and stops opening
     await expect(member).toHaveURL(`/${owner.slug}/issues`);
     await expectHighPriorityList(member);
     menu = await openMenu(member, "高优任务");
-    await expect(menu.getByText(tViews("viewShared"), { exact: true })).toBeVisible();
-    await expect(menu.getByRole("menuitem", { name: tViews("viewUpdate"), exact: true })).toBeHidden();
-    await expect(menu.getByRole("menuitem", { name: tViews("viewDelete"), exact: true })).toBeHidden();
-    await expect(menu.getByRole("menuitem", { name: tViews("viewSaveAsMine"), exact: true })).toBeVisible();
+    await expect(menu.getByText(t("viewShared"), { exact: true })).toBeVisible();
+    await expect(menu.getByRole("menuitem", { name: t("viewUpdate"), exact: true })).toBeHidden();
+    await expect(menu.getByRole("menuitem", { name: t("viewDelete"), exact: true })).toBeHidden();
+    await expect(menu.getByRole("menuitem", { name: t("viewSaveAsMine"), exact: true })).toBeVisible();
     await member.keyboard.press("Escape");
 
     // Unsharing makes the same link unavailable for the member.
     menu = await openMenu(page, "高优任务");
     const unshared = responseTo(page, "PATCH", /^\/api\/issue-views\/[\w-]+$/u);
-    await menu.getByRole("menuitemcheckbox", { name: tViews("viewShare"), exact: true }).click();
+    await menu.getByRole("menuitemcheckbox", { name: t("viewShare"), exact: true }).click();
     expect((await unshared).status()).toBe(200);
     await page.keyboard.press("Escape");
     const refused = responseTo(member, "GET", /^\/api\/issue-views\/[\w-]+$/u);
     await member.goto(link);
     expect((await refused).status()).toBe(404);
-    await expect(member.getByText(tViews("viewUnavailable"), { exact: true })).toBeVisible();
+    await expect(member.getByText(t("viewUnavailable"), { exact: true })).toBeVisible();
     await expect(viewMenu(member)).toBeVisible();
     await expect(member).toHaveURL(`/${owner.slug}/issues`);
   } finally {
@@ -153,7 +152,7 @@ test("a saved view restores its conditions, is shared by link, and stops opening
   await button(dialog, t("save")).click();
   expect((await saved).status()).toBe(201);
   await expect(viewMenu(page, "项目视图")).toBeVisible();
-  await (await openMenu(page, "项目视图")).getByRole("menuitem", { name: tViews("viewCopyLink"), exact: true }).click();
+  await (await openMenu(page, "项目视图")).getByRole("menuitem", { name: t("viewCopyLink"), exact: true }).click();
   expect(await page.evaluate(() => navigator.clipboard.readText()))
     .toMatch(new RegExp(`^${webUrl}/${owner.slug}/projects/${project.id}\\?view=[\\w-]+$`, "u"));
 

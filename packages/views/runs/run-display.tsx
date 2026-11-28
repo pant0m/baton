@@ -1,10 +1,9 @@
 import { paths, useCancelRunMutation, type Run, type RunStatus, type RunWaitReason } from "@baton/core";
 import { Badge, Button, Callout, StatusDot, type BadgeTone } from "@baton/ui";
 import { useEffect, useState } from "react";
-import { errorMessage } from "../error-message";
-import { format, t } from "../i18n";
-import { tCollab } from "../i18n/zh-collab";
-import { useWorkspace } from "../layout/workspace-guard";
+import { errorMessage } from "../shared/error-message";
+import { t } from "../i18n";
+import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
 import { NavigationLink } from "../platform/navigation";
 
@@ -42,7 +41,7 @@ const waitLabels = {
 
 export function runWaitLabel(reason?: RunWaitReason, issue?: string) {
   if (!reason || reason === "unknown") return null;
-  if (reason === "working_directory" && issue) return format(t("runWaitDirectoryIssue"), { issue });
+  if (reason === "working_directory" && issue) return t("runWaitDirectoryIssue", { issue });
   return t(waitLabels[reason]);
 }
 
@@ -53,55 +52,55 @@ export function RunWaitReasonText({ waitReason, waitIssueIdentifier }: Pick<Run,
 
 export function runTriggerLabel(kind: string) {
   switch (kind) {
-    case "assign": return tCollab("runTriggerAssign");
-    case "dependency": return tCollab("runTriggerDependency");
-    case "workflow": return tCollab("runTriggerWorkflow");
-    case "mention": return tCollab("runTriggerMention");
-    case "reply": return tCollab("runTriggerReply");
-    case "squad_dispatch": return tCollab("runTriggerSquadDispatch");
-    case "squad_handoff": return tCollab("runTriggerSquadHandoff");
-    case "squad_escalation": return tCollab("runTriggerSquadEscalation");
-    case "chat": return tCollab("runTriggerChat");
-    case "retry": return tCollab("runTriggerRetry");
-    case "restart": return tCollab("runTriggerRestart");
-    case "followup": return tCollab("runTriggerFollowup");
-    default: return tCollab("runTriggerUnknown");
+    case "assign": return t("runTriggerAssign");
+    case "dependency": return t("runTriggerDependency");
+    case "workflow": return t("runTriggerWorkflow");
+    case "mention": return t("runTriggerMention");
+    case "reply": return t("runTriggerReply");
+    case "squad_dispatch": return t("runTriggerSquadDispatch");
+    case "squad_handoff": return t("runTriggerSquadHandoff");
+    case "squad_escalation": return t("runTriggerSquadEscalation");
+    case "chat": return t("runTriggerChat");
+    case "retry": return t("runTriggerRetry");
+    case "restart": return t("runTriggerRestart");
+    case "followup": return t("runTriggerFollowup");
+    default: return t("runTriggerUnknown");
   }
 }
 
 export function runFailureKind(kind: string) {
   switch (kind) {
-    case "transient": return tCollab("runFailureTransient");
-    case "permanent": return tCollab("runFailurePermanent");
+    case "transient": return t("runFailureTransient");
+    case "permanent": return t("runFailurePermanent");
     default: return kind;
   }
 }
 
 export function runFailureMessage(message: string) {
   switch (message) {
-    case "run failed (transient error)": return tCollab("runFailedTransient");
-    case "run failed (permanent error)": return tCollab("runFailedPermanent");
-    case "run failed (runtime heartbeat expired)": return tCollab("runFailedHeartbeat");
-    case "run failed (runtime generation replaced)": return tCollab("runFailedGenerationReplaced");
-    case "run failed (runtime does not support local worktree mode)": return tCollab("runFailedWorktreeUnsupported");
-    case "run failed (local directory is not a git repository)": return tCollab("runFailedWorktreeNotGitRepo");
-    case "run failed (git repository has no commits)": return tCollab("runFailedWorktreeNoCommits");
-    case "run failed (untracked files exceed worktree replay limit)": return tCollab("runFailedWorktreeUntrackedLimit");
-    case "run failed (could not replay uncommitted local changes)": return tCollab("runFailedWorktreeReplayFailed");
-    case "run failed (unresolved merge conflicts remain; worktree preserved on disk)": return tCollab("runFailedWorktreeUnresolvedConflict");
-    case "run failed (worktree could not be finalized; changes preserved on disk)": return tCollab("runFailedWorktreeDeliveryRefused");
-    case "run failed": return tCollab("runFailed");
+    case "run failed (transient error)": return t("runFailedTransient");
+    case "run failed (permanent error)": return t("runFailedPermanent");
+    case "run failed (runtime heartbeat expired)": return t("runFailedHeartbeat");
+    case "run failed (runtime generation replaced)": return t("runFailedGenerationReplaced");
+    case "run failed (runtime does not support local worktree mode)": return t("runFailedWorktreeUnsupported");
+    case "run failed (local directory is not a git repository)": return t("runFailedWorktreeNotGitRepo");
+    case "run failed (git repository has no commits)": return t("runFailedWorktreeNoCommits");
+    case "run failed (untracked files exceed worktree replay limit)": return t("runFailedWorktreeUntrackedLimit");
+    case "run failed (could not replay uncommitted local changes)": return t("runFailedWorktreeReplayFailed");
+    case "run failed (unresolved merge conflicts remain; worktree preserved on disk)": return t("runFailedWorktreeUnresolvedConflict");
+    case "run failed (worktree could not be finalized; changes preserved on disk)": return t("runFailedWorktreeDeliveryRefused");
+    case "run failed": return t("runEventFailed");
     default: return message;
   }
 }
 
 export function formatRunDuration(milliseconds: number) {
-  if (milliseconds < 1_000) return format(t("runMilliseconds"), { value: Math.round(milliseconds) });
+  if (milliseconds < 1_000) return t("runMilliseconds", { value: Math.round(milliseconds) });
   if (milliseconds < 60_000) {
-    return format(t("runSeconds"), { value: Number((milliseconds / 1_000).toFixed(1)) });
+    return t("runSeconds", { value: Number((milliseconds / 1_000).toFixed(1)) });
   }
   const seconds = Math.floor(milliseconds / 1_000);
-  return format(t("runMinutesSeconds"), { minutes: Math.floor(seconds / 60), seconds: seconds % 60 });
+  return t("runMinutesSeconds", { minutes: Math.floor(seconds / 60), seconds: seconds % 60 });
 }
 
 export function RunDuration({ startedAt, finishedAt, status }: Pick<Run, "startedAt" | "finishedAt" | "status">) {
@@ -124,15 +123,9 @@ export function formatRunCost(costUsd: number | null) {
   return costUsd === null ? t("runUnknown") : `$${costUsd.toFixed(4)}`;
 }
 
-const usageNumberFormat = new Intl.NumberFormat("zh-CN");
-
-export function formatUsageCount(value: number) {
-  return usageNumberFormat.format(value);
-}
-
 export function formatReportedCost(costUsd: number | null, partial: boolean) {
   const cost = formatRunCost(costUsd);
-  return costUsd !== null && partial ? format(t("runUsagePartialCost"), { cost }) : cost;
+  return costUsd !== null && partial ? t("runUsagePartialCost", { cost }) : cost;
 }
 
 export function RunLogsLink({ slug, id }: { slug: string; id: string }) {

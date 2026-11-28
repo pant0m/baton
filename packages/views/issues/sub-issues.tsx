@@ -5,13 +5,13 @@ import {
 import { Badge, Button, Field, Input, type BadgeTone } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useId, useState } from "react";
-import { errorMessage } from "../error-message";
-import { format, t } from "../i18n";
-import { useWorkspace } from "../layout/workspace-guard";
+import { errorMessage } from "../shared/error-message";
+import { t } from "../i18n";
+import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
 import { NavigationLink } from "../platform/navigation";
-import { LoadFeedback } from "../settings/settings-controls";
-import { statusLabel } from "../status-label";
+import { LoadFeedback } from "../shared/load-feedback";
+import { statusLabel } from "../shared/status-label";
 import { actorLabel } from "./issue-display";
 
 const categoryTones: Record<StatusCategory, BadgeTone> = {
@@ -37,7 +37,7 @@ export function SubIssues({ issue, statuses, members, membersTruncated, agents }
     <div className="flex flex-wrap items-center justify-between gap-2">
       <div className="flex items-baseline gap-3">
         <h2 id={heading} className="text-heading font-semibold tracking-tight">{t("issueChildren")}</h2>
-        <span className="rounded-full bg-surface-subtle px-2 py-0.5 text-[11px] leading-4 font-medium tabular-nums text-muted ring-1 ring-inset ring-divider" aria-label={format(t("issueSubtaskProgress"), {
+        <span className="rounded-full bg-surface-subtle px-2 py-0.5 text-dense leading-4 font-medium tabular-nums text-muted ring-1 ring-inset ring-divider" aria-label={t("issueSubtaskProgress", {
           done: issue.subIssueDoneCount, total: issue.subIssueCount,
         })}>{issue.subIssueDoneCount}/{issue.subIssueCount}</span>
       </div>
@@ -63,7 +63,7 @@ export function SubIssues({ issue, statuses, members, membersTruncated, agents }
           </div>
         </li>;
       })}
-    </ul> : <p className="text-[13px] text-muted">{t("issueChildrenEmpty")}</p>)}
+    </ul> : <p className="text-control text-muted">{t("issueChildrenEmpty")}</p>)}
     {draft !== undefined && <form className="grid gap-2" onSubmit={event => {
       event.preventDefault();
       const title = draft.trim();

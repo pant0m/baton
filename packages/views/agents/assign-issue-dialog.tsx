@@ -1,10 +1,10 @@
 import { membersQueryOptions, projectsQueryOptions, statusesQueryOptions, workflowsQueryOptions } from "@baton/core";
 import { useQuery } from "@tanstack/react-query";
 import { CreateIssueDialog } from "../issues/create-issue-dialog";
-import { useWorkspace } from "../layout/workspace-guard";
+import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
-import { LoadFeedback } from "../settings/settings-controls";
-import { statusLabel } from "../status-label";
+import { LoadFeedback } from "../shared/load-feedback";
+import { statusLabel } from "../shared/status-label";
 
 export function AssignIssueDialog({ agentId, onClose }: { agentId: string; onClose: () => void }) {
   const api = useApi();

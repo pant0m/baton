@@ -1,0 +1,92 @@
+import {
+  CloseIcon, ConfirmDialog, DataTable, Dialog, IconButton, TableBody, TableCell, TableHead, TableHeaderCell, TableRow,
+} from "@baton/ui";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, beforeAll, expect, test, vi } from "vitest";
+
+// @baton/ui has no test runner of its own; its dialog, table and icon-button primitives are covered here.
+
+beforeAll(() => {
+  Object.defineProperties(HTMLDialogElement.prototype, {
+    showModal: { configurable: true, value(this: HTMLDialogElement) { this.open = true; } },
+    close: { configurable: true, value(this: HTMLDialogElement) { this.open = false; } },
+  });
+});
+
+afterEach(cleanup);
+
+test("IconButton requires an accessible name and keeps disabled buttons hit-testable", () => {
+  // @ts-expect-error icon-only buttons must be given an aria-label
+  void <IconButton><CloseIcon /></IconButton>;
+  const onClick = vi.fn();
+  render(<>
+    <IconButton aria-label="Close" onClick={onClick}><CloseIcon /></IconButton>
+    <IconButton aria-label="Remove" variant="secondary" size="sm" disabled><CloseIcon /></IconButton>
+  </>);
+
+  const close = screen.getByRole("button", { name: "Close" });
+  expect(close.getAttribute("type")).toBe("button");
+  fireEvent.click(close);
+  expect(onClick).toHaveBeenCalledOnce();
+  const remove = screen.getByRole("button", { name: "Remove" });
+  expect((remove as HTMLButtonElement).disabled).toBe(true);
+  expect(remove.className).toContain("disabled:cursor-not-allowed");
+  expect(remove.className).not.toContain("pointer-events-none");
+});
+
+test("DataTable renders native table semantics with column and row headers", () => {
+  render(
+    <DataTable aria-label="Runtimes" density="compact">
+      <TableHead>
+        <TableHeaderCell>Machine</TableHeaderCell>
+        <TableHeaderCell align="end">Runs</TableHeaderCell>
+      </TableHead>
+      <TableBody>
+        <TableRow>
+          <TableHeaderCell scope="row">Mac mini</TableHeaderCell>
+          <TableCell numeric>1,024</TableCell>
+        </TableRow>
+      </TableBody>
+    </DataTable>,
+  );
+
+  const table = screen.getByRole("table", { name: "Runtimes" });
+  expect(table.parentElement?.className).toContain("overflow-x-auto");
+  const [header, row] = within(table).getAllByRole("row");
+  expect(within(header!).getAllByRole("columnheader").map(cell => cell.textContent)).toEqual(["Machine", "Runs"]);
+  expect(within(row!).getByRole("rowheader").textContent).toBe("Mac mini");
+  const cell = within(row!).getByRole("cell");
+  expect(cell.tagName).toBe("TD");
+  expect(cell.className).toContain("tabular-nums");
+  expect(cell.className).toContain("px-3");
+});
+
+test("ConfirmDialog labels the confirm button with confirmLabel, defaulting to the title", () => {
+  const onConfirm = vi.fn();
+  const { rerender } = render(<ConfirmDialog title="Delete view" cancelLabel="Cancel" pending={false}
+    onConfirm={onConfirm} onClose={vi.fn()}>Body</ConfirmDialog>);
+  expect(screen.getByRole("button", { name: "Delete view" })).toBeTruthy();
+
+  rerender(<ConfirmDialog title="Delete view" confirmLabel="Delete" cancelLabel="Cancel" pending={false}
+    onConfirm={onConfirm} onClose={vi.fn()}>Body</ConfirmDialog>);
+  fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+  expect(onConfirm).toHaveBeenCalledOnce();
+  expect(screen.getByRole("dialog", { name: "Delete view" })).toBeTruthy();
+});
+
+test("useModalDialog ignores Escape and reopens native closes while busy", () => {
+  const onClose = vi.fn();
+  const { rerender } = render(<Dialog title="Saving" busy onClose={onClose}>Body</Dialog>);
+  const dialog = screen.getByRole("dialog", { name: "Saving" }) as HTMLDialogElement;
+  expect(dialog.open).toBe(true);
+
+  fireEvent(dialog, new Event("cancel", { cancelable: true }));
+  dialog.close();
+  fireEvent(dialog, new Event("close"));
+  expect(dialog.open).toBe(true);
+  expect(onClose).not.toHaveBeenCalled();
+
+  rerender(<Dialog title="Saving" onClose={onClose}>Body</Dialog>);
+  fireEvent(dialog, new Event("cancel", { cancelable: true }));
+  expect(onClose).toHaveBeenCalledOnce();
+});

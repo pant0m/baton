@@ -7,16 +7,16 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { ActorOptions, isSquadSelectable, useWorkspaceSquads } from "../agents/actor-options";
 import { useAgentWorkload } from "../agents/agent-workload";
-import { errorMessage } from "../error-message";
-import { format, t } from "../i18n";
+import { errorMessage } from "../shared/error-message";
+import { t } from "../i18n";
 import { LabelChips } from "../labels/label-chip";
 import { LabelPicker } from "../labels/label-picker";
 import { useWorkspaceLabels } from "../labels/use-labels";
-import { useWorkspace } from "../layout/workspace-guard";
+import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
 import { projectPriorities, projectPriorityLabel } from "../projects/project-display";
-import { LoadFeedback } from "../settings/settings-controls";
-import { statusLabel } from "../status-label";
+import { LoadFeedback } from "../shared/load-feedback";
+import { statusLabel } from "../shared/status-label";
 import { AttachmentList } from "./attachment-list";
 import { IssueDependenciesSection } from "./issue-dependencies";
 import { HandoffConfirm, ReviewDeliveryConfirm } from "./handoff-confirm";
@@ -316,7 +316,7 @@ export function IssueSidebar({ issue, statuses, members, agents, squads: squadsP
       : issue.assignee?.type === "member" && members.some(member => member.userId === issue.assignee?.id);
   return <aside aria-labelledby={heading} className="grid min-w-0 content-start gap-4 self-start rounded-panel border border-divider/80 bg-surface p-4
     shadow-(--shadow-card) @4xl:col-start-2 @4xl:row-span-2 @4xl:row-start-1">
-    <h2 id={heading} className="text-[13px] font-semibold tracking-wide text-muted">{t("issueFields")}</h2>
+    <h2 id={heading} className="text-control font-semibold tracking-wide text-muted">{t("issueFields")}</h2>
     {lookupFeedback}
     <StatusField issue={issue} statuses={statuses} members={membersReady ? members : undefined} membersTruncated={membersTruncated} save={save} projectPending={projectPending} />
     <SelectField label={t("projectPriority")} value={issue.priority} onChange={async priority => {
@@ -352,7 +352,7 @@ export function IssueSidebar({ issue, statuses, members, agents, squads: squadsP
       </Select>}
     </Field>
     {needsDelivery && <ReviewDeliveryConfirm issueId={issue.id}
-      explanation={format(t("reviewProjectTransfer"), { project: projects.find(p => p.id === selectedProject)?.name ?? t("issueUnknownProject") })}
+      explanation={t("reviewProjectTransfer", { project: projects.find(p => p.id === selectedProject)?.name ?? t("issueUnknownProject") })}
       pending={projectField.pending} error={projectField.error}
       onClose={() => { setNeedsDelivery(false); projectField.setError(undefined); }}
       onConfirm={delivery => changeProject(selectedProject, delivery)} />}

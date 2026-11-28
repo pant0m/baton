@@ -1,6 +1,7 @@
 import type { Agent, Runtime, ThinkingLevel } from "@baton/core";
-import { t } from "../i18n";
+import { t, type MessageKey } from "../i18n";
 import { RuntimeCLIBadge, RuntimeStatus } from "../runtimes/runtime-display";
+import { findById } from "../shared/actor-directory";
 
 export const thinkingLabels = {
   "": "agentDefault",
@@ -11,7 +12,7 @@ export const thinkingLabels = {
   high: "agentThinkingHigh",
   xhigh: "agentThinkingXhigh",
   max: "agentThinkingMax",
-} as const satisfies Record<ThinkingLevel, Parameters<typeof t>[0]>;
+} as const satisfies Record<ThinkingLevel, MessageKey>;
 
 export const thinkingLevels = Object.keys(thinkingLabels) as ThinkingLevel[];
 
@@ -32,7 +33,7 @@ export function AgentRuntime({ runtimeId, runtimes, cli }: {
 }) {
   if (!runtimeId) return <span className="text-muted">{t("agentNoRuntime")}</span>;
   if (runtimes === undefined) return <code className="wrap-anywhere">{runtimeId}</code>;
-  const runtime = runtimes.find(item => item.id === runtimeId);
+  const runtime = findById(runtimes, runtimeId);
   if (!runtime) return <span className="text-muted">{t("agentRuntimeUnavailable")}</span>;
   return (
     <span className="flex flex-wrap items-center gap-2">

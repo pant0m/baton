@@ -1,8 +1,8 @@
 import type { Status, StatusRemap, StatusUsage } from "@baton/core";
 import { Button, Callout, Dialog, Field, Select } from "@baton/ui";
 import { useState } from "react";
-import { format, t } from "../i18n";
-import { statusLabel } from "../status-label";
+import { t } from "../i18n";
+import { statusLabel } from "../shared/status-label";
 
 export function StatusRemapDialog({ statuses, targetKeys, library, intro, error, pending, onSave, onClose }: {
   statuses: readonly StatusUsage[];
@@ -25,7 +25,7 @@ export function StatusRemapDialog({ statuses, targetKeys, library, intro, error,
         <p className="text-muted">{intro}</p>
         {error && <Callout role="alert" tone="warning">{error}</Callout>}
         {statuses.map(({ statusKey, issueCount }, index) => (
-          <Field key={statusKey} label={format(t("workflowRemapRow"), {
+          <Field key={statusKey} label={t("workflowRemapRow", {
             name: statusLabel(library.get(statusKey) ?? statusKey), count: issueCount,
           })}>
             {props => <Select {...props} autoFocus={index === 0} disabled={pending} value={targets[statusKey] ?? ""}

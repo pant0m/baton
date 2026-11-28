@@ -3,7 +3,7 @@ import {
 } from "@baton/core";
 import { Badge, Button, Select, StatusDot } from "@baton/ui";
 import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent } from "react";
-import { t, tCollab } from "../i18n";
+import { t } from "../i18n";
 import { RuntimeTimestamp } from "../runtimes/runtime-display";
 import { formatRunDuration } from "./run-display";
 
@@ -27,12 +27,12 @@ function stepKind(step: LogStep): StepKind {
 
 function stepLabel(kind: StepKind) {
   switch (kind) {
-    case "text": return tCollab("runStepReply");
+    case "text": return t("runStepReply");
     case "thinking": return t("runThinking");
     case "tool": return t("runTool");
-    case "status": return tCollab("runEventStatus");
+    case "status": return t("runEventStatus");
     case "error": return t("runLogError");
-    case "other": return tCollab("runEventOther");
+    case "other": return t("runEventOther");
   }
 }
 
@@ -159,18 +159,18 @@ export function RunEventStream({ events }: { events: readonly RunEvent[] }) {
   if (!steps.length) return <p className="text-muted">{t("runLogsEmpty")}</p>;
   return <div className="grid min-h-0 min-w-0 flex-1 gap-2 lg:grid-rows-[auto_minmax(0,1fr)]">
     <label className="flex flex-wrap items-center gap-2 text-caption text-muted">
-      {tCollab("runStepType")}
+      {t("runStepType")}
       <Select className="w-auto! max-w-full" value={filter} onChange={event => {
         setFilter(event.target.value as Filter);
         setPinned(undefined);
         setCollapsed(false);
       }}>
-        <option value="all">{tCollab("runStepAll")}</option>
+        <option value="all">{t("runStepAll")}</option>
         {kinds.map(kind => <option key={kind} value={kind}>{stepLabel(kind)}</option>)}
       </Select>
     </label>
     {selected ? <div className="grid min-h-0 min-w-0 overflow-hidden rounded-panel border border-divider bg-surface shadow-(--shadow-card) lg:grid-cols-[minmax(16rem,1fr)_minmax(0,2fr)]">
-      <ol role="list" aria-label={tCollab("runSteps")} className="min-w-0 list-none divide-y divide-divider lg:overflow-y-auto lg:border-r lg:border-divider">
+      <ol role="list" aria-label={t("runSteps")} className="min-w-0 list-none divide-y divide-divider lg:overflow-y-auto lg:border-r lg:border-divider">
         {visible.map((step, index) => {
           const key = stepKey(step);
           const active = key === selectedKey;
@@ -212,6 +212,6 @@ export function RunEventStream({ events }: { events: readonly RunEvent[] }) {
         tabIndex={0} className="min-w-0 overflow-y-auto p-4 focus-visible:outline-offset-[-2px]">
         <StepContent step={selected} />
       </div>}
-    </div> : <p className="text-muted">{tCollab("runStepFilterEmpty")}</p>}
+    </div> : <p className="text-muted">{t("runStepFilterEmpty")}</p>}
   </div>;
 }

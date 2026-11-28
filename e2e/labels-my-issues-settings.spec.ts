@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { format, t } from "../packages/views/i18n";
+import { t, type MessageKey } from "../packages/views/i18n";
 import { webUrl } from "./support/ports";
 import { column, createIssue, issueLink, workspace, write } from "./support/work";
 
@@ -49,7 +49,7 @@ test("colorful labels flow from settings onto board, list, filters and the issue
   await createLabel(page, "高优缺陷", { hex: "#ef4444" });
   await createLabel(page, "界面打磨", { name: t("labelSwatchBlue"), color: "#3b82f6" });
 
-  await button(page, format(t("labelEditNamed"), { name: "界面打磨" })).click();
+  await button(page, t("labelEditNamed", { name: "界面打磨" })).click();
   const edit = page.getByRole("dialog", { name: t("labelEdit"), exact: true });
   const name = edit.getByLabel(t("labelName"), { exact: true });
   await expect(name).toHaveValue("界面打磨");
@@ -105,7 +105,7 @@ test("colorful labels flow from settings onto board, list, filters and the issue
   await expect(button(labels, "界面优化")).toHaveAttribute("aria-pressed", "true");
 
   await page.goto(`/${owner.slug}/settings/labels`);
-  await button(page, format(t("labelDeleteNamed"), { name: "界面优化" })).click();
+  await button(page, t("labelDeleteNamed", { name: "界面优化" })).click();
   const confirm = page.getByRole("dialog", { name: t("labelDelete"), exact: true });
   await expect(confirm.getByText(t("labelDeleteWarning"), { exact: true })).toBeVisible();
   const deleted = responseTo(page, "DELETE", /^\/api\/labels\/[\w-]+$/u);
@@ -140,7 +140,7 @@ test("My Issues groups the current user's work, and general and profile settings
   await expect(page.getByRole("heading", { name: t("myIssues"), level: 1 })).toBeVisible();
   await expect(sidebar(page).getByRole("link", { name: t("myIssues"), exact: true })).toHaveAttribute("aria-current", "page");
   const tabs = page.getByRole("group", { name: t("myIssuesTabs"), exact: true });
-  const list = (tab: Parameters<typeof t>[0]) => page.getByRole("list", { name: format(t("myIssuesList"), { tab: t(tab) }), exact: true });
+  const list = (tab: MessageKey) => page.getByRole("list", { name: t("myIssuesList", { tab: t(tab) }), exact: true });
   const row = (root: Locator, title: string) => root.getByRole("listitem").filter({ has: issueLink(page, title) });
 
   await expect(button(tabs, t("myIssuesAssigned"))).toHaveAttribute("aria-pressed", "true");

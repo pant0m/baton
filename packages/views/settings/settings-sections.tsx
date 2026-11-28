@@ -5,7 +5,7 @@ import {
   BarChartIcon, ConnectorIcon, FlowchartIcon, KeyIcon, PaletteIcon, SlidersIcon, StatusListIcon, TagIcon, UserIcon,
 } from "@baton/ui";
 import type { ReactNode } from "react";
-import type { t } from "../i18n";
+import { t, type MessageKey } from "../i18n";
 import { LabelsSettingsPage } from "../labels/labels-settings-page";
 import { MCPSettingsPage } from "../mcp/mcp-settings-page";
 import { AppearancePage } from "./appearance-page";
@@ -26,14 +26,14 @@ export type SettingsSection = {
   key: SettingsSectionKey;
   group: "workspace" | "personal";
   href: (slug: string) => string;
-  labelKey: Parameters<typeof t>[0];
+  labelKey: MessageKey;
   /** Extra search terms for the command palette, besides the label. */
   keywords: string;
   icon: () => ReactNode;
   render: (view: SettingsView) => ReactNode;
 };
 
-const settingsKeywords = "settings 设置";
+const settingsKeywords = `settings ${t("settingsKeywords")}`;
 
 /**
  * The single list of settings sections. It drives the dialog's navigation and content and the command palette's
@@ -42,7 +42,7 @@ const settingsKeywords = "settings 设置";
 export const SETTINGS_SECTIONS: readonly SettingsSection[] = [
   {
     key: "general", group: "workspace", href: paths.settingsGeneral, labelKey: "settingsGeneral", icon: SlidersIcon,
-    keywords: `general workspace name 工作区 ${settingsKeywords}`, render: () => <GeneralSettingsPage />,
+    keywords: `general workspace name ${t("settingsGeneralKeywords")} ${settingsKeywords}`, render: () => <GeneralSettingsPage />,
   },
   {
     key: "statuses", group: "workspace", href: paths.settingsStatuses, labelKey: "statuses", icon: StatusListIcon,
@@ -70,7 +70,7 @@ export const SETTINGS_SECTIONS: readonly SettingsSection[] = [
   },
   {
     key: "profile", group: "personal", href: paths.settingsProfile, labelKey: "settingsProfile", icon: UserIcon,
-    keywords: `profile account name 姓名 ${settingsKeywords}`, render: () => <ProfileSettingsPage />,
+    keywords: `profile account name ${t("settingsProfileKeywords")} ${settingsKeywords}`, render: () => <ProfileSettingsPage />,
   },
   {
     key: "tokens", group: "personal", href: paths.settingsTokens, labelKey: "tokens", icon: KeyIcon,

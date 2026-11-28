@@ -2,11 +2,11 @@
 
 import { membersQueryOptions, projectsQueryOptions, statusesQueryOptions, workflowsQueryOptions } from "@baton/core";
 import { useQuery } from "@tanstack/react-query";
-import { CreateIssueDialog, type ChatIssueDraft } from "../issues/create-issue-dialog";
+import { CreateIssueDialog, type ChatIssueDraft } from "./create-issue-dialog";
 import { useApi } from "../platform/api-context";
-import { LoadFeedback } from "../settings/settings-controls";
-import { statusLabel } from "../status-label";
-import { useWorkspace } from "./workspace-guard";
+import { LoadFeedback } from "../shared/load-feedback";
+import { statusLabel } from "../shared/status-label";
+import { useWorkspace } from "../platform/workspace-guard";
 
 /** Workspace-wide issue creation; mounted only while open so lookups load on demand. */
 export function GlobalCreateIssue({ onClose, chatDraft }: { onClose: () => void; chatDraft?: ChatIssueDraft }) {

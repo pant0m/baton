@@ -3,10 +3,10 @@
 import { paths, useUpdateNameMutation } from "@baton/core";
 import { Avatar, Badge, Button, Callout, Field, Input } from "@baton/ui";
 import { useState, type FormEvent } from "react";
-import { format, t } from "../i18n";
-import { useAuth } from "../layout/auth-guard";
-import { monogramOf } from "../layout/monogram";
-import { useWorkspace } from "../layout/workspace-guard";
+import { t } from "../i18n";
+import { useAuth } from "../platform/auth-guard";
+import { monogramOf } from "../shared/monogram";
+import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
 import { NavigationLink } from "../platform/navigation";
 import { RoleBadge, SavedStatus, SettingsCard, settingsError, type SettingsError } from "./settings-controls";
@@ -37,7 +37,7 @@ export function ProfileSettingsPage() {
               </div>
               <RoleBadge role={workspace.role} />
               {workspace.id !== current.id && <NavigationLink href={paths.issues(workspace.slug)}
-                className="shrink-0 text-caption">{format(t("profileOpenWorkspace"), { name: workspace.name })}</NavigationLink>}
+                className="shrink-0 text-caption">{t("profileOpenWorkspace", { name: workspace.name })}</NavigationLink>}
             </li>
           ))}
         </ul>

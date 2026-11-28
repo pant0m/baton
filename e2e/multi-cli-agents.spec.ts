@@ -1,6 +1,6 @@
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { paths } from "../packages/core/paths";
-import { t, tCollab } from "../packages/views/i18n";
+import { t } from "../packages/views/i18n";
 import { withMultiCLIDaemon, type MultiCLITestDaemon } from "./support/daemon";
 import { webUrl } from "./support/ports";
 import { createIssue, workspace, write } from "./support/work";
@@ -170,14 +170,14 @@ test("Claude Code and Codex agents show their CLI and complete issue runs with a
       await expect(total("runUsageTotal")).toHaveText(engine.tokens);
       await expect(total("runUsageReportedCost")).toHaveText(engine.cost);
 
-      const receipt = page.getByRole("region", { name: tCollab("runContext"), exact: true });
+      const receipt = page.getByRole("region", { name: t("runContext"), exact: true });
       await expect(receipt).toBeVisible();
-      await expect(receipt.getByText(tCollab("runContextAcked"), { exact: true })).toBeVisible();
-      await expect(receipt.getByText(tCollab("runContextStrategyScratch"), { exact: true })).toBeVisible();
+      await expect(receipt.getByText(t("runContextAcked"), { exact: true })).toBeVisible();
+      await expect(receipt.getByText(t("runContextStrategyScratch"), { exact: true })).toBeVisible();
       await expect(receipt.getByText(agent.model, { exact: true })).toBeVisible();
 
-      const steps = page.getByRole("list", { name: tCollab("runSteps"), exact: true });
-      const stepType = page.getByRole("combobox", { name: tCollab("runStepType"), exact: true });
+      const steps = page.getByRole("list", { name: t("runSteps"), exact: true });
+      const stepType = page.getByRole("combobox", { name: t("runStepType"), exact: true });
       await expect(steps.getByRole("button", { name: new RegExp(engine.toolName, "u") })).toHaveCount(1);
       await stepType.selectOption("tool");
       await expect(page.getByText(`Viewed ${issue.identifier}`)).toBeVisible();

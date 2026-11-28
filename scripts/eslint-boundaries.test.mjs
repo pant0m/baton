@@ -139,3 +139,91 @@ for (const [pkg, sources] of Object.entries(allowed)) {
     });
   }
 }
+
+const cjkSources = [
+  'export const label = "中文";',
+  'export const label = `任务 ${1}`;',
+  "export const label = '待办';",
+  'export const item = { title: "小队" };',
+  'export const element = <p>私密对话</p>;',
+  'export const element = <button aria-label="关闭" />;',
+];
+
+for (const filePath of ["packages/ui/components/example.tsx", "packages/views/issues/example.tsx",
+  "packages/views/shared/example.tsx", "apps/web/app/example.tsx"]) {
+  for (const source of cjkSources) {
+    test(`rejects Chinese copy ${source} in ${filePath}`, async () => {
+      const [result] = await eslint.lintText(source, { filePath });
+      assert.equal(result.fatalErrorCount, 0, JSON.stringify(result.messages));
+      assert.deepEqual(result.messages.map(({ ruleId }) => ruleId), ["baton/no-cjk-outside-i18n"]);
+    });
+  }
+}
+
+test("Chinese copy is allowed in the catalog, tests, @baton/core, comments and regexes", async () => {
+  const cases = [
+    ["packages/views/i18n/catalog/example.ts", 'export const messages = { title: "任务" } as const;'],
+    ["packages/views/i18n/index.ts", 'export const title = "任务";'],
+    ["packages/views/issues/example.test.tsx", 'export const element = <p>任务</p>;'],
+    ["apps/web/platform/example.test.ts", 'export const title = "任务";'],
+    ["packages/core/chats/example.ts", 'export const intent = /建个任务/u; export const word = "任务";'],
+    ["packages/views/issues/example.tsx", '// 任务\nexport const split = /[\\s,，、]+/u; export const tasks = /任务/u;'],
+    ["packages/views/labels/example.ts", 'export const separator = "、";'],
+  ];
+  for (const [filePath, source] of cases) {
+    const [result] = await eslint.lintText(source, { filePath });
+    assert.deepEqual(result.messages, [], filePath);
+  }
+});
+
+const sharedViewImports = {
+  forbidden: [
+    'import "../issues/issue-display";',
+    'import { AppShell } from "../layout/app-shell"; void AppShell;',
+    'export * from "../chats/chat-composer";',
+    'export { SquadsPage } from "../squads/squads-page";',
+    'void import("../settings/settings-controls");',
+    'import "../index";',
+    'import "..";',
+    'import "@baton/views";',
+    'import "@baton/views/issues/issue-display";',
+    'import "../test-support";',
+  ],
+  allowed: [
+    'import "./sibling";',
+    'import "../shared/markdown";',
+    'import "../platform/navigation";',
+    'import "../i18n";',
+    'import "../i18n/catalog/common";',
+    'import "@baton/views/i18n";',
+    'import "@baton/core"; import "@baton/ui"; import "react";',
+  ],
+};
+
+for (const layer of ["shared", "platform"]) {
+  for (const source of sharedViewImports.forbidden) {
+    test(`rejects ${source} in views/${layer}`, async () => {
+      const [result] = await eslint.lintText(source, { filePath: `packages/views/${layer}/example.ts` });
+      assert.equal(result.fatalErrorCount, 0, JSON.stringify(result.messages));
+      assert.ok(result.messages.some(({ ruleId, severity }) => severity === 2 && ruleId === "baton/shared-view-boundaries"),
+        JSON.stringify(result.messages));
+    });
+  }
+  for (const source of sharedViewImports.allowed) {
+    test(`allows ${source} in views/${layer}`, async () => {
+      const [result] = await eslint.lintText(source, { filePath: `packages/views/${layer}/example.ts` });
+      assert.deepEqual(result.messages, []);
+    });
+  }
+}
+
+test("features and shared-layer tests may import feature modules", async () => {
+  for (const [filePath, source] of [
+    ["packages/views/issues/example.ts", 'import "../layout/app-shell"; import "../shared/markdown";'],
+    ["packages/views/platform/example.test.tsx", 'import "../issues/issue-page"; import "../layout/app-shell";'],
+    ["packages/views/shared/example.test.ts", 'import "../chats/chat-composer";'],
+  ]) {
+    const [result] = await eslint.lintText(source, { filePath });
+    assert.deepEqual(result.messages, [], filePath);
+  }
+});

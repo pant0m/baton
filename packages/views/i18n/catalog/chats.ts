@@ -1,4 +1,5 @@
-export const zhChats = {
+/** Private chats, chat composer and quick chat. */
+export const chatMessages = {
   chatIssueCreate: "建为任务",
   chatIssueSuggested: "待创建 · 编辑任务草稿",
   chatIssuePublished: "已建单",
@@ -132,7 +133,3 @@ export const zhChats = {
   quickChatWithNamedAgent: "与 {name} 快捷对话",
   quickChatRosterShort: "对话",
 } as const;
-
-export function tChats(key: keyof typeof zhChats): string {
-  return zhChats[key];
-}

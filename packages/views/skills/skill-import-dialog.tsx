@@ -6,11 +6,11 @@ import {
 import { Button, Callout, Checkbox, Dialog, Field, Input, Select } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useId, useRef, useState } from "react";
-import { errorMessage } from "../error-message";
-import { format, t } from "../i18n";
-import { useWorkspace } from "../layout/workspace-guard";
+import { errorMessage } from "../shared/error-message";
+import { t } from "../i18n";
+import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
-import { LoadFeedback } from "../settings/settings-controls";
+import { LoadFeedback } from "../shared/load-feedback";
 
 const modes = ["upload", "github", "runtime"] as const;
 const modeLabels = { upload: "skillImportUpload", github: "skillImportGitHub", runtime: "skillImportRuntime" } as const;
@@ -108,7 +108,7 @@ export function SkillImportDialog({ skills, onClose }: { skills: readonly SkillS
               {problem.name && <p className="font-medium wrap-anywhere">{problem.name}</p>}
               <p>{problem.message}</p>
             </Callout>
-            {processed > 0 && <p className="text-muted">{format(t("skillImportProcessed"), { count: processed })}</p>}
+            {processed > 0 && <p className="text-muted">{t("skillImportProcessed", { count: processed })}</p>}
             {problem.conflict && <p className="text-muted">{t("skillConflictHelp")}</p>}
             <div className="flex flex-wrap gap-2">
               <Button variant="ghost" onClick={onClose}>{t("skillConflictAbort")}</Button>
@@ -161,7 +161,7 @@ export function SkillImportDialog({ skills, onClose }: { skills: readonly SkillS
                         : undefined);
                     }} />}
                   </Field>
-                  {local && <p role="status" className="text-caption text-muted">{format(t("skillUploadSelected"), {
+                  {local && <p role="status" className="text-caption text-muted">{t("skillUploadSelected", {
                     count: local.archive ? 1 : local.files.length,
                   })}</p>}
                 </>}
@@ -179,7 +179,7 @@ export function SkillImportDialog({ skills, onClose }: { skills: readonly SkillS
                     }}>
                       <option value="">{t("skillRuntimeChoose")}</option>
                       {online.map(runtime => <option key={runtime.id} value={runtime.id}>
-                        {format(t("skillRuntimeOption"), { name: runtime.machineName, cli: cliKindLabel(runtime.cliKind) })}
+                        {t("skillRuntimeOption", { name: runtime.machineName, cli: cliKindLabel(runtime.cliKind) })}
                       </option>)}
                     </Select>}
                   </Field>}
@@ -193,7 +193,7 @@ export function SkillImportDialog({ skills, onClose }: { skills: readonly SkillS
                         <span className="grid min-w-0 gap-1 wrap-anywhere">
                           <strong>{skill.name}</strong>
                           {skill.description && <span>{skill.description}</span>}
-                          <span className="text-caption text-muted">{format(t("skillRuntimeSize"), {
+                          <span className="text-caption text-muted">{t("skillRuntimeSize", {
                             count: skill.fileCount, bytes: skill.totalBytes,
                           })}</span>
                         </span>

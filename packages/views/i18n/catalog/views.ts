@@ -1,6 +1,5 @@
-import { format } from "./index";
-
-export const zhViews = {
+/** Saved issue views. */
+export const viewMessages = {
   viewMenu: "视图",
   viewMenuActive: "视图：{name}",
   viewMenuModified: "视图：{name}（已修改）",
@@ -44,13 +43,3 @@ export const zhViews = {
   viewUpdated: "已更新视图「{name}」。",
   viewDeleted: "已删除视图「{name}」。",
 } as const;
-
-export type ViewMessageKey = keyof typeof zhViews;
-
-export function tViews(key: ViewMessageKey): string {
-  return zhViews[key];
-}
-
-export function formatViews(key: ViewMessageKey, values: Readonly<Record<string, string | number>>): string {
-  return format(zhViews[key], values);
-}

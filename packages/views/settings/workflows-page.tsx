@@ -5,12 +5,12 @@ import { paths, projectsQueryOptions, statusesQueryOptions, useDeleteWorkflowMut
 import { Button, ConfirmDialog, EmptyState, FlowchartIcon } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import { errorMessage } from "../error-message";
-import { format, t } from "../i18n";
-import { useWorkspace } from "../layout/workspace-guard";
+import { errorMessage } from "../shared/error-message";
+import { t } from "../i18n";
+import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
 import { NavigationLink } from "../platform/navigation";
-import { LoadFeedback } from "./settings-controls";
+import { LoadFeedback } from "../shared/load-feedback";
 import { workflowDisplayName } from "./workflow-display-name";
 import { WorkflowOverview } from "./workflow-overview";
 
@@ -48,11 +48,11 @@ export function WorkflowsPage() {
                     <h2 className="text-heading font-semibold">
                       <NavigationLink variant="title" href={paths.settingsWorkflow(slug, workflow.id)}>{workflowDisplayName(workflow)}</NavigationLink>
                     </h2>
-                    <p className="text-caption text-muted">{count === undefined ? t("workflowProjectCountUnavailable") : format(t("workflowProjectCount"), { count })}</p>
+                    <p className="text-caption text-muted">{count === undefined ? t("workflowProjectCountUnavailable") : t("workflowProjectCount", { count })}</p>
                   </div>
                   {canWrite && !workflow.isDefault && <Button variant="ghost" size="sm" className="text-danger-ink! hover:bg-danger-surface!"
                     onClick={() => setDeleting(workflow)}>
-                    {format(t("deleteWorkflow"), { name: workflow.name })}
+                    {t("deleteWorkflow", { name: workflow.name })}
                   </Button>}
                 </div>
                 {workflow.description && <p className="whitespace-pre-wrap wrap-anywhere">{workflow.description}</p>}

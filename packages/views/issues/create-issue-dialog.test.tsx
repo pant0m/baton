@@ -1,7 +1,6 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { expect, test } from "vitest";
-import { format, t } from "../i18n";
-import { formatSquads } from "../i18n/zh-squads";
+import { t } from "../i18n";
 import { activeAgent, archivedAgent, click, expectFieldError, fill, workspace } from "../test-support";
 import { CreateIssueDialog } from "./create-issue-dialog";
 import { IssueBoard, IssuesPage } from "./issues-page";
@@ -19,7 +18,7 @@ function field(dialog: HTMLElement, label: string, value: string) {
 test("create requires a trimmed title and announces the default starting step handoff", async () => {
   const { writes } = mountIssues(<IssueBoard projectId={project.id} />, { handoff: "todo" });
   const dialog = await open();
-  expect(await within(dialog).findByText(format(t("issueHandoffCreate"), { member: "Alice" }))).toBeTruthy();
+  expect(await within(dialog).findByText(t("issueHandoffCreate", { member: "Alice" }))).toBeTruthy();
   expect(within(dialog).getByLabelText(t("projects"))).toHaveProperty("value", project.id);
   fill(t("issueTitle"), "   ");
   click(t("issueCreate"));
@@ -57,9 +56,9 @@ test("create sends explicit choices and resolved parent, retaining the draft aft
   const dialog = await open();
   field(dialog, t("projects"), project.id);
   field(dialog, t("issueStatus"), "done");
-  expect(within(dialog).getByText(format(t("issueHandoffCreate"), { member: "Alice" }))).toBeTruthy();
+  expect(within(dialog).getByText(t("issueHandoffCreate", { member: "Alice" }))).toBeTruthy();
   field(dialog, t("issueAssignee"), "member:alice");
-  expect(within(dialog).queryByText(format(t("issueHandoffCreate"), { member: "Alice" }))).toBeNull();
+  expect(within(dialog).queryByText(t("issueHandoffCreate", { member: "Alice" }))).toBeNull();
   field(dialog, t("issuePriority"), "urgent");
   fill(t("issueTitle"), "Draft");
   fill(t("issueDescription"), "  **text**\n");
@@ -178,7 +177,7 @@ test("create sends a squad assignee and omits archived squads from the picker", 
   await screen.findByRole("region", { name: t("statusTodo") });
   const dialog = await open();
   const picker = within(within(dialog).getByLabelText(t("issueAssignee")));
-  expect(await picker.findByRole("option", { name: formatSquads("squadOptionLabel", { name: squad.name }) })).toBeTruthy();
+  expect(await picker.findByRole("option", { name: t("squadOptionLabel", { name: squad.name }) })).toBeTruthy();
   expect(picker.queryByRole("option", { name: /Retired Squad/u })).toBeNull();
 
   field(dialog, t("issueAssignee"), `squad:${squad.id}`);

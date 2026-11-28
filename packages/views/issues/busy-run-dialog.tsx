@@ -2,7 +2,6 @@ import type { BusyActionChoice, BusyActionInput, BusyRunConflict } from "@baton/
 import { Button, Callout, Dialog } from "@baton/ui";
 import { useId, useState } from "react";
 import { t } from "../i18n";
-import { tCollab } from "../i18n/zh-collab";
 import { RunStatusBadge } from "../runs/run-display";
 
 const actions = [
@@ -25,7 +24,7 @@ export function BusyRunDialog({ conflict, hasAttachments, pending, error, onConf
   const recipients = conflict.busy_recipients;
   const complete = recipients.every(recipient => choices[recipient.agent_id]);
 
-  return <Dialog title={tCollab("busyRunTitle")} busy={pending} onClose={onClose}>
+  return <Dialog title={t("busyRunTitle")} busy={pending} onClose={onClose}>
     <form className="grid gap-4" onSubmit={event => {
       event.preventDefault();
       if (!complete || pending) return;
@@ -39,9 +38,9 @@ export function BusyRunDialog({ conflict, hasAttachments, pending, error, onConf
       onConfirm(busyActions);
     }}>
       {conflict.code !== "busy_runs_require_action" && <Callout tone="warning" role="alert">
-        {tCollab(conflict.code === "busy_run_state_changed" ? "busyRunChanged" : "busyRunSteerRejected")}
+        {t(conflict.code === "busy_run_state_changed" ? "busyRunChanged" : "busyRunSteerRejected")}
       </Callout>}
-      <p className="text-muted">{tCollab(recipients.length ? "busyRunDescription" : "busyRunNoRecipients")}</p>
+      <p className="text-muted">{t(recipients.length ? "busyRunDescription" : "busyRunNoRecipients")}</p>
       {recipients.map(recipient => {
         const canSteer = recipient.status === "running" && recipient.steerable;
         const help = `${id}-${recipient.agent_id}`;
@@ -51,9 +50,9 @@ export function BusyRunDialog({ conflict, hasAttachments, pending, error, onConf
           <div className="flex flex-wrap items-center gap-2">
             <RunStatusBadge status={recipient.status} />
             <p id={help} className="text-caption text-muted">
-              {tCollab(canSteer ? "busyRunSteerable"
+              {t(canSteer ? "busyRunSteerable"
                 : recipient.engine_steerable ? "busyRunNotSteerable" : "busyRunEngineNotSteerable")}
-              {hasAttachments && <> {tCollab("busyRunWithAttachments")}</>}
+              {hasAttachments && <> {t("busyRunWithAttachments")}</>}
             </p>
           </div>
           {actions.map(([action, label]) => <label key={action}
@@ -61,13 +60,13 @@ export function BusyRunDialog({ conflict, hasAttachments, pending, error, onConf
             <input type="radio" className="size-4 shrink-0 accent-action" name={recipient.agent_id} value={action}
               disabled={action === "steer" && (!canSteer || hasAttachments)} checked={choices[recipient.agent_id] === action}
               onChange={() => setChoices(previous => ({ ...previous, [recipient.agent_id]: action }))} />
-            {tCollab(label)}
+            {t(label)}
           </label>)}
         </fieldset>;
       })}
       {error && <Callout tone="warning" role="alert">{error}</Callout>}
       <div className="flex flex-wrap gap-2">
-        <Button type="submit" loading={pending} disabled={!complete}>{tCollab("busyRunConfirm")}</Button>
+        <Button type="submit" loading={pending} disabled={!complete}>{t("busyRunConfirm")}</Button>
         <Button variant="ghost" disabled={pending} onClick={onClose}>{t("cancel")}</Button>
       </div>
     </form>

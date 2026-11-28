@@ -2,7 +2,6 @@ import { createMemoryStorage } from "@baton/core";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
 import { t } from "../i18n";
-import { formatViews, tViews } from "../i18n/zh-views";
 import { click, expectFieldError, fill } from "../test-support";
 import { issue, mountIssues, project } from "./issue-test-support";
 import { IssueBoard, IssuesPage } from "./issues-page";
@@ -65,9 +64,9 @@ const team = () => savedView("shared-1", {
 const sprint = () => savedView("project-1", { name: "Sprint", project_id: project.id, filters: { priority: "low" } });
 const issues = [issue(1, "todo", { priority: "high", assignee: { type: "member", id: "alice" } }), issue(2), issue(3, "done", { priority: "high" })];
 
-const trigger = (name = tViews("viewMenu")) => screen.findByRole("button", { name });
-const active = (name: string) => trigger(formatViews("viewMenuActive", { name }));
-const modified = (name: string) => trigger(formatViews("viewMenuModified", { name }));
+const trigger = (name = t("viewMenu")) => screen.findByRole("button", { name });
+const active = (name: string) => trigger(t("viewMenuActive", { name }));
+const modified = (name: string) => trigger(t("viewMenuModified", { name }));
 
 async function openMenu(name?: string) {
   fireEvent.click(await trigger(name));
@@ -88,14 +87,14 @@ test("the view menu groups my views and shared views, and choosing one applies l
   await screen.findByRole("link", { name: "Task 2" });
   const menu = await openMenu();
   await waitFor(() => expect(menu.getAllByRole("menuitemradio").map(item => item.textContent))
-    .toEqual(["Triage", formatViews("viewSharedBy", { name: "Team", owner: "Bob" })]));
-  expect(menu.getByText(tViews("viewMine"))).toBeTruthy();
-  expect(menu.getByText(tViews("viewShared"))).toBeTruthy();
+    .toEqual(["Triage", t("viewSharedBy", { name: "Team", owner: "Bob" })]));
+  expect(menu.getByText(t("viewMine"))).toBeTruthy();
+  expect(menu.getByText(t("viewShared"))).toBeTruthy();
   // A project page view never shows up on the issues page.
   expect(menu.queryByText("Sprint")).toBeNull();
   expect(reads.filter(url => url.pathname === "/api/issue-views").map(url => url.search)).toEqual([""]);
-  expect(menu.getByRole("menuitem", { name: tViews("viewSave") })).toBeTruthy();
-  expect(menu.queryByRole("menuitem", { name: tViews("viewUpdate") })).toBeNull();
+  expect(menu.getByRole("menuitem", { name: t("viewSave") })).toBeTruthy();
+  expect(menu.queryByRole("menuitem", { name: t("viewUpdate") })).toBeNull();
 
   fireEvent.click(menu.getByRole("menuitemradio", { name: "Triage" }));
   expect(await active("Triage")).toBeTruthy();
@@ -105,7 +104,7 @@ test("the view menu groups my views and shared views, and choosing one applies l
   await waitFor(() => expect(screen.queryByRole("link", { name: "Task 2" })).toBeNull());
   expect(await screen.findByRole("link", { name: "Task 1" })).toBeTruthy();
   expect(columnNames()).toEqual([t("statusTodo"), "Review", t("statusCancelled")]);
-  expect((await openMenu(formatViews("viewMenuActive", { name: "Triage" })))
+  expect((await openMenu(t("viewMenuActive", { name: "Triage" })))
     .getByRole("menuitemradio", { name: "Triage", checked: true })).toBeTruthy();
   // A view holds conditions only: opening one reads issues through the normal list and writes nothing.
   expect(writes).toEqual([]);
@@ -121,9 +120,9 @@ test("a project page lists and saves only its own views", async () => {
   const menu = await openMenu();
   await waitFor(() => expect(menu.getAllByRole("menuitemradio").map(item => item.textContent)).toEqual(["Sprint"]));
   expect(reads.filter(url => url.pathname === "/api/issue-views").map(url => url.search)).toEqual([`?project_id=${project.id}`]);
-  fireEvent.click(menu.getByRole("menuitem", { name: tViews("viewSave") }));
+  fireEvent.click(menu.getByRole("menuitem", { name: t("viewSave") }));
   // The same name is free here because the other "Triage" belongs to the issues page.
-  fill(tViews("viewName"), "Triage");
+  fill(t("viewName"), "Triage");
   click(t("save"));
   expect(await active("Triage")).toBeTruthy();
   expect(writes).toEqual([{
@@ -137,19 +136,19 @@ test("saving the current view validates the name, shows a name conflict on the f
   const { writes } = mountIssues(<IssuesPage />, { issues, respond: server.respond });
   await screen.findByRole("link", { name: "Task 2" });
   fill(t("issuePriority"), "high");
-  fireEvent.click((await openMenu()).getByRole("menuitem", { name: tViews("viewSave") }));
-  const dialog = within(screen.getByRole("dialog", { name: tViews("viewSaveTitle") }));
+  fireEvent.click((await openMenu()).getByRole("menuitem", { name: t("viewSave") }));
+  const dialog = within(screen.getByRole("dialog", { name: t("viewSaveTitle") }));
   click(t("save"));
-  expectFieldError(tViews("viewName"), tViews("viewNameRequired"));
+  expectFieldError(t("viewName"), t("viewNameRequired"));
   expect(writes).toEqual([]);
 
-  fill(tViews("viewName"), "triage");
+  fill(t("viewName"), "triage");
   click(t("save"));
-  await waitFor(() => expectFieldError(tViews("viewName"), tViews("viewNameTaken")));
-  expect(screen.getByRole("dialog", { name: tViews("viewSaveTitle") })).toBeTruthy();
+  await waitFor(() => expectFieldError(t("viewName"), t("viewNameTaken")));
+  expect(screen.getByRole("dialog", { name: t("viewSaveTitle") })).toBeTruthy();
 
-  fill(tViews("viewName"), "  High priority ");
-  fireEvent.click(dialog.getByRole("checkbox", { name: tViews("viewShare") }));
+  fill(t("viewName"), "  High priority ");
+  fireEvent.click(dialog.getByRole("checkbox", { name: t("viewShare") }));
   click(t("save"));
   expect(await active("High priority")).toBeTruthy();
   expect(screen.queryByRole("dialog")).toBeNull();
@@ -157,7 +156,7 @@ test("saving the current view validates the name, shows a name conflict on the f
     path: "/api/issue-views", method: "POST",
     body: { name: "High priority", shared: true, layout: "board", filters: { priority: "high", status_keys: [], hidden_columns: ["cancelled"] } },
   });
-  expect((await openMenu(formatViews("viewMenuActive", { name: "High priority" })))
+  expect((await openMenu(t("viewMenuActive", { name: "High priority" })))
     .getByRole("menuitemradio", { name: "High priority", checked: true })).toBeTruthy();
 });
 
@@ -166,8 +165,8 @@ test("editing filters marks the view as modified, and only 更新视图 changes 
   const { writes } = mountIssues(<IssuesPage />, { issues, respond: server.respond });
   await screen.findByRole("link", { name: "Task 2" });
   await choose("Triage");
-  let menu = await openMenu(formatViews("viewMenuActive", { name: "Triage" }));
-  expect(menu.getByRole("menuitem", { name: tViews("viewUpdate") })).toHaveProperty("disabled", true);
+  let menu = await openMenu(t("viewMenuActive", { name: "Triage" }));
+  expect(menu.getByRole("menuitem", { name: t("viewUpdate") })).toHaveProperty("disabled", true);
   fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
 
   fill(t("issueAssignee"), "none");
@@ -176,19 +175,19 @@ test("editing filters marks the view as modified, and only 更新视图 changes 
   expect(writes).toEqual([]);
   expect(server.rows()[0]?.filters).toEqual({ priority: "high", status_keys: [], hidden_columns: ["done"] });
 
-  menu = await openMenu(formatViews("viewMenuModified", { name: "Triage" }));
-  fireEvent.click(menu.getByRole("menuitem", { name: tViews("viewUpdate") }));
+  menu = await openMenu(t("viewMenuModified", { name: "Triage" }));
+  fireEvent.click(menu.getByRole("menuitem", { name: t("viewUpdate") }));
   expect(await active("Triage")).toBeTruthy();
   expect(writes).toEqual([{
     path: "/api/issue-views/mine-1", method: "PATCH",
     body: { layout: "board", filters: { assignee: "none", priority: "high", status_keys: [], hidden_columns: ["done"] } },
   }]);
-  expect(await screen.findByText(formatViews("viewUpdated", { name: "Triage" }))).toBeTruthy();
+  expect(await screen.findByText(t("viewUpdated", { name: "Triage" }))).toBeTruthy();
 
   // Choosing the selected view again discards later edits.
   fill(t("issuePriority"), "");
   expect(await modified("Triage")).toBeTruthy();
-  fireEvent.click((await openMenu(formatViews("viewMenuModified", { name: "Triage" }))).getByRole("menuitemradio", { name: "Triage" }));
+  fireEvent.click((await openMenu(t("viewMenuModified", { name: "Triage" }))).getByRole("menuitemradio", { name: "Triage" }));
   expect(await active("Triage")).toBeTruthy();
   expect(value(t("issuePriority"))).toBe("high");
   expect(writes).toHaveLength(1);
@@ -198,18 +197,18 @@ test("a shared view of another member is read-only and can be saved as my own", 
   const server = viewServer([team()]);
   const { writes } = mountIssues(<IssuesPage />, { issues, respond: server.respond });
   await screen.findByRole("link", { name: "Task 2" });
-  await choose(formatViews("viewSharedBy", { name: "Team", owner: "Bob" }));
+  await choose(t("viewSharedBy", { name: "Team", owner: "Bob" }));
   expect(await active("Team")).toBeTruthy();
   expect(value(t("issueAssignee"))).toBe("none");
   fill(t("issuePriority"), "high");
-  const menu = await openMenu(formatViews("viewMenuModified", { name: "Team" }));
+  const menu = await openMenu(t("viewMenuModified", { name: "Team" }));
   for (const name of ["viewUpdate", "viewRename", "viewDelete"] as const) {
-    expect(menu.queryByRole("menuitem", { name: tViews(name) })).toBeNull();
+    expect(menu.queryByRole("menuitem", { name: t(name) })).toBeNull();
   }
-  expect(menu.queryByRole("menuitemcheckbox", { name: tViews("viewShare") })).toBeNull();
-  expect(menu.getByRole("menuitem", { name: tViews("viewCopyLink") })).toBeTruthy();
-  fireEvent.click(menu.getByRole("menuitem", { name: tViews("viewSaveAsMine") }));
-  fill(tViews("viewName"), "My team view");
+  expect(menu.queryByRole("menuitemcheckbox", { name: t("viewShare") })).toBeNull();
+  expect(menu.getByRole("menuitem", { name: t("viewCopyLink") })).toBeTruthy();
+  fireEvent.click(menu.getByRole("menuitem", { name: t("viewSaveAsMine") }));
+  fill(t("viewName"), "My team view");
   click(t("save"));
   expect(await active("My team view")).toBeTruthy();
   expect(writes).toEqual([{
@@ -228,33 +227,33 @@ test("the owner can rename, share, copy the link of and delete the selected view
   });
   await screen.findByRole("link", { name: "Task 2" });
   await choose("Triage");
-  const menuFor = (name: string) => openMenu(formatViews("viewMenuActive", { name }));
+  const menuFor = (name: string) => openMenu(t("viewMenuActive", { name }));
 
-  fireEvent.click((await menuFor("Triage")).getByRole("menuitem", { name: tViews("viewRename") }));
-  const rename = screen.getByRole("dialog", { name: tViews("viewRenameTitle") });
-  expect(within(rename).getByLabelText(tViews("viewName"))).toHaveProperty("value", "Triage");
-  fill(tViews("viewName"), "Urgent triage");
+  fireEvent.click((await menuFor("Triage")).getByRole("menuitem", { name: t("viewRename") }));
+  const rename = screen.getByRole("dialog", { name: t("viewRenameTitle") });
+  expect(within(rename).getByLabelText(t("viewName"))).toHaveProperty("value", "Triage");
+  fill(t("viewName"), "Urgent triage");
   click(t("save"));
   expect(await active("Urgent triage")).toBeTruthy();
   expect(writes.at(-1)).toEqual({ path: "/api/issue-views/mine-1", method: "PATCH", body: { name: "Urgent triage" } });
 
   let menu = await menuFor("Urgent triage");
-  fireEvent.click(menu.getByRole("menuitem", { name: tViews("viewCopyLink") }));
+  fireEvent.click(menu.getByRole("menuitem", { name: t("viewCopyLink") }));
   const url = `${window.location.origin}/acme-inc/issues?view=mine-1`;
   expect(writeText).toHaveBeenLastCalledWith(url);
-  expect(await screen.findByText(formatViews("viewLinkCopiedPrivate", { name: "Urgent triage" }))).toBeTruthy();
+  expect(await screen.findByText(t("viewLinkCopiedPrivate", { name: "Urgent triage" }))).toBeTruthy();
 
   menu = await menuFor("Urgent triage");
-  fireEvent.click(menu.getByRole("menuitemcheckbox", { name: tViews("viewShare"), checked: false }));
-  expect(await menu.findByRole("menuitemcheckbox", { name: tViews("viewShare"), checked: true })).toBeTruthy();
+  fireEvent.click(menu.getByRole("menuitemcheckbox", { name: t("viewShare"), checked: false }));
+  expect(await menu.findByRole("menuitemcheckbox", { name: t("viewShare"), checked: true })).toBeTruthy();
   expect(writes.at(-1)).toEqual({ path: "/api/issue-views/mine-1", method: "PATCH", body: { shared: true } });
-  fireEvent.click(menu.getByRole("menuitem", { name: tViews("viewCopyLink") }));
-  expect(await screen.findByText(formatViews("viewLinkCopied", { name: "Urgent triage" }))).toBeTruthy();
+  fireEvent.click(menu.getByRole("menuitem", { name: t("viewCopyLink") }));
+  expect(await screen.findByText(t("viewLinkCopied", { name: "Urgent triage" }))).toBeTruthy();
 
-  fireEvent.click((await menuFor("Urgent triage")).getByRole("menuitem", { name: tViews("viewDelete") }));
-  const confirm = within(screen.getByRole("dialog", { name: tViews("viewDeleteTitle") }));
-  expect(confirm.getByText(formatViews("viewDeleteConfirm", { name: "Urgent triage" }))).toBeTruthy();
-  fireEvent.click(confirm.getByRole("button", { name: tViews("viewDeleteTitle") }));
+  fireEvent.click((await menuFor("Urgent triage")).getByRole("menuitem", { name: t("viewDelete") }));
+  const confirm = within(screen.getByRole("dialog", { name: t("viewDeleteTitle") }));
+  expect(confirm.getByText(t("viewDeleteConfirm", { name: "Urgent triage" }))).toBeTruthy();
+  fireEvent.click(confirm.getByRole("button", { name: t("viewDeleteTitle") }));
   expect(await trigger()).toBeTruthy();
   expect(writes.at(-1)).toEqual({ path: "/api/issue-views/mine-1", method: "DELETE", body: undefined });
   // Deleting the view keeps what is on screen.
@@ -274,7 +273,7 @@ test("a view link applies the view on the issues page and is then removed from t
   expect(reads.some(url => url.pathname === "/api/issue-views/shared-1")).toBe(true);
   expect(navigation.replace).toHaveBeenCalledWith("/acme-inc/issues?from=chat");
   expect(writes).toEqual([]);
-  expect(screen.queryByText(tViews("viewUnavailable"))).toBeNull();
+  expect(screen.queryByText(t("viewUnavailable"))).toBeNull();
 });
 
 test("a view link applies a project view on its project page and nowhere else", async () => {
@@ -295,7 +294,7 @@ test("a view link applies a project view on its project page and nowhere else", 
     storage, issues: [issue(1, "todo", { project_id: project.id })], respond: server.respond,
     navigation: { pathname: path, search: "?view=mine-1" },
   });
-  expect(await screen.findByText(tViews("viewUnavailable"))).toBeTruthy();
+  expect(await screen.findByText(t("viewUnavailable"))).toBeTruthy();
   expect(await active("Sprint")).toBeTruthy();
   expect(value(t("issuePriority"))).toBe("low");
   expect(second.navigation.replace).toHaveBeenCalledWith(path);
@@ -312,7 +311,7 @@ test("a link to a missing or unshared view shows a notice and the page's own fil
   const { writes, navigation } = mountIssues(<IssuesPage />, {
     storage, issues, respond: server.respond, navigation: { pathname: "/acme-inc/issues", search: "?view=gone" },
   });
-  const notice = await screen.findByText(tViews("viewUnavailable"));
+  const notice = await screen.findByText(t("viewUnavailable"));
   expect(notice.closest("[role=alert]")).toBeTruthy();
   expect(await trigger()).toBeTruthy();
   expect(value(t("issuePriority"))).toBe("high");
@@ -321,7 +320,7 @@ test("a link to a missing or unshared view shows a notice and the page's own fil
   expect(navigation.replace).toHaveBeenCalledWith("/acme-inc/issues");
   expect(writes).toEqual([]);
   fireEvent.click(within(notice.closest("[role=alert]") as HTMLElement).getByRole("button", { name: t("close") }));
-  expect(screen.queryByText(tViews("viewUnavailable"))).toBeNull();
+  expect(screen.queryByText(t("viewUnavailable"))).toBeNull();
 });
 
 test("conditions that point at deleted records are named when the view opens", async () => {
@@ -330,8 +329,8 @@ test("conditions that point at deleted records are named when the view opens", a
   await screen.findByRole("link", { name: "Task 2" });
   await choose("Stale");
   expect(await active("Stale")).toBeTruthy();
-  const items = [tViews("viewStaleLabel"), tViews("viewStaleStatus")].join(tViews("viewStaleSeparator"));
-  expect(await screen.findByText(formatViews("viewStaleFilters", { name: "Stale", items }))).toBeTruthy();
+  const items = [t("viewStaleLabel"), t("viewStaleStatus")].join(t("viewStaleSeparator"));
+  expect(await screen.findByText(t("viewStaleFilters", { name: "Stale", items }))).toBeTruthy();
   expect(screen.getByLabelText(t("issueSearch"))).toHaveProperty("value", "login");
 });
 
@@ -340,7 +339,7 @@ test("the selected view survives a reload, and is dropped once it is no longer a
   const server = viewServer([team()]);
   const first = mountIssues(<IssuesPage />, { storage, issues, respond: server.respond });
   await screen.findByRole("link", { name: "Task 2" });
-  await choose(formatViews("viewSharedBy", { name: "Team", owner: "Bob" }));
+  await choose(t("viewSharedBy", { name: "Team", owner: "Bob" }));
   expect(await active("Team")).toBeTruthy();
   first.unmount();
 
@@ -358,5 +357,5 @@ test("the selected view survives a reload, and is dropped once it is no longer a
   mountIssues(<IssuesPage />, { storage, issues, respond: viewServer([team()]).respond });
   await screen.findByRole("link", { name: "Task 2" });
   expect(await trigger()).toBeTruthy();
-  expect(screen.queryByRole("button", { name: formatViews("viewMenuActive", { name: "Team" }) })).toBeNull();
+  expect(screen.queryByRole("button", { name: t("viewMenuActive", { name: "Team" }) })).toBeNull();
 });

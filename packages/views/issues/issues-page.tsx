@@ -9,12 +9,12 @@ import { Button, Callout, Menu, SegmentedControl } from "@baton/ui";
 import { useQuery, useQueryClient, type InfiniteData } from "@tanstack/react-query";
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useWorkspaceAgents } from "../agents/actor-options";
-import { errorMessage } from "../error-message";
-import { format, t } from "../i18n";
-import { useWorkspace } from "../layout/workspace-guard";
+import { errorMessage } from "../shared/error-message";
+import { t } from "../i18n";
+import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
-import { LoadFeedback } from "../settings/settings-controls";
-import { statusLabel } from "../status-label";
+import { LoadFeedback } from "../shared/load-feedback";
+import { statusLabel } from "../shared/status-label";
 import { Board } from "./board";
 import { BoardColumn } from "./board-column";
 import { CreateIssueDialog } from "./create-issue-dialog";
@@ -72,8 +72,8 @@ function OtherColumns({ keys, cardsIn, discoveryComplete, noWorkflowColumns, lis
   return <div role={hasCards ? "region" : undefined} aria-label={hasCards ? t("issueOtherStatuses") : undefined}>
     {hasCards && <h3 className="mb-2.5 px-0.5 text-caption font-semibold tracking-wide text-muted">{t("issueOtherStatuses")}</h3>}
     <div className={list ? "grid gap-2.5" : "flex items-stretch gap-3"}>{children}</div>
-    {noWorkflowColumns && state === "empty" && <p className="text-[13px] text-muted">{t("issueNoColumns")}</p>}
-    {noWorkflowColumns && state === "loading" && <p role="status" className="text-[13px] text-muted">{t("loading")}</p>}
+    {noWorkflowColumns && state === "empty" && <p className="text-control text-muted">{t("issueNoColumns")}</p>}
+    {noWorkflowColumns && state === "loading" && <p role="status" className="text-control text-muted">{t("loading")}</p>}
   </div>;
 }
 
@@ -202,7 +202,7 @@ function IssueSurface({ projectId }: { projectId?: string }) {
     const cards = displayed ? cardsIn(target.statusKey) : undefined;
     const menuTop = target.menuTrigger && target.slot.kind === "top";
     const unchanged = () => {
-      if (!target.menuTrigger) announce(format(t("issueDropUnchanged"), { name: issue.identifier }));
+      if (!target.menuTrigger) announce(t("issueDropUnchanged", { name: issue.identifier }));
     };
     if (!current || !known || (!cards && !menuTop)) return unchanged();
     const issueSteps = stepsFor(current);
@@ -228,15 +228,15 @@ function IssueSurface({ projectId }: { projectId?: string }) {
       setRefusal(undefined);
       const status = statusName(target.statusKey);
       if (!button) {
-        announce(format(t("issueDropCompleted"), { name: current.identifier, status, ...plannedPosition(cards ?? [], current.id, input) }));
+        announce(t("issueDropCompleted", { name: current.identifier, status, ...plannedPosition(cards ?? [], current.id, input) }));
       } else if (!displayed || !cardsIn(target.statusKey)?.some(card => card.id === current.id)) {
-        announce(format(t("issueMoved"), { name: current.identifier, status }));
+        announce(t("issueMoved", { name: current.identifier, status }));
       } else {
         announce("");
       }
     } catch (cause) {
       setRefusal(errorMessage(cause));
-      announce(button ? "" : format(t("issueDropRefused"), { name: current.identifier }));
+      announce(button ? "" : t("issueDropRefused", { name: current.identifier }));
     } finally {
       if (focus && menuFocus.current === focus) focus.settled = true;
     }
@@ -314,7 +314,7 @@ function IssueSurface({ projectId }: { projectId?: string }) {
       </div></Callout>}
     </div>
     {steps && visibleWorkflow.length === 0 && visibleOther.length === 0 &&
-      <p className="rounded-panel border border-dashed border-divider px-4 py-6 text-center text-[13px] text-muted">{t("issueNoColumns")}</p>}
+      <p className="rounded-panel border border-dashed border-divider px-4 py-6 text-center text-control text-muted">{t("issueNoColumns")}</p>}
     {steps && (list ? <IssueList>{showColumns(null)}</IssueList> : (
       <Board statusName={statusName} onMove={onMove} dropPosition={dropPosition}>
         {dragged => <div className="grid min-w-0 content-start gap-4 overflow-x-auto pb-2">{showColumns(dragged)}</div>}

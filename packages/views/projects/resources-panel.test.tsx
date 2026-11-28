@@ -1,6 +1,6 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { expect, test } from "vitest";
-import { format, t } from "../i18n";
+import { t } from "../i18n";
 import { failure } from "../settings/settings-test-support";
 import { click, expectFieldError, fill } from "../test-support";
 import { ProjectPage } from "./project-page";
@@ -47,7 +47,7 @@ test.each(["online", "offline", "empty"])("local directories resolve machine nam
   else expect(await screen.findByText(t("projectLocalDirectoryHint"))).toBeTruthy();
   const modeSelect = screen.getByLabelText(`${t("projectDirectoryMode")} Checkout`) as HTMLSelectElement;
   expect(modeSelect.value).toBe("worktree");
-  expect(screen.getByRole("button", { name: format(t("projectRemoveResource"), { name: "Checkout" }) })).toBeTruthy();
+  expect(screen.getByRole("button", { name: t("projectRemoveResource", { name: "Checkout" }) })).toBeTruthy();
 });
 
 test("unknown resource kinds display their label or a fallback and remain read-only", async () => {
@@ -100,12 +100,12 @@ test("a repository can be added, edited, and removed using the resource endpoint
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   expect(screen.getByText(repository.ref.url)).toBeTruthy();
   expect(screen.getByText("main")).toBeTruthy();
-  click(format(t("projectEditResource"), { name: "Source" }));
+  click(t("projectEditResource", { name: "Source" }));
   fill(t("projectResourceLabel"), "Build");
   fill(t("projectGitRef"), "");
   click(t("save"));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-  click(format(t("projectRemoveResource"), { name: "Build" }));
+  click(t("projectRemoveResource", { name: "Build" }));
   const dialog = screen.getByRole("dialog");
   expect(within(dialog).getByText(t("projectRemoveResourceWarning"))).toBeTruthy();
   click(t("projectConfirmRemoveResource"));
@@ -181,7 +181,7 @@ test("local directories can switch between in_place and worktree, surface 422 er
   fireEvent.change(modeSelect, { target: { value: "worktree" } });
   await waitFor(() => expect(modeSelect.value).toBe("worktree"));
 
-  click(format(t("projectRemoveResource"), { name: "Checkout" }));
+  click(t("projectRemoveResource", { name: "Checkout" }));
   const dialog = screen.getByRole("dialog");
   expect(within(dialog).getByText(t("projectRemoveLocalDirectoryWarning"))).toBeTruthy();
   click(t("projectConfirmRemoveLocalDirectory"));

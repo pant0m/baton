@@ -5,12 +5,12 @@ import { Button, Callout, Checkbox, Dialog, DialogBody, DialogFooter, DialogForm
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useId, useState, type FormEvent, type ReactNode } from "react";
 import { NewChatDialog } from "../chats/new-chat-dialog";
-import { errorMessage } from "../error-message";
-import { format, t } from "../i18n";
-import { useWorkspace } from "../layout/workspace-guard";
+import { errorMessage } from "../shared/error-message";
+import { t } from "../i18n";
+import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
 import { RuntimeCLIBadge, RuntimeStatus } from "../runtimes/runtime-display";
-import { LoadFeedback } from "../settings/settings-controls";
+import { LoadFeedback } from "../shared/load-feedback";
 import { AgentExecutionFields, AgentIdentityFields, agentInput, useAgentFields } from "./agent-fields";
 import { useSaveScope, type SaveScope } from "./agent-save";
 import { AssignIssueDialog } from "./assign-issue-dialog";
@@ -140,14 +140,14 @@ export function CreateAgentWizard({ runtimes, draft, draftRuntimeId, onOpen, onC
       <Dialog title={t("agentCreated")} size="lg" busy={pending} onClose={onClose}>
         <WizardSteps step={step} />
         <div className="grid gap-4">
-          <p className="wrap-anywhere">{format(t("agentCreatedNamed"), { name: created.name })}</p>
+          <p className="wrap-anywhere">{t("agentCreatedNamed", { name: created.name })}</p>
           {pending && <p role="status" className="text-muted">{t("agentBindingSkills")}</p>}
           {bindingFailures.length > 0 && (
             <Callout tone="warning" role="alert">
               <p>{t("agentBindingsFailed")}</p>
               <ul className="mt-2 grid gap-1">
                 {bindingFailures.map(({ skillId, message }) => (
-                  <li key={skillId} className="wrap-anywhere">{format(t("agentBindingFailure"), { name: skillName(skillId), message })}</li>
+                  <li key={skillId} className="wrap-anywhere">{t("agentBindingFailure", { name: skillName(skillId), message })}</li>
                 ))}
               </ul>
               <Button className="mt-3" loading={pending} onClick={() => { void retryBindings(created.id); }}>

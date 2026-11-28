@@ -1,6 +1,6 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { expect, test } from "vitest";
-import { format, t } from "../i18n";
+import { t } from "../i18n";
 import { failure, mountSettings } from "../settings/settings-test-support";
 import { click, fill, workspace } from "../test-support";
 import { SkillDetailPage } from "./skill-detail-page";
@@ -84,11 +84,11 @@ test("edits skill content, adds, edits and deletes a supporting file, then confi
   click(t("save"));
   await screen.findByText(file.rel_path);
   await waitForImportClose();
-  click(format(t("skillFileEditNamed"), { name: file.rel_path }));
+  click(t("skillFileEditNamed", { name: file.rel_path }));
   fill(t("skillFileContent"), "Revised checklist");
   click(t("save"));
   await waitForImportClose();
-  click(format(t("skillFileDeleteNamed"), { name: file.rel_path }));
+  click(t("skillFileDeleteNamed", { name: file.rel_path }));
   click(t("skillConfirmFileDelete"));
   await screen.findByText(t("skillFilesEmpty"));
   await waitForImportClose();
@@ -199,13 +199,13 @@ test("scans the chosen online runtime and resolves a conflict for one candidate 
   openImport("skillImportRuntime");
   await screen.findByRole("combobox", { name: t("skillRuntimeSelect") });
   expect(screen.queryByRole("option", { name: /offline/u })).toBeNull();
-  expect(screen.getByRole("option", { name: format(t("skillRuntimeOption"), { name: "Desk", cli: "Claude Code" }) })).toBeTruthy();
+  expect(screen.getByRole("option", { name: t("skillRuntimeOption", { name: "Desk", cli: "Claude Code" }) })).toBeTruthy();
   fill(t("skillRuntimeSelect"), runtime.id);
   await screen.findByText("About alpha");
-  expect(screen.getAllByText(format(t("skillRuntimeSize"), { count: 3, bytes: 15 }))).toHaveLength(3);
+  expect(screen.getAllByText(t("skillRuntimeSize", { count: 3, bytes: 15 }))).toHaveLength(3);
   for (const name of ["alpha", "beta", "gamma"]) fireEvent.click(screen.getByRole("checkbox", { name: new RegExp(name, "u") }));
   click(t("skillImportSubmit"));
-  await screen.findByText(format(t("skillImportProcessed"), { count: 1 }));
+  await screen.findByText(t("skillImportProcessed", { count: 1 }));
   click(t("skillConflictOverwrite"));
   await waitForImportClose();
   expect(writes.map(write => write.body)).toEqual([
@@ -234,8 +234,8 @@ test("plain members can browse skill content and files with read-only controls",
   for (const label of ["skillCreate", "skillImport", "skillEdit", "skillDelete", "skillRefresh", "skillFileAdd"] as const) {
     expect(screen.queryByRole("button", { name: t(label) })).toBeNull();
   }
-  expect(screen.queryByRole("button", { name: format(t("skillFileEditNamed"), { name: file.rel_path }) })).toBeNull();
-  expect(screen.queryByRole("button", { name: format(t("skillFileDeleteNamed"), { name: file.rel_path }) })).toBeNull();
+  expect(screen.queryByRole("button", { name: t("skillFileEditNamed", { name: file.rel_path }) })).toBeNull();
+  expect(screen.queryByRole("button", { name: t("skillFileDeleteNamed", { name: file.rel_path }) })).toBeNull();
 });
 
 test("skill edit preserves a concurrent body update", async () => {

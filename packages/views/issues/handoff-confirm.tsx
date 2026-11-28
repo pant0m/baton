@@ -1,8 +1,7 @@
 import { ConfirmDialog } from "@baton/ui";
 import type { ReviewDeliveryInput } from "@baton/core";
 import { useState } from "react";
-import { format, t } from "../i18n";
-import { formatSquads } from "../i18n/zh-squads";
+import { t } from "../i18n";
 import { ReviewDeliveryFields } from "./review-delivery-fields";
 
 export function ReviewDeliveryConfirm({ issueId, explanation, pending = false, error, onClose, onConfirm }: {
@@ -33,8 +32,8 @@ export function HandoffConfirm({ member, status, handlerType = "member", reviewI
   onConfirm: (delivery?: ReviewDeliveryInput) => void;
 }) {
   const explanation = handlerType === "squad"
-    ? formatSquads("issueHandoffSquadMove", { squad: member, status })
-    : format(t("issueHandoffMove"), { member, status });
+    ? t("issueHandoffSquadMove", { squad: member, status })
+    : t("issueHandoffMove", { member, status });
   if (reviewIssueId) return <ReviewDeliveryConfirm issueId={reviewIssueId} explanation={explanation}
     onClose={onClose} onConfirm={onConfirm} />;
   return <ConfirmDialog title={t("issueConfirmMove")} cancelLabel={t("cancel")} pending={false}

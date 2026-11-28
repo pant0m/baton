@@ -1,7 +1,7 @@
 import { workKeys } from "@baton/core";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { expect, test } from "vitest";
-import { format, t } from "../i18n";
+import { t } from "../i18n";
 import { issue, mountIssues } from "../issues/issue-test-support";
 import { IssuePage } from "../issues/issue-page";
 import { sortLabels } from "../settings/settings-controls";
@@ -137,7 +137,7 @@ test.each(["next", "previous", "following link"])("unpin sends one DELETE and fo
   }
   const { writes } = mountPins(pins, { unpin: response });
   const section = within(await pinRegion());
-  const button = section.getByRole("button", { name: format(t("sidebarUnpin"), { title }) });
+  const button = section.getByRole("button", { name: t("sidebarUnpin", { title }) });
   button.focus();
   fireEvent.click(button);
   await waitFor(() => expect(button.getAttribute("aria-disabled")).toBe("true"));
@@ -147,7 +147,7 @@ test.each(["next", "previous", "following link"])("unpin sends one DELETE and fo
   finish(new Response(null, { status: 204 }));
   await waitFor(() => expect(screen.queryByRole("link", { name: pinName })).toBeNull());
   const target = fallback === "following link" ? screen.getByRole("link", { name: t("settings") }) :
-    section.getByRole("button", { name: format(t("sidebarUnpin"), { title: projectPin.title }) });
+    section.getByRole("button", { name: t("sidebarUnpin", { title: projectPin.title }) });
   expect(document.activeElement).toBe(target);
   expect(writes).toEqual([{ method: "DELETE", path: `/api/pins/issue/${task.id}`, body: undefined }]);
 });

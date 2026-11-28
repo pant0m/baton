@@ -9,21 +9,20 @@ import { useQuery } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
 import { NewChatDialog } from "../chats/new-chat-dialog";
 import { useQuickChat } from "../chats/quick-chat-context";
-import { errorMessage } from "../error-message";
-import { format, t } from "../i18n";
-import { tChats } from "../i18n/zh-chats";
-import { tCollab } from "../i18n/zh-collab";
-import { useWorkspace } from "../layout/workspace-guard";
+import { errorMessage } from "../shared/error-message";
+import { t } from "../i18n";
+import { useWorkspace } from "../platform/workspace-guard";
 import { AgentMCPPanel } from "../mcp/agent-mcp-panel";
 import { useApi } from "../platform/api-context";
 import { NavigationLink } from "../platform/navigation";
 import { RuntimeTimestamp, useRuntimes } from "../runtimes/runtime-display";
-import { LoadFeedback } from "../settings/settings-controls";
+import { LoadFeedback } from "../shared/load-feedback";
 import { AgentRuntime, canManageAgents, thinkingLabel } from "./agent-display";
 import { AgentForm } from "./agent-form";
 import { AgentRecentRuns } from "./agent-recent-runs";
 import { AgentSkillsPanel } from "./agent-skills-panel";
 import { AssignIssueDialog } from "./assign-issue-dialog";
+import { findById, findMember } from "../shared/actor-directory";
 
 export function AgentDetailPage({ id }: { id: string }) {
   const workspace = useWorkspace();
@@ -47,8 +46,8 @@ function AgentDetail({ agent, runtimes }: { agent: Agent; runtimes?: readonly Ru
   const workspace = useWorkspace();
   const api = useApi();
   const members = useQuery(membersQueryOptions(api, workspace.id));
-  const creator = members.data?.members.find(member => member.userId === agent.createdBy);
-  const runtime = runtimes?.find(item => item.id === agent.runtimeId);
+  const creator = findMember(members.data?.members, agent.createdBy);
+  const runtime = findById(runtimes, agent.runtimeId);
   const canManage = canManageAgents(workspace.role);
   const canUseActions = canManage && !agent.archivedAt;
   const quickChat = useQuickChat();
@@ -88,10 +87,10 @@ function AgentDetail({ agent, runtimes }: { agent: Agent; runtimes?: readonly Ru
         {canUseActions && <div className="flex flex-wrap gap-2">
           <Button onClick={() => setDialog("chat")}>{t("agentStartChat")}</Button>
           {quickChat && (
-            <Button variant="secondary" aria-label={format(tChats("quickChatWithNamedAgent"), { name: agent.name })}
+            <Button variant="secondary" aria-label={t("quickChatWithNamedAgent", { name: agent.name })}
               onClick={() => quickChat.openDrawer({ agentId: agent.id })}>
               <SpeechIcon />
-              {tChats("quickChatWithAgent")}
+              {t("quickChatWithAgent")}
             </Button>
           )}
           <Button variant="secondary" onClick={() => setDialog("assign")}>{t("agentAssignIssue")}</Button>
@@ -124,14 +123,14 @@ function AgentDetail({ agent, runtimes }: { agent: Agent; runtimes?: readonly Ru
                 {agent.customArgs.map((arg, index) => <li key={index}><code className="whitespace-pre-wrap">{arg}</code></li>)}
               </ol> : t("agentNone")}
             </Detail>
-            <Detail label={format(t("agentEnvCount"), { count: agent.envVarKeys.length })}>
+            <Detail label={t("agentEnvCount", { count: agent.envVarKeys.length })}>
               {agent.envVarKeys.length ? <ul className="flex flex-wrap gap-2">
                 {agent.envVarKeys.map(key => <li key={key}><Badge tone="neutral"><code>{key}</code></Badge></li>)}
               </ul> : t("agentNone")}
             </Detail>
           </dl>
           <dl className="grid gap-3 border-t border-divider pt-4">
-            <Detail label={tCollab("agentCreator")}>{creator?.name || agent.createdBy || t("agentNone")}</Detail>
+            <Detail label={t("agentCreator")}>{creator?.name || agent.createdBy || t("agentNone")}</Detail>
             <Detail label={t("agentCreatedAt")}><RuntimeTimestamp value={agent.createdAt} /></Detail>
             <Detail label={t("agentUpdatedAt")}><RuntimeTimestamp value={agent.updatedAt} /></Detail>
             {agent.archivedAt && <Detail label={t("agentArchivedAt")}><RuntimeTimestamp value={agent.archivedAt} /></Detail>}

@@ -1,11 +1,10 @@
 import { createApiClient, paths } from "@baton/core";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
-import { format, t } from "../i18n";
-import { tChats } from "../i18n/zh-chats";
+import { t } from "../i18n";
 import { AppShell } from "../layout/app-shell";
-import { AuthGuard } from "../layout/auth-guard";
-import { WorkspaceGuard } from "../layout/workspace-guard";
+import { AuthGuard } from "../platform/auth-guard";
+import { WorkspaceGuard } from "../platform/workspace-guard";
 import { failure } from "../settings/settings-test-support";
 import { activeAgent, me, setup, workspace } from "../test-support";
 
@@ -91,8 +90,8 @@ function mountShell(pathname: string, options: {
   };
 }
 
-const launcher = () => screen.queryByRole("button", { name: tChats("quickChatLauncher") });
-const drawer = () => screen.queryByRole("region", { name: tChats("quickChatTitle") });
+const launcher = () => screen.queryByRole("button", { name: t("quickChatLauncher") });
+const drawer = () => screen.queryByRole("region", { name: t("quickChatTitle") });
 
 test("the floating launcher, ⌘J and Ctrl+J toggle the drawer, Escape closes it, and /chats keeps them out of the way", async () => {
   const { fetch, unmount } = mountShell(paths.issues(workspace.slug));
@@ -106,7 +105,7 @@ test("the floating launcher, ⌘J and Ctrl+J toggle the drawer, Escape closes it
   const panel = drawer()!;
   expect(document.activeElement).toBe(panel);
   expect(launcher()).toBeNull();
-  expect(await within(panel).findByText(tChats("quickChatPickerHeading"))).toBeTruthy();
+  expect(await within(panel).findByText(t("quickChatPickerHeading"))).toBeTruthy();
   fireEvent.keyDown(panel, { key: "Escape" });
   expect(drawer()).toBeNull();
   expect(document.activeElement).toBe(launcher());
@@ -119,7 +118,7 @@ test("the floating launcher, ⌘J and Ctrl+J toggle the drawer, Escape closes it
   fireEvent.keyDown(window, { key: "J", ctrlKey: true });
   expect(drawer()).toBeNull();
   fireEvent.keyDown(window, { key: "j", ctrlKey: true });
-  fireEvent.click(within(drawer()!).getByRole("button", { name: tChats("quickChatClose") }));
+  fireEvent.click(within(drawer()!).getByRole("button", { name: t("quickChatClose") }));
   expect(drawer()).toBeNull();
   unmount();
 
@@ -156,23 +155,23 @@ test("starting a chat inside the drawer streams the reply in place without leavi
   await screen.findByText("content");
   fireEvent.keyDown(window, { key: "j", metaKey: true });
   const panel = drawer()!;
-  const start = await within(panel).findByRole("button", { name: format(tChats("chatLaunchpadStartWith"), { name: "Coder Bot" }) });
+  const start = await within(panel).findByRole("button", { name: t("chatLaunchpadStartWith", { name: "Coder Bot" }) });
   const card = start.closest("li")!;
   expect(within(card).getByText("claude")).toBeTruthy();
-  expect(await within(card).findByText(format(tChats("chatExecutorBadge"), { machine: "Mac mini", owner: "Bob" }))).toBeTruthy();
+  expect(await within(card).findByText(t("chatExecutorBadge", { machine: "Mac mini", owner: "Bob" }))).toBeTruthy();
 
-  fireEvent.change(within(panel).getByLabelText(tChats("chatCreateTitleLabel")), { target: { value: "Ship it" } });
+  fireEvent.change(within(panel).getByLabelText(t("chatCreateTitleLabel")), { target: { value: "Ship it" } });
   fireEvent.click(start);
   expect(await within(panel).findByRole("heading", { name: "Ship it" })).toBeTruthy();
   expect(writes).toEqual([{ path: "/api/chats", method: "POST", body: { agent_id: coder.id, title: "Ship it" } }]);
-  expect(within(panel).getByText(format(tChats("chatExecutorBadge"), { machine: "Mac mini", owner: "Bob" }))).toBeTruthy();
+  expect(within(panel).getByText(t("chatExecutorBadge", { machine: "Mac mini", owner: "Bob" }))).toBeTruthy();
 
-  const composer = within(panel).getByLabelText(tChats("chatComposerLabel"));
+  const composer = within(panel).getByLabelText(t("chatComposerLabel"));
   fireEvent.change(composer, { target: { value: "Draft the changelog" } });
-  fireEvent.click(within(panel).getByRole("button", { name: tChats("chatSend") }));
+  fireEvent.click(within(panel).getByRole("button", { name: t("chatSend") }));
   expect(await within(panel).findByText("Streaming in the drawer")).toBeTruthy();
   expect(within(panel).getByText("Draft the changelog")).toBeTruthy();
-  expect(within(panel).getByRole("button", { name: tChats("chatStop") })).toBeTruthy();
+  expect(within(panel).getByRole("button", { name: t("chatStop") })).toBeTruthy();
 
   detail = {
     ...detail,
@@ -184,7 +183,7 @@ test("starting a chat inside the drawer streams the reply in place without leavi
   };
   await act(async () => { await client.invalidateQueries(); });
   expect(await within(panel).findByText("Changelog drafted")).toBeTruthy();
-  expect(within(panel).queryByRole("button", { name: tChats("chatStop") })).toBeNull();
+  expect(within(panel).queryByRole("button", { name: t("chatStop") })).toBeNull();
   expect(navigation.push).not.toHaveBeenCalled();
 });
 
@@ -201,7 +200,7 @@ test("the drawer switches between recent chats and hands off to the full chat pa
   await screen.findByText("content");
   fireEvent.click(launcher()!);
   const panel = drawer()!;
-  const switcher = await within(panel).findByRole("combobox", { name: tChats("quickChatSwitchLabel") });
+  const switcher = await within(panel).findByRole("combobox", { name: t("quickChatSwitchLabel") });
   await within(switcher).findByRole("option", { name: "Weekly sync" });
   fireEvent.change(switcher, { target: { value: "chat-1" } });
   expect(await within(panel).findByText("First transcript")).toBeTruthy();
@@ -209,10 +208,10 @@ test("the drawer switches between recent chats and hands off to the full chat pa
   expect(await within(panel).findByText("Second transcript")).toBeTruthy();
   expect(within(panel).queryByText("First transcript")).toBeNull();
 
-  fireEvent.click(within(panel).getByRole("button", { name: tChats("quickChatNew") }));
-  expect(await within(panel).findByText(tChats("quickChatPickerHeading"))).toBeTruthy();
+  fireEvent.click(within(panel).getByRole("button", { name: t("quickChatNew") }));
+  expect(await within(panel).findByText(t("quickChatPickerHeading"))).toBeTruthy();
   fireEvent.change(switcher, { target: { value: "chat-2" } });
-  const full = await within(panel).findByRole("link", { name: tChats("quickChatOpenFull") });
+  const full = await within(panel).findByRole("link", { name: t("quickChatOpenFull") });
   expect(full.getAttribute("href")).toBe(paths.chat(workspace.slug, "chat-2"));
   fireEvent.click(full);
   expect(navigation.push).toHaveBeenCalledWith(paths.chat(workspace.slug, "chat-2"));

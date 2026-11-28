@@ -11,13 +11,13 @@ import { Button, Callout, ConfirmDialog } from "@baton/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { useWorkspaceAgents } from "../agents/actor-options";
-import { errorMessage } from "../error-message";
-import { format, t } from "../i18n";
-import { useAuth } from "../layout/auth-guard";
-import { useWorkspace } from "../layout/workspace-guard";
+import { errorMessage } from "../shared/error-message";
+import { t } from "../i18n";
+import { useAuth } from "../platform/auth-guard";
+import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
 import { NavigationLink, useNavigation } from "../platform/navigation";
-import { LoadFeedback } from "../settings/settings-controls";
+import { LoadFeedback } from "../shared/load-feedback";
 import { DescriptionEditor } from "./description-editor";
 import { actorLabel } from "./issue-display";
 import { IssueSidebar } from "./issue-sidebar";
@@ -115,7 +115,7 @@ function IssueDetailView({ issue, routeRef, apiBase, onDeleting, onDeleted }: {
 
   return <div className="@container mx-auto grid max-w-6xl gap-6">
     <header className="flex flex-wrap items-center justify-between gap-x-5 gap-y-2">
-      <div className="flex min-w-0 flex-wrap items-center gap-2 text-[13px]">
+      <div className="flex min-w-0 flex-wrap items-center gap-2 text-control">
         <NavigationLink variant="title" href={paths.issues(slug)} className="text-muted! hover:text-ink!">{t("issues")}</NavigationLink>
         <span aria-hidden="true" className="text-border-strong">/</span>
         <span className="rounded-control bg-surface px-2 py-0.5 font-mono text-caption font-medium tabular-nums text-muted ring-1 ring-inset ring-divider">{issue.identifier}</span>
@@ -126,7 +126,7 @@ function IssueDetailView({ issue, routeRef, apiBase, onDeleting, onDeleted }: {
       <div className="grid min-w-0 content-start gap-6 rounded-panel border border-divider/80 bg-surface p-5 shadow-(--shadow-card) sm:p-6">
         <div className="grid gap-1">
           <IssueTitle issue={issue} save={save} discard={discard} />
-          <p className="text-caption text-muted wrap-anywhere">{format(t("issueCreatedBy"), {
+          <p className="text-caption text-muted wrap-anywhere">{t("issueCreatedBy", {
             name: actorLabel(issue.creator, members.data?.members, references.membersTruncated, agents),
           })}</p>
         </div>

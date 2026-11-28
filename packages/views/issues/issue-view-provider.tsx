@@ -1,7 +1,7 @@
 "use client";
 
 import { createIssueViewStore, type StorageAdapter } from "@baton/core";
-import { useAuth } from "../layout/auth-guard";
+import { useAuth } from "../platform/auth-guard";
 import { createContext, useContext, useState, useSyncExternalStore, type ReactNode } from "react";
 
 type Store = ReturnType<typeof createIssueViewStore>;

@@ -8,13 +8,13 @@ import { BadgeRibbonIcon, Button, Callout, ConfirmDialog, Dialog, EmptyState, Fi
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { canManageAgents } from "../agents/agent-display";
-import { errorMessage } from "../error-message";
-import { format, t } from "../i18n";
-import { useWorkspace } from "../layout/workspace-guard";
+import { errorMessage } from "../shared/error-message";
+import { t } from "../i18n";
+import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
 import { NavigationLink, useNavigation } from "../platform/navigation";
 import { RuntimeTimestamp } from "../runtimes/runtime-display";
-import { LoadFeedback } from "../settings/settings-controls";
+import { LoadFeedback } from "../shared/load-feedback";
 import { SkillForm } from "./skill-form";
 import { SkillSource } from "./skills-page";
 
@@ -96,16 +96,16 @@ function SkillDetailView({ skill }: { skill: SkillDetail }) {
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <details className="min-w-0">
                   <summary className="cursor-pointer wrap-anywhere"><code>{file.relPath}</code>
-                    <span className="ml-2 text-caption text-muted">{format(t("skillBytes"), { count: file.sizeBytes })}</span>
+                    <span className="ml-2 text-caption text-muted">{t("skillBytes", { count: file.sizeBytes })}</span>
                   </summary>
                   <pre className="mt-2 rounded-control border border-divider bg-canvas p-3.5 font-mono text-caption whitespace-pre-wrap wrap-anywhere">
                     {file.content}
                   </pre>
                 </details>
                 {canManage && <div className="flex flex-wrap gap-1">
-                  <Button variant="secondary" size="sm" aria-label={format(t("skillFileEditNamed"), { name: file.relPath })}
+                  <Button variant="secondary" size="sm" aria-label={t("skillFileEditNamed", { name: file.relPath })}
                     onClick={() => setAction({ kind: "editFile", file })}>{t("skillFileEdit")}</Button>
-                  <Button variant="ghost" size="sm" className="text-danger-ink! hover:bg-danger-surface!" aria-label={format(t("skillFileDeleteNamed"), { name: file.relPath })}
+                  <Button variant="ghost" size="sm" className="text-danger-ink! hover:bg-danger-surface!" aria-label={t("skillFileDeleteNamed", { name: file.relPath })}
                     onClick={() => setAction({ kind: "deleteFile", file })}>{t("skillFileDelete")}</Button>
                 </div>}
               </div>
@@ -131,7 +131,7 @@ function SkillDetailView({ skill }: { skill: SkillDetail }) {
           }}>
           <p className="text-muted">{action.kind === "delete" ? t("skillDeleteWarning") :
             action.kind === "refresh" ? t("skillRefreshWarning") :
-              format(t("skillFileDeleteWarning"), { name: action.file.relPath })}</p>
+              t("skillFileDeleteWarning", { name: action.file.relPath })}</p>
         </ConfirmDialog>}
     </>
   );

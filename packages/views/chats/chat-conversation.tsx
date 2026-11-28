@@ -16,27 +16,27 @@ import { ArrowDownIcon, Avatar, Badge, Button, Callout, CopyButton, StatusDot } 
 import { useQuery } from "@tanstack/react-query";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { agentName, useWorkspaceAgents } from "../agents/actor-options";
-import { format } from "../i18n";
-import { tChats } from "../i18n/zh-chats";
+import { t } from "../i18n";
 import { IssueTime } from "../issues/issue-display";
-import { Markdown } from "../issues/markdown";
-import { useAuth } from "../layout/auth-guard";
-import { useWorkspace } from "../layout/workspace-guard";
+import { Markdown } from "../shared/markdown";
+import { useAuth } from "../platform/auth-guard";
+import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
 import { useRuntimes } from "../runtimes/runtime-display";
 import { ChatComposer, chatErrorMessage, describeChatExecutor, type ChatExecutorContext } from "./chat-composer";
 import { useChatDraftScopeStore } from "./chat-draft-store";
 import { ChatStreamTurn } from "./chat-stream-turn";
 import { ChatIssueAction, ChatIssueAttachment } from "./chat-issue-action";
+import { findById } from "../shared/actor-directory";
 
 const CHAT_MESSAGES_PAGE_LIMIT = 100;
 const MAX_AUTO_ACK_ATTEMPTS = 2;
 // How close to the bottom (px) still counts as following the conversation.
 const STICK_TO_BOTTOM_THRESHOLD = 80;
 const OPENING_SUGGESTIONS = [
-  tChats("chatSuggestionOverview"),
-  tChats("chatSuggestionReview"),
-  tChats("chatSuggestionPlan"),
+  t("chatSuggestionOverview"),
+  t("chatSuggestionReview"),
+  t("chatSuggestionPlan"),
 ];
 
 function isTransientAckError(error: unknown): boolean {
@@ -85,10 +85,10 @@ export function ChatMessageCard({
       <div className="flex flex-wrap items-center justify-between gap-2 text-caption text-muted">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           {!isUser && <Avatar name={agentLabel} kind="agent" size="xs" />}
-          <span className="font-medium text-ink">{isUser ? tChats("chatRoleUser") : agentLabel}</span>
-          {message.status === "cancelled" && <Badge tone="warning">{tChats("chatMessageCancelled")}</Badge>}
-          {message.status === "failed" && <Badge tone="danger">{tChats("chatMessageFailed")}</Badge>}
-          {isUser && message.steeredRunId && <Badge tone="info">{tChats("chatMessageSteered")}</Badge>}
+          <span className="font-medium text-ink">{isUser ? t("chatRoleUser") : agentLabel}</span>
+          {message.status === "cancelled" && <Badge tone="warning">{t("chatMessageCancelled")}</Badge>}
+          {message.status === "failed" && <Badge tone="danger">{t("chatMessageFailed")}</Badge>}
+          {isUser && message.steeredRunId && <Badge tone="info">{t("chatMessageSteered")}</Badge>}
         </div>
         <div className="flex items-center gap-1.5">
           <IssueTime value={message.createdAt} />
@@ -97,9 +97,9 @@ export function ChatMessageCard({
             size="md"
             className="min-h-7 gap-1 px-2 py-0.5 text-caption opacity-70 transition-opacity group-hover:opacity-100 focus-visible:opacity-100"
             value={message.body}
-            copyLabel={tChats("chatCopyMessage")}
-            copiedLabel={tChats("chatCopied")}
-            failedLabel={tChats("chatCopyFailed")}
+            copyLabel={t("chatCopyMessage")}
+            copiedLabel={t("chatCopied")}
+            failedLabel={t("chatCopyFailed")}
           />
         </div>
       </div>
@@ -178,8 +178,8 @@ export function useChatConversation(id: string, { enabled = true }: { enabled?: 
 
   const agents = agentsQuery.data?.agents;
   const runtimes = runtimesQuery.data?.runtimes;
-  const agent = agents?.find(item => item.id === chat?.agentId);
-  const runtime = agent?.runtimeId ? runtimes?.find(item => item.id === agent.runtimeId) : undefined;
+  const agent = findById(agents, chat?.agentId);
+  const runtime = agent?.runtimeId ? findById(runtimes, agent.runtimeId) : undefined;
   const agentLabel = chat ? agentName(chat.agentId, agents) : "";
   const executorContext: ChatExecutorContext = {
     agentsPending: agentsQuery.isPending,
@@ -262,7 +262,7 @@ export function useChatConversation(id: string, { enabled = true }: { enabled?: 
   const recoverAndAck = useCallback((chatId: string, runId: string, body: string) => {
     const result = draftStore.getState().applyRecoveredDraftOnce(runId, body);
     if (!result.persisted) {
-      setPersistenceError(tChats("chatDraftPersistFailed"));
+      setPersistenceError(t("chatDraftPersistFailed"));
       return;
     }
     setPersistenceError(null);
@@ -389,13 +389,13 @@ export function ChatConversationAlerts({ conversation }: { conversation: ChatCon
       {ackError && (
         <Callout tone="warning" role="alert">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <span>{format(tChats("chatDraftAckFailed"), { error: ackError.message })}</span>
+            <span>{t("chatDraftAckFailed", { error: ackError.message })}</span>
             <Button
               variant="ghost"
               loading={ackRecovery.isPending}
               onClick={() => triggerAck(id, ackError.runId, true)}
             >
-              {tChats("chatDraftAckRetry")}
+              {t("chatDraftAckRetry")}
             </Button>
           </div>
         </Callout>
@@ -483,7 +483,7 @@ export function ChatConversationPane({ conversation, compact = false }: {
             className={compact
               ? "grid w-full min-w-0 gap-3 px-3 py-4"
               : "mx-auto grid w-full max-w-3xl min-w-0 gap-3.5 px-4 py-5 md:px-6"}
-            aria-label={tChats("chatMessagesLabel")}
+            aria-label={t("chatMessagesLabel")}
           >
             {canLoadEarlier && (
               <div className="justify-self-center">
@@ -492,7 +492,7 @@ export function ChatConversationPane({ conversation, compact = false }: {
                   loading={activeEarlier.loading}
                   onClick={() => void loadEarlier()}
                 >
-                  {tChats("chatLoadEarlier")}
+                  {t("chatLoadEarlier")}
                 </Button>
               </div>
             )}
@@ -507,7 +507,7 @@ export function ChatConversationPane({ conversation, compact = false }: {
                   badge={dotTone ? <StatusDot tone={dotTone} /> : undefined} />
                 <div className="grid max-w-md gap-1">
                   <p className="font-semibold text-ink">{agentLabel}</p>
-                  <p className="text-caption text-muted">{tChats("chatMessagesEmpty")}</p>
+                  <p className="text-caption text-muted">{t("chatMessagesEmpty")}</p>
                 </div>
               </div>
             )}
@@ -545,9 +545,9 @@ export function ChatConversationPane({ conversation, compact = false }: {
                 <div className="grid gap-3 text-caption">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="font-medium">
-                      {format(tChats("chatQueuedCount"), { count: queuedRuns.length })}
+                      {t("chatQueuedCount", { count: queuedRuns.length })}
                     </span>
-                    <span className="text-muted">{tChats("chatQueuedHint")}</span>
+                    <span className="text-muted">{t("chatQueuedHint")}</span>
                   </div>
                   <ol className="grid gap-2">
                     {queuedRuns.map((queuedRun, index) => {
@@ -561,7 +561,7 @@ export function ChatConversationPane({ conversation, compact = false }: {
                         >
                           <div className="grid min-w-0 gap-0.5">
                             <span className="font-medium text-ink">
-                              {format(tChats("chatQueuedItemLabel"), { index: index + 1 })}
+                              {t("chatQueuedItemLabel", { index: index + 1 })}
                             </span>
                             {linkedMessage && (
                               <span className="truncate text-muted">{linkedMessage.body}</span>
@@ -575,7 +575,7 @@ export function ChatConversationPane({ conversation, compact = false }: {
                               disabled={stopRun.isPending}
                               onClick={() => void stop(queuedRun.id)}
                             >
-                              {tChats("chatStop")}
+                              {t("chatStop")}
                             </Button>
                           </div>
                         </li>
@@ -599,7 +599,7 @@ export function ChatConversationPane({ conversation, compact = false }: {
               onClick={jumpToBottom}
             >
               <ArrowDownIcon />
-              <span>{tChats("chatJumpToBottom")}</span>
+              <span>{t("chatJumpToBottom")}</span>
             </Button>
           </div>
         )}
@@ -615,7 +615,7 @@ export function ChatConversationPane({ conversation, compact = false }: {
           executorBlocked={!executor.canProceed}
           executorBlockedTone={executor.status === "error" ? "warning" : "info"}
           executorBlockedMessage={executor.gateHint}
-          executorNotice={executor.status === "unbound" ? tChats("chatComposerUnboundHint") : undefined}
+          executorNotice={executor.status === "unbound" ? t("chatComposerUnboundHint") : undefined}
           suggestions={transcriptEmpty ? OPENING_SUGGESTIONS : undefined}
           activeRun={activeRun}
           sending={sendMessage.isPending}

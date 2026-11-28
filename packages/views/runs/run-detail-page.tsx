@@ -1,19 +1,22 @@
 "use client";
 
 import { paths, runEventsQueryOptions, runQueryOptions, runUsageQueryOptions, type RunUsageEntry } from "@baton/core";
-import { Avatar, Callout, CopyButton } from "@baton/ui";
+import {
+  Avatar, Callout, CopyButton, DataTable, TableBody, TableCell, TableHead, TableHeaderCell, TableRow,
+} from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
 import { agentName, useWorkspaceAgents } from "../agents/actor-options";
-import { format, t, tCollab } from "../i18n";
-import { useWorkspace } from "../layout/workspace-guard";
+import { formatCount, t } from "../i18n";
+import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
 import { NavigationLink } from "../platform/navigation";
 import { RuntimeCLIBadge, RuntimeStatus, RuntimeTimestamp, useRuntimes } from "../runtimes/runtime-display";
-import { LoadFeedback } from "../settings/settings-controls";
-import { formatRunCost, formatUsageCount, RunDuration, runFailureKind, runFailureMessage, RunStatusBadge, RunStopButton, runTriggerLabel, RunWaitReasonText } from "./run-display";
+import { LoadFeedback } from "../shared/load-feedback";
+import { formatRunCost, RunDuration, runFailureKind, runFailureMessage, RunStatusBadge, RunStopButton, runTriggerLabel, RunWaitReasonText } from "./run-display";
 import { RunContextReceipt } from "./run-context-receipt";
 import { RunEventStream } from "./run-event-stream";
 import { RunInputs } from "./run-inputs";
+import { findById } from "../shared/actor-directory";
 
 const usageColumns = [
   ["runUsageInput", "inputTokens"], ["runUsageOutput", "outputTokens"], ["runUsageCacheRead", "cacheReadTokens"],
@@ -21,27 +24,23 @@ const usageColumns = [
 ] as const;
 function UsageTable({ usage }: { usage: readonly RunUsageEntry[] }) {
   if (!usage.length) return <p className="text-muted">{t("runUsageEmpty")}</p>;
-  return <div className="overflow-x-auto rounded-panel border border-divider bg-surface shadow-(--shadow-card)">
-    <table className="w-full text-caption">
-      <thead className="bg-surface-subtle/60 text-muted">
-        <tr>
-          <th scope="col" className="px-3 py-2 text-left">{t("runUsageModel")}</th>
-          {usageColumns.map(([label]) => <th scope="col" key={label} className="whitespace-nowrap px-3 py-2 text-right">{t(label)}</th>)}
-          <th scope="col" className="px-3 py-2 text-right">{t("runUsageCost")}</th>
-        </tr>
-      </thead>
-      <tbody className="divide-y divide-divider">
-        {usage.map(row => <tr key={JSON.stringify([row.provider, row.model])}>
-          <th scope="row" className="px-3 py-2 text-left font-medium wrap-anywhere">
-            <span className="block">{row.model}</span>
-            <span className="block font-normal text-muted">{row.provider}</span>
-          </th>
-          {usageColumns.map(([, field]) => <td key={field} className="px-3 py-2 text-right tabular-nums">{formatUsageCount(row[field])}</td>)}
-          <td className="px-3 py-2 text-right tabular-nums">{formatRunCost(row.costUsd)}</td>
-        </tr>)}
-      </tbody>
-    </table>
-  </div>;
+  return <DataTable density="compact">
+    <TableHead>
+      <TableHeaderCell>{t("runUsageModel")}</TableHeaderCell>
+      {usageColumns.map(([label]) => <TableHeaderCell key={label} align="end">{t(label)}</TableHeaderCell>)}
+      <TableHeaderCell align="end">{t("runUsageCost")}</TableHeaderCell>
+    </TableHead>
+    <TableBody>
+      {usage.map(row => <TableRow key={JSON.stringify([row.provider, row.model])}>
+        <TableHeaderCell scope="row" className="wrap-anywhere">
+          <span className="block">{row.model}</span>
+          <span className="block font-normal text-muted">{row.provider}</span>
+        </TableHeaderCell>
+        {usageColumns.map(([, field]) => <TableCell key={field} numeric>{formatCount(row[field])}</TableCell>)}
+        <TableCell numeric>{formatRunCost(row.costUsd)}</TableCell>
+      </TableRow>)}
+    </TableBody>
+  </DataTable>;
 }
 
 function UsageTotals({ usage }: { usage: readonly RunUsageEntry[] }) {
@@ -59,12 +58,12 @@ function UsageTotals({ usage }: { usage: readonly RunUsageEntry[] }) {
   return <>
     <div className="grid gap-1">
       <dt className="text-caption text-muted">{t("runUsageTotal")}</dt>
-      <dd className="text-heading font-semibold">{usage.length ? formatUsageCount(tokens) : t("runUnknown")}</dd>
+      <dd className="text-heading font-semibold">{usage.length ? formatCount(tokens) : t("runUnknown")}</dd>
     </div>
     <div className="grid gap-1">
       <dt className="text-caption text-muted">{t("runUsageReportedCost")}</dt>
       <dd className="text-heading font-semibold">{reportedCosts > 0 && reportedCosts < usage.length
-        ? format(t("runUsagePartialCost"), { cost: reportedCost })
+        ? t("runUsagePartialCost", { cost: reportedCost })
         : reportedCost}</dd>
     </div>
   </>;
@@ -79,8 +78,8 @@ export function RunDetailPage({ slug, id }: { slug: string; id: string }) {
   const agents = useWorkspaceAgents();
   const runtimes = useRuntimes();
   const run = detail.data;
-  const runtime = runtimes.data?.runtimes.find(item => item.id === run?.runtimeId);
-  const agent = agents.data?.agents.find(item => item.id === run?.agentId);
+  const runtime = findById(runtimes.data?.runtimes, run?.runtimeId);
+  const agent = findById(agents.data?.agents, run?.agentId);
   const timestamps = run ? [
     ["runCreatedAt", run.createdAt], ["runClaimedAt", run.claimedAt], ["runStartedAt", run.startedAt],
     ["runFinishedAt", run.finishedAt], ["runHeartbeatAt", run.lastHeartbeatAt],
@@ -129,30 +128,30 @@ export function RunDetailPage({ slug, id }: { slug: string; id: string }) {
               <dt className="text-muted">{t("runTrigger")}</dt>
               <dd className="flex flex-wrap gap-2">
                 <span>{runTriggerLabel(run.triggerKind)}</span>
-                <span>{format(t("runAttempt"), { number: run.attempt })}</span>
+                <span>{t("runAttempt", { number: run.attempt })}</span>
                 {run.retryOfRunId && <NavigationLink variant="title" href={paths.run(slug, run.retryOfRunId)}>{t("runRetryOf")}</NavigationLink>}
               </dd>
             </div>
             {run.branchName && (
               <div className="grid gap-1">
-                <dt className="text-muted">{tCollab("runBranch")}</dt>
+                <dt className="text-muted">{t("runBranch")}</dt>
                 <dd className="flex flex-wrap items-center gap-2">
                   <code className="rounded-control border border-divider bg-canvas px-1.5 py-0.5 font-mono text-caption wrap-anywhere">{run.branchName}</code>
                   <CopyButton variant="secondary" size="sm" className="gap-1" value={run.branchName} resetMs={1500}
-                    copyLabel={tCollab("runCopyBranch")} copiedLabel={tCollab("runCopied")} failedLabel={tCollab("runCopyFailed")} />
+                    copyLabel={t("runCopyBranch")} copiedLabel={t("runCopied")} failedLabel={t("runCopyFailed")} />
                 </dd>
               </div>
             )}
             {run.leftoverRef && (
               <div className="grid gap-1">
-                <dt className="text-muted">{tCollab("runLeftoverRef")}</dt>
+                <dt className="text-muted">{t("runLeftoverRef")}</dt>
                 <dd className="grid gap-1">
                   <div className="flex flex-wrap items-center gap-2">
                     <code className="rounded-control border border-divider bg-canvas px-1.5 py-0.5 font-mono text-caption wrap-anywhere">{run.leftoverRef}</code>
                     <CopyButton variant="secondary" size="sm" className="gap-1" value={run.leftoverRef} resetMs={1500}
-                      copyLabel={tCollab("runCopyLeftoverRef")} copiedLabel={tCollab("runCopied")} failedLabel={tCollab("runCopyFailed")} />
+                      copyLabel={t("runCopyLeftoverRef")} copiedLabel={t("runCopied")} failedLabel={t("runCopyFailed")} />
                   </div>
-                  <p className="text-caption text-muted">{tCollab("runLeftoverRefHint")}</p>
+                  <p className="text-caption text-muted">{t("runLeftoverRefHint")}</p>
                 </dd>
               </div>
             )}

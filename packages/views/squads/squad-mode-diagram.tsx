@@ -1,5 +1,5 @@
 import type { Squad } from "@baton/core";
-import { tSquads } from "../i18n/zh-squads";
+import { t } from "../i18n";
 
 /** Original Baton topology illustration distinguishing hub-and-spoke dispatch from peer handoff. */
 export function SquadModeDiagram({ mode, compact = false }: {
@@ -7,8 +7,8 @@ export function SquadModeDiagram({ mode, compact = false }: {
   compact?: boolean;
 }) {
   if (mode !== "leader_dispatch" && mode !== "direct_handoff") return null;
-  const leaderLabel = tSquads("squadDiagramLeaderNode");
-  const memberLabel = tSquads("squadDiagramMemberNode");
+  const leaderLabel = t("squadDiagramLeaderNode");
+  const memberLabel = t("squadDiagramMemberNode");
 
   if (mode === "leader_dispatch") {
     return (
@@ -47,8 +47,8 @@ export function SquadModeDiagram({ mode, compact = false }: {
         ))}
       </svg>
       {!compact && (
-        <span className="rounded-full bg-surface px-2.5 py-0.5 text-[11px] font-medium text-muted ring-1 ring-divider">
-          {tSquads("squadDiagramCapPill")}
+        <span className="rounded-full bg-surface px-2.5 py-0.5 text-dense font-medium text-muted ring-1 ring-divider">
+          {t("squadDiagramCapPill")}
         </span>
       )}
     </div>

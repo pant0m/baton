@@ -2,7 +2,7 @@ import { commentsQueryOptions, type ReviewDeliveryInput } from "@baton/core";
 import { Field, Select, Textarea } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
 import { t } from "../i18n";
-import { useWorkspace } from "../layout/workspace-guard";
+import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
 
 export function ReviewDeliveryFields({ issueId, value, onChange }: {

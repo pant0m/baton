@@ -1,7 +1,8 @@
 import { ApiError } from "@baton/core";
-import { format, t } from "./i18n";
+import { t, type MessageKey } from "../i18n";
 
-const messages = new Map<string, Parameters<typeof t>[0]>([
+// Codes every feature shares. Feature-specific codes go through `describeError` instead of growing this map.
+const messages = new Map<string, MessageKey>([
   ["validation", "errorValidation"],
   ["validation_error", "errorValidation"],
   ["signup_not_allowed", "errorSignup"],
@@ -58,10 +59,29 @@ export function errorMessage(error: unknown): string {
   if (error.field === "reviewer_id") return t("reviewReviewerError");
   if (error.field === "reviews") {
     const issues = /issue numbers ([\d, ]+)$/u.exec(error.message)?.[1];
-    if (issues) return format(t("reviewMigrationError"), { issues });
+    if (issues) return t("reviewMigrationError", { issues });
   }
   if (error.code === "rate_limited" && error.retryAfter !== undefined) {
-    return format(t("errorRetryAfter"), { seconds: error.retryAfter });
+    return t("errorRetryAfter", { seconds: error.retryAfter });
   }
   return t(messages.get(error.code) ?? "errorGeneric");
+}
+
+/** Feature-specific messages for API error codes, checked before the shared ones. */
+export type ErrorCodeMessages = Readonly<Record<string, MessageKey>>;
+
+/** Describes `cause` with `codes` first and falls back to `errorMessage`. */
+export function describeError(cause: unknown, codes: ErrorCodeMessages = {}): string {
+  const key = cause instanceof ApiError && Object.hasOwn(codes, cause.code) ? codes[cause.code] : undefined;
+  return key ? t(key) : errorMessage(cause);
+}
+
+/** A `describeError` bound to one feature's code map, for passing around as an error formatter. */
+export function errorDescriber(codes: ErrorCodeMessages): (cause: unknown) => string {
+  return (cause) => describeError(cause, codes);
+}
+
+/** The request field a validation error points at, so forms can attach the message to that input. */
+export function validationField(cause: unknown): string | undefined {
+  return cause instanceof ApiError && cause.code === "validation" ? cause.field : undefined;
 }

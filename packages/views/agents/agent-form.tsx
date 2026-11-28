@@ -2,9 +2,9 @@ import { cacheSavedAgent, cliKindLabel, type Agent, type Runtime } from "@baton/
 import { Button, Callout, Dialog, DialogBody, DialogFooter, DialogForm, Field, Select } from "@baton/ui";
 import { useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
-import { errorMessage } from "../error-message";
-import { format, t } from "../i18n";
-import { useWorkspace } from "../layout/workspace-guard";
+import { errorMessage } from "../shared/error-message";
+import { t } from "../i18n";
+import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
 import { runtimeStatusLabel } from "../runtimes/runtime-display";
 import { AgentExecutionFields, AgentIdentityFields, agentInput, useAgentFields } from "./agent-fields";
@@ -74,7 +74,7 @@ export function AgentForm({ agent, runtimes, onClose }: {
                   <option value={values.runtimeId}>{t("agentRuntimeUnavailable")}</option>
                 )}
                 {runtimes.map(runtime => <option key={runtime.id} value={runtime.id}>
-                  {format(t("agentRuntimeOptionCli"), {
+                  {t("agentRuntimeOptionCli", {
                     name: runtime.machineName, cli: cliKindLabel(runtime.cliKind), version: runtime.cliVersion,
                     status: runtimeStatusLabel(runtime.online),
                   })}

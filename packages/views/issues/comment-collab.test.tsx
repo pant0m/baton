@@ -2,9 +2,8 @@ import { ApiError, AttachmentSchema } from "@baton/core";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
 import { t } from "../i18n";
-import { tCollab } from "../i18n/zh-collab";
-import { AuthGuard } from "../layout/auth-guard";
-import { WorkspaceGuard } from "../layout/workspace-guard";
+import { AuthGuard } from "../platform/auth-guard";
+import { WorkspaceGuard } from "../platform/workspace-guard";
 import { failure, mountSettings } from "../settings/settings-test-support";
 import { activeAgent, archivedAgent, click, fill, me, setup, workspace } from "../test-support";
 import { NewComment } from "./comment-thread";
@@ -38,12 +37,12 @@ test.each([
     return failure("unexpected", 500);
   });
   const textarea = await screen.findByRole("textbox", { name: t("issueCommentBody") });
-  expect(screen.getByText(tCollab("commentNoteHint"))).toBeTruthy();
+  expect(screen.getByText(t("commentNoteHint"))).toBeTruthy();
   const typed = `Ask @${query}`;
   fireEvent.change(textarea, { target: { value: `${typed}about this`, selectionStart: typed.length, selectionEnd: typed.length } });
-  const list = await screen.findByRole("listbox", { name: tCollab("mentionActors") });
+  const list = await screen.findByRole("listbox", { name: t("mentionActors") });
   const option = within(list).getByRole("option");
-  expect(within(option).getByText(tCollab(label))).toBeTruthy();
+  expect(within(option).getByText(t(label))).toBeTruthy();
   fireEvent.keyDown(textarea, { key: "Enter" });
   const inserted = `Ask [@${name}](mention://${type}/${id}) `;
   expect(textarea).toHaveProperty("value", inserted + "about this");
@@ -62,7 +61,7 @@ test("the picker filters archived actors and squads without an active leader", a
   });
   const textarea = await screen.findByRole("textbox", { name: t("issueCommentBody") });
   fireEvent.change(textarea, { target: { value: "@", selectionStart: 1, selectionEnd: 1 } });
-  const option = await screen.findByRole("option", { name: `${squad.name} ${tCollab("mentionSquad")}` });
+  const option = await screen.findByRole("option", { name: `${squad.name} ${t("mentionSquad")}` });
   expect(screen.getAllByRole("option")).toHaveLength(3);
   fireEvent.keyDown(textarea, { key: "ArrowUp" });
   expect(option.getAttribute("aria-selected")).toBe("true");
@@ -87,26 +86,26 @@ test("resends all four choices with pinned targets and refreshes a stale conflic
   await screen.findByRole("textbox", { name: t("issueCommentBody") });
   fill(t("issueCommentBody"), comment.body);
   click(t("issueSend"));
-  const dialog = await screen.findByRole("dialog", { name: tCollab("busyRunTitle") });
+  const dialog = await screen.findByRole("dialog", { name: t("busyRunTitle") });
   const claimedGroup = within(dialog).getByRole("group", { name: claimed.agent_name });
   expect(within(claimedGroup).getByText(t("runClaimed"))).toBeTruthy();
-  expect(within(claimedGroup).getByText(tCollab("busyRunNotSteerable"))).toBeTruthy();
-  expect(within(claimedGroup).getByRole("radio", { name: tCollab("busyRunSteer") })).toHaveProperty("disabled", true);
-  expect(within(dialog).getByRole("button", { name: tCollab("busyRunConfirm") })).toHaveProperty("disabled", true);
+  expect(within(claimedGroup).getByText(t("busyRunNotSteerable"))).toBeTruthy();
+  expect(within(claimedGroup).getByRole("radio", { name: t("busyRunSteer") })).toHaveProperty("disabled", true);
+  expect(within(dialog).getByRole("button", { name: t("busyRunConfirm") })).toHaveProperty("disabled", true);
   for (const [name, action] of [[recipient.agent_name, "busyRunSteer"], [claimed.agent_name, "busyRunRestart"],
     [queued.agent_name, "busyRunQueue"], [ignored.agent_name, "busyRunIgnore"]] as const) {
     const group = within(dialog).getByRole("group", { name });
-    fireEvent.click(within(group).getByRole("radio", { name: tCollab(action) }));
+    fireEvent.click(within(group).getByRole("radio", { name: t(action) }));
   }
-  click(tCollab("busyRunConfirm"));
+  click(t("busyRunConfirm"));
 
   await screen.findByRole("alert");
-  expect(screen.getByText(tCollab("busyRunChanged"))).toBeTruthy();
+  expect(screen.getByText(t("busyRunChanged"))).toBeTruthy();
   expect(screen.queryByRole("group", { name: claimed.agent_name })).toBeNull();
   expect(screen.getByRole("group", { name: "Renamed Bot" })).toBeTruthy();
-  expect(screen.getByRole("button", { name: tCollab("busyRunConfirm") })).toHaveProperty("disabled", true);
-  fireEvent.click(screen.getByRole("radio", { name: tCollab("busyRunRestart") }));
-  click(tCollab("busyRunConfirm"));
+  expect(screen.getByRole("button", { name: t("busyRunConfirm") })).toHaveProperty("disabled", true);
+  fireEvent.click(screen.getByRole("radio", { name: t("busyRunRestart") }));
+  click(t("busyRunConfirm"));
 
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   expect(screen.getByRole("textbox", { name: t("issueCommentBody") })).toHaveProperty("value", "");
@@ -143,27 +142,27 @@ test("explains an engine that cannot take input during a run and offers the next
   await screen.findByRole("textbox", { name: t("issueCommentBody") });
   fill(t("issueCommentBody"), comment.body);
   click(t("issueSend"));
-  const dialog = await screen.findByRole("dialog", { name: tCollab("busyRunTitle") });
+  const dialog = await screen.findByRole("dialog", { name: t("busyRunTitle") });
   expect(within(dialog).queryByText("等它跑完再处理")).toBeNull();
 
   const engine = within(dialog).getByRole("group", { name: singleShot.agent_name });
   expect(within(engine).getByText("此引擎不支持加入当前运行。")).toBeTruthy();
-  expect(within(engine).queryByText(tCollab("busyRunNotSteerable"))).toBeNull();
+  expect(within(engine).queryByText(t("busyRunNotSteerable"))).toBeNull();
   expect(within(engine).getByRole("radio", { name: "加入当前运行" })).toHaveProperty("disabled", true);
   expect(within(engine).getByRole("radio", { name: "下一轮处理" })).toHaveProperty("disabled", false);
 
   // A capable engine whose session is not ready yet keeps the generic line, running or only claimed.
   for (const name of [warming.agent_name, claimed.agent_name]) {
     const group = within(dialog).getByRole("group", { name });
-    expect(within(group).getByText(tCollab("busyRunNotSteerable"))).toBeTruthy();
-    expect(within(group).queryByText(tCollab("busyRunEngineNotSteerable"))).toBeNull();
-    expect(within(group).getByRole("radio", { name: tCollab("busyRunSteer") })).toHaveProperty("disabled", true);
+    expect(within(group).getByText(t("busyRunNotSteerable"))).toBeTruthy();
+    expect(within(group).queryByText(t("busyRunEngineNotSteerable"))).toBeNull();
+    expect(within(group).getByRole("radio", { name: t("busyRunSteer") })).toHaveProperty("disabled", true);
   }
 
   for (const name of [singleShot.agent_name, warming.agent_name, claimed.agent_name]) {
     fireEvent.click(within(within(dialog).getByRole("group", { name })).getByRole("radio", { name: "下一轮处理" }));
   }
-  click(tCollab("busyRunConfirm"));
+  click(t("busyRunConfirm"));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   expect(writes[1]?.body).toMatchObject({ busy_actions: {
     [singleShot.agent_id]: { action: "queue" }, [warming.agent_id]: { action: "queue" }, [claimed.agent_id]: { action: "queue" },
@@ -186,10 +185,10 @@ test("an uploaded attachment disables steer even when the active run supports it
   });
   await waitFor(() => expect(textarea).toHaveProperty("value", "[notes.txt](/api/attachments/file)"));
   click(t("issueSend"));
-  const dialog = await screen.findByRole("dialog", { name: tCollab("busyRunTitle") });
+  const dialog = await screen.findByRole("dialog", { name: t("busyRunTitle") });
   expect(within(dialog).getByText(t("runRunning"))).toBeTruthy();
-  expect(within(dialog).getByText(tCollab("busyRunWithAttachments"), { exact: false })).toBeTruthy();
-  expect(within(dialog).getByRole("radio", { name: tCollab("busyRunSteer") })).toHaveProperty("disabled", true);
+  expect(within(dialog).getByText(t("busyRunWithAttachments"), { exact: false })).toBeTruthy();
+  expect(within(dialog).getByRole("radio", { name: t("busyRunSteer") })).toHaveProperty("disabled", true);
   click(t("cancel"));
   expect(textarea).toHaveProperty("value", "[notes.txt](/api/attachments/file)");
   click(t("issueSend"));

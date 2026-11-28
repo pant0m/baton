@@ -2,8 +2,7 @@ import { AgentListSchema, SquadListSchema, StatusListSchema, WorkflowSchema, pat
 import { useState } from "react";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { expect, test } from "vitest";
-import { format, t } from "../i18n";
-import { formatSquads, tSquads } from "../i18n/zh-squads";
+import { t } from "../i18n";
 import { activeAgent, archivedAgent, click, fill, workspace } from "../test-support";
 import { failure, library, mountSettings, status, step, wireSteps, workflow, type WireStep } from "./settings-test-support";
 import { WorkflowEditor } from "./workflow-editor";
@@ -26,7 +25,7 @@ const inactiveLeaderSquad = {
 const full = ["backlog", "todo", "doing", "review", "blocked", "done", "cancelled"].map((key, i) => step(key, i));
 const wd = workflow(full);
 const row = (name: string) => within(screen.getByRole("group", { name }));
-const move = (direction: "moveUp" | "moveDown", name: string) => format(t(direction), { name });
+const move = (direction: "moveUp" | "moveDown", name: string) => t(direction, { name });
 
 function edit(steps = full, save: (body: unknown) => Response = () => Response.json(workflow(steps))) {
   return mountSettings(<WorkflowEditor id="flow" />, (path, method, body) => {
@@ -54,7 +53,7 @@ test("workflow editor shows the computed default for 'when done move to'", async
   edit();
   await screen.findByRole("group", { name: "Review" });
   expect(within(row("Review").getByLabelText(t("workflowNext"))).getByRole("option", {
-    name: format(t("workflowDefaultNext"), { name: t("statusDone") }),
+    name: t("workflowDefaultNext", { name: t("statusDone") }),
   })).toBeTruthy();
   expect(within(row(t("statusDone")).getByLabelText(t("workflowNext"))).getByRole("option", {
     name: t("workflowDefaultNoNext"),
@@ -87,7 +86,7 @@ async function openRemap() {
 test("saving with a removed in-use step opens the remap dialog and resubmits with the mapping", async () => {
   const { writes } = remapEdit();
   const dialog = within(await openRemap());
-  const target = dialog.getByRole("combobox", { name: format(t("workflowRemapRow"), { name: "Review", count: 3 }) });
+  const target = dialog.getByRole("combobox", { name: t("workflowRemapRow", { name: "Review", count: 3 }) });
   expect(within(target).queryByRole("option", { name: "Review" })).toBeNull();
   expect(dialog.getByRole("button", { name: t("workflowRemapSave") })).toHaveProperty("disabled", true);
   fireEvent.change(target, { target: { value: "doing" } });
@@ -138,7 +137,7 @@ test.each(["member", "agent", "squad", "future_handler"])("a stored %s handler i
   await screen.findByRole("group", { name: "Doing" });
   if (type === "member") expect(row("Doing").getByRole("option", { name: t("workflowFormerMember") })).toBeTruthy();
   else if (type === "agent") expect(row("Doing").getByRole("option", { name: t("issueAgentUnavailable") })).toHaveProperty("disabled", true);
-  else if (type === "squad") expect(row("Doing").getByRole("option", { name: tSquads("squadUnavailable") })).toHaveProperty("disabled", true);
+  else if (type === "squad") expect(row("Doing").getByRole("option", { name: t("squadUnavailable") })).toHaveProperty("disabled", true);
   else expect(row("Doing").queryByLabelText(t("workflowHandoff"))).toBeNull();
   click(t("save"));
   await waitFor(() => expect(writes).toEqual([{ method: "PUT", path: "/api/workflows/flow",
@@ -156,7 +155,7 @@ test("the Default workflow shows no delete and no step editing, and can update t
   await screen.findByRole("link", { name: "默认工作流" });
   expect(screen.getByRole("link", { name: t("workflowNew") }).getAttribute("href"))
     .toBe(paths.settingsWorkflowNew(workspace.slug));
-  expect(screen.queryByRole("button", { name: format(t("deleteWorkflow"), { name: defaultFlow.name }) })).toBeNull();
+  expect(screen.queryByRole("button", { name: t("deleteWorkflow", { name: defaultFlow.name }) })).toBeNull();
   list.unmount();
   const { writes } = mountSettings(<WorkflowEditor id="flow" />, path => Response.json(
     path === "/api/statuses" ? { statuses } : defaultFlow,
@@ -208,7 +207,7 @@ test("workflow delete confirms and explains project usage conflicts", async () =
     return Response.json({ workflows: [wd] });
   });
   await screen.findByRole("link", { name: wd.name });
-  click(format(t("deleteWorkflow"), { name: wd.name }));
+  click(t("deleteWorkflow", { name: wd.name }));
   expect(writes).toEqual([]);
   click(t("confirmDeleteWorkflow"));
   await screen.findByText(t("errorWorkflowInUse"));
@@ -247,12 +246,12 @@ test("keyboard sorting moves a middle step and saves the new order", async () =>
     return li;
   });
   expect(rects).toHaveLength(2);
-  const handle = screen.getByRole("button", { name: format(t("dragItem"), { name: "Review" }) });
+  const handle = screen.getByRole("button", { name: t("dragItem", { name: "Review" }) });
   handle.focus();
   fireEvent.keyDown(handle, { key: " ", code: "Space" });
   await waitFor(() => expect(handle.getAttribute("aria-pressed")).toBe("true"));
   fireEvent.keyDown(handle, { key: "ArrowUp", code: "ArrowUp" });
-  await screen.findByText(format(t("sortPosition"), { name: "Review", position: 1, count: 2 }));
+  await screen.findByText(t("sortPosition", { name: "Review", position: 1, count: 2 }));
   fireEvent.keyDown(handle, { key: " ", code: "Space" });
   await waitFor(() => expect(handle.getAttribute("aria-pressed")).not.toBe("true"));
   click(t("save"));
@@ -282,7 +281,7 @@ test("the list counts explicit and default project assignments and marks handoff
 });
 
 function tdProjectCount(count: number) {
-  return format(t("workflowProjectCount"), { count });
+  return t("workflowProjectCount", { count });
 }
 
 test("a bare handler error marks all former members and skips current members", async () => {
@@ -322,7 +321,7 @@ test("a second steps_in_use lists new rows and accumulates previous mappings", a
   fireEvent.change(dialog.getByRole("combobox"), { target: { value: "doing" } });
   click(t("workflowRemapSave"));
   const newTarget = await dialog.findByRole("combobox", {
-    name: format(t("workflowRemapRow"), { name: t("statusBlocked"), count: 2 }),
+    name: t("workflowRemapRow", { name: t("statusBlocked"), count: 2 }),
   });
   expect(dialog.getAllByRole("combobox")).toEqual([newTarget]);
   fireEvent.change(newTarget, { target: { value: "todo" } });
@@ -390,7 +389,7 @@ test("a member sees the workflow list without create or delete controls", async 
   expect(workflowRow.getByText(t("statusTodo"))).toBeTruthy();
   expect(workflowRow.getByText("Review")).toBeTruthy();
   expect(screen.queryByRole("link", { name: t("workflowNew") })).toBeNull();
-  expect(screen.queryByRole("button", { name: format(t("deleteWorkflow"), { name: wd.name }) })).toBeNull();
+  expect(screen.queryByRole("button", { name: t("deleteWorkflow", { name: wd.name }) })).toBeNull();
 });
 
 test("a Default conflict refreshes steps and keeps the description draft", async () => {
@@ -430,10 +429,10 @@ test("removed next and back targets show the localized status name or its missin
   await screen.findByRole("group", { name: "Review" });
   fireEvent.click(screen.getByRole("checkbox", { name: t("statusBlocked") }));
   expect(within(row("Review").getByLabelText(t("workflowNext"))).getByRole("option", {
-    name: format(t("workflowMissingTarget"), { name: t("statusBlocked") }),
+    name: t("workflowMissingTarget", { name: t("statusBlocked") }),
   })).toHaveProperty("disabled", true);
   expect(within(row("Review").getByLabelText(t("workflowBack"))).getByRole("option", {
-    name: format(t("workflowMissingTarget"), { name: "missing" }),
+    name: t("workflowMissingTarget", { name: "missing" }),
   })).toHaveProperty("disabled", true);
 });
 
@@ -596,7 +595,7 @@ test("workflow steps preserve the selected archived agent and offer only active 
     handler: { type: "agent", id: archivedAgent.id }, instructions: "Keep this",
   } : item);
   const { writes } = edit(steps);
-  const archivedLabel = format(t("agentArchivedName"), { name: archivedAgent.name });
+  const archivedLabel = t("agentArchivedName", { name: archivedAgent.name });
   await screen.findByRole("group", { name: "Doing" });
   const archived = await row("Doing").findByRole("option", { name: archivedLabel });
   expect(archived).toHaveProperty("disabled", true);
@@ -671,18 +670,18 @@ test("workflow editor unlocks squad handlers on non-terminal steps including in_
   });
 
   await screen.findByRole("group", { name: t("statusInReview") });
-  const archivedLabel = formatSquads("squadArchivedName", { name: archivedSquad.name });
+  const archivedLabel = t("squadArchivedName", { name: archivedSquad.name });
   const doingArchived = await row("Doing").findByRole("option", { name: archivedLabel });
   expect(doingArchived).toHaveProperty("disabled", true);
   expect(doingArchived).toHaveProperty("selected", true);
 
   const reviewPicker = row(t("statusInReview")).getByLabelText(t("workflowHandoff"));
-  const activeSquadLabel = formatSquads("squadOptionLabel", { name: activeSquad.name });
-  expect(within(reviewPicker).getByRole("group", { name: tSquads("actorSquads") })).toBeTruthy();
+  const activeSquadLabel = t("squadOptionLabel", { name: activeSquad.name });
+  expect(within(reviewPicker).getByRole("group", { name: t("actorSquads") })).toBeTruthy();
   expect(within(reviewPicker).getByRole("option", { name: activeSquadLabel })).toBeTruthy();
   expect(within(reviewPicker).queryByRole("option", { name: archivedLabel })).toBeNull();
   expect(within(reviewPicker).queryByRole("option", {
-    name: formatSquads("squadOptionLabel", { name: inactiveLeaderSquad.name }),
+    name: t("squadOptionLabel", { name: inactiveLeaderSquad.name }),
   })).toBeNull();
 
   fireEvent.change(reviewPicker, { target: { value: `squad:${activeSquad.id}` } });
@@ -705,13 +704,13 @@ test("archiving a newly selected squad workflow handler blocks saving until chan
   const { client, writes } = edit();
   const review = await screen.findByRole("group", { name: "Review" });
   const picker = within(review).getByRole("combobox", { name: t("workflowHandoff") });
-  await within(picker).findByRole("option", { name: formatSquads("squadOptionLabel", { name: activeSquad.name }) });
+  await within(picker).findByRole("option", { name: t("squadOptionLabel", { name: activeSquad.name }) });
   fireEvent.change(picker, { target: { value: `squad:${activeSquad.id}` } });
   await act(async () => {
     client.setQueryData(workKeys.squads(workspace.id, true),
       SquadListSchema.parse({ squads: [{ ...activeSquad, archived_at: squadTime }] }));
   });
-  expect(await row("Review").findByText(tSquads("workflowArchivedNewSquadHandler"))).toBeTruthy();
+  expect(await row("Review").findByText(t("workflowArchivedNewSquadHandler"))).toBeTruthy();
   expect(screen.getByRole("button", { name: t("save") })).toHaveProperty("disabled", true);
   expect(writes).toEqual([]);
   fireEvent.change(picker, { target: { value: "" } });

@@ -9,12 +9,13 @@ import { Button, Callout, Checkbox, Field, Input, SortableList, Textarea } from 
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { useWorkspaceAgents, useWorkspaceSquads } from "../agents/actor-options";
-import { format, t } from "../i18n";
-import { useWorkspace } from "../layout/workspace-guard";
+import { t, type MessageKey } from "../i18n";
+import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
 import { NavigationLink, useNavigation } from "../platform/navigation";
-import { statusLabel } from "../status-label";
-import { LoadFeedback, settingsError, sortLabels } from "./settings-controls";
+import { statusLabel } from "../shared/status-label";
+import { settingsError, sortLabels } from "./settings-controls";
+import { LoadFeedback } from "../shared/load-feedback";
 import { workflowDisplayName } from "./workflow-display-name";
 import { WorkflowOverview } from "./workflow-overview";
 import { StatusRemapDialog } from "../workflows/status-remap-dialog";
@@ -137,7 +138,7 @@ function ReadonlyWorkflow({ workflow, library, members, membersTruncated, agents
   );
 }
 
-const localLabels: Record<WorkflowDraftError["reason"], Parameters<typeof t>[0]> = {
+const localLabels: Record<WorkflowDraftError["reason"], MessageKey> = {
   name: "workflowNameInvalid",
   reserved_name: "workflowNameReserved",
   name_control: "workflowNameControl",
@@ -319,7 +320,7 @@ function WorkflowForm({ workflow, library, members, membersTruncated, agents, sq
                         <fieldset disabled={pending} className="min-w-0">
                           <WorkflowStepFields step={step} persistedHandler={persistedHandlers.get(step.statusKey)} name={label} fixed={fixedWorkflowStep(step.statusKey)} members={members} membersTruncated={membersTruncated} agents={agents} squads={squads}
                             targets={targets.filter(option => option.value !== step.statusKey)} statusName={statusName}
-                            defaultNextLabel={next ? format(t("workflowDefaultNext"), { name: statusName(next) }) :
+                            defaultNextLabel={next ? t("workflowDefaultNext", { name: statusName(next) }) :
                               t("workflowDefaultNoNext")}
                             error={Object.fromEntries(errors.filter(error => error.statusKey === step.statusKey && error.field)
                               .map(error => [error.field, error.message]))}

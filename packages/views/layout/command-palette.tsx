@@ -5,18 +5,18 @@ import {
 } from "@baton/core";
 import {
   BadgeRibbonIcon, BotIcon, CheckIcon, ChecklistIcon, InboxIcon, MonitorIcon, MoonIcon, PlusIcon, ProjectBoardIcon,
-  SearchIcon, SpeechIcon, SunIcon, TeamIcon, TerminalIcon,
+  SearchIcon, SpeechIcon, SunIcon, TeamIcon, TerminalIcon, useModalDialog,
 } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useWorkspaceAgents, useWorkspaceSquads } from "../agents/actor-options";
-import { t, tSquads } from "../i18n";
+import { t } from "../i18n";
 import { useApi } from "../platform/api-context";
 import { useNavigation } from "../platform/navigation";
 import { useTheme } from "../platform/theme-provider";
 import { SETTINGS_SECTIONS } from "../settings/settings-sections";
-import { statusKeyLabel, statusLabel } from "../status-label";
-import { useWorkspace } from "./workspace-guard";
+import { statusKeyLabel, statusLabel } from "../shared/status-label";
+import { useWorkspace } from "../platform/workspace-guard";
 
 const SEARCH_DEBOUNCE_MS = 180;
 const ENTITY_LIMIT = 5;
@@ -50,26 +50,26 @@ type PageEntry = { key: string; label: string; keywords: string; href: (slug: st
 
 const pageEntries: readonly PageEntry[] = [
   { key: "issues", label: t("issues"), keywords: "issues tasks board", href: paths.issues, icon: ChecklistIcon },
-  { key: "myIssues", label: t("myIssues"), keywords: "my issues assigned created inbox 我的 指派 创建", href: paths.myIssues, icon: InboxIcon },
-  { key: "myReviews", label: t("myReviews"), keywords: "review 审核 验收", href: paths.myReviews, icon: InboxIcon },
+  { key: "myIssues", label: t("myIssues"), keywords: `my issues assigned created inbox ${t("commandKeywordsMyIssues")}`, href: paths.myIssues, icon: InboxIcon },
+  { key: "myReviews", label: t("myReviews"), keywords: `review ${t("commandKeywordsMyReviews")}`, href: paths.myReviews, icon: InboxIcon },
   { key: "projects", label: t("projects"), keywords: "projects", href: paths.projects, icon: ProjectBoardIcon },
-  { key: "chats", label: tSquads("navChats"), keywords: "chats conversations messages", href: paths.chats, icon: SpeechIcon },
+  { key: "chats", label: t("navChats"), keywords: "chats conversations messages", href: paths.chats, icon: SpeechIcon },
   { key: "agents", label: t("agents"), keywords: "agents bots", href: paths.agents, icon: BotIcon },
-  { key: "squads", label: tSquads("squads"), keywords: "squads teams", href: paths.squads, icon: TeamIcon },
+  { key: "squads", label: t("squads"), keywords: "squads teams", href: paths.squads, icon: TeamIcon },
   { key: "skills", label: t("skills"), keywords: "skills", href: paths.skills, icon: BadgeRibbonIcon },
   { key: "runtimes", label: t("runtimes"), keywords: "runtimes machines daemons", href: paths.runtimes, icon: TerminalIcon },
   ...SETTINGS_SECTIONS.map(({ key, labelKey, keywords, href, icon }) => ({ key, label: t(labelKey), keywords, href, icon })),
 ];
 
-// Shared terms list every theme; specific ones ("dark", "深色") narrow to a single choice.
-const themeKeywords = "theme appearance 主题 外观";
+// Shared terms list every theme; specific ones ("dark", "night") narrow to a single choice.
+const themeKeywords = `theme appearance ${t("commandKeywordsTheme")}`;
 const themeEntries: readonly { value: ThemePreference; label: string; keywords: string; icon: () => ReactNode }[] = [
-  { value: "light", label: t("commandSwitchLight"), keywords: `${themeKeywords} light 浅色 亮色`, icon: SunIcon },
-  { value: "dark", label: t("commandSwitchDark"), keywords: `${themeKeywords} dark night 深色 暗色 夜间`, icon: MoonIcon },
-  { value: "system", label: t("commandSwitchSystem"), keywords: `${themeKeywords} system auto 系统 自动`, icon: MonitorIcon },
+  { value: "light", label: t("commandSwitchLight"), keywords: `${themeKeywords} light ${t("commandKeywordsLight")}`, icon: SunIcon },
+  { value: "dark", label: t("commandSwitchDark"), keywords: `${themeKeywords} dark night ${t("commandKeywordsDark")}`, icon: MoonIcon },
+  { value: "system", label: t("commandSwitchSystem"), keywords: `${themeKeywords} system auto ${t("commandKeywordsSystem")}`, icon: MonitorIcon },
 ];
-const createKeywords = "new create issue task 新建 任务";
-const quickChatKeywords = "chat quick chat 对话 快捷对话";
+const createKeywords = `new create issue task ${t("commandKeywordsCreate")}`;
+const quickChatKeywords = `chat quick chat ${t("commandKeywordsQuickChat")}`;
 
 /** Every whitespace-separated term must appear somewhere in the haystack. */
 function matches(terms: readonly string[], ...haystack: readonly string[]): boolean {
@@ -96,7 +96,7 @@ export function CommandPalette({ onClose, onCreateIssue, onOpenQuickChat }: {
   const workspace = useWorkspace();
   const { push } = useNavigation();
   const { theme, setTheme } = useTheme();
-  const dialogRef = useRef<HTMLDialogElement>(null);
+  const modal = useModalDialog({ onClose });
   const inputRef = useRef<HTMLInputElement>(null);
   const listId = useId();
   const [query, setQuery] = useState("");
@@ -117,12 +117,7 @@ export function CommandPalette({ onClose, onCreateIssue, onOpenQuickChat }: {
   const agents = useWorkspaceAgents();
   const squads = useWorkspaceSquads();
 
-  useLayoutEffect(() => {
-    const dialog = dialogRef.current;
-    dialog?.showModal();
-    inputRef.current?.focus();
-    return () => dialog?.close();
-  }, []);
+  useLayoutEffect(() => inputRef.current?.focus(), []);
 
   const go = (href: string) => () => {
     onClose();
@@ -216,11 +211,7 @@ export function CommandPalette({ onClose, onCreateIssue, onOpenQuickChat }: {
     .filter(({ group, items }) => items.length > 0 || (group === "issues" && searchingIssues));
 
   return (
-    <dialog ref={dialogRef} aria-label={t("commandPaletteLabel")}
-      onCancel={event => {
-        event.preventDefault();
-        onClose();
-      }}
+    <dialog {...modal} aria-label={t("commandPaletteLabel")}
       onClick={event => {
         if (event.target === event.currentTarget) onClose();
       }}
@@ -246,7 +237,7 @@ export function CommandPalette({ onClose, onCreateIssue, onOpenQuickChat }: {
           const headingId = `${listId}-${group}`;
           return (
             <div key={group} role="group" aria-labelledby={headingId} className="pb-1 not-first:pt-1">
-              <p id={headingId} className="px-2.5 pt-1.5 pb-1 text-[11px] font-medium tracking-wide text-muted uppercase">
+              <p id={headingId} className="px-2.5 pt-1.5 pb-1 text-dense font-medium tracking-wide text-muted uppercase">
                 {groupLabels[group]}
               </p>
               {items.map(({ command, index }) => (
@@ -289,7 +280,7 @@ function CommandRow({ id, command, selected, onHover }: {
       className={`flex min-h-9 cursor-pointer items-center gap-2.5 rounded-control px-2.5 py-1.5 text-[13.5px] transition-colors ${
         selected ? "bg-surface-subtle text-ink" : "text-ink/90"}`}>
       {Glyph && <span className={selected ? "text-ink" : "text-muted"}><Glyph /></span>}
-      {code && <span className="shrink-0 font-mono text-[12px] text-muted">{code}</span>}
+      {code && <span className="shrink-0 font-mono text-caption text-muted">{code}</span>}
       <span className="min-w-0 flex-1 truncate">{label}</span>
       {detail && <span className="max-w-[45%] shrink-0 truncate text-caption text-muted">{detail}</span>}
       {current && (

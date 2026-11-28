@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test, type Page } from "@playwright/test";
-import { format, t } from "../packages/views/i18n";
+import { t } from "../packages/views/i18n";
 import { childEnv } from "./support/child-env";
 import { joinAsMember } from "./support/member";
 import { serverUrl } from "./support/ports";
@@ -55,7 +55,7 @@ test("create a project, add a repository, create issues, and see them on the boa
     await status.getByRole("button", { name: t("save"), exact: true }).click();
     await expect(started.getByText(name, { exact: true })).toBeVisible();
   }
-  const up = started.getByRole("button", { name: format(t("moveUp"), { name: "Ready to ship" }) });
+  const up = started.getByRole("button", { name: t("moveUp", { name: "Ready to ship" }) });
   await expect(up).toBeEnabled();
   const labels = started.getByRole("listitem").locator("strong");
   const order = await labels.allTextContents();
@@ -69,7 +69,7 @@ test("create a project, add a repository, create issues, and see them on the boa
   await expect(started.getByText(t("saving"), { exact: true })).toBeHidden();
   await expect(labels).toHaveText(order);
   await expect(up).toBeFocused();
-  const down = started.getByRole("button", { name: format(t("moveDown"), { name: "Ready to ship" }) });
+  const down = started.getByRole("button", { name: t("moveDown", { name: "Ready to ship" }) });
   await down.click();
   [order[index - 1], order[index]] = [order[index]!, order[index - 1]!];
   await expect(labels).toHaveText(order);
@@ -126,7 +126,7 @@ test("drag a card to another column and within a column; the order survives a re
       const { issues } = await read.json() as { issues: { title: string }[] };
       return issues.length === expected.length && issues.every((issue, index) => issue.title === expected[index]);
     });
-    await page.getByRole("menuitem", { name: format(t(direction), { name: b.identifier }) }).press("Enter");
+    await page.getByRole("menuitem", { name: t(direction, { name: b.identifier }) }).press("Enter");
     await expect(order).toHaveText(expected);
     await expect(move).toBeFocused();
     expect((await response).status()).toBe(200);
@@ -136,7 +136,7 @@ test("drag a card to another column and within a column; the order survives a re
   }
 
   await startDrag(page, a.identifier, todo.getByRole("listitem").filter({ has: issueLink(page, "Third card") }), 0.25);
-  await expect(page.getByText(format(t("issueDragOver"), {
+  await expect(page.getByText(t("issueDragOver", {
     name: a.identifier, status: t("statusTodo"), position: 1, count: 3,
   }), { exact: true })).toBeAttached();
   await page.mouse.up();
@@ -164,7 +164,7 @@ for (const { from, order } of [
     const todo = column(page, t("statusTodo"));
     const moved = from === "A" ? a : c;
     await startDrag(page, moved.identifier, todo.getByRole("listitem").filter({ has: issueLink(page, "B") }), 0.5);
-    await expect(page.getByText(format(t("issueDragOver"), {
+    await expect(page.getByText(t("issueDragOver", {
       name: moved.identifier, status: t("statusTodo"), position: 2, count: 3,
     }), { exact: true })).toBeAttached();
     const response = moveResponse(page, moved.id);
@@ -221,9 +221,9 @@ test("a workflow hands the issue to another member after confirmation", async ({
     await expect(workflow.locator("option:checked")).toHaveText("Review flow");
     const issue = await createIssue(page, "Review release notes");
     await moveButton(page, issue.identifier).click();
-    await page.getByRole("menuitem", { name: format(t("issueMoveToTop"), { status: t("statusInProgress") }) }).click();
+    await page.getByRole("menuitem", { name: t("issueMoveToTop", { status: t("statusInProgress") }) }).click();
     const confirm = page.getByRole("dialog", { name: t("issueConfirmMove") });
-    await expect(confirm.getByText(format(t("issueHandoffMove"), { status: t("statusInProgress"), member: member.name }))).toBeVisible();
+    await expect(confirm.getByText(t("issueHandoffMove", { status: t("statusInProgress"), member: member.name }))).toBeVisible();
     await expect(issueLink(column(page, t("statusTodo")), "Review release notes")).toBeVisible();
     const moved = moveResponse(page, issue.id);
     await confirm.getByRole("button", { name: t("issueConfirmMove"), exact: true }).click();
@@ -253,7 +253,7 @@ test("a plain member can read the status library and workflows without write con
     const shared = member.getByRole("link", { name: "Shared review flow", exact: true });
     await expect(shared).toBeVisible();
     await expect(member.getByRole("link", { name: t("workflowNew"), exact: true })).toHaveCount(0);
-    await expect(member.getByRole("button", { name: format(t("deleteWorkflow"), { name: "Shared review flow" }) })).toHaveCount(0);
+    await expect(member.getByRole("button", { name: t("deleteWorkflow", { name: "Shared review flow" }) })).toHaveCount(0);
     await shared.click();
     const flow = settingsContent(member, "workflows");
     await expect(flow.getByRole("heading", { name: "Shared review flow", exact: true })).toBeVisible();
@@ -315,7 +315,7 @@ test("switching a project's workflow asks where issues on a missing status shoul
   const submit = remap.getByRole("button", { name: t("workflowRemapSave") });
   await expect(submit).toBeDisabled();
   await remap.getByRole("combobox", {
-    name: format(t("workflowRemapRow"), { name: t("statusInProgress"), count: 1 }),
+    name: t("workflowRemapRow", { name: t("statusInProgress"), count: 1 }),
   }).selectOption("todo");
   await submit.click();
   await expect(remap).toBeHidden();
@@ -333,7 +333,7 @@ test("sub-issues: create a child, see parent progress, a cycle is refused via th
     response.request().method() === "POST");
   await children.getByRole("button", { name: t("issueCreate"), exact: true }).click();
   const { id: child } = await (await created).json() as { id: string };
-  await expect(children.getByLabel(format(t("issueSubtaskProgress"), { done: 0, total: 1 }))).toBeVisible();
+  await expect(children.getByLabel(t("issueSubtaskProgress", { done: 0, total: 1 }))).toBeVisible();
   const cycle = await write(page, "PATCH", `/api/issues/${parent.id}`, owner.id, { parent_id: child });
   expect(cycle.status()).toBe(409);
   expect(await cycle.json()).toMatchObject({ error: { code: "parent_cycle" } });
@@ -344,7 +344,7 @@ test("sub-issues: create a child, see parent progress, a cycle is refused via th
   await expect(status).toBeEnabled();
   await expect(status).toHaveValue("done");
   await page.goBack();
-  await expect(children.getByLabel(format(t("issueSubtaskProgress"), { done: 1, total: 1 }))).toBeVisible();
+  await expect(children.getByLabel(t("issueSubtaskProgress", { done: 1, total: 1 }))).toBeVisible();
 });
 
 test("issue due dates before the start date are refused by the UI and create API", async ({ page }) => {
@@ -430,7 +430,7 @@ test("pin an issue and reorder pins in the sidebar", async ({ page }) => {
   await expect(links).toHaveText(names);
   const reordered = page.waitForResponse(response => new URL(response.url()).pathname === "/api/pins/order" &&
     response.request().method() === "PUT");
-  await pins.getByRole("button", { name: format(t("moveUp"), { name: names[1]! }), exact: true }).click();
+  await pins.getByRole("button", { name: t("moveUp", { name: names[1]! }), exact: true }).click();
   expect((await reordered).status()).toBe(200);
   await expect(links).toHaveText([...names].reverse());
   await page.reload();

@@ -1,8 +1,8 @@
-import { ApiError, type CreateProjectInput, type Member, type Project, type UpdateProjectInput } from "@baton/core";
+import type { CreateProjectInput, Member, Project, UpdateProjectInput } from "@baton/core";
 import { Button, Callout, Dialog, Field, Input, Select, Textarea } from "@baton/ui";
 import { useState, type ChangeEvent, type FormEvent } from "react";
 import { t } from "../i18n";
-import { errorMessage } from "../error-message";
+import { errorMessage, validationField } from "../shared/error-message";
 import { projectLeadLabel, projectPriorities, projectStatuses } from "./project-display";
 
 const fields = ["name", "icon", "description", "status", "priority", "lead", "start_date", "target_date"] as const;
@@ -76,7 +76,7 @@ export function ProjectForm(props: FormProps) {
       else if (Object.keys(input).length) await props.onSave(input);
       onClose();
     } catch (cause) {
-      const field = cause instanceof ApiError && cause.code === "validation" ? cause.field : undefined;
+      const field = validationField(cause);
       setErrors({ [fields.find(key => key === field) ?? "general"]: errorMessage(cause) });
     }
   }

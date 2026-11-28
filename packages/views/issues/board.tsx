@@ -4,7 +4,7 @@ import {
   type CollisionDetection, type DragOverEvent, type DroppableContainer, type KeyboardCoordinateGetter, type UniqueIdentifier,
 } from "@dnd-kit/core";
 import { useId, useRef, useState, type ReactNode } from "react";
-import { format, t } from "../i18n";
+import { t } from "../i18n";
 import type { MoveTarget } from "./issue-card";
 
 function dropTarget(container: DroppableContainer | undefined): MoveTarget | undefined {
@@ -108,7 +108,7 @@ export function Board({ children, onMove, statusName, dropPosition }: {
           return;
         }
         const position = dropPosition(issue, target);
-        setPreview(position ? format(t("issueDragOver"), {
+        setPreview(position ? t("issueDragOver", {
           name: issue.identifier, status: statusName(target.statusKey), ...position,
         }) : "");
       }}
@@ -122,14 +122,14 @@ export function Board({ children, onMove, statusName, dropPosition }: {
       accessibility={{
         screenReaderInstructions: { draggable: t("sortInstructions") },
         announcements: {
-          onDragStart: ({ active }) => format(t("sortPickedUp"), { name: active.data.current?.issue?.identifier ?? active.id }),
+          onDragStart: ({ active }) => t("sortPickedUp", { name: active.data.current?.issue?.identifier ?? active.id }),
           onDragOver: () => undefined,
           onDragEnd: event => {
             const issue: Issue | undefined = event.active.data.current?.issue;
             return issue && !event.over
-              ? format(t("issueDropUnchanged"), { name: issue.identifier }) : undefined;
+              ? t("issueDropUnchanged", { name: issue.identifier }) : undefined;
           },
-          onDragCancel: ({ active }) => format(t("sortCanceled"), { name: active.data.current?.issue?.identifier ?? active.id }),
+          onDragCancel: ({ active }) => t("sortCanceled", { name: active.data.current?.issue?.identifier ?? active.id }),
         },
       }}>
       {children(dragged)}

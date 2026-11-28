@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { expect, type Page } from "@playwright/test";
-import { format, t } from "../../packages/views/i18n";
+import { t } from "../../packages/views/i18n";
 
 export function account() {
   const suffix = randomBytes(6).toString("hex");
@@ -12,7 +12,7 @@ const devCode = "888888";
 export async function verifyEmail(page: Page, email: string, code = devCode) {
   await page.getByLabel(t("email"), { exact: true }).fill(email);
   await page.getByRole("button", { name: t("sendCode"), exact: true }).click();
-  await expect(page.getByText(format(t("devCode"), { code: devCode }), { exact: true })).toBeVisible();
+  await expect(page.getByText(t("devCode", { code: devCode }), { exact: true })).toBeVisible();
   await page.getByLabel(t("verificationCode"), { exact: true }).fill(code);
   await page.getByRole("button", { name: t("verifyCode"), exact: true }).click();
 }

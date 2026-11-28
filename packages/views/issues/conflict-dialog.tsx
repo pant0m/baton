@@ -1,7 +1,7 @@
 import { ApiError } from "@baton/core";
 import { Button, Callout, Dialog } from "@baton/ui";
 import { useRef, useState } from "react";
-import { errorMessage } from "../error-message";
+import { errorMessage } from "../shared/error-message";
 import { t } from "../i18n";
 
 type Current = { body: string; revision: number } | { title: string; description: string; revision: number };

@@ -8,12 +8,13 @@ import { Badge, Button, Callout, ColorSwatch, ColorSwatchPicker, ConfirmDialog, 
   SortableList, swatchColors } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useId, useState, type FormEvent } from "react";
-import { errorMessage } from "../error-message";
-import { format, t } from "../i18n";
-import { useWorkspace } from "../layout/workspace-guard";
+import { errorMessage } from "../shared/error-message";
+import { t } from "../i18n";
+import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
-import { statusLabel } from "../status-label";
-import { LoadFeedback, settingsError, sortLabels, type SettingsError } from "./settings-controls";
+import { statusLabel } from "../shared/status-label";
+import { settingsError, sortLabels, type SettingsError } from "./settings-controls";
+import { LoadFeedback } from "../shared/load-feedback";
 
 const categories = ["unstarted", "started", "done", "closed", "unknown"] as const;
 
@@ -87,8 +88,7 @@ function StatusGroup({ category, statuses, onOpen }: {
                 <Button key={type} variant="ghost" size="sm"
                   className={type === "archive" ? "text-danger-ink! hover:bg-danger-surface!" : ""}
                   onClick={() => editable({ type, status })}>
-                  {format(t(type === "rename" ? "renameStatus" : type === "recolor" ? "recolorStatus" : "archiveStatus"),
-                    { name: label })}
+                  {t(type === "rename" ? "renameStatus" : type === "recolor" ? "recolorStatus" : "archiveStatus", { name: label })}
                 </Button>
               ))}
             </div>}
@@ -112,7 +112,7 @@ function StatusForm({ dialog, onClose }: { dialog: Exclude<StatusDialog, { type:
   const colorErrorId = useId();
   const pending = create.isPending || update.isPending;
   const title = dialog.type === "create" ? t("newStatus") :
-    format(t(dialog.type === "rename" ? "renameStatus" : "recolorStatus"), { name: statusLabel(dialog.status) });
+    t(dialog.type === "rename" ? "renameStatus" : "recolorStatus", { name: statusLabel(dialog.status) });
   const showName = dialog.type !== "recolor";
   const showColor = dialog.type !== "rename";
   const nameError = showName && error?.field === "name" ? error.message : undefined;
@@ -145,7 +145,7 @@ function StatusForm({ dialog, onClose }: { dialog: Exclude<StatusDialog, { type:
             onChange={event => { setName(event.target.value); setError(undefined); }} />}
         </Field>}
         {showColor && <ColorSwatchPicker label={t("statusColor")} value={color} disabled={pending}
-          colorName={value => colorNames.get(value) ?? format(t("swatchCustom"), { color: value })}
+          colorName={value => colorNames.get(value) ?? t("swatchCustom", { color: value })}
           aria-invalid={colorError ? true : undefined} aria-describedby={colorError ? colorErrorId : undefined}
           onChange={value => { setColor(value); setError(undefined); }} />}
         {colorError && <p id={colorErrorId} role="alert" className="text-caption text-error">{colorError}</p>}

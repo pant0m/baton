@@ -9,13 +9,13 @@ import {
 import { useQuery } from "@tanstack/react-query";
 import { useState, type FormEvent, type ReactNode } from "react";
 import { canManageAgents } from "../agents/agent-display";
-import { errorMessage } from "../error-message";
-import { format, t } from "../i18n";
-import { useWorkspace } from "../layout/workspace-guard";
+import { errorMessage } from "../shared/error-message";
+import { formatCount, formatUsd, t } from "../i18n";
+import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
 import { RuntimeProvidersInspector } from "../runtimes/runtime-providers-panel";
 import { useRuntimes } from "../runtimes/runtime-display";
-import { LoadFeedback } from "./settings-controls";
+import { LoadFeedback } from "../shared/load-feedback";
 
 export type QuotaLevel = "ok" | "near" | "over";
 type QuotaStatus = QuotaLevel | "unset";
@@ -37,12 +37,6 @@ const statusBadges: Record<QuotaStatus, { tone: BadgeTone; label: string }> = {
 
 const barColors: Record<QuotaLevel, string> = { ok: "bg-action", near: "bg-warning-ink", over: "bg-danger-ink" };
 
-const numberFormat = new Intl.NumberFormat("zh-CN");
-const usdFormat = new Intl.NumberFormat("en-US", {
-  style: "currency", currency: "USD", minimumFractionDigits: 2, maximumFractionDigits: 4,
-});
-const formatTokens = (value: number) => numberFormat.format(value);
-const formatUsd = (value: number) => usdFormat.format(value);
 
 /** A zero limit counts as already reached so it never reads as unlimited headroom. */
 export function quotaRatio(used: number, limit: number) {
@@ -85,7 +79,7 @@ function QuotaCard({ title, badges, actions, children }: {
       className="grid min-w-0 content-start gap-3.5 rounded-panel border border-divider bg-surface p-4 shadow-(--shadow-card)">
       <div className="flex items-start justify-between gap-3">
         <div className="flex min-w-0 flex-wrap items-center gap-2 pt-0.5">
-          <h2 className="text-[14px] font-semibold text-ink">{title}</h2>
+          <h2 className="text-body font-semibold text-ink">{title}</h2>
           {badges}
         </div>
         {actions && <div className="shrink-0">{actions}</div>}
@@ -118,7 +112,7 @@ function UsageBudgetCard() {
       )}>
       <p className="text-caption text-muted">{t("usageQuotaIntro")}</p>
       <LoadFeedback queries={[query]} />
-      {budget && (hasLimits ? <BudgetMeters budget={budget} /> : <p className="text-[13px] text-muted">{t("usageQuotaEmpty")}</p>)}
+      {budget && (hasLimits ? <BudgetMeters budget={budget} /> : <p className="text-control text-muted">{t("usageQuotaEmpty")}</p>)}
       {editing && budget && (
         <BudgetDialog budget={budget} title={t(hasLimits ? "usageQuotaEdit" : "usageQuotaSetup")} onClose={() => setEditing(false)} />
       )}
@@ -134,7 +128,7 @@ function BudgetMeters({ budget }: { budget: UsageBudget }) {
   return (
     <div className="grid gap-3.5">
       {budget.tokenLimit !== null && (
-        <QuotaMeter label={t("usageQuotaTokens")} used={current.totalTokens} limit={budget.tokenLimit} format={formatTokens} />
+        <QuotaMeter label={t("usageQuotaTokens")} used={current.totalTokens} limit={budget.tokenLimit} format={formatCount} />
       )}
       {budget.costUsdLimit !== null && (
         <QuotaMeter label={t("usageQuotaCost")} used={current.costUsd ?? 0} limit={budget.costUsdLimit} format={formatUsd}
@@ -150,21 +144,21 @@ function QuotaMeter({ label, used, limit, format: formatValue, note }: {
   const ratio = quotaRatio(used, limit);
   const level = quotaLevel(ratio);
   const percent = Math.round(ratio * 100);
-  const usedText = format(t("usageQuotaUsed"), { used: formatValue(used), limit: formatValue(limit) });
+  const usedText = t("usageQuotaUsed", { used: formatValue(used), limit: formatValue(limit) });
   const balance = used > limit
-    ? format(t("usageQuotaOver"), { over: formatValue(used - limit) })
-    : format(t("usageQuotaRemaining"), { remaining: formatValue(limit - used) });
+    ? t("usageQuotaOver", { over: formatValue(used - limit) })
+    : t("usageQuotaRemaining", { remaining: formatValue(limit - used) });
   return (
     <div className="grid gap-1.5">
       <div className="flex flex-wrap items-baseline justify-between gap-x-3">
-        <span className="text-[13px] font-medium text-ink">{label}</span>
+        <span className="text-control font-medium text-ink">{label}</span>
         <span className={`text-caption font-medium tabular-nums ${
           level === "over" ? "text-danger-ink" : level === "near" ? "text-warning-ink" : "text-muted"}`}>
-          {format(t("usageQuotaPercent"), { percent })}
+          {t("usageQuotaPercent", { percent })}
         </span>
       </div>
       <div role="progressbar" aria-label={label} aria-valuemin={0} aria-valuemax={100}
-        aria-valuenow={Math.min(percent, 100)} aria-valuetext={`${usedText} · ${format(t("usageQuotaPercent"), { percent })}`}
+        aria-valuenow={Math.min(percent, 100)} aria-valuetext={`${usedText} · ${t("usageQuotaPercent", { percent })}`}
         data-level={level}
         className="h-2 overflow-hidden rounded-full bg-surface-subtle">
         <div className={`h-full rounded-full transition-[width] ${barColors[level]}`}

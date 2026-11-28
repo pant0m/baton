@@ -4,11 +4,10 @@ import { useQuery } from "@tanstack/react-query";
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import { useAgentWorkload } from "../agents/agent-workload";
 import { t } from "../i18n";
-import { tCollab } from "../i18n/zh-collab";
-import { useWorkspace } from "../layout/workspace-guard";
+import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
 import { DraftUploads, escapeMarkdownName, initialDraftFiles } from "./draft-uploads";
-import { Markdown } from "./markdown";
+import { Markdown } from "../shared/markdown";
 import { MentionPopover, type MentionOption } from "./mention-popover";
 
 type Props = {
@@ -136,7 +135,7 @@ export function CommentEditor({
     void onSubmit(value, files.flatMap(file => file.file && file.attachment ? [file.attachment.id] : []));
   }}>
     {preview ? (value ? <Markdown source={value} slug={slug} members={members} membersReady={membersReady} membersTruncated={membersTruncated} apiBase={previewBase} /> :
-      <p className="text-muted">{t("issueDescriptionEmpty")}</p>) : <Field label={label} error={invalid ?? error} hint={comment === "create" ? tCollab("commentNoteHint") : undefined}>
+      <p className="text-muted">{t("issueDescriptionEmpty")}</p>) : <Field label={label} error={invalid ?? error} hint={comment === "create" ? t("commentNoteHint") : undefined}>
       {props => <div className="relative">
         <Textarea {...props} ref={textarea} autoFocus={autoFocus} rows={previewBase === undefined ? 3 : 7}
           value={value} disabled={pending} aria-autocomplete="list" aria-haspopup="listbox"

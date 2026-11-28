@@ -4,10 +4,10 @@ import {
 import { Button } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import { tChats } from "../i18n/zh-chats";
-import { GlobalCreateIssue } from "../layout/global-create-issue";
-import { useAuth } from "../layout/auth-guard";
-import { useWorkspace } from "../layout/workspace-guard";
+import { t } from "../i18n";
+import { GlobalCreateIssue } from "../issues/global-create-issue";
+import { useAuth } from "../platform/auth-guard";
+import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
 import { NavigationLink, useNavigation } from "../platform/navigation";
 import { useChatDraftStore, useChatDraftScopeStore } from "./chat-draft-store";
@@ -36,7 +36,7 @@ export function ChatIssueAction({ message, previous }: { message: ChatMessage; p
     if (live)
       return (
         <p className="text-caption" role="status">
-          {tChats("chatIssuePublished")}{" "}
+          {t("chatIssuePublished")}{" "}
           <NavigationLink href={paths.issue(workspace.slug, live.identifier)}>
             {live.identifier} · {live.title}
           </NavigationLink>
@@ -44,19 +44,19 @@ export function ChatIssueAction({ message, previous }: { message: ChatMessage; p
       );
     return (
       <p className="text-caption text-muted" role="status">
-        {issue.isError ? tChats("chatIssueLinkUnavailable") : tChats("chatIssueChecking")}
+        {issue.isError ? t("chatIssueLinkUnavailable") : t("chatIssueChecking")}
       </p>
     );
   }
   return (
     <div>
-      {deleted && <p className="text-caption text-muted" role="status">{tChats("chatIssueDeleted")}</p>}
+      {deleted && <p className="text-caption text-muted" role="status">{t("chatIssueDeleted")}</p>}
       <Button
         variant={requested ? "secondary" : "ghost"}
         className="min-h-7 px-2 py-0.5 text-caption"
         onClick={() => setOpen(true)}
       >
-        {tChats(deleted ? "chatIssueRecreate" : requested ? "chatIssueSuggested" : "chatIssueCreate")}
+        {t(deleted ? "chatIssueRecreate" : requested ? "chatIssueSuggested" : "chatIssueCreate")}
       </Button>
       {open && (
         <GlobalCreateIssue
@@ -90,7 +90,7 @@ export function ChatIssueAttachment({ scope }: { scope: ChatDraftScope }) {
   const issue = useQuery({ ...issueQueryOptions(api, workspace.id, ref), enabled: !!ref && !ref.includes("/") });
   const draft = useChatDraftStore(scope, (state) => state.draft);
   const setDraft = useChatDraftStore(scope, (state) => state.setDraft);
-  const label = tChats("chatAttachedIssue") + " · ";
+  const label = t("chatAttachedIssue") + " · ";
   // The reference is part of the editable, owner-scoped draft, including during surface changes and retries.
   if (draft.startsWith(label)) {
     const separator = draft.indexOf("\n\n");
@@ -100,7 +100,7 @@ export function ChatIssueAttachment({ scope }: { scope: ChatDraftScope }) {
         className="justify-self-start text-caption"
         onClick={() => setDraft(separator < 0 ? "" : draft.slice(separator + 2))}
       >
-        {tChats("chatRemoveIssue")}
+        {t("chatRemoveIssue")}
       </Button>
     );
   }
@@ -112,7 +112,7 @@ export function ChatIssueAttachment({ scope }: { scope: ChatDraftScope }) {
       className="justify-self-start text-caption"
       onClick={() => setDraft(`${reference}\n\n${draft}`)}
     >
-      {tChats("chatAttachIssue")} · {issue.data.identifier}
+      {t("chatAttachIssue")} · {issue.data.identifier}
     </Button>
   );
 }

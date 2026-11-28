@@ -6,11 +6,11 @@ import { Button, Callout, ConfirmDialog } from "@baton/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { BindingControls, BindingPicker } from "../agents/binding-controls";
-import { errorMessage } from "../error-message";
-import { format, t } from "../i18n";
-import { useWorkspace } from "../layout/workspace-guard";
+import { errorMessage } from "../shared/error-message";
+import { t } from "../i18n";
+import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
-import { LoadFeedback } from "../settings/settings-controls";
+import { LoadFeedback } from "../shared/load-feedback";
 import { MCPForm } from "./mcp-form";
 import { MCPList, MCPMetadata } from "./mcp-settings-page";
 
@@ -97,7 +97,7 @@ function PrivateMCPServers({ agentId, canManage }: { agentId: string; canManage:
           error={remove.isError ? errorMessage(remove.error) : undefined}
           onClose={() => { remove.reset(); close(); }}
           onConfirm={() => remove.mutate({ agentId, id: dialog.server.id }, { onSuccess: close })}>
-          <p className="text-muted">{format(t("mcpDeleteWarning"), { name: dialog.server.name })}</p>
+          <p className="text-muted">{t("mcpDeleteWarning", { name: dialog.server.name })}</p>
         </ConfirmDialog>
       )}
     </section>

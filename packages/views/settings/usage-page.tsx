@@ -4,16 +4,19 @@ import {
   paths, usageSummaryQueryOptions,
   type Agent, type UsageByAgent, type UsageByModel, type UsageDaily, type UsageRange, type UsageScope, type UsageSummary,
 } from "@baton/core";
-import { Avatar, Badge, BarChart, BarChartIcon, EmptyState, SegmentedControl, type BarChartItem } from "@baton/ui";
+import {
+  Avatar, Badge, BarChart, BarChartIcon, DataTable, EmptyState, SegmentedControl, TableBody, TableCell, TableHead, TableHeaderCell,
+  TableRow, type BarChartItem,
+} from "@baton/ui";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
 import { useWorkspaceAgents } from "../agents/actor-options";
-import { format, t } from "../i18n";
-import { useWorkspace } from "../layout/workspace-guard";
+import { formatCount as count, formatUtcMonthDay, formatUtcShortDate, t } from "../i18n";
+import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
 import { NavigationLink } from "../platform/navigation";
-import { formatReportedCost, formatRunCost, formatUsageCount as count } from "../runs/run-display";
-import { LoadFeedback } from "./settings-controls";
+import { formatReportedCost, formatRunCost } from "../runs/run-display";
+import { LoadFeedback } from "../shared/load-feedback";
 import { UsageQuotaSection } from "./usage-quota-section";
 
 type DailyMetric = "tokens" | "runs";
@@ -33,8 +36,6 @@ const metricOptions = [
 ] as const satisfies readonly { value: DailyMetric; label: string }[];
 const rangeDays: Partial<Record<UsageRange, number>> = { "7d": 7, "30d": 30 };
 
-const dayLabel = new Intl.DateTimeFormat("zh-CN", { month: "long", day: "numeric", timeZone: "UTC" });
-const dayTick = new Intl.DateTimeFormat("zh-CN", { month: "numeric", day: "numeric", timeZone: "UTC" });
 const dayMs = 86_400_000;
 
 export function formatUsageCost({ costUsd, costReportedRows, costTotalRows }: {
@@ -61,13 +62,13 @@ function dailySeries(daily: readonly UsageDaily[], range: UsageRange): UsageDail
 function chartItems(daily: readonly UsageDaily[], metric: DailyMetric): BarChartItem[] {
   return daily.map(day => {
     const time = new Date(`${day.date}T00:00:00Z`);
-    const tokens = format(t("usageDailyTokensValue"), { count: count(day.totalTokens) });
-    const runs = format(t("usageDailyRunsValue"), { count: count(day.runCount) });
-    const cost = day.costUsd === null ? "" : ` · ${format(t("usageDailyCost"), { cost: formatRunCost(day.costUsd) })}`;
+    const tokens = t("usageDailyTokensValue", { count: count(day.totalTokens) });
+    const runs = t("usageDailyRunsValue", { count: count(day.runCount) });
+    const cost = day.costUsd === null ? "" : ` · ${t("usageDailyCost", { cost: formatRunCost(day.costUsd) })}`;
     return {
       key: day.date,
-      label: dayLabel.format(time),
-      shortLabel: dayTick.format(time),
+      label: formatUtcMonthDay(time),
+      shortLabel: formatUtcShortDate(time),
       value: metric === "tokens" ? day.totalTokens : day.runCount,
       formattedValue: metric === "tokens" ? tokens : runs,
       subtitle: `${metric === "tokens" ? runs : tokens}${cost}`,
@@ -135,18 +136,18 @@ function UsageStats({ summary: { totals, byAgent, byModel } }: { summary: UsageS
   const partial = totals.costReportedRows > 0 && totals.costReportedRows < totals.costTotalRows;
   return (
     <dl className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-      <StatCard label={t("usageTotalRuns")} value={count(totals.runCount)} caption={format(t("usageRunBreakdown"), {
+      <StatCard label={t("usageTotalRuns")} value={count(totals.runCount)} caption={t("usageRunBreakdown", {
         completed: count(totals.completedRuns), failed: count(totals.failedRuns), cancelled: count(totals.cancelledRuns),
       })} />
-      <StatCard label={t("usageTotalTokens")} value={count(totals.totalTokens)} caption={format(t("usageTokenBreakdown"), {
+      <StatCard label={t("usageTotalTokens")} value={count(totals.totalTokens)} caption={t("usageTokenBreakdown", {
         input: count(totals.inputTokens), output: count(totals.outputTokens),
       })} />
       <StatCard label={t("usageReportedCost")} value={formatUsageCost(totals)}
         caption={partial ? t("usageCostPartialNote") : totals.costTotalRows > 0
-          ? format(t("usageCostCoverage"), { reported: count(totals.costReportedRows), total: count(totals.costTotalRows) })
+          ? t("usageCostCoverage", { reported: count(totals.costReportedRows), total: count(totals.costTotalRows) })
           : undefined} />
       <StatCard label={t("usageActiveAgents")} value={count(byAgent.length)}
-        caption={format(t("usageActiveModels"), { count: count(byModel.length) })} />
+        caption={t("usageActiveModels", { count: count(byModel.length) })} />
     </dl>
   );
 }
@@ -155,7 +156,7 @@ function Card({ title, actions, children }: { title: string; actions?: ReactNode
   return (
     <section aria-label={title} className="grid min-w-0 gap-3.5 rounded-panel border border-divider bg-surface p-4 shadow-(--shadow-card)">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 className="text-[14px] font-semibold text-ink">{title}</h2>
+        <h2 className="text-body font-semibold text-ink">{title}</h2>
         {actions}
       </div>
       {children}
@@ -170,34 +171,28 @@ function DailyTrend({ daily }: { daily: readonly UsageDaily[] }) {
     <Card title={t("usageDailyTrend")} actions={
       <SegmentedControl size="sm" label={t("usageDailyMetric")} options={metricOptions} value={metric} onChange={setMetric} />
     }>
-      <BarChart items={chartItems(daily, metric)} ariaLabel={format(t("usageDailyChart"), { metric: metricLabel })}
+      <BarChart items={chartItems(daily, metric)} ariaLabel={t("usageDailyChart", { metric: metricLabel })}
         emptyLabel={t("usageDailyEmpty")} />
     </Card>
   );
 }
 
-const headCell = "px-4 py-2.5 font-medium whitespace-nowrap";
-const numberCell = "px-4 py-2.5 text-right whitespace-nowrap tabular-nums";
 
 function UsageTable({ columns, children, empty }: {
   columns: readonly { key: string; label: string; numeric?: boolean }[];
   children: ReactNode;
   empty: boolean;
 }) {
-  if (empty) return <p className="text-[13px] text-muted">{t("usageNoRows")}</p>;
+  if (empty) return <p className="text-control text-muted">{t("usageNoRows")}</p>;
   return (
-    <div className="-mx-4 -mb-4 overflow-x-auto border-t border-divider">
-      <table className="w-full text-left text-[13.5px]">
-        <thead className="border-b border-divider bg-surface-subtle/60 text-caption text-muted">
-          <tr>
-            {columns.map(column => (
-              <th key={column.key} scope="col" className={`${headCell} ${column.numeric ? "text-right" : ""}`}>{column.label}</th>
-            ))}
-          </tr>
-        </thead>
-        <tbody className="divide-y divide-divider">{children}</tbody>
-      </table>
-    </div>
+    <DataTable variant="flush" className="-mx-4 -mb-4">
+      <TableHead>
+        {columns.map(column => (
+          <TableHeaderCell key={column.key} align={column.numeric ? "end" : "start"}>{column.label}</TableHeaderCell>
+        ))}
+      </TableHead>
+      <TableBody>{children}</TableBody>
+    </DataTable>
   );
 }
 
@@ -216,18 +211,18 @@ function ModelTable({ rows }: { rows: readonly UsageByModel[] }) {
     <Card title={t("usageByModel")}>
       <UsageTable columns={modelColumns} empty={!rows.length}>
         {rows.map(row => (
-          <tr key={JSON.stringify([row.provider, row.model])} className="transition-colors hover:bg-surface-subtle/50">
-            <th scope="row" className="px-4 py-2.5 text-left font-medium text-ink">
+          <TableRow key={JSON.stringify([row.provider, row.model])}>
+            <TableHeaderCell scope="row">
               <span className="block wrap-anywhere">{row.model || t("runUnknown")}</span>
               <span className="block text-caption font-normal text-muted wrap-anywhere">{row.provider || t("runUnknown")}</span>
-            </th>
-            <td className={numberCell}>{count(row.runCount)}</td>
-            <td className={numberCell}>{count(row.inputTokens)}</td>
-            <td className={numberCell}>{count(row.outputTokens)}</td>
-            <td className={numberCell}>{count(row.cacheReadTokens)} / {count(row.cacheWriteTokens)}</td>
-            <td className={`${numberCell} font-medium`}>{count(row.totalTokens)}</td>
-            <td className={numberCell}>{formatUsageCost(row)}</td>
-          </tr>
+            </TableHeaderCell>
+            <TableCell numeric>{count(row.runCount)}</TableCell>
+            <TableCell numeric>{count(row.inputTokens)}</TableCell>
+            <TableCell numeric>{count(row.outputTokens)}</TableCell>
+            <TableCell numeric>{count(row.cacheReadTokens)} / {count(row.cacheWriteTokens)}</TableCell>
+            <TableCell numeric className="font-medium">{count(row.totalTokens)}</TableCell>
+            <TableCell numeric>{formatUsageCost(row)}</TableCell>
+          </TableRow>
         ))}
       </UsageTable>
     </Card>
@@ -252,8 +247,8 @@ function AgentTable({ rows }: { rows: readonly UsageByAgent[] }) {
           const agent = byId.get(row.agentId);
           const name = agent?.name ?? t("usageUnknownAgent");
           return (
-            <tr key={row.agentId} className="transition-colors hover:bg-surface-subtle/50">
-              <th scope="row" className="px-4 py-2.5 text-left font-medium text-ink">
+            <TableRow key={row.agentId}>
+              <TableHeaderCell scope="row">
                 <span className="flex min-w-0 items-center gap-2">
                   <Avatar kind="agent" size="xs" name={name} />
                   {agent
@@ -261,16 +256,16 @@ function AgentTable({ rows }: { rows: readonly UsageByAgent[] }) {
                     : <span className="min-w-0 text-muted wrap-anywhere">{name}</span>}
                   {agent?.archivedAt && <Badge tone="neutral">{t("agentArchived")}</Badge>}
                 </span>
-              </th>
-              <td className={numberCell}>
+              </TableHeaderCell>
+              <TableCell numeric>
                 <span className="block">{count(row.runCount)}</span>
-                <span className="block text-caption text-muted">{format(t("usageAgentRunBreakdown"), {
+                <span className="block text-caption text-muted">{t("usageAgentRunBreakdown", {
                   completed: count(row.completedRuns), failed: count(row.failedRuns),
                 })}</span>
-              </td>
-              <td className={`${numberCell} font-medium`}>{count(row.totalTokens)}</td>
-              <td className={numberCell}>{formatUsageCost(row)}</td>
-            </tr>
+              </TableCell>
+              <TableCell numeric className="font-medium">{count(row.totalTokens)}</TableCell>
+              <TableCell numeric>{formatUsageCost(row)}</TableCell>
+            </TableRow>
           );
         })}
       </UsageTable>

@@ -5,9 +5,12 @@ import rehypeSanitize, { defaultSchema } from "rehype-sanitize";
 import remarkGfm from "remark-gfm";
 import type { ReactNode } from "react";
 import { t } from "../i18n";
-import { tChats } from "../i18n/zh-chats";
-import { tCollab } from "../i18n/zh-collab";
 import { NavigationLink } from "../platform/navigation";
+import { indexBy } from "./actor-directory";
+
+// Mention links may carry upper-case ids, so lookups compare ids case-insensitively.
+const lowerCaseId = (item: { id: string }) => item.id.toLowerCase();
+const lowerCaseUserId = (member: Member) => member.userId.toLowerCase();
 
 const uuid = "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}";
 const mention = new RegExp(`^mention://(member|issue|agent|squad)/(${uuid})$`);
@@ -97,11 +100,11 @@ function CodeBlock({ children, raw }: { children?: ReactNode; raw: string }) {
         <button
           type="button"
           onClick={() => void copy(raw)}
-          className="absolute top-2 right-2 inline-flex cursor-pointer items-center gap-1 rounded-control border border-divider bg-surface/90 px-2 py-1 text-[11px] font-medium text-muted opacity-0 shadow-(--shadow-card) transition-opacity group-hover:opacity-100 hover:text-ink focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-action"
-          aria-label={tChats(copied ? "chatCodeCopied" : "chatCopyCode")}
+          className="absolute top-2 right-2 inline-flex cursor-pointer items-center gap-1 rounded-control border border-divider bg-surface/90 px-2 py-1 text-dense font-medium text-muted opacity-0 shadow-(--shadow-card) transition-opacity group-hover:opacity-100 hover:text-ink focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-action"
+          aria-label={t(copied ? "chatCodeCopied" : "chatCopyCode")}
         >
           {copied ? <CheckIcon /> : <CopyIcon />}
-          <span>{tChats(copied ? "chatCodeCopied" : "chatCopyCode")}</span>
+          <span>{t(copied ? "chatCodeCopied" : "chatCopyCode")}</span>
         </button>
       )}
     </div>
@@ -138,20 +141,20 @@ export function Markdown({ source, slug, members, agents, squads, membersReady =
       const label = node ? plainText(node) : "";
       if (kind === "issue") return <NavigationLink href={paths.issue(slug, id)}>{label}</NavigationLink>;
       if (kind === "agent") {
-        const agent = agents?.find(item => item.id.toLowerCase() === id);
+        const agent = agents && indexBy(agents, lowerCaseId).get(id);
         const displayLabel = agent ? `@${agent.name}` : (label.startsWith("@") ? label : `@${label}`);
-        return <span className="rounded-control bg-info-surface px-1.5" data-mention-kind="agent" title={tCollab("mentionAgent")}>
+        return <span className="rounded-control bg-info-surface px-1.5" data-mention-kind="agent" title={t("mentionAgent")}>
           {displayLabel}
         </span>;
       }
       if (kind === "squad") {
-        const squad = squads?.find(item => item.id.toLowerCase() === id);
+        const squad = squads && indexBy(squads, lowerCaseId).get(id);
         const displayLabel = squad ? `@${squad.name}` : (label.startsWith("@") ? label : `@${label}`);
-        return <span className="rounded-control bg-info-surface px-1.5" data-mention-kind="squad" title={tCollab("mentionSquad")}>
+        return <span className="rounded-control bg-info-surface px-1.5" data-mention-kind="squad" title={t("mentionSquad")}>
           {displayLabel}
         </span>;
       }
-      const member = members.find(person => person.userId.toLowerCase() === id);
+      const member = indexBy(members, lowerCaseUserId).get(id);
       const former = membersReady && !membersTruncated && !member;
       const style = member ? "bg-info-surface" : former ? "bg-canvas text-muted" : "border border-divider text-muted";
       return <span className={`rounded-control px-1.5 ${style}`} title={former ? t("workflowFormerMember") : undefined}>

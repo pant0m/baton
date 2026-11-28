@@ -115,6 +115,53 @@ const cacheMutationMethods = new Set(["invalidateQueries", "setQueryData", "setQ
 const viewCacheMutation = accessRule((_object, property) => cacheMutationMethods.has(property),
 "{{property}} belongs in @baton/core: call its cache helper or mutation hook instead of mutating the QueryClient in a view.");
 
+// User-facing Chinese copy lives in the views catalog; this sees strings, templates and JSX text, not comments or regexes.
+const hanScript = /\p{Script=Han}/u;
+
+const noCjkOutsideI18n = {
+  create(context) {
+    const report = (node) => context.report({ node,
+      message: "Move Chinese copy into packages/views/i18n/catalog and render it with t()." });
+    return {
+      Literal: (node) => { if (typeof node.value === "string" && hanScript.test(node.value)) report(node); },
+      TemplateElement: (node) => { if (hanScript.test(node.value.cooked ?? node.value.raw)) report(node); },
+      JSXText: (node) => { if (hanScript.test(node.value)) report(node); },
+    };
+  },
+};
+
+const viewsRoot = resolve(import.meta.dirname, "packages/views");
+// Layers every feature builds on. They may import each other, but never a feature module or the package barrel.
+const sharedViewLayers = ["shared", "platform", "i18n"];
+
+const sharedViewBoundaries = {
+  create(context) {
+    const folder = dirname(context.filename);
+
+    function check(source) {
+      const specifier = stringValue(source);
+      if (specifier === undefined) return;
+      const selfImport = specifier === "@baton/views" || specifier.startsWith("@baton/views/");
+      const isRelative = specifier === "." || specifier.startsWith("./") || isParentPath(specifier);
+      if (!selfImport && !isRelative) return;
+      const target = selfImport ? specifier.slice("@baton/views/".length) : relative(viewsRoot, resolve(folder, specifier));
+      if (!selfImport && isParentPath(target)) return;
+      const [top] = target.split(/[\\/]/u);
+      if (!sharedViewLayers.includes(top)) {
+        context.report({ node: source, data: { specifier },
+          message: "Shared view layers must not import the feature module {{specifier}}; move the code into shared/ instead." });
+      }
+    }
+
+    return {
+      ImportDeclaration: (node) => check(node.source),
+      ExportNamedDeclaration: (node) => check(node.source),
+      ExportAllDeclaration: (node) => check(node.source),
+      ImportExpression: (node) => check(node.source),
+    };
+  },
+};
+
 export default tseslint.config(
   { ignores: ["**/dist/**", "**/.next/**", "**/.turbo/**", "**/coverage/**"] },
   eslint.configs.recommended,
@@ -122,6 +169,7 @@ export default tseslint.config(
   { plugins: { baton: { rules: {
     "package-imports": packageImports, "platform-access": platformAccess, "clipboard-access": clipboardAccess,
     "no-raw-run-event-dialect": runEventDialect, "no-view-cache-mutation": viewCacheMutation,
+    "no-cjk-outside-i18n": noCjkOutsideI18n, "shared-view-boundaries": sharedViewBoundaries,
   } } } },
   ...Object.keys(packageRestrictions).map((pkg) => ({
     files: [`packages/${pkg}/**/*.{js,jsx,mjs,cjs,ts,tsx,mts,cts}`],
@@ -146,5 +194,15 @@ export default tseslint.config(
     files: ["packages/views/**/*.{ts,tsx}"],
     ignores: ["**/*.test.{ts,tsx}"],
     rules: { "baton/no-view-cache-mutation": "error" },
+  },
+  {
+    files: ["packages/ui/**/*.{ts,tsx}", "packages/views/**/*.{ts,tsx}", "apps/web/**/*.{ts,tsx}"],
+    ignores: ["packages/views/i18n/**", "**/*.test.{ts,tsx}"],
+    rules: { "baton/no-cjk-outside-i18n": "error" },
+  },
+  {
+    files: ["packages/views/shared/**/*.{ts,tsx}", "packages/views/platform/**/*.{ts,tsx}"],
+    ignores: ["**/*.test.{ts,tsx}"],
+    rules: { "baton/shared-view-boundaries": "error" },
   },
 );

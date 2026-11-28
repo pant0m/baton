@@ -1,9 +1,9 @@
 import { useState } from "react";
 import { useCreateSkillMutation, useUpdateSkillMutation, type SkillDetail } from "@baton/core";
 import { Button, Callout, Dialog, Field, Input, Textarea } from "@baton/ui";
-import { errorMessage } from "../error-message";
+import { errorMessage } from "../shared/error-message";
 import { t } from "../i18n";
-import { useWorkspace } from "../layout/workspace-guard";
+import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
 
 export function SkillForm({ skill: initialSkill, onClose }: { skill?: SkillDetail; onClose: () => void }) {

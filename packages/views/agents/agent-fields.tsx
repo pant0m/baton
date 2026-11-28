@@ -1,10 +1,11 @@
 import type { Agent, CreateAgentInput, GenerateAgentDraft, Runtime } from "@baton/core";
 import { Button, Field, Input, Select, Textarea } from "@baton/ui";
 import { useRef, useState } from "react";
-import { format, t } from "../i18n";
+import { t } from "../i18n";
 import { thinkingLabels, thinkingLevels } from "./agent-display";
 import { AgentEnvFields, type EnvRow } from "./agent-env-fields";
 import { AgentModelField } from "./agent-model-field";
+import { findById } from "../shared/actor-directory";
 
 const encoder = new TextEncoder();
 const maxArgs = 32;
@@ -65,7 +66,7 @@ export function agentInput(values: AgentFieldValues): { input: CreateAgentInput 
     return { error: t("agentArgsInvalid") };
   }
   if (newKeys.some(key => key.length > 128)) return { error: t("agentEnvKeyTooLong") };
-  if (reservedKey) return { error: format(t("agentEnvKeyReserved"), { key: reservedKey }) };
+  if (reservedKey) return { error: t("agentEnvKeyReserved", { key: reservedKey }) };
   if (newKeys.some(key => !/^[A-Za-z_][A-Za-z0-9_]*$/u.test(key))) return { error: t("agentEnvKeyInvalid") };
   if (new Set(keys).size !== keys.length) return { error: t("agentEnvKeyDuplicate") };
   const envVars = Object.fromEntries(envRows.flatMap(row =>
@@ -108,7 +109,7 @@ export function AgentExecutionFields({ values, change, nextId, workspaceId, runt
 }) {
   const { args, envRows } = values;
   return <>
-    <AgentModelField workspaceId={workspaceId} runtime={runtimes.find(runtime => runtime.id === values.runtimeId)}
+    <AgentModelField workspaceId={workspaceId} runtime={findById(runtimes, values.runtimeId)}
       value={values.model} onChange={model => change({ model })} />
     <Field label={t("agentThinking")}>
       {control => <Select {...control} value={values.thinking} onChange={event => change({ thinking: event.target.value })}>
@@ -125,11 +126,11 @@ export function AgentExecutionFields({ values, change, nextId, workspaceId, runt
       <p className="text-caption text-muted">{t("agentArgsHint")}</p>
       {args.map((arg, index) => (
         <div key={arg.id} className="grid grid-cols-[minmax(0,1fr)_auto] items-end gap-2">
-          <Field label={format(t("agentArgNumber"), { number: index + 1 })}>
+          <Field label={t("agentArgNumber", { number: index + 1 })}>
             {control => <Input {...control} value={arg.value} required spellCheck={false}
               onChange={event => change({ args: args.map(item => item.id === arg.id ? { ...item, value: event.target.value } : item) })} />}
           </Field>
-          <Button variant="ghost" aria-label={format(t("agentArgRemoveNumber"), { number: index + 1 })}
+          <Button variant="ghost" aria-label={t("agentArgRemoveNumber", { number: index + 1 })}
             onClick={() => change({ args: args.filter(item => item.id !== arg.id) })}>{t("agentArgRemove")}</Button>
         </div>
       ))}

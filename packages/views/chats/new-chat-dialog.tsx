@@ -7,13 +7,13 @@ import { useState } from "react";
 import { AgentWorkloadBadges, useAgentWorkload } from "../agents/agent-workload";
 import { useWorkspaceAgents } from "../agents/actor-options";
 import { t } from "../i18n";
-import { tChats } from "../i18n/zh-chats";
-import { useAuth } from "../layout/auth-guard";
-import { useWorkspace } from "../layout/workspace-guard";
+import { useAuth } from "../platform/auth-guard";
+import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
 import { useNavigation } from "../platform/navigation";
 import { RuntimeCLIBadge, RuntimeStatus, useRuntimes } from "../runtimes/runtime-display";
 import { chatErrorMessage, describeChatExecutor, type ChatExecutorContext } from "./chat-composer";
+import { findById } from "../shared/actor-directory";
 
 /** Loads what the executor disclosure needs: agents, runtimes and members, plus their loading state. */
 export function useChatExecutorData() {
@@ -64,7 +64,7 @@ export function NewChatDialog({ initialAgentId, onClose }: { initialAgentId?: st
 
   function submit() {
     if (!resolvedAgentId) {
-      setValidationError(tChats("chatCreateAgentRequired"));
+      setValidationError(t("chatCreateAgentRequired"));
       return;
     }
     if (!selectedExecutor.canProceed) return;
@@ -85,7 +85,7 @@ export function NewChatDialog({ initialAgentId, onClose }: { initialAgentId?: st
   }
 
   return (
-    <Dialog title={tChats("chatCreateTitle")} onClose={onClose} busy={createChat.isPending}>
+    <Dialog title={t("chatCreateTitle")} onClose={onClose} busy={createChat.isPending}>
       <form
         className="grid gap-4"
         onSubmit={event => {
@@ -94,18 +94,18 @@ export function NewChatDialog({ initialAgentId, onClose }: { initialAgentId?: st
         }}
       >
         {activeAgents.length === 0 ? (
-          <p className="text-muted">{tChats("chatCreateNoActiveAgents")}</p>
+          <p className="text-muted">{t("chatCreateNoActiveAgents")}</p>
         ) : (
           <>
             <fieldset className="grid gap-2">
-              <legend className="font-medium text-ink">{tChats("chatCreateAgentLabel")}</legend>
+              <legend className="font-medium text-ink">{t("chatCreateAgentLabel")}</legend>
               <div className="grid max-h-64 gap-2 overflow-y-auto">
                 {activeAgents.map(agent => {
                   const executor = describeChatExecutor(agent, runtimes, members, executorContext);
                   const load = workload.get(agent.id);
                   const online = load?.online ?? executor.runtimeOnline;
                   const checked = agent.id === resolvedAgentId;
-                  const runtime = agent.runtimeId ? runtimes?.find(item => item.id === agent.runtimeId) : undefined;
+                  const runtime = agent.runtimeId ? findById(runtimes, agent.runtimeId) : undefined;
                   return (
                     <label
                       key={agent.id}
@@ -158,13 +158,13 @@ export function NewChatDialog({ initialAgentId, onClose }: { initialAgentId?: st
               </Callout>
             )}
 
-            <Field label={tChats("chatCreateTitleLabel")}>
+            <Field label={t("chatCreateTitleLabel")}>
               {props => (
                 <Input
                   {...props}
                   value={title}
                   disabled={createChat.isPending}
-                  placeholder={tChats("chatCreateTitlePlaceholder")}
+                  placeholder={t("chatCreateTitlePlaceholder")}
                   onChange={event => setTitle(event.target.value)}
                 />
               )}
@@ -182,7 +182,7 @@ export function NewChatDialog({ initialAgentId, onClose }: { initialAgentId?: st
           </Button>
           {activeAgents.length > 0 && (
             <Button type="submit" loading={createChat.isPending} disabled={!selectedExecutor.canProceed}>
-              {tChats("chatCreateSubmit")}
+              {t("chatCreateSubmit")}
             </Button>
           )}
         </div>

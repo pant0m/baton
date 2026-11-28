@@ -5,12 +5,13 @@ import {
 import { Badge, Button, Callout, ConfirmDialog, Dialog, EmptyState, Field, Input, Select } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useId, useState, type FormEvent } from "react";
-import { errorMessage } from "../error-message";
-import { format, t } from "../i18n";
-import { useWorkspace } from "../layout/workspace-guard";
+import { errorMessage, validationField } from "../shared/error-message";
+import { t, type MessageKey } from "../i18n";
+import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
 import { useRuntimes } from "../runtimes/runtime-display";
-import { LoadFeedback, type SettingsError } from "../settings/settings-controls";
+import type { SettingsError } from "../settings/settings-controls";
+import { LoadFeedback } from "../shared/load-feedback";
 import { LocalDirPickerDialog } from "./local-dir-picker-dialog";
 
 type Repository = Extract<ProjectResource, { kind: "repository" }>;
@@ -22,7 +23,7 @@ type ResourceDialog =
 
 const modes = {
   in_place: "projectInPlace", worktree: "projectWorktree", unknown: "projectUnknownMode",
-} as const satisfies Record<LocalDirectoryMode, Parameters<typeof t>[0]>;
+} as const satisfies Record<LocalDirectoryMode, MessageKey>;
 
 export function ResourcesPanel({ projectId, deleting = false }: { projectId: string; deleting?: boolean }) {
   const api = useApi();
@@ -90,10 +91,10 @@ export function ResourcesPanel({ projectId, deleting = false }: { projectId: str
                   </dl>
                   <div className="flex flex-wrap gap-1">
                     <Button variant="secondary" size="sm" onClick={() => setDialog({ type: "edit", resource })}>
-                      {format(t("projectEditResource"), { name: resource.label || resource.ref.url })}
+                      {t("projectEditResource", { name: resource.label || resource.ref.url })}
                     </Button>
                     <Button variant="ghost" size="sm" className="text-danger-ink! hover:bg-danger-surface!" onClick={() => setDialog({ type: "remove", resource })}>
-                      {format(t("projectRemoveResource"), { name: resource.label || resource.ref.url })}
+                      {t("projectRemoveResource", { name: resource.label || resource.ref.url })}
                     </Button>
                   </div>
                 </div>
@@ -130,7 +131,7 @@ export function ResourcesPanel({ projectId, deleting = false }: { projectId: str
                     </div>
                     {resource.ref.mode !== "unknown" && (
                       <Button variant="ghost" size="sm" className="text-danger-ink! hover:bg-danger-surface!" onClick={() => setDialog({ type: "remove", resource })}>
-                        {format(t("projectRemoveResource"), { name: resource.label || resource.ref.path })}
+                        {t("projectRemoveResource", { name: resource.label || resource.ref.path })}
                       </Button>
                     )}
                   </div>
@@ -182,7 +183,7 @@ function RepositoryForm({ projectId, resource, onClose }: { projectId: string; r
       }
       onClose();
     } catch (cause) {
-      const field = cause instanceof ApiError && cause.code === "validation" ? cause.field : undefined;
+      const field = validationField(cause);
       const duplicate = cause instanceof ApiError && cause.code === "duplicate_resource" && !resource;
       setError({ field: duplicate ? "url" : field, message: errorMessage(cause) });
     }

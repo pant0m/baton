@@ -4,12 +4,12 @@ import {
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Button, Callout, Dialog, DialogBody, DialogFooter, DialogForm, Field, Input, Select } from "@baton/ui";
 import { useId, useLayoutEffect, useRef, useState, type FormEvent } from "react";
-import { errorMessage } from "../error-message";
-import { format, t } from "../i18n";
-import { useWorkspace } from "../layout/workspace-guard";
+import { errorMessage } from "../shared/error-message";
+import { t } from "../i18n";
+import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
 import { runtimeStatusLabel, useRuntimes } from "../runtimes/runtime-display";
-import { LoadFeedback } from "../settings/settings-controls";
+import { LoadFeedback, RetryCallout } from "../shared/load-feedback";
 
 type Machine = Pick<Runtime, "id" | "machineId" | "machineName" | "generation" | "capabilities">;
 type DirectoryMode = "in_place" | "worktree";
@@ -119,7 +119,7 @@ export function LocalDirPickerDialog({ projectId, onClose }: { projectId: string
       <LoadFeedback queries={[query]} />
       {query.data && machines.size === 0 && <div className="grid gap-1 text-muted">
         <p>{t("projectNoOnlineMachines")}</p>
-        <p>{format(t("runtimesStartHint"), { command: "baton daemon start" })}</p>
+        <p>{t("runtimesStartHint", { command: "baton daemon start" })}</p>
       </div>}
       {(machines.size > 0 || machine) && <Field label={t("projectMachine")}>
         {control => <Select {...control} value={onlineRuntime?.id ?? machine?.id ?? ""} disabled={add.isPending} onChange={event => {
@@ -134,10 +134,10 @@ export function LocalDirPickerDialog({ projectId, onClose }: { projectId: string
         }}>
           <option value="">{t("projectChooseMachine")}</option>
           {machine && !onlineRuntime && <option value={machine.id} disabled>
-            {format(t("agentRuntimeOption"), { name: machine.machineName, status: runtimeStatusLabel(false) })}
+            {t("agentRuntimeOption", { name: machine.machineName, status: runtimeStatusLabel(false) })}
           </option>}
           {[...machines.values()].map(runtime => <option key={runtime.id} value={runtime.id}>
-            {format(t("agentRuntimeOption"), { name: runtime.machineName, status: runtimeStatusLabel(true) })}
+            {t("agentRuntimeOption", { name: runtime.machineName, status: runtimeStatusLabel(true) })}
           </option>)}
         </Select>}
       </Field>}
@@ -153,10 +153,8 @@ export function LocalDirPickerDialog({ projectId, onClose }: { projectId: string
           onClick={() => { void browse(onlineRuntime, manualPath); }}>{t("projectDirectoryBrowsePath")}</Button>
       </div>}
       {online && browser?.status === "loading" && <p role="status" className="text-muted">{t("projectDirectoryBrowsing")}</p>}
-      {online && browser?.status === "error" && <div className="grid justify-items-start gap-2">
-        <Callout tone="warning" role="alert">{browser.error}</Callout>
-        <Button variant="ghost" onClick={() => { void browse(browser.machine, browser.path); }}>{t("retry")}</Button>
-      </div>}
+      {online && browser?.status === "error" &&
+        <RetryCallout message={browser.error} onRetry={() => { void browse(browser.machine, browser.path); }} />}
       {directory && machine && <div className="grid min-w-0 gap-2">
         <nav aria-label={t("projectDirectoryCurrent")} className="wrap-anywhere">
           <code aria-current="location">{directory.currentPath}</code>

@@ -1,7 +1,7 @@
 import { cliKindLabel, RuntimeSchema, workKeys } from "@baton/core";
 import { act, fireEvent, screen, within } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
-import { format, t } from "../i18n";
+import { t } from "../i18n";
 import { failure, mountSettings } from "../settings/settings-test-support";
 import { activeAgent, archivedAgent, workspace } from "../test-support";
 import { connectCommands, newOnlineRuntime, onlineRuntimeIds } from "./connect-commands";
@@ -61,12 +61,12 @@ test("members see online runtimes with metadata; offline ones are hidden until s
   expect(onlineRow.getByText(t("runtimeOnline"))).toBeTruthy();
   expect(onlineRow.getByRole("time").getAttribute("datetime")).toBe(timestamp);
   expect(screen.queryByRole("row", { name: /Laptop/u })).toBeNull();
-  expect(screen.getByText(format(t("runtimeOfflineHidden"), { count: 1 }))).toBeTruthy();
+  expect(screen.getByText(t("runtimeOfflineHidden", { count: 1 }))).toBeTruthy();
 
   fireEvent.click(screen.getByLabelText(t("runtimeShowOffline")));
   const offlineRow = within(screen.getByRole("row", { name: /Laptop/u }));
   expect(offlineRow.getByText(t("runtimeOffline"))).toBeTruthy();
-  expect(screen.queryByText(format(t("runtimeOfflineHidden"), { count: 1 }))).toBeNull();
+  expect(screen.queryByText(t("runtimeOfflineHidden", { count: 1 }))).toBeNull();
 });
 
 test("an empty workspace points to the connect dialog", async () => {
@@ -104,14 +104,14 @@ test("the connect dialog lists copyable commands and reports a newly online runt
   ]);
   expect(dialog.getByRole("link", { name: t("runtimeStepLoginTokenLink") }).getAttribute("href"))
     .toBe(`/${workspace.slug}/settings/tokens`);
-  fireEvent.click(dialog.getByRole("button", { name: format(t("runtimeCopyCommand"), { number: 3 }) }));
+  fireEvent.click(dialog.getByRole("button", { name: t("runtimeCopyCommand", { number: 3 }) }));
   expect(await dialog.findByText(t("runtimeCommandCopied"))).toBeTruthy();
   expect(writeText).toHaveBeenCalledWith(`baton workspace use ${workspace.slug}`);
   expect(dialog.getByText(t("runtimeConnectWaiting"))).toBeTruthy();
 
   runtimes = [runtime, { ...offline, online: true }];
   await act(() => client.invalidateQueries({ queryKey: workKeys.runtimes(workspace.id) }));
-  expect(await dialog.findByText(format(t("runtimeConnectSuccess"), { name: "Laptop" }))).toBeTruthy();
+  expect(await dialog.findByText(t("runtimeConnectSuccess", { name: "Laptop" }))).toBeTruthy();
   fireEvent.click(dialog.getByRole("button", { name: t("close") }));
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(screen.getByRole("row", { name: /Laptop/u })).toBeTruthy();
@@ -127,7 +127,7 @@ test("runtimes that support local worktree mode carry a capability badge", async
   expect(within(screen.getByRole("row", { name: /Old box/u })).queryByText(t("runtimeWorktreeCapable"))).toBeNull();
 });
 
-const deleteLabel = (name: string) => format(t("runtimeDeleteNamed"), { name });
+const deleteLabel = (name: string) => t("runtimeDeleteNamed", { name });
 
 function mountDeletion(role: "owner" | "admin" | "member", respondDelete?: () => Response) {
   let runtimes = [runtime, offline];
@@ -161,7 +161,7 @@ test("admins delete an offline runtime after reviewing the agents bound to it", 
   fireEvent.click(within(screen.getByRole("row", { name: /Laptop/u })).getByRole("button", { name: deleteLabel("Laptop") }));
 
   const dialog = within(screen.getByRole("dialog", { name: t("runtimeConfirmDelete") }));
-  expect(dialog.getByText(format(t("runtimeDeleteWarning"), { name: "Laptop" }))).toBeTruthy();
+  expect(dialog.getByText(t("runtimeDeleteWarning", { name: "Laptop" }))).toBeTruthy();
   const list = within(await dialog.findByRole("list", { name: t("runtimeDeleteAffectedAgents") }));
   const [first, second, ...rest] = list.getAllByRole("listitem").map(item => within(item));
   expect(rest).toEqual([]);

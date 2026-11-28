@@ -1,7 +1,7 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { expect, test } from "vitest";
-import { format, t } from "../i18n";
+import { t } from "../i18n";
 import { click, fill, me, workspace } from "../test-support";
 import { GeneralSettingsPage } from "./general-settings-page";
 import { ProfileSettingsPage } from "./profile-settings-page";
@@ -81,7 +81,7 @@ test("profile updates the display name and lists every joined workspace with its
   expect(within(rows[0]!).getByText(t("profileCurrentWorkspace"))).toBeTruthy();
   expect(within(rows[0]!).getByText(t("roleOwner"))).toBeTruthy();
   expect(within(rows[1]!).getByText(t("roleMember"))).toBeTruthy();
-  expect(within(rows[1]!).getByRole("link", { name: format(t("profileOpenWorkspace"), { name: "Beta Lab" }) })
+  expect(within(rows[1]!).getByRole("link", { name: t("profileOpenWorkspace", { name: "Beta Lab" }) })
     .getAttribute("href")).toBe("/beta-lab/issues");
 
   const save = screen.getByRole("button", { name: t("save") });

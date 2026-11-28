@@ -1,5 +1,5 @@
 import { expect, type Locator, type Page } from "@playwright/test";
-import { format, t } from "../../packages/views/i18n";
+import { t } from "../../packages/views/i18n";
 import { account, signUp } from "./browser";
 
 export async function workspace(page: Page) {
@@ -51,11 +51,11 @@ export function column(page: Page, name: string) {
 }
 
 export function moveButton(page: Page, identifier: string) {
-  return page.getByRole("button", { name: format(t("issueMove"), { name: identifier }), exact: true });
+  return page.getByRole("button", { name: t("issueMove", { name: identifier }), exact: true });
 }
 
 export async function startDrag(page: Page, identifier: string, target: Locator, verticalFraction: number, offset = 0) {
-  const handle = page.getByRole("button", { name: format(t("issueDrag"), { name: identifier }), exact: true });
+  const handle = page.getByRole("button", { name: t("issueDrag", { name: identifier }), exact: true });
   await handle.scrollIntoViewIfNeeded();
   const from = await handle.boundingBox();
   const to = await target.boundingBox();

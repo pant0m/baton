@@ -1,7 +1,6 @@
 "use client";
 
 import {
-  ApiError,
   generateClientOpId,
   type Agent,
   type ChatBusyAction,
@@ -13,10 +12,10 @@ import {
 } from "@baton/core";
 import { Button, Callout } from "@baton/ui";
 import { useEffect, useId, useRef, useState } from "react";
-import { errorMessage } from "../error-message";
-import { format, t } from "../i18n";
-import { tChats } from "../i18n/zh-chats";
+import { errorDescriber } from "../shared/error-message";
+import { t } from "../i18n";
 import { useChatDraftStore } from "./chat-draft-store";
+import { findById, findMember } from "../shared/actor-directory";
 
 export type ChatExecutorStatus = "loading" | "error" | "unbound" | "ready";
 
@@ -58,9 +57,9 @@ export function describeChatExecutor(
         runtimeOnline: null,
         machineName: null,
         ownerName: null,
-        badgeText: tChats("chatExecutorLoading"),
-        disclosureText: tChats("chatPrivacyNoticeLoading"),
-        gateHint: tChats("chatExecutorGateLoading"),
+        badgeText: t("chatExecutorLoading"),
+        disclosureText: t("chatPrivacyNoticeLoading"),
+        gateHint: t("chatExecutorGateLoading"),
       };
     }
     if (context.agentsError) {
@@ -71,9 +70,9 @@ export function describeChatExecutor(
         runtimeOnline: null,
         machineName: null,
         ownerName: null,
-        badgeText: tChats("chatExecutorLoadFailed"),
-        disclosureText: tChats("chatPrivacyNoticeLoadFailed"),
-        gateHint: tChats("chatExecutorGateFailed"),
+        badgeText: t("chatExecutorLoadFailed"),
+        disclosureText: t("chatPrivacyNoticeLoadFailed"),
+        gateHint: t("chatExecutorGateFailed"),
       };
     }
     return {
@@ -83,8 +82,8 @@ export function describeChatExecutor(
       runtimeOnline: null,
       machineName: null,
       ownerName: null,
-      badgeText: tChats("chatExecutorNoRuntime"),
-      disclosureText: tChats("chatPrivacyNoticeNoRuntime"),
+      badgeText: t("chatExecutorNoRuntime"),
+      disclosureText: t("chatPrivacyNoticeNoRuntime"),
     };
   }
 
@@ -96,8 +95,8 @@ export function describeChatExecutor(
       runtimeOnline: null,
       machineName: null,
       ownerName: null,
-      badgeText: tChats("chatExecutorNoRuntime"),
-      disclosureText: tChats("chatPrivacyNoticeNoRuntime"),
+      badgeText: t("chatExecutorNoRuntime"),
+      disclosureText: t("chatPrivacyNoticeNoRuntime"),
     };
   }
 
@@ -109,9 +108,9 @@ export function describeChatExecutor(
       runtimeOnline: null,
       machineName: null,
       ownerName: null,
-      badgeText: tChats("chatExecutorLoading"),
-      disclosureText: tChats("chatPrivacyNoticeLoading"),
-      gateHint: tChats("chatExecutorGateLoading"),
+      badgeText: t("chatExecutorLoading"),
+      disclosureText: t("chatPrivacyNoticeLoading"),
+      gateHint: t("chatExecutorGateLoading"),
     };
   }
 
@@ -123,13 +122,13 @@ export function describeChatExecutor(
       runtimeOnline: null,
       machineName: null,
       ownerName: null,
-      badgeText: tChats("chatExecutorLoadFailed"),
-      disclosureText: tChats("chatPrivacyNoticeLoadFailed"),
-      gateHint: tChats("chatExecutorGateFailed"),
+      badgeText: t("chatExecutorLoadFailed"),
+      disclosureText: t("chatPrivacyNoticeLoadFailed"),
+      gateHint: t("chatExecutorGateFailed"),
     };
   }
 
-  const runtime = runtimes?.find(item => item.id === agent.runtimeId);
+  const runtime = findById(runtimes, agent.runtimeId);
   if (!runtime) {
     return {
       status: "error",
@@ -138,13 +137,13 @@ export function describeChatExecutor(
       runtimeOnline: null,
       machineName: null,
       ownerName: null,
-      badgeText: tChats("chatExecutorUnavailable"),
-      disclosureText: tChats("chatPrivacyNoticeUnavailableRuntime"),
-      gateHint: tChats("chatExecutorGateFailed"),
+      badgeText: t("chatExecutorUnavailable"),
+      disclosureText: t("chatPrivacyNoticeUnavailableRuntime"),
+      gateHint: t("chatExecutorGateFailed"),
     };
   }
 
-  const owner = members?.find(item => item.userId === runtime.ownerUserId);
+  const owner = findMember(members, runtime.ownerUserId);
   const currentUserOwner = context.currentUser?.id === runtime.ownerUserId ? context.currentUser : undefined;
 
   if (!owner && !currentUserOwner) {
@@ -156,9 +155,9 @@ export function describeChatExecutor(
         runtimeOnline: runtime.online,
         machineName: runtime.machineName,
         ownerName: null,
-        badgeText: tChats("chatExecutorLoading"),
-        disclosureText: tChats("chatPrivacyNoticeLoading"),
-        gateHint: tChats("chatExecutorGateLoading"),
+        badgeText: t("chatExecutorLoading"),
+        disclosureText: t("chatPrivacyNoticeLoading"),
+        gateHint: t("chatExecutorGateLoading"),
       };
     }
     if (context.membersError) {
@@ -169,16 +168,16 @@ export function describeChatExecutor(
         runtimeOnline: runtime.online,
         machineName: runtime.machineName,
         ownerName: null,
-        badgeText: tChats("chatExecutorLoadFailed"),
-        disclosureText: tChats("chatPrivacyNoticeLoadFailed"),
-        gateHint: tChats("chatExecutorGateFailed"),
+        badgeText: t("chatExecutorLoadFailed"),
+        disclosureText: t("chatPrivacyNoticeLoadFailed"),
+        gateHint: t("chatExecutorGateFailed"),
       };
     }
   }
 
   const ownerName = owner?.name
     ?? currentUserOwner?.name
-    ?? (context.membersTruncated ? tChats("chatExecutorOtherMember") : tChats("chatExecutorUnknownOwner"));
+    ?? (context.membersTruncated ? t("chatExecutorOtherMember") : t("chatExecutorUnknownOwner"));
 
   return {
     status: "ready",
@@ -187,25 +186,19 @@ export function describeChatExecutor(
     runtimeOnline: runtime.online,
     machineName: runtime.machineName,
     ownerName,
-    badgeText: format(tChats("chatExecutorBadge"), { machine: runtime.machineName, owner: ownerName }),
-    disclosureText: format(tChats("chatPrivacyNotice"), { machine: runtime.machineName, owner: ownerName }),
+    badgeText: t("chatExecutorBadge", { machine: runtime.machineName, owner: ownerName }),
+    disclosureText: t("chatPrivacyNotice", { machine: runtime.machineName, owner: ownerName }),
   };
 }
 
-export function chatErrorMessage(error: unknown): string {
-  if (error instanceof ApiError) {
-    switch (error.code) {
-      case "chat_archived": return tChats("chatErrorArchived");
-      case "busy_runs_require_action": return tChats("chatErrorBusyRequiresAction");
-      case "run_not_steerable": return tChats("chatErrorNotSteerable");
-      case "busy_run_state_changed": return tChats("chatErrorStateChanged");
-      case "client_op_conflict": return tChats("chatErrorClientOpConflict");
-      case "agent_already_archived": return t("errorAgentAlreadyArchived");
-      default: break;
-    }
-  }
-  return errorMessage(error);
-}
+export const chatErrorMessage = errorDescriber({
+  chat_archived: "chatErrorArchived",
+  busy_runs_require_action: "chatErrorBusyRequiresAction",
+  run_not_steerable: "chatErrorNotSteerable",
+  busy_run_state_changed: "chatErrorStateChanged",
+  client_op_conflict: "chatErrorClientOpConflict",
+  agent_already_archived: "errorAgentAlreadyArchived",
+});
 
 export function ChatComposer({
   draftScope,
@@ -279,7 +272,7 @@ export function ChatComposer({
   async function submit() {
     if (!canSend || sending) return;
     if (!draft.trim()) {
-      setValidationError(tChats("chatBodyRequired"));
+      setValidationError(t("chatBodyRequired"));
       return;
     }
     setValidationError(undefined);
@@ -307,16 +300,16 @@ export function ChatComposer({
       {chatArchived && (
         <Callout tone="warning" role="status">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <span>{tChats("chatArchivedBanner")}</span>
+            <span>{t("chatArchivedBanner")}</span>
             <Button variant="ghost" loading={restoringChat} onClick={onRestoreChat}>
-              {tChats("chatRestore")}
+              {t("chatRestore")}
             </Button>
           </div>
         </Callout>
       )}
       {agentArchived && (
         <Callout tone="warning" role="status">
-          {tChats("chatAgentArchivedBanner")}
+          {t("chatAgentArchivedBanner")}
         </Callout>
       )}
       {!readOnly && executorBlocked && executorBlockedMessage && (
@@ -328,10 +321,10 @@ export function ChatComposer({
         <Callout tone="info" role="status">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <span>
-              {tChats(recoveryNotice === "merged" ? "chatDraftRecoveredMergedNotice" : "chatDraftRecoveredNotice")}
+              {t(recoveryNotice === "merged" ? "chatDraftRecoveredMergedNotice" : "chatDraftRecoveredNotice")}
             </span>
             <Button variant="ghost" onClick={dismissRecoveryNotice}>
-              {tChats("chatDraftDismissNotice")}
+              {t("chatDraftDismissNotice")}
             </Button>
           </div>
         </Callout>
@@ -345,7 +338,7 @@ export function ChatComposer({
         }}
       >
         {canSend && !draft && suggestions.length > 0 && (
-          <div role="group" aria-label={tChats("chatSuggestionsLabel")} className="flex flex-wrap gap-2">
+          <div role="group" aria-label={t("chatSuggestionsLabel")} className="flex flex-wrap gap-2">
             {suggestions.map(suggestion => (
               <Button
                 key={suggestion}
@@ -369,7 +362,7 @@ export function ChatComposer({
               ? "border-error bg-surface ring-1 ring-error/20"
               : "border-divider bg-canvas/50 focus-within:border-action focus-within:bg-surface focus-within:ring-2 focus-within:ring-action/15"
         }`}>
-          <label htmlFor={composerId} className="sr-only">{tChats("chatComposerLabel")}</label>
+          <label htmlFor={composerId} className="sr-only">{t("chatComposerLabel")}</label>
           <textarea
             id={composerId}
             ref={textareaRef}
@@ -378,7 +371,7 @@ export function ChatComposer({
             disabled={readOnly || sending}
             aria-invalid={displayError ? true : undefined}
             aria-describedby={displayError ? errorId : undefined}
-            placeholder={tChats("chatComposerPlaceholder")}
+            placeholder={t("chatComposerPlaceholder")}
             className="max-h-56 min-h-[3.25rem] w-full resize-none bg-transparent px-1.5 py-1 text-body text-ink placeholder:text-muted focus:outline-none disabled:cursor-not-allowed"
             onChange={event => {
               pendingOpIdRef.current = null;
@@ -399,7 +392,7 @@ export function ChatComposer({
                 isSteerable ? (
                   <div
                     role="radiogroup"
-                    aria-label={tChats("chatBusyModeLabel")}
+                    aria-label={t("chatBusyModeLabel")}
                     className="inline-flex flex-wrap items-center gap-0.5 rounded-control border border-divider bg-surface-subtle p-0.5"
                   >
                     {(["steer", "queue"] as const).map(option => {
@@ -420,25 +413,25 @@ export function ChatComposer({
                             disabled={sending}
                             onChange={() => setBusyPreference({ runId: activeRun.id, mode: option })}
                           />
-                          <span>{tChats(option === "steer" ? "chatBusySteer" : "chatBusyQueue")}</span>
+                          <span>{t(option === "steer" ? "chatBusySteer" : "chatBusyQueue")}</span>
                         </label>
                       );
                     })}
                   </div>
                 ) : (
                   <p role="status" className="text-caption text-muted">
-                    {tChats("chatBusyStartingHint")}
+                    {t("chatBusyStartingHint")}
                   </p>
                 )
               ) : canSend && executorNotice ? (
                 <p role="status" className="text-caption text-muted">{executorNotice}</p>
               ) : canSend ? (
-                <span className="px-1 text-caption text-muted">{tChats("chatSendShortcutHint")}</span>
+                <span className="px-1 text-caption text-muted">{t("chatSendShortcutHint")}</span>
               ) : null}
             </div>
 
             <Button type="submit" loading={sending} disabled={!canSend} className="min-h-8 px-4 py-1.5 text-caption">
-              {tChats("chatSend")}
+              {t("chatSend")}
             </Button>
           </div>
         </div>

@@ -1,27 +1,30 @@
 "use client";
 
 import {
-  ApiError, invalidateAccessTokens, tokensQueryOptions, useRevokeTokenMutation, type AccessToken, type CreateTokenInput,
+  invalidateAccessTokens, tokensQueryOptions, useRevokeTokenMutation, type AccessToken, type CreateTokenInput,
 } from "@baton/core";
-import { Button, Callout, Dialog, EmptyState, Field, Input, KeyIcon, inputClassName, useCopy } from "@baton/ui";
+import {
+  Button, Callout, ConfirmDialog, DataTable, Dialog, EmptyState, Field, Input, inputClassName, KeyIcon, TableBody,
+  TableCell, TableHead, TableHeaderCell, TableRow, useCopy,
+} from "@baton/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
-import { errorMessage } from "../error-message";
-import { t } from "../i18n";
+import { errorMessage, validationField } from "../shared/error-message";
+import { formatDateTimeShort, t, type MessageKey } from "../i18n";
 import { useApi } from "../platform/api-context";
+import { LoadFeedback } from "../shared/load-feedback";
 
-const dateFormat = new Intl.DateTimeFormat("zh-CN", { dateStyle: "medium", timeStyle: "short" });
 const expiryOptions = [
   { value: "30", days: 30, label: "tokenThirty" },
   { value: "90", days: 90, label: "tokenNinety" },
   { value: "365", days: 365, label: "tokenYear" },
   { value: "never", days: null, label: "tokenNever" },
-] as const satisfies readonly { value: string; days: CreateTokenInput["expiresInDays"]; label: Parameters<typeof t>[0] }[];
+] as const satisfies readonly { value: string; days: CreateTokenInput["expiresInDays"]; label: MessageKey }[];
 
 type TokenDialog = { type: "create" } | { type: "revoke"; token: AccessToken };
 
 function TokenDate({ value, empty }: { value: string | null; empty: string }) {
-  return value ? <time dateTime={value}>{dateFormat.format(new Date(value))}</time> : empty;
+  return value ? <time dateTime={value}>{formatDateTimeShort(value)}</time> : empty;
 }
 
 export function TokensPage() {
@@ -40,39 +43,29 @@ export function TokensPage() {
         </div>
         <Button onClick={() => setDialog({ type: "create" })}>{t("newToken")}</Button>
       </header>
-      {query.isPending && <p role="status" className="text-muted">{t("loading")}</p>}
-      {query.isError && (
-        <div className="grid justify-items-start gap-3">
-          <Callout tone="warning" role="alert">{errorMessage(query.error)}</Callout>
-          <Button loading={query.isFetching} variant="secondary" onClick={() => { void query.refetch(); }}>{t("retry")}</Button>
-        </div>
-      )}
+      <LoadFeedback queries={[query]} />
       {tokens?.length === 0 && <EmptyState icon={<KeyIcon />} title={t("tokensEmpty")} />}
       {tokens && tokens.length > 0 && (
-        <div className="overflow-x-auto rounded-panel border border-divider bg-surface shadow-(--shadow-card)">
-          <table className="w-full text-left text-[13.5px]">
-            <thead className="border-b border-divider bg-surface-subtle/60 text-caption text-muted">
-              <tr>
-                {(["tokenName", "tokenPrefix", "tokenExpiresAt", "tokenLastUsed", "tokenActions"] as const).map((key) =>
-                  <th scope="col" key={key} className="px-4 py-2.5 font-medium whitespace-nowrap">{t(key)}</th>,
-                )}
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-divider">
-              {tokens.map((token) => (
-                <tr key={token.id} className="transition-colors hover:bg-surface-subtle/40">
-                  <th scope="row" className="px-4 py-2.5 text-left font-medium text-ink">{token.name}</th>
-                  <td className="px-4 py-2.5"><code className="text-caption text-muted">{token.prefix}</code></td>
-                  <td className="px-4 py-2.5 whitespace-nowrap tabular-nums text-muted"><TokenDate value={token.expiresAt} empty={t("tokenNever")} /></td>
-                  <td className="px-4 py-2.5 whitespace-nowrap tabular-nums text-muted"><TokenDate value={token.lastUsedAt} empty={t("tokenUnused")} /></td>
-                  <td className="px-4 py-2">
-                    <Button variant="ghost" size="sm" className="text-danger-ink! hover:bg-danger-surface!" onClick={() => setDialog({ type: "revoke", token })}>{t("revokeToken")}</Button>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <DataTable>
+          <TableHead>
+            {(["tokenName", "tokenPrefix", "tokenExpiresAt", "tokenLastUsed", "tokenActions"] as const).map((key) =>
+              <TableHeaderCell key={key}>{t(key)}</TableHeaderCell>,
+            )}
+          </TableHead>
+          <TableBody>
+            {tokens.map((token) => (
+              <TableRow key={token.id}>
+                <TableHeaderCell scope="row">{token.name}</TableHeaderCell>
+                <TableCell><code className="text-caption text-muted">{token.prefix}</code></TableCell>
+                <TableCell className="whitespace-nowrap tabular-nums text-muted"><TokenDate value={token.expiresAt} empty={t("tokenNever")} /></TableCell>
+                <TableCell className="whitespace-nowrap tabular-nums text-muted"><TokenDate value={token.lastUsedAt} empty={t("tokenUnused")} /></TableCell>
+                <TableCell>
+                  <Button variant="ghost" size="sm" className="text-danger-ink! hover:bg-danger-surface!" onClick={() => setDialog({ type: "revoke", token })}>{t("revokeToken")}</Button>
+                </TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </DataTable>
       )}
       {dialog?.type === "create" && <CreateTokenDialog onClose={closeDialog} />}
       {dialog?.type === "revoke" && <RevokeTokenDialog token={dialog.token} onClose={closeDialog} />}
@@ -104,7 +97,7 @@ function CreateTokenDialog({ onClose }: { onClose: () => void }) {
     } catch (cause) {
       setError({
         message: errorMessage(cause),
-        field: cause instanceof ApiError && cause.code === "validation" ? cause.field : undefined,
+        field: validationField(cause),
       });
     } finally {
       setPending(false);
@@ -154,17 +147,11 @@ function RevokeTokenDialog({ token, onClose }: { token: AccessToken; onClose: ()
   const revoke = useRevokeTokenMutation(useApi());
 
   return (
-    <Dialog title={t("confirmRevoke")} onClose={onClose} busy={revoke.isPending}>
-      <div className="grid gap-4">
-        <p className="font-medium wrap-anywhere">{token.name}</p>
-        <p className="text-muted">{t("revokeWarning")}</p>
-        {revoke.isError && <Callout tone="warning" role="alert">{errorMessage(revoke.error)}</Callout>}
-        <div className="flex flex-wrap gap-2">
-          <Button variant="ghost" autoFocus disabled={revoke.isPending} onClick={onClose}>{t("cancel")}</Button>
-          <Button loading={revoke.isPending}
-            onClick={() => revoke.mutate(token.id, { onSuccess: onClose })}>{t("confirmRevoke")}</Button>
-        </div>
-      </div>
-    </Dialog>
+    <ConfirmDialog title={t("confirmRevoke")} cancelLabel={t("cancel")} pending={revoke.isPending}
+      error={revoke.isError ? errorMessage(revoke.error) : undefined}
+      onConfirm={() => revoke.mutate(token.id, { onSuccess: onClose })} onClose={onClose}>
+      <p className="font-medium wrap-anywhere">{token.name}</p>
+      <p className="text-muted">{t("revokeWarning")}</p>
+    </ConfirmDialog>
   );
 }

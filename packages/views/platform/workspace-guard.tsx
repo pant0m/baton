@@ -4,8 +4,8 @@ import { setCurrentWorkspace, type Workspace } from "@baton/core";
 import { Callout } from "@baton/ui";
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import { t } from "../i18n";
-import { useLastWorkspace } from "../platform/last-workspace";
-import { NavigationLink } from "../platform/navigation";
+import { useLastWorkspace } from "./last-workspace";
+import { NavigationLink } from "./navigation";
 import { useAuth } from "./auth-guard";
 
 const WorkspaceContext = createContext<Workspace | null>(null);

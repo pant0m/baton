@@ -1,14 +1,14 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import { expect, test } from "vitest";
-import { format, t } from "../i18n";
+import { t } from "../i18n";
 import { failure } from "../settings/settings-test-support";
 import { click, fill } from "../test-support";
 import { ProjectPage } from "./project-page";
 import { branchWorkflow, mountProject, previewPath, project, projectPath, switchPath } from "./project-test-support";
 
 const missing = (status_key: string, issue_count = 2) => ({ status_key, issue_count });
-const reviewRow = () => format(t("workflowRemapRow"), { name: "Review", count: 2 });
-const blockedRow = () => format(t("workflowRemapRow"), { name: t("statusBlocked"), count: 1 });
+const reviewRow = () => t("workflowRemapRow", { name: "Review", count: 2 });
+const blockedRow = () => t("workflowRemapRow", { name: t("statusBlocked"), count: 1 });
 const select = () => screen.getByRole<HTMLSelectElement>("combobox", { name: t("workflows") });
 const openSwitch = async (value = branchWorkflow.id) => {
   await screen.findByRole("combobox", { name: t("workflows") });

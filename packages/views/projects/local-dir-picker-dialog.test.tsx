@@ -2,7 +2,7 @@ import { RuntimeListSchema, setCurrentWorkspace, workKeys } from "@baton/core";
 import { onlineManager } from "@tanstack/react-query";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { expect, test } from "vitest";
-import { format, t } from "../i18n";
+import { t } from "../i18n";
 import { failure } from "../settings/settings-test-support";
 import { click, fill, workspace } from "../test-support";
 import { ProjectPage } from "./project-page";
@@ -57,7 +57,7 @@ test("directory picker deduplicates machines, goes down and up, and saves the ca
   const machinePicker = within(await dialog.findByLabelText(t("projectMachine")));
   expect(machinePicker.getAllByRole("option").map(option => option.textContent?.trim())).toEqual([
     t("projectChooseMachine"),
-    format(t("agentRuntimeOption"), { name: runtime.machine_name, status: t("runtimeOnline") }),
+    t("agentRuntimeOption", { name: runtime.machine_name, status: t("runtimeOnline") }),
   ]);
   fill(t("projectMachine"), runtime.id);
   await dialog.findByText(home);
@@ -142,7 +142,7 @@ test("directory picker tells users how to start a daemon when every machine is o
     Response.json({ runtimes: [offline] }) : undefined);
   const dialog = await openPicker();
   expect(await dialog.findByText(t("projectNoOnlineMachines"))).toBeTruthy();
-  expect(dialog.getByText(format(t("runtimesStartHint"), { command: "baton daemon start" }))).toBeTruthy();
+  expect(dialog.getByText(t("runtimesStartHint", { command: "baton daemon start" }))).toBeTruthy();
   expect(choose()).toHaveProperty("disabled", true);
 });
 

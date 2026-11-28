@@ -5,11 +5,10 @@ import { onlineManager } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, expect, test, vi } from "vitest";
-import { errorMessage } from "../error-message";
-import { format, t } from "../i18n";
-import { tCollab } from "../i18n/zh-collab";
-import { AuthGuard } from "../layout/auth-guard";
-import { WorkspaceGuard } from "../layout/workspace-guard";
+import { errorMessage } from "../shared/error-message";
+import { t, type MessageKey } from "../i18n";
+import { AuthGuard } from "../platform/auth-guard";
+import { WorkspaceGuard } from "../platform/workspace-guard";
 import { failure, mountSettings } from "../settings/settings-test-support";
 import { archivedAgent, click, me, setup, workspace } from "../test-support";
 import { RunDetailPage } from "./run-detail-page";
@@ -63,7 +62,7 @@ function wideScreen() {
 }
 
 const stepButton = (name: string) => screen.getByRole("button", { name: new RegExp(name, "u") });
-const timeline = () => screen.getByRole("list", { name: tCollab("runSteps") });
+const timeline = () => screen.getByRole("list", { name: t("runSteps") });
 
 test("run detail streams assistant and tool events, renders usage, and can stop a run", async () => {
   wideScreen();
@@ -88,7 +87,7 @@ test("run detail streams assistant and tool events, renders usage, and can stop 
     return failure("unexpected", 500);
   });
   await screen.findByRole("button", { name: /search/u });
-  expect(await screen.findByText(format(t("agentArchivedName"), { name: archivedAgent.name }))).toBeTruthy();
+  expect(await screen.findByText(t("agentArchivedName", { name: archivedAgent.name }))).toBeTruthy();
   expect(await screen.findByText("Desk")).toBeTruthy();
   expect(screen.getByRole("link", { name: t("runBackToIssue") }).getAttribute("href")).toBe("/acme-inc/issues/issue");
   expect(screen.getByRole("link", { name: t("runRetryOf") }).getAttribute("href")).toBe("/acme-inc/runs/prior");
@@ -103,20 +102,20 @@ test("run detail streams assistant and tool events, renders usage, and can stop 
   expect(within(table).getByText("145")).toBeTruthy();
   expect(fetch.mock.calls.some(([url]) => new URL(String(url)).searchParams.get("include_archived") === "true")).toBe(true);
 
-  fireEvent.click(stepButton(tCollab("runStepReply")));
+  fireEvent.click(stepButton(t("runStepReply")));
   expect(screen.getByText("Draft response")).toBeTruthy();
   log = [...events, ...tail];
   act(() => applyRealtimeEvents(client, workspace.id, [{
     type: "run_event:created", workspace_id: workspace.id, actor: null, payload: { run_id: run.id },
   }]));
   expect(await screen.findByText("Final response")).toBeTruthy();
-  expect(stepButton(tCollab("runStepReply")).getAttribute("aria-current")).toBe("step");
+  expect(stepButton(t("runStepReply")).getAttribute("aria-current")).toBe("step");
   expect(screen.queryByText("Draft response")).toBeNull();
 
-  fireEvent.keyDown(stepButton(tCollab("runStepReply")), { key: "ArrowUp" });
+  fireEvent.keyDown(stepButton(t("runStepReply")), { key: "ArrowUp" });
   expect(document.activeElement).toBe(stepButton(t("runThinking")));
   expect(screen.getByText("Think ahead")).toBeTruthy();
-  fireEvent.change(screen.getByRole("combobox", { name: tCollab("runStepType") }), { target: { value: "tool" } });
+  fireEvent.change(screen.getByRole("combobox", { name: t("runStepType") }), { target: { value: "tool" } });
   expect(within(timeline()).getAllByRole("button")).toHaveLength(2);
   expect(stepButton("inspect").getAttribute("aria-current")).toBe("step");
   expect(within(stepButton("inspect")).getByText(t("runToolError"))).toBeTruthy();
@@ -124,12 +123,12 @@ test("run detail streams assistant and tool events, renders usage, and can stop 
   fireEvent.click(stepButton("search"));
   const search = stepButton("search");
   expect(within(search).getByText(t("runToolCompleted"))).toBeTruthy();
-  expect(within(search).getByText(format(t("runSeconds"), { value: "1.2" }))).toBeTruthy();
+  expect(within(search).getByText(t("runSeconds", { value: "1.2" }))).toBeTruthy();
   expect(search.querySelector("time")?.dateTime).toBe(time);
   expect(screen.getByText(t("runToolTruncated"))).toBeTruthy();
   expect(screen.getByText(/Baton/)).toBeTruthy();
   expect(screen.getByText(/Search result/)).toBeTruthy();
-  fireEvent.change(screen.getByRole("combobox", { name: tCollab("runStepType") }), { target: { value: "other" } });
+  fireEvent.change(screen.getByRole("combobox", { name: t("runStepType") }), { target: { value: "other" } });
   expect(screen.getByText(/forward-compatible/)).toBeTruthy();
   expect(screen.queryByText("future_event")).toBeNull();
 
@@ -171,7 +170,7 @@ test.each([false, true])("preserves unknown final blocks alongside any recognize
   expect(screen.getByText(/Future detail/)).toBeTruthy();
   if (mixed) {
     expect(screen.getByText(/Future detail/).textContent).not.toContain("Final text");
-    fireEvent.click(stepButton(tCollab("runStepReply")));
+    fireEvent.click(stepButton(t("runStepReply")));
     expect(screen.getAllByText("Final text")).toHaveLength(1);
     fireEvent.click(stepButton(t("runThinking")));
     expect(screen.getAllByText("Final thought")).toHaveLength(1);
@@ -187,7 +186,7 @@ test("a standalone final with text and an error keeps distinct keys when another
     expect(screen.getByText("Second turn")).toBeTruthy();
     fireEvent.click(stepButton(t("runLogError")));
     expect(screen.getByText("Final error")).toBeTruthy();
-    fireEvent.click(screen.getAllByRole("button", { name: new RegExp(tCollab("runStepReply"), "u") })[0]!);
+    fireEvent.click(screen.getAllByRole("button", { name: new RegExp(t("runStepReply"), "u") })[0]!);
     expect(screen.getByText("First turn")).toBeTruthy();
     expect(errors).not.toHaveBeenCalled();
   } finally {
@@ -200,11 +199,11 @@ test("wide timeline follows new steps at the tail and keeps an older selection",
   const entries = [delta("message", "First reply"), event("status", { type: "agent_settled" }),
     event("error", { message: "Latest error" }), event("status", { type: "agent_settled", aborted: true })];
   const { rerender } = render(<RunEventStream events={renderEvents(entries.slice(0, 1))} />);
-  expect(stepButton(tCollab("runStepReply")).getAttribute("aria-current")).toBe("step");
+  expect(stepButton(t("runStepReply")).getAttribute("aria-current")).toBe("step");
 
   rerender(<RunEventStream events={renderEvents(entries.slice(0, 2))} />);
-  expect(stepButton(tCollab("runEventStatus")).getAttribute("aria-current")).toBe("step");
-  fireEvent.click(stepButton(tCollab("runStepReply")));
+  expect(stepButton(t("runEventStatus")).getAttribute("aria-current")).toBe("step");
+  fireEvent.click(stepButton(t("runStepReply")));
   rerender(<RunEventStream events={renderEvents(entries.slice(0, 3))} />);
   expect(screen.getByText("First reply")).toBeTruthy();
   expect(screen.queryByText("Latest error")).toBeNull();
@@ -224,13 +223,13 @@ test("narrow timeline renders only the expanded detail inside its step", () => {
   expect(stepButton(t("runLogError")).getAttribute("aria-expanded")).toBe("true");
   expect(screen.queryByText("Reply body")).toBeNull();
 
-  fireEvent.click(stepButton(tCollab("runStepReply")));
+  fireEvent.click(stepButton(t("runStepReply")));
   expect(within(reply!).getByText("Reply body")).toBeTruthy();
-  expect(stepButton(tCollab("runStepReply")).getAttribute("aria-expanded")).toBe("true");
+  expect(stepButton(t("runStepReply")).getAttribute("aria-expanded")).toBe("true");
   expect(screen.queryByText("Error body")).toBeNull();
 
-  fireEvent.click(stepButton(tCollab("runStepReply")));
-  expect(stepButton(tCollab("runStepReply")).getAttribute("aria-expanded")).toBe("false");
+  fireEvent.click(stepButton(t("runStepReply")));
+  expect(stepButton(t("runStepReply")).getAttribute("aria-expanded")).toBe("false");
   expect(screen.queryByText("Reply body")).toBeNull();
 });
 
@@ -243,7 +242,7 @@ test("canonical run events render like their legacy equivalents", () => {
     event("status", { phase: "settled", aborted: true }),
   ])} />);
   expect(screen.getByText(t("runStatusAborted"))).toBeTruthy();
-  fireEvent.click(stepButton(tCollab("runStepReply")));
+  fireEvent.click(stepButton(t("runStepReply")));
   expect(screen.getByText("Final reply")).toBeTruthy();
   expect(screen.queryByText("Draft reply")).toBeNull();
   fireEvent.click(stepButton("search"));
@@ -270,9 +269,9 @@ test("the running summary ticks from the start time and sums reported costs incl
     });
     expect(await screen.findByText("$0.0357")).toBeTruthy();
     expect(screen.getByText("135")).toBeTruthy();
-    expect(screen.getByText(format(t("runMilliseconds"), { value: 0 }))).toBeTruthy();
+    expect(screen.getByText(t("runMilliseconds", { value: 0 }))).toBeTruthy();
     act(() => vi.advanceTimersByTime(2_000));
-    expect(screen.getByText(format(t("runSeconds"), { value: 2 }))).toBeTruthy();
+    expect(screen.getByText(t("runSeconds", { value: 2 }))).toBeTruthy();
   } finally {
     vi.useRealTimers();
   }
@@ -393,7 +392,7 @@ test("localizes all Plan 4 run trigger kinds and maps validation_error in errorM
     ["future_trigger_kind", "runTriggerUnknown"],
   ] as const;
   for (const [kind, key] of cases) {
-    expect(runTriggerLabel(kind)).toBe(tCollab(key));
+    expect(runTriggerLabel(kind)).toBe(t(key));
   }
 
   expect(errorMessage(new ApiError("bad", { status: 400, code: "validation" }))).toBe(t("errorValidation"));
@@ -430,11 +429,11 @@ test("run detail renders worktree delivered branch, leftover ref, copy controls,
   mountWorktreeRun();
   expect(await screen.findByText("baton/pi/BAT-42")).toBeTruthy();
   expect(screen.getByText("refs/baton/leftovers/baton/pi/BAT-42/run")).toBeTruthy();
-  expect(screen.getByText(tCollab("runLeftoverRefHint"))).toBeTruthy();
-  expect(screen.getByText(tCollab("runFailedWorktreeNotGitRepo"))).toBeTruthy();
-  click(tCollab("runCopyBranch"));
+  expect(screen.getByText(t("runLeftoverRefHint"))).toBeTruthy();
+  expect(screen.getByText(t("runFailedWorktreeNotGitRepo"))).toBeTruthy();
+  click(t("runCopyBranch"));
   expect(writeText).toHaveBeenCalledWith("baton/pi/BAT-42");
-  click(tCollab("runCopyLeftoverRef"));
+  click(t("runCopyLeftoverRef"));
   expect(writeText).toHaveBeenCalledWith("refs/baton/leftovers/baton/pi/BAT-42/run");
 });
 
@@ -445,15 +444,15 @@ test("run detail copy reports success only after the clipboard write resolves", 
   mountWorktreeRun();
   await screen.findByText("baton/pi/BAT-42");
 
-  click(tCollab("runCopyBranch"));
+  click(t("runCopyBranch"));
   expect(writeText).toHaveBeenCalledWith("baton/pi/BAT-42");
   // The write is still pending, so the button must not claim success yet.
-  expect(screen.queryByRole("button", { name: tCollab("runCopied") })).toBeNull();
-  expect(screen.getByRole("button", { name: tCollab("runCopyBranch") })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: t("runCopied") })).toBeNull();
+  expect(screen.getByRole("button", { name: t("runCopyBranch") })).toBeTruthy();
 
   await act(async () => resolve());
-  expect(screen.getByRole("button", { name: tCollab("runCopied") })).toBeTruthy();
-  expect(screen.getByRole("button", { name: tCollab("runCopyLeftoverRef") })).toBeTruthy();
+  expect(screen.getByRole("button", { name: t("runCopied") })).toBeTruthy();
+  expect(screen.getByRole("button", { name: t("runCopyLeftoverRef") })).toBeTruthy();
 });
 
 test("run detail copy reports a rejected clipboard write instead of success", async () => {
@@ -462,11 +461,11 @@ test("run detail copy reports a rejected clipboard write instead of success", as
   mountWorktreeRun();
   await screen.findByText("baton/pi/BAT-42");
 
-  click(tCollab("runCopyLeftoverRef"));
-  expect(await screen.findByRole("button", { name: tCollab("runCopyFailed") })).toBeTruthy();
+  click(t("runCopyLeftoverRef"));
+  expect(await screen.findByRole("button", { name: t("runCopyFailed") })).toBeTruthy();
   expect(writeText).toHaveBeenCalledWith("refs/baton/leftovers/baton/pi/BAT-42/run");
-  expect(screen.queryByRole("button", { name: tCollab("runCopied") })).toBeNull();
-  expect(screen.getByRole("button", { name: tCollab("runCopyBranch") })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: t("runCopied") })).toBeNull();
+  expect(screen.getByRole("button", { name: t("runCopyBranch") })).toBeTruthy();
 });
 
 test("run status badges use semantic tones and pulse only while work is in flight", () => {
@@ -522,7 +521,7 @@ function mountReceiptRun(detail: Record<string, unknown>) {
   });
 }
 
-const receiptRegion = () => screen.findByRole("region", { name: tCollab("runContext") });
+const receiptRegion = () => screen.findByRole("region", { name: t("runContext") });
 
 test.each([
   [{}, "runDeliveryUnknown"],
@@ -533,9 +532,9 @@ test.each([
   mountReceiptRun(detail);
   expect(await screen.findByText(t(label))).toBeTruthy();
 });
-const group = (card: HTMLElement, name: Parameters<typeof tCollab>[0]) => within(card).getByRole("region", { name: tCollab(name) });
-const term = (scope: HTMLElement, name: Parameters<typeof tCollab>[0]) => {
-  const dt = within(scope).getByText(tCollab(name), { selector: "dt" });
+const group = (card: HTMLElement, name: MessageKey) => within(card).getByRole("region", { name: t(name) });
+const term = (scope: HTMLElement, name: MessageKey) => {
+  const dt = within(scope).getByText(t(name), { selector: "dt" });
   const dd = dt.nextElementSibling;
   if (!(dd instanceof HTMLElement)) throw new Error(`Expected a value for ${name}`);
   return dd;
@@ -544,28 +543,28 @@ const term = (scope: HTMLElement, name: Parameters<typeof tCollab>[0]) => {
 test("run detail renders the full context receipt with the executor acknowledgement", async () => {
   mountReceiptRun({ status: "completed", context_receipt: contextReceipt });
   const card = await receiptRegion();
-  expect(within(card).getByText(tCollab("runContextAcked"))).toBeTruthy();
-  expect(within(card).getByText(tCollab("runContextHint"))).toBeTruthy();
+  expect(within(card).getByText(t("runContextAcked"))).toBeTruthy();
+  expect(within(card).getByText(t("runContextHint"))).toBeTruthy();
   expect(within(card).getAllByRole("time")[0]?.getAttribute("datetime")).toBe("2026-11-28T10:00:01Z");
 
-  const ack = within(card).getByLabelText(tCollab("runContextAck"));
-  expect(term(ack, "runContextWorkspace").textContent).toBe(tCollab("runContextStrategyLocalWorktree"));
+  const ack = within(card).getByLabelText(t("runContextAck"));
+  expect(term(ack, "runContextWorkspace").textContent).toBe(t("runContextStrategyLocalWorktree"));
   expect(term(ack, "runContextBranch").textContent).toBe("baton/bat-12-abc123");
-  expect(term(ack, "runContextStagedSkills").textContent).toBe(format(tCollab("runContextSkillCount"), { count: 1 }));
+  expect(term(ack, "runContextStagedSkills").textContent).toBe(t("runContextSkillCount", { count: 1 }));
 
   const execution = group(card, "runContextExecution");
   expect(term(execution, "runContextModel").textContent).toBe("claude-sonnet-4-5");
   expect(term(execution, "runContextThinking").textContent).toBe(t("agentThinkingMedium"));
-  expect(term(execution, "runContextRunMode").textContent).toBe(tCollab("runContextRunModeRpc"));
-  expect(term(execution, "runContextSession").textContent).toBe(tCollab("runContextSessionResumed"));
-  expect(term(execution, "runContextInstructions").textContent).toBe(tCollab("runContextInjected"));
-  expect(term(execution, "runContextCustomArgs").textContent).toBe(format(tCollab("runContextItemCount"), { count: 2 }));
+  expect(term(execution, "runContextRunMode").textContent).toBe(t("runContextRunModeRpc"));
+  expect(term(execution, "runContextSession").textContent).toBe(t("runContextSessionResumed"));
+  expect(term(execution, "runContextInstructions").textContent).toBe(t("runContextInjected"));
+  expect(term(execution, "runContextCustomArgs").textContent).toBe(t("runContextItemCount", { count: 2 }));
   const inputs = term(execution, "runContextInputs");
-  expect(within(inputs).getByText(format(tCollab("runContextInputsCount"), { count: 4 }))).toBeTruthy();
-  expect(within(inputs).getByText(tCollab("runContextInputsTruncated"))).toBeTruthy();
-  const envKeys = within(execution).getByRole("list", { name: tCollab("runContextEnvKeys") });
+  expect(within(inputs).getByText(t("runContextInputsCount", { count: 4 }))).toBeTruthy();
+  expect(within(inputs).getByText(t("runContextInputsTruncated"))).toBeTruthy();
+  const envKeys = within(execution).getByRole("list", { name: t("runContextEnvKeys") });
   expect(within(envKeys).getAllByRole("listitem").map(item => item.textContent)).toEqual(["FOO_ENV", "LOG_LEVEL"]);
-  expect(within(execution).getByText(tCollab("runContextKeysOnly"))).toBeTruthy();
+  expect(within(execution).getByText(t("runContextKeysOnly"))).toBeTruthy();
 
   const collaboration = group(card, "runContextCollaboration");
   expect(within(collaboration).getByText("BAT-12")).toBeTruthy();
@@ -573,38 +572,38 @@ test("run detail renders the full context receipt with the executor acknowledgem
   expect(term(collaboration, "runContextProject").textContent).toBe("Baton");
   const resources = within(term(collaboration, "runContextResources")).getAllByRole("listitem");
   expect(within(resources[0]!).getByText("Baton 本地仓库")).toBeTruthy();
-  expect(within(resources[0]!).getByText(tCollab("runContextResourceDirectory"))).toBeTruthy();
-  expect(within(resources[0]!).getByText(tCollab("runContextResourceWorktree"))).toBeTruthy();
-  expect(within(resources[1]!).getByText(tCollab("runContextResourceRepository"))).toBeTruthy();
-  expect(within(resources[1]!).queryByText(tCollab("runContextResourceInPlace"))).toBeNull();
+  expect(within(resources[0]!).getByText(t("runContextResourceDirectory"))).toBeTruthy();
+  expect(within(resources[0]!).getByText(t("runContextResourceWorktree"))).toBeTruthy();
+  expect(within(resources[1]!).getByText(t("runContextResourceRepository"))).toBeTruthy();
+  expect(within(resources[1]!).queryByText(t("runContextResourceInPlace"))).toBeNull();
   expect(term(collaboration, "runContextStage").textContent).toBe(t("statusInReview"));
-  expect(term(collaboration, "runContextStepInstructions").textContent).toBe(tCollab("runContextInjected"));
+  expect(term(collaboration, "runContextStepInstructions").textContent).toBe(t("runContextInjected"));
   expect(term(collaboration, "runContextNextStatus").textContent).toBe(t("statusDone"));
   expect(term(collaboration, "runContextBackStatus").textContent).toBe(t("statusInProgress"));
   expect(term(collaboration, "runContextSquadName").textContent).toBe("Core Team");
-  expect(term(collaboration, "runContextSquadMode").textContent).toBe(tCollab("runContextSquadLeaderDispatch"));
+  expect(term(collaboration, "runContextSquadMode").textContent).toBe(t("runContextSquadLeaderDispatch"));
   const role = term(collaboration, "runContextSquadRole");
-  expect(within(role).getByText(tCollab("runContextSquadMember"))).toBeTruthy();
-  expect(within(role).getByText(tCollab("runContextSquadGuest"))).toBeTruthy();
-  expect(term(collaboration, "runContextSquadMembers").textContent).toBe(format(tCollab("runContextSquadMemberCount"), { count: 3 }));
-  expect(term(collaboration, "runContextSquadInstructions").textContent).toBe(tCollab("runContextNone"));
+  expect(within(role).getByText(t("runContextSquadMember"))).toBeTruthy();
+  expect(within(role).getByText(t("runContextSquadGuest"))).toBeTruthy();
+  expect(term(collaboration, "runContextSquadMembers").textContent).toBe(t("runContextSquadMemberCount", { count: 3 }));
+  expect(term(collaboration, "runContextSquadInstructions").textContent).toBe(t("runContextNone"));
 
   const skills = within(group(card, "runContextSkills")).getAllByRole("listitem");
   expect(within(skills[0]!).getByText("go-testing")).toBeTruthy();
-  expect(within(skills[0]!).getByText(format(tCollab("runContextSkillFiles"), { count: 2 }))).toBeTruthy();
+  expect(within(skills[0]!).getByText(t("runContextSkillFiles", { count: 2 }))).toBeTruthy();
   expect(skills[1]?.textContent).toBe("plain-skill");
 
   const mcp = group(card, "runContextMcp");
   const github = within(mcp).getByText("github").closest("li");
   const localDb = within(mcp).getByText("local-db").closest("li");
   if (!github || !localDb) throw new Error("Expected MCP server rows");
-  expect(within(github).getByText(tCollab("runContextMcpWorkspace"))).toBeTruthy();
+  expect(within(github).getByText(t("runContextMcpWorkspace"))).toBeTruthy();
   expect(within(github).getByText("http")).toBeTruthy();
-  expect(within(within(github).getByRole("list", { name: `github ${tCollab("runContextMcpHeaderKeys")}` })).getByText("Authorization")).toBeTruthy();
-  expect(within(github).queryByText(tCollab("runContextMcpEnvKeys"))).toBeNull();
-  expect(within(localDb).getByText(tCollab("runContextMcpAgentPrivate"))).toBeTruthy();
+  expect(within(within(github).getByRole("list", { name: `github ${t("runContextMcpHeaderKeys")}` })).getByText("Authorization")).toBeTruthy();
+  expect(within(github).queryByText(t("runContextMcpEnvKeys"))).toBeNull();
+  expect(within(localDb).getByText(t("runContextMcpAgentPrivate"))).toBeTruthy();
   expect(within(localDb).getByText("stdio")).toBeTruthy();
-  expect(within(within(localDb).getByRole("list", { name: `local-db ${tCollab("runContextMcpEnvKeys")}` })).getByText("DB_URL")).toBeTruthy();
+  expect(within(within(localDb).getByRole("list", { name: `local-db ${t("runContextMcpEnvKeys")}` })).getByText("DB_URL")).toBeTruthy();
 });
 
 test("a receipt without an executor acknowledgement shows the waiting state and defaults", async () => {
@@ -615,18 +614,18 @@ test("a receipt without an executor acknowledgement shows the waiting state and 
     daemon_ack: null,
   } });
   const card = await receiptRegion();
-  expect(within(card).getByText(tCollab("runContextAwaitingAck"))).toBeTruthy();
-  expect(within(card).getByRole("status").textContent).toBe(tCollab("runContextAwaitingAckHint"));
-  expect(within(card).queryByLabelText(tCollab("runContextAck"))).toBeNull();
+  expect(within(card).getByText(t("runContextAwaitingAck"))).toBeTruthy();
+  expect(within(card).getByRole("status").textContent).toBe(t("runContextAwaitingAckHint"));
+  expect(within(card).queryByLabelText(t("runContextAck"))).toBeNull();
   expect(within(card).getByRole("time").getAttribute("datetime")).toBe("2026-11-28T10:00:00Z");
   const execution = group(card, "runContextExecution");
-  expect(term(execution, "runContextModel").textContent).toBe(tCollab("runContextModelDefault"));
-  expect(term(execution, "runContextThinking").textContent).toBe(tCollab("runContextThinkingDefault"));
-  expect(term(execution, "runContextSession").textContent).toBe(tCollab("runContextSessionRequested"));
-  expect(term(execution, "runContextEnvKeys").textContent).toBe(tCollab("runContextNone"));
-  expect(within(execution).queryByText(tCollab("runContextInputsTruncated"))).toBeNull();
+  expect(term(execution, "runContextModel").textContent).toBe(t("runContextModelDefault"));
+  expect(term(execution, "runContextThinking").textContent).toBe(t("runContextThinkingDefault"));
+  expect(term(execution, "runContextSession").textContent).toBe(t("runContextSessionRequested"));
+  expect(term(execution, "runContextEnvKeys").textContent).toBe(t("runContextNone"));
+  expect(within(execution).queryByText(t("runContextInputsTruncated"))).toBeNull();
   for (const name of ["runContextCollaboration", "runContextSkills", "runContextMcp"] as const) {
-    expect(within(group(card, name)).getByText(tCollab("runContextNone"))).toBeTruthy();
+    expect(within(group(card, name)).getByText(t("runContextNone"))).toBeTruthy();
   }
 });
 
@@ -636,9 +635,9 @@ test.each([
 ] as const)("a %s run without a context receipt explains the empty state", async (status, message) => {
   mountReceiptRun({ status, claimed_at: null, context_receipt: null });
   const card = await receiptRegion();
-  expect(within(card).getByText(tCollab(message))).toBeTruthy();
-  expect(within(card).queryByText(tCollab("runContextAcked"))).toBeNull();
-  expect(within(card).queryByText(tCollab("runContextAwaitingAck"))).toBeNull();
+  expect(within(card).getByText(t(message))).toBeTruthy();
+  expect(within(card).queryByText(t("runContextAcked"))).toBeNull();
+  expect(within(card).queryByText(t("runContextAwaitingAck"))).toBeNull();
   expect(within(card).queryByRole("time")).toBeNull();
 });
 
@@ -660,5 +659,5 @@ test("assembleRunLog normalizes Claude Code and Codex text, thinking, and paired
 
 test("run details identify the issue holding the directory lock", async () => {
   mountReceiptRun({ status: "claimed", wait_reason: "working_directory", wait_issue_identifier: "BAT-42" });
-  expect(await screen.findByText(format(t("runWaitDirectoryIssue"), { issue: "BAT-42" }))).toBeTruthy();
+  expect(await screen.findByText(t("runWaitDirectoryIssue", { issue: "BAT-42" }))).toBeTruthy();
 });

@@ -1,7 +1,7 @@
 import { expect, type Page } from "@playwright/test";
-import { t } from "../../packages/views/i18n";
+import { t, type MessageKey } from "../../packages/views/i18n";
 
-type Key = Parameters<typeof t>[0];
+type Key = MessageKey;
 
 export const settingsDialog = (page: Page) => page.getByRole("dialog", { name: t("settings"), exact: true });
 

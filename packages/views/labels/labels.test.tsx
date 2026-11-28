@@ -1,6 +1,6 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { expect, test } from "vitest";
-import { format, t } from "../i18n";
+import { t } from "../i18n";
 import { failure, mountSettings } from "../settings/settings-test-support";
 import { click, expectFieldError, fill } from "../test-support";
 import { LabelsSettingsPage } from "./labels-settings-page";
@@ -85,7 +85,7 @@ test("the form validates the name and hex colour and maps duplicate names to the
 test("admins edit a label in a dialog and delete it after confirming the detach warning", async () => {
   const { writes } = mountLabels("admin");
   await screen.findByText("Defects");
-  click(format(t("labelEditNamed"), { name: "Bug" }));
+  click(t("labelEditNamed", { name: "Bug" }));
   const dialog = await screen.findByRole("dialog", { name: t("labelEdit") });
   expect(within(dialog).getByLabelText(t("labelName"))).toHaveProperty("value", "Bug");
   fill(t("labelName"), "Defect");
@@ -97,7 +97,7 @@ test("admins edit a label in a dialog and delete it after confirming the detach 
   });
   expect(await within(list()).findByText("Defect")).toBeTruthy();
 
-  click(format(t("labelDeleteNamed"), { name: "Defect" }));
+  click(t("labelDeleteNamed", { name: "Defect" }));
   const confirm = await screen.findByRole("dialog", { name: t("labelDelete") });
   expect(within(confirm).getByText(t("labelDeleteWarning"))).toBeTruthy();
   fireEvent.click(within(confirm).getByRole("button", { name: t("labelDelete") }));
@@ -111,8 +111,8 @@ test("members see a read-only list without management controls", async () => {
   expect(screen.getByText(t("labelsReadOnly"))).toBeTruthy();
   expect(within(list()).getAllByRole("listitem")).toHaveLength(2);
   expect(screen.queryByRole("button", { name: t("labelNew") })).toBeNull();
-  expect(screen.queryByRole("button", { name: format(t("labelEditNamed"), { name: "Bug" }) })).toBeNull();
-  expect(screen.queryByRole("button", { name: format(t("labelDeleteNamed"), { name: "Bug" }) })).toBeNull();
+  expect(screen.queryByRole("button", { name: t("labelEditNamed", { name: "Bug" }) })).toBeNull();
+  expect(screen.queryByRole("button", { name: t("labelDeleteNamed", { name: "Bug" }) })).toBeNull();
 });
 
 test("an empty workspace shows a create prompt only to admins", async () => {

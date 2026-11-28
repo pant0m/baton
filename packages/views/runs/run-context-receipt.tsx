@@ -5,12 +5,11 @@ import type {
 import { Badge, Callout } from "@baton/ui";
 import { useId, type ReactNode } from "react";
 import { thinkingLabel } from "../agents/agent-display";
-import { format, t } from "../i18n";
-import { tCollab } from "../i18n/zh-collab";
+import { t, type MessageKey } from "../i18n";
 import { RuntimeTimestamp } from "../runtimes/runtime-display";
-import { statusKeyLabel } from "../status-label";
+import { statusKeyLabel } from "../shared/status-label";
 
-type CollabKey = Parameters<typeof tCollab>[0];
+type CollabKey = MessageKey;
 
 const strategyLabels = {
   local_worktree: "runContextStrategyLocalWorktree",
@@ -36,20 +35,20 @@ const scopeLabels = {
 } as const satisfies Record<Exclude<RunContextMCPScope, "unknown">, CollabKey>;
 
 function label<K extends string>(labels: Readonly<Record<K, CollabKey>>, value: K | "unknown"): string {
-  return value === "unknown" ? t("runUnknown") : tCollab(labels[value]);
+  return value === "unknown" ? t("runUnknown") : t(labels[value]);
 }
 
-const injected = (value: boolean) => tCollab(value ? "runContextInjected" : "runContextNone");
+const injected = (value: boolean) => t(value ? "runContextInjected" : "runContextNone");
 
 function sessionLabel(execution: RunContextExecution, ack: RunContextDaemonAck | null) {
-  if (ack?.sessionResumed) return tCollab("runContextSessionResumed");
-  if (execution.sessionRequested && !ack) return tCollab("runContextSessionRequested");
-  return tCollab("runContextSessionNew");
+  if (ack?.sessionResumed) return t("runContextSessionResumed");
+  if (execution.sessionRequested && !ack) return t("runContextSessionRequested");
+  return t("runContextSessionNew");
 }
 
 function runModeLabel(mode: RunContextExecution["runMode"]) {
-  if (mode === "rpc") return tCollab("runContextRunModeRpc");
-  if (mode === "json") return tCollab("runContextRunModeJson");
+  if (mode === "rpc") return t("runContextRunModeRpc");
+  if (mode === "json") return t("runContextRunModeJson");
   return t("runUnknown");
 }
 
@@ -60,7 +59,7 @@ function Mono({ children }: { children: ReactNode }) {
 }
 
 function KeyChips({ keys, label: listLabel }: { keys: readonly string[]; label: string }) {
-  if (!keys.length) return <span className="text-muted">{tCollab("runContextNone")}</span>;
+  if (!keys.length) return <span className="text-muted">{t("runContextNone")}</span>;
   return <ul aria-label={listLabel} className="flex min-w-0 flex-wrap gap-1.5">
     {keys.map(key => <li key={key} className="min-w-0"><Mono>{key}</Mono></li>)}
   </ul>;
@@ -82,42 +81,42 @@ function Group({ title, children }: { title: string; children: ReactNode }) {
 }
 
 function Empty() {
-  return <p className="text-muted">{tCollab("runContextNone")}</p>;
+  return <p className="text-muted">{t("runContextNone")}</p>;
 }
 
 function AckStrip({ ack }: { ack: RunContextDaemonAck }) {
-  return <dl aria-label={tCollab("runContextAck")}
+  return <dl aria-label={t("runContextAck")}
     className="grid gap-x-6 gap-y-3 rounded-control bg-surface-subtle/60 px-4 py-3 sm:grid-cols-2 lg:grid-cols-4">
-    <Field term={tCollab("runContextWorkspace")}>{label(strategyLabels, ack.workspaceStrategy)}</Field>
-    <Field term={tCollab("runContextBranch")}>
-      {ack.worktreeBranch ? <Mono>{ack.worktreeBranch}</Mono> : <span className="text-muted">{tCollab("runContextNone")}</span>}
+    <Field term={t("runContextWorkspace")}>{label(strategyLabels, ack.workspaceStrategy)}</Field>
+    <Field term={t("runContextBranch")}>
+      {ack.worktreeBranch ? <Mono>{ack.worktreeBranch}</Mono> : <span className="text-muted">{t("runContextNone")}</span>}
     </Field>
-    <Field term={tCollab("runContextStagedSkills")}>{format(tCollab("runContextSkillCount"), { count: ack.stagedSkillCount })}</Field>
-    <Field term={tCollab("runContextAckAt")}><RuntimeTimestamp value={ack.receivedAt} /></Field>
+    <Field term={t("runContextStagedSkills")}>{t("runContextSkillCount", { count: ack.stagedSkillCount })}</Field>
+    <Field term={t("runContextAckAt")}><RuntimeTimestamp value={ack.receivedAt} /></Field>
   </dl>;
 }
 
 function ExecutionGroup({ receipt }: { receipt: ContextReceipt }) {
   const { execution } = receipt;
-  return <Group title={tCollab("runContextExecution")}>
+  return <Group title={t("runContextExecution")}>
     <dl className="grid gap-3 sm:grid-cols-2">
-      <Field term={tCollab("runContextModel")}>
-        {execution.model ? <Mono>{execution.model}</Mono> : <span className="text-muted">{tCollab("runContextModelDefault")}</span>}
+      <Field term={t("runContextModel")}>
+        {execution.model ? <Mono>{execution.model}</Mono> : <span className="text-muted">{t("runContextModelDefault")}</span>}
       </Field>
-      <Field term={tCollab("runContextThinking")}>
-        {execution.thinkingLevel ? thinkingLabel(execution.thinkingLevel) : tCollab("runContextThinkingDefault")}
+      <Field term={t("runContextThinking")}>
+        {execution.thinkingLevel ? thinkingLabel(execution.thinkingLevel) : t("runContextThinkingDefault")}
       </Field>
-      <Field term={tCollab("runContextRunMode")}>{runModeLabel(execution.runMode)}</Field>
-      <Field term={tCollab("runContextSession")}>{sessionLabel(execution, receipt.daemonAck)}</Field>
-      <Field term={tCollab("runContextInstructions")}>{injected(execution.hasInstructions)}</Field>
-      <Field term={tCollab("runContextCustomArgs")}>{format(tCollab("runContextItemCount"), { count: execution.customArgsCount })}</Field>
-      <Field term={tCollab("runContextInputs")}>
-        <span>{format(tCollab("runContextInputsCount"), { count: receipt.bundledInputsCount })}</span>
-        {receipt.inputsTruncated && <Badge tone="warning">{tCollab("runContextInputsTruncated")}</Badge>}
+      <Field term={t("runContextRunMode")}>{runModeLabel(execution.runMode)}</Field>
+      <Field term={t("runContextSession")}>{sessionLabel(execution, receipt.daemonAck)}</Field>
+      <Field term={t("runContextInstructions")}>{injected(execution.hasInstructions)}</Field>
+      <Field term={t("runContextCustomArgs")}>{t("runContextItemCount", { count: execution.customArgsCount })}</Field>
+      <Field term={t("runContextInputs")}>
+        <span>{t("runContextInputsCount", { count: receipt.bundledInputsCount })}</span>
+        {receipt.inputsTruncated && <Badge tone="warning">{t("runContextInputsTruncated")}</Badge>}
       </Field>
-      <Field term={tCollab("runContextEnvKeys")}>
-        <KeyChips keys={execution.envVarKeys} label={tCollab("runContextEnvKeys")} />
-        {execution.envVarKeys.length > 0 && <span className="text-caption text-muted">{tCollab("runContextKeysOnly")}</span>}
+      <Field term={t("runContextEnvKeys")}>
+        <KeyChips keys={execution.envVarKeys} label={t("runContextEnvKeys")} />
+        {execution.envVarKeys.length > 0 && <span className="text-caption text-muted">{t("runContextKeysOnly")}</span>}
       </Field>
     </dl>
   </Group>;
@@ -125,61 +124,61 @@ function ExecutionGroup({ receipt }: { receipt: ContextReceipt }) {
 
 function CollaborationGroup({ receipt }: { receipt: ContextReceipt }) {
   const { issue, project, workflowStep, squad } = receipt;
-  return <Group title={tCollab("runContextCollaboration")}>
+  return <Group title={t("runContextCollaboration")}>
     {!issue && !project && !workflowStep && !squad && <Empty />}
     {(issue || project) && <dl className="grid gap-3">
-      {issue && <Field term={tCollab("runContextIssue")}>
+      {issue && <Field term={t("runContextIssue")}>
         <Mono>{issue.identifier}</Mono>
         <span className="min-w-0 wrap-anywhere">{issue.title}</span>
       </Field>}
-      {project && <Field term={tCollab("runContextProject")}>{project.name}</Field>}
-      {project && <Field term={tCollab("runContextResources")}>
+      {project && <Field term={t("runContextProject")}>{project.name}</Field>}
+      {project && <Field term={t("runContextResources")}>
         {project.resources.length ? <ul className="grid w-full min-w-0 gap-1.5">
           {project.resources.map(resource => <li key={resource.id} className="flex min-w-0 flex-wrap items-center gap-1.5">
             <span className="min-w-0 wrap-anywhere">{resource.label}</span>
             <Badge tone="neutral">{label(resourceKindLabels, resource.kind)}</Badge>
             {resource.mode && <Badge tone="info">{label(resourceModeLabels, resource.mode)}</Badge>}
           </li>)}
-        </ul> : <span className="text-muted">{tCollab("runContextNone")}</span>}
+        </ul> : <span className="text-muted">{t("runContextNone")}</span>}
       </Field>}
     </dl>}
     {workflowStep && <div className="grid gap-2 border-t border-divider pt-3">
-      <h4 className="text-caption font-semibold text-muted">{tCollab("runContextWorkflowStep")}</h4>
+      <h4 className="text-caption font-semibold text-muted">{t("runContextWorkflowStep")}</h4>
       <dl className="grid gap-3 sm:grid-cols-2">
-        <Field term={tCollab("runContextStage")}>{statusKeyLabel(workflowStep.statusKey)}</Field>
-        <Field term={tCollab("runContextStepInstructions")}>{injected(workflowStep.hasInstructions)}</Field>
-        <Field term={tCollab("runContextNextStatus")}>
-          {workflowStep.nextStatusKey ? statusKeyLabel(workflowStep.nextStatusKey) : tCollab("runContextNone")}
+        <Field term={t("runContextStage")}>{statusKeyLabel(workflowStep.statusKey)}</Field>
+        <Field term={t("runContextStepInstructions")}>{injected(workflowStep.hasInstructions)}</Field>
+        <Field term={t("runContextNextStatus")}>
+          {workflowStep.nextStatusKey ? statusKeyLabel(workflowStep.nextStatusKey) : t("runContextNone")}
         </Field>
-        <Field term={tCollab("runContextBackStatus")}>
-          {workflowStep.backStatusKey ? statusKeyLabel(workflowStep.backStatusKey) : tCollab("runContextNone")}
+        <Field term={t("runContextBackStatus")}>
+          {workflowStep.backStatusKey ? statusKeyLabel(workflowStep.backStatusKey) : t("runContextNone")}
         </Field>
       </dl>
     </div>}
     {squad && <div className="grid gap-2 border-t border-divider pt-3">
-      <h4 className="text-caption font-semibold text-muted">{tCollab("runContextSquad")}</h4>
+      <h4 className="text-caption font-semibold text-muted">{t("runContextSquad")}</h4>
       <dl className="grid gap-3 sm:grid-cols-2">
-        <Field term={tCollab("runContextSquadName")}>{squad.name}</Field>
-        <Field term={tCollab("runContextSquadMode")}>{label(squadModeLabels, squad.mode)}</Field>
-        <Field term={tCollab("runContextSquadRole")}>
+        <Field term={t("runContextSquadName")}>{squad.name}</Field>
+        <Field term={t("runContextSquadMode")}>{label(squadModeLabels, squad.mode)}</Field>
+        <Field term={t("runContextSquadRole")}>
           <span>{label(squadRoleLabels, squad.role)}</span>
-          {squad.isGuest && <Badge tone="neutral">{tCollab("runContextSquadGuest")}</Badge>}
+          {squad.isGuest && <Badge tone="neutral">{t("runContextSquadGuest")}</Badge>}
         </Field>
-        <Field term={tCollab("runContextSquadMembers")}>{format(tCollab("runContextSquadMemberCount"), { count: squad.memberCount })}</Field>
-        <Field term={tCollab("runContextSquadInstructions")}>{injected(squad.hasInstructions)}</Field>
+        <Field term={t("runContextSquadMembers")}>{t("runContextSquadMemberCount", { count: squad.memberCount })}</Field>
+        <Field term={t("runContextSquadInstructions")}>{injected(squad.hasInstructions)}</Field>
       </dl>
     </div>}
   </Group>;
 }
 
 function SkillsGroup({ receipt }: { receipt: ContextReceipt }) {
-  return <Group title={tCollab("runContextSkills")}>
+  return <Group title={t("runContextSkills")}>
     {receipt.skills.length ? <ul className="flex min-w-0 flex-wrap gap-2">
       {receipt.skills.map(skill => <li key={skill.id}
         className="flex min-w-0 items-center gap-2 rounded-control border border-divider bg-canvas px-2 py-1">
         <span className="font-medium wrap-anywhere">{skill.name}</span>
         {skill.fileCount > 0 && <span className="text-caption text-muted">
-          {format(tCollab("runContextSkillFiles"), { count: skill.fileCount })}
+          {t("runContextSkillFiles", { count: skill.fileCount })}
         </span>}
       </li>)}
     </ul> : <Empty />}
@@ -194,18 +193,18 @@ function MCPServerRow({ server }: { server: RunContextMCPServer }) {
       <Badge tone="neutral">{server.transport === "unknown" ? t("runUnknown") : server.transport}</Badge>
     </div>
     {(server.envKeys.length > 0 || server.headerKeys.length > 0) && <dl className="grid gap-2 text-caption">
-      {server.envKeys.length > 0 && <Field term={tCollab("runContextMcpEnvKeys")}>
-        <KeyChips keys={server.envKeys} label={`${server.name} ${tCollab("runContextMcpEnvKeys")}`} />
+      {server.envKeys.length > 0 && <Field term={t("runContextMcpEnvKeys")}>
+        <KeyChips keys={server.envKeys} label={`${server.name} ${t("runContextMcpEnvKeys")}`} />
       </Field>}
-      {server.headerKeys.length > 0 && <Field term={tCollab("runContextMcpHeaderKeys")}>
-        <KeyChips keys={server.headerKeys} label={`${server.name} ${tCollab("runContextMcpHeaderKeys")}`} />
+      {server.headerKeys.length > 0 && <Field term={t("runContextMcpHeaderKeys")}>
+        <KeyChips keys={server.headerKeys} label={`${server.name} ${t("runContextMcpHeaderKeys")}`} />
       </Field>}
     </dl>}
   </li>;
 }
 
 function MCPGroup({ receipt }: { receipt: ContextReceipt }) {
-  return <Group title={tCollab("runContextMcp")}>
+  return <Group title={t("runContextMcp")}>
     {receipt.mcpServers.length ? <ul className="divide-y divide-divider">
       {receipt.mcpServers.map(server => <MCPServerRow key={`${server.scope}:${server.name}`} server={server} />)}
     </ul> : <Empty />}
@@ -220,22 +219,22 @@ export function RunContextReceipt({ run }: { run: Pick<Run, "status" | "contextR
     className="grid min-w-0 gap-3.5 rounded-panel border border-divider bg-surface p-4 shadow-(--shadow-card) md:p-5">
     <header className="grid min-w-0 gap-1">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-        <h2 id={headingId} className="text-heading font-semibold">{tCollab("runContext")}</h2>
-        {receipt && <Badge tone={ack ? "success" : "info"}>{tCollab(ack ? "runContextAcked" : "runContextAwaitingAck")}</Badge>}
+        <h2 id={headingId} className="text-heading font-semibold">{t("runContext")}</h2>
+        {receipt && <Badge tone={ack ? "success" : "info"}>{t(ack ? "runContextAcked" : "runContextAwaitingAck")}</Badge>}
         {receipt && <span className="text-caption text-muted">
           <RuntimeTimestamp value={ack?.receivedAt ?? receipt.recordedAt} />
         </span>}
       </div>
-      <p className="text-caption text-muted">{tCollab("runContextHint")}</p>
+      <p className="text-caption text-muted">{t("runContextHint")}</p>
     </header>
     {receipt ? <>
-      {ack ? <AckStrip ack={ack} /> : <Callout tone="info" role="status">{tCollab("runContextAwaitingAckHint")}</Callout>}
+      {ack ? <AckStrip ack={ack} /> : <Callout tone="info" role="status">{t("runContextAwaitingAckHint")}</Callout>}
       <div className="grid min-w-0 gap-4 md:grid-cols-2">
         <ExecutionGroup receipt={receipt} />
         <CollaborationGroup receipt={receipt} />
         <SkillsGroup receipt={receipt} />
         <MCPGroup receipt={receipt} />
       </div>
-    </> : <p className="text-muted">{tCollab(run.status === "queued" ? "runContextQueued" : "runContextMissing")}</p>}
+    </> : <p className="text-muted">{t(run.status === "queued" ? "runContextQueued" : "runContextMissing")}</p>}
   </section>;
 }

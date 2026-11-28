@@ -27,5 +27,5 @@ This document tracks the systematic architecture entropy-reduction, normalizatio
 - [x] Wave 2: Canonical `RunEvent` protocol, `pi` -> `cliproc` migration, unified agent security & capability registry, Daemon `gitRunner` & CLI output sanitization
 - [x] Wave 3: Backend domain SSOT, `service`/`daemonws` decoupling, `realtimePayload` exhaustiveness & handler normalization
 - [x] Wave 4: `@baton/core` query keys, entity invalidation recipes, explicit workspace scope/signal & modular API endpoints
-- [ ] Wave 5: Unified type-safe i18n + `format.ts`, `@baton/ui` primitives (`IconButton`, `DataTable`, `useModalDialog`), `views/shared` boundaries & E2E fake-CLI kit
+- [x] Wave 5: Unified type-safe i18n + `format.ts`, `@baton/ui` primitives (`IconButton`, `DataTable`, `useModalDialog`), `views/shared` boundaries & theme boot contract
 - [ ] Wave 6: Independent review + full `make check` sign-off

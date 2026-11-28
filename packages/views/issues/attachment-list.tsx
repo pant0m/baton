@@ -1,9 +1,9 @@
 import { issueAttachmentsQueryOptions, type Attachment } from "@baton/core";
 import { useQuery } from "@tanstack/react-query";
-import { t } from "../i18n";
-import { useWorkspace } from "../layout/workspace-guard";
+import { formatByteSize, t } from "../i18n";
+import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
-import { LoadFeedback } from "../settings/settings-controls";
+import { LoadFeedback } from "../shared/load-feedback";
 
 const inlineImages = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"]);
 
@@ -15,18 +15,12 @@ export function isAttachmentImage(file: Attachment) {
   return inlineImages.has(file.contentType);
 }
 
-const sizeFormat = new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 1 });
-function fileSize(bytes: number) {
-  const unit = bytes >= 1024 ** 2 ? 2 : Number(bytes >= 1024);
-  return `${sizeFormat.format(bytes / (1024 ** unit))} ${["B", "KiB", "MiB"][unit]}`;
-}
-
 export function AttachmentList({ issueId, apiBase }: { issueId: string; apiBase: string }) {
   const api = useApi();
   const { id } = useWorkspace();
   const query = useQuery(issueAttachmentsQueryOptions(api, id, issueId));
   return <section aria-label={t("issueAttachments")} className="grid gap-2 border-t border-divider pt-4">
-    <h2 className="text-[13px] font-semibold tracking-wide text-muted">{t("issueAttachments")}</h2>
+    <h2 className="text-control font-semibold tracking-wide text-muted">{t("issueAttachments")}</h2>
     <LoadFeedback queries={[query]} />
     {query.data?.truncated && <p className="text-caption text-muted">{t("issueFilesTruncated")}</p>}
     {query.data && (query.data.attachments.length
@@ -45,7 +39,7 @@ export function AttachmentLinks({ files, apiBase, compact = false }: {
         href={apiBase.replace(/\/+$/, "") + attachmentPath(file.id) + (isAttachmentImage(file) ? "" : "?download=1")}>
         {file.filename}
       </a>
-      <span className="shrink-0 text-caption tabular-nums text-muted">{fileSize(file.size)}</span>
+      <span className="shrink-0 text-caption tabular-nums text-muted">{formatByteSize(file.size)}</span>
     </li>)}
   </ul>;
 }

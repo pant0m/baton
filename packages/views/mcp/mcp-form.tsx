@@ -2,8 +2,8 @@ import type { AgentPrivateMCPServer, CreateAgentPrivateMCPInput, MCPServer, MCPT
 import { Button, Callout, Checkbox, Dialog, Field, Input, Select, Textarea } from "@baton/ui";
 import { useRef, useState, type FormEvent } from "react";
 import { AgentEnvFields, type EnvRow } from "../agents/agent-env-fields";
-import { errorMessage } from "../error-message";
-import { format, t } from "../i18n";
+import { errorMessage } from "../shared/error-message";
+import { t } from "../i18n";
 
 function configuredKeys(server: MCPServer | AgentPrivateMCPServer | undefined, transport: MCPTransport): EnvRow[] {
   if (!server || server.transport !== transport) return [];
@@ -123,11 +123,11 @@ export function MCPForm({ server: initialServer, isPrivate = false, save, onClos
               {(!keepsTransport || replaceArgs) && <>
                 {args.map((arg, index) => (
                   <div key={arg.id} className="grid grid-cols-[minmax(0,1fr)_auto] items-end gap-2">
-                    <Field label={format(t("agentArgNumber"), { number: index + 1 })}>
+                    <Field label={t("agentArgNumber", { number: index + 1 })}>
                       {control => <Input {...control} value={arg.value} type="password" autoComplete="new-password" spellCheck={false}
                         onChange={event => setArgs(args.map(item => item.id === arg.id ? { ...item, value: event.target.value } : item))} />}
                     </Field>
-                    <Button variant="ghost" aria-label={format(t("agentArgRemoveNumber"), { number: index + 1 })}
+                    <Button variant="ghost" aria-label={t("agentArgRemoveNumber", { number: index + 1 })}
                       onClick={() => setArgs(args.filter(item => item.id !== arg.id))}>{t("agentArgRemove")}</Button>
                   </div>
                 ))}

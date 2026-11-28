@@ -2,18 +2,18 @@ import { useId, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { issueDependenciesQueryOptions, paths, useIssueDependencyMutation, type Issue, type IssueDependencies, type Status } from "@baton/core";
 import { Badge, Button, Field, Input } from "@baton/ui";
-import { errorMessage } from "../error-message";
-import { format, t } from "../i18n";
-import { useWorkspace } from "../layout/workspace-guard";
+import { errorMessage } from "../shared/error-message";
+import { t } from "../i18n";
+import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
 import { NavigationLink } from "../platform/navigation";
-import { LoadFeedback } from "../settings/settings-controls";
-import { statusLabel } from "../status-label";
+import { LoadFeedback } from "../shared/load-feedback";
+import { statusLabel } from "../shared/status-label";
 
 export function IssueWaitingBadge({ issue }: { issue: Pick<Issue, "waitingCount" | "hasCancelledBlocker"> }) {
   if (!issue.waitingCount) return null;
   return <Badge tone={issue.hasCancelledBlocker ? "danger" : "warning"} className="shrink-0">
-    {format(t("issueWaitingCount"), { count: issue.waitingCount })}
+    {t("issueWaitingCount", { count: issue.waitingCount })}
   </Badge>;
 }
 
@@ -46,7 +46,7 @@ export function IssueDependenciesSection({ issue, statuses }: { issue: Issue; st
         <div className="flex min-w-0 items-start justify-between gap-1">
           {related(item)}
           <Button variant="ghost" size="sm" disabled={change.isPending}
-            aria-label={format(t("issueDependencyRemoveNamed"), { issue: item.identifier })}
+            aria-label={t("issueDependencyRemoveNamed", { issue: item.identifier })}
             onClick={() => change.mutate({ removeId: item.id })}>{t("issueDependencyRemove")}</Button>
         </div>
         {item.state === "cancelled" && <div className="text-caption text-muted">

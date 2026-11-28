@@ -3,13 +3,13 @@ import { existsSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { t, tCollab } from "../packages/views/i18n";
+import { t, type MessageKey } from "../packages/views/i18n";
 import { withDaemon } from "./support/daemon";
 import { webUrl } from "./support/ports";
 import { createIssue, workspace, write } from "./support/work";
 
 type Run = { id: string; status: string; branch_name?: string; failure_message?: string };
-type Key = Parameters<typeof t>[0];
+type Key = MessageKey;
 const button = (root: Page | Locator, key: Key) => root.getByRole("button", { name: t(key), exact: true });
 const field = (root: Page | Locator, key: Key) => root.getByLabel(t(key), { exact: true });
 const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
@@ -116,13 +116,13 @@ test("a local git directory in worktree mode delivers the run's work on a task b
 
       await page.goto(`/${owner.slug}/runs/${run!.id}`);
       await expect(page.getByText(t("runCompleted"), { exact: true }).first()).toBeVisible();
-      const delivered = page.locator("dl > div").filter({ has: page.getByText(tCollab("runBranch"), { exact: true }) });
+      const delivered = page.locator("dl > div").filter({ has: page.getByText(t("runBranch"), { exact: true }) });
       await expect(delivered.getByText(branch, { exact: true })).toBeVisible();
-      await expect(delivered.getByRole("button", { name: tCollab("runCopyBranch"), exact: true })).toBeVisible();
+      await expect(delivered.getByRole("button", { name: t("runCopyBranch"), exact: true })).toBeVisible();
       // The daemon's start acknowledgement reports the same isolated branch in the context receipt.
-      const receipt = page.getByRole("region", { name: tCollab("runContext"), exact: true });
-      await expect(receipt.getByText(tCollab("runContextAcked"), { exact: true })).toBeVisible();
-      await expect(receipt.getByText(tCollab("runContextStrategyLocalWorktree"), { exact: true })).toBeVisible();
+      const receipt = page.getByRole("region", { name: t("runContext"), exact: true });
+      await expect(receipt.getByText(t("runContextAcked"), { exact: true })).toBeVisible();
+      await expect(receipt.getByText(t("runContextStrategyLocalWorktree"), { exact: true })).toBeVisible();
       await expect(receipt.getByText(branch, { exact: true })).toBeVisible();
 
       // The work lives on the task branch; the user's checkout and worktree list are untouched.

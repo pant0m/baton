@@ -1,15 +1,58 @@
-import { zh } from "./zh";
+import { agentMessages } from "./catalog/agents";
+import { chatMessages } from "./catalog/chats";
+import { collabMessages } from "./catalog/collab";
+import { commonMessages } from "./catalog/common";
+import { issueMessages } from "./catalog/issues";
+import { projectMessages } from "./catalog/projects";
+import { runMessages } from "./catalog/runs";
+import { settingsMessages } from "./catalog/settings-and-runtimes";
+import { squadMessages } from "./catalog/squads";
+import { viewMessages } from "./catalog/views";
 
-export { formatSquads, tSquads, zhSquads } from "./zh-squads";
-export { tCollab, zhCollab } from "./zh-collab";
-export { tChats, zhChats } from "./zh-chats";
-export { formatViews, tViews, zhViews } from "./zh-views";
+export * from "./format";
 
-export function t(key: keyof typeof zh): string {
-  return zh[key];
-}
+/** Domain slices of the zh-CN catalog. Each key must live in exactly one slice. */
+export const catalogSlices = {
+  common: commonMessages,
+  issues: issueMessages,
+  projects: projectMessages,
+  agents: agentMessages,
+  runs: runMessages,
+  settings: settingsMessages,
+  collab: collabMessages,
+  chats: chatMessages,
+  squads: squadMessages,
+  views: viewMessages,
+} as const;
 
-export function format(template: string, values: Readonly<Record<string, string | number>>): string {
+type Slices = typeof catalogSlices;
+type SliceName = keyof Slices;
+
+/** Keys that appear in more than one slice; a non-empty result fails the assertion below at compile time. */
+type DuplicateKeys = {
+  [A in SliceName]: { [B in Exclude<SliceName, A>]: Extract<keyof Slices[A], keyof Slices[B]> }[Exclude<SliceName, A>]
+}[SliceName];
+
+type AssertNoDuplicateKeys<Duplicates extends never> = Duplicates;
+export type CatalogDuplicateKeys = AssertNoDuplicateKeys<DuplicateKeys>;
+
+export const zh: Readonly<typeof commonMessages & typeof issueMessages & typeof projectMessages
+  & typeof agentMessages & typeof runMessages & typeof settingsMessages & typeof collabMessages
+  & typeof chatMessages & typeof squadMessages & typeof viewMessages> = Object.freeze({
+  ...commonMessages, ...issueMessages, ...projectMessages, ...agentMessages, ...runMessages,
+  ...settingsMessages, ...collabMessages, ...chatMessages, ...squadMessages, ...viewMessages,
+});
+
+export type MessageKey = keyof typeof zh;
+export type MessageValues = Readonly<Record<string, string | number>>;
+
+/** Replaces `{name}` placeholders; placeholders without a value stay in the output. */
+function interpolate(template: string, values: MessageValues): string {
   return template.replace(/\{(\w+)\}/gu, (placeholder: string, name: string) =>
     Object.hasOwn(values, name) ? String(values[name]) : placeholder);
+}
+
+export function t(key: MessageKey, values?: MessageValues): string {
+  const template: string = zh[key];
+  return values ? interpolate(template, values) : template;
 }

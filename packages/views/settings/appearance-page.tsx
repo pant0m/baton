@@ -3,7 +3,7 @@
 import type { ThemePreference } from "@baton/core";
 import { Badge, MonitorIcon, MoonIcon, SunIcon } from "@baton/ui";
 import { useRef, type KeyboardEvent, type ReactNode } from "react";
-import { t } from "../i18n";
+import { t, type MessageKey } from "../i18n";
 import { useTheme } from "../platform/theme-provider";
 
 const themeOptions = [
@@ -12,8 +12,8 @@ const themeOptions = [
   { value: "system", label: "themeSystem", hint: "themeSystemHint", icon: MonitorIcon },
 ] as const satisfies readonly {
   value: ThemePreference;
-  label: Parameters<typeof t>[0];
-  hint: Parameters<typeof t>[0];
+  label: MessageKey;
+  hint: MessageKey;
   icon: () => ReactNode;
 }[];
 

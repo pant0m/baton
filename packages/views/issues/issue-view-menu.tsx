@@ -10,10 +10,9 @@ import {
 } from "@baton/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { errorMessage } from "../error-message";
-import { t } from "../i18n";
-import { formatViews, tViews, type ViewMessageKey } from "../i18n/zh-views";
-import { useWorkspace } from "../layout/workspace-guard";
+import { describeError, errorMessage, validationField } from "../shared/error-message";
+import { t, type MessageKey } from "../i18n";
+import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
 import { useNavigation } from "../platform/navigation";
 import { useIssueView } from "./issue-view-provider";
@@ -21,14 +20,13 @@ import { useIssueView } from "./issue-view-provider";
 type Notice = { tone: "info" | "warning"; text: string };
 type ViewDialog = { type: "save" } | { type: "rename"; view: SavedIssueView } | { type: "delete"; view: SavedIssueView };
 
-const staleNames: Record<UnavailableIssueViewFilter, ViewMessageKey> = {
+const staleNames: Record<UnavailableIssueViewFilter, MessageKey> = {
   projectId: "viewStaleProject", assignee: "viewStaleAssignee", labelId: "viewStaleLabel", statusKey: "viewStaleStatus",
 };
 
 function writeError(cause: unknown): string {
-  if (cause instanceof ApiError && cause.code === "issue_view_limit") return tViews("viewLimit");
-  if (cause instanceof ApiError && cause.code === "validation" && cause.field?.startsWith("filters")) return tViews("viewFiltersRejected");
-  return errorMessage(cause);
+  if (validationField(cause)?.startsWith("filters")) return t("viewFiltersRejected");
+  return describeError(cause, { issue_view_limit: "viewLimit" });
 }
 
 /**
@@ -63,8 +61,8 @@ export function useIssueViewMenu(projectId: string | undefined, triggerClassName
     apply(view);
     setNotice(view.unavailableFilters.length === 0 ? undefined : {
       tone: "info",
-      text: formatViews("viewStaleFilters", {
-        name: view.name, items: view.unavailableFilters.map(name => tViews(staleNames[name])).join(tViews("viewStaleSeparator")),
+      text: t("viewStaleFilters", {
+        name: view.name, items: view.unavailableFilters.map(name => t(staleNames[name])).join(t("viewStaleSeparator")),
       }),
     });
   }
@@ -108,7 +106,7 @@ export function useIssueViewMenu(projectId: string | undefined, triggerClassName
         upsertCachedIssueView(client, wsId, projectId, opened);
         open(opened);
       } else {
-        setNotice({ tone: "warning", text: tViews("viewUnavailable") });
+        setNotice({ tone: "warning", text: t("viewUnavailable") });
         void invalidateIssueViews(client, wsId, projectId);
       }
       const rest = new URLSearchParams(search);
@@ -121,7 +119,7 @@ export function useIssueViewMenu(projectId: string | undefined, triggerClassName
   async function saveChanges(view: SavedIssueView) {
     try {
       apply(await update.mutateAsync({ id: view.id, input: { snapshot } }));
-      setNotice({ tone: "info", text: formatViews("viewUpdated", { name: view.name }) });
+      setNotice({ tone: "info", text: t("viewUpdated", { name: view.name }) });
     } catch (cause) {
       setNotice({ tone: "warning", text: writeError(cause) });
     }
@@ -138,47 +136,47 @@ export function useIssueViewMenu(projectId: string | undefined, triggerClassName
   async function copyLink(view: SavedIssueView) {
     const url = `${window.location.origin}${navigation.pathname}?view=${encodeURIComponent(view.id)}`;
     if (await copy(url)) {
-      setNotice({ tone: "info", text: formatViews(view.shared ? "viewLinkCopied" : "viewLinkCopiedPrivate", { name: view.name }) });
+      setNotice({ tone: "info", text: t(view.shared ? "viewLinkCopied" : "viewLinkCopiedPrivate", { name: view.name }) });
     } else {
-      setNotice({ tone: "warning", text: formatViews("viewLinkCopyFailed", { url }) });
+      setNotice({ tone: "warning", text: t("viewLinkCopyFailed", { url }) });
     }
   }
 
   const choice = (view: SavedIssueView) => ({
     id: `view:${view.id}`, selected: view.id === active?.id, onSelect: () => open(view),
   });
-  const current = tViews("viewCurrent");
-  const saveAs = (label: ViewMessageKey) => ({
-    id: "action:save", group: current, label: tViews(label), onSelect: () => setDialog({ type: "save" }),
+  const current = t("viewCurrent");
+  const saveAs = (label: MessageKey) => ({
+    id: "action:save", group: current, label: t(label), onSelect: () => setDialog({ type: "save" }),
   });
   const items = [
-    ...(list.isError ? [{ id: "action:retry", label: tViews("viewLoadFailed"), onSelect: () => { void list.refetch(); } }] : []),
-    ...views.filter(view => view.mine).map(view => ({ ...choice(view), group: tViews("viewMine"), label: view.name })),
+    ...(list.isError ? [{ id: "action:retry", label: t("viewLoadFailed"), onSelect: () => { void list.refetch(); } }] : []),
+    ...views.filter(view => view.mine).map(view => ({ ...choice(view), group: t("viewMine"), label: view.name })),
     ...views.filter(view => !view.mine).map(view => ({
-      ...choice(view), group: tViews("viewShared"), label: formatViews("viewSharedBy", { name: view.name, owner: view.owner.name }),
+      ...choice(view), group: t("viewShared"), label: t("viewSharedBy", { name: view.name, owner: view.owner.name }),
     })),
     ...(!active ? [saveAs("viewSave")] : active.mine ? [
       {
-        id: "action:update", group: current, label: tViews("viewUpdate"), disabled: !isModified || update.isPending,
+        id: "action:update", group: current, label: t("viewUpdate"), disabled: !isModified || update.isPending,
         onSelect: () => { void saveChanges(active); },
       },
       saveAs("viewSaveAsNew"),
-      { id: "action:rename", group: current, label: tViews("viewRename"), onSelect: () => setDialog({ type: "rename", view: active }) },
+      { id: "action:rename", group: current, label: t("viewRename"), onSelect: () => setDialog({ type: "rename", view: active }) },
       {
-        id: "action:share", group: current, label: tViews("viewShare"), checked: active.shared, disabled: update.isPending,
+        id: "action:share", group: current, label: t("viewShare"), checked: active.shared, disabled: update.isPending,
         onSelect: () => { void toggleShared(active); },
       },
     ] : [saveAs("viewSaveAsMine")]),
     ...(active ? [
-      { id: "action:copy", group: current, label: tViews("viewCopyLink"), onSelect: () => { void copyLink(active); } },
+      { id: "action:copy", group: current, label: t("viewCopyLink"), onSelect: () => { void copyLink(active); } },
       ...(active.mine ? [{
-        id: "action:delete", group: current, label: tViews("viewDelete"), onSelect: () => setDialog({ type: "delete", view: active }),
+        id: "action:delete", group: current, label: t("viewDelete"), onSelect: () => setDialog({ type: "delete", view: active }),
       }] : []),
-      { id: "action:leave", group: current, label: tViews("viewLeave"), onSelect: () => setActiveView(projectId, undefined) },
+      { id: "action:leave", group: current, label: t("viewLeave"), onSelect: () => setActiveView(projectId, undefined) },
     ] : []),
   ];
-  const label = !active ? tViews("viewMenu") :
-    formatViews(isModified ? "viewMenuModified" : "viewMenuActive", { name: active.name });
+  const label = !active ? t("viewMenu") :
+    t(isModified ? "viewMenuModified" : "viewMenuActive", { name: active.name });
   const close = () => setDialog(undefined);
 
   return {
@@ -192,12 +190,12 @@ export function useIssueViewMenu(projectId: string | undefined, triggerClassName
       </Callout>}
       {dialog?.type === "save" && <ViewNameDialog projectId={projectId} snapshot={snapshot} onClose={close} onSaved={view => {
         apply(view);
-        setNotice({ tone: "info", text: formatViews("viewSaved", { name: view.name }) });
+        setNotice({ tone: "info", text: t("viewSaved", { name: view.name }) });
       }} />}
       {dialog?.type === "rename" && <ViewNameDialog view={dialog.view} onClose={close} />}
       {dialog?.type === "delete" && <DeleteViewDialog view={dialog.view} onClose={close} onDeleted={view => {
         if (view.id === activeId) setActiveView(projectId, undefined);
-        setNotice({ tone: "info", text: formatViews("viewDeleted", { name: view.name }) });
+        setNotice({ tone: "info", text: t("viewDeleted", { name: view.name }) });
       }} />}
     </>,
   };
@@ -206,8 +204,8 @@ export function useIssueViewMenu(projectId: string | undefined, triggerClassName
 type NameErrors = { name?: string; submit?: string };
 
 function nameErrors(cause: unknown): NameErrors {
-  if (cause instanceof ApiError && cause.code === "issue_view_name_taken") return { name: tViews("viewNameTaken") };
-  if (cause instanceof ApiError && cause.code === "validation" && cause.field === "name") return { name: tViews("viewNameInvalid") };
+  if (cause instanceof ApiError && cause.code === "issue_view_name_taken") return { name: t("viewNameTaken") };
+  if (validationField(cause) === "name") return { name: t("viewNameInvalid") };
   return { submit: writeError(cause) };
 }
 
@@ -232,7 +230,7 @@ function ViewNameDialog({ view, projectId, snapshot, onClose, onSaved }: {
     event.preventDefault();
     const trimmed = name.trim();
     if (!trimmed) {
-      setErrors({ name: tViews("viewNameRequired") });
+      setErrors({ name: t("viewNameRequired") });
       return;
     }
     setErrors({});
@@ -247,10 +245,10 @@ function ViewNameDialog({ view, projectId, snapshot, onClose, onSaved }: {
   }
 
   return (
-    <Dialog title={tViews(view ? "viewRenameTitle" : "viewSaveTitle")} onClose={onClose} busy={pending}>
+    <Dialog title={t(view ? "viewRenameTitle" : "viewSaveTitle")} onClose={onClose} busy={pending}>
       <DialogForm noValidate onSubmit={event => { void submit(event); }}>
         <DialogBody><fieldset disabled={pending} className="grid min-w-0 gap-4">
-          <Field label={tViews("viewName")} error={errors.name} hint={tViews("viewNameHint")}>
+          <Field label={t("viewName")} error={errors.name} hint={t("viewNameHint")}>
             {props => <Input {...props} autoFocus required maxLength={60} value={name} onChange={event => {
               setName(event.currentTarget.value);
               setErrors({});
@@ -259,9 +257,9 @@ function ViewNameDialog({ view, projectId, snapshot, onClose, onSaved }: {
           {!view && <div className="grid gap-1.5">
             <label className="flex items-center gap-2 font-medium">
               <Checkbox checked={shared} onChange={event => setShared(event.currentTarget.checked)} />
-              {tViews("viewShare")}
+              {t("viewShare")}
             </label>
-            <p className="text-caption text-muted">{tViews("viewShareHint")}</p>
+            <p className="text-caption text-muted">{t("viewShareHint")}</p>
           </div>}
         </fieldset></DialogBody>
         {errors.submit && <Callout tone="warning" role="alert">{errors.submit}</Callout>}
@@ -283,10 +281,10 @@ function DeleteViewDialog({ view, onClose, onDeleted }: {
   const { id: wsId } = useWorkspace();
   const remove = useDeleteSavedIssueViewMutation(api, wsId);
   return (
-    <ConfirmDialog title={tViews("viewDeleteTitle")} cancelLabel={t("cancel")} onClose={onClose} pending={remove.isPending}
+    <ConfirmDialog title={t("viewDeleteTitle")} cancelLabel={t("cancel")} onClose={onClose} pending={remove.isPending}
       error={remove.isError ? errorMessage(remove.error) : undefined}
       onConfirm={() => remove.mutate(view.id, { onSuccess: () => { onDeleted(view); onClose(); } })}>
-      <p>{formatViews("viewDeleteConfirm", { name: view.name })}</p>
+      <p>{t("viewDeleteConfirm", { name: view.name })}</p>
     </ConfirmDialog>
   );
 }

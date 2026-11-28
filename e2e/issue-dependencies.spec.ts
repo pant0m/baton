@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { format, t } from "../packages/views/i18n";
+import { t } from "../packages/views/i18n";
 import { createIssue, issueLink, workspace, write } from "./support/work";
 
 test("issue dependencies hold assignment until the last unmet blocker is complete or removed", async ({ page }) => {
@@ -26,7 +26,7 @@ test("issue dependencies hold assignment until the last unmet blocker is complet
   const response = await created;
   expect(response.status()).toBe(201);
   const d = await response.json() as { id: string; identifier: string };
-  const waiting = (count: number) => format(t("issueWaitingCount"), { count });
+  const waiting = (count: number) => t("issueWaitingCount", { count });
   const card = page.locator(`li[data-issue-id="${d.id}"]`);
   await expect(card.getByText(waiting(2), { exact: true })).toBeVisible();
   await issueLink(page, dTitle).click();
@@ -59,7 +59,7 @@ test("issue dependencies hold assignment until the last unmet blocker is complet
 
   await page.goto(`/${owner.slug}/issues/${a.identifier}`);
   await expect(dependencies.getByText(t("issueDependencyCancelled"), { exact: true })).toBeVisible();
-  await dependencies.getByRole("button", { name: format(t("issueDependencyRemoveNamed"), { issue: e.identifier }) }).click();
+  await dependencies.getByRole("button", { name: t("issueDependencyRemoveNamed", { issue: e.identifier }) }).click();
   await expect(dependencies.getByText(t("issueDependencyCancelled"), { exact: true })).toHaveCount(0);
   expect((await runs(a.id)).map(run => run.trigger_kind)).toEqual(["dependency"]);
 });

@@ -1,6 +1,6 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { expect, test } from "vitest";
-import { format, t } from "../i18n";
+import { t } from "../i18n";
 import { failure, library, mountSettings } from "../settings/settings-test-support";
 import { click } from "../test-support";
 import { issue, labelSummary, labels, project } from "./issue-test-support";
@@ -34,7 +34,7 @@ function mountMyIssues(rows: ReturnType<typeof issue>[]) {
 
 const tabs = () => screen.getByRole("group", { name: t("myIssuesTabs") });
 const tab = (name: string) => within(tabs()).getByRole("button", { name: new RegExp(`^${name}`, "u") });
-const list = (name: string) => screen.findByRole("list", { name: format(t("myIssuesList"), { tab: name }) });
+const list = (name: string) => screen.findByRole("list", { name: t("myIssuesList", { tab: name }) });
 
 test("tabs switch between assigned, in-progress and created issues with server-side assignee and creator filters", async () => {
   const { fetch } = mountMyIssues([
@@ -92,5 +92,5 @@ test("an empty tab explains itself and new issues are pre-assigned to the curren
 
 test("my issues shows the waiting count", async () => {
   mountMyIssues([issue(1, "todo", { assignee: alice, waiting_count: 1 })]);
-  expect(await screen.findByText(format(t("issueWaitingCount"), { count: 1 }))).toBeTruthy();
+  expect(await screen.findByText(t("issueWaitingCount", { count: 1 }))).toBeTruthy();
 });

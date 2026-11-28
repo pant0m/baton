@@ -1,12 +1,12 @@
 "use client";
 import { myReviewsQuery, paths } from "@baton/core";
 import { useQuery } from "@tanstack/react-query";
-import { format, t } from "../i18n";
-import { useAuth } from "../layout/auth-guard";
-import { useWorkspace } from "../layout/workspace-guard";
+import { t } from "../i18n";
+import { useAuth } from "../platform/auth-guard";
+import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
 import { NavigationLink } from "../platform/navigation";
-import { LoadFeedback } from "../settings/settings-controls";
+import { LoadFeedback } from "../shared/load-feedback";
 
 export function useMyReviews() {
   const api = useApi();
@@ -30,7 +30,7 @@ export function MyReviewsPage() {
                 <NavigationLink href={paths.issue(slug, r.identifier)}>
                   {r.identifier} · {r.title}
                 </NavigationLink>
-                <span className="text-caption text-muted">{format(t("reviewVersion"), { round: r.round })}</span>
+                <span className="text-caption text-muted">{t("reviewVersion", { round: r.round })}</span>
               </li>
             ))}
           </ul>

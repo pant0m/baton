@@ -6,13 +6,13 @@ import { Avatar, Button } from "@baton/ui";
 import { useInfiniteQuery, useQueries, useQuery } from "@tanstack/react-query";
 import { useId, useRef } from "react";
 import { agentName } from "../agents/actor-options";
-import { format, t, tCollab } from "../i18n";
-import { useWorkspace } from "../layout/workspace-guard";
+import { t } from "../i18n";
+import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
 import { projectPriorityLabel } from "../projects/project-display";
 import { isActiveRun, runFailureKind, runFailureMessage, RunLogsLink, RunStatusBadge, RunStopButton, runTriggerLabel, RunWaitReasonText } from "../runs/run-display";
-import { LoadFeedback } from "../settings/settings-controls";
-import { statusLabel } from "../status-label";
+import { LoadFeedback } from "../shared/load-feedback";
+import { statusLabel } from "../shared/status-label";
 import { buildTimeline } from "./build-timeline";
 import { CommentThread, NewComment } from "./comment-thread";
 import { actorLabel, IssueTime } from "./issue-display";
@@ -26,48 +26,48 @@ function activityMessage(activity: Activity, { members, membersReady, membersTru
   const status = (key: string) => statusLabel(statuses.find(item => item.key === key) ?? key);
   const project = (id: string | null) => id ? projects.find(item => item.id === id)?.name ?? t("issueUnknownProject") : unset;
   switch (activity.action) {
-    case "dependency_added": return format(t("issueDependencyActivityAdded"), { actor });
-    case "dependency_removed": return format(t("issueDependencyActivityRemoved"), { actor });
+    case "dependency_added": return t("issueDependencyActivityAdded", { actor });
+    case "dependency_removed": return t("issueDependencyActivityRemoved", { actor });
     case "dependency_released": return t("issueDependencyActivityReleased");
-    case "created": return format(t("issueActivityCreated"), { actor });
+    case "created": return t("issueActivityCreated", { actor });
     case "review_submitted": case "review_approved": case "review_returned": case "review_cancelled": case "review_reassigned": {
       const labels = {
         review_submitted: "reviewSubmitted", review_approved: "reviewApproved", review_returned: "reviewReturned",
         review_cancelled: "reviewCancelled", review_reassigned: "reviewReassign",
       } as const;
-      const text = format(t("reviewActivity"), { actor, round: activity.details.round_no, decision: t(labels[activity.action]) });
+      const text = t("reviewActivity", { actor, round: activity.details.round_no, decision: t(labels[activity.action]) });
       return <><a href={`#review-${activity.details.review_id}`} className="text-info-ink underline">{text}</a>
         {activity.details.reason && ` · ${activity.details.reason}`}</>;
     }
-    case "description_changed": return format(t("issueActivityDescription"), { actor });
+    case "description_changed": return t("issueActivityDescription", { actor });
     case "status_changed": {
       const { from, to, handoff, reason } = activity.details;
-      if (reason === "run_failed") return format(t("runFailedRollback"), { to: status(to) });
+      if (reason === "run_failed") return t("runFailedRollback", { to: status(to) });
       const reasons = {
-        workflow_switch: t("issueStatusFromWorkflowSwitch"),
-        workflow_step_removed: t("issueStatusFromStepRemoval"),
-        project_move: t("issueStatusFromProjectMove"),
-        unknown: "",
-      };
-      const automatic = reason ? reasons[reason] : "";
-      return format(t(automatic ? "issueAutomaticStatusChange" : "issueActivityStatus"), {
+        workflow_switch: "issueStatusFromWorkflowSwitch",
+        workflow_step_removed: "issueStatusFromStepRemoval",
+        project_move: "issueStatusFromProjectMove",
+        unknown: undefined,
+      } as const;
+      const automatic = reason ? reasons[reason] : undefined;
+      return t(automatic ? "issueAutomaticStatusChange" : "issueActivityStatus", {
         actor, from: status(from), to: status(to),
-        handoff: handoff ? format(t("issueActivityHandoff"), { member: label(handoff) }) : "",
-        reason: format(automatic, { actor }),
+        handoff: handoff ? t("issueActivityHandoff", { member: label(handoff) }) : "",
+        reason: automatic ? t(automatic, { actor }) : "",
       });
     }
-    case "assignee_changed": return format(t("issueActivityAssignee"), { actor,
+    case "assignee_changed": return t("issueActivityAssignee", { actor,
       from: label(activity.details.from), to: label(activity.details.to) });
-    case "priority_changed": return format(t("issueActivityPriority"), { actor,
+    case "priority_changed": return t("issueActivityPriority", { actor,
       from: projectPriorityLabel(activity.details.from), to: projectPriorityLabel(activity.details.to) });
-    case "title_changed": return format(t("issueActivityTitle"), { actor, ...activity.details });
-    case "start_date_changed": return format(t("issueActivityStart"), { actor, from: activity.details.from ?? unset, to: activity.details.to ?? unset });
-    case "due_date_changed": return format(t("issueActivityDue"), { actor, from: activity.details.from ?? unset, to: activity.details.to ?? unset });
-    case "parent_changed": return format(t("issueActivityParent"), { actor,
+    case "title_changed": return t("issueActivityTitle", { actor, ...activity.details });
+    case "start_date_changed": return t("issueActivityStart", { actor, from: activity.details.from ?? unset, to: activity.details.to ?? unset });
+    case "due_date_changed": return t("issueActivityDue", { actor, from: activity.details.from ?? unset, to: activity.details.to ?? unset });
+    case "parent_changed": return t("issueActivityParent", { actor,
       from: activity.details.from ? parent(activity.details.from) : unset, to: activity.details.to ? parent(activity.details.to) : unset });
-    case "project_changed": return format(t("issueActivityProject"), { actor,
+    case "project_changed": return t("issueActivityProject", { actor,
       from: project(activity.details.from), to: project(activity.details.to) });
-    case "unknown": return format(t("issueActivityUnknown"), { actor });
+    case "unknown": return t("issueActivityUnknown", { actor });
   }
 }
 
@@ -84,7 +84,7 @@ function ActivityLine({ activity, count, names }: { activity: Activity; count: n
         const parent = parents[ids.indexOf(value)];
         return parent?.data?.identifier ?? t(parent?.isPending ? "loading" : "issueUnknownParent");
       })}
-      {activity.action === "status_changed" && count > 1 && format(t("issueFoldedStatusChanges"), { count })}
+      {activity.action === "status_changed" && count > 1 && t("issueFoldedStatusChanges", { count })}
     </p>
     <IssueTime value={activity.createdAt} />
   </div>;
@@ -156,12 +156,12 @@ export function Timeline({ issueId, apiBase, assignee, waitReason, ...names }: N
                   <Avatar name={runAgent} kind="agent" size="xs" />
                   <span className="font-medium wrap-anywhere">{runAgent}</span>
                 </span>
-                <span className="text-muted">{format(t("runAttempt"), { number: run.attempt })}</span>
+                <span className="text-muted">{t("runAttempt", { number: run.attempt })}</span>
                 <span className="text-muted">{runTriggerLabel(run.triggerKind)}</span>
                 <span className="text-muted"><IssueTime value={run.createdAt} /></span>
               </div>
               {run.branchName && <p className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1 text-caption text-muted">
-                <span>{tCollab("runBranch")}</span>
+                <span>{t("runBranch")}</span>
                 <code className="rounded-control bg-info-surface px-1.5 py-0.5 font-mono text-caption wrap-anywhere">{run.branchName}</code>
               </p>}
               {failure && <p className="text-caption text-warning-ink whitespace-pre-wrap wrap-anywhere">{failure}</p>}
@@ -177,7 +177,7 @@ export function Timeline({ issueId, apiBase, assignee, waitReason, ...names }: N
         return <li key={`updates-${row.id}`} className="py-3">
           <details className="text-caption">
             <summary className="w-fit cursor-pointer rounded-control text-action">
-              {format(t("issueActivityCount"), { count: row.rows.reduce((count, item) => count + item.count, 0) })}
+              {t("issueActivityCount", { count: row.rows.reduce((count, item) => count + item.count, 0) })}
             </summary>
             <ol className="mt-2 grid gap-2 border-s border-divider ps-4">
               {row.rows.map(entry => <li key={entry.activity.id}><ActivityLine activity={entry.activity} count={entry.count} names={names} /></li>)}

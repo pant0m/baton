@@ -1,11 +1,9 @@
 import { cliKindLabel, cliKindTone as coreCliKindTone, runtimesQueryOptions } from "@baton/core";
 import { useQuery } from "@tanstack/react-query";
 import { Badge, StatusDot, type BadgeTone } from "@baton/ui";
-import { t } from "../i18n";
-import { useWorkspace } from "../layout/workspace-guard";
+import { formatDateTime, t } from "../i18n";
+import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
-
-const dateFormat = new Intl.DateTimeFormat("zh-CN", { dateStyle: "medium", timeStyle: "medium" });
 
 export function useRuntimes({ refetchInterval = 30_000 }: { refetchInterval?: number } = {}) {
   const api = useApi();
@@ -27,7 +25,7 @@ export function RuntimeStatus({ online }: { online: boolean }) {
 }
 
 export function RuntimeTimestamp({ value }: { value: string }) {
-  return <time dateTime={value}>{dateFormat.format(new Date(value))}</time>;
+  return <time dateTime={value}>{formatDateTime(value)}</time>;
 }
 
 /** Badge tint for a runtime's CLI kind, from the shared `CLI_KINDS` registry; unknown kinds stay neutral. */

@@ -2,7 +2,6 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { expect, test } from "vitest";
 import { setup } from "../test-support";
 import { t } from "../i18n";
-import { tCollab } from "../i18n/zh-collab";
 import { Markdown } from "./markdown";
 
 const id = "12345678-aaaa-4aaa-aaaa-123456789abc";
@@ -55,13 +54,13 @@ test("renders parsed mentions using current names, agent/squad badges, and safe 
 
   const agentBadge = screen.getByText("@Coder");
   expect(agentBadge.getAttribute("data-mention-kind")).toBe("agent");
-  expect(agentBadge.getAttribute("title")).toBe(tCollab("mentionAgent"));
+  expect(agentBadge.getAttribute("title")).toBe(t("mentionAgent"));
   expect(agentBadge.classList.contains("bg-info-surface")).toBe(true);
   expect(agentBadge.closest("a")).toBeNull();
 
   const squadBadge = screen.getByText("@Squad");
   expect(squadBadge.getAttribute("data-mention-kind")).toBe("squad");
-  expect(squadBadge.getAttribute("title")).toBe(tCollab("mentionSquad"));
+  expect(squadBadge.getAttribute("title")).toBe(t("mentionSquad"));
   expect(squadBadge.classList.contains("bg-info-surface")).toBe(true);
   expect(squadBadge.closest("a")).toBeNull();
 

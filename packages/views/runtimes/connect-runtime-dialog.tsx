@@ -3,8 +3,8 @@
 import { paths } from "@baton/core";
 import { Button, Callout, Dialog, DialogBody, DialogFooter, useCopy } from "@baton/ui";
 import { useState } from "react";
-import { format, t } from "../i18n";
-import { useWorkspace } from "../layout/workspace-guard";
+import { t } from "../i18n";
+import { useWorkspace } from "../platform/workspace-guard";
 import { NavigationLink } from "../platform/navigation";
 import {
   connectCommands, defaultServerUrl, newOnlineRuntime, type ConnectStep, type ConnectTarget,
@@ -52,7 +52,7 @@ export function ConnectRuntimeDialog({ knownOnline, onClose }: {
                   <code className="min-w-0 flex-1 rounded-control border border-divider bg-canvas p-3 wrap-anywhere select-all">
                     {step.command}
                   </code>
-                  <Button variant="ghost" aria-label={format(t("runtimeCopyCommand"), { number: index + 1 })}
+                  <Button variant="ghost" aria-label={t("runtimeCopyCommand", { number: index + 1 })}
                     onClick={() => copyCommand(index, step.command)}>{t("runtimeCopy")}</Button>
                 </div>
                 {copiedIndex === index && copy.status !== "idle" && (copy.status === "copied"
@@ -62,7 +62,7 @@ export function ConnectRuntimeDialog({ knownOnline, onClose }: {
             ))}
           </ol>
           {connected
-            ? <Callout role="status">{format(t("runtimeConnectSuccess"), { name: connected.machineName })}</Callout>
+            ? <Callout role="status">{t("runtimeConnectSuccess", { name: connected.machineName })}</Callout>
             : <p role="status" className="text-muted">{t("runtimeConnectWaiting")}</p>}
         </div>
       </DialogBody>
@@ -78,8 +78,7 @@ function StepHint({ step, target, placeholder, slug }: {
 }) {
   switch (step.kind) {
     case "appUrl": return t("runtimeStepAppUrl");
-    case "serverUrl": return format(t(target === "other" ? "runtimeStepServerUrlOther" : "runtimeStepServerUrl"),
-      { placeholder, default: defaultServerUrl });
+    case "serverUrl": return t(target === "other" ? "runtimeStepServerUrlOther" : "runtimeStepServerUrl", { placeholder, default: defaultServerUrl });
     case "login": return t("runtimeStepLogin");
     case "loginToken": return <>
       {t("runtimeStepLoginToken")} <NavigationLink href={paths.settingsTokens(slug)}>{t("runtimeStepLoginTokenLink")}</NavigationLink>

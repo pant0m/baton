@@ -3,27 +3,25 @@
 import { matchesSection, paths } from "@baton/core";
 import {
   Avatar, BadgeRibbonIcon, Button, Callout, ChecklistIcon, CollapseSidebarIcon,
-  Drawer, ExpandSidebarIcon, InboxIcon, LogoutIcon, MenuIcon, PlusIcon, ProjectBoardIcon,
+  Drawer, ExpandSidebarIcon, IconButton, InboxIcon, LogoutIcon, MenuIcon, PlusIcon, ProjectBoardIcon,
   SearchIcon, SettingsGearIcon, SpeechIcon, TeamIcon, TerminalIcon,
 } from "@baton/ui";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type MouseEventHandler, type ReactNode } from "react";
 import { QuickChatProvider, useQuickChat, type QuickChatValue } from "../chats/quick-chat-context";
 import { QuickChatDrawer } from "../chats/quick-chat-drawer";
-import { errorMessage } from "../error-message";
+import { errorMessage } from "../shared/error-message";
 import { t } from "../i18n";
-import { tChats } from "../i18n/zh-chats";
-import { tSquads } from "../i18n/zh-squads";
 import { NavigationLink, useNavigation } from "../platform/navigation";
 import { useRealtimeDisconnected } from "../platform/realtime";
 import { SettingsDialogProvider } from "../settings/settings-dialog";
-import { useAuth } from "./auth-guard";
+import { useAuth } from "../platform/auth-guard";
 import { useMyReviews } from "../issues/my-reviews-page";
 import { CommandPalette } from "./command-palette";
-import { GlobalCreateIssue } from "./global-create-issue";
-import { monogramOf } from "./monogram";
+import { GlobalCreateIssue } from "../issues/global-create-issue";
+import { monogramOf } from "../shared/monogram";
 import { Pins } from "./pins";
 import { useSidebar } from "./sidebar-provider";
-import { useWorkspace } from "./workspace-guard";
+import { useWorkspace } from "../platform/workspace-guard";
 
 type NavItem = {
   key: string;
@@ -38,7 +36,7 @@ const primaryNavItems: readonly NavItem[] = [
   { key: "myIssues", href: paths.myIssues, label: t("myIssues"), icon: InboxIcon },
   { key: "myReviews", href: paths.myReviews, label: t("myReviews"), icon: BadgeRibbonIcon },
   { key: "projects", href: paths.projects, label: t("projects"), icon: ProjectBoardIcon },
-  { key: "chats", href: paths.chats, label: tSquads("navChats"), icon: SpeechIcon },
+  { key: "chats", href: paths.chats, label: t("navChats"), icon: SpeechIcon },
   {
     key: "workforce",
     href: paths.agents,
@@ -66,14 +64,14 @@ function QuickActions({ collapsed, onOpenSearch, onOpenCreate }: {
   if (collapsed) {
     return (
       <div className="mb-3 grid gap-1">
-        <Button variant="ghost" className="h-8 w-full px-0!" aria-label={t("quickSearch")} title={t("quickSearch")}
+        <IconButton className="w-full!" aria-label={t("quickSearch")} title={t("quickSearch")}
           aria-haspopup="dialog" onClick={onOpenSearch}>
           <SearchIcon />
-        </Button>
-        <Button variant="ghost" className="h-8 w-full px-0!" aria-label={t("quickNewIssue")} title={t("quickNewIssue")}
+        </IconButton>
+        <IconButton className="w-full!" aria-label={t("quickNewIssue")} title={t("quickNewIssue")}
           aria-haspopup="dialog" onClick={onOpenCreate}>
           <PlusIcon />
-        </Button>
+        </IconButton>
       </div>
     );
   }
@@ -81,16 +79,16 @@ function QuickActions({ collapsed, onOpenSearch, onOpenCreate }: {
     <div className="mb-3 flex items-center gap-1.5">
       <button type="button" aria-haspopup="dialog" aria-keyshortcuts="Meta+K Control+K" onClick={onOpenSearch}
         className="flex h-8 min-w-0 flex-1 cursor-pointer items-center justify-between gap-2 rounded-control border border-divider bg-surface px-2.5
-          text-[13px] text-muted shadow-[0_1px_1px_rgb(24_24_27/0.02)] transition-colors hover:border-border-strong hover:text-ink
+          text-control text-muted shadow-[0_1px_1px_rgb(24_24_27/0.02)] transition-colors hover:border-border-strong hover:text-ink
           focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-action">
         <SearchIcon />
         <span className="truncate">{t("quickSearch")}</span>
         <kbd aria-hidden="true" className="ml-auto rounded border border-divider bg-surface-subtle px-1 py-0.5 font-mono text-[10px] leading-none text-muted">⌘K</kbd>
       </button>
-      <Button variant="secondary" className="h-8 w-8 shrink-0 px-0!" aria-label={t("quickNewIssue")} title={t("quickNewIssue")}
+      <IconButton variant="secondary" aria-label={t("quickNewIssue")} title={t("quickNewIssue")}
         aria-haspopup="dialog" onClick={onOpenCreate}>
         <PlusIcon />
-      </Button>
+      </IconButton>
     </div>
   );
 }
@@ -135,7 +133,7 @@ function ShellNav({ id, collapsed, onClick, onOpenSearch, onOpenCreate }: {
         {logout.isError && <Callout tone="warning" role="alert">{errorMessage(logout.error)}</Callout>}
         <div className={`flex min-w-0 items-center gap-2 ${collapsed ? "flex-col" : "pl-1"}`}>
           <Avatar kind="member" size="xs" name={me.user.name} />
-          {!collapsed && <p title={me.user.name} className="min-w-0 flex-1 truncate text-[13px] font-medium text-ink">{me.user.name}</p>}
+          {!collapsed && <p title={me.user.name} className="min-w-0 flex-1 truncate text-control font-medium text-ink">{me.user.name}</p>}
           <Button variant="ghost" size="sm" loading={logout.isPending} onClick={() => logout.mutate()}
             aria-label={collapsed ? t("logout") : undefined} title={collapsed ? t("logout") : undefined}
             className={collapsed ? "size-8 px-0!" : "-mr-1"}>
@@ -160,10 +158,10 @@ function QuickChatLauncher({ quickChat, restoreFocus }: { quickChat: QuickChatVa
     <button ref={launcher} type="button" aria-haspopup="dialog" aria-keyshortcuts="Meta+J Control+J"
       onClick={() => quickChat.openDrawer()}
       className="fixed right-5 bottom-5 z-40 inline-flex h-10 cursor-pointer items-center gap-2 rounded-full border border-divider bg-surface px-3.5
-        text-[13px] font-medium text-ink shadow-(--shadow-popover) transition-colors hover:border-border-strong hover:bg-surface-subtle
+        text-control font-medium text-ink shadow-(--shadow-popover) transition-colors hover:border-border-strong hover:bg-surface-subtle
         focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-action max-sm:right-4 max-sm:bottom-4">
       <span className="text-info-ink"><SpeechIcon /></span>
-      <span>{tChats("quickChatLauncher")}</span>
+      <span>{t("quickChatLauncher")}</span>
       <kbd aria-hidden="true" className="rounded border border-divider bg-surface-subtle px-1 py-0.5 font-mono text-[10px] leading-none text-muted max-sm:hidden">⌘J</kbd>
     </button>
   );
@@ -292,16 +290,16 @@ function AppShellFrame({ children }: { children: ReactNode }) {
           <span aria-hidden="true" className="flex size-[1.625rem] shrink-0 items-center justify-center rounded-md bg-action text-xs font-semibold text-on-action select-none">
             {monogramOf(workspace.name)}
           </span>
-          <p className={`min-w-0 flex-1 truncate text-[14px] font-semibold tracking-tight text-ink ${collapsed ? "md:sr-only" : ""}`}>{workspace.name}</p>
-          <Button ref={menuButton} variant="ghost" className="size-9 shrink-0 px-0! md:hidden"
+          <p className={`min-w-0 flex-1 truncate text-body font-semibold tracking-tight text-ink ${collapsed ? "md:sr-only" : ""}`}>{workspace.name}</p>
+          <IconButton ref={menuButton} className="size-9! md:hidden"
             aria-label={t("openNavMenu")} aria-expanded={drawerOpen} aria-controls={drawerOpen ? drawerId : undefined}
             aria-haspopup="dialog" onClick={() => setDrawerOpen(true)}>
             <MenuIcon />
-          </Button>
-          <Button variant="ghost" size="sm" className="size-7 shrink-0 px-0! max-md:hidden"
+          </IconButton>
+          <IconButton size="sm" className="max-md:hidden"
             aria-label={toggleLabel} title={toggleLabel} aria-expanded={!collapsed} aria-controls={navId} onClick={toggle}>
             {collapsed ? <ExpandSidebarIcon /> : <CollapseSidebarIcon />}
-          </Button>
+          </IconButton>
         </div>
         {drawerOpen ? (
           <Drawer id={drawerId} label={t("navMenu")} closeLabel={t("closeNavMenu")} onClose={closeDrawer}>

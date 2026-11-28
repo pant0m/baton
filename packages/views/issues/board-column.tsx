@@ -7,9 +7,9 @@ import { SortableContext, verticalListSortingStrategy } from "@dnd-kit/sortable"
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { useId, useLayoutEffect, type ReactNode } from "react";
 import { t } from "../i18n";
-import { useWorkspace } from "../layout/workspace-guard";
+import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
-import { LoadFeedback } from "../settings/settings-controls";
+import { LoadFeedback } from "../shared/load-feedback";
 import type { DropSlot } from "./drop-plan";
 import { IssueCard, IssueRow, type MoveTarget } from "./issue-card";
 
@@ -27,7 +27,7 @@ function DropArea({ statusKey, slot, disabled, pointerOnly, children }: {
 }
 
 function StatusDot({ color }: { color?: string }) {
-  return <span aria-hidden="true" className={`inline-block size-2 shrink-0 rounded-full ring-2 ring-surface ${color ? "" : "bg-control"}`}
+  return <span aria-hidden="true" className={`inline-block size-2 shrink-0 rounded-full ring-2 ring-surface ${color ? "" : "bg-control-border"}`}
     style={color ? { backgroundColor: color } : undefined} />;
 }
 
@@ -53,7 +53,7 @@ export function BoardColumn({ statusKey, filters, other, list, blocked, color, m
   const cards = query.data?.pages.flatMap(page => page.issues) ?? [];
   if (other && cards.length === 0) {
     return query.isError ? <div className="grid gap-2 rounded-panel border border-divider/80 bg-surface px-3.5 py-2.5">
-      <p className="flex items-center gap-2 text-[13px] font-medium text-ink"><StatusDot color={color} />{statusName(statusKey)}</p>
+      <p className="flex items-center gap-2 text-control font-medium text-ink"><StatusDot color={color} />{statusName(statusKey)}</p>
       <LoadFeedback queries={[query]} />
     </div> : null;
   }
@@ -73,10 +73,10 @@ export function BoardColumn({ statusKey, filters, other, list, blocked, color, m
   const disabled = !!other || blocked || !query.data;
   const title = <>
     <StatusDot color={color} />
-    <h3 id={heading} tabIndex={-1} className="min-w-0 rounded-sm text-[13px] font-semibold text-ink wrap-anywhere focus:outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-action">
+    <h3 id={heading} tabIndex={-1} className="min-w-0 rounded-sm text-control font-semibold text-ink wrap-anywhere focus:outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-action">
       {statusName(statusKey)}
     </h3>
-    {query.data && <span className="shrink-0 rounded-full bg-surface px-2 py-0.5 text-[11px] leading-4 font-medium tabular-nums text-muted ring-1 ring-divider">
+    {query.data && <span className="shrink-0 rounded-full bg-surface px-2 py-0.5 text-dense leading-4 font-medium tabular-nums text-muted ring-1 ring-divider">
       {cards.length}{query.hasNextPage ? "+" : ""}
     </span>}
   </>;

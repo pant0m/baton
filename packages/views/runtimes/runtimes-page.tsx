@@ -1,15 +1,18 @@
 "use client";
 
 import { useDeleteRuntimeMutation, type Runtime } from "@baton/core";
-import { Avatar, Badge, Button, Checkbox, ConfirmDialog, EmptyState, TerminalIcon } from "@baton/ui";
+import {
+  Avatar, Badge, Button, Checkbox, ConfirmDialog, DataTable, EmptyState, TableBody, TableCell, TableHead,
+  TableHeaderCell, TableRow, TerminalIcon,
+} from "@baton/ui";
 import { useId, useState } from "react";
 import { useWorkspaceAgents } from "../agents/actor-options";
 import { canManageAgents } from "../agents/agent-display";
-import { errorMessage } from "../error-message";
-import { format, t } from "../i18n";
-import { useWorkspace } from "../layout/workspace-guard";
+import { errorMessage } from "../shared/error-message";
+import { t } from "../i18n";
+import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
-import { LoadFeedback } from "../settings/settings-controls";
+import { LoadFeedback } from "../shared/load-feedback";
 import { onlineRuntimeIds } from "./connect-commands";
 import { ConnectRuntimeDialog } from "./connect-runtime-dialog";
 import { RuntimeCLIBadge, RuntimeStatus, RuntimeTimestamp, useRuntimes } from "./runtime-display";
@@ -50,7 +53,7 @@ export function RuntimesPage() {
       {anyOnline && showProviders && runtimes && (
         <section id={providersId} aria-label={t("runtimeProvidersTitle")}
           className="grid gap-3.5 rounded-panel border border-divider bg-surface p-4 shadow-(--shadow-card)">
-          <h2 className="text-[14px] font-semibold text-ink">{t("runtimeProvidersTitle")}</h2>
+          <h2 className="text-body font-semibold text-ink">{t("runtimeProvidersTitle")}</h2>
           <RuntimeProvidersInspector runtimes={runtimes} />
         </section>
       )}
@@ -61,7 +64,7 @@ export function RuntimesPage() {
             <Checkbox checked={showOffline} onChange={event => setShowOffline(event.target.checked)} />
             {t("runtimeShowOffline")}
           </label>
-          {!showOffline && <p className="text-caption text-muted">{format(t("runtimeOfflineHidden"), { count: offlineCount })}</p>}
+          {!showOffline && <p className="text-caption text-muted">{t("runtimeOfflineHidden", { count: offlineCount })}</p>}
         </div>
       )}
       {visible?.length === 0 && (
@@ -69,44 +72,40 @@ export function RuntimesPage() {
           description={t("runtimesConnectHint")} action={connectButton} />
       )}
       {!!visible?.length && (
-        <div className="overflow-x-auto rounded-panel border border-divider bg-surface shadow-(--shadow-card)">
-          <table className="w-full text-left text-[13.5px]">
-            <thead className="border-b border-divider bg-surface-subtle/60 text-caption text-muted">
-              <tr>
-                {(["runtimeMachine", "runtimeCli", "agentConcurrency", "runtimeStatus", "runtimeHeartbeat"] as const).map(key => (
-                  <th key={key} scope="col" className="px-4 py-2.5 font-medium whitespace-nowrap">{t(key)}</th>
-                ))}
-                {showActions && <th scope="col" className="px-4 py-2.5"><span className="sr-only">{t("runtimeActions")}</span></th>}
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-divider">
-              {visible.map(runtime => (
-                <tr key={runtime.id} className="transition-colors hover:bg-surface-subtle/50">
-                  <th scope="row" className="px-4 py-2.5 font-medium text-ink">
-                    <span className="block wrap-anywhere">{runtime.machineName}</span>
-                    <code className="block text-caption font-normal text-muted wrap-anywhere">{runtime.machineId}</code>
-                    {runtime.capabilities.localWorktree && (
-                      <Badge tone="info" className="mt-1.5">{t("runtimeWorktreeCapable")}</Badge>
-                    )}
-                  </th>
-                  <td className="px-4 py-2.5 whitespace-nowrap"><RuntimeCLIBadge cliKind={runtime.cliKind} version={runtime.cliVersion} /></td>
-                  <td className="px-4 py-2.5 tabular-nums">{runtime.maxConcurrency}</td>
-                  <td className="px-4 py-2.5 whitespace-nowrap"><RuntimeStatus online={runtime.online} /></td>
-                  <td className="px-4 py-2.5 whitespace-nowrap tabular-nums text-muted"><RuntimeTimestamp value={runtime.lastHeartbeatAt} /></td>
-                  {showActions && (
-                    <td className="px-4 py-2 text-right whitespace-nowrap">
-                      {!runtime.online && (
-                        <Button variant="ghost" size="sm" className="text-danger-ink! hover:bg-danger-surface!"
-                          aria-label={format(t("runtimeDeleteNamed"), { name: runtime.machineName })}
-                          onClick={() => setDeleting(runtime)}>{t("runtimeDelete")}</Button>
-                      )}
-                    </td>
+        <DataTable>
+          <TableHead>
+            {(["runtimeMachine", "runtimeCli", "agentConcurrency", "runtimeStatus", "runtimeHeartbeat"] as const).map(key => (
+              <TableHeaderCell key={key}>{t(key)}</TableHeaderCell>
+            ))}
+            {showActions && <TableHeaderCell><span className="sr-only">{t("runtimeActions")}</span></TableHeaderCell>}
+          </TableHead>
+          <TableBody>
+            {visible.map(runtime => (
+              <TableRow key={runtime.id}>
+                <TableHeaderCell scope="row">
+                  <span className="block wrap-anywhere">{runtime.machineName}</span>
+                  <code className="block text-caption font-normal text-muted wrap-anywhere">{runtime.machineId}</code>
+                  {runtime.capabilities.localWorktree && (
+                    <Badge tone="info" className="mt-1.5">{t("runtimeWorktreeCapable")}</Badge>
                   )}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+                </TableHeaderCell>
+                <TableCell className="whitespace-nowrap"><RuntimeCLIBadge cliKind={runtime.cliKind} version={runtime.cliVersion} /></TableCell>
+                <TableCell className="tabular-nums">{runtime.maxConcurrency}</TableCell>
+                <TableCell className="whitespace-nowrap"><RuntimeStatus online={runtime.online} /></TableCell>
+                <TableCell className="whitespace-nowrap tabular-nums text-muted"><RuntimeTimestamp value={runtime.lastHeartbeatAt} /></TableCell>
+                {showActions && (
+                  <TableCell align="end" className="whitespace-nowrap">
+                    {!runtime.online && (
+                      <Button variant="ghost" size="sm" className="text-danger-ink! hover:bg-danger-surface!"
+                        aria-label={t("runtimeDeleteNamed", { name: runtime.machineName })}
+                        onClick={() => setDeleting(runtime)}>{t("runtimeDelete")}</Button>
+                    )}
+                  </TableCell>
+                )}
+              </TableRow>
+            ))}
+          </TableBody>
+        </DataTable>
       )}
       {canManage && deleting && <DeleteRuntimeDialog runtime={deleting} onClose={() => setDeleting(undefined)} />}
       {connectFrom && <ConnectRuntimeDialog knownOnline={connectFrom} onClose={() => setConnectFrom(undefined)} />}
@@ -124,7 +123,7 @@ function DeleteRuntimeDialog({ runtime, onClose }: { runtime: Runtime; onClose: 
     <ConfirmDialog title={t("runtimeConfirmDelete")} cancelLabel={t("cancel")} pending={remove.isPending}
       error={remove.isError ? errorMessage(remove.error) : undefined}
       onClose={onClose} onConfirm={() => remove.mutate(runtime.id, { onSuccess: onClose })}>
-      <p>{format(t("runtimeDeleteWarning"), { name: runtime.machineName })}</p>
+      <p>{t("runtimeDeleteWarning", { name: runtime.machineName })}</p>
       <LoadFeedback queries={[agents]} />
       {agents.data && (bound.length ? (
         <div className="grid gap-2">

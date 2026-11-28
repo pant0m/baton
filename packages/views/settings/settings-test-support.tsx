@@ -1,8 +1,8 @@
 import { createApiClient, type Me, type StorageAdapter, type Workspace } from "@baton/core";
 import type { ReactNode } from "react";
 import { beforeAll, vi } from "vitest";
-import { AuthGuard } from "../layout/auth-guard";
-import { WorkspaceGuard } from "../layout/workspace-guard";
+import { AuthGuard } from "../platform/auth-guard";
+import { WorkspaceGuard } from "../platform/workspace-guard";
 import { me, setup, workspace } from "../test-support";
 
 beforeAll(() => {

@@ -3,13 +3,12 @@ import {
 } from "@baton/core";
 import { Button, Callout, Dialog, DialogBody, DialogFooter, DialogForm, Field, Input, Select, Textarea } from "@baton/ui";
 import { useState, type FormEvent, type ReactNode } from "react";
-import { LoadFeedback } from "../settings/settings-controls";
+import { LoadFeedback } from "../shared/load-feedback";
 import { ActorOptions, isSquadSelectable, useWorkspaceAgents, useWorkspaceSquads } from "../agents/actor-options";
 import { useAgentWorkload } from "../agents/agent-workload";
-import { errorMessage } from "../error-message";
-import { tChats } from "../i18n/zh-chats";
-import { format, t } from "../i18n";
-import { useWorkspace } from "../layout/workspace-guard";
+import { errorMessage } from "../shared/error-message";
+import { t } from "../i18n";
+import { useWorkspace } from "../platform/workspace-guard";
 import { LabelPicker } from "../labels/label-picker";
 import { useWorkspaceLabels } from "../labels/use-labels";
 import { useApi } from "../platform/api-context";
@@ -105,8 +104,8 @@ export function CreateIssueDialog({
             onClose();
             return;
           }
-          setErrors({ submit: tChats("chatIssueNotCreated") });
-        } catch { setErrors({ submit: tChats("chatIssueUnconfirmed") }); }
+          setErrors({ submit: t("chatIssueNotCreated") });
+        } catch { setErrors({ submit: t("chatIssueUnconfirmed") }); }
       } else if (cause instanceof ApiError && (cause.field === "depends_on" || cause.code === "dependency_cycle" || cause.code === "dependency_exists")) {
         setErrors({ dependencies: errorMessage(cause) });
       } else if (cause instanceof ApiError && cause.code === "validation" && cause.field === "parent_id") {
@@ -124,7 +123,7 @@ export function CreateIssueDialog({
   return <Dialog title={t("issueNew")} busy={busy} onClose={onClose}>
     <DialogForm noValidate onSubmit={submit}>
       <DialogBody><fieldset disabled={busy} className="grid min-w-0 gap-3">
-        {chatDraft && <p className="text-caption text-muted">{tChats("chatIssuePublishNotice")}</p>}
+        {chatDraft && <p className="text-caption text-muted">{t("chatIssuePublishNotice")}</p>}
         <Field label={t("issueTitle")} error={errors.title}>{props => <Input {...props} autoFocus required
           value={title} onChange={event => {
             setTitle(event.currentTarget.value);
@@ -169,7 +168,7 @@ export function CreateIssueDialog({
         {lookupFeedback}
         {(agentQuery.isError || squadQuery.isError) && <LoadFeedback queries={[agentQuery, squadQuery]} />}
         <div aria-live="polite">
-          {handler && <p className="text-caption text-muted">{format(t("issueHandoffCreate"), { member: members ? memberName(handler.id, members, membersTruncated) : t("issueConfiguredHandler") })}</p>}
+          {handler && <p className="text-caption text-muted">{t("issueHandoffCreate", { member: members ? memberName(handler.id, members, membersTruncated) : t("issueConfiguredHandler") })}</p>}
         </div>
         <Field label={t("issueParent")} error={errors.parent}>{props => <Input {...props} value={parent}
           onChange={event => {

@@ -9,15 +9,15 @@ import { useQuery } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
 import { agentName, useWorkspaceAgents } from "../agents/actor-options";
 import { t } from "../i18n";
-import { formatSquads, tSquads } from "../i18n/zh-squads";
-import { useWorkspace } from "../layout/workspace-guard";
+import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
 import { NavigationLink } from "../platform/navigation";
 import { RuntimeTimestamp, useRuntimes } from "../runtimes/runtime-display";
-import { LoadFeedback } from "../settings/settings-controls";
+import { LoadFeedback } from "../shared/load-feedback";
 import { canManageSquads, squadErrorMessage, SquadForm, squadModeDescription, squadModeLabel } from "./squad-form";
 import { SquadModeDiagram } from "./squad-mode-diagram";
 import { SquadRoster } from "./squad-roster";
+import { findById } from "../shared/actor-directory";
 
 type ArchiveFeedback = SquadArchiveResult & { leaderWasActive: boolean };
 
@@ -33,13 +33,13 @@ export function SquadDetailPage({ id }: { id: string }) {
   return (
     <section className="mx-auto grid max-w-5xl gap-5">
       <div className="justify-self-start">
-        <NavigationLink variant="title" className="text-caption text-muted! hover:text-ink!" href={paths.squads(workspace.slug)}>{tSquads("squadBackToList")}</NavigationLink>
+        <NavigationLink variant="title" className="text-caption text-muted! hover:text-ink!" href={paths.squads(workspace.slug)}>{t("squadBackToList")}</NavigationLink>
       </div>
       {notFound ? (
-        <h1 className="text-title font-semibold tracking-tight">{tSquads("squadNotFound")}</h1>
+        <h1 className="text-title font-semibold tracking-tight">{t("squadNotFound")}</h1>
       ) : (
         <>
-          {!squad.data && <h1 className="text-title font-semibold tracking-tight">{tSquads("squads")}</h1>}
+          {!squad.data && <h1 className="text-title font-semibold tracking-tight">{t("squads")}</h1>}
           <LoadFeedback queries={[squad, ...(agents.isError ? [agents] : []), ...(members.isError ? [members] : [])]} />
           {squad.data && (
             <SquadDetail key={squad.data.id} squad={squad.data} agents={agents.data?.agents}
@@ -68,10 +68,10 @@ function SquadDetail({ squad, agents, members, membersTruncated, runtimes }: {
   const [archiveFeedback, setArchiveFeedback] = useState<ArchiveFeedback>();
   const [savedNotice, setSavedNotice] = useState(false);
 
-  const leader = agents?.find(agent => agent.id === squad.leaderAgentId);
+  const leader = findById(agents, squad.leaderAgentId);
   const leaderActive = leader ? leader.archivedAt === null : true;
   const leaderDisplay = agentName(squad.leaderAgentId, agents);
-  const leaderRuntime = leader?.runtimeId ? runtimes?.find(rt => rt.id === leader.runtimeId) : undefined;
+  const leaderRuntime = leader?.runtimeId ? findById(runtimes, leader.runtimeId) : undefined;
   const leaderDotTone = !leaderActive ? "warning" : leaderRuntime?.online ? "online" : "offline";
   const modeDesc = squadModeDescription(squad.mode);
 
@@ -90,42 +90,42 @@ function SquadDetail({ squad, agents, members, membersTruncated, runtimes }: {
               <div className="flex flex-wrap items-center gap-2">
                 <h1 className="text-title font-semibold tracking-tight wrap-anywhere">{squad.name}</h1>
                 <Badge tone={squad.mode === "direct_handoff" ? "success" : "info"}>{squadModeLabel(squad.mode)}</Badge>
-                {squad.archivedAt && <Badge tone="neutral">{tSquads("squadArchived")}</Badge>}
+                {squad.archivedAt && <Badge tone="neutral">{t("squadArchived")}</Badge>}
               </div>
               {squad.description && <p className="max-w-prose whitespace-pre-wrap text-muted wrap-anywhere">{squad.description}</p>}
             </div>
           </div>
           {canManage && !squad.archivedAt && (
             <div className="flex flex-wrap items-center gap-2">
-              <Button onClick={() => { setSavedNotice(false); setEditing(true); }}>{tSquads("squadEdit")}</Button>
-              <Button variant="secondary" onClick={() => setConfirmArchive(true)}>{tSquads("squadArchive")}</Button>
+              <Button onClick={() => { setSavedNotice(false); setEditing(true); }}>{t("squadEdit")}</Button>
+              <Button variant="secondary" onClick={() => setConfirmArchive(true)}>{t("squadArchive")}</Button>
             </div>
           )}
         </div>
 
         <dl className="flex flex-wrap gap-x-8 gap-y-3 border-t border-divider pt-3.5">
-          <Detail label={tSquads("squadLeader")}>
+          <Detail label={t("squadLeader")}>
             <span className="inline-flex items-center gap-1.5">
               <StatusDot tone={leaderDotTone} />
               <span>{leaderDisplay}</span>
             </span>
           </Detail>
-          <Detail label={tSquads("squadMembers")}>{formatSquads("squadMemberCount", { count: squad.members.length })}</Detail>
-          <Detail label={tSquads("squadCreatedAt")}><RuntimeTimestamp value={squad.createdAt} /></Detail>
-          <Detail label={tSquads("squadUpdatedAt")}><RuntimeTimestamp value={squad.updatedAt} /></Detail>
-          {squad.archivedAt && <Detail label={tSquads("squadArchivedAt")}><RuntimeTimestamp value={squad.archivedAt} /></Detail>}
+          <Detail label={t("squadMembers")}>{t("squadMemberCount", { count: squad.members.length })}</Detail>
+          <Detail label={t("squadCreatedAt")}><RuntimeTimestamp value={squad.createdAt} /></Detail>
+          <Detail label={t("squadUpdatedAt")}><RuntimeTimestamp value={squad.updatedAt} /></Detail>
+          {squad.archivedAt && <Detail label={t("squadArchivedAt")}><RuntimeTimestamp value={squad.archivedAt} /></Detail>}
         </dl>
       </header>
 
       {!leaderActive && !squad.archivedAt && (
-        <Callout tone="warning" role="alert">{tSquads("squadLeaderArchivedWarning")}</Callout>
+        <Callout tone="warning" role="alert">{t("squadLeaderArchivedWarning")}</Callout>
       )}
 
       {savedNotice && <Callout tone="info" role="status">{t("saved")}</Callout>}
 
       {archiveFeedback && (
         <Callout tone="info" role="status">
-          {formatSquads(archiveFeedback.leaderWasActive ? "squadArchiveSuccess" : "squadArchiveSuccessCleared", {
+          {t(archiveFeedback.leaderWasActive ? "squadArchiveSuccess" : "squadArchiveSuccessCleared", {
             issues: archiveFeedback.transferredIssues,
             steps: archiveFeedback.transferredWorkflowSteps,
           })}
@@ -134,16 +134,16 @@ function SquadDetail({ squad, agents, members, membersTruncated, runtimes }: {
 
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.25fr)]">
         <section className="grid content-start gap-3 rounded-panel border border-divider bg-surface p-4 shadow-(--shadow-card)">
-          <h2 className="text-heading font-semibold">{tSquads("squadOverviewHeading")}</h2>
+          <h2 className="text-heading font-semibold">{t("squadOverviewHeading")}</h2>
           <SquadModeDiagram mode={squad.mode} />
           {modeDesc && <p className="text-caption text-muted">{modeDesc}</p>}
-          {squad.mode === "direct_handoff" && <p className="text-caption text-muted">{tSquads("squadCapRulesHint")}</p>}
+          {squad.mode === "direct_handoff" && <p className="text-caption text-muted">{t("squadCapRulesHint")}</p>}
         </section>
 
         <section className="grid content-start gap-3 rounded-panel border border-divider bg-surface p-4 shadow-(--shadow-card)">
-          <h2 className="text-heading font-semibold">{tSquads("squadInstructions")}</h2>
+          <h2 className="text-heading font-semibold">{t("squadInstructions")}</h2>
           <p className="max-w-prose whitespace-pre-wrap text-body wrap-anywhere">
-            {squad.instructions || <span className="text-muted">{tSquads("squadNone")}</span>}
+            {squad.instructions || <span className="text-muted">{t("squadNone")}</span>}
           </p>
         </section>
       </div>
@@ -163,7 +163,7 @@ function SquadDetail({ squad, agents, members, membersTruncated, runtimes }: {
       )}
 
       {canManage && !squad.archivedAt && confirmArchive && (
-        <ConfirmDialog title={tSquads("squadConfirmArchive")} cancelLabel={t("cancel")} pending={archive.isPending}
+        <ConfirmDialog title={t("squadConfirmArchive")} cancelLabel={t("cancel")} pending={archive.isPending}
           error={archive.isError ? squadErrorMessage(archive.error) : undefined}
           onClose={closeConfirmation}
           onConfirm={() => archive.mutate(squad.id, {
@@ -173,10 +173,10 @@ function SquadDetail({ squad, agents, members, membersTruncated, runtimes }: {
             },
           })}>
           <div className="grid gap-2 text-muted">
-            <p className="font-medium text-ink">{tSquads("squadArchiveIrreversible")}</p>
+            <p className="font-medium text-ink">{t("squadArchiveIrreversible")}</p>
             <p>{leaderActive
-              ? formatSquads("squadArchiveTransferLeader", { leader: leaderDisplay })
-              : tSquads("squadArchiveTransferClear")}
+              ? t("squadArchiveTransferLeader", { leader: leaderDisplay })
+              : t("squadArchiveTransferClear")}
             </p>
           </div>
         </ConfirmDialog>

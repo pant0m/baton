@@ -1,7 +1,7 @@
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { expect, test } from "vitest";
 import { AgentDetailPage } from "../agents/agent-detail-page";
-import { format, t } from "../i18n";
+import { t, type MessageKey } from "../i18n";
 import { failure, mountSettings } from "../settings/settings-test-support";
 import { click, fill, workspace } from "../test-support";
 import { MCPSettingsPage } from "./mcp-settings-page";
@@ -31,8 +31,8 @@ const agent = {
   archived_at: null, created_by: "alice", created_at: time, updated_at: time,
 };
 
-const named = (label: Parameters<typeof t>[0], name: string) => format(t(label), { name });
-const keyLabel = (label: Parameters<typeof t>[0], key: string) => format(t(label), { key });
+const named = (label: MessageKey, name: string) => t(label, { name });
+const keyLabel = (label: MessageKey, key: string) => t(label, { key });
 
 async function waitForClose() {
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
@@ -68,8 +68,8 @@ test("creates, edits, and deletes a shared stdio server with write-only key chan
   fill(t("mcpCommand"), "guide-cmd");
   fill(t("mcpCwd"), "/workspace");
   click(t("agentArgAdd"));
-  expect(screen.getByLabelText(format(t("agentArgNumber"), { number: 1 }))).toHaveProperty("type", "password");
-  fill(format(t("agentArgNumber"), { number: 1 }), "two words");
+  expect(screen.getByLabelText(t("agentArgNumber", { number: 1 }))).toHaveProperty("type", "password");
+  fill(t("agentArgNumber", { number: 1 }), "two words");
   click(t("agentEnvAdd"));
   fill(t("agentEnvKey"), "TOKEN");
   expect(screen.getByLabelText(t("agentEnvValue"))).toHaveProperty("type", "password");
@@ -77,7 +77,7 @@ test("creates, edits, and deletes a shared stdio server with write-only key chan
   click(t("save"));
   await screen.findByText(shared.name);
   await waitForClose();
-  expect(screen.getByText(format(t("mcpAgentCount"), { count: 2 }))).toBeTruthy();
+  expect(screen.getByText(t("mcpAgentCount", { count: 2 }))).toBeTruthy();
   expect(screen.getByText("KEEP")).toBeTruthy();
   click(named("mcpEditNamed", shared.name));
   expect(screen.getByLabelText(t("mcpCommand"))).toHaveProperty("value", "");

@@ -1,8 +1,9 @@
 import type { Member, Project, ProjectListItem } from "@baton/core";
 import type { BadgeTone } from "@baton/ui";
-import { format, t } from "../i18n";
+import { t, type MessageKey } from "../i18n";
+import { findMember } from "../shared/actor-directory";
 
-type Translation = Parameters<typeof t>[0];
+type Translation = MessageKey;
 
 export const projectStatuses = {
   planned: "projectPlanned", in_progress: "projectInProgress", paused: "projectPaused",
@@ -28,7 +29,7 @@ export function projectPriorityLabel(priority: Project["priority"]) {
 
 export function projectLeadLabel(lead: Project["lead"], members: readonly Member[], membersTruncated = false) {
   if (!lead) return t("projectUnset");
-  if (lead.type === "member") return members.find(member => member.userId === lead.id)?.name ?? t(membersTruncated ? "issueMemberUnavailable" : "workflowFormerMember");
+  if (lead.type === "member") return findMember(members, lead.id)?.name ?? t(membersTruncated ? "issueMemberUnavailable" : "workflowFormerMember");
   return t(lead.type === "agent" ? "workflowAgentHandler" : lead.type === "squad" ? "workflowSquadHandler" : "projectUnknownLead");
 }
 
@@ -42,5 +43,5 @@ export function ProjectIcon({ icon }: { icon: string }) {
 
 export function ProjectProgressBar({ project }: { project: ProjectListItem }) {
   return <progress className="h-2 w-full min-w-16 accent-action" max={100} value={project.progress.percent}
-    aria-label={format(t("projectProgressAccessible"), { name: project.name })} />;
+    aria-label={t("projectProgressAccessible", { name: project.name })} />;
 }

@@ -7,7 +7,7 @@ import {
 import { isCancelledError, useQueryClient } from "@tanstack/react-query";
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { useApi } from "./api-context";
-import { useWorkspace } from "../layout/workspace-guard";
+import { useWorkspace } from "./workspace-guard";
 
 export type RealtimeProviderProps = {
   getUrl: (workspaceId: string) => string;

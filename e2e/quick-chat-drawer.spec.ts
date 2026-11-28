@@ -1,6 +1,5 @@
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
-import { format } from "../packages/views/i18n";
-import { tChats } from "../packages/views/i18n/zh-chats";
+import { t } from "../packages/views/i18n";
 import { releasePi, withDaemon, type TestDaemon } from "./support/daemon";
 import { webUrl } from "./support/ports";
 import { observeRealtime } from "./support/realtime";
@@ -8,8 +7,8 @@ import { workspace, write } from "./support/work";
 
 type ChatDetail = { active_run: { id: string } | null; messages: { role: string; body: string }[] };
 const button = (root: Page | Locator, name: string) => root.getByRole("button", { name, exact: true });
-const drawerOf = (page: Page) => page.getByRole("region", { name: tChats("quickChatTitle"), exact: true });
-const launcherOf = (page: Page) => button(page, tChats("quickChatLauncher"));
+const drawerOf = (page: Page) => page.getByRole("region", { name: t("quickChatTitle"), exact: true });
+const launcherOf = (page: Page) => button(page, t("quickChatLauncher"));
 
 const test = base.extend<{ stack: { owner: Awaited<ReturnType<typeof workspace>>; daemon: TestDaemon } }>({
   stack: async ({ page, context }, use) => {
@@ -71,23 +70,23 @@ test("the quick-chat drawer chats live from any page, hands off to the full page
   await expect(drawer).toBeVisible();
 
   // Start a chat inside the drawer and watch it stream and commit without leaving the issues page.
-  const start = button(drawer, format(tChats("chatLaunchpadStartWith"), { name: agent.name }));
-  const card = drawer.getByRole("listitem").filter({ has: button(page, format(tChats("chatLaunchpadStartWith"), { name: agent.name })) });
-  await expect(card.getByText(format(tChats("chatExecutorBadge"), { machine: daemon.machineName, owner: user.name }), { exact: true })).toBeVisible();
+  const start = button(drawer, t("chatLaunchpadStartWith", { name: agent.name }));
+  const card = drawer.getByRole("listitem").filter({ has: button(page, t("chatLaunchpadStartWith", { name: agent.name })) });
+  await expect(card.getByText(t("chatExecutorBadge", { machine: daemon.machineName, owner: user.name }), { exact: true })).toBeVisible();
   await expect(card.getByText("pi", { exact: true })).toBeAttached();
   const title = "Drawer release review";
-  await drawer.getByLabel(tChats("chatCreateTitleLabel"), { exact: true }).fill(title);
+  await drawer.getByLabel(t("chatCreateTitleLabel"), { exact: true }).fill(title);
   await start.click();
   await expect(drawer.getByRole("heading", { name: title, exact: true })).toBeVisible();
   const chats = await (await page.request.get("/api/chats", { headers: { "X-Workspace-ID": owner.id } })).json() as { chats: { id: string; title: string }[] };
   const chatId = chats.chats.find(chat => chat.title === title)!.id;
 
-  const editor = drawer.getByLabel(tChats("chatComposerLabel"), { exact: true });
+  const editor = drawer.getByLabel(t("chatComposerLabel"), { exact: true });
   await editor.fill("Start the private conversation");
-  await button(drawer, tChats("chatSend")).click();
+  await button(drawer, t("chatSend")).click();
   await expect(editor).toHaveValue("");
   await expect(drawer.getByText(/^Streaming the first reply\./u)).toBeVisible();
-  await expect(button(drawer, tChats("chatStop"))).toBeVisible();
+  await expect(button(drawer, t("chatStop"))).toBeVisible();
   let runId: string | undefined;
   await expect.poll(async () => {
     const detail = await (await page.request.get(`/api/chats/${chatId}`, { headers: { "X-Workspace-ID": owner.id } })).json() as ChatDetail;
@@ -95,12 +94,12 @@ test("the quick-chat drawer chats live from any page, hands off to the full page
     return runId;
   }).toBeDefined();
   await releasePi(daemon, runId!, "finish");
-  await expect(button(drawer, tChats("chatStop"))).toBeHidden();
+  await expect(button(drawer, t("chatStop"))).toBeHidden();
   await expect(drawer.getByRole("article").filter({ hasText: /Streaming the first reply\./u })).toBeVisible();
   await expect(page).toHaveURL(`/${owner.slug}/issues`);
 
   // Hand off to the full chat page with the transcript intact; the launcher stays away from the full composer.
-  await drawer.getByRole("link", { name: tChats("quickChatOpenFull"), exact: true }).click();
+  await drawer.getByRole("link", { name: t("quickChatOpenFull"), exact: true }).click();
   await expect(page).toHaveURL(`/${owner.slug}/chats/${chatId}`);
   await expect(page.getByRole("heading", { name: title, exact: true })).toBeVisible();
   await expect(page.getByRole("article").filter({ hasText: "Start the private conversation" })).toBeVisible();
@@ -113,14 +112,14 @@ test("the quick-chat drawer chats live from any page, hands off to the full page
   // The squad roster opens the drawer with that agent suggested first.
   await page.goto(`/${owner.slug}/squads/${squad.id}`);
   await expect(page.getByRole("heading", { name: "Drawer squad", exact: true, level: 1 })).toBeVisible();
-  await button(page, format(tChats("quickChatWithNamedAgent"), { name: teammate.name })).click();
+  await button(page, t("quickChatWithNamedAgent", { name: teammate.name })).click();
   await expect(drawer).toBeVisible();
-  await expect(drawer.getByText(tChats("quickChatPickerHeading"), { exact: true })).toBeVisible();
+  await expect(drawer.getByText(t("quickChatPickerHeading"), { exact: true })).toBeVisible();
   const suggested = drawer.getByRole("listitem").first();
   await expect(suggested.getByText(teammate.name, { exact: true })).toBeVisible();
-  await expect(suggested.getByText(tChats("quickChatSuggested"), { exact: true })).toBeVisible();
-  await expect(button(drawer, format(tChats("chatLaunchpadStartWith"), { name: agent.name }))).toBeVisible();
-  await button(drawer, tChats("quickChatClose")).click();
+  await expect(suggested.getByText(t("quickChatSuggested"), { exact: true })).toBeVisible();
+  await expect(button(drawer, t("chatLaunchpadStartWith", { name: agent.name }))).toBeVisible();
+  await button(drawer, t("quickChatClose")).click();
   await expect(drawer).toBeHidden();
   expect(navigations.filter(url => !url.endsWith(`/squads/${squad.id}`))).toEqual([]);
 });

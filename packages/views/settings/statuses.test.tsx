@@ -1,11 +1,11 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
-import { format, t } from "../i18n";
+import { t, type MessageKey } from "../i18n";
 import { click, fill } from "../test-support";
 import { failure, library, mountSettings, status } from "./settings-test-support";
 import { StatusesPage } from "./statuses-page";
 
-const label = (key: Parameters<typeof t>[0], name: string) => format(t(key), { name });
+const label = (key: MessageKey, name: string) => t(key, { name });
 
 function mount(rows = library) {
   return mountSettings(<StatusesPage />, () => Response.json({ statuses: rows }));
@@ -16,7 +16,7 @@ test("statuses are grouped by category in order, builtins are read-only", async 
   await screen.findByText(t("statusTodo"));
   const groups = screen.getAllByRole("region");
   expect(groups.map(group => group.getAttribute("aria-labelledby")).map(id => document.getElementById(id!)?.textContent))
-    .toEqual((["unstarted", "started", "done", "closed"] as const).map(t));
+    .toEqual((["unstarted", "started", "done", "closed"] as const).map((key) => t(key)));
   expect(within(groups[1]!).getAllByRole("listitem").map(row => row.querySelector("strong")?.textContent))
     .toEqual(["Doing", "Review", t("statusBlocked")]);
   expect(screen.queryByRole("button", { name: label("renameStatus", "Doing") })).toBeNull();
@@ -137,7 +137,7 @@ test("an out-of-palette stored color is visible and the picker offers 12 colors"
   expect(within(dialog).getAllByRole("radio")).toHaveLength(12);
   expect(within(dialog).getByRole("radio", { name: t("swatchSlate") })).toHaveProperty("value", "#667484");
   expect(within(dialog).getByRole("status", {
-    name: format(t("swatchCustom"), { color: "#1234AB" }),
+    name: t("swatchCustom", { color: "#1234AB" }),
   })).toHaveProperty("textContent", "#1234AB");
   expect(within(dialog).getByRole("button", { name: t("save") })).toHaveProperty("disabled", true);
 });

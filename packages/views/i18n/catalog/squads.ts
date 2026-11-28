@@ -1,6 +1,5 @@
-import { format } from "./index";
-
-export const zhSquads = {
+/** Squads and squad assignment. */
+export const squadMessages = {
   navSquads: "小队",
   navChats: "对话",
   squads: "小队",
@@ -97,13 +96,3 @@ export const zhSquads = {
   issueHandoffSquadMove: "移到「{status}」后，任务将交接给小队「{squad}」。",
   issueSquadLeaderInactiveHint: "该小队当前队长已归档，无法作为新的指派目标。",
 } as const;
-
-export type SquadMessageKey = keyof typeof zhSquads;
-
-export function tSquads(key: SquadMessageKey): string {
-  return zhSquads[key];
-}
-
-export function formatSquads(key: SquadMessageKey, values: Readonly<Record<string, string | number>>): string {
-  return format(zhSquads[key], values);
-}

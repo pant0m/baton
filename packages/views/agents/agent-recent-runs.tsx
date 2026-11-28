@@ -4,11 +4,11 @@ import { useQuery } from "@tanstack/react-query";
 import { useId } from "react";
 import { t } from "../i18n";
 import { IssueTime } from "../issues/issue-display";
-import { useWorkspace } from "../layout/workspace-guard";
+import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
 import { NavigationLink } from "../platform/navigation";
 import { RunLogsLink, RunStatusBadge, runTriggerLabel } from "../runs/run-display";
-import { LoadFeedback } from "../settings/settings-controls";
+import { LoadFeedback } from "../shared/load-feedback";
 
 export function AgentRecentRuns({ agentId }: { agentId: string }) {
   const api = useApi();

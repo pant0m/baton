@@ -1,7 +1,7 @@
 import { createMemoryStorage, workKeys } from "@baton/core";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { expect, test } from "vitest";
-import { format, t } from "../i18n";
+import { t } from "../i18n";
 import { IssueViewProvider } from "../issues/issue-view-provider";
 import { IssueBoard } from "../issues/issues-page";
 import { failure } from "../settings/settings-test-support";
@@ -23,7 +23,7 @@ test("project list shows progress from the api and opens the create dialog", asy
   expect(link.getAttribute("href")).toBe("/acme-inc/projects/project-1");
   expect(screen.getByRole("progressbar").getAttribute("value")).toBe("38");
   for (const value of ["A", "3 / 8", "Alice", "2026-12-01", t("projectInProgress"),
-    format(t("projectCancelledCount"), { count: 2 })]) expect(screen.getByText(value)).toBeTruthy();
+    t("projectCancelledCount", { count: 2 })]) expect(screen.getByText(value)).toBeTruthy();
   click(t("projectCreate"));
   const dialog = screen.getByRole("dialog", { name: t("projectCreate") });
   for (const [label, value, defaultLabel] of [

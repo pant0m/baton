@@ -1,6 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { t } from "../packages/views/i18n";
-import { formatSquads, tSquads } from "../packages/views/i18n/zh-squads";
 import { webUrl } from "./support/ports";
 import { closeSettings, openSettings, settingsContent } from "./support/settings";
 import { workspace, write } from "./support/work";
@@ -32,9 +31,9 @@ test("the workforce tabs switch between agents and squads and the squad roster e
   await expect(link(page, "Squad lead")).toBeVisible();
   await expect(link(page, "Squad reviewer")).toBeVisible();
 
-  await link(tabs, tSquads("navSquads")).click();
+  await link(tabs, t("navSquads")).click();
   await expect(page).toHaveURL(`/${owner.slug}/squads`);
-  await expect(link(tabs, tSquads("navSquads"))).toHaveAttribute("aria-current", "page");
+  await expect(link(tabs, t("navSquads"))).toHaveAttribute("aria-current", "page");
   await expect(link(tabs, t("agents"))).not.toHaveAttribute("aria-current", "page");
   // Both tabs live under one sidebar entry.
   await expect(link(sidebar(page), t("navWorkforce"))).toHaveAttribute("aria-current", "page");
@@ -42,18 +41,18 @@ test("the workforce tabs switch between agents and squads and the squad roster e
   await link(page, "Release squad").click();
   await expect(page.getByRole("heading", { name: "Release squad", exact: true, level: 1 })).toBeVisible();
   // The page section also wraps the mode diagram, so take the innermost section that owns the roster heading.
-  const roster = page.locator("section").filter({ has: page.getByRole("heading", { name: tSquads("squadRosterHeading"), exact: true }) }).last();
-  await expect(roster.getByText(tSquads("squadLeadSection"), { exact: true })).toBeVisible();
-  await expect(roster.getByText(tSquads("squadTeammatesSection"), { exact: true })).toBeVisible();
+  const roster = page.locator("section").filter({ has: page.getByRole("heading", { name: t("squadRosterHeading"), exact: true }) }).last();
+  await expect(roster.getByText(t("squadLeadSection"), { exact: true })).toBeVisible();
+  await expect(roster.getByText(t("squadTeammatesSection"), { exact: true })).toBeVisible();
   await expect(link(roster, "Squad lead")).toBeVisible();
-  await expect(roster.getByText(tSquads("squadLeaderBadge"), { exact: true })).toBeVisible();
+  await expect(roster.getByText(t("squadLeaderBadge"), { exact: true })).toBeVisible();
   await expect(link(roster, "Squad reviewer")).toBeVisible();
   await expect(roster.getByText("Check the artifact", { exact: true })).toBeVisible();
 
-  await button(page, tSquads("squadEdit")).click();
-  const form = page.getByRole("dialog", { name: tSquads("squadEdit"), exact: true });
-  await form.getByLabel(tSquads("squadDescription"), { exact: true }).fill("Ships every release");
-  await form.getByLabel(formatSquads("squadMemberRoleNamed", { name: "Squad reviewer" }), { exact: true }).fill("Verify the build");
+  await button(page, t("squadEdit")).click();
+  const form = page.getByRole("dialog", { name: t("squadEdit"), exact: true });
+  await form.getByLabel(t("squadDescription"), { exact: true }).fill("Ships every release");
+  await form.getByLabel(t("squadMemberRoleNamed", { name: "Squad reviewer" }), { exact: true }).fill("Verify the build");
   const saved = page.waitForResponse(response => /^\/api\/squads\/[\w-]+$/u.test(new URL(response.url()).pathname) &&
     response.request().method() === "PATCH");
   await button(form, t("save")).click();

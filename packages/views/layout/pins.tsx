@@ -1,15 +1,15 @@
 "use client";
 
 import { ApiError, paths, pinsQueryOptions, useDeletePinMutation, useReorderPinsMutation } from "@baton/core";
-import { Button, SortableList } from "@baton/ui";
+import { Button, IconButton, SortableList } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useId, useLayoutEffect, useRef, type RefObject } from "react";
-import { errorMessage } from "../error-message";
-import { format, t } from "../i18n";
+import { errorMessage } from "../shared/error-message";
+import { t } from "../i18n";
 import { useApi } from "../platform/api-context";
 import { NavigationLink } from "../platform/navigation";
 import { sortLabels } from "../settings/settings-controls";
-import { useWorkspace } from "./workspace-guard";
+import { useWorkspace } from "../platform/workspace-guard";
 
 export function Pins({ followingLink }: { followingLink: RefObject<HTMLAnchorElement | null> }) {
   const api = useApi();
@@ -55,7 +55,7 @@ export function Pins({ followingLink }: { followingLink: RefObject<HTMLAnchorEle
     ? t("sidebarPinsChanged") : errorMessage(error);
   return (
     <section ref={section} aria-labelledby={heading} className="mb-5">
-      <h2 id={heading} className="mb-1 px-2.5 text-[11px] font-medium tracking-wider text-muted/80 uppercase">{t("sidebarPins")}</h2>
+      <h2 id={heading} className="mb-1 px-2.5 text-dense font-medium tracking-wider text-muted/80 uppercase">{t("sidebarPins")}</h2>
       {visible.length > 0 && <>
         <SortableList compact items={visible} labels={sortLabels} pending={pending}
           onReorder={ids => {
@@ -66,12 +66,12 @@ export function Pins({ followingLink }: { followingLink: RefObject<HTMLAnchorEle
           }}
           renderItem={pin => (
             <div className="group/pin flex min-w-0 items-center gap-0.5">
-              <NavigationLink href={pin.href} title={pin.label} variant="nav" className="min-w-0 flex-1 truncate py-1! text-[13px]! font-normal!">
+              <NavigationLink href={pin.href} title={pin.label} variant="nav" className="min-w-0 flex-1 truncate py-1! text-control! font-normal!">
                 {pin.itemType === "project" && pin.icon && <span aria-hidden="true" className="mr-1">{pin.icon}</span>}
                 {pin.label}
               </NavigationLink>
-              <Button variant="ghost" size="sm" className="size-6 min-h-6! px-0! py-0! opacity-60 group-hover/pin:opacity-100 focus-visible:opacity-100 aria-disabled:opacity-40!"
-                aria-disabled={pending} data-unpin-id={pin.id} aria-label={format(t("sidebarUnpin"), { title: pin.title })}
+              <IconButton size="sm" className="size-6! opacity-60 group-hover/pin:opacity-100 focus-visible:opacity-100 aria-disabled:opacity-40!"
+                aria-disabled={pending} data-unpin-id={pin.id} aria-label={t("sidebarUnpin", { title: pin.title })}
                 onBlur={event => {
                   if (event.relatedTarget && unpinFocus.current?.button === event.currentTarget) unpinFocus.current = null;
                 }}
@@ -85,7 +85,7 @@ export function Pins({ followingLink }: { followingLink: RefObject<HTMLAnchorEle
                   }
                   reorder.reset();
                   unpin.mutate({ itemType: pin.itemType, itemId: pin.itemId });
-                }}><span aria-hidden="true">×</span></Button>
+                }}><span aria-hidden="true">×</span></IconButton>
             </div>
           )} />
         {error && <p role="alert" className="mt-2 px-2.5 text-caption text-warning-ink">{message}</p>}

@@ -8,13 +8,12 @@ import {
 } from "@baton/core";
 import { Avatar, Badge, Button, Callout, ConfirmDialog, Input, StatusDot } from "@baton/ui";
 import { useState } from "react";
-import { format, t } from "../i18n";
-import { tChats } from "../i18n/zh-chats";
-import { useWorkspace } from "../layout/workspace-guard";
+import { t } from "../i18n";
+import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
 import { NavigationLink, useNavigation } from "../platform/navigation";
 import { RuntimeCLIBadge, RuntimeStatus } from "../runtimes/runtime-display";
-import { LoadFeedback } from "../settings/settings-controls";
+import { LoadFeedback } from "../shared/load-feedback";
 import { chatErrorMessage } from "./chat-composer";
 import { ChatConversationAlerts, ChatConversationPane, useChatConversation } from "./chat-conversation";
 
@@ -53,7 +52,7 @@ export function ChatDetailPage({ id }: { id: string }) {
   function submitTitle() {
     const trimmed = titleDraft.trim();
     if (!trimmed) {
-      setTitleError(tChats("chatTitleRequired"));
+      setTitleError(t("chatTitleRequired"));
       return;
     }
     setTitleError(undefined);
@@ -91,7 +90,7 @@ export function ChatDetailPage({ id }: { id: string }) {
 
   const backLink = (
     <div className="md:hidden">
-      <NavigationLink variant="title" className="text-caption text-muted! hover:text-ink!" href={paths.chats(workspace.slug)}>{tChats("chatBackToList")}</NavigationLink>
+      <NavigationLink variant="title" className="text-caption text-muted! hover:text-ink!" href={paths.chats(workspace.slug)}>{t("chatBackToList")}</NavigationLink>
     </div>
   );
 
@@ -100,7 +99,7 @@ export function ChatDetailPage({ id }: { id: string }) {
       <section className="grid min-w-0 content-start gap-4 overflow-y-auto p-4 md:p-6">
         {backLink}
         {notFound ? (
-          <Callout tone="warning" role="alert">{tChats("chatNotFound")}</Callout>
+          <Callout tone="warning" role="alert">{t("chatNotFound")}</Callout>
         ) : (
           <LoadFeedback
             queries={[
@@ -134,7 +133,7 @@ export function ChatDetailPage({ id }: { id: string }) {
                 >
                   <div className="min-w-48 flex-1">
                     <Input
-                      aria-label={tChats("chatTitleLabel")}
+                      aria-label={t("chatTitleLabel")}
                       value={titleDraft}
                       disabled={updateChat.isPending}
                       aria-invalid={titleError ? true : undefined}
@@ -167,9 +166,9 @@ export function ChatDetailPage({ id }: { id: string }) {
                   <h2 className="text-heading font-semibold tracking-tight wrap-anywhere">
                     {chat.title.trim() || agentLabel}
                   </h2>
-                  {chat.archivedAt && <Badge tone="neutral">{tChats("chatArchivedBadge")}</Badge>}
+                  {chat.archivedAt && <Badge tone="neutral">{t("chatArchivedBadge")}</Badge>}
                   <Button variant="ghost" className="min-h-7 px-2 py-0.5 text-caption" onClick={openTitleEdit}>
-                    {tChats("chatRename")}
+                    {t("chatRename")}
                   </Button>
                 </div>
               )}
@@ -178,7 +177,7 @@ export function ChatDetailPage({ id }: { id: string }) {
                 <Badge tone="info">{agentLabel}</Badge>
                 {runtime && <RuntimeCLIBadge cliKind={runtime.cliKind} version={runtime.cliVersion} />}
                 {agent && (
-                  <Badge tone="neutral">{agent.model ? format(tChats("chatModelBadge"), { model: agent.model }) : tChats("chatModelDefault")}</Badge>
+                  <Badge tone="neutral">{agent.model ? t("chatModelBadge", { model: agent.model }) : t("chatModelDefault")}</Badge>
                 )}
                 {/* Trust boundary: always name the machine and owner that will see the plaintext. */}
                 {executor.status === "ready" && <Badge tone="neutral">{executor.badgeText}</Badge>}
@@ -197,7 +196,7 @@ export function ChatDetailPage({ id }: { id: string }) {
                 loading={restoreChat.isPending}
                 onClick={() => restoreChat.mutate(chat.id)}
               >
-                {tChats("chatRestore")}
+                {t("chatRestore")}
               </Button>
             ) : (
               <Button
@@ -206,7 +205,7 @@ export function ChatDetailPage({ id }: { id: string }) {
                 loading={archiveChat.isPending}
                 onClick={() => archiveChat.mutate(chat.id)}
               >
-                {tChats("chatArchive")}
+                {t("chatArchive")}
               </Button>
             )}
             <Button
@@ -217,7 +216,7 @@ export function ChatDetailPage({ id }: { id: string }) {
                 setConfirmingDelete(true);
               }}
             >
-              {tChats("chatDelete")}
+              {t("chatDelete")}
             </Button>
           </div>
         </div>
@@ -230,7 +229,7 @@ export function ChatDetailPage({ id }: { id: string }) {
 
       {confirmingDelete && (
         <ConfirmDialog
-          title={tChats("chatConfirmDelete")}
+          title={t("chatConfirmDelete")}
           cancelLabel={t("cancel")}
           pending={deleteChat.isPending}
           error={deleteChat.isError ? chatErrorMessage(deleteChat.error) : undefined}
@@ -240,7 +239,7 @@ export function ChatDetailPage({ id }: { id: string }) {
           }}
           onConfirm={handleConfirmDelete}
         >
-          <p className="text-muted">{tChats("chatDeleteWarning")}</p>
+          <p className="text-muted">{t("chatDeleteWarning")}</p>
         </ConfirmDialog>
       )}
     </section>

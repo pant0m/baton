@@ -1,6 +1,6 @@
 import { labelsQueryOptions } from "@baton/core";
 import { useQuery } from "@tanstack/react-query";
-import { useWorkspace } from "../layout/workspace-guard";
+import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
 
 export function useWorkspaceLabels(enabled = true) {

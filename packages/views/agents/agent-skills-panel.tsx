@@ -1,12 +1,12 @@
 import { agentSkillsQueryOptions, paths, skillsQueryOptions, useBindAgentSkillMutation, useUnbindAgentSkillMutation } from "@baton/core";
 import { Callout } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
-import { errorMessage } from "../error-message";
+import { errorMessage } from "../shared/error-message";
 import { t } from "../i18n";
-import { useWorkspace } from "../layout/workspace-guard";
+import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
 import { NavigationLink } from "../platform/navigation";
-import { LoadFeedback } from "../settings/settings-controls";
+import { LoadFeedback } from "../shared/load-feedback";
 import { SkillSource } from "../skills/skills-page";
 import { BindingControls, BindingPicker } from "./binding-controls";
 

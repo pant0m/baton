@@ -7,27 +7,27 @@ import {
 import { Badge, Button, Callout, Field, Select, type BadgeTone } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import { errorMessage } from "../error-message";
-import { format, t } from "../i18n";
-import { useWorkspace } from "../layout/workspace-guard";
+import { errorMessage } from "../shared/error-message";
+import { t, type MessageKey } from "../i18n";
+import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
-import { LoadFeedback } from "../settings/settings-controls";
+import { LoadFeedback } from "../shared/load-feedback";
 import { RuntimeTimestamp } from "./runtime-display";
 
-const readiness: Record<RuntimeProviderReadiness, { tone: BadgeTone; label: Parameters<typeof t>[0] }> = {
+const readiness: Record<RuntimeProviderReadiness, { tone: BadgeTone; label: MessageKey }> = {
   ready: { tone: "success", label: "runtimeProviderReady" },
   not_ready: { tone: "warning", label: "runtimeProviderNotReady" },
   invalid: { tone: "danger", label: "runtimeProviderInvalid" },
   unknown: { tone: "neutral", label: "runtimeProviderUnknown" },
 };
 
-const authLabels: Record<Exclude<RuntimeProviderAuthType, "unknown">, Parameters<typeof t>[0]> = {
+const authLabels: Record<Exclude<RuntimeProviderAuthType, "unknown">, MessageKey> = {
   oauth: "runtimeProviderAuthOauth",
   api_key: "runtimeProviderAuthApiKey",
   env: "runtimeProviderAuthEnv",
 };
 
-const reasonLabels: Partial<Record<string, Parameters<typeof t>[0]>> = {
+const reasonLabels: Partial<Record<string, MessageKey>> = {
   credentials_not_configured: "runtimeProviderReasonNotConfigured",
   expired: "runtimeProviderReasonExpired",
   token_expired: "runtimeProviderReasonExpired",
@@ -70,7 +70,7 @@ export function RuntimeProvidersPanel({ runtimeId, compact = false }: { runtimeI
       </div>
       {refreshError !== undefined && <Callout role="alert" tone="warning">{errorMessage(refreshError)}</Callout>}
       {query.isPending
-        ? <p role="status" className="text-[13px] text-muted">{t("runtimeProvidersLoading")}</p>
+        ? <p role="status" className="text-control text-muted">{t("runtimeProvidersLoading")}</p>
         : <LoadFeedback queries={[query]} />}
       {data && (data.providers.length
         ? (
@@ -98,7 +98,7 @@ function ProviderRow({ provider, compact }: { provider: RuntimeProviderStatus; c
           {auth && <Badge tone="neutral">{auth}</Badge>}
         </div>
         <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-caption text-muted">
-          <span className="tabular-nums">{format(t("runtimeProviderModelCount"), { count: provider.modelCount })}</span>
+          <span className="tabular-nums">{t("runtimeProviderModelCount", { count: provider.modelCount })}</span>
           {provider.expiresAt && (
             <span className="tabular-nums">{t("runtimeProviderExpiresAt")} <RuntimeTimestamp value={provider.expiresAt} /></span>
           )}

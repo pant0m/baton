@@ -4,11 +4,11 @@ import {
 import { Button, Callout, Dialog, DialogBody, DialogFooter, DialogForm, Field, Input, Select, Textarea } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useId, useRef, useState, type FormEvent } from "react";
-import { errorMessage } from "../error-message";
-import { format, t } from "../i18n";
-import { useWorkspace } from "../layout/workspace-guard";
+import { errorMessage } from "../shared/error-message";
+import { t } from "../i18n";
+import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
-import { LoadFeedback } from "../settings/settings-controls";
+import { LoadFeedback } from "../shared/load-feedback";
 
 /**
  * Conversational draft generation: the first request creates a draft, later requests revise the draft as
@@ -101,7 +101,7 @@ export function GenerateAgentDialog({ runtimes, onDraft, onClose }: {
                       {draft.suggestedSkillIds.map(id => (
                         <li key={id} className="flex items-center justify-between gap-2">
                           <span className="wrap-anywhere">{skillName(id)}</span>
-                          <Button variant="ghost" aria-label={format(t("agentDraftSkillRemove"), { name: skillName(id) })}
+                          <Button variant="ghost" aria-label={t("agentDraftSkillRemove", { name: skillName(id) })}
                             onClick={() => edit({ suggestedSkillIds: draft.suggestedSkillIds.filter(item => item !== id) })}>
                             {t("agentArgRemove")}
                           </Button>

@@ -5,19 +5,20 @@ import { ApiError, membersQueryOptions, paths, projectQueryOptions, useDeletePro
 import { Avatar, Badge, Button, ConfirmDialog } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useId, useState, type ReactNode } from "react";
-import { errorMessage } from "../error-message";
-import { format, t } from "../i18n";
-import { useAuth } from "../layout/auth-guard";
-import { useWorkspace } from "../layout/workspace-guard";
+import { errorMessage } from "../shared/error-message";
+import { t } from "../i18n";
+import { useAuth } from "../platform/auth-guard";
+import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
 import { NavigationLink, useNavigation } from "../platform/navigation";
-import { LoadFeedback } from "../settings/settings-controls";
+import { LoadFeedback } from "../shared/load-feedback";
 import {
   ProjectDate, ProjectIcon, projectLeadLabel, projectPriorityLabel, ProjectProgressBar, projectStatusLabel, projectStatusTones,
 } from "./project-display";
 import { ProjectForm } from "./project-form";
 import { ResourcesPanel } from "./resources-panel";
 import { ProjectWorkflowSwitch } from "./workflow-switch-dialog";
+import { findMember } from "../shared/actor-directory";
 
 export function ProjectPage({ id, board }: { id: string; board?: ReactNode }) {
   const workspace = useWorkspace();
@@ -79,7 +80,7 @@ function ProjectContent({ project, board, remove, deleting, onConfirmDelete }: {
   const { done, total, cancelled, percent } = project.progress;
   const close = () => setDialog(undefined);
   const leadMember = project.lead?.type === "member" && members.data
-    ? members.data.members.find(member => member.userId === project.lead?.id) : undefined;
+    ? findMember(members.data.members, project.lead?.id) : undefined;
 
   return (
     <>
@@ -124,7 +125,7 @@ function ProjectContent({ project, board, remove, deleting, onConfirmDelete }: {
             className="grid gap-3 rounded-panel border border-divider bg-surface p-4 shadow-(--shadow-card)">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 id={progressHeading} className="text-heading font-semibold">{t("projectProgress")}</h2>
-              <p className="font-medium tabular-nums">{format(t("projectPercent"), { percent })}</p>
+              <p className="font-medium tabular-nums">{t("projectPercent", { percent })}</p>
             </div>
             <ProjectProgressBar project={project} />
             <dl className="flex flex-wrap gap-x-6 gap-y-2 tabular-nums">

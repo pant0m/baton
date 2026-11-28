@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { format, t } from "../packages/views/i18n";
+import { t } from "../packages/views/i18n";
 import { withDaemon } from "./support/daemon";
 import { observeRealtime } from "./support/realtime";
 import { workspace, write } from "./support/work";
@@ -37,7 +37,7 @@ test("held and offline run reasons recur in the composer, timeline and run detai
   expect(done.status()).toBe(200);
   await expect(page.getByText(t("runWaitPrerequisites"), { exact: true })).toHaveCount(0);
   await expect(page.getByText(t("runWaitRuntimeOffline"), { exact: true })).toHaveCount(2);
-  await expect(option).toHaveText(`Offline reviewer · ${t("workloadOffline")} · ${format(t("workloadQueued"), { count: 1 })}`);
+  await expect(option).toHaveText(`Offline reviewer · ${t("workloadOffline")} · ${t("workloadQueued", { count: 1 })}`);
   await page.getByRole("link", { name: t("runViewLogs"), exact: true }).click();
   await expect(page.getByText(t("runWaitRuntimeOffline"), { exact: true })).toBeVisible();
 });
@@ -60,9 +60,9 @@ test("issue usage refreshes after a fake CLI run and shows missing costs per run
       assignee: { type: "agent", id: offlineId },
     });
     expect(response.status()).toBe(200);
-    await expect(section.getByText(format(t("issueUsageRunCounts"), { runs: "2", retries: "0", agents: "2" }))).toBeVisible();
-    await expect(section.getByText(format(t("runUsagePartialCost"), { cost: "$0.0012" }), { exact: true })).toBeVisible();
-    await expect(section.getByText(format(t("issueUsageMissingCost"), { count: "1" }), { exact: true })).toBeVisible();
+    await expect(section.getByText(t("issueUsageRunCounts", { runs: "2", retries: "0", agents: "2" }))).toBeVisible();
+    await expect(section.getByText(t("runUsagePartialCost", { cost: "$0.0012" }), { exact: true })).toBeVisible();
+    await expect(section.getByText(t("issueUsageMissingCost", { count: "1" }), { exact: true })).toBeVisible();
 
     await section.getByText(t("usageByAgent"), { exact: true }).click();
     await expect(section.getByText("Usage executor", { exact: true })).toBeVisible();

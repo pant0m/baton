@@ -1,8 +1,8 @@
 import { createApiClient, createMemoryStorage, type StorageAdapter } from "@baton/core";
 import type { ReactNode } from "react";
 import { beforeAll, vi } from "vitest";
-import { AuthGuard } from "../layout/auth-guard";
-import { WorkspaceGuard } from "../layout/workspace-guard";
+import { AuthGuard } from "../platform/auth-guard";
+import { WorkspaceGuard } from "../platform/workspace-guard";
 import type { NavigationAdapter } from "../platform/navigation";
 import { me, setup, workspace } from "../test-support";
 import { IssueViewProvider } from "./issue-view-provider";

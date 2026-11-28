@@ -1,13 +1,13 @@
 "use client";
 
 import { ApiError, meQueryOptions, paths, useLogoutMutation, type Me } from "@baton/core";
-import { Button, Callout } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
 import { createContext, useContext, useEffect, type ReactNode } from "react";
-import { errorMessage } from "../error-message";
+import { errorMessage } from "../shared/error-message";
 import { t } from "../i18n";
-import { useApi } from "../platform/api-context";
-import { useNavigation } from "../platform/navigation";
+import { useApi } from "./api-context";
+import { useNavigation } from "./navigation";
+import { RetryCallout } from "../shared/load-feedback";
 
 const AuthContext = createContext<{ me: Me; logout: ReturnType<typeof useLogoutMutation> } | null>(null);
 
@@ -37,9 +37,9 @@ export function AuthGuard({ children }: { children: ReactNode }) {
   }
   if (me.data === undefined) {
     return (
-      <main className="mx-auto grid max-w-md justify-items-start gap-3 px-5 py-12">
-        <Callout tone="warning" role="alert">{errorMessage(me.error)}</Callout>
-        <Button loading={me.isFetching} onClick={() => { void me.refetch(); }}>{t("retry")}</Button>
+      <main className="mx-auto grid max-w-md px-5 py-12">
+        <RetryCallout variant="primary" message={errorMessage(me.error)} retrying={me.isFetching}
+          onRetry={() => { void me.refetch(); }} />
       </main>
     );
   }

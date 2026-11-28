@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { format, t } from "../i18n";
+import { t } from "../i18n";
 import { activeAgent, archivedAgent, workspace } from "../test-support";
 import { mountSettings } from "./settings-test-support";
 import { formatUsageCost, UsagePage } from "./usage-page";
@@ -89,7 +89,7 @@ const bars = (name: string) => within(screen.getByRole("group", { name })).getAl
 test("formats reported, partial and unknown costs", () => {
   expect(formatUsageCost({ costUsd: 0.1234, costReportedRows: 3, costTotalRows: 3 })).toBe("$0.1234");
   expect(formatUsageCost({ costUsd: 0.1234, costReportedRows: 2, costTotalRows: 3 }))
-    .toBe(format(t("runUsagePartialCost"), { cost: "$0.1234" }));
+    .toBe(t("runUsagePartialCost", { cost: "$0.1234" }));
   expect(formatUsageCost({ costUsd: null, costReportedRows: 0, costTotalRows: 3 })).toBe(t("runUnknown"));
 });
 
@@ -103,19 +103,19 @@ test("shows KPI cards for the last 30 days of issue runs by default", async () =
   expect(screen.queryByText(t("usageScopeMyChatsHint"))).toBeNull();
 
   expect(card(t("usageTotalRuns")).getByText("12")).toBeTruthy();
-  expect(card(t("usageTotalRuns")).getByText(format(t("usageRunBreakdown"), { completed: 10, failed: 1, cancelled: 1 }))).toBeTruthy();
+  expect(card(t("usageTotalRuns")).getByText(t("usageRunBreakdown", { completed: 10, failed: 1, cancelled: 1 }))).toBeTruthy();
   expect(card(t("usageTotalTokens")).getByText("27,700")).toBeTruthy();
-  expect(card(t("usageTotalTokens")).getByText(format(t("usageTokenBreakdown"), { input: "15,000", output: "4,200" }))).toBeTruthy();
-  expect(card(t("usageReportedCost")).getByText(format(t("runUsagePartialCost"), { cost: "$0.1234" }))).toBeTruthy();
+  expect(card(t("usageTotalTokens")).getByText(t("usageTokenBreakdown", { input: "15,000", output: "4,200" }))).toBeTruthy();
+  expect(card(t("usageReportedCost")).getByText(t("runUsagePartialCost", { cost: "$0.1234" }))).toBeTruthy();
   expect(card(t("usageReportedCost")).getByText(t("usageCostPartialNote"))).toBeTruthy();
   expect(card(t("usageActiveAgents")).getByText("3")).toBeTruthy();
-  expect(card(t("usageActiveAgents")).getByText(format(t("usageActiveModels"), { count: 1 }))).toBeTruthy();
+  expect(card(t("usageActiveAgents")).getByText(t("usageActiveModels", { count: 1 }))).toBeTruthy();
 });
 
 test("full and missing totals cost read as exact and unknown", async () => {
   mountUsage({ totals: { ...totals, cost_reported_rows: 12 } });
   expect(await screen.findByText("$0.1234")).toBeTruthy();
-  expect(screen.getByText(format(t("usageCostCoverage"), { reported: 12, total: 12 }))).toBeTruthy();
+  expect(screen.getByText(t("usageCostCoverage", { reported: 12, total: 12 }))).toBeTruthy();
   expect(screen.queryByText(t("usageCostPartialNote"))).toBeNull();
 });
 
@@ -127,7 +127,7 @@ test("a summary with no reported cost shows the cost as unknown", async () => {
 
 test("the daily trend fills every day of the window and switches metric", async () => {
   mountUsage();
-  const tokenChart = format(t("usageDailyChart"), { metric: t("usageDailyTokens") });
+  const tokenChart = t("usageDailyChart", { metric: t("usageDailyTokens") });
   await screen.findByRole("group", { name: tokenChart });
   const days = bars(tokenChart);
   expect(days).toHaveLength(30);
@@ -137,7 +137,7 @@ test("the daily trend fills every day of the window and switches metric", async 
   expect(days.at(-2)?.textContent).toContain("11月27日 · 0 Token · 0 次运行");
 
   fireEvent.click(screen.getByRole("button", { name: t("usageDailyRuns") }));
-  const runChart = format(t("usageDailyChart"), { metric: t("usageDailyRuns") });
+  const runChart = t("usageDailyChart", { metric: t("usageDailyRuns") });
   expect(bars(runChart).at(-1)?.textContent).toContain("11月28日 · 3 次运行 · 9,200 Token");
   expect(screen.queryByRole("group", { name: tokenChart })).toBeNull();
 });
@@ -153,7 +153,7 @@ test("model and agent breakdowns link known agents and fall back for deleted one
   const active = within(await agents.findByRole("row", { name: new RegExp(activeAgent.name, "u") }));
   expect(active.getByRole("link", { name: activeAgent.name }).getAttribute("href"))
     .toBe(`/${workspace.slug}/agents/${activeAgent.id}`);
-  expect(active.getByText(format(t("usageAgentRunBreakdown"), { completed: 3, failed: 1 }))).toBeTruthy();
+  expect(active.getByText(t("usageAgentRunBreakdown", { completed: 3, failed: 1 }))).toBeTruthy();
   expect(active.getByText("4,000")).toBeTruthy();
   expect(active.getByText("$0.0500")).toBeTruthy();
   expect(active.queryByText(t("agentArchived"))).toBeNull();
@@ -168,7 +168,7 @@ test("switching range and scope refetches and explains the private chat scope", 
   const { requests } = mountUsage();
   await screen.findByText(t("usageTotalRuns"));
   fireEvent.click(screen.getByRole("button", { name: t("usageRange7d") }));
-  const tokenChart = format(t("usageDailyChart"), { metric: t("usageDailyTokens") });
+  const tokenChart = t("usageDailyChart", { metric: t("usageDailyTokens") });
   await vi.waitFor(() => expect(bars(tokenChart)).toHaveLength(7));
   fireEvent.click(screen.getByRole("button", { name: t("usageScopeMyChats") }));
   expect(screen.getByText(t("usageScopeMyChatsHint"))).toBeTruthy();
@@ -298,14 +298,14 @@ test.each([
   expect(costBar.getAttribute("aria-valuenow")).toBe(String(Math.min(costPercent, 100)));
   expect(tokenBar.dataset.level).toBe(tokenPercent >= 100 ? "over" : tokenPercent >= 80 ? "near" : "ok");
   expect(costBar.dataset.level).toBe(costPercent >= 100 ? "over" : costPercent >= 80 ? "near" : "ok");
-  expect(budget.getByText(format(t("usageQuotaUsed"), {
+  expect(budget.getByText(t("usageQuotaUsed", {
     used: new Intl.NumberFormat("zh-CN").format(tokens), limit: "5,000,000",
   }))).toBeTruthy();
   if (cost > 50) {
-    expect(budget.getByText(format(t("usageQuotaOver"), { over: "$10.00" }))).toBeTruthy();
-    expect(budget.getByText(format(t("usageQuotaPercent"), { percent: 120 }))).toBeTruthy();
+    expect(budget.getByText(t("usageQuotaOver", { over: "$10.00" }))).toBeTruthy();
+    expect(budget.getByText(t("usageQuotaPercent", { percent: 120 }))).toBeTruthy();
   } else {
-    expect(budget.getByText(format(t("usageQuotaRemaining"), { remaining: "$40.00" }))).toBeTruthy();
+    expect(budget.getByText(t("usageQuotaRemaining", { remaining: "$40.00" }))).toBeTruthy();
   }
 });
 
@@ -345,7 +345,7 @@ test("online runtime providers show readiness, auth, expiry and reasons, and ref
   expect(claude?.getByText(t("runtimeProviderAuthOauth"))).toBeTruthy();
   expect(claude?.getByText(t("runtimeProviderExpiresAt"))).toBeTruthy();
   expect(claude?.getByRole("time").getAttribute("datetime")).toBe(expiry);
-  expect(claude?.getByText(format(t("runtimeProviderModelCount"), { count: 3 }))).toBeTruthy();
+  expect(claude?.getByText(t("runtimeProviderModelCount", { count: 3 }))).toBeTruthy();
   expect(openai?.getByText(t("runtimeProviderNotReady"))).toBeTruthy();
   expect(openai?.getByText(t("runtimeProviderAuthApiKey"))).toBeTruthy();
   expect(openai?.getByText(t("runtimeProviderReasonNotConfigured"))).toBeTruthy();

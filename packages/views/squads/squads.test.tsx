@@ -4,9 +4,7 @@ import {
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { expect, test, vi } from "vitest";
-import { format, t } from "../i18n";
-import { tChats } from "../i18n/zh-chats";
-import { formatSquads, tSquads } from "../i18n/zh-squads";
+import { t } from "../i18n";
 import { HandoffConfirm } from "../issues/handoff-confirm";
 import { assigneeActivityText } from "../issues/issue-display";
 import { IssueFilters } from "../issues/issue-filters";
@@ -104,48 +102,48 @@ test("SquadsPage lists active squads, toggles archived squads, and creates a squ
 
   const platformCard = (await screen.findByRole("link", { name: "Platform" })).closest("article")!;
   expect(within(platformCard).getByRole("link", { name: "Platform" }).getAttribute("href")).toBe("/acme-inc/squads/squad-1");
-  expect(within(platformCard).getByText(tSquads("squadModeLeaderDispatch"))).toBeTruthy();
+  expect(within(platformCard).getByText(t("squadModeLeaderDispatch"))).toBeTruthy();
   expect(within(platformCard).getByText(activeAgent.name)).toBeTruthy();
-  expect(within(platformCard).getByText(formatSquads("squadMemberCount", { count: 3 }))).toBeTruthy();
+  expect(within(platformCard).getByText(t("squadMemberCount", { count: 3 }))).toBeTruthy();
   expect(within(platformCard).getByText(activeSquad.description)).toBeTruthy();
   expect(screen.getByRole("link", { name: "Frontend" })).toBeTruthy();
   expect(screen.queryByText(archivedSquad.name)).toBeNull();
 
   // Mode filter narrows active cards cleanly.
-  const modeGroup = screen.getByRole("group", { name: tSquads("squadModeFilter") });
-  fireEvent.click(within(modeGroup).getByRole("button", { name: tSquads("squadModeDirectHandoff") }));
+  const modeGroup = screen.getByRole("group", { name: t("squadModeFilter") });
+  fireEvent.click(within(modeGroup).getByRole("button", { name: t("squadModeDirectHandoff") }));
   expect(screen.queryByRole("link", { name: "Platform" })).toBeNull();
   expect(screen.getByRole("link", { name: "Frontend" })).toBeTruthy();
-  fireEvent.click(within(modeGroup).getByRole("button", { name: tSquads("squadModeAll") }));
+  fireEvent.click(within(modeGroup).getByRole("button", { name: t("squadModeAll") }));
   expect(screen.getByRole("link", { name: "Platform" })).toBeTruthy();
 
-  click(tSquads("squadArchived"));
+  click(t("squadArchived"));
   const archivedCard = screen.getByRole("link", { name: "Legacy Ops" }).closest("article")!;
-  expect(within(archivedCard).getByText(tSquads("squadArchived"))).toBeTruthy();
+  expect(within(archivedCard).getByText(t("squadArchived"))).toBeTruthy();
   expect(screen.queryByText(activeSquad.name)).toBeNull();
-  click(tSquads("squadActive"));
+  click(t("squadActive"));
   expect(screen.getByText(activeSquad.name)).toBeTruthy();
 
-  click(tSquads("squadCreate"));
-  const dialog = within(screen.getByRole("dialog", { name: tSquads("squadCreate") }));
-  fireEvent.change(dialog.getByLabelText(tSquads("squadName")), { target: { value: "  Release Squad  " } });
-  fireEvent.change(dialog.getByLabelText(tSquads("squadDescription")), { target: { value: "Handles releases" } });
-  fireEvent.change(dialog.getByLabelText(tSquads("squadInstructions")), { target: { value: "Ship safely" } });
-  fireEvent.click(dialog.getByRole("radio", { name: new RegExp(tSquads("squadModeDirectHandoff"), "u") }));
-  expect(dialog.getByText(tSquads("squadCapRulesHint"))).toBeTruthy();
+  click(t("squadCreate"));
+  const dialog = within(screen.getByRole("dialog", { name: t("squadCreate") }));
+  fireEvent.change(dialog.getByLabelText(t("squadName")), { target: { value: "  Release Squad  " } });
+  fireEvent.change(dialog.getByLabelText(t("squadDescription")), { target: { value: "Handles releases" } });
+  fireEvent.change(dialog.getByLabelText(t("squadInstructions")), { target: { value: "Ship safely" } });
+  fireEvent.click(dialog.getByRole("radio", { name: new RegExp(t("squadModeDirectHandoff"), "u") }));
+  expect(dialog.getByText(t("squadCapRulesHint"))).toBeTruthy();
 
-  fireEvent.change(dialog.getByLabelText(tSquads("squadLeader")), { target: { value: activeAgent.id } });
+  fireEvent.change(dialog.getByLabelText(t("squadLeader")), { target: { value: activeAgent.id } });
   expect(dialog.getByRole("button", {
-    name: formatSquads("squadMemberRemoveNamed", { name: activeAgent.name }),
+    name: t("squadMemberRemoveNamed", { name: activeAgent.name }),
   })).toHaveProperty("disabled", true);
-  fireEvent.change(dialog.getByLabelText(formatSquads("squadMemberRoleNamed", { name: activeAgent.name })), {
+  fireEvent.change(dialog.getByLabelText(t("squadMemberRoleNamed", { name: activeAgent.name })), {
     target: { value: "Release Lead" },
   });
 
   await dialog.findByRole("option", { name: bobMember.name });
-  fireEvent.change(dialog.getByLabelText(tSquads("squadMemberSelect")), { target: { value: `member:${bobMember.user_id}` } });
-  fireEvent.click(dialog.getByRole("button", { name: tSquads("squadMemberAdd") }));
-  fireEvent.change(dialog.getByLabelText(formatSquads("squadMemberRoleNamed", { name: bobMember.name })), {
+  fireEvent.change(dialog.getByLabelText(t("squadMemberSelect")), { target: { value: `member:${bobMember.user_id}` } });
+  fireEvent.click(dialog.getByRole("button", { name: t("squadMemberAdd") }));
+  fireEvent.change(dialog.getByLabelText(t("squadMemberRoleNamed", { name: bobMember.name })), {
     target: { value: "Approver" },
   });
 
@@ -170,10 +168,10 @@ test("SquadsPage lists active squads, toggles archived squads, and creates a squ
 
 test("an empty squad list offers exactly one create action, inside the empty state", async () => {
   mountSquads(<SquadsPage />, (path, method) => path === "/api/squads" && method === "GET" ? Response.json({ squads: [] }) : undefined);
-  expect(await screen.findByText(tSquads("squadActiveEmpty"))).toBeTruthy();
-  expect(screen.getAllByRole("button", { name: tSquads("squadCreate") })).toHaveLength(1);
-  click(tSquads("squadCreate"));
-  expect(screen.getByRole("dialog", { name: tSquads("squadCreate") })).toBeTruthy();
+  expect(await screen.findByText(t("squadActiveEmpty"))).toBeTruthy();
+  expect(screen.getAllByRole("button", { name: t("squadCreate") })).toHaveLength(1);
+  click(t("squadCreate"));
+  expect(screen.getByRole("dialog", { name: t("squadCreate") })).toBeTruthy();
 });
 
 test("SquadDetailPage edits fields, switches mode, protects current leader until changed, and saves", async () => {
@@ -194,23 +192,23 @@ test("SquadDetailPage edits fields, switches mode, protects current leader until
   expect(screen.getByText("Code Reviewer")).toBeTruthy();
   expect(screen.getByText("Product Owner")).toBeTruthy();
 
-  click(tSquads("squadEdit"));
-  const dialog = within(screen.getByRole("dialog", { name: tSquads("squadEdit") }));
+  click(t("squadEdit"));
+  const dialog = within(screen.getByRole("dialog", { name: t("squadEdit") }));
   const leaderRemove = dialog.getByRole("button", {
-    name: formatSquads("squadMemberRemoveNamed", { name: activeAgent.name }),
+    name: t("squadMemberRemoveNamed", { name: activeAgent.name }),
   });
   expect(leaderRemove).toHaveProperty("disabled", true);
-  expect(dialog.getByText(tSquads("squadLeaderProtectedHint"))).toBeTruthy();
+  expect(dialog.getByText(t("squadLeaderProtectedHint"))).toBeTruthy();
 
-  fireEvent.change(dialog.getByLabelText(tSquads("squadName")), { target: { value: "Platform Core" } });
-  fireEvent.click(dialog.getByRole("radio", { name: new RegExp(tSquads("squadModeDirectHandoff"), "u") }));
-  fireEvent.change(dialog.getByLabelText(tSquads("squadLeader")), { target: { value: secondActiveAgent.id } });
+  fireEvent.change(dialog.getByLabelText(t("squadName")), { target: { value: "Platform Core" } });
+  fireEvent.click(dialog.getByRole("radio", { name: new RegExp(t("squadModeDirectHandoff"), "u") }));
+  fireEvent.change(dialog.getByLabelText(t("squadLeader")), { target: { value: secondActiveAgent.id } });
 
   expect(dialog.getByRole("button", {
-    name: formatSquads("squadMemberRemoveNamed", { name: secondActiveAgent.name }),
+    name: t("squadMemberRemoveNamed", { name: secondActiveAgent.name }),
   })).toHaveProperty("disabled", true);
   const formerLeaderRemove = dialog.getByRole("button", {
-    name: formatSquads("squadMemberRemoveNamed", { name: activeAgent.name }),
+    name: t("squadMemberRemoveNamed", { name: activeAgent.name }),
   });
   expect(formerLeaderRemove).toHaveProperty("disabled", false);
   fireEvent.click(formerLeaderRemove);
@@ -266,28 +264,28 @@ test("SquadDetailPage archives irreversibly with leader transfer confirmation an
   }, "admin");
 
   await screen.findByRole("heading", { name: activeSquad.name });
-  click(tSquads("squadArchive"));
-  const dialog = within(screen.getByRole("dialog", { name: tSquads("squadConfirmArchive") }));
-  expect(dialog.getByText(tSquads("squadArchiveIrreversible"))).toBeTruthy();
-  expect(dialog.getByText(formatSquads("squadArchiveTransferLeader", { leader: activeAgent.name }))).toBeTruthy();
+  click(t("squadArchive"));
+  const dialog = within(screen.getByRole("dialog", { name: t("squadConfirmArchive") }));
+  expect(dialog.getByText(t("squadArchiveIrreversible"))).toBeTruthy();
+  expect(dialog.getByText(t("squadArchiveTransferLeader", { leader: activeAgent.name }))).toBeTruthy();
   click(t("cancel"));
   expect(writes).toEqual([]);
 
-  click(tSquads("squadArchive"));
-  click(tSquads("squadConfirmArchive"));
-  await screen.findByText(formatSquads("squadArchiveSuccess", { issues: 4, steps: 2 }));
-  expect(screen.getByText(tSquads("squadArchived"))).toBeTruthy();
-  expect(screen.queryByRole("button", { name: tSquads("squadArchive") })).toBeNull();
+  click(t("squadArchive"));
+  click(t("squadConfirmArchive"));
+  await screen.findByText(t("squadArchiveSuccess", { issues: 4, steps: 2 }));
+  expect(screen.getByText(t("squadArchived"))).toBeTruthy();
+  expect(screen.queryByRole("button", { name: t("squadArchive") })).toBeNull();
   expect(writes).toEqual([{ path: `/api/squads/${activeSquad.id}/archive`, method: "POST", body: undefined }]);
 });
 
 test("SquadDetailPage explains assignee clearing when archiving a squad whose leader is already archived", async () => {
   mountSquads(<SquadDetailPage id={inactiveLeaderSquad.id} />);
   await screen.findByRole("heading", { name: inactiveLeaderSquad.name });
-  expect(screen.getByText(tSquads("squadLeaderArchivedWarning"))).toBeTruthy();
-  click(tSquads("squadArchive"));
-  const dialog = within(screen.getByRole("dialog", { name: tSquads("squadConfirmArchive") }));
-  expect(dialog.getByText(tSquads("squadArchiveTransferClear"))).toBeTruthy();
+  expect(screen.getByText(t("squadLeaderArchivedWarning"))).toBeTruthy();
+  click(t("squadArchive"));
+  const dialog = within(screen.getByRole("dialog", { name: t("squadConfirmArchive") }));
+  expect(dialog.getByText(t("squadArchiveTransferClear"))).toBeTruthy();
 });
 
 test("workspace members get read-only SquadsPage and SquadDetailPage without write controls", async () => {
@@ -296,8 +294,8 @@ test("workspace members get read-only SquadsPage and SquadDetailPage without wri
   await screen.findByRole("heading", { name: activeSquad.name });
   expect(screen.getByText("Tech Lead")).toBeTruthy();
   expect(screen.getByText("Product Owner")).toBeTruthy();
-  expect(screen.queryByRole("button", { name: tSquads("squadCreate") })).toBeNull();
-  expect(screen.queryByRole("button", { name: tSquads("squadArchive") })).toBeNull();
+  expect(screen.queryByRole("button", { name: t("squadCreate") })).toBeNull();
+  expect(screen.queryByRole("button", { name: t("squadArchive") })).toBeNull();
   expect(screen.queryByRole("button", { name: t("save") })).toBeNull();
 });
 
@@ -324,18 +322,18 @@ test("IssueSidebar assigns active squads, displays squad badge, and shows archiv
 
   const picker = screen.getByLabelText(t("issueAssignee"));
   const archivedOption = within(picker).getByRole("option", {
-    name: formatSquads("squadArchivedName", { name: archivedSquad.name }),
+    name: t("squadArchivedName", { name: archivedSquad.name }),
   });
   expect(archivedOption).toHaveProperty("selected", true);
   expect(archivedOption).toHaveProperty("disabled", true);
   expect(within(picker).queryByRole("option", {
-    name: formatSquads("squadOptionLabel", { name: inactiveLeaderSquad.name }),
+    name: t("squadOptionLabel", { name: inactiveLeaderSquad.name }),
   })).toBeNull();
   expect(screen.getByText(archivedSquad.name)).toBeTruthy();
 
-  const squadGroup = within(picker).getByRole("group", { name: tSquads("actorSquads") });
+  const squadGroup = within(picker).getByRole("group", { name: t("actorSquads") });
   expect(within(squadGroup).getByRole("option", {
-    name: formatSquads("squadOptionLabel", { name: activeSquad.name }),
+    name: t("squadOptionLabel", { name: activeSquad.name }),
   })).toBeTruthy();
 
   fireEvent.change(picker, { target: { value: `squad:${activeSquad.id}` } });
@@ -357,13 +355,13 @@ test("IssueFilters supports squad:<id> filtering, activity text handles squad_ar
   fireEvent.change(picker, { target: { value: `squad:${activeSquad.id}` } });
   expect(onChange).toHaveBeenCalledWith({ assignee: `squad:${activeSquad.id}` });
   expect(within(picker).getByRole("option", {
-    name: formatSquads("squadArchivedName", { name: archivedSquad.name }),
+    name: t("squadArchivedName", { name: archivedSquad.name }),
   })).toBeTruthy();
 
-  expect(screen.getByText(formatSquads("issueHandoffSquadMove", { squad: "Platform", status: "审核中" }))).toBeTruthy();
+  expect(screen.getByText(t("issueHandoffSquadMove", { squad: "Platform", status: "审核中" }))).toBeTruthy();
   expect(assigneeActivityText({
     actor: "Alice", from: "小队 · Platform", to: "Dispatch Bot", reason: "squad_archived",
-  })).toBe(formatSquads("issueActivityAssigneeSquadArchived", {
+  })).toBe(t("issueActivityAssigneeSquadArchived", {
     actor: "Alice", from: "小队 · Platform", to: "Dispatch Bot",
   }));
 });
@@ -371,28 +369,28 @@ test("IssueFilters supports squad:<id> filtering, activity text handles squad_ar
 test("AppShell renders unified Workforce, Chats, and Settings navigation links", async () => {
   mountSquads(<AppShell>workspace body</AppShell>);
   expect((await screen.findByRole("link", { name: t("navWorkforce") })).getAttribute("href")).toBe("/acme-inc/agents");
-  expect(screen.getByRole("link", { name: tSquads("navChats") }).getAttribute("href")).toBe("/acme-inc/chats");
+  expect(screen.getByRole("link", { name: t("navChats") }).getAttribute("href")).toBe("/acme-inc/chats");
   expect(screen.getByRole("link", { name: t("settings") }).getAttribute("href")).toBe("/acme-inc/settings");
 });
 
 test("roster agents open the quick-chat drawer with that agent suggested, while people and standalone rosters get no button", async () => {
   const standalone = mountSquads(<SquadDetailPage id={activeSquad.id} />);
   await screen.findByRole("link", { name: secondActiveAgent.name });
-  expect(screen.queryByRole("button", { name: format(tChats("quickChatWithNamedAgent"), { name: secondActiveAgent.name }) })).toBeNull();
+  expect(screen.queryByRole("button", { name: t("quickChatWithNamedAgent", { name: secondActiveAgent.name }) })).toBeNull();
   standalone.unmount();
 
   mountSquads(<AppShell><SquadDetailPage id={activeSquad.id} /></AppShell>, path => {
     if (path === "/api/chats") return Response.json({ chats: [], next_cursor: null });
   });
-  const chat = await screen.findByRole("button", { name: format(tChats("quickChatWithNamedAgent"), { name: secondActiveAgent.name }) });
-  expect(chat.textContent).toBe(tChats("quickChatRosterShort"));
-  expect(screen.getByRole("button", { name: format(tChats("quickChatWithNamedAgent"), { name: activeAgent.name }) })).toBeTruthy();
-  expect(screen.queryByRole("button", { name: format(tChats("quickChatWithNamedAgent"), { name: "Bob" }) })).toBeNull();
+  const chat = await screen.findByRole("button", { name: t("quickChatWithNamedAgent", { name: secondActiveAgent.name }) });
+  expect(chat.textContent).toBe(t("quickChatRosterShort"));
+  expect(screen.getByRole("button", { name: t("quickChatWithNamedAgent", { name: activeAgent.name }) })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: t("quickChatWithNamedAgent", { name: "Bob" }) })).toBeNull();
 
   fireEvent.click(chat);
-  const drawer = screen.getByRole("region", { name: tChats("quickChatTitle") });
+  const drawer = screen.getByRole("region", { name: t("quickChatTitle") });
   const starts = await within(drawer).findAllByRole("button", { name: /^与 .+ 开始对话$/u });
-  expect(starts[0]?.getAttribute("aria-label")).toBe(format(tChats("chatLaunchpadStartWith"), { name: secondActiveAgent.name }));
-  expect(within(starts[0]!.closest("li")!).getByText(tChats("quickChatSuggested"))).toBeTruthy();
+  expect(starts[0]?.getAttribute("aria-label")).toBe(t("chatLaunchpadStartWith", { name: secondActiveAgent.name }));
+  expect(within(starts[0]!.closest("li")!).getByText(t("quickChatSuggested"))).toBeTruthy();
   expect(starts).toHaveLength(2);
 });

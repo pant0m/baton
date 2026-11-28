@@ -1,15 +1,15 @@
 "use client";
 
 import { paths, useChat, useInfiniteChats, type Chat } from "@baton/core";
-import { Avatar, Badge, Button, Callout, CloseIcon, Input, PlusIcon, Select, SpeechIcon, StatusDot } from "@baton/ui";
+import { Avatar, Badge, Button, Callout, CloseIcon, IconButton, Input, PlusIcon, Select, SpeechIcon, StatusDot } from "@baton/ui";
 import { useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { agentName } from "../agents/actor-options";
-import { tChats } from "../i18n/zh-chats";
-import { useWorkspace } from "../layout/workspace-guard";
+import { t } from "../i18n";
+import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
 import { NavigationLink } from "../platform/navigation";
 import { RuntimeCLIBadge } from "../runtimes/runtime-display";
-import { LoadFeedback } from "../settings/settings-controls";
+import { LoadFeedback } from "../shared/load-feedback";
 import { ChatAgentStartCards, orderStartableAgents } from "./chat-agent-start";
 import { ChatConversationAlerts, ChatConversationPane, useChatConversation } from "./chat-conversation";
 import { useChatExecutorData } from "./new-chat-dialog";
@@ -68,14 +68,14 @@ export function QuickChatDrawer({ quickChat }: { quickChat: QuickChatValue }) {
           <span aria-hidden="true" className="flex size-6 shrink-0 items-center justify-center rounded-control bg-info-surface text-info-ink">
             <SpeechIcon />
           </span>
-          <h2 id={titleId} className="min-w-0 flex-1 truncate pl-0.5 text-[14px] font-semibold tracking-tight">
-            {tChats("quickChatTitle")}
+          <h2 id={titleId} className="min-w-0 flex-1 truncate pl-0.5 text-body font-semibold tracking-tight">
+            {t("quickChatTitle")}
           </h2>
           {chatId && (
             <>
               <Button variant="ghost" size="sm" onClick={() => selectChat(undefined)}>
                 <PlusIcon />
-                {tChats("quickChatNew")}
+                {t("quickChatNew")}
               </Button>
               <NavigationLink
                 variant="title"
@@ -83,23 +83,23 @@ export function QuickChatDrawer({ quickChat }: { quickChat: QuickChatValue }) {
                 href={paths.chat(workspace.slug, chatId)}
                 onClick={closeDrawer}
               >
-                {tChats("quickChatOpenFull")}
+                {t("quickChatOpenFull")}
               </NavigationLink>
             </>
           )}
-          <Button variant="ghost" size="sm" className="size-7 px-0!" aria-label={tChats("quickChatClose")}
-            title={tChats("quickChatClose")} onClick={closeDrawer}>
+          <IconButton size="sm" aria-label={t("quickChatClose")}
+            title={t("quickChatClose")} onClick={closeDrawer}>
             <CloseIcon />
-          </Button>
+          </IconButton>
         </div>
         {switchable.length > 0 && (
           <Select
-            aria-label={tChats("quickChatSwitchLabel")}
+            aria-label={t("quickChatSwitchLabel")}
             className="h-8 text-caption"
             value={chatId ?? ""}
             onChange={event => selectChat(event.target.value || undefined)}
           >
-            <option value="">{chatId ? tChats("quickChatNew") : tChats("quickChatSwitchPlaceholder")}</option>
+            <option value="">{chatId ? t("quickChatNew") : t("quickChatSwitchPlaceholder")}</option>
             {switchable.map(chat => (
               <option key={chat.id} value={chat.id}>{chat.title.trim() || agentName(chat.agentId, agents)}</option>
             ))}
@@ -127,18 +127,18 @@ function QuickChatPicker({ preselectedAgentId, onCreated }: {
   return (
     <div className="grid min-h-0 flex-1 content-start gap-3 overflow-y-auto px-3 py-4">
       <div className="grid gap-0.5">
-        <p className="font-medium text-ink">{tChats("quickChatPickerHeading")}</p>
-        <p className="text-caption text-muted">{tChats("quickChatPickerIntro")}</p>
+        <p className="font-medium text-ink">{t("quickChatPickerHeading")}</p>
+        <p className="text-caption text-muted">{t("quickChatPickerIntro")}</p>
       </div>
       <LoadFeedback queries={[agentsQuery]} />
       {agentsQuery.isSuccess && startable.length === 0 && (
-        <p className="text-caption text-muted">{tChats("chatCreateNoActiveAgents")}</p>
+        <p className="text-caption text-muted">{t("chatCreateNoActiveAgents")}</p>
       )}
       {startable.length > 0 && (
         <>
           <Input
-            aria-label={tChats("chatCreateTitleLabel")}
-            placeholder={tChats("chatCreateTitlePlaceholder")}
+            aria-label={t("chatCreateTitleLabel")}
+            placeholder={t("chatCreateTitlePlaceholder")}
             value={title}
             className="h-8 text-caption"
             onChange={event => setTitle(event.target.value)}
@@ -169,8 +169,8 @@ function QuickChatConversation({ chatId, onStartNew }: { chatId: string; onStart
         {notFound ? (
           <Callout tone="warning" role="alert">
             <div className="grid justify-items-start gap-2">
-              <span>{tChats("chatNotFound")}</span>
-              <Button variant="secondary" size="sm" onClick={onStartNew}>{tChats("quickChatNew")}</Button>
+              <span>{t("chatNotFound")}</span>
+              <Button variant="secondary" size="sm" onClick={onStartNew}>{t("quickChatNew")}</Button>
             </div>
           </Callout>
         ) : (
@@ -188,8 +188,8 @@ function QuickChatConversation({ chatId, onStartNew }: { chatId: string; onStart
           <Avatar name={agentLabel} kind="agent" size="sm" badge={dotTone ? <StatusDot tone={dotTone} /> : undefined} />
           <div className="grid min-w-0 flex-1 gap-0.5">
             <div className="flex min-w-0 items-center gap-1.5">
-              <h3 className="min-w-0 truncate text-[13px] font-medium text-ink">{chat.title.trim() || agentLabel}</h3>
-              {chat.archivedAt && <Badge tone="neutral">{tChats("chatArchivedBadge")}</Badge>}
+              <h3 className="min-w-0 truncate text-control font-medium text-ink">{chat.title.trim() || agentLabel}</h3>
+              {chat.archivedAt && <Badge tone="neutral">{t("chatArchivedBadge")}</Badge>}
             </div>
             <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-caption text-muted">
               <span className="truncate">{agentLabel}</span>

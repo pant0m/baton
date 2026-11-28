@@ -7,12 +7,12 @@ import {
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { canManageAgents } from "../agents/agent-display";
-import { t } from "../i18n";
-import { useWorkspace } from "../layout/workspace-guard";
+import { t, type MessageKey } from "../i18n";
+import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
 import { NavigationLink } from "../platform/navigation";
 import { RuntimeTimestamp } from "../runtimes/runtime-display";
-import { LoadFeedback } from "../settings/settings-controls";
+import { LoadFeedback } from "../shared/load-feedback";
 import { SkillForm } from "./skill-form";
 import { SkillImportDialog } from "./skill-import-dialog";
 
@@ -22,7 +22,7 @@ const sources = {
   github: "skillSourceGitHub",
   runtime: "skillSourceRuntime",
   unknown: "skillSourceUnknown",
-} as const satisfies Record<string, Parameters<typeof t>[0]>;
+} as const satisfies Record<string, MessageKey>;
 
 type SourceKind = keyof typeof sources;
 
@@ -100,10 +100,10 @@ export function SkillsPage() {
           {visible.map(skill => (
             <li key={skill.id} className="flex flex-wrap items-start justify-between gap-x-6 gap-y-1.5 px-4 py-3 transition-colors hover:bg-surface-subtle/50">
               <div className="min-w-0">
-                <NavigationLink variant="title" className="text-[14px] wrap-anywhere" href={paths.skill(workspace.slug, skill.id)}>
+                <NavigationLink variant="title" className="text-body wrap-anywhere" href={paths.skill(workspace.slug, skill.id)}>
                   {skill.name}
                 </NavigationLink>
-                {skill.description && <p className="mt-0.5 max-w-prose text-[13px] whitespace-pre-wrap text-muted wrap-anywhere">
+                {skill.description && <p className="mt-0.5 max-w-prose text-control whitespace-pre-wrap text-muted wrap-anywhere">
                   {skill.description}
                 </p>}
               </div>

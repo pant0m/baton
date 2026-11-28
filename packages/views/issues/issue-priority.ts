@@ -1,5 +1,5 @@
 import type { Issue } from "@baton/core";
-import { t } from "../i18n";
+import { t, type MessageKey } from "../i18n";
 
 const labels = {
   none: "issuePriorityNone",
@@ -7,7 +7,7 @@ const labels = {
   high: "issuePriorityHigh",
   medium: "issuePriorityMedium",
   low: "issuePriorityLow",
-} as const satisfies Record<Exclude<Issue["priority"], "unknown">, Parameters<typeof t>[0]>;
+} as const satisfies Record<Exclude<Issue["priority"], "unknown">, MessageKey>;
 
 export const priorities = Object.keys(labels) as (keyof typeof labels)[];
 

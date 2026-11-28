@@ -1,8 +1,8 @@
 import { agentWorkloadQueryOptions, type AgentWorkload } from "@baton/core";
 import { Badge } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
-import { format, t } from "../i18n";
-import { useWorkspace } from "../layout/workspace-guard";
+import { t } from "../i18n";
+import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
 
 export function useAgentWorkload(enabled = true) {
@@ -16,8 +16,8 @@ function workloadLabels(workload?: AgentWorkload) {
   if (!workload) return [];
   return [
     ...(!workload.online ? [{ tone: "warning", label: t("workloadOffline") } as const] : []),
-    ...(workload.queued > 0 ? [{ tone: "neutral", label: format(t("workloadQueued"), { count: workload.queued }) } as const] : []),
-    ...(workload.running > 0 ? [{ tone: "info", label: format(t("workloadRunning"), { count: workload.running }) } as const] : []),
+    ...(workload.queued > 0 ? [{ tone: "neutral", label: t("workloadQueued", { count: workload.queued }) } as const] : []),
+    ...(workload.running > 0 ? [{ tone: "info", label: t("workloadRunning", { count: workload.running }) } as const] : []),
   ];
 }
 

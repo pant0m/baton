@@ -1,7 +1,6 @@
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { paths } from "../packages/core/paths";
-import { format, t } from "../packages/views/i18n";
-import { tChats } from "../packages/views/i18n/zh-chats";
+import { t, type MessageKey } from "../packages/views/i18n";
 import { controlStack } from "./support/control";
 import { releasePi, withDaemon, type TestDaemon } from "./support/daemon";
 import { joinAsMember } from "./support/member";
@@ -18,7 +17,7 @@ type UsageBudget = {
   current: { scope: string; total_tokens: number; cost_usd: number | null };
 };
 type ProviderList = { providers: { provider: string; status: string; auth_type?: string; reason?: string; model_count: number }[] };
-type Key = Parameters<typeof t>[0];
+type Key = MessageKey;
 const button = (root: Page | Locator, name: string) => root.getByRole("button", { name, exact: true });
 const label = (root: Page | Locator, name: string) => root.getByLabel(name, { exact: true });
 
@@ -62,8 +61,8 @@ async function expectStats(page: Page, expected: { runs: string; tokens: string;
 
 async function expectSingleRunBreakdown(page: Page, agentName: string) {
   await expect(stat(page, "usageTotalRuns").nth(1))
-    .toHaveText(format(t("usageRunBreakdown"), { completed: "1", failed: "0", cancelled: "0" }));
-  await expect(stat(page, "usageTotalTokens").nth(1)).toHaveText(format(t("usageTokenBreakdown"), { input: "125", output: "25" }));
+    .toHaveText(t("usageRunBreakdown", { completed: "1", failed: "0", cancelled: "0" }));
+  await expect(stat(page, "usageTotalTokens").nth(1)).toHaveText(t("usageTokenBreakdown", { input: "125", output: "25" }));
   await expect(stat(page, "usageActiveAgents").first()).toHaveText("1");
   const model = page.getByRole("region", { name: t("usageByModel"), exact: true })
     .getByRole("row").filter({ hasText: "fake-pi-1.6.1" });
@@ -95,19 +94,19 @@ test("usage analytics separate task runs from the caller's private chats", async
       .map(run => run.status), { timeout: 15_000 }).toEqual(["completed"]);
 
     await page.goto(`/${owner.slug}/chats`);
-    await button(page, tChats("chatNew")).click();
-    const form = page.getByRole("dialog", { name: tChats("chatCreateTitle"), exact: true });
+    await button(page, t("chatNew")).click();
+    const form = page.getByRole("dialog", { name: t("chatCreateTitle"), exact: true });
     await form.getByRole("radio", { name: new RegExp(agent.name, "u") }).check();
-    await label(form, tChats("chatCreateTitleLabel")).fill("Private usage check");
-    await button(form, tChats("chatCreateSubmit")).click();
+    await label(form, t("chatCreateTitleLabel")).fill("Private usage check");
+    await button(form, t("chatCreateSubmit")).click();
     await expect(page.getByRole("heading", { name: "Private usage check", exact: true })).toBeVisible();
     const chat = `/api/chats/${new URL(page.url()).pathname.split("/").at(-1)!}`;
-    await label(page, tChats("chatComposerLabel")).fill("Start the private conversation");
-    await button(page, tChats("chatSend")).click();
+    await label(page, t("chatComposerLabel")).fill("Start the private conversation");
+    await button(page, t("chatSend")).click();
     await expect(page.getByText(/^Streaming the first reply\./u)).toBeVisible();
     const { active_run: run } = await get<{ active_run: Run | null }>(page, owner.id, chat);
     await releasePi(daemon, run!.id, "finish");
-    await expect(button(page, tChats("chatStop"))).toBeHidden();
+    await expect(button(page, t("chatStop"))).toBeHidden();
     await expect.poll(async () => (await get<{ active_run: Run | null }>(page, owner.id, chat)).active_run).toBeNull();
   });
 
@@ -122,7 +121,7 @@ test("usage analytics separate task runs from the caller's private chats", async
     const taskOnly = { runs: "1", tokens: "214", cost: "$0.0012" };
     await expectStats(page, taskOnly);
     await expectSingleRunBreakdown(page, agent.name);
-    await expect(page.getByRole("group", { name: format(t("usageDailyChart"), { metric: t("usageDailyTokens") }), exact: true })).toBeVisible();
+    await expect(page.getByRole("group", { name: t("usageDailyChart", { metric: t("usageDailyTokens") }), exact: true })).toBeVisible();
 
     await pick(page, "usageRange", "usageRange7d", "range=7d");
     await expectStats(page, taskOnly);
@@ -165,14 +164,14 @@ test("usage analytics separate task runs from the caller's private chats", async
     const tokens = card.getByRole("progressbar", { name: t("usageQuotaTokens"), exact: true });
     await expect(tokens).toHaveAttribute("data-level", "near");
     await expect(tokens).toHaveAttribute("aria-valuenow", "86");
-    await expect(tokens).toHaveAttribute("aria-valuetext", `${format(t("usageQuotaUsed"), { used: "214", limit: "250" })} · 86%`);
-    await expect(card.getByText(format(t("usageQuotaRemaining"), { remaining: "36" }), { exact: true })).toBeVisible();
+    await expect(tokens).toHaveAttribute("aria-valuetext", `${t("usageQuotaUsed", { used: "214", limit: "250" })} · 86%`);
+    await expect(card.getByText(t("usageQuotaRemaining", { remaining: "36" }), { exact: true })).toBeVisible();
     const cost = card.getByRole("progressbar", { name: t("usageQuotaCost"), exact: true });
     await expect(cost).toHaveAttribute("data-level", "over");
     await expect(cost).toHaveAttribute("aria-valuenow", "100");
     await expect(cost).toHaveAttribute("aria-valuetext",
-      `${format(t("usageQuotaUsed"), { used: "$0.0012", limit: "$0.001" })} · 120%`);
-    await expect(card.getByText(format(t("usageQuotaOver"), { over: "$0.0002" }), { exact: true })).toBeVisible();
+      `${t("usageQuotaUsed", { used: "$0.0012", limit: "$0.001" })} · 120%`);
+    await expect(card.getByText(t("usageQuotaOver", { over: "$0.0002" }), { exact: true })).toBeVisible();
     const budget = await get<UsageBudget>(page, owner.id, "/api/usage/budget");
     expect(budget).toMatchObject({
       configured: true, period: "7d", token_limit: 250, cost_usd_limit: 0.001,
@@ -249,7 +248,7 @@ test("live provider readiness comes from the runtime without uploading credentia
       const fake = row(root, "baton-e2e");
       await expect(fake.getByText(t("runtimeProviderReady"), { exact: true })).toBeVisible();
       await expect(fake.getByText(t("runtimeProviderAuthApiKey"), { exact: true })).toBeVisible();
-      await expect(fake.getByText(format(t("runtimeProviderModelCount"), { count: 1 }), { exact: true })).toBeVisible();
+      await expect(fake.getByText(t("runtimeProviderModelCount", { count: 1 }), { exact: true })).toBeVisible();
       const subscription = row(root, "e2e-subscription");
       await expect(subscription.getByText(t("runtimeProviderReady"), { exact: true })).toBeVisible();
       await expect(subscription.getByText(t("runtimeProviderAuthOauth"), { exact: true })).toBeVisible();
@@ -318,10 +317,10 @@ test("an offline runtime is deleted after confirming and its agents are unbound"
   await expect(page.getByText(retiredName, { exact: true })).toBeVisible();
 
   await page.goto(`/${owner.slug}/runtimes`);
-  const deleteNamed = (name: string) => button(page, format(t("runtimeDeleteNamed"), { name }));
+  const deleteNamed = (name: string) => button(page, t("runtimeDeleteNamed", { name }));
   const online = page.getByRole("row").filter({ hasText: daemon.machineName });
   await expect(online.getByText(t("runtimeOnline"), { exact: true })).toBeVisible();
-  await expect(page.getByText(format(t("runtimeOfflineHidden"), { count: 1 }), { exact: true })).toBeVisible();
+  await expect(page.getByText(t("runtimeOfflineHidden", { count: 1 }), { exact: true })).toBeVisible();
   await expect(page.getByRole("row").filter({ hasText: retiredName })).toHaveCount(0);
   await expect(deleteNamed(daemon.machineName)).toHaveCount(0);
 
@@ -333,7 +332,7 @@ test("an offline runtime is deleted after confirming and its agents are unbound"
 
   await deleteNamed(retiredName).click();
   const confirm = page.getByRole("dialog", { name: t("runtimeConfirmDelete"), exact: true });
-  await expect(confirm.getByText(format(t("runtimeDeleteWarning"), { name: retiredName }), { exact: true })).toBeVisible();
+  await expect(confirm.getByText(t("runtimeDeleteWarning", { name: retiredName }), { exact: true })).toBeVisible();
   const affected = confirm.getByRole("list", { name: t("runtimeDeleteAffectedAgents"), exact: true }).getByRole("listitem");
   await expect(affected).toHaveCount(1);
   await expect(affected.getByText(agent!.name, { exact: true })).toBeVisible();

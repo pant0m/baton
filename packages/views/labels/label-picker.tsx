@@ -17,7 +17,7 @@ export function LabelPicker({ label, labels, selected, disabled, onToggle }: {
         return (
           <button key={item.id} type="button" aria-pressed={pressed} disabled={disabled} title={item.name}
             onClick={() => onToggle(item.id)} style={pressed ? labelTint(item.color) : undefined}
-            className={`inline-flex h-6 max-w-44 min-w-0 cursor-pointer items-center gap-1.5 rounded-full border px-2 text-[12px] leading-4 font-medium transition-colors
+            className={`inline-flex h-6 max-w-44 min-w-0 cursor-pointer items-center gap-1.5 rounded-full border px-2 text-caption leading-4 font-medium transition-colors
               focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-action disabled:cursor-not-allowed disabled:opacity-60 ${
               pressed ? "text-ink" : "border-divider bg-surface text-muted hover:border-border-strong hover:text-ink"}`}>
             <LabelDot color={item.color} />

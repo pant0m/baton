@@ -4,15 +4,14 @@ import {
 } from "@baton/core";
 import { Button, Field, Input, Menu, Select } from "@baton/ui";
 import { useWorkspaceSquads } from "../agents/actor-options";
-import { format, t } from "../i18n";
-import { formatSquads, tSquads } from "../i18n/zh-squads";
+import { t } from "../i18n";
 import { useWorkspaceLabels } from "../labels/use-labels";
 import { issuePriorityLabel, priorities } from "./issue-priority";
 
 // Compact 28px controls keep the whole filter strip on one calm line at desktop widths.
 const selectBox = "min-w-[6.75rem] max-w-[11rem] flex-1 sm:flex-none";
-const compactSelect = "h-7! py-0! text-[13px]";
-const stripTrigger = "min-h-7! border px-2.5! text-[13px] text-ink! shadow-xs hover:border-border-strong hover:bg-surface-subtle!";
+const compactSelect = "h-7! py-0! text-control";
+const stripTrigger = "min-h-7! border px-2.5! text-control text-ink! shadow-xs hover:border-border-strong hover:bg-surface-subtle!";
 
 export function IssueFilters({
   filters, projectId, projects, members, agents, squads: squadsProp, labels: labelsProp, statusKeys, statusName, onChange,
@@ -58,20 +57,20 @@ export function IssueFilters({
         }}>
         <option value="">{t("issueAnyAssignee")}</option>
         <option value="none">{t("issueUnassigned")}</option>
-        {missingSquadFilter && <option value={filters.assignee} disabled>{tSquads("squadUnavailable")}</option>}
+        {missingSquadFilter && <option value={filters.assignee} disabled>{t("squadUnavailable")}</option>}
         {members.length > 0 && <optgroup label={t("actorMembers")}>
           {members.map(member => <option key={member.userId} value={encodeActorKey("member", member.userId)}>{member.name}</option>)}
         </optgroup>}
         {!!agents?.length && <optgroup label={t("agents")}>
           {agents.map(agent => <option key={agent.id} value={encodeActorKey("agent", agent.id)}>
-            {agent.archivedAt === null ? agent.name : format(t("agentArchivedName"), { name: agent.name })}
+            {agent.archivedAt === null ? agent.name : t("agentArchivedName", { name: agent.name })}
           </option>)}
         </optgroup>}
-        {!!squads?.length && <optgroup label={tSquads("actorSquads")}>
+        {!!squads?.length && <optgroup label={t("actorSquads")}>
           {squads.map(squad => <option key={squad.id} value={encodeActorKey("squad", squad.id)}>
             {squad.archivedAt === null
-              ? formatSquads("squadOptionLabel", { name: squad.name })
-              : formatSquads("squadArchivedName", { name: squad.name })}
+              ? t("squadOptionLabel", { name: squad.name })
+              : t("squadArchivedName", { name: squad.name })}
           </option>)}
         </optgroup>}
       </Select>}</Field></div>

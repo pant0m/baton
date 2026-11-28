@@ -1,9 +1,9 @@
 import { ApiError, useDeleteAttachmentMutation, type Attachment, type UploadProgress } from "@baton/core";
 import { Button } from "@baton/ui";
 import { useEffect, useRef, useState } from "react";
-import { errorMessage } from "../error-message";
-import { format, t } from "../i18n";
-import { useWorkspace } from "../layout/workspace-guard";
+import { errorMessage } from "../shared/error-message";
+import { t } from "../i18n";
+import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
 import { attachmentPath, isAttachmentImage } from "./attachment-list";
 
@@ -98,7 +98,7 @@ export function DraftUploads({ issueId, files, onChange, insert, removeLink, onR
             {row.error && !row.attachment && row.file && <Button variant="ghost" disabled={disabled}
               onClick={() => { if (row.file) void start(row.key, row.file); }}>{t("retry")}</Button>}
             <Button variant="ghost" disabled={disabled} onClick={() => remove(row)}
-              aria-label={format(t(row.busy ? "issueCancelNamedUpload" : "issueRemoveNamedAttachment"), { name: row.name })}>
+              aria-label={t(row.busy ? "issueCancelNamedUpload" : "issueRemoveNamedAttachment", { name: row.name })}>
               {t(row.busy && !row.attachment ? "issueCancelUpload" : "issueRemoveAttachment")}
             </Button>
           </div>

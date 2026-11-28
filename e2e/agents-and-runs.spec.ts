@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { format, t, tCollab } from "../packages/views/i18n";
+import { t, type MessageKey } from "../packages/views/i18n";
 import { releasePi, withDaemon, type TestDaemon } from "./support/daemon";
 import { signalGroup } from "./support/env";
 import { expectDialogReachableAcrossViewports } from "./support/layout";
@@ -11,7 +11,7 @@ import { observeRealtime } from "./support/realtime";
 import { column, createIssue, issueLink, workspace } from "./support/work";
 
 type Run = { id: string; status: string; attempt: number; retry_of_run_id: string | null; failure_kind: string | null };
-type ButtonKey = Parameters<typeof t>[0];
+type ButtonKey = MessageKey;
 const button = (root: Page | Locator, key: ButtonKey) => root.getByRole("button", { name: t(key), exact: true });
 const dialog = (page: Page, key: ButtonKey) => page.getByRole("dialog", { name: t(key), exact: true });
 const field = (root: Page | Locator, key: ButtonKey) => root.getByLabel(t(key), { exact: true });
@@ -99,7 +99,7 @@ async function importSkill(page: Page, slug: string, projectDir: string, agentUr
   await field(page, "agentBindSkill").selectOption({ label: skillName });
   await button(page, "agentBindSkill").click();
   await expect(page.getByRole("switch", {
-    name: format(t("bindingToggleNamed"), { name: skillName }), exact: true,
+    name: t("bindingToggleNamed", { name: skillName }), exact: true,
   })).toBeChecked();
 }
 
@@ -117,7 +117,7 @@ async function configureMcp(page: Page, slug: string, workspaceId: string, agent
   await field(create, "mcpHeaderValue").fill(secret);
   await button(create, "save").click();
   await expect(create).toBeHidden();
-  const editName = format(t("mcpEditNamed"), { name: mcpName });
+  const editName = t("mcpEditNamed", { name: mcpName });
   await page.getByRole("button", { name: editName, exact: true }).click();
   const edit = dialog(page, "mcpEdit");
   await expect(field(edit, "mcpUrl")).toHaveValue("");
@@ -137,7 +137,7 @@ async function configureMcp(page: Page, slug: string, workspaceId: string, agent
   await field(page, "agentAssignMCP").selectOption({ label: mcpName });
   await button(page, "agentAssignMCP").click();
   await expect(page.getByRole("switch", {
-    name: format(t("bindingToggleNamed"), { name: mcpName }), exact: true,
+    name: t("bindingToggleNamed", { name: mcpName }), exact: true,
   })).toBeChecked();
 }
 
@@ -216,7 +216,7 @@ test("agents collaborate and run on a real daemon", async ({ page, context }) =>
 
       await releasePi(daemon, run.id, "stream");
       const tool = logs.getByRole("button", { name: /baton_cli/u });
-      const reply = logs.getByRole("button", { name: tCollab("runStepReply") });
+      const reply = logs.getByRole("button", { name: t("runStepReply") });
       await expect(tool).toContainText(t("runToolRunning"));
       await expect(tool).toHaveAttribute("aria-current", "step");
       await reply.click();
@@ -263,8 +263,8 @@ test("agents collaborate and run on a real daemon", async ({ page, context }) =>
       await page.getByRole("region", { name: t("issueActivityHeading"), exact: true })
         .getByRole("link", { name: t("runViewLogs"), exact: true }).click();
       // The log selects the latest step (the tool call); the streamed reply is the step before it.
-      await page.getByRole("list", { name: tCollab("runSteps"), exact: true })
-        .getByRole("button", { name: new RegExp(`^${tCollab("runStepReply")}`, "u") }).click();
+      await page.getByRole("list", { name: t("runSteps"), exact: true })
+        .getByRole("button", { name: new RegExp(`^${t("runStepReply")}`, "u") }).click();
       await expect(page.getByText(/^Waiting for cancellation/u)).toBeVisible();
       await button(page, "runStop").click();
       await expect(page.getByText(t("runCancelled"), { exact: true })).toBeVisible();
@@ -284,11 +284,11 @@ test("agents collaborate and run on a real daemon", async ({ page, context }) =>
       expect(await waitForRun(page, owner.id, issue.id, 2, "failed")).toMatchObject({ failure_kind: "transient" });
       const activity = page.getByRole("region", { name: t("issueActivityHeading"), exact: true });
       for (const attempt of [1, 2]) {
-        const row = activity.getByRole("listitem").filter({ hasText: format(t("runAttempt"), { number: attempt }) });
+        const row = activity.getByRole("listitem").filter({ hasText: t("runAttempt", { number: attempt }) });
         await expect(row.getByText(t("runFailed"), { exact: true })).toBeVisible();
       }
       await expect(status(page)).toHaveValue("todo");
-      await expect(page.getByText(format(t("runFailedRollback"), { to: t("statusTodo") }), { exact: true })).toBeVisible();
+      await expect(page.getByText(t("runFailedRollback", { to: t("statusTodo") }), { exact: true })).toBeVisible();
       expect(await issueRuns(page, owner.id, issue.id)).toHaveLength(2);
     });
 
@@ -308,7 +308,7 @@ test("agents collaborate and run on a real daemon", async ({ page, context }) =>
       await expectPiTerminated(daemon, run);
 
       await page.goto(`/${owner.slug}/issues/${queued.identifier}`);
-      const archivedName = format(t("agentArchivedName"), { name: agentName });
+      const archivedName = t("agentArchivedName", { name: agentName });
       await expect(field(page, "issueAssignee").locator("option:checked")).toHaveText(archivedName);
       await expect(page.getByRole("region", { name: t("issueActivityHeading"), exact: true })
         .getByText(archivedName, { exact: true })).toBeVisible();

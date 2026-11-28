@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { format, t } from "../packages/views/i18n";
+import { t } from "../packages/views/i18n";
 import { account, signUp } from "./support/browser";
 import { joinAsMember } from "./support/member";
 import { createIssue, description, editDescription, issueLink, workspace } from "./support/work";
@@ -27,7 +27,7 @@ async function openIssue(page: Page) {
 async function upload(root: Page | Locator, file: typeof text) {
   await root.getByLabel(t("issueAttachFiles"), { exact: true }).setInputFiles(file);
   await expect(root.getByRole("button", {
-    name: format(t("issueRemoveNamedAttachment"), { name: file.name }),
+    name: t("issueRemoveNamedAttachment", { name: file.name }),
   })).toBeVisible();
 }
 

@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { format, t, tCollab } from "../packages/views/i18n";
+import { t } from "../packages/views/i18n";
 import { withDaemon } from "./support/daemon";
 import { webUrl } from "./support/ports";
 import { createIssue, workspace, write } from "./support/work";
@@ -77,25 +77,25 @@ test("the run page shows the context the daemon received without any secret valu
     await test.step("The run page lists what was received and redacts every value", async () => {
       await page.goto(`/${owner.slug}/runs/${run.id}`);
       await expect(page.getByText(t("runCompleted"), { exact: true }).first()).toBeVisible();
-      const receipt = page.getByRole("region", { name: tCollab("runContext"), exact: true });
+      const receipt = page.getByRole("region", { name: t("runContext"), exact: true });
       await expect(receipt).toBeVisible();
-      await expect(receipt.getByText(tCollab("runContextAcked"), { exact: true })).toBeVisible();
-      await expect(receipt.getByText(tCollab("runContextStrategyScratch"), { exact: true })).toBeVisible();
+      await expect(receipt.getByText(t("runContextAcked"), { exact: true })).toBeVisible();
+      await expect(receipt.getByText(t("runContextStrategyScratch"), { exact: true })).toBeVisible();
       await expect(receipt.getByText("baton-e2e/fake-pi-1.6.1", { exact: true })).toBeVisible();
       await expect(receipt.getByText(t("agentThinkingHigh"), { exact: true })).toBeVisible();
-      await expect(receipt.getByRole("list", { name: tCollab("runContextEnvKeys"), exact: true }))
+      await expect(receipt.getByRole("list", { name: t("runContextEnvKeys"), exact: true }))
         .toHaveText("AGENT_ENV_KEY");
 
-      const skills = receipt.getByRole("region", { name: tCollab("runContextSkills"), exact: true });
+      const skills = receipt.getByRole("region", { name: t("runContextSkills"), exact: true });
       await expect(skills.getByText(skillName, { exact: true })).toBeVisible();
-      await expect(skills.getByText(format(tCollab("runContextSkillFiles"), { count: 1 }), { exact: true })).toBeVisible();
+      await expect(skills.getByText(t("runContextSkillFiles", { count: 1 }), { exact: true })).toBeVisible();
 
-      const mcp = receipt.getByRole("region", { name: tCollab("runContextMcp"), exact: true });
+      const mcp = receipt.getByRole("region", { name: t("runContextMcp"), exact: true });
       await expect(mcp.getByText("receipt_http", { exact: true })).toBeVisible();
-      await expect(mcp.getByRole("list", { name: `receipt_http ${tCollab("runContextMcpHeaderKeys")}`, exact: true }))
+      await expect(mcp.getByRole("list", { name: `receipt_http ${t("runContextMcpHeaderKeys")}`, exact: true }))
         .toHaveText("Authorization");
       await expect(mcp.getByText("receipt_stdio", { exact: true })).toBeVisible();
-      await expect(mcp.getByRole("list", { name: `receipt_stdio ${tCollab("runContextMcpEnvKeys")}`, exact: true }))
+      await expect(mcp.getByRole("list", { name: `receipt_stdio ${t("runContextMcpEnvKeys")}`, exact: true }))
         .toHaveText("MCP_SECRET_KEY");
 
       const text = await page.locator("body").textContent() ?? "";

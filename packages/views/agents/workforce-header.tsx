@@ -5,8 +5,7 @@ import { BotIcon, NavTabs, TeamIcon } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { t } from "../i18n";
-import { tSquads } from "../i18n/zh-squads";
-import { useWorkspace } from "../layout/workspace-guard";
+import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
 import { useNavigation } from "../platform/navigation";
 
@@ -46,7 +45,7 @@ export function WorkforceHeader({ activeTab, actions }: {
           },
           {
             key: "squads",
-            label: tSquads("navSquads"),
+            label: t("navSquads"),
             href: paths.squads(workspace.slug),
             active: activeTab === "squads",
             count: activeSquadsCount,

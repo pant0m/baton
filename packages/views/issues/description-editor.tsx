@@ -2,10 +2,10 @@ import type { IssueDetail, Member } from "@baton/core";
 import { Button } from "@baton/ui";
 import { useId, useState } from "react";
 import { t } from "../i18n";
-import { useWorkspace } from "../layout/workspace-guard";
+import { useWorkspace } from "../platform/workspace-guard";
 import { CommentEditor } from "./comment-editor";
 import { useRevisionSave } from "./conflict-dialog";
-import { Markdown } from "./markdown";
+import { Markdown } from "../shared/markdown";
 
 export function DescriptionEditor({ issue, members, membersReady, membersTruncated, apiBase, save, refetch }: {
   issue: IssueDetail;

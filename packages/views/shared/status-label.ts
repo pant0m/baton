@@ -1,7 +1,7 @@
 import type { Status } from "@baton/core";
-import { t } from "./i18n";
+import { t, type MessageKey } from "../i18n";
 
-const builtinNames = new Map<string, Parameters<typeof t>[0]>([
+const builtinNames = new Map<string, MessageKey>([
   ["backlog", "statusBacklog"], ["todo", "statusTodo"], ["in_progress", "statusInProgress"],
   ["in_review", "statusInReview"], ["blocked", "statusBlocked"], ["done", "statusDone"], ["cancelled", "statusCancelled"],
 ]);

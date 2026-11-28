@@ -1,9 +1,9 @@
 import { applyRealtimeEvents, createApiClient, type Me, type UploadRequest } from "@baton/core";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
-import { format, t, tCollab } from "../i18n";
-import { AuthGuard } from "../layout/auth-guard";
-import { WorkspaceGuard } from "../layout/workspace-guard";
+import { t } from "../i18n";
+import { AuthGuard } from "../platform/auth-guard";
+import { WorkspaceGuard } from "../platform/workspace-guard";
 import { activeAgent, archivedAgent, click, fill, me, setup, workspace } from "../test-support";
 import { failure, issue, project } from "./issue-test-support";
 import { IssuePage } from "./issue-page";
@@ -202,7 +202,7 @@ test.each([
   fireEvent.click(await getButton(t("issueEditDescription")));
   const region = screen.getByRole("region", { name: t("issueDescription") });
   fireEvent.change(within(region).getByRole("textbox", { name: t("issueDescription") }), { target: { value: "My text" } });
-  if (remove) fireEvent.click(within(region).getByRole("button", { name: format(t("issueRemoveNamedAttachment"), { name: file.filename }) }));
+  if (remove) fireEvent.click(within(region).getByRole("button", { name: t("issueRemoveNamedAttachment", { name: file.filename }) }));
   let description = "My text";
   if (add) {
     fireEvent.change(within(region).getByLabelText(t("issueAttachFiles")), { target: { files: [new File(["x"], upload.filename)] } });
@@ -347,7 +347,7 @@ test("keyboard mention escapes brackets, backslash and backtick and shows the cu
   const { writes } = mount();
   const textarea = await screen.findByRole("textbox", { name: t("issueCommentBody") });
   fireEvent.change(textarea, { target: { value: "@", selectionStart: 1, selectionEnd: 1 } });
-  expect(await screen.findByRole("listbox", { name: tCollab("mentionActors") })).toBeTruthy();
+  expect(await screen.findByRole("listbox", { name: t("mentionActors") })).toBeTruthy();
   fireEvent.keyDown(textarea, { key: "ArrowDown" });
   fireEvent.keyDown(textarea, { key: "ArrowUp" });
   fireEvent.keyDown(textarea, { key: "Enter" });
@@ -368,7 +368,7 @@ test("attachment upload shows progress, aborts, and retries while keeping the dr
   const first = FakeUpload.last;
   first.progress(45);
   await waitFor(() => expect(screen.getByRole("progressbar").getAttribute("value")).toBe("45"));
-  click(format(t("issueCancelNamedUpload"), { name: photo.name }));
+  click(t("issueCancelNamedUpload", { name: photo.name }));
   expect(first.abort).toHaveBeenCalledOnce();
   fireEvent.change(input, { target: { files: [photo] } });
   FakeUpload.last.finish(413, { error: { code: "file_too_large", message: "large" } });
@@ -393,7 +393,7 @@ test("failed comment send keeps the body and finished uploads", async () => {
   click(t("issueSend"));
   expect(await screen.findByText(t("errorForbidden"))).toBeTruthy();
   expect(screen.getByDisplayValue(/Draft!\[Photo.png\]/)).toBeTruthy();
-  click(format(t("issueRemoveNamedAttachment"), { name: upload.filename }));
+  click(t("issueRemoveNamedAttachment", { name: upload.filename }));
   await waitFor(() => expect(screen.getByDisplayValue("Draft")).toBeTruthy());
 });
 
@@ -505,12 +505,12 @@ test("discarding a description removal leaves stored files intact and saving rem
   const { writes } = mount();
   fireEvent.click(await getButton(t("issueEditDescription")));
   let desc = within(screen.getByRole("region", { name: t("issueDescription") }));
-  fireEvent.click(desc.getByRole("button", { name: format(t("issueRemoveNamedAttachment"), { name: file.filename }) }));
+  fireEvent.click(desc.getByRole("button", { name: t("issueRemoveNamedAttachment", { name: file.filename }) }));
   fireEvent.click(desc.getByRole("button", { name: t("cancel") }));
   expect(writes).toHaveLength(0);
   fireEvent.click(await getButton(t("issueEditDescription")));
   desc = within(screen.getByRole("region", { name: t("issueDescription") }));
-  fireEvent.click(desc.getByRole("button", { name: format(t("issueRemoveNamedAttachment"), { name: file.filename }) }));
+  fireEvent.click(desc.getByRole("button", { name: t("issueRemoveNamedAttachment", { name: file.filename }) }));
   fireEvent.click(desc.getByRole("button", { name: t("save") }));
   await waitFor(() => expect(writes.map(write => [write.method, write.body])).toEqual([
     ["PATCH", { description: parent.description, revision: 1, description_attachment_ids: [] }],
@@ -527,7 +527,7 @@ test("reply posts the target and removes finished uploads before sending", async
   fireEvent.change(input, { target: { files: [new File(["x"], "Photo.png")] } });
   FakeUpload.last.finish(201, upload);
   await screen.findByDisplayValue(/!\[Photo.png\]/);
-  click(format(t("issueRemoveNamedAttachment"), { name: upload.filename }));
+  click(t("issueRemoveNamedAttachment", { name: upload.filename }));
   await screen.findByDisplayValue("Reply draft");
   const reply = screen.getByLabelText(t("issueReplyBody")).closest("form");
   if (!reply) throw Error("Reply form is missing");
@@ -559,12 +559,12 @@ test("timeline words handoffs with member and status names and shows older updat
   expect(rows).toHaveLength(3);
   const details = rows[0]?.querySelector("details");
   expect(details?.open).toBe(false);
-  expect(details?.querySelector("summary")?.textContent).toBe(format(t("issueActivityCount"), { count: 3 }));
+  expect(details?.querySelector("summary")?.textContent).toBe(t("issueActivityCount", { count: 3 }));
   expect(details?.textContent).toContain(t("statusTodo"));
   expect(details?.textContent).toContain(t("statusDone"));
   expect(details?.textContent).toContain(t("issueActivityHandoff").replace("{member}", aliceName));
-  expect(details?.textContent).toContain(format(t("issueStatusFromProjectMove"), { actor: aliceName }));
-  expect(details?.textContent).toContain(format(t("issueFoldedStatusChanges"), { count: 2 }));
+  expect(details?.textContent).toContain(t("issueStatusFromProjectMove", { actor: aliceName }));
+  expect(details?.textContent).toContain(t("issueFoldedStatusChanges", { count: 2 }));
   expect(rows[1]?.textContent).toContain("Initial comment");
   expect(rows[2]?.textContent).toContain(t("issueActivityUnknown").replace("{actor}", aliceName));
   expect(rows[2]?.querySelector("time")?.dateTime).toBe("2026-11-27T00:01:00Z");
@@ -658,11 +658,11 @@ test("mention picker exposes a filtered listbox to the editor and Escape keeps t
   await screen.findByRole("option", { name: aliceName });
   const editor = screen.getByLabelText(t("issueCommentBody"));
   fireEvent.change(editor, { target: { value: "@bo", selectionStart: 3, selectionEnd: 3 } });
-  const list = await screen.findByRole("listbox", { name: tCollab("mentionActors") });
-  expect(within(list).getAllByRole("option").map(option => option.textContent)).toEqual([`Bob${tCollab("mentionMember")}`]);
+  const list = await screen.findByRole("listbox", { name: t("mentionActors") });
+  expect(within(list).getAllByRole("option").map(option => option.textContent)).toEqual([`Bob${t("mentionMember")}`]);
   expect(editor.getAttribute("aria-controls")).toBe(list.id);
   expect(editor.getAttribute("aria-activedescendant")).toBe(within(list).getByRole("option").id);
-  expect(screen.getByText(format(tCollab("mentionCount"), { count: 1 })).getAttribute("role")).toBe("status");
+  expect(screen.getByText(t("mentionCount", { count: 1 })).getAttribute("role")).toBe("status");
   fireEvent.keyDown(editor, { key: "Escape" });
   expect(editor.getAttribute("aria-activedescendant")).toBeNull();
   expect(screen.queryByRole("listbox")).toBeNull();
@@ -686,7 +686,7 @@ test("a failed upload cleanup leaves the comment ready to send without the remov
   fireEvent.change(screen.getByLabelText(t("issueAttachFiles")), { target: { files: [new File(["x"], upload.filename)] } });
   FakeUpload.last.finish(201, upload);
   await screen.findByDisplayValue(/!\[Photo.png\]/);
-  click(format(t("issueRemoveNamedAttachment"), { name: upload.filename }));
+  click(t("issueRemoveNamedAttachment", { name: upload.filename }));
   await screen.findByDisplayValue("Draft");
   expect(screen.queryByText(t("errorForbidden"))).toBeNull();
   click(t("issueSend"));
@@ -790,7 +790,7 @@ test("a truncated files panel shows a note and a truncated member list keeps nam
 });
 
 test("issue details show historical agents and let users replace an archived assignee with an active agent", async () => {
-  const archivedLabel = format(t("agentArchivedName"), { name: archivedAgent.name });
+  const archivedLabel = t("agentArchivedName", { name: archivedAgent.name });
   const archivedActor = { type: "agent", id: archivedAgent.id };
   const activeActor = { type: "agent", id: activeAgent.id };
   const { writes } = mount({
@@ -806,14 +806,14 @@ test("issue details show historical agents and let users replace an archived ass
       ] });
     },
   });
-  expect(await screen.findByText(format(t("issueCreatedBy"), { name: activeAgent.name }))).toBeTruthy();
+  expect(await screen.findByText(t("issueCreatedBy", { name: activeAgent.name }))).toBeTruthy();
   const picker = screen.getByLabelText(t("issueAssignee"));
   const archived = within(picker).getByRole("option", { name: archivedLabel });
   expect(archived).toHaveProperty("selected", true);
   expect(archived).toHaveProperty("disabled", true);
   expect(within(picker).queryByRole("option", { name: /Unavailable Bot/u })).toBeNull();
   expect(await screen.findByText(archivedLabel, { selector: "span" })).toBeTruthy();
-  expect(await screen.findByText(format(t("issueActivityCreated"), { actor: archivedLabel }))).toBeTruthy();
+  expect(await screen.findByText(t("issueActivityCreated", { actor: archivedLabel }))).toBeTruthy();
   const children = within(screen.getByRole("region", { name: t("issueChildren") }));
   expect(await children.findByText(text => text.endsWith(archivedLabel))).toBeTruthy();
 
@@ -878,13 +878,13 @@ test("timeline run cards show details, include older active runs, and refresh lo
   const [activeLink, , failedLink] = links();
   expect(activeLink?.compareDocumentPosition(discussion)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
   expect(failedLink?.compareDocumentPosition(discussion)).toBe(Node.DOCUMENT_POSITION_PRECEDING);
-  expect(timeline.getByText(format(t("runFailedRollback"), { to: t("statusTodo") }))).toBeTruthy();
+  expect(timeline.getByText(t("runFailedRollback", { to: t("statusTodo") }))).toBeTruthy();
 
   const failedCard = within(failedLink!.closest("li")!);
   expect(failedCard.getByText(t("runFailed"))).toBeTruthy();
-  expect(await failedCard.findByText(format(t("agentArchivedName"), { name: archivedAgent.name }))).toBeTruthy();
-  expect(failedCard.getByText(tCollab("runTriggerAssign"))).toBeTruthy();
-  expect(failedCard.getByText(format(t("runAttempt"), { number: 1 }))).toBeTruthy();
+  expect(await failedCard.findByText(t("agentArchivedName", { name: archivedAgent.name }))).toBeTruthy();
+  expect(failedCard.getByText(t("runTriggerAssign"))).toBeTruthy();
+  expect(failedCard.getByText(t("runAttempt", { number: 1 }))).toBeTruthy();
   expect(failedCard.getByText("Lost connection")).toBeTruthy();
   expect(failedCard.queryByRole("button", { name: t("runStop") })).toBeNull();
 
@@ -929,9 +929,9 @@ test("a timeline run card shows its delivered branch only when one is set", asyn
     .find(link => link.getAttribute("href")?.endsWith(`/${id}`))!.closest("li")!);
   await waitFor(() => expect(timeline.getAllByRole("link", { name: t("runViewLogs") })).toHaveLength(2));
   const delivered = card("delivered");
-  expect(delivered.getByText(tCollab("runBranch"))).toBeTruthy();
+  expect(delivered.getByText(t("runBranch"))).toBeTruthy();
   expect(delivered.getByText("baton/fix-login").tagName).toBe("CODE");
-  expect(card("plain").queryByText(tCollab("runBranch"))).toBeNull();
+  expect(card("plain").queryByText(t("runBranch"))).toBeNull();
 });
 
 test("the timeline jump button scrolls to the comment composer at the end", async () => {
@@ -989,7 +989,7 @@ test("the dependency sidebar links both directions and adds or removes blockers"
   fireEvent.change(within(section).getByLabelText(t("issueDependencyIdentifier")), { target: { value: "ACM-5" } });
   fireEvent.click(within(section).getByRole("button", { name: t("issueDependencyAdd") }));
   expect(await within(section).findByRole("link", { name: "ACM-5 More work" })).toBeTruthy();
-  const remove = within(section).getByRole<HTMLButtonElement>("button", { name: format(t("issueDependencyRemoveNamed"), { issue: "ACM-4" }) });
+  const remove = within(section).getByRole<HTMLButtonElement>("button", { name: t("issueDependencyRemoveNamed", { issue: "ACM-4" }) });
   await waitFor(() => expect(remove.disabled).toBe(false));
   fireEvent.click(remove);
   await waitFor(() => expect(within(section).queryByRole("link", { name: "ACM-4 Cancelled work" })).toBeNull());

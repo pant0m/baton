@@ -1,4 +1,5 @@
-export const zhCollab = {
+/** Mentions, busy-run choices, run inputs, run failures, run context receipts. */
+export const collabMessages = {
   mentionCount: "有 {count} 个可选对象。",
   mentionActors: "提及成员、智能体或小队",
   mentionMember: "成员",
@@ -42,7 +43,7 @@ export const zhCollab = {
   runFailedWorktreeReplayFailed: "运行失败：无法将本地未提交改动回放到 worktree，为避免在错误代码上执行已中止。",
   runFailedWorktreeUnresolvedConflict: "运行失败：worktree 中仍有未解决的合并冲突，改动已保留在磁盘，请先解决冲突或重新运行。",
   runFailedWorktreeDeliveryRefused: "运行失败：未能将本次改动提交或记录到任务分支，原 worktree 已保留在磁盘以免丢失改动。",
-  runFailed: "运行失败",
+  runEventFailed: "运行失败",
   runBranch: "交付分支",
   runCopyBranch: "复制分支名",
   runCopied: "已复制",
@@ -59,7 +60,6 @@ export const zhCollab = {
   runTriggerSquadHandoff: "小队交接",
   runTriggerSquadEscalation: "小队升级",
   runTriggerChat: "私密对话",
-  runTriggerRetry: "重试",
   runTriggerRestart: "重新开始",
   runTriggerFollowup: "后续跟进",
   runTriggerUnknown: "未知触发",
@@ -148,7 +148,3 @@ export const zhCollab = {
   runContextMcpEnvKeys: "环境变量",
   runContextMcpHeaderKeys: "请求头",
 } as const;
-
-export function tCollab(key: keyof typeof zhCollab): string {
-  return zhCollab[key];
-}

@@ -1,8 +1,8 @@
 import { ApiError, runtimeModelsQueryOptions, useRefreshRuntimeModelsMutation, type Runtime, type RuntimeModel } from "@baton/core";
 import { Button, Combobox, Field, type ComboboxGroup } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
-import { errorMessage } from "../error-message";
-import { format, t } from "../i18n";
+import { errorMessage } from "../shared/error-message";
+import { t } from "../i18n";
 import { useApi } from "../platform/api-context";
 
 function modelGroups(models: readonly RuntimeModel[]): ComboboxGroup[] {
@@ -50,7 +50,7 @@ export function AgentModelField({ workspaceId, runtime, value, onChange }: {
       loading={online && models.isPending}
       pinned={[{
         value: "",
-        label: data?.defaultModel ? format(t("agentModelDefaultNamed"), { model: data.defaultModel }) : t("agentModelDefaultOption"),
+        label: data?.defaultModel ? t("agentModelDefaultNamed", { model: data.defaultModel }) : t("agentModelDefaultOption"),
       }]}
       groups={data ? modelGroups(data.models) : []}
       labels={{
@@ -58,7 +58,7 @@ export function AgentModelField({ workspaceId, runtime, value, onChange }: {
         loading: t("agentModelLoading"),
         empty: data ? t("agentModelEmpty") : undefined,
         noMatches: t("agentModelNoMatches"),
-        custom: query => format(t("agentModelCustom"), { model: query }),
+        custom: query => t("agentModelCustom", { model: query }),
       }}
       trailing={online && runtime && <Button variant="ghost" aria-label={t("agentModelRefresh")} title={t("agentModelRefresh")}
         loading={refresh.isPending || models.isFetching} className="shrink-0 px-3"

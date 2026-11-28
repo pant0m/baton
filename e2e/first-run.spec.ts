@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { format, t } from "../packages/views/i18n";
+import { t } from "../packages/views/i18n";
 import { account, createWorkspace, signUp, verifyEmail } from "./support/browser";
 import { openSettings, settingsDialog } from "./support/settings";
 
@@ -34,7 +34,7 @@ test("onboarding previews the first identifier and can seed starter issues on th
   await expect(page).toHaveURL("/onboarding");
   await page.getByLabel(t("workspaceName"), { exact: true }).fill(workspace.name);
   await expect(page.getByLabel(t("issuePrefix"), { exact: true }))
-    .toHaveAccessibleDescription(format(t("issueIdentifierPreview"), { identifier: "ACM-1" }));
+    .toHaveAccessibleDescription(t("issueIdentifierPreview", { identifier: "ACM-1" }));
   await expect(page.getByLabel(t("starterIssues"), { exact: true })).toBeChecked();
   await createWorkspace(page, workspace, { starterIssues: true });
   const titles = ["starterIssueConnectTitle", "starterIssueAgentTitle", "starterIssueAssignTitle"] as const;

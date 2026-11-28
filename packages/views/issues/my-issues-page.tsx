@@ -8,14 +8,14 @@ import {
 import { Badge, Button, EmptyState, InboxIcon, PlusIcon, SegmentedControl } from "@baton/ui";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import { format, t } from "../i18n";
+import { t } from "../i18n";
 import { LabelChips } from "../labels/label-chip";
-import { useAuth } from "../layout/auth-guard";
-import { useWorkspace } from "../layout/workspace-guard";
+import { useAuth } from "../platform/auth-guard";
+import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
 import { NavigationLink } from "../platform/navigation";
-import { LoadFeedback } from "../settings/settings-controls";
-import { statusLabel } from "../status-label";
+import { LoadFeedback } from "../shared/load-feedback";
+import { statusLabel } from "../shared/status-label";
 import { CreateIssueDialog } from "./create-issue-dialog";
 import { priorityTones } from "./issue-card";
 import { IssueTime } from "./issue-display";
@@ -70,7 +70,7 @@ export function MyIssuesPage() {
       <header className="flex flex-wrap items-end justify-between gap-3">
         <div className="grid min-w-0 gap-1">
           <h1 className="text-title font-semibold tracking-tight text-ink">{t("myIssues")}</h1>
-          <p className="text-[13px] text-muted">{t("myIssuesIntro")}</p>
+          <p className="text-control text-muted">{t("myIssuesIntro")}</p>
         </div>
         <Button onClick={() => setCreating(true)}>{t("issueNew")}</Button>
       </header>
@@ -80,7 +80,7 @@ export function MyIssuesPage() {
       {issues && issues.length === 0 && <EmptyState icon={<InboxIcon />} title={t(copy.empty)} description={t(copy.hint)}
         action={<Button variant="secondary" size="sm" onClick={() => setCreating(true)}><PlusIcon />{t("myIssuesCreateCta")}</Button>} />}
       {issues && issues.length > 0 && (
-        <ul aria-label={format(t("myIssuesList"), { tab: t(copy.label) })}
+        <ul aria-label={t("myIssuesList", { tab: t(copy.label) })}
           className="divide-y divide-divider/80 overflow-hidden rounded-panel border border-divider/80 bg-surface shadow-(--shadow-card)">
           {issues.map(issue => <MyIssueRow key={issue.id} issue={issue} status={statusOf(issue.statusKey)} statusName={statusName}
             project={projectsQuery.data?.projects.find(project => project.id === issue.projectId)} slug={workspace.slug} />)}

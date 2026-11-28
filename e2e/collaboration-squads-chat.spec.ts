@@ -1,9 +1,6 @@
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { chatDraftStorageKey } from "../packages/core/chats/draft-store";
-import { format, t } from "../packages/views/i18n";
-import { tChats } from "../packages/views/i18n/zh-chats";
-import { tCollab } from "../packages/views/i18n/zh-collab";
-import { formatSquads, tSquads } from "../packages/views/i18n/zh-squads";
+import { t } from "../packages/views/i18n";
 import { releasePi, withDaemon, type TestDaemon } from "./support/daemon";
 import { expectDialogReachableAcrossViewports } from "./support/layout";
 import { joinAsMember } from "./support/member";
@@ -69,7 +66,7 @@ function documentNavigations(page: Page) {
 async function mention(page: Page, agent: string, text: string) {
   const editor = label(page, t("issueCommentBody"));
   await editor.fill(text + " @");
-  await page.getByRole("option", { name: agent + " " + tCollab("mentionAgent"), exact: true }).click();
+  await page.getByRole("option", { name: agent + " " + t("mentionAgent"), exact: true }).click();
   await expect(editor).toHaveValue(/mention:\/\/agent\//u);
   await button(page, t("issueSend")).click();
 }
@@ -164,10 +161,10 @@ test("comment mentions coalesce and offer all four busy-run actions", async ({ p
 
   async function commentWhileBusy(text: string, action: "busyRunSteer" | "busyRunQueue" | "busyRunIgnore" | "busyRunRestart") {
     await mention(page, agent.name, text);
-    const dialog = page.getByRole("dialog", { name: tCollab("busyRunTitle"), exact: true });
+    const dialog = page.getByRole("dialog", { name: t("busyRunTitle"), exact: true });
     await expect(dialog.getByRole("radio")).toHaveCount(4);
-    await dialog.getByRole("radio", { name: tCollab(action), exact: true }).check();
-    await button(dialog, tCollab("busyRunConfirm")).click();
+    await dialog.getByRole("radio", { name: t(action), exact: true }).check();
+    await button(dialog, t("busyRunConfirm")).click();
     await expect(dialog).toBeHidden();
     await expect(page.getByRole("article").filter({ hasText: text })).toBeVisible();
   }
@@ -175,7 +172,7 @@ test("comment mentions coalesce and offer all four busy-run actions", async ({ p
   await commentWhileBusy("Use the new summary", "busyRunSteer");
   await expect(logs.getByText(/Steered:.*Use the new summary/su)).toBeVisible();
   const steeredInput = logs.getByRole("listitem").filter({ hasText: "Use the new summary" });
-  await expect(steeredInput.getByText(tCollab("runInputDelivered"), { exact: true })).toBeVisible();
+  await expect(steeredInput.getByText(t("runInputDelivered"), { exact: true })).toBeVisible();
   await commentWhileBusy("A comment without a new run", "busyRunIgnore");
   expect(await issueRuns(page, owner.id, issue.id)).toMatchObject([{ id: first.id, status: "running" }]);
 
@@ -208,18 +205,18 @@ test("a squad leader dispatches to a member, receives the result, and inherits w
   const leader = await createAgent(page, owner.id, daemon, "Squad lead");
   const reviewer = await createAgent(page, owner.id, daemon, "Squad reviewer");
   await page.goto(`/${owner.slug}/squads`);
-  await button(page, tSquads("squadCreate")).click();
-  const form = page.getByRole("dialog", { name: tSquads("squadCreate"), exact: true });
-  await label(form, tSquads("squadName")).fill("Release squad");
-  await expect(form.getByRole("radio", { name: new RegExp(tSquads("squadModeLeaderDispatch"), "u") })).toBeChecked();
-  await label(form, tSquads("squadLeader")).selectOption(leader.id);
-  await label(form, tSquads("squadMemberSelect")).selectOption(`agent:${reviewer.id}`);
-  await button(form, tSquads("squadMemberAdd")).click();
-  await label(form, formatSquads("squadMemberRoleNamed", { name: reviewer.name })).fill("Check the artifact");
+  await button(page, t("squadCreate")).click();
+  const form = page.getByRole("dialog", { name: t("squadCreate"), exact: true });
+  await label(form, t("squadName")).fill("Release squad");
+  await expect(form.getByRole("radio", { name: new RegExp(t("squadModeLeaderDispatch"), "u") })).toBeChecked();
+  await label(form, t("squadLeader")).selectOption(leader.id);
+  await label(form, t("squadMemberSelect")).selectOption(`agent:${reviewer.id}`);
+  await button(form, t("squadMemberAdd")).click();
+  await label(form, t("squadMemberRoleNamed", { name: reviewer.name })).fill("Check the artifact");
   await expectDialogReachableAcrossViewports(page, form, [
-    label(form, tSquads("squadLeader")),
-    label(form, formatSquads("squadMemberRoleNamed", { name: reviewer.name })),
-    button(form, tSquads("squadMemberAdd")),
+    label(form, t("squadLeader")),
+    label(form, t("squadMemberRoleNamed", { name: reviewer.name })),
+    button(form, t("squadMemberAdd")),
   ]);
   await button(form, t("save")).click();
   await expect(page.getByRole("heading", { name: "Release squad", exact: true })).toBeVisible();
@@ -249,10 +246,10 @@ test("a squad leader dispatches to a member, receives the result, and inherits w
   const beforeArchive = await issueRuns(page, owner.id, issue.id);
   const settings = await context.newPage();
   await settings.goto(squadUrl);
-  await button(settings, tSquads("squadArchive")).click();
-  const confirm = tSquads("squadConfirmArchive");
+  await button(settings, t("squadArchive")).click();
+  const confirm = t("squadConfirmArchive");
   await button(settings.getByRole("dialog", { name: confirm, exact: true }), confirm).click();
-  await expect(settings.getByText(formatSquads("squadArchiveSuccess", { issues: 1, steps: 0 }), { exact: true })).toBeVisible();
+  await expect(settings.getByText(t("squadArchiveSuccess", { issues: 1, steps: 0 }), { exact: true })).toBeVisible();
   await expect(label(page, t("issueAssignee"))).toHaveValue(`agent:${leader.id}`);
   expect(await issueRuns(page, owner.id, issue.id)).toEqual(beforeArchive);
   expect(navigations).toEqual([]);
@@ -268,20 +265,20 @@ test("private chat streams and steers, resumes its session, recovers a stopped d
   const navigations = documentNavigations(page);
 
   const title = "Private release review";
-  await button(page, tChats("chatNew")).click();
-  const form = page.getByRole("dialog", { name: tChats("chatCreateTitle"), exact: true });
+  await button(page, t("chatNew")).click();
+  const form = page.getByRole("dialog", { name: t("chatCreateTitle"), exact: true });
   await form.getByRole("radio", { name: new RegExp(agent.name, "u") }).check();
-  await expect(form.getByText(format(tChats("chatPrivacyNotice"), { machine: daemon.machineName, owner: user.name }), { exact: true })).toBeVisible();
-  await label(form, tChats("chatCreateTitleLabel")).fill(title);
-  await button(form, tChats("chatCreateSubmit")).click();
+  await expect(form.getByText(t("chatPrivacyNotice", { machine: daemon.machineName, owner: user.name }), { exact: true })).toBeVisible();
+  await label(form, t("chatCreateTitleLabel")).fill(title);
+  await button(form, t("chatCreateSubmit")).click();
   await expect(page.getByRole("heading", { name: title, exact: true })).toBeVisible();
   const chatId = idFromUrl(page);
   const path = `/api/chats/${chatId}`;
   const detail = () => get<ChatDetail>(page, owner.id, path);
-  const editor = label(page, tChats("chatComposerLabel"));
+  const editor = label(page, t("chatComposerLabel"));
   const send = async (message: string) => {
     await editor.fill(message);
-    await button(page, tChats("chatSend")).click();
+    await button(page, t("chatSend")).click();
     await expect(editor).toHaveValue("");
   };
 
@@ -291,7 +288,7 @@ test("private chat streams and steers, resumes its session, recovers a stopped d
     await joinAsMember(reader, owner);
     await send("Start the private conversation");
     await expect(page.getByText(/^Streaming the first reply\./u)).toBeVisible();
-    const steer = page.getByRole("radio", { name: tChats("chatBusySteer"), exact: true });
+    const steer = page.getByRole("radio", { name: t("chatBusySteer"), exact: true });
     await expect(steer).toBeEnabled();
     const first = (await detail()).active_run!;
     expect(first).toMatchObject({ run_mode: "rpc", steerable: true });
@@ -309,12 +306,12 @@ test("private chat streams and steers, resumes its session, recovers a stopped d
     expect((await detail()).active_run?.id).toBe(first.id);
     expect((await detail()).queued_runs).toEqual([]);
     await releasePi(daemon, first.id, "finish");
-    await expect(button(page, tChats("chatStop"))).toBeHidden();
+    await expect(button(page, t("chatStop"))).toBeHidden();
     await expect(page.getByText(/Streaming the first reply.*Steered:.*Focus on costs/su)).toBeVisible();
 
     await send("Resume the private conversation");
     await expect(page.getByText("Resumed the private conversation.", { exact: true })).toBeVisible();
-    await expect(button(page, tChats("chatStop"))).toBeHidden();
+    await expect(button(page, t("chatStop"))).toBeHidden();
     expect(navigations).toEqual([]);
   } finally {
     await readerContext.close();
@@ -322,14 +319,14 @@ test("private chat streams and steers, resumes its session, recovers a stopped d
 
   const draft = "Save my unfinished draft";
   await send(draft);
-  await expect(page.getByText(tChats("chatStreamRunning"), { exact: true })).toBeVisible();
+  await expect(page.getByText(t("chatStreamRunning"), { exact: true })).toBeVisible();
   const run = (await detail()).active_run!;
   const ack = `**${path}/draft-recovery/ack`;
   // Preserve the server recovery record until the browser reloads with an empty local draft.
   await page.route(ack, route => route.abort());
-  await button(page, tChats("chatStop")).click();
+  await button(page, t("chatStop")).click();
   await expect(editor).toHaveValue(draft);
-  await expect(button(page, tChats("chatDraftAckRetry"))).toBeVisible();
+  await expect(button(page, t("chatDraftAckRetry"))).toBeVisible();
   const stopped = await detail();
   expect(stopped.pending_draft_recovery).toEqual({ run_id: run.id, body: draft });
   expect(stopped.messages).not.toContainEqual(expect.objectContaining({ body: draft }));
@@ -338,15 +335,15 @@ test("private chat streams and steers, resumes its session, recovers a stopped d
   await page.unroute(ack);
   await page.reload();
   await expect(editor).toHaveValue(draft);
-  await expect(page.getByText(tChats("chatDraftRecoveredNotice"), { exact: true })).toBeVisible();
+  await expect(page.getByText(t("chatDraftRecoveredNotice"), { exact: true })).toBeVisible();
   await expect.poll(async () => (await detail()).pending_draft_recovery).toBeNull();
 
-  await button(page, tChats("chatArchive")).click();
-  await expect(page.getByText(tChats("chatArchivedBanner"), { exact: true })).toBeVisible();
-  await button(page, tChats("chatRestore")).first().click();
+  await button(page, t("chatArchive")).click();
+  await expect(page.getByText(t("chatArchivedBanner"), { exact: true })).toBeVisible();
+  await button(page, t("chatRestore")).first().click();
   await expect(editor).toBeVisible();
-  await button(page, tChats("chatDelete")).click();
-  const confirm = tChats("chatConfirmDelete");
+  await button(page, t("chatDelete")).click();
+  const confirm = t("chatConfirmDelete");
   await button(page.getByRole("dialog", { name: confirm, exact: true }), confirm).click();
   await expect(page).toHaveURL(`/${owner.slug}/chats`);
   await expect(page.getByRole("link", { name: title, exact: true })).toHaveCount(0);

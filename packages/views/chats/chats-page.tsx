@@ -4,16 +4,17 @@ import { matchesSection, paths, useInfiniteChats, type Chat } from "@baton/core"
 import { Avatar, Badge, Button, Checkbox, EmptyState, Input, SearchIcon, SpeechIcon, StatusDot } from "@baton/ui";
 import { useId, useMemo, useState, type ReactNode } from "react";
 import { agentName } from "../agents/actor-options";
-import { tChats } from "../i18n/zh-chats";
+import { t } from "../i18n";
 import { IssueTime } from "../issues/issue-display";
-import { useWorkspace } from "../layout/workspace-guard";
+import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
 import { NavigationLink, useNavigation } from "../platform/navigation";
 import { RuntimeCLIBadge, RuntimeStatus } from "../runtimes/runtime-display";
-import { LoadFeedback } from "../settings/settings-controls";
+import { LoadFeedback } from "../shared/load-feedback";
 import { ChatAgentStartCards, orderStartableAgents } from "./chat-agent-start";
 import { describeChatExecutor } from "./chat-composer";
 import { NewChatDialog, useChatExecutorData } from "./new-chat-dialog";
+import { findById } from "../shared/actor-directory";
 
 function ChatList({ selected }: { selected: boolean }) {
   const workspace = useWorkspace();
@@ -54,14 +55,14 @@ function ChatList({ selected }: { selected: boolean }) {
       className={`flex min-h-0 w-full flex-1 flex-col bg-surface md:w-80 md:flex-none md:shrink-0 md:border-r md:border-divider
         ${selected ? "max-md:hidden" : ""}`}
     >
-      <h2 id={headingId} className="sr-only">{tChats("chatListLabel")}</h2>
+      <h2 id={headingId} className="sr-only">{t("chatListLabel")}</h2>
       <header className="grid shrink-0 gap-3 border-b border-divider p-4">
         <div className="flex items-center justify-between gap-3">
           <div className="grid min-w-0 gap-0.5">
-            <h1 className="text-heading font-semibold tracking-tight">{tChats("chatsTitle")}</h1>
-            <p className="text-caption text-muted">{tChats("chatsIntro")}</p>
+            <h1 className="text-heading font-semibold tracking-tight">{t("chatsTitle")}</h1>
+            <p className="text-caption text-muted">{t("chatsIntro")}</p>
           </div>
-          <Button className="shrink-0" onClick={() => setCreating(true)}>{tChats("chatNew")}</Button>
+          <Button className="shrink-0" onClick={() => setCreating(true)}>{t("chatNew")}</Button>
         </div>
         <div className="relative">
           <span className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-muted">
@@ -69,8 +70,8 @@ function ChatList({ selected }: { selected: boolean }) {
           </span>
           <Input
             type="search"
-            aria-label={tChats("chatSearchLabel")}
-            placeholder={tChats("chatSearchPlaceholder")}
+            aria-label={t("chatSearchLabel")}
+            placeholder={t("chatSearchPlaceholder")}
             value={search}
             onChange={event => setSearch(event.target.value)}
             className="h-8 pl-8 text-caption"
@@ -81,7 +82,7 @@ function ChatList({ selected }: { selected: boolean }) {
             checked={includeArchived}
             onChange={event => setIncludeArchived(event.target.checked)}
           />
-          <span>{tChats("chatShowArchived")}</span>
+          <span>{t("chatShowArchived")}</span>
         </label>
       </header>
 
@@ -96,8 +97,8 @@ function ChatList({ selected }: { selected: boolean }) {
         {visibleChats?.length === 0 && (
           <p className="px-3 py-6 text-center text-caption text-muted">
             {query
-              ? tChats("chatSearchEmpty")
-              : tChats(includeArchived ? "chatsEmptyWithArchived" : "chatsEmpty")}
+              ? t("chatSearchEmpty")
+              : t(includeArchived ? "chatsEmptyWithArchived" : "chatsEmpty")}
           </p>
         )}
 
@@ -106,9 +107,9 @@ function ChatList({ selected }: { selected: boolean }) {
             {visibleChats.map(chat => {
               const href = paths.chat(workspace.slug, chat.id);
               const current = pathname === href;
-              const agent = agents?.find(item => item.id === chat.agentId);
+              const agent = findById(agents, chat.agentId);
               const displayAgentName = agentName(chat.agentId, agents);
-              const runtime = agent?.runtimeId ? runtimes?.find(item => item.id === agent.runtimeId) : undefined;
+              const runtime = agent?.runtimeId ? findById(runtimes, agent.runtimeId) : undefined;
               const executor = describeChatExecutor(agent, runtimes, members, executorContext);
               const dotTone = executor.runtimeOnline === true ? "online" : executor.runtimeOnline === false ? "offline" : undefined;
               return (
@@ -129,14 +130,14 @@ function ChatList({ selected }: { selected: boolean }) {
                       >
                         {chat.title.trim() || displayAgentName}
                       </NavigationLink>
-                      {chat.archivedAt && <Badge tone="neutral">{tChats("chatArchivedBadge")}</Badge>}
+                      {chat.archivedAt && <Badge tone="neutral">{t("chatArchivedBadge")}</Badge>}
                     </div>
                     <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-caption text-muted">
                       <span className="truncate">{displayAgentName}</span>
                       {runtime && <RuntimeCLIBadge cliKind={runtime.cliKind} />}
                       {executor.runtimeOnline !== null && <RuntimeStatus online={executor.runtimeOnline} />}
-                      <span className="ml-auto inline-flex shrink-0 items-center gap-1 text-[12px]">
-                        <span className="sr-only">{tChats("chatUpdatedAt")}</span>
+                      <span className="ml-auto inline-flex shrink-0 items-center gap-1 text-caption">
+                        <span className="sr-only">{t("chatUpdatedAt")}</span>
                         <IssueTime value={chat.updatedAt} />
                       </span>
                     </div>
@@ -155,7 +156,7 @@ function ChatList({ selected }: { selected: boolean }) {
               loading={chatsQuery.isFetchingNextPage}
               onClick={() => void chatsQuery.fetchNextPage()}
             >
-              {tChats("chatLoadMore")}
+              {t("chatLoadMore")}
             </Button>
           </div>
         )}
@@ -198,8 +199,8 @@ export function ChatsPage() {
       <div className="grid flex-1 place-items-center p-6">
         <EmptyState
           icon={<SpeechIcon />}
-          title={tChats("chatsTitle")}
-          description={tChats("chatSelectPrompt")}
+          title={t("chatsTitle")}
+          description={t("chatSelectPrompt")}
           className="w-full max-w-md"
         />
       </div>
@@ -214,12 +215,12 @@ export function ChatsPage() {
             <SpeechIcon />
           </span>
           <div className="grid gap-1">
-            <h2 className="text-title font-semibold tracking-tight">{tChats("chatsTitle")}</h2>
-            <p className="max-w-prose text-muted">{tChats("chatSelectPrompt")}</p>
+            <h2 className="text-title font-semibold tracking-tight">{t("chatsTitle")}</h2>
+            <p className="max-w-prose text-muted">{t("chatSelectPrompt")}</p>
           </div>
         </div>
         <div className="grid gap-2.5">
-          <p className="text-caption font-medium text-muted">{tChats("chatLaunchpadAgentsLabel")}</p>
+          <p className="text-caption font-medium text-muted">{t("chatLaunchpadAgentsLabel")}</p>
           <ChatAgentStartCards
             agents={startable}
             runtimes={runtimes}

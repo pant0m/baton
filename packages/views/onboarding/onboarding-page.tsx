@@ -6,10 +6,10 @@ import {
 } from "@baton/core";
 import { Button, Callout, Checkbox, Field, Input } from "@baton/ui";
 import { useId, useState, type FormEvent } from "react";
-import { errorMessage } from "../error-message";
-import { format, t } from "../i18n";
-import { useAuth } from "../layout/auth-guard";
-import { FormPage } from "../layout/form-page";
+import { errorMessage } from "../shared/error-message";
+import { t } from "../i18n";
+import { useAuth } from "../platform/auth-guard";
+import { FormPage } from "../shared/form-page";
 import { useApi } from "../platform/api-context";
 import { useNavigation } from "../platform/navigation";
 import { createStarterIssues } from "./starter-issues";
@@ -107,7 +107,7 @@ function WorkspaceForm({ user }: { user: User }) {
             onChange={(event) => { setSlugEdit(event.target.value); setErrors({}); }} />}
         </Field>
         <Field label={t("issuePrefix")} error={errors.issuePrefix}
-          hint={isValidIssuePrefix(prefix) ? format(t("issueIdentifierPreview"), { identifier: `${prefix}-1` }) : undefined}>
+          hint={isValidIssuePrefix(prefix) ? t("issueIdentifierPreview", { identifier: `${prefix}-1` }) : undefined}>
           {(props) => <Input {...props} value={prefix} disabled={pending}
             onChange={(event) => { setPrefixEdit(event.target.value); setErrors({}); }} />}
         </Field>

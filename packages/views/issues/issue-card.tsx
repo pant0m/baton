@@ -2,9 +2,9 @@ import { paths, type Agent, type Issue, type Member } from "@baton/core";
 import { Avatar, Badge, Button, Menu, type BadgeTone } from "@baton/ui";
 import { useSortable } from "@dnd-kit/sortable";
 import { type ReactNode } from "react";
-import { format, t } from "../i18n";
+import { t } from "../i18n";
 import { LabelChips } from "../labels/label-chip";
-import { useWorkspace } from "../layout/workspace-guard";
+import { useWorkspace } from "../platform/workspace-guard";
 import { NavigationLink } from "../platform/navigation";
 import { IssueWaitingBadge } from "./issue-dependencies";
 import { actorLabel } from "./issue-display";
@@ -41,7 +41,7 @@ function CardContent({ issue, members, membersTruncated, agents, statuses, statu
   const assigneeName = assignee && (assignee.type === "squad" ? t("issueSquadAssignee") :
     assignee.type === "unknown" ? t("issueUnknownAssignee") : actorLabel(assignee, members, membersTruncated, agents));
   const reorder = (id: string | undefined, direction: "moveUp" | "moveDown") => ({
-    id: direction, label: format(t(direction), { name: issue.identifier }), disabled: !id,
+    id: direction, label: t(direction, { name: issue.identifier }), disabled: !id,
     onSelect: (menuTrigger: HTMLButtonElement) => {
       if (id) onMove({ statusKey: issue.statusKey, slot: { kind: "card", id }, menuTrigger });
     },
@@ -57,8 +57,8 @@ function CardContent({ issue, members, membersTruncated, agents, statuses, statu
   const priority = issue.priority === "none"
     ? <span className="shrink-0 text-caption text-muted/65">{issuePriorityLabel(issue.priority)}</span>
     : <Badge tone={priorityTones[issue.priority]}>{issuePriorityLabel(issue.priority)}</Badge>;
-  const progress = issue.subIssueCount > 0 && <span className="inline-flex shrink-0 items-center rounded-full bg-surface-subtle px-1.5 py-0.5 text-[11px] leading-4 font-medium tabular-nums text-muted ring-1 ring-inset ring-divider"
-    aria-label={format(t("issueSubtaskProgress"), { done: issue.subIssueDoneCount, total: issue.subIssueCount })}>
+  const progress = issue.subIssueCount > 0 && <span className="inline-flex shrink-0 items-center rounded-full bg-surface-subtle px-1.5 py-0.5 text-dense leading-4 font-medium tabular-nums text-muted ring-1 ring-inset ring-divider"
+    aria-label={t("issueSubtaskProgress", { done: issue.subIssueDoneCount, total: issue.subIssueCount })}>
     {issue.subIssueDoneCount}/{issue.subIssueCount}
   </span>;
   const labels = issue.labels.length > 0 && <LabelChips labels={issue.labels} className={row ? "shrink-0 flex-nowrap" : ""} />;
@@ -67,14 +67,14 @@ function CardContent({ issue, members, membersTruncated, agents, statuses, statu
       kind={assignee.type === "agent" ? "agent" : assignee.type === "squad" ? "squad" : "member"} />}
     <span className={row ? "max-w-36 truncate" : "wrap-anywhere"}>{assigneeName}</span>
   </span>;
-  const menu = <Menu label={format(t("issueMove"), { name: issue.identifier })} icon="⋯"
+  const menu = <Menu label={t("issueMove", { name: issue.identifier })} icon="⋯"
     triggerClassName={`${moveTrigger} ${row ? "h-7 w-7" : "h-6 w-6"}`} panelClassName="end-0 w-44"
     items={[
       reorder(previous, "moveUp"),
       reorder(next, "moveDown"),
       ...statuses.map(statusKey => ({
         id: statusKey,
-        label: format(t("issueMoveToTop"), { status: statusName(statusKey) }),
+        label: t("issueMoveToTop", { status: statusName(statusKey) }),
         onSelect: (menuTrigger: HTMLButtonElement) => onMove({ statusKey, slot: { kind: "top" }, menuTrigger }),
       })),
     ]} />;
@@ -127,7 +127,7 @@ export function IssueCard({ other, blocked, ...props }: CardProps & { other?: bo
     style={{ transform: transform ? `translate3d(${transform.x}px, ${transform.y}px, 0)` : undefined, transition }}>
     <CardContent {...props} handle={<Button ref={setActivatorNodeRef} {...attributes} {...listeners} variant="ghost"
       className="h-6 min-h-0! w-6 cursor-grab touch-none px-0! text-muted opacity-70 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 active:cursor-grabbing"
-      aria-label={format(t("issueDrag"), { name: issue.identifier })}
+      aria-label={t("issueDrag", { name: issue.identifier })}
       aria-roledescription={t("issueDragHandle")}><span aria-hidden="true">⠿</span></Button>} />
   </li>;
 }

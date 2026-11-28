@@ -7,11 +7,11 @@ import {
   Button, Callout, ConfirmDialog, Dialog, DialogBody, DialogFooter, DialogForm, EmptyState, Field, Input, PlusIcon, TagIcon, Textarea,
 } from "@baton/ui";
 import { useId, useState, type FormEvent } from "react";
-import { errorMessage } from "../error-message";
-import { format, t } from "../i18n";
-import { useWorkspace } from "../layout/workspace-guard";
+import { errorMessage, validationField } from "../shared/error-message";
+import { t } from "../i18n";
+import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
-import { LoadFeedback } from "../settings/settings-controls";
+import { LoadFeedback } from "../shared/load-feedback";
 import { LabelChip, labelColor } from "./label-chip";
 import { useWorkspaceLabels } from "./use-labels";
 
@@ -63,10 +63,10 @@ export function LabelsSettingsPage() {
               </p>
               <span className="font-mono text-[11.5px] tabular-nums text-muted uppercase">{labelColor(label.color)}</span>
               {canWrite && <div className="flex shrink-0 gap-1">
-                <Button variant="ghost" size="sm" aria-label={format(t("labelEditNamed"), { name: label.name })}
+                <Button variant="ghost" size="sm" aria-label={t("labelEditNamed", { name: label.name })}
                   onClick={() => setDialog({ type: "edit", label })}>{t("labelEdit")}</Button>
                 <Button variant="ghost" size="sm" className="text-danger-ink! hover:bg-danger-surface!"
-                  aria-label={format(t("labelDeleteNamed"), { name: label.name })}
+                  aria-label={t("labelDeleteNamed", { name: label.name })}
                   onClick={() => setDialog({ type: "delete", label })}>{t("labelDelete")}</Button>
               </div>}
             </li>
@@ -84,8 +84,9 @@ type FormErrors = { name?: string; color?: string; submit?: string };
 
 function formErrors(cause: unknown): FormErrors {
   if (cause instanceof ApiError && cause.code === "label_name_taken") return { name: errorMessage(cause) };
-  if (cause instanceof ApiError && cause.code === "validation" && cause.field === "name") return { name: t("errorNameUnavailable") };
-  if (cause instanceof ApiError && cause.code === "validation" && cause.field === "color") return { color: t("labelColorInvalid") };
+  const field = validationField(cause);
+  if (field === "name") return { name: t("errorNameUnavailable") };
+  if (field === "color") return { color: t("labelColorInvalid") };
   return { submit: errorMessage(cause) };
 }
 

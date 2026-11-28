@@ -21,16 +21,17 @@ import {
 import { Button, Callout, Field, Select, Textarea } from "@baton/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { errorMessage } from "../error-message";
-import { format, t } from "../i18n";
-import { useAuth } from "../layout/auth-guard";
-import { useWorkspace } from "../layout/workspace-guard";
+import { errorMessage } from "../shared/error-message";
+import { t } from "../i18n";
+import { useAuth } from "../platform/auth-guard";
+import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
 import { NavigationLink } from "../platform/navigation";
-import { statusKeyLabel } from "../status-label";
+import { statusKeyLabel } from "../shared/status-label";
 import { memberName } from "./issue-display";
-import { LoadFeedback } from "../settings/settings-controls";
+import { LoadFeedback } from "../shared/load-feedback";
 import { ReviewDeliveryFields } from "./review-delivery-fields";
+import { findById } from "../shared/actor-directory";
 
 type Round = IssueReviews["reviews"][number];
 const stateLabels = {
@@ -56,17 +57,17 @@ function RoundDetails({
   const submitter =
     round.submittedBy.type === "member"
       ? memberName(round.submittedBy.id, members)
-      : (agents?.find((a) => a.id === round.submittedBy.id)?.name ?? round.submittedBy.id);
+      : (findById(agents, round.submittedBy.id)?.name ?? round.submittedBy.id);
   return (
     <div id={`review-${round.id}`} className="grid scroll-mt-4 gap-2">
       <p className="text-caption text-muted">
-        {format(t("reviewPeople"), { submitter, reviewer: memberName(round.reviewerId, members) })}
+        {t("reviewPeople", { submitter, reviewer: memberName(round.reviewerId, members) })}
       </p>
       {round.squadId && (
         <p className="text-caption">
           {t("reviewSquad")} ·{" "}
           <NavigationLink href={paths.squad(slug, round.squadId)}>
-            {squads?.find((squad) => squad.id === round.squadId)?.name ?? round.squadId}
+            {findById(squads, round.squadId)?.name ?? round.squadId}
           </NavigationLink>
         </p>
       )}
@@ -85,12 +86,12 @@ function RoundDetails({
         ))}
       {round.commentId && (
         <a className="justify-self-start text-caption text-info-ink underline" href={`#comment-${round.commentId}`}>
-          {format(t("reviewSource"), { version: round.commentRevision ?? 1 })}
+          {t("reviewSource", { version: round.commentRevision ?? 1 })}
         </a>
       )}
       {round.runId && <NavigationLink href={paths.run(slug, round.runId)}>{t("runDetail")}</NavigationLink>}
       {round.decidedBy && (
-        <p className="text-caption">{format(t("reviewSigned"), { reviewer: memberName(round.decidedBy, members) })}</p>
+        <p className="text-caption">{t("reviewSigned", { reviewer: memberName(round.decidedBy, members) })}</p>
       )}
     </div>
   );
@@ -288,7 +289,7 @@ export function IssueReviewPanel({
       {pending && (
         <div className="grid gap-3">
           <h3 className="font-medium">
-            {format(t("reviewVersion"), { round: pending.round })} · {t("reviewPending")}
+            {t("reviewVersion", { round: pending.round })} · {t("reviewPending")}
           </h3>
           <RoundDetails round={pending} members={members} agents={agents} squads={squads.data?.squads} />
           {rounds[1]?.state === "returned" && (
@@ -349,7 +350,7 @@ export function IssueReviewPanel({
         .map((r) => (
           <details key={r.id} className="border-t border-divider pt-2">
             <summary className="cursor-pointer font-medium">
-              {format(t("reviewVersion"), { round: r.round })} · {t(stateLabels[r.state])}
+              {t("reviewVersion", { round: r.round })} · {t(stateLabels[r.state])}
               {r.invalidatedAt && ` · ${t("reviewInvalidated")}`}
             </summary>
             <RoundDetails round={r} members={members} agents={agents} squads={squads.data?.squads} />

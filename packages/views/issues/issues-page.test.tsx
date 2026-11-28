@@ -3,7 +3,7 @@ import { createMemoryStorage } from "@baton/core";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useState } from "react";
 import { expect, test } from "vitest";
-import { format, t } from "../i18n";
+import { t } from "../i18n";
 import { activeAgent, archivedAgent, click, fill } from "../test-support";
 import { IssueBoard, IssuesPage } from "./issues-page";
 import { failure, issue, labelSummary, membersWithoutHandler, mountIssues, project } from "./issue-test-support";
@@ -14,7 +14,7 @@ const columnNames = () => screen.getAllByRole("region").filter(region => within(
   .map(region => within(region).getByRole("heading").textContent);
 
 const moveButton = (number: number) => screen.getByRole("button", {
-  name: format(t("issueMove"), { name: `ACM-${number}` }),
+  name: t("issueMove", { name: `ACM-${number}` }),
 });
 
 function moves(number: number) {
@@ -68,7 +68,7 @@ test.each(["board", "list"])("the %s move menu reorders a handoff step without c
   });
   await screen.findByRole("link", { name: "Task 3" });
   if (view === "list") click(t("issueListView"));
-  fireEvent.click(moves(3).getByRole("menuitem", { name: format(t("moveUp"), { name: "ACM-3" }) }));
+  fireEvent.click(moves(3).getByRole("menuitem", { name: t("moveUp", { name: "ACM-3" }) }));
   await waitFor(() => expect(writes).toEqual([{
     path: "/api/issues/id-3/move", method: "POST", body: { status_key: "todo", before_id: "id-1", after_id: "id-2" },
   }]));
@@ -77,7 +77,7 @@ test.each(["board", "list"])("the %s move menu reorders a handoff step without c
 });
 
 function movedTo(status: string) {
-  return format(t("issueMoveToTop"), { status });
+  return t("issueMoveToTop", { status });
 }
 
 test.each([false, true])("cross-status moves are refused for the card's own workflow (project pending: %s)", async (pending) => {
@@ -92,7 +92,7 @@ test.each([false, true])("cross-status moves are refused for the card's own work
   await screen.findByRole("link", { name: "Task 1" });
   const menu = moves(1);
   expect(menu.queryByRole("menuitem", { name: movedTo("Review") })).toBeNull();
-  const down = menu.getByRole("menuitem", { name: format(t("moveDown"), { name: "ACM-1" }) });
+  const down = menu.getByRole("menuitem", { name: t("moveDown", { name: "ACM-1" }) });
   if (pending) expect(menu.queryByRole("menuitem", { name: movedTo(t("statusDone")) })).toBeNull();
   else expect(menu.getByRole("menuitem", { name: movedTo(t("statusDone")) })).toBeTruthy();
   fireEvent.click(down);
@@ -134,7 +134,7 @@ test("handoff names the member and target, cancel preserves placement, and confi
   await screen.findByRole("link", { name: "Task 1" });
   await screen.findByRole("option", { name: "Alice" });
   fireEvent.click(moves(1).getByRole("menuitem", { name: movedTo(t("statusDone")) }));
-  expect(within(await screen.findByRole("dialog")).getByText(format(t("issueHandoffMove"), {
+  expect(within(await screen.findByRole("dialog")).getByText(t("issueHandoffMove", {
     member: "Alice", status: t("statusDone"),
   }))).toBeTruthy();
   click(t("cancel"));
@@ -196,7 +196,7 @@ test("view choice and shown or hidden columns persist, and the list follows work
   await screen.findByRole("link", { name: "Task 2" });
   expect(columnNames()).toEqual([t("statusTodo"), "Review", t("statusCancelled")]);
   expect(screen.getByRole("button", { name: t("issueListView") }).getAttribute("aria-pressed")).toBe("true");
-  expect(screen.queryByRole("button", { name: format(t("issueDrag"), { name: "ACM-1" }) })).toBeNull();
+  expect(screen.queryByRole("button", { name: t("issueDrag", { name: "ACM-1" }) })).toBeNull();
 });
 
 test.each(["board", "list"])("paging uses the next cursor in %s view and a failing column retries independently", async view => {
@@ -233,7 +233,7 @@ test("the move menu can move a card to the top of a legal status hidden by a fil
   await waitFor(() => expect(writes).toEqual([{
     path: "/api/issues/id-1/move", method: "POST", body: { status_key: "done", before_id: null, after_id: null },
   }]));
-  const message = await screen.findByText(format(t("issueMoved"), { name: "ACM-1", status: t("statusDone") }));
+  const message = await screen.findByText(t("issueMoved", { name: "ACM-1", status: t("statusDone") }));
   expect(message.closest("[aria-live=polite]")).toBeTruthy();
   expect(document.activeElement).toBe(moveButton(3));
 });
@@ -244,7 +244,7 @@ test("move down restores focus to the reordered card", async () => {
     respond: (_, method) => method === "POST" ? Response.json({ ...issue(1), rebalanced: false }) : undefined,
   });
   await screen.findByRole("link", { name: "Task 3" });
-  fireEvent.click(moves(1).getByRole("menuitem", { name: format(t("moveDown"), { name: "ACM-1" }) }));
+  fireEvent.click(moves(1).getByRole("menuitem", { name: t("moveDown", { name: "ACM-1" }) }));
   await waitFor(() => expect(writes).toEqual([{
     path: "/api/issues/id-1/move", method: "POST", body: { status_key: "todo", before_id: "id-2", after_id: "id-3" },
   }]));
@@ -274,7 +274,7 @@ test("a move into a hidden column focuses the previous card when there is no nex
   await screen.findByRole("link", { name: "Task 2" });
   chooseToggle(t("issueColumns"), t("statusDone"));
   fireEvent.click(moves(2).getByRole("menuitem", { name: movedTo(t("statusDone")) }));
-  await screen.findByText(format(t("issueMoved"), { name: "ACM-2", status: t("statusDone") }));
+  await screen.findByText(t("issueMoved", { name: "ACM-2", status: t("statusDone") }));
   expect(document.activeElement).toBe(moveButton(1));
 });
 
@@ -288,7 +288,7 @@ test("a move into a hidden column focuses the column menu when the source disapp
   expect(within(source).getByRole("link", { name: "Task 1" })).toBeTruthy();
   chooseToggle(t("issueColumns"), t("statusDone"));
   fireEvent.click(moves(1).getByRole("menuitem", { name: movedTo(t("statusDone")) }));
-  await screen.findByText(format(t("issueMoved"), { name: "ACM-1", status: t("statusDone") }));
+  await screen.findByText(t("issueMoved", { name: "ACM-1", status: t("statusDone") }));
   expect(screen.queryByRole("region", { name: "Review" })).toBeNull();
   expect(document.activeElement).toBe(screen.getByRole("button", { name: t("issueColumns") }));
 });
@@ -327,7 +327,7 @@ test("menu supports arrow navigation, Home, End, Escape, and outside click", asy
   mountIssues(<IssuesPage />, { issues: [issue(1), issue(2)] });
   await screen.findByRole("link", { name: "Task 1" });
   const menu = moves(1);
-  const down = menu.getByRole("menuitem", { name: format(t("moveDown"), { name: "ACM-1" }) });
+  const down = menu.getByRole("menuitem", { name: t("moveDown", { name: "ACM-1" }) });
   const last = menu.getByRole("menuitem", { name: movedTo(t("statusCancelled")) });
   expect(document.activeElement).toBe(down);
   fireEvent.keyDown(down, { key: "End" });
@@ -375,7 +375,7 @@ test("a move before members load names the configured handler and submits once i
   await screen.findByRole("link", { name: "Task 1" });
   fireEvent.click(moves(1).getByRole("menuitem", { name: movedTo(t("statusDone")) }));
   const dialog = await screen.findByRole("dialog");
-  expect(within(dialog).getByText(format(t("issueHandoffMove"), {
+  expect(within(dialog).getByText(t("issueHandoffMove", {
     member: t("issueConfiguredHandler"), status: t("statusDone"),
   }))).toBeTruthy();
   finishMembers(membersWithoutHandler(new URL("https://baton.test/api/members"))!);
@@ -441,7 +441,7 @@ test("board cards name active and archived agents and use a neutral fallback for
   await screen.findByRole("link", { name: "Task 1" });
   const column = within(todo());
   expect(await column.findByText(activeAgent.name)).toBeTruthy();
-  expect(column.getByText(format(t("agentArchivedName"), { name: archivedAgent.name }))).toBeTruthy();
+  expect(column.getByText(t("agentArchivedName", { name: archivedAgent.name }))).toBeTruthy();
   expect(column.getByText(t("issueAgentUnavailable"))).toBeTruthy();
 });
 
@@ -474,7 +474,7 @@ test.each([
   });
   await screen.findByRole("link", { name: "Task 3" });
   if (view === "list") click(t("issueListView"));
-  const archived = format(t("agentArchivedName"), { name: archivedAgent.name });
+  const archived = t("agentArchivedName", { name: archivedAgent.name });
   const select = within(screen.getByLabelText(t("issueAssignee")));
   expect(await select.findByRole("option", { name: archived })).toHaveProperty("value", assignee);
   fill(t("issueAssignee"), assignee);
@@ -497,7 +497,7 @@ test("cards show up to three label chips with an overflow count and the label fi
   const card = (await screen.findByRole("link", { name: "Task 1" })).closest("li");
   if (!card) throw new Error("Issue card is missing");
   expect(Array.from(card.querySelectorAll("[data-label-chip]"), chip => chip.textContent)).toEqual(["Bug", "UI", "docs"]);
-  expect(within(card).getByLabelText(format(t("labelMore"), { count: 1 })).textContent).toBe("+1");
+  expect(within(card).getByLabelText(t("labelMore", { count: 1 })).textContent).toBe("+1");
 
   await screen.findByRole("option", { name: "Bug" });
   expect((screen.getByLabelText(t("labelFilter")) as HTMLSelectElement).value).toBe("");
@@ -522,5 +522,5 @@ test.each(["board", "list"])("waiting badge appears in the %s layout", async vie
   mountIssues(<IssuesPage />, { issues: [issue(1, "todo", { waiting_count: 2, has_cancelled_blocker: true })] });
   await screen.findByRole("link", { name: "Task 1" });
   if (view === "list") fireEvent.click(screen.getByRole("button", { name: t("issueListView") }));
-  expect(await screen.findByText(format(t("issueWaitingCount"), { count: 2 }))).toBeTruthy();
+  expect(await screen.findByText(t("issueWaitingCount", { count: 2 }))).toBeTruthy();
 });

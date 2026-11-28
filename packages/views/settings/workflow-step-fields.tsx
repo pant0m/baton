@@ -2,8 +2,8 @@ import { actorKeyOf, canSetWorkflowHandoff, decodeActorKey, type Agent, type Mem
 import { Callout, Field, Select, Textarea } from "@baton/ui";
 import { useId } from "react";
 import { ActorOptions, agentName, isSquadSelectable, squadName } from "../agents/actor-options";
-import { format, t } from "../i18n";
-import { tSquads } from "../i18n/zh-squads";
+import { t } from "../i18n";
+import { findById, findMember } from "../shared/actor-directory";
 
 type Step = Required<Omit<WorkflowStepInput,"requiresReview">> & Pick<WorkflowStepInput,"requiresReview">;
 type Option = { value: string; label: string };
@@ -22,7 +22,7 @@ export function archivedNewHandler(
     return Boolean(agents?.some(agent => agent.id === id && agent.archivedAt !== null));
   }
   if (type === "squad") {
-    const squad = squads?.find(item => item.id === id);
+    const squad = findById(squads, id);
     return Boolean(squad && !isSquadSelectable(squad, agents));
   }
   return false;
@@ -46,7 +46,7 @@ export function WorkflowStepFields({ step, persistedHandler, name, fixed, member
   const heading = useId();
   const { type, id } = step.handler;
   const handlerError = archivedNewHandler(step, persistedHandler, agents, squads)
-    ? (type === "squad" ? tSquads("workflowArchivedNewSquadHandler") : t("workflowArchivedNewHandler"))
+    ? (type === "squad" ? t("workflowArchivedNewSquadHandler") : t("workflowArchivedNewHandler"))
     : error.handler_type ?? error.handler_id;
   const editable = type !== "unknown" && canSetWorkflowHandoff(step.statusKey);
   const activeAgent = type === "agent" && agents?.some(agent => agent.id === id && agent.archivedAt === null);
@@ -60,7 +60,7 @@ export function WorkflowStepFields({ step, persistedHandler, name, fixed, member
         {props => <Select {...props} value={value ?? ""} onChange={event => change({ [key]: event.target.value || null })}>
           <option value="">{empty}</option>
           {value && !targets.some(option => option.value === value) &&
-            <option value={value} disabled>{format(t("workflowMissingTarget"), { name: statusName(value) })}</option>}
+            <option value={value} disabled>{t("workflowMissingTarget", { name: statusName(value) })}</option>}
           {targets.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
         </Select>}
       </Field>
@@ -133,7 +133,7 @@ export function handlerLabel(
   squads?: readonly Squad[],
 ) {
   if (type === "none") return t("workflowNoHandoff");
-  if (type === "member") return members.find(member => member.userId === id)?.name ?? t(membersTruncated ? "issueMemberUnavailable" : "workflowFormerMember");
+  if (type === "member") return findMember(members, id)?.name ?? t(membersTruncated ? "issueMemberUnavailable" : "workflowFormerMember");
   if (type === "agent") return agentName(id, agents);
   if (type === "squad") return squadName(id, squads, agents);
   return t("workflowUnknownHandler");
