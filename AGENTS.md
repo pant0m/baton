@@ -29,20 +29,28 @@ Baton 的概念、行为和技术路线对齐 Multica。本机有一份它的代
 | `server/internal/realtime` | 推给用户客户端的 WebSocket |
 | `server/internal/daemonws` | 执行端的 WebSocket |
 | `server/internal/daemon` | 执行端：认领、准备目录、下发技能和配置、启动 CLI、上报 |
-| `server/pkg/agent` | 各 CLI 的适配器 |
-| `server/pkg/protocol` | 服务端和执行端之间的消息定义 |
+| `server/internal/archtest` | 用 Go 测试检查分层、引擎无关、路径 ID 解析、子进程入口和前后端常量一致 |
+| `server/pkg/agent` | 引擎注册表、安全（密钥解码、输出脱敏）和各 CLI 适配器（`pi`、`claude`、`codex`、`grok`） |
+| `server/pkg/agent/catalog` | 构造每个引擎的适配器，唯一同时引用所有适配器的包 |
+| `server/pkg/agent/internal/cliproc` | 启动和管理 CLI 子进程的唯一入口 |
+| `server/pkg/protocol` | 服务端和执行端之间的消息定义，含规范的运行事件和回复重建 |
 | `server/pkg/db/queries` | 手写 SQL |
 | `server/pkg/db/generated` | sqlc 生成，不手改 |
-| `server/migrations` | 迁移文件 |
+| `server/pkg/db/pgconv` | pgx 类型和 Go 类型之间的转换 |
+| `server/migrations` | 迁移文件和迁移守卫测试 |
 | `packages/core/` | 无界面的逻辑：接口客户端、类型、查询、状态。不引入界面库、`react-dom`、`next/*`，不读 `process.env` |
 | `packages/ui/` | 基础组件和样式。不含业务逻辑，不引用 `core` |
-| `packages/views/` | 业务页面和业务组件。不定义状态仓库，不引入 `next/*` |
+| `packages/views/` | 业务页面和业务组件，按功能分目录。不定义状态仓库，不引入 `next/*` |
+| `packages/views/shared` | 多个功能共用的业务组件和工具（成员与智能体显示、错误文案、加载反馈、Markdown） |
+| `packages/views/platform` | 应用接线：接口、导航、登录态、工作区、实时连接、主题 |
+| `packages/views/i18n/catalog` | 全部界面文案，按领域分片，通过 `t()` 读取 |
 | `apps/web/` | Next.js 路由和布局。框架相关的代码只放这里 |
 
 - 依赖方向：`views → core + ui`。`core` 和 `ui` 互不依赖。
+- `packages/views` 内：功能目录可以引用 `shared`、`platform`、`i18n`。这三层只能按 `shared → platform → i18n` 向下引用，不得引用功能目录或包入口 `index.ts`。两个功能都要用的代码移进 `shared`，功能目录之间不得互相循环引用。
 - 请求方向：`router → middleware → handler → service → sqlc 查询 → PostgreSQL`，不跨层调用。
 - 执行端的代码不得直接访问数据库。它只通过 `pkg/protocol` 的消息和带令牌的 HTTP 接口与服务端交互，哪怕两者跑在同一台机器上。
-- 服务端的代码里不出现某个具体 CLI 的名字或参数。这些只在 `pkg/agent` 和 `internal/daemon` 里。
+- 服务端和执行端的代码里不出现某个具体 CLI 的名字或参数，这些只在 `pkg/agent` 里。`internal/daemon` 和 `internal/cli` 只通过 `pkg/agent` 和 `pkg/agent/catalog` 泛化地使用引擎，由 `archtest` 检查。
 
 ## 数据和迁移
 
@@ -104,6 +112,18 @@ Baton 的概念、行为和技术路线对齐 Multica。本机有一份它的代
 - TypeScript：不用 `any`；共享包直接导出 `.ts` / `.tsx` 源文件，由使用它的应用编译。
 - 界面优先用 `packages/ui` 里已有的组件，缺了再加，不在业务页面里临时写一份。
 
+## 自动守护的约束
+
+下面这些约束由测试或 lint 强制，`make check` 会跑到。改动触发失败时修代码，不要放宽检查。
+
+- 迁移：`migrations/schema_guardrails_test.go` 断言 `036_drop_usage_budget_fk` 之后 `pg_constraint` 里没有任何外键，静态检查迁移 SQL 不声明外键、编号成对连续，并用 SHA-256 校验清单锁定已合入的迁移，改了旧迁移会失败。
+- 锁的顺序：`internal/testutil/lockorder.go` 给所有用数据库的测试挂上 `pgx.QueryTracer` 和 `BatchTracer`，从 `SELECT ... FOR`、`UPDATE`、`DELETE` 解析出加锁的表，按"锁的顺序"一节的表顺序（14 级）检查每个事务只向后加锁、同级互斥表（`issues`/`chats`、`skills`/`mcp_servers`）不同时加锁，`members` 只能在任何有序表之前加锁。它只看表级顺序：同一张表内按 `id asc` 加锁、同表重复加锁以及同一事务刚 `INSERT` 的表随后 `UPDATE`/`DELETE` 仍靠代码评审。
+- 请求体：浏览器路由默认用 `DisallowUnknownFields` 严格解析 JSON，未知字段返回 400。执行端协议路由 `/api/daemon/*`（含 `/api/daemon/runs/*` 的运行回调），以及命令行和运行令牌会写的 `actor` 路由（创建、更新、移动任务，发评论，续期令牌）显式挂 `allowUnknownJSONFields` / `dropUnknownJSONFields`，忽略新版客户端多出的字段。新增这类路由要说明为什么需要放宽。
+- 前端 ESLint：`baton/package-imports`（包间依赖方向）、`no-view-cache-mutation`（`views` 不直接改 Query 缓存）、`no-cjk-outside-i18n`（中文只在文案目录）、`no-raw-run-event-dialect`（运行事件只经 `normalizeRunEvent` 读取）、`shared-view-boundaries`（"目录和边界"里的 `views` 分层，含 `import()` 类型引用）、`clipboard-access`（剪贴板只经 `useCopy` / `CopyButton`）。
+- 引用环：`scripts/eslint-boundaries.test.mjs` 解析 `packages/core`、`packages/ui`、`packages/views` 全部非测试文件的引用，断言文件之间和 `packages/views` 功能目录之间都没有循环引用。
+- 回复重建：`packages/core` 的 `reconstructChatStream` 与 `pkg/protocol` 的 `ReconstructAssistantText` 用同一套规则拼接回复，两边的测试共用 `server/pkg/protocol/testdata/runevent_cases.json`。
+- 工具链：Node.js 不低于 22（根 `package.json` 的 `engines`）。
+
 ## 开发和验证
 
 命令以 `Makefile` 和各包的 `package.json` 为准。下面是约定好的入口，搭骨架时按此实现：
@@ -114,7 +134,7 @@ Baton 的概念、行为和技术路线对齐 Multica。本机有一份它的代
 | 数据库迁移 | `make migrate-up`、`make migrate-down` |
 | 重新生成 sqlc | `make sqlc` |
 | Go 后端 | `make test` |
-| 前端 | `pnpm typecheck`、`pnpm lint`、`pnpm test` |
+| 前端 | `pnpm typecheck`、`pnpm lint`、`pnpm test`（含 `pnpm test:lint-rules`、`pnpm test:fake-clis`） |
 | 端到端 | `pnpm exec playwright test` |
 | 提交前全量检查 | `make check` |
 
