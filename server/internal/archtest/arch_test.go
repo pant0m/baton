@@ -4,9 +4,13 @@
 package archtest
 
 import (
+	"fmt"
 	"go/ast"
+	"go/importer"
 	"go/parser"
 	"go/token"
+	"go/types"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -18,6 +22,8 @@ import (
 	"testing"
 
 	"golang.org/x/tools/go/packages"
+
+	"baton/server/pkg/agent"
 )
 
 const module = "baton/server"
@@ -145,14 +151,22 @@ func TestLayerImports(t *testing.T) {
 	}
 }
 
-// engineNames are the CLI kinds the daemon knows. Only pkg/agent, which owns
-// the engine registry and the adapters, may name them (AGENTS.md: the server
-// never names a specific CLI); the daemon and the command line read them
-// from agent.Engines.
-var engineNames = []string{"claude", "codex", "grok", "opencode", "pi"}
+// retiredEngineNames are CLI kinds Baton once considered or supported. They
+// stay forbidden outside pkg/agent so a removed engine cannot creep back in
+// by name.
+var retiredEngineNames = []string{"opencode"}
+
+// engineNames are the CLI kinds the daemon knows, read from the engine
+// registry, plus the retired ones. Only pkg/agent, which owns the registry and
+// the adapters, may name them (AGENTS.md: the server never names a specific
+// CLI); the daemon and the command line read them from agent.Engines.
+func engineNames() []string {
+	return append(agent.EngineKinds(), retiredEngineNames...)
+}
 
 func TestServerIsEngineAgnostic(t *testing.T) {
 	allowed := []string{module + "/pkg/agent"}
+	names := engineNames()
 	for _, p := range load(t) {
 		if !inPackageTree(p.PkgPath, module) || slices.ContainsFunc(allowed, func(root string) bool { return inPackageTree(p.PkgPath, root) }) {
 			continue
@@ -164,12 +178,318 @@ func TestServerIsEngineAgnostic(t *testing.T) {
 					return true
 				}
 				value, err := strconv.Unquote(lit.Value)
-				if err == nil && slices.Contains(engineNames, value) {
+				if err == nil && slices.Contains(names, value) {
 					t.Errorf("%s names CLI %q; engine specifics belong in pkg/agent and its engine registry",
 						p.Fset.Position(lit.Pos()), value)
 				}
 				return true
 			})
+		}
+	}
+}
+
+var (
+	webKnownKinds = regexp.MustCompile(`KNOWN_CLI_KINDS\s*=\s*\[([^\]]*)\]`)
+	webQuoted     = regexp.MustCompile(`"([^"]*)"`)
+	webKindEntry  = regexp.MustCompile(`(?m)^\s*(\w+):\s*\{\s*kind:\s*"([^"]*)",\s*label:\s*"([^"]*)"`)
+)
+
+// TestCLIKindsMatchWebClient keeps packages/core/runtimes/cli-kinds.ts, the
+// web client's list of engines, in step with the engine registry: the same
+// kinds in the same order, each labelled with the engine's display name.
+func TestCLIKindsMatchWebClient(t *testing.T) {
+	src, err := os.ReadFile(filepath.Join(serverRoot, "..", "packages", "core", "runtimes", "cli-kinds.ts"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	known := webKnownKinds.FindSubmatch(src)
+	if known == nil {
+		t.Fatal("KNOWN_CLI_KINDS not found in cli-kinds.ts; update the pattern")
+	}
+	var webKinds []string
+	for _, m := range webQuoted.FindAllSubmatch(known[1], -1) {
+		webKinds = append(webKinds, string(m[1]))
+	}
+	if !slices.Equal(webKinds, agent.EngineKinds()) {
+		t.Errorf("cli-kinds.ts KNOWN_CLI_KINDS = %v, want agent.EngineKinds() = %v", webKinds, agent.EngineKinds())
+	}
+	labels := map[string]string{}
+	for _, m := range webKindEntry.FindAllSubmatch(src, -1) {
+		key, kind, label := string(m[1]), string(m[2]), string(m[3])
+		if key != kind {
+			t.Errorf("cli-kinds.ts CLI_KINDS.%s has kind %q", key, kind)
+		}
+		labels[kind] = label
+	}
+	if len(labels) != len(agent.Engines()) {
+		t.Errorf("cli-kinds.ts CLI_KINDS has %d entries %v, want one per engine (%d)", len(labels), labels, len(agent.Engines()))
+	}
+	for _, engine := range agent.Engines() {
+		if label, ok := labels[engine.Kind]; !ok || label != engine.DisplayName {
+			t.Errorf("cli-kinds.ts CLI_KINDS.%s label = %q, want the engine display name %q", engine.Kind, label, engine.DisplayName)
+		}
+	}
+}
+
+// typedPackage is a server package type-checked against its dependencies'
+// compiled export data.
+type typedPackage struct {
+	path  string
+	fset  *token.FileSet
+	files []*ast.File
+	info  *types.Info
+}
+
+// loadTyped type-checks the named server packages. Dependencies come from the
+// go command's export data through the standard library's gc importer, which
+// always matches the toolchain (x/tools may lag a newer export format).
+func loadTyped(t *testing.T, patterns ...string) []typedPackage {
+	t.Helper()
+	roots, err := packages.Load(&packages.Config{
+		Mode: packages.NeedName | packages.NeedFiles | packages.NeedImports | packages.NeedDeps | packages.NeedExportFile,
+		Dir:  serverRoot,
+	}, patterns...)
+	if err != nil {
+		t.Fatalf("load %v: %v", patterns, err)
+	}
+	if len(roots) != len(patterns) {
+		t.Fatalf("load %v matched %d packages", patterns, len(roots))
+	}
+	exports := map[string]string{}
+	packages.Visit(roots, nil, func(p *packages.Package) {
+		for _, err := range p.Errors {
+			t.Fatalf("load %s: %v", p.PkgPath, err)
+		}
+		exports[p.PkgPath] = p.ExportFile
+	})
+	fset := token.NewFileSet()
+	imp := importer.ForCompiler(fset, "gc", func(path string) (io.ReadCloser, error) {
+		file, ok := exports[path]
+		if !ok || file == "" {
+			return nil, fmt.Errorf("no export data for %s", path)
+		}
+		return os.Open(file)
+	})
+	out := make([]typedPackage, 0, len(roots))
+	for _, root := range roots {
+		pkg := typedPackage{path: root.PkgPath, fset: fset, info: &types.Info{Uses: map[*ast.Ident]types.Object{}}}
+		for _, name := range root.GoFiles {
+			file, err := parser.ParseFile(fset, name, nil, parser.SkipObjectResolution)
+			if err != nil {
+				t.Fatal(err)
+			}
+			pkg.files = append(pkg.files, file)
+		}
+		conf := types.Config{Importer: imp}
+		if _, err := conf.Check(root.PkgPath, fset, pkg.files, pkg.info); err != nil {
+			t.Fatalf("type-check %s: %v", root.PkgPath, err)
+		}
+		out = append(out, pkg)
+	}
+	return out
+}
+
+// TestHTTPLayersDoNotQueryTheDatabase keeps SQL behind services: handlers and
+// middleware never build a *db.Queries (db.New) or call its query methods.
+// handler.New only hands Deps.Queries to the service constructors.
+func TestHTTPLayersDoNotQueryTheDatabase(t *testing.T) {
+	dbPath := module + "/pkg/db/generated"
+	for _, p := range loadTyped(t, "./internal/handler", "./internal/middleware") {
+		for _, file := range p.files {
+			ast.Inspect(file, func(n ast.Node) bool {
+				call, ok := n.(*ast.CallExpr)
+				if !ok {
+					return true
+				}
+				sel, ok := call.Fun.(*ast.SelectorExpr)
+				if !ok {
+					return true
+				}
+				obj := p.info.Uses[sel.Sel]
+				fn, ok := obj.(*types.Func)
+				if !ok || fn.Pkg() == nil || fn.Pkg().Path() != dbPath {
+					return true
+				}
+				recv := fn.Signature().Recv()
+				if recv == nil && fn.Name() == "New" {
+					t.Errorf("%s calls db.New; %s reaches the database only through internal/service", p.fset.Position(call.Pos()), p.path)
+				}
+				if recv != nil && isQueriesType(recv.Type(), dbPath) {
+					t.Errorf("%s calls (*db.Queries).%s; %s reaches the database only through internal/service", p.fset.Position(call.Pos()), fn.Name(), p.path)
+				}
+				return true
+			})
+		}
+	}
+}
+
+func isQueriesType(typ types.Type, dbPath string) bool {
+	if ptr, ok := typ.(*types.Pointer); ok {
+		typ = ptr.Elem()
+	}
+	named, ok := typ.(*types.Named)
+	return ok && named.Obj().Pkg() != nil && named.Obj().Pkg().Path() == dbPath && named.Obj().Name() == "Queries"
+}
+
+type pathIDParse struct {
+	pos token.Position
+	msg string
+}
+
+// pathIDParses reports every uuid.Parse of a chi.URLParam value in files:
+// parsed directly, through a local variable assigned from chi.URLParam, or by
+// passing such a value to a function of the same files that parses that
+// parameter.
+func pathIDParses(fset *token.FileSet, files []*ast.File) []pathIDParse {
+	isCall := func(e ast.Expr, pkg, name string) (*ast.CallExpr, bool) {
+		call, ok := ast.Unparen(e).(*ast.CallExpr)
+		if !ok {
+			return nil, false
+		}
+		sel, ok := call.Fun.(*ast.SelectorExpr)
+		if !ok || sel.Sel.Name != name {
+			return nil, false
+		}
+		id, ok := sel.X.(*ast.Ident)
+		return call, ok && id.Name == pkg
+	}
+	calleeName := func(call *ast.CallExpr) string {
+		switch fun := call.Fun.(type) {
+		case *ast.Ident:
+			return fun.Name
+		case *ast.SelectorExpr:
+			return fun.Sel.Name
+		}
+		return ""
+	}
+	// parsedParams[f] lists the parameter indices f passes to uuid.Parse.
+	parsedParams := map[string][]int{}
+	for _, file := range files {
+		for _, decl := range file.Decls {
+			fn, ok := decl.(*ast.FuncDecl)
+			if !ok || fn.Body == nil {
+				continue
+			}
+			var params []string
+			for _, field := range fn.Type.Params.List {
+				for _, name := range field.Names {
+					params = append(params, name.Name)
+				}
+			}
+			ast.Inspect(fn.Body, func(n ast.Node) bool {
+				e, ok := n.(ast.Expr)
+				if !ok {
+					return true
+				}
+				if call, ok := isCall(e, "uuid", "Parse"); ok && len(call.Args) == 1 {
+					if id, ok := call.Args[0].(*ast.Ident); ok {
+						if index := slices.Index(params, id.Name); index >= 0 {
+							parsedParams[fn.Name.Name] = append(parsedParams[fn.Name.Name], index)
+						}
+					}
+				}
+				return true
+			})
+		}
+	}
+	var found []pathIDParse
+	for _, file := range files {
+		for _, decl := range file.Decls {
+			fn, ok := decl.(*ast.FuncDecl)
+			if !ok || fn.Body == nil {
+				continue
+			}
+			fromURL := map[string]bool{}
+			tainted := func(e ast.Expr) bool {
+				if _, ok := isCall(e, "chi", "URLParam"); ok {
+					return true
+				}
+				id, ok := ast.Unparen(e).(*ast.Ident)
+				return ok && fromURL[id.Name]
+			}
+			ast.Inspect(fn.Body, func(n ast.Node) bool {
+				switch n := n.(type) {
+				case *ast.AssignStmt:
+					for i, rhs := range n.Rhs {
+						if id, ok := n.Lhs[min(i, len(n.Lhs)-1)].(*ast.Ident); ok && tainted(rhs) {
+							fromURL[id.Name] = true
+						}
+					}
+				case *ast.CallExpr:
+					if call, ok := isCall(n, "uuid", "Parse"); ok && len(call.Args) == 1 && tainted(call.Args[0]) {
+						found = append(found, pathIDParse{fset.Position(n.Pos()), fn.Name.Name + " parses a path parameter"})
+					}
+					for _, index := range parsedParams[calleeName(n)] {
+						if index < len(n.Args) && tainted(n.Args[index]) {
+							found = append(found, pathIDParse{fset.Position(n.Pos()), fn.Name.Name + " passes a path parameter to " + calleeName(n) + ", which parses it"})
+						}
+					}
+				}
+				return true
+			})
+		}
+	}
+	return found
+}
+
+// TestOnlyRespondParsesPathIDs keeps every UUID path parameter on the
+// helpers of internal/handler/respond.go (readResourceID, readValidatedID),
+// so malformed and nil IDs get one consistent answer.
+func TestOnlyRespondParsesPathIDs(t *testing.T) {
+	dir := filepath.Join(serverRoot, "internal", "handler")
+	paths, err := filepath.Glob(filepath.Join(dir, "*.go"))
+	if err != nil || len(paths) == 0 {
+		t.Fatalf("glob handler files = %v, %v", paths, err)
+	}
+	fset := token.NewFileSet()
+	var files []*ast.File
+	for _, path := range paths {
+		if strings.HasSuffix(path, "_test.go") {
+			continue
+		}
+		file, err := parser.ParseFile(fset, path, nil, parser.SkipObjectResolution)
+		if err != nil {
+			t.Fatal(err)
+		}
+		files = append(files, file)
+	}
+	for _, problem := range pathIDParses(fset, files) {
+		if filepath.Base(problem.pos.Filename) == "respond.go" {
+			continue
+		}
+		t.Errorf("%s: %s; read UUID path parameters with readResourceID or readValidatedID (respond.go)", problem.pos, problem.msg)
+	}
+}
+
+func TestPathIDParsesFindsEveryForm(t *testing.T) {
+	src := `package handler
+
+func direct(r *http.Request) { uuid.Parse(chi.URLParam(r, "id")) }
+
+func viaLocal(r *http.Request) {
+	raw := chi.URLParam(r, "id")
+	uuid.Parse(raw)
+}
+
+func viaHelper(r *http.Request) { parseTarget("x", chi.URLParam(r, "id")) }
+
+func parseTarget(kind, item string) { uuid.Parse(item) }
+
+func bodyOnly(item string) { uuid.Parse(item); parseTarget("x", item) }
+`
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, "fixture.go", src, parser.SkipObjectResolution)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := pathIDParses(fset, []*ast.File{file})
+	want := []string{"direct parses", "viaLocal parses", "viaHelper passes"}
+	if len(found) != len(want) {
+		t.Fatalf("found %v, want %d findings", found, len(want))
+	}
+	for i, w := range want {
+		if !strings.Contains(found[i].msg, w) {
+			t.Errorf("finding %d = %q, want %q", i, found[i].msg, w)
 		}
 	}
 }

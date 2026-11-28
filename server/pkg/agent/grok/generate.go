@@ -43,7 +43,7 @@ func (a Adapter) GenerateDraft(ctx context.Context, opts agent.GenerateOptions) 
 	if result.Outcome != "completed" {
 		return draft, fmt.Errorf("Grok draft generation failed: %s", result.FailureMessage)
 	}
-	return cliproc.ParseDraft("Grok", result.FinalText)
+	return cliproc.ParseDraft(engine.DisplayName, result.FinalText)
 }
 
 func (a Adapter) ListModels(ctx context.Context, opts agent.ListModelsOptions) (protocol.ListModelsResponse, error) {

@@ -631,7 +631,7 @@ func (w *localWorktreeSession) saveLeftovers(ctx context.Context, tip string) (s
 	if _, err := localGit(w.cfg).Combined(ctx, w.gitRoot, "update-ref", ref, commit, ""); err != nil {
 		ref = leftoverRefPrefix + w.branch + "/" + key + "-" + shortSHA(commit)
 		if out, err := localGit(w.cfg).Combined(ctx, w.gitRoot, "update-ref", ref, commit, ""); err != nil {
-			return "", fmt.Errorf("update leftover ref %s: %s: %w", ref, strings.TrimSpace(out), err)
+			return "", fmt.Errorf("update leftover ref %s: %s: %w", ref, redactGitDiagnostic(out), err)
 		}
 	}
 	return ref, nil
@@ -669,7 +669,7 @@ func (w *localWorktreeSession) recordState(ctx context.Context, checkpoint strin
 		return fmt.Errorf("write branch state commit: %w", err)
 	}
 	if out, err := localGit(w.cfg).Combined(ctx, w.gitRoot, "update-ref", localStateRefPrefix+w.branch, record); err != nil {
-		return fmt.Errorf("update branch state ref: %s: %w", strings.TrimSpace(out), err)
+		return fmt.Errorf("update branch state ref: %s: %w", redactGitDiagnostic(out), err)
 	}
 	return nil
 }
@@ -756,13 +756,13 @@ func captureUserWorkingSnapshot(ctx context.Context, cfg WorkspaceConfig, gitRoo
 	addArgs := []string{"add", "-A", "--", ":(exclude,glob)**/.baton/**"}
 	if out, err := localGit(cfg).Env(env...).Combined(ctx, gitRoot, addArgs...); err != nil {
 		if !seeded {
-			return "", fmt.Errorf("stage snapshot: %s: %w", strings.TrimSpace(out), err)
+			return "", fmt.Errorf("stage snapshot: %s: %w", redactGitDiagnostic(out), err)
 		}
 		if out, err := localGit(cfg).Env(env...).Combined(ctx, gitRoot, "read-tree", headSHA); err != nil {
-			return "", fmt.Errorf("seed snapshot from HEAD: %s: %w", strings.TrimSpace(out), err)
+			return "", fmt.Errorf("seed snapshot from HEAD: %s: %w", redactGitDiagnostic(out), err)
 		}
 		if out, err := localGit(cfg).Env(env...).Combined(ctx, gitRoot, addArgs...); err != nil {
-			return "", fmt.Errorf("stage snapshot after rebuild: %s: %w", strings.TrimSpace(out), err)
+			return "", fmt.Errorf("stage snapshot after rebuild: %s: %w", redactGitDiagnostic(out), err)
 		}
 	}
 	tree, err := localGit(cfg).Env(env...).Output(ctx, gitRoot, "write-tree")
@@ -928,7 +928,7 @@ func addLocalWorktreeForPlan(ctx context.Context, cfg WorkspaceConfig, gitRoot, 
 		return plan.name, !plan.continues, nil
 	}
 	if !isBranchUnavailableError(out) {
-		return "", false, fmt.Errorf("git worktree add failed: %s: %w", strings.TrimSpace(out), err)
+		return "", false, fmt.Errorf("git worktree add failed: %s: %w", redactGitDiagnostic(out), err)
 	}
 	alt := plan.altName(runID)
 	stamp := time.Now().Unix()
@@ -947,7 +947,7 @@ func addLocalWorktreeForPlan(ctx context.Context, cfg WorkspaceConfig, gitRoot, 
 			break
 		}
 	}
-	return "", false, fmt.Errorf("git worktree add fallback failed: %s: %w", strings.TrimSpace(out), err)
+	return "", false, fmt.Errorf("git worktree add fallback failed: %s: %w", redactGitDiagnostic(out), err)
 }
 
 func isBranchUnavailableError(output string) bool {
@@ -984,7 +984,7 @@ func replayUserWorkingSnapshot(ctx context.Context, cfg WorkspaceConfig, wtPath 
 	conflicts, listErr := listUnmergedPaths(ctx, cfg, wtPath)
 	if listErr != nil || len(conflicts) == 0 || !plan.continues {
 		_, _ = localGit(cfg).Combined(ctx, wtPath, "cherry-pick", "--abort")
-		return nil, fmt.Errorf("replay local edits into worktree: %s: %w", strings.TrimSpace(out), pickErr)
+		return nil, fmt.Errorf("replay local edits into worktree: %s: %w", redactGitDiagnostic(out), pickErr)
 	}
 	// Clear sequencer state while keeping conflict markers in the working tree for the agent.
 	_, _ = localGit(cfg).Combined(ctx, wtPath, "cherry-pick", "--quit")
@@ -1082,7 +1082,7 @@ func replaceConflictedTreePaths(ctx context.Context, cfg WorkspaceConfig, wtPath
 
 	env := []string{"GIT_INDEX_FILE=" + tmpPath}
 	if out, err := localGit(cfg).Env(env...).Combined(ctx, wtPath, "read-tree", tree); err != nil {
-		return "", fmt.Errorf("load merged tree: %s: %w", strings.TrimSpace(out), err)
+		return "", fmt.Errorf("load merged tree: %s: %w", redactGitDiagnostic(out), err)
 	}
 	for _, rel := range paths {
 		mode, obj, exists := gitTreeEntry(ctx, cfg, wtPath, currentHead, rel)
@@ -1091,7 +1091,7 @@ func replaceConflictedTreePaths(ctx context.Context, cfg WorkspaceConfig, wtPath
 			continue
 		}
 		if out, err := localGit(cfg).Env(env...).Combined(ctx, wtPath, "update-index", "--add", "--cacheinfo", fmt.Sprintf("%s,%s,%s", mode, obj, rel)); err != nil {
-			return "", fmt.Errorf("replace conflicted path %q: %s: %w", rel, strings.TrimSpace(out), err)
+			return "", fmt.Errorf("replace conflicted path %q: %s: %w", rel, redactGitDiagnostic(out), err)
 		}
 	}
 	return localGit(cfg).Env(env...).Output(ctx, wtPath, "write-tree")
@@ -1113,7 +1113,7 @@ func commitWorktreeBaseline(ctx context.Context, cfg WorkspaceConfig, wtPath str
 
 func commitWorktreeAll(ctx context.Context, cfg WorkspaceConfig, wtPath, message string, allowEmpty bool) (bool, error) {
 	if out, err := localGit(cfg).Combined(ctx, wtPath, "add", "-A"); err != nil {
-		return false, fmt.Errorf("git add: %s: %w", strings.TrimSpace(out), err)
+		return false, fmt.Errorf("git add: %s: %w", redactGitDiagnostic(out), err)
 	}
 	args := append(gitCommitIdentityArgs(ctx, cfg, wtPath), "commit", "--no-verify")
 	if allowEmpty {
@@ -1124,7 +1124,7 @@ func commitWorktreeAll(ctx context.Context, cfg WorkspaceConfig, wtPath, message
 		if strings.Contains(out, "nothing to commit") {
 			return false, nil
 		}
-		return false, fmt.Errorf("git commit: %s: %w", strings.TrimSpace(out), err)
+		return false, fmt.Errorf("git commit: %s: %w", redactGitDiagnostic(out), err)
 	}
 	return true, nil
 }
@@ -1141,10 +1141,10 @@ func stageWorktreeToTempTree(ctx context.Context, cfg WorkspaceConfig, wtPath st
 
 	env := []string{"GIT_INDEX_FILE=" + tmpPath}
 	if out, err := localGit(cfg).Env(env...).Combined(ctx, wtPath, "read-tree", "HEAD"); err != nil {
-		return "", fmt.Errorf("read-tree HEAD: %s: %w", strings.TrimSpace(out), err)
+		return "", fmt.Errorf("read-tree HEAD: %s: %w", redactGitDiagnostic(out), err)
 	}
 	if out, err := localGit(cfg).Env(env...).Combined(ctx, wtPath, "add", "-A"); err != nil {
-		return "", fmt.Errorf("stage worktree: %s: %w", strings.TrimSpace(out), err)
+		return "", fmt.Errorf("stage worktree: %s: %w", redactGitDiagnostic(out), err)
 	}
 	return localGit(cfg).Env(env...).Output(ctx, wtPath, "write-tree")
 }

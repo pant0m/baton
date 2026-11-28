@@ -16,7 +16,12 @@ import (
 	"baton/server/pkg/protocol"
 )
 
-const kind = "claude"
+var engine = agent.MustEngine(agent.KindClaude)
+
+// runName prefixes run, draft and argument errors ("Claude run timed out"),
+// matching the other Claude messages of this package; probes
+// use the engine display name.
+const runName = "Claude"
 
 type Adapter struct {
 	BinaryPath string
@@ -24,17 +29,17 @@ type Adapter struct {
 
 var _ agent.Adapter = Adapter{}
 
-func (a Adapter) Kind() string { return kind }
+func (a Adapter) Kind() string { return engine.Kind }
 
 func (a Adapter) binary() string {
 	if a.BinaryPath == "" {
-		return "claude"
+		return engine.DefaultBinary
 	}
 	return a.BinaryPath
 }
 
 func (a Adapter) Probe(ctx context.Context) (agent.ProbeInfo, error) {
-	info, err := cliproc.Probe(ctx, kind, "Claude", a.binary())
+	info, err := cliproc.Probe(ctx, engine.Kind, engine.DisplayName, a.binary())
 	info.MidRunInput = info.Available
 	return info, err
 }
@@ -120,7 +125,7 @@ func (a Adapter) Start(ctx context.Context, opts agent.RunOptions) (agent.Sessio
 	}
 	args = append(args, opts.CustomArgs...)
 	spec := cliproc.Spec{
-		Name: "Claude", Binary: a.binary(), Args: args, Env: env, Dir: opts.WorkDir, Stdin: prompt,
+		Name: runName, Binary: a.binary(), Args: args, Env: env, Dir: opts.WorkDir, Stdin: prompt,
 		Timeout: opts.Timeout, Redactor: redactor, Cleanup: cleanup, Parser: &parser{},
 	}
 	if steerable {

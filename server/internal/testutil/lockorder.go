@@ -13,8 +13,8 @@ import (
 )
 
 // lockRanks is the row lock order of AGENTS.md ("锁的顺序"). Tables sharing a
-// rank (issues/chats, skills/mcp_servers) are never locked together in one
-// transaction, so either order between them is accepted.
+// rank (issues/chats, skills/mcp_servers) are mutually exclusive: one
+// transaction locks rows of at most one of them, which the tracer reports.
 var lockRanks = map[string]int{
 	"workspaces":     1,
 	"issue_statuses": 2,
@@ -46,6 +46,10 @@ type LockOrderViolation struct {
 }
 
 func (v LockOrderViolation) String() string {
+	if rank, ok := lockRanks[v.Locked]; ok && rank == lockRanks[v.Held] {
+		return fmt.Sprintf("locked %s (%s) in the transaction that locked %s (%s); they share a rank and are mutually exclusive",
+			v.Locked, v.LockedQuery, v.Held, v.HeldQuery)
+	}
 	return fmt.Sprintf("locked %s (%s) after %s (%s)", v.Locked, v.LockedQuery, v.Held, v.HeldQuery)
 }
 
@@ -57,12 +61,42 @@ type txLocks struct {
 	// delete re-locks its runs after the run inputs), so it is not reported;
 	// the tracer cannot see row identity to tell held rows from new ones.
 	held []string
+	// inserted lists every table the transaction inserted into.
+	inserted []string
 }
 
 // lockOrderTracer checks every statement a pool runs against lockRanks. Pool
 // connections run concurrently, so state is kept per backend process: a
 // connection runs one statement at a time, and its transaction status at the
 // start of each statement tells whether the previous transaction has ended.
+//
+// It traces single statements (pgx.QueryTracer) and batches
+// (pgx.BatchTracer) alike, and works at table granularity. Per transaction it
+// enforces:
+//
+//   - rank order: no row lock on a table ranked below one already locked;
+//   - mutual exclusion: no row locks on two tables of one rank (issues and
+//     chats, skills and mcp_servers);
+//   - members only before any ranked table.
+//
+// A row lock is an explicit FOR UPDATE / FOR NO KEY UPDATE / FOR SHARE /
+// FOR KEY SHARE clause, or the target of UPDATE or DELETE, which lock the rows
+// they change (see LockedTables). INSERT takes no lock on existing rows and is
+// not tracked; neither is INSERT ... ON CONFLICT DO UPDATE.
+//
+// Code review still owns what SQL text cannot show:
+//
+//   - row order within a table (the "id asc" / "key asc" of AGENTS.md), since
+//     the tracer never sees row identity;
+//   - re-locking a table the transaction already holds after a later rank
+//     (chat delete re-locks its runs after the run inputs): the tracer accepts
+//     it because it cannot tell held rows from new ones;
+//   - an UPDATE or DELETE after a later rank on a table the transaction has
+//     inserted into: the tracer accepts it as touching only the new rows, which
+//     no other transaction can see (creating an issue holds its dependency
+//     start after locking agents);
+//   - locks taken by triggers, functions or raw SQL that hides its target
+//     table, and statements on a connection that bypasses the tracer.
 type lockOrderTracer struct {
 	mu         sync.Mutex
 	conns      map[uint32]*txLocks
@@ -73,40 +107,76 @@ func newLockOrderTracer() *lockOrderTracer {
 	return &lockOrderTracer{conns: map[uint32]*txLocks{}}
 }
 
+var (
+	_ pgx.QueryTracer = (*lockOrderTracer)(nil)
+	_ pgx.BatchTracer = (*lockOrderTracer)(nil)
+)
+
 func (l *lockOrderTracer) TraceQueryStart(ctx context.Context, conn *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
+	l.trace(conn, data.SQL)
+	return ctx
+}
+
+func (l *lockOrderTracer) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
+
+// TraceBatchStart checks the queued statements of a batch in order, exactly
+// as if each ran through TraceQueryStart. A batch runs inside the open
+// transaction, or outside one as a single implicit transaction of its own.
+func (l *lockOrderTracer) TraceBatchStart(ctx context.Context, conn *pgx.Conn, data pgx.TraceBatchStartData) context.Context {
+	if data.Batch == nil {
+		return ctx
+	}
+	statements := make([]string, 0, len(data.Batch.QueuedQueries))
+	for _, query := range data.Batch.QueuedQueries {
+		statements = append(statements, query.SQL)
+	}
+	l.trace(conn, statements...)
+	return ctx
+}
+
+func (l *lockOrderTracer) TraceBatchQuery(context.Context, *pgx.Conn, pgx.TraceBatchQueryData) {}
+
+func (l *lockOrderTracer) TraceBatchEnd(context.Context, *pgx.Conn, pgx.TraceBatchEndData) {}
+
+// trace checks statements that are about to run on conn, in order.
+func (l *lockOrderTracer) trace(conn *pgx.Conn, statements ...string) {
 	pgConn := conn.PgConn()
 	pid := pgConn.PID()
-	// 'I' means no transaction is open, so this statement starts a fresh
-	// lock scope: either BEGIN or a statement in its own implicit transaction.
+	// 'I' means no transaction is open, so these statements start a fresh
+	// lock scope: either BEGIN or statements in their own implicit transaction.
 	idle := pgConn.TxStatus() == 'I'
-	tables := LockedTables(data.SQL)
 
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if idle {
 		delete(l.conns, pid)
 	}
-	if len(tables) == 0 {
-		return ctx
+	for _, sql := range statements {
+		locks := parseStatementLocks(sql)
+		if len(locks.locked) == 0 && len(locks.inserted) == 0 {
+			continue
+		}
+		state := l.conns[pid]
+		if state == nil {
+			state = &txLocks{}
+			l.conns[pid] = state
+		}
+		l.check(state, locks, queryName(sql))
 	}
-	state := l.conns[pid]
-	if state == nil {
-		state = &txLocks{}
-		l.conns[pid] = state
-	}
-	l.check(state, tables, queryName(data.SQL))
-	return ctx
 }
-
-func (l *lockOrderTracer) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
 
 // check records violations for the tables one statement locks and adds them
 // to state. Tables of one statement are taken in rank order.
-func (l *lockOrderTracer) check(state *txLocks, tables []string, name string) {
+func (l *lockOrderTracer) check(state *txLocks, locks statementLocks, name string) {
+	tables := slices.Clone(locks.locked)
 	slices.SortStableFunc(tables, func(a, b string) int { return lockRanks[a] - lockRanks[b] })
 	for _, table := range tables {
 		rank, ranked := lockRanks[table]
 		if !ranked && table != membersTable {
+			continue
+		}
+		if slices.Contains(locks.written, table) && !slices.Contains(locks.explicit, table) && slices.Contains(state.inserted, table) {
+			// Only writes rows this transaction may have inserted itself.
 			continue
 		}
 		again := slices.Contains(state.held, table)
@@ -115,10 +185,17 @@ func (l *lockOrderTracer) check(state *txLocks, tables []string, name string) {
 		}
 		switch {
 		case again:
-		case table == membersTable && state.rank > 0, ranked && rank < state.rank:
+		case table == membersTable && state.rank > 0, ranked && rank < state.rank,
+			// A table sharing the held rank is its mutually exclusive sibling.
+			ranked && rank == state.rank && table != state.table:
 			l.violations = append(l.violations, LockOrderViolation{Held: state.table, HeldQuery: state.queryName, Locked: table, LockedQuery: name})
 		case rank > state.rank:
 			state.rank, state.table, state.queryName = rank, table, name
+		}
+	}
+	for _, table := range locks.inserted {
+		if !slices.Contains(state.inserted, table) {
+			state.inserted = append(state.inserted, table)
 		}
 	}
 }
@@ -152,7 +229,15 @@ var (
 	fromKeyword    = regexp.MustCompile(`\bfrom\b`)
 	fromClauseEnd  = regexp.MustCompile(`\b(?:where|group|order|limit|offset|having|window|union|intersect|except|for|returning)\b`)
 	tableReference = regexp.MustCompile(`(?:\bfrom|\bjoin|,)\s+(?:only\s+)?([a-z_][a-z0-9_.]*)(?:\s+(?:as\s+)?([a-z_][a-z0-9_]*))?`)
+	writeTarget    = regexp.MustCompile(`\b(update|delete\s+from)\s+(?:only\s+)?([a-z_][a-z0-9_.]*)`)
+	insertTarget   = regexp.MustCompile(`\binsert\s+into\s+(?:only\s+)?([a-z_][a-z0-9_.]*)`)
+	precedingWord  = regexp.MustCompile(`([a-z_]+)\s*$`)
 )
+
+// notWriteUpdate lists the words that make a following UPDATE part of another
+// clause rather than an UPDATE statement: FOR [NO KEY] UPDATE, ON CONFLICT DO
+// UPDATE, and ON UPDATE in DDL.
+var notWriteUpdate = map[string]bool{"for": true, "key": true, "do": true, "on": true}
 
 var notAlias = map[string]bool{
 	"on": true, "using": true, "join": true, "inner": true, "left": true, "right": true,
@@ -171,12 +256,44 @@ func queryName(sql string) string {
 	return sql
 }
 
-// LockedTables returns the tables whose rows sql locks with an explicit
-// FOR UPDATE / FOR NO KEY UPDATE / FOR SHARE / FOR KEY SHARE clause,
-// including clauses inside CTEs and subqueries. It is exported for tests.
+// LockedTables returns the tables whose rows sql locks: with an explicit
+// FOR UPDATE / FOR NO KEY UPDATE / FOR SHARE / FOR KEY SHARE clause, or as
+// the target of an UPDATE or DELETE statement, including ones inside CTEs and
+// subqueries. It is exported for tests.
 func LockedTables(sql string) []string {
+	return parseStatementLocks(sql).locked
+}
+
+// statementLocks is what one statement does to the rows of each table.
+type statementLocks struct {
+	// locked is explicit plus written, sorted.
+	locked []string
+	// explicit tables are locked by a locking clause.
+	explicit []string
+	// written tables are UPDATE or DELETE targets.
+	written []string
+	// inserted tables are INSERT targets, which lock no existing row.
+	inserted []string
+}
+
+func parseStatementLocks(sql string) statementLocks {
 	sql = strings.ToLower(lineComment.ReplaceAllString(sql, ""))
 	sql = stringLiteral.ReplaceAllStringFunc(sql, func(s string) string { return strings.Repeat(" ", len(s)) })
+	out := statementLocks{explicit: explicitLockedTables(sql), written: writtenTables(sql), inserted: insertedTables(sql)}
+	out.locked = slices.Clone(out.explicit)
+	for _, table := range out.written {
+		if !slices.Contains(out.locked, table) {
+			out.locked = append(out.locked, table)
+		}
+	}
+	slices.Sort(out.locked)
+	return out
+}
+
+// explicitLockedTables returns the tables locked by locking clauses in sql,
+// which has already been lowercased and stripped of comments and string
+// literals.
+func explicitLockedTables(sql string) []string {
 	clauses := lockingClause.FindAllStringSubmatchIndex(sql, -1)
 	if clauses == nil {
 		return nil
@@ -216,6 +333,43 @@ func LockedTables(sql string) []string {
 		}
 	}
 	slices.Sort(tables)
+	return tables
+}
+
+// writtenTables returns the targets of the UPDATE and DELETE statements in
+// sql, which has already been lowercased and stripped of comments and string
+// literals.
+func writtenTables(sql string) []string {
+	var tables []string
+	for _, m := range writeTarget.FindAllStringSubmatchIndex(sql, -1) {
+		if sql[m[2]:m[3]] == "update" {
+			if word := precedingWord.FindStringSubmatch(sql[:m[0]]); word != nil && notWriteUpdate[word[1]] {
+				continue
+			}
+		}
+		table := sql[m[4]:m[5]]
+		if i := strings.LastIndexByte(table, '.'); i >= 0 {
+			table = table[i+1:]
+		}
+		if !slices.Contains(tables, table) {
+			tables = append(tables, table)
+		}
+	}
+	return tables
+}
+
+// insertedTables returns the targets of the INSERT statements in sql.
+func insertedTables(sql string) []string {
+	var tables []string
+	for _, m := range insertTarget.FindAllStringSubmatch(sql, -1) {
+		table := m[1]
+		if i := strings.LastIndexByte(table, '.'); i >= 0 {
+			table = table[i+1:]
+		}
+		if !slices.Contains(tables, table) {
+			tables = append(tables, table)
+		}
+	}
 	return tables
 }
 

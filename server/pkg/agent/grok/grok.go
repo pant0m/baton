@@ -11,7 +11,8 @@ import (
 	"baton/server/pkg/agent/internal/cliproc"
 )
 
-const kind = "grok"
+var engine = agent.MustEngine(agent.KindGrok)
+
 const provider = "xai"
 
 type Adapter struct {
@@ -20,17 +21,17 @@ type Adapter struct {
 
 var _ agent.Adapter = Adapter{}
 
-func (a Adapter) Kind() string { return kind }
+func (a Adapter) Kind() string { return engine.Kind }
 
 func (a Adapter) binary() string {
 	if a.BinaryPath != "" {
 		return a.BinaryPath
 	}
-	return kind
+	return engine.DefaultBinary
 }
 
 func (a Adapter) Probe(ctx context.Context) (agent.ProbeInfo, error) {
-	return cliproc.Probe(ctx, kind, "Grok", a.binary())
+	return cliproc.Probe(ctx, engine.Kind, engine.DisplayName, a.binary())
 }
 
 // managedFlags are the flags Baton sets for permissions, framing, the working
@@ -114,7 +115,7 @@ func (a Adapter) start(ctx context.Context, opts agent.RunOptions, draft bool) (
 		return nil, err
 	}
 	return cliproc.Start(ctx, cliproc.Spec{
-		Name: "Grok", Binary: a.binary(), Args: append(args, "--prompt-file", file.Name()),
+		Name: engine.DisplayName, Binary: a.binary(), Args: append(args, "--prompt-file", file.Name()),
 		Env: env, Dir: opts.WorkDir, Timeout: opts.Timeout, Cleanup: cleanup, Redactor: redactor,
 		Parser: &parser{model: model, delta: redactor.Stream()},
 	})

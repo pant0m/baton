@@ -16,7 +16,7 @@ import (
 	"baton/server/pkg/protocol"
 )
 
-const kind = "codex"
+var engine = agent.MustEngine(agent.KindCodex)
 
 type Adapter struct {
 	BinaryPath string
@@ -24,17 +24,17 @@ type Adapter struct {
 
 var _ agent.Adapter = Adapter{}
 
-func (a Adapter) Kind() string { return kind }
+func (a Adapter) Kind() string { return engine.Kind }
 
 func (a Adapter) binary() string {
 	if a.BinaryPath == "" {
-		return "codex"
+		return engine.DefaultBinary
 	}
 	return a.BinaryPath
 }
 
 func (a Adapter) Probe(ctx context.Context) (agent.ProbeInfo, error) {
-	return cliproc.Probe(ctx, kind, "Codex", a.binary())
+	return cliproc.Probe(ctx, engine.Kind, engine.DisplayName, a.binary())
 }
 
 // managedFlags are the flags Baton sets for approvals, sandboxing, framing,
@@ -108,7 +108,7 @@ func (a Adapter) Start(ctx context.Context, opts agent.RunOptions) (agent.Sessio
 	args = append(args, opts.CustomArgs...)
 	args = append(args, "-")
 	return cliproc.Start(ctx, cliproc.Spec{
-		Name: "Codex", Binary: a.binary(), Args: args, Env: env, Dir: opts.WorkDir, Stdin: prompt,
+		Name: engine.DisplayName, Binary: a.binary(), Args: args, Env: env, Dir: opts.WorkDir, Stdin: prompt,
 		Timeout: opts.Timeout, Redactor: redactor, Parser: &parser{model: model},
 	})
 }

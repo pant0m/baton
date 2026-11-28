@@ -2,7 +2,11 @@ package daemon
 
 import (
 	"errors"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -54,5 +58,71 @@ func TestGitRunnerReportsRedactedStderr(t *testing.T) {
 		if got := redactGitDiagnostic(in); got != want {
 			t.Errorf("redactGitDiagnostic(%q) = %q, want %q", in[:min(len(in), 40)], got[:min(len(got), 40)], want[:min(len(want), 40)])
 		}
+	}
+}
+
+// TestCombinedGitOutputIsRedactedInErrors keeps raw Git output out of
+// errors: output from gitRunner.Combined may echo remote URLs with
+// credentials, terminal escapes, or megabytes of text, so every error built
+// from it goes through redactGitDiagnostic, as Raw does for stderr.
+func TestCombinedGitOutputIsRedactedInErrors(t *testing.T) {
+	paths, err := filepath.Glob("*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fset := token.NewFileSet()
+	checked := 0
+	for _, path := range paths {
+		if strings.HasSuffix(path, "_test.go") {
+			continue
+		}
+		file, err := parser.ParseFile(fset, path, nil, parser.SkipObjectResolution)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, decl := range file.Decls {
+			fn, ok := decl.(*ast.FuncDecl)
+			if !ok || fn.Body == nil {
+				continue
+			}
+			combined := map[string]bool{}
+			ast.Inspect(fn.Body, func(n ast.Node) bool {
+				if assign, ok := n.(*ast.AssignStmt); ok && len(assign.Rhs) == 1 {
+					if call, ok := assign.Rhs[0].(*ast.CallExpr); ok {
+						if sel, ok := call.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "Combined" {
+							if id, ok := assign.Lhs[0].(*ast.Ident); ok && id.Name != "_" {
+								combined[id.Name] = true
+							}
+						}
+					}
+				}
+				call, ok := n.(*ast.CallExpr)
+				if !ok {
+					return true
+				}
+				sel, ok := call.Fun.(*ast.SelectorExpr)
+				if !ok || sel.Sel.Name != "Errorf" {
+					return true
+				}
+				for _, arg := range call.Args {
+					if inner, ok := arg.(*ast.CallExpr); ok {
+						if id, ok := inner.Fun.(*ast.Ident); ok && id.Name == "redactGitDiagnostic" {
+							checked++
+							continue
+						}
+					}
+					ast.Inspect(arg, func(n ast.Node) bool {
+						if id, ok := n.(*ast.Ident); ok && combined[id.Name] {
+							t.Errorf("%s: %s puts Combined output %s in an error without redactGitDiagnostic", fset.Position(id.Pos()), fn.Name.Name, id.Name)
+						}
+						return true
+					})
+				}
+				return true
+			})
+		}
+	}
+	if checked == 0 {
+		t.Fatal("no redacted Combined output found; update this test")
 	}
 }

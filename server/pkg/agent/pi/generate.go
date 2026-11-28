@@ -46,7 +46,7 @@ func (a Adapter) GenerateDraft(ctx context.Context, opts agent.GenerateOptions) 
 		timeout = 2 * time.Minute
 	}
 	run, err := cliproc.Start(ctx, cliproc.Spec{
-		Name: "Pi", Binary: a.binary(), Args: args, Env: envList(env), Dir: workDir, Stdin: prompt,
+		Name: engine.DisplayName, Binary: a.binary(), Args: args, Env: envList(env), Dir: workDir, Stdin: prompt,
 		Timeout: timeout, Redactor: agent.NewRedactor(secrets...), Cleanup: cleanup, Parser: &stream{},
 	})
 	if err != nil {
@@ -62,5 +62,5 @@ func (a Adapter) GenerateDraft(ctx context.Context, opts agent.GenerateOptions) 
 	if result.Outcome != "completed" {
 		return draft, fmt.Errorf("Pi draft generation failed: %s", result.FailureMessage)
 	}
-	return cliproc.ParseDraft("Pi", result.FinalText)
+	return cliproc.ParseDraft(engine.DisplayName, result.FinalText)
 }

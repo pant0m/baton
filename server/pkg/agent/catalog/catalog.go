@@ -22,12 +22,12 @@ type Options struct {
 }
 
 var constructors = map[string]func(Options) agent.Adapter{
-	"pi": func(o Options) agent.Adapter {
+	agent.KindPi: func(o Options) agent.Adapter {
 		return pi.Adapter{BinaryPath: o.Binary, LocalUserConfigDir: o.LocalUserConfigDir}
 	},
-	"claude": func(o Options) agent.Adapter { return claude.Adapter{BinaryPath: o.Binary} },
-	"codex":  func(o Options) agent.Adapter { return codex.Adapter{BinaryPath: o.Binary} },
-	"grok":   func(o Options) agent.Adapter { return grok.Adapter{BinaryPath: o.Binary} },
+	agent.KindClaude: func(o Options) agent.Adapter { return claude.Adapter{BinaryPath: o.Binary} },
+	agent.KindCodex:  func(o Options) agent.Adapter { return codex.Adapter{BinaryPath: o.Binary} },
+	agent.KindGrok:   func(o Options) agent.Adapter { return grok.Adapter{BinaryPath: o.Binary} },
 }
 
 // New returns the adapter of an engine kind. An unknown kind is an error;

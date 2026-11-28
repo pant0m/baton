@@ -1,0 +1,144 @@
+{
+  "description": "Shared RunEvent reconstruction fixtures. Each case is an ordered run event log (kind + payload as stored and served by /api/runs/{id}/events) and the reply text a client rebuilds from it when the run ended without final text. server/pkg/protocol (ReconstructAssistantText) and the web client must both produce reconstructedText and hadActivity exactly. Segments (completed blocks, turn snapshots, the text still streaming) join with a blank line unless whitespace already separates them. hadActivity is true when the run produced reply text or used a tool.",
+  "cases": [
+    {
+      "name": "no events",
+      "events": [],
+      "reconstructedText": "",
+      "hadActivity": false
+    },
+    {
+      "name": "adjacent deltas concatenate",
+      "events": [
+        { "kind": "message", "payload": { "type": "delta", "delta": "Hello" } },
+        { "kind": "message", "payload": { "type": "delta", "delta": " world" } }
+      ],
+      "reconstructedText": "Hello world",
+      "hadActivity": true
+    },
+    {
+      "name": "multi-turn snapshots are separated by a blank line",
+      "events": [
+        { "kind": "message", "payload": { "type": "delta", "delta": "First" } },
+        { "kind": "message", "payload": { "type": "turn_end", "texts": ["First turn."], "thinkings": [] } },
+        { "kind": "message", "payload": { "type": "delta", "delta": "Second" } },
+        { "kind": "message", "payload": { "type": "turn_end", "texts": ["Second turn."], "thinkings": [] } }
+      ],
+      "reconstructedText": "First turn.\n\nSecond turn.",
+      "hadActivity": true
+    },
+    {
+      "name": "turn end replaces the deltas it snapshots",
+      "events": [
+        { "kind": "message", "payload": { "type": "delta", "delta": "draf" } },
+        { "kind": "message", "payload": { "type": "turn_end", "texts": ["final"], "thinkings": ["reasoning"] } }
+      ],
+      "reconstructedText": "final",
+      "hadActivity": true
+    },
+    {
+      "name": "trailing delta with a leading space continues the turn snapshot",
+      "events": [
+        { "kind": "message", "payload": { "type": "turn_end", "texts": ["Hello"], "thinkings": [] } },
+        { "kind": "message", "payload": { "type": "delta", "delta": " world" } }
+      ],
+      "reconstructedText": "Hello world",
+      "hadActivity": true
+    },
+    {
+      "name": "trailing delta without whitespace starts a new segment",
+      "events": [
+        { "kind": "message", "payload": { "type": "turn_end", "texts": ["Done."], "thinkings": [] } },
+        { "kind": "message", "payload": { "type": "delta", "delta": "Next" } }
+      ],
+      "reconstructedText": "Done.\n\nNext",
+      "hadActivity": true
+    },
+    {
+      "name": "discrete blocks around tool calls (Claude, Codex)",
+      "events": [
+        { "kind": "thinking", "payload": { "type": "block", "text": "I should list the files." } },
+        { "kind": "message", "payload": { "type": "block", "text": "Let me check the files." } },
+        { "kind": "tool_start", "payload": { "callId": "call-1", "name": "bash", "args": { "command": "ls" } } },
+        { "kind": "tool_end", "payload": { "callId": "call-1", "name": "bash", "result": "README.md\n", "durationMs": 12 } },
+        { "kind": "message", "payload": { "type": "block", "text": "There is one file." } }
+      ],
+      "reconstructedText": "Let me check the files.\n\nThere is one file.",
+      "hadActivity": true
+    },
+    {
+      "name": "streamed text before a block stays its own segment",
+      "events": [
+        { "kind": "message", "payload": { "type": "delta", "delta": "streamed" } },
+        { "kind": "message", "payload": { "type": "block", "text": "block" } }
+      ],
+      "reconstructedText": "streamed\n\nblock",
+      "hadActivity": true
+    },
+    {
+      "name": "tool calls alone count as activity",
+      "events": [
+        { "kind": "tool_start", "payload": { "callId": "call-1", "name": "read" } },
+        { "kind": "tool_update", "payload": { "callId": "call-1", "name": "read", "partial": true } },
+        { "kind": "tool_end", "payload": { "callId": "call-1", "name": "read", "isError": true } }
+      ],
+      "reconstructedText": "",
+      "hadActivity": true
+    },
+    {
+      "name": "thinking alone is not activity",
+      "events": [
+        { "kind": "thinking", "payload": { "type": "delta", "delta": "hidden" } },
+        { "kind": "thinking", "payload": { "type": "block", "text": "hidden" } }
+      ],
+      "reconstructedText": "",
+      "hadActivity": false
+    },
+    {
+      "name": "empty turn end clears the streamed text",
+      "events": [
+        { "kind": "message", "payload": { "type": "delta", "delta": "x" } },
+        { "kind": "message", "payload": { "type": "turn_end", "texts": [], "thinkings": ["t"] } }
+      ],
+      "reconstructedText": "",
+      "hadActivity": false
+    },
+    {
+      "name": "legacy Pi message_update deltas and assistant message_end",
+      "events": [
+        { "kind": "message", "payload": { "type": "message_update", "assistantMessageEvent": { "type": "text_delta", "delta": "first" } } },
+        { "kind": "message", "payload": { "type": "message_end", "message": { "role": "assistant", "content": [{ "type": "text", "text": "first" }] } } },
+        { "kind": "message", "payload": { "type": "message_update", "assistantMessageEvent": { "type": "text_delta", "delta": " second" } } }
+      ],
+      "reconstructedText": "first second",
+      "hadActivity": true
+    },
+    {
+      "name": "legacy non-assistant message_end is ignored",
+      "events": [
+        { "kind": "message_end", "payload": { "message": { "role": "user", "content": [{ "type": "text", "text": "Please fix the bug." }] } } },
+        { "kind": "message", "payload": { "type": "message_end", "message": { "role": "toolResult", "content": [{ "type": "text", "text": "tool output" }] } } },
+        { "kind": "message_end", "payload": { "message": { "role": "assistant", "content": [{ "type": "thinking", "thinking": "hmm" }, { "type": "text", "text": "Fixed." }] } } }
+      ],
+      "reconstructedText": "Fixed.",
+      "hadActivity": true
+    },
+    {
+      "name": "only non-assistant legacy messages produce nothing",
+      "events": [
+        { "kind": "message_end", "payload": { "message": { "role": "user", "content": [{ "type": "text", "text": "Hello?" }] } } }
+      ],
+      "reconstructedText": "",
+      "hadActivity": false
+    },
+    {
+      "name": "legacy event kinds",
+      "events": [
+        { "kind": "message_end", "payload": { "message": { "role": "assistant", "content": [{ "type": "text", "text": "x" }] } } },
+        { "kind": "text_delta", "payload": { "text": "y" } }
+      ],
+      "reconstructedText": "x\n\ny",
+      "hadActivity": true
+    }
+  ]
+}

@@ -30,6 +30,15 @@ func TestLockedTablesParsesLockingClauses(t *testing.T) {
 		{"string literal", "SELECT 'for update' FROM runs", nil},
 		{"comment", "-- FOR UPDATE\nSELECT 1 FROM runs", nil},
 		{"schema qualified", "SELECT id FROM public.workspaces WHERE id = $1 FOR UPDATE", []string{"workspaces"}},
+		{"update", "-- name: TouchIssue :exec\nUPDATE issues SET updated_at = $2 WHERE id = $1", []string{"issues"}},
+		{"update only qualified", "UPDATE ONLY public.runs SET status = 'queued'", []string{"runs"}},
+		{"delete", "DELETE FROM labels WHERE workspace_id = $1 AND id = $2", []string{"labels"}},
+		{"update in cte", "WITH moved AS (UPDATE issues SET position = 1 WHERE id = $1 RETURNING id) SELECT id FROM moved", []string{"issues"}},
+		{"delete and lock", "WITH gone AS (DELETE FROM run_inputs WHERE run_id = $1 RETURNING id) SELECT id FROM runs WHERE id = $1 FOR UPDATE", []string{"run_inputs", "runs"}},
+		{"upsert", "INSERT INTO runtimes (id) VALUES ($1) ON CONFLICT (id) DO UPDATE SET updated_at = now()", nil},
+		{"insert", "INSERT INTO issues (id) VALUES ($1)", nil},
+		{"update column name", "SELECT updated_at, update_count FROM runs", nil},
+		{"update in literal", "SELECT 'update issues set x = 1' FROM runs", nil},
 	}
 	for _, c := range cases {
 		if got := LockedTables(c.sql); !slices.Equal(got, c.want) {
@@ -70,14 +79,7 @@ func TestLockedTablesCoversEveryLockingQuery(t *testing.T) {
 
 func TestLockOrderTracerChecksEachTransactionSeparately(t *testing.T) {
 	ctx := t.Context()
-	cfg := NewDB(t).Config().Copy()
-	tracer := newLockOrderTracer()
-	cfg.ConnConfig.Tracer = tracer
-	pool, err := pgxpool.NewWithConfig(ctx, cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(pool.Close)
+	pool, tracer := tracedPool(t)
 	query := func(t *testing.T, tx pgx.Tx, sql string) {
 		t.Helper()
 		rows, err := tx.Query(ctx, sql)
@@ -160,5 +162,147 @@ func TestLockOrderTracerChecksEachTransactionSeparately(t *testing.T) {
 	}
 	if got := tracer.takeViolations(); len(got) != 0 {
 		t.Fatalf("interleaved ordered transactions reported %v", got)
+	}
+}
+
+func TestParseStatementLocksSeparatesInserts(t *testing.T) {
+	got := parseStatementLocks("WITH n AS (INSERT INTO issues (id) VALUES ($1) RETURNING id) UPDATE issues SET title = 'x' WHERE id IN (SELECT id FROM n)")
+	if !slices.Equal(got.inserted, []string{"issues"}) || !slices.Equal(got.written, []string{"issues"}) || got.explicit != nil {
+		t.Fatalf("parseStatementLocks = %+v", got)
+	}
+}
+
+func TestLockOrderViolationNamesMutualExclusion(t *testing.T) {
+	v := LockOrderViolation{Held: "issues", HeldQuery: "a", Locked: "chats", LockedQuery: "b"}
+	if got := v.String(); !strings.Contains(got, "mutually exclusive") {
+		t.Errorf("same-rank violation = %q", got)
+	}
+	v = LockOrderViolation{Held: "runs", HeldQuery: "a", Locked: "issues", LockedQuery: "b"}
+	if got := v.String(); got != "locked issues (b) after runs (a)" {
+		t.Errorf("rank violation = %q", got)
+	}
+}
+
+// tracedPool returns a pool on a migrated database whose statements go
+// through a fresh tracer the test inspects.
+func tracedPool(t *testing.T) (*pgxpool.Pool, *lockOrderTracer) {
+	t.Helper()
+	cfg := NewDB(t).Config().Copy()
+	tracer := newLockOrderTracer()
+	cfg.ConnConfig.Tracer = tracer
+	pool, err := pgxpool.NewWithConfig(t.Context(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	return pool, tracer
+}
+
+func TestLockOrderTracerChecksWritesAndMutualExclusion(t *testing.T) {
+	ctx := t.Context()
+	pool, tracer := tracedPool(t)
+	runInTx := func(t *testing.T, statements ...string) {
+		t.Helper()
+		err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+			for _, sql := range statements {
+				if _, err := tx.Exec(ctx, sql); err != nil {
+					return err
+				}
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	const (
+		workspaces   = "SELECT id FROM workspaces FOR UPDATE"
+		issues       = "SELECT id FROM issues FOR UPDATE"
+		chats        = "SELECT id FROM chats FOR UPDATE"
+		skills       = "SELECT id FROM skills FOR UPDATE"
+		mcpServers   = "SELECT id FROM mcp_servers FOR UPDATE"
+		agents       = "SELECT id FROM agents FOR UPDATE"
+		runs         = "SELECT id FROM runs FOR UPDATE"
+		updateIssues = "UPDATE issues SET title = title WHERE false"
+		deleteLabels = "DELETE FROM labels WHERE false"
+		insertIssues = "INSERT INTO issues SELECT * FROM issues WHERE false"
+	)
+
+	runInTx(t, workspaces, updateIssues, deleteLabels, runs)
+	runInTx(t, issues, agents, issues)
+	runInTx(t, chats, chats, agents)
+	// Creating a row and then updating it after later locks touches only rows
+	// no other transaction can see.
+	runInTx(t, workspaces, insertIssues, agents, updateIssues)
+	if got := tracer.takeViolations(); len(got) != 0 {
+		t.Fatalf("ordered transactions reported %v", got)
+	}
+
+	runInTx(t, runs, updateIssues)
+	runInTx(t, agents, deleteLabels)
+	runInTx(t, issues, chats)
+	runInTx(t, chats, updateIssues)
+	runInTx(t, skills, mcpServers)
+	got := tracer.takeViolations()
+	want := []LockOrderViolation{
+		{Held: "runs", HeldQuery: runs, Locked: "issues", LockedQuery: updateIssues},
+		{Held: "agents", HeldQuery: agents, Locked: "labels", LockedQuery: deleteLabels},
+		{Held: "issues", HeldQuery: issues, Locked: "chats", LockedQuery: chats},
+		{Held: "chats", HeldQuery: chats, Locked: "issues", LockedQuery: updateIssues},
+		{Held: "skills", HeldQuery: skills, Locked: "mcp_servers", LockedQuery: mcpServers},
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("violations = %v, want %v", got, want)
+	}
+}
+
+func TestLockOrderTracerChecksBatches(t *testing.T) {
+	ctx := t.Context()
+	pool, tracer := tracedPool(t)
+	send := func(t *testing.T, q interface {
+		SendBatch(context.Context, *pgx.Batch) pgx.BatchResults
+	}, statements ...string) {
+		t.Helper()
+		batch := &pgx.Batch{}
+		for _, sql := range statements {
+			batch.Queue(sql)
+		}
+		if err := q.SendBatch(ctx, batch).Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const (
+		workspaces = "SELECT id FROM workspaces FOR UPDATE"
+		runs       = "SELECT id FROM runs FOR UPDATE"
+		issues     = "UPDATE issues SET title = title WHERE false"
+	)
+
+	// Outside a transaction a batch is one implicit transaction.
+	send(t, pool, workspaces, runs)
+	send(t, pool, runs, issues)
+	// Inside a transaction a batch continues the transaction's locks.
+	err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, runs); err != nil {
+			return err
+		}
+		send(t, tx, workspaces)
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := tracer.takeViolations()
+	want := []LockOrderViolation{
+		{Held: "runs", HeldQuery: runs, Locked: "issues", LockedQuery: issues},
+		{Held: "runs", HeldQuery: runs, Locked: "workspaces", LockedQuery: workspaces},
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("violations = %v, want %v", got, want)
+	}
+	// A new batch on the reused connection starts from no locks.
+	send(t, pool, runs)
+	send(t, pool, workspaces)
+	if got := tracer.takeViolations(); len(got) != 0 {
+		t.Fatalf("separate batches reported %v", got)
 	}
 }

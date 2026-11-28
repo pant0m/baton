@@ -21,11 +21,13 @@ type Adapter struct {
 
 var _ agent.Adapter = Adapter{}
 
-func (a Adapter) Kind() string { return "pi" }
+var engine = agent.MustEngine(agent.KindPi)
+
+func (a Adapter) Kind() string { return engine.Kind }
 
 func (a Adapter) binary() string {
 	if a.BinaryPath == "" {
-		return "pi"
+		return engine.DefaultBinary
 	}
 	return a.BinaryPath
 }
@@ -55,7 +57,7 @@ func (a Adapter) Probe(ctx context.Context) (agent.ProbeInfo, error) {
 	})
 	redactor := agent.NewRedactor(secrets...)
 	if err != nil {
-		return info, fmt.Errorf("probe Pi: %s", redactor.RedactString(err.Error()))
+		return info, fmt.Errorf("probe %s: %s", engine.DisplayName, redactor.RedactString(err.Error()))
 	}
 	info.Version = strings.TrimSpace(redactor.RedactString(string(output)))
 	info.Available = info.Version != ""
@@ -145,7 +147,7 @@ func (a Adapter) Start(ctx context.Context, opts agent.RunOptions) (agent.Sessio
 	}
 	args = append(args, opts.CustomArgs...)
 	spec := cliproc.Spec{
-		Name: "Pi", Binary: a.binary(), Args: args, Env: envList(env), Dir: opts.WorkDir, Stdin: opts.Prompt,
+		Name: engine.DisplayName, Binary: a.binary(), Args: args, Env: envList(env), Dir: opts.WorkDir, Stdin: opts.Prompt,
 		Timeout: opts.Timeout, Redactor: redactor, Cleanup: cleanup, Parser: &stream{},
 	}
 	if mode == "rpc" {

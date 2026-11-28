@@ -39,7 +39,7 @@ func (a Adapter) GenerateDraft(ctx context.Context, opts agent.GenerateOptions) 
 		timeout = 2 * time.Minute
 	}
 	run, err := cliproc.Start(ctx, cliproc.Spec{
-		Name: "Codex", Binary: a.binary(), Args: args, Env: env, Dir: workDir, Stdin: prompt,
+		Name: engine.DisplayName, Binary: a.binary(), Args: args, Env: env, Dir: workDir, Stdin: prompt,
 		Timeout: timeout, Redactor: agent.NewRedactor(secrets...), Parser: &parser{model: model},
 	})
 	if err != nil {
@@ -55,7 +55,7 @@ func (a Adapter) GenerateDraft(ctx context.Context, opts agent.GenerateOptions) 
 	if result.Outcome != "completed" {
 		return draft, fmt.Errorf("Codex draft generation failed: %s", result.FailureMessage)
 	}
-	return cliproc.ParseDraft("Codex", result.FinalText)
+	return cliproc.ParseDraft(engine.DisplayName, result.FinalText)
 }
 
 var curatedModels = []protocol.RuntimeModel{

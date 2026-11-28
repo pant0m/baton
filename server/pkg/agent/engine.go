@@ -1,6 +1,19 @@
 package agent
 
-import "slices"
+import (
+	"fmt"
+	"slices"
+)
+
+// Engine kinds. Each adapter, the catalog, the daemon flags and the web
+// client's CLI kind list (packages/core/runtimes/cli-kinds.ts) derive from
+// these and from engines below; archtest keeps the web list in step.
+const (
+	KindPi     = "pi"
+	KindClaude = "claude"
+	KindCodex  = "codex"
+	KindGrok   = "grok"
+)
 
 // EngineCapabilities is static metadata about an engine that the daemon needs
 // before it has probed the CLI.
@@ -30,18 +43,18 @@ type EngineSpec struct {
 
 var engines = []EngineSpec{
 	{
-		Kind: "pi", DisplayName: "Pi", DefaultBinary: "pi", BinaryFlag: "pi-binary", BinaryEnv: "BATON_PI_BINARY",
+		Kind: KindPi, DisplayName: "Pi", DefaultBinary: "pi", BinaryFlag: "pi-binary", BinaryEnv: "BATON_PI_BINARY",
 		Capabilities: EngineCapabilities{PrivateSessionStore: true, LocalUserConfig: true, Steerable: true},
 	},
 	{
-		Kind: "claude", DisplayName: "Claude Code", DefaultBinary: "claude", BinaryFlag: "claude-binary", BinaryEnv: "BATON_CLAUDE_BINARY",
+		Kind: KindClaude, DisplayName: "Claude Code", DefaultBinary: "claude", BinaryFlag: "claude-binary", BinaryEnv: "BATON_CLAUDE_BINARY",
 		Capabilities: EngineCapabilities{Steerable: true},
 	},
 	{
-		Kind: "codex", DisplayName: "Codex", DefaultBinary: "codex", BinaryFlag: "codex-binary", BinaryEnv: "BATON_CODEX_BINARY",
+		Kind: KindCodex, DisplayName: "Codex", DefaultBinary: "codex", BinaryFlag: "codex-binary", BinaryEnv: "BATON_CODEX_BINARY",
 	},
 	{
-		Kind: "grok", DisplayName: "Grok", DefaultBinary: "grok", BinaryFlag: "grok-binary", BinaryEnv: "BATON_GROK_BINARY",
+		Kind: KindGrok, DisplayName: "Grok", DefaultBinary: "grok", BinaryFlag: "grok-binary", BinaryEnv: "BATON_GROK_BINARY",
 	},
 }
 
@@ -55,6 +68,16 @@ func EngineKinds() []string {
 		kinds[i] = engine.Kind
 	}
 	return kinds
+}
+
+// MustEngine returns the engine of a kind and panics on an unknown kind. Use
+// it with the Kind constants, where an unknown kind is a programming error.
+func MustEngine(kind string) EngineSpec {
+	engine, ok := LookupEngine(kind)
+	if !ok {
+		panic(fmt.Sprintf("agent: unknown engine kind %q", kind))
+	}
+	return engine
 }
 
 // LookupEngine returns the engine of a kind.

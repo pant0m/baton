@@ -1,7 +1,10 @@
 package protocol
 
 import (
+	"bytes"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 )
@@ -244,6 +247,52 @@ func TestReconstructAssistantText(t *testing.T) {
 		got, activity := ReconstructAssistantText(tc.events)
 		if got != tc.want || activity != tc.activity {
 			t.Errorf("%s = %q, %t; want %q, %t", tc.name, got, activity, tc.want, tc.activity)
+		}
+	}
+}
+
+// runEventCases is testdata/runevent_cases.json, the reconstruction fixtures
+// the web client tests against the same expectations.
+type runEventCases struct {
+	Description string `json:"description"`
+	Cases       []struct {
+		Name   string `json:"name"`
+		Events []struct {
+			Kind    string          `json:"kind"`
+			Payload json.RawMessage `json:"payload"`
+		} `json:"events"`
+		ReconstructedText string `json:"reconstructedText"`
+		HadActivity       bool   `json:"hadActivity"`
+	} `json:"cases"`
+}
+
+func TestReconstructAssistantTextSharedFixtures(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("testdata", "runevent_cases.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fixtures runEventCases
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&fixtures); err != nil {
+		t.Fatalf("decode runevent_cases.json: %v", err)
+	}
+	if len(fixtures.Cases) == 0 {
+		t.Fatal("runevent_cases.json has no cases")
+	}
+	names := map[string]bool{}
+	for _, tc := range fixtures.Cases {
+		if tc.Name == "" || names[tc.Name] {
+			t.Fatalf("case name %q is empty or repeated", tc.Name)
+		}
+		names[tc.Name] = true
+		events := make([]RunEventItem, 0, len(tc.Events))
+		for i, event := range tc.Events {
+			events = append(events, RunEventItem{Seq: int64(i + 1), Kind: event.Kind, Payload: event.Payload})
+		}
+		text, activity := ReconstructAssistantText(events)
+		if text != tc.ReconstructedText || activity != tc.HadActivity {
+			t.Errorf("%s: ReconstructAssistantText = %q, %t; want %q, %t", tc.Name, text, activity, tc.ReconstructedText, tc.HadActivity)
 		}
 	}
 }
