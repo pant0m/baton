@@ -1,0 +1,96 @@
+#!/usr/bin/env node
+// A deterministic stand-in for the Claude Code CLI. It speaks only the print-mode surface Baton uses:
+// `--version`, `auth status`, and `-p --output-format stream-json|json` with the prompt on stdin.
+import { readFileSync } from "node:fs";
+import process from "node:process";
+
+const args = process.argv.slice(2);
+
+function fail(message) {
+  process.stderr.write(message + "\n");
+  process.exit(2);
+}
+
+function emit(record) {
+  process.stdout.write(JSON.stringify(record) + "\n");
+}
+
+if (args.length === 1 && args[0] === "--version") {
+  process.stdout.write("2.1.332 (Claude Code)\n");
+  process.exit(0);
+}
+if (args.length === 2 && args[0] === "auth" && args[1] === "status") {
+  emit({
+    loggedIn: true, authMethod: "claude.ai", subscriptionType: "max", planTier: "max_20x",
+    loginExpiresAt: "2026-12-31T00:00:00Z",
+  });
+  process.exit(0);
+}
+
+const valued = new Set([
+  "--output-format", "--permission-mode", "--effort", "--model", "--append-system-prompt", "--resume", "--mcp-config",
+  "--tools",
+]);
+const switches = new Set(["-p", "--verbose", "--no-session-persistence"]);
+const options = {};
+const addDirs = [];
+for (let i = 0; i < args.length; i++) {
+  const flag = args[i];
+  if (switches.has(flag)) {
+    options[flag] = true;
+  } else if (flag === "--add-dir" || valued.has(flag)) {
+    if (i + 1 >= args.length) fail(`Missing value for ${flag}`);
+    const value = args[++i];
+    if (flag === "--add-dir") addDirs.push(value);
+    else options[flag] = value;
+  } else {
+    fail(`Unexpected Claude Code argument: ${flag}`);
+  }
+}
+if (!options["-p"]) fail("Expected print mode (-p)");
+
+const prompt = readFileSync(0, "utf8");
+const model = options["--model"] ?? "claude-sonnet-4-6";
+
+if (options["--output-format"] === "json") {
+  // Draft generation: a single JSON result whose text is the draft object.
+  if (!options["--no-session-persistence"] || options["--tools"] !== "") fail("Expected a tool-less, session-less draft");
+  const { prompt: description, existing_skills: skills } = JSON.parse(prompt.slice(prompt.lastIndexOf("\n") + 1));
+  if (!description || !Array.isArray(skills)) fail("Invalid draft prompt");
+  const draft = { name: "Draft Claude Code reviewer", description, instructions: "Review changes.", suggested_skill_ids: [] };
+  emit({ type: "result", subtype: "success", is_error: false, session_id: "claude-draft", result: JSON.stringify(draft) });
+  process.exit(0);
+}
+
+if (options["--output-format"] !== "stream-json" || !options["--verbose"] || options["--permission-mode"] !== "bypassPermissions") {
+  fail("Expected streaming print mode with bypassed permissions");
+}
+const { BATON_RUN_ID, BATON_RUN_TOKEN, BATON_API_URL, BATON_WORKSPACE_ID } = process.env;
+if (!BATON_RUN_ID || !BATON_RUN_TOKEN || !BATON_API_URL || !BATON_WORKSPACE_ID) fail("Expected the Baton run environment");
+if (process.env.BATON_HOME || process.env.BATON_TOKEN) fail("Daemon credentials must not reach the agent CLI");
+const issue = /Baton issue ([\w-]+):/u.exec(prompt)?.[1];
+if (!issue) fail("Expected a Baton issue prompt");
+if (options["--mcp-config"]) JSON.parse(readFileSync(options["--mcp-config"], "utf8"));
+
+const sessionId = options["--resume"] ?? `claude-session-${BATON_RUN_ID}`;
+const effort = options["--effort"] ?? "default";
+const instructed = Boolean(options["--append-system-prompt"]?.trim());
+const reply = `Claude Code reviewed ${issue} with ${model} at ${effort} effort` +
+  `${instructed ? " following the agent instructions" : ""}.`;
+const toolId = "toolu_fake_claude_1";
+const usage = { input_tokens: 120, output_tokens: 30, cache_read_input_tokens: 50, cache_creation_input_tokens: 0 };
+
+emit({ type: "system", subtype: "init", session_id: sessionId, model, cwd: process.cwd(), tools: ["Bash"] });
+emit({
+  type: "assistant", session_id: sessionId,
+  message: { model, content: [{ type: "tool_use", id: toolId, name: "Bash", input: { command: `baton issue view ${issue}` } }] },
+});
+emit({
+  type: "user", session_id: sessionId,
+  message: { content: [{ type: "tool_result", tool_use_id: toolId, is_error: false, content: [{ type: "text", text: `Viewed ${issue}` }] }] },
+});
+emit({ type: "assistant", session_id: sessionId, message: { model, content: [{ type: "text", text: reply }], usage } });
+emit({
+  type: "result", subtype: "success", is_error: false, session_id: sessionId, result: reply, num_turns: 2,
+  usage, total_cost_usd: 0.0021,
+});
