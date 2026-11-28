@@ -70,7 +70,7 @@ export function LoginPage() {
 
   return (
     <FormPage title={sent ? t("verifyTitle") : t("login")}>
-      <p className="text-muted">{sent ? format(t("verifyEmail"), { email: email.trim() }) : t("loginIntro")}</p>
+      <p className="-mt-2 text-muted">{sent ? format(t("verifyEmail"), { email: email.trim() }) : t("loginIntro")}</p>
       <form className="grid gap-4" onSubmit={submit}>
         {error && !error.field && <Callout tone="warning" role="alert">{error.message}</Callout>}
         {sent ? (
@@ -82,7 +82,7 @@ export function LoginPage() {
                 onChange={(event) => { setCode(event.target.value); setError(undefined); }} />}
             </Field>
             <Button type="submit" loading={verifying} disabled={busy}>{t("verifyCode")}</Button>
-            <div className="flex flex-wrap justify-between gap-1">
+            <div className="flex flex-wrap justify-between gap-1 border-t border-divider pt-3">
               <Button variant="ghost" disabled={busy} onClick={() => { setSent(null); setError(undefined); }}>
                 {t("changeEmail")}
               </Button>

@@ -4,7 +4,7 @@ import {
   mcpServersQueryOptions, useDeleteMCPServerMutation, workKeys, workPrefixes,
   type AgentPrivateMCPServer, type MCPServer,
 } from "@baton/core";
-import { Badge, Button, ConfirmDialog } from "@baton/ui";
+import { Badge, Button, ConfirmDialog, ConnectorIcon, EmptyState, type BadgeTone } from "@baton/ui";
 import { useQuery, useQueryClient, type QueryFilters } from "@tanstack/react-query";
 import { useState } from "react";
 import { canManageAgents } from "../agents/agent-display";
@@ -15,12 +15,15 @@ import { useApi } from "../platform/api-context";
 import { LoadFeedback } from "../settings/settings-controls";
 import { MCPForm } from "./mcp-form";
 
+// Network transports read as informational; local processes and unknown values stay neutral.
+const transportTone = (transport: MCPServer["transport"]): BadgeTone => transport === "http" ? "info" : "neutral";
+
 export function MCPMetadata({ server }: { server: Pick<MCPServer, "transport" | "envKeys" | "headerKeys" | "name" | "description"> }) {
   return (
     <div className="grid min-w-0 gap-1">
       <div className="flex flex-wrap items-center gap-2">
         <strong className="wrap-anywhere">{server.name}</strong>
-        <Badge>{server.transport === "unknown" ? t("mcpTransportUnknown") : server.transport}</Badge>
+        <Badge tone={transportTone(server.transport)}>{server.transport === "unknown" ? t("mcpTransportUnknown") : server.transport}</Badge>
       </div>
       {server.description && <p className="max-w-prose whitespace-pre-wrap text-muted wrap-anywhere">{server.description}</p>}
       {server.envKeys.length > 0 && <MCPKeys label={t("agentEnvVars")} keys={server.envKeys} />}
@@ -32,7 +35,7 @@ export function MCPMetadata({ server }: { server: Pick<MCPServer, "transport" | 
 function MCPKeys({ label, keys }: { label: string; keys: string[] }) {
   return <div className="flex flex-wrap items-center gap-2 text-caption">
     <span className="text-muted">{label}</span>
-    {keys.map(key => <Badge key={key}><code className="wrap-anywhere">{key}</code></Badge>)}
+    {keys.map(key => <Badge key={key} tone="neutral"><code className="wrap-anywhere">{key}</code></Badge>)}
   </div>;
 }
 
@@ -44,9 +47,9 @@ export function MCPList<T extends MCPServer | AgentPrivateMCPServer>({ servers, 
 }) {
   if (!servers.length) return <p className="text-muted">{empty}</p>;
   return (
-    <ul className="divide-y divide-divider rounded-panel border border-divider bg-surface">
+    <ul className="divide-y divide-divider overflow-hidden rounded-panel border border-divider bg-surface shadow-(--shadow-card)">
       {servers.map(server => (
-        <li key={server.id} className="flex flex-wrap items-start justify-between gap-2 p-4">
+        <li key={server.id} className="flex flex-wrap items-start justify-between gap-2 p-4 transition-colors hover:bg-surface-subtle/40">
           <MCPMetadata server={server} />
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-caption text-muted">
@@ -81,7 +84,8 @@ export function MCPSettingsPage() {
         {canManage && <Button onClick={() => setDialog({ kind: "create" })}>{t("mcpCreate")}</Button>}
       </header>
       <LoadFeedback queries={[servers]} />
-      {servers.data && <MCPList servers={servers.data.mcpServers} empty={t("mcpEmpty")}
+      {servers.data?.mcpServers.length === 0 && <EmptyState icon={<ConnectorIcon />} title={t("mcpEmpty")} />}
+      {servers.data && servers.data.mcpServers.length > 0 && <MCPList servers={servers.data.mcpServers} empty={t("mcpEmpty")}
         edit={canManage ? server => setDialog({ kind: "edit", server }) : undefined}
         remove={canManage ? server => setDialog({ kind: "delete", server }) : undefined} />}
       {canManage && (dialog?.kind === "create" || dialog?.kind === "edit") && (

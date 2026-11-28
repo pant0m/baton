@@ -2,7 +2,7 @@
 
 import { paths, projectsQueryOptions, statusesQueryOptions, useDeleteWorkflowMutation, workflowsQueryOptions,
   type Workflow } from "@baton/core";
-import { Button, ConfirmDialog } from "@baton/ui";
+import { Button, ConfirmDialog, EmptyState, FlowchartIcon } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { errorMessage } from "../error-message";
@@ -35,14 +35,14 @@ export function WorkflowsPage() {
         {canWrite && <NavigationLink href={paths.settingsWorkflowNew(slug)} variant="button">{t("workflowNew")}</NavigationLink>}
       </header>
       <LoadFeedback queries={[workflows, statuses, projects]} />
-      {workflows.data?.workflows.length === 0 && <p className="text-muted">{t("workflowsEmpty")}</p>}
+      {workflows.data?.workflows.length === 0 && <EmptyState icon={<FlowchartIcon />} title={t("workflowsEmpty")} />}
       {workflows.data && statuses.data && workflows.data.workflows.length > 0 && (
-        <ul className="divide-y divide-divider rounded-panel border border-divider bg-surface">
+        <ul className="divide-y divide-divider overflow-hidden rounded-panel border border-divider bg-surface shadow-(--shadow-card)">
           {workflows.data.workflows.map(workflow => {
             const count = projectList?.filter(project =>
               project.usesDefault ? workflow.isDefault : project.workflowId === workflow.id).length;
             return (
-              <li key={workflow.id} className="grid gap-3 p-4 md:p-6">
+              <li key={workflow.id} className="grid gap-3 p-4 transition-colors hover:bg-surface-subtle/40 md:p-6">
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div className="grid gap-1">
                     <h2 className="text-heading font-semibold">

@@ -67,8 +67,9 @@ function StatusGroup({ category, statuses, onOpen }: {
     (rank.get(a.key) ?? pendingOrder.length) - (rank.get(b.key) ?? pendingOrder.length)) : statuses;
   const editable = category !== "unknown" && onOpen;
   return (
-    <section aria-labelledby={heading} className="rounded-panel border border-divider bg-surface px-4 py-3 md:px-6">
-      <header className="flex flex-wrap items-center justify-between gap-2 border-b border-divider pb-2">
+    <section aria-labelledby={heading}
+      className="rounded-panel border border-divider bg-surface px-4 py-3 shadow-(--shadow-card) md:px-6 [&_[data-sortable-id]]:-mx-2 [&_[data-sortable-id]]:rounded-control [&_[data-sortable-id]]:px-2 [&_[data-sortable-id]]:transition-colors [&_[data-sortable-id]:hover]:bg-surface-subtle/60">
+      <header className="flex flex-wrap items-center justify-between gap-2 border-b border-divider pb-3">
         <h2 id={heading} className="text-heading font-semibold">{t(category === "unknown" ? "unknownStatusCategory" : category)}</h2>
         {editable && <Button variant="ghost" onClick={() => editable({ type: "create", category })}>{t("newStatus")}</Button>}
       </header>
@@ -80,7 +81,7 @@ function StatusGroup({ category, statuses, onOpen }: {
           <div className="flex min-h-10 flex-wrap items-center gap-x-3 gap-y-1">
             <ColorSwatch color={status.color} />
             <strong className="wrap-anywhere font-medium">{label}</strong>
-            {status.isBuiltin && <Badge>{t("builtinStatus")}</Badge>}
+            {status.isBuiltin && <Badge tone="neutral">{t("builtinStatus")}</Badge>}
             {editable && !status.isBuiltin && <div className="flex flex-wrap gap-1">
               {(["rename", "recolor", "archive"] as const).map((type) => (
                 <Button key={type} variant="ghost" onClick={() => editable({ type, status })}>

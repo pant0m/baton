@@ -111,7 +111,7 @@ function WorkspaceForm({ user }: { user: User }) {
           {(props) => <Input {...props} value={prefix} disabled={pending}
             onChange={(event) => { setPrefixEdit(event.target.value); setErrors({}); }} />}
         </Field>
-        <div className="grid gap-1">
+        <div className="grid gap-1 rounded-control border border-divider bg-surface-subtle/60 p-3">
           <label className="flex items-center gap-2 font-medium">
             <Checkbox checked={starterIssues} disabled={pending} aria-describedby={starterHintId}
               onChange={(event) => setStarterIssues(event.target.checked)} />

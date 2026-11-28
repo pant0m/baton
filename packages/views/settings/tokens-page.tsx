@@ -3,7 +3,7 @@
 import {
   ApiError, tokenKeys, tokensQueryOptions, useRevokeTokenMutation, type AccessToken, type CreateTokenInput,
 } from "@baton/core";
-import { Button, Callout, Dialog, Field, Input, inputClassName } from "@baton/ui";
+import { Button, Callout, Dialog, EmptyState, Field, Input, KeyIcon, inputClassName } from "@baton/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
 import { errorMessage } from "../error-message";
@@ -47,11 +47,11 @@ export function TokensPage() {
           <Button loading={query.isFetching} variant="ghost" onClick={() => { void query.refetch(); }}>{t("retry")}</Button>
         </div>
       )}
-      {tokens?.length === 0 && <p className="rounded-panel border border-divider bg-surface p-6 text-muted">{t("tokensEmpty")}</p>}
+      {tokens?.length === 0 && <EmptyState icon={<KeyIcon />} title={t("tokensEmpty")} />}
       {tokens && tokens.length > 0 && (
-        <div className="overflow-x-auto rounded-panel border border-divider bg-surface">
+        <div className="overflow-x-auto rounded-panel border border-divider bg-surface shadow-(--shadow-card)">
           <table className="w-full text-left">
-            <thead className="border-b border-divider text-caption text-muted">
+            <thead className="border-b border-divider bg-surface-subtle/60 text-caption text-muted">
               <tr>
                 {(["tokenName", "tokenPrefix", "tokenExpiresAt", "tokenLastUsed", "tokenActions"] as const).map((key) =>
                   <th scope="col" key={key} className="px-4 py-3 font-medium whitespace-nowrap">{t(key)}</th>,
@@ -60,13 +60,13 @@ export function TokensPage() {
             </thead>
             <tbody className="divide-y divide-divider">
               {tokens.map((token) => (
-                <tr key={token.id}>
+                <tr key={token.id} className="transition-colors hover:bg-surface-subtle/40">
                   <th scope="row" className="px-4 py-3 text-left font-medium">{token.name}</th>
                   <td className="px-4 py-3"><code>{token.prefix}</code></td>
                   <td className="px-4 py-3 whitespace-nowrap tabular-nums"><TokenDate value={token.expiresAt} empty={t("tokenNever")} /></td>
                   <td className="px-4 py-3 whitespace-nowrap tabular-nums"><TokenDate value={token.lastUsedAt} empty={t("tokenUnused")} /></td>
-                  <td className="px-4 py-3">
-                    <Button variant="ghost" onClick={() => setDialog({ type: "revoke", token })}>{t("revokeToken")}</Button>
+                  <td className="px-4 py-2">
+                    <Button variant="ghost" className="text-danger-ink! hover:bg-danger-surface!" onClick={() => setDialog({ type: "revoke", token })}>{t("revokeToken")}</Button>
                   </td>
                 </tr>
               ))}
