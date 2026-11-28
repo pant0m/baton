@@ -192,6 +192,13 @@ func (c *Client) FinishRun(ctx context.Context, runID uuid.UUID, in protocol.Fin
 	return
 }
 
+// ReportDirectoryWait reports whether a run is waiting for a directory lock
+// another run holds.
+func (c *Client) ReportDirectoryWait(ctx context.Context, runID uuid.UUID, in protocol.DirectoryWaitRequest) error {
+	_, err := c.do(ctx, http.MethodPut, runRoute(runID, "directory-wait"), in, nil, http.StatusNoContent)
+	return err
+}
+
 func runRoute(runID uuid.UUID, action string) string {
 	return "/api/daemon/runs/" + runID.String() + "/" + action
 }

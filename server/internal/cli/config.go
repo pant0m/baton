@@ -161,7 +161,7 @@ func configCommand() *cobra.Command {
 			default:
 				return errors.New("unknown config key")
 			}
-			_, err = fmt.Fprintln(cmd.OutOrStdout(), value)
+			_, err = fmt.Fprintln(cmd.OutOrStdout(), tableText(value))
 			return err
 		},
 	})

@@ -9,7 +9,6 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
-	"os/exec"
 	"path"
 	"path/filepath"
 	"regexp"
@@ -468,7 +467,7 @@ func validGitRef(ref string) bool {
 }
 
 func prepareWorktree(ctx context.Context, cfg WorkspaceConfig, path, mirror string, repo protocol.ProjectResourceSnapshot) error {
-	runGit := func(args ...string) (string, error) { return git(ctx, cfg, args...) }
+	runGit := func(args ...string) (string, error) { return workspaceGit(cfg).Output(ctx, "", args...) }
 
 	ref := repo.GitRef
 	if ref == "" {
@@ -489,7 +488,7 @@ func prepareWorktree(ctx context.Context, cfg WorkspaceConfig, path, mirror stri
 			return err
 		}
 		defer os.RemoveAll(temp)
-		if _, err := git(ctx, cfg, "clone", "--mirror", "--", repo.URL, temp); err != nil {
+		if _, err := workspaceGit(cfg).Output(ctx, "", "clone", "--mirror", "--", repo.URL, temp); err != nil {
 			return err
 		}
 		if err := os.Rename(temp, mirror); err != nil {
@@ -497,7 +496,7 @@ func prepareWorktree(ctx context.Context, cfg WorkspaceConfig, path, mirror stri
 		}
 	} else if err != nil {
 		return err
-	} else if _, err := git(ctx, cfg, "-C", mirror, "fetch", "--prune", "--", repo.URL, "+refs/*:refs/*"); err != nil {
+	} else if _, err := workspaceGit(cfg).Output(ctx, "", "-C", mirror, "fetch", "--prune", "--", repo.URL, "+refs/*:refs/*"); err != nil {
 		return err
 	}
 	return addWorktree(runGit, path, mirror, ref)
@@ -545,30 +544,6 @@ func addWorktree(runGit func(...string) (string, error), path, repository, ref s
 	}
 	_, err = runGit("-C", repository, "worktree", "add", "--detach", "--", path, commit)
 	return err
-}
-
-func git(ctx context.Context, cfg WorkspaceConfig, args ...string) (string, error) {
-	if !cfg.AllowFileGitURLs {
-		args = append([]string{"-c", "protocol.file.allow=never"}, args...)
-	}
-	args = append([]string{"-c", "core.hooksPath=/dev/null"}, args...)
-	cmd := exec.CommandContext(ctx, "git", args...)
-	cmd.Env = gitEnv()
-	output, err := cmd.Output()
-	if err != nil {
-		return "", fmt.Errorf("git command failed: %w", err)
-	}
-	return strings.TrimSpace(string(output)), nil
-}
-
-func gitEnv() []string {
-	env := []string{"GIT_TERMINAL_PROMPT=0"}
-	for _, key := range []string{"PATH", "HOME", "USER", "TMPDIR", "LANG", "LC_ALL", "SSH_AUTH_SOCK", "GIT_SSH_COMMAND"} {
-		if value, ok := os.LookupEnv(key); ok {
-			env = append(env, key+"="+value)
-		}
-	}
-	return env
 }
 
 const staleChatWorkdirTTL = 7 * 24 * time.Hour

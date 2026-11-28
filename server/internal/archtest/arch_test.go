@@ -137,12 +137,14 @@ func TestLayerImports(t *testing.T) {
 	}
 }
 
-// engineNames are the CLI kinds the daemon knows. Only adapter, daemon and
-// CLI code may name them (AGENTS.md: the server never names a specific CLI).
+// engineNames are the CLI kinds the daemon knows. Only pkg/agent, which owns
+// the engine registry and the adapters, may name them (AGENTS.md: the server
+// never names a specific CLI); the daemon and the command line read them
+// from agent.Engines.
 var engineNames = []string{"claude", "codex", "grok", "opencode", "pi"}
 
 func TestServerIsEngineAgnostic(t *testing.T) {
-	allowed := []string{module + "/pkg/agent", module + "/internal/daemon", module + "/internal/cli"}
+	allowed := []string{module + "/pkg/agent"}
 	for _, p := range load(t) {
 		if !inPackageTree(p.PkgPath, module) || slices.ContainsFunc(allowed, func(root string) bool { return inPackageTree(p.PkgPath, root) }) {
 			continue
@@ -155,12 +157,34 @@ func TestServerIsEngineAgnostic(t *testing.T) {
 				}
 				value, err := strconv.Unquote(lit.Value)
 				if err == nil && slices.Contains(engineNames, value) {
-					t.Errorf("%s names CLI %q; engine specifics belong in pkg/agent or internal/daemon",
+					t.Errorf("%s names CLI %q; engine specifics belong in pkg/agent and its engine registry",
 						p.Fset.Position(lit.Pos()), value)
 				}
 				return true
 			})
 		}
+	}
+}
+
+// TestOnlyCliprocSpawnsProcesses keeps process handling in one place: every
+// adapter runs its CLI through pkg/agent/internal/cliproc, which owns process
+// groups, timeouts, stream framing, and redaction.
+func TestOnlyCliprocSpawnsProcesses(t *testing.T) {
+	root, owner := module+"/pkg/agent", module+"/pkg/agent/internal/cliproc"
+	matched := false
+	for _, p := range load(t) {
+		if !inPackageTree(p.PkgPath, root) || p.PkgPath == owner {
+			continue
+		}
+		matched = true
+		for _, forbidden := range []string{"os/exec", "syscall"} {
+			if _, ok := p.Imports[forbidden]; ok {
+				t.Errorf("%s imports %s; start agent CLIs through %s", p.PkgPath, forbidden, owner)
+			}
+		}
+	}
+	if !matched {
+		t.Errorf("no package matches %s; update this rule", root)
 	}
 }
 

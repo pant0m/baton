@@ -2,16 +2,21 @@ package cli
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"baton/server/internal/daemon"
+	"baton/server/pkg/agent"
 	"github.com/spf13/cobra"
 )
 
 func daemonCommand(deps Deps) *cobra.Command {
 	command := &cobra.Command{Use: "daemon", Short: "Manage the local execution daemon"}
 	var cfg daemon.Config
+	engines := agent.Engines()
+	binaries := make(map[string]*string, len(engines))
 	start := &cobra.Command{
 		Use: "start", Short: "Run the execution daemon in the foreground", Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -49,17 +54,15 @@ func daemonCommand(deps Deps) *cobra.Command {
 					return err
 				}
 			}
-			if !cmd.Flags().Changed("pi-binary") {
-				cfg.PiBinary = os.Getenv("BATON_PI_BINARY")
-			}
-			if !cmd.Flags().Changed("claude-binary") {
-				cfg.ClaudeBinary = os.Getenv("BATON_CLAUDE_BINARY")
-			}
-			if !cmd.Flags().Changed("codex-binary") {
-				cfg.CodexBinary = os.Getenv("BATON_CODEX_BINARY")
-			}
-			if !cmd.Flags().Changed("grok-binary") {
-				cfg.GrokBinary = os.Getenv("BATON_GROK_BINARY")
+			cfg.Binaries = make(map[string]string, len(engines))
+			for _, engine := range engines {
+				binary := *binaries[engine.Kind]
+				if !cmd.Flags().Changed(engine.BinaryFlag) {
+					binary = os.Getenv(engine.BinaryEnv)
+				}
+				if binary != "" {
+					cfg.Binaries[engine.Kind] = binary
+				}
 			}
 			cfg.Log = cmd.ErrOrStderr()
 			return daemon.Run(cmd.Context(), cfg)
@@ -69,12 +72,13 @@ func daemonCommand(deps Deps) *cobra.Command {
 	start.Flags().StringVar(&cfg.DataDir, "data-dir", "", "Daemon storage (default: <BATON_HOME or ~/.baton>/daemon)")
 	start.Flags().StringVar(&cfg.MachineName, "machine-name", "", "Machine display name (default: hostname)")
 	start.Flags().StringVar(&cfg.BrowseRoot, "browse-root", "", "Allowed directory root (default: home directory)")
-	start.Flags().StringVar(&cfg.PiBinary, "pi-binary", "", "Pi executable override (default: BATON_PI_BINARY or pi)")
-	start.Flags().StringVar(&cfg.ClaudeBinary, "claude-binary", "", "Claude Code executable override (default: BATON_CLAUDE_BINARY or claude)")
-	start.Flags().StringVar(&cfg.CodexBinary, "codex-binary", "", "Codex executable override (default: BATON_CODEX_BINARY or codex)")
-	start.Flags().StringVar(&cfg.GrokBinary, "grok-binary", "", "Grok executable override (default: BATON_GROK_BINARY or grok)")
+	for _, engine := range engines {
+		binaries[engine.Kind] = new(string)
+		start.Flags().StringVar(binaries[engine.Kind], engine.BinaryFlag, "",
+			fmt.Sprintf("%s executable override (default: %s or %s)", engine.DisplayName, engine.BinaryEnv, engine.DefaultBinary))
+	}
 	start.Flags().StringSliceVar(&cfg.CLIs, "clis", nil,
-		"Agent CLIs to run, comma-separated: pi, claude, codex, grok (default: CLIs with a binary override, else all available)")
+		"Agent CLIs to run, comma-separated: "+strings.Join(agent.EngineKinds(), ", ")+" (default: CLIs with a binary override, else all available)")
 	command.AddCommand(start)
 	return command
 }

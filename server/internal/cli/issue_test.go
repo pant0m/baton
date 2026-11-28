@@ -302,10 +302,10 @@ func TestOutputNeverContainsToken(t *testing.T) {
 						}
 					}
 					if fail {
-						if err == nil || stdout != "" || !strings.Contains(stderr, "[validation] (title): Rejected [redacted] [redacted] [redacted]") {
+						if err == nil || stdout != "" || !strings.Contains(stderr, "[validation] (title): Rejected [REDACTED] [REDACTED] [REDACTED]") {
 							t.Fatalf("error output = %q, %q, %v", stdout, stderr, err)
 						}
-					} else if err != nil || stderr != "" || !strings.Contains(stdout, "[redacted] [redacted] [redacted]") || (mode == "json" && !json.Valid([]byte(stdout))) {
+					} else if err != nil || stderr != "" || !strings.Contains(stdout, "[REDACTED] [REDACTED] [REDACTED]") || (mode == "json" && !json.Valid([]byte(stdout))) {
 						t.Fatalf("redacted output = %q, %q, %v", stdout, stderr, err)
 					}
 				})
@@ -328,7 +328,7 @@ func TestIssueJSONRedactsKeysAndValuesAtEveryDepth(t *testing.T) {
 	issueTestServer(t, expectedRequest{method: "GET", path: "/api/issues/ALP-12", response: body})
 	stdout, stderr, err := runIssueCLI(t, "", "issue", "get", "ALP-12", "--output", "json")
 	// Both members survive in the output. A consumer decoding into a map sees the last value for each repeated key.
-	want := `{"[redacted]":0,"[redacted]":1,"unknown":[{"key [redacted]":"[redacted]","nested":2,"nested":3},"[redacted]"]}` + "\n"
+	want := `{"[REDACTED]":0,"[REDACTED]":1,"unknown":[{"key [REDACTED]":"[REDACTED]","nested":2,"nested":3},"[REDACTED]"]}` + "\n"
 	if err != nil || stderr != "" || !json.Valid([]byte(stdout)) || stdout != want {
 		t.Fatalf("get JSON = %q, %q, %v", stdout, stderr, err)
 	}
@@ -597,7 +597,7 @@ func TestRunTokenAuthIsIsolatedAndUsesAllowedRoutes(t *testing.T) {
 			t.Fatalf("command %v: stdout %q stderr %q error %v", args, out, errOut, err)
 		}
 	}
-	expectCLIError(t, "[redacted] [redacted]", "issue", "get", "ALP-12")
+	expectCLIError(t, "[REDACTED] [REDACTED]", "issue", "get", "ALP-12")
 	expectCLIError(t, "require a personal login", "issue", "create", "--title", "child", "--project", "none")
 	expectCLIError(t, "unavailable with BATON_RUN_TOKEN", "config", "get", "workspace_id")
 

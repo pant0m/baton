@@ -11,6 +11,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"baton/server/pkg/agent"
 )
 
 type APIError struct {
@@ -37,11 +39,12 @@ func (e *APIError) Error() string {
 type Client struct {
 	cfg          Config
 	http         *http.Client
+	redactor     *agent.Redactor
 	unauthorized error
 }
 
 func NewClient(cfg Config) *Client {
-	return &Client{cfg: cfg, http: &http.Client{
+	return &Client{cfg: cfg, redactor: agent.NewRedactor(cfg.Token), http: &http.Client{
 		Timeout: 30 * time.Second,
 		CheckRedirect: func(*http.Request, []*http.Request) error {
 			return http.ErrUseLastResponse
@@ -52,7 +55,7 @@ func NewClient(cfg Config) *Client {
 func parseBaseURL(value string) (*url.URL, error) {
 	u, err := url.Parse(value)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" ||
-		u.User != nil || u.ForceQuery || u.RawQuery != "" || u.Fragment != "" || tokenPattern.MatchString(value) {
+		u.User != nil || u.ForceQuery || u.RawQuery != "" || u.Fragment != "" || agent.ContainsBatonToken(value) {
 		return nil, errors.New("expected an HTTP or HTTPS base URL without credentials, query, or fragment")
 	}
 	return u, nil
@@ -157,11 +160,12 @@ func decodeResponse(body io.Reader, out any) error {
 	return nil
 }
 
+// redact removes the client's token and any other Baton token.
 func (c *Client) redact(value string) string {
-	if c.cfg.Token != "" {
-		value = strings.ReplaceAll(value, c.cfg.Token, "[redacted]")
+	if c.redactor == nil {
+		c.redactor = agent.NewRedactor(c.cfg.Token)
 	}
-	return tokenPattern.ReplaceAllString(value, "[redacted]")
+	return c.redactor.RedactString(value)
 }
 
 type profile struct {

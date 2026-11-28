@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+
+	"baton/server/pkg/agent"
 )
 
 const version = "0.1.0"
@@ -62,7 +64,7 @@ func NewRootCmd(deps Deps) *cobra.Command {
 type redactingWriter struct{ io.Writer }
 
 func (w redactingWriter) Write(p []byte) (int, error) {
-	if _, err := w.Writer.Write(tokenPattern.ReplaceAll(p, []byte("[redacted]"))); err != nil {
+	if _, err := io.WriteString(w.Writer, redactTokens(string(p))); err != nil {
 		return 0, err
 	}
 	return len(p), nil
@@ -83,7 +85,7 @@ func authenticatedProfile(cmd *cobra.Command, deps Deps) (profile, Config, error
 
 func loggedInClient(cmd *cobra.Command, deps Deps, requireWorkspace bool) (*Client, Config, error) {
 	if token := os.Getenv("BATON_RUN_TOKEN"); token != "" {
-		if !strings.HasPrefix(token, "bat_run_") || len(token) != len("bat_run_")+40 || !tokenPattern.MatchString(token) {
+		if !strings.HasPrefix(token, "bat_run_") || len(token) != len("bat_run_")+40 || !agent.IsBatonToken(token) {
 			return nil, Config{}, errors.New("invalid BATON_RUN_TOKEN format")
 		}
 		cfg := Config{Token: token, ServerURL: os.Getenv("BATON_API_URL"), WorkspaceID: strings.TrimSpace(os.Getenv("BATON_WORKSPACE_ID"))}
@@ -138,7 +140,7 @@ func renewToken(cmd *cobra.Command, client *Client, cfg Config) {
 		ExpiresAt *time.Time `json:"expires_at"`
 	}
 	if err := client.Do(cmd.Context(), http.MethodPost, "/api/tokens/renew", nil, &response); err != nil {
-		fmt.Fprintln(cmd.ErrOrStderr(), "Could not renew the token:", err)
+		fmt.Fprintln(cmd.ErrOrStderr(), "Could not renew the token:", terminalText(err.Error()))
 		return
 	}
 	latest, err := loadConfig()
@@ -147,6 +149,6 @@ func renewToken(cmd *cobra.Command, client *Client, cfg Config) {
 		err = saveConfig(latest)
 	}
 	if err != nil {
-		fmt.Fprintln(cmd.ErrOrStderr(), "Could not save the renewed token expiry:", err)
+		fmt.Fprintln(cmd.ErrOrStderr(), "Could not save the renewed token expiry:", terminalText(err.Error()))
 	}
 }

@@ -7,20 +7,25 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
+
+	"baton/server/pkg/agent"
 )
 
-var tokenPattern = regexp.MustCompile(`bat_(?:run_)?[0-9a-f]{40}`)
-
+// validToken accepts exactly one personal access token.
 func validToken(value string) bool {
-	return len(value) == len("bat_")+40 && tokenPattern.MatchString(value)
+	return len(value) == len("bat_")+40 && agent.IsBatonToken(value)
 }
+
+// outputRedactor removes Baton tokens from everything the CLI prints.
+var outputRedactor = agent.NewRedactor()
+
+func redactTokens(value string) string { return outputRedactor.RedactString(value) }
 
 type loginToken struct {
 	value     string
@@ -55,7 +60,7 @@ func loginCommand(deps Deps) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			_, err = fmt.Fprintf(cmd.OutOrStdout(), "Logged in as %s <%s>\n", me.User.Name, me.User.Email)
+			_, err = fmt.Fprintf(cmd.OutOrStdout(), "Logged in as %s <%s>\n", terminalText(me.User.Name), terminalText(me.User.Email))
 			return err
 		},
 	}

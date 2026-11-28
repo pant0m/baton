@@ -24,7 +24,7 @@ func workspaceCommand(deps Deps) *cobra.Command {
 				if workspace.ID == cfg.WorkspaceID {
 					marker = "*"
 				}
-				if _, err := fmt.Fprintf(cmd.OutOrStdout(), "%s %s\t%s\n", marker, workspace.Slug, workspace.Name); err != nil {
+				if _, err := fmt.Fprintf(cmd.OutOrStdout(), "%s %s\t%s\n", marker, tableText(workspace.Slug), tableText(workspace.Name)); err != nil {
 					return err
 				}
 			}
@@ -53,7 +53,7 @@ func workspaceCommand(deps Deps) *cobra.Command {
 					if err := saveConfig(latest); err != nil {
 						return err
 					}
-					_, err = fmt.Fprintf(cmd.OutOrStdout(), "Selected workspace %s\n", workspace.Name)
+					_, err = fmt.Fprintf(cmd.OutOrStdout(), "Selected workspace %s\n", tableText(workspace.Name))
 					return err
 				}
 				slugs = append(slugs, terminalText(workspace.Slug))
@@ -61,7 +61,7 @@ func workspaceCommand(deps Deps) *cobra.Command {
 			if len(slugs) == 0 {
 				return errors.New("no workspaces available")
 			}
-			return fmt.Errorf("unknown workspace. Available slugs: %s", tokenPattern.ReplaceAllString(strings.Join(slugs, ", "), "[redacted]"))
+			return fmt.Errorf("unknown workspace. Available slugs: %s", redactTokens(strings.Join(slugs, ", ")))
 		},
 	})
 	return command

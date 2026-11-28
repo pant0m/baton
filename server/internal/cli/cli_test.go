@@ -494,3 +494,56 @@ func TestSquadListAndGetCLI(t *testing.T) {
 		t.Fatalf("squad list with run token = %q, %q, %v", stdout, stderr, err)
 	}
 }
+
+// hostileProfile carries terminal control sequences in every server-controlled name.
+const hostileProfile = `{"user":{"id":"user-1","name":"\u001b[31mAda\u001b[0m","email":"ada@example.test\u001b]8;;https://evil.test\u0007"},` +
+	`"workspaces":[{"id":"` + workspaceID + `","name":"Alpha\u001b]0;pwned\u0007 Team\r\nfake prompt$ ","slug":"alpha\u009b2J"},` +
+	`{"id":"` + otherWorkspaceID + `","name":"Beta\u001bP+q\u001b\\ Team‮","slug":"beta"}]}`
+
+func TestProfileOutputStripsTerminalEscapes(t *testing.T) {
+	path := testHome(t)
+	server := profileServer(t, testToken, hostileProfile, nil)
+	writeTestConfig(t, path, Config{ServerURL: server, Token: testToken, WorkspaceID: workspaceID})
+	t.Setenv("BATON_TOKEN", "")
+	var outputs []string
+	for _, args := range [][]string{{"whoami"}, {"workspace", "list"}, {"workspace", "use", "beta"}} {
+		out, err := runCLI(t.Context(), Deps{}, "", args...)
+		if err != nil {
+			t.Fatalf("%v: %v", args, err)
+		}
+		outputs = append(outputs, out)
+	}
+	t.Setenv("BATON_TOKEN", testToken)
+	out, err := runCLI(t.Context(), Deps{}, "", "login", "--token")
+	if err != nil {
+		t.Fatalf("login: %v", err)
+	}
+	outputs = append(outputs, out)
+	for i, out := range outputs {
+		if strings.ContainsAny(out, "\x1b\x07\r\u009b‮") || strings.Contains(out, "pwned") || strings.Contains(out, "evil.test") {
+			t.Errorf("output %d kept a control sequence: %q", i, out)
+		}
+	}
+	for i, want := range []string{"Ada <ada@example.test>\nWorkspace: Alpha Team fake prompt$ \n", "* alpha\tAlpha Team fake prompt$ \n", "Selected workspace Beta Team\n", "Logged in as Ada <ada@example.test>\n"} {
+		if !strings.Contains(outputs[i], want) {
+			t.Errorf("output %d = %q, want %q", i, outputs[i], want)
+		}
+	}
+}
+
+func TestTerminalTextStripsEscapes(t *testing.T) {
+	for in, want := range map[string]string{
+		"\x1b[31mred\x1b[0m":                   "red",
+		"title\x1b]0;owned\x07 rest":           "title rest",
+		"link\x1b]8;;https://x\x1b\\text":      "linktext",
+		"csi\u009b2Jclear":                     "csiclear",
+		"multi\r\nline\ttab":                   "multi line tab",
+		"bidi‮evil⁦":                           "bidievil",
+		"dcs\x1bPq#0;2;0;0;0\x1b\\done":        "dcsdone",
+		"token bat_" + strings.Repeat("a", 40): "token [REDACTED]",
+	} {
+		if got := tableText(in); got != want {
+			t.Errorf("tableText(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

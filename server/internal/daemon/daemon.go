@@ -18,25 +18,23 @@ import (
 	"unicode/utf8"
 
 	"baton/server/pkg/agent"
-	"baton/server/pkg/agent/claude"
-	"baton/server/pkg/agent/codex"
-	"baton/server/pkg/agent/grok"
-	"baton/server/pkg/agent/pi"
+	"baton/server/pkg/agent/catalog"
 	"baton/server/pkg/protocol"
 	"github.com/google/uuid"
 )
 
 type Config struct {
 	APIURL, PAT, WorkspaceID                                string
-	DataDir, MachineName, BrowseRoot, PiBinary              string
-	ClaudeBinary, CodexBinary, GrokBinary                   string
+	DataDir, MachineName, BrowseRoot                        string
 	MaxConcurrency                                          int
 	AllowFileGitURLs                                        bool
 	SkillScanDirs                                           []string
 	LocalUserConfigDir                                      string
 	WSHeartbeatInterval, RunHeartbeatInterval, PollInterval time.Duration
 	Log                                                     io.Writer
-	// CLIs selects runtime kinds (pi, claude, codex, grok). When empty, only kinds
+	// Binaries overrides the executable of an engine kind from agent.Engines.
+	Binaries map[string]string
+	// CLIs selects runtime kinds from agent.Engines. When empty, only kinds
 	// with a binary override run, or every kind when no override is set.
 	CLIs []string
 }
@@ -184,14 +182,13 @@ type daemon struct {
 	rpc        *rpcHandler
 	rpcSlots   chan struct{}
 	rpcWorkers sync.WaitGroup
-	locks      DirLocks
-	// sharedLocks, when set, serializes directories across all runtimes of one daemon.
-	sharedLocks *DirLocks
-	skills      SkillManager
-	wakeup      chan struct{}
-	mu          sync.Mutex
-	active      map[uuid.UUID]*activeRun
-	logMu       sync.Mutex
+	// locks serializes directories across all runtimes of one daemon.
+	locks  *DirLocks
+	skills SkillManager
+	wakeup chan struct{}
+	mu     sync.Mutex
+	active map[uuid.UUID]*activeRun
+	logMu  sync.Mutex
 }
 
 func Run(ctx context.Context, cfg Config) error {
@@ -298,7 +295,7 @@ func Run(ctx context.Context, cfg Config) error {
 	locks := &DirLocks{}
 	errs := make(chan error, len(available))
 	for i, adapter := range available {
-		d := &daemon{cfg: cfg, client: client, runtime: runtimes[i], adapter: adapter, skills: skills, sharedLocks: locks,
+		d := &daemon{cfg: cfg, client: client, runtime: runtimes[i], adapter: adapter, skills: skills, locks: locks,
 			wakeup: make(chan struct{}, 1), rpcSlots: make(chan struct{}, 4), active: make(map[uuid.UUID]*activeRun),
 			rpc: &rpcHandler{cfg: cfg, adapter: adapter}}
 		d.rpc.log = d.log
@@ -331,31 +328,25 @@ func (s *syncWriter) Write(p []byte) (int, error) {
 }
 
 // resolveAdapters selects the runtimes to probe. Explicit CLIs win; otherwise
-// binary overrides restrict the set, and with neither every kind is tried.
+// binary overrides restrict the set, and with neither every engine is tried.
 func resolveAdapters(cfg Config) ([]agent.Adapter, error) {
-	binaries := map[string]*string{"pi": &cfg.PiBinary, "claude": &cfg.ClaudeBinary, "codex": &cfg.CodexBinary, "grok": &cfg.GrokBinary}
-	for _, binary := range binaries {
-		if *binary != "" && strings.ContainsRune(*binary, os.PathSeparator) {
-			abs, err := filepath.Abs(*binary)
+	engines := agent.Engines()
+	binaries := make(map[string]string, len(cfg.Binaries))
+	for kind, binary := range cfg.Binaries {
+		if _, known := agent.LookupEngine(kind); !known {
+			return nil, fmt.Errorf("unknown agent CLI %q for a binary override; expected %s", kind, strings.Join(agent.EngineKinds(), ", "))
+		}
+		if binary != "" && strings.ContainsRune(binary, os.PathSeparator) {
+			abs, err := filepath.Abs(binary)
 			if err != nil {
 				return nil, err
 			}
-			*binary = abs
+			binary = abs
+		}
+		if binary != "" {
+			binaries[kind] = binary
 		}
 	}
-	build := func(kind string) agent.Adapter {
-		switch kind {
-		case "pi":
-			return pi.Adapter{BinaryPath: cfg.PiBinary, LocalUserConfigDir: cfg.LocalUserConfigDir}
-		case "claude":
-			return claude.Adapter{BinaryPath: cfg.ClaudeBinary}
-		case "grok":
-			return grok.Adapter{BinaryPath: cfg.GrokBinary}
-		default:
-			return codex.Adapter{BinaryPath: cfg.CodexBinary}
-		}
-	}
-	order := []string{"pi", "claude", "codex", "grok"}
 	var kinds []string
 	switch {
 	case len(cfg.CLIs) > 0:
@@ -365,8 +356,8 @@ func resolveAdapters(cfg Config) ([]agent.Adapter, error) {
 			if kind == "" {
 				continue
 			}
-			if _, known := binaries[kind]; !known {
-				return nil, fmt.Errorf("unknown agent CLI %q; expected pi, claude, codex, or grok", raw)
+			if _, known := agent.LookupEngine(kind); !known {
+				return nil, fmt.Errorf("unknown agent CLI %q; expected %s", raw, strings.Join(agent.EngineKinds(), ", "))
 			}
 			if !seen[kind] {
 				seen[kind] = true
@@ -376,28 +367,24 @@ func resolveAdapters(cfg Config) ([]agent.Adapter, error) {
 		if len(kinds) == 0 {
 			return nil, errors.New("no agent CLI selected")
 		}
-	case cfg.PiBinary != "" || cfg.ClaudeBinary != "" || cfg.CodexBinary != "" || cfg.GrokBinary != "":
-		for _, kind := range order {
-			if *binaries[kind] != "" {
-				kinds = append(kinds, kind)
+	case len(binaries) > 0:
+		for _, engine := range engines {
+			if binaries[engine.Kind] != "" {
+				kinds = append(kinds, engine.Kind)
 			}
 		}
 	default:
-		kinds = order
+		kinds = agent.EngineKinds()
 	}
 	adapters := make([]agent.Adapter, len(kinds))
 	for i, kind := range kinds {
-		adapters[i] = build(kind)
+		adapter, err := catalog.New(kind, catalog.Options{Binary: binaries[kind], LocalUserConfigDir: cfg.LocalUserConfigDir})
+		if err != nil {
+			return nil, err
+		}
+		adapters[i] = adapter
 	}
 	return adapters, nil
-}
-
-func register(ctx context.Context, client *Client, cfg Config, id identity, probe agent.ProbeInfo) (protocol.RegisteredRuntime, error) {
-	runtimes, err := registerAll(ctx, client, cfg, id, []agent.ProbeInfo{probe})
-	if err != nil {
-		return protocol.RegisteredRuntime{}, err
-	}
-	return runtimes[0], nil
 }
 
 // registerAll registers every probed runtime in one request and returns the
@@ -471,10 +458,12 @@ func matchRuntimes(probes []agent.ProbeInfo, registered []protocol.RegisteredRun
 }
 
 func (d *daemon) dirLocks() *DirLocks {
-	if d.sharedLocks != nil {
-		return d.sharedLocks
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.locks == nil {
+		d.locks = &DirLocks{}
 	}
-	return &d.locks
+	return d.locks
 }
 
 func (d *daemon) wake() {
@@ -988,41 +977,9 @@ func buildRunRedactor(client *Client, bundle *protocol.RunExecutionBundle) *agen
 				secrets = append(secrets, v)
 			}
 		}
-		for _, layer := range [][]protocol.MCPServerConfig{bundle.WorkspaceMCPServers, bundle.AgentPrivateMCPServers} {
-			for _, srv := range layer {
-				for _, v := range srv.Env {
-					secrets = appendMCPSecretValues(secrets, "", v, false)
-				}
-				for k, v := range srv.Headers {
-					secrets = appendMCPSecretValues(secrets, k, v, true)
-				}
-			}
-		}
+		secrets = append(secrets, agent.MCPSecrets(bundle.WorkspaceMCPServers, bundle.AgentPrivateMCPServers)...)
 	}
 	return agent.NewRedactor(secrets...)
-}
-
-func appendMCPSecretValues(secrets []string, key, value string, isHeader bool) []string {
-	if value == "" {
-		return secrets
-	}
-	spellings := []string{value}
-	decoded := strings.ReplaceAll(strings.ReplaceAll(value, "$$", "$"), "$!", "!")
-	if decoded != value {
-		spellings = append(spellings, decoded)
-	}
-	secrets = append(secrets, spellings...)
-	if isHeader && strings.EqualFold(key, "Authorization") {
-		for _, spelling := range spellings {
-			scheme, credential, found := strings.Cut(strings.TrimSpace(spelling), " ")
-			if found && (strings.EqualFold(scheme, "Bearer") || strings.EqualFold(scheme, "Basic")) {
-				if cred := strings.TrimSpace(credential); cred != "" {
-					secrets = append(secrets, cred)
-				}
-			}
-		}
-	}
-	return secrets
 }
 
 func sanitizeRunText(s string, redactor *agent.Redactor) string {
@@ -1109,9 +1066,10 @@ func (d *daemon) runSession(parent, ctx context.Context, ar *activeRun, bundle *
 		return failed(err, agent.FailureTransient, ""), release
 	}
 	sessionID := bundle.Run.SessionID
-	// Pi keeps sessions in Baton's private directory; the other CLIs keep
-	// their own session stores and resume by ID.
-	resumed := sessionID != "" && (d.adapter.Kind() != "pi" || hasLocalSession(dir, sessionID, work.Name()))
+	// Engines with a private session store keep sessions in Baton's directory;
+	// the others keep their own stores and resume by ID.
+	engine, _ := agent.LookupEngine(d.adapter.Kind())
+	resumed := sessionID != "" && (!engine.Capabilities.PrivateSessionStore || hasLocalSession(dir, sessionID, work.Name()))
 	if !resumed {
 		sessionID = ""
 	}

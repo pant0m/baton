@@ -264,8 +264,10 @@ func TestDaemonRunsMultipleCLIRuntimes(t *testing.T) {
 
 	cfg := Config{APIURL: server.URL, PAT: testPAT, WorkspaceID: workspaceID.String(), DataDir: t.TempDir(), BrowseRoot: root,
 		MachineName: "multi", MaxConcurrency: 1, SkillScanDirs: []string{}, LocalUserConfigDir: t.TempDir(),
-		PiBinary: fakePi(t, multiPiScript), ClaudeBinary: fakeCLI(t, "claude", multiClaudeScript), CodexBinary: fakeCLI(t, "codex", multiCodexScript),
-		GrokBinary:   fakeCLI(t, "grok", multiGrokScript),
+		Binaries: map[string]string{
+			"pi": fakePi(t, multiPiScript), "claude": fakeCLI(t, "claude", multiClaudeScript), "codex": fakeCLI(t, "codex", multiCodexScript),
+			"grok": fakeCLI(t, "grok", multiGrokScript),
+		},
 		PollInterval: time.Hour, WSHeartbeatInterval: time.Hour, RunHeartbeatInterval: 50 * time.Millisecond}
 	done := make(chan error, 1)
 	go func() { done <- Run(ctx, cfg) }()
@@ -380,9 +382,9 @@ func TestDaemonSkipsUnavailableCLIs(t *testing.T) {
 	var logMu sync.Mutex
 	cfg := Config{APIURL: server.URL, PAT: testPAT, WorkspaceID: uuid.NewString(), MaxConcurrency: 1, BrowseRoot: t.TempDir(),
 		DataDir: t.TempDir(), SkillScanDirs: []string{}, PollInterval: time.Hour, WSHeartbeatInterval: time.Hour,
-		CLIs:         []string{"claude", "codex"},
-		ClaudeBinary: filepath.Join(t.TempDir(), "missing-claude"), CodexBinary: fakeCLI(t, "codex", multiCodexScript),
-		Log: writerFunc(func(p []byte) (int, error) { logMu.Lock(); defer logMu.Unlock(); return log.Write(p) })}
+		CLIs:     []string{"claude", "codex"},
+		Binaries: map[string]string{"claude": filepath.Join(t.TempDir(), "missing-claude"), "codex": fakeCLI(t, "codex", multiCodexScript)},
+		Log:      writerFunc(func(p []byte) (int, error) { logMu.Lock(); defer logMu.Unlock(); return log.Write(p) })}
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
 	go func() { done <- Run(ctx, cfg) }()
@@ -426,19 +428,24 @@ func TestResolveAdapters(t *testing.T) {
 	if got := kindsOf(Config{}); !slices.Equal(got, []string{"pi", "claude", "codex", "grok"}) {
 		t.Errorf("default = %v", got)
 	}
-	if got := kindsOf(Config{PiBinary: "/x/pi"}); !slices.Equal(got, []string{"pi"}) {
+	if got := kindsOf(Config{Binaries: map[string]string{"pi": "/x/pi"}}); !slices.Equal(got, []string{"pi"}) {
 		t.Errorf("pi override = %v", got)
 	}
-	if got := kindsOf(Config{CodexBinary: "codex-dev", ClaudeBinary: "c"}); !slices.Equal(got, []string{"claude", "codex"}) {
+	if got := kindsOf(Config{Binaries: map[string]string{"codex": "codex-dev", "claude": "c"}}); !slices.Equal(got, []string{"claude", "codex"}) {
 		t.Errorf("claude+codex overrides = %v", got)
 	}
-	if got := kindsOf(Config{PiBinary: "/x/pi", CLIs: []string{" Codex", "claude", "codex"}}); !slices.Equal(got, []string{"codex", "claude"}) {
+	if got := kindsOf(Config{Binaries: map[string]string{"pi": "/x/pi"}, CLIs: []string{" Codex", "claude", "codex"}}); !slices.Equal(got, []string{"codex", "claude"}) {
 		t.Errorf("explicit CLIs = %v", got)
 	}
 	if _, err := resolveAdapters(Config{CLIs: []string{"pi", "other"}}); err == nil || !strings.Contains(err.Error(), `"other"`) {
 		t.Errorf("unknown CLI err = %v", err)
 	}
-	adapters, err := resolveAdapters(Config{ClaudeBinary: filepath.Join(".", "bin", "claude"), CodexBinary: "codex"})
+	// An unknown kind never falls back to another engine.
+	if adapters, err := resolveAdapters(Config{Binaries: map[string]string{"opencode": "/x/opencode"}}); err == nil || adapters != nil ||
+		!strings.Contains(err.Error(), `"opencode"`) {
+		t.Errorf("unknown binary override = %v, %v", adapters, err)
+	}
+	adapters, err := resolveAdapters(Config{Binaries: map[string]string{"claude": filepath.Join(".", "bin", "claude"), "codex": "codex"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -448,7 +455,7 @@ func TestResolveAdapters(t *testing.T) {
 	if path := adapters[1].(codex.Adapter).BinaryPath; path != "codex" {
 		t.Errorf("bare codex name changed: %q", path)
 	}
-	adapters, _ = resolveAdapters(Config{PiBinary: "pi", LocalUserConfigDir: "/cfg"})
+	adapters, _ = resolveAdapters(Config{Binaries: map[string]string{"pi": "pi"}, LocalUserConfigDir: "/cfg"})
 	if a := adapters[0].(pi.Adapter); a.LocalUserConfigDir != "/cfg" {
 		t.Errorf("pi adapter = %+v", a)
 	}

@@ -16,7 +16,8 @@ func whoamiCommand(deps Deps) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			_, err = fmt.Fprintf(cmd.OutOrStdout(), "%s <%s>\nWorkspace: %s\n", me.User.Name, me.User.Email, workspaceName(me, cfg.WorkspaceID))
+			_, err = fmt.Fprintf(cmd.OutOrStdout(), "%s <%s>\nWorkspace: %s\n",
+				tableText(me.User.Name), tableText(me.User.Email), tableText(workspaceName(me, cfg.WorkspaceID)))
 			return err
 		},
 	}

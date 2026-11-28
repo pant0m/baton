@@ -24,7 +24,7 @@ func TestPrepareWorkspaceReportsStrategy(t *testing.T) {
 	}
 	cfg := WorkspaceConfig{DataDir: data, BrowseRoot: browse, MachineID: "here", AllowFileGitURLs: true}
 	for _, args := range [][]string{{"init", "-b", "main"}, {"-c", "user.name=Test", "-c", "user.email=test@example.test", "commit", "--allow-empty", "-m", "first"}} {
-		if _, err := git(t.Context(), cfg, append([]string{"-C", repo}, args...)...); err != nil {
+		if _, err := workspaceGit(cfg).Output(t.Context(), "", append([]string{"-C", repo}, args...)...); err != nil {
 			t.Fatal(err)
 		}
 	}

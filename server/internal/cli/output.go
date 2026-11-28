@@ -131,8 +131,9 @@ func stripTerminalControls(value string) string {
 	}, value)
 }
 
+// tableText is a server-controlled value made safe for one line of output.
 func tableText(value string) string {
-	return tokenPattern.ReplaceAllString(terminalText(value), "[redacted]")
+	return redactTokens(terminalText(value))
 }
 
 func displayWidth(value string) int {

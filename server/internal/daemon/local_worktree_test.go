@@ -20,7 +20,7 @@ func initTestLocalGitRepo(t *testing.T, dir string, files map[string]string) {
 		{"add", "-A"},
 		{"-c", "user.name=Test", "-c", "user.email=test@example.test", "commit", "-m", "initial"},
 	} {
-		if _, err := git(t.Context(), WorkspaceConfig{}, append([]string{"-C", dir}, args...)...); err != nil {
+		if _, err := workspaceGit(WorkspaceConfig{}).Output(t.Context(), "", append([]string{"-C", dir}, args...)...); err != nil {
 			t.Fatalf("git %v: %v", args, err)
 		}
 	}
@@ -80,7 +80,7 @@ func TestLocalWorktreeReplaysDirtyAndUntrackedAutoCommitsAndDropsReadOnly(t *tes
 	if out.Branch != "" {
 		t.Fatalf("read-only run should drop empty branch, got %q", out.Branch)
 	}
-	if _, err := git(t.Context(), cfg, "-C", repo, "show-ref", "--verify", "refs/heads/baton/reviewer/bat-10"); err == nil {
+	if _, err := workspaceGit(cfg).Output(t.Context(), "", "-C", repo, "show-ref", "--verify", "refs/heads/baton/reviewer/bat-10"); err == nil {
 		t.Fatal("empty read-only branch still exists in repo")
 	}
 
@@ -102,7 +102,7 @@ func TestLocalWorktreeReplaysDirtyAndUntrackedAutoCommitsAndDropsReadOnly(t *tes
 	if _, err := os.Stat(filepath.Join(repo, "agent-output.txt")); !os.IsNotExist(err) {
 		t.Fatal("agent file leaked into user working copy")
 	}
-	delivered, err := git(t.Context(), cfg, "-C", repo, "show", out.Branch+":agent-output.txt")
+	delivered, err := workspaceGit(cfg).Output(t.Context(), "", "-C", repo, "show", out.Branch+":agent-output.txt")
 	if err != nil || delivered != "done" {
 		t.Fatalf("delivered file = %q, err=%v", delivered, err)
 	}
@@ -124,10 +124,10 @@ func TestLocalWorktreeSavesLeftoversOffBranchWhenAgentCommits(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeTestFile(t, filepath.Join(work.Name(), "feature.go"), "package main\n// feature\n")
-	if _, err := git(t.Context(), cfg, "-C", work.Name(), "add", "feature.go"); err != nil {
+	if _, err := workspaceGit(cfg).Output(t.Context(), "", "-C", work.Name(), "add", "feature.go"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := git(t.Context(), cfg, "-C", work.Name(), "-c", "user.name=Agent", "-c", "user.email=a@b.c", "commit", "-m", "add feature"); err != nil {
+	if _, err := workspaceGit(cfg).Output(t.Context(), "", "-C", work.Name(), "-c", "user.name=Agent", "-c", "user.email=a@b.c", "commit", "-m", "add feature"); err != nil {
 		t.Fatal(err)
 	}
 	writeTestFile(t, filepath.Join(work.Name(), "scratch.tmp"), "uncommitted-scratch\n")
@@ -144,10 +144,10 @@ func TestLocalWorktreeSavesLeftoversOffBranchWhenAgentCommits(t *testing.T) {
 		t.Fatalf("leftover_ref = %q", out.LeftoverRef)
 	}
 	// scratch.tmp must NOT be on the delivered branch, but MUST be in LeftoverRef.
-	if _, err := git(t.Context(), cfg, "-C", repo, "show", out.Branch+":scratch.tmp"); err == nil {
+	if _, err := workspaceGit(cfg).Output(t.Context(), "", "-C", repo, "show", out.Branch+":scratch.tmp"); err == nil {
 		t.Fatal("scratch.tmp should stay off the delivered branch")
 	}
-	saved, err := git(t.Context(), cfg, "-C", repo, "show", out.LeftoverRef+":scratch.tmp")
+	saved, err := workspaceGit(cfg).Output(t.Context(), "", "-C", repo, "show", out.LeftoverRef+":scratch.tmp")
 	if err != nil || saved != "uncommitted-scratch" {
 		t.Fatalf("leftover scratch.tmp = %q, err=%v", saved, err)
 	}
@@ -182,10 +182,10 @@ func TestLocalWorktreeContinuesReplaysIncrementalNormalizedHeadAndHandlesConflic
 
 	// Between turns, user makes a new committed change to other.txt (HEAD advances) AND an uncommitted edit to note.txt.
 	writeTestFile(t, filepath.Join(repo, "other.txt"), "committed-on-main\n")
-	if _, err := git(t.Context(), cfg, "-C", repo, "add", "other.txt"); err != nil {
+	if _, err := workspaceGit(cfg).Output(t.Context(), "", "-C", repo, "add", "other.txt"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := git(t.Context(), cfg, "-C", repo, "-c", "user.name=U", "-c", "user.email=u@e.t", "commit", "-m", "advance main"); err != nil {
+	if _, err := workspaceGit(cfg).Output(t.Context(), "", "-C", repo, "-c", "user.name=U", "-c", "user.email=u@e.t", "commit", "-m", "advance main"); err != nil {
 		t.Fatal(err)
 	}
 	writeTestFile(t, filepath.Join(repo, "note.txt"), "fresh-user-note\n")
@@ -233,7 +233,7 @@ func TestLocalWorktreeContinuesReplaysIncrementalNormalizedHeadAndHandlesConflic
 	}
 	// Resolve conflict and finalize again -> succeeds!
 	writeTestFile(t, filepath.Join(w3.Name(), "shared.txt"), "merged-both\n")
-	if _, err := git(t.Context(), cfg, "-C", w3.Name(), "add", "shared.txt"); err != nil {
+	if _, err := workspaceGit(cfg).Output(t.Context(), "", "-C", w3.Name(), "add", "shared.txt"); err != nil {
 		t.Fatal(err)
 	}
 	out3Resolved, err := w3.localWorktree.finalize(t.Context())
@@ -257,7 +257,7 @@ func TestLocalWorktreeOwnershipGuardSubdirAndCheckDeliveryRepair(t *testing.T) {
 	wsID, agentID, issueID, projectID := uuid.New(), uuid.New(), uuid.New(), uuid.New()
 
 	// Create a user-owned branch with the exact preferred name: Baton must NOT adopt it.
-	if _, err := git(t.Context(), cfg, "-C", repo, "branch", "baton/dev/bat-99"); err != nil {
+	if _, err := workspaceGit(cfg).Output(t.Context(), "", "-C", repo, "branch", "baton/dev/bat-99"); err != nil {
 		t.Fatal(err)
 	}
 	bundle := makeWorktreeBundle(wsID, agentID, issueID, projectID, "Dev", "BAT-99", cfg.MachineID, sub)
@@ -273,7 +273,7 @@ func TestLocalWorktreeOwnershipGuardSubdirAndCheckDeliveryRepair(t *testing.T) {
 	}
 
 	// Simulate agent detaching HEAD and writing a file -> checkDelivery proposes repair steps!
-	if _, err := git(t.Context(), cfg, "-C", work.localWorktree.worktreePath, "checkout", "--detach", "HEAD"); err != nil {
+	if _, err := workspaceGit(cfg).Output(t.Context(), "", "-C", work.localWorktree.worktreePath, "checkout", "--detach", "HEAD"); err != nil {
 		t.Fatal(err)
 	}
 	writeTestFile(t, filepath.Join(work.Name(), "new.go"), "package api\n")
@@ -282,7 +282,7 @@ func TestLocalWorktreeOwnershipGuardSubdirAndCheckDeliveryRepair(t *testing.T) {
 		t.Fatalf("expected repair plan for detached HEAD with changes, got %+v", plan)
 	}
 	for _, step := range plan.Steps() {
-		if _, err := git(t.Context(), cfg, append([]string{"-C", work.localWorktree.worktreePath, "-c", "user.name=A", "-c", "user.email=a@b.c"}, step...)...); err != nil {
+		if _, err := workspaceGit(cfg).Output(t.Context(), "", append([]string{"-C", work.localWorktree.worktreePath, "-c", "user.name=A", "-c", "user.email=a@b.c"}, step...)...); err != nil {
 			t.Fatalf("repair step %v failed: %v", step, err)
 		}
 	}
@@ -321,7 +321,7 @@ func TestLocalWorktreeFailClosedErrors(t *testing.T) {
 	if err := os.MkdirAll(emptyRepo, 0700); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := git(t.Context(), cfg, "-C", emptyRepo, "init", "-b", "main"); err != nil {
+	if _, err := workspaceGit(cfg).Output(t.Context(), "", "-C", emptyRepo, "init", "-b", "main"); err != nil {
 		t.Fatal(err)
 	}
 	b2 := makeWorktreeBundle(uuid.New(), uuid.New(), uuid.New(), uuid.New(), "Dev", "BAT-2", cfg.MachineID, emptyRepo)

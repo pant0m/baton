@@ -94,7 +94,7 @@ printf '%s\n' '{"type":"session","id":"fake-session"}'
 			} else {
 				body += "\nexec /bin/sleep 30\n"
 			}
-			cfg.PiBinary = fakePi(t, body)
+			cfg.Binaries = map[string]string{"pi": fakePi(t, body)}
 			t.Setenv("BATON_TOKEN", testPAT)
 
 			finished := make(chan protocol.FinishRunRequest, 2)
@@ -425,10 +425,11 @@ func TestRegisterRecoversStaleGenerationAndRedactsErrors(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rt, err := register(t.Context(), client, cfg, id, agent.ProbeInfo{CLIKind: "pi", Version: "1.6.1"})
-	if err != nil || rt.ID != runtimeID || rt.Generation != 5 {
-		t.Fatalf("registration failed: %+v %v", rt, err)
+	runtimes, err := registerAll(t.Context(), client, cfg, id, []agent.ProbeInfo{{CLIKind: "pi", Version: "1.6.1"}})
+	if err != nil || len(runtimes) != 1 || runtimes[0].ID != runtimeID || runtimes[0].Generation != 5 {
+		t.Fatalf("registration failed: %+v %v", runtimes, err)
 	}
+	rt := runtimes[0]
 	_, err = client.Claim(t.Context(), rt.ID, rt.Generation)
 	if err == nil || strings.Count(err.Error(), "[REDACTED]") != 3 {
 		t.Fatal("daemon client did not redact credentials from the server error")
@@ -618,7 +619,7 @@ func TestRunCancelsLocallyWhenHeartbeatLeaseExpires(t *testing.T) {
 					{Kind: "local_directory", Path: work, MachineID: d.runtime.MachineID},
 				}}}
 			if waiting {
-				release, err := d.locks.Acquire(t.Context(), work)
+				release, err := d.dirLocks().Acquire(t.Context(), work)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -743,7 +744,7 @@ printf '%s\n' '{"type":"message_end","message":{"role":"assistant","stopReason":
 		{"add", "--", "tracked.txt"},
 		{"-c", "user.name=Test", "-c", "user.email=test@example.test", "commit", "-m", "first"},
 	} {
-		if _, err := git(t.Context(), WorkspaceConfig{}, append([]string{"-C", source}, args...)...); err != nil {
+		if _, err := workspaceGit(WorkspaceConfig{}).Output(t.Context(), "", append([]string{"-C", source}, args...)...); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -776,7 +777,7 @@ printf '%s\n' '{"type":"message_end","message":{"role":"assistant","stopReason":
 	if _, err := os.Stat(filepath.Join(source, "pi-saw.txt")); !os.IsNotExist(err) {
 		t.Fatal("Pi wrote into the original checkout")
 	}
-	delivered, err := git(t.Context(), WorkspaceConfig{}, "-C", source, "show", in.BranchName+":pi-saw.txt")
+	delivered, err := workspaceGit(WorkspaceConfig{}).Output(t.Context(), "", "-C", source, "show", in.BranchName+":pi-saw.txt")
 	if err != nil || delivered != "dirty original" {
 		t.Fatalf("delivered pi-saw.txt on %s = %q, err=%v", in.BranchName, delivered, err)
 	}

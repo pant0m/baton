@@ -184,7 +184,7 @@ func TestRepositoryWorkspaceReusesDirtyWorktree(t *testing.T) {
 	}
 	cfg := WorkspaceConfig{DataDir: data, AllowFileGitURLs: true}
 	for _, args := range [][]string{{"init", "-b", "main"}, {"-c", "user.name=Test", "-c", "user.email=test@example.test", "commit", "--allow-empty", "-m", "first"}} {
-		if _, err := git(t.Context(), cfg, append([]string{"-C", repo}, args...)...); err != nil {
+		if _, err := workspaceGit(cfg).Output(t.Context(), "", append([]string{"-C", repo}, args...)...); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -321,7 +321,7 @@ func TestLocalWorkspacesSerializeCaseAliases(t *testing.T) {
 		{"init", "-b", "main"},
 		{"-c", "user.name=Test", "-c", "user.email=test@example.test", "commit", "--allow-empty", "-m", "first"},
 	} {
-		if _, err := git(t.Context(), cfg, append([]string{"-C", checkout}, args...)...); err != nil {
+		if _, err := workspaceGit(cfg).Output(t.Context(), "", append([]string{"-C", checkout}, args...)...); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -401,7 +401,7 @@ func TestGitWorktreeDisablesHooksAndScrubsCredentials(t *testing.T) {
 		{"init", "-b", "main"},
 		{"-c", "user.name=Test", "-c", "user.email=test@example.test", "commit", "--allow-empty", "-m", "first"},
 	} {
-		if _, err := git(t.Context(), cfg, append([]string{"-C", source}, args...)...); err != nil {
+		if _, err := workspaceGit(cfg).Output(t.Context(), "", append([]string{"-C", source}, args...)...); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -411,12 +411,12 @@ func TestGitWorktreeDisablesHooksAndScrubsCredentials(t *testing.T) {
 	if err := os.Chmod(hook, 0700); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := git(t.Context(), cfg, "-C", source, "config", "core.hooksPath", filepath.Dir(hook)); err != nil {
+	if _, err := workspaceGit(cfg).Output(t.Context(), "", "-C", source, "config", "core.hooksPath", filepath.Dir(hook)); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("BATON_TOKEN", testPAT)
 	t.Setenv("PI_CODING_AGENT_DIR", "private-config")
-	for _, item := range gitEnv() {
+	for _, item := range scrubGitEnv() {
 		if strings.HasPrefix(item, "BATON_") || strings.HasPrefix(item, "PI_") {
 			t.Fatalf("Git inherited protected environment variable %s", strings.SplitN(item, "=", 2)[0])
 		}

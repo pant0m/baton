@@ -147,7 +147,7 @@ func startSteerHarnessWith(t *testing.T, record, script string, inputs []protoco
 	cfg := Config{
 		APIURL: server.URL, PAT: testPAT, WorkspaceID: workspaceID.String(), DataDir: t.TempDir(), BrowseRoot: t.TempDir(),
 		MachineName: "steer-test", MaxConcurrency: 1, SkillScanDirs: []string{}, LocalUserConfigDir: t.TempDir(),
-		CLIs: []string{"claude"}, ClaudeBinary: fakeCLI(t, "claude", script),
+		CLIs: []string{"claude"}, Binaries: map[string]string{"claude": fakeCLI(t, "claude", script)},
 		PollInterval: time.Hour, WSHeartbeatInterval: 80 * time.Millisecond, RunHeartbeatInterval: 30 * time.Millisecond,
 	}
 	ctx, cancel := context.WithCancel(t.Context())

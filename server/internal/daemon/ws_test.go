@@ -197,7 +197,7 @@ func TestDaemonBrowseFIFOAndShutdown(t *testing.T) {
 	}))
 	defer server.Close()
 	cfg := Config{APIURL: server.URL, PAT: testPAT, WorkspaceID: uuid.NewString(), MaxConcurrency: 1,
-		BrowseRoot: root, DataDir: t.TempDir(), PiBinary: fakePi(t, "exit 1"),
+		BrowseRoot: root, DataDir: t.TempDir(), Binaries: map[string]string{"pi": fakePi(t, "exit 1")},
 		WSHeartbeatInterval: time.Hour, SkillScanDirs: []string{}}
 	done := make(chan error, 1)
 	go func() { done <- Run(ctx, cfg) }()

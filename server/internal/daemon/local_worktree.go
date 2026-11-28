@@ -153,7 +153,7 @@ func prepareLocalWorktreeSession(
 		if err := work.verify(); err != nil {
 			return "", err
 		}
-		return gitLocalOutput(ctx, cfg, source, nil, args...)
+		return localGit(cfg).Output(ctx, source, args...)
 	}
 	top, err := runGitSource("rev-parse", "--show-toplevel")
 	if err != nil {
@@ -235,10 +235,10 @@ func prepareLocalWorktreeSession(
 		}
 	}()
 
-	_, _ = gitLocal(ctx, cfg, gitRoot, nil, "worktree", "prune")
+	_, _ = localGit(cfg).Combined(ctx, gitRoot, "worktree", "prune")
 	pruneOrphanedLocalRefs(ctx, cfg, gitRoot)
 
-	headSHA, err := gitLocalOutput(ctx, cfg, gitRoot, nil, "rev-parse", "--verify", "HEAD")
+	headSHA, err := localGit(cfg).Output(ctx, gitRoot, "rev-parse", "--verify", "HEAD")
 	if err != nil || headSHA == "" {
 		return nil, &PreparationError{"worktree_no_commits", "git repository has no commits; create an initial commit or switch to in_place mode"}
 	}
@@ -297,7 +297,7 @@ func prepareLocalWorktreeSession(
 	wt.replayConflicts = conflicts
 	wt.snapshotPending = len(conflicts) > 0
 
-	if _, diffErr := gitLocal(ctx, cfg, gitRoot, nil, "diff", "--quiet", headSHA, userState); diffErr != nil {
+	if _, diffErr := localGit(cfg).Combined(ctx, gitRoot, "diff", "--quiet", headSHA, userState); diffErr != nil {
 		wt.dirtyBaseCaptured = true
 	}
 
@@ -380,7 +380,7 @@ func (w *localWorktreeSession) finalize(ctx context.Context) (localWorktreeOutco
 		dirty = true
 	}
 
-	headBeforeCommit, _ := gitLocalOutput(ctx, w.cfg, w.worktreePath, nil, "rev-parse", "--verify", "HEAD")
+	headBeforeCommit, _ := localGit(w.cfg).Output(ctx, w.worktreePath, "rev-parse", "--verify", "HEAD")
 	keepOff := dirty && w.agentCommitted(ctx, headBeforeCommit)
 
 	if dirty && !keepOff {
@@ -394,7 +394,7 @@ func (w *localWorktreeSession) finalize(ctx context.Context) (localWorktreeOutco
 		outcome.AutoCommitted = committed
 	}
 
-	tip, tipErr := gitLocalOutput(ctx, w.cfg, w.worktreePath, nil, "rev-parse", "--verify", "HEAD")
+	tip, tipErr := localGit(w.cfg).Output(ctx, w.worktreePath, "rev-parse", "--verify", "HEAD")
 	producedWork := tipErr != nil || tip != w.baseCommit
 	dropped := !producedWork && w.createdBranch
 
@@ -453,7 +453,7 @@ func (w *localWorktreeSession) checkDelivery(ctx context.Context) *deliveryRepai
 	if unmerged, err := listUnmergedPaths(ctx, w.cfg, w.worktreePath); err != nil || len(unmerged) > 0 {
 		return nil
 	}
-	tip, err := gitLocalOutput(ctx, w.cfg, w.worktreePath, nil, "rev-parse", "--verify", "HEAD")
+	tip, err := localGit(w.cfg).Output(ctx, w.worktreePath, "rev-parse", "--verify", "HEAD")
 	if err != nil || tip == "" {
 		return nil
 	}
@@ -467,7 +467,7 @@ func (w *localWorktreeSession) checkDelivery(ctx context.Context) *deliveryRepai
 	// Do not offer repair if the agent reset backwards onto an ancestor of baseCommit;
 	// doing so could turn a discarded baseline into a revert of the user's edits.
 	if tip != w.baseCommit {
-		if _, err := gitLocal(ctx, w.cfg, w.gitRoot, nil, "merge-base", "--is-ancestor", tip, w.baseCommit); err == nil {
+		if _, err := localGit(w.cfg).Combined(ctx, w.gitRoot, "merge-base", "--is-ancestor", tip, w.baseCommit); err == nil {
 			return nil
 		}
 	}
@@ -510,7 +510,7 @@ func (w *localWorktreeSession) agentCommitted(ctx context.Context, head string) 
 	if w.commitsAllLeftovers() || w.baseCommit == "" || head == "" || head == w.baseCommit {
 		return false
 	}
-	_, err := gitLocal(ctx, w.cfg, w.worktreePath, nil, "merge-base", "--is-ancestor", head, w.baseCommit)
+	_, err := localGit(w.cfg).Combined(ctx, w.worktreePath, "merge-base", "--is-ancestor", head, w.baseCommit)
 	var exitErr *exec.ExitError
 	return errors.As(err, &exitErr) && exitErr.ExitCode() == 1
 }
@@ -522,7 +522,7 @@ func (w *localWorktreeSession) verifyDeliveryPoint(ctx context.Context, tip stri
 	if tip == "" {
 		return errors.New("worktree has no resolvable HEAD")
 	}
-	branchTip, err := gitLocalOutput(ctx, w.cfg, w.gitRoot, nil, "rev-parse", "--verify", "refs/heads/"+w.branch)
+	branchTip, err := localGit(w.cfg).Output(ctx, w.gitRoot, "rev-parse", "--verify", "refs/heads/"+w.branch)
 	if err != nil {
 		return fmt.Errorf("resolve branch %s: %w", w.branch, err)
 	}
@@ -532,14 +532,14 @@ func (w *localWorktreeSession) verifyDeliveryPoint(ctx context.Context, tip stri
 	if w.baseCommit == "" {
 		return fmt.Errorf("branch %s has no baseline commit", w.branch)
 	}
-	if _, err := gitLocal(ctx, w.cfg, w.gitRoot, nil, "merge-base", "--is-ancestor", w.baseCommit, tip); err != nil {
+	if _, err := localGit(w.cfg).Combined(ctx, w.gitRoot, "merge-base", "--is-ancestor", w.baseCommit, tip); err != nil {
 		return fmt.Errorf("delivered commit %s no longer contains starting commit %s", shortSHA(tip), shortSHA(w.baseCommit))
 	}
 	return nil
 }
 
 func (w *localWorktreeSession) repairWouldRevertBase(ctx context.Context, tip string, committedOnly bool) bool {
-	mergeBase, err := gitLocalOutput(ctx, w.cfg, w.gitRoot, nil, "merge-base", tip, w.baseCommit)
+	mergeBase, err := localGit(w.cfg).Output(ctx, w.gitRoot, "merge-base", tip, w.baseCommit)
 	if err != nil || mergeBase == "" {
 		return true
 	}
@@ -551,7 +551,7 @@ func (w *localWorktreeSession) repairWouldRevertBase(ctx context.Context, tip st
 		}
 		candidateTree = staged
 	}
-	rawDiff, err := gitLocalRaw(ctx, w.cfg, w.gitRoot, nil, "diff", "--name-only", "-z", mergeBase, w.baseCommit)
+	rawDiff, err := localGit(w.cfg).Raw(ctx, w.gitRoot, "diff", "--name-only", "-z", mergeBase, w.baseCommit)
 	if err != nil {
 		return true
 	}
@@ -605,21 +605,21 @@ func (w *localWorktreeSession) saveLeftovers(ctx context.Context, tip string) (s
 	if err != nil {
 		return "", err
 	}
-	tipTree, err := gitLocalOutput(ctx, w.cfg, w.worktreePath, nil, "rev-parse", "--verify", tip+"^{tree}")
+	tipTree, err := localGit(w.cfg).Output(ctx, w.worktreePath, "rev-parse", "--verify", tip+"^{tree}")
 	if err != nil {
 		return "", fmt.Errorf("resolve tip tree %s: %w", shortSHA(tip), err)
 	}
 	if tree == tipTree {
 		return "", nil
 	}
-	changed, err := gitLocalOutput(ctx, w.cfg, w.worktreePath, nil, "diff", "--name-status", "--no-renames", tipTree, tree)
+	changed, err := localGit(w.cfg).Output(ctx, w.worktreePath, "diff", "--name-status", "--no-renames", tipTree, tree)
 	if err != nil {
 		return "", fmt.Errorf("list leftover files: %w", err)
 	}
 	files := strings.Split(changed, "\n")
 	msg := formatLeftoverCommitMessage(w.branch, files)
 	args := append(gitCommitIdentityArgs(ctx, w.cfg, w.worktreePath), "commit-tree", tree, "-p", tip, "-m", msg)
-	commit, err := gitLocalOutput(ctx, w.cfg, w.worktreePath, nil, args...)
+	commit, err := localGit(w.cfg).Output(ctx, w.worktreePath, args...)
 	if err != nil || commit == "" {
 		return "", fmt.Errorf("create leftover commit: %w", err)
 	}
@@ -628,9 +628,9 @@ func (w *localWorktreeSession) saveLeftovers(ctx context.Context, tip string) (s
 		key = shortSHA(commit)
 	}
 	ref := leftoverRefPrefix + w.branch + "/" + key
-	if _, err := gitLocal(ctx, w.cfg, w.gitRoot, nil, "update-ref", ref, commit, ""); err != nil {
+	if _, err := localGit(w.cfg).Combined(ctx, w.gitRoot, "update-ref", ref, commit, ""); err != nil {
 		ref = leftoverRefPrefix + w.branch + "/" + key + "-" + shortSHA(commit)
-		if out, err := gitLocal(ctx, w.cfg, w.gitRoot, nil, "update-ref", ref, commit, ""); err != nil {
+		if out, err := localGit(w.cfg).Combined(ctx, w.gitRoot, "update-ref", ref, commit, ""); err != nil {
 			return "", fmt.Errorf("update leftover ref %s: %s: %w", ref, strings.TrimSpace(out), err)
 		}
 	}
@@ -664,18 +664,18 @@ func (w *localWorktreeSession) recordState(ctx context.Context, checkpoint strin
 
 	args := append(gitCommitIdentityArgs(ctx, w.cfg, w.gitRoot),
 		"commit-tree", w.userState+"^{tree}", "-p", w.userState, "-p", checkpoint, "-m", msg.String())
-	record, err := gitLocalOutput(ctx, w.cfg, w.gitRoot, nil, args...)
+	record, err := localGit(w.cfg).Output(ctx, w.gitRoot, args...)
 	if err != nil || record == "" {
 		return fmt.Errorf("write branch state commit: %w", err)
 	}
-	if out, err := gitLocal(ctx, w.cfg, w.gitRoot, nil, "update-ref", localStateRefPrefix+w.branch, record); err != nil {
+	if out, err := localGit(w.cfg).Combined(ctx, w.gitRoot, "update-ref", localStateRefPrefix+w.branch, record); err != nil {
 		return fmt.Errorf("update branch state ref: %s: %w", strings.TrimSpace(out), err)
 	}
 	return nil
 }
 
 func checkUntrackedReplayLimits(ctx context.Context, cfg WorkspaceConfig, gitRoot string) error {
-	raw, err := gitLocalRaw(ctx, cfg, gitRoot, nil, "ls-files", "--others", "--exclude-standard", "-z")
+	raw, err := localGit(cfg).Raw(ctx, gitRoot, "ls-files", "--others", "--exclude-standard", "-z")
 	if err != nil {
 		return &PreparationError{"worktree_replay_failed", fmt.Sprintf("list untracked files: %v", err)}
 	}
@@ -754,23 +754,23 @@ func captureUserWorkingSnapshot(ctx context.Context, cfg WorkspaceConfig, gitRoo
 	env := []string{"GIT_INDEX_FILE=" + indexPath}
 	seeded := seedPrivateSnapshotIndex(ctx, cfg, gitRoot, indexPath)
 	addArgs := []string{"add", "-A", "--", ":(exclude,glob)**/.baton/**"}
-	if out, err := gitLocal(ctx, cfg, gitRoot, env, addArgs...); err != nil {
+	if out, err := localGit(cfg).Env(env...).Combined(ctx, gitRoot, addArgs...); err != nil {
 		if !seeded {
 			return "", fmt.Errorf("stage snapshot: %s: %w", strings.TrimSpace(out), err)
 		}
-		if out, err := gitLocal(ctx, cfg, gitRoot, env, "read-tree", headSHA); err != nil {
+		if out, err := localGit(cfg).Env(env...).Combined(ctx, gitRoot, "read-tree", headSHA); err != nil {
 			return "", fmt.Errorf("seed snapshot from HEAD: %s: %w", strings.TrimSpace(out), err)
 		}
-		if out, err := gitLocal(ctx, cfg, gitRoot, env, addArgs...); err != nil {
+		if out, err := localGit(cfg).Env(env...).Combined(ctx, gitRoot, addArgs...); err != nil {
 			return "", fmt.Errorf("stage snapshot after rebuild: %s: %w", strings.TrimSpace(out), err)
 		}
 	}
-	tree, err := gitLocalOutput(ctx, cfg, gitRoot, env, "write-tree")
+	tree, err := localGit(cfg).Env(env...).Output(ctx, gitRoot, "write-tree")
 	if err != nil || tree == "" {
 		return "", fmt.Errorf("write snapshot tree: %w", err)
 	}
 	args := append(gitCommitIdentityArgs(ctx, cfg, gitRoot), "commit-tree", tree, "-p", headSHA, "-m", "baton: local directory snapshot")
-	snapshot, err := gitLocalOutput(ctx, cfg, gitRoot, nil, args...)
+	snapshot, err := localGit(cfg).Output(ctx, gitRoot, args...)
 	if err != nil || snapshot == "" {
 		return "", fmt.Errorf("commit snapshot tree: %w", err)
 	}
@@ -778,7 +778,7 @@ func captureUserWorkingSnapshot(ctx context.Context, cfg WorkspaceConfig, gitRoo
 }
 
 func seedPrivateSnapshotIndex(ctx context.Context, cfg WorkspaceConfig, gitRoot, dst string) bool {
-	src, err := gitLocalOutput(ctx, cfg, gitRoot, nil, "rev-parse", "--git-path", "index")
+	src, err := localGit(cfg).Output(ctx, gitRoot, "rev-parse", "--git-path", "index")
 	if err != nil || src == "" {
 		return false
 	}
@@ -852,7 +852,7 @@ func planConversationBranch(ctx context.Context, cfg WorkspaceConfig, gitRoot, n
 		tracksState:    true,
 		owner:          owner,
 	}
-	tip, err := gitLocalOutput(ctx, cfg, gitRoot, nil, "rev-parse", "--verify", "--quiet", "refs/heads/"+name)
+	tip, err := localGit(cfg).Output(ctx, gitRoot, "rev-parse", "--verify", "--quiet", "refs/heads/"+name)
 	if err != nil || tip == "" {
 		return plan, true
 	}
@@ -861,7 +861,7 @@ func planConversationBranch(ctx context.Context, cfg WorkspaceConfig, gitRoot, n
 		return localBranchPlan{}, false
 	}
 	// If the user merged the branch into HEAD, reset cleanly from current HEAD.
-	if _, err := gitLocal(ctx, cfg, gitRoot, nil, "merge-base", "--is-ancestor", "refs/heads/"+name, "HEAD"); err == nil {
+	if _, err := localGit(cfg).Combined(ctx, gitRoot, "merge-base", "--is-ancestor", "refs/heads/"+name, "HEAD"); err == nil {
 		plan.reset = true
 		return plan, true
 	}
@@ -872,11 +872,11 @@ func planConversationBranch(ctx context.Context, cfg WorkspaceConfig, gitRoot, n
 }
 
 func readVerifiedBranchRecord(ctx context.Context, cfg WorkspaceConfig, gitRoot, branch string, owner worktreeOwner) (localBranchRecord, bool) {
-	refCommit, err := gitLocalOutput(ctx, cfg, gitRoot, nil, "rev-parse", "--verify", "--quiet", localStateRefPrefix+branch)
+	refCommit, err := localGit(cfg).Output(ctx, gitRoot, "rev-parse", "--verify", "--quiet", localStateRefPrefix+branch)
 	if err != nil || refCommit == "" {
 		return localBranchRecord{}, false
 	}
-	raw, err := gitLocalOutput(ctx, cfg, gitRoot, nil, "show", "-s", "--format=%P%n%B", refCommit)
+	raw, err := localGit(cfg).Output(ctx, gitRoot, "show", "-s", "--format=%P%n%B", refCommit)
 	if err != nil {
 		return localBranchRecord{}, false
 	}
@@ -907,7 +907,7 @@ func readVerifiedBranchRecord(ctx context.Context, cfg WorkspaceConfig, gitRoot,
 	if rec.owner != owner || rec.checkpoint == "" {
 		return localBranchRecord{}, false
 	}
-	if _, err := gitLocal(ctx, cfg, gitRoot, nil, "merge-base", "--is-ancestor", rec.checkpoint, "refs/heads/"+branch); err != nil {
+	if _, err := localGit(cfg).Combined(ctx, gitRoot, "merge-base", "--is-ancestor", rec.checkpoint, "refs/heads/"+branch); err != nil {
 		return localBranchRecord{}, false
 	}
 	return rec, true
@@ -923,7 +923,7 @@ func addLocalWorktreeForPlan(ctx context.Context, cfg WorkspaceConfig, gitRoot, 
 	default:
 		args = []string{"worktree", "add", "-b", plan.name, "--", wtPath, plan.base}
 	}
-	out, err := gitLocal(ctx, cfg, gitRoot, nil, args...)
+	out, err := localGit(cfg).Combined(ctx, gitRoot, args...)
 	if err == nil {
 		return plan.name, !plan.continues, nil
 	}
@@ -939,7 +939,7 @@ func addLocalWorktreeForPlan(ctx context.Context, cfg WorkspaceConfig, gitRoot, 
 		} else if i > 1 {
 			name = fmt.Sprintf("%s-%d-%d", alt, stamp, i)
 		}
-		out, err = gitLocal(ctx, cfg, gitRoot, nil, "worktree", "add", "-b", name, "--", wtPath, plan.base)
+		out, err = localGit(cfg).Combined(ctx, gitRoot, "worktree", "add", "-b", name, "--", wtPath, plan.base)
 		if err == nil {
 			return name, true, nil
 		}
@@ -969,30 +969,30 @@ func replayUserWorkingSnapshot(ctx context.Context, cfg WorkspaceConfig, wtPath 
 	if carried == "" {
 		return nil, fmt.Errorf("missing baseline to replay local changes for %s", plan.name)
 	}
-	if _, err := gitLocal(ctx, cfg, wtPath, nil, "diff", "--quiet", carried, snapshot); err == nil {
+	if _, err := localGit(cfg).Combined(ctx, wtPath, "diff", "--quiet", carried, snapshot); err == nil {
 		return nil, nil
 	}
 	args := append(gitCommitIdentityArgs(ctx, cfg, wtPath), "commit-tree", snapshot+"^{tree}", "-p", carried, "-m", "baton: incremental local edits")
-	increment, err := gitLocalOutput(ctx, cfg, wtPath, nil, args...)
+	increment, err := localGit(cfg).Output(ctx, wtPath, args...)
 	if err != nil || increment == "" {
 		return nil, fmt.Errorf("build replay increment: %w", err)
 	}
-	out, pickErr := gitLocal(ctx, cfg, wtPath, nil, "cherry-pick", "--no-commit", increment)
+	out, pickErr := localGit(cfg).Combined(ctx, wtPath, "cherry-pick", "--no-commit", increment)
 	if pickErr == nil {
 		return nil, nil
 	}
 	conflicts, listErr := listUnmergedPaths(ctx, cfg, wtPath)
 	if listErr != nil || len(conflicts) == 0 || !plan.continues {
-		_, _ = gitLocal(ctx, cfg, wtPath, nil, "cherry-pick", "--abort")
+		_, _ = localGit(cfg).Combined(ctx, wtPath, "cherry-pick", "--abort")
 		return nil, fmt.Errorf("replay local edits into worktree: %s: %w", strings.TrimSpace(out), pickErr)
 	}
 	// Clear sequencer state while keeping conflict markers in the working tree for the agent.
-	_, _ = gitLocal(ctx, cfg, wtPath, nil, "cherry-pick", "--quit")
+	_, _ = localGit(cfg).Combined(ctx, wtPath, "cherry-pick", "--quit")
 	return conflicts, nil
 }
 
 func normalizeReplayBaseline(ctx context.Context, cfg WorkspaceConfig, wtPath, priorState, snapshot string) (string, error) {
-	prevLine, err := gitLocalOutput(ctx, cfg, wtPath, nil, "rev-list", "--first-parent", "--parents", "--min-parents=1", "--max-parents=1", "--max-count=1", priorState)
+	prevLine, err := localGit(cfg).Output(ctx, wtPath, "rev-list", "--first-parent", "--parents", "--min-parents=1", "--max-parents=1", "--max-count=1", priorState)
 	if err != nil {
 		return "", fmt.Errorf("read previous local snapshot: %w", err)
 	}
@@ -1001,17 +1001,17 @@ func normalizeReplayBaseline(ctx context.Context, cfg WorkspaceConfig, wtPath, p
 		return "", errors.New("previous local snapshot is missing its HEAD parent")
 	}
 	previousSnapshot, previousHead := fields[0], fields[1]
-	currentHead, err := gitLocalOutput(ctx, cfg, wtPath, nil, "rev-parse", "--verify", snapshot+"^1")
+	currentHead, err := localGit(cfg).Output(ctx, wtPath, "rev-parse", "--verify", snapshot+"^1")
 	if err != nil || currentHead == "" {
 		return "", fmt.Errorf("read current snapshot HEAD: %w", err)
 	}
 	if previousHead == currentHead {
 		return priorState, nil
 	}
-	if _, err := gitLocal(ctx, cfg, wtPath, nil, "diff", "--quiet", previousHead, previousSnapshot); err == nil {
+	if _, err := localGit(cfg).Combined(ctx, wtPath, "diff", "--quiet", previousHead, previousSnapshot); err == nil {
 		return currentHead, nil
 	}
-	mergedRaw, err := gitLocalRaw(ctx, cfg, wtPath, nil,
+	mergedRaw, err := localGit(cfg).Raw(ctx, wtPath,
 		"merge-tree", "--write-tree", "--name-only", "--messages", "-z",
 		"--merge-base="+previousHead, currentHead, previousSnapshot)
 	treeBytes, _, hasTree := bytes.Cut(mergedRaw, []byte{0})
@@ -1035,7 +1035,7 @@ func normalizeReplayBaseline(ctx context.Context, cfg WorkspaceConfig, wtPath, p
 		return "", errors.New("normalized snapshot merge produced no tree")
 	}
 	args := append(gitCommitIdentityArgs(ctx, cfg, wtPath), "commit-tree", tree, "-p", currentHead, "-m", "baton: normalized local baseline")
-	baseline, err := gitLocalOutput(ctx, cfg, wtPath, nil, args...)
+	baseline, err := localGit(cfg).Output(ctx, wtPath, args...)
 	if err != nil || baseline == "" {
 		return "", fmt.Errorf("commit normalized baseline: %w", err)
 	}
@@ -1081,20 +1081,20 @@ func replaceConflictedTreePaths(ctx context.Context, cfg WorkspaceConfig, wtPath
 	defer os.Remove(tmpPath)
 
 	env := []string{"GIT_INDEX_FILE=" + tmpPath}
-	if out, err := gitLocal(ctx, cfg, wtPath, env, "read-tree", tree); err != nil {
+	if out, err := localGit(cfg).Env(env...).Combined(ctx, wtPath, "read-tree", tree); err != nil {
 		return "", fmt.Errorf("load merged tree: %s: %w", strings.TrimSpace(out), err)
 	}
 	for _, rel := range paths {
 		mode, obj, exists := gitTreeEntry(ctx, cfg, wtPath, currentHead, rel)
 		if !exists {
-			_, _ = gitLocal(ctx, cfg, wtPath, env, "update-index", "--force-remove", "--", rel)
+			_, _ = localGit(cfg).Env(env...).Combined(ctx, wtPath, "update-index", "--force-remove", "--", rel)
 			continue
 		}
-		if out, err := gitLocal(ctx, cfg, wtPath, env, "update-index", "--add", "--cacheinfo", fmt.Sprintf("%s,%s,%s", mode, obj, rel)); err != nil {
+		if out, err := localGit(cfg).Env(env...).Combined(ctx, wtPath, "update-index", "--add", "--cacheinfo", fmt.Sprintf("%s,%s,%s", mode, obj, rel)); err != nil {
 			return "", fmt.Errorf("replace conflicted path %q: %s: %w", rel, strings.TrimSpace(out), err)
 		}
 	}
-	return gitLocalOutput(ctx, cfg, wtPath, env, "write-tree")
+	return localGit(cfg).Env(env...).Output(ctx, wtPath, "write-tree")
 }
 
 func commitWorktreeBaseline(ctx context.Context, cfg WorkspaceConfig, wtPath string, continued, dirty bool) (string, error) {
@@ -1108,11 +1108,11 @@ func commitWorktreeBaseline(ctx context.Context, cfg WorkspaceConfig, wtPath str
 	if _, err := commitWorktreeAll(ctx, cfg, wtPath, msg, !dirty); err != nil {
 		return "", err
 	}
-	return gitLocalOutput(ctx, cfg, wtPath, nil, "rev-parse", "--verify", "HEAD")
+	return localGit(cfg).Output(ctx, wtPath, "rev-parse", "--verify", "HEAD")
 }
 
 func commitWorktreeAll(ctx context.Context, cfg WorkspaceConfig, wtPath, message string, allowEmpty bool) (bool, error) {
-	if out, err := gitLocal(ctx, cfg, wtPath, nil, "add", "-A"); err != nil {
+	if out, err := localGit(cfg).Combined(ctx, wtPath, "add", "-A"); err != nil {
 		return false, fmt.Errorf("git add: %s: %w", strings.TrimSpace(out), err)
 	}
 	args := append(gitCommitIdentityArgs(ctx, cfg, wtPath), "commit", "--no-verify")
@@ -1120,7 +1120,7 @@ func commitWorktreeAll(ctx context.Context, cfg WorkspaceConfig, wtPath, message
 		args = append(args, "--allow-empty")
 	}
 	args = append(args, "-m", message)
-	if out, err := gitLocal(ctx, cfg, wtPath, nil, args...); err != nil {
+	if out, err := localGit(cfg).Combined(ctx, wtPath, args...); err != nil {
 		if strings.Contains(out, "nothing to commit") {
 			return false, nil
 		}
@@ -1140,17 +1140,17 @@ func stageWorktreeToTempTree(ctx context.Context, cfg WorkspaceConfig, wtPath st
 	defer os.Remove(tmpPath)
 
 	env := []string{"GIT_INDEX_FILE=" + tmpPath}
-	if out, err := gitLocal(ctx, cfg, wtPath, env, "read-tree", "HEAD"); err != nil {
+	if out, err := localGit(cfg).Env(env...).Combined(ctx, wtPath, "read-tree", "HEAD"); err != nil {
 		return "", fmt.Errorf("read-tree HEAD: %s: %w", strings.TrimSpace(out), err)
 	}
-	if out, err := gitLocal(ctx, cfg, wtPath, env, "add", "-A"); err != nil {
+	if out, err := localGit(cfg).Env(env...).Combined(ctx, wtPath, "add", "-A"); err != nil {
 		return "", fmt.Errorf("stage worktree: %s: %w", strings.TrimSpace(out), err)
 	}
-	return gitLocalOutput(ctx, cfg, wtPath, env, "write-tree")
+	return localGit(cfg).Env(env...).Output(ctx, wtPath, "write-tree")
 }
 
 func isWorktreeDirty(ctx context.Context, cfg WorkspaceConfig, wtPath string) (bool, error) {
-	out, err := gitLocalOutput(ctx, cfg, wtPath, nil, "status", "--porcelain")
+	out, err := localGit(cfg).Output(ctx, wtPath, "status", "--porcelain")
 	if err != nil {
 		return false, err
 	}
@@ -1158,12 +1158,12 @@ func isWorktreeDirty(ctx context.Context, cfg WorkspaceConfig, wtPath string) (b
 }
 
 func isHeadAttachedToBranch(ctx context.Context, cfg WorkspaceConfig, wtPath, branch string) bool {
-	ref, err := gitLocalOutput(ctx, cfg, wtPath, nil, "symbolic-ref", "--quiet", "HEAD")
+	ref, err := localGit(cfg).Output(ctx, wtPath, "symbolic-ref", "--quiet", "HEAD")
 	return err == nil && ref == "refs/heads/"+branch
 }
 
 func listUnmergedPaths(ctx context.Context, cfg WorkspaceConfig, wtPath string) ([]string, error) {
-	raw, err := gitLocalRaw(ctx, cfg, wtPath, nil, "diff", "--name-only", "--diff-filter=U", "-z")
+	raw, err := localGit(cfg).Raw(ctx, wtPath, "diff", "--name-only", "--diff-filter=U", "-z")
 	if err != nil {
 		return nil, err
 	}
@@ -1181,14 +1181,14 @@ func listUnmergedPaths(ctx context.Context, cfg WorkspaceConfig, wtPath string) 
 }
 
 func removeLocalWorktreeDir(ctx context.Context, cfg WorkspaceConfig, gitRoot, wtPath string) error {
-	_, gitErr := gitLocal(ctx, cfg, gitRoot, nil, "worktree", "remove", "--force", "--", wtPath)
+	_, gitErr := localGit(cfg).Combined(ctx, gitRoot, "worktree", "remove", "--force", "--", wtPath)
 	if gitErr == nil {
 		if _, statErr := os.Lstat(wtPath); errors.Is(statErr, os.ErrNotExist) {
 			return nil
 		}
 	}
 	rmErr := os.RemoveAll(wtPath)
-	_, _ = gitLocal(ctx, cfg, gitRoot, nil, "worktree", "prune")
+	_, _ = localGit(cfg).Combined(ctx, gitRoot, "worktree", "prune")
 	if _, statErr := os.Lstat(wtPath); errors.Is(statErr, os.ErrNotExist) {
 		return nil
 	}
@@ -1199,14 +1199,14 @@ func dropBranchAndRefs(ctx context.Context, cfg WorkspaceConfig, gitRoot, branch
 	if branch == "" {
 		return
 	}
-	_, _ = gitLocal(ctx, cfg, gitRoot, nil, "branch", "-D", "--", branch)
-	_, _ = gitLocal(ctx, cfg, gitRoot, nil, "update-ref", "-d", localStateRefPrefix+branch)
+	_, _ = localGit(cfg).Combined(ctx, gitRoot, "branch", "-D", "--", branch)
+	_, _ = localGit(cfg).Combined(ctx, gitRoot, "update-ref", "-d", localStateRefPrefix+branch)
 	deleteBranchLeftoverRefs(ctx, cfg, gitRoot, branch)
 }
 
 func deleteBranchLeftoverRefs(ctx context.Context, cfg WorkspaceConfig, gitRoot, branch string) {
 	prefix := leftoverRefPrefix + branch + "/"
-	out, err := gitLocalOutput(ctx, cfg, gitRoot, nil, "for-each-ref", "--format=%(refname)", prefix)
+	out, err := localGit(cfg).Output(ctx, gitRoot, "for-each-ref", "--format=%(refname)", prefix)
 	if err != nil || out == "" {
 		return
 	}
@@ -1216,24 +1216,24 @@ func deleteBranchLeftoverRefs(ctx context.Context, cfg WorkspaceConfig, gitRoot,
 		if !ok || key == "" || strings.Contains(key, "/") {
 			continue
 		}
-		_, _ = gitLocal(ctx, cfg, gitRoot, nil, "update-ref", "-d", ref)
+		_, _ = localGit(cfg).Combined(ctx, gitRoot, "update-ref", "-d", ref)
 	}
 }
 
 func pruneOrphanedLocalRefs(ctx context.Context, cfg WorkspaceConfig, gitRoot string) {
-	if out, err := gitLocalOutput(ctx, cfg, gitRoot, nil, "for-each-ref", "--format=%(refname)", localStateRefPrefix); err == nil && out != "" {
+	if out, err := localGit(cfg).Output(ctx, gitRoot, "for-each-ref", "--format=%(refname)", localStateRefPrefix); err == nil && out != "" {
 		for ref := range strings.SplitSeq(out, "\n") {
 			ref = strings.TrimSpace(ref)
 			branch, ok := strings.CutPrefix(ref, localStateRefPrefix)
 			if !ok || branch == "" {
 				continue
 			}
-			if _, err := gitLocal(ctx, cfg, gitRoot, nil, "show-ref", "--verify", "--quiet", "refs/heads/"+branch); err != nil {
-				_, _ = gitLocal(ctx, cfg, gitRoot, nil, "update-ref", "-d", ref)
+			if _, err := localGit(cfg).Combined(ctx, gitRoot, "show-ref", "--verify", "--quiet", "refs/heads/"+branch); err != nil {
+				_, _ = localGit(cfg).Combined(ctx, gitRoot, "update-ref", "-d", ref)
 			}
 		}
 	}
-	if out, err := gitLocalOutput(ctx, cfg, gitRoot, nil, "for-each-ref", "--format=%(refname)", leftoverRefPrefix); err == nil && out != "" {
+	if out, err := localGit(cfg).Output(ctx, gitRoot, "for-each-ref", "--format=%(refname)", leftoverRefPrefix); err == nil && out != "" {
 		for ref := range strings.SplitSeq(out, "\n") {
 			ref = strings.TrimSpace(ref)
 			rest, ok := strings.CutPrefix(ref, leftoverRefPrefix)
@@ -1245,15 +1245,15 @@ func pruneOrphanedLocalRefs(ctx context.Context, cfg WorkspaceConfig, gitRoot st
 				continue
 			}
 			branch := rest[:slash]
-			if _, err := gitLocal(ctx, cfg, gitRoot, nil, "show-ref", "--verify", "--quiet", "refs/heads/"+branch); err != nil {
-				_, _ = gitLocal(ctx, cfg, gitRoot, nil, "update-ref", "-d", ref)
+			if _, err := localGit(cfg).Combined(ctx, gitRoot, "show-ref", "--verify", "--quiet", "refs/heads/"+branch); err != nil {
+				_, _ = localGit(cfg).Combined(ctx, gitRoot, "update-ref", "-d", ref)
 			}
 		}
 	}
 }
 
 func gitTreeEntry(ctx context.Context, cfg WorkspaceConfig, dir, treeish, relPath string) (mode, hash string, ok bool) {
-	out, err := gitLocalOutput(ctx, cfg, dir, nil, "ls-tree", "-z", treeish, "--", ":(literal)"+relPath)
+	out, err := localGit(cfg).Output(ctx, dir, "ls-tree", "-z", treeish, "--", ":(literal)"+relPath)
 	if err != nil || out == "" {
 		return "", "", false
 	}
@@ -1281,7 +1281,7 @@ func gitReadBlob(ctx context.Context, cfg WorkspaceConfig, dir, treeish, relPath
 	if !ok {
 		return nil, false
 	}
-	data, err := gitLocalRaw(ctx, cfg, dir, nil, "cat-file", "blob", hash)
+	data, err := localGit(cfg).Raw(ctx, dir, "cat-file", "blob", hash)
 	if err != nil {
 		return nil, false
 	}
@@ -1299,7 +1299,7 @@ func mergeThreeWayBlobs(ctx context.Context, cfg WorkspaceConfig, scratchDir str
 	if err1 != nil || err2 != nil || err3 != nil {
 		return nil, false
 	}
-	merged, err := gitLocalRaw(ctx, cfg, scratchDir, nil, "merge-file", "-p", oursPath, basePath, theirsPath)
+	merged, err := localGit(cfg).Raw(ctx, scratchDir, "merge-file", "-p", oursPath, basePath, theirsPath)
 	if err != nil {
 		return nil, false
 	}
@@ -1307,7 +1307,7 @@ func mergeThreeWayBlobs(ctx context.Context, cfg WorkspaceConfig, scratchDir str
 }
 
 func gitCommitIdentityArgs(ctx context.Context, cfg WorkspaceConfig, dir string) []string {
-	if email, err := gitLocalOutput(ctx, cfg, dir, nil, "config", "user.email"); err == nil && email != "" {
+	if email, err := localGit(cfg).Output(ctx, dir, "config", "user.email"); err == nil && email != "" {
 		return nil
 	}
 	return []string{"-c", "user.name=Baton Agent", "-c", "user.email=agent@baton.local"}
@@ -1356,49 +1356,6 @@ func shortSHA(sha string) string {
 func isGitRepository(ctx context.Context, dir string) bool {
 	checkCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
-	out, err := gitLocalOutput(checkCtx, WorkspaceConfig{}, dir, nil, "rev-parse", "--is-inside-work-tree")
+	out, err := localGit(WorkspaceConfig{}).Output(checkCtx, dir, "rev-parse", "--is-inside-work-tree")
 	return err == nil && out == "true"
-}
-
-func gitLocal(ctx context.Context, cfg WorkspaceConfig, dir string, extraEnv []string, args ...string) (string, error) {
-	runCtx, cancel := context.WithTimeout(ctx, localWorktreeGitTimeout)
-	defer cancel()
-	fullArgs := make([]string, 0, len(args)+6)
-	if !cfg.AllowFileGitURLs {
-		fullArgs = append(fullArgs, "-c", "protocol.file.allow=never")
-	}
-	fullArgs = append(fullArgs, "-c", "core.hooksPath=/dev/null", "-C", dir)
-	fullArgs = append(fullArgs, args...)
-	cmd := exec.CommandContext(runCtx, "git", fullArgs...)
-	cmd.Env = append(gitEnv(), extraEnv...)
-	out, err := cmd.CombinedOutput()
-	return string(out), err
-}
-
-func gitLocalOutput(ctx context.Context, cfg WorkspaceConfig, dir string, extraEnv []string, args ...string) (string, error) {
-	raw, err := gitLocalRaw(ctx, cfg, dir, extraEnv, args...)
-	return strings.TrimSpace(string(raw)), err
-}
-
-func gitLocalRaw(ctx context.Context, cfg WorkspaceConfig, dir string, extraEnv []string, args ...string) ([]byte, error) {
-	runCtx, cancel := context.WithTimeout(ctx, localWorktreeGitTimeout)
-	defer cancel()
-	fullArgs := make([]string, 0, len(args)+6)
-	if !cfg.AllowFileGitURLs {
-		fullArgs = append(fullArgs, "-c", "protocol.file.allow=never")
-	}
-	fullArgs = append(fullArgs, "-c", "core.hooksPath=/dev/null", "-C", dir)
-	fullArgs = append(fullArgs, args...)
-	cmd := exec.CommandContext(runCtx, "git", fullArgs...)
-	cmd.Env = append(gitEnv(), extraEnv...)
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	out, err := cmd.Output()
-	if err != nil {
-		if msg := strings.TrimSpace(stderr.String()); msg != "" {
-			return out, fmt.Errorf("%w: %s", err, msg)
-		}
-		return out, err
-	}
-	return out, nil
 }
