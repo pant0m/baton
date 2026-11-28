@@ -382,10 +382,8 @@ test("localizes all Plan 4 run trigger kinds and maps validation_error in errorM
   expect(errorMessage(new ApiError("old daemon", { status: 422, code: "runtime_worktree_unsupported" }))).toBe(t("errorRuntimeWorktreeUnsupported"));
 });
 
-test("run detail renders worktree delivered branch, leftover ref, copy controls, and localized worktree errors", async () => {
-  const writeText = vi.fn().mockResolvedValue(undefined);
-  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
-  mountSettings(<RunDetailPage slug={workspace.slug} id={run.id} />, path => {
+function mountWorktreeRun() {
+  return mountSettings(<RunDetailPage slug={workspace.slug} id={run.id} />, path => {
     if (path === "/api/runs/run") return Response.json({
       ...run,
       status: "failed",
@@ -401,6 +399,16 @@ test("run detail renders worktree delivered branch, leftover ref, copy controls,
     if (path === "/api/runtimes") return Response.json({ runtimes: [] });
     return failure("unexpected", 500);
   });
+}
+
+function stubClipboard(writeText: (text: string) => Promise<void>) {
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+}
+
+test("run detail renders worktree delivered branch, leftover ref, copy controls, and localized worktree errors", async () => {
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  stubClipboard(writeText);
+  mountWorktreeRun();
   expect(await screen.findByText("baton/pi/BAT-42")).toBeTruthy();
   expect(screen.getByText("refs/baton/leftovers/baton/pi/BAT-42/run")).toBeTruthy();
   expect(screen.getByText(tCollab("runLeftoverRefHint"))).toBeTruthy();
@@ -409,6 +417,37 @@ test("run detail renders worktree delivered branch, leftover ref, copy controls,
   expect(writeText).toHaveBeenCalledWith("baton/pi/BAT-42");
   click(tCollab("runCopyLeftoverRef"));
   expect(writeText).toHaveBeenCalledWith("refs/baton/leftovers/baton/pi/BAT-42/run");
+});
+
+test("run detail copy reports success only after the clipboard write resolves", async () => {
+  let resolve!: () => void;
+  const writeText = vi.fn(() => new Promise<void>(done => { resolve = done; }));
+  stubClipboard(writeText);
+  mountWorktreeRun();
+  await screen.findByText("baton/pi/BAT-42");
+
+  click(tCollab("runCopyBranch"));
+  expect(writeText).toHaveBeenCalledWith("baton/pi/BAT-42");
+  // The write is still pending, so the button must not claim success yet.
+  expect(screen.queryByRole("button", { name: tCollab("runCopied") })).toBeNull();
+  expect(screen.getByRole("button", { name: tCollab("runCopyBranch") })).toBeTruthy();
+
+  await act(async () => resolve());
+  expect(screen.getByRole("button", { name: tCollab("runCopied") })).toBeTruthy();
+  expect(screen.getByRole("button", { name: tCollab("runCopyLeftoverRef") })).toBeTruthy();
+});
+
+test("run detail copy reports a rejected clipboard write instead of success", async () => {
+  const writeText = vi.fn().mockRejectedValue(new DOMException("denied", "NotAllowedError"));
+  stubClipboard(writeText);
+  mountWorktreeRun();
+  await screen.findByText("baton/pi/BAT-42");
+
+  click(tCollab("runCopyLeftoverRef"));
+  expect(await screen.findByRole("button", { name: tCollab("runCopyFailed") })).toBeTruthy();
+  expect(writeText).toHaveBeenCalledWith("refs/baton/leftovers/baton/pi/BAT-42/run");
+  expect(screen.queryByRole("button", { name: tCollab("runCopied") })).toBeNull();
+  expect(screen.getByRole("button", { name: tCollab("runCopyBranch") })).toBeTruthy();
 });
 
 test("run status badges use semantic tones and pulse only while work is in flight", () => {

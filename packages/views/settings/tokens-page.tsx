@@ -3,7 +3,7 @@
 import {
   ApiError, tokenKeys, tokensQueryOptions, useRevokeTokenMutation, type AccessToken, type CreateTokenInput,
 } from "@baton/core";
-import { Button, Callout, Dialog, EmptyState, Field, Input, KeyIcon, inputClassName } from "@baton/ui";
+import { Button, Callout, Dialog, EmptyState, Field, Input, KeyIcon, inputClassName, useCopy } from "@baton/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
 import { errorMessage } from "../error-message";
@@ -88,7 +88,7 @@ function CreateTokenDialog({ onClose }: { onClose: () => void }) {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<{ message: string; field?: string }>();
   const [secret, setSecret] = useState<string>();
-  const [copyStatus, setCopyStatus] = useState<"copied" | "failed">();
+  const { status: copyStatus, copy } = useCopy(null);
 
   async function create(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -111,16 +111,6 @@ function CreateTokenDialog({ onClose }: { onClose: () => void }) {
     }
   }
 
-  async function copy() {
-    if (!secret) return;
-    try {
-      await navigator.clipboard.writeText(secret);
-      setCopyStatus("copied");
-    } catch {
-      setCopyStatus("failed");
-    }
-  }
-
   return (
     <Dialog title={secret ? t("tokenCreated") : t("newToken")} onClose={onClose} busy={pending}>
       {secret ? (
@@ -130,7 +120,7 @@ function CreateTokenDialog({ onClose }: { onClose: () => void }) {
           {copyStatus === "copied" && <p role="status">{t("tokenCopied")}</p>}
           {copyStatus === "failed" && <Callout tone="warning" role="alert">{t("copyFailed")}</Callout>}
           <div className="flex flex-wrap gap-2">
-            <Button autoFocus onClick={copy}>{t("copyToken")}</Button>
+            <Button autoFocus onClick={() => void copy(secret)}>{t("copyToken")}</Button>
             <Button variant="ghost" onClick={onClose}>{t("close")}</Button>
           </div>
         </div>

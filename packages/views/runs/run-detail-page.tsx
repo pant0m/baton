@@ -1,9 +1,8 @@
 "use client";
 
 import { paths, runEventsQueryOptions, runQueryOptions, runUsageQueryOptions, type RunUsageEntry } from "@baton/core";
-import { Avatar, Button, Callout, CheckIcon, CopyIcon } from "@baton/ui";
+import { Avatar, Callout, CopyButton } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
 import { agentName, useWorkspaceAgents } from "../agents/actor-options";
 import { format, t, tCollab } from "../i18n";
 import { useWorkspace } from "../layout/workspace-guard";
@@ -82,12 +81,6 @@ export function RunDetailPage({ slug, id }: { slug: string; id: string }) {
   const run = detail.data;
   const runtime = runtimes.data?.runtimes.find(item => item.id === run?.runtimeId);
   const agent = agents.data?.agents.find(item => item.id === run?.agentId);
-  const [copiedField, setCopiedField] = useState<"branch" | "leftover">();
-  function copyText(field: "branch" | "leftover", value: string) {
-    void navigator.clipboard?.writeText(value);
-    setCopiedField(field);
-    setTimeout(() => setCopiedField(current => current === field ? undefined : current), 1500);
-  }
   const timestamps = run ? [
     ["runCreatedAt", run.createdAt], ["runClaimedAt", run.claimedAt], ["runStartedAt", run.startedAt],
     ["runFinishedAt", run.finishedAt], ["runHeartbeatAt", run.lastHeartbeatAt],
@@ -145,11 +138,8 @@ export function RunDetailPage({ slug, id }: { slug: string; id: string }) {
                 <dt className="text-muted">{tCollab("runBranch")}</dt>
                 <dd className="flex flex-wrap items-center gap-2">
                   <code className="rounded-control border border-divider bg-canvas px-1.5 py-0.5 font-mono text-caption wrap-anywhere">{run.branchName}</code>
-                  <Button variant="secondary" size="sm" className="gap-1"
-                    onClick={() => copyText("branch", run.branchName)}>
-                    {copiedField === "branch" ? <CheckIcon /> : <CopyIcon />}
-                    {tCollab(copiedField === "branch" ? "runCopied" : "runCopyBranch")}
-                  </Button>
+                  <CopyButton variant="secondary" size="sm" className="gap-1" value={run.branchName} resetMs={1500}
+                    copyLabel={tCollab("runCopyBranch")} copiedLabel={tCollab("runCopied")} failedLabel={tCollab("runCopyFailed")} />
                 </dd>
               </div>
             )}
@@ -159,11 +149,8 @@ export function RunDetailPage({ slug, id }: { slug: string; id: string }) {
                 <dd className="grid gap-1">
                   <div className="flex flex-wrap items-center gap-2">
                     <code className="rounded-control border border-divider bg-canvas px-1.5 py-0.5 font-mono text-caption wrap-anywhere">{run.leftoverRef}</code>
-                    <Button variant="secondary" size="sm" className="gap-1"
-                      onClick={() => copyText("leftover", run.leftoverRef)}>
-                      {copiedField === "leftover" ? <CheckIcon /> : <CopyIcon />}
-                      {tCollab(copiedField === "leftover" ? "runCopied" : "runCopyLeftoverRef")}
-                    </Button>
+                    <CopyButton variant="secondary" size="sm" className="gap-1" value={run.leftoverRef} resetMs={1500}
+                      copyLabel={tCollab("runCopyLeftoverRef")} copiedLabel={tCollab("runCopied")} failedLabel={tCollab("runCopyFailed")} />
                   </div>
                   <p className="text-caption text-muted">{tCollab("runLeftoverRefHint")}</p>
                 </dd>

@@ -17,3 +17,4 @@ export * from "./components/sortable-list";
 export * from "./components/menu";
 export * from "./components/combobox";
 export * from "./components/bar-chart";
+export * from "./components/copy-button";

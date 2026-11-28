@@ -12,7 +12,7 @@ import {
   type Member,
   type SendChatMessageInput,
 } from "@baton/core";
-import { ArrowDownIcon, Avatar, Badge, Button, Callout, CheckIcon, CopyIcon, StatusDot } from "@baton/ui";
+import { ArrowDownIcon, Avatar, Badge, Button, Callout, CopyButton, StatusDot } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { agentName, useWorkspaceAgents } from "../agents/actor-options";
@@ -73,22 +73,6 @@ export function ChatMessageCard({
   compact?: boolean;
 }) {
   const isUser = message.role === "user";
-  const [copyStatus, setCopyStatus] = useState<"idle" | "copied" | "failed">("idle");
-
-  useEffect(() => {
-    if (copyStatus === "idle") return;
-    const timer = setTimeout(() => setCopyStatus("idle"), 2_000);
-    return () => clearTimeout(timer);
-  }, [copyStatus]);
-
-  async function copy() {
-    try {
-      await navigator.clipboard.writeText(message.body);
-      setCopyStatus("copied");
-    } catch {
-      setCopyStatus("failed");
-    }
-  }
 
   return (
     <article
@@ -108,18 +92,15 @@ export function ChatMessageCard({
         </div>
         <div className="flex items-center gap-1.5">
           <IssueTime value={message.createdAt} />
-          <Button
+          <CopyButton
             variant="ghost"
+            size="md"
             className="min-h-7 gap-1 px-2 py-0.5 text-caption opacity-70 transition-opacity group-hover:opacity-100 focus-visible:opacity-100"
-            onClick={() => void copy()}
-          >
-            {copyStatus === "copied" ? <CheckIcon /> : <CopyIcon />}
-            <span>
-              {copyStatus === "copied"
-                ? tChats("chatCopied")
-                : copyStatus === "failed" ? tChats("chatCopyFailed") : tChats("chatCopyMessage")}
-            </span>
-          </Button>
+            value={message.body}
+            copyLabel={tChats("chatCopyMessage")}
+            copiedLabel={tChats("chatCopied")}
+            failedLabel={tChats("chatCopyFailed")}
+          />
         </div>
       </div>
       <Markdown

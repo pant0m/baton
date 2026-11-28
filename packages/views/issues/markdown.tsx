@@ -1,9 +1,9 @@
 import { paths, type Agent, type Member, type Squad } from "@baton/core";
-import { CheckIcon, CopyIcon } from "@baton/ui";
+import { CheckIcon, CopyIcon, useCopy } from "@baton/ui";
 import ReactMarkdown, { type Components, type ExtraProps } from "react-markdown";
 import rehypeSanitize, { defaultSchema } from "rehype-sanitize";
 import remarkGfm from "remark-gfm";
-import { useEffect, useState, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import { t } from "../i18n";
 import { tChats } from "../i18n/zh-chats";
 import { tCollab } from "../i18n/zh-collab";
@@ -86,21 +86,9 @@ function literalFootnotes(node: MarkdownNode, source: string) {
 const SmallHeading = ({ children }: { children?: ReactNode }) => <h6 className="font-semibold">{children}</h6>;
 
 function CodeBlock({ children, raw }: { children?: ReactNode; raw: string }) {
-  const [copied, setCopied] = useState(false);
-  useEffect(() => {
-    if (!copied) return;
-    const timer = setTimeout(() => setCopied(false), 1_500);
-    return () => clearTimeout(timer);
-  }, [copied]);
-
-  async function copy() {
-    try {
-      await navigator.clipboard?.writeText(raw);
-      setCopied(true);
-    } catch {
-      // Ignore clipboard failure in unsupported environments.
-    }
-  }
+  // A failed write keeps the copy label; the code stays selectable by hand.
+  const { status, copy } = useCopy(1_500);
+  const copied = status === "copied";
 
   return (
     <div className="group relative my-2">
@@ -108,7 +96,7 @@ function CodeBlock({ children, raw }: { children?: ReactNode; raw: string }) {
       {raw.trim().length > 0 && (
         <button
           type="button"
-          onClick={() => void copy()}
+          onClick={() => void copy(raw)}
           className="absolute top-2 right-2 inline-flex cursor-pointer items-center gap-1 rounded-control border border-divider bg-surface/90 px-2 py-1 text-[11px] font-medium text-muted opacity-0 shadow-(--shadow-card) transition-opacity group-hover:opacity-100 hover:text-ink focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-action"
           aria-label={tChats(copied ? "chatCodeCopied" : "chatCopyCode")}
         >

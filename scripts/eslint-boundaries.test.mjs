@@ -43,6 +43,13 @@ const forbidden = {
     'import("next/navigation");',
     'import "../../core/api";',
     'import("../../ui/button");',
+    'void navigator.clipboard;',
+    'void navigator.clipboard.writeText("x");',
+    'void navigator["clipboard"].readText();',
+    'void window.navigator.clipboard;',
+    'void globalThis["navigator"]["clipboard"];',
+    'const { clipboard } = navigator; void clipboard;',
+    'let clipboard; ({ clipboard } = window.navigator); void clipboard;',
   ],
 };
 
@@ -56,8 +63,18 @@ const allowed = {
     'void process.pid;',
     'const localStorage = new Map(); void localStorage;',
   ],
-  ui: ['import "@radix-ui/react-dialog";'],
-  views: ['import "@baton/core/api";', 'import("@baton/ui/button");'],
+  ui: [
+    'import "@radix-ui/react-dialog";',
+    'void navigator.clipboard.writeText("x");',
+  ],
+  views: [
+    'import "@baton/core/api";',
+    'import("@baton/ui/button");',
+    'import { useCopy } from "@baton/ui"; void useCopy;',
+    'void navigator.language;',
+    'const clipboard = { writeText() {} }; void clipboard.writeText;',
+    'Object.defineProperty(navigator, "clipboard", { value: {} });',
+  ],
 };
 
 for (const [pkg, sources] of Object.entries(forbidden)) {

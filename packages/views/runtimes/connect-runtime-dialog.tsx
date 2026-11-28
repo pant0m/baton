@@ -1,7 +1,7 @@
 "use client";
 
 import { paths } from "@baton/core";
-import { Button, Callout, Dialog, DialogBody, DialogFooter } from "@baton/ui";
+import { Button, Callout, Dialog, DialogBody, DialogFooter, useCopy } from "@baton/ui";
 import { useState } from "react";
 import { format, t } from "../i18n";
 import { useWorkspace } from "../layout/workspace-guard";
@@ -23,17 +23,14 @@ export function ConnectRuntimeDialog({ knownOnline, onClose }: {
   const runtimes = useRuntimes({ refetchInterval: 5_000 }).data?.runtimes ?? [];
   const connected = newOnlineRuntime(runtimes, knownOnline);
   const [target, setTarget] = useState<ConnectTarget>("this");
-  const [copy, setCopy] = useState<{ index: number; status: "copied" | "failed" }>();
+  const copy = useCopy(null);
+  const [copiedIndex, setCopiedIndex] = useState<number>();
   const placeholder = t("runtimeServerUrlPlaceholder");
   const steps = connectCommands({ target, appUrl: window.location.origin, slug, serverUrl: placeholder });
 
-  async function copyCommand(index: number, command: string) {
-    try {
-      await navigator.clipboard.writeText(command);
-      setCopy({ index, status: "copied" });
-    } catch {
-      setCopy({ index, status: "failed" });
-    }
+  function copyCommand(index: number, command: string) {
+    setCopiedIndex(index);
+    void copy.copy(command);
   }
 
   return (
@@ -44,7 +41,7 @@ export function ConnectRuntimeDialog({ knownOnline, onClose }: {
           <div role="group" aria-label={t("runtimeConnectTarget")} className="flex flex-wrap gap-2">
             {targets.map(([value, label]) => (
               <Button key={value} variant={target === value ? "primary" : "ghost"} aria-pressed={target === value}
-                onClick={() => { setTarget(value); setCopy(undefined); }}>{t(label)}</Button>
+                onClick={() => { setTarget(value); copy.reset(); }}>{t(label)}</Button>
             ))}
           </div>
           <ol className="grid gap-3">
@@ -56,9 +53,9 @@ export function ConnectRuntimeDialog({ knownOnline, onClose }: {
                     {step.command}
                   </code>
                   <Button variant="ghost" aria-label={format(t("runtimeCopyCommand"), { number: index + 1 })}
-                    onClick={() => void copyCommand(index, step.command)}>{t("runtimeCopy")}</Button>
+                    onClick={() => copyCommand(index, step.command)}>{t("runtimeCopy")}</Button>
                 </div>
-                {copy?.index === index && (copy.status === "copied"
+                {copiedIndex === index && copy.status !== "idle" && (copy.status === "copied"
                   ? <p role="status" className="text-caption text-muted">{t("runtimeCommandCopied")}</p>
                   : <Callout tone="warning" role="alert">{t("runtimeCopyFailed")}</Callout>)}
               </li>

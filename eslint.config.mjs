@@ -67,39 +67,49 @@ function isPlatformObject(node, name) {
       && propertyName(node.property, node.computed) === name);
 }
 
-const platformAccess = {
-  create(context) {
-    function check(node, object, property) {
-      if ((storage.includes(property) && isGlobalObject(object))
-        || (property === "cookie" && isPlatformObject(object, "document"))
-        || (property === "env" && isPlatformObject(object, "process"))) {
-        context.report({ node, message: "Platform access to {{property}} is handled by the application.",
-          data: { property } });
+/** Reports reads of `object.property` (member access or destructuring) that `isRestricted` rejects. */
+function accessRule(isRestricted, message) {
+  return {
+    create(context) {
+      function check(node, object, property) {
+        if (isRestricted(object, property)) context.report({ node, message, data: { property } });
       }
-    }
 
-    function checkPattern(pattern, object) {
-      if (pattern.type !== "ObjectPattern") return;
-      for (const property of pattern.properties) {
-        if (property.type === "Property") {
-          check(property, object, propertyName(property.key, property.computed));
+      function checkPattern(pattern, object) {
+        if (pattern.type !== "ObjectPattern") return;
+        for (const property of pattern.properties) {
+          if (property.type === "Property") {
+            check(property, object, propertyName(property.key, property.computed));
+          }
         }
       }
-    }
 
-    return {
-      MemberExpression: (node) => check(node, node.object, propertyName(node.property, node.computed)),
-      VariableDeclarator: (node) => checkPattern(node.id, node.init),
-      AssignmentExpression: (node) => checkPattern(node.left, node.right),
-    };
-  },
-};
+      return {
+        MemberExpression: (node) => check(node, node.object, propertyName(node.property, node.computed)),
+        VariableDeclarator: (node) => checkPattern(node.id, node.init),
+        AssignmentExpression: (node) => checkPattern(node.left, node.right),
+      };
+    },
+  };
+}
+
+const platformAccess = accessRule((object, property) =>
+  (storage.includes(property) && isGlobalObject(object))
+    || (property === "cookie" && isPlatformObject(object, "document"))
+    || (property === "env" && isPlatformObject(object, "process")),
+"Platform access to {{property}} is handled by the application.");
+
+const clipboardAccess = accessRule((object, property) =>
+  property === "clipboard" && isPlatformObject(object, "navigator"),
+"Clipboard access goes through useCopy or CopyButton from @baton/ui.");
 
 export default tseslint.config(
   { ignores: ["**/dist/**", "**/.next/**", "**/.turbo/**", "**/coverage/**"] },
   eslint.configs.recommended,
   ...tseslint.configs.recommended,
-  { plugins: { baton: { rules: { "package-imports": packageImports, "platform-access": platformAccess } } } },
+  { plugins: { baton: { rules: {
+    "package-imports": packageImports, "platform-access": platformAccess, "clipboard-access": clipboardAccess,
+  } } } },
   ...Object.keys(packageRestrictions).map((pkg) => ({
     files: [`packages/${pkg}/**/*.{js,jsx,mjs,cjs,ts,tsx,mts,cts}`],
     rules: { "baton/package-imports": ["error", pkg] },
@@ -110,5 +120,9 @@ export default tseslint.config(
       "no-restricted-globals": ["error", ...storage],
       "baton/platform-access": "error",
     },
+  },
+  {
+    files: ["packages/views/**/*.{js,jsx,mjs,cjs,ts,tsx,mts,cts}"],
+    rules: { "baton/clipboard-access": "error" },
   },
 );

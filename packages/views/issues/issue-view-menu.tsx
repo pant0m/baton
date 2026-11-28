@@ -5,7 +5,9 @@ import {
   useCreateSavedIssueViewMutation, useDeleteSavedIssueViewMutation, useUpdateSavedIssueViewMutation,
   type IssueViewSnapshot, type SavedIssueView, type SavedIssueViewList, type UnavailableIssueViewFilter,
 } from "@baton/core";
-import { Button, Callout, Checkbox, ConfirmDialog, Dialog, DialogBody, DialogFooter, DialogForm, Field, Input, Menu } from "@baton/ui";
+import {
+  Button, Callout, Checkbox, ConfirmDialog, Dialog, DialogBody, DialogFooter, DialogForm, Field, Input, Menu, useCopy,
+} from "@baton/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { errorMessage } from "../error-message";
@@ -50,6 +52,7 @@ export function useIssueViewMenu(projectId: string | undefined, triggerClassName
   const isModified = !!active && !sameIssueViewSnapshot(snapshot, active);
   const update = useUpdateSavedIssueViewMutation(api, wsId);
   const [notice, setNotice] = useState<Notice>();
+  const { copy } = useCopy(null);
   const [dialog, setDialog] = useState<ViewDialog>();
 
   function apply(view: SavedIssueView) {
@@ -137,10 +140,9 @@ export function useIssueViewMenu(projectId: string | undefined, triggerClassName
 
   async function copyLink(view: SavedIssueView) {
     const url = `${window.location.origin}${navigation.pathname}?view=${encodeURIComponent(view.id)}`;
-    try {
-      await navigator.clipboard.writeText(url);
+    if (await copy(url)) {
       setNotice({ tone: "info", text: formatViews(view.shared ? "viewLinkCopied" : "viewLinkCopiedPrivate", { name: view.name }) });
-    } catch {
+    } else {
       setNotice({ tone: "warning", text: formatViews("viewLinkCopyFailed", { url }) });
     }
   }
