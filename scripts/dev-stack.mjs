@@ -6,6 +6,15 @@ import process from "node:process";
 import { setTimeout as delay } from "node:timers/promises";
 import { URL } from "node:url";
 
+const nodeMajor = Number(process.versions.node.split(".")[0]);
+if (nodeMajor < 22) {
+  console.error(
+    `Baton needs Node.js 22 or newer, but ${process.execPath} is ${process.version}.\n` +
+      "Install Node 22 (see .node-version) and put it first on PATH, then run this command again.",
+  );
+  process.exit(1);
+}
+
 const directory = ".baton-dev";
 const { BATON_HOST, BATON_PORT, BATON_API_URL, BATON_WEB_PORT, BATON_DATABASE_URL, BATON_DB_PORT, BATON_DEV_GO } = process.env;
 const webHost = "127.0.0.1";
