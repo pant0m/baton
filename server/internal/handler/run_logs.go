@@ -10,11 +10,12 @@ import (
 	"github.com/google/uuid"
 
 	"baton/server/internal/middleware"
+	"baton/server/internal/service"
 	"baton/server/pkg/protocol"
 )
 
 func (h *Handler) ingestRunEvents(w http.ResponseWriter, r *http.Request) {
-	id, ok := readRunID(w, r)
+	id, ok := readResourceIDWith(w, r, "id", service.ErrRunNotFound)
 	if !ok {
 		return
 	}
@@ -42,7 +43,7 @@ func daemonRunReport[Request any](h *Handler, action string,
 	write func(context.Context, uuid.UUID, uuid.UUID, uuid.UUID, Request) error,
 ) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		id, ok := readRunID(w, r)
+		id, ok := readResourceIDWith(w, r, "id", service.ErrRunNotFound)
 		if !ok {
 			return
 		}
@@ -60,7 +61,7 @@ func daemonRunReport[Request any](h *Handler, action string,
 }
 
 func (h *Handler) listRunEvents(w http.ResponseWriter, r *http.Request) {
-	id, ok := readRunID(w, r)
+	id, ok := readResourceIDWith(w, r, "id", service.ErrRunNotFound)
 	if !ok {
 		return
 	}
@@ -110,7 +111,7 @@ func readRunEventQuery(w http.ResponseWriter, r *http.Request, invalid func(http
 }
 
 func (h *Handler) listRunUsage(w http.ResponseWriter, r *http.Request) {
-	id, ok := readRunID(w, r)
+	id, ok := readResourceIDWith(w, r, "id", service.ErrRunNotFound)
 	if !ok {
 		return
 	}

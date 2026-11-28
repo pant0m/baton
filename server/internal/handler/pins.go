@@ -136,19 +136,9 @@ func parsePinTarget(w http.ResponseWriter, kind, item string) (uuid.UUID, bool) 
 }
 
 func (h *Handler) writePinError(w http.ResponseWriter, action string, err error) {
-	var validation service.ErrValidation
-	switch {
-	case errors.As(err, &validation):
-		writeValidationError(w, validation.Field, validation.Message)
-	case errors.Is(err, service.ErrNotMember):
-		writeError(w, http.StatusForbidden, "forbidden", "forbidden")
-	case errors.Is(err, service.ErrPinNotFound):
-		writeError(w, http.StatusNotFound, "not_found", err.Error())
-	case errors.Is(err, service.ErrAlreadyPinned):
-		writeError(w, http.StatusConflict, "already_pinned", err.Error())
-	case errors.Is(err, service.ErrPinLimit):
-		writeError(w, http.StatusConflict, "pin_limit", err.Error())
-	default:
-		h.internalError(w, action, err)
-	}
+	h.writeServiceError(w, action, err,
+		notFoundError(service.ErrPinNotFound),
+		conflictError(service.ErrAlreadyPinned, "already_pinned"),
+		conflictError(service.ErrPinLimit, "pin_limit"),
+	)
 }

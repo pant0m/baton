@@ -6,21 +6,11 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 
 	"baton/server/internal/middleware"
 	"baton/server/internal/service"
 )
-
-func agentID(w http.ResponseWriter, r *http.Request) (uuid.UUID, bool) {
-	id, err := uuid.Parse(chi.URLParam(r, "id"))
-	if err != nil {
-		writeError(w, http.StatusNotFound, "not_found", service.ErrAgentNotFound.Error())
-		return uuid.Nil, false
-	}
-	return id, true
-}
 
 func (h *Handler) readAgentInput(w http.ResponseWriter, r *http.Request) (service.AgentInput, bool) {
 	var in *struct {
@@ -90,7 +80,7 @@ func (h *Handler) listAgents(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) getAgent(w http.ResponseWriter, r *http.Request) {
-	id, ok := agentID(w, r)
+	id, ok := readResourceIDWith(w, r, "id", service.ErrAgentNotFound)
 	if !ok {
 		return
 	}
@@ -122,7 +112,7 @@ func (h *Handler) createAgent(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) updateAgent(w http.ResponseWriter, r *http.Request) {
-	id, ok := agentID(w, r)
+	id, ok := readResourceIDWith(w, r, "id", service.ErrAgentNotFound)
 	if !ok {
 		return
 	}
@@ -148,7 +138,7 @@ func (h *Handler) restoreAgent(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) setAgentArchived(w http.ResponseWriter, r *http.Request, archived bool) {
-	id, ok := agentID(w, r)
+	id, ok := readResourceIDWith(w, r, "id", service.ErrAgentNotFound)
 	if !ok {
 		return
 	}
@@ -168,19 +158,10 @@ func (h *Handler) setAgentArchived(w http.ResponseWriter, r *http.Request, archi
 }
 
 func (h *Handler) writeAgentError(w http.ResponseWriter, action string, err error) {
-	var validation service.ErrValidation
-	switch {
-	case errors.As(err, &validation):
-		writeValidationError(w, validation.Field, validation.Message)
-	case errors.Is(err, service.ErrAgentNotFound):
-		writeError(w, http.StatusNotFound, "not_found", err.Error())
-	case errors.Is(err, service.ErrAgentNameConflict):
-		writeError(w, http.StatusConflict, "agent_name_conflict", err.Error())
-	case errors.Is(err, service.ErrAgentAlreadyArchived):
-		writeError(w, http.StatusConflict, "agent_already_archived", err.Error())
-	case errors.Is(err, service.ErrAgentNotArchived):
-		writeError(w, http.StatusConflict, "agent_not_archived", err.Error())
-	default:
-		h.internalError(w, action, err)
-	}
+	h.writeServiceError(w, action, err,
+		notFoundError(service.ErrAgentNotFound),
+		conflictError(service.ErrAgentNameConflict, "agent_name_conflict"),
+		conflictError(service.ErrAgentAlreadyArchived, "agent_already_archived"),
+		conflictError(service.ErrAgentNotArchived, "agent_not_archived"),
+	)
 }

@@ -37,7 +37,7 @@ func (h *Handler) createWorkspace(w http.ResponseWriter, r *http.Request) {
 		h.internalError(w, "create workspace", err)
 	default:
 		writeJSON(w, http.StatusCreated, workspaceResponse{
-			ID: workspace.ID, Name: workspace.Name, Slug: workspace.Slug, IssuePrefix: workspace.IssuePrefix, Role: "owner",
+			ID: workspace.ID, Name: workspace.Name, Slug: workspace.Slug, IssuePrefix: workspace.IssuePrefix, Role: service.RoleOwner,
 		})
 	}
 }
@@ -107,9 +107,6 @@ func (h *Handler) listMembers(w http.ResponseWriter, r *http.Request) {
 		h.internalError(w, "list workspace members", err)
 		return
 	}
-	if truncated {
-		w.Header().Set("X-Baton-Truncated", "true")
-	}
 	out := make([]memberResponse, 0, len(rows))
 	_, run := middleware.RunPrincipalFrom(r.Context())
 	for _, row := range rows {
@@ -118,7 +115,7 @@ func (h *Handler) listMembers(w http.ResponseWriter, r *http.Request) {
 		}
 		out = append(out, memberResponse(row))
 	}
-	writeJSON(w, http.StatusOK, struct {
+	writeTruncatedJSON(w, http.StatusOK, truncated, struct {
 		Members []memberResponse `json:"members"`
 	}{Members: out})
 }

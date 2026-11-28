@@ -2,7 +2,6 @@ package handler
 
 import (
 	"encoding/json"
-	"errors"
 	"net/http"
 	"strconv"
 	"time"
@@ -51,14 +50,11 @@ func (h *Handler) listLabels(w http.ResponseWriter, r *http.Request) {
 		h.internalError(w, "list labels", err)
 		return
 	}
-	if truncated {
-		w.Header().Set("X-Baton-Truncated", "true")
-	}
 	out := make([]labelResponse, 0, len(rows))
 	for _, row := range rows {
 		out = append(out, toLabelResponse(row))
 	}
-	writeJSON(w, http.StatusOK, struct {
+	writeTruncatedJSON(w, http.StatusOK, truncated, struct {
 		Labels []labelResponse `json:"labels"`
 	}{Labels: out})
 }
@@ -161,17 +157,10 @@ func (h *Handler) deleteLabel(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) writeLabelError(w http.ResponseWriter, action string, err error) {
-	var validation service.ErrValidation
-	switch {
-	case errors.As(err, &validation):
-		writeValidationError(w, validation.Field, validation.Message)
-	case errors.Is(err, service.ErrLabelNotFound):
-		writeError(w, http.StatusNotFound, "not_found", err.Error())
-	case errors.Is(err, service.ErrLabelNameTaken):
-		writeError(w, http.StatusConflict, "label_name_taken", err.Error())
-	default:
-		h.internalError(w, action, err)
-	}
+	h.writeServiceError(w, action, err,
+		notFoundError(service.ErrLabelNotFound),
+		conflictError(service.ErrLabelNameTaken, "label_name_taken"),
+	)
 }
 
 func readLabelIDs(w http.ResponseWriter, field string, raw json.RawMessage) ([]uuid.UUID, bool) {

@@ -4,9 +4,6 @@ import (
 	"errors"
 	"net/http"
 
-	"github.com/go-chi/chi/v5"
-	"github.com/google/uuid"
-
 	"baton/server/internal/middleware"
 	"baton/server/internal/service"
 )
@@ -46,9 +43,8 @@ func (h *Handler) registerRuntimes(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) deleteRuntime(w http.ResponseWriter, r *http.Request) {
-	id, err := uuid.Parse(chi.URLParam(r, "id"))
-	if err != nil {
-		writeError(w, http.StatusNotFound, "not_found", "runtime not found")
+	id, ok := readResourceIDWith(w, r, "id", service.ErrRuntimeNotFound)
+	if !ok {
 		return
 	}
 	ws, _, _ := middleware.WorkspaceFrom(r.Context())

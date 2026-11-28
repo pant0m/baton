@@ -12,6 +12,7 @@ import (
 	"baton/server/internal/httpresponse"
 	"baton/server/internal/middleware"
 	"baton/server/internal/service"
+	"baton/server/pkg/db/pgconv"
 )
 
 type issueViewOwnerResponse struct {
@@ -40,9 +41,7 @@ func toIssueViewResponse(view service.IssueView, viewerID uuid.UUID) issueViewRe
 		Shared: view.Shared, Owner: issueViewOwnerResponse{ID: view.OwnerID, Name: view.OwnerName},
 		Mine: view.OwnerID == viewerID, CreatedAt: view.CreatedAt, UpdatedAt: view.UpdatedAt,
 	}
-	if view.ProjectID.Valid {
-		out.ProjectID = new(uuid.UUID(view.ProjectID.Bytes))
-	}
+	out.ProjectID = pgconv.PtrUUID(view.ProjectID)
 	return out
 }
 
@@ -71,14 +70,11 @@ func (h *Handler) listIssueViews(w http.ResponseWriter, r *http.Request) {
 		h.writeIssueViewError(w, "list issue views", err)
 		return
 	}
-	if truncated {
-		w.Header().Set("X-Baton-Truncated", "true")
-	}
 	out := make([]issueViewResponse, 0, len(views))
 	for _, view := range views {
 		out = append(out, toIssueViewResponse(view, member.UserID))
 	}
-	writeJSON(w, http.StatusOK, struct {
+	writeTruncatedJSON(w, http.StatusOK, truncated, struct {
 		Views []issueViewResponse `json:"views"`
 	}{Views: out})
 }
@@ -214,19 +210,13 @@ func (h *Handler) deleteIssueView(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) writeIssueViewError(w http.ResponseWriter, action string, err error) {
-	var validation service.ErrValidation
-	switch {
-	case errors.As(err, &validation):
-		writeValidationError(w, validation.Field, validation.Message)
-	case errors.Is(err, service.ErrIssueViewNotFound):
-		writeError(w, http.StatusNotFound, "not_found", err.Error())
-	case errors.Is(err, service.ErrIssueViewForbidden), errors.Is(err, service.ErrNotMember):
-		writeError(w, http.StatusForbidden, "forbidden", "forbidden")
-	case errors.Is(err, service.ErrIssueViewNameTaken):
+	if errors.Is(err, service.ErrIssueViewNameTaken) {
 		httpresponse.Error(w, http.StatusConflict, "issue_view_name_taken", err.Error(), "name")
-	case errors.Is(err, service.ErrIssueViewLimit):
-		writeError(w, http.StatusConflict, "issue_view_limit", err.Error())
-	default:
-		h.internalError(w, action, err)
+		return
 	}
+	h.writeServiceError(w, action, err,
+		notFoundError(service.ErrIssueViewNotFound),
+		serviceError{service.ErrIssueViewForbidden, http.StatusForbidden, "forbidden", "forbidden"},
+		conflictError(service.ErrIssueViewLimit, "issue_view_limit"),
+	)
 }

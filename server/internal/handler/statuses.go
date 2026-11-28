@@ -1,7 +1,6 @@
 package handler
 
 import (
-	"errors"
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
@@ -117,17 +116,9 @@ func (h *Handler) archiveStatus(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) writeStatusError(w http.ResponseWriter, action string, err error) {
-	var validation service.ErrValidation
-	switch {
-	case errors.As(err, &validation):
-		writeValidationError(w, validation.Field, validation.Message)
-	case errors.Is(err, service.ErrStatusNotFound):
-		writeError(w, http.StatusNotFound, "not_found", service.ErrStatusNotFound.Error())
-	case errors.Is(err, service.ErrBuiltinStatus):
-		writeError(w, http.StatusConflict, "builtin_status", service.ErrBuiltinStatus.Error())
-	case errors.Is(err, service.ErrStatusInUse):
-		writeError(w, http.StatusConflict, "status_in_use", service.ErrStatusInUse.Error())
-	default:
-		h.internalError(w, action, err)
-	}
+	h.writeServiceError(w, action, err,
+		serviceError{service.ErrStatusNotFound, http.StatusNotFound, "not_found", service.ErrStatusNotFound.Error()},
+		serviceError{service.ErrBuiltinStatus, http.StatusConflict, "builtin_status", service.ErrBuiltinStatus.Error()},
+		serviceError{service.ErrStatusInUse, http.StatusConflict, "status_in_use", service.ErrStatusInUse.Error()},
+	)
 }

@@ -4,7 +4,6 @@ import (
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
-	"github.com/google/uuid"
 
 	"baton/server/internal/middleware"
 )
@@ -37,9 +36,8 @@ func (h *Handler) addIssueDependency(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) removeIssueDependency(w http.ResponseWriter, r *http.Request) {
-	blocker, err := uuid.Parse(chi.URLParam(r, "blocker_id"))
-	if err != nil {
-		writeValidationError(w, "blocker_id", "expected a UUID")
+	blocker, ok := readValidatedID(w, r, "blocker_id", "expected a UUID")
+	if !ok {
 		return
 	}
 	ws, _, _ := middleware.WorkspaceFrom(r.Context())

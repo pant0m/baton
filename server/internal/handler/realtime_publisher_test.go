@@ -22,7 +22,8 @@ func TestRealtimePublisherDropsAndLogsEncodingFailures(t *testing.T) {
 	issue.Position = math.Inf(1)
 	p.Publish(service.Event{Type: service.EventIssueUpdated, Value: issue})
 	output := logs.String()
-	if strings.Count(output, "encode realtime event") != 2 || !strings.Contains(output, "panic=") || !strings.Contains(output, "error=") {
+	// A mismatched value is a checked error, never a recovered panic.
+	if strings.Count(output, "encode realtime event") != 2 || strings.Contains(output, "panic=") || strings.Count(output, "error=") != 2 {
 		t.Fatalf("encoding error log = %s", output)
 	}
 }

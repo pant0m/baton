@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -20,6 +21,18 @@ import (
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
 	httpresponse.JSON(w, status, v)
+}
+
+// truncatedHeader tells clients a capped list response omitted rows.
+const truncatedHeader = "X-Baton-Truncated"
+
+// writeTruncatedJSON writes a capped list response, flagging it with
+// X-Baton-Truncated: true when the service dropped rows past its limit.
+func writeTruncatedJSON(w http.ResponseWriter, status int, truncated bool, v any) {
+	if truncated {
+		w.Header().Set(truncatedHeader, "true")
+	}
+	writeJSON(w, status, v)
 }
 
 func writeError(w http.ResponseWriter, status int, code string, message string) {
@@ -49,6 +62,9 @@ func (h *Handler) decodeJSONLimit(w http.ResponseWriter, r *http.Request, dst an
 	}
 	_ = controller.SetReadDeadline(time.Now().Add(h.deps.JSONReadTimeout))
 	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, limit))
+	if !unknownJSONFieldsAllowed(r) {
+		decoder.DisallowUnknownFields()
+	}
 	err = decoder.Decode(dst)
 	if err == nil {
 		err = decoder.Decode(new(json.RawMessage))
@@ -63,6 +79,25 @@ func (h *Handler) decodeJSONLimit(w http.ResponseWriter, r *http.Request, dst an
 		onInvalid(err)
 	}
 	return false
+}
+
+type allowUnknownJSONFieldsKey struct{}
+
+// allowUnknownJSONFields marks the daemon protocol routes (/api/daemon/*),
+// the only requests whose unknown JSON fields are ignored rather than
+// rejected. The daemon and the server upgrade independently, so a newer
+// daemon may send pkg/protocol fields this server does not know yet; an older
+// server must keep serving it. Every other route decodes strictly, so a
+// misspelled or stale client field fails loudly instead of being dropped.
+func allowUnknownJSONFields(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), allowUnknownJSONFieldsKey{}, true)))
+	})
+}
+
+func unknownJSONFieldsAllowed(r *http.Request) bool {
+	allowed, _ := r.Context().Value(allowUnknownJSONFieldsKey{}).(bool)
+	return allowed
 }
 
 func rejectJSONBody(w http.ResponseWriter, r *http.Request, controller *http.ResponseController) {
@@ -161,10 +196,44 @@ func (h *Handler) readCollaborationJSON(w http.ResponseWriter, r *http.Request, 
 	})
 }
 
+// Path IDs. Every UUID path parameter is read by one of these helpers. A
+// uuid.Nil never names a row, so both reject it like a malformed ID.
+
+// errResourceNotFound is the generic not-found message of readResourceID.
+var errResourceNotFound = errors.New("not found")
+
+// readResourceID reads the UUID path parameter key. An ID that is not a UUID
+// names no resource, so it answers 404 not_found, the response an unknown ID
+// gets.
 func readResourceID(w http.ResponseWriter, r *http.Request, key string) (uuid.UUID, bool) {
+	return readResourceIDWith(w, r, key, errResourceNotFound)
+}
+
+// readResourceIDWith is readResourceID answering with the message of the
+// resource's not-found sentinel, so a malformed ID and an unknown ID get
+// byte-identical responses.
+func readResourceIDWith(w http.ResponseWriter, r *http.Request, key string, notFound error) (uuid.UUID, bool) {
+	id, ok := parsePathID(r, key)
+	if !ok {
+		writeError(w, http.StatusNotFound, "not_found", notFound.Error())
+	}
+	return id, ok
+}
+
+// readValidatedID reads the UUID path parameter key of a route whose contract
+// rejects a malformed ID as a 400 validation error on field key instead of a
+// 404 (comments, access tokens, issue dependencies, runtime RPC).
+func readValidatedID(w http.ResponseWriter, r *http.Request, key, message string) (uuid.UUID, bool) {
+	id, ok := parsePathID(r, key)
+	if !ok {
+		writeValidationError(w, key, message)
+	}
+	return id, ok
+}
+
+func parsePathID(r *http.Request, key string) (uuid.UUID, bool) {
 	id, err := uuid.Parse(chi.URLParam(r, key))
 	if err != nil || id == uuid.Nil {
-		writeError(w, http.StatusNotFound, "not_found", "not found")
 		return uuid.Nil, false
 	}
 	return id, true

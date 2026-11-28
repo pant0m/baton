@@ -7,7 +7,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
 
@@ -178,19 +177,6 @@ func readProjectDate(w http.ResponseWriter, field string, raw json.RawMessage) (
 	return nil, false
 }
 
-func readProjectID(w http.ResponseWriter, r *http.Request, param string) (uuid.UUID, bool) {
-	id, err := uuid.Parse(chi.URLParam(r, param))
-	if err != nil {
-		message := service.ErrProjectNotFound.Error()
-		if param == "rid" {
-			message = service.ErrProjectResourceNotFound.Error()
-		}
-		writeError(w, http.StatusNotFound, "not_found", message)
-		return uuid.Nil, false
-	}
-	return id, true
-}
-
 func (h *Handler) listProjects(w http.ResponseWriter, r *http.Request) {
 	workspace, _, _ := middleware.WorkspaceFrom(r.Context())
 	rows, truncated, err := h.projects.List(r.Context(), workspace.ID)
@@ -202,14 +188,11 @@ func (h *Handler) listProjects(w http.ResponseWriter, r *http.Request) {
 	for _, row := range rows {
 		out = append(out, toProjectListItem(row))
 	}
-	if truncated {
-		w.Header().Set("X-Baton-Truncated", "true")
-	}
-	writeJSON(w, http.StatusOK, map[string][]projectListItem{"projects": out})
+	writeTruncatedJSON(w, http.StatusOK, truncated, map[string][]projectListItem{"projects": out})
 }
 
 func (h *Handler) getProject(w http.ResponseWriter, r *http.Request) {
-	id, ok := readProjectID(w, r, "id")
+	id, ok := readResourceIDWith(w, r, "id", service.ErrProjectNotFound)
 	if !ok {
 		return
 	}
@@ -237,7 +220,7 @@ func (h *Handler) createProject(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) updateProject(w http.ResponseWriter, r *http.Request) {
-	id, ok := readProjectID(w, r, "id")
+	id, ok := readResourceIDWith(w, r, "id", service.ErrProjectNotFound)
 	if !ok {
 		return
 	}
@@ -255,7 +238,7 @@ func (h *Handler) updateProject(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) previewProjectWorkflow(w http.ResponseWriter, r *http.Request) {
-	id, ok := readProjectID(w, r, "id")
+	id, ok := readResourceIDWith(w, r, "id", service.ErrProjectNotFound)
 	if !ok {
 		return
 	}
@@ -280,7 +263,7 @@ func (h *Handler) previewProjectWorkflow(w http.ResponseWriter, r *http.Request)
 }
 
 func (h *Handler) switchProjectWorkflow(w http.ResponseWriter, r *http.Request) {
-	id, ok := readProjectID(w, r, "id")
+	id, ok := readResourceIDWith(w, r, "id", service.ErrProjectNotFound)
 	if !ok {
 		return
 	}
@@ -312,7 +295,7 @@ func (h *Handler) switchProjectWorkflow(w http.ResponseWriter, r *http.Request) 
 }
 
 func (h *Handler) deleteProject(w http.ResponseWriter, r *http.Request) {
-	id, ok := readProjectID(w, r, "id")
+	id, ok := readResourceIDWith(w, r, "id", service.ErrProjectNotFound)
 	if !ok {
 		return
 	}
@@ -325,7 +308,7 @@ func (h *Handler) deleteProject(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) listProjectResources(w http.ResponseWriter, r *http.Request) {
-	id, ok := readProjectID(w, r, "id")
+	id, ok := readResourceIDWith(w, r, "id", service.ErrProjectNotFound)
 	if !ok {
 		return
 	}
@@ -339,14 +322,11 @@ func (h *Handler) listProjectResources(w http.ResponseWriter, r *http.Request) {
 	for _, row := range rows {
 		out = append(out, toProjectResourceResponse(row))
 	}
-	if truncated {
-		w.Header().Set("X-Baton-Truncated", "true")
-	}
-	writeJSON(w, http.StatusOK, map[string][]projectResourceResponse{"resources": out})
+	writeTruncatedJSON(w, http.StatusOK, truncated, map[string][]projectResourceResponse{"resources": out})
 }
 
 func (h *Handler) addProjectResource(w http.ResponseWriter, r *http.Request) {
-	id, ok := readProjectID(w, r, "id")
+	id, ok := readResourceIDWith(w, r, "id", service.ErrProjectNotFound)
 	if !ok {
 		return
 	}
@@ -366,11 +346,11 @@ func (h *Handler) addProjectResource(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) updateProjectResource(w http.ResponseWriter, r *http.Request) {
-	id, ok := readProjectID(w, r, "id")
+	id, ok := readResourceIDWith(w, r, "id", service.ErrProjectNotFound)
 	if !ok {
 		return
 	}
-	rid, ok := readProjectID(w, r, "rid")
+	rid, ok := readResourceIDWith(w, r, "rid", service.ErrProjectResourceNotFound)
 	if !ok {
 		return
 	}
@@ -400,11 +380,11 @@ func (h *Handler) updateProjectResource(w http.ResponseWriter, r *http.Request) 
 }
 
 func (h *Handler) removeProjectResource(w http.ResponseWriter, r *http.Request) {
-	id, ok := readProjectID(w, r, "id")
+	id, ok := readResourceIDWith(w, r, "id", service.ErrProjectNotFound)
 	if !ok {
 		return
 	}
-	rid, ok := readProjectID(w, r, "rid")
+	rid, ok := readResourceIDWith(w, r, "rid", service.ErrProjectResourceNotFound)
 	if !ok {
 		return
 	}
@@ -417,24 +397,19 @@ func (h *Handler) removeProjectResource(w http.ResponseWriter, r *http.Request) 
 }
 
 func (h *Handler) writeProjectError(w http.ResponseWriter, action string, err error) {
-	var validation service.ErrValidation
 	var inUse service.ErrStepsInUse
-	switch {
-	case errors.As(err, &validation):
-		writeValidationError(w, validation.Field, validation.Message)
-	case errors.Is(err, service.ErrProjectNotFound), errors.Is(err, service.ErrProjectResourceNotFound):
-		writeError(w, http.StatusNotFound, "not_found", err.Error())
-	case errors.Is(err, service.ErrProjectDeleteForbidden), errors.Is(err, service.ErrProjectLeadForbidden), errors.Is(err, service.ErrProjectWorkflowForbidden):
-		writeError(w, http.StatusForbidden, "forbidden", err.Error())
-	case errors.Is(err, service.ErrWorkflowNotFound), errors.As(err, &inUse):
+	if errors.Is(err, service.ErrWorkflowNotFound) || errors.As(err, &inUse) {
 		h.writeWorkflowError(w, action, err)
-	case errors.Is(err, service.ErrNotSupportedYet):
-		writeError(w, http.StatusBadRequest, "not_supported_yet", "agent and squad project leads are not supported yet")
-	case errors.Is(err, service.ErrDuplicateResource):
-		writeError(w, http.StatusConflict, "duplicate_resource", service.ErrDuplicateResource.Error())
-	case errors.Is(err, service.ErrWorktreeUnsupported):
-		writeError(w, http.StatusUnprocessableEntity, "runtime_worktree_unsupported", service.ErrWorktreeUnsupported.Error())
-	default:
-		h.internalError(w, action, err)
+		return
 	}
+	h.writeServiceError(w, action, err,
+		notFoundError(service.ErrProjectNotFound),
+		notFoundError(service.ErrProjectResourceNotFound),
+		forbiddenError(service.ErrProjectDeleteForbidden),
+		forbiddenError(service.ErrProjectLeadForbidden),
+		forbiddenError(service.ErrProjectWorkflowForbidden),
+		serviceError{service.ErrNotSupportedYet, http.StatusBadRequest, "not_supported_yet", "agent and squad project leads are not supported yet"},
+		serviceError{service.ErrDuplicateResource, http.StatusConflict, "duplicate_resource", service.ErrDuplicateResource.Error()},
+		serviceError{service.ErrWorktreeUnsupported, http.StatusUnprocessableEntity, "runtime_worktree_unsupported", service.ErrWorktreeUnsupported.Error()},
+	)
 }

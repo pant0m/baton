@@ -8,7 +8,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 
 	"baton/server/internal/middleware"
@@ -173,15 +172,6 @@ func toStatusUsage(rows []service.StepUsage) []statusUsage {
 	return statuses
 }
 
-func workflowID(w http.ResponseWriter, r *http.Request) (uuid.UUID, bool) {
-	id, err := uuid.Parse(chi.URLParam(r, "id"))
-	if err != nil {
-		writeError(w, http.StatusNotFound, "not_found", service.ErrWorkflowNotFound.Error())
-		return uuid.Nil, false
-	}
-	return id, true
-}
-
 func (h *Handler) listWorkflows(w http.ResponseWriter, r *http.Request) {
 	workspace, _, _ := middleware.WorkspaceFrom(r.Context())
 	rows, err := h.workflows.List(r.Context(), workspace.ID)
@@ -199,7 +189,7 @@ func (h *Handler) listWorkflows(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) getWorkflow(w http.ResponseWriter, r *http.Request) {
-	id, ok := workflowID(w, r)
+	id, ok := readResourceIDWith(w, r, "id", service.ErrWorkflowNotFound)
 	if !ok {
 		return
 	}
@@ -227,7 +217,7 @@ func (h *Handler) createWorkflow(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) updateWorkflow(w http.ResponseWriter, r *http.Request) {
-	id, ok := workflowID(w, r)
+	id, ok := readResourceIDWith(w, r, "id", service.ErrWorkflowNotFound)
 	if !ok {
 		return
 	}
@@ -245,7 +235,7 @@ func (h *Handler) updateWorkflow(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) deleteWorkflow(w http.ResponseWriter, r *http.Request) {
-	id, ok := workflowID(w, r)
+	id, ok := readResourceIDWith(w, r, "id", service.ErrWorkflowNotFound)
 	if !ok {
 		return
 	}
@@ -258,26 +248,19 @@ func (h *Handler) deleteWorkflow(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) writeWorkflowError(w http.ResponseWriter, action string, err error) {
-	var validation service.ErrValidation
 	var inUse service.ErrStepsInUse
-	switch {
-	case errors.As(err, &validation):
-		writeValidationError(w, validation.Field, validation.Message)
-	case errors.As(err, &inUse):
-
+	if errors.As(err, &inUse) {
 		detail := struct {
 			Code     string        `json:"code"`
 			Message  string        `json:"message"`
 			Statuses []statusUsage `json:"statuses"`
 		}{"steps_in_use", inUse.Error(), toStatusUsage(inUse.Statuses)}
 		writeJSON(w, http.StatusConflict, map[string]any{"error": detail})
-	case errors.Is(err, service.ErrWorkflowNotFound):
-		writeError(w, http.StatusNotFound, "not_found", service.ErrWorkflowNotFound.Error())
-	case errors.Is(err, service.ErrDefaultWorkflow):
-		writeError(w, http.StatusConflict, "default_workflow", service.ErrDefaultWorkflow.Error())
-	case errors.Is(err, service.ErrWorkflowInUse):
-		writeError(w, http.StatusConflict, "workflow_in_use", service.ErrWorkflowInUse.Error())
-	default:
-		h.internalError(w, action, err)
+		return
 	}
+	h.writeServiceError(w, action, err,
+		serviceError{service.ErrWorkflowNotFound, http.StatusNotFound, "not_found", service.ErrWorkflowNotFound.Error()},
+		serviceError{service.ErrDefaultWorkflow, http.StatusConflict, "default_workflow", service.ErrDefaultWorkflow.Error()},
+		serviceError{service.ErrWorkflowInUse, http.StatusConflict, "workflow_in_use", service.ErrWorkflowInUse.Error()},
+	)
 }

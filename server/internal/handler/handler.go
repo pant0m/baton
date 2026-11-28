@@ -266,7 +266,7 @@ func (h *Handler) Routes() http.Handler {
 			scoped.Get("/api/runtimes", h.listRuntimes)
 			scoped.Get("/api/usage/summary", h.getUsageSummary)
 			scoped.Get("/api/usage/budget", h.getUsageBudget)
-			scoped.With(middleware.RequirePAT).Post("/api/daemon/register", h.registerRuntimes)
+			scoped.With(middleware.RequirePAT, allowUnknownJSONFields).Post("/api/daemon/register", h.registerRuntimes)
 			scoped.Get("/api/pins", h.listPins)
 			scoped.Post("/api/pins", h.createPin)
 			scoped.Delete("/api/pins/{item_type}/{item_id}", h.deletePin)
@@ -343,7 +343,7 @@ func (h *Handler) recoverPanic(next http.Handler) http.Handler {
 func requireWorkspaceAdmin(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, member, _ := middleware.WorkspaceFrom(r.Context())
-		if member.Role != "owner" && member.Role != "admin" {
+		if !service.CanAdministerWorkspace(member.Role) {
 			writeError(w, http.StatusForbidden, "forbidden", "forbidden")
 			return
 		}

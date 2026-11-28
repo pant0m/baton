@@ -2,6 +2,7 @@ package handler
 
 import (
 	"io"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"strings"
@@ -59,5 +60,37 @@ func TestJSONRejectClosesBodyBeforeClearingDeadline(t *testing.T) {
 				t.Errorf("status = %d, body closed = %v, final deadline = %v", w.Code, closed, w.deadline)
 			}
 		})
+	}
+}
+
+func TestDecodeJSONRejectsUnknownFieldsOutsideDaemonRoutes(t *testing.T) {
+	type request struct {
+		Name string `json:"name"`
+	}
+	decode := func(r *http.Request) (int, request) {
+		h := Handler{deps: Deps{JSONReadTimeout: 30 * time.Second}}
+		w := httptest.NewRecorder()
+		var dst request
+		if !h.readJSON(w, r, &dst, func() { writeValidationError(w, "", "invalid request") }) {
+			return w.Code, dst
+		}
+		return http.StatusOK, dst
+	}
+	newRequest := func(body string) *http.Request {
+		r := httptest.NewRequest("POST", "/api/labels", strings.NewReader(body))
+		r.Header.Set("Content-Type", "application/json")
+		return r
+	}
+	if status, got := decode(newRequest(`{"name":"a"}`)); status != http.StatusOK || got.Name != "a" {
+		t.Fatalf("known fields: %d %+v", status, got)
+	}
+	if status, _ := decode(newRequest(`{"name":"a","nmae":"typo"}`)); status != http.StatusBadRequest {
+		t.Fatalf("unknown field on a strict route: status %d, want 400", status)
+	}
+	var daemonRequest *http.Request
+	allowUnknownJSONFields(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { daemonRequest = r })).
+		ServeHTTP(httptest.NewRecorder(), newRequest(`{"name":"a","added_by_newer_daemon":true}`))
+	if status, got := decode(daemonRequest); status != http.StatusOK || got.Name != "a" {
+		t.Fatalf("unknown field on a daemon protocol route: %d %+v, want it ignored", status, got)
 	}
 }

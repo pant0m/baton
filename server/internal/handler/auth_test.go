@@ -253,16 +253,19 @@ func TestAuthRejectsInvalidEmailWithoutWriting(t *testing.T) {
 		"a@intranet", strings.Repeat("a", 294) + "@x.com",
 	} {
 		t.Run(email, func(t *testing.T) {
-			payload, err := json.Marshal(map[string]string{"email": email, "code": "888888"})
-			if err != nil {
-				t.Fatal(err)
-			}
-			for _, route := range []string{"send-code", "verify-code"} {
+			for route, fields := range map[string]map[string]string{
+				"send-code":   {"email": email},
+				"verify-code": {"email": email, "code": "888888"},
+			} {
+				payload, err := json.Marshal(fields)
+				if err != nil {
+					t.Fatal(err)
+				}
 				resp, body := authRequest(t, http.DefaultClient, server, http.MethodPost, "/api/auth/"+route, string(payload), "")
 				checkJSON(t, resp.StatusCode, resp.Header, body, http.StatusBadRequest, validation)
 			}
 			var exists bool
-			err = server.Pool.QueryRow(t.Context(), `
+			err := server.Pool.QueryRow(t.Context(), `
 				SELECT EXISTS (
 					SELECT email FROM verification_codes WHERE convert_to(email, 'UTF8') = $1
 					UNION ALL

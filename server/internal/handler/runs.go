@@ -11,11 +11,11 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5/pgtype"
 
 	"baton/server/internal/middleware"
 	"baton/server/internal/service"
 	db "baton/server/pkg/db/generated"
+	"baton/server/pkg/db/pgconv"
 	"baton/server/pkg/protocol"
 )
 
@@ -61,9 +61,9 @@ func toRunSummaryResponse(row db.Run) runSummaryResponse {
 		scope = "chat"
 	}
 	return runSummaryResponse{
-		ID: row.ID, WorkspaceID: row.WorkspaceID, Scope: scope, IssueID: issueUUIDPointer(row.IssueID),
-		ChatID: issueUUIDPointer(row.ChatID), SquadID: issueUUIDPointer(row.SquadID), AgentID: row.AgentID,
-		RuntimeID: issueUUIDPointer(row.RuntimeID), TriggerKind: row.TriggerKind, Status: row.Status,
+		ID: row.ID, WorkspaceID: row.WorkspaceID, Scope: scope, IssueID: pgconv.PtrUUID(row.IssueID),
+		ChatID: pgconv.PtrUUID(row.ChatID), SquadID: pgconv.PtrUUID(row.SquadID), AgentID: row.AgentID,
+		RuntimeID: pgconv.PtrUUID(row.RuntimeID), TriggerKind: row.TriggerKind, Status: row.Status,
 		Attempt: row.Attempt, Steerable: row.Steerable, RunMode: row.RunMode, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
 	}
 }
@@ -71,12 +71,12 @@ func toRunSummaryResponse(row db.Run) runSummaryResponse {
 func toRunResponse(row db.Run) runResponse {
 	return runResponse{
 		runSummaryResponse: toRunSummaryResponse(row),
-		TriggeredByType:    row.TriggeredByType, TriggeredByID: row.TriggeredByID, RetryOfRunID: issueUUIDPointer(row.RetryOfRunID),
+		TriggeredByType:    row.TriggeredByType, TriggeredByID: row.TriggeredByID, RetryOfRunID: pgconv.PtrUUID(row.RetryOfRunID),
 		FailureKind: row.FailureKind, FailureMessage: service.PublicRunFailureMessage(row.Status, row.FailureKind, row.FailureMessage),
 		BranchName: row.BranchName, LeftoverRef: row.LeftoverRef,
-		ClaimedAt: tokenTimestamp(row.ClaimedAt), StartedAt: tokenTimestamp(row.StartedAt), FinishedAt: tokenTimestamp(row.FinishedAt),
-		LastHeartbeatAt:         tokenTimestamp(row.LastHeartbeatAt),
-		FirstDeliveryAt:         tokenTimestamp(row.FirstDeliveryAt),
+		ClaimedAt: pgconv.PtrTimestamptz(row.ClaimedAt), StartedAt: pgconv.PtrTimestamptz(row.StartedAt), FinishedAt: pgconv.PtrTimestamptz(row.FinishedAt),
+		LastHeartbeatAt:         pgconv.PtrTimestamptz(row.LastHeartbeatAt),
+		FirstDeliveryAt:         pgconv.PtrTimestamptz(row.FirstDeliveryAt),
 		DeliveryTrackingEnabled: row.DeliveryTrackingEnabled,
 	}
 }
@@ -139,9 +139,9 @@ type runInputResponse struct {
 func toRunInputResponse(row db.RunInput) runInputResponse {
 	return runInputResponse{
 		ID: row.ID, WorkspaceID: row.WorkspaceID, RunID: row.RunID, Kind: row.Kind,
-		SourceCommentID: issueUUIDPointer(row.SourceCommentID), SourceChatMessageID: issueUUIDPointer(row.SourceChatMessageID),
+		SourceCommentID: pgconv.PtrUUID(row.SourceCommentID), SourceChatMessageID: pgconv.PtrUUID(row.SourceChatMessageID),
 		AuthorType: row.AuthorType, AuthorID: row.AuthorID, Body: row.Body, Status: row.Status, FailureReason: row.FailureReason,
-		FallbackRunID: issueUUIDPointer(row.FallbackRunID), DeliveredAt: tokenTimestamp(row.DeliveredAt),
+		FallbackRunID: pgconv.PtrUUID(row.FallbackRunID), DeliveredAt: pgconv.PtrTimestamptz(row.DeliveredAt),
 		CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
 	}
 }
@@ -160,7 +160,7 @@ func (h *Handler) runRoutes(scoped chi.Router) {
 	scoped.Post("/api/runs/{id}/cancel", h.cancelRun)
 	scoped.Get("/api/runs/{id}/inputs", h.listRunInputs)
 	scoped.Post("/api/runs/{id}/inputs/{input_id}/fallback", h.fallbackRunInput)
-	daemon := scoped.With(middleware.RequirePAT)
+	daemon := scoped.With(middleware.RequirePAT, allowUnknownJSONFields)
 	daemon.Post("/api/daemon/runs/claim", h.claimRun)
 	daemon.Post("/api/daemon/runs/{id}/events", h.ingestRunEvents)
 	daemon.Post("/api/daemon/runs/{id}/usage", daemonRunReport(h, "report run usage", h.runs.ReportUsage))
@@ -173,36 +173,16 @@ func (h *Handler) runRoutes(scoped chi.Router) {
 }
 
 func (h *Handler) writeRunError(w http.ResponseWriter, action string, err error) {
-	var validation service.ErrValidation
-	switch {
-	case errors.As(err, &validation):
-		writeValidationError(w, validation.Field, validation.Message)
-	case errors.Is(err, service.ErrRunNotFound), errors.Is(err, service.ErrIssueNotFound):
-		writeError(w, http.StatusNotFound, "not_found", err.Error())
-	case errors.Is(err, service.ErrRuntimeForbidden):
-		writeError(w, http.StatusForbidden, "forbidden", "runtime does not belong to this user or run")
-	case errors.Is(err, service.ErrStaleGeneration):
-		writeError(w, http.StatusConflict, "stale_generation", service.ErrStaleGeneration.Error())
-	case errors.Is(err, service.ErrRunNotStartable):
-		writeError(w, http.StatusConflict, "run_not_startable", service.ErrRunNotStartable.Error())
-	case errors.Is(err, service.ErrRunNotActive):
-		writeError(w, http.StatusConflict, "run_not_active", service.ErrRunNotActive.Error())
-	case errors.Is(err, service.ErrEventSequenceConflict):
-		writeError(w, http.StatusConflict, "event_sequence_conflict", err.Error())
-	case errors.Is(err, service.ErrRunAlreadyFinished):
-		writeError(w, http.StatusConflict, "run_already_finished", service.ErrRunAlreadyFinished.Error())
-	default:
-		h.internalError(w, action, err)
-	}
-}
-
-func readRunID(w http.ResponseWriter, r *http.Request) (uuid.UUID, bool) {
-	id, err := uuid.Parse(chi.URLParam(r, "id"))
-	if err != nil || id == uuid.Nil {
-		writeError(w, http.StatusNotFound, "not_found", service.ErrRunNotFound.Error())
-		return uuid.Nil, false
-	}
-	return id, true
+	h.writeServiceError(w, action, err,
+		notFoundError(service.ErrRunNotFound),
+		notFoundError(service.ErrIssueNotFound),
+		serviceError{service.ErrRuntimeForbidden, http.StatusForbidden, "forbidden", "runtime does not belong to this user or run"},
+		serviceError{service.ErrStaleGeneration, http.StatusConflict, "stale_generation", service.ErrStaleGeneration.Error()},
+		serviceError{service.ErrRunNotStartable, http.StatusConflict, "run_not_startable", service.ErrRunNotStartable.Error()},
+		serviceError{service.ErrRunNotActive, http.StatusConflict, "run_not_active", service.ErrRunNotActive.Error()},
+		conflictError(service.ErrEventSequenceConflict, "event_sequence_conflict"),
+		serviceError{service.ErrRunAlreadyFinished, http.StatusConflict, "run_already_finished", service.ErrRunAlreadyFinished.Error()},
+	)
 }
 
 func (h *Handler) readRunJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
@@ -232,7 +212,7 @@ func daemonRunAction[Request, Response any](h *Handler, action string, limit int
 	do func(context.Context, uuid.UUID, uuid.UUID, uuid.UUID, Request) (Response, error),
 ) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		id, ok := readRunID(w, r)
+		id, ok := readResourceIDWith(w, r, "id", service.ErrRunNotFound)
 		if !ok {
 			return
 		}
@@ -256,7 +236,7 @@ func daemonRunAction[Request, Response any](h *Handler, action string, limit int
 }
 
 func (h *Handler) getRun(w http.ResponseWriter, r *http.Request) {
-	id, ok := readRunID(w, r)
+	id, ok := readResourceIDWith(w, r, "id", service.ErrRunNotFound)
 	if !ok {
 		return
 	}
@@ -276,7 +256,7 @@ func (h *Handler) getRun(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) cancelRun(w http.ResponseWriter, r *http.Request) {
-	id, ok := readRunID(w, r)
+	id, ok := readResourceIDWith(w, r, "id", service.ErrRunNotFound)
 	if !ok {
 		return
 	}
@@ -334,7 +314,7 @@ func readRunList(w http.ResponseWriter, r *http.Request) (service.RunListInput, 
 				writeValidationError(w, key, "expected a UUID")
 				return in, false
 			}
-			filter := pgtype.UUID{Bytes: id, Valid: true}
+			filter := pgconv.UUID(id)
 			if key == "issue_id" {
 				if in.IssueRef != "" {
 					writeValidationError(w, key, "issue is specified by the path")
@@ -387,7 +367,7 @@ func (h *Handler) heartbeatDaemonRun(ctx context.Context, ws, owner, id uuid.UUI
 }
 
 func (h *Handler) listRunInputs(w http.ResponseWriter, r *http.Request) {
-	id, ok := readRunID(w, r)
+	id, ok := readResourceIDWith(w, r, "id", service.ErrRunNotFound)
 	if !ok {
 		return
 	}
@@ -403,7 +383,7 @@ func (h *Handler) listRunInputs(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) fallbackRunInput(w http.ResponseWriter, r *http.Request) {
-	id, ok := readRunID(w, r)
+	id, ok := readResourceIDWith(w, r, "id", service.ErrRunNotFound)
 	if !ok {
 		return
 	}
@@ -424,7 +404,7 @@ func (h *Handler) fallbackRunInput(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) ackRunInput(w http.ResponseWriter, r *http.Request) {
-	id, ok := readRunID(w, r)
+	id, ok := readResourceIDWith(w, r, "id", service.ErrRunNotFound)
 	if !ok {
 		return
 	}

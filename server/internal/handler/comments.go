@@ -11,6 +11,7 @@ import (
 
 	"baton/server/internal/middleware"
 	"baton/server/internal/service"
+	"baton/server/pkg/db/pgconv"
 )
 
 type commentResponse struct {
@@ -35,7 +36,7 @@ func toCommentResponse(row service.Comment) commentResponse {
 		mentions = append(mentions, projectPerson{Type: mention.Type, ID: mention.ID})
 	}
 	return commentResponse{
-		ID: row.ID, IssueID: row.IssueID, RootID: issueUUIDPointer(row.RootID), ReplyToID: issueUUIDPointer(row.ReplyToID),
+		ID: row.ID, IssueID: row.IssueID, RootID: pgconv.PtrUUID(row.RootID), ReplyToID: pgconv.PtrUUID(row.ReplyToID),
 		Author: projectPerson{Type: row.AuthorType, ID: row.AuthorID}, Body: row.Body, IsNote: row.IsNote,
 		Mentions: mentions, Revision: row.Revision, Deleted: row.DeletedAt.Valid, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
 		Attachments: toAttachmentResponses(row.Attachments),
@@ -49,14 +50,11 @@ func (h *Handler) listComments(w http.ResponseWriter, r *http.Request) {
 		h.writeCommentError(w, "list issue comments", err)
 		return
 	}
-	if truncated {
-		w.Header().Set("X-Baton-Truncated", "true")
-	}
 	out := make([]commentResponse, 0, len(rows))
 	for _, row := range rows {
 		out = append(out, toCommentResponse(row))
 	}
-	writeJSON(w, http.StatusOK, struct {
+	writeTruncatedJSON(w, http.StatusOK, truncated, struct {
 		Comments []commentResponse `json:"comments"`
 	}{Comments: out})
 }
@@ -118,7 +116,7 @@ func (h *Handler) createComment(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) editComment(w http.ResponseWriter, r *http.Request) {
-	id, ok := readCommentID(w, r)
+	id, ok := readValidatedID(w, r, "id", "expected a UUID")
 	if !ok {
 		return
 	}
@@ -144,7 +142,7 @@ func (h *Handler) editComment(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) deleteComment(w http.ResponseWriter, r *http.Request) {
-	id, ok := readCommentID(w, r)
+	id, ok := readValidatedID(w, r, "id", "expected a UUID")
 	if !ok {
 		return
 	}
@@ -162,15 +160,6 @@ func (h *Handler) deleteComment(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func readCommentID(w http.ResponseWriter, r *http.Request) (uuid.UUID, bool) {
-	id, err := uuid.Parse(chi.URLParam(r, "id"))
-	if err != nil {
-		writeValidationError(w, "id", "expected a UUID")
-		return uuid.Nil, false
-	}
-	return id, true
-}
-
 func (h *Handler) readCommentJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
 	return h.decodeJSONLimit(w, r, dst, 2<<20, func(err error) {
 		var malformed *json.UnmarshalTypeError
@@ -183,20 +172,8 @@ func (h *Handler) readCommentJSON(w http.ResponseWriter, r *http.Request, dst an
 }
 
 func (h *Handler) writeCommentError(w http.ResponseWriter, action string, err error) {
-	var validation service.ErrValidation
 	var stale service.ErrStaleCommentRevision
-	switch {
-	case errors.As(err, &validation):
-		writeValidationError(w, validation.Field, validation.Message)
-	case errors.Is(err, service.ErrCommentNotFound), errors.Is(err, service.ErrIssueNotFound):
-		writeError(w, http.StatusNotFound, "not_found", err.Error())
-	case errors.Is(err, service.ErrRunTokenRevoked):
-		writeError(w, http.StatusUnauthorized, "unauthorized", "unauthorized")
-	case errors.Is(err, service.ErrCommentForbidden), errors.Is(err, service.ErrRunForbidden):
-		writeError(w, http.StatusForbidden, "forbidden", err.Error())
-	case errors.Is(err, service.ErrCommentDeleted):
-		writeError(w, http.StatusConflict, "comment_deleted", err.Error())
-	case errors.As(err, &stale):
+	if errors.As(err, &stale) {
 		type currentComment struct {
 			Body     string `json:"body"`
 			Revision int32  `json:"revision"`
@@ -212,7 +189,13 @@ func (h *Handler) writeCommentError(w http.ResponseWriter, action string, err er
 			Code: "stale_revision", Message: stale.Error(),
 			Current: currentComment{Body: stale.Body, Revision: stale.Revision},
 		}})
-	default:
-		h.internalError(w, action, err)
+		return
 	}
+	h.writeServiceError(w, action, err,
+		notFoundError(service.ErrCommentNotFound),
+		notFoundError(service.ErrIssueNotFound),
+		forbiddenError(service.ErrCommentForbidden),
+		forbiddenError(service.ErrRunForbidden),
+		conflictError(service.ErrCommentDeleted, "comment_deleted"),
+	)
 }

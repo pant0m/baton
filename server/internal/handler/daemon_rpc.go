@@ -8,7 +8,6 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 
-	"baton/server/internal/daemonws"
 	"baton/server/internal/middleware"
 	"baton/server/internal/service"
 	"baton/server/pkg/protocol"
@@ -23,17 +22,8 @@ func (h *Handler) daemonRPCRoutes(scoped, writes chi.Router) {
 	writes.Post("/api/agents/generate", h.generateAgent)
 }
 
-func runtimePathID(w http.ResponseWriter, r *http.Request) (uuid.UUID, bool) {
-	id, err := uuid.Parse(chi.URLParam(r, "id"))
-	if err != nil || id == uuid.Nil {
-		writeValidationError(w, "id", "runtime ID must be a UUID")
-		return uuid.Nil, false
-	}
-	return id, true
-}
-
 func (h *Handler) browseRuntimeDirs(w http.ResponseWriter, r *http.Request) {
-	id, ok := runtimePathID(w, r)
+	id, ok := readValidatedID(w, r, "id", "runtime ID must be a UUID")
 	if !ok {
 		return
 	}
@@ -51,7 +41,7 @@ func (h *Handler) browseRuntimeDirs(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) listRuntimeSkills(w http.ResponseWriter, r *http.Request) {
-	id, ok := runtimePathID(w, r)
+	id, ok := readValidatedID(w, r, "id", "runtime ID must be a UUID")
 	if !ok {
 		return
 	}
@@ -77,7 +67,7 @@ func refreshQuery(w http.ResponseWriter, r *http.Request) (refresh, ok bool) {
 }
 
 func (h *Handler) listRuntimeModels(w http.ResponseWriter, r *http.Request) {
-	id, ok := runtimePathID(w, r)
+	id, ok := readValidatedID(w, r, "id", "runtime ID must be a UUID")
 	if !ok {
 		return
 	}
@@ -95,7 +85,7 @@ func (h *Handler) listRuntimeModels(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) listRuntimeProviders(w http.ResponseWriter, r *http.Request) {
-	id, ok := runtimePathID(w, r)
+	id, ok := readValidatedID(w, r, "id", "runtime ID must be a UUID")
 	if !ok {
 		return
 	}
@@ -158,16 +148,7 @@ func (h *Handler) generateAgent(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) writeDaemonRPCError(w http.ResponseWriter, err error) {
 	var failure service.DaemonRPCFailure
-	switch {
-	case errors.Is(err, daemonws.ErrRuntimeOffline):
-		writeError(w, http.StatusConflict, "runtime_offline", err.Error())
-	case errors.Is(err, daemonws.ErrRPCTimeout):
-		writeError(w, http.StatusGatewayTimeout, "rpc_timeout", err.Error())
-	case errors.Is(err, service.ErrRuntimeNotFound):
-		writeError(w, http.StatusNotFound, "not_found", err.Error())
-	case errors.Is(err, service.ErrInvalidDaemonResponse):
-		writeError(w, http.StatusBadGateway, "invalid_daemon_response", err.Error())
-	case errors.As(err, &failure):
+	if errors.As(err, &failure) {
 		switch failure.Code {
 		case "not_found":
 			writeError(w, http.StatusNotFound, "not_found", "daemon resource not found")
@@ -180,7 +161,19 @@ func (h *Handler) writeDaemonRPCError(w http.ResponseWriter, err error) {
 		default:
 			writeError(w, http.StatusBadGateway, "daemon_rpc_failed", "daemon RPC failed")
 		}
-	default:
-		h.writeSkillError(w, "call daemon RPC", err)
+		return
 	}
+	for _, m := range []serviceError{
+		conflictError(service.ErrRuntimeOffline, "runtime_offline"),
+		{service.ErrRPCTimeout, http.StatusGatewayTimeout, "rpc_timeout", ""},
+		notFoundError(service.ErrRuntimeNotFound),
+		{service.ErrInvalidDaemonResponse, http.StatusBadGateway, "invalid_daemon_response", ""},
+	} {
+		if errors.Is(err, m.target) {
+			m.write(w, err)
+			return
+		}
+	}
+	// Skill RPCs (scan, read, import) fail with skill errors.
+	h.writeSkillError(w, "call daemon RPC", err)
 }

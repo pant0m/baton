@@ -117,6 +117,8 @@ type realtimePublisher struct {
 }
 
 func (p realtimePublisher) Publish(event service.Event) {
+	// Defense in depth: realtimePayload checks every assertion, but a response
+	// converter bug must not take down the publishing goroutine.
 	defer func() {
 		if recovered := recover(); recovered != nil {
 			p.logger.Error("encode realtime event", "type", event.Type, "panic", recovered)
@@ -139,74 +141,107 @@ func (p realtimePublisher) Publish(event service.Event) {
 	p.hub.Publish(wire.WorkspaceID, wire.UserID, frame)
 }
 
+// realtimePayload builds the wire payload of a service event. It never
+// panics on a mismatched Value: every assertion is checked and reported as an
+// error, so Publish logs and drops the event instead of recovering.
 func realtimePayload(event service.Event) (any, error) {
-	if event.UserID == nil && privateRealtimeEvent(event) {
-		return nil, fmt.Errorf("missing chat audience")
+	private, err := privateRealtimeEvent(event)
+	if err != nil {
+		return nil, err
+	}
+	if private && event.UserID == nil {
+		return nil, fmt.Errorf("realtime event %q: missing chat audience", event.Type)
 	}
 	switch event.Type {
 	case service.EventIssueCreated, service.EventIssueUpdated:
-		return toIssueDetailResponse(event.Value.(service.Issue)), nil
+		return mapRealtimeValue(event, toIssueDetailResponse)
 	case service.EventCommentCreated, service.EventCommentUpdated:
-		return toCommentResponse(event.Value.(service.Comment)), nil
+		return mapRealtimeValue(event, toCommentResponse)
 	case service.EventProjectCreated, service.EventProjectUpdated:
-		return toProjectResponse(event.Value.(service.Project)), nil
+		return mapRealtimeValue(event, toProjectResponse)
 	case service.EventIssueDeleted, service.EventProjectDeleted, service.EventRuntimeChanged, service.EventAgentChanged, service.EventSkillChanged, service.EventMCPChanged, service.EventSquadChanged, service.EventChatDeleted, service.EventLabelChanged, service.EventWorkspaceChanged, service.EventIssueViewChanged:
-		return map[string]uuid.UUID{"id": event.Value.(uuid.UUID)}, nil
+		return mapRealtimeValue(event, func(id uuid.UUID) map[string]uuid.UUID { return map[string]uuid.UUID{"id": id} })
 	case service.EventChatChanged:
-		return map[string]uuid.UUID{"id": event.Value.(db.Chat).ID}, nil
+		return mapRealtimeValue(event, func(row db.Chat) map[string]uuid.UUID { return map[string]uuid.UUID{"id": row.ID} })
 	case service.EventChatMessageChanged:
-		row := event.Value.(db.ChatMessage)
-		return map[string]uuid.UUID{"id": row.ID, "chat_id": row.ChatID}, nil
+		return mapRealtimeValue(event, func(row db.ChatMessage) map[string]uuid.UUID {
+			return map[string]uuid.UUID{"id": row.ID, "chat_id": row.ChatID}
+		})
 	case service.EventRunInputChanged:
-		row := event.Value.(service.RunInputChanged)
-		return struct {
-			runInputResponse
-			Scope   string     `json:"scope"`
-			IssueID *uuid.UUID `json:"issue_id"`
-			ChatID  *uuid.UUID `json:"chat_id"`
-		}{toRunInputResponse(row.RunInput), row.Scope, row.IssueID, row.ChatID}, nil
+		return mapRealtimeValue(event, func(row service.RunInputChanged) any {
+			return struct {
+				runInputResponse
+				Scope   string     `json:"scope"`
+				IssueID *uuid.UUID `json:"issue_id"`
+				ChatID  *uuid.UUID `json:"chat_id"`
+			}{toRunInputResponse(row.RunInput), row.Scope, row.IssueID, row.ChatID}
+		})
 	case service.EventRunEventCreated:
-		row := event.Value.(service.RunEventCreated)
-		return struct {
-			RunID  uuid.UUID  `json:"run_id"`
-			ChatID *uuid.UUID `json:"chat_id,omitempty"`
-			Seq    int64      `json:"seq"`
-		}{row.RunID, row.ChatID, row.Seq}, nil
+		return mapRealtimeValue(event, func(row service.RunEventCreated) any {
+			return struct {
+				RunID  uuid.UUID  `json:"run_id"`
+				ChatID *uuid.UUID `json:"chat_id,omitempty"`
+				Seq    int64      `json:"seq"`
+			}{row.RunID, row.ChatID, row.Seq}
+		})
 	case service.EventRunChanged:
-		return event.Value.(service.RunChanged), nil
+		return mapRealtimeValue(event, func(row service.RunChanged) service.RunChanged { return row })
 	case service.EventCommentDeleted:
-		row := event.Value.(service.CommentDeletion)
-		return struct {
-			ID          uuid.UUID `json:"id"`
-			IssueID     uuid.UUID `json:"issue_id"`
-			Placeholder bool      `json:"placeholder"`
-		}{row.ID, row.IssueID, row.Placeholder}, nil
+		return mapRealtimeValue(event, func(row service.CommentDeletion) any {
+			return struct {
+				ID          uuid.UUID `json:"id"`
+				IssueID     uuid.UUID `json:"issue_id"`
+				Placeholder bool      `json:"placeholder"`
+			}{row.ID, row.IssueID, row.Placeholder}
+		})
 	case service.EventActivityCreated, service.EventIssueAttachmentsChanged:
-		return map[string]uuid.UUID{"issue_id": event.Value.(uuid.UUID)}, nil
+		return mapRealtimeValue(event, func(id uuid.UUID) map[string]uuid.UUID { return map[string]uuid.UUID{"issue_id": id} })
 	case service.EventProjectResourceChanged:
-		return map[string]uuid.UUID{"project_id": event.Value.(uuid.UUID)}, nil
+		return mapRealtimeValue(event, func(id uuid.UUID) map[string]uuid.UUID { return map[string]uuid.UUID{"project_id": id} })
 	case service.EventIssuePositionsChanged:
-		return map[string]string{"status_key": event.Value.(string)}, nil
+		return mapRealtimeValue(event, func(key string) map[string]string { return map[string]string{"status_key": key} })
 	case service.EventStatusChanged, service.EventWorkflowChanged, service.EventPinChanged:
+		// These only tell clients to refetch; any Value is ignored.
 		return struct{}{}, nil
 	default:
 		return nil, fmt.Errorf("unknown realtime event type %q", event.Type)
 	}
 }
 
-func privateRealtimeEvent(event service.Event) bool {
+// realtimeValue returns event.Value as T, or an error naming the event and
+// both types when the service attached something else.
+func realtimeValue[T any](event service.Event) (T, error) {
+	value, ok := event.Value.(T)
+	if !ok {
+		return value, fmt.Errorf("realtime event %q: value is %T, want %T", event.Type, event.Value, value)
+	}
+	return value, nil
+}
+
+func mapRealtimeValue[T, R any](event service.Event, convert func(T) R) (any, error) {
+	value, err := realtimeValue[T](event)
+	if err != nil {
+		return nil, err
+	}
+	return convert(value), nil
+}
+
+// privateRealtimeEvent reports whether event is chat-scoped and so must only
+// reach its owner (event.UserID).
+func privateRealtimeEvent(event service.Event) (bool, error) {
 	switch event.Type {
 	case service.EventChatChanged, service.EventChatDeleted, service.EventChatMessageChanged:
-		return true
+		return true, nil
 	case service.EventRunChanged:
-		run := event.Value.(service.RunChanged)
-		return run.Scope == "chat" || run.ChatID != nil
+		run, err := realtimeValue[service.RunChanged](event)
+		return err == nil && (run.Scope == "chat" || run.ChatID != nil), err
 	case service.EventRunEventCreated:
-		return event.Value.(service.RunEventCreated).ChatID != nil
+		row, err := realtimeValue[service.RunEventCreated](event)
+		return err == nil && row.ChatID != nil, err
 	case service.EventRunInputChanged:
-		input := event.Value.(service.RunInputChanged)
-		return input.Scope == "chat" || input.ChatID != nil || input.SourceChatMessageID.Valid || input.Kind == "steer_chat"
+		input, err := realtimeValue[service.RunInputChanged](event)
+		return err == nil && (input.Scope == "chat" || input.ChatID != nil || input.SourceChatMessageID.Valid || input.Kind == "steer_chat"), err
 	default:
-		return false
+		return false, nil
 	}
 }

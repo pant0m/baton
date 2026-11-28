@@ -16,6 +16,7 @@ import (
 
 	"baton/server/internal/middleware"
 	"baton/server/internal/service"
+	"baton/server/pkg/db/pgconv"
 )
 
 type issueResponse struct {
@@ -62,7 +63,7 @@ func toIssueResponse(row service.Issue) issueResponse {
 	out := issueResponse{
 		ID: row.ID, Number: row.Number, Identifier: row.Identifier, Title: row.Title, Description: row.Description,
 		StatusKey: row.StatusKey, Priority: row.Priority, Creator: projectPerson{Type: row.CreatorType, ID: row.CreatorID},
-		ProjectID: issueUUIDPointer(row.ProjectID), ParentID: issueUUIDPointer(row.ParentID),
+		ProjectID: pgconv.PtrUUID(row.ProjectID), ParentID: pgconv.PtrUUID(row.ParentID),
 		StartDate: projectDateString(row.StartDate), DueDate: projectDateString(row.DueDate), Position: row.Position,
 		Revision: row.Revision, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
 		SubIssueCount: row.SubIssueCount, SubIssueDoneCount: row.SubIssueDoneCount,
@@ -73,13 +74,6 @@ func toIssueResponse(row service.Issue) issueResponse {
 		out.Assignee = &projectPerson{Type: row.AssigneeType.String, ID: row.AssigneeID.Bytes}
 	}
 	return out
-}
-
-func issueUUIDPointer(value pgtype.UUID) *uuid.UUID {
-	if !value.Valid {
-		return nil
-	}
-	return new(uuid.UUID(value.Bytes))
 }
 
 func (h *Handler) readIssueInput(w http.ResponseWriter, r *http.Request) (service.IssueInput, bool) {
@@ -122,7 +116,7 @@ func (h *Handler) readIssueInput(w http.ResponseWriter, r *http.Request) (servic
 			var value *pgtype.UUID
 			value, ok = readIssueUUID(w, field, raw)
 			if ok {
-				in.ReviewDelivery.CommentID = issueUUIDPointer(*value)
+				in.ReviewDelivery.CommentID = pgconv.PtrUUID(*value)
 			}
 		case "description_attachment_ids":
 			in.DescriptionAttachmentIDs, ok = readAttachmentIDs(w, field, raw)
@@ -191,10 +185,8 @@ func readIssueUUID(w http.ResponseWriter, field string, raw json.RawMessage) (*p
 		writeValidationError(w, field, "expected a UUID or null")
 		return nil, false
 	}
-	if id == nil {
-		return &pgtype.UUID{}, true
-	}
-	return &pgtype.UUID{Bytes: *id, Valid: true}, true
+	value := pgconv.UUIDPtr(id)
+	return &value, true
 }
 
 func readIssueList(w http.ResponseWriter, r *http.Request) (service.IssueListInput, bool) {
@@ -226,7 +218,7 @@ func readIssueList(w http.ResponseWriter, r *http.Request) (service.IssueListInp
 			if !in.WithoutAssignee {
 				var ok bool
 				in.AssigneeType, value, ok = strings.Cut(value, ":")
-				if !ok || (in.AssigneeType != "member" && in.AssigneeType != "agent" && in.AssigneeType != "squad") {
+				if !ok || !service.ValidAssigneeActorType(in.AssigneeType) {
 					writeValidationError(w, key, "expected member:<id>, agent:<id>, squad:<id>, or none")
 					return service.IssueListInput{}, false
 				}
@@ -235,7 +227,7 @@ func readIssueList(w http.ResponseWriter, r *http.Request) (service.IssueListInp
 		case "creator":
 			var ok bool
 			in.CreatorType, value, ok = strings.Cut(value, ":")
-			if !ok || (in.CreatorType != "member" && in.CreatorType != "agent") {
+			if !ok || !service.ValidActorType(in.CreatorType) {
 				writeValidationError(w, key, "expected member:<id> or agent:<id>")
 				return service.IssueListInput{}, false
 			}
@@ -271,7 +263,7 @@ func readIssueList(w http.ResponseWriter, r *http.Request) (service.IssueListInp
 				writeValidationError(w, key, "expected a UUID")
 				return service.IssueListInput{}, false
 			}
-			*id = pgtype.UUID{Bytes: parsed, Valid: true}
+			*id = pgconv.UUID(parsed)
 		}
 	}
 	return in, true
@@ -384,9 +376,9 @@ func (h *Handler) moveIssue(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			if field == "before_id" {
-				in.BeforeID = issueUUIDPointer(*id)
+				in.BeforeID = pgconv.PtrUUID(*id)
 			} else {
-				in.AfterID = issueUUIDPointer(*id)
+				in.AfterID = pgconv.PtrUUID(*id)
 			}
 		case "review_summary":
 			value, ok := readIssueValue[string](w, field, raw)
@@ -399,7 +391,7 @@ func (h *Handler) moveIssue(w http.ResponseWriter, r *http.Request) {
 			if !ok {
 				return
 			}
-			in.Delivery.CommentID = issueUUIDPointer(*value)
+			in.Delivery.CommentID = pgconv.PtrUUID(*value)
 		default:
 			writeValidationError(w, field, "unknown move field")
 			return
@@ -424,14 +416,11 @@ func (h *Handler) listIssueChildren(w http.ResponseWriter, r *http.Request) {
 		h.writeIssueError(w, "list issue children", err)
 		return
 	}
-	if truncated {
-		w.Header().Set("X-Baton-Truncated", "true")
-	}
 	out := make([]issueResponse, 0, len(children))
 	for _, row := range children {
 		out = append(out, toIssueResponse(row))
 	}
-	writeJSON(w, http.StatusOK, struct {
+	writeTruncatedJSON(w, http.StatusOK, truncated, struct {
 		Issues []issueResponse `json:"issues"`
 	}{Issues: out})
 }
@@ -452,9 +441,6 @@ func (h *Handler) listIssueActivities(w http.ResponseWriter, r *http.Request) {
 		h.writeIssueError(w, "list issue activities", err)
 		return
 	}
-	if truncated {
-		w.Header().Set("X-Baton-Truncated", "true")
-	}
 	out := make([]issueActivityResponse, 0, len(rows))
 	for _, row := range rows {
 		out = append(out, issueActivityResponse{
@@ -462,42 +448,14 @@ func (h *Handler) listIssueActivities(w http.ResponseWriter, r *http.Request) {
 			Action: row.Action, Details: row.Details, CreatedAt: row.CreatedAt,
 		})
 	}
-	writeJSON(w, http.StatusOK, struct {
+	writeTruncatedJSON(w, http.StatusOK, truncated, struct {
 		Activities []issueActivityResponse `json:"activities"`
 	}{Activities: out})
 }
 
 func (h *Handler) writeIssueError(w http.ResponseWriter, action string, err error) {
-	var validation service.ErrValidation
 	var stale service.ErrStaleRevision
-	switch {
-	case errors.Is(err, service.ErrReviewRequired):
-		writeError(w, http.StatusConflict, "review_required", err.Error())
-	case errors.Is(err, service.ErrReviewConflict):
-		writeError(w, http.StatusConflict, "review_conflict", err.Error())
-	case errors.Is(err, service.ErrReviewForbidden):
-		writeError(w, http.StatusForbidden, "forbidden", err.Error())
-	case errors.As(err, &validation):
-		writeValidationError(w, validation.Field, validation.Message)
-	case errors.Is(err, service.ErrIssueNotFound), errors.Is(err, service.ErrDependencyNotFound):
-		writeError(w, http.StatusNotFound, "not_found", err.Error())
-	case errors.Is(err, service.ErrRunTokenRevoked):
-		writeError(w, http.StatusUnauthorized, "unauthorized", "unauthorized")
-	case errors.Is(err, service.ErrIssueDeleteForbidden), errors.Is(err, service.ErrRunForbidden):
-		writeError(w, http.StatusForbidden, "forbidden", err.Error())
-	case errors.Is(err, service.ErrWorkflowStepMoved):
-		writeError(w, http.StatusConflict, "workflow_step_moved", err.Error())
-	case errors.Is(err, service.ErrStatusNotInWorkflow):
-		writeError(w, http.StatusConflict, "status_not_in_workflow", err.Error())
-	case errors.Is(err, service.ErrStaleNeighbours):
-		writeError(w, http.StatusConflict, "stale_neighbours", err.Error())
-	case errors.Is(err, service.ErrDependencyCycle):
-		writeError(w, http.StatusConflict, "dependency_cycle", err.Error())
-	case errors.Is(err, service.ErrDependencyExists):
-		writeError(w, http.StatusConflict, "dependency_exists", err.Error())
-	case errors.Is(err, service.ErrParentCycle):
-		writeError(w, http.StatusConflict, "parent_cycle", err.Error())
-	case errors.As(err, &stale):
+	if errors.As(err, &stale) {
 		type currentIssueText struct {
 			Title       string `json:"title"`
 			Description string `json:"description"`
@@ -514,7 +472,21 @@ func (h *Handler) writeIssueError(w http.ResponseWriter, action string, err erro
 			Code: "stale_revision", Message: stale.Error(),
 			Current: currentIssueText{Title: stale.Title, Description: stale.Description, Revision: stale.Revision},
 		}})
-	default:
-		h.internalError(w, action, err)
+		return
 	}
+	h.writeServiceError(w, action, err,
+		conflictError(service.ErrReviewRequired, "review_required"),
+		conflictError(service.ErrReviewConflict, "review_conflict"),
+		forbiddenError(service.ErrReviewForbidden),
+		notFoundError(service.ErrIssueNotFound),
+		notFoundError(service.ErrDependencyNotFound),
+		forbiddenError(service.ErrIssueDeleteForbidden),
+		forbiddenError(service.ErrRunForbidden),
+		conflictError(service.ErrWorkflowStepMoved, "workflow_step_moved"),
+		conflictError(service.ErrStatusNotInWorkflow, "status_not_in_workflow"),
+		conflictError(service.ErrStaleNeighbours, "stale_neighbours"),
+		conflictError(service.ErrDependencyCycle, "dependency_cycle"),
+		conflictError(service.ErrDependencyExists, "dependency_exists"),
+		conflictError(service.ErrParentCycle, "parent_cycle"),
+	)
 }

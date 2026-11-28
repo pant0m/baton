@@ -6,13 +6,12 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5/pgtype"
 
 	"baton/server/internal/middleware"
 	"baton/server/internal/service"
 	db "baton/server/pkg/db/generated"
+	"baton/server/pkg/db/pgconv"
 )
 
 type tokenResponse struct {
@@ -33,17 +32,10 @@ type listTokenResponse struct {
 	LastUsedAt *time.Time `json:"last_used_at"`
 }
 
-func tokenTimestamp(ts pgtype.Timestamptz) *time.Time {
-	if !ts.Valid {
-		return nil
-	}
-	return &ts.Time
-}
-
 func toTokenResponse(token db.AccessToken) tokenResponse {
 	return tokenResponse{
 		ID: token.ID, Name: token.Name, Prefix: token.TokenPrefix,
-		ExpiresAt: tokenTimestamp(token.ExpiresAt), CreatedAt: token.CreatedAt,
+		ExpiresAt: pgconv.PtrTimestamptz(token.ExpiresAt), CreatedAt: token.CreatedAt,
 	}
 }
 
@@ -92,20 +84,19 @@ func (h *Handler) listTokens(w http.ResponseWriter, r *http.Request) {
 	for _, token := range tokens {
 		response.Tokens = append(response.Tokens, listTokenResponse{
 			tokenResponse: toTokenResponse(token),
-			LastUsedAt:    tokenTimestamp(token.LastUsedAt),
+			LastUsedAt:    pgconv.PtrTimestamptz(token.LastUsedAt),
 		})
 	}
 	writeJSON(w, http.StatusOK, response)
 }
 
 func (h *Handler) revokeToken(w http.ResponseWriter, r *http.Request) {
-	id, err := uuid.Parse(chi.URLParam(r, "id"))
-	if err != nil {
-		writeValidationError(w, "id", "id must be a UUID")
+	id, ok := readValidatedID(w, r, "id", "id must be a UUID")
+	if !ok {
 		return
 	}
 	user, _ := middleware.UserFrom(r.Context())
-	err = h.tokens.Revoke(r.Context(), user.ID, id)
+	err := h.tokens.Revoke(r.Context(), user.ID, id)
 	switch {
 	case errors.Is(err, service.ErrAccessTokenNotFound):
 		writeError(w, http.StatusNotFound, "not_found", err.Error())
@@ -131,5 +122,5 @@ func (h *Handler) renewToken(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, struct {
 		ExpiresAt *time.Time `json:"expires_at"`
-	}{ExpiresAt: tokenTimestamp(expiry)})
+	}{ExpiresAt: pgconv.PtrTimestamptz(expiry)})
 }

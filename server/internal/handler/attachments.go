@@ -19,6 +19,7 @@ import (
 	"baton/server/internal/middleware"
 	"baton/server/internal/service"
 	db "baton/server/pkg/db/generated"
+	"baton/server/pkg/db/pgconv"
 )
 
 const multipartAllowance = 64 << 10
@@ -238,9 +239,8 @@ func (w attachmentContentWriter) WriteHeader(status int) {
 }
 
 func (h *Handler) downloadAttachment(w http.ResponseWriter, r *http.Request) {
-	id, err := uuid.Parse(chi.URLParam(r, "id"))
-	if err != nil {
-		h.writeAttachmentError(w, "download attachment", service.ErrAttachmentNotFound)
+	id, ok := readResourceIDWith(w, r, "id", service.ErrAttachmentNotFound)
+	if !ok {
 		return
 	}
 	user, _ := middleware.UserFrom(r.Context())
@@ -276,9 +276,8 @@ func attachmentDisposition(filename string, inline bool) string {
 }
 
 func (h *Handler) deleteAttachment(w http.ResponseWriter, r *http.Request) {
-	id, err := uuid.Parse(chi.URLParam(r, "id"))
-	if err != nil {
-		h.writeAttachmentError(w, "delete attachment", service.ErrAttachmentNotFound)
+	id, ok := readResourceIDWith(w, r, "id", service.ErrAttachmentNotFound)
+	if !ok {
 		return
 	}
 	actor, err := service.ActorFromContext(r.Context())
@@ -308,28 +307,17 @@ func (h *Handler) listIssueAttachments(w http.ResponseWriter, r *http.Request) {
 	}
 	out := make([]issueAttachment, 0, len(rows))
 	for _, row := range rows {
-		out = append(out, issueAttachment{toAttachmentResponse(row), issueUUIDPointer(row.CommentID)})
+		out = append(out, issueAttachment{toAttachmentResponse(row), pgconv.PtrUUID(row.CommentID)})
 	}
-	if truncated {
-		w.Header().Set("X-Baton-Truncated", "true")
-	}
-	writeJSON(w, http.StatusOK, struct {
+	writeTruncatedJSON(w, http.StatusOK, truncated, struct {
 		Attachments []issueAttachment `json:"attachments"`
 	}{Attachments: out})
 }
 
 func (h *Handler) writeAttachmentError(w http.ResponseWriter, action string, err error) {
-	var validation service.ErrValidation
-	switch {
-	case errors.Is(err, service.ErrFileTooLarge):
-		writeError(w, http.StatusRequestEntityTooLarge, "file_too_large", service.ErrFileTooLarge.Error())
-	case errors.Is(err, service.ErrAttachmentNotFound):
-		writeError(w, http.StatusNotFound, "not_found", "not found")
-	case errors.Is(err, service.ErrAttachmentForbidden):
-		writeError(w, http.StatusForbidden, "forbidden", "forbidden")
-	case errors.As(err, &validation):
-		writeValidationError(w, validation.Field, validation.Message)
-	default:
-		h.internalError(w, action, err)
-	}
+	h.writeServiceError(w, action, err,
+		serviceError{service.ErrFileTooLarge, http.StatusRequestEntityTooLarge, "file_too_large", service.ErrFileTooLarge.Error()},
+		serviceError{service.ErrAttachmentNotFound, http.StatusNotFound, "not_found", "not found"},
+		serviceError{service.ErrAttachmentForbidden, http.StatusForbidden, "forbidden", "forbidden"},
+	)
 }

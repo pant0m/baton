@@ -11,7 +11,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/go-chi/chi/v5"
-	"github.com/google/uuid"
 
 	"baton/server/internal/middleware"
 	"baton/server/internal/service"
@@ -34,36 +33,24 @@ func (h *Handler) skillRoutes(scoped, writes chi.Router) {
 	writes.Delete("/api/agents/{id}/skills/{skill_id}", h.unbindSkill)
 }
 
-func skillID(w http.ResponseWriter, r *http.Request, param string) (uuid.UUID, bool) {
-	id, err := uuid.Parse(chi.URLParam(r, param))
-	if err != nil {
-		writeError(w, http.StatusNotFound, "not_found", service.ErrSkillNotFound.Error())
-		return uuid.Nil, false
-	}
-	return id, true
-}
-
 func (h *Handler) writeSkillError(w http.ResponseWriter, action string, err error) {
-	var validation service.ErrValidation
 	var conflict service.ErrSkillNameConflict
 	var tooLarge *http.MaxBytesError
 	switch {
 	case errors.As(err, &tooLarge):
 		writeError(w, http.StatusRequestEntityTooLarge, "file_too_large", "skill request body exceeds the size limit")
-	case errors.As(err, &validation):
-		writeValidationError(w, validation.Field, validation.Message)
 	case errors.As(err, &conflict):
 		writeJSON(w, http.StatusConflict, map[string]any{"error": map[string]any{
 			"code": "skill_name_conflict", "message": conflict.Error(), "existing_id": conflict.ExistingID,
 		}})
-	case errors.Is(err, service.ErrSkillStaleRevision):
-		writeError(w, http.StatusConflict, "stale_revision", err.Error())
-	case errors.Is(err, service.ErrSkillFileExists):
-		writeError(w, http.StatusConflict, "skill_file_exists", err.Error())
-	case errors.Is(err, service.ErrSkillNotFound), errors.Is(err, service.ErrAgentNotFound), errors.Is(err, service.ErrSkillFileNotFound):
-		writeError(w, http.StatusNotFound, "not_found", err.Error())
 	default:
-		h.internalError(w, action, err)
+		h.writeServiceError(w, action, err,
+			conflictError(service.ErrSkillStaleRevision, "stale_revision"),
+			conflictError(service.ErrSkillFileExists, "skill_file_exists"),
+			notFoundError(service.ErrSkillNotFound),
+			notFoundError(service.ErrAgentNotFound),
+			notFoundError(service.ErrSkillFileNotFound),
+		)
 	}
 }
 
@@ -134,7 +121,7 @@ func (h *Handler) listSkills(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) getSkill(w http.ResponseWriter, r *http.Request) {
-	id, ok := skillID(w, r, "id")
+	id, ok := readResourceIDWith(w, r, "id", service.ErrSkillNotFound)
 	if !ok {
 		return
 	}
@@ -162,7 +149,7 @@ func (h *Handler) createSkill(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) updateSkill(w http.ResponseWriter, r *http.Request) {
-	id, ok := skillID(w, r, "id")
+	id, ok := readResourceIDWith(w, r, "id", service.ErrSkillNotFound)
 	if !ok {
 		return
 	}
@@ -180,7 +167,7 @@ func (h *Handler) updateSkill(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) deleteSkill(w http.ResponseWriter, r *http.Request) {
-	id, ok := skillID(w, r, "id")
+	id, ok := readResourceIDWith(w, r, "id", service.ErrSkillNotFound)
 	if !ok {
 		return
 	}
@@ -193,7 +180,7 @@ func (h *Handler) deleteSkill(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) putSkillFile(w http.ResponseWriter, r *http.Request) {
-	id, ok := skillID(w, r, "id")
+	id, ok := readResourceIDWith(w, r, "id", service.ErrSkillNotFound)
 	if !ok {
 		return
 	}
@@ -221,7 +208,7 @@ func (h *Handler) putSkillFile(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) deleteSkillFile(w http.ResponseWriter, r *http.Request) {
-	id, ok := skillID(w, r, "id")
+	id, ok := readResourceIDWith(w, r, "id", service.ErrSkillNotFound)
 	if !ok {
 		return
 	}
@@ -390,7 +377,7 @@ func writeSkillImport(w http.ResponseWriter, result service.ImportSkillResult) {
 }
 
 func (h *Handler) refreshSkill(w http.ResponseWriter, r *http.Request) {
-	id, ok := skillID(w, r, "id")
+	id, ok := readResourceIDWith(w, r, "id", service.ErrSkillNotFound)
 	if !ok {
 		return
 	}
@@ -404,7 +391,7 @@ func (h *Handler) refreshSkill(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) listAgentSkills(w http.ResponseWriter, r *http.Request) {
-	id, ok := agentID(w, r)
+	id, ok := readResourceIDWith(w, r, "id", service.ErrAgentNotFound)
 	if !ok {
 		return
 	}
@@ -420,11 +407,11 @@ func (h *Handler) listAgentSkills(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) bindSkill(w http.ResponseWriter, r *http.Request) {
-	agent, ok := agentID(w, r)
+	agent, ok := readResourceIDWith(w, r, "id", service.ErrAgentNotFound)
 	if !ok {
 		return
 	}
-	skill, ok := skillID(w, r, "skill_id")
+	skill, ok := readResourceIDWith(w, r, "skill_id", service.ErrSkillNotFound)
 	if !ok {
 		return
 	}
@@ -448,11 +435,11 @@ func (h *Handler) bindSkill(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) unbindSkill(w http.ResponseWriter, r *http.Request) {
-	agent, ok := agentID(w, r)
+	agent, ok := readResourceIDWith(w, r, "id", service.ErrAgentNotFound)
 	if !ok {
 		return
 	}
-	skill, ok := skillID(w, r, "skill_id")
+	skill, ok := readResourceIDWith(w, r, "skill_id", service.ErrSkillNotFound)
 	if !ok {
 		return
 	}

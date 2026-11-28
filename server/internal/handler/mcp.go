@@ -8,7 +8,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/go-chi/chi/v5"
-	"github.com/google/uuid"
 
 	"baton/server/internal/middleware"
 	"baton/server/internal/service"
@@ -27,15 +26,6 @@ func (h *Handler) mcpRoutes(scoped, writes chi.Router) {
 	writes.Post("/api/agents/{id}/private-mcp-servers", h.createPrivateMCPServer)
 	writes.Patch("/api/agents/{id}/private-mcp-servers/{pid}", h.updatePrivateMCPServer)
 	writes.Delete("/api/agents/{id}/private-mcp-servers/{pid}", h.deletePrivateMCPServer)
-}
-
-func mcpID(w http.ResponseWriter, r *http.Request, param string) (uuid.UUID, bool) {
-	id, err := uuid.Parse(chi.URLParam(r, param))
-	if err != nil {
-		writeError(w, http.StatusNotFound, "not_found", service.ErrMCPNotFound.Error())
-		return uuid.Nil, false
-	}
-	return id, true
 }
 
 func (h *Handler) readMCPJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
@@ -74,19 +64,11 @@ func (h *Handler) readMCPJSON(w http.ResponseWriter, r *http.Request, dst any) b
 }
 
 func (h *Handler) writeMCPError(w http.ResponseWriter, action string, err error) {
-	var validation service.ErrValidation
-	switch {
-	case errors.As(err, &validation):
-		writeValidationError(w, validation.Field, validation.Message)
-	case errors.Is(err, service.ErrMCPNotFound):
-		writeError(w, http.StatusNotFound, "not_found", service.ErrMCPNotFound.Error())
-	case errors.Is(err, service.ErrAgentNotFound):
-		writeError(w, http.StatusNotFound, "not_found", service.ErrAgentNotFound.Error())
-	case errors.Is(err, service.ErrMCPNameConflict):
-		writeError(w, http.StatusConflict, "mcp_name_conflict", service.ErrMCPNameConflict.Error())
-	default:
-		h.internalError(w, action, err)
-	}
+	h.writeServiceError(w, action, err,
+		serviceError{service.ErrMCPNotFound, http.StatusNotFound, "not_found", service.ErrMCPNotFound.Error()},
+		serviceError{service.ErrAgentNotFound, http.StatusNotFound, "not_found", service.ErrAgentNotFound.Error()},
+		serviceError{service.ErrMCPNameConflict, http.StatusConflict, "mcp_name_conflict", service.ErrMCPNameConflict.Error()},
+	)
 }
 
 func (h *Handler) listMCPServers(w http.ResponseWriter, r *http.Request) {
@@ -114,7 +96,7 @@ func (h *Handler) createMCPServer(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) updateMCPServer(w http.ResponseWriter, r *http.Request) {
-	id, ok := mcpID(w, r, "id")
+	id, ok := readResourceIDWith(w, r, "id", service.ErrMCPNotFound)
 	if !ok {
 		return
 	}
@@ -132,7 +114,7 @@ func (h *Handler) updateMCPServer(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) deleteMCPServer(w http.ResponseWriter, r *http.Request) {
-	id, ok := mcpID(w, r, "id")
+	id, ok := readResourceIDWith(w, r, "id", service.ErrMCPNotFound)
 	if !ok {
 		return
 	}
@@ -145,7 +127,7 @@ func (h *Handler) deleteMCPServer(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) listMCPAssignments(w http.ResponseWriter, r *http.Request) {
-	agent, ok := agentID(w, r)
+	agent, ok := readResourceIDWith(w, r, "id", service.ErrAgentNotFound)
 	if !ok {
 		return
 	}
@@ -159,11 +141,11 @@ func (h *Handler) listMCPAssignments(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) assignMCPServer(w http.ResponseWriter, r *http.Request) {
-	agent, ok := agentID(w, r)
+	agent, ok := readResourceIDWith(w, r, "id", service.ErrAgentNotFound)
 	if !ok {
 		return
 	}
-	id, ok := mcpID(w, r, "mcp_id")
+	id, ok := readResourceIDWith(w, r, "mcp_id", service.ErrMCPNotFound)
 	if !ok {
 		return
 	}
@@ -187,11 +169,11 @@ func (h *Handler) assignMCPServer(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) unassignMCPServer(w http.ResponseWriter, r *http.Request) {
-	agent, ok := agentID(w, r)
+	agent, ok := readResourceIDWith(w, r, "id", service.ErrAgentNotFound)
 	if !ok {
 		return
 	}
-	id, ok := mcpID(w, r, "mcp_id")
+	id, ok := readResourceIDWith(w, r, "mcp_id", service.ErrMCPNotFound)
 	if !ok {
 		return
 	}
@@ -204,7 +186,7 @@ func (h *Handler) unassignMCPServer(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) listPrivateMCPServers(w http.ResponseWriter, r *http.Request) {
-	agent, ok := agentID(w, r)
+	agent, ok := readResourceIDWith(w, r, "id", service.ErrAgentNotFound)
 	if !ok {
 		return
 	}
@@ -218,7 +200,7 @@ func (h *Handler) listPrivateMCPServers(w http.ResponseWriter, r *http.Request) 
 }
 
 func (h *Handler) createPrivateMCPServer(w http.ResponseWriter, r *http.Request) {
-	agent, ok := agentID(w, r)
+	agent, ok := readResourceIDWith(w, r, "id", service.ErrAgentNotFound)
 	if !ok {
 		return
 	}
@@ -236,11 +218,11 @@ func (h *Handler) createPrivateMCPServer(w http.ResponseWriter, r *http.Request)
 }
 
 func (h *Handler) updatePrivateMCPServer(w http.ResponseWriter, r *http.Request) {
-	agent, ok := agentID(w, r)
+	agent, ok := readResourceIDWith(w, r, "id", service.ErrAgentNotFound)
 	if !ok {
 		return
 	}
-	id, ok := mcpID(w, r, "pid")
+	id, ok := readResourceIDWith(w, r, "pid", service.ErrMCPNotFound)
 	if !ok {
 		return
 	}
@@ -258,11 +240,11 @@ func (h *Handler) updatePrivateMCPServer(w http.ResponseWriter, r *http.Request)
 }
 
 func (h *Handler) deletePrivateMCPServer(w http.ResponseWriter, r *http.Request) {
-	agent, ok := agentID(w, r)
+	agent, ok := readResourceIDWith(w, r, "id", service.ErrAgentNotFound)
 	if !ok {
 		return
 	}
-	id, ok := mcpID(w, r, "pid")
+	id, ok := readResourceIDWith(w, r, "pid", service.ErrMCPNotFound)
 	if !ok {
 		return
 	}
