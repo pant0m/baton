@@ -45,6 +45,7 @@ const (
 	EventIssuePositionsChanged   = "issue_positions:changed"
 	EventLabelChanged            = "label:changed"
 	EventWorkspaceChanged        = "workspace:changed"
+	EventIssueViewChanged        = "issue_view:changed"
 )
 
 type CommentDeletion struct {

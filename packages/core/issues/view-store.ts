@@ -16,9 +16,24 @@ export type IssueViewState = {
     workspace: IssueViewFilters;
     projects: Readonly<Record<string, IssueViewFilters | undefined>>;
   };
+  /** The saved view selected on each page. Only the ID is kept; the view itself is server data. */
+  activeViews: {
+    workspace?: string;
+    projects: Readonly<Record<string, string | undefined>>;
+  };
   setView(view: IssueView): void;
   toggleColumn(statusKey: string): void;
   setFilters(projectId: string | undefined, filters: IssueViewFilters): void;
+  /** Shows a saved view on one page. Filters remembered for other pages stay as they are. */
+  applyView(projectId: string | undefined, view: AppliedIssueView): void;
+  setActiveView(projectId: string | undefined, id: string | undefined): void;
+};
+
+export type AppliedIssueView = {
+  id: string;
+  layout: IssueView;
+  hiddenColumns: readonly string[];
+  filters: IssueViewFilters;
 };
 
 const savedFilter = z.object({
@@ -27,6 +42,15 @@ const savedFilter = z.object({
   assignee: z.union([z.literal("none"), z.templateLiteral([z.enum(["member", "agent", "squad"]), ":", z.string()])]).optional(),
 });
 const savedFilters = z.object({ workspace: savedFilter, projects: z.record(z.string(), savedFilter) });
+const savedActiveViews = z.object({ workspace: z.string().optional(), projects: z.record(z.string(), z.string()) });
+
+function withActiveView(active: IssueViewState["activeViews"], projectId: string | undefined, id: string | undefined) {
+  if (projectId === undefined) return { ...(id !== undefined && { workspace: id }), projects: active.projects };
+  const projects = { ...active.projects };
+  if (id === undefined) delete projects[projectId];
+  else projects[projectId] = id;
+  return { ...active, projects };
+}
 
 export function createIssueViewStore(storage: StorageAdapter, workspaceId: string, memberId: string) {
   const oldKey = `baton.issue-view.${workspaceId}`;
@@ -46,6 +70,7 @@ export function createIssueViewStore(storage: StorageAdapter, workspaceId: strin
     view: "board",
     hiddenColumns: ["cancelled"],
     filters: { workspace: {}, projects: {} },
+    activeViews: { projects: {} },
     setView: view => set({ view }),
     toggleColumn: statusKey => set(({ hiddenColumns }) => ({
       hiddenColumns: hiddenColumns.includes(statusKey)
@@ -55,17 +80,28 @@ export function createIssueViewStore(storage: StorageAdapter, workspaceId: strin
       filters: projectId === undefined ? { ...filters, workspace: next } :
         { ...filters, projects: { ...filters.projects, [projectId]: next } },
     })),
+    applyView: (projectId, { id, layout, hiddenColumns, filters: next }) => set(({ filters, activeViews }) => ({
+      view: layout,
+      hiddenColumns: [...new Set(hiddenColumns)],
+      filters: projectId === undefined ? { ...filters, workspace: next } :
+        { ...filters, projects: { ...filters.projects, [projectId]: next } },
+      activeViews: withActiveView(activeViews, projectId, id),
+    })),
+    setActiveView: (projectId, id) => set(({ activeViews }) => ({ activeViews: withActiveView(activeViews, projectId, id) })),
   }), {
     name: key,
     storage: createJSONStorage(() => storage),
-    partialize: ({ view, hiddenColumns, filters }) => ({ view, hiddenColumns, filters }),
+    partialize: ({ view, hiddenColumns, filters, activeViews }) => ({ view, hiddenColumns, filters, activeViews }),
     merge: (stored, current) => {
       if (!stored || typeof stored !== "object") return current;
-      const { view, hiddenColumns, filters } = stored as Partial<Record<"view" | "hiddenColumns" | "filters", unknown>>;
+      const { view, hiddenColumns, filters, activeViews } =
+        stored as Partial<Record<"view" | "hiddenColumns" | "filters" | "activeViews", unknown>>;
       const parsed = savedFilters.safeParse(filters);
+      const active = savedActiveViews.safeParse(activeViews);
       return {
         ...current,
         filters: parsed.success ? parsed.data : current.filters,
+        activeViews: active.success ? active.data : current.activeViews,
         view: view === "list" ? "list" : "board",
         hiddenColumns: Array.isArray(hiddenColumns) && hiddenColumns.every(key => typeof key === "string")
           ? [...new Set(hiddenColumns)] : current.hiddenColumns,

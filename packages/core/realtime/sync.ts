@@ -192,6 +192,8 @@ export function applyRealtimeEvents(client: QueryClient, wsId: string, events: r
         include(workKeys.projects(wsId));
         allLists = true;
         include(workKeys.pins(wsId));
+        // Views saved on the deleted project's page are removed with it.
+        include(workPrefixes.issueViews(wsId), false);
         break;
       }
       case "project_resource:changed": {
@@ -374,6 +376,9 @@ export function applyRealtimeEvents(client: QueryClient, wsId: string, events: r
       }
       case "pin:changed":
         include(workKeys.pins(wsId));
+        break;
+      case "issue_view:changed":
+        include(workPrefixes.issueViews(wsId), false);
         break;
     }
   }

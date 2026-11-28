@@ -151,7 +151,7 @@ func realtimePayload(event service.Event) (any, error) {
 		return toCommentResponse(event.Value.(service.Comment)), nil
 	case service.EventProjectCreated, service.EventProjectUpdated:
 		return toProjectResponse(event.Value.(service.Project)), nil
-	case service.EventIssueDeleted, service.EventProjectDeleted, service.EventRuntimeChanged, service.EventAgentChanged, service.EventSkillChanged, service.EventMCPChanged, service.EventSquadChanged, service.EventChatDeleted, service.EventLabelChanged, service.EventWorkspaceChanged:
+	case service.EventIssueDeleted, service.EventProjectDeleted, service.EventRuntimeChanged, service.EventAgentChanged, service.EventSkillChanged, service.EventMCPChanged, service.EventSquadChanged, service.EventChatDeleted, service.EventLabelChanged, service.EventWorkspaceChanged, service.EventIssueViewChanged:
 		return map[string]uuid.UUID{"id": event.Value.(uuid.UUID)}, nil
 	case service.EventChatChanged:
 		return map[string]uuid.UUID{"id": event.Value.(db.Chat).ID}, nil

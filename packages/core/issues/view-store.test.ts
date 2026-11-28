@@ -25,3 +25,52 @@ test("restores board filters only within the same workspace, member and project"
     view: "board", hiddenColumns: ["cancelled"], filters: { workspace: {}, projects: {} },
   });
 });
+
+test("applying a saved view replaces only that page and remembers which view is open", () => {
+  const storage = createMemoryStorage();
+  const store = createIssueViewStore(storage, "one", "owner");
+  const other = createIssueViewStore(storage, "one", "other");
+  store.getState().setFilters(undefined, { q: "mine" });
+  store.getState().setFilters("atlas", { priority: "low" });
+  store.getState().setFilters("boreal", { q: "release" });
+  other.getState().setFilters("atlas", { q: "theirs" });
+
+  store.getState().applyView("atlas", {
+    id: "view-1", layout: "list", hiddenColumns: ["done", "done"], filters: { assignee: "none", statusKey: ["todo"] },
+  });
+  expect(store.getState()).toMatchObject({
+    view: "list", hiddenColumns: ["done"],
+    filters: { workspace: { q: "mine" }, projects: { atlas: { assignee: "none", statusKey: ["todo"] }, boreal: { q: "release" } } },
+    activeViews: { projects: { atlas: "view-1" } },
+  });
+  expect(store.getState().activeViews.workspace).toBeUndefined();
+  expect(other.getState().filters.projects).toEqual({ atlas: { q: "theirs" } });
+  expect(other.getState().activeViews).toEqual({ projects: {} });
+
+  store.getState().applyView(undefined, { id: "view-2", layout: "board", hiddenColumns: [], filters: {} });
+  // Editing the filters keeps the view selected, so the page can offer to update it.
+  store.getState().setFilters(undefined, { q: "changed" });
+  expect(store.getState().activeViews).toEqual({ workspace: "view-2", projects: { atlas: "view-1" } });
+  expect(store.getState().filters.projects["atlas"]).toEqual({ assignee: "none", statusKey: ["todo"] });
+
+  const restored = createIssueViewStore(storage, "one", "owner").getState();
+  expect(restored.activeViews).toEqual({ workspace: "view-2", projects: { atlas: "view-1" } });
+  expect(restored.filters.workspace).toEqual({ q: "changed" });
+  expect(createIssueViewStore(storage, "one", "other").getState().activeViews).toEqual({ projects: {} });
+
+  store.getState().setActiveView("atlas", undefined);
+  store.getState().setActiveView(undefined, "view-3");
+  expect(store.getState().activeViews).toEqual({ workspace: "view-3", projects: {} });
+  expect(store.getState().filters.projects["atlas"]).toEqual({ assignee: "none", statusKey: ["todo"] });
+});
+
+test("stored preferences without a selected view, or with a malformed one, start with none", () => {
+  const storage = createMemoryStorage();
+  const key = "baton.issue-view.one.owner";
+  storage.setItem(key, JSON.stringify({ state: { view: "list", hiddenColumns: [], filters: { workspace: { q: "kept" }, projects: {} } }, version: 0 }));
+  expect(createIssueViewStore(storage, "one", "owner").getState()).toMatchObject({
+    view: "list", filters: { workspace: { q: "kept" } }, activeViews: { projects: {} },
+  });
+  storage.setItem(key, JSON.stringify({ state: { view: "list", hiddenColumns: [], filters: { workspace: {}, projects: {} }, activeViews: { workspace: 7 } }, version: 0 }));
+  expect(createIssueViewStore(storage, "one", "owner").getState().activeViews).toEqual({ projects: {} });
+});

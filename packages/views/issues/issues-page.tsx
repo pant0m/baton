@@ -23,6 +23,7 @@ import { HandoffConfirm } from "./handoff-confirm";
 import type { MoveTarget } from "./issue-card";
 import { memberName } from "./issue-display";
 import { IssueFilters } from "./issue-filters";
+import { useIssueViewMenu } from "./issue-view-menu";
 import { IssueList } from "./issue-list";
 import { useIssueView } from "./issue-view-provider";
 
@@ -90,6 +91,7 @@ function IssueSurface({ projectId }: { projectId?: string }) {
   const { id: wsId } = useWorkspace();
   const client = useQueryClient();
   const { view, hiddenColumns, filters: scopedFilters, setView, setFilters, toggleColumn } = useIssueView(wsId);
+  const savedViews = useIssueViewMenu(projectId, toolbarTrigger);
   const filters = projectId === undefined ? scopedFilters.workspace :
     (Object.hasOwn(scopedFilters.projects, projectId) ? scopedFilters.projects[projectId] : undefined) ?? {};
   const { statusKey: selected = [], ...columnFilters } = filters;
@@ -283,6 +285,7 @@ function IssueSurface({ projectId }: { projectId?: string }) {
           {t("issues")}
         </Heading>
         <div className="flex flex-wrap items-center gap-2">
+          {savedViews.menu}
           {keys.length > 0 && <div data-column-menu>
             <Menu label={t("issueColumns")} triggerClassName={toolbarTrigger} panelClassName="end-0 w-48"
               items={keys.map(key => ({
@@ -302,6 +305,7 @@ function IssueSurface({ projectId }: { projectId?: string }) {
       </div>
     </header>
     <LoadFeedback queries={referenceQueries} />
+    {savedViews.feedback}
     <div aria-live="polite">
       <span className="sr-only" key={announcement.sequence}>{announcement.text}</span>
       {refusal && <Callout tone="warning"><div className="flex flex-wrap items-center justify-between gap-2">

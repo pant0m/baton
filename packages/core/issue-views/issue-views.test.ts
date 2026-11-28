@@ -1,0 +1,215 @@
+import { MutationObserver, QueryClient, type QueryKey } from "@tanstack/react-query";
+import { beforeEach, expect, test, vi } from "vitest";
+import { ApiError, createApiClient } from "../api/index";
+import { applyRealtimeEvents } from "../realtime/sync";
+import { workKeys } from "../workspace/work-keys";
+import {
+  useCreateSavedIssueViewMutation, useDeleteSavedIssueViewMutation, useUpdateSavedIssueViewMutation,
+} from "./mutations";
+import { savedIssueViewQueryOptions, savedIssueViewsQueryOptions } from "./queries";
+import {
+  SavedIssueViewListSchema, SavedIssueViewSchema, issueViewSnapshot, sameIssueViewSnapshot, type IssueViewSnapshot,
+} from "./schema";
+
+let queryClient: QueryClient;
+
+// Use the real observer to execute mutation callbacks without a DOM renderer.
+vi.mock("@tanstack/react-query", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@tanstack/react-query")>(),
+  useQueryClient: () => queryClient,
+  useMutation: (options: ConstructorParameters<typeof MutationObserver>[1]) => {
+    const observer = new MutationObserver(queryClient, options);
+    return { mutateAsync: observer.mutate };
+  },
+}));
+
+const ws = "ws-1";
+const time = "2026-11-28T01:00:00Z";
+const wire = {
+  id: "view-1", name: "Triage", project_id: null, layout: "list",
+  filters: {
+    q: "login", project_id: "atlas", assignee: "member:alice", priority: "high", label_id: "bug",
+    status_keys: ["todo"], hidden_columns: ["cancelled"],
+  },
+  unavailable_filters: ["label_id", "status_keys"], shared: true, owner: { id: "alice", name: "Alice" }, mine: true,
+  created_at: time, updated_at: time,
+};
+const view = {
+  id: "view-1", name: "Triage", projectId: null, layout: "list",
+  filters: { q: "login", projectId: "atlas", assignee: "member:alice", priority: "high", labelId: "bug", statusKey: ["todo"] },
+  hiddenColumns: ["cancelled"], unavailableFilters: ["labelId", "statusKey"], shared: true,
+  owner: { id: "alice", name: "Alice" }, mine: true, createdAt: time, updatedAt: time,
+};
+
+beforeEach(() => {
+  queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+});
+
+function client(response: () => Response) {
+  const fetch = vi.fn<typeof globalThis.fetch>().mockImplementation(async () => response());
+  return { fetch, api: createApiClient({ baseUrl: "https://baton.test", fetch, getWorkspaceId: () => ws }) };
+}
+
+function sent(fetch: ReturnType<typeof client>["fetch"]) {
+  const [url, init] = fetch.mock.calls[0] ?? [];
+  return {
+    url: String(url), method: init?.method,
+    body: typeof init?.body === "string" ? JSON.parse(init.body) as unknown : undefined,
+  };
+}
+
+test("saved view schema maps the wire shape onto the toolbar filters", () => {
+  expect(SavedIssueViewSchema.parse(wire)).toEqual(view);
+  expect(SavedIssueViewListSchema.parse({ views: [wire] })).toEqual({ views: [view] });
+});
+
+test("saved view schema tolerates missing optional fields and values this client cannot express", () => {
+  const parsed = SavedIssueViewSchema.parse({
+    id: "view-2", name: "Sparse", layout: "table", shared: false, owner: { id: "bob", name: "Bob" }, mine: false,
+    filters: { assignee: "team:1", priority: "critical", sort: "updated" }, unavailable_filters: ["project_id", "assignee", "later"],
+    created_at: time, updated_at: time,
+  });
+  expect(parsed).toMatchObject({
+    projectId: null, layout: "board", filters: { statusKey: [] }, hiddenColumns: [], unavailableFilters: ["projectId", "assignee"],
+  });
+  expect(parsed.filters).toEqual({ statusKey: [] });
+  expect(() => SavedIssueViewSchema.parse({ ...wire, filters: undefined })).toThrow();
+});
+
+test("saved view requests send workspace-scoped methods, paths and bodies", async () => {
+  const snapshot: IssueViewSnapshot = {
+    layout: "list", hiddenColumns: ["cancelled"],
+    filters: { q: " login ", projectId: "atlas", assignee: "member:alice", priority: "high", labelId: "bug", statusKey: ["todo"] },
+  };
+  const filters = {
+    q: "login", project_id: "atlas", assignee: "member:alice", priority: "high", label_id: "bug",
+    status_keys: ["todo"], hidden_columns: ["cancelled"],
+  };
+  const list = client(() => Response.json({ views: [wire] }));
+  await expect(list.api.listIssueViews()).resolves.toEqual({ views: [view] });
+  expect(sent(list.fetch)).toEqual({ url: "https://baton.test/api/issue-views", method: "GET", body: undefined });
+  const scoped = client(() => Response.json({ views: [] }));
+  await scoped.api.listIssueViews("a/b");
+  expect(sent(scoped.fetch).url).toBe("https://baton.test/api/issue-views?project_id=a%2Fb");
+  const get = client(() => Response.json(wire));
+  await expect(get.api.getIssueView("a/b")).resolves.toEqual(view);
+  expect(sent(get.fetch)).toMatchObject({ url: "https://baton.test/api/issue-views/a%2Fb", method: "GET" });
+
+  const create = client(() => Response.json(wire, { status: 201 }));
+  await expect(create.api.createIssueView({ name: "Triage", shared: true, snapshot })).resolves.toEqual(view);
+  expect(sent(create.fetch)).toEqual({
+    url: "https://baton.test/api/issue-views", method: "POST", body: { name: "Triage", shared: true, layout: "list", filters },
+  });
+  // The project page already fixes the project, so its views never carry a project filter.
+  const project = client(() => Response.json(wire, { status: 201 }));
+  await project.api.createIssueView({ name: "Sprint", projectId: "atlas", snapshot: { ...snapshot, filters: { q: "" } } });
+  expect(sent(project.fetch).body).toEqual({
+    name: "Sprint", project_id: "atlas", layout: "list", filters: { status_keys: [], hidden_columns: ["cancelled"] },
+  });
+
+  const rename = client(() => Response.json(wire));
+  await rename.api.updateIssueView("view-1", { name: "Renamed" });
+  expect(sent(rename.fetch)).toEqual({ url: "https://baton.test/api/issue-views/view-1", method: "PATCH", body: { name: "Renamed" } });
+  const share = client(() => Response.json(wire));
+  await share.api.updateIssueView("view-1", { shared: false });
+  expect(sent(share.fetch).body).toEqual({ shared: false });
+  const update = client(() => Response.json(wire));
+  await update.api.updateIssueView("view-1", { snapshot });
+  expect(sent(update.fetch).body).toEqual({ layout: "list", filters });
+  const remove = client(() => new Response(null, { status: 204 }));
+  await expect(remove.api.deleteIssueView("view-1")).resolves.toBeUndefined();
+  expect(sent(remove.fetch)).toMatchObject({ url: "https://baton.test/api/issue-views/view-1", method: "DELETE" });
+});
+
+test("a duplicate view name surfaces the server code and field", async () => {
+  const { api } = client(() => Response.json({ error: { code: "issue_view_name_taken", message: "taken", field: "name" } }, { status: 409 }));
+  const error = await api.createIssueView({ name: "Triage", snapshot: { layout: "board", hiddenColumns: [], filters: {} } })
+    .catch((cause: unknown) => cause);
+  expect(error).toBeInstanceOf(ApiError);
+  expect(error).toMatchObject({ status: 409, code: "issue_view_name_taken", field: "name" });
+});
+
+test("a snapshot reads one page's filters and drops the project filter on a project page", () => {
+  const state = {
+    view: "list" as const, hiddenColumns: ["cancelled"],
+    filters: { workspace: { projectId: "atlas", q: "a" }, projects: { atlas: { projectId: "boreal", priority: "high" as const } } },
+  };
+  expect(issueViewSnapshot(state, undefined)).toEqual({ layout: "list", hiddenColumns: ["cancelled"], filters: { projectId: "atlas", q: "a" } });
+  expect(issueViewSnapshot(state, "atlas")).toEqual({ layout: "list", hiddenColumns: ["cancelled"], filters: { priority: "high" } });
+  expect(issueViewSnapshot(state, "boreal")).toEqual({ layout: "list", hiddenColumns: ["cancelled"], filters: {} });
+});
+
+test("snapshots compare by meaning, not by order or empty values", () => {
+  const base: IssueViewSnapshot = { layout: "board", hiddenColumns: ["done", "cancelled"], filters: { q: "login", statusKey: ["todo", "review"] } };
+  expect(sameIssueViewSnapshot(base, {
+    layout: "board", hiddenColumns: ["cancelled", "done"],
+    filters: { q: " login ", statusKey: ["review", "todo"], projectId: undefined, labelId: undefined },
+  })).toBe(true);
+  expect(sameIssueViewSnapshot({ ...base, filters: {} }, { ...base, filters: { q: "  ", statusKey: [] } })).toBe(true);
+  for (const changed of [
+    { ...base, layout: "list" as const },
+    { ...base, hiddenColumns: ["done"] },
+    { ...base, filters: { ...base.filters, q: "logout" } },
+    { ...base, filters: { ...base.filters, statusKey: ["todo"] } },
+    { ...base, filters: { ...base.filters, priority: "high" as const } },
+    { ...base, filters: { ...base.filters, assignee: "none" as const } },
+    { ...base, filters: { ...base.filters, labelId: "bug" } },
+    { ...base, filters: { ...base.filters, projectId: "none" } },
+  ]) {
+    expect(sameIssueViewSnapshot(base, changed)).toBe(false);
+  }
+});
+
+test("view queries use page-scoped keys", () => {
+  const { api } = client(() => Response.json({ views: [] }));
+  expect(savedIssueViewsQueryOptions(api, ws).queryKey).toEqual(workKeys.issueViews(ws));
+  expect(savedIssueViewsQueryOptions(api, ws, "atlas").queryKey).toEqual(workKeys.issueViews(ws, "atlas"));
+  expect(workKeys.issueViews(ws)).not.toEqual(workKeys.issueViews(ws, "atlas"));
+  expect(savedIssueViewQueryOptions(api, ws, "view-1").queryKey).toEqual(workKeys.issueView(ws, "view-1"));
+});
+
+function seed() {
+  const keys: QueryKey[] = [
+    workKeys.issueViews(ws),
+    workKeys.issueViews(ws, "atlas"),
+    workKeys.issueView(ws, "view-1"),
+    workKeys.issues(ws, { statusKey: "todo", sort: "position" }),
+    workKeys.labels(ws),
+    workKeys.issueViews("ws-2"),
+  ];
+  for (const key of keys) queryClient.setQueryData(key, "initial");
+  return keys;
+}
+const invalidated = (keys: QueryKey[]) => keys.filter(key => queryClient.getQueryState(key)?.isInvalidated);
+
+test("view writes refresh the view lists of every page and nothing else", async () => {
+  const snapshot: IssueViewSnapshot = { layout: "board", hiddenColumns: [], filters: {} };
+  let keys = seed();
+  const create = client(() => Response.json(wire, { status: 201 }));
+  await useCreateSavedIssueViewMutation(create.api, ws).mutateAsync({ name: "Triage", snapshot });
+  expect(invalidated(keys)).toEqual(keys.slice(0, 3));
+  queryClient.clear();
+  keys = seed();
+  const update = client(() => Response.json(wire));
+  await useUpdateSavedIssueViewMutation(update.api, ws).mutateAsync({ id: "view-1", input: { shared: true } });
+  expect(invalidated(keys)).toEqual(keys.slice(0, 3));
+  queryClient.clear();
+  keys = seed();
+  const remove = client(() => new Response(null, { status: 204 }));
+  await useDeleteSavedIssueViewMutation(remove.api, ws).mutateAsync("view-1");
+  expect(invalidated(keys)).toEqual(keys.slice(0, 3));
+});
+
+test("issue_view:changed and project:deleted refresh saved views in the matching workspace", () => {
+  const event = (type: string, workspace_id = ws) => ({ type, workspace_id, actor: null, payload: { id: "view-1" } });
+  let keys = seed();
+  applyRealtimeEvents(queryClient, ws, [event("issue_view:changed", "ws-2")]);
+  expect(invalidated(keys)).toEqual([]);
+  applyRealtimeEvents(queryClient, ws, [event("issue_view:changed")]);
+  expect(invalidated(keys)).toEqual(keys.slice(0, 3));
+  queryClient.clear();
+  keys = seed();
+  // Deleting a project removes the views saved on its page.
+  applyRealtimeEvents(queryClient, ws, [event("project:deleted")]);
+  expect(invalidated(keys).slice(0, 3)).toEqual(keys.slice(0, 3));
+});

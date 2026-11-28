@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { beforeAll, vi } from "vitest";
 import { AuthGuard } from "../layout/auth-guard";
 import { WorkspaceGuard } from "../layout/workspace-guard";
+import type { NavigationAdapter } from "../platform/navigation";
 import { me, setup, workspace } from "../test-support";
 import { IssueViewProvider } from "./issue-view-provider";
 
@@ -74,6 +75,7 @@ export function mountIssues(children: ReactNode, options: {
   storage?: StorageAdapter;
   handoff?: string;
   defaultKeys?: string[];
+  navigation?: Partial<NavigationAdapter>;
   respond?: (url: URL, method: string, body: unknown) => Response | Promise<Response> | undefined;
 } = {}) {
   const rows = options.issues ?? [];
@@ -97,6 +99,7 @@ export function mountIssues(children: ReactNode, options: {
     if (path === "/api/agents") return Response.json({ agents: [] });
     if (path === "/api/squads") return Response.json({ squads: [] });
     if (path === "/api/labels") return Response.json({ labels });
+    if (path === "/api/issue-views") return Response.json({ views: [] });
     if (path === "/api/projects") return Response.json({ projects: [project] });
     if (path === "/api/projects/atlas") return Response.json(project);
     if (path === "/api/members") return Response.json({
@@ -122,6 +125,6 @@ export function mountIssues(children: ReactNode, options: {
   return { writes, reads, ...setup(
     <IssueViewProvider storage={options.storage ?? createMemoryStorage()}>
       <AuthGuard><WorkspaceGuard slug={workspace.slug}>{children}</WorkspaceGuard></AuthGuard>
-    </IssueViewProvider>, { api, cachedMe: me },
+    </IssueViewProvider>, { api, cachedMe: me, navigation: options.navigation },
   ) };
 }

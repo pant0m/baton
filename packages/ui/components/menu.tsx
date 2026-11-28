@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { Button } from "./button";
 
 type MenuItem = {
@@ -6,6 +6,10 @@ type MenuItem = {
   label: string;
   disabled?: boolean;
   checked?: boolean;
+  /** Marks one choice among several. Unlike `checked`, choosing it closes the menu. */
+  selected?: boolean;
+  /** Consecutive items with the same group are shown under one heading. */
+  group?: string;
   onSelect: (trigger: HTMLButtonElement) => void;
 };
 
@@ -75,8 +79,12 @@ export function Menu({ label, icon, items, triggerClassName, panelClassName, cla
     </Button>
     {open && <div ref={panel} id={id} role="menu" aria-label={label} onKeyDown={navigate}
       className={`absolute z-20 mt-1 grid max-h-64 gap-px overflow-auto rounded-panel border border-divider bg-surface p-1 shadow-(--shadow-popover) ${panelClassName ?? "w-48"}`}>
-      {items.map(item => <button key={item.id} type="button" tabIndex={-1}
-        role={item.checked === undefined ? "menuitem" : "menuitemcheckbox"} aria-checked={item.checked}
+      {items.map((item, index) => <Fragment key={item.id}>
+        {item.group !== undefined && item.group !== items[index - 1]?.group &&
+          <div role="presentation" className="px-2.5 pt-1.5 pb-0.5 text-caption font-medium text-muted">{item.group}</div>}
+        <button type="button" tabIndex={-1}
+        role={item.checked !== undefined ? "menuitemcheckbox" : item.selected !== undefined ? "menuitemradio" : "menuitem"}
+        aria-checked={item.checked ?? item.selected}
         disabled={item.disabled} className="flex w-full cursor-pointer items-center gap-1.5 rounded-control px-2.5 py-1.5 text-left text-[13px] leading-5 whitespace-normal text-ink transition-colors hover:bg-surface-subtle focus-visible:bg-surface-subtle focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-action disabled:cursor-not-allowed disabled:opacity-50" onClick={() => {
           const button = trigger.current;
           if (item.checked === undefined) {
@@ -85,9 +93,10 @@ export function Menu({ label, icon, items, triggerClassName, panelClassName, cla
           }
           if (button) item.onSelect(button);
         }}>
-        {item.checked !== undefined && <span aria-hidden="true" className="inline-block w-4 shrink-0">{item.checked ? "✓" : ""}</span>}
+        {(item.checked ?? item.selected) !== undefined &&
+          <span aria-hidden="true" className="inline-block w-4 shrink-0">{(item.checked ?? item.selected) ? "✓" : ""}</span>}
         {item.label}
-      </button>)}
+      </button></Fragment>)}
     </div>}
   </div>;
 }

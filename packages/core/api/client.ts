@@ -61,6 +61,10 @@ import {
   LabelSchema, LabelListSchema, labelBody, type CreateLabelInput, type Label, type LabelList, type UpdateLabelInput,
 } from "../labels/schema";
 import {
+  SavedIssueViewSchema, SavedIssueViewListSchema, savedIssueViewBody, type CreateSavedIssueViewInput, type SavedIssueView,
+  type SavedIssueViewList, type UpdateSavedIssueViewInput,
+} from "../issue-views/schema";
+import {
   WorkflowSchema, WorkflowListSchema, workflowBody, type Workflow, type CreateWorkflowInput, type UpdateWorkflowInput,
 } from "../workflows/schema";
 import {
@@ -247,6 +251,12 @@ export interface ApiClient {
   createPin(input: CreatePinInput): Promise<Pin>;
   deletePin(itemType: PinItemType, itemId: string): Promise<void>;
   reorderPins(ids: readonly string[]): Promise<PinList>;
+  /** Lists the saved views of the issues page, or of one project page when `projectId` is given. */
+  listIssueViews(projectId?: string): Promise<SavedIssueViewList>;
+  getIssueView(id: string): Promise<SavedIssueView>;
+  createIssueView(input: CreateSavedIssueViewInput): Promise<SavedIssueView>;
+  updateIssueView(id: string, input: UpdateSavedIssueViewInput): Promise<SavedIssueView>;
+  deleteIssueView(id: string): Promise<void>;
 }
 
 const errorWithDetailsSchema = ErrorResponseSchema.extend({
@@ -305,6 +315,7 @@ type RequestInput = RunReadOptions & { method?: string } & (
 
 const statusPath = (key: string) => `/api/statuses/${encodeURIComponent(key)}`;
 const labelPath = (id: string) => `/api/labels/${encodeURIComponent(id)}`;
+const issueViewPath = (id: string) => `/api/issue-views/${encodeURIComponent(id)}`;
 const workflowPath = (id: string) => `/api/workflows/${encodeURIComponent(id)}`;
 const projectPath = (id: string) => `/api/projects/${encodeURIComponent(id)}`;
 const resourcesPath = (id: string) => `${projectPath(id)}/resources`;
@@ -923,6 +934,22 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
     },
     reorderPins(ids) {
       return request(`${pinsPath}/order`, { method: "PUT", body: { ids } }, (data) => PinListSchema.parse(data));
+    },
+    listIssueViews(projectId) {
+      return request(() => projectId === undefined ? "/api/issue-views" : `/api/issue-views?project_id=${encodeURIComponent(projectId)}`,
+        {}, (data) => SavedIssueViewListSchema.parse(data));
+    },
+    getIssueView(id) {
+      return request(() => issueViewPath(id), {}, (data) => SavedIssueViewSchema.parse(data));
+    },
+    createIssueView(input) {
+      return request("/api/issue-views", { method: "POST", body: savedIssueViewBody(input) }, (data) => SavedIssueViewSchema.parse(data));
+    },
+    updateIssueView(id, input) {
+      return request(() => issueViewPath(id), { method: "PATCH", body: savedIssueViewBody(input) }, (data) => SavedIssueViewSchema.parse(data));
+    },
+    deleteIssueView(id) {
+      return request(() => issueViewPath(id), { method: "DELETE" });
     },
   };
 }

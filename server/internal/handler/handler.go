@@ -74,6 +74,7 @@ type Handler struct {
 	mcp         *service.MCPService
 	usage       *service.UsageService
 	labels      *service.LabelService
+	issueViews  *service.IssueViewService
 }
 
 func New(deps Deps) *Handler {
@@ -130,7 +131,8 @@ func New(deps Deps) *Handler {
 		Runs:        deps.OnIssueDeleted,
 		Pins:        pins.OnIssueDeleted,
 	}
-	projectHooks := append(slices.Clone(deps.OnProjectDeleted), pins.OnProjectDeleted)
+	issueViews := service.NewIssueViewService(deps.Pool, deps.Queries, deps.Now)
+	projectHooks := append(slices.Clone(deps.OnProjectDeleted), pins.OnProjectDeleted, issueViews.OnProjectDeleted)
 	h := &Handler{
 		DaemonHub:   deps.DaemonHub,
 		attachments: attachments,
@@ -153,6 +155,7 @@ func New(deps Deps) *Handler {
 		chats:       service.NewChatService(deps.Pool, deps.Queries, deps.Now, runs),
 		usage:       service.NewUsageService(deps.Pool, deps.Queries, deps.Now),
 		labels:      service.NewLabelService(deps.Pool, deps.Queries, deps.Now),
+		issueViews:  issueViews,
 	}
 	if deps.Realtime == nil {
 		h.deps.Realtime = realtime.NewHub()
@@ -196,6 +199,7 @@ func New(deps Deps) *Handler {
 	h.chats.SetPublisher(publisher)
 	h.attachments.SetPublisher(publisher)
 	h.pins.SetPublisher(publisher)
+	h.issueViews.SetPublisher(publisher)
 	h.labels.SetPublisher(publisher)
 	h.workspaces.SetPublisher(publisher)
 	return h
@@ -287,6 +291,11 @@ func (h *Handler) Routes() http.Handler {
 			scoped.Post("/api/pins", h.createPin)
 			scoped.Delete("/api/pins/{item_type}/{item_id}", h.deletePin)
 			scoped.Put("/api/pins/order", h.reorderPins)
+			scoped.Get("/api/issue-views", h.listIssueViews)
+			scoped.Post("/api/issue-views", h.createIssueView)
+			scoped.Get("/api/issue-views/{id}", h.getIssueView)
+			scoped.Patch("/api/issue-views/{id}", h.updateIssueView)
+			scoped.Delete("/api/issue-views/{id}", h.deleteIssueView)
 			scoped.Post("/api/attachments", h.uploadAttachment)
 			scoped.Delete("/api/attachments/{id}", h.deleteAttachment)
 			scoped.Post("/api/projects", h.createProject)
