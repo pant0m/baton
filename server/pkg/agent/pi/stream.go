@@ -2,16 +2,13 @@ package pi
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
-	"errors"
 	"strings"
-	"time"
 
 	"baton/server/pkg/agent"
+	"baton/server/pkg/agent/internal/cliproc"
+	"baton/server/pkg/protocol"
 )
-
-const maxLineBytes = 4 << 20
 
 type record struct {
 	Type      string         `json:"type"`
@@ -49,17 +46,31 @@ func (m *assistant) text() string {
 }
 
 type messageUpdate struct {
-	Type         string `json:"type"`
-	Delta        string `json:"delta,omitempty"`
-	ContentIndex int    `json:"contentIndex"`
+	Type  string `json:"type"`
+	Delta string `json:"delta,omitempty"`
 }
 
+type toolRecord struct {
+	ToolCallID string          `json:"toolCallId"`
+	ToolName   string          `json:"toolName"`
+	Args       json.RawMessage `json:"args"`
+	Result     json.RawMessage `json:"result"`
+	IsError    bool            `json:"isError"`
+}
+
+// rpcState is what runInit learned; it is written before initDone closes
+// and read by Verdict, which runs after OnStdoutEOF waited for initDone.
+type rpcState struct {
+	commandErr string
+	handled    bool
+	initEOF    bool
+}
+
+// stream parses Pi's JSON event stream. In RPC mode the same stream also
+// carries command responses and extension UI requests.
 type stream struct {
-	ctx      context.Context
-	session  *session
-	redactor *agent.Redactor
-	line     []byte
-	discard  bool
+	e   *cliproc.Emitter
+	rpc *rpcState
 
 	onResponse     func(rpcResponse)
 	onExtensionUI  func(extensionUIRequest)
@@ -68,51 +79,18 @@ type stream struct {
 	deltas      *agent.StreamRedactor
 	responses   int
 	turnPending bool
-	id          string
 	final       *assistant
 	settled     bool
 	aborted     bool
 	model       modelKey
 	usage       *usageCounter
 	totals      map[modelKey]usageCounter
-	seq         int64
 }
 
-// Write accepts arbitrary pipe chunks and only frames on LF. Discard an
-// oversized record through its next LF, then resume parsing subsequent records.
-func (s *stream) Write(p []byte) (int, error) {
-	length := len(p)
-	for len(p) != 0 {
-		line, rest, complete := bytes.Cut(p, []byte{'\n'})
-		if !s.discard {
-			if len(s.line)+len(line) > maxLineBytes {
-				s.discard = true
-				s.line = s.line[:0]
-			} else {
-				s.line = append(s.line, line...)
-			}
-		}
-		if !complete {
-			break
-		}
-		if !s.discard {
-			s.readRecord(bytes.TrimSuffix(s.line, []byte{'\r'}))
-		}
-		s.line, s.discard = s.line[:0], false
-		p = rest
-	}
-	return length, nil
-}
+var _ cliproc.Parser = (*stream)(nil)
 
-func (s *stream) recordSessionID(rawID string) {
-	id := s.redactor.RedactString(rawID)
-	if id != "" && id != s.id {
-		s.id = id
-		send(s.ctx, s.session.ids, id)
-	}
-}
-
-func (s *stream) readRecord(line []byte) {
+func (s *stream) Line(e *cliproc.Emitter, line []byte) {
+	s.e = e
 	var envelope struct {
 		Type string `json:"type"`
 	}
@@ -136,6 +114,9 @@ func (s *stream) readRecord(line []byte) {
 			}
 		}
 		return
+	case "tool_execution_start", "tool_execution_update", "tool_execution_end":
+		s.tool(envelope.Type, line)
+		return
 	}
 
 	var r record
@@ -144,7 +125,7 @@ func (s *stream) readRecord(line []byte) {
 	}
 	switch r.Type {
 	case "session":
-		s.recordSessionID(r.ID)
+		e.SessionID(r.ID)
 	case "agent_start":
 		s.resetResponse()
 		s.responses, s.turnPending = 0, false
@@ -177,10 +158,8 @@ func (s *stream) readRecord(line []byte) {
 			}
 			s.observe(m.Usage, true)
 			s.model = modelKey{}
-			s.emitRecord("message", line)
+			s.turnEnd(line)
 		}
-	case "tool_execution_start", "tool_execution_update", "tool_execution_end":
-		s.emitRecord("tool_"+strings.TrimPrefix(r.Type, "tool_execution_"), line)
 	case "agent_end":
 		if r.WillRetry {
 			s.resetResponse()
@@ -199,14 +178,14 @@ func (s *stream) readRecord(line []byte) {
 				s.final = last
 			}
 		}
-		s.finish()
-		s.emit("status", map[string]any{"type": r.Type, "willRetry": r.WillRetry})
+		s.Finish(e)
+		e.Event(protocol.EventKindStatus, protocol.StatusPayload{Phase: protocol.StatusTurnEnd, WillRetry: r.WillRetry})
 	case "agent_settled":
 		s.settled, s.aborted = true, r.Aborted
 		if s.onAgentSettled != nil {
 			s.onAgentSettled()
 		}
-		s.emit("status", map[string]any{"type": r.Type, "aborted": r.Aborted})
+		e.Event(protocol.EventKindStatus, protocol.StatusPayload{Phase: protocol.StatusSettled, Aborted: r.Aborted})
 	}
 }
 
@@ -214,21 +193,18 @@ func (s *stream) update(update messageUpdate) {
 	var kind string
 	switch update.Type {
 	case "text_delta":
-		kind = "message"
+		kind = protocol.EventKindMessage
 	case "thinking_delta":
-		kind = "thinking"
+		kind = protocol.EventKindThinking
 	default:
 		return // Completed text and tool calls are emitted with message_end.
 	}
 	if s.deltas == nil {
-		s.deltas = s.redactor.Stream()
+		s.deltas = s.e.Redactor().Stream()
 	}
-	delta := strings.ReplaceAll(update.Delta, "\x00", "")
-	update.Delta = ""
-	s.deltas.WritePart(delta, func(text string) {
-		public := update
-		public.Delta = text
-		s.emit(kind, map[string]any{"type": "message_update", "assistantMessageEvent": public})
+	e := s.e
+	s.deltas.WritePart(strings.ReplaceAll(update.Delta, "\x00", ""), func(text string) {
+		e.Event(kind, protocol.Delta(text))
 	})
 }
 
@@ -239,52 +215,92 @@ func (s *stream) flushDeltas() {
 	}
 }
 
-func (s *stream) finish() {
+// Finish releases text the delta redactor still holds and closes the usage
+// observation of the current response. cliproc calls it once stdout ends.
+func (s *stream) Finish(*cliproc.Emitter) {
 	s.flushDeltas()
 	s.observe(nil, true)
 }
 
 func (s *stream) resetResponse() {
-	s.finish()
+	if s.e != nil {
+		s.Finish(s.e)
+	}
 	s.model = modelKey{}
 	s.final = nil
 	s.settled, s.aborted = false, false
 }
 
-func send[T any](ctx context.Context, ch chan<- T, item T) {
-	select {
-	case ch <- item:
-	case <-ctx.Done():
-	}
-}
-
-func (s *stream) emit(kind string, value any) {
-	payload, err := json.Marshal(value)
-	if err == nil {
-		send(s.ctx, s.session.events, agent.Event{Kind: kind, Payload: payload, CreatedAt: time.Now().UTC()})
-	}
-}
-
-func (s *stream) emitRecord(kind string, line []byte) {
-	var value map[string]any
-	decoder := json.NewDecoder(bytes.NewReader(line))
+func decodeValue(raw []byte) (any, bool) {
+	var value any
+	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.UseNumber()
-	if decoder.Decode(&value) != nil {
+	if len(bytes.TrimSpace(raw)) == 0 || decoder.Decode(&value) != nil {
+		return nil, false
+	}
+	return value, true
+}
+
+// turnEnd publishes the final text and thinking of a message, redacted as one
+// text so a credential split across blocks is still caught.
+func (s *stream) turnEnd(line []byte) {
+	value, _ := decodeValue(line)
+	record, _ := value.(map[string]any)
+	message, _ := record["message"].(map[string]any)
+	if message == nil {
 		return
 	}
-	if kind == "tool_update" {
-		// Tool update payloads have no common append or replacement semantics.
-		progress := map[string]any{"partial": true}
-		for _, key := range []string{"type", "toolCallId", "toolName", "args"} {
-			if field, ok := value[key]; ok {
-				progress[key] = field
+	s.redactContent(message)
+	payload := protocol.TurnEnd(nil, nil)
+	blocks, _ := message["content"].([]any)
+	for _, raw := range blocks {
+		block, _ := raw.(map[string]any)
+		kind, _ := block["type"].(string)
+		text, isText := block[kind].(string)
+		switch {
+		case kind == "text" && isText:
+			payload.Texts = append(payload.Texts, text)
+		case kind == "thinking" && isText:
+			payload.Thinkings = append(payload.Thinkings, text)
+		default:
+			if encoded, err := json.Marshal(s.redactValue(raw, "content")); err == nil {
+				payload.Unsupported = append(payload.Unsupported, encoded)
 			}
 		}
-		value = progress
 	}
-	s.emit(kind, s.redactValue(value, "event"))
+	if errorMessage, _ := message["errorMessage"].(string); errorMessage != "" {
+		payload.Error = redactPiText(s.e.Redactor(), errorMessage)
+	}
+	s.e.Event(protocol.EventKindMessage, payload)
 }
 
+func (s *stream) tool(kind string, line []byte) {
+	var r toolRecord
+	if json.Unmarshal(line, &r) != nil {
+		return
+	}
+	redactor := s.e.Redactor()
+	tool := protocol.ToolEventPayload{CallID: redactPiText(redactor, r.ToolCallID), Name: redactPiText(redactor, r.ToolName)}
+	if args, ok := decodeValue(r.Args); ok {
+		tool.Args = protocol.RawJSON(s.redactValue(args, ""))
+	}
+	eventKind := protocol.EventKindToolStart
+	switch kind {
+	case "tool_execution_update":
+		// Tool update payloads have no common append or replacement semantics.
+		eventKind, tool.Partial = protocol.EventKindToolUpdate, true
+	case "tool_execution_end":
+		eventKind = protocol.EventKindToolEnd
+		tool.IsError, tool.Truncated = r.IsError, protocol.ResultTruncated(r.Result)
+		if result, ok := decodeValue(r.Result); ok {
+			tool.Result = protocol.RawJSON(s.redactValue(result, "toolResult"))
+		}
+	}
+	s.e.Event(eventKind, tool)
+}
+
+// redactContent redacts the text and thinking blocks of record["content"] as
+// one text while keeping each block's boundaries.
 func (s *stream) redactContent(record map[string]any) {
 	blocks, _ := record["content"].([]any)
 	type contentField struct {
@@ -304,17 +320,20 @@ func (s *stream) redactContent(record map[string]any) {
 			fields = append(fields, contentField{block, kind})
 		}
 	}
-	for i, text := range s.redactor.RedactParts(parts) {
+	for i, text := range s.e.Redactor().RedactParts(parts) {
 		fields[i].block[fields[i].key] = text
 	}
 }
 
+// redactValue redacts every string of a tool or content value. Content
+// arrays are redacted across their blocks and block types stay readable.
 func (s *stream) redactValue(value any, shape string) any {
+	redactor := s.e.Redactor()
 	switch value := value.(type) {
 	case string:
-		return redactPiText(s.redactor, value)
+		return redactPiText(redactor, value)
 	case json.Number:
-		if redacted := s.redactor.RedactString(string(value)); redacted != string(value) {
+		if redacted := redactor.RedactString(string(value)); redacted != string(value) {
 			return redacted
 		}
 	case []any:
@@ -326,22 +345,18 @@ func (s *stream) redactValue(value any, shape string) any {
 		result := make(map[string]any, len(value))
 		for key, item := range value {
 			switch {
-			case key == "type" && (shape == "event" || shape == "content"), key == "role" && shape == "message":
+			case key == "type" && shape == "content":
 				if _, ok := item.(string); ok {
 					result[key] = item
 					continue
 				}
 				result[key] = s.redactValue(item, "")
-			case shape == "event" && key == "message":
-				result[key] = s.redactValue(item, "message")
-			case shape == "event" && key == "result":
-				result[key] = s.redactValue(item, "toolResult")
-			case (shape == "message" || shape == "toolResult") && key == "content":
+			case shape == "toolResult" && key == "content":
 				result[key] = s.redactValue(item, "content")
 			case shape == "content" && (key == "text" || key == "thinking"):
 				result[key] = s.redactValue(item, "")
 			default:
-				result[s.redactor.RedactString(key)] = s.redactValue(item, "")
+				result[redactor.RedactString(key)] = s.redactValue(item, "")
 			}
 		}
 		return result
@@ -353,53 +368,37 @@ func redactPiText(redactor *agent.Redactor, text string) string {
 	return redactor.RedactString(strings.ReplaceAll(text, "\x00", ""))
 }
 
-func (s *stream) result(waitErr, ctxErr error, stderr string) agent.Result {
-	return s.resultWithRPC(waitErr, ctxErr, false, "", false, false, stderr)
-}
-
-func (s *stream) resultWithRPC(waitErr, ctxErr error, userCancelled bool, rpcCommandErr string, rpcHandled, rpcInitEOF bool, stderr string) agent.Result {
-	result := agent.Result{SessionID: s.id}
+// Verdict concludes a run whose context was neither cancelled nor timed out.
+func (s *stream) Verdict(_ *cliproc.Emitter, waitErr error, stderr string) cliproc.Verdict {
+	var verdict cliproc.Verdict
 	if s.final != nil {
-		result.FinalText = redactPiText(s.redactor, s.final.text())
+		verdict.FinalText = s.final.text()
 	}
-	var failure string
+	rpc := s.rpc
+	if rpc == nil {
+		rpc = &rpcState{}
+	}
 	switch {
-	case errors.Is(ctxErr, context.DeadlineExceeded):
-		failure = "Pi run timed out"
-	case errors.Is(ctxErr, context.Canceled) || userCancelled:
-		result.Outcome = "cancelled"
-		return result
 	case s.settled && s.aborted:
-		result.Outcome = "cancelled"
-		return result
-	case rpcCommandErr != "":
-		failure = rpcCommandErr
+		verdict.Cancelled = true
+	case rpc.commandErr != "":
+		verdict.Failure = rpc.commandErr
 	case s.final != nil && s.final.ErrorMessage != "":
-		failure = s.final.ErrorMessage
-	case rpcHandled && waitErr == nil:
-		result.Outcome = "completed"
-		return result
+		verdict.Failure = s.final.ErrorMessage
+	case rpc.handled && waitErr == nil:
 	case waitErr != nil:
-		failure = waitErr.Error()
-		if stderr != "" {
-			failure += ": " + stderr
-		}
-	case rpcInitEOF:
-		failure = "Pi RPC stream ended before prompt was accepted"
+		verdict.Failure = cliproc.ExitFailure(waitErr, stderr)
+	case rpc.initEOF:
+		verdict.Failure = "Pi RPC stream ended before prompt was accepted"
 	case !s.settled:
-		failure = "Pi event stream ended before agent_settled"
+		verdict.Failure = "Pi event stream ended before agent_settled"
 	case s.final == nil:
-		failure = "Pi event stream ended without a final assistant message"
+		verdict.Failure = "Pi event stream ended without a final assistant message"
 	case s.final.StopReason == "length":
-		failure = "Pi assistant reached its output token limit"
+		verdict.Failure = "Pi assistant reached its output token limit"
 	case s.final.StopReason == "stop":
-		result.Outcome = "completed"
-		return result
 	default:
-		failure = "Pi assistant stopped with reason " + s.final.StopReason
+		verdict.Failure = "Pi assistant stopped with reason " + s.final.StopReason
 	}
-	result.Outcome = "failed"
-	result.FailureKind = agent.ClassifyFailure(failure)
-	result.FailureMessage = redactPiText(s.redactor, failure)
-	return result
+	return verdict
 }

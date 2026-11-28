@@ -61,18 +61,16 @@ func (s *stream) observe(raw *piUsage, complete bool) {
 		return
 	}
 	snapshot := protocol.UsageSnapshot{
-		Provider:         s.redactor.RedactString(s.model.provider),
-		Model:            s.redactor.RedactString(s.model.model),
+		Provider:         s.model.provider,
+		Model:            s.model.model,
 		InputTokens:      total.tokens[0],
 		OutputTokens:     total.tokens[1],
 		CacheReadTokens:  total.tokens[2],
 		CacheWriteTokens: total.tokens[3],
 		TotalTokens:      total.tokens[4],
-		ObservationSeq:   s.seq + 1,
 	}
 	if total.known {
 		snapshot.CostUSD = &total.cost
 	}
-	s.seq++
-	send(s.ctx, s.session.usage, snapshot)
+	s.e.Usage(snapshot)
 }

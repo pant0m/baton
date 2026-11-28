@@ -1,7 +1,9 @@
 package agent
 
 import (
+	"bytes"
 	"encoding/binary"
+	"encoding/json"
 	"regexp"
 	"sort"
 	"strings"
@@ -11,6 +13,15 @@ import (
 const redacted = "[REDACTED]"
 
 var batonToken = regexp.MustCompile(`bat_(?:run_)?[0-9a-f]{40}`)
+
+// ContainsBatonToken reports whether text contains a personal or run token.
+func ContainsBatonToken(text string) bool { return batonToken.MatchString(text) }
+
+// IsBatonToken reports whether value is exactly one personal or run token.
+func IsBatonToken(value string) bool {
+	match := batonToken.FindStringIndex(value)
+	return match != nil && match[0] == 0 && match[1] == len(value)
+}
 
 type Redactor struct {
 	literals *strings.Replacer
@@ -252,4 +263,44 @@ func (s *StreamRedactor) findMatches(input string, cut int) [][2]int {
 		sort.Slice(matches, func(i, j int) bool { return matches[i][0] < matches[j][0] })
 	}
 	return matches
+}
+
+// RedactJSON marshals a value and redacts every string key and value of the
+// result, including numbers whose digits spell a secret. NUL characters are
+// removed from strings.
+func (r *Redactor) RedactJSON(value any) (json.RawMessage, error) {
+	raw, err := json.Marshal(value)
+	if err != nil {
+		return nil, err
+	}
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
+	var decoded any
+	if err := decoder.Decode(&decoded); err != nil {
+		return nil, err
+	}
+	return json.Marshal(r.RedactValue(decoded))
+}
+
+// RedactValue redacts a value decoded from JSON with json.Decoder.UseNumber.
+func (r *Redactor) RedactValue(value any) any {
+	switch value := value.(type) {
+	case string:
+		return r.RedactString(strings.ReplaceAll(value, "\x00", ""))
+	case json.Number:
+		if redacted := r.RedactString(string(value)); redacted != string(value) {
+			return redacted
+		}
+	case []any:
+		for i, item := range value {
+			value[i] = r.RedactValue(item)
+		}
+	case map[string]any:
+		result := make(map[string]any, len(value))
+		for key, item := range value {
+			result[r.RedactString(strings.ReplaceAll(key, "\x00", ""))] = r.RedactValue(item)
+		}
+		return result
+	}
+	return value
 }

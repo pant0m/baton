@@ -5,14 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
-	"os/exec"
 	"strings"
 	"sync"
 	"time"
 
 	"baton/server/pkg/agent"
-	"baton/server/pkg/protocol"
+	"baton/server/pkg/agent/internal/cliproc"
 )
 
 const (
@@ -74,9 +72,10 @@ type rpcResult struct {
 }
 
 type rpcSession struct {
-	*session
+	agent.Session
 
 	ctx      context.Context
+	cancel   context.CancelFunc
 	redactor *agent.Redactor
 
 	ready       chan struct{}
@@ -87,10 +86,8 @@ type rpcSession struct {
 	stdoutDone  chan struct{}
 	cancelOnce  sync.Once
 
-	// Acquire writeSlot before mu when both are needed.
-	writeSlot chan struct{}
-	stdin     *os.File
-	stdinOnce sync.Once
+	// Acquire the stdin writer slot before mu when both are needed.
+	stdin *cliproc.StdinPipe
 
 	mu             sync.Mutex
 	phase          rpcPhase
@@ -102,9 +99,7 @@ type rpcSession struct {
 	pending        map[string]*pendingRPC
 
 	// Written exclusively by runInit before initDone closes; read after <-initDone.
-	rpcCommandErr string
-	rpcHandled    bool
-	rpcInitEOF    bool
+	state *rpcState
 }
 
 var _ agent.SteerableSession = (*rpcSession)(nil)
@@ -296,53 +291,28 @@ func (s *rpcSession) isUserCancelled() bool {
 }
 
 func (s *rpcSession) lockWriter(ctx context.Context) error {
-	select {
-	case s.writeSlot <- struct{}{}:
-		return nil
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-s.ctx.Done():
+	err := s.stdin.Lock(ctx)
+	if errors.Is(err, cliproc.ErrStdinDone) {
 		return s.ctx.Err()
 	}
+	return err
 }
 
-func (s *rpcSession) unlockWriter() {
-	<-s.writeSlot
-}
+func (s *rpcSession) unlockWriter() { s.stdin.Unlock() }
 
-func (s *rpcSession) closeStdin() {
-	s.stdinOnce.Do(func() { _ = s.stdin.Close() })
-}
+func (s *rpcSession) closeStdin() { s.stdin.Close() }
 
-// The writer slot keeps deadline changes and partial-frame cleanup local to this write.
+// The writer slot keeps deadline changes and partial-frame cleanup local to
+// this write; the pipe settles the session after a partial frame.
 func (s *rpcSession) writeFrame(ctx context.Context, data []byte) (int, error) {
-	if err := ctx.Err(); err != nil {
-		return 0, err
-	}
 	if err := s.ctx.Err(); err != nil {
 		return 0, err
 	}
-	interrupted := make(chan struct{})
-	stop := context.AfterFunc(ctx, func() {
-		if err := s.stdin.SetWriteDeadline(time.Now()); err != nil {
-			s.transitionToSettling()
-		}
-		close(interrupted)
-	})
-	n, err := s.stdin.Write(data)
-	interruptedWrite := !stop()
-	if interruptedWrite {
-		<-interrupted
-		_ = s.stdin.SetWriteDeadline(time.Time{})
-	}
-	if interruptedWrite && err != nil {
+	n, interrupted, err := s.stdin.WriteFrame(ctx, data)
+	if interrupted && err != nil {
+		// Pi stopped reading its input, so no later command can reach it.
 		s.transitionToSettling()
 		s.Cancel()
-	} else if n > 0 && n < len(data) {
-		s.transitionToSettling()
-	}
-	if err != nil && ctx.Err() != nil {
-		return n, ctx.Err()
 	}
 	return n, err
 }
@@ -439,12 +409,12 @@ func (s *rpcSession) runInit(prompt string) {
 		Type: "get_state",
 	})
 	if err != nil {
-		s.rpcInitEOF = true
+		s.state.initEOF = true
 		s.transitionToSettling()
 		return
 	}
 	if !gotState {
-		s.rpcInitEOF = true
+		s.state.initEOF = true
 		s.transitionToSettling()
 		return
 	}
@@ -455,7 +425,7 @@ func (s *rpcSession) runInit(prompt string) {
 		} else {
 			msg = "Pi get_state failed: " + msg
 		}
-		s.rpcCommandErr = msg
+		s.state.commandErr = msg
 		s.transitionToSettling()
 		return
 	}
@@ -470,12 +440,12 @@ func (s *rpcSession) runInit(prompt string) {
 		Message: prompt,
 	})
 	if err != nil {
-		s.rpcInitEOF = true
+		s.state.initEOF = true
 		s.transitionToSettling()
 		return
 	}
 	if !gotPrompt {
-		s.rpcInitEOF = true
+		s.state.initEOF = true
 		s.transitionToSettling()
 		return
 	}
@@ -486,7 +456,7 @@ func (s *rpcSession) runInit(prompt string) {
 		} else {
 			msg = "Pi prompt failed: " + msg
 		}
-		s.rpcCommandErr = msg
+		s.state.commandErr = msg
 		s.transitionToSettling()
 		return
 	}
@@ -497,7 +467,7 @@ func (s *rpcSession) runInit(prompt string) {
 	}
 	switch data.Disposition {
 	case "handled":
-		s.rpcHandled = true
+		s.state.handled = true
 		s.transitionToSettling()
 	case "started", "queued":
 		shouldClose := false
@@ -516,7 +486,7 @@ func (s *rpcSession) runInit(prompt string) {
 			s.closeStdin()
 		}
 	default:
-		s.rpcCommandErr = fmt.Sprintf("Pi prompt returned unexpected disposition %q", redactPiText(s.redactor, data.Disposition))
+		s.state.commandErr = fmt.Sprintf("Pi prompt returned unexpected disposition %q", redactPiText(s.redactor, data.Disposition))
 		s.transitionToSettling()
 	}
 }
@@ -541,41 +511,49 @@ func (s *rpcSession) markClosed() {
 	s.markReady()
 }
 
-func startRPCProcess(ctx context.Context, binary string, args, env []string, workDir, prompt string,
-	timeout time.Duration, redactor *agent.Redactor, cleanup func(),
-) (agent.SteerableSession, error) {
+// startRPC runs Pi in RPC mode: the prompt and any steering arrive as stdin
+// commands, so the session can take input while it works.
+func startRPC(parent context.Context, spec cliproc.Spec, prompt string) (agent.SteerableSession, error) {
+	cleanup := spec.Cleanup
+	if cleanup == nil {
+		cleanup = func() {}
+	}
+	// The session owns the run context so Steer and Cancel can observe it;
+	// cliproc derives its own context from it and reports the timeout.
+	var ctx context.Context
 	var cancel context.CancelFunc
-	if timeout > 0 {
-		ctx, cancel = context.WithTimeout(ctx, timeout)
+	if spec.Timeout > 0 {
+		ctx, cancel = context.WithTimeout(parent, spec.Timeout)
 	} else {
-		ctx, cancel = context.WithCancel(ctx)
+		ctx, cancel = context.WithCancel(parent)
 	}
-	base := &session{
-		events: make(chan agent.Event, 32),
-		usage:  make(chan protocol.UsageSnapshot, 8),
-		ids:    make(chan string, 1),
-		done:   make(chan struct{}),
-		cancel: cancel,
-	}
+	spec.Timeout = 0
 	rs := &rpcSession{
-		session:    base,
 		ctx:        ctx,
-		redactor:   redactor,
+		cancel:     cancel,
+		redactor:   spec.Redactor,
 		ready:      make(chan struct{}),
 		settled:    make(chan struct{}),
 		exited:     make(chan struct{}),
 		stdoutDone: make(chan struct{}),
-		writeSlot:  make(chan struct{}, 1),
 		phase:      rpcStarting,
 		pending:    make(map[string]*pendingRPC),
+		state:      &rpcState{},
 	}
+	stdin, err := cliproc.NewStdinPipe(ctx.Done(), rs.transitionToSettling)
+	if err != nil {
+		cancel()
+		cleanup()
+		return nil, errors.New(redactPiText(spec.Redactor, err.Error()))
+	}
+	rs.stdin = stdin
 
-	stdout := &stream{ctx: ctx, session: base, redactor: redactor}
+	stdout := &stream{rpc: rs.state}
 	stdout.onResponse = func(resp rpcResponse) {
 		if (resp.ID == rpcInitStateID || resp.Command == "get_state") && resp.Success && len(resp.Data) > 0 {
 			var state rpcStateData
 			if json.Unmarshal(resp.Data, &state) == nil && state.SessionID != "" {
-				stdout.recordSessionID(state.SessionID)
+				stdout.e.SessionID(state.SessionID)
 			}
 		}
 		if resp.ID == "" {
@@ -620,73 +598,29 @@ func startRPCProcess(ctx context.Context, binary string, args, env []string, wor
 		}
 	}
 
-	stderr := diagnostics{redactor: redactor.Stream()}
-	cmd := exec.Command(binary, args...)
-	cmd.Env, cmd.Dir = env, workDir
-	cmd.Stdout, cmd.Stderr = stdout, &stderr
-	cmd.WaitDelay = 4 * time.Second
-	configureProcess(cmd)
-
-	childStdin, stdin, err := os.Pipe()
-	if err != nil {
-		cancel()
-		cleanup()
-		return nil, errors.New(redactPiText(redactor, err.Error()))
-	}
-	rs.stdin = stdin
-	cmd.Stdin = childStdin
-
-	err = ctx.Err()
-	if err == nil {
-		err = cmd.Start()
-	}
-	_ = childStdin.Close()
-	if err != nil {
-		_ = stdin.Close()
-		cancel()
-		cleanup()
-		return nil, errors.New(redactPiText(redactor, err.Error()))
-	}
-
 	stopStdinClose := context.AfterFunc(ctx, rs.closeStdin)
-	terminated := make(chan struct{})
-	go func() {
-		defer close(terminated)
-		watchProcess(ctx, cmd, rs.exited)
-	}()
-
 	initDone := make(chan struct{})
+	spec.Stdin, spec.StdinFile, spec.Parser = "", stdin.Reader(), stdout
+	spec.IsCancelled = rs.isUserCancelled
+	spec.OnStdoutEOF = func() {
+		close(rs.exited)
+		rs.markClosed()
+		<-initDone
+	}
+	spec.Cleanup = func() {
+		stopStdinClose()
+		cancel()
+		cleanup()
+	}
+	base, err := cliproc.Start(ctx, spec)
+	if err != nil {
+		stdin.Close()
+		return nil, err
+	}
+	rs.Session = base
 	go func() {
 		defer close(initDone)
 		rs.runInit(prompt)
-	}()
-
-	go func() {
-		defer close(base.done)
-		defer close(base.ids)
-		defer close(base.usage)
-		defer close(base.events)
-		defer cleanup()
-		defer cancel()
-		defer stopStdinClose()
-
-		waitErr := cmd.Wait()
-		ctxErr := ctx.Err()
-		userCancelled := rs.isUserCancelled()
-		close(rs.exited)
-		<-terminated
-		rs.markClosed()
-		<-initDone
-
-		stdout.finish()
-		base.result = stdout.resultWithRPC(
-			waitErr, ctxErr, userCancelled,
-			rs.rpcCommandErr, rs.rpcHandled, rs.rpcInitEOF,
-			stderr.finish(),
-		)
-		if base.result.Outcome == "failed" {
-			stdout.emit("error", map[string]string{"message": base.result.FailureMessage})
-		}
 	}()
 	return rs, nil
 }

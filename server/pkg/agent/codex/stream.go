@@ -80,13 +80,13 @@ func (p *parser) Line(e *cliproc.Emitter, line []byte) {
 				TotalTokens: p.totals[0] + p.totals[1] + p.totals[2],
 			})
 		}
-		e.Event("status", map[string]any{"type": r.Type})
+		e.Event(protocol.EventKindStatus, protocol.Status(protocol.StatusTurnEnd))
 	case "turn.failed":
 		p.failure = errorText(r.Error, r.Message)
 		if p.failure == "" {
 			p.failure = "Codex turn failed"
 		}
-		e.Event("status", map[string]any{"type": r.Type})
+		e.Event(protocol.EventKindStatus, protocol.StatusPayload{Phase: protocol.StatusTurnEnd, Subtype: "failed", IsError: true})
 	case "error":
 		p.errored = errorText(r.Error, r.Message)
 		if p.errored == "" {
@@ -113,12 +113,12 @@ func (p *parser) item(e *cliproc.Emitter, phase string, it *item) {
 	switch it.Type {
 	case "reasoning":
 		if phase == "item.completed" && it.Text != "" {
-			e.Event("thinking", map[string]any{"text": it.Text})
+			e.Event(protocol.EventKindThinking, protocol.Block(it.Text))
 		}
 	case "agent_message":
 		if phase == "item.completed" && it.Text != "" {
 			p.final = it.Text
-			e.Event("message", map[string]any{"role": "assistant", "text": it.Text})
+			e.Event(protocol.EventKindMessage, protocol.Block(it.Text))
 		}
 	case "command_execution", "mcp_tool_call", "file_change", "web_search":
 		if phase == "item.updated" {
@@ -129,11 +129,13 @@ func (p *parser) item(e *cliproc.Emitter, phase string, it *item) {
 		}
 		if !p.started[it.ID] {
 			p.started[it.ID] = true
-			e.Event("tool_start", map[string]any{"id": it.ID, "name": toolName(it), "input": toolInput(it)})
+			e.Event(protocol.EventKindToolStart, protocol.ToolEventPayload{CallID: it.ID, Name: toolName(it), Args: protocol.RawJSON(toolInput(it))})
 		}
 		if phase == "item.completed" {
 			delete(p.started, it.ID)
-			e.Event("tool_end", map[string]any{"tool_use_id": it.ID, "is_error": toolFailed(it), "output": toolOutput(it)})
+			e.Event(protocol.EventKindToolEnd, protocol.ToolEventPayload{
+				CallID: it.ID, Name: toolName(it), IsError: toolFailed(it), Result: protocol.RawJSON(toolOutput(it)),
+			})
 		}
 	}
 }

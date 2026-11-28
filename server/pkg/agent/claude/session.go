@@ -2,10 +2,8 @@ package claude
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"strings"
 	"sync"
 	"time"
@@ -94,10 +92,8 @@ type withdrawRequest struct {
 type steerSession struct {
 	agent.Session
 
-	promptID  string
-	stdin     *os.File
-	stdinOnce sync.Once
-	writeSlot chan struct{}
+	promptID string
+	stdin    *cliproc.StdinPipe
 
 	ready       chan struct{}
 	readyOnce   sync.Once
@@ -120,20 +116,21 @@ var (
 )
 
 func startSteerable(ctx context.Context, spec cliproc.Spec, prompt string) (agent.Session, error) {
-	reader, writer, err := os.Pipe()
+	s := &steerSession{
+		promptID: uuid.NewString(),
+		ready:    make(chan struct{}), settled: make(chan struct{}), exited: make(chan struct{}),
+		turnOpen: true, pending: make(map[string]*pendingInput), used: make(map[string]bool),
+	}
+	stdin, err := cliproc.NewStdinPipe(s.exited, s.inputBroken)
 	if err != nil {
 		spec.Cleanup()
 		return nil, fmt.Errorf("open Claude input pipe: %w", err)
 	}
-	s := &steerSession{
-		promptID: uuid.NewString(), stdin: writer, writeSlot: make(chan struct{}, 1),
-		ready: make(chan struct{}), settled: make(chan struct{}), exited: make(chan struct{}),
-		turnOpen: true, pending: make(map[string]*pendingInput), used: make(map[string]bool),
-	}
-	spec.Stdin, spec.StdinFile, spec.Parser = "", reader, &parser{steer: s}
+	s.stdin = stdin
+	spec.Stdin, spec.StdinFile, spec.Parser = "", stdin.Reader(), &parser{steer: s}
 	base, err := cliproc.Start(ctx, spec)
 	if err != nil {
-		_ = writer.Close()
+		stdin.Close()
 		return nil, err
 	}
 	s.Session = base
@@ -341,48 +338,27 @@ func (s *steerSession) withdrawalAnswered(requestID string, answer withdrawal) {
 
 func (s *steerSession) markReady()   { s.readyOnce.Do(func() { close(s.ready) }) }
 func (s *steerSession) markSettled() { s.settledOnce.Do(func() { close(s.settled) }) }
-func (s *steerSession) closeStdin()  { s.stdinOnce.Do(func() { _ = s.stdin.Close() }) }
+func (s *steerSession) closeStdin()  { s.stdin.Close() }
 
 // writeLine writes one frame. A frame cut short by the deadline would corrupt every later one,
 // so the input side is closed and the CLI finishes with what it has.
 func (s *steerSession) writeLine(ctx context.Context, value any) (int, error) {
-	data, err := json.Marshal(value)
-	if err != nil {
-		return 0, err
-	}
-	data = append(data, '\n')
-	select {
-	case s.writeSlot <- struct{}{}:
-	case <-ctx.Done():
-		return 0, ctx.Err()
-	case <-s.exited:
-		return 0, errExited
-	}
-	defer func() { <-s.writeSlot }()
-
-	interrupted := make(chan struct{})
-	stop := context.AfterFunc(ctx, func() {
-		_ = s.stdin.SetWriteDeadline(time.Now())
-		close(interrupted)
-	})
-	n, err := s.stdin.Write(data)
-	if !stop() {
-		<-interrupted
-		_ = s.stdin.SetWriteDeadline(time.Time{})
-	}
-	if n > 0 && n < len(data) {
-		s.mu.Lock()
-		if s.phase == inputStarting || s.phase == inputRunning {
-			s.phase = inputSettling
-		}
-		s.mu.Unlock()
-		s.markReady()
-		s.stopInput()
-	}
-	if err != nil && ctx.Err() != nil {
-		return n, ctx.Err()
+	n, err := s.stdin.WriteJSON(ctx, value)
+	if errors.Is(err, cliproc.ErrStdinDone) {
+		return n, errExited
 	}
 	return n, err
+}
+
+// inputBroken ends the input phase after a partial frame.
+func (s *steerSession) inputBroken() {
+	s.mu.Lock()
+	if s.phase == inputStarting || s.phase == inputRunning {
+		s.phase = inputSettling
+	}
+	s.mu.Unlock()
+	s.markReady()
+	s.stopInput()
 }
 
 // messageID maps a Baton input ID onto the UUID the CLI replays it under.

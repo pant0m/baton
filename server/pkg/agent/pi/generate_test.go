@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 
 	"baton/server/pkg/agent"
+	"baton/server/pkg/agent/internal/cliproc"
 	"baton/server/pkg/protocol"
 )
 
@@ -37,9 +38,9 @@ STREAM
 	writeTestFile(t, a.LocalUserConfigDir, "settings.json", "{}", 0600)
 	writeTestFile(t, a.LocalUserConfigDir, "mcp.json", "{}", 0600)
 	t.Setenv("BATON_RUN_TOKEN", "parent-run-secret")
-	skills := make([]protocol.SkillCatalogHint, maxDraftSkills+1)
+	skills := make([]protocol.SkillCatalogHint, cliproc.MaxDraftSkills+1)
 	skills[0] = protocol.SkillCatalogHint{ID: uuid.MustParse(id), Name: "Triage", Description: "Backlog"}
-	skills[maxDraftSkills].Name = "do not include"
+	skills[cliproc.MaxDraftSkills].Name = "do not include"
 	got, err := a.GenerateDraft(t.Context(), agent.GenerateOptions{
 		Prompt: "Review the backlog", ExistingSkills: skills, Timeout: 5 * time.Second,
 	})
@@ -53,7 +54,7 @@ func TestGenerateDraftRevisesCurrentDraft(t *testing.T) {
 	const id = "b6b526fd-c99d-4e88-995b-ce8ae08d6c09"
 	a := fakePi(t, `
 /bin/cat > stdin
-/usr/bin/grep -Fq 'Revise current_draft' stdin
+/usr/bin/grep -Fq 'Update the Baton agent in current_draft' stdin
 /usr/bin/grep -Fq '"prompt":"Make it stricter"' stdin
 /usr/bin/grep -Fq '"current_draft":{"name":"Edited","description":"","instructions":"Check releases","suggested_skill_ids":["`+id+`"]}' stdin
 /bin/cat <<'STREAM'

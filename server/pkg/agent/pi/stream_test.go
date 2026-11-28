@@ -7,22 +7,24 @@ import (
 	"testing"
 
 	"baton/server/pkg/agent"
+	"baton/server/pkg/agent/internal/cliproc"
 	"baton/server/pkg/protocol"
 )
 
-func parseRecords(t *testing.T, records ...string) *stream {
+type parsed struct {
+	cliproc.Recording
+	recorder *cliproc.Recorder
+}
+
+func (p parsed) result() agent.Result { return p.recorder.Result("Pi", nil, "") }
+
+func parseRecords(t *testing.T, records ...string) parsed {
 	t.Helper()
-	s := &stream{
-		ctx: t.Context(), redactor: agent.NewRedactor("split-secret"),
-		session: &session{events: make(chan agent.Event, 16), usage: make(chan protocol.UsageSnapshot, 16)},
-	}
+	recorder := cliproc.NewRecorder(t.Context(), agent.NewRedactor("split-secret"), &stream{}, 64)
 	for _, line := range records {
-		_, _ = s.Write([]byte(line + "\n"))
+		_, _ = recorder.Write([]byte(line + "\n"))
 	}
-	s.finish()
-	close(s.session.events)
-	close(s.session.usage)
-	return s
+	return parsed{Recording: recorder.Close(), recorder: recorder}
 }
 
 func TestRedactAcrossContentBlocks(t *testing.T) {
@@ -39,7 +41,7 @@ func TestRedactAcrossContentBlocks(t *testing.T) {
 		`{"type":"message_end","message":{"role":"assistant","stopReason":"stop","content":[{"type":"text","text":"before split-"},{"type":"thinking","thinking":"secret after"},{"type":"text","text":" before split-"},{"type":"text","text":"secret after"}]}}`,
 		`{"type":"agent_settled"}`,
 	)
-	var deltas, final []string
+	var deltas []string
 	want := []string{"before [REDACTED]", " after"}
 	content := func(raw json.RawMessage) []string {
 		t.Helper()
@@ -55,15 +57,26 @@ func TestRedactAcrossContentBlocks(t *testing.T) {
 	}
 	updates := 0
 	toolEnd := false
-	for event := range s.session.events {
-		var r struct {
-			record
-			ToolCallID string          `json:"toolCallId"`
-			ToolName   string          `json:"toolName"`
-			Args       map[string]any  `json:"args"`
-			Partial    bool            `json:"partial"`
-			RawPartial json.RawMessage `json:"partialResult"`
-			Result     struct {
+	var texts, thinkings []string
+	for _, event := range s.Events {
+		normalized := protocol.NormalizeRunEvent(event.Kind, event.Payload)
+		switch {
+		case normalized.Text != nil && normalized.Text.Type == protocol.TextDelta:
+			deltas = append(deltas, normalized.Text.Delta)
+		case normalized.Text != nil && normalized.Text.Type == protocol.TextTurnEnd:
+			texts, thinkings = normalized.Text.Texts, normalized.Text.Thinkings
+		case event.Kind == protocol.EventKindToolUpdate:
+			updates++
+			var args map[string]any
+			_ = json.Unmarshal(normalized.Tool.Args, &args)
+			if normalized.Tool.CallID != "1" || normalized.Tool.Name != "demo" || !normalized.Tool.Partial ||
+				normalized.Tool.Result != nil || strings.Contains(string(event.Payload), "partialResult") ||
+				(updates == 1 && args["key"] != "[REDACTED]") {
+				t.Errorf("unexpected tool progress: %s", event.Payload)
+			}
+		case event.Kind == protocol.EventKindToolEnd:
+			toolEnd = true
+			var result struct {
 				Content           json.RawMessage `json:"content"`
 				StructuredContent struct {
 					Content json.RawMessage `json:"content"`
@@ -74,29 +87,15 @@ func TestRedactAcrossContentBlocks(t *testing.T) {
 						Error   string          `json:"error"`
 					} `json:"nested"`
 				} `json:"details"`
-			} `json:"result"`
-		}
-		if err := json.Unmarshal(event.Payload, &r); err != nil {
-			t.Fatal(err)
-		}
-		switch r.Type {
-		case "message_update":
-			deltas = append(deltas, r.Update.Delta)
-		case "message_end":
-			final = content(r.Message.Content)
-		case "tool_execution_update":
-			updates++
-			if r.ToolCallID != "1" || r.ToolName != "demo" || !r.Partial || r.RawPartial != nil ||
-				(updates == 1 && r.Args["key"] != "[REDACTED]") {
-				t.Errorf("unexpected tool progress: %s", event.Payload)
 			}
-		case "tool_execution_end":
-			toolEnd = true
-			if len(r.Result.Details.Nested) != 1 || r.Result.Details.Nested[0].Error != "[REDACTED]" {
+			if err := json.Unmarshal(normalized.Tool.Result, &result); err != nil {
+				t.Fatal(err)
+			}
+			if len(result.Details.Nested) != 1 || result.Details.Nested[0].Error != "[REDACTED]" {
 				t.Fatal("missing or unredacted nested tool details")
 			}
 			for _, raw := range []json.RawMessage{
-				r.Result.Content, r.Result.StructuredContent.Content, r.Result.Details.Nested[0].Content,
+				result.Content, result.StructuredContent.Content, result.Details.Nested[0].Content,
 			} {
 				if !slices.Equal(content(raw), want) {
 					t.Error("tool content retained part of a split credential or lost surrounding text")
@@ -105,8 +104,9 @@ func TestRedactAcrossContentBlocks(t *testing.T) {
 		}
 	}
 	if !toolEnd || updates != 2 || !slices.Equal(deltas, want) ||
-		!slices.Equal(final, append(slices.Clone(want), " before [REDACTED]", " after")) {
-		t.Fatalf("progress updates = %d, deltas = %q, final = %q", updates, deltas, final)
+		!slices.Equal(texts, []string{"before [REDACTED]", " before [REDACTED]", " after"}) ||
+		!slices.Equal(thinkings, []string{" after"}) {
+		t.Fatalf("progress updates = %d, deltas = %q, texts = %q, thinkings = %q", updates, deltas, texts, thinkings)
 	}
 }
 
@@ -116,7 +116,7 @@ func TestStreamCurrentResponseCompletion(t *testing.T) {
 	const settle = `{"type":"agent_settled"}`
 	const start = `{"type":"message_start","message":{"role":"assistant"}}`
 	const staleAggregate = `{"type":"agent_end","messages":[{"role":"assistant","stopReason":"stop","content":[{"type":"text","text":"stale"}]}]}`
-	large := strings.Repeat("x", maxLineBytes)
+	large := strings.Repeat("x", cliproc.MaxLineBytes)
 	for _, test := range []struct {
 		name, outcome, text string
 		records             []string
@@ -131,7 +131,7 @@ func TestStreamCurrentResponseCompletion(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			s := parseRecords(t, append(test.records, settle)...)
-			result := s.result(nil, nil, "")
+			result := s.result()
 			if result.Outcome != test.outcome || result.FinalText != test.text ||
 				(test.outcome == "failed" && result.FailureKind != agent.FailureTransient) {
 				t.Fatalf("unexpected completion: %+v", result)
@@ -144,13 +144,13 @@ func TestUsageWithOversizedMessageEnd(t *testing.T) {
 	const start = `{"type":"message_start","message":{"role":"assistant","provider":"p","model":"m"}}`
 	s := parseRecords(t, start,
 		`{"type":"message_update","usage":{"input":10,"output":5,"totalTokens":15,"cost":{"total":0.01}}}`,
-		`{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"`+strings.Repeat("x", maxLineBytes)+`"}]}}`,
+		`{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"`+strings.Repeat("x", cliproc.MaxLineBytes)+`"}]}}`,
 		`{"type":"turn_start"}`, start,
 		`{"type":"message_update","usage":{"input":3,"output":1,"totalTokens":4}}`,
 		`{"type":"message_end","message":{"role":"assistant","provider":"p","model":"m","usage":{"input":3,"output":2,"totalTokens":5}}}`,
 	)
 	var totals []int64
-	for snapshot := range s.session.usage {
+	for _, snapshot := range s.Usage {
 		if snapshot.ObservationSeq != int64(len(totals)+1) || snapshot.CostUSD == nil || *snapshot.CostUSD != 0.01 {
 			t.Fatalf("unexpected snapshot: %+v", snapshot)
 		}
@@ -158,5 +158,24 @@ func TestUsageWithOversizedMessageEnd(t *testing.T) {
 	}
 	if !slices.Equal(totals, []int64{15, 19, 20}) {
 		t.Fatalf("unexpected usage totals: %v", totals)
+	}
+}
+
+func TestToolEndReportsTruncation(t *testing.T) {
+	for _, result := range []string{
+		`{"truncated":true}`, `{"details":{"truncated":true}}`, `{"details":{"truncation":{"truncated":true,"split-secret":1}}}`,
+	} {
+		s := parseRecords(t, `{"type":"tool_execution_end","toolCallId":"1","toolName":"read","isError":true,"result":`+result+`}`)
+		if len(s.Events) != 1 {
+			t.Fatalf("events = %+v", s.Events)
+		}
+		tool := protocol.NormalizeRunEvent(s.Events[0].Kind, s.Events[0].Payload).Tool
+		if tool == nil || !tool.Truncated || !tool.IsError || tool.Name != "read" || strings.Contains(string(tool.Result), "split-secret") {
+			t.Errorf("result %s = %s", result, s.Events[0].Payload)
+		}
+	}
+	s := parseRecords(t, `{"type":"tool_execution_end","toolCallId":"1","result":{"details":{"truncated":false}}}`)
+	if tool := protocol.NormalizeRunEvent(s.Events[0].Kind, s.Events[0].Payload).Tool; tool == nil || tool.Truncated {
+		t.Errorf("untruncated result = %s", s.Events[0].Payload)
 	}
 }

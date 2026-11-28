@@ -102,15 +102,15 @@ func (p *parser) Line(e *cliproc.Emitter, line []byte) {
 			switch b.Type {
 			case "thinking":
 				if b.Thinking != "" {
-					e.Event("thinking", map[string]any{"text": b.Thinking})
+					e.Event(protocol.EventKindThinking, protocol.Block(b.Thinking))
 				}
 			case "text":
 				if b.Text != "" {
 					text.WriteString(b.Text)
-					e.Event("message", map[string]any{"role": "assistant", "text": b.Text})
+					e.Event(protocol.EventKindMessage, protocol.Block(b.Text))
 				}
 			case "tool_use":
-				e.Event("tool_start", map[string]any{"id": b.ID, "name": b.Name, "input": rawOrNull(b.Input)})
+				e.Event(protocol.EventKindToolStart, protocol.ToolEventPayload{CallID: b.ID, Name: b.Name, Args: protocol.RawJSON(b.Input)})
 			}
 		}
 		if text.Len() != 0 {
@@ -128,13 +128,15 @@ func (p *parser) Line(e *cliproc.Emitter, line []byte) {
 		}
 		for _, b := range r.Message.Content {
 			if b.Type == "tool_result" {
-				e.Event("tool_end", map[string]any{"tool_use_id": b.ToolUseID, "is_error": b.IsError, "output": toolOutput(b.Content)})
+				e.Event(protocol.EventKindToolEnd, protocol.ToolEventPayload{
+					CallID: b.ToolUseID, IsError: b.IsError, Result: protocol.RawJSON(toolOutput(b.Content)),
+				})
 			}
 		}
 	case "result":
 		p.result = &r
 		p.reportUsage(e, &r)
-		e.Event("status", map[string]any{"type": "result", "subtype": r.Subtype, "is_error": r.IsError})
+		e.Event(protocol.EventKindStatus, protocol.StatusPayload{Phase: protocol.StatusTurnEnd, Subtype: r.Subtype, IsError: r.IsError})
 		if p.steer != nil {
 			p.steer.turnEnded()
 		}
@@ -161,13 +163,6 @@ func (c controlResponse) withdrawal() withdrawal {
 	}
 }
 
-func rawOrNull(raw json.RawMessage) json.RawMessage {
-	if len(raw) == 0 {
-		return json.RawMessage("null")
-	}
-	return raw
-}
-
 // toolOutput flattens tool result content blocks to text where possible.
 func toolOutput(raw json.RawMessage) any {
 	var text string
@@ -184,7 +179,7 @@ func toolOutput(raw json.RawMessage) any {
 		}
 		return out.String()
 	}
-	return rawOrNull(raw)
+	return protocol.RawJSON(raw)
 }
 
 func (p *parser) reportUsage(e *cliproc.Emitter, r *record) {

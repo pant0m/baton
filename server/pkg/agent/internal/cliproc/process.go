@@ -3,7 +3,6 @@ package cliproc
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"os"
 	"os/exec"
@@ -26,10 +25,19 @@ type Parser interface {
 	Verdict(e *Emitter, waitErr error, stderr string) Verdict
 }
 
-// Verdict is a parser's conclusion. A non-empty Failure fails the run.
+// Finisher is implemented by parsers that hold back output, such as text
+// kept by a stream redactor. Finish runs once stdout has ended, whatever the
+// outcome, before OnStdoutEOF and Verdict.
+type Finisher interface {
+	Finish(e *Emitter)
+}
+
+// Verdict is a parser's conclusion. A non-empty Failure fails the run and
+// Cancelled reports that the engine itself confirmed a cancellation.
 type Verdict struct {
 	FinalText string
 	Failure   string
+	Cancelled bool
 }
 
 type Spec struct {
@@ -46,7 +54,16 @@ type Spec struct {
 
 	// StdinFile, when set, replaces Stdin with the read end of a pipe whose write end
 	// the caller keeps. Start closes it in this process once the child holds it.
+	// StdinPipe.Reader provides one.
 	StdinFile *os.File
+
+	// IsCancelled, when set, is called once the process has exited. A true
+	// result reports the run cancelled even though its context was not, such
+	// as after a graceful stop the child honoured by exiting.
+	IsCancelled func() bool
+	// OnStdoutEOF, when set, runs after the last stdout record was parsed and
+	// before Verdict, so a parser can settle state other goroutines own.
+	OnStdoutEOF func()
 }
 
 type session struct {
@@ -88,6 +105,16 @@ func Start(ctx context.Context, spec Spec) (agent.Session, error) {
 		done:   make(chan struct{}),
 		cancel: cancel,
 	}
+	for _, arg := range spec.Args {
+		if spec.Redactor.RedactString(arg) != arg {
+			cancel()
+			cleanup()
+			if spec.StdinFile != nil {
+				_ = spec.StdinFile.Close()
+			}
+			return nil, errors.New(spec.Name + " argument contains a credential")
+		}
+	}
 	emitter := &Emitter{ctx: ctx, session: s, redactor: spec.Redactor}
 	stdout := &lineWriter{emit: func(line []byte) { spec.Parser.Line(emitter, line) }}
 	stderr := &diagnostics{redactor: spec.Redactor.Stream()}
@@ -128,32 +155,45 @@ func Start(ctx context.Context, spec Spec) (agent.Session, error) {
 
 		waitErr := cmd.Wait()
 		ctxErr := ctx.Err()
+		cancelled := spec.IsCancelled != nil && spec.IsCancelled()
 		close(exited)
 		<-terminated
 
 		stdout.flush()
-		s.result = emitter.result(spec, waitErr, ctxErr, stderr.finish())
+		if finisher, ok := spec.Parser.(Finisher); ok {
+			finisher.Finish(emitter)
+		}
+		if spec.OnStdoutEOF != nil {
+			spec.OnStdoutEOF()
+		}
+		s.result = emitter.Result(spec, waitErr, ctxErr, cancelled, stderr.finish())
 		if s.result.Outcome == "failed" {
-			emitter.Event("error", map[string]string{"message": s.result.FailureMessage})
+			emitter.Event(protocol.EventKindError, protocol.ErrorEvent(s.result.FailureMessage))
 		}
 	}()
 	return s, nil
 }
 
-func (e *Emitter) result(spec Spec, waitErr, ctxErr error, stderr string) agent.Result {
+// Result concludes a run from the process exit, the run context, and the
+// parser's verdict. Start calls it; parser tests may call it directly.
+func (e *Emitter) Result(spec Spec, waitErr, ctxErr error, cancelled bool, stderr string) agent.Result {
 	result := agent.Result{SessionID: e.id}
 	var failure string
 	switch {
 	case errors.Is(ctxErr, context.DeadlineExceeded):
 		failure = spec.Name + " run timed out"
-	case errors.Is(ctxErr, context.Canceled):
+	case errors.Is(ctxErr, context.Canceled) || cancelled:
 		result.Outcome = "cancelled"
 		return result
 	default:
 		verdict := spec.Parser.Verdict(e, waitErr, stderr)
-		if verdict.Failure == "" {
+		result.FinalText = e.Redact(verdict.FinalText)
+		switch {
+		case verdict.Cancelled:
+			result.Outcome = "cancelled"
+			return result
+		case verdict.Failure == "":
 			result.Outcome = "completed"
-			result.FinalText = e.Redact(verdict.FinalText)
 			return result
 		}
 		failure = verdict.Failure
@@ -242,6 +282,62 @@ func (d *diagnostics) finish() string {
 	return strings.ToValidUTF8(strings.TrimSpace(d.text.String()), "�")
 }
 
+// Recording is what a Recorder's parser emitted.
+type Recording struct {
+	Events     []agent.Event
+	Usage      []protocol.UsageSnapshot
+	SessionIDs []string
+}
+
+// Recorder drives a parser without a process, for parser tests. Writes are
+// framed exactly as a child's stdout is.
+type Recorder struct {
+	Emitter *Emitter
+	parser  Parser
+	lines   *lineWriter
+	session *session
+}
+
+// NewRecorder buffers up to size items per stream.
+func NewRecorder(ctx context.Context, redactor *agent.Redactor, parser Parser, size int) *Recorder {
+	s := &session{
+		events: make(chan agent.Event, size), usage: make(chan protocol.UsageSnapshot, size),
+		ids: make(chan string, size), done: make(chan struct{}),
+	}
+	r := &Recorder{Emitter: &Emitter{ctx: ctx, session: s, redactor: redactor}, parser: parser, session: s}
+	r.lines = &lineWriter{emit: func(line []byte) { parser.Line(r.Emitter, line) }}
+	return r
+}
+
+func (r *Recorder) Write(p []byte) (int, error) { return r.lines.Write(p) }
+
+// Close ends stdout as a process exit would and returns everything emitted.
+func (r *Recorder) Close() Recording {
+	r.lines.flush()
+	if finisher, ok := r.parser.(Finisher); ok {
+		finisher.Finish(r.Emitter)
+	}
+	close(r.session.events)
+	close(r.session.usage)
+	close(r.session.ids)
+	var out Recording
+	for event := range r.session.events {
+		out.Events = append(out.Events, event)
+	}
+	for snapshot := range r.session.usage {
+		out.Usage = append(out.Usage, snapshot)
+	}
+	for id := range r.session.ids {
+		out.SessionIDs = append(out.SessionIDs, id)
+	}
+	return out
+}
+
+// Result concludes the recorded run as if the process exited with waitErr.
+func (r *Recorder) Result(name string, waitErr error, stderr string) agent.Result {
+	return r.Emitter.Result(Spec{Name: name, Parser: r.parser}, waitErr, nil, false, stderr)
+}
+
 // Emitter publishes redacted session output.
 type Emitter struct {
 	ctx      context.Context
@@ -262,45 +358,20 @@ func (e *Emitter) Redact(text string) string {
 	return e.redactor.RedactString(strings.ReplaceAll(text, "\x00", ""))
 }
 
-// Event emits a payload after redacting every string key and value.
+// Event emits a payload after redacting it with agent.Redactor.RedactEvent.
 func (e *Emitter) Event(kind string, payload any) {
-	raw, err := json.Marshal(payload)
-	if err != nil {
-		return
-	}
-	decoder := json.NewDecoder(bytes.NewReader(raw))
-	decoder.UseNumber()
-	var value any
-	if decoder.Decode(&value) != nil {
-		return
-	}
-	raw, err = json.Marshal(e.redactValue(value))
+	raw, err := e.redactor.RedactEvent(payload)
 	if err == nil {
 		send(e.ctx, e.session.events, agent.Event{Kind: kind, Payload: raw, CreatedAt: time.Now().UTC()})
 	}
 }
 
-func (e *Emitter) redactValue(value any) any {
-	switch value := value.(type) {
-	case string:
-		return e.Redact(value)
-	case json.Number:
-		if redacted := e.redactor.RedactString(string(value)); redacted != string(value) {
-			return redacted
-		}
-	case []any:
-		for i, item := range value {
-			value[i] = e.redactValue(item)
-		}
-	case map[string]any:
-		result := make(map[string]any, len(value))
-		for key, item := range value {
-			result[e.Redact(key)] = e.redactValue(item)
-		}
-		return result
-	}
-	return value
-}
+// Redactor returns the run redactor, for parsers that stream text through
+// agent.StreamRedactor before emitting it.
+func (e *Emitter) Redactor() *agent.Redactor { return e.redactor }
+
+// Done is closed when the run context ends.
+func (e *Emitter) Done() <-chan struct{} { return e.ctx.Done() }
 
 // SessionID publishes a new, non-empty redacted session identifier.
 func (e *Emitter) SessionID(raw string) {

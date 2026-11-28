@@ -668,41 +668,14 @@ func (s *ChatService) StopRun(ctx context.Context, ws, owner, id, runID uuid.UUI
 	return out, nil
 }
 
+// reconstructChatOutput rebuilds the reply of a stopped or failed chat run
+// from its stored events, in any engine's canonical or legacy shape.
 func reconstructChatOutput(rows []db.ListRunEventsInternalRow) (string, bool) {
-	var completed, trailing strings.Builder
-	var tools bool
-	for _, row := range rows {
-		switch row.Kind {
-		case "tool_start", "tool_end":
-			tools = true
-		case "message", "message_end", "text_delta":
-			var ev struct {
-				Type, Delta string
-				Message     struct {
-					Role    string
-					Content []struct{ Type, Text string }
-				}
-				Update struct{ Type, Delta string } `json:"assistantMessageEvent"`
-			}
-			if json.Unmarshal(row.Payload, &ev) != nil {
-				continue
-			}
-			if (ev.Type == "message_end" || row.Kind == "message_end") && ev.Message.Role == "assistant" {
-				trailing.Reset()
-				for _, block := range ev.Message.Content {
-					if block.Type == "text" {
-						completed.WriteString(block.Text)
-					}
-				}
-			} else if ev.Update.Type == "text_delta" {
-				trailing.WriteString(ev.Update.Delta)
-			} else if ev.Type == "text_delta" || row.Kind == "text_delta" {
-				trailing.WriteString(ev.Delta)
-			}
-		}
+	events := make([]protocol.RunEventItem, len(rows))
+	for i, row := range rows {
+		events[i] = protocol.RunEventItem{Seq: row.Seq, Kind: row.Kind, Payload: row.Payload, CreatedAt: row.CreatedAt}
 	}
-	text := completed.String() + trailing.String()
-	return text, tools || text != ""
+	return protocol.ReconstructAssistantText(events)
 }
 
 func saveAssistantMessage(ctx context.Context, q *db.Queries, run db.Run, body, status string, now time.Time) (db.ChatMessage, error) {

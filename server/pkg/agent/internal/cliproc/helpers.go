@@ -19,7 +19,8 @@ import (
 // MaxPromptBytes bounds the stdin prompt handed to a CLI.
 const MaxPromptBytes = 1 << 20
 
-const maxDraftSkills = 200
+// MaxDraftSkills bounds the skill catalog sent with a draft request.
+const MaxDraftSkills = 200
 
 var versionToken = regexp.MustCompile(`\d+\.\d+(?:\.\d+)?(?:[-+][0-9A-Za-z.+-]*)?`)
 
@@ -48,15 +49,35 @@ func Probe(ctx context.Context, kind, name, binary string) (agent.ProbeInfo, err
 	return info, nil
 }
 
-// Capture runs a short command and returns bounded stdout and stderr.
-func Capture(ctx context.Context, timeout time.Duration, binary string, args, env []string, dir string, limit int) ([]byte, []byte, error) {
-	ctx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, binary, args...)
-	cmd.Env, cmd.Dir = env, dir
+// Command is a short, non-streaming CLI invocation.
+type Command struct {
+	Binary      string
+	Args, Env   []string
+	Dir, Stdin  string
+	Timeout     time.Duration
+	StdoutLimit int
+	// StderrLimit bounds captured stderr. Zero discards it.
+	StderrLimit int
+}
+
+// Run executes a short command in its own process group and returns bounded
+// stdout and stderr. A context error is joined to the returned error.
+func Run(ctx context.Context, c Command) ([]byte, []byte, error) {
+	if c.Timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, c.Timeout)
+		defer cancel()
+	}
+	cmd := exec.CommandContext(ctx, c.Binary, c.Args...)
+	cmd.Env, cmd.Dir = c.Env, c.Dir
+	if c.Stdin != "" {
+		cmd.Stdin = strings.NewReader(c.Stdin)
+	}
 	cmd.WaitDelay = time.Second
-	stdout := &limited{limit: limit}
-	stderr := &limited{limit: limit}
+	configureProcess(cmd)
+	cmd.Cancel = func() error { return killGroup(cmd) }
+	stdout := &limited{limit: c.StdoutLimit}
+	stderr := &limited{limit: c.StderrLimit}
 	cmd.Stdout, cmd.Stderr = stdout, stderr
 	err := cmd.Run()
 	if ctx.Err() != nil && err != nil {
@@ -65,17 +86,33 @@ func Capture(ctx context.Context, timeout time.Duration, binary string, args, en
 	return stdout.Bytes(), stderr.Bytes(), err
 }
 
+// Capture runs a short command and returns bounded stdout and stderr.
+func Capture(ctx context.Context, timeout time.Duration, binary string, args, env []string, dir string, limit int) ([]byte, []byte, error) {
+	return Run(ctx, Command{Binary: binary, Args: args, Env: env, Dir: dir, Timeout: timeout, StdoutLimit: limit, StderrLimit: limit})
+}
+
+// ExitedNonZero reports whether err is a process that ran and exited with a
+// non-zero status, rather than one that could not start.
+func ExitedNonZero(err error) bool {
+	var exitErr *exec.ExitError
+	return errors.As(err, &exitErr)
+}
+
+// limited keeps the first limit bytes written. It must not expose
+// io.ReaderFrom, or io.Copy would bypass the limit.
 type limited struct {
-	bytes.Buffer
+	buf   bytes.Buffer
 	limit int
 }
 
 func (l *limited) Write(p []byte) (int, error) {
-	if remaining := l.limit - l.Len(); remaining > 0 {
-		l.Buffer.Write(p[:min(remaining, len(p))])
+	if remaining := l.limit - l.buf.Len(); remaining > 0 {
+		l.buf.Write(p[:min(remaining, len(p))])
 	}
 	return len(p), nil
 }
+
+func (l *limited) Bytes() []byte { return l.buf.Bytes() }
 
 // Drain consumes all session streams and returns the result.
 func Drain(s agent.Session) (agent.Result, error) {
@@ -104,7 +141,7 @@ func DraftPrompt(opts agent.GenerateOptions) (string, error) {
 	if len(opts.Prompt) > MaxPromptBytes/8 || strings.TrimSpace(opts.Prompt) == "" {
 		return "", errors.New("draft description must contain between 1 byte and 128 KiB of text")
 	}
-	count := min(len(opts.ExistingSkills), maxDraftSkills)
+	count := min(len(opts.ExistingSkills), MaxDraftSkills)
 	skills := make([]protocol.SkillCatalogHint, 0, count)
 	for _, skill := range opts.ExistingSkills[:count] {
 		skill.Name = TruncateUTF8(skill.Name, 120)

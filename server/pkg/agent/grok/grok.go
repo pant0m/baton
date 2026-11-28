@@ -33,6 +33,14 @@ func (a Adapter) Probe(ctx context.Context) (agent.ProbeInfo, error) {
 	return cliproc.Probe(ctx, kind, "Grok", a.binary())
 }
 
+// managedFlags are the flags Baton sets for permissions, framing, the working
+// directory, the prompt, and sessions; custom arguments may not override them.
+var managedFlags = agent.ManagedFlags{Flags: []string{
+	"--output-format", "--input-format", "--permission-mode", "--dangerously-skip-permissions",
+	"--mcp-config", "--strict-mcp-config", "--cwd", "-C", "--cd", "--resume", "--session-id",
+	"--prompt-file", "-p", "--print", "--single", "--no-memory",
+}}
+
 func (a Adapter) Start(ctx context.Context, opts agent.RunOptions) (agent.Session, error) {
 	switch opts.Mode {
 	case "", "rpc", "json":
@@ -46,6 +54,9 @@ func (a Adapter) start(ctx context.Context, opts agent.RunOptions, draft bool) (
 	var baton *agent.BatonRunEnv
 	if !draft {
 		baton = &opts.BatonEnv
+	}
+	if err := managedFlags.Validate(opts.CustomArgs); err != nil {
+		return nil, err
 	}
 	env, secrets, err := cliproc.Env(opts.EnvVars, baton)
 	if err != nil {
@@ -91,11 +102,6 @@ func (a Adapter) start(ctx context.Context, opts agent.RunOptions, draft bool) (
 		args = append(args, "--resume", opts.SessionID)
 	}
 	args = append(args, opts.CustomArgs...)
-	for _, arg := range args {
-		if redactor.RedactString(arg) != arg {
-			return nil, errors.New("Grok argument contains a credential")
-		}
-	}
 
 	file, err := os.CreateTemp("", "baton-grok-prompt-*")
 	if err != nil {

@@ -37,6 +37,19 @@ func (a Adapter) Probe(ctx context.Context) (agent.ProbeInfo, error) {
 	return cliproc.Probe(ctx, kind, "Codex", a.binary())
 }
 
+// managedFlags are the flags Baton sets for approvals, sandboxing, framing,
+// the working directory, and managed MCP servers; custom arguments may not
+// override them.
+var managedFlags = agent.ManagedFlags{
+	Flags: []string{
+		"--dangerously-bypass-approvals-and-sandbox", "--json", "--cd", "-C",
+		"--permission-mode", "--dangerously-skip-permissions", "--mcp-config", "--strict-mcp-config",
+		"--output-format", "--input-format", "--resume", "--session-id", "-p", "--print", "--prompt-file", "--cwd",
+	},
+	ConfigFlags:    []string{"-c", "--config"},
+	ConfigPrefixes: []string{"mcp_servers."},
+}
+
 // effort maps Baton thinking levels onto Codex reasoning effort values.
 var effort = map[string]string{
 	"minimal": "low", "low": "low", "medium": "medium", "high": "high", "xhigh": "xhigh", "max": "xhigh",
@@ -56,12 +69,15 @@ func (a Adapter) Start(ctx context.Context, opts agent.RunOptions) (agent.Sessio
 	if opts.Mode != "" && opts.Mode != "json" && opts.Mode != "rpc" {
 		return nil, errors.New("unsupported Codex run mode")
 	}
+	if err := managedFlags.Validate(opts.CustomArgs); err != nil {
+		return nil, err
+	}
 	env, secrets, err := cliproc.Env(opts.EnvVars, &opts.BatonEnv)
 	if err != nil {
 		return nil, err
 	}
 	servers := cliproc.MergeMCP(opts.WorkspaceMCP, opts.AgentPrivateMCP)
-	redactor := agent.NewRedactor(append(secrets, cliproc.MCPSecrets(servers)...)...)
+	redactor := agent.NewRedactor(append(secrets, agent.MCPSecrets(servers)...)...)
 	prompt := buildPrompt(opts)
 	if len(prompt) > cliproc.MaxPromptBytes {
 		return nil, errors.New("Codex prompt exceeds 1 MiB")

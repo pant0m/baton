@@ -66,7 +66,7 @@ func (p *parser) Line(e *cliproc.Emitter, line []byte) {
 		return
 	case "text", "thinking", "tool_call", "tool_call_update", "end":
 	default:
-		e.Event("other", json.RawMessage(line))
+		e.Event(protocol.EventKindOther, json.RawMessage(line))
 		return
 	}
 	var r record
@@ -80,7 +80,7 @@ func (p *parser) Line(e *cliproc.Emitter, line []byte) {
 		})
 	case "tool_call":
 		p.delta.FlushParts()
-		e.Event("tool_start", map[string]any{"id": r.ToolID, "name": r.ToolName, "input": r.RawInput})
+		e.Event(protocol.EventKindToolStart, protocol.ToolEventPayload{CallID: r.ToolID, Name: r.ToolName, Args: protocol.RawJSON(r.RawInput)})
 	case "tool_call_update":
 		p.delta.FlushParts()
 		r.emitToolUpdate(e)
@@ -89,18 +89,17 @@ func (p *parser) Line(e *cliproc.Emitter, line []byte) {
 		p.ended = true
 		e.SessionID(r.SessionID)
 		p.emitUsage(e, r)
+		e.Event(protocol.EventKindStatus, protocol.Status(protocol.StatusTurnEnd))
 	}
 }
 
 func (p *parser) emitDelta(e *cliproc.Emitter, eventType, text string) {
-	kind, delta := "thinking", "thinking_delta"
+	kind := protocol.EventKindThinking
 	if eventType == "text" {
-		kind, delta = "message", "text_delta"
+		kind = protocol.EventKindMessage
 		p.final.WriteString(text)
 	}
-	e.Event(kind, map[string]any{"type": "message_update", "assistantMessageEvent": map[string]any{
-		"type": delta, "contentIndex": 0, "delta": text,
-	}})
+	e.Event(kind, protocol.Delta(text))
 }
 
 func (r record) emitToolUpdate(e *cliproc.Emitter) {
@@ -119,14 +118,14 @@ func (r record) emitToolUpdate(e *cliproc.Emitter) {
 	if output == "" {
 		output = raw.ForPrompt
 	}
-	fields := map[string]any{"tool_use_id": r.ToolID, "output": output}
+	tool := protocol.ToolEventPayload{CallID: r.ToolID, Name: r.ToolName, Result: protocol.RawJSON(output)}
 	switch r.Status {
 	case "completed", "failed", "cancelled":
-		fields["is_error"] = r.Status != "completed" || raw.TimedOut || (raw.ExitCode != nil && *raw.ExitCode != 0)
-		e.Event("tool_end", fields)
+		tool.IsError = r.Status != "completed" || raw.TimedOut || (raw.ExitCode != nil && *raw.ExitCode != 0)
+		e.Event(protocol.EventKindToolEnd, tool)
 	default:
-		fields["partial"] = true
-		e.Event("tool_update", fields)
+		tool.Partial = true
+		e.Event(protocol.EventKindToolUpdate, tool)
 	}
 }
 
@@ -168,8 +167,10 @@ func validCost(cost *float64) *float64 {
 	return cost
 }
 
+// Finish releases text the delta redactor still holds, also after a cancel.
+func (p *parser) Finish(*cliproc.Emitter) { p.delta.FlushParts() }
+
 func (p *parser) Verdict(_ *cliproc.Emitter, waitErr error, stderr string) cliproc.Verdict {
-	p.delta.FlushParts()
 	if p.ended {
 		return cliproc.Verdict{FinalText: p.final.String()}
 	}

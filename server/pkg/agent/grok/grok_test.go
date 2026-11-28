@@ -269,7 +269,8 @@ JSONL
 		usage[1].Model != "B" || usage[1].TotalTokens != 11 || usage[1].CostUSD != nil {
 		t.Fatalf("unexpected usage: %+v", usage)
 	}
-	if len(events) != 1 || events[0].Kind != "other" || !strings.Contains(string(events[0].Payload), "future_postamble") {
+	if len(events) != 2 || string(events[0].Payload) != `{"phase":"turn_end"}` ||
+		events[1].Kind != "other" || !strings.Contains(string(events[1].Payload), "future_postamble") {
 		t.Fatalf("trailing unfamiliar event was not preserved: %+v", events)
 	}
 }

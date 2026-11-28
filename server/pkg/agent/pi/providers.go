@@ -4,11 +4,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"io"
 	"math"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -19,6 +17,7 @@ import (
 	"unicode/utf8"
 
 	"baton/server/pkg/agent"
+	"baton/server/pkg/agent/internal/cliproc"
 	"baton/server/pkg/protocol"
 )
 
@@ -135,23 +134,17 @@ func (a Adapter) ProviderStatus(ctx context.Context, opts agent.ProviderStatusOp
 // closed-set fields of the JSON verdict are kept, so no local detail can leak.
 func (a Adapter) checkProvider(ctx context.Context, workDir string, environ []string, provider string) protocol.RuntimeProviderStatus {
 	result := protocol.RuntimeProviderStatus{Provider: provider, Status: "unknown"}
-	cmd := exec.CommandContext(ctx, a.binary(), "auth", "check", "--provider", provider, "--json", "--no-refresh")
-	cmd.Dir = workDir
-	cmd.Env = environ
-	cmd.WaitDelay = time.Second
-	var stdout limitedBuffer
-	stdout.limit = maxAuthCheckOutputBytes
-	cmd.Stdout = &stdout
-	cmd.Stderr = io.Discard
-	runErr := cmd.Run()
+	stdout, _, runErr := cliproc.Run(ctx, cliproc.Command{
+		Binary: a.binary(), Args: []string{"auth", "check", "--provider", provider, "--json", "--no-refresh"},
+		Dir: workDir, Env: environ, StdoutLimit: maxAuthCheckOutputBytes,
+	})
 	// Exit codes 1 (not ready) and 2 (invalid) still print a JSON verdict.
-	parsed, ok := parseAuthCheck(stdout.Bytes())
+	parsed, ok := parseAuthCheck(stdout)
 	if !ok {
-		var exitErr *exec.ExitError
 		switch {
 		case ctx.Err() != nil:
 			result.Reason = "timeout"
-		case runErr != nil && !errors.As(runErr, &exitErr):
+		case runErr != nil && !cliproc.ExitedNonZero(runErr):
 			result.Reason = "check_unavailable"
 		default:
 			result.Reason = "invalid_output"

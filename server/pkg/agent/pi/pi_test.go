@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"baton/server/pkg/agent"
+	"baton/server/pkg/agent/internal/cliproc"
 	"baton/server/pkg/protocol"
 )
 
@@ -88,7 +89,7 @@ func TestValidateCustomArgs(t *testing.T) {
 func TestStartValidation(t *testing.T) {
 	a := fakePi(t, "exit 99")
 	for _, opts := range []agent.RunOptions{
-		{Mode: "interactive"}, {Prompt: strings.Repeat("x", maxPromptBytes+1)}, {SessionID: "no-dir"},
+		{Mode: "interactive"}, {Prompt: strings.Repeat("x", cliproc.MaxPromptBytes+1)}, {SessionID: "no-dir"},
 		{CustomArgs: []string{"--approve"}},
 		{EnvVars: map[string]string{"BATON_TOKEN": "private"}},
 		{EnvVars: map[string]string{"PI_CODING_AGENT_DIR": "private"}},
@@ -131,7 +132,7 @@ printf 'harmless warning\n' >&2
 		`{"type":"message_end","message":{"role":"assistant","provider":"p1","model":"m1","stopReason":"toolUse","content":[],"usage":{"input":10,"output":2,"totalTokens":12,"cost":{"total":0.01}}}}`,
 		`{"type":"message_start","message":{"role":"assistant","provider":"p1","model":"m1"}}`,
 		`{"type":"message_update","usage":{"input":8,"output":1,"totalTokens":9},"assistantMessageEvent":{"type":"text_delta","contentIndex":0,"delta":"` + large + `"}}`,
-		`{"type":"tool_execution_update","partialResult":"` + strings.Repeat("x", maxLineBytes) + `"}`,
+		`{"type":"tool_execution_update","partialResult":"` + strings.Repeat("x", cliproc.MaxLineBytes) + `"}`,
 		`{"type":"message_end","message":{"role":"assistant","provider":"p1","model":"m1","stopReason":"stop","content":[{"type":"text","text":"host-provider-secret and custom-run-token"}],"usage":{"input":8,"output":3,"totalTokens":11,"cost":{"total":0.02}}}}`,
 		`{"type":"agent_end","willRetry":false}`,
 		`{"type":"agent_settled","aborted":false}`,
@@ -190,21 +191,19 @@ printf 'harmless warning\n' >&2
 	var completedText string
 	kinds := make(map[string]int)
 	for _, event := range events {
-		var r record
-		if err := json.Unmarshal(event.Payload, &r); err != nil || event.CreatedAt.IsZero() {
-			t.Fatalf("invalid event: %v", err)
+		if !json.Valid(event.Payload) || event.CreatedAt.IsZero() {
+			t.Fatalf("invalid event: %s", event.Payload)
 		}
-		if r.Type == "message_end" && r.Message != nil && r.Message.Role == "assistant" && r.Message.StopReason == "stop" {
-			completedText = r.Message.text()
+		normalized := protocol.NormalizeRunEvent(event.Kind, event.Payload)
+		if normalized.Kind != event.Kind {
+			t.Errorf("event %s is not canonical: %s", event.Kind, event.Payload)
 		}
-		if r.Update != nil {
-			if r.Update.Type == "text_delta" {
-				if event.Kind != "message" {
-					t.Errorf("text delta has kind %q", event.Kind)
-				}
-				text.WriteString(r.Update.Delta)
-			} else if event.Kind != "thinking" {
-				t.Errorf("thinking delta has kind %q", event.Kind)
+		if normalized.Text != nil && normalized.Text.Type == protocol.TextTurnEnd {
+			completedText = strings.Join(normalized.Text.Texts, "")
+		}
+		if normalized.Text != nil && normalized.Text.Type == protocol.TextDelta {
+			if event.Kind == protocol.EventKindMessage {
+				text.WriteString(normalized.Text.Delta)
 			}
 		} else {
 			kinds[event.Kind]++
@@ -254,6 +253,9 @@ func TestRunOutcomes(t *testing.T) {
 		{"retry success", `printf '%s\n' '{"type":"agent_end","willRetry":true,"messages":[{"role":"assistant","stopReason":"error","errorMessage":"HTTP 503"}]}' '{"type":"agent_end","messages":[{"role":"assistant","stopReason":"stop"}]}' '{"type":"agent_settled"}'`,
 			"completed", "", ""},
 		{"early abort of launch", `exec /bin/sleep 30`, "failed", agent.FailureTransient, "timed out"},
+		// The last record has no trailing LF; it must still be parsed.
+		{"final record without newline", `printf '%s\n' '{"type":"message_end","message":{"role":"assistant","stopReason":"stop","content":[{"type":"text","text":"ok"}]}}'; printf '%s' '{"type":"agent_settled"}'`,
+			"completed", "", ""},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			timeout := 5 * time.Second

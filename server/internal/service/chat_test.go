@@ -203,12 +203,59 @@ func TestChatOwnershipFIFOAndFullCleanup(t *testing.T) {
 	}
 }
 
+// engineReplies are the canonical events each adapter streams for a reply
+// that was interrupted, with the assistant text a chat must keep.
+var engineReplies = map[string]struct {
+	events []protocol.RunEventItem
+	want   string
+}{
+	"claude code blocks": {events: []protocol.RunEventItem{
+		{Kind: "thinking", Payload: json.RawMessage(`{"type":"block","text":"private plan"}`)},
+		{Kind: "message", Payload: json.RawMessage(`{"type":"block","text":"Looking at the build."}`)},
+		{Kind: "tool_start", Payload: json.RawMessage(`{"callId":"tu1","name":"Bash","args":{"command":"make"}}`)},
+		{Kind: "tool_end", Payload: json.RawMessage(`{"callId":"tu1","isError":true,"result":"exit 2"}`)},
+		{Kind: "message", Payload: json.RawMessage(`{"type":"block","text":"The build fails in step 2."}`)},
+		{Kind: "status", Payload: json.RawMessage(`{"phase":"turn_end","subtype":"error_max_turns","isError":true}`)},
+	}, want: "Looking at the build.\n\nThe build fails in step 2."},
+	"codex blocks": {events: []protocol.RunEventItem{
+		{Kind: "thinking", Payload: json.RawMessage(`{"type":"block","text":"reasoning"}`)},
+		{Kind: "tool_start", Payload: json.RawMessage(`{"callId":"c1","name":"command_execution","args":{"command":"ls"}}`)},
+		{Kind: "tool_end", Payload: json.RawMessage(`{"callId":"c1","name":"command_execution","result":{"output":"README.md"}}`)},
+		{Kind: "message", Payload: json.RawMessage(`{"type":"block","text":"Only a README so far."}`)},
+	}, want: "Only a README so far."},
+	"grok deltas": {events: []protocol.RunEventItem{
+		{Kind: "thinking", Payload: json.RawMessage(`{"type":"delta","delta":"hmm"}`)},
+		{Kind: "message", Payload: json.RawMessage(`{"type":"delta","delta":"Hel"}`)},
+		{Kind: "message", Payload: json.RawMessage(`{"type":"delta","delta":"lo"}`)},
+		{Kind: "tool_start", Payload: json.RawMessage(`{"callId":"g1","name":"run_terminal_command","args":{"command":"date"}}`)},
+		{Kind: "tool_update", Payload: json.RawMessage(`{"callId":"g1","partial":true,"result":"Mon"}`)},
+		{Kind: "message", Payload: json.RawMessage(`{"type":"delta","delta":" world"}`)},
+	}, want: "Hello world"},
+	"pi turns": {events: []protocol.RunEventItem{
+		{Kind: "message", Payload: json.RawMessage(`{"type":"delta","delta":"Checking"}`)},
+		{Kind: "thinking", Payload: json.RawMessage(`{"type":"delta","delta":"plan"}`)},
+		{Kind: "message", Payload: json.RawMessage(`{"type":"turn_end","texts":["Checking."],"thinkings":["plan"]}`)},
+		{Kind: "tool_start", Payload: json.RawMessage(`{"callId":"p1","name":"read","args":{"path":"go.mod"}}`)},
+		{Kind: "tool_end", Payload: json.RawMessage(`{"callId":"p1","result":{"content":[{"type":"text","text":"module x"}]}}`)},
+		{Kind: "message", Payload: json.RawMessage(`{"type":"delta","delta":"It is module x"}`)},
+	}, want: "Checking.\n\nIt is module x"},
+	"legacy claude blocks": {events: []protocol.RunEventItem{
+		{Kind: "message", Payload: json.RawMessage(`{"role":"assistant","text":"First"}`)},
+		{Kind: "tool_start", Payload: json.RawMessage(`{"id":"tu1","name":"Bash","input":{}}`)},
+		{Kind: "message", Payload: json.RawMessage(`{"role":"assistant","text":"Second"}`)},
+	}, want: "First\n\nSecond"},
+}
+
 func TestChatStopWaitsForCommittedOutputAndRecoversDraft(t *testing.T) {
-	for name, wantText := range map[string]string{
+	cases := map[string]string{
 		"thinking only":                      "",
 		"completed block and trailing delta": "first second",
 		"partial redacted delta":             "partial [REDACTED] [REDACTED]",
-	} {
+	}
+	for name, reply := range engineReplies {
+		cases[name] = reply.want
+	}
+	for name, wantText := range cases {
 		t.Run(name, func(t *testing.T) {
 			f := newRunFixture(t)
 			chats, chat := newRunChat(t, f)
@@ -230,6 +277,8 @@ func TestChatStopWaitsForCommittedOutputAndRecoversDraft(t *testing.T) {
 					protocol.RunEventItem{Kind: "message", Payload: json.RawMessage(`{"type":"message_update","assistantMessageEvent":{"type":"text_delta","delta":"first"}}`)},
 					protocol.RunEventItem{Kind: "message", Payload: json.RawMessage(`{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"first"}]}}`)},
 					protocol.RunEventItem{Kind: "message", Payload: json.RawMessage(`{"type":"message_update","assistantMessageEvent":{"type":"text_delta","delta":" second"}}`)})
+			default:
+				events = append(events, engineReplies[name].events...)
 			}
 			for i, ev := range events {
 				if _, err := q.InsertRunEvent(ctx, db.InsertRunEventParams{WorkspaceID: f.ws, RunID: sent.Run.ID, Seq: int64(i + 1), Kind: ev.Kind, Payload: ev.Payload, CreatedAt: statusClock()}); err != nil {
@@ -287,6 +336,50 @@ func TestChatStopWaitsForCommittedOutputAndRecoversDraft(t *testing.T) {
 			}
 			if _, err := f.runs.IngestEvents(ctx, f.ws, f.owner, sent.Run.ID, protocol.EventsBatchRequest{RuntimeID: f.claim.RuntimeID, Generation: f.claim.Generation, Events: []protocol.RunEventItem{{Seq: 7, Kind: "message", Payload: json.RawMessage(`{}`)}}}); !errors.Is(err, service.ErrRunNotActive) {
 				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestChatFailedRunKeepsStreamedReplyForEveryEngine(t *testing.T) {
+	for name, reply := range engineReplies {
+		t.Run(name, func(t *testing.T) {
+			f := newRunFixture(t)
+			chats, chat := newRunChat(t, f)
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			sent, err := chats.SendMessage(ctx, f.ws, f.owner, chat.ID, service.SendChatMessageInput{Body: "question"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			f.claimCollaborationRun(t)
+			events := make([]protocol.RunEventItem, len(reply.events))
+			for i, event := range reply.events {
+				event.Seq = int64(i + 1)
+				events[i] = event
+			}
+			if _, err := f.runs.IngestEvents(ctx, f.ws, f.owner, sent.Run.ID, protocol.EventsBatchRequest{
+				RuntimeID: f.claim.RuntimeID, Generation: f.claim.Generation, Events: events,
+			}); err != nil {
+				t.Fatal(err)
+			}
+			req := f.finishRequest("failed", "transient")
+			req.FailureMessage = "engine crashed"
+			if _, err := f.runs.FinishRun(ctx, f.ws, f.owner, sent.Run.ID, req); err != nil {
+				t.Fatal(err)
+			}
+			detail, err := chats.Get(ctx, f.ws, f.owner, chat.ID, service.ChatGetInput{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var assistant *db.ChatMessage
+			for i := range detail.Messages {
+				if detail.Messages[i].Role == "assistant" {
+					assistant = &detail.Messages[i]
+				}
+			}
+			if assistant == nil || assistant.Body != reply.want || assistant.Status != "failed" {
+				t.Fatalf("assistant = %+v, want body %q", assistant, reply.want)
 			}
 		})
 	}

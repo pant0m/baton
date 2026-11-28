@@ -10,12 +10,12 @@ import (
 	"io"
 	"math"
 	"os"
-	"os/exec"
 	"slices"
 	"strings"
 	"time"
 
 	"baton/server/pkg/agent"
+	"baton/server/pkg/agent/internal/cliproc"
 	"baton/server/pkg/protocol"
 )
 
@@ -86,32 +86,24 @@ func (a Adapter) ListModels(ctx context.Context, opts agent.ListModelsOptions) (
 	if timeout <= 0 {
 		timeout = 15 * time.Second
 	}
-	runCtx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-	args := []string{
-		"--mode", "rpc", "--no-approve", "--offline", "--no-session",
-		"--no-tools", "--no-mcp", "--no-extensions", "--no-skills", "--no-context-files",
-	}
-	cmd := exec.CommandContext(runCtx, a.binary(), args...)
-	cmd.Dir = workDir
-	cmd.Env = envList(env)
-	cmd.WaitDelay = time.Second
-	cmd.Stdin = strings.NewReader("{\"type\":\"get_state\",\"id\":\"0\"}\n{\"type\":\"get_available_models\",\"id\":\"1\"}\n")
-	var stdout, stderr limitedBuffer
-	stdout.limit = maxModelListBytes
-	stderr.limit = 64 << 10
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-	err = cmd.Run()
+	stdout, stderr, err := cliproc.Run(ctx, cliproc.Command{
+		Binary: a.binary(), Dir: workDir, Env: envList(env), Timeout: timeout,
+		Args: []string{
+			"--mode", "rpc", "--no-approve", "--offline", "--no-session",
+			"--no-tools", "--no-mcp", "--no-extensions", "--no-skills", "--no-context-files",
+		},
+		Stdin:       "{\"type\":\"get_state\",\"id\":\"0\"}\n{\"type\":\"get_available_models\",\"id\":\"1\"}\n",
+		StdoutLimit: maxModelListBytes, StderrLimit: 64 << 10,
+	})
 	redactor := agent.NewRedactor(secrets...)
-	if err != nil && stdout.Len() == 0 {
-		msg := strings.TrimSpace(redactor.RedactString(stderr.String()))
+	if err != nil && len(stdout) == 0 {
+		msg := strings.TrimSpace(redactor.RedactString(string(stderr)))
 		if msg == "" {
 			msg = redactor.RedactString(err.Error())
 		}
 		return out, fmt.Errorf("list Pi models: %s", msg)
 	}
-	parsed, parseErr := parseModelListRPC(stdout.Bytes())
+	parsed, parseErr := parseModelListRPC(stdout)
 	if parseErr != nil {
 		if err != nil {
 			return out, fmt.Errorf("list Pi models: %s", redactor.RedactString(err.Error()))
@@ -120,27 +112,6 @@ func (a Adapter) ListModels(ctx context.Context, opts agent.ListModelsOptions) (
 	}
 	return parsed, nil
 }
-
-type limitedBuffer struct {
-	buf   bytes.Buffer
-	limit int
-}
-
-func (b *limitedBuffer) Write(p []byte) (int, error) {
-	if b.buf.Len() < b.limit {
-		remaining := b.limit - b.buf.Len()
-		if len(p) > remaining {
-			b.buf.Write(p[:remaining])
-		} else {
-			b.buf.Write(p)
-		}
-	}
-	return len(p), nil
-}
-
-func (b *limitedBuffer) Len() int       { return b.buf.Len() }
-func (b *limitedBuffer) Bytes() []byte  { return b.buf.Bytes() }
-func (b *limitedBuffer) String() string { return b.buf.String() }
 
 func parseModelListRPC(raw []byte) (protocol.ListModelsResponse, error) {
 	out := protocol.ListModelsResponse{Models: []protocol.RuntimeModel{}}

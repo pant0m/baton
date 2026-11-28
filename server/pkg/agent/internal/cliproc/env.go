@@ -47,7 +47,6 @@ func Env(overrides map[string]string, baton *agent.BatonRunEnv) ([]string, []str
 		env["BATON_AGENT_ID"] = baton.AgentID
 		env["BATON_WORKSPACE_ID"] = baton.WorkspaceID
 		if baton.Scope != "" {
-			env["BATON_SCOPE"] = baton.Scope
 			env["BATON_RUN_SCOPE"] = baton.Scope
 		}
 		secrets = append(secrets, baton.RunToken)
@@ -85,24 +84,4 @@ func MergeMCP(workspace, private []protocol.MCPServerConfig) []protocol.MCPServe
 		}
 	}
 	return merged
-}
-
-// MCPSecrets lists the literal header and environment values of managed MCP
-// servers, including bare bearer credentials, for the run redactor.
-func MCPSecrets(servers []protocol.MCPServerConfig) []string {
-	var secrets []string
-	for _, server := range servers {
-		for _, value := range server.Env {
-			secrets = append(secrets, value)
-		}
-		for key, value := range server.Headers {
-			secrets = append(secrets, value)
-			if strings.EqualFold(key, "Authorization") {
-				if _, credential, ok := strings.Cut(strings.TrimSpace(value), " "); ok {
-					secrets = append(secrets, strings.TrimSpace(credential))
-				}
-			}
-		}
-	}
-	return secrets
 }

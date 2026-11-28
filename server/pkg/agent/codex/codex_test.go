@@ -150,9 +150,11 @@ func TestStartStreamsEventsAndUsage(t *testing.T) {
 			t.Fatalf("events leaked %q: %s", secret, all.String())
 		}
 	}
-	var end map[string]any
-	if err := json.Unmarshal(events[2].Payload, &end); err != nil || end["tool_use_id"] != "c1" || end["is_error"] != true {
+	if end := protocol.NormalizeRunEvent(events[2].Kind, events[2].Payload).Tool; end == nil || end.CallID != "c1" || !end.IsError {
 		t.Fatalf("tool_end = %s", events[2].Payload)
+	}
+	if message := protocol.NormalizeRunEvent(events[5].Kind, events[5].Payload).Text; message == nil || message.Type != protocol.TextBlock {
+		t.Fatalf("message = %s", events[5].Payload)
 	}
 	if len(usage) != 1 || usage[0] != (protocol.UsageSnapshot{Provider: "openai", Model: "gpt-5.4", InputTokens: 60, CacheReadTokens: 40,
 		OutputTokens: 7, TotalTokens: 107, ObservationSeq: 1}) {

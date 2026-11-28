@@ -9,7 +9,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strings"
 
@@ -173,72 +172,15 @@ func literalMCPSecrets(entries map[string]mcpEntry) []string {
 				if json.Unmarshal(raw, &value) != nil {
 					continue
 				}
-				decoded, literal := decodeMCPLiteral(value)
-				if !literal {
-					continue
+				header := ""
+				if field == "headers" {
+					header = key
 				}
-				spellings := []string{value}
-				if decoded != value {
-					spellings = append(spellings, decoded)
-				}
-				secrets = append(secrets, spellings...)
-				if field == "headers" && strings.EqualFold(key, "Authorization") {
-					for _, spelling := range spellings {
-						scheme, credential, found := strings.Cut(strings.TrimSpace(spelling), " ")
-						if found && (strings.EqualFold(scheme, "Bearer") || strings.EqualFold(scheme, "Basic")) {
-							secrets = append(secrets, strings.TrimSpace(credential))
-						}
-					}
-				}
+				secrets = append(secrets, agent.MCPValueSecrets(header, value, true)...)
 			}
 		}
 	}
 	return secrets
-}
-
-var envName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
-
-// decodeMCPLiteral follows Pi's template escaping and skips environment and command references.
-func decodeMCPLiteral(value string) (string, bool) {
-	if value == "" || strings.HasPrefix(value, "!") {
-		return "", false
-	}
-	prefix, rest, dollar := strings.Cut(value, "$")
-	if !dollar {
-		return value, true
-	}
-	var decoded strings.Builder
-	// A failed closing-brace search also rules out any later closing brace.
-	hasClosingBrace := true
-	for dollar {
-		decoded.WriteString(prefix)
-		switch {
-		case strings.HasPrefix(rest, "$") || strings.HasPrefix(rest, "!"):
-			decoded.WriteByte(rest[0])
-			rest = rest[1:]
-		case hasClosingBrace && strings.HasPrefix(rest, "{"):
-			end := strings.IndexByte(rest, '}')
-			hasClosingBrace = end >= 0
-			if hasClosingBrace {
-				if envName.MatchString(rest[1:end]) {
-					return "", false
-				}
-				decoded.WriteByte('$')
-				decoded.WriteString(rest[:end+1])
-				rest = rest[end+1:]
-				break
-			}
-			decoded.WriteByte('$')
-		default:
-			if rest != "" && envName.MatchString(rest[:1]) {
-				return "", false
-			}
-			decoded.WriteByte('$')
-		}
-		prefix, rest, dollar = strings.Cut(rest, "$")
-	}
-	decoded.WriteString(prefix)
-	return decoded.String(), true
 }
 
 func prepareProviderDir(local string) (string, func(), error) {

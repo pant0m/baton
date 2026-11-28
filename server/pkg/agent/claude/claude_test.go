@@ -91,7 +91,7 @@ func TestProbe(t *testing.T) {
 const streamScript = `
 printf '%s\n' "$@" > args.txt
 /bin/cat > prompt.txt
-printf '%s|%s|%s|%s|%s|%s|%s\n' "$BATON_API_URL" "$BATON_RUN_TOKEN" "$BATON_RUN_ID" "$BATON_AGENT_ID" "$BATON_WORKSPACE_ID" "$BATON_SCOPE" "${AGENT_SECRET-}" > env.txt
+printf '%s|%s|%s|%s|%s|%s|%s\n' "$BATON_API_URL" "$BATON_RUN_TOKEN" "$BATON_RUN_ID" "$BATON_AGENT_ID" "$BATON_WORKSPACE_ID" "$BATON_RUN_SCOPE" "${AGENT_SECRET-}" > env.txt
 test -z "${BATON_TOKEN-}"
 prev=""
 for arg in "$@"; do
@@ -148,17 +148,23 @@ func TestStartStreamsEventsUsageAndSession(t *testing.T) {
 			t.Fatalf("events leaked %q: %s", secret, all.String())
 		}
 	}
-	var start map[string]any
-	if err := json.Unmarshal(events[2].Payload, &start); err != nil || start["id"] != "tu1" || start["name"] != "Bash" {
+	if start := protocol.NormalizeRunEvent(events[2].Kind, events[2].Payload).Tool; start == nil || start.CallID != "tu1" || start.Name != "Bash" ||
+		string(start.Args) != `{"command":"echo [REDACTED]"}` {
 		t.Fatalf("tool_start = %s", events[2].Payload)
 	}
-	var end map[string]any
-	if err := json.Unmarshal(events[3].Payload, &end); err != nil || end["tool_use_id"] != "tu1" || end["is_error"] != false || end["output"] != "output [REDACTED]" {
+	if end := protocol.NormalizeRunEvent(events[3].Kind, events[3].Payload).Tool; end == nil || end.CallID != "tu1" || end.IsError ||
+		string(end.Result) != `"output [REDACTED]"` {
 		t.Fatalf("tool_end = %s", events[3].Payload)
 	}
-	var message map[string]any
-	if err := json.Unmarshal(events[1].Payload, &message); err != nil || message["role"] != "assistant" || message["text"] != "working on it [REDACTED]" {
+	if message := protocol.NormalizeRunEvent(events[1].Kind, events[1].Payload).Text; message == nil ||
+		message.Type != protocol.TextBlock || message.Text != "working on it [REDACTED]" {
 		t.Fatalf("message = %s", events[1].Payload)
+	}
+	if string(events[0].Payload) != `{"type":"block","text":"plan with [REDACTED]"}` {
+		t.Fatalf("thinking = %s", events[0].Payload)
+	}
+	if string(events[4].Payload) != `{"phase":"turn_end","subtype":"success"}` {
+		t.Fatalf("status = %s", events[4].Payload)
 	}
 	if len(usage) != 1 {
 		t.Fatalf("usage = %+v", usage)

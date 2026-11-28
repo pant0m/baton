@@ -19,6 +19,8 @@ import (
 	"time"
 
 	"baton/server/pkg/agent"
+	"baton/server/pkg/agent/internal/cliproc"
+	"baton/server/pkg/protocol"
 )
 
 // TestFakeRPCPiHelper acts as a deterministic fake Pi 1.6.1 `--mode rpc` binary
@@ -574,7 +576,7 @@ func runFakeRPCPi(scenario string) error {
 			"data": map[string]any{"disposition": "queued"},
 		})
 		// Oversized record (> 4 MiB) must be discarded cleanly without breaking subsequent records.
-		_, _ = out.Write([]byte(`{"type":"tool_execution_update","partialResult":"` + strings.Repeat("x", maxLineBytes) + `"}` + "\n"))
+		_, _ = out.Write([]byte(`{"type":"tool_execution_update","partialResult":"` + strings.Repeat("x", cliproc.MaxLineBytes) + `"}` + "\n"))
 		// Large 100 KiB FinalText with escaped control chars and raw U+2028/U+2029.
 		bigText := rawSep + "\t\n" + strings.Repeat("A", 100*1024) + " secret-val"
 		payload, _ := json.Marshal(bigText)
@@ -934,7 +936,7 @@ func TestRPCSettledWithFullEventChannel(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("settle signal waited for the full event channel")
 	}
-	if len(rs.events) != cap(rs.events) {
+	if len(rs.Events()) != cap(rs.Events()) {
 		t.Fatal("fake Pi did not fill the event channel")
 	}
 
@@ -1019,7 +1021,7 @@ func TestRPCSteerWriteDeadline(t *testing.T) {
 		outcome, err := rs.Steer(ctx, "inp-blocked", message)
 		steered <- result{outcome, err}
 	}()
-	for len(rs.writeSlot) == 0 && ctx.Err() == nil {
+	for !rs.stdin.Busy() && ctx.Err() == nil {
 		time.Sleep(time.Millisecond)
 	}
 	if ctx.Err() != nil {
@@ -1036,15 +1038,24 @@ func TestRPCSteerWriteDeadline(t *testing.T) {
 		if got.outcome != agent.SteerUncertain || !errors.Is(got.err, context.DeadlineExceeded) {
 			t.Errorf("blocked steer = (%q, %v), want SteerUncertain + DeadlineExceeded", got.outcome, got.err)
 		}
-		if _, err := rs.stdin.Stat(); err == nil {
+		if !rs.stdin.Closed() {
 			t.Error("stdin remained open after a partial frame")
 		}
 	case <-time.After(2 * time.Second):
 		t.Error("steer did not return after its deadline")
 	}
-	select {
-	case <-rs.done:
+	type waited struct {
+		result agent.Result
+		err    error
+	}
+	done := make(chan waited, 1)
+	go func() {
 		got, err := s.Wait()
+		done <- waited{got, err}
+	}()
+	select {
+	case w := <-done:
+		got, err := w.result, w.err
 		if err != nil || got.Outcome != "cancelled" {
 			t.Fatalf("cancelled run = %+v, err = %v", got, err)
 		}
@@ -1116,9 +1127,8 @@ func TestRPCFramingUnicodeSeparatorsAndInterleaving(t *testing.T) {
 		if strings.Contains(string(ev.Payload), "secret-val") {
 			t.Fatalf("unredacted secret in event: %s", ev.Payload)
 		}
-		var r record
-		if json.Unmarshal(ev.Payload, &r) == nil && r.Update != nil && r.Update.Type == "text_delta" {
-			deltaText.WriteString(r.Update.Delta)
+		if text := protocol.NormalizeRunEvent(ev.Kind, ev.Payload).Text; ev.Kind == protocol.EventKindMessage && text != nil && text.Type == protocol.TextDelta {
+			deltaText.WriteString(text.Delta)
 		}
 	}
 	if deltaText.String() != rawSep+" [REDACTED]" {

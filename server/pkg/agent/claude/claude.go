@@ -39,6 +39,15 @@ func (a Adapter) Probe(ctx context.Context) (agent.ProbeInfo, error) {
 	return info, err
 }
 
+// managedFlags are the flags Baton sets for permissions, framing, MCP, and
+// sessions; custom arguments may not override them.
+var managedFlags = agent.ManagedFlags{Flags: []string{
+	"-p", "--print", "--output-format", "--input-format", "--replay-user-messages",
+	"--permission-mode", "--dangerously-skip-permissions", "--allow-dangerously-skip-permissions",
+	"--mcp-config", "--strict-mcp-config", "--resume", "-r", "--continue", "-c", "--session-id",
+	"--cwd", "-C", "--cd", "--prompt-file",
+}}
+
 // effort maps Baton thinking levels onto Claude Code effort levels.
 var effort = map[string]string{
 	"minimal": "low", "low": "low", "medium": "medium", "high": "high", "xhigh": "xhigh", "max": "max",
@@ -59,12 +68,15 @@ func (a Adapter) Start(ctx context.Context, opts agent.RunOptions) (agent.Sessio
 	if opts.Mode != "" && opts.Mode != "json" && opts.Mode != "rpc" {
 		return nil, errors.New("unsupported Claude run mode")
 	}
+	if err := managedFlags.Validate(opts.CustomArgs); err != nil {
+		return nil, err
+	}
 	env, secrets, err := cliproc.Env(opts.EnvVars, &opts.BatonEnv)
 	if err != nil {
 		return nil, err
 	}
 	servers := cliproc.MergeMCP(opts.WorkspaceMCP, opts.AgentPrivateMCP)
-	redactor := agent.NewRedactor(append(secrets, cliproc.MCPSecrets(servers)...)...)
+	redactor := agent.NewRedactor(append(secrets, agent.MCPSecrets(servers)...)...)
 	prompt := withSkills(opts.Prompt, opts.SkillPaths)
 	if len(prompt) > cliproc.MaxPromptBytes {
 		return nil, errors.New("Claude prompt exceeds 1 MiB")
@@ -88,7 +100,8 @@ func (a Adapter) Start(ctx context.Context, opts agent.RunOptions) (agent.Sessio
 		args = append(args, "--model", model)
 	}
 	if opts.SystemPrompt != "" {
-		args = append(args, "--append-system-prompt", opts.SystemPrompt)
+		// Arguments are visible to other local users, so credentials never enter argv.
+		args = append(args, "--append-system-prompt", redactor.RedactString(opts.SystemPrompt))
 	}
 	if opts.SessionID != "" {
 		args = append(args, "--resume", opts.SessionID)

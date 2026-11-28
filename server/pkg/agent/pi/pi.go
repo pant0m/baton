@@ -6,15 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
 
 	"baton/server/pkg/agent"
+	"baton/server/pkg/agent/internal/cliproc"
 )
-
-const maxPromptBytes = 1 << 20
 
 type Adapter struct {
 	BinaryPath         string
@@ -47,17 +45,14 @@ func (a Adapter) configDir(override string) (string, error) {
 }
 
 func (a Adapter) Probe(ctx context.Context) (agent.ProbeInfo, error) {
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
 	info := agent.ProbeInfo{CLIKind: a.Kind()}
 	env, secrets, err := childEnv(nil)
 	if err != nil {
 		return info, err
 	}
-	cmd := exec.CommandContext(ctx, a.binary(), "--version")
-	cmd.Env = envList(env)
-	cmd.WaitDelay = time.Second
-	output, err := cmd.Output()
+	output, _, err := cliproc.Run(ctx, cliproc.Command{
+		Binary: a.binary(), Args: []string{"--version"}, Env: envList(env), Timeout: 5 * time.Second, StdoutLimit: 4096,
+	})
 	redactor := agent.NewRedactor(secrets...)
 	if err != nil {
 		return info, fmt.Errorf("probe Pi: %s", redactor.RedactString(err.Error()))
@@ -90,7 +85,7 @@ func (a Adapter) Start(ctx context.Context, opts agent.RunOptions) (agent.Sessio
 	if mode != "json" && mode != "rpc" {
 		return nil, errors.New("unsupported Pi run mode; only json and rpc are supported")
 	}
-	if len(opts.Prompt) > maxPromptBytes {
+	if len(opts.Prompt) > cliproc.MaxPromptBytes {
 		return nil, errors.New("Pi prompt exceeds 1 MiB")
 	}
 	if opts.SessionID != "" && opts.SessionDir == "" {
@@ -133,7 +128,8 @@ func (a Adapter) Start(ctx context.Context, opts agent.RunOptions) (agent.Sessio
 	for _, option := range []struct{ flag, value string }{
 		{"--model", opts.Model},
 		{"--thinking", opts.ThinkingLevel},
-		{"--append-system-prompt", opts.SystemPrompt},
+		// Arguments are visible to other local users, so credentials never enter argv.
+		{"--append-system-prompt", redactor.RedactString(opts.SystemPrompt)},
 		{"--session-dir", opts.SessionDir},
 		{"--session-id", opts.SessionID},
 	} {
@@ -148,10 +144,14 @@ func (a Adapter) Start(ctx context.Context, opts agent.RunOptions) (agent.Sessio
 		args = append(args, "--skill", path)
 	}
 	args = append(args, opts.CustomArgs...)
-	if mode == "rpc" {
-		return startRPCProcess(ctx, a.binary(), args, envList(env), opts.WorkDir, opts.Prompt, opts.Timeout, redactor, cleanup)
+	spec := cliproc.Spec{
+		Name: "Pi", Binary: a.binary(), Args: args, Env: envList(env), Dir: opts.WorkDir, Stdin: opts.Prompt,
+		Timeout: opts.Timeout, Redactor: redactor, Cleanup: cleanup, Parser: &stream{},
 	}
-	return startProcess(ctx, a.binary(), args, envList(env), opts.WorkDir, opts.Prompt, opts.Timeout, redactor, cleanup)
+	if mode == "rpc" {
+		return startRPC(ctx, spec, opts.Prompt)
+	}
+	return cliproc.Start(ctx, spec)
 }
 
 func childEnv(overrides map[string]string) (map[string]string, []string, error) {
