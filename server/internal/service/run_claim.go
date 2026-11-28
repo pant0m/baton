@@ -84,6 +84,12 @@ func (s *RunService) Claim(ctx context.Context, wsID, ownerUserID uuid.UUID, req
 			bundle.RunToken, bundle.RunTokenExpiresAt = raw, expires
 			err = s.checkClaimBundleSize(bundle)
 		}
+		if err == nil && claim.IssueID.Valid {
+			err = s.recordRunContextReceipt(ctx, claim, bundle)
+			if errors.Is(err, errClaimReceiptLost) {
+				return nil, nil
+			}
+		}
 		if err != nil {
 			// An undelivered claim needs compensation even if the request disconnected.
 			recovery, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)

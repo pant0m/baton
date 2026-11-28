@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/url"
@@ -73,6 +74,28 @@ func toRunResponse(row db.Run) runResponse {
 		ClaimedAt: tokenTimestamp(row.ClaimedAt), StartedAt: tokenTimestamp(row.StartedAt), FinishedAt: tokenTimestamp(row.FinishedAt),
 		LastHeartbeatAt: tokenTimestamp(row.LastHeartbeatAt),
 	}
+}
+
+// runDetailResponse is the single-run view; list responses omit the receipt to stay small.
+type runDetailResponse struct {
+	runResponse
+	ContextReceipt *protocol.RunContextReceipt `json:"context_receipt"`
+}
+
+func toRunDetailResponse(row db.Run) runDetailResponse {
+	return runDetailResponse{runResponse: toRunResponse(row), ContextReceipt: decodeRunContextReceipt(row)}
+}
+
+// decodeRunContextReceipt degrades a missing or unreadable receipt to null.
+func decodeRunContextReceipt(row db.Run) *protocol.RunContextReceipt {
+	if !row.IssueID.Valid || row.ChatID.Valid || len(row.ContextReceipt) == 0 {
+		return nil
+	}
+	var receipt protocol.RunContextReceipt
+	if err := json.Unmarshal(row.ContextReceipt, &receipt); err != nil {
+		return nil
+	}
+	return &receipt
 }
 
 func toRunResponses(rows []db.Run) []runResponse {
@@ -240,7 +263,7 @@ func (h *Handler) getRun(w http.ResponseWriter, r *http.Request) {
 		h.writeRunError(w, "get run", err)
 		return
 	}
-	writeJSON(w, http.StatusOK, toRunResponse(run))
+	writeJSON(w, http.StatusOK, toRunDetailResponse(run))
 }
 
 func (h *Handler) cancelRun(w http.ResponseWriter, r *http.Request) {
@@ -254,7 +277,7 @@ func (h *Handler) cancelRun(w http.ResponseWriter, r *http.Request) {
 		h.writeRunError(w, "cancel run", err)
 		return
 	}
-	writeJSON(w, http.StatusOK, toRunResponse(run))
+	writeJSON(w, http.StatusOK, toRunDetailResponse(run))
 }
 
 func (h *Handler) listRuns(w http.ResponseWriter, r *http.Request) {

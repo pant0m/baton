@@ -153,9 +153,11 @@ func (c *Client) Claim(ctx context.Context, runtimeID uuid.UUID, generation int6
 	return &out, nil
 }
 
-func (c *Client) StartRun(ctx context.Context, runID, runtimeID uuid.UUID, generation int64, steerable bool) (out protocol.StartRunResponse, err error) {
+// StartRun marks a claimed run running. contextAck reports how the run was prepared and is
+// sent only with the first start; a later steerable upgrade passes nil.
+func (c *Client) StartRun(ctx context.Context, runID, runtimeID uuid.UUID, generation int64, steerable bool, contextAck *protocol.RunContextAck) (out protocol.StartRunResponse, err error) {
 	_, err = c.do(ctx, http.MethodPost, runRoute(runID, "start"),
-		protocol.StartRunRequest{RuntimeID: runtimeID, Generation: generation, Steerable: steerable}, &out, http.StatusOK)
+		protocol.StartRunRequest{RuntimeID: runtimeID, Generation: generation, Steerable: steerable, ContextAck: contextAck}, &out, http.StatusOK)
 	return
 }
 

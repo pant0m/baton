@@ -205,6 +205,11 @@ printf '%s\n' '{"type":"session","id":"fake-session"}'
 						if in.RuntimeID != runtimeID || in.Generation != 1 {
 							t.Error("incorrect start fence")
 						}
+						if in.ContextAck == nil || *in.ContextAck != (protocol.RunContextAck{
+							WorkspaceStrategy: "local_in_place", StagedSkillCount: 1, SessionResumed: true,
+						}) {
+							t.Errorf("incorrect start context acknowledgement: %+v", in.ContextAck)
+						}
 						starts.Add(1)
 						if waiting && id != holderID {
 							t.Error("waiting run reached start")
@@ -531,10 +536,19 @@ func TestSendEventsRedactsValuesAndPreservesProtocol(t *testing.T) {
 
 func newRunTestDaemon(t *testing.T, script string, runID uuid.UUID, handle func(string, http.ResponseWriter, *http.Request)) *daemon {
 	t.Helper()
+	return newRunTestDaemonWithStarts(t, script, runID, handle, nil)
+}
+
+// newRunTestDaemonWithStarts also reports every decoded StartRun request on starts.
+func newRunTestDaemonWithStarts(t *testing.T, script string, runID uuid.UUID, handle func(string, http.ResponseWriter, *http.Request), starts chan<- protocol.StartRunRequest) *daemon {
+	t.Helper()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, action := filepath.Split(r.URL.Path)
 		switch action {
 		case "start":
+			if starts != nil {
+				starts <- readRequest[protocol.StartRunRequest](t, r)
+			}
 			respond(t, w, protocol.StartRunResponse{RunID: runID, Status: "running"})
 		default:
 			handle(action, w, r)
@@ -690,7 +704,8 @@ func TestRunUsesLocalWorktreeWithDirtyCheckout(t *testing.T) {
 	}
 	runID := uuid.New()
 	finished := make(chan protocol.FinishRunRequest, 1)
-	d := newRunTestDaemon(t, `
+	starts := make(chan protocol.StartRunRequest, 4)
+	d := newRunTestDaemonWithStarts(t, `
 /bin/cat >/dev/null
 /bin/cat tracked.txt > pi-saw.txt
 printf '%s\n' '{"type":"message_end","message":{"role":"assistant","stopReason":"stop","content":[{"type":"text","text":"done"}]}}' '{"type":"agent_settled"}'
@@ -709,7 +724,7 @@ printf '%s\n' '{"type":"message_end","message":{"role":"assistant","stopReason":
 			t.Errorf("unexpected request %s", action)
 			w.WriteHeader(400)
 		}
-	})
+	}, starts)
 	d.cfg.BrowseRoot = source
 	tracked := filepath.Join(source, "tracked.txt")
 	writeTestFile(t, tracked, "committed")
@@ -738,6 +753,12 @@ printf '%s\n' '{"type":"message_end","message":{"role":"assistant","stopReason":
 	}
 	if in.BranchName != "baton/builder/bat-7" {
 		t.Fatalf("branch_name = %q, want baton/builder/bat-7", in.BranchName)
+	}
+	start := receive(t, starts)
+	if start.ContextAck == nil || *start.ContextAck != (protocol.RunContextAck{
+		WorkspaceStrategy: "local_worktree", WorktreeBranch: "baton/builder/bat-7", StagedSkillCount: 0, SessionResumed: false,
+	}) {
+		t.Fatalf("worktree start context acknowledgement = %+v", start.ContextAck)
 	}
 	if got, err := os.ReadFile(tracked); err != nil || string(got) != "dirty original" {
 		t.Fatalf("original tracked.txt = %q: %v", got, err)

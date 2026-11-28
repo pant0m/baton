@@ -100,7 +100,16 @@ RETURNING *;
 -- name: RequeueUndeliveredRun :one
 UPDATE runs SET status = 'queued', generation = 0,
     claimed_at = NULL, last_heartbeat_at = NULL, updated_at = @updated_at,
-    squad_id = @squad_id, is_guest = @is_guest
+    squad_id = @squad_id, is_guest = @is_guest, context_receipt = NULL
+WHERE workspace_id = @workspace_id AND id = @id
+RETURNING *;
+
+-- name: SetRunContextReceipt :execrows
+UPDATE runs SET context_receipt = @context_receipt
+WHERE workspace_id = @workspace_id AND id = @id AND status = 'claimed' AND generation = @generation;
+
+-- name: UpdateRunContextReceipt :one
+UPDATE runs SET context_receipt = @context_receipt, updated_at = @updated_at
 WHERE workspace_id = @workspace_id AND id = @id
 RETURNING *;
 

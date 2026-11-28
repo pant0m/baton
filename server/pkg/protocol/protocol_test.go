@@ -188,6 +188,38 @@ func TestRuntimeGenerationAndRunAcknowledgements(t *testing.T) {
 	checkJSONRoundTrip[StartRunRequest](t, `{
 		"runtime_id":"00000000-0000-4000-8000-000000000001","generation":2,"steerable":true
 	}`)
+	checkJSONRoundTrip[StartRunRequest](t, `{
+		"runtime_id":"00000000-0000-4000-8000-000000000001","generation":2,
+		"context_ack":{"workspace_strategy":"local_worktree","worktree_branch":"baton/run-1",
+			"staged_skill_count":2,"session_resumed":true}
+	}`)
+	checkJSONRoundTrip[StartRunRequest](t, `{
+		"runtime_id":"00000000-0000-4000-8000-000000000001","generation":2,
+		"context_ack":{"workspace_strategy":"scratch","staged_skill_count":0,"session_resumed":false}
+	}`)
+	checkJSONRoundTrip[RunContextReceipt](t, `{
+		"recorded_at":"2026-11-27T04:00:00Z",
+		"execution":{"run_mode":"rpc","model":"m","thinking_level":"high","has_instructions":true,
+			"session_requested":false,"custom_args_count":1,"env_var_keys":["A","B"]},
+		"issue":{"identifier":"BAT-1","title":"T","status_key":"todo","priority":"high"},
+		"project":{"id":"00000000-0000-4000-8000-000000000004","name":"P","resources":[
+			{"id":"00000000-0000-4000-8000-000000000005","kind":"repository","label":"repo","mode":""}]},
+		"workflow_step":{"status_key":"review","has_instructions":true,"next_status_key":"done","back_status_key":""},
+		"squad":{"id":"00000000-0000-4000-8000-000000000006","name":"S","mode":"leader_dispatch","role":"leader",
+			"is_guest":false,"has_instructions":false,"member_count":2},
+		"skills":[{"id":"00000000-0000-4000-8000-000000000007","name":"k","file_count":1}],
+		"mcp_servers":[{"name":"x","scope":"workspace","transport":"http","env_keys":[],"header_keys":["Authorization"]}],
+		"bundled_inputs_count":3,"inputs_truncated":true,
+		"daemon_ack":{"received_at":"2026-11-27T04:00:01Z","workspace_strategy":"repo_worktree",
+			"worktree_branch":"","staged_skill_count":1,"session_resumed":false}
+	}`)
+	checkJSONRoundTrip[RunContextReceipt](t, `{
+		"recorded_at":"2026-11-27T04:00:00Z",
+		"execution":{"run_mode":"","model":"","thinking_level":"","has_instructions":false,
+			"session_requested":false,"custom_args_count":0,"env_var_keys":[]},
+		"issue":null,"project":null,"workflow_step":null,"squad":null,"skills":[],"mcp_servers":[],
+		"bundled_inputs_count":0,"inputs_truncated":false,"daemon_ack":null
+	}`)
 	checkJSONRoundTrip[StartRunResponse](t, `{
 		"run_id":"00000000-0000-4000-8000-000000000002","status":"running",
 		"steerable":true,"started_at":"2026-11-27T04:00:00Z"

@@ -869,6 +869,9 @@ func safeWorktreeFailureCode(kind string) string {
 	}
 }
 
+// maxContextAckSkills mirrors the server's bound on a reported staged skill count.
+const maxContextAckSkills = 1000
+
 func (d *daemon) runSession(parent, ctx context.Context, ar *activeRun, bundle *protocol.RunExecutionBundle, fail func(error)) (runExecutionOutcome, func()) {
 	defer ar.closeSessionReady()
 	runID := bundle.Run.ID
@@ -924,7 +927,20 @@ func (d *daemon) runSession(parent, ctx context.Context, ar *activeRun, bundle *
 		discardWorktree()
 		return failed(err, agent.FailureTransient, ""), release
 	}
-	ack, err := d.client.StartRun(ctx, runID, d.runtime.ID, d.runtime.Generation, false)
+	sessionID := bundle.Run.SessionID
+	resumed := sessionID != "" && hasLocalSession(dir, sessionID, work.Name())
+	if !resumed {
+		sessionID = ""
+	}
+	contextAck := &protocol.RunContextAck{
+		WorkspaceStrategy: work.strategy,
+		StagedSkillCount:  min(len(skills), maxContextAckSkills),
+		SessionResumed:    resumed,
+	}
+	if work.localWorktree != nil {
+		contextAck.WorktreeBranch = redact(work.localWorktree.branch)
+	}
+	ack, err := d.client.StartRun(ctx, runID, d.runtime.ID, d.runtime.Generation, false, contextAck)
 	if err != nil {
 		discardWorktree()
 		if terminalRuntimeError(err) {
@@ -945,15 +961,6 @@ func (d *daemon) runSession(parent, ctx context.Context, ar *activeRun, bundle *
 		return failed(errors.New("invalid run start acknowledgement"), agent.FailureTransient, ""), release
 	}
 
-	sessionID := bundle.Run.SessionID
-	resumed := false
-	if sessionID != "" {
-		if hasLocalSession(dir, sessionID, work.Name()) {
-			resumed = true
-		} else {
-			sessionID = ""
-		}
-	}
 	mode := bundle.Run.RunMode
 	if mode == "" {
 		mode = "rpc"
@@ -1048,7 +1055,7 @@ func (d *daemon) runSession(parent, ctx context.Context, ar *activeRun, bundle *
 				if !ss.IsSteerable() || reqCtx.Err() != nil {
 					return nil
 				}
-				_, startErr := d.client.StartRun(reqCtx, runID, d.runtime.ID, d.runtime.Generation, true)
+				_, startErr := d.client.StartRun(reqCtx, runID, d.runtime.ID, d.runtime.Generation, true, nil)
 				return startErr
 			})
 			if err != nil {

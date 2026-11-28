@@ -21,7 +21,7 @@ WITH locked AS MATERIALIZED (
 )
 UPDATE runs r SET status = 'cancelled', finished_at = $1, updated_at = $1
 WHERE r.workspace_id = $2 AND r.id IN (SELECT id FROM locked)
-RETURNING id, workspace_id, issue_id, agent_id, runtime_id, trigger_kind, triggered_by_type, triggered_by_id, status, attempt, retry_of_run_id, generation, failure_kind, failure_message, session_id, claimed_at, started_at, finished_at, last_heartbeat_at, created_at, updated_at, acked_seq, chat_id, chat_turn_seq, squad_id, is_guest, workflow_step, trigger_context, run_mode, steerable, branch_name, leftover_ref
+RETURNING id, workspace_id, issue_id, agent_id, runtime_id, trigger_kind, triggered_by_type, triggered_by_id, status, attempt, retry_of_run_id, generation, failure_kind, failure_message, session_id, claimed_at, started_at, finished_at, last_heartbeat_at, created_at, updated_at, acked_seq, chat_id, chat_turn_seq, squad_id, is_guest, workflow_step, trigger_context, run_mode, steerable, branch_name, leftover_ref, context_receipt
 `
 
 type CancelQueuedSquadRunsParams struct {
@@ -78,6 +78,7 @@ func (q *Queries) CancelQueuedSquadRuns(ctx context.Context, arg CancelQueuedSqu
 			&i.Steerable,
 			&i.BranchName,
 			&i.LeftoverRef,
+			&i.ContextReceipt,
 		); err != nil {
 			return nil, err
 		}
@@ -119,7 +120,7 @@ const claimRun = `-- name: ClaimRun :one
 UPDATE runs SET status = 'claimed', runtime_id = $3, generation = $4,
     claimed_at = $5, last_heartbeat_at = $5, updated_at = $5
 WHERE workspace_id = $1 AND id = $2
-RETURNING id, workspace_id, issue_id, agent_id, runtime_id, trigger_kind, triggered_by_type, triggered_by_id, status, attempt, retry_of_run_id, generation, failure_kind, failure_message, session_id, claimed_at, started_at, finished_at, last_heartbeat_at, created_at, updated_at, acked_seq, chat_id, chat_turn_seq, squad_id, is_guest, workflow_step, trigger_context, run_mode, steerable, branch_name, leftover_ref
+RETURNING id, workspace_id, issue_id, agent_id, runtime_id, trigger_kind, triggered_by_type, triggered_by_id, status, attempt, retry_of_run_id, generation, failure_kind, failure_message, session_id, claimed_at, started_at, finished_at, last_heartbeat_at, created_at, updated_at, acked_seq, chat_id, chat_turn_seq, squad_id, is_guest, workflow_step, trigger_context, run_mode, steerable, branch_name, leftover_ref, context_receipt
 `
 
 type ClaimRunParams struct {
@@ -172,6 +173,7 @@ func (q *Queries) ClaimRun(ctx context.Context, arg ClaimRunParams) (Run, error)
 		&i.Steerable,
 		&i.BranchName,
 		&i.LeftoverRef,
+		&i.ContextReceipt,
 	)
 	return i, err
 }
@@ -252,7 +254,7 @@ INSERT INTO runs (
     $9, $10, $11, $12, $13, $14, 'queued',
     $15, $16, $17, $17
 )
-RETURNING id, workspace_id, issue_id, agent_id, runtime_id, trigger_kind, triggered_by_type, triggered_by_id, status, attempt, retry_of_run_id, generation, failure_kind, failure_message, session_id, claimed_at, started_at, finished_at, last_heartbeat_at, created_at, updated_at, acked_seq, chat_id, chat_turn_seq, squad_id, is_guest, workflow_step, trigger_context, run_mode, steerable, branch_name, leftover_ref
+RETURNING id, workspace_id, issue_id, agent_id, runtime_id, trigger_kind, triggered_by_type, triggered_by_id, status, attempt, retry_of_run_id, generation, failure_kind, failure_message, session_id, claimed_at, started_at, finished_at, last_heartbeat_at, created_at, updated_at, acked_seq, chat_id, chat_turn_seq, squad_id, is_guest, workflow_step, trigger_context, run_mode, steerable, branch_name, leftover_ref, context_receipt
 `
 
 type EnqueueRunParams struct {
@@ -329,6 +331,7 @@ func (q *Queries) EnqueueRun(ctx context.Context, arg EnqueueRunParams) (Run, er
 		&i.Steerable,
 		&i.BranchName,
 		&i.LeftoverRef,
+		&i.ContextReceipt,
 	)
 	return i, err
 }
@@ -420,7 +423,7 @@ func (q *Queries) GetAgentIssueSession(ctx context.Context, arg GetAgentIssueSes
 }
 
 const getChatRun = `-- name: GetChatRun :one
-SELECT r.id, r.workspace_id, r.issue_id, r.agent_id, r.runtime_id, r.trigger_kind, r.triggered_by_type, r.triggered_by_id, r.status, r.attempt, r.retry_of_run_id, r.generation, r.failure_kind, r.failure_message, r.session_id, r.claimed_at, r.started_at, r.finished_at, r.last_heartbeat_at, r.created_at, r.updated_at, r.acked_seq, r.chat_id, r.chat_turn_seq, r.squad_id, r.is_guest, r.workflow_step, r.trigger_context, r.run_mode, r.steerable, r.branch_name, r.leftover_ref FROM runs r
+SELECT r.id, r.workspace_id, r.issue_id, r.agent_id, r.runtime_id, r.trigger_kind, r.triggered_by_type, r.triggered_by_id, r.status, r.attempt, r.retry_of_run_id, r.generation, r.failure_kind, r.failure_message, r.session_id, r.claimed_at, r.started_at, r.finished_at, r.last_heartbeat_at, r.created_at, r.updated_at, r.acked_seq, r.chat_id, r.chat_turn_seq, r.squad_id, r.is_guest, r.workflow_step, r.trigger_context, r.run_mode, r.steerable, r.branch_name, r.leftover_ref, r.context_receipt FROM runs r
 JOIN chats c ON c.workspace_id = r.workspace_id AND c.id = r.chat_id
 WHERE r.workspace_id = $1 AND r.chat_id = $2 AND r.id = $3 AND c.owner_user_id = $4
 `
@@ -473,6 +476,7 @@ func (q *Queries) GetChatRun(ctx context.Context, arg GetChatRunParams) (Run, er
 		&i.Steerable,
 		&i.BranchName,
 		&i.LeftoverRef,
+		&i.ContextReceipt,
 	)
 	return i, err
 }
@@ -496,7 +500,7 @@ func (q *Queries) GetIssueColumnTopPosition(ctx context.Context, arg GetIssueCol
 }
 
 const getRun = `-- name: GetRun :one
-SELECT id, workspace_id, issue_id, agent_id, runtime_id, trigger_kind, triggered_by_type, triggered_by_id, status, attempt, retry_of_run_id, generation, failure_kind, failure_message, session_id, claimed_at, started_at, finished_at, last_heartbeat_at, created_at, updated_at, acked_seq, chat_id, chat_turn_seq, squad_id, is_guest, workflow_step, trigger_context, run_mode, steerable, branch_name, leftover_ref FROM runs WHERE workspace_id = $1 AND id = $2 AND issue_id IS NOT NULL
+SELECT id, workspace_id, issue_id, agent_id, runtime_id, trigger_kind, triggered_by_type, triggered_by_id, status, attempt, retry_of_run_id, generation, failure_kind, failure_message, session_id, claimed_at, started_at, finished_at, last_heartbeat_at, created_at, updated_at, acked_seq, chat_id, chat_turn_seq, squad_id, is_guest, workflow_step, trigger_context, run_mode, steerable, branch_name, leftover_ref, context_receipt FROM runs WHERE workspace_id = $1 AND id = $2 AND issue_id IS NOT NULL
 `
 
 type GetRunParams struct {
@@ -540,12 +544,13 @@ func (q *Queries) GetRun(ctx context.Context, arg GetRunParams) (Run, error) {
 		&i.Steerable,
 		&i.BranchName,
 		&i.LeftoverRef,
+		&i.ContextReceipt,
 	)
 	return i, err
 }
 
 const getRunInternal = `-- name: GetRunInternal :one
-SELECT id, workspace_id, issue_id, agent_id, runtime_id, trigger_kind, triggered_by_type, triggered_by_id, status, attempt, retry_of_run_id, generation, failure_kind, failure_message, session_id, claimed_at, started_at, finished_at, last_heartbeat_at, created_at, updated_at, acked_seq, chat_id, chat_turn_seq, squad_id, is_guest, workflow_step, trigger_context, run_mode, steerable, branch_name, leftover_ref FROM runs WHERE workspace_id = $1 AND id = $2
+SELECT id, workspace_id, issue_id, agent_id, runtime_id, trigger_kind, triggered_by_type, triggered_by_id, status, attempt, retry_of_run_id, generation, failure_kind, failure_message, session_id, claimed_at, started_at, finished_at, last_heartbeat_at, created_at, updated_at, acked_seq, chat_id, chat_turn_seq, squad_id, is_guest, workflow_step, trigger_context, run_mode, steerable, branch_name, leftover_ref, context_receipt FROM runs WHERE workspace_id = $1 AND id = $2
 `
 
 type GetRunInternalParams struct {
@@ -589,6 +594,7 @@ func (q *Queries) GetRunInternal(ctx context.Context, arg GetRunInternalParams) 
 		&i.Steerable,
 		&i.BranchName,
 		&i.LeftoverRef,
+		&i.ContextReceipt,
 	)
 	return i, err
 }
@@ -739,7 +745,7 @@ func (q *Queries) InsertRunToken(ctx context.Context, arg InsertRunTokenParams) 
 
 const listClaimCandidates = `-- name: ListClaimCandidates :many
 WITH eligible AS NOT MATERIALIZED (
-    SELECT r.id, r.workspace_id, r.issue_id, r.agent_id, r.runtime_id, r.trigger_kind, r.triggered_by_type, r.triggered_by_id, r.status, r.attempt, r.retry_of_run_id, r.generation, r.failure_kind, r.failure_message, r.session_id, r.claimed_at, r.started_at, r.finished_at, r.last_heartbeat_at, r.created_at, r.updated_at, r.acked_seq, r.chat_id, r.chat_turn_seq, r.squad_id, r.is_guest, r.workflow_step, r.trigger_context, r.run_mode, r.steerable, r.branch_name, r.leftover_ref FROM runs r
+    SELECT r.id, r.workspace_id, r.issue_id, r.agent_id, r.runtime_id, r.trigger_kind, r.triggered_by_type, r.triggered_by_id, r.status, r.attempt, r.retry_of_run_id, r.generation, r.failure_kind, r.failure_message, r.session_id, r.claimed_at, r.started_at, r.finished_at, r.last_heartbeat_at, r.created_at, r.updated_at, r.acked_seq, r.chat_id, r.chat_turn_seq, r.squad_id, r.is_guest, r.workflow_step, r.trigger_context, r.run_mode, r.steerable, r.branch_name, r.leftover_ref, r.context_receipt FROM runs r
     JOIN agents a ON a.workspace_id = r.workspace_id AND a.id = r.agent_id
     WHERE r.workspace_id = $1 AND r.status = 'queued' AND a.runtime_id = $2 AND a.archived_at IS NULL
         AND (SELECT count(*) FROM runs active WHERE active.workspace_id = r.workspace_id
@@ -888,7 +894,7 @@ func (q *Queries) ListRunProjectResources(ctx context.Context, arg ListRunProjec
 }
 
 const listRuns = `-- name: ListRuns :many
-SELECT id, workspace_id, issue_id, agent_id, runtime_id, trigger_kind, triggered_by_type, triggered_by_id, status, attempt, retry_of_run_id, generation, failure_kind, failure_message, session_id, claimed_at, started_at, finished_at, last_heartbeat_at, created_at, updated_at, acked_seq, chat_id, chat_turn_seq, squad_id, is_guest, workflow_step, trigger_context, run_mode, steerable, branch_name, leftover_ref FROM runs
+SELECT id, workspace_id, issue_id, agent_id, runtime_id, trigger_kind, triggered_by_type, triggered_by_id, status, attempt, retry_of_run_id, generation, failure_kind, failure_message, session_id, claimed_at, started_at, finished_at, last_heartbeat_at, created_at, updated_at, acked_seq, chat_id, chat_turn_seq, squad_id, is_guest, workflow_step, trigger_context, run_mode, steerable, branch_name, leftover_ref, context_receipt FROM runs
 WHERE workspace_id = $1 AND issue_id IS NOT NULL
     AND ($2::uuid IS NULL OR issue_id = $2)
     AND ($3::uuid IS NULL OR agent_id = $3)
@@ -960,6 +966,7 @@ func (q *Queries) ListRuns(ctx context.Context, arg ListRunsParams) ([]Run, erro
 			&i.Steerable,
 			&i.BranchName,
 			&i.LeftoverRef,
+			&i.ContextReceipt,
 		); err != nil {
 			return nil, err
 		}
@@ -1010,7 +1017,7 @@ func (q *Queries) ListSupersededRunCandidates(ctx context.Context, arg ListSuper
 }
 
 const listUnfinishedChatRuns = `-- name: ListUnfinishedChatRuns :many
-SELECT id, workspace_id, issue_id, agent_id, runtime_id, trigger_kind, triggered_by_type, triggered_by_id, status, attempt, retry_of_run_id, generation, failure_kind, failure_message, session_id, claimed_at, started_at, finished_at, last_heartbeat_at, created_at, updated_at, acked_seq, chat_id, chat_turn_seq, squad_id, is_guest, workflow_step, trigger_context, run_mode, steerable, branch_name, leftover_ref FROM runs WHERE workspace_id = $1 AND chat_id = $2
+SELECT id, workspace_id, issue_id, agent_id, runtime_id, trigger_kind, triggered_by_type, triggered_by_id, status, attempt, retry_of_run_id, generation, failure_kind, failure_message, session_id, claimed_at, started_at, finished_at, last_heartbeat_at, created_at, updated_at, acked_seq, chat_id, chat_turn_seq, squad_id, is_guest, workflow_step, trigger_context, run_mode, steerable, branch_name, leftover_ref, context_receipt FROM runs WHERE workspace_id = $1 AND chat_id = $2
     AND status IN ('queued', 'claimed', 'running')
 ORDER BY chat_turn_seq ASC, created_at ASC, id ASC
 `
@@ -1062,6 +1069,7 @@ func (q *Queries) ListUnfinishedChatRuns(ctx context.Context, arg ListUnfinished
 			&i.Steerable,
 			&i.BranchName,
 			&i.LeftoverRef,
+			&i.ContextReceipt,
 		); err != nil {
 			return nil, err
 		}
@@ -1074,7 +1082,7 @@ func (q *Queries) ListUnfinishedChatRuns(ctx context.Context, arg ListUnfinished
 }
 
 const listUnfinishedIssueRunsByAgentIDs = `-- name: ListUnfinishedIssueRunsByAgentIDs :many
-SELECT id, workspace_id, issue_id, agent_id, runtime_id, trigger_kind, triggered_by_type, triggered_by_id, status, attempt, retry_of_run_id, generation, failure_kind, failure_message, session_id, claimed_at, started_at, finished_at, last_heartbeat_at, created_at, updated_at, acked_seq, chat_id, chat_turn_seq, squad_id, is_guest, workflow_step, trigger_context, run_mode, steerable, branch_name, leftover_ref FROM runs
+SELECT id, workspace_id, issue_id, agent_id, runtime_id, trigger_kind, triggered_by_type, triggered_by_id, status, attempt, retry_of_run_id, generation, failure_kind, failure_message, session_id, claimed_at, started_at, finished_at, last_heartbeat_at, created_at, updated_at, acked_seq, chat_id, chat_turn_seq, squad_id, is_guest, workflow_step, trigger_context, run_mode, steerable, branch_name, leftover_ref, context_receipt FROM runs
 WHERE workspace_id = $1 AND issue_id = $2 AND agent_id = ANY($3::uuid[])
     AND status IN ('queued', 'claimed', 'running')
 ORDER BY id
@@ -1128,6 +1136,7 @@ func (q *Queries) ListUnfinishedIssueRunsByAgentIDs(ctx context.Context, arg Lis
 			&i.Steerable,
 			&i.BranchName,
 			&i.LeftoverRef,
+			&i.ContextReceipt,
 		); err != nil {
 			return nil, err
 		}
@@ -1140,7 +1149,7 @@ func (q *Queries) ListUnfinishedIssueRunsByAgentIDs(ctx context.Context, arg Lis
 }
 
 const lockActiveIssueRunByAgent = `-- name: LockActiveIssueRunByAgent :one
-SELECT id, workspace_id, issue_id, agent_id, runtime_id, trigger_kind, triggered_by_type, triggered_by_id, status, attempt, retry_of_run_id, generation, failure_kind, failure_message, session_id, claimed_at, started_at, finished_at, last_heartbeat_at, created_at, updated_at, acked_seq, chat_id, chat_turn_seq, squad_id, is_guest, workflow_step, trigger_context, run_mode, steerable, branch_name, leftover_ref FROM runs
+SELECT id, workspace_id, issue_id, agent_id, runtime_id, trigger_kind, triggered_by_type, triggered_by_id, status, attempt, retry_of_run_id, generation, failure_kind, failure_message, session_id, claimed_at, started_at, finished_at, last_heartbeat_at, created_at, updated_at, acked_seq, chat_id, chat_turn_seq, squad_id, is_guest, workflow_step, trigger_context, run_mode, steerable, branch_name, leftover_ref, context_receipt FROM runs
 WHERE workspace_id = $1 AND issue_id = $2 AND agent_id = $3
     AND status IN ('claimed', 'running')
 FOR UPDATE
@@ -1188,6 +1197,7 @@ func (q *Queries) LockActiveIssueRunByAgent(ctx context.Context, arg LockActiveI
 		&i.Steerable,
 		&i.BranchName,
 		&i.LeftoverRef,
+		&i.ContextReceipt,
 	)
 	return i, err
 }
@@ -1225,7 +1235,7 @@ func (q *Queries) LockAgentForRun(ctx context.Context, arg LockAgentForRunParams
 }
 
 const lockChatRun = `-- name: LockChatRun :one
-SELECT r.id, r.workspace_id, r.issue_id, r.agent_id, r.runtime_id, r.trigger_kind, r.triggered_by_type, r.triggered_by_id, r.status, r.attempt, r.retry_of_run_id, r.generation, r.failure_kind, r.failure_message, r.session_id, r.claimed_at, r.started_at, r.finished_at, r.last_heartbeat_at, r.created_at, r.updated_at, r.acked_seq, r.chat_id, r.chat_turn_seq, r.squad_id, r.is_guest, r.workflow_step, r.trigger_context, r.run_mode, r.steerable, r.branch_name, r.leftover_ref FROM runs r
+SELECT r.id, r.workspace_id, r.issue_id, r.agent_id, r.runtime_id, r.trigger_kind, r.triggered_by_type, r.triggered_by_id, r.status, r.attempt, r.retry_of_run_id, r.generation, r.failure_kind, r.failure_message, r.session_id, r.claimed_at, r.started_at, r.finished_at, r.last_heartbeat_at, r.created_at, r.updated_at, r.acked_seq, r.chat_id, r.chat_turn_seq, r.squad_id, r.is_guest, r.workflow_step, r.trigger_context, r.run_mode, r.steerable, r.branch_name, r.leftover_ref, r.context_receipt FROM runs r
 JOIN chats c ON c.workspace_id = r.workspace_id AND c.id = r.chat_id
 WHERE r.workspace_id = $1 AND r.chat_id = $2 AND r.id = $3 AND c.owner_user_id = $4
 FOR UPDATE OF r
@@ -1279,12 +1289,13 @@ func (q *Queries) LockChatRun(ctx context.Context, arg LockChatRunParams) (Run, 
 		&i.Steerable,
 		&i.BranchName,
 		&i.LeftoverRef,
+		&i.ContextReceipt,
 	)
 	return i, err
 }
 
 const lockChatRuns = `-- name: LockChatRuns :many
-SELECT id, workspace_id, issue_id, agent_id, runtime_id, trigger_kind, triggered_by_type, triggered_by_id, status, attempt, retry_of_run_id, generation, failure_kind, failure_message, session_id, claimed_at, started_at, finished_at, last_heartbeat_at, created_at, updated_at, acked_seq, chat_id, chat_turn_seq, squad_id, is_guest, workflow_step, trigger_context, run_mode, steerable, branch_name, leftover_ref FROM runs WHERE workspace_id = $1 AND chat_id = $2
+SELECT id, workspace_id, issue_id, agent_id, runtime_id, trigger_kind, triggered_by_type, triggered_by_id, status, attempt, retry_of_run_id, generation, failure_kind, failure_message, session_id, claimed_at, started_at, finished_at, last_heartbeat_at, created_at, updated_at, acked_seq, chat_id, chat_turn_seq, squad_id, is_guest, workflow_step, trigger_context, run_mode, steerable, branch_name, leftover_ref, context_receipt FROM runs WHERE workspace_id = $1 AND chat_id = $2
 ORDER BY id FOR UPDATE
 `
 
@@ -1335,6 +1346,7 @@ func (q *Queries) LockChatRuns(ctx context.Context, arg LockChatRunsParams) ([]R
 			&i.Steerable,
 			&i.BranchName,
 			&i.LeftoverRef,
+			&i.ContextReceipt,
 		); err != nil {
 			return nil, err
 		}
@@ -1347,7 +1359,7 @@ func (q *Queries) LockChatRuns(ctx context.Context, arg LockChatRunsParams) ([]R
 }
 
 const lockIssueRun = `-- name: LockIssueRun :one
-SELECT id, workspace_id, issue_id, agent_id, runtime_id, trigger_kind, triggered_by_type, triggered_by_id, status, attempt, retry_of_run_id, generation, failure_kind, failure_message, session_id, claimed_at, started_at, finished_at, last_heartbeat_at, created_at, updated_at, acked_seq, chat_id, chat_turn_seq, squad_id, is_guest, workflow_step, trigger_context, run_mode, steerable, branch_name, leftover_ref FROM runs WHERE workspace_id = $1 AND id = $2 AND issue_id IS NOT NULL FOR UPDATE
+SELECT id, workspace_id, issue_id, agent_id, runtime_id, trigger_kind, triggered_by_type, triggered_by_id, status, attempt, retry_of_run_id, generation, failure_kind, failure_message, session_id, claimed_at, started_at, finished_at, last_heartbeat_at, created_at, updated_at, acked_seq, chat_id, chat_turn_seq, squad_id, is_guest, workflow_step, trigger_context, run_mode, steerable, branch_name, leftover_ref, context_receipt FROM runs WHERE workspace_id = $1 AND id = $2 AND issue_id IS NOT NULL FOR UPDATE
 `
 
 type LockIssueRunParams struct {
@@ -1391,12 +1403,13 @@ func (q *Queries) LockIssueRun(ctx context.Context, arg LockIssueRunParams) (Run
 		&i.Steerable,
 		&i.BranchName,
 		&i.LeftoverRef,
+		&i.ContextReceipt,
 	)
 	return i, err
 }
 
 const lockQueuedIssueRunByAgent = `-- name: LockQueuedIssueRunByAgent :many
-SELECT id, workspace_id, issue_id, agent_id, runtime_id, trigger_kind, triggered_by_type, triggered_by_id, status, attempt, retry_of_run_id, generation, failure_kind, failure_message, session_id, claimed_at, started_at, finished_at, last_heartbeat_at, created_at, updated_at, acked_seq, chat_id, chat_turn_seq, squad_id, is_guest, workflow_step, trigger_context, run_mode, steerable, branch_name, leftover_ref FROM runs
+SELECT id, workspace_id, issue_id, agent_id, runtime_id, trigger_kind, triggered_by_type, triggered_by_id, status, attempt, retry_of_run_id, generation, failure_kind, failure_message, session_id, claimed_at, started_at, finished_at, last_heartbeat_at, created_at, updated_at, acked_seq, chat_id, chat_turn_seq, squad_id, is_guest, workflow_step, trigger_context, run_mode, steerable, branch_name, leftover_ref, context_receipt FROM runs
 WHERE workspace_id = $1 AND issue_id = $2 AND agent_id = $3 AND status = 'queued'
 ORDER BY id FOR UPDATE
 `
@@ -1449,6 +1462,7 @@ func (q *Queries) LockQueuedIssueRunByAgent(ctx context.Context, arg LockQueuedI
 			&i.Steerable,
 			&i.BranchName,
 			&i.LeftoverRef,
+			&i.ContextReceipt,
 		); err != nil {
 			return nil, err
 		}
@@ -1461,7 +1475,7 @@ func (q *Queries) LockQueuedIssueRunByAgent(ctx context.Context, arg LockQueuedI
 }
 
 const lockQueuedRun = `-- name: LockQueuedRun :one
-SELECT id, workspace_id, issue_id, agent_id, runtime_id, trigger_kind, triggered_by_type, triggered_by_id, status, attempt, retry_of_run_id, generation, failure_kind, failure_message, session_id, claimed_at, started_at, finished_at, last_heartbeat_at, created_at, updated_at, acked_seq, chat_id, chat_turn_seq, squad_id, is_guest, workflow_step, trigger_context, run_mode, steerable, branch_name, leftover_ref FROM runs WHERE workspace_id = $1 AND id = $2 AND status = 'queued'
+SELECT id, workspace_id, issue_id, agent_id, runtime_id, trigger_kind, triggered_by_type, triggered_by_id, status, attempt, retry_of_run_id, generation, failure_kind, failure_message, session_id, claimed_at, started_at, finished_at, last_heartbeat_at, created_at, updated_at, acked_seq, chat_id, chat_turn_seq, squad_id, is_guest, workflow_step, trigger_context, run_mode, steerable, branch_name, leftover_ref, context_receipt FROM runs WHERE workspace_id = $1 AND id = $2 AND status = 'queued'
 FOR UPDATE SKIP LOCKED
 `
 
@@ -1506,12 +1520,13 @@ func (q *Queries) LockQueuedRun(ctx context.Context, arg LockQueuedRunParams) (R
 		&i.Steerable,
 		&i.BranchName,
 		&i.LeftoverRef,
+		&i.ContextReceipt,
 	)
 	return i, err
 }
 
 const lockQueuedSquadRuns = `-- name: LockQueuedSquadRuns :many
-SELECT id, workspace_id, issue_id, agent_id, runtime_id, trigger_kind, triggered_by_type, triggered_by_id, status, attempt, retry_of_run_id, generation, failure_kind, failure_message, session_id, claimed_at, started_at, finished_at, last_heartbeat_at, created_at, updated_at, acked_seq, chat_id, chat_turn_seq, squad_id, is_guest, workflow_step, trigger_context, run_mode, steerable, branch_name, leftover_ref FROM runs WHERE workspace_id = $1 AND squad_id = $2 AND status = 'queued'
+SELECT id, workspace_id, issue_id, agent_id, runtime_id, trigger_kind, triggered_by_type, triggered_by_id, status, attempt, retry_of_run_id, generation, failure_kind, failure_message, session_id, claimed_at, started_at, finished_at, last_heartbeat_at, created_at, updated_at, acked_seq, chat_id, chat_turn_seq, squad_id, is_guest, workflow_step, trigger_context, run_mode, steerable, branch_name, leftover_ref, context_receipt FROM runs WHERE workspace_id = $1 AND squad_id = $2 AND status = 'queued'
 ORDER BY id FOR UPDATE
 `
 
@@ -1562,6 +1577,7 @@ func (q *Queries) LockQueuedSquadRuns(ctx context.Context, arg LockQueuedSquadRu
 			&i.Steerable,
 			&i.BranchName,
 			&i.LeftoverRef,
+			&i.ContextReceipt,
 		); err != nil {
 			return nil, err
 		}
@@ -1574,7 +1590,7 @@ func (q *Queries) LockQueuedSquadRuns(ctx context.Context, arg LockQueuedSquadRu
 }
 
 const lockRun = `-- name: LockRun :one
-SELECT id, workspace_id, issue_id, agent_id, runtime_id, trigger_kind, triggered_by_type, triggered_by_id, status, attempt, retry_of_run_id, generation, failure_kind, failure_message, session_id, claimed_at, started_at, finished_at, last_heartbeat_at, created_at, updated_at, acked_seq, chat_id, chat_turn_seq, squad_id, is_guest, workflow_step, trigger_context, run_mode, steerable, branch_name, leftover_ref FROM runs WHERE workspace_id = $1 AND id = $2 FOR UPDATE
+SELECT id, workspace_id, issue_id, agent_id, runtime_id, trigger_kind, triggered_by_type, triggered_by_id, status, attempt, retry_of_run_id, generation, failure_kind, failure_message, session_id, claimed_at, started_at, finished_at, last_heartbeat_at, created_at, updated_at, acked_seq, chat_id, chat_turn_seq, squad_id, is_guest, workflow_step, trigger_context, run_mode, steerable, branch_name, leftover_ref, context_receipt FROM runs WHERE workspace_id = $1 AND id = $2 FOR UPDATE
 `
 
 type LockRunParams struct {
@@ -1618,6 +1634,7 @@ func (q *Queries) LockRun(ctx context.Context, arg LockRunParams) (Run, error) {
 		&i.Steerable,
 		&i.BranchName,
 		&i.LeftoverRef,
+		&i.ContextReceipt,
 	)
 	return i, err
 }
@@ -1639,7 +1656,7 @@ func (q *Queries) LockRunStatusForShare(ctx context.Context, arg LockRunStatusFo
 }
 
 const lockRunsByID = `-- name: LockRunsByID :many
-SELECT id, workspace_id, issue_id, agent_id, runtime_id, trigger_kind, triggered_by_type, triggered_by_id, status, attempt, retry_of_run_id, generation, failure_kind, failure_message, session_id, claimed_at, started_at, finished_at, last_heartbeat_at, created_at, updated_at, acked_seq, chat_id, chat_turn_seq, squad_id, is_guest, workflow_step, trigger_context, run_mode, steerable, branch_name, leftover_ref FROM runs WHERE workspace_id = $1 AND id = ANY($2::uuid[])
+SELECT id, workspace_id, issue_id, agent_id, runtime_id, trigger_kind, triggered_by_type, triggered_by_id, status, attempt, retry_of_run_id, generation, failure_kind, failure_message, session_id, claimed_at, started_at, finished_at, last_heartbeat_at, created_at, updated_at, acked_seq, chat_id, chat_turn_seq, squad_id, is_guest, workflow_step, trigger_context, run_mode, steerable, branch_name, leftover_ref, context_receipt FROM runs WHERE workspace_id = $1 AND id = ANY($2::uuid[])
 ORDER BY id FOR UPDATE
 `
 
@@ -1690,6 +1707,7 @@ func (q *Queries) LockRunsByID(ctx context.Context, arg LockRunsByIDParams) ([]R
 			&i.Steerable,
 			&i.BranchName,
 			&i.LeftoverRef,
+			&i.ContextReceipt,
 		); err != nil {
 			return nil, err
 		}
@@ -1702,7 +1720,7 @@ func (q *Queries) LockRunsByID(ctx context.Context, arg LockRunsByIDParams) ([]R
 }
 
 const lockUnfinishedAgentRuns = `-- name: LockUnfinishedAgentRuns :many
-SELECT id, workspace_id, issue_id, agent_id, runtime_id, trigger_kind, triggered_by_type, triggered_by_id, status, attempt, retry_of_run_id, generation, failure_kind, failure_message, session_id, claimed_at, started_at, finished_at, last_heartbeat_at, created_at, updated_at, acked_seq, chat_id, chat_turn_seq, squad_id, is_guest, workflow_step, trigger_context, run_mode, steerable, branch_name, leftover_ref FROM runs WHERE workspace_id = $1 AND agent_id = $2 AND status IN ('queued', 'claimed', 'running')
+SELECT id, workspace_id, issue_id, agent_id, runtime_id, trigger_kind, triggered_by_type, triggered_by_id, status, attempt, retry_of_run_id, generation, failure_kind, failure_message, session_id, claimed_at, started_at, finished_at, last_heartbeat_at, created_at, updated_at, acked_seq, chat_id, chat_turn_seq, squad_id, is_guest, workflow_step, trigger_context, run_mode, steerable, branch_name, leftover_ref, context_receipt FROM runs WHERE workspace_id = $1 AND agent_id = $2 AND status IN ('queued', 'claimed', 'running')
 ORDER BY id FOR UPDATE
 `
 
@@ -1753,6 +1771,7 @@ func (q *Queries) LockUnfinishedAgentRuns(ctx context.Context, arg LockUnfinishe
 			&i.Steerable,
 			&i.BranchName,
 			&i.LeftoverRef,
+			&i.ContextReceipt,
 		); err != nil {
 			return nil, err
 		}
@@ -1765,7 +1784,7 @@ func (q *Queries) LockUnfinishedAgentRuns(ctx context.Context, arg LockUnfinishe
 }
 
 const lockUnfinishedIssueRuns = `-- name: LockUnfinishedIssueRuns :many
-SELECT id, workspace_id, issue_id, agent_id, runtime_id, trigger_kind, triggered_by_type, triggered_by_id, status, attempt, retry_of_run_id, generation, failure_kind, failure_message, session_id, claimed_at, started_at, finished_at, last_heartbeat_at, created_at, updated_at, acked_seq, chat_id, chat_turn_seq, squad_id, is_guest, workflow_step, trigger_context, run_mode, steerable, branch_name, leftover_ref FROM runs WHERE workspace_id = $1 AND issue_id = $2 AND status IN ('queued', 'claimed', 'running')
+SELECT id, workspace_id, issue_id, agent_id, runtime_id, trigger_kind, triggered_by_type, triggered_by_id, status, attempt, retry_of_run_id, generation, failure_kind, failure_message, session_id, claimed_at, started_at, finished_at, last_heartbeat_at, created_at, updated_at, acked_seq, chat_id, chat_turn_seq, squad_id, is_guest, workflow_step, trigger_context, run_mode, steerable, branch_name, leftover_ref, context_receipt FROM runs WHERE workspace_id = $1 AND issue_id = $2 AND status IN ('queued', 'claimed', 'running')
 ORDER BY id FOR UPDATE
 `
 
@@ -1816,6 +1835,7 @@ func (q *Queries) LockUnfinishedIssueRuns(ctx context.Context, arg LockUnfinishe
 			&i.Steerable,
 			&i.BranchName,
 			&i.LeftoverRef,
+			&i.ContextReceipt,
 		); err != nil {
 			return nil, err
 		}
@@ -1830,7 +1850,7 @@ func (q *Queries) LockUnfinishedIssueRuns(ctx context.Context, arg LockUnfinishe
 const markQueuedIssueRunRestart = `-- name: MarkQueuedIssueRunRestart :one
 UPDATE runs SET trigger_kind = 'restart', updated_at = $1
 WHERE workspace_id = $2 AND id = $3 AND issue_id IS NOT NULL AND status = 'queued'
-RETURNING id, workspace_id, issue_id, agent_id, runtime_id, trigger_kind, triggered_by_type, triggered_by_id, status, attempt, retry_of_run_id, generation, failure_kind, failure_message, session_id, claimed_at, started_at, finished_at, last_heartbeat_at, created_at, updated_at, acked_seq, chat_id, chat_turn_seq, squad_id, is_guest, workflow_step, trigger_context, run_mode, steerable, branch_name, leftover_ref
+RETURNING id, workspace_id, issue_id, agent_id, runtime_id, trigger_kind, triggered_by_type, triggered_by_id, status, attempt, retry_of_run_id, generation, failure_kind, failure_message, session_id, claimed_at, started_at, finished_at, last_heartbeat_at, created_at, updated_at, acked_seq, chat_id, chat_turn_seq, squad_id, is_guest, workflow_step, trigger_context, run_mode, steerable, branch_name, leftover_ref, context_receipt
 `
 
 type MarkQueuedIssueRunRestartParams struct {
@@ -1875,6 +1895,7 @@ func (q *Queries) MarkQueuedIssueRunRestart(ctx context.Context, arg MarkQueuedI
 		&i.Steerable,
 		&i.BranchName,
 		&i.LeftoverRef,
+		&i.ContextReceipt,
 	)
 	return i, err
 }
@@ -1882,9 +1903,9 @@ func (q *Queries) MarkQueuedIssueRunRestart(ctx context.Context, arg MarkQueuedI
 const requeueUndeliveredRun = `-- name: RequeueUndeliveredRun :one
 UPDATE runs SET status = 'queued', generation = 0,
     claimed_at = NULL, last_heartbeat_at = NULL, updated_at = $1,
-    squad_id = $2, is_guest = $3
+    squad_id = $2, is_guest = $3, context_receipt = NULL
 WHERE workspace_id = $4 AND id = $5
-RETURNING id, workspace_id, issue_id, agent_id, runtime_id, trigger_kind, triggered_by_type, triggered_by_id, status, attempt, retry_of_run_id, generation, failure_kind, failure_message, session_id, claimed_at, started_at, finished_at, last_heartbeat_at, created_at, updated_at, acked_seq, chat_id, chat_turn_seq, squad_id, is_guest, workflow_step, trigger_context, run_mode, steerable, branch_name, leftover_ref
+RETURNING id, workspace_id, issue_id, agent_id, runtime_id, trigger_kind, triggered_by_type, triggered_by_id, status, attempt, retry_of_run_id, generation, failure_kind, failure_message, session_id, claimed_at, started_at, finished_at, last_heartbeat_at, created_at, updated_at, acked_seq, chat_id, chat_turn_seq, squad_id, is_guest, workflow_step, trigger_context, run_mode, steerable, branch_name, leftover_ref, context_receipt
 `
 
 type RequeueUndeliveredRunParams struct {
@@ -1937,6 +1958,7 @@ func (q *Queries) RequeueUndeliveredRun(ctx context.Context, arg RequeueUndelive
 		&i.Steerable,
 		&i.BranchName,
 		&i.LeftoverRef,
+		&i.ContextReceipt,
 	)
 	return i, err
 }
@@ -1962,7 +1984,7 @@ SET branch_name = CASE WHEN branch_name = '' THEN $1 ELSE branch_name END,
     leftover_ref = CASE WHEN leftover_ref = '' THEN $2 ELSE leftover_ref END,
     updated_at = $3
 WHERE workspace_id = $4 AND id = $5 AND status = 'cancelled'
-RETURNING id, workspace_id, issue_id, agent_id, runtime_id, trigger_kind, triggered_by_type, triggered_by_id, status, attempt, retry_of_run_id, generation, failure_kind, failure_message, session_id, claimed_at, started_at, finished_at, last_heartbeat_at, created_at, updated_at, acked_seq, chat_id, chat_turn_seq, squad_id, is_guest, workflow_step, trigger_context, run_mode, steerable, branch_name, leftover_ref
+RETURNING id, workspace_id, issue_id, agent_id, runtime_id, trigger_kind, triggered_by_type, triggered_by_id, status, attempt, retry_of_run_id, generation, failure_kind, failure_message, session_id, claimed_at, started_at, finished_at, last_heartbeat_at, created_at, updated_at, acked_seq, chat_id, chat_turn_seq, squad_id, is_guest, workflow_step, trigger_context, run_mode, steerable, branch_name, leftover_ref, context_receipt
 `
 
 type SetCancelledRunDeliveryParams struct {
@@ -2015,8 +2037,34 @@ func (q *Queries) SetCancelledRunDelivery(ctx context.Context, arg SetCancelledR
 		&i.Steerable,
 		&i.BranchName,
 		&i.LeftoverRef,
+		&i.ContextReceipt,
 	)
 	return i, err
+}
+
+const setRunContextReceipt = `-- name: SetRunContextReceipt :execrows
+UPDATE runs SET context_receipt = $1
+WHERE workspace_id = $2 AND id = $3 AND status = 'claimed' AND generation = $4
+`
+
+type SetRunContextReceiptParams struct {
+	ContextReceipt []byte    `json:"context_receipt"`
+	WorkspaceID    uuid.UUID `json:"workspace_id"`
+	ID             uuid.UUID `json:"id"`
+	Generation     int64     `json:"generation"`
+}
+
+func (q *Queries) SetRunContextReceipt(ctx context.Context, arg SetRunContextReceiptParams) (int64, error) {
+	result, err := q.db.Exec(ctx, setRunContextReceipt,
+		arg.ContextReceipt,
+		arg.WorkspaceID,
+		arg.ID,
+		arg.Generation,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const setRunSession = `-- name: SetRunSession :exec
@@ -2044,7 +2092,7 @@ const setRunTerminal = `-- name: SetRunTerminal :one
 UPDATE runs SET status = $3, failure_kind = $4, failure_message = $5,
     session_id = $6, branch_name = $7, leftover_ref = $8, finished_at = $9, updated_at = $9
 WHERE workspace_id = $1 AND id = $2
-RETURNING id, workspace_id, issue_id, agent_id, runtime_id, trigger_kind, triggered_by_type, triggered_by_id, status, attempt, retry_of_run_id, generation, failure_kind, failure_message, session_id, claimed_at, started_at, finished_at, last_heartbeat_at, created_at, updated_at, acked_seq, chat_id, chat_turn_seq, squad_id, is_guest, workflow_step, trigger_context, run_mode, steerable, branch_name, leftover_ref
+RETURNING id, workspace_id, issue_id, agent_id, runtime_id, trigger_kind, triggered_by_type, triggered_by_id, status, attempt, retry_of_run_id, generation, failure_kind, failure_message, session_id, claimed_at, started_at, finished_at, last_heartbeat_at, created_at, updated_at, acked_seq, chat_id, chat_turn_seq, squad_id, is_guest, workflow_step, trigger_context, run_mode, steerable, branch_name, leftover_ref, context_receipt
 `
 
 type SetRunTerminalParams struct {
@@ -2105,6 +2153,7 @@ func (q *Queries) SetRunTerminal(ctx context.Context, arg SetRunTerminalParams) 
 		&i.Steerable,
 		&i.BranchName,
 		&i.LeftoverRef,
+		&i.ContextReceipt,
 	)
 	return i, err
 }
@@ -2113,7 +2162,7 @@ const startRun = `-- name: StartRun :one
 UPDATE runs SET status = 'running', started_at = $3,
     last_heartbeat_at = $3, updated_at = $3
 WHERE workspace_id = $1 AND id = $2
-RETURNING id, workspace_id, issue_id, agent_id, runtime_id, trigger_kind, triggered_by_type, triggered_by_id, status, attempt, retry_of_run_id, generation, failure_kind, failure_message, session_id, claimed_at, started_at, finished_at, last_heartbeat_at, created_at, updated_at, acked_seq, chat_id, chat_turn_seq, squad_id, is_guest, workflow_step, trigger_context, run_mode, steerable, branch_name, leftover_ref
+RETURNING id, workspace_id, issue_id, agent_id, runtime_id, trigger_kind, triggered_by_type, triggered_by_id, status, attempt, retry_of_run_id, generation, failure_kind, failure_message, session_id, claimed_at, started_at, finished_at, last_heartbeat_at, created_at, updated_at, acked_seq, chat_id, chat_turn_seq, squad_id, is_guest, workflow_step, trigger_context, run_mode, steerable, branch_name, leftover_ref, context_receipt
 `
 
 type StartRunParams struct {
@@ -2158,6 +2207,7 @@ func (q *Queries) StartRun(ctx context.Context, arg StartRunParams) (Run, error)
 		&i.Steerable,
 		&i.BranchName,
 		&i.LeftoverRef,
+		&i.ContextReceipt,
 	)
 	return i, err
 }
@@ -2170,7 +2220,7 @@ WITH locked AS MATERIALIZED (
 )
 UPDATE runs r SET squad_id = NULL, is_guest = false, updated_at = $1
 WHERE r.workspace_id = $2 AND r.id IN (SELECT id FROM locked)
-RETURNING id, workspace_id, issue_id, agent_id, runtime_id, trigger_kind, triggered_by_type, triggered_by_id, status, attempt, retry_of_run_id, generation, failure_kind, failure_message, session_id, claimed_at, started_at, finished_at, last_heartbeat_at, created_at, updated_at, acked_seq, chat_id, chat_turn_seq, squad_id, is_guest, workflow_step, trigger_context, run_mode, steerable, branch_name, leftover_ref
+RETURNING id, workspace_id, issue_id, agent_id, runtime_id, trigger_kind, triggered_by_type, triggered_by_id, status, attempt, retry_of_run_id, generation, failure_kind, failure_message, session_id, claimed_at, started_at, finished_at, last_heartbeat_at, created_at, updated_at, acked_seq, chat_id, chat_turn_seq, squad_id, is_guest, workflow_step, trigger_context, run_mode, steerable, branch_name, leftover_ref, context_receipt
 `
 
 type TransferQueuedSquadLeaderRunsParams struct {
@@ -2227,6 +2277,7 @@ func (q *Queries) TransferQueuedSquadLeaderRuns(ctx context.Context, arg Transfe
 			&i.Steerable,
 			&i.BranchName,
 			&i.LeftoverRef,
+			&i.ContextReceipt,
 		); err != nil {
 			return nil, err
 		}
@@ -2238,10 +2289,69 @@ func (q *Queries) TransferQueuedSquadLeaderRuns(ctx context.Context, arg Transfe
 	return items, nil
 }
 
+const updateRunContextReceipt = `-- name: UpdateRunContextReceipt :one
+UPDATE runs SET context_receipt = $1, updated_at = $2
+WHERE workspace_id = $3 AND id = $4
+RETURNING id, workspace_id, issue_id, agent_id, runtime_id, trigger_kind, triggered_by_type, triggered_by_id, status, attempt, retry_of_run_id, generation, failure_kind, failure_message, session_id, claimed_at, started_at, finished_at, last_heartbeat_at, created_at, updated_at, acked_seq, chat_id, chat_turn_seq, squad_id, is_guest, workflow_step, trigger_context, run_mode, steerable, branch_name, leftover_ref, context_receipt
+`
+
+type UpdateRunContextReceiptParams struct {
+	ContextReceipt []byte    `json:"context_receipt"`
+	UpdatedAt      time.Time `json:"updated_at"`
+	WorkspaceID    uuid.UUID `json:"workspace_id"`
+	ID             uuid.UUID `json:"id"`
+}
+
+func (q *Queries) UpdateRunContextReceipt(ctx context.Context, arg UpdateRunContextReceiptParams) (Run, error) {
+	row := q.db.QueryRow(ctx, updateRunContextReceipt,
+		arg.ContextReceipt,
+		arg.UpdatedAt,
+		arg.WorkspaceID,
+		arg.ID,
+	)
+	var i Run
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.IssueID,
+		&i.AgentID,
+		&i.RuntimeID,
+		&i.TriggerKind,
+		&i.TriggeredByType,
+		&i.TriggeredByID,
+		&i.Status,
+		&i.Attempt,
+		&i.RetryOfRunID,
+		&i.Generation,
+		&i.FailureKind,
+		&i.FailureMessage,
+		&i.SessionID,
+		&i.ClaimedAt,
+		&i.StartedAt,
+		&i.FinishedAt,
+		&i.LastHeartbeatAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.AckedSeq,
+		&i.ChatID,
+		&i.ChatTurnSeq,
+		&i.SquadID,
+		&i.IsGuest,
+		&i.WorkflowStep,
+		&i.TriggerContext,
+		&i.RunMode,
+		&i.Steerable,
+		&i.BranchName,
+		&i.LeftoverRef,
+		&i.ContextReceipt,
+	)
+	return i, err
+}
+
 const upgradeRunSteerable = `-- name: UpgradeRunSteerable :one
 UPDATE runs SET steerable = true, updated_at = $1
 WHERE workspace_id = $2 AND id = $3 AND status = 'running' AND NOT steerable
-RETURNING id, workspace_id, issue_id, agent_id, runtime_id, trigger_kind, triggered_by_type, triggered_by_id, status, attempt, retry_of_run_id, generation, failure_kind, failure_message, session_id, claimed_at, started_at, finished_at, last_heartbeat_at, created_at, updated_at, acked_seq, chat_id, chat_turn_seq, squad_id, is_guest, workflow_step, trigger_context, run_mode, steerable, branch_name, leftover_ref
+RETURNING id, workspace_id, issue_id, agent_id, runtime_id, trigger_kind, triggered_by_type, triggered_by_id, status, attempt, retry_of_run_id, generation, failure_kind, failure_message, session_id, claimed_at, started_at, finished_at, last_heartbeat_at, created_at, updated_at, acked_seq, chat_id, chat_turn_seq, squad_id, is_guest, workflow_step, trigger_context, run_mode, steerable, branch_name, leftover_ref, context_receipt
 `
 
 type UpgradeRunSteerableParams struct {
@@ -2286,6 +2396,7 @@ func (q *Queries) UpgradeRunSteerable(ctx context.Context, arg UpgradeRunSteerab
 		&i.Steerable,
 		&i.BranchName,
 		&i.LeftoverRef,
+		&i.ContextReceipt,
 	)
 	return i, err
 }

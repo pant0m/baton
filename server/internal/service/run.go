@@ -171,6 +171,9 @@ func lockDaemonRun(ctx context.Context, q *db.Queries, wsID, owner, runID, runti
 }
 
 func (s *RunService) StartRun(ctx context.Context, wsID, ownerUserID, runID uuid.UUID, req protocol.StartRunRequest) (protocol.StartRunResponse, error) {
+	if err := validateRunContextAck(req.ContextAck); err != nil {
+		return protocol.StartRunResponse{}, err
+	}
 	var row db.Run
 	var changed bool
 	var audience *uuid.UUID
@@ -192,6 +195,12 @@ func (s *RunService) StartRun(ctx context.Context, wsID, ownerUserID, runID uuid
 		default:
 			return ErrRunNotStartable
 		}
+		var acked bool
+		row, acked, err = ackRunContextReceipt(ctx, q, row, req.ContextAck, s.now())
+		if err != nil {
+			return err
+		}
+		changed = changed || acked
 		if req.Steerable && !row.Steerable {
 			row, err = q.UpgradeRunSteerable(ctx, db.UpgradeRunSteerableParams{WorkspaceID: wsID, ID: runID, UpdatedAt: s.now()})
 			if err != nil {

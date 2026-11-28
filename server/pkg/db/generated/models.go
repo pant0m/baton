@@ -319,6 +319,7 @@ type Run struct {
 	Steerable       bool               `json:"steerable"`
 	BranchName      string             `json:"branch_name"`
 	LeftoverRef     string             `json:"leftover_ref"`
+	ContextReceipt  []byte             `json:"context_receipt"`
 }
 
 type RunEvent struct {

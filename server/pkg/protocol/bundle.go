@@ -209,9 +209,10 @@ type MCPServerConfig struct {
 }
 
 type StartRunRequest struct {
-	RuntimeID  uuid.UUID `json:"runtime_id"`
-	Generation int64     `json:"generation"`
-	Steerable  bool      `json:"steerable,omitempty"`
+	RuntimeID  uuid.UUID      `json:"runtime_id"`
+	Generation int64          `json:"generation"`
+	Steerable  bool           `json:"steerable,omitempty"`
+	ContextAck *RunContextAck `json:"context_ack,omitempty"`
 }
 
 type StartRunResponse struct {

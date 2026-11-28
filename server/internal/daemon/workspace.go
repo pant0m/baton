@@ -57,7 +57,7 @@ func prepareWorkspace(ctx context.Context, cfg WorkspaceConfig, locks *DirLocks,
 		if chatID == uuid.Nil {
 			return nil, nil, &PreparationError{"invalid_chat", "chat run is missing a chat ID"}
 		}
-		return prepareChatWorkspace(ctx, cfg, locks, chatID)
+		return withStrategy("chat")(prepareChatWorkspace(ctx, cfg, locks, chatID))
 	}
 	issueID := bundle.Run.IssueID.String()
 	var repo *protocol.ProjectResourceSnapshot
@@ -84,16 +84,26 @@ func prepareWorkspace(ctx context.Context, cfg WorkspaceConfig, locks *DirLocks,
 	}
 	if repo == nil {
 		path := filepath.Join(cfg.DataDir, "scratch", issueID)
-		return lockWorkspace(ctx, locks, path, "", func() error { return os.MkdirAll(path, 0700) })
+		return withStrategy("scratch")(lockWorkspace(ctx, locks, path, "", func() error { return os.MkdirAll(path, 0700) }))
 	}
 	if !validGitURL(repo.URL, cfg.AllowFileGitURLs) || !validGitRef(repo.GitRef) {
 		return nil, nil, &PreparationError{"invalid_repository", "repository URL or ref is not allowed"}
 	}
 	path := filepath.Join(cfg.DataDir, "worktrees", bundle.Project.ID.String(), issueID)
 	mirror := filepath.Join(cfg.DataDir, "repos", fmt.Sprintf("%x.git", sha256.Sum256([]byte(repo.URL))))
-	return lockWorkspace(ctx, locks, path, mirror, func() error {
+	return withStrategy("repo_worktree")(lockWorkspace(ctx, locks, path, mirror, func() error {
 		return prepareWorktree(ctx, cfg, path, mirror, *repo)
-	})
+	}))
+}
+
+// withStrategy labels a prepared workspace with how it was laid out.
+func withStrategy(strategy string) func(*workspace, func(), error) (*workspace, func(), error) {
+	return func(work *workspace, release func(), err error) (*workspace, func(), error) {
+		if work != nil {
+			work.strategy = strategy
+		}
+		return work, release, err
+	}
 }
 
 type workspace struct {
@@ -102,6 +112,8 @@ type workspace struct {
 	rel           string
 	intended      string
 	localWorktree *localWorktreeSession
+	// strategy is scratch, repo_worktree, local_in_place, local_worktree, or chat.
+	strategy string
 }
 
 func prepareChatWorkspace(ctx context.Context, cfg WorkspaceConfig, locks *DirLocks, chatID uuid.UUID) (*workspace, func(), error) {
@@ -246,6 +258,7 @@ func prepareLocalWorkspace(ctx context.Context, cfg WorkspaceConfig, locks *DirL
 			release()
 			return nil, nil, err
 		}
+		work.strategy = "local_in_place"
 		return work, release, nil
 	case "worktree":
 		defer work.close()
@@ -258,7 +271,7 @@ func prepareLocalWorkspace(ctx context.Context, cfg WorkspaceConfig, locks *DirL
 			session.discard(context.WithoutCancel(ctx))
 			return nil, nil, err
 		}
-		wtWork := &workspace{Root: root, intended: filepath.Clean(session.workDir), localWorktree: session}
+		wtWork := &workspace{Root: root, intended: filepath.Clean(session.workDir), localWorktree: session, strategy: "local_worktree"}
 		return wtWork, func() { root.Close() }, nil
 	default:
 		work.close()
