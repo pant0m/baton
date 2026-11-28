@@ -899,6 +899,31 @@ test("timeline run cards show details, include older active runs, and refresh lo
   expect(runIds()).toEqual(["older", "active", "completed", "failed", "inserted"]);
 });
 
+test("a timeline run card shows its delivered branch only when one is set", async () => {
+  const run = (id: string, branch_name?: string) => ({
+    id, status: "completed", created_at: "2026-11-27T00:00:50Z", updated_at: "2026-11-27T00:00:50Z", workspace_id: workspace.id,
+    agent_id: archivedAgent.id, issue_id: parent.id, runtime_id: null, trigger_kind: "assign", triggered_by_type: "member",
+    triggered_by_id: aliceId, attempt: 1, retry_of_run_id: null, failure_kind: "", failure_message: "", claimed_at: null,
+    started_at: null, finished_at: null, last_heartbeat_at: null, ...(branch_name === undefined ? {} : { branch_name }),
+  });
+  mount({
+    respond: ({ path }, search) => {
+      if (path === "/api/agents") return Response.json({ agents: [archivedAgent] });
+      if (path === endpoint + "/runs") return Response.json(search.get("status")
+        ? { runs: [], next_cursor: null }
+        : { runs: [run("delivered", "baton/fix-login"), run("plain")], next_cursor: null });
+    },
+  });
+  const timeline = within(await screen.findByRole("region", { name: t("issueActivityHeading") }));
+  const card = (id: string) => within(timeline.getAllByRole("link", { name: t("runViewLogs") })
+    .find(link => link.getAttribute("href")?.endsWith(`/${id}`))!.closest("li")!);
+  await waitFor(() => expect(timeline.getAllByRole("link", { name: t("runViewLogs") })).toHaveLength(2));
+  const delivered = card("delivered");
+  expect(delivered.getByText(tCollab("runBranch"))).toBeTruthy();
+  expect(delivered.getByText("baton/fix-login").tagName).toBe("CODE");
+  expect(card("plain").queryByText(tCollab("runBranch"))).toBeNull();
+});
+
 test("the timeline jump button scrolls to the comment composer at the end", async () => {
   mount();
   const timeline = await screen.findByRole("region", { name: t("issueActivityHeading") });

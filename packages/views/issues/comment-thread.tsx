@@ -2,7 +2,7 @@ import {
   generateClientOpId, parseBusyRunConflict, useCreateCommentMutation, useDeleteCommentMutation, useUpdateCommentMutation, workKeys,
   type Agent, type BusyRunConflict, type Comment, type CommentList, type CreateCommentInput, type Member,
 } from "@baton/core";
-import { Badge, Button, ConfirmDialog } from "@baton/ui";
+import { Avatar, Badge, Button, ConfirmDialog } from "@baton/ui";
 import { useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 import { errorMessage } from "../error-message";
@@ -103,9 +103,14 @@ function LiveComment({ comment, ...context }: Context & { comment: Comment }) {
   const canManage = role === "owner" || role === "admin" ||
     (comment.author.type === "member" && comment.author.id === me.user.id);
   const close = () => setAction(undefined);
-  return <article className="grid min-w-0 gap-2">
+  const author = actorLabel(comment.author, context.membersReady ? context.members : undefined, context.membersTruncated, context.agents);
+  return <article className="grid min-w-0 gap-2 rounded-panel border border-divider bg-surface p-3 shadow-(--shadow-card)">
     <header className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-caption text-muted">
-      <span className="font-medium text-ink">{actorLabel(comment.author, context.membersReady ? context.members : undefined, context.membersTruncated, context.agents)}</span>
+      <span className="inline-flex min-w-0 items-center gap-1.5 self-center">
+        {author !== t("issueMemberUnavailable") &&
+          <Avatar name={author} kind={comment.author.type === "agent" ? "agent" : "member"} size="xs" />}
+        <span className="font-medium text-ink wrap-anywhere">{author}</span>
+      </span>
       <IssueTime value={comment.createdAt} />
       {comment.isNote && <Badge>{t("issueCommentNote")}</Badge>}
     </header>

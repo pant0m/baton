@@ -1,5 +1,5 @@
 import { paths, type Agent, type Issue, type Member } from "@baton/core";
-import { Badge, Button, Menu } from "@baton/ui";
+import { Avatar, Badge, Button, Menu, type BadgeTone } from "@baton/ui";
 import { useSortable } from "@dnd-kit/sortable";
 import { type ReactNode } from "react";
 import { format, t } from "../i18n";
@@ -23,7 +23,11 @@ type CardProps = {
   onMove: (target: MoveTarget) => void;
 };
 
-const panel = "flex min-w-0 items-start justify-between gap-2 rounded-control border border-divider bg-surface p-3";
+const panel = "flex min-w-0 items-start justify-between gap-2 rounded-control border border-divider bg-surface p-3 shadow-(--shadow-card) transition-colors hover:border-border-strong";
+
+const priorityTones: Record<Issue["priority"], BadgeTone> = {
+  urgent: "danger", high: "warning", medium: "info", low: "neutral", none: "neutral", unknown: "neutral",
+};
 
 function CardContent({ issue, members, membersTruncated, agents, statuses, statusName, previous, next, onMove, handle, row }: CardProps & {
   handle?: ReactNode;
@@ -48,8 +52,12 @@ function CardContent({ issue, members, membersTruncated, agents, statuses, statu
           <NavigationLink href={paths.issue(slug, issue.identifier)}>{issue.title}</NavigationLink>
         </span>
         <div className="flex min-w-0 flex-wrap items-center gap-2 text-caption text-muted">
-          <Badge>{issuePriorityLabel(issue.priority)}</Badge>
-          {assigneeName && <span className="wrap-anywhere">{assigneeName}</span>}
+          <Badge tone={priorityTones[issue.priority]}>{issuePriorityLabel(issue.priority)}</Badge>
+          {assignee && assigneeName && <span className="inline-flex min-w-0 items-center gap-1.5">
+            {assigneeName !== t("issueMemberUnavailable") && <Avatar name={assigneeName} size="xs"
+              kind={assignee.type === "agent" ? "agent" : assignee.type === "squad" ? "squad" : "member"} />}
+            <span className="wrap-anywhere">{assigneeName}</span>
+          </span>}
           {issue.subIssueCount > 0 && <span className="tabular-nums" aria-label={format(t("issueSubtaskProgress"), {
             done: issue.subIssueDoneCount, total: issue.subIssueCount,
           })}>{issue.subIssueDoneCount}/{issue.subIssueCount}</span>}

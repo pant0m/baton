@@ -66,7 +66,7 @@ export function BoardColumn({ statusKey, filters, other, list, blocked, members,
   const content = <>
     <div className="mb-3 flex items-baseline gap-2">
       <h3 id={heading} tabIndex={-1} className="min-w-0 flex-1 font-semibold wrap-anywhere">{statusName(statusKey)}</h3>
-      {query.data && <span className="shrink-0 text-caption text-muted tabular-nums">{cards.length}{query.hasNextPage ? "+" : ""}</span>}
+      {query.data && <span className="shrink-0 rounded-full bg-surface px-2 py-0.5 text-caption tabular-nums text-muted ring-1 ring-divider">{cards.length}{query.hasNextPage ? "+" : ""}</span>}
     </div>
     {blocked && <p className="mb-2 text-caption font-medium text-warning-ink">{t("issueCannotDrop")}</p>}
     <LoadFeedback queries={[query]} />
@@ -79,7 +79,7 @@ export function BoardColumn({ statusKey, filters, other, list, blocked, members,
   </>;
 
   return <section data-issue-column={statusKey} aria-labelledby={heading} className={`rounded-panel border p-3 ${list ? "min-w-0" : "min-h-36 w-72 shrink-0"}
-    ${blocked ? "border-control bg-warning-surface" : "border-divider bg-canvas"}`}>
+    ${blocked ? "border-control bg-warning-surface" : "border-divider bg-surface-subtle/60"}`}>
     {list ? content : <DropArea statusKey={statusKey} slot={{ kind: cards.length ? "end" : "top" }} disabled={disabled}
       pointerOnly={cards.length > 0}><div className="min-h-28">{content}</div></DropArea>}
   </section>;

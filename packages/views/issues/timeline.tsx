@@ -2,11 +2,11 @@ import {
   activeIssueRunsQueryOptions, activitiesQueryOptions, commentsQueryOptions, issueQueryOptions, issueRunsInfiniteQueryOptions,
   type Activity, type Agent, type Actor, type Member, type ProjectListItem, type Run, type Status,
 } from "@baton/core";
-import { Button } from "@baton/ui";
+import { Avatar, Button } from "@baton/ui";
 import { useInfiniteQuery, useQueries, useQuery } from "@tanstack/react-query";
 import { useId, useRef } from "react";
 import { agentName } from "../agents/actor-options";
-import { format, t } from "../i18n";
+import { format, t, tCollab } from "../i18n";
 import { useWorkspace } from "../layout/workspace-guard";
 import { useApi } from "../platform/api-context";
 import { projectPriorityLabel } from "../projects/project-display";
@@ -125,15 +125,23 @@ export function Timeline({ issueId, apiBase, ...names }: Names & { issueId: stri
         if (row.kind === "run") {
           const { run } = row;
           const failure = runFailureMessage(run.failureMessage) || runFailureKind(run.failureKind);
+          const runAgent = agentName(run.agentId, names.agents);
           return <li key={`run-${run.id}`} className="py-3">
-            <div className="grid min-w-0 gap-2 rounded-panel border border-divider bg-surface p-3">
+            <div className="grid min-w-0 gap-2 rounded-panel border border-divider bg-surface p-3 shadow-(--shadow-card)">
               <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-caption">
                 <RunStatusBadge status={run.status} />
-                <span className="font-medium wrap-anywhere">{agentName(run.agentId, names.agents)}</span>
+                <span className="inline-flex min-w-0 items-center gap-1.5 self-center">
+                  <Avatar name={runAgent} kind="agent" size="xs" />
+                  <span className="font-medium wrap-anywhere">{runAgent}</span>
+                </span>
                 <span className="text-muted">{format(t("runAttempt"), { number: run.attempt })}</span>
                 <span className="text-muted">{runTriggerLabel(run.triggerKind)}</span>
                 <span className="text-muted"><IssueTime value={run.createdAt} /></span>
               </div>
+              {run.branchName && <p className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1 text-caption text-muted">
+                <span>{tCollab("runBranch")}</span>
+                <code className="rounded-control bg-info-surface px-1.5 py-0.5 font-mono text-caption wrap-anywhere">{run.branchName}</code>
+              </p>}
               {failure && <p className="text-caption text-warning-ink whitespace-pre-wrap wrap-anywhere">{failure}</p>}
               <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
                 <RunLogsLink slug={slug} id={run.id} />
