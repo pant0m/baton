@@ -43,7 +43,7 @@ export function BindingControls({ name, enabled, pending, onToggle, onRemove }: 
           onChange={event => onToggle(event.target.checked)} />
         <span className="text-caption text-muted">{status}</span>
       </label> : <span className="text-caption text-muted">{status}</span>}
-      {onRemove && <Button variant="ghost" disabled={pending} aria-label={format(t("bindingRemoveNamed"), { name })}
+      {onRemove && <Button variant="ghost" size="sm" className="text-danger-ink! hover:bg-danger-surface!" disabled={pending} aria-label={format(t("bindingRemoveNamed"), { name })}
         onClick={onRemove}>{t("bindingRemove")}</Button>}
     </div>
   );

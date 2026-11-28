@@ -92,11 +92,11 @@ export function UsagePage() {
   const data = summary.data;
 
   return (
-    <section className="grid gap-6">
-      <header className="flex flex-wrap items-start justify-between gap-4">
-        <div className="grid max-w-prose gap-2">
+    <section className="grid gap-5">
+      <header className="flex flex-wrap items-end justify-between gap-3">
+        <div className="grid max-w-prose gap-1">
           <h1 className="text-title font-semibold tracking-tight">{t("usage")}</h1>
-          <p className="text-muted">{t("usageIntro")}</p>
+          <p className="text-[13.5px] text-muted">{t("usageIntro")}</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <SegmentedControl label={t("usageRange")} options={rangeOptions} value={range} onChange={setRange} />
@@ -114,7 +114,7 @@ export function UsagePage() {
         <EmptyState icon={<BarChartIcon />} title={t("usageEmpty")} description={t("usageEmptyHint")} />
       )}
       {data && data.totals.runCount > 0 && (
-        <div className={`grid gap-6 transition-opacity ${summary.isPlaceholderData ? "opacity-60" : ""}`}
+        <div className={`grid gap-5 transition-opacity ${summary.isPlaceholderData ? "opacity-60" : ""}`}
           aria-busy={summary.isPlaceholderData || undefined}>
           <UsageStats summary={data} />
           <DailyTrend daily={dailySeries(data.daily, data.range)} />
@@ -129,8 +129,8 @@ export function UsagePage() {
 function StatCard({ label, value, caption }: { label: string; value: string; caption?: string }) {
   return (
     <div className="grid content-start gap-1.5 rounded-panel border border-divider bg-surface p-4 shadow-(--shadow-card)">
-      <dt className="text-caption text-muted">{label}</dt>
-      <dd className="text-heading font-semibold tracking-tight tabular-nums">{value}</dd>
+      <dt className="text-caption font-medium text-muted">{label}</dt>
+      <dd className="text-heading font-semibold tracking-tight text-ink tabular-nums">{value}</dd>
       {caption && <dd className="text-caption text-muted tabular-nums">{caption}</dd>}
     </div>
   );
@@ -139,7 +139,7 @@ function StatCard({ label, value, caption }: { label: string; value: string; cap
 function UsageStats({ summary: { totals, byAgent, byModel } }: { summary: UsageSummary }) {
   const partial = totals.costReportedRows > 0 && totals.costReportedRows < totals.costTotalRows;
   return (
-    <dl className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+    <dl className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
       <StatCard label={t("usageTotalRuns")} value={count(totals.runCount)} caption={format(t("usageRunBreakdown"), {
         completed: count(totals.completedRuns), failed: count(totals.failedRuns), cancelled: count(totals.cancelledRuns),
       })} />
@@ -158,9 +158,9 @@ function UsageStats({ summary: { totals, byAgent, byModel } }: { summary: UsageS
 
 function Card({ title, actions, children }: { title: string; actions?: ReactNode; children: ReactNode }) {
   return (
-    <section aria-label={title} className="grid min-w-0 gap-4 rounded-panel border border-divider bg-surface p-5 shadow-(--shadow-card)">
+    <section aria-label={title} className="grid min-w-0 gap-3.5 rounded-panel border border-divider bg-surface p-4 shadow-(--shadow-card)">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 className="font-semibold">{title}</h2>
+        <h2 className="text-[14px] font-semibold text-ink">{title}</h2>
         {actions}
       </div>
       {children}
@@ -182,17 +182,17 @@ function DailyTrend({ daily }: { daily: readonly UsageDaily[] }) {
 }
 
 const headCell = "px-4 py-2.5 font-medium whitespace-nowrap";
-const numberCell = "px-4 py-3 text-right whitespace-nowrap tabular-nums";
+const numberCell = "px-4 py-2.5 text-right whitespace-nowrap tabular-nums";
 
 function UsageTable({ columns, children, empty }: {
   columns: readonly { key: string; label: string; numeric?: boolean }[];
   children: ReactNode;
   empty: boolean;
 }) {
-  if (empty) return <p className="text-muted">{t("usageNoRows")}</p>;
+  if (empty) return <p className="text-[13px] text-muted">{t("usageNoRows")}</p>;
   return (
-    <div className="-mx-5 overflow-x-auto border-t border-divider">
-      <table className="w-full text-left">
+    <div className="-mx-4 -mb-4 overflow-x-auto border-t border-divider">
+      <table className="w-full text-left text-[13.5px]">
         <thead className="border-b border-divider bg-surface-subtle/60 text-caption text-muted">
           <tr>
             {columns.map(column => (
@@ -222,7 +222,7 @@ function ModelTable({ rows }: { rows: readonly UsageByModel[] }) {
       <UsageTable columns={modelColumns} empty={!rows.length}>
         {rows.map(row => (
           <tr key={JSON.stringify([row.provider, row.model])} className="transition-colors hover:bg-surface-subtle/50">
-            <th scope="row" className="px-4 py-3 text-left font-medium">
+            <th scope="row" className="px-4 py-2.5 text-left font-medium text-ink">
               <span className="block wrap-anywhere">{row.model || t("runUnknown")}</span>
               <span className="block text-caption font-normal text-muted wrap-anywhere">{row.provider || t("runUnknown")}</span>
             </th>
@@ -258,11 +258,11 @@ function AgentTable({ rows }: { rows: readonly UsageByAgent[] }) {
           const name = agent?.name ?? t("usageUnknownAgent");
           return (
             <tr key={row.agentId} className="transition-colors hover:bg-surface-subtle/50">
-              <th scope="row" className="px-4 py-3 text-left font-medium">
+              <th scope="row" className="px-4 py-2.5 text-left font-medium text-ink">
                 <span className="flex min-w-0 items-center gap-2">
                   <Avatar kind="agent" size="xs" name={name} />
                   {agent
-                    ? <NavigationLink href={paths.agent(slug, agent.id)} className="min-w-0 wrap-anywhere">{name}</NavigationLink>
+                    ? <NavigationLink variant="title" href={paths.agent(slug, agent.id)} className="min-w-0 wrap-anywhere">{name}</NavigationLink>
                     : <span className="min-w-0 text-muted wrap-anywhere">{name}</span>}
                   {agent?.archivedAt && <Badge tone="neutral">{t("agentArchived")}</Badge>}
                 </span>

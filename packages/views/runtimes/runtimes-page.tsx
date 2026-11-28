@@ -39,7 +39,7 @@ export function RuntimesPage() {
         <h1 className="text-title font-semibold tracking-tight">{t("runtimes")}</h1>
         <div className="flex flex-wrap items-center gap-2">
           {anyOnline && (
-            <Button variant="ghost" aria-expanded={showProviders} aria-controls={showProviders ? providersId : undefined}
+            <Button variant="secondary" aria-expanded={showProviders} aria-controls={showProviders ? providersId : undefined}
               onClick={() => setShowProviders(open => !open)}>
               {t(showProviders ? "runtimeProvidersHide" : "runtimeProvidersShow")}
             </Button>
@@ -49,8 +49,8 @@ export function RuntimesPage() {
       </div>
       {anyOnline && showProviders && runtimes && (
         <section id={providersId} aria-label={t("runtimeProvidersTitle")}
-          className="grid gap-4 rounded-panel border border-divider bg-surface p-5 shadow-(--shadow-card)">
-          <h2 className="font-semibold">{t("runtimeProvidersTitle")}</h2>
+          className="grid gap-3.5 rounded-panel border border-divider bg-surface p-4 shadow-(--shadow-card)">
+          <h2 className="text-[14px] font-semibold text-ink">{t("runtimeProvidersTitle")}</h2>
           <RuntimeProvidersInspector runtimes={runtimes} />
         </section>
       )}
@@ -70,33 +70,33 @@ export function RuntimesPage() {
       )}
       {!!visible?.length && (
         <div className="overflow-x-auto rounded-panel border border-divider bg-surface shadow-(--shadow-card)">
-          <table className="w-full text-left">
+          <table className="w-full text-left text-[13.5px]">
             <thead className="border-b border-divider bg-surface-subtle/60 text-caption text-muted">
               <tr>
                 {(["runtimeMachine", "runtimeCli", "agentConcurrency", "runtimeStatus", "runtimeHeartbeat"] as const).map(key => (
-                  <th key={key} scope="col" className="px-4 py-3 font-medium whitespace-nowrap">{t(key)}</th>
+                  <th key={key} scope="col" className="px-4 py-2.5 font-medium whitespace-nowrap">{t(key)}</th>
                 ))}
-                {showActions && <th scope="col" className="px-4 py-3"><span className="sr-only">{t("runtimeActions")}</span></th>}
+                {showActions && <th scope="col" className="px-4 py-2.5"><span className="sr-only">{t("runtimeActions")}</span></th>}
               </tr>
             </thead>
             <tbody className="divide-y divide-divider">
               {visible.map(runtime => (
                 <tr key={runtime.id} className="transition-colors hover:bg-surface-subtle/50">
-                  <th scope="row" className="px-4 py-3 font-medium">
+                  <th scope="row" className="px-4 py-2.5 font-medium text-ink">
                     <span className="block wrap-anywhere">{runtime.machineName}</span>
                     <code className="block text-caption font-normal text-muted wrap-anywhere">{runtime.machineId}</code>
                     {runtime.capabilities.localWorktree && (
                       <Badge tone="info" className="mt-1.5">{t("runtimeWorktreeCapable")}</Badge>
                     )}
                   </th>
-                  <td className="px-4 py-3 whitespace-nowrap">{runtime.cliKind} {runtime.cliVersion}</td>
-                  <td className="px-4 py-3 tabular-nums">{runtime.maxConcurrency}</td>
-                  <td className="px-4 py-3 whitespace-nowrap"><RuntimeStatus online={runtime.online} /></td>
-                  <td className="px-4 py-3 whitespace-nowrap tabular-nums"><RuntimeTimestamp value={runtime.lastHeartbeatAt} /></td>
+                  <td className="px-4 py-2.5 whitespace-nowrap">{runtime.cliKind} {runtime.cliVersion}</td>
+                  <td className="px-4 py-2.5 tabular-nums">{runtime.maxConcurrency}</td>
+                  <td className="px-4 py-2.5 whitespace-nowrap"><RuntimeStatus online={runtime.online} /></td>
+                  <td className="px-4 py-2.5 whitespace-nowrap tabular-nums text-muted"><RuntimeTimestamp value={runtime.lastHeartbeatAt} /></td>
                   {showActions && (
                     <td className="px-4 py-2 text-right whitespace-nowrap">
                       {!runtime.online && (
-                        <Button variant="ghost" className="text-danger-ink! hover:bg-danger-surface!"
+                        <Button variant="ghost" size="sm" className="text-danger-ink! hover:bg-danger-surface!"
                           aria-label={format(t("runtimeDeleteNamed"), { name: runtime.machineName })}
                           onClick={() => setDeleting(runtime)}>{t("runtimeDelete")}</Button>
                       )}

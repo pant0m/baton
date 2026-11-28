@@ -62,8 +62,8 @@ export function ResourcesPanel({ projectId, deleting = false }: { projectId: str
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 id={heading} className="text-heading font-semibold">{t("projectResources")}</h2>
         <div className="flex flex-wrap gap-2">
-          <Button variant="ghost" onClick={() => setDialog({ type: "add" })}>{t("projectAddRepository")}</Button>
-          <Button variant="ghost" onClick={() => setDialog({ type: "add-directory" })}>{t("projectAddLocalDirectory")}</Button>
+          <Button variant="secondary" size="sm" onClick={() => setDialog({ type: "add" })}>{t("projectAddRepository")}</Button>
+          <Button variant="secondary" size="sm" onClick={() => setDialog({ type: "add-directory" })}>{t("projectAddLocalDirectory")}</Button>
         </div>
       </div>
       <LoadFeedback queries={[query]} />
@@ -72,7 +72,7 @@ export function ResourcesPanel({ projectId, deleting = false }: { projectId: str
       {!!resources?.length && (
         <ul className="divide-y divide-divider overflow-hidden rounded-panel border border-divider bg-surface shadow-(--shadow-card)">
           {resources.map(resource => (
-            <li key={resource.id} className="grid gap-1 px-4 py-3 transition-colors wrap-anywhere hover:bg-surface-subtle/50">
+            <li key={resource.id} className="grid gap-1 px-4 py-3 text-[13.5px] transition-colors wrap-anywhere hover:bg-surface-subtle/50">
               {resource.kind === "repository" ? (
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <dl className="grid min-w-0 gap-1">
@@ -89,10 +89,10 @@ export function ResourcesPanel({ projectId, deleting = false }: { projectId: str
                     </div>}
                   </dl>
                   <div className="flex flex-wrap gap-1">
-                    <Button variant="ghost" onClick={() => setDialog({ type: "edit", resource })}>
+                    <Button variant="secondary" size="sm" onClick={() => setDialog({ type: "edit", resource })}>
                       {format(t("projectEditResource"), { name: resource.label || resource.ref.url })}
                     </Button>
-                    <Button variant="ghost" className="text-danger-ink! hover:bg-danger-surface!" onClick={() => setDialog({ type: "remove", resource })}>
+                    <Button variant="ghost" size="sm" className="text-danger-ink! hover:bg-danger-surface!" onClick={() => setDialog({ type: "remove", resource })}>
                       {format(t("projectRemoveResource"), { name: resource.label || resource.ref.url })}
                     </Button>
                   </div>
@@ -129,7 +129,7 @@ export function ResourcesPanel({ projectId, deleting = false }: { projectId: str
                       </dl>
                     </div>
                     {resource.ref.mode !== "unknown" && (
-                      <Button variant="ghost" className="text-danger-ink! hover:bg-danger-surface!" onClick={() => setDialog({ type: "remove", resource })}>
+                      <Button variant="ghost" size="sm" className="text-danger-ink! hover:bg-danger-surface!" onClick={() => setDialog({ type: "remove", resource })}>
                         {format(t("projectRemoveResource"), { name: resource.label || resource.ref.path })}
                       </Button>
                     )}

@@ -67,7 +67,7 @@ export function SquadRoster({ squad, slug, agents, members, runtimes, membersTru
   } : undefined);
 
   return (
-    <section className="grid gap-5 rounded-panel border border-divider bg-surface p-5 shadow-(--shadow-card)">
+    <section className="grid gap-4 rounded-panel border border-divider bg-surface p-4 shadow-(--shadow-card)">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-heading font-semibold">{tSquads("squadRosterHeading")}</h2>
         <span className="text-caption text-muted tabular-nums">{squad.members.length}</span>
@@ -125,7 +125,7 @@ function MemberCard({ item, isLeader, slug, agents, members, runtimes, membersTr
       <div className="grid min-w-0 flex-1 gap-1">
         <div className="flex flex-wrap items-center gap-1.5">
           {item.memberType === "agent" && info.agent ? (
-            <NavigationLink href={paths.agent(slug, info.agent.id)} className="font-medium wrap-anywhere">
+            <NavigationLink variant="title" href={paths.agent(slug, info.agent.id)} className="wrap-anywhere">
               {info.name}
             </NavigationLink>
           ) : (

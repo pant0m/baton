@@ -31,9 +31,9 @@ export function SquadDetailPage({ id }: { id: string }) {
   const notFound = squad.error instanceof ApiError && squad.error.status === 404;
 
   return (
-    <section className="mx-auto grid max-w-5xl gap-6">
+    <section className="mx-auto grid max-w-5xl gap-5">
       <div className="justify-self-start">
-        <NavigationLink href={paths.squads(workspace.slug)}>{tSquads("squadBackToList")}</NavigationLink>
+        <NavigationLink variant="title" className="text-caption text-muted! hover:text-ink!" href={paths.squads(workspace.slug)}>{tSquads("squadBackToList")}</NavigationLink>
       </div>
       {notFound ? (
         <h1 className="text-title font-semibold tracking-tight">{tSquads("squadNotFound")}</h1>
@@ -82,7 +82,7 @@ function SquadDetail({ squad, agents, members, membersTruncated, runtimes }: {
 
   return (
     <>
-      <header className="grid gap-4 rounded-panel border border-divider bg-surface p-5 shadow-(--shadow-card)">
+      <header className="grid gap-3.5 rounded-panel border border-divider bg-surface p-4 shadow-(--shadow-card) md:p-5">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="flex min-w-0 items-start gap-3.5">
             <Avatar name={squad.name} kind="squad" size="lg" />
@@ -98,12 +98,12 @@ function SquadDetail({ squad, agents, members, membersTruncated, runtimes }: {
           {canManage && !squad.archivedAt && (
             <div className="flex flex-wrap items-center gap-2">
               <Button onClick={() => { setSavedNotice(false); setEditing(true); }}>{tSquads("squadEdit")}</Button>
-              <Button variant="ghost" onClick={() => setConfirmArchive(true)}>{tSquads("squadArchive")}</Button>
+              <Button variant="secondary" onClick={() => setConfirmArchive(true)}>{tSquads("squadArchive")}</Button>
             </div>
           )}
         </div>
 
-        <dl className="flex flex-wrap gap-x-8 gap-y-3 border-t border-divider pt-4">
+        <dl className="flex flex-wrap gap-x-8 gap-y-3 border-t border-divider pt-3.5">
           <Detail label={tSquads("squadLeader")}>
             <span className="inline-flex items-center gap-1.5">
               <StatusDot tone={leaderDotTone} />
@@ -132,15 +132,15 @@ function SquadDetail({ squad, agents, members, membersTruncated, runtimes }: {
         </Callout>
       )}
 
-      <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.25fr)]">
-        <section className="grid gap-3 rounded-panel border border-divider bg-surface p-5 shadow-(--shadow-card)">
+      <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.25fr)]">
+        <section className="grid content-start gap-3 rounded-panel border border-divider bg-surface p-4 shadow-(--shadow-card)">
           <h2 className="text-heading font-semibold">{tSquads("squadOverviewHeading")}</h2>
           <SquadModeDiagram mode={squad.mode} />
           {modeDesc && <p className="text-caption text-muted">{modeDesc}</p>}
           {squad.mode === "direct_handoff" && <p className="text-caption text-muted">{tSquads("squadCapRulesHint")}</p>}
         </section>
 
-        <section className="grid gap-3 rounded-panel border border-divider bg-surface p-5 shadow-(--shadow-card)">
+        <section className="grid content-start gap-3 rounded-panel border border-divider bg-surface p-4 shadow-(--shadow-card)">
           <h2 className="text-heading font-semibold">{tSquads("squadInstructions")}</h2>
           <p className="max-w-prose whitespace-pre-wrap text-body wrap-anywhere">
             {squad.instructions || <span className="text-muted">{tSquads("squadNone")}</span>}

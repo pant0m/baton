@@ -59,12 +59,12 @@ export function SkillsPage() {
   const activeSource = source !== "all" && presentSources.includes(source) ? source : "all";
   const visible = all && filterSkills(all, search, activeSource);
   const actions = canManage && <div className="flex flex-wrap gap-2">
-    <Button variant="ghost" onClick={() => setDialog("import")}>{t("skillImport")}</Button>
+    <Button variant="secondary" onClick={() => setDialog("import")}>{t("skillImport")}</Button>
     <Button onClick={() => setDialog("create")}>{t("skillCreate")}</Button>
   </div>;
 
   return (
-    <section className="mx-auto grid max-w-5xl gap-6">
+    <section className="mx-auto grid max-w-5xl gap-5">
       <header className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-title font-semibold tracking-tight">{t("skills")}</h1>
         {all?.length !== 0 && actions}
@@ -81,7 +81,7 @@ export function SkillsPage() {
               <SearchIcon />
             </span>
             <Input type="search" aria-label={t("skillSearchLabel")} placeholder={t("skillSearchPlaceholder")}
-              value={search} onChange={event => setSearch(event.target.value)} className="h-9 pl-8 text-caption" />
+              value={search} onChange={event => setSearch(event.target.value)} className="h-8 pl-8 text-caption" />
           </div>
           {presentSources.length > 1 && (
             <SegmentedControl label={t("skillSourceFilter")} size="sm" value={activeSource} onChange={setSource}
@@ -98,16 +98,16 @@ export function SkillsPage() {
       {!!visible?.length && (
         <ul aria-label={t("skills")} className="divide-y divide-divider overflow-hidden rounded-panel border border-divider bg-surface shadow-(--shadow-card)">
           {visible.map(skill => (
-            <li key={skill.id} className="flex flex-wrap items-start justify-between gap-x-6 gap-y-2 p-4 transition-colors hover:bg-surface-subtle/50">
+            <li key={skill.id} className="flex flex-wrap items-start justify-between gap-x-6 gap-y-1.5 px-4 py-3 transition-colors hover:bg-surface-subtle/50">
               <div className="min-w-0">
-                <NavigationLink className="font-medium wrap-anywhere" href={paths.skill(workspace.slug, skill.id)}>
+                <NavigationLink variant="title" className="text-[14px] wrap-anywhere" href={paths.skill(workspace.slug, skill.id)}>
                   {skill.name}
                 </NavigationLink>
-                {skill.description && <p className="mt-1 max-w-prose whitespace-pre-wrap text-muted wrap-anywhere">
+                {skill.description && <p className="mt-0.5 max-w-prose text-[13px] whitespace-pre-wrap text-muted wrap-anywhere">
                   {skill.description}
                 </p>}
               </div>
-              <div className="flex flex-wrap items-center gap-2 text-caption text-muted">
+              <div className="flex shrink-0 flex-wrap items-center gap-2 text-caption text-muted tabular-nums">
                 <SkillSource kind={skill.sourceKind} />
                 <RuntimeTimestamp value={skill.updatedAt} />
               </div>

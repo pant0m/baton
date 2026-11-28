@@ -72,7 +72,7 @@ function ChatList({ selected }: { selected: boolean }) {
             placeholder={tChats("chatSearchPlaceholder")}
             value={search}
             onChange={event => setSearch(event.target.value)}
-            className="h-9 pl-8 text-caption"
+            className="h-8 pl-8 text-caption"
           />
         </div>
         <label className="inline-flex cursor-pointer items-center gap-2 text-caption text-muted">
@@ -121,7 +121,8 @@ function ChatList({ selected }: { selected: boolean }) {
                     <div className="flex min-w-0 items-center gap-1.5">
                       {/* The link stretches over the row so the whole item is clickable while its name stays the title. */}
                       <NavigationLink
-                        className="min-w-0 flex-1 truncate font-medium text-ink no-underline! after:absolute after:inset-0 after:rounded-control"
+                        variant="title"
+                        className="min-w-0 flex-1 truncate text-[13.5px] after:absolute after:inset-0 after:rounded-control"
                         href={href}
                       >
                         {chat.title.trim() || displayAgentName}
@@ -146,7 +147,8 @@ function ChatList({ selected }: { selected: boolean }) {
         {chatsQuery.hasNextPage && (
           <div className="justify-self-center">
             <Button
-              variant="ghost"
+              variant="secondary"
+              size="sm"
               loading={chatsQuery.isFetchingNextPage}
               onClick={() => void chatsQuery.fetchNextPage()}
             >

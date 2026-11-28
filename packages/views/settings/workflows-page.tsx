@@ -26,11 +26,11 @@ export function WorkflowsPage() {
   const projectList = projects.isError ? undefined : projects.data?.projects;
 
   return (
-    <section className="grid gap-6">
+    <section className="grid gap-5">
       <header className="flex flex-wrap items-start justify-between gap-3">
-        <div className="grid gap-2">
+        <div className="grid gap-1">
           <h1 className="text-title font-semibold tracking-tight">{t("workflows")}</h1>
-          <p className="text-muted">{t("workflowsIntro")}</p>
+          <p className="text-[13.5px] text-muted">{t("workflowsIntro")}</p>
         </div>
         {canWrite && <NavigationLink href={paths.settingsWorkflowNew(slug)} variant="button">{t("workflowNew")}</NavigationLink>}
       </header>
@@ -42,15 +42,16 @@ export function WorkflowsPage() {
             const count = projectList?.filter(project =>
               project.usesDefault ? workflow.isDefault : project.workflowId === workflow.id).length;
             return (
-              <li key={workflow.id} className="grid gap-3 p-4 transition-colors hover:bg-surface-subtle/40 md:p-6">
+              <li key={workflow.id} className="grid gap-3 p-4 transition-colors hover:bg-surface-subtle/40 md:px-5">
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div className="grid gap-1">
                     <h2 className="text-heading font-semibold">
-                      <NavigationLink href={paths.settingsWorkflow(slug, workflow.id)}>{workflowDisplayName(workflow)}</NavigationLink>
+                      <NavigationLink variant="title" href={paths.settingsWorkflow(slug, workflow.id)}>{workflowDisplayName(workflow)}</NavigationLink>
                     </h2>
                     <p className="text-caption text-muted">{count === undefined ? t("workflowProjectCountUnavailable") : format(t("workflowProjectCount"), { count })}</p>
                   </div>
-                  {canWrite && !workflow.isDefault && <Button variant="ghost" onClick={() => setDeleting(workflow)}>
+                  {canWrite && !workflow.isDefault && <Button variant="ghost" size="sm" className="text-danger-ink! hover:bg-danger-surface!"
+                    onClick={() => setDeleting(workflow)}>
                     {format(t("deleteWorkflow"), { name: workflow.name })}
                   </Button>}
                 </div>

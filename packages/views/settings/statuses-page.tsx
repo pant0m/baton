@@ -71,7 +71,7 @@ function StatusGroup({ category, statuses, onOpen }: {
       className="rounded-panel border border-divider bg-surface px-4 py-3 shadow-(--shadow-card) md:px-6 [&_[data-sortable-id]]:-mx-2 [&_[data-sortable-id]]:rounded-control [&_[data-sortable-id]]:px-2 [&_[data-sortable-id]]:transition-colors [&_[data-sortable-id]:hover]:bg-surface-subtle/60">
       <header className="flex flex-wrap items-center justify-between gap-2 border-b border-divider pb-3">
         <h2 id={heading} className="text-heading font-semibold">{t(category === "unknown" ? "unknownStatusCategory" : category)}</h2>
-        {editable && <Button variant="ghost" onClick={() => editable({ type: "create", category })}>{t("newStatus")}</Button>}
+        {editable && <Button variant="secondary" size="sm" onClick={() => editable({ type: "create", category })}>{t("newStatus")}</Button>}
       </header>
       {!statuses.length && <p className="py-3 text-muted">{t("categoryEmpty")}</p>}
       <SortableList items={ordered.map(status => ({ id: status.key, label: statusLabel(status), status }))}
@@ -84,7 +84,9 @@ function StatusGroup({ category, statuses, onOpen }: {
             {status.isBuiltin && <Badge tone="neutral">{t("builtinStatus")}</Badge>}
             {editable && !status.isBuiltin && <div className="flex flex-wrap gap-1">
               {(["rename", "recolor", "archive"] as const).map((type) => (
-                <Button key={type} variant="ghost" onClick={() => editable({ type, status })}>
+                <Button key={type} variant="ghost" size="sm"
+                  className={type === "archive" ? "text-danger-ink! hover:bg-danger-surface!" : ""}
+                  onClick={() => editable({ type, status })}>
                   {format(t(type === "rename" ? "renameStatus" : type === "recolor" ? "recolorStatus" : "archiveStatus"),
                     { name: label })}
                 </Button>

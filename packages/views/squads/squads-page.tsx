@@ -52,7 +52,7 @@ export function SquadsPage() {
   const createButton = <Button onClick={() => setCreating(true)}>{tSquads("squadCreate")}</Button>;
 
   return (
-    <section className="mx-auto grid max-w-5xl gap-6">
+    <section className="mx-auto grid max-w-5xl gap-5">
       <WorkforceHeader
         activeTab="squads"
         actions={canManage && !emptyStateCreates && createButton}
@@ -145,14 +145,15 @@ function SquadCard({ squad, slug, agents, members, membersTruncated, runtimes }:
   }));
 
   return (
-    <article className="relative flex h-full flex-col gap-3 rounded-panel border border-divider bg-surface p-5 shadow-(--shadow-card) transition-colors hover:border-border-strong">
+    <article className="relative flex h-full flex-col gap-3 rounded-panel border border-divider bg-surface p-4 shadow-(--shadow-card) transition-colors hover:border-border-strong">
       <div className="flex items-start gap-3">
         <Avatar name={squad.name} kind="squad" size="md" />
         <div className="grid min-w-0 flex-1 gap-1.5">
           <div className="flex flex-wrap items-center gap-2">
             <NavigationLink
               href={paths.squad(slug, squad.id)}
-              className="font-semibold text-ink no-underline! after:absolute after:inset-0 after:rounded-panel hover:text-action wrap-anywhere"
+              variant="title"
+              className="font-semibold! after:absolute after:inset-0 after:rounded-panel wrap-anywhere"
             >
               {squad.name}
             </NavigationLink>

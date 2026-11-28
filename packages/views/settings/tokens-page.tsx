@@ -32,11 +32,11 @@ export function TokensPage() {
   const tokens = query.data?.tokens;
 
   return (
-    <section className="grid gap-6">
-      <header className="flex flex-wrap items-start justify-between gap-4">
-        <div className="grid gap-2">
+    <section className="grid gap-5">
+      <header className="flex flex-wrap items-start justify-between gap-3">
+        <div className="grid gap-1">
           <h1 className="text-title font-semibold tracking-tight">{t("tokens")}</h1>
-          <p className="text-muted">{t("tokensIntro")}</p>
+          <p className="text-[13.5px] text-muted">{t("tokensIntro")}</p>
         </div>
         <Button onClick={() => setDialog({ type: "create" })}>{t("newToken")}</Button>
       </header>
@@ -44,29 +44,29 @@ export function TokensPage() {
       {query.isError && (
         <div className="grid justify-items-start gap-3">
           <Callout tone="warning" role="alert">{errorMessage(query.error)}</Callout>
-          <Button loading={query.isFetching} variant="ghost" onClick={() => { void query.refetch(); }}>{t("retry")}</Button>
+          <Button loading={query.isFetching} variant="secondary" onClick={() => { void query.refetch(); }}>{t("retry")}</Button>
         </div>
       )}
       {tokens?.length === 0 && <EmptyState icon={<KeyIcon />} title={t("tokensEmpty")} />}
       {tokens && tokens.length > 0 && (
         <div className="overflow-x-auto rounded-panel border border-divider bg-surface shadow-(--shadow-card)">
-          <table className="w-full text-left">
+          <table className="w-full text-left text-[13.5px]">
             <thead className="border-b border-divider bg-surface-subtle/60 text-caption text-muted">
               <tr>
                 {(["tokenName", "tokenPrefix", "tokenExpiresAt", "tokenLastUsed", "tokenActions"] as const).map((key) =>
-                  <th scope="col" key={key} className="px-4 py-3 font-medium whitespace-nowrap">{t(key)}</th>,
+                  <th scope="col" key={key} className="px-4 py-2.5 font-medium whitespace-nowrap">{t(key)}</th>,
                 )}
               </tr>
             </thead>
             <tbody className="divide-y divide-divider">
               {tokens.map((token) => (
                 <tr key={token.id} className="transition-colors hover:bg-surface-subtle/40">
-                  <th scope="row" className="px-4 py-3 text-left font-medium">{token.name}</th>
-                  <td className="px-4 py-3"><code>{token.prefix}</code></td>
-                  <td className="px-4 py-3 whitespace-nowrap tabular-nums"><TokenDate value={token.expiresAt} empty={t("tokenNever")} /></td>
-                  <td className="px-4 py-3 whitespace-nowrap tabular-nums"><TokenDate value={token.lastUsedAt} empty={t("tokenUnused")} /></td>
+                  <th scope="row" className="px-4 py-2.5 text-left font-medium text-ink">{token.name}</th>
+                  <td className="px-4 py-2.5"><code className="text-caption text-muted">{token.prefix}</code></td>
+                  <td className="px-4 py-2.5 whitespace-nowrap tabular-nums text-muted"><TokenDate value={token.expiresAt} empty={t("tokenNever")} /></td>
+                  <td className="px-4 py-2.5 whitespace-nowrap tabular-nums text-muted"><TokenDate value={token.lastUsedAt} empty={t("tokenUnused")} /></td>
                   <td className="px-4 py-2">
-                    <Button variant="ghost" className="text-danger-ink! hover:bg-danger-surface!" onClick={() => setDialog({ type: "revoke", token })}>{t("revokeToken")}</Button>
+                    <Button variant="ghost" size="sm" className="text-danger-ink! hover:bg-danger-surface!" onClick={() => setDialog({ type: "revoke", token })}>{t("revokeToken")}</Button>
                   </td>
                 </tr>
               ))}

@@ -30,9 +30,9 @@ export function AgentDetailPage({ id }: { id: string }) {
   const runtimes = useRuntimes();
 
   return (
-    <section className="mx-auto grid max-w-5xl gap-6">
+    <section className="mx-auto grid max-w-5xl gap-5">
       <div className="justify-self-start">
-        <NavigationLink href={paths.agents(workspace.slug)}>{t("agentBackToList")}</NavigationLink>
+        <NavigationLink variant="title" className="text-caption text-muted! hover:text-ink!" href={paths.agents(workspace.slug)}>{t("agentBackToList")}</NavigationLink>
       </div>
       {!agent.data && <h1 className="text-title font-semibold tracking-tight">{t("agents")}</h1>}
       <LoadFeedback queries={[agent, runtimes]} />
@@ -63,7 +63,7 @@ function AgentDetail({ agent, runtimes }: { agent: Agent; runtimes?: readonly Ru
 
   return (
     <>
-      <header className="grid gap-4 rounded-panel border border-divider bg-surface p-5 shadow-(--shadow-card)">
+      <header className="grid gap-3.5 rounded-panel border border-divider bg-surface p-4 shadow-(--shadow-card) md:p-5">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="flex min-w-0 items-center gap-3">
             <Avatar name={agent.name} kind="agent" size="lg" badge={dotTone ? <StatusDot tone={dotTone} /> : undefined} />
@@ -74,21 +74,21 @@ function AgentDetail({ agent, runtimes }: { agent: Agent; runtimes?: readonly Ru
           </div>
           {canManage && (
             <div className="flex flex-wrap gap-2">
-              <Button variant="ghost" onClick={() => setDialog("edit")}>{t("agentEdit")}</Button>
-              <Button variant="ghost" onClick={() => setDialog(agent.archivedAt ? "restore" : "archive")}>
+              <Button variant="secondary" size="sm" onClick={() => setDialog("edit")}>{t("agentEdit")}</Button>
+              <Button variant="secondary" size="sm" onClick={() => setDialog(agent.archivedAt ? "restore" : "archive")}>
                 {t(agent.archivedAt ? "agentRestore" : "agentArchive")}
               </Button>
             </div>
           )}
         </div>
-        {agent.description && <p className="max-w-prose whitespace-pre-wrap text-muted wrap-anywhere">{agent.description}</p>}
+        {agent.description && <p className="max-w-prose text-[13.5px] whitespace-pre-wrap text-muted wrap-anywhere">{agent.description}</p>}
         {canUseActions && <div className="flex flex-wrap gap-2">
           <Button onClick={() => setDialog("chat")}>{t("agentStartChat")}</Button>
-          <Button variant="ghost" onClick={() => setDialog("assign")}>{t("agentAssignIssue")}</Button>
+          <Button variant="secondary" onClick={() => setDialog("assign")}>{t("agentAssignIssue")}</Button>
         </div>}
       </header>
-      <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,17rem)]">
-        <div className="grid min-w-0 gap-6">
+      <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,17rem)]">
+        <div className="grid min-w-0 gap-5">
           <AgentRecentRuns agentId={agent.id} />
           <section className="grid gap-3 rounded-panel border border-divider bg-surface p-4 shadow-(--shadow-card)">
             <h2 className="text-heading font-semibold">{t("agentInstructions")}</h2>

@@ -22,10 +22,10 @@ export function MCPMetadata({ server }: { server: Pick<MCPServer, "transport" | 
   return (
     <div className="grid min-w-0 gap-1">
       <div className="flex flex-wrap items-center gap-2">
-        <strong className="wrap-anywhere">{server.name}</strong>
+        <strong className="text-[14px] font-medium text-ink wrap-anywhere">{server.name}</strong>
         <Badge tone={transportTone(server.transport)}>{server.transport === "unknown" ? t("mcpTransportUnknown") : server.transport}</Badge>
       </div>
-      {server.description && <p className="max-w-prose whitespace-pre-wrap text-muted wrap-anywhere">{server.description}</p>}
+      {server.description && <p className="max-w-prose text-[13px] whitespace-pre-wrap text-muted wrap-anywhere">{server.description}</p>}
       {server.envKeys.length > 0 && <MCPKeys label={t("agentEnvVars")} keys={server.envKeys} />}
       {server.headerKeys.length > 0 && <MCPKeys label={t("mcpHeaders")} keys={server.headerKeys} />}
     </div>
@@ -45,20 +45,20 @@ export function MCPList<T extends MCPServer | AgentPrivateMCPServer>({ servers, 
   edit?: (server: T) => void;
   remove?: (server: T) => void;
 }) {
-  if (!servers.length) return <p className="text-muted">{empty}</p>;
+  if (!servers.length) return <p className="text-[13px] text-muted">{empty}</p>;
   return (
     <ul className="divide-y divide-divider overflow-hidden rounded-panel border border-divider bg-surface shadow-(--shadow-card)">
       {servers.map(server => (
-        <li key={server.id} className="flex flex-wrap items-start justify-between gap-2 p-4 transition-colors hover:bg-surface-subtle/40">
+        <li key={server.id} className="flex flex-wrap items-start justify-between gap-3 px-4 py-3.5 transition-colors hover:bg-surface-subtle/40">
           <MCPMetadata server={server} />
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="text-caption text-muted">
+          <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+            <span className="mr-1 text-caption text-muted tabular-nums">
               {"assignedAgentCount" in server ? format(t("mcpAgentCount"), { count: server.assignedAgentCount }) :
                 t(server.enabled ? "bindingEnabled" : "bindingDisabled")}
             </span>
-            {edit && <Button variant="ghost" aria-label={format(t("mcpEditNamed"), { name: server.name })}
+            {edit && <Button variant="secondary" size="sm" aria-label={format(t("mcpEditNamed"), { name: server.name })}
               onClick={() => edit(server)}>{t("mcpEdit")}</Button>}
-            {remove && <Button variant="ghost" aria-label={format(t("mcpDeleteNamed"), { name: server.name })}
+            {remove && <Button variant="ghost" size="sm" className="text-danger-ink! hover:bg-danger-surface!" aria-label={format(t("mcpDeleteNamed"), { name: server.name })}
               onClick={() => remove(server)}>{t("mcpDelete")}</Button>}
           </div>
         </li>
@@ -78,7 +78,7 @@ export function MCPSettingsPage() {
   const close = () => setDialog(undefined);
 
   return (
-    <section className="grid gap-6">
+    <section className="grid gap-5">
       <header className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-title font-semibold tracking-tight">{t("mcpSettings")}</h1>
         {canManage && <Button onClick={() => setDialog({ kind: "create" })}>{t("mcpCreate")}</Button>}

@@ -96,8 +96,8 @@ export function RunDetailPage({ slug, id }: { slug: string; id: string }) {
   ] as const : [];
   return <div className="mx-auto grid max-w-7xl min-w-0 gap-5">
     <div className="grid min-w-0 gap-4 lg:h-[calc(100dvh-5rem)] lg:min-h-min lg:grid-rows-[auto_minmax(18rem,1fr)]">
-      <header className="grid min-w-0 gap-4 rounded-panel border border-divider bg-surface p-5 shadow-(--shadow-card)">
-        {run?.issueId && <NavigationLink className="justify-self-start text-caption" href={paths.issue(slug, run.issueId)}>{t("runBackToIssue")}</NavigationLink>}
+      <header className="grid min-w-0 gap-3.5 rounded-panel border border-divider bg-surface p-4 shadow-(--shadow-card) md:p-5">
+        {run?.issueId && <NavigationLink variant="title" className="justify-self-start text-caption text-muted! hover:text-ink!" href={paths.issue(slug, run.issueId)}>{t("runBackToIssue")}</NavigationLink>}
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex min-w-0 flex-wrap items-center gap-3">
             <h1 className="text-title font-semibold tracking-tight">{t("runDetail")}</h1>
@@ -107,10 +107,10 @@ export function RunDetailPage({ slug, id }: { slug: string; id: string }) {
         </div>
         <LoadFeedback queries={[detail, ...[agents, runtimes].filter(query => query.isError)]} />
         {run && <>
-          <dl className="grid grid-cols-1 gap-3 border-y border-divider py-4 tabular-nums sm:grid-cols-3">
+          <dl className="grid grid-cols-1 gap-3 border-y border-divider py-3.5 tabular-nums sm:grid-cols-3">
             <div className="grid gap-1">
               <dt className="text-caption text-muted">{t("runTotalDuration")}</dt>
-              <dd className="text-heading font-semibold"><RunDuration key={run.id} {...run} /></dd>
+              <dd className="text-heading font-semibold tracking-tight text-ink"><RunDuration key={run.id} {...run} /></dd>
             </div>
             <UsageTotals usage={usage.data?.usage ?? []} />
           </dl>
@@ -137,7 +137,7 @@ export function RunDetailPage({ slug, id }: { slug: string; id: string }) {
               <dd className="flex flex-wrap gap-2">
                 <span>{runTriggerLabel(run.triggerKind)}</span>
                 <span>{format(t("runAttempt"), { number: run.attempt })}</span>
-                {run.retryOfRunId && <NavigationLink href={paths.run(slug, run.retryOfRunId)}>{t("runRetryOf")}</NavigationLink>}
+                {run.retryOfRunId && <NavigationLink variant="title" href={paths.run(slug, run.retryOfRunId)}>{t("runRetryOf")}</NavigationLink>}
               </dd>
             </div>
             {run.branchName && (
@@ -145,7 +145,7 @@ export function RunDetailPage({ slug, id }: { slug: string; id: string }) {
                 <dt className="text-muted">{tCollab("runBranch")}</dt>
                 <dd className="flex flex-wrap items-center gap-2">
                   <code className="rounded-control border border-divider bg-canvas px-1.5 py-0.5 font-mono text-caption wrap-anywhere">{run.branchName}</code>
-                  <Button variant="ghost" className="h-auto gap-1! px-2 py-0.5 text-caption"
+                  <Button variant="secondary" size="sm" className="gap-1"
                     onClick={() => copyText("branch", run.branchName)}>
                     {copiedField === "branch" ? <CheckIcon /> : <CopyIcon />}
                     {tCollab(copiedField === "branch" ? "runCopied" : "runCopyBranch")}
@@ -159,7 +159,7 @@ export function RunDetailPage({ slug, id }: { slug: string; id: string }) {
                 <dd className="grid gap-1">
                   <div className="flex flex-wrap items-center gap-2">
                     <code className="rounded-control border border-divider bg-canvas px-1.5 py-0.5 font-mono text-caption wrap-anywhere">{run.leftoverRef}</code>
-                    <Button variant="ghost" className="h-auto gap-1! px-2 py-0.5 text-caption"
+                    <Button variant="secondary" size="sm" className="gap-1"
                       onClick={() => copyText("leftover", run.leftoverRef)}>
                       {copiedField === "leftover" ? <CheckIcon /> : <CopyIcon />}
                       {tCollab(copiedField === "leftover" ? "runCopied" : "runCopyLeftoverRef")}

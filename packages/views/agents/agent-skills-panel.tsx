@@ -32,7 +32,7 @@ export function AgentSkillsPanel({ agentId, canManage }: { agentId: string; canM
           <li key={skill.skillId} className="flex flex-wrap items-start justify-between gap-2 py-2">
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
-                <NavigationLink href={paths.skill(workspace.slug, skill.skillId)} className="wrap-anywhere">{skill.name}</NavigationLink>
+                <NavigationLink variant="title" href={paths.skill(workspace.slug, skill.skillId)} className="wrap-anywhere">{skill.name}</NavigationLink>
                 <SkillSource kind={skill.sourceKind} />
               </div>
               {skill.description && <p className="whitespace-pre-wrap text-caption text-muted wrap-anywhere">{skill.description}</p>}

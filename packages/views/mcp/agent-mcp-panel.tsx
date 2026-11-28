@@ -77,7 +77,7 @@ function PrivateMCPServers({ agentId, canManage }: { agentId: string; canManage:
     <section className="grid gap-3 rounded-panel border border-divider bg-surface p-4 shadow-(--shadow-card)">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-heading font-semibold">{t("agentPrivateMCP")}</h2>
-        {canManage && <Button variant="ghost" onClick={() => setDialog({ kind: "create" })}>{t("agentPrivateMCPCreate")}</Button>}
+        {canManage && <Button variant="secondary" size="sm" onClick={() => setDialog({ kind: "create" })}>{t("agentPrivateMCPCreate")}</Button>}
       </div>
       <p className="text-caption text-muted">{t("agentMCPPrecedence")}</p>
       <LoadFeedback queries={[servers]} />

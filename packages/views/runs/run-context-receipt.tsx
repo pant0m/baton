@@ -217,7 +217,7 @@ export function RunContextReceipt({ run }: { run: Pick<Run, "status" | "contextR
   const receipt = run.contextReceipt;
   const ack = receipt?.daemonAck ?? null;
   return <section aria-labelledby={headingId}
-    className="grid min-w-0 gap-4 rounded-panel border border-divider bg-surface p-5 shadow-(--shadow-card)">
+    className="grid min-w-0 gap-3.5 rounded-panel border border-divider bg-surface p-4 shadow-(--shadow-card) md:p-5">
     <header className="grid min-w-0 gap-1">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
         <h2 id={headingId} className="text-heading font-semibold">{tCollab("runContext")}</h2>

@@ -36,7 +36,7 @@ export function SettingsShell({ children }: { children: ReactNode }) {
   });
 
   return (
-    <div className="mx-auto grid max-w-6xl min-w-0 gap-6 lg:grid-cols-[13.5rem_minmax(0,1fr)] lg:items-start lg:gap-8">
+    <div className="mx-auto grid max-w-6xl min-w-0 gap-6 lg:grid-cols-[12rem_minmax(0,1fr)] lg:items-start lg:gap-7">
       <div className="grid gap-3 lg:hidden">
         <header className="grid gap-1">
           <h2 className="text-heading font-semibold tracking-tight">{t("settings")}</h2>
@@ -45,12 +45,12 @@ export function SettingsShell({ children }: { children: ReactNode }) {
         <NavTabs items={tabItems} label={t("settingsNav")} onNavigate={push} />
       </div>
 
-      <aside className="hidden lg:sticky lg:top-8 lg:grid lg:gap-5">
-        <header className="grid gap-1 px-2">
+      <aside className="hidden lg:sticky lg:top-8 lg:grid lg:gap-4">
+        <header className="grid gap-0.5 px-2.5">
           <h2 className="text-heading font-semibold tracking-tight">{t("settings")}</h2>
           <p className="text-caption text-muted">{t("settingsSubtitle")}</p>
         </header>
-        <nav aria-label={t("settingsNav")} className="grid gap-5">
+        <nav aria-label={t("settingsNav")} className="grid gap-4">
           <SettingsGroup title={t("settingsGroupWorkspace")} items={workspaceGroup} slug={slug} />
           <SettingsGroup title={t("settingsGroupPersonal")} items={personalGroup} slug={slug} />
         </nav>
@@ -68,7 +68,7 @@ function SettingsGroup({ title, items, slug }: {
 }) {
   return (
     <div className="grid gap-1">
-      <p className="px-3 pb-1 text-caption font-medium text-muted">{title}</p>
+      <p className="px-2.5 pb-1 text-[11px] font-medium tracking-wider text-muted/80 uppercase">{title}</p>
       <ul className="grid gap-0.5">
         {items.map(({ key, href, label, icon: Glyph }) => (
           <li key={key}>

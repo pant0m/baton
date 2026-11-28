@@ -51,8 +51,8 @@ export function RuntimeProvidersPanel({ runtimeId, compact = false }: { runtimeI
 
   return (
     <div className="grid min-w-0 gap-3">
-      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
-        <div className="grid min-w-0 gap-0.5 text-caption text-muted">
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div className="grid min-w-0 flex-1 gap-0.5 pt-0.5 text-caption text-muted">
           {data?.defaultModel && (
             <p className="min-w-0 wrap-anywhere">
               {t("runtimeProviderDefaultModel")}{" "}
@@ -63,19 +63,19 @@ export function RuntimeProvidersPanel({ runtimeId, compact = false }: { runtimeI
             <p className="tabular-nums">{t("runtimeProvidersCheckedAt")} <RuntimeTimestamp value={data.checkedAt} /></p>
           )}
         </div>
-        <Button variant="ghost" className="shrink-0 px-3" loading={refreshing} disabled={query.isPending}
+        <Button variant="secondary" size="sm" loading={refreshing} disabled={query.isPending}
           onClick={() => refresh.mutate(runtimeId)}>
           {t(refreshing ? "runtimeProvidersRefreshing" : "runtimeProvidersRefresh")}
         </Button>
       </div>
       {refreshError !== undefined && <Callout role="alert" tone="warning">{errorMessage(refreshError)}</Callout>}
       {query.isPending
-        ? <p role="status" className="text-muted">{t("runtimeProvidersLoading")}</p>
+        ? <p role="status" className="text-[13px] text-muted">{t("runtimeProvidersLoading")}</p>
         : <LoadFeedback queries={[query]} />}
       {data && (data.providers.length
         ? (
           <ul aria-label={t("runtimeProvidersList")}
-            className="grid divide-y divide-divider rounded-control border border-divider">
+            className="grid divide-y divide-divider overflow-hidden rounded-control border border-divider">
             {data.providers.map(provider => (
               <ProviderRow key={provider.provider} provider={provider} compact={compact} />
             ))}
@@ -91,18 +91,22 @@ function ProviderRow({ provider, compact }: { provider: RuntimeProviderStatus; c
   const auth = provider.authType && provider.authType !== "unknown" ? t(authLabels[provider.authType]) : undefined;
   const reason = provider.reason && providerReason(provider.reason);
   return (
-    <li className={`grid min-w-0 gap-1 ${compact ? "px-3 py-2" : "px-4 py-3"}`}>
-      <div className="flex min-w-0 flex-wrap items-center gap-2">
-        <span className="min-w-0 font-medium wrap-anywhere">{provider.provider}</span>
-        {auth && <Badge tone="neutral">{auth}</Badge>}
-        <Badge tone={status.tone} className="ml-auto">{t(status.label)}</Badge>
+    <li className={`flex min-w-0 items-start justify-between gap-3 ${compact ? "px-3.5 py-2.5" : "px-4 py-3"}`}>
+      <div className="grid min-w-0 gap-1">
+        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+          <span className="min-w-0 text-[13.5px] font-medium text-ink wrap-anywhere">{provider.provider}</span>
+          {auth && <Badge tone="neutral">{auth}</Badge>}
+        </div>
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-caption text-muted">
+          <span className="tabular-nums">{format(t("runtimeProviderModelCount"), { count: provider.modelCount })}</span>
+          {provider.expiresAt && (
+            <span className="tabular-nums">{t("runtimeProviderExpiresAt")} <RuntimeTimestamp value={provider.expiresAt} /></span>
+          )}
+          {reason && <span className={provider.status === "ready" ? "" : "text-warning-ink"}>{reason}</span>}
+        </div>
       </div>
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-caption text-muted">
-        <span className="tabular-nums">{format(t("runtimeProviderModelCount"), { count: provider.modelCount })}</span>
-        {provider.expiresAt && (
-          <span className="tabular-nums">{t("runtimeProviderExpiresAt")} <RuntimeTimestamp value={provider.expiresAt} /></span>
-        )}
-        {reason && <span className={provider.status === "ready" ? "" : "text-warning-ink"}>{reason}</span>}
+      <div className="shrink-0 pt-0.5">
+        <Badge tone={status.tone}>{t(status.label)}</Badge>
       </div>
     </li>
   );

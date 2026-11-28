@@ -29,8 +29,8 @@ export function ProjectsPage() {
   const createButton = <Button disabled={!members} onClick={() => setCreating(true)}>{t("projectCreate")}</Button>;
 
   return (
-    <section className="mx-auto grid max-w-5xl gap-6">
-      <header className="flex flex-wrap items-center justify-between gap-4">
+    <section className="mx-auto grid max-w-5xl gap-5">
+      <header className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-title font-semibold tracking-tight">{t("projects")}</h1>
         {projects?.length !== 0 && createButton}
       </header>
@@ -41,29 +41,29 @@ export function ProjectsPage() {
       )}
       {!!projects?.length && (
         <div className="overflow-x-auto rounded-panel border border-divider bg-surface shadow-(--shadow-card)">
-          <table className="w-full text-left">
+          <table className="w-full text-left text-[13.5px]">
             <thead className="border-b border-divider bg-surface-subtle/60 text-caption text-muted">
               <tr>
                 {(["projectName", "projectStatus", "projectLead", "projectProgress", "projectTargetDate"] as const).map(key => (
-                  <th key={key} scope="col" className="px-4 py-3 font-medium whitespace-nowrap">{t(key)}</th>
+                  <th key={key} scope="col" className="px-4 py-2.5 font-medium whitespace-nowrap">{t(key)}</th>
                 ))}
               </tr>
             </thead>
             <tbody className="divide-y divide-divider">
               {projects.map(project => (
                 <tr key={project.id} className="transition-colors hover:bg-surface-subtle/50">
-                  <th scope="row" className="px-4 py-3 font-medium wrap-anywhere">
+                  <th scope="row" className="px-4 py-2.5 font-medium wrap-anywhere">
                     <div className="flex items-center gap-2">
                       <ProjectIcon icon={project.icon} />
-                      <NavigationLink href={paths.project(workspace.slug, project.id)}>{project.name}</NavigationLink>
+                      <NavigationLink variant="title" href={paths.project(workspace.slug, project.id)}>{project.name}</NavigationLink>
                     </div>
                   </th>
-                  <td className="px-4 py-3 whitespace-nowrap">
+                  <td className="px-4 py-2.5 whitespace-nowrap">
                     <Badge tone={projectStatusTones[project.status]}>{projectStatusLabel(project.status)}</Badge>
                   </td>
-                  <td className="px-4 py-3 wrap-anywhere">{members ? <ProjectLead lead={project.lead} members={members}
+                  <td className="px-4 py-2.5 wrap-anywhere">{members ? <ProjectLead lead={project.lead} members={members}
                     membersTruncated={membersQuery.data?.truncated} /> : null}</td>
-                  <td className="px-4 py-3 text-caption whitespace-nowrap tabular-nums">
+                  <td className="px-4 py-2.5 text-caption whitespace-nowrap tabular-nums">
                     <div className="grid gap-1">
                       <ProjectProgressBar project={project} />
                       <span>{format(t("projectProgressValue"), project.progress)}</span>
@@ -72,7 +72,7 @@ export function ProjectsPage() {
                       </span>}
                     </div>
                   </td>
-                  <td className="px-4 py-3 whitespace-nowrap tabular-nums"><ProjectDate value={project.targetDate} /></td>
+                  <td className="px-4 py-2.5 whitespace-nowrap tabular-nums text-muted"><ProjectDate value={project.targetDate} /></td>
                 </tr>
               ))}
             </tbody>

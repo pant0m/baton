@@ -82,13 +82,13 @@ function QuotaCard({ title, badges, actions, children }: {
 }) {
   return (
     <section aria-label={title}
-      className="grid min-w-0 content-start gap-4 rounded-panel border border-divider bg-surface p-5 shadow-(--shadow-card)">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex min-w-0 flex-wrap items-center gap-2">
-          <h2 className="font-semibold">{title}</h2>
+      className="grid min-w-0 content-start gap-3.5 rounded-panel border border-divider bg-surface p-4 shadow-(--shadow-card)">
+      <div className="flex items-start justify-between gap-3">
+        <div className="flex min-w-0 flex-wrap items-center gap-2 pt-0.5">
+          <h2 className="text-[14px] font-semibold text-ink">{title}</h2>
           {badges}
         </div>
-        {actions}
+        {actions && <div className="shrink-0">{actions}</div>}
       </div>
       {children}
     </section>
@@ -112,13 +112,13 @@ function UsageBudgetCard() {
         <Badge tone={statusBadges[status].tone}>{statusBadges[status].label}</Badge>
       </>}
       actions={canManage && budget && (
-        <Button variant="ghost" className="px-3" onClick={() => setEditing(true)}>
+        <Button variant="secondary" size="sm" onClick={() => setEditing(true)}>
           {t(hasLimits ? "usageQuotaEdit" : "usageQuotaSetup")}
         </Button>
       )}>
       <p className="text-caption text-muted">{t("usageQuotaIntro")}</p>
       <LoadFeedback queries={[query]} />
-      {budget && (hasLimits ? <BudgetMeters budget={budget} /> : <p className="text-muted">{t("usageQuotaEmpty")}</p>)}
+      {budget && (hasLimits ? <BudgetMeters budget={budget} /> : <p className="text-[13px] text-muted">{t("usageQuotaEmpty")}</p>)}
       {editing && budget && (
         <BudgetDialog budget={budget} title={t(hasLimits ? "usageQuotaEdit" : "usageQuotaSetup")} onClose={() => setEditing(false)} />
       )}
@@ -132,7 +132,7 @@ function BudgetMeters({ budget }: { budget: UsageBudget }) {
     : current.costReportedRows < current.costTotalRows ? t("usageQuotaCostPartial")
       : undefined;
   return (
-    <div className="grid gap-4">
+    <div className="grid gap-3.5">
       {budget.tokenLimit !== null && (
         <QuotaMeter label={t("usageQuotaTokens")} used={current.totalTokens} limit={budget.tokenLimit} format={formatTokens} />
       )}
@@ -157,7 +157,7 @@ function QuotaMeter({ label, used, limit, format: formatValue, note }: {
   return (
     <div className="grid gap-1.5">
       <div className="flex flex-wrap items-baseline justify-between gap-x-3">
-        <span className="font-medium">{label}</span>
+        <span className="text-[13px] font-medium text-ink">{label}</span>
         <span className={`text-caption font-medium tabular-nums ${
           level === "over" ? "text-danger-ink" : level === "near" ? "text-warning-ink" : "text-muted"}`}>
           {format(t("usageQuotaPercent"), { percent })}

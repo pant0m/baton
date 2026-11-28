@@ -460,7 +460,7 @@ export function ChatDetailPage({ id }: { id: string }) {
 
   const backLink = (
     <div className="md:hidden">
-      <NavigationLink href={paths.chats(workspace.slug)}>{tChats("chatBackToList")}</NavigationLink>
+      <NavigationLink variant="title" className="text-caption text-muted! hover:text-ink!" href={paths.chats(workspace.slug)}>{tChats("chatBackToList")}</NavigationLink>
     </div>
   );
 

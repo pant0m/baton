@@ -39,9 +39,9 @@ export function ProjectPage({ id, board }: { id: string; board?: ReactNode }) {
   }
 
   return (
-    <section className="grid min-w-0 gap-6">
+    <section className="grid min-w-0 gap-5">
       <div className="justify-self-start">
-        <NavigationLink href={paths.projects(workspace.slug)}>{t("projectBackToList")}</NavigationLink>
+        <NavigationLink variant="title" className="text-caption text-muted! hover:text-ink!" href={paths.projects(workspace.slug)}>{t("projectBackToList")}</NavigationLink>
       </div>
       {!deleted && (notFound && !deleting ? <h1 className="text-title font-semibold tracking-tight">{t("projectNotFound")}</h1> : (
         <>
@@ -89,21 +89,21 @@ function ProjectContent({ project, board, remove, deleting, onConfirmDelete }: {
           <span className="min-w-0">{project.name}</span>
         </h1>
         <div className="flex flex-wrap gap-2">
-          <Button variant="ghost" disabled={!members.data} onClick={() => setDialog("edit")}>{t("projectEdit")}</Button>
+          <Button variant="secondary" disabled={!members.data} onClick={() => setDialog("edit")}>{t("projectEdit")}</Button>
           {canDelete && <Button variant="ghost" className="text-danger-ink! hover:bg-danger-surface!"
             onClick={() => setDialog("delete")}>{t("projectDelete")}</Button>}
-          <Button variant="ghost" className="border border-divider aria-expanded:bg-info-surface" aria-expanded={detailsOpen}
+          <Button variant="secondary" className="aria-expanded:border-border-strong aria-expanded:bg-surface-subtle" aria-expanded={detailsOpen}
             aria-controls={detailsOpen ? detailsId : undefined} onClick={() => setDetailsOpen(open => !open)}>
             {t("projectDetails")}
           </Button>
         </div>
       </header>
       <LoadFeedback queries={[members]} />
-      <div className={`grid items-start gap-6 ${detailsOpen ? "lg:grid-cols-[minmax(0,1fr)_20rem]" : ""}`}>
+      <div className={`grid items-start gap-5 ${detailsOpen ? "lg:grid-cols-[minmax(0,1fr)_20rem]" : ""}`}>
         <div className="min-w-0">{!deleting && board}</div>
-        {detailsOpen && <aside id={detailsId} aria-label={t("projectDetails")} className="grid min-w-0 gap-6">
-          <div className="grid gap-4 rounded-panel border border-divider bg-surface p-4 shadow-(--shadow-card)">
-            {project.description && <p className="whitespace-pre-wrap wrap-anywhere">{project.description}</p>}
+        {detailsOpen && <aside id={detailsId} aria-label={t("projectDetails")} className="grid min-w-0 gap-4">
+          <div className="grid gap-3.5 rounded-panel border border-divider bg-surface p-4 shadow-(--shadow-card)">
+            {project.description && <p className="text-[13.5px] whitespace-pre-wrap wrap-anywhere">{project.description}</p>}
             <dl className="grid grid-cols-2 gap-x-4 gap-y-3">
               <div><dt className="text-caption text-muted">{t("projectStatus")}</dt>
                 <dd><Badge tone={projectStatusTones[project.status]}>{projectStatusLabel(project.status)}</Badge></dd></div>

@@ -24,8 +24,8 @@ export function WorkforceHeader({ activeTab, actions }: {
   const activeSquadsCount = squadsQuery.data?.squads.filter(squad => !squad.archivedAt).length;
 
   return (
-    <header className="grid gap-4">
-      <div className="flex flex-wrap items-start justify-between gap-4">
+    <header className="grid gap-3.5">
+      <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="grid gap-1">
           <h1 className="text-title font-semibold tracking-tight">{t("navWorkforce")}</h1>
           <p className="text-caption text-muted">{t("workforceSubtitle")}</p>

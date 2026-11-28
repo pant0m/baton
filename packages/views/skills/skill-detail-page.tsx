@@ -22,8 +22,8 @@ export function SkillDetailPage({ id }: { id: string }) {
   const workspace = useWorkspace();
   const skill = useQuery(skillQueryOptions(useApi(), workspace.id, id));
   return (
-    <section className="mx-auto grid max-w-5xl gap-6">
-      <NavigationLink className="justify-self-start" href={paths.skills(workspace.slug)}>{t("skillBack")}</NavigationLink>
+    <section className="mx-auto grid max-w-5xl gap-5">
+      <NavigationLink variant="title" className="justify-self-start text-caption text-muted! hover:text-ink!" href={paths.skills(workspace.slug)}>{t("skillBack")}</NavigationLink>
       <LoadFeedback queries={[skill]} />
       {skill.data && <SkillDetailView key={skill.data.id} skill={skill.data} />}
     </section>
@@ -50,7 +50,7 @@ function SkillDetailView({ skill }: { skill: SkillDetail }) {
   const isGitHub = skill.sourceKind === "github";
   return (
     <>
-      <header className="grid gap-4 rounded-panel border border-divider bg-surface p-5 shadow-(--shadow-card)">
+      <header className="grid gap-3.5 rounded-panel border border-divider bg-surface p-4 shadow-(--shadow-card) md:p-5">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="flex min-w-0 items-center gap-3">
             <div aria-hidden="true" className="flex size-11 shrink-0 items-center justify-center rounded-xl bg-info-surface text-action">
@@ -62,9 +62,9 @@ function SkillDetailView({ skill }: { skill: SkillDetail }) {
             </div>
           </div>
           {canManage && <div className="flex flex-wrap gap-2">
-            <Button variant="ghost" onClick={() => setAction({ kind: "edit" })}>{t("skillEdit")}</Button>
-            {isGitHub && <Button variant="ghost" onClick={() => setAction({ kind: "refresh" })}>{t("skillRefresh")}</Button>}
-            <Button variant="ghost" className="text-danger-ink! hover:bg-danger-surface!" onClick={() => setAction({ kind: "delete" })}>{t("skillDelete")}</Button>
+            <Button variant="secondary" size="sm" onClick={() => setAction({ kind: "edit" })}>{t("skillEdit")}</Button>
+            {isGitHub && <Button variant="secondary" size="sm" onClick={() => setAction({ kind: "refresh" })}>{t("skillRefresh")}</Button>}
+            <Button variant="ghost" size="sm" className="text-danger-ink! hover:bg-danger-surface!" onClick={() => setAction({ kind: "delete" })}>{t("skillDelete")}</Button>
           </div>}
         </div>
         {skill.description && <p className="max-w-prose whitespace-pre-wrap wrap-anywhere">{skill.description}</p>}
@@ -88,7 +88,7 @@ function SkillDetailView({ skill }: { skill: SkillDetail }) {
       <section className="grid gap-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-heading font-semibold">{t("skillFiles")}</h2>
-          {canManage && <Button variant="ghost" onClick={() => setAction({ kind: "addFile" })}>{t("skillFileAdd")}</Button>}
+          {canManage && <Button variant="secondary" size="sm" onClick={() => setAction({ kind: "addFile" })}>{t("skillFileAdd")}</Button>}
         </div>
         {skill.files.length ? <ul className="divide-y divide-divider overflow-hidden rounded-panel border border-divider bg-surface shadow-(--shadow-card)">
           {skill.files.map(file => (
@@ -103,9 +103,9 @@ function SkillDetailView({ skill }: { skill: SkillDetail }) {
                   </pre>
                 </details>
                 {canManage && <div className="flex flex-wrap gap-1">
-                  <Button variant="ghost" aria-label={format(t("skillFileEditNamed"), { name: file.relPath })}
+                  <Button variant="secondary" size="sm" aria-label={format(t("skillFileEditNamed"), { name: file.relPath })}
                     onClick={() => setAction({ kind: "editFile", file })}>{t("skillFileEdit")}</Button>
-                  <Button variant="ghost" className="text-danger-ink! hover:bg-danger-surface!" aria-label={format(t("skillFileDeleteNamed"), { name: file.relPath })}
+                  <Button variant="ghost" size="sm" className="text-danger-ink! hover:bg-danger-surface!" aria-label={format(t("skillFileDeleteNamed"), { name: file.relPath })}
                     onClick={() => setAction({ kind: "deleteFile", file })}>{t("skillFileDelete")}</Button>
                 </div>}
               </div>

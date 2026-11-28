@@ -69,7 +69,7 @@ function WorkflowEditorContent({ id }: { id?: string }) {
   return (
     <section className="grid gap-6">
       <header className="grid justify-items-start gap-2">
-        <NavigationLink href={paths.settingsWorkflows(workspace.slug)}>{t("workflowBackToList")}</NavigationLink>
+        <NavigationLink variant="title" className="text-caption text-muted! hover:text-ink!" href={paths.settingsWorkflows(workspace.slug)}>{t("workflowBackToList")}</NavigationLink>
         <h1 className="text-title font-semibold tracking-tight wrap-anywhere">
           {flow ? workflowDisplayName(flow) : t(id === undefined ? "workflowNew" : "workflows")}
         </h1>
@@ -82,7 +82,7 @@ function WorkflowEditorContent({ id }: { id?: string }) {
         flow && <>
           {memberNamesUnavailable && <div className="flex flex-wrap items-center gap-2 text-caption text-muted">
             <p role="status">{t("workflowMemberNamesUnavailable")}</p>
-            <Button variant="ghost" loading={members.isFetching} onClick={() => { void members.refetch(); }}>
+            <Button variant="secondary" size="sm" loading={members.isFetching} onClick={() => { void members.refetch(); }}>
               {t("retry")}
             </Button>
           </div>}
