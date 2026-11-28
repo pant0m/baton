@@ -85,7 +85,7 @@ export function Menu({ label, icon, items, triggerClassName, panelClassName, cla
         <button type="button" tabIndex={-1}
         role={item.checked !== undefined ? "menuitemcheckbox" : item.selected !== undefined ? "menuitemradio" : "menuitem"}
         aria-checked={item.checked ?? item.selected}
-        disabled={item.disabled} className="flex w-full cursor-pointer items-center gap-1.5 rounded-control px-2.5 py-1.5 text-left text-[13px] leading-5 whitespace-normal text-ink transition-colors hover:bg-surface-subtle focus-visible:bg-surface-subtle focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-action disabled:cursor-not-allowed disabled:opacity-50" onClick={() => {
+        disabled={item.disabled} className="flex w-full cursor-pointer items-center gap-1.5 rounded-control px-2.5 py-1.5 text-left text-control leading-5 whitespace-normal text-ink transition-colors hover:bg-surface-subtle focus-visible:bg-surface-subtle focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-action disabled:cursor-not-allowed disabled:opacity-50" onClick={() => {
           const button = trigger.current;
           if (item.checked === undefined) {
             setOpen(null);

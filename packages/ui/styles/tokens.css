@@ -7,7 +7,7 @@
   --color-muted: #71717a;
   --color-divider: #e4e4e7;
   --color-border-strong: #d4d4d8;
-  --color-control: #d4d4d8;
+  --color-control-border: #d4d4d8;
   --color-action: #18181b;
   --color-action-hover: #27272a;
   --color-on-action: #ffffff;
@@ -29,7 +29,9 @@
   --radius-control: 0.4375rem;
   --radius-panel: 0.625rem;
   --radius-spinner: 50%;
+  --text-dense: 0.6875rem;
   --text-caption: 0.75rem;
+  --text-control: 0.8125rem;
   --text-body: 0.875rem;
   --text-heading: 1.0625rem;
   --text-title: 1.375rem;
@@ -52,7 +54,7 @@
   --color-muted: #a1a1aa;
   --color-divider: #27272a;
   --color-border-strong: #3f3f46;
-  --color-control: #3f3f46;
+  --color-control-border: #3f3f46;
   --color-action: #f4f4f5;
   --color-action-hover: #e4e4e7;
   --color-on-action: #09090b;
@@ -84,7 +86,7 @@
     --color-muted: #a1a1aa;
     --color-divider: #27272a;
     --color-border-strong: #3f3f46;
-    --color-control: #3f3f46;
+    --color-control-border: #3f3f46;
     --color-action: #f4f4f5;
     --color-action-hover: #e4e4e7;
     --color-on-action: #09090b;

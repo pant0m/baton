@@ -15,7 +15,7 @@ const palettes = [
 
 const sizeClasses: Record<AvatarSize, string> = {
   xs: "size-5 text-[10px]",
-  sm: "size-7 text-[11px]",
+  sm: "size-7 text-dense",
   md: "size-9 text-caption",
   lg: "size-11 text-body",
 };

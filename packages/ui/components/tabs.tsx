@@ -32,7 +32,7 @@ export function NavTabs({ items, label, onNavigate, className = "" }: {
           {item.icon}
           <span>{item.label}</span>
           {item.count !== undefined && (
-            <span aria-hidden="true" className={`rounded-full px-1.5 py-0.5 text-[11px] leading-none font-medium tabular-nums ${
+            <span aria-hidden="true" className={`rounded-full px-1.5 py-0.5 text-dense leading-none font-medium tabular-nums ${
               item.active ? "bg-action text-on-action" : "bg-surface-subtle text-muted"
             }`}>
               {item.count}
@@ -69,7 +69,7 @@ export function SegmentedControl<T extends string>({
   className?: string;
 }) {
   // Container heights land on 28px (sm) and 32px (md) including the 2px padding and hairline border.
-  const padding = size === "sm" ? "h-[1.375rem] px-2 text-caption" : "h-[1.625rem] px-2.5 text-[13px]";
+  const padding = size === "sm" ? "h-[1.375rem] px-2 text-caption" : "h-[1.625rem] px-2.5 text-control";
   return (
     <div role={mode} aria-label={label}
       className={`inline-flex flex-wrap items-center gap-0.5 rounded-control border border-divider/80 bg-surface-subtle p-0.5 ${className}`}>
@@ -88,7 +88,7 @@ export function SegmentedControl<T extends string>({
             }`}>
             <span>{option.label}</span>
             {option.count !== undefined && (
-              <span aria-hidden="true" className="text-[11px] text-muted tabular-nums">{option.count}</span>
+              <span aria-hidden="true" className="text-dense text-muted tabular-nums">{option.count}</span>
             )}
           </button>
         );

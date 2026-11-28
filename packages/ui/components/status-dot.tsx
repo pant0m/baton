@@ -2,7 +2,7 @@ export type StatusDotTone = "online" | "offline" | "busy" | "warning";
 
 const dotClasses: Record<StatusDotTone, string> = {
   online: "bg-online",
-  offline: "bg-control",
+  offline: "bg-control-border",
   busy: "bg-action",
   warning: "bg-warning-ink",
 };

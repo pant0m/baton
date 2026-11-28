@@ -13,5 +13,5 @@ export function Callout({ tone = "info", role, children }: {
   role?: "status" | "alert";
   children: ReactNode;
 }) {
-  return <div role={role} className={`rounded-panel border px-3.5 py-2.5 text-[13px] leading-5 ${toneClassNames[tone]}`}>{children}</div>;
+  return <div role={role} className={`rounded-panel border px-3.5 py-2.5 text-control leading-5 ${toneClassNames[tone]}`}>{children}</div>;
 }

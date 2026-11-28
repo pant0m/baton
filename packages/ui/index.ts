@@ -1,4 +1,5 @@
 export * from "./components/button";
+export * from "./components/icon-button";
 export * from "./components/input";
 export * from "./components/field";
 export * from "./components/callout";
@@ -18,3 +19,4 @@ export * from "./components/menu";
 export * from "./components/combobox";
 export * from "./components/bar-chart";
 export * from "./components/copy-button";
+export * from "./components/table";

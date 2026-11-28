@@ -15,16 +15,23 @@ const variantClassNames: Record<ButtonVariant, string> = {
   ghost: "bg-transparent text-muted enabled:hover:bg-surface-subtle enabled:hover:text-ink",
 };
 
+export function buttonVariantClassName(variant: ButtonVariant = "primary") {
+  return variantClassNames[variant];
+}
+
+// Shared by Button and IconButton. Disabled buttons stay hit-testable (no pointer-events-none) so the
+// not-allowed cursor shows and tooling can still inspect them.
+export const buttonBaseClassName = "inline-flex shrink-0 cursor-pointer items-center justify-center rounded-control transition-colors "
+  + "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-action disabled:cursor-not-allowed disabled:opacity-50";
+
 // min-height (not a fixed height) keeps multi-line labels and caller size overrides working.
 const sizeClassNames: Record<ButtonSize, string> = {
-  md: "min-h-8 px-3 py-1 text-[13px]",
+  md: "min-h-8 px-3 py-1 text-control",
   sm: "min-h-7 px-2.5 py-0.5 text-caption",
 };
 
 export function buttonClassName({ variant = "primary", size = "md" }: Pick<ButtonProps, "variant" | "size"> = {}) {
-  return "inline-flex shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-control font-medium leading-5 transition-colors "
-    + "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-action disabled:cursor-not-allowed disabled:opacity-50 "
-    + `${sizeClassNames[size]} ${variantClassNames[variant]}`;
+  return `${buttonBaseClassName} gap-1.5 font-medium leading-5 ${sizeClassNames[size]} ${variantClassNames[variant]}`;
 }
 
 export function Button({

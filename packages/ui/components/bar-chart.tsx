@@ -66,7 +66,7 @@ export function BarChart({ items, ariaLabel, emptyLabel, height = 176 }: {
       </div>
       <div aria-hidden="true" className={`flex ${dense ? "gap-0.5" : "gap-1.5"}`}>
         {items.map((item, index) => (
-          <span key={item.key} className="min-w-0 flex-1 overflow-visible text-center text-[11px] whitespace-nowrap text-muted tabular-nums">
+          <span key={item.key} className="min-w-0 flex-1 overflow-visible text-center text-dense whitespace-nowrap text-muted tabular-nums">
             {showsTick(index, items.length) ? item.shortLabel ?? item.label : ""}
           </span>
         ))}
