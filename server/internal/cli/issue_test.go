@@ -20,8 +20,12 @@ const (
 	testIssueID = "12345678-1234-1234-1234-123456789123"
 	testUserID  = "12345678-1234-1234-1234-123456789456"
 	testReplyID = "12345678-1234-1234-1234-123456789789"
+	testAgentID = "12345678-1234-1234-1234-123456789aaa"
+	testSquadID = "12345678-1234-1234-1234-123456789bbb"
 	testIssue   = `{"id":"` + testIssueID + `","identifier":"ALP-12","status_key":"todo","priority":"high","assignee":null,"title":"Write tests", "extra":1.0}`
 	testMember  = `{"type":"member","id":"` + testUserID + `"}`
+	testAgent   = `{"type":"agent","id":"` + testAgentID + `"}`
+	testSquad   = `{"type":"squad","id":"` + testSquadID + `"}`
 	testProfile = `{"user":{"id":"` + testUserID + `","name":"Ada"}}`
 )
 
@@ -204,9 +208,68 @@ func TestIssueListAssigneeMe(t *testing.T) {
 	}
 }
 
+func TestIssuePolymorphicAssigneeAndActorNames(t *testing.T) {
+	agentIssue := strings.Replace(testIssue, `"assignee":null`, `"assignee":`+testAgent, 1)
+	squadIssue := strings.Replace(testIssue, `"assignee":null`, `"assignee":`+testSquad, 1)
+	agentList := expectedRequest{method: "GET", path: "/api/agents?include_archived=true", response: `{"agents":[{"id":"` + testAgentID + `","name":"Builder Bot"}]}`}
+	squadList := expectedRequest{method: "GET", path: "/api/squads?include_archived=true", response: `{"squads":[{"id":"` + testSquadID + `","name":"Core Squad"}]}`}
+	issueTestServer(t,
+		expectedRequest{method: "PATCH", path: "/api/issues/ALP-12", body: `{"assignee":` + testAgent + `}`, response: agentIssue},
+		agentList,
+		expectedRequest{method: "PATCH", path: "/api/issues/ALP-12", body: `{"assignee":` + testSquad + `}`, response: squadIssue},
+		squadList,
+		expectedRequest{method: "POST", path: "/api/issues", body: `{"assignee":` + testAgent + `,"title":"Agent task"}`, response: agentIssue, status: 201},
+		expectedRequest{method: "POST", path: "/api/issues", body: `{"assignee":` + testSquad + `,"title":"Squad task"}`, response: squadIssue, status: 201},
+		expectedRequest{method: "GET", path: "/api/issues?assignee=agent%3A" + testAgentID + "&limit=50", response: `{"issues":[` + agentIssue + `],"next_cursor":null}`},
+		agentList,
+		expectedRequest{method: "GET", path: "/api/issues?assignee=squad%3A" + testSquadID + "&limit=50", response: `{"issues":[` + squadIssue + `],"next_cursor":null}`},
+		squadList,
+		expectedRequest{method: "GET", path: "/api/issues/ALP-12", response: agentIssue},
+		expectedRequest{method: "PATCH", path: "/api/issues/ALP-12", body: `{"status_key":"review"}`, response: squadIssue},
+		squadList,
+		agentList,
+		expectedRequest{method: "GET", path: "/api/issues/ALP-12", response: squadIssue},
+		expectedRequest{method: "GET", path: "/api/squads?include_archived=true", response: `{"error":{"code":"internal"}}`, status: 500},
+	)
+
+	stdout, stderr, err := runIssueCLI(t, "", "issue", "assign", "ALP-12", "agent:"+testAgentID)
+	if err != nil || stderr != "" || !strings.Contains(stdout, "Builder Bot") {
+		t.Fatalf("assign agent table = %q, %q, %v", stdout, stderr, err)
+	}
+	stdout, stderr, err = runIssueCLI(t, "", "issue", "assign", "ALP-12", "squad:"+testSquadID)
+	if err != nil || stderr != "" || !strings.Contains(stdout, "Core Squad") {
+		t.Fatalf("assign squad table = %q, %q, %v", stdout, stderr, err)
+	}
+	if stdout, stderr, err := runIssueCLI(t, "", "issue", "create", "--title", "Agent task", "--assignee", "agent:"+testAgentID, "--output", "json"); err != nil || stderr != "" || stdout != agentIssue+"\n" {
+		t.Fatalf("create agent = %q, %q, %v", stdout, stderr, err)
+	}
+	if stdout, stderr, err := runIssueCLI(t, "", "issue", "create", "--title", "Squad task", "--assignee", "squad:"+testSquadID, "--output", "json"); err != nil || stderr != "" || stdout != squadIssue+"\n" {
+		t.Fatalf("create squad = %q, %q, %v", stdout, stderr, err)
+	}
+	stdout, stderr, err = runIssueCLI(t, "", "issue", "list", "--assignee", "agent:"+testAgentID)
+	if err != nil || stderr != "" || !strings.Contains(stdout, "Builder Bot") {
+		t.Fatalf("list agent = %q, %q, %v", stdout, stderr, err)
+	}
+	stdout, stderr, err = runIssueCLI(t, "", "issue", "list", "--assignee", "squad:"+testSquadID)
+	if err != nil || stderr != "" || !strings.Contains(stdout, "Core Squad") {
+		t.Fatalf("list squad = %q, %q, %v", stdout, stderr, err)
+	}
+	stdout, stderr, err = runIssueCLI(t, "", "issue", "status", "ALP-12", "review")
+	if err != nil || stderr != "" || !strings.Contains(stdout, "Assignee changed from Builder Bot to Core Squad") {
+		t.Fatalf("status handoff = %q, %q, %v", stdout, stderr, err)
+	}
+	stdout, stderr, err = runIssueCLI(t, "", "issue", "get", "ALP-12")
+	if err != nil || stderr != "" || !strings.Contains(stdout, "squad:"+testSquadID) {
+		t.Fatalf("squad fallback = %q, %q, %v", stdout, stderr, err)
+	}
+}
+
 func TestCommentAddAndList(t *testing.T) {
 	comment := `{"id":"c1","author":` + testMember + `,"body":"Nice\nwork","reply_to_id":"` + testReplyID + `","revision":1}`
+	agentComment := `{"id":"c2","author":` + testAgent + `,"body":"Done","revision":1}`
 	envelope := `{"comment":` + comment + `,"triggered_runs":[],"run_inputs":[]}`
+	agentEnvelope := `{"comment":` + agentComment + `,"triggered_runs":[],"run_inputs":[]}`
+	agentList := expectedRequest{method: "GET", path: "/api/agents?include_archived=true", response: `{"agents":[{"id":"` + testAgentID + `","name":"Builder Bot"}]}`}
 	file := filepath.Join(t.TempDir(), "comment.txt")
 	if err := os.WriteFile(file, []byte("from file"), 0600); err != nil {
 		t.Fatal(err)
@@ -216,9 +279,13 @@ func TestCommentAddAndList(t *testing.T) {
 		expectedRequest{method: "POST", path: "/api/issues/ALP-12/comments", body: `{"body":"from file"}`, response: envelope, status: 201},
 		expectedRequest{method: "POST", path: "/api/issues/ALP-12/comments", body: `{"body":"inline"}`, response: envelope, status: 201},
 		expectedRequest{method: "POST", path: "/api/issues/ALP-12/comments", body: `{"body":"table view"}`, response: envelope, status: 201},
-		expectedRequest{method: "GET", path: "/api/issues/ALP-12/comments", response: `{"comments":[` + comment + `]}`, truncated: true},
-		expectedRequest{method: "GET", path: "/api/issues/ALP-12/comments", response: `{"comments":[` + comment + "," + comment + `]}`},
 		expectedRequest{method: "GET", path: "/api/members", response: testMemberList},
+		expectedRequest{method: "POST", path: "/api/issues/ALP-12/comments", body: `{"body":"agent reply"}`, response: agentEnvelope, status: 201},
+		agentList,
+		expectedRequest{method: "GET", path: "/api/issues/ALP-12/comments", response: `{"comments":[` + comment + `]}`, truncated: true},
+		expectedRequest{method: "GET", path: "/api/issues/ALP-12/comments", response: `{"comments":[` + comment + "," + agentComment + `]}`},
+		expectedRequest{method: "GET", path: "/api/members", response: testMemberList},
+		agentList,
 		expectedRequest{method: "GET", path: "/api/issues/ALP-12/comments", response: `{"comments":[` + comment + `]}`},
 		expectedRequest{method: "GET", path: "/api/members", response: `{"error":{"code":"internal"}}`, status: 500},
 	)
@@ -230,15 +297,19 @@ func TestCommentAddAndList(t *testing.T) {
 		}
 	}
 	stdout, stderr, err := runIssueCLI(t, "", "issue", "comment", "add", "ALP-12", "--body", "table view")
-	if err != nil || stderr != "" || !strings.Contains(stdout, "c1") || !strings.Contains(stdout, "Nice work") {
-		t.Fatalf("comment add table = %q, %q, %v", stdout, stderr, err)
+	if err != nil || stderr != "" || !strings.Contains(stdout, "c1") || !strings.Contains(stdout, "张三") || !strings.Contains(stdout, "Nice work") {
+		t.Fatalf("comment add member table = %q, %q, %v", stdout, stderr, err)
+	}
+	stdout, stderr, err = runIssueCLI(t, "", "issue", "comment", "add", "ALP-12", "--body", "agent reply")
+	if err != nil || stderr != "" || !strings.Contains(stdout, "c2") || !strings.Contains(stdout, "Builder Bot") || !strings.Contains(stdout, "Done") {
+		t.Fatalf("comment add agent table = %q, %q, %v", stdout, stderr, err)
 	}
 	stdout, stderr, err = runIssueCLI(t, "", "issue", "comment", "list", "ALP-12", "--output", "json")
 	if err != nil || !strings.Contains(stderr, "truncated") || stdout != "["+comment+"]\n" {
 		t.Fatalf("comment list JSON = %q, %q, %v", stdout, stderr, err)
 	}
 	stdout, stderr, err = runIssueCLI(t, "", "issue", "comment", "list", "ALP-12")
-	if err != nil || stderr != "" || !strings.Contains(stdout, "Nice work") || strings.Count(stdout, "张三") != 2 || strings.Count(stdout, "\n") != 3 {
+	if err != nil || stderr != "" || !strings.Contains(stdout, "Nice work") || !strings.Contains(stdout, "张三") || !strings.Contains(stdout, "Builder Bot") || strings.Count(stdout, "\n") != 3 {
 		t.Fatalf("comment list table = %q, %q, %v", stdout, stderr, err)
 	}
 	stdout, stderr, err = runIssueCLI(t, "", "issue", "comment", "list", "ALP-12")
@@ -254,7 +325,7 @@ func TestCommandsNeedWorkspace(t *testing.T) {
 		{"issue", "list"}, {"issue", "get", "ALP-12"}, {"issue", "create", "--title", "New issue"},
 		{"issue", "status", "ALP-12", "todo"}, {"issue", "assign", "ALP-12", "me"},
 		{"issue", "comment", "add", "ALP-12", "--body", "Hi"}, {"issue", "comment", "list", "ALP-12"},
-		{"status", "list"}, {"project", "list"},
+		{"agent", "list"}, {"runtime", "list"}, {"squad", "list"}, {"status", "list"}, {"project", "list"},
 	} {
 		expectCLIError(t, "baton workspace use", args...)
 	}
@@ -268,6 +339,7 @@ func TestOutputNeverContainsToken(t *testing.T) {
 	issue := `{"identifier":"ALP-12","title":"` + value + `"}`
 	comment := `{"id":"c1","body":"` + value + `"}`
 	row := `{"name":"` + value + `"}`
+	rtRow := `{"machine_name":"` + value + `"}`
 	for _, tc := range []struct {
 		args    []string
 		request expectedRequest
@@ -279,6 +351,8 @@ func TestOutputNeverContainsToken(t *testing.T) {
 		{[]string{"issue", "assign", "ALP-12", "none"}, expectedRequest{method: "PATCH", path: "/api/issues/ALP-12", body: `{"assignee":null}`, response: issue}},
 		{[]string{"issue", "comment", "add", "ALP-12", "--body", "Hi"}, expectedRequest{method: "POST", path: "/api/issues/ALP-12/comments", body: `{"body":"Hi"}`, response: comment}},
 		{[]string{"issue", "comment", "list", "ALP-12"}, expectedRequest{method: "GET", path: "/api/issues/ALP-12/comments", response: `{"comments":[` + comment + "]}"}},
+		{[]string{"agent", "list"}, expectedRequest{method: "GET", path: "/api/agents", response: `{"agents":[` + row + "]}"}},
+		{[]string{"runtime", "list"}, expectedRequest{method: "GET", path: "/api/runtimes", response: `{"runtimes":[` + rtRow + "]}"}},
 		{[]string{"status", "list"}, expectedRequest{method: "GET", path: "/api/statuses", response: `{"statuses":[` + row + "]}"}},
 		{[]string{"project", "list"}, expectedRequest{method: "GET", path: "/api/projects", response: `{"projects":[` + row + "]}"}},
 	} {
@@ -491,6 +565,9 @@ func TestCommandUsageErrorsDoNotSendRequests(t *testing.T) {
 	expectCLIError(t, "1 to 200", "issue", "list", "--limit", "0")
 	expectCLIError(t, "1 to 200", "issue", "list", "--limit", "201")
 	expectCLIError(t, "member:<uuid>", "issue", "assign", "ALP-12", "member:invalid")
+	expectCLIError(t, "agent:<uuid>", "issue", "assign", "ALP-12", "agent:invalid")
+	expectCLIError(t, "squad:<uuid>", "issue", "create", "--title", "Test", "--assignee", "squad:invalid")
+	expectCLIError(t, "squad:<uuid>", "issue", "list", "--assignee", "squad:invalid")
 	expectCLIError(t, "table or json", "issue", "list", "--output", "csv")
 }
 

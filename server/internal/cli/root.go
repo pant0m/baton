@@ -53,7 +53,7 @@ func NewRootCmd(deps Deps) *cobra.Command {
 			return err
 		},
 	}, configCommand(), loginCommand(deps), whoamiCommand(deps), workspaceCommand(deps), issueCommand(deps),
-		squadCommand(deps), daemonCommand(deps), skillCommand(deps),
+		agentCommand(deps), runtimeCommand(deps), squadCommand(deps), daemonCommand(deps), skillCommand(deps),
 		collectionCommand[statusRow]("status", "statuses", []string{"KEY", "NAME", "CATEGORY"}, deps),
 		collectionCommand[projectRow]("project", "projects", []string{"ID", "STATUS", "NAME"}, deps),
 	)

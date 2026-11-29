@@ -13,7 +13,7 @@ const squadsPath = "/api/squads"
 
 var (
 	squadColumns       = []string{"ID", "NAME", "MODE", "LEADER", "STATUS"}
-	squadMemberColumns = []string{"TYPE", "ID", "ROLE", "LEADER"}
+	squadMemberColumns = []string{"TYPE", "ID", "NAME", "ROLE", "LEADER"}
 )
 
 type squadMemberRow struct {
@@ -42,8 +42,8 @@ func (row squadRow) status() string {
 	return "active"
 }
 
-func (row squadRow) cells() []string {
-	return []string{row.ID, row.Name, row.Mode, row.LeaderAgentID, row.status()}
+func (row squadRow) cells(names *actorNames) []string {
+	return []string{row.ID, row.Name, row.Mode, names.idLabel("agent", row.LeaderAgentID), row.status()}
 }
 
 func squadCommand(deps Deps) *cobra.Command {
@@ -74,7 +74,10 @@ func squadListCommand(deps Deps) *cobra.Command {
 			if err := client.Do(cmd.Context(), http.MethodGet, path, nil, &result); err != nil {
 				return err
 			}
-			return printCollection(cmd, client, result.Squads, tablePrinter[squadRow](cmd, squadColumns))
+			return printCollection(cmd, client, result.Squads, func(rows []squadRow) error {
+				names := client.actorNames(cmd.Context())
+				return printTable(cmd, squadColumns, rows, func(row squadRow) []string { return row.cells(names) })
+			})
 		},
 	}
 	cmd.Flags().BoolVar(&includeArchived, "include-archived", false, "Include archived squads")
@@ -98,7 +101,8 @@ func squadGetCommand(deps Deps) *cobra.Command {
 				return err
 			}
 			return printResource(cmd, client, result.Squad, func(rows []squadRow) error {
-				if err := printTable(cmd, squadColumns, rows, func(row squadRow) []string { return row.cells() }); err != nil {
+				names := client.actorNames(cmd.Context())
+				if err := printTable(cmd, squadColumns, rows, func(row squadRow) []string { return row.cells(names) }); err != nil {
 					return err
 				}
 				sq := rows[0]
@@ -121,7 +125,7 @@ func squadGetCommand(deps Deps) *cobra.Command {
 						if m.IsLeader {
 							leader = "yes"
 						}
-						return []string{m.MemberType, m.MemberID, m.Role, leader}
+						return []string{m.MemberType, m.MemberID, names.idLabel(m.MemberType, m.MemberID), m.Role, leader}
 					})
 				}
 				return nil

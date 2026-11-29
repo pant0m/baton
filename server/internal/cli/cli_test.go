@@ -16,6 +16,7 @@ import (
 	"time"
 
 	serverconfig "baton/server/internal/config"
+	"baton/server/pkg/agent"
 )
 
 const (
@@ -425,24 +426,30 @@ func TestSquadListAndGetCLI(t *testing.T) {
 	listResp := `{"squads":[` + squadJSON + `]}`
 	listArchivedResp := `{"squads":[` + squadJSON + `,` + archivedJSON + `]}`
 	getResp := `{"squad":` + squadJSON + `}`
+	agentsResp := `{"agents":[{"id":"` + leaderID + `","name":"Core Lead"}]}`
+	membersResp := `{"members":[{"user_id":"` + memberID + `","name":"Ada"}]}`
 
 	issueTestServer(t,
 		expectedRequest{method: "GET", path: "/api/squads", response: listResp},
+		expectedRequest{method: "GET", path: "/api/agents?include_archived=true", response: agentsResp},
 		expectedRequest{method: "GET", path: "/api/squads?include_archived=true", response: listArchivedResp},
+		expectedRequest{method: "GET", path: "/api/agents?include_archived=true", response: `{"agents":[]}`},
 		expectedRequest{method: "GET", path: "/api/squads", response: listResp},
 		expectedRequest{method: "GET", path: "/api/squads/" + squadID, response: getResp},
+		expectedRequest{method: "GET", path: "/api/agents?include_archived=true", response: agentsResp},
+		expectedRequest{method: "GET", path: "/api/members", response: membersResp},
 		expectedRequest{method: "GET", path: "/api/squads/" + squadID, response: getResp},
 	)
 
-	// Table list.
+	// Table list resolves leader agent name.
 	stdout, stderr, err := runIssueCLI(t, "", "squad", "list")
-	if err != nil || stderr != "" || !strings.Contains(stdout, "Core Squad") || !strings.Contains(stdout, "direct_handoff") || !strings.Contains(stdout, "active") {
+	if err != nil || stderr != "" || !strings.Contains(stdout, "Core Squad") || !strings.Contains(stdout, "Core Lead") || !strings.Contains(stdout, "direct_handoff") || !strings.Contains(stdout, "active") {
 		t.Fatalf("squad list table = %q, %q, %v", stdout, stderr, err)
 	}
 
-	// Table list with --include-archived.
+	// Table list with --include-archived falls back to leader_agent_id when unknown.
 	stdout, stderr, err = runIssueCLI(t, "", "squad", "list", "--include-archived")
-	if err != nil || stderr != "" || !strings.Contains(stdout, "Old Squad") || !strings.Contains(stdout, "archived") {
+	if err != nil || stderr != "" || !strings.Contains(stdout, "Old Squad") || !strings.Contains(stdout, leaderID) || !strings.Contains(stdout, "archived") {
 		t.Fatalf("squad list --include-archived = %q, %q, %v", stdout, stderr, err)
 	}
 
@@ -452,16 +459,19 @@ func TestSquadListAndGetCLI(t *testing.T) {
 		t.Fatalf("squad list json = %q, %q, %v", stdout, stderr, err)
 	}
 
-	// Table get (shows details + members with ID, role, leader columns matching SquadMemberResponse).
+	// Table get shows resolved leader name and member NAME column.
 	stdout, stderr, err = runIssueCLI(t, "", "squad", "get", squadID)
 	if err != nil || stderr != "" ||
 		!strings.Contains(stdout, "Core Squad") ||
+		!strings.Contains(stdout, "Core Lead") ||
 		!strings.Contains(stdout, "Description: Handles core") ||
 		!strings.Contains(stdout, "Instructions: Write tests") ||
 		!strings.Contains(stdout, "TYPE") ||
+		!strings.Contains(stdout, "NAME") ||
 		!strings.Contains(stdout, "LEADER") ||
 		!strings.Contains(stdout, leaderID) ||
 		!strings.Contains(stdout, memberID) ||
+		!strings.Contains(stdout, "Ada") ||
 		!strings.Contains(stdout, "Coordinator") ||
 		!strings.Contains(stdout, "Reviewer") ||
 		!strings.Contains(stdout, "yes") ||
@@ -478,20 +488,90 @@ func TestSquadListAndGetCLI(t *testing.T) {
 	// Works with BATON_RUN_TOKEN (read-only agent access).
 	runToken := "bat_run_" + strings.Repeat("b", 40)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Authorization") != "Bearer "+runToken || r.Header.Get("X-Workspace-ID") != workspaceID || r.URL.Path != "/api/squads" {
-			t.Errorf("unexpected run-token squad request: %s %s", r.Method, r.URL.Path)
+		if r.Header.Get("Authorization") != "Bearer "+runToken || r.Header.Get("X-Workspace-ID") != workspaceID {
+			t.Errorf("unexpected run-token auth headers: %s %s", r.Method, r.URL.RequestURI())
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
-		fmt.Fprint(w, listResp)
+		switch r.URL.RequestURI() {
+		case "/api/squads":
+			fmt.Fprint(w, listResp)
+		case "/api/agents?include_archived=true":
+			fmt.Fprint(w, agentsResp)
+		default:
+			t.Errorf("unexpected run-token squad request: %s %s", r.Method, r.URL.RequestURI())
+			w.WriteHeader(http.StatusNotFound)
+		}
 	}))
 	defer srv.Close()
 	t.Setenv("BATON_RUN_TOKEN", runToken)
 	t.Setenv("BATON_API_URL", srv.URL)
 	t.Setenv("BATON_WORKSPACE_ID", workspaceID)
 	stdout, stderr, err = runIssueCLI(t, "", "squad", "list")
-	if err != nil || stderr != "" || !strings.Contains(stdout, "Core Squad") {
+	if err != nil || stderr != "" || !strings.Contains(stdout, "Core Squad") || !strings.Contains(stdout, "Core Lead") {
 		t.Fatalf("squad list with run token = %q, %q, %v", stdout, stderr, err)
+	}
+}
+
+func TestAgentListAndRuntimeListCLI(t *testing.T) {
+	rtOnlineID := "11111111-1111-1111-1111-111111111111"
+	rtOfflineID := "22222222-2222-2222-2222-222222222222"
+	missingRtID := "33333333-3333-3333-3333-333333333333"
+	agentActiveID := "44444444-4444-4444-4444-444444444444"
+	agentUnboundID := "55555555-5555-5555-5555-555555555555"
+	agentArchivedID := "66666666-6666-6666-6666-666666666666"
+	cliKind := agent.EngineKinds()[0]
+
+	rtOnlineJSON := `{"id":"` + rtOnlineID + `","machine_name":"dev-macbook","cli_kind":"` + cliKind + `","online":true,"cli_version":"1.2.3"}`
+	rtOfflineJSON := `{"id":"` + rtOfflineID + `","machine_name":"ci-runner","cli_kind":"` + cliKind + `","online":false,"cli_version":"1.0.0"}`
+	runtimesResp := `{"runtimes":[` + rtOnlineJSON + `,` + rtOfflineJSON + `]}`
+
+	agentBoundJSON := `{"id":"` + agentActiveID + `","name":"Architect","runtime_id":"` + rtOnlineID + `","model":"fast-v1","archived_at":null}`
+	agentUnboundJSON := `{"id":"` + agentUnboundID + `","name":"Reviewer","runtime_id":null,"model":"","archived_at":null}`
+	agentArchivedJSON := `{"id":"` + agentArchivedID + `","name":"Legacy","runtime_id":"` + missingRtID + `","model":"","archived_at":"2026-11-20T00:00:00Z"}`
+
+	agentsActiveResp := `{"agents":[` + agentBoundJSON + `,` + agentUnboundJSON + `]}`
+	agentsAllResp := `{"agents":[` + agentBoundJSON + `,` + agentUnboundJSON + `,` + agentArchivedJSON + `]}`
+
+	issueTestServer(t,
+		expectedRequest{method: "GET", path: "/api/agents", response: agentsActiveResp},
+		expectedRequest{method: "GET", path: "/api/runtimes", response: runtimesResp},
+		expectedRequest{method: "GET", path: "/api/agents?include_archived=true", response: agentsAllResp},
+		expectedRequest{method: "GET", path: "/api/runtimes", response: runtimesResp},
+		expectedRequest{method: "GET", path: "/api/agents", response: agentsActiveResp},
+		expectedRequest{method: "GET", path: "/api/runtimes", response: runtimesResp},
+		expectedRequest{method: "GET", path: "/api/runtimes", response: runtimesResp},
+	)
+
+	stdout, stderr, err := runIssueCLI(t, "", "agent", "list")
+	if err != nil || stderr != "" ||
+		!strings.Contains(stdout, "ID") || !strings.Contains(stdout, "RUNTIME") || !strings.Contains(stdout, "MODEL") || !strings.Contains(stdout, "STATUS") ||
+		!strings.Contains(stdout, "Architect") || !strings.Contains(stdout, "dev-macbook") || !strings.Contains(stdout, "fast-v1") || !strings.Contains(stdout, "active") ||
+		!strings.Contains(stdout, "Reviewer") || !strings.Contains(stdout, "none") || !strings.Contains(stdout, "default") {
+		t.Fatalf("agent list table = %q, %q, %v", stdout, stderr, err)
+	}
+
+	stdout, stderr, err = runIssueCLI(t, "", "agent", "list", "--include-archived")
+	if err != nil || stderr != "" || !strings.Contains(stdout, "Legacy") || !strings.Contains(stdout, missingRtID) || !strings.Contains(stdout, "archived") {
+		t.Fatalf("agent list --include-archived = %q, %q, %v", stdout, stderr, err)
+	}
+
+	stdout, stderr, err = runIssueCLI(t, "", "agent", "--output", "json", "list")
+	if err != nil || stderr != "" || strings.TrimSpace(stdout) != "["+agentBoundJSON+","+agentUnboundJSON+"]" {
+		t.Fatalf("agent list json = %q, %q, %v", stdout, stderr, err)
+	}
+
+	stdout, stderr, err = runIssueCLI(t, "", "runtime", "list")
+	if err != nil || stderr != "" ||
+		!strings.Contains(stdout, "ID") || !strings.Contains(stdout, "MACHINE") || !strings.Contains(stdout, "CLI") || !strings.Contains(stdout, "STATUS") || !strings.Contains(stdout, "VERSION") ||
+		!strings.Contains(stdout, "dev-macbook") || !strings.Contains(stdout, cliKind) || !strings.Contains(stdout, "online") || !strings.Contains(stdout, "1.2.3") ||
+		!strings.Contains(stdout, "ci-runner") || !strings.Contains(stdout, "offline") || !strings.Contains(stdout, "1.0.0") {
+		t.Fatalf("runtime list table = %q, %q, %v", stdout, stderr, err)
+	}
+
+	stdout, stderr, err = runIssueCLI(t, "", "runtime", "--output", "json", "list")
+	if err != nil || stderr != "" || strings.TrimSpace(stdout) != "["+rtOnlineJSON+","+rtOfflineJSON+"]" {
+		t.Fatalf("runtime list json = %q, %q, %v", stdout, stderr, err)
 	}
 }
 

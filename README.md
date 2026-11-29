@@ -110,7 +110,7 @@ openssl rand -hex 32
 - `baton whoami` 显示当前账号和所选工作区。
 - `baton workspace list` 列出可访问的工作区，`baton workspace use <网址名>` 选择工作区。
 
-命令行默认使用服务端网址 `http://127.0.0.1:8080` 和网页网址 `http://127.0.0.1:3000`。如果改了服务端或网页的端口，登录前分别用 `baton config set server_url <服务端网址>` 和 `baton config set app_url <网页网址>` 更新地址。
+命令行默认使用服务端网址 `http://127.0.0.1:8080` 和网页网址 `http://127.0.0.1:3000`。如果改了服务端或网页的端口，登录前分别用 `baton config set server_url '<服务端网址>'` 和 `baton config set app_url '<网页网址>'` 更新地址。
 
 命令失败时，错误信息写入标准错误，退出码表示失败的类别，脚本可以据此分支：
 
@@ -122,7 +122,7 @@ openssl rand -hex 32
 | `3` | 未登录、令牌格式错误或被拒绝、命令需要个人登录，或服务端返回 `401` / `403`。 |
 | `4` | 服务端返回 `404`，或指定的工作区不存在。 |
 
-### 任务、评论、状态和项目
+### 任务、评论、智能体、运行时与项目
 
 登录并用 `baton workspace use <网址名>` 选择工作区后，可以运行以下命令。
 
@@ -132,20 +132,23 @@ baton issue get BAT-12 --output json
 baton issue create --title "检查发布流程" --description-file ./description.md
 baton issue status BAT-12 in_progress
 baton issue assign BAT-12 me
+baton issue assign BAT-12 agent:<智能体 UUID>
 baton issue comment add BAT-12 --body "开始检查"
 baton issue comment list BAT-12
+baton agent list
+baton runtime list
 baton status list
 baton project list
 baton squad list
 ```
 
-用 `baton squad get <小队 UUID>` 查看队长和成员。
+用 `baton squad get <小队 UUID>` 查看队长和成员；`--assignee` 与 `baton issue assign` 支持 `me`、`none`、`member:<UUID>`、`agent:<UUID>` 和 `squad:<UUID>`（智能体与小队的 UUID 可由 `baton agent list`、`baton squad list` 查询）。
 
-默认显示表格。评论列表在能查到成员姓名时显示姓名，否则显示作者类型和 ID。`--output json` 输出接口返回的对象或列表，可供脚本使用，访问令牌会在 JSON 的键和值中隐藏。此格式可能包含控制字符，请通过管道传给下游程序，避免直接在终端查看。任务列表还有更多结果或评论列表被截断时，提示写入标准错误。创建任务可不填描述，填写时可选 `--description`、`--description-file` 或用单独的 `-` 从标准输入读取。添加评论需要在 `--body`、`--body-file` 和 `-` 中选择一种，也可用 `--reply-to <评论 UUID>` 回复。创建时省略 `--project` 和 `--assignee` 会沿用服务端规则，显式传入 `none` 则指定为空。
+默认显示表格。任务、评论和小队表格在能查到成员、智能体或小队名称时显示名称，否则回退显示类型和 ID。`--output json` 输出接口返回的对象或列表，可供脚本使用，访问令牌会在 JSON 的键和值中隐藏。此格式可能包含控制字符，请通过管道传给下游程序，避免直接在终端查看。任务列表还有更多结果或评论列表被截断时，提示写入标准错误。创建任务可不填描述，填写时可选 `--description`、`--description-file` 或用单独的 `-` 从标准输入读取。添加评论需要在 `--body`、`--body-file` 和 `-` 中选择一种，也可用 `--reply-to <评论 UUID>` 回复。创建时省略 `--project` 和 `--assignee` 会沿用服务端规则，显式传入 `none` 则指定为空。
 
 ### 启动执行端与导入技能
 
-先用个人访问令牌登录并选择工作区。在执行机器安装、配置至少一种智能体 CLI（Pi 1.6.1、Claude Code、Codex 或 Grok），再运行以下命令。执行端在前台运行，启动后会出现在所选工作区的「运行时」页面。
+先用个人访问令牌登录并选择工作区。在执行机器安装、配置至少一种智能体 CLI（Pi 1.6.1、Claude Code、Codex 或 Grok），再运行以下命令。执行端在前台运行，主动向服务端发起出站 HTTP / WebSocket 连接（执行机器无需公网入站端口），启动后会出现在所选工作区的「运行时」页面。若在另一台客户端机器运行执行端，请确保服务端以 `BATON_ENV=production`（或通过反向代理、组网隧道）暴露可访问地址，并在该机器上先执行 `baton config set server_url '<服务端网址>'`、`baton login --token` 和 `baton workspace use <网址名>`。
 
 一个执行端可以同时接入多种 CLI。默认依次探测 `pi`、`claude`、`codex` 和 `grok`（运行 `--version`），每种可用的 CLI 各注册为一个运行时，在「运行时」、智能体和小队页面以「Pi」「Claude Code」「Codex」「Grok」标识和版本号区分；探测失败的 CLI 会在日志中提示并跳过，没有任何可用的 CLI 时执行端报错退出。新建智能体时选择对应的运行时即可决定由哪种 CLI 执行。
 

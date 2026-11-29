@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"slices"
 
 	"github.com/spf13/cobra"
 )
@@ -18,7 +17,7 @@ type commentRow struct {
 	Body      string
 }
 
-func printCommentTable(cmd *cobra.Command, rows []commentRow, names memberNames) error {
+func printCommentTable(cmd *cobra.Command, rows []commentRow, names *actorNames) error {
 	return printTable(cmd, commentColumns, rows, func(comment commentRow) []string {
 		return []string{comment.ID, names.label(comment.Author), comment.ReplyToID, comment.Body}
 	})
@@ -57,7 +56,7 @@ func commentCommand(deps Deps) *cobra.Command {
 				response = envelope.Comment
 			}
 			return printResource(cmd, client, response, func(rows []commentRow) error {
-				return printCommentTable(cmd, rows, nil)
+				return printCommentTable(cmd, rows, client.actorNames(cmd.Context()))
 			})
 		},
 	}
@@ -81,13 +80,7 @@ func commentCommand(deps Deps) *cobra.Command {
 				return err
 			}
 			if err := printCollection(cmd, client, result.Comments, func(rows []commentRow) error {
-				var names memberNames
-				if slices.ContainsFunc(rows, func(comment commentRow) bool {
-					return comment.Author != nil && comment.Author.Type == "member"
-				}) {
-					names = client.loadMemberNames(cmd.Context())
-				}
-				return printCommentTable(cmd, rows, names)
+				return printCommentTable(cmd, rows, client.actorNames(cmd.Context()))
 			}); err != nil {
 				return err
 			}

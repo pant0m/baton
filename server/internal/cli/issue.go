@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -42,42 +41,7 @@ func (person *apiPerson) label() string {
 	return person.Type + ":" + person.ID
 }
 
-type memberNames map[string]string
-
-func (names memberNames) label(person *apiPerson) string {
-	if person != nil && person.Type == "member" && names[person.ID] != "" {
-		return names[person.ID]
-	}
-	return person.label()
-}
-
-func (c *Client) loadMemberNames(ctx context.Context) memberNames {
-	var result struct {
-		Members []struct {
-			UserID string `json:"user_id"`
-			Name   string
-		}
-	}
-	if err := c.Do(ctx, http.MethodGet, "/api/members", nil, &result); err != nil {
-		return nil
-	}
-	names := make(memberNames, len(result.Members))
-	for _, member := range result.Members {
-		names[member.UserID] = member.Name
-	}
-	return names
-}
-
-func (c *Client) issueMemberNames(ctx context.Context, rows ...issueRow) memberNames {
-	for _, issue := range rows {
-		if issue.Assignee != nil && issue.Assignee.Type == "member" {
-			return c.loadMemberNames(ctx)
-		}
-	}
-	return nil
-}
-
-func printIssueTable(cmd *cobra.Command, rows []issueRow, names memberNames) error {
+func printIssueTable(cmd *cobra.Command, rows []issueRow, names *actorNames) error {
 	return printTable(cmd, issueColumns, rows, func(issue issueRow) []string {
 		return []string{issue.Identifier, issue.StatusKey, issue.Priority, names.label(issue.Assignee), issue.Title}
 	})
@@ -85,7 +49,7 @@ func printIssueTable(cmd *cobra.Command, rows []issueRow, names memberNames) err
 
 func issueTablePrinter(cmd *cobra.Command, client *Client, showDescription bool) func([]issueRow) error {
 	return func(rows []issueRow) error {
-		if err := printIssueTable(cmd, rows, client.issueMemberNames(cmd.Context(), rows...)); err != nil {
+		if err := printIssueTable(cmd, rows, client.actorNames(cmd.Context())); err != nil {
 			return err
 		}
 		if showDescription && rows[0].Description != "" {
@@ -168,7 +132,7 @@ func issueListCommand(deps Deps) *cobra.Command {
 	}
 	cmd.Flags().StringArrayVar(&statuses, "status", nil, "Filter by status key (repeatable)")
 	cmd.Flags().StringVar(&project, "project", "", "Filter by project UUID or none")
-	cmd.Flags().StringVar(&assignee, "assignee", "", "Filter by assignee (me, none, or member:<uuid>)")
+	cmd.Flags().StringVar(&assignee, "assignee", "", "Filter by assignee (me, none, member:<uuid>, agent:<uuid>, or squad:<uuid>)")
 	cmd.Flags().IntVar(&limit, "limit", 50, "Maximum issues to return (1 to 200)")
 	return cmd
 }
@@ -226,7 +190,7 @@ func issueCreateCommand(deps Deps) *cobra.Command {
 	cmd.Flags().String("status", "", "Initial status key")
 	cmd.Flags().String("priority", "", "Issue priority")
 	cmd.Flags().String("parent", "", "Parent issue UUID or identifier")
-	cmd.Flags().String("assignee", "", "Set the assignee (me, none, or member:<uuid>)")
+	cmd.Flags().String("assignee", "", "Set the assignee (me, none, member:<uuid>, agent:<uuid>, or squad:<uuid>)")
 	return cmd
 }
 
@@ -262,7 +226,7 @@ func issueStatusCommand(deps Deps) *cobra.Command {
 			if err := client.Do(cmd.Context(), http.MethodPatch, path, input, &after); err != nil {
 				return err
 			}
-			names := client.issueMemberNames(cmd.Context(), before, after)
+			names := client.actorNames(cmd.Context())
 			if err := printIssueTable(cmd, []issueRow{after}, names); err != nil {
 				return err
 			}
@@ -280,7 +244,7 @@ func issueStatusCommand(deps Deps) *cobra.Command {
 
 func issueAssignCommand(deps Deps) *cobra.Command {
 	return &cobra.Command{
-		Use:   "assign <id|identifier> <me|none|member:uuid>",
+		Use:   "assign <id|identifier> <me|none|member:<uuid>|agent:<uuid>|squad:<uuid>>",
 		Short: "Change an issue's assignee",
 		Args:  cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -320,12 +284,15 @@ func resolveAssignee(cmd *cobra.Command, client *Client, value string) (*apiPers
 		}
 		return &apiPerson{Type: "member", ID: id.String()}, nil
 	}
-	if candidate, ok := strings.CutPrefix(value, "member:"); ok {
-		if id, err := uuid.Parse(candidate); err == nil {
-			return &apiPerson{Type: "member", ID: id.String()}, nil
+	if kind, candidate, ok := strings.Cut(value, ":"); ok {
+		switch kind {
+		case "member", "agent", "squad":
+			if id, err := uuid.Parse(candidate); err == nil {
+				return &apiPerson{Type: kind, ID: id.String()}, nil
+			}
 		}
 	}
-	return nil, usageError("assignee must be me, none, or member:<uuid>")
+	return nil, usageError("assignee must be me, none, member:<uuid>, agent:<uuid>, or squad:<uuid>")
 }
 
 func resolveParent(cmd *cobra.Command, client *Client, ref string) (string, error) {
