@@ -167,25 +167,30 @@ type ProjectSnapshot struct {
 }
 
 type ProjectResourceSnapshot struct {
-	ID        uuid.UUID `json:"id"`
-	Kind      string    `json:"kind"` // repository or local_directory
-	Label     string    `json:"label"`
-	Position  int32     `json:"position"`
-	URL       string    `json:"url,omitempty"`
-	GitRef    string    `json:"git_ref,omitempty"`
-	MachineID string    `json:"machine_id,omitempty"`
-	Path      string    `json:"path,omitempty"`
-	Mode      string    `json:"mode,omitempty"`
+	ID         uuid.UUID `json:"id"`
+	Kind       string    `json:"kind"` // repository or local_directory
+	Label      string    `json:"label"`
+	Position   int32     `json:"position"`
+	URL        string    `json:"url,omitempty"`
+	GitRef     string    `json:"git_ref,omitempty"`
+	MachineID  string    `json:"machine_id,omitempty"`
+	Path       string    `json:"path,omitempty"`
+	Mode       string    `json:"mode,omitempty"`
+	AutoPR     bool      `json:"auto_pr,omitempty"`
+	BaseBranch string    `json:"base_branch,omitempty"`
 }
 
 type AgentExecutionConfig struct {
-	ID            uuid.UUID         `json:"id"`
-	Name          string            `json:"name"`
-	Instructions  string            `json:"instructions"`
-	Model         string            `json:"model"`
-	ThinkingLevel string            `json:"thinking_level"`
-	EnvVars       map[string]string `json:"env_vars"`
-	CustomArgs    []string          `json:"custom_args"`
+	ID                 uuid.UUID         `json:"id"`
+	Name               string            `json:"name"`
+	Instructions       string            `json:"instructions"`
+	Model              string            `json:"model"`
+	ThinkingLevel      string            `json:"thinking_level"`
+	EnvVars            map[string]string `json:"env_vars"`
+	CustomArgs         []string          `json:"custom_args"`
+	MaxRunTokens       *int64            `json:"max_run_tokens,omitempty"`
+	MaxRunCostUSD      *float64          `json:"max_run_cost_usd,omitempty"`
+	DoomLoopProtection bool              `json:"doom_loop_protection"`
 }
 
 type SkillBundle struct {
@@ -269,6 +274,7 @@ type FinishRunRequest struct {
 	FinalText      string    `json:"final_text,omitempty"`
 	BranchName     string    `json:"branch_name,omitempty"`
 	LeftoverRef    string    `json:"leftover_ref,omitempty"`
+	PRURL          string    `json:"pr_url,omitempty"`
 }
 
 type FinishRunResponse struct {

@@ -27,11 +27,13 @@ var (
 )
 
 type ResourceRefInput struct {
-	URL       *string `json:"url"`
-	GitRef    *string `json:"git_ref"`
-	MachineID *string `json:"machine_id"`
-	Path      *string `json:"path"`
-	Mode      *string `json:"mode"`
+	URL        *string `json:"url"`
+	GitRef     *string `json:"git_ref"`
+	MachineID  *string `json:"machine_id"`
+	Path       *string `json:"path"`
+	Mode       *string `json:"mode"`
+	AutoPR     *bool   `json:"auto_pr"`
+	BaseBranch *string `json:"base_branch"`
 }
 
 type AddProjectResourceInput struct {
@@ -48,11 +50,13 @@ type UpdateProjectResourceInput struct {
 }
 
 type resourceRef struct {
-	URL       string `json:"url,omitempty"`
-	GitRef    string `json:"git_ref,omitempty"`
-	MachineID string `json:"machine_id,omitempty"`
-	Path      string `json:"path,omitempty"`
-	Mode      string `json:"mode,omitempty"`
+	URL        string `json:"url,omitempty"`
+	GitRef     string `json:"git_ref,omitempty"`
+	MachineID  string `json:"machine_id,omitempty"`
+	Path       string `json:"path,omitempty"`
+	Mode       string `json:"mode,omitempty"`
+	AutoPR     bool   `json:"auto_pr,omitempty"`
+	BaseBranch string `json:"base_branch,omitempty"`
 }
 
 const projectResourceListLimit = 200
@@ -285,7 +289,22 @@ func validateResourcePatch(in ResourceRefInput) error {
 	if in.Mode != nil && *in.Mode != "in_place" && *in.Mode != "worktree" {
 		return ErrValidation{Field: "mode", Message: "local directory mode must be in_place or worktree"}
 	}
+	if in.BaseBranch != nil && !validResourceBaseBranch(*in.BaseBranch) {
+		return ErrValidation{Field: "base_branch", Message: "base branch must be at most 128 characters without whitespace or control characters"}
+	}
 	return nil
+}
+
+func validResourceBaseBranch(branch string) bool {
+	if branch == "" {
+		return true
+	}
+	if len(branch) > 128 || strings.HasPrefix(branch, "-") || strings.Contains(branch, "..") {
+		return false
+	}
+	return !strings.ContainsFunc(branch, func(r rune) bool {
+		return unicode.IsControl(r) || unicode.IsSpace(r)
+	})
 }
 
 func patchResourceRef(kind string, ref *resourceRef, in ResourceRefInput) error {
@@ -300,6 +319,12 @@ func patchResourceRef(kind string, ref *resourceRef, in ResourceRefInput) error 
 			return ErrValidation{Field: "mode", Message: "mode is only supported for local directory resources"}
 		}
 		ref.Mode = *in.Mode
+	}
+	if in.AutoPR != nil {
+		ref.AutoPR = *in.AutoPR
+	}
+	if in.BaseBranch != nil {
+		ref.BaseBranch = *in.BaseBranch
 	}
 	return nil
 }

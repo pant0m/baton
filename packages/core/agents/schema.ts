@@ -16,6 +16,9 @@ export const AgentSchema = z.object({
   env_var_keys: stringList,
   custom_args: stringList,
   max_concurrency: z.number().int(),
+  max_run_tokens: z.number().int().nonnegative().nullish(),
+  max_run_cost_usd: z.number().nonnegative().nullish(),
+  doom_loop_protection: z.boolean().nullish(),
   archived_at: timestamp.nullish(),
   created_by: z.string(),
   created_at: timestamp,
@@ -32,6 +35,9 @@ export const AgentSchema = z.object({
   envVarKeys: row.env_var_keys,
   customArgs: row.custom_args,
   maxConcurrency: row.max_concurrency,
+  maxRunTokens: row.max_run_tokens ?? null,
+  maxRunCostUsd: row.max_run_cost_usd ?? null,
+  doomLoopProtection: row.doom_loop_protection ?? true,
   archivedAt: row.archived_at ?? null,
   createdBy: row.created_by,
   createdAt: row.created_at,
@@ -66,6 +72,9 @@ export interface UpdateAgentInput {
   envVars?: Record<string, string | null>;
   customArgs?: readonly string[];
   maxConcurrency?: number;
+  maxRunTokens?: number | null;
+  maxRunCostUsd?: number | null;
+  doomLoopProtection?: boolean;
 }
 
 export interface CreateAgentInput extends UpdateAgentInput {
@@ -90,6 +99,9 @@ export function agentBody(input: UpdateAgentInput) {
     env_vars: input.envVars,
     custom_args: input.customArgs,
     max_concurrency: input.maxConcurrency,
+    max_run_tokens: input.maxRunTokens,
+    max_run_cost_usd: input.maxRunCostUsd,
+    doom_loop_protection: input.doomLoopProtection,
   };
 }
 

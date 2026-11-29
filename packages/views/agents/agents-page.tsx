@@ -14,6 +14,7 @@ import { NavigationLink, useNavigation } from "../platform/navigation";
 import { useRuntimes } from "../shared/runtime-display";
 import { LoadFeedback } from "../shared/load-feedback";
 import { AgentRuntime, canManageAgents } from "../shared/agent-display";
+import { AgentGuardrailBadges } from "./agent-fields";
 import { CreateAgentWizard } from "./create-agent-wizard";
 import { GenerateAgentDialog } from "./generate-agent-dialog";
 import { WorkforceHeader } from "./workforce-header";
@@ -96,6 +97,7 @@ export function AgentsPage() {
                         <div className="flex flex-wrap items-center gap-2">
                           <NavigationLink variant="title" className="wrap-anywhere" href={paths.agent(workspace.slug, agent.id)}>{agent.name}</NavigationLink>
                           {agent.archivedAt && <Badge tone="neutral">{t("agentArchived")}</Badge>}
+                          <AgentGuardrailBadges agent={agent} />
                         </div>
                         {agent.description && <p className="mt-0.5 text-caption font-normal text-muted wrap-anywhere">{agent.description}</p>}
                       </div>

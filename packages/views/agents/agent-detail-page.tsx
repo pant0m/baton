@@ -18,6 +18,7 @@ import { NavigationLink } from "../platform/navigation";
 import { RuntimeTimestamp, useRuntimes } from "../shared/runtime-display";
 import { LoadFeedback } from "../shared/load-feedback";
 import { AgentRuntime, canManageAgents, thinkingLabel } from "../shared/agent-display";
+import { AgentGuardrailBadges } from "./agent-fields";
 import { AgentForm } from "./agent-form";
 import { AgentRecentRuns } from "./agent-recent-runs";
 import { AgentSkillsPanel } from "./agent-skills-panel";
@@ -118,6 +119,9 @@ function AgentDetail({ agent, runtimes }: { agent: Agent; runtimes?: readonly Ru
             <Detail label={t("agentModel")}>{agent.model || t("agentDefault")}</Detail>
             <Detail label={t("agentThinking")}>{thinkingLabel(agent.thinkingLevel)}</Detail>
             <Detail label={t("agentConcurrency")}>{agent.maxConcurrency}</Detail>
+            <Detail label={t("agentGuardrails")}>
+              <AgentGuardrailBadges agent={agent} showDefaultDoomLoop />
+            </Detail>
             <Detail label={t("agentCustomArgs")}>
               {agent.customArgs.length ? <ol className="list-decimal space-y-1 pl-5">
                 {agent.customArgs.map((arg, index) => <li key={index}><code className="whitespace-pre-wrap">{arg}</code></li>)}

@@ -1,10 +1,10 @@
 "use client";
 
 import {
-  ApiError, decodeActorKey, encodeActorKey, useCreateSquadMutation, useUpdateSquadMutation,
+  ApiError, decodeActorKey, encodeActorKey, squadModes, useCreateSquadMutation, useUpdateSquadMutation,
   type Agent, type Member, type Squad, type SquadMemberInput, type SquadMode,
 } from "@baton/core";
-import { Avatar, Badge, Button, Callout, Dialog, DialogBody, DialogFooter, DialogForm, Field, Input, Select, Textarea } from "@baton/ui";
+import { Avatar, Badge, Button, Callout, Dialog, DialogBody, DialogFooter, DialogForm, Field, Input, Select, Textarea, type BadgeTone } from "@baton/ui";
 import { useId, useState, type FormEvent } from "react";
 import { agentName } from "../shared/actor-options";
 import { describeError, validationField } from "../shared/error-message";
@@ -21,22 +21,38 @@ type RosterRow = {
   role: string;
 };
 
-const squadModes: readonly SquadMode[] = ["leader_dispatch", "direct_handoff"];
-
 export function canManageSquads(role: string) {
   return role === "owner" || role === "admin";
 }
 
 export function squadModeLabel(mode: Squad["mode"]) {
-  if (mode === "leader_dispatch") return t("squadModeLeaderDispatch");
-  if (mode === "direct_handoff") return t("squadModeDirectHandoff");
-  return t("squadModeUnknown");
+  switch (mode) {
+    case "leader_dispatch": return t("squadModeLeaderDispatch");
+    case "direct_handoff": return t("squadModeDirectHandoff");
+    case "parallel_review": return t("squadModeParallelReview");
+    case "maker_checker": return t("squadModeMakerChecker");
+    case "unknown": return t("squadModeUnknown");
+  }
+}
+
+export function squadModeTone(mode: Squad["mode"]): BadgeTone {
+  switch (mode) {
+    case "direct_handoff": return "success";
+    case "maker_checker": return "warning";
+    case "leader_dispatch":
+    case "parallel_review": return "info";
+    case "unknown": return "neutral";
+  }
 }
 
 export function squadModeDescription(mode: Squad["mode"]) {
-  if (mode === "leader_dispatch") return t("squadModeLeaderDispatchDesc");
-  if (mode === "direct_handoff") return t("squadModeDirectHandoffDesc");
-  return "";
+  switch (mode) {
+    case "leader_dispatch": return t("squadModeLeaderDispatchDesc");
+    case "direct_handoff": return t("squadModeDirectHandoffDesc");
+    case "parallel_review": return t("squadModeParallelReviewDesc");
+    case "maker_checker": return t("squadModeMakerCheckerDesc");
+    case "unknown": return "";
+  }
 }
 
 const squadErrorCodes = {
@@ -90,7 +106,7 @@ export function SquadForm({ squad, agents, members, membersTruncated, inline = f
   const [name, setName] = useState(squad?.name ?? "");
   const [description, setDescription] = useState(squad?.description ?? "");
   const [instructions, setInstructions] = useState(squad?.instructions ?? "");
-  const [mode, setMode] = useState<SquadMode>(squad?.mode === "direct_handoff" ? "direct_handoff" : "leader_dispatch");
+  const [mode, setMode] = useState<SquadMode>(() => squad && squad.mode !== "unknown" ? squad.mode : "leader_dispatch");
   const [leaderAgentId, setLeaderAgentId] = useState(squad?.leaderAgentId ?? "");
   const [roster, setRoster] = useState<RosterRow[]>(() => initialRoster(squad));
   const [candidate, setCandidate] = useState("");

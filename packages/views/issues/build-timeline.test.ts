@@ -103,7 +103,7 @@ test("a run keeps its details and separates older updates in the timeline", () =
     id: "run", workspaceId: "workspace", issueId: "issue", scope: "issue", chatId: null, squadId: null,
     agentId: "agent", runtimeId: null, triggerKind: "retry", triggeredBy: actor, status: "failed",
     attempt: 2, retryOfRunId: "previous", failureKind: "transient", failureMessage: "Lost connection",
-    branchName: "", leftoverRef: "",
+    branchName: "", leftoverRef: "", prUrl: "",
     steerable: false, runMode: "json", contextReceipt: null, claimedAt: null, startedAt: null, lastHeartbeatAt: null,
     finishedAt: date(2), createdAt: date(1), updatedAt: date(2),
   };

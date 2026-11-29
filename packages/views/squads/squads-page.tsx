@@ -13,7 +13,7 @@ import { useApi } from "../platform/api-context";
 import { NavigationLink, useNavigation } from "../platform/navigation";
 import { useRuntimes } from "../shared/runtime-display";
 import { LoadFeedback } from "../shared/load-feedback";
-import { canManageSquads, SquadForm, squadModeLabel } from "./squad-form";
+import { canManageSquads, SquadForm, squadModeLabel, squadModeTone } from "./squad-form";
 import { findById } from "../shared/actor-directory";
 
 type ModeFilter = "all" | SquadMode;
@@ -78,6 +78,8 @@ export function SquadsPage() {
             { value: "all", label: t("squadModeAll") },
             { value: "leader_dispatch", label: t("squadModeLeaderDispatch") },
             { value: "direct_handoff", label: t("squadModeDirectHandoff") },
+            { value: "parallel_review", label: t("squadModeParallelReview") },
+            { value: "maker_checker", label: t("squadModeMakerChecker") },
           ]}
         />
       </div>
@@ -158,7 +160,7 @@ function SquadCard({ squad, slug, agents, members, membersTruncated, runtimes }:
             >
               {squad.name}
             </NavigationLink>
-            <Badge tone={squad.mode === "direct_handoff" ? "success" : "info"}>
+            <Badge tone={squadModeTone(squad.mode)}>
               {squadModeLabel(squad.mode)}
             </Badge>
             {squad.archivedAt && <Badge tone="neutral">{t("squadArchived")}</Badge>}

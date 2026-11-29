@@ -38,6 +38,9 @@ export function AgentForm({ agent, runtimes, onClose }: {
     setError(undefined);
     setPending(true);
     try {
+      const nextMaxRunTokens = input.maxRunTokens ?? null;
+      const nextMaxRunCostUsd = input.maxRunCostUsd ?? null;
+      const nextDoomLoopProtection = input.doomLoopProtection ?? true;
       // Send secret values directly so they never enter TanStack's mutation cache.
       const saved = await api.updateAgent(agent.id, {
         name: input.name === agent.name ? undefined : input.name,
@@ -46,6 +49,9 @@ export function AgentForm({ agent, runtimes, onClose }: {
         model: input.model === agent.model ? undefined : input.model,
         runtimeId: input.runtimeId === agent.runtimeId ? undefined : input.runtimeId,
         maxConcurrency: input.maxConcurrency === agent.maxConcurrency ? undefined : input.maxConcurrency,
+        maxRunTokens: nextMaxRunTokens === agent.maxRunTokens ? undefined : nextMaxRunTokens,
+        maxRunCostUsd: nextMaxRunCostUsd === agent.maxRunCostUsd ? undefined : nextMaxRunCostUsd,
+        doomLoopProtection: nextDoomLoopProtection === agent.doomLoopProtection ? undefined : nextDoomLoopProtection,
         thinkingLevel: input.thinkingLevel === agent.thinkingLevel ? undefined : input.thinkingLevel,
         customArgs: JSON.stringify(input.customArgs) === JSON.stringify(agent.customArgs) ? undefined : input.customArgs,
         envVars: input.envVars,

@@ -299,3 +299,35 @@ test("directory picker preselects worktree on git repos when runtime supports it
     method: "POST", path: resourcesPath, body: { kind: "local_directory", ref },
   }));
 });
+
+test("directory picker shows Baton Ship controls only in worktree mode and sends auto_pr and base_branch", async () => {
+  const capable = { ...runtime, capabilities: { local_worktree: true } };
+  const ref = { machine_id: capable.machine_id, path: child, mode: "worktree", auto_pr: true, base_branch: "main" };
+  const { writes } = mountProject(<ProjectPage id={project.id} />, (path, method, body) => {
+    if (path === "/api/runtimes") return Response.json({ runtimes: [capable] });
+    if (path === browsePath(capable.id)) {
+      if (JSON.stringify(body) === JSON.stringify({ path: child })) return directory(child, home, [], false, true);
+      return directory(home, "", [child], false, false);
+    }
+    if (path === resourcesPath && method === "POST") {
+      return Response.json({ ...repository, kind: "local_directory", label: "", ref }, { status: 201 });
+    }
+  });
+  const dialog = await openPicker();
+  await dialog.findByLabelText(t("projectMachine"));
+  fill(t("projectMachine"), capable.id);
+  await dialog.findByText(home);
+  expect(dialog.queryByLabelText(t("projectBaseBranch"))).toBeNull();
+
+  click("Source");
+  await dialog.findByText(child);
+  const shipCheckbox = dialog.getByRole("checkbox", { name: new RegExp("Baton Ship", "u") });
+  act(() => { shipCheckbox.click(); });
+  fill(t("projectBaseBranch"), "main");
+  click(t("projectChooseCurrentDirectory"));
+  await waitFor(() => expect(writes.at(-1)).toEqual({
+    method: "POST",
+    path: resourcesPath,
+    body: { kind: "local_directory", ref },
+  }));
+});

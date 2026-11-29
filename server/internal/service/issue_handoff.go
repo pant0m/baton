@@ -27,32 +27,86 @@ func ShouldHandoff(in HandoffInput, handler StepHandler, handlerActive bool) boo
 
 var ErrWorkflowStepMoved = errors.New("issue left the run's workflow step")
 
-type issueRunTrigger struct {
-	handoff *Actor
-	enqueue *db.EnqueueRunParams
+type pendingSquadHandoff struct {
+	squadID     uuid.UUID
+	fromAgentID uuid.UUID
+	toAgentID   uuid.UUID
+	runID       pgtype.UUID
+	outcome     string
+	linkEnqueued bool
+	enqueueIndex int
 }
 
-func (t issueRunTrigger) persist(ctx context.Context, q *db.Queries, issue *db.Issue) (db.Run, error) {
-	if t.enqueue == nil {
-		return db.Run{}, nil
+type issueRunTrigger struct {
+	handoff  *Actor
+	enqueues []db.EnqueueRunParams
+	handoffs []pendingSquadHandoff
+}
+
+func (t issueRunTrigger) persist(ctx context.Context, q *db.Queries, issue *db.Issue) ([]db.Run, error) {
+	for _, h := range t.handoffs {
+		if h.linkEnqueued {
+			continue
+		}
+		if _, err := q.InsertSquadHandoff(ctx, db.InsertSquadHandoffParams{
+			WorkspaceID: issue.WorkspaceID,
+			IssueID:     issue.ID,
+			SquadID:     h.squadID,
+			FromAgentID: h.fromAgentID,
+			ToType:      ActorAgent,
+			ToID:        h.toAgentID,
+			RunID:       h.runID,
+			Outcome:     h.outcome,
+			CreatedAt:   issue.UpdatedAt,
+		}); err != nil {
+			return nil, fmt.Errorf("record squad handoff: %w", err)
+		}
+	}
+	if len(t.enqueues) == 0 {
+		return nil, nil
 	}
 	if issue.DependencyStartHeld {
-		return db.Run{}, nil
+		return nil, nil
 	}
 	counts, err := q.IssueDependencyCounts(ctx, db.IssueDependencyCountsParams{WorkspaceID: issue.WorkspaceID, IssueIds: []uuid.UUID{issue.ID}})
 	if err != nil {
-		return db.Run{}, fmt.Errorf("check dependencies before issue start: %w", err)
+		return nil, fmt.Errorf("check dependencies before issue start: %w", err)
 	}
 	if len(counts) > 0 {
 		if err := q.SetIssueDependencyStartHeld(ctx, db.SetIssueDependencyStartHeldParams{WorkspaceID: issue.WorkspaceID, ID: issue.ID, Held: true}); err != nil {
-			return db.Run{}, fmt.Errorf("hold issue start: %w", err)
+			return nil, fmt.Errorf("hold issue start: %w", err)
 		}
 		issue.DependencyStartHeld = true
-		return db.Run{}, nil
+		return nil, nil
 	}
-	p := *t.enqueue
-	p.IssueID, p.CreatedAt = pgconv.UUID(issue.ID), issue.UpdatedAt
-	return enqueueRun(ctx, q, p)
+	runs := make([]db.Run, 0, len(t.enqueues))
+	for i, p := range t.enqueues {
+		p.IssueID, p.CreatedAt = pgconv.UUID(issue.ID), issue.UpdatedAt
+		run, err := enqueueRun(ctx, q, p)
+		if err != nil {
+			return nil, err
+		}
+		runs = append(runs, run)
+		for _, h := range t.handoffs {
+			if !h.linkEnqueued || h.enqueueIndex != i {
+				continue
+			}
+			if _, err := q.InsertSquadHandoff(ctx, db.InsertSquadHandoffParams{
+				WorkspaceID: issue.WorkspaceID,
+				IssueID:     issue.ID,
+				SquadID:     h.squadID,
+				FromAgentID: h.fromAgentID,
+				ToType:      ActorAgent,
+				ToID:        h.toAgentID,
+				RunID:       pgconv.UUID(run.ID),
+				Outcome:     h.outcome,
+				CreatedAt:   issue.UpdatedAt,
+			}); err != nil {
+				return nil, fmt.Errorf("record squad fanout handoff: %w", err)
+			}
+		}
+	}
+	return runs, nil
 }
 
 func resolveIssueRunTrigger(ctx context.Context, q *db.Queries, actor Actor, before *db.Issue, row *db.Issue, step Step, explicit, checkOwner bool, now func() time.Time) (issueRunTrigger, error) {
@@ -91,10 +145,27 @@ func resolveIssueRunTrigger(ctx context.Context, q *db.Queries, actor Actor, bef
 	if err != nil {
 		return out, fmt.Errorf("lock issue handoff squads: %w", err)
 	}
+	squadByID := make(map[uuid.UUID]db.Squad, len(squads))
 	leaderFor := make(map[uuid.UUID]uuid.UUID, len(squads))
+	lockedSquadIDs := make([]uuid.UUID, 0, len(squads))
 	for _, squad := range squads {
+		squadByID[squad.ID] = squad
 		leaderFor[squad.ID] = squad.LeaderAgentID
+		lockedSquadIDs = append(lockedSquadIDs, squad.ID)
 		agentIDs = append(agentIDs, squad.LeaderAgentID)
+	}
+	membersBySquad := make(map[uuid.UUID][]db.SquadMember, len(squads))
+	if len(lockedSquadIDs) > 0 {
+		members, err := q.ListSquadMembers(ctx, db.ListSquadMembersParams{WorkspaceID: ws, SquadIds: lockedSquadIDs})
+		if err != nil {
+			return out, err
+		}
+		for _, member := range members {
+			membersBySquad[member.SquadID] = append(membersBySquad[member.SquadID], member)
+			if member.MemberType == ActorAgent {
+				agentIDs = append(agentIDs, member.MemberID)
+			}
+		}
 	}
 	if checking {
 		agentIDs = append(agentIDs, principal.AgentID)
@@ -119,14 +190,22 @@ func resolveIssueRunTrigger(ctx context.Context, q *db.Queries, actor Actor, bef
 		}
 		owner := agents[source.AgentID].ID != uuid.Nil && before.AssigneeType.String == ActorAgent && before.AssigneeID.Bytes == source.AgentID
 		if before.AssigneeType.String == ActorSquad && source.SquadID == before.AssigneeID && agents[source.AgentID].ID != uuid.Nil && agents[leaderFor[source.SquadID.Bytes]].ID != uuid.Nil {
-			members, err := q.ListSquadMembers(ctx, db.ListSquadMembersParams{WorkspaceID: ws, SquadIds: []uuid.UUID{source.SquadID.Bytes}})
-			if err != nil {
-				return out, err
-			}
-			owner = squadHasAgent(db.Squad{ID: source.SquadID.Bytes, LeaderAgentID: leaderFor[source.SquadID.Bytes]}, members, source.AgentID)
+			owner = squadHasAgent(squadByID[source.SquadID.Bytes], membersBySquad[source.SquadID.Bytes], source.AgentID)
 		}
 		if !owner {
 			return out, ErrRunForbidden
+		}
+		if entered && before.AssigneeType.String == ActorSquad {
+			prevSquad := squadByID[before.AssigneeID.Bytes]
+			if prevSquad.ID != uuid.Nil && prevSquad.Mode == "maker_checker" && source.SquadID == before.AssigneeID && source.AgentID == prevSquad.LeaderAgentID {
+				out.handoffs = append(out.handoffs, pendingSquadHandoff{
+					squadID:     prevSquad.ID,
+					fromAgentID: source.AgentID,
+					toAgentID:   source.AgentID,
+					runID:       pgconv.UUID(source.ID),
+					outcome:     "maker_checker_pass",
+				})
+			}
 		}
 	}
 	if candidate == nil {
@@ -159,19 +238,91 @@ func resolveIssueRunTrigger(ctx context.Context, q *db.Queries, actor Actor, bef
 		setIssueAssignee(row, candidate)
 		out.handoff = candidate
 	}
-	if !mayTrigger || recipient == uuid.Nil || (actor.Type == ActorAgent && actor.ID == recipient) || (actor.Type == ActorAgent && !fromStep) {
+	if !mayTrigger || recipient == uuid.Nil || (actor.Type == ActorAgent && !fromStep) {
 		return out, nil
 	}
-	p := &db.EnqueueRunParams{WorkspaceID: ws, AgentID: recipient, RuntimeID: agents[recipient].RuntimeID, SquadID: squadID,
-		TriggerKind: "assign", TriggeredByType: actor.Type, TriggeredByID: actor.ID, RunMode: "rpc", Attempt: 1, TriggerContext: []byte("{}")}
+
+	if candidate.Type == ActorSquad {
+		squad := squadByID[candidate.ID]
+		base := db.EnqueueRunParams{
+			WorkspaceID: ws, SquadID: squadID, TriggeredByType: actor.Type, TriggeredByID: actor.ID,
+			RunMode: "rpc", Attempt: 1, TriggerContext: []byte("{}"),
+		}
+		if fromStep {
+			if err := setIssueWorkflowRunContext(ctx, q, *row, step, &base); err != nil {
+				return out, err
+			}
+		}
+		switch squad.Mode {
+		case "parallel_review":
+			reviewers := activeSquadNonLeaderAgents(squad, membersBySquad[squad.ID], agents)
+			if len(reviewers) > 0 {
+				for _, revID := range reviewers {
+					if actor.Type == ActorAgent && actor.ID == revID {
+						continue
+					}
+					p := base
+					p.AgentID = revID
+					p.RuntimeID = agents[revID].RuntimeID
+					p.TriggerKind = "squad_parallel"
+					idx := len(out.enqueues)
+					out.enqueues = append(out.enqueues, p)
+					out.handoffs = append(out.handoffs, pendingSquadHandoff{
+						squadID:      squad.ID,
+						fromAgentID:  squad.LeaderAgentID,
+						toAgentID:    revID,
+						outcome:      "parallel_fanout",
+						linkEnqueued: true,
+						enqueueIndex: idx,
+					})
+				}
+				return out, nil
+			}
+		case "maker_checker":
+			nonLeaders := activeSquadNonLeaderAgents(squad, membersBySquad[squad.ID], agents)
+			if len(nonLeaders) > 0 {
+				makerID := nonLeaders[0]
+				if actor.Type == ActorAgent && actor.ID == makerID {
+					return out, nil
+				}
+				p := base
+				p.AgentID = makerID
+				p.RuntimeID = agents[makerID].RuntimeID
+				p.TriggerKind = "squad_dispatch"
+				out.enqueues = append(out.enqueues, p)
+				return out, nil
+			}
+		}
+	}
+
+	if actor.Type == ActorAgent && actor.ID == recipient {
+		return out, nil
+	}
+	p := db.EnqueueRunParams{
+		WorkspaceID: ws, AgentID: recipient, RuntimeID: agents[recipient].RuntimeID, SquadID: squadID,
+		TriggerKind: "assign", TriggeredByType: actor.Type, TriggeredByID: actor.ID, RunMode: "rpc", Attempt: 1, TriggerContext: []byte("{}"),
+	}
 	if fromStep {
 		p.TriggerKind = "workflow"
-		if err := setIssueWorkflowRunContext(ctx, q, *row, step, p); err != nil {
+		if err := setIssueWorkflowRunContext(ctx, q, *row, step, &p); err != nil {
 			return out, err
 		}
 	}
-	out.enqueue = p
+	out.enqueues = append(out.enqueues, p)
 	return out, nil
+}
+
+func activeSquadNonLeaderAgents(squad db.Squad, members []db.SquadMember, active map[uuid.UUID]db.Agent) []uuid.UUID {
+	var out []uuid.UUID
+	for _, m := range members {
+		if m.SquadID != squad.ID || m.MemberType != ActorAgent || m.MemberID == squad.LeaderAgentID {
+			continue
+		}
+		if active[m.MemberID].ID != uuid.Nil && !slices.Contains(out, m.MemberID) {
+			out = append(out, m.MemberID)
+		}
+	}
+	return out
 }
 
 func setIssueWorkflowRunContext(ctx context.Context, q *db.Queries, issue db.Issue, step Step, p *db.EnqueueRunParams) error {

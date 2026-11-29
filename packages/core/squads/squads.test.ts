@@ -1,9 +1,14 @@
 import { MutationObserver, QueryClient, type QueryKey } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import {
+  ActivitySchema,
   SquadArchiveResultSchema,
+  SquadHandoffOutcomeSchema,
+  SquadHandoffSchema,
   SquadSchema,
   createApiClient,
+  squadHandoffOutcomes,
+  squadModes,
   squadQueryOptions,
   squadsQueryOptions,
   useArchiveSquad,
@@ -115,6 +120,45 @@ test("SquadSchema handles defaults and unknown enum fallbacks", () => {
     squad: parsedSquad,
     transferredIssues: 0,
     transferredWorkflowSteps: 0,
+  });
+
+  for (const mode of squadModes) {
+    expect(SquadSchema.parse({ ...wireSquad, mode }).mode).toBe(mode);
+  }
+  expect(squadModes).toEqual(["leader_dispatch", "direct_handoff", "parallel_review", "maker_checker"]);
+
+  for (const outcome of squadHandoffOutcomes) {
+    expect(SquadHandoffOutcomeSchema.parse(outcome)).toBe(outcome);
+    expect(SquadHandoffSchema.parse({
+      id: "ho-1",
+      issue_id: "issue-1",
+      squad_id: squadId,
+      from_agent_id: "agent-1",
+      to_type: "agent",
+      to_id: "agent-2",
+      outcome,
+      created_at: now,
+    }).outcome).toBe(outcome);
+  }
+  expect(SquadHandoffOutcomeSchema.parse("future_outcome")).toBe("unknown");
+
+  const parsedActivity = ActivitySchema.parse({
+    id: "00000000-0000-4000-8000-000000000001",
+    issue_id: "issue-1",
+    actor: { type: "agent", id: "agent-1" },
+    action: "squad_handoff",
+    details: {
+      squad_id: squadId,
+      from_agent_id: "agent-1",
+      to_type: "agent",
+      to_id: "agent-2",
+      outcome: "maker_checker_review",
+    },
+    created_at: now,
+  });
+  expect(parsedActivity).toMatchObject({
+    action: "squad_handoff",
+    details: { outcome: "maker_checker_review", to_id: "agent-2" },
   });
 });
 

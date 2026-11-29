@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math"
 	"regexp"
 	"slices"
 	"strings"
@@ -32,32 +33,40 @@ var (
 )
 
 type AgentResponse struct {
-	ID             uuid.UUID  `json:"id"`
-	WorkspaceID    uuid.UUID  `json:"workspace_id"`
-	RuntimeID      *uuid.UUID `json:"runtime_id"`
-	Name           string     `json:"name"`
-	Description    string     `json:"description"`
-	Instructions   string     `json:"instructions"`
-	Model          string     `json:"model"`
-	ThinkingLevel  string     `json:"thinking_level"`
-	EnvVarKeys     []string   `json:"env_var_keys"`
-	CustomArgs     []string   `json:"custom_args"`
-	MaxConcurrency int32      `json:"max_concurrency"`
-	ArchivedAt     *time.Time `json:"archived_at"`
-	CreatedBy      uuid.UUID  `json:"created_by"`
-	CreatedAt      time.Time  `json:"created_at"`
-	UpdatedAt      time.Time  `json:"updated_at"`
+	ID                 uuid.UUID  `json:"id"`
+	WorkspaceID        uuid.UUID  `json:"workspace_id"`
+	RuntimeID          *uuid.UUID `json:"runtime_id"`
+	Name               string     `json:"name"`
+	Description        string     `json:"description"`
+	Instructions       string     `json:"instructions"`
+	Model              string     `json:"model"`
+	ThinkingLevel      string     `json:"thinking_level"`
+	EnvVarKeys         []string   `json:"env_var_keys"`
+	CustomArgs         []string   `json:"custom_args"`
+	MaxConcurrency     int32      `json:"max_concurrency"`
+	MaxRunTokens       *int64     `json:"max_run_tokens"`
+	MaxRunCostUSD      *float64   `json:"max_run_cost_usd"`
+	DoomLoopProtection bool       `json:"doom_loop_protection"`
+	ArchivedAt         *time.Time `json:"archived_at"`
+	CreatedBy          uuid.UUID  `json:"created_by"`
+	CreatedAt          time.Time  `json:"created_at"`
+	UpdatedAt          time.Time  `json:"updated_at"`
 }
 
 type AgentInput struct {
-	Name           *string            `json:"name"`
-	Description    *string            `json:"description"`
-	Instructions   *string            `json:"instructions"`
-	Model          *string            `json:"model"`
-	ThinkingLevel  *string            `json:"thinking_level"`
-	MaxConcurrency *int32             `json:"max_concurrency"`
-	CustomArgs     []string           `json:"custom_args"`
-	EnvVars        map[string]*string `json:"env_vars"`
+	Name               *string            `json:"name"`
+	Description        *string            `json:"description"`
+	Instructions       *string            `json:"instructions"`
+	Model              *string            `json:"model"`
+	ThinkingLevel      *string            `json:"thinking_level"`
+	MaxConcurrency     *int32             `json:"max_concurrency"`
+	MaxRunTokens       *int64             `json:"max_run_tokens"`
+	ClearMaxRunTokens  bool               `json:"-"`
+	MaxRunCostUSD      *float64           `json:"max_run_cost_usd"`
+	ClearMaxRunCostUSD bool               `json:"-"`
+	DoomLoopProtection *bool              `json:"doom_loop_protection"`
+	CustomArgs         []string           `json:"custom_args"`
+	EnvVars            map[string]*string `json:"env_vars"`
 	// A nil pointer leaves the binding alone. An invalid UUID clears it.
 	RuntimeID *pgtype.UUID `json:"-"`
 }
@@ -82,7 +91,9 @@ func agentResponse(row db.Agent) (AgentResponse, error) {
 		ID: row.ID, WorkspaceID: row.WorkspaceID, RuntimeID: pgconv.PtrUUID(row.RuntimeID), Name: row.Name,
 		Description: row.Description, Instructions: row.Instructions, Model: row.Model, ThinkingLevel: row.ThinkingLevel,
 		EnvVarKeys: []string{}, CustomArgs: []string{}, MaxConcurrency: row.MaxConcurrency,
-		CreatedBy: row.CreatedBy, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
+		MaxRunTokens: pgconv.PtrInt8(row.MaxRunTokens), MaxRunCostUSD: pgconv.PtrFloat8(row.MaxRunCostUsd),
+		DoomLoopProtection: row.DoomLoopProtection,
+		CreatedBy:          row.CreatedBy, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
 	}
 	out.ArchivedAt = pgconv.PtrTimestamptz(row.ArchivedAt)
 	var env map[string]string
@@ -131,7 +142,7 @@ func (s *AgentService) Create(ctx context.Context, wsID, actor uuid.UUID, in Age
 		if err := lockAgentRuntime(ctx, q, wsID, in.RuntimeID); err != nil {
 			return db.Agent{}, err
 		}
-		row := db.Agent{MaxConcurrency: 6, EnvVars: []byte("{}"), CustomArgs: []byte("[]")}
+		row := db.Agent{MaxConcurrency: 6, DoomLoopProtection: true, EnvVars: []byte("{}"), CustomArgs: []byte("[]")}
 		if err := applyAgentInput(&row, in); err != nil {
 			return db.Agent{}, err
 		}
@@ -139,7 +150,8 @@ func (s *AgentService) Create(ctx context.Context, wsID, actor uuid.UUID, in Age
 			WorkspaceID: wsID, RuntimeID: row.RuntimeID, Name: row.Name, Description: row.Description,
 			Instructions: row.Instructions, Model: row.Model, ThinkingLevel: row.ThinkingLevel,
 			EnvVars: row.EnvVars, CustomArgs: row.CustomArgs, MaxConcurrency: row.MaxConcurrency,
-			CreatedBy: actor, CreatedAt: s.now(),
+			MaxRunTokens: row.MaxRunTokens, MaxRunCostUsd: row.MaxRunCostUsd,
+			DoomLoopProtection: row.DoomLoopProtection, CreatedBy: actor, CreatedAt: s.now(),
 		})
 		return row, agentWriteError("create agent", err)
 	})
@@ -163,7 +175,9 @@ func (s *AgentService) Update(ctx context.Context, wsID, id uuid.UUID, in AgentI
 		row, err = q.UpdateAgent(ctx, db.UpdateAgentParams{
 			WorkspaceID: wsID, ID: id, RuntimeID: row.RuntimeID, Name: row.Name, Description: row.Description,
 			Instructions: row.Instructions, Model: row.Model, ThinkingLevel: row.ThinkingLevel,
-			EnvVars: row.EnvVars, CustomArgs: row.CustomArgs, MaxConcurrency: row.MaxConcurrency, UpdatedAt: s.now(),
+			EnvVars: row.EnvVars, CustomArgs: row.CustomArgs, MaxConcurrency: row.MaxConcurrency,
+			MaxRunTokens: row.MaxRunTokens, MaxRunCostUsd: row.MaxRunCostUsd,
+			DoomLoopProtection: row.DoomLoopProtection, UpdatedAt: s.now(),
 		})
 		return row, agentWriteError("update agent", err)
 	})
@@ -297,6 +311,15 @@ func validateAgentInput(in *AgentInput) error {
 	if in.MaxConcurrency != nil && (*in.MaxConcurrency < 1 || *in.MaxConcurrency > 50) {
 		return ErrValidation{Field: "max_concurrency", Message: "max concurrency must be 1 to 50"}
 	}
+	if in.MaxRunTokens != nil && *in.MaxRunTokens < 0 {
+		return ErrValidation{Field: "max_run_tokens", Message: "max run tokens must be non-negative"}
+	}
+	if in.MaxRunCostUSD != nil {
+		v := *in.MaxRunCostUSD
+		if math.IsNaN(v) || math.IsInf(v, 0) || v < 0 {
+			return ErrValidation{Field: "max_run_cost_usd", Message: "max run cost must be a finite non-negative number"}
+		}
+	}
 	if len(in.CustomArgs) > 32 {
 		return ErrValidation{Field: "custom_args", Message: "at most 32 custom arguments are allowed"}
 	}
@@ -331,6 +354,21 @@ func applyAgentInput(row *db.Agent, in AgentInput) error {
 	}
 	if in.MaxConcurrency != nil {
 		row.MaxConcurrency = *in.MaxConcurrency
+	}
+	switch {
+	case in.ClearMaxRunTokens || (in.MaxRunTokens != nil && *in.MaxRunTokens == 0):
+		row.MaxRunTokens = pgtype.Int8{}
+	case in.MaxRunTokens != nil:
+		row.MaxRunTokens = pgconv.Int8(*in.MaxRunTokens)
+	}
+	switch {
+	case in.ClearMaxRunCostUSD || (in.MaxRunCostUSD != nil && *in.MaxRunCostUSD == 0):
+		row.MaxRunCostUsd = pgtype.Float8{}
+	case in.MaxRunCostUSD != nil:
+		row.MaxRunCostUsd = pgconv.Float8(*in.MaxRunCostUSD)
+	}
+	if in.DoomLoopProtection != nil {
+		row.DoomLoopProtection = *in.DoomLoopProtection
 	}
 	if in.CustomArgs != nil {
 		row.CustomArgs, _ = json.Marshal(in.CustomArgs)

@@ -394,3 +394,76 @@ test("roster agents open the quick-chat drawer with that agent suggested, while 
   expect(within(starts[0]!.closest("li")!).getByText(t("quickChatSuggested"))).toBeTruthy();
   expect(starts).toHaveLength(2);
 });
+
+test("supports parallel_review and maker_checker modes across list filter, create/edit form, detail stages, and handoff outcomes", async () => {
+  const parallelSquad = {
+    ...activeSquad,
+    id: "squad-parallel",
+    name: "Security Council",
+    mode: "parallel_review",
+  };
+  let makerCheckerSquad = {
+    ...activeSquad,
+    id: "squad-mc",
+    name: "Code Factory",
+    mode: "maker_checker",
+  };
+
+  const { writes, unmount } = mountSquads(<SquadsPage />, (path, method) => {
+    if (path === "/api/squads" && method === "GET") {
+      return Response.json({ squads: [activeSquad, directSquad, parallelSquad, makerCheckerSquad] });
+    }
+    if (path === "/api/squads" && method === "POST") {
+      return Response.json({ squad: { ...parallelSquad, id: "squad-created", name: "Audit Panel" } }, { status: 201 });
+    }
+  });
+
+  await screen.findByRole("link", { name: "Security Council" });
+  expect(screen.getByRole("link", { name: "Code Factory" })).toBeTruthy();
+
+  const modeGroup = screen.getByRole("group", { name: t("squadModeFilter") });
+  fireEvent.click(within(modeGroup).getByRole("button", { name: t("squadModeParallelReview") }));
+  expect(screen.getByRole("link", { name: "Security Council" })).toBeTruthy();
+  expect(screen.queryByRole("link", { name: "Code Factory" })).toBeNull();
+
+  fireEvent.click(within(modeGroup).getByRole("button", { name: t("squadModeMakerChecker") }));
+  expect(screen.getByRole("link", { name: "Code Factory" })).toBeTruthy();
+  expect(screen.queryByRole("link", { name: "Security Council" })).toBeNull();
+
+  click(t("squadCreate"));
+  const createDialog = within(screen.getByRole("dialog", { name: t("squadCreate") }));
+  expect(createDialog.getByText(t("squadModeParallelReviewDesc"))).toBeTruthy();
+  expect(createDialog.getByText(t("squadModeMakerCheckerDesc"))).toBeTruthy();
+  fireEvent.change(createDialog.getByLabelText(t("squadName")), { target: { value: "Audit Panel" } });
+  fireEvent.click(createDialog.getByRole("radio", { name: new RegExp(t("squadModeParallelReview"), "u") }));
+  fireEvent.change(createDialog.getByLabelText(t("squadLeader")), { target: { value: activeAgent.id } });
+  fireEvent.click(createDialog.getByRole("button", { name: t("save") }));
+  await waitFor(() => expect(writes).toHaveLength(1));
+  expect(writes[0]?.body).toMatchObject({ name: "Audit Panel", mode: "parallel_review" });
+  unmount();
+
+  const detail = mountSquads(<SquadDetailPage id={makerCheckerSquad.id} />, (path, method) => {
+    if (path === `/api/squads/${makerCheckerSquad.id}` && method === "PATCH") {
+      makerCheckerSquad = { ...makerCheckerSquad, mode: "parallel_review" };
+      return Response.json({ squad: makerCheckerSquad });
+    }
+    if (path === `/api/squads/${makerCheckerSquad.id}`) return Response.json({ squad: makerCheckerSquad });
+  });
+
+  await screen.findByRole("heading", { name: "Code Factory" });
+  expect(screen.getByText(t("squadModeMakerChecker"))).toBeTruthy();
+  expect(screen.getByText(t("squadDiagramMakerCheckerPill"))).toBeTruthy();
+  expect(screen.getByText(t("squadHandoffOutcomeMakerCheckerReview"))).toBeTruthy();
+  expect(screen.getByText(t("squadHandoffOutcomeMakerCheckerReturn"))).toBeTruthy();
+  expect(screen.getByText(t("squadHandoffOutcomeMakerCheckerPass"))).toBeTruthy();
+
+  click(t("squadEdit"));
+  const editDialog = within(screen.getByRole("dialog", { name: t("squadEdit") }));
+  expect(editDialog.getByRole("radio", { name: new RegExp(t("squadModeMakerChecker"), "u") })).toHaveProperty("checked", true);
+  fireEvent.click(editDialog.getByRole("radio", { name: new RegExp(t("squadModeParallelReview"), "u") }));
+  fireEvent.click(editDialog.getByRole("button", { name: t("save") }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(detail.writes[0]?.body).toMatchObject({ mode: "parallel_review" });
+  expect(await screen.findByText(t("squadHandoffOutcomeParallelFanout"))).toBeTruthy();
+  expect(screen.getByText(t("squadHandoffOutcomeParallelSynthesis"))).toBeTruthy();
+});

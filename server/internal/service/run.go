@@ -294,14 +294,14 @@ func (s *RunService) CancelRun(ctx context.Context, wsID, runID uuid.UUID) (db.R
 }
 
 func cancelRunTx(ctx context.Context, q *db.Queries, row db.Run, now time.Time) (db.Run, error) {
-	return terminateRunTx(ctx, q, row, "cancelled", "", "", row.SessionID, "", "", now)
+	return terminateRunTx(ctx, q, row, "cancelled", "", "", row.SessionID, "", "", "", now)
 }
 
-func terminateRunTx(ctx context.Context, q *db.Queries, row db.Run, status, kind, message, session, branchName, leftoverRef string, now time.Time) (db.Run, error) {
+func terminateRunTx(ctx context.Context, q *db.Queries, row db.Run, status, kind, message, session, branchName, leftoverRef, prURL string, now time.Time) (db.Run, error) {
 	saved, err := q.SetRunTerminal(ctx, db.SetRunTerminalParams{
 		WorkspaceID: row.WorkspaceID, ID: row.ID, Status: status, FailureKind: kind,
 		FailureMessage: message, SessionID: session, BranchName: branchName, LeftoverRef: leftoverRef,
-		FinishedAt: pgconv.Timestamptz(now),
+		PrUrl: prURL, FinishedAt: pgconv.Timestamptz(now),
 	})
 	if err != nil {
 		return db.Run{}, fmt.Errorf("set terminal run state: %w", err)

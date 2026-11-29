@@ -24,21 +24,24 @@ type AccessToken struct {
 }
 
 type Agent struct {
-	ID             uuid.UUID          `json:"id"`
-	WorkspaceID    uuid.UUID          `json:"workspace_id"`
-	RuntimeID      pgtype.UUID        `json:"runtime_id"`
-	Name           string             `json:"name"`
-	Description    string             `json:"description"`
-	Instructions   string             `json:"instructions"`
-	Model          string             `json:"model"`
-	ThinkingLevel  string             `json:"thinking_level"`
-	EnvVars        []byte             `json:"env_vars"`
-	CustomArgs     []byte             `json:"custom_args"`
-	MaxConcurrency int32              `json:"max_concurrency"`
-	ArchivedAt     pgtype.Timestamptz `json:"archived_at"`
-	CreatedBy      uuid.UUID          `json:"created_by"`
-	CreatedAt      time.Time          `json:"created_at"`
-	UpdatedAt      time.Time          `json:"updated_at"`
+	ID                 uuid.UUID          `json:"id"`
+	WorkspaceID        uuid.UUID          `json:"workspace_id"`
+	RuntimeID          pgtype.UUID        `json:"runtime_id"`
+	Name               string             `json:"name"`
+	Description        string             `json:"description"`
+	Instructions       string             `json:"instructions"`
+	Model              string             `json:"model"`
+	ThinkingLevel      string             `json:"thinking_level"`
+	EnvVars            []byte             `json:"env_vars"`
+	CustomArgs         []byte             `json:"custom_args"`
+	MaxConcurrency     int32              `json:"max_concurrency"`
+	ArchivedAt         pgtype.Timestamptz `json:"archived_at"`
+	CreatedBy          uuid.UUID          `json:"created_by"`
+	CreatedAt          time.Time          `json:"created_at"`
+	UpdatedAt          time.Time          `json:"updated_at"`
+	MaxRunTokens       pgtype.Int8        `json:"max_run_tokens"`
+	MaxRunCostUsd      pgtype.Float8      `json:"max_run_cost_usd"`
+	DoomLoopProtection bool               `json:"doom_loop_protection"`
 }
 
 type AgentChatSession struct {
@@ -394,6 +397,7 @@ type Run struct {
 	FirstDeliveryAt         pgtype.Timestamptz `json:"first_delivery_at"`
 	DeliveryTrackingEnabled bool               `json:"delivery_tracking_enabled"`
 	DirectoryWaitBlockerID  pgtype.UUID        `json:"directory_wait_blocker_id"`
+	PrUrl                   string             `json:"pr_url"`
 }
 
 type RunEvent struct {

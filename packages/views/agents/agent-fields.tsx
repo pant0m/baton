@@ -1,7 +1,7 @@
 import type { Agent, CreateAgentInput, GenerateAgentDraft, Runtime } from "@baton/core";
-import { Button, Field, Input, Select, Textarea } from "@baton/ui";
+import { Badge, Button, Checkbox, Field, Input, Select, Textarea } from "@baton/ui";
 import { useRef, useState } from "react";
-import { t } from "../i18n";
+import { formatCount, formatUsd, t } from "../i18n";
 import { thinkingLabels, thinkingLevels } from "../shared/agent-display";
 import { AgentEnvFields, type EnvRow } from "../shared/agent-env-fields";
 import { AgentModelField } from "./agent-model-field";
@@ -18,11 +18,25 @@ export type AgentFieldValues = {
   model: string;
   thinking: string;
   concurrency: string;
+  maxRunTokens: string;
+  maxRunCostUsd: string;
+  doomLoopProtection: boolean;
   args: { id: number; value: string }[];
   envRows: EnvRow[];
 };
 
 export type ChangeAgentFields = (patch: Partial<AgentFieldValues>) => void;
+
+function parseOptionalNumericLimit(raw: string, integer: boolean): { value: number | null; invalid: boolean } {
+  const text = raw.replace(/[\s,_]/gu, "");
+  if (!text) return { value: null, invalid: false };
+  const pattern = integer ? /^\d+$/u : /^(?:\d+(?:\.\d*)?|\.\d+)$/u;
+  const value = Number(text);
+  if (!pattern.test(text) || !Number.isFinite(value) || value <= 0 || (integer && !Number.isSafeInteger(value))) {
+    return { value: null, invalid: true };
+  }
+  return { value, invalid: false };
+}
 
 /** Form state shared by the edit form and the creation wizard; `nextId` keys new argument and env rows. */
 export function useAgentFields({ agent, draft, draftRuntimeId, runtimes }: {
@@ -43,6 +57,9 @@ export function useAgentFields({ agent, draft, draftRuntimeId, runtimes }: {
     model: agent?.model ?? "",
     thinking: agent?.thinkingLevel ?? "",
     concurrency: String(agent?.maxConcurrency ?? 6),
+    maxRunTokens: agent?.maxRunTokens != null ? String(agent.maxRunTokens) : "",
+    maxRunCostUsd: agent?.maxRunCostUsd != null ? String(agent.maxRunCostUsd) : "",
+    doomLoopProtection: agent?.doomLoopProtection ?? true,
     args: (agent?.customArgs ?? []).map((value, id) => ({ id, value })),
     envRows: (agent?.envVarKeys ?? []).map(key => ({ id: `existing:${key}`, key, existing: true })),
   }));
@@ -56,12 +73,16 @@ export function agentInput(values: AgentFieldValues): { input: CreateAgentInput 
   const { envRows } = values;
   const name = values.name.trim();
   const maxConcurrency = Number(values.concurrency);
+  const maxRunTokens = parseOptionalNumericLimit(values.maxRunTokens, true);
+  const maxRunCostUsd = parseOptionalNumericLimit(values.maxRunCostUsd, false);
   const customArgs = values.args.map(arg => arg.value);
   const keys = envRows.map(row => row.key.trim());
   const newKeys = envRows.filter(row => !row.existing).map(row => row.key.trim());
   const reservedKey = newKeys.find(key => /^(BATON_|PI_|LD_|DYLD_)/u.test(key));
   if (!name) return { error: t("agentNameRequired") };
   if (!Number.isInteger(maxConcurrency) || maxConcurrency < 1 || maxConcurrency > 50) return { error: t("agentConcurrencyInvalid") };
+  if (maxRunTokens.invalid) return { error: t("agentMaxRunTokensInvalid") };
+  if (maxRunCostUsd.invalid) return { error: t("agentMaxRunCostUsdInvalid") };
   if (customArgs.some(arg => !arg || arg.includes("\0") || /[\r\n]/u.test(arg) || encoder.encode(arg).length > 256)) {
     return { error: t("agentArgsInvalid") };
   }
@@ -79,10 +100,42 @@ export function agentInput(values: AgentFieldValues): { input: CreateAgentInput 
     model: values.model.trim(),
     runtimeId: values.runtimeId || null,
     maxConcurrency,
+    ...(maxRunTokens.value !== null && { maxRunTokens: maxRunTokens.value }),
+    ...(maxRunCostUsd.value !== null && { maxRunCostUsd: maxRunCostUsd.value }),
+    ...(!values.doomLoopProtection && { doomLoopProtection: false }),
     ...(thinkingLevel !== undefined && { thinkingLevel }),
     customArgs,
     ...(Object.keys(envVars).length > 0 && { envVars }),
   } };
+}
+
+export function AgentGuardrailBadges({ agent, showDefaultDoomLoop = false }: {
+  agent: Pick<Agent, "maxRunTokens" | "maxRunCostUsd" | "doomLoopProtection">;
+  showDefaultDoomLoop?: boolean;
+}) {
+  const hasTokens = agent.maxRunTokens !== null;
+  const hasCost = agent.maxRunCostUsd !== null;
+  const showDoomLoop = !agent.doomLoopProtection || showDefaultDoomLoop;
+  if (!hasTokens && !hasCost && !showDoomLoop) return null;
+  return (
+    <span className="inline-flex flex-wrap items-center gap-1.5">
+      {hasTokens && (
+        <Badge tone="info">
+          {t("agentGuardrailTokensBadge", { tokens: formatCount(agent.maxRunTokens!) })}
+        </Badge>
+      )}
+      {hasCost && (
+        <Badge tone="info">
+          {t("agentGuardrailCostBadge", { cost: formatUsd(agent.maxRunCostUsd!) })}
+        </Badge>
+      )}
+      {showDoomLoop && (
+        <Badge tone={agent.doomLoopProtection ? "success" : "warning"}>
+          {t(agent.doomLoopProtection ? "agentDoomLoopEnabledBadge" : "agentDoomLoopDisabledBadge")}
+        </Badge>
+      )}
+    </span>
+  );
 }
 
 export function AgentIdentityFields({ values, change }: { values: AgentFieldValues; change: ChangeAgentFields }) {
@@ -121,6 +174,34 @@ export function AgentExecutionFields({ values, change, nextId, workspaceId, runt
       {control => <Input {...control} type="number" min={1} max={50} required value={values.concurrency}
         onChange={event => change({ concurrency: event.target.value })} />}
     </Field>
+    <fieldset className="grid gap-3 border-t border-divider pt-3">
+      <legend className="pr-2 font-medium">{t("agentGuardrails")}</legend>
+      <p className="text-caption text-muted">{t("agentGuardrailsHint")}</p>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <Field label={t("agentMaxRunTokens")}>
+          {control => <Input {...control} inputMode="numeric" autoComplete="off"
+            placeholder={t("agentGuardrailUnlimitedPlaceholder")}
+            value={values.maxRunTokens}
+            onChange={event => change({ maxRunTokens: event.target.value })} />}
+        </Field>
+        <Field label={t("agentMaxRunCostUsd")}>
+          {control => <Input {...control} inputMode="decimal" autoComplete="off"
+            placeholder={t("agentGuardrailUnlimitedPlaceholder")}
+            value={values.maxRunCostUsd}
+            onChange={event => change({ maxRunCostUsd: event.target.value })} />}
+        </Field>
+      </div>
+      <label className="flex cursor-pointer items-start gap-2.5 rounded-control border border-divider bg-canvas p-3">
+        <span className="mt-0.5 flex">
+          <Checkbox checked={values.doomLoopProtection}
+            onChange={event => change({ doomLoopProtection: event.target.checked })} />
+        </span>
+        <span className="grid gap-0.5">
+          <span className="font-medium text-ink">{t("agentDoomLoopProtection")}</span>
+          <span className="text-caption text-muted">{t("agentDoomLoopProtectionHint")}</span>
+        </span>
+      </label>
+    </fieldset>
     <fieldset className="grid gap-3 border-t border-divider pt-3">
       <legend className="pr-2 font-medium">{t("agentCustomArgs")}</legend>
       <p className="text-caption text-muted">{t("agentArgsHint")}</p>

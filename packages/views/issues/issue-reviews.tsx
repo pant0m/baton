@@ -4,9 +4,11 @@ import {
   applicableSteps,
   invalidateIssueReviewState,
   issueReviewsQuery,
+  issueRunsInfiniteQueryOptions,
   paths,
   projectsQueryOptions,
   squadsQueryOptions,
+  workKeys,
   workflowsQueryOptions,
   type Agent,
   type IssueDetail,
@@ -14,12 +16,13 @@ import {
   type Member,
   type ReviewDecisionInput,
   type ReviewDeliveryInput,
+  type Run,
   type Squad,
   type Status,
   type WorkflowStep,
 } from "@baton/core";
 import { Button, Callout, Field, Select, Textarea } from "@baton/ui";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { errorMessage } from "../shared/error-message";
 import { t } from "../i18n";
@@ -27,6 +30,7 @@ import { useAuth } from "../platform/auth-context";
 import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
 import { NavigationLink } from "../platform/navigation";
+import { RunPrLink } from "../runs/run-display";
 import { statusKeyLabel } from "../shared/status-label";
 import { memberName } from "./issue-display";
 import { LoadFeedback } from "../shared/load-feedback";
@@ -47,11 +51,13 @@ function RoundDetails({
   members,
   agents,
   squads,
+  prUrl,
 }: {
   round: Round;
   members: readonly Member[];
   agents?: readonly Agent[];
   squads?: readonly Squad[];
+  prUrl?: string;
 }) {
   const { slug } = useWorkspace();
   const submitter =
@@ -89,7 +95,12 @@ function RoundDetails({
           {t("reviewSource", { version: round.commentRevision ?? 1 })}
         </a>
       )}
-      {round.runId && <NavigationLink href={paths.run(slug, round.runId)}>{t("runDetail")}</NavigationLink>}
+      {(round.runId || prUrl) && (
+        <div className="flex flex-wrap items-center gap-2">
+          {round.runId && <NavigationLink href={paths.run(slug, round.runId)}>{t("runDetail")}</NavigationLink>}
+          <RunPrLink url={prUrl} />
+        </div>
+      )}
       {round.decidedBy && (
         <p className="text-caption">{t("reviewSigned", { reviewer: memberName(round.decidedBy, members) })}</p>
       )}
@@ -221,6 +232,19 @@ export function IssueReviewPanel({
     ...squadsQueryOptions(api, ws.id, { includeArchived: true }),
     enabled: rounds.some((round) => round.squadId),
   });
+  const issueRuns = useInfiniteQuery({
+    ...issueRunsInfiniteQueryOptions(api, ws.id, issue.id),
+    enabled: rounds.some((round) => Boolean(round.runId)),
+  });
+  const runById = new Map<string, Run>();
+  for (const page of issueRuns.data?.pages ?? []) {
+    for (const run of page.runs) runById.set(run.id, run);
+  }
+  const roundPrUrl = (round: Round) => {
+    if (round.prUrl) return round.prUrl;
+    if (!round.runId) return undefined;
+    return runById.get(round.runId)?.prUrl ?? cache.getQueryData<Run>(workKeys.run(ws.id, round.runId))?.prUrl;
+  };
   const pending = rounds.find((r) => r.state === "pending");
   const category = statuses.find((status) => status.key === issue.statusKey)?.category;
   const closed =
@@ -292,7 +316,7 @@ export function IssueReviewPanel({
           <h3 className="font-medium">
             {t("reviewVersion", { round: pending.round })} · {t("reviewPending")}
           </h3>
-          <RoundDetails round={pending} members={members} agents={agents} squads={squads.data?.squads} />
+          <RoundDetails round={pending} members={members} agents={agents} squads={squads.data?.squads} prUrl={roundPrUrl(pending)} />
           {rounds[1]?.state === "returned" && (
             <Callout tone="warning">
               {t("reviewPrior")} · {rounds[1].reason}
@@ -354,7 +378,7 @@ export function IssueReviewPanel({
               {t("reviewVersion", { round: r.round })} · {t(stateLabels[r.state])}
               {r.invalidatedAt && ` · ${t("reviewInvalidated")}`}
             </summary>
-            <RoundDetails round={r} members={members} agents={agents} squads={squads.data?.squads} />
+            <RoundDetails round={r} members={members} agents={agents} squads={squads.data?.squads} prUrl={roundPrUrl(r)} />
           </details>
         ))}
     </section>

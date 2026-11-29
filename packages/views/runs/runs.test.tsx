@@ -12,7 +12,7 @@ import { WorkspaceGuard } from "../platform/workspace-guard";
 import { failure, mountSettings } from "../settings/settings-test-support";
 import { archivedAgent, click, me, setup, workspace } from "../test-support";
 import { RunDetailPage } from "./run-detail-page";
-import { RunStatusBadge, runStatusTones, RunStopButton, runTriggerLabel } from "./run-display";
+import { runFailureMessage, RunPrLink, RunStatusBadge, runStatusTones, RunStopButton, runTriggerLabel } from "./run-display";
 import { RunEventStream } from "./run-event-stream";
 
 const time = "2026-11-27T00:00:00Z";
@@ -407,6 +407,10 @@ test("localizes all Plan 4 run trigger kinds and maps the validation code in err
     ["squad_dispatch", "runTriggerSquadDispatch"],
     ["squad_handoff", "runTriggerSquadHandoff"],
     ["squad_escalation", "runTriggerSquadEscalation"],
+    ["squad_parallel", "runTriggerSquadParallel"],
+    ["squad_synthesis", "runTriggerSquadSynthesis"],
+    ["squad_review", "runTriggerSquadReview"],
+    ["ci_fix", "runTriggerCiFix"],
     ["chat", "runTriggerChat"],
     ["retry", "runTriggerRetry"],
     ["restart", "runTriggerRestart"],
@@ -681,4 +685,44 @@ test("assembleRunLog pairs canonical block, thinking, and tool events", () => {
 test("run details identify the issue holding the directory lock", async () => {
   mountReceiptRun({ status: "claimed", wait_reason: "working_directory", wait_issue_identifier: "BAT-42" });
   expect(await screen.findByText(t("runWaitDirectoryIssue", { issue: "BAT-42" }))).toBeTruthy();
+});
+
+test("localizes guardrail and secret failure messages, validates PR link schemes, and renders Draft PR links and advanced squad modes", async () => {
+  expect(runFailureMessage("run failed (single-run budget exceeded)")).toBe(t("runFailedSingleRunBudget"));
+  expect(runFailureMessage("run failed (doom-loop detected: repeated tool calls)")).toBe(t("runFailedDoomLoop"));
+  expect(runFailureMessage("run failed (potential secret detected in diff; push blocked)")).toBe(t("runFailedSecretDetected"));
+
+  const { unmount: unmountInvalid } = render(<RunPrLink url="javascript:alert(1)" />);
+  expect(screen.queryByRole("link")).toBeNull();
+  unmountInvalid();
+
+  const prUrl = "https://github.com/acme/baton/pull/108";
+  const { unmount } = mountReceiptRun({
+    status: "completed",
+    branch_name: "",
+    pr_url: prUrl,
+    context_receipt: {
+      ...contextReceipt,
+      squad: { ...contextReceipt.squad, mode: "parallel_review" },
+    },
+  });
+  expect(await screen.findByText(t("runPullRequest"))).toBeTruthy();
+  const prLink = screen.getByRole("link", { name: new RegExp(t("runViewDraftPr"), "u") });
+  expect(prLink.getAttribute("href")).toBe(prUrl);
+  expect(prLink.getAttribute("target")).toBe("_blank");
+  expect(prLink.getAttribute("rel")).toBe("noopener noreferrer");
+
+  const card = await receiptRegion();
+  expect(within(group(card, "runContextCollaboration")).getByText(t("runContextSquadParallelReview"))).toBeTruthy();
+  unmount();
+
+  mountReceiptRun({
+    status: "completed",
+    context_receipt: {
+      ...contextReceipt,
+      squad: { ...contextReceipt.squad, mode: "maker_checker" },
+    },
+  });
+  const secondCard = await receiptRegion();
+  expect(within(group(secondCard, "runContextCollaboration")).getByText(t("runContextSquadMakerChecker"))).toBeTruthy();
 });

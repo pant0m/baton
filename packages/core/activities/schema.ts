@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { actorSchema, date, prioritySchema, timestamp, withUnknown } from "../api/work-fields";
+import { SquadHandoffOutcomeSchema } from "../squads/schema";
 
 const base = z.object({
   id: z.uuid(), issue_id: z.string(), actor: actorSchema, created_at: timestamp,
@@ -25,6 +26,13 @@ const known = z.discriminatedUnion("action", [
   })),
   entry("assignee_changed", difference(actorSchema.nullable()).extend({
     reason: withUnknown(["squad_archived"]).optional(),
+  })),
+  entry("squad_handoff", z.object({
+    squad_id: z.string().optional(),
+    from_agent_id: z.string().optional(),
+    to_type: withUnknown(["agent", "member"]).optional(),
+    to_id: z.string().optional(),
+    outcome: SquadHandoffOutcomeSchema,
   })),
   entry("priority_changed", difference(prioritySchema)),
   entry("title_changed", difference(z.string())),

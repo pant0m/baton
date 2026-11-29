@@ -14,7 +14,8 @@ import { useApi } from "../platform/api-context";
 import { NavigationLink } from "../platform/navigation";
 import { RuntimeTimestamp, useRuntimes } from "../shared/runtime-display";
 import { LoadFeedback } from "../shared/load-feedback";
-import { canManageSquads, squadErrorMessage, SquadForm, squadModeDescription, squadModeLabel } from "./squad-form";
+import { SquadHandoffBadge, squadModeHandoffOutcomes } from "../shared/squad-handoff";
+import { canManageSquads, squadErrorMessage, SquadForm, squadModeDescription, squadModeLabel, squadModeTone } from "./squad-form";
 import { SquadModeDiagram } from "./squad-mode-diagram";
 import { SquadRoster } from "./squad-roster";
 import { findById } from "../shared/actor-directory";
@@ -74,6 +75,7 @@ function SquadDetail({ squad, agents, members, membersTruncated, runtimes }: {
   const leaderRuntime = leader?.runtimeId ? findById(runtimes, leader.runtimeId) : undefined;
   const leaderDotTone = !leaderActive ? "warning" : leaderRuntime?.online ? "online" : "offline";
   const modeDesc = squadModeDescription(squad.mode);
+  const modeOutcomes = squadModeHandoffOutcomes(squad.mode);
 
   function closeConfirmation() {
     archive.reset();
@@ -89,7 +91,7 @@ function SquadDetail({ squad, agents, members, membersTruncated, runtimes }: {
             <div className="grid min-w-0 gap-1.5">
               <div className="flex flex-wrap items-center gap-2">
                 <h1 className="text-title font-semibold tracking-tight wrap-anywhere">{squad.name}</h1>
-                <Badge tone={squad.mode === "direct_handoff" ? "success" : "info"}>{squadModeLabel(squad.mode)}</Badge>
+                <Badge tone={squadModeTone(squad.mode)}>{squadModeLabel(squad.mode)}</Badge>
                 {squad.archivedAt && <Badge tone="neutral">{t("squadArchived")}</Badge>}
               </div>
               {squad.description && <p className="max-w-prose whitespace-pre-wrap text-muted wrap-anywhere">{squad.description}</p>}
@@ -138,6 +140,14 @@ function SquadDetail({ squad, agents, members, membersTruncated, runtimes }: {
           <SquadModeDiagram mode={squad.mode} />
           {modeDesc && <p className="text-caption text-muted">{modeDesc}</p>}
           {squad.mode === "direct_handoff" && <p className="text-caption text-muted">{t("squadCapRulesHint")}</p>}
+          {modeOutcomes.length > 0 && (
+            <div className="grid gap-1.5 border-t border-divider pt-2.5">
+              <p className="text-caption font-medium text-muted">{t("squadHandoffStagesLabel")}</p>
+              <div className="flex flex-wrap gap-1.5">
+                {modeOutcomes.map(outcome => <SquadHandoffBadge key={outcome} outcome={outcome} />)}
+              </div>
+            </div>
+          )}
         </section>
 
         <section className="grid content-start gap-3 rounded-panel border border-divider bg-surface p-4 shadow-(--shadow-card)">

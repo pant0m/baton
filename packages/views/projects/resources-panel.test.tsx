@@ -216,3 +216,81 @@ test("local directories can switch between in_place and worktree, surface 422 er
     { path: `${resourcesPath}/directory`, method: "DELETE", body: undefined },
   ]);
 });
+
+test("Baton Ship auto_pr and base_branch can be configured on repositories and worktree local directories", async () => {
+  const shipRepo = {
+    ...repository,
+    id: "repo-ship",
+    label: "Main Repo",
+    ref: { url: repository.ref.url, git_ref: "main", auto_pr: true, base_branch: "main" },
+  };
+  let worktreeDir = {
+    ...repository,
+    id: "dir-ship",
+    position: 1,
+    label: "Worktree Dir",
+    kind: "local_directory",
+    ref: { machine_id: "host-1", path: "/src/atlas", mode: "worktree", auto_pr: false, base_branch: "" },
+  };
+  let items = [shipRepo, worktreeDir];
+  const { writes } = mountProject(<ProjectPage id={project.id} />, (path, method) => {
+    if (path === resourcesPath && method === "GET") return Response.json({ resources: items });
+    if (path === resourcesPath && method === "POST") {
+      const created = {
+        ...repository,
+        id: "repo-created",
+        label: "Shipped",
+        ref: { url: "https://github.com/acme/ship", git_ref: "dev", auto_pr: true, base_branch: "develop" },
+      };
+      items = [...items, created];
+      return Response.json(created, { status: 201 });
+    }
+    if (path === `${resourcesPath}/dir-ship` && method === "PATCH") {
+      worktreeDir = {
+        ...worktreeDir,
+        ref: { ...worktreeDir.ref, auto_pr: true, base_branch: "release" },
+      };
+      items = items.map(item => item.id === worktreeDir.id ? worktreeDir : item);
+      return Response.json(worktreeDir);
+    }
+  });
+
+  await screen.findByText("Main Repo");
+  expect(screen.getAllByText(t("projectBatonShipBadge"))).toHaveLength(1);
+  expect(screen.getByText(t("projectBaseBranch"))).toBeTruthy();
+
+  click(t("projectAddRepository"));
+  fill(t("projectRepositoryUrl"), "https://github.com/acme/ship");
+  fill(t("projectGitRef"), "dev");
+  fill(t("projectResourceLabel"), "Shipped");
+  fireEvent.click(screen.getByRole("checkbox", { name: new RegExp("Baton Ship", "u") }));
+  fill(t("projectBaseBranch"), "  develop  ");
+  click(t("projectAdd"));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+  click(t("projectEditResource", { name: "Worktree Dir" }));
+  const editDialog = within(screen.getByRole("dialog", { name: t("projectEditLocalDirectory") }));
+  fireEvent.click(editDialog.getByRole("checkbox", { name: new RegExp("Baton Ship", "u") }));
+  fireEvent.change(editDialog.getByLabelText(t("projectBaseBranch")), { target: { value: "release" } });
+  fireEvent.click(editDialog.getByRole("button", { name: t("save") }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+  expect(screen.getAllByText(t("projectBatonShipBadge"))).toHaveLength(3);
+  expect(screen.getByText("release")).toBeTruthy();
+  expect(writes).toEqual([
+    {
+      path: resourcesPath,
+      method: "POST",
+      body: {
+        kind: "repository",
+        label: "Shipped",
+        ref: { url: "https://github.com/acme/ship", git_ref: "dev", auto_pr: true, base_branch: "develop" },
+      },
+    },
+    {
+      path: `${resourcesPath}/dir-ship`,
+      method: "PATCH",
+      body: { ref: { auto_pr: true, base_branch: "release" } },
+    },
+  ]);
+});

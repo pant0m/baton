@@ -1,0 +1,303 @@
+package daemon
+
+import (
+	"bytes"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+
+	"baton/server/pkg/agent"
+	"baton/server/pkg/protocol"
+	"github.com/google/uuid"
+)
+
+func TestScanDiffForSecrets(t *testing.T) {
+	openAISecret := "sk-" + "proj_AbCdEfGhIjKlMnOpQrStUvWxYz1234"
+	ghSecret := "ghp_" + "0123456789abcdefghijklmnopqrstuvwxyzAB"
+	ghPatSecret := "github_pat_" + "0123456789abcdefghijklmnopqrstuvwxyzAB"
+	awsSecret := "AKIA" + "IOSFODNN7EXAMPLE"
+	slackSecret := "xoxb-" + "123456789012-1234567890123-abcdef"
+	pemHeader := "-----BEGIN " + "OPENSSH PRIVATE KEY-----"
+	batonSecret := "bat_" + "0123456789abcdef0123456789abcdef"
+
+	diff := strings.Join([]string{
+		"diff --git a/app.env b/app.env",
+		"--- a/app.env",
+		"+++ b/app.env",
+		"+OPENAI_API_KEY=" + openAISecret,
+		"+GH=" + ghSecret,
+		"+GHPAT=" + ghPatSecret,
+		"+AWS=" + awsSecret,
+		"+SLACK=" + slackSecret,
+		"+" + pemHeader,
+		"+BATON=" + batonSecret,
+		"diff --git a/removed.env b/removed.env",
+		"--- a/removed.env",
+		"+++ b/removed.env",
+		"-OLD_KEY=" + openAISecret,
+		" UNCHANGED=" + awsSecret,
+		"diff --git a/pnpm-lock.yaml b/pnpm-lock.yaml",
+		"--- a/pnpm-lock.yaml",
+		"+++ b/pnpm-lock.yaml",
+		"+integrity: " + ghSecret,
+	}, "\n")
+
+	findings := ScanDiffForSecrets(diff)
+	if len(findings) != 6 {
+		t.Fatalf("findings = %v, want 6 distinct secret categories on app.env", findings)
+	}
+	joined := strings.Join(findings, " | ")
+	for _, secret := range []string{openAISecret, ghSecret, ghPatSecret, awsSecret, slackSecret, batonSecret} {
+		if strings.Contains(joined, secret) {
+			t.Fatalf("ScanDiffForSecrets leaked raw secret in findings: %s", joined)
+		}
+	}
+	if strings.Contains(joined, "removed.env") || strings.Contains(joined, "pnpm-lock.yaml") {
+		t.Fatalf("unexpected finding on removed line or lockfile: %v", findings)
+	}
+}
+
+func initBareAndCloneRepo(t *testing.T, owner, repo string) (bareDir, cloneDir string) {
+	t.Helper()
+	ctx := t.Context()
+	runner := localGit(WorkspaceConfig{AllowFileGitURLs: true})
+
+	root, err := canonicalPath(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	bareDir = filepath.Join(root, owner, repo+".git")
+	if err := os.MkdirAll(bareDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := runner.Combined(ctx, bareDir, "init", "--bare", "-b", "main"); err != nil {
+		t.Fatalf("git init --bare: %s: %v", out, err)
+	}
+
+	browseRoot, err := canonicalPath(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	cloneDir = filepath.Join(browseRoot, repo)
+	if out, err := runner.Combined(ctx, "", "clone", bareDir, cloneDir); err != nil {
+		t.Fatalf("git clone: %s: %v", out, err)
+	}
+	for _, kv := range [][2]string{{"user.name", "Test User"}, {"user.email", "test@example.com"}} {
+		if out, err := runner.Combined(ctx, cloneDir, "config", kv[0], kv[1]); err != nil {
+			t.Fatalf("git config: %s: %v", out, err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(cloneDir, "README.md"), []byte("# Demo\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := runner.Combined(ctx, cloneDir, "add", "README.md"); err != nil {
+		t.Fatalf("git add: %s: %v", out, err)
+	}
+	if out, err := runner.Combined(ctx, cloneDir, "commit", "-m", "initial commit"); err != nil {
+		t.Fatalf("git commit: %s: %v", out, err)
+	}
+	if out, err := runner.Combined(ctx, cloneDir, "push", "-u", "origin", "main"); err != nil {
+		t.Fatalf("git push initial: %s: %v", out, err)
+	}
+	return bareDir, cloneDir
+}
+
+func TestBatonShipPushDraftPRAndReuse(t *testing.T) {
+	ctx := t.Context()
+	bareDir, cloneDir := initBareAndCloneRepo(t, "acme", "widgets")
+	browseRoot := filepath.Dir(cloneDir)
+	dataDir, err := canonicalPath(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	const ghToken = "ghp_testShipTokenValue0123456789abcdef"
+	var listCalls, createCalls atomic.Int32
+	var createdPayload map[string]any
+
+	ghServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer "+ghToken {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/widgets/pulls":
+			n := listCalls.Add(1)
+			if n >= 2 {
+				_ = json.NewEncoder(w).Encode([]map[string]any{
+					{"html_url": "https://github.com/acme/widgets/pull/42"},
+				})
+				return
+			}
+			_ = json.NewEncoder(w).Encode([]any{})
+		case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/widgets":
+			_ = json.NewEncoder(w).Encode(map[string]any{"default_branch": "main"})
+		case r.Method == http.MethodPost && r.URL.Path == "/repos/acme/widgets/pulls":
+			createCalls.Add(1)
+			_ = json.NewDecoder(r.Body).Decode(&createdPayload)
+			w.WriteHeader(http.StatusCreated)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"html_url": "https://github.com/acme/widgets/pull/42",
+			})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer ghServer.Close()
+
+	wsID, projID, issueID, agentID := uuid.New(), uuid.New(), uuid.New(), uuid.New()
+	locks := &DirLocks{}
+	wsCfg := WorkspaceConfig{DataDir: dataDir, BrowseRoot: browseRoot, MachineID: "m1", AllowFileGitURLs: true}
+	res := protocol.ProjectResourceSnapshot{
+		ID: uuid.New(), Kind: "local_directory", MachineID: "m1", Path: cloneDir,
+		Mode: "worktree", AutoPR: true, BaseBranch: "main",
+	}
+
+	runShipTurn := func(fileName, content string) runExecutionOutcome {
+		t.Helper()
+		bundle := &protocol.RunExecutionBundle{
+			Run: protocol.RunDescriptor{
+				ID: uuid.New(), WorkspaceID: wsID, Scope: "issue", IssueID: issueID, AgentID: agentID,
+			},
+			Issue:   protocol.IssueSnapshot{ID: issueID, Identifier: "BAT-7", Title: "Add feature"},
+			Project: &protocol.ProjectSnapshot{ID: projID, Name: "Widgets", Resources: []protocol.ProjectResourceSnapshot{res}},
+			Agent: protocol.AgentExecutionConfig{
+				ID: agentID, Name: "Builder",
+				EnvVars: map[string]string{
+					"GITHUB_API_URL": ghServer.URL,
+					"GITHUB_TOKEN":   ghToken,
+				},
+			},
+		}
+		work, release, err := prepareWorkspace(ctx, wsCfg, locks, bundle)
+		if err != nil {
+			t.Fatalf("prepareWorkspace: %v", err)
+		}
+		defer release()
+
+		if err := os.WriteFile(filepath.Join(work.Name(), fileName), []byte(content), 0600); err != nil {
+			t.Fatal(err)
+		}
+		wtOut, err := work.localWorktree.finalize(ctx)
+		if err != nil {
+			t.Fatalf("finalize worktree: %v", err)
+		}
+		outcome := runExecutionOutcome{
+			Result:     agent.Result{Outcome: "completed", FinalText: "Implemented feature cleanly."},
+			BranchName: wtOut.Branch,
+		}
+		shipCompletedRun(ctx, locks, work, bundle, &outcome, ShipOptions{
+			AllowFileGitURLs: true,
+			HTTPClient:       ghServer.Client(),
+			Log:              func(err error) { t.Errorf("unexpected ship warning: %v", err) },
+		})
+		return outcome
+	}
+
+	// First run: pushes to bare origin and creates draft PR #42.
+	first := runShipTurn("feature.go", "package widgets\n")
+	if first.Outcome != "completed" || first.PRURL != "https://github.com/acme/widgets/pull/42" {
+		t.Fatalf("first ship outcome = %+v", first)
+	}
+	if createCalls.Load() != 1 {
+		t.Fatalf("createCalls = %d, want 1", createCalls.Load())
+	}
+	if createdPayload["title"] != "[BAT-7] Add feature" || createdPayload["draft"] != true || createdPayload["base"] != "main" {
+		t.Fatalf("created PR payload = %+v", createdPayload)
+	}
+
+	// Verify branch actually pushed to bare origin!
+	runner := localGit(wsCfg)
+	if tip, err := runner.Output(ctx, bareDir, "rev-parse", "--verify", "refs/heads/"+first.BranchName); err != nil || tip == "" {
+		t.Fatalf("expected branch %s on bare origin: %v", first.BranchName, err)
+	}
+
+	// Second run on same issue/agent continues branch and reuses existing open PR without creating a duplicate!
+	second := runShipTurn("feature2.go", "package widgets\n// part 2\n")
+	if second.Outcome != "completed" || second.PRURL != "https://github.com/acme/widgets/pull/42" {
+		t.Fatalf("second ship outcome = %+v", second)
+	}
+	if createCalls.Load() != 1 {
+		t.Fatalf("expected existing PR reuse, got createCalls = %d", createCalls.Load())
+	}
+}
+
+func TestBatonShipBlocksSecretLeakBeforePush(t *testing.T) {
+	ctx := t.Context()
+	bareDir, cloneDir := initBareAndCloneRepo(t, "acme", "secrets-repo")
+	browseRoot := filepath.Dir(cloneDir)
+	dataDir, err := canonicalPath(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var apiCalled atomic.Bool
+	ghServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		apiCalled.Store(true)
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer ghServer.Close()
+
+	wsID, projID, issueID, agentID := uuid.New(), uuid.New(), uuid.New(), uuid.New()
+	locks := &DirLocks{}
+	wsCfg := WorkspaceConfig{DataDir: dataDir, BrowseRoot: browseRoot, MachineID: "m1", AllowFileGitURLs: true}
+	res := protocol.ProjectResourceSnapshot{
+		ID: uuid.New(), Kind: "local_directory", MachineID: "m1", Path: cloneDir,
+		Mode: "worktree", AutoPR: true,
+	}
+	bundle := &protocol.RunExecutionBundle{
+		Run:     protocol.RunDescriptor{ID: uuid.New(), WorkspaceID: wsID, Scope: "issue", IssueID: issueID, AgentID: agentID},
+		Issue:   protocol.IssueSnapshot{ID: issueID, Identifier: "BAT-9", Title: "Configure auth"},
+		Project: &protocol.ProjectSnapshot{ID: projID, Name: "Auth", Resources: []protocol.ProjectResourceSnapshot{res}},
+		Agent: protocol.AgentExecutionConfig{
+			ID: agentID, Name: "Builder",
+			EnvVars: map[string]string{"GITHUB_API_URL": ghServer.URL, "GITHUB_TOKEN": "gh-token"},
+		},
+	}
+
+	work, release, err := prepareWorkspace(ctx, wsCfg, locks, bundle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+
+	leakedKey := "sk-" + "live_SuperSecretCredentialValue123456"
+	if err := os.WriteFile(filepath.Join(work.Name(), "config.go"), []byte("package auth\nconst Key = \""+leakedKey+"\"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	wtOut, err := work.localWorktree.finalize(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var logBuf bytes.Buffer
+	outcome := runExecutionOutcome{
+		Result:     agent.Result{Outcome: "completed", FinalText: "Done"},
+		BranchName: wtOut.Branch,
+	}
+	shipCompletedRun(ctx, locks, work, bundle, &outcome, ShipOptions{
+		AllowFileGitURLs: true,
+		HTTPClient:       ghServer.Client(),
+		Log:              func(err error) { logBuf.WriteString(err.Error()) },
+	})
+
+	if outcome.Outcome != "failed" || outcome.FailureKind != agent.FailurePermanent || outcome.FailureCode != FailureCodeShipSecretDetected {
+		t.Fatalf("outcome = %+v, want failed / permanent / %q", outcome, FailureCodeShipSecretDetected)
+	}
+	if strings.Contains(outcome.FailureMessage, leakedKey) || strings.Contains(logBuf.String(), leakedKey) {
+		t.Fatal("leaked raw secret into failure message or log")
+	}
+	if apiCalled.Load() {
+		t.Fatal("GitHub API should never be called when secret scan fails")
+	}
+	// Verify branch was NOT pushed to bare origin!
+	runner := localGit(wsCfg)
+	if _, err := runner.Output(ctx, bareDir, "rev-parse", "--verify", "refs/heads/"+wtOut.Branch); err == nil {
+		t.Fatalf("branch %s was pushed to origin despite secret leak!", wtOut.Branch)
+	}
+}

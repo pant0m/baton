@@ -839,3 +839,95 @@ test("draft generation disambiguates multi-CLI runtimes on the same machine", as
     { value: "rt-grok", label: "Build station · Grok" },
   ]);
 });
+
+test("execution guardrails validate numeric limits, serialize snake_case fields, render badges, and clear back to null on edit", async () => {
+  let stored = {
+    ...agent,
+    max_run_tokens: 120_000 as number | null,
+    max_run_cost_usd: 2.5 as number | null,
+    doom_loop_protection: false,
+  };
+  const { writes, unmount } = mountAgents(<AgentsPage />, (path, method) => {
+    if (path === agentsPath && method === "GET") return Response.json({ agents: [stored] });
+    if (path === agentsPath && method === "POST") return Response.json(stored, { status: 201 });
+  });
+
+  const row = await screen.findByRole("row", { name: /Atlas/u });
+  expect(within(row).getByText(t("agentGuardrailTokensBadge", { tokens: "120,000" }))).toBeTruthy();
+  expect(within(row).getByText(t("agentGuardrailCostBadge", { cost: "$2.50" }))).toBeTruthy();
+  expect(within(row).getByText(t("agentDoomLoopDisabledBadge"))).toBeTruthy();
+
+  openCreateDetails();
+  fill(t("agentName"), "Safe Runner");
+  fill(t("agentMaxRunTokens"), "0");
+  click(t("agentCreateSubmit"));
+  expect(screen.getByRole("alert").textContent).toBe(t("agentMaxRunTokensInvalid"));
+
+  fill(t("agentMaxRunTokens"), "50,000");
+  fill(t("agentMaxRunCostUsd"), "-1");
+  click(t("agentCreateSubmit"));
+  expect(screen.getByRole("alert").textContent).toBe(t("agentMaxRunCostUsdInvalid"));
+  expect(writes).toEqual([]);
+
+  fill(t("agentMaxRunCostUsd"), "1.75");
+  const doomLoopToggle = screen.getByRole("checkbox", { name: new RegExp(t("agentDoomLoopProtection"), "u") });
+  expect(doomLoopToggle).toHaveProperty("checked", true);
+  fireEvent.click(doomLoopToggle);
+  click(t("agentCreateSubmit"));
+
+  await screen.findByRole("dialog", { name: t("agentCreated") });
+  expect(writes).toEqual([{
+    path: agentsPath,
+    method: "POST",
+    body: {
+      name: "Safe Runner",
+      description: "",
+      instructions: "",
+      runtime_id: runtime.id,
+      model: "",
+      thinking_level: "",
+      max_concurrency: 6,
+      max_run_tokens: 50_000,
+      max_run_cost_usd: 1.75,
+      doom_loop_protection: false,
+      custom_args: [],
+    },
+  }]);
+  unmount();
+
+  const detail = mountAgents(<AgentDetailPage id={agent.id} />, (path, method) => {
+    if (path === agentPath && method === "PATCH") {
+      stored = { ...stored, max_run_tokens: null, max_run_cost_usd: null, doom_loop_protection: true };
+      return Response.json(stored);
+    }
+    if (path === agentPath) return Response.json(stored);
+  });
+
+  await screen.findByRole("heading", { name: agent.name });
+  expect(screen.getByText(t("agentGuardrailTokensBadge", { tokens: "120,000" }))).toBeTruthy();
+  expect(screen.getByText(t("agentGuardrailCostBadge", { cost: "$2.50" }))).toBeTruthy();
+  expect(screen.getByText(t("agentDoomLoopDisabledBadge"))).toBeTruthy();
+
+  click(t("agentEdit"));
+  expect(screen.getByLabelText(t("agentMaxRunTokens"))).toHaveProperty("value", "120000");
+  expect(screen.getByLabelText(t("agentMaxRunCostUsd"))).toHaveProperty("value", "2.5");
+  const editToggle = screen.getByRole("checkbox", { name: new RegExp(t("agentDoomLoopProtection"), "u") });
+  expect(editToggle).toHaveProperty("checked", false);
+
+  fill(t("agentMaxRunTokens"), "");
+  fill(t("agentMaxRunCostUsd"), "");
+  fireEvent.click(editToggle);
+  click(t("save"));
+
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(detail.writes).toEqual([{
+    path: agentPath,
+    method: "PATCH",
+    body: {
+      max_run_tokens: null,
+      max_run_cost_usd: null,
+      doom_loop_protection: true,
+    },
+  }]);
+  expect(screen.getByText(t("agentDoomLoopEnabledBadge"))).toBeTruthy();
+});

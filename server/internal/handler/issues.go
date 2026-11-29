@@ -465,6 +465,32 @@ func (h *Handler) listIssueActivities(w http.ResponseWriter, r *http.Request) {
 	}{Activities: out})
 }
 
+func (h *Handler) reportIssueCIStatus(w http.ResponseWriter, r *http.Request) {
+	var in service.ReportIssueCIInput
+	if !h.decodeJSONLimit(w, r, &in, 256<<10, func(err error) {
+		var malformed *json.UnmarshalTypeError
+		field := ""
+		if errors.As(err, &malformed) {
+			field = malformed.Field
+		}
+		writeValidationError(w, field, "expected a JSON object with CI status fields")
+	}) {
+		return
+	}
+	actor, err := service.ActorFromContext(r.Context())
+	if err != nil {
+		h.internalError(w, "report issue CI status", err)
+		return
+	}
+	ws, _, _ := middleware.WorkspaceFrom(r.Context())
+	result, err := h.issues.ReportCIStatus(r.Context(), ws.ID, chi.URLParam(r, "issue"), actor, in)
+	if err != nil {
+		h.writeIssueError(w, "report issue CI status", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, result)
+}
+
 func (h *Handler) writeIssueError(w http.ResponseWriter, action string, err error) {
 	var stale service.ErrStaleRevision
 	if errors.As(err, &stale) {

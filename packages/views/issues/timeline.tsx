@@ -10,8 +10,9 @@ import { t } from "../i18n";
 import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
 import { projectPriorityLabel } from "../projects/project-display";
-import { isActiveRun, runFailureKind, runFailureMessage, RunLogsLink, RunStatusBadge, RunStopButton, runTriggerLabel, RunWaitReasonText } from "../runs/run-display";
+import { isActiveRun, isHttpUrl, runFailureKind, runFailureMessage, RunLogsLink, RunPrLink, RunStatusBadge, RunStopButton, runTriggerLabel, RunWaitReasonText } from "../runs/run-display";
 import { LoadFeedback } from "../shared/load-feedback";
+import { SquadHandoffBadge, squadHandoffTimelineDescription } from "../shared/squad-handoff";
 import { statusLabel } from "../shared/status-label";
 import { buildTimeline } from "./build-timeline";
 import { CommentThread, NewComment } from "./comment-thread";
@@ -58,6 +59,18 @@ function activityMessage(activity: Activity, { members, membersReady, membersTru
     }
     case "assignee_changed": return t("issueActivityAssignee", { actor,
       from: label(activity.details.from), to: label(activity.details.to) });
+    case "squad_handoff": {
+      const fromName = activity.details.from_agent_id ? agentName(activity.details.from_agent_id, agents) : actor;
+      const toName = activity.details.to_id
+        ? label({ type: activity.details.to_type ?? "agent", id: activity.details.to_id })
+        : t("squadBadge");
+      return (
+        <span className="inline-flex flex-wrap items-center gap-1.5">
+          <SquadHandoffBadge outcome={activity.details.outcome} />
+          <span>{squadHandoffTimelineDescription(activity.details.outcome, { from: fromName, to: toName })}</span>
+        </span>
+      );
+    }
     case "priority_changed": return t("issueActivityPriority", { actor,
       from: projectPriorityLabel(activity.details.from), to: projectPriorityLabel(activity.details.to) });
     case "title_changed": return t("issueActivityTitle", { actor, ...activity.details });
@@ -160,9 +173,12 @@ export function Timeline({ issueId, apiBase, assignee, waitReason, ...names }: N
                 <span className="text-muted">{runTriggerLabel(run.triggerKind)}</span>
                 <span className="text-muted"><IssueTime value={run.createdAt} /></span>
               </div>
-              {run.branchName && <p className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1 text-caption text-muted">
-                <span>{t("runBranch")}</span>
-                <code className="rounded-control bg-info-surface px-1.5 py-0.5 font-mono text-caption wrap-anywhere">{run.branchName}</code>
+              {(run.branchName || isHttpUrl(run.prUrl)) && <p className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-caption text-muted">
+                {run.branchName && <>
+                  <span>{t("runBranch")}</span>
+                  <code className="rounded-control bg-info-surface px-1.5 py-0.5 font-mono text-caption wrap-anywhere">{run.branchName}</code>
+                </>}
+                <RunPrLink url={run.prUrl} />
               </p>}
               {failure && <p className="text-caption text-warning-ink whitespace-pre-wrap wrap-anywhere">{failure}</p>}
               <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">

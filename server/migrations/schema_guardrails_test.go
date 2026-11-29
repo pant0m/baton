@@ -307,4 +307,6 @@ var mergedMigrationChecksums = map[string]string{
 	"036_drop_usage_budget_fk.up.sql":              "df031bbfa1735ee8fecd9f7bacef461fe7f431e23888d5977842fc14cdddd27b",
 	"037_normalize_run_events.down.sql":            "97bc48164de8d6039aca5072b2689e628f0c29e5fe27bb8863290daed7657ca1",
 	"037_normalize_run_events.up.sql":              "e3f00b53459ad8f939bff8f37a65472d0aafc5deaf5eb96cc69f1b27e2e68155",
+	"038_p1_guardrails_ship_squads.down.sql":       "928cfdcdc8c936b31160b9c7dc1ca5fb7c27af0ab7b956fce5d6c1ef855d2583",
+	"038_p1_guardrails_ship_squads.up.sql":         "98bb48b94434e701f5f9301109f4f02d228ed78d64ee1684143218f02317783a",
 }

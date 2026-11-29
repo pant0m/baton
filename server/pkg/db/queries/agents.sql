@@ -19,14 +19,16 @@ FOR UPDATE;
 -- name: CreateAgent :one
 INSERT INTO agents (
     workspace_id, runtime_id, name, description, instructions, model, thinking_level,
-    env_vars, custom_args, max_concurrency, created_by, created_at, updated_at
-) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $12)
+    env_vars, custom_args, max_concurrency, max_run_tokens, max_run_cost_usd,
+    doom_loop_protection, created_by, created_at, updated_at
+) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $15)
 RETURNING *;
 
 -- name: UpdateAgent :one
 UPDATE agents SET runtime_id = $3, name = $4, description = $5, instructions = $6,
     model = $7, thinking_level = $8, env_vars = $9, custom_args = $10,
-    max_concurrency = $11, updated_at = $12
+    max_concurrency = $11, max_run_tokens = $12, max_run_cost_usd = $13,
+    doom_loop_protection = $14, updated_at = $15
 WHERE workspace_id = $1 AND id = $2
 RETURNING *;
 

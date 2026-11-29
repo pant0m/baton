@@ -46,6 +46,7 @@ type runResponse struct {
 	FailureMessage          string     `json:"failure_message"`
 	BranchName              string     `json:"branch_name"`
 	LeftoverRef             string     `json:"leftover_ref"`
+	PRURL                   string     `json:"pr_url"`
 	ClaimedAt               *time.Time `json:"claimed_at"`
 	StartedAt               *time.Time `json:"started_at"`
 	FinishedAt              *time.Time `json:"finished_at"`
@@ -72,7 +73,7 @@ func toRunResponse(row db.Run) runResponse {
 		runSummaryResponse: toRunSummaryResponse(row),
 		TriggeredByType:    row.TriggeredByType, TriggeredByID: row.TriggeredByID, RetryOfRunID: pgconv.PtrUUID(row.RetryOfRunID),
 		FailureKind: row.FailureKind, FailureMessage: service.PublicRunFailureMessage(row.Status, row.FailureKind, row.FailureMessage),
-		BranchName: row.BranchName, LeftoverRef: row.LeftoverRef,
+		BranchName: row.BranchName, LeftoverRef: row.LeftoverRef, PRURL: row.PrUrl,
 		ClaimedAt: pgconv.PtrTimestamptz(row.ClaimedAt), StartedAt: pgconv.PtrTimestamptz(row.StartedAt), FinishedAt: pgconv.PtrTimestamptz(row.FinishedAt),
 		LastHeartbeatAt:         pgconv.PtrTimestamptz(row.LastHeartbeatAt),
 		FirstDeliveryAt:         pgconv.PtrTimestamptz(row.FirstDeliveryAt),

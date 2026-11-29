@@ -93,7 +93,17 @@ export function workItemEndpoints({ request }: RequestContext) {
     },
     updateProjectResource(projectId, resourceId, { ref, label, position }) {
       return request(() => `${resourcesPath(projectId)}/${encodeURIComponent(resourceId)}`, {
-        method: "PATCH", body: { ref: ref && { git_ref: ref.gitRef, mode: ref.mode }, label, position },
+        method: "PATCH",
+        body: {
+          ref: ref && {
+            git_ref: ref.gitRef,
+            mode: ref.mode,
+            auto_pr: ref.autoPr,
+            base_branch: ref.baseBranch,
+          },
+          label,
+          position,
+        },
       }, (data) => ProjectResourceSchema.parse(data));
     },
     removeProjectResource(projectId, resourceId) {

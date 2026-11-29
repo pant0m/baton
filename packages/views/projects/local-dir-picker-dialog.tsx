@@ -2,7 +2,7 @@ import {
   getCurrentWorkspaceId, refreshProjectResources, type BrowseDirsResponse, type Runtime,
 } from "@baton/core";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Button, Callout, Dialog, DialogBody, DialogFooter, DialogForm, Field, Input, Select } from "@baton/ui";
+import { Button, Callout, Checkbox, Dialog, DialogBody, DialogFooter, DialogForm, Field, Input, Select } from "@baton/ui";
 import { useId, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { errorMessage } from "../shared/error-message";
 import { t } from "../i18n";
@@ -37,6 +37,8 @@ export function LocalDirPickerDialog({ projectId, onClose }: { projectId: string
   const [label, setLabel] = useState("");
   const [mode, setMode] = useState<DirectoryMode>("in_place");
   const [modeTouched, setModeTouched] = useState(false);
+  const [autoPr, setAutoPr] = useState(false);
+  const [baseBranch, setBaseBranch] = useState("");
   const requestSeq = useRef(0);
   const selected = useRef<Machine | undefined>(undefined);
   useLayoutEffect(() => () => { requestSeq.current++; }, [workspaceId, projectId]);
@@ -65,11 +67,22 @@ export function LocalDirPickerDialog({ projectId, onClose }: { projectId: string
 
   const add = useMutation({
     networkMode: "always",
-    mutationFn: ({ seq, machineId, path, mode, label }: {
+    mutationFn: ({ seq, machineId, path, mode, label, autoPr, baseBranch }: {
       seq: number; machineId: string; path: string; mode: DirectoryMode; label?: string;
+      autoPr?: boolean; baseBranch?: string;
     }) =>
       seq === requestSeq.current && getCurrentWorkspaceId() === workspaceId
-        ? api.addProjectResource(projectId, { kind: "local_directory", ref: { machineId, path, mode }, label })
+        ? api.addProjectResource(projectId, {
+          kind: "local_directory",
+          ref: {
+            machineId,
+            path,
+            mode,
+            ...(autoPr && { autoPr: true }),
+            ...(baseBranch && { baseBranch }),
+          },
+          label,
+        })
         : Promise.resolve(undefined),
     onSuccess: async (resource, { seq }) => {
       if (!resource) return;
@@ -107,8 +120,15 @@ export function LocalDirPickerDialog({ projectId, onClose }: { projectId: string
     event.preventDefault();
     if (!canSave || browser.seq !== requestSeq.current || !directory || !machine || add.isPending || !sameRuntime(selected.current, machine) ||
       getCurrentWorkspaceId() !== workspaceId) return;
+    const trimmedBaseBranch = baseBranch.trim();
     add.mutate({
-      seq: browser.seq, machineId: machine.machineId, path: directory.currentPath, mode: effectiveMode, label: label.trim() || undefined,
+      seq: browser.seq,
+      machineId: machine.machineId,
+      path: directory.currentPath,
+      mode: effectiveMode,
+      label: label.trim() || undefined,
+      ...(effectiveMode === "worktree" && autoPr ? { autoPr: true } : {}),
+      ...(effectiveMode === "worktree" && trimmedBaseBranch ? { baseBranch: trimmedBaseBranch } : {}),
     });
   }
 
@@ -196,6 +216,25 @@ export function LocalDirPickerDialog({ projectId, onClose }: { projectId: string
             <p className="text-caption text-warning-ink">{t("projectWorktreeRequiresGitHint")}</p>
           )}
         </fieldset>
+        {effectiveMode === "worktree" && (
+          <div className="grid gap-3 border-t border-divider pt-3">
+            <label className="flex cursor-pointer items-start gap-2.5 rounded-control border border-divider bg-canvas p-3">
+              <span className="mt-0.5 flex">
+                <Checkbox checked={autoPr} disabled={add.isPending}
+                  onChange={event => setAutoPr(event.target.checked)} />
+              </span>
+              <span className="grid gap-0.5">
+                <span className="text-caption font-medium text-ink">{t("projectBatonShip")}</span>
+                <span className="text-caption text-muted">{t("projectBatonShipHint")}</span>
+              </span>
+            </label>
+            <Field label={t("projectBaseBranch")}>
+              {control => <Input {...control} disabled={add.isPending}
+                placeholder={t("projectBaseBranchPlaceholder")}
+                value={baseBranch} onChange={event => setBaseBranch(event.target.value)} />}
+            </Field>
+          </div>
+        )}
       </div>}
       {add.isError && <Callout tone="warning" role="alert">{errorMessage(add.error)}</Callout>}
         </div>

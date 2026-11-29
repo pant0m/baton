@@ -295,6 +295,7 @@ func (h *Handler) Routes() http.Handler {
 			scoped.Patch("/api/projects/{id}/resources/{rid}", h.updateProjectResource)
 			scoped.Delete("/api/projects/{id}/resources/{rid}", h.removeProjectResource)
 			scoped.With(allowUnknownJSONFields).Patch("/api/issues/{issue}", h.updateIssue)
+			scoped.With(allowUnknownJSONFields).Post("/api/issues/{issue}/ci-status", h.reportIssueCIStatus)
 			scoped.Post("/api/issues/{issue}/dependencies", h.addIssueDependency)
 			scoped.Delete("/api/issues/{issue}/dependencies/{blocker_id}", h.removeIssueDependency)
 			scoped.Get("/api/reviews/mine", h.myIssueReviews)

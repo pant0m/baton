@@ -1027,3 +1027,106 @@ test("shows a held prerequisite beside the composer before any run exists", asyn
   expect(await screen.findByText(t("issueCurrentRun"))).toBeTruthy();
   expect(screen.getByText(t("runWaitPrerequisites"))).toBeTruthy();
 });
+
+test("renders Draft PR external links on timeline runs and human review rounds, plus squad handoff timeline descriptions", async () => {
+  const prUrl = "https://github.com/acme/baton/pull/99";
+  const checkerAgent = { ...activeAgent, id: "agent-checker", name: "Checker Bot" };
+  mount({
+    respond: ({ path }, search) => {
+      if (path === "/api/agents") return Response.json({ agents: [activeAgent, checkerAgent] });
+      if (path === endpoint + "/runs") {
+        return Response.json(search.get("status")
+          ? { runs: [], next_cursor: null }
+          : {
+            runs: [{
+              id: "run-ship",
+              workspace_id: workspace.id,
+              issue_id: parent.id,
+              agent_id: activeAgent.id,
+              runtime_id: null,
+              trigger_kind: "squad_review",
+              triggered_by_type: "agent",
+              triggered_by_id: activeAgent.id,
+              status: "completed",
+              attempt: 1,
+              retry_of_run_id: null,
+              failure_kind: "",
+              failure_message: "",
+              branch_name: "baton/ACM-1",
+              pr_url: prUrl,
+              claimed_at: null,
+              started_at: null,
+              finished_at: null,
+              last_heartbeat_at: null,
+              created_at: "2026-11-27T00:00:50Z",
+              updated_at: "2026-11-27T00:00:50Z",
+            }],
+            next_cursor: null,
+          });
+      }
+      if (path === endpoint + "/reviews") {
+        return Response.json({
+          reviews: [{
+            id: "rev-1",
+            issue_id: parent.id,
+            workflow_id: "custom",
+            round_no: 1,
+            status_key: "review",
+            state: "pending",
+            reviewer_id: aliceId,
+            submitted_by_type: "agent",
+            submitted_by_id: activeAgent.id,
+            return_to_type: "agent",
+            return_to_id: activeAgent.id,
+            step_criteria: "",
+            issue_criteria: "",
+            delivery: "Implemented guardrails and Draft PR support.",
+            source_comment_id: null,
+            comment_revision: null,
+            source_run_id: "run-ship",
+            next_status_key: "done",
+            back_status_key: "todo",
+            decision_by: null,
+            decision_reason: "",
+            submitted_at: "2026-11-27T00:01:00Z",
+            decided_at: null,
+            invalidated_at: null,
+          }],
+        });
+      }
+      if (path === endpoint + "/activities") {
+        return Response.json({
+          activities: [{
+            id: "00000000-0000-4000-8000-000000000099",
+            issue_id: parent.id,
+            actor: { type: "agent", id: activeAgent.id },
+            action: "squad_handoff",
+            details: {
+              from_agent_id: activeAgent.id,
+              to_type: "agent",
+              to_id: checkerAgent.id,
+              outcome: "maker_checker_review",
+            },
+            created_at: "2026-11-27T00:00:55Z",
+          }],
+        });
+      }
+    },
+  });
+
+  const reviewRegion = within(await screen.findByRole("region", { name: t("reviewTitle") }));
+  const reviewPrLink = await reviewRegion.findByRole("link", { name: new RegExp(t("runViewDraftPr"), "u") });
+  expect(reviewPrLink.getAttribute("href")).toBe(prUrl);
+  expect(reviewPrLink.getAttribute("target")).toBe("_blank");
+  expect(reviewPrLink.getAttribute("rel")).toBe("noopener noreferrer");
+
+  const timeline = within(screen.getByRole("region", { name: t("issueActivityHeading") }));
+  const timelinePrLink = timeline.getByRole("link", { name: new RegExp(t("runViewDraftPr"), "u") });
+  expect(timelinePrLink.getAttribute("href")).toBe(prUrl);
+  expect(timeline.getByText(t("runTriggerSquadReview"))).toBeTruthy();
+  expect(timeline.getByText(t("squadHandoffOutcomeMakerCheckerReview"))).toBeTruthy();
+  expect(timeline.getByText(t("squadHandoffTimelineMakerCheckerReview", {
+    from: activeAgent.name,
+    to: checkerAgent.name,
+  }))).toBeTruthy();
+});

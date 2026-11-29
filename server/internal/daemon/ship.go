@@ -1,0 +1,560 @@
+package daemon
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"path"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+
+	"baton/server/pkg/agent"
+	"baton/server/pkg/protocol"
+)
+
+const (
+	FailureCodeShipSecretDetected = "ship_secret_detected"
+
+	shipHTTPTimeout     = 30 * time.Second
+	maxShipPRBodyBytes  = 16 << 10
+	defaultGitHubAPIURL = "https://api.github.com"
+	defaultGitLabAPIURL = "https://gitlab.com/api/v4"
+)
+
+type secretPattern struct {
+	name string
+	re   *regexp.Regexp
+}
+
+var highConfidenceSecretPatterns = []secretPattern{
+	{name: "openai_or_anthropic_key", re: regexp.MustCompile(`\bsk-[A-Za-z0-9_-]{20,}\b`)},
+	{name: "github_token", re: regexp.MustCompile(`\b(?:ghp_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,})\b`)},
+	{name: "aws_access_key", re: regexp.MustCompile(`\bAKIA[0-9A-Z]{16}\b`)},
+	{name: "slack_token", re: regexp.MustCompile(`\bxox[baprs]-[A-Za-z0-9-]{20,}\b`)},
+	{name: "pem_private_key", re: regexp.MustCompile(`-----BEGIN (?:RSA |EC |OPENSSH |)PRIVATE KEY-----`)},
+	{name: "baton_token", re: regexp.MustCompile(`\bbat_[A-Za-z0-9_-]{20,}\b`)},
+}
+
+var rawCommitSHAPattern = regexp.MustCompile(`^[0-9a-fA-F]{40}$`)
+
+func isExcludedSecretScanPath(relPath string) bool {
+	clean := strings.TrimPrefix(filepath.ToSlash(relPath), "/")
+	if clean == "" {
+		return false
+	}
+	if strings.HasPrefix(clean, "vendor/") || strings.Contains(clean, "/vendor/") ||
+		strings.HasPrefix(clean, "node_modules/") || strings.Contains(clean, "/node_modules/") {
+		return true
+	}
+	switch path.Base(clean) {
+	case "pnpm-lock.yaml", "package-lock.json", "yarn.lock", "go.sum", "Cargo.lock", "composer.lock", "Gemfile.lock", "poetry.lock", "uv.lock":
+		return true
+	default:
+		return false
+	}
+}
+
+// ScanDiffForSecrets scans unified diff text for high-confidence leaked
+// credentials in added lines (+), never returning the raw secret values.
+func ScanDiffForSecrets(diff string) []string {
+	var findings []string
+	seen := make(map[string]bool)
+	currentFile := ""
+
+	for line := range strings.SplitSeq(diff, "\n") {
+		line = strings.TrimSuffix(line, "\r")
+		if after, ok := strings.CutPrefix(line, "+++ "); ok {
+			target := strings.TrimSpace(after)
+			if target == "/dev/null" {
+				currentFile = ""
+			} else {
+				currentFile = strings.TrimPrefix(target, "b/")
+			}
+			continue
+		}
+		if !strings.HasPrefix(line, "+") || strings.HasPrefix(line, "+++") {
+			continue
+		}
+		if isExcludedSecretScanPath(currentFile) {
+			continue
+		}
+		added := line[1:]
+		for _, p := range highConfidenceSecretPatterns {
+			if p.re.MatchString(added) {
+				label := p.name
+				if currentFile != "" {
+					label = fmt.Sprintf("%s (%s)", p.name, currentFile)
+				}
+				if !seen[label] {
+					seen[label] = true
+					findings = append(findings, label)
+				}
+			}
+		}
+	}
+	slices.Sort(findings)
+	return findings
+}
+
+func scanGitDiffForSecrets(ctx context.Context, runner gitRunner, repoDir, baseCommit, branch string) ([]string, error) {
+	diff, err := runner.Output(
+		ctx,
+		repoDir,
+		"diff",
+		"--no-color",
+		"--no-ext-diff",
+		baseCommit+"..refs/heads/"+branch,
+		"--",
+		".",
+		":(exclude)vendor/**",
+		":(exclude)**/pnpm-lock.yaml",
+		":(exclude)**/package-lock.json",
+		":(exclude)**/yarn.lock",
+		":(exclude)**/go.sum",
+		":(exclude)**/Cargo.lock",
+	)
+	if err != nil {
+		return nil, err
+	}
+	return ScanDiffForSecrets(diff), nil
+}
+
+type remoteRepoInfo struct {
+	Provider string // "github" or "gitlab"
+	APIBase  string
+	Owner    string
+	Repo     string
+	Token    string
+}
+
+func lookupShipEnv(bundle *protocol.RunExecutionBundle, keys ...string) string {
+	for _, key := range keys {
+		if bundle != nil && bundle.Agent.EnvVars != nil {
+			if v := strings.TrimSpace(bundle.Agent.EnvVars[key]); v != "" {
+				return v
+			}
+		}
+	}
+	for _, key := range keys {
+		if v := strings.TrimSpace(os.Getenv(key)); v != "" {
+			return v
+		}
+	}
+	return ""
+}
+
+func parseRemoteRepoInfo(remoteURL string, bundle *protocol.RunExecutionBundle) remoteRepoInfo {
+	ghAPI := strings.TrimRight(lookupShipEnv(bundle, "GITHUB_API_URL"), "/")
+	glAPI := strings.TrimRight(lookupShipEnv(bundle, "GITLAB_API_URL"), "/")
+
+	host, slug := splitGitRemoteHostAndSlug(remoteURL)
+	hostLower := strings.ToLower(host)
+
+	var provider, apiBase string
+	switch {
+	case glAPI != "" || strings.Contains(hostLower, "gitlab"):
+		provider = "gitlab"
+		apiBase = glAPI
+		if apiBase == "" {
+			apiBase = defaultGitLabAPIURL
+		}
+	case ghAPI != "" || hostLower == "github.com" || strings.Contains(hostLower, "github"):
+		provider = "github"
+		apiBase = ghAPI
+		if apiBase == "" {
+			apiBase = defaultGitHubAPIURL
+		}
+	}
+	if provider == "" || slug == "" {
+		return remoteRepoInfo{}
+	}
+
+	var owner, repo string
+	if provider == "gitlab" {
+		idx := strings.LastIndex(slug, "/")
+		if idx <= 0 || idx == len(slug)-1 {
+			return remoteRepoInfo{}
+		}
+		owner, repo = slug[:idx], slug[idx+1:]
+	} else {
+		parts := strings.Split(strings.Trim(slug, "/"), "/")
+		if len(parts) < 2 {
+			return remoteRepoInfo{}
+		}
+		owner, repo = parts[len(parts)-2], parts[len(parts)-1]
+	}
+	if owner == "" || repo == "" {
+		return remoteRepoInfo{}
+	}
+
+	var token string
+	if provider == "gitlab" {
+		token = lookupShipEnv(bundle, "GITLAB_TOKEN")
+	} else {
+		token = lookupShipEnv(bundle, "GITHUB_TOKEN", "GH_TOKEN")
+	}
+	return remoteRepoInfo{
+		Provider: provider,
+		APIBase:  apiBase,
+		Owner:    owner,
+		Repo:     repo,
+		Token:    token,
+	}
+}
+
+func splitGitRemoteHostAndSlug(raw string) (host, slug string) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return "", ""
+	}
+	trimGit := func(p string) string {
+		p = strings.Trim(filepath.ToSlash(p), "/")
+		return strings.TrimSuffix(p, ".git")
+	}
+	if strings.Contains(raw, "://") {
+		if u, err := url.Parse(raw); err == nil {
+			return u.Hostname(), trimGit(u.Path)
+		}
+	}
+	// SCP-like syntax: git@github.com:owner/repo.git
+	if !strings.HasPrefix(raw, "/") && strings.Contains(raw, ":") {
+		authority, rest, ok := strings.Cut(raw, ":")
+		if ok && !strings.Contains(authority, "/") {
+			_, h, hasAt := strings.Cut(authority, "@")
+			if !hasAt {
+				h = authority
+			}
+			return h, trimGit(rest)
+		}
+	}
+	// Local filesystem path (e.g. /tmp/.../owner/repo.git in tests with custom GITHUB_API_URL).
+	return "", trimGit(raw)
+}
+
+func defaultShipBranchName(bundle *protocol.RunExecutionBundle) string {
+	issueSeg := "task"
+	if bundle != nil {
+		if bundle.Issue.Identifier != "" {
+			issueSeg = sanitizeBranchSegment(bundle.Issue.Identifier, "task")
+		} else if bundle.Run.IssueID.String() != "00000000-0000-0000-0000-000000000000" {
+			issueSeg = shortUUIDSegment(bundle.Run.IssueID.String())
+		}
+	}
+	return "baton/" + issueSeg
+}
+
+type ShipOptions struct {
+	AllowFileGitURLs bool
+	HTTPClient       *http.Client
+	Log              func(error)
+	Redact           func(string) string
+}
+
+func shipCompletedRun(ctx context.Context, locks *DirLocks, work *workspace, bundle *protocol.RunExecutionBundle, out *runExecutionOutcome, opts ShipOptions) {
+	if work == nil || out == nil || out.Outcome != "completed" {
+		return
+	}
+	if bundle != nil && bundle.Run.Scope == "chat" {
+		return
+	}
+	res := work.resource
+	if res == nil || !res.AutoPR {
+		return
+	}
+
+	redact := opts.Redact
+	if redact == nil {
+		redact = func(s string) string { return s }
+	}
+	logWarn := func(err error) {
+		if err != nil && opts.Log != nil {
+			opts.Log(errors.New(redact(err.Error())))
+		}
+	}
+
+	runner := localGit(WorkspaceConfig{AllowFileGitURLs: opts.AllowFileGitURLs})
+	var repoDir, baseCommit, branch string
+	var lockKey string
+	if work.localWorktree != nil {
+		repoDir = work.localWorktree.gitRoot
+		baseCommit = work.localWorktree.baseCommit
+		branch = out.BranchName
+		lockKey = work.localWorktree.gitRootLockKey
+	} else {
+		repoDir = work.Name()
+		baseCommit = work.initialCommit
+		branch = out.BranchName
+		if branch == "" && repoDir != "" && baseCommit != "" {
+			tip, err := runner.Output(ctx, repoDir, "rev-parse", "--verify", "HEAD")
+			if err == nil && tip != "" && tip != baseCommit {
+				sym, _ := runner.Output(ctx, repoDir, "symbolic-ref", "--quiet", "--short", "HEAD")
+				if sym == "" && work.strategy == "repo_worktree" {
+					sym = defaultShipBranchName(bundle)
+					_, _ = runner.Combined(ctx, repoDir, "branch", "-f", sym, tip)
+				}
+				branch = sym
+				out.BranchName = branch
+			}
+		}
+	}
+	if repoDir == "" || baseCommit == "" || branch == "" {
+		return
+	}
+
+	shipCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), localWorktreeGitTimeout)
+	defer cancel()
+
+	if locks != nil && lockKey != "" {
+		unlock, err := locks.acquire(shipCtx, lockKey)
+		if err != nil {
+			logWarn(fmt.Errorf("baton ship lock repository for %s: %w", branch, err))
+			return
+		}
+		defer unlock()
+	}
+
+	// Step 1: Secret scan on added diff lines before any network push.
+	findings, diffErr := scanGitDiffForSecrets(shipCtx, runner, repoDir, baseCommit, branch)
+	if diffErr != nil {
+		logWarn(fmt.Errorf("baton ship diff scan on %s failed: %w", branch, diffErr))
+		return
+	}
+	if len(findings) > 0 {
+		msg := fmt.Sprintf("potential secret detected in diff (%s); push blocked", strings.Join(findings, ", "))
+		out.Outcome = "failed"
+		out.FailureKind = agent.FailurePermanent
+		out.FailureCode = FailureCodeShipSecretDetected
+		out.FailureMessage = redact(msg)
+		out.FinalText = ""
+		return
+	}
+
+	// Step 2: Push branch to origin and open/reuse Draft PR.
+	remoteURL, err := runner.Output(shipCtx, repoDir, "remote", "get-url", "origin")
+	if err != nil || remoteURL == "" {
+		remoteURL = res.URL
+	}
+	info := parseRemoteRepoInfo(remoteURL, bundle)
+
+	pushArgs := []string{"push", "--force-with-lease", "origin", "refs/heads/" + branch + ":refs/heads/" + branch}
+	if info.Token != "" && (strings.HasPrefix(remoteURL, "https://") || strings.HasPrefix(remoteURL, "http://")) && !urlCredentials.MatchString(remoteURL) {
+		user := "x-access-token"
+		if info.Provider == "gitlab" {
+			user = "oauth2"
+		}
+		basic := base64.StdEncoding.EncodeToString([]byte(user + ":" + info.Token))
+		pushArgs = append([]string{"-c", "http.extraHeader=Authorization: Basic " + basic}, pushArgs...)
+	}
+	if pushOut, pushErr := runner.Combined(shipCtx, repoDir, pushArgs...); pushErr != nil {
+		logWarn(fmt.Errorf("baton ship push %s failed: %s: %w", branch, redactGitDiagnostic(pushOut), pushErr))
+		return
+	}
+
+	if info.Provider == "" || info.Token == "" || info.Owner == "" || info.Repo == "" {
+		logWarn(fmt.Errorf("baton ship pushed %s but skipped PR creation: missing remote hosting provider or token", branch))
+		return
+	}
+
+	httpClient := opts.HTTPClient
+	if httpClient == nil {
+		httpClient = &http.Client{Timeout: shipHTTPTimeout}
+	}
+
+	prURL, prErr := createOrReuseDraftPR(shipCtx, httpClient, info, *res, bundle, branch, out.FinalText)
+	if prErr != nil {
+		logWarn(fmt.Errorf("baton ship draft PR creation for %s failed: %w", branch, prErr))
+		return
+	}
+	out.PRURL = prURL
+}
+
+func buildShipPRTitleAndBody(bundle *protocol.RunExecutionBundle, finalText string) (string, string) {
+	title := "Automated changes"
+	var body strings.Builder
+	if bundle != nil {
+		switch {
+		case bundle.Issue.Identifier != "" && bundle.Issue.Title != "":
+			title = fmt.Sprintf("[%s] %s", bundle.Issue.Identifier, bundle.Issue.Title)
+		case bundle.Issue.Title != "":
+			title = bundle.Issue.Title
+		case bundle.Issue.Identifier != "":
+			title = bundle.Issue.Identifier
+		}
+		if bundle.Issue.Identifier != "" {
+			fmt.Fprintf(&body, "Baton issue: **%s**\n\n", bundle.Issue.Identifier)
+		}
+	}
+	summary := strings.TrimSpace(truncateUTF8(finalText, maxShipPRBodyBytes))
+	if summary != "" {
+		body.WriteString(summary)
+	} else {
+		body.WriteString("Automated draft pull request opened by Baton Ship.")
+	}
+	return title, body.String()
+}
+
+func resolveShipBaseBranch(ctx context.Context, client *http.Client, info remoteRepoInfo, res protocol.ProjectResourceSnapshot) string {
+	if b := strings.TrimSpace(res.BaseBranch); b != "" {
+		return b
+	}
+	if ref := strings.TrimSpace(res.GitRef); ref != "" && ref != "HEAD" && !rawCommitSHAPattern.MatchString(ref) {
+		return strings.TrimPrefix(ref, "refs/heads/")
+	}
+	if info.Provider == "gitlab" {
+		endpoint := fmt.Sprintf("%s/projects/%s", info.APIBase, url.PathEscape(info.Owner+"/"+info.Repo))
+		var proj struct {
+			DefaultBranch string `json:"default_branch"`
+		}
+		if doShipJSON(ctx, client, http.MethodGet, endpoint, info, nil, &proj) == nil && proj.DefaultBranch != "" {
+			return proj.DefaultBranch
+		}
+	} else {
+		endpoint := fmt.Sprintf("%s/repos/%s/%s", info.APIBase, url.PathEscape(info.Owner), url.PathEscape(info.Repo))
+		var repo struct {
+			DefaultBranch string `json:"default_branch"`
+		}
+		if doShipJSON(ctx, client, http.MethodGet, endpoint, info, nil, &repo) == nil && repo.DefaultBranch != "" {
+			return repo.DefaultBranch
+		}
+	}
+	return "main"
+}
+
+func createOrReuseDraftPR(
+	ctx context.Context,
+	client *http.Client,
+	info remoteRepoInfo,
+	res protocol.ProjectResourceSnapshot,
+	bundle *protocol.RunExecutionBundle,
+	branch string,
+	finalText string,
+) (string, error) {
+	title, body := buildShipPRTitleAndBody(bundle, finalText)
+	if info.Provider == "gitlab" {
+		projectID := url.PathEscape(info.Owner + "/" + info.Repo)
+		listURL := fmt.Sprintf("%s/projects/%s/merge_requests?source_branch=%s&state=opened",
+			info.APIBase, projectID, url.QueryEscape(branch))
+		var existing []struct {
+			WebURL string `json:"web_url"`
+		}
+		if err := doShipJSON(ctx, client, http.MethodGet, listURL, info, nil, &existing); err == nil {
+			for _, mr := range existing {
+				if mr.WebURL != "" {
+					return mr.WebURL, nil
+				}
+			}
+		}
+		base := resolveShipBaseBranch(ctx, client, info, res)
+		draftTitle := title
+		if !strings.HasPrefix(strings.ToLower(draftTitle), "draft:") {
+			draftTitle = "Draft: " + draftTitle
+		}
+		createURL := fmt.Sprintf("%s/projects/%s/merge_requests", info.APIBase, projectID)
+		var created struct {
+			WebURL string `json:"web_url"`
+		}
+		err := doShipJSON(ctx, client, http.MethodPost, createURL, info, map[string]any{
+			"source_branch": branch,
+			"target_branch": base,
+			"title":         draftTitle,
+			"description":   body,
+		}, &created)
+		if err != nil {
+			return "", err
+		}
+		if created.WebURL == "" {
+			return "", errors.New("gitlab merge request response did not include web_url")
+		}
+		return created.WebURL, nil
+	}
+
+	// GitHub REST API
+	ownerEsc, repoEsc := url.PathEscape(info.Owner), url.PathEscape(info.Repo)
+	listURL := fmt.Sprintf("%s/repos/%s/%s/pulls?head=%s&state=open",
+		info.APIBase, ownerEsc, repoEsc, url.QueryEscape(info.Owner+":"+branch))
+	var existing []struct {
+		HTMLURL string `json:"html_url"`
+	}
+	if err := doShipJSON(ctx, client, http.MethodGet, listURL, info, nil, &existing); err == nil {
+		for _, pr := range existing {
+			if pr.HTMLURL != "" {
+				return pr.HTMLURL, nil
+			}
+		}
+	}
+
+	base := resolveShipBaseBranch(ctx, client, info, res)
+	createURL := fmt.Sprintf("%s/repos/%s/%s/pulls", info.APIBase, ownerEsc, repoEsc)
+	var created struct {
+		HTMLURL string `json:"html_url"`
+	}
+	err := doShipJSON(ctx, client, http.MethodPost, createURL, info, map[string]any{
+		"title": title,
+		"head":  branch,
+		"base":  base,
+		"body":  body,
+		"draft": true,
+	}, &created)
+	if err != nil {
+		return "", err
+	}
+	if created.HTMLURL == "" {
+		return "", errors.New("github pull request response did not include html_url")
+	}
+	return created.HTMLURL, nil
+}
+
+func doShipJSON(ctx context.Context, client *http.Client, method, endpoint string, info remoteRepoInfo, reqBody any, dst any) error {
+	var bodyReader io.Reader
+	if reqBody != nil {
+		encoded, err := json.Marshal(reqBody)
+		if err != nil {
+			return err
+		}
+		bodyReader = bytes.NewReader(encoded)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, endpoint, bodyReader)
+	if err != nil {
+		return err
+	}
+	if reqBody != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	if info.Provider == "gitlab" {
+		req.Header.Set("PRIVATE-TOKEN", info.Token)
+	} else {
+		req.Header.Set("Authorization", "Bearer "+info.Token)
+		req.Header.Set("Accept", "application/vnd.github+json")
+		req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
+	}
+
+	resp, err := client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	respBytes, err := io.ReadAll(io.LimitReader(resp.Body, 256<<10))
+	if err != nil {
+		return err
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		snippet := truncateUTF8(strings.TrimSpace(string(respBytes)), 512)
+		return fmt.Errorf("HTTP %d: %s", resp.StatusCode, snippet)
+	}
+	if dst != nil && len(respBytes) > 0 {
+		if err := json.Unmarshal(respBytes, dst); err != nil {
+			return err
+		}
+	}
+	return nil
+}

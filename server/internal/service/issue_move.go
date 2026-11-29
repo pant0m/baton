@@ -40,7 +40,7 @@ func (s *IssueService) Move(ctx context.Context, wsID uuid.UUID, ref string, in 
 		return IssueMoveResult{}, ErrRunForbidden
 	}
 	var result IssueMoveResult
-	var queued db.Run
+	var queued []db.Run
 	var moved, statusChanged bool
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
@@ -189,7 +189,9 @@ func (s *IssueService) Move(ctx context.Context, wsID uuid.UUID, ref string, in 
 	})
 	if err == nil && moved {
 		s.publish(wsID, actor, EventIssueUpdated, result.Issue)
-		s.Runs.publishQueued(actor, queued)
+		for _, r := range queued {
+			s.Runs.publishQueued(actor, r)
+		}
 		if statusChanged {
 			s.publish(wsID, actor, EventActivityCreated, result.Issue.ID)
 			s.Runs.checkChangedIssueDependencies(ctx, wsID, actor, []uuid.UUID{result.Issue.ID})

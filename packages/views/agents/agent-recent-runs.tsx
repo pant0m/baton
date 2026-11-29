@@ -7,7 +7,7 @@ import { IssueTime } from "../issues/issue-display";
 import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
 import { NavigationLink } from "../platform/navigation";
-import { RunLogsLink, RunStatusBadge, runTriggerLabel } from "../runs/run-display";
+import { RunLogsLink, RunPrLink, RunStatusBadge, runTriggerLabel } from "../runs/run-display";
 import { LoadFeedback } from "../shared/load-feedback";
 
 export function AgentRecentRuns({ agentId }: { agentId: string }) {
@@ -34,6 +34,7 @@ export function AgentRecentRuns({ agentId }: { agentId: string }) {
             {run.issueId ? <AgentRunIssue issueId={run.issueId} /> : <span className="text-caption text-muted">{t("agentRunIssueUnavailable")}</span>}
             <span className="text-caption text-muted">{runTriggerLabel(run.triggerKind)}</span>
             <span className="text-caption text-muted"><IssueTime value={run.createdAt} /></span>
+            <RunPrLink url={run.prUrl} />
           </div>
           <RunLogsLink slug={slug} id={run.id} />
         </li>)}

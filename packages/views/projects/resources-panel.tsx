@@ -2,7 +2,7 @@ import {
   ApiError, projectResourcesQueryOptions, useAddProjectResourceMutation, useRemoveProjectResourceMutation,
   useUpdateProjectResourceMutation, type LocalDirectoryMode, type ProjectResource, type UpdateProjectResourceInput,
 } from "@baton/core";
-import { Badge, Button, Callout, ConfirmDialog, Dialog, EmptyState, Field, Input, Select } from "@baton/ui";
+import { Badge, Button, Callout, Checkbox, ConfirmDialog, Dialog, EmptyState, Field, Input, Select } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useId, useState, type FormEvent } from "react";
 import { errorMessage, validationField } from "../shared/error-message";
@@ -19,6 +19,7 @@ type LocalDirectory = Extract<ProjectResource, { kind: "local_directory" }>;
 type ResourceDialog =
   | { type: "add" | "add-directory" }
   | { type: "edit"; resource: Repository }
+  | { type: "edit-directory"; resource: LocalDirectory }
   | { type: "remove"; resource: Repository | LocalDirectory };
 
 const modes = {
@@ -78,7 +79,10 @@ export function ResourcesPanel({ projectId, deleting = false }: { projectId: str
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <dl className="grid min-w-0 gap-1">
                     <div>
-                      <dt><Badge tone="neutral">{t("projectRepository")}</Badge></dt>
+                      <dt className="flex flex-wrap items-center gap-1.5">
+                        <Badge tone="neutral">{t("projectRepository")}</Badge>
+                        {resource.ref.autoPr && <Badge tone="success">{t("projectBatonShipBadge")}</Badge>}
+                      </dt>
                       <dd className="font-medium wrap-anywhere">{resource.label || resource.ref.url}</dd>
                     </div>
                     {resource.label && <div>
@@ -87,6 +91,9 @@ export function ResourcesPanel({ projectId, deleting = false }: { projectId: str
                     </div>}
                     {resource.ref.gitRef && <div className="flex flex-wrap gap-x-2 text-caption">
                       <dt className="text-muted">{t("projectGitRef")}</dt><dd className="min-w-0 wrap-anywhere">{resource.ref.gitRef}</dd>
+                    </div>}
+                    {resource.ref.baseBranch && <div className="flex flex-wrap gap-x-2 text-caption">
+                      <dt className="text-muted">{t("projectBaseBranch")}</dt><dd className="min-w-0 wrap-anywhere">{resource.ref.baseBranch}</dd>
                     </div>}
                   </dl>
                   <div className="flex flex-wrap gap-1">
@@ -105,7 +112,12 @@ export function ResourcesPanel({ projectId, deleting = false }: { projectId: str
                 <div className="grid gap-2">
                   <div className="flex flex-wrap items-start justify-between gap-2">
                     <div className="grid min-w-0 gap-1">
-                      <p><Badge tone="info">{t("projectLocalDirectory")}</Badge></p>
+                      <p className="flex flex-wrap items-center gap-1.5">
+                        <Badge tone="info">{t("projectLocalDirectory")}</Badge>
+                        {resource.ref.mode === "worktree" && resource.ref.autoPr && (
+                          <Badge tone="success">{t("projectBatonShipBadge")}</Badge>
+                        )}
+                      </p>
                       {resource.label && <p className="font-medium wrap-anywhere">{resource.label}</p>}
                       <dl className="grid gap-1">
                         <div className="flex flex-wrap gap-x-2"><dt className="text-muted">{t("projectMachine")}</dt><dd className="min-w-0 wrap-anywhere">{machineNames.get(resource.ref.machineId) ?? resource.ref.machineId}</dd></div>
@@ -130,14 +142,27 @@ export function ResourcesPanel({ projectId, deleting = false }: { projectId: str
                             )}
                           </dd>
                         </div>
+                        {resource.ref.mode === "worktree" && resource.ref.baseBranch && (
+                          <div className="flex flex-wrap gap-x-2 text-caption">
+                            <dt className="text-muted">{t("projectBaseBranch")}</dt>
+                            <dd className="min-w-0 wrap-anywhere">{resource.ref.baseBranch}</dd>
+                          </div>
+                        )}
                       </dl>
                     </div>
                     {resource.ref.mode !== "unknown" && (
-                      <Button variant="ghost" size="sm" className="text-danger-ink! hover:bg-danger-surface!"
-                        aria-label={t("projectRemoveResource", { name: resource.label || resource.ref.path })}
-                        onClick={() => setDialog({ type: "remove", resource })}>
-                        {t("projectRemoveShort")}
-                      </Button>
+                      <div className="flex flex-wrap gap-1">
+                        <Button variant="secondary" size="sm"
+                          aria-label={t("projectEditResource", { name: resource.label || resource.ref.path })}
+                          onClick={() => setDialog({ type: "edit-directory", resource })}>
+                          {t("projectEditShort")}
+                        </Button>
+                        <Button variant="ghost" size="sm" className="text-danger-ink! hover:bg-danger-surface!"
+                          aria-label={t("projectRemoveResource", { name: resource.label || resource.ref.path })}
+                          onClick={() => setDialog({ type: "remove", resource })}>
+                          {t("projectRemoveShort")}
+                        </Button>
+                      </div>
                     )}
                   </div>
                   {modeError?.id === resource.id && <Callout tone="warning" role="alert">{modeError.message}</Callout>}
@@ -151,8 +176,38 @@ export function ResourcesPanel({ projectId, deleting = false }: { projectId: str
         <p className="text-caption text-muted">{t("projectLocalDirectoryHint")}</p>}
       {dialog?.type === "remove" ? <RemoveRepository projectId={projectId} resource={dialog.resource} onClose={close} /> :
         dialog?.type === "add-directory" ? <LocalDirPickerDialog key={`${workspaceId}:${projectId}`} projectId={projectId} onClose={close} /> :
+        dialog?.type === "edit-directory" ? <LocalDirectoryEditForm projectId={projectId} resource={dialog.resource}
+          supportsWorktree={Boolean(latestMachineRuntimes.get(dialog.resource.ref.machineId)?.capabilities.localWorktree)}
+          onClose={close} /> :
         dialog && <RepositoryForm projectId={projectId} resource={dialog.type === "edit" ? dialog.resource : undefined} onClose={close} />}
     </section>
+  );
+}
+
+function BatonShipFields({ autoPr, baseBranch, disabled, baseBranchError, onChange }: {
+  autoPr: boolean;
+  baseBranch: string;
+  disabled: boolean;
+  baseBranchError?: string;
+  onChange: (patch: { autoPr?: boolean; baseBranch?: string }) => void;
+}) {
+  return (
+    <div className="grid gap-3 border-t border-divider pt-3">
+      <label className="flex cursor-pointer items-start gap-2.5 rounded-control border border-divider bg-canvas p-3">
+        <span className="mt-0.5 flex">
+          <Checkbox checked={autoPr} disabled={disabled}
+            onChange={event => onChange({ autoPr: event.target.checked })} />
+        </span>
+        <span className="grid gap-0.5">
+          <span className="font-medium text-ink">{t("projectBatonShip")}</span>
+          <span className="text-caption text-muted">{t("projectBatonShipHint")}</span>
+        </span>
+      </label>
+      <Field label={t("projectBaseBranch")} error={baseBranchError}>
+        {control => <Input {...control} disabled={disabled} placeholder={t("projectBaseBranchPlaceholder")}
+          value={baseBranch} onChange={event => onChange({ baseBranch: event.target.value })} />}
+      </Field>
+    </div>
   );
 }
 
@@ -165,6 +220,8 @@ function RepositoryForm({ projectId, resource, onClose }: { projectId: string; r
   const [url, setUrl] = useState(resource?.ref.url ?? "");
   const [gitRef, setGitRef] = useState(resource?.ref.gitRef ?? "");
   const [label, setLabel] = useState(resource?.label ?? "");
+  const [autoPr, setAutoPr] = useState(resource?.ref.autoPr ?? false);
+  const [baseBranch, setBaseBranch] = useState(resource?.ref.baseBranch ?? "");
   const [error, setError] = useState<SettingsError>();
 
   async function submit(event: FormEvent) {
@@ -175,15 +232,27 @@ function RepositoryForm({ projectId, resource, onClose }: { projectId: string; r
       setError({ field: "url", message: t("projectRepositoryUrlInvalid") });
       return;
     }
+    const trimmedBaseBranch = baseBranch.trim();
     try {
       if (resource) {
         const input: UpdateProjectResourceInput = {};
         if (label.trim() !== resource.label) input.label = label.trim();
-        if (gitRef !== (resource.ref.gitRef ?? "")) input.ref = { gitRef };
+        const refPatch: { gitRef?: string; autoPr?: boolean; baseBranch?: string } = {};
+        if (gitRef !== (resource.ref.gitRef ?? "")) refPatch.gitRef = gitRef;
+        if (autoPr !== resource.ref.autoPr) refPatch.autoPr = autoPr;
+        if (trimmedBaseBranch !== (resource.ref.baseBranch ?? "")) refPatch.baseBranch = trimmedBaseBranch;
+        if (Object.keys(refPatch).length > 0) input.ref = refPatch;
         if (Object.keys(input).length) await update.mutateAsync({ projectId, resourceId: resource.id, input });
       } else {
         await add.mutateAsync({ projectId, input: {
-          kind: "repository", label: label.trim() || undefined, ref: { url, gitRef: gitRef || undefined },
+          kind: "repository",
+          label: label.trim() || undefined,
+          ref: {
+            url,
+            gitRef: gitRef || undefined,
+            ...(autoPr && { autoPr: true }),
+            ...(trimmedBaseBranch && { baseBranch: trimmedBaseBranch }),
+          },
         } });
       }
       onClose();
@@ -195,7 +264,7 @@ function RepositoryForm({ projectId, resource, onClose }: { projectId: string; r
   }
 
   const fieldError = (key: string) => error?.field === key || error?.field === `ref.${key}` ? error.message : undefined;
-  const general = error && !fieldError("label") && !fieldError("git_ref") && (resource || !fieldError("url"));
+  const general = error && !fieldError("label") && !fieldError("git_ref") && !fieldError("base_branch") && (resource || !fieldError("url"));
   return (
     <Dialog title={t(resource ? "projectEditRepository" : "projectAddRepository")} busy={pending} onClose={onClose}>
       <form className="grid gap-4" noValidate onSubmit={event => { void submit(event); }}>
@@ -213,9 +282,112 @@ function RepositoryForm({ projectId, resource, onClose }: { projectId: string; r
           {control => <Input {...control} disabled={pending} value={label}
             onChange={event => { setLabel(event.target.value); setError(undefined); }} />}
         </Field>
+        <BatonShipFields
+          autoPr={autoPr}
+          baseBranch={baseBranch}
+          disabled={pending}
+          baseBranchError={fieldError("base_branch")}
+          onChange={patch => {
+            if (patch.autoPr !== undefined) setAutoPr(patch.autoPr);
+            if (patch.baseBranch !== undefined) setBaseBranch(patch.baseBranch);
+            setError(undefined);
+          }}
+        />
         {general && <Callout tone="warning" role="alert">{error.message}</Callout>}
         <div className="flex flex-wrap gap-2">
           <Button type="submit" loading={pending}>{t(resource ? "save" : "projectAdd")}</Button>
+          <Button variant="ghost" disabled={pending} onClick={onClose}>{t("cancel")}</Button>
+        </div>
+      </form>
+    </Dialog>
+  );
+}
+
+function LocalDirectoryEditForm({ projectId, resource, supportsWorktree, onClose }: {
+  projectId: string;
+  resource: LocalDirectory;
+  supportsWorktree: boolean;
+  onClose: () => void;
+}) {
+  const api = useApi();
+  const { id } = useWorkspace();
+  const update = useUpdateProjectResourceMutation(api, id);
+  const pending = update.isPending;
+  const initialMode = resource.ref.mode === "worktree" ? "worktree" : "in_place";
+  const [label, setLabel] = useState(resource.label);
+  const [mode, setMode] = useState<"in_place" | "worktree">(initialMode);
+  const [autoPr, setAutoPr] = useState(resource.ref.autoPr);
+  const [baseBranch, setBaseBranch] = useState(resource.ref.baseBranch ?? "");
+  const [error, setError] = useState<SettingsError>();
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    if (pending) return;
+    setError(undefined);
+    const trimmedBaseBranch = baseBranch.trim();
+    const input: UpdateProjectResourceInput = {};
+    if (label.trim() !== resource.label) input.label = label.trim();
+    const refPatch: { mode?: "in_place" | "worktree"; autoPr?: boolean; baseBranch?: string } = {};
+    if (mode !== initialMode) refPatch.mode = mode;
+    if (mode === "worktree") {
+      if (autoPr !== resource.ref.autoPr) refPatch.autoPr = autoPr;
+      if (trimmedBaseBranch !== (resource.ref.baseBranch ?? "")) refPatch.baseBranch = trimmedBaseBranch;
+    } else if (initialMode === "worktree") {
+      if (resource.ref.autoPr) refPatch.autoPr = false;
+      if (resource.ref.baseBranch) refPatch.baseBranch = "";
+    }
+    if (Object.keys(refPatch).length > 0) input.ref = refPatch;
+    try {
+      if (Object.keys(input).length > 0) await update.mutateAsync({ projectId, resourceId: resource.id, input });
+      onClose();
+    } catch (cause) {
+      setError({ field: validationField(cause), message: errorMessage(cause) });
+    }
+  }
+
+  const fieldError = (key: string) => error?.field === key || error?.field === `ref.${key}` ? error.message : undefined;
+  const general = error && !fieldError("label") && !fieldError("base_branch");
+  return (
+    <Dialog title={t("projectEditLocalDirectory")} busy={pending} onClose={onClose}>
+      <form className="grid gap-4" noValidate onSubmit={event => { void submit(event); }}>
+        <p className="font-mono text-caption text-muted wrap-anywhere">{resource.ref.path}</p>
+        <Field label={t("projectResourceLabel")} error={fieldError("label")}>
+          {control => <Input {...control} disabled={pending} value={label}
+            onChange={event => { setLabel(event.target.value); setError(undefined); }} />}
+        </Field>
+        <Field label={t("projectDirectoryMode")}>
+          {control => (
+            <Select {...control} disabled={pending} value={mode}
+              onChange={event => {
+                const next = event.target.value;
+                if (next === "in_place" || next === "worktree") {
+                  setMode(next);
+                  setError(undefined);
+                }
+              }}>
+              <option value="in_place">{t("projectInPlace")}</option>
+              <option value="worktree" disabled={!supportsWorktree && initialMode !== "worktree"}>
+                {t("projectWorktree")}
+              </option>
+            </Select>
+          )}
+        </Field>
+        {mode === "worktree" && (
+          <BatonShipFields
+            autoPr={autoPr}
+            baseBranch={baseBranch}
+            disabled={pending}
+            baseBranchError={fieldError("base_branch")}
+            onChange={patch => {
+              if (patch.autoPr !== undefined) setAutoPr(patch.autoPr);
+              if (patch.baseBranch !== undefined) setBaseBranch(patch.baseBranch);
+              setError(undefined);
+            }}
+          />
+        )}
+        {general && <Callout tone="warning" role="alert">{error.message}</Callout>}
+        <div className="flex flex-wrap gap-2">
+          <Button type="submit" loading={pending}>{t("save")}</Button>
           <Button variant="ghost" disabled={pending} onClick={onClose}>{t("cancel")}</Button>
         </div>
       </form>

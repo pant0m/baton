@@ -349,6 +349,9 @@ func (r commentRoutingContext) resolve(ctx context.Context, q *db.Queries, actio
 				r.agents[r.actor.ID].ID != uuid.Nil && squadHasAgent(acting, r.members, r.actor.ID) && squadHasAgent(acting, r.members, m.ID):
 				if acting.LeaderAgentID == r.actor.ID {
 					t = r.squadTarget(acting, m.ID, r.source.IsGuest, "squad_dispatch")
+					if acting.Mode == "maker_checker" && m.ID != acting.LeaderAgentID {
+						t.outcomes = append(t.outcomes, commentHandoff{acting.ID, "maker_checker_return"})
+					}
 				} else if acting.Mode == "direct_handoff" {
 					t = r.squadTarget(acting, m.ID, r.source.IsGuest, "squad_handoff")
 					t.direct = true
@@ -377,6 +380,12 @@ func (r commentRoutingContext) resolve(ctx context.Context, q *db.Queries, actio
 				break
 			}
 			if r.source.SquadID != pgconv.UUID(acting.ID) || !squadHasAgent(acting, r.members, r.actor.ID) {
+				break
+			}
+			if acting.Mode == "parallel_review" && r.source.TriggerKind == "squad_parallel" {
+				break
+			}
+			if acting.Mode == "maker_checker" {
 				break
 			}
 			if acting.Mode == "direct_handoff" && r.humanSquadMention(acting.ID, human) {

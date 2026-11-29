@@ -23,7 +23,7 @@ const runView = {
   agentId: "agent", runtimeId: null,
   triggerKind: "assignment", triggeredBy: { type: "member", id: "owner" },
   status: "queued", attempt: 1, retryOfRunId: null, failureKind: "", failureMessage: "",
-  branchName: "", leftoverRef: "",
+  branchName: "", leftoverRef: "", prUrl: "",
   steerable: false, runMode: "json", contextReceipt: null,
   claimedAt: null, startedAt: null, finishedAt: null, lastHeartbeatAt: null, createdAt: now, updatedAt: now,
 };
@@ -602,4 +602,20 @@ test("pending runs parse wait reasons and blocker references with a fallback for
     .toMatchObject({ waitReason: "working_directory", waitIssueIdentifier: "BAT-12" });
   expect(RunSchema.parse({ ...run, wait_reason: "future" }).waitReason).toBe("unknown");
   expect(RunSchema.parse(run).waitReason).toBeUndefined();
+});
+
+test("RunSchema parses pr_url and advanced trigger_kind and squad modes", () => {
+  expect(RunSchema.parse({ ...run, pr_url: "https://github.com/acme/repo/pull/42" }).prUrl)
+    .toBe("https://github.com/acme/repo/pull/42");
+  expect(RunSchema.parse({ ...run, pr_url: null }).prUrl).toBe("");
+  for (const kind of ["squad_parallel", "squad_synthesis", "squad_review", "ci_fix", "custom_future"] as const) {
+    expect(RunSchema.parse({ ...run, trigger_kind: kind }).triggerKind).toBe(kind);
+  }
+  for (const mode of ["parallel_review", "maker_checker"] as const) {
+    const parsedReceipt = RunContextReceiptSchema.parse({
+      ...receipt,
+      squad: { ...receipt.squad, mode },
+    });
+    expect(parsedReceipt.squad?.mode).toBe(mode);
+  }
 });

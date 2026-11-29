@@ -783,7 +783,7 @@ func (d *daemon) flushUnackedSteers(ctx context.Context, ar *activeRun, runID uu
 }
 
 func (d *daemon) log(err error) {
-	if err != nil {
+	if err != nil && d.cfg.Log != nil {
 		d.logMu.Lock()
 		defer d.logMu.Unlock()
 		fmt.Fprintln(d.cfg.Log, d.client.redactor.RedactString(err.Error()))
@@ -1006,6 +1006,7 @@ func (d *daemon) execute(parent, ctx context.Context, bundle *protocol.RunExecut
 		FinalText:      result.FinalText,
 		BranchName:     result.BranchName,
 		LeftoverRef:    result.LeftoverRef,
+		PRURL:          result.PRURL,
 	}
 	in = fitFinishRunRequest(in, maxFinalTextBytes, maxFinishRequestBytes)
 	d.log(retryDelivery(finishCtx, func() error {
@@ -1047,6 +1048,11 @@ func buildRunRedactor(client *Client, bundle *protocol.RunExecutionBundle) *agen
 	if client != nil {
 		secrets = append(secrets, client.secrets...)
 	}
+	for _, envKey := range []string{"GITHUB_TOKEN", "GH_TOKEN", "GITLAB_TOKEN"} {
+		if v := strings.TrimSpace(os.Getenv(envKey)); v != "" {
+			secrets = append(secrets, v)
+		}
+	}
 	if bundle != nil {
 		if bundle.RunToken != "" {
 			secrets = append(secrets, bundle.RunToken)
@@ -1074,6 +1080,7 @@ type runExecutionOutcome struct {
 	FailureCode string
 	BranchName  string
 	LeftoverRef string
+	PRURL       string
 }
 
 func safeWorktreeFailureCode(kind string) string {
@@ -1251,6 +1258,7 @@ func (d *daemon) runSession(parent, ctx context.Context, ar *activeRun, bundle *
 
 	ss, _ := session.(agent.SteerableSession)
 	ar.attachSession(ss, delivery, stopOnFence, redact)
+	guardrails := NewRunGuardrails(bundle.Agent, session, ss)
 
 	upgradeCtx, stopUpgrade := context.WithCancel(ctx)
 	defer stopUpgrade()
@@ -1306,7 +1314,7 @@ func (d *daemon) runSession(parent, ctx context.Context, ar *activeRun, bundle *
 	updated := make(chan sessionUpdate, 1)
 	rawEvents := session.Events()
 	go func() {
-		err := d.sendEventsWithRedactor(delivery, runID, rawEvents, runRedactor)
+		err := d.sendEventsWithGuardrails(delivery, ctx, runID, rawEvents, runRedactor, guardrails)
 		if err != nil {
 			stopOnFence(err)
 			session.Cancel()
@@ -1318,17 +1326,17 @@ func (d *daemon) runSession(parent, ctx context.Context, ar *activeRun, bundle *
 	go func() {
 		var err error
 		for snapshot := range session.Usage() {
-			if err != nil {
-				continue
-			}
-			snapshot.Provider = runRedactor.RedactString(snapshot.Provider)
-			snapshot.Model = runRedactor.RedactString(snapshot.Model)
-			err = retryRunDelivery(delivery, func(ctx context.Context) error {
-				return d.client.PostUsage(ctx, runID, protocol.UsageReportRequest{
-					RuntimeID: d.runtime.ID, Generation: d.runtime.Generation, Usage: []protocol.UsageSnapshot{snapshot},
+			if err == nil {
+				snapshot.Provider = runRedactor.RedactString(snapshot.Provider)
+				snapshot.Model = runRedactor.RedactString(snapshot.Model)
+				err = retryRunDelivery(delivery, func(ctx context.Context) error {
+					return d.client.PostUsage(ctx, runID, protocol.UsageReportRequest{
+						RuntimeID: d.runtime.ID, Generation: d.runtime.Generation, Usage: []protocol.UsageSnapshot{snapshot},
+					})
 				})
-			})
-			stopOnFence(err)
+				stopOnFence(err)
+			}
+			guardrails.OnUsage(snapshot)
 		}
 		usage <- err
 	}()
@@ -1354,6 +1362,7 @@ func (d *daemon) runSession(parent, ctx context.Context, ar *activeRun, bundle *
 	close(settled)
 	stopUpgrade()
 	eventsErr, usageErr, update, steerableErr := <-events, <-usage, <-updated, <-steerableErrCh
+	guardrails.Wait()
 	steerFenceErr := ar.closeAndWait()
 	var deliveryErr error
 	finalizeWorktree := func(out *runExecutionOutcome) {
@@ -1406,9 +1415,19 @@ func (d *daemon) runSession(parent, ctx context.Context, ar *activeRun, bundle *
 		deliveryErr = errors.Join(deliveryErr, err)
 	}
 	outcome := runExecutionOutcome{Result: result}
+	tripCode, tripMsg := guardrails.Tripped()
 	switch {
 	case ctx.Err() != nil:
 		outcome = runExecutionOutcome{Result: agent.Result{Outcome: "cancelled"}}
+	case tripCode != "":
+		outcome = runExecutionOutcome{
+			Result: agent.Result{
+				Outcome:        "failed",
+				FailureKind:    agent.FailurePermanent,
+				FailureMessage: redact(tripMsg),
+			},
+			FailureCode: tripCode,
+		}
 	case deliveryErr != nil:
 		outcome = failed(fmt.Errorf("deliver run output: %w", deliveryErr), agent.FailureTransient, "")
 	case waitErr != nil:
@@ -1425,6 +1444,14 @@ func (d *daemon) runSession(parent, ctx context.Context, ar *activeRun, bundle *
 		outcome.FinalText = ""
 	}
 	finalizeWorktree(&outcome)
+	if outcome.Outcome == "completed" && ctx.Err() == nil {
+		cleanupSkills()
+		shipCompletedRun(ctx, d.dirLocks(), work, bundle, &outcome, ShipOptions{
+			AllowFileGitURLs: d.cfg.AllowFileGitURLs,
+			Log:              d.log,
+			Redact:           redact,
+		})
+	}
 	return outcome, release
 }
 
@@ -1472,6 +1499,10 @@ func (d *daemon) sendEvents(ctx context.Context, runID uuid.UUID, source <-chan 
 }
 
 func (d *daemon) sendEventsWithRedactor(ctx context.Context, runID uuid.UUID, source <-chan agent.Event, redactor *agent.Redactor) error {
+	return d.sendEventsWithGuardrails(ctx, ctx, runID, source, redactor, nil)
+}
+
+func (d *daemon) sendEventsWithGuardrails(ctx, runCtx context.Context, runID uuid.UUID, source <-chan agent.Event, redactor *agent.Redactor, guardrails *RunGuardrails) error {
 	const maxBatch = 950 << 10
 	if redactor == nil {
 		redactor = d.client.redactor
@@ -1533,6 +1564,11 @@ func (d *daemon) sendEventsWithRedactor(ctx context.Context, runID uuid.UUID, so
 			}
 			batch = append(batch, item)
 			bytes += len(raw) + 1
+			if guardrails != nil && guardrails.OnEvent(runCtx, event.Kind, event.Payload) {
+				if err := flush(); err != nil {
+					return err
+				}
+			}
 		}
 	}
 }

@@ -1,11 +1,26 @@
 import { z } from "zod";
 import { timestamp, withUnknown } from "../api/work-fields";
 
-const squadModes = ["leader_dispatch", "direct_handoff"] as const;
+export const squadModes = ["leader_dispatch", "direct_handoff", "parallel_review", "maker_checker"] as const;
 const squadMemberTypes = ["agent", "member"] as const;
+export const squadHandoffOutcomes = [
+  "direct",
+  "escalated_pair_limit",
+  "escalated_window_limit",
+  "escalated_no_next",
+  "escalated_failure",
+  "leader_return",
+  "leader_intervention",
+  "parallel_fanout",
+  "parallel_synthesis",
+  "maker_checker_review",
+  "maker_checker_return",
+  "maker_checker_pass",
+] as const;
 
 export const SquadModeSchema = withUnknown(squadModes);
 export const SquadMemberTypeSchema = withUnknown(squadMemberTypes);
+export const SquadHandoffOutcomeSchema = withUnknown(squadHandoffOutcomes);
 
 export const SquadMemberSchema = z.object({
   member_type: SquadMemberTypeSchema,
@@ -69,8 +84,41 @@ export const SquadArchiveResultSchema = z.object({
   transferredWorkflowSteps: transferred_workflow_steps,
 }));
 
+export const SquadHandoffSchema = z.object({
+  id: z.string(),
+  workspace_id: z.string().optional(),
+  issue_id: z.string(),
+  squad_id: z.string(),
+  from_agent_id: z.string(),
+  to_type: SquadMemberTypeSchema,
+  to_id: z.string(),
+  comment_id: z.string().nullish(),
+  run_id: z.string().nullish(),
+  outcome: SquadHandoffOutcomeSchema,
+  created_at: timestamp,
+}).transform(row => ({
+  id: row.id,
+  ...(row.workspace_id === undefined ? {} : { workspaceId: row.workspace_id }),
+  issueId: row.issue_id,
+  squadId: row.squad_id,
+  fromAgentId: row.from_agent_id,
+  toType: row.to_type,
+  toId: row.to_id,
+  commentId: row.comment_id ?? null,
+  runId: row.run_id ?? null,
+  outcome: row.outcome,
+  createdAt: row.created_at,
+}));
+
+export const SquadHandoffListSchema = z.object({
+  handoffs: z.array(SquadHandoffSchema).nullish().transform(items => items ?? []),
+});
+
 export type SquadMode = (typeof squadModes)[number];
 export type SquadMemberType = (typeof squadMemberTypes)[number];
+export type SquadHandoffOutcome = (typeof squadHandoffOutcomes)[number];
+export type SquadHandoff = z.infer<typeof SquadHandoffSchema>;
+export type SquadHandoffList = z.infer<typeof SquadHandoffListSchema>;
 export type SquadMember = z.infer<typeof SquadMemberSchema>;
 export type Squad = z.infer<typeof SquadSchema>;
 export type SquadList = z.infer<typeof SquadListSchema>;

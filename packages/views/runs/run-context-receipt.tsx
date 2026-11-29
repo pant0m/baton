@@ -25,7 +25,10 @@ const resourceModeLabels = {
   worktree: "runContextResourceWorktree", in_place: "runContextResourceInPlace",
 } as const satisfies Record<Exclude<RunContextResourceMode, "unknown">, CollabKey>;
 const squadModeLabels = {
-  leader_dispatch: "runContextSquadLeaderDispatch", direct_handoff: "runContextSquadDirectHandoff",
+  leader_dispatch: "runContextSquadLeaderDispatch",
+  direct_handoff: "runContextSquadDirectHandoff",
+  parallel_review: "runContextSquadParallelReview",
+  maker_checker: "runContextSquadMakerChecker",
 } as const satisfies Record<Exclude<RunContextSquadMode, "unknown">, CollabKey>;
 const squadRoleLabels = {
   leader: "runContextSquadLeader", member: "runContextSquadMember",

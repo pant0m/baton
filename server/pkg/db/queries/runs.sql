@@ -125,7 +125,8 @@ WHERE workspace_id = $1 AND id = $2;
 
 -- name: SetRunTerminal :one
 UPDATE runs SET status = $3, failure_kind = $4, failure_message = $5,
-    session_id = $6, branch_name = $7, leftover_ref = $8, finished_at = $9, updated_at = $9, directory_wait_blocker_id = NULL
+    session_id = $6, branch_name = $7, leftover_ref = $8, pr_url = $9,
+    finished_at = $10, updated_at = $10, directory_wait_blocker_id = NULL
 WHERE workspace_id = $1 AND id = $2
 RETURNING *;
 
@@ -133,6 +134,7 @@ RETURNING *;
 UPDATE runs
 SET branch_name = CASE WHEN branch_name = '' THEN @branch_name ELSE branch_name END,
     leftover_ref = CASE WHEN leftover_ref = '' THEN @leftover_ref ELSE leftover_ref END,
+    pr_url = CASE WHEN pr_url = '' THEN @pr_url ELSE pr_url END,
     updated_at = @updated_at
 WHERE workspace_id = @workspace_id AND id = @id AND status = 'cancelled'
 RETURNING *;
@@ -299,3 +301,40 @@ ORDER BY id;
 UPDATE runs SET trigger_kind = 'restart', updated_at = @updated_at
 WHERE workspace_id = @workspace_id AND id = @id AND issue_id IS NOT NULL AND status = 'queued'
 RETURNING *;
+
+-- name: SetLatestIssueRunPRURL :one
+WITH latest AS MATERIALIZED (
+    SELECT r.id FROM runs r
+    WHERE r.workspace_id = @workspace_id AND r.issue_id = @issue_id
+    ORDER BY r.created_at DESC, r.id DESC
+    LIMIT 1
+    FOR UPDATE
+)
+UPDATE runs r
+SET pr_url = @pr_url, updated_at = @updated_at
+WHERE r.workspace_id = @workspace_id AND r.id IN (SELECT id FROM latest)
+RETURNING *;
+
+-- name: CountIssueCIFixRuns :one
+SELECT count(*) FROM runs
+WHERE workspace_id = @workspace_id AND issue_id = @issue_id AND trigger_kind = 'ci_fix';
+
+-- name: CountUnfinishedSquadParallelRuns :one
+SELECT count(*) FROM runs r
+WHERE r.workspace_id = @workspace_id AND r.issue_id = @issue_id AND r.squad_id = @squad_id
+    AND r.status IN ('queued', 'claimed', 'running')
+    AND (
+        r.trigger_kind = 'squad_parallel'
+        OR (r.trigger_kind = 'retry' AND EXISTS (
+            SELECT 1 FROM runs orig
+            WHERE orig.workspace_id = r.workspace_id AND orig.id = r.retry_of_run_id
+                AND orig.trigger_kind = 'squad_parallel'
+        ))
+    );
+
+-- name: HasActiveOrQueuedSquadSynthesisRun :one
+SELECT EXISTS (
+    SELECT 1 FROM runs
+    WHERE workspace_id = @workspace_id AND issue_id = @issue_id AND squad_id = @squad_id
+        AND trigger_kind = 'squad_synthesis' AND status IN ('queued', 'claimed', 'running')
+);

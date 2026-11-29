@@ -16,24 +16,28 @@ import (
 const createAgent = `-- name: CreateAgent :one
 INSERT INTO agents (
     workspace_id, runtime_id, name, description, instructions, model, thinking_level,
-    env_vars, custom_args, max_concurrency, created_by, created_at, updated_at
-) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $12)
-RETURNING id, workspace_id, runtime_id, name, description, instructions, model, thinking_level, env_vars, custom_args, max_concurrency, archived_at, created_by, created_at, updated_at
+    env_vars, custom_args, max_concurrency, max_run_tokens, max_run_cost_usd,
+    doom_loop_protection, created_by, created_at, updated_at
+) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $15)
+RETURNING id, workspace_id, runtime_id, name, description, instructions, model, thinking_level, env_vars, custom_args, max_concurrency, archived_at, created_by, created_at, updated_at, max_run_tokens, max_run_cost_usd, doom_loop_protection
 `
 
 type CreateAgentParams struct {
-	WorkspaceID    uuid.UUID   `json:"workspace_id"`
-	RuntimeID      pgtype.UUID `json:"runtime_id"`
-	Name           string      `json:"name"`
-	Description    string      `json:"description"`
-	Instructions   string      `json:"instructions"`
-	Model          string      `json:"model"`
-	ThinkingLevel  string      `json:"thinking_level"`
-	EnvVars        []byte      `json:"env_vars"`
-	CustomArgs     []byte      `json:"custom_args"`
-	MaxConcurrency int32       `json:"max_concurrency"`
-	CreatedBy      uuid.UUID   `json:"created_by"`
-	CreatedAt      time.Time   `json:"created_at"`
+	WorkspaceID        uuid.UUID     `json:"workspace_id"`
+	RuntimeID          pgtype.UUID   `json:"runtime_id"`
+	Name               string        `json:"name"`
+	Description        string        `json:"description"`
+	Instructions       string        `json:"instructions"`
+	Model              string        `json:"model"`
+	ThinkingLevel      string        `json:"thinking_level"`
+	EnvVars            []byte        `json:"env_vars"`
+	CustomArgs         []byte        `json:"custom_args"`
+	MaxConcurrency     int32         `json:"max_concurrency"`
+	MaxRunTokens       pgtype.Int8   `json:"max_run_tokens"`
+	MaxRunCostUsd      pgtype.Float8 `json:"max_run_cost_usd"`
+	DoomLoopProtection bool          `json:"doom_loop_protection"`
+	CreatedBy          uuid.UUID     `json:"created_by"`
+	CreatedAt          time.Time     `json:"created_at"`
 }
 
 func (q *Queries) CreateAgent(ctx context.Context, arg CreateAgentParams) (Agent, error) {
@@ -48,6 +52,9 @@ func (q *Queries) CreateAgent(ctx context.Context, arg CreateAgentParams) (Agent
 		arg.EnvVars,
 		arg.CustomArgs,
 		arg.MaxConcurrency,
+		arg.MaxRunTokens,
+		arg.MaxRunCostUsd,
+		arg.DoomLoopProtection,
 		arg.CreatedBy,
 		arg.CreatedAt,
 	)
@@ -68,12 +75,15 @@ func (q *Queries) CreateAgent(ctx context.Context, arg CreateAgentParams) (Agent
 		&i.CreatedBy,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.MaxRunTokens,
+		&i.MaxRunCostUsd,
+		&i.DoomLoopProtection,
 	)
 	return i, err
 }
 
 const getAgent = `-- name: GetAgent :one
-SELECT id, workspace_id, runtime_id, name, description, instructions, model, thinking_level, env_vars, custom_args, max_concurrency, archived_at, created_by, created_at, updated_at FROM agents WHERE workspace_id = $1 AND id = $2
+SELECT id, workspace_id, runtime_id, name, description, instructions, model, thinking_level, env_vars, custom_args, max_concurrency, archived_at, created_by, created_at, updated_at, max_run_tokens, max_run_cost_usd, doom_loop_protection FROM agents WHERE workspace_id = $1 AND id = $2
 `
 
 type GetAgentParams struct {
@@ -100,12 +110,15 @@ func (q *Queries) GetAgent(ctx context.Context, arg GetAgentParams) (Agent, erro
 		&i.CreatedBy,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.MaxRunTokens,
+		&i.MaxRunCostUsd,
+		&i.DoomLoopProtection,
 	)
 	return i, err
 }
 
 const listAgents = `-- name: ListAgents :many
-SELECT id, workspace_id, runtime_id, name, description, instructions, model, thinking_level, env_vars, custom_args, max_concurrency, archived_at, created_by, created_at, updated_at FROM agents
+SELECT id, workspace_id, runtime_id, name, description, instructions, model, thinking_level, env_vars, custom_args, max_concurrency, archived_at, created_by, created_at, updated_at, max_run_tokens, max_run_cost_usd, doom_loop_protection FROM agents
 WHERE workspace_id = $1 AND (archived_at IS NULL OR $2::boolean)
 ORDER BY lower(name), id
 `
@@ -140,6 +153,9 @@ func (q *Queries) ListAgents(ctx context.Context, arg ListAgentsParams) ([]Agent
 			&i.CreatedBy,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.MaxRunTokens,
+			&i.MaxRunCostUsd,
+			&i.DoomLoopProtection,
 		); err != nil {
 			return nil, err
 		}
@@ -184,7 +200,7 @@ func (q *Queries) LockActiveAgentsForUse(ctx context.Context, arg LockActiveAgen
 }
 
 const lockAgentForWrite = `-- name: LockAgentForWrite :one
-SELECT id, workspace_id, runtime_id, name, description, instructions, model, thinking_level, env_vars, custom_args, max_concurrency, archived_at, created_by, created_at, updated_at FROM agents WHERE workspace_id = $1 AND id = $2
+SELECT id, workspace_id, runtime_id, name, description, instructions, model, thinking_level, env_vars, custom_args, max_concurrency, archived_at, created_by, created_at, updated_at, max_run_tokens, max_run_cost_usd, doom_loop_protection FROM agents WHERE workspace_id = $1 AND id = $2
 FOR UPDATE
 `
 
@@ -212,6 +228,9 @@ func (q *Queries) LockAgentForWrite(ctx context.Context, arg LockAgentForWritePa
 		&i.CreatedBy,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.MaxRunTokens,
+		&i.MaxRunCostUsd,
+		&i.DoomLoopProtection,
 	)
 	return i, err
 }
@@ -219,7 +238,7 @@ func (q *Queries) LockAgentForWrite(ctx context.Context, arg LockAgentForWritePa
 const setAgentArchivedAt = `-- name: SetAgentArchivedAt :one
 UPDATE agents SET archived_at = $3, updated_at = $4
 WHERE workspace_id = $1 AND id = $2
-RETURNING id, workspace_id, runtime_id, name, description, instructions, model, thinking_level, env_vars, custom_args, max_concurrency, archived_at, created_by, created_at, updated_at
+RETURNING id, workspace_id, runtime_id, name, description, instructions, model, thinking_level, env_vars, custom_args, max_concurrency, archived_at, created_by, created_at, updated_at, max_run_tokens, max_run_cost_usd, doom_loop_protection
 `
 
 type SetAgentArchivedAtParams struct {
@@ -253,6 +272,9 @@ func (q *Queries) SetAgentArchivedAt(ctx context.Context, arg SetAgentArchivedAt
 		&i.CreatedBy,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.MaxRunTokens,
+		&i.MaxRunCostUsd,
+		&i.DoomLoopProtection,
 	)
 	return i, err
 }
@@ -260,24 +282,28 @@ func (q *Queries) SetAgentArchivedAt(ctx context.Context, arg SetAgentArchivedAt
 const updateAgent = `-- name: UpdateAgent :one
 UPDATE agents SET runtime_id = $3, name = $4, description = $5, instructions = $6,
     model = $7, thinking_level = $8, env_vars = $9, custom_args = $10,
-    max_concurrency = $11, updated_at = $12
+    max_concurrency = $11, max_run_tokens = $12, max_run_cost_usd = $13,
+    doom_loop_protection = $14, updated_at = $15
 WHERE workspace_id = $1 AND id = $2
-RETURNING id, workspace_id, runtime_id, name, description, instructions, model, thinking_level, env_vars, custom_args, max_concurrency, archived_at, created_by, created_at, updated_at
+RETURNING id, workspace_id, runtime_id, name, description, instructions, model, thinking_level, env_vars, custom_args, max_concurrency, archived_at, created_by, created_at, updated_at, max_run_tokens, max_run_cost_usd, doom_loop_protection
 `
 
 type UpdateAgentParams struct {
-	WorkspaceID    uuid.UUID   `json:"workspace_id"`
-	ID             uuid.UUID   `json:"id"`
-	RuntimeID      pgtype.UUID `json:"runtime_id"`
-	Name           string      `json:"name"`
-	Description    string      `json:"description"`
-	Instructions   string      `json:"instructions"`
-	Model          string      `json:"model"`
-	ThinkingLevel  string      `json:"thinking_level"`
-	EnvVars        []byte      `json:"env_vars"`
-	CustomArgs     []byte      `json:"custom_args"`
-	MaxConcurrency int32       `json:"max_concurrency"`
-	UpdatedAt      time.Time   `json:"updated_at"`
+	WorkspaceID        uuid.UUID     `json:"workspace_id"`
+	ID                 uuid.UUID     `json:"id"`
+	RuntimeID          pgtype.UUID   `json:"runtime_id"`
+	Name               string        `json:"name"`
+	Description        string        `json:"description"`
+	Instructions       string        `json:"instructions"`
+	Model              string        `json:"model"`
+	ThinkingLevel      string        `json:"thinking_level"`
+	EnvVars            []byte        `json:"env_vars"`
+	CustomArgs         []byte        `json:"custom_args"`
+	MaxConcurrency     int32         `json:"max_concurrency"`
+	MaxRunTokens       pgtype.Int8   `json:"max_run_tokens"`
+	MaxRunCostUsd      pgtype.Float8 `json:"max_run_cost_usd"`
+	DoomLoopProtection bool          `json:"doom_loop_protection"`
+	UpdatedAt          time.Time     `json:"updated_at"`
 }
 
 func (q *Queries) UpdateAgent(ctx context.Context, arg UpdateAgentParams) (Agent, error) {
@@ -293,6 +319,9 @@ func (q *Queries) UpdateAgent(ctx context.Context, arg UpdateAgentParams) (Agent
 		arg.EnvVars,
 		arg.CustomArgs,
 		arg.MaxConcurrency,
+		arg.MaxRunTokens,
+		arg.MaxRunCostUsd,
+		arg.DoomLoopProtection,
 		arg.UpdatedAt,
 	)
 	var i Agent
@@ -312,6 +341,9 @@ func (q *Queries) UpdateAgent(ctx context.Context, arg UpdateAgentParams) (Agent
 		&i.CreatedBy,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.MaxRunTokens,
+		&i.MaxRunCostUsd,
+		&i.DoomLoopProtection,
 	)
 	return i, err
 }

@@ -690,3 +690,35 @@ func TestRunTokenAuthIsIsolatedAndUsesAllowedRoutes(t *testing.T) {
 		t.Fatalf("made %d requests, want %d", got, len(requests))
 	}
 }
+
+func TestIssueCIReportCommand(t *testing.T) {
+	respJSON := `{"comment_id":"` + testReplyID + `","triggered_run_id":"` + testAgentID + `","ci_fix_attempt":1,"limit_reached":false}`
+	issueTestServer(t,
+		expectedRequest{
+			method:   "POST",
+			path:     "/api/issues/ALP-12/ci-status",
+			body:     `{"check_name":"unit-tests","pr_url":"https://github.com/acme/repo/pull/9","status":"failed","summary":"FAIL pkg/foo"}`,
+			response: respJSON,
+		},
+		expectedRequest{
+			method:   "POST",
+			path:     "/api/issues/ALP-12/ci-status",
+			body:     `{"status":"passed"}`,
+			response: `{"comment_id":"` + testReplyID + `","triggered_run_id":null,"ci_fix_attempt":0,"limit_reached":false}`,
+		},
+	)
+
+	stdout, stderr, err := runIssueCLI(t, "", "issue", "ci-report", "ALP-12",
+		"--status", "failed", "--check", "unit-tests", "--summary", "FAIL pkg/foo",
+		"--pr-url", "https://github.com/acme/repo/pull/9", "--output", "json")
+	if err != nil || stderr != "" || stdout != respJSON+"\n" {
+		t.Fatalf("ci-report json = %q, %q, %v", stdout, stderr, err)
+	}
+
+	stdout, stderr, err = runIssueCLI(t, "", "issue", "ci-report", "ALP-12", "--status", "passed")
+	if err != nil || stderr != "" || !strings.Contains(stdout, "COMMENT ID") || !strings.Contains(stdout, "none") {
+		t.Fatalf("ci-report table = %q, %q, %v", stdout, stderr, err)
+	}
+
+	expectCLIError(t, "--status must be passed or failed", "issue", "ci-report", "ALP-12", "--status", "running")
+}

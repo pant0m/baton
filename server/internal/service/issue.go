@@ -193,7 +193,7 @@ func (s *IssueService) Create(ctx context.Context, wsID uuid.UUID, actor Actor, 
 		return Issue{}, err
 	}
 	var issue Issue
-	var queued db.Run
+	var queued []db.Run
 	var receipt db.ChatMessage
 	var replayed bool
 	var blockerIDs []uuid.UUID
@@ -341,7 +341,9 @@ func (s *IssueService) Create(ctx context.Context, wsID uuid.UUID, actor Actor, 
 		s.publish(wsID, actor, EventIssueCreated, issue)
 		s.publishDependencyIssues(ctx, s.pool, s.queries, wsID, actor, blockerIDs)
 		s.publish(wsID, actor, EventActivityCreated, issue.ID)
-		s.Runs.publishQueued(actor, queued)
+		for _, r := range queued {
+			s.Runs.publishQueued(actor, r)
+		}
 		if in.ChatSource != nil {
 			s.publishScoped(wsID, actor, &actor.ID, EventChatMessageChanged, receipt)
 		}
@@ -376,7 +378,7 @@ func (s *IssueService) Update(ctx context.Context, wsID uuid.UUID, ref string, i
 		return toSquad != fromSquad || toSquad && in.Assignee.ID != row.AssigneeID.Bytes
 	}
 	var issue Issue
-	var queued db.Run
+	var queued []db.Run
 	var fieldsChanged, activities, attachmentsChanged, labelsChanged bool
 	update := func(tx pgx.Tx, lockWorkspace bool) error {
 		q := s.queries.WithTx(tx)
@@ -520,7 +522,9 @@ func (s *IssueService) Update(ctx context.Context, wsID uuid.UUID, ref string, i
 	}
 	if err == nil && fieldsChanged {
 		s.publish(wsID, actor, EventIssueUpdated, issue)
-		s.Runs.publishQueued(actor, queued)
+		for _, r := range queued {
+			s.Runs.publishQueued(actor, r)
+		}
 		if activities {
 			s.publish(wsID, actor, EventActivityCreated, issue.ID)
 		}

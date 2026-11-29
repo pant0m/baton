@@ -12,7 +12,7 @@ import { useApi } from "../platform/api-context";
 import { NavigationLink } from "../platform/navigation";
 import { RuntimeCLIBadge, RuntimeStatus, RuntimeTimestamp, useRuntimes } from "../shared/runtime-display";
 import { LoadFeedback } from "../shared/load-feedback";
-import { formatRunCost, RunDuration, runFailureKind, runFailureMessage, RunStatusBadge, RunStopButton, runTriggerLabel, RunWaitReasonText } from "./run-display";
+import { formatRunCost, isHttpUrl, RunDuration, runFailureKind, runFailureMessage, RunPrLink, RunStatusBadge, RunStopButton, runTriggerLabel, RunWaitReasonText } from "./run-display";
 import { RunContextReceipt } from "./run-context-receipt";
 import { RunEventStream } from "./run-event-stream";
 import { RunInputs } from "./run-inputs";
@@ -139,6 +139,15 @@ export function RunDetailPage({ slug, id }: { slug: string; id: string }) {
                   <code className="rounded-control border border-divider bg-canvas px-1.5 py-0.5 font-mono text-caption wrap-anywhere">{run.branchName}</code>
                   <CopyButton variant="secondary" size="sm" className="gap-1" value={run.branchName} resetMs={1500}
                     copyLabel={t("runCopyBranch")} copiedLabel={t("runCopied")} failedLabel={t("runCopyFailed")} />
+                  <RunPrLink url={run.prUrl} />
+                </dd>
+              </div>
+            )}
+            {!run.branchName && isHttpUrl(run.prUrl) && (
+              <div className="grid gap-1">
+                <dt className="text-muted">{t("runPullRequest")}</dt>
+                <dd className="flex flex-wrap items-center gap-2">
+                  <RunPrLink url={run.prUrl} />
                 </dd>
               </div>
             )}

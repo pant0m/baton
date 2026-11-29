@@ -67,7 +67,7 @@ func issuePath(ref string) string {
 func issueCommand(deps Deps) *cobra.Command {
 	cmd := &cobra.Command{Use: "issue", Short: "Manage issues"}
 	addOutputFlag(cmd)
-	cmd.AddCommand(issueListCommand(deps), issueCreateCommand(deps), issueStatusCommand(deps), issueAssignCommand(deps), commentCommand(deps), &cobra.Command{
+	cmd.AddCommand(issueListCommand(deps), issueCreateCommand(deps), issueStatusCommand(deps), issueAssignCommand(deps), issueCIReportCommand(deps), commentCommand(deps), &cobra.Command{
 		Use:   "get <id|identifier>",
 		Short: "Show an issue",
 		Args:  cobra.ExactArgs(1),
@@ -259,6 +259,62 @@ func issueAssignCommand(deps Deps) *cobra.Command {
 			return requestIssue(cmd, client, http.MethodPatch, issuePath(args[0]), map[string]*apiPerson{"assignee": person}, false)
 		},
 	}
+}
+
+type ciReportRow struct {
+	CommentID      string  `json:"comment_id"`
+	TriggeredRunID *string `json:"triggered_run_id"`
+	CIFixAttempt   int     `json:"ci_fix_attempt"`
+	LimitReached   bool    `json:"limit_reached"`
+}
+
+func (row ciReportRow) cells() []string {
+	run := "none"
+	if row.TriggeredRunID != nil && *row.TriggeredRunID != "" {
+		run = *row.TriggeredRunID
+	}
+	return []string{row.CommentID, run, strconv.Itoa(row.CIFixAttempt), strconv.FormatBool(row.LimitReached)}
+}
+
+func issueCIReportCommand(deps Deps) *cobra.Command {
+	var status, checkName, summary, prURL string
+	cmd := &cobra.Command{
+		Use:   "ci-report <id|identifier> --status <passed|failed>",
+		Short: "Report CI check status for an issue",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if status != "passed" && status != "failed" {
+				return usageError("--status must be passed or failed")
+			}
+			client, err := workspaceClient(cmd, deps)
+			if err != nil {
+				return err
+			}
+			if client.runAuthenticated() {
+				return authError("ci-report requires a personal login")
+			}
+			input := map[string]any{"status": status}
+			if cmd.Flags().Changed("check") {
+				input["check_name"] = checkName
+			}
+			if cmd.Flags().Changed("summary") {
+				input["summary"] = summary
+			}
+			if cmd.Flags().Changed("pr-url") {
+				input["pr_url"] = prURL
+			}
+			var raw json.RawMessage
+			if err := client.Do(cmd.Context(), http.MethodPost, issuePath(args[0])+"/ci-status", input, &raw); err != nil {
+				return err
+			}
+			return printResource(cmd, client, raw, tablePrinter[ciReportRow](cmd, []string{"COMMENT ID", "TRIGGERED RUN", "CI FIX ATTEMPT", "LIMIT REACHED"}))
+		},
+	}
+	cmd.Flags().StringVar(&status, "status", "", "CI check status: passed or failed")
+	cmd.Flags().StringVar(&checkName, "check", "", "CI check or job name")
+	cmd.Flags().StringVar(&summary, "summary", "", "CI failure or status summary")
+	cmd.Flags().StringVar(&prURL, "pr-url", "", "Pull request URL associated with this check")
+	return cmd
 }
 
 func requestIssue(cmd *cobra.Command, client *Client, method, path string, input any, showDescription bool) error {

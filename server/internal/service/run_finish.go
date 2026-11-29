@@ -28,6 +28,9 @@ const (
 	runWorktreeReplayFailed    = "run failed (could not replay uncommitted local changes)"
 	runWorktreeUnresolvedMerge = "run failed (unresolved merge conflicts remain; worktree preserved on disk)"
 	runWorktreeDeliveryRefused = "run failed (worktree could not be finalized; changes preserved on disk)"
+	runBudgetExceeded          = "run failed (single-run budget exceeded)"
+	runDoomLoopDetected        = "run failed (doom-loop detected: repeated tool calls)"
+	runShipSecretDetected      = "run failed (potential secret detected in diff; push blocked)"
 )
 
 func failureMessageForCode(code string) string {
@@ -44,6 +47,12 @@ func failureMessageForCode(code string) string {
 		return runWorktreeUnresolvedMerge
 	case "worktree_delivery_refused":
 		return runWorktreeDeliveryRefused
+	case "run_budget_exceeded":
+		return runBudgetExceeded
+	case "run_doom_loop":
+		return runDoomLoopDetected
+	case "ship_secret_detected":
+		return runShipSecretDetected
 	default:
 		return ""
 	}
@@ -56,7 +65,8 @@ func PublicRunFailureMessage(status, kind, stored string) string {
 	switch stored {
 	case runHeartbeatExpired, runGenerationReplaced, runWorktreeUnsupported,
 		runWorktreeNotGitRepo, runWorktreeNoCommits, runWorktreeUntrackedLimit,
-		runWorktreeReplayFailed, runWorktreeUnresolvedMerge, runWorktreeDeliveryRefused:
+		runWorktreeReplayFailed, runWorktreeUnresolvedMerge, runWorktreeDeliveryRefused,
+		runBudgetExceeded, runDoomLoopDetected, runShipSecretDetected:
 		return stored
 	}
 	switch kind {
@@ -99,6 +109,10 @@ func (s *RunService) FinishRun(ctx context.Context, wsID, ownerUserID, runID uui
 	req.LeftoverRef = strings.TrimSpace(req.LeftoverRef)
 	if !validRunGitRef(req.LeftoverRef, 512) {
 		return protocol.FinishRunResponse{}, ErrValidation{Field: "leftover_ref", Message: "leftover ref must be valid UTF-8 of at most 512 bytes without control characters"}
+	}
+	req.PRURL = strings.TrimSpace(req.PRURL)
+	if !validRunPRURL(req.PRURL) {
+		return protocol.FinishRunResponse{}, ErrValidation{Field: "pr_url", Message: "PR URL must be an HTTP or HTTPS URL of at most 1024 bytes without control characters"}
 	}
 	req.FailureMessage = failureMessageForCode(req.FailureCode)
 	return s.finishRun(ctx, wsID, ownerUserID, runID, req, 0)
@@ -193,15 +207,15 @@ func (s *RunService) finishRun(ctx context.Context, wsID, owner, runID uuid.UUID
 		}
 		out.Status = row.Status
 		if terminalRun(row.Status) {
-			if row.Status == "cancelled" && owner != uuid.Nil && (req.BranchName != "" || req.LeftoverRef != "") &&
-				(row.BranchName == "" || row.LeftoverRef == "") {
+			if row.Status == "cancelled" && owner != uuid.Nil && (req.BranchName != "" || req.LeftoverRef != "" || req.PRURL != "") &&
+				(row.BranchName == "" || row.LeftoverRef == "" || row.PrUrl == "") {
 				updated, err := q.SetCancelledRunDelivery(ctx, db.SetCancelledRunDeliveryParams{
-					WorkspaceID: wsID, ID: runID, BranchName: req.BranchName, LeftoverRef: req.LeftoverRef, UpdatedAt: s.now(),
+					WorkspaceID: wsID, ID: runID, BranchName: req.BranchName, LeftoverRef: req.LeftoverRef, PrUrl: req.PRURL, UpdatedAt: s.now(),
 				})
 				if err != nil {
 					return fmt.Errorf("record cancelled run delivery: %w", err)
 				}
-				if updated.BranchName != row.BranchName || updated.LeftoverRef != row.LeftoverRef {
+				if updated.BranchName != row.BranchName || updated.LeftoverRef != row.LeftoverRef || updated.PrUrl != row.PrUrl {
 					finished = updated
 				}
 			}
@@ -234,7 +248,7 @@ func (s *RunService) finishRun(ctx context.Context, wsID, owner, runID uuid.UUID
 		if req.SessionID != "" && req.Outcome != "cancelled" {
 			sessionID = req.SessionID
 		}
-		finished, err = terminateRunTx(ctx, q, row, req.Outcome, req.FailureKind, PublicRunFailureMessage(req.Outcome, req.FailureKind, req.FailureMessage), sessionID, req.BranchName, req.LeftoverRef, now)
+		finished, err = terminateRunTx(ctx, q, row, req.Outcome, req.FailureKind, PublicRunFailureMessage(req.Outcome, req.FailureKind, req.FailureMessage), sessionID, req.BranchName, req.LeftoverRef, req.PRURL, now)
 		if err != nil {
 			return err
 		}
@@ -293,7 +307,31 @@ func (s *RunService) finishRun(ctx context.Context, wsID, owner, runID uuid.UUID
 				return fmt.Errorf("save agent issue session: %w", err)
 			}
 		}
-		if req.Outcome != "failed" || issue.ID == uuid.Nil {
+		if issue.ID == uuid.Nil {
+			return nil
+		}
+
+		isParallelRun := row.TriggerKind == "squad_parallel"
+		if !isParallelRun && row.TriggerKind == "retry" && row.RetryOfRunID.Valid {
+			if orig, origErr := q.GetRunInternal(ctx, db.GetRunInternalParams{WorkspaceID: wsID, ID: row.RetryOfRunID.Bytes}); origErr == nil && orig.TriggerKind == "squad_parallel" {
+				isParallelRun = true
+			}
+		}
+
+		if req.Outcome == "completed" {
+			if isParallelRun && row.SquadID.Valid && squad.ID != uuid.Nil && squad.Mode == "parallel_review" {
+				var err error
+				escalated, err = maybeEnqueueSquadSynthesis(ctx, q, wsID, issue, row, squad, agents[squad.LeaderAgentID], now)
+				return err
+			}
+			if row.SquadID.Valid && squad.ID != uuid.Nil && squad.Mode == "maker_checker" && row.AgentID != squad.LeaderAgentID {
+				var err error
+				escalated, err = maybeEnqueueMakerCheckerReview(ctx, q, wsID, issue, row, squad, agents[squad.LeaderAgentID], now)
+				return err
+			}
+			return nil
+		}
+		if req.Outcome != "failed" {
 			return nil
 		}
 		if issue.ProjectID.Valid && issue.AssigneeType.String == ActorMember {
@@ -326,6 +364,11 @@ func (s *RunService) finishRun(ctx context.Context, wsID, owner, runID uuid.UUID
 			}
 			out.RetryRunID = &retry.ID
 			return nil
+		}
+		if isParallelRun && row.SquadID.Valid && squad.ID != uuid.Nil && squad.Mode == "parallel_review" {
+			var err error
+			escalated, err = maybeEnqueueSquadSynthesis(ctx, q, wsID, issue, row, squad, agents[squad.LeaderAgentID], now)
+			return err
 		}
 		leader := agents[squad.LeaderAgentID]
 		if leader.ID != uuid.Nil && leader.ID != row.AgentID {
@@ -476,6 +519,107 @@ func enqueueRunRetry(ctx context.Context, q *db.Queries, row db.Run, agent db.Ag
 		AgentID: row.AgentID, RuntimeID: agent.RuntimeID, TriggerKind: "retry", TriggeredByType: row.TriggeredByType, TriggeredByID: row.TriggeredByID,
 		Attempt: row.Attempt + 1, RetryOfRunID: pgconv.UUID(row.ID), CreatedAt: now, RunMode: "rpc",
 	})
+}
+
+func maybeEnqueueSquadSynthesis(ctx context.Context, q *db.Queries, wsID uuid.UUID, issue db.Issue, row db.Run, squad db.Squad, leader db.Agent, now time.Time) (db.Run, error) {
+	if leader.ID == uuid.Nil || issue.StatusKey == "backlog" {
+		return db.Run{}, nil
+	}
+	if !row.IsGuest && (issue.AssigneeType.String != ActorSquad || issue.AssigneeID != row.SquadID) {
+		return db.Run{}, nil
+	}
+	if row.WorkflowStep != "" && issue.StatusKey != row.WorkflowStep {
+		return db.Run{}, nil
+	}
+	category, err := q.GetIssueStatusCategory(ctx, db.GetIssueStatusCategoryParams{WorkspaceID: wsID, Key: issue.StatusKey})
+	if err != nil {
+		return db.Run{}, err
+	}
+	if category == "done" || category == "closed" {
+		return db.Run{}, nil
+	}
+	unfinished, err := q.CountUnfinishedSquadParallelRuns(ctx, db.CountUnfinishedSquadParallelRunsParams{
+		WorkspaceID: wsID, IssueID: row.IssueID, SquadID: row.SquadID,
+	})
+	if err != nil {
+		return db.Run{}, err
+	}
+	if unfinished != 0 {
+		return db.Run{}, nil
+	}
+	hasSynthesis, err := q.HasActiveOrQueuedSquadSynthesisRun(ctx, db.HasActiveOrQueuedSquadSynthesisRunParams{
+		WorkspaceID: wsID, IssueID: row.IssueID, SquadID: row.SquadID,
+	})
+	if err != nil {
+		return db.Run{}, err
+	}
+	if hasSynthesis {
+		return db.Run{}, nil
+	}
+	synth, err := enqueueRun(ctx, q, db.EnqueueRunParams{
+		WorkspaceID: wsID, IssueID: row.IssueID, SquadID: row.SquadID, IsGuest: row.IsGuest,
+		WorkflowStep: row.WorkflowStep, TriggerContext: row.TriggerContext,
+		AgentID: leader.ID, RuntimeID: leader.RuntimeID,
+		TriggerKind: "squad_synthesis", TriggeredByType: ActorAgent, TriggeredByID: row.AgentID,
+		Attempt: 1, CreatedAt: now, RunMode: "rpc",
+	})
+	if err != nil {
+		return db.Run{}, err
+	}
+	if _, err := q.InsertSquadHandoff(ctx, db.InsertSquadHandoffParams{
+		WorkspaceID: wsID, IssueID: issue.ID, SquadID: squad.ID, FromAgentID: row.AgentID,
+		ToType: ActorAgent, ToID: leader.ID, RunID: pgconv.UUID(synth.ID),
+		Outcome: "parallel_synthesis", CreatedAt: now,
+	}); err != nil {
+		return db.Run{}, err
+	}
+	return synth, nil
+}
+
+func maybeEnqueueMakerCheckerReview(ctx context.Context, q *db.Queries, wsID uuid.UUID, issue db.Issue, row db.Run, squad db.Squad, leader db.Agent, now time.Time) (db.Run, error) {
+	if leader.ID == uuid.Nil || issue.StatusKey == "backlog" {
+		return db.Run{}, nil
+	}
+	if issue.AssigneeType.String != ActorSquad || issue.AssigneeID != row.SquadID {
+		return db.Run{}, nil
+	}
+	if row.WorkflowStep != "" && issue.StatusKey != row.WorkflowStep {
+		return db.Run{}, nil
+	}
+	category, err := q.GetIssueStatusCategory(ctx, db.GetIssueStatusCategoryParams{WorkspaceID: wsID, Key: issue.StatusKey})
+	if err != nil {
+		return db.Run{}, err
+	}
+	if category == "done" || category == "closed" {
+		return db.Run{}, nil
+	}
+	unfinished, err := q.HasUnfinishedIssueRun(ctx, db.HasUnfinishedIssueRunParams{
+		WorkspaceID: wsID, IssueID: pgconv.UUID(issue.ID),
+	})
+	if err != nil {
+		return db.Run{}, err
+	}
+	if unfinished {
+		return db.Run{}, nil
+	}
+	review, err := enqueueRun(ctx, q, db.EnqueueRunParams{
+		WorkspaceID: wsID, IssueID: row.IssueID, SquadID: row.SquadID, IsGuest: row.IsGuest,
+		WorkflowStep: row.WorkflowStep, TriggerContext: row.TriggerContext,
+		AgentID: leader.ID, RuntimeID: leader.RuntimeID,
+		TriggerKind: "squad_review", TriggeredByType: ActorAgent, TriggeredByID: row.AgentID,
+		Attempt: 1, CreatedAt: now, RunMode: "rpc",
+	})
+	if err != nil {
+		return db.Run{}, err
+	}
+	if _, err := q.InsertSquadHandoff(ctx, db.InsertSquadHandoffParams{
+		WorkspaceID: wsID, IssueID: issue.ID, SquadID: squad.ID, FromAgentID: row.AgentID,
+		ToType: ActorAgent, ToID: leader.ID, RunID: pgconv.UUID(review.ID),
+		Outcome: "maker_checker_review", CreatedAt: now,
+	}); err != nil {
+		return db.Run{}, err
+	}
+	return review, nil
 }
 
 func finishChatTurn(ctx context.Context, q *db.Queries, chat db.Chat, row db.Run, req protocol.FinishRunRequest, sessionID string, willRetry bool, now time.Time) (db.ChatMessage, error) {

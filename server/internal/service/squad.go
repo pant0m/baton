@@ -519,10 +519,10 @@ func applySquadInput(row *db.Squad, in SquadInput) error {
 	}
 	if in.Mode != nil {
 		switch *in.Mode {
-		case "leader_dispatch", "direct_handoff":
+		case "leader_dispatch", "direct_handoff", "parallel_review", "maker_checker":
 			row.Mode = *in.Mode
 		default:
-			return ErrValidation{Field: "mode", Message: "mode must be leader_dispatch or direct_handoff"}
+			return ErrValidation{Field: "mode", Message: "mode must be leader_dispatch, direct_handoff, parallel_review or maker_checker"}
 		}
 	}
 	if in.LeaderAgentID != nil {

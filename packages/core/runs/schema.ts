@@ -14,10 +14,32 @@ export const RunModeSchema = withUnknown(["json", "rpc"]);
 export const RunContextWorkspaceStrategySchema = withUnknown(["scratch", "repo_worktree", "local_in_place", "local_worktree", "chat"]);
 export const RunContextResourceKindSchema = withUnknown(["repository", "local_directory"]);
 export const RunContextResourceModeSchema = withUnknown(["worktree", "in_place"]);
-export const RunContextSquadModeSchema = withUnknown(["leader_dispatch", "direct_handoff"]);
+export const RunContextSquadModeSchema = withUnknown(["leader_dispatch", "direct_handoff", "parallel_review", "maker_checker"]);
 export const RunContextSquadRoleSchema = withUnknown(["leader", "member"]);
 export const RunContextMCPScopeSchema = withUnknown(["workspace", "agent_private"]);
 export const RunContextMCPTransportSchema = withUnknown(["stdio", "http"]);
+
+export const knownRunTriggerKinds = [
+  "assign",
+  "dependency",
+  "workflow",
+  "mention",
+  "reply",
+  "squad_dispatch",
+  "squad_handoff",
+  "squad_escalation",
+  "squad_parallel",
+  "squad_synthesis",
+  "squad_review",
+  "ci_fix",
+  "chat",
+  "retry",
+  "restart",
+  "followup",
+] as const;
+export type KnownRunTriggerKind = (typeof knownRunTriggerKinds)[number];
+export type RunTriggerKind = KnownRunTriggerKind | (string & {});
+export const RunTriggerKindSchema = z.string().transform((kind): RunTriggerKind => kind);
 
 const keyList = z.array(z.string()).nullish().transform(keys => keys ?? []);
 const count = z.int().nonnegative().default(0);
@@ -175,7 +197,7 @@ export const RunSchema = z.object({
   squad_id: z.string().nullish(),
   agent_id: z.string(),
   runtime_id: z.string().nullable(),
-  trigger_kind: z.string(),
+  trigger_kind: RunTriggerKindSchema,
   triggered_by_type: z.string(),
   triggered_by_id: z.string(),
   status: RunStatusSchema,
@@ -185,6 +207,7 @@ export const RunSchema = z.object({
   failure_message: z.string(),
   branch_name: z.string().optional().default(""),
   leftover_ref: z.string().optional().default(""),
+  pr_url: z.string().nullish().transform(value => value ?? ""),
   steerable: z.boolean().default(false),
   run_mode: RunModeSchema.optional(),
   session_id: z.string().optional(),
@@ -216,6 +239,7 @@ export const RunSchema = z.object({
   failureMessage: row.failure_message,
   branchName: row.branch_name,
   leftoverRef: row.leftover_ref,
+  prUrl: row.pr_url,
   steerable: row.steerable,
   runMode: row.run_mode ?? "json",
   ...(row.session_id === undefined ? {} : { sessionId: row.session_id }),

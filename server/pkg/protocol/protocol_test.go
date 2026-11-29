@@ -133,7 +133,7 @@ func TestExecutionBundleRoundTrip(t *testing.T) {
 			"id":"00000000-0000-4000-8000-000000000007","name":"Baton","resources":[
 				{
 					"id":"00000000-0000-4000-8000-000000000008","kind":"repository","label":"Source","position":1,
-					"url":"https://example.test/baton.git","git_ref":"main"
+					"url":"https://example.test/baton.git","git_ref":"main","auto_pr":true,"base_branch":"main"
 				},
 				{
 					"id":"00000000-0000-4000-8000-000000000009","kind":"local_directory","label":"Local","position":2,
@@ -143,7 +143,8 @@ func TestExecutionBundleRoundTrip(t *testing.T) {
 		},
 		"agent":{
 			"id":"00000000-0000-4000-8000-000000000004","name":"Reviewer","instructions":"Read the diff",
-			"model":"test-model","thinking_level":"low","env_vars":{"LANG":"en_US.UTF-8"},"custom_args":["--verbose"]
+			"model":"test-model","thinking_level":"low","env_vars":{"LANG":"en_US.UTF-8"},"custom_args":["--verbose"],
+			"max_run_tokens":50000,"max_run_cost_usd":2.5,"doom_loop_protection":true
 		},
 		"skills":[{
 			"id":"00000000-0000-4000-8000-000000000010","name":"Review","description":"Review code",
@@ -234,7 +235,7 @@ func TestRuntimeGenerationAndRunAcknowledgements(t *testing.T) {
 	}`)
 	checkJSONRoundTrip[FinishRunRequest](t, `{
 		"runtime_id":"00000000-0000-4000-8000-000000000001","generation":2,
-		"outcome":"completed","session_id":"sess-1","final_text":"All done."
+		"outcome":"completed","session_id":"sess-1","final_text":"All done.","pr_url":"https://github.com/acme/baton/pull/42"
 	}`)
 	checkJSONRoundTrip[EventsBatchResponse](t, `{"inserted":2,"acked_seq":7}`)
 }
@@ -258,7 +259,8 @@ func TestCollaborationAndChatExecutionBundlesRoundTrip(t *testing.T) {
 			"project":null,
 			"agent":{
 				"id":"00000000-0000-4000-8000-000000000004","name":"Lead","instructions":"Coordinate",
-				"model":"p1/m1","thinking_level":"medium","env_vars":{},"custom_args":[]
+				"model":"p1/m1","thinking_level":"medium","env_vars":{},"custom_args":[],
+				"doom_loop_protection":true
 			},
 			"skills":[],
 			"workspace_mcp_servers":[],
@@ -296,7 +298,8 @@ func TestCollaborationAndChatExecutionBundlesRoundTrip(t *testing.T) {
 			"project":null,
 			"agent":{
 				"id":"00000000-0000-4000-8000-000000000004","name":"Assistant","instructions":"Be helpful",
-				"model":"p1/m1","thinking_level":"low","env_vars":{},"custom_args":[]
+				"model":"p1/m1","thinking_level":"low","env_vars":{},"custom_args":[],
+				"doom_loop_protection":false
 			},
 			"skills":[],
 			"workspace_mcp_servers":[],

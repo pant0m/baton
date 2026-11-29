@@ -445,3 +445,58 @@ func TestSquadRosterMentionTokensParseCleanly(t *testing.T) {
 		t.Fatalf("service.ParseMentions missed generated squad tokens: %+v\nparsed=%+v\nprompt=\n%s", want, mentions, prompt)
 	}
 }
+
+func TestPromptSquadModesAndCIFixInstructions(t *testing.T) {
+	leaderID, makerID := uuid.New(), uuid.New()
+	roster := []protocol.SquadMemberSnapshot{
+		{MemberType: "agent", MemberID: leaderID, Name: "Checker Lead", IsLeader: true},
+		{MemberType: "agent", MemberID: makerID, Name: "Maker Bot", Role: "Builder"},
+	}
+
+	// parallel_review reviewer vs synthesis leader
+	parReviewer := buildRunPrompt(&protocol.RunExecutionBundle{
+		Run:   protocol.RunDescriptor{Scope: "issue", TriggerKind: "squad_parallel"},
+		Issue: protocol.IssueSnapshot{Identifier: "ENG-10", Title: "Review API", Priority: "high", StatusKey: "in_progress"},
+		Squad: &protocol.SquadBriefingSnapshot{ID: uuid.New(), Name: "Reviewers", Mode: "parallel_review", Role: "member", LeaderAgentID: leaderID, Members: roster},
+	}, false)
+	if !strings.Contains(parReviewer, "Review Rule (parallel_review)") || !strings.Contains(parReviewer, "WITHOUT @-mentioning peers") {
+		t.Fatalf("unexpected parallel_review member prompt:\n%s", parReviewer)
+	}
+
+	parSynth := buildRunPrompt(&protocol.RunExecutionBundle{
+		Run:   protocol.RunDescriptor{Scope: "issue", TriggerKind: "squad_synthesis"},
+		Issue: protocol.IssueSnapshot{Identifier: "ENG-10", Title: "Review API", Priority: "high", StatusKey: "in_progress"},
+		Squad: &protocol.SquadBriefingSnapshot{ID: uuid.New(), Name: "Reviewers", Mode: "parallel_review", Role: "leader", LeaderAgentID: leaderID, Members: roster},
+	}, false)
+	if !strings.Contains(parSynth, "Rules (parallel_review synthesis)") {
+		t.Fatalf("unexpected parallel_review synthesis prompt:\n%s", parSynth)
+	}
+
+	// maker_checker Maker vs Checker
+	makerPrompt := buildRunPrompt(&protocol.RunExecutionBundle{
+		Run:   protocol.RunDescriptor{Scope: "issue", TriggerKind: "squad_dispatch"},
+		Issue: protocol.IssueSnapshot{Identifier: "ENG-11", Title: "Build cache", Priority: "medium", StatusKey: "in_progress"},
+		Squad: &protocol.SquadBriefingSnapshot{ID: uuid.New(), Name: "Builders", Mode: "maker_checker", Role: "member", LeaderAgentID: leaderID, Members: roster},
+	}, false)
+	if !strings.Contains(makerPrompt, "Maker Rule (maker_checker)") {
+		t.Fatalf("unexpected maker_checker member prompt:\n%s", makerPrompt)
+	}
+
+	checkerPrompt := buildRunPrompt(&protocol.RunExecutionBundle{
+		Run:   protocol.RunDescriptor{Scope: "issue", TriggerKind: "squad_review"},
+		Issue: protocol.IssueSnapshot{Identifier: "ENG-11", Title: "Build cache", Priority: "medium", StatusKey: "in_progress"},
+		Squad: &protocol.SquadBriefingSnapshot{ID: uuid.New(), Name: "Builders", Mode: "maker_checker", Role: "leader", LeaderAgentID: leaderID, Members: roster},
+	}, false)
+	if !strings.Contains(checkerPrompt, "Rules (maker_checker checker)") {
+		t.Fatalf("unexpected maker_checker checker prompt:\n%s", checkerPrompt)
+	}
+
+	// ci_fix prompt section
+	ciFixPrompt := buildRunPrompt(&protocol.RunExecutionBundle{
+		Run:   protocol.RunDescriptor{Scope: "issue", TriggerKind: "ci_fix"},
+		Issue: protocol.IssueSnapshot{Identifier: "ENG-12", Title: "Fix CI", Priority: "urgent", StatusKey: "in_progress"},
+	}, false)
+	if !strings.Contains(ciFixPrompt, "## CI Auto-Fix") {
+		t.Fatalf("missing CI Auto-Fix section:\n%s", ciFixPrompt)
+	}
+}

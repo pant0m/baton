@@ -60,6 +60,10 @@ export function runTriggerLabel(kind: string) {
     case "squad_dispatch": return t("runTriggerSquadDispatch");
     case "squad_handoff": return t("runTriggerSquadHandoff");
     case "squad_escalation": return t("runTriggerSquadEscalation");
+    case "squad_parallel": return t("runTriggerSquadParallel");
+    case "squad_synthesis": return t("runTriggerSquadSynthesis");
+    case "squad_review": return t("runTriggerSquadReview");
+    case "ci_fix": return t("runTriggerCiFix");
     case "chat": return t("runTriggerChat");
     case "retry": return t("runTriggerRetry");
     case "restart": return t("runTriggerRestart");
@@ -89,9 +93,37 @@ export function runFailureMessage(message: string) {
     case "run failed (could not replay uncommitted local changes)": return t("runFailedWorktreeReplayFailed");
     case "run failed (unresolved merge conflicts remain; worktree preserved on disk)": return t("runFailedWorktreeUnresolvedConflict");
     case "run failed (worktree could not be finalized; changes preserved on disk)": return t("runFailedWorktreeDeliveryRefused");
+    case "run failed (single-run budget exceeded)": return t("runFailedSingleRunBudget");
+    case "run failed (doom-loop detected: repeated tool calls)": return t("runFailedDoomLoop");
+    case "run failed (potential secret detected in diff; push blocked)": return t("runFailedSecretDetected");
     case "run failed": return t("runEventFailed");
     default: return message;
   }
+}
+
+export function isHttpUrl(url: string | null | undefined): url is string {
+  if (!url) return false;
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === "https:" || parsed.protocol === "http:";
+  } catch {
+    return false;
+  }
+}
+
+export function RunPrLink({ url }: { url: string | null | undefined }) {
+  if (!isHttpUrl(url)) return null;
+  return (
+    <a
+      href={url}
+      target="_blank"
+      rel="noopener noreferrer"
+      className="inline-flex items-center gap-1 rounded-full bg-info-surface px-2.5 py-0.5 text-dense font-medium text-info-ink transition-colors hover:underline"
+    >
+      <span>{t("runViewDraftPr")}</span>
+      <span aria-hidden="true">↗</span>
+    </a>
+  );
 }
 
 export function formatRunDuration(milliseconds: number) {

@@ -15,7 +15,10 @@ import (
 func (h *Handler) readAgentInput(w http.ResponseWriter, r *http.Request) (service.AgentInput, bool) {
 	var in *struct {
 		service.AgentInput
-		Runtime json.RawMessage `json:"runtime_id"`
+		Runtime            json.RawMessage `json:"runtime_id"`
+		MaxRunTokens       json.RawMessage `json:"max_run_tokens"`
+		MaxRunCostUSD      json.RawMessage `json:"max_run_cost_usd"`
+		DoomLoopProtection json.RawMessage `json:"doom_loop_protection"`
 	}
 	if !h.decodeJSONLimit(w, r, &in, 64<<10, func(err error) {
 		var typed *json.UnmarshalTypeError
@@ -37,6 +40,38 @@ func (h *Handler) readAgentInput(w http.ResponseWriter, r *http.Request) (servic
 			return service.AgentInput{}, false
 		}
 		in.AgentInput.RuntimeID = id
+	}
+	if in.MaxRunTokens != nil {
+		var tokens *int64
+		if err := json.Unmarshal(in.MaxRunTokens, &tokens); err != nil {
+			writeValidationError(w, "max_run_tokens", "invalid agent field")
+			return service.AgentInput{}, false
+		}
+		if tokens == nil {
+			in.AgentInput.ClearMaxRunTokens = true
+		} else {
+			in.AgentInput.MaxRunTokens = tokens
+		}
+	}
+	if in.MaxRunCostUSD != nil {
+		var cost *float64
+		if err := json.Unmarshal(in.MaxRunCostUSD, &cost); err != nil {
+			writeValidationError(w, "max_run_cost_usd", "invalid agent field")
+			return service.AgentInput{}, false
+		}
+		if cost == nil {
+			in.AgentInput.ClearMaxRunCostUSD = true
+		} else {
+			in.AgentInput.MaxRunCostUSD = cost
+		}
+	}
+	if in.DoomLoopProtection != nil {
+		var enabled *bool
+		if err := json.Unmarshal(in.DoomLoopProtection, &enabled); err != nil || enabled == nil {
+			writeValidationError(w, "doom_loop_protection", "invalid agent field")
+			return service.AgentInput{}, false
+		}
+		in.AgentInput.DoomLoopProtection = enabled
 	}
 	return in.AgentInput, true
 }

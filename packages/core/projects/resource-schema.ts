@@ -10,11 +10,30 @@ const resourceFields = z.object({
   created_at: timestamp,
   updated_at: timestamp,
 });
-const repositoryRef = z.object({ url: z.string(), git_ref: z.string().nullish() })
-  .transform(({ url, git_ref }) => ({ url, gitRef: git_ref ?? null }));
+const shipRefFields = {
+  auto_pr: z.boolean().nullish(),
+  base_branch: z.string().nullish(),
+};
+function mapShipRef({ auto_pr, base_branch }: { auto_pr?: boolean | null; base_branch?: string | null }) {
+  return {
+    autoPr: auto_pr ?? false,
+    ...(base_branch ? { baseBranch: base_branch } : {}),
+  };
+}
+
+const repositoryRef = z.object({ url: z.string(), git_ref: z.string().nullish(), ...shipRefFields })
+  .transform(({ url, git_ref, auto_pr, base_branch }) => ({
+    url,
+    gitRef: git_ref ?? null,
+    ...mapShipRef({ auto_pr, base_branch }),
+  }));
 const directoryMode = withUnknown(["in_place", "worktree"]);
-const directoryRef = z.object({ machine_id: z.string(), path: z.string(), mode: directoryMode })
-  .transform(({ machine_id, ...ref }) => ({ ...ref, machineId: machine_id }));
+const directoryRef = z.object({ machine_id: z.string(), path: z.string(), mode: directoryMode, ...shipRefFields })
+  .transform(({ machine_id, auto_pr, base_branch, ...ref }) => ({
+    ...ref,
+    machineId: machine_id,
+    ...mapShipRef({ auto_pr, base_branch }),
+  }));
 
 export const ProjectResourceSchema = z.union([
   resourceFields.extend({ kind: z.literal("repository"), ref: repositoryRef }),
@@ -39,20 +58,31 @@ export type ProjectResource = z.infer<typeof ProjectResourceSchema>;
 export type LocalDirectoryMode = z.infer<typeof directoryMode>;
 type WritableDirectoryMode = Exclude<LocalDirectoryMode, "unknown">;
 export type AddProjectResourceInput = { label?: string } & (
-  | { kind: "repository"; ref: { url: string; gitRef?: string } }
-  | { kind: "local_directory"; ref: { machineId: string; path: string; mode?: WritableDirectoryMode } }
+  | { kind: "repository"; ref: { url: string; gitRef?: string; autoPr?: boolean; baseBranch?: string } }
+  | { kind: "local_directory"; ref: { machineId: string; path: string; mode?: WritableDirectoryMode; autoPr?: boolean; baseBranch?: string } }
 );
 export type UpdateProjectResourceInput = {
   label?: string;
   position?: number;
-  ref?: { gitRef: string; mode?: never } | { mode: WritableDirectoryMode; gitRef?: never };
+  ref?:
+    | { gitRef?: string; mode?: never; autoPr?: boolean; baseBranch?: string }
+    | { mode?: WritableDirectoryMode; gitRef?: never; autoPr?: boolean; baseBranch?: string };
 };
 
 export function addProjectResourceBody(input: AddProjectResourceInput) {
   return {
     kind: input.kind, label: input.label,
-    ref: input.kind === "repository" ? { url: input.ref.url, git_ref: input.ref.gitRef } : {
-      machine_id: input.ref.machineId, path: input.ref.path, mode: input.ref.mode,
+    ref: input.kind === "repository" ? {
+      url: input.ref.url,
+      git_ref: input.ref.gitRef,
+      auto_pr: input.ref.autoPr,
+      base_branch: input.ref.baseBranch,
+    } : {
+      machine_id: input.ref.machineId,
+      path: input.ref.path,
+      mode: input.ref.mode,
+      auto_pr: input.ref.autoPr,
+      base_branch: input.ref.baseBranch,
     },
   };
 }

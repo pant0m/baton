@@ -237,7 +237,7 @@ func (s *RunService) failUnsupportedWorktreeClaim(ctx context.Context, actor Act
 			return nil
 		}
 		now := s.now()
-		saved, err = terminateRunTx(ctx, q, row, "failed", "permanent", runWorktreeUnsupported, row.SessionID, "", "", now)
+		saved, err = terminateRunTx(ctx, q, row, "failed", "permanent", runWorktreeUnsupported, row.SessionID, "", "", "", now)
 		if err != nil {
 			return err
 		}
@@ -433,6 +433,8 @@ func (s *RunService) loadExecutionBundle(ctx context.Context, claim db.Run, owne
 		out.Agent = protocol.AgentExecutionConfig{
 			ID: agent.ID, Name: agent.Name, Instructions: agent.Instructions, Model: agent.Model,
 			ThinkingLevel: agent.ThinkingLevel, EnvVars: map[string]string{}, CustomArgs: []string{},
+			MaxRunTokens: pgconv.PtrInt8(agent.MaxRunTokens), MaxRunCostUSD: pgconv.PtrFloat8(agent.MaxRunCostUsd),
+			DoomLoopProtection: agent.DoomLoopProtection,
 		}
 		if err := json.Unmarshal(agent.EnvVars, &out.Agent.EnvVars); err != nil {
 			return errors.New("decode execution agent environment")
@@ -483,7 +485,7 @@ func loadRunProject(ctx context.Context, q *db.Queries, wsID, projectID uuid.UUI
 		}
 		out.Resources = append(out.Resources, protocol.ProjectResourceSnapshot{
 			ID: row.ID, Kind: row.Kind, Label: row.Label, Position: row.Position, URL: ref.URL, GitRef: ref.GitRef,
-			MachineID: ref.MachineID, Path: ref.Path, Mode: ref.Mode,
+			MachineID: ref.MachineID, Path: ref.Path, Mode: ref.Mode, AutoPR: ref.AutoPR, BaseBranch: ref.BaseBranch,
 		})
 	}
 	return out, nil

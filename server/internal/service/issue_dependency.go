@@ -272,7 +272,7 @@ func (s *RunService) logDependencyReleaseError(ctx context.Context, ws uuid.UUID
 }
 
 func (s *RunService) releaseHeldIssue(ctx context.Context, ws, id uuid.UUID, actor Actor) error {
-	var queued db.Run
+	var queued []db.Run
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
 		if err := lockIssueWorkspace(ctx, q, ws); err != nil {
@@ -291,23 +291,38 @@ func (s *RunService) releaseHeldIssue(ctx context.Context, ws, id uuid.UUID, act
 		}
 		agentID := uuid.UUID(issue.AssigneeID.Bytes)
 		var squadID pgtype.UUID
+		var squad db.Squad
+		var squadMembers []db.SquadMember
+		agentIDs := []uuid.UUID{agentID}
 		if issue.AssigneeType.String == ActorSquad {
 			squads, err := q.LockActiveSquadsForUse(ctx, db.LockActiveSquadsForUseParams{WorkspaceID: ws, Ids: []uuid.UUID{agentID}})
 			if err != nil || len(squads) == 0 {
 				return err
 			}
-			squadID, agentID = issue.AssigneeID, squads[0].LeaderAgentID
+			squad = squads[0]
+			squadID, agentID = issue.AssigneeID, squad.LeaderAgentID
+			agentIDs = []uuid.UUID{squad.LeaderAgentID}
+			squadMembers, err = q.ListSquadMembers(ctx, db.ListSquadMembersParams{WorkspaceID: ws, SquadIds: []uuid.UUID{squad.ID}})
+			if err != nil {
+				return err
+			}
+			for _, m := range squadMembers {
+				if m.MemberType == ActorAgent {
+					agentIDs = append(agentIDs, m.MemberID)
+				}
+			}
 		}
-		agents, err := lockCollaborationAgents(ctx, q, ws, []uuid.UUID{agentID}, false)
-		if err != nil || len(agents) == 0 {
+		agents, err := lockCollaborationAgents(ctx, q, ws, agentIDs, false)
+		if err != nil || agents[agentID].ID == uuid.Nil {
 			return err
 		}
 		if actor.ID == uuid.Nil {
 			actor = Actor{Type: issue.CreatorType, ID: issue.CreatorID}
 		}
-		params := db.EnqueueRunParams{WorkspaceID: ws, IssueID: pgconv.UUID(id), AgentID: agentID,
+		now := s.now()
+		base := db.EnqueueRunParams{WorkspaceID: ws, IssueID: pgconv.UUID(id), AgentID: agentID,
 			SquadID: squadID, RuntimeID: agents[agentID].RuntimeID, TriggerKind: "dependency",
-			TriggeredByType: actor.Type, TriggeredByID: actor.ID, CreatedAt: s.now(), Attempt: 1,
+			TriggeredByType: actor.Type, TriggeredByID: actor.ID, CreatedAt: now, Attempt: 1,
 			RunMode: "rpc", TriggerContext: []byte("{}")}
 		if issue.ProjectID.Valid {
 			steps, err := ApplicableIssueSteps(ctx, q, ws, issue.ProjectID)
@@ -316,22 +331,75 @@ func (s *RunService) releaseHeldIssue(ctx context.Context, ws, id uuid.UUID, act
 			}
 			if step, ok := findIssueStep(steps, issue.StatusKey); ok && step.Handler.ID != nil &&
 				step.Handler.Type == issue.AssigneeType.String && *step.Handler.ID == issue.AssigneeID.Bytes {
-				if err := setIssueWorkflowRunContext(ctx, q, issue, step, &params); err != nil {
+				if err := setIssueWorkflowRunContext(ctx, q, issue, step, &base); err != nil {
 					return err
 				}
 			}
 		}
-		queued, err = enqueueRun(ctx, q, params)
-		if err != nil {
-			return err
+		switch {
+		case squad.ID != uuid.Nil && squad.Mode == "parallel_review":
+			reviewers := activeSquadNonLeaderAgents(squad, squadMembers, agents)
+			if len(reviewers) > 0 {
+				for _, revID := range reviewers {
+					p := base
+					p.AgentID = revID
+					p.RuntimeID = agents[revID].RuntimeID
+					p.TriggerKind = "squad_parallel"
+					r, err := enqueueRun(ctx, q, p)
+					if err != nil {
+						return err
+					}
+					queued = append(queued, r)
+					if _, err := q.InsertSquadHandoff(ctx, db.InsertSquadHandoffParams{
+						WorkspaceID: ws, IssueID: id, SquadID: squad.ID, FromAgentID: squad.LeaderAgentID,
+						ToType: ActorAgent, ToID: revID, RunID: pgconv.UUID(r.ID), Outcome: "parallel_fanout", CreatedAt: now,
+					}); err != nil {
+						return err
+					}
+				}
+			} else {
+				r, err := enqueueRun(ctx, q, base)
+				if err != nil {
+					return err
+				}
+				queued = append(queued, r)
+			}
+		case squad.ID != uuid.Nil && squad.Mode == "maker_checker":
+			nonLeaders := activeSquadNonLeaderAgents(squad, squadMembers, agents)
+			if len(nonLeaders) > 0 {
+				makerID := nonLeaders[0]
+				p := base
+				p.AgentID = makerID
+				p.RuntimeID = agents[makerID].RuntimeID
+				p.TriggerKind = "squad_dispatch"
+				r, err := enqueueRun(ctx, q, p)
+				if err != nil {
+					return err
+				}
+				queued = append(queued, r)
+			} else {
+				r, err := enqueueRun(ctx, q, base)
+				if err != nil {
+					return err
+				}
+				queued = append(queued, r)
+			}
+		default:
+			r, err := enqueueRun(ctx, q, base)
+			if err != nil {
+				return err
+			}
+			queued = append(queued, r)
 		}
 		if err := q.SetIssueDependencyStartHeld(ctx, db.SetIssueDependencyStartHeldParams{WorkspaceID: ws, ID: id}); err != nil {
 			return fmt.Errorf("consume held issue start: %w", err)
 		}
 		return s.recordDependencyActivity(ctx, q, actor, ws, id, "dependency_released", uuid.Nil)
 	})
-	if err == nil && queued.ID != uuid.Nil {
-		s.publishQueued(actor, queued)
+	if err == nil && len(queued) > 0 {
+		for _, r := range queued {
+			s.publishQueued(actor, r)
+		}
 		s.publish(ws, actor, EventActivityCreated, id)
 		if s.publisher != nil {
 			ids := []uuid.UUID{id}

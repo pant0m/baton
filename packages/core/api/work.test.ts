@@ -63,12 +63,20 @@ test("project schema maps fields and handles unfamiliar status, priority and lea
 test("resource schema narrows its ref by kind and maps fields", () => {
   const common = { id: "resource", projectId: "project", label: "Source", position: 0, createdBy: "user", createdAt: time, updatedAt: time };
   expect(ProjectResourceSchema.parse(resource)).toEqual({
-    ...common, kind: "repository", ref: { url: resource.ref.url, gitRef: "main" },
+    ...common, kind: "repository", ref: { url: resource.ref.url, gitRef: "main", autoPr: false },
   });
   expect(ProjectResourceSchema.parse(localResource)).toEqual({
-    ...common, kind: "local_directory", ref: { machineId: "mac", path: "/src", mode: "worktree" },
+    ...common, kind: "local_directory", ref: { machineId: "mac", path: "/src", mode: "worktree", autoPr: false },
   });
-  expect(ProjectResourceSchema.parse({ ...resource, ref: { url: resource.ref.url } }).ref).toEqual({ url: resource.ref.url, gitRef: null });
+  expect(ProjectResourceSchema.parse({ ...resource, ref: { url: resource.ref.url } }).ref).toEqual({
+    url: resource.ref.url, gitRef: null, autoPr: false,
+  });
+  expect(ProjectResourceSchema.parse({
+    ...resource, ref: { url: resource.ref.url, git_ref: "main", auto_pr: true, base_branch: "main" },
+  }).ref).toEqual({ url: resource.ref.url, gitRef: "main", autoPr: true, baseBranch: "main" });
+  expect(ProjectResourceSchema.parse({
+    ...localResource, ref: { ...localResource.ref, auto_pr: true, base_branch: "develop" },
+  }).ref).toEqual({ machineId: "mac", path: "/src", mode: "worktree", autoPr: true, baseBranch: "develop" });
 });
 
 test("resource lists preserve unknown kinds and modes and normalize missing repository refs", async () => {
@@ -88,10 +96,10 @@ test("resource lists preserve unknown kinds and modes and normalize missing repo
   expect(truncated).toBe(true);
   expect(resources.map(({ id, kind, ref }) => ({ id, kind, ref }))).toEqual([
     { id: "future", kind: "unknown", ref: opaque },
-    { id: "new-mode", kind: "local_directory", ref: { machineId: "mac", path: "/src", mode: "unknown" } },
-    { id: "null-ref", kind: "repository", ref: { url: resource.ref.url, gitRef: null } },
-    { id: "missing-ref", kind: "repository", ref: { url: resource.ref.url, gitRef: null } },
-    { id: "resource", kind: "repository", ref: { url: resource.ref.url, gitRef: "main" } },
+    { id: "new-mode", kind: "local_directory", ref: { machineId: "mac", path: "/src", mode: "unknown", autoPr: false } },
+    { id: "null-ref", kind: "repository", ref: { url: resource.ref.url, gitRef: null, autoPr: false } },
+    { id: "missing-ref", kind: "repository", ref: { url: resource.ref.url, gitRef: null, autoPr: false } },
+    { id: "resource", kind: "repository", ref: { url: resource.ref.url, gitRef: "main", autoPr: false } },
   ]);
 });
 
@@ -183,8 +191,15 @@ const requests: [string, (api: ApiClient) => Promise<unknown>, string, string, u
   ["addProjectResource local", api => api.addProjectResource("project", { kind: "local_directory",
     ref: { machineId: "mac", path: "/src", mode: "worktree" } }),
     "POST", "/projects/project/resources", { kind: "local_directory", ref: localResource.ref }, localResource],
+  ["addProjectResource repository with Baton Ship", api => api.addProjectResource("project", { kind: "repository",
+    ref: { url: resource.ref.url, gitRef: "main", autoPr: true, baseBranch: "main" } }),
+    "POST", "/projects/project/resources", { kind: "repository",
+      ref: { url: resource.ref.url, git_ref: "main", auto_pr: true, base_branch: "main" } }, resource],
   ["updateProjectResource", api => api.updateProjectResource("project", "resource", { ref: { gitRef: "" }, position: 0, label: "" }),
     "PATCH", "/projects/project/resources/resource", { ref: { git_ref: "" }, position: 0, label: "" }, resource],
+  ["updateProjectResource Baton Ship", api => api.updateProjectResource("project", "resource",
+    { ref: { autoPr: true, baseBranch: "release" } }),
+    "PATCH", "/projects/project/resources/resource", { ref: { auto_pr: true, base_branch: "release" } }, resource],
   ["removeProjectResource", api => api.removeProjectResource("project", "resource"),
     "DELETE", "/projects/project/resources/resource", undefined, undefined],
   ["listIssues", api => api.listIssues({ projectId: "none", statusKey: ["todo", "review", "todo"], assignee: "member:123",

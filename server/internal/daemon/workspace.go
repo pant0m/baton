@@ -90,9 +90,14 @@ func prepareWorkspace(ctx context.Context, cfg WorkspaceConfig, locks *DirLocks,
 	}
 	path := filepath.Join(cfg.DataDir, "worktrees", bundle.Project.ID.String(), issueID)
 	mirror := filepath.Join(cfg.DataDir, "repos", fmt.Sprintf("%x.git", sha256.Sum256([]byte(repo.URL))))
-	return withStrategy("repo_worktree")(lockWorkspace(ctx, locks, path, mirror, func() error {
+	work, release, err := withStrategy("repo_worktree")(lockWorkspace(ctx, locks, path, mirror, func() error {
 		return prepareWorktree(ctx, cfg, path, mirror, *repo)
 	}))
+	if err == nil && work != nil {
+		work.resource = repo
+		work.initialCommit, _ = workspaceGit(cfg).Output(ctx, path, "rev-parse", "--verify", "HEAD")
+	}
+	return work, release, err
 }
 
 // withStrategy labels a prepared workspace with how it was laid out.
@@ -111,6 +116,8 @@ type workspace struct {
 	rel           string
 	intended      string
 	localWorktree *localWorktreeSession
+	resource      *protocol.ProjectResourceSnapshot
+	initialCommit string
 	// strategy is scratch, repo_worktree, local_in_place, local_worktree, or chat.
 	strategy string
 }
@@ -258,6 +265,9 @@ func prepareLocalWorkspace(ctx context.Context, cfg WorkspaceConfig, locks *DirL
 			return nil, nil, err
 		}
 		work.strategy = "local_in_place"
+		resCopy := res
+		work.resource = &resCopy
+		work.initialCommit, _ = localGit(cfg).Output(ctx, source, "rev-parse", "--verify", "HEAD")
 		return work, release, nil
 	case "worktree":
 		defer work.close()
@@ -270,7 +280,8 @@ func prepareLocalWorkspace(ctx context.Context, cfg WorkspaceConfig, locks *DirL
 			session.discard(context.WithoutCancel(ctx))
 			return nil, nil, err
 		}
-		wtWork := &workspace{Root: root, intended: filepath.Clean(session.workDir), localWorktree: session, strategy: "local_worktree"}
+		resCopy := res
+		wtWork := &workspace{Root: root, intended: filepath.Clean(session.workDir), localWorktree: session, resource: &resCopy, strategy: "local_worktree"}
 		return wtWork, func() { root.Close() }, nil
 	default:
 		work.close()
