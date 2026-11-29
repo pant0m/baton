@@ -61,11 +61,13 @@ export function ConnectRuntimeDialog({ knownOnline, onClose }: {
               </li>
             ))}
           </ol>
-          {connected
-            ? <Callout role="status">{t("runtimeConnectSuccess", { name: connected.machineName })}</Callout>
-            : <p role="status" className="text-muted">{t("runtimeConnectWaiting")}</p>}
         </div>
       </DialogBody>
+      <div className="my-3 shrink-0">
+        {connected
+          ? <Callout tone="success" role="status">{t("runtimeConnectSuccess", { name: connected.machineName })}</Callout>
+          : <p role="status" className="text-muted">{t("runtimeConnectWaiting")}</p>}
+      </div>
       <DialogFooter>
         <Button variant={connected ? "primary" : "ghost"} onClick={onClose}>{t("close")}</Button>
       </DialogFooter>

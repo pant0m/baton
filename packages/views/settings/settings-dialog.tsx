@@ -62,7 +62,20 @@ function SettingsDialog({ onClose }: { onClose: () => void }) {
   const { pathname, push } = useNavigation();
   const view = settingsViewOf(slug, pathname) ?? { section: defaultSection };
   const current = settingsSection(view.section);
+  const sidebar = useRef<HTMLElement>(null);
   const body = useRef<HTMLDivElement>(null);
+
+  useLayoutEffect(() => {
+    const aside = sidebar.current;
+    const sidebarVisible = aside !== null &&
+      (window.matchMedia?.("(min-width: 48rem)").matches ?? true) &&
+      window.getComputedStyle(aside).display !== "none";
+    const activeLink = sidebarVisible
+      ? aside.querySelector<HTMLAnchorElement>('a[aria-current="page"]')
+      : null;
+    if (activeLink) activeLink.focus({ preventScroll: true });
+    else body.current?.focus({ preventScroll: true });
+  }, []);
 
   useLayoutEffect(() => {
     if (body.current) body.current.scrollTop = 0;
@@ -70,7 +83,7 @@ function SettingsDialog({ onClose }: { onClose: () => void }) {
 
   return (
     <PanelDialog label={t("settings")} onClose={onClose}>
-      <aside className="hidden w-56 shrink-0 flex-col gap-4 overflow-y-auto border-r border-divider bg-chrome p-3 md:flex">
+      <aside ref={sidebar} className="hidden w-56 shrink-0 flex-col gap-4 overflow-y-auto border-r border-divider bg-chrome p-3 md:flex">
         <h2 className="px-2.5 pt-1.5 text-heading font-semibold tracking-tight">{t("settings")}</h2>
         <nav aria-label={t("settingsNav")} className="grid gap-4">
           {groups.map(({ group, title }) => (
@@ -93,7 +106,7 @@ function SettingsDialog({ onClose }: { onClose: () => void }) {
           items={SETTINGS_SECTIONS.map(({ key, href, labelKey, icon: Glyph }) => ({
             key, label: t(labelKey), href: href(slug), active: key === current.key, icon: <Glyph />,
           }))} />
-        <div ref={body} role="region" aria-label={t(current.labelKey)} className="min-h-0 flex-1 overflow-y-auto px-5 py-5 md:px-7 md:py-6">
+        <div ref={body} role="region" aria-label={t(current.labelKey)} tabIndex={-1} className="min-h-0 flex-1 overflow-y-auto px-5 py-5 outline-none md:px-7 md:py-6">
           {current.render(view)}
         </div>
       </div>

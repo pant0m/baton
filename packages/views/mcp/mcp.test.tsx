@@ -71,6 +71,7 @@ test("creates, edits, and deletes a shared stdio server with write-only key chan
   expect(screen.getByLabelText(t("agentArgNumber", { number: 1 }))).toHaveProperty("type", "password");
   fill(t("agentArgNumber", { number: 1 }), "two words");
   click(t("agentEnvAdd"));
+  expect(screen.queryByText(t("agentEnvHint"))).toBeNull();
   fill(t("agentEnvKey"), "TOKEN");
   expect(screen.getByLabelText(t("agentEnvValue"))).toHaveProperty("type", "password");
   fill(t("agentEnvValue"), "fresh-token");
@@ -80,6 +81,7 @@ test("creates, edits, and deletes a shared stdio server with write-only key chan
   expect(screen.getByText(t("mcpAgentCount", { count: 2 }))).toBeTruthy();
   expect(screen.getByText("KEEP")).toBeTruthy();
   click(named("mcpEditNamed", shared.name));
+  expect(screen.getByText(t("agentEnvHint"))).toBeTruthy();
   expect(screen.getByLabelText(t("mcpCommand"))).toHaveProperty("value", "");
   expect(screen.queryByDisplayValue("stored-secret")).toBeNull();
   expect(screen.queryByDisplayValue("stored-arg")).toBeNull();

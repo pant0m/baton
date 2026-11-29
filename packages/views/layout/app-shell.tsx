@@ -191,6 +191,8 @@ function AppShellFrame({ children }: { children: ReactNode }) {
   const { collapsed, toggle } = useSidebar();
   const disconnected = useRealtimeDisconnected();
   const menuButton = useRef<HTMLButtonElement>(null);
+  const mainRef = useRef<HTMLElement>(null);
+  const previousPathname = useRef(pathname);
   const restoreMenuFocus = useRef(false);
   const drawerId = useId();
   const navId = useId();
@@ -198,11 +200,21 @@ function AppShellFrame({ children }: { children: ReactNode }) {
   const [lastPathname, setLastPathname] = useState(pathname);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
+  const settingsRoot = paths.settings(workspace.slug);
 
   if (pathname !== lastPathname) {
     setLastPathname(pathname);
     setDrawerOpen(false);
   }
+
+  useLayoutEffect(() => {
+    const previous = previousPathname.current;
+    previousPathname.current = pathname;
+    if (previous !== pathname && !matchesSection(previous, settingsRoot) && !matchesSection(pathname, settingsRoot)) {
+      window.scrollTo?.(0, 0);
+      if (mainRef.current) mainRef.current.scrollTop = 0;
+    }
+  }, [pathname, settingsRoot]);
 
   useLayoutEffect(() => {
     if (!drawerOpen) {
@@ -312,7 +324,7 @@ function AppShellFrame({ children }: { children: ReactNode }) {
         )}
       </aside>
       {/* Scrolling pages keep extra bottom room so their last row can clear the floating quick-chat launcher. */}
-      <main className={`relative min-w-0 ${fullHeight
+      <main ref={mainRef} className={`relative min-w-0 ${fullHeight
         ? "flex min-h-0 flex-1 flex-col overflow-hidden md:h-dvh"
         : "px-5 pt-5 pb-20 md:px-8 md:pt-6"}`}>
         <div aria-live="polite" className="pointer-events-none absolute inset-x-5 top-0 z-30 md:inset-x-8">

@@ -181,6 +181,8 @@ function QuickChatConversation({ chatId, onStartNew }: { chatId: string; onStart
   }
 
   const dotTone = executor.runtimeOnline === true ? "online" : executor.runtimeOnline === false ? "offline" : undefined;
+  const displayTitle = chat.title.trim() || agentLabel;
+  const showAgentSubline = displayTitle !== agentLabel;
   return (
     <>
       <div className="grid shrink-0 gap-2 border-b border-divider bg-surface-subtle/40 px-3 py-2">
@@ -188,15 +190,17 @@ function QuickChatConversation({ chatId, onStartNew }: { chatId: string; onStart
           <Avatar name={agentLabel} kind="agent" size="sm" badge={dotTone ? <StatusDot tone={dotTone} /> : undefined} />
           <div className="grid min-w-0 flex-1 gap-0.5">
             <div className="flex min-w-0 items-center gap-1.5">
-              <h3 className="min-w-0 truncate text-control font-medium text-ink">{chat.title.trim() || agentLabel}</h3>
+              <h3 className="min-w-0 truncate text-control font-medium text-ink">{displayTitle}</h3>
               {chat.archivedAt && <Badge tone="neutral">{t("chatArchivedBadge")}</Badge>}
             </div>
-            <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-caption text-muted">
-              <span className="truncate">{agentLabel}</span>
-              {runtime && <RuntimeCLIBadge cliKind={runtime.cliKind} />}
-              {/* Trust boundary: always name the machine and owner that will see the plaintext. */}
-              {executor.status === "ready" && <span className="wrap-anywhere">{executor.badgeText}</span>}
-            </div>
+            {(showAgentSubline || runtime || executor.status === "ready") && (
+              <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-caption text-muted">
+                {showAgentSubline && <span className="truncate">{agentLabel}</span>}
+                {runtime && <RuntimeCLIBadge cliKind={runtime.cliKind} />}
+                {/* Trust boundary: always name the machine and owner that will see the plaintext. */}
+                {executor.status === "ready" && <span className="wrap-anywhere">{executor.badgeText}</span>}
+              </div>
+            )}
           </div>
         </div>
         <ChatConversationAlerts conversation={conversation} />

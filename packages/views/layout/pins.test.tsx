@@ -159,6 +159,9 @@ test("pin toggles on the issue page update the sidebar", async () => {
   fireEvent.click(toggle);
   const region = await pinRegion();
   expect(within(region).getByRole("link", { name: pinName })).toBeTruthy();
+  expect(within(region).queryByRole("button", { name: sortLabels.drag(pinName) })).toBeNull();
+  expect(within(region).queryByRole("button", { name: sortLabels.up(pinName) })).toBeNull();
+  expect(within(region).queryByRole("button", { name: sortLabels.down(pinName) })).toBeNull();
   fireEvent.click(await screen.findByRole("button", { name: t("issueUnpin") }));
   await waitFor(() => expect(screen.queryByRole("region", { name: t("sidebarPins") })).toBeNull());
   expect(writes).toEqual([

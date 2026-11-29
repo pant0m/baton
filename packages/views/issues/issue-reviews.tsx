@@ -261,7 +261,7 @@ export function IssueReviewPanel({
         </Callout>
       )}
       {!!gates.length && !closed && (
-        <div className="grid justify-items-start gap-2">
+        <div className="grid gap-2">
           <Field label={t("reviewTaskCriteria")}>
             {(p) => (
               <Textarea
@@ -272,6 +272,7 @@ export function IssueReviewPanel({
             )}
           </Field>
           <Button
+            className="justify-self-start"
             variant="secondary"
             size="sm"
             disabled={busy || criteria === undefined || criteria === (issue.acceptanceCriteria ?? "")}

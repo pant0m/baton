@@ -51,7 +51,7 @@ export function BarChart({ items, ariaLabel, emptyLabel, height = 176 }: {
               <li key={item.key} className="group relative flex h-full min-w-0 flex-1 items-end justify-center">
                 <span className="sr-only">{detail}</span>
                 <span aria-hidden="true"
-                  className="block w-full max-w-10 rounded-t-[0.25rem] bg-action/85 transition-colors group-hover:bg-action"
+                  className="block w-full max-w-10 rounded-t-[0.25rem] bg-chart/85 transition-colors group-hover:bg-chart"
                   style={{ height: `${share * 100}%`, minHeight: item.value > 0 ? 2 : 0 }} />
                 <span aria-hidden="true"
                   className="pointer-events-none absolute bottom-full left-1/2 z-10 mb-1 hidden -translate-x-1/2 rounded-control border border-divider bg-surface px-2 py-1 text-caption whitespace-nowrap text-ink shadow-(--shadow-popover) group-hover:block">

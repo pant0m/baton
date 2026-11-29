@@ -49,6 +49,12 @@ export function WorkflowStepFields({ step, persistedHandler, name, fixed, member
     ? (type === "squad" ? t("workflowArchivedNewSquadHandler") : t("workflowArchivedNewHandler"))
     : error.handler_type ?? error.handler_id;
   const editable = type !== "unknown" && canSetWorkflowHandoff(step.statusKey);
+  const terminal = fixed === "tail" && !canSetWorkflowHandoff(step.statusKey);
+  const hideTargets = terminal &&
+    step.nextStatusKey == null &&
+    step.backStatusKey == null &&
+    !error.next_status_key &&
+    !error.back_status_key;
   const activeAgent = type === "agent" && agents?.some(agent => agent.id === id && agent.archivedAt === null);
   const activeSquad = type === "squad" && squads?.some(squad => squad.id === id && isSquadSelectable(squad, agents));
 
@@ -107,10 +113,12 @@ export function WorkflowStepFields({ step, persistedHandler, name, fixed, member
       {error.instructions && (!editable || type === "none") &&
         <Callout role="alert" tone="warning">{error.instructions}</Callout>}
       {error.requires_review && <Callout role="alert" tone="warning">{error.requires_review}</Callout>}
-      <div className="grid gap-3 sm:grid-cols-2">
-        {targetField("next_status_key", "nextStatusKey", t("workflowNext"), defaultNextLabel)}
-        {targetField("back_status_key", "backStatusKey", t("workflowBack"), t("workflowNoBack"))}
-      </div>
+      {!hideTargets && (
+        <div className="grid gap-3 sm:grid-cols-2">
+          {targetField("next_status_key", "nextStatusKey", t("workflowNext"), defaultNextLabel)}
+          {targetField("back_status_key", "backStatusKey", t("workflowBack"), t("workflowNoBack"))}
+        </div>
+      )}
     </div>
   );
 }

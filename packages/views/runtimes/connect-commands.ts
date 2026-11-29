@@ -10,6 +10,21 @@ export interface ConnectStep { kind: ConnectStepKind; command: string }
 
 const trimSlash = (url: string) => url.replace(/\/+$/u, "");
 
+function isLoopbackDefaultPort(url: string): boolean {
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === "http:" &&
+      parsed.port === "3000" &&
+      (parsed.hostname === "127.0.0.1" || parsed.hostname === "localhost" || parsed.hostname === "[::1]" || parsed.hostname === "::1");
+  } catch {
+    return false;
+  }
+}
+
+function shellSafeArg(value: string): string {
+  return /[<>]/u.test(value) ? `'${value.replaceAll("'", "'\\''")}'` : value;
+}
+
 /**
  * Commands that connect a machine's execution daemon to this workspace.
  *
@@ -25,12 +40,13 @@ export function connectCommands({ target, appUrl, slug, serverUrl }: {
   serverUrl: string;
 }): ConnectStep[] {
   const steps: ConnectStep[] = [];
-  const customApp = trimSlash(appUrl) !== defaultAppUrl;
+  const trimmedApp = trimSlash(appUrl);
+  const customApp = trimmedApp !== defaultAppUrl;
   if (target === "this" && customApp) {
-    steps.push({ kind: "appUrl", command: `baton config set app_url ${trimSlash(appUrl)}` });
+    steps.push({ kind: "appUrl", command: `baton config set app_url ${trimmedApp}` });
   }
-  if (target === "other" || customApp) {
-    steps.push({ kind: "serverUrl", command: `baton config set server_url ${trimSlash(serverUrl)}` });
+  if (target === "other" || !isLoopbackDefaultPort(trimmedApp)) {
+    steps.push({ kind: "serverUrl", command: `baton config set server_url ${shellSafeArg(trimSlash(serverUrl))}` });
   }
   steps.push(target === "this"
     ? { kind: "login", command: "baton login" }

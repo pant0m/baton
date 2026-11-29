@@ -107,6 +107,25 @@ test("starter issues are created in order in the new workspace before landing on
     .toBeLessThan(vi.mocked(api.createIssue).mock.invocationCallOrder[0]!);
 });
 
+test("starter issues are positioned in top-to-bottom reading order when issue records are returned", async () => {
+  let seq = 0;
+  const create = vi.fn<ApiClient["createIssue"]>().mockImplementation(async () => {
+    seq += 1;
+    return { id: `starter-${seq}`, identifier: `ACM-${seq}`, statusKey: "todo" } as Awaited<ReturnType<ApiClient["createIssue"]>>;
+  });
+  const move = vi.fn<ApiClient["moveIssue"]>().mockResolvedValue({} as Awaited<ReturnType<ApiClient["moveIssue"]>>);
+  const { navigation } = setup(<AuthGuard><OnboardingPage /></AuthGuard>, {
+    api: { createIssue: create, moveIssue: move },
+  });
+  await fillWorkspace();
+  click(t("createWorkspace"));
+  await waitFor(() => expect(navigation.replace).toHaveBeenCalledWith("/acme-inc"));
+  expect(move.mock.calls).toEqual([
+    ["starter-2", { statusKey: "todo", beforeId: "starter-1", afterId: null }, { workspaceId: "one" }],
+    ["starter-3", { statusKey: "todo", beforeId: "starter-2", afterId: null }, { workspaceId: "one" }],
+  ]);
+});
+
 test("a starter issue failure keeps the workspace and offers the board instead of an error", async () => {
   const { api, navigation } = setup(<AuthGuard><OnboardingPage /></AuthGuard>, {
     api: { createIssue: vi.fn<ApiClient["createIssue"]>().mockRejectedValue(new ApiError("private", { status: 500, code: "internal" })) },

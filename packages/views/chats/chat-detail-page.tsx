@@ -113,6 +113,8 @@ export function ChatDetailPage({ id }: { id: string }) {
   }
 
   const headerDotTone = executor.runtimeOnline === true ? "online" : executor.runtimeOnline === false ? "offline" : undefined;
+  const trimmedTitle = chat.title.trim();
+  const showAgentBadge = editingTitle || (trimmedTitle !== "" && trimmedTitle !== agentLabel);
 
   return (
     <section className="flex min-h-0 min-w-0 flex-1 flex-col">
@@ -174,7 +176,7 @@ export function ChatDetailPage({ id }: { id: string }) {
               )}
 
               <div className="flex flex-wrap items-center gap-1.5 text-caption">
-                <Badge tone="info">{agentLabel}</Badge>
+                {showAgentBadge && <Badge tone="info">{agentLabel}</Badge>}
                 {runtime && <RuntimeCLIBadge cliKind={runtime.cliKind} version={runtime.cliVersion} />}
                 {agent && (
                   <Badge tone="neutral">{agent.model ? t("chatModelBadge", { model: agent.model }) : t("chatModelDefault")}</Badge>

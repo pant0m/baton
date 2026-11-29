@@ -47,7 +47,31 @@ test.each(["online", "offline", "empty"])("local directories resolve machine nam
   else expect(await screen.findByText(t("projectLocalDirectoryHint"))).toBeTruthy();
   const modeSelect = screen.getByLabelText(`${t("projectDirectoryMode")} Checkout`) as HTMLSelectElement;
   expect(modeSelect.value).toBe("worktree");
-  expect(screen.getByRole("button", { name: t("projectRemoveResource", { name: "Checkout" }) })).toBeTruthy();
+  const removeButton = screen.getByRole("button", { name: t("projectRemoveResource", { name: "Checkout" }) });
+  expect(removeButton.textContent).toBe(t("projectRemoveShort"));
+  expect(screen.getByText("/src/atlas").className).toContain("wrap-anywhere");
+});
+
+test("unlabeled resources keep accessible full names on edit and remove buttons while showing concise text", async () => {
+  const longPath = "/Users/alice/workspace/projects/very-long-directory-name-without-spaces/checkout";
+  const longUrl = "https://github.com/example-organization/very-long-repository-name-without-label";
+  const unlabeledRepo = { ...repository, id: "repo-long", label: "", ref: { url: longUrl, git_ref: "main" } };
+  const unlabeledDir = {
+    ...repository, id: "dir-long", position: 1, label: "", kind: "local_directory",
+    ref: { machine_id: "host-1", path: longPath, mode: "in_place" },
+  };
+  mountProject(<ProjectPage id={project.id} />, path => {
+    if (path === resourcesPath) return Response.json({ resources: [unlabeledRepo, unlabeledDir] });
+    if (path === "/api/runtimes") return Response.json({ runtimes: [] });
+  });
+  const editRepo = await screen.findByRole("button", { name: t("projectEditResource", { name: longUrl }) });
+  const removeRepo = screen.getByRole("button", { name: t("projectRemoveResource", { name: longUrl }) });
+  const removeDir = screen.getByRole("button", { name: t("projectRemoveResource", { name: longPath }) });
+  expect(editRepo.textContent).toBe(t("projectEditShort"));
+  expect(removeRepo.textContent).toBe(t("projectRemoveShort"));
+  expect(removeDir.textContent).toBe(t("projectRemoveShort"));
+  expect(screen.getByText(longPath).className).toContain("wrap-anywhere");
+  expect(screen.getByText("host-1").className).toContain("wrap-anywhere");
 });
 
 test("unknown resource kinds display their label or a fallback and remain read-only", async () => {

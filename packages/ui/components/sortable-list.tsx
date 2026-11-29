@@ -39,14 +39,16 @@ function SortableRow({ item, index, last, pending, compact, labels, move, childr
     <li ref={setNodeRef} data-sortable-id={item.id} className={compact ? "grid py-0.5" : "flex flex-wrap items-start justify-between gap-2 py-3"}
       style={{ transform: transform ? `translate3d(${transform.x}px, ${transform.y}px, 0)` : undefined, transition }}>
       <div className={compact ? "min-w-0" : "min-w-0 flex-1 basis-64"}>{children}</div>
-      <div className="flex flex-wrap gap-1">
-        <Button ref={setActivatorNodeRef} variant="ghost" className={`touch-none aria-disabled:opacity-60 ${controlSize}`} {...attributes} {...(!dragUnavailable && listeners)}
-          aria-disabled={dragUnavailable || undefined} aria-label={labels.drag(item.label)} aria-roledescription={labels.handleType}><span aria-hidden="true">⠿</span></Button>
-        <Button data-move="up" variant="ghost" className={`aria-disabled:opacity-60 ${controlSize}`} aria-label={labels.up(item.label)}
-          aria-disabled={pending || index === 0 || undefined} onClick={event => move(index, index - 1, event.currentTarget)}><span aria-hidden="true">↑</span></Button>
-        <Button data-move="down" variant="ghost" className={`aria-disabled:opacity-60 ${controlSize}`} aria-label={labels.down(item.label)}
-          aria-disabled={pending || index === last || undefined} onClick={event => move(index, index + 1, event.currentTarget)}><span aria-hidden="true">↓</span></Button>
-      </div>
+      {!(compact && last < 1) && (
+        <div className="flex flex-wrap gap-1">
+          <Button ref={setActivatorNodeRef} variant="ghost" className={`touch-none aria-disabled:cursor-not-allowed! aria-disabled:opacity-60 ${controlSize}`} {...attributes} {...(!dragUnavailable && listeners)}
+            aria-disabled={dragUnavailable || undefined} aria-label={labels.drag(item.label)} aria-roledescription={labels.handleType}><span aria-hidden="true">⠿</span></Button>
+          <Button data-move="up" variant="ghost" className={`aria-disabled:cursor-not-allowed! aria-disabled:opacity-60 ${controlSize}`} aria-label={labels.up(item.label)}
+            aria-disabled={pending || index === 0 || undefined} onClick={event => move(index, index - 1, event.currentTarget)}><span aria-hidden="true">↑</span></Button>
+          <Button data-move="down" variant="ghost" className={`aria-disabled:cursor-not-allowed! aria-disabled:opacity-60 ${controlSize}`} aria-label={labels.down(item.label)}
+            aria-disabled={pending || index === last || undefined} onClick={event => move(index, index + 1, event.currentTarget)}><span aria-hidden="true">↓</span></Button>
+        </div>
+      )}
     </li>
   );
 }

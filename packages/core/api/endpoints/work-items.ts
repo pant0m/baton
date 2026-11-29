@@ -140,9 +140,9 @@ export function workItemEndpoints({ request }: RequestContext) {
     deleteIssue(id) {
       return request(() => issuePath(id), { method: "DELETE" });
     },
-    moveIssue(id, { statusKey, beforeId, afterId, reviewSummary, reviewCommentId }) {
+    moveIssue(id, { statusKey, beforeId, afterId, reviewSummary, reviewCommentId }, scope = {}) {
       return request(() => `${issuePath(id)}/move`, {
-        method: "POST", body: { status_key: statusKey, before_id: beforeId, after_id: afterId, review_summary: reviewSummary, review_comment_id: reviewCommentId },
+        ...scope, method: "POST", body: { status_key: statusKey, before_id: beforeId, after_id: afterId, review_summary: reviewSummary, review_comment_id: reviewCommentId },
       }, (data) => MovedIssueSchema.parse(data));
     },
     listChildren(id, scope = {}) {

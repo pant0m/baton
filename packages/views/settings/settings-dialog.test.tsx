@@ -1,7 +1,7 @@
 import { paths } from "@baton/core";
 import { fireEvent, screen, within } from "@testing-library/react";
 import type { ReactNode } from "react";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { t } from "../i18n";
 import { AuthGuard } from "../shared/auth-guard";
 import { WorkspaceGuard } from "../platform/workspace-guard";
@@ -51,6 +51,7 @@ test("sections switch inside the dialog, and the close button and Escape dismiss
   const { navigation } = mount(board);
   fireEvent.click(await screen.findByRole("button", { name: "open tokens" }));
   expect(within(dialog()).getByRole("heading", { level: 1, name: t("tokens") })).toBeTruthy();
+  expect(document.activeElement).toBe(sectionLink(t("tokens")));
 
   fireEvent.click(sectionLink(t("appearance")));
   expect(within(dialog()).getByRole("heading", { level: 1, name: t("appearance") })).toBeTruthy();
@@ -81,6 +82,7 @@ test("a settings URL shows the dialog for that section, keeps the URL in step, a
   const { navigation } = mount(paths.settingsAppearance(slug));
   expect(await within(dialog()).findByRole("heading", { level: 1, name: t("appearance") })).toBeTruthy();
   expect(sectionLink(t("appearance")).getAttribute("aria-current")).toBe("page");
+  expect(document.activeElement).toBe(sectionLink(t("appearance")));
 
   fireEvent.click(sectionLink(t("tokens")));
   expect(navigation.push).toHaveBeenCalledExactlyOnceWith(paths.settingsTokens(slug));
@@ -102,4 +104,25 @@ test("settings paths resolve to their views", () => {
   expect(settingsViewOf(slug, `${root}/nope`)).toEqual({ section: "statuses" });
   expect(settingsViewOf(slug, `${root}/tokens/extra`)).toEqual({ section: "statuses" });
   expect(settingsViewOf(slug, board)).toBeUndefined();
+});
+
+test("narrow viewports scroll the active mobile settings tab into view and focus the content region", async () => {
+  vi.stubGlobal("matchMedia", () => Object.assign(new EventTarget(), { matches: false }));
+  const scrolled: { element: HTMLElement; arg: unknown }[] = [];
+  const original = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "scrollIntoView");
+  HTMLElement.prototype.scrollIntoView = function (this: HTMLElement, arg?: unknown) {
+    scrolled.push({ element: this, arg });
+  };
+  try {
+    mount(paths.settingsAppearance(slug));
+    const region = await within(dialog()).findByRole("region", { name: t("appearance") });
+    expect(document.activeElement).toBe(region);
+    const mobileTabs = within(dialog()).getAllByRole("navigation", { name: t("settingsNav") })[1]!;
+    const activeTab = within(mobileTabs).getByRole("link", { name: t("appearance") });
+    expect(scrolled).toContainEqual({ element: activeTab, arg: { block: "nearest", inline: "nearest" } });
+  } finally {
+    vi.unstubAllGlobals();
+    if (original) Object.defineProperty(HTMLElement.prototype, "scrollIntoView", original);
+    else delete (HTMLElement.prototype as { scrollIntoView?: unknown }).scrollIntoView;
+  }
 });

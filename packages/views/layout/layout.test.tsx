@@ -228,6 +228,59 @@ test("the sidebar settings entry opens the settings dialog over the page and lea
   expect(screen.queryByRole("dialog")).toBeNull();
 });
 
+test("navigating between non-settings pages resets scroll to top while settings overlay leaves scroll intact", async () => {
+  const scrollTo = vi.fn();
+  vi.stubGlobal("scrollTo", scrollTo);
+  try {
+    let changePathname: (path: string) => void = () => {};
+    function RoutedShell() {
+      const outer = useNavigation();
+      const [pathname, setPathname] = useState(paths.issue(workspace.slug, "ACM-4"));
+      changePathname = setPathname;
+      return (
+        <NavigationProvider navigation={{
+          ...outer,
+          pathname,
+          push: next => setPathname(next),
+          replace: next => setPathname(next),
+        }}>
+          <AppShell>
+            <NavigationLink href={paths.run(workspace.slug, "run-1")}>Open run</NavigationLink>
+          </AppShell>
+        </NavigationProvider>
+      );
+    }
+
+    mountShell(<RoutedShell />);
+    const main = await screen.findByRole("main");
+    main.scrollTop = 420;
+    scrollTo.mockClear();
+
+    // Opening, switching sections in, and closing the settings overlay must preserve scroll.
+    const nav = screen.getByRole("navigation", { name: t("workspaceNav") });
+    fireEvent.click(within(nav).getByRole("link", { name: t("settings") }));
+    const dialog = screen.getByRole("dialog", { name: t("settings") });
+    const sections = within(dialog).getAllByRole("navigation", { name: t("settingsNav") })[0]!;
+    fireEvent.click(within(sections).getByRole("link", { name: t("tokens") }));
+    fireEvent.click(within(dialog).getByRole("button", { name: t("settingsClose") }));
+    expect(scrollTo).not.toHaveBeenCalled();
+    expect(main.scrollTop).toBe(420);
+
+    // Navigating from an issue page to a run page resets both window and main scroll.
+    fireEvent.click(screen.getByRole("link", { name: "Open run" }));
+    expect(scrollTo).toHaveBeenCalledExactlyOnceWith(0, 0);
+    expect(main.scrollTop).toBe(0);
+
+    // Direct transitions involving /settings routes also leave window scroll untouched.
+    scrollTo.mockClear();
+    act(() => changePathname(paths.settingsTokens(workspace.slug)));
+    act(() => changePathname(paths.settingsAppearance(workspace.slug)));
+    expect(scrollTo).not.toHaveBeenCalled();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
 describe("navigation drawer", () => {
   beforeEach(() => {
     vi.stubGlobal("matchMedia", () => Object.assign(new EventTarget(), { matches: false }));

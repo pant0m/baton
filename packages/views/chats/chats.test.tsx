@@ -1194,3 +1194,84 @@ test("reconstructChatStream decodes canonical block, thinking, and paired tool e
   ]);
   expect(stream.errors).toEqual([]);
 });
+
+test("ChatMessageCard differentiates empty vs partial cancelled bubbles, hides Copy on empty bubbles, and links failed bubbles to run logs", async () => {
+  mountChatRoute(
+    <ChatDetailPage id="chat-1" />,
+    paths.chat(workspace.slug, "chat-1"),
+    chatRouteResponder({
+      ...emptyDetail,
+      messages: [
+        wireMessage({
+          id: "m-stop-empty", turn_seq: 1, role: "assistant", author_type: "agent", author_id: boundAgent.id,
+          body: "   ", status: "cancelled", run_id: "run-stop-empty",
+        }),
+        wireMessage({
+          id: "m-stop-partial", turn_seq: 2, role: "assistant", author_type: "agent", author_id: boundAgent.id,
+          body: "保留的部分正文", status: "cancelled", run_id: "run-stop-partial",
+        }),
+        wireMessage({
+          id: "m-fail-empty", turn_seq: 3, role: "assistant", author_type: "agent", author_id: boundAgent.id,
+          body: "", status: "failed", run_id: "run-fail-empty",
+        }),
+        wireMessage({
+          id: "m-fail-body", turn_seq: 4, role: "assistant", author_type: "agent", author_id: boundAgent.id,
+          body: "部分输出后报错", status: "failed", run_id: "run-fail-body",
+        }),
+      ],
+    }),
+  );
+
+  const articles = await screen.findAllByRole("article");
+  expect(articles).toHaveLength(4);
+  const [emptyStopped, partialStopped, emptyFailed, bodyFailed] = articles.map(item => within(item));
+
+  expect(emptyStopped!.getByText(t("chatMessageStopped"))).toBeTruthy();
+  expect(emptyStopped!.queryByText(t("chatMessageCancelled"))).toBeNull();
+  expect(emptyStopped!.getByText(t("chatMessageStoppedBeforeReply"))).toBeTruthy();
+  expect(emptyStopped!.queryByRole("button", { name: t("chatCopyMessage") })).toBeNull();
+
+  expect(partialStopped!.getByText(t("chatMessageCancelled"))).toBeTruthy();
+  expect(partialStopped!.queryByText(t("chatMessageStoppedBeforeReply"))).toBeNull();
+  expect(partialStopped!.getByRole("button", { name: t("chatCopyMessage") })).toBeTruthy();
+
+  expect(emptyFailed!.getByText(t("chatMessageFailed"))).toBeTruthy();
+  expect(emptyFailed!.getByText(t("chatMessageFailedHint"))).toBeTruthy();
+  expect(emptyFailed!.getByRole("link", { name: t("chatViewRunLog") }).getAttribute("href"))
+    .toBe(paths.run(workspace.slug, "run-fail-empty"));
+  expect(emptyFailed!.queryByRole("button", { name: t("chatCopyMessage") })).toBeNull();
+
+  expect(bodyFailed!.getByText(t("chatMessageFailed"))).toBeTruthy();
+  expect(bodyFailed!.queryByText(t("chatMessageFailedHint"))).toBeNull();
+  expect(bodyFailed!.getByRole("link", { name: t("chatViewRunLog") }).getAttribute("href"))
+    .toBe(paths.run(workspace.slug, "run-fail-body"));
+  expect(bodyFailed!.getByRole("button", { name: t("chatCopyMessage") })).toBeTruthy();
+});
+
+test("ChatDetailPage omits redundant agent badge when title is empty or matches agent name", async () => {
+  const untitled = mountChatRoute(
+    <ChatDetailPage id="chat-1" />,
+    paths.chat(workspace.slug, "chat-1"),
+    chatRouteResponder({
+      ...emptyDetail,
+      chat: wireChat({ title: "" }),
+      messages: [wireMessage({ body: "你好" })],
+    }),
+  );
+  const heading = await screen.findByRole("heading", { name: boundAgent.name });
+  const header = heading.closest("header")!;
+  expect(within(header).getAllByText(boundAgent.name)).toHaveLength(1);
+  untitled.unmount();
+
+  mountChatRoute(
+    <ChatDetailPage id="chat-1" />,
+    paths.chat(workspace.slug, "chat-1"),
+    chatRouteResponder({
+      ...emptyDetail,
+      chat: wireChat({ title: boundAgent.name }),
+      messages: [wireMessage({ body: "你好" })],
+    }),
+  );
+  const sameHeading = await screen.findByRole("heading", { name: boundAgent.name });
+  expect(within(sameHeading.closest("header")!).getAllByText(boundAgent.name)).toHaveLength(1);
+});

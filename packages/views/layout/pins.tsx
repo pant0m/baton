@@ -70,7 +70,7 @@ export function Pins({ followingLink }: { followingLink: RefObject<HTMLAnchorEle
                 {pin.itemType === "project" && pin.icon && <span aria-hidden="true" className="mr-1">{pin.icon}</span>}
                 {pin.label}
               </NavigationLink>
-              <IconButton size="sm" className="size-6! opacity-60 group-hover/pin:opacity-100 focus-visible:opacity-100 aria-disabled:opacity-40!"
+              <IconButton size="sm" className="size-6! opacity-60 group-hover/pin:opacity-100 focus-visible:opacity-100 aria-disabled:cursor-not-allowed! aria-disabled:opacity-40!"
                 aria-disabled={pending} data-unpin-id={pin.id} aria-label={t("sidebarUnpin", { title: pin.title })}
                 onBlur={event => {
                   if (event.relatedTarget && unpinFocus.current?.button === event.currentTarget) unpinFocus.current = null;

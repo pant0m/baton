@@ -11,6 +11,7 @@
   --color-action: #18181b;
   --color-action-hover: #27272a;
   --color-on-action: #ffffff;
+  --color-chart: #4f46e5;
   --color-info-surface: #eef2ff;
   --color-info-ink: #3730a3;
   --color-success-surface: #ecfdf5;
@@ -58,6 +59,7 @@
   --color-action: #f4f4f5;
   --color-action-hover: #e4e4e7;
   --color-on-action: #09090b;
+  --color-chart: #818cf8;
   --color-info-surface: rgb(99 102 241 / 0.16);
   --color-info-ink: #a5b4fc;
   --color-success-surface: rgb(16 185 129 / 0.16);
@@ -90,6 +92,7 @@
     --color-action: #f4f4f5;
     --color-action-hover: #e4e4e7;
     --color-on-action: #09090b;
+    --color-chart: #818cf8;
     --color-info-surface: rgb(99 102 241 / 0.16);
     --color-info-ink: #a5b4fc;
     --color-success-surface: rgb(16 185 129 / 0.16);

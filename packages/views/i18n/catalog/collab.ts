@@ -82,7 +82,7 @@ export const collabMessages = {
   runContextInjected: "已注入",
   runContextExecution: "执行配置",
   runContextRunMode: "运行模式",
-  runContextRunModeRpc: "RPC 交互",
+  runContextRunModeRpc: "流式交互",
   runContextRunModeJson: "JSON 单次",
   runContextModel: "模型",
   runContextModelDefault: "执行端默认",

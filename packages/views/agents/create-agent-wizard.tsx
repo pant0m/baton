@@ -139,27 +139,34 @@ export function CreateAgentWizard({ runtimes, draft, draftRuntimeId, onOpen, onC
     return (
       <Dialog title={t("agentCreated")} size="lg" busy={pending} onClose={onClose}>
         <WizardSteps step={step} />
-        <div className="grid gap-4">
-          <p className="wrap-anywhere">{t("agentCreatedNamed", { name: created.name })}</p>
-          {pending && <p role="status" className="text-muted">{t("agentBindingSkills")}</p>}
-          {bindingFailures.length > 0 && (
-            <Callout tone="warning" role="alert">
-              <p>{t("agentBindingsFailed")}</p>
-              <ul className="mt-2 grid gap-1">
-                {bindingFailures.map(({ skillId, message }) => (
-                  <li key={skillId} className="wrap-anywhere">{t("agentBindingFailure", { name: skillName(skillId), message })}</li>
-                ))}
-              </ul>
-              <Button className="mt-3" loading={pending} onClick={() => { void retryBindings(created.id); }}>
-                {t("agentRetryBindings")}
-              </Button>
-            </Callout>
-          )}
-          <div className="flex flex-wrap gap-2">
-            <Button disabled={pending} onClick={() => setFollowUp("chat")}>{t("agentStartChat")}</Button>
-            <Button variant="ghost" disabled={pending} onClick={() => setFollowUp("assign")}>{t("agentAssignIssue")}</Button>
-            <Button variant="ghost" disabled={pending} onClick={open}>{t("agentOpenCreated")}</Button>
-          </div>
+        <div className="flex min-h-0 flex-1 flex-col gap-3">
+          <DialogBody>
+            <div className="grid gap-4">
+              <p className="wrap-anywhere">{t("agentCreatedNamed", { name: created.name })}</p>
+              {pending && <p role="status" className="text-muted">{t("agentBindingSkills")}</p>}
+              {bindingFailures.length > 0 && (
+                <Callout tone="warning" role="alert">
+                  <p>{t("agentBindingsFailed")}</p>
+                  <ul className="mt-2 grid gap-1">
+                    {bindingFailures.map(({ skillId, message }) => (
+                      <li key={skillId} className="wrap-anywhere">{t("agentBindingFailure", { name: skillName(skillId), message })}</li>
+                    ))}
+                  </ul>
+                  <Button className="mt-3" loading={pending} onClick={() => { void retryBindings(created.id); }}>
+                    {t("agentRetryBindings")}
+                  </Button>
+                </Callout>
+              )}
+              <div className="flex flex-wrap gap-2">
+                <Button disabled={pending} onClick={() => setFollowUp("chat")}>{t("agentStartChat")}</Button>
+                <Button variant="ghost" disabled={pending} onClick={() => setFollowUp("assign")}>{t("agentAssignIssue")}</Button>
+                <Button variant="ghost" disabled={pending} onClick={open}>{t("agentOpenCreated")}</Button>
+              </div>
+            </div>
+          </DialogBody>
+          <DialogFooter>
+            <Button variant="ghost" disabled={pending} onClick={onClose}>{t("close")}</Button>
+          </DialogFooter>
         </div>
       </Dialog>
     );

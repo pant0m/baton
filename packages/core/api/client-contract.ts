@@ -159,7 +159,7 @@ export interface ApiClient {
   reassignIssueReview(issueId: string, id: string, reviewerId: string): Promise<void>;
   updateIssue(idOrIdentifier: string, input: UpdateIssueInput): Promise<IssueDetail>;
   deleteIssue(idOrIdentifier: string): Promise<void>;
-  moveIssue(idOrIdentifier: string, input: MoveIssueInput): Promise<MovedIssue>;
+  moveIssue(idOrIdentifier: string, input: MoveIssueInput, scope?: WriteScope): Promise<MovedIssue>;
   listChildren(idOrIdentifier: string, scope?: RequestScope): Promise<IssueChildren>;
   listComments(issueId: string, scope?: RequestScope): Promise<CommentList>;
   createComment(issueId: string, input: CreateCommentInput): Promise<CreateCommentResponse>;

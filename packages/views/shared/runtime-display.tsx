@@ -1,4 +1,4 @@
-import { cliKindLabel, cliKindTone as coreCliKindTone, runtimesQueryOptions } from "@baton/core";
+import { cliKindLabel, cliKindTone as coreCliKindTone, runtimesQueryOptions, type Runtime } from "@baton/core";
 import { useQuery } from "@tanstack/react-query";
 import { Badge, StatusDot, type BadgeTone } from "@baton/ui";
 import { formatDateTime, t } from "../i18n";
@@ -13,6 +13,10 @@ export function useRuntimes({ refetchInterval = 30_000 }: { refetchInterval?: nu
 
 export function runtimeStatusLabel(online: boolean) {
   return t(online ? "runtimeOnline" : "runtimeOffline");
+}
+
+export function runtimeOptionLabel(runtime: Pick<Runtime, "machineName" | "cliKind">) {
+  return `${runtime.machineName} · ${cliKindLabel(runtime.cliKind)}`;
 }
 
 export function RuntimeStatus({ online }: { online: boolean }) {

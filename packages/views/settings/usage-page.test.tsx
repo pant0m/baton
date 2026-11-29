@@ -131,6 +131,7 @@ test("the daily trend fills every day of the window and switches metric", async 
   await screen.findByRole("group", { name: tokenChart });
   const days = bars(tokenChart);
   expect(days).toHaveLength(30);
+  expect(days.at(-1)?.querySelector(".bg-chart\\/85")).toBeTruthy();
   expect(days.at(-1)?.textContent).toContain("11月28日 · 9,200 Token · 3 次运行 · 费用 $0.0412");
   expect(days.at(-9)?.textContent).toContain("11月20日 · 1,200 Token · 1 次运行");
   expect(days.at(-9)?.textContent).not.toContain("费用");

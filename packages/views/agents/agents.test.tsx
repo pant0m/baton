@@ -134,6 +134,7 @@ test("manual creation works without an online runtime and sends password fields 
   click(t("agentArgAdd"));
   fill(t("agentArgNumber", { number: 2 }), "${EXAMPLE} has spaces");
   click(t("agentEnvAdd"));
+  expect(screen.queryByText(t("agentEnvHint"))).toBeNull();
   fill(t("agentEnvKey"), "TOKEN");
   expect(screen.getByLabelText(t("agentEnvValue"))).toHaveProperty("type", "password");
   fill(t("agentEnvValue"), "new-secret=value");
@@ -215,6 +216,7 @@ test.each(["chat", "assign"] as const)("the done step continues into the %s dial
   const done = within(await screen.findByRole("dialog", { name: t("agentCreated") }));
   expect(done.getByText(t("agentCreatedNamed", { name: created.name }))).toBeTruthy();
   expect(done.getByRole("button", { name: t("agentOpenCreated") })).toBeTruthy();
+  expect(done.getByRole("button", { name: t("close") })).toBeTruthy();
   if (action === "chat") {
     fireEvent.click(done.getByRole("button", { name: t("agentStartChat") }));
     const chat = within(await screen.findByRole("dialog", { name: t("chatCreateTitle") }));
@@ -292,6 +294,7 @@ test("edits only changed fields and sends replacement values and null for cleare
 
   click(t("agentEdit"));
   const dialog = within(screen.getByRole("dialog"));
+  expect(dialog.getByText(t("agentEnvHint"))).toBeTruthy();
   expect(dialog.getByRole("option", {
     name: t("agentRuntimeOptionCli", { name: "Build station", cli: "Pi", version: "1.6.1", status: t("runtimeOnline") }),
   })).toBeTruthy();
@@ -814,4 +817,25 @@ test("editing an unbound agent keeps it unbound even when a runtime is online", 
   const runtimeSelect = screen.getByLabelText(t("agentRuntime"));
   expect(runtimeSelect).toHaveProperty("value", "");
   expect(within(runtimeSelect).getByRole("option", { selected: true }).textContent).toBe(t("agentNoRuntime"));
+});
+
+test("draft generation disambiguates multi-CLI runtimes on the same machine", async () => {
+  const sameHostRuntimes = [
+    { ...runtime, id: "rt-pi", cli_kind: "pi", cli_version: "1.6.1" },
+    { ...runtime, id: "rt-claude", cli_kind: "claude", cli_version: "2.1.0" },
+    { ...runtime, id: "rt-codex", cli_kind: "codex", cli_version: "0.42.0" },
+    { ...runtime, id: "rt-grok", cli_kind: "grok", cli_version: "1.0.92" },
+  ];
+  mountAgents(<AgentsPage />, undefined, { runtimes: sameHostRuntimes });
+  await screen.findByText(agent.name);
+  await waitFor(() => expect(screen.getByRole("button", { name: t("agentGenerate") })).toHaveProperty("disabled", false));
+  click(t("agentGenerate"));
+  const select = screen.getByLabelText(t("agentRuntime"));
+  const options = [...select.querySelectorAll("option")].map(option => ({ value: option.value, label: option.textContent }));
+  expect(options).toEqual([
+    { value: "rt-pi", label: "Build station · Pi" },
+    { value: "rt-claude", label: "Build station · Claude Code" },
+    { value: "rt-codex", label: "Build station · Codex" },
+    { value: "rt-grok", label: "Build station · Grok" },
+  ]);
 });

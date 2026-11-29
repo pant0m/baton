@@ -25,10 +25,21 @@ test("this machine on the default web address only needs login, workspace and da
   ]);
 });
 
-test("this machine on a custom web address sets app_url and server_url first", () => {
+test("this machine on localhost or IPv6 loopback port 3000 sets app_url without an unnecessary server_url step", () => {
+  for (const appUrl of ["http://localhost:3000/", "http://[::1]:3000/"]) {
+    expect(connectCommands({ target: "this", appUrl, slug: "acme", serverUrl: "<api>" })).toEqual([
+      { kind: "appUrl", command: `baton config set app_url ${appUrl.slice(0, -1)}` },
+      { kind: "login", command: "baton login" },
+      { kind: "workspace", command: "baton workspace use acme" },
+      { kind: "daemon", command: "baton daemon start" },
+    ]);
+  }
+});
+
+test("this machine on a custom web address sets app_url and quotes angle-bracket server_url placeholders", () => {
   expect(connectCommands({ target: "this", appUrl: "http://127.0.0.1:3001/", slug: "acme", serverUrl: "<api>" })).toEqual([
     { kind: "appUrl", command: "baton config set app_url http://127.0.0.1:3001" },
-    { kind: "serverUrl", command: "baton config set server_url <api>" },
+    { kind: "serverUrl", command: "baton config set server_url '<api>'" },
     { kind: "login", command: "baton login" },
     { kind: "workspace", command: "baton workspace use acme" },
     { kind: "daemon", command: "baton daemon start" },
@@ -99,7 +110,7 @@ test("the connect dialog lists copyable commands and reports a newly online runt
   }).map(step => step.command));
   fireEvent.click(dialog.getByRole("button", { name: t("runtimeConnectOther") }));
   expect(codes()).toEqual([
-    `baton config set server_url ${t("runtimeServerUrlPlaceholder")}`, "baton login --token",
+    `baton config set server_url '${t("runtimeServerUrlPlaceholder")}'`, "baton login --token",
     `baton workspace use ${workspace.slug}`, "baton daemon start",
   ]);
   expect(dialog.getByRole("link", { name: t("runtimeStepLoginTokenLink") }).getAttribute("href"))
@@ -107,7 +118,8 @@ test("the connect dialog lists copyable commands and reports a newly online runt
   fireEvent.click(dialog.getByRole("button", { name: t("runtimeCopyCommand", { number: 3 }) }));
   expect(await dialog.findByText(t("runtimeCommandCopied"))).toBeTruthy();
   expect(writeText).toHaveBeenCalledWith(`baton workspace use ${workspace.slug}`);
-  expect(dialog.getByText(t("runtimeConnectWaiting"))).toBeTruthy();
+  const waiting = dialog.getByText(t("runtimeConnectWaiting"));
+  expect(waiting.closest(".overflow-y-auto")).toBeNull();
 
   runtimes = [runtime, { ...offline, online: true }];
   await act(() => client.invalidateQueries({ queryKey: workKeys.runtimes(workspace.id) }));

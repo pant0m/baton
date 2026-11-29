@@ -31,6 +31,7 @@ test("button moves restore focus after rendering and announce the new position",
   expect(document.querySelector('[aria-live="polite"].sr-only')?.textContent)
     .toBe(sortLabels.position("B", 4, 4));
   expect(down.getAttribute("aria-disabled")).toBe("true");
+  expect(down.className).toContain("aria-disabled:cursor-not-allowed!");
   expect(down).toHaveProperty("disabled", false);
   down.focus();
   fireEvent.click(down);

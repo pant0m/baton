@@ -234,3 +234,21 @@ test("the command palette opens the quick-chat drawer", async () => {
   expect(screen.queryByRole("dialog", { name: t("commandPaletteLabel") })).toBeNull();
   expect(drawer()).toBeTruthy();
 });
+
+test("QuickChatDrawer omits redundant agent subline when chat title is empty", async () => {
+  const untitled = wireChat({ id: "chat-untitled", title: "" });
+  mountShell(paths.issues(workspace.slug), {
+    chats: [untitled],
+    details: {
+      "chat-untitled": { chat: untitled, messages: [wireMessage({ chat_id: "chat-untitled", body: "Hello" })], active_run: null, queued_runs: [] },
+    },
+  });
+  await screen.findByText("content");
+  fireEvent.click(launcher()!);
+  const panel = drawer()!;
+  const switcher = await within(panel).findByRole("combobox", { name: t("quickChatSwitchLabel") });
+  fireEvent.change(switcher, { target: { value: "chat-untitled" } });
+  const heading = await within(panel).findByRole("heading", { name: coder.name });
+  const subheader = heading.closest("div.border-b")!;
+  expect(within(subheader as HTMLElement).getAllByText(coder.name)).toHaveLength(1);
+});

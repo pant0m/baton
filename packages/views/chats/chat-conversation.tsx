@@ -3,6 +3,7 @@
 import {
   ApiError,
   membersQueryOptions,
+  paths,
   useAckChatDraftRecovery,
   useChat,
   useRestoreChat,
@@ -22,6 +23,7 @@ import { Markdown } from "../shared/markdown";
 import { useAuth } from "../platform/auth-context";
 import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
+import { NavigationLink } from "../platform/navigation";
 import { useRuntimes } from "../shared/runtime-display";
 import { ChatComposer, chatErrorMessage, describeChatExecutor, type ChatExecutorContext } from "./chat-composer";
 import { useChatDraftScopeStore } from "./chat-draft-store";
@@ -73,6 +75,7 @@ export function ChatMessageCard({
   compact?: boolean;
 }) {
   const isUser = message.role === "user";
+  const hasBody = message.body.trim().length > 0;
 
   return (
     <article
@@ -86,31 +89,50 @@ export function ChatMessageCard({
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           {!isUser && <Avatar name={agentLabel} kind="agent" size="xs" />}
           <span className="font-medium text-ink">{isUser ? t("chatRoleUser") : agentLabel}</span>
-          {message.status === "cancelled" && <Badge tone="warning">{t("chatMessageCancelled")}</Badge>}
+          {message.status === "cancelled" && (
+            <Badge tone="warning">{t(hasBody ? "chatMessageCancelled" : "chatMessageStopped")}</Badge>
+          )}
           {message.status === "failed" && <Badge tone="danger">{t("chatMessageFailed")}</Badge>}
           {isUser && message.steeredRunId && <Badge tone="info">{t("chatMessageSteered")}</Badge>}
         </div>
         <div className="flex items-center gap-1.5">
           <IssueTime value={message.createdAt} />
-          <CopyButton
-            variant="ghost"
-            size="md"
-            className="min-h-7 gap-1 px-2 py-0.5 text-caption opacity-70 transition-opacity group-hover:opacity-100 focus-visible:opacity-100"
-            value={message.body}
-            copyLabel={t("chatCopyMessage")}
-            copiedLabel={t("chatCopied")}
-            failedLabel={t("chatCopyFailed")}
-          />
+          {hasBody && (
+            <CopyButton
+              variant="ghost"
+              size="md"
+              className="min-h-7 gap-1 px-2 py-0.5 text-caption opacity-70 transition-opacity group-hover:opacity-100 focus-visible:opacity-100"
+              value={message.body}
+              copyLabel={t("chatCopyMessage")}
+              copiedLabel={t("chatCopied")}
+              failedLabel={t("chatCopyFailed")}
+            />
+          )}
         </div>
       </div>
-      <Markdown
-        source={message.body}
-        slug={slug}
-        members={members}
-        membersReady={membersReady}
-        membersTruncated={membersTruncated}
-      />
-      {message.body.trim() && <ChatIssueAction message={message} previous={previous} />}
+      {hasBody && (
+        <Markdown
+          source={message.body}
+          slug={slug}
+          members={members}
+          membersReady={membersReady}
+          membersTruncated={membersTruncated}
+        />
+      )}
+      {message.status === "cancelled" && !hasBody && (
+        <p className="text-caption text-muted">{t("chatMessageStoppedBeforeReply")}</p>
+      )}
+      {message.status === "failed" && (!hasBody || message.runId !== null) && (
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-caption text-muted">
+          {!hasBody && <span>{t("chatMessageFailedHint")}</span>}
+          {message.runId !== null && (
+            <NavigationLink href={paths.run(slug, message.runId)}>
+              {t("chatViewRunLog")}
+            </NavigationLink>
+          )}
+        </div>
+      )}
+      {hasBody && <ChatIssueAction message={message} previous={previous} />}
     </article>
   );
 }

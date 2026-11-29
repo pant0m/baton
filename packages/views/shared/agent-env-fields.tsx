@@ -15,10 +15,12 @@ export function AgentEnvFields({ rows, change, add, headers = false }: {
     change(rows.map(row => row.id === updated.id ? updated : row));
   }
 
+  const hasExisting = rows.some(row => row.existing);
+
   return (
     <fieldset className="grid gap-3 border-t border-divider pt-3">
       <legend className="pr-2 font-medium">{t(headers ? "mcpHeaders" : "agentEnvVars")}</legend>
-      <p className="text-caption text-muted">{t("agentEnvHint")}</p>
+      {hasExisting && <p className="text-caption text-muted">{t("agentEnvHint")}</p>}
       {rows.map(row => (
         <div key={row.id} className="grid gap-2">
           {row.existing ? (

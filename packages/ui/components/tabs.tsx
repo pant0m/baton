@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 
 export interface NavTabItem {
   key: string;
@@ -15,10 +15,17 @@ export function NavTabs({ items, label, onNavigate, className = "" }: {
   onNavigate: (href: string) => void;
   className?: string;
 }) {
+  const activeRef = useRef<HTMLAnchorElement>(null);
+  const activeKey = items.find(item => item.active)?.key;
+
+  useEffect(() => {
+    activeRef.current?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+  }, [activeKey]);
+
   return (
     <nav aria-label={label} className={`flex items-center gap-1 overflow-x-auto border-b border-divider ${className}`}>
       {items.map(item => (
-        <a key={item.key} href={item.href} aria-current={item.active ? "page" : undefined}
+        <a key={item.key} ref={item.active ? activeRef : undefined} href={item.href} aria-current={item.active ? "page" : undefined}
           onClick={event => {
             if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
             event.preventDefault();

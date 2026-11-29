@@ -290,3 +290,10 @@ test("createIssue can target a workspace other than the current one", async () =
   await api.createIssue({ title: "Issue" }, { workspaceId: "created" });
   expect(new Headers(fetch.mock.calls[0]?.[1]?.headers).get("X-Workspace-ID")).toBe("created");
 });
+
+test("moveIssue can target a workspace other than the current one", async () => {
+  const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(Response.json({ ...issue, rebalanced: false }));
+  const api = createApiClient({ baseUrl: "https://baton.test", fetch, getWorkspaceId: () => "current" });
+  await api.moveIssue("ACM-12", { statusKey: "todo", beforeId: "ACM-11", afterId: null }, { workspaceId: "created" });
+  expect(new Headers(fetch.mock.calls[0]?.[1]?.headers).get("X-Workspace-ID")).toBe("created");
+});

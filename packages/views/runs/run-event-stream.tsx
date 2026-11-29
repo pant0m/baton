@@ -120,7 +120,8 @@ export function RunEventStream({ events }: { events: readonly RunEvent[] }) {
   const [pinned, setPinned] = useState<string>();
   const [collapsed, setCollapsed] = useState(false);
   const visible = filter === "all" ? steps : steps.filter(step => stepKind(step) === filter);
-  const selected = visible.find(step => stepKey(step) === pinned) ?? visible.at(-1);
+  const defaultSelected = [...visible].reverse().find(step => stepKind(step) !== "status") ?? visible.at(-1);
+  const selected = visible.find(step => stepKey(step) === pinned) ?? defaultSelected;
   const selectedKey = selected && stepKey(selected);
   const selectedButton = useRef<HTMLButtonElement>(null);
   const detail = useRef<HTMLDivElement>(null);
@@ -139,8 +140,8 @@ export function RunEventStream({ events }: { events: readonly RunEvent[] }) {
   }, [selectedKey, wide]);
 
   function select(step: LogStep) {
-    // A selection at the tail stays attached to the newest visible step.
-    setPinned(step === visible.at(-1) ? undefined : stepKey(step));
+    // Selecting the default tail step unpins so future non-status steps continue to follow.
+    setPinned(step === defaultSelected ? undefined : stepKey(step));
     setCollapsed(false);
   }
 

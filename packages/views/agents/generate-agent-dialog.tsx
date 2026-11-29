@@ -9,6 +9,7 @@ import { t } from "../i18n";
 import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
 import { LoadFeedback } from "../shared/load-feedback";
+import { runtimeOptionLabel } from "../shared/runtime-display";
 
 /**
  * Conversational draft generation: the first request creates a draft, later requests revise the draft as
@@ -59,7 +60,7 @@ export function GenerateAgentDialog({ runtimes, onDraft, onClose }: {
                 {control => <Select {...control} required disabled={pending} value={runtimeId}
                   onChange={event => setRuntimeId(event.target.value)}>
                   {!runtimes.some(runtime => runtime.id === runtimeId) && <option value={runtimeId}>{t("agentRuntimeUnavailable")}</option>}
-                  {runtimes.map(runtime => <option key={runtime.id} value={runtime.id}>{runtime.machineName}</option>)}
+                  {runtimes.map(runtime => <option key={runtime.id} value={runtime.id}>{runtimeOptionLabel(runtime)}</option>)}
                 </Select>}
               </Field>
               {requests.length > 0 && <section className="grid gap-2">

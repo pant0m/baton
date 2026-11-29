@@ -192,7 +192,7 @@ test("a standalone final with text and an error keeps distinct keys when another
   }
 });
 
-test("wide timeline follows new steps at the tail and keeps an older selection", () => {
+test("wide timeline follows new non-status steps, skips trailing lifecycle statuses, and keeps a pinned selection", () => {
   wideScreen();
   const entries = [delta("message", "First reply"), event("status", { phase: "settled" }),
     event("error", { message: "Latest error" }), event("status", { phase: "settled", aborted: true })];
@@ -200,16 +200,24 @@ test("wide timeline follows new steps at the tail and keeps an older selection",
   expect(stepButton(t("runStepReply")).getAttribute("aria-current")).toBe("step");
 
   rerender(<RunEventStream events={renderEvents(entries.slice(0, 2))} />);
-  expect(stepButton(t("runEventStatus")).getAttribute("aria-current")).toBe("step");
-  fireEvent.click(stepButton(t("runStepReply")));
+  expect(stepButton(t("runStepReply")).getAttribute("aria-current")).toBe("step");
+  expect(screen.getByText("First reply")).toBeTruthy();
+
   rerender(<RunEventStream events={renderEvents(entries.slice(0, 3))} />);
+  expect(stepButton(t("runLogError")).getAttribute("aria-current")).toBe("step");
+  expect(screen.getByText("Latest error")).toBeTruthy();
+
+  fireEvent.click(stepButton(t("runStepReply")));
+  rerender(<RunEventStream events={renderEvents(entries)} />);
   expect(screen.getByText("First reply")).toBeTruthy();
   expect(screen.queryByText("Latest error")).toBeNull();
 
   fireEvent.click(stepButton(t("runLogError")));
-  rerender(<RunEventStream events={renderEvents(entries)} />);
+  expect(screen.getByText("Latest error")).toBeTruthy();
+  expect(screen.queryByText(t("runStatusAborted"))).toBeNull();
+
+  fireEvent.click(screen.getAllByRole("button", { name: new RegExp(t("runEventStatus"), "u") })[1]!);
   expect(screen.getByText(t("runStatusAborted"))).toBeTruthy();
-  expect(screen.queryByText("Latest error")).toBeNull();
 });
 
 test("narrow timeline renders only the expanded detail inside its step", () => {
@@ -231,7 +239,7 @@ test("narrow timeline renders only the expanded detail inside its step", () => {
   expect(screen.queryByText("Reply body")).toBeNull();
 });
 
-test("canonical deltas, tool calls, turn ends, and statuses render as run steps", () => {
+test("canonical deltas, tool calls, turn ends, and statuses render as run steps and skip trailing lifecycle status by default", () => {
   render(<RunEventStream events={renderEvents([
     event("message", { type: "delta", delta: "Draft reply" }),
     event("tool_start", { callId: "call", name: "search", args: { term: "Baton" } }),
@@ -239,14 +247,30 @@ test("canonical deltas, tool calls, turn ends, and statuses render as run steps"
     event("message", { type: "turn_end", texts: ["Final reply"], thinkings: [] }),
     event("status", { phase: "settled", aborted: true }),
   ])} />);
-  expect(screen.getByText(t("runStatusAborted"))).toBeTruthy();
-  fireEvent.click(stepButton(t("runStepReply")));
-  expect(screen.getByText("Final reply")).toBeTruthy();
-  expect(screen.queryByText("Draft reply")).toBeNull();
-  fireEvent.click(stepButton("search"));
   expect(within(stepButton("search")).getByText(t("runToolCompleted"))).toBeTruthy();
   expect(screen.getByText(t("runToolTruncated"))).toBeTruthy();
   expect(screen.getByText("Found")).toBeTruthy();
+  expect(screen.queryByText(t("runStatusAborted"))).toBeNull();
+  fireEvent.click(stepButton(t("runStepReply")));
+  expect(screen.getByText("Final reply")).toBeTruthy();
+  expect(screen.queryByText("Draft reply")).toBeNull();
+  fireEvent.click(stepButton(t("runEventStatus")));
+  expect(screen.getByText(t("runStatusAborted"))).toBeTruthy();
+});
+
+test("a completed multi-turn run defaults to the final assistant reply instead of trailing turn_end and settled statuses", () => {
+  render(<RunEventStream events={renderEvents([
+    event("tool_start", { callId: "call-1", name: "read_file", args: { path: "README.md" } }),
+    event("tool_end", { callId: "call-1", result: "ok", isError: false, durationMs: 12 }),
+    event("status", { phase: "turn_end", willRetry: false }),
+    event("message", { type: "delta", delta: "Summary of findings" }),
+    event("message", { type: "turn_end", texts: ["Summary of findings"], thinkings: [] }),
+    event("status", { phase: "turn_end", willRetry: false }),
+    event("status", { phase: "settled", aborted: false }),
+  ])} />);
+  expect(screen.getByText("Summary of findings")).toBeTruthy();
+  expect(screen.queryByText(t("runStatusAgentEnded"))).toBeNull();
+  expect(screen.queryByText(t("runStatusSettled"))).toBeNull();
 });
 
 test("the running summary ticks from the start time and sums reported costs including zero", async () => {

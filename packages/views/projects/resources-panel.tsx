@@ -79,22 +79,25 @@ export function ResourcesPanel({ projectId, deleting = false }: { projectId: str
                   <dl className="grid min-w-0 gap-1">
                     <div>
                       <dt><Badge tone="neutral">{t("projectRepository")}</Badge></dt>
-                      <dd className="font-medium">{resource.label || resource.ref.url}</dd>
+                      <dd className="font-medium wrap-anywhere">{resource.label || resource.ref.url}</dd>
                     </div>
                     {resource.label && <div>
                       <dt className="sr-only">{t("projectRepositoryUrl")}</dt>
-                      <dd>{resource.ref.url}</dd>
+                      <dd className="wrap-anywhere">{resource.ref.url}</dd>
                     </div>}
                     {resource.ref.gitRef && <div className="flex flex-wrap gap-x-2 text-caption">
-                      <dt className="text-muted">{t("projectGitRef")}</dt><dd>{resource.ref.gitRef}</dd>
+                      <dt className="text-muted">{t("projectGitRef")}</dt><dd className="min-w-0 wrap-anywhere">{resource.ref.gitRef}</dd>
                     </div>}
                   </dl>
                   <div className="flex flex-wrap gap-1">
-                    <Button variant="secondary" size="sm" onClick={() => setDialog({ type: "edit", resource })}>
-                      {t("projectEditResource", { name: resource.label || resource.ref.url })}
+                    <Button variant="secondary" size="sm" aria-label={t("projectEditResource", { name: resource.label || resource.ref.url })}
+                      onClick={() => setDialog({ type: "edit", resource })}>
+                      {t("projectEditShort")}
                     </Button>
-                    <Button variant="ghost" size="sm" className="text-danger-ink! hover:bg-danger-surface!" onClick={() => setDialog({ type: "remove", resource })}>
-                      {t("projectRemoveResource", { name: resource.label || resource.ref.url })}
+                    <Button variant="ghost" size="sm" className="text-danger-ink! hover:bg-danger-surface!"
+                      aria-label={t("projectRemoveResource", { name: resource.label || resource.ref.url })}
+                      onClick={() => setDialog({ type: "remove", resource })}>
+                      {t("projectRemoveShort")}
                     </Button>
                   </div>
                 </div>
@@ -103,10 +106,10 @@ export function ResourcesPanel({ projectId, deleting = false }: { projectId: str
                   <div className="flex flex-wrap items-start justify-between gap-2">
                     <div className="grid min-w-0 gap-1">
                       <p><Badge tone="info">{t("projectLocalDirectory")}</Badge></p>
-                      {resource.label && <p className="font-medium">{resource.label}</p>}
+                      {resource.label && <p className="font-medium wrap-anywhere">{resource.label}</p>}
                       <dl className="grid gap-1">
-                        <div className="flex flex-wrap gap-x-2"><dt className="text-muted">{t("projectMachine")}</dt><dd>{machineNames.get(resource.ref.machineId) ?? resource.ref.machineId}</dd></div>
-                        <div className="flex flex-wrap gap-x-2"><dt className="text-muted">{t("projectDirectoryPath")}</dt><dd>{resource.ref.path}</dd></div>
+                        <div className="flex flex-wrap gap-x-2"><dt className="text-muted">{t("projectMachine")}</dt><dd className="min-w-0 wrap-anywhere">{machineNames.get(resource.ref.machineId) ?? resource.ref.machineId}</dd></div>
+                        <div className="flex flex-wrap gap-x-2"><dt className="text-muted">{t("projectDirectoryPath")}</dt><dd className="min-w-0 wrap-anywhere">{resource.ref.path}</dd></div>
                         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                           <dt className="text-muted">{t("projectDirectoryMode")}</dt>
                           <dd>
@@ -130,8 +133,10 @@ export function ResourcesPanel({ projectId, deleting = false }: { projectId: str
                       </dl>
                     </div>
                     {resource.ref.mode !== "unknown" && (
-                      <Button variant="ghost" size="sm" className="text-danger-ink! hover:bg-danger-surface!" onClick={() => setDialog({ type: "remove", resource })}>
-                        {t("projectRemoveResource", { name: resource.label || resource.ref.path })}
+                      <Button variant="ghost" size="sm" className="text-danger-ink! hover:bg-danger-surface!"
+                        aria-label={t("projectRemoveResource", { name: resource.label || resource.ref.path })}
+                        onClick={() => setDialog({ type: "remove", resource })}>
+                        {t("projectRemoveShort")}
                       </Button>
                     )}
                   </div>

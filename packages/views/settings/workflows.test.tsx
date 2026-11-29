@@ -49,15 +49,28 @@ test("workflow editor keeps head and tail fixed and reorders only the middle", a
     body: { name: wd.name, description: "", steps: wireSteps([full[0]!, full[1]!, full[3]!, full[2]!, ...full.slice(4)]) } }]));
 });
 
-test("workflow editor shows the computed default for 'when done move to'", async () => {
-  edit();
+test("workflow editor shows the computed default for 'when done move to' and hides transitions on clean terminal steps", async () => {
+  const customDone = status("shipped", "Shipped", "done", 1);
+  const steps = [...full.slice(0, 4), step("shipped", 4), ...full.slice(4).map(item => ({ ...item, position: item.position + 1 }))];
+  mountSettings(<WorkflowEditor id="flow" />, path => {
+    if (path === "/api/statuses") return Response.json({ statuses: [...library, customDone] });
+    if (path === "/api/members") return Response.json({ members: [alice] });
+    if (path === "/api/agents") return Response.json({ agents: [activeAgent, archivedAgent] });
+    if (path === "/api/squads") return Response.json({ squads: [activeSquad] });
+    return Response.json(workflow(steps));
+  });
   await screen.findByRole("group", { name: "Review" });
   expect(within(row("Review").getByLabelText(t("workflowNext"))).getByRole("option", {
-    name: t("workflowDefaultNext", { name: t("statusDone") }),
+    name: t("workflowDefaultNext", { name: "Shipped" }),
   })).toBeTruthy();
-  expect(within(row(t("statusDone")).getByLabelText(t("workflowNext"))).getByRole("option", {
+  expect(within(row("Shipped").getByLabelText(t("workflowNext"))).getByRole("option", {
     name: t("workflowDefaultNoNext"),
   })).toBeTruthy();
+  expect(row(t("statusBlocked")).getByLabelText(t("workflowNext"))).toBeTruthy();
+  for (const terminal of [t("statusDone"), t("statusCancelled")]) {
+    expect(row(terminal).queryByLabelText(t("workflowNext"))).toBeNull();
+    expect(row(terminal).queryByLabelText(t("workflowBack"))).toBeNull();
+  }
 });
 
 test("backlog, done and cancelled offer no handoff control", async () => {
