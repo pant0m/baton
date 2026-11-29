@@ -1,9 +1,11 @@
 package middleware_test
 
 import (
+	"context"
 	"encoding/hex"
 	"encoding/json"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -15,7 +17,9 @@ import (
 	"baton/server/internal/auth"
 	"baton/server/internal/config"
 	"baton/server/internal/middleware"
+	"baton/server/internal/service"
 	"baton/server/internal/testutil"
+	db "baton/server/pkg/db/generated"
 )
 
 var secret = []byte("0123456789abcdef0123456789abcdef")
@@ -257,6 +261,111 @@ func TestAuthCookieSecureUsesConfiguredAppURL(t *testing.T) {
 				if cookie.Secure != secure {
 					t.Errorf("%s Secure = %t, want %t", cookie.Name, cookie.Secure, secure)
 				}
+			}
+		})
+	}
+}
+
+func TestCanceledContextSilencesErrorLogsWhileDBErrorsStillLog(t *testing.T) {
+	now := time.Date(2026, 11, 29, 8, 0, 0, 0, time.UTC)
+	nowFn := func() time.Time { return now }
+	cfg := config.Config{JWTSecret: secret, AuthTokenTTL: time.Hour}
+	sessionToken, err := auth.SignSession(secret, uuid.New(), now, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pat := "bat_" + strings.Repeat("a", 40)
+	runToken := "bat_run_" + strings.Repeat("b", 40)
+	wsID := uuid.New()
+
+	livePool := testutil.NewDB(t)
+	brokenPool := testutil.NewEmptyDB(t)
+
+	okHandler := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	})
+
+	cases := []struct {
+		name    string
+		wantMsg string
+	}{
+		{name: "session user", wantMsg: "load session user"},
+		{name: "pat lookup", wantMsg: "authenticate access token"},
+		{name: "run token lookup", wantMsg: "authenticate run token"},
+		{name: "member workspace scope", wantMsg: "load workspace scope"},
+		{name: "run workspace scope", wantMsg: "load run workspace scope"},
+	}
+
+	runCase := func(t *testing.T, useBrokenDB bool, reqCtx context.Context, name string) (int, string) {
+		t.Helper()
+		pool := livePool
+		if useBrokenDB {
+			pool = brokenPool
+		}
+		q := db.New(pool)
+		var logs testutil.LogBuffer
+		logger := slog.New(slog.NewTextHandler(&logs, nil))
+		authDeps := middleware.Deps{
+			Account: service.NewAccountService(pool, q, cfg, nowFn, logger),
+			Tokens:  service.NewTokenService(q, nowFn),
+			Runs:    service.NewRunService(pool, q, nowFn),
+			Config:  cfg,
+			Now:     nowFn,
+			Logger:  logger,
+		}
+		wsDeps := middleware.WorkspaceDeps{
+			Workspaces: service.NewWorkspaceService(pool, q, nowFn),
+			Logger:     logger,
+		}
+
+		req := httptest.NewRequestWithContext(reqCtx, http.MethodGet, "/api/test", nil)
+		var h http.Handler
+		switch name {
+		case "session user":
+			req.AddCookie(&http.Cookie{Name: middleware.SessionCookieName, Value: sessionToken})
+			h = middleware.RequireActor(authDeps)(okHandler)
+		case "pat lookup":
+			req.Header.Set("Authorization", "Bearer "+pat)
+			h = middleware.RequireActor(authDeps)(okHandler)
+		case "run token lookup":
+			req.Header.Set("Authorization", "Bearer "+runToken)
+			h = middleware.RequireActor(authDeps)(okHandler)
+		case "member workspace scope":
+			req.Header.Set("X-Workspace-ID", wsID.String())
+			h = middleware.RequireWorkspace(wsDeps)(okHandler)
+		case "run workspace scope":
+			req = req.WithContext(service.WithRunPrincipal(req.Context(), service.RunPrincipal{
+				WorkspaceID: wsID, RunID: uuid.New(), AgentID: uuid.New(), Scope: "issue",
+			}, runToken))
+			req.Header.Set("X-Workspace-ID", wsID.String())
+			h = middleware.RequireWorkspace(wsDeps)(okHandler)
+		default:
+			t.Fatalf("unknown case %q", name)
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec.Code, logs.String()
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name+"/canceled", func(t *testing.T) {
+			canceledCtx, cancel := context.WithCancel(t.Context())
+			cancel()
+			code, logOut := runCase(t, false, canceledCtx, tc.name)
+			if code != http.StatusInternalServerError {
+				t.Fatalf("status = %d, want 500", code)
+			}
+			if strings.Contains(logOut, "level=ERROR") {
+				t.Fatalf("canceled context emitted ERROR log: %s", logOut)
+			}
+		})
+		t.Run(tc.name+"/db_error", func(t *testing.T) {
+			code, logOut := runCase(t, true, t.Context(), tc.name)
+			if code != http.StatusInternalServerError {
+				t.Fatalf("status = %d, want 500", code)
+			}
+			if !strings.Contains(logOut, "level=ERROR") || !strings.Contains(logOut, tc.wantMsg) {
+				t.Fatalf("genuine DB error missing ERROR log %q: %s", tc.wantMsg, logOut)
 			}
 		})
 	}

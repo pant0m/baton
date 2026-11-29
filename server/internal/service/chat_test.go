@@ -483,7 +483,7 @@ func TestChatFallbackAcknowledgementAndRetryKeepTurnOrder(t *testing.T) {
 		t.Fatalf("fallback = %+v", fallback.Chat)
 	}
 	detail, err := chats.Get(ctx, f.ws, f.owner, chat.ID, service.ChatGetInput{Limit: 1, BeforeTurnSeq: new(int64(2))})
-	if err != nil || len(detail.Messages) != 3 {
+	if err != nil || len(detail.Messages) != 2 {
 		t.Fatalf("turn group = %+v, %v", detail, err)
 	}
 	for _, msg := range detail.Messages {
@@ -491,6 +491,133 @@ func TestChatFallbackAcknowledgementAndRetryKeepTurnOrder(t *testing.T) {
 			t.Fatalf("wrong turn = %+v", msg)
 		}
 	}
+}
+
+func TestChatTransientRetrySkipsEmptyFailedBubbleAndPreservesPartialOutput(t *testing.T) {
+	t.Run("empty attempt 1 then attempt 2 completes", func(t *testing.T) {
+		f := newRunFixture(t)
+		ctx := t.Context()
+		chats, chat := newRunChat(t, f)
+		publisher := &testutil.RecordingPublisher{}
+		f.runs.SetPublisher(publisher)
+
+		sent, err := chats.SendMessage(ctx, f.ws, f.owner, chat.ID, service.SendChatMessageInput{Body: "Hello"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.mustClaim(t, sent.Run.ID)
+		publisher.Drain()
+
+		firstOut, err := f.runs.FinishRun(ctx, f.ws, f.owner, sent.Run.ID, f.finishRequest("failed", "transient"))
+		if err != nil || firstOut.RetryRunID == nil {
+			t.Fatalf("attempt 1 finish = %+v, %v", firstOut, err)
+		}
+		for _, ev := range publisher.Drain() {
+			if ev.Type == service.EventChatMessageChanged {
+				t.Fatalf("attempt 1 with empty output emitted assistant message event: %+v", ev)
+			}
+		}
+
+		retry := f.mustClaim(t, *firstOut.RetryRunID)
+		doneReq := f.finishRequest("completed", "")
+		doneReq.FinalText = "Final answer"
+		if _, err := f.runs.FinishRun(ctx, f.ws, f.owner, retry.Run.ID, doneReq); err != nil {
+			t.Fatal(err)
+		}
+
+		detail, err := chats.Get(ctx, f.ws, f.owner, chat.ID, service.ChatGetInput{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var assistants []db.ChatMessage
+		for _, m := range detail.Messages {
+			if m.Role == "assistant" {
+				assistants = append(assistants, m)
+			}
+		}
+		if len(assistants) != 1 || assistants[0].Status != "committed" || assistants[0].Body != "Final answer" || assistants[0].RunID.Bytes != retry.Run.ID {
+			t.Fatalf("assistants = %+v, want 1 committed reply from attempt 2", assistants)
+		}
+	})
+
+	t.Run("empty attempt 1 then attempt 2 fails", func(t *testing.T) {
+		f := newRunFixture(t)
+		ctx := t.Context()
+		chats, chat := newRunChat(t, f)
+
+		sent, err := chats.SendMessage(ctx, f.ws, f.owner, chat.ID, service.SendChatMessageInput{Body: "Hello"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.mustClaim(t, sent.Run.ID)
+		firstOut, err := f.runs.FinishRun(ctx, f.ws, f.owner, sent.Run.ID, f.finishRequest("failed", "transient"))
+		if err != nil || firstOut.RetryRunID == nil {
+			t.Fatalf("attempt 1 finish = %+v, %v", firstOut, err)
+		}
+
+		retry := f.mustClaim(t, *firstOut.RetryRunID)
+		secondOut, err := f.runs.FinishRun(ctx, f.ws, f.owner, retry.Run.ID, f.finishRequest("failed", "transient"))
+		if err != nil || secondOut.RetryRunID != nil {
+			t.Fatalf("attempt 2 finish = %+v, %v", secondOut, err)
+		}
+
+		detail, err := chats.Get(ctx, f.ws, f.owner, chat.ID, service.ChatGetInput{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var assistants []db.ChatMessage
+		for _, m := range detail.Messages {
+			if m.Role == "assistant" {
+				assistants = append(assistants, m)
+			}
+		}
+		if len(assistants) != 1 || assistants[0].Status != "failed" || assistants[0].Body != "" || assistants[0].RunID.Bytes != retry.Run.ID {
+			t.Fatalf("assistants = %+v, want 1 failed bubble from attempt 2", assistants)
+		}
+	})
+
+	t.Run("partial streamed output on attempt 1 is preserved", func(t *testing.T) {
+		f := newRunFixture(t)
+		ctx := t.Context()
+		chats, chat := newRunChat(t, f)
+
+		sent, err := chats.SendMessage(ctx, f.ws, f.owner, chat.ID, service.SendChatMessageInput{Body: "Hello"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.mustClaim(t, sent.Run.ID)
+		if _, err := f.runs.IngestEvents(ctx, f.ws, f.owner, sent.Run.ID, protocol.EventsBatchRequest{
+			RuntimeID: f.claim.RuntimeID, Generation: f.claim.Generation,
+			Events: []protocol.RunEventItem{{Seq: 1, Kind: "message", Payload: json.RawMessage(`{"type":"delta","delta":"Partial reply"}`)}},
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		firstOut, err := f.runs.FinishRun(ctx, f.ws, f.owner, sent.Run.ID, f.finishRequest("failed", "transient"))
+		if err != nil || firstOut.RetryRunID == nil {
+			t.Fatalf("attempt 1 finish = %+v, %v", firstOut, err)
+		}
+		retry := f.mustClaim(t, *firstOut.RetryRunID)
+		doneReq := f.finishRequest("completed", "")
+		doneReq.FinalText = "Complete retry reply"
+		if _, err := f.runs.FinishRun(ctx, f.ws, f.owner, retry.Run.ID, doneReq); err != nil {
+			t.Fatal(err)
+		}
+
+		detail, err := chats.Get(ctx, f.ws, f.owner, chat.ID, service.ChatGetInput{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var assistants []db.ChatMessage
+		for _, m := range detail.Messages {
+			if m.Role == "assistant" {
+				assistants = append(assistants, m)
+			}
+		}
+		if len(assistants) != 2 {
+			t.Fatalf("assistants = %+v, want both partial failed bubble and retry reply", assistants)
+		}
+	})
 }
 
 func TestAgentArchiveFencesChatSendAndTerminalizesPendingInputs(t *testing.T) {
@@ -733,6 +860,12 @@ func TestChatWithdrawnReceiptKeepsOriginalRun(t *testing.T) {
 			stopped, err := chats.StopRun(ctx, f.ws, f.owner, chat.ID, stopID)
 			if err != nil || stopped.RestoredDraft == nil || *stopped.RestoredDraft != in.Body {
 				t.Fatalf("stop = %+v, %v", stopped, err)
+			}
+			if !fallback {
+				detail, err := chats.Get(ctx, f.ws, f.owner, chat.ID, service.ChatGetInput{})
+				if err != nil || len(detail.Messages) != 0 {
+					t.Fatalf("transient retry stop left orphan messages = %+v, %v", detail.Messages, err)
+				}
 			}
 			replay := send()
 			if !replay.Replayed || !replay.Message.WithdrawnAt.Valid || replay.Message.ID != sent.Message.ID ||

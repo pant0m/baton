@@ -53,7 +53,9 @@ func RequireWorkspace(deps WorkspaceDeps) func(http.Handler) http.Handler {
 					return
 				}
 				if err != nil {
-					deps.Logger.Error("load run workspace scope", "error", err)
+					if r.Context().Err() == nil {
+						deps.Logger.Error("load run workspace scope", "error", err)
+					}
 					httpresponse.Error(w, http.StatusInternalServerError, "internal", "internal error", "")
 					return
 				}
@@ -72,7 +74,9 @@ func RequireWorkspace(deps WorkspaceDeps) func(http.Handler) http.Handler {
 			case errors.Is(err, service.ErrNotMember):
 				httpresponse.Error(w, http.StatusForbidden, "forbidden", "forbidden", "")
 			case err != nil:
-				deps.Logger.Error("load workspace scope", "error", err)
+				if r.Context().Err() == nil {
+					deps.Logger.Error("load workspace scope", "error", err)
+				}
 				httpresponse.Error(w, http.StatusInternalServerError, "internal", "internal error", "")
 			default:
 				ctx := context.WithValue(r.Context(), workspaceContextKey{}, workspaceScope{workspace: workspace, member: member})

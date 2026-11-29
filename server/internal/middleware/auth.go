@@ -140,7 +140,9 @@ func (deps Deps) requirePrincipal(allowRun bool) func(http.Handler) http.Handler
 				return
 			}
 			if err != nil {
-				deps.Logger.Error("load session user", "error", err)
+				if r.Context().Err() == nil {
+					deps.Logger.Error("load session user", "error", err)
+				}
 				httpresponse.Error(w, http.StatusInternalServerError, "internal", "internal error", "")
 				return
 			}
@@ -202,12 +204,12 @@ func (deps Deps) requireToken(w http.ResponseWriter, r *http.Request, next http.
 
 	token, err := deps.Tokens.GetUsable(r.Context(), auth.HashAccessToken(plain), deps.Now())
 	if err != nil {
-		deps.tokenAuthError(w, err)
+		deps.tokenAuthError(w, r, err)
 		return
 	}
 	user, err := deps.Account.GetUserByID(r.Context(), token.UserID)
 	if err != nil {
-		deps.tokenAuthError(w, err)
+		deps.tokenAuthError(w, r, err)
 		return
 	}
 
@@ -227,12 +229,14 @@ func (deps Deps) requireToken(w http.ResponseWriter, r *http.Request, next http.
 	next.ServeHTTP(w, r.WithContext(service.WithMemberActor(ctx, user.ID)))
 }
 
-func (deps Deps) tokenAuthError(w http.ResponseWriter, err error) {
+func (deps Deps) tokenAuthError(w http.ResponseWriter, r *http.Request, err error) {
 	if errors.Is(err, service.ErrAccessTokenNotFound) || errors.Is(err, service.ErrUserNotFound) {
 		httpresponse.Error(w, http.StatusUnauthorized, "unauthorized", "unauthorized", "")
 		return
 	}
-	deps.Logger.Error("authenticate access token", "error", err)
+	if r.Context().Err() == nil {
+		deps.Logger.Error("authenticate access token", "error", err)
+	}
 	httpresponse.Error(w, http.StatusInternalServerError, "internal", "internal error", "")
 }
 
@@ -266,7 +270,9 @@ func (deps Deps) requireRunToken(w http.ResponseWriter, r *http.Request, next ht
 	case errors.Is(err, service.ErrInvalidRunToken):
 		httpresponse.Error(w, http.StatusUnauthorized, "unauthorized", "unauthorized", "")
 	case err != nil:
-		deps.Logger.Error("authenticate run token", "error", err)
+		if r.Context().Err() == nil {
+			deps.Logger.Error("authenticate run token", "error", err)
+		}
 		httpresponse.Error(w, http.StatusInternalServerError, "internal", "internal error", "")
 	case !allowRun:
 		httpresponse.Error(w, http.StatusForbidden, "forbidden", "forbidden", "")

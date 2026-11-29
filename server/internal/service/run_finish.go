@@ -251,11 +251,12 @@ func (s *RunService) finishRun(ctx context.Context, wsID, owner, runID uuid.UUID
 			return err
 		}
 		if chat.ID != uuid.Nil {
-			assistant, err = finishChatTurn(ctx, q, chat, row, req, sessionID, now)
+			willRetry := req.Outcome == "failed" && req.FailureKind == "transient" && row.Attempt < 2 && agent.ID != uuid.Nil && !chat.ArchivedAt.Valid
+			assistant, err = finishChatTurn(ctx, q, chat, row, req, sessionID, willRetry, now)
 			if err != nil {
 				return err
 			}
-			if req.Outcome == "failed" && req.FailureKind == "transient" && row.Attempt < 2 && agent.ID != uuid.Nil && !chat.ArchivedAt.Valid {
+			if willRetry {
 				retry, err = enqueueRunRetry(ctx, q, row, agent, now)
 				if err != nil {
 					return err
@@ -477,7 +478,7 @@ func enqueueRunRetry(ctx context.Context, q *db.Queries, row db.Run, agent db.Ag
 	})
 }
 
-func finishChatTurn(ctx context.Context, q *db.Queries, chat db.Chat, row db.Run, req protocol.FinishRunRequest, sessionID string, now time.Time) (db.ChatMessage, error) {
+func finishChatTurn(ctx context.Context, q *db.Queries, chat db.Chat, row db.Run, req protocol.FinishRunRequest, sessionID string, willRetry bool, now time.Time) (db.ChatMessage, error) {
 	if req.Outcome == "failed" {
 		if err := q.DeleteAgentChatSession(ctx, db.DeleteAgentChatSessionParams{WorkspaceID: chat.WorkspaceID, ChatID: chat.ID}); err != nil {
 			return db.ChatMessage{}, err
@@ -497,6 +498,9 @@ func finishChatTurn(ctx context.Context, q *db.Queries, chat db.Chat, row db.Run
 			return db.ChatMessage{}, err
 		}
 		body, _ = reconstructChatOutput(events)
+	}
+	if willRetry && body == "" {
+		return db.ChatMessage{}, nil
 	}
 	status := req.Outcome
 	if status == "completed" {

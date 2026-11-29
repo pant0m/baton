@@ -827,7 +827,14 @@ func resolveLocalBranchPlan(ctx context.Context, cfg WorkspaceConfig, gitRoot st
 			}
 		}
 	}
-	agentSeg := sanitizeBranchSegment(agentName, "agent")
+	agentSeg := sanitizeBranchSegment(agentName, "")
+	if agentSeg == "" {
+		if owner.AgentID != "" {
+			agentSeg = "agent-" + shortUUIDSegment(owner.AgentID)
+		} else {
+			agentSeg = "agent"
+		}
+	}
 	fallback := localBranchPlan{
 		name: fmt.Sprintf("baton/%s/%s", agentSeg, shortUUIDSegment(runID)),
 		base: headSHA,

@@ -330,3 +330,60 @@ func TestLocalWorktreeFailClosedErrors(t *testing.T) {
 		t.Fatalf("empty-repo error = %v", err)
 	}
 }
+
+func TestLocalWorktreeDisambiguatesNonASCIIAgentNames(t *testing.T) {
+	base, err := canonicalPath(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo := filepath.Join(base, "repo")
+	initTestLocalGitRepo(t, repo, map[string]string{"readme.md": "hello\n"})
+	cfg := WorkspaceConfig{DataDir: filepath.Join(base, "data"), BrowseRoot: base, MachineID: "mac-1"}
+	var locks DirLocks
+
+	wsID, issueID, projectID := uuid.New(), uuid.New(), uuid.New()
+	agentA := uuid.MustParse("aaaa1111-2222-3333-4444-555566667777")
+	agentB := uuid.MustParse("bbbb8888-2222-3333-4444-555566667777")
+
+	b1 := makeWorktreeBundle(wsID, agentA, issueID, projectID, "架构师甲", "BAT-42", cfg.MachineID, repo)
+	w1, rel1, err := prepareWorkspace(t.Context(), cfg, &locks, b1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, filepath.Join(w1.Name(), "a.txt"), "from agent A\n")
+	out1, err := w1.localWorktree.finalize(t.Context())
+	rel1()
+	if err != nil || out1.Branch != "baton/agent-aaaa1111/bat-42" {
+		t.Fatalf("agent A finalize = %+v, %v, want branch baton/agent-aaaa1111/bat-42", out1, err)
+	}
+
+	b2 := makeWorktreeBundle(wsID, agentB, issueID, projectID, "审查员乙", "BAT-42", cfg.MachineID, repo)
+	w2, rel2, err := prepareWorkspace(t.Context(), cfg, &locks, b2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, filepath.Join(w2.Name(), "b.txt"), "from agent B\n")
+	out2, err := w2.localWorktree.finalize(t.Context())
+	rel2()
+	if err != nil || out2.Branch != "baton/agent-bbbb8888/bat-42" {
+		t.Fatalf("agent B finalize = %+v, %v, want branch baton/agent-bbbb8888/bat-42", out2, err)
+	}
+
+	// Mixed-ASCII and pure ASCII names remain unchanged.
+	headSHA, err := workspaceGit(cfg).Output(t.Context(), "", "-C", repo, "rev-parse", "HEAD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	asciiPlan := resolveLocalBranchPlan(t.Context(), cfg, repo, makeWorktreeBundle(wsID, agentA, issueID, projectID, "Builder", "BAT-43", cfg.MachineID, repo), headSHA)
+	if asciiPlan.name != "baton/builder/bat-43" {
+		t.Fatalf("ASCII plan = %q, want baton/builder/bat-43", asciiPlan.name)
+	}
+	mixedPlan := resolveLocalBranchPlan(t.Context(), cfg, repo, makeWorktreeBundle(wsID, agentA, issueID, projectID, "架构师-architect", "BAT-43", cfg.MachineID, repo), headSHA)
+	if mixedPlan.name != "baton/architect/bat-43" {
+		t.Fatalf("mixed plan = %q, want baton/architect/bat-43", mixedPlan.name)
+	}
+	nilOwnerPlan := resolveLocalBranchPlan(t.Context(), cfg, repo, nil, headSHA)
+	if !strings.HasPrefix(nilOwnerPlan.name, "baton/agent/") {
+		t.Fatalf("nil owner plan = %q, want baton/agent/...", nilOwnerPlan.name)
+	}
+}
