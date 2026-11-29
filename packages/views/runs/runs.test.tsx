@@ -30,27 +30,20 @@ const runtime = {
 const usage = { provider: "Provider", model: "Model", input_tokens: 10, output_tokens: 20, cache_read_tokens: 7,
   cache_write_tokens: 8, total_tokens: 45, cost_usd: null, observation_seq: 7 };
 const event = (kind: string, payload: unknown, created_at = time) => ({ kind, payload, created_at });
-const delta = (kind: "message" | "thinking", value: string) => event(kind, {
-  type: "message_update", assistantMessageEvent: {
-    type: kind === "message" ? "text_delta" : "thinking_delta", delta: value, contentIndex: 0,
-  },
-});
+const delta = (kind: "message" | "thinking", value: string) => event(kind, { type: "delta", delta: value });
 const events = [
   delta("thinking", "Think "), delta("thinking", "ahead"),
   delta("message", "Draft "), delta("message", "response"),
-  event("tool_start", { type: "tool_execution_start", toolCallId: "call", toolName: "search", args: { term: "Baton" } }),
-  event("tool_update", { type: "tool_execution_update", toolCallId: "call", partial: true }),
+  event("tool_start", { callId: "call", name: "search", args: { term: "Baton" } }),
+  event("tool_update", { callId: "call", partial: true }),
 ];
 const tail = [
-  event("message", { type: "message_end", message: { role: "assistant", content: [
-    { type: "thinking", thinking: "Think ahead" }, { type: "text", text: "Final response" },
-  ] } }),
-  event("tool_end", { type: "tool_execution_end", toolCallId: "call", isError: false,
-    result: { content: [{ type: "text", text: "Search result" }], details: { truncation: { truncated: true } } },
+  event("message", { type: "turn_end", texts: ["Final response"], thinkings: ["Think ahead"] }),
+  event("tool_end", { callId: "call", isError: false, truncated: true,
+    result: { content: [{ type: "text", text: "Search result" }] },
   }, "2026-11-27T00:00:01.200Z"),
-  event("tool_end", { type: "tool_execution_end", toolCallId: "standalone", toolName: "inspect",
-    isError: true, result: "Read failed", durationMs: 30 }),
-  event("status", { type: "agent_settled", aborted: false }),
+  event("tool_end", { callId: "standalone", name: "inspect", isError: true, result: "Read failed", durationMs: 30 }),
+  event("status", { phase: "settled", aborted: false }),
   event("future_event", ["forward-compatible"]),
   event("error", null),
 ];
@@ -146,13 +139,16 @@ function renderEvents(entries: ReturnType<typeof event>[]) {
   }).events;
 }
 
-const finalMessage = (content: unknown[], errorMessage?: string) =>
-  event("message", { type: "message_end", message: { role: "assistant", content, ...(errorMessage ? { errorMessage } : {}) } });
+const turnEnd = (texts: string[], { thinkings = [], unsupported, error }: {
+  thinkings?: string[]; unsupported?: unknown[]; error?: string;
+} = {}) => event("message", {
+  type: "turn_end", texts, thinkings, ...(unsupported ? { unsupported } : {}), ...(error ? { error } : {}),
+});
 
 test.each(["tool_start", "tool_update"])("a late %s fills the existing terminal tool card", kind => {
   render(<RunEventStream events={renderEvents([
-    event("tool_end", { toolCallId: "late", isError: true, result: "Failed result" }),
-    event(kind, { toolCallId: "late", toolName: "Late tool", args: { target: "example" } }),
+    event("tool_end", { callId: "late", isError: true, result: "Failed result" }),
+    event(kind, { callId: "late", name: "Late tool", args: { target: "example" } }),
   ])} />);
   const rows = screen.getAllByRole("listitem");
   expect(rows).toHaveLength(1);
@@ -165,8 +161,10 @@ test.each(["tool_start", "tool_update"])("a late %s fills the existing terminal 
 
 test.each([false, true])("preserves unknown final blocks alongside any recognized blocks (mixed: %s)", mixed => {
   const unknown = { type: "future_block", detail: "Future detail" };
-  const recognized = [{ type: "text", text: "Final text" }, { type: "thinking", thinking: "Final thought" }];
-  render(<RunEventStream events={renderEvents([finalMessage(mixed ? [...recognized, unknown] : [unknown])])} />);
+  const final = mixed
+    ? turnEnd(["Final text"], { thinkings: ["Final thought"], unsupported: [unknown] })
+    : turnEnd([], { unsupported: [unknown] });
+  render(<RunEventStream events={renderEvents([final])} />);
   expect(screen.getByText(/Future detail/)).toBeTruthy();
   if (mixed) {
     expect(screen.getByText(/Future detail/).textContent).not.toContain("Final text");
@@ -180,9 +178,9 @@ test.each([false, true])("preserves unknown final blocks alongside any recognize
 test("a standalone final with text and an error keeps distinct keys when another turn arrives", () => {
   const errors = vi.spyOn(console, "error").mockImplementation(() => {});
   try {
-    const first = finalMessage([{ type: "text", text: "First turn" }], "Final error");
+    const first = turnEnd(["First turn"], { error: "Final error" });
     const { rerender } = render(<RunEventStream events={renderEvents([first])} />);
-    rerender(<RunEventStream events={renderEvents([first, finalMessage([{ type: "text", text: "Second turn" }])])} />);
+    rerender(<RunEventStream events={renderEvents([first, turnEnd(["Second turn"])])} />);
     expect(screen.getByText("Second turn")).toBeTruthy();
     fireEvent.click(stepButton(t("runLogError")));
     expect(screen.getByText("Final error")).toBeTruthy();
@@ -196,8 +194,8 @@ test("a standalone final with text and an error keeps distinct keys when another
 
 test("wide timeline follows new steps at the tail and keeps an older selection", () => {
   wideScreen();
-  const entries = [delta("message", "First reply"), event("status", { type: "agent_settled" }),
-    event("error", { message: "Latest error" }), event("status", { type: "agent_settled", aborted: true })];
+  const entries = [delta("message", "First reply"), event("status", { phase: "settled" }),
+    event("error", { message: "Latest error" }), event("status", { phase: "settled", aborted: true })];
   const { rerender } = render(<RunEventStream events={renderEvents(entries.slice(0, 1))} />);
   expect(stepButton(t("runStepReply")).getAttribute("aria-current")).toBe("step");
 
@@ -233,7 +231,7 @@ test("narrow timeline renders only the expanded detail inside its step", () => {
   expect(screen.queryByText("Reply body")).toBeNull();
 });
 
-test("canonical run events render like their legacy equivalents", () => {
+test("canonical deltas, tool calls, turn ends, and statuses render as run steps", () => {
   render(<RunEventStream events={renderEvents([
     event("message", { type: "delta", delta: "Draft reply" }),
     event("tool_start", { callId: "call", name: "search", args: { term: "Baton" } }),
@@ -640,14 +638,14 @@ test.each([
   expect(within(card).queryByRole("time")).toBeNull();
 });
 
-test("assembleRunLog normalizes Claude Code and Codex text, thinking, and paired tool events", () => {
+test("assembleRunLog pairs canonical block, thinking, and tool events", () => {
   const steps = assembleRunLog([
-    { seq: 1, kind: "thinking", payload: { text: "Check git diff" }, createdAt: time },
-    { seq: 2, kind: "tool_start", payload: { id: "tu-1", name: "Bash", input: { command: "git status" } }, createdAt: time },
-    { seq: 3, kind: "tool_end", payload: { tool_use_id: "tu-1", is_error: false, output: "clean" }, createdAt: "2026-11-27T00:00:01Z" },
-    { seq: 4, kind: "tool_start", payload: { id: "cmd-1", name: "command_execution", input: { command: "go test" } }, createdAt: "2026-11-27T00:00:02Z" },
-    { seq: 5, kind: "tool_end", payload: { tool_use_id: "cmd-1", is_error: true, output: "FAIL" }, createdAt: "2026-11-27T00:00:03Z" },
-    { seq: 6, kind: "message", payload: { role: "assistant", text: "All reviewed." }, createdAt: "2026-11-27T00:00:04Z" },
+    { seq: 1, kind: "thinking", payload: { type: "block", text: "Check git diff" }, createdAt: time },
+    { seq: 2, kind: "tool_start", payload: { callId: "tu-1", name: "Bash", args: { command: "git status" } }, createdAt: time },
+    { seq: 3, kind: "tool_end", payload: { callId: "tu-1", isError: false, result: "clean" }, createdAt: "2026-11-27T00:00:01Z" },
+    { seq: 4, kind: "tool_start", payload: { callId: "cmd-1", name: "command_execution", args: { command: "go test" } }, createdAt: "2026-11-27T00:00:02Z" },
+    { seq: 5, kind: "tool_end", payload: { callId: "cmd-1", isError: true, result: "FAIL" }, createdAt: "2026-11-27T00:00:03Z" },
+    { seq: 6, kind: "message", payload: { type: "block", text: "All reviewed." }, createdAt: "2026-11-27T00:00:04Z" },
   ]);
   expect(steps).toHaveLength(4);
   expect(steps[0]).toMatchObject({ kind: "thinking", text: "Check git diff" });

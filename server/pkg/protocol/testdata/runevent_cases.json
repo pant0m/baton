@@ -102,43 +102,6 @@
       ],
       "reconstructedText": "",
       "hadActivity": false
-    },
-    {
-      "name": "legacy Pi message_update deltas and assistant message_end",
-      "events": [
-        { "kind": "message", "payload": { "type": "message_update", "assistantMessageEvent": { "type": "text_delta", "delta": "first" } } },
-        { "kind": "message", "payload": { "type": "message_end", "message": { "role": "assistant", "content": [{ "type": "text", "text": "first" }] } } },
-        { "kind": "message", "payload": { "type": "message_update", "assistantMessageEvent": { "type": "text_delta", "delta": " second" } } }
-      ],
-      "reconstructedText": "first second",
-      "hadActivity": true
-    },
-    {
-      "name": "legacy non-assistant message_end is ignored",
-      "events": [
-        { "kind": "message_end", "payload": { "message": { "role": "user", "content": [{ "type": "text", "text": "Please fix the bug." }] } } },
-        { "kind": "message", "payload": { "type": "message_end", "message": { "role": "toolResult", "content": [{ "type": "text", "text": "tool output" }] } } },
-        { "kind": "message_end", "payload": { "message": { "role": "assistant", "content": [{ "type": "thinking", "thinking": "hmm" }, { "type": "text", "text": "Fixed." }] } } }
-      ],
-      "reconstructedText": "Fixed.",
-      "hadActivity": true
-    },
-    {
-      "name": "only non-assistant legacy messages produce nothing",
-      "events": [
-        { "kind": "message_end", "payload": { "message": { "role": "user", "content": [{ "type": "text", "text": "Hello?" }] } } }
-      ],
-      "reconstructedText": "",
-      "hadActivity": false
-    },
-    {
-      "name": "legacy event kinds",
-      "events": [
-        { "kind": "message_end", "payload": { "message": { "role": "assistant", "content": [{ "type": "text", "text": "x" }] } } },
-        { "kind": "text_delta", "payload": { "text": "y" } }
-      ],
-      "reconstructedText": "x\n\ny",
-      "hadActivity": true
     }
   ]
 }

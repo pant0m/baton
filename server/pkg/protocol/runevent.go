@@ -8,8 +8,8 @@ import (
 	"unicode/utf8"
 )
 
-// Run event kinds. Every adapter emits only these kinds; the server also
-// accepts the legacy "message_end" and "text_delta" kinds of stored history.
+// Run event kinds. Every adapter emits only these kinds, the server stores
+// only these kinds, and the run_events_kind_check constraint enforces it.
 const (
 	EventKindMessage    = "message"
 	EventKindThinking   = "thinking"
@@ -144,180 +144,68 @@ type NormalizedRunEvent struct {
 	Raw    json.RawMessage
 }
 
-// legacyPayload holds every field a canonical or historical payload used.
-type legacyPayload struct {
-	Type  string          `json:"type"`
-	Delta json.RawMessage `json:"delta"`
-	Text  json.RawMessage `json:"text"`
-	Role  string          `json:"role"`
-
-	Texts       []string          `json:"texts"`
-	Thinkings   []string          `json:"thinkings"`
-	Unsupported []json.RawMessage `json:"unsupported"`
-
-	Message json.RawMessage `json:"message"`
-	Update  *struct {
-		Type  string `json:"type"`
-		Delta string `json:"delta"`
-	} `json:"assistantMessageEvent"`
-
-	CallID     string          `json:"callId"`
-	ToolCallID string          `json:"toolCallId"`
-	ID         string          `json:"id"`
-	ToolUseID  string          `json:"tool_use_id"`
-	Name       string          `json:"name"`
-	ToolName   string          `json:"toolName"`
-	Args       json.RawMessage `json:"args"`
-	Input      json.RawMessage `json:"input"`
-	Result     json.RawMessage `json:"result"`
-	Output     json.RawMessage `json:"output"`
-	IsError    *bool           `json:"isError"`
-	IsErrorAlt *bool           `json:"is_error"`
-	Partial    bool            `json:"partial"`
-	Truncated  bool            `json:"truncated"`
-	Truncation *struct {
-		Truncated bool `json:"truncated"`
-	} `json:"truncation"`
-	DurationMs *float64 `json:"durationMs"`
-
-	Phase     string          `json:"phase"`
-	Subtype   string          `json:"subtype"`
-	WillRetry bool            `json:"willRetry"`
-	Aborted   bool            `json:"aborted"`
-	Error     json.RawMessage `json:"error"`
-	Code      string          `json:"code"`
-}
-
-type legacyMessage struct {
-	Role         string            `json:"role"`
-	Content      []json.RawMessage `json:"content"`
-	ErrorMessage string            `json:"errorMessage"`
-}
-
-// NormalizeRunEvent decodes a canonical payload or any payload shape that
-// earlier daemon versions stored, so history keeps rendering after upgrades.
+// NormalizeRunEvent decodes a stored event of the canonical contract. A
+// message or thinking event carries a DeltaPayload or BlockPayload, a message
+// event may carry a TurnEndPayload, and tool, status, and error events carry
+// a ToolEventPayload, StatusPayload, or ErrorPayload. Anything else, including
+// a payload with a missing required field or a field of the wrong JSON type,
+// is EventKindOther. Migration 037 rewrote the payload dialects of earlier
+// daemons, so no other shape is stored.
 func NormalizeRunEvent(kind string, raw json.RawMessage) NormalizedRunEvent {
 	out := NormalizedRunEvent{Kind: EventKindOther, Raw: raw}
-	var p legacyPayload
-	objectPayload := json.Unmarshal(raw, &p) == nil
 	switch kind {
-	case EventKindMessage, EventKindThinking, "message_end", "text_delta":
-		if objectPayload {
-			if text, textKind := normalizeText(kind, &p); text != nil {
-				out.Kind, out.Text = textKind, text
-			}
+	case EventKindMessage, EventKindThinking:
+		if text := decodeText(kind, raw); text != nil {
+			out.Kind, out.Text = kind, text
 		}
 	case EventKindToolStart, EventKindToolUpdate, EventKindToolEnd:
-		if objectPayload {
-			if tool := normalizeTool(&p); tool != nil {
-				out.Kind, out.Tool = kind, tool
-			}
+		var tool ToolEventPayload
+		if decodeObject(raw, &tool) && tool.CallID != "" {
+			out.Kind, out.Tool = kind, &tool
 		}
 	case EventKindStatus:
-		if objectPayload {
-			if status := normalizeStatus(&p); status != nil {
-				out.Kind, out.Status = kind, status
-			}
+		var status StatusPayload
+		if decodeObject(raw, &status) && status.Phase != "" {
+			out.Kind, out.Status = kind, &status
 		}
 	case EventKindError:
-		if message, code := normalizeError(raw, objectPayload, &p); message != "" {
-			out.Kind, out.Error = kind, &ErrorPayload{Message: message, Code: code}
+		var failure ErrorPayload
+		if decodeObject(raw, &failure) && failure.Message != "" {
+			out.Kind, out.Error = kind, &failure
 		}
 	}
 	return out
 }
 
-func rawString(raw json.RawMessage) (string, bool) {
-	var text string
-	if len(raw) == 0 || json.Unmarshal(raw, &text) != nil {
-		return "", false
-	}
-	return text, true
+// decodeObject decodes a JSON object payload into dst.
+func decodeObject(raw json.RawMessage, dst any) bool {
+	trimmed := bytes.TrimSpace(raw)
+	return len(trimmed) != 0 && trimmed[0] == '{' && json.Unmarshal(trimmed, dst) == nil
 }
 
-func normalizeText(kind string, p *legacyPayload) (*TextEvent, string) {
-	textKind := EventKindMessage
-	if kind == EventKindThinking {
-		textKind = EventKindThinking
+func decodeText(kind string, raw json.RawMessage) *TextEvent {
+	var p struct {
+		Type        string            `json:"type"`
+		Delta       *string           `json:"delta"`
+		Text        *string           `json:"text"`
+		Texts       []string          `json:"texts"`
+		Thinkings   []string          `json:"thinkings"`
+		Unsupported []json.RawMessage `json:"unsupported"`
+		Error       string            `json:"error"`
 	}
-	switch p.Type {
-	case TextDelta, "text_delta", "thinking_delta":
-		delta, ok := rawString(p.Delta)
-		if !ok {
-			return nil, ""
-		}
-		switch p.Type {
-		case "text_delta":
-			textKind = EventKindMessage
-		case "thinking_delta":
-			textKind = EventKindThinking
-		}
-		return &TextEvent{Type: TextDelta, Delta: delta}, textKind
-	case TextBlock:
-		text, ok := rawString(p.Text)
-		if !ok {
-			return nil, ""
-		}
-		return &TextEvent{Type: TextBlock, Text: text}, textKind
-	case TextTurnEnd:
+	if !decodeObject(raw, &p) {
+		return nil
+	}
+	switch {
+	case p.Type == TextDelta && p.Delta != nil:
+		return &TextEvent{Type: TextDelta, Delta: *p.Delta}
+	case p.Type == TextBlock && p.Text != nil:
+		return &TextEvent{Type: TextBlock, Text: *p.Text}
+	case p.Type == TextTurnEnd && kind == EventKindMessage:
 		return &TextEvent{Type: TextTurnEnd, Texts: nonNil(p.Texts), Thinkings: nonNil(p.Thinkings),
-			Unsupported: p.Unsupported, Error: errorText(p.Error)}, EventKindMessage
-	case "message_update":
-		if p.Update == nil {
-			return nil, ""
-		}
-		switch p.Update.Type {
-		case "text_delta":
-			textKind = EventKindMessage
-		case "thinking_delta":
-			textKind = EventKindThinking
-		default:
-			return nil, ""
-		}
-		return &TextEvent{Type: TextDelta, Delta: p.Update.Delta}, textKind
+			Unsupported: p.Unsupported, Error: p.Error}
 	}
-	if p.Type == "message_end" || kind == "message_end" {
-		return legacyTurnEnd(p.Message)
-	}
-	if p.Role != "" && p.Role != "assistant" {
-		return nil, ""
-	}
-	if delta, ok := rawString(p.Delta); ok && p.Type == "" {
-		return &TextEvent{Type: TextDelta, Delta: delta}, textKind
-	}
-	if text, ok := rawString(p.Text); ok && p.Type == "" {
-		if kind == "text_delta" {
-			return &TextEvent{Type: TextDelta, Delta: text}, EventKindMessage
-		}
-		return &TextEvent{Type: TextBlock, Text: text}, textKind
-	}
-	return nil, ""
-}
-
-func legacyTurnEnd(raw json.RawMessage) (*TextEvent, string) {
-	var message legacyMessage
-	if json.Unmarshal(raw, &message) != nil || message.Role != "assistant" {
-		return nil, ""
-	}
-	text := &TextEvent{Type: TextTurnEnd, Texts: []string{}, Thinkings: []string{}, Error: message.ErrorMessage}
-	for _, rawBlock := range message.Content {
-		var block struct {
-			Type     string  `json:"type"`
-			Text     *string `json:"text"`
-			Thinking *string `json:"thinking"`
-		}
-		switch {
-		case json.Unmarshal(rawBlock, &block) != nil:
-			text.Unsupported = append(text.Unsupported, rawBlock)
-		case block.Type == "text" && block.Text != nil:
-			text.Texts = append(text.Texts, *block.Text)
-		case block.Type == "thinking" && block.Thinking != nil:
-			text.Thinkings = append(text.Thinkings, *block.Thinking)
-		default:
-			text.Unsupported = append(text.Unsupported, rawBlock)
-		}
-	}
-	return text, EventKindMessage
+	return nil
 }
 
 func nonNil(values []string) []string {
@@ -327,46 +215,9 @@ func nonNil(values []string) []string {
 	return values
 }
 
-func firstNonEmpty(values ...string) string {
-	for _, value := range values {
-		if value != "" {
-			return value
-		}
-	}
-	return ""
-}
-
-func present(raw json.RawMessage) bool { return len(bytes.TrimSpace(raw)) != 0 }
-
-func normalizeTool(p *legacyPayload) *ToolEventPayload {
-	callID := firstNonEmpty(p.CallID, p.ToolCallID, p.ID, p.ToolUseID)
-	if callID == "" {
-		return nil
-	}
-	tool := &ToolEventPayload{CallID: callID, Name: firstNonEmpty(p.Name, p.ToolName), Partial: p.Partial}
-	switch {
-	case present(p.Args):
-		tool.Args = p.Args
-	case present(p.Input):
-		tool.Args = p.Input
-	}
-	switch {
-	case present(p.Result):
-		tool.Result = p.Result
-	case present(p.Output):
-		tool.Result = p.Output
-	}
-	tool.IsError = (p.IsError != nil && *p.IsError) || (p.IsErrorAlt != nil && *p.IsErrorAlt)
-	tool.Truncated = p.Truncated || (p.Truncation != nil && p.Truncation.Truncated) || ResultTruncated(tool.Result)
-	if p.DurationMs != nil && *p.DurationMs >= 0 {
-		duration := int64(*p.DurationMs)
-		tool.DurationMs = &duration
-	}
-	return tool
-}
-
 // ResultTruncated reports whether a tool result marks its output truncated at
 // result.truncated, result.details.truncated, or result.details.truncation.truncated.
+// Adapters use it to set ToolEventPayload.Truncated.
 func ResultTruncated(raw json.RawMessage) bool {
 	var result struct {
 		Truncated bool `json:"truncated"`
@@ -385,54 +236,6 @@ func ResultTruncated(raw json.RawMessage) bool {
 	}
 	details := result.Details
 	return details != nil && (details.Truncated || (details.Truncation != nil && details.Truncation.Truncated))
-}
-
-func normalizeStatus(p *legacyPayload) *StatusPayload {
-	status := &StatusPayload{Phase: p.Phase, Subtype: p.Subtype, WillRetry: p.WillRetry, Aborted: p.Aborted,
-		IsError: (p.IsError != nil && *p.IsError) || (p.IsErrorAlt != nil && *p.IsErrorAlt)}
-	if status.Phase != "" {
-		return status
-	}
-	switch p.Type {
-	case "agent_end", "result", "turn.completed":
-		status.Phase = StatusTurnEnd
-	case "turn.failed":
-		status.Phase, status.IsError = StatusTurnEnd, true
-	case "agent_settled":
-		status.Phase = StatusSettled
-	case "":
-		return nil
-	default:
-		status.Phase = p.Type
-	}
-	return status
-}
-
-// errorText reads an error string or an object with a message field.
-func errorText(raw json.RawMessage) string {
-	if text, ok := rawString(raw); ok {
-		return text
-	}
-	var nested struct {
-		Message string `json:"message"`
-	}
-	if len(raw) != 0 && json.Unmarshal(raw, &nested) == nil {
-		return nested.Message
-	}
-	return ""
-}
-
-func normalizeError(raw json.RawMessage, objectPayload bool, p *legacyPayload) (string, string) {
-	if text, ok := rawString(raw); ok {
-		return text, ""
-	}
-	if !objectPayload {
-		return "", ""
-	}
-	if message, ok := rawString(p.Message); ok && message != "" {
-		return message, p.Code
-	}
-	return errorText(p.Error), p.Code
 }
 
 // ReconstructAssistantText rebuilds the visible reply of a run that ended

@@ -210,7 +210,7 @@ test("chat API client functions call the frozen endpoints and serialize paramete
     .mockResolvedValueOnce(Response.json({ chat: { ...wireChat, title: "Updated" } }))
     .mockResolvedValueOnce(Response.json({ message: wireMessage, run: wireRun, run_input: null }, { status: 201 }))
     .mockResolvedValueOnce(Response.json({
-      events: [{ seq: 1, kind: "text_delta", payload: { text: "hi" }, created_at: now }],
+      events: [{ seq: 1, kind: "message", payload: { type: "delta", delta: "hi" }, created_at: now }],
       has_more: false,
       next_after_seq: 1,
     }))
@@ -241,7 +241,7 @@ test("chat API client functions call the frozen endpoints and serialize paramete
     target_run_id: runId,
   })).resolves.toMatchObject({ message: parsedMessage, run: { id: runId }, runInput: null });
   await expect(api.listChatRunEvents(chatId, runId, { afterSeq: 0, limit: 100 })).resolves.toEqual({
-    events: [{ seq: 1, kind: "text_delta", payload: { text: "hi" }, createdAt: now }],
+    events: [{ seq: 1, kind: "message", payload: { type: "delta", delta: "hi" }, createdAt: now }],
     hasMore: false,
     nextAfterSeq: 1,
   });
@@ -279,17 +279,17 @@ test("chat API client functions call the frozen endpoints and serialize paramete
 test("chat work keys and chatRunEventsQueryOptions drain event pages incrementally", async () => {
   const listEvents = vi.fn<ApiClient["listChatRunEvents"]>()
     .mockResolvedValueOnce({
-      events: [{ seq: 1, kind: "text_delta", payload: { text: "a" }, createdAt: now }],
+      events: [{ seq: 1, kind: "message", payload: { type: "delta", delta: "a" }, createdAt: now }],
       hasMore: true,
       nextAfterSeq: 1,
     })
     .mockResolvedValueOnce({
-      events: [{ seq: 2, kind: "text_delta", payload: { text: "b" }, createdAt: now }],
+      events: [{ seq: 2, kind: "message", payload: { type: "delta", delta: "b" }, createdAt: now }],
       hasMore: false,
       nextAfterSeq: 2,
     })
     .mockResolvedValueOnce({
-      events: [{ seq: 3, kind: "message_end", payload: { text: "ab" }, createdAt: now }],
+      events: [{ seq: 3, kind: "message", payload: { type: "turn_end", texts: ["ab"], thinkings: [] }, createdAt: now }],
       hasMore: false,
       nextAfterSeq: 3,
     });

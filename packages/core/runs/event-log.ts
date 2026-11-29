@@ -1,10 +1,10 @@
 import type { RunEvent } from "./schema";
 
 /**
- * The single frontend reader for run event payloads. Engines report the same facts in different dialects
- * (Pi RPC frames, Claude Code and Codex stream records, Grok's streaming JSON) and older runs keep whatever
- * dialect they were recorded in. `normalizeRunEvent` maps both the canonical wire schema and every legacy
- * shape onto one discriminated union; the run log and the live chat turn are both built from it.
+ * The single frontend reader for run event payloads. Engine adapters translate their own stream dialects (Pi RPC
+ * frames, Claude Code and Codex stream records, Grok's streaming JSON) into the canonical `RunEvent` contract before
+ * anything is stored, and migration `037_normalize_run_events` rewrote every older row, so this decoder reads only
+ * that contract. Any other shape is kept as an `other` event so it stays visible instead of being guessed at.
  */
 
 export type RunEventPayload = RunEvent["payload"];
@@ -21,24 +21,25 @@ interface Normalized<K extends string> {
   event: RunEvent;
 }
 
-/** A streamed chunk appended to the open block of its channel. */
+/** A streamed chunk appended to the open block of its channel: `{"type":"delta","delta":"..."}`. */
 export interface NormalizedDelta extends Normalized<"delta"> {
   channel: RunEventChannel;
   delta: string;
 }
 
-/** The finalized content of an assistant turn; it supersedes the chunks streamed for that turn. */
+/**
+ * The finalized content of an assistant turn, `{"type":"turn_end","texts":[...],"thinkings":[...]}`. It supersedes
+ * every chunk streamed for that turn, so channels it leaves empty had no content.
+ */
 export interface NormalizedTurnEnd extends Normalized<"turn_end"> {
-  /** Recognized blocks in reported order; legacy snapshots may include empty blocks. */
+  /** Thinking blocks first, then text blocks, in reported order. */
   blocks: RunEventContentBlock[];
-  /** Content blocks no reader recognizes, kept so they stay visible. */
+  /** Content blocks the adapter could not translate, kept so they stay visible. */
   unsupported: RunEventPayload[];
   error?: string;
-  /** True when the event carried an authoritative content list, so channels it omits had no content. */
-  snapshot: boolean;
 }
 
-/** A completed block appended to the turn without replacing earlier blocks. */
+/** A completed block appended to the turn without replacing earlier blocks: `{"type":"block","text":"..."}`. */
 export interface NormalizedBlock extends Normalized<"block"> {
   channel: RunEventChannel;
   text: string;
@@ -101,128 +102,76 @@ const channelOf = (kind: string): RunEventChannel | undefined =>
   kind === "message" ? "text" : kind === "thinking" ? "thinking" : undefined;
 
 const toolPhases = new Map<string, ToolPhase>([["tool_start", "start"], ["tool_update", "update"], ["tool_end", "end"]]);
-/** Payload types whose `text` is not a finished block of its own. */
-const nonBlockTypes = new Set<RunEventPayload | undefined>([
-  "delta", "turn_end", "message_update", "message_end", "text_delta", "thinking_delta",
-]);
-/** Status types older adapters stored, by the canonical phase they stand for. */
-const legacyStatusPhases = new Map<RunEventPayload | undefined, string>([
-  ["agent_end", "turn_end"], ["result", "turn_end"], ["turn.completed", "turn_end"], ["turn.failed", "turn_end"],
-  ["agent_settled", "settled"],
-]);
 
-/** Legacy delta types; the type, not the event kind, names the channel. */
-const deltaChannels = new Map<RunEventPayload | undefined, RunEventChannel>([
-  ["text_delta", "text"], ["thinking_delta", "thinking"],
-]);
-
-function delta(event: RunEvent, payload: RunEventPayloadObject | undefined): NormalizedDelta | undefined {
-  const make = (channel: RunEventChannel | undefined, chunk: string | undefined): NormalizedDelta | undefined =>
-    channel && chunk !== undefined ? { kind: "delta", event, channel, delta: chunk } : undefined;
-  const channel = channelOf(event.kind);
-  if (channel && payload) {
-    if (payload.type === "delta") return make(channel, text(payload.delta));
-    if (payload.type === "message_update") {
-      const update = payloadObject(payload.assistantMessageEvent);
-      return make(deltaChannels.get(update?.type), text(update?.delta));
+/** Decodes a `message` or `thinking` event: a delta, a block, or (on `message` only) a turn end. */
+function textEvent(
+  event: RunEvent, channel: RunEventChannel, payload: RunEventPayloadObject | undefined,
+): NormalizedDelta | NormalizedBlock | NormalizedTurnEnd | undefined {
+  switch (payload?.type) {
+    case "delta": {
+      const chunk = text(payload.delta);
+      return chunk === undefined ? undefined : { kind: "delta", event, channel, delta: chunk };
     }
-    if (deltaChannels.has(payload.type)) return make(deltaChannels.get(payload.type), text(payload.delta));
-    if (payload.type === undefined) return make(channel, text(payload.delta));
-  }
-  if (event.kind === "text_delta" && payload) return make("text", text(payload.delta) ?? text(payload.text));
-  if (event.kind === "thinking_delta" && payload) {
-    return make("thinking", text(payload.delta) ?? text(payload.thinking) ?? text(payload.text));
-  }
-  return undefined;
-}
-
-function turnEnd(event: RunEvent, payload: RunEventPayloadObject): NormalizedTurnEnd | undefined {
-  if (event.kind === "message" && payload.type === "turn_end") {
-    return {
-      kind: "turn_end", event, snapshot: true,
-      blocks: [
-        ...strings(payload.thinkings).map(value => ({ kind: "thinking" as const, text: value })),
-        ...strings(payload.texts).map(value => ({ kind: "text" as const, text: value })),
-      ],
-      unsupported: Array.isArray(payload.unsupported) ? payload.unsupported : [],
-      error: nonEmpty(payload.error),
-    };
-  }
-  if (!((event.kind === "message" && payload.type === "message_end") || event.kind === "message_end")) return undefined;
-  const message = payloadObject(payload.message);
-  // A message another role ended (the user's prompt echoed back, a tool result) is not reply text.
-  if (typeof message?.role === "string" && message.role !== "assistant") return undefined;
-  const content = message?.content;
-  const error = nonEmpty(message?.errorMessage);
-  const blocks: RunEventContentBlock[] = [];
-  const unsupported: RunEventPayload[] = [];
-  if (Array.isArray(content)) {
-    for (const item of content) {
-      const block = payloadObject(item);
-      if (block?.type === "text" && typeof block.text === "string") blocks.push({ kind: "text", text: block.text });
-      else if (block?.type === "thinking" && typeof block.thinking === "string") {
-        blocks.push({ kind: "thinking", text: block.thinking });
-      } else unsupported.push(item);
+    case "block": {
+      const block = nonEmpty(payload.text);
+      return block === undefined ? undefined : { kind: "block", event, channel, text: block };
     }
-    return { kind: "turn_end", event, snapshot: true, blocks, unsupported, error };
+    case "turn_end":
+      if (channel !== "text") return undefined;
+      return {
+        kind: "turn_end", event,
+        blocks: [
+          ...strings(payload.thinkings).map(value => ({ kind: "thinking" as const, text: value })),
+          ...strings(payload.texts).map(value => ({ kind: "text" as const, text: value })),
+        ],
+        unsupported: Array.isArray(payload.unsupported) ? payload.unsupported : [],
+        error: nonEmpty(payload.error),
+      };
+    default:
+      return undefined;
   }
-  const fallback = nonEmpty(payload.text);
-  if (fallback !== undefined) blocks.push({ kind: "text", text: fallback });
-  return { kind: "turn_end", event, snapshot: false, blocks, unsupported, error };
 }
 
 function tool(event: RunEvent, phase: ToolPhase, payload: RunEventPayloadObject | undefined): NormalizedTool {
-  if (!payload) return { kind: "tool", event, phase, isError: false, partial: false, truncated: false };
-  const callId = nonEmpty(payload.callId) ?? nonEmpty(payload.toolCallId) ?? nonEmpty(payload.id) ??
-    nonEmpty(payload.tool_use_id);
-  const name = nonEmpty(payload.name) ?? nonEmpty(payload.toolName);
-  const args = payload.args !== undefined ? payload.args : payload.input;
-  const result = payload.result !== undefined ? payload.result : payload.output;
-  const resultObject = payloadObject(result);
-  const details = payloadObject(resultObject?.details);
-  const truncated = payload.truncated === true || resultObject?.truncated === true || details?.truncated === true ||
-    payloadObject(payload.truncation)?.truncated === true || payloadObject(details?.truncation)?.truncated === true;
-  const durationMs = typeof payload.durationMs === "number" && payload.durationMs >= 0 ? payload.durationMs : undefined;
+  const callId = nonEmpty(payload?.callId);
+  const name = nonEmpty(payload?.name);
+  const args = payload?.args;
+  const result = payload?.result;
+  const durationMs = typeof payload?.durationMs === "number" && payload.durationMs >= 0 ? payload.durationMs : undefined;
   return {
     kind: "tool", event, phase,
     ...(callId === undefined ? {} : { callId }),
     ...(name === undefined ? {} : { name }),
     ...(args === undefined ? {} : { args }),
     ...(result === undefined ? {} : { result }),
-    isError: payload.isError === true || payload.is_error === true,
-    partial: payload.partial === true,
-    truncated,
+    isError: payload?.isError === true,
+    partial: payload?.partial === true,
+    truncated: payload?.truncated === true,
     ...(durationMs === undefined ? {} : { durationMs }),
   };
 }
 
+/** `{"message":"...","code":"..."}`; a payload without a message is shown as-is, and `null` carries no detail. */
 function errorMessage(payload: RunEventPayload): string | undefined {
-  if (typeof payload === "string" && payload) return payload;
-  const object = payloadObject(payload);
-  const message = nonEmpty(object?.message) ?? nonEmpty(object?.error) ?? nonEmpty(payloadObject(object?.error)?.message);
+  const message = nonEmpty(payloadObject(payload)?.message);
   if (message !== undefined) return message;
   return payload === null ? undefined : describeRunEventPayload(payload);
 }
 
 export function normalizeRunEvent(event: RunEvent): NormalizedRunEvent {
   const payload = payloadObject(event.payload);
-  const streamed = delta(event, payload);
-  if (streamed) return streamed;
-  const final = payload && turnEnd(event, payload);
-  if (final) return final;
   const channel = channelOf(event.kind);
-  const discrete = channel && !nonBlockTypes.has(payload?.type) ? nonEmpty(payload?.text) : undefined;
-  if (channel && discrete !== undefined) return { kind: "block", event, channel, text: discrete };
+  if (channel) return textEvent(event, channel, payload) ?? { kind: "other", event };
   const phase = toolPhases.get(event.kind);
   if (phase) return tool(event, phase, payload);
   if (event.kind === "status") {
     return {
       kind: "status", event,
-      phase: nonEmpty(payload?.phase) ?? legacyStatusPhases.get(payload?.type) ?? nonEmpty(payload?.type),
+      phase: nonEmpty(payload?.phase),
       subtype: text(payload?.subtype),
       willRetry: payload?.willRetry === true,
       aborted: payload?.aborted === true,
-      isError: payload?.isError === true || payload?.is_error === true || payload?.type === "turn.failed",
+      isError: payload?.isError === true,
     };
   }
   if (event.kind === "error") return { kind: "error", event, message: errorMessage(event.payload) };
@@ -322,7 +271,7 @@ export function assembleRunLog(events: readonly RunEvent[]): LogStep[] {
     lastDelta = undefined;
 
     if (normalized.kind === "turn_end") {
-      const { blocks: final, unsupported, error, snapshot } = normalized;
+      const { blocks: final, unsupported, error } = normalized;
       if (final.length > 0) {
         const current = openTurn();
         const streamed = {
@@ -350,7 +299,6 @@ export function assembleRunLog(events: readonly RunEvent[]): LogStep[] {
       }
       turn = undefined;
       if (error) entries.push({ kind: "other", event: { ...event, kind: "error", payload: error } });
-      if (!final.length && !error && !snapshot) entries.push({ kind: "other", event });
       continue;
     }
 
@@ -448,10 +396,11 @@ export function reconstructChatStream(
         const texts = normalized.blocks.filter(block => block.kind === "text" && block.text).map(block => block.text);
         const thinkings = normalized.blocks.filter(block => block.kind === "thinking" && block.text)
           .map(block => block.text);
+        // The snapshot supersedes everything streamed in its turn, even a channel it reports as empty.
         if (texts.length > 0) completedTexts.push(texts.join(""));
-        if (texts.length > 0 || normalized.snapshot) trailingText = "";
         if (thinkings.length > 0) completedThinkings.push(thinkings.join("\n"));
-        if (thinkings.length > 0 || normalized.snapshot) trailingThinking = "";
+        trailingText = "";
+        trailingThinking = "";
         if (normalized.error) errors.push(normalized.error);
         break;
       }

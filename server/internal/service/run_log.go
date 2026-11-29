@@ -58,7 +58,7 @@ func (s *RunService) IngestEvents(ctx context.Context, wsID, owner, runID uuid.U
 			return protocol.EventsBatchResponse{}, ErrValidation{Field: "events", Message: "each event needs a positive sequence and a JSON payload"}
 		}
 		switch event.Kind {
-		case "message", "message_end", "text_delta", "thinking", "tool_start", "tool_update", "tool_end", "status", "error", "other":
+		case "message", "thinking", "tool_start", "tool_update", "tool_end", "status", "error", "other":
 		default:
 			return protocol.EventsBatchResponse{}, ErrValidation{Field: "events", Message: "unknown run event kind"}
 		}

@@ -1,7 +1,6 @@
 package daemon
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -1433,12 +1432,12 @@ func (d *daemon) sendEventsWithRedactor(ctx context.Context, runID uuid.UUID, so
 				return flush()
 			}
 			seq++
-			item := protocol.RunEventItem{Seq: seq, Kind: event.Kind, CreatedAt: event.CreatedAt,
-				Payload: redactEventPayload(event.Payload, redactor)}
+			payload, redactErr := redactor.RedactRunEvent(event.Kind, event.Payload)
+			item := protocol.RunEventItem{Seq: seq, Kind: event.Kind, CreatedAt: event.CreatedAt, Payload: payload}
 			raw, err := json.Marshal(item)
-			if err != nil || len(raw)+257 >= maxBatch {
+			if redactErr != nil || err != nil || len(raw)+257 >= maxBatch {
 				code := "event_too_large"
-				if err != nil {
+				if redactErr != nil || err != nil {
 					code = "invalid_event"
 				}
 				item.Kind = "error"
@@ -1456,55 +1455,6 @@ func (d *daemon) sendEventsWithRedactor(ctx context.Context, runID uuid.UUID, so
 			bytes += len(raw) + 1
 		}
 	}
-}
-
-func redactEventPayload(payload json.RawMessage, redactor *agent.Redactor) json.RawMessage {
-	if !json.Valid(payload) {
-		return payload
-	}
-	decoder := json.NewDecoder(bytes.NewReader(payload))
-	decoder.UseNumber()
-	var value any
-	if err := decoder.Decode(&value); err != nil {
-		return payload
-	}
-	encoded, err := json.Marshal(redactEventValue(value, "event", redactor))
-	if err != nil {
-		return nil
-	}
-	return encoded
-}
-
-func redactEventValue(value any, shape string, redactor *agent.Redactor) any {
-	switch value := value.(type) {
-	case string:
-		return sanitizeRunText(value, redactor)
-	case map[string]any:
-		for key, item := range value {
-			if (key == "type" && shape != "" && shape != "toolResult") || (key == "role" && shape == "message") {
-				if _, ok := item.(string); ok {
-					continue
-				}
-			}
-			childShape := ""
-			switch {
-			case shape == "event" && (key == "message" || key == "messages"):
-				childShape = "message"
-			case shape == "event" && key == "assistantMessageEvent":
-				childShape = "update"
-			case shape == "event" && (key == "result" || key == "partialResult"):
-				childShape = "toolResult"
-			case (shape == "message" || shape == "event" || shape == "toolResult") && key == "content":
-				childShape = "content"
-			}
-			value[key] = redactEventValue(item, childShape, redactor)
-		}
-	case []any:
-		for index, item := range value {
-			value[index] = redactEventValue(item, shape, redactor)
-		}
-	}
-	return value
 }
 
 func retryRunDelivery(parent context.Context, send func(context.Context) error) error {

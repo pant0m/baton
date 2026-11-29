@@ -68,3 +68,31 @@ func (r *Redactor) RedactEvent(payload any) (json.RawMessage, error) {
 	}
 	return r.RedactJSON(payload)
 }
+
+// RedactRunEvent redacts an encoded run event payload of the given kind, as
+// RedactEvent does for the payload it decodes to: a canonical payload keeps
+// its structure, and anything else (protocol.EventKindOther) has every key and
+// string value redacted.
+func (r *Redactor) RedactRunEvent(kind string, raw json.RawMessage) (json.RawMessage, error) {
+	event := protocol.NormalizeRunEvent(kind, raw)
+	switch {
+	case event.Text != nil:
+		switch t := event.Text; t.Type {
+		case protocol.TextDelta:
+			return r.RedactEvent(protocol.Delta(t.Delta))
+		case protocol.TextBlock:
+			return r.RedactEvent(protocol.Block(t.Text))
+		default:
+			turn := protocol.TurnEnd(t.Texts, t.Thinkings)
+			turn.Unsupported, turn.Error = t.Unsupported, t.Error
+			return r.RedactEvent(turn)
+		}
+	case event.Tool != nil:
+		return r.RedactEvent(*event.Tool)
+	case event.Status != nil:
+		return r.RedactEvent(*event.Status)
+	case event.Error != nil:
+		return r.RedactEvent(*event.Error)
+	}
+	return r.RedactJSON(raw)
+}

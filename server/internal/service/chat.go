@@ -670,7 +670,7 @@ func (s *ChatService) StopRun(ctx context.Context, ws, owner, id, runID uuid.UUI
 }
 
 // reconstructChatOutput rebuilds the reply of a stopped or failed chat run
-// from its stored events, in any engine's canonical or legacy shape.
+// from its stored canonical events.
 func reconstructChatOutput(rows []db.ListRunEventsInternalRow) (string, bool) {
 	events := make([]protocol.RunEventItem, len(rows))
 	for i, row := range rows {

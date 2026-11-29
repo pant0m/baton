@@ -156,29 +156,11 @@ function wireRun(overrides: Record<string, unknown> = {}) {
 }
 
 function makeDeltaEvent(kind: "message" | "thinking", value: string) {
-  return {
-    kind,
-    payload: {
-      type: "message_update",
-      assistantMessageEvent: {
-        type: kind === "message" ? "text_delta" : "thinking_delta",
-        delta: value,
-        contentIndex: 0,
-      },
-    },
-    created_at: time,
-  };
+  return { kind, payload: { type: "delta", delta: value }, created_at: time };
 }
 
-function makeMessageEndEvent(content: unknown[]) {
-  return {
-    kind: "message",
-    payload: {
-      type: "message_end",
-      message: { role: "assistant", content },
-    },
-    created_at: time,
-  };
+function makeTurnEndEvent(texts: string[], thinkings: string[]) {
+  return { kind: "message", payload: { type: "turn_end", texts, thinkings }, created_at: time };
 }
 
 test("createChatDraftStore merges recovered draft and preserves it across fresh reinitialization", () => {
@@ -193,20 +175,14 @@ test("createChatDraftStore merges recovered draft and preserves it across fresh 
   expect(storeA.getState().mergeRecoveredDraft("初始问题")).toBe("unchanged");
 });
 
-test("reconstructChatStream replaces deltas with message_end snapshots without double-rendering", () => {
+test("reconstructChatStream replaces deltas with turn_end snapshots without double-rendering", () => {
   const parsed = RunEventPageSchema.parse({
     events: [
       { ...makeDeltaEvent("thinking", "先分析 "), seq: 1 },
       { ...makeDeltaEvent("thinking", "日志"), seq: 2 },
       { ...makeDeltaEvent("message", "第一步"), seq: 3 },
       { ...makeDeltaEvent("message", "草稿"), seq: 4 },
-      {
-        ...makeMessageEndEvent([
-          { type: "thinking", thinking: "先分析日志" },
-          { type: "text", text: "第一步完成。" },
-        ]),
-        seq: 5,
-      },
+      { ...makeTurnEndEvent(["第一步完成。"], ["先分析日志"]), seq: 5 },
       { ...makeDeltaEvent("message", "第二步进行中"), seq: 6 },
     ],
     has_more: false,
@@ -289,19 +265,16 @@ test("ChatDetailPage renders ordered transcript, status badges, executor disclos
     makeDeltaEvent("message", "输出"),
     {
       kind: "tool_start",
-      payload: { toolCallId: "tool-1", toolName: "read_logs", args: { path: "build.log" } },
+      payload: { callId: "tool-1", name: "read_logs", args: { path: "build.log" } },
       created_at: time,
     },
   ];
   const finalEvents = [
     ...initialEvents,
-    makeMessageEndEvent([
-      { type: "thinking", thinking: "完整思考步骤" },
-      { type: "text", text: "最终流式回答" },
-    ]),
+    makeTurnEndEvent(["最终流式回答"], ["完整思考步骤"]),
     {
       kind: "tool_end",
-      payload: { toolCallId: "tool-1", isError: false, result: "OK", durationMs: 420 },
+      payload: { callId: "tool-1", isError: false, result: "OK", durationMs: 420 },
       created_at: laterTime,
     },
   ];
@@ -351,7 +324,7 @@ test("ChatDetailPage renders ordered transcript, status badges, executor disclos
   expect(firstMsg.compareDocumentPosition(secondMsg) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect(secondMsg.compareDocumentPosition(thirdMsg) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 
-  // Live streaming text appears, then message_end replaces deltas without double-rendering.
+  // Live streaming text appears, then turn_end replaces deltas without double-rendering.
   expect(await screen.findByText("流式输出")).toBeTruthy();
   expect(screen.getByText("read_logs")).toBeTruthy();
 
@@ -1197,12 +1170,12 @@ test("a preselected agent missing from a stale agent list is not swapped for ano
   expect(await within(dialog).findByRole("radio", { name: /Fresh Bot/u })).toHaveProperty("checked", true);
 });
 
-test("reconstructChatStream normalizes Claude Code and Codex message, thinking, and paired tool events", () => {
+test("reconstructChatStream decodes canonical block, thinking, and paired tool events", () => {
   const stream = reconstructChatStream([
-    { seq: 1, kind: "thinking", payload: { text: "Inspect repo" }, createdAt: time },
-    { seq: 2, kind: "tool_start", payload: { id: "tu-1", name: "Bash", input: { command: "ls" } }, createdAt: time },
-    { seq: 3, kind: "tool_end", payload: { tool_use_id: "tu-1", is_error: false, output: "README.md" }, createdAt: laterTime },
-    { seq: 4, kind: "message", payload: { role: "assistant", text: "Here is the summary." }, createdAt: laterTime },
+    { seq: 1, kind: "thinking", payload: { type: "block", text: "Inspect repo" }, createdAt: time },
+    { seq: 2, kind: "tool_start", payload: { callId: "tu-1", name: "Bash", args: { command: "ls" } }, createdAt: time },
+    { seq: 3, kind: "tool_end", payload: { callId: "tu-1", isError: false, result: "README.md" }, createdAt: laterTime },
+    { seq: 4, kind: "message", payload: { type: "block", text: "Here is the summary." }, createdAt: laterTime },
   ]);
   expect(stream.thinking).toEqual(["Inspect repo"]);
   expect(stream.text).toBe("Here is the summary.");

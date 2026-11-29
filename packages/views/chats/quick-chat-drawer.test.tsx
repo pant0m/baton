@@ -137,7 +137,7 @@ test("starting a chat inside the drawer streams the reply in place without leavi
   let detail: Detail = { chat: created, messages: [], active_run: null, queued_runs: [] };
   const events = [{
     kind: "message",
-    payload: { type: "message_update", assistantMessageEvent: { type: "text_delta", delta: "Streaming in the drawer", contentIndex: 0 } },
+    payload: { type: "delta", delta: "Streaming in the drawer" },
     created_at: time,
   }];
   const { writes, navigation, client } = mountShell(paths.issues(workspace.slug), {

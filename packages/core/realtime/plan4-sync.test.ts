@@ -122,12 +122,12 @@ test("chat-scoped run:changed updates chat caches without invalidating issue run
 test("chat-scoped run_event:created incrementally refreshes chatRunEventsQueryOptions", async () => {
   const listChatRunEvents = vi.fn<ApiClient["listChatRunEvents"]>()
     .mockResolvedValueOnce({
-      events: [{ seq: 1, kind: "text_delta", payload: { text: "A" }, createdAt: "2026-11-27T01:00:00Z" }],
+      events: [{ seq: 1, kind: "message", payload: { type: "delta", delta: "A" }, createdAt: "2026-11-27T01:00:00Z" }],
       hasMore: false,
       nextAfterSeq: 1,
     })
     .mockResolvedValueOnce({
-      events: [{ seq: 2, kind: "text_delta", payload: { text: "B" }, createdAt: "2026-11-27T01:00:01Z" }],
+      events: [{ seq: 2, kind: "message", payload: { type: "delta", delta: "B" }, createdAt: "2026-11-27T01:00:01Z" }],
       hasMore: false,
       nextAfterSeq: 2,
     });

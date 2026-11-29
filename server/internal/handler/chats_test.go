@@ -127,7 +127,7 @@ func TestPrivateChatHTTPRealtimeAndRunTokens(t *testing.T) {
 	page := collaborationFields(t, f.projectFixture, "GET", chatRun+"/events", "", 200)
 	issueField(t, page, "events", "[]")
 	resp, body = daemonRequest(t, f.projectFixture, f.pat, daemonRun+"/events", protocol.EventsBatchRequest{
-		RuntimeID: rt.ID, Generation: rt.Generation, Events: []protocol.RunEventItem{{Seq: 1, Kind: "text_delta", Payload: json.RawMessage(`{"text":"Private output"}`), CreatedAt: f.server.Clock.Now()}},
+		RuntimeID: rt.ID, Generation: rt.Generation, Events: []protocol.RunEventItem{{Seq: 1, Kind: "message", Payload: json.RawMessage(`{"type":"delta","delta":"Private output"}`), CreatedAt: f.server.Clock.Now()}},
 	})
 	projectFields(t, resp, body, 200)
 	expectRealtime(t, ownerSocket, f.ws, service.EventRunEventCreated)

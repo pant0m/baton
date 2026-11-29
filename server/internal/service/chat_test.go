@@ -167,7 +167,7 @@ func TestChatOwnershipFIFOAndFullCleanup(t *testing.T) {
 	if err != nil || steered.RunInput == nil {
 		t.Fatalf("steer = %+v, %v", steered, err)
 	}
-	log := protocol.EventsBatchRequest{RuntimeID: f.claim.RuntimeID, Generation: f.claim.Generation, Events: []protocol.RunEventItem{{Seq: 1, Kind: "message", Payload: json.RawMessage(`{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"hello"}]}}`)}}}
+	log := protocol.EventsBatchRequest{RuntimeID: f.claim.RuntimeID, Generation: f.claim.Generation, Events: []protocol.RunEventItem{{Seq: 1, Kind: "message", Payload: json.RawMessage(`{"type":"turn_end","texts":["hello"],"thinkings":[]}`)}}}
 	if _, err := f.runs.IngestEvents(ctx, f.ws, f.owner, third.Run.ID, log); err != nil {
 		t.Fatal(err)
 	}
@@ -239,11 +239,6 @@ var engineReplies = map[string]struct {
 		{Kind: "tool_end", Payload: json.RawMessage(`{"callId":"p1","result":{"content":[{"type":"text","text":"module x"}]}}`)},
 		{Kind: "message", Payload: json.RawMessage(`{"type":"delta","delta":"It is module x"}`)},
 	}, want: "Checking.\n\nIt is module x"},
-	"legacy claude blocks": {events: []protocol.RunEventItem{
-		{Kind: "message", Payload: json.RawMessage(`{"role":"assistant","text":"First"}`)},
-		{Kind: "tool_start", Payload: json.RawMessage(`{"id":"tu1","name":"Bash","input":{}}`)},
-		{Kind: "message", Payload: json.RawMessage(`{"role":"assistant","text":"Second"}`)},
-	}, want: "First\n\nSecond"},
 }
 
 func TestChatStopWaitsForCommittedOutputAndRecoversDraft(t *testing.T) {
@@ -268,15 +263,15 @@ func TestChatStopWaitsForCommittedOutputAndRecoversDraft(t *testing.T) {
 			f.claimCollaborationRun(t)
 			tx, pid := f.lockRunTestRow(t, ctx, "SELECT pg_backend_pid() FROM runs WHERE workspace_id=$1 AND id=$2 FOR UPDATE", sent.Run.ID)
 			q := f.q.WithTx(tx)
-			events := []protocol.RunEventItem{{Kind: "thinking", Payload: json.RawMessage(`{"delta":"private reasoning"}`)}}
+			events := []protocol.RunEventItem{{Kind: "thinking", Payload: json.RawMessage(`{"type":"delta","delta":"private reasoning"}`)}}
 			switch name {
 			case "partial redacted delta":
-				events = append(events, protocol.RunEventItem{Kind: "message", Payload: json.RawMessage(`{"type":"message_update","assistantMessageEvent":{"type":"text_delta","delta":"partial [REDACTED] [REDACTED]"}}`)})
+				events = append(events, protocol.RunEventItem{Kind: "message", Payload: json.RawMessage(`{"type":"delta","delta":"partial [REDACTED] [REDACTED]"}`)})
 			case "completed block and trailing delta":
 				events = append(events,
-					protocol.RunEventItem{Kind: "message", Payload: json.RawMessage(`{"type":"message_update","assistantMessageEvent":{"type":"text_delta","delta":"first"}}`)},
-					protocol.RunEventItem{Kind: "message", Payload: json.RawMessage(`{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"first"}]}}`)},
-					protocol.RunEventItem{Kind: "message", Payload: json.RawMessage(`{"type":"message_update","assistantMessageEvent":{"type":"text_delta","delta":" second"}}`)})
+					protocol.RunEventItem{Kind: "message", Payload: json.RawMessage(`{"type":"delta","delta":"first"}`)},
+					protocol.RunEventItem{Kind: "message", Payload: json.RawMessage(`{"type":"turn_end","texts":["first"],"thinkings":[]}`)},
+					protocol.RunEventItem{Kind: "message", Payload: json.RawMessage(`{"type":"delta","delta":" second"}`)})
 			default:
 				events = append(events, engineReplies[name].events...)
 			}

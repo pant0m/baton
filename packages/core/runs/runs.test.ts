@@ -27,8 +27,8 @@ const runView = {
   steerable: false, runMode: "json", contextReceipt: null,
   claimedAt: null, startedAt: null, finishedAt: null, lastHeartbeatAt: null, createdAt: now, updatedAt: now,
 };
-const event = (seq: number) => ({ seq, kind: "message", payload: { text: "hello" }, created_at: now });
-const eventView = (seq: number) => ({ seq, kind: "message", payload: { text: "hello" }, createdAt: now });
+const event = (seq: number) => ({ seq, kind: "message", payload: { type: "block", text: "hello" }, created_at: now });
+const eventView = (seq: number) => ({ seq, kind: "message", payload: { type: "block", text: "hello" }, createdAt: now });
 const usage = {
   provider: "provider", model: "model", input_tokens: 1, output_tokens: 2, cache_read_tokens: 3,
   cache_write_tokens: 4, total_tokens: 10, cost_usd: null, observation_seq: 7,

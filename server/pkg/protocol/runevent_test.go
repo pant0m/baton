@@ -94,122 +94,86 @@ func TestNormalizeRunEventCanonicalRoundTrip(t *testing.T) {
 	}
 }
 
-func TestNormalizeRunEventLegacyShapes(t *testing.T) {
-	text := func(kind, raw string) (string, *TextEvent) {
-		t.Helper()
-		got := NormalizeRunEvent(kind, json.RawMessage(raw))
-		return got.Kind, got.Text
-	}
-	for _, tc := range []struct {
-		kind, raw, wantKind, wantType, wantText string
-	}{
-		{"message", `{"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":0,"delta":"hi"}}`, EventKindMessage, TextDelta, "hi"},
-		{"thinking", `{"type":"message_update","assistantMessageEvent":{"type":"thinking_delta","delta":"hm"}}`, EventKindThinking, TextDelta, "hm"},
-		{"message", `{"type":"text_delta","delta":"bare"}`, EventKindMessage, TextDelta, "bare"},
-		{"thinking", `{"type":"thinking_delta","delta":"bare"}`, EventKindThinking, TextDelta, "bare"},
-		{"thinking", `{"delta":"private reasoning"}`, EventKindThinking, TextDelta, "private reasoning"},
-		{"message", `{"role":"assistant","text":"claude"}`, EventKindMessage, TextBlock, "claude"},
-		{"thinking", `{"text":"codex reasoning"}`, EventKindThinking, TextBlock, "codex reasoning"},
-		{"text_delta", `{"text":"old kind"}`, EventKindMessage, TextDelta, "old kind"},
-		{"message", `{"type":"message_update","assistantMessageEvent":{"type":"message_update","delta":"x"}}`, EventKindOther, "", ""},
-		{"message", `{"role":"user","text":"not the assistant"}`, EventKindOther, "", ""},
-		{"message", `[1,2]`, EventKindOther, "", ""},
-	} {
-		kind, got := text(tc.kind, tc.raw)
-		if kind != tc.wantKind {
-			t.Errorf("%s %s kind = %q, want %q", tc.kind, tc.raw, kind, tc.wantKind)
-			continue
-		}
-		if tc.wantType == "" {
-			if got != nil {
-				t.Errorf("%s %s decoded text %+v", tc.kind, tc.raw, got)
-			}
-			continue
-		}
-		if got == nil || got.Type != tc.wantType || got.Delta+got.Text != tc.wantText {
-			t.Errorf("%s %s = %+v, want %s %q", tc.kind, tc.raw, got, tc.wantType, tc.wantText)
-		}
-	}
-
-	kind, turn := text("message", `{"type":"message_end","message":{"role":"assistant","errorMessage":"HTTP 429",`+
-		`"content":[{"type":"text","text":"a"},{"type":"thinking","thinking":"t"},{"type":"toolCall","id":"x"},{"type":"text","text":"b"}]}}`)
-	if kind != EventKindMessage || turn == nil || turn.Type != TextTurnEnd || !slices.Equal(turn.Texts, []string{"a", "b"}) ||
-		!slices.Equal(turn.Thinkings, []string{"t"}) || len(turn.Unsupported) != 1 || turn.Error != "HTTP 429" {
-		t.Fatalf("legacy message_end = %q %+v", kind, turn)
-	}
-	if kind, turn := text("message_end", `{"message":{"role":"assistant","content":[{"type":"text","text":"kind only"}]}}`); kind != EventKindMessage ||
-		turn == nil || !slices.Equal(turn.Texts, []string{"kind only"}) {
-		t.Fatalf("legacy message_end kind = %q %+v", kind, turn)
-	}
-	if kind, turn := text("message", `{"type":"message_end","message":{"role":"toolResult","content":[]}}`); kind != EventKindOther || turn != nil {
-		t.Fatalf("non-assistant message_end = %q %+v", kind, turn)
-	}
-}
-
-func TestNormalizeRunEventLegacyTools(t *testing.T) {
-	for _, tc := range []struct {
-		kind, raw string
-		want      ToolEventPayload
-	}{
-		{"tool_start", `{"type":"tool_execution_start","toolCallId":"pi","toolName":"read","args":{"p":1}}`,
-			ToolEventPayload{CallID: "pi", Name: "read", Args: json.RawMessage(`{"p":1}`)}},
-		{"tool_start", `{"id":"tu1","name":"Bash","input":{"command":"ls"}}`,
-			ToolEventPayload{CallID: "tu1", Name: "Bash", Args: json.RawMessage(`{"command":"ls"}`)}},
-		{"tool_end", `{"tool_use_id":"tu1","is_error":true,"output":"denied"}`,
-			ToolEventPayload{CallID: "tu1", IsError: true, Result: json.RawMessage(`"denied"`)}},
-		{"tool_end", `{"toolCallId":"pi","isError":false,"result":{"content":[],"details":{"truncation":{"truncated":true}}},"durationMs":12.7}`,
-			ToolEventPayload{CallID: "pi", Result: json.RawMessage(`{"content":[],"details":{"truncation":{"truncated":true}}}`), Truncated: true}},
-		{"tool_end", `{"toolCallId":"pi","result":{"details":{"truncated":true}}}`,
-			ToolEventPayload{CallID: "pi", Result: json.RawMessage(`{"details":{"truncated":true}}`), Truncated: true}},
-		{"tool_end", `{"toolCallId":"pi","result":{"truncated":true}}`,
-			ToolEventPayload{CallID: "pi", Result: json.RawMessage(`{"truncated":true}`), Truncated: true}},
-		{"tool_end", `{"toolCallId":"pi","truncation":{"truncated":true}}`, ToolEventPayload{CallID: "pi", Truncated: true}},
-		{"tool_update", `{"type":"tool_execution_update","toolCallId":"pi","partial":true}`, ToolEventPayload{CallID: "pi", Partial: true}},
+func TestNormalizeRunEventDecodesOnlyTheCanonicalContract(t *testing.T) {
+	// Earlier daemon dialects, rewritten in storage by migration 037, and
+	// canonical shapes with a missing or mistyped required field are opaque.
+	for _, tc := range []struct{ kind, raw string }{
+		{"message", `{"type":"message_update","delta":"hi"}`},
+		{"message", `{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"a"}]}}`},
+		{"message", `{"type":"text_delta","delta":"bare"}`},
+		{"thinking", `{"type":"thinking_delta","delta":"bare"}`},
+		{"thinking", `{"delta":"untyped"}`},
+		{"message", `{"role":"assistant","text":"untyped block"}`},
+		{"message", `{"type":"delta"}`},
+		{"message", `{"type":"delta","delta":7}`},
+		{"message", `{"type":"block"}`},
+		{"thinking", `{"type":"turn_end","texts":["a"],"thinkings":[]}`},
+		{"message", `{"type":"turn_end","texts":"a"}`},
+		{"message", `[1,2]`},
+		{"message", `"text"`},
+		{"message", `null`},
+		{"message_end", `{"type":"delta","delta":"retired kind"}`},
+		{"text_delta", `{"type":"delta","delta":"retired kind"}`},
+		{"tool_start", `{"toolCallId":"pi","toolName":"read","args":{"p":1}}`},
+		{"tool_start", `{"name":"anonymous"}`},
+		{"tool_end", `{"callId":"c","durationMs":12.7}`},
+		{"tool_end", `{"callId":"c","isError":"yes"}`},
+		{"status", `{"type":"agent_end"}`},
+		{"status", `{"phase":""}`},
+		{"error", `"plain"`},
+		{"error", `{"error":"nested"}`},
+		{"error", `{"message":""}`},
+		{"other", `{"type":"x"}`},
 	} {
 		got := NormalizeRunEvent(tc.kind, json.RawMessage(tc.raw))
-		if got.Kind != tc.kind || got.Tool == nil {
-			t.Fatalf("%s %s = %+v", tc.kind, tc.raw, got)
+		if got.Kind != EventKindOther || got.Text != nil || got.Tool != nil || got.Status != nil || got.Error != nil || string(got.Raw) != tc.raw {
+			t.Errorf("%s %s = %+v, want an opaque other event", tc.kind, tc.raw, got)
 		}
-		tool := *got.Tool
-		durationOK := tool.DurationMs == nil || *tool.DurationMs == 12
-		tool.DurationMs = nil
-		if !durationOK || mustJSON(t, tool) != mustJSON(t, tc.want) {
-			t.Errorf("%s %s = %s, want %s", tc.kind, tc.raw, mustJSON(t, tool), mustJSON(t, tc.want))
-		}
-	}
-	if got := NormalizeRunEvent("tool_start", json.RawMessage(`{"name":"anonymous"}`)); got.Kind != EventKindOther || got.Tool != nil {
-		t.Fatalf("tool without a call ID = %+v", got)
 	}
 }
 
-func TestNormalizeRunEventLegacyStatusAndErrors(t *testing.T) {
-	for raw, want := range map[string]StatusPayload{
-		`{"type":"agent_end","willRetry":true}`:                         {Phase: StatusTurnEnd, WillRetry: true},
-		`{"type":"agent_settled","aborted":true}`:                       {Phase: StatusSettled, Aborted: true},
-		`{"type":"result","subtype":"error_max_turns","is_error":true}`: {Phase: StatusTurnEnd, Subtype: "error_max_turns", IsError: true},
-		`{"type":"turn.completed"}`:                                     {Phase: StatusTurnEnd},
-		`{"type":"turn.failed"}`:                                        {Phase: StatusTurnEnd, IsError: true},
-		`{"phase":"settled"}`:                                           {Phase: StatusSettled},
-	} {
-		got := NormalizeRunEvent("status", json.RawMessage(raw))
-		if got.Status == nil || *got.Status != want {
-			t.Errorf("status %s = %+v, want %+v", raw, got.Status, want)
-		}
+func TestNormalizeRunEventDecodesCanonicalFields(t *testing.T) {
+	turn := NormalizeRunEvent("message", json.RawMessage(`{"type":"turn_end","texts":["a","b"],"thinkings":["t"],"unsupported":[{"type":"toolCall"}],"error":"HTTP 429"}`))
+	if turn.Kind != EventKindMessage || turn.Text == nil || turn.Text.Type != TextTurnEnd || !slices.Equal(turn.Text.Texts, []string{"a", "b"}) ||
+		!slices.Equal(turn.Text.Thinkings, []string{"t"}) || len(turn.Text.Unsupported) != 1 || turn.Text.Error != "HTTP 429" {
+		t.Fatalf("turn end = %+v %+v", turn, turn.Text)
 	}
-	for raw, want := range map[string]ErrorPayload{
-		`{"message":"boom"}`: {Message: "boom"},
-		`{"code":"event_too_large","message":"Agent event payload was omitted"}`: {Message: "Agent event payload was omitted", Code: "event_too_large"},
-		`"plain"`:                        {Message: "plain"},
-		`{"error":"nested"}`:             {Message: "nested"},
-		`{"error":{"message":"object"}}`: {Message: "object"},
-	} {
-		got := NormalizeRunEvent("error", json.RawMessage(raw))
-		if got.Error == nil || *got.Error != want {
-			t.Errorf("error %s = %+v, want %+v", raw, got.Error, want)
-		}
+	if empty := NormalizeRunEvent("message", json.RawMessage(`{"type":"turn_end"}`)); empty.Text == nil || empty.Text.Texts == nil || empty.Text.Thinkings == nil {
+		t.Fatalf("turn end without texts = %+v", empty.Text)
 	}
-	if got := NormalizeRunEvent("other", json.RawMessage(`{"type":"x"}`)); got.Kind != EventKindOther || string(got.Raw) != `{"type":"x"}` {
-		t.Fatalf("other = %+v", got)
+	if delta := NormalizeRunEvent("thinking", json.RawMessage(`{"type":"delta","delta":""}`)); delta.Kind != EventKindThinking || delta.Text == nil || delta.Text.Delta != "" {
+		t.Fatalf("empty thinking delta = %+v", delta)
+	}
+	tool := NormalizeRunEvent("tool_end", json.RawMessage(`{"callId":"c","name":"read","result":{"details":{"truncated":true}},"isError":true,"truncated":true,"durationMs":12}`))
+	if tool.Tool == nil || tool.Tool.CallID != "c" || !tool.Tool.IsError || !tool.Tool.Truncated || tool.Tool.DurationMs == nil || *tool.Tool.DurationMs != 12 {
+		t.Fatalf("tool end = %+v", tool.Tool)
+	}
+	// Truncated is the stored flag; the decoder does not re-derive it.
+	if tool := NormalizeRunEvent("tool_end", json.RawMessage(`{"callId":"c","result":{"truncated":true}}`)); tool.Tool == nil || tool.Tool.Truncated {
+		t.Fatalf("tool end without the truncated flag = %+v", tool.Tool)
+	}
+	status := NormalizeRunEvent("status", json.RawMessage(`{"phase":"turn_end","subtype":"error_max_turns","isError":true}`))
+	if status.Status == nil || *status.Status != (StatusPayload{Phase: StatusTurnEnd, Subtype: "error_max_turns", IsError: true}) {
+		t.Fatalf("status = %+v", status.Status)
+	}
+	failure := NormalizeRunEvent("error", json.RawMessage(`{"code":"event_too_large","message":"Agent event payload was omitted"}`))
+	if failure.Error == nil || *failure.Error != (ErrorPayload{Message: "Agent event payload was omitted", Code: "event_too_large"}) {
+		t.Fatalf("error = %+v", failure.Error)
+	}
+}
+
+func TestResultTruncated(t *testing.T) {
+	for raw, want := range map[string]bool{
+		`{"truncated":true}`:                             true,
+		`{"details":{"truncated":true}}`:                 true,
+		`{"details":{"truncation":{"truncated":true}}}`:  true,
+		`{"details":{"truncation":{"truncated":false}}}`: false,
+		`"text"`: false,
+		``:       false,
+	} {
+		if got := ResultTruncated(json.RawMessage(raw)); got != want {
+			t.Errorf("ResultTruncated(%s) = %t, want %t", raw, got, want)
+		}
 	}
 }
 
@@ -229,7 +193,7 @@ func TestReconstructAssistantText(t *testing.T) {
 		{"empty", nil, "", false},
 		{"thinking only", []RunEventItem{event("thinking", Delta("hidden")), event("thinking", Block("hidden"))}, "", false},
 		{"tool only", []RunEventItem{event("tool_start", ToolEventPayload{CallID: "1"})}, "", true},
-		{"malformed legacy tool still counts", []RunEventItem{raw("tool_end", `{}`)}, "", true},
+		{"malformed tool still counts", []RunEventItem{raw("tool_end", `{}`)}, "", true},
 		{"deltas", []RunEventItem{event("message", Delta("Hel")), event("message", Delta("lo"))}, "Hello", true},
 		{"blocks", []RunEventItem{event("message", Block("One")), event("message", Block("Two"))}, "One\n\nTwo", true},
 		{"turn end replaces deltas", []RunEventItem{event("message", Delta("draf")), event("message", TurnEnd([]string{"final"}, nil))}, "final", true},
@@ -237,12 +201,10 @@ func TestReconstructAssistantText(t *testing.T) {
 		{"empty turn", []RunEventItem{event("message", Delta("x")), event("message", TurnEnd(nil, []string{"t"}))}, "", false},
 		{"new turn after a turn end", []RunEventItem{event("message", TurnEnd([]string{"Done."}, nil)), event("message", Delta("Next"))}, "Done.\n\nNext", true},
 		{"continuation keeps its whitespace", []RunEventItem{
-			raw("message", `{"type":"message_update","assistantMessageEvent":{"type":"text_delta","delta":"first"}}`),
-			raw("message", `{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"first"}]}}`),
-			raw("message", `{"type":"message_update","assistantMessageEvent":{"type":"text_delta","delta":" second"}}`),
+			event("message", Delta("first")), event("message", TurnEnd([]string{"first"}, nil)), event("message", Delta(" second")),
 		}, "first second", true},
 		{"deltas before a block", []RunEventItem{event("message", Delta("streamed")), event("message", Block("block"))}, "streamed\n\nblock", true},
-		{"legacy kinds", []RunEventItem{raw("message_end", `{"message":{"role":"assistant","content":[{"type":"text","text":"x"}]}}`), raw("text_delta", `{"text":"y"}`)}, "x\n\ny", true},
+		{"non-canonical text is ignored", []RunEventItem{raw("message", `{"type":"text_delta","delta":"x"}`), raw("message", `{"text":"y"}`)}, "", false},
 	} {
 		got, activity := ReconstructAssistantText(tc.events)
 		if got != tc.want || activity != tc.activity {

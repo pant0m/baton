@@ -489,16 +489,16 @@ func TestSendEventsPreservesLargeEventAndSequence(t *testing.T) {
 	d := daemon{client: client}
 	events := make(chan agent.Event, 3)
 	for _, length := range []int{600 << 10, 960 << 10, 10} {
-		events <- agent.Event{Kind: "assistant_text", Payload: json.RawMessage(`{"text":"` + strings.Repeat("a", length) + `"}`)}
+		events <- agent.Event{Kind: "message", Payload: json.RawMessage(`{"type":"block","text":"` + strings.Repeat("a", length) + `"}`)}
 	}
 	close(events)
 	if err := d.sendEvents(t.Context(), uuid.New(), events); err != nil {
 		t.Fatal(err)
 	}
 	server.Close()
-	if len(items) != 3 || items[0].Seq != 1 || items[0].Kind != "assistant_text" || len(items[0].Payload) < 600<<10 ||
+	if len(items) != 3 || items[0].Seq != 1 || items[0].Kind != "message" || len(items[0].Payload) < 600<<10 ||
 		items[1].Seq != 2 || items[1].Kind != "error" || !bytes.Contains(items[1].Payload, []byte("event_too_large")) ||
-		items[2].Seq != 3 || items[2].Kind != "assistant_text" {
+		items[2].Seq != 3 || items[2].Kind != "message" {
 		t.Fatal("event delivery changed payloads that fit or lost sequence continuity")
 	}
 }
@@ -519,17 +519,25 @@ func TestSendEventsRedactsValuesAndPreservesProtocol(t *testing.T) {
 	bundle := &protocol.RunExecutionBundle{Agent: protocol.AgentExecutionConfig{
 		EnvVars: map[string]string{"LOG_FORMAT": "text", "SECRET": "escaped\"secret", "ACTOR": "assistant"},
 	}}
-	events := make(chan agent.Event, 2)
-	events <- agent.Event{Kind: "message", Payload: json.RawMessage(`{"type":"message_update","assistantMessageEvent":{"type":"text_delta","delta":"partial text escaped\"secret"}}`)}
-	events <- agent.Event{Kind: "message", Payload: json.RawMessage(`{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"unfinished text"}],"details":{"type":"text","role":"assistant"}}}`)}
+	// Secrets spelling "text" and "assistant" must not break canonical
+	// payloads; an opaque payload has every key and string value redacted.
+	events := make(chan agent.Event, 5)
+	events <- agent.Event{Kind: "message", Payload: json.RawMessage(`{"type":"delta","delta":"partial text escaped\"secret"}`)}
+	events <- agent.Event{Kind: "message", Payload: json.RawMessage(`{"type":"turn_end","texts":["unfinished text"],"thinkings":[]}`)}
+	events <- agent.Event{Kind: "tool_start", Payload: json.RawMessage(`{"callId":"c1","name":"Bash","args":{"text":"assistant"}}`)}
+	events <- agent.Event{Kind: "other", Payload: json.RawMessage(`{"type":"text","role":"assistant"}`)}
+	events <- agent.Event{Kind: "message", Payload: json.RawMessage(`{not json`)}
 	close(events)
 	if err := d.sendEventsWithRedactor(t.Context(), uuid.New(), events, buildRunRedactor(client, bundle)); err != nil {
 		t.Fatal(err)
 	}
 	got := receive(t, items)
 	want := []string{
-		`{"assistantMessageEvent":{"delta":"partial [REDACTED] [REDACTED]","type":"text_delta"},"type":"message_update"}`,
-		`{"message":{"content":[{"text":"unfinished [REDACTED]","type":"text"}],"details":{"role":"[REDACTED]","type":"[REDACTED]"},"role":"assistant"},"type":"message_end"}`,
+		`{"type":"delta","delta":"partial [REDACTED] [REDACTED]"}`,
+		`{"type":"turn_end","texts":["unfinished [REDACTED]"],"thinkings":[]}`,
+		`{"callId":"c1","name":"Bash","args":{"[REDACTED]":"[REDACTED]"}}`,
+		`{"role":"[REDACTED]","type":"[REDACTED]"}`,
+		`{"code":"invalid_event","message":"Agent event payload was omitted"}`,
 	}
 	if len(got) != len(want) {
 		t.Fatalf("got %d events, want %d", len(got), len(want))
