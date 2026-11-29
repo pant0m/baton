@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -18,6 +19,11 @@ type Config struct {
 	Token          string     `json:"token"`
 	TokenExpiresAt *time.Time `json:"token_expires_at"`
 	WorkspaceID    string     `json:"workspace_id"`
+	AutoUpdate     *bool      `json:"auto_update,omitempty"`
+}
+
+func (c Config) autoUpdateEnabled() bool {
+	return c.AutoUpdate == nil || *c.AutoUpdate
 }
 
 func configPath() (string, error) {
@@ -96,7 +102,7 @@ func saveConfig(cfg Config) error {
 func configCommand() *cobra.Command {
 	command := &cobra.Command{Use: "config", Short: "Manage CLI settings"}
 	command.AddCommand(&cobra.Command{
-		Use:   "set <server_url|app_url|workspace_id> <value>",
+		Use:   "set <server_url|app_url|workspace_id|auto_update> <value>",
 		Short: "Change a CLI setting",
 		Args:  cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -118,6 +124,12 @@ func configCommand() *cobra.Command {
 				}
 			case "workspace_id":
 				cfg.WorkspaceID = args[1]
+			case "auto_update":
+				enabled, parseErr := strconv.ParseBool(strings.TrimSpace(args[1]))
+				if parseErr != nil {
+					return usageError("auto_update must be true or false")
+				}
+				cfg.AutoUpdate = &enabled
 			default:
 				return usageError("unknown or read-only config key")
 			}
@@ -151,6 +163,8 @@ func configCommand() *cobra.Command {
 				value = cfg.AppURL
 			case "workspace_id":
 				value = cfg.WorkspaceID
+			case "auto_update":
+				value = strconv.FormatBool(cfg.autoUpdateEnabled())
 			case "token_expires_at":
 				value = "null"
 				if cfg.TokenExpiresAt != nil {

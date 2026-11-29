@@ -4,10 +4,25 @@ package cli
 
 import (
 	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"syscall"
 )
+
+func reexecProcess(exe string, args []string, env []string, out io.Writer) error {
+	var cmdArgs []string
+	if len(args) > 1 {
+		cmdArgs = args[1:]
+	}
+	cmd := exec.Command(exe, cmdArgs...)
+	cmd.Stdin = nil
+	cmd.Stdout = out
+	cmd.Stderr = out
+	cmd.Env = env
+	configureDetachedProcess(cmd)
+	return cmd.Start()
+}
 
 const (
 	noFollowNonblockFlags          = 0

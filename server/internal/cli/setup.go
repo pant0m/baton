@@ -191,12 +191,12 @@ func setupCommand(deps Deps) *cobra.Command {
 				return err
 			}
 			if foreground {
-				return runDaemonForeground(cmd, deps, dcfg)
+				return runDaemonForeground(cmd, deps, dcfg, latest.autoUpdateEnabled())
 			}
 			if err := stopDaemonByDataDir(cmd.Context(), cmd.OutOrStdout(), dcfg.DataDir, true); err != nil {
 				return err
 			}
-			return startDaemonBackground(cmd, deps, dcfg, engines)
+			return startDaemonBackground(cmd, deps, dcfg, engines, nil)
 		},
 	}
 

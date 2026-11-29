@@ -21,15 +21,18 @@ import (
 )
 
 type daemonState struct {
-	PID         int       `json:"pid"`
-	StartedAt   time.Time `json:"started_at"`
-	MachineName string    `json:"machine_name"`
-	ServerURL   string    `json:"server_url"`
-	WorkspaceID string    `json:"workspace_id"`
-	DataDir     string    `json:"data_dir"`
-	LogPath     string    `json:"log_path"`
-	CLIs        []string  `json:"clis,omitempty"`
-	Executable  string    `json:"executable,omitempty"`
+	PID            int       `json:"pid"`
+	StartedAt      time.Time `json:"started_at"`
+	MachineName    string    `json:"machine_name"`
+	BrowseRoot     string    `json:"browse_root,omitempty"`
+	MaxConcurrency int       `json:"max_concurrency,omitempty"`
+	AutoUpdate     *bool     `json:"auto_update,omitempty"`
+	ServerURL      string    `json:"server_url"`
+	WorkspaceID    string    `json:"workspace_id"`
+	DataDir        string    `json:"data_dir"`
+	LogPath        string    `json:"log_path"`
+	CLIs           []string  `json:"clis,omitempty"`
+	Executable     string    `json:"executable,omitempty"`
 }
 
 type daemonFlags struct {
@@ -166,13 +169,16 @@ func prepareDaemonConfig(cmd *cobra.Command, engines []agent.EngineSpec, df *dae
 	}, nil
 }
 
-func buildDaemonStartArgs(cfg daemon.Config, engines []agent.EngineSpec) []string {
+func buildDaemonStartArgs(cfg daemon.Config, engines []agent.EngineSpec, autoUpdate *bool) []string {
 	args := []string{
 		"daemon", "start",
 		"--data-dir", cfg.DataDir,
 		"--machine-name", cfg.MachineName,
 		"--browse-root", cfg.BrowseRoot,
 		"--max-concurrency", strconv.Itoa(cfg.MaxConcurrency),
+	}
+	if autoUpdate != nil {
+		args = append(args, "--auto-update="+strconv.FormatBool(*autoUpdate))
 	}
 	if len(cfg.CLIs) > 0 {
 		args = append(args, "--clis", strings.Join(cfg.CLIs, ","))
@@ -246,32 +252,43 @@ func checkDaemonNotRunning(statePath string, ignoreSelf bool) error {
 	return nil
 }
 
-func runDaemonForeground(cmd *cobra.Command, deps Deps, cfg daemon.Config) error {
+func runDaemonForeground(cmd *cobra.Command, deps Deps, cfg daemon.Config, autoUpdate bool) error {
 	statePath := daemonStatePath(cfg.DataDir)
 	if err := checkDaemonNotRunning(statePath, true); err != nil {
 		return err
 	}
 	exe, _ := deps.Executable()
 	state := daemonState{
-		PID:         os.Getpid(),
-		StartedAt:   deps.Now().UTC(),
-		MachineName: cfg.MachineName,
-		ServerURL:   cfg.APIURL,
-		WorkspaceID: cfg.WorkspaceID,
-		DataDir:     cfg.DataDir,
-		LogPath:     daemonLogPath(cfg.DataDir),
-		CLIs:        slices.Clone(cfg.CLIs),
-		Executable:  exe,
+		PID:            os.Getpid(),
+		StartedAt:      deps.Now().UTC(),
+		MachineName:    cfg.MachineName,
+		BrowseRoot:     cfg.BrowseRoot,
+		MaxConcurrency: cfg.MaxConcurrency,
+		AutoUpdate:     &autoUpdate,
+		ServerURL:      cfg.APIURL,
+		WorkspaceID:    cfg.WorkspaceID,
+		DataDir:        cfg.DataDir,
+		LogPath:        daemonLogPath(cfg.DataDir),
+		CLIs:           slices.Clone(cfg.CLIs),
+		Executable:     exe,
 	}
 	if err := writeDaemonState(statePath, state); err != nil {
 		return err
 	}
-	defer removeDaemonStateIfPID(statePath, os.Getpid())
 	cfg.Log = cmd.ErrOrStderr()
-	return daemon.Run(cmd.Context(), cfg)
+	if autoUpdate && exe != "" {
+		cfg.UpdateInterval = resolveAutoUpdateInterval()
+		cfg.CheckUpdate = newDaemonUpdateChecker(deps, cfg.APIURL, exe)
+	}
+	runErr := daemon.Run(cmd.Context(), cfg)
+	removeDaemonStateIfPID(statePath, os.Getpid())
+	if errors.Is(runErr, daemon.ErrRestartForUpdate) && exe != "" {
+		return deps.Reexec(exe, os.Args, os.Environ(), cmd.ErrOrStderr())
+	}
+	return runErr
 }
 
-func startDaemonBackground(cmd *cobra.Command, deps Deps, cfg daemon.Config, engines []agent.EngineSpec) error {
+func startDaemonBackground(cmd *cobra.Command, deps Deps, cfg daemon.Config, engines []agent.EngineSpec, autoUpdate *bool) error {
 	statePath := daemonStatePath(cfg.DataDir)
 	if err := checkDaemonNotRunning(statePath, false); err != nil {
 		return err
@@ -293,7 +310,7 @@ func startDaemonBackground(cmd *cobra.Command, deps Deps, cfg daemon.Config, eng
 		logFile.Close()
 		return fmt.Errorf("resolve executable: %w", err)
 	}
-	childArgs := buildDaemonStartArgs(cfg, engines)
+	childArgs := buildDaemonStartArgs(cfg, engines, autoUpdate)
 	child := exec.Command(exe, childArgs...)
 	child.Stdin = nil
 	child.Stdout = logFile
@@ -512,8 +529,11 @@ func daemonCommand(deps Deps) *cobra.Command {
 
 func daemonStartCommand(deps Deps) *cobra.Command {
 	engines := agent.Engines()
-	var background bool
-	var df *daemonFlags
+	var (
+		background bool
+		autoUpdate bool
+		df         *daemonFlags
+	)
 	start := &cobra.Command{
 		Use:   "start",
 		Short: "Run the execution daemon",
@@ -528,7 +548,7 @@ func daemonStartCommand(deps Deps) *cobra.Command {
 			if _, err := validateDaemonCLIs(df.clis, cmd.Flags().Changed("clis")); err != nil {
 				return err
 			}
-			client, _, err := loggedInClient(cmd, deps, true)
+			client, savedCfg, err := loggedInClient(cmd, deps, true)
 			if err != nil {
 				return err
 			}
@@ -536,14 +556,27 @@ func daemonStartCommand(deps Deps) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if background {
-				return startDaemonBackground(cmd, deps, cfg, engines)
+			effectiveAutoUpdate := savedCfg.autoUpdateEnabled()
+			var explicitAutoUpdate *bool
+			if cmd.Flags().Changed("auto-update") {
+				effectiveAutoUpdate = autoUpdate
+				explicitAutoUpdate = &autoUpdate
+			} else if rawEnv := strings.TrimSpace(os.Getenv("BATON_AUTO_UPDATE")); rawEnv != "" {
+				parsed, parseErr := strconv.ParseBool(rawEnv)
+				if parseErr != nil {
+					return usageError("BATON_AUTO_UPDATE must be a boolean")
+				}
+				effectiveAutoUpdate = parsed
 			}
-			return runDaemonForeground(cmd, deps, cfg)
+			if background {
+				return startDaemonBackground(cmd, deps, cfg, engines, explicitAutoUpdate)
+			}
+			return runDaemonForeground(cmd, deps, cfg, effectiveAutoUpdate)
 		},
 	}
 	df = bindDaemonFlags(start, engines)
 	start.Flags().BoolVarP(&background, "background", "d", false, "Run the daemon in the background")
+	start.Flags().BoolVar(&autoUpdate, "auto-update", true, "Automatically install verified CLI updates when idle")
 	return start
 }
 

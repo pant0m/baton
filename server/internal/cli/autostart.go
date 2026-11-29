@@ -275,7 +275,7 @@ func daemonAutostartEnableCommand(deps Deps) *cobra.Command {
 				return fmt.Errorf("create daemon directory: %w", err)
 			}
 
-			programArgs := append([]string{exe}, buildDaemonStartArgs(cfg, engines)...)
+			programArgs := append([]string{exe}, buildDaemonStartArgs(cfg, engines, nil)...)
 			pathEnv := os.Getenv("PATH")
 			logPath := daemonLogPath(cfg.DataDir)
 

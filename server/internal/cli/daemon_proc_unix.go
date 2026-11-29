@@ -4,11 +4,16 @@ package cli
 
 import (
 	"errors"
+	"io"
 	"os/exec"
 	"syscall"
 )
 
 const noFollowNonblockFlags = syscall.O_NOFOLLOW | syscall.O_NONBLOCK
+
+func reexecProcess(exe string, args []string, env []string, _ io.Writer) error {
+	return syscall.Exec(exe, args, env)
+}
 
 func daemonProcessAlive(pid int) bool {
 	if pid <= 0 {

@@ -1,0 +1,72 @@
+name: Bug Report
+description: Report a reproducible bug or regression in Baton
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to file a bug report!
+        > **Security note:** Please do **not** report security vulnerabilities in public issues. Use [GitHub Security Advisories](https://github.com/pant0m/baton/security/advisories/new) instead (see `SECURITY.md`).
+
+  - type: dropdown
+    id: component
+    attributes:
+      label: Component
+      description: Which part of Baton is affected?
+      options:
+        - Web UI
+        - Server API / Realtime WebSocket
+        - CLI / Daemon (`baton`)
+        - Agent Adapter (`pi` / `claude` / `codex` / `grok`)
+        - Database / Migrations
+        - Build / Deployment
+        - Other
+    validations:
+      required: true
+
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      description: Baton version or commit SHA, OS/architecture, Go / Node.js / PostgreSQL versions, and browser or agent CLI version if relevant.
+      placeholder: "e.g. v0.1.0 (or commit abc1234), macOS 15 arm64, Go 1.27, Node 22, Chrome 135"
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to Reproduce
+      description: Minimal, step-by-step instructions to reproduce the issue.
+      placeholder: |
+        1. Start Baton with ...
+        2. Create an issue / start a run with ...
+        3. Observe ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected Behavior
+      description: What did you expect to happen?
+    validations:
+      required: true
+
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual Behavior
+      description: What actually happened instead?
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant Logs or Output
+      description: Paste any relevant server, daemon, CLI, or browser console output. Ensure secrets and tokens are redacted.
+      render: shell
+    validations:
+      required: false

@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 
+	"baton/server/internal/buildinfo"
 	"baton/server/internal/config"
 )
 
@@ -38,48 +39,40 @@ func openRegularBinaryFile(path string) (*os.File, os.FileInfo, error) {
 	return file, info, nil
 }
 
-func (h *Handler) cliBinary(w http.ResponseWriter, r *http.Request) {
-	values, err := url.ParseQuery(r.URL.RawQuery)
-	if err != nil {
-		writeValidationError(w, "os", "invalid query string")
-		return
-	}
-
+func validateTargetOSArch(values url.Values) (string, string, string, string) {
 	osVals := values["os"]
 	if len(osVals) != 1 {
-		writeValidationError(w, "os", "os must be darwin, linux, or windows")
-		return
+		return "", "", "os", "os must be darwin, linux, or windows"
 	}
 	targetOS := osVals[0]
 	switch targetOS {
 	case "darwin", "linux", "windows":
 	default:
-		writeValidationError(w, "os", "os must be darwin, linux, or windows")
-		return
+		return "", "", "os", "os must be darwin, linux, or windows"
 	}
 
 	archVals := values["arch"]
 	if len(archVals) != 1 {
-		writeValidationError(w, "arch", "arch must be amd64 or arm64")
-		return
+		return "", "", "arch", "arch must be amd64 or arm64"
 	}
 	targetArch := archVals[0]
 	switch targetArch {
 	case "amd64", "arm64":
 	default:
-		writeValidationError(w, "arch", "arch must be amd64 or arm64")
-		return
+		return "", "", "arch", "arch must be amd64 or arm64"
 	}
+	return targetOS, targetArch, "", ""
+}
 
+func (h *Handler) openCLIDistBinary(targetOS, targetArch string) (*os.File, os.FileInfo, string, error) {
 	distDir := h.deps.Config.CLIDistDir
 	if distDir == "" {
+		var err error
 		distDir, err = filepath.Abs("./bin/dist")
 		if err != nil {
-			h.internalError(w, "resolve CLI dist directory", err)
-			return
+			return nil, nil, "", err
 		}
 	}
-
 	ext := ""
 	if targetOS == "windows" {
 		ext = ".exe"
@@ -90,6 +83,82 @@ func (h *Handler) cliBinary(w http.ResponseWriter, r *http.Request) {
 		fallbackPath := filepath.Join(filepath.Dir(distDir), "baton"+ext)
 		file, info, err = openRegularBinaryFile(fallbackPath)
 	}
+	return file, info, ext, err
+}
+
+type cliVersionResponse struct {
+	Version   string `json:"version"`
+	Commit    string `json:"commit,omitempty"`
+	OS        string `json:"os,omitempty"`
+	Arch      string `json:"arch,omitempty"`
+	Available *bool  `json:"available,omitempty"`
+	SHA256    string `json:"sha256,omitempty"`
+	SizeBytes int64  `json:"size_bytes,omitempty"`
+}
+
+func (h *Handler) cliVersion(w http.ResponseWriter, r *http.Request) {
+	values, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		writeValidationError(w, "os", "invalid query string")
+		return
+	}
+	resp := cliVersionResponse{
+		Version: buildinfo.Version,
+		Commit:  buildinfo.Commit,
+	}
+	_, hasOS := values["os"]
+	_, hasArch := values["arch"]
+	if !hasOS && !hasArch {
+		writeJSON(w, http.StatusOK, resp)
+		return
+	}
+
+	targetOS, targetArch, badField, badMsg := validateTargetOSArch(values)
+	if badField != "" {
+		writeValidationError(w, badField, badMsg)
+		return
+	}
+	resp.OS = targetOS
+	resp.Arch = targetArch
+
+	file, info, _, openErr := h.openCLIDistBinary(targetOS, targetArch)
+	if errors.Is(openErr, os.ErrNotExist) {
+		available := false
+		resp.Available = &available
+		writeJSON(w, http.StatusOK, resp)
+		return
+	}
+	if openErr != nil {
+		h.internalError(w, "open CLI binary for version metadata", openErr)
+		return
+	}
+	defer file.Close()
+
+	hasher := sha256.New()
+	if _, err := io.Copy(hasher, file); err != nil {
+		h.internalError(w, "hash CLI binary", err)
+		return
+	}
+	available := true
+	resp.Available = &available
+	resp.SHA256 = hex.EncodeToString(hasher.Sum(nil))
+	resp.SizeBytes = info.Size()
+	writeJSON(w, http.StatusOK, resp)
+}
+
+func (h *Handler) cliBinary(w http.ResponseWriter, r *http.Request) {
+	values, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		writeValidationError(w, "os", "invalid query string")
+		return
+	}
+	targetOS, targetArch, badField, badMsg := validateTargetOSArch(values)
+	if badField != "" {
+		writeValidationError(w, badField, badMsg)
+		return
+	}
+
+	file, info, ext, err := h.openCLIDistBinary(targetOS, targetArch)
 	if errors.Is(err, os.ErrNotExist) {
 		writeError(
 			w,
@@ -119,6 +188,7 @@ func (h *Handler) cliBinary(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename=%q`, downloadName))
 	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("X-Baton-Version", buildinfo.Version)
 	w.Header().Set("X-Baton-SHA256", hex.EncodeToString(hasher.Sum(nil)))
 	http.ServeContent(w, r, downloadName, info.ModTime(), file)
 }
@@ -175,32 +245,46 @@ func (h *Handler) deriveInstallBaseURL(r *http.Request) string {
 	return "http://127.0.0.1:8080"
 }
 
-func (h *Handler) cliInstallScript(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) resolveScriptBaseURL(r *http.Request) (string, bool) {
 	values, err := url.ParseQuery(r.URL.RawQuery)
 	if err != nil {
-		writeValidationError(w, "base_url", "invalid query string")
-		return
+		return "", false
 	}
-
-	var baseURL string
 	if baseVals, hasBase := values["base_url"]; hasBase {
 		if len(baseVals) != 1 {
-			writeValidationError(w, "base_url", "base_url must be an http or https origin")
-			return
+			return "", false
 		}
-		baseURL, err = parseInstallBaseURL(baseVals[0])
+		baseURL, err := parseInstallBaseURL(baseVals[0])
 		if err != nil {
-			writeValidationError(w, "base_url", "base_url must be an http or https origin")
-			return
+			return "", false
 		}
-	} else {
-		baseURL = h.deriveInstallBaseURL(r)
+		return baseURL, true
 	}
+	return h.deriveInstallBaseURL(r), true
+}
 
+func (h *Handler) cliInstallScript(w http.ResponseWriter, r *http.Request) {
+	baseURL, ok := h.resolveScriptBaseURL(r)
+	if !ok {
+		writeValidationError(w, "base_url", "base_url must be an http or https origin")
+		return
+	}
 	w.Header().Set("Content-Type", "text/x-shellscript; charset=utf-8")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(http.StatusOK)
 	_, _ = io.WriteString(w, renderCLIInstallScript(baseURL))
+}
+
+func (h *Handler) cliInstallPowerShell(w http.ResponseWriter, r *http.Request) {
+	baseURL, ok := h.resolveScriptBaseURL(r)
+	if !ok {
+		writeValidationError(w, "base_url", "base_url must be an http or https origin")
+		return
+	}
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.WriteHeader(http.StatusOK)
+	_, _ = io.WriteString(w, renderCLIInstallPowerShell(baseURL))
 }
 
 func renderCLIInstallScript(baseURL string) string {
@@ -270,5 +354,46 @@ case ":${PATH:-}:" in
 esac
 
 printf 'Next: run "baton setup --server-url %%s" (see "baton setup --help" for options).\n' "$BASE_URL"
+`, baseURL)
+}
+
+func renderCLIInstallPowerShell(baseURL string) string {
+	return fmt.Sprintf(`$ErrorActionPreference = 'Stop'
+$BaseUrl = '%s'
+$InstallDir = if ($env:BATON_INSTALL_DIR) { $env:BATON_INSTALL_DIR } else { Join-Path $HOME '.baton\bin' }
+
+$ArchRaw = [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString().ToLowerInvariant()
+switch ($ArchRaw) {
+  'x64'   { $Arch = 'amd64' }
+  'arm64' { $Arch = 'arm64' }
+  default { throw "Unsupported CPU architecture: $ArchRaw" }
+}
+
+New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
+$TmpBin = Join-Path $InstallDir ("baton.tmp." + [Guid]::NewGuid().ToString('N') + ".exe")
+$TargetBin = Join-Path $InstallDir 'baton.exe'
+
+try {
+  $Meta = Invoke-RestMethod -Uri "$BaseUrl/api/cli/version?os=windows&arch=$Arch" -Method Get
+  Invoke-WebRequest -Uri "$BaseUrl/api/cli/binary?os=windows&arch=$Arch" -OutFile $TmpBin -UseBasicParsing
+  if ($Meta.sha256) {
+    $Actual = (Get-FileHash -Path $TmpBin -Algorithm SHA256).Hash.ToLowerInvariant()
+    if ($Actual -ne $Meta.sha256.ToLowerInvariant()) {
+      throw "SHA-256 mismatch: expected $($Meta.sha256), got $Actual"
+    }
+  }
+  Move-Item -Force -Path $TmpBin -Destination $TargetBin
+} finally {
+  if (Test-Path $TmpBin) { Remove-Item -Force $TmpBin -ErrorAction SilentlyContinue }
+}
+
+& $TargetBin version
+
+$UserPath = [Environment]::GetEnvironmentVariable('Path', 'User')
+if (-not (($UserPath -split ';') -contains $InstallDir)) {
+  [Environment]::SetEnvironmentVariable('Path', "$InstallDir;$UserPath", 'User')
+  $env:Path = "$InstallDir;$env:Path"
+}
+Write-Host "Next: run 'baton setup --server-url $BaseUrl' (see 'baton setup --help' for options)."
 `, baseURL)
 }

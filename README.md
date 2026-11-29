@@ -1,15 +1,81 @@
-# 接力（Baton）
+# Baton (接力)
 
-接力是一个让人和智能体在工作流中协作、交接任务的平台。在网页中登录并创建工作区后，可以用看板和列表管理任务，也可以授权命令行访问工作区。
+[![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
+[![CI](https://github.com/pant0m/baton/actions/workflows/ci.yml/badge.svg)](https://github.com/pant0m/baton/actions)
+[![Go 1.27](https://img.shields.io/badge/Go-1.27-00ADD8?logo=go&logoColor=white)](server/go.mod)
+[![Node >=22](https://img.shields.io/badge/Node-%3E%3D22-339933?logo=node.js&logoColor=white)](package.json)
 
-## 环境要求
+English | [简体中文](README.zh-CN.md)
 
-- Docker 和 Docker Compose
-- Go 1.27
-- Node.js 22
-- pnpm 10
+**Baton (接力)** is a workflow-driven human and multi-agent collaboration platform. Humans, local CLI coding agents (`Pi`, `Claude Code`, `Codex`, `Grok`), and coordinated agent squads hand off issues across customizable Kanban stages, blocker graphs, human review gates, and isolated Git worktrees — while keeping your model subscriptions and API credentials strictly on your own machines.
 
-## 本地启动
+```mermaid
+flowchart LR
+  subgraph UI["Clients & CLI"]
+    Web["Web App (Next.js 16 / @baton/views)"]
+    CLI["baton CLI (Scripts & Terminal)"]
+  end
+
+  subgraph Control["Baton Server (Self-Hosted)"]
+    API["Go 1.27 + Chi + Dual WebSockets"]
+    DB[("PostgreSQL 17 (sqlc / pgx)")]
+  end
+
+  subgraph Workers["Execution Machines (Unlimited)"]
+    Daemon["baton daemon (Outbound WS + Polling Fallback)"]
+    Engines["CLI Adapters (Pi · Claude Code · Codex · Grok)"]
+    Worktrees["Git Worktrees (baton/<agent>/<issue>)"]
+  end
+
+  Web <-->|"HTTP REST + /api/realtime"| API
+  CLI <-->|"API Token / Per-Run Token"| API
+  API <--> DB
+  Daemon <-->|"Outbound /api/daemon/ws + Claim"| API
+  Daemon --> Engines --> Worktrees
+```
+
+---
+
+## Key Capabilities
+
+- **Workflow Handoffs, Dependencies & Human Review Gates**
+  - Define workspace-wide status libraries and per-project custom workflows where entering a stage automatically hands off the issue to a member, an agent, or a squad with stage-specific instructions.
+  - Model DAG blocker dependencies (`Waiting on N`): automatic runs hold until upstream blockers finish, then wake automatically.
+  - Enforce **Human Review Gates** on critical workflow stages with frozen acceptance criteria, signed delivery comment/summary snapshots, and a dedicated **Awaiting My Review** inbox.
+  - Save personal or workspace-shared filter/layout/column presets as **Saved Views** per issue board or project.
+- **Multi-CLI Execution Daemons Across Unlimited Machines**
+  - Connect any number of laptops, workstations, or remote dev boxes to a single workspace via outbound HTTP/WebSocket connections (plus HTTP polling fallback — zero inbound firewall ports required).
+  - A single `baton daemon` probes and registers `pi`, `claude`, `codex`, and `grok` concurrently as distinct runtimes.
+  - **Zero server-side model API keys**: Baton never stores or proxies your LLM provider credentials; agents execute using the local CLI logins and environment on each worker machine.
+- **Parallel Git Worktree Isolation**
+  - Bind local directories on execution machines in either **`in_place`** mode (serial queued execution on the working tree) or **`worktree`** mode (concurrent isolated Git worktrees).
+  - In `worktree` mode, uncommitted working-tree changes are replayed into an isolated worktree before launch, agent changes are automatically committed to `baton/<agent>/<issue>` (reused across follow-up runs on the same issue), and any leftover dirty files after agent-authored commits are preserved under a hidden Git ref so work is never lost.
+- **Agent Squads & Live Mid-Run Steering**
+  - Assemble multi-agent **Squads** operating in **Leader-Dispatch** or **Peer-Handoff** mode, with built-in loop protection that automatically escalates back to the squad lead after 3 back-and-forth rounds between the same pair or 20 handoffs on an issue within 24 hours.
+  - `@`-mention a busy agent in issue comments to **steer mid-run** (`Pi` via live RPC confirmation; `Claude Code` via streaming input with 2-minute echo verification and automatic fallback withdrawal) or queue cleanly for the next run (`Codex` and `Grok` single-turn engines).
+- **Private Agent Chats, Global Quick-Chat Drawer (`⌘J` / `Ctrl+J`), & Interactive 3-Step Workspace Setup Guide**
+  - Start 1:1 creator-private streaming sessions with any agent, and promote any chat message directly into a tracked workspace issue with one click.
+  - Summon the non-modal **Quick-Chat Drawer** (`⌘J` on macOS / `Ctrl+J` on Windows & Linux) from any page — sharing live streams and unsent drafts with the full chat view, and optionally attaching the current issue as context.
+  - New workspaces open with an interactive **3-Step Quickstart Card** (1. Connect machine → 2. Create or 1-sentence-generate an agent → 3. Dispatch first issue) alongside a global `⌘K` / `Ctrl+K` command palette.
+- **Token/Cost Analytics, Workspace Budgets, Live Provider Readiness & Run Context Receipts**
+  - Track daily, per-model, and per-agent token consumption and CLI-reported USD costs (strictly separating public issue runs from private chats), with configurable 7-day / 30-day workspace budgets (80% warning / 100% over-budget indicators).
+  - Inspect live **Provider & Subscription Readiness** (`OAuth`, `API Key`, expiration, model count) directly from online runtimes without transmitting credentials.
+  - Manage a 4-source **Skill Library** (manual editor, file/ZIP upload, GitHub import, or runtime discovery) and 3-tier **MCP Server** merging (`Agent Private > Workspace Shared > Local CLI`), backed by two-phase redacted **Run Context Receipts** on every run.
+- **Multi-OS Releases & Built-in Auto-Update**
+  - Cross-compiled single-binary CLI & daemon for **6 OS/architecture targets** (`darwin/arm64`, `darwin/amd64`, `linux/amd64`, `linux/arm64`, `windows/amd64`, `windows/arm64`).
+  - Dual-source SHA-256 verified `baton update`, **idle-draining `baton daemon` self-update** (finishes active runs before in-place `exec` restart), and one-command `make update` for self-hosted servers.
+
+---
+
+## Quick Start
+
+### Prerequisites
+
+- **Docker** & **Docker Compose** (for PostgreSQL 17)
+- **Go 1.27+**
+- **Node.js 22+** & **pnpm 10+**
+
+### Launch Locally
 
 ```sh
 pnpm install
@@ -17,215 +83,214 @@ cp .env.example .env
 openssl rand -hex 32
 ```
 
-将生成的密钥填入 `.env` 的 `BATON_JWT_SECRET`，然后运行 `make up`。打开命令输出中 `Web` 一行的网址，默认是 `http://127.0.0.1:3000`。输入任意有效格式的邮箱，用页面显示的固定验证码 `888888` 登录，然后创建工作区。
-
-如果服务端的 `8080` 或网页的 `3000` 已被占用，分别在 `.env` 中设置 `BATON_PORT` 和 `BATON_WEB_PORT`。改动网页端口后，将 `BATON_APP_URL` 也设为对应的网址，例如 `http://127.0.0.1:3001`。
-
-请使用 `BATON_APP_URL` 中的主机名访问网页。开发模式下，WebSocket 的来源检查允许在相同协议和端口下互换 `localhost` 和 `127.0.0.1`。这两个主机名各自保存登录 Cookie。
-
-运行 `make status` 可查看本地服务状态。用完后运行 `make down` 停止本次开发环境启动的进程。
-
-开发模式下，React StrictMode 会挂载工作区布局两次，并关闭第一次挂载中尚在连接的实时 WebSocket。因此，每次重新加载页面时，浏览器控制台可能出现一次 “WebSocket is closed before the connection is established”，实时连接仍会正常建立。
-
-在 `.env` 中设置 `BATON_DEV_VERIFICATION_CODE` 才会启用固定验证码。示例配置已将它设为 `888888`。启用后，任何能打开登录页面的人都能以任意邮箱身份登录，因此 `BATON_HOST` 和 `BATON_APP_URL` 都必须使用回环主机名。删除该设置后，开发模式会生成随机验证码，并写入服务端日志。
-
-**接力目前仅供开发者在自己的机器上运行，生产模式也不宜暴露在互联网上。** 目前没有邮件投递，验证码会写入服务端日志，且发送频率只按邮箱地址限制。服务端无法撤销会话，命令行登录会通过本机重定向网址返回令牌。
-
-## 工作区里的任务
-
-- 创建工作区页面展示四步协作路线图与当前登录账号（可随时切换账号退出登录），表单会预览第一个任务的编号（如 `ACM-1`）。默认勾选「创建入门任务」，建好工作区后会在看板上按阅读顺序新建三条简短任务：连接机器、创建智能体、给智能体指派任务。进入工作区看板后，顶部会自动展开交互式「快速上手」三步引导卡片（1. 连接执行电脑 → 2. 创建智能体 → 3. 指派首个任务），支持在卡片内直接复制连接命令、实时感知运行时上线、原地弹窗创建或一句话生成智能体，并一键派发首个任务；引导可随时收起或跳过，隐藏后仍可从侧栏底部的「快速上手」或命令面板重新打开。
-- 工作区侧栏顶部名称旁提供工作区切换与「新建工作区」菜单；导航依次是「任务」「我的任务」「待我审核」「项目」「对话」「智能体与小队」「技能」「运行时」，底部是「设置」。图标标识各项入口，并突出显示当前栏目。窄屏上可从顶部栏打开导航抽屉，进入其他页面后抽屉会关闭。桌面侧栏可折叠成图标栏，浏览器会记住折叠偏好。展开侧栏后可查看置顶。
-- 私聊消息提供「建为任务」。在完整聊天或快捷抽屉中确认公开的标题、描述、项目和负责人，来源消息旁会显示正式编号。提交中断后可以用同一份草稿重试。任务被删除后，消息会显示「重新建为任务」，点击后可重新编辑并获得新编号。任务详情页的快捷对话还能附上当前任务，发送前可以移除引用。
-- 看板和任务列表支持完整编号查询。当前浏览器按成员、工作区和项目保存筛选。项目使用自定义工作流时，可在指定成员处理的步骤勾选「需要此成员人工验收」，填写步骤标准。进入验收步骤时，看板拖动、状态下拉和任务详情都支持选择一条交付评论或填写摘要。命令行使用 `baton issue status <编号> <审核步骤> --review-summary <摘要>` 或 `--review-comment <评论 UUID>`。智能体运行可发表署名评论并提交自己的成果。
-- 指定成员从「待我审核」核对冻结的标准、交付正文和评论版本，再签署通过或退回。待办任务可以调整项目，同一工作流内移交项目会保留有效签署。已送审的任务须先处理当前轮次。已完成的任务移入带验收步骤的项目时，需要该工作流的有效签署，否则会被拒绝；可以先恢复为待办再移入送审。换项目后任务正好落在验收步骤时，页面会请你选择本轮交付评论或填写摘要。改派审核人时可选本轮提交人以外的工作区成员。历史运行详情会标明当时是否有可核实的署名记录。
-- 侧栏顶部有「搜索」和「快捷新建任务」两个入口，在任意页面都能直接新建任务。按 `⌘K`（macOS）或 `Ctrl+K` 打开命令面板：可执行新建任务和切换外观，跳转到各个页面和设置分区，按任务标题或完整编号搜索任务，并按名称或描述查找项目、智能体、小队和技能。用 `↑` `↓` 选择，回车打开，`Esc` 关闭。
-- 「设置」集中了工作区配置（「常规」「状态库」「标签」「工作流」「MCP 服务」「用量分析」）和个人偏好与凭证（「个人资料」「API 令牌」「外观」）。「常规」显示网址名、任务前缀和你的角色，工作区所有者和管理员可以修改工作区名称（`PATCH /api/workspace`）。「个人资料」修改你在所有工作区显示的名称（`PATCH /api/me`），并列出你加入的工作区。「外观」提供「浅色」「深色」和「跟随系统」三种主题，偏好保存在当前浏览器，刷新页面时直接以所选主题显示，不会闪烁。「设置」以弹窗打开，盖在当前页面上，不离开正在看的页面；默认进入「状态库」，宽屏用左侧分组导航切换，窄屏铺满屏幕并改为顶部标签。点右上角关闭按钮或按 `Esc` 回到原页面，从命令面板进入设置分区也是同一个弹窗。直接打开 `/<网址名>/settings/...` 链接会显示对应分区的弹窗，关闭后进入任务看板。
-- 任务负责人选项、评论的 `@` 候选和新建私密对话列表会显示智能体的离线状态、排队数和执行中数量。只有对话所有者的计数包含该私密对话。任务评论框旁显示被指派智能体或小队的当前运行。前置任务、运行时离线或并发限制导致的等待会在运行状态附近说明，等本地工作目录时会显示正在占用它的任务编号（若占用者是公开任务）。
-- 任务侧栏的「执行用量」汇总全部任务运行，包括自动重试和小队成员，并可展开按智能体查看。汇总显示输入、输出、缓存读取、缓存写入、合计 Token 和 CLI 上报的费用。有运行未报费用时会标明缺少的运行次数，全部未报时显示「未知」。私密对话用量只在「我的私密对话」统计中可见。
-- 「设置」里的「用量分析」汇总智能体运行的次数、Token 消耗和 CLI 上报的费用，按日显示趋势，并按模型和智能体列出明细。时间范围可选「近 7 天」「近 30 天」（默认）或「全部」。统计范围默认是「任务运行」，即工作区内所有任务的运行；切到「我的私密对话」只统计你本人发起的私密对话，其他成员的对话不会计入任何人的统计。部分用量记录没有上报费用时，费用会标为部分值。
-- 「用量分析」页顶部的「工作区额度预算」可以按「近 7 天」或「近 30 天」设置 Token 上限和费用上限（USD），留空表示不限，并用进度条显示已用比例：达到 80% 标为「接近上限」，达到或超过上限标为「已超额」。预算只统计任务运行，不计入任何人的私密对话，也不会自动暂停运行。所有成员都能查看，只有工作区所有者和管理员可以设置或清空（`GET`/`PUT /api/usage/budget`）。
-- 在「项目」中新建项目、关联 Git 仓库并指定分支或提交，也可以添加执行端机器上的本地目录（见下文「本地目录与并行隔离」）。项目页以该项目的看板为主体，进度、属性和仓库放在右侧的「项目详情」栏，可以收起，收起状态只在本次浏览该页时保留；窄屏时详情栏排在看板下方。
-- 只有工作区所有者和管理员可以在「状态库」中新增状态或调整分类内的顺序，也可以在「工作流」中选择步骤和设定交接成员。普通成员可以查看状态库和工作流。项目可以使用默认或自定义工作流。切换工作流时，如果原有任务所在的状态在新流程中缺失，页面会要求选择迁移目标。
-- 「任务」提供看板和列表。可按项目、状态、负责人、优先级和标签筛选，也可以搜索标题。筛选、显示列、看板与列表切换和新建任务集中在顶部一行工具栏，任务页和项目页共用，窄屏时自动换行。在看板上可拖动任务调整顺序和状态，也可以用卡片的移动菜单。移动会交接给其他成员时，页面会先请你确认。
-- 工具栏的「视图」菜单把任务页或项目页当前的筛选、看板或列表布局和显示列存成命名视图。菜单列出「我的视图」和「共享给工作区的视图」。选中视图后，工具栏显示视图名，当前浏览器为这一页记住的筛选、布局和显示列换成视图的内容，其他项目页记住的筛选不变。之后再改筛选，视图名后会标出「已修改」：所有者可以「更新视图」，其他成员可以「另存为我的视图」，不更新就不会改动已保存的视图。所有者还可以重命名、共享给工作区、复制链接和删除视图。链接形如 `/<网址名>/issues?view=<id>`，项目页是 `/<网址名>/projects/<项目>?view=<id>`。视图只保存条件，不保存结果：打开链接的成员看到的是自己按这些条件查到的任务。视图默认只有自己可见，打开不存在或未共享的视图链接时，页面提示「视图不存在或未共享」并保留原有筛选。任务页的视图和各项目页的视图互不出现在对方的菜单里。同一个人在同一页的视图名不区分大小写唯一，名称最多 60 个字符，每人在每个工作区最多保存 50 个视图。视图引用的项目、负责人、标签或状态被删除后，打开时会忽略这些条件并给出提示。删除项目会一并删除它的项目页视图。接口是 `GET`/`POST /api/issue-views`（用 `project_id` 选择项目页）和 `GET`/`PATCH`/`DELETE /api/issue-views/{id}`。
-- 「设置 → 标签」管理工作区标签：每个标签有名称（工作区内不区分大小写唯一）、`#RRGGBB` 颜色和可选描述。所有成员都能查看和给任务打标签，只有工作区所有者和管理员可以新建、编辑或删除标签。新建任务和任务详情侧栏都能选择标签，看板卡片、列表和「我的任务」以彩色标签显示。删除标签会把它从所有任务上移除。接口是 `GET`/`POST /api/labels` 和 `PATCH`/`DELETE /api/labels/{id}`，任务通过 `label_ids` 设置标签，列表用 `label_id` 筛选。
-- 「我的任务」（`/{slug}/my-issues`）是个人工作台，按最近更新排序，分为「指派给我」「进行中」（指派给你且状态属于进行中分类）和「我创建的」三组，每组最多显示最近的 100 个任务。
-- 打开任务可以编辑 Markdown 描述、设置负责人和日期、创建子任务及查看完成进度。评论支持回复、用 `@` 提及成员和添加附件。描述和评论里可以显示上传的图片，其他附件可从文件链接下载。宽屏上任务属性显示在右栏，窄屏上属性排在动态前。窗口足够高时评论框固定在动态底部，可用「跳到底部」回到最新动态。
-- 在任务详情的「等待的任务」中按编号添加或解除前置，也可以在新建任务时填写前置编号。看板、列表和「我的任务」会显示「等待 N 项」。等待期间，指派或工作流交接触发的运行会暂缓，显式 @ 和运行追加输入照常处理。前置任务全部完成或解除后，符合条件的任务会启动一次「前置完成」运行。前置已取消时仍会等待，可在侧栏解除该依赖。
-- 在任务页点击「置顶」，可从侧栏快速回到该任务。可以在侧栏调整置顶顺序或取消置顶。
-
-附件保存在 `BATON_STORAGE_DIR` 指定的目录，默认是服务端启动目录下的 `./data/storage`。请将该目录与 PostgreSQL 数据库一起备份。单个附件的大小上限默认为 25 MiB，可通过 `BATON_MAX_UPLOAD_MB` 设为 1 到 1024 MiB。 服务端检测到上传请求体读取中断时，将错误归为文件字段的 `400 validation`。
-
-通过 `PATCH /api/issues/{issue}` 替换描述附件时，需在 `description_attachment_ids` 之外提交当前 `revision`。版本已过期时，接口返回 `409 stale_revision`。附件集合、标题或描述有实际改动时，同一次请求只增加一次版本号。未绑定的上传文件和评论附件只允许上传者或工作区所有者、管理员删除。工作区成员可以通过编辑描述附件集合或直接调用 `DELETE /api/attachments/{id}` 删除描述附件。两种方式都会增加任务版本号，并记录操作者的 `description_changed` 动态，即使描述文字没有改动。
-
-看板和任务页通过 WebSocket 接收工作区变更，断线重连后会重新查询数据。实时通道每 30 秒检查一次是否需要发送心跳，发送队列中有待发送消息时会跳过应用心跳。退出登录或撤销访问令牌时，服务端会关闭该用户在所有工作区的实时连接，仍有有效凭证的客户端可以重连。
-
-页面默认连接自身来源下的 `/api/realtime`。如果前置代理不转发 WebSocket 升级请求，可以在构建网页时设置 `NEXT_PUBLIC_BATON_REALTIME_URL`，指定绝对 `ws://` 或 `wss://` 地址。覆盖地址必须与网页使用同一个主机名，因为登录 Cookie 绑定在主机名上。地址可以使用不同的端口或路径。`BATON_ALLOWED_ORIGINS` 可用逗号分隔列出额外允许连接 WebSocket 的网页来源，每项包括协议、主机和可选端口。服务启动时会将来源的协议和主机转为小写，并移除默认端口和末尾斜杠。 `BATON_APP_URL` 和 `BATON_ALLOWED_ORIGINS` 中的国际化域名须使用 ASCII（Punycode）形式，IP 地址须使用浏览器发送的规范形式。
-
-## 智能体与执行端
-
-- 「智能体与小队」页用标签切换「智能体」和「小队」，标签上显示未归档的数量。在「智能体」中配置执行端、模型、指令、并发数、技能与 MCP。新建智能体分三步：选择执行端（显示在线状态，也可以暂不绑定）、填写身份与指令及执行配置、完成。每一步校验通过才能前进，返回上一步时已填内容保留。创建完成后可以直接发起私密对话、指派任务或查看智能体；所选建议技能绑定失败时可以单独重试。编辑智能体仍是单页表单。
-- 点击「一句话生成智能体」并选择在线执行端，左侧输入描述，右侧显示可直接修改的草案。之后的每条消息都会在右侧当前草案（包括你的手动修改）的基础上修改。点击「使用此草案」进入新建流程的第二步，执行端已预选。
-- 工作区所有者和管理员可在未归档的智能体详情页发起私密对话或新建任务，弹窗会预选该智能体。详情页列出最近 10 次任务运行，可查看任务编号、触发来源和执行日志，并单独提示当前已认领或运行中的任务。顶部卡片显示智能体头像，头像角标表示所绑定运行时在线、离线或已归档；右侧属性栏显示绑定运行时的在线状态。
-- 新建智能体时默认选中第一个在线执行端，编辑时保留原有绑定（包括未绑定）。「模型」可以直接输入模型 ID，也可以搜索在线执行端返回的模型列表（按提供方分组）。选择「使用运行时默认模型」时该项留空。列表会在服务端缓存，输入框旁的刷新按钮会让执行端立即重新获取。
-- 「技能」列表可以按名称或描述搜索；技能来自多种来源时，还可以按来源筛选。技能库支持四种添加方式。可以手动编写，从本地上传 `SKILL.md`、目录或 ZIP，从 GitHub 地址导入，或从在线执行端发现并复制。遇到同名技能时，可以停止、覆盖并保留原有绑定、另存或跳过。技能可能包含脚本，脚本以执行端的操作系统用户身份运行，没有沙箱隔离。请确认来源可信后再绑定启用。
-- 在工作区「MCP 服务」中配置共享服务，再到智能体详情页分配。详情页也能配置仅此智能体使用的私有服务。出现同名服务时，优先使用智能体私有配置，其次是工作区共享配置，再次是本机 CLI 配置。已保存的密钥值不会回显，可以替换或清除。
-- 「运行时」显示已注册机器的在线状态、CLI 版本、并发数和最近心跳，同一个工作区可以接入任意多台客户端机器，数量不限。支持本地目录并行隔离的执行端会标注「支持并行 Worktree」。离线运行时默认隐藏，勾选「显示离线运行时」可查看，页面会提示隐藏了几个。点「连接机器」可复制在这台电脑（单条 `baton setup`）或另一台机器（`curl -fsSL <地址>/api/cli/install.sh | sh` 安装命令行 + `baton setup --token`）上的一键接入命令，并可展开查看常用守护进程与开机自启命令；弹窗打开后有新的运行时上线，会提示连接成功。在项目中选择「添加本地目录」，可以通过在线执行端浏览目录并绑定项目资源。
-- 供应商与订阅状态：「运行时」页右上角的「供应商状态」和「用量分析」页的「执行端供应商与订阅状态」卡片，会通过在线执行端实时检查每个模型供应商的凭据是否就绪，显示认证方式（OAuth 订阅、API 密钥或环境变量）、到期时间和可用模型数（`GET /api/runtimes/{id}/providers`，点「刷新状态」重新检测）。执行端收到 `providers.status` 请求后，Pi 运行时对每个供应商运行 `pi auth check --provider <名称> --json --no-refresh`，Claude Code 运行时运行 `claude auth status`（供应商 `anthropic`），Codex 运行时运行 `codex login status`（供应商 `openai`），Grok 运行时从 `grok models` 读取登录状态和模型列表（供应商 `xai`）。只回传就绪状态、认证方式、原因代码、到期时间和模型数；不刷新令牌，不上传密钥、令牌、账号信息或本地凭据文件内容。
-- 离线运行时清理：工作区所有者和管理员勾选「显示离线运行时」后，可以点离线运行时行末的「删除」。确认弹窗会列出绑定在它上面的智能体，删除后这些智能体变为「未绑定运行时」，需要重新选择运行时才能继续运行；历史运行记录保留。在线运行时没有删除按钮；还有已认领或运行中运行的运行时也会被拒绝删除。之后在那台机器上重新启动执行端，会以新的运行时 ID 重新注册。
-- 将任务分配给智能体时，待规划（`backlog`）任务移出该状态后才会触发运行。任务的「动态」显示每次运行的状态、智能体、尝试次数、触发来源和失败原因。可在运行卡片上停止排队中或执行中的运行，点击「查看执行日志」可查看运行状态、实时耗时、令牌合计和 CLI 上报的费用，缺失费用会标注为部分或未知。宽屏上可按类型筛选左侧步骤并在右侧查看详情，窄屏上点开步骤即可在原处查看。运行中选中最新一步时，时间线会跟随新步骤。点击「加载更多运行」可查看更早的运行。临时故障会自动重试一次，重试失败时，仍处于处理中的任务会退回待处理。归档智能体会取消其未结束的运行，历史记录仍可查看。
-- 运行详情页的「收到的上下文」卡片记录本次运行认领时下发给执行端的内容摘要：模型、思考级别、运行模式、是否注入智能体指令、自定义参数数量、环境变量键名、任务与项目、工作流步骤、小队简报、已挂载技能（含附带文件数）以及工作区和智能体私有 MCP 服务的传输方式与环境变量、请求头键名。执行端开始运行时回报实际的工作区方式（临时工作目录、本地目录原地修改、本地并行隔离等）、隔离分支、已挂载技能数和是否续接会话，卡片随即显示「执行端已确认」；尚未回报时显示「等待执行端确认」。回执只保存键名和计数，不包含环境变量或请求头的值、运行令牌、命令参数、MCP 命令或网址以及项目资源路径。
-
-### 本地目录与并行隔离
-
-添加本地目录时选择「使用方式」，绑定后也可以在项目资源里随时切换：
-
-- 「原地修改（串行）」：智能体直接在该目录中工作，同一目录的运行排队执行。
-- 「并行隔离（worktree）」：每次运行在执行端数据目录下新建独立的 git worktree 并发执行，不改动原目录的检出和工作区。运行开始前会把原目录里未提交的改动回放到 worktree；运行结束后，未提交的成果会自动提交到任务分支 `baton/<智能体>/<任务编号>`，同一智能体在同一任务上的后续运行沿用这条分支。运行详情页显示「交付分支」并可一键复制。智能体自行提交后仍有未提交文件时，这些文件另存到隐藏引用，在「未提交残留引用」中显示。
-
-只有至少有一次提交的 Git 仓库才能使用并行隔离。所选目录是 Git 仓库且执行端支持时，弹窗会默认选中并行隔离。遇到未解决的合并冲突或无法交付分支时，运行标记为失败，worktree 保留在磁盘上，避免丢失改动。
-
-## 工作流交接、小队与私密对话
-
-- 在自定义工作流中，可以为步骤指定智能体或小队并填写交接指令。任务进入该步骤时，系统自动交接并触发运行。智能体可以用 `baton issue status` 推进任务，接手人仍是当前智能体时不会重复启动。待规划任务不会触发运行。
-- 在任务评论中，用 `@` 选择智能体或小队来请求处理。同一任务中，发给同一接手人且小队上下文相同的评论会合并到一个排队运行。`/note` 开头的评论只记录内容。智能体忙碌时，可以选择「加入当前运行」「下一轮处理」「停下重来」或「这次不触发」。能否加入当前运行取决于引擎：Pi 1.6.1 通过 RPC 接收，Claude Code 通过流式输入接收，Codex 和 Grok 一次运行只读取一次提示，对话框会注明「此引擎不支持加入当前运行」，只能选下一轮处理。「已送达当前运行」只在引擎确认后显示：Pi 确认收到即算，Claude Code 要等它在当前工具调用或回复结束后把这条评论纳入对话并回显（最多等 2 分钟）。超时未被纳入的评论会从 Claude Code 的队列里撤回并标为「未能送达」，可以在运行详情里点「作为新运行发送」转到下一轮；执行端断线重连不会让同一条评论被处理两次。
-- 「小队」列表以卡片展示每个小队的协作模式、队长和成员头像。详情页用示意图说明协作模式，并按「队长」「队员」列出成员、职责和运行时在线状态；点「编辑小队」在弹窗中修改名称、指令、队长和成员职责。小队支持队长派单和成员直接交接。队长可在评论中提及队员，队员完成后可回报队长。成员直接交接在同一对成员来回满 3 轮或同一任务 24 小时内满 20 次时转交队长。归档小队时，相关任务和工作流步骤会转给仍活跃的原队长，转移本身不会触发新运行。
-- 在「对话」中可以与智能体私聊，页面会显示处理消息的运行端及其所有者。对话在工作区内仅创建者可见，执行所需的内容会发送到该运行端。回复实时显示，运行中可以加入当前回复或排队等待。回复尚未产生输出时停止，原消息会恢复为草稿。对话可以归档、恢复或删除。
-  - 宽屏下「对话」是占满窗口高度的两栏：左侧是对话列表（新建、显示已归档、加载更多），右侧是选中的对话，消息区单独滚动，输入框固定在底部；窄屏下列表和对话分屏显示，对话页顶部可返回列表。
-  - 对话顶栏显示智能体、模型（未指定时显示「默认模型」）和「在 机器名（所有者）上执行」。智能体未绑定运行端时，提示显示在输入框旁。空对话会给出几条开场建议，点击只会填入输入框，不会直接发送。
-  - 正在进行的回复显示已用时；历史消息显示发送时间，并可一键复制正文。回复中的代码块带「复制代码」按钮。
-  - 对话列表、新建对话弹窗和对话顶栏都会在智能体旁标出它绑定运行时的 CLI（Pi、Claude Code、Codex、Grok），对话顶栏还显示 CLI 版本。
-  - 未选中对话时，右侧列出工作区内未归档的智能体，每张卡片显示 CLI、模型和「在 机器名（所有者）上执行」，点「开始」即可新建对话并进入。没有可用的智能体时只显示空状态提示。
-- 快捷对话：除「对话」页外，每个页面右下角都有「快捷对话」按钮，按 `⌘J`（macOS）或 `Ctrl+J`，或在命令面板选择「打开快捷对话」也能打开或收起。浮窗是非模态的，打开时仍可继续操作当前页面，也不会跳转页面：可以选一位智能体开始新对话（标题可选），在浮窗里发送、实时查看回复、停止或排队，草稿与完整对话页共用；顶部可切换最近的对话，「打开完整页」跳转到该对话并收起浮窗。`Esc` 或「关闭快捷对话」收起浮窗。切换工作区时浮窗状态会重置。「对话」页本身已是完整对话界面，因此不显示该按钮，`⌘J` 也不起作用。
-  - 智能体详情页在「发起私密对话」旁有「快捷对话」按钮；小队详情页的成员名单里，每个未归档的智能体都有「对话」按钮。两者都会打开快捷对话浮窗，并把该智能体排在首位标为「推荐」。
-
-## 命令行
-
-在服务端或本地开发机器运行 `make cli` 生成当前平台的 `server/bin/baton`；运行 `make cli-dist` 可交叉编译多平台 `baton` 分发二进制，供服务端通过 `/api/cli/install.sh` 对外托管（Next.js 的 `/api/*` 代理同样转发该路由）。任意 POSIX 客户端机器可直接运行以下命令下载并安装匹配当前系统与架构的 `baton`：
+Paste the generated hex secret into `BATON_JWT_SECRET` inside `.env`, then start PostgreSQL, migrations, the Go server, and the web app:
 
 ```sh
-curl -fsSL <地址>/api/cli/install.sh | sh
+make up
 ```
 
-以下说明假设 `baton` 已加入 `PATH`（本地开发也可在仓库根目录写成 `./server/bin/baton`）。
-
-- `baton setup` 一键接入向导：支持 `--app-url`、`--server-url`、`--token`、`--workspace <网址名>` 等参数，自动保存地址配置、完成浏览器授权或 API 令牌登录、选定工作区，并在后台启动 `baton daemon`。
-- `baton login` 打印授权链接并尝试打开浏览器。在网页中登录并授权后，命令行会保存凭据。
-- `baton login --token` 使用网页中创建的 API 令牌登录。命令从 `BATON_TOKEN` 或标准输入读取令牌。通过标准输入提供的令牌会保存到本地，从环境变量读取的令牌仅用于当前命令。
-- `baton version` 显示版本。
-- `baton config get` 读取本地设置，`baton config set` 修改设置。
-- `baton whoami` 显示当前账号和所选工作区。
-- `baton workspace list` 列出可访问的工作区，`baton workspace use <网址名>` 选择工作区。
-
-命令行默认使用服务端网址 `http://127.0.0.1:8080` 和网页网址 `http://127.0.0.1:3000`。如果改了服务端或网页的端口，可以在 `baton setup` 中传入 `--server-url` 和 `--app-url`，或分别用 `baton config set server_url '<服务端网址>'` 和 `baton config set app_url '<网页网址>'` 更新地址。
-
-命令失败时，错误信息写入标准错误，退出码表示失败的类别，脚本可以据此分支：
-
-| 退出码 | 含义 |
-| --- | --- |
-| `0` | 成功。 |
-| `1` | 其他错误：网络、读写文件、冲突、限流、服务端错误或命令被中断。 |
-| `2` | 命令行用法错误（未知的命令或参数、参数个数不对、参数或配置值无效、未选择工作区），或服务端以 `400`（错误码 `validation`）拒绝了请求参数。 |
-| `3` | 未登录、令牌格式错误或被拒绝、命令需要个人登录，或服务端返回 `401` / `403`。 |
-| `4` | 服务端返回 `404`，或指定的工作区不存在。 |
-
-### 任务、评论、智能体、运行时与项目
-
-登录并用 `baton workspace use <网址名>` 选择工作区后，可以运行以下命令。
+Open the `Web` URL printed in the terminal (default: `http://127.0.0.1:3000`), enter any valid email address, sign in with the local dev verification code **`888888`**, and create your workspace.
 
 ```sh
-baton issue list --status todo --status in_progress --assignee me --limit 50
-baton issue get BAT-12 --output json
-baton issue create --title "检查发布流程" --description-file ./description.md
-baton issue status BAT-12 in_progress
-baton issue assign BAT-12 me
-baton issue assign BAT-12 agent:<智能体 UUID>
-baton issue comment add BAT-12 --body "开始检查"
-baton issue comment list BAT-12
-baton agent list
-baton runtime list
-baton status list
-baton project list
-baton squad list
+make status   # Check local PostgreSQL, API server, and web process status
+make down     # Stop processes started by this local environment
 ```
 
-用 `baton squad get <小队 UUID>` 查看队长和成员；`--assignee` 与 `baton issue assign` 支持 `me`、`none`、`member:<UUID>`、`agent:<UUID>` 和 `squad:<UUID>`（智能体与小队的 UUID 可由 `baton agent list`、`baton squad list` 查询）。
+**Custom Ports & Reverse Proxies**:
+- If port `8080` (API) or `3000` (Web) is in use, set `BATON_PORT` and `BATON_WEB_PORT` in `.env`, and update `BATON_APP_URL` accordingly (e.g., `http://127.0.0.1:3001`). Always open the exact hostname configured in `BATON_APP_URL` so auth cookies match.
+- If a reverse proxy does not forward WebSocket upgrades on `/api/realtime`, set `NEXT_PUBLIC_BATON_REALTIME_URL` (same hostname) at web build time and list extra origins in `BATON_ALLOWED_ORIGINS`.
 
-默认显示表格。任务、评论和小队表格在能查到成员、智能体或小队名称时显示名称，否则回退显示类型和 ID。`--output json` 输出接口返回的对象或列表，可供脚本使用，访问令牌会在 JSON 的键和值中隐藏。此格式可能包含控制字符，请通过管道传给下游程序，避免直接在终端查看。任务列表还有更多结果或评论列表被截断时，提示写入标准错误。创建任务可不填描述，填写时可选 `--description`、`--description-file` 或用单独的 `-` 从标准输入读取。添加评论需要在 `--body`、`--body-file` 和 `-` 中选择一种，也可用 `--reply-to <评论 UUID>` 回复。创建时省略 `--project` 和 `--assignee` 会沿用服务端规则，显式传入 `none` 则指定为空。
+> [!IMPORTANT]
+> **Local & Trusted-Network Security Note**: Setting `BATON_DEV_VERIFICATION_CODE=888888` in `.env` allows anyone who can reach the login page to sign in as any email address, and requires loopback hostnames (`127.0.0.1` / `localhost`) for `BATON_HOST` and `BATON_APP_URL`. Removing it generates random codes written to the server log. Baton does not currently include an outbound email gateway or session revocation for untrusted public-internet multi-tenancy — run it on localhost, a private LAN, or behind an authenticated VPN / tunnel.
 
-### 启动执行端与导入技能
+---
 
-在要运行智能体的机器上安装、配置至少一种智能体 CLI（Pi 1.6.1、Claude Code、Codex 或 Grok）后，即可将该机器接入工作区。同一个工作区可以接入任意多台客户端机器，数量不限；执行端主动向服务端发起出站 HTTP / WebSocket 连接（客户端机器无需公网入站端口），上线后会出现在所选工作区的「运行时」页面。
+## Installing `baton` CLI & Connecting Execution Machines
 
-- **本机一键接入**：
+### 1. Install `baton`
+
+Once your server has built distribution binaries (`make cli-dist`, or `make cli` for your host OS), any worker machine can install the matching binary directly from your Baton server or from [GitHub Releases](https://github.com/pant0m/baton/releases):
+
+- **macOS & Linux (POSIX Shell)**:
   ```sh
-  baton setup --workspace <网址名>
+  curl -fsSL <SERVER_URL>/api/cli/install.sh | sh
   ```
-- **另一台客户端机器接入**（请确保服务端已运行 `make cli-dist` 并以 `BATON_ENV=production`、反向代理或组网隧道暴露可访问地址）：
-  ```sh
-  curl -fsSL <地址>/api/cli/install.sh | sh
-  baton setup --server-url <服务端网址> --token --workspace <网址名>
+- **Windows (PowerShell)**:
+  ```powershell
+  irm <SERVER_URL>/api/cli/install.ps1 | iex
   ```
 
-一个执行端可以同时接入多种 CLI。默认依次探测 `pi`、`claude`、`codex` 和 `grok`（运行 `--version`），每种可用的 CLI 各注册为一个运行时，在「运行时」、智能体和小队页面以「Pi」「Claude Code」「Codex」「Grok」标识和版本号区分；探测失败的 CLI 会在日志中提示并跳过，没有任何可用的 CLI 时执行端报错退出。新建智能体时选择对应的运行时即可决定由哪种 CLI 执行。
+#### Supported Release Targets
 
-除通过 `baton setup` 自动在后台启动外，也可以单独管理执行端守护进程与开机自启：
+| Operating System | Target (`GOOS/GOARCH`) | Release Archive |
+| --- | --- | --- |
+| macOS (Apple Silicon) | `darwin/arm64` | `baton_<version>_darwin_arm64.tar.gz` |
+| macOS (Intel) | `darwin/amd64` | `baton_<version>_darwin_amd64.tar.gz` |
+| Linux (x64) | `linux/amd64` | `baton_<version>_linux_amd64.tar.gz` |
+| Linux (ARM64) | `linux/arm64` | `baton_<version>_linux_arm64.tar.gz` |
+| Windows (x64) | `windows/amd64` | `baton_<version>_windows_amd64.zip` |
+| Windows (ARM64) | `windows/arm64` | `baton_<version>_windows_arm64.zip` |
+
+### 2. Connect an Execution Machine
+
+Install and authenticate at least one supported coding CLI (`pi`, `claude`, `codex`, or `grok`) on the machine, then run `baton setup`:
 
 ```sh
-baton daemon start -d --machine-name "开发机" --browse-root "$HOME/projects" --max-concurrency 2
+# Same machine (interactive browser auth + workspace selection + background daemon)
+baton setup --workspace <workspace-slug>
+
+# Remote worker machine (headless API token auth)
+baton setup --server-url <SERVER_URL> --token --workspace <workspace-slug>
+```
+
+### 3. Manage `baton daemon` & System Autostart
+
+```sh
+baton daemon start -d --machine-name "dev-macbook" --browse-root "$HOME/projects" --max-concurrency 2
 baton daemon status
 baton daemon logs -f
 baton daemon stop
+
+# Configure login/boot autostart (LaunchAgent on macOS, user systemd unit on Linux)
 baton daemon autostart enable
 baton daemon autostart status
 baton daemon autostart disable
 ```
 
-- `baton daemon start -d`（或 `--background`）：在后台独立启动执行端，关闭终端后继续保持在线；省略 `-d` 时在当前终端前台运行。
-- `baton daemon status`：查看后台执行端运行状态、PID 与日志路径。
-- `baton daemon logs -f`：实时追踪执行端日志（省略 `-f` 输出最近日志）。
-- `baton daemon stop`：停止后台执行端。
-- `baton daemon autostart enable|disable|status`：启用、停用或查看系统登录/开机自动启动（macOS 配置 LaunchAgent，Linux 配置用户级 systemd 服务）。
+Key flags for `baton daemon start`:
+- `-d`, `--background`: Run detached in the background.
+- `--machine-name`: Display name in the **Runtimes** UI (defaults to OS hostname).
+- `--browse-root`: Root directory allowed for web folder browsing and local project resource binding.
+- `--max-concurrency`: Concurrent agent runs on this machine (`1`–`16`, default `2`).
+- `--clis`: Comma-separated subset of `pi,claude,codex,grok` (probes all four by default).
+- `--pi-binary`, `--claude-binary`, `--codex-binary`, `--grok-binary`: Explicit CLI binary paths (or `BATON_<ENGINE>_BINARY`).
+- `--auto-update`: Override background self-update (`true`/`false`, or `BATON_AUTO_UPDATE=0`).
 
-| 参数 | 说明 |
-| --- | --- |
-| `-d`, `--background` | 将执行端放入后台作为守护进程运行。 |
-| `--machine-name` | 网页上显示的机器名称，默认取主机名。 |
-| `--browse-root` | 允许通过网页浏览和绑定的本地目录根路径，默认为执行端用户的主目录。建议指定专用的项目目录。 |
-| `--data-dir` | 保存执行端身份、工作树和会话等本地数据，默认为 `$BATON_HOME/daemon`，未设置 `BATON_HOME` 时为 `~/.baton/daemon`。 |
-| `--max-concurrency` | 执行端同时运行的任务数，范围为 1 到 16，默认为 2。 |
-| `--clis` | 要接入的 CLI，逗号分隔，可选 `pi`、`claude`、`codex`、`grok`，例如 `--clis pi,claude`。省略时，若指定了任一可执行文件（参数或环境变量），只接入这些 CLI；都未指定时探测全部四种。 |
-| `--pi-binary` | 指定 Pi 可执行文件。省略时读取 `BATON_PI_BINARY`，再缺省时从 `PATH` 查找 `pi`。 |
-| `--claude-binary` | 指定 Claude Code 可执行文件。省略时读取 `BATON_CLAUDE_BINARY`，再缺省时从 `PATH` 查找 `claude`。 |
-| `--codex-binary` | 指定 Codex 可执行文件。省略时读取 `BATON_CODEX_BINARY`，再缺省时从 `PATH` 查找 `codex`。 |
-| `--grok-binary` | 指定 Grok 可执行文件。省略时读取 `BATON_GROK_BINARY`，再缺省时从 `PATH` 查找 `grok`。 |
+---
 
-Grok 以单轮模式执行，支持流式日志、取消、按会话 ID 续接和通过 Baton CLI 签名回写任务评论。提示通过随运行清理的私有文件传入。用量优先读 Grok 按模型上报的汇总，缺少费用字段时显示为未知。Baton 在提示中列出已挂载的技能路径。Grok CLI 1.0.92 的单轮入口使用本机 MCP 配置，暂不接收 Baton 管理的每次运行 MCP 配置。
+## Auto-Update
 
-`baton skill import <路径>` 接受单个 `SKILL.md`、包含它的目录或 ZIP。可用 `--name` 和 `--description` 覆盖技能元数据。遇到同名技能默认停止（`abort`），也可用 `--on-conflict=overwrite|rename|skip` 选择处理方式。
+### CLI Self-Update (`baton update`)
+
+`baton update` fetches newer releases from either your connected Baton server (`/api/cli/version` + `/api/cli/binary`) or [GitHub Releases (`pant0m/baton`)](https://github.com/pant0m/baton/releases), verifies the SHA-256 checksum, and atomically swaps the executable (automatically renaming the active binary to `.old` on Windows):
 
 ```sh
-baton skill import ./release-check --on-conflict=rename
+baton update                           # Auto source: connected Baton server first, GitHub Releases fallback
+baton update --check                   # Check for updates without modifying the binary
+baton update --source server           # Update strictly to the connected Baton server's hosted version
+baton update --source github           # Update from GitHub Releases (pant0m/baton)
+baton update --force --restart-daemon  # Reinstall and trigger a background daemon restart
 ```
 
-执行端为每次运行向子进程注入 `BATON_RUN_TOKEN`、`BATON_API_URL` 和 `BATON_WORKSPACE_ID`。命令行凭这三个环境变量访问本次运行关联的任务，可以在授权范围内读取任务、发表评论和更新状态。服务端按令牌确定智能体身份。运行令牌与个人凭据隔离，执行中的命令不会读取用户的本地登录配置，令牌也不会写入提示词、日志或配置。运行结束或取消后，令牌失效。
+### Idle-Draining Daemon Auto-Update
 
-运行认领响应的 JSON 大小上限为 64 MiB，包含智能体启用的全部技能及其附件。超出上限时，服务端撤销本次签发的令牌并将运行放回队列。
+`baton daemon` enables background update checks by default (`auto_update = true`):
 
-## 运行检查
+```sh
+baton config set auto_update true      # Enable persistent daemon auto-update (default)
+baton config set auto_update false     # Disable persistent daemon auto-update
+```
+
+**Zero-interruption guarantee**: When `baton daemon` detects and verifies a newer binary, it stages the update on disk and immediately **stops claiming new runs** while keeping heartbeats and event streams alive for all in-flight agent runs. Only after active runs naturally drain to zero does the daemon restart — using an in-place `exec` syscall on Unix (preserving the same PID) or spawning the updated background process on Windows.
+
+### Self-Hosted Server Upgrade (`make update`)
+
+Upgrade a self-hosted Baton checkout in one command:
+
+```sh
+node scripts/self-update.mjs --check   # Check remote repository for available updates
+make update                            # Pull latest commits, run DB migrations, rebuild CLI/web, and restart
+```
+
+---
+
+## CLI Reference & Exit-Code Contract
+
+```sh
+# Auth & workspace configuration
+baton login                            # Browser OAuth-style local redirect login
+baton login --token                    # Read API token from BATON_TOKEN or stdin
+baton whoami
+baton workspace list
+baton workspace use <workspace-slug>
+baton config get server_url
+
+# Issues, reviews & comments
+baton issue list --status todo --status in_progress --assignee me --limit 50
+baton issue get BAT-12 --output json
+baton issue create --title "Audit release pipeline" --description-file ./desc.md
+baton issue status BAT-12 in_progress
+baton issue status BAT-12 in_review --review-summary "All checks green"
+baton issue assign BAT-12 agent:<agent-uuid>
+baton issue comment add BAT-12 --body "Starting investigation"
+baton issue comment list BAT-12
+
+# Agents, squads, runtimes, projects & skills
+baton agent list
+baton squad list
+baton squad get <squad-uuid>
+baton runtime list
+baton status list
+baton project list
+baton skill import ./my-skill --on-conflict=rename
+```
+
+During automated runs, `baton daemon` injects a single-run `BATON_RUN_TOKEN`, `BATON_API_URL`, and `BATON_WORKSPACE_ID` exclusively into the agent subprocess environment (never into prompts, logs, or files). The server derives actor authorship strictly from the run token and revokes it as soon as the run finishes or is canceled.
+
+### Stable Exit-Code Taxonomy (`server/internal/cli/exit.go`)
+
+Scripts and coding agents can branch reliably on `baton` exit codes:
+
+| Exit Code | Category | Meaning |
+| --- | --- | --- |
+| `0` | `ExitOK` | Command succeeded. |
+| `1` | `ExitGeneral` | Network/I/O failure, conflict (`409`), rate limit, server error (`5xx`), or signal cancellation. |
+| `2` | `ExitUsage` | Unknown command/flag, bad argument count, invalid flag/config value, no workspace selected, or HTTP `400` (`"validation"`). |
+| `3` | `ExitAuth` | Not logged in, malformed/rejected token, personal login required, or HTTP `401` / `403`. |
+| `4` | `ExitNotFound` | HTTP `404` (`"not_found"`) or unknown workspace slug. |
+
+---
+
+## Architecture & Verification
+
+### Monorepo Layout
+
+| Path | Responsibility |
+| --- | --- |
+| `server/` | Go 1.27 backend (`cmd/server`, `cmd/baton`, `cmd/migrate`), Chi handlers, 14-rank lock-ordered services, `sqlc` PostgreSQL queries, dual WebSockets, `pkg/protocol`, and `pkg/agent` CLI adapters (`pi`, `claude`, `codex`, `grok`). |
+| `packages/core/` | Headless TypeScript SDK (`@baton/core`): Zod-validated API client, TanStack Query keys & invalidation recipes, Zustand UI stores, and canonical `RunEvent` stream reconstruction. |
+| `packages/ui/` | Reusable UI primitives and styling (`@baton/ui`), zero business or API coupling. |
+| `packages/views/` | Domain feature modules (`@baton/views`), `shared → platform → i18n` boundaries, and unified `t()` localization catalog. |
+| `apps/web/` | Next.js 16 App Router shell, layouts, and `/api/*` routing. |
+| `e2e/` | Playwright end-to-end test suites using deterministic fake CLIs against an isolated `baton_e2e` database. |
+| `scripts/` | Architectural import-cycle tests, ESLint boundary rules, fake CLI harnesses, release packaging, and `self-update.mjs`. |
+
+### Build & Verification Suite
 
 ```sh
 pnpm install
 pnpm exec playwright install chromium
 make db-up
-make check
+make check          # Full gate: Go race tests + archtest + lock-order tracer, TS typecheck, ESLint, unit tests, production build, and Playwright E2E
 ```
 
-`make check` 依次运行启用竞态检测的 Go 测试、前端与端到端测试代码的类型检查和静态检查、单元与组件测试、生产构建和 Playwright 测试，遇到失败立即停止。只运行端到端测试时，使用 `pnpm test:e2e`。
+Additional distribution & development targets:
 
-端到端测试会重建并迁移名为 `baton_e2e` 的数据库。数据库主机和端口取自 `BATON_DATABASE_URL`，缺省时使用 `127.0.0.1` 和 `BATON_DB_PORT`（默认 `5433`）。测试只接受回环主机名。测试会自行启动服务端和网页，并在结束时停止这两个进程。服务端默认使用 `18080`，网页默认使用 `13000`。如果端口已被占用，可以运行 `BATON_E2E_SERVER_PORT=28080 pnpm test:e2e`，或通过 `BATON_E2E_WEB_PORT` 修改网页端口。测试使用同一个测试数据库，请一次只运行一套。启动与构建日志在 `.baton-e2e/`。附件写入测试专用的临时目录，结束时删除。智能体端到端测试启动独立的真实执行端，由确定性的假 Pi 提供输出，覆盖 RPC 会话恢复、实时引导、私密对话，在临时 Git 仓库上以并行隔离模式运行并交付任务分支，用量分析的统计范围隔离、工作区额度预算的设置与清空、执行端供应商就绪状态的实时检查（不回传凭据）和离线运行时的删除，以及运行上下文回执的执行端确认与密钥脱敏。多 CLI 测试让同一个执行端同时接入假 Pi、假 Claude Code 和假 Codex，检查三个运行时同时在线、各自的标识与版本、Claude Code 与 Codex 的供应商就绪状态，以及分别绑定到 Claude Code 和 Codex 的智能体完成任务运行后的输出、用量和上下文回执。Grok 测试使用假 Grok 覆盖发现、模型列表、签名评论回写、运行日志、缺失费用及取消。端到端测试使用假 CLI。界面测试还覆盖外观主题的切换与刷新后保持、侧栏快捷新建任务，用命令面板键盘搜索并打开任务、切换深色外观，以及在任务页用快捷对话浮窗与假 Pi 实时对话、跳转到完整对话页，并从小队成员名单打开预选智能体的浮窗。测试准备完成后运行时只访问本机服务，Go 构建使用本机已缓存的依赖。
+```sh
+make cli            # Build host-platform ./server/bin/baton
+make cli-dist       # Cross-compile all 6 OS/arch CLI binaries for /api/cli/* hosting
+make release-dist   # Build versioned .tar.gz / .zip archives + SHA256SUMS for GitHub Releases
+pnpm test:e2e       # Run Playwright E2E suite standalone
+```
 
-## 项目文档
+---
 
-- [设计文档](docs/superpowers/specs/2026-11-26-agent-collab-platform-design.md)
-- [仓库开发规范](AGENTS.md)
+## Documentation, Governance & License
+
+- [System & Product Design Specification (中文)](docs/architecture/design.md)
+- [Architecture Governance Ledger & ADRs](docs/architecture/governance-ledger.md)
+- [Repository Engineering Rules (`AGENTS.md`)](AGENTS.md)
+- [简体中文文档 (`README.zh-CN.md`)](README.zh-CN.md)
+- [Contributing Guide](CONTRIBUTING.md)
+- [Security Policy](SECURITY.md)
+- Licensed under the [Apache License 2.0](LICENSE).

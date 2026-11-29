@@ -239,11 +239,109 @@ func TestCLIBinaryEndpointAndNativeFallback(t *testing.T) {
 func TestCLIDistEndpointsRejectRunToken(t *testing.T) {
 	f := newRunAuthFixture(t)
 	for _, path := range []string{
+		"/api/cli/version",
 		"/api/cli/install.sh",
+		"/api/cli/install.ps1",
 		"/api/cli/binary?os=linux&arch=amd64",
 	} {
 		resp, body := f.runRequest(t, http.MethodGet, path, "")
 		assertStatusError(t, resp, body, http.StatusForbidden, "forbidden", "")
+	}
+}
+
+func TestCLIVersionAndPowerShellEndpoints(t *testing.T) {
+	binRoot := t.TempDir()
+	distDir := filepath.Join(binRoot, "dist")
+	if err := os.MkdirAll(distDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	winARM64 := []byte("MZ-fake-pe-windows-arm64")
+	if err := os.WriteFile(filepath.Join(distDir, "baton-windows-arm64.exe"), winARM64, 0755); err != nil {
+		t.Fatal(err)
+	}
+	wantSum := sha256.Sum256(winARM64)
+
+	server := testutil.NewServer(t, testutil.WithConfig(func(cfg *config.Config) {
+		cfg.CLIDistDir = distDir
+	}))
+
+	// Plain /api/cli/version returns server build version.
+	resp, err := http.Get(server.URL + "/api/cli/version")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var plain struct {
+		Version   string `json:"version"`
+		Available *bool  `json:"available"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&plain); err != nil {
+		resp.Body.Close()
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || plain.Version == "" || plain.Available != nil {
+		t.Fatalf("GET /api/cli/version = %d %+v", resp.StatusCode, plain)
+	}
+
+	// Scoped /api/cli/version?os=windows&arch=arm64 returns availability and SHA-256.
+	resp, err = http.Get(server.URL + "/api/cli/version?os=windows&arch=arm64")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var scoped struct {
+		Version   string `json:"version"`
+		OS        string `json:"os"`
+		Arch      string `json:"arch"`
+		Available *bool  `json:"available"`
+		SHA256    string `json:"sha256"`
+		SizeBytes int64  `json:"size_bytes"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&scoped); err != nil {
+		resp.Body.Close()
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || scoped.Available == nil || !*scoped.Available ||
+		scoped.SHA256 != hex.EncodeToString(wantSum[:]) || scoped.SizeBytes != int64(len(winARM64)) {
+		t.Fatalf("GET /api/cli/version?os=windows&arch=arm64 = %d %+v", resp.StatusCode, scoped)
+	}
+
+	// Unbuilt target reports available=false with HTTP 200.
+	resp, err = http.Get(server.URL + "/api/cli/version?os=windows&arch=amd64")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var missing struct {
+		Available *bool `json:"available"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&missing); err != nil {
+		resp.Body.Close()
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || missing.Available == nil || *missing.Available {
+		t.Fatalf("unbuilt /api/cli/version = %d %+v", resp.StatusCode, missing)
+	}
+
+	// Validation on partial query parameters.
+	resp, err = http.Get(server.URL + "/api/cli/version?os=linux")
+	if err != nil {
+		t.Fatal(err)
+	}
+	errBody, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	assertCLIValidationField(t, resp.StatusCode, errBody, "arch")
+
+	// PowerShell install script endpoint.
+	resp, err = http.Get(server.URL + "/api/cli/install.ps1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	psBody, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || !strings.Contains(string(psBody), "$BaseUrl = '"+server.URL+"'") ||
+		!strings.Contains(string(psBody), "/api/cli/binary?os=windows&arch=$Arch") {
+		t.Fatalf("GET /api/cli/install.ps1 = %d %s", resp.StatusCode, psBody)
 	}
 }
 

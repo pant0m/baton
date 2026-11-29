@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -36,7 +37,16 @@ type Config struct {
 	// CLIs selects runtime kinds from agent.Engines. When empty, only kinds
 	// with a binary override run, or every kind when no override is set.
 	CLIs []string
+	// CheckUpdate, when set, runs every UpdateInterval. Returning a non-empty
+	// version signals that an updated binary has been verified and installed on
+	// disk, so the daemon drains active runs and returns ErrRestartForUpdate.
+	UpdateInterval time.Duration
+	CheckUpdate    func(ctx context.Context) (string, error)
 }
+
+// ErrRestartForUpdate signals that an updated executable is in place and all
+// active runs have finished, so the caller may re-exec into the new binary.
+var ErrRestartForUpdate = errors.New("restart daemon for update")
 
 type cachedSteerOutcome struct {
 	status        string
@@ -182,12 +192,17 @@ type daemon struct {
 	rpcSlots   chan struct{}
 	rpcWorkers sync.WaitGroup
 	// locks serializes directories across all runtimes of one daemon.
-	locks  *DirLocks
-	skills SkillManager
-	wakeup chan struct{}
-	mu     sync.Mutex
-	active map[uuid.UUID]*activeRun
-	logMu  sync.Mutex
+	locks    *DirLocks
+	skills   SkillManager
+	wakeup   chan struct{}
+	draining *atomic.Bool
+	mu       sync.Mutex
+	active   map[uuid.UUID]*activeRun
+	logMu    sync.Mutex
+}
+
+func (d *daemon) isDraining() bool {
+	return d.draining != nil && d.draining.Load()
 }
 
 func Run(ctx context.Context, cfg Config) error {
@@ -292,12 +307,17 @@ func Run(ctx context.Context, cfg Config) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	locks := &DirLocks{}
+	var draining, restartForUpdate atomic.Bool
+	daemons := make([]*daemon, 0, len(available))
 	errs := make(chan error, len(available))
 	for i, adapter := range available {
 		d := &daemon{cfg: cfg, client: client, runtime: runtimes[i], adapter: adapter, skills: skills, locks: locks,
-			wakeup: make(chan struct{}, 1), rpcSlots: make(chan struct{}, 4), active: make(map[uuid.UUID]*activeRun),
-			rpc: &rpcHandler{cfg: cfg, adapter: adapter}}
+			wakeup: make(chan struct{}, 1), draining: &draining, rpcSlots: make(chan struct{}, 4),
+			active: make(map[uuid.UUID]*activeRun), rpc: &rpcHandler{cfg: cfg, adapter: adapter}}
 		d.rpc.log = d.log
+		daemons = append(daemons, d)
+	}
+	for _, d := range daemons {
 		go func() {
 			err := d.loop(ctx)
 			if err != nil {
@@ -306,11 +326,71 @@ func Run(ctx context.Context, cfg Config) error {
 			errs <- err
 		}()
 	}
+	updateDone := make(chan struct{})
+	if cfg.CheckUpdate != nil {
+		interval := cfg.UpdateInterval
+		if interval <= 0 {
+			interval = 30 * time.Minute
+		}
+		go func() {
+			defer close(updateDone)
+			ticker := time.NewTicker(interval)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-ticker.C:
+				}
+				nextVersion, updateErr := cfg.CheckUpdate(ctx)
+				if updateErr != nil {
+					if ctx.Err() == nil {
+						fmt.Fprintln(cfg.Log, client.redactor.RedactString(fmt.Sprintf("auto-update check failed: %v", updateErr)))
+					}
+					continue
+				}
+				if nextVersion == "" {
+					continue
+				}
+				draining.Store(true)
+				drainTicker := time.NewTicker(50 * time.Millisecond)
+				for {
+					busy := false
+					for _, d := range daemons {
+						if len(d.activeIDs()) > 0 {
+							busy = true
+							break
+						}
+					}
+					if !busy {
+						break
+					}
+					select {
+					case <-ctx.Done():
+						drainTicker.Stop()
+						return
+					case <-drainTicker.C:
+					}
+				}
+				drainTicker.Stop()
+				fmt.Fprintln(cfg.Log, client.redactor.RedactString(fmt.Sprintf("auto-update to %s ready; restarting idle daemon", nextVersion)))
+				restartForUpdate.Store(true)
+				cancel()
+				return
+			}
+		}()
+	} else {
+		close(updateDone)
+	}
 	var first error
 	for range available {
 		if err := <-errs; err != nil && first == nil {
 			first = err
 		}
+	}
+	<-updateDone
+	if first == nil && restartForUpdate.Load() {
+		return ErrRestartForUpdate
 	}
 	return first
 }
@@ -744,7 +824,7 @@ func (d *daemon) loop(parent context.Context) error {
 		case <-poll.C:
 		case <-d.wakeup:
 		}
-		for ctx.Err() == nil && len(d.activeIDs()) < d.cfg.MaxConcurrency {
+		for ctx.Err() == nil && !d.isDraining() && len(d.activeIDs()) < d.cfg.MaxConcurrency {
 			claimTime := time.Now()
 			bundle, err := d.client.Claim(ctx, d.runtime.ID, d.runtime.Generation)
 			if terminalRuntimeError(err) {

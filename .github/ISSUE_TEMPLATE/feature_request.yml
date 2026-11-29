@@ -1,0 +1,45 @@
+name: Feature Request
+description: Propose a capability, workflow improvement, or integration for Baton
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      description: Which area of Baton does this proposal relate to?
+      options:
+        - Workflows, Issues & Reviews
+        - Agents, Squads & Skills
+        - Private Chat & Quick Chat
+        - CLI & Execution Daemon
+        - Web UI & Localization
+        - Server API & Operations
+        - Other
+    validations:
+      required: true
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or Use Case
+      description: What workflow friction or limitation are you trying to solve, and who encounters it?
+      placeholder: "When coordinating humans and agents on ..., I currently have to ..."
+    validations:
+      required: true
+
+  - type: textarea
+    id: solution
+    attributes:
+      label: Proposed Solution
+      description: Describe the behavior, UX, or CLI/API shape you would like to see.
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives & Additional Context
+      description: Any workarounds you have tried, trade-offs to consider, or related issues/references.
+    validations:
+      required: false

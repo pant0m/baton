@@ -2,19 +2,9 @@
 
 接力（Baton）是一个让人和智能体在任务上协作的平台：任务在工作流的各个状态之间交接，每一步由人、智能体或小队接手。本文件适用于在这个仓库里工作的所有编码智能体和开发者。
 
-完整设计见 [docs/superpowers/specs/2026-11-26-agent-collab-platform-design.md](docs/superpowers/specs/2026-11-26-agent-collab-platform-design.md)。规范和设计冲突时，先停下来指出冲突，不要自己挑一个。
+完整设计见 [docs/architecture/design.md](docs/architecture/design.md)，架构治理与决策记录见 [docs/architecture/governance-ledger.md](docs/architecture/governance-ledger.md)。规范和设计冲突时，先停下来指出冲突，不要自己挑一个。
 
 `CLAUDE.md` 只引用本文件。规则只在这里维护；改了某条规则所描述的做法，就在同一次改动里更新这条规则。
-
-## 参考项目和红线
-
-Baton 的概念、行为和技术路线对齐 Multica。本机有一份它的代码副本（`/Users/pant/Downloads/multica`），只用来**读懂它怎么做**。
-
-- 可以读它的文档、目录结构、接口形状、数据流，据此决定我们怎么做。
-- **不得复制**它的源代码、SQL、测试、提示词、界面文案、图标、图片和样式，改写变量名后粘贴也算复制。它的许可证不允许用它的代码做别的品牌的产品。
-- 实现一个功能前先用自己的话写清楚行为，再自己写代码。不要开着它的源文件对照着写。
-- 我们的界面不沿用它的视觉设计和文案。
-- 不在代码、提交信息、文档里出现 Multica 的名字，本节和设计文档的约束一节除外。
 
 ## 目录和边界
 
@@ -24,6 +14,7 @@ Baton 的概念、行为和技术路线对齐 Multica。本机有一份它的代
 | `server/cmd/server` | HTTP 接口、两条 WebSocket、调度 |
 | `server/cmd/baton` | 命令行和执行端，同一个可执行文件 |
 | `server/cmd/migrate` | 数据库迁移 |
+| `server/internal/buildinfo` | 构建版本号与语义化版本比较（服务端、CLI、执行端共用） |
 | `server/internal/handler` | 解析请求、鉴权后的入参校验、组织响应。不写业务流程 |
 | `server/internal/service` | 跨查询的业务流程和事务 |
 | `server/internal/realtime` | 推给用户客户端的 WebSocket |
@@ -134,8 +125,10 @@ Baton 的概念、行为和技术路线对齐 Multica。本机有一份它的代
 | 范围 | 命令 |
 | --- | --- |
 | 起停本地环境（数据库、服务、网页） | `make up`、`make status`、`make down` |
+| 拉取更新、迁移数据库并重编重启本地服务 | `make update` |
 | 数据库迁移 | `make migrate-up`、`make migrate-down` |
 | 重新生成 sqlc | `make sqlc` |
+| 构建多平台 CLI 与发布产物 | `make cli-dist`（构建 6 平台 CLI 分发包）、`make release-dist`（构建全平台发布产物与校验清单） |
 | Go 后端 | `make test` |
 | 前端 | `pnpm typecheck`、`pnpm lint`、`pnpm test`（含 `pnpm test:lint-rules`、`pnpm test:fake-clis`） |
 | 端到端 | `pnpm exec playwright test` |

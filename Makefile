@@ -5,6 +5,9 @@ endif
 
 GO ?= go
 SQLC_VERSION := v1.31.1
+VERSION ?= 0.1.0
+COMMIT := $(shell git rev-parse --short HEAD 2>/dev/null)
+LDFLAGS := -s -w -X baton/server/internal/buildinfo.Version=$(VERSION) -X baton/server/internal/buildinfo.Commit=$(COMMIT)
 
 BATON_HOST ?= 127.0.0.1
 BATON_PORT ?= 8080
@@ -17,7 +20,7 @@ BATON_DATABASE_URL ?= postgres://baton:baton@127.0.0.1:$(BATON_DB_PORT)/baton?ss
 BATON_TEST_DATABASE_URL ?= postgres://baton:baton@127.0.0.1:$(BATON_DB_PORT)/postgres?sslmode=disable
 export BATON_DATABASE_URL BATON_TEST_DATABASE_URL
 
-.PHONY: db-up db-down db-reset migrate-up migrate-down sqlc server cli cli-dist test check web-dev up down status
+.PHONY: db-up db-down db-reset migrate-up migrate-down sqlc server cli cli-dist release-dist update test check web-dev up down status
 
 db-up:
 	docker compose up -d --wait postgres
@@ -39,20 +42,27 @@ sqlc:
 	cd server && $(GO) run github.com/sqlc-dev/sqlc/cmd/sqlc@$(SQLC_VERSION) generate
 
 server:
-	cd server && $(GO) run ./cmd/server
+	cd server && $(GO) run -ldflags "$(LDFLAGS)" ./cmd/server
 
 cli:
-	cd server && $(GO) build -o bin/baton ./cmd/baton
+	cd server && $(GO) build -ldflags "$(LDFLAGS)" -o bin/baton ./cmd/baton
 
 cli-dist:
 	mkdir -p server/bin/dist
 	cd server && \
 		if ! $(GO) mod verify >/dev/null 2>&1; then export GOMODCACHE="$${TMPDIR:-/tmp}/baton-gomodcache"; fi && \
-		CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 $(GO) build -o bin/dist/baton-darwin-arm64 ./cmd/baton && \
-		CGO_ENABLED=0 GOOS=darwin GOARCH=amd64 $(GO) build -o bin/dist/baton-darwin-amd64 ./cmd/baton && \
-		CGO_ENABLED=0 GOOS=linux GOARCH=amd64 $(GO) build -o bin/dist/baton-linux-amd64 ./cmd/baton && \
-		CGO_ENABLED=0 GOOS=linux GOARCH=arm64 $(GO) build -o bin/dist/baton-linux-arm64 ./cmd/baton && \
-		CGO_ENABLED=0 GOOS=windows GOARCH=amd64 $(GO) build -o bin/dist/baton-windows-amd64.exe ./cmd/baton
+		CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 $(GO) build -trimpath -ldflags "$(LDFLAGS)" -o bin/dist/baton-darwin-arm64 ./cmd/baton && \
+		CGO_ENABLED=0 GOOS=darwin GOARCH=amd64 $(GO) build -trimpath -ldflags "$(LDFLAGS)" -o bin/dist/baton-darwin-amd64 ./cmd/baton && \
+		CGO_ENABLED=0 GOOS=linux GOARCH=amd64 $(GO) build -trimpath -ldflags "$(LDFLAGS)" -o bin/dist/baton-linux-amd64 ./cmd/baton && \
+		CGO_ENABLED=0 GOOS=linux GOARCH=arm64 $(GO) build -trimpath -ldflags "$(LDFLAGS)" -o bin/dist/baton-linux-arm64 ./cmd/baton && \
+		CGO_ENABLED=0 GOOS=windows GOARCH=amd64 $(GO) build -trimpath -ldflags "$(LDFLAGS)" -o bin/dist/baton-windows-amd64.exe ./cmd/baton && \
+		CGO_ENABLED=0 GOOS=windows GOARCH=arm64 $(GO) build -trimpath -ldflags "$(LDFLAGS)" -o bin/dist/baton-windows-arm64.exe ./cmd/baton
+
+release-dist:
+	GO="$(GO)" VERSION="$(VERSION)" node scripts/build-release.mjs
+
+update:
+	GO="$(GO)" node scripts/self-update.mjs $(ARGS)
 
 test:
 	cd server && $(GO) test -race ./...

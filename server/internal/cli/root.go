@@ -11,19 +11,23 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"baton/server/internal/buildinfo"
 	"baton/server/pkg/agent"
 )
 
-const version = "0.1.0"
-
 type Deps struct {
-	Out          io.Writer
-	Err          io.Writer
-	OpenBrowser  func(url string) error
-	Now          func() time.Time
-	Executable   func() (string, error)
-	LoginTimeout time.Duration
-	goos         string
+	Out           io.Writer
+	Err           io.Writer
+	OpenBrowser   func(url string) error
+	Now           func() time.Time
+	Executable    func() (string, error)
+	Reexec        func(exe string, args []string, env []string, out io.Writer) error
+	HTTPClient    *http.Client
+	GitHubAPIBase string
+	Version       string
+	LoginTimeout  time.Duration
+	goos          string
+	goarch        string
 }
 
 func (d Deps) targetOS() string {
@@ -31,6 +35,20 @@ func (d Deps) targetOS() string {
 		return d.goos
 	}
 	return runtime.GOOS
+}
+
+func (d Deps) targetArch() string {
+	if d.goarch != "" {
+		return d.goarch
+	}
+	return runtime.GOARCH
+}
+
+func (d Deps) version() string {
+	if d.Version != "" {
+		return d.Version
+	}
+	return buildinfo.Version
 }
 
 func NewRootCmd(deps Deps) *cobra.Command {
@@ -49,8 +67,14 @@ func NewRootCmd(deps Deps) *cobra.Command {
 	if deps.Executable == nil {
 		deps.Executable = os.Executable
 	}
+	if deps.Reexec == nil {
+		deps.Reexec = reexecProcess
+	}
 	if deps.LoginTimeout <= 0 {
 		deps.LoginTimeout = 5 * time.Minute
+	}
+	if exe, err := deps.Executable(); err == nil && exe != "" {
+		_ = os.Remove(exe + ".old")
 	}
 
 	root := &cobra.Command{Use: "baton", SilenceErrors: true, SilenceUsage: true}
@@ -62,10 +86,10 @@ func NewRootCmd(deps Deps) *cobra.Command {
 		Short: "Print the CLI version",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			_, err := fmt.Fprintln(cmd.OutOrStdout(), "baton", version)
+			_, err := fmt.Fprintln(cmd.OutOrStdout(), "baton", deps.version())
 			return err
 		},
-	}, configCommand(), loginCommand(deps), setupCommand(deps), whoamiCommand(deps), workspaceCommand(deps), issueCommand(deps),
+	}, configCommand(), loginCommand(deps), setupCommand(deps), updateCommand(deps), whoamiCommand(deps), workspaceCommand(deps), issueCommand(deps),
 		agentCommand(deps), runtimeCommand(deps), squadCommand(deps), daemonCommand(deps), skillCommand(deps),
 		collectionCommand[statusRow]("status", "statuses", []string{"KEY", "NAME", "CATEGORY"}, deps),
 		collectionCommand[projectRow]("project", "projects", []string{"ID", "STATUS", "NAME"}, deps),
