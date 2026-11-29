@@ -111,8 +111,10 @@ func (a Adapter) Start(ctx context.Context, opts agent.RunOptions) (agent.Sessio
 	if opts.SessionID != "" {
 		args = append(args, "--resume", opts.SessionID)
 	}
+	var extraMounts []agent.MountSpec
 	for _, dir := range skillDirs(opts.WorkDir, opts.SkillPaths) {
 		args = append(args, "--add-dir", dir)
+		extraMounts = append(extraMounts, agent.MountSpec{HostPath: dir, ContainerPath: dir, ReadOnly: true})
 	}
 	cleanup := func() {}
 	if len(servers) > 0 {
@@ -122,11 +124,13 @@ func (a Adapter) Start(ctx context.Context, opts agent.RunOptions) (agent.Sessio
 		}
 		cleanup = func() { _ = os.Remove(path) }
 		args = append(args, "--mcp-config", path)
+		extraMounts = append(extraMounts, agent.MountSpec{HostPath: path, ContainerPath: path, ReadOnly: true})
 	}
 	args = append(args, opts.CustomArgs...)
+	container, _ := opts.Container.ForRun(opts.WorkDir, opts.SessionDir, opts.SkillPaths, extraMounts...)
 	spec := cliproc.Spec{
 		Name: runName, Binary: a.binary(), Args: args, Env: env, Dir: opts.WorkDir, Stdin: prompt,
-		Timeout: opts.Timeout, Redactor: redactor, Cleanup: cleanup, Parser: &parser{},
+		Timeout: opts.Timeout, Redactor: redactor, Cleanup: cleanup, Parser: &parser{}, Container: container,
 	}
 	if steerable {
 		return startSteerable(ctx, spec, prompt)

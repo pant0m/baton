@@ -30,7 +30,8 @@
     "./skills": "./skills/index.ts",
     "./mcp": "./mcp/index.ts",
     "./runs": "./runs/index.ts",
-    "./usage": "./usage/index.ts"
+    "./usage": "./usage/index.ts",
+    "./webhooks": "./webhooks/index.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",

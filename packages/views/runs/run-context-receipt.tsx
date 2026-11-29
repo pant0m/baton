@@ -13,6 +13,7 @@ type CollabKey = MessageKey;
 
 const strategyLabels = {
   local_worktree: "runContextStrategyLocalWorktree",
+  docker_worktree: "runContextStrategyDockerWorktree",
   local_in_place: "runContextStrategyLocalInPlace",
   repo_worktree: "runContextStrategyRepoWorktree",
   scratch: "runContextStrategyScratch",
@@ -22,7 +23,9 @@ const resourceKindLabels = {
   local_directory: "runContextResourceDirectory", repository: "runContextResourceRepository",
 } as const satisfies Record<Exclude<RunContextResourceKind, "unknown">, CollabKey>;
 const resourceModeLabels = {
-  worktree: "runContextResourceWorktree", in_place: "runContextResourceInPlace",
+  worktree: "runContextResourceWorktree",
+  docker_worktree: "runContextResourceDockerWorktree",
+  in_place: "runContextResourceInPlace",
 } as const satisfies Record<Exclude<RunContextResourceMode, "unknown">, CollabKey>;
 const squadModeLabels = {
   leader_dispatch: "runContextSquadLeaderDispatch",

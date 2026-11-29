@@ -34,6 +34,8 @@ type Config struct {
 	Log                                                     io.Writer
 	// Binaries overrides the executable of an engine kind from agent.Engines.
 	Binaries map[string]string
+	// DockerBinary optionally overrides the docker executable used for docker_worktree sandboxes.
+	DockerBinary string
 	// CLIs selects runtime kinds from agent.Engines. When empty, only kinds
 	// with a binary override run, or every kind when no override is set.
 	CLIs []string
@@ -469,11 +471,12 @@ func resolveAdapters(cfg Config) ([]agent.Adapter, error) {
 // registerAll registers every probed runtime in one request and returns the
 // registrations in probe order.
 func registerAll(ctx context.Context, client *Client, cfg Config, id identity, probes []agent.ProbeInfo) ([]protocol.RegisteredRuntime, error) {
+	dockerSandbox := probeDockerSandbox(ctx, cfg)
 	specs := make([]protocol.RegisterRuntimeSpec, len(probes))
 	for i, probe := range probes {
 		specs[i] = protocol.RegisterRuntimeSpec{
 			CLIKind: probe.CLIKind, CLIVersion: probe.Version, MaxConcurrency: cfg.MaxConcurrency,
-			Capabilities: protocol.RuntimeCapabilities{LocalWorktree: true, MidRunInput: probe.MidRunInput},
+			Capabilities: protocol.RuntimeCapabilities{LocalWorktree: true, MidRunInput: probe.MidRunInput, DockerSandbox: dockerSandbox},
 		}
 	}
 	req := protocol.RegisterRequest{MachineID: id.MachineID, MachineName: cfg.MachineName, BootID: uuid.New(),
@@ -509,6 +512,37 @@ func registerAll(ctx context.Context, client *Client, cfg Config, id identity, p
 		return nil, fmt.Errorf("save daemon generation: %w", err)
 	}
 	return runtimes, nil
+}
+
+func probeDockerSandbox(ctx context.Context, cfg Config) bool {
+	binary := strings.TrimSpace(cfg.DockerBinary)
+	if binary == "" {
+		if len(cfg.Binaries) > 0 {
+			return false
+		}
+		binary = "docker"
+	}
+	probeCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(probeCtx, binary, "info", "--format", "{{.ServerVersion}}")
+	if out, err := cmd.Output(); err == nil && strings.TrimSpace(string(out)) != "" {
+		return true
+	}
+	if ctx.Err() != nil {
+		return false
+	}
+	verCtx, cancelVer := context.WithTimeout(ctx, 2*time.Second)
+	defer cancelVer()
+	verCmd := exec.CommandContext(verCtx, binary, "--version")
+	out, err := verCmd.Output()
+	return err == nil && strings.TrimSpace(string(out)) != ""
+}
+
+func (d *daemon) dockerBinary() string {
+	if b := strings.TrimSpace(d.cfg.DockerBinary); b != "" {
+		return b
+	}
+	return "docker"
 }
 
 // matchRuntimes pairs server registrations with probes by CLI kind, falling
@@ -1212,6 +1246,60 @@ func (d *daemon) runSession(parent, ctx context.Context, ar *activeRun, bundle *
 			APIURL:  d.cfg.APIURL, RunToken: bundle.RunToken, RunID: runID.String(),
 			AgentID: bundle.Run.AgentID.String(), WorkspaceID: d.cfg.WorkspaceID, Scope: scope,
 		},
+	}
+	if work.strategy == "docker_worktree" {
+		image := "ubuntu:24.04"
+		if work.resource != nil && strings.TrimSpace(work.resource.DockerImage) != "" {
+			image = strings.TrimSpace(work.resource.DockerImage)
+		}
+		hostWorkDir := work.Name()
+		var mounts []agent.MountSpec
+		if work.localWorktree != nil && work.localWorktree.worktreePath != "" && work.localWorktree.worktreePath != hostWorkDir {
+			mounts = append(mounts, agent.MountSpec{
+				HostPath:      work.localWorktree.worktreePath,
+				ContainerPath: work.localWorktree.worktreePath,
+			})
+		}
+		if dir != "" {
+			mounts = append(mounts, agent.MountSpec{
+				HostPath:      dir,
+				ContainerPath: dir,
+			})
+		}
+		seenSkillDirs := make(map[string]bool)
+		for _, sp := range skills {
+			if _, inside := within(hostWorkDir, sp); inside {
+				continue
+			}
+			if work.localWorktree != nil && work.localWorktree.worktreePath != "" {
+				if _, inside := within(work.localWorktree.worktreePath, sp); inside {
+					continue
+				}
+			}
+			mountDir := sp
+			if filepath.Base(sp) == "SKILL.md" {
+				mountDir = filepath.Dir(sp)
+			}
+			parentDir := filepath.Dir(mountDir)
+			if parentDir != "" && parentDir != "/" && filepath.Base(filepath.Dir(parentDir)) == "run-skills" {
+				mountDir = parentDir
+			}
+			if !seenSkillDirs[mountDir] {
+				seenSkillDirs[mountDir] = true
+				mounts = append(mounts, agent.MountSpec{
+					HostPath:      mountDir,
+					ContainerPath: mountDir,
+					ReadOnly:      true,
+				})
+			}
+		}
+		options.Container = &agent.ContainerSpec{
+			DockerBinary:     d.dockerBinary(),
+			Image:            image,
+			HostWorkDir:      hostWorkDir,
+			ContainerWorkDir: hostWorkDir,
+			Mounts:           mounts,
+		}
 	}
 	if ctx.Err() != nil {
 		discardWorktree()

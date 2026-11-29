@@ -1,7 +1,11 @@
 "use client";
 
-import { ApiError, useSendCodeMutation, useVerifyCodeMutation, type SendCodeResult } from "@baton/core";
-import { Button, Callout, Field, Input } from "@baton/ui";
+import {
+  ApiError, authProvidersQueryOptions, defaultAuthProviders, useSendCodeMutation, useVerifyCodeMutation,
+  type AuthProvider, type SendCodeResult,
+} from "@baton/core";
+import { Button, buttonClassName, Callout, Field, Input } from "@baton/ui";
+import { useQuery } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
 import { errorMessage } from "../shared/error-message";
 import { t } from "../i18n";
@@ -33,10 +37,21 @@ function loginDestination(search: string) {
   return localPath.test(pathname) && pathname !== "/login" && pathname !== "/login/" ? next : "/";
 }
 
+function oauthStartHref(provider: AuthProvider, destination: string) {
+  const base = `/api/auth/oauth/${encodeURIComponent(provider.id)}/start`;
+  return destination !== "/" ? `${base}?next=${encodeURIComponent(destination)}` : base;
+}
+
+function providerLabel(provider: AuthProvider) {
+  return provider.id === "github" ? t("loginWithGitHub") : t("loginWithSso", { name: provider.name });
+}
+
 export function LoginPage() {
   const api = useApi();
   const bridge = useDesktopBridge();
   const { search, replace } = useNavigation();
+  const providersQuery = useQuery(authProvidersQueryOptions(api));
+  const authProviders = providersQuery.data ?? defaultAuthProviders;
   const sendCode = useSendCodeMutation(api);
   const verifyCode = useVerifyCodeMutation(api);
   const [email, setEmail] = useState("");
@@ -45,6 +60,9 @@ export function LoginPage() {
   const [error, setError] = useState<{ message: string; field?: "email" | "code" }>();
   const verifying = verifyCode.isPending || verifyCode.isSuccess;
   const busy = sendCode.isPending || verifying;
+  const destination = loginDestination(search);
+  const showProviders = !sent && authProviders.providers.length > 0;
+  const showEmailForm = Boolean(sent) || authProviders.emailCode || authProviders.providers.length === 0;
 
   function showError(cause: unknown) {
     let field: "email" | "code" | undefined;
@@ -79,7 +97,7 @@ export function LoginPage() {
     setError(undefined);
     try {
       await verifyCode.mutateAsync({ email: email.trim(), code });
-      replace(loginDestination(search));
+      replace(destination);
     } catch (cause) {
       showError(cause);
     }
@@ -87,37 +105,61 @@ export function LoginPage() {
 
   return (
     <FormPage title={sent ? t("verifyTitle") : t("login")}>
-      <p className="-mt-2 text-muted">{sent ? t("verifyEmail", { email: email.trim() }) : t("loginIntro")}</p>
-      <form className="grid gap-4" onSubmit={submit}>
-        {error && !error.field && <Callout tone="warning" role="alert">{error.message}</Callout>}
-        {sent ? (
-          <>
-            {sent.devCode && <Callout>{t("devCode", { code: sent.devCode })}</Callout>}
-            <Field label={t("verificationCode")} error={error?.field === "code" ? error.message : undefined}>
-              {(props) => <Input {...props} required autoFocus inputMode="numeric" autoComplete="one-time-code"
-                pattern="[0-9]{6}" maxLength={6} disabled={busy} value={code}
-                onChange={(event) => { setCode(event.target.value); setError(undefined); }} />}
-            </Field>
-            <Button type="submit" loading={verifying} disabled={busy}>{t("verifyCode")}</Button>
-            <div className="flex flex-wrap justify-between gap-1 border-t border-divider pt-3">
-              <Button variant="ghost" disabled={busy} onClick={() => { setSent(null); setError(undefined); }}>
-                {t("changeEmail")}
-              </Button>
-              <Button variant="ghost" disabled={busy} loading={sendCode.isPending} onClick={requestCode}>
-                {t("resendCode")}
-              </Button>
+      <p className="-mt-2 text-muted">
+        {sent ? t("verifyEmail", { email: email.trim() }) : showEmailForm ? t("loginIntro") : t("loginSsoIntro")}
+      </p>
+      {showProviders && (
+        <div className="grid gap-2.5">
+          {authProviders.providers.map((provider) => (
+            <a
+              key={provider.id}
+              href={oauthStartHref(provider, destination)}
+              className={`${buttonClassName({ variant: "secondary" })} w-full hover:border-border-strong hover:bg-surface-subtle`}
+            >
+              {providerLabel(provider)}
+            </a>
+          ))}
+          {showEmailForm && (
+            <div className="flex items-center gap-3 py-1 text-caption text-muted">
+              <span aria-hidden="true" className="h-px flex-1 bg-divider" />
+              <span>{t("loginOrEmail")}</span>
+              <span aria-hidden="true" className="h-px flex-1 bg-divider" />
             </div>
-          </>
-        ) : (
-          <>
-            <Field label={t("email")} error={error?.field === "email" ? error.message : undefined}>
-              {(props) => <Input {...props} required type="email" autoComplete="email" disabled={busy} value={email}
-                onChange={(event) => { setEmail(event.target.value); setError(undefined); }} />}
-            </Field>
-            <Button type="submit" loading={sendCode.isPending}>{t("sendCode")}</Button>
-          </>
-        )}
-      </form>
+          )}
+        </div>
+      )}
+      {showEmailForm && (
+        <form className="grid gap-4" onSubmit={submit}>
+          {error && !error.field && <Callout tone="warning" role="alert">{error.message}</Callout>}
+          {sent ? (
+            <>
+              {sent.devCode && <Callout>{t("devCode", { code: sent.devCode })}</Callout>}
+              <Field label={t("verificationCode")} error={error?.field === "code" ? error.message : undefined}>
+                {(props) => <Input {...props} required autoFocus inputMode="numeric" autoComplete="one-time-code"
+                  pattern="[0-9]{6}" maxLength={6} disabled={busy} value={code}
+                  onChange={(event) => { setCode(event.target.value); setError(undefined); }} />}
+              </Field>
+              <Button type="submit" loading={verifying} disabled={busy}>{t("verifyCode")}</Button>
+              <div className="flex flex-wrap justify-between gap-1 border-t border-divider pt-3">
+                <Button variant="ghost" disabled={busy} onClick={() => { setSent(null); setError(undefined); }}>
+                  {t("changeEmail")}
+                </Button>
+                <Button variant="ghost" disabled={busy} loading={sendCode.isPending} onClick={requestCode}>
+                  {t("resendCode")}
+                </Button>
+              </div>
+            </>
+          ) : (
+            <>
+              <Field label={t("email")} error={error?.field === "email" ? error.message : undefined}>
+                {(props) => <Input {...props} required type="email" autoComplete="email" disabled={busy} value={email}
+                  onChange={(event) => { setEmail(event.target.value); setError(undefined); }} />}
+              </Field>
+              <Button type="submit" loading={sendCode.isPending}>{t("sendCode")}</Button>
+            </>
+          )}
+        </form>
+      )}
       {bridge && <DesktopServerStrip bridge={bridge} />}
     </FormPage>
   );

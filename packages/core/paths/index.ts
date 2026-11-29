@@ -24,6 +24,7 @@ export const paths = {
   skills: (slug: string) => `/${slug}/skills`,
   skill: (slug: string, id: string) => `/${slug}/skills/${encodeURIComponent(id)}`,
   mcpSettings: (slug: string) => `/${slug}/settings/mcp`,
+  settingsWebhooks: (slug: string) => `/${slug}/settings/webhooks`,
   run: (slug: string, id: string) => `/${slug}/runs/${encodeURIComponent(id)}`,
   settings: (slug: string) => `/${slug}/settings`,
   settingsGeneral: (slug: string) => `/${slug}/settings/general`,

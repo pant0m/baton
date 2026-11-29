@@ -43,3 +43,19 @@ export function useLogoutMutation(api: ApiClient) {
 export function useUpdateNameMutation(api: ApiClient) {
   return useMeInvalidatingMutation(async (name: string) => (await api.updateName(name)).user);
 }
+
+function useSessionInvalidatingMutation<TInput, TData>(mutationFn: (input: TInput) => Promise<TData>) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn,
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: authKeys.sessions }),
+  });
+}
+
+export function useRevokeSessionMutation(api: ApiClient) {
+  return useSessionInvalidatingMutation((id: string) => api.revokeSession(id));
+}
+
+export function useRevokeOtherSessionsMutation(api: ApiClient) {
+  return useSessionInvalidatingMutation(() => api.revokeOtherSessions());
+}

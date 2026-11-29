@@ -11,9 +11,9 @@ export const RunStatusSchema = z.string().transform((status): z.infer<typeof sta
 export const RunScopeSchema = withUnknown(["issue", "chat"]);
 export const RunModeSchema = withUnknown(["json", "rpc"]);
 
-export const RunContextWorkspaceStrategySchema = withUnknown(["scratch", "repo_worktree", "local_in_place", "local_worktree", "chat"]);
+export const RunContextWorkspaceStrategySchema = withUnknown(["scratch", "repo_worktree", "local_in_place", "local_worktree", "docker_worktree", "chat"]);
 export const RunContextResourceKindSchema = withUnknown(["repository", "local_directory"]);
-export const RunContextResourceModeSchema = withUnknown(["worktree", "in_place"]);
+export const RunContextResourceModeSchema = withUnknown(["worktree", "in_place", "docker_worktree"]);
 export const RunContextSquadModeSchema = withUnknown(["leader_dispatch", "direct_handoff", "parallel_review", "maker_checker"]);
 export const RunContextSquadRoleSchema = withUnknown(["leader", "member"]);
 export const RunContextMCPScopeSchema = withUnknown(["workspace", "agent_private"]);

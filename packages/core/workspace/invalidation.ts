@@ -35,6 +35,10 @@ export function invalidateAccessTokens(client: QueryClient): Promise<void> {
   return client.invalidateQueries({ queryKey: tokenKeys.all });
 }
 
+export function refreshWebhooks(client: QueryClient, wsId: string): Promise<void> {
+  return refreshExactQuery(client, workKeys.webhooks(wsId));
+}
+
 // Projects
 
 export function refreshProjectResources(client: QueryClient, wsId: string, projectId: string): Promise<void> {

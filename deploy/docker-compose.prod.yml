@@ -1,0 +1,117 @@
+name: baton-prod
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    env_file:
+      - path: .env.prod
+        required: false
+    volumes:
+      - baton_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U \"$${POSTGRES_USER:-baton}\" -d \"$${POSTGRES_DB:-baton}\""]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 5s
+
+  migrate:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+      target: server
+    restart: "no"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    env_file:
+      - path: .env.prod
+        required: false
+    command: ["baton-migrate", "up"]
+
+  server:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+      target: server
+      args:
+        BUILD_CLI_DIST: "1"
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    env_file:
+      - path: .env.prod
+        required: false
+    environment:
+      BATON_ENV: production
+      BATON_HOST: 0.0.0.0
+      BATON_PORT: "8080"
+      BATON_STORAGE_DIR: /app/data/storage
+      BATON_CLI_DIST_DIR: /app/cli-dist
+    volumes:
+      - baton_uploads:/app/data/storage
+    expose:
+      - "8080"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/health"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 10s
+
+  web:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+      target: web
+      args:
+        BATON_API_URL: http://server:8080
+        BATON_SERVER_URL: http://server:8080
+    restart: unless-stopped
+    depends_on:
+      server:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      HOSTNAME: 0.0.0.0
+      PORT: "3000"
+      BATON_SERVER_URL: http://server:8080
+      BATON_API_URL: http://server:8080
+    expose:
+      - "3000"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:3000/login"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 15s
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      server:
+        condition: service_healthy
+      web:
+        condition: service_healthy
+    env_file:
+      - path: .env.prod
+        required: false
+    ports:
+      - "${BATON_HTTP_PORT:-80}:80"
+      - "${BATON_HTTPS_PORT:-443}:443"
+      - "${BATON_HTTPS_PORT:-443}:443/udp"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - baton_caddy_data:/data
+      - baton_caddy_config:/config
+
+volumes:
+  baton_pgdata:
+  baton_uploads:
+  baton_caddy_data:
+  baton_caddy_config:

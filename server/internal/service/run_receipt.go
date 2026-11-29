@@ -126,10 +126,10 @@ func validateRunContextAck(ack *protocol.RunContextAck) error {
 		return nil
 	}
 	switch ack.WorkspaceStrategy {
-	case "scratch", "repo_worktree", "local_in_place", "local_worktree", "chat":
+	case "scratch", "repo_worktree", "local_in_place", "local_worktree", "docker_worktree", "chat":
 	default:
 		return ErrValidation{Field: "context_ack.workspace_strategy",
-			Message: "workspace strategy must be scratch, repo_worktree, local_in_place, local_worktree or chat"}
+			Message: "workspace strategy must be scratch, repo_worktree, local_in_place, local_worktree, docker_worktree or chat"}
 	}
 	if ack.StagedSkillCount < 0 || ack.StagedSkillCount > maxContextAckSkillCount {
 		return ErrValidation{Field: "context_ack.staged_skill_count",

@@ -99,6 +99,7 @@ export const workKeys = {
   members: (wsId: string) => work(wsId, "members"),
   statuses: (wsId: string) => work(wsId, "statuses"),
   labels: (wsId: string) => work(wsId, "labels"),
+  webhooks: (wsId: string) => work(wsId, "webhooks"),
   workflows: (wsId: string) => work(wsId, "workflows"),
   workflow: (wsId: string, id: string) => [...workPrefixes.workflow(wsId), id] as const,
   projects: (wsId: string) => work(wsId, "projects"),

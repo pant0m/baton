@@ -27,13 +27,19 @@ const repositoryRef = z.object({ url: z.string(), git_ref: z.string().nullish(),
     gitRef: git_ref ?? null,
     ...mapShipRef({ auto_pr, base_branch }),
   }));
-const directoryMode = withUnknown(["in_place", "worktree"]);
-const directoryRef = z.object({ machine_id: z.string(), path: z.string(), mode: directoryMode, ...shipRefFields })
-  .transform(({ machine_id, auto_pr, base_branch, ...ref }) => ({
-    ...ref,
-    machineId: machine_id,
-    ...mapShipRef({ auto_pr, base_branch }),
-  }));
+const directoryMode = withUnknown(["in_place", "worktree", "docker_worktree"]);
+const directoryRef = z.object({
+  machine_id: z.string(),
+  path: z.string(),
+  mode: directoryMode,
+  docker_image: z.string().nullish(),
+  ...shipRefFields,
+}).transform(({ machine_id, docker_image, auto_pr, base_branch, ...ref }) => ({
+  ...ref,
+  machineId: machine_id,
+  ...(docker_image ? { dockerImage: docker_image } : {}),
+  ...mapShipRef({ auto_pr, base_branch }),
+}));
 
 export const ProjectResourceSchema = z.union([
   resourceFields.extend({ kind: z.literal("repository"), ref: repositoryRef }),
@@ -59,14 +65,14 @@ export type LocalDirectoryMode = z.infer<typeof directoryMode>;
 type WritableDirectoryMode = Exclude<LocalDirectoryMode, "unknown">;
 export type AddProjectResourceInput = { label?: string } & (
   | { kind: "repository"; ref: { url: string; gitRef?: string; autoPr?: boolean; baseBranch?: string } }
-  | { kind: "local_directory"; ref: { machineId: string; path: string; mode?: WritableDirectoryMode; autoPr?: boolean; baseBranch?: string } }
+  | { kind: "local_directory"; ref: { machineId: string; path: string; mode?: WritableDirectoryMode; dockerImage?: string; autoPr?: boolean; baseBranch?: string } }
 );
 export type UpdateProjectResourceInput = {
   label?: string;
   position?: number;
   ref?:
-    | { gitRef?: string; mode?: never; autoPr?: boolean; baseBranch?: string }
-    | { mode?: WritableDirectoryMode; gitRef?: never; autoPr?: boolean; baseBranch?: string };
+    | { gitRef?: string; mode?: never; dockerImage?: never; autoPr?: boolean; baseBranch?: string }
+    | { mode?: WritableDirectoryMode; dockerImage?: string; gitRef?: never; autoPr?: boolean; baseBranch?: string };
 };
 
 export function addProjectResourceBody(input: AddProjectResourceInput) {
@@ -81,6 +87,7 @@ export function addProjectResourceBody(input: AddProjectResourceInput) {
       machine_id: input.ref.machineId,
       path: input.ref.path,
       mode: input.ref.mode,
+      docker_image: input.ref.dockerImage,
       auto_pr: input.ref.autoPr,
       base_branch: input.ref.baseBranch,
     },

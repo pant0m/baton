@@ -1,0 +1,25 @@
+# Baton Production Reverse Proxy (Caddy v2)
+#
+# - Production HTTPS (automatic Let's Encrypt / ZeroSSL):
+#     Set BATON_DOMAIN=baton.example.com in deploy/.env.prod
+# - Local / Private LAN HTTP (zero DNS / TLS required):
+#     Set BATON_DOMAIN=:80 (or :3000 / http://192.168.1.50) in deploy/.env.prod
+
+{$BATON_DOMAIN::80} {
+	encode zstd gzip
+
+	# Route API, CLI distribution, inbound webhooks, healthchecks, and both
+	# WebSocket channels (/api/realtime and /api/daemon/ws) directly to Go server.
+	@backend {
+		path /api/* /health
+	}
+
+	handle @backend {
+		reverse_proxy server:8080
+	}
+
+	# Route all UI pages and static Next.js assets to the web server.
+	handle {
+		reverse_proxy web:3000
+	}
+}

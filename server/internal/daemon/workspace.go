@@ -118,7 +118,7 @@ type workspace struct {
 	localWorktree *localWorktreeSession
 	resource      *protocol.ProjectResourceSnapshot
 	initialCommit string
-	// strategy is scratch, repo_worktree, local_in_place, local_worktree, or chat.
+	// strategy is scratch, repo_worktree, local_in_place, local_worktree, docker_worktree, or chat.
 	strategy string
 }
 
@@ -269,7 +269,7 @@ func prepareLocalWorkspace(ctx context.Context, cfg WorkspaceConfig, locks *DirL
 		work.resource = &resCopy
 		work.initialCommit, _ = localGit(cfg).Output(ctx, source, "rev-parse", "--verify", "HEAD")
 		return work, release, nil
-	case "worktree":
+	case "worktree", "docker_worktree":
 		defer work.close()
 		session, err := prepareLocalWorktreeSession(ctx, cfg, locks, work, bundle)
 		if err != nil {
@@ -280,8 +280,12 @@ func prepareLocalWorkspace(ctx context.Context, cfg WorkspaceConfig, locks *DirL
 			session.discard(context.WithoutCancel(ctx))
 			return nil, nil, err
 		}
+		strategy := "local_worktree"
+		if res.Mode == "docker_worktree" {
+			strategy = "docker_worktree"
+		}
 		resCopy := res
-		wtWork := &workspace{Root: root, intended: filepath.Clean(session.workDir), localWorktree: session, resource: &resCopy, strategy: "local_worktree"}
+		wtWork := &workspace{Root: root, intended: filepath.Clean(session.workDir), localWorktree: session, resource: &resCopy, strategy: strategy}
 		return wtWork, func() { root.Close() }, nil
 	default:
 		work.close()

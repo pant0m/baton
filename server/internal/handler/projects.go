@@ -397,6 +397,10 @@ func (h *Handler) removeProjectResource(w http.ResponseWriter, r *http.Request) 
 }
 
 func (h *Handler) writeProjectError(w http.ResponseWriter, action string, err error) {
+	if errors.Is(err, service.ErrDockerSandboxUnsupported) {
+		writeValidationError(w, "mode", err.Error())
+		return
+	}
 	var inUse service.ErrStepsInUse
 	if errors.Is(err, service.ErrWorkflowNotFound) || errors.As(err, &inUse) {
 		h.writeWorkflowError(w, action, err)

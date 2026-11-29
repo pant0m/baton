@@ -2,8 +2,10 @@ package handler
 
 import (
 	"errors"
+	"net"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -95,25 +97,50 @@ func (h *Handler) verifyCode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if !h.issueSessionCookies(w, r, user.ID, "email") {
+		return
+	}
+	writeJSON(w, http.StatusOK, verifyCodeResponse{User: toUserResponse(user), IsNew: isNew})
+}
+
+func (h *Handler) issueSessionCookies(w http.ResponseWriter, r *http.Request, userID uuid.UUID, authMethod string) bool {
+	sess, err := h.account.CreateSession(r.Context(), userID, authMethod, r.UserAgent(), clientIPFromRequest(r))
+	if err != nil {
+		h.internalError(w, "create session", err)
+		return false
+	}
 	now := h.deps.Now()
 	cfg := h.deps.Config
-	token, err := auth.SignSession(cfg.JWTSecret, user.ID, now, cfg.AuthTokenTTL)
+	token, err := auth.SignSessionWithID(cfg.JWTSecret, userID, sess.ID, now, cfg.AuthTokenTTL)
 	if err != nil {
 		h.internalError(w, "sign session", err)
-		return
+		return false
 	}
 	csrf, err := middleware.NewCSRFToken()
 	if err != nil {
 		h.internalError(w, "generate CSRF token", err)
-		return
+		return false
 	}
 	middleware.SetAuthCookie(w, cfg, middleware.SessionCookieName, token, now)
 	middleware.SetAuthCookie(w, cfg, middleware.CSRFCookieName, csrf, now)
-	writeJSON(w, http.StatusOK, verifyCodeResponse{User: toUserResponse(user), IsNew: isNew})
+	return true
+}
+
+func clientIPFromRequest(r *http.Request) string {
+	addr := strings.TrimSpace(r.RemoteAddr)
+	if host, _, err := net.SplitHostPort(addr); err == nil && host != "" {
+		return host
+	}
+	return addr
 }
 
 func (h *Handler) logout(w http.ResponseWriter, r *http.Request) {
 	user, _ := middleware.UserFrom(r.Context())
+	if sid, ok := middleware.SessionIDFrom(r.Context()); ok {
+		if err := h.account.RevokeSession(r.Context(), user.ID, sid); err != nil && !errors.Is(err, service.ErrSessionNotFound) {
+			h.deps.Logger.Warn("revoke session on logout", "error", err)
+		}
+	}
 	now := h.deps.Now()
 	cfg := h.deps.Config
 	middleware.SetAuthCookie(w, cfg, middleware.SessionCookieName, "", now)

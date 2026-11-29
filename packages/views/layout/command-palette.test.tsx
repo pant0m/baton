@@ -81,7 +81,7 @@ test("arrow keys wrap across groups and Enter opens the active page", async () =
   const input = search("settings");
   expect(optionNames(dialog)).toEqual([
     t("settingsGeneral"), t("statuses"), t("labels"), t("workflows"), t("mcpSettings"),
-    t("usage"), t("settingsProfile"), t("tokens"), t("appearance"),
+    t("settingsWebhooks"), t("usage"), t("settingsProfile"), t("tokens"), t("appearance"),
   ]);
   const selected = () => within(dialog).getAllByRole("option").find(option => option.getAttribute("aria-selected") === "true");
   expect(selected()?.textContent).toBe(t("settingsGeneral"));

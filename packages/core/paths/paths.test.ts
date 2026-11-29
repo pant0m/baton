@@ -32,6 +32,7 @@ test("paths match the web routes", () => {
   expect(paths.settingsTokens("acme")).toBe("/acme/settings/tokens");
   expect(paths.settingsAppearance("acme")).toBe("/acme/settings/appearance");
   expect(paths.settingsStatuses("acme")).toBe("/acme/settings/statuses");
+  expect(paths.settingsWebhooks("acme")).toBe("/acme/settings/webhooks");
   expect(paths.settingsUsage("acme")).toBe("/acme/settings/usage");
   expect(paths.settingsWorkflows("acme")).toBe("/acme/settings/workflows");
   expect(paths.settingsWorkflow("acme", "id / x")).toBe("/acme/settings/workflows/id%20%2F%20x");

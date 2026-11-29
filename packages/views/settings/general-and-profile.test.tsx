@@ -26,6 +26,7 @@ function mountWith(page: ReactNode, role: Role = "owner") {
       return Response.json({ user: { ...me.user, name: userName } });
     }
     if (path === "/api/me") return Response.json({ user: { ...me.user, name: userName }, workspaces: [wireWorkspace(), other] });
+    if (path === "/api/sessions" && method === "GET") return Response.json({ sessions: [] });
     return failure("not_found", 404);
   }, role);
 }
@@ -91,4 +92,80 @@ test("profile updates the display name and lists every joined workspace with its
   await waitFor(() => expect(writes).toEqual([{ path: "/api/me", method: "PATCH", body: { name: "Alice Chen" } }]));
   expect(await screen.findByText(t("saved"))).toBeTruthy();
   await waitFor(() => expect(screen.getByLabelText(t("profileDisplayName"), { exact: true })).toHaveProperty("value", "Alice Chen"));
+});
+
+test("profile displays active device sessions, revokes one device, and revokes all other devices", async () => {
+  const time = "2026-11-30T01:00:00Z";
+  let sessions = [
+    {
+      id: "sess-current",
+      auth_method: "github",
+      user_agent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Chrome/131.0.0.0 Safari/537.36",
+      ip_address: "192.0.2.10",
+      created_at: time,
+      last_seen_at: time,
+      expires_at: time,
+      current: true,
+    },
+    {
+      id: "sess-mobile",
+      auth_method: "oidc",
+      user_agent: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) Version/18.1 Safari/604.1",
+      ip_address: "198.51.100.22",
+      created_at: time,
+      last_seen_at: time,
+      expires_at: time,
+      current: false,
+    },
+    {
+      id: "sess-linux",
+      auth_method: "email",
+      user_agent: "Mozilla/5.0 (X11; Linux x86_64; rv:132.0) Gecko/20100101 Firefox/132.0",
+      ip_address: "203.0.113.5",
+      created_at: time,
+      last_seen_at: time,
+      expires_at: time,
+      current: false,
+    },
+  ];
+
+  const { writes } = mountSettings(<ProfileSettingsPage />, (path, method) => {
+    if (path === "/api/me") return Response.json(me);
+    if (path === "/api/sessions" && method === "GET") return Response.json({ sessions });
+    if (path === "/api/sessions/sess-mobile" && method === "DELETE") {
+      sessions = sessions.filter(item => item.id !== "sess-mobile");
+      return new Response(null, { status: 204 });
+    }
+    if (path === "/api/sessions/revoke-others" && method === "POST") {
+      const count = sessions.filter(item => !item.current).length;
+      sessions = sessions.filter(item => item.current);
+      return Response.json({ revoked: count });
+    }
+    return failure("not_found", 404);
+  });
+
+  const list = await screen.findByRole("list", { name: t("profileSessions") });
+  const items = within(list).getAllByRole("listitem");
+  expect(items).toHaveLength(3);
+
+  expect(within(items[0]!).getByText("Chrome · macOS")).toBeTruthy();
+  expect(within(items[0]!).getByText(t("sessionCurrent"))).toBeTruthy();
+  expect(within(items[0]!).getByText(t("sessionAuthGitHub"))).toBeTruthy();
+  expect(within(items[0]!).queryByRole("button", { name: t("sessionRevoke") })).toBeNull();
+
+  expect(within(items[1]!).getByText("Safari · iOS")).toBeTruthy();
+  expect(within(items[1]!).getByText(t("sessionAuthOidc"))).toBeTruthy();
+  expect(within(items[1]!).getByText("198.51.100.22")).toBeTruthy();
+
+  fireEvent.click(within(items[1]!).getByRole("button", { name: t("sessionRevoke") }));
+  await waitFor(() => expect(within(list).getAllByRole("listitem")).toHaveLength(2));
+
+  click(t("sessionRevokeOthers"));
+  await waitFor(() => expect(within(list).getAllByRole("listitem")).toHaveLength(1));
+  expect(await screen.findByText(t("sessionRevokedCount", { count: 1 }))).toBeTruthy();
+  expect(screen.queryByRole("button", { name: t("sessionRevokeOthers") })).toBeNull();
+  expect(writes).toEqual([
+    { path: "/api/sessions/sess-mobile", method: "DELETE", body: undefined },
+    { path: "/api/sessions/revoke-others", method: "POST", body: undefined },
+  ]);
 });

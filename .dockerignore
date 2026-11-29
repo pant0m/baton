@@ -1,0 +1,44 @@
+# Version control & local secrets
+.git
+.gitignore
+.env
+.env.*
+!.env.example
+deploy/.env
+deploy/.env.prod
+
+# Dependencies & build caches
+node_modules
+**/node_modules
+.next
+**/.next
+.turbo
+**/.turbo
+dist
+**/dist
+dist-electron
+**/dist-electron
+release
+apps/desktop/release
+apps/desktop/sidecar-bin
+server/bin
+server/server
+coverage
+*.tsbuildinfo
+
+# Local runtime state, logs & test artifacts
+data
+server/data
+.baton-dev
+.baton-e2e
+.superpowers
+.worktrees
+*.log
+test-results
+playwright-report
+.DS_Store
+
+# Documentation & non-build assets
+docs
+e2e
+.github

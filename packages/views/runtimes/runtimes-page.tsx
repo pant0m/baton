@@ -85,8 +85,15 @@ export function RuntimesPage() {
                 <TableHeaderCell scope="row">
                   <span className="block wrap-anywhere">{runtime.machineName}</span>
                   <code className="block text-caption font-normal text-muted wrap-anywhere">{runtime.machineId}</code>
-                  {runtime.capabilities.localWorktree && (
-                    <Badge tone="info" className="mt-1.5">{t("runtimeWorktreeCapable")}</Badge>
+                  {(runtime.capabilities.localWorktree || runtime.capabilities.dockerSandbox) && (
+                    <span className="mt-1.5 flex flex-wrap gap-1.5">
+                      {runtime.capabilities.localWorktree && (
+                        <Badge tone="info">{t("runtimeWorktreeCapable")}</Badge>
+                      )}
+                      {runtime.capabilities.dockerSandbox && (
+                        <Badge tone="info">{t("runtimeDockerSandboxCapable")}</Badge>
+                      )}
+                    </span>
                   )}
                 </TableHeaderCell>
                 <TableCell className="whitespace-nowrap"><RuntimeCLIBadge cliKind={runtime.cliKind} version={runtime.cliVersion} /></TableCell>

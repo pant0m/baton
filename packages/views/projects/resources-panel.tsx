@@ -22,8 +22,14 @@ type ResourceDialog =
   | { type: "edit-directory"; resource: LocalDirectory }
   | { type: "remove"; resource: Repository | LocalDirectory };
 
+type EditableDirectoryMode = "in_place" | "worktree" | "docker_worktree";
+const isWorktreeMode = (mode: LocalDirectoryMode) => mode === "worktree" || mode === "docker_worktree";
+
 const modes = {
-  in_place: "projectInPlace", worktree: "projectWorktree", unknown: "projectUnknownMode",
+  in_place: "projectInPlace",
+  worktree: "projectWorktree",
+  docker_worktree: "projectDockerWorktree",
+  unknown: "projectUnknownMode",
 } as const satisfies Record<LocalDirectoryMode, MessageKey>;
 
 export function ResourcesPanel({ projectId, deleting = false }: { projectId: string; deleting?: boolean }) {
@@ -49,7 +55,7 @@ export function ResourcesPanel({ projectId, deleting = false }: { projectId: str
   const updateMode = useUpdateProjectResourceMutation(api, workspaceId);
   const [modeError, setModeError] = useState<{ id: string; message: string }>();
 
-  async function changeDirectoryMode(resource: LocalDirectory, nextMode: "in_place" | "worktree") {
+  async function changeDirectoryMode(resource: LocalDirectory, nextMode: EditableDirectoryMode) {
     if (resource.ref.mode === nextMode || updateMode.isPending) return;
     setModeError(undefined);
     try {
@@ -114,7 +120,7 @@ export function ResourcesPanel({ projectId, deleting = false }: { projectId: str
                     <div className="grid min-w-0 gap-1">
                       <p className="flex flex-wrap items-center gap-1.5">
                         <Badge tone="info">{t("projectLocalDirectory")}</Badge>
-                        {resource.ref.mode === "worktree" && resource.ref.autoPr && (
+                        {isWorktreeMode(resource.ref.mode) && resource.ref.autoPr && (
                           <Badge tone="success">{t("projectBatonShipBadge")}</Badge>
                         )}
                       </p>
@@ -132,17 +138,26 @@ export function ResourcesPanel({ projectId, deleting = false }: { projectId: str
                                 disabled={updateMode.isPending}
                                 onChange={event => {
                                   const next = event.target.value;
-                                  if (next === "in_place" || next === "worktree") void changeDirectoryMode(resource, next);
+                                  if (next === "in_place" || next === "worktree" || next === "docker_worktree") {
+                                    void changeDirectoryMode(resource, next);
+                                  }
                                 }}>
                                 <option value="in_place">{t("projectInPlace")}</option>
                                 <option value="worktree" disabled={!latestMachineRuntimes.get(resource.ref.machineId)?.capabilities.localWorktree && resource.ref.mode !== "worktree"}>
                                   {t("projectWorktree")}
                                 </option>
+                                <option value="docker_worktree">{t("projectDockerWorktree")}</option>
                               </Select>
                             )}
                           </dd>
                         </div>
-                        {resource.ref.mode === "worktree" && resource.ref.baseBranch && (
+                        {resource.ref.mode === "docker_worktree" && resource.ref.dockerImage && (
+                          <div className="flex flex-wrap gap-x-2 text-caption">
+                            <dt className="text-muted">{t("projectDockerImage")}</dt>
+                            <dd className="min-w-0 font-mono wrap-anywhere">{resource.ref.dockerImage}</dd>
+                          </div>
+                        )}
+                        {isWorktreeMode(resource.ref.mode) && resource.ref.baseBranch && (
                           <div className="flex flex-wrap gap-x-2 text-caption">
                             <dt className="text-muted">{t("projectBaseBranch")}</dt>
                             <dd className="min-w-0 wrap-anywhere">{resource.ref.baseBranch}</dd>
@@ -313,9 +328,12 @@ function LocalDirectoryEditForm({ projectId, resource, supportsWorktree, onClose
   const { id } = useWorkspace();
   const update = useUpdateProjectResourceMutation(api, id);
   const pending = update.isPending;
-  const initialMode = resource.ref.mode === "worktree" ? "worktree" : "in_place";
+  const initialMode: EditableDirectoryMode = resource.ref.mode === "worktree" || resource.ref.mode === "docker_worktree"
+    ? resource.ref.mode
+    : "in_place";
   const [label, setLabel] = useState(resource.label);
-  const [mode, setMode] = useState<"in_place" | "worktree">(initialMode);
+  const [mode, setMode] = useState<EditableDirectoryMode>(initialMode);
+  const [dockerImage, setDockerImage] = useState(resource.ref.dockerImage ?? "");
   const [autoPr, setAutoPr] = useState(resource.ref.autoPr);
   const [baseBranch, setBaseBranch] = useState(resource.ref.baseBranch ?? "");
   const [error, setError] = useState<SettingsError>();
@@ -325,14 +343,20 @@ function LocalDirectoryEditForm({ projectId, resource, supportsWorktree, onClose
     if (pending) return;
     setError(undefined);
     const trimmedBaseBranch = baseBranch.trim();
+    const trimmedDockerImage = dockerImage.trim();
     const input: UpdateProjectResourceInput = {};
     if (label.trim() !== resource.label) input.label = label.trim();
-    const refPatch: { mode?: "in_place" | "worktree"; autoPr?: boolean; baseBranch?: string } = {};
+    const refPatch: { mode?: EditableDirectoryMode; dockerImage?: string; autoPr?: boolean; baseBranch?: string } = {};
     if (mode !== initialMode) refPatch.mode = mode;
-    if (mode === "worktree") {
+    if (mode === "docker_worktree") {
+      if (trimmedDockerImage !== (resource.ref.dockerImage ?? "")) refPatch.dockerImage = trimmedDockerImage;
+    } else if (initialMode === "docker_worktree" && resource.ref.dockerImage) {
+      refPatch.dockerImage = "";
+    }
+    if (isWorktreeMode(mode)) {
       if (autoPr !== resource.ref.autoPr) refPatch.autoPr = autoPr;
       if (trimmedBaseBranch !== (resource.ref.baseBranch ?? "")) refPatch.baseBranch = trimmedBaseBranch;
-    } else if (initialMode === "worktree") {
+    } else if (isWorktreeMode(initialMode)) {
       if (resource.ref.autoPr) refPatch.autoPr = false;
       if (resource.ref.baseBranch) refPatch.baseBranch = "";
     }
@@ -346,7 +370,7 @@ function LocalDirectoryEditForm({ projectId, resource, supportsWorktree, onClose
   }
 
   const fieldError = (key: string) => error?.field === key || error?.field === `ref.${key}` ? error.message : undefined;
-  const general = error && !fieldError("label") && !fieldError("base_branch");
+  const general = error && !fieldError("label") && !fieldError("base_branch") && !fieldError("docker_image");
   return (
     <Dialog title={t("projectEditLocalDirectory")} busy={pending} onClose={onClose}>
       <form className="grid gap-4" noValidate onSubmit={event => { void submit(event); }}>
@@ -360,7 +384,7 @@ function LocalDirectoryEditForm({ projectId, resource, supportsWorktree, onClose
             <Select {...control} disabled={pending} value={mode}
               onChange={event => {
                 const next = event.target.value;
-                if (next === "in_place" || next === "worktree") {
+                if (next === "in_place" || next === "worktree" || next === "docker_worktree") {
                   setMode(next);
                   setError(undefined);
                 }
@@ -369,10 +393,17 @@ function LocalDirectoryEditForm({ projectId, resource, supportsWorktree, onClose
               <option value="worktree" disabled={!supportsWorktree && initialMode !== "worktree"}>
                 {t("projectWorktree")}
               </option>
+              <option value="docker_worktree">{t("projectDockerWorktree")}</option>
             </Select>
           )}
         </Field>
-        {mode === "worktree" && (
+        {mode === "docker_worktree" && (
+          <Field label={t("projectDockerImage")} hint={t("projectDockerImageHint")} error={fieldError("docker_image")}>
+            {control => <Input {...control} disabled={pending} placeholder="ubuntu:24.04" spellCheck={false}
+              value={dockerImage} onChange={event => { setDockerImage(event.target.value); setError(undefined); }} />}
+          </Field>
+        )}
+        {isWorktreeMode(mode) && (
           <BatonShipFields
             autoPr={autoPr}
             baseBranch={baseBranch}

@@ -165,6 +165,7 @@ func prepareDaemonConfig(cmd *cobra.Command, engines []agent.EngineSpec, df *dae
 		BrowseRoot:     browseRoot,
 		MaxConcurrency: df.maxConcurrency,
 		Binaries:       binaries,
+		DockerBinary:   strings.TrimSpace(os.Getenv("BATON_DOCKER_BINARY")),
 		CLIs:           clis,
 	}, nil
 }

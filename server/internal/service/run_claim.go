@@ -20,12 +20,13 @@ import (
 )
 
 var (
-	errSkipRunCandidate         = errors.New("run candidate no longer eligible")
-	errRuntimeFull              = errors.New("runtime at capacity")
-	errClaimEnded               = errors.New("claim ended before bundle assembly")
-	errClaimBindingChanged      = errors.New("agent binding changed before bundle assembly")
-	errClaimSquadChanged        = errors.New("squad eligibility changed before bundle assembly")
-	errClaimWorktreeUnsupported = errors.New("runtime does not support local worktree mode")
+	errSkipRunCandidate              = errors.New("run candidate no longer eligible")
+	errRuntimeFull                   = errors.New("runtime at capacity")
+	errClaimEnded                    = errors.New("claim ended before bundle assembly")
+	errClaimBindingChanged           = errors.New("agent binding changed before bundle assembly")
+	errClaimSquadChanged             = errors.New("squad eligibility changed before bundle assembly")
+	errClaimWorktreeUnsupported      = errors.New("runtime does not support local worktree mode")
+	errClaimDockerSandboxUnsupported = errors.New("runtime does not support docker worktree sandbox")
 )
 
 func (s *RunService) Claim(ctx context.Context, wsID, ownerUserID uuid.UUID, req protocol.ClaimRequest) (*protocol.RunExecutionBundle, error) {
@@ -96,7 +97,13 @@ func (s *RunService) Claim(ctx context.Context, wsID, ownerUserID uuid.UUID, req
 			recovery, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 			defer cancel()
 			if errors.Is(err, errClaimWorktreeUnsupported) {
-				if failErr := s.failUnsupportedWorktreeClaim(recovery, actor, claim); failErr != nil {
+				if failErr := s.failUnsupportedWorktreeClaim(recovery, actor, claim, runWorktreeUnsupported, "runtime_worktree_unsupported"); failErr != nil {
+					return nil, failErr
+				}
+				continue
+			}
+			if errors.Is(err, errClaimDockerSandboxUnsupported) {
+				if failErr := s.failUnsupportedWorktreeClaim(recovery, actor, claim, runDockerSandboxUnsupported, "runtime_docker_sandbox_unsupported"); failErr != nil {
 					return nil, failErr
 				}
 				continue
@@ -210,7 +217,7 @@ func claimRunCandidate(ctx context.Context, q *db.Queries, wsID, owner uuid.UUID
 	return run, nil
 }
 
-func (s *RunService) failUnsupportedWorktreeClaim(ctx context.Context, actor Actor, claim db.Run) error {
+func (s *RunService) failUnsupportedWorktreeClaim(ctx context.Context, actor Actor, claim db.Run, runFailureMessage, inputFailureReason string) error {
 	var saved db.Run
 	var inputs []db.RunInput
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
@@ -237,11 +244,11 @@ func (s *RunService) failUnsupportedWorktreeClaim(ctx context.Context, actor Act
 			return nil
 		}
 		now := s.now()
-		saved, err = terminateRunTx(ctx, q, row, "failed", "permanent", runWorktreeUnsupported, row.SessionID, "", "", "", now)
+		saved, err = terminateRunTx(ctx, q, row, "failed", "permanent", runFailureMessage, row.SessionID, "", "", "", now)
 		if err != nil {
 			return err
 		}
-		inputs, err = terminalizeRunInputs(ctx, q, row, "failed", "runtime_worktree_unsupported", now)
+		inputs, err = terminalizeRunInputs(ctx, q, row, "failed", inputFailureReason, now)
 		return err
 	})
 	if err == nil && saved.ID != uuid.Nil {
@@ -414,10 +421,16 @@ func (s *RunService) loadExecutionBundle(ctx context.Context, claim db.Run, owne
 				if err != nil {
 					return err
 				}
-				if out.Project != nil && !parseRuntimeCapabilities(runtime.Capabilities).LocalWorktree {
+				if out.Project != nil {
+					caps := parseRuntimeCapabilities(runtime.Capabilities)
 					for _, res := range out.Project.Resources {
-						if res.Kind == "local_directory" && res.MachineID == runtime.MachineID && res.Mode == "worktree" {
-							return errClaimWorktreeUnsupported
+						if res.Kind == "local_directory" && res.MachineID == runtime.MachineID {
+							if res.Mode == "worktree" && !caps.LocalWorktree {
+								return errClaimWorktreeUnsupported
+							}
+							if res.Mode == "docker_worktree" && (!caps.LocalWorktree || !caps.DockerSandbox) {
+								return errClaimDockerSandboxUnsupported
+							}
 						}
 					}
 				}
@@ -485,7 +498,7 @@ func loadRunProject(ctx context.Context, q *db.Queries, wsID, projectID uuid.UUI
 		}
 		out.Resources = append(out.Resources, protocol.ProjectResourceSnapshot{
 			ID: row.ID, Kind: row.Kind, Label: row.Label, Position: row.Position, URL: ref.URL, GitRef: ref.GitRef,
-			MachineID: ref.MachineID, Path: ref.Path, Mode: ref.Mode, AutoPR: ref.AutoPR, BaseBranch: ref.BaseBranch,
+			MachineID: ref.MachineID, Path: ref.Path, Mode: ref.Mode, DockerImage: ref.DockerImage, AutoPR: ref.AutoPR, BaseBranch: ref.BaseBranch,
 		})
 	}
 	return out, nil

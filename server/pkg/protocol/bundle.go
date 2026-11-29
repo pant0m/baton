@@ -10,7 +10,8 @@ import (
 type RuntimeCapabilities struct {
 	LocalWorktree bool `json:"local_worktree,omitempty"`
 	// MidRunInput reports that the runtime's CLI can accept acknowledged input during a run.
-	MidRunInput bool `json:"mid_run_input,omitempty"`
+	MidRunInput   bool `json:"mid_run_input,omitempty"`
+	DockerSandbox bool `json:"docker_sandbox,omitempty"`
 }
 
 type RegisterRuntimeSpec struct {
@@ -167,17 +168,18 @@ type ProjectSnapshot struct {
 }
 
 type ProjectResourceSnapshot struct {
-	ID         uuid.UUID `json:"id"`
-	Kind       string    `json:"kind"` // repository or local_directory
-	Label      string    `json:"label"`
-	Position   int32     `json:"position"`
-	URL        string    `json:"url,omitempty"`
-	GitRef     string    `json:"git_ref,omitempty"`
-	MachineID  string    `json:"machine_id,omitempty"`
-	Path       string    `json:"path,omitempty"`
-	Mode       string    `json:"mode,omitempty"`
-	AutoPR     bool      `json:"auto_pr,omitempty"`
-	BaseBranch string    `json:"base_branch,omitempty"`
+	ID          uuid.UUID `json:"id"`
+	Kind        string    `json:"kind"` // repository or local_directory
+	Label       string    `json:"label"`
+	Position    int32     `json:"position"`
+	URL         string    `json:"url,omitempty"`
+	GitRef      string    `json:"git_ref,omitempty"`
+	MachineID   string    `json:"machine_id,omitempty"`
+	Path        string    `json:"path,omitempty"`
+	Mode        string    `json:"mode,omitempty"`
+	DockerImage string    `json:"docker_image,omitempty"`
+	AutoPR      bool      `json:"auto_pr,omitempty"`
+	BaseBranch  string    `json:"base_branch,omitempty"`
 }
 
 type AgentExecutionConfig struct {

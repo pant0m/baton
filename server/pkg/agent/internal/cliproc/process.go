@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"net"
+	"net/url"
 	"os"
 	"os/exec"
 	"strings"
@@ -40,17 +42,22 @@ type Verdict struct {
 	Cancelled bool
 }
 
+type MountSpec = agent.MountSpec
+
+type ContainerSpec = agent.ContainerSpec
+
 type Spec struct {
-	Name     string // Human name used in timeout messages, such as "Claude".
-	Binary   string
-	Args     []string
-	Env      []string
-	Dir      string
-	Stdin    string
-	Timeout  time.Duration
-	Redactor *agent.Redactor
-	Cleanup  func()
-	Parser   Parser
+	Name      string // Human name used in timeout messages, such as "Claude".
+	Binary    string
+	Args      []string
+	Env       []string
+	Dir       string
+	Stdin     string
+	Timeout   time.Duration
+	Redactor  *agent.Redactor
+	Cleanup   func()
+	Parser    Parser
+	Container *ContainerSpec
 
 	// StdinFile, when set, replaces Stdin with the read end of a pipe whose write end
 	// the caller keeps. Start closes it in this process once the child holds it.
@@ -118,8 +125,41 @@ func Start(ctx context.Context, spec Spec) (agent.Session, error) {
 	emitter := &Emitter{ctx: ctx, session: s, redactor: spec.Redactor}
 	stdout := &lineWriter{emit: func(line []byte) { spec.Parser.Line(emitter, line) }}
 	stderr := &diagnostics{redactor: spec.Redactor.Stream()}
-	cmd := exec.Command(spec.Binary, spec.Args...)
-	cmd.Env, cmd.Dir = spec.Env, spec.Dir
+
+	execBin := spec.Binary
+	execArgs := spec.Args
+	execEnv := spec.Env
+	if spec.Container != nil {
+		envFilePath, envErr := writeContainerEnvFile(spec.Env)
+		if envErr != nil {
+			cancel()
+			cleanup()
+			if spec.StdinFile != nil {
+				_ = spec.StdinFile.Close()
+			}
+			return nil, errors.New(spec.Redactor.RedactString(envErr.Error()))
+		}
+		prevCleanup := cleanup
+		cleanup = func() {
+			_ = os.Remove(envFilePath)
+			prevCleanup()
+		}
+		execBin, execArgs = buildContainerInvocation(spec, envFilePath)
+		execEnv = containerHostEnv()
+		for _, arg := range execArgs {
+			if spec.Redactor.RedactString(arg) != arg {
+				cancel()
+				cleanup()
+				if spec.StdinFile != nil {
+					_ = spec.StdinFile.Close()
+				}
+				return nil, errors.New(spec.Name + " container argument contains a credential")
+			}
+		}
+	}
+
+	cmd := exec.Command(execBin, execArgs...)
+	cmd.Env, cmd.Dir = execEnv, spec.Dir
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = strings.NewReader(spec.Stdin), stdout, stderr
 	if spec.StdinFile != nil {
 		cmd.Stdin = spec.StdinFile
@@ -392,4 +432,118 @@ func (e *Emitter) Usage(snapshot protocol.UsageSnapshot) {
 	snapshot.Model = e.Redact(snapshot.Model)
 	snapshot.ObservationSeq = e.seq
 	send(e.ctx, e.session.usage, snapshot)
+}
+
+func rewriteContainerAPIURL(raw string) string {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u.Host == "" {
+		return raw
+	}
+	host := u.Hostname()
+	if host != "127.0.0.1" && host != "::1" && !strings.EqualFold(host, "localhost") {
+		return raw
+	}
+	if port := u.Port(); port != "" {
+		u.Host = net.JoinHostPort("host.docker.internal", port)
+	} else {
+		u.Host = "host.docker.internal"
+	}
+	return u.String()
+}
+
+func writeContainerEnvFile(env []string) (string, error) {
+	file, err := os.CreateTemp("", "baton-docker-env-*")
+	if err != nil {
+		return "", err
+	}
+	path := file.Name()
+	var buf strings.Builder
+	for _, entry := range env {
+		key, val, ok := strings.Cut(entry, "=")
+		if !ok || key == "" || strings.ContainsAny(key, "\r\n\x00") {
+			continue
+		}
+		val = strings.NewReplacer("\r", "", "\n", "", "\x00", "").Replace(val)
+		if key == "BATON_API_URL" {
+			val = rewriteContainerAPIURL(val)
+		}
+		buf.WriteString(key)
+		buf.WriteByte('=')
+		buf.WriteString(val)
+		buf.WriteByte('\n')
+	}
+	_, writeErr := file.WriteString(buf.String())
+	if err := errors.Join(writeErr, file.Chmod(0600), file.Close()); err != nil {
+		_ = os.Remove(path)
+		return "", err
+	}
+	return path, nil
+}
+
+func buildContainerInvocation(spec Spec, envFilePath string) (string, []string) {
+	c := spec.Container
+	dockerBin := strings.TrimSpace(c.DockerBinary)
+	if dockerBin == "" {
+		dockerBin = "docker"
+	}
+	image := strings.TrimSpace(c.Image)
+	if image == "" {
+		image = "ubuntu:24.04"
+	}
+	hostWorkDir := c.HostWorkDir
+	if hostWorkDir == "" {
+		hostWorkDir = spec.Dir
+	}
+	containerWorkDir := c.ContainerWorkDir
+	if containerWorkDir == "" {
+		containerWorkDir = hostWorkDir
+	}
+
+	args := []string{
+		"run", "--rm", "-i", "--init",
+		"--security-opt", "no-new-privileges",
+		"--cap-drop", "ALL",
+		"--add-host=host.docker.internal:host-gateway",
+	}
+	if network := strings.TrimSpace(c.Network); network != "" {
+		args = append(args, "--network", network)
+	}
+	args = append(args, "--env-file", envFilePath)
+	if containerWorkDir != "" {
+		args = append(args, "-w", containerWorkDir)
+	}
+	if hostWorkDir != "" && containerWorkDir != "" {
+		args = append(args, "-v", hostWorkDir+":"+containerWorkDir)
+	}
+	for _, m := range c.Mounts {
+		if m.HostPath == "" || m.ContainerPath == "" {
+			continue
+		}
+		vol := m.HostPath + ":" + m.ContainerPath
+		if m.ReadOnly {
+			vol += ":ro"
+		}
+		args = append(args, "-v", vol)
+	}
+	args = append(args, image, spec.Binary)
+	args = append(args, spec.Args...)
+	return dockerBin, args
+}
+
+func containerHostEnv() []string {
+	var out []string
+	for _, entry := range os.Environ() {
+		key, _, ok := strings.Cut(entry, "=")
+		if !ok || key == "" {
+			continue
+		}
+		upper := strings.ToUpper(key)
+		switch {
+		case upper == "PATH" || upper == "HOME" || upper == "USER" || upper == "TMPDIR" ||
+			upper == "LANG" || upper == "LC_ALL" || upper == "TERM" ||
+			strings.HasPrefix(upper, "DOCKER_") || strings.HasPrefix(upper, "XDG_"):
+			out = append(out, entry)
+		}
+	}
+	return out
 }

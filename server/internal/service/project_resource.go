@@ -11,7 +11,9 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -21,19 +23,21 @@ import (
 )
 
 var (
-	ErrProjectResourceNotFound = errors.New("project resource not found")
-	ErrDuplicateResource       = errors.New("resource already exists in this project")
-	ErrWorktreeUnsupported     = errors.New("runtime on this machine does not support local worktree mode")
+	ErrProjectResourceNotFound  = errors.New("project resource not found")
+	ErrDuplicateResource        = errors.New("resource already exists in this project")
+	ErrWorktreeUnsupported      = errors.New("runtime on this machine does not support local worktree mode")
+	ErrDockerSandboxUnsupported = errors.New("runtime on this machine does not support docker worktree sandbox")
 )
 
 type ResourceRefInput struct {
-	URL        *string `json:"url"`
-	GitRef     *string `json:"git_ref"`
-	MachineID  *string `json:"machine_id"`
-	Path       *string `json:"path"`
-	Mode       *string `json:"mode"`
-	AutoPR     *bool   `json:"auto_pr"`
-	BaseBranch *string `json:"base_branch"`
+	URL         *string `json:"url"`
+	GitRef      *string `json:"git_ref"`
+	MachineID   *string `json:"machine_id"`
+	Path        *string `json:"path"`
+	Mode        *string `json:"mode"`
+	DockerImage *string `json:"docker_image"`
+	AutoPR      *bool   `json:"auto_pr"`
+	BaseBranch  *string `json:"base_branch"`
 }
 
 type AddProjectResourceInput struct {
@@ -50,13 +54,14 @@ type UpdateProjectResourceInput struct {
 }
 
 type resourceRef struct {
-	URL        string `json:"url,omitempty"`
-	GitRef     string `json:"git_ref,omitempty"`
-	MachineID  string `json:"machine_id,omitempty"`
-	Path       string `json:"path,omitempty"`
-	Mode       string `json:"mode,omitempty"`
-	AutoPR     bool   `json:"auto_pr,omitempty"`
-	BaseBranch string `json:"base_branch,omitempty"`
+	URL         string `json:"url,omitempty"`
+	GitRef      string `json:"git_ref,omitempty"`
+	MachineID   string `json:"machine_id,omitempty"`
+	Path        string `json:"path,omitempty"`
+	Mode        string `json:"mode,omitempty"`
+	DockerImage string `json:"docker_image,omitempty"`
+	AutoPR      bool   `json:"auto_pr,omitempty"`
+	BaseBranch  string `json:"base_branch,omitempty"`
 }
 
 const projectResourceListLimit = 200
@@ -103,9 +108,16 @@ func (s *ProjectService) AddResource(ctx context.Context, wsID, projectID, actor
 		if _, err := lockProject(ctx, q, wsID, projectID); err != nil {
 			return err
 		}
-		if in.Kind == "local_directory" && ref.Mode == "worktree" {
-			if err := requireWorktreeCapabilityTx(ctx, q, wsID, ref.MachineID); err != nil {
-				return err
+		if in.Kind == "local_directory" {
+			switch ref.Mode {
+			case "worktree":
+				if err := requireWorktreeCapabilityTx(ctx, q, wsID, ref.MachineID); err != nil {
+					return err
+				}
+			case "docker_worktree":
+				if err := requireDockerSandboxCapabilityTx(ctx, q, wsID, ref.MachineID, s.now()); err != nil {
+					return err
+				}
 			}
 		}
 		position, err := q.NextProjectResourcePosition(ctx, db.NextProjectResourcePositionParams{WorkspaceID: wsID, ProjectID: projectID})
@@ -174,9 +186,16 @@ func (s *ProjectService) UpdateResource(ctx context.Context, wsID, projectID, id
 		if err := patchResourceRef(row.Kind, &ref, in.Ref); err != nil {
 			return err
 		}
-		if row.Kind == "local_directory" && in.Ref.Mode != nil && ref.Mode == "worktree" {
-			if err := requireWorktreeCapabilityTx(ctx, q, wsID, ref.MachineID); err != nil {
-				return err
+		if row.Kind == "local_directory" && in.Ref.Mode != nil {
+			switch ref.Mode {
+			case "worktree":
+				if err := requireWorktreeCapabilityTx(ctx, q, wsID, ref.MachineID); err != nil {
+					return err
+				}
+			case "docker_worktree":
+				if err := requireDockerSandboxCapabilityTx(ctx, q, wsID, ref.MachineID, s.now()); err != nil {
+					return err
+				}
 			}
 		}
 		changed = ref != before || (in.Label != nil && row.Label != label) || (in.Position != nil && row.Position != *in.Position)
@@ -286,13 +305,28 @@ func validateResourcePatch(in ResourceRefInput) error {
 	if in.GitRef != nil && !validRepositoryGitRef(*in.GitRef) {
 		return ErrValidation{Field: "git_ref", Message: "invalid repository git ref"}
 	}
-	if in.Mode != nil && *in.Mode != "in_place" && *in.Mode != "worktree" {
-		return ErrValidation{Field: "mode", Message: "local directory mode must be in_place or worktree"}
+	if in.Mode != nil && *in.Mode != "in_place" && *in.Mode != "worktree" && *in.Mode != "docker_worktree" {
+		return ErrValidation{Field: "mode", Message: "local directory mode must be in_place, worktree or docker_worktree"}
+	}
+	if in.DockerImage != nil && !validResourceDockerImage(strings.TrimSpace(*in.DockerImage)) {
+		return ErrValidation{Field: "docker_image", Message: "docker image must be at most 256 characters without whitespace, control characters or a leading hyphen"}
 	}
 	if in.BaseBranch != nil && !validResourceBaseBranch(*in.BaseBranch) {
 		return ErrValidation{Field: "base_branch", Message: "base branch must be at most 128 characters without whitespace or control characters"}
 	}
 	return nil
+}
+
+func validResourceDockerImage(image string) bool {
+	if image == "" {
+		return true
+	}
+	if len(image) > 256 || !utf8.ValidString(image) || strings.HasPrefix(image, "-") {
+		return false
+	}
+	return !strings.ContainsFunc(image, func(r rune) bool {
+		return unicode.IsControl(r) || unicode.IsSpace(r)
+	})
 }
 
 func validResourceBaseBranch(branch string) bool {
@@ -319,6 +353,15 @@ func patchResourceRef(kind string, ref *resourceRef, in ResourceRefInput) error 
 			return ErrValidation{Field: "mode", Message: "mode is only supported for local directory resources"}
 		}
 		ref.Mode = *in.Mode
+	}
+	if in.DockerImage != nil {
+		if kind != "local_directory" {
+			return ErrValidation{Field: "docker_image", Message: "docker image is only supported for local directory resources"}
+		}
+		ref.DockerImage = strings.TrimSpace(*in.DockerImage)
+	}
+	if kind == "local_directory" && ref.Mode == "docker_worktree" && ref.DockerImage == "" {
+		ref.DockerImage = "ubuntu:24.04"
 	}
 	if in.AutoPR != nil {
 		ref.AutoPR = *in.AutoPR
@@ -497,6 +540,23 @@ func requireWorktreeCapabilityTx(ctx context.Context, q *db.Queries, wsID uuid.U
 		return ErrWorktreeUnsupported
 	}
 	return nil
+}
+
+func requireDockerSandboxCapabilityTx(ctx context.Context, q *db.Queries, wsID uuid.UUID, machineID string, now time.Time) error {
+	runtimes, err := q.ListMachineRuntimes(ctx, db.ListMachineRuntimesParams{WorkspaceID: wsID, MachineID: machineID})
+	if err != nil {
+		return fmt.Errorf("check machine docker sandbox capability: %w", err)
+	}
+	for _, rt := range runtimes {
+		if !IsRuntimeOnline(now, rt.LastHeartbeatAt) {
+			continue
+		}
+		caps := parseRuntimeCapabilities(rt.Capabilities)
+		if caps.LocalWorktree && caps.DockerSandbox {
+			return nil
+		}
+	}
+	return ErrDockerSandboxUnsupported
 }
 
 func projectResourceWriteError(action string, err error) error {

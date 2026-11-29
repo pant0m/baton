@@ -87,7 +87,7 @@ type RunContextMCPServer struct {
 // RunContextDaemonAck records what the daemon reported when it started the run.
 type RunContextDaemonAck struct {
 	ReceivedAt        time.Time `json:"received_at"`
-	WorkspaceStrategy string    `json:"workspace_strategy"` // "scratch", "repo_worktree", "local_in_place", "local_worktree", or "chat"
+	WorkspaceStrategy string    `json:"workspace_strategy"` // "scratch", "repo_worktree", "local_in_place", "local_worktree", "docker_worktree", or "chat"
 	WorktreeBranch    string    `json:"worktree_branch"`
 	StagedSkillCount  int       `json:"staged_skill_count"`
 	SessionResumed    bool      `json:"session_resumed"`

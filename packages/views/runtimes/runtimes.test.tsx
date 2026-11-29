@@ -148,13 +148,15 @@ test("the connect dialog lists copyable commands and reports a newly online runt
 });
 
 test("runtimes that support local worktree mode carry a capability badge", async () => {
-  const capable = { ...runtime, capabilities: { local_worktree: true } };
+  const capable = { ...runtime, capabilities: { local_worktree: true, docker_sandbox: true } };
   const legacy = { ...offline, id: "runtime-3", machine_id: "machine-3", machine_name: "Old box", online: true };
   mountSettings(<RuntimesPage />, () => Response.json({ runtimes: [capable, legacy] }), "member");
   const capableRow = within(await screen.findByRole("row", { name: /Build station/u }));
   expect(capableRow.getByRole("rowheader").textContent).toContain(t("runtimeWorktreeCapable"));
+  expect(capableRow.getByRole("rowheader").textContent).toContain(t("runtimeDockerSandboxCapable"));
   expect(capableRow.getByText("pi 1.6.1")).toBeTruthy();
   expect(within(screen.getByRole("row", { name: /Old box/u })).queryByText(t("runtimeWorktreeCapable"))).toBeNull();
+  expect(within(screen.getByRole("row", { name: /Old box/u })).queryByText(t("runtimeDockerSandboxCapable"))).toBeNull();
 });
 
 const deleteLabel = (name: string) => t("runtimeDeleteNamed", { name });

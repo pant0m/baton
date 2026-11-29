@@ -16,21 +16,37 @@ import (
 )
 
 type Config struct {
-	DatabaseURL         string
-	Env                 string
-	Host                string
-	Port                int
-	JWTSecret           []byte
-	AppURL              url.URL
-	AllowedOrigins      []string
-	DevVerificationCode string
-	AllowSignup         bool
-	AllowedEmails       []string
-	AllowedEmailDomains []string
-	AuthTokenTTL        time.Duration
-	StorageDir          string
-	CLIDistDir          string
-	MaxUploadMB         int
+	DatabaseURL             string
+	Env                     string
+	Host                    string
+	Port                    int
+	JWTSecret               []byte
+	AppURL                  url.URL
+	AllowedOrigins          []string
+	DevVerificationCode     string
+	AllowSignup             bool
+	AllowedEmails           []string
+	AllowedEmailDomains     []string
+	AuthTokenTTL            time.Duration
+	StorageDir              string
+	CLIDistDir              string
+	MaxUploadMB             int
+	SMTPHost                string
+	SMTPPort                int
+	SMTPUser                string
+	SMTPPass                string
+	SMTPFrom                string
+	ResendAPIKey            string
+	ResendAPIURL            string
+	GitHubClientID          string
+	GitHubClientSecret      string
+	GitHubBaseURL           string
+	GitHubAPIURL            string
+	OIDCIssuerURL           string
+	OIDCClientID            string
+	OIDCClientSecret        string
+	OIDCDisplayName         string
+	AllowPrivateWebhookURLs bool
 }
 
 var verificationCodePattern = regexp.MustCompile(`^[0-9]{6}$`)
@@ -114,6 +130,33 @@ func Load() (Config, error) {
 	cfg.MaxUploadMB, err = strconv.Atoi(envOr("BATON_MAX_UPLOAD_MB", "25"))
 	if err != nil || cfg.MaxUploadMB < 1 || cfg.MaxUploadMB > 1024 {
 		return Config{}, errors.New("BATON_MAX_UPLOAD_MB must be an integer from 1 to 1024")
+	}
+
+	cfg.SMTPHost = strings.TrimSpace(os.Getenv("BATON_SMTP_HOST"))
+	cfg.SMTPPort, err = strconv.Atoi(envOr("BATON_SMTP_PORT", "587"))
+	if err != nil || cfg.SMTPPort < 1 || cfg.SMTPPort > 65535 {
+		return Config{}, errors.New("BATON_SMTP_PORT must be an integer from 1 to 65535")
+	}
+	cfg.SMTPUser = strings.TrimSpace(os.Getenv("BATON_SMTP_USER"))
+	cfg.SMTPPass = os.Getenv("BATON_SMTP_PASS")
+	cfg.SMTPFrom = strings.TrimSpace(os.Getenv("BATON_SMTP_FROM"))
+
+	cfg.ResendAPIKey = strings.TrimSpace(os.Getenv("BATON_RESEND_API_KEY"))
+	cfg.ResendAPIURL = strings.TrimRight(strings.TrimSpace(envOr("BATON_RESEND_API_URL", "https://api.resend.com")), "/")
+
+	cfg.GitHubClientID = strings.TrimSpace(os.Getenv("BATON_GITHUB_CLIENT_ID"))
+	cfg.GitHubClientSecret = strings.TrimSpace(os.Getenv("BATON_GITHUB_CLIENT_SECRET"))
+	cfg.GitHubBaseURL = strings.TrimRight(strings.TrimSpace(envOr("BATON_GITHUB_BASE_URL", "https://github.com")), "/")
+	cfg.GitHubAPIURL = strings.TrimRight(strings.TrimSpace(envOr("BATON_GITHUB_API_URL", "https://api.github.com")), "/")
+
+	cfg.OIDCIssuerURL = strings.TrimRight(strings.TrimSpace(os.Getenv("BATON_OIDC_ISSUER_URL")), "/")
+	cfg.OIDCClientID = strings.TrimSpace(os.Getenv("BATON_OIDC_CLIENT_ID"))
+	cfg.OIDCClientSecret = strings.TrimSpace(os.Getenv("BATON_OIDC_CLIENT_SECRET"))
+	cfg.OIDCDisplayName = strings.TrimSpace(envOr("BATON_OIDC_DISPLAY_NAME", "SSO"))
+
+	cfg.AllowPrivateWebhookURLs, err = strconv.ParseBool(envOr("BATON_ALLOW_PRIVATE_WEBHOOK_URLS", "false"))
+	if err != nil {
+		return Config{}, fmt.Errorf("parse BATON_ALLOW_PRIVATE_WEBHOOK_URLS: %w", err)
 	}
 	return cfg, nil
 }

@@ -331,3 +331,39 @@ test("directory picker shows Baton Ship controls only in worktree mode and sends
     body: { kind: "local_directory", ref },
   }));
 });
+
+test("directory picker supports docker_worktree mode with optional container image and Baton Ship", async () => {
+  const dockerRuntime = { ...runtime, capabilities: { local_worktree: true, docker_sandbox: true } };
+  const ref = {
+    machine_id: dockerRuntime.machine_id,
+    path: child,
+    mode: "docker_worktree",
+    docker_image: "node:22-bookworm",
+    auto_pr: true,
+    base_branch: "main",
+  };
+  const { writes } = mountProject(<ProjectPage id={project.id} />, (path, method) => {
+    if (path === "/api/runtimes") return Response.json({ runtimes: [dockerRuntime] });
+    if (path === browsePath(dockerRuntime.id)) return directory(child, home, [], false, true);
+    if (path === resourcesPath && method === "POST") {
+      return Response.json({ ...repository, kind: "local_directory", label: "", ref }, { status: 201 });
+    }
+  });
+  const dialog = await openPicker();
+  await dialog.findByLabelText(t("projectMachine"));
+  fill(t("projectMachine"), dockerRuntime.id);
+  await dialog.findByText(child);
+
+  const dockerRadio = dialog.getByRole("radio", { name: new RegExp(t("projectDockerWorktree"), "u") });
+  act(() => { dockerRadio.click(); });
+  expect(dialog.queryByText(t("projectDockerSandboxUnsupportedHint"))).toBeNull();
+  fill(t("projectDockerImage"), "  node:22-bookworm  ");
+  act(() => { dialog.getByRole("checkbox", { name: new RegExp("Baton Ship", "u") }).click(); });
+  fill(t("projectBaseBranch"), "main");
+  click(t("projectChooseCurrentDirectory"));
+  await waitFor(() => expect(writes.at(-1)).toEqual({
+    method: "POST",
+    path: resourcesPath,
+    body: { kind: "local_directory", ref },
+  }));
+});

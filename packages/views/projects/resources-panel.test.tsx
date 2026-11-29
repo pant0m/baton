@@ -294,3 +294,50 @@ test("Baton Ship auto_pr and base_branch can be configured on repositories and w
     },
   ]);
 });
+
+test("docker_worktree local directories display and edit container image alongside Baton Ship", async () => {
+  let dockerDir = {
+    ...repository,
+    id: "dir-docker",
+    label: "Sandbox Dir",
+    kind: "local_directory",
+    ref: {
+      machine_id: "host-1",
+      path: "/src/sandbox",
+      mode: "docker_worktree",
+      docker_image: "ubuntu:24.04",
+      auto_pr: true,
+      base_branch: "main",
+    },
+  };
+  const { writes } = mountProject(<ProjectPage id={project.id} />, (path, method) => {
+    if (path === resourcesPath && method === "GET") return Response.json({ resources: [dockerDir] });
+    if (path === `${resourcesPath}/dir-docker` && method === "PATCH") {
+      dockerDir = {
+        ...dockerDir,
+        ref: { ...dockerDir.ref, docker_image: "golang:1.24-bookworm", base_branch: "develop" },
+      };
+      return Response.json(dockerDir);
+    }
+  });
+
+  expect(await screen.findByText("Sandbox Dir")).toBeTruthy();
+  expect(screen.getByText("ubuntu:24.04")).toBeTruthy();
+  expect(screen.getByText(t("projectBatonShipBadge"))).toBeTruthy();
+
+  click(t("projectEditResource", { name: "Sandbox Dir" }));
+  const editDialog = within(screen.getByRole("dialog", { name: t("projectEditLocalDirectory") }));
+  fireEvent.change(editDialog.getByLabelText(t("projectDockerImage")), { target: { value: "  golang:1.24-bookworm  " } });
+  fireEvent.change(editDialog.getByLabelText(t("projectBaseBranch")), { target: { value: "develop" } });
+  fireEvent.click(editDialog.getByRole("button", { name: t("save") }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+  expect(await screen.findByText("golang:1.24-bookworm")).toBeTruthy();
+  expect(writes).toEqual([
+    {
+      path: `${resourcesPath}/dir-docker`,
+      method: "PATCH",
+      body: { ref: { docker_image: "golang:1.24-bookworm", base_branch: "develop" } },
+    },
+  ]);
+});

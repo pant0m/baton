@@ -2,10 +2,12 @@
 
 import { paths, runEventsQueryOptions, runQueryOptions, runUsageQueryOptions, type RunUsageEntry } from "@baton/core";
 import {
-  Avatar, Callout, CopyButton, DataTable, TableBody, TableCell, TableHead, TableHeaderCell, TableRow,
+  Avatar, Button, Callout, CopyButton, DataTable, TableBody, TableCell, TableHead, TableHeaderCell, TableRow, useCopy,
 } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
+import { useState } from "react";
 import { agentName, useWorkspaceAgents } from "../shared/actor-options";
+import { errorMessage } from "../shared/error-message";
 import { formatCount, t } from "../i18n";
 import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
@@ -69,6 +71,85 @@ function UsageTotals({ usage }: { usage: readonly RunUsageEntry[] }) {
   </>;
 }
 
+function triggerHtmlDownload(filename: string, html: string) {
+  const blob = new Blob([html], { type: "text/html;charset=utf-8" });
+  const objectUrl = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = objectUrl;
+  link.download = filename;
+  link.style.display = "none";
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(objectUrl), 0);
+}
+
+function RunExportActions({ runId, workspaceId }: { runId: string; workspaceId: string }) {
+  const api = useApi();
+  const { status: copyStatus, copy } = useCopy(2000);
+  const [downloadingHtml, setDownloadingHtml] = useState(false);
+  const [copyingMermaid, setCopyingMermaid] = useState(false);
+  const [exportError, setExportError] = useState<string>();
+
+  async function handleExportHtml() {
+    if (downloadingHtml) return;
+    setExportError(undefined);
+    setDownloadingHtml(true);
+    try {
+      const html = await api.exportRun(runId, "html", { workspaceId });
+      triggerHtmlDownload(`baton-run-${runId}.html`, html);
+    } catch (cause) {
+      setExportError(errorMessage(cause));
+    } finally {
+      setDownloadingHtml(false);
+    }
+  }
+
+  async function handleCopyMermaid() {
+    if (copyingMermaid) return;
+    setExportError(undefined);
+    setCopyingMermaid(true);
+    try {
+      const mermaid = await api.exportRun(runId, "mermaid", { workspaceId });
+      await copy(mermaid);
+    } catch (cause) {
+      setExportError(errorMessage(cause));
+    } finally {
+      setCopyingMermaid(false);
+    }
+  }
+
+  const mermaidLabel = copyStatus === "copied"
+    ? t("runMermaidCopied")
+    : copyStatus === "failed"
+      ? t("runCopyFailed")
+      : t("runCopyMermaid");
+
+  return (
+    <div className="grid justify-items-end gap-2">
+      <div className="flex flex-wrap items-center gap-2">
+        <Button
+          variant="secondary"
+          size="sm"
+          loading={downloadingHtml}
+          onClick={() => { void handleExportHtml(); }}
+        >
+          {t("runExportHtml")}
+        </Button>
+        <Button
+          variant="secondary"
+          size="sm"
+          loading={copyingMermaid}
+          onClick={() => { void handleCopyMermaid(); }}
+        >
+          {mermaidLabel}
+        </Button>
+      </div>
+      {exportError && <Callout tone="warning" role="alert">{exportError}</Callout>}
+    </div>
+  );
+}
+
 export function RunDetailPage({ slug, id }: { slug: string; id: string }) {
   const api = useApi();
   const { id: workspaceId } = useWorkspace();
@@ -93,7 +174,12 @@ export function RunDetailPage({ slug, id }: { slug: string; id: string }) {
             <h1 className="text-title font-semibold tracking-tight">{t("runDetail")}</h1>
             {run && <><RunStatusBadge status={run.status} /><RunWaitReasonText {...run} /></>}
           </div>
-          {run && <RunStopButton key={run.id} run={run} />}
+          {run && (
+            <div className="flex flex-wrap items-start gap-2">
+              <RunExportActions key={`export:${run.id}`} runId={run.id} workspaceId={workspaceId} />
+              <RunStopButton key={run.id} run={run} />
+            </div>
+          )}
         </div>
         <LoadFeedback queries={[detail, ...[agents, runtimes].filter(query => query.isError)]} />
         {run && <>

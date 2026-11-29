@@ -726,3 +726,75 @@ test("localizes guardrail and secret failure messages, validates PR link schemes
   const secondCard = await receiptRegion();
   expect(within(group(secondCard, "runContextCollaboration")).getByText(t("runContextSquadMakerChecker"))).toBeTruthy();
 });
+
+test("run detail exports HTML replay via Blob download, copies Mermaid diagram via useCopy, and localizes docker_worktree", async () => {
+  expect(runFailureMessage("run failed (runtime does not support docker worktree sandbox)"))
+    .toBe(t("runFailedDockerWorktreeUnsupported"));
+
+  const writeText = vi.fn<(text: string) => Promise<void>>().mockResolvedValue(undefined);
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+  const createdUrls: string[] = [];
+  const createObjectURL = vi.spyOn(URL, "createObjectURL").mockImplementation(() => {
+    const next = `blob:baton-test-${createdUrls.length + 1}`;
+    createdUrls.push(next);
+    return next;
+  });
+  const revokeObjectURL = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+  const anchorClick = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+
+  const mermaidDiagram = "sequenceDiagram\n  participant User\n  participant Agent\n  User->>Agent: Assign";
+  const htmlReplay = "<!DOCTYPE html><html><title>Replay</title></html>";
+
+  try {
+    const { fetch } = mountSettings(<RunDetailPage slug={workspace.slug} id={run.id} />, (path, _method, _body, search) => {
+      if (path === "/api/agents") return Response.json({ agents: [archivedAgent] });
+      if (path === "/api/runtimes") return Response.json({ runtimes: [runtime] });
+      if (path === "/api/runs/run") {
+        return Response.json({
+          ...run,
+          status: "completed",
+          finished_at: time,
+          context_receipt: {
+            ...contextReceipt,
+            project: {
+              ...contextReceipt.project,
+              resources: [{ id: "dir-docker", kind: "local_directory", label: "Sandbox", mode: "docker_worktree" }],
+            },
+            daemon_ack: { ...contextReceipt.daemon_ack, workspace_strategy: "docker_worktree" },
+          },
+        });
+      }
+      if (path === "/api/runs/run/export") {
+        const format = search.get("format");
+        if (format === "html") return new Response(htmlReplay, { status: 200 });
+        if (format === "mermaid") return new Response(mermaidDiagram, { status: 200 });
+      }
+      if (path.endsWith("/events")) return Response.json({ events: [], has_more: false, next_after_seq: 0 });
+      if (path.endsWith("/inputs")) return Response.json({ inputs: [] });
+      if (path.endsWith("/usage")) return Response.json({ usage: [] });
+      return failure("unexpected", 500);
+    });
+
+    await screen.findByRole("button", { name: t("runExportHtml") });
+    expect(screen.getAllByText(t("runContextStrategyDockerWorktree")).length).toBeGreaterThan(0);
+    expect(screen.getByText(t("runContextResourceDockerWorktree"))).toBeTruthy();
+
+    click(t("runExportHtml"));
+    await waitFor(() => expect(createObjectURL).toHaveBeenCalledOnce());
+    expect(anchorClick).toHaveBeenCalledOnce();
+
+    click(t("runCopyMermaid"));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith(mermaidDiagram));
+    expect(await screen.findByRole("button", { name: t("runMermaidCopied") })).toBeTruthy();
+
+    const exportCalls = fetch.mock.calls.filter(([url]) => String(url).includes("/api/runs/run/export"));
+    expect(exportCalls).toHaveLength(2);
+    for (const [, init] of exportCalls) {
+      expect(new Headers(init?.headers).get("X-Workspace-ID")).toBe(workspace.id);
+    }
+  } finally {
+    createObjectURL.mockRestore();
+    revokeObjectURL.mockRestore();
+    anchorClick.mockRestore();
+  }
+});

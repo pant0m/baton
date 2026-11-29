@@ -17,6 +17,8 @@ export const squadsPath = "/api/squads";
 export const chatsPath = "/api/chats";
 export const skillsPath = "/api/skills";
 export const mcpServersPath = "/api/mcp-servers";
+export const webhooksPath = "/api/webhooks";
+export const webhookPath = (id: string) => `${webhooksPath}/${encodeURIComponent(id)}`;
 export const runtimePath = (id: string) => `${runtimesPath}/${encodeURIComponent(id)}`;
 export const agentPath = (id: string) => `${agentsPath}/${encodeURIComponent(id)}`;
 export const squadPath = (id: string) => `${squadsPath}/${encodeURIComponent(id)}`;

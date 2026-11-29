@@ -42,6 +42,7 @@ const keyArgs: { [K in keyof typeof workKeys]: Parameters<(typeof workKeys)[K]> 
   members: [],
   statuses: [],
   labels: [],
+  webhooks: [],
   workflows: [],
   workflow: ["workflow-1"],
   projects: [],

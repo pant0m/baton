@@ -14,6 +14,7 @@ import (
 
 	"baton/server/internal/config"
 	"baton/server/internal/daemonws"
+	"baton/server/internal/mailer"
 	"baton/server/internal/middleware"
 	"baton/server/internal/realtime"
 	"baton/server/internal/service"
@@ -44,6 +45,8 @@ type Deps struct {
 	UploadMaxDuration time.Duration
 	GitHubHTTPClient  *http.Client
 	GitHubAPIBase     string
+	OAuthHTTPClient   *http.Client
+	Mailer            mailer.Sender
 }
 
 type Handler struct {
@@ -71,6 +74,7 @@ type Handler struct {
 	usage       *service.UsageService
 	labels      *service.LabelService
 	issueViews  *service.IssueViewService
+	webhooks    *service.WebhookService
 }
 
 func New(deps Deps) *Handler {
@@ -141,7 +145,14 @@ func New(deps Deps) *Handler {
 	if deps.Realtime == nil {
 		h.deps.Realtime = realtime.NewHub()
 	}
-	publisher := realtimePublisher{hub: h.deps.Realtime, logger: deps.Logger}
+	if deps.OAuthHTTPClient != nil {
+		h.account.OAuthHTTPClient = deps.OAuthHTTPClient
+	}
+	if deps.Mailer != nil {
+		h.account.SetMailer(deps.Mailer)
+	}
+	h.webhooks = service.NewWebhookService(deps.Pool, deps.Queries, h.issues, deps.Config, deps.Now, deps.Logger)
+	publisher := realtimePublisher{hub: h.deps.Realtime, webhooks: h.webhooks, logger: deps.Logger}
 	h.daemonRPC = service.NewDaemonRPCService(deps.Queries, deps.DaemonHub, h.skills, deps.Now)
 	h.runSweeper = service.NewRunSweeper(runs, h.runtimes, deps.Logger, 0, 0)
 	h.runtimes.OnGenerationReplaced = func(_ context.Context, wsID, runtimeID uuid.UUID, generation int64) {
@@ -180,6 +191,12 @@ func New(deps Deps) *Handler {
 	return h
 }
 
+func (h *Handler) CloseWebhooks() {
+	if h.webhooks != nil {
+		h.webhooks.Close()
+	}
+}
+
 func (h *Handler) StartWorkers(ctx context.Context) <-chan struct{} {
 	attachmentsDone := h.attachments.StartWorker(ctx)
 	sweeperDone := h.runSweeper.Start(ctx)
@@ -188,6 +205,7 @@ func (h *Handler) StartWorkers(ctx context.Context) <-chan struct{} {
 		defer close(done)
 		<-attachmentsDone
 		<-sweeperDone
+		h.CloseWebhooks()
 	}()
 	return done
 }
@@ -218,8 +236,12 @@ func (h *Handler) Routes() http.Handler {
 	router.With(rejectRun).Get("/api/cli/install.sh", h.cliInstallScript)
 	router.With(rejectRun).Get("/api/cli/install.ps1", h.cliInstallPowerShell)
 	router.With(rejectRun).Get("/api/cli/binary", h.cliBinary)
+	router.With(rejectRun).Get("/api/auth/providers", h.getAuthProviders)
+	router.With(rejectRun).Get("/api/auth/oauth/{provider}/start", h.startOAuth)
+	router.With(rejectRun).Get("/api/auth/oauth/{provider}/callback", h.callbackOAuth)
 	router.With(rejectRun).Post("/api/auth/send-code", h.sendCode)
 	router.With(rejectRun).Post("/api/auth/verify-code", h.verifyCode)
+	router.With(rejectRun, allowUnknownJSONFields).Post("/api/hooks/inbound/{token}", h.handleInboundWebhook)
 	workspace := middleware.RequireWorkspace(middleware.WorkspaceDeps{Workspaces: h.workspaces, Logger: h.deps.Logger})
 	actor := router.With(middleware.RequireActor(authDeps), middleware.RequireCSRF, workspace)
 	// Routes marked allowUnknownJSONFields are the ones the baton CLI writes
@@ -266,6 +288,10 @@ func (h *Handler) Routes() http.Handler {
 		protected.Get("/api/tokens", h.listTokens)
 		protected.Delete("/api/tokens/{id}", h.revokeToken)
 		protected.With(allowUnknownJSONFields).Post("/api/tokens/renew", h.renewToken)
+		sessions := protected.With(middleware.RequireSession("managing sessions requires a signed-in session"))
+		sessions.Get("/api/sessions", h.listSessions)
+		sessions.Delete("/api/sessions/{id}", h.revokeSession)
+		sessions.Post("/api/sessions/revoke-others", h.revokeOtherSessions)
 		protected.Post("/api/workspaces", h.createWorkspace)
 		protected.Group(func(scoped chi.Router) {
 			scoped.Use(workspace)
@@ -314,6 +340,7 @@ func (h *Handler) Routes() http.Handler {
 			h.skillRoutes(scoped, writes)
 			h.daemonRPCRoutes(scoped, writes)
 			h.mcpRoutes(scoped, writes)
+			h.webhookRoutes(scoped, writes)
 			h.runRoutes(scoped)
 			h.chatRoutes(scoped)
 			writes.Delete("/api/runtimes/{id}", h.deleteRuntime)

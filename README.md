@@ -7,7 +7,7 @@
 
 English | [简体中文](README.zh-CN.md)
 
-**Baton (接力)** is a workflow-driven human and multi-agent collaboration platform. Humans, local CLI coding agents (`Pi`, `Claude Code`, `Codex`, `Grok`, and `PraisonAI` with local `Ollama` / `vLLM` / `LM Studio`), and coordinated agent squads hand off issues across customizable Kanban stages, blocker graphs, human review gates, and isolated Git worktrees — while keeping your model subscriptions, local LLMs, and API credentials strictly on your own machines.
+**Baton (接力)** is a workflow-driven human and multi-agent collaboration platform. Humans, local CLI coding agents (`Pi`, `Claude Code`, `Codex`, `Grok`, and `PraisonAI` with local `Ollama` / `vLLM` / `LM Studio`), and coordinated 4-mode agent squads hand off issues across customizable Kanban stages, blocker graphs, human review gates, isolated Git worktrees or Docker container sandboxes, and automated Draft PR + CI fix pipelines — while keeping your model subscriptions, local LLMs, and API credentials strictly on your own machines.
 
 <p align="center">
   <picture>
@@ -42,20 +42,31 @@ English | [简体中文](README.zh-CN.md)
 - **IDE Integration via Built-in MCP Server (`baton mcp`)**
   - Expose your Baton workspace (issues, status transitions, review deliveries, comments, agents, squads, and projects) directly to any MCP-compatible IDE or assistant via `baton mcp serve`.
   - One-command setup with `baton mcp connect <cursor|claude-desktop|claude-code|vscode|windsurf>`.
-- **Parallel Git Worktree Isolation**
-  - Bind local directories on execution machines in either **`in_place`** mode (serial queued execution on the working tree) or **`worktree`** mode (concurrent isolated Git worktrees).
-  - In `worktree` mode, uncommitted working-tree changes are replayed into an isolated worktree before launch, agent changes are automatically committed to `baton/<agent>/<issue>` (reused across follow-up runs on the same issue), and any leftover dirty files after agent-authored commits are preserved under a hidden Git ref so work is never lost.
-- **Agent Squads & Live Mid-Run Steering**
-  - Assemble multi-agent **Squads** operating in **Leader-Dispatch** or **Peer-Handoff** mode, with built-in loop protection that automatically escalates back to the squad lead after 3 back-and-forth rounds between the same pair or 20 handoffs on an issue within 24 hours.
+- **3 Local Directory Isolation Modes (`in_place`, `worktree`, `docker_worktree`)**
+  - Bind local directories on execution machines in **`in_place`** mode (serial queued execution on the working tree), **`worktree`** mode (concurrent isolated Git worktrees), or **`docker_worktree`** mode (isolated Git worktree mounted inside a sandboxed Docker container so untrusted tests and build scripts stay contained).
+  - In `worktree` and `docker_worktree` modes, uncommitted working-tree changes are replayed into an isolated worktree before launch, agent changes are automatically committed to `baton/<agent>/<issue>` (reused across follow-up runs on the same issue), and any leftover dirty files after agent-authored commits are preserved under a hidden Git ref so work is never lost.
+- **Baton Ship: Secret-Scanned Draft PRs & Automated CI Fix Loop**
+  - Enable **`auto_pr` (Baton Ship)** on project resources to automatically scan added `git diff` lines for leaked credentials (`sk-*`, GitHub/GitLab PATs, AWS `AKIA*`, Slack tokens, PEM private keys, Baton `bat_*` tokens — aborting with `ship_secret_detected` without exposing raw values), push `baton/<agent>/<issue>`, and open or reuse a **GitHub / GitLab Draft PR** linked directly on the run and issue timeline.
+  - Report CI outcomes from GitHub Actions, GitLab CI, or scripts via `baton issue ci-report <issue> --status <passed|failed>`: failed checks post structured logs to the issue and automatically enqueue up to **3 `ci_fix` runs** before pausing for human intervention.
+- **4-Mode Agent Squads & Live Mid-Run Steering**
+  - Assemble multi-agent **Squads** across four orchestration patterns:
+    - **`leader_dispatch`**: Squad lead decomposes work and delegates tasks to members via `@` mentions.
+    - **`direct_handoff`**: Peer members hand off directly via `@`, automatically escalating to the squad lead after 3 back-and-forth rounds between a pair or 20 handoffs within 24 hours.
+    - **`parallel_review`**: Fans out concurrent `squad_parallel` runs across all non-leader members and automatically triggers a `squad_synthesis` run on the squad lead once every branch finishes.
+    - **`maker_checker`**: Pairs a non-leader Maker (`squad_dispatch`) with the Squad Lead Checker (`squad_review`) in an internal verification loop prior to human delivery.
   - `@`-mention a busy agent in issue comments to **steer mid-run** (`Pi` via live RPC confirmation; `Claude Code` via streaming input with 2-minute echo verification and automatic fallback withdrawal) or queue cleanly for the next run (`Codex` and `Grok` single-turn engines).
 - **Private Agent Chats, Global Quick-Chat Drawer (`⌘J` / `Ctrl+J`), & Interactive 3-Step Workspace Setup Guide**
   - Start 1:1 creator-private streaming sessions with any agent, and promote any chat message directly into a tracked workspace issue with one click.
   - Summon the non-modal **Quick-Chat Drawer** (`⌘J` on macOS / `Ctrl+J` on Windows & Linux) from any page — sharing live streams and unsent drafts with the full chat view, and optionally attaching the current issue as context.
   - New workspaces open with an interactive **3-Step Quickstart Card** (1. Connect machine → 2. Create or 1-sentence-generate an agent → 3. Dispatch first issue) alongside a global `⌘K` / `Ctrl+K` command palette.
-- **Token/Cost Analytics, Workspace Budgets, Live Provider Readiness & Run Context Receipts**
-  - Track daily, per-model, and per-agent token consumption and CLI-reported USD costs (strictly separating public issue runs from private chats), with configurable 7-day / 30-day workspace budgets (80% warning / 100% over-budget indicators).
-  - Inspect live **Provider & Subscription Readiness** (`OAuth`, `API Key`, expiration, model count) directly from online runtimes without transmitting credentials.
-  - Manage a 4-source **Skill Library** (manual editor, file/ZIP upload, GitHub import, or runtime discovery) and 3-tier **MCP Server** merging (`Agent Private > Workspace Shared > Local CLI`), backed by two-phase redacted **Run Context Receipts** on every run.
+- **Single-Run Hard Guardrails, Cost Governance & Single-File Run Replay Export**
+  - Enforce per-agent **Single-Run Hard Budgets** (`max_run_tokens`, `max_run_cost_usd` → `run_budget_exceeded`) and **Doom-Loop Auto-Correction** (`doom_loop_protection`, catching 4 identical consecutive tool calls or 3 `A↔B` cycles, injecting one live corrective steer on steerable engines before aborting with `run_doom_loop`).
+  - Track daily, per-model, and per-agent token consumption and CLI-reported USD costs (strictly separating public issue runs from private chats), with configurable 7-day / 30-day workspace soft budgets (80% warning / 100% over-budget indicators).
+  - Inspect live **Provider & Subscription Readiness** (`OAuth`, `API Key`, expiration, model count) without transmitting credentials, manage a 4-source **Skill Library** and 3-tier **MCP Server** hierarchy (`Agent Private > Workspace Shared > Local CLI`) with redacted **Run Context Receipts**, and export any run into a self-contained **HTML** or **Mermaid** replay artifact.
+- **Production Team Auth, SSO, Webhooks & One-Command Docker Deployment**
+  - Authenticate teams with **SMTP / Resend** verification emails, **GitHub OAuth**, and **Generic OIDC SSO** (Okta, Google Workspace, Keycloak, Entra ID), backed by **revocable server-side device sessions** (`user_sessions`) with instant WebSocket disconnect on revocation.
+  - Connect **Slack**, **Feishu (飞书)**, **Telegram**, and **HMAC-SHA256 Webhooks** for workspace notifications plus signed inbound webhook actions to approve or return **Human Review Gates**.
+  - Deploy the entire production stack (`PostgreSQL 17`, `baton-migrate`, `baton-server` with 6-OS CLI binaries, `Next.js` web, and `Caddy 2` automatic HTTPS) in a single `docker compose -f deploy/docker-compose.prod.yml up -d` command.
 - **Multi-OS Releases, Native Desktop Client & Built-in Auto-Update**
   - **Baton Desktop (`apps/desktop`)**: Native Electron client for macOS, Windows, and Linux sharing 100% of `@baton/views` with a local loopback reverse-proxy bridge, dynamic server switcher, System Tray (`Alt+Space` global toggle), **Native OS Notifications** (with click-to-navigate deep links and test notification controls), zero-CLI built-in `baton daemon` supervision (automatic token provisioning via OS-encrypted `safeStorage`), and in-app `electron-updater` Auto-Update under **Settings → Desktop Client** (`设置 → 桌面客户端`).
   - Cross-compiled single-binary CLI & daemon for **6 OS/architecture targets** (`darwin/arm64`, `darwin/amd64`, `linux/amd64`, `linux/arm64`, `windows/amd64`, `windows/arm64`).
@@ -97,7 +108,25 @@ make down     # Stop processes started by this local environment
 - If a reverse proxy does not forward WebSocket upgrades on `/api/realtime`, set `NEXT_PUBLIC_BATON_REALTIME_URL` (same hostname) at web build time and list extra origins in `BATON_ALLOWED_ORIGINS`.
 
 > [!IMPORTANT]
-> **Local & Trusted-Network Security Note**: Setting `BATON_DEV_VERIFICATION_CODE=888888` in `.env` allows anyone who can reach the login page to sign in as any email address, and requires loopback hostnames (`127.0.0.1` / `localhost`) for `BATON_HOST` and `BATON_APP_URL`. Removing it generates random codes written to the server log. Baton does not currently include an outbound email gateway or session revocation for untrusted public-internet multi-tenancy — run it on localhost, a private LAN, or behind an authenticated VPN / tunnel.
+> **Development Verification Code Note**: Setting `BATON_DEV_VERIFICATION_CODE=888888` in `.env` is strictly for local development (`BATON_ENV=development`) and enforces loopback hostnames (`127.0.0.1` / `localhost`) for `BATON_HOST` and `BATON_APP_URL`. For shared LAN or public-internet team deployments, use the production Docker stack below (`BATON_ENV=production`) with SMTP/Resend email delivery or GitHub/OIDC SSO and revocable server-side sessions.
+
+### Production Deployment (One-Command Docker Stack)
+
+Deploy PostgreSQL 17, automatic schema migrations (`baton-migrate`), the Go API server (preloaded with 6-platform `baton` CLI binaries for `/api/cli/install.sh` & `/api/cli/install.ps1`), the Next.js web app, and Caddy 2 (automatic HTTPS in production or HTTP on LAN) in one command:
+
+```sh
+cp deploy/.env.prod.example deploy/.env.prod
+# Edit deploy/.env.prod:
+#   - Set POSTGRES_PASSWORD (and matching password in BATON_DATABASE_URL)
+#   - Set BATON_JWT_SECRET (generate via: openssl rand -hex 32)
+#   - Set BATON_DOMAIN (e.g. baton.example.com for auto-HTTPS, or :80 for LAN HTTP)
+#   - Set BATON_APP_URL (e.g. https://baton.example.com or http://192.168.1.50)
+#   - Optionally configure SMTP / Resend email and GitHub OAuth / OIDC SSO
+
+docker compose -f deploy/docker-compose.prod.yml up -d
+```
+
+Caddy routes `/api/*` (including `/api/realtime` and `/api/daemon/ws` WebSockets) and `/health` directly to `server:8080`, and all UI traffic to `web:3000`. Persistent volumes (`baton_pgdata`, `baton_uploads`, `baton_caddy_data`) preserve your database, uploaded attachments, and TLS certificates across upgrades.
 
 ---
 
@@ -278,6 +307,7 @@ baton issue status BAT-12 in_review --review-summary "All checks green"
 baton issue assign BAT-12 agent:<agent-uuid>
 baton issue comment add BAT-12 --body "Starting investigation"
 baton issue comment list BAT-12
+baton issue ci-report BAT-12 --status failed --check "ci/test" --summary "2 unit tests failed" --pr-url https://github.com/org/repo/pull/42
 
 # Agents, squads, runtimes, projects, skills & IDE MCP
 baton agent list
@@ -319,6 +349,7 @@ Scripts and coding agents can branch reliably on `baton` exit codes:
 | `packages/views/` | Domain feature modules (`@baton/views`), `shared → platform → i18n` boundaries, and unified `t()` localization catalog. |
 | `apps/web/` | Next.js 16 App Router shell, layouts, and `/api/*` routing. |
 | `apps/desktop/` | Electron desktop client (`@baton/desktop`): Vite SPA shell, loopback API/WebSocket proxy bridge, zero-CLI `baton daemon` supervisor, System Tray, and `electron-updater` packaging. |
+| `deploy/` | One-command production deployment stack (`docker-compose.prod.yml`, `Caddyfile`, `.env.prod.example`) paired with the multi-stage root `Dockerfile`. |
 | `e2e/` | Playwright end-to-end test suites using deterministic fake CLIs against an isolated `baton_e2e` database. |
 | `scripts/` | Architectural import-cycle tests, ESLint boundary rules, fake CLI harnesses, release packaging, and `self-update.mjs`. |
 

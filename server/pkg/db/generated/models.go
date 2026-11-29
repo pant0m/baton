@@ -318,6 +318,14 @@ type Member struct {
 	CreatedAt   time.Time `json:"created_at"`
 }
 
+type OauthIdentity struct {
+	Provider  string    `json:"provider"`
+	Subject   string    `json:"subject"`
+	UserID    uuid.UUID `json:"user_id"`
+	Email     string    `json:"email"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
 type Pin struct {
 	ID          uuid.UUID `json:"id"`
 	WorkspaceID uuid.UUID `json:"workspace_id"`
@@ -551,6 +559,18 @@ type User struct {
 	CreatedAt time.Time `json:"created_at"`
 }
 
+type UserSession struct {
+	ID         uuid.UUID          `json:"id"`
+	UserID     uuid.UUID          `json:"user_id"`
+	AuthMethod string             `json:"auth_method"`
+	UserAgent  string             `json:"user_agent"`
+	IpAddress  string             `json:"ip_address"`
+	CreatedAt  time.Time          `json:"created_at"`
+	LastSeenAt time.Time          `json:"last_seen_at"`
+	ExpiresAt  time.Time          `json:"expires_at"`
+	RevokedAt  pgtype.Timestamptz `json:"revoked_at"`
+}
+
 type VerificationCode struct {
 	ID            uuid.UUID          `json:"id"`
 	Email         string             `json:"email"`
@@ -603,4 +623,23 @@ type WorkspaceUsageBudget struct {
 	TokenLimit   pgtype.Int8   `json:"token_limit"`
 	CostUsdLimit pgtype.Float8 `json:"cost_usd_limit"`
 	UpdatedAt    time.Time     `json:"updated_at"`
+}
+
+type WorkspaceWebhook struct {
+	ID                 uuid.UUID          `json:"id"`
+	WorkspaceID        uuid.UUID          `json:"workspace_id"`
+	Name               string             `json:"name"`
+	Kind               string             `json:"kind"`
+	TargetUrl          string             `json:"target_url"`
+	Secret             string             `json:"secret"`
+	Events             []byte             `json:"events"`
+	Enabled            bool               `json:"enabled"`
+	InboundTokenHash   string             `json:"inbound_token_hash"`
+	InboundTokenPrefix string             `json:"inbound_token_prefix"`
+	LastDeliveryStatus pgtype.Int4        `json:"last_delivery_status"`
+	LastDeliveryError  string             `json:"last_delivery_error"`
+	LastTriggeredAt    pgtype.Timestamptz `json:"last_triggered_at"`
+	CreatedBy          uuid.UUID          `json:"created_by"`
+	CreatedAt          time.Time          `json:"created_at"`
+	UpdatedAt          time.Time          `json:"updated_at"`
 }

@@ -17,12 +17,16 @@ import type { Run, RunList, RunEventPage, RunUsageList, RunInputList, FallbackRu
 import type { IssueUsage, UsageBudget, UsageBudgetUpdateInput, UsageSummary, UsageSummaryInput } from "../usage/schema";
 import type { Status, CreateStatusInput, UpdateStatusInput, ReorderStatusesInput } from "../statuses/schema";
 import type { CreateLabelInput, Label, LabelList, UpdateLabelInput } from "../labels/schema";
+import type { CreatedWebhook, CreateWebhookInput, UpdateWebhookInput, Webhook, WebhookList } from "../webhooks/schema";
 import type { CreateSavedIssueViewInput, SavedIssueView, SavedIssueViewList, UpdateSavedIssueViewInput } from "../issue-views/schema";
 import type { Workflow, CreateWorkflowInput, UpdateWorkflowInput } from "../workflows/schema";
 import type { Project, ProjectList, ProjectWorkflowPreview, CreateProjectInput, UpdateProjectInput, UpdateProjectWorkflowInput } from "../projects/schema";
 import type { ProjectResource, ProjectResourceList, AddProjectResourceInput, UpdateProjectResourceInput } from "../projects/resource-schema";
 import type { IssueDetail, IssueList, MovedIssue, IssueChildren, ListIssuesInput, CreateIssueInput, UpdateIssueInput, MoveIssueInput } from "../issues/schema";
-import type { AccessToken, CreatedAccessToken, Me, SendCodeResult, User, VerifyCodeResult, Workspace } from "./schema";
+import type {
+  AccessToken, AuthProviders, AuthSession, CreatedAccessToken, Me, RevokeOtherSessionsResult, SendCodeResult, User,
+  VerifyCodeResult, Workspace,
+} from "./schema";
 import type { RequestScope, WriteScope } from "./request";
 
 export interface CreateWorkspaceInput {
@@ -40,18 +44,29 @@ export interface CreateTokenInput {
   expiresInDays: 30 | 90 | 365 | null;
 }
 
+export type RunExportFormat = "html" | "mermaid";
+
 export interface ApiClient {
   getWorkspaceId(): string | null;
+  getAuthProviders(scope?: RequestScope): Promise<AuthProviders>;
   sendCode(email: string): Promise<SendCodeResult>;
   verifyCode(email: string, code: string): Promise<VerifyCodeResult>;
   logout(): Promise<void>;
   getMe(scope?: RequestScope): Promise<Me>;
   updateName(name: string): Promise<{ user: User }>;
+  listSessions(scope?: RequestScope): Promise<{ sessions: AuthSession[] }>;
+  revokeSession(id: string): Promise<void>;
+  revokeOtherSessions(): Promise<RevokeOtherSessionsResult>;
   createWorkspace(input: CreateWorkspaceInput): Promise<Workspace>;
   updateWorkspace(input: UpdateWorkspaceInput): Promise<Workspace>;
   listTokens(scope?: RequestScope): Promise<{ tokens: AccessToken[] }>;
   createToken(input: CreateTokenInput): Promise<CreatedAccessToken>;
   revokeToken(id: string): Promise<void>;
+  listWebhooks(scope?: RequestScope): Promise<WebhookList>;
+  createWebhook(input: CreateWebhookInput): Promise<CreatedWebhook>;
+  updateWebhook(id: string, input: UpdateWebhookInput): Promise<Webhook>;
+  deleteWebhook(id: string): Promise<void>;
+  testWebhook(id: string): Promise<Webhook>;
   listMembers(scope?: RequestScope): Promise<MemberList>;
   listStatuses(scope?: RequestScope): Promise<{ statuses: Status[] }>;
   createStatus(input: CreateStatusInput): Promise<Status>;
@@ -87,6 +102,7 @@ export interface ApiClient {
   listRunInputs(id: string, scope?: RequestScope): Promise<RunInputList>;
   fallbackRunInput(runId: string, inputId: string, scope?: WriteScope): Promise<FallbackRunInputResult>;
   getRunUsage(id: string, scope?: RequestScope): Promise<RunUsageList>;
+  exportRun(id: string, format: RunExportFormat, scope?: RequestScope): Promise<string>;
   browseRuntimeDirs(runtimeId: string, path?: string): Promise<BrowseDirsResponse>;
   listRuntimeLocalSkills(runtimeId: string, scope?: RequestScope): Promise<LocalSkillScan>;
   listRuntimeModels(runtimeId: string, input?: ListRuntimeModelsInput, scope?: RequestScope): Promise<RuntimeModelList>;

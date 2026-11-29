@@ -82,11 +82,12 @@ func (a Adapter) Start(ctx context.Context, opts agent.RunOptions) (agent.Sessio
 	if len(prompt) > cliproc.MaxPromptBytes {
 		return nil, errors.New("Codex prompt exceeds 1 MiB")
 	}
+	container, effectiveWorkDir := opts.Container.ForRun(opts.WorkDir, opts.SessionDir, opts.SkillPaths)
 	var args []string
 	if opts.SessionID != "" {
 		args = []string{"exec", "resume", opts.SessionID, "--json", "--dangerously-bypass-approvals-and-sandbox", "--skip-git-repo-check"}
 	} else {
-		args = []string{"exec", "--json", "--dangerously-bypass-approvals-and-sandbox", "--skip-git-repo-check", "-C", opts.WorkDir}
+		args = []string{"exec", "--json", "--dangerously-bypass-approvals-and-sandbox", "--skip-git-repo-check", "-C", effectiveWorkDir}
 	}
 	model := cliModel(opts.Model)
 	if model != "" {
@@ -109,7 +110,7 @@ func (a Adapter) Start(ctx context.Context, opts agent.RunOptions) (agent.Sessio
 	args = append(args, "-")
 	return cliproc.Start(ctx, cliproc.Spec{
 		Name: engine.DisplayName, Binary: a.binary(), Args: args, Env: env, Dir: opts.WorkDir, Stdin: prompt,
-		Timeout: opts.Timeout, Redactor: redactor, Parser: &parser{model: model},
+		Timeout: opts.Timeout, Redactor: redactor, Parser: &parser{model: model}, Container: container,
 	})
 }
 

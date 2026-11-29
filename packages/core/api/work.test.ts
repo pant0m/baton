@@ -77,6 +77,9 @@ test("resource schema narrows its ref by kind and maps fields", () => {
   expect(ProjectResourceSchema.parse({
     ...localResource, ref: { ...localResource.ref, auto_pr: true, base_branch: "develop" },
   }).ref).toEqual({ machineId: "mac", path: "/src", mode: "worktree", autoPr: true, baseBranch: "develop" });
+  expect(ProjectResourceSchema.parse({
+    ...localResource, ref: { machine_id: "mac", path: "/src", mode: "docker_worktree", docker_image: "node:22", auto_pr: true },
+  }).ref).toEqual({ machineId: "mac", path: "/src", mode: "docker_worktree", dockerImage: "node:22", autoPr: true });
 });
 
 test("resource lists preserve unknown kinds and modes and normalize missing repository refs", async () => {
@@ -106,9 +109,9 @@ test("resource lists preserve unknown kinds and modes and normalize missing repo
 test("resource write inputs exclude unknown kinds and modes", () => {
   expectTypeOf<AddProjectResourceInput["kind"]>().toEqualTypeOf<"repository" | "local_directory">();
   type DirectoryAdd = Extract<AddProjectResourceInput, { kind: "local_directory" }>;
-  expectTypeOf<DirectoryAdd["ref"]["mode"]>().toEqualTypeOf<"in_place" | "worktree" | undefined>();
+  expectTypeOf<DirectoryAdd["ref"]["mode"]>().toEqualTypeOf<"in_place" | "worktree" | "docker_worktree" | undefined>();
   expectTypeOf<NonNullable<UpdateProjectResourceInput["ref"]>["mode"]>()
-    .toEqualTypeOf<"in_place" | "worktree" | undefined>();
+    .toEqualTypeOf<"in_place" | "worktree" | "docker_worktree" | undefined>();
 });
 
 test("workflow replacement requires name, description and steps while remap remains optional", () => {
@@ -200,6 +203,13 @@ const requests: [string, (api: ApiClient) => Promise<unknown>, string, string, u
   ["updateProjectResource Baton Ship", api => api.updateProjectResource("project", "resource",
     { ref: { autoPr: true, baseBranch: "release" } }),
     "PATCH", "/projects/project/resources/resource", { ref: { auto_pr: true, base_branch: "release" } }, resource],
+  ["addProjectResource docker_worktree", api => api.addProjectResource("project", { kind: "local_directory",
+    ref: { machineId: "mac", path: "/src", mode: "docker_worktree", dockerImage: "ubuntu:24.04", autoPr: true } }),
+    "POST", "/projects/project/resources", { kind: "local_directory",
+      ref: { machine_id: "mac", path: "/src", mode: "docker_worktree", docker_image: "ubuntu:24.04", auto_pr: true } }, localResource],
+  ["updateProjectResource docker_worktree", api => api.updateProjectResource("project", "resource",
+    { ref: { mode: "docker_worktree", dockerImage: "node:22" } }),
+    "PATCH", "/projects/project/resources/resource", { ref: { mode: "docker_worktree", docker_image: "node:22" } }, localResource],
   ["removeProjectResource", api => api.removeProjectResource("project", "resource"),
     "DELETE", "/projects/project/resources/resource", undefined, undefined],
   ["listIssues", api => api.listIssues({ projectId: "none", statusKey: ["todo", "review", "todo"], assignee: "member:123",

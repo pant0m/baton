@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"strings"
 	"time"
 
@@ -15,6 +16,7 @@ import (
 
 	"baton/server/internal/auth"
 	"baton/server/internal/config"
+	"baton/server/internal/mailer"
 	db "baton/server/pkg/db/generated"
 )
 
@@ -45,15 +47,28 @@ type ErrRateLimited struct {
 func (e ErrRateLimited) Error() string { return "too many codes requested, try again later" }
 
 type AccountService struct {
-	pool    *pgxpool.Pool
-	queries *db.Queries
-	config  config.Config
-	now     func() time.Time
-	logger  *slog.Logger
+	pool            *pgxpool.Pool
+	queries         *db.Queries
+	config          config.Config
+	now             func() time.Time
+	logger          *slog.Logger
+	mailer          mailer.Sender
+	OAuthHTTPClient *http.Client
 }
 
 func NewAccountService(pool *pgxpool.Pool, queries *db.Queries, cfg config.Config, now func() time.Time, logger *slog.Logger) *AccountService {
-	return &AccountService{pool: pool, queries: queries, config: cfg, now: now, logger: logger}
+	return &AccountService{
+		pool:    pool,
+		queries: queries,
+		config:  cfg,
+		now:     now,
+		logger:  logger,
+		mailer:  mailer.NewFromConfig(cfg, nil),
+	}
+}
+
+func (s *AccountService) SetMailer(m mailer.Sender) {
+	s.mailer = m
 }
 
 func (s *AccountService) SendCode(ctx context.Context, email string) (string, error) {
@@ -109,7 +124,13 @@ func (s *AccountService) SendCode(ctx context.Context, email string) (string, er
 		return "", fmt.Errorf("issue verification code: %w", err)
 	}
 	if devCode == "" {
-		s.logger.Info("email verification code", "email", email, "code", code)
+		if !mailer.IsNoop(s.mailer) {
+			if err := s.mailer.SendVerificationCode(ctx, email, code); err != nil {
+				return "", fmt.Errorf("deliver verification code email: %w", err)
+			}
+		} else {
+			s.logger.Info("email verification code", "email", email, "code", code)
+		}
 	}
 	return devCode, nil
 }

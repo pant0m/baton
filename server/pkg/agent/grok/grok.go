@@ -78,8 +78,9 @@ func (a Adapter) start(ctx context.Context, opts agent.RunOptions, draft bool) (
 	if draft {
 		permissions = "dontAsk"
 	}
+	_, effectiveWorkDir := opts.Container.ForRun(opts.WorkDir, opts.SessionDir, opts.SkillPaths)
 	// --prompt-file selects headless mode and conflicts with --single.
-	args := []string{"--output-format", "streaming-json", "--permission-mode", permissions, "--no-memory", "--cwd", opts.WorkDir}
+	args := []string{"--output-format", "streaming-json", "--permission-mode", permissions, "--no-memory", "--cwd", effectiveWorkDir}
 	if draft {
 		args = append(args, "--disable-web-search", "--no-subagents", "--max-turns", "1")
 	}
@@ -114,9 +115,12 @@ func (a Adapter) start(ctx context.Context, opts agent.RunOptions, draft bool) (
 		cleanup()
 		return nil, err
 	}
+	container, _ := opts.Container.ForRun(opts.WorkDir, opts.SessionDir, opts.SkillPaths, agent.MountSpec{
+		HostPath: file.Name(), ContainerPath: file.Name(), ReadOnly: true,
+	})
 	return cliproc.Start(ctx, cliproc.Spec{
 		Name: engine.DisplayName, Binary: a.binary(), Args: append(args, "--prompt-file", file.Name()),
 		Env: env, Dir: opts.WorkDir, Timeout: opts.Timeout, Cleanup: cleanup, Redactor: redactor,
-		Parser: &parser{model: model, delta: redactor.Stream()},
+		Parser: &parser{model: model, delta: redactor.Stream()}, Container: container,
 	})
 }

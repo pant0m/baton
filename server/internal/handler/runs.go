@@ -157,6 +157,7 @@ func toRunInputResponses(rows []db.RunInput) []runInputResponse {
 func (h *Handler) runRoutes(scoped chi.Router) {
 	scoped.Get("/api/runs/{id}/events", h.listRunEvents)
 	scoped.Get("/api/runs/{id}/usage", h.listRunUsage)
+	scoped.Get("/api/runs/{id}/export", h.exportRun)
 	scoped.Post("/api/runs/{id}/cancel", h.cancelRun)
 	scoped.Get("/api/runs/{id}/inputs", h.listRunInputs)
 	scoped.Post("/api/runs/{id}/inputs/{input_id}/fallback", h.fallbackRunInput)
@@ -248,6 +249,31 @@ func (h *Handler) getRun(w http.ResponseWriter, r *http.Request) {
 	out := toRunDetailResponse(run)
 	out.RunWait = waits[run.ID]
 	writeJSON(w, http.StatusOK, out)
+}
+
+func (h *Handler) exportRun(w http.ResponseWriter, r *http.Request) {
+	id, ok := readResourceID(w, r, "id")
+	if !ok {
+		return
+	}
+	values, ok := readCollaborationQuery(w, r, "format")
+	if !ok {
+		return
+	}
+	ws, _, _ := middleware.WorkspaceFrom(r.Context())
+	exported, err := h.runs.ExportRun(r.Context(), ws.ID, id, values.Get("format"))
+	if err != nil {
+		h.writeRunError(w, "export run", err)
+		return
+	}
+	w.Header().Set("Content-Type", exported.ContentType)
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	if exported.Format == "html" {
+		w.Header().Set("Content-Disposition", `attachment; filename="`+exported.Filename+`"`)
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'")
+	}
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(exported.Body)
 }
 
 func (h *Handler) cancelRun(w http.ResponseWriter, r *http.Request) {

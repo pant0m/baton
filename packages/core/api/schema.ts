@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { withUnknown } from "./work-fields";
 
 const nullableDateTime = z.iso.datetime({ offset: true }).nullable();
 
@@ -58,6 +59,48 @@ export const AccessTokenListSchema = z.object({
   tokens: z.array(AccessTokenSchema),
 });
 
+export const AuthProviderSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+});
+
+export const AuthProvidersSchema = z.object({
+  email_code: z.boolean().optional().default(true),
+  providers: z.array(AuthProviderSchema).nullish().transform((providers) => providers ?? []),
+}).transform(({ email_code, providers }) => ({
+  emailCode: email_code,
+  providers,
+}));
+
+export const SessionAuthMethodSchema = withUnknown(["email", "github", "oidc"]);
+
+export const AuthSessionSchema = z.object({
+  id: z.string(),
+  auth_method: z.string().optional().default("email").transform((method) => SessionAuthMethodSchema.parse(method)),
+  user_agent: z.string().nullish().transform((value) => value ?? ""),
+  ip_address: z.string().nullish().transform((value) => value ?? ""),
+  created_at: z.iso.datetime({ offset: true }),
+  last_seen_at: nullableDateTime.optional(),
+  expires_at: z.iso.datetime({ offset: true }),
+  current: z.boolean().optional().default(false),
+}).transform(({ auth_method, user_agent, ip_address, created_at, last_seen_at, expires_at, ...session }) => ({
+  ...session,
+  authMethod: auth_method,
+  userAgent: user_agent,
+  ipAddress: ip_address,
+  createdAt: created_at,
+  lastSeenAt: last_seen_at ?? created_at,
+  expiresAt: expires_at,
+}));
+
+export const AuthSessionListSchema = z.object({
+  sessions: z.array(AuthSessionSchema).nullish().transform((sessions) => sessions ?? []),
+});
+
+export const RevokeOtherSessionsSchema = z.object({
+  revoked: z.number().int().nonnegative().optional().default(0),
+});
+
 export const ErrorResponseSchema = z.object({
   error: z.object({
     code: z.string(),
@@ -74,3 +117,8 @@ export type VerifyCodeResult = z.infer<typeof VerifyCodeSchema>;
 export type Me = z.infer<typeof MeSchema>;
 export type AccessToken = z.infer<typeof AccessTokenSchema>;
 export type CreatedAccessToken = z.infer<typeof CreatedAccessTokenSchema>;
+export type AuthProvider = z.infer<typeof AuthProviderSchema>;
+export type AuthProviders = z.infer<typeof AuthProvidersSchema>;
+export type SessionAuthMethod = z.infer<typeof SessionAuthMethodSchema>;
+export type AuthSession = z.infer<typeof AuthSessionSchema>;
+export type RevokeOtherSessionsResult = z.infer<typeof RevokeOtherSessionsSchema>;

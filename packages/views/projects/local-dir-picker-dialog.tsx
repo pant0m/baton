@@ -12,7 +12,13 @@ import { runtimeStatusLabel, useRuntimes } from "../shared/runtime-display";
 import { LoadFeedback, RetryCallout } from "../shared/load-feedback";
 
 type Machine = Pick<Runtime, "id" | "machineId" | "machineName" | "generation" | "capabilities">;
-type DirectoryMode = "in_place" | "worktree";
+type DirectoryMode = "in_place" | "worktree" | "docker_worktree";
+const isWorktreeMode = (value: DirectoryMode) => value === "worktree" || value === "docker_worktree";
+const modeLabels = {
+  in_place: { title: "projectInPlace", hint: "projectInPlaceHint" },
+  worktree: { title: "projectWorktree", hint: "projectWorktreeHint" },
+  docker_worktree: { title: "projectDockerWorktree", hint: "projectDockerWorktreeHint" },
+} as const;
 type BrowseState = {
   seq: number;
   machine: Machine;
@@ -37,6 +43,7 @@ export function LocalDirPickerDialog({ projectId, onClose }: { projectId: string
   const [label, setLabel] = useState("");
   const [mode, setMode] = useState<DirectoryMode>("in_place");
   const [modeTouched, setModeTouched] = useState(false);
+  const [dockerImage, setDockerImage] = useState("");
   const [autoPr, setAutoPr] = useState(false);
   const [baseBranch, setBaseBranch] = useState("");
   const requestSeq = useRef(0);
@@ -54,7 +61,8 @@ export function LocalDirPickerDialog({ projectId, onClose }: { projectId: string
   const online = machine && sameRuntime(onlineRuntime, machine);
   const directory = online ? browser?.directory : undefined;
   const supportsWorktree = Boolean(onlineRuntime?.capabilities.localWorktree);
-  const effectiveMode: DirectoryMode = supportsWorktree ? mode : "in_place";
+  const supportsDockerSandbox = Boolean(onlineRuntime?.capabilities.dockerSandbox);
+  const effectiveMode: DirectoryMode = mode === "worktree" && !supportsWorktree ? "in_place" : mode;
   const canSave = browser?.status === "ready" && !!directory?.currentPath && directory.currentPath === manualPath;
   const absolutePath = /^(?:\/|[a-z]:[\\/]|\\\\)/iu.test(manualPath);
 
@@ -67,9 +75,9 @@ export function LocalDirPickerDialog({ projectId, onClose }: { projectId: string
 
   const add = useMutation({
     networkMode: "always",
-    mutationFn: ({ seq, machineId, path, mode, label, autoPr, baseBranch }: {
+    mutationFn: ({ seq, machineId, path, mode, label, dockerImage, autoPr, baseBranch }: {
       seq: number; machineId: string; path: string; mode: DirectoryMode; label?: string;
-      autoPr?: boolean; baseBranch?: string;
+      dockerImage?: string; autoPr?: boolean; baseBranch?: string;
     }) =>
       seq === requestSeq.current && getCurrentWorkspaceId() === workspaceId
         ? api.addProjectResource(projectId, {
@@ -78,6 +86,7 @@ export function LocalDirPickerDialog({ projectId, onClose }: { projectId: string
             machineId,
             path,
             mode,
+            ...(dockerImage && { dockerImage }),
             ...(autoPr && { autoPr: true }),
             ...(baseBranch && { baseBranch }),
           },
@@ -106,7 +115,7 @@ export function LocalDirPickerDialog({ projectId, onClose }: { projectId: string
         setManualPath(result.currentPath);
         if (!modeTouched) {
           setMode(result.isGitRepo && target.capabilities.localWorktree ? "worktree" : "in_place");
-        } else if (!target.capabilities.localWorktree) {
+        } else if (!target.capabilities.localWorktree && mode === "worktree") {
           setMode("in_place");
         }
         setBrowser({ seq, machine: target, path, directory: result, status: "ready" });
@@ -121,14 +130,16 @@ export function LocalDirPickerDialog({ projectId, onClose }: { projectId: string
     if (!canSave || browser.seq !== requestSeq.current || !directory || !machine || add.isPending || !sameRuntime(selected.current, machine) ||
       getCurrentWorkspaceId() !== workspaceId) return;
     const trimmedBaseBranch = baseBranch.trim();
+    const trimmedDockerImage = dockerImage.trim();
     add.mutate({
       seq: browser.seq,
       machineId: machine.machineId,
       path: directory.currentPath,
       mode: effectiveMode,
       label: label.trim() || undefined,
-      ...(effectiveMode === "worktree" && autoPr ? { autoPr: true } : {}),
-      ...(effectiveMode === "worktree" && trimmedBaseBranch ? { baseBranch: trimmedBaseBranch } : {}),
+      ...(effectiveMode === "docker_worktree" && trimmedDockerImage ? { dockerImage: trimmedDockerImage } : {}),
+      ...(isWorktreeMode(effectiveMode) && autoPr ? { autoPr: true } : {}),
+      ...(isWorktreeMode(effectiveMode) && trimmedBaseBranch ? { baseBranch: trimmedBaseBranch } : {}),
     });
   }
 
@@ -194,29 +205,39 @@ export function LocalDirPickerDialog({ projectId, onClose }: { projectId: string
         </Field>
         <fieldset className="grid gap-2">
           <legend className="mb-1 text-caption font-medium text-muted">{t("projectDirectoryMode")}</legend>
-          <div className="grid gap-2 sm:grid-cols-2">
-            {(["in_place", "worktree"] as const).map(option => {
+          <div className="grid gap-2 sm:grid-cols-3">
+            {(["in_place", "worktree", "docker_worktree"] as const).map(option => {
               const disabled = add.isPending || (option === "worktree" && !supportsWorktree);
               const checked = effectiveMode === option;
+              const copy = modeLabels[option];
               return (
                 <label key={option}
                   className={`flex items-start gap-2 rounded-control border p-3 ${disabled ? "cursor-not-allowed opacity-60" : "cursor-pointer"} ${checked ? "border-action bg-info-surface" : "border-divider bg-surface"}`}>
                   <input type="radio" name={modeGroup} value={option} checked={checked} disabled={disabled} className="mt-1 shrink-0"
                     onChange={() => { setModeTouched(true); setMode(option); }} />
                   <span className="grid gap-0.5">
-                    <span className="text-caption font-medium text-ink">{t(option === "worktree" ? "projectWorktree" : "projectInPlace")}</span>
-                    <span className="text-caption text-muted">{t(option === "worktree" ? "projectWorktreeHint" : "projectInPlaceHint")}</span>
+                    <span className="text-caption font-medium text-ink">{t(copy.title)}</span>
+                    <span className="text-caption text-muted">{t(copy.hint)}</span>
                   </span>
                 </label>
               );
             })}
           </div>
           {!supportsWorktree && <p className="text-caption text-muted">{t("projectWorktreeUnsupportedHint")}</p>}
-          {supportsWorktree && !directory.isGitRepo && effectiveMode === "worktree" && (
+          {effectiveMode === "docker_worktree" && !supportsDockerSandbox && (
+            <p className="text-caption text-warning-ink">{t("projectDockerSandboxUnsupportedHint")}</p>
+          )}
+          {!directory.isGitRepo && isWorktreeMode(effectiveMode) && (effectiveMode !== "worktree" || supportsWorktree) && (
             <p className="text-caption text-warning-ink">{t("projectWorktreeRequiresGitHint")}</p>
           )}
         </fieldset>
-        {effectiveMode === "worktree" && (
+        {effectiveMode === "docker_worktree" && (
+          <Field label={t("projectDockerImage")} hint={t("projectDockerImageHint")}>
+            {control => <Input {...control} disabled={add.isPending} placeholder="ubuntu:24.04" spellCheck={false}
+              value={dockerImage} onChange={event => setDockerImage(event.target.value)} />}
+          </Field>
+        )}
+        {isWorktreeMode(effectiveMode) && (
           <div className="grid gap-3 border-t border-divider pt-3">
             <label className="flex cursor-pointer items-start gap-2.5 rounded-control border border-divider bg-canvas p-3">
               <span className="mt-0.5 flex">

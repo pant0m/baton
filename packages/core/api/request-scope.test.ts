@@ -11,8 +11,8 @@ import {
   myReviewsQuery, pinsQueryOptions, projectQueryOptions, projectResourcesQueryOptions, projectsQueryOptions,
   runInputsQueryOptions, runQueryOptions, runsQueryOptions, runtimesQueryOptions, runUsageQueryOptions,
   savedIssueViewQueryOptions, savedIssueViewsQueryOptions, skillQueryOptions, skillsQueryOptions, squadQueryOptions,
-  squadsQueryOptions, statusesQueryOptions, usageBudgetQueryOptions, usageSummaryQueryOptions, workflowQueryOptions,
-  workflowsQueryOptions, type ApiClient,
+  squadsQueryOptions, statusesQueryOptions, usageBudgetQueryOptions, usageSummaryQueryOptions, webhooksQueryOptions,
+  workflowQueryOptions, workflowsQueryOptions, type ApiClient,
 } from "../index";
 
 const ws = "ws-explicit";
@@ -37,6 +37,7 @@ const queries: Array<[string, (api: ApiClient) => Options, string]> = [
   ["members", api => membersQueryOptions(api, ws), "listMembers"],
   ["statuses", api => statusesQueryOptions(api, ws), "listStatuses"],
   ["labels", api => labelsQueryOptions(api, ws), "listLabels"],
+  ["webhooks", api => webhooksQueryOptions(api, ws), "listWebhooks"],
   ["workflows", api => workflowsQueryOptions(api, ws), "listWorkflows"],
   ["workflow", api => workflowQueryOptions(api, ws, "workflow-1"), "getWorkflow"],
   ["projects", api => projectsQueryOptions(api, ws), "listProjects"],

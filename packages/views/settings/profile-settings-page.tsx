@@ -1,14 +1,20 @@
 "use client";
 
-import { paths, useUpdateNameMutation } from "@baton/core";
+import {
+  paths, sessionsQueryOptions, useRevokeOtherSessionsMutation, useRevokeSessionMutation, useUpdateNameMutation,
+  type AuthSession, type SessionAuthMethod,
+} from "@baton/core";
 import { Avatar, Badge, Button, Callout, Field, Input } from "@baton/ui";
+import { useQuery } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
-import { t } from "../i18n";
+import { errorMessage } from "../shared/error-message";
+import { formatDateTimeShort, t, type MessageKey } from "../i18n";
 import { useAuth } from "../platform/auth-context";
 import { monogramOf } from "../shared/monogram";
 import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
 import { NavigationLink } from "../platform/navigation";
+import { LoadFeedback } from "../shared/load-feedback";
 import { RoleBadge, SavedStatus, SettingsCard, settingsError, type SettingsError } from "./settings-controls";
 
 export function ProfileSettingsPage() {
@@ -42,6 +48,7 @@ export function ProfileSettingsPage() {
           ))}
         </ul>
       </SettingsCard>
+      <ActiveSessionsCard />
     </section>
   );
 }
@@ -99,5 +106,135 @@ function DisplayNameForm({ name: stored, email }: { name: string; email: string 
         {error && error.field !== "name" && <Callout tone="warning" role="alert">{error.message}</Callout>}
       </SettingsCard>
     </form>
+  );
+}
+
+const sessionAuthCopy: Record<SessionAuthMethod, MessageKey> = {
+  email: "sessionAuthEmail",
+  github: "sessionAuthGitHub",
+  oidc: "sessionAuthOidc",
+  unknown: "sessionAuthUnknown",
+};
+
+export function summarizeUserAgent(userAgent: string): string {
+  const raw = userAgent.trim();
+  if (!raw) return t("sessionUnknownDevice");
+  let client: string | undefined;
+  if (/\bbaton[-\s]?cli\b/iu.test(raw)) client = "Baton CLI";
+  else if (/\bElectron\//u.test(raw)) client = "Baton Desktop";
+  else if (/\bEdg\//u.test(raw)) client = "Edge";
+  else if (/\bChrome\//u.test(raw)) client = "Chrome";
+  else if (/\bFirefox\//u.test(raw)) client = "Firefox";
+  else if (/\bSafari\//u.test(raw)) client = "Safari";
+  else if (/\bcurl\//iu.test(raw)) client = "curl";
+
+  let os: string | undefined;
+  if (/\b(?:iPhone|iPad|iOS)\b/iu.test(raw)) os = "iOS";
+  else if (/\bAndroid\b/iu.test(raw)) os = "Android";
+  else if (/\b(?:Macintosh|Mac OS X)\b/iu.test(raw)) os = "macOS";
+  else if (/\bWindows\b/iu.test(raw)) os = "Windows";
+  else if (/\bLinux\b/iu.test(raw)) os = "Linux";
+
+  if (client && os) return `${client} · ${os}`;
+  if (client) return client;
+  if (os) return os;
+  return raw.length > 56 ? `${raw.slice(0, 53)}...` : raw;
+}
+
+function ActiveSessionsCard() {
+  const api = useApi();
+  const query = useQuery(sessionsQueryOptions(api));
+  const revokeOne = useRevokeSessionMutation(api);
+  const revokeOthers = useRevokeOtherSessionsMutation(api);
+  const [revokingId, setRevokingId] = useState<string>();
+  const [actionError, setActionError] = useState<string>();
+  const [revokedCount, setRevokedCount] = useState<number>();
+  const sessions = query.data?.sessions;
+  const busy = revokeOne.isPending || revokeOthers.isPending;
+
+  async function handleRevoke(session: AuthSession) {
+    if (busy || session.current) return;
+    setActionError(undefined);
+    setRevokedCount(undefined);
+    setRevokingId(session.id);
+    try {
+      await revokeOne.mutateAsync(session.id);
+    } catch (cause) {
+      setActionError(errorMessage(cause));
+    } finally {
+      setRevokingId(undefined);
+    }
+  }
+
+  async function handleRevokeOthers() {
+    if (busy) return;
+    setActionError(undefined);
+    try {
+      const result = await revokeOthers.mutateAsync(undefined);
+      setRevokedCount(result.revoked);
+    } catch (cause) {
+      setActionError(errorMessage(cause));
+    }
+  }
+
+  const showFooter = (sessions && sessions.length > 1) || revokedCount !== undefined;
+
+  return (
+    <SettingsCard
+      title={t("profileSessions")}
+      description={t("profileSessionsHint")}
+      footer={showFooter ? (
+        <>
+          {revokedCount !== undefined ? (
+            <span role="status" className="text-caption text-success-ink">
+              {t("sessionRevokedCount", { count: revokedCount })}
+            </span>
+          ) : <span />}
+          {sessions && sessions.length > 1 && (
+            <Button variant="secondary" size="sm" loading={revokeOthers.isPending} disabled={busy}
+              onClick={() => { void handleRevokeOthers(); }}>
+              {t("sessionRevokeOthers")}
+            </Button>
+          )}
+        </>
+      ) : undefined}
+    >
+      <LoadFeedback queries={[query]} />
+      {actionError && <Callout tone="warning" role="alert">{actionError}</Callout>}
+      {sessions?.length === 0 && <p className="text-caption text-muted">{t("profileSessionsEmpty")}</p>}
+      {!!sessions?.length && (
+        <ul aria-label={t("profileSessions")} className="-mx-5 -mb-4 divide-y divide-divider border-t border-divider">
+          {sessions.map((session) => (
+            <li key={session.id} className="flex flex-wrap items-center justify-between gap-3 px-5 py-3">
+              <div className="grid min-w-0 gap-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="truncate text-[13.5px] font-medium text-ink" title={session.userAgent || undefined}>
+                    {summarizeUserAgent(session.userAgent)}
+                  </span>
+                  {session.current && <Badge tone="success">{t("sessionCurrent")}</Badge>}
+                  <Badge tone="neutral">{t(sessionAuthCopy[session.authMethod])}</Badge>
+                </div>
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-caption text-muted">
+                  {session.ipAddress && <span className="font-mono">{session.ipAddress}</span>}
+                  <span>{t("sessionLastActive", { time: formatDateTimeShort(session.lastSeenAt) })}</span>
+                </div>
+              </div>
+              {!session.current && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="text-danger-ink! hover:bg-danger-surface!"
+                  loading={revokingId === session.id && revokeOne.isPending}
+                  disabled={busy}
+                  onClick={() => { void handleRevoke(session); }}
+                >
+                  {t("sessionRevoke")}
+                </Button>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+    </SettingsCard>
   );
 }

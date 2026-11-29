@@ -15,6 +15,7 @@
 | `server/cmd/baton` | 命令行和执行端，同一个可执行文件 |
 | `server/cmd/migrate` | 数据库迁移 |
 | `server/internal/buildinfo` | 构建版本号与语义化版本比较（服务端、CLI、执行端共用） |
+| `server/internal/mailer` | 验证码邮件外发适配器（SMTP / Resend HTTPS，未配置时回退日志） |
 | `server/internal/handler` | 解析请求、鉴权后的入参校验、组织响应。不写业务流程 |
 | `server/internal/service` | 跨查询的业务流程和事务 |
 | `server/internal/realtime` | 推给用户客户端的 WebSocket |
@@ -36,7 +37,8 @@
 | `packages/views/platform` | 应用接线：接口、导航、登录态、工作区、实时连接、主题 |
 | `packages/views/i18n/catalog` | 全部界面文案，按领域分片，通过 `t()` 读取 |
 | `apps/web/` | Next.js 路由和布局。框架相关的代码只放这里 |
-| `apps/desktop/` | Electron 桌面客户端。Vite 单页渲染层复用 `@baton/views`；Electron 主进程负责本机回环桥接代理、内置零命令行 `baton daemon` 守护进程生命周期、系统托盘与 `electron-updater` 自动更新 |
+| `apps/desktop/` | Electron 桌面客户端。Vite 单页渲染层复用 `@baton/views`；Electron 主进程负责本机回环桥接代理、内置零命令行 `baton daemon` 守护进程生命周期、原生系统通知、系统托盘与 `electron-updater` 自动更新 |
+| `deploy/` | 一键生产环境容器编排（`docker-compose.prod.yml`、`Caddyfile` 与 `.env.prod.example`，配合根级多阶段 `Dockerfile`） |
 
 - 依赖方向：`views → core + ui`。`core` 和 `ui` 互不依赖。
 - `packages/views` 内：功能目录可以引用 `shared`、`platform`、`i18n`。这三层只能按 `shared → platform → i18n` 向下引用，不得引用功能目录或包入口 `index.ts`。两个功能都要用的代码移进 `shared`，功能目录之间不得互相循环引用。
@@ -86,7 +88,7 @@
 - 执行端写进工作目录的东西（技能、配置）跑完后只清理自己创建的文件，不覆盖也不删除仓库里原有的同名内容。
 - 本机 CLI 的配置（MCP 服务的命令、地址、密钥）在执行端合并，不上传。
 - 单机和自托管部署信任数据库的静态存储。智能体环境变量值保存在数据库中，公开接口只返回排序后的键名。
-- 平台不做沙箱。不要加"权限档位"之类看起来像安全边界、实际挡不住的东西。
+- 不做应用层伪沙箱：不要加命令黑名单或"权限档位"之类看起来像安全边界、实际挡不住的东西；主机级执行隔离统一通过 `docker_worktree` 容器级边界或操作系统账户实现。
 - 请求参数校验失败在所有接口都返回 HTTP 400，错误码只有一个 `"validation"`，出错字段放在 `field`。不再使用 `"validation_error"`，前后端都不接受它作为别名。
 - `baton` 命令行的退出码是给脚本和智能体的契约，含义不能改，定义在 `internal/cli/exit.go`：`0` 成功、`1` 通用/网络/冲突/服务端错误、`2` 命令行用法或 `400 validation` 参数错误、`3` 未登录或 `401`/`403` 鉴权权限错误、`4` `404` 资源不存在。新的错误按这五类归类，不要新增退出码。
 

@@ -39,6 +39,7 @@ export interface RequestContext {
   getWorkspaceId(): string | null;
   requestHeaders(method: string, workspaceId?: string | null): Headers;
   request: RequestFn;
+  requestText: (path: RequestPath, init: RequestScope) => Promise<string>;
 }
 
 const errorWithDetailsSchema = ErrorResponseSchema.extend({
@@ -180,5 +181,51 @@ export function createRequestContext(options: ApiClientOptions): RequestContext 
     }
   }
 
-  return { baseUrl, options, getWorkspaceId, requestHeaders, request };
+  async function requestText(path: RequestPath, init: RequestScope): Promise<string> {
+    let url: string;
+    let fetchOptions: RequestInit;
+    try {
+      const headers = requestHeaders("GET", init.workspaceId);
+      url = `${baseUrl}${typeof path === "string" ? path : path()}`;
+      fetchOptions = {
+        method: "GET",
+        credentials: "include",
+        redirect: "error",
+        headers,
+        signal: init.signal,
+      };
+    } catch (cause) {
+      throw new ApiError("The API request could not be prepared", {
+        status: 0,
+        code: "request_failed",
+        cause,
+      });
+    }
+    let response: Response;
+    try {
+      response = await fetchImpl(url, fetchOptions);
+    } catch (cause) {
+      init.signal?.throwIfAborted();
+      throw new ApiError("The API request could not reach the server", {
+        status: 0,
+        code: "network",
+        cause,
+      });
+    }
+    if (!response.ok) {
+      throw await errorFromResponse(response, init.signal);
+    }
+    try {
+      return await response.text();
+    } catch (cause) {
+      preserveAbort(init.signal, cause);
+      throw new ApiError("The server returned an invalid success response", {
+        status: response.status,
+        code: "invalid_response",
+        cause,
+      });
+    }
+  }
+
+  return { baseUrl, options, getWorkspaceId, requestHeaders, request, requestText };
 }

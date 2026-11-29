@@ -2,7 +2,7 @@
 
 import { paths } from "@baton/core";
 import {
-  BarChartIcon, ConnectorIcon, FlowchartIcon, KeyIcon, PaletteIcon, SlidersIcon, StatusListIcon, TagIcon,
+  BarChartIcon, ConnectorIcon, FlowchartIcon, KeyIcon, PaletteIcon, SlidersIcon, SpeechIcon, StatusListIcon, TagIcon,
   TerminalIcon, UserIcon,
 } from "@baton/ui";
 import type { ReactNode } from "react";
@@ -16,11 +16,12 @@ import { ProfileSettingsPage } from "./profile-settings-page";
 import { StatusesPage } from "./statuses-page";
 import { TokensPage } from "./tokens-page";
 import { UsagePage } from "./usage-page";
+import { WebhooksPage } from "./webhooks-page";
 import { WorkflowEditor } from "./workflow-editor";
 import { WorkflowsPage } from "./workflows-page";
 
 export type SettingsSectionKey =
-  | "general" | "statuses" | "labels" | "workflows" | "mcpSettings" | "usage"
+  | "general" | "statuses" | "labels" | "workflows" | "mcpSettings" | "webhooks" | "usage"
   | "desktop" | "profile" | "tokens" | "appearance";
 
 export type SettingsView = { section: SettingsSectionKey; workflow?: "new" | { id: string } };
@@ -66,6 +67,10 @@ export const SETTINGS_SECTIONS: readonly SettingsSection[] = [
   {
     key: "mcpSettings", group: "workspace", href: paths.mcpSettings, labelKey: "mcpSettings", icon: ConnectorIcon,
     keywords: `mcp servers connectors ${settingsKeywords}`, render: () => <MCPSettingsPage />,
+  },
+  {
+    key: "webhooks", group: "workspace", href: paths.settingsWebhooks, labelKey: "settingsWebhooks", icon: SpeechIcon,
+    keywords: `webhooks bots slack feishu telegram im ${t("settingsWebhooksKeywords")} ${settingsKeywords}`, render: () => <WebhooksPage />,
   },
   {
     key: "usage", group: "workspace", href: paths.settingsUsage, labelKey: "usage", icon: BarChartIcon,

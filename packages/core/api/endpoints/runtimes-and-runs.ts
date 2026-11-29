@@ -7,7 +7,7 @@ import { type RequestContext, withQuery } from "../request";
 import { issuePath, runsPath, runPath, runtimesPath, agentsPath, runtimePath } from "./paths";
 
 /** Runtimes, runs and their events, inputs, and usage, budgets, and agent workload. */
-export function runtimeAndRunEndpoints({ request }: RequestContext) {
+export function runtimeAndRunEndpoints({ request, requestText }: RequestContext) {
   return {
     listRuntimes(scope = {}) {
       return request(runtimesPath, scope, data => RuntimeListSchema.parse(data));
@@ -39,6 +39,9 @@ export function runtimeAndRunEndpoints({ request }: RequestContext) {
     },
     getRunUsage(id, scope = {}) {
       return request(() => `${runPath(id)}/usage`, scope, data => RunUsageListSchema.parse(data));
+    },
+    exportRun(id, format, scope = {}) {
+      return requestText(() => withQuery(`${runPath(id)}/export`, { format }), scope);
     },
     browseRuntimeDirs(runtimeId, path) {
       return request(() => `${runtimePath(runtimeId)}/browse-dirs`, { method: "POST", body: { path } },

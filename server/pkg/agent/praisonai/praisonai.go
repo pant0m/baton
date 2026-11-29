@@ -228,6 +228,7 @@ func (a Adapter) start(ctx context.Context, opts agent.RunOptions, draft bool) (
 		fallbackModel = configuredModel(opts.EnvVars)
 	}
 
+	var extraMounts []agent.MountSpec
 	cleanup := func() {}
 	if len(servers) > 0 {
 		mcpPath, writeErr := writeMCPConfig(servers)
@@ -236,9 +237,11 @@ func (a Adapter) start(ctx context.Context, opts agent.RunOptions, draft bool) (
 		}
 		cleanup = func() { _ = os.Remove(mcpPath) }
 		args = append(args, "--mcp-config", mcpPath)
+		extraMounts = append(extraMounts, agent.MountSpec{HostPath: mcpPath, ContainerPath: mcpPath, ReadOnly: true})
 	}
 	args = append(args, opts.CustomArgs...)
 	args = append(args, "-")
+	container, _ := opts.Container.ForRun(opts.WorkDir, opts.SessionDir, opts.SkillPaths, extraMounts...)
 
 	defaultProvider := inferProvider(fallbackModel, opts.EnvVars)
 	p := &parser{
@@ -248,16 +251,17 @@ func (a Adapter) start(ctx context.Context, opts agent.RunOptions, draft bool) (
 		thinkingStream: redactor.Stream(),
 	}
 	return cliproc.Start(ctx, cliproc.Spec{
-		Name:     engine.DisplayName,
-		Binary:   a.binary(),
-		Args:     args,
-		Env:      env,
-		Dir:      opts.WorkDir,
-		Stdin:    prompt,
-		Timeout:  opts.Timeout,
-		Cleanup:  cleanup,
-		Redactor: redactor,
-		Parser:   p,
+		Name:      engine.DisplayName,
+		Binary:    a.binary(),
+		Args:      args,
+		Env:       env,
+		Dir:       opts.WorkDir,
+		Stdin:     prompt,
+		Timeout:   opts.Timeout,
+		Cleanup:   cleanup,
+		Redactor:  redactor,
+		Parser:    p,
+		Container: container,
 	})
 }
 

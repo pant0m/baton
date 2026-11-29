@@ -5,8 +5,10 @@ const timestamp = z.iso.datetime({ offset: true });
 
 export const RuntimeCapabilitiesSchema = z.object({
   local_worktree: z.boolean().optional().default(false),
+  docker_sandbox: z.boolean().optional().default(false),
 }).transform(row => ({
   localWorktree: row.local_worktree,
+  dockerSandbox: row.docker_sandbox,
 }));
 
 export const RuntimeSchema = z.object({
@@ -18,7 +20,7 @@ export const RuntimeSchema = z.object({
   cli_kind: z.string(),
   cli_version: z.string(),
   max_concurrency: z.number().int(),
-  capabilities: RuntimeCapabilitiesSchema.optional().default({ localWorktree: false }),
+  capabilities: RuntimeCapabilitiesSchema.optional().default({ localWorktree: false, dockerSandbox: false }),
   boot_id: z.string(),
   generation: z.number().int(),
   last_heartbeat_at: timestamp,

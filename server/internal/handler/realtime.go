@@ -112,8 +112,9 @@ func (h *Handler) realtimeOriginAllowed(r *http.Request) bool {
 }
 
 type realtimePublisher struct {
-	hub    *realtime.Hub
-	logger *slog.Logger
+	hub      *realtime.Hub
+	webhooks *service.WebhookService
+	logger   *slog.Logger
 }
 
 func (p realtimePublisher) Publish(event service.Event) {
@@ -139,6 +140,9 @@ func (p realtimePublisher) Publish(event service.Event) {
 		return
 	}
 	p.hub.Publish(wire.WorkspaceID, wire.UserID, frame)
+	if p.webhooks != nil && wire.UserID == nil {
+		p.webhooks.Enqueue(event)
+	}
 }
 
 // realtimePayload builds the wire payload of a service event. It never

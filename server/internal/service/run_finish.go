@@ -19,18 +19,19 @@ import (
 )
 
 const (
-	runHeartbeatExpired        = "run failed (runtime heartbeat expired)"
-	runGenerationReplaced      = "run failed (runtime generation replaced)"
-	runWorktreeUnsupported     = "run failed (runtime does not support local worktree mode)"
-	runWorktreeNotGitRepo      = "run failed (local directory is not a git repository)"
-	runWorktreeNoCommits       = "run failed (git repository has no commits)"
-	runWorktreeUntrackedLimit  = "run failed (untracked files exceed worktree replay limit)"
-	runWorktreeReplayFailed    = "run failed (could not replay uncommitted local changes)"
-	runWorktreeUnresolvedMerge = "run failed (unresolved merge conflicts remain; worktree preserved on disk)"
-	runWorktreeDeliveryRefused = "run failed (worktree could not be finalized; changes preserved on disk)"
-	runBudgetExceeded          = "run failed (single-run budget exceeded)"
-	runDoomLoopDetected        = "run failed (doom-loop detected: repeated tool calls)"
-	runShipSecretDetected      = "run failed (potential secret detected in diff; push blocked)"
+	runHeartbeatExpired         = "run failed (runtime heartbeat expired)"
+	runGenerationReplaced       = "run failed (runtime generation replaced)"
+	runWorktreeUnsupported      = "run failed (runtime does not support local worktree mode)"
+	runDockerSandboxUnsupported = "run failed (runtime does not support docker worktree sandbox)"
+	runWorktreeNotGitRepo       = "run failed (local directory is not a git repository)"
+	runWorktreeNoCommits        = "run failed (git repository has no commits)"
+	runWorktreeUntrackedLimit   = "run failed (untracked files exceed worktree replay limit)"
+	runWorktreeReplayFailed     = "run failed (could not replay uncommitted local changes)"
+	runWorktreeUnresolvedMerge  = "run failed (unresolved merge conflicts remain; worktree preserved on disk)"
+	runWorktreeDeliveryRefused  = "run failed (worktree could not be finalized; changes preserved on disk)"
+	runBudgetExceeded           = "run failed (single-run budget exceeded)"
+	runDoomLoopDetected         = "run failed (doom-loop detected: repeated tool calls)"
+	runShipSecretDetected       = "run failed (potential secret detected in diff; push blocked)"
 )
 
 func failureMessageForCode(code string) string {
@@ -63,7 +64,7 @@ func PublicRunFailureMessage(status, kind, stored string) string {
 		return ""
 	}
 	switch stored {
-	case runHeartbeatExpired, runGenerationReplaced, runWorktreeUnsupported,
+	case runHeartbeatExpired, runGenerationReplaced, runWorktreeUnsupported, runDockerSandboxUnsupported,
 		runWorktreeNotGitRepo, runWorktreeNoCommits, runWorktreeUntrackedLimit,
 		runWorktreeReplayFailed, runWorktreeUnresolvedMerge, runWorktreeDeliveryRefused,
 		runBudgetExceeded, runDoomLoopDetected, runShipSecretDetected:

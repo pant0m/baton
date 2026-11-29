@@ -98,6 +98,7 @@ export function workItemEndpoints({ request }: RequestContext) {
           ref: ref && {
             git_ref: ref.gitRef,
             mode: ref.mode,
+            docker_image: ref.dockerImage,
             auto_pr: ref.autoPr,
             base_branch: ref.baseBranch,
           },

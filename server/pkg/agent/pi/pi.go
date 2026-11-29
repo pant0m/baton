@@ -146,9 +146,12 @@ func (a Adapter) Start(ctx context.Context, opts agent.RunOptions) (agent.Sessio
 		args = append(args, "--skill", path)
 	}
 	args = append(args, opts.CustomArgs...)
+	container, _ := opts.Container.ForRun(opts.WorkDir, opts.SessionDir, opts.SkillPaths, agent.MountSpec{
+		HostPath: dir, ContainerPath: dir, ReadOnly: false,
+	})
 	spec := cliproc.Spec{
 		Name: engine.DisplayName, Binary: a.binary(), Args: args, Env: envList(env), Dir: opts.WorkDir, Stdin: opts.Prompt,
-		Timeout: opts.Timeout, Redactor: redactor, Cleanup: cleanup, Parser: &stream{},
+		Timeout: opts.Timeout, Redactor: redactor, Cleanup: cleanup, Parser: &stream{}, Container: container,
 	}
 	if mode == "rpc" {
 		return startRPC(ctx, spec, opts.Prompt)

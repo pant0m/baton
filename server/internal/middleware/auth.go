@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
+
 	"baton/server/internal/auth"
 	"baton/server/internal/config"
 	"baton/server/internal/httpresponse"
@@ -33,6 +35,7 @@ type authContextKey struct{}
 type UserPrincipal struct {
 	user      db.User
 	method    string
+	sessionID uuid.UUID
 	token     db.AccessToken
 	expiresAt time.Time
 }
@@ -68,6 +71,11 @@ func AccessTokenFrom(ctx context.Context) (db.AccessToken, bool) {
 func AuthExpiryFrom(ctx context.Context) time.Time {
 	authenticated, _ := ctx.Value(authContextKey{}).(UserPrincipal)
 	return authenticated.expiresAt
+}
+
+func SessionIDFrom(ctx context.Context) (uuid.UUID, bool) {
+	authenticated, ok := ctx.Value(authContextKey{}).(UserPrincipal)
+	return authenticated.sessionID, ok && authenticated.method == cookieAuth && authenticated.sessionID != uuid.Nil
 }
 
 type RunPrincipal = service.RunPrincipal
@@ -129,10 +137,24 @@ func (deps Deps) requirePrincipal(allowRun bool) func(http.Handler) http.Handler
 				return
 			}
 			now := deps.Now()
-			id, expiresAt, err := auth.ParseSession(deps.Config.JWTSecret, cookie.Value, now)
+			id, sid, expiresAt, err := auth.ParseSessionWithID(deps.Config.JWTSecret, cookie.Value, now)
 			if err != nil {
 				httpresponse.Error(w, http.StatusUnauthorized, "unauthorized", "unauthorized", "")
 				return
+			}
+			if sid != uuid.Nil {
+				err := deps.Account.ValidateSession(r.Context(), id, sid, now)
+				if errors.Is(err, service.ErrSessionNotFound) {
+					httpresponse.Error(w, http.StatusUnauthorized, "unauthorized", "unauthorized", "")
+					return
+				}
+				if err != nil {
+					if r.Context().Err() == nil {
+						deps.Logger.Error("load session user", "error", err)
+					}
+					httpresponse.Error(w, http.StatusInternalServerError, "internal", "internal error", "")
+					return
+				}
 			}
 			user, err := deps.Account.GetUserByID(r.Context(), id)
 			if errors.Is(err, service.ErrUserNotFound) {
@@ -147,7 +169,16 @@ func (deps Deps) requirePrincipal(allowRun bool) func(http.Handler) http.Handler
 				return
 			}
 			if !deps.SkipSessionRenewal && expiresAt.Sub(now) < deps.Config.AuthTokenTTL/2 {
-				token, err := auth.SignSession(deps.Config.JWTSecret, user.ID, now, deps.Config.AuthTokenTTL)
+				if sid != uuid.Nil {
+					if err := deps.Account.RenewSession(r.Context(), user.ID, sid, now, now.Add(deps.Config.AuthTokenTTL)); err != nil {
+						if r.Context().Err() == nil {
+							deps.Logger.Error("renew session", "error", err)
+						}
+						httpresponse.Error(w, http.StatusInternalServerError, "internal", "internal error", "")
+						return
+					}
+				}
+				token, err := auth.SignSessionWithID(deps.Config.JWTSecret, user.ID, sid, now, deps.Config.AuthTokenTTL)
 				if err != nil {
 					deps.Logger.Error("renew session", "error", err)
 					httpresponse.Error(w, http.StatusInternalServerError, "internal", "internal error", "")
@@ -168,7 +199,7 @@ func (deps Deps) requirePrincipal(allowRun bool) func(http.Handler) http.Handler
 				SetAuthCookie(w, deps.Config, CSRFCookieName, csrfToken, now)
 			}
 
-			ctx := context.WithValue(r.Context(), authContextKey{}, UserPrincipal{user: user, method: cookieAuth, expiresAt: expiresAt})
+			ctx := context.WithValue(r.Context(), authContextKey{}, UserPrincipal{user: user, method: cookieAuth, sessionID: sid, expiresAt: expiresAt})
 			next.ServeHTTP(w, r.WithContext(service.WithMemberActor(ctx, user.ID)))
 		})
 	}

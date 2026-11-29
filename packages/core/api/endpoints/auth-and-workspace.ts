@@ -1,13 +1,27 @@
 import { MemberListSchema } from "../../members/schema";
-import { AccessTokenListSchema, CreatedAccessTokenSchema, MeSchema, SendCodeSchema, VerifyCodeSchema, WorkspaceSchema } from "../schema";
+import {
+  CreatedWebhookSchema, createWebhookBody, updateWebhookBody, WebhookListSchema, WebhookSchema,
+} from "../../webhooks/schema";
+import {
+  AccessTokenListSchema, AuthProvidersSchema, AuthSessionListSchema, CreatedAccessTokenSchema, MeSchema,
+  RevokeOtherSessionsSchema, SendCodeSchema, VerifyCodeSchema, WorkspaceSchema,
+} from "../schema";
 import type { ApiClient } from "../client-contract";
 import { type RequestContext, truncated } from "../request";
+import { webhookPath, webhooksPath } from "./paths";
 
 const updateNameResponseSchema = MeSchema.pick({ user: true });
 
 /** Sign-in, the signed-in account, workspaces, access tokens, and workspace members. */
 export function authAndWorkspaceEndpoints({ request }: RequestContext) {
   return {
+    getAuthProviders(scope = {}) {
+      return request(
+        "/api/auth/providers",
+        { workspaceId: null, ...scope },
+        (data) => AuthProvidersSchema.parse(data),
+      );
+    },
     sendCode(email) {
       return request(
         "/api/auth/send-code",
@@ -33,6 +47,23 @@ export function authAndWorkspaceEndpoints({ request }: RequestContext) {
         "/api/me",
         { method: "PATCH", body: { name } },
         (data) => updateNameResponseSchema.parse(data),
+      );
+    },
+    listSessions(scope = {}) {
+      return request(
+        "/api/sessions",
+        scope,
+        (data) => AuthSessionListSchema.parse(data),
+      );
+    },
+    revokeSession(id) {
+      return request(() => `/api/sessions/${encodeURIComponent(id)}`, { method: "DELETE" });
+    },
+    revokeOtherSessions() {
+      return request(
+        "/api/sessions/revoke-others",
+        { method: "POST" },
+        (data) => RevokeOtherSessionsSchema.parse(data),
       );
     },
     createWorkspace(input) {
@@ -71,6 +102,33 @@ export function authAndWorkspaceEndpoints({ request }: RequestContext) {
     },
     revokeToken(id) {
       return request(() => `/api/tokens/${encodeURIComponent(id)}`, { method: "DELETE" });
+    },
+    listWebhooks(scope = {}) {
+      return request(webhooksPath, scope, (data) => WebhookListSchema.parse(data));
+    },
+    createWebhook(input) {
+      return request(
+        webhooksPath,
+        { method: "POST", body: createWebhookBody(input) },
+        (data) => CreatedWebhookSchema.parse(data),
+      );
+    },
+    updateWebhook(id, input) {
+      return request(
+        () => webhookPath(id),
+        { method: "PATCH", body: updateWebhookBody(input) },
+        (data) => WebhookSchema.parse(data),
+      );
+    },
+    deleteWebhook(id) {
+      return request(() => webhookPath(id), { method: "DELETE" });
+    },
+    testWebhook(id) {
+      return request(
+        () => `${webhookPath(id)}/test`,
+        { method: "POST" },
+        (data) => WebhookSchema.parse(data),
+      );
     },
     listMembers(scope = {}) {
       return request("/api/members", scope, (data, headers) => ({ ...MemberListSchema.parse(data), truncated: truncated(headers) }));

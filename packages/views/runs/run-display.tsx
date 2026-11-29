@@ -87,6 +87,7 @@ export function runFailureMessage(message: string) {
     case "run failed (runtime heartbeat expired)": return t("runFailedHeartbeat");
     case "run failed (runtime generation replaced)": return t("runFailedGenerationReplaced");
     case "run failed (runtime does not support local worktree mode)": return t("runFailedWorktreeUnsupported");
+    case "run failed (runtime does not support docker worktree sandbox)": return t("runFailedDockerWorktreeUnsupported");
     case "run failed (local directory is not a git repository)": return t("runFailedWorktreeNotGitRepo");
     case "run failed (git repository has no commits)": return t("runFailedWorktreeNoCommits");
     case "run failed (untracked files exceed worktree replay limit)": return t("runFailedWorktreeUntrackedLimit");

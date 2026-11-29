@@ -53,6 +53,7 @@ type RunOptions struct {
 	CustomArgs         []string
 	Timeout            time.Duration
 	Mode               string
+	Container          *ContainerSpec
 }
 
 type BatonRunEnv struct {

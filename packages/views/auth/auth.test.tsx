@@ -110,3 +110,41 @@ test("resending reports the retry delay and changing email clears the code step"
   click(t("changeEmail"));
   expect(screen.getByLabelText(t("email"))).toHaveProperty("value", me.user.email);
 });
+
+test("renders GitHub and OIDC SSO action links when auth providers are configured", async () => {
+  setup(<LoginPage />, {
+    navigation: { search: "?next=%2Facme-inc%2Fissues" },
+    api: {
+      getAuthProviders: vi.fn().mockResolvedValue({
+        emailCode: true,
+        providers: [
+          { id: "github", name: "GitHub" },
+          { id: "oidc", name: "Okta SSO" },
+        ],
+      }),
+    },
+  });
+
+  const githubLink = await screen.findByRole("link", { name: t("loginWithGitHub") });
+  const oidcLink = screen.getByRole("link", { name: t("loginWithSso", { name: "Okta SSO" }) });
+  expect(githubLink.getAttribute("href")).toBe("/api/auth/oauth/github/start?next=%2Facme-inc%2Fissues");
+  expect(oidcLink.getAttribute("href")).toBe("/api/auth/oauth/oidc/start?next=%2Facme-inc%2Fissues");
+  expect(screen.getByText(t("loginOrEmail"))).toBeTruthy();
+  expect(screen.getByLabelText(t("email"))).toBeTruthy();
+});
+
+test("hides the email code form when emailCode is disabled and SSO providers are enabled", async () => {
+  setup(<LoginPage />, {
+    api: {
+      getAuthProviders: vi.fn().mockResolvedValue({
+        emailCode: false,
+        providers: [{ id: "github", name: "GitHub" }],
+      }),
+    },
+  });
+
+  const githubLink = await screen.findByRole("link", { name: t("loginWithGitHub") });
+  expect(githubLink.getAttribute("href")).toBe("/api/auth/oauth/github/start");
+  expect(screen.queryByLabelText(t("email"))).toBeNull();
+  expect(screen.getByText(t("loginSsoIntro"))).toBeTruthy();
+});

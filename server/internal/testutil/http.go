@@ -122,6 +122,7 @@ func newServer(t *testing.T, deps handler.Deps, opts ...Option) *Server {
 	deps.Realtime = realtime.NewHub()
 	h := handler.New(deps)
 	server := httptest.NewServer(h.Routes())
+	t.Cleanup(h.CloseWebhooks)
 	t.Cleanup(server.Close)
 	t.Cleanup(deps.Realtime.Close)
 	return &Server{URL: server.URL, Realtime: deps.Realtime, Pool: pool, Clock: clock, Logs: logs, StorageDir: cfg.StorageDir}
