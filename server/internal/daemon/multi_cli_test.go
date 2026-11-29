@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"baton/server/pkg/agent"
 	"baton/server/pkg/agent/claude"
 	"baton/server/pkg/agent/codex"
 	"baton/server/pkg/agent/pi"
@@ -425,7 +426,7 @@ func TestResolveAdapters(t *testing.T) {
 		}
 		return out
 	}
-	if got := kindsOf(Config{}); !slices.Equal(got, []string{"pi", "claude", "codex", "grok"}) {
+	if got := kindsOf(Config{}); !slices.Equal(got, agent.EngineKinds()) {
 		t.Errorf("default = %v", got)
 	}
 	if got := kindsOf(Config{Binaries: map[string]string{"pi": "/x/pi"}}); !slices.Equal(got, []string{"pi"}) {

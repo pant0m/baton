@@ -9,10 +9,11 @@ import (
 // client's CLI kind list (packages/core/runtimes/cli-kinds.ts) derive from
 // these and from engines below; archtest keeps the web list in step.
 const (
-	KindPi     = "pi"
-	KindClaude = "claude"
-	KindCodex  = "codex"
-	KindGrok   = "grok"
+	KindPi        = "pi"
+	KindClaude    = "claude"
+	KindCodex     = "codex"
+	KindGrok      = "grok"
+	KindPraisonAI = "praisonai"
 )
 
 // EngineCapabilities is static metadata about an engine that the daemon needs
@@ -55,6 +56,9 @@ var engines = []EngineSpec{
 	},
 	{
 		Kind: KindGrok, DisplayName: "Grok", DefaultBinary: "grok", BinaryFlag: "grok-binary", BinaryEnv: "BATON_GROK_BINARY",
+	},
+	{
+		Kind: KindPraisonAI, DisplayName: "PraisonAI", DefaultBinary: "praisonai-code", BinaryFlag: "praisonai-binary", BinaryEnv: "BATON_PRAISONAI_BINARY",
 	},
 }
 

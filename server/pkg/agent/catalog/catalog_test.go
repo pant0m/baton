@@ -27,7 +27,7 @@ func TestEveryEngineHasAnAdapter(t *testing.T) {
 			t.Errorf("engine %q is missing descriptor fields: %+v", engine.Kind, engine)
 		}
 	}
-	if !slices.Equal(agent.EngineKinds(), []string{agent.KindPi, agent.KindClaude, agent.KindCodex, agent.KindGrok}) {
+	if !slices.Equal(agent.EngineKinds(), []string{agent.KindPi, agent.KindClaude, agent.KindCodex, agent.KindGrok, agent.KindPraisonAI}) {
 		t.Fatalf("engine order = %v", agent.EngineKinds())
 	}
 }

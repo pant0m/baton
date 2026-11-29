@@ -21,7 +21,7 @@
 | `server/internal/daemonws` | 执行端的 WebSocket |
 | `server/internal/daemon` | 执行端：认领、准备目录、下发技能和配置、启动 CLI、上报 |
 | `server/internal/archtest` | 用 Go 测试检查分层、引擎无关、路径 ID 解析、子进程入口和前后端常量一致 |
-| `server/pkg/agent` | 引擎注册表、安全（密钥解码、输出脱敏）和各 CLI 适配器（`pi`、`claude`、`codex`、`grok`） |
+| `server/pkg/agent` | 引擎注册表、安全（密钥解码、输出脱敏）和各 CLI 适配器（`pi`、`claude`、`codex`、`grok`、`praisonai`） |
 | `server/pkg/agent/catalog` | 构造每个引擎的适配器，唯一同时引用所有适配器的包 |
 | `server/pkg/agent/internal/cliproc` | 启动和管理 CLI 子进程的唯一入口 |
 | `server/pkg/protocol` | 服务端和执行端之间的消息定义，含规范的运行事件和回复重建 |

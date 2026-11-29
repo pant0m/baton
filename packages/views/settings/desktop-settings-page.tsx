@@ -118,6 +118,7 @@ export function DesktopSettingsPage() {
         <p className="text-muted">{t("settingsDesktopIntro")}</p>
       </header>
       <UpdateSettingsCard bridge={bridge} state={state} applyState={applyState} />
+      <NotificationSettingsCard bridge={bridge} state={state} applyState={applyState} />
       <DaemonSettingsCard bridge={bridge} state={state} applyState={applyState} />
       <ServerSettingsCard bridge={bridge} state={state} applyState={applyState} />
     </section>
@@ -261,6 +262,84 @@ function UpdateSettingsCard({ bridge, state, applyState }: {
           onChange={event => { void handleToggleAutoUpdate(event.currentTarget.checked); }}
         />
         <span>{t("desktopAutoUpdateLabel")}</span>
+      </label>
+    </SettingsCard>
+  );
+}
+
+function NotificationSettingsCard({ bridge, state, applyState }: {
+  bridge: DesktopBridge;
+  state: DesktopState;
+  applyState: (run: () => Promise<DesktopState>) => Promise<DesktopState>;
+}) {
+  const [sendingTest, setSendingTest] = useState(false);
+  const [testSent, setTestSent] = useState(false);
+  const [actionError, setActionError] = useState<string>();
+
+  async function handleToggleNotifications(checked: boolean) {
+    setActionError(undefined);
+    setTestSent(false);
+    try {
+      await applyState(() => bridge.updateConfig({ notificationsEnabled: checked }));
+    } catch (cause) {
+      setActionError(errorMessage(cause));
+    }
+  }
+
+  async function handleSendTestNotification() {
+    setSendingTest(true);
+    setActionError(undefined);
+    setTestSent(false);
+    try {
+      const delivered = await bridge.notify({
+        title: t("desktopTestNotificationTitle"),
+        body: t("desktopTestNotificationBody"),
+        force: true,
+      });
+      if (!delivered) {
+        setActionError(t("desktopTestNotificationUnsupported"));
+      } else {
+        setTestSent(true);
+      }
+    } catch (cause) {
+      setActionError(errorMessage(cause));
+    } finally {
+      setSendingTest(false);
+    }
+  }
+
+  return (
+    <SettingsCard
+      title={t("desktopNotificationsTitle")}
+      description={t("desktopNotificationsIntro")}
+      footer={
+        <>
+          <span role="status" className="text-caption text-success-ink">
+            {testSent ? t("desktopTestNotificationSent") : ""}
+          </span>
+          <div className="ml-auto flex flex-wrap items-center gap-2">
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              loading={sendingTest}
+              onClick={() => { void handleSendTestNotification(); }}
+            >
+              {t("desktopTestNotification")}
+            </Button>
+          </div>
+        </>
+      }
+    >
+      {actionError && <Callout tone="warning" role="alert">{actionError}</Callout>}
+      <label className="inline-flex cursor-pointer items-center gap-2 text-control text-ink">
+        <Checkbox
+          role="switch"
+          aria-checked={state.notificationsEnabled}
+          checked={state.notificationsEnabled}
+          onChange={event => { void handleToggleNotifications(event.currentTarget.checked); }}
+        />
+        <span>{t("desktopNotificationsEnable")}</span>
       </label>
     </SettingsCard>
   );

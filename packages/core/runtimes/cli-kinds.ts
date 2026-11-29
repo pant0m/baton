@@ -1,9 +1,9 @@
 /** Every agent CLI Baton has an adapter for. A runtime may still report a kind newer than this list. */
-export const KNOWN_CLI_KINDS = ["pi", "claude", "codex", "grok"] as const;
+export const KNOWN_CLI_KINDS = ["pi", "claude", "codex", "grok", "praisonai"] as const;
 export type KnownCliKind = (typeof KNOWN_CLI_KINDS)[number];
 
 /** Semantic badge tint. Each known engine has its own so mixed teams read at a glance. */
-export type CliKindTone = "info" | "warning" | "success" | "accent";
+export type CliKindTone = "info" | "warning" | "success" | "accent" | "danger";
 /** Tint for a kind Baton does not know. */
 export const UNKNOWN_CLI_KIND_TONE = "neutral";
 
@@ -19,6 +19,7 @@ export const CLI_KINDS = {
   claude: { kind: "claude", label: "Claude Code", tone: "warning" },
   codex: { kind: "codex", label: "Codex", tone: "success" },
   grok: { kind: "grok", label: "Grok", tone: "accent" },
+  praisonai: { kind: "praisonai", label: "PraisonAI", tone: "danger" },
 } as const satisfies { readonly [K in KnownCliKind]: CliKindDescriptor<K> };
 
 const known: ReadonlySet<string> = new Set(KNOWN_CLI_KINDS);

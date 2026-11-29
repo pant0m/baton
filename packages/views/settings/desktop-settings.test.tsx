@@ -25,6 +25,7 @@ function initialDesktopState(overrides?: Partial<DesktopState>): DesktopState {
     serverUrl: "http://127.0.0.1:8080",
     autoUpdateApp: true,
     launchAtLogin: false,
+    notificationsEnabled: true,
     update: {
       status: "idle",
       currentVersion: "0.4.0",
@@ -72,6 +73,7 @@ function createMockDesktopBridge(initial: DesktopState = initialDesktopState()) 
       serverUrl: patch.serverUrl ?? current.serverUrl,
       autoUpdateApp: patch.autoUpdateApp ?? current.autoUpdateApp,
       launchAtLogin: patch.launchAtLogin ?? current.launchAtLogin,
+      notificationsEnabled: patch.notificationsEnabled ?? current.notificationsEnabled,
       daemon: {
         ...current.daemon,
         enabled: patch.daemonEnabled ?? current.daemon.enabled,
@@ -105,6 +107,8 @@ function createMockDesktopBridge(initial: DesktopState = initialDesktopState()) 
       },
     })),
     quitAndInstallUpdate: vi.fn<DesktopBridge["quitAndInstallUpdate"]>(async () => undefined),
+    notify: vi.fn<DesktopBridge["notify"]>(async () => true),
+    onNavigate: vi.fn<NonNullable<DesktopBridge["onNavigate"]>>(() => () => undefined),
   } satisfies DesktopBridge;
 
   return { bridge, emit, getCurrent: () => current };
@@ -229,6 +233,44 @@ describe("DesktopSettingsPage", () => {
 
     click(t("desktopInstallUpdate"));
     await waitFor(() => expect(bridge.quitAndInstallUpdate).toHaveBeenCalledOnce());
+  });
+
+  test("toggles native OS notifications switch and sends forced test notification", async () => {
+    const { bridge } = createMockDesktopBridge();
+
+    setup(
+      <DesktopBridgeProvider bridge={bridge}>
+        <DesktopSettingsPage />
+      </DesktopBridgeProvider>,
+    );
+
+    const notificationSwitch = await screen.findByRole<HTMLInputElement>("switch", {
+      name: t("desktopNotificationsEnable"),
+    });
+    expect(notificationSwitch.checked).toBe(true);
+    expect(notificationSwitch.getAttribute("aria-checked")).toBe("true");
+
+    fireEvent.click(notificationSwitch);
+    await waitFor(() => expect(bridge.updateConfig).toHaveBeenCalledWith({ notificationsEnabled: false }));
+    expect(notificationSwitch.checked).toBe(false);
+    expect(notificationSwitch.getAttribute("aria-checked")).toBe("false");
+
+    click(t("desktopTestNotification"));
+    await waitFor(() => {
+      expect(bridge.notify).toHaveBeenCalledWith({
+        title: t("desktopTestNotificationTitle"),
+        body: t("desktopTestNotificationBody"),
+        force: true,
+      });
+    });
+    expect(await screen.findByText(t("desktopTestNotificationSent"))).toBeTruthy();
+
+    bridge.notify.mockResolvedValueOnce(false);
+    click(t("desktopTestNotification"));
+    expect(await screen.findByRole("alert")).toHaveProperty(
+      "textContent",
+      t("desktopTestNotificationUnsupported"),
+    );
   });
 
   test("picks directory, updates daemon settings, restarts daemon, displays logs, and updates serverUrl", async () => {

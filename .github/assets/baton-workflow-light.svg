@@ -1,0 +1,89 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 364" width="1120" height="364" role="img" aria-labelledby="wf-light-title wf-light-desc">
+  <title id="wf-light-title">Baton Human and Agent Handoff Pipeline</title>
+  <desc id="wf-light-desc">Workflow pipeline from Backlog / Todo to In Progress (Agent / Squad + Mid-Run @Steering + Isolated Branch), then Human Review Gate (Frozen Snapshot: Approve or Return), and finally Done.</desc>
+  <defs>
+    <linearGradient id="wf-bg-light" x1="0" y1="0" x2="1120" y2="364" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#f8fafc"/>
+      <stop offset="100%" stop-color="#f1f5f9"/>
+    </linearGradient>
+    <marker id="wf-arrow-light" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#2563eb"/>
+    </marker>
+    <marker id="wf-arrow-green-light" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#059669"/>
+    </marker>
+    <marker id="wf-arrow-amber-light" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#d97706"/>
+    </marker>
+  </defs>
+
+  <!-- Outer Canvas -->
+  <rect x="1" y="1" width="1118" height="362" rx="16" fill="url(#wf-bg-light)" stroke="#cbd5e1" stroke-width="1.5"/>
+
+  <!-- Header -->
+  <text x="32" y="38" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="17.5" font-weight="700" fill="#0f172a">Human ↔ Agent Handoff Pipeline</text>
+  <text x="32" y="59" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="12.5" fill="#475569">Blocker-aware scheduling, live mid-run steering, isolated Git worktree branches, and frozen human review gates</text>
+
+  <!-- ==================== STAGE 1: BACKLOG / TODO ==================== -->
+  <rect x="32" y="84" width="214" height="196" rx="12" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.25"/>
+  <rect x="46" y="98" width="118" height="22" rx="11" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="1"/>
+  <text x="105" y="113" text-anchor="middle" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10" font-weight="700" letter-spacing="0.05em" fill="#475569">01 · INTAKE &amp; DAG</text>
+  <text x="46" y="144" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="15.5" font-weight="700" fill="#0f172a">Backlog / Todo</text>
+  <line x1="46" y1="156" x2="232" y2="156" stroke="#e2e8f0" stroke-width="1"/>
+  <text x="46" y="178" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#334155">• Kanban, CLI, MCP, or Chat intake</text>
+  <text x="46" y="199" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#334155">• DAG blockers (Waiting on N)</text>
+  <text x="46" y="220" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#334155">• Auto-wakes on blocker release</text>
+  <text x="46" y="241" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#334155">• Member, Agent, or Squad target</text>
+
+  <!-- Arrow 1 -> 2 -->
+  <line x1="250" y1="182" x2="292" y2="182" stroke="#2563eb" stroke-width="2" marker-end="url(#wf-arrow-light)"/>
+  <text x="272" y="170" text-anchor="middle" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10" font-weight="600" fill="#1d4ed8">Handoff</text>
+
+  <!-- ==================== STAGE 2: IN PROGRESS ==================== -->
+  <rect x="298" y="84" width="256" height="196" rx="12" fill="#ffffff" stroke="#3b82f6" stroke-width="1.5"/>
+  <rect x="312" y="98" width="164" height="22" rx="11" fill="#eff6ff" stroke="#bfdbfe" stroke-width="1"/>
+  <text x="394" y="113" text-anchor="middle" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10" font-weight="700" letter-spacing="0.05em" fill="#1d4ed8">02 · AGENT / SQUAD RUN</text>
+  <text x="312" y="144" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="15.5" font-weight="700" fill="#0f172a">In Progress</text>
+  <line x1="312" y1="156" x2="540" y2="156" stroke="#dbeafe" stroke-width="1"/>
+  <text x="312" y="178" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#334155">• Agent / Squad + loop-safe handoffs</text>
+  <text x="312" y="199" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#334155">• Mid-Run @Steering via comment</text>
+  <text x="312" y="220" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" fill="#1d4ed8">• Branch: baton/&lt;agent&gt;/&lt;issue&gt;</text>
+  <text x="312" y="241" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#334155">• Signed delivery comment &amp; receipt</text>
+  <text x="312" y="262" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11" fill="#64748b">• Auto-retry once on transient fault</text>
+
+  <!-- Arrow 2 -> 3 -->
+  <line x1="558" y1="182" x2="600" y2="182" stroke="#2563eb" stroke-width="2" marker-end="url(#wf-arrow-light)"/>
+  <text x="580" y="170" text-anchor="middle" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10" font-weight="600" fill="#1d4ed8">Deliver</text>
+
+  <!-- ==================== STAGE 3: HUMAN REVIEW GATE ==================== -->
+  <rect x="606" y="84" width="256" height="196" rx="12" fill="#ffffff" stroke="#f59e0b" stroke-width="1.5"/>
+  <rect x="620" y="98" width="154" height="22" rx="11" fill="#fffbeb" stroke="#fde68a" stroke-width="1"/>
+  <text x="697" y="113" text-anchor="middle" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10" font-weight="700" letter-spacing="0.05em" fill="#b45309">03 · FROZEN SNAPSHOT</text>
+  <text x="620" y="144" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="15.5" font-weight="700" fill="#0f172a">Human Review Gate</text>
+  <line x1="620" y1="156" x2="848" y2="156" stroke="#fef3c7" stroke-width="1"/>
+  <text x="620" y="178" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#334155">• Locks criteria &amp; comment revision</text>
+  <text x="620" y="199" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#334155">• Awaiting My Review + OS notify</text>
+  <text x="620" y="220" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" font-weight="600" fill="#047857">• Approve → advances to Done</text>
+  <text x="620" y="241" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" font-weight="600" fill="#b45309">• Return → sends back with reason</text>
+  <text x="620" y="262" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11" fill="#64748b">• Blocks unapproved jumps to Done</text>
+
+  <!-- Arrow 3 -> 4 -->
+  <line x1="866" y1="182" x2="908" y2="182" stroke="#059669" stroke-width="2" marker-end="url(#wf-arrow-green-light)"/>
+  <text x="888" y="170" text-anchor="middle" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10" font-weight="600" fill="#047857">Approve</text>
+
+  <!-- ==================== STAGE 4: DONE ==================== -->
+  <rect x="914" y="84" width="174" height="196" rx="12" fill="#ffffff" stroke="#10b981" stroke-width="1.5"/>
+  <rect x="928" y="98" width="106" height="22" rx="11" fill="#ecfdf5" stroke="#a7f3d0" stroke-width="1"/>
+  <text x="981" y="113" text-anchor="middle" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10" font-weight="700" letter-spacing="0.05em" fill="#047857">04 · VERIFIED</text>
+  <text x="928" y="144" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="15.5" font-weight="700" fill="#0f172a">Done</text>
+  <line x1="928" y1="156" x2="1074" y2="156" stroke="#d1fae5" stroke-width="1"/>
+  <text x="928" y="178" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#334155">• Signed review trail</text>
+  <text x="928" y="199" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#334155">• Token &amp; cost rollup</text>
+  <text x="928" y="220" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#334155">• Releases downstream</text>
+  <text x="938" y="238" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#334155">blocked issues</text>
+
+  <!-- ==================== RETURN LOOP: STAGE 3 -> STAGE 2 ==================== -->
+  <path d="M 734 280 L 734 324 L 426 324 L 426 286" fill="none" stroke="#d97706" stroke-width="1.75" stroke-dasharray="5 3" marker-end="url(#wf-arrow-amber-light)"/>
+  <rect x="454" y="310" width="252" height="26" rx="13" fill="#fffbeb" stroke="#fcd34d" stroke-width="1"/>
+  <text x="580" y="327" text-anchor="middle" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11" font-weight="600" fill="#b45309">Return Feedback → Re-runs on Same Branch</text>
+</svg>

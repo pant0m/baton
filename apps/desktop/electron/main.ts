@@ -9,6 +9,7 @@ import {
   ipcMain,
   Menu,
   nativeImage,
+  Notification,
   safeStorage,
   shell,
   Tray,
@@ -23,8 +24,20 @@ import type {
 } from "./types.ts";
 import { DesktopUpdater } from "./updater.ts";
 
-interface PersistedDesktopConfig extends DesktopConfig {
+interface DesktopPreferences extends DesktopConfig {
+  notificationsEnabled: boolean;
+}
+
+interface PersistedDesktopConfig extends DesktopPreferences {
   workspaceIdsByServer?: Record<string, string>;
+}
+
+interface DesktopPreferencesPatch extends DesktopConfigPatch {
+  notificationsEnabled?: boolean;
+}
+
+interface DesktopPreferencesState extends DesktopState {
+  notificationsEnabled: boolean;
 }
 
 interface StoredSecretEntry {
@@ -35,6 +48,7 @@ interface StoredSecretEntry {
 const DEFAULT_SERVER_URL = "http://127.0.0.1:8080";
 const STATE_CHANNEL = "baton-desktop:state";
 const NAVIGATE_CHANNEL = "baton:navigate";
+const DESKTOP_NAVIGATE_CHANNEL = "desktop:navigate";
 
 function desktopPlatform(): "darwin" | "win32" | "linux" {
   if (process.platform === "darwin" || process.platform === "win32") {
@@ -60,6 +74,7 @@ function defaultDesktopConfig(): PersistedDesktopConfig {
     maxConcurrency: 2,
     autoUpdateApp: true,
     launchAtLogin: false,
+    notificationsEnabled: true,
     workspaceIdsByServer: {},
   };
 }
@@ -79,6 +94,7 @@ function loadPersistedConfig(configFile: string): PersistedDesktopConfig {
     const rawMaxConcurrency = Reflect.get(parsed, "maxConcurrency");
     const rawAutoUpdateApp = Reflect.get(parsed, "autoUpdateApp");
     const rawLaunchAtLogin = Reflect.get(parsed, "launchAtLogin");
+    const rawNotificationsEnabled = Reflect.get(parsed, "notificationsEnabled");
     const rawWorkspaces = Reflect.get(parsed, "workspaceIdsByServer");
 
     let serverUrl = defaults.serverUrl;
@@ -116,6 +132,10 @@ function loadPersistedConfig(configFile: string): PersistedDesktopConfig {
           : defaults.maxConcurrency,
       autoUpdateApp: typeof rawAutoUpdateApp === "boolean" ? rawAutoUpdateApp : defaults.autoUpdateApp,
       launchAtLogin: typeof rawLaunchAtLogin === "boolean" ? rawLaunchAtLogin : defaults.launchAtLogin,
+      notificationsEnabled:
+        typeof rawNotificationsEnabled === "boolean"
+          ? rawNotificationsEnabled
+          : defaults.notificationsEnabled,
       workspaceIdsByServer,
     };
   } catch {
@@ -223,13 +243,15 @@ if (!singleInstance) {
   let cleanupStarted = false;
   let config: PersistedDesktopConfig = defaultDesktopConfig();
   let configFilePath = "";
+  const activeNotifications = new Set<Notification>();
 
-  const buildDesktopState = (): DesktopState => ({
+  const buildDesktopState = (): DesktopPreferencesState => ({
     platform: desktopPlatform(),
     arch: process.arch,
     serverUrl: config.serverUrl,
     autoUpdateApp: config.autoUpdateApp,
     launchAtLogin: config.launchAtLogin,
+    notificationsEnabled: config.notificationsEnabled,
     update: updater
       ? updater.getState()
       : {
@@ -388,6 +410,21 @@ if (!singleInstance) {
     mainWindow.focus();
   };
 
+  const showMainWindow = showAndFocusMainWindow;
+
+  const navigateMainWindow = (route: string): void => {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    if (mainWindow.webContents.isLoadingMainFrame()) {
+      mainWindow.webContents.once("did-finish-load", () => {
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.webContents.send(DESKTOP_NAVIGATE_CHANNEL, route);
+        }
+      });
+      return;
+    }
+    mainWindow.webContents.send(DESKTOP_NAVIGATE_CHANNEL, route);
+  };
+
   const setupSystemTray = (): void => {
     const resourcesDir = join(import.meta.dirname, "..", "resources");
     const iconCandidate =
@@ -418,7 +455,7 @@ if (!singleInstance) {
   const registerIpcHandlers = (): void => {
     ipcMain.handle("baton-desktop:get-state", () => buildDesktopState());
 
-    ipcMain.handle("baton-desktop:update-config", async (_event, patch: DesktopConfigPatch) => {
+    ipcMain.handle("baton-desktop:update-config", async (_event, patch: DesktopPreferencesPatch) => {
       const nextServerUrl =
         patch.serverUrl !== undefined ? normalizeServerUrl(patch.serverUrl) : config.serverUrl;
       const serverChanged = nextServerUrl !== config.serverUrl;
@@ -441,6 +478,7 @@ if (!singleInstance) {
             : config.maxConcurrency,
         autoUpdateApp: patch.autoUpdateApp ?? config.autoUpdateApp,
         launchAtLogin: patch.launchAtLogin ?? config.launchAtLogin,
+        notificationsEnabled: patch.notificationsEnabled ?? config.notificationsEnabled,
       };
 
       savePrivateJsonFile(configFilePath, config);
@@ -521,6 +559,51 @@ if (!singleInstance) {
 
     ipcMain.handle("baton-desktop:quit-and-install-update", async () => {
       await updater?.quitAndInstall();
+    });
+
+    ipcMain.handle("desktop:notify", (_event, rawPayload: unknown) => {
+      if (typeof rawPayload !== "object" || rawPayload === null) {
+        return false;
+      }
+      const rawTitle = Reflect.get(rawPayload, "title");
+      const rawBody = Reflect.get(rawPayload, "body");
+      const rawRoute = Reflect.get(rawPayload, "route");
+      const force = Reflect.get(rawPayload, "force") === true;
+
+      if (typeof rawTitle !== "string" || !rawTitle.trim() || typeof rawBody !== "string") {
+        return false;
+      }
+      if (!Notification.isSupported()) {
+        return false;
+      }
+      if (!force && !config.notificationsEnabled) {
+        return false;
+      }
+
+      const route = typeof rawRoute === "string" && rawRoute.trim() ? rawRoute.trim() : undefined;
+      const notification = new Notification({
+        title: rawTitle.trim(),
+        body: rawBody.trim(),
+      });
+
+      if (activeNotifications.size >= 32) {
+        const oldest = activeNotifications.values().next().value;
+        if (oldest) activeNotifications.delete(oldest);
+      }
+      activeNotifications.add(notification);
+
+      notification.on("click", () => {
+        activeNotifications.delete(notification);
+        showMainWindow();
+        if (route) {
+          navigateMainWindow(route);
+        }
+      });
+      notification.once("close", () => {
+        activeNotifications.delete(notification);
+      });
+      notification.show();
+      return true;
     });
   };
 

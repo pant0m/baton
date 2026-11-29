@@ -41,6 +41,12 @@ export interface DesktopDaemonState {
   logs: readonly string[];
 }
 
+export interface DesktopPreferences {
+  autoUpdateApp: boolean;
+  launchAtLogin: boolean;
+  notificationsEnabled: boolean;
+}
+
 export interface DesktopConfigPatch {
   serverUrl?: string;
   daemonEnabled?: boolean;
@@ -49,16 +55,22 @@ export interface DesktopConfigPatch {
   maxConcurrency?: number;
   autoUpdateApp?: boolean;
   launchAtLogin?: boolean;
+  notificationsEnabled?: boolean;
 }
 
-export interface DesktopState {
+export interface DesktopState extends DesktopPreferences {
   platform: "darwin" | "win32" | "linux";
   arch: string;
   serverUrl: string;
-  autoUpdateApp: boolean;
-  launchAtLogin: boolean;
   update: DesktopUpdateState;
   daemon: DesktopDaemonState;
+}
+
+export interface DesktopNotifyInput {
+  title: string;
+  body: string;
+  route?: string;
+  force?: boolean;
 }
 
 export interface DesktopBridge {
@@ -71,7 +83,11 @@ export interface DesktopBridge {
   checkForUpdates(): Promise<DesktopState>;
   downloadUpdate(): Promise<DesktopState>;
   quitAndInstallUpdate(): Promise<void>;
+  notify(input: DesktopNotifyInput): Promise<boolean>;
+  onNavigate?(listener: (route: string) => void): () => void;
 }
+
+export type DesktopBridgeAPI = DesktopBridge;
 
 declare global {
   interface Window {

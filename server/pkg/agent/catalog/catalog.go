@@ -11,6 +11,7 @@ import (
 	"baton/server/pkg/agent/codex"
 	"baton/server/pkg/agent/grok"
 	"baton/server/pkg/agent/pi"
+	"baton/server/pkg/agent/praisonai"
 )
 
 // Options configures a constructed adapter.
@@ -25,9 +26,10 @@ var constructors = map[string]func(Options) agent.Adapter{
 	agent.KindPi: func(o Options) agent.Adapter {
 		return pi.Adapter{BinaryPath: o.Binary, LocalUserConfigDir: o.LocalUserConfigDir}
 	},
-	agent.KindClaude: func(o Options) agent.Adapter { return claude.Adapter{BinaryPath: o.Binary} },
-	agent.KindCodex:  func(o Options) agent.Adapter { return codex.Adapter{BinaryPath: o.Binary} },
-	agent.KindGrok:   func(o Options) agent.Adapter { return grok.Adapter{BinaryPath: o.Binary} },
+	agent.KindClaude:    func(o Options) agent.Adapter { return claude.Adapter{BinaryPath: o.Binary} },
+	agent.KindCodex:     func(o Options) agent.Adapter { return codex.Adapter{BinaryPath: o.Binary} },
+	agent.KindGrok:      func(o Options) agent.Adapter { return grok.Adapter{BinaryPath: o.Binary} },
+	agent.KindPraisonAI: func(o Options) agent.Adapter { return praisonai.Adapter{BinaryPath: o.Binary} },
 }
 
 // New returns the adapter of an engine kind. An unknown kind is an error;

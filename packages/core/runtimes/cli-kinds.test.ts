@@ -7,13 +7,13 @@ test("the registry describes every known CLI kind under its own key", () => {
 });
 
 test("known kinds map to product names; unknown kinds pass through unchanged", () => {
-  expect(["pi", "claude", "codex", "grok", "another-adapter", ""].map(cliKindLabel))
-    .toEqual(["Pi", "Claude Code", "Codex", "Grok", "another-adapter", ""]);
+  expect(["pi", "claude", "codex", "grok", "praisonai", "another-adapter", ""].map(cliKindLabel))
+    .toEqual(["Pi", "Claude Code", "Codex", "Grok", "PraisonAI", "another-adapter", ""]);
 });
 
 test("each known kind has a distinct non-neutral tone and unknown kinds stay neutral", () => {
   const tones = KNOWN_CLI_KINDS.map(cliKindTone);
-  expect(tones).toEqual(["info", "warning", "success", "accent"]);
+  expect(tones).toEqual(["info", "warning", "success", "accent", "danger"]);
   expect(new Set(tones).size).toBe(KNOWN_CLI_KINDS.length);
   expect(cliKindTone("another-adapter")).toBe("neutral");
 });

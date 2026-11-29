@@ -44,6 +44,7 @@ test("every fake CLI answers --version", () => {
   assert.equal(runText("claude", ["--version"]), "2.1.332 (Claude Code)\n");
   assert.equal(runText("codex", ["--version"]), "codex-cli 0.171.0\n");
   assert.equal(runText("grok", ["--version"]), "grok 1.0.92\n");
+  assert.equal(runText("praisonai", ["--version"]), "praisonai-code 0.4.12\n");
 });
 
 test("probe commands keep their engine formats", () => {
@@ -75,6 +76,10 @@ test("draft modes return the draft object", () => {
     "--prompt-file", promptFile, "--permission-mode", "dontAsk"]);
   assert.equal(grok.status, 0, grok.stderr);
   assert.equal(JSON.parse(grok.records[0].data).description, "Reviews releases");
+
+  const praisonai = run("praisonai", ["run", "--output", "stream-json", "--no-tools", "-"], { input: draftPrompt });
+  assert.equal(praisonai.status, 0, praisonai.stderr);
+  assert.equal(JSON.parse(praisonai.records.find(record => record.type === "assistant").text).description, "Reviews releases");
 });
 
 const codexRun = ["exec", "--json", "--skip-git-repo-check", "--dangerously-bypass-approvals-and-sandbox", "-m", "gpt-test",
@@ -99,6 +104,12 @@ test("agent runs stream their engine records", () => {
     type: "end", stopReason: "end_turn", sessionId: "grok-session-run-1",
     modelUsage: { "grok-4.7-build-fast": { inputTokens: 10, outputTokens: 6, cacheReadInputTokens: 4 } },
   });
+
+  const praisonai = run("praisonai", ["run", "--output", "stream-json", "--model", "ollama/llama3.2", "-"], {
+    input: "Baton issue BAT-5: deliver", env: runEnv,
+  });
+  assert.equal(praisonai.status, 0, praisonai.stderr);
+  assert.deepEqual(praisonai.records.at(-1), { type: "end", session_id: "praisonai-session-run-1" });
 });
 
 test("fakes reject a leaked run token and leaked daemon credentials", () => {
@@ -117,6 +128,12 @@ test("fakes reject a leaked run token and leaked daemon credentials", () => {
     "--permission-mode", "bypassPermissions", "--model", token], { env: runEnv });
   assert.equal(grok.status, 2);
   assert.equal(grok.stderr, "Run token exposed\n");
+
+  const praisonai = run("praisonai", ["run", "--output", "stream-json", "--model", token, "-"], {
+    input: "Baton issue BAT-5: deliver", env: runEnv,
+  });
+  assert.equal(praisonai.status, 2);
+  assert.equal(praisonai.stderr, "Run token exposed\n");
 });
 
 test("a held Grok run reports ready and cancelled markers around SIGTERM", async () => {
@@ -134,6 +151,20 @@ test("a held Grok run reports ready and cancelled markers around SIGTERM", async
   assert.equal(await exited, 0);
   assert.ok(existsSync(join(scratch, "grok-held-cancelled")));
   assert.ok(!readdirSync(scratch).includes(`grok-${child.pid}.pid`));
+
+  const praisonChild = spawn(process.execPath, [fake("praisonai"), "run", "--output", "stream-json", "-"], {
+    cwd: scratch, env: { PATH: process.env.PATH, HOME: scratch, ...runEnv, BATON_RUN_ID: "pheld" },
+    stdio: ["pipe", "ignore", "ignore"],
+  });
+  praisonChild.stdin.end("Baton issue BAT-6: Hold this PraisonAI run");
+  const praisonExited = new Promise(resolve => praisonChild.once("exit", resolve));
+  for (let i = 0; i < 200 && !existsSync(join(scratch, "praisonai-pheld-ready")); i++) await delay(25);
+  assert.ok(existsSync(join(scratch, "praisonai-pheld-ready")));
+  assert.ok(existsSync(join(scratch, `praisonai-${praisonChild.pid}.pid`)));
+  praisonChild.kill("SIGTERM");
+  assert.equal(await praisonExited, 0);
+  assert.ok(existsSync(join(scratch, "praisonai-pheld-cancelled")));
+  assert.ok(!readdirSync(scratch).includes(`praisonai-${praisonChild.pid}.pid`));
 });
 
 test("kit helpers parse flags and guard the run environment", () => {

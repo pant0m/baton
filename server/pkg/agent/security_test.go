@@ -116,7 +116,7 @@ func TestEngineRegistry(t *testing.T) {
 	if !ok || !pi.Capabilities.PrivateSessionStore || pi.BinaryEnv != "BATON_PI_BINARY" || pi.BinaryFlag != "pi-binary" {
 		t.Fatalf("pi = %+v, %t", pi, ok)
 	}
-	for _, kind := range []string{"claude", "codex", "grok"} {
+	for _, kind := range []string{"claude", "codex", "grok", "praisonai"} {
 		if engine, ok := LookupEngine(kind); !ok || engine.Capabilities.PrivateSessionStore {
 			t.Errorf("%s = %+v, %t", kind, engine, ok)
 		}

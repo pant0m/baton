@@ -6,9 +6,23 @@ const { contextBridge, ipcRenderer } = require("electron");
 
 const STATE_CHANNEL = "baton-desktop:state";
 const NAVIGATE_CHANNEL = "baton:navigate";
+const DESKTOP_NAVIGATE_CHANNEL = "desktop:navigate";
+
+const navigateListeners = new Set();
 
 ipcRenderer.on(NAVIGATE_CHANNEL, (_event, target) => {
   window.dispatchEvent(new CustomEvent("baton:navigate", { detail: target }));
+});
+
+ipcRenderer.on(DESKTOP_NAVIGATE_CHANNEL, (_event, route) => {
+  if (typeof route !== "string" || route.length === 0) return;
+  if (navigateListeners.size > 0) {
+    for (const listener of navigateListeners) {
+      listener(route);
+    }
+    return;
+  }
+  window.dispatchEvent(new CustomEvent("baton:navigate", { detail: route }));
 });
 
 const bridge = {
@@ -44,6 +58,18 @@ const bridge = {
   },
   quitAndInstallUpdate() {
     return ipcRenderer.invoke("baton-desktop:quit-and-install-update");
+  },
+  notify(payload) {
+    return ipcRenderer.invoke("desktop:notify", payload);
+  },
+  onNavigate(listener) {
+    if (typeof listener !== "function") {
+      return () => {};
+    }
+    navigateListeners.add(listener);
+    return () => {
+      navigateListeners.delete(listener);
+    };
   },
 };
 

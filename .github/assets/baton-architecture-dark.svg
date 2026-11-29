@@ -1,0 +1,147 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 500" width="1120" height="500" role="img" aria-labelledby="arch-dark-title arch-dark-desc">
+  <title id="arch-dark-title">Baton System Architecture</title>
+  <desc id="arch-dark-desc">Clients (Web App, Electron Desktop, IDE via baton mcp serve) connect to the Baton Control Plane (Go Chi + PostgreSQL 17, 14-Rank Lock Guard, Workflow and Review Gates, Squads), which coordinates the Execution Plane (baton daemon, Git Worktree Isolation, Pi / Claude Code / Codex / Grok / PraisonAI + Ollama).</desc>
+  <defs>
+    <linearGradient id="bg-dark" x1="0" y1="0" x2="1120" y2="500" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0b1120"/>
+      <stop offset="100%" stop-color="#0f172a"/>
+    </linearGradient>
+    <marker id="arrow-blue-r-dark" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#60a5fa"/>
+    </marker>
+    <marker id="arrow-blue-l-dark" viewBox="0 0 10 10" refX="2" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 9 1.5 L 1.5 5 L 9 8.5 z" fill="#60a5fa"/>
+    </marker>
+    <marker id="arrow-teal-r-dark" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#2dd4bf"/>
+    </marker>
+    <marker id="arrow-teal-l-dark" viewBox="0 0 10 10" refX="2" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 9 1.5 L 1.5 5 L 9 8.5 z" fill="#2dd4bf"/>
+    </marker>
+  </defs>
+
+  <!-- Outer Canvas -->
+  <rect x="1" y="1" width="1118" height="498" rx="16" fill="url(#bg-dark)" stroke="#1e293b" stroke-width="1.5"/>
+
+  <!-- Header -->
+  <text x="32" y="40" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="18" font-weight="700" fill="#f8fafc">Baton System Architecture</text>
+  <text x="32" y="61" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="12.5" fill="#94a3b8">Zero server-side LLM API keys · Outbound-only execution workers · Deterministic PostgreSQL state</text>
+
+  <rect x="826" y="24" width="262" height="30" rx="15" fill="#172554" stroke="#1d4ed8" stroke-width="1"/>
+  <circle cx="844" cy="39" r="4" fill="#60a5fa"/>
+  <text x="856" y="43" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" font-weight="600" fill="#93c5fd">Local Credential Boundary Preserved</text>
+
+  <!-- ==================== COLUMN 1: CLIENTS ==================== -->
+  <rect x="32" y="82" width="280" height="388" rx="12" fill="#111827" stroke="#334155" stroke-width="1.25"/>
+  <rect x="32" y="82" width="280" height="48" rx="12" fill="#172554"/>
+  <rect x="32" y="118" width="280" height="12" fill="#172554"/>
+  <line x1="32" y1="130" x2="312" y2="130" stroke="#1e3a8a" stroke-width="1"/>
+  <text x="48" y="103" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11" font-weight="700" letter-spacing="0.06em" fill="#93c5fd">CLIENTS &amp; IDEs</text>
+  <text x="48" y="120" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#cbd5e1">Interactive Apps, CLI &amp; MCP Bridge</text>
+
+  <!-- Client Card 1: Web App -->
+  <rect x="48" y="144" width="248" height="86" rx="10" fill="#1e293b" stroke="#334155" stroke-width="1"/>
+  <text x="62" y="166" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13.5" font-weight="700" fill="#f8fafc">Web App</text>
+  <text x="62" y="185" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" fill="#60a5fa">Next.js 16 · @baton/views</text>
+  <text x="62" y="204" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#cbd5e1">Kanban, Saved Views, Private Chats,</text>
+  <text x="62" y="220" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#cbd5e1">Quick-Chat Drawer &amp; Cost Analytics</text>
+
+  <!-- Client Card 2: Electron Desktop -->
+  <rect x="48" y="244" width="248" height="98" rx="10" fill="#1e293b" stroke="#334155" stroke-width="1"/>
+  <text x="62" y="266" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13.5" font-weight="700" fill="#f8fafc">Electron Desktop</text>
+  <text x="62" y="285" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" fill="#60a5fa">macOS · Windows · Linux</text>
+  <text x="62" y="304" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#cbd5e1">Loopback Proxy · Zero-CLI Daemon</text>
+  <text x="62" y="320" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#cbd5e1">System Tray · Native OS Notifications</text>
+  <text x="62" y="335" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11" fill="#94a3b8">In-App Auto-Update (electron-updater)</text>
+
+  <!-- Client Card 3: IDE via baton mcp serve -->
+  <rect x="48" y="356" width="248" height="98" rx="10" fill="#1e293b" stroke="#3b82f6" stroke-width="1.25"/>
+  <text x="62" y="378" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13.5" font-weight="700" fill="#f8fafc">IDE via baton mcp serve</text>
+  <text x="62" y="397" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" fill="#93c5fd">baton mcp connect &lt;ide&gt;</text>
+  <text x="62" y="416" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#cbd5e1">Cursor · Claude Desktop · Claude Code</text>
+  <text x="62" y="432" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#cbd5e1">VS Code · Windsurf · Stdio MCP Tools</text>
+
+  <!-- ==================== CONNECTOR LANE 1 ==================== -->
+  <line x1="320" y1="187" x2="408" y2="187" stroke="#60a5fa" stroke-width="1.75" marker-start="url(#arrow-blue-l-dark)" marker-end="url(#arrow-blue-r-dark)"/>
+  <text x="364" y="177" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10" font-weight="600" fill="#93c5fd">REST + WS</text>
+  <text x="364" y="202" text-anchor="middle" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10" fill="#94a3b8">/api/realtime</text>
+
+  <line x1="320" y1="293" x2="408" y2="293" stroke="#60a5fa" stroke-width="1.75" marker-start="url(#arrow-blue-l-dark)" marker-end="url(#arrow-blue-r-dark)"/>
+  <text x="364" y="283" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10" font-weight="600" fill="#93c5fd">Bridge + WS</text>
+  <text x="364" y="308" text-anchor="middle" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10" fill="#94a3b8">safeStorage</text>
+
+  <line x1="320" y1="405" x2="408" y2="405" stroke="#60a5fa" stroke-width="1.75" marker-start="url(#arrow-blue-l-dark)" marker-end="url(#arrow-blue-r-dark)"/>
+  <text x="364" y="395" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10" font-weight="600" fill="#93c5fd">API Token</text>
+  <text x="364" y="420" text-anchor="middle" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10" fill="#94a3b8">MCP JSON-RPC</text>
+
+  <!-- ==================== COLUMN 2: CONTROL PLANE ==================== -->
+  <rect x="416" y="82" width="288" height="388" rx="12" fill="#111827" stroke="#4f46e5" stroke-width="1.5"/>
+  <rect x="416" y="82" width="288" height="48" rx="12" fill="#1e1b4b"/>
+  <rect x="416" y="118" width="288" height="12" fill="#1e1b4b"/>
+  <line x1="416" y1="130" x2="704" y2="130" stroke="#312e81" stroke-width="1"/>
+  <text x="432" y="103" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11" font-weight="700" letter-spacing="0.06em" fill="#a5b4fc">BATON CONTROL PLANE</text>
+  <text x="432" y="120" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#cbd5e1">Self-Hosted Server · Single Truth</text>
+
+  <!-- Control Card 1: Go Chi + PostgreSQL 17 -->
+  <rect x="432" y="144" width="256" height="72" rx="10" fill="#1e293b" stroke="#334155" stroke-width="1"/>
+  <text x="446" y="166" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13.5" font-weight="700" fill="#f8fafc">Go Chi + PostgreSQL 17</text>
+  <text x="446" y="185" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" fill="#a5b4fc">sqlc · pgx · Dual WebSocket Hubs</text>
+  <text x="446" y="203" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#cbd5e1">Workspace-scoped · Zero foreign keys</text>
+
+  <!-- Control Card 2: 14-Rank Lock Guard -->
+  <rect x="432" y="228" width="256" height="68" rx="10" fill="#1e293b" stroke="#334155" stroke-width="1"/>
+  <text x="446" y="250" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13.5" font-weight="700" fill="#f8fafc">14-Rank Lock Guard</text>
+  <text x="446" y="269" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#cbd5e1">Deadlock-free forward row locking</text>
+  <text x="446" y="285" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10.5" fill="#94a3b8">workspaces → issues/chats → runs</text>
+
+  <!-- Control Card 3: Workflow & Review Gates -->
+  <rect x="432" y="308" width="256" height="72" rx="10" fill="#1e293b" stroke="#334155" stroke-width="1"/>
+  <text x="446" y="330" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13.5" font-weight="700" fill="#f8fafc">Workflow &amp; Review Gates</text>
+  <text x="446" y="349" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#cbd5e1">Custom stages · DAG blocker holds</text>
+  <text x="446" y="366" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#cbd5e1">Frozen delivery snapshots &amp; sign-off</text>
+
+  <!-- Control Card 4: Squads -->
+  <rect x="432" y="392" width="256" height="62" rx="10" fill="#1e293b" stroke="#334155" stroke-width="1"/>
+  <text x="446" y="414" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13.5" font-weight="700" fill="#f8fafc">Squads &amp; Context Receipts</text>
+  <text x="446" y="433" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#cbd5e1">Leader-Dispatch · Peer-Handoff · Skills</text>
+
+  <!-- ==================== CONNECTOR LANE 2 ==================== -->
+  <line x1="712" y1="205" x2="800" y2="205" stroke="#2dd4bf" stroke-width="1.75" marker-start="url(#arrow-teal-l-dark)" marker-end="url(#arrow-teal-r-dark)"/>
+  <text x="756" y="183" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10" font-weight="600" fill="#5eead4">Outbound WS</text>
+  <text x="756" y="196" text-anchor="middle" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10" fill="#94a3b8">+ Poll Fallback</text>
+  <text x="756" y="221" text-anchor="middle" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10" fill="#94a3b8">Claim &amp; Stream</text>
+
+  <line x1="712" y1="336" x2="800" y2="336" stroke="#2dd4bf" stroke-width="1.75" stroke-dasharray="4 3" marker-start="url(#arrow-teal-l-dark)" marker-end="url(#arrow-teal-r-dark)"/>
+  <text x="756" y="324" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10" font-weight="600" fill="#5eead4">Run Token</text>
+  <text x="756" y="351" text-anchor="middle" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10" fill="#94a3b8">Single-Run Auth</text>
+
+  <!-- ==================== COLUMN 3: EXECUTION PLANE ==================== -->
+  <rect x="808" y="82" width="280" height="388" rx="12" fill="#111827" stroke="#334155" stroke-width="1.25"/>
+  <rect x="808" y="82" width="280" height="48" rx="12" fill="#042f2e"/>
+  <rect x="808" y="118" width="280" height="12" fill="#042f2e"/>
+  <line x1="808" y1="130" x2="1088" y2="130" stroke="#115e59" stroke-width="1"/>
+  <text x="824" y="103" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11" font-weight="700" letter-spacing="0.06em" fill="#5eead4">EXECUTION PLANE</text>
+  <text x="824" y="120" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#cbd5e1">Unlimited Worker Machines (No Inbound Port)</text>
+
+  <!-- Execution Card 1: baton daemon -->
+  <rect x="824" y="144" width="248" height="86" rx="10" fill="#1e293b" stroke="#334155" stroke-width="1"/>
+  <text x="838" y="166" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13.5" font-weight="700" fill="#f8fafc">baton daemon</text>
+  <text x="838" y="185" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#5eead4">Claim · Stage Skills &amp; 3-Tier MCP</text>
+  <text x="838" y="204" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#cbd5e1">Canonical RunEvent stream &amp; redaction</text>
+  <text x="838" y="220" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11" fill="#94a3b8">Idle-draining zero-downtime self-update</text>
+
+  <!-- Execution Card 2: Git Worktree Isolation -->
+  <rect x="824" y="244" width="248" height="92" rx="10" fill="#1e293b" stroke="#334155" stroke-width="1"/>
+  <text x="838" y="266" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13.5" font-weight="700" fill="#f8fafc">Git Worktree Isolation</text>
+  <text x="838" y="285" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" fill="#5eead4">baton/&lt;agent&gt;/&lt;issue&gt;</text>
+  <text x="838" y="304" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#cbd5e1">Concurrent isolated checkouts or in_place</text>
+  <text x="838" y="321" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#cbd5e1">Dirty-tree replay &amp; leftover ref safety</text>
+
+  <!-- Execution Card 3: CLI Adapters & Local LLMs -->
+  <rect x="824" y="350" width="248" height="104" rx="10" fill="#1e293b" stroke="#14b8a6" stroke-width="1.25"/>
+  <text x="838" y="372" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13" font-weight="700" fill="#f8fafc">Coding CLIs &amp; Offline Local LLMs</text>
+  <text x="838" y="392" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" font-weight="600" fill="#5eead4">Pi · Claude Code · Codex · Grok</text>
+  <text x="838" y="411" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" font-weight="600" fill="#2dd4bf">PraisonAI + Ollama</text>
+  <text x="838" y="429" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11" fill="#cbd5e1">praisonai-code · vLLM · LM Studio</text>
+  <text x="838" y="445" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11" fill="#94a3b8">100% local OAuth / API / offline models</text>
+</svg>

@@ -7,34 +7,23 @@
 
 English | [简体中文](README.zh-CN.md)
 
-**Baton (接力)** is a workflow-driven human and multi-agent collaboration platform. Humans, local CLI coding agents (`Pi`, `Claude Code`, `Codex`, `Grok`), and coordinated agent squads hand off issues across customizable Kanban stages, blocker graphs, human review gates, and isolated Git worktrees — while keeping your model subscriptions and API credentials strictly on your own machines.
+**Baton (接力)** is a workflow-driven human and multi-agent collaboration platform. Humans, local CLI coding agents (`Pi`, `Claude Code`, `Codex`, `Grok`, and `PraisonAI` with local `Ollama` / `vLLM` / `LM Studio`), and coordinated agent squads hand off issues across customizable Kanban stages, blocker graphs, human review gates, and isolated Git worktrees — while keeping your model subscriptions, local LLMs, and API credentials strictly on your own machines.
 
-```mermaid
-flowchart LR
-  subgraph UI["Clients & CLI"]
-    Web["Web App (Next.js 16 / @baton/views)"]
-    Desktop["Desktop App (Electron + Built-in Daemon)"]
-    CLI["baton CLI (Scripts & Terminal)"]
-  end
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset=".github/assets/baton-architecture-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset=".github/assets/baton-architecture-light.svg">
+    <img alt="Baton System Architecture" src=".github/assets/baton-architecture-light.svg" width="100%">
+  </picture>
+</p>
 
-  subgraph Control["Baton Server (Self-Hosted)"]
-    API["Go 1.27 + Chi + Dual WebSockets"]
-    DB[("PostgreSQL 17 (sqlc / pgx)")]
-  end
-
-  subgraph Workers["Execution Machines (Unlimited)"]
-    Daemon["baton daemon (Outbound WS + Polling Fallback)"]
-    Engines["CLI Adapters (Pi · Claude Code · Codex · Grok)"]
-    Worktrees["Git Worktrees (baton/<agent>/<issue>)"]
-  end
-
-  Web <-->|"HTTP REST + /api/realtime"| API
-  Desktop <-->|"Loopback Bridge + Built-in Daemon"| API
-  CLI <-->|"API Token / Per-Run Token"| API
-  API <--> DB
-  Daemon <-->|"Outbound /api/daemon/ws + Claim"| API
-  Daemon --> Engines --> Worktrees
-```
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset=".github/assets/baton-workflow-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset=".github/assets/baton-workflow-light.svg">
+    <img alt="Baton Human and Agent Handoff Pipeline" src=".github/assets/baton-workflow-light.svg" width="100%">
+  </picture>
+</p>
 
 ---
 
@@ -45,10 +34,14 @@ flowchart LR
   - Model DAG blocker dependencies (`Waiting on N`): automatic runs hold until upstream blockers finish, then wake automatically.
   - Enforce **Human Review Gates** on critical workflow stages with frozen acceptance criteria, signed delivery comment/summary snapshots, and a dedicated **Awaiting My Review** inbox.
   - Save personal or workspace-shared filter/layout/column presets as **Saved Views** per issue board or project.
-- **Multi-CLI Execution Daemons Across Unlimited Machines**
+- **Multi-CLI & Offline Local Model Execution Daemons Across Unlimited Machines**
   - Connect any number of laptops, workstations, or remote dev boxes to a single workspace via outbound HTTP/WebSocket connections (plus HTTP polling fallback — zero inbound firewall ports required).
-  - A single `baton daemon` probes and registers `pi`, `claude`, `codex`, and `grok` concurrently as distinct runtimes.
-  - **Zero server-side model API keys**: Baton never stores or proxies your LLM provider credentials; agents execute using the local CLI logins and environment on each worker machine.
+  - A single `baton daemon` probes and registers `pi`, `claude`, `codex`, `grok`, and `praisonai` (`praisonai-code`) concurrently as distinct runtimes.
+  - **Offline & Local LLM Support via `PraisonAI`**: Pair `praisonai-code` with local model servers (`Ollama`, `vLLM`, `LM Studio`) for air-gapped or zero-API-cost agent execution alongside cloud coding CLIs.
+  - **Zero server-side model API keys**: Baton never stores or proxies your LLM provider credentials; agents execute using the local CLI logins, local model servers, and environment on each worker machine.
+- **IDE Integration via Built-in MCP Server (`baton mcp`)**
+  - Expose your Baton workspace (issues, status transitions, review deliveries, comments, agents, squads, and projects) directly to any MCP-compatible IDE or assistant via `baton mcp serve`.
+  - One-command setup with `baton mcp connect <cursor|claude-desktop|claude-code|vscode|windsurf>`.
 - **Parallel Git Worktree Isolation**
   - Bind local directories on execution machines in either **`in_place`** mode (serial queued execution on the working tree) or **`worktree`** mode (concurrent isolated Git worktrees).
   - In `worktree` mode, uncommitted working-tree changes are replayed into an isolated worktree before launch, agent changes are automatically committed to `baton/<agent>/<issue>` (reused across follow-up runs on the same issue), and any leftover dirty files after agent-authored commits are preserved under a hidden Git ref so work is never lost.
@@ -64,7 +57,7 @@ flowchart LR
   - Inspect live **Provider & Subscription Readiness** (`OAuth`, `API Key`, expiration, model count) directly from online runtimes without transmitting credentials.
   - Manage a 4-source **Skill Library** (manual editor, file/ZIP upload, GitHub import, or runtime discovery) and 3-tier **MCP Server** merging (`Agent Private > Workspace Shared > Local CLI`), backed by two-phase redacted **Run Context Receipts** on every run.
 - **Multi-OS Releases, Native Desktop Client & Built-in Auto-Update**
-  - **Baton Desktop (`apps/desktop`)**: Native Electron client for macOS, Windows, and Linux sharing 100% of `@baton/views` with a local loopback reverse-proxy bridge, dynamic server switcher, System Tray (`Alt+Space` global toggle), zero-CLI built-in `baton daemon` supervision (automatic token provisioning via OS-encrypted `safeStorage`), and in-app `electron-updater` Auto-Update under **Settings → Desktop Client** (`设置 → 桌面客户端`).
+  - **Baton Desktop (`apps/desktop`)**: Native Electron client for macOS, Windows, and Linux sharing 100% of `@baton/views` with a local loopback reverse-proxy bridge, dynamic server switcher, System Tray (`Alt+Space` global toggle), **Native OS Notifications** (with click-to-navigate deep links and test notification controls), zero-CLI built-in `baton daemon` supervision (automatic token provisioning via OS-encrypted `safeStorage`), and in-app `electron-updater` Auto-Update under **Settings → Desktop Client** (`设置 → 桌面客户端`).
   - Cross-compiled single-binary CLI & daemon for **6 OS/architecture targets** (`darwin/arm64`, `darwin/amd64`, `linux/amd64`, `linux/arm64`, `windows/amd64`, `windows/arm64`).
   - Dual-source SHA-256 verified `baton update`, **idle-draining `baton daemon` self-update** (finishes active runs before in-place `exec` restart), and one-command `make update` for self-hosted servers.
 
@@ -136,7 +129,7 @@ Once your server has built distribution binaries (`make cli-dist`, or `make cli`
 
 ### 2. Connect an Execution Machine
 
-Install and authenticate at least one supported coding CLI (`pi`, `claude`, `codex`, or `grok`) on the machine, then run `baton setup`:
+Install and authenticate at least one supported coding CLI (`pi`, `claude`, `codex`, `grok`, or `praisonai-code` backed by local `Ollama` / `vLLM` / `LM Studio`) on the machine, then run `baton setup`:
 
 ```sh
 # Same machine (interactive browser auth + workspace selection + background daemon)
@@ -145,6 +138,21 @@ baton setup --workspace <workspace-slug>
 # Remote worker machine (headless API token auth)
 baton setup --server-url <SERVER_URL> --token --workspace <workspace-slug>
 ```
+
+#### Offline & Local Model Execution (`PraisonAI` + `Ollama` / `vLLM` / `LM Studio`)
+
+Baton natively supports **`PraisonAI`** (`praisonai-code`) so agents and squads can run against local open-weight models without cloud API dependencies:
+
+```sh
+# Example: local Ollama runtime with praisonai-code
+ollama pull qwen2.5-coder:32b
+pip install praisonai-code
+
+# Start baton daemon (automatically discovers praisonai-code alongside cloud CLIs)
+baton daemon start -d --clis praisonai
+```
+
+You can point agents at any local `Ollama`, `vLLM`, or `LM Studio` OpenAI-compatible endpoint via agent environment variables or your local `praisonai-code` configuration — all model traffic stays strictly on the worker machine.
 
 ### 3. Manage `baton daemon` & System Autostart
 
@@ -165,9 +173,25 @@ Key flags for `baton daemon start`:
 - `--machine-name`: Display name in the **Runtimes** UI (defaults to OS hostname).
 - `--browse-root`: Root directory allowed for web folder browsing and local project resource binding.
 - `--max-concurrency`: Concurrent agent runs on this machine (`1`–`16`, default `2`).
-- `--clis`: Comma-separated subset of `pi,claude,codex,grok` (probes all four by default).
-- `--pi-binary`, `--claude-binary`, `--codex-binary`, `--grok-binary`: Explicit CLI binary paths (or `BATON_<ENGINE>_BINARY`).
+- `--clis`: Comma-separated subset of `pi,claude,codex,grok,praisonai` (probes all installed engines by default).
+- `--pi-binary`, `--claude-binary`, `--codex-binary`, `--grok-binary`, `--praisonai-binary`: Explicit CLI binary paths (or `BATON_<ENGINE>_BINARY`).
 - `--auto-update`: Override background self-update (`true`/`false`, or `BATON_AUTO_UPDATE=0`).
+
+### 4. Connect Your IDE via MCP (`baton mcp`)
+
+Run `baton` as a stdio Model Context Protocol (MCP) server so interactive IDE coding assistants can list issues, read acceptance criteria, post comments, submit review deliveries, and inspect agents or squads directly:
+
+```sh
+# One-command automatic MCP registration for supported IDEs & assistants
+baton mcp connect cursor
+baton mcp connect claude-desktop
+baton mcp connect claude-code
+baton mcp connect vscode
+baton mcp connect windsurf
+
+# Or launch the stdio MCP server directly in custom MCP client configs
+baton mcp serve
+```
 
 ---
 
@@ -212,6 +236,7 @@ Baton Desktop bundles the full workspace UI alongside a supervised sidecar `bato
 - **Zero-CLI Built-in Daemon**: Signing into a workspace automatically provisions a scoped desktop access token (encrypted via Electron `safeStorage`), enriches the login-shell `PATH` (`pi`, `claude`, `codex`, `grok`, `git`, `node`), and supervises `baton daemon` in the background.
 - **Dynamic Server Switcher & Loopback Bridge**: Connect to a local (`http://127.0.0.1:8080`) or remote HTTPS Baton server and switch servers live from **Settings → Desktop Client** (`设置 → 桌面客户端`).
 - **System Tray & Global Shortcut**: Minimizes to the System Tray while the built-in daemon is enabled and toggles window focus with `Alt+Space`.
+- **Native System Notifications**: Fires OS-level notifications when issue or chat runs finish (`completed` / `failed`) or when an issue enters a **Human Review Gate**; clicking a notification focuses Baton Desktop and navigates directly to the target issue or chat. Manage the **Enable Native System Notifications** switch and **Send Test Notification** (`发送测试通知`) button in **Settings → Desktop Client** (`设置 → 桌面客户端`).
 - **Desktop Auto-Update (`electron-updater`)**: Checks GitHub Releases (`pant0m/baton`) on startup and every 60 minutes when enabled, with one-click check, download progress, and restart-to-install inside **Settings → Desktop Client** (`设置 → 桌面客户端`).
 
 > **macOS Gatekeeper Note (Unsigned Community Builds)**
@@ -254,7 +279,7 @@ baton issue assign BAT-12 agent:<agent-uuid>
 baton issue comment add BAT-12 --body "Starting investigation"
 baton issue comment list BAT-12
 
-# Agents, squads, runtimes, projects & skills
+# Agents, squads, runtimes, projects, skills & IDE MCP
 baton agent list
 baton squad list
 baton squad get <squad-uuid>
@@ -262,6 +287,8 @@ baton runtime list
 baton status list
 baton project list
 baton skill import ./my-skill --on-conflict=rename
+baton mcp serve
+baton mcp connect <cursor|claude-desktop|claude-code|vscode|windsurf>
 ```
 
 During automated runs, `baton daemon` injects a single-run `BATON_RUN_TOKEN`, `BATON_API_URL`, and `BATON_WORKSPACE_ID` exclusively into the agent subprocess environment (never into prompts, logs, or files). The server derives actor authorship strictly from the run token and revokes it as soon as the run finishes or is canceled.
@@ -286,7 +313,7 @@ Scripts and coding agents can branch reliably on `baton` exit codes:
 
 | Path | Responsibility |
 | --- | --- |
-| `server/` | Go 1.27 backend (`cmd/server`, `cmd/baton`, `cmd/migrate`), Chi handlers, 14-rank lock-ordered services, `sqlc` PostgreSQL queries, dual WebSockets, `pkg/protocol`, and `pkg/agent` CLI adapters (`pi`, `claude`, `codex`, `grok`). |
+| `server/` | Go 1.27 backend (`cmd/server`, `cmd/baton`, `cmd/migrate`), Chi handlers, 14-rank lock-ordered services, `sqlc` PostgreSQL queries, dual WebSockets, `pkg/protocol`, `baton mcp` IDE bridge, and `pkg/agent` CLI adapters (`pi`, `claude`, `codex`, `grok`, `praisonai`). |
 | `packages/core/` | Headless TypeScript SDK (`@baton/core`): Zod-validated API client, TanStack Query keys & invalidation recipes, Zustand UI stores, and canonical `RunEvent` stream reconstruction. |
 | `packages/ui/` | Reusable UI primitives and styling (`@baton/ui`), zero business or API coupling. |
 | `packages/views/` | Domain feature modules (`@baton/views`), `shared → platform → i18n` boundaries, and unified `t()` localization catalog. |

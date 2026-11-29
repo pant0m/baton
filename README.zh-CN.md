@@ -7,13 +7,23 @@
 
 [English](README.md) | 简体中文
 
-接力（Baton）是一个让人和编码智能体在结构化工作流中协作、交接任务的平台。在网页中登录并创建工作区后，可以用看板、列表、自定义工作流和人工验收门禁管理任务，也可以接入任意多台运行本地编码 CLI（Pi、Claude Code、Codex、Grok）的机器与智能体小队协同交付——所有模型订阅与 API 凭据始终保留在你自己的机器上。
+接力（Baton）是一个让人和编码智能体在结构化工作流中协作、交接任务的平台。在网页或桌面客户端中登录并创建工作区后，可以用看板、列表、自定义工作流和人工验收门禁管理任务，通过 `baton mcp` 在常用 IDE 中直接读写工作区，也可以接入任意多台运行本地编码 CLI（Pi、Claude Code、Codex、Grok 以及支持本地 `Ollama` / `vLLM` / `LM Studio` 离线模型的 `PraisonAI`）的机器与智能体小队协同交付——所有模型订阅、本地模型服务与 API 凭据始终保留在你自己的机器上。
 
-```mermaid
-flowchart LR
-  Browser["浏览器 Web 端 / Electron 桌面端 (@baton/views)"] <-->|"HTTP REST + WebSocket"| Server["Baton 服务端 (Go + Chi + PostgreSQL 17)"]
-  Server <-->|"出站 WebSocket + 轮询兜底"| Daemon["多机或桌面端内置 baton daemon (Pi · Claude Code · Codex · Grok + Git Worktrees)"]
-```
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset=".github/assets/baton-architecture-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset=".github/assets/baton-architecture-light.svg">
+    <img alt="Baton 系统架构图" src=".github/assets/baton-architecture-light.svg" width="100%">
+  </picture>
+</p>
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset=".github/assets/baton-workflow-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset=".github/assets/baton-workflow-light.svg">
+    <img alt="Baton 人机工作流交接流水线" src=".github/assets/baton-workflow-light.svg" width="100%">
+  </picture>
+</p>
 
 ## 环境要求
 
@@ -91,6 +101,7 @@ Baton 提供跨平台原生桌面客户端（macOS、Windows、Linux），完整
 - **内置 `baton daemon` 零命令行接入**：在桌面端登录并进入工作区后，主进程会自动通过会话签发专属桌面访问令牌（由系统密钥链 `safeStorage` 加密存储），自动继承 macOS / Linux 登录 Shell 的 `PATH`（无需从终端启动也能探测本机 `pi`、`claude`、`codex`、`grok`、`git`、`node`），并在后台自动拉起与守护内置 `baton daemon` 进程（含 200 行脱敏日志环形缓冲、工作区切换自动重连与异常指数退避重启）。
 - **本机回环桥接与多服务端切换**：内置 `127.0.0.1` 随机端口桥接服务，反向代理 `/api/*`、`/health` 与 `/api/realtime` WebSocket，自动适配本地开发服务端与远端 HTTPS 生产服务端，可在「设置 → 桌面客户端」随时动态切换服务端地址并清空旧缓存。
 - **系统托盘与全局快捷键**：提供托盘菜单（打开窗口、查看内置守护进程状态、检查更新、跳转设置、退出应用）及 `Alt+Space` 全局显隐快捷键；开启内置守护进程时关闭主窗口会自动最小化常驻托盘。
+- **系统原生通知**：当后台任务运行或私密对话回复结束（完成 / 失败），或任务进入人工验收门禁（「待我审核」）时自动弹出操作系统原生通知，点击通知即可聚焦桌面窗口并直接跳转到对应任务或对话页面；可在「设置 → 桌面客户端」中开关「启用系统原生通知」并点击「发送测试通知」验证系统通知权限。
 - **应用内自动更新（`electron-updater`）**：在「设置 → 桌面客户端」中可开关自动更新、开机自启、机器名称、授权浏览根目录与最大并发数，并支持从 GitHub Releases（`pant0m/baton`）检查新版本、实时查看下载进度与一键重启完成升级。
 
 > **macOS 打开提示「Apple 无法验证 “Baton” 是否包含恶意软件」说明**
@@ -215,6 +226,15 @@ make update                            # 拉取最新代码、执行数据库迁
 - `baton config get` 读取本地设置，`baton config set` 修改设置（如 `server_url`、`app_url`、`auto_update`）。
 - `baton whoami` 显示当前账号和所选工作区。
 - `baton workspace list` 列出可访问的工作区，`baton workspace use <网址名>` 选择工作区。
+- `baton mcp serve` 启动基于标准输入输出的 MCP（Model Context Protocol）服务，供 IDE 与本地编码助手直接查询任务、验收条件、评论、智能体与小队并回写交付。
+- `baton mcp connect <cursor|claude-desktop|claude-code|vscode|windsurf>` 一键将 Baton MCP 服务写入对应客户端配置：
+  ```sh
+  baton mcp connect cursor
+  baton mcp connect claude-desktop
+  baton mcp connect claude-code
+  baton mcp connect vscode
+  baton mcp connect windsurf
+  ```
 
 命令行默认使用服务端网址 `http://127.0.0.1:8080` 和网页网址 `http://127.0.0.1:3000`。如果改了服务端或网页的端口，可以在 `baton setup` 中传入 `--server-url` 和 `--app-url`，或分别用 `baton config set server_url '<服务端网址>'` 和 `baton config set app_url '<网页网址>'` 更新地址。
 
@@ -254,7 +274,7 @@ baton squad list
 
 ### 启动执行端与导入技能
 
-在要运行智能体的机器上安装、配置至少一种智能体 CLI（Pi 1.6.1、Claude Code、Codex 或 Grok）后，即可将该机器接入工作区。同一个工作区可以接入任意多台客户端机器，数量不限；执行端主动向服务端发起出站 HTTP / WebSocket 连接（客户端机器无需公网入站端口），上线后会出现在所选工作区的「运行时」页面。
+在要运行智能体的机器上安装、配置至少一种智能体 CLI（Pi 1.6.1、Claude Code、Codex、Grok 或支持离线本地模型的 `PraisonAI` / `praisonai-code`）后，即可将该机器接入工作区。同一个工作区可以接入任意多台客户端机器，数量不限；执行端主动向服务端发起出站 HTTP / WebSocket 连接（客户端机器无需公网入站端口），上线后会出现在所选工作区的「运行时」页面。
 
 - **本机一键接入**：
   ```sh
@@ -299,11 +319,20 @@ baton daemon autostart disable
 | `--data-dir` | 保存执行端身份、工作树和会话等本地数据，默认为 `$BATON_HOME/daemon`，未设置 `BATON_HOME` 时为 `~/.baton/daemon`。 |
 | `--max-concurrency` | 执行端同时运行的任务数，范围为 1 到 16，默认为 2。 |
 | `--auto-update` | 是否开启后台自动更新检查（默认读取配置 `auto_update`，初始为 `true`；也可设环境变量 `BATON_AUTO_UPDATE=0` 关闭）。 |
-| `--clis` | 要接入的 CLI，逗号分隔，可选 `pi`、`claude`、`codex`、`grok`，例如 `--clis pi,claude`。省略时，若指定了任一可执行文件（参数或环境变量），只接入这些 CLI；都未指定时探测全部四种。 |
+| `--clis` | 要接入的 CLI，逗号分隔，可选 `pi`、`claude`、`codex`、`grok`、`praisonai`，例如 `--clis pi,claude,praisonai`。省略时，若指定了任一可执行文件（参数或环境变量），只接入这些 CLI；都未指定时自动探测所有已安装引擎。 |
 | `--pi-binary` | 指定 Pi 可执行文件。省略时读取 `BATON_PI_BINARY`，再缺省时从 `PATH` 查找 `pi`。 |
 | `--claude-binary` | 指定 Claude Code 可执行文件。省略时读取 `BATON_CLAUDE_BINARY`，再缺省时从 `PATH` 查找 `claude`。 |
 | `--codex-binary` | 指定 Codex 可执行文件。省略时读取 `BATON_CODEX_BINARY`，再缺省时从 `PATH` 查找 `codex`。 |
 | `--grok-binary` | 指定 Grok 可执行文件。省略时读取 `BATON_GROK_BINARY`，再缺省时从 `PATH` 查找 `grok`。 |
+| `--praisonai-binary` | 指定 PraisonAI 可执行文件。省略时读取 `BATON_PRAISONAI_BINARY`，再缺省时从 `PATH` 查找 `praisonai-code`。 |
+
+**离线与本地大模型接入（`PraisonAI` + `Ollama` / `vLLM` / `LM Studio`）**：安装 `praisonai-code` 并搭配本机或内网的 `Ollama`、`vLLM`、`LM Studio` 等开源模型推理端，即可在离线/内网环境中无云端 API 依赖地执行任务与小队协作：
+
+```sh
+ollama pull qwen2.5-coder:32b
+pip install praisonai-code
+baton daemon start -d --clis praisonai
+```
 
 Grok 以单轮模式执行，支持流式日志、取消、按会话 ID 续接和通过 Baton CLI 签名回写任务评论。提示通过随运行清理的私有文件传入。用量优先读 Grok 按模型上报的汇总，缺少费用字段时显示为未知。Baton 在提示中列出已挂载的技能路径。Grok CLI 1.0.92 的单轮入口使用本机 MCP 配置，暂不接收 Baton 管理的每次运行 MCP 配置。
 

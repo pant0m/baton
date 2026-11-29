@@ -13,6 +13,7 @@ const fakePi = fileURLToPath(new URL("./fake-pi.mjs", import.meta.url));
 const fakeClaude = fileURLToPath(new URL("./fake-claude.mjs", import.meta.url));
 const fakeGrok = fileURLToPath(new URL("./fake-grok.mjs", import.meta.url));
 const fakeCodex = fileURLToPath(new URL("./fake-codex.mjs", import.meta.url));
+const fakePraisonAI = fileURLToPath(new URL("./fake-praisonai.mjs", import.meta.url));
 
 export type TestDaemon = {
   runtimeId: string;
@@ -94,7 +95,7 @@ async function launchDaemon<T>(page: Page, workspaceId: string, launch: Launch<T
         return [];
       });
       await Promise.all(entries.flatMap(entry => {
-        const pid = /^(?:pi|grok)-([1-9]\d*)\.pid$/u.exec(entry)?.[1];
+        const pid = /^(?:pi|grok|praisonai)-([1-9]\d*)\.pid$/u.exec(entry)?.[1];
         return pid ? [stopProcessGroup(Number(pid))] : [];
       }));
     } finally {
@@ -116,6 +117,15 @@ export async function withGrokDaemon(page: Page, workspaceId: string, use: (daem
   await launchDaemon(page, workspaceId, {
     machineName, args: ["--grok-binary", fakeGrok, "--clis", "grok"],
     ready: runtimes => runtimes.find(runtime => runtime.cli_kind === "grok")?.id,
+  }, (runtimeId, dirs) => use({ runtimeId, machineName, ...dirs }));
+}
+
+export async function withPraisonAIDaemon(page: Page, workspaceId: string, use: (daemon: TestDaemon) => Promise<void>,
+  { env }: { env?: Record<string, string> } = {}) {
+  const machineName = "Baton E2E PraisonAI workstation";
+  await launchDaemon(page, workspaceId, {
+    machineName, env, args: ["--praisonai-binary", fakePraisonAI, "--clis", "praisonai"],
+    ready: runtimes => runtimes.find(runtime => runtime.cli_kind === "praisonai")?.id,
   }, (runtimeId, dirs) => use({ runtimeId, machineName, ...dirs }));
 }
 

@@ -1,0 +1,1762 @@
+package cli
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/spf13/cobra"
+)
+
+const (
+	defaultMCPProtocolVersion = "2024-11-05"
+	maxMCPMessageBytes        = 16 << 20
+
+	jsonRPCParseError     = -32700
+	jsonRPCInvalidRequest = -32600
+	jsonRPCMethodNotFound = -32601
+	jsonRPCInvalidParams  = -32602
+	jsonRPCInternalError  = -32603
+)
+
+var supportedMCPProtocolVersions = []string{
+	"2024-11-05",
+	"2025-03-26",
+}
+
+var supportedMCPTargets = []string{
+	"cursor",
+	"claude-desktop",
+	"claude-code",
+	"vscode",
+	"windsurf",
+}
+
+type mcpFraming int
+
+const (
+	framingLine mcpFraming = iota
+	framingContentLength
+)
+
+var (
+	errInvalidHeader        = errors.New("invalid MCP message header")
+	errInvalidContentLength = errors.New("invalid MCP Content-Length header")
+	errMissingContentLength = errors.New("missing MCP Content-Length header")
+)
+
+func newMCPCmd(deps Deps) *cobra.Command {
+	var workspaceFlag, serverFlag string
+	cmd := &cobra.Command{
+		Use:   "mcp",
+		Short: "Run the Baton MCP server or configure MCP host clients",
+	}
+	cmd.PersistentFlags().StringVar(&workspaceFlag, "workspace", "", "Workspace slug or UUID override")
+	cmd.PersistentFlags().StringVar(&serverFlag, "server", "", "Baton API server URL override")
+	cmd.AddCommand(
+		mcpServeCommand(deps, &workspaceFlag, &serverFlag),
+		mcpConnectCommand(deps, &workspaceFlag, &serverFlag),
+	)
+	return cmd
+}
+
+func mcpServeCommand(deps Deps, workspaceFlag, serverFlag *string) *cobra.Command {
+	return &cobra.Command{
+		Use:   "serve",
+		Short: "Serve Baton tools over stdio using the Model Context Protocol",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			srvURL := strings.TrimSpace(*serverFlag)
+			if cmd.Flags().Changed("server") {
+				if _, err := parseBaseURL(srvURL); err != nil {
+					return UsageError{err}
+				}
+			}
+			server := &mcpStdioServer{
+				cmd:           cmd,
+				deps:          deps,
+				workspaceFlag: strings.TrimSpace(*workspaceFlag),
+				serverFlag:    srvURL,
+				serverChanged: cmd.Flags().Changed("server"),
+				slugCache:     make(map[string]string),
+			}
+			return server.serve(cmd.Context())
+		},
+	}
+}
+
+type framedMCPInput struct {
+	mode    mcpFraming
+	payload []byte
+	err     error
+}
+
+type jsonRPCRequest struct {
+	JSONRPC string          `json:"jsonrpc"`
+	ID      json.RawMessage `json:"id,omitempty"`
+	Method  string          `json:"method"`
+	Params  json.RawMessage `json:"params,omitempty"`
+}
+
+type jsonRPCResponse struct {
+	JSONRPC string          `json:"jsonrpc"`
+	ID      json.RawMessage `json:"id"`
+	Result  any             `json:"result,omitempty"`
+	Error   *jsonRPCError   `json:"error,omitempty"`
+}
+
+type jsonRPCError struct {
+	Code    int    `json:"code"`
+	Message string `json:"message"`
+}
+
+type mcpToolDefinition struct {
+	Name        string         `json:"name"`
+	Description string         `json:"description"`
+	InputSchema map[string]any `json:"inputSchema"`
+}
+
+type mcpTextContent struct {
+	Type string `json:"type"`
+	Text string `json:"text"`
+}
+
+type mcpCallToolResult struct {
+	Content []mcpTextContent `json:"content"`
+	IsError bool             `json:"isError"`
+}
+
+type mcpStdioServer struct {
+	cmd           *cobra.Command
+	deps          Deps
+	workspaceFlag string
+	serverFlag    string
+	serverChanged bool
+
+	mu        sync.Mutex
+	slugCache map[string]string
+}
+
+func (s *mcpStdioServer) rawOut() io.Writer {
+	out := s.cmd.OutOrStdout()
+	if wrapped, ok := out.(redactingWriter); ok {
+		return wrapped.Writer
+	}
+	return out
+}
+
+func (s *mcpStdioServer) serve(ctx context.Context) error {
+	in := s.cmd.InOrStdin()
+	out := s.rawOut()
+
+	messages := make(chan framedMCPInput, 1)
+	go func() {
+		defer close(messages)
+		reader := bufio.NewReader(in)
+		for {
+			mode, payload, err := readMCPMessage(reader)
+			if errors.Is(err, io.EOF) {
+				return
+			}
+			select {
+			case messages <- framedMCPInput{mode: mode, payload: payload, err: err}:
+			case <-ctx.Done():
+				return
+			}
+			if err != nil && !errors.Is(err, errInvalidHeader) && !errors.Is(err, errInvalidContentLength) && !errors.Is(err, errMissingContentLength) {
+				return
+			}
+		}
+	}()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case msg, ok := <-messages:
+			if !ok {
+				return nil
+			}
+			if msg.err != nil {
+				if errors.Is(msg.err, errInvalidHeader) || errors.Is(msg.err, errInvalidContentLength) || errors.Is(msg.err, errMissingContentLength) {
+					resp := newJSONRPCErrorResponse(json.RawMessage("null"), jsonRPCParseError, msg.err.Error())
+					if writeErr := writeMCPResponse(out, msg.mode, resp); writeErr != nil {
+						return writeErr
+					}
+					continue
+				}
+				return fmt.Errorf("read MCP stdio stream: %w", msg.err)
+			}
+			reply, shouldReply := s.handlePayload(ctx, msg.payload)
+			if !shouldReply {
+				continue
+			}
+			if err := writeMCPPayload(out, msg.mode, reply); err != nil {
+				return fmt.Errorf("write MCP stdio stream: %w", err)
+			}
+		}
+	}
+}
+
+func isMIMEHeaderName(name string) bool {
+	trimmed := strings.TrimSpace(name)
+	if trimmed == "" || trimmed != name {
+		return false
+	}
+	for i := 0; i < len(trimmed); i++ {
+		ch := trimmed[i]
+		isAlpha := (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z')
+		isDigit := ch >= '0' && ch <= '9'
+		if !isAlpha && !isDigit && ch != '-' && ch != '_' {
+			return false
+		}
+	}
+	return true
+}
+
+func readMCPMessage(reader *bufio.Reader) (mcpFraming, []byte, error) {
+	var first byte
+	for {
+		b, err := reader.ReadByte()
+		if err != nil {
+			return framingLine, nil, err
+		}
+		if b == ' ' || b == '\t' || b == '\r' || b == '\n' {
+			continue
+		}
+		first = b
+		if err := reader.UnreadByte(); err != nil {
+			return framingLine, nil, err
+		}
+		break
+	}
+
+	if first == '{' || first == '[' {
+		line, err := reader.ReadBytes('\n')
+		if err != nil && !errors.Is(err, io.EOF) {
+			return framingLine, nil, err
+		}
+		return framingLine, bytes.TrimSpace(line), nil
+	}
+
+	firstLine, err := reader.ReadBytes('\n')
+	if err != nil && !errors.Is(err, io.EOF) {
+		return framingLine, nil, err
+	}
+	trimmedFirst := strings.TrimRight(string(firstLine), "\r\n")
+	headerName, headerVal, hasColon := strings.Cut(trimmedFirst, ":")
+	if !hasColon || !isMIMEHeaderName(headerName) {
+		return framingLine, bytes.TrimSpace(firstLine), nil
+	}
+
+	contentLength := -1
+	if strings.EqualFold(headerName, "Content-Length") {
+		n, convErr := strconv.Atoi(strings.TrimSpace(headerVal))
+		if convErr != nil || n < 0 || n > maxMCPMessageBytes {
+			return framingContentLength, nil, errInvalidContentLength
+		}
+		contentLength = n
+	}
+	if errors.Is(err, io.EOF) {
+		return framingContentLength, nil, io.ErrUnexpectedEOF
+	}
+
+	for {
+		hdrLine, hdrErr := reader.ReadBytes('\n')
+		if hdrErr != nil && !(errors.Is(hdrErr, io.EOF) && len(hdrLine) > 0) {
+			if errors.Is(hdrErr, io.EOF) {
+				return framingContentLength, nil, io.ErrUnexpectedEOF
+			}
+			return framingContentLength, nil, hdrErr
+		}
+		trimmed := strings.TrimRight(string(hdrLine), "\r\n")
+		if trimmed == "" {
+			break
+		}
+		hName, hVal, ok := strings.Cut(trimmed, ":")
+		if !ok || !isMIMEHeaderName(hName) {
+			return framingContentLength, nil, errInvalidHeader
+		}
+		if strings.EqualFold(hName, "Content-Length") {
+			n, convErr := strconv.Atoi(strings.TrimSpace(hVal))
+			if convErr != nil || n < 0 || n > maxMCPMessageBytes {
+				return framingContentLength, nil, errInvalidContentLength
+			}
+			contentLength = n
+		}
+		if errors.Is(hdrErr, io.EOF) {
+			return framingContentLength, nil, io.ErrUnexpectedEOF
+		}
+	}
+
+	if contentLength < 0 {
+		return framingContentLength, nil, errMissingContentLength
+	}
+	body := make([]byte, contentLength)
+	if _, err := io.ReadFull(reader, body); err != nil {
+		if errors.Is(err, io.EOF) {
+			return framingContentLength, nil, io.ErrUnexpectedEOF
+		}
+		return framingContentLength, nil, err
+	}
+	return framingContentLength, body, nil
+}
+
+func writeMCPResponse(out io.Writer, mode mcpFraming, resp jsonRPCResponse) error {
+	payload, err := json.Marshal(resp)
+	if err != nil {
+		return err
+	}
+	return writeMCPPayload(out, mode, payload)
+}
+
+func writeMCPPayload(out io.Writer, mode mcpFraming, payload []byte) error {
+	safe := []byte(redactTokens(string(payload)))
+	var buf bytes.Buffer
+	switch mode {
+	case framingContentLength:
+		fmt.Fprintf(&buf, "Content-Length: %d\r\n\r\n", len(safe))
+		buf.Write(safe)
+	default:
+		buf.Write(safe)
+		buf.WriteByte('\n')
+	}
+	_, err := out.Write(buf.Bytes())
+	return err
+}
+
+func newJSONRPCErrorResponse(id json.RawMessage, code int, message string) jsonRPCResponse {
+	if len(id) == 0 {
+		id = json.RawMessage("null")
+	}
+	return jsonRPCResponse{
+		JSONRPC: "2.0",
+		ID:      id,
+		Error: &jsonRPCError{
+			Code:    code,
+			Message: redactTokens(message),
+		},
+	}
+}
+
+func (s *mcpStdioServer) handlePayload(ctx context.Context, payload []byte) ([]byte, bool) {
+	trimmed := bytes.TrimSpace(payload)
+	if len(trimmed) == 0 {
+		return nil, false
+	}
+	if trimmed[0] == '[' {
+		var batch []json.RawMessage
+		if err := json.Unmarshal(trimmed, &batch); err != nil {
+			resp, _ := json.Marshal(newJSONRPCErrorResponse(json.RawMessage("null"), jsonRPCParseError, "Invalid JSON-RPC payload"))
+			return resp, true
+		}
+		if len(batch) == 0 {
+			resp, _ := json.Marshal(newJSONRPCErrorResponse(json.RawMessage("null"), jsonRPCInvalidRequest, "Empty JSON-RPC batch"))
+			return resp, true
+		}
+		responses := make([]jsonRPCResponse, 0, len(batch))
+		for _, item := range batch {
+			if resp, ok := s.handleSingle(ctx, item); ok {
+				responses = append(responses, resp)
+			}
+		}
+		if len(responses) == 0 {
+			return nil, false
+		}
+		encoded, _ := json.Marshal(responses)
+		return encoded, true
+	}
+
+	resp, ok := s.handleSingle(ctx, trimmed)
+	if !ok {
+		return nil, false
+	}
+	encoded, _ := json.Marshal(resp)
+	return encoded, true
+}
+
+func (s *mcpStdioServer) handleSingle(ctx context.Context, raw []byte) (jsonRPCResponse, bool) {
+	var rawFields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &rawFields); err != nil || rawFields == nil {
+		return newJSONRPCErrorResponse(json.RawMessage("null"), jsonRPCParseError, "Parse error"), true
+	}
+	_, hasID := rawFields["id"]
+
+	var req jsonRPCRequest
+	if err := json.Unmarshal(raw, &req); err != nil {
+		return newJSONRPCErrorResponse(rawFields["id"], jsonRPCInvalidRequest, "Invalid JSON-RPC request"), true
+	}
+
+	if strings.HasPrefix(req.Method, "notifications/") && !hasID {
+		return jsonRPCResponse{}, false
+	}
+	if !hasID {
+		if req.JSONRPC != "2.0" || req.Method == "" {
+			return newJSONRPCErrorResponse(json.RawMessage("null"), jsonRPCInvalidRequest, "Invalid JSON-RPC request"), true
+		}
+		return jsonRPCResponse{}, false
+	}
+	if req.JSONRPC != "2.0" || req.Method == "" {
+		return newJSONRPCErrorResponse(req.ID, jsonRPCInvalidRequest, "Invalid JSON-RPC request"), true
+	}
+
+	if strings.HasPrefix(req.Method, "notifications/") {
+		return jsonRPCResponse{JSONRPC: "2.0", ID: req.ID, Result: map[string]any{}}, true
+	}
+
+	switch req.Method {
+	case "initialize":
+		return s.handleInitialize(req), true
+	case "ping":
+		return jsonRPCResponse{JSONRPC: "2.0", ID: req.ID, Result: map[string]any{}}, true
+	case "resources/list":
+		return jsonRPCResponse{JSONRPC: "2.0", ID: req.ID, Result: map[string]any{"resources": []any{}}}, true
+	case "resources/templates/list":
+		return jsonRPCResponse{JSONRPC: "2.0", ID: req.ID, Result: map[string]any{"resourceTemplates": []any{}}}, true
+	case "prompts/list":
+		return jsonRPCResponse{JSONRPC: "2.0", ID: req.ID, Result: map[string]any{"prompts": []any{}}}, true
+	case "tools/list":
+		return jsonRPCResponse{JSONRPC: "2.0", ID: req.ID, Result: map[string]any{"tools": batonMCPTools()}}, true
+	case "tools/call":
+		return s.handleToolsCall(ctx, req), true
+	default:
+		return newJSONRPCErrorResponse(req.ID, jsonRPCMethodNotFound, fmt.Sprintf("Method not found: %s", req.Method)), true
+	}
+}
+
+func (s *mcpStdioServer) handleInitialize(req jsonRPCRequest) jsonRPCResponse {
+	var params struct {
+		ProtocolVersion string `json:"protocolVersion"`
+	}
+	if len(req.Params) > 0 && string(req.Params) != "null" {
+		if err := json.Unmarshal(req.Params, &params); err != nil {
+			return newJSONRPCErrorResponse(req.ID, jsonRPCInvalidParams, "Invalid initialize params")
+		}
+	}
+	protocolVersion := defaultMCPProtocolVersion
+	if slices.Contains(supportedMCPProtocolVersions, params.ProtocolVersion) {
+		protocolVersion = params.ProtocolVersion
+	}
+	return jsonRPCResponse{
+		JSONRPC: "2.0",
+		ID:      req.ID,
+		Result: map[string]any{
+			"protocolVersion": protocolVersion,
+			"capabilities": map[string]any{
+				"tools": map[string]any{},
+			},
+			"serverInfo": map[string]any{
+				"name":    "baton",
+				"version": s.deps.version(),
+			},
+		},
+	}
+}
+
+func batonMCPTools() []mcpToolDefinition {
+	return []mcpToolDefinition{
+		{
+			Name:        "baton_list_workspaces",
+			Description: "List Baton workspaces accessible to the authenticated user or token.",
+			InputSchema: map[string]any{
+				"type":                 "object",
+				"properties":           map[string]any{},
+				"additionalProperties": false,
+			},
+		},
+		{
+			Name:        "baton_list_issues",
+			Description: "List and filter issues in a Baton workspace.",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"workspace": map[string]any{
+						"type":        "string",
+						"description": "Optional workspace slug or UUID override.",
+					},
+					"status": map[string]any{
+						"type":        "string",
+						"description": "Filter by workflow status key (for example: todo, in_progress, in_review, done).",
+					},
+					"project_id": map[string]any{
+						"type":        "string",
+						"description": "Filter by project UUID, or 'none' for issues without a project.",
+					},
+					"assignee_id": map[string]any{
+						"type":        "string",
+						"description": "Filter by assignee ('me', 'none', 'member:<uuid>', 'agent:<uuid>', 'squad:<uuid>', or an actor UUID).",
+					},
+					"assignee_type": map[string]any{
+						"type":        "string",
+						"enum":        []string{"member", "agent", "squad"},
+						"description": "Optional assignee actor type when assignee_id is a bare UUID.",
+					},
+					"search": map[string]any{
+						"type":        "string",
+						"description": "Search text matching issue identifier, title, or description.",
+					},
+					"limit": map[string]any{
+						"type":        "integer",
+						"minimum":     1,
+						"maximum":     200,
+						"default":     50,
+						"description": "Maximum number of issues to return (1 to 200).",
+					},
+				},
+				"additionalProperties": false,
+			},
+		},
+		{
+			Name:        "baton_get_issue",
+			Description: "Get full issue details and recent comments by issue identifier (e.g. BAT-12) or UUID.",
+			InputSchema: map[string]any{
+				"type":     "object",
+				"required": []string{"issue"},
+				"properties": map[string]any{
+					"issue": map[string]any{
+						"type":        "string",
+						"description": "Issue identifier (for example BAT-12) or UUID.",
+					},
+					"workspace": map[string]any{
+						"type":        "string",
+						"description": "Optional workspace slug or UUID override.",
+					},
+				},
+				"additionalProperties": false,
+			},
+		},
+		{
+			Name:        "baton_create_issue",
+			Description: "Create an issue in a Baton workspace. Assigning an agent or squad triggers execution automatically.",
+			InputSchema: map[string]any{
+				"type":     "object",
+				"required": []string{"title"},
+				"properties": map[string]any{
+					"title": map[string]any{
+						"type":        "string",
+						"description": "Issue title.",
+					},
+					"description": map[string]any{
+						"type":        "string",
+						"description": "Optional Markdown description.",
+					},
+					"status_key": map[string]any{
+						"type":        "string",
+						"description": "Optional initial workflow status key.",
+					},
+					"priority": map[string]any{
+						"type":        "string",
+						"description": "Optional priority (for example: urgent, high, medium, low, none).",
+					},
+					"project_id": map[string]any{
+						"type":        "string",
+						"description": "Optional project UUID, or 'none' for no project.",
+					},
+					"assignee_type": map[string]any{
+						"type":        "string",
+						"enum":        []string{"member", "agent", "squad"},
+						"description": "Optional assignee type (member, agent, or squad).",
+					},
+					"assignee_id": map[string]any{
+						"type":        "string",
+						"description": "Optional assignee UUID (or 'me' when assignee_type is 'member').",
+					},
+					"parent_id": map[string]any{
+						"type":        "string",
+						"description": "Optional parent issue identifier or UUID.",
+					},
+					"workspace": map[string]any{
+						"type":        "string",
+						"description": "Optional workspace slug or UUID override.",
+					},
+				},
+				"additionalProperties": false,
+			},
+		},
+		{
+			Name:        "baton_move_issue",
+			Description: "Move an issue to a new workflow status.",
+			InputSchema: map[string]any{
+				"type":     "object",
+				"required": []string{"issue", "status_key"},
+				"properties": map[string]any{
+					"issue": map[string]any{
+						"type":        "string",
+						"description": "Issue identifier (for example BAT-12) or UUID.",
+					},
+					"status_key": map[string]any{
+						"type":        "string",
+						"description": "Target workflow status key.",
+					},
+					"review_summary": map[string]any{
+						"type":        "string",
+						"description": "Optional delivery summary when moving into a human review step.",
+					},
+					"review_comment_id": map[string]any{
+						"type":        "string",
+						"description": "Optional delivery comment UUID when moving into a human review step.",
+					},
+					"workspace": map[string]any{
+						"type":        "string",
+						"description": "Optional workspace slug or UUID override.",
+					},
+				},
+				"additionalProperties": false,
+			},
+		},
+		{
+			Name:        "baton_assign_issue",
+			Description: "Update an issue's assignee (member, agent, squad, or none).",
+			InputSchema: map[string]any{
+				"type":     "object",
+				"required": []string{"issue", "assignee_type"},
+				"properties": map[string]any{
+					"issue": map[string]any{
+						"type":        "string",
+						"description": "Issue identifier (for example BAT-12) or UUID.",
+					},
+					"assignee_type": map[string]any{
+						"type":        "string",
+						"enum":        []string{"member", "agent", "squad", "none"},
+						"description": "Assignee actor type, or 'none' to clear the assignee.",
+					},
+					"assignee_id": map[string]any{
+						"type":        "string",
+						"description": "Assignee UUID (required unless assignee_type is 'none'; accepts 'me' when assignee_type is 'member').",
+					},
+					"workspace": map[string]any{
+						"type":        "string",
+						"description": "Optional workspace slug or UUID override.",
+					},
+				},
+				"additionalProperties": false,
+			},
+		},
+		{
+			Name:        "baton_add_comment",
+			Description: "Post a comment on an issue (supports @agent mentions and mid-run steering).",
+			InputSchema: map[string]any{
+				"type":     "object",
+				"required": []string{"issue", "body"},
+				"properties": map[string]any{
+					"issue": map[string]any{
+						"type":        "string",
+						"description": "Issue identifier (for example BAT-12) or UUID.",
+					},
+					"body": map[string]any{
+						"type":        "string",
+						"description": "Comment Markdown body.",
+					},
+					"reply_to_id": map[string]any{
+						"type":        "string",
+						"description": "Optional UUID of the comment to reply to.",
+					},
+					"workspace": map[string]any{
+						"type":        "string",
+						"description": "Optional workspace slug or UUID override.",
+					},
+				},
+				"additionalProperties": false,
+			},
+		},
+		{
+			Name:        "baton_list_roster",
+			Description: "List active agents and squads in a workspace along with runtime online status.",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"workspace": map[string]any{
+						"type":        "string",
+						"description": "Optional workspace slug or UUID override.",
+					},
+				},
+				"additionalProperties": false,
+			},
+		},
+	}
+}
+
+func toolSuccessResult(value any) mcpCallToolResult {
+	var formatted []byte
+	switch v := value.(type) {
+	case json.RawMessage:
+		var buf bytes.Buffer
+		if err := json.Indent(&buf, v, "", "  "); err == nil {
+			formatted = buf.Bytes()
+		} else {
+			formatted = v
+		}
+	default:
+		encoded, err := json.MarshalIndent(v, "", "  ")
+		if err != nil {
+			return toolErrorResult(fmt.Errorf("encode tool result: %w", err))
+		}
+		formatted = encoded
+	}
+	return mcpCallToolResult{
+		Content: []mcpTextContent{{
+			Type: "text",
+			Text: redactTokens(string(formatted)),
+		}},
+		IsError: false,
+	}
+}
+
+func toolErrorResult(err error) mcpCallToolResult {
+	return mcpCallToolResult{
+		Content: []mcpTextContent{{
+			Type: "text",
+			Text: redactTokens(err.Error()),
+		}},
+		IsError: true,
+	}
+}
+
+func decodeToolArgs[T any](raw json.RawMessage, dst *T) error {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || string(trimmed) == "null" {
+		return nil
+	}
+	dec := json.NewDecoder(bytes.NewReader(trimmed))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(dst); err != nil {
+		return fmt.Errorf("invalid tool arguments: %w", err)
+	}
+	if err := dec.Decode(new(json.RawMessage)); err != io.EOF {
+		return errors.New("invalid tool arguments: unexpected trailing data")
+	}
+	return nil
+}
+
+func (s *mcpStdioServer) handleToolsCall(ctx context.Context, req jsonRPCRequest) jsonRPCResponse {
+	var params struct {
+		Name      string          `json:"name"`
+		Arguments json.RawMessage `json:"arguments"`
+	}
+	if len(req.Params) == 0 || json.Unmarshal(req.Params, &params) != nil || strings.TrimSpace(params.Name) == "" {
+		return newJSONRPCErrorResponse(req.ID, jsonRPCInvalidParams, "Expected tool call params with a tool name")
+	}
+
+	var (
+		result mcpCallToolResult
+		known  = true
+	)
+	switch params.Name {
+	case "baton_list_workspaces":
+		result = s.callListWorkspaces(ctx, params.Arguments)
+	case "baton_list_issues":
+		result = s.callListIssues(ctx, params.Arguments)
+	case "baton_get_issue":
+		result = s.callGetIssue(ctx, params.Arguments)
+	case "baton_create_issue":
+		result = s.callCreateIssue(ctx, params.Arguments)
+	case "baton_move_issue":
+		result = s.callMoveIssue(ctx, params.Arguments)
+	case "baton_assign_issue":
+		result = s.callAssignIssue(ctx, params.Arguments)
+	case "baton_add_comment":
+		result = s.callAddComment(ctx, params.Arguments)
+	case "baton_list_roster":
+		result = s.callListRoster(ctx, params.Arguments)
+	default:
+		known = false
+	}
+	if !known {
+		return newJSONRPCErrorResponse(req.ID, jsonRPCInvalidParams, fmt.Sprintf("Unknown tool: %s", params.Name))
+	}
+	return jsonRPCResponse{
+		JSONRPC: "2.0",
+		ID:      req.ID,
+		Result:  result,
+	}
+}
+
+func (s *mcpStdioServer) authenticatedClient() (*Client, Config, error) {
+	if os.Getenv("BATON_RUN_TOKEN") != "" && s.serverChanged {
+		client, cfg, err := loggedInClient(s.cmd, s.deps, false)
+		if err != nil {
+			return nil, Config{}, err
+		}
+		cfg.ServerURL = s.serverFlag
+		overridden := NewClient(cfg)
+		overridden.unauthorized = client.unauthorized
+		if s.deps.HTTPClient != nil {
+			overridden.http = s.deps.HTTPClient
+		}
+		return overridden, cfg, nil
+	}
+	if os.Getenv("BATON_RUN_TOKEN") != "" {
+		client, cfg, err := loggedInClient(s.cmd, s.deps, false)
+		if err != nil {
+			return nil, Config{}, err
+		}
+		if s.deps.HTTPClient != nil {
+			client.http = s.deps.HTTPClient
+		}
+		return client, cfg, nil
+	}
+
+	cfg, err := loadConfig()
+	if err != nil {
+		return nil, Config{}, err
+	}
+	if s.serverChanged {
+		cfg.ServerURL = s.serverFlag
+	}
+	env := envToken()
+	clientCfg := cfg
+	if env != "" {
+		clientCfg.Token = env
+	}
+	if clientCfg.Token == "" {
+		return nil, Config{}, authError("you are not logged in. Run baton login")
+	}
+	if !validToken(clientCfg.Token) {
+		return nil, Config{}, authError("invalid token format. Run baton login")
+	}
+	client := NewClient(clientCfg)
+	if s.deps.HTTPClient != nil {
+		client.http = s.deps.HTTPClient
+	}
+	if env == "" {
+		if !s.serverChanged && cfg.TokenExpiresAt != nil && cfg.TokenExpiresAt.Sub(s.deps.Now()) < 7*24*time.Hour {
+			renewToken(s.cmd, client, cfg)
+		}
+		client.unauthorized = authError("saved login is no longer valid. Run baton login")
+	} else {
+		client.unauthorized = authError("the BATON_TOKEN value was rejected by the server")
+	}
+	return client, cfg, nil
+}
+
+func (s *mcpStdioServer) cacheWorkspaces(serverURL string, workspaces []mcpWorkspaceInfo) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	base := strings.TrimRight(serverURL, "/")
+	for _, ws := range workspaces {
+		if ws.Slug != "" && ws.ID != "" {
+			s.slugCache[base+"\x00"+ws.Slug] = ws.ID
+		}
+	}
+}
+
+func (s *mcpStdioServer) lookupCachedSlug(serverURL, slug string) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.slugCache[strings.TrimRight(serverURL, "/")+"\x00"+slug]
+}
+
+type mcpWorkspaceInfo struct {
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	Slug        string `json:"slug"`
+	IssuePrefix string `json:"issue_prefix,omitempty"`
+	Role        string `json:"role,omitempty"`
+}
+
+func (s *mcpStdioServer) resolveWorkspaceClient(ctx context.Context, toolWorkspace string) (*Client, string, error) {
+	client, cfg, err := s.authenticatedClient()
+	if err != nil {
+		return nil, "", err
+	}
+
+	rawWS := s.workspaceFlag
+	if rawWS == "" {
+		rawWS = strings.TrimSpace(toolWorkspace)
+	}
+	if rawWS == "" {
+		rawWS = strings.TrimSpace(cfg.WorkspaceID)
+	}
+	if rawWS == "" {
+		return nil, "", usageError("no workspace selected; pass workspace, start baton mcp serve with --workspace, or run baton workspace use")
+	}
+
+	var wsID string
+	if parsed, parseErr := uuid.Parse(rawWS); parseErr == nil {
+		wsID = parsed.String()
+	} else {
+		wsID = s.lookupCachedSlug(client.cfg.ServerURL, rawWS)
+		if wsID == "" {
+			if client.runAuthenticated() {
+				return nil, "", authError("BATON_RUN_TOKEN cannot resolve workspace slugs; provide a workspace UUID")
+			}
+			var me struct {
+				Workspaces []mcpWorkspaceInfo `json:"workspaces"`
+			}
+			if err := client.Do(ctx, http.MethodGet, "/api/me", nil, &me); err != nil {
+				return nil, "", err
+			}
+			s.cacheWorkspaces(client.cfg.ServerURL, me.Workspaces)
+			wsID = s.lookupCachedSlug(client.cfg.ServerURL, rawWS)
+			if wsID == "" {
+				if len(me.Workspaces) == 0 {
+					return nil, "", notFoundErrorf("no workspaces available")
+				}
+				slugs := make([]string, 0, len(me.Workspaces))
+				for _, ws := range me.Workspaces {
+					slugs = append(slugs, terminalText(ws.Slug))
+				}
+				return nil, "", notFoundErrorf("unknown workspace %q (available slugs: %s)", rawWS, strings.Join(slugs, ", "))
+			}
+		}
+	}
+
+	scopedCfg := client.cfg
+	scopedCfg.WorkspaceID = wsID
+	scoped := NewClient(scopedCfg)
+	scoped.unauthorized = client.unauthorized
+	if s.deps.HTTPClient != nil {
+		scoped.http = s.deps.HTTPClient
+	}
+	return scoped, wsID, nil
+}
+
+func (s *mcpStdioServer) callListWorkspaces(ctx context.Context, raw json.RawMessage) mcpCallToolResult {
+	var args struct{}
+	if err := decodeToolArgs(raw, &args); err != nil {
+		return toolErrorResult(err)
+	}
+	client, cfg, err := s.authenticatedClient()
+	if err != nil {
+		return toolErrorResult(err)
+	}
+	if client.runAuthenticated() {
+		return toolSuccessResult(map[string]any{
+			"default_workspace_id": cfg.WorkspaceID,
+			"workspaces": []mcpWorkspaceInfo{{
+				ID: cfg.WorkspaceID,
+			}},
+		})
+	}
+	var me struct {
+		Workspaces []mcpWorkspaceInfo `json:"workspaces"`
+	}
+	if err := client.Do(ctx, http.MethodGet, "/api/me", nil, &me); err != nil {
+		return toolErrorResult(err)
+	}
+	if me.Workspaces == nil {
+		me.Workspaces = []mcpWorkspaceInfo{}
+	}
+	s.cacheWorkspaces(client.cfg.ServerURL, me.Workspaces)
+	defaultWS := cfg.WorkspaceID
+	if s.workspaceFlag != "" {
+		if parsed, err := uuid.Parse(s.workspaceFlag); err == nil {
+			defaultWS = parsed.String()
+		} else if cached := s.lookupCachedSlug(client.cfg.ServerURL, s.workspaceFlag); cached != "" {
+			defaultWS = cached
+		}
+	}
+	return toolSuccessResult(map[string]any{
+		"default_workspace_id": defaultWS,
+		"workspaces":           me.Workspaces,
+	})
+}
+
+func resolveListAssigneeFilter(ctx context.Context, client *Client, assigneeID, assigneeType string) (string, error) {
+	val := strings.TrimSpace(assigneeID)
+	kind := strings.TrimSpace(assigneeType)
+	if val == "none" {
+		if kind != "" && kind != "none" {
+			return "", usageError("assignee_type must be omitted when assignee_id is 'none'")
+		}
+		return "none", nil
+	}
+	if val == "me" {
+		if kind != "" && kind != "member" {
+			return "", usageError("assignee_id 'me' is only valid for assignee_type 'member'")
+		}
+		me, err := client.me(ctx)
+		if err != nil {
+			return "", err
+		}
+		id, err := uuid.Parse(me.User.ID)
+		if err != nil {
+			return "", errors.New("the API profile has no valid user ID")
+		}
+		return "member:" + id.String(), nil
+	}
+	if prefix, candidate, ok := strings.Cut(val, ":"); ok {
+		switch prefix {
+		case "member", "agent", "squad":
+			id, err := uuid.Parse(candidate)
+			if err != nil {
+				return "", usageError("assignee_id must contain a valid UUID")
+			}
+			if kind != "" && kind != prefix {
+				return "", usageErrorf("assignee_type %q conflicts with assignee_id prefix %q", kind, prefix)
+			}
+			return prefix + ":" + id.String(), nil
+		default:
+			return "", usageError("assignee_id prefix must be member, agent, or squad")
+		}
+	}
+	id, err := uuid.Parse(val)
+	if err != nil {
+		return "", usageError("assignee_id must be 'me', 'none', '<member|agent|squad>:<uuid>', or a UUID")
+	}
+	if kind != "" {
+		switch kind {
+		case "member", "agent", "squad":
+			return kind + ":" + id.String(), nil
+		default:
+			return "", usageError("assignee_type must be member, agent, or squad")
+		}
+	}
+	for _, probeKind := range []string{"agent", "squad", "member"} {
+		if names := client.loadActorMap(ctx, probeKind); names != nil {
+			if _, ok := names[id.String()]; ok {
+				return probeKind + ":" + id.String(), nil
+			}
+		}
+	}
+	return "agent:" + id.String(), nil
+}
+
+func resolveMCPAssignee(ctx context.Context, client *Client, assigneeType, assigneeID string, allowNone bool) (*apiPerson, error) {
+	kind := strings.TrimSpace(assigneeType)
+	rawID := strings.TrimSpace(assigneeID)
+	if kind == "none" {
+		if !allowNone {
+			return nil, usageError("assignee_type must be member, agent, or squad")
+		}
+		if rawID != "" && rawID != "none" {
+			return nil, usageError("assignee_id must be omitted when assignee_type is 'none'")
+		}
+		return nil, nil
+	}
+	if kind == "" {
+		return nil, usageError("assignee_type is required when setting an assignee")
+	}
+	switch kind {
+	case "member", "agent", "squad":
+	default:
+		if allowNone {
+			return nil, usageError("assignee_type must be member, agent, squad, or none")
+		}
+		return nil, usageError("assignee_type must be member, agent, or squad")
+	}
+	if rawID == "" {
+		return nil, usageErrorf("assignee_id is required when assignee_type is %q", kind)
+	}
+	if kind == "member" && rawID == "me" {
+		me, err := client.me(ctx)
+		if err != nil {
+			return nil, err
+		}
+		id, err := uuid.Parse(me.User.ID)
+		if err != nil {
+			return nil, errors.New("the API profile has no valid user ID")
+		}
+		return &apiPerson{Type: "member", ID: id.String()}, nil
+	}
+	if prefix, rest, ok := strings.Cut(rawID, ":"); ok && prefix == kind {
+		rawID = rest
+	}
+	id, err := uuid.Parse(rawID)
+	if err != nil {
+		return nil, usageErrorf("assignee_id %q is not a valid UUID", assigneeID)
+	}
+	return &apiPerson{Type: kind, ID: id.String()}, nil
+}
+
+func resolveIssueRefUUID(ctx context.Context, client *Client, ref string) (string, error) {
+	trimmed := strings.TrimSpace(ref)
+	if id, err := uuid.Parse(trimmed); err == nil {
+		return id.String(), nil
+	}
+	if trimmed == "" {
+		return "", usageError("parent_id requires an issue UUID or identifier")
+	}
+	var parent struct {
+		ID uuid.UUID `json:"id"`
+	}
+	if err := client.Do(ctx, http.MethodGet, issuePath(trimmed), nil, &parent); err != nil {
+		return "", fmt.Errorf("resolve parent issue: %w", err)
+	}
+	if parent.ID == uuid.Nil {
+		return "", errors.New("the API returned no parent issue ID")
+	}
+	return parent.ID.String(), nil
+}
+
+func (s *mcpStdioServer) callListIssues(ctx context.Context, raw json.RawMessage) mcpCallToolResult {
+	var args struct {
+		Workspace    string `json:"workspace"`
+		Status       string `json:"status"`
+		ProjectID    string `json:"project_id"`
+		AssigneeID   string `json:"assignee_id"`
+		AssigneeType string `json:"assignee_type"`
+		Search       string `json:"search"`
+		Limit        *int   `json:"limit"`
+	}
+	if err := decodeToolArgs(raw, &args); err != nil {
+		return toolErrorResult(err)
+	}
+	limit := 50
+	if args.Limit != nil {
+		limit = *args.Limit
+		if limit < 1 || limit > 200 {
+			return toolErrorResult(usageError("limit must be between 1 and 200"))
+		}
+	}
+	client, _, err := s.resolveWorkspaceClient(ctx, args.Workspace)
+	if err != nil {
+		return toolErrorResult(err)
+	}
+
+	query := url.Values{"limit": {strconv.Itoa(limit)}}
+	if status := strings.TrimSpace(args.Status); status != "" {
+		query.Add("status_key", status)
+	}
+	if project := strings.TrimSpace(args.ProjectID); project != "" {
+		if project != "none" {
+			if _, err := uuid.Parse(project); err != nil {
+				return toolErrorResult(usageError("project_id must be a UUID or 'none'"))
+			}
+		}
+		query.Set("project_id", project)
+	}
+	if strings.TrimSpace(args.AssigneeID) != "" {
+		filter, err := resolveListAssigneeFilter(ctx, client, args.AssigneeID, args.AssigneeType)
+		if err != nil {
+			return toolErrorResult(err)
+		}
+		query.Set("assignee", filter)
+	}
+	if search := strings.TrimSpace(args.Search); search != "" {
+		query.Set("q", search)
+	}
+
+	var resp json.RawMessage
+	if err := client.Do(ctx, http.MethodGet, issuesPath+"?"+query.Encode(), nil, &resp); err != nil {
+		return toolErrorResult(err)
+	}
+	return toolSuccessResult(resp)
+}
+
+func (s *mcpStdioServer) callGetIssue(ctx context.Context, raw json.RawMessage) mcpCallToolResult {
+	var args struct {
+		Issue     string `json:"issue"`
+		Workspace string `json:"workspace"`
+	}
+	if err := decodeToolArgs(raw, &args); err != nil {
+		return toolErrorResult(err)
+	}
+	ref := strings.TrimSpace(args.Issue)
+	if ref == "" {
+		return toolErrorResult(usageError("issue is required"))
+	}
+	client, _, err := s.resolveWorkspaceClient(ctx, args.Workspace)
+	if err != nil {
+		return toolErrorResult(err)
+	}
+
+	var issue json.RawMessage
+	if err := client.Do(ctx, http.MethodGet, issuePath(ref), nil, &issue); err != nil {
+		return toolErrorResult(err)
+	}
+	var commentsEnvelope struct {
+		Comments json.RawMessage `json:"comments"`
+	}
+	var headers http.Header
+	if err := client.do(ctx, http.MethodGet, issuePath(ref)+"/comments", nil, &commentsEnvelope, &headers); err != nil {
+		return toolErrorResult(err)
+	}
+	if len(commentsEnvelope.Comments) == 0 {
+		commentsEnvelope.Comments = json.RawMessage("[]")
+	}
+
+	return toolSuccessResult(struct {
+		Issue             json.RawMessage `json:"issue"`
+		Comments          json.RawMessage `json:"comments"`
+		CommentsTruncated bool            `json:"comments_truncated,omitempty"`
+	}{
+		Issue:             issue,
+		Comments:          commentsEnvelope.Comments,
+		CommentsTruncated: headers.Get("X-Baton-Truncated") == "true",
+	})
+}
+
+func (s *mcpStdioServer) callCreateIssue(ctx context.Context, raw json.RawMessage) mcpCallToolResult {
+	var args struct {
+		Title        string  `json:"title"`
+		Description  *string `json:"description"`
+		StatusKey    string  `json:"status_key"`
+		Priority     string  `json:"priority"`
+		ProjectID    string  `json:"project_id"`
+		AssigneeType string  `json:"assignee_type"`
+		AssigneeID   string  `json:"assignee_id"`
+		ParentID     string  `json:"parent_id"`
+		Workspace    string  `json:"workspace"`
+	}
+	if err := decodeToolArgs(raw, &args); err != nil {
+		return toolErrorResult(err)
+	}
+	if strings.TrimSpace(args.Title) == "" {
+		return toolErrorResult(usageError("title is required"))
+	}
+	client, _, err := s.resolveWorkspaceClient(ctx, args.Workspace)
+	if err != nil {
+		return toolErrorResult(err)
+	}
+	hasAssignee := strings.TrimSpace(args.AssigneeType) != "" || strings.TrimSpace(args.AssigneeID) != ""
+	if client.runAuthenticated() && (strings.TrimSpace(args.ProjectID) != "" || hasAssignee) {
+		return toolErrorResult(authError("project_id and assignee require a personal login"))
+	}
+
+	input := map[string]any{"title": args.Title}
+	if args.Description != nil {
+		input["description"] = *args.Description
+	}
+	if status := strings.TrimSpace(args.StatusKey); status != "" {
+		input["status_key"] = status
+	}
+	if priority := strings.TrimSpace(args.Priority); priority != "" {
+		input["priority"] = priority
+	}
+	if project := strings.TrimSpace(args.ProjectID); project != "" {
+		if project == "none" {
+			input["project_id"] = nil
+		} else {
+			id, err := uuid.Parse(project)
+			if err != nil {
+				return toolErrorResult(usageError("project_id must be a UUID or 'none'"))
+			}
+			input["project_id"] = id.String()
+		}
+	}
+	if hasAssignee {
+		person, err := resolveMCPAssignee(ctx, client, args.AssigneeType, args.AssigneeID, false)
+		if err != nil {
+			return toolErrorResult(err)
+		}
+		input["assignee"] = person
+	}
+	if parent := strings.TrimSpace(args.ParentID); parent != "" {
+		parentUUID, err := resolveIssueRefUUID(ctx, client, parent)
+		if err != nil {
+			return toolErrorResult(err)
+		}
+		input["parent_id"] = parentUUID
+	}
+
+	var created json.RawMessage
+	if err := client.Do(ctx, http.MethodPost, issuesPath, input, &created); err != nil {
+		return toolErrorResult(err)
+	}
+	return toolSuccessResult(created)
+}
+
+func (s *mcpStdioServer) callMoveIssue(ctx context.Context, raw json.RawMessage) mcpCallToolResult {
+	var args struct {
+		Issue           string `json:"issue"`
+		StatusKey       string `json:"status_key"`
+		ReviewSummary   string `json:"review_summary"`
+		ReviewCommentID string `json:"review_comment_id"`
+		Workspace       string `json:"workspace"`
+	}
+	if err := decodeToolArgs(raw, &args); err != nil {
+		return toolErrorResult(err)
+	}
+	ref := strings.TrimSpace(args.Issue)
+	if ref == "" {
+		return toolErrorResult(usageError("issue is required"))
+	}
+	status := strings.TrimSpace(args.StatusKey)
+	if status == "" {
+		return toolErrorResult(usageError("status_key is required"))
+	}
+	client, _, err := s.resolveWorkspaceClient(ctx, args.Workspace)
+	if err != nil {
+		return toolErrorResult(err)
+	}
+
+	input := map[string]string{"status_key": status}
+	if summary := strings.TrimSpace(args.ReviewSummary); summary != "" {
+		input["review_summary"] = summary
+	}
+	if commentID := strings.TrimSpace(args.ReviewCommentID); commentID != "" {
+		id, err := uuid.Parse(commentID)
+		if err != nil {
+			return toolErrorResult(usageError("review_comment_id must be a UUID"))
+		}
+		input["review_comment_id"] = id.String()
+	}
+
+	var moved json.RawMessage
+	if err := client.Do(ctx, http.MethodPost, issuePath(ref)+"/move", input, &moved); err != nil {
+		return toolErrorResult(err)
+	}
+	return toolSuccessResult(moved)
+}
+
+func (s *mcpStdioServer) callAssignIssue(ctx context.Context, raw json.RawMessage) mcpCallToolResult {
+	var args struct {
+		Issue        string `json:"issue"`
+		AssigneeType string `json:"assignee_type"`
+		AssigneeID   string `json:"assignee_id"`
+		Workspace    string `json:"workspace"`
+	}
+	if err := decodeToolArgs(raw, &args); err != nil {
+		return toolErrorResult(err)
+	}
+	ref := strings.TrimSpace(args.Issue)
+	if ref == "" {
+		return toolErrorResult(usageError("issue is required"))
+	}
+	client, _, err := s.resolveWorkspaceClient(ctx, args.Workspace)
+	if err != nil {
+		return toolErrorResult(err)
+	}
+	if client.runAuthenticated() {
+		return toolErrorResult(authError("assigning an issue requires a personal login"))
+	}
+	person, err := resolveMCPAssignee(ctx, client, args.AssigneeType, args.AssigneeID, true)
+	if err != nil {
+		return toolErrorResult(err)
+	}
+
+	var updated json.RawMessage
+	if err := client.Do(ctx, http.MethodPatch, issuePath(ref), map[string]*apiPerson{"assignee": person}, &updated); err != nil {
+		return toolErrorResult(err)
+	}
+	return toolSuccessResult(updated)
+}
+
+func (s *mcpStdioServer) callAddComment(ctx context.Context, raw json.RawMessage) mcpCallToolResult {
+	var args struct {
+		Issue     string `json:"issue"`
+		Body      string `json:"body"`
+		ReplyToID string `json:"reply_to_id"`
+		Workspace string `json:"workspace"`
+	}
+	if err := decodeToolArgs(raw, &args); err != nil {
+		return toolErrorResult(err)
+	}
+	ref := strings.TrimSpace(args.Issue)
+	if ref == "" {
+		return toolErrorResult(usageError("issue is required"))
+	}
+	if strings.TrimSpace(args.Body) == "" {
+		return toolErrorResult(usageError("body is required"))
+	}
+	client, _, err := s.resolveWorkspaceClient(ctx, args.Workspace)
+	if err != nil {
+		return toolErrorResult(err)
+	}
+
+	input := map[string]string{"body": args.Body}
+	if replyTo := strings.TrimSpace(args.ReplyToID); replyTo != "" {
+		id, err := uuid.Parse(replyTo)
+		if err != nil {
+			return toolErrorResult(usageError("reply_to_id must be a UUID"))
+		}
+		input["reply_to_id"] = id.String()
+	}
+
+	var created json.RawMessage
+	if err := client.Do(ctx, http.MethodPost, issuePath(ref)+"/comments", input, &created); err != nil {
+		return toolErrorResult(err)
+	}
+	return toolSuccessResult(created)
+}
+
+type mcpRosterAgent struct {
+	ID             string  `json:"id"`
+	Name           string  `json:"name"`
+	Description    string  `json:"description,omitempty"`
+	Model          string  `json:"model,omitempty"`
+	RuntimeID      *string `json:"runtime_id"`
+	RuntimeMachine string  `json:"runtime_machine,omitempty"`
+	RuntimeCLIKind string  `json:"runtime_cli_kind,omitempty"`
+	RuntimeOnline  bool    `json:"runtime_online"`
+}
+
+type mcpRosterSquad struct {
+	ID                  string           `json:"id"`
+	Name                string           `json:"name"`
+	Description         string           `json:"description,omitempty"`
+	Mode                string           `json:"mode"`
+	LeaderAgentID       string           `json:"leader_agent_id"`
+	LeaderRuntimeOnline bool             `json:"leader_runtime_online"`
+	Members             []squadMemberRow `json:"members"`
+}
+
+func (s *mcpStdioServer) callListRoster(ctx context.Context, raw json.RawMessage) mcpCallToolResult {
+	var args struct {
+		Workspace string `json:"workspace"`
+	}
+	if err := decodeToolArgs(raw, &args); err != nil {
+		return toolErrorResult(err)
+	}
+	client, wsID, err := s.resolveWorkspaceClient(ctx, args.Workspace)
+	if err != nil {
+		return toolErrorResult(err)
+	}
+
+	var agentsResp struct {
+		Agents []struct {
+			ID          string  `json:"id"`
+			Name        string  `json:"name"`
+			Description string  `json:"description"`
+			Model       string  `json:"model"`
+			RuntimeID   *string `json:"runtime_id"`
+		} `json:"agents"`
+	}
+	if err := client.Do(ctx, http.MethodGet, agentsPath, nil, &agentsResp); err != nil {
+		return toolErrorResult(err)
+	}
+
+	var squadsResp struct {
+		Squads []squadRow `json:"squads"`
+	}
+	if err := client.Do(ctx, http.MethodGet, squadsPath, nil, &squadsResp); err != nil {
+		return toolErrorResult(err)
+	}
+
+	runtimesByID := make(map[string]runtimeRow)
+	var runtimesList []runtimeRow
+	if !client.runAuthenticated() {
+		var runtimesResp struct {
+			Runtimes []runtimeRow `json:"runtimes"`
+		}
+		if err := client.Do(ctx, http.MethodGet, runtimesPath, nil, &runtimesResp); err != nil {
+			var apiErr *APIError
+			if !errors.As(err, &apiErr) || (apiErr.Status != http.StatusForbidden && apiErr.Status != http.StatusUnauthorized && apiErr.Status != http.StatusNotFound) {
+				return toolErrorResult(err)
+			}
+		} else {
+			runtimesList = runtimesResp.Runtimes
+			for _, rt := range runtimesResp.Runtimes {
+				runtimesByID[rt.ID] = rt
+			}
+		}
+	}
+	if runtimesList == nil {
+		runtimesList = []runtimeRow{}
+	}
+
+	agentOnline := make(map[string]bool, len(agentsResp.Agents))
+	rosterAgents := make([]mcpRosterAgent, 0, len(agentsResp.Agents))
+	for _, a := range agentsResp.Agents {
+		entry := mcpRosterAgent{
+			ID:          a.ID,
+			Name:        a.Name,
+			Description: a.Description,
+			Model:       a.Model,
+			RuntimeID:   a.RuntimeID,
+		}
+		if a.RuntimeID != nil && *a.RuntimeID != "" {
+			if rt, ok := runtimesByID[*a.RuntimeID]; ok {
+				entry.RuntimeMachine = rt.MachineName
+				entry.RuntimeCLIKind = rt.CLIKind
+				entry.RuntimeOnline = rt.Online
+			}
+		}
+		agentOnline[a.ID] = entry.RuntimeOnline
+		rosterAgents = append(rosterAgents, entry)
+	}
+
+	rosterSquads := make([]mcpRosterSquad, 0, len(squadsResp.Squads))
+	for _, sq := range squadsResp.Squads {
+		members := sq.Members
+		if members == nil {
+			members = []squadMemberRow{}
+		}
+		rosterSquads = append(rosterSquads, mcpRosterSquad{
+			ID:                  sq.ID,
+			Name:                sq.Name,
+			Description:         sq.Description,
+			Mode:                sq.Mode,
+			LeaderAgentID:       sq.LeaderAgentID,
+			LeaderRuntimeOnline: agentOnline[sq.LeaderAgentID],
+			Members:             members,
+		})
+	}
+
+	return toolSuccessResult(map[string]any{
+		"workspace_id": wsID,
+		"agents":       rosterAgents,
+		"squads":       rosterSquads,
+		"runtimes":     runtimesList,
+	})
+}
+
+func mcpConnectCommand(deps Deps, workspaceFlag, serverFlag *string) *cobra.Command {
+	var (
+		configFile string
+		serverName string
+		printOnly  bool
+		jsonFlag   bool
+		outputFmt  string
+	)
+	cmd := &cobra.Command{
+		Use:   "connect <target>",
+		Short: "Register Baton as an MCP server in an IDE or desktop client",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if outputFmt != "table" && outputFmt != "json" {
+				return usageError("--output must be table or json")
+			}
+			target := strings.ToLower(strings.TrimSpace(args[0]))
+			if !slices.Contains(supportedMCPTargets, target) {
+				return usageErrorf("unknown MCP target %q; expected %s", args[0], strings.Join(supportedMCPTargets, ", "))
+			}
+			name := strings.TrimSpace(serverName)
+			if name == "" {
+				return usageError("--server-name must not be empty")
+			}
+
+			var srvURL string
+			if cmd.Flags().Changed("server") {
+				srvURL = strings.TrimSpace(*serverFlag)
+				if _, err := parseBaseURL(srvURL); err != nil {
+					return UsageError{err}
+				}
+			}
+
+			ws := strings.TrimSpace(*workspaceFlag)
+			if ws == "" {
+				if os.Getenv("BATON_RUN_TOKEN") != "" {
+					ws = strings.TrimSpace(os.Getenv("BATON_WORKSPACE_ID"))
+				} else {
+					cfg, err := loadConfig()
+					if err != nil {
+						return err
+					}
+					ws = strings.TrimSpace(cfg.WorkspaceID)
+				}
+			}
+
+			exe := "baton"
+			if deps.Executable != nil {
+				if resolved, err := deps.Executable(); err == nil && strings.TrimSpace(resolved) != "" {
+					exe = resolved
+				}
+			}
+
+			serveArgs := []string{"mcp", "serve"}
+			if ws != "" {
+				serveArgs = append(serveArgs, "--workspace", ws)
+			}
+			if cmd.Flags().Changed("server") {
+				serveArgs = append(serveArgs, "--server", srvURL)
+			}
+
+			topKey := "mcpServers"
+			entry := map[string]any{
+				"command": exe,
+				"args":    serveArgs,
+			}
+			if target == "vscode" {
+				topKey = "servers"
+				entry = map[string]any{
+					"type":    "stdio",
+					"command": exe,
+					"args":    serveArgs,
+				}
+			}
+
+			if printOnly {
+				snippet := map[string]any{
+					topKey: map[string]any{
+						name: entry,
+					},
+				}
+				encoded, err := json.MarshalIndent(snippet, "", "  ")
+				if err != nil {
+					return fmt.Errorf("encode MCP snippet: %w", err)
+				}
+				_, err = fmt.Fprintln(cmd.OutOrStdout(), string(encoded))
+				return err
+			}
+
+			targetPath := strings.TrimSpace(configFile)
+			if targetPath == "" {
+				var err error
+				targetPath, err = defaultMCPConfigPath(target, deps.targetOS())
+				if err != nil {
+					return err
+				}
+			}
+
+			if err := upsertMCPConfigFile(targetPath, topKey, name, entry); err != nil {
+				return err
+			}
+
+			if jsonFlag || outputFmt == "json" {
+				payload, err := json.MarshalIndent(map[string]any{
+					"target":      target,
+					"server_name": name,
+					"config_path": targetPath,
+					"command":     exe,
+					"args":        serveArgs,
+					"config":      entry,
+				}, "", "  ")
+				if err != nil {
+					return fmt.Errorf("encode JSON output: %w", err)
+				}
+				_, err = fmt.Fprintln(cmd.OutOrStdout(), string(payload))
+				return err
+			}
+
+			if _, err := fmt.Fprintf(cmd.OutOrStdout(), "Configured MCP server %q for %s in %s\n", tableText(name), tableText(target), tableText(targetPath)); err != nil {
+				return err
+			}
+			_, err := fmt.Fprintf(cmd.OutOrStdout(), "Reload or restart %s to load Baton MCP tools.\n", mcpTargetDisplayName(target))
+			return err
+		},
+	}
+
+	cmd.Flags().StringVar(&configFile, "config-path", "", "Override path to the client MCP configuration file")
+	cmd.Flags().StringVar(&serverName, "server-name", "baton", "Server key to register in the client configuration")
+	cmd.Flags().BoolVar(&printOnly, "print", false, "Print the configuration snippet to stdout without modifying files")
+	cmd.Flags().BoolVar(&jsonFlag, "json", false, "Output result as JSON")
+	cmd.Flags().StringVar(&outputFmt, "output", "table", "Output format: table or json")
+	return cmd
+}
+
+func defaultMCPConfigPath(target, goos string) (string, error) {
+	if target == "vscode" {
+		return filepath.Join(".vscode", "mcp.json"), nil
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", fmt.Errorf("find home directory: %w", err)
+	}
+	switch target {
+	case "cursor":
+		return filepath.Join(home, ".cursor", "mcp.json"), nil
+	case "claude-desktop":
+		switch goos {
+		case "darwin":
+			return filepath.Join(home, "Library", "Application Support", "Claude", "claude_desktop_config.json"), nil
+		case "windows":
+			appdata := strings.TrimSpace(os.Getenv("APPDATA"))
+			if appdata == "" {
+				appdata = filepath.Join(home, "AppData", "Roaming")
+			}
+			return filepath.Join(appdata, "Claude", "claude_desktop_config.json"), nil
+		default:
+			return filepath.Join(home, ".config", "Claude", "claude_desktop_config.json"), nil
+		}
+	case "claude-code":
+		return filepath.Join(home, ".claude.json"), nil
+	case "windsurf":
+		return filepath.Join(home, ".codeium", "windsurf", "mcp_config.json"), nil
+	default:
+		return "", usageErrorf("unknown MCP target %q", target)
+	}
+}
+
+func mcpTargetDisplayName(target string) string {
+	switch target {
+	case "cursor":
+		return "Cursor"
+	case "claude-desktop":
+		return "Claude Desktop"
+	case "claude-code":
+		return "Claude Code"
+	case "vscode":
+		return "VS Code"
+	case "windsurf":
+		return "Windsurf"
+	default:
+		return target
+	}
+}
+
+func upsertMCPConfigFile(path, topKey, serverName string, entry map[string]any) error {
+	rootMap := make(map[string]any)
+	fileMode := os.FileMode(0o600)
+
+	if info, statErr := os.Stat(path); statErr == nil {
+		if info.IsDir() {
+			return usageErrorf("%s is a directory, expected a JSON config file", path)
+		}
+		fileMode = info.Mode().Perm()
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			return fmt.Errorf("read %s: %w", path, err)
+		}
+		trimmed := bytes.TrimSpace(raw)
+		if len(trimmed) > 0 {
+			dec := json.NewDecoder(bytes.NewReader(trimmed))
+			dec.UseNumber()
+			if err := dec.Decode(&rootMap); err != nil || rootMap == nil {
+				return usageErrorf("%s contains invalid JSON configuration", path)
+			}
+			if err := dec.Decode(new(json.RawMessage)); err != io.EOF {
+				return usageErrorf("%s contains invalid JSON configuration", path)
+			}
+		}
+	} else if !errors.Is(statErr, os.ErrNotExist) {
+		return fmt.Errorf("stat %s: %w", path, statErr)
+	}
+
+	var serversMap map[string]any
+	if existing, exists := rootMap[topKey]; exists && existing != nil {
+		cast, ok := existing.(map[string]any)
+		if !ok {
+			return usageErrorf("%s field %q must be a JSON object", path, topKey)
+		}
+		serversMap = cast
+	} else {
+		serversMap = make(map[string]any)
+	}
+	serversMap[serverName] = entry
+	rootMap[topKey] = serversMap
+
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return fmt.Errorf("create config directory %s: %w", dir, err)
+	}
+
+	tmp, err := os.CreateTemp(dir, ".baton-mcp-*")
+	if err != nil {
+		return fmt.Errorf("create temporary config file: %w", err)
+	}
+	tmpName := tmp.Name()
+	defer os.Remove(tmpName)
+
+	encoded, err := json.MarshalIndent(rootMap, "", "  ")
+	if err != nil {
+		tmp.Close()
+		return fmt.Errorf("encode MCP configuration: %w", err)
+	}
+	encoded = append(encoded, '\n')
+
+	if _, err := tmp.Write(encoded); err != nil {
+		tmp.Close()
+		return fmt.Errorf("write temporary config file: %w", err)
+	}
+	if err := tmp.Chmod(fileMode); err != nil {
+		tmp.Close()
+		return fmt.Errorf("set permissions on temporary config file: %w", err)
+	}
+	if err := tmp.Sync(); err != nil {
+		tmp.Close()
+		return fmt.Errorf("sync temporary config file: %w", err)
+	}
+	if err := tmp.Close(); err != nil {
+		return fmt.Errorf("close temporary config file: %w", err)
+	}
+	if err := os.Rename(tmpName, path); err != nil {
+		return fmt.Errorf("replace %s: %w", path, err)
+	}
+	return nil
+}

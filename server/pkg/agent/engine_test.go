@@ -6,7 +6,7 @@ import (
 )
 
 func TestKindConstantsNameEveryEngine(t *testing.T) {
-	kinds := []string{KindPi, KindClaude, KindCodex, KindGrok}
+	kinds := []string{KindPi, KindClaude, KindCodex, KindGrok, KindPraisonAI}
 	if !slices.Equal(EngineKinds(), kinds) {
 		t.Fatalf("EngineKinds() = %v, want %v", EngineKinds(), kinds)
 	}

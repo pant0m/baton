@@ -63,6 +63,20 @@ EOF`,
 {"type":"text","data":"\n\nBye"}
 {"type":"end","sessionId":"s1"}
 EOF`,
+	"praisonai": `/bin/cat >/dev/null
+cat <<'EOF'
+{"type":"session","session_id":"s1"}
+{"type":"thinking","text":"plan"}
+{"type":"text_delta","delta":"Hello"}
+{"type":"assistant","text":"Hello"}
+{"type":"tool_call","call_id":"call-1","name":"read","args":{"path":"a"}}
+{"type":"tool_update","call_id":"call-1","name":"read","output":"reading"}
+{"type":"tool_result","call_id":"call-1","name":"read","output":"done","is_error":false}
+{"type":"text_delta","delta":"Bye"}
+{"type":"assistant","text":"Bye"}
+{"type":"usage","provider":"ollama","model":"qwen2.5-coder:7b","input_tokens":12,"output_tokens":5,"cache_read_tokens":2}
+{"type":"end","session_id":"s1"}
+EOF`,
 }
 
 type toolStep struct {

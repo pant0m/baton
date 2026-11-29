@@ -42,9 +42,9 @@ describe("zh-CN catalog", () => {
     expect(t("viewMenuActive")).toBe("视图：{name}");
   });
 
-  it("has no dead keys: every key is referenced by name in packages/views, apps/web or e2e", () => {
+  it("has no dead keys: every key is referenced by name in packages/views, apps/web, apps/desktop/src or e2e", () => {
     // Keys are always written out in full (no `t(\`prefix${kind}\`)`), so a key that no source names is unused.
-    const code = ["packages/views", "apps/web", "e2e"].flatMap(dir => sources(join(repoRoot, dir))).join("\n");
+    const code = ["packages/views", "apps/web", "apps/desktop/src", "e2e"].flatMap(dir => sources(join(repoRoot, dir))).join("\n");
     const referenced = new Set(code.match(/\b[a-z][A-Za-z0-9]*\b/gu));
     expect(Object.keys(zh).filter(key => !referenced.has(key))).toEqual([]);
   });
