@@ -17,42 +17,42 @@ const runtime = {
 };
 const offline = { ...runtime, id: "runtime-2", machine_id: "machine-2", machine_name: "Laptop", online: false };
 
-const commands = (input: Parameters<typeof connectCommands>[0]) => connectCommands(input).map(step => step.command);
-
-test("this machine on the default web address only needs login, workspace and daemon", () => {
-  expect(commands({ target: "this", appUrl: "http://127.0.0.1:3000/", slug: "acme", serverUrl: "<api>" })).toEqual([
-    "baton login", "baton workspace use acme", "baton daemon start",
+test("this machine on the default web address runs a single setup command", () => {
+  expect(connectCommands({ target: "this", appUrl: "http://127.0.0.1:3000/", slug: "acme", serverUrl: "<api>" })).toEqual([
+    { kind: "setup", command: "baton setup --workspace acme" },
   ]);
 });
 
-test("this machine on localhost or IPv6 loopback port 3000 sets app_url without an unnecessary server_url step", () => {
+test("this machine on localhost or IPv6 loopback port 3000 passes app-url without an unnecessary server-url", () => {
   for (const appUrl of ["http://localhost:3000/", "http://[::1]:3000/"]) {
     expect(connectCommands({ target: "this", appUrl, slug: "acme", serverUrl: "<api>" })).toEqual([
-      { kind: "appUrl", command: `baton config set app_url ${appUrl.slice(0, -1)}` },
-      { kind: "login", command: "baton login" },
-      { kind: "workspace", command: "baton workspace use acme" },
-      { kind: "daemon", command: "baton daemon start" },
+      { kind: "setup", command: `baton setup --app-url ${appUrl.slice(0, -1)} --workspace acme` },
     ]);
   }
 });
 
-test("this machine on a custom web address sets app_url and quotes angle-bracket server_url placeholders", () => {
+test("this machine on a custom web address passes app-url and quotes angle-bracket server-url placeholders", () => {
   expect(connectCommands({ target: "this", appUrl: "http://127.0.0.1:3001/", slug: "acme", serverUrl: "<api>" })).toEqual([
-    { kind: "appUrl", command: "baton config set app_url http://127.0.0.1:3001" },
-    { kind: "serverUrl", command: "baton config set server_url '<api>'" },
-    { kind: "login", command: "baton login" },
-    { kind: "workspace", command: "baton workspace use acme" },
-    { kind: "daemon", command: "baton daemon start" },
+    { kind: "setup", command: "baton setup --app-url http://127.0.0.1:3001 --server-url '<api>' --workspace acme" },
   ]);
 });
 
-test("another machine always sets server_url and signs in with a token", () => {
-  for (const appUrl of ["http://127.0.0.1:3000", "https://baton.example.test"]) {
-    expect(commands({ target: "other", appUrl, slug: "acme", serverUrl: "https://api.example.test/" })).toEqual([
-      "baton config set server_url https://api.example.test", "baton login --token",
-      "baton workspace use acme", "baton daemon start",
-    ]);
-  }
+test("another machine from a loopback web origin installs via serverUrl and runs token setup", () => {
+  expect(connectCommands({ target: "other", appUrl: "http://127.0.0.1:3000/", slug: "acme", serverUrl: "<api>" })).toEqual([
+    { kind: "install", command: "curl -fsSL '<api>/api/cli/install.sh' | sh" },
+    { kind: "setupToken", command: "baton setup --server-url '<api>' --token --workspace acme" },
+  ]);
+  expect(connectCommands({ target: "other", appUrl: "http://localhost:13100/", slug: "acme", serverUrl: "https://api.example.test/" })).toEqual([
+    { kind: "install", command: "curl -fsSL https://api.example.test/api/cli/install.sh | sh" },
+    { kind: "setupToken", command: "baton setup --server-url https://api.example.test --token --workspace acme" },
+  ]);
+});
+
+test("another machine from a public web origin installs directly from appUrl and runs token setup", () => {
+  expect(connectCommands({ target: "other", appUrl: "https://baton.example.test/", slug: "acme", serverUrl: "<api>" })).toEqual([
+    { kind: "install", command: "curl -fsSL https://baton.example.test/api/cli/install.sh | sh" },
+    { kind: "setupToken", command: "baton setup --server-url '<api>' --token --workspace acme" },
+  ]);
 });
 
 test("a runtime counts as newly connected only if it is online and was not online before", () => {
@@ -109,15 +109,33 @@ test("the connect dialog lists copyable commands and reports a newly online runt
     target: "this", appUrl: window.location.origin, slug: workspace.slug, serverUrl: t("runtimeServerUrlPlaceholder"),
   }).map(step => step.command));
   fireEvent.click(dialog.getByRole("button", { name: t("runtimeConnectOther") }));
+  const placeholder = t("runtimeServerUrlPlaceholder");
+  const tokenSetup = `baton setup --server-url '${placeholder}' --token --workspace ${workspace.slug}`;
   expect(codes()).toEqual([
-    `baton config set server_url '${t("runtimeServerUrlPlaceholder")}'`, "baton login --token",
-    `baton workspace use ${workspace.slug}`, "baton daemon start",
+    `curl -fsSL '${placeholder}/api/cli/install.sh' | sh`,
+    tokenSetup,
   ]);
   expect(dialog.getByRole("link", { name: t("runtimeStepLoginTokenLink") }).getAttribute("href"))
     .toBe(`/${workspace.slug}/settings/tokens`);
-  fireEvent.click(dialog.getByRole("button", { name: t("runtimeCopyCommand", { number: 3 }) }));
+  fireEvent.click(dialog.getByRole("button", { name: t("runtimeCopyCommand", { number: 2 }) }));
   expect(await dialog.findByText(t("runtimeCommandCopied"))).toBeTruthy();
-  expect(writeText).toHaveBeenCalledWith(`baton workspace use ${workspace.slug}`);
+  expect(writeText).toHaveBeenCalledWith(tokenSetup);
+
+  const opsSummary = dialog.getByText(t("runtimeOpsTitle"));
+  const opsDetails = opsSummary.closest("details");
+  expect(opsDetails?.open).toBe(false);
+  expect(opsDetails?.closest(".overflow-y-auto")).not.toBeNull();
+  fireEvent.click(opsSummary);
+  for (const [command, description] of [
+    ["baton daemon status", t("runtimeOpsStatus")],
+    ["baton daemon logs -f", t("runtimeOpsLogs")],
+    ["baton daemon autostart enable", t("runtimeOpsAutostart")],
+    ["baton daemon stop", t("runtimeOpsStop")],
+  ] as const) {
+    expect(within(opsDetails!).getByText(command)).toBeTruthy();
+    expect(within(opsDetails!).getByText(description)).toBeTruthy();
+  }
+
   const waiting = dialog.getByText(t("runtimeConnectWaiting"));
   expect(waiting.closest(".overflow-y-auto")).toBeNull();
 

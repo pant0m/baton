@@ -70,7 +70,7 @@ openssl rand -hex 32
 - 新建智能体时默认选中第一个在线执行端，编辑时保留原有绑定（包括未绑定）。「模型」可以直接输入模型 ID，也可以搜索在线执行端返回的模型列表（按提供方分组）。选择「使用运行时默认模型」时该项留空。列表会在服务端缓存，输入框旁的刷新按钮会让执行端立即重新获取。
 - 「技能」列表可以按名称或描述搜索；技能来自多种来源时，还可以按来源筛选。技能库支持四种添加方式。可以手动编写，从本地上传 `SKILL.md`、目录或 ZIP，从 GitHub 地址导入，或从在线执行端发现并复制。遇到同名技能时，可以停止、覆盖并保留原有绑定、另存或跳过。技能可能包含脚本，脚本以执行端的操作系统用户身份运行，没有沙箱隔离。请确认来源可信后再绑定启用。
 - 在工作区「MCP 服务」中配置共享服务，再到智能体详情页分配。详情页也能配置仅此智能体使用的私有服务。出现同名服务时，优先使用智能体私有配置，其次是工作区共享配置，再次是本机 CLI 配置。已保存的密钥值不会回显，可以替换或清除。
-- 「运行时」显示已注册机器的在线状态、CLI 版本、并发数和最近心跳。支持本地目录并行隔离的执行端会标注「支持并行 Worktree」。离线运行时默认隐藏，勾选「显示离线运行时」可查看，页面会提示隐藏了几个。点「连接机器」可以复制在这台电脑或另一台机器上接入所需的命令（另一台机器用 API 令牌登录）；弹窗打开后有新的运行时上线，会提示连接成功。在项目中选择「添加本地目录」，可以通过在线执行端浏览目录并绑定项目资源。
+- 「运行时」显示已注册机器的在线状态、CLI 版本、并发数和最近心跳，同一个工作区可以接入任意多台客户端机器，数量不限。支持本地目录并行隔离的执行端会标注「支持并行 Worktree」。离线运行时默认隐藏，勾选「显示离线运行时」可查看，页面会提示隐藏了几个。点「连接机器」可复制在这台电脑（单条 `baton setup`）或另一台机器（`curl -fsSL <地址>/api/cli/install.sh | sh` 安装命令行 + `baton setup --token`）上的一键接入命令，并可展开查看常用守护进程与开机自启命令；弹窗打开后有新的运行时上线，会提示连接成功。在项目中选择「添加本地目录」，可以通过在线执行端浏览目录并绑定项目资源。
 - 供应商与订阅状态：「运行时」页右上角的「供应商状态」和「用量分析」页的「执行端供应商与订阅状态」卡片，会通过在线执行端实时检查每个模型供应商的凭据是否就绪，显示认证方式（OAuth 订阅、API 密钥或环境变量）、到期时间和可用模型数（`GET /api/runtimes/{id}/providers`，点「刷新状态」重新检测）。执行端收到 `providers.status` 请求后，Pi 运行时对每个供应商运行 `pi auth check --provider <名称> --json --no-refresh`，Claude Code 运行时运行 `claude auth status`（供应商 `anthropic`），Codex 运行时运行 `codex login status`（供应商 `openai`），Grok 运行时从 `grok models` 读取登录状态和模型列表（供应商 `xai`）。只回传就绪状态、认证方式、原因代码、到期时间和模型数；不刷新令牌，不上传密钥、令牌、账号信息或本地凭据文件内容。
 - 离线运行时清理：工作区所有者和管理员勾选「显示离线运行时」后，可以点离线运行时行末的「删除」。确认弹窗会列出绑定在它上面的智能体，删除后这些智能体变为「未绑定运行时」，需要重新选择运行时才能继续运行；历史运行记录保留。在线运行时没有删除按钮；还有已认领或运行中运行的运行时也会被拒绝删除。之后在那台机器上重新启动执行端，会以新的运行时 ID 重新注册。
 - 将任务分配给智能体时，待规划（`backlog`）任务移出该状态后才会触发运行。任务的「动态」显示每次运行的状态、智能体、尝试次数、触发来源和失败原因。可在运行卡片上停止排队中或执行中的运行，点击「查看执行日志」可查看运行状态、实时耗时、令牌合计和 CLI 上报的费用，缺失费用会标注为部分或未知。宽屏上可按类型筛选左侧步骤并在右侧查看详情，窄屏上点开步骤即可在原处查看。运行中选中最新一步时，时间线会跟随新步骤。点击「加载更多运行」可查看更早的运行。临时故障会自动重试一次，重试失败时，仍处于处理中的任务会退回待处理。归档智能体会取消其未结束的运行，历史记录仍可查看。
@@ -101,8 +101,15 @@ openssl rand -hex 32
 
 ## 命令行
 
-运行 `make cli` 生成 `server/bin/baton`。以下命令假设已将该目录加入 `PATH`，也可以在仓库根目录将 `baton` 写成 `./server/bin/baton`。
+在服务端或本地开发机器运行 `make cli` 生成当前平台的 `server/bin/baton`；运行 `make cli-dist` 可交叉编译多平台 `baton` 分发二进制，供服务端通过 `/api/cli/install.sh` 对外托管（Next.js 的 `/api/*` 代理同样转发该路由）。任意 POSIX 客户端机器可直接运行以下命令下载并安装匹配当前系统与架构的 `baton`：
 
+```sh
+curl -fsSL <地址>/api/cli/install.sh | sh
+```
+
+以下说明假设 `baton` 已加入 `PATH`（本地开发也可在仓库根目录写成 `./server/bin/baton`）。
+
+- `baton setup` 一键接入向导：支持 `--app-url`、`--server-url`、`--token`、`--workspace <网址名>` 等参数，自动保存地址配置、完成浏览器授权或 API 令牌登录、选定工作区，并在后台启动 `baton daemon`。
 - `baton login` 打印授权链接并尝试打开浏览器。在网页中登录并授权后，命令行会保存凭据。
 - `baton login --token` 使用网页中创建的 API 令牌登录。命令从 `BATON_TOKEN` 或标准输入读取令牌。通过标准输入提供的令牌会保存到本地，从环境变量读取的令牌仅用于当前命令。
 - `baton version` 显示版本。
@@ -110,7 +117,7 @@ openssl rand -hex 32
 - `baton whoami` 显示当前账号和所选工作区。
 - `baton workspace list` 列出可访问的工作区，`baton workspace use <网址名>` 选择工作区。
 
-命令行默认使用服务端网址 `http://127.0.0.1:8080` 和网页网址 `http://127.0.0.1:3000`。如果改了服务端或网页的端口，登录前分别用 `baton config set server_url '<服务端网址>'` 和 `baton config set app_url '<网页网址>'` 更新地址。
+命令行默认使用服务端网址 `http://127.0.0.1:8080` 和网页网址 `http://127.0.0.1:3000`。如果改了服务端或网页的端口，可以在 `baton setup` 中传入 `--server-url` 和 `--app-url`，或分别用 `baton config set server_url '<服务端网址>'` 和 `baton config set app_url '<网页网址>'` 更新地址。
 
 命令失败时，错误信息写入标准错误，退出码表示失败的类别，脚本可以据此分支：
 
@@ -148,16 +155,41 @@ baton squad list
 
 ### 启动执行端与导入技能
 
-先用个人访问令牌登录并选择工作区。在执行机器安装、配置至少一种智能体 CLI（Pi 1.6.1、Claude Code、Codex 或 Grok），再运行以下命令。执行端在前台运行，主动向服务端发起出站 HTTP / WebSocket 连接（执行机器无需公网入站端口），启动后会出现在所选工作区的「运行时」页面。若在另一台客户端机器运行执行端，请确保服务端以 `BATON_ENV=production`（或通过反向代理、组网隧道）暴露可访问地址，并在该机器上先执行 `baton config set server_url '<服务端网址>'`、`baton login --token` 和 `baton workspace use <网址名>`。
+在要运行智能体的机器上安装、配置至少一种智能体 CLI（Pi 1.6.1、Claude Code、Codex 或 Grok）后，即可将该机器接入工作区。同一个工作区可以接入任意多台客户端机器，数量不限；执行端主动向服务端发起出站 HTTP / WebSocket 连接（客户端机器无需公网入站端口），上线后会出现在所选工作区的「运行时」页面。
+
+- **本机一键接入**：
+  ```sh
+  baton setup --workspace <网址名>
+  ```
+- **另一台客户端机器接入**（请确保服务端已运行 `make cli-dist` 并以 `BATON_ENV=production`、反向代理或组网隧道暴露可访问地址）：
+  ```sh
+  curl -fsSL <地址>/api/cli/install.sh | sh
+  baton setup --server-url <服务端网址> --token --workspace <网址名>
+  ```
 
 一个执行端可以同时接入多种 CLI。默认依次探测 `pi`、`claude`、`codex` 和 `grok`（运行 `--version`），每种可用的 CLI 各注册为一个运行时，在「运行时」、智能体和小队页面以「Pi」「Claude Code」「Codex」「Grok」标识和版本号区分；探测失败的 CLI 会在日志中提示并跳过，没有任何可用的 CLI 时执行端报错退出。新建智能体时选择对应的运行时即可决定由哪种 CLI 执行。
 
+除通过 `baton setup` 自动在后台启动外，也可以单独管理执行端守护进程与开机自启：
+
 ```sh
-baton daemon start --machine-name "开发机" --browse-root "$HOME/projects" --max-concurrency 2
+baton daemon start -d --machine-name "开发机" --browse-root "$HOME/projects" --max-concurrency 2
+baton daemon status
+baton daemon logs -f
+baton daemon stop
+baton daemon autostart enable
+baton daemon autostart status
+baton daemon autostart disable
 ```
+
+- `baton daemon start -d`（或 `--background`）：在后台独立启动执行端，关闭终端后继续保持在线；省略 `-d` 时在当前终端前台运行。
+- `baton daemon status`：查看后台执行端运行状态、PID 与日志路径。
+- `baton daemon logs -f`：实时追踪执行端日志（省略 `-f` 输出最近日志）。
+- `baton daemon stop`：停止后台执行端。
+- `baton daemon autostart enable|disable|status`：启用、停用或查看系统登录/开机自动启动（macOS 配置 LaunchAgent，Linux 配置用户级 systemd 服务）。
 
 | 参数 | 说明 |
 | --- | --- |
+| `-d`, `--background` | 将执行端放入后台作为守护进程运行。 |
 | `--machine-name` | 网页上显示的机器名称，默认取主机名。 |
 | `--browse-root` | 允许通过网页浏览和绑定的本地目录根路径，默认为执行端用户的主目录。建议指定专用的项目目录。 |
 | `--data-dir` | 保存执行端身份、工作树和会话等本地数据，默认为 `$BATON_HOME/daemon`，未设置 `BATON_HOME` 时为 `~/.baton/daemon`。 |

@@ -2,7 +2,7 @@
 
 import { paths } from "@baton/core";
 import { Button, Callout, Dialog, DialogBody, DialogFooter, useCopy } from "@baton/ui";
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import { t } from "../i18n";
 import { useWorkspace } from "../platform/workspace-guard";
 import { NavigationLink } from "../platform/navigation";
@@ -12,6 +12,13 @@ import {
 import { useRuntimes } from "../shared/runtime-display";
 
 const targets = [["this", "runtimeConnectThis"], ["other", "runtimeConnectOther"]] as const;
+
+const opsCommands = [
+  ["baton daemon status", "runtimeOpsStatus"],
+  ["baton daemon logs -f", "runtimeOpsLogs"],
+  ["baton daemon autostart enable", "runtimeOpsAutostart"],
+  ["baton daemon stop", "runtimeOpsStop"],
+] as const;
 
 export function ConnectRuntimeDialog({ knownOnline, onClose }: {
   /** Runtime IDs that were already online when the dialog opened. */
@@ -41,13 +48,13 @@ export function ConnectRuntimeDialog({ knownOnline, onClose }: {
           <div role="group" aria-label={t("runtimeConnectTarget")} className="flex flex-wrap gap-2">
             {targets.map(([value, label]) => (
               <Button key={value} variant={target === value ? "primary" : "ghost"} aria-pressed={target === value}
-                onClick={() => { setTarget(value); copy.reset(); }}>{t(label)}</Button>
+                onClick={() => { setTarget(value); setCopiedIndex(undefined); copy.reset(); }}>{t(label)}</Button>
             ))}
           </div>
           <ol className="grid gap-3">
             {steps.map((step, index) => (
               <li key={step.kind} className="grid gap-1.5">
-                <p>{index + 1}. <StepHint step={step} target={target} placeholder={placeholder} slug={slug} /></p>
+                <p>{index + 1}. <StepHint step={step} placeholder={placeholder} slug={slug} /></p>
                 <div className="flex items-start gap-2">
                   <code className="min-w-0 flex-1 rounded-control border border-divider bg-canvas p-3 wrap-anywhere select-all">
                     {step.command}
@@ -61,6 +68,17 @@ export function ConnectRuntimeDialog({ knownOnline, onClose }: {
               </li>
             ))}
           </ol>
+          <details className="rounded-control border border-divider bg-canvas px-3.5 py-2.5 text-caption">
+            <summary className="cursor-pointer font-medium text-ink">{t("runtimeOpsTitle")}</summary>
+            <dl className="mt-2.5 grid gap-x-4 gap-y-2 border-t border-divider pt-2.5 sm:grid-cols-[max-content_minmax(0,1fr)] sm:items-baseline">
+              {opsCommands.map(([command, label]) => (
+                <Fragment key={command}>
+                  <dt><code className="rounded-control border border-divider bg-surface px-1.5 py-0.5 text-ink select-all">{command}</code></dt>
+                  <dd className="text-muted">{t(label)}</dd>
+                </Fragment>
+              ))}
+            </dl>
+          </details>
         </div>
       </DialogBody>
       <div className="my-3 shrink-0">
@@ -75,17 +93,20 @@ export function ConnectRuntimeDialog({ knownOnline, onClose }: {
   );
 }
 
-function StepHint({ step, target, placeholder, slug }: {
-  step: ConnectStep; target: ConnectTarget; placeholder: string; slug: string;
+function StepHint({ step, placeholder, slug }: {
+  step: ConnectStep; placeholder: string; slug: string;
 }) {
+  const hasPlaceholder = step.command.includes(placeholder);
   switch (step.kind) {
-    case "appUrl": return t("runtimeStepAppUrl");
-    case "serverUrl": return t(target === "other" ? "runtimeStepServerUrlOther" : "runtimeStepServerUrl", { placeholder, default: defaultServerUrl });
-    case "login": return t("runtimeStepLogin");
-    case "loginToken": return <>
-      {t("runtimeStepLoginToken")} <NavigationLink href={paths.settingsTokens(slug)}>{t("runtimeStepLoginTokenLink")}</NavigationLink>
-    </>;
-    case "workspace": return t("runtimeStepWorkspace");
-    case "daemon": return t("runtimeStepDaemon");
+    case "install":
+      return hasPlaceholder ? t("runtimeStepInstallPlaceholder", { placeholder }) : t("runtimeStepInstall");
+    case "setup":
+      return hasPlaceholder
+        ? t("runtimeStepSetupServerUrl", { placeholder, default: defaultServerUrl })
+        : t("runtimeStepSetup");
+    case "setupToken":
+      return <>
+        {t("runtimeStepSetupToken", { placeholder })} <NavigationLink href={paths.settingsTokens(slug)}>{t("runtimeStepLoginTokenLink")}</NavigationLink>
+      </>;
   }
 }

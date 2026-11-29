@@ -283,7 +283,7 @@ export function IssueSidebar({ issue, statuses, members, agents, squads: squadsP
   const [needsDelivery, setNeedsDelivery] = useState(false);
   const projectField = useFieldSave((cause) => {
     if (cause instanceof ApiError && cause.code === "review_required" &&
-      statuses.some((status) => status.key === issue.statusKey && status.category === "done")) {
+      (issue.statusKey === "done" || statuses.some((status) => status.key === issue.statusKey && status.category === "done"))) {
       return t("reviewFinishedTransfer");
     }
     return errorMessage(cause);

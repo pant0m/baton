@@ -1,37 +1,44 @@
 import type { Runtime } from "@baton/core";
 
-// The CLI's built-in defaults (server/internal/cli/config.go). Matching them means no config step is needed.
+// The CLI's built-in defaults (server/internal/cli/config.go). Matching them means no extra flags are needed.
 export const defaultAppUrl = "http://127.0.0.1:3000";
 export const defaultServerUrl = "http://127.0.0.1:8080";
 
 export type ConnectTarget = "this" | "other";
-export type ConnectStepKind = "appUrl" | "serverUrl" | "login" | "loginToken" | "workspace" | "daemon";
+export type ConnectStepKind = "install" | "setup" | "setupToken";
 export interface ConnectStep { kind: ConnectStepKind; command: string }
 
 const trimSlash = (url: string) => url.replace(/\/+$/u, "");
 
+function isLoopbackHost(url: string): boolean {
+  try {
+    const { hostname } = new URL(url);
+    return hostname === "127.0.0.1" || hostname === "localhost" || hostname === "[::1]" || hostname === "::1";
+  } catch {
+    return false;
+  }
+}
+
 function isLoopbackDefaultPort(url: string): boolean {
   try {
     const parsed = new URL(url);
-    return parsed.protocol === "http:" &&
-      parsed.port === "3000" &&
-      (parsed.hostname === "127.0.0.1" || parsed.hostname === "localhost" || parsed.hostname === "[::1]" || parsed.hostname === "::1");
+    return parsed.protocol === "http:" && parsed.port === "3000" && isLoopbackHost(url);
   } catch {
     return false;
   }
 }
 
 function shellSafeArg(value: string): string {
-  return /[<>]/u.test(value) ? `'${value.replaceAll("'", "'\\''")}'` : value;
+  return /[<>\s]/u.test(value) ? `'${value.replaceAll("'", "'\\''")}'` : value;
 }
 
 /**
  * Commands that connect a machine's execution daemon to this workspace.
  *
- * The browser only knows the web address; the API address is proxied behind it, so a needed
- * server_url step carries `serverUrl` (a placeholder unless the caller knows the real one).
- * Another machine cannot use browser login or loopback addresses, so it always sets server_url
- * and signs in with an API token.
+ * On this machine, `baton setup` configures non-default URLs, opens browser login, selects the
+ * workspace, and starts the daemon in the background. Another machine installs the CLI from
+ * `/api/cli/install.sh` (using `appUrl` directly when non-loopback, or `serverUrl` when the
+ * browser opened a loopback origin) and runs `baton setup --token`.
  */
 export function connectCommands({ target, appUrl, slug, serverUrl }: {
   target: ConnectTarget;
@@ -39,21 +46,24 @@ export function connectCommands({ target, appUrl, slug, serverUrl }: {
   slug: string;
   serverUrl: string;
 }): ConnectStep[] {
-  const steps: ConnectStep[] = [];
   const trimmedApp = trimSlash(appUrl);
-  const customApp = trimmedApp !== defaultAppUrl;
-  if (target === "this" && customApp) {
-    steps.push({ kind: "appUrl", command: `baton config set app_url ${trimmedApp}` });
+  const trimmedServer = trimSlash(serverUrl);
+  if (target === "other") {
+    const installOrigin = isLoopbackHost(trimmedApp) ? trimmedServer : trimmedApp;
+    return [
+      { kind: "install", command: `curl -fsSL ${shellSafeArg(`${installOrigin}/api/cli/install.sh`)} | sh` },
+      { kind: "setupToken", command: `baton setup --server-url ${shellSafeArg(trimmedServer)} --token --workspace ${slug}` },
+    ];
   }
-  if (target === "other" || !isLoopbackDefaultPort(trimmedApp)) {
-    steps.push({ kind: "serverUrl", command: `baton config set server_url ${shellSafeArg(trimSlash(serverUrl))}` });
+  const flags: string[] = [];
+  if (trimmedApp !== defaultAppUrl) {
+    flags.push(`--app-url ${shellSafeArg(trimmedApp)}`);
   }
-  steps.push(target === "this"
-    ? { kind: "login", command: "baton login" }
-    : { kind: "loginToken", command: "baton login --token" });
-  steps.push({ kind: "workspace", command: `baton workspace use ${slug}` });
-  steps.push({ kind: "daemon", command: "baton daemon start" });
-  return steps;
+  if (!isLoopbackDefaultPort(trimmedApp)) {
+    flags.push(`--server-url ${shellSafeArg(trimmedServer)}`);
+  }
+  flags.push(`--workspace ${slug}`);
+  return [{ kind: "setup", command: `baton setup ${flags.join(" ")}` }];
 }
 
 export function onlineRuntimeIds(runtimes: readonly Runtime[]): ReadonlySet<string> {
