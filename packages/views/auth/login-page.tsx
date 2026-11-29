@@ -7,7 +7,23 @@ import { errorMessage } from "../shared/error-message";
 import { t } from "../i18n";
 import { FormPage } from "../shared/form-page";
 import { useApi } from "../platform/api-context";
+import {
+  useDesktopBridge,
+  useDesktopState,
+  type DesktopBridge,
+  type DesktopState,
+} from "../platform/desktop-bridge";
 import { useNavigation } from "../platform/navigation";
+
+function isValidServerUrl(value: string): boolean {
+  if (!/^https?:\/\//iu.test(value)) return false;
+  try {
+    const parsed = new URL(value);
+    return (parsed.protocol === "http:" || parsed.protocol === "https:") && Boolean(parsed.host);
+  } catch {
+    return false;
+  }
+}
 
 function loginDestination(search: string) {
   const next = new URLSearchParams(search).get("next");
@@ -19,6 +35,7 @@ function loginDestination(search: string) {
 
 export function LoginPage() {
   const api = useApi();
+  const bridge = useDesktopBridge();
   const { search, replace } = useNavigation();
   const sendCode = useSendCodeMutation(api);
   const verifyCode = useVerifyCodeMutation(api);
@@ -101,6 +118,96 @@ export function LoginPage() {
           </>
         )}
       </form>
+      {bridge && <DesktopServerStrip bridge={bridge} />}
     </FormPage>
+  );
+}
+
+function DesktopServerStrip({ bridge }: { bridge: DesktopBridge }) {
+  const subscribedState = useDesktopState(bridge);
+  const [latestAction, setLatestAction] = useState<{ base: DesktopState | null; value: DesktopState } | null>(null);
+  const desktopState = latestAction && latestAction.base === subscribedState ? latestAction.value : subscribedState;
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [serverError, setServerError] = useState<string>();
+
+  if (!desktopState) return null;
+
+  async function saveServer(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const nextUrl = draft.trim();
+    if (!isValidServerUrl(nextUrl)) {
+      setServerError(t("desktopServerUrlInvalid"));
+      return;
+    }
+    setSaving(true);
+    setServerError(undefined);
+    try {
+      const base = subscribedState;
+      const updated = await bridge.updateConfig({ serverUrl: nextUrl });
+      setLatestAction({ base, value: updated });
+      setEditing(false);
+    } catch (cause) {
+      setServerError(errorMessage(cause));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  if (!editing) {
+    return (
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-divider pt-3 text-caption">
+        <span className="min-w-0 truncate text-muted">
+          {t("desktopServerCurrent", { url: desktopState.serverUrl })}
+        </span>
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          onClick={() => {
+            setDraft(desktopState.serverUrl);
+            setServerError(undefined);
+            setEditing(true);
+          }}
+        >
+          {t("desktopSwitchServer")}
+        </Button>
+      </div>
+    );
+  }
+
+  return (
+    <form noValidate className="grid gap-2 border-t border-divider pt-3 text-caption" onSubmit={event => { void saveServer(event); }}>
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="min-w-0 flex-1">
+          <Input
+            aria-label={t("desktopServerUrl")}
+            aria-invalid={serverError ? true : undefined}
+            placeholder="https://baton.example.com"
+            disabled={saving}
+            value={draft}
+            onChange={event => {
+              setDraft(event.currentTarget.value);
+              setServerError(undefined);
+            }}
+          />
+        </div>
+        <Button type="submit" size="sm" loading={saving}>{t("save")}</Button>
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          disabled={saving}
+          onClick={() => {
+            setEditing(false);
+            setServerError(undefined);
+          }}
+        >
+          {t("cancel")}
+        </Button>
+      </div>
+      {serverError && <p role="alert" className="text-caption text-danger-ink">{serverError}</p>}
+    </form>
   );
 }

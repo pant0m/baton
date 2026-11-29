@@ -11,8 +11,8 @@
 
 ```mermaid
 flowchart LR
-  Browser["浏览器 Web 端 (Next.js / @baton/views)"] <-->|"HTTP REST + WebSocket"| Server["Baton 服务端 (Go + Chi + PostgreSQL 17)"]
-  Server <-->|"出站 WebSocket + 轮询兜底"| Daemon["多机 baton daemon (Pi · Claude Code · Codex · Grok + Git Worktrees)"]
+  Browser["浏览器 Web 端 / Electron 桌面端 (@baton/views)"] <-->|"HTTP REST + WebSocket"| Server["Baton 服务端 (Go + Chi + PostgreSQL 17)"]
+  Server <-->|"出站 WebSocket + 轮询兜底"| Daemon["多机或桌面端内置 baton daemon (Pi · Claude Code · Codex · Grok + Git Worktrees)"]
 ```
 
 ## 环境要求
@@ -77,10 +77,21 @@ openssl rand -hex 32
 ### 3. 本地构建与全平台交叉编译
 
 ```sh
-make cli           # 构建当前平台的 ./server/bin/baton
-make cli-dist      # 交叉编译全部 6 个平台的 CLI 分发包（供服务端 /api/cli/* 托管）
-make release-dist  # 构建全平台发布归档压缩包与 SHA-256 校验清单
+make cli            # 构建当前平台的 ./server/bin/baton
+make cli-dist       # 交叉编译全部 6 个平台的 CLI 分发包（供服务端 /api/cli/* 托管）
+make desktop-build  # 构建 Electron 桌面客户端渲染层与主进程
+make desktop-dist   # 交叉编译内置 sidecar 并打包当前平台桌面安装器（.dmg / .exe / .AppImage）
+make release-dist   # 构建全平台发布归档压缩包与 SHA-256 校验清单
 ```
+
+### 4. Electron 桌面客户端（`apps/desktop`）
+
+Baton 提供跨平台原生桌面客户端（macOS、Windows、Linux），完整复用 `@baton/views` 界面并内置零命令行执行端守护能力：
+
+- **内置 `baton daemon` 零命令行接入**：在桌面端登录并进入工作区后，主进程会自动通过会话签发专属桌面访问令牌（由系统密钥链 `safeStorage` 加密存储），自动继承 macOS / Linux 登录 Shell 的 `PATH`（无需从终端启动也能探测本机 `pi`、`claude`、`codex`、`grok`、`git`、`node`），并在后台自动拉起与守护内置 `baton daemon` 进程（含 200 行脱敏日志环形缓冲、工作区切换自动重连与异常指数退避重启）。
+- **本机回环桥接与多服务端切换**：内置 `127.0.0.1` 随机端口桥接服务，反向代理 `/api/*`、`/health` 与 `/api/realtime` WebSocket，自动适配本地开发服务端与远端 HTTPS 生产服务端，可在「设置 → 桌面客户端」随时动态切换服务端地址并清空旧缓存。
+- **系统托盘与全局快捷键**：提供托盘菜单（打开窗口、查看内置守护进程状态、检查更新、跳转设置、退出应用）及 `Alt+Space` 全局显隐快捷键；开启内置守护进程时关闭主窗口会自动最小化常驻托盘。
+- **应用内自动更新（`electron-updater`）**：在「设置 → 桌面客户端」中可开关自动更新、开机自启、机器名称、授权浏览根目录与最大并发数，并支持从 GitHub Releases（`pant0m/baton`）检查新版本、实时查看下载进度与一键重启完成升级。
 
 ## 自动更新（CLI、执行端与服务端）
 

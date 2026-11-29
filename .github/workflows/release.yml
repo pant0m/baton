@@ -15,8 +15,8 @@ permissions:
   contents: write
 
 jobs:
-  release:
-    name: Build & Publish Release
+  cli-and-server:
+    name: Build & Publish CLI and Server
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -62,4 +62,90 @@ jobs:
         with:
           name: baton-release-artifacts
           path: dist/release/*
+          if-no-files-found: error
+
+  desktop:
+    name: Build & Publish Desktop (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - macos-latest
+          - ubuntu-latest
+          - windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: pnpm
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: server/go.mod
+          cache-dependency-path: server/go.sum
+
+      - name: Install workspace dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build Electron desktop installers
+        shell: bash
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          REF: ${{ github.ref }}
+          REF_NAME: ${{ github.ref_name }}
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+        run: |
+          if [ -n "${INPUT_VERSION// /}" ]; then
+            RAW_VERSION="$(printf '%s' "$INPUT_VERSION" | tr -d '[:space:]')"
+          elif [[ "$REF" == refs/tags/v* ]]; then
+            RAW_VERSION="$REF_NAME"
+          else
+            RAW_VERSION="0.1.0"
+          fi
+          VERSION="${RAW_VERSION#[vV]}"
+          node --input-type=commonjs -e '
+            const fs = require("node:fs");
+            const pkgPath = "apps/desktop/package.json";
+            const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf8"));
+            pkg.version = process.argv[1];
+            fs.writeFileSync(pkgPath, JSON.stringify(pkg, null, 2) + "\n");
+          ' "$VERSION"
+          VERSION="$VERSION" pnpm --filter @baton/desktop dist
+
+      - name: Publish Desktop Installers & Update Metadata
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            apps/desktop/release/*.dmg
+            apps/desktop/release/*.zip
+            apps/desktop/release/*.exe
+            apps/desktop/release/*.AppImage
+            apps/desktop/release/*.tar.gz
+            apps/desktop/release/*.blockmap
+            apps/desktop/release/latest*.yml
+          generate_release_notes: true
+
+      - name: Upload desktop installer artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: baton-desktop-${{ matrix.os }}
+          path: |
+            apps/desktop/release/*.dmg
+            apps/desktop/release/*.zip
+            apps/desktop/release/*.exe
+            apps/desktop/release/*.AppImage
+            apps/desktop/release/*.tar.gz
+            apps/desktop/release/*.blockmap
+            apps/desktop/release/latest*.yml
           if-no-files-found: error

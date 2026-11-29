@@ -6,6 +6,9 @@ node_modules/
 .next/
 .turbo/
 dist/
+dist-electron/
+release/
+apps/desktop/sidecar-bin/
 coverage/
 *.tsbuildinfo
 server/bin/

@@ -20,7 +20,7 @@ BATON_DATABASE_URL ?= postgres://baton:baton@127.0.0.1:$(BATON_DB_PORT)/baton?ss
 BATON_TEST_DATABASE_URL ?= postgres://baton:baton@127.0.0.1:$(BATON_DB_PORT)/postgres?sslmode=disable
 export BATON_DATABASE_URL BATON_TEST_DATABASE_URL
 
-.PHONY: db-up db-down db-reset migrate-up migrate-down sqlc server cli cli-dist release-dist update test check web-dev up down status
+.PHONY: db-up db-down db-reset migrate-up migrate-down sqlc server cli cli-dist desktop-build desktop-dist release-dist update test check web-dev up down status
 
 db-up:
 	docker compose up -d --wait postgres
@@ -57,6 +57,13 @@ cli-dist:
 		CGO_ENABLED=0 GOOS=linux GOARCH=arm64 $(GO) build -trimpath -ldflags "$(LDFLAGS)" -o bin/dist/baton-linux-arm64 ./cmd/baton && \
 		CGO_ENABLED=0 GOOS=windows GOARCH=amd64 $(GO) build -trimpath -ldflags "$(LDFLAGS)" -o bin/dist/baton-windows-amd64.exe ./cmd/baton && \
 		CGO_ENABLED=0 GOOS=windows GOARCH=arm64 $(GO) build -trimpath -ldflags "$(LDFLAGS)" -o bin/dist/baton-windows-arm64.exe ./cmd/baton
+
+desktop-build:
+	pnpm --filter @baton/desktop build
+
+desktop-dist:
+	$(MAKE) cli-dist
+	pnpm --filter @baton/desktop dist
 
 release-dist:
 	GO="$(GO)" VERSION="$(VERSION)" node scripts/build-release.mjs

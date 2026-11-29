@@ -1,0 +1,52 @@
+appId: dev.baton.desktop
+productName: Baton
+copyright: Copyright © Baton Contributors
+
+directories:
+  output: release
+  buildResources: resources
+
+beforePack: scripts/stage-sidecar.mjs
+
+files:
+  - dist/**/*
+  - dist-electron/**/*
+  - "!dist-electron/**/*.test.js"
+  - resources/**/*
+  - package.json
+
+extraResources:
+  - from: sidecar-bin/${os}-${arch}
+    to: bin
+    filter:
+      - "**/*"
+
+publish:
+  provider: github
+  owner: pant0m
+  repo: baton
+
+mac:
+  category: public.app-category.developer-tools
+  icon: resources/icon.png
+  target:
+    - dmg
+    - zip
+
+win:
+  icon: resources/icon.png
+  target:
+    - nsis
+    - zip
+
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+
+linux:
+  category: Development
+  icon: resources/icon.png
+  synopsis: Baton Desktop Client with built-in execution daemon
+  target:
+    - AppImage
+    - tar.gz

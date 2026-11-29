@@ -31,6 +31,7 @@ export const paths = {
   settingsProfile: (slug: string) => `/${slug}/settings/profile`,
   settingsTokens: (slug: string) => `/${slug}/settings/tokens`,
   settingsAppearance: (slug: string) => `/${slug}/settings/appearance`,
+  settingsDesktop: (slug: string) => `/${slug}/settings/desktop`,
   settingsStatuses: (slug: string) => `/${slug}/settings/statuses`,
   settingsUsage: (slug: string) => `/${slug}/settings/usage`,
   settingsWorkflows: (slug: string) => `/${slug}/settings/workflows`,

@@ -8,6 +8,7 @@
       ],
       "outputs": [
         "dist/**",
+        "dist-electron/**",
         ".next/**",
         "!.next/cache/**"
       ]

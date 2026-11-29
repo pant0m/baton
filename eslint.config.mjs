@@ -201,7 +201,7 @@ const sharedViewBoundaries = {
 };
 
 export default tseslint.config(
-  { ignores: ["**/dist/**", "**/.next/**", "**/.turbo/**", "**/coverage/**"] },
+  { ignores: ["**/dist/**", "**/dist-electron/**", "**/release/**", "**/.next/**", "**/.turbo/**", "**/coverage/**"] },
   eslint.configs.recommended,
   ...tseslint.configs.recommended,
   { plugins: { baton: { rules: {
@@ -230,7 +230,11 @@ export default tseslint.config(
     rules: { "baton/no-raw-run-event-dialect": "error" },
   },
   {
-    files: ["packages/**/*.{js,jsx,mjs,cjs,ts,tsx,mts,cts}", "apps/web/**/*.{js,jsx,mjs,cjs,ts,tsx,mts,cts}"],
+    files: [
+      "packages/**/*.{js,jsx,mjs,cjs,ts,tsx,mts,cts}",
+      "apps/web/**/*.{js,jsx,mjs,cjs,ts,tsx,mts,cts}",
+      "apps/desktop/**/*.{js,jsx,mjs,cjs,ts,tsx,mts,cts}",
+    ],
     rules: { "baton/no-legacy-validation-code": "error" },
   },
   {
@@ -239,7 +243,12 @@ export default tseslint.config(
     rules: { "baton/no-view-cache-mutation": "error" },
   },
   {
-    files: ["packages/ui/**/*.{ts,tsx}", "packages/views/**/*.{ts,tsx}", "apps/web/**/*.{ts,tsx}"],
+    files: [
+      "packages/ui/**/*.{ts,tsx}",
+      "packages/views/**/*.{ts,tsx}",
+      "apps/web/**/*.{ts,tsx}",
+      "apps/desktop/src/**/*.{ts,tsx}",
+    ],
     ignores: ["packages/views/i18n/**", "**/*.test.{ts,tsx}"],
     rules: { "baton/no-cjk-outside-i18n": "error" },
   },

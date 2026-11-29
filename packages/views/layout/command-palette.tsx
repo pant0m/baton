@@ -8,14 +8,15 @@ import {
   SearchIcon, SpeechIcon, SunIcon, TeamIcon, TerminalIcon, useModalDialog,
 } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useWorkspaceAgents, useWorkspaceSquads } from "../shared/actor-options";
 import { t } from "../i18n";
 import { useApi } from "../platform/api-context";
+import { useDesktopBridge } from "../platform/desktop-bridge";
 import { useNavigation } from "../platform/navigation";
 import { useOnboardingGuide } from "../platform/onboarding-guide";
 import { useTheme } from "../platform/theme-provider";
-import { SETTINGS_SECTIONS } from "../settings/settings-sections";
+import { getSettingsSections } from "../settings/settings-sections";
 import { statusKeyLabel, statusLabel } from "../shared/status-label";
 import { useWorkspace } from "../platform/workspace-guard";
 
@@ -49,7 +50,7 @@ type Command = {
 
 type PageEntry = { key: string; label: string; keywords: string; href: (slug: string) => string; icon: () => ReactNode };
 
-const pageEntries: readonly PageEntry[] = [
+const basePageEntries: readonly PageEntry[] = [
   { key: "issues", label: t("issues"), keywords: "issues tasks board", href: paths.issues, icon: ChecklistIcon },
   { key: "myIssues", label: t("myIssues"), keywords: `my issues assigned created inbox ${t("commandKeywordsMyIssues")}`, href: paths.myIssues, icon: InboxIcon },
   { key: "myReviews", label: t("myReviews"), keywords: `review ${t("commandKeywordsMyReviews")}`, href: paths.myReviews, icon: InboxIcon },
@@ -59,7 +60,6 @@ const pageEntries: readonly PageEntry[] = [
   { key: "squads", label: t("squads"), keywords: "squads teams", href: paths.squads, icon: TeamIcon },
   { key: "skills", label: t("skills"), keywords: "skills", href: paths.skills, icon: BadgeRibbonIcon },
   { key: "runtimes", label: t("runtimes"), keywords: "runtimes machines daemons", href: paths.runtimes, icon: TerminalIcon },
-  ...SETTINGS_SECTIONS.map(({ key, labelKey, keywords, href, icon }) => ({ key, label: t(labelKey), keywords, href, icon })),
 ];
 
 // Shared terms list every theme; specific ones ("dark", "night") narrow to a single choice.
@@ -100,6 +100,13 @@ export function CommandPalette({ onClose, onCreateIssue, onOpenQuickChat }: {
   const { push } = useNavigation();
   const { reopen } = useOnboardingGuide();
   const { theme, setTheme } = useTheme();
+  const hasDesktop = useDesktopBridge() !== null;
+  const pageEntries = useMemo<readonly PageEntry[]>(() => [
+    ...basePageEntries,
+    ...getSettingsSections(hasDesktop).map(({ key, labelKey, keywords, href, icon }) => ({
+      key, label: t(labelKey), keywords, href, icon,
+    })),
+  ], [hasDesktop]);
   const modal = useModalDialog({ onClose });
   const inputRef = useRef<HTMLInputElement>(null);
   const listId = useId();

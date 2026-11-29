@@ -13,6 +13,7 @@ English | [简体中文](README.zh-CN.md)
 flowchart LR
   subgraph UI["Clients & CLI"]
     Web["Web App (Next.js 16 / @baton/views)"]
+    Desktop["Desktop App (Electron + Built-in Daemon)"]
     CLI["baton CLI (Scripts & Terminal)"]
   end
 
@@ -28,6 +29,7 @@ flowchart LR
   end
 
   Web <-->|"HTTP REST + /api/realtime"| API
+  Desktop <-->|"Loopback Bridge + Built-in Daemon"| API
   CLI <-->|"API Token / Per-Run Token"| API
   API <--> DB
   Daemon <-->|"Outbound /api/daemon/ws + Claim"| API
@@ -61,7 +63,8 @@ flowchart LR
   - Track daily, per-model, and per-agent token consumption and CLI-reported USD costs (strictly separating public issue runs from private chats), with configurable 7-day / 30-day workspace budgets (80% warning / 100% over-budget indicators).
   - Inspect live **Provider & Subscription Readiness** (`OAuth`, `API Key`, expiration, model count) directly from online runtimes without transmitting credentials.
   - Manage a 4-source **Skill Library** (manual editor, file/ZIP upload, GitHub import, or runtime discovery) and 3-tier **MCP Server** merging (`Agent Private > Workspace Shared > Local CLI`), backed by two-phase redacted **Run Context Receipts** on every run.
-- **Multi-OS Releases & Built-in Auto-Update**
+- **Multi-OS Releases, Native Desktop Client & Built-in Auto-Update**
+  - **Baton Desktop (`apps/desktop`)**: Native Electron client for macOS, Windows, and Linux sharing 100% of `@baton/views` with a local loopback reverse-proxy bridge, dynamic server switcher, System Tray (`Alt+Space` global toggle), zero-CLI built-in `baton daemon` supervision (automatic token provisioning via OS-encrypted `safeStorage`), and in-app `electron-updater` Auto-Update under **Settings → Desktop Client** (`设置 → 桌面客户端`).
   - Cross-compiled single-binary CLI & daemon for **6 OS/architecture targets** (`darwin/arm64`, `darwin/amd64`, `linux/amd64`, `linux/arm64`, `windows/amd64`, `windows/arm64`).
   - Dual-source SHA-256 verified `baton update`, **idle-draining `baton daemon` self-update** (finishes active runs before in-place `exec` restart), and one-command `make update` for self-hosted servers.
 
@@ -202,6 +205,20 @@ node scripts/self-update.mjs --check   # Check remote repository for available u
 make update                            # Pull latest commits, run DB migrations, rebuild CLI/web, and restart
 ```
 
+### Desktop Client (`apps/desktop`) & In-App Auto-Update
+
+Baton Desktop bundles the full workspace UI alongside a supervised sidecar `baton` daemon so you can connect a laptop or workstation without running terminal setup commands:
+
+- **Zero-CLI Built-in Daemon**: Signing into a workspace automatically provisions a scoped desktop access token (encrypted via Electron `safeStorage`), enriches the login-shell `PATH` (`pi`, `claude`, `codex`, `grok`, `git`, `node`), and supervises `baton daemon` in the background.
+- **Dynamic Server Switcher & Loopback Bridge**: Connect to a local (`http://127.0.0.1:8080`) or remote HTTPS Baton server and switch servers live from **Settings → Desktop Client** (`设置 → 桌面客户端`).
+- **System Tray & Global Shortcut**: Minimizes to the System Tray while the built-in daemon is enabled and toggles window focus with `Alt+Space`.
+- **Desktop Auto-Update (`electron-updater`)**: Checks GitHub Releases (`pant0m/baton`) on startup and every 60 minutes when enabled, with one-click check, download progress, and restart-to-install inside **Settings → Desktop Client** (`设置 → 桌面客户端`).
+
+```sh
+make desktop-build  # Build the Vite renderer SPA and Electron main/preload bundle
+make desktop-dist   # Build 6-OS CLI sidecars and package native Electron installers (.dmg / .exe / .AppImage)
+```
+
 ---
 
 ## CLI Reference & Exit-Code Contract
@@ -262,6 +279,7 @@ Scripts and coding agents can branch reliably on `baton` exit codes:
 | `packages/ui/` | Reusable UI primitives and styling (`@baton/ui`), zero business or API coupling. |
 | `packages/views/` | Domain feature modules (`@baton/views`), `shared → platform → i18n` boundaries, and unified `t()` localization catalog. |
 | `apps/web/` | Next.js 16 App Router shell, layouts, and `/api/*` routing. |
+| `apps/desktop/` | Electron desktop client (`@baton/desktop`): Vite SPA shell, loopback API/WebSocket proxy bridge, zero-CLI `baton daemon` supervisor, System Tray, and `electron-updater` packaging. |
 | `e2e/` | Playwright end-to-end test suites using deterministic fake CLIs against an isolated `baton_e2e` database. |
 | `scripts/` | Architectural import-cycle tests, ESLint boundary rules, fake CLI harnesses, release packaging, and `self-update.mjs`. |
 
@@ -279,6 +297,8 @@ Additional distribution & development targets:
 ```sh
 make cli            # Build host-platform ./server/bin/baton
 make cli-dist       # Cross-compile all 6 OS/arch CLI binaries for /api/cli/* hosting
+make desktop-build  # Build @baton/desktop Vite renderer and Electron main process
+make desktop-dist   # Build CLI sidecars and package native Electron desktop installers
 make release-dist   # Build versioned .tar.gz / .zip archives + SHA256SUMS for GitHub Releases
 pnpm test:e2e       # Run Playwright E2E suite standalone
 ```

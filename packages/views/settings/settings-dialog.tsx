@@ -4,10 +4,11 @@ import { matchesSection, paths } from "@baton/core";
 import { CloseIcon, IconButton, NavTabs, PanelDialog } from "@baton/ui";
 import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { t } from "../i18n";
+import { useDesktopBridge } from "../platform/desktop-bridge";
 import { useWorkspace } from "../platform/workspace-guard";
 import { NavigationLink, NavigationProvider, useNavigation, type NavigationAdapter } from "../platform/navigation";
 import {
-  SETTINGS_SECTIONS, settingsSection, type SettingsSection, type SettingsSectionKey, type SettingsView,
+  getSettingsSections, settingsSection, type SettingsSection, type SettingsSectionKey, type SettingsView,
 } from "./settings-sections";
 
 // The settings root has always opened on the status library.
@@ -18,11 +19,11 @@ const groups = [
 ] as const;
 
 /** Maps a settings path to what the dialog shows; undefined when the path is outside settings. Unknown pages fall back to the default section. */
-export function settingsViewOf(slug: string, pathname: string): SettingsView | undefined {
+export function settingsViewOf(slug: string, pathname: string, hasDesktop = false): SettingsView | undefined {
   const root = paths.settings(slug);
   if (!matchesSection(pathname, root)) return undefined;
   const path = pathname.replace(/\/+$/u, "");
-  const section = SETTINGS_SECTIONS.find(item => item.href(slug) === path);
+  const section = getSettingsSections(hasDesktop).find(item => item.href(slug) === path);
   if (section) return { section: section.key };
   const workflows = paths.settingsWorkflows(slug);
   const rest = path.startsWith(`${workflows}/`) ? path.slice(workflows.length + 1) : "";
@@ -60,7 +61,9 @@ function SectionGroup({ title, items, slug }: { title: string; items: readonly S
 function SettingsDialog({ onClose }: { onClose: () => void }) {
   const { slug } = useWorkspace();
   const { pathname, push } = useNavigation();
-  const view = settingsViewOf(slug, pathname) ?? { section: defaultSection };
+  const hasDesktop = useDesktopBridge() !== null;
+  const sections = getSettingsSections(hasDesktop);
+  const view = settingsViewOf(slug, pathname, hasDesktop) ?? { section: defaultSection };
   const current = settingsSection(view.section);
   const sidebar = useRef<HTMLElement>(null);
   const body = useRef<HTMLDivElement>(null);
@@ -88,7 +91,7 @@ function SettingsDialog({ onClose }: { onClose: () => void }) {
         <nav aria-label={t("settingsNav")} className="grid gap-4">
           {groups.map(({ group, title }) => (
             <SectionGroup key={group} title={t(title)} slug={slug}
-              items={SETTINGS_SECTIONS.filter(section => section.group === group)} />
+              items={sections.filter(section => section.group === group)} />
           ))}
         </nav>
       </aside>
@@ -103,7 +106,7 @@ function SettingsDialog({ onClose }: { onClose: () => void }) {
           </IconButton>
         </header>
         <NavTabs className="shrink-0 px-3 md:hidden" label={t("settingsNav")} onNavigate={push}
-          items={SETTINGS_SECTIONS.map(({ key, href, labelKey, icon: Glyph }) => ({
+          items={sections.map(({ key, href, labelKey, icon: Glyph }) => ({
             key, label: t(labelKey), href: href(slug), active: key === current.key, icon: <Glyph />,
           }))} />
         <div ref={body} role="region" aria-label={t(current.labelKey)} tabIndex={-1} className="min-h-0 flex-1 overflow-y-auto px-5 py-5 outline-none md:px-7 md:py-6">
@@ -124,6 +127,7 @@ const pathOf = (href: string) => href.split(/[?#]/u, 1)[0]!;
 export function SettingsDialogProvider({ children }: { children: ReactNode }) {
   const outer = useNavigation();
   const { slug } = useWorkspace();
+  const hasDesktop = useDesktopBridge() !== null;
   const root = paths.settings(slug);
   const onRoute = matchesSection(outer.pathname, root);
   const [dialogPath, setDialogPath] = useState<string>();
@@ -142,10 +146,10 @@ export function SettingsDialogProvider({ children }: { children: ReactNode }) {
   }, [outer, root, onRoute]);
   const inside = useMemo<NavigationAdapter>(() => {
     // The settings root and unknown pages show the default section; report its path so its nav entry reads as current.
-    const view = settingsPath === undefined ? undefined : settingsViewOf(slug, settingsPath);
+    const view = settingsPath === undefined ? undefined : settingsViewOf(slug, settingsPath, hasDesktop);
     const pathname = view && !view.workflow ? settingsSection(view.section).href(slug) : settingsPath;
     return { ...navigation, pathname: pathname ?? navigation.pathname, search: onRoute ? navigation.search : "" };
-  }, [navigation, settingsPath, onRoute, slug]);
+  }, [navigation, settingsPath, onRoute, slug, hasDesktop]);
 
   return (
     <NavigationProvider navigation={navigation}>

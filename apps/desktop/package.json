@@ -1,0 +1,52 @@
+{
+  "name": "@baton/desktop",
+  "version": "0.1.0",
+  "description": "Baton Desktop Client with built-in execution daemon and auto-update",
+  "license": "Apache-2.0",
+  "private": true,
+  "type": "module",
+  "main": "dist-electron/main.js",
+  "author": "Baton Contributors",
+  "homepage": "https://github.com/pant0m/baton",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/pant0m/baton.git"
+  },
+  "scripts": {
+    "dev:renderer": "vite --host 127.0.0.1 --port 13200",
+    "dev:electron": "pnpm build:electron && electron .",
+    "build:renderer": "vite build",
+    "build:electron": "tsc -p tsconfig.electron.json && node scripts/prepare-electron.mjs",
+    "build": "pnpm build:renderer && pnpm build:electron",
+    "pack:dir": "pnpm build && electron-builder --dir --publish never",
+    "dist": "pnpm build && electron-builder --publish never",
+    "dist:mac": "pnpm build && electron-builder --mac dmg zip --arm64 --x64 --publish never",
+    "dist:win": "pnpm build && electron-builder --win nsis zip --x64 --arm64 --publish never",
+    "dist:linux": "pnpm build && electron-builder --linux AppImage tar.gz --x64 --arm64 --publish never",
+    "test": "node --experimental-strip-types --test electron/*.test.ts",
+    "lint": "eslint . --max-warnings 0",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.electron.json --noEmit"
+  },
+  "dependencies": {
+    "@baton/core": "workspace:*",
+    "@baton/ui": "workspace:*",
+    "@baton/views": "workspace:*",
+    "@tanstack/react-query": "catalog:",
+    "electron-updater": "^6.3.9",
+    "react": "catalog:",
+    "react-dom": "catalog:"
+  },
+  "devDependencies": {
+    "@tailwindcss/postcss": "catalog:",
+    "@types/node": "22.20.7",
+    "@types/react": "catalog:",
+    "@types/react-dom": "catalog:",
+    "@vitejs/plugin-react": "^4.3.4",
+    "electron": "^35.1.5",
+    "electron-builder": "^26.0.12",
+    "postcss": "^8.5.3",
+    "tailwindcss": "catalog:",
+    "typescript": "catalog:",
+    "vite": "^6.2.2"
+  }
+}

@@ -2,13 +2,15 @@
 
 import { paths } from "@baton/core";
 import {
-  BarChartIcon, ConnectorIcon, FlowchartIcon, KeyIcon, PaletteIcon, SlidersIcon, StatusListIcon, TagIcon, UserIcon,
+  BarChartIcon, ConnectorIcon, FlowchartIcon, KeyIcon, PaletteIcon, SlidersIcon, StatusListIcon, TagIcon,
+  TerminalIcon, UserIcon,
 } from "@baton/ui";
 import type { ReactNode } from "react";
 import { t, type MessageKey } from "../i18n";
 import { LabelsSettingsPage } from "../labels/labels-settings-page";
 import { MCPSettingsPage } from "../mcp/mcp-settings-page";
 import { AppearancePage } from "./appearance-page";
+import { DesktopSettingsPage } from "./desktop-settings-page";
 import { GeneralSettingsPage } from "./general-settings-page";
 import { ProfileSettingsPage } from "./profile-settings-page";
 import { StatusesPage } from "./statuses-page";
@@ -18,7 +20,8 @@ import { WorkflowEditor } from "./workflow-editor";
 import { WorkflowsPage } from "./workflows-page";
 
 export type SettingsSectionKey =
-  | "general" | "statuses" | "labels" | "workflows" | "mcpSettings" | "usage" | "profile" | "tokens" | "appearance";
+  | "general" | "statuses" | "labels" | "workflows" | "mcpSettings" | "usage"
+  | "desktop" | "profile" | "tokens" | "appearance";
 
 export type SettingsView = { section: SettingsSectionKey; workflow?: "new" | { id: string } };
 
@@ -82,6 +85,28 @@ export const SETTINGS_SECTIONS: readonly SettingsSection[] = [
   },
 ];
 
+export const DESKTOP_SETTINGS_SECTION: SettingsSection = {
+  key: "desktop",
+  group: "personal",
+  href: paths.settingsDesktop,
+  labelKey: "settingsDesktop",
+  icon: TerminalIcon,
+  keywords: `desktop client update daemon server ${t("settingsDesktopKeywords")} ${settingsKeywords}`,
+  render: () => <DesktopSettingsPage />,
+};
+
+const DESKTOP_SETTINGS_SECTIONS: readonly SettingsSection[] = [
+  ...SETTINGS_SECTIONS.filter(section => section.group === "workspace"),
+  DESKTOP_SETTINGS_SECTION,
+  ...SETTINGS_SECTIONS.filter(section => section.group === "personal"),
+];
+
+export function getSettingsSections(hasDesktop = false): readonly SettingsSection[] {
+  return hasDesktop ? DESKTOP_SETTINGS_SECTIONS : SETTINGS_SECTIONS;
+}
+
+export const settingsSections = getSettingsSections;
+
 export function settingsSection(key: SettingsSectionKey): SettingsSection {
-  return SETTINGS_SECTIONS.find(section => section.key === key)!;
+  return (key === "desktop" ? DESKTOP_SETTINGS_SECTION : SETTINGS_SECTIONS.find(section => section.key === key))!;
 }
