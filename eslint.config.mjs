@@ -103,11 +103,41 @@ const clipboardAccess = accessRule((object, property) =>
   property === "clipboard" && isPlatformObject(object, "navigator"),
 "Clipboard access goes through useCopy or CopyButton from @baton/ui.");
 
-// Engine-specific payload fields that only the run event normalizer in @baton/core may read.
+// Engine dialect fields. Adapters in server/pkg/agent translate them into the canonical RunEvent contract and
+// migration 037_normalize_run_events rewrote every stored row, so no frontend code, fixture, or test may name them.
 const runEventDialectFields = new Set(["assistantMessageEvent", "toolCallId", "tool_use_id", "toolName"]);
 
-const runEventDialect = accessRule((_object, property) => runEventDialectFields.has(property),
-"Read run events through normalizeRunEvent from @baton/core instead of the raw {{property}} field.");
+const runEventDialect = {
+  create(context) {
+    const check = (node, key, computed) => {
+      const property = propertyName(key, computed);
+      if (runEventDialectFields.has(property)) {
+        context.report({ node, data: { property },
+          message: "{{property}} is an engine dialect field; use the canonical RunEvent payload (callId, name) instead." });
+      }
+    };
+    return {
+      MemberExpression: (node) => check(node, node.property, node.computed),
+      // Object literal keys and destructuring patterns, including parameters.
+      Property: (node) => check(node, node.key, node.computed),
+      TSPropertySignature: (node) => check(node, node.key, node.computed),
+    };
+  },
+};
+
+// HTTP request validation failures have one wire code, "validation"; the old alias must not come back.
+const legacyValidationCode = "validation_error";
+
+const noLegacyValidationCode = {
+  create(context) {
+    const report = (node) => context.report({ node,
+      message: `"${legacyValidationCode}" was merged into the single "validation" error code.` });
+    return {
+      Literal: (node) => { if (node.value === legacyValidationCode) report(node); },
+      TemplateElement: (node) => { if (node.value.cooked === legacyValidationCode) report(node); },
+    };
+  },
+};
 
 // QueryClient writes whose entity rules live in @baton/core cache helpers and mutation hooks.
 const cacheMutationMethods = new Set(["invalidateQueries", "setQueryData", "setQueriesData", "removeQueries", "resetQueries"]);
@@ -178,6 +208,7 @@ export default tseslint.config(
     "package-imports": packageImports, "platform-access": platformAccess, "clipboard-access": clipboardAccess,
     "no-raw-run-event-dialect": runEventDialect, "no-view-cache-mutation": viewCacheMutation,
     "no-cjk-outside-i18n": noCjkOutsideI18n, "shared-view-boundaries": sharedViewBoundaries,
+    "no-legacy-validation-code": noLegacyValidationCode,
   } } } },
   ...Object.keys(packageRestrictions).map((pkg) => ({
     files: [`packages/${pkg}/**/*.{js,jsx,mjs,cjs,ts,tsx,mts,cts}`],
@@ -195,8 +226,12 @@ export default tseslint.config(
     rules: { "baton/clipboard-access": "error" },
   },
   {
-    files: ["packages/views/**/*.{ts,tsx}"],
+    files: ["packages/core/**/*.{ts,tsx}", "packages/views/**/*.{ts,tsx}"],
     rules: { "baton/no-raw-run-event-dialect": "error" },
+  },
+  {
+    files: ["packages/**/*.{js,jsx,mjs,cjs,ts,tsx,mts,cts}", "apps/web/**/*.{js,jsx,mjs,cjs,ts,tsx,mts,cts}"],
+    rules: { "baton/no-legacy-validation-code": "error" },
   },
   {
     files: ["packages/views/**/*.{ts,tsx}"],

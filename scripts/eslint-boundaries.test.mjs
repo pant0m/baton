@@ -37,12 +37,16 @@ const forbidden = {
     'void globalThis.process.env;',
     'const { env: config } = process; void config;',
     'let env; ({ env } = process); void env;',
+    'declare const payload: Record<string, unknown>; void payload.toolCallId;',
+    'export const event = { kind: "tool_start", payload: { toolCallId: "call" } };',
+    'export const code = "validation_error";',
   ],
   ui: [
     'import "@baton/core/api";',
     'import "@baton/views/settings";',
     'import "../../core/api";',
     'import("@baton/core/api");',
+    'export const code = `validation_error`;',
   ],
   views: [
     'import "next";',
@@ -61,6 +65,14 @@ const forbidden = {
     'declare const payload: Record<string, unknown>; void payload["tool_use_id"];',
     'declare const payload: Record<string, unknown>; void payload.toolName;',
     'declare const payload: Record<string, unknown>; const { toolName } = payload; void toolName;',
+    'export const payload = { toolCallId: "call" };',
+    'export const payload = { "tool_use_id": "call" };',
+    'export const payload = { ["toolName"]: "search" };',
+    'export const payload = { type: "message_update", assistantMessageEvent: { delta: "x" } };',
+    'export const read = ({ toolName }: { toolName: string }) => toolName;',
+    'export type Payload = { toolCallId: string };',
+    'export const code = "validation_error";',
+    'export const isValidation = (code: string) => code === "validation_error";',
     `${queryClient} void client.invalidateQueries({ queryKey: ["ws", "w"] });`,
     `${queryClient} client.setQueryData(["me"], null);`,
     `${queryClient} client.setQueriesData({ queryKey: ["ws"] }, null);`,
@@ -93,7 +105,8 @@ const allowed = {
     'void navigator.language;',
     'const clipboard = { writeText() {} }; void clipboard.writeText;',
     'Object.defineProperty(navigator, "clipboard", { value: {} });',
-    'const payload = { toolCallId: "call", toolName: "search", tool_use_id: "call" }; void payload;',
+    'export const payload = { callId: "call", name: "search", args: {}, isError: false };',
+    'export const code = "validation"; export const message = "validation_error is gone";',
     'declare const tool: { callId?: string; name?: string }; void tool.callId; void tool.name;',
     'import { normalizeRunEvent } from "@baton/core"; void normalizeRunEvent;',
     `${queryClient} void client.fetchQuery({}); void client.getQueryData(["me"]); void client.cancelQueries();`,
@@ -101,12 +114,27 @@ const allowed = {
   ],
 };
 
-test("raw run event dialect fields stay readable outside packages/views", async () => {
-  const [result] = await eslint.lintText(
-    'declare const payload: Record<string, unknown>; void payload.toolCallId; void payload.assistantMessageEvent;',
-    { filePath: "packages/core/runs/example.ts" },
-  );
+test("run event dialect fields are rejected in @baton/core and @baton/views sources and tests", async () => {
+  const source = 'export const event = { payload: { toolCallId: "c", toolName: "n" } }; void event.payload.toolCallId;';
+  for (const filePath of ["packages/core/runs/event-log.ts", "packages/core/runs/event-log.test.ts",
+    "packages/views/runs/example.test.tsx", "packages/views/chats/example.tsx"]) {
+    const [result] = await eslint.lintText(source, { filePath });
+    assert.deepEqual(result.messages.map(({ ruleId }) => ruleId), Array(3).fill("baton/no-raw-run-event-dialect"), filePath);
+  }
+});
+
+test("engine fakes outside the frontend packages may emit dialect fields", async () => {
+  const [result] = await eslint.lintText('export const frame = { toolCallId: "c", toolName: "n" };',
+    { filePath: "e2e/support/example.mjs" });
   assert.deepEqual(result.messages, []);
+});
+
+test("the legacy validation_error code is rejected in every package, test, and the web app", async () => {
+  for (const filePath of ["packages/core/api/example.test.ts", "packages/views/shared/example.test.ts",
+    "packages/ui/components/example.tsx", "apps/web/app/example.ts"]) {
+    const [result] = await eslint.lintText('export const codes = ["validation_error", `validation_error`];', { filePath });
+    assert.deepEqual(result.messages.map(({ ruleId }) => ruleId), Array(2).fill("baton/no-legacy-validation-code"), filePath);
+  }
 });
 
 test("view tests and @baton/core may mutate the QueryClient", async () => {

@@ -605,3 +605,93 @@ func TestEverySQLQueryIsUsed(t *testing.T) {
 		}
 	}
 }
+
+// stringLiteral is one Go string literal (struct tags included) of a server
+// source file, test files included.
+type stringLiteral struct {
+	pkgPath  string
+	test     bool
+	position token.Position
+	value    string
+}
+
+// sourceStringLiterals parses every .go file under the server module, test
+// files included, and returns its string literals.
+func sourceStringLiterals(t *testing.T) []stringLiteral {
+	t.Helper()
+	var literals []stringLiteral
+	fset := token.NewFileSet()
+	err := filepath.WalkDir(serverRoot, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if entry.IsDir() {
+			if name := entry.Name(); path != serverRoot && (strings.HasPrefix(name, ".") || name == "testdata" || name == "bin") {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !strings.HasSuffix(path, ".go") {
+			return nil
+		}
+		file, err := parser.ParseFile(fset, path, nil, parser.SkipObjectResolution)
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(serverRoot, filepath.Dir(path))
+		if err != nil {
+			return err
+		}
+		pkgPath := module
+		if rel != "." {
+			pkgPath += "/" + filepath.ToSlash(rel)
+		}
+		test := strings.HasSuffix(path, "_test.go")
+		ast.Inspect(file, func(n ast.Node) bool {
+			lit, ok := n.(*ast.BasicLit)
+			if !ok || lit.Kind != token.STRING {
+				return true
+			}
+			if value, err := strconv.Unquote(lit.Value); err == nil {
+				literals = append(literals, stringLiteral{pkgPath, test, fset.Position(lit.Pos()), value})
+			}
+			return true
+		})
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("parse server sources: %v", err)
+	}
+	return literals
+}
+
+// TestNoLegacyValidationErrorCode keeps one wire code for a rejected request:
+// every 400 answers "validation". The collaboration routes' former
+// "validation_error" code is gone, so no server code or test may name it.
+func TestNoLegacyValidationErrorCode(t *testing.T) {
+	forbidden := "validation" + "_error"
+	for _, lit := range sourceStringLiterals(t) {
+		if strings.Contains(lit.value, forbidden) {
+			t.Errorf("%s names the retired %q error code; a rejected request answers \"validation\"", lit.position, forbidden)
+		}
+	}
+}
+
+// TestOnlyPiNamesAssistantMessageEvent keeps Pi's streaming wire format inside
+// its adapter: pkg/agent/pi translates assistantMessageEvent into canonical
+// protocol.RunEvent payloads, and nothing downstream decodes the Pi dialect.
+// Tests may name the field only where they feed Pi's native output to an
+// adapter (pkg/agent) or insert the stored rows migration 037 rewrites
+// (migrations).
+func TestOnlyPiNamesAssistantMessageEvent(t *testing.T) {
+	forbidden := "assistant" + "MessageEvent"
+	for _, lit := range sourceStringLiterals(t) {
+		if inPackageTree(lit.pkgPath, module+"/pkg/agent/pi") ||
+			lit.test && (inPackageTree(lit.pkgPath, module+"/pkg/agent") || inPackageTree(lit.pkgPath, module+"/migrations")) {
+			continue
+		}
+		if strings.Contains(lit.value, forbidden) {
+			t.Errorf("%s names Pi's %q stream field; only pkg/agent/pi decodes it into protocol.RunEvent", lit.position, forbidden)
+		}
+	}
+}
