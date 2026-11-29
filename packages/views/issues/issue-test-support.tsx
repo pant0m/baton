@@ -73,6 +73,7 @@ export function failure(code: string, status = 409) {
 export function mountIssues(children: ReactNode, options: {
   issues?: ReturnType<typeof issue>[];
   storage?: StorageAdapter;
+  onboardingGuideStorage?: StorageAdapter;
   handoff?: string;
   defaultKeys?: string[];
   navigation?: Partial<NavigationAdapter>;
@@ -96,6 +97,7 @@ export function mountIssues(children: ReactNode, options: {
       workflows: [workflow("default", options.defaultKeys ?? ["todo", "review", "done", "cancelled"]),
         workflow("custom", ["todo", "done", "cancelled"], options.handoff)],
     });
+    if (path === "/api/runtimes") return Response.json({ runtimes: [] });
     if (path === "/api/agents") return Response.json({ agents: [] });
     if (path === "/api/squads") return Response.json({ squads: [] });
     if (path === "/api/labels") return Response.json({ labels });
@@ -125,6 +127,8 @@ export function mountIssues(children: ReactNode, options: {
   return { writes, reads, ...setup(
     <IssueViewProvider storage={options.storage ?? createMemoryStorage()}>
       <AuthGuard><WorkspaceGuard slug={workspace.slug}>{children}</WorkspaceGuard></AuthGuard>
-    </IssueViewProvider>, { api, cachedMe: me, navigation: options.navigation },
+    </IssueViewProvider>, {
+      api, cachedMe: me, navigation: options.navigation, onboardingGuideStorage: options.onboardingGuideStorage,
+    },
   ) };
 }

@@ -1,11 +1,12 @@
 "use client";
 
 import {
-  createApiClient, createLastWorkspaceStore, createSidebarStore, createThemeStore, getCurrentWorkspaceId,
-  shouldRetryRequest,
+  createApiClient, createLastWorkspaceStore, createOnboardingGuideStore, createSidebarStore, createThemeStore,
+  getCurrentWorkspaceId, shouldRetryRequest,
 } from "@baton/core";
 import {
-  ApiProvider, ChatDraftProvider, IssueViewProvider, LastWorkspaceProvider, SidebarProvider, ThemeProvider,
+  ApiProvider, ChatDraftProvider, IssueViewProvider, LastWorkspaceProvider, OnboardingGuideProvider, SidebarProvider,
+  ThemeProvider, WorkspaceSetupGuide,
 } from "@baton/views";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
@@ -24,6 +25,7 @@ export function Providers({ children }: { children: ReactNode }) {
   const [storage] = useState(createBrowserStorage);
   const [chatDraftStorage] = useState(createDurableBrowserStorage);
   const [workspaces] = useState(() => createLastWorkspaceStore(storage));
+  const [onboardingGuide] = useState(() => createOnboardingGuideStore(storage));
   const [sidebar] = useState(() => createSidebarStore(storage));
   const [theme] = useState(() => createThemeStore(storage));
 
@@ -34,9 +36,11 @@ export function Providers({ children }: { children: ReactNode }) {
           <IssueViewProvider storage={storage}>
             <ChatDraftProvider storage={chatDraftStorage}>
               <ThemeProvider store={theme}>
-                <SidebarProvider store={sidebar}>
-                  <WebNavigation>{children}</WebNavigation>
-                </SidebarProvider>
+                <OnboardingGuideProvider store={onboardingGuide} renderGuide={WorkspaceSetupGuide}>
+                  <SidebarProvider store={sidebar}>
+                    <WebNavigation>{children}</WebNavigation>
+                  </SidebarProvider>
+                </OnboardingGuideProvider>
               </ThemeProvider>
             </ChatDraftProvider>
           </IssueViewProvider>

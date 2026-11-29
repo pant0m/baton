@@ -2,8 +2,9 @@
 
 import {
   applicableSteps, boardColumnQueryOptions, handoffTarget, membersQueryOptions, projectQueryOptions,
-  projectsQueryOptions, statusesQueryOptions, useMoveIssueMutation, workflowsQueryOptions,
-  type BoardColumnFilters, type Issue, type IssueList as IssuePage, type ReviewDeliveryInput, type WorkflowStep,
+  projectsQueryOptions, statusesQueryOptions, useMoveIssueMutation, useUpdateIssueMutation, workflowsQueryOptions,
+  type BoardColumnFilters, type CreateIssueInput, type Issue, type IssueList as IssuePage, type ReviewDeliveryInput,
+  type WorkflowStep,
 } from "@baton/core";
 import { Button, Callout, Menu, SegmentedControl } from "@baton/ui";
 import { useQuery, useQueryClient, type InfiniteData } from "@tanstack/react-query";
@@ -11,6 +12,7 @@ import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, typ
 import { useWorkspaceAgents } from "../shared/actor-options";
 import { errorMessage } from "../shared/error-message";
 import { t } from "../i18n";
+import { useOnboardingGuide, useWorkspaceSetupGuideRenderer } from "../platform/onboarding-guide";
 import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
 import { LoadFeedback } from "../shared/load-feedback";
@@ -38,6 +40,11 @@ type MenuFocus = {
 };
 
 type PendingMove = { issue: Issue; target: MoveTarget; memberId: string; requiresReview: boolean };
+type CreateDialogPreset = {
+  initialAssignee?: NonNullable<CreateIssueInput["assignee"]>;
+  initialTitle?: string;
+  initialDescription?: string;
+};
 
 // Mirrors the secondary button so the column menu sits flush beside the view switch and primary action.
 const toolbarTrigger = "border border-divider bg-surface! px-2.5! text-ink! shadow-xs hover:border-border-strong hover:bg-surface-subtle!";
@@ -108,7 +115,12 @@ function IssueSurface({ projectId }: { projectId?: string }) {
   const agentQuery = useWorkspaceAgents();
   const agents = agentQuery.data?.agents;
   const move = useMoveIssueMutation(api, wsId);
-  const [creating, setCreating] = useState(false);
+  const updateIssue = useUpdateIssueMutation(api, wsId);
+  const { dismissed } = useOnboardingGuide();
+  const SetupGuide = useWorkspaceSetupGuideRenderer();
+  const showSetupGuide = projectId === undefined && !dismissed[wsId] && SetupGuide !== null;
+  const [creating, setCreating] = useState<CreateDialogPreset | null>(null);
+  const [assignError, setAssignError] = useState<string>();
   const [pendingMove, setPendingMove] = useState<PendingMove>();
   const [refusal, setRefusal] = useState<string>();
   const [announcement, setAnnouncement] = useState({ text: "", sequence: 0 });
@@ -149,6 +161,56 @@ function IssueSurface({ projectId }: { projectId?: string }) {
   const columnKey = (statusKey: string) => boardColumnQueryOptions(api, wsId, statusKey, apiFilters).queryKey;
   const cardsIn = (statusKey: string) =>
     client.getQueryData<InfiniteData<IssuePage>>(columnKey(statusKey))?.pages.flatMap(page => page.issues);
+
+  const cache = client.getQueryCache();
+  const guideSnapshot = useSyncExternalStore(
+    cache.subscribe.bind(cache),
+    () => {
+      if (!showSetupGuide) return "0|0|";
+      const seen = new Set<string>();
+      const loadedCards: Issue[] = [];
+      for (const key of keys) {
+        const unfiltered = client.getQueryData<InfiniteData<IssuePage>>(
+          boardColumnQueryOptions(api, wsId, key, {}).queryKey,
+        )?.pages.flatMap(page => page.issues) ?? [];
+        const current = cardsIn(key) ?? [];
+        for (const card of [...unfiltered, ...current]) {
+          if (!seen.has(card.id)) {
+            seen.add(card.id);
+            loadedCards.push(card);
+          }
+        }
+      }
+      const starterTitles = new Set<string>([
+        t("starterIssueConnectTitle"),
+        t("starterIssueAgentTitle"),
+        t("starterIssueAssignTitle"),
+        t("guideSampleTaskTitle"),
+      ]);
+      const hasAgent = loadedCards.some(card => card.assignee?.type === "agent" || card.assignee?.type === "squad");
+      const hasCustom = loadedCards.some(card => !starterTitles.has(card.title));
+      const unassignedTodo = loadedCards.filter(card => card.statusKey === "todo" && card.assignee === null);
+      const starter = unassignedTodo.find(card => card.title === t("starterIssueAssignTitle")) ?? unassignedTodo[0];
+      return `${hasAgent ? "1" : "0"}|${hasCustom ? "1" : "0"}|${starter ? `${starter.id}\t${starter.identifier}\t${starter.title}` : ""}`;
+    },
+    () => "0|0|",
+  );
+  const [hasAgentFlag, hasCustomFlag, starterRaw = ""] = guideSnapshot.split("|");
+  const hasAgentTask = hasAgentFlag === "1";
+  const hasCustomIssues = hasCustomFlag === "1";
+  const starterParts = starterRaw ? starterRaw.split("\t") : [];
+  const starterTodoIssue = starterParts.length >= 3
+    ? { id: starterParts[0]!, identifier: starterParts[1]!, title: starterParts.slice(2).join("\t") }
+    : null;
+
+  async function assignStarterIssue(issueId: string, agentId: string) {
+    setAssignError(undefined);
+    try {
+      await updateIssue.mutateAsync({ id: issueId, input: { assignee: { type: "agent", id: agentId } } });
+    } catch (cause) {
+      setAssignError(errorMessage(cause));
+    }
+  }
 
   function restoreMenuFocus() {
     const request = menuFocus.current;
@@ -279,6 +341,21 @@ function IssueSurface({ projectId }: { projectId?: string }) {
   const referenceQueries = [statusesQuery, workflowsQuery, projectsQuery, membersQuery, ...(agentQuery.isError ? [agentQuery] : []), ...(projectId ? [fixedQuery] : [])];
 
   return <section ref={root} className="grid min-w-0 gap-4">
+    {showSetupGuide && SetupGuide && (
+      <SetupGuide
+        hasAgentTask={hasAgentTask}
+        autoCollapsed={hasCustomIssues}
+        starterTodoIssue={starterTodoIssue}
+        assigningIssue={updateIssue.isPending}
+        assignError={assignError}
+        onAssignIssue={assignStarterIssue}
+        onOpenSampleTask={(agentId) => setCreating({
+          initialAssignee: { type: "agent", id: agentId },
+          initialTitle: t("guideSampleTaskTitle"),
+          initialDescription: t("guideSampleTaskBody"),
+        })}
+      />
+    )}
     <header role="group" aria-label={t("issueToolbar")} className="grid min-w-0 gap-3">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <Heading className={`min-w-0 font-semibold tracking-tight text-ink ${projectId ? "text-heading" : "text-title"}`}>
@@ -296,7 +373,7 @@ function IssueSurface({ projectId }: { projectId?: string }) {
             { value: "board", label: t("issueBoardView") },
             { value: "list", label: t("issueListView") },
           ]} />
-          <Button onClick={() => setCreating(true)}>{t("issueNew")}</Button>
+          <Button onClick={() => setCreating({})}>{t("issueNew")}</Button>
         </div>
       </div>
       <div className="flex min-w-0 flex-wrap items-center gap-2 rounded-panel border border-divider/80 bg-surface p-2 shadow-(--shadow-card)">
@@ -320,8 +397,14 @@ function IssueSurface({ projectId }: { projectId?: string }) {
         {dragged => <div className="grid min-w-0 content-start gap-4 overflow-x-auto pb-2">{showColumns(dragged)}</div>}
       </Board>
     ))}
-    {creating && <CreateIssueDialog initialProjectId={projectId} fixedProject={projectId ? getProject(projectId) : undefined}
-      workflows={workflows} projects={projects} members={members} membersTruncated={membersTruncated} statusName={statusName} onClose={() => setCreating(false)} />}
+    {creating && <CreateIssueDialog
+      initialProjectId={projectId}
+      fixedProject={projectId ? getProject(projectId) : undefined}
+      initialAssignee={creating.initialAssignee}
+      initialTitle={creating.initialTitle}
+      initialDescription={creating.initialDescription}
+      workflows={workflows} projects={projects} members={members} membersTruncated={membersTruncated}
+      statusName={statusName} onClose={() => setCreating(null)} />}
     {pendingMove && !pendingMemberDeparted && <HandoffConfirm
       member={members ? memberName(pendingMove.memberId, members, membersTruncated) : t("issueConfiguredHandler")} status={statusName(pendingMove.target.statusKey)}
       reviewIssueId={pendingMove.requiresReview ? pendingMove.issue.id : undefined}

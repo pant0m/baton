@@ -13,6 +13,7 @@ import { useWorkspaceAgents, useWorkspaceSquads } from "../shared/actor-options"
 import { t } from "../i18n";
 import { useApi } from "../platform/api-context";
 import { useNavigation } from "../platform/navigation";
+import { useOnboardingGuide } from "../platform/onboarding-guide";
 import { useTheme } from "../platform/theme-provider";
 import { SETTINGS_SECTIONS } from "../settings/settings-sections";
 import { statusKeyLabel, statusLabel } from "../shared/status-label";
@@ -70,6 +71,8 @@ const themeEntries: readonly { value: ThemePreference; label: string; keywords: 
 ];
 const createKeywords = `new create issue task ${t("commandKeywordsCreate")}`;
 const quickChatKeywords = `chat quick chat ${t("commandKeywordsQuickChat")}`;
+const guideKeywords = `onboarding guide setup start ${t("commandKeywordsGuide")}`;
+const workspaceKeywords = `workspace create add ${t("commandKeywordsWorkspace")}`;
 
 /** Every whitespace-separated term must appear somewhere in the haystack. */
 function matches(terms: readonly string[], ...haystack: readonly string[]): boolean {
@@ -95,6 +98,7 @@ export function CommandPalette({ onClose, onCreateIssue, onOpenQuickChat }: {
   const api = useApi();
   const workspace = useWorkspace();
   const { push } = useNavigation();
+  const { reopen } = useOnboardingGuide();
   const { theme, setTheme } = useTheme();
   const modal = useModalDialog({ onClose });
   const inputRef = useRef<HTMLInputElement>(null);
@@ -134,6 +138,25 @@ export function CommandPalette({ onClose, onCreateIssue, onOpenQuickChat }: {
       run: () => {
         onClose();
         onOpenQuickChat();
+      },
+    });
+  }
+  if (matches(terms, t("commandOpenGuide"), guideKeywords)) {
+    commands.push({
+      id: "open-guide", group: "actions", label: t("commandOpenGuide"), icon: ChecklistIcon,
+      run: () => {
+        reopen(workspace.id);
+        push(paths.issues(workspace.slug));
+        onClose();
+      },
+    });
+  }
+  if (matches(terms, t("commandCreateWorkspace"), workspaceKeywords)) {
+    commands.push({
+      id: "create-workspace", group: "actions", label: t("commandCreateWorkspace"), icon: PlusIcon,
+      run: () => {
+        push(paths.onboarding());
+        onClose();
       },
     });
   }

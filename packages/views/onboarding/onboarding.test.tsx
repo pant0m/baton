@@ -1,9 +1,12 @@
-import { ApiError, type ApiClient } from "@baton/core";
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { ApiError, createMemoryStorage, paths, workKeys, type ApiClient } from "@baton/core";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
 import { t } from "../i18n";
+import { issue, mountIssues } from "../issues/issue-test-support";
+import { IssuesPage } from "../issues/issues-page";
+import { AppShell } from "../layout/app-shell";
 import { AuthGuard } from "../shared/auth-guard";
-import { click, expectFieldError, fill, me, setup } from "../test-support";
+import { click, expectFieldError, fill, me, setup, workspace } from "../test-support";
 import { OnboardingPage } from "./onboarding-page";
 
 const createIssue = () => vi.fn<ApiClient["createIssue"]>().mockRejectedValue(new Error("no starter issues expected"));
@@ -139,4 +142,246 @@ test("a starter issue failure keeps the workspace and offers the board instead o
   click(t("openBoard"));
   expect(navigation.replace).toHaveBeenCalledWith("/acme-inc");
   expect(api.createWorkspace).toHaveBeenCalledOnce();
+});
+
+test("onboarding header displays signed-in email, journey roadmap, and logout button, and creation reopens the guide", async () => {
+  const onboardingGuideStorage = createMemoryStorage();
+  const first = setup(<AuthGuard><OnboardingPage /></AuthGuard>, {
+    onboardingGuideStorage,
+    api: { createIssue: createIssue() },
+  });
+  first.onboardingGuide.getState().dismiss(workspace.id);
+  expect(first.onboardingGuide.getState().dismissed[workspace.id]).toBe(true);
+
+  expect(await screen.findByText(t("onboardingSignedInAs", { email: me.user.email }))).toBeTruthy();
+  const roadmap = screen.getByRole("list", { name: t("onboardingRoadmapLabel") });
+  const items = within(roadmap).getAllByRole("listitem");
+  expect(items).toHaveLength(4);
+  expect(items[0]?.getAttribute("aria-current")).toBe("step");
+  expect(within(roadmap).getByText(t("onboardingStage2Title"))).toBeTruthy();
+  expect(within(roadmap).getByText(t("onboardingStage4Title"))).toBeTruthy();
+
+  await fillWorkspace();
+  fireEvent.click(screen.getByLabelText(t("starterIssues")));
+  click(t("createWorkspace"));
+  await waitFor(() => expect(first.navigation.replace).toHaveBeenCalledWith("/acme-inc"));
+  expect(first.onboardingGuide.getState().dismissed[workspace.id]).toBe(false);
+  expect(first.api.createWorkspace).toHaveBeenCalledOnce();
+  first.unmount();
+
+  const second = setup(<AuthGuard><OnboardingPage /></AuthGuard>);
+  await screen.findByText(t("onboardingSignedInAs", { email: me.user.email }));
+  click(t("logout"));
+  await waitFor(() => expect(second.navigation.replace).toHaveBeenCalledWith("/login"));
+  expect(second.api.logout).toHaveBeenCalledOnce();
+});
+
+test("workspace setup guide walks through runtime, agent creation, starter task dispatch, dismiss, and sidebar reopen", async () => {
+  const writeText = vi.fn<(text: string) => Promise<void>>().mockResolvedValue(undefined);
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+
+  const timestamp = "2026-11-28T00:00:00Z";
+  const onlineRuntime = {
+    id: "rt-star",
+    workspace_id: workspace.id,
+    owner_user_id: "alice",
+    machine_id: "mac-studio-1",
+    machine_name: "Starforge Mac",
+    cli_kind: "claude",
+    cli_version: "1.0.12",
+    max_concurrency: 4,
+    boot_id: "boot-1",
+    generation: 1,
+    last_heartbeat_at: timestamp,
+    created_at: timestamp,
+    updated_at: timestamp,
+    online: true,
+  };
+
+  let currentRuntimes: (typeof onlineRuntime)[] = [];
+  let currentAgents: {
+    id: string;
+    workspace_id: string;
+    runtime_id: string | null;
+    name: string;
+    description: string;
+    instructions: string;
+    model: string;
+    thinking_level: string;
+    env_var_keys: string[];
+    custom_args: string[];
+    max_concurrency: number;
+    archived_at: string | null;
+    created_by: string;
+    created_at: string;
+    updated_at: string;
+  }[] = [];
+  const boardIssues = [
+    issue(1, "todo", { title: t("starterIssueConnectTitle") }),
+    issue(2, "todo", { title: t("starterIssueAgentTitle") }),
+    issue(3, "todo", { title: t("starterIssueAssignTitle") }),
+  ];
+
+  const onboardingGuideStorage = createMemoryStorage();
+  const { client, navigation, writes } = mountIssues(<AppShell><IssuesPage /></AppShell>, {
+    issues: boardIssues,
+    onboardingGuideStorage,
+    navigation: { pathname: paths.issues(workspace.slug) },
+    respond: (url, method, body) => {
+      if (url.pathname === "/api/pins") return Response.json({ pins: [] });
+      if (url.pathname === "/api/runtimes" && method === "GET") return Response.json({ runtimes: currentRuntimes });
+      if (url.pathname === `/api/runtimes/${onlineRuntime.id}/models` && method === "GET") {
+        return Response.json({ models: [] });
+      }
+      if (url.pathname === "/api/agents" && method === "GET") return Response.json({ agents: currentAgents });
+      if (url.pathname === "/api/agents" && method === "POST") {
+        const input = body as { name: string; runtime_id: string | null; max_concurrency: number };
+        const saved = {
+          id: "agent-new",
+          workspace_id: workspace.id,
+          runtime_id: input.runtime_id,
+          name: input.name,
+          description: "",
+          instructions: "",
+          model: "",
+          thinking_level: "",
+          env_var_keys: [],
+          custom_args: [],
+          max_concurrency: input.max_concurrency,
+          archived_at: null,
+          created_by: "alice",
+          created_at: timestamp,
+          updated_at: timestamp,
+        };
+        currentAgents = [saved];
+        return Response.json(saved, { status: 201 });
+      }
+      if (url.pathname === "/api/issues/id-3" && method === "PATCH") {
+        const patch = body as { assignee: { type: string; id: string } };
+        const updated = { ...boardIssues[2]!, assignee: patch.assignee, revision: 2 };
+        boardIssues[2] = updated;
+        return Response.json(updated);
+      }
+    },
+  });
+
+  const guide = await screen.findByRole("group", { name: t("guideTitle") });
+  expect(within(guide).getByText(t("guideProgress", { done: 0, total: 3 }))).toBeTruthy();
+  expect(within(guide).getByRole("button", { name: t("guideStepRuntime") }).getAttribute("aria-pressed")).toBe("true");
+  expect(within(guide).getByText(t("guideRuntimeWaiting"))).toBeTruthy();
+
+  // Copy command on Step 1 and verify "other machine" token link.
+  fireEvent.click(within(guide).getByRole("button", { name: t("runtimeCopyCommand", { number: 1 }) }));
+  await waitFor(() => expect(writeText).toHaveBeenCalledOnce());
+  expect(writeText.mock.calls[0]?.[0]).toContain("baton setup");
+  fireEvent.click(within(guide).getByRole("button", { name: t("runtimeConnectOther") }));
+  expect(within(guide).getByRole("link", { name: t("runtimeStepLoginTokenLink") }).getAttribute("href"))
+    .toBe(paths.settingsTokens(workspace.slug));
+
+  // Runtime comes online -> Step 1 completes (1/3) and guide auto-advances to Step 2.
+  currentRuntimes = [onlineRuntime];
+  await act(async () => {
+    await client.invalidateQueries({ queryKey: workKeys.runtimes(workspace.id) });
+  });
+  await waitFor(() => expect(within(guide).getByText(t("guideProgress", { done: 1, total: 3 }))).toBeTruthy());
+  expect(within(guide).getByRole("button", { name: t("guideStepAgent") }).getAttribute("aria-pressed")).toBe("true");
+
+  // Create an agent right in place via CreateAgentWizard -> Step 2 completes (2/3) and auto-advances to Step 3.
+  fireEvent.click(within(guide).getByRole("button", { name: t("agentCreate") }));
+  const wizard = await screen.findByRole("dialog", { name: t("agentCreate") });
+  fireEvent.click(within(wizard).getByRole("button", { name: t("agentNext") }));
+  fireEvent.change(within(wizard).getByLabelText(t("agentName")), { target: { value: "Code Pilot" } });
+  fireEvent.click(within(wizard).getByRole("button", { name: t("agentCreateSubmit") }));
+  const createdDialog = await screen.findByRole("dialog", { name: t("agentCreated") });
+  fireEvent.click(within(createdDialog).getByRole("button", { name: t("close") }));
+  expect(screen.queryByRole("dialog")).toBeNull();
+
+  await waitFor(() => expect(within(guide).getByText(t("guideProgress", { done: 2, total: 3 }))).toBeTruthy());
+  expect(within(guide).getByRole("button", { name: t("guideStepTask") }).getAttribute("aria-pressed")).toBe("true");
+
+  // Verify sample task button pre-fills CreateIssueDialog with title, description, and selected agent.
+  await screen.findByRole("link", { name: t("starterIssueAssignTitle") });
+  fireEvent.click(within(guide).getByRole("button", { name: t("guideCreateSampleTask", { agent: "Code Pilot" }) }));
+  const sampleDialog = await screen.findByRole("dialog", { name: t("issueNew") });
+  expect(within(sampleDialog).getByLabelText(t("issueTitle"))).toHaveProperty("value", t("guideSampleTaskTitle"));
+  expect(within(sampleDialog).getByLabelText(t("issueDescription"))).toHaveProperty("value", t("guideSampleTaskBody"));
+  expect((within(sampleDialog).getByLabelText(t("issueAssignee")) as HTMLSelectElement).value).toBe("agent:agent-new");
+  fireEvent.click(within(sampleDialog).getByRole("button", { name: t("cancel") }));
+
+  // 1-click starter issue assignment dispatches ACM-3 to Code Pilot and reaches 3/3!
+  fireEvent.click(within(guide).getByRole("button", {
+    name: t("guideAssignStarter", { identifier: "ACM-3", agent: "Code Pilot" }),
+  }));
+  await waitFor(() => expect(writes.some(write =>
+    write.path === "/api/issues/id-3" && write.method === "PATCH")).toBe(true));
+  await waitFor(() => expect(within(guide).getByText(t("guideProgress", { done: 3, total: 3 }))).toBeTruthy());
+  expect(within(guide).getByText(t("guideAllDoneTitle"))).toBeTruthy();
+
+  // Collapse and expand toggle.
+  fireEvent.click(within(guide).getByRole("button", { name: t("guideCollapse") }));
+  expect(within(guide).queryByText(t("guideAllDoneTitle"))).toBeNull();
+  fireEvent.click(within(guide).getByRole("button", { name: t("guideExpand") }));
+  expect(within(guide).getByText(t("guideAllDoneTitle"))).toBeTruthy();
+
+  // Dismiss hides the guide and exposes the sidebar reopen button; clicking reopen brings it back.
+  const nav = screen.getByRole("navigation", { name: t("workspaceNav") });
+  expect(within(nav).queryByRole("button", { name: t("guideReopen") })).toBeNull();
+  fireEvent.click(within(guide).getByRole("button", { name: t("guideFinish") }));
+  expect(screen.queryByRole("group", { name: t("guideTitle") })).toBeNull();
+
+  const reopenButton = within(nav).getByRole("button", { name: t("guideReopen") });
+  fireEvent.click(reopenButton);
+  expect(navigation.push).toHaveBeenCalledWith(paths.issues(workspace.slug));
+  expect(await screen.findByRole("group", { name: t("guideTitle") })).toBeTruthy();
+});
+
+test("workspace switcher menu and command palette actions navigate to workspaces, onboarding, and setup guide", async () => {
+  const otherWorkspace = { id: "two", name: "Beta Labs", slug: "beta-labs", issuePrefix: "BET", role: "member" as const };
+  const onboardingGuideStorage = createMemoryStorage();
+  const guarded = mountIssues(<AppShell><IssuesPage /></AppShell>, {
+    onboardingGuideStorage,
+    respond: (url) => {
+      if (url.pathname === "/api/pins") return Response.json({ pins: [] });
+      if (url.pathname === "/api/skills") return Response.json({ skills: [] });
+    },
+  });
+  act(() => {
+    guarded.onboardingGuide.getState().dismiss(workspace.id);
+    guarded.client.setQueryData(["me"], { ...me, workspaces: [workspace, otherWorkspace] });
+  });
+
+  await screen.findByRole("heading", { name: t("issues") });
+  expect(screen.queryByRole("group", { name: t("guideTitle") })).toBeNull();
+
+  // Workspace switcher menu switches workspace and offers "+ 新建工作区".
+  const switcher = screen.getByRole("button", { name: t("workspaceSwitchMenu") });
+  fireEvent.click(switcher);
+  const menu = screen.getByRole("menu", { name: t("workspaceSwitchMenu") });
+  fireEvent.click(within(menu).getByRole("menuitemradio", { name: "Beta Labs (beta-labs)" }));
+  expect(guarded.navigation.push).toHaveBeenCalledWith("/beta-labs");
+
+  fireEvent.click(switcher);
+  fireEvent.click(within(screen.getByRole("menu", { name: t("workspaceSwitchMenu") }))
+    .getByRole("menuitem", { name: t("workspaceCreateNew") }));
+  expect(guarded.navigation.push).toHaveBeenLastCalledWith("/onboarding");
+
+  // Command palette action reopens the dismissed setup guide.
+  fireEvent.keyDown(window, { key: "k", metaKey: true });
+  const palette = screen.getByRole("dialog", { name: t("commandPaletteLabel") });
+  fireEvent.change(within(palette).getByRole("combobox", { name: t("quickSearch") }), { target: { value: "快速上手" } });
+  fireEvent.click(within(palette).getByRole("option", { name: t("commandOpenGuide") }));
+  expect(await screen.findByRole("group", { name: t("guideTitle") })).toBeTruthy();
+});
+
+test("workspace setup guide auto-collapses when custom non-starter issues exist until explicitly expanded", async () => {
+  mountIssues(<IssuesPage />, {
+    issues: [issue(1, "todo", { title: "Ship customer billing integration" })],
+  });
+  await screen.findByRole("link", { name: "Ship customer billing integration" });
+  const guide = screen.getByRole("group", { name: t("guideTitle") });
+  expect(within(guide).queryByRole("button", { name: t("guideStepRuntime") })).toBeNull();
+  const expand = within(guide).getByRole("button", { name: t("guideExpand") });
+  expect(expand.getAttribute("aria-expanded")).toBe("false");
+  fireEvent.click(expand);
+  expect(within(guide).getByRole("button", { name: t("guideStepRuntime") })).toBeTruthy();
 });

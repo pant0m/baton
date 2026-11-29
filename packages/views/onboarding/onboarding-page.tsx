@@ -4,15 +4,22 @@ import {
   ApiError, deriveIssuePrefix, isValidIssuePrefix, isValidSlug,
   paths, slugify, useCreateWorkspaceMutation, useUpdateNameMutation, type User,
 } from "@baton/core";
-import { Button, Callout, Checkbox, Field, Input } from "@baton/ui";
+import { Badge, Button, Callout, Checkbox, Field, Input, LogoutIcon } from "@baton/ui";
 import { useId, useState, type FormEvent } from "react";
-import { errorMessage } from "../shared/error-message";
 import { t } from "../i18n";
-import { useAuth } from "../platform/auth-context";
-import { FormPage } from "../shared/form-page";
 import { useApi } from "../platform/api-context";
+import { useAuth } from "../platform/auth-context";
 import { useNavigation } from "../platform/navigation";
+import { useOnboardingGuide } from "../platform/onboarding-guide";
+import { errorMessage } from "../shared/error-message";
 import { createStarterIssues } from "./starter-issues";
+
+const journeyStages = [
+  { key: "workspace", title: "onboardingStage1Title", body: "onboardingStage1Body", active: true },
+  { key: "runtime", title: "onboardingStage2Title", body: "onboardingStage2Body", active: false },
+  { key: "agent", title: "onboardingStage3Title", body: "onboardingStage3Body", active: false },
+  { key: "task", title: "onboardingStage4Title", body: "onboardingStage4Body", active: false },
+] as const;
 
 export function OnboardingPage() {
   const { me } = useAuth();
@@ -24,6 +31,8 @@ type FormErrors = Partial<Record<FormField | "form", string>>;
 
 function WorkspaceForm({ user }: { user: User }) {
   const api = useApi();
+  const { logout } = useAuth();
+  const { reset } = useOnboardingGuide();
   const { replace } = useNavigation();
   const updateName = useUpdateNameMutation(api);
   const createWorkspace = useCreateWorkspaceMutation(api);
@@ -56,6 +65,7 @@ function WorkspaceForm({ user }: { user: User }) {
       if (nameUpdate) await updateName.mutateAsync(personalName.trim());
       nameUpdate = false;
       const workspace = await createWorkspace.mutateAsync({ name: workspaceName.trim(), slug, issuePrefix: prefix });
+      reset(workspace.id);
       if (starterIssues) {
         try {
           await createStarterIssues(api, workspace.id);
@@ -80,47 +90,90 @@ function WorkspaceForm({ user }: { user: User }) {
     }
   }
 
-  if (createdSlug) {
-    return (
-      <FormPage title={t("workspaceSetup")}>
-        <Callout tone="warning" role="status">{t("starterIssuesFailed")}</Callout>
-        <Button autoFocus onClick={() => replace(paths.workspace(createdSlug))}>{t("openBoard")}</Button>
-      </FormPage>
-    );
-  }
-
   return (
-    <FormPage title={t("workspaceSetup")}>
-      <form className="grid gap-4" onSubmit={submit}>
-        {errors.form && <Callout tone="warning" role="alert">{errors.form}</Callout>}
-        <Field label={t("personalName")} error={errors.personalName}>
-          {(props) => <Input {...props} required autoComplete="name" value={personalName} disabled={pending}
-            onChange={(event) => { setPersonalName(event.target.value); setErrors({}); }} />}
-        </Field>
-        <Field label={t("workspaceName")} error={errors.workspaceName}>
-          {(props) => <Input {...props} required value={workspaceName} disabled={pending}
-            onChange={(event) => { setWorkspaceName(event.target.value); setErrors({}); }} />}
-        </Field>
-        <Field label={t("slug")} error={errors.slug}
-          hint={workspaceName.trim() && !slug && !autoSlug ? t("slugEnglish") : undefined}>
-          {(props) => <Input {...props} value={slug} disabled={pending}
-            onChange={(event) => { setSlugEdit(event.target.value); setErrors({}); }} />}
-        </Field>
-        <Field label={t("issuePrefix")} error={errors.issuePrefix}
-          hint={isValidIssuePrefix(prefix) ? t("issueIdentifierPreview", { identifier: `${prefix}-1` }) : undefined}>
-          {(props) => <Input {...props} value={prefix} disabled={pending}
-            onChange={(event) => { setPrefixEdit(event.target.value); setErrors({}); }} />}
-        </Field>
-        <div className="grid gap-1 rounded-control border border-divider bg-surface-subtle/60 p-3">
-          <label className="flex items-center gap-2 font-medium">
-            <Checkbox checked={starterIssues} disabled={pending} aria-describedby={starterHintId}
-              onChange={(event) => setStarterIssues(event.target.checked)} />
-            {t("starterIssues")}
-          </label>
-          <p id={starterHintId} className="text-caption text-muted">{t("starterIssuesHint")}</p>
+    <main className="mx-auto grid w-full max-w-4xl gap-6 px-5 py-10 sm:py-16">
+      <header className="flex flex-wrap items-center justify-between gap-3 rounded-panel border border-divider bg-surface px-4 py-2.5 shadow-(--shadow-card)">
+        <div className="flex min-w-0 flex-wrap items-center gap-2.5">
+          <Badge tone="info">{t("onboardingWelcomeBadge")}</Badge>
+          <span className="truncate text-caption text-muted">{t("onboardingSignedInAs", { email: user.email })}</span>
         </div>
-        <Button type="submit" loading={pending}>{t("createWorkspace")}</Button>
-      </form>
-    </FormPage>
+        <Button variant="ghost" size="sm" loading={logout.isPending} onClick={() => logout.mutate()}>
+          <LogoutIcon />
+          {t("logout")}
+        </Button>
+      </header>
+      {logout.isError && <Callout tone="warning" role="alert">{errorMessage(logout.error)}</Callout>}
+
+      <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]">
+        <div className="grid gap-4 rounded-panel border border-divider bg-surface-subtle/50 p-6">
+          <div className="grid gap-1.5">
+            <h2 className="text-heading font-semibold tracking-tight text-ink">{t("onboardingWelcomeTitle")}</h2>
+            <p className="text-caption leading-relaxed text-muted">{t("onboardingWelcomeIntro")}</p>
+          </div>
+          <ol aria-label={t("onboardingRoadmapLabel")} className="grid gap-2.5">
+            {journeyStages.map((stage) => (
+              <li
+                key={stage.key}
+                aria-current={stage.active ? "step" : undefined}
+                className={`grid gap-1 rounded-control border p-3 ${
+                  stage.active
+                    ? "border-action bg-surface shadow-xs"
+                    : "border-divider/80 bg-surface/60"
+                }`}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className={`text-control font-semibold ${stage.active ? "text-ink" : "text-ink/85"}`}>
+                    {t(stage.title)}
+                  </span>
+                  {stage.active && <Badge tone="info">{t("onboardingStageCurrent")}</Badge>}
+                </div>
+                <p className="text-caption leading-relaxed text-muted">{t(stage.body)}</p>
+              </li>
+            ))}
+          </ol>
+        </div>
+
+        <div className="grid gap-5 rounded-panel border border-divider bg-surface p-6 shadow-(--shadow-card) sm:p-8">
+          <h1 className="text-title font-semibold tracking-tight">{t("workspaceSetup")}</h1>
+          {createdSlug ? (
+            <>
+              <Callout tone="warning" role="status">{t("starterIssuesFailed")}</Callout>
+              <Button autoFocus onClick={() => replace(paths.workspace(createdSlug))}>{t("openBoard")}</Button>
+            </>
+          ) : (
+            <form className="grid gap-4" onSubmit={submit}>
+              {errors.form && <Callout tone="warning" role="alert">{errors.form}</Callout>}
+              <Field label={t("personalName")} error={errors.personalName}>
+                {(props) => <Input {...props} required autoComplete="name" value={personalName} disabled={pending}
+                  onChange={(event) => { setPersonalName(event.target.value); setErrors({}); }} />}
+              </Field>
+              <Field label={t("workspaceName")} error={errors.workspaceName}>
+                {(props) => <Input {...props} required value={workspaceName} disabled={pending}
+                  onChange={(event) => { setWorkspaceName(event.target.value); setErrors({}); }} />}
+              </Field>
+              <Field label={t("slug")} error={errors.slug}
+                hint={workspaceName.trim() && !slug && !autoSlug ? t("slugEnglish") : undefined}>
+                {(props) => <Input {...props} value={slug} disabled={pending}
+                  onChange={(event) => { setSlugEdit(event.target.value); setErrors({}); }} />}
+              </Field>
+              <Field label={t("issuePrefix")} error={errors.issuePrefix}
+                hint={isValidIssuePrefix(prefix) ? t("issueIdentifierPreview", { identifier: `${prefix}-1` }) : undefined}>
+                {(props) => <Input {...props} value={prefix} disabled={pending}
+                  onChange={(event) => { setPrefixEdit(event.target.value); setErrors({}); }} />}
+              </Field>
+              <div className="grid gap-1 rounded-control border border-divider bg-surface-subtle/60 p-3">
+                <label className="flex items-center gap-2 font-medium">
+                  <Checkbox checked={starterIssues} disabled={pending} aria-describedby={starterHintId}
+                    onChange={(event) => setStarterIssues(event.target.checked)} />
+                  {t("starterIssues")}
+                </label>
+                <p id={starterHintId} className="text-caption text-muted">{t("starterIssuesHint")}</p>
+              </div>
+              <Button type="submit" loading={pending}>{t("createWorkspace")}</Button>
+            </form>
+          )}
+        </div>
+      </div>
+    </main>
   );
 }

@@ -2,8 +2,8 @@
 
 import { matchesSection, paths } from "@baton/core";
 import {
-  Avatar, BadgeRibbonIcon, Button, Callout, ChecklistIcon, CollapseSidebarIcon,
-  Drawer, ExpandSidebarIcon, IconButton, InboxIcon, LogoutIcon, MenuIcon, PlusIcon, ProjectBoardIcon,
+  Avatar, BadgeRibbonIcon, Button, Callout, ChecklistIcon, ChevronsUpDownIcon, CollapseSidebarIcon,
+  Drawer, ExpandSidebarIcon, IconButton, InboxIcon, LogoutIcon, Menu, MenuIcon, PlusIcon, ProjectBoardIcon,
   SearchIcon, SettingsGearIcon, SpeechIcon, TeamIcon, TerminalIcon,
 } from "@baton/ui";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type MouseEventHandler, type ReactNode } from "react";
@@ -12,6 +12,7 @@ import { QuickChatDrawer } from "../chats/quick-chat-drawer";
 import { errorMessage } from "../shared/error-message";
 import { t } from "../i18n";
 import { NavigationLink, useNavigation } from "../platform/navigation";
+import { useOnboardingGuide } from "../platform/onboarding-guide";
 import { useRealtimeDisconnected } from "../platform/realtime";
 import { SettingsDialogProvider } from "../settings/settings-dialog";
 import { useAuth } from "../platform/auth-context";
@@ -93,15 +94,18 @@ function QuickActions({ collapsed, onOpenSearch, onOpenCreate }: {
   );
 }
 
-function ShellNav({ id, collapsed, onClick, onOpenSearch, onOpenCreate }: {
+function ShellNav({ id, collapsed, onClick, onCloseDrawer, onOpenSearch, onOpenCreate }: {
   id: string;
   collapsed: boolean;
   onClick?: MouseEventHandler<HTMLElement>;
+  onCloseDrawer?: () => void;
   onOpenSearch: () => void;
   onOpenCreate: () => void;
 }) {
   const { me, logout } = useAuth();
   const workspace = useWorkspace();
+  const { push } = useNavigation();
+  const { dismissed, reopen } = useOnboardingGuide();
   const settingsLink = useRef<HTMLAnchorElement>(null);
   const reviews = useMyReviews();
 
@@ -125,7 +129,22 @@ function ShellNav({ id, collapsed, onClick, onOpenSearch, onOpenCreate }: {
         <QuickActions collapsed={collapsed} onOpenSearch={onOpenSearch} onOpenCreate={onOpenCreate} />
         <div className="mb-5 grid gap-0.5">{primaryNavItems.map(item => renderLink(item))}</div>
         {!collapsed && <Pins key={workspace.id} followingLink={settingsLink} />}
-        <div className="mt-auto border-t border-divider pt-2">
+        <div className="mt-auto grid gap-0.5 border-t border-divider pt-2">
+          {Boolean(dismissed[workspace.id]) && (
+            <button
+              type="button"
+              title={collapsed ? t("guideReopen") : undefined}
+              onClick={() => {
+                reopen(workspace.id);
+                push(paths.issues(workspace.slug));
+                onCloseDrawer?.();
+              }}
+              className={`flex min-h-8 w-full cursor-pointer items-center gap-2.5 rounded-control px-2.5 py-1.5 text-left text-control text-muted transition-colors hover:bg-surface-subtle hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-action ${collapsed ? "justify-center px-0" : ""}`}
+            >
+              <ChecklistIcon />
+              <span className={collapsed ? "sr-only" : "truncate"}>{t("guideReopen")}</span>
+            </button>
+          )}
           {renderLink(settingsNavItem, true)}
         </div>
       </nav>
@@ -178,6 +197,7 @@ export function AppShell({ children }: { children: ReactNode }) {
 }
 
 function AppShellFrame({ children }: { children: ReactNode }) {
+  const { me } = useAuth();
   const workspace = useWorkspace();
   const { pathname, push } = useNavigation();
   const quickChat = useQuickChat();
@@ -303,6 +323,29 @@ function AppShellFrame({ children }: { children: ReactNode }) {
             {monogramOf(workspace.name)}
           </span>
           <p className={`min-w-0 flex-1 truncate text-body font-semibold tracking-tight text-ink ${collapsed ? "md:sr-only" : ""}`}>{workspace.name}</p>
+          <Menu
+            label={t("workspaceSwitchMenu")}
+            icon={<ChevronsUpDownIcon />}
+            className={collapsed ? "md:hidden" : "shrink-0"}
+            triggerClassName="size-7! px-0! text-muted hover:text-ink"
+            panelClassName="start-0 max-md:end-0 max-md:start-auto w-56"
+            items={[
+              ...me.workspaces.map(item => ({
+                id: `ws-${item.id}`,
+                group: t("workspaceSwitchGroup"),
+                label: `${item.name} (${item.slug})`,
+                selected: item.id === workspace.id,
+                onSelect: () => {
+                  if (item.slug !== workspace.slug) push(paths.workspace(item.slug));
+                },
+              })),
+              {
+                id: "new-workspace",
+                label: t("workspaceCreateNew"),
+                onSelect: () => push(paths.onboarding()),
+              },
+            ]}
+          />
           <IconButton ref={menuButton} className="size-9! md:hidden"
             aria-label={t("openNavMenu")} aria-expanded={drawerOpen} aria-controls={drawerOpen ? drawerId : undefined}
             aria-haspopup="dialog" onClick={() => setDrawerOpen(true)}>
@@ -315,7 +358,8 @@ function AppShellFrame({ children }: { children: ReactNode }) {
         </div>
         {drawerOpen ? (
           <Drawer id={drawerId} label={t("navMenu")} closeLabel={t("closeNavMenu")} onClose={closeDrawer}>
-            <ShellNav id={navId} collapsed={false} onClick={closeOnNavigation} onOpenSearch={openPalette} onOpenCreate={openCreate} />
+            <ShellNav id={navId} collapsed={false} onClick={closeOnNavigation} onCloseDrawer={closeDrawer}
+              onOpenSearch={openPalette} onOpenCreate={openCreate} />
           </Drawer>
         ) : (
           <div className="hidden flex-1 flex-col gap-4 md:flex">

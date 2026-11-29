@@ -1,6 +1,6 @@
 import {
-  createApiClient, createLastWorkspaceStore, createMemoryStorage, createSidebarStore, createThemeStore, setCachedMe,
-  type ApiClient, type Me, type StorageAdapter,
+  createApiClient, createLastWorkspaceStore, createMemoryStorage, createOnboardingGuideStore, createSidebarStore,
+  createThemeStore, setCachedMe, type ApiClient, type Me, type StorageAdapter,
 } from "@baton/core";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
@@ -8,9 +8,11 @@ import type { ReactNode } from "react";
 import { afterEach, expect, vi } from "vitest";
 import { ChatDraftProvider } from "./chats/chat-draft-store";
 import { SidebarProvider } from "./layout/sidebar-provider";
+import { WorkspaceSetupGuide } from "./onboarding/workspace-setup-guide";
 import { ApiProvider } from "./platform/api-context";
 import { NavigationProvider, type NavigationAdapter } from "./platform/navigation";
 import { LastWorkspaceProvider } from "./platform/last-workspace";
+import { OnboardingGuideProvider } from "./platform/onboarding-guide";
 import { ThemeProvider } from "./platform/theme-provider";
 
 afterEach(cleanup);
@@ -38,6 +40,7 @@ export function setup(children: ReactNode, options: {
   cachedMe?: Me;
   staleTime?: number;
   chatDraftStorage?: StorageAdapter;
+  onboardingGuideStorage?: StorageAdapter;
   sidebarStorage?: StorageAdapter;
   themeStorage?: StorageAdapter;
 } = {}) {
@@ -67,6 +70,8 @@ export function setup(children: ReactNode, options: {
   if (options.cachedMe) setCachedMe(client, options.cachedMe);
   const store = createLastWorkspaceStore(createMemoryStorage());
   const chatDraftStorage = options.chatDraftStorage ?? createMemoryStorage();
+  const onboardingGuideStorage = options.onboardingGuideStorage ?? createMemoryStorage();
+  const onboardingGuide = createOnboardingGuideStore(onboardingGuideStorage);
   const sidebar = createSidebarStore(options.sidebarStorage ?? createMemoryStorage());
   const themeStorage = options.themeStorage ?? createMemoryStorage();
   const theme = createThemeStore(themeStorage);
@@ -78,7 +83,9 @@ export function setup(children: ReactNode, options: {
           <LastWorkspaceProvider store={store}>
             <ChatDraftProvider storage={chatDraftStorage}>
               <ThemeProvider store={theme}>
-                <SidebarProvider store={sidebar}>{children}</SidebarProvider>
+                <OnboardingGuideProvider store={onboardingGuide} renderGuide={WorkspaceSetupGuide}>
+                  <SidebarProvider store={sidebar}>{children}</SidebarProvider>
+                </OnboardingGuideProvider>
               </ThemeProvider>
             </ChatDraftProvider>
           </LastWorkspaceProvider>
@@ -86,7 +93,10 @@ export function setup(children: ReactNode, options: {
       </ApiProvider>
     </QueryClientProvider>,
   );
-  return { ...result, api, navigation, store, client, chatDraftStorage, theme, themeStorage };
+  return {
+    ...result, api, navigation, store, client, chatDraftStorage,
+    onboardingGuide, onboardingGuideStorage, theme, themeStorage,
+  };
 }
 
 export function fill(label: string, value: string) {

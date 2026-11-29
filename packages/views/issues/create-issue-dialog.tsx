@@ -16,12 +16,14 @@ import { issuePriorityLabel, priorities } from "./issue-priority";
 import { actorLabel, memberName } from "./issue-display";
 
 export function CreateIssueDialog({
-  initialProjectId, fixedProject, initialAssignee, projects, workflows, members, membersTruncated, statusName, lookupFeedback, onClose, chatDraft,
+  initialProjectId, fixedProject, initialAssignee, initialTitle, initialDescription, projects, workflows, members, membersTruncated, statusName, lookupFeedback, onClose, chatDraft,
 }: {
   chatDraft?: ChatIssueDraft;
   initialProjectId?: string;
   fixedProject?: ProjectListItem;
   initialAssignee?: NonNullable<CreateIssueInput["assignee"]>;
+  initialTitle?: string;
+  initialDescription?: string;
   projects: readonly ProjectListItem[];
   workflows?: readonly Workflow[];
   members?: readonly Member[];
@@ -34,7 +36,7 @@ export function CreateIssueDialog({
   const workspace = useWorkspace();
   const create = useCreateIssueMutation(api, workspace.id, chatDraft);
   const fields = chatDraft?.fields;
-  const [title, setTitle] = useState(fields?.title ?? chatDraft?.title ?? "");
+  const [title, setTitle] = useState(fields?.title ?? chatDraft?.title ?? initialTitle ?? "");
   const [projectId, setProjectId] = useState(fields?.projectId ?? initialProjectId ?? "");
   const [statusKey, setStatusKey] = useState(fields?.statusKey ?? "");
   const [priority, setPriority] = useState<CreateIssueInput["priority"]>(fields?.priority);
@@ -49,7 +51,7 @@ export function CreateIssueDialog({
   const [labelIds, setLabelIds] = useState<readonly string[]>(fields?.labelIds ?? []);
   const [dependencies, setDependencies] = useState(fields?.dependencies ?? "");
   const [parent, setParent] = useState(fields?.parent ?? "");
-  const [description, setDescription] = useState(fields?.description ?? chatDraft?.description ?? "");
+  const [description, setDescription] = useState(fields?.description ?? chatDraft?.description ?? initialDescription ?? "");
   const [busy, setBusy] = useState(false);
   const [errors, setErrors] = useState<{ title?: string; parent?: string; dependencies?: string; submit?: string }>({});
 

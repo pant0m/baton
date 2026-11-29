@@ -44,6 +44,37 @@ test("onboarding previews the first identifier and can seed starter issues on th
   }
 });
 
+test("post-login onboarding roadmap and in-workspace setup guide support dismiss and sidebar reopen", async ({ page }) => {
+  const workspace = account();
+  await page.goto("/login");
+  await verifyEmail(page, workspace.email);
+  await expect(page).toHaveURL("/onboarding");
+  await expect(page.getByText(t("onboardingSignedInAs", { email: workspace.email }), { exact: true })).toBeVisible();
+  await expect(page.getByRole("list", { name: t("onboardingRoadmapLabel") })).toBeVisible();
+  await expect(page.getByRole("button", { name: t("logout"), exact: true })).toBeVisible();
+
+  await createWorkspace(page, workspace);
+  const guide = page.getByRole("group", { name: t("guideTitle") });
+  await expect(guide).toBeVisible();
+  await expect(guide.getByText(t("guideProgress", { done: 0, total: 3 }), { exact: true })).toBeVisible();
+  await expect(guide.getByRole("button", { name: t("guideStepRuntime"), exact: true }))
+    .toHaveAttribute("aria-pressed", "true");
+  await expect(guide.getByText(`--workspace ${workspace.slug}`)).toBeVisible();
+
+  await guide.getByRole("button", { name: t("guideDismiss"), exact: true }).click();
+  await expect(guide).toHaveCount(0);
+
+  const nav = page.getByRole("navigation", { name: t("workspaceNav") });
+  const reopen = nav.getByRole("button", { name: t("guideReopen"), exact: true });
+  await expect(reopen).toBeVisible();
+
+  await page.reload();
+  await expect(guide).toHaveCount(0);
+  await reopen.click();
+  await expect(guide).toBeVisible();
+  await expect(reopen).toHaveCount(0);
+});
+
 test("a wrong code shows the generic error and stays on login", async ({ page }) => {
   await page.goto("/login");
   await verifyEmail(page, account().email, "000000");

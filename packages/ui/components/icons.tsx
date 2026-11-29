@@ -198,3 +198,7 @@ export function InboxIcon() {
     <path d="M3.5 13.5v5a1.5 1.5 0 0 0 1.5 1.5h14a1.5 1.5 0 0 0 1.5-1.5v-5h-5l-1.5 2.5h-4L8.5 13.5h-5Z" />
   </Icon>;
 }
+
+export function ChevronsUpDownIcon() {
+  return <Icon className="size-3.5 shrink-0"><path d="m8 9 4-4 4 4m-8 6 4 4 4-4" /></Icon>;
+}
