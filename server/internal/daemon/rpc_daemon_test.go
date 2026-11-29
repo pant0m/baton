@@ -1448,7 +1448,7 @@ func TestDaemonRPCSteerReasonAndFinalTextSanitizeRedactAndTruncate(t *testing.T)
 			// Enforce exact server validation rule from service/run_inputs.go:82!
 			if len(in.FailureReason) > 1024 || !utf8.ValidString(in.FailureReason) || strings.ContainsRune(in.FailureReason, 0) {
 				w.WriteHeader(http.StatusBadRequest)
-				respond(t, w, map[string]any{"error": map[string]string{"code": "validation_error", "message": "invalid failure reason"}})
+				respond(t, w, map[string]any{"error": map[string]string{"code": "validation", "message": "invalid failure reason"}})
 				return
 			}
 			ackCh <- in

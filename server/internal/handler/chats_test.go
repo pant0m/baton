@@ -58,7 +58,7 @@ func TestPrivateChatHTTPRealtimeAndRunTokens(t *testing.T) {
 	resp, body := collaborationRequest(t, f.projectFixture, "POST", path+"/messages", `{"body":"Changed","client_op_id":"chat-turn"}`)
 	assertStatusError(t, resp, body, 409, "client_op_conflict", "")
 	resp, body = collaborationRequest(t, f.projectFixture, "GET", path+"?before_turn_seq=0", "")
-	assertStatusError(t, resp, body, 400, "validation_error", "before_turn_seq")
+	assertStatusError(t, resp, body, 400, "validation", "before_turn_seq")
 
 	chatRun := path + "/runs/" + runID
 	for _, op := range []struct{ method, path, input string }{

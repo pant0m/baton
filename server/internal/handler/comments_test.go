@@ -115,7 +115,7 @@ func TestCommentWriteErrors(t *testing.T) {
 	issueField(t, failure.Error.Current, "body", `"Current"`)
 	issueField(t, failure.Error.Current, "revision", "1")
 	resp, body = f.request(t, "POST", path+"/comments", fmt.Sprintf(`{"body":"New","attachment_ids":["%s"]}`, uuid.New()))
-	assertStatusError(t, resp, body, 400, "validation_error", "attachment_ids")
+	assertStatusError(t, resp, body, 400, "validation", "attachment_ids")
 	resp, body = workspaceResourceRequest(t, f.client, f.server, f.ws, f.csrf, "DELETE", "/api/comments/not-a-uuid", "")
 	assertStatusError(t, resp, body, 400, "validation", "id")
 	resp, body = workspaceResourceRequest(t, f.client, f.server, f.otherWorkspace(t), f.csrf, "DELETE", comment, "")
@@ -126,7 +126,7 @@ func TestCommentCreateRejectsMalformedReplyID(t *testing.T) {
 	f := newIssueFixture(t)
 	path, _ := f.create(t, `{"title":"Issue"}`)
 	resp, body := f.request(t, "POST", path+"/comments", `{"body":"Reply","reply_to_id":"not-a-uuid"}`)
-	assertStatusError(t, resp, body, 400, "validation_error", "reply_to_id")
+	assertStatusError(t, resp, body, 400, "validation", "reply_to_id")
 }
 
 func TestCommentAuthorizationAndReplyErrors(t *testing.T) {
@@ -177,7 +177,7 @@ func TestCommentMemberMentionValidationHidesWorkspaceMembership(t *testing.T) {
 	var responses []string
 	for _, id := range []uuid.UUID{outsider, uuid.New()} {
 		resp, body := f.request(t, "POST", path+"/comments", fmt.Sprintf(`{"body":"[@Member](mention://member/%s)"}`, id))
-		assertStatusError(t, resp, body, 400, "validation_error", "body")
+		assertStatusError(t, resp, body, 400, "validation", "body")
 		responses = append(responses, body)
 	}
 	if responses[0] != responses[1] {

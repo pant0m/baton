@@ -120,7 +120,7 @@ func chatPageLimit(w http.ResponseWriter, values url.Values) (int32, bool) {
 	}
 	limit, err := strconv.ParseInt(values.Get("limit"), 10, 32)
 	if err != nil || limit < 1 || limit > 200 {
-		writeCollaborationValidation(w, "limit", "expected a limit from 1 to 200")
+		writeValidationError(w, "limit", "expected a limit from 1 to 200")
 		return 0, false
 	}
 	return int32(limit), true
@@ -191,7 +191,7 @@ func (h *Handler) getChat(w http.ResponseWriter, r *http.Request) {
 	if raw := values.Get("before_turn_seq"); raw != "" {
 		before, err := strconv.ParseInt(raw, 10, 64)
 		if err != nil || before < 1 {
-			writeCollaborationValidation(w, "before_turn_seq", "expected a positive turn sequence")
+			writeValidationError(w, "before_turn_seq", "expected a positive turn sequence")
 			return
 		}
 		in.BeforeTurnSeq = &before
@@ -243,7 +243,7 @@ func (h *Handler) updateChat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if data.Title == nil {
-		writeCollaborationValidation(w, "title", "expected a title")
+		writeValidationError(w, "title", "expected a title")
 		return
 	}
 	ws, owner := chatScope(r)
@@ -285,14 +285,14 @@ func (h *Handler) sendChatMessage(w http.ResponseWriter, r *http.Request) {
 	in := service.SendChatMessageInput{Body: data.Body, TargetRunID: data.TargetRunID}
 	if data.ClientOpID != nil {
 		if *data.ClientOpID == "" {
-			writeCollaborationValidation(w, "client_op_id", "expected a nonempty string")
+			writeValidationError(w, "client_op_id", "expected a nonempty string")
 			return
 		}
 		in.ClientOpID = *data.ClientOpID
 	}
 	if data.BusyAction != nil {
 		if *data.BusyAction == "" {
-			writeCollaborationValidation(w, "busy_action", "expected steer or queue")
+			writeValidationError(w, "busy_action", "expected steer or queue")
 			return
 		}
 		in.BusyAction = *data.BusyAction
@@ -327,7 +327,7 @@ func (h *Handler) listChatRunEvents(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	after, limit, ok := readRunEventQuery(w, r, writeCollaborationValidation)
+	after, limit, ok := readRunEventQuery(w, r, writeValidationError)
 	if !ok {
 		return
 	}
@@ -373,7 +373,7 @@ func (h *Handler) ackChatDraftRecovery(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if data.RunID == uuid.Nil {
-		writeCollaborationValidation(w, "run_id", "expected a run ID")
+		writeValidationError(w, "run_id", "expected a run ID")
 		return
 	}
 	ws, owner := chatScope(r)

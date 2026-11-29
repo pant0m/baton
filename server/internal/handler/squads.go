@@ -72,7 +72,7 @@ func (h *Handler) updateSquad(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if in == nil {
-		writeCollaborationValidation(w, "", "expected a JSON object")
+		writeValidationError(w, "", "expected a JSON object")
 		return
 	}
 	ws, _, _ := middleware.WorkspaceFrom(r.Context())

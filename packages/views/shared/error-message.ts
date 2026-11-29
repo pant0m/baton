@@ -4,7 +4,6 @@ import { t, type MessageKey } from "../i18n";
 // Codes every feature shares. Feature-specific codes go through `describeError` instead of growing this map.
 const messages = new Map<string, MessageKey>([
   ["validation", "errorValidation"],
-  ["validation_error", "errorValidation"],
   ["signup_not_allowed", "errorSignup"],
   ["rate_limited", "errorRateLimited"],
   ["invalid_code", "errorInvalidCode"],
@@ -81,10 +80,7 @@ export function errorDescriber(codes: ErrorCodeMessages): (cause: unknown) => st
   return (cause) => describeError(cause, codes);
 }
 
-// Older endpoints report validation failures as `validation_error`.
-const validationCodes = new Set(["validation", "validation_error"]);
-
 /** The request field a validation error points at, so forms can attach the message to that input. */
 export function validationField(cause: unknown): string | undefined {
-  return cause instanceof ApiError && validationCodes.has(cause.code) ? cause.field : undefined;
+  return cause instanceof ApiError && cause.code === "validation" ? cause.field : undefined;
 }

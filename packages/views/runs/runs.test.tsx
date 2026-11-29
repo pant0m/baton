@@ -375,7 +375,7 @@ test.each([
   expect(writes).toEqual([{ path: "/api/runs/run/inputs/steer/fallback", method: "POST", body: undefined }]);
 });
 
-test("localizes all Plan 4 run trigger kinds and maps validation_error in errorMessage", () => {
+test("localizes all Plan 4 run trigger kinds and maps the validation code in errorMessage", () => {
   const cases = [
     ["assign", "runTriggerAssign"],
     ["workflow", "runTriggerWorkflow"],
@@ -396,7 +396,6 @@ test("localizes all Plan 4 run trigger kinds and maps validation_error in errorM
   }
 
   expect(errorMessage(new ApiError("bad", { status: 400, code: "validation" }))).toBe(t("errorValidation"));
-  expect(errorMessage(new ApiError("bad", { status: 400, code: "validation_error" }))).toBe(t("errorValidation"));
   expect(errorMessage(new ApiError("old daemon", { status: 422, code: "runtime_worktree_unsupported" }))).toBe(t("errorRuntimeWorktreeUnsupported"));
 });
 

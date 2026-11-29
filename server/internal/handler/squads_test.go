@@ -54,7 +54,7 @@ func TestSquadHTTPRoutes(t *testing.T) {
 	resp, body := collaborationRequest(t, member, "POST", path, payload)
 	assertStatusError(t, resp, body, 403, "forbidden", "")
 	resp, body = collaborationRequest(t, f.projectFixture, "POST", path, `{}`)
-	assertStatusError(t, resp, body, 400, "validation_error", "name")
+	assertStatusError(t, resp, body, 400, "validation", "name")
 	resp, body = collaborationRequest(t, member, "GET", path+"/"+uuid.NewString(), "")
 	assertStatusError(t, resp, body, 404, "not_found", "")
 
@@ -83,7 +83,7 @@ func TestSquadHTTPRoutes(t *testing.T) {
 		assertStatusError(t, resp, body, 403, "forbidden", "")
 	}
 	resp, body = collaborationRequest(t, f.projectFixture, "PATCH", path, `{"members":[]}`)
-	assertStatusError(t, resp, body, 400, "validation_error", "members")
+	assertStatusError(t, resp, body, 400, "validation", "members")
 	updated := collaborationFields(t, f.projectFixture, "PATCH", path, `{"description":"Updated"}`, 200)
 	issueField(t, nestedFields(t, updated["squad"]), "description", `"Updated"`)
 

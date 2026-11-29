@@ -213,7 +213,7 @@ func TestRunContextReceiptIsSecretFreeAndAcknowledged(t *testing.T) {
 		{"context_ack.worktree_branch", protocol.RunContextAck{WorkspaceStrategy: "local_worktree", WorktreeBranch: strings.Repeat("b", 257)}},
 	} {
 		resp, body := start(&tc.ack, false)
-		assertStatusError(t, resp, body, 400, "validation_error", tc.field)
+		assertStatusError(t, resp, body, 400, "validation", tc.field)
 	}
 	run, receipt, _ = receiptRunDetail(t, f.projectFixture, runID)
 	issueField(t, run, "status", `"claimed"`)

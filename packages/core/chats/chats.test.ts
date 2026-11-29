@@ -410,7 +410,7 @@ test("useSendChatMessage refreshes chat detail on 409 busy-run conflict but not 
     code: "busy_runs_require_action",
     details: { busy_recipients: [] },
   });
-  const otherError = new ApiError("bad", { status: 400, code: "validation_error" });
+  const otherError = new ApiError("bad", { status: 400, code: "validation" });
   const api = {
     ...createApiClient({ baseUrl: "" }),
     sendChatMessage: vi.fn()

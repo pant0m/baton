@@ -28,7 +28,7 @@ func TestCommentRoutingConflictsAndRunInputFallback(t *testing.T) {
 		{fmt.Sprintf(`{"body":"[@Missing](mention://squad/%s)"}`, uuid.New()), "body"},
 	} {
 		resp, body := collaborationRequest(t, user, "POST", path, invalid.input)
-		assertStatusError(t, resp, body, 400, "validation_error", invalid.field)
+		assertStatusError(t, resp, body, 400, "validation", invalid.field)
 	}
 
 	choice := func(id string) string {

@@ -109,7 +109,7 @@ func TestRunRoutesAndDeletedIssueHistory(t *testing.T) {
 	resp, body = daemon(daemonPath+"/finish", protocol.FinishRunRequest{
 		RuntimeID: runtime.ID, Generation: runtime.Generation, Outcome: "invalid",
 	})
-	assertStatusError(t, resp, body, 400, "validation_error", "outcome")
+	assertStatusError(t, resp, body, 400, "validation", "outcome")
 	secrets := []string{"bat_" + strings.Repeat("a", 40), first.RunToken, "test-credential-value", "Bearer example-mcp-secret"}
 	resp, body = daemon(daemonPath+"/finish", protocol.FinishRunRequest{
 		RuntimeID: runtime.ID, Generation: runtime.Generation, Outcome: "failed", FailureKind: "permanent",

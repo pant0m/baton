@@ -3,7 +3,6 @@ package handler
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -217,18 +216,13 @@ func daemonRunAction[Request, Response any](h *Handler, action string, limit int
 			return
 		}
 		var in Request
-		if !h.readJSONLimit(w, r, &in, limit, func() { writeCollaborationValidation(w, "", "invalid run request") }) {
+		if !h.readJSONLimit(w, r, &in, limit, func() { writeValidationError(w, "", "invalid run request") }) {
 			return
 		}
 		ws, member, _ := middleware.WorkspaceFrom(r.Context())
 		out, err := do(r.Context(), ws.ID, member.UserID, id, in)
 		if err != nil {
-			var validation service.ErrValidation
-			if errors.As(err, &validation) {
-				writeCollaborationValidation(w, validation.Field, validation.Message)
-			} else {
-				h.writeRunError(w, action, err)
-			}
+			h.writeRunError(w, action, err)
 			return
 		}
 		writeJSON(w, http.StatusOK, out)

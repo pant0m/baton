@@ -57,9 +57,7 @@ func (h *Handler) writeServiceError(w http.ResponseWriter, action string, err er
 // writeCommonServiceError writes the response for service errors that mean
 // the same thing in every domain and reports whether err was one of them:
 //
-//   - service.ErrValidation: 400 "validation" with the offending field. The
-//     collaboration routes use writeCollaborationError and its
-//     "validation_error" code instead.
+//   - service.ErrValidation: 400 "validation" with the offending field.
 //   - service.ErrNotMember: 403 "forbidden".
 //   - service.ErrRunTokenRevoked: 401 "unauthorized"; the run token of an
 //     agent request was revoked mid-request.

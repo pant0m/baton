@@ -468,7 +468,7 @@ func TestCannotBindSomeoneElsesOrOtherWorkspaceOrAlreadyBound(t *testing.T) {
 				resp, body := f.request(t, target.method, path+target.suffix, fmt.Sprintf(`{%s"%s":%s}`, target.prefix, target.field, data))
 				code := "validation"
 				if target.method == "POST" {
-					code = "validation_error"
+					code = "validation"
 				}
 				assertStatusError(t, resp, body, 400, code, target.field)
 				if want == "" {
@@ -560,7 +560,7 @@ func TestConcurrentCommentAttachmentBinding(t *testing.T) {
 			if got.response.StatusCode == 201 {
 				successes++
 			} else {
-				assertStatusError(t, got.response, got.body, 400, "validation_error", "attachment_ids")
+				assertStatusError(t, got.response, got.body, 400, "validation", "attachment_ids")
 				rejections++
 			}
 		case <-ctx.Done():
@@ -780,7 +780,7 @@ func TestPendingAttachmentIsInvisible(t *testing.T) {
 	}
 	resp, body := workspaceResourceRequest(t, f.client, f.server, f.ws, f.csrf, "POST", "/api/issues"+path+"/comments",
 		fmt.Sprintf(`{"body":"Pending attachment","attachment_ids":[%q]}`, id.String()))
-	assertStatusError(t, resp, body, 400, "validation_error", "attachment_ids")
+	assertStatusError(t, resp, body, 400, "validation", "attachment_ids")
 }
 
 func TestUploadReadDeadlineCleansUp(t *testing.T) {

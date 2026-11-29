@@ -78,16 +78,16 @@ func (h *Handler) createComment(w http.ResponseWriter, r *http.Request) {
 			if field == "attachment_ids" {
 				message = service.AttachmentIDsError(field).Message
 			}
-			writeCollaborationValidation(w, field, message)
+			writeValidationError(w, field, message)
 			return
 		}
 	}
 	if _, supplied := fields["client_op_id"]; supplied && in.ClientOpID == "" {
-		writeCollaborationValidation(w, "client_op_id", "expected a nonempty string")
+		writeValidationError(w, "client_op_id", "expected a nonempty string")
 		return
 	}
 	if _, supplied := fields["busy_actions"]; supplied && in.BusyActions == nil {
-		writeCollaborationValidation(w, "busy_actions", "expected an object")
+		writeValidationError(w, "busy_actions", "expected an object")
 		return
 	}
 	actor, err := service.ActorFromContext(r.Context())

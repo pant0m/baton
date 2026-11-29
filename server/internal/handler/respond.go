@@ -145,18 +145,14 @@ func writeErrorWithDetails(w http.ResponseWriter, status int, code, message stri
 	}{detail{code, message, details}})
 }
 
-func writeCollaborationValidation(w http.ResponseWriter, field, message string) {
-	httpresponse.Error(w, http.StatusBadRequest, "validation_error", message, field)
-}
-
+// writeCollaborationError writes the response for the collaboration (chat,
+// squad, comment routing, run input) service errors, falling back to the
+// mappings every domain shares (writeCommonServiceError), and reports whether
+// err was one of them.
 func writeCollaborationError(w http.ResponseWriter, err error) bool {
-	var validation service.ErrValidation
 	status := http.StatusConflict
 	var code string
 	switch {
-	case errors.As(err, &validation):
-		writeCollaborationValidation(w, validation.Field, validation.Message)
-		return true
 	case errors.Is(err, service.ErrBusyRunsRequireAction):
 		code = "busy_runs_require_action"
 	case errors.Is(err, service.ErrBusyRunStateChanged):
@@ -182,7 +178,7 @@ func writeCollaborationError(w http.ResponseWriter, err error) bool {
 	case errors.Is(err, service.ErrRunForbidden):
 		status, code = http.StatusForbidden, "forbidden"
 	default:
-		return false
+		return writeCommonServiceError(w, err)
 	}
 	switch code {
 	case "busy_runs_require_action", "busy_run_state_changed", "run_not_steerable":
@@ -206,6 +202,9 @@ func (h *Handler) collaborationError(w http.ResponseWriter, action string, err e
 	}
 }
 
+// readCollaborationJSON is readJSONLimit answering a malformed body with one
+// fixed 400 "validation" message and, for a mistyped field, the field the
+// decoder rejected, which readJSONLimit's callback cannot see.
 func (h *Handler) readCollaborationJSON(w http.ResponseWriter, r *http.Request, dst any, limit int64) bool {
 	return h.decodeJSONLimit(w, r, dst, limit, func(err error) {
 		var malformed *json.UnmarshalTypeError
@@ -213,7 +212,7 @@ func (h *Handler) readCollaborationJSON(w http.ResponseWriter, r *http.Request, 
 		if errors.As(err, &malformed) {
 			field = malformed.Field
 		}
-		writeCollaborationValidation(w, field, "invalid JSON request")
+		writeValidationError(w, field, "invalid JSON request")
 	})
 }
 
@@ -263,16 +262,16 @@ func parsePathID(r *http.Request, key string) (uuid.UUID, bool) {
 func readCollaborationQuery(w http.ResponseWriter, r *http.Request, allowed ...string) (url.Values, bool) {
 	values, err := url.ParseQuery(r.URL.RawQuery)
 	if err != nil {
-		writeCollaborationValidation(w, "", "invalid query string")
+		writeValidationError(w, "", "invalid query string")
 		return nil, false
 	}
 	for key, entries := range values {
 		if !slices.Contains(allowed, key) {
-			writeCollaborationValidation(w, key, "unknown query parameter")
+			writeValidationError(w, key, "unknown query parameter")
 			return nil, false
 		}
 		if len(entries) != 1 || entries[0] == "" {
-			writeCollaborationValidation(w, key, "expected one nonempty value")
+			writeValidationError(w, key, "expected one nonempty value")
 			return nil, false
 		}
 	}
@@ -286,7 +285,7 @@ func readIncludeArchived(w http.ResponseWriter, values url.Values) (bool, bool) 
 	case "true":
 		return true, true
 	default:
-		writeCollaborationValidation(w, "include_archived", "expected true or false")
+		writeValidationError(w, "include_archived", "expected true or false")
 		return false, false
 	}
 }
