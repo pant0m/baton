@@ -1,11 +1,12 @@
 {
   "name": "@baton/desktop",
-  "version": "0.1.0",
+  "version": "0.1.2",
   "description": "Baton Desktop Client with built-in execution daemon and auto-update",
   "license": "Apache-2.0",
   "private": true,
   "type": "module",
   "main": "dist-electron/main.js",
+  "desktopName": "dev.baton.desktop.desktop",
   "author": "Baton Contributors",
   "homepage": "https://github.com/pant0m/baton",
   "repository": {

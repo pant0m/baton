@@ -214,6 +214,18 @@ Baton Desktop bundles the full workspace UI alongside a supervised sidecar `bato
 - **System Tray & Global Shortcut**: Minimizes to the System Tray while the built-in daemon is enabled and toggles window focus with `Alt+Space`.
 - **Desktop Auto-Update (`electron-updater`)**: Checks GitHub Releases (`pant0m/baton`) on startup and every 60 minutes when enabled, with one-click check, download progress, and restart-to-install inside **Settings → Desktop Client** (`设置 → 桌面客户端`).
 
+> **macOS Gatekeeper Note (Unsigned Community Builds)**
+> Community release `.dmg` builds are ad-hoc signed without an Apple Developer ID notarization ticket, so downloading via Safari/Chrome triggers macOS Gatekeeper (*"Apple could not verify 'Baton' is free of malware"*). You can either:
+> 1. Install directly via terminal (bypasses browser quarantine automatically):
+>    ```sh
+>    curl -fsSL https://raw.githubusercontent.com/pant0m/baton/main/scripts/install-desktop-macos.sh | bash
+>    ```
+> 2. Or clear the quarantine attribute on an already-installed `/Applications/Baton.app`:
+>    ```sh
+>    xattr -cr /Applications/Baton.app
+>    ```
+>    (Alternatively, open **System Settings → Privacy & Security** and click **Open Anyway**.)
+
 ```sh
 make desktop-build  # Build the Vite renderer SPA and Electron main/preload bundle
 make desktop-dist   # Build 6-OS CLI sidecars and package native Electron installers (.dmg / .exe / .AppImage)

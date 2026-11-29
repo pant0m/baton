@@ -103,8 +103,15 @@ jobs:
           INPUT_VERSION: ${{ inputs.version }}
           REF: ${{ github.ref }}
           REF_NAME: ${{ github.ref_name }}
-          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
+          if [ -z "${CSC_LINK:-}" ]; then
+            export CSC_IDENTITY_AUTO_DISCOVERY="false"
+          fi
           if [ -n "${INPUT_VERSION// /}" ]; then
             RAW_VERSION="$(printf '%s' "$INPUT_VERSION" | tr -d '[:space:]')"
           elif [[ "$REF" == refs/tags/v* ]]; then

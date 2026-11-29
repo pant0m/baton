@@ -93,6 +93,18 @@ Baton 提供跨平台原生桌面客户端（macOS、Windows、Linux），完整
 - **系统托盘与全局快捷键**：提供托盘菜单（打开窗口、查看内置守护进程状态、检查更新、跳转设置、退出应用）及 `Alt+Space` 全局显隐快捷键；开启内置守护进程时关闭主窗口会自动最小化常驻托盘。
 - **应用内自动更新（`electron-updater`）**：在「设置 → 桌面客户端」中可开关自动更新、开机自启、机器名称、授权浏览根目录与最大并发数，并支持从 GitHub Releases（`pant0m/baton`）检查新版本、实时查看下载进度与一键重启完成升级。
 
+> **macOS 打开提示「Apple 无法验证 “Baton” 是否包含恶意软件」说明**
+> 开源社区预编译版默认采用本地 Ad-hoc 签名（未附带付费 Apple Developer ID 公证票据），通过浏览器下载 `.dmg` 拖入「应用程序」后会被 macOS Gatekeeper 加上隔离标记。任选以下一种方式即可正常打开：
+> 1. **终端一键安装（自动跳过浏览器隔离标记并启动，推荐）**：
+>    ```sh
+>    curl -fsSL https://raw.githubusercontent.com/pant0m/baton/main/scripts/install-desktop-macos.sh | bash
+>    ```
+> 2. **已拖入「应用程序」后，终端执行一行放行**：
+>    ```sh
+>    xattr -cr /Applications/Baton.app
+>    ```
+> 3. **系统设置放行**：打开「系统设置 → 隐私与安全性」，拉到底部点击「仍要打开（Open Anyway）」。
+
 ## 自动更新（CLI、执行端与服务端）
 
 ### 1. 命令行手动更新（`baton update`）

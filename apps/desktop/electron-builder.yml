@@ -7,6 +7,7 @@ directories:
   buildResources: resources
 
 beforePack: scripts/stage-sidecar.mjs
+afterPack: scripts/after-pack.mjs
 
 files:
   - dist/**/*
@@ -44,6 +45,9 @@ nsis:
   allowToChangeInstallationDirectory: true
 
 linux:
+  executableName: baton-desktop
+  artifactName: ${productName}-${version}-${arch}.${ext}
+  syncDesktopName: true
   category: Development
   icon: resources/icon.png
   synopsis: Baton Desktop Client with built-in execution daemon
