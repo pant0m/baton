@@ -90,7 +90,7 @@ func readToken(cmd *cobra.Command) (string, error) {
 
 func finishLogin(ctx context.Context, cfg Config, credential loginToken, persist bool) (profile, error) {
 	if !validToken(credential.value) {
-		return profile{}, errors.New("invalid token format")
+		return profile{}, authError("invalid token format")
 	}
 	clientConfig := cfg
 	clientConfig.Token = credential.value

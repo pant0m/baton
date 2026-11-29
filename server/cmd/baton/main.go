@@ -17,6 +17,6 @@ func main() {
 	cmd := cli.NewRootCmd(cli.Deps{})
 	if err := cmd.ExecuteContext(ctx); err != nil {
 		cmd.PrintErrln(err)
-		os.Exit(1)
+		os.Exit(cli.ExitCode(err))
 	}
 }

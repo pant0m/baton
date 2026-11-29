@@ -59,9 +59,9 @@ func workspaceCommand(deps Deps) *cobra.Command {
 				slugs = append(slugs, terminalText(workspace.Slug))
 			}
 			if len(slugs) == 0 {
-				return errors.New("no workspaces available")
+				return notFoundErrorf("no workspaces available")
 			}
-			return fmt.Errorf("unknown workspace. Available slugs: %s", redactTokens(strings.Join(slugs, ", ")))
+			return notFoundErrorf("unknown workspace. Available slugs: %s", redactTokens(strings.Join(slugs, ", ")))
 		},
 	})
 	return command

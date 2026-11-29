@@ -23,7 +23,7 @@ func addOutputFlag(cmd *cobra.Command) {
 	output := cmd.PersistentFlags().String("output", "table", "Output format: table or json")
 	cmd.PersistentPreRunE = func(*cobra.Command, []string) error {
 		if *output != "table" && *output != "json" {
-			return errors.New("--output must be table or json")
+			return usageError("--output must be table or json")
 		}
 		return nil
 	}

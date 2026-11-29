@@ -45,7 +45,7 @@ func newCallbackListener() (net.Listener, error) {
 func browserLogin(cmd *cobra.Command, deps Deps, cfg Config) (profile, error) {
 	app, err := parseBaseURL(cfg.AppURL)
 	if err != nil {
-		return profile{}, fmt.Errorf("invalid app_url: %w", err)
+		return profile{}, usageErrorf("invalid app_url: %w", err)
 	}
 	var nonce [32]byte
 	if _, err := rand.Read(nonce[:]); err != nil {

@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -21,10 +20,10 @@ func daemonCommand(deps Deps) *cobra.Command {
 		Use: "start", Short: "Run the execution daemon in the foreground", Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if os.Getenv("BATON_RUN_TOKEN") != "" {
-				return errors.New("baton daemon start requires a personal access token")
+				return authError("baton daemon start requires a personal access token")
 			}
 			if cfg.MaxConcurrency < 1 || cfg.MaxConcurrency > 16 {
-				return errors.New("--max-concurrency must be between 1 and 16")
+				return usageError("--max-concurrency must be between 1 and 16")
 			}
 			client, _, err := loggedInClient(cmd, deps, true)
 			if err != nil {
@@ -32,7 +31,7 @@ func daemonCommand(deps Deps) *cobra.Command {
 			}
 			login := client.cfg
 			if _, err := parseBaseURL(login.ServerURL); err != nil {
-				return err
+				return UsageError{err}
 			}
 			cfg.APIURL, cfg.PAT, cfg.WorkspaceID = login.ServerURL, login.Token, login.WorkspaceID
 			if cfg.DataDir == "" {

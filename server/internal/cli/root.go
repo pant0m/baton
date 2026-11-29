@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -58,6 +57,7 @@ func NewRootCmd(deps Deps) *cobra.Command {
 		collectionCommand[statusRow]("status", "statuses", []string{"KEY", "NAME", "CATEGORY"}, deps),
 		collectionCommand[projectRow]("project", "projects", []string{"ID", "STATUS", "NAME"}, deps),
 	)
+	classifyUsageErrors(root)
 	return root
 }
 
@@ -86,17 +86,17 @@ func authenticatedProfile(cmd *cobra.Command, deps Deps) (profile, Config, error
 func loggedInClient(cmd *cobra.Command, deps Deps, requireWorkspace bool) (*Client, Config, error) {
 	if token := os.Getenv("BATON_RUN_TOKEN"); token != "" {
 		if !strings.HasPrefix(token, "bat_run_") || len(token) != len("bat_run_")+40 || !agent.IsBatonToken(token) {
-			return nil, Config{}, errors.New("invalid BATON_RUN_TOKEN format")
+			return nil, Config{}, authError("invalid BATON_RUN_TOKEN format")
 		}
 		cfg := Config{Token: token, ServerURL: os.Getenv("BATON_API_URL"), WorkspaceID: strings.TrimSpace(os.Getenv("BATON_WORKSPACE_ID"))}
 		if _, err := parseBaseURL(cfg.ServerURL); err != nil {
-			return nil, Config{}, fmt.Errorf("invalid BATON_API_URL: %w", err)
+			return nil, Config{}, usageErrorf("invalid BATON_API_URL: %w", err)
 		}
 		if cfg.WorkspaceID == "" {
-			return nil, Config{}, errors.New("BATON_WORKSPACE_ID is required with BATON_RUN_TOKEN")
+			return nil, Config{}, authError("BATON_WORKSPACE_ID is required with BATON_RUN_TOKEN")
 		}
 		client := NewClient(cfg)
-		client.unauthorized = errors.New("the BATON_RUN_TOKEN value was rejected by the server")
+		client.unauthorized = authError("the BATON_RUN_TOKEN value was rejected by the server")
 		return client, cfg, nil
 	}
 	cfg, err := loadConfig()
@@ -109,13 +109,13 @@ func loggedInClient(cmd *cobra.Command, deps Deps, requireWorkspace bool) (*Clie
 		clientConfig.Token = env
 	}
 	if clientConfig.Token == "" {
-		return nil, Config{}, errors.New("you are not logged in. Run baton login")
+		return nil, Config{}, authError("you are not logged in. Run baton login")
 	}
 	if !validToken(clientConfig.Token) {
-		return nil, Config{}, errors.New("invalid token format. Run baton login")
+		return nil, Config{}, authError("invalid token format. Run baton login")
 	}
 	if requireWorkspace && cfg.WorkspaceID == "" {
-		return nil, Config{}, errors.New("no workspace selected. Run baton workspace use")
+		return nil, Config{}, usageError("no workspace selected. Run baton workspace use")
 	}
 
 	client := NewClient(clientConfig)
@@ -123,9 +123,9 @@ func loggedInClient(cmd *cobra.Command, deps Deps, requireWorkspace bool) (*Clie
 		if cfg.TokenExpiresAt != nil && cfg.TokenExpiresAt.Sub(deps.Now()) < 7*24*time.Hour {
 			renewToken(cmd, client, cfg)
 		}
-		client.unauthorized = errors.New("saved login is no longer valid. Run baton login")
+		client.unauthorized = authError("saved login is no longer valid. Run baton login")
 	} else {
-		client.unauthorized = errors.New("the BATON_TOKEN value was rejected by the server")
+		client.unauthorized = authError("the BATON_TOKEN value was rejected by the server")
 	}
 	return client, cfg, nil
 }

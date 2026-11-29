@@ -34,7 +34,7 @@ func configPath() (string, error) {
 
 func loadConfig() (Config, error) {
 	if os.Getenv("BATON_RUN_TOKEN") != "" {
-		return Config{}, errors.New("this command requires a personal login and is unavailable with BATON_RUN_TOKEN")
+		return Config{}, authError("this command requires a personal login and is unavailable with BATON_RUN_TOKEN")
 	}
 	cfg := Config{ServerURL: "http://127.0.0.1:8080", AppURL: "http://127.0.0.1:3000"}
 	path, err := configPath()
@@ -49,7 +49,7 @@ func loadConfig() (Config, error) {
 		return Config{}, fmt.Errorf("read config: %w", err)
 	}
 	if err := json.Unmarshal(payload, &cfg); err != nil {
-		return Config{}, errors.New("config.json contains invalid configuration")
+		return Config{}, usageError("config.json contains invalid configuration")
 	}
 	if cfg.ServerURL == "" {
 		cfg.ServerURL = "http://127.0.0.1:8080"
@@ -109,7 +109,7 @@ func configCommand() *cobra.Command {
 			switch args[0] {
 			case "server_url", "app_url":
 				if _, err := parseBaseURL(args[1]); err != nil {
-					return err
+					return UsageError{err}
 				}
 				if args[0] == "server_url" {
 					cfg.ServerURL = args[1]
@@ -119,7 +119,7 @@ func configCommand() *cobra.Command {
 			case "workspace_id":
 				cfg.WorkspaceID = args[1]
 			default:
-				return errors.New("unknown or read-only config key")
+				return usageError("unknown or read-only config key")
 			}
 			if clearLogin {
 				cfg.Token = ""
@@ -157,9 +157,9 @@ func configCommand() *cobra.Command {
 					value = cfg.TokenExpiresAt.Format(time.RFC3339Nano)
 				}
 			case "token":
-				return errors.New("the token is private")
+				return usageError("the token is private")
 			default:
-				return errors.New("unknown config key")
+				return usageError("unknown config key")
 			}
 			_, err = fmt.Fprintln(cmd.OutOrStdout(), tableText(value))
 			return err

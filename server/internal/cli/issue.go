@@ -128,7 +128,7 @@ func issueListCommand(deps Deps) *cobra.Command {
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if limit < 1 || limit > 200 {
-				return errors.New("--limit must be 1 to 200")
+				return usageError("--limit must be 1 to 200")
 			}
 			client, err := workspaceClient(cmd, deps)
 			if err != nil {
@@ -189,7 +189,7 @@ func issueCreateCommand(deps Deps) *cobra.Command {
 			}
 
 			if client.runAuthenticated() && (cmd.Flags().Changed("project") || cmd.Flags().Changed("assignee")) {
-				return errors.New("--project and --assignee require a personal login")
+				return authError("--project and --assignee require a personal login")
 			}
 			input := map[string]any{"title": cmd.Flag("title").Value.String()}
 			if description != nil {
@@ -325,7 +325,7 @@ func resolveAssignee(cmd *cobra.Command, client *Client, value string) (*apiPers
 			return &apiPerson{Type: "member", ID: id.String()}, nil
 		}
 	}
-	return nil, errors.New("assignee must be me, none, or member:<uuid>")
+	return nil, usageError("assignee must be me, none, or member:<uuid>")
 }
 
 func resolveParent(cmd *cobra.Command, client *Client, ref string) (string, error) {
@@ -333,7 +333,7 @@ func resolveParent(cmd *cobra.Command, client *Client, ref string) (string, erro
 		return id.String(), nil
 	}
 	if ref == "" {
-		return "", errors.New("--parent requires an issue UUID or identifier")
+		return "", usageError("--parent requires an issue UUID or identifier")
 	}
 	var parent struct {
 		ID uuid.UUID
@@ -352,7 +352,7 @@ func readTextSource(cmd *cobra.Command, field string, args []string, required bo
 	file := cmd.Flags().Changed(field + "-file")
 	stdin := len(args) == 1 && args[0] == "-"
 	if len(args) > 0 && !stdin || inline && (file || stdin) || file && stdin {
-		return nil, fmt.Errorf("choose one source for %s: --%s, --%s-file, or - for stdin", field, field, field)
+		return nil, usageErrorf("choose one source for %s: --%s, --%s-file, or - for stdin", field, field, field)
 	}
 	if inline {
 		return new(cmd.Flag(field).Value.String()), nil
@@ -372,7 +372,7 @@ func readTextSource(cmd *cobra.Command, field string, args []string, required bo
 	case stdin:
 		reader = cmd.InOrStdin()
 	case required:
-		return nil, fmt.Errorf("provide %s with --%s, --%s-file, or - for stdin", field, field, field)
+		return nil, usageErrorf("provide %s with --%s, --%s-file, or - for stdin", field, field, field)
 	default:
 		return nil, nil
 	}
@@ -383,10 +383,10 @@ func readTextSource(cmd *cobra.Command, field string, args []string, required bo
 		return nil, fmt.Errorf("read %s: %w", source, err)
 	}
 	if len(content) > limit {
-		return nil, fmt.Errorf("%s exceeds the 1 MiB limit", source)
+		return nil, usageErrorf("%s exceeds the 1 MiB limit", source)
 	}
 	if !utf8.Valid(content) {
-		return nil, fmt.Errorf("%s is not valid UTF-8", source)
+		return nil, usageErrorf("%s is not valid UTF-8", source)
 	}
 	return new(string(content)), nil
 }

@@ -86,7 +86,7 @@ func (c *Client) runAuthenticated() bool {
 func (c *Client) send(ctx context.Context, method, path string, body io.Reader, contentType string, out any, headers *http.Header) error {
 	base, err := parseBaseURL(c.cfg.ServerURL)
 	if err != nil {
-		return fmt.Errorf("invalid server_url: %w", err)
+		return usageErrorf("invalid server_url: %w", err)
 	}
 	endpoint := strings.TrimRight(base.String(), "/") + "/" + strings.TrimLeft(path, "/")
 	req, err := http.NewRequestWithContext(ctx, method, endpoint, body)

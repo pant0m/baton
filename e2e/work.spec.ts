@@ -1,4 +1,5 @@
 import { spawnSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -437,21 +438,29 @@ test("pin an issue and reorder pins in the sidebar", async ({ page }) => {
   await expect(links).toHaveText([...names].reverse());
 });
 
-test("the cli lists and creates issues that then appear in the browser", async ({ page }) => {
+// The exit codes scripts and agents branch on (server/internal/cli/exit.go).
+const cliExit = { ok: 0, usage: 2, auth: 3, notFound: 4 } as const;
+
+test("the cli lists and creates issues that then appear in the browser and reports failures by exit code", async ({ page }) => {
   const owner = await workspace(page);
   const result = await write(page, "POST", "/api/tokens", owner.id, { name: "CLI browser test", expires_in_days: null });
   expect(result.status()).toBe(201);
   const { token } = await result.json() as { token: string };
   const home = await mkdtemp(join(tmpdir(), "baton-e2e-cli-"));
+  const loggedOutHome = await mkdtemp(join(tmpdir(), "baton-e2e-cli-logged-out-"));
   const baton = fileURLToPath(new URL("../server/bin/baton", import.meta.url));
   try {
-    const env = { ...childEnv(), BATON_HOME: home, BATON_TOKEN: token };
-    const run = (...args: string[]) => {
-      const command = spawnSync(baton, args, { env, encoding: "utf8", timeout: 5000 });
+    const base = childEnv();
+    delete base.BATON_TOKEN;
+    delete base.BATON_RUN_TOKEN;
+    const env = { ...base, BATON_HOME: home, BATON_TOKEN: token };
+    const invoke = (args: string[], status: number, commandEnv: NodeJS.ProcessEnv = env) => {
+      const command = spawnSync(baton, args, { env: commandEnv, encoding: "utf8", timeout: 5000 });
       if (command.error) throw command.error;
-      expect(command.status, `baton ${args.join(" ")} exit code`).toBe(0);
-      return command.stdout;
+      expect(command.status, `baton ${args.join(" ")} exit code\n${command.stderr}`).toBe(status);
+      return command;
     };
+    const run = (...args: string[]) => invoke(args, cliExit.ok).stdout;
     run("config", "set", "server_url", serverUrl);
     run("workspace", "use", owner.slug);
     await expect(column(page, t("statusTodo")).getByText(t("issueColumnEmpty"))).toBeVisible();
@@ -460,7 +469,18 @@ test("the cli lists and creates issues that then appear in the browser", async (
     expect(JSON.parse(run("issue", "list", "--output", "json"))).toEqual([
       expect.objectContaining({ title: "Created by Baton CLI" }),
     ]);
+
+    // 2: the command line is wrong, or the server rejected the request with 400 "validation".
+    invoke(["issue", "list", "--unknown-flag"], cliExit.usage);
+    invoke(["issue", "create"], cliExit.usage);
+    invoke(["issue", "create", "--title", "   "], cliExit.usage);
+    // 3: no saved login and no BATON_TOKEN.
+    expect(invoke(["whoami"], cliExit.auth, { ...base, BATON_HOME: loggedOutHome }).stderr).toContain("not logged in");
+    // 4: the server answered 404.
+    invoke(["issue", "get", randomUUID()], cliExit.notFound);
+    expect(JSON.parse(run("issue", "list", "--output", "json"))).toHaveLength(1);
   } finally {
     await rm(home, { recursive: true, force: true });
+    await rm(loggedOutHome, { recursive: true, force: true });
   }
 });

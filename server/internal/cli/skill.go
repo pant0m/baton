@@ -27,12 +27,12 @@ func skillCommand(deps Deps) *cobra.Command {
 		Use: "import <path-or-zip>", Short: "Import a local skill", Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if os.Getenv("BATON_RUN_TOKEN") != "" {
-				return errors.New("baton skill import requires a personal access token")
+				return authError("baton skill import requires a personal access token")
 			}
 			switch policy {
 			case "abort", "overwrite", "rename", "skip":
 			default:
-				return errors.New("--on-conflict must be abort, overwrite, rename, or skip")
+				return usageError("--on-conflict must be abort, overwrite, rename, or skip")
 			}
 			client, err := workspaceClient(cmd, deps)
 			if err != nil {
@@ -46,13 +46,13 @@ func skillCommand(deps Deps) *cobra.Command {
 				}
 			}
 			if err := addSkillUpload(form, &payload, args[0]); err != nil {
-				return errors.New(client.redact(terminalText(err.Error())))
+				return withExitClass(err, errors.New(client.redact(terminalText(err.Error()))))
 			}
 			if err := form.Close(); err != nil {
 				return err
 			}
 			if payload.Len() > maxSkillUpload {
-				return errors.New("skill upload exceeds 16 MiB")
+				return usageError("skill upload exceeds 16 MiB")
 			}
 			var imported struct {
 				Action string          `json:"action"`
@@ -115,7 +115,7 @@ func addSkillUpload(form *multipart.Writer, payload *bytes.Buffer, path string) 
 		}
 		return addSkillDirectoryUpload(form, payload, root)
 	default:
-		return errors.New("expected a skill directory, SKILL.md, or ZIP archive")
+		return usageError("expected a skill directory, SKILL.md, or ZIP archive")
 	}
 }
 
@@ -126,11 +126,11 @@ func addSkillDirectoryUpload(form *multipart.Writer, payload *bytes.Buffer, root
 			return err
 		}
 		if !entry.Type().IsRegular() {
-			return fmt.Errorf("skill contains a non-regular file %s", rel)
+			return usageErrorf("skill contains a non-regular file %s", rel)
 		}
 		count++
 		if count > 513 {
-			return errors.New("skill upload exceeds its file count limit")
+			return usageError("skill upload exceeds its file count limit")
 		}
 		file, err := root.OpenFile(rel, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 		if err != nil {
@@ -144,11 +144,11 @@ func addSkillDirectoryUpload(form *multipart.Writer, payload *bytes.Buffer, root
 func writeSkillPart(form *multipart.Writer, payload *bytes.Buffer, file *os.File, field, rel string, limit int64) error {
 	info, err := file.Stat()
 	if err != nil || !info.Mode().IsRegular() {
-		return errors.New("skill upload requires regular files")
+		return usageError("skill upload requires regular files")
 	}
 	limit = min(limit, int64(maxSkillUpload-payload.Len()))
 	if limit < 0 || info.Size() > limit {
-		return errors.New("skill upload exceeds its size limit")
+		return usageError("skill upload exceeds its size limit")
 	}
 	part, err := form.CreateFormFile(field, filepath.Base(rel))
 	if err != nil {
@@ -159,7 +159,7 @@ func writeSkillPart(form *multipart.Writer, payload *bytes.Buffer, file *os.File
 		return err
 	}
 	if n > limit {
-		return errors.New("skill upload exceeds its size limit")
+		return usageError("skill upload exceeds its size limit")
 	}
 	if field == "files" {
 		return form.WriteField("paths", rel)
