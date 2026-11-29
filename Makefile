@@ -17,7 +17,7 @@ BATON_DATABASE_URL ?= postgres://baton:baton@127.0.0.1:$(BATON_DB_PORT)/baton?ss
 BATON_TEST_DATABASE_URL ?= postgres://baton:baton@127.0.0.1:$(BATON_DB_PORT)/postgres?sslmode=disable
 export BATON_DATABASE_URL BATON_TEST_DATABASE_URL
 
-.PHONY: db-up db-down db-reset migrate-up migrate-down sqlc server cli test check web-dev up down status
+.PHONY: db-up db-down db-reset migrate-up migrate-down sqlc server cli cli-dist test check web-dev up down status
 
 db-up:
 	docker compose up -d --wait postgres
@@ -43,6 +43,16 @@ server:
 
 cli:
 	cd server && $(GO) build -o bin/baton ./cmd/baton
+
+cli-dist:
+	mkdir -p server/bin/dist
+	cd server && \
+		if ! $(GO) mod verify >/dev/null 2>&1; then export GOMODCACHE="$${TMPDIR:-/tmp}/baton-gomodcache"; fi && \
+		CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 $(GO) build -o bin/dist/baton-darwin-arm64 ./cmd/baton && \
+		CGO_ENABLED=0 GOOS=darwin GOARCH=amd64 $(GO) build -o bin/dist/baton-darwin-amd64 ./cmd/baton && \
+		CGO_ENABLED=0 GOOS=linux GOARCH=amd64 $(GO) build -o bin/dist/baton-linux-amd64 ./cmd/baton && \
+		CGO_ENABLED=0 GOOS=linux GOARCH=arm64 $(GO) build -o bin/dist/baton-linux-arm64 ./cmd/baton && \
+		CGO_ENABLED=0 GOOS=windows GOARCH=amd64 $(GO) build -o bin/dist/baton-windows-amd64.exe ./cmd/baton
 
 test:
 	cd server && $(GO) test -race ./...

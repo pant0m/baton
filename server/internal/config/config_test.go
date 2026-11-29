@@ -16,7 +16,7 @@ func setConfigEnv(t *testing.T) {
 		"BATON_ENV", "BATON_HOST", "BATON_PORT", "BATON_APP_URL",
 		"BATON_DEV_VERIFICATION_CODE", "BATON_ALLOW_SIGNUP",
 		"BATON_ALLOWED_EMAILS", "BATON_ALLOWED_ORIGINS", "BATON_ALLOWED_EMAIL_DOMAINS",
-		"BATON_AUTH_TOKEN_TTL", "BATON_STORAGE_DIR", "BATON_MAX_UPLOAD_MB",
+		"BATON_AUTH_TOKEN_TTL", "BATON_STORAGE_DIR", "BATON_CLI_DIST_DIR", "BATON_MAX_UPLOAD_MB",
 	} {
 		t.Setenv(name, "")
 	}
@@ -281,5 +281,20 @@ func TestLoadAcceptsCanonicalOriginHosts(t *testing.T) {
 	cfg, err := config.Load()
 	if err != nil || config.Origin(cfg.AppURL) != "https://xn--bcher-kva.example" || !slices.Equal(cfg.AllowedOrigins, origins) {
 		t.Fatalf("Load() origins = %v, %v (%v)", cfg.AppURL, cfg.AllowedOrigins, err)
+	}
+}
+
+func TestCLIDistDirConfig(t *testing.T) {
+	setConfigEnv(t)
+	cfg, err := config.Load()
+	wantDefault, absErr := filepath.Abs("./bin/dist")
+	if err != nil || absErr != nil || cfg.CLIDistDir != wantDefault {
+		t.Fatalf("default CLIDistDir = %q, want %q (%v, %v)", cfg.CLIDistDir, wantDefault, err, absErr)
+	}
+	t.Setenv("BATON_CLI_DIST_DIR", "./custom-dist")
+	cfg, err = config.Load()
+	wantCustom, absErr := filepath.Abs("./custom-dist")
+	if err != nil || absErr != nil || cfg.CLIDistDir != wantCustom {
+		t.Fatalf("custom CLIDistDir = %q, want %q (%v, %v)", cfg.CLIDistDir, wantCustom, err, absErr)
 	}
 }

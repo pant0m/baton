@@ -214,6 +214,8 @@ func (h *Handler) Routes() http.Handler {
 		writeError(w, http.StatusMethodNotAllowed, "method_not_allowed", "method not allowed")
 	})).ServeHTTP)
 	router.With(rejectRun).Get("/health", h.health)
+	router.With(rejectRun).Get("/api/cli/install.sh", h.cliInstallScript)
+	router.With(rejectRun).Get("/api/cli/binary", h.cliBinary)
 	router.With(rejectRun).Post("/api/auth/send-code", h.sendCode)
 	router.With(rejectRun).Post("/api/auth/verify-code", h.verifyCode)
 	workspace := middleware.RequireWorkspace(middleware.WorkspaceDeps{Workspaces: h.workspaces, Logger: h.deps.Logger})

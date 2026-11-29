@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"net/http/httptest"
 	"net/url"
+	"path/filepath"
 	"sync"
 	"testing"
 	"time"
@@ -97,6 +98,7 @@ func newServer(t *testing.T, deps handler.Deps, opts ...Option) *Server {
 		AllowSignup:         true,
 		AuthTokenTTL:        720 * time.Hour,
 		StorageDir:          t.TempDir(),
+		CLIDistDir:          filepath.Join(t.TempDir(), "dist"),
 		MaxUploadMB:         25,
 	}
 

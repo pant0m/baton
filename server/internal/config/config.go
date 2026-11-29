@@ -29,6 +29,7 @@ type Config struct {
 	AllowedEmailDomains []string
 	AuthTokenTTL        time.Duration
 	StorageDir          string
+	CLIDistDir          string
 	MaxUploadMB         int
 }
 
@@ -105,6 +106,10 @@ func Load() (Config, error) {
 	cfg.StorageDir, err = filepath.Abs(envOr("BATON_STORAGE_DIR", "./data/storage"))
 	if err != nil {
 		return Config{}, fmt.Errorf("resolve BATON_STORAGE_DIR: %w", err)
+	}
+	cfg.CLIDistDir, err = filepath.Abs(envOr("BATON_CLI_DIST_DIR", "./bin/dist"))
+	if err != nil {
+		return Config{}, fmt.Errorf("resolve BATON_CLI_DIST_DIR: %w", err)
 	}
 	cfg.MaxUploadMB, err = strconv.Atoi(envOr("BATON_MAX_UPLOAD_MB", "25"))
 	if err != nil || cfg.MaxUploadMB < 1 || cfg.MaxUploadMB > 1024 {
