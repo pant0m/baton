@@ -11,7 +11,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
-	"syscall"
 
 	"baton/server/pkg/protocol"
 	"github.com/google/uuid"
@@ -149,7 +148,7 @@ func openDirectoryTree(parent *os.Root, rel string) (*os.Root, error) {
 		return root, nil
 	}
 	for _, component := range strings.Split(filepath.ToSlash(rel), "/") {
-		f, err := root.OpenFile(component, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_DIRECTORY, 0)
+		f, err := root.OpenFile(component, os.O_RDONLY|noFollowDirectoryFlags, 0)
 		if err != nil {
 			root.Close()
 			return nil, err
@@ -256,7 +255,7 @@ func readSkillFile(root *os.Root, rel string, limit int64) (string, error) {
 	if err := checkDirs(root, path.Dir(rel)); err != nil {
 		return "", err
 	}
-	file, err := root.OpenFile(rel, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	file, err := root.OpenFile(rel, os.O_RDONLY|noFollowNonblockFlags, 0)
 	if err != nil {
 		return "", err
 	}

@@ -4,12 +4,10 @@ import (
 	"container/list"
 	"context"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
 	"sync"
-	"syscall"
 
 	"github.com/google/uuid"
 )
@@ -39,15 +37,6 @@ func resolvePath(abs string) string {
 		return filepath.Join(resolvePath(parent), filepath.Base(abs))
 	}
 	return abs
-}
-
-func directoryIdentity(path string, info os.FileInfo) string {
-	if info != nil && info.IsDir() {
-		if stat, ok := info.Sys().(*syscall.Stat_t); ok {
-			return fmt.Sprintf("fsid:%d:%d", stat.Dev, stat.Ino)
-		}
-	}
-	return path
 }
 
 func directoryKey(path string) (string, error) {

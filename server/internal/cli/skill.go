@@ -12,7 +12,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 
 	"github.com/spf13/cobra"
 )
@@ -87,7 +86,7 @@ func addSkillUpload(form *multipart.Writer, payload *bytes.Buffer, path string) 
 		return err
 	}
 	openSingle := func(field string, limit int64) error {
-		file, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+		file, err := os.OpenFile(path, os.O_RDONLY|noFollowNonblockFlags, 0)
 		if err != nil {
 			return err
 		}
@@ -132,7 +131,7 @@ func addSkillDirectoryUpload(form *multipart.Writer, payload *bytes.Buffer, root
 		if count > 513 {
 			return usageError("skill upload exceeds its file count limit")
 		}
-		file, err := root.OpenFile(rel, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+		file, err := root.OpenFile(rel, os.O_RDONLY|noFollowNonblockFlags, 0)
 		if err != nil {
 			return err
 		}

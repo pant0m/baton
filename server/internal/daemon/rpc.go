@@ -18,7 +18,6 @@ import (
 	"baton/server/pkg/agent"
 	"baton/server/pkg/protocol"
 	"github.com/google/uuid"
-	"golang.org/x/sys/unix"
 )
 
 type rpcHandler struct {
@@ -186,27 +185,6 @@ func browseDirs(ctx context.Context, base, requested string) protocol.RPCRespons
 		out.Entries[i].Path = filepath.Join(canonical, out.Entries[i].Name)
 	}
 	return rpcResult(out)
-}
-
-func openBrowseDirectory(ctx context.Context, base, rel string) (*os.File, error) {
-	const flags = unix.O_RDONLY | unix.O_DIRECTORY | unix.O_NONBLOCK | unix.O_NOFOLLOW | unix.O_CLOEXEC
-	dir, err := os.OpenFile(base, flags, 0)
-	if err != nil || rel == "." {
-		return dir, err
-	}
-	for component := range strings.SplitSeq(filepath.ToSlash(rel), "/") {
-		if err := ctx.Err(); err != nil {
-			dir.Close()
-			return nil, err
-		}
-		fd, err := unix.Openat(int(dir.Fd()), component, flags, 0)
-		dir.Close()
-		if err != nil {
-			return nil, err
-		}
-		dir = os.NewFile(uintptr(fd), component)
-	}
-	return dir, nil
 }
 
 func (h *rpcHandler) scanSkills(ctx context.Context) protocol.RPCResponsePayload {

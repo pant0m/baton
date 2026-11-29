@@ -11,7 +11,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
-	"syscall"
 	"unicode"
 	"unicode/utf8"
 
@@ -90,7 +89,7 @@ func hasLocalSession(sessionDir, sessionID, workDir string) bool {
 }
 
 func sessionFileMatches(root *os.Root, name string, expected os.FileInfo, sessionID, wantCwd string) bool {
-	f, err := root.OpenFile(name, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	f, err := root.OpenFile(name, os.O_RDONLY|noFollowNonblockFlags, 0)
 	if err != nil {
 		return false
 	}

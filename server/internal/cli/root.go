@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"runtime"
 	"strings"
 	"time"
 
@@ -20,7 +21,16 @@ type Deps struct {
 	Err          io.Writer
 	OpenBrowser  func(url string) error
 	Now          func() time.Time
+	Executable   func() (string, error)
 	LoginTimeout time.Duration
+	goos         string
+}
+
+func (d Deps) targetOS() string {
+	if d.goos != "" {
+		return d.goos
+	}
+	return runtime.GOOS
 }
 
 func NewRootCmd(deps Deps) *cobra.Command {
@@ -35,6 +45,9 @@ func NewRootCmd(deps Deps) *cobra.Command {
 	}
 	if deps.Now == nil {
 		deps.Now = time.Now
+	}
+	if deps.Executable == nil {
+		deps.Executable = os.Executable
 	}
 	if deps.LoginTimeout <= 0 {
 		deps.LoginTimeout = 5 * time.Minute
@@ -52,7 +65,7 @@ func NewRootCmd(deps Deps) *cobra.Command {
 			_, err := fmt.Fprintln(cmd.OutOrStdout(), "baton", version)
 			return err
 		},
-	}, configCommand(), loginCommand(deps), whoamiCommand(deps), workspaceCommand(deps), issueCommand(deps),
+	}, configCommand(), loginCommand(deps), setupCommand(deps), whoamiCommand(deps), workspaceCommand(deps), issueCommand(deps),
 		agentCommand(deps), runtimeCommand(deps), squadCommand(deps), daemonCommand(deps), skillCommand(deps),
 		collectionCommand[statusRow]("status", "statuses", []string{"KEY", "NAME", "CATEGORY"}, deps),
 		collectionCommand[projectRow]("project", "projects", []string{"ID", "STATUS", "NAME"}, deps),
