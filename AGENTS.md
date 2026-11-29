@@ -95,6 +95,8 @@ Baton 的概念、行为和技术路线对齐 Multica。本机有一份它的代
 - 本机 CLI 的配置（MCP 服务的命令、地址、密钥）在执行端合并，不上传。
 - 单机和自托管部署信任数据库的静态存储。智能体环境变量值保存在数据库中，公开接口只返回排序后的键名。
 - 平台不做沙箱。不要加"权限档位"之类看起来像安全边界、实际挡不住的东西。
+- 请求参数校验失败在所有接口都返回 HTTP 400，错误码只有一个 `"validation"`，出错字段放在 `field`。不再使用 `"validation_error"`，前后端都不接受它作为别名。
+- `baton` 命令行的退出码是给脚本和智能体的契约，含义不能改，定义在 `internal/cli/exit.go`：`0` 成功、`1` 通用/网络/冲突/服务端错误、`2` 命令行用法或 `400 validation` 参数错误、`3` 未登录或 `401`/`403` 鉴权权限错误、`4` `404` 资源不存在。新的错误按这五类归类，不要新增退出码。
 
 ## 前端状态
 
@@ -117,9 +119,10 @@ Baton 的概念、行为和技术路线对齐 Multica。本机有一份它的代
 下面这些约束由测试或 lint 强制，`make check` 会跑到。改动触发失败时修代码，不要放宽检查。
 
 - 迁移：`migrations/schema_guardrails_test.go` 断言 `036_drop_usage_budget_fk` 之后 `pg_constraint` 里没有任何外键，静态检查迁移 SQL 不声明外键、编号成对连续，并用 SHA-256 校验清单锁定已合入的迁移，改了旧迁移会失败。
+- 运行事件：`037_normalize_run_events` 把 PostgreSQL 里历史 `run_events` 行改写为规范的 `RunEvent` 载荷，并加上 `run_events_kind_check` 约束。Go 和 TS 两端只读写规范 `RunEvent`，引擎方言只在 `pkg/agent/*` 的适配器里翻译，其他地方没有任何旧方言兼容分支；`@baton/core` 的 `normalizeRunEvent` 把不符合规范的事件原样归为 `other`。
 - 锁的顺序：`internal/testutil/lockorder.go` 给所有用数据库的测试挂上 `pgx.QueryTracer` 和 `BatchTracer`，从 `SELECT ... FOR`、`UPDATE`、`DELETE` 解析出加锁的表，按"锁的顺序"一节的表顺序（14 级）检查每个事务只向后加锁、同级互斥表（`issues`/`chats`、`skills`/`mcp_servers`）不同时加锁，`members` 只能在任何有序表之前加锁。它只看表级顺序：同一张表内按 `id asc` 加锁、同表重复加锁以及同一事务刚 `INSERT` 的表随后 `UPDATE`/`DELETE` 仍靠代码评审。
 - 请求体：浏览器路由默认用 `DisallowUnknownFields` 严格解析 JSON，未知字段返回 400。执行端协议路由 `/api/daemon/*`（含 `/api/daemon/runs/*` 的运行回调），以及命令行和运行令牌会写的 `actor` 路由（创建、更新、移动任务，发评论，续期令牌）显式挂 `allowUnknownJSONFields` / `dropUnknownJSONFields`，忽略新版客户端多出的字段。新增这类路由要说明为什么需要放宽。
-- 前端 ESLint：`baton/package-imports`（包间依赖方向）、`no-view-cache-mutation`（`views` 不直接改 Query 缓存）、`no-cjk-outside-i18n`（中文只在文案目录）、`no-raw-run-event-dialect`（运行事件只经 `normalizeRunEvent` 读取）、`shared-view-boundaries`（"目录和边界"里的 `views` 分层，含 `import()` 类型引用）、`clipboard-access`（剪贴板只经 `useCopy` / `CopyButton`）。
+- 前端 ESLint：`baton/package-imports`（包间依赖方向）、`no-view-cache-mutation`（`views` 不直接改 Query 缓存）、`no-cjk-outside-i18n`（中文只在文案目录）、`no-raw-run-event-dialect`（`packages/core` 和 `packages/views` 的源码和测试都不得出现引擎方言字段 `assistantMessageEvent`、`toolCallId`、`tool_use_id`、`toolName`，属性访问、对象字面量键、解构和类型成员都算）、`no-legacy-validation-code`（`packages/**` 和 `apps/web` 不得出现字符串 `"validation_error"`）、`shared-view-boundaries`（"目录和边界"里的 `views` 分层，含 `import()` 类型引用）、`clipboard-access`（剪贴板只经 `useCopy` / `CopyButton`）。
 - 引用环：`scripts/eslint-boundaries.test.mjs` 解析 `packages/core`、`packages/ui`、`packages/views` 全部非测试文件的引用，断言文件之间和 `packages/views` 功能目录之间都没有循环引用。
 - 回复重建：`packages/core` 的 `reconstructChatStream` 与 `pkg/protocol` 的 `ReconstructAssistantText` 用同一套规则拼接回复，两边的测试共用 `server/pkg/protocol/testdata/runevent_cases.json`。
 - 工具链：Node.js 不低于 22（根 `package.json` 的 `engines`）。
