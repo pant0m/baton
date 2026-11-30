@@ -13,6 +13,7 @@ const skillSummary = z.object({
   source_kind: sourceKind,
   source_url: z.string(),
   source_ref: z.string(),
+  auto_bind: z.boolean().optional().default(false),
   created_by: z.string(),
   created_at: timestamp,
   updated_at: timestamp,
@@ -27,6 +28,7 @@ function skillSummaryFields(row: z.infer<typeof skillSummary>) {
     sourceKind: row.source_kind,
     sourceUrl: row.source_url,
     sourceRef: row.source_ref,
+    autoBind: row.auto_bind,
     createdBy: row.created_by,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
@@ -91,8 +93,9 @@ export const AgentSkillSchema = agentSkillBinding.extend({
   name: z.string(),
   description: z.string(),
   source_kind: sourceKind,
+  auto_bind: z.boolean().optional().default(false),
 }).transform(row => ({
-  ...agentSkillBindingFields(row), name: row.name, description: row.description, sourceKind: row.source_kind,
+  ...agentSkillBindingFields(row), name: row.name, description: row.description, sourceKind: row.source_kind, autoBind: row.auto_bind,
 }));
 
 export const AgentSkillListSchema = z.object({ skills: z.array(AgentSkillSchema) });
@@ -110,6 +113,7 @@ export interface UpdateSkillInput {
   name?: string;
   description?: string;
   content?: string;
+  autoBind?: boolean;
 }
 
 export interface SkillFileInput {
@@ -128,6 +132,7 @@ export const CreateSkillFieldsSchema = z.object({
 });
 
 export type CreateSkillInput = z.infer<typeof CreateSkillFieldsSchema> & {
+  autoBind?: boolean;
   files?: readonly SkillFileInput[];
 };
 

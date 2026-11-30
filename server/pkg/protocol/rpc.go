@@ -74,6 +74,7 @@ type LocalSkillCandidate struct {
 	Description string `json:"description"`
 	FileCount   int    `json:"file_count"`
 	TotalBytes  int64  `json:"total_bytes"`
+	Source      string `json:"source,omitempty"`
 }
 
 type ScanSkillsResponse struct {

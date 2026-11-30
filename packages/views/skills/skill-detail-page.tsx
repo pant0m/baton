@@ -2,9 +2,9 @@
 
 import {
   paths, skillQueryOptions, useDeleteSkillFileMutation, useDeleteSkillMutation,
-  useRefreshSkillMutation, useUpsertSkillFileMutation, type SkillDetail, type SkillFile,
+  useRefreshSkillMutation, useUpdateSkillMutation, useUpsertSkillFileMutation, type SkillDetail, type SkillFile,
 } from "@baton/core";
-import { BadgeRibbonIcon, Button, Callout, ConfirmDialog, Dialog, EmptyState, Field, Input, Textarea } from "@baton/ui";
+import { Badge, BadgeRibbonIcon, Button, Callout, Checkbox, ConfirmDialog, Dialog, EmptyState, Field, Input, Textarea } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { canManageAgents } from "../shared/agent-display";
@@ -46,6 +46,7 @@ function SkillDetailView({ skill }: { skill: SkillDetail }) {
   const canManage = canManageAgents(workspace.role);
   const remove = useDeleteSkillMutation(api, workspace.id);
   const refresh = useRefreshSkillMutation(api, workspace.id);
+  const update = useUpdateSkillMutation(api, workspace.id);
   const removeFile = useDeleteSkillFileMutation(api, workspace.id);
   const [action, setAction] = useState<DetailAction>();
   const close = () => setAction(undefined);
@@ -62,6 +63,7 @@ function SkillDetailView({ skill }: { skill: SkillDetail }) {
             <div className="flex min-w-0 flex-wrap items-center gap-2">
               <h1 className="text-title font-semibold tracking-tight wrap-anywhere">{skill.name}</h1>
               <SkillSource kind={skill.sourceKind} />
+              {skill.autoBind && <Badge tone="info">{t("skillAutoBindBadge")}</Badge>}
             </div>
           </div>
           {canManage && <div className="flex flex-wrap gap-2">
@@ -81,6 +83,25 @@ function SkillDetailView({ skill }: { skill: SkillDetail }) {
           <div><dt className="text-caption text-muted">{t("agentUpdatedAt")}</dt>
             <dd><RuntimeTimestamp value={skill.updatedAt} /></dd></div>
         </dl>
+        {canManage && (
+          <div className="grid gap-2 border-t border-divider pt-3">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+              <label className="inline-flex cursor-pointer items-center gap-2 text-control font-medium text-ink">
+                <Checkbox
+                  role="switch"
+                  checked={skill.autoBind}
+                  disabled={update.isPending}
+                  onChange={event => {
+                    update.mutate({ id: skill.id, input: { autoBind: event.target.checked } });
+                  }}
+                />
+                <span>{t("skillAutoBindToggle")}</span>
+              </label>
+              <span className="text-caption text-muted">{t("skillAutoBindHint")}</span>
+            </div>
+            {update.isError && <Callout tone="warning" role="alert">{errorMessage(update.error)}</Callout>}
+          </div>
+        )}
       </header>
       <section className="grid min-w-0 gap-3 rounded-panel border border-divider bg-surface p-4 shadow-(--shadow-card)">
         <h2 className="text-heading font-semibold">{t("skillContent")}</h2>

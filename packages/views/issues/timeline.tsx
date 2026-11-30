@@ -146,6 +146,7 @@ export function Timeline({ issueId, apiBase, assignee, waitReason, ...names }: N
   const hasExecutor = assignee?.type === "agent" || assignee?.type === "squad";
   const current = [...active].reverse().find(query => query.data?.some(matchesAssignee))
     ?.data?.find(matchesAssignee);
+  const showCurrentRun = hasExecutor && (Boolean(current) || Boolean(waitReason) || active.every(query => query.isSuccess));
   const hasUnfinishedRun = runs.some(run => isActiveRun(run.status));
   const latestIssueRunId = runs.reduce<Run | undefined>((latest, item) => {
     if (item.scope !== "issue") return latest;
@@ -236,21 +237,24 @@ export function Timeline({ issueId, apiBase, assignee, waitReason, ...names }: N
         </li>;
       })}
     </ol> : queries.every(query => query.isSuccess) && <p className="text-muted">{t("issueTimelineEmpty")}</p>}
-    {/* The composer is ~20rem tall, so it only sticks where it leaves most of the viewport to the timeline. */}
-    <div className="bottom-0 z-10 grid min-w-0 gap-2 border-t border-divider bg-canvas py-3
+    {/* Compact sticky composer: only sticks on taller viewports where it leaves most of the viewport to the timeline. */}
+    <div className="bottom-0 z-10 grid min-w-0 gap-2 border-t border-divider bg-canvas pt-2.5 pb-2 shadow-[0_-6px_16px_-10px_rgb(24_24_27/0.12)]
       [@media(min-height:56rem)]:sticky [&_[role=listbox]]:top-auto [&_[role=listbox]]:bottom-full">
-      <Button variant="ghost" className="justify-self-end [@media(max-height:55.99rem)]:hidden"
-        onClick={() => section.current?.scrollIntoView({ block: "end" })}>{t("issueJumpToBottom")}</Button>
-      {hasExecutor && (current || waitReason || active.every(query => query.isSuccess)) &&
-        <div aria-live="polite" className="flex flex-wrap items-center gap-x-2 gap-y-1 text-caption">
-          <span className="font-medium">{t("issueCurrentRun")}</span>
-          {current ? <>
-            <RunStatusBadge status={current.status} />
-            <span className="text-muted wrap-anywhere">{agentName(current.agentId, names.agents)}</span>
-            <RunWaitReasonText {...current} />
-          </> : waitReason ? <RunWaitReasonText waitReason={waitReason} /> : <span className="text-muted">{t("issueNoCurrentRun")}</span>}
-        </div>}
-      <NewComment {...context} />
+      <div className={`flex flex-wrap items-center justify-between gap-2 ${showCurrentRun ? "" : "[@media(max-height:55.99rem)]:hidden"}`}>
+        {showCurrentRun && (
+          <div aria-live="polite" className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-caption">
+            <span className="font-medium">{t("issueCurrentRun")}</span>
+            {current ? <>
+              <RunStatusBadge status={current.status} />
+              <span className="text-muted wrap-anywhere">{agentName(current.agentId, names.agents)}</span>
+              <RunWaitReasonText {...current} />
+            </> : waitReason ? <RunWaitReasonText waitReason={waitReason} /> : <span className="text-muted">{t("issueNoCurrentRun")}</span>}
+          </div>
+        )}
+        <Button variant="ghost" size="sm" className="ms-auto [@media(max-height:55.99rem)]:hidden"
+          onClick={() => section.current?.scrollIntoView({ block: "end" })}>{t("issueJumpToBottom")}</Button>
+      </div>
+      <NewComment {...context} compact />
     </div>
     {inspectedRun && (
       <RunLogModal

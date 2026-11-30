@@ -76,6 +76,8 @@ export const issueMessages = {
   issueColumns: "显示列",
   issueColumnCollapse: "折叠「{name}」列",
   issueColumnExpand: "展开「{name}」列",
+  issueBoardScrollLeft: "向左滚动看板",
+  issueBoardScrollRight: "向右滚动看板",
   issueOtherStatuses: "其他状态",
   issueColumnEmpty: "此状态下没有任务。",
   issueNoColumns: "没有可显示的状态。",

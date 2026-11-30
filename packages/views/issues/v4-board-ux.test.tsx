@@ -56,6 +56,59 @@ test("Kanban columns collapse into narrow vertical strips and expand back", asyn
   expect(await screen.findByRole("link", { name: "Implement v4 UX" })).toBeTruthy();
 });
 
+test("Kanban board shows horizontal scroll controls only when columns overflow", async () => {
+  const onboardingGuideStorage = createMemoryStorage();
+  const { container } = mountIssues(<IssuesPage />, {
+    issues: [issue(1, "todo", { title: "Scrollable board task" })],
+    defaultKeys: ["backlog", "todo", "in_progress", "review", "blocked", "done", "cancelled"],
+    onboardingGuideStorage,
+    respond: (url) => {
+      if (url.pathname === "/api/statuses") {
+        return Response.json({
+          statuses: [
+            { key: "backlog", name: "Backlog", category: "unstarted", position: 0, is_builtin: true, color: "#64748b" },
+            { key: "todo", name: "Todo", category: "unstarted", position: 1, is_builtin: true, color: "#3b82f6" },
+            { key: "in_progress", name: "In Progress", category: "started", position: 2, is_builtin: true, color: "#6366f1" },
+            { key: "review", name: "Review", category: "started", position: 3, is_builtin: true, color: "#f59e0b" },
+            { key: "blocked", name: "Blocked", category: "started", position: 4, is_builtin: true, color: "#ef4444" },
+            { key: "done", name: "Done", category: "done", position: 5, is_builtin: true, color: "#22c55e" },
+            { key: "cancelled", name: "Cancelled", category: "closed", position: 6, is_builtin: true, color: "#71717a" },
+          ],
+        });
+      }
+      if (url.pathname === "/api/agents") return Response.json({ agents: [] });
+      if (url.pathname === "/api/runtimes") return Response.json({ runtimes: [] });
+    },
+  });
+
+  await screen.findByRole("link", { name: "Scrollable board task" });
+
+  // No overflow initially in jsdom (clientWidth === scrollWidth === 0).
+  expect(screen.queryByRole("button", { name: t("issueBoardScrollLeft") })).toBeNull();
+  expect(screen.queryByRole("button", { name: t("issueBoardScrollRight") })).toBeNull();
+
+  const scroller = container.querySelector<HTMLDivElement>("[data-board-scroller]");
+  if (!scroller) throw new Error("Board scroller missing");
+  Object.defineProperty(scroller, "clientWidth", { configurable: true, value: 800 });
+  Object.defineProperty(scroller, "scrollWidth", { configurable: true, value: 1900 });
+  scroller.scrollLeft = 0;
+  fireEvent.scroll(scroller);
+
+  const rightButton = screen.getByRole("button", { name: t("issueBoardScrollRight") });
+  expect(screen.queryByRole("button", { name: t("issueBoardScrollLeft") })).toBeNull();
+
+  fireEvent.click(rightButton);
+  fireEvent.scroll(scroller);
+  expect(scroller.scrollLeft).toBeGreaterThan(0);
+  const leftButton = screen.getByRole("button", { name: t("issueBoardScrollLeft") });
+  expect(screen.getByRole("button", { name: t("issueBoardScrollRight") })).toBeTruthy();
+
+  fireEvent.click(leftButton);
+  scroller.scrollLeft = 0;
+  fireEvent.scroll(scroller);
+  expect(screen.queryByRole("button", { name: t("issueBoardScrollLeft") })).toBeNull();
+});
+
 test.each([
   ["projects", <ProjectsPage key="p" />, paths.projects(workspace.slug), "emptyAskChiefProjectPrompt"],
   ["squads", <SquadsPage key="sq" />, paths.squads(workspace.slug), "emptyAskChiefSquadPrompt"],

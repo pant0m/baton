@@ -69,6 +69,7 @@ export const LocalSkillCandidateSchema = z.object({
   description: z.string(),
   file_count: z.number().int().nonnegative(),
   total_bytes: z.number().int().nonnegative(),
+  source: z.string().optional().default(""),
 }).transform(({ candidate_id, file_count, total_bytes, ...skill }) => ({
   ...skill, candidateId: candidate_id, fileCount: file_count, totalBytes: total_bytes,
 }));

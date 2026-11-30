@@ -239,7 +239,15 @@ func prepareCommonConfig(cfg Config) (Config, error) {
 		if err != nil {
 			return Config{}, err
 		}
-		cfg.SkillScanDirs = []string{filepath.Join(home, ".pi", "agent", "skills"), filepath.Join(home, ".agents", "skills")}
+		cfg.SkillScanDirs = []string{
+			filepath.Join(home, ".agents", "skills"),
+			filepath.Join(home, ".claude", "skills"),
+			filepath.Join(home, ".codex", "skills"),
+			filepath.Join(home, ".gemini", "antigravity", "skills"),
+			filepath.Join(home, ".pi", "agent", "skills"),
+			filepath.Join(home, ".cursor", "skills"),
+			filepath.Join(home, ".config", "opencode", "skills"),
+		}
 	}
 	if cfg.Log == nil {
 		cfg.Log = io.Discard

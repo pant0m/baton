@@ -3,7 +3,7 @@ import {
   useImportSkillGitHubMutation, useImportSkillRuntimeMutation, useImportSkillUploadMutation,
   type ImportSkillUploadInput, type SkillConflictPolicy, type SkillImportResult, type SkillSummary,
 } from "@baton/core";
-import { Button, Callout, Checkbox, Dialog, Field, Input, Select } from "@baton/ui";
+import { Button, Callout, Checkbox, Dialog, Field, Input, SegmentedControl, Select } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useId, useRef, useState } from "react";
 import { errorMessage } from "../shared/error-message";
@@ -11,6 +11,7 @@ import { t } from "../i18n";
 import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
 import { LoadFeedback } from "../shared/load-feedback";
+import { LocalSkillSourceBadge, localSkillSourceLabel, orderedLocalSkillSources } from "./local-skill-source";
 
 const modes = ["upload", "github", "runtime"] as const;
 const modeLabels = { upload: "skillImportUpload", github: "skillImportGitHub", runtime: "skillImportRuntime" } as const;
@@ -32,6 +33,7 @@ export function SkillImportDialog({ skills, onClose }: { skills: readonly SkillS
   const [local, setLocal] = useState<ImportSkillUploadInput>();
   const [url, setUrl] = useState("");
   const [runtimeId, setRuntimeId] = useState("");
+  const [sourceFilter, setSourceFilter] = useState("all");
   const [selected, setSelected] = useState<string[]>([]);
   const [pending, setPending] = useState(false);
   const [problem, setProblem] = useState<{ name?: string; conflict: boolean; message: string }>();
@@ -47,7 +49,14 @@ export function SkillImportDialog({ skills, onClose }: { skills: readonly SkillS
     ...localSkillsQueryOptions(api, id, activeRuntimeId),
     enabled: mode === "runtime" && activeRuntimeId !== "",
   });
-  const candidatesToImport = candidates.data?.skills.filter(skill => selected.includes(skill.candidateId)) ?? [];
+  const allCandidates = candidates.data?.skills ?? [];
+  const presentSources = orderedLocalSkillSources(allCandidates.map(skill => skill.source));
+  const activeSourceFilter = sourceFilter !== "all" && presentSources.includes(sourceFilter) ? sourceFilter : "all";
+  const visibleCandidates = activeSourceFilter === "all"
+    ? allCandidates
+    : allCandidates.filter(skill => skill.source === activeSourceFilter);
+  const allVisibleSelected = visibleCandidates.length > 0 && visibleCandidates.every(skill => selected.includes(skill.candidateId));
+  const candidatesToImport = allCandidates.filter(skill => selected.includes(skill.candidateId));
   const canSubmit = mode === "upload" ? Boolean(local) : mode === "github" ? Boolean(url.trim()) :
     Boolean(activeRuntimeId && candidatesToImport.length && !candidates.isError);
 
@@ -175,6 +184,7 @@ export function SkillImportDialog({ skills, onClose }: { skills: readonly SkillS
                   {online.length > 0 && <Field label={t("skillRuntimeSelect")}>
                     {control => <Select {...control} value={activeRuntimeId} onChange={event => {
                       setRuntimeId(event.target.value);
+                      setSourceFilter("all");
                       setSelected([]);
                     }}>
                       <option value="">{t("skillRuntimeChoose")}</option>
@@ -185,20 +195,59 @@ export function SkillImportDialog({ skills, onClose }: { skills: readonly SkillS
                   </Field>}
                   {activeRuntimeId && <>
                     <LoadFeedback queries={[candidates]} />
-                    {candidates.data && !candidates.data.skills.length && <p className="text-muted">{t("skillRuntimeEmpty")}</p>}
-                    {candidates.data?.skills.map(skill => (
-                      <label key={skill.candidateId} className="flex items-start gap-2 rounded-control border border-divider p-3">
-                        <Checkbox checked={selected.includes(skill.candidateId)} onChange={event => setSelected(event.target.checked ?
-                          [...selected, skill.candidateId] : selected.filter(candidateId => candidateId !== skill.candidateId))} />
-                        <span className="grid min-w-0 gap-1 wrap-anywhere">
-                          <strong>{skill.name}</strong>
-                          {skill.description && <span>{skill.description}</span>}
-                          <span className="text-caption text-muted">{t("skillRuntimeSize", {
-                            count: skill.fileCount, bytes: skill.totalBytes,
-                          })}</span>
-                        </span>
-                      </label>
-                    ))}
+                    {candidates.data && !allCandidates.length && <p className="text-muted">{t("skillRuntimeEmpty")}</p>}
+                    {visibleCandidates.length > 0 && (
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        {presentSources.length > 1 ? (
+                          <SegmentedControl
+                            label={t("skillLocalSourceFilter")}
+                            size="sm"
+                            value={activeSourceFilter}
+                            onChange={setSourceFilter}
+                            options={[
+                              { value: "all", label: t("skillSourceAll"), count: allCandidates.length },
+                              ...presentSources.map(source => ({
+                                value: source,
+                                label: localSkillSourceLabel(source),
+                                count: allCandidates.filter(skill => skill.source === source).length,
+                              })),
+                            ]}
+                          />
+                        ) : <span />}
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => {
+                            const visibleIds = new Set(visibleCandidates.map(skill => skill.candidateId));
+                            setSelected(current => allVisibleSelected
+                              ? current.filter(candidateId => !visibleIds.has(candidateId))
+                              : [...new Set([...current, ...visibleIds])]);
+                          }}
+                        >
+                          {t(allVisibleSelected ? "skillSelectNone" : "skillSelectAll")}
+                        </Button>
+                      </div>
+                    )}
+                    {visibleCandidates.length > 0 && (
+                      <div className="grid max-h-72 gap-2 overflow-y-auto pr-1">
+                        {visibleCandidates.map(skill => (
+                          <label key={skill.candidateId} className="flex cursor-pointer items-start gap-2 rounded-control border border-divider p-3">
+                            <Checkbox checked={selected.includes(skill.candidateId)} onChange={event => setSelected(event.target.checked ?
+                              [...selected, skill.candidateId] : selected.filter(candidateId => candidateId !== skill.candidateId))} />
+                            <span className="grid min-w-0 gap-1 wrap-anywhere">
+                              <span className="flex flex-wrap items-center gap-2">
+                                <strong>{skill.name}</strong>
+                                <LocalSkillSourceBadge source={skill.source} />
+                              </span>
+                              {skill.description && <span>{skill.description}</span>}
+                              <span className="text-caption text-muted">{t("skillRuntimeSize", {
+                                count: skill.fileCount, bytes: skill.totalBytes,
+                              })}</span>
+                            </span>
+                          </label>
+                        ))}
+                      </div>
+                    )}
                   </>}
                 </>}
               </div>

@@ -1,6 +1,6 @@
 -- name: ListSkills :many
 SELECT id, workspace_id, name, description, source_kind, source_url, source_ref,
-       created_by, created_at, updated_at
+       created_by, created_at, updated_at, auto_bind
 FROM skills WHERE workspace_id = $1 ORDER BY name, id;
 
 -- name: GetSkill :one
@@ -24,14 +24,14 @@ SELECT id FROM agents WHERE workspace_id = $1 AND id = $2 FOR SHARE;
 
 -- name: InsertSkill :one
 INSERT INTO skills (workspace_id, name, description, content, source_kind, source_url, source_ref,
-                    created_by, created_at, updated_at)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $9)
+                    auto_bind, created_by, created_at, updated_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10)
 ON CONFLICT (workspace_id, lower(name)) DO NOTHING
 RETURNING *;
 
 -- name: UpdateSkill :one
 UPDATE skills SET name = $3, description = $4, content = $5, source_kind = $6,
-                  source_url = $7, source_ref = $8,
+                  source_url = $7, source_ref = $8, auto_bind = $9,
                   updated_at = GREATEST(sqlc.arg(updated_at)::timestamptz, updated_at + interval '1 microsecond')
 WHERE workspace_id = $1 AND id = $2
 RETURNING *;
@@ -61,10 +61,15 @@ DELETE FROM skill_files WHERE workspace_id = $1 AND skill_id = $2;
 DELETE FROM skill_files WHERE workspace_id = $1 AND skill_id = $2 AND rel_path = $3;
 
 -- name: ListAgentSkillBindings :many
-SELECT sqlc.embed(b), s.name, s.description, s.source_kind
+SELECT sqlc.embed(b), s.name, s.description, s.source_kind, s.auto_bind
 FROM agent_skills b
 JOIN skills s ON s.workspace_id = b.workspace_id AND s.id = b.skill_id
 WHERE b.workspace_id = $1 AND b.agent_id = $2 ORDER BY s.name, s.id;
+
+-- name: ListAutoBindSkillIDs :many
+SELECT id FROM skills
+WHERE workspace_id = $1 AND auto_bind = true
+ORDER BY lower(name), id;
 
 -- name: ListEnabledAgentSkills :many
 SELECT s.* FROM agent_skills b

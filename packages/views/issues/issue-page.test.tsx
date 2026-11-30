@@ -940,9 +940,39 @@ test("the timeline jump button scrolls to the comment composer at the end", asyn
   const scroll = vi.fn();
   timeline.scrollIntoView = scroll;
 
-  expect(within(timeline).getByRole("textbox", { name: t("issueCommentBody") })).toBeTruthy();
+  const composer = within(timeline).getByRole("textbox", { name: t("issueCommentBody") }) as HTMLTextAreaElement;
+  expect(composer.rows).toBe(2);
   fireEvent.click(within(timeline).getByRole("button", { name: t("issueJumpToBottom") }));
   expect(scroll).toHaveBeenCalledWith({ block: "end" });
+
+  // Inline reply stays non-compact (rows=3).
+  fireEvent.click(await within(timeline).findByRole("button", { name: t("issueReply") }));
+  const replyComposer = within(timeline).getByRole("textbox", { name: t("issueReplyBody") }) as HTMLTextAreaElement;
+  expect(replyComposer.rows).toBe(3);
+});
+
+test("sub-issues render an avatar for assigned children and skip it when unassigned", async () => {
+  mount({
+    respond: ({ path }) => {
+      if (path === "/api/agents") return Response.json({ agents: [activeAgent] });
+      if (path === endpoint + "/children") {
+        return Response.json({
+          issues: [
+            issue(13, "done", { assignee: { type: "agent", id: activeAgent.id } }),
+            issue(14, "todo"),
+          ],
+        });
+      }
+    },
+  });
+
+  const subIssues = await screen.findByRole("region", { name: t("issueChildren") });
+  const rows = await within(subIssues).findAllByRole("listitem");
+  expect(rows).toHaveLength(2);
+  expect(rows[0]?.querySelector("[data-avatar-source]")).not.toBeNull();
+  expect(within(rows[0]!).getByText(activeAgent.name)).toBeTruthy();
+  expect(rows[1]?.querySelector("[data-avatar-source]")).toBeNull();
+  expect(within(rows[1]!).getByText(t("issueUnassigned"))).toBeTruthy();
 });
 
 test("the labels picker toggles labels with a single label_ids patch and reflects the saved issue", async () => {

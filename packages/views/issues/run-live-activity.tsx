@@ -25,12 +25,18 @@ const POLL_INTERVAL_MS = 4_000;
 
 const TOOL_PREVIEW_KEYS = [
   "command",
+  "CommandLine",
   "cmd",
   "path",
+  "Path",
   "file_path",
   "filePath",
+  "TargetFile",
+  "DirectoryPath",
   "file",
   "query",
+  "Query",
+  "SearchPath",
   "term",
   "pattern",
   "url",

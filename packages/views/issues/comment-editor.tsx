@@ -40,13 +40,14 @@ type Props = {
   required?: boolean;
   autoFocus?: boolean;
   comment?: "create" | "edit";
+  compact?: boolean;
 };
 
 const limit = 100_000;
 
 export function CommentEditor({
   issueId, members, label, submitLabel, pending, error, onSubmit, onDraftChange, onRemoveStoredAttachment, onCancel, initial = "",
-  attachments = [], allowUploads = true, previewBase, membersReady, membersTruncated, required = true, autoFocus, comment,
+  attachments = [], allowUploads = true, previewBase, membersReady, membersTruncated, required = true, autoFocus, comment, compact = false,
 }: Props) {
   const { id, slug } = useWorkspace();
   const api = useApi();
@@ -156,9 +157,30 @@ export function CommentEditor({
     textarea.current?.focus();
   }
 
-  return <form className="grid min-w-0 gap-3" onSubmit={event => {
+  const removeLink = (source: string) => {
+    change(text.current.replaceAll(source, ""));
+    const caret = Math.min(selection.current.start, text.current.length);
+    selection.current = { start: caret, end: caret };
+    restore.current = true;
+  };
+  const submitDisabled = files.some(file => file.busy || !file.attachment || file.error);
+  const compactToolbarActions = <>
+    {comment === "create" && <span className="hidden min-w-0 truncate text-caption text-muted sm:inline">{t("commentNoteHint")}</span>}
+    <div className="ml-auto flex shrink-0 flex-wrap items-center gap-2">
+      {previewBase !== undefined && <Button variant="ghost" size="sm" disabled={pending} onClick={() => {
+        setPreview(!preview);
+        setMention(undefined);
+      }}>{t(preview ? "issueEditMarkdown" : "issuePreview")}</Button>}
+      {onCancel && <Button variant="ghost" size="sm" disabled={pending} onClick={onCancel}>{t("cancel")}</Button>}
+      <Button type="submit" size="sm" loading={pending} disabled={submitDisabled}>
+        {submitLabel}
+      </Button>
+    </div>
+  </>;
+
+  return <form className={`grid min-w-0 ${compact ? "gap-2" : "gap-3"}`} onSubmit={event => {
     event.preventDefault();
-    if (pending || files.some(file => file.busy || !file.attachment || file.error)) return;
+    if (pending || submitDisabled) return;
     if (required && !value.trim()) {
       setInvalid(t("issueCommentRequired"));
       return;
@@ -173,9 +195,11 @@ export function CommentEditor({
     {preview ? (value ? <Markdown source={value} slug={slug} members={members} agents={agents.data?.agents}
       squads={squads.data?.squads} projects={projects.data?.projects} workflows={workflows.data?.workflows}
       membersReady={membersReady} membersTruncated={membersTruncated} apiBase={previewBase} /> :
-      <p className="text-muted">{t("issueDescriptionEmpty")}</p>) : <Field label={label} error={invalid ?? error} hint={comment === "create" ? t("commentNoteHint") : undefined}>
+      <p className="text-muted">{t("issueDescriptionEmpty")}</p>) : <Field label={label} hideLabel={compact} error={invalid ?? error} hint={!compact && comment === "create" ? t("commentNoteHint") : undefined}>
       {props => <div className="relative">
-        <Textarea {...props} ref={textarea} autoFocus={autoFocus} rows={previewBase === undefined ? 3 : 7}
+        <Textarea {...props} ref={textarea} autoFocus={autoFocus} rows={compact ? 2 : previewBase === undefined ? 3 : 7}
+          placeholder={compact ? label : undefined}
+          className={compact ? "min-h-[3.25rem]! max-h-44 resize-y" : undefined}
           value={value} disabled={pending} aria-autocomplete="list" aria-haspopup="listbox"
           aria-controls={open ? listId : undefined} aria-activedescendant={open ? `${listId}-${activeIndex}` : undefined}
           onChange={event => {
@@ -213,26 +237,31 @@ export function CommentEditor({
       </div>}
     </Field>}
     {preview && (invalid ?? error) && <p role="alert" className="text-caption text-error">{invalid ?? error}</p>}
-    {allowUploads && <DraftUploads issueId={issueId} files={files} onChange={nextFiles => {
+    {compact ? (allowUploads ? <DraftUploads issueId={issueId} files={files} compact onChange={nextFiles => {
       setFiles(nextFiles);
       onDraftChange?.();
     }} insert={insert} disabled={pending}
       onRemoveStoredAttachment={onRemoveStoredAttachment}
-      removeLink={source => {
-        change(text.current.replaceAll(source, ""));
-        const caret = Math.min(selection.current.start, text.current.length);
-        selection.current = { start: caret, end: caret };
-        restore.current = true;
-      }} />}
-    <div className="flex flex-wrap gap-2">
-      <Button type="submit" loading={pending} disabled={files.some(file => file.busy || !file.attachment || file.error)}>
-        {submitLabel}
-      </Button>
-      {previewBase !== undefined && <Button variant="ghost" disabled={pending} onClick={() => {
-        setPreview(!preview);
-        setMention(undefined);
-      }}>{t(preview ? "issueEditMarkdown" : "issuePreview")}</Button>}
-      {onCancel && <Button variant="ghost" disabled={pending} onClick={onCancel}>{t("cancel")}</Button>}
-    </div>
+      removeLink={removeLink}
+      actions={compactToolbarActions} /> : <div className="flex flex-wrap items-center gap-2">
+        {compactToolbarActions}
+      </div>) : <>
+      {allowUploads && <DraftUploads issueId={issueId} files={files} onChange={nextFiles => {
+        setFiles(nextFiles);
+        onDraftChange?.();
+      }} insert={insert} disabled={pending}
+        onRemoveStoredAttachment={onRemoveStoredAttachment}
+        removeLink={removeLink} />}
+      <div className="flex flex-wrap gap-2">
+        <Button type="submit" loading={pending} disabled={submitDisabled}>
+          {submitLabel}
+        </Button>
+        {previewBase !== undefined && <Button variant="ghost" disabled={pending} onClick={() => {
+          setPreview(!preview);
+          setMention(undefined);
+        }}>{t(preview ? "issueEditMarkdown" : "issuePreview")}</Button>}
+        {onCancel && <Button variant="ghost" disabled={pending} onClick={onCancel}>{t("cancel")}</Button>}
+      </div>
+    </>}
   </form>;
 }

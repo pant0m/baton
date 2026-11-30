@@ -486,12 +486,13 @@ function AppShellFrame({ children }: { children: ReactNode }) {
             icon={<ChevronsUpDownIcon />}
             className={collapsed ? "md:hidden" : "shrink-0"}
             triggerClassName="size-7! px-0! text-muted hover:text-ink"
-            panelClassName="w-60"
+            panelClassName="w-64"
             items={[
               ...me.workspaces.map(item => ({
                 id: `ws-${item.id}`,
                 group: t("workspaceSwitchGroup"),
-                label: `${item.name} (${item.slug})`,
+                label: item.name,
+                description: `(${item.slug})`,
                 selected: item.id === workspace.id,
                 onSelect: () => {
                   if (item.slug !== workspace.slug) push(paths.workspace(item.slug));

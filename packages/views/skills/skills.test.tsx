@@ -336,3 +336,115 @@ test("a single-source catalogue offers search without a source filter", async ()
   expect(screen.getByRole("searchbox", { name: t("skillSearchLabel") })).toBeTruthy();
   expect(screen.queryByRole("group", { name: t("skillSourceFilter") })).toBeNull();
 });
+
+test("displays autoBind badge in list and detail, supports SkillForm checkbox, and toggles autoBind inline for managers", async () => {
+  const autoSkill = { ...skill, id: "skill-auto", name: "team-standards", auto_bind: true };
+  let current = { ...skill, auto_bind: false, files: [] };
+  const listView = mountSettings(<SkillsPage />, (path, method, body) => {
+    if (path !== catalogue) return failure("unexpected", 500);
+    if (method === "GET") return Response.json({ skills: [skill, autoSkill] });
+    const created = { ...skill, id: "skill-created", ...(body as object), files: [] };
+    return Response.json(created, { status: 201 });
+  });
+
+  const list = await screen.findByRole("list", { name: t("skills") });
+  const autoRow = within(list).getByRole("link", { name: autoSkill.name }).closest("li")!;
+  const regularRow = within(list).getByRole("link", { name: skill.name }).closest("li")!;
+  expect(within(autoRow).getByText(t("skillAutoBindBadge"))).toBeTruthy();
+  expect(within(regularRow).queryByText(t("skillAutoBindBadge"))).toBeNull();
+
+  click(t("skillCreate"));
+  fill(t("skillName"), "new-default");
+  fill(t("agentDescription"), "Auto-bound to every new agent");
+  fill(t("skillContent"), "# Default");
+  fireEvent.click(screen.getByRole("checkbox", { name: new RegExp(t("skillAutoBindLabel"), "u") }));
+  click(t("save"));
+  await waitForImportClose();
+  expect(listView.writes).toEqual([{
+    path: catalogue,
+    method: "POST",
+    body: { name: "new-default", description: "Auto-bound to every new agent", content: "# Default", auto_bind: true },
+  }]);
+  listView.unmount();
+
+  const detailView = mountSettings(<SkillDetailPage id={skill.id} />, (path, method, body) => {
+    if (path === detail && method === "GET") return Response.json(current);
+    if (path === detail && method === "PATCH" && body && typeof body === "object") {
+      current = { ...current, ...body };
+      return Response.json(current);
+    }
+    return failure("unexpected", 500);
+  });
+
+  await screen.findByText(skill.content);
+  expect(screen.queryByText(t("skillAutoBindBadge"))).toBeNull();
+  const toggle = screen.getByRole("switch", { name: t("skillAutoBindToggle") });
+  expect(toggle).toHaveProperty("checked", false);
+  fireEvent.click(toggle);
+  await screen.findByText(t("skillAutoBindBadge"));
+  expect(toggle).toHaveProperty("checked", true);
+  expect(detailView.writes).toEqual([{ path: detail, method: "PATCH", body: { auto_bind: true } }]);
+  detailView.unmount();
+
+  // Plain members see the badge when enabled, but no toggle switch.
+  mountSettings(<SkillDetailPage id={skill.id} />, () => Response.json({ ...current, auto_bind: true }), "member");
+  await screen.findByText(t("skillAutoBindBadge"));
+  expect(screen.queryByRole("switch", { name: t("skillAutoBindToggle") })).toBeNull();
+});
+
+test("runtime import shows source badges, filters by CLI source, and toggles select-all for visible candidates", async () => {
+  const { writes } = mountSettings(<SkillsPage />, (path, method) => {
+    if (path === catalogue) return Response.json({ skills: [] });
+    if (path === "/api/runtimes") return Response.json({ runtimes: [runtime] });
+    if (path === "/api/runtimes/online/local-skills") {
+      return Response.json({
+        skills: [
+          { candidate_id: "c-claude", name: "claude-review", description: "Claude skill", file_count: 1, total_bytes: 10, source: "claude" },
+          { candidate_id: "c-agents", name: "shared-lint", description: "Shared skill", file_count: 2, total_bytes: 20, source: "agents" },
+          { candidate_id: "c-codex", name: "codex-fix", description: "Codex skill", file_count: 1, total_bytes: 12, source: "codex" },
+        ],
+      });
+    }
+    if (path === `${catalogue}/import/runtime` && method === "POST") {
+      return Response.json({ action: "created", skill: { ...skill, files: [] } });
+    }
+    return failure("unexpected", 500);
+  });
+
+  openImport("skillImportRuntime");
+  await screen.findByRole("combobox", { name: t("skillRuntimeSelect") });
+  fill(t("skillRuntimeSelect"), runtime.id);
+  await screen.findByText("claude-review");
+
+  const dialog = within(screen.getByRole("dialog"));
+  expect(dialog.getAllByText("Claude Code").length).toBeGreaterThanOrEqual(1);
+  expect(dialog.getAllByText(t("skillLocalSourceAgents")).length).toBeGreaterThanOrEqual(1);
+  expect(dialog.getAllByText("Codex").length).toBeGreaterThanOrEqual(1);
+
+  const sourceFilter = within(dialog.getByRole("group", { name: t("skillLocalSourceFilter") }));
+  expect(sourceFilter.getAllByRole("button").map(btn => btn.textContent)).toEqual([
+    `${t("skillSourceAll")}3`, "Claude Code1", "Codex1", `${t("skillLocalSourceAgents")}1`,
+  ]);
+
+  // Select all visible candidates -> switches button to "取消全选", then unselects all.
+  fireEvent.click(dialog.getByRole("button", { name: t("skillSelectAll") }));
+  expect(dialog.getByRole("checkbox", { name: /claude-review/u })).toHaveProperty("checked", true);
+  expect(dialog.getByRole("checkbox", { name: /shared-lint/u })).toHaveProperty("checked", true);
+  expect(dialog.getByRole("checkbox", { name: /codex-fix/u })).toHaveProperty("checked", true);
+  fireEvent.click(dialog.getByRole("button", { name: t("skillSelectNone") }));
+  expect(dialog.getByRole("checkbox", { name: /claude-review/u })).toHaveProperty("checked", false);
+
+  // Filter to Claude Code only and use Select All to batch-select just the filtered source.
+  fireEvent.click(sourceFilter.getByRole("button", { name: /Claude Code/u }));
+  expect(dialog.queryByText("codex-fix")).toBeNull();
+  fireEvent.click(dialog.getByRole("button", { name: t("skillSelectAll") }));
+  expect(dialog.getByRole("checkbox", { name: /claude-review/u })).toHaveProperty("checked", true);
+
+  click(t("skillImportSubmit"));
+  await waitForImportClose();
+  expect(writes).toEqual([{
+    path: `${catalogue}/import/runtime`,
+    method: "POST",
+    body: { runtime_id: runtime.id, candidate_id: "c-claude", on_conflict: "abort" },
+  }]);
+});

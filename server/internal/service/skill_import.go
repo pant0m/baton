@@ -78,7 +78,7 @@ func importSkill(ctx context.Context, q *db.Queries, wsID, actorID uuid.UUID, bu
 	input := db.InsertSkillParams{
 		WorkspaceID: wsID, Name: bundle.Name, Description: bundle.Description, Content: bundle.Content,
 		SourceKind: bundle.SourceKind, SourceUrl: bundle.SourceURL, SourceRef: bundle.SourceRef,
-		CreatedBy: actorID, CreatedAt: now,
+		AutoBind: bundle.AutoBind, CreatedBy: actorID, CreatedAt: now,
 	}
 	action := "created"
 	for next := 2; ; {
@@ -132,6 +132,9 @@ func importSkill(ctx context.Context, q *db.Queries, wsID, actorID uuid.UUID, bu
 func replaceSkill(ctx context.Context, q *db.Queries, row db.Skill, bundle SkillImportBundle, now time.Time) (db.Skill, error) {
 	row.Name, row.Description, row.Content = bundle.Name, bundle.Description, bundle.Content
 	row.SourceKind, row.SourceUrl, row.SourceRef = bundle.SourceKind, bundle.SourceURL, bundle.SourceRef
+	if bundle.AutoBind {
+		row.AutoBind = true
+	}
 	updated, err := updateSkillRow(ctx, q, row, now)
 	if err != nil {
 		return db.Skill{}, err

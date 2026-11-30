@@ -60,6 +60,7 @@ type SkillImportBundle struct {
 	Description string           `json:"description"`
 	Content     string           `json:"content"`
 	Files       []SkillFileInput `json:"files"`
+	AutoBind    bool             `json:"auto_bind"`
 	SourceKind  string           `json:"-"`
 	SourceURL   string           `json:"-"`
 	SourceRef   string           `json:"-"`
@@ -69,6 +70,7 @@ type SkillPatch struct {
 	Name        *string `json:"name"`
 	Description *string `json:"description"`
 	Content     *string `json:"content"`
+	AutoBind    *bool   `json:"auto_bind"`
 }
 
 type SkillSummary struct {
@@ -79,6 +81,7 @@ type SkillSummary struct {
 	SourceKind  string    `json:"source_kind"`
 	SourceURL   string    `json:"source_url"`
 	SourceRef   string    `json:"source_ref"`
+	AutoBind    bool      `json:"auto_bind"`
 	CreatedBy   uuid.UUID `json:"created_by"`
 	CreatedAt   time.Time `json:"created_at"`
 	UpdatedAt   time.Time `json:"updated_at"`
@@ -112,6 +115,7 @@ type AgentSkill struct {
 	Name        string `json:"name"`
 	Description string `json:"description"`
 	SourceKind  string `json:"source_kind"`
+	AutoBind    bool   `json:"auto_bind"`
 }
 
 type SkillService struct {
@@ -205,7 +209,7 @@ func validateSkillFiles(files []SkillFileInput) error {
 func skillSummary(row db.Skill) SkillSummary {
 	return SkillSummary{
 		ID: row.ID, WorkspaceID: row.WorkspaceID, Name: row.Name, Description: row.Description,
-		SourceKind: row.SourceKind, SourceURL: row.SourceUrl, SourceRef: row.SourceRef,
+		SourceKind: row.SourceKind, SourceURL: row.SourceUrl, SourceRef: row.SourceRef, AutoBind: row.AutoBind,
 		CreatedBy: row.CreatedBy, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
 	}
 }
@@ -234,7 +238,7 @@ func (s *SkillService) List(ctx context.Context, wsID uuid.UUID) ([]SkillSummary
 	for _, row := range rows {
 		out = append(out, SkillSummary{
 			ID: row.ID, WorkspaceID: row.WorkspaceID, Name: row.Name, Description: row.Description,
-			SourceKind: row.SourceKind, SourceURL: row.SourceUrl, SourceRef: row.SourceRef,
+			SourceKind: row.SourceKind, SourceURL: row.SourceUrl, SourceRef: row.SourceRef, AutoBind: row.AutoBind,
 			CreatedBy: row.CreatedBy, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
 		})
 	}
@@ -323,7 +327,7 @@ func (s *SkillService) writeNamedSkill(ctx context.Context, wsID, id uuid.UUID, 
 func (s *SkillService) Update(ctx context.Context, wsID, id uuid.UUID, patch SkillPatch) (SkillDetail, error) {
 	var detail SkillDetail
 	err := s.writeNamedSkill(ctx, wsID, id, func(q *db.Queries, row db.Skill) (string, error) {
-		name, description, content := row.Name, row.Description, row.Content
+		name, description, content, autoBind := row.Name, row.Description, row.Content, row.AutoBind
 		if patch.Name != nil {
 			name = *patch.Name
 		}
@@ -333,11 +337,14 @@ func (s *SkillService) Update(ctx context.Context, wsID, id uuid.UUID, patch Ski
 		if patch.Content != nil {
 			content = *patch.Content
 		}
+		if patch.AutoBind != nil {
+			autoBind = *patch.AutoBind
+		}
 		content, err := EnsureSkillFrontmatter(name, description, content)
 		if err != nil {
 			return name, err
 		}
-		row.Name, row.Description, row.Content = name, description, content
+		row.Name, row.Description, row.Content, row.AutoBind = name, description, content, autoBind
 		row, err = updateSkillRow(ctx, q, row, s.now())
 		if err != nil {
 			return name, err
@@ -351,7 +358,7 @@ func (s *SkillService) Update(ctx context.Context, wsID, id uuid.UUID, patch Ski
 func updateSkillRow(ctx context.Context, q *db.Queries, row db.Skill, now time.Time) (db.Skill, error) {
 	return q.UpdateSkill(ctx, db.UpdateSkillParams{
 		WorkspaceID: row.WorkspaceID, ID: row.ID, Name: row.Name, Description: row.Description, Content: row.Content,
-		SourceKind: row.SourceKind, SourceUrl: row.SourceUrl, SourceRef: row.SourceRef, UpdatedAt: now,
+		SourceKind: row.SourceKind, SourceUrl: row.SourceUrl, SourceRef: row.SourceRef, AutoBind: row.AutoBind, UpdatedAt: now,
 	})
 }
 
@@ -478,7 +485,7 @@ func (s *SkillService) ListAgentSkills(ctx context.Context, wsID, agentID uuid.U
 	for _, row := range rows {
 		out = append(out, AgentSkill{
 			AgentSkillBinding: AgentSkillBinding(row.AgentSkill),
-			Name:              row.Name, Description: row.Description, SourceKind: row.SourceKind,
+			Name:              row.Name, Description: row.Description, SourceKind: row.SourceKind, AutoBind: row.AutoBind,
 		})
 	}
 	return out, nil

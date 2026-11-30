@@ -73,6 +73,7 @@ type AgentInput struct {
 	MaxRunCostUSD      *float64           `json:"max_run_cost_usd"`
 	ClearMaxRunCostUSD bool               `json:"-"`
 	DoomLoopProtection *bool              `json:"doom_loop_protection"`
+	AutoBindDefaults   *bool              `json:"auto_bind_defaults"`
 	CustomArgs         []string           `json:"custom_args"`
 	EnvVars            map[string]*string `json:"env_vars"`
 	// A nil pointer leaves the binding alone. An invalid UUID clears it.
@@ -223,7 +224,27 @@ func (s *AgentService) Create(ctx context.Context, wsID, actor uuid.UUID, in Age
 			MaxRunTokens: row.MaxRunTokens, MaxRunCostUsd: row.MaxRunCostUsd,
 			DoomLoopProtection: row.DoomLoopProtection, CreatedBy: actor, CreatedAt: s.now(),
 		})
-		return row, agentWriteError("create agent", err)
+		if err != nil {
+			return row, agentWriteError("create agent", err)
+		}
+		if in.AutoBindDefaults == nil || *in.AutoBindDefaults {
+			skillIDs, err := q.ListAutoBindSkillIDs(ctx, wsID)
+			if err != nil {
+				return db.Agent{}, fmt.Errorf("list auto-bind skills: %w", err)
+			}
+			for _, skillID := range skillIDs {
+				if _, err := q.UpsertAgentSkill(ctx, db.UpsertAgentSkillParams{
+					WorkspaceID: wsID,
+					AgentID:     row.ID,
+					SkillID:     skillID,
+					Enabled:     true,
+					CreatedAt:   row.CreatedAt,
+				}); err != nil {
+					return db.Agent{}, fmt.Errorf("bind default skill: %w", err)
+				}
+			}
+		}
+		return row, nil
 	})
 }
 

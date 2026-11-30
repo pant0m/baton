@@ -57,6 +57,7 @@ function mountAgents(children: ReactNode,
       case "/api/mcp-servers":
       case `${agentPath}/mcp-servers`: return Response.json({ mcp_servers: [] });
       case `${agentPath}/private-mcp-servers`: return Response.json({ private_mcp_servers: [] });
+      case `/api/runtimes/${runtime.id}/local-skills`: return Response.json({ skills: [] });
       case "/api/skills": return Response.json({ skills: [skill, otherSkill, thirdSkill] });
       case "/api/squads": return Response.json({ squads: [] });
       default: return failure("unexpected", 500);
@@ -149,6 +150,7 @@ test("manual creation works without an online runtime and sends password fields 
     name: "Altair", description: "Checks output", instructions: "Verify format.\nFlag errors.",
     runtime_id: null, model: "test/model", thinking_level: "max", max_concurrency: 50,
     custom_args: ["--label", "${EXAMPLE} has spaces"], env_vars: { TOKEN: "new-secret=value" },
+    auto_bind_defaults: false,
   } }]);
   expect(client.getMutationCache().getAll()).toHaveLength(0);
 });
@@ -191,7 +193,7 @@ test("the wizard validates the current step and keeps entered values when going 
   await screen.findByRole("dialog", { name: t("agentCreated") });
   expect(writes).toEqual([{ path: agentsPath, method: "POST", body: {
     name: "Altair", description: "", instructions: "Check twice.", runtime_id: null, model: "",
-    thinking_level: "", max_concurrency: 2, custom_args: ["--strict"],
+    thinking_level: "", max_concurrency: 2, custom_args: ["--strict"], auto_bind_defaults: false,
   } }]);
 });
 
@@ -269,8 +271,9 @@ test("generation revises the current draft with manual edits and continues into 
   expect(stepState()).toEqual([t("agentStepRuntime"), `${t("agentStepDetails")}*`, t("agentStepDone")]);
   expect(screen.getByLabelText(t("agentName"))).toHaveProperty("value", "Hand edited");
   expect(screen.getByLabelText(t("agentInstructions"))).toHaveProperty("value", revised.instructions);
-  expect(await screen.findByRole("checkbox", { name: skill.name })).toHaveProperty("checked", false);
-  expect(screen.queryByRole("checkbox", { name: otherSkill.name })).toBeNull();
+  expect(await screen.findByRole("checkbox", { name: new RegExp(skill.name, "u") })).toHaveProperty("checked", true);
+  expect(screen.getByText(t("agentSkillSuggestedBadge"))).toBeTruthy();
+  expect(screen.getByRole("checkbox", { name: new RegExp(otherSkill.name, "u") })).toHaveProperty("checked", false);
   click(t("agentBack"));
   expect(runtimeRadio(/Build station/u)).toHaveProperty("checked", true);
 });
@@ -502,11 +505,13 @@ test("reviews a generated draft before saving and retries only failed skill bind
   } }]);
 
   fill(t("agentName"), "Reviewed draft");
-  const review = await screen.findByRole("checkbox", { name: skill.name });
-  const release = screen.getByRole("checkbox", { name: otherSkill.name });
-  expect(screen.getByRole("checkbox", { name: thirdSkill.name })).toHaveProperty("checked", false);
-  fireEvent.click(review);
-  fireEvent.click(release);
+  const review = await screen.findByRole("checkbox", { name: new RegExp(skill.name, "u") });
+  const release = screen.getByRole("checkbox", { name: new RegExp(otherSkill.name, "u") });
+  const style = screen.getByRole("checkbox", { name: new RegExp(thirdSkill.name, "u") });
+  expect(review).toHaveProperty("checked", true);
+  expect(release).toHaveProperty("checked", true);
+  expect(style).toHaveProperty("checked", true);
+  fireEvent.click(style);
   click(t("agentCreateSubmit"));
   await screen.findByText(t("agentBindingsFailed"));
   expect(screen.getByText(t("agentBindingFailure", { name: otherSkill.name, message: t("errorNotFound") }))).toBeTruthy();
@@ -520,6 +525,7 @@ test("reviews a generated draft before saving and retries only failed skill bind
     { path: agentsPath, method: "POST", body: {
       name: "Reviewed draft", description: generated.description, instructions: generated.instructions,
       runtime_id: runtime.id, model: "", thinking_level: "", max_concurrency: 6, custom_args: [],
+      auto_bind_defaults: false,
     } },
     ...[skill.id, otherSkill.id, otherSkill.id].map(id => ({ path: bindPath(id), method: "PUT", body: { enabled: true } })),
   ]);
@@ -583,8 +589,9 @@ test.each(["unmount during creation", "switch during binding"])("an interrupted 
   });
 
   await generateDraft("Review changes");
-  fireEvent.click(await screen.findByRole("checkbox", { name: skill.name }));
-  fireEvent.click(screen.getByRole("checkbox", { name: otherSkill.name }));
+  expect(await screen.findByRole("checkbox", { name: new RegExp(skill.name, "u") })).toHaveProperty("checked", true);
+  expect(screen.getByRole("checkbox", { name: new RegExp(otherSkill.name, "u") })).toHaveProperty("checked", true);
+  fireEvent.click(screen.getByRole("checkbox", { name: new RegExp(thirdSkill.name, "u") }));
   click(t("agentCreateSubmit"));
   if (phase === "unmount during creation") {
     await waitFor(() => expect(writes.at(-1)?.path).toBe(agentsPath));
@@ -643,7 +650,7 @@ test("a skill binding waiting for dispatch cannot cross an offline workspace swi
     if (path === agentsPath && method === "POST") return Response.json(agent);
   });
   await generateDraft("Review changes");
-  fireEvent.click(await screen.findByRole("checkbox", { name: skill.name }));
+  expect(await screen.findByRole("checkbox", { name: new RegExp(skill.name, "u") })).toHaveProperty("checked", true);
   const unsubscribe = client.getMutationCache().subscribe(event => {
     if (event.type === "added") {
       onlineManager.setOnline(false);
@@ -900,6 +907,7 @@ test("execution guardrails validate numeric limits, serialize snake_case fields,
       max_run_cost_usd: 1.75,
       doom_loop_protection: false,
       custom_args: [],
+      auto_bind_defaults: false,
     },
   }]);
   unmount();
@@ -939,4 +947,165 @@ test("execution guardrails validate numeric limits, serialize snake_case fields,
     },
   }]);
   expect(screen.getByText(t("agentDoomLoopEnabledBadge"))).toBeTruthy();
+});
+
+test("manual CreateAgentWizard preselects autoBind skills and honors explicit user edits with auto_bind_defaults: false", async () => {
+  const defaultSkill = { ...skill, id: "default-skill", name: "Default Guardrails", description: "Always load", auto_bind: true };
+  const optionalSkill = { ...otherSkill, id: "opt-skill", name: "Optional Helper", description: "Pick when needed", auto_bind: false };
+  const { writes } = mountAgents(<AgentsPage />, (path, method) => {
+    if (path === "/api/skills" && method === "GET") return Response.json({ skills: [defaultSkill, optionalSkill] });
+    if (path === agentsPath && method === "POST") return Response.json({ ...agent, id: "agent-new", name: "Manual Bot" });
+    if (path === "/api/agents/agent-new/skills/opt-skill" && method === "PUT") {
+      return Response.json({
+        workspace_id: workspace.id, agent_id: "agent-new", skill_id: optionalSkill.id,
+        enabled: true, created_at: timestamp, updated_at: timestamp,
+      });
+    }
+  });
+
+  await screen.findByText(agent.name);
+  openCreateDetails();
+  const dialog = within(screen.getByRole("dialog", { name: t("agentCreate") }));
+  const defaultBox = await dialog.findByRole("checkbox", { name: /Default Guardrails/u });
+  const optionalBox = dialog.getByRole("checkbox", { name: /Optional Helper/u });
+  expect(defaultBox).toHaveProperty("checked", true);
+  expect(optionalBox).toHaveProperty("checked", false);
+  expect(dialog.getByText(t("skillAutoBindBadge"))).toBeTruthy();
+  expect(dialog.getByText("Always load")).toBeTruthy();
+
+  // Uncheck the default skill and check the optional skill instead.
+  fireEvent.click(defaultBox);
+  fireEvent.click(optionalBox);
+  fill(t("agentName"), "Manual Bot");
+  click(t("agentCreateSubmit"));
+
+  await screen.findByRole("dialog", { name: t("agentCreated") });
+  expect(writes).toEqual([
+    {
+      path: agentsPath,
+      method: "POST",
+      body: {
+        name: "Manual Bot",
+        description: "",
+        instructions: "",
+        runtime_id: runtime.id,
+        model: "",
+        thinking_level: "",
+        max_concurrency: 6,
+        custom_args: [],
+        auto_bind_defaults: false,
+      },
+    },
+    {
+      path: "/api/agents/agent-new/skills/opt-skill",
+      method: "PUT",
+      body: { enabled: true },
+    },
+  ]);
+});
+
+test("AgentSkillsPanel shows autoBind badges, CLI-matched local skills, show-all toggle, and 1-click bind / import+bind", async () => {
+  const claudeRuntime = { ...runtime, id: "rt-claude", cli_kind: "claude", cli_version: "2.1.0", online: true };
+  const claudeAgent = { ...agent, id: "agent-claude", runtime_id: claudeRuntime.id };
+  const boundSkillRow = {
+    workspace_id: workspace.id, agent_id: claudeAgent.id, skill_id: "bound-id",
+    name: "team-rules", description: "Team standards", source_kind: "manual",
+    auto_bind: true, enabled: true, created_at: timestamp, updated_at: timestamp,
+  };
+  const catalogueSkill = {
+    ...skill, id: "cat-id", name: "Shared-Lint", description: "Workspace lint skill",
+  };
+  const importedSkill = {
+    ...skill, id: "imported-id", name: "local-deploy", description: "Deploy helper", content: "# Deploy", source_kind: "runtime", files: [],
+  };
+  let agentBoundRows = [boundSkillRow];
+  let workspaceSkills = [{ ...skill, id: "bound-id", name: "team-rules", auto_bind: true }, catalogueSkill];
+
+  const { writes, unmount } = mountAgents(<AgentDetailPage id={claudeAgent.id} />, (path, method) => {
+    if (path === `/api/agents/${claudeAgent.id}` && method === "GET") return Response.json(claudeAgent);
+    if (path === `/api/agents/${claudeAgent.id}/skills` && method === "GET") return Response.json({ skills: agentBoundRows });
+    if (path === `/api/agents/${claudeAgent.id}/mcp-servers` && method === "GET") return Response.json({ mcp_servers: [] });
+    if (path === `/api/agents/${claudeAgent.id}/private-mcp-servers` && method === "GET") return Response.json({ private_mcp_servers: [] });
+    if (path === "/api/skills" && method === "GET") return Response.json({ skills: workspaceSkills });
+    if (path === `/api/runtimes/${claudeRuntime.id}/local-skills` && method === "GET") {
+      return Response.json({
+        skills: [
+          { candidate_id: "c-bound", name: "TEAM-RULES", description: "Already bound", file_count: 1, total_bytes: 10, source: "claude" },
+          { candidate_id: "c-cat", name: "shared-lint", description: "In workspace", file_count: 2, total_bytes: 20, source: "agents" },
+          { candidate_id: "c-new", name: "local-deploy", description: "Only on machine", file_count: 1, total_bytes: 15, source: "claude" },
+          { candidate_id: "c-codex", name: "codex-only", description: "Other CLI skill", file_count: 1, total_bytes: 12, source: "codex" },
+        ],
+      });
+    }
+    if (path === "/api/skills/import/runtime" && method === "POST") {
+      workspaceSkills = [...workspaceSkills, importedSkill];
+      return Response.json({ action: "created", skill: importedSkill }, { status: 201 });
+    }
+    if (path === `/api/agents/${claudeAgent.id}/skills/${catalogueSkill.id}` && method === "PUT") {
+      agentBoundRows = [...agentBoundRows, {
+        workspace_id: workspace.id, agent_id: claudeAgent.id, skill_id: catalogueSkill.id,
+        name: catalogueSkill.name, description: catalogueSkill.description, source_kind: "manual",
+        auto_bind: false, enabled: true, created_at: timestamp, updated_at: timestamp,
+      }];
+      return Response.json(agentBoundRows.at(-1));
+    }
+    if (path === `/api/agents/${claudeAgent.id}/skills/${importedSkill.id}` && method === "PUT") {
+      agentBoundRows = [...agentBoundRows, {
+        workspace_id: workspace.id, agent_id: claudeAgent.id, skill_id: importedSkill.id,
+        name: importedSkill.name, description: importedSkill.description, source_kind: "runtime",
+        auto_bind: false, enabled: true, created_at: timestamp, updated_at: timestamp,
+      }];
+      return Response.json(agentBoundRows.at(-1));
+    }
+  }, { runtimes: [claudeRuntime] });
+
+  await screen.findByText(t("agentLocalSkillsTitle"));
+  // Section 1 shows the autoBind pill on the bound workspace skill.
+  expect(await screen.findByText(t("skillAutoBindBadge"))).toBeTruthy();
+
+  // Section 2 shows claude + agents candidates (3), hiding codex until "显示本机全部技能" is clicked.
+  expect(await screen.findByText("TEAM-RULES")).toBeTruthy();
+  expect(screen.getByText("shared-lint")).toBeTruthy();
+  expect(screen.getByText("local-deploy")).toBeTruthy();
+  expect(screen.queryByText("codex-only")).toBeNull();
+  expect(screen.getByText(t("agentLocalSkillsNote"))).toBeTruthy();
+  expect(screen.getByText(t("agentLocalSkillBound"))).toBeTruthy();
+
+  // Toggle "显示本机全部技能" to reveal the codex skill.
+  fireEvent.click(screen.getByRole("button", { name: t("agentLocalSkillsShowAll") }));
+  expect(screen.getByText("codex-only")).toBeTruthy();
+
+  // 1-click "绑定" for a local skill already present in workspace catalogue (case-insensitive match).
+  fireEvent.click(screen.getByRole("button", { name: t("agentLocalSkillBindNamed", { name: "shared-lint" }) }));
+  await waitFor(() => expect(writes).toContainEqual({
+    path: `/api/agents/${claudeAgent.id}/skills/${catalogueSkill.id}`,
+    method: "PUT",
+    body: { enabled: true },
+  }));
+
+  // 1-click "导入并绑定" for a local-only skill imports with on_conflict: "skip" and binds the returned skill ID.
+  const importAndBindBtn = screen.getByRole("button", { name: t("agentLocalSkillImportAndBindNamed", { name: "local-deploy" }) });
+  await waitFor(() => expect(importAndBindBtn).toHaveProperty("disabled", false));
+  fireEvent.click(importAndBindBtn);
+  await waitFor(() => expect(writes).toContainEqual({
+    path: `/api/agents/${claudeAgent.id}/skills/${importedSkill.id}`,
+    method: "PUT",
+    body: { enabled: true },
+  }));
+  expect(writes).toContainEqual({
+    path: "/api/skills/import/runtime",
+    method: "POST",
+    body: { runtime_id: claudeRuntime.id, candidate_id: "c-new", on_conflict: "skip" },
+  });
+  unmount();
+
+  // Offline runtime hides the local CLI auto-loaded skills section.
+  mountAgents(<AgentDetailPage id={archived.id} />, path => {
+    if (path === `/api/agents/${archived.id}`) return Response.json(archived);
+    if (path === `/api/agents/${archived.id}/skills`) return Response.json({ skills: [] });
+    if (path === `/api/agents/${archived.id}/mcp-servers`) return Response.json({ mcp_servers: [] });
+    if (path === `/api/agents/${archived.id}/private-mcp-servers`) return Response.json({ private_mcp_servers: [] });
+  });
+  await screen.findByRole("heading", { name: archived.name });
+  expect(screen.queryByText(t("agentLocalSkillsTitle"))).toBeNull();
 });

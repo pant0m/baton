@@ -1,6 +1,6 @@
 import { ApiError, useDeleteAttachmentMutation, type Attachment, type UploadProgress } from "@baton/core";
 import { Button } from "@baton/ui";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { errorMessage } from "../shared/error-message";
 import { t } from "../i18n";
 import { useWorkspace } from "../platform/workspace-guard";
@@ -20,7 +20,9 @@ type DraftFile = {
   error?: string;
 };
 
-export function DraftUploads({ issueId, files, onChange, insert, removeLink, onRemoveStoredAttachment, disabled }: {
+export function DraftUploads({
+  issueId, files, onChange, insert, removeLink, onRemoveStoredAttachment, disabled, compact = false, actions,
+}: {
   issueId: string;
   files: DraftFile[];
   onChange: React.Dispatch<React.SetStateAction<DraftFile[]>>;
@@ -28,6 +30,8 @@ export function DraftUploads({ issueId, files, onChange, insert, removeLink, onR
   removeLink: (text: string) => void;
   onRemoveStoredAttachment?: (id: string) => void;
   disabled: boolean;
+  compact?: boolean;
+  actions?: ReactNode;
 }) {
   const api = useApi();
   const { id } = useWorkspace();
@@ -77,9 +81,11 @@ export function DraftUploads({ issueId, files, onChange, insert, removeLink, onR
     removeRow(row.key);
   }
 
-  return <div className="grid gap-2">
-    <label className="w-fit cursor-pointer rounded-control px-2 py-2 font-medium text-action
-      focus-within:outline-2 focus-within:outline-action has-disabled:opacity-60">
+  const trigger = (
+    <label className={compact
+      ? "inline-flex min-h-7 w-fit cursor-pointer items-center rounded-control px-2 py-1 text-caption font-medium text-action transition-colors hover:bg-surface-subtle focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-action has-disabled:cursor-not-allowed has-disabled:opacity-60"
+      : "w-fit cursor-pointer rounded-control px-2 py-2 font-medium text-action focus-within:outline-2 focus-within:outline-action has-disabled:opacity-60"
+    }>
       {t("issueAttachFiles")}
       <input type="file" className="sr-only" multiple disabled={disabled} onChange={event => {
         for (const file of Array.from(event.target.files ?? [])) {
@@ -90,24 +96,42 @@ export function DraftUploads({ issueId, files, onChange, insert, removeLink, onR
         event.target.value = "";
       }} />
     </label>
-    {files.length > 0 && <ul aria-label={t("issuePendingAttachments")} className="grid gap-2">
-      {files.map(row => <li key={row.key} className="grid gap-1 rounded-control border border-divider px-3">
-        <div className="flex items-center justify-between gap-2">
-          <span className="min-w-0 wrap-anywhere">{row.name}</span>
-          <div className="flex shrink-0 flex-wrap">
-            {row.error && !row.attachment && row.file && <Button variant="ghost" disabled={disabled}
-              onClick={() => { if (row.file) void start(row.key, row.file); }}>{t("retry")}</Button>}
-            <Button variant="ghost" disabled={disabled} onClick={() => remove(row)}
-              aria-label={t(row.busy ? "issueCancelNamedUpload" : "issueRemoveNamedAttachment", { name: row.name })}>
-              {t(row.busy && !row.attachment ? "issueCancelUpload" : "issueRemoveAttachment")}
-            </Button>
-          </div>
+  );
+
+  const pendingList = files.length > 0 && <ul aria-label={t("issuePendingAttachments")} className={compact ? "grid gap-1.5" : "grid gap-2"}>
+    {files.map(row => <li key={row.key} className={`grid gap-1 rounded-control border border-divider px-3 ${compact ? "py-1 text-caption" : ""}`}>
+      <div className="flex items-center justify-between gap-2">
+        <span className="min-w-0 wrap-anywhere">{row.name}</span>
+        <div className="flex shrink-0 flex-wrap">
+          {row.error && !row.attachment && row.file && <Button variant="ghost" size={compact ? "sm" : "md"} disabled={disabled}
+            onClick={() => { if (row.file) void start(row.key, row.file); }}>{t("retry")}</Button>}
+          <Button variant="ghost" size={compact ? "sm" : "md"} disabled={disabled} onClick={() => remove(row)}
+            aria-label={t(row.busy ? "issueCancelNamedUpload" : "issueRemoveNamedAttachment", { name: row.name })}>
+            {t(row.busy && !row.attachment ? "issueCancelUpload" : "issueRemoveAttachment")}
+          </Button>
         </div>
-        {row.busy && !row.attachment && <progress className="mb-2 w-full accent-action" aria-label={row.name}
-          value={row.progress?.total ? row.progress.loaded : undefined} max={row.progress?.total || undefined} />}
-        {row.error && <p className="pb-2 text-caption text-error" role="alert">{row.error}</p>}
-      </li>)}
-    </ul>}
+      </div>
+      {row.busy && !row.attachment && <progress className="mb-2 w-full accent-action" aria-label={row.name}
+        value={row.progress?.total ? row.progress.loaded : undefined} max={row.progress?.total || undefined} />}
+      {row.error && <p className="pb-2 text-caption text-error" role="alert">{row.error}</p>}
+    </li>)}
+  </ul>;
+
+  if (compact) {
+    return (
+      <div className="grid gap-2">
+        {pendingList}
+        <div className="flex flex-wrap items-center gap-2">
+          {trigger}
+          {actions}
+        </div>
+      </div>
+    );
+  }
+
+  return <div className="grid gap-2">
+    {trigger}
+    {pendingList}
   </div>;
 }
 

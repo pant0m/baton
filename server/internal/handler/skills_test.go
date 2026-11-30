@@ -321,3 +321,106 @@ func TestSkillPatchPreservesNameAliasedToDescription(t *testing.T) {
 		t.Fatalf("patch = %d %s", resp.StatusCode, body)
 	}
 }
+
+func TestSkillAutoBindAndAgentDefaultBinding(t *testing.T) {
+	f := newProjectFixture(t)
+
+	// Create one skill with auto_bind: true and one with default (false).
+	resp, body := skillRequest(t, f, "POST", "/api/skills",
+		`{"name":"default-guide","description":"Auto-bound skill","content":"# Guide","auto_bind":true}`)
+	var defaultSkill service.SkillDetail
+	if err := json.Unmarshal([]byte(body), &defaultSkill); resp.StatusCode != 201 || err != nil || !defaultSkill.AutoBind {
+		t.Fatalf("create auto_bind skill = %d %s (err=%v)", resp.StatusCode, body, err)
+	}
+
+	resp, body = skillRequest(t, f, "POST", "/api/skills",
+		`{"name":"optional-guide","description":"Opt-in skill","content":"# Optional"}`)
+	var optSkill service.SkillDetail
+	if err := json.Unmarshal([]byte(body), &optSkill); resp.StatusCode != 201 || err != nil || optSkill.AutoBind {
+		t.Fatalf("create default-false skill = %d %s (err=%v)", resp.StatusCode, body, err)
+	}
+
+	// Create an auto_bind skill in another workspace to ensure workspace isolation.
+	other := f
+	other.ws = f.otherWorkspace(t)
+	resp, body = skillRequest(t, other, "POST", "/api/skills",
+		`{"name":"foreign-default","description":"Other workspace","content":"# Foreign","auto_bind":true}`)
+	if resp.StatusCode != 201 {
+		t.Fatalf("create foreign skill = %d %s", resp.StatusCode, body)
+	}
+
+	// List skills returns accurate auto_bind values.
+	resp, body = skillRequest(t, f, "GET", "/api/skills", "")
+	var listed struct {
+		Skills []service.SkillSummary `json:"skills"`
+	}
+	if err := json.Unmarshal([]byte(body), &listed); resp.StatusCode != 200 || err != nil || len(listed.Skills) != 2 {
+		t.Fatalf("list skills = %d %s (err=%v)", resp.StatusCode, body, err)
+	}
+	autoBindByName := map[string]bool{}
+	for _, s := range listed.Skills {
+		autoBindByName[s.Name] = s.AutoBind
+	}
+	if !autoBindByName["default-guide"] || autoBindByName["optional-guide"] {
+		t.Fatalf("unexpected auto_bind flags in list: %+v", autoBindByName)
+	}
+
+	// PATCH toggles auto_bind and preserves it on unrelated edits.
+	optPath := "/api/skills/" + optSkill.ID.String()
+	resp, body = skillRequest(t, f, "PATCH", optPath, `{"auto_bind":true}`)
+	var patched service.SkillDetail
+	if err := json.Unmarshal([]byte(body), &patched); resp.StatusCode != 200 || err != nil || !patched.AutoBind {
+		t.Fatalf("patch auto_bind true = %d %s (err=%v)", resp.StatusCode, body, err)
+	}
+	resp, body = skillRequest(t, f, "PATCH", optPath, `{"description":"Still auto bound"}`)
+	if err := json.Unmarshal([]byte(body), &patched); resp.StatusCode != 200 || err != nil ||
+		!patched.AutoBind || patched.Description != "Still auto bound" {
+		t.Fatalf("patch description lost auto_bind = %d %s (err=%v)", resp.StatusCode, body, err)
+	}
+	resp, body = skillRequest(t, f, "PATCH", optPath, `{"auto_bind":false}`)
+	if err := json.Unmarshal([]byte(body), &patched); resp.StatusCode != 200 || err != nil || patched.AutoBind {
+		t.Fatalf("patch auto_bind false = %d %s (err=%v)", resp.StatusCode, body, err)
+	}
+
+	listAgentSkills := func(agentID string) []service.AgentSkill {
+		t.Helper()
+		resp, body := skillRequest(t, f, "GET", "/api/agents/"+agentID+"/skills", "")
+		var out struct {
+			Skills []service.AgentSkill `json:"skills"`
+		}
+		if err := json.Unmarshal([]byte(body), &out); resp.StatusCode != 200 || err != nil {
+			t.Fatalf("list agent skills = %d %s (err=%v)", resp.StatusCode, body, err)
+		}
+		return out.Skills
+	}
+
+	// Creating an agent without auto_bind_defaults binds workspace auto_bind skills automatically.
+	agentDefault := createAgent(t, f, `{"name":"AutoBoundAgent"}`)
+	bound := listAgentSkills(agentDefault)
+	if len(bound) != 1 || bound[0].SkillID != defaultSkill.ID || !bound[0].Enabled || !bound[0].AutoBind {
+		t.Fatalf("default agent bindings = %+v, want only %s enabled with auto_bind=true", bound, defaultSkill.ID)
+	}
+
+	// Creating an agent with auto_bind_defaults: false binds no default skills.
+	agentOptOut := createAgent(t, f, `{"name":"OptOutAgent","auto_bind_defaults":false}`)
+	if bound := listAgentSkills(agentOptOut); len(bound) != 0 {
+		t.Fatalf("opt-out agent bindings = %+v, want none", bound)
+	}
+
+	// Creating an agent with auto_bind_defaults: true binds default skills.
+	agentExplicit := createAgent(t, f, `{"name":"ExplicitAgent","auto_bind_defaults":true}`)
+	if bound := listAgentSkills(agentExplicit); len(bound) != 1 || bound[0].SkillID != defaultSkill.ID || !bound[0].Enabled {
+		t.Fatalf("explicit-true agent bindings = %+v, want %s", bound, defaultSkill.ID)
+	}
+
+	// Validation rejects non-boolean / null auto_bind_defaults and unknown fields.
+	for _, payload := range []string{
+		`{"name":"BadType","auto_bind_defaults":"false"}`,
+		`{"name":"NullFlag","auto_bind_defaults":null}`,
+	} {
+		resp, body = agentRequest(t, f, "POST", "", payload)
+		assertStatusError(t, resp, body, 400, "validation", "auto_bind_defaults")
+	}
+	resp, body = agentRequest(t, f, "POST", "", `{"name":"UnknownField","no_such_field":true}`)
+	assertStatusError(t, resp, body, 400, "validation", "")
+}

@@ -25,7 +25,7 @@ const directoryView = {
   currentPath: "/home", parentPath: "", homePath: "/home", truncated: false, isGitRepo: false, entries: directory.entries,
 };
 const candidate = { candidate_id: "opaque", name: "review", description: "", file_count: 2, total_bytes: 91 };
-const candidateView = { candidateId: "opaque", name: "review", description: "", fileCount: 2, totalBytes: 91 };
+const candidateView = { candidateId: "opaque", name: "review", description: "", fileCount: 2, totalBytes: 91, source: "" };
 const model = { id: "auto/flash", provider: "auto", model_id: "flash", name: "Flash", reasoning: true, context_window: 1000 };
 const modelView = { id: "auto/flash", provider: "auto", modelId: "flash", name: "Flash" };
 const models = { default_model: "auto/flash", models: [model] };
@@ -50,7 +50,7 @@ const summary = {
 };
 const summaryView = {
   id: "skill", workspaceId: "ws", name: "review", description: "Review", sourceKind: "github",
-  sourceUrl: summary.source_url, sourceRef: "abc", createdBy: "owner", createdAt: now, updatedAt: now,
+  sourceUrl: summary.source_url, sourceRef: "abc", autoBind: false, createdBy: "owner", createdAt: now, updatedAt: now,
 };
 const file = { id: "file", rel_path: "refs/a + #.md", content: "abc", size_bytes: 3, ...dates };
 const fileInput = { relPath: file.rel_path, content: file.content };
@@ -60,7 +60,7 @@ const skillView = { ...summaryView, content: "# Skill", files: [fileView] };
 const skillBinding = { workspace_id: "ws", agent_id: "agent", skill_id: "skill", enabled: false, ...dates };
 const skillBindingView = { workspaceId: "ws", agentId: "agent", skillId: "skill", enabled: false, createdAt: now, updatedAt: now };
 const agentSkill = { ...skillBinding, name: "review", description: "Review", source_kind: "github" };
-const agentSkillView = { ...skillBindingView, name: "review", description: "Review", sourceKind: "github" };
+const agentSkillView = { ...skillBindingView, name: "review", description: "Review", sourceKind: "github", autoBind: false };
 const importResult = { action: "overwritten", skill };
 const importView = { action: "overwritten", skill: skillView };
 
@@ -87,7 +87,8 @@ test.each<Endpoint>([
   [api => api.browseRuntimeDirs("a/b"), "POST", "/runtimes/a%2Fb/browse-dirs", {}, directory, directoryView],
   [api => api.browseRuntimeDirs("r", "/dir"), "POST", "/runtimes/r/browse-dirs", { path: "/dir" }, directory, directoryView],
   [api => api.listRuntimeLocalSkills("r"), "GET", "/runtimes/r/local-skills", undefined,
-    { skills: [candidate] }, { skills: [candidateView] }],
+    { skills: [candidate, { ...candidate, candidate_id: "c2", source: "claude" }] },
+    { skills: [candidateView, { ...candidateView, candidateId: "c2", source: "claude" }] }],
   [api => api.listRuntimeModels("a/b"), "GET", "/runtimes/a%2Fb/models", undefined, models, modelsView],
   [api => api.listRuntimeModels("r", { refresh: false }), "GET", "/runtimes/r/models", undefined, models, modelsView],
   [api => api.listRuntimeModels("r", { refresh: true }, { workspaceId: "ws" }), "GET", "/runtimes/r/models?refresh=true",
@@ -113,10 +114,11 @@ test.each<Endpoint>([
   } }, draft, draftView],
   [api => api.listSkills(), "GET", "/skills", undefined, { skills: [summary] }, { skills: [summaryView] }],
   [api => api.getSkill("s"), "GET", "/skills/s", undefined, skill, skillView],
-  [api => api.createSkill({ name: "review", description: "Review", content: "# Skill", files: [fileInput] }),
-    "POST", "/skills", { name: "review", description: "Review", content: "# Skill",
-      files: [{ rel_path: file.rel_path, content: "abc" }] }, skill, skillView],
-  [api => api.updateSkill("s", { description: "" }), "PATCH", "/skills/s", { description: "" }, skill, skillView],
+  [api => api.createSkill({ name: "review", description: "Review", content: "# Skill", autoBind: true, files: [fileInput] }),
+    "POST", "/skills", { name: "review", description: "Review", content: "# Skill", auto_bind: true,
+      files: [{ rel_path: file.rel_path, content: "abc" }] }, { ...skill, auto_bind: true }, { ...skillView, autoBind: true }],
+  [api => api.updateSkill("s", { description: "", autoBind: true }), "PATCH", "/skills/s", { description: "", auto_bind: true },
+    { ...skill, auto_bind: true }, { ...skillView, autoBind: true }],
   [api => api.deleteSkill("s"), "DELETE", "/skills/s", undefined, undefined, undefined],
   [api => api.upsertSkillFile("s", { ...fileInput, content: "" }), "PUT", "/skills/s/files",
     { rel_path: file.rel_path, content: "" }, file, fileView],
@@ -130,7 +132,9 @@ test.each<Endpoint>([
   [api => api.importSkillRuntime({ runtimeId: "r", candidateId: "opaque", onConflict: "overwrite" }), "POST", "/skills/import/runtime",
     { runtime_id: "r", candidate_id: "opaque", on_conflict: "overwrite" }, importResult, importView],
   [api => api.refreshSkill("s"), "POST", "/skills/s/refresh", undefined, skill, skillView],
-  [api => api.listAgentSkills("a"), "GET", "/agents/a/skills", undefined, { skills: [agentSkill] }, { skills: [agentSkillView] }],
+  [api => api.listAgentSkills("a"), "GET", "/agents/a/skills", undefined,
+    { skills: [agentSkill, { ...agentSkill, skill_id: "skill-2", auto_bind: true }] },
+    { skills: [agentSkillView, { ...agentSkillView, skillId: "skill-2", autoBind: true }] }],
   [api => api.bindAgentSkill("a", "s", false), "PUT", "/agents/a/skills/s", { enabled: false }, skillBinding, skillBindingView],
   [api => api.unbindAgentSkill("a", "s"), "DELETE", "/agents/a/skills/s", undefined, undefined, undefined],
   [api => api.listMCPServers(), "GET", "/mcp-servers", undefined, { mcp_servers: [mcp] }, { mcpServers: [mcpView] }],

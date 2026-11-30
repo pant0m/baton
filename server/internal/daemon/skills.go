@@ -19,6 +19,8 @@ import (
 
 const skillBase = ".pi/skills"
 
+var repoSkillRoots = []string{skillBase, ".agents/skills", ".claude/skills"}
+
 type SkillManager struct{ DataDir string }
 
 type skillManifest struct {
@@ -173,18 +175,32 @@ func openDirectoryTree(parent *os.Root, rel string) (*os.Root, error) {
 
 func repoSkills(ctx context.Context, root *os.Root, excluded map[string]bool) ([]string, map[string]bool, error) {
 	names := make(map[string]bool)
+	seen := make(map[string]bool)
 	var paths []string
-	if err := ctx.Err(); err != nil {
-		return nil, nil, err
+	for _, base := range repoSkillRoots {
+		if err := ctx.Err(); err != nil {
+			return nil, nil, err
+		}
+		var rootExcluded map[string]bool
+		if base == skillBase {
+			rootExcluded = excluded
+		}
+		if err := scanRepoSkillRoot(ctx, root, base, rootExcluded, names, seen, &paths); err != nil {
+			return nil, nil, err
+		}
 	}
-	if err := checkDirs(root, skillBase); errors.Is(err, fs.ErrNotExist) {
-		return paths, names, nil
+	return paths, names, nil
+}
+
+func scanRepoSkillRoot(ctx context.Context, root *os.Root, base string, excluded, names, seen map[string]bool, paths *[]string) error {
+	if err := checkDirs(root, base); errors.Is(err, fs.ErrNotExist) {
+		return nil
 	} else if err != nil {
-		return nil, nil, err
+		return err
 	}
-	skills, err := openDirectoryTree(root, skillBase)
+	skills, err := openDirectoryTree(root, base)
 	if err != nil {
-		return nil, nil, err
+		return err
 	}
 	defer skills.Close()
 	add := func(rel, skillPath string) {
@@ -201,8 +217,13 @@ func repoSkills(ctx context.Context, root *os.Root, excluded map[string]bool) ([
 		if name == "" {
 			name = filepath.Base(filepath.Join(skills.Name(), filepath.FromSlash(path.Dir(rel))))
 		}
+		key := strings.ToLower(strings.TrimSpace(name))
+		if seen[key] {
+			return
+		}
+		seen[key] = true
 		names[name] = true
-		paths = append(paths, filepath.Join(skills.Name(), filepath.FromSlash(skillPath)))
+		*paths = append(*paths, filepath.Join(skills.Name(), filepath.FromSlash(skillPath)))
 	}
 	var scan func(string, []skillIgnoreRule) error
 	scan = func(dir string, inherited []skillIgnoreRule) error {
@@ -247,8 +268,7 @@ func repoSkills(ctx context.Context, root *os.Root, excluded map[string]bool) ([
 		}
 		return ctx.Err()
 	}
-	err = scan(".", nil)
-	return paths, names, err
+	return scan(".", nil)
 }
 
 func readSkillFile(root *os.Root, rel string, limit int64) (string, error) {

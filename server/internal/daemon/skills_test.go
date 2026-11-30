@@ -270,3 +270,68 @@ func TestRepoSkillDiscoveryHonorsScopedIgnores(t *testing.T) {
 		t.Fatalf("discovered %v, want %v: %v", paths, want, err)
 	}
 }
+
+func TestRepoSkillDiscoveryMultiCLIAndDedup(t *testing.T) {
+	work := t.TempDir()
+	// Distinct skills across .pi/skills, .agents/skills, and .claude/skills.
+	writeTestFile(t, filepath.Join(work, ".pi/skills/pi-only/SKILL.md"), "---\nname: pi-only\ndescription: Pi skill\n---\nbody")
+	writeTestFile(t, filepath.Join(work, ".agents/skills/agents-only/SKILL.md"), "---\nname: agents-only\ndescription: Agents skill\n---\nbody")
+	writeTestFile(t, filepath.Join(work, ".claude/skills/claude-only/SKILL.md"), "---\nname: claude-only\ndescription: Claude skill\n---\nbody")
+
+	// Duplicate names across roots: .pi/skills wins over .agents/skills and .claude/skills,
+	// and .agents/skills wins over .claude/skills (case-insensitive).
+	writeTestFile(t, filepath.Join(work, ".pi/skills/shared/SKILL.md"), "---\nname: shared-skill\ndescription: From pi\n---\nbody")
+	writeTestFile(t, filepath.Join(work, ".agents/skills/shared-copy/SKILL.md"), "---\nname: shared-skill\ndescription: From agents\n---\nbody")
+	writeTestFile(t, filepath.Join(work, ".claude/skills/shared-upper/SKILL.md"), "---\nname: Shared-Skill\ndescription: From claude\n---\nbody")
+	writeTestFile(t, filepath.Join(work, ".agents/skills/agents-pref/SKILL.md"), "---\nname: agents-pref\ndescription: Preferred agents\n---\nbody")
+	writeTestFile(t, filepath.Join(work, ".claude/skills/agents-pref-dup/SKILL.md"), "---\nname: agents-pref\ndescription: Duplicate claude\n---\nbody")
+
+	// Legacy exclusion applies only to .pi/skills, not .agents/skills or .claude/skills.
+	writeTestFile(t, filepath.Join(work, ".pi/skills/baton-legacy/SKILL.md"), "---\nname: baton-legacy\ndescription: Legacy pi\n---\nbody")
+	writeTestFile(t, filepath.Join(work, ".agents/skills/baton-legacy/SKILL.md"), "---\nname: agents-not-excluded\ndescription: Agents dir\n---\nbody")
+
+	root, err := os.OpenRoot(work)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	paths, names, err := repoSkills(t.Context(), root, map[string]bool{"baton-legacy": true})
+	if err != nil {
+		t.Fatalf("repoSkills failed: %v", err)
+	}
+	want := []string{
+		filepath.Join(work, ".pi/skills/pi-only"),
+		filepath.Join(work, ".pi/skills/shared"),
+		filepath.Join(work, ".agents/skills/agents-only"),
+		filepath.Join(work, ".agents/skills/agents-pref"),
+		filepath.Join(work, ".agents/skills/baton-legacy"),
+		filepath.Join(work, ".claude/skills/claude-only"),
+	}
+	if !slices.Equal(paths, want) {
+		t.Fatalf("repoSkills paths = %v, want %v", paths, want)
+	}
+	for _, wantName := range []string{"pi-only", "shared-skill", "agents-only", "agents-pref", "agents-not-excluded", "claude-only"} {
+		if !names[wantName] {
+			t.Errorf("missing expected skill name %q in %v", wantName, names)
+		}
+	}
+	if names["baton-legacy"] {
+		t.Errorf("excluded legacy .pi/skills root appeared in names: %v", names)
+	}
+}
+
+func TestRepoSkillDiscoveryRejectsAgentsAndClaudeSymlinks(t *testing.T) {
+	for _, dir := range []string{".agents", ".claude"} {
+		t.Run(dir, func(t *testing.T) {
+			manager := SkillManager{DataDir: t.TempDir()}
+			work := t.TempDir()
+			outside := t.TempDir()
+			if err := os.Symlink(outside, filepath.Join(work, dir)); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := injectSkills(t, t.Context(), manager, uuid.New(), work, nil); err == nil {
+				t.Fatalf("accepted symlink at %s", dir)
+			}
+		})
+	}
+}

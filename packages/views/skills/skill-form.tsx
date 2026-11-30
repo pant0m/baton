@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useCreateSkillMutation, useUpdateSkillMutation, type SkillDetail } from "@baton/core";
-import { Button, Callout, Dialog, Field, Input, Textarea } from "@baton/ui";
+import { Button, Callout, Checkbox, Dialog, Field, Input, Textarea } from "@baton/ui";
 import { errorMessage } from "../shared/error-message";
 import { t } from "../i18n";
 import { useWorkspace } from "../platform/workspace-guard";
@@ -19,6 +19,7 @@ export function SkillForm({ skill: initialSkill, onClose }: { skill?: SkillDetai
       <form onSubmit={event => {
         event.preventDefault();
         const form = new FormData(event.currentTarget);
+        const autoBind = form.get("autoBind") === "on";
         const input = {
           name: String(form.get("name")).trim(),
           description: String(form.get("description")),
@@ -27,6 +28,7 @@ export function SkillForm({ skill: initialSkill, onClose }: { skill?: SkillDetai
         const nameChanged = input.name !== skill?.name;
         const descriptionChanged = input.description !== skill?.description.replace(/\r\n?/g, "\n");
         const contentChanged = input.content !== skill?.content.replace(/\r\n?/g, "\n");
+        const autoBindChanged = autoBind !== (skill?.autoBind ?? false);
         const name = nameChanged && (input.name.length > 64 || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/u.test(input.name))
           ? t("skillNameInvalid") : undefined;
         const description = descriptionChanged && (!input.description.trim() || [...input.description].length > 1024 ||
@@ -34,12 +36,13 @@ export function SkillForm({ skill: initialSkill, onClose }: { skill?: SkillDetai
         setErrors({ name, description });
         if (name || description) return;
         if (!skill) {
-          create.mutate(input, { onSuccess: onClose });
-        } else if (nameChanged || descriptionChanged || contentChanged) {
+          create.mutate(autoBind ? { ...input, autoBind: true } : input, { onSuccess: onClose });
+        } else if (nameChanged || descriptionChanged || contentChanged || autoBindChanged) {
           update.mutate({ id: skill.id, input: {
             name: nameChanged ? input.name : undefined,
             description: descriptionChanged ? input.description : undefined,
             content: contentChanged ? input.content : undefined,
+            autoBind: autoBindChanged ? autoBind : undefined,
           } }, { onSuccess: onClose });
         } else onClose();
       }}>
@@ -54,6 +57,15 @@ export function SkillForm({ skill: initialSkill, onClose }: { skill?: SkillDetai
             {control => <Textarea {...control} name="content" rows={8} required defaultValue={skill?.content}
               className="font-mono" />}
           </Field>
+          <label className="flex cursor-pointer items-start gap-2.5 rounded-control border border-divider bg-canvas p-3">
+            <span className="mt-0.5 flex">
+              <Checkbox name="autoBind" defaultChecked={skill?.autoBind ?? false} />
+            </span>
+            <span className="grid gap-0.5">
+              <span className="font-medium text-ink">{t("skillAutoBindLabel")}</span>
+              <span className="text-caption text-muted">{t("skillAutoBindHint")}</span>
+            </span>
+          </label>
           {mutation.isError && <Callout tone="warning" role="alert">{errorMessage(mutation.error)}</Callout>}
           <div className="flex flex-wrap gap-2">
             <Button type="submit" loading={mutation.isPending}>{t("save")}</Button>

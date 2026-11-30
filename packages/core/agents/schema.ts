@@ -84,6 +84,7 @@ export interface UpdateAgentInput {
 
 export interface CreateAgentInput extends UpdateAgentInput {
   name: string;
+  autoBindDefaults?: boolean;
 }
 
 export interface GenerateAgentDraftInput {
@@ -93,7 +94,7 @@ export interface GenerateAgentDraftInput {
   currentDraft?: GenerateAgentDraft;
 }
 
-export function agentBody(input: UpdateAgentInput) {
+export function agentBody(input: UpdateAgentInput & { autoBindDefaults?: boolean }) {
   return {
     name: input.name,
     avatar: input.avatar,
@@ -108,6 +109,7 @@ export function agentBody(input: UpdateAgentInput) {
     max_run_tokens: input.maxRunTokens,
     max_run_cost_usd: input.maxRunCostUsd,
     doom_loop_protection: input.doomLoopProtection,
+    auto_bind_defaults: input.autoBindDefaults,
   };
 }
 

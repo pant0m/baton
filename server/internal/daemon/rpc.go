@@ -187,6 +187,30 @@ func browseDirs(ctx context.Context, base, requested string) protocol.RPCRespons
 	return rpcResult(out)
 }
 
+func skillDirSource(dir string) string {
+	normalized := strings.ReplaceAll(filepath.ToSlash(filepath.Clean(dir)), "\\", "/")
+	parts := strings.Split(normalized, "/")
+	for i := len(parts) - 1; i >= 0; i-- {
+		switch strings.ToLower(parts[i]) {
+		case ".claude":
+			return "claude"
+		case ".codex":
+			return "codex"
+		case "antigravity":
+			return "antigravity"
+		case ".pi":
+			return "pi"
+		case ".cursor":
+			return "cursor"
+		case "opencode":
+			return "opencode"
+		case ".agents":
+			return "agents"
+		}
+	}
+	return "local"
+}
+
 func (h *rpcHandler) scanSkills(ctx context.Context) protocol.RPCResponsePayload {
 	out := protocol.ScanSkillsResponse{Skills: []protocol.LocalSkillCandidate{}}
 	var locations []skillLocation
@@ -208,6 +232,7 @@ func (h *rpcHandler) scanSkills(ctx context.Context) protocol.RPCResponsePayload
 		if err != nil {
 			continue
 		}
+		source := skillDirSource(abs)
 		for _, entry := range entries {
 			if ctx.Err() != nil {
 				return rpcFailure("cancelled", "skill scan was cancelled")
@@ -231,6 +256,7 @@ func (h *rpcHandler) scanSkills(ctx context.Context) protocol.RPCResponsePayload
 			out.Skills = append(out.Skills, protocol.LocalSkillCandidate{
 				Name: skill.Name, Description: skill.Description,
 				FileCount: 1 + len(skill.Files), TotalBytes: total,
+				Source: source,
 			})
 		}
 	}

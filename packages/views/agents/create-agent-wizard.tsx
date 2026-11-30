@@ -1,9 +1,9 @@
 import {
   cacheSavedAgent, refreshAgentSkills, skillsQueryOptions, type Agent, type GenerateAgentDraft, type Runtime,
 } from "@baton/core";
-import { Button, Callout, Checkbox, Dialog, DialogBody, DialogFooter, DialogForm } from "@baton/ui";
+import { Badge, Button, Callout, Checkbox, Dialog, DialogBody, DialogFooter, DialogForm } from "@baton/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useId, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { NewChatDialog } from "../chats/new-chat-dialog";
 import { errorMessage } from "../shared/error-message";
 import { t } from "../i18n";
@@ -41,9 +41,25 @@ export function CreateAgentWizard({ runtimes, draft, draftRuntimeId, onOpen, onC
   const { values, change, nextId } = useAgentFields({ draft, draftRuntimeId, runtimes });
   const [step, setStep] = useState<Step>(draft ? "details" : "runtime");
   const [suggestions] = useState(() => [...new Set(draft?.suggestedSkillIds)]);
-  const [selected, setSelected] = useState<string[]>([]);
-  const skills = useQuery({ ...skillsQueryOptions(api, workspaceId), enabled: suggestions.length > 0 });
-  const skillName = (id: string) => skills.data?.skills.find(skill => skill.id === id)?.name ?? id;
+  const suggestionSet = new Set(suggestions);
+  const skills = useQuery(skillsQueryOptions(api, workspaceId));
+  const workspaceSkills = skills.data?.skills;
+  const [selected, setSelected] = useState<string[]>(() => {
+    const defaults = skills.data?.skills.filter(skill => skill.autoBind).map(skill => skill.id) ?? [];
+    return [...new Set([...suggestions, ...defaults])];
+  });
+  const initializedDefaults = useRef(Boolean(skills.data));
+  useEffect(() => {
+    if (!skills.data || initializedDefaults.current) return;
+    initializedDefaults.current = true;
+    const defaultIds = skills.data.skills.filter(skill => skill.autoBind).map(skill => skill.id);
+    if (defaultIds.length === 0) return;
+    setSelected(current => [...new Set([...current, ...defaultIds])]);
+  }, [skills.data]);
+  const skillName = (id: string) => workspaceSkills?.find(skill => skill.id === id)?.name ?? id;
+  const extraSuggestedIds = suggestions.filter(id => !workspaceSkills?.some(skill => skill.id === id));
+  const hasWorkspaceSkills = Boolean(workspaceSkills && workspaceSkills.length > 0);
+  const showSkillChecklist = hasWorkspaceSkills || suggestions.length > 0;
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string>();
   const [created, setCreated] = useState<Agent>();
@@ -113,7 +129,8 @@ export function CreateAgentWizard({ runtimes, draft, draftRuntimeId, onOpen, onC
     setPending(true);
     try {
       // Send secret values directly so they never enter TanStack's mutation cache.
-      const saved = await api.createAgent(result.input);
+      const createInput = hasWorkspaceSkills ? { ...result.input, autoBindDefaults: false } : result.input;
+      const saved = await api.createAgent(createInput);
       await cacheSavedAgent(client, workspaceId, saved, () => isCurrent(scope));
       if (!isCurrent(scope)) return;
       change({ envRows: [] });
@@ -182,15 +199,36 @@ export function CreateAgentWizard({ runtimes, draft, draftRuntimeId, onOpen, onC
             : <fieldset disabled={pending} className="grid min-w-0 gap-4">
               <AgentIdentityFields values={values} change={change} />
               <AgentExecutionFields values={values} change={change} nextId={nextId} workspaceId={workspaceId} runtimes={runtimes} />
-              {suggestions.length > 0 && (
+              {showSkillChecklist && (
                 <fieldset className="grid gap-2 border-t border-divider pt-3">
-                  <legend className="pr-2 font-medium">{t("agentSuggestedSkills")}</legend>
+                  <legend className="pr-2 font-medium">{t(suggestions.length > 0 ? "agentSuggestedSkills" : "agentWizardSkills")}</legend>
                   <LoadFeedback queries={[skills]} />
-                  {suggestions.map(id => (
-                    <label key={id} className="flex items-center gap-2 wrap-anywhere">
-                      <Checkbox checked={selected.includes(id)} onChange={event => setSelected(
-                        event.target.checked ? [...selected, id] : selected.filter(item => item !== id))} />
-                      {skillName(id)}
+                  {workspaceSkills?.map(skill => (
+                    <label key={skill.id} className="flex cursor-pointer items-start gap-2.5 rounded-control border border-divider bg-canvas p-2.5">
+                      <span className="mt-0.5 flex">
+                        <Checkbox checked={selected.includes(skill.id)} onChange={event => setSelected(current =>
+                          event.target.checked ? [...new Set([...current, skill.id])] : current.filter(item => item !== skill.id))} />
+                      </span>
+                      <span className="grid min-w-0 gap-0.5 wrap-anywhere">
+                        <span className="flex flex-wrap items-center gap-1.5">
+                          <span className="font-medium text-ink">{skill.name}</span>
+                          {skill.autoBind && <Badge tone="info">{t("skillAutoBindBadge")}</Badge>}
+                          {suggestionSet.has(skill.id) && <Badge tone="accent">{t("agentSkillSuggestedBadge")}</Badge>}
+                        </span>
+                        {skill.description && <span className="text-caption text-muted">{skill.description}</span>}
+                      </span>
+                    </label>
+                  ))}
+                  {extraSuggestedIds.map(id => (
+                    <label key={id} className="flex cursor-pointer items-start gap-2.5 rounded-control border border-divider bg-canvas p-2.5">
+                      <span className="mt-0.5 flex">
+                        <Checkbox checked={selected.includes(id)} onChange={event => setSelected(current =>
+                          event.target.checked ? [...new Set([...current, id])] : current.filter(item => item !== id))} />
+                      </span>
+                      <span className="flex flex-wrap items-center gap-1.5 wrap-anywhere">
+                        <span className="font-medium text-ink">{skillName(id)}</span>
+                        <Badge tone="accent">{t("agentSkillSuggestedBadge")}</Badge>
+                      </span>
                     </label>
                   ))}
                 </fieldset>

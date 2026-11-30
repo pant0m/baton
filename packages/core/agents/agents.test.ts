@@ -80,6 +80,7 @@ test("agentBody and create/update endpoints serialize snake_case guardrail field
     maxRunTokens: 50_000,
     maxRunCostUsd: 1.5,
     doomLoopProtection: false,
+    autoBindDefaults: false,
   });
   expect(created).toMatchObject({
     maxRunTokens: 50_000,
@@ -91,6 +92,7 @@ test("agentBody and create/update endpoints serialize snake_case guardrail field
     max_run_tokens: 50_000,
     max_run_cost_usd: 1.5,
     doom_loop_protection: false,
+    auto_bind_defaults: false,
   });
 
   const updated = await api.updateAgent("agent-1", {

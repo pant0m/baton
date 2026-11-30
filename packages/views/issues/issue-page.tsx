@@ -113,7 +113,7 @@ function IssueDetailView({ issue, routeRef, apiBase, onDeleting, onDeleted }: {
     adoptIssueText(cache, id, [routeRef, issue.id, issue.identifier], current);
   }
 
-  return <div className="@container mx-auto grid max-w-6xl gap-6">
+  return <div className="@container mx-auto grid max-w-7xl gap-6">
     <header className="flex flex-wrap items-center justify-between gap-x-5 gap-y-2">
       <div className="flex min-w-0 flex-wrap items-center gap-2 text-control">
         <NavigationLink variant="title" href={paths.issues(slug)} className="text-muted! hover:text-ink!">{t("issues")}</NavigationLink>
@@ -122,7 +122,7 @@ function IssueDetailView({ issue, routeRef, apiBase, onDeleting, onDeleted }: {
       </div>
       <IssueActions issue={issue} onDeleting={onDeleting} onDeleted={onDeleted} />
     </header>
-    <div className="grid gap-7 @4xl:grid-cols-[minmax(0,1fr)_17rem] @4xl:grid-rows-[auto_1fr]">
+    <div className="grid gap-7 @4xl:grid-cols-[minmax(0,1fr)_18.5rem] @4xl:grid-rows-[auto_1fr]">
       <div className="grid min-w-0 content-start gap-6 rounded-panel border border-divider/80 bg-surface p-5 shadow-(--shadow-card) sm:p-6">
         <div className="grid gap-1">
           <IssueTitle issue={issue} save={save} discard={discard} />

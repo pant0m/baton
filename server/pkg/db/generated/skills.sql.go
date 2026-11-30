@@ -91,7 +91,7 @@ func (q *Queries) DeleteSkillFiles(ctx context.Context, arg DeleteSkillFilesPara
 }
 
 const getSkill = `-- name: GetSkill :one
-SELECT id, workspace_id, name, description, content, source_kind, source_url, source_ref, created_by, created_at, updated_at FROM skills WHERE workspace_id = $1 AND id = $2
+SELECT id, workspace_id, name, description, content, source_kind, source_url, source_ref, created_by, created_at, updated_at, auto_bind FROM skills WHERE workspace_id = $1 AND id = $2
 `
 
 type GetSkillParams struct {
@@ -114,6 +114,7 @@ func (q *Queries) GetSkill(ctx context.Context, arg GetSkillParams) (Skill, erro
 		&i.CreatedBy,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.AutoBind,
 	)
 	return i, err
 }
@@ -136,10 +137,10 @@ func (q *Queries) GetSkillIDByName(ctx context.Context, arg GetSkillIDByNamePara
 
 const insertSkill = `-- name: InsertSkill :one
 INSERT INTO skills (workspace_id, name, description, content, source_kind, source_url, source_ref,
-                    created_by, created_at, updated_at)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $9)
+                    auto_bind, created_by, created_at, updated_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10)
 ON CONFLICT (workspace_id, lower(name)) DO NOTHING
-RETURNING id, workspace_id, name, description, content, source_kind, source_url, source_ref, created_by, created_at, updated_at
+RETURNING id, workspace_id, name, description, content, source_kind, source_url, source_ref, created_by, created_at, updated_at, auto_bind
 `
 
 type InsertSkillParams struct {
@@ -150,6 +151,7 @@ type InsertSkillParams struct {
 	SourceKind  string    `json:"source_kind"`
 	SourceUrl   string    `json:"source_url"`
 	SourceRef   string    `json:"source_ref"`
+	AutoBind    bool      `json:"auto_bind"`
 	CreatedBy   uuid.UUID `json:"created_by"`
 	CreatedAt   time.Time `json:"created_at"`
 }
@@ -163,6 +165,7 @@ func (q *Queries) InsertSkill(ctx context.Context, arg InsertSkillParams) (Skill
 		arg.SourceKind,
 		arg.SourceUrl,
 		arg.SourceRef,
+		arg.AutoBind,
 		arg.CreatedBy,
 		arg.CreatedAt,
 	)
@@ -179,12 +182,13 @@ func (q *Queries) InsertSkill(ctx context.Context, arg InsertSkillParams) (Skill
 		&i.CreatedBy,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.AutoBind,
 	)
 	return i, err
 }
 
 const listAgentSkillBindings = `-- name: ListAgentSkillBindings :many
-SELECT b.workspace_id, b.agent_id, b.skill_id, b.enabled, b.created_at, b.updated_at, s.name, s.description, s.source_kind
+SELECT b.workspace_id, b.agent_id, b.skill_id, b.enabled, b.created_at, b.updated_at, s.name, s.description, s.source_kind, s.auto_bind
 FROM agent_skills b
 JOIN skills s ON s.workspace_id = b.workspace_id AND s.id = b.skill_id
 WHERE b.workspace_id = $1 AND b.agent_id = $2 ORDER BY s.name, s.id
@@ -200,6 +204,7 @@ type ListAgentSkillBindingsRow struct {
 	Name        string     `json:"name"`
 	Description string     `json:"description"`
 	SourceKind  string     `json:"source_kind"`
+	AutoBind    bool       `json:"auto_bind"`
 }
 
 func (q *Queries) ListAgentSkillBindings(ctx context.Context, arg ListAgentSkillBindingsParams) ([]ListAgentSkillBindingsRow, error) {
@@ -221,6 +226,7 @@ func (q *Queries) ListAgentSkillBindings(ctx context.Context, arg ListAgentSkill
 			&i.Name,
 			&i.Description,
 			&i.SourceKind,
+			&i.AutoBind,
 		); err != nil {
 			return nil, err
 		}
@@ -232,8 +238,34 @@ func (q *Queries) ListAgentSkillBindings(ctx context.Context, arg ListAgentSkill
 	return items, nil
 }
 
+const listAutoBindSkillIDs = `-- name: ListAutoBindSkillIDs :many
+SELECT id FROM skills
+WHERE workspace_id = $1 AND auto_bind = true
+ORDER BY lower(name), id
+`
+
+func (q *Queries) ListAutoBindSkillIDs(ctx context.Context, workspaceID uuid.UUID) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, listAutoBindSkillIDs, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []uuid.UUID{}
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listEnabledAgentSkills = `-- name: ListEnabledAgentSkills :many
-SELECT s.id, s.workspace_id, s.name, s.description, s.content, s.source_kind, s.source_url, s.source_ref, s.created_by, s.created_at, s.updated_at FROM agent_skills b
+SELECT s.id, s.workspace_id, s.name, s.description, s.content, s.source_kind, s.source_url, s.source_ref, s.created_by, s.created_at, s.updated_at, s.auto_bind FROM agent_skills b
 JOIN skills s ON s.workspace_id = b.workspace_id AND s.id = b.skill_id
 WHERE b.workspace_id = $1 AND b.agent_id = $2 AND b.enabled ORDER BY s.name, s.id
 `
@@ -264,6 +296,7 @@ func (q *Queries) ListEnabledAgentSkills(ctx context.Context, arg ListEnabledAge
 			&i.CreatedBy,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.AutoBind,
 		); err != nil {
 			return nil, err
 		}
@@ -346,7 +379,7 @@ func (q *Queries) ListSkillFiles(ctx context.Context, arg ListSkillFilesParams) 
 
 const listSkills = `-- name: ListSkills :many
 SELECT id, workspace_id, name, description, source_kind, source_url, source_ref,
-       created_by, created_at, updated_at
+       created_by, created_at, updated_at, auto_bind
 FROM skills WHERE workspace_id = $1 ORDER BY name, id
 `
 
@@ -361,6 +394,7 @@ type ListSkillsRow struct {
 	CreatedBy   uuid.UUID `json:"created_by"`
 	CreatedAt   time.Time `json:"created_at"`
 	UpdatedAt   time.Time `json:"updated_at"`
+	AutoBind    bool      `json:"auto_bind"`
 }
 
 func (q *Queries) ListSkills(ctx context.Context, workspaceID uuid.UUID) ([]ListSkillsRow, error) {
@@ -383,6 +417,7 @@ func (q *Queries) ListSkills(ctx context.Context, workspaceID uuid.UUID) ([]List
 			&i.CreatedBy,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.AutoBind,
 		); err != nil {
 			return nil, err
 		}
@@ -411,7 +446,7 @@ func (q *Queries) LockAgentForSkillBinding(ctx context.Context, arg LockAgentFor
 }
 
 const lockSkillByNameForWrite = `-- name: LockSkillByNameForWrite :one
-SELECT id, workspace_id, name, description, content, source_kind, source_url, source_ref, created_by, created_at, updated_at FROM skills WHERE workspace_id = $1 AND lower(name) = lower($2::text)
+SELECT id, workspace_id, name, description, content, source_kind, source_url, source_ref, created_by, created_at, updated_at, auto_bind FROM skills WHERE workspace_id = $1 AND lower(name) = lower($2::text)
 FOR UPDATE
 `
 
@@ -435,6 +470,7 @@ func (q *Queries) LockSkillByNameForWrite(ctx context.Context, arg LockSkillByNa
 		&i.CreatedBy,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.AutoBind,
 	)
 	return i, err
 }
@@ -456,7 +492,7 @@ func (q *Queries) LockSkillForBinding(ctx context.Context, arg LockSkillForBindi
 }
 
 const lockSkillForWrite = `-- name: LockSkillForWrite :one
-SELECT id, workspace_id, name, description, content, source_kind, source_url, source_ref, created_by, created_at, updated_at FROM skills WHERE workspace_id = $1 AND id = $2 FOR UPDATE
+SELECT id, workspace_id, name, description, content, source_kind, source_url, source_ref, created_by, created_at, updated_at, auto_bind FROM skills WHERE workspace_id = $1 AND id = $2 FOR UPDATE
 `
 
 type LockSkillForWriteParams struct {
@@ -479,6 +515,7 @@ func (q *Queries) LockSkillForWrite(ctx context.Context, arg LockSkillForWritePa
 		&i.CreatedBy,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.AutoBind,
 	)
 	return i, err
 }
@@ -501,10 +538,10 @@ func (q *Queries) TouchSkill(ctx context.Context, arg TouchSkillParams) error {
 
 const updateSkill = `-- name: UpdateSkill :one
 UPDATE skills SET name = $3, description = $4, content = $5, source_kind = $6,
-                  source_url = $7, source_ref = $8,
-                  updated_at = GREATEST($9::timestamptz, updated_at + interval '1 microsecond')
+                  source_url = $7, source_ref = $8, auto_bind = $9,
+                  updated_at = GREATEST($10::timestamptz, updated_at + interval '1 microsecond')
 WHERE workspace_id = $1 AND id = $2
-RETURNING id, workspace_id, name, description, content, source_kind, source_url, source_ref, created_by, created_at, updated_at
+RETURNING id, workspace_id, name, description, content, source_kind, source_url, source_ref, created_by, created_at, updated_at, auto_bind
 `
 
 type UpdateSkillParams struct {
@@ -516,6 +553,7 @@ type UpdateSkillParams struct {
 	SourceKind  string    `json:"source_kind"`
 	SourceUrl   string    `json:"source_url"`
 	SourceRef   string    `json:"source_ref"`
+	AutoBind    bool      `json:"auto_bind"`
 	UpdatedAt   time.Time `json:"updated_at"`
 }
 
@@ -529,6 +567,7 @@ func (q *Queries) UpdateSkill(ctx context.Context, arg UpdateSkillParams) (Skill
 		arg.SourceKind,
 		arg.SourceUrl,
 		arg.SourceRef,
+		arg.AutoBind,
 		arg.UpdatedAt,
 	)
 	var i Skill
@@ -544,6 +583,7 @@ func (q *Queries) UpdateSkill(ctx context.Context, arg UpdateSkillParams) (Skill
 		&i.CreatedBy,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.AutoBind,
 	)
 	return i, err
 }

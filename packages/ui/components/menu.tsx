@@ -4,6 +4,7 @@ import { Button } from "./button";
 type MenuItem = {
   id: string;
   label: string;
+  description?: string;
   disabled?: boolean;
   checked?: boolean;
   /** Marks one choice among several. Unlike `checked`, choosing it closes the menu. */
@@ -150,7 +151,7 @@ export function Menu({ label, icon, items, align, triggerClassName, panelClassNa
           <button type="button" tabIndex={-1}
           role={item.checked !== undefined ? "menuitemcheckbox" : item.selected !== undefined ? "menuitemradio" : "menuitem"}
           aria-checked={item.checked ?? item.selected}
-          disabled={item.disabled} className="flex w-full cursor-pointer items-center gap-1.5 rounded-control px-2.5 py-1.5 text-left text-control leading-5 whitespace-normal text-ink transition-colors hover:bg-surface-subtle focus-visible:bg-surface-subtle focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-action disabled:cursor-not-allowed disabled:opacity-50" onClick={() => {
+          disabled={item.disabled} className={`flex w-full cursor-pointer gap-1.5 rounded-control px-2.5 py-1.5 text-left text-control leading-5 text-ink transition-colors hover:bg-surface-subtle focus-visible:bg-surface-subtle focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-action disabled:cursor-not-allowed disabled:opacity-50 ${item.description ? "items-start" : "items-center whitespace-normal"}`} onClick={() => {
             const button = trigger.current;
             if (item.checked === undefined) {
               setOpen(null);
@@ -160,7 +161,12 @@ export function Menu({ label, icon, items, align, triggerClassName, panelClassNa
           }}>
           {(item.checked ?? item.selected) !== undefined &&
             <span aria-hidden="true" className="inline-block w-4 shrink-0">{(item.checked ?? item.selected) ? "✓" : ""}</span>}
-          {item.label}
+          {item.description ? (
+            <span className="grid min-w-0 flex-1">
+              <span className="truncate">{item.label}</span>{" "}
+              <span className="truncate text-caption text-muted">{item.description}</span>
+            </span>
+          ) : item.label}
         </button></Fragment>)}
       </div>
     )}

@@ -2,9 +2,10 @@ import {
   issueChildrenQueryOptions, paths, useCreateIssueMutation,
   type Agent, type IssueDetail, type Member, type Status, type StatusCategory,
 } from "@baton/core";
-import { Badge, Button, Field, Input, type BadgeTone } from "@baton/ui";
+import { Avatar, Badge, Button, Field, Input, type BadgeTone } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useId, useState } from "react";
+import { findById, findMember } from "../shared/actor-directory";
 import { errorMessage } from "../shared/error-message";
 import { t } from "../i18n";
 import { useWorkspace } from "../platform/workspace-guard";
@@ -52,6 +53,10 @@ export function SubIssues({ issue, statuses, members, membersTruncated, agents }
     {query.data && (query.data.issues.length ? <ul className="divide-y divide-divider/80 overflow-hidden rounded-control border border-divider/80">
       {query.data.issues.map(child => {
         const status = statuses.find(item => item.key === child.statusKey);
+        const assignee = child.assignee;
+        const assigneeLabel = actorLabel(assignee, members, membersTruncated, agents);
+        const assigneeAgent = assignee?.type === "agent" ? findById(agents, assignee.id) : undefined;
+        const assigneeMember = assignee?.type === "member" ? findMember(members, assignee.id) : undefined;
         return <li key={child.id} className="flex min-w-0 flex-wrap items-center justify-between gap-x-4 gap-y-1 px-3 py-2 transition-colors hover:bg-surface-subtle/50">
           <NavigationLink variant="title" href={paths.issue(slug, child.identifier)} className="min-w-0 text-[13.5px]">
             <span className="me-2.5 font-mono text-caption font-normal tabular-nums text-muted">{child.identifier}</span>
@@ -59,7 +64,19 @@ export function SubIssues({ issue, statuses, members, membersTruncated, agents }
           </NavigationLink>
           <div className="flex flex-wrap items-center gap-2 text-caption text-muted">
             <Badge tone={categoryTones[status?.category ?? "unknown"]}>{statusLabel(status ?? child.statusKey)}</Badge>
-            {actorLabel(child.assignee, members, membersTruncated, agents)}
+            <div className="inline-flex min-w-0 items-center gap-1.5">
+              {assignee && assigneeLabel !== t("issueMemberUnavailable") && (
+                <Avatar
+                  name={assigneeLabel}
+                  size="xs"
+                  kind={assignee.type === "agent" ? "agent" : assignee.type === "squad" ? "squad" : "member"}
+                  avatar={assigneeAgent?.avatar ?? assigneeMember?.avatar}
+                  seed={assignee.id}
+                  isChiefOfStaff={assigneeAgent?.isChiefOfStaff}
+                />
+              )}
+              {assigneeLabel}
+            </div>
           </div>
         </li>;
       })}

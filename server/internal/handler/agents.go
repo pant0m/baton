@@ -19,6 +19,7 @@ func (h *Handler) readAgentInput(w http.ResponseWriter, r *http.Request) (servic
 		MaxRunTokens       json.RawMessage `json:"max_run_tokens"`
 		MaxRunCostUSD      json.RawMessage `json:"max_run_cost_usd"`
 		DoomLoopProtection json.RawMessage `json:"doom_loop_protection"`
+		AutoBindDefaults   json.RawMessage `json:"auto_bind_defaults"`
 	}
 	if !h.decodeJSONLimit(w, r, &in, 128<<10, func(err error) {
 		var typed *json.UnmarshalTypeError
@@ -72,6 +73,14 @@ func (h *Handler) readAgentInput(w http.ResponseWriter, r *http.Request) (servic
 			return service.AgentInput{}, false
 		}
 		in.AgentInput.DoomLoopProtection = enabled
+	}
+	if in.AutoBindDefaults != nil {
+		var enabled *bool
+		if err := json.Unmarshal(in.AutoBindDefaults, &enabled); err != nil || enabled == nil {
+			writeValidationError(w, "auto_bind_defaults", "invalid agent field")
+			return service.AgentInput{}, false
+		}
+		in.AgentInput.AutoBindDefaults = enabled
 	}
 	return in.AgentInput, true
 }

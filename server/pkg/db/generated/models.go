@@ -516,6 +516,7 @@ type Skill struct {
 	CreatedBy   uuid.UUID `json:"created_by"`
 	CreatedAt   time.Time `json:"created_at"`
 	UpdatedAt   time.Time `json:"updated_at"`
+	AutoBind    bool      `json:"auto_bind"`
 }
 
 type SkillFile struct {

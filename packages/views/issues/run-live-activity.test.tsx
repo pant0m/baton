@@ -180,6 +180,44 @@ test("shows latest completed thinking/reply step when no tool is currently runni
   expect(screen.getByText(t("runLiveCompletedSteps", { count: 2 }))).toBeTruthy();
 });
 
+test("previews Antigravity CommandLine and Path tool arguments cleanly instead of raw JSON", async () => {
+  const events = [
+    {
+      seq: 1,
+      kind: "tool_start",
+      payload: { callId: "agy-1", name: "read_file", args: { Path: "/repo/packages/views/issues/timeline.tsx", StartLine: 1 } },
+      created_at: "2026-11-30T10:00:01Z",
+    },
+    { seq: 2, kind: "tool_end", payload: { callId: "agy-1", isError: false, durationMs: 42 }, created_at: "2026-11-30T10:00:01.042Z" },
+    {
+      seq: 3,
+      kind: "tool_start",
+      payload: { callId: "agy-2", name: "run_command", args: { CommandLine: "pnpm --filter @baton/views test", WaitMsBeforeAsync: 5000 } },
+      created_at: "2026-11-30T10:00:02Z",
+    },
+  ];
+
+  mountLive(
+    <RunLiveActivity run={{ id: "run-agy", status: "running" }} onOpenFullLog={vi.fn()} />,
+    url => {
+      if (url.pathname === "/api/runs/run-agy/events") {
+        return Response.json({ events, has_more: false, next_after_seq: events.length });
+      }
+    },
+  );
+
+  // Active running CommandLine tool renders the command directly, not JSON.
+  expect(await screen.findByText("run_command pnpm --filter @baton/views test")).toBeTruthy();
+  expect(screen.queryByText(/WaitMsBeforeAsync/u)).toBeNull();
+
+  // Expand to verify completed Path tool step also displays clean path preview.
+  fireEvent.click(screen.getByRole("button", { name: t("runLiveExpand") }));
+  const list = within(screen.getByRole("list", { name: t("runLiveRecentSteps") }));
+  expect(list.getByText("/repo/packages/views/issues/timeline.tsx")).toBeTruthy();
+  expect(list.getByText("pnpm --filter @baton/views test")).toBeTruthy();
+  expect(list.queryByText(/StartLine/u)).toBeNull();
+});
+
 test("Timeline renders RunLiveActivity for active runs, opens RunLogModal from it, and displays run_started activity", async () => {
   const issueId = "issue-live-1";
   const runningRun = {

@@ -201,3 +201,113 @@ func TestSkillRPCSupportingBudget(t *testing.T) {
 		t.Fatal("scan advertised more than 8 MiB of supporting files")
 	}
 }
+
+func TestSkillDirSource(t *testing.T) {
+	cases := []struct {
+		dir  string
+		want string
+	}{
+		{"/home/alice/.agents/skills", "agents"},
+		{"/home/alice/.claude/skills", "claude"},
+		{"/home/alice/.codex/skills", "codex"},
+		{"/home/alice/.gemini/antigravity/skills", "antigravity"},
+		{"/home/alice/.pi/agent/skills", "pi"},
+		{"/home/alice/.cursor/skills", "cursor"},
+		{"/home/alice/.config/opencode/skills", "opencode"},
+		{`C:\Users\alice\.claude\skills`, "claude"},
+		{"/Users/antigravity/.claude/skills", "claude"},
+		{"/tmp/custom/skills", "local"},
+		{"", "local"},
+	}
+	for _, tc := range cases {
+		if got := skillDirSource(tc.dir); got != tc.want {
+			t.Errorf("skillDirSource(%q) = %q, want %q", tc.dir, got, tc.want)
+		}
+	}
+}
+
+func TestPrepareCommonConfigDefaultSkillScanDirs(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	cfg, err := prepareCommonConfig(Config{
+		PAT:            "bat_test_token",
+		MaxConcurrency: 1,
+		DataDir:        t.TempDir(),
+		BrowseRoot:     t.TempDir(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		filepath.Join(home, ".agents", "skills"),
+		filepath.Join(home, ".claude", "skills"),
+		filepath.Join(home, ".codex", "skills"),
+		filepath.Join(home, ".gemini", "antigravity", "skills"),
+		filepath.Join(home, ".pi", "agent", "skills"),
+		filepath.Join(home, ".cursor", "skills"),
+		filepath.Join(home, ".config", "opencode", "skills"),
+	}
+	if len(cfg.SkillScanDirs) != len(want) {
+		t.Fatalf("default SkillScanDirs = %v, want %v", cfg.SkillScanDirs, want)
+	}
+	for i := range want {
+		if cfg.SkillScanDirs[i] != want[i] {
+			t.Fatalf("SkillScanDirs[%d] = %q, want %q", i, cfg.SkillScanDirs[i], want[i])
+		}
+	}
+}
+
+func TestScanSkillsMultiCLISources(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+
+	dirs := []struct {
+		path      string
+		skillName string
+		source    string
+	}{
+		{filepath.Join(home, ".agents", "skills"), "agents-skill", "agents"},
+		{filepath.Join(home, ".claude", "skills"), "claude-skill", "claude"},
+		{filepath.Join(home, ".codex", "skills"), "codex-skill", "codex"},
+		{filepath.Join(home, ".gemini", "antigravity", "skills"), "agy-skill", "antigravity"},
+		{filepath.Join(home, ".pi", "agent", "skills"), "pi-skill", "pi"},
+		{filepath.Join(home, ".cursor", "skills"), "cursor-skill", "cursor"},
+		{filepath.Join(home, ".config", "opencode", "skills"), "opencode-skill", "opencode"},
+		{filepath.Join(home, "custom-skills"), "custom-skill", "local"},
+	}
+
+	var scanDirs []string
+	for _, d := range dirs {
+		scanDirs = append(scanDirs, d.path)
+		doc := fmt.Sprintf("---\nname: %s\ndescription: Skill from %s\n---\nInstructions for %s", d.skillName, d.source, d.source)
+		writeTestFile(t, filepath.Join(d.path, d.skillName, "SKILL.md"), doc)
+	}
+
+	rpc := rpcHandler{cfg: Config{SkillScanDirs: scanDirs}}
+	first := rpcDecode[protocol.ScanSkillsResponse](t, rpc.handle(t.Context(), protocol.RPCRequestPayload{Method: protocol.RPCScanSkills}))
+	if len(first.Skills) != len(dirs) {
+		t.Fatalf("scanned %d skills, want %d: %+v", len(first.Skills), len(dirs), first.Skills)
+	}
+	for i, d := range dirs {
+		got := first.Skills[i]
+		if got.Name != d.skillName || got.Source != d.source || got.CandidateID == "" {
+			t.Fatalf("skill[%d] = %+v, want name=%q source=%q", i, got, d.skillName, d.source)
+		}
+		params, _ := json.Marshal(protocol.ReadSkillRequest{CandidateID: got.CandidateID})
+		read := rpcDecode[protocol.ReadSkillResponse](t, rpc.handle(t.Context(), protocol.RPCRequestPayload{Method: protocol.RPCReadSkill, Params: params}))
+		if read.Skill.Name != d.skillName {
+			t.Fatalf("read skill[%d] = %+v, want %q", i, read.Skill, d.skillName)
+		}
+	}
+
+	// Rescan preserves candidate IDs across identical locations.
+	second := rpcDecode[protocol.ScanSkillsResponse](t, rpc.handle(t.Context(), protocol.RPCRequestPayload{Method: protocol.RPCScanSkills}))
+	if len(second.Skills) != len(first.Skills) {
+		t.Fatalf("rescan count = %d, want %d", len(second.Skills), len(first.Skills))
+	}
+	for i := range first.Skills {
+		if second.Skills[i].CandidateID != first.Skills[i].CandidateID {
+			t.Fatalf("candidate ID changed on rescan for %s: %q -> %q", first.Skills[i].Name, first.Skills[i].CandidateID, second.Skills[i].CandidateID)
+		}
+	}
+}

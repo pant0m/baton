@@ -112,9 +112,12 @@ export function SkillsPage() {
           {visible.map(skill => (
             <li key={skill.id} className="flex flex-wrap items-start justify-between gap-x-6 gap-y-1.5 px-4 py-3 transition-colors hover:bg-surface-subtle/50">
               <div className="min-w-0">
-                <NavigationLink variant="title" className="text-body wrap-anywhere" href={paths.skill(workspace.slug, skill.id)}>
-                  {skill.name}
-                </NavigationLink>
+                <div className="flex flex-wrap items-center gap-2">
+                  <NavigationLink variant="title" className="text-body wrap-anywhere" href={paths.skill(workspace.slug, skill.id)}>
+                    {skill.name}
+                  </NavigationLink>
+                  {skill.autoBind && <Badge tone="info">{t("skillAutoBindBadge")}</Badge>}
+                </div>
                 {skill.description && <p className="mt-0.5 max-w-prose text-control whitespace-pre-wrap text-muted wrap-anywhere">
                   {skill.description}
                 </p>}

@@ -541,3 +541,48 @@ func TestSkillCreateOnlySerializesEquivalentPaths(t *testing.T) {
 		t.Fatalf("winning file was not preserved: %+v, %v", detail.Files, err)
 	}
 }
+
+func TestSkillAutoBindPreservedOnOverwriteAndAgentCreate(t *testing.T) {
+	f := newWorkflowFixture(t)
+	q := db.New(f.pool)
+	s := service.NewSkillService(f.pool, q, statusClock)
+	agents := service.NewAgentService(f.pool, q, statusClock)
+
+	created, err := s.ImportBundle(t.Context(), f.ws, f.owner, service.SkillImportBundle{
+		Name: "workspace-default", Description: "Initial", Content: "# Initial", AutoBind: true,
+	}, "")
+	if err != nil || created.Skill == nil || !created.Skill.AutoBind {
+		t.Fatalf("create auto_bind skill = %+v, %v", created, err)
+	}
+
+	// Overwriting without setting AutoBind preserves existing AutoBind=true.
+	overwritten, err := s.ImportBundle(t.Context(), f.ws, f.owner, service.SkillImportBundle{
+		Name: "workspace-default", Description: "Updated", Content: "# Updated", SourceKind: "runtime",
+	}, "overwrite")
+	if err != nil || overwritten.Skill == nil || !overwritten.Skill.AutoBind || overwritten.Skill.Description != "Updated" {
+		t.Fatalf("overwrite did not preserve auto_bind = %+v, %v", overwritten, err)
+	}
+
+	// Creating an agent binds the auto_bind skill in the same transaction.
+	agent, err := agents.Create(t.Context(), f.ws, f.owner, service.AgentInput{Name: new("Worker")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	bound, err := s.ListAgentSkills(t.Context(), f.ws, agent.ID)
+	if err != nil || len(bound) != 1 || bound[0].SkillID != created.Skill.ID || !bound[0].Enabled || !bound[0].AutoBind {
+		t.Fatalf("bound skills = %+v, %v", bound, err)
+	}
+
+	// Opting out skips default bindings.
+	optOut, err := agents.Create(t.Context(), f.ws, f.owner, service.AgentInput{
+		Name:             new("CleanWorker"),
+		AutoBindDefaults: new(false),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	boundOptOut, err := s.ListAgentSkills(t.Context(), f.ws, optOut.ID)
+	if err != nil || len(boundOptOut) != 0 {
+		t.Fatalf("opt-out bound skills = %+v, %v", boundOptOut, err)
+	}
+}

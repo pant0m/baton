@@ -135,7 +135,7 @@ function AgentDetail({ agent, runtimes }: { agent: Agent; runtimes?: readonly Ru
             </div>
             <p className="max-w-prose whitespace-pre-wrap wrap-anywhere">{agent.instructions || t("agentNone")}</p>
           </section>
-          <AgentSkillsPanel agentId={agent.id} canManage={canManage} />
+          <AgentSkillsPanel agentId={agent.id} canManage={canManage} runtime={runtime} />
           <AgentMCPPanel agentId={agent.id} canManage={canManage} />
         </div>
         <section className="grid gap-4 rounded-panel border border-divider bg-surface p-4 shadow-(--shadow-card)">

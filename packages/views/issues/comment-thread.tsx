@@ -21,7 +21,9 @@ import { findById, findMember } from "../shared/actor-directory";
 
 type Context = { issueId: string; agents?: readonly Agent[]; members: readonly Member[]; membersReady: boolean; membersTruncated?: boolean; apiBase: string };
 
-export function NewComment({ issueId, members, membersReady, membersTruncated, replyToId, close }: Context & { replyToId?: string; close?: () => void }) {
+export function NewComment({ issueId, members, membersReady, membersTruncated, replyToId, close, compact }: Context & {
+  replyToId?: string; close?: () => void; compact?: boolean;
+}) {
   const api = useApi();
   const { id } = useWorkspace();
   const send = useCreateCommentMutation(api, id);
@@ -46,7 +48,7 @@ export function NewComment({ issueId, members, membersReady, membersTruncated, r
 
   return <>
     <CommentEditor key={generation} issueId={issueId} members={members} membersReady={membersReady} membersTruncated={membersTruncated}
-      label={t(replyToId ? "issueReplyBody" : "issueCommentBody")} comment="create"
+      label={t(replyToId ? "issueReplyBody" : "issueCommentBody")} comment="create" compact={compact}
       submitLabel={t("issueSend")} autoFocus={!!replyToId}
       pending={send.isPending} error={busy ? undefined : error} onCancel={close}
       onDraftChange={() => { attempt.current = null; }}

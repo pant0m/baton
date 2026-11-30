@@ -43,11 +43,13 @@ export function agentSkillMCPEndpoints({ request }: RequestContext) {
     },
     async createSkill(input) {
       const fields = parseCreateInput(CreateSkillFieldsSchema, input);
-      return request(skillsPath, { method: "POST", body: { ...fields, files: input.files?.map(skillFileBody) } },
-        data => SkillDetailSchema.parse(data));
+      return request(skillsPath, {
+        method: "POST",
+        body: { ...fields, auto_bind: input.autoBind, files: input.files?.map(skillFileBody) },
+      }, data => SkillDetailSchema.parse(data));
     },
-    updateSkill(id, { name, description, content }) {
-      return request(() => skillPath(id), { method: "PATCH", body: { name, description, content } },
+    updateSkill(id, { name, description, content, autoBind }) {
+      return request(() => skillPath(id), { method: "PATCH", body: { name, description, content, auto_bind: autoBind } },
         data => SkillDetailSchema.parse(data));
     },
     deleteSkill(id) {
