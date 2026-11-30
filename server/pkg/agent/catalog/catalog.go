@@ -8,6 +8,7 @@ import (
 
 	"baton/server/pkg/agent"
 	"baton/server/pkg/agent/amp"
+	"baton/server/pkg/agent/antigravity"
 	"baton/server/pkg/agent/claude"
 	"baton/server/pkg/agent/cline"
 	"baton/server/pkg/agent/copilot"
@@ -45,8 +46,9 @@ var constructors = map[string]func(Options) agent.Adapter{
 	agent.KindQwen:      func(o Options) agent.Adapter { return qwen.New(o.Binary) },
 	agent.KindCopilot:   func(o Options) agent.Adapter { return copilot.New(o.Binary) },
 	agent.KindCline:     func(o Options) agent.Adapter { return cline.New(o.Binary) },
-	agent.KindAmp:       func(o Options) agent.Adapter { return amp.New(o.Binary) },
-	agent.KindKiro:      func(o Options) agent.Adapter { return kiro.New(o.Binary) },
+	agent.KindAmp:         func(o Options) agent.Adapter { return amp.New(o.Binary) },
+	agent.KindKiro:        func(o Options) agent.Adapter { return kiro.New(o.Binary) },
+	agent.KindAntigravity: func(o Options) agent.Adapter { return antigravity.Adapter{BinaryPath: o.Binary} },
 }
 
 // New returns the adapter of an engine kind. An unknown kind is an error;

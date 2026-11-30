@@ -342,10 +342,12 @@ export class DaemonSupervisor {
     return this.reconcileQueue;
   }
 
-  private desiredFingerprint(token: string, workspaceId: string, binaryPath: string): string {
+  private desiredFingerprint(token: string, binaryPath: string): string {
+    // The embedded daemon runs with --all-workspaces and automatically discovers
+    // and reconciles every workspace on this account, so switching workspaces in
+    // the UI must not kill and restart the daemon (or disrupt in-flight runs).
     return JSON.stringify({
       serverUrl: this.config.serverUrl,
-      workspaceId,
       machineName: this.config.machineName,
       browseRoot: this.config.browseRoot,
       maxConcurrency: this.config.maxConcurrency,
@@ -424,7 +426,7 @@ export class DaemonSupervisor {
       return;
     }
 
-    const fingerprint = this.desiredFingerprint(token, workspaceId, binaryPath);
+    const fingerprint = this.desiredFingerprint(token, binaryPath);
     if (!forceRestart && this.child && this.activeFingerprint === fingerprint) {
       return;
     }

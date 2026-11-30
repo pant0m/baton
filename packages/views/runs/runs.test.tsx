@@ -691,6 +691,8 @@ test("localizes guardrail and secret failure messages, validates PR link schemes
   expect(runFailureMessage("run failed (single-run budget exceeded)")).toBe(t("runFailedSingleRunBudget"));
   expect(runFailureMessage("run failed (doom-loop detected: repeated tool calls)")).toBe(t("runFailedDoomLoop"));
   expect(runFailureMessage("run failed (potential secret detected in diff; push blocked)")).toBe(t("runFailedSecretDetected"));
+  expect(runFailureMessage("run failed (CLI authentication failed or expired)")).toBe(t("runFailedAuth"));
+  expect(runFailureMessage("run failed (upstream model quota or billing limit reached)")).toBe(t("runFailedQuota"));
 
   const { unmount: unmountInvalid } = render(<RunPrLink url="javascript:alert(1)" />);
   expect(screen.queryByRole("link")).toBeNull();

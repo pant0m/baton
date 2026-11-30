@@ -20,8 +20,9 @@ const (
 	KindQwen      = "qwen"
 	KindCopilot   = "copilot"
 	KindCline     = "cline"
-	KindAmp       = "amp"
-	KindKiro      = "kiro"
+	KindAmp         = "amp"
+	KindKiro        = "kiro"
+	KindAntigravity = "antigravity"
 )
 
 // EngineCapabilities is static metadata about an engine that the daemon needs
@@ -76,6 +77,7 @@ var engines = []EngineSpec{
 	{Kind: KindCline, DisplayName: "Cline", DefaultBinary: "cline", BinaryFlag: "cline-binary", BinaryEnv: "BATON_CLINE_BINARY"},
 	{Kind: KindAmp, DisplayName: "Amp", DefaultBinary: "amp", BinaryFlag: "amp-binary", BinaryEnv: "BATON_AMP_BINARY"},
 	{Kind: KindKiro, DisplayName: "Kiro CLI", DefaultBinary: "kiro-cli", BinaryFlag: "kiro-binary", BinaryEnv: "BATON_KIRO_BINARY"},
+	{Kind: KindAntigravity, DisplayName: "Antigravity", DefaultBinary: "agy", BinaryFlag: "antigravity-binary", BinaryEnv: "BATON_ANTIGRAVITY_BINARY"},
 }
 
 // Engines lists every supported engine in the daemon's preferred order.
@@ -93,7 +95,7 @@ func EngineKinds() []string {
 // PreferredChiefOrder lists engine kinds in preferred auto-binding order for the
 // built-in workspace Chief of Staff when multiple CLIs register together.
 func PreferredChiefOrder() []string {
-	return []string{KindClaude, KindCodex, KindOpenCode, KindGemini, KindCursor, KindPi, KindGrok, KindQwen, KindCopilot, KindCline, KindAmp, KindKiro, KindPraisonAI}
+	return []string{KindClaude, KindCodex, KindOpenCode, KindGemini, KindAntigravity, KindCursor, KindPi, KindGrok, KindQwen, KindCopilot, KindCline, KindAmp, KindKiro, KindPraisonAI}
 }
 
 // MustEngine returns the engine of a kind and panics on an unknown kind. Use

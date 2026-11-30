@@ -98,6 +98,8 @@ export function runFailureMessage(message: string) {
     case "run failed (single-run budget exceeded)": return t("runFailedSingleRunBudget");
     case "run failed (doom-loop detected: repeated tool calls)": return t("runFailedDoomLoop");
     case "run failed (potential secret detected in diff; push blocked)": return t("runFailedSecretDetected");
+    case "run failed (CLI authentication failed or expired)": return t("runFailedAuth");
+    case "run failed (upstream model quota or billing limit reached)": return t("runFailedQuota");
     case "run failed (local directory is outside the daemon browse root, unavailable, or changed)": return t("runFailedInvalidPath");
     case "run failed (local directory belongs to another machine)": return t("runFailedMachineMismatch");
     case "run failed (repository URL or ref is not allowed)": return t("runFailedInvalidRepository");

@@ -6,7 +6,7 @@ import (
 )
 
 func TestKindConstantsNameEveryEngine(t *testing.T) {
-	kinds := []string{KindPi, KindClaude, KindCodex, KindGrok, KindPraisonAI, KindOpenCode, KindGemini, KindCursor, KindQwen, KindCopilot, KindCline, KindAmp, KindKiro}
+	kinds := []string{KindPi, KindClaude, KindCodex, KindGrok, KindPraisonAI, KindOpenCode, KindGemini, KindCursor, KindQwen, KindCopilot, KindCline, KindAmp, KindKiro, KindAntigravity}
 	if !slices.Equal(EngineKinds(), kinds) {
 		t.Fatalf("EngineKinds() = %v, want %v", EngineKinds(), kinds)
 	}
@@ -22,7 +22,7 @@ func TestKindConstantsNameEveryEngine(t *testing.T) {
 
 func TestPreferredChiefOrder(t *testing.T) {
 	want := []string{
-		"claude", "codex", "opencode", "gemini", "cursor_cli", "pi", "grok",
+		"claude", "codex", "opencode", "gemini", "antigravity", "cursor_cli", "pi", "grok",
 		"qwen", "copilot", "cline", "amp", "kiro", "praisonai",
 	}
 	if got := PreferredChiefOrder(); !slices.Equal(got, want) {

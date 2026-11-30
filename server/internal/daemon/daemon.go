@@ -1707,6 +1707,9 @@ func (d *daemon) runSession(parent, ctx context.Context, ar *activeRun, bundle *
 		outcome.SessionID = update.id
 	}
 	outcome.FailureMessage = redact(outcome.FailureMessage)
+	if outcome.Outcome == "failed" && outcome.FailureCode == "" {
+		outcome.FailureCode = agent.ClassifyFailureCode(outcome.FailureMessage)
+	}
 	if outcome.Outcome == "completed" {
 		outcome.FinalText = truncateUTF8(redact(outcome.FinalText), maxFinalTextBytes)
 	} else {

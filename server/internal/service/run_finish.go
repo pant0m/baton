@@ -38,6 +38,8 @@ const (
 	runBudgetExceeded           = "run failed (single-run budget exceeded)"
 	runDoomLoopDetected         = "run failed (doom-loop detected: repeated tool calls)"
 	runShipSecretDetected       = "run failed (potential secret detected in diff; push blocked)"
+	runAuthFailed               = "run failed (CLI authentication failed or expired)"
+	runQuotaExceeded            = "run failed (upstream model quota or billing limit reached)"
 )
 
 func failureMessageForCode(code string) string {
@@ -71,6 +73,10 @@ func failureMessageForCode(code string) string {
 		return runDoomLoopDetected
 	case "ship_secret_detected":
 		return runShipSecretDetected
+	case "auth_failed":
+		return runAuthFailed
+	case "quota_exceeded":
+		return runQuotaExceeded
 	default:
 		return ""
 	}
@@ -85,7 +91,8 @@ func PublicRunFailureMessage(status, kind, stored string) string {
 		runHeartbeatExpired, runGenerationReplaced, runWorktreeUnsupported, runDockerSandboxUnsupported,
 		runWorktreeNotGitRepo, runWorktreeNoCommits, runWorktreeUntrackedLimit,
 		runWorktreeReplayFailed, runWorktreeUnresolvedMerge, runWorktreeDeliveryRefused,
-		runBudgetExceeded, runDoomLoopDetected, runShipSecretDetected:
+		runBudgetExceeded, runDoomLoopDetected, runShipSecretDetected,
+		runAuthFailed, runQuotaExceeded:
 		return stored
 	}
 	switch kind {

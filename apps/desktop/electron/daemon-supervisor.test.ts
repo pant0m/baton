@@ -43,7 +43,7 @@ describe("DaemonSupervisor", () => {
     }
   });
 
-  it("auto-provisions a PAT via /api/tokens, spawns fake baton daemon, captures redacted logs, restarts on workspace switch, and shuts down cleanly", async () => {
+  it("auto-provisions a PAT via /api/tokens, spawns fake baton daemon with --all-workspaces, captures redacted logs, keeps running across workspace switch, and shuts down cleanly", async () => {
     const workDir = mkdtempSync(join(tmpdir(), "baton-supervisor-test-"));
     tempDirs.push(workDir);
 
@@ -160,13 +160,20 @@ describe("DaemonSupervisor", () => {
       assert.ok(runningState.logs.some((line) => line.includes("bat_[REDACTED]")));
       assert.ok(runningState.logs.every((line) => !line.includes(mintedToken)));
 
-      // Switching workspace reuses the saved PAT (no second /api/tokens call) and restarts child on ws-beta
+      // Switching workspace reuses the saved PAT and keeps the running --all-workspaces child alive without restarting it
       await supervisor.setAuthContext({
         sessionCookie: "sess_live",
         csrfCookie: "csrf_live",
         workspaceId: "ws-beta",
       });
 
+      assert.equal(supervisor.getState().status, "running");
+      assert.equal(supervisor.getState().pid, firstPid);
+      assert.equal(supervisor.getState().workspaceId, "ws-beta");
+      assert.equal(tokenRequests.length, 1);
+
+      // Explicit restart spawns a fresh process with updated default workspace_id
+      await supervisor.restart();
       await waitFor(() => {
         const st = supervisor.getState();
         return (
@@ -184,7 +191,9 @@ describe("DaemonSupervisor", () => {
       assert.equal(records.length, 2);
       assert.equal(records[0]?.cfg.workspace_id, "ws-alpha");
       assert.equal(records[0]?.cfg.auto_update, false);
+      assert.ok(records[0]?.args.includes("--all-workspaces"));
       assert.equal(records[1]?.cfg.workspace_id, "ws-beta");
+      assert.ok(records[1]?.args.includes("--all-workspaces"));
       assert.ok(records[1]?.args.includes("--auto-update=false"));
       assert.ok(records[1]?.args.includes("--max-concurrency"));
 

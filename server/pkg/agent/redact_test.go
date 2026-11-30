@@ -79,4 +79,13 @@ func TestClassifyFailure(t *testing.T) {
 			t.Errorf("%q must be transient", message)
 		}
 	}
+	if got := ClassifyFailureCode(`401: {"message":"The API Key appears to be invalid or may have expired","type":"invalid_authentication_error"}`); got != FailureCodeAuthFailed {
+		t.Errorf("ClassifyFailureCode(401) = %q, want %q", got, FailureCodeAuthFailed)
+	}
+	if got := ClassifyFailureCode("insufficient credits / billing quota exceeded"); got != FailureCodeQuotaExceeded {
+		t.Errorf("ClassifyFailureCode(quota) = %q, want %q", got, FailureCodeQuotaExceeded)
+	}
+	if got := ClassifyFailureCode("unknown model foo"); got != "" {
+		t.Errorf("ClassifyFailureCode(unknown model) = %q, want empty", got)
+	}
 }

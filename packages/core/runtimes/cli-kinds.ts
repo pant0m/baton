@@ -1,7 +1,7 @@
 /** Every agent CLI Baton has an adapter for. A runtime may still report a kind newer than this list. */
 export const KNOWN_CLI_KINDS = [
   "pi", "claude", "codex", "grok", "praisonai",
-  "opencode", "gemini", "cursor_cli", "qwen", "copilot", "cline", "amp", "kiro",
+  "opencode", "gemini", "cursor_cli", "qwen", "copilot", "cline", "amp", "kiro", "antigravity",
 ] as const;
 export type KnownCliKind = (typeof KNOWN_CLI_KINDS)[number];
 
@@ -31,6 +31,7 @@ export const CLI_KINDS = {
   cline: { kind: "cline", label: "Cline", tone: "warning" },
   amp: { kind: "amp", label: "Amp", tone: "danger" },
   kiro: { kind: "kiro", label: "Kiro CLI", tone: "accent" },
+  antigravity: { kind: "antigravity", label: "Antigravity", tone: "info" },
 } as const satisfies { readonly [K in KnownCliKind]: CliKindDescriptor<K> };
 
 const known: ReadonlySet<string> = new Set(KNOWN_CLI_KINDS);

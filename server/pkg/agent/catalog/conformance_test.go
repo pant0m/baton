@@ -113,6 +113,16 @@ EOF`,
 	"amp":     blockReply,
 	"copilot": plainReply,
 	"kiro":    plainReply,
+	"antigravity": `cat <<'EOF'
+{"event":"init","conversation_id":"s1","init":{"model":"m"}}
+{"event":"step_update","step_update":{"conversation_id":"s1","step_index":1,"state":"ACTIVE","step_type":"agent_response","thinking_delta":"plan","text_delta":"Hel"}}
+{"event":"step_update","step_update":{"conversation_id":"s1","step_index":1,"state":"DONE","step_type":"agent_response","text_delta":"lo"}}
+{"event":"step_update","step_update":{"conversation_id":"s1","step_index":2,"state":"ACTIVE","step_type":"tool","tool_name":"read","tool_info":{"call_id":"call-1","name":"read","parameters":{"path":"a"}}}}
+{"event":"step_update","step_update":{"conversation_id":"s1","step_index":2,"state":"DONE","step_type":"tool","tool_name":"read","tool_info":{"call_id":"call-1","name":"read","parameters":{"path":"a"},"output":"done"}}}
+{"event":"step_update","step_update":{"conversation_id":"s1","step_index":3,"state":"ACTIVE","step_type":"agent_response","text_delta":"Bye"}}
+{"event":"step_update","step_update":{"conversation_id":"s1","step_index":3,"state":"DONE","step_type":"agent_response"}}
+{"event":"result","result":{"conversation_id":"s1","status":"SUCCESS","response":"Bye","usage":{"input_tokens":3,"output_tokens":2,"total_tokens":5}}}
+EOF`,
 }
 
 // Each fixture uses events available in the engine's requested headless mode.
