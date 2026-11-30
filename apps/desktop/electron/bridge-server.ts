@@ -35,11 +35,17 @@ const MIME_TYPES: Record<string, string> = {
   ".map": "application/json; charset=utf-8",
 };
 
+const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
+const DEFAULT_PROBE_TIMEOUT_MS = 4_000;
+const DEFAULT_UPGRADE_TIMEOUT_MS = 10_000;
+
 export interface BridgeServerOptions {
   targetServerUrl: string;
   staticDir: string;
   devRendererUrl?: string | null;
   rejectUnauthorized?: boolean;
+  requestTimeoutMs?: number;
+  probeTimeoutMs?: number;
   onAuthContext?: (context: BridgeAuthContext) => void;
 }
 
@@ -127,6 +133,10 @@ function isApiOrHealthPath(pathname: string): boolean {
   return pathname === "/health" || pathname === "/api" || pathname.startsWith("/api/");
 }
 
+function isFastProbePath(pathname: string): boolean {
+  return pathname === "/health" || pathname === "/api/me" || pathname === "/api/auth/providers";
+}
+
 function headerSingleValue(value: string | string[] | undefined): string | null {
   if (typeof value === "string") {
     const trimmed = value.trim();
@@ -144,6 +154,8 @@ export class BridgeServer {
   private readonly staticDir: string;
   private readonly devRendererUrl: string | null;
   private readonly rejectUnauthorized: boolean;
+  private readonly requestTimeoutMs: number;
+  private readonly probeTimeoutMs: number;
   private readonly onAuthContext?: (context: BridgeAuthContext) => void;
   private server: Server | null = null;
   private readonly sockets = new Set<Socket>();
@@ -159,6 +171,8 @@ export class BridgeServer {
     this.staticDir = resolve(options.staticDir);
     this.devRendererUrl = options.devRendererUrl ? normalizeServerUrl(options.devRendererUrl) : null;
     this.rejectUnauthorized = options.rejectUnauthorized ?? true;
+    this.requestTimeoutMs = options.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
+    this.probeTimeoutMs = options.probeTimeoutMs ?? DEFAULT_PROBE_TIMEOUT_MS;
     this.onAuthContext = options.onAuthContext;
   }
 
@@ -339,6 +353,9 @@ export class BridgeServer {
       }
     }
 
+    let timedOut = false;
+    const timeoutMs = isApiProxy && isFastProbePath(pathname) ? this.probeTimeoutMs : this.requestTimeoutMs;
+
     const upstreamReq = requestFn(
       upstreamUrl,
       {
@@ -347,6 +364,8 @@ export class BridgeServer {
         ...(isHttps ? { rejectUnauthorized: this.rejectUnauthorized } : {}),
       },
       (upstreamRes) => {
+        // Clear response-header timeout once upstream starts replying so long streams complete cleanly.
+        upstreamReq.setTimeout(0);
         const statusCode = upstreamRes.statusCode ?? 502;
         const responseHeaders: Record<string, string | string[]> = {};
 
@@ -376,15 +395,22 @@ export class BridgeServer {
       },
     );
 
+    upstreamReq.setTimeout(timeoutMs, () => {
+      timedOut = true;
+      upstreamReq.destroy(new Error(`Upstream request timed out after ${timeoutMs}ms`));
+    });
+
     upstreamReq.on("error", (err) => {
       if (!res.headersSent) {
+        const status = timedOut ? 504 : 502;
+        const code = timedOut ? "gateway_timeout" : "bad_gateway";
         const body = JSON.stringify({
           error: {
-            code: "bad_gateway",
+            code,
             message: `Cannot reach Baton server (${baseUrl}): ${err.message}`,
           },
         });
-        res.writeHead(502, {
+        res.writeHead(status, {
           "content-type": "application/json; charset=utf-8",
           "content-length": Buffer.byteLength(body),
         });
@@ -513,7 +539,12 @@ export class BridgeServer {
       ...(isHttps ? { rejectUnauthorized: this.rejectUnauthorized } : {}),
     });
 
+    upstreamReq.setTimeout(DEFAULT_UPGRADE_TIMEOUT_MS, () => {
+      upstreamReq.destroy(new Error("WebSocket upgrade timed out"));
+    });
+
     upstreamReq.on("upgrade", (upstreamRes, upstreamSocket, upstreamHead) => {
+      upstreamReq.setTimeout(0);
       this.sockets.add(upstreamSocket);
       upstreamSocket.on("close", () => {
         this.sockets.delete(upstreamSocket);

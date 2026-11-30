@@ -306,4 +306,42 @@ describe("BridgeServer", () => {
       await closeServer(upstream);
     }
   });
+
+  it("returns 504 gateway_timeout promptly when an upstream port accepts TCP but never responds", async () => {
+    const staticDir = mkdtempSync(join(tmpdir(), "baton-bridge-timeout-"));
+    tempDirs.push(staticDir);
+    writeFileSync(join(staticDir, "index.html"), "<!doctype html>");
+
+    const hungSockets = new Set<import("node:net").Socket>();
+    const silentUpstream = createServer(() => {
+      // Intentionally never respond, simulating a non-HTTP or hung service on port 8080.
+    });
+    silentUpstream.on("connection", (socket) => {
+      hungSockets.add(socket);
+      socket.on("close", () => hungSockets.delete(socket));
+    });
+
+    const silentPort = await listenLoopback(silentUpstream);
+    const bridge = new BridgeServer({
+      targetServerUrl: `http://127.0.0.1:${silentPort}`,
+      staticDir,
+      probeTimeoutMs: 120,
+    });
+
+    try {
+      const origin = await bridge.start();
+      const started = Date.now();
+      const res = await fetch(`${origin}/api/me`);
+      const elapsed = Date.now() - started;
+
+      assert.equal(res.status, 504);
+      const body = (await res.json()) as { error?: { code?: string } };
+      assert.equal(body.error?.code, "gateway_timeout");
+      assert.ok(elapsed < 2000, `expected fast timeout, took ${elapsed}ms`);
+    } finally {
+      await bridge.stop();
+      for (const s of hungSockets) s.destroy();
+      await closeServer(silentUpstream);
+    }
+  });
 });

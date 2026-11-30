@@ -16,7 +16,7 @@ RUN go mod download
 
 COPY server/ ./
 
-ARG VERSION=0.1.2
+ARG VERSION=0.2.0
 ARG COMMIT=docker
 ARG TARGETOS=linux
 ARG TARGETARCH

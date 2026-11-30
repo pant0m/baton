@@ -32,6 +32,8 @@ const messages = new Map<string, MessageKey>([
   ["dependency_cycle", "errorDependencyCycle"],
   ["dependency_exists", "errorDependencyExists"],
   ["network", "errorNetwork"],
+  ["bad_gateway", "errorNetwork"],
+  ["gateway_timeout", "errorNetwork"],
   ["comment_deleted", "errorCommentDeleted"],
   ["file_too_large", "errorFileTooLarge"],
   ["already_pinned", "errorAlreadyPinned"],

@@ -17,6 +17,8 @@ export const defaultAuthProviders: AuthProviders = {
 export function shouldRetryRequest(failureCount: number, error: unknown): boolean {
   return failureCount < 2
     && error instanceof ApiError
+    && error.code !== "bad_gateway"
+    && error.code !== "gateway_timeout"
     && (error.code === "network" || error.status >= 500);
 }
 

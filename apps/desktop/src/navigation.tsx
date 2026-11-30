@@ -75,7 +75,7 @@ export function DesktopNavigation({ children }: { children: ReactNode }) {
         const slug =
           resolveWorkspaceSlugFromPath(window.location.pathname) ??
           lastWorkspace.getState().slug;
-        applyHistoryChange(slug ? paths.settingsDesktop(slug) : "/", "push");
+        applyHistoryChange(slug ? paths.settingsDesktop(slug) : paths.login(), "push");
         return;
       }
       applyHistoryChange(target, "push");
