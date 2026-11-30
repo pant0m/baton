@@ -2,6 +2,7 @@ import { cliKindLabel, RuntimeSchema, workKeys } from "@baton/core";
 import { act, fireEvent, screen, within } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
 import { t } from "../i18n";
+import { DesktopBridgeProvider, type DesktopBridge, type DesktopState } from "../platform/desktop-bridge";
 import { failure, mountSettings } from "../settings/settings-test-support";
 import { activeAgent, archivedAgent, workspace } from "../test-support";
 import { connectCommands, desktopReleasesUrl, detectConnectOS, newOnlineRuntime, onlineRuntimeIds, resolveAppUrl, resolveServerUrl } from "./connect-commands";
@@ -123,21 +124,110 @@ test("a runtime counts as newly connected only if it is online and was not onlin
   expect(newOnlineRuntime([first, { ...second, online: true }], known)?.id).toBe("runtime-2");
 });
 
-test("members see online runtimes with metadata; offline ones are hidden until shown", async () => {
-  mountSettings(<RuntimesPage />, () => Response.json({ runtimes: [runtime, offline] }), "member");
+test("members see online runtimes grouped by machine with metadata and expandable CLI details; offline ones are hidden until shown", async () => {
+  mountSettings(<RuntimesPage />, path => {
+    if (path === "/api/members") {
+      return Response.json({ members: [{ user_id: "alice", name: "Alice Chen", email: "alice@example.test", role: "owner" }] });
+    }
+    if (path === "/api/agents") {
+      return Response.json({ agents: [{ ...activeAgent, runtime_id: runtime.id }, archivedAgent] });
+    }
+    if (path === "/api/agents/workload") {
+      return Response.json({ agents: [{ agent_id: activeAgent.id, online: true, queued: 0, running: 2 }] });
+    }
+    return Response.json({ runtimes: [runtime, offline] });
+  }, "member");
   const onlineRow = within(await screen.findByRole("row", { name: /Build station/u }));
-  expect(onlineRow.getByText(runtime.machine_id)).toBeTruthy();
   expect(onlineRow.getByText("pi 1.6.1")).toBeTruthy();
-  expect(onlineRow.getByText("20")).toBeTruthy();
+  expect(await onlineRow.findByText("Alice Chen")).toBeTruthy();
+  expect(await onlineRow.findByText(t("runtimeLoadRunning", { count: 2 }))).toBeTruthy();
   expect(onlineRow.getByText(t("runtimeOnline"))).toBeTruthy();
   expect(onlineRow.getByRole("time").getAttribute("datetime")).toBe(timestamp);
   expect(screen.queryByRole("row", { name: /Laptop/u })).toBeNull();
   expect(screen.getByText(t("runtimeOfflineHidden", { count: 1 }))).toBeTruthy();
 
+  // Expanding the machine row reveals machineId and per-CLI concurrency and heartbeat details.
+  fireEvent.click(onlineRow.getByRole("button", { name: t("runtimeExpandMachine", { name: "Build station" }) }));
+  const detailRegion = within(screen.getByRole("region", { name: t("runtimeMachineCliList", { name: "Build station" }) }));
+  expect(detailRegion.getByText(runtime.machine_id)).toBeTruthy();
+  expect(detailRegion.getByText(`${t("agentConcurrency")}: 20`)).toBeTruthy();
+
   fireEvent.click(screen.getByLabelText(t("runtimeShowOffline")));
   const offlineRow = within(screen.getByRole("row", { name: /Laptop/u }));
   expect(offlineRow.getByText(t("runtimeOffline"))).toBeTruthy();
   expect(screen.queryByText(t("runtimeOfflineHidden", { count: 1 }))).toBeNull();
+});
+
+test("multi-CLI machines collapse into one row with overflow chip, local machine badge, and per-CLI offline deletion", async () => {
+  const multiClis = [
+    { ...runtime, id: "rt-1", cli_kind: "pi", cli_version: "1.6.1" },
+    { ...runtime, id: "rt-2", cli_kind: "claude", cli_version: "2.1.0" },
+    { ...runtime, id: "rt-3", cli_kind: "codex", cli_version: "0.42.0" },
+    { ...runtime, id: "rt-4", cli_kind: "grok", cli_version: "1.0.92" },
+    { ...runtime, id: "rt-5", cli_kind: "cursor", cli_version: "0.9.0", online: false },
+  ];
+  let stored = [...multiClis];
+  const desktopState: DesktopState = {
+    platform: "darwin",
+    arch: "arm64",
+    serverUrl: "https://baton.test",
+    autoUpdateApp: true,
+    launchAtLogin: false,
+    notificationsEnabled: true,
+    update: { status: "idle", currentVersion: "0.5.0", latestVersion: null, downloadPercent: null, checkedAt: null, error: null },
+    daemon: {
+      enabled: true, status: "running", pid: 1234, machineName: "Build station", browseRoot: "/",
+      maxConcurrency: 4, workspaceId: workspace.id, binaryPath: null, error: null, logs: [],
+    },
+  };
+  const bridge: DesktopBridge = {
+    getState: vi.fn().mockResolvedValue(desktopState),
+    subscribe: vi.fn().mockReturnValue(() => {}),
+    updateConfig: vi.fn(),
+    pickDirectory: vi.fn(),
+    openPath: vi.fn(),
+    restartDaemon: vi.fn(),
+    checkForUpdates: vi.fn(),
+    downloadUpdate: vi.fn(),
+    quitAndInstallUpdate: vi.fn(),
+    notify: vi.fn(),
+  };
+
+  const { writes } = mountSettings(
+    <DesktopBridgeProvider bridge={bridge}><RuntimesPage /></DesktopBridgeProvider>,
+    (path, method) => {
+      if (path === "/api/agents") return Response.json({ agents: [] });
+      if (method === "DELETE") {
+        stored = stored.filter(item => item.id !== "rt-5");
+        return Response.json({ deleted_runtime_id: "rt-5", unbound_agent_ids: [] });
+      }
+      return Response.json({ runtimes: stored });
+    },
+    "admin",
+  );
+
+  // Online-only view groups the 4 online CLIs into a single machine row with 本机 badge and idle load.
+  const row = await screen.findByRole("row", { name: /Build station/u });
+  expect(screen.getAllByRole("row", { name: /Build station/u })).toHaveLength(1);
+  expect(await within(row).findByText(t("runtimeThisMachine"))).toBeTruthy();
+  expect(within(row).getByText(t("runtimeLoadIdle"))).toBeTruthy();
+  expect(within(row).getByText("Pi")).toBeTruthy();
+  expect(within(row).getByText("Claude Code")).toBeTruthy();
+  expect(within(row).getByText("Codex")).toBeTruthy();
+  expect(within(row).getByText("Grok")).toBeTruthy();
+
+  // Showing offline adds the 5th CLI (+1 overflow chip) and auto-expands the machine so the offline CLI can be deleted.
+  fireEvent.click(screen.getByLabelText(t("runtimeShowOffline")));
+  expect(within(row).getByText(t("runtimeCliOverflow", { count: 1 }))).toBeTruthy();
+  const detailRegion = within(screen.getByRole("region", { name: t("runtimeMachineCliList", { name: "Build station" }) }));
+  const deleteCli = detailRegion.getByRole("button", {
+    name: t("runtimeDeleteCliNamed", { name: "Build station", cli: cliKindLabel("cursor") }),
+  });
+  fireEvent.click(deleteCli);
+  const confirm = within(screen.getByRole("dialog", { name: t("runtimeConfirmDelete") }));
+  fireEvent.click(confirm.getByRole("button", { name: t("runtimeConfirmDelete") }));
+  await vi.waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(writes).toEqual([{ path: "/api/runtimes/rt-5", method: "DELETE", body: undefined }]);
 });
 
 test("an empty workspace points to the connect dialog", async () => {
@@ -353,7 +443,9 @@ test("the providers toggle inspects any online runtime without adding buttons to
     return Response.json({ runtimes: [runtime, offline, second] });
   }, "member");
   const toggle = await screen.findByRole("button", { name: t("runtimeProvidersShow") });
-  expect(within(screen.getByRole("row", { name: /Build station/u })).queryByRole("button")).toBeNull();
+  const buildRow = within(screen.getByRole("row", { name: /Build station/u }));
+  expect(buildRow.getByRole("button", { name: t("runtimeExpandMachine", { name: "Build station" }) }).getAttribute("aria-expanded")).toBe("false");
+  expect(buildRow.queryByRole("button", { name: t("runtimeDelete") })).toBeNull();
   expect(toggle.getAttribute("aria-expanded")).toBe("false");
   expect(probes).toEqual([]);
 
@@ -417,6 +509,7 @@ test("each runtime shows a tinted engine badge with its version while keeping th
     const cell = row.getByRole("cell", { name: raw });
     expect(within(cell).getByText(label).className).toContain(tint);
     expect(within(cell).getByText(version)).toBeTruthy();
-    expect(row.queryAllByRole("button")).toHaveLength(0);
+    expect(row.getByRole("button", { name: t("runtimeExpandMachine", { name: machine }) })).toBeTruthy();
+    expect(row.queryByRole("button", { name: t("runtimeDelete") })).toBeNull();
   }
 });

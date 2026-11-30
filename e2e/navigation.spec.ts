@@ -13,7 +13,7 @@ async function created<T>(response: Awaited<ReturnType<typeof write>>): Promise<
   return response.json() as Promise<T>;
 }
 
-test("the workforce tabs switch between agents and squads and the squad roster edits in a dialog", async ({ page, context }) => {
+test("the team hub switches across agents, squads, members, skills, runtimes, and usage and edits the squad roster in a dialog", async ({ page, context }) => {
   await context.route(url => url.origin !== webUrl, route => route.abort());
   const owner = await workspace(page);
   const lead = await created<{ id: string }>(await write(page, "POST", "/api/agents", owner.id, { name: "Squad lead", max_concurrency: 1 }));
@@ -25,17 +25,41 @@ test("the workforce tabs switch between agents and squads and the squad roster e
 
   await link(sidebar(page), t("navWorkforce")).click();
   await expect(page).toHaveURL(`/${owner.slug}/agents`);
-  await expect(page.getByRole("heading", { name: t("navWorkforce"), level: 1 })).toBeVisible();
-  const tabs = page.getByRole("navigation", { name: t("workforceNav"), exact: true });
-  await expect(link(tabs, t("agents"))).toHaveAttribute("aria-current", "page");
+  await expect(page.getByRole("heading", { name: t("agents"), level: 1 })).toBeVisible();
+  const teamNav = page.getByRole("navigation", { name: t("workforceNav"), exact: true });
+  await expect(link(teamNav, t("teamAllAgents"))).toHaveAttribute("aria-current", "page");
   await expect(link(page, "Squad lead")).toBeVisible();
   await expect(link(page, "Squad reviewer")).toBeVisible();
 
-  await link(tabs, t("navSquads")).click();
+  await link(teamNav, t("teamNavMembers")).click();
+  await expect(page).toHaveURL(`/${owner.slug}/members`);
+  await expect(page.getByRole("heading", { name: t("settingsNavMembers"), level: 1 })).toBeVisible();
+  await expect(link(teamNav, t("teamNavMembers"))).toHaveAttribute("aria-current", "page");
+  await expect(link(sidebar(page), t("navWorkforce"))).toHaveAttribute("aria-current", "page");
+
+  await link(teamNav, t("teamNavSkills")).click();
+  await expect(page).toHaveURL(`/${owner.slug}/skills`);
+  await expect(page.getByRole("heading", { name: t("skills"), level: 1 })).toBeVisible();
+  await expect(link(teamNav, t("teamNavSkills"))).toHaveAttribute("aria-current", "page");
+  await expect(link(sidebar(page), t("navWorkforce"))).toHaveAttribute("aria-current", "page");
+
+  await link(teamNav, t("runtimes")).click();
+  await expect(page).toHaveURL(`/${owner.slug}/runtimes`);
+  await expect(page.getByRole("heading", { name: t("runtimes"), level: 1 })).toBeVisible();
+  await expect(link(teamNav, t("runtimes"))).toHaveAttribute("aria-current", "page");
+  await expect(link(sidebar(page), t("navWorkforce"))).toHaveAttribute("aria-current", "page");
+
+  await link(teamNav, t("teamNavUsage")).click();
+  await expect(page).toHaveURL(`/${owner.slug}/usage`);
+  await expect(page.getByRole("heading", { name: t("usage"), level: 1 })).toBeVisible();
+  await expect(link(teamNav, t("teamNavUsage"))).toHaveAttribute("aria-current", "page");
+  await expect(link(sidebar(page), t("navWorkforce"))).toHaveAttribute("aria-current", "page");
+
+  await link(teamNav, t("navSquads")).click();
   await expect(page).toHaveURL(`/${owner.slug}/squads`);
-  await expect(link(tabs, t("navSquads"))).toHaveAttribute("aria-current", "page");
-  await expect(link(tabs, t("agents"))).not.toHaveAttribute("aria-current", "page");
-  // Both tabs live under one sidebar entry.
+  await expect(link(teamNav, t("navSquads"))).toHaveAttribute("aria-current", "page");
+  await expect(link(teamNav, t("teamAllAgents"))).not.toHaveAttribute("aria-current", "page");
+  // Every Team Hub section stays under the single sidebar entry.
   await expect(link(sidebar(page), t("navWorkforce"))).toHaveAttribute("aria-current", "page");
 
   await link(page, "Release squad").click();

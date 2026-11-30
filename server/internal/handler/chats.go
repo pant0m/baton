@@ -219,13 +219,18 @@ func (h *Handler) getChat(w http.ResponseWriter, r *http.Request) {
 	for _, row := range out.Messages {
 		messages = append(messages, chatMessageResponse{ChatMessage: row})
 	}
+	runSummaries := out.RunSummaries
+	if runSummaries == nil {
+		runSummaries = []service.ChatRunSummary{}
+	}
 	writeJSON(w, http.StatusOK, struct {
 		Chat                 chatResponse               `json:"chat"`
 		Messages             []chatMessageResponse      `json:"messages"`
 		ActiveRun            *runResponse               `json:"active_run"`
 		QueuedRuns           []runResponse              `json:"queued_runs"`
+		RunSummaries         []service.ChatRunSummary   `json:"run_summaries"`
 		PendingDraftRecovery *service.ChatDraftRecovery `json:"pending_draft_recovery"`
-	}{toChatResponse(out.Chat), messages, activeRun, queuedRuns, out.PendingDraftRecovery})
+	}{toChatResponse(out.Chat), messages, activeRun, queuedRuns, runSummaries, out.PendingDraftRecovery})
 }
 
 func (h *Handler) updateChat(w http.ResponseWriter, r *http.Request) {

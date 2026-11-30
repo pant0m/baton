@@ -29,6 +29,7 @@ type UsageTotals struct {
 	CompletedRuns    int64    `json:"completed_runs"`
 	FailedRuns       int64    `json:"failed_runs"`
 	CancelledRuns    int64    `json:"cancelled_runs"`
+	DurationMS       int64    `json:"duration_ms"`
 	InputTokens      int64    `json:"input_tokens"`
 	OutputTokens     int64    `json:"output_tokens"`
 	CacheReadTokens  int64    `json:"cache_read_tokens"`
@@ -40,16 +41,22 @@ type UsageTotals struct {
 }
 
 type UsageDay struct {
-	Date        string   `json:"date"`
-	RunCount    int64    `json:"run_count"`
-	TotalTokens int64    `json:"total_tokens"`
-	CostUSD     *float64 `json:"cost_usd"`
+	Date             string   `json:"date"`
+	RunCount         int64    `json:"run_count"`
+	DurationMS       int64    `json:"duration_ms"`
+	InputTokens      int64    `json:"input_tokens"`
+	OutputTokens     int64    `json:"output_tokens"`
+	CacheReadTokens  int64    `json:"cache_read_tokens"`
+	CacheWriteTokens int64    `json:"cache_write_tokens"`
+	TotalTokens      int64    `json:"total_tokens"`
+	CostUSD          *float64 `json:"cost_usd"`
 }
 
 type UsageModel struct {
 	Provider         string   `json:"provider"`
 	Model            string   `json:"model"`
 	RunCount         int64    `json:"run_count"`
+	DurationMS       int64    `json:"duration_ms"`
 	InputTokens      int64    `json:"input_tokens"`
 	OutputTokens     int64    `json:"output_tokens"`
 	CacheReadTokens  int64    `json:"cache_read_tokens"`
@@ -65,10 +72,12 @@ type UsageAgent struct {
 	RunCount         int64     `json:"run_count"`
 	CompletedRuns    int64     `json:"completed_runs"`
 	FailedRuns       int64     `json:"failed_runs"`
+	DurationMS       int64     `json:"duration_ms"`
 	TotalTokens      int64     `json:"total_tokens"`
 	CostUSD          *float64  `json:"cost_usd"`
 	CostReportedRows int64     `json:"cost_reported_rows"`
 	CostTotalRows    int64     `json:"cost_total_rows"`
+	CostMissingRuns  int64     `json:"cost_missing_runs"`
 }
 
 type UsageSummary struct {
@@ -176,13 +185,24 @@ func (s *UsageService) Summary(ctx context.Context, wsID, caller uuid.UUID, rang
 
 	out.Totals = UsageTotals{
 		RunCount: totals.RunCount, CompletedRuns: totals.CompletedRuns, FailedRuns: totals.FailedRuns, CancelledRuns: totals.CancelledRuns,
+		DurationMS:  totals.DurationMs,
 		InputTokens: totals.InputTokens, OutputTokens: totals.OutputTokens,
 		CacheReadTokens: totals.CacheReadTokens, CacheWriteTokens: totals.CacheWriteTokens, TotalTokens: totals.TotalTokens,
 		CostUSD:          reportedCost(totals.CostUsd, totals.CostReportedRows),
 		CostReportedRows: totals.CostReportedRows, CostTotalRows: totals.CostTotalRows,
 	}
 	toDay := func(row db.UsageDailyRow) UsageDay {
-		return UsageDay{Date: row.Day, RunCount: row.RunCount, TotalTokens: row.TotalTokens, CostUSD: reportedCost(row.CostUsd, row.CostReportedRows)}
+		return UsageDay{
+			Date:             row.Day,
+			RunCount:         row.RunCount,
+			DurationMS:       row.DurationMs,
+			InputTokens:      row.InputTokens,
+			OutputTokens:     row.OutputTokens,
+			CacheReadTokens:  row.CacheReadTokens,
+			CacheWriteTokens: row.CacheWriteTokens,
+			TotalTokens:      row.TotalTokens,
+			CostUSD:          reportedCost(row.CostUsd, row.CostReportedRows),
+		}
 	}
 	if days > 0 {
 		byDate := make(map[string]db.UsageDailyRow, len(daily))
@@ -205,7 +225,7 @@ func (s *UsageService) Summary(ctx context.Context, wsID, caller uuid.UUID, rang
 	}
 	for _, row := range byModel {
 		out.ByModel = append(out.ByModel, UsageModel{
-			Provider: row.Provider, Model: row.Model, RunCount: row.RunCount,
+			Provider: row.Provider, Model: row.Model, RunCount: row.RunCount, DurationMS: row.DurationMs,
 			InputTokens: row.InputTokens, OutputTokens: row.OutputTokens,
 			CacheReadTokens: row.CacheReadTokens, CacheWriteTokens: row.CacheWriteTokens, TotalTokens: row.TotalTokens,
 			CostUSD:          reportedCost(row.CostUsd, row.CostReportedRows),
@@ -215,9 +235,11 @@ func (s *UsageService) Summary(ctx context.Context, wsID, caller uuid.UUID, rang
 	for _, row := range byAgent {
 		out.ByAgent = append(out.ByAgent, UsageAgent{
 			AgentID: row.AgentID, RunCount: row.RunCount, CompletedRuns: row.CompletedRuns, FailedRuns: row.FailedRuns,
+			DurationMS:       row.DurationMs,
 			TotalTokens:      row.TotalTokens,
 			CostUSD:          reportedCost(row.CostUsd, row.CostReportedRows),
 			CostReportedRows: row.CostReportedRows, CostTotalRows: row.CostTotalRows,
+			CostMissingRuns: row.CostMissingRuns,
 		})
 	}
 	return out, nil

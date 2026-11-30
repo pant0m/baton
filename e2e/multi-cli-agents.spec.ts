@@ -55,16 +55,25 @@ async function expectEngine(root: Locator, label: string, version?: string) {
 test("one daemon registers Pi, Claude Code and Codex runtimes with live provider readiness", async ({ page, stack }) => {
   const { owner, daemon } = stack;
 
-  await test.step("The runtimes page lists one online row per CLI on the same machine", async () => {
+  await test.step("The runtimes page groups all CLIs under one machine row and expands per-CLI details", async () => {
     await page.goto(paths.runtimes(owner.slug));
-    const rows = page.getByRole("row").filter({ hasText: daemon.machineName });
-    await expect(rows).toHaveCount(3);
+    const machineRow = page.getByRole("row").filter({ hasText: daemon.machineName });
+    await expect(machineRow).toHaveCount(1);
+    await expect(machineRow.getByText(t("runtimeOnline"), { exact: true })).toBeVisible();
     for (const engine of engines) {
-      // The screen-reader name keeps the exact reported identity, so it pins each row to one CLI.
-      const row = rows.filter({ hasText: new RegExp(`${engine.kind} ${engine.version.replaceAll(".", "\\.")}`, "u") });
-      await expect(row).toHaveCount(1);
-      await expectEngine(row, engine.label, engine.version);
-      await expect(row.getByText(t("runtimeOnline"), { exact: true })).toBeVisible();
+      await expectEngine(machineRow, engine.label);
+    }
+
+    await machineRow.getByRole("button", { name: t("runtimeExpandMachine", { name: daemon.machineName }), exact: true }).click();
+    const detail = page.getByRole("region", { name: t("runtimeMachineCliList", { name: daemon.machineName }), exact: true });
+    await expect(detail).toBeVisible();
+    for (const engine of engines) {
+      const item = detail.getByRole("listitem").filter({
+        hasText: new RegExp(`${engine.kind} ${engine.version.replaceAll(".", "\\.")}`, "u"),
+      });
+      await expect(item).toHaveCount(1);
+      await expectEngine(item, engine.label, engine.version);
+      await expect(item.getByText(t("runtimeOnline"), { exact: true })).toBeVisible();
     }
   });
 

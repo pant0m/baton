@@ -174,4 +174,7 @@ export const chatMessages = {
   chatStreamToolsRunningSummary: "正在执行第 {step} 步 · {name}",
   chatStreamToolsCompletedSummary: "已完成 {total} 步（点击展开详情）",
   chatStreamToolsFailedSummary: "{total} 步（含 {failed} 处失败，点击展开详情）",
+  chatRunMetaDurationTools: "用时 {duration} · {count} 步",
+  chatRunMetaDuration: "用时 {duration}",
+  chatRunMetaTools: "{count} 步",
 } as const;

@@ -4,7 +4,7 @@
 
 -- name: UsageTotals :one
 WITH matched AS (
-    SELECT r.id, r.workspace_id, r.status FROM runs r
+    SELECT r.id, r.workspace_id, r.status, r.started_at, r.finished_at FROM runs r
     WHERE r.workspace_id = @workspace_id
         AND (sqlc.narg(since)::timestamptz IS NULL OR r.created_at >= sqlc.narg(since)::timestamptz)
         AND CASE WHEN sqlc.narg(chat_owner)::uuid IS NULL THEN r.issue_id IS NOT NULL
@@ -21,6 +21,7 @@ SELECT
     (SELECT count(*) FROM matched WHERE status = 'completed')::bigint AS completed_runs,
     (SELECT count(*) FROM matched WHERE status = 'failed')::bigint AS failed_runs,
     (SELECT count(*) FROM matched WHERE status = 'cancelled')::bigint AS cancelled_runs,
+    COALESCE((SELECT sum(GREATEST(0, (EXTRACT(EPOCH FROM (finished_at - started_at)) * 1000))::bigint) FROM matched WHERE started_at IS NOT NULL AND finished_at IS NOT NULL), 0)::bigint AS duration_ms,
     COALESCE(sum(matched_usage.input_tokens), 0)::bigint AS input_tokens,
     COALESCE(sum(matched_usage.output_tokens), 0)::bigint AS output_tokens,
     COALESCE(sum(matched_usage.cache_read_tokens), 0)::bigint AS cache_read_tokens,
@@ -33,7 +34,7 @@ FROM matched_usage;
 
 -- name: UsageDaily :many
 WITH matched AS (
-    SELECT r.id, r.workspace_id, r.created_at FROM runs r
+    SELECT r.id, r.workspace_id, r.created_at, r.started_at, r.finished_at FROM runs r
     WHERE r.workspace_id = @workspace_id
         AND (sqlc.narg(since)::timestamptz IS NULL OR r.created_at >= sqlc.narg(since)::timestamptz)
         AND CASE WHEN sqlc.narg(chat_owner)::uuid IS NULL THEN r.issue_id IS NOT NULL
@@ -41,21 +42,41 @@ WITH matched AS (
                 SELECT 1 FROM chats c
                 WHERE c.workspace_id = r.workspace_id AND c.id = r.chat_id AND c.owner_user_id = sqlc.narg(chat_owner)::uuid
             ) END
+), usage_by_run AS (
+    SELECT
+        u.run_id,
+        COALESCE(sum(u.input_tokens), 0)::bigint AS input_tokens,
+        COALESCE(sum(u.output_tokens), 0)::bigint AS output_tokens,
+        COALESCE(sum(u.cache_read_tokens), 0)::bigint AS cache_read_tokens,
+        COALESCE(sum(u.cache_write_tokens), 0)::bigint AS cache_write_tokens,
+        COALESCE(sum(u.total_tokens), 0)::bigint AS total_tokens,
+        COALESCE(sum(u.cost_usd), 0)::double precision AS cost_usd,
+        count(u.cost_usd)::bigint AS cost_reported_rows
+    FROM run_usage u
+    JOIN matched m ON m.workspace_id = u.workspace_id AND m.id = u.run_id
+    GROUP BY u.run_id
 )
 SELECT
     to_char(m.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD')::text AS day,
-    count(DISTINCT m.id)::bigint AS run_count,
+    count(*)::bigint AS run_count,
+    COALESCE(sum(CASE WHEN m.started_at IS NOT NULL AND m.finished_at IS NOT NULL
+        THEN GREATEST(0, (EXTRACT(EPOCH FROM (m.finished_at - m.started_at)) * 1000))::bigint
+        ELSE 0 END), 0)::bigint AS duration_ms,
+    COALESCE(sum(u.input_tokens), 0)::bigint AS input_tokens,
+    COALESCE(sum(u.output_tokens), 0)::bigint AS output_tokens,
+    COALESCE(sum(u.cache_read_tokens), 0)::bigint AS cache_read_tokens,
+    COALESCE(sum(u.cache_write_tokens), 0)::bigint AS cache_write_tokens,
     COALESCE(sum(u.total_tokens), 0)::bigint AS total_tokens,
     COALESCE(sum(u.cost_usd), 0)::double precision AS cost_usd,
-    count(u.cost_usd)::bigint AS cost_reported_rows
+    COALESCE(sum(u.cost_reported_rows), 0)::bigint AS cost_reported_rows
 FROM matched m
-LEFT JOIN run_usage u ON u.workspace_id = m.workspace_id AND u.run_id = m.id
+LEFT JOIN usage_by_run u ON u.run_id = m.id
 GROUP BY day
 ORDER BY day;
 
 -- name: UsageByModel :many
 WITH matched AS (
-    SELECT r.id, r.workspace_id FROM runs r
+    SELECT r.id, r.workspace_id, r.started_at, r.finished_at FROM runs r
     WHERE r.workspace_id = @workspace_id
         AND (sqlc.narg(since)::timestamptz IS NULL OR r.created_at >= sqlc.narg(since)::timestamptz)
         AND CASE WHEN sqlc.narg(chat_owner)::uuid IS NULL THEN r.issue_id IS NOT NULL
@@ -68,6 +89,9 @@ SELECT
     u.provider,
     u.model,
     count(DISTINCT u.run_id)::bigint AS run_count,
+    COALESCE(sum(CASE WHEN m.started_at IS NOT NULL AND m.finished_at IS NOT NULL
+        THEN GREATEST(0, (EXTRACT(EPOCH FROM (m.finished_at - m.started_at)) * 1000))::bigint
+        ELSE 0 END), 0)::bigint AS duration_ms,
     sum(u.input_tokens)::bigint AS input_tokens,
     sum(u.output_tokens)::bigint AS output_tokens,
     sum(u.cache_read_tokens)::bigint AS cache_read_tokens,
@@ -83,7 +107,7 @@ ORDER BY total_tokens DESC, u.provider ASC, u.model ASC;
 
 -- name: UsageByAgent :many
 WITH matched AS (
-    SELECT r.id, r.workspace_id, r.agent_id, r.status, r.retry_of_run_id FROM runs r
+    SELECT r.id, r.workspace_id, r.agent_id, r.status, r.retry_of_run_id, r.started_at, r.finished_at FROM runs r
     WHERE r.workspace_id = @workspace_id
         AND (sqlc.narg(issue_id)::uuid IS NULL OR r.issue_id = sqlc.narg(issue_id)::uuid)
         AND (sqlc.narg(since)::timestamptz IS NULL OR r.created_at >= sqlc.narg(since)::timestamptz)
@@ -92,26 +116,43 @@ WITH matched AS (
                 SELECT 1 FROM chats c
                 WHERE c.workspace_id = r.workspace_id AND c.id = r.chat_id AND c.owner_user_id = sqlc.narg(chat_owner)::uuid
             ) END
+), usage_by_run AS (
+    SELECT
+        u.run_id,
+        COALESCE(sum(u.input_tokens), 0)::bigint AS input_tokens,
+        COALESCE(sum(u.output_tokens), 0)::bigint AS output_tokens,
+        COALESCE(sum(u.cache_read_tokens), 0)::bigint AS cache_read_tokens,
+        COALESCE(sum(u.cache_write_tokens), 0)::bigint AS cache_write_tokens,
+        COALESCE(sum(u.total_tokens), 0)::bigint AS total_tokens,
+        COALESCE(sum(u.cost_usd), 0)::double precision AS cost_usd,
+        count(u.cost_usd)::bigint AS cost_reported_rows,
+        count(*)::bigint AS cost_total_rows
+    FROM run_usage u
+    JOIN matched m ON m.workspace_id = u.workspace_id AND m.id = u.run_id
+    GROUP BY u.run_id
 )
 SELECT
     COALESCE(m.agent_id, '00000000-0000-0000-0000-000000000000'::uuid)::uuid AS agent_id,
     (GROUPING(m.agent_id) = 1)::boolean AS is_total,
-    count(DISTINCT m.id)::bigint AS run_count,
-    (count(DISTINCT m.id) FILTER (WHERE m.status = 'completed'))::bigint AS completed_runs,
-    (count(DISTINCT m.id) FILTER (WHERE m.status = 'failed'))::bigint AS failed_runs,
-    (count(DISTINCT m.id) FILTER (WHERE m.status = 'cancelled'))::bigint AS cancelled_runs,
-    (count(DISTINCT m.id) FILTER (WHERE m.retry_of_run_id IS NOT NULL))::bigint AS retry_count,
+    count(*)::bigint AS run_count,
+    (count(*) FILTER (WHERE m.status = 'completed'))::bigint AS completed_runs,
+    (count(*) FILTER (WHERE m.status = 'failed'))::bigint AS failed_runs,
+    (count(*) FILTER (WHERE m.status = 'cancelled'))::bigint AS cancelled_runs,
+    (count(*) FILTER (WHERE m.retry_of_run_id IS NOT NULL))::bigint AS retry_count,
+    COALESCE(sum(CASE WHEN m.started_at IS NOT NULL AND m.finished_at IS NOT NULL
+        THEN GREATEST(0, (EXTRACT(EPOCH FROM (m.finished_at - m.started_at)) * 1000))::bigint
+        ELSE 0 END), 0)::bigint AS duration_ms,
     COALESCE(sum(u.input_tokens), 0)::bigint AS input_tokens,
     COALESCE(sum(u.output_tokens), 0)::bigint AS output_tokens,
     COALESCE(sum(u.cache_read_tokens), 0)::bigint AS cache_read_tokens,
     COALESCE(sum(u.cache_write_tokens), 0)::bigint AS cache_write_tokens,
     COALESCE(sum(u.total_tokens), 0)::bigint AS total_tokens,
     COALESCE(sum(u.cost_usd), 0)::double precision AS cost_usd,
-    count(u.cost_usd)::bigint AS cost_reported_rows,
-    count(u.run_id)::bigint AS cost_total_rows,
-    (count(DISTINCT m.id) - count(DISTINCT m.id) FILTER (WHERE u.cost_usd IS NOT NULL))::bigint AS cost_missing_runs
+    COALESCE(sum(u.cost_reported_rows), 0)::bigint AS cost_reported_rows,
+    COALESCE(sum(u.cost_total_rows), 0)::bigint AS cost_total_rows,
+    (count(*) FILTER (WHERE COALESCE(u.cost_reported_rows, 0) = 0))::bigint AS cost_missing_runs
 FROM matched m
-LEFT JOIN run_usage u ON u.workspace_id = m.workspace_id AND u.run_id = m.id
+LEFT JOIN usage_by_run u ON u.run_id = m.id
 GROUP BY GROUPING SETS ((m.agent_id), ())
 HAVING GROUPING(m.agent_id) = 0 OR sqlc.narg(issue_id)::uuid IS NOT NULL
 ORDER BY is_total DESC, total_tokens DESC, run_count DESC, agent_id ASC;

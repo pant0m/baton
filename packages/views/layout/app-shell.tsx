@@ -3,10 +3,13 @@
 import { matchesSection, paths } from "@baton/core";
 import {
   Avatar, BadgeRibbonIcon, Button, Callout, ChecklistIcon, ChevronsUpDownIcon, CollapseSidebarIcon,
-  Drawer, ExpandSidebarIcon, IconButton, InboxIcon, LogoutIcon, Menu, MenuIcon, PlusIcon, ProjectBoardIcon,
-  SearchIcon, SettingsGearIcon, SpeechIcon, TeamIcon, TerminalIcon,
+  CopyIcon, Drawer, ExpandSidebarIcon, FlowchartIcon, IconButton, InboxIcon, LogoutIcon, Menu, MenuIcon, PlusIcon,
+  ProjectBoardIcon, SearchIcon, SettingsGearIcon, SpeechIcon, TeamIcon, useCopy,
 } from "@baton/ui";
-import { useEffect, useId, useLayoutEffect, useRef, useState, type MouseEventHandler, type ReactNode } from "react";
+import {
+  useEffect, useId, useLayoutEffect, useRef, useState,
+  type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type MouseEventHandler, type ReactNode,
+} from "react";
 import { QuickChatDrawer } from "../chats/quick-chat-drawer";
 import { errorMessage } from "../shared/error-message";
 import { t } from "../i18n";
@@ -41,12 +44,10 @@ const primaryNavItems: readonly NavItem[] = [
   {
     key: "workforce",
     href: paths.agents,
-    matchPaths: [paths.agents, paths.squads],
+    matchPaths: [paths.agents, paths.squads, paths.members, paths.skills, paths.runtimes, paths.usage],
     label: t("navWorkforce"),
     icon: TeamIcon,
   },
-  { key: "skills", href: paths.skills, label: t("skills"), icon: BadgeRibbonIcon },
-  { key: "runtimes", href: paths.runtimes, label: t("runtimes"), icon: TerminalIcon },
 ];
 
 const settingsNavItem: NavItem = {
@@ -186,6 +187,133 @@ function QuickChatLauncher({ quickChat, restoreFocus }: { quickChat: QuickChatVa
   );
 }
 
+type WorkspaceContextMenuState = {
+  x: number;
+  y: number;
+  workspace: { name: string; slug: string };
+};
+
+function WorkspaceContextMenu({ state, onClose, onNavigate, onCopyLink }: {
+  state: WorkspaceContextMenuState;
+  onClose: () => void;
+  onNavigate: (href: string) => void;
+  onCopyLink: (slug: string) => void;
+}) {
+  const panelRef = useRef<HTMLDivElement>(null);
+  const [position, setPosition] = useState({ x: state.x, y: state.y });
+
+  useLayoutEffect(() => {
+    const panel = panelRef.current;
+    if (!panel) return;
+    const margin = 8;
+    const rect = panel.getBoundingClientRect();
+    if (rect.width > 0 && rect.height > 0) {
+      const maxX = Math.max(margin, window.innerWidth - rect.width - margin);
+      const maxY = Math.max(margin, window.innerHeight - rect.height - margin);
+      const clampedX = Math.min(Math.max(margin, state.x), maxX);
+      const clampedY = Math.min(Math.max(margin, state.y), maxY);
+      setPosition(current => (current.x === clampedX && current.y === clampedY ? current : { x: clampedX, y: clampedY }));
+    }
+    panel.querySelector<HTMLButtonElement>('[role="menuitem"]')?.focus();
+  }, [state.x, state.y]);
+
+  useEffect(() => {
+    function onPointerDown(event: Event) {
+      if (event.target instanceof Node && !panelRef.current?.contains(event.target)) onClose();
+    }
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        onClose();
+      }
+    }
+    window.addEventListener("pointerdown", onPointerDown, true);
+    window.addEventListener("mousedown", onPointerDown, true);
+    window.addEventListener("keydown", onKeyDown, true);
+    window.addEventListener("resize", onClose);
+    return () => {
+      window.removeEventListener("pointerdown", onPointerDown, true);
+      window.removeEventListener("mousedown", onPointerDown, true);
+      window.removeEventListener("keydown", onKeyDown, true);
+      window.removeEventListener("resize", onClose);
+    };
+  }, [onClose]);
+
+  function onMenuKeyDown(event: ReactKeyboardEvent<HTMLDivElement>) {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      onClose();
+      return;
+    }
+    if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
+    const buttons = Array.from(panelRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]') ?? []);
+    if (!buttons.length) return;
+    event.preventDefault();
+    const index = buttons.indexOf(event.target as HTMLButtonElement);
+    const next = event.key === "Home" ? 0 : event.key === "End" ? buttons.length - 1 :
+      index < 0 ? (event.key === "ArrowDown" ? 0 : buttons.length - 1) :
+      (index + (event.key === "ArrowDown" ? 1 : -1) + buttons.length) % buttons.length;
+    buttons[next]?.focus();
+  }
+
+  const slug = state.workspace.slug;
+  const actionItems = [
+    { id: "general", label: t("workspaceActionGeneral"), icon: <SettingsGearIcon />, run: () => onNavigate(paths.settingsGeneral(slug)) },
+    { id: "members", label: t("workspaceActionMembers"), icon: <TeamIcon />, run: () => onNavigate(paths.members(slug)) },
+    { id: "workflows", label: t("workspaceActionWorkflows"), icon: <FlowchartIcon />, run: () => onNavigate(paths.settingsWorkflows(slug)) },
+    { id: "copy-link", label: t("workspaceActionCopyLink"), icon: <CopyIcon />, run: () => onCopyLink(slug) },
+  ];
+
+  const itemClass = "flex w-full cursor-pointer items-center gap-2 rounded-control px-2.5 py-1.5 text-left text-control leading-5 text-ink transition-colors hover:bg-surface-subtle focus-visible:bg-surface-subtle focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-action";
+
+  return (
+    <div
+      ref={panelRef}
+      role="menu"
+      aria-label={t("workspaceManageMenu")}
+      onKeyDown={onMenuKeyDown}
+      style={{ left: `${position.x}px`, top: `${position.y}px` }}
+      className="fixed z-50 grid w-56 gap-px rounded-panel border border-divider bg-surface p-1 shadow-(--shadow-popover)"
+    >
+      <div role="presentation" className="truncate px-2.5 pt-1.5 pb-1 text-caption font-medium text-muted">
+        {state.workspace.name}
+      </div>
+      {actionItems.map(item => (
+        <button
+          key={item.id}
+          type="button"
+          role="menuitem"
+          tabIndex={-1}
+          className={itemClass}
+          onClick={() => {
+            onClose();
+            item.run();
+          }}
+        >
+          <span className="text-muted">{item.icon}</span>
+          <span className="truncate">{item.label}</span>
+        </button>
+      ))}
+      <div role="separator" className="my-1 border-t border-divider" />
+      <button
+        type="button"
+        role="menuitem"
+        tabIndex={-1}
+        className={itemClass}
+        onClick={() => {
+          onClose();
+          onNavigate(paths.onboarding());
+        }}
+      >
+        <span className="text-muted"><PlusIcon /></span>
+        <span className="truncate">{t("workspaceActionCreateNew")}</span>
+      </button>
+    </div>
+  );
+}
+
 export function AppShell({ children }: { children: ReactNode }) {
   return (
     <QuickChatProvider>
@@ -220,11 +348,14 @@ function AppShellFrame({ children }: { children: ReactNode }) {
   const [lastPathname, setLastPathname] = useState(pathname);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
+  const [workspaceContextMenu, setWorkspaceContextMenu] = useState<WorkspaceContextMenuState | null>(null);
+  const { status: copyLinkStatus, copy: copyLink } = useCopy(2000);
   const settingsRoot = paths.settings(workspace.slug);
 
   if (pathname !== lastPathname) {
     setLastPathname(pathname);
     setDrawerOpen(false);
+    setWorkspaceContextMenu(null);
   }
 
   useLayoutEffect(() => {
@@ -306,6 +437,30 @@ function AppShellFrame({ children }: { children: ReactNode }) {
     else quickChat?.openDrawer();
   }
 
+  function copyWorkspaceUrl(targetSlug: string) {
+    void copyLink(`${window.location.origin}${paths.issues(targetSlug)}`);
+  }
+
+  function handleWorkspaceContextMenu(event: ReactMouseEvent<HTMLElement>) {
+    event.preventDefault();
+    event.stopPropagation();
+    let target: { name: string; slug: string } = { name: workspace.name, slug: workspace.slug };
+    if (event.target instanceof Element) {
+      const radio = event.target.closest('[role="menuitemradio"]');
+      const labelText = radio?.textContent?.trim();
+      if (labelText) {
+        const matched = me.workspaces.find(item => labelText.includes(`${item.name} (${item.slug})`));
+        if (matched) target = { name: matched.name, slug: matched.slug };
+      }
+    }
+    const margin = 8;
+    const viewportWidth = window.innerWidth || 1024;
+    const viewportHeight = window.innerHeight || 768;
+    const x = Math.min(Math.max(margin, event.clientX), Math.max(margin, viewportWidth - 232));
+    const y = Math.min(Math.max(margin, event.clientY), Math.max(margin, viewportHeight - 228));
+    setWorkspaceContextMenu({ x, y, workspace: target });
+  }
+
   // Chat panes manage their own scrolling, so the page itself must not scroll.
   const fullHeight = onChatsRoute;
   const toggleLabel = t(collapsed ? "expandSidebar" : "collapseSidebar");
@@ -318,7 +473,10 @@ function AppShellFrame({ children }: { children: ReactNode }) {
     <div className={`${fullHeight ? "flex h-dvh flex-col" : "min-h-dvh"} md:grid ${collapsed ? "md:grid-cols-[3.5rem_minmax(0,1fr)]" : "md:grid-cols-[13.75rem_minmax(0,1fr)]"}`}>
       <aside className={`border-b border-divider bg-chrome md:sticky md:top-0 md:flex md:h-dvh md:flex-col
         md:gap-4 md:overflow-y-auto md:border-r md:border-b-0 ${collapsed ? "md:px-2 md:py-3" : "md:p-3"}`}>
-        <div className={`flex min-h-12 items-center gap-2 px-4 md:min-h-8 md:px-0 ${collapsed ? "md:flex-col md:gap-2" : "md:pl-1"}`}>
+        <div
+          onContextMenu={handleWorkspaceContextMenu}
+          className={`flex min-h-12 items-center gap-2 px-4 md:min-h-8 md:px-0 ${collapsed ? "md:flex-col md:gap-2" : "md:pl-1"}`}
+        >
           <span aria-hidden="true" className="flex size-[1.625rem] shrink-0 items-center justify-center rounded-md bg-action text-xs font-semibold text-on-action select-none">
             {monogramOf(workspace.name)}
           </span>
@@ -339,6 +497,30 @@ function AppShellFrame({ children }: { children: ReactNode }) {
                   if (item.slug !== workspace.slug) push(paths.workspace(item.slug));
                 },
               })),
+              {
+                id: "manage-general",
+                group: t("workspaceManageGroup"),
+                label: t("workspaceActionGeneral"),
+                onSelect: () => push(paths.settingsGeneral(workspace.slug)),
+              },
+              {
+                id: "manage-members",
+                group: t("workspaceManageGroup"),
+                label: t("workspaceActionMembers"),
+                onSelect: () => push(paths.members(workspace.slug)),
+              },
+              {
+                id: "manage-workflows",
+                group: t("workspaceManageGroup"),
+                label: t("workspaceActionWorkflows"),
+                onSelect: () => push(paths.settingsWorkflows(workspace.slug)),
+              },
+              {
+                id: "manage-copy-link",
+                group: t("workspaceManageGroup"),
+                label: t("workspaceActionCopyLink"),
+                onSelect: () => copyWorkspaceUrl(workspace.slug),
+              },
               {
                 id: "new-workspace",
                 label: t("workspaceCreateNew"),
@@ -375,9 +557,23 @@ function AppShellFrame({ children }: { children: ReactNode }) {
           {disconnected && <p className="rounded-control bg-warning-surface px-3 py-2 text-caption text-warning-ink">
             {t("realtimeDisconnected")}
           </p>}
+          {copyLinkStatus === "copied" && (
+            <p role="status" className="mt-1 inline-flex rounded-control border border-divider bg-surface px-3 py-1.5 text-caption text-ink shadow-(--shadow-popover)">
+              {t("workspaceLinkCopied")}
+            </p>
+          )}
         </div>
         {children}
       </main>
+      {workspaceContextMenu && (
+        <WorkspaceContextMenu
+          key={`${workspaceContextMenu.workspace.slug}:${workspaceContextMenu.x}:${workspaceContextMenu.y}`}
+          state={workspaceContextMenu}
+          onClose={() => setWorkspaceContextMenu(null)}
+          onNavigate={push}
+          onCopyLink={copyWorkspaceUrl}
+        />
+      )}
       {quickChat && !onChatsRoute && (quickChat.open
         ? <QuickChatDrawer quickChat={quickChat} />
         : <QuickChatLauncher quickChat={quickChat} restoreFocus={restoreLauncherFocus} />)}

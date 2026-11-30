@@ -18,6 +18,8 @@ type SeedRun struct {
 	RuntimeID   uuid.UUID
 	Status      string
 	CreatedAt   time.Time
+	StartedAt   *time.Time
+	FinishedAt  *time.Time
 }
 
 func InsertRun(t *testing.T, pool *pgxpool.Pool, in SeedRun) uuid.UUID {
@@ -51,10 +53,10 @@ func InsertRun(t *testing.T, pool *pgxpool.Pool, in SeedRun) uuid.UUID {
 	var id uuid.UUID
 	err := pool.QueryRow(t.Context(), `
 		INSERT INTO runs (workspace_id, issue_id, chat_id, chat_turn_seq, agent_id, runtime_id, trigger_kind,
-			triggered_by_type, triggered_by_id, status, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, 'member', $8, $9, $10, $10)
+			triggered_by_type, triggered_by_id, status, started_at, finished_at, created_at, updated_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, 'member', $8, $9, $10, $11, $12, $12)
 		RETURNING id`,
-		in.WorkspaceID, issueID, chatID, turn, in.AgentID, runtimeID, triggerKind, uuid.New(), in.Status, in.CreatedAt,
+		in.WorkspaceID, issueID, chatID, turn, in.AgentID, runtimeID, triggerKind, uuid.New(), in.Status, in.StartedAt, in.FinishedAt, in.CreatedAt,
 	).Scan(&id)
 	if err != nil {
 		t.Fatalf("insert run: %v", err)

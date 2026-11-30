@@ -4,14 +4,15 @@ import {
 } from "@baton/core";
 import { Avatar, Button } from "@baton/ui";
 import { useInfiniteQuery, useQueries, useQuery } from "@tanstack/react-query";
-import { useId, useRef } from "react";
+import { useId, useRef, useState } from "react";
 import { agentName } from "../shared/actor-options";
 import { findById } from "../shared/actor-directory";
 import { t } from "../i18n";
 import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
 import { projectPriorityLabel } from "../projects/project-display";
-import { isActiveRun, isHttpUrl, isRetryableRun, runFailureKind, runFailureMessage, RunLogsLink, RunPrLink, RunRetryButton, RunStatusBadge, RunStopButton, runTriggerLabel, RunWaitReasonText } from "../runs/run-display";
+import { isActiveRun, isHttpUrl, isRetryableRun, RunDuration, runFailureKind, runFailureMessage, RunLogsLink, RunPrLink, RunRetryButton, RunStatusBadge, RunStopButton, runTriggerLabel, RunWaitReasonText } from "../runs/run-display";
+import { RunLogModal } from "../runs/run-log-modal";
 import { LoadFeedback } from "../shared/load-feedback";
 import { SquadHandoffBadge, squadHandoffTimelineDescription } from "../shared/squad-handoff";
 import { statusLabel } from "../shared/status-label";
@@ -131,6 +132,7 @@ export function Timeline({ issueId, apiBase, assignee, waitReason, ...names }: N
   const { id, slug } = useWorkspace();
   const heading = useId();
   const section = useRef<HTMLElement>(null);
+  const [inspectedRun, setInspectedRun] = useState<Run | null>(null);
   const { runs, history, active } = useIssueRunHistory(issueId);
   const comments = useQuery(commentsQueryOptions(api, id, issueId));
   const activities = useQuery(activitiesQueryOptions(api, id, issueId));
@@ -192,7 +194,22 @@ export function Timeline({ issueId, apiBase, assignee, waitReason, ...names }: N
                 <RunPrLink url={run.prUrl} />
               </p>}
               {failure && <p className="text-caption text-warning-ink whitespace-pre-wrap wrap-anywhere">{failure}</p>}
-              <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                {(run.startedAt || run.finishedAt) && (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-surface-subtle px-2 py-0.5 text-dense text-ink tabular-nums">
+                    <span className="text-muted">{t("runDuration")}</span>
+                    <RunDuration key={run.id} {...run} />
+                  </span>
+                )}
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="min-h-7 gap-1 px-2 py-0.5 text-caption"
+                  onClick={() => setInspectedRun(run)}
+                >
+                  <span aria-hidden="true" className="font-mono text-dense">&gt;_</span>
+                  <span>{t("runFullLog")}</span>
+                </Button>
                 <RunLogsLink slug={slug} id={run.id} />
                 {isActiveRun(run.status) && <RunStopButton run={run} />}
                 {!hasUnfinishedRun && run.id === latestIssueRunId && isRetryableRun(run) && <RunRetryButton run={run} />}
@@ -230,5 +247,12 @@ export function Timeline({ issueId, apiBase, assignee, waitReason, ...names }: N
         </div>}
       <NewComment {...context} />
     </div>
+    {inspectedRun && (
+      <RunLogModal
+        runId={inspectedRun.id}
+        initialRun={inspectedRun}
+        onClose={() => setInspectedRun(null)}
+      />
+    )}
   </section>;
 }

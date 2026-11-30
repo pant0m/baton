@@ -16,6 +16,7 @@ import { useRuntimes } from "../shared/runtime-display";
 import { LoadFeedback } from "../shared/load-feedback";
 import { canManageSquads, SquadForm, squadModeLabel, squadModeTone } from "./squad-form";
 import { findById, findMember } from "../shared/actor-directory";
+import { TeamShell } from "../shared/team-shell";
 
 type ModeFilter = "all" | SquadMode;
 
@@ -54,7 +55,8 @@ export function SquadsPage() {
   const createButton = <Button onClick={() => setCreating(true)}>{t("squadCreate")}</Button>;
 
   return (
-    <section className="mx-auto grid max-w-5xl gap-5">
+    <TeamShell activeSection="squads">
+      <section className="grid gap-5">
       <WorkforceHeader
         activeTab="squads"
         actions={canManage && !emptyStateCreates && createButton}
@@ -125,7 +127,8 @@ export function SquadsPage() {
           onClose={() => setCreating(false)}
           onSaved={saved => push(paths.squad(workspace.slug, saved.id))} />
       )}
-    </section>
+      </section>
+    </TeamShell>
   );
 }
 

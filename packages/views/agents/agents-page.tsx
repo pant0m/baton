@@ -18,6 +18,7 @@ import { AgentGuardrailBadges } from "./agent-fields";
 import { CreateAgentWizard } from "./create-agent-wizard";
 import { GenerateAgentDialog } from "./generate-agent-dialog";
 import { WorkforceHeader } from "./workforce-header";
+import { TeamShell } from "../shared/team-shell";
 
 type DialogState = { type: "generate" } | { type: "create"; draft?: GenerateAgentDraft; runtimeId?: string };
 
@@ -42,7 +43,8 @@ export function AgentsPage() {
   const showGenerationHint = runtimes !== undefined && onlineRuntimes.length === 0;
 
   return (
-    <section className="mx-auto grid max-w-5xl gap-5">
+    <TeamShell activeSection="agents">
+      <section className="grid gap-5">
       <WorkforceHeader
         activeTab="agents"
         actions={canManage && (
@@ -117,6 +119,7 @@ export function AgentsPage() {
         onDraft={(draft, runtimeId) => setDialog({ type: "create", draft, runtimeId })} />}
       {canManage && dialog?.type === "create" && <CreateAgentWizard runtimes={runtimes ?? []} draft={dialog.draft}
         draftRuntimeId={dialog.runtimeId} onClose={close} onOpen={id => push(paths.agent(workspace.slug, id))} />}
-    </section>
+      </section>
+    </TeamShell>
   );
 }

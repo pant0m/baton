@@ -18,6 +18,7 @@ import { formatRunCost, isHttpUrl, RunDuration, runFailureKind, runFailureMessag
 import { RunContextReceipt } from "./run-context-receipt";
 import { RunEventStream } from "./run-event-stream";
 import { RunInputs } from "./run-inputs";
+import { RunExecutionSwimlane } from "./run-log-modal";
 import { findById } from "../shared/actor-directory";
 
 const usageColumns = [
@@ -280,6 +281,15 @@ export function RunDetailPage({ slug, id }: { slug: string; id: string }) {
       {run && <section className="flex min-h-0 min-w-0 flex-col gap-2">
         <h2 className="text-heading font-semibold">{t("runLogs")}</h2>
         <LoadFeedback queries={[events]} />
+        {events.data && events.data.events.length > 0 && (
+          <RunExecutionSwimlane
+            events={events.data.events}
+            startedAt={run.startedAt}
+            finishedAt={run.finishedAt}
+            createdAt={run.createdAt}
+            status={run.status}
+          />
+        )}
         {events.data && <RunEventStream key={run.id} events={events.data.events} />}
       </section>}
     </div>

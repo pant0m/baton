@@ -340,3 +340,21 @@ SELECT EXISTS (
     WHERE workspace_id = @workspace_id AND issue_id = @issue_id AND squad_id = @squad_id
         AND trigger_kind = 'squad_synthesis' AND status IN ('queued', 'claimed', 'running')
 );
+
+-- name: ListRunSummariesByIDs :many
+SELECT
+    r.id,
+    r.status,
+    r.trigger_kind,
+    r.created_at,
+    r.started_at,
+    r.finished_at,
+    COALESCE(sum(u.total_tokens), 0)::bigint AS total_tokens,
+    COALESCE(sum(u.cost_usd), 0)::double precision AS cost_usd,
+    count(u.cost_usd)::bigint AS cost_reported_rows,
+    (SELECT count(*) FROM run_events e WHERE e.workspace_id = r.workspace_id AND e.run_id = r.id AND e.kind = 'tool_start')::bigint AS tool_count
+FROM runs r
+LEFT JOIN run_usage u ON u.workspace_id = r.workspace_id AND u.run_id = r.id
+WHERE r.workspace_id = @workspace_id AND r.id = ANY(@ids::uuid[])
+GROUP BY r.id, r.workspace_id, r.status, r.trigger_kind, r.created_at, r.started_at, r.finished_at
+ORDER BY r.created_at ASC, r.id ASC;

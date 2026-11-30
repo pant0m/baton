@@ -2,7 +2,7 @@ import { paths, useCancelRunMutation, useRetryRunMutation, type Run, type RunSta
 import { Badge, Button, Callout, StatusDot, type BadgeTone } from "@baton/ui";
 import { useEffect, useState } from "react";
 import { errorMessage } from "../shared/error-message";
-import { t } from "../i18n";
+import { formatDateTime, t } from "../i18n";
 import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
 import { NavigationLink } from "../platform/navigation";
@@ -140,6 +140,60 @@ export function formatRunDuration(milliseconds: number) {
   }
   const seconds = Math.floor(milliseconds / 1_000);
   return t("runMinutesSeconds", { minutes: Math.floor(seconds / 60), seconds: seconds % 60 });
+}
+
+export function formatCompactDuration(milliseconds: number) {
+  const clamped = Math.max(0, milliseconds);
+  if (clamped === 0) return "0s";
+  if (clamped < 100) return "<0.1s";
+  if (clamped < 60_000) return `${Number((clamped / 1_000).toFixed(1))}s`;
+  const totalSeconds = Math.floor(clamped / 1_000);
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+  return `${minutes}m ${String(seconds).padStart(2, "0")}s`;
+}
+
+export function formatStepDuration(milliseconds: number) {
+  const clamped = Math.max(0, milliseconds);
+  if (clamped < 100) return "<0.1s";
+  if (clamped < 60_000) return `${(clamped / 1_000).toFixed(1)}s`;
+  const totalSeconds = Math.floor(clamped / 1_000);
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+  return `${minutes}m ${String(seconds).padStart(2, "0")}s`;
+}
+
+export function formatRunOffset(offsetMs: number) {
+  const totalSeconds = Math.max(0, Math.floor(offsetMs / 1_000));
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+  return `+${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
+}
+
+function formatClockTime(value: string) {
+  const date = new Date(value);
+  if (!Number.isFinite(date.getTime())) return value;
+  const pad = (part: number) => String(part).padStart(2, "0");
+  return `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+}
+
+export function formatRunTimeWindow(
+  startedAt: string | null | undefined,
+  finishedAt: string | null | undefined,
+  createdAt?: string | null,
+): { label: string; title: string } | null {
+  const start = startedAt ?? createdAt ?? null;
+  if (!start || !Number.isFinite(Date.parse(start))) return null;
+  if (finishedAt && Number.isFinite(Date.parse(finishedAt))) {
+    return {
+      label: `${formatClockTime(start)} → ${formatClockTime(finishedAt)}`,
+      title: `${formatDateTime(start)} → ${formatDateTime(finishedAt)}`,
+    };
+  }
+  return {
+    label: `${formatClockTime(start)} → …`,
+    title: formatDateTime(start),
+  };
 }
 
 export function RunDuration({ startedAt, finishedAt, status }: Pick<Run, "startedAt" | "finishedAt" | "status">) {

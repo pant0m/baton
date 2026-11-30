@@ -1,7 +1,7 @@
 "use client";
 
 import {
-  agentQueryOptions, membersQueryOptions, paths, useArchiveAgentMutation, useRestoreAgentMutation,
+  agentQueryOptions, membersQueryOptions, paths, runsQueryOptions, useArchiveAgentMutation, useRestoreAgentMutation,
   type Agent, type Runtime,
 } from "@baton/core";
 import { Avatar, Badge, Button, ConfirmDialog, SpeechIcon, StatusDot } from "@baton/ui";
@@ -15,7 +15,7 @@ import { useWorkspace } from "../platform/workspace-guard";
 import { AgentMCPPanel } from "../mcp/agent-mcp-panel";
 import { useApi } from "../platform/api-context";
 import { NavigationLink } from "../platform/navigation";
-import { RuntimeTimestamp, useRuntimes } from "../shared/runtime-display";
+import { RuntimeCLIBadge, RuntimeStatus, RuntimeTimestamp, useRuntimes } from "../shared/runtime-display";
 import { LoadFeedback } from "../shared/load-feedback";
 import { AgentRuntime, canManageAgents, thinkingLabel } from "../shared/agent-display";
 import { AgentGuardrailBadges } from "./agent-fields";
@@ -24,6 +24,9 @@ import { AgentRecentRuns } from "./agent-recent-runs";
 import { AgentSkillsPanel } from "./agent-skills-panel";
 import { AssignIssueDialog } from "./assign-issue-dialog";
 import { findById, findMember } from "../shared/actor-directory";
+import { TeamShell } from "../shared/team-shell";
+
+const sevenDaysMs = 7 * 86_400_000;
 
 export function AgentDetailPage({ id }: { id: string }) {
   const workspace = useWorkspace();
@@ -32,14 +35,16 @@ export function AgentDetailPage({ id }: { id: string }) {
   const runtimes = useRuntimes();
 
   return (
-    <section className="mx-auto grid max-w-5xl gap-5">
-      <div className="justify-self-start">
-        <NavigationLink variant="title" className="text-caption text-muted! hover:text-ink!" href={paths.agents(workspace.slug)}>{t("agentBackToList")}</NavigationLink>
-      </div>
-      {!agent.data && <h1 className="text-title font-semibold tracking-tight">{t("agents")}</h1>}
-      <LoadFeedback queries={[agent, runtimes]} />
-      {agent.data && <AgentDetail key={agent.data.id} agent={agent.data} runtimes={runtimes.data?.runtimes} />}
-    </section>
+    <TeamShell activeSection="agents">
+      <section className="grid gap-5">
+        <div className="justify-self-start">
+          <NavigationLink variant="title" className="text-caption text-muted! hover:text-ink!" href={paths.agents(workspace.slug)}>{t("agentBackToList")}</NavigationLink>
+        </div>
+        {!agent.data && <h1 className="text-title font-semibold tracking-tight">{t("agents")}</h1>}
+        <LoadFeedback queries={[agent, runtimes]} />
+        {agent.data && <AgentDetail key={agent.data.id} agent={agent.data} runtimes={runtimes.data?.runtimes} />}
+      </section>
+    </TeamShell>
   );
 }
 
@@ -47,6 +52,9 @@ function AgentDetail({ agent, runtimes }: { agent: Agent; runtimes?: readonly Ru
   const workspace = useWorkspace();
   const api = useApi();
   const members = useQuery(membersQueryOptions(api, workspace.id));
+  const recentRuns = useQuery({ ...runsQueryOptions(api, workspace.id, { agentId: agent.id, limit: 10 }), retry: false });
+  const runningRuns = useQuery({ ...runsQueryOptions(api, workspace.id, { agentId: agent.id, status: "running", limit: 1 }), retry: false });
+  const claimedRuns = useQuery({ ...runsQueryOptions(api, workspace.id, { agentId: agent.id, status: "claimed", limit: 1 }), retry: false });
   const creator = findMember(members.data?.members, agent.createdBy);
   const runtime = findById(runtimes, agent.runtimeId);
   const canManage = canManageAgents(workspace.role);
@@ -55,9 +63,22 @@ function AgentDetail({ agent, runtimes }: { agent: Agent; runtimes?: readonly Ru
   const archive = useArchiveAgentMutation(api, workspace.id);
   const restore = useRestoreAgentMutation(api, workspace.id);
   const [dialog, setDialog] = useState<"edit" | "archive" | "restore" | "chat" | "assign">();
+  const [mountedAt] = useState(() => Date.now());
   const close = () => setDialog(undefined);
   const statusMutation = dialog === "archive" ? archive : restore;
-  const dotTone = agent.archivedAt ? "warning" : runtime ? (runtime.online ? "online" : "offline") : undefined;
+  const isRunning = Boolean(runningRuns.data?.runs.length || claimedRuns.data?.runs.length);
+  const dotTone = agent.archivedAt ? "warning" : runtime ? (runtime.online ? (isRunning ? "busy" : "online") : "offline") : undefined;
+
+  const runsData = recentRuns.data;
+  const runsLast7d = runsData
+    ? runsData.runs.filter(run => {
+      const parsed = Date.parse(run.createdAt);
+      return !Number.isNaN(parsed) && mountedAt - parsed <= sevenDaysMs;
+    }).length
+    : undefined;
+  const runsLast7dHasMore = Boolean(runsData && runsLast7d === runsData.runs.length && runsData.runs.length > 0 && runsData.nextCursor);
+
+  const creatorLabel = creator?.name || agent.createdBy || t("agentNone");
 
   function closeConfirmation() {
     statusMutation.reset();
@@ -70,7 +91,7 @@ function AgentDetail({ agent, runtimes }: { agent: Agent; runtimes?: readonly Ru
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="flex min-w-0 items-center gap-3">
             <Avatar name={agent.name} kind="agent" size="lg" avatar={agent.avatar} seed={agent.id} isChiefOfStaff={agent.isChiefOfStaff}
-              badge={dotTone ? <StatusDot tone={dotTone} /> : undefined} />
+              badge={dotTone ? <StatusDot tone={dotTone} pulse={dotTone === "busy"} /> : undefined} />
             <div className="flex min-w-0 flex-wrap items-center gap-2">
               <h1 className="text-title font-semibold tracking-tight wrap-anywhere">{agent.name}</h1>
               {agent.archivedAt && <Badge tone="neutral">{t("agentArchived")}</Badge>}
@@ -100,11 +121,18 @@ function AgentDetail({ agent, runtimes }: { agent: Agent; runtimes?: readonly Ru
           <Button variant="secondary" onClick={() => setDialog("assign")}>{t("agentAssignIssue")}</Button>
         </div>}
       </header>
-      <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,17rem)]">
+      <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,18rem)]">
         <div className="grid min-w-0 gap-5">
           <AgentRecentRuns agentId={agent.id} />
           <section className="grid gap-3 rounded-panel border border-divider bg-surface p-4 shadow-(--shadow-card)">
-            <h2 className="text-heading font-semibold">{t("agentInstructions")}</h2>
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-heading font-semibold">{t("agentInstructions")}</h2>
+              {canManage && (
+                <Button variant="ghost" size="sm" onClick={() => setDialog("edit")}>
+                  {t("agentInstructionsEdit")}
+                </Button>
+              )}
+            </div>
             <p className="max-w-prose whitespace-pre-wrap wrap-anywhere">{agent.instructions || t("agentNone")}</p>
           </section>
           <AgentSkillsPanel agentId={agent.id} canManage={canManage} />
@@ -113,15 +141,57 @@ function AgentDetail({ agent, runtimes }: { agent: Agent; runtimes?: readonly Ru
         <section className="grid gap-4 rounded-panel border border-divider bg-surface p-4 shadow-(--shadow-card)">
           <h2 className="text-heading font-semibold">{t("agentExecutionConfig")}</h2>
           <dl className="grid gap-3">
-            <Detail label={t("agentRuntime")}>
-              <span className="flex items-start gap-2">
-                {runtime && <StatusDot tone={runtime.online ? "online" : "offline"} className="mt-2" />}
-                <AgentRuntime runtimeId={agent.runtimeId} runtimes={runtimes} cli="full" />
+            <Detail label={t("agentStatus")}>
+              {agent.archivedAt ? (
+                <Badge tone="neutral">
+                  <StatusDot tone="warning" />
+                  {t("agentStatusArchived")}
+                </Badge>
+              ) : runtime?.online ? (
+                isRunning ? (
+                  <Badge tone="info">
+                    <StatusDot tone="busy" pulse />
+                    {t("agentStatusOnlineRunning")}
+                  </Badge>
+                ) : (
+                  <Badge tone="success">
+                    <StatusDot tone="online" />
+                    {t("agentStatusOnlineIdle")}
+                  </Badge>
+                )
+              ) : (
+                <Badge tone="neutral">
+                  <StatusDot tone="offline" />
+                  {t("agentStatusOffline")}
+                </Badge>
+              )}
+            </Detail>
+            <Detail label={t("agentCreator")}>
+              <span className="inline-flex items-center gap-2">
+                <Avatar kind="member" size="xs" name={creatorLabel} avatar={creator?.avatar} seed={creator?.userId ?? agent.createdBy} />
+                <span className="wrap-anywhere">{creatorLabel}</span>
               </span>
+            </Detail>
+            <Detail label={t("agentRuntime")}>
+              {runtime ? (
+                <div className="grid gap-1.5">
+                  <span className="flex flex-wrap items-center gap-2">
+                    <StatusDot tone={runtime.online ? "online" : "offline"} />
+                    <span className="wrap-anywhere">{runtime.machineName}</span>
+                    <RuntimeStatus online={runtime.online} />
+                  </span>
+                  <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                    <span className="text-caption text-muted">{t("agentCli")}</span>
+                    <RuntimeCLIBadge cliKind={runtime.cliKind} version={runtime.cliVersion} />
+                  </div>
+                </div>
+              ) : (
+                <AgentRuntime runtimeId={agent.runtimeId} runtimes={runtimes} cli="full" />
+              )}
             </Detail>
             <Detail label={t("agentModel")}>{agent.model || t("agentDefault")}</Detail>
             <Detail label={t("agentThinking")}>{thinkingLabel(agent.thinkingLevel)}</Detail>
-            <Detail label={t("agentConcurrency")}>{agent.maxConcurrency}</Detail>
+            <Detail label={t("agentConcurrency")}><span className="tabular-nums">{agent.maxConcurrency}</span></Detail>
             <Detail label={t("agentGuardrails")}>
               <AgentGuardrailBadges agent={agent} showDefaultDoomLoop />
             </Detail>
@@ -137,11 +207,24 @@ function AgentDetail({ agent, runtimes }: { agent: Agent; runtimes?: readonly Ru
             </Detail>
           </dl>
           <dl className="grid gap-3 border-t border-divider pt-4">
-            <Detail label={t("agentCreator")}>{creator?.name || agent.createdBy || t("agentNone")}</Detail>
+            <Detail label={t("agentRunsLast7d")}>
+              <span className="tabular-nums">
+                {runsLast7d === undefined
+                  ? "—"
+                  : t(runsLast7dHasMore ? "agentRunsLast7dMore" : "agentRunsLast7dCount", { count: runsLast7d })}
+              </span>
+            </Detail>
             <Detail label={t("agentCreatedAt")}><RuntimeTimestamp value={agent.createdAt} /></Detail>
             <Detail label={t("agentUpdatedAt")}><RuntimeTimestamp value={agent.updatedAt} /></Detail>
             {agent.archivedAt && <Detail label={t("agentArchivedAt")}><RuntimeTimestamp value={agent.archivedAt} /></Detail>}
           </dl>
+          {canManage && (
+            <div className="border-t border-divider pt-3">
+              <Button variant="secondary" size="sm" className="w-full" onClick={() => setDialog("edit")}>
+                {t("agentAllSettings")}
+              </Button>
+            </div>
+          )}
         </section>
       </div>
       {canUseActions && dialog === "chat" && <NewChatDialog initialAgentId={agent.id} onClose={close} />}

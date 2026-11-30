@@ -25,6 +25,8 @@ import {
   SkillsPage,
   SquadDetailPage,
   SquadsPage,
+  TeamMembersPage,
+  TeamUsagePage,
   useNavigation,
   WorkspaceGuard,
 } from "@baton/views";
@@ -100,6 +102,14 @@ function renderWorkspaceRoute(slug: string, rest: readonly string[]): ReactNode 
 
   if (section === "runtimes" && param === undefined) {
     return <RuntimesPage />;
+  }
+
+  if (section === "members" && param === undefined) {
+    return <TeamMembersPage />;
+  }
+
+  if (section === "usage" && param === undefined) {
+    return <TeamUsagePage />;
   }
 
   if (section === "runs" && param !== undefined && extra === undefined) {

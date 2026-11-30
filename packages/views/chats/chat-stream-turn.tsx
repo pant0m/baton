@@ -12,6 +12,7 @@ import { Markdown } from "../shared/markdown";
 import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
 import { formatRunDuration } from "../runs/run-display";
+import { RunLogModal } from "../runs/run-log-modal";
 
 /** The live turn, rebuilt by the shared run event normalizer in `@baton/core`. */
 export function reconstructChatStream(events: readonly RunEvent[]): ReconstructedChatStream {
@@ -111,6 +112,7 @@ export function ChatStreamTurn({
   stopping,
   stopError,
   onStop,
+  onOpenRunLog,
 }: {
   chatId: string;
   activeRun: Run;
@@ -122,9 +124,11 @@ export function ChatStreamTurn({
   stopping: boolean;
   stopError?: string;
   onStop: () => void;
+  onOpenRunLog?: () => void;
 }) {
   const api = useApi();
   const { id: workspaceId, slug } = useWorkspace();
+  const [logOpen, setLogOpen] = useState(false);
   const eventsQuery = useChatRunEvents(api, workspaceId, chatId, activeRun.id, {
     enabled: activeRun.status === "claimed" || activeRun.status === "running",
   });
@@ -148,9 +152,23 @@ export function ChatStreamTurn({
           </Badge>
           <ElapsedTime since={activeRun.startedAt ?? activeRun.claimedAt ?? activeRun.createdAt} />
         </div>
-        <Button variant="ghost" className="min-h-8 px-2.5 py-1 text-caption" loading={stopping} onClick={onStop}>
-          {t("chatStop")}
-        </Button>
+        <div className="flex items-center gap-1">
+          <Button
+            variant="ghost"
+            size="sm"
+            className="min-h-8 gap-1 px-2.5 py-1 text-caption"
+            onClick={() => {
+              if (onOpenRunLog) onOpenRunLog();
+              else setLogOpen(true);
+            }}
+          >
+            <span aria-hidden="true" className="font-mono text-dense">&gt;_</span>
+            <span>{t("runFullLog")}</span>
+          </Button>
+          <Button variant="ghost" className="min-h-8 px-2.5 py-1 text-caption" loading={stopping} onClick={onStop}>
+            {t("chatStop")}
+          </Button>
+        </div>
       </div>
 
       {stopError && <Callout tone="warning" role="alert">{stopError}</Callout>}
@@ -185,6 +203,15 @@ export function ChatStreamTurn({
             <Callout key={index} tone="warning" role="alert">{message}</Callout>
           ))}
         </div>
+      )}
+      {!onOpenRunLog && logOpen && (
+        <RunLogModal
+          runId={activeRun.id}
+          chatId={chatId}
+          initialRun={activeRun}
+          agentId={activeRun.agentId}
+          onClose={() => setLogOpen(false)}
+        />
       )}
     </article>
   );

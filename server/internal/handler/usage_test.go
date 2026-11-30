@@ -17,16 +17,22 @@ type usageResponse struct {
 	Scope  string `json:"scope"`
 	Totals struct {
 		RunCount         int64    `json:"run_count"`
+		DurationMS       int64    `json:"duration_ms"`
 		TotalTokens      int64    `json:"total_tokens"`
 		CostUSD          *float64 `json:"cost_usd"`
 		CostReportedRows int64    `json:"cost_reported_rows"`
 		CostTotalRows    int64    `json:"cost_total_rows"`
 	} `json:"totals"`
 	Daily []struct {
-		Date        string   `json:"date"`
-		RunCount    int64    `json:"run_count"`
-		TotalTokens int64    `json:"total_tokens"`
-		CostUSD     *float64 `json:"cost_usd"`
+		Date             string   `json:"date"`
+		RunCount         int64    `json:"run_count"`
+		DurationMS       int64    `json:"duration_ms"`
+		InputTokens      int64    `json:"input_tokens"`
+		OutputTokens     int64    `json:"output_tokens"`
+		CacheReadTokens  int64    `json:"cache_read_tokens"`
+		CacheWriteTokens int64    `json:"cache_write_tokens"`
+		TotalTokens      int64    `json:"total_tokens"`
+		CostUSD          *float64 `json:"cost_usd"`
 	} `json:"daily"`
 	ByModel []map[string]json.RawMessage `json:"by_model"`
 	ByAgent []map[string]json.RawMessage `json:"by_agent"`
@@ -73,8 +79,10 @@ func TestUsageSummaryEndpointShapesAndPrivacy(t *testing.T) {
 	now := f.server.Clock.Now()
 	agent := testutil.InsertAgent(t, pool, f.ws, alice, uuid.Nil, "Usage agent", false)
 	cost := func(v float64) *float64 { return &v }
-	issueRun := testutil.InsertRun(t, pool, testutil.SeedRun{WorkspaceID: f.ws, AgentID: agent, CreatedAt: now})
-	testutil.InsertRunUsage(t, pool, f.ws, issueRun, testutil.SeedUsage{Provider: "openai", Model: "gpt-5", InputTokens: 40, Total: 40, CostUSD: cost(0.25)})
+	issueStart := now.Add(-3 * time.Second)
+	issueFinish := now
+	issueRun := testutil.InsertRun(t, pool, testutil.SeedRun{WorkspaceID: f.ws, AgentID: agent, CreatedAt: now, StartedAt: &issueStart, FinishedAt: &issueFinish})
+	testutil.InsertRunUsage(t, pool, f.ws, issueRun, testutil.SeedUsage{Provider: "openai", Model: "gpt-5", InputTokens: 25, OutputTokens: 10, CacheReadTokens: 4, CacheWriteTokens: 1, Total: 40, CostUSD: cost(0.25)})
 	testutil.InsertRun(t, pool, testutil.SeedRun{WorkspaceID: f.ws, AgentID: agent, Status: "running", CreatedAt: now})
 	aliceChat := testutil.InsertChat(t, pool, f.ws, alice, agent)
 	aliceRun := testutil.InsertRun(t, pool, testutil.SeedRun{WorkspaceID: f.ws, AgentID: agent, ChatID: aliceChat, CreatedAt: now})
@@ -85,12 +93,13 @@ func TestUsageSummaryEndpointShapesAndPrivacy(t *testing.T) {
 
 	for _, client := range []projectFixture{f, bob} {
 		got, body := readUsage(t, client, "")
-		if got.Range != "30d" || got.Scope != "issue" || got.Totals.RunCount != 2 || got.Totals.TotalTokens != 40 ||
+		if got.Range != "30d" || got.Scope != "issue" || got.Totals.RunCount != 2 || got.Totals.DurationMS != 3000 || got.Totals.TotalTokens != 40 ||
 			got.Totals.CostUSD == nil || *got.Totals.CostUSD != 0.25 || len(got.Daily) != 30 || len(got.ByModel) != 1 || len(got.ByAgent) != 1 {
 			t.Fatalf("issue usage = %s", body)
 		}
 		today := now.UTC().Format(time.DateOnly)
-		if last := got.Daily[29]; last.Date != today || last.RunCount != 2 || last.TotalTokens != 40 {
+		if last := got.Daily[29]; last.Date != today || last.RunCount != 2 || last.DurationMS != 3000 ||
+			last.InputTokens != 25 || last.OutputTokens != 10 || last.CacheReadTokens != 4 || last.CacheWriteTokens != 1 || last.TotalTokens != 40 {
 			t.Fatalf("today bucket = %+v, want %s", last, today)
 		}
 		if strings.Contains(body, "9081726") || strings.Contains(body, "8172635") {
@@ -114,10 +123,10 @@ func TestUsageSummaryEndpointShapesAndPrivacy(t *testing.T) {
 			(got.Totals.CostUSD != nil) != tc.costReported || len(got.Daily) != 1 || strings.Contains(body, tc.leak) {
 			t.Fatalf("my_chats = %s", body)
 		}
-		assertWorkflowKeys(t, got.ByModel[0], "provider", "model", "run_count", "input_tokens", "output_tokens",
+		assertWorkflowKeys(t, got.ByModel[0], "provider", "model", "run_count", "duration_ms", "input_tokens", "output_tokens",
 			"cache_read_tokens", "cache_write_tokens", "total_tokens", "cost_usd", "cost_reported_rows", "cost_total_rows")
-		assertWorkflowKeys(t, got.ByAgent[0], "agent_id", "run_count", "completed_runs", "failed_runs",
-			"total_tokens", "cost_usd", "cost_reported_rows", "cost_total_rows")
+		assertWorkflowKeys(t, got.ByAgent[0], "agent_id", "run_count", "completed_runs", "failed_runs", "duration_ms",
+			"total_tokens", "cost_usd", "cost_reported_rows", "cost_total_rows", "cost_missing_runs")
 	}
 
 	for _, tc := range []struct{ query, field string }{

@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { t } from "../i18n";
 import { activeAgent, archivedAgent, workspace } from "../test-support";
 import { mountSettings } from "./settings-test-support";
-import { formatUsageCost, UsagePage } from "./usage-page";
+import { formatUsageCost, formatUsageDuration, UsagePage } from "./usage-page";
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"] });
@@ -14,25 +14,39 @@ afterEach(() => vi.useRealTimers());
 const totals = {
   run_count: 12, completed_runs: 10, failed_runs: 1, cancelled_runs: 1,
   input_tokens: 15000, output_tokens: 4200, cache_read_tokens: 8000, cache_write_tokens: 500,
-  total_tokens: 27700, cost_usd: 0.1234, cost_reported_rows: 10, cost_total_rows: 12,
+  total_tokens: 27700, duration_ms: 2_694_000, cost_usd: 0.1234, cost_reported_rows: 10, cost_total_rows: 12,
 };
 const modelRow = {
   provider: "openai", model: "gpt-5", run_count: 8, input_tokens: 10000, output_tokens: 3000,
-  cache_read_tokens: 5000, cache_write_tokens: 0, total_tokens: 18000, cost_usd: 0.0912,
+  cache_read_tokens: 5000, cache_write_tokens: 0, total_tokens: 18000, duration_ms: 1_800_000, cost_usd: 0.0912,
   cost_reported_rows: 8, cost_total_rows: 8,
 };
-const agentRow = (agent_id: string, cost_usd: number | null = 0.05) => ({
-  agent_id, run_count: 4, completed_runs: 3, failed_runs: 1, total_tokens: 4000,
+const agentRow = (agent_id: string, cost_usd: number | null = 0.05, overrides: Record<string, unknown> = {}) => ({
+  agent_id, run_count: 4, completed_runs: 3, failed_runs: 1, total_tokens: 4000, duration_ms: 600_000,
   cost_usd, cost_reported_rows: cost_usd === null ? 0 : 4, cost_total_rows: 4,
+  cost_missing_runs: cost_usd === null ? 4 : 0,
+  ...overrides,
 });
 const summary = (range: string, scope: string, overrides: Record<string, unknown> = {}) => ({
   range, scope, totals,
   daily: [
-    { date: "2026-11-28", run_count: 3, total_tokens: 9200, cost_usd: 0.0412 },
-    { date: "2026-11-20", run_count: 1, total_tokens: 1200, cost_usd: null },
+    {
+      date: "2026-11-28", run_count: 3, total_tokens: 9200,
+      input_tokens: 5200, output_tokens: 1800, cache_read_tokens: 2000, cache_write_tokens: 200,
+      duration_ms: 95_000, cost_usd: 0.0412,
+    },
+    {
+      date: "2026-11-20", run_count: 1, total_tokens: 1200,
+      input_tokens: 900, output_tokens: 300, cache_read_tokens: 0, cache_write_tokens: 0,
+      duration_ms: 30_000, cost_usd: null,
+    },
   ],
   by_model: [modelRow],
-  by_agent: [agentRow(activeAgent.id), agentRow(archivedAgent.id), agentRow("deleted-agent", null)],
+  by_agent: [
+    agentRow(activeAgent.id, 0.05, { total_tokens: 8000, duration_ms: 900_000, cost_missing_runs: 0 }),
+    agentRow(archivedAgent.id, 0.08, { total_tokens: 4000, duration_ms: 1_500_000, run_count: 6, completed_runs: 5, failed_runs: 1, cost_missing_runs: 2 }),
+    agentRow("deleted-agent", null, { total_tokens: 2000, duration_ms: 294_000, run_count: 2, completed_runs: 2, failed_runs: 0, cost_missing_runs: 2 }),
+  ],
   ...overrides,
 });
 
@@ -93,7 +107,17 @@ test("formats reported, partial and unknown costs", () => {
   expect(formatUsageCost({ costUsd: null, costReportedRows: 0, costTotalRows: 3 })).toBe(t("runUnknown"));
 });
 
-test("shows KPI cards for the last 30 days of issue runs by default", async () => {
+test("formats usage durations across milliseconds, seconds, minutes and hours", () => {
+  expect(formatUsageDuration(0)).toBe("0s");
+  expect(formatUsageDuration(-100)).toBe("0s");
+  expect(formatUsageDuration(450)).toBe("450ms");
+  expect(formatUsageDuration(5_000)).toBe("5s");
+  expect(formatUsageDuration(2_694_000)).toBe("44m 54s");
+  expect(formatUsageDuration(4_320_000)).toBe("1h 12m");
+  expect(formatUsageDuration(7_200_000)).toBe("2h");
+});
+
+test("shows 4 KPI cards including formatted total duration for the last 30 days of issue runs by default", async () => {
   const { requests } = mountUsage();
   expect(await screen.findByText(t("usageTotalRuns"))).toBeTruthy();
   expect(requests).toEqual(["/api/usage/summary?range=30d&scope=issue"]);
@@ -102,14 +126,18 @@ test("shows KPI cards for the last 30 days of issue runs by default", async () =
   expect(screen.getByRole("button", { name: t("usageScopeIssue") }).getAttribute("aria-pressed")).toBe("true");
   expect(screen.queryByText(t("usageScopeMyChatsHint"))).toBeNull();
 
-  expect(card(t("usageTotalRuns")).getByText("12")).toBeTruthy();
-  expect(card(t("usageTotalRuns")).getByText(t("usageRunBreakdown", { completed: 10, failed: 1, cancelled: 1 }))).toBeTruthy();
-  expect(card(t("usageTotalTokens")).getByText("27,700")).toBeTruthy();
-  expect(card(t("usageTotalTokens")).getByText(t("usageTokenBreakdown", { input: "15,000", output: "4,200" }))).toBeTruthy();
   expect(card(t("usageReportedCost")).getByText(t("runUsagePartialCost", { cost: "$0.1234" }))).toBeTruthy();
   expect(card(t("usageReportedCost")).getByText(t("usageCostPartialNote"))).toBeTruthy();
-  expect(card(t("usageActiveAgents")).getByText("3")).toBeTruthy();
-  expect(card(t("usageActiveAgents")).getByText(t("usageActiveModels", { count: 1 }))).toBeTruthy();
+  expect(card(t("usageTotalTokens")).getByText("27,700")).toBeTruthy();
+  expect(card(t("usageTotalTokens")).getByText(t("usageTokenBreakdown", { input: "15,000", output: "4,200" }))).toBeTruthy();
+  expect(card(t("usageTotalTokens")).getByText(t("usageCacheReadHint", { count: "8,000" }))).toBeTruthy();
+  expect(card(t("usageTotalDuration")).getByText("44m 54s")).toBeTruthy();
+  expect(card(t("usageTotalDuration")).getByText(t("usageDurationRunsCaption", { count: "12" }))).toBeTruthy();
+  expect(card(t("usageTotalRuns")).getByText("12")).toBeTruthy();
+  expect(card(t("usageTotalRuns")).getByText(t("usageRunBreakdown", { completed: 10, failed: 1, cancelled: 1 }))).toBeTruthy();
+
+  const agentsCard = within(screen.getByRole("region", { name: t("usageByAgent") }));
+  expect(agentsCard.getByText(`${t("usageActiveAgents")} 3 · ${t("usageActiveModels", { count: "1" })}`)).toBeTruthy();
 });
 
 test("full and missing totals cost read as exact and unknown", async () => {
@@ -125,44 +153,89 @@ test("a summary with no reported cost shows the cost as unknown", async () => {
   expect(card(t("usageReportedCost")).getByText(t("runUnknown"))).toBeTruthy();
 });
 
-test("the daily trend fills every day of the window and switches metric", async () => {
+test("the daily trend fills every day, shows cache token tooltip lines, and switches all 4 metrics", async () => {
   mountUsage();
   const tokenChart = t("usageDailyChart", { metric: t("usageDailyTokens") });
   await screen.findByRole("group", { name: tokenChart });
   const days = bars(tokenChart);
   expect(days).toHaveLength(30);
   expect(days.at(-1)?.querySelector(".bg-chart\\/85")).toBeTruthy();
-  expect(days.at(-1)?.textContent).toContain("11月28日 · 9,200 Token · 3 次运行 · 费用 $0.0412");
+  const latestText = days.at(-1)?.textContent ?? "";
+  expect(latestText).toContain("11月28日 · 9,200 Token · 3 次运行 · 费用 $0.0412");
+  expect(latestText).toContain("5,200");
+  expect(latestText).toContain("1,800");
+  expect(latestText).toContain("2,000");
+  expect(latestText).toContain("200");
   expect(days.at(-9)?.textContent).toContain("11月20日 · 1,200 Token · 1 次运行");
   expect(days.at(-9)?.textContent).not.toContain("费用");
   expect(days.at(-2)?.textContent).toContain("11月27日 · 0 Token · 0 次运行");
 
+  fireEvent.click(screen.getByRole("button", { name: t("usageDailyMetricCost") }));
+  const costChart = t("usageDailyChart", { metric: t("usageDailyMetricCost") });
+  expect(bars(costChart).at(-1)?.textContent).toContain("11月28日 · $0.0412 · 3 次运行 · 9,200 Token");
+  expect(screen.queryByRole("group", { name: tokenChart })).toBeNull();
+
+  fireEvent.click(screen.getByRole("button", { name: t("usageDailyMetricDuration") }));
+  const durationChart = t("usageDailyChart", { metric: t("usageDailyMetricDuration") });
+  expect(bars(durationChart).at(-1)?.textContent).toContain("11月28日 · 1m 35s · 3 次运行");
+
   fireEvent.click(screen.getByRole("button", { name: t("usageDailyRuns") }));
   const runChart = t("usageDailyChart", { metric: t("usageDailyRuns") });
   expect(bars(runChart).at(-1)?.textContent).toContain("11月28日 · 3 次运行 · 9,200 Token");
-  expect(screen.queryByRole("group", { name: tokenChart })).toBeNull();
+  expect(screen.queryByRole("group", { name: durationChart })).toBeNull();
 });
 
-test("model and agent breakdowns link known agents and fall back for deleted ones", async () => {
+test("leaderboard and model breakdown show proportional bars, duration, missing-cost subtext, and re-sort", async () => {
   mountUsage();
   const models = within(await screen.findByRole("region", { name: t("usageByModel") }));
-  const model = within(models.getByRole("row", { name: /gpt-5/u }));
+  const modelRowEl = models.getByRole("row", { name: /gpt-5/u });
+  const model = within(modelRowEl);
   expect(model.getByText("openai")).toBeTruthy();
-  for (const text of ["8", "10,000", "3,000", "5,000 / 0", "18,000", "$0.0912"]) expect(model.getByText(text)).toBeTruthy();
+  for (const text of ["8", "10,000", "3,000", "5,000 / 0", "18,000", "30m", "$0.0912"]) expect(model.getByText(text)).toBeTruthy();
+  expect(modelRowEl.querySelector("[data-share-percent='100']")).toBeTruthy();
 
-  const agents = within(screen.getByRole("region", { name: t("usageByAgent") }));
-  const active = within(await agents.findByRole("row", { name: new RegExp(activeAgent.name, "u") }));
+  const agentsRegion = screen.getByRole("region", { name: t("usageByAgent") });
+  const agents = within(agentsRegion);
+  const activeRow = await agents.findByRole("row", { name: new RegExp(activeAgent.name, "u") });
+  const active = within(activeRow);
   expect(active.getByRole("link", { name: activeAgent.name }).getAttribute("href"))
     .toBe(`/${workspace.slug}/agents/${activeAgent.id}`);
   expect(active.getByText(t("usageAgentRunBreakdown", { completed: 3, failed: 1 }))).toBeTruthy();
-  expect(active.getByText("4,000")).toBeTruthy();
+  expect(active.getByText("8,000")).toBeTruthy();
   expect(active.getByText("$0.0500")).toBeTruthy();
+  expect(active.getByText("15m")).toBeTruthy();
   expect(active.queryByText(t("agentArchived"))).toBeNull();
-  const archived = within(agents.getByRole("row", { name: new RegExp(archivedAgent.name, "u") }));
+  expect(activeRow.querySelector("[data-share-percent='100']")).toBeTruthy();
+
+  const archivedRow = agents.getByRole("row", { name: new RegExp(archivedAgent.name, "u") });
+  const archived = within(archivedRow);
   expect(archived.getByText(t("agentArchived"))).toBeTruthy();
-  const deleted = within(agents.getByRole("row", { name: new RegExp(t("usageUnknownAgent"), "u") }));
+  expect(archived.getByText("25m")).toBeTruthy();
+  expect(archived.getByText(t("usageMissingCostRuns", { count: "2" }))).toBeTruthy();
+  expect(archivedRow.querySelector("[data-share-percent='50']")).toBeTruthy();
+
+  const deletedRow = agents.getByRole("row", { name: new RegExp(t("usageUnknownAgent"), "u") });
+  const deleted = within(deletedRow);
   expect(deleted.queryByRole("link")).toBeNull();
   expect(deleted.getByText(t("runUnknown"))).toBeTruthy();
+  expect(deleted.getByText("4m 54s")).toBeTruthy();
+  expect(deleted.getByText(t("usageMissingCostRuns", { count: "2" }))).toBeTruthy();
+
+  // Default token sort puts activeAgent (8,000) first; switching to duration sort promotes archivedAgent (25m) to top.
+  const bodyRows = () => agents.getAllByRole("row").slice(1);
+  expect(bodyRows()[0]?.textContent).toContain(activeAgent.name);
+
+  fireEvent.click(agents.getByRole("button", { name: t("usageSortDuration") }));
+  expect(bodyRows()[0]?.textContent).toContain(archivedAgent.name);
+  expect(bodyRows()[0]?.querySelector("[data-share-percent='100']")).toBeTruthy();
+  expect(bodyRows()[1]?.textContent).toContain(activeAgent.name);
+  expect(bodyRows()[1]?.querySelector("[data-share-percent='60']")).toBeTruthy();
+
+  fireEvent.click(agents.getByRole("button", { name: t("usageSortCost") }));
+  expect(bodyRows()[0]?.textContent).toContain(archivedAgent.name);
+
+  fireEvent.click(agents.getByRole("button", { name: t("usageSortRuns") }));
+  expect(bodyRows()[0]?.textContent).toContain(archivedAgent.name);
 });
 
 test("switching range and scope refetches and explains the private chat scope", async () => {

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -83,9 +84,10 @@ func TestPrivateChatHTTPRealtimeAndRunTokens(t *testing.T) {
 		}
 	}
 	detail := collaborationFields(t, f.projectFixture, "GET", path, "", 200)
-	assertWorkflowKeys(t, detail, "chat", "messages", "active_run", "queued_runs", "pending_draft_recovery")
+	assertWorkflowKeys(t, detail, "chat", "messages", "active_run", "queued_runs", "run_summaries", "pending_draft_recovery")
 	issueField(t, detail, "active_run", "null")
 	issueField(t, attachmentRows(t, detail["queued_runs"])[0], "id", jsonString(runID))
+	issueField(t, attachmentRows(t, detail["run_summaries"])[0], "id", jsonString(runID))
 
 	claim := protocol.ClaimRequest{RuntimeID: rt.ID, Generation: rt.Generation}
 	resp, body = daemonRequest(t, f.projectFixture, f.pat, "/api/daemon/runs/claim", claim)
@@ -183,4 +185,95 @@ func TestPrivateChatHTTPRealtimeAndRunTokens(t *testing.T) {
 	// A workspace-wide event confirms the admin socket was live without receiving any earlier chat frame.
 	f.projectFixture.create(t, `{"name":"Realtime sentinel"}`)
 	expectRealtime(t, adminSocket, f.ws, service.EventProjectCreated)
+}
+
+func TestChatGetRunSummaries(t *testing.T) {
+	f := runAuthFixture{issueFixture: newIssueFixture(t)}
+	f.pat = createAccessToken(t, f.server, f.client, f.csrf, tokenPayload).Token
+	rt := registerTestDaemon(t, f.projectFixture, f.pat, testDaemonRegistration())
+	agent := createAgent(t, f.projectFixture, fmt.Sprintf(`{"name":"Summary agent","runtime_id":%q}`, rt.ID))
+
+	created := collaborationFields(t, f.projectFixture, "POST", "/api/chats", fmt.Sprintf(`{"agent_id":%q}`, agent), 201)
+	chatID := fieldID(t, nestedFields(t, created["chat"])["id"])
+	path := "/api/chats/" + chatID
+
+	// No runs yet: run_summaries must encode as [] (never null).
+	empty := collaborationFields(t, f.projectFixture, "GET", path, "", 200)
+	assertWorkflowKeys(t, empty, "chat", "messages", "active_run", "queued_runs", "run_summaries", "pending_draft_recovery")
+	issueField(t, empty, "run_summaries", "[]")
+
+	// Turn 1: enqueue, claim, start, emit tool_start + non-tool events, report multi-model usage, advance clock, finish.
+	msg1 := collaborationFields(t, f.projectFixture, "POST", path+"/messages", `{"body":"Run tools"}`, 201)
+	run1ID := fieldID(t, nestedFields(t, msg1["run"])["id"])
+	claim := protocol.ClaimRequest{RuntimeID: rt.ID, Generation: rt.Generation}
+	resp, body := daemonRequest(t, f.projectFixture, f.pat, "/api/daemon/runs/claim", claim)
+	if resp.StatusCode != 200 {
+		t.Fatalf("claim = %d %s", resp.StatusCode, body)
+	}
+	f.server.Clock.Advance(time.Second)
+	startedAt := f.server.Clock.Now().UTC()
+	daemonRun1 := "/api/daemon/runs/" + run1ID
+	resp, body = daemonRequest(t, f.projectFixture, f.pat, daemonRun1+"/start", protocol.StartRunRequest{
+		RuntimeID: rt.ID, Generation: rt.Generation,
+	})
+	projectFields(t, resp, body, 200)
+	resp, body = daemonRequest(t, f.projectFixture, f.pat, daemonRun1+"/events", protocol.EventsBatchRequest{
+		RuntimeID: rt.ID, Generation: rt.Generation,
+		Events: []protocol.RunEventItem{
+			{Seq: 1, Kind: "tool_start", Payload: json.RawMessage(`{"callId":"t1","name":"read"}`), CreatedAt: f.server.Clock.Now()},
+			{Seq: 2, Kind: "tool_end", Payload: json.RawMessage(`{"callId":"t1","name":"read"}`), CreatedAt: f.server.Clock.Now()},
+			{Seq: 3, Kind: "tool_start", Payload: json.RawMessage(`{"callId":"t2","name":"bash"}`), CreatedAt: f.server.Clock.Now()},
+			{Seq: 4, Kind: "tool_start", Payload: json.RawMessage(`{"callId":"t3","name":"edit"}`), CreatedAt: f.server.Clock.Now()},
+			{Seq: 5, Kind: "message", Payload: json.RawMessage(`{"type":"delta","delta":"Finished"}`), CreatedAt: f.server.Clock.Now()},
+		},
+	})
+	projectFields(t, resp, body, 200)
+	c1, c2 := 0.012, 0.008
+	resp, body = daemonRequest(t, f.projectFixture, f.pat, daemonRun1+"/usage", protocol.UsageReportRequest{
+		RuntimeID: rt.ID, Generation: rt.Generation,
+		Usage: []protocol.UsageSnapshot{
+			{Provider: "openai", Model: "gpt-5", InputTokens: 500, OutputTokens: 150, TotalTokens: 650, CostUSD: &c1, ObservationSeq: 1},
+			{Provider: "anthropic", Model: "claude", InputTokens: 200, OutputTokens: 50, TotalTokens: 250, CostUSD: &c2, ObservationSeq: 2},
+		},
+	})
+	if resp.StatusCode != 200 && resp.StatusCode != 204 {
+		t.Fatalf("usage report = %d %s", resp.StatusCode, body)
+	}
+	f.server.Clock.Advance(3500 * time.Millisecond)
+	finishedAt := f.server.Clock.Now().UTC()
+	resp, body = daemonRequest(t, f.projectFixture, f.pat, daemonRun1+"/finish", protocol.FinishRunRequest{
+		RuntimeID: rt.ID, Generation: rt.Generation, Outcome: "completed", FinalText: "Finished",
+	})
+	projectFields(t, resp, body, 200)
+
+	// Turn 2: queued run (no started_at, no finished_at, no usage, 0 tools).
+	f.server.Clock.Advance(time.Second)
+	msg2 := collaborationFields(t, f.projectFixture, "POST", path+"/messages", `{"body":"Next turn"}`, 201)
+	run2ID := fieldID(t, nestedFields(t, msg2["run"])["id"])
+
+	detail := collaborationFields(t, f.projectFixture, "GET", path, "", 200)
+	var summaries []service.ChatRunSummary
+	if err := json.Unmarshal(detail["run_summaries"], &summaries); err != nil {
+		t.Fatalf("unmarshal run_summaries: %v (%s)", err, string(detail["run_summaries"]))
+	}
+	if len(summaries) != 2 {
+		t.Fatalf("run_summaries len = %d, want 2: %+v", len(summaries), summaries)
+	}
+	rawSummaries := attachmentRows(t, detail["run_summaries"])
+	assertWorkflowKeys(t, rawSummaries[0], "id", "status", "trigger_kind", "created_at", "started_at", "finished_at", "duration_ms", "total_tokens", "cost_usd", "tool_count")
+
+	s1 := summaries[0]
+	if s1.ID.String() != run1ID || s1.Status != "completed" || s1.TriggerKind != "chat" ||
+		s1.StartedAt == nil || !s1.StartedAt.Equal(startedAt) ||
+		s1.FinishedAt == nil || !s1.FinishedAt.Equal(finishedAt) ||
+		s1.DurationMS == nil || *s1.DurationMS != 3500 ||
+		s1.TotalTokens != 900 || s1.CostUSD == nil || *s1.CostUSD != 0.02 || s1.ToolCount != 3 {
+		t.Fatalf("summary[0] = %+v", s1)
+	}
+	s2 := summaries[1]
+	if s2.ID.String() != run2ID || s2.Status != "queued" || s2.TriggerKind != "chat" ||
+		s2.StartedAt != nil || s2.FinishedAt != nil || s2.DurationMS != nil ||
+		s2.TotalTokens != 0 || s2.CostUSD != nil || s2.ToolCount != 0 {
+		t.Fatalf("summary[1] = %+v", s2)
+	}
 }

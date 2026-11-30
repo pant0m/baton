@@ -908,3 +908,114 @@ func TestChatQueriesRequireOwnerWithinWorkspace(t *testing.T) {
 		t.Fatalf("owner draft write = %s, %v", updated.PendingDraftRecovery, err)
 	}
 }
+
+func TestChatGetIncludesRunSummaries(t *testing.T) {
+	f := newRunFixture(t)
+	ctx := t.Context()
+	now := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
+	clock := func() time.Time { return now }
+	f.runs = service.NewRunService(f.pool, f.q, clock)
+	chats := service.NewChatService(f.pool, f.q, clock, f.runs)
+	chat, err := chats.Create(ctx, f.ws, f.owner, service.CreateChatInput{AgentID: f.agent})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Empty chat returns a non-nil empty slice so JSON encodes [].
+	empty, err := chats.Get(ctx, f.ws, f.owner, chat.ID, service.ChatGetInput{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if empty.RunSummaries == nil || len(empty.RunSummaries) != 0 {
+		t.Fatalf("empty run summaries = %#v, want non-nil empty slice", empty.RunSummaries)
+	}
+
+	// Turn 1: completed run with 2 model usage rows, 2 tool_start events, and 4500ms duration.
+	turn1, err := chats.SendMessage(ctx, f.ws, f.owner, chat.ID, service.SendChatMessageInput{Body: "Inspect repo"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r1ID := turn1.Run.ID
+	f.claimCollaborationRun(t)
+	now = now.Add(500 * time.Millisecond)
+	r1Started := now
+	if _, err := f.runs.StartRun(ctx, f.ws, f.owner, r1ID, protocol.StartRunRequest{RuntimeID: f.claim.RuntimeID, Generation: f.claim.Generation}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.runs.IngestEvents(ctx, f.ws, f.owner, r1ID, protocol.EventsBatchRequest{
+		RuntimeID:  f.claim.RuntimeID,
+		Generation: f.claim.Generation,
+		Events: []protocol.RunEventItem{
+			{Seq: 1, Kind: "tool_start", Payload: json.RawMessage(`{"callId":"c1","name":"read"}`), CreatedAt: now},
+			{Seq: 2, Kind: "tool_end", Payload: json.RawMessage(`{"callId":"c1","name":"read"}`), CreatedAt: now},
+			{Seq: 3, Kind: "tool_start", Payload: json.RawMessage(`{"callId":"c2","name":"grep"}`), CreatedAt: now},
+			{Seq: 4, Kind: "message", Payload: json.RawMessage(`{"type":"delta","delta":"Done"}`), CreatedAt: now},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	cost1, cost2 := 0.015, 0.005
+	if err := f.runs.ReportUsage(ctx, f.ws, f.owner, r1ID, protocol.UsageReportRequest{
+		RuntimeID:  f.claim.RuntimeID,
+		Generation: f.claim.Generation,
+		Usage: []protocol.UsageSnapshot{
+			{Provider: "openai", Model: "gpt-5", InputTokens: 300, OutputTokens: 100, TotalTokens: 400, CostUSD: &cost1, ObservationSeq: 1},
+			{Provider: "anthropic", Model: "claude", InputTokens: 120, OutputTokens: 80, TotalTokens: 200, CostUSD: &cost2, ObservationSeq: 2},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(4500 * time.Millisecond)
+	r1Finished := now
+	if _, err := f.runs.FinishRun(ctx, f.ws, f.owner, r1ID, protocol.FinishRunRequest{
+		RuntimeID: f.claim.RuntimeID, Generation: f.claim.Generation, Outcome: "completed", FinalText: "All set",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Turn 2: currently running (started, not finished, no usage yet, 1 tool_start).
+	now = now.Add(time.Second)
+	turn2, err := chats.SendMessage(ctx, f.ws, f.owner, chat.ID, service.SendChatMessageInput{Body: "Follow up"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r2ID := turn2.Run.ID
+	f.claimCollaborationRun(t)
+	now = now.Add(time.Second)
+	r2Started := now
+	if _, err := f.runs.StartRun(ctx, f.ws, f.owner, r2ID, protocol.StartRunRequest{RuntimeID: f.claim.RuntimeID, Generation: f.claim.Generation}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.runs.IngestEvents(ctx, f.ws, f.owner, r2ID, protocol.EventsBatchRequest{
+		RuntimeID:  f.claim.RuntimeID,
+		Generation: f.claim.Generation,
+		Events: []protocol.RunEventItem{
+			{Seq: 1, Kind: "tool_start", Payload: json.RawMessage(`{"callId":"c3","name":"bash"}`), CreatedAt: now},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	detail, err := chats.Get(ctx, f.ws, f.owner, chat.ID, service.ChatGetInput{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(detail.RunSummaries) != 2 {
+		t.Fatalf("run summaries len = %d, want 2: %+v", len(detail.RunSummaries), detail.RunSummaries)
+	}
+	s1 := detail.RunSummaries[0]
+	if s1.ID != r1ID || s1.Status != "completed" || s1.TriggerKind != "chat" ||
+		s1.StartedAt == nil || !s1.StartedAt.Equal(r1Started) ||
+		s1.FinishedAt == nil || !s1.FinishedAt.Equal(r1Finished) ||
+		s1.DurationMS == nil || *s1.DurationMS != 4500 ||
+		s1.TotalTokens != 600 || s1.CostUSD == nil || *s1.CostUSD != 0.02 || s1.ToolCount != 2 {
+		t.Fatalf("summary[0] = %+v", s1)
+	}
+	s2 := detail.RunSummaries[1]
+	if s2.ID != r2ID || s2.Status != "running" || s2.TriggerKind != "chat" ||
+		s2.StartedAt == nil || !s2.StartedAt.Equal(r2Started) ||
+		s2.FinishedAt != nil || s2.DurationMS != nil ||
+		s2.TotalTokens != 0 || s2.CostUSD != nil || s2.ToolCount != 1 {
+		t.Fatalf("summary[1] = %+v", s2)
+	}
+}

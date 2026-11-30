@@ -40,6 +40,8 @@ export { SkillDetailPage } from "./skills/skill-detail-page";
 export { RunDetailPage } from "./runs/run-detail-page";
 export { SquadsPage } from "./squads/squads-page";
 export { SquadDetailPage } from "./squads/squad-detail-page";
+export { TeamMembersPage } from "./team/team-members-page";
+export { TeamUsagePage } from "./team/team-usage-page";
 export { ChatsPage, ChatsWorkbench } from "./chats/chats-page";
 export { ChatDetailPage } from "./chats/chat-detail-page";
 export { ChatDraftProvider } from "./chats/chat-draft-store";

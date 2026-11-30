@@ -6,6 +6,8 @@ export interface BarChartItem {
   value: number;
   formattedValue: string;
   subtitle?: string;
+  /** Optional multi-line breakdown rows shown inside the hover tooltip card. */
+  tooltipLines?: readonly string[];
 }
 
 const gridlines = [0, 25, 50, 75, 100] as const;
@@ -17,11 +19,69 @@ function showsTick(index: number, count: number) {
   return (count - 1 - index) % step === 0;
 }
 
-export function BarChart({ items, ariaLabel, emptyLabel, height = 176 }: {
+function splitTooltipLine(line: string): readonly [string, string] | null {
+  const match = /^([^:\uFF1A]+)[:\uFF1A]\s*(.+)$/u.exec(line);
+  return match?.[1] && match[2] ? [match[1].trim(), match[2].trim()] : null;
+}
+
+function tooltipAlignment(index: number, count: number) {
+  if (count <= 1) return "left-1/2 -translate-x-1/2";
+  if (index === 0 || (count > 4 && index <= 1)) return "left-0";
+  if (index === count - 1 || (count > 4 && index >= count - 2)) return "right-0";
+  return "left-1/2 -translate-x-1/2";
+}
+
+function TooltipContent({ item }: { item: BarChartItem }) {
+  const lines = item.tooltipLines;
+  if (!lines || lines.length === 0) {
+    return (
+      <>
+        <span className="block font-medium text-ink">{item.label}</span>
+        <span className="block tabular-nums">{item.formattedValue}</span>
+        {item.subtitle && <span className="block text-muted tabular-nums">{item.subtitle}</span>}
+      </>
+    );
+  }
+  const parsed = lines.map(line => ({ line, pair: splitTooltipLine(line) }));
+  const pairIndexes = parsed.flatMap((entry, index) => (entry.pair ? [index] : []));
+  const summaryIndex = pairIndexes.length >= 2 ? pairIndexes.at(-1) : -1;
+  return (
+    <>
+      <span className="block border-b border-divider/70 pb-1.5 font-semibold text-ink">{item.label}</span>
+      <span className="mt-1.5 grid gap-1 tabular-nums">
+        {parsed.map(({ line, pair }, lineIndex) => {
+          if (pair) {
+            const isSummary = lineIndex === summaryIndex;
+            return (
+              <span key={`${lineIndex}-${line}`}
+                className={`flex items-baseline justify-between gap-4 ${
+                  isSummary ? "mt-0.5 border-t border-divider/70 pt-1.5 font-semibold text-ink" : "text-muted"
+                }`}>
+                <span>{pair[0]}</span>
+                <span className={isSummary ? "font-semibold text-ink" : "font-medium text-ink"}>{pair[1]}</span>
+              </span>
+            );
+          }
+          const followsPair = lineIndex > 0 && parsed[lineIndex - 1]?.pair !== null;
+          return (
+            <span key={`${lineIndex}-${line}`}
+              className={`block ${followsPair ? "mt-0.5 border-t border-divider/60 pt-1 text-dense text-muted" : "text-muted"}`}>
+              {line}
+            </span>
+          );
+        })}
+      </span>
+    </>
+  );
+}
+
+export function BarChart({ items, ariaLabel, emptyLabel, height = 176, formatTick }: {
   items: readonly BarChartItem[];
   ariaLabel: string;
   emptyLabel: string;
   height?: number;
+  /** Optional formatter for Y-axis scale ticks (max, 50%, 0). */
+  formatTick?: (value: number) => string;
 }) {
   const max = items.reduce((largest, item) => Math.max(largest, item.value), 0);
   if (!items.length || max <= 0) {
@@ -35,41 +95,54 @@ export function BarChart({ items, ariaLabel, emptyLabel, height = 176 }: {
   }
   const dense = items.length > 20;
   return (
-    <div role="group" aria-label={ariaLabel} className="grid min-w-0 gap-2">
-      <div className="relative" style={{ height }}>
-        <div aria-hidden="true" className="pointer-events-none absolute inset-0">
-          {gridlines.map(line => (
-            <div key={line} className={`absolute inset-x-0 border-t ${line === 0 ? "border-divider" : "border-dashed border-divider/70"}`}
-              style={{ bottom: `${line}%` }} />
+    <div role="group" aria-label={ariaLabel} className="flex min-w-0 gap-2.5">
+      {formatTick && (
+        <div aria-hidden="true"
+          className="flex shrink-0 flex-col justify-between text-right text-dense leading-none text-muted tabular-nums select-none"
+          style={{ height }}>
+          <span>{formatTick(max)}</span>
+          <span>{formatTick(max / 2)}</span>
+          <span>{formatTick(0)}</span>
+        </div>
+      )}
+      <div className="grid min-w-0 flex-1 gap-2">
+        <div className="relative" style={{ height }}>
+          <div aria-hidden="true" className="pointer-events-none absolute inset-0">
+            {gridlines.map(line => (
+              <div key={line} className={`absolute inset-x-0 border-t ${line === 0 ? "border-divider" : "border-dashed border-divider/70"}`}
+                style={{ bottom: `${line}%` }} />
+            ))}
+          </div>
+          <ul className={`relative flex h-full items-end ${dense ? "gap-0.5" : "gap-1.5"}`}>
+            {items.map((item, index) => {
+              const share = Math.max(0, item.value) / max;
+              const detail = [item.label, item.formattedValue, item.subtitle].filter(Boolean).join(" · ");
+              const hasRichTooltip = Boolean(item.tooltipLines && item.tooltipLines.length > 0);
+              return (
+                <li key={item.key}
+                  className="group relative flex h-full min-w-0 flex-1 items-end justify-center rounded-t-[0.3125rem] transition-colors hover:bg-surface-subtle/60">
+                  <span className="sr-only">{detail}</span>
+                  <span aria-hidden="true"
+                    className="block w-full max-w-10 rounded-t-[0.3125rem] bg-chart/85 transition-all group-hover:bg-chart"
+                    style={{ height: `${share * 100}%`, minHeight: item.value > 0 ? 3 : 0 }} />
+                  <span aria-hidden="true"
+                    className={`pointer-events-none absolute bottom-full z-20 mb-2 hidden whitespace-nowrap border border-divider bg-surface text-caption text-ink shadow-(--shadow-popover) group-hover:block ${
+                      hasRichTooltip ? "min-w-44 rounded-panel px-3 py-2.5" : "rounded-control px-2.5 py-1.5"
+                    } ${tooltipAlignment(index, items.length)}`}>
+                    <TooltipContent item={item} />
+                  </span>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+        <div aria-hidden="true" className={`flex ${dense ? "gap-0.5" : "gap-1.5"}`}>
+          {items.map((item, index) => (
+            <span key={item.key} className="min-w-0 flex-1 overflow-visible text-center text-dense whitespace-nowrap text-muted tabular-nums">
+              {showsTick(index, items.length) ? item.shortLabel ?? item.label : ""}
+            </span>
           ))}
         </div>
-        <ul className={`relative flex h-full items-end ${dense ? "gap-0.5" : "gap-1.5"}`}>
-          {items.map(item => {
-            const share = Math.max(0, item.value) / max;
-            const detail = [item.label, item.formattedValue, item.subtitle].filter(Boolean).join(" · ");
-            return (
-              <li key={item.key} className="group relative flex h-full min-w-0 flex-1 items-end justify-center">
-                <span className="sr-only">{detail}</span>
-                <span aria-hidden="true"
-                  className="block w-full max-w-10 rounded-t-[0.25rem] bg-chart/85 transition-colors group-hover:bg-chart"
-                  style={{ height: `${share * 100}%`, minHeight: item.value > 0 ? 2 : 0 }} />
-                <span aria-hidden="true"
-                  className="pointer-events-none absolute bottom-full left-1/2 z-10 mb-1 hidden -translate-x-1/2 rounded-control border border-divider bg-surface px-2 py-1 text-caption whitespace-nowrap text-ink shadow-(--shadow-popover) group-hover:block">
-                  <span className="block font-medium">{item.label}</span>
-                  <span className="block tabular-nums">{item.formattedValue}</span>
-                  {item.subtitle && <span className="block text-muted tabular-nums">{item.subtitle}</span>}
-                </span>
-              </li>
-            );
-          })}
-        </ul>
-      </div>
-      <div aria-hidden="true" className={`flex ${dense ? "gap-0.5" : "gap-1.5"}`}>
-        {items.map((item, index) => (
-          <span key={item.key} className="min-w-0 flex-1 overflow-visible text-center text-dense whitespace-nowrap text-muted tabular-nums">
-            {showsTick(index, items.length) ? item.shortLabel ?? item.label : ""}
-          </span>
-        ))}
       </div>
     </div>
   );

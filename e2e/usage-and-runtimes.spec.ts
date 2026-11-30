@@ -63,14 +63,15 @@ async function expectSingleRunBreakdown(page: Page, agentName: string) {
   await expect(stat(page, "usageTotalRuns").nth(1))
     .toHaveText(t("usageRunBreakdown", { completed: "1", failed: "0", cancelled: "0" }));
   await expect(stat(page, "usageTotalTokens").nth(1)).toHaveText(t("usageTokenBreakdown", { input: "125", output: "25" }));
-  await expect(stat(page, "usageActiveAgents").first()).toHaveText("1");
+  await expect(stat(page, "usageTotalDuration").first()).toHaveText(/\d/u);
+  await expect(stat(page, "usageTotalDuration").nth(1)).toHaveText(t("usageDurationRunsCaption", { count: "1" }));
   const model = page.getByRole("region", { name: t("usageByModel"), exact: true })
     .getByRole("row").filter({ hasText: "fake-pi-1.6.1" });
   await expect(model.getByRole("rowheader")).toContainText("baton-e2e");
-  await expect(model.getByRole("cell")).toHaveText(["1", "125", "25", "64 / 0", "214", "$0.0012"]);
+  await expect(model.getByRole("cell")).toHaveText(["1", "125", "25", "64 / 0", "214", /\d/u, "$0.0012"]);
   const agent = page.getByRole("region", { name: t("usageByAgent"), exact: true })
     .getByRole("row").filter({ has: page.getByRole("link", { name: agentName, exact: true }) });
-  await expect(agent.getByRole("cell")).toHaveText([/^1/u, "214", "$0.0012"]);
+  await expect(agent.getByRole("cell")).toHaveText(["214", "$0.0012", /\d/u, /^1/u]);
 }
 
 async function pick(page: Page, group: Key, option: Key, query: string) {
@@ -294,7 +295,7 @@ test("live provider readiness comes from the runtime without uploading credentia
       const inspector = page.getByRole("region", { name: t("runtimeProvidersTitle"), exact: true });
       await expect(button(page, t("runtimeProvidersHide"))).toHaveAttribute("aria-expanded", "true");
       await expectProviders(inspector);
-      await expect(online.getByRole("button")).toHaveCount(0);
+      await expect(online.getByRole("button", { name: t("runtimeDelete"), exact: true })).toHaveCount(0);
       await button(page, t("runtimeProvidersHide")).click();
       await expect(inspector).toHaveCount(0);
     });
@@ -328,7 +329,7 @@ test("an offline runtime is deleted after confirming and its agents are unbound"
   const offline = page.getByRole("row").filter({ hasText: retiredName });
   await expect(offline.getByText(t("runtimeOffline"), { exact: true })).toBeVisible();
   await expect(deleteNamed(daemon.machineName)).toHaveCount(0);
-  await expect(online.getByRole("button")).toHaveCount(0);
+  await expect(online.getByRole("button", { name: t("runtimeDelete"), exact: true })).toHaveCount(0);
 
   await deleteNamed(retiredName).click();
   const confirm = page.getByRole("dialog", { name: t("runtimeConfirmDelete"), exact: true });

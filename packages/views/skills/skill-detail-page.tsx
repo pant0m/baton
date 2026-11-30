@@ -17,16 +17,19 @@ import { RuntimeTimestamp } from "../shared/runtime-display";
 import { LoadFeedback } from "../shared/load-feedback";
 import { SkillForm } from "./skill-form";
 import { SkillSource } from "./skills-page";
+import { TeamShell } from "../shared/team-shell";
 
 export function SkillDetailPage({ id }: { id: string }) {
   const workspace = useWorkspace();
   const skill = useQuery(skillQueryOptions(useApi(), workspace.id, id));
   return (
-    <section className="mx-auto grid max-w-5xl gap-5">
-      <NavigationLink variant="title" className="justify-self-start text-caption text-muted! hover:text-ink!" href={paths.skills(workspace.slug)}>{t("skillBack")}</NavigationLink>
-      <LoadFeedback queries={[skill]} />
-      {skill.data && <SkillDetailView key={skill.data.id} skill={skill.data} />}
-    </section>
+    <TeamShell activeSection="skills">
+      <section className="grid gap-5">
+        <NavigationLink variant="title" className="justify-self-start text-caption text-muted! hover:text-ink!" href={paths.skills(workspace.slug)}>{t("skillBack")}</NavigationLink>
+        <LoadFeedback queries={[skill]} />
+        {skill.data && <SkillDetailView key={skill.data.id} skill={skill.data} />}
+      </section>
+    </TeamShell>
   );
 }
 

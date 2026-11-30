@@ -202,17 +202,75 @@ test("the desktop toggle persists collapse and keeps navigation names accessible
   expect(screen.getByRole("link", { name: t("settings") }).getAttribute("title")).toBeNull();
 });
 
-test("workforce link highlights on both /agents and /squads routes and settings highlights on /settings/*", async () => {
-  for (const pathname of [paths.agents(workspace.slug), paths.squads(workspace.slug), paths.squad(workspace.slug, "sq-1")]) {
+test("workforce link highlights across all Team Hub routes and settings highlights on /settings/*", async () => {
+  for (const pathname of [
+    paths.agents(workspace.slug),
+    paths.squads(workspace.slug),
+    paths.squad(workspace.slug, "sq-1"),
+    paths.members(workspace.slug),
+    paths.skills(workspace.slug),
+    paths.runtimes(workspace.slug),
+    paths.usage(workspace.slug),
+  ]) {
     const view = mountShell(undefined, { navigation: { pathname } });
     const nav = await screen.findByRole("navigation", { name: t("workspaceNav") });
     expect(within(nav).getByRole("link", { name: t("navWorkforce") }).getAttribute("aria-current")).toBe("page");
+    expect(within(nav).queryByRole("link", { name: t("skills") })).toBeNull();
+    expect(within(nav).queryByRole("link", { name: t("runtimes") })).toBeNull();
     view.unmount();
   }
   const settingsView = mountShell(undefined, { navigation: { pathname: paths.settingsTokens(workspace.slug) } });
   const nav = await screen.findByRole("navigation", { name: t("workspaceNav") });
   expect(within(nav).getByRole("link", { name: t("settings") }).getAttribute("aria-current")).toBe("page");
   settingsView.unmount();
+});
+
+test("right-clicking the workspace header opens the workspace management context menu and executes actions", async () => {
+  const writeText = vi.fn<(text: string) => Promise<void>>().mockResolvedValue(undefined);
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+  const otherWorkspace = { ...workspace, id: "two", name: "Beta Labs", slug: "beta-labs" } as const;
+  const { navigation } = mountShell(undefined, {
+    cachedMe: { ...me, workspaces: [workspace, otherWorkspace] },
+    navigation: { pathname: paths.issues(workspace.slug) },
+  });
+
+  const headerTitle = await screen.findByText(workspace.name);
+  fireEvent.contextMenu(headerTitle, { clientX: 40, clientY: 28 });
+
+  const menu = screen.getByRole("menu", { name: t("workspaceManageMenu") });
+  expect(within(menu).getByRole("menuitem", { name: t("workspaceActionGeneral") })).toBeTruthy();
+  expect(within(menu).getByRole("menuitem", { name: t("workspaceActionMembers") })).toBeTruthy();
+  expect(within(menu).getByRole("menuitem", { name: t("workspaceActionWorkflows") })).toBeTruthy();
+  expect(within(menu).getByRole("menuitem", { name: t("workspaceActionCopyLink") })).toBeTruthy();
+  expect(within(menu).getByRole("menuitem", { name: t("workspaceActionCreateNew") })).toBeTruthy();
+
+  fireEvent.click(within(menu).getByRole("menuitem", { name: t("workspaceActionMembers") }));
+  expect(navigation.push).toHaveBeenCalledWith(paths.members(workspace.slug));
+  expect(screen.queryByRole("menu", { name: t("workspaceManageMenu") })).toBeNull();
+
+  // Copy link action copies the workspace issues URL and closes the context menu.
+  fireEvent.contextMenu(headerTitle, { clientX: 48, clientY: 36 });
+  const menuForCopy = screen.getByRole("menu", { name: t("workspaceManageMenu") });
+  fireEvent.click(within(menuForCopy).getByRole("menuitem", { name: t("workspaceActionCopyLink") }));
+  await waitFor(() => expect(writeText).toHaveBeenCalledWith(`${window.location.origin}${paths.issues(workspace.slug)}`));
+  expect(await screen.findByText(t("workspaceLinkCopied"))).toBeTruthy();
+
+  // Escape closes the context menu cleanly.
+  fireEvent.contextMenu(headerTitle, { clientX: 48, clientY: 36 });
+  expect(screen.getByRole("menu", { name: t("workspaceManageMenu") })).toBeTruthy();
+  fireEvent.keyDown(window, { key: "Escape" });
+  expect(screen.queryByRole("menu", { name: t("workspaceManageMenu") })).toBeNull();
+
+  // Workspace switcher menu exposes management shortcuts and right-clicking another workspace targets it.
+  fireEvent.click(screen.getByRole("button", { name: t("workspaceSwitchMenu") }));
+  const switcherMenu = screen.getByRole("menu", { name: t("workspaceSwitchMenu") });
+  expect(within(switcherMenu).getByText(t("workspaceManageGroup"))).toBeTruthy();
+  expect(within(switcherMenu).getByRole("menuitem", { name: t("workspaceActionGeneral") })).toBeTruthy();
+  const otherItem = within(switcherMenu).getByRole("menuitemradio", { name: "Beta Labs (beta-labs)" });
+  fireEvent.contextMenu(otherItem, { clientX: 120, clientY: 90 });
+  const otherMenu = screen.getByRole("menu", { name: t("workspaceManageMenu") });
+  fireEvent.click(within(otherMenu).getByRole("menuitem", { name: t("workspaceActionMembers") }));
+  expect(navigation.push).toHaveBeenCalledWith(paths.members("beta-labs"));
 });
 
 test("the sidebar settings entry opens the settings dialog over the page and leaves the URL alone", async () => {

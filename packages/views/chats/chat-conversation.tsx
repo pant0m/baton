@@ -15,9 +15,11 @@ import {
   workflowsQueryOptions,
   type Agent,
   type ChatMessage,
+  type ChatRunSummary,
   type ChatVisibility,
   type Member,
   type ProjectListItem,
+  type Run,
   type SendChatMessageInput,
   type Squad,
   type Workflow,
@@ -39,6 +41,8 @@ import { useChatDraftScopeStore } from "./chat-draft-store";
 import { ChatStreamTurn } from "./chat-stream-turn";
 import { ChatIssueAction, ChatIssueAttachment } from "./chat-issue-action";
 import { findById, findMember } from "../shared/actor-directory";
+import { formatCompactDuration, formatRunTimeWindow } from "../runs/run-display";
+import { RunLogModal } from "../runs/run-log-modal";
 
 const CHAT_MESSAGES_PAGE_LIMIT = 100;
 const MAX_AUTO_ACK_ATTEMPTS = 2;
@@ -102,6 +106,8 @@ export function ChatMessageCard({
   chatVisibility = "private",
   currentUserId,
   compact = false,
+  runSummary,
+  onOpenRunLog,
 }: {
   message: ChatMessage;
   previous?: ChatMessage;
@@ -119,6 +125,8 @@ export function ChatMessageCard({
   chatVisibility?: ChatVisibility;
   currentUserId?: string;
   compact?: boolean;
+  runSummary?: ChatRunSummary;
+  onOpenRunLog?: () => void;
 }) {
   const isUser = message.role === "user";
   const hasBody = message.body.trim().length > 0;
@@ -132,6 +140,26 @@ export function ChatMessageCard({
       ? (isSelfUser ? t("chatSpeakerSelf", { name: speakerMember.name }) : speakerMember.name)
       : (isSelfUser ? t("chatRoleUser") : t("chatSpeakerUnknown")))
     : t("chatRoleUser");
+
+  const runDurationMs = !isUser && runSummary
+    ? (runSummary.durationMs
+      ?? (runSummary.startedAt && runSummary.finishedAt
+        ? Math.max(0, Date.parse(runSummary.finishedAt) - Date.parse(runSummary.startedAt))
+        : null))
+    : null;
+  const hasRunDuration = runDurationMs !== null && Number.isFinite(runDurationMs);
+  const hasRunTools = Boolean(!isUser && runSummary && runSummary.toolCount > 0);
+  const runMetaLabel = hasRunDuration && hasRunTools && runSummary
+    ? t("chatRunMetaDurationTools", { duration: formatCompactDuration(runDurationMs), count: runSummary.toolCount })
+    : hasRunDuration
+      ? t("chatRunMetaDuration", { duration: formatCompactDuration(runDurationMs) })
+      : hasRunTools && runSummary
+        ? t("chatRunMetaTools", { count: runSummary.toolCount })
+        : undefined;
+  const runTimeWindow = !isUser && runSummary
+    ? formatRunTimeWindow(runSummary.startedAt, runSummary.finishedAt, runSummary.createdAt)
+    : null;
+  const showRunFooter = !isUser && message.runId !== null && Boolean(runMetaLabel || onOpenRunLog);
 
   return (
     <article
@@ -201,6 +229,31 @@ export function ChatMessageCard({
         </div>
       )}
       {hasBody && <ChatIssueAction message={message} previous={previous} />}
+      {showRunFooter && (
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-divider/60 pt-2 text-caption text-muted">
+          <div className="flex flex-wrap items-center gap-2">
+            {runMetaLabel && (
+              <span
+                title={runTimeWindow?.title}
+                className="inline-flex items-center gap-1 rounded-full bg-surface-subtle px-2 py-0.5 text-dense text-muted tabular-nums"
+              >
+                {runMetaLabel}
+              </span>
+            )}
+          </div>
+          {onOpenRunLog && (
+            <Button
+              variant="ghost"
+              size="sm"
+              className="min-h-7 gap-1 px-2 py-0.5 text-caption"
+              onClick={onOpenRunLog}
+            >
+              <span aria-hidden="true" className="font-mono text-dense">&gt;_</span>
+              <span>{t("runFullLog")}</span>
+            </Button>
+          )}
+        </div>
+      )}
     </article>
   );
 }
@@ -208,6 +261,7 @@ export function ChatMessageCard({
 interface EarlierMessagesState {
   chatId: string;
   messages: ChatMessage[];
+  runSummaries: ChatRunSummary[];
   hasEarlier: boolean | null;
   nextBeforeTurnSeq?: number | null;
   loading: boolean;
@@ -241,6 +295,7 @@ export function useChatConversation(id: string, { enabled = true }: { enabled?: 
   const [earlier, setEarlier] = useState<EarlierMessagesState>({
     chatId: id,
     messages: [],
+    runSummaries: [],
     hasEarlier: null,
     loading: false,
   });
@@ -285,7 +340,7 @@ export function useChatConversation(id: string, { enabled = true }: { enabled?: 
   const executor = describeChatExecutor(agent, runtimes, membersQuery.data?.members, executorContext, chat?.visibility);
 
   const activeEarlier = useMemo<EarlierMessagesState>(
-    () => (earlier.chatId === id ? earlier : { chatId: id, messages: [], hasEarlier: null, loading: false }),
+    () => (earlier.chatId === id ? earlier : { chatId: id, messages: [], runSummaries: [], hasEarlier: null, loading: false }),
     [earlier, id],
   );
 
@@ -297,6 +352,15 @@ export function useChatConversation(id: string, { enabled = true }: { enabled?: 
     }
     return sortMessages([...byId.values()]);
   }, [activeEarlier.messages, detail]);
+
+  const runSummaryById = useMemo(() => {
+    const map = new Map<string, ChatRunSummary>();
+    for (const summary of activeEarlier.runSummaries) map.set(summary.id, summary);
+    if (detail) {
+      for (const summary of detail.runSummaries) map.set(summary.id, summary);
+    }
+    return map;
+  }, [activeEarlier.runSummaries, detail]);
 
   const earliestTurnSeq = orderedMessages[0]?.turnSeq;
   const canLoadEarlier = (() => {
@@ -374,7 +438,9 @@ export function useChatConversation(id: string, { enabled = true }: { enabled?: 
 
     const targetChatId = id;
     setEarlier(prev => {
-      const base = prev.chatId === targetChatId ? prev : { chatId: targetChatId, messages: [], hasEarlier: null, loading: false };
+      const base = prev.chatId === targetChatId
+        ? prev
+        : { chatId: targetChatId, messages: [], runSummaries: [], hasEarlier: null, loading: false };
       return { ...base, loading: true, error: undefined };
     });
 
@@ -390,12 +456,16 @@ export function useChatConversation(id: string, { enabled = true }: { enabled?: 
         const byId = new Map<string, ChatMessage>();
         for (const msg of older.messages) byId.set(msg.id, msg);
         for (const msg of prev.messages) byId.set(msg.id, msg);
+        const summaryMap = new Map<string, ChatRunSummary>();
+        for (const summary of older.runSummaries) summaryMap.set(summary.id, summary);
+        for (const summary of prev.runSummaries) summaryMap.set(summary.id, summary);
         const hasMore = older.nextBeforeTurnSeq !== undefined
           ? older.nextBeforeTurnSeq !== null
           : older.messages.length >= CHAT_MESSAGES_PAGE_LIMIT;
         return {
           chatId: targetChatId,
           messages: [...byId.values()],
+          runSummaries: [...summaryMap.values()],
           hasEarlier: hasMore,
           nextBeforeTurnSeq: older.nextBeforeTurnSeq,
           loading: false,
@@ -453,6 +523,7 @@ export function useChatConversation(id: string, { enabled = true }: { enabled?: 
     agentLabel,
     executor,
     orderedMessages,
+    runSummaryById,
     activeEarlier,
     canLoadEarlier,
     loadEarlier,
@@ -508,10 +579,15 @@ export function ChatConversationPane({ conversation, compact = false }: {
   const api = useApi();
   const {
     id, workspace, currentUserId, draftScope, draftStore, detail, chat, agent, agentLabel, executor, agentsQuery, membersQuery,
-    orderedMessages, activeEarlier, canLoadEarlier, loadEarlier, activeRun, queuedRuns, sendMessage, stopRun,
+    orderedMessages, runSummaryById, activeEarlier, canLoadEarlier, loadEarlier, activeRun, queuedRuns, sendMessage, stopRun,
     restoreChat, updateChat, send, stop,
   } = conversation;
   const [scrolledUp, setScrolledUp] = useState(false);
+  const [inspectedRun, setInspectedRun] = useState<{ runId: string; runSummary?: ChatRunSummary; initialRun?: Run } | null>(null);
+
+  useEffect(() => {
+    setInspectedRun(null);
+  }, [id]);
 
   const hasSquadMention = orderedMessages.some(message => message.body.includes("mention://squad/"));
   const hasProjectMention = orderedMessages.some(message => message.body.includes("mention://project/"));
@@ -637,27 +713,33 @@ export function ChatConversationPane({ conversation, compact = false }: {
               </div>
             )}
 
-            {orderedMessages.map((message, index) => (
-              <ChatMessageCard
-                key={message.id}
-                message={message}
-                previous={orderedMessages[index - 1]}
-                agentLabel={agentLabel}
-                agentId={chat.agentId}
-                canManageAgent={workspace.role !== "member"}
-                slug={workspace.slug}
-                members={members}
-                agents={agentsQuery.data?.agents}
-                squads={squadsQuery.data?.squads}
-                projects={projectsQuery.data?.projects}
-                workflows={workflowsQuery.data?.workflows}
-                membersReady={membersReady}
-                membersTruncated={membersTruncated}
-                chatVisibility={chat.visibility}
-                currentUserId={currentUserId}
-                compact={compact}
-              />
-            ))}
+            {orderedMessages.map((message, index) => {
+              const summary = message.runId ? runSummaryById.get(message.runId) : undefined;
+              const runId = message.role === "assistant" ? message.runId : null;
+              return (
+                <ChatMessageCard
+                  key={message.id}
+                  message={message}
+                  previous={orderedMessages[index - 1]}
+                  agentLabel={agentLabel}
+                  agentId={chat.agentId}
+                  canManageAgent={workspace.role !== "member"}
+                  slug={workspace.slug}
+                  members={members}
+                  agents={agentsQuery.data?.agents}
+                  squads={squadsQuery.data?.squads}
+                  projects={projectsQuery.data?.projects}
+                  workflows={workflowsQuery.data?.workflows}
+                  membersReady={membersReady}
+                  membersTruncated={membersTruncated}
+                  chatVisibility={chat.visibility}
+                  currentUserId={currentUserId}
+                  compact={compact}
+                  runSummary={summary}
+                  onOpenRunLog={runId ? () => setInspectedRun({ runId, runSummary: summary }) : undefined}
+                />
+              );
+            })}
 
             {activeRun && (
               <ChatStreamTurn
@@ -671,6 +753,7 @@ export function ChatConversationPane({ conversation, compact = false }: {
                 stopping={stoppingRunId === activeRun.id}
                 stopError={stopRun.isError && stopRun.variables?.runId === activeRun.id ? chatErrorMessage(stopRun.error) : undefined}
                 onStop={() => void stop(activeRun.id)}
+                onOpenRunLog={() => setInspectedRun({ runId: activeRun.id, initialRun: activeRun })}
               />
             )}
 
@@ -762,6 +845,16 @@ export function ChatConversationPane({ conversation, compact = false }: {
           onRestoreChat={() => restoreChat.mutate(chat.id)}
         />
       </div>
+      {inspectedRun && (
+        <RunLogModal
+          runId={inspectedRun.runId}
+          chatId={chat.id}
+          runSummary={inspectedRun.runSummary ?? runSummaryById.get(inspectedRun.runId)}
+          initialRun={inspectedRun.initialRun}
+          agentId={chat.agentId}
+          onClose={() => setInspectedRun(null)}
+        />
+      )}
     </>
   );
 }

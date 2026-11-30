@@ -274,11 +274,25 @@ type ChatDraftRecovery struct {
 	Body  string    `json:"body"`
 }
 
+type ChatRunSummary struct {
+	ID          uuid.UUID  `json:"id"`
+	Status      string     `json:"status"`
+	TriggerKind string     `json:"trigger_kind"`
+	CreatedAt   time.Time  `json:"created_at"`
+	StartedAt   *time.Time `json:"started_at"`
+	FinishedAt  *time.Time `json:"finished_at"`
+	DurationMS  *int64     `json:"duration_ms"`
+	TotalTokens int64      `json:"total_tokens"`
+	CostUSD     *float64   `json:"cost_usd"`
+	ToolCount   int64      `json:"tool_count"`
+}
+
 type ChatDetail struct {
 	Chat                 db.Chat
 	Messages             []db.ChatMessage
 	ActiveRun            *db.Run
 	QueuedRuns           []db.Run
+	RunSummaries         []ChatRunSummary
 	PendingDraftRecovery *ChatDraftRecovery
 	NextBeforeTurnSeq    *int64
 }
@@ -320,6 +334,56 @@ func (s *ChatService) Get(ctx context.Context, ws, userID, id uuid.UUID, in Chat
 				out.ActiveRun = &run
 			} else {
 				out.QueuedRuns = append(out.QueuedRuns, run)
+			}
+		}
+		out.RunSummaries = []ChatRunSummary{}
+		seenRunIDs := make(map[uuid.UUID]struct{})
+		runIDs := make([]uuid.UUID, 0, len(out.Messages)+1)
+		addRunID := func(runID uuid.UUID) {
+			if runID == uuid.Nil {
+				return
+			}
+			if _, ok := seenRunIDs[runID]; ok {
+				return
+			}
+			seenRunIDs[runID] = struct{}{}
+			runIDs = append(runIDs, runID)
+		}
+		for _, msg := range out.Messages {
+			if msg.RunID.Valid {
+				addRunID(msg.RunID.Bytes)
+			}
+		}
+		if out.ActiveRun != nil {
+			addRunID(out.ActiveRun.ID)
+		}
+		if len(runIDs) > 0 {
+			rows, err := q.ListRunSummariesByIDs(ctx, db.ListRunSummariesByIDsParams{
+				WorkspaceID: ws,
+				Ids:         runIDs,
+			})
+			if err != nil {
+				return err
+			}
+			out.RunSummaries = make([]ChatRunSummary, 0, len(rows))
+			for _, row := range rows {
+				var durationMS *int64
+				if row.StartedAt.Valid && row.FinishedAt.Valid {
+					d := max(int64(0), row.FinishedAt.Time.Sub(row.StartedAt.Time).Milliseconds())
+					durationMS = &d
+				}
+				out.RunSummaries = append(out.RunSummaries, ChatRunSummary{
+					ID:          row.ID,
+					Status:      row.Status,
+					TriggerKind: row.TriggerKind,
+					CreatedAt:   row.CreatedAt,
+					StartedAt:   pgconv.PtrTimestamptz(row.StartedAt),
+					FinishedAt:  pgconv.PtrTimestamptz(row.FinishedAt),
+					DurationMS:  durationMS,
+					TotalTokens: row.TotalTokens,
+					CostUSD:     reportedCost(row.CostUsd, row.CostReportedRows),
+					ToolCount:   row.ToolCount,
+				})
 			}
 		}
 		out.PendingDraftRecovery, err = readDraftRecovery(chat)

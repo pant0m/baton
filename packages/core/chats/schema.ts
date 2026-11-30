@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { timestamp, withUnknown } from "../api/work-fields";
-import { RunInputSchema, RunSchema } from "../runs/schema";
+import { RunInputSchema, RunSchema, RunStatusSchema } from "../runs/schema";
 
 export const PendingDraftRecoverySchema = z.object({
   run_id: z.string(),
@@ -89,11 +89,36 @@ export const ChatListPageSchema = z.object({
   nextCursor: next_cursor ?? null,
 }));
 
+export const ChatRunSummarySchema = z.object({
+  id: z.string(),
+  status: RunStatusSchema,
+  trigger_kind: z.string().optional().default("chat"),
+  created_at: timestamp,
+  started_at: timestamp.nullish(),
+  finished_at: timestamp.nullish(),
+  duration_ms: z.number().int().nonnegative().nullish(),
+  total_tokens: z.number().int().nonnegative().optional().default(0),
+  cost_usd: z.number().nullish(),
+  tool_count: z.number().int().nonnegative().optional().default(0),
+}).transform(row => ({
+  id: row.id,
+  status: row.status,
+  triggerKind: row.trigger_kind,
+  createdAt: row.created_at,
+  startedAt: row.started_at ?? null,
+  finishedAt: row.finished_at ?? null,
+  durationMs: row.duration_ms ?? null,
+  totalTokens: row.total_tokens,
+  costUsd: row.cost_usd ?? null,
+  toolCount: row.tool_count,
+}));
+
 export const ChatDetailSchema = z.object({
   chat: ChatSchema,
   messages: z.array(ChatMessageSchema).nullish().transform(items => items ?? []),
   active_run: RunSchema.nullish(),
   queued_runs: z.array(RunSchema).nullish().transform(items => items ?? []),
+  run_summaries: z.array(ChatRunSummarySchema).nullish().transform(items => items ?? []),
   pending_draft_recovery: PendingDraftRecoverySchema.nullish(),
   next_before_turn_seq: z.number().int().positive().nullish(),
 }).transform(row => ({
@@ -101,6 +126,7 @@ export const ChatDetailSchema = z.object({
   messages: row.messages,
   activeRun: row.active_run ?? null,
   queuedRuns: row.queued_runs,
+  runSummaries: row.run_summaries,
   pendingDraftRecovery: row.pending_draft_recovery ?? null,
   ...(row.next_before_turn_seq === undefined ? {} : { nextBeforeTurnSeq: row.next_before_turn_seq }),
 }));
@@ -132,6 +158,7 @@ export type ChatMessageAuthorType = z.infer<typeof ChatMessageAuthorTypeSchema>;
 export type ChatMessageStatus = z.infer<typeof ChatMessageStatusSchema>;
 export type ChatMessage = z.infer<typeof ChatMessageSchema>;
 export type ChatListPage = z.infer<typeof ChatListPageSchema>;
+export type ChatRunSummary = z.infer<typeof ChatRunSummarySchema>;
 export type ChatDetail = z.infer<typeof ChatDetailSchema>;
 export type SendChatMessageResponse = z.infer<typeof SendChatMessageResponseSchema>;
 export type StopChatRunResponse = z.infer<typeof StopChatRunResponseSchema>;

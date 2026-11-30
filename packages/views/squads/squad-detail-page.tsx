@@ -20,6 +20,7 @@ import { canManageSquads, squadErrorMessage, SquadForm, squadModeDescription, sq
 import { SquadModeDiagram } from "./squad-mode-diagram";
 import { SquadRoster } from "./squad-roster";
 import { findById } from "../shared/actor-directory";
+import { TeamShell } from "../shared/team-shell";
 
 type ArchiveFeedback = SquadArchiveResult & { leaderWasActive: boolean };
 
@@ -33,24 +34,26 @@ export function SquadDetailPage({ id }: { id: string }) {
   const notFound = squad.error instanceof ApiError && squad.error.status === 404;
 
   return (
-    <section className="mx-auto grid max-w-5xl gap-5">
-      <div className="justify-self-start">
-        <NavigationLink variant="title" className="text-caption text-muted! hover:text-ink!" href={paths.squads(workspace.slug)}>{t("squadBackToList")}</NavigationLink>
-      </div>
-      {notFound ? (
-        <h1 className="text-title font-semibold tracking-tight">{t("squadNotFound")}</h1>
-      ) : (
-        <>
-          {!squad.data && <h1 className="text-title font-semibold tracking-tight">{t("squads")}</h1>}
-          <LoadFeedback queries={[squad, ...(agents.isError ? [agents] : []), ...(members.isError ? [members] : [])]} />
-          {squad.data && (
-            <SquadDetail key={squad.data.id} squad={squad.data} agents={agents.data?.agents}
-              members={members.data?.members} membersTruncated={members.data?.truncated}
-              runtimes={runtimes.data?.runtimes} />
-          )}
-        </>
-      )}
-    </section>
+    <TeamShell activeSection="squads">
+      <section className="grid gap-5">
+        <div className="justify-self-start">
+          <NavigationLink variant="title" className="text-caption text-muted! hover:text-ink!" href={paths.squads(workspace.slug)}>{t("squadBackToList")}</NavigationLink>
+        </div>
+        {notFound ? (
+          <h1 className="text-title font-semibold tracking-tight">{t("squadNotFound")}</h1>
+        ) : (
+          <>
+            {!squad.data && <h1 className="text-title font-semibold tracking-tight">{t("squads")}</h1>}
+            <LoadFeedback queries={[squad, ...(agents.isError ? [agents] : []), ...(members.isError ? [members] : [])]} />
+            {squad.data && (
+              <SquadDetail key={squad.data.id} squad={squad.data} agents={agents.data?.agents}
+                members={members.data?.members} membersTruncated={members.data?.truncated}
+                runtimes={runtimes.data?.runtimes} />
+            )}
+          </>
+        )}
+      </section>
+    </TeamShell>
   );
 }
 

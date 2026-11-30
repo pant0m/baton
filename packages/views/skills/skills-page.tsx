@@ -16,6 +16,7 @@ import { RuntimeTimestamp } from "../shared/runtime-display";
 import { LoadFeedback } from "../shared/load-feedback";
 import { SkillForm } from "./skill-form";
 import { SkillImportDialog } from "./skill-import-dialog";
+import { TeamShell } from "../shared/team-shell";
 
 const sources = {
   manual: "skillSourceManual",
@@ -65,7 +66,8 @@ export function SkillsPage() {
   </div>;
 
   return (
-    <section className="mx-auto grid max-w-5xl gap-5">
+    <TeamShell activeSection="skills">
+      <section className="grid gap-5">
       <header className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-title font-semibold tracking-tight">{t("skills")}</h1>
         {all?.length !== 0 && actions}
@@ -127,6 +129,7 @@ export function SkillsPage() {
       )}
       {canManage && dialog === "create" && <SkillForm onClose={() => setDialog(undefined)} />}
       {canManage && dialog === "import" && <SkillImportDialog skills={all ?? []} onClose={() => setDialog(undefined)} />}
-    </section>
+      </section>
+    </TeamShell>
   );
 }

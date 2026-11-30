@@ -952,6 +952,74 @@ func (q *Queries) ListRunProjectResources(ctx context.Context, arg ListRunProjec
 	return items, nil
 }
 
+const listRunSummariesByIDs = `-- name: ListRunSummariesByIDs :many
+SELECT
+    r.id,
+    r.status,
+    r.trigger_kind,
+    r.created_at,
+    r.started_at,
+    r.finished_at,
+    COALESCE(sum(u.total_tokens), 0)::bigint AS total_tokens,
+    COALESCE(sum(u.cost_usd), 0)::double precision AS cost_usd,
+    count(u.cost_usd)::bigint AS cost_reported_rows,
+    (SELECT count(*) FROM run_events e WHERE e.workspace_id = r.workspace_id AND e.run_id = r.id AND e.kind = 'tool_start')::bigint AS tool_count
+FROM runs r
+LEFT JOIN run_usage u ON u.workspace_id = r.workspace_id AND u.run_id = r.id
+WHERE r.workspace_id = $1 AND r.id = ANY($2::uuid[])
+GROUP BY r.id, r.workspace_id, r.status, r.trigger_kind, r.created_at, r.started_at, r.finished_at
+ORDER BY r.created_at ASC, r.id ASC
+`
+
+type ListRunSummariesByIDsParams struct {
+	WorkspaceID uuid.UUID   `json:"workspace_id"`
+	Ids         []uuid.UUID `json:"ids"`
+}
+
+type ListRunSummariesByIDsRow struct {
+	ID               uuid.UUID          `json:"id"`
+	Status           string             `json:"status"`
+	TriggerKind      string             `json:"trigger_kind"`
+	CreatedAt        time.Time          `json:"created_at"`
+	StartedAt        pgtype.Timestamptz `json:"started_at"`
+	FinishedAt       pgtype.Timestamptz `json:"finished_at"`
+	TotalTokens      int64              `json:"total_tokens"`
+	CostUsd          float64            `json:"cost_usd"`
+	CostReportedRows int64              `json:"cost_reported_rows"`
+	ToolCount        int64              `json:"tool_count"`
+}
+
+func (q *Queries) ListRunSummariesByIDs(ctx context.Context, arg ListRunSummariesByIDsParams) ([]ListRunSummariesByIDsRow, error) {
+	rows, err := q.db.Query(ctx, listRunSummariesByIDs, arg.WorkspaceID, arg.Ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListRunSummariesByIDsRow{}
+	for rows.Next() {
+		var i ListRunSummariesByIDsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Status,
+			&i.TriggerKind,
+			&i.CreatedAt,
+			&i.StartedAt,
+			&i.FinishedAt,
+			&i.TotalTokens,
+			&i.CostUsd,
+			&i.CostReportedRows,
+			&i.ToolCount,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listRuns = `-- name: ListRuns :many
 SELECT id, workspace_id, issue_id, agent_id, runtime_id, trigger_kind, triggered_by_type, triggered_by_id, status, attempt, retry_of_run_id, generation, failure_kind, failure_message, session_id, claimed_at, started_at, finished_at, last_heartbeat_at, created_at, updated_at, acked_seq, chat_id, chat_turn_seq, squad_id, is_guest, workflow_step, trigger_context, run_mode, steerable, branch_name, leftover_ref, context_receipt, first_delivery_at, delivery_tracking_enabled, directory_wait_blocker_id, pr_url FROM runs
 WHERE workspace_id = $1 AND issue_id IS NOT NULL

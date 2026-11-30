@@ -19,7 +19,7 @@ import { formatReportedCost, formatRunCost } from "../runs/run-display";
 import { LoadFeedback } from "../shared/load-feedback";
 import { UsageQuotaSection } from "./usage-quota-section";
 
-type DailyMetric = "tokens" | "runs";
+type UsageMetric = "tokens" | "cost" | "duration" | "runs";
 
 const rangeOptions = [
   { value: "7d", label: t("usageRange7d") },
@@ -30,10 +30,24 @@ const scopeOptions = [
   { value: "issue", label: t("usageScopeIssue") },
   { value: "my_chats", label: t("usageScopeMyChats") },
 ] as const satisfies readonly { value: UsageScope; label: string }[];
-const metricOptions = [
+const dailyMetricOptions = [
   { value: "tokens", label: t("usageDailyTokens") },
+  { value: "cost", label: t("usageDailyMetricCost") },
+  { value: "duration", label: t("usageDailyMetricDuration") },
   { value: "runs", label: t("usageDailyRuns") },
-] as const satisfies readonly { value: DailyMetric; label: string }[];
+] as const satisfies readonly { value: UsageMetric; label: string }[];
+const dailyMetricLabels: Record<UsageMetric, string> = {
+  tokens: t("usageDailyTokens"),
+  cost: t("usageDailyMetricCost"),
+  duration: t("usageDailyMetricDuration"),
+  runs: t("usageDailyRuns"),
+};
+const leaderboardSortOptions = [
+  { value: "tokens", label: t("usageSortTokens") },
+  { value: "cost", label: t("usageSortCost") },
+  { value: "duration", label: t("usageSortDuration") },
+  { value: "runs", label: t("usageSortRuns") },
+] as const satisfies readonly { value: UsageMetric; label: string }[];
 const rangeDays: Partial<Record<UsageRange, number>> = { "7d": 7, "30d": 30 };
 
 const dayMs = 86_400_000;
@@ -42,6 +56,42 @@ export function formatUsageCost({ costUsd, costReportedRows, costTotalRows }: {
   costUsd: number | null; costReportedRows: number; costTotalRows: number;
 }) {
   return formatReportedCost(costReportedRows === 0 ? null : costUsd, costReportedRows < costTotalRows);
+}
+
+/** Compact wall-clock duration for analytics cards and tables, e.g. `44m 54s`, `1h 12m`, `0s`. */
+export function formatUsageDuration(durationMs: number): string {
+  if (!Number.isFinite(durationMs) || durationMs <= 0) return "0s";
+  if (durationMs < 1_000) return `${Math.round(durationMs)}ms`;
+  const totalSeconds = Math.floor(durationMs / 1_000);
+  const hours = Math.floor(totalSeconds / 3_600);
+  const minutes = Math.floor((totalSeconds % 3_600) / 60);
+  const seconds = totalSeconds % 60;
+  if (hours > 0) return minutes > 0 ? `${hours}h ${minutes}m` : `${hours}h`;
+  if (minutes > 0) return seconds > 0 ? `${minutes}m ${seconds}s` : `${minutes}m`;
+  return `${seconds}s`;
+}
+
+function formatCompactNumber(value: number): string {
+  if (!Number.isFinite(value) || value <= 0) return "0";
+  if (value >= 1_000_000) {
+    const scaled = value / 1_000_000;
+    return `${scaled >= 10 ? Math.round(scaled) : Number(scaled.toFixed(1))}M`;
+  }
+  if (value >= 1_000) {
+    const scaled = value / 1_000;
+    return `${scaled >= 10 ? Math.round(scaled) : Number(scaled.toFixed(1))}K`;
+  }
+  return count(Math.round(value));
+}
+
+function formatAxisTick(metric: UsageMetric, value: number): string {
+  if (metric === "tokens") return formatCompactNumber(value);
+  if (metric === "cost") {
+    if (value <= 0) return "$0";
+    return value >= 1 ? `$${value.toFixed(2)}` : `$${value.toFixed(4)}`;
+  }
+  if (metric === "duration") return formatUsageDuration(Math.round(value));
+  return value === Math.floor(value) ? count(value) : value.toFixed(1);
 }
 
 const isoDay = (time: number) => new Date(time).toISOString().slice(0, 10);
@@ -55,25 +105,102 @@ function dailySeries(daily: readonly UsageDaily[], range: UsageRange): UsageDail
   const end = Date.parse(`${latest}T00:00:00Z`);
   return Array.from({ length: days }, (_, index) => {
     const date = isoDay(end - (days - 1 - index) * dayMs);
-    return byDate.get(date) ?? { date, runCount: 0, totalTokens: 0, costUsd: null };
+    return byDate.get(date) ?? {
+      date,
+      runCount: 0,
+      totalTokens: 0,
+      inputTokens: 0,
+      outputTokens: 0,
+      cacheReadTokens: 0,
+      cacheWriteTokens: 0,
+      durationMs: 0,
+      costUsd: null,
+    };
   });
 }
 
-function chartItems(daily: readonly UsageDaily[], metric: DailyMetric): BarChartItem[] {
+function chartItems(daily: readonly UsageDaily[], metric: UsageMetric): BarChartItem[] {
   return daily.map(day => {
     const time = new Date(`${day.date}T00:00:00Z`);
+    const label = formatUtcMonthDay(time);
+    const shortLabel = formatUtcShortDate(time);
     const tokens = t("usageDailyTokensValue", { count: count(day.totalTokens) });
     const runs = t("usageDailyRunsValue", { count: count(day.runCount) });
-    const cost = day.costUsd === null ? "" : ` · ${t("usageDailyCost", { cost: formatRunCost(day.costUsd) })}`;
+    const duration = formatUsageDuration(day.durationMs);
+    const costValue = day.costUsd === null ? t("runUnknown") : formatRunCost(day.costUsd);
+    const costSuffix = day.costUsd === null ? "" : ` · ${t("usageDailyCost", { cost: formatRunCost(day.costUsd) })}`;
+
+    if (metric === "tokens") {
+      return {
+        key: day.date,
+        label,
+        shortLabel,
+        value: day.totalTokens,
+        formattedValue: tokens,
+        subtitle: `${runs}${costSuffix}`,
+        tooltipLines: [
+          t("usageTooltipInput", { count: count(day.inputTokens) }),
+          t("usageTooltipOutput", { count: count(day.outputTokens) }),
+          t("usageTooltipCacheRead", { count: count(day.cacheReadTokens) }),
+          t("usageTooltipCacheWrite", { count: count(day.cacheWriteTokens) }),
+          t("usageTooltipTotal", { value: tokens }),
+          `${runs}${costSuffix}`,
+        ],
+      };
+    }
+
+    if (metric === "cost") {
+      return {
+        key: day.date,
+        label,
+        shortLabel,
+        value: day.costUsd ?? 0,
+        formattedValue: costValue,
+        subtitle: `${runs} · ${tokens}`,
+        tooltipLines: [
+          t("usageTooltipRuns", { value: runs }),
+          t("usageTooltipTokens", { value: tokens }),
+          t("usageTooltipCost", { cost: costValue }),
+        ],
+      };
+    }
+
+    if (metric === "duration") {
+      return {
+        key: day.date,
+        label,
+        shortLabel,
+        value: day.durationMs,
+        formattedValue: duration,
+        subtitle: runs,
+        tooltipLines: [
+          t("usageTooltipRuns", { value: runs }),
+          t("usageTooltipDuration", { duration }),
+        ],
+      };
+    }
+
     return {
       key: day.date,
-      label: formatUtcMonthDay(time),
-      shortLabel: formatUtcShortDate(time),
-      value: metric === "tokens" ? day.totalTokens : day.runCount,
-      formattedValue: metric === "tokens" ? tokens : runs,
-      subtitle: `${metric === "tokens" ? runs : tokens}${cost}`,
+      label,
+      shortLabel,
+      value: day.runCount,
+      formattedValue: runs,
+      subtitle: `${tokens}${costSuffix}`,
+      tooltipLines: [
+        t("usageTooltipTokens", { value: tokens }),
+        ...(day.costUsd === null ? [] : [t("usageTooltipCost", { cost: formatRunCost(day.costUsd) })]),
+        t("usageTooltipRuns", { value: runs }),
+      ],
     };
   });
+}
+
+function agentMetricValue(row: UsageByAgent, metric: UsageMetric): number {
+  if (metric === "tokens") return row.totalTokens;
+  if (metric === "cost") return row.costReportedRows === 0 ? 0 : (row.costUsd ?? 0);
+  if (metric === "duration") return row.durationMs;
+  return row.runCount;
 }
 
 export function UsagePage() {
@@ -114,49 +241,87 @@ export function UsagePage() {
           aria-busy={summary.isPlaceholderData || undefined}>
           <UsageStats summary={data} />
           <DailyTrend daily={dailySeries(data.daily, data.range)} />
+          <AgentLeaderboard rows={data.byAgent} modelCount={data.byModel.length} />
           <ModelTable rows={data.byModel} />
-          <AgentTable rows={data.byAgent} />
         </div>
       )}
     </section>
   );
 }
 
-function StatCard({ label, value, caption }: { label: string; value: string; caption?: string }) {
+function StatCard({ label, value, caption, note }: {
+  label: string;
+  value: string;
+  caption?: string;
+  note?: string;
+}) {
   return (
-    <div className="grid content-start gap-1.5 rounded-panel border border-divider bg-surface p-4 shadow-(--shadow-card)">
+    <div className="grid content-start gap-1.5 rounded-panel border border-divider bg-surface p-5 shadow-(--shadow-card)">
       <dt className="text-caption font-medium text-muted">{label}</dt>
-      <dd className="text-heading font-semibold tracking-tight text-ink tabular-nums">{value}</dd>
+      <dd className="text-2xl leading-tight font-semibold tracking-tight text-ink tabular-nums">{value}</dd>
       {caption && <dd className="text-caption text-muted tabular-nums">{caption}</dd>}
+      {note && <dd className="text-dense text-muted tabular-nums">{note}</dd>}
     </div>
   );
 }
 
-function UsageStats({ summary: { totals, byAgent, byModel } }: { summary: UsageSummary }) {
+function UsageStats({ summary: { totals } }: { summary: UsageSummary }) {
   const partial = totals.costReportedRows > 0 && totals.costReportedRows < totals.costTotalRows;
   return (
-    <dl className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-      <StatCard label={t("usageTotalRuns")} value={count(totals.runCount)} caption={t("usageRunBreakdown", {
-        completed: count(totals.completedRuns), failed: count(totals.failedRuns), cancelled: count(totals.cancelledRuns),
-      })} />
-      <StatCard label={t("usageTotalTokens")} value={count(totals.totalTokens)} caption={t("usageTokenBreakdown", {
-        input: count(totals.inputTokens), output: count(totals.outputTokens),
-      })} />
-      <StatCard label={t("usageReportedCost")} value={formatUsageCost(totals)}
-        caption={partial ? t("usageCostPartialNote") : totals.costTotalRows > 0
-          ? t("usageCostCoverage", { reported: count(totals.costReportedRows), total: count(totals.costTotalRows) })
-          : undefined} />
-      <StatCard label={t("usageActiveAgents")} value={count(byAgent.length)}
-        caption={t("usageActiveModels", { count: count(byModel.length) })} />
+    <dl className="grid gap-3.5 sm:grid-cols-2 xl:grid-cols-4">
+      <StatCard
+        label={t("usageReportedCost")}
+        value={formatUsageCost(totals)}
+        caption={partial
+          ? t("usageCostPartialNote")
+          : totals.costTotalRows > 0
+            ? t("usageCostCoverage", { reported: count(totals.costReportedRows), total: count(totals.costTotalRows) })
+            : undefined}
+      />
+      <StatCard
+        label={t("usageTotalTokens")}
+        value={count(totals.totalTokens)}
+        caption={t("usageTokenBreakdown", {
+          input: count(totals.inputTokens),
+          output: count(totals.outputTokens),
+        })}
+        note={totals.cacheReadTokens > 0
+          ? t("usageCacheReadHint", { count: count(totals.cacheReadTokens) })
+          : undefined}
+      />
+      <StatCard
+        label={t("usageTotalDuration")}
+        value={formatUsageDuration(totals.durationMs)}
+        caption={t("usageDurationRunsCaption", { count: count(totals.runCount) })}
+      />
+      <StatCard
+        label={t("usageTotalRuns")}
+        value={count(totals.runCount)}
+        caption={t("usageRunBreakdown", {
+          completed: count(totals.completedRuns),
+          failed: count(totals.failedRuns),
+          cancelled: count(totals.cancelledRuns),
+        })}
+      />
     </dl>
   );
 }
 
-function Card({ title, actions, children }: { title: string; actions?: ReactNode; children: ReactNode }) {
+function Card({ title, badge, meta, actions, children }: {
+  title: string;
+  badge?: string;
+  meta?: ReactNode;
+  actions?: ReactNode;
+  children: ReactNode;
+}) {
   return (
     <section aria-label={title} className="grid min-w-0 gap-3.5 rounded-panel border border-divider bg-surface p-4 shadow-(--shadow-card)">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 className="text-body font-semibold text-ink">{title}</h2>
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <h2 className="text-body font-semibold text-ink">{title}</h2>
+          {badge && <Badge tone="neutral">{badge}</Badge>}
+          {meta && <span className="text-caption text-muted tabular-nums">{meta}</span>}
+        </div>
         {actions}
       </div>
       {children}
@@ -165,18 +330,31 @@ function Card({ title, actions, children }: { title: string; actions?: ReactNode
 }
 
 function DailyTrend({ daily }: { daily: readonly UsageDaily[] }) {
-  const [metric, setMetric] = useState<DailyMetric>("tokens");
-  const metricLabel = t(metric === "tokens" ? "usageDailyTokens" : "usageDailyRuns");
+  const [metric, setMetric] = useState<UsageMetric>("tokens");
   return (
     <Card title={t("usageDailyTrend")} actions={
-      <SegmentedControl size="sm" label={t("usageDailyMetric")} options={metricOptions} value={metric} onChange={setMetric} />
+      <SegmentedControl size="sm" label={t("usageDailyMetric")} options={dailyMetricOptions} value={metric} onChange={setMetric} />
     }>
-      <BarChart items={chartItems(daily, metric)} ariaLabel={t("usageDailyChart", { metric: metricLabel })}
-        emptyLabel={t("usageDailyEmpty")} />
+      <BarChart
+        items={chartItems(daily, metric)}
+        ariaLabel={t("usageDailyChart", { metric: dailyMetricLabels[metric] })}
+        emptyLabel={t("usageDailyEmpty")}
+        formatTick={value => formatAxisTick(metric, value)}
+      />
     </Card>
   );
 }
 
+function ShareBar({ share }: { share: number }) {
+  const clamped = Math.max(0, Math.min(1, share));
+  return (
+    <div aria-hidden="true" data-share-percent={Math.round(clamped * 100)}
+      className="h-1.5 w-full overflow-hidden rounded-full bg-surface-subtle">
+      <div className="h-full rounded-full bg-chart/80 transition-[width]"
+        style={{ width: `${clamped * 100}%`, minWidth: clamped > 0 ? 4 : 0 }} />
+    </div>
+  );
+}
 
 function UsageTable({ columns, children, empty }: {
   columns: readonly { key: string; label: string; numeric?: boolean }[];
@@ -196,6 +374,81 @@ function UsageTable({ columns, children, empty }: {
   );
 }
 
+const agentColumns = [
+  { key: "agent", label: t("usageColumnAgent") },
+  { key: "total", label: t("usageColumnTotal"), numeric: true },
+  { key: "cost", label: t("usageColumnCost"), numeric: true },
+  { key: "duration", label: t("usageColumnDuration"), numeric: true },
+  { key: "runs", label: t("usageColumnRuns"), numeric: true },
+] as const;
+
+function AgentLeaderboard({ rows, modelCount }: { rows: readonly UsageByAgent[]; modelCount: number }) {
+  const { slug } = useWorkspace();
+  const agents = useWorkspaceAgents();
+  const [sortBy, setSortBy] = useState<UsageMetric>("tokens");
+  const byId = new Map<string, Agent>(agents.data?.agents.map(agent => [agent.id, agent]));
+
+  const sorted = [...rows].sort((a, b) => {
+    const diff = agentMetricValue(b, sortBy) - agentMetricValue(a, sortBy);
+    if (diff !== 0) return diff;
+    return b.totalTokens - a.totalTokens || b.runCount - a.runCount;
+  });
+  const topValue = sorted.reduce((largest, row) => Math.max(largest, agentMetricValue(row, sortBy)), 0);
+
+  return (
+    <Card
+      title={t("usageByAgent")}
+      badge={t("usageLeaderboardBadge")}
+      meta={`${t("usageActiveAgents")} ${count(rows.length)} · ${t("usageActiveModels", { count: count(modelCount) })}`}
+      actions={
+        <SegmentedControl size="sm" label={t("usageLeaderboardSort")} options={leaderboardSortOptions} value={sortBy} onChange={setSortBy} />
+      }
+    >
+      <UsageTable columns={agentColumns} empty={!sorted.length}>
+        {sorted.map(row => {
+          const agent = byId.get(row.agentId);
+          const name = agent?.name ?? t("usageUnknownAgent");
+          const share = topValue > 0 ? agentMetricValue(row, sortBy) / topValue : 0;
+          return (
+            <TableRow key={row.agentId}>
+              <TableHeaderCell scope="row" className="min-w-56">
+                <div className="grid gap-1.5">
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    <Avatar kind="agent" size="sm" name={name} avatar={agent?.avatar} seed={row.agentId} isChiefOfStaff={agent?.isChiefOfStaff} />
+                    <div className="grid min-w-0 gap-0.5">
+                      <span className="flex min-w-0 flex-wrap items-center gap-1.5">
+                        {agent
+                          ? <NavigationLink variant="title" href={paths.agent(slug, agent.id)} className="min-w-0 wrap-anywhere">{name}</NavigationLink>
+                          : <span className="min-w-0 text-muted wrap-anywhere">{name}</span>}
+                        {agent?.archivedAt && <Badge tone="neutral">{t("agentArchived")}</Badge>}
+                      </span>
+                      {row.costMissingRuns > 0 && (
+                        <span className="text-dense font-normal text-muted tabular-nums">
+                          {t("usageMissingCostRuns", { count: count(row.costMissingRuns) })}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                  <ShareBar share={share} />
+                </div>
+              </TableHeaderCell>
+              <TableCell numeric className="font-medium">{count(row.totalTokens)}</TableCell>
+              <TableCell numeric>{formatUsageCost(row)}</TableCell>
+              <TableCell numeric>{formatUsageDuration(row.durationMs)}</TableCell>
+              <TableCell numeric>
+                <span className="block">{count(row.runCount)}</span>
+                <span className="block text-caption text-muted">{t("usageAgentRunBreakdown", {
+                  completed: count(row.completedRuns), failed: count(row.failedRuns),
+                })}</span>
+              </TableCell>
+            </TableRow>
+          );
+        })}
+      </UsageTable>
+    </Card>
+  );
+}
+
 const modelColumns = [
   { key: "model", label: t("usageColumnModel") },
   { key: "runs", label: t("usageColumnRuns"), numeric: true },
@@ -203,67 +456,34 @@ const modelColumns = [
   { key: "output", label: t("usageColumnOutput"), numeric: true },
   { key: "cache", label: t("usageColumnCache"), numeric: true },
   { key: "total", label: t("usageColumnTotal"), numeric: true },
+  { key: "duration", label: t("usageColumnDuration"), numeric: true },
   { key: "cost", label: t("usageColumnCost"), numeric: true },
 ] as const;
 
 function ModelTable({ rows }: { rows: readonly UsageByModel[] }) {
+  const topTokens = rows.reduce((largest, row) => Math.max(largest, row.totalTokens), 0);
   return (
     <Card title={t("usageByModel")}>
       <UsageTable columns={modelColumns} empty={!rows.length}>
-        {rows.map(row => (
-          <TableRow key={JSON.stringify([row.provider, row.model])}>
-            <TableHeaderCell scope="row">
-              <span className="block wrap-anywhere">{row.model || t("runUnknown")}</span>
-              <span className="block text-caption font-normal text-muted wrap-anywhere">{row.provider || t("runUnknown")}</span>
-            </TableHeaderCell>
-            <TableCell numeric>{count(row.runCount)}</TableCell>
-            <TableCell numeric>{count(row.inputTokens)}</TableCell>
-            <TableCell numeric>{count(row.outputTokens)}</TableCell>
-            <TableCell numeric>{count(row.cacheReadTokens)} / {count(row.cacheWriteTokens)}</TableCell>
-            <TableCell numeric className="font-medium">{count(row.totalTokens)}</TableCell>
-            <TableCell numeric>{formatUsageCost(row)}</TableCell>
-          </TableRow>
-        ))}
-      </UsageTable>
-    </Card>
-  );
-}
-
-const agentColumns = [
-  { key: "agent", label: t("usageColumnAgent") },
-  { key: "runs", label: t("usageColumnRuns"), numeric: true },
-  { key: "total", label: t("usageColumnTotal"), numeric: true },
-  { key: "cost", label: t("usageColumnCost"), numeric: true },
-] as const;
-
-function AgentTable({ rows }: { rows: readonly UsageByAgent[] }) {
-  const { slug } = useWorkspace();
-  const agents = useWorkspaceAgents();
-  const byId = new Map<string, Agent>(agents.data?.agents.map(agent => [agent.id, agent]));
-  return (
-    <Card title={t("usageByAgent")}>
-      <UsageTable columns={agentColumns} empty={!rows.length}>
         {rows.map(row => {
-          const agent = byId.get(row.agentId);
-          const name = agent?.name ?? t("usageUnknownAgent");
+          const share = topTokens > 0 ? row.totalTokens / topTokens : 0;
           return (
-            <TableRow key={row.agentId}>
-              <TableHeaderCell scope="row">
-                <span className="flex min-w-0 items-center gap-2">
-                  <Avatar kind="agent" size="xs" name={name} avatar={agent?.avatar} seed={row.agentId} isChiefOfStaff={agent?.isChiefOfStaff} />
-                  {agent
-                    ? <NavigationLink variant="title" href={paths.agent(slug, agent.id)} className="min-w-0 wrap-anywhere">{name}</NavigationLink>
-                    : <span className="min-w-0 text-muted wrap-anywhere">{name}</span>}
-                  {agent?.archivedAt && <Badge tone="neutral">{t("agentArchived")}</Badge>}
-                </span>
+            <TableRow key={JSON.stringify([row.provider, row.model])}>
+              <TableHeaderCell scope="row" className="min-w-44">
+                <div className="grid gap-1.5">
+                  <div>
+                    <span className="block wrap-anywhere">{row.model || t("runUnknown")}</span>
+                    <span className="block text-caption font-normal text-muted wrap-anywhere">{row.provider || t("runUnknown")}</span>
+                  </div>
+                  <ShareBar share={share} />
+                </div>
               </TableHeaderCell>
-              <TableCell numeric>
-                <span className="block">{count(row.runCount)}</span>
-                <span className="block text-caption text-muted">{t("usageAgentRunBreakdown", {
-                  completed: count(row.completedRuns), failed: count(row.failedRuns),
-                })}</span>
-              </TableCell>
+              <TableCell numeric>{count(row.runCount)}</TableCell>
+              <TableCell numeric>{count(row.inputTokens)}</TableCell>
+              <TableCell numeric>{count(row.outputTokens)}</TableCell>
+              <TableCell numeric>{count(row.cacheReadTokens)} / {count(row.cacheWriteTokens)}</TableCell>
               <TableCell numeric className="font-medium">{count(row.totalTokens)}</TableCell>
+              <TableCell numeric>{formatUsageDuration(row.durationMs)}</TableCell>
               <TableCell numeric>{formatUsageCost(row)}</TableCell>
             </TableRow>
           );

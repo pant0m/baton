@@ -1,0 +1,437 @@
+import { createApiClient, paths } from "@baton/core";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { beforeAll, expect, test, vi } from "vitest";
+import { AgentRecentRuns } from "../agents/agent-recent-runs";
+import { ChatDetailPage } from "../chats/chat-detail-page";
+import { t } from "../i18n";
+import { issue as makeIssue } from "../issues/issue-test-support";
+import { Timeline } from "../issues/timeline";
+import { WorkspaceGuard } from "../platform/workspace-guard";
+import { AuthGuard } from "../shared/auth-guard";
+import { activeAgent, me, setup, workspace } from "../test-support";
+import { formatCompactDuration, formatRunDuration, formatRunTimeWindow } from "./run-display";
+import { RunLogModal } from "./run-log-modal";
+
+beforeAll(() => {
+  Object.defineProperties(HTMLDialogElement.prototype, {
+    showModal: { configurable: true, value(this: HTMLDialogElement) { this.open = true; } },
+    close: { configurable: true, value(this: HTMLDialogElement) { this.open = false; } },
+  });
+});
+
+const runStart = "2026-11-30T10:00:00Z";
+const runEnd = "2026-11-30T10:01:24Z"; // 84s = 1m 24s
+
+const runtime = {
+  id: "rt-1",
+  workspace_id: workspace.id,
+  owner_user_id: "alice",
+  machine_id: "m1",
+  machine_name: "Studio",
+  cli_kind: "claude",
+  cli_version: "2.1.0",
+  max_concurrency: 2,
+  boot_id: "b1",
+  generation: 1,
+  last_heartbeat_at: runStart,
+  created_at: runStart,
+  updated_at: runStart,
+  online: true,
+};
+
+const agent = { ...activeAgent, id: "agent-1", name: "Builder Fox", runtime_id: runtime.id };
+
+const members = [
+  { user_id: "alice", name: "Alice", email: "alice@example.test", role: "owner" },
+];
+
+const completedRun = {
+  id: "run-1",
+  workspace_id: workspace.id,
+  scope: "issue",
+  issue_id: "issue-1",
+  chat_id: null,
+  squad_id: null,
+  agent_id: agent.id,
+  runtime_id: runtime.id,
+  trigger_kind: "assign",
+  triggered_by_type: "member",
+  triggered_by_id: "alice",
+  status: "completed",
+  attempt: 1,
+  retry_of_run_id: null,
+  failure_kind: "",
+  failure_message: "",
+  branch_name: "baton/run-log-modal",
+  leftover_ref: "",
+  pr_url: "https://github.com/acme/repo/pull/42",
+  steerable: false,
+  run_mode: "json",
+  claimed_at: runStart,
+  started_at: runStart,
+  finished_at: runEnd,
+  last_heartbeat_at: runEnd,
+  created_at: runStart,
+  updated_at: runEnd,
+};
+
+const sampleEvents = [
+  {
+    seq: 1,
+    kind: "thinking",
+    payload: { type: "delta", delta: "Inspect workspace tests first" },
+    created_at: "2026-11-30T10:00:02Z",
+  },
+  {
+    seq: 2,
+    kind: "thinking",
+    payload: { type: "delta", delta: " and run vitest." },
+    created_at: "2026-11-30T10:00:05Z",
+  },
+  {
+    seq: 3,
+    kind: "tool_start",
+    payload: { callId: "call-1", name: "bash", args: { command: "pnpm test runs" } },
+    created_at: "2026-11-30T10:00:11Z",
+  },
+  {
+    seq: 4,
+    kind: "tool_end",
+    payload: { callId: "call-1", isError: false, result: { stdout: "12 passed" }, durationMs: 1200 },
+    created_at: "2026-11-30T10:00:12.200Z",
+  },
+  {
+    seq: 5,
+    kind: "tool_start",
+    payload: { callId: "call-2", name: "read_file", args: { path: "packages/views/runs/run-log-modal.tsx" } },
+    created_at: "2026-11-30T10:01:02Z",
+  },
+  {
+    seq: 6,
+    kind: "tool_end",
+    payload: { callId: "call-2", isError: false, result: "export function RunLogModal() {}", durationMs: 45 },
+    created_at: "2026-11-30T10:01:02.045Z",
+  },
+  {
+    seq: 7,
+    kind: "message",
+    payload: { type: "block", text: "All tests are green and verified." },
+    created_at: "2026-11-30T10:01:20Z",
+  },
+  {
+    seq: 8,
+    kind: "status",
+    payload: { phase: "settled", aborted: false },
+    created_at: runEnd,
+  },
+];
+
+function mountView(
+  node: React.ReactNode,
+  respond: (url: URL, method: string) => Response | undefined,
+  pathname = paths.issues(workspace.slug),
+) {
+  const fetch = vi.fn<typeof globalThis.fetch>(async (input, init) => {
+    const url = new URL(String(input));
+    const method = init?.method ?? "GET";
+    const custom = respond(url, method);
+    if (custom) return custom;
+    if (url.pathname === "/api/agents") return Response.json({ agents: [agent] });
+    if (url.pathname === "/api/agents/workload") return Response.json({ workload: [] });
+    if (url.pathname === "/api/runtimes") return Response.json({ runtimes: [runtime] });
+    if (url.pathname === "/api/members") return Response.json({ members });
+    return Response.json({ error: { code: "not_found", message: "not found" } }, { status: 404 });
+  });
+  const api = createApiClient({ baseUrl: "https://baton.test", fetch, getWorkspaceId: () => workspace.id });
+  return {
+    fetch,
+    ...setup(
+      <AuthGuard><WorkspaceGuard slug={workspace.slug}>{node}</WorkspaceGuard></AuthGuard>,
+      { api, cachedMe: me, navigation: { pathname } },
+    ),
+  };
+}
+
+test("RunLogModal renders header timing, model/tool swimlane, offset steps, durations, filters, search, and expandable details", async () => {
+  const onClose = vi.fn();
+  mountView(<RunLogModal runId={completedRun.id} onClose={onClose} />, url => {
+    if (url.pathname === `/api/runs/${completedRun.id}`) return Response.json(completedRun);
+    if (url.pathname === `/api/runs/${completedRun.id}/events`) {
+      return Response.json({ events: sampleEvents, has_more: false, next_after_seq: sampleEvents.length });
+    }
+    if (url.pathname === `/api/runs/${completedRun.id}/usage`) {
+      return Response.json({
+        usage: [
+          {
+            provider: "anthropic",
+            model: "claude-sonnet-4",
+            input_tokens: 1000,
+            output_tokens: 450,
+            cache_read_tokens: 0,
+            cache_write_tokens: 0,
+            total_tokens: 1450,
+            cost_usd: 0.0125,
+            observation_seq: 8,
+          },
+        ],
+      });
+    }
+  });
+
+  const dialog = within(await screen.findByRole("dialog", { name: t("runLogModalTitle") }));
+
+  // Header shows status, agent, trigger, total duration, start -> finish clock range, and full-page link.
+  expect(await dialog.findByText(t("runCompleted"))).toBeTruthy();
+  expect(dialog.getByText(agent.name)).toBeTruthy();
+  expect(dialog.getByText(t("runTriggerAssign"))).toBeTruthy();
+  expect(dialog.getByText(formatRunDuration(84_000))).toBeTruthy();
+  const windowRange = formatRunTimeWindow(runStart, runEnd, runStart);
+  expect(windowRange).not.toBeNull();
+  expect(dialog.getByText(windowRange!.label)).toBeTruthy();
+  expect(dialog.getByRole("link", { name: t("runLogOpenDetail") }).getAttribute("href"))
+    .toBe(paths.run(workspace.slug, completedRun.id));
+
+  // Output summary chips show tool calls, thinking count, tokens, cost, branch, and PR link.
+  expect(dialog.getByText(t("runLogToolCallCount", { count: 2 }))).toBeTruthy();
+  expect(dialog.getByText(t("runLogThinkingCount", { count: 1 }))).toBeTruthy();
+  expect(dialog.getByText(t("runLogTokensCount", { tokens: "1,450" }))).toBeTruthy();
+  expect(dialog.getByText("$0.0125")).toBeTruthy();
+  expect(dialog.getByText("baton/run-log-modal")).toBeTruthy();
+
+  // Dual-track swimlane renders Model & Tool tracks with clickable spans.
+  const swimlane = within(dialog.getByRole("region", { name: t("runLogTimelineLabel") }));
+  expect(swimlane.getByText(t("runLogTrackModel"))).toBeTruthy();
+  expect(swimlane.getAllByText(t("runLogTrackTool")).length).toBeGreaterThanOrEqual(1);
+  const bashSpan = swimlane.getByRole("button", { name: /bash pnpm test runs/u });
+  expect(bashSpan).toBeTruthy();
+
+  // Step counter + offset-timestamped step list with `<0.1s` and `1.2s` durations.
+  expect(dialog.getByText(t("runLogStepCount", { count: 5 }))).toBeTruthy();
+  const list = within(dialog.getByRole("list", { name: t("runSteps") }));
+  expect(list.getByText("+00:11")).toBeTruthy();
+  expect(list.getByText("+01:02")).toBeTruthy();
+  const bashRow = list.getByRole("button", { name: /bash/u });
+  const readFileRow = list.getByRole("button", { name: /read_file/u });
+  expect(within(bashRow).getByText("1.2s")).toBeTruthy();
+  expect(within(readFileRow).getByText("<0.1s")).toBeTruthy();
+
+  // Click a tool step to expand its args + result with Copy buttons.
+  expect(bashRow.getAttribute("aria-expanded")).toBe("false");
+  fireEvent.click(bashRow);
+  expect(bashRow.getAttribute("aria-expanded")).toBe("true");
+  expect(list.getByText(/"command": "pnpm test runs"/u)).toBeTruthy();
+  expect(list.getByText(/"stdout": "12 passed"/u)).toBeTruthy();
+  expect(list.getAllByRole("button", { name: t("runLogCopy") }).length).toBeGreaterThanOrEqual(2);
+
+  // Filter by tool calls only.
+  const filterGroup = within(dialog.getByRole("group", { name: t("runStepType") }));
+  fireEvent.click(filterGroup.getByRole("button", { name: t("runTool") }));
+  expect(dialog.getByText(t("runLogStepCount", { count: 2 }))).toBeTruthy();
+  expect(within(dialog.getByRole("list", { name: t("runSteps") })).queryByText(/All tests are green/u)).toBeNull();
+
+  // Search matches inside tool args/results.
+  const searchInput = dialog.getByRole("searchbox", { name: t("runLogSearchPlaceholder") });
+  fireEvent.change(searchInput, { target: { value: "run-log-modal.tsx" } });
+  expect(dialog.getByText(t("runLogStepCount", { count: 1 }))).toBeTruthy();
+  expect(within(dialog.getByRole("list", { name: t("runSteps") })).getByText("read_file")).toBeTruthy();
+
+  // Clicking a swimlane span resets filter/search when hidden and expands that step.
+  fireEvent.click(bashSpan);
+  expect(dialog.getByText(t("runLogStepCount", { count: 5 }))).toBeTruthy();
+
+  // Close button triggers onClose.
+  fireEvent.click(dialog.getByRole("button", { name: t("close") }));
+  expect(onClose).toHaveBeenCalledTimes(1);
+});
+
+test("chat assistant messages display run_summaries duration/steps badge and open RunLogModal via chat events endpoint", async () => {
+  const chatId = "chat-log-1";
+  const chatRunId = "chat-run-1";
+  const activeRunId = "chat-run-live";
+  const chatDetail = {
+    chat: {
+      id: chatId,
+      workspace_id: workspace.id,
+      owner_user_id: "alice",
+      agent_id: agent.id,
+      title: "Log Inspection Chat",
+      visibility: "private",
+      auto_mode: false,
+      next_turn_seq: 3,
+      pending_draft_recovery: null,
+      archived_at: null,
+      created_at: runStart,
+      updated_at: runEnd,
+    },
+    messages: [
+      {
+        id: "m-user",
+        chat_id: chatId,
+        turn_seq: 1,
+        role: "user",
+        author_type: "member",
+        author_id: "alice",
+        body: "Run the checks please",
+        run_id: null,
+        steered_run_id: null,
+        status: "committed",
+        created_at: runStart,
+        updated_at: runStart,
+      },
+      {
+        id: "m-assistant",
+        chat_id: chatId,
+        turn_seq: 2,
+        role: "assistant",
+        author_type: "agent",
+        author_id: agent.id,
+        body: "Checks completed cleanly.",
+        run_id: chatRunId,
+        steered_run_id: null,
+        status: "committed",
+        created_at: runEnd,
+        updated_at: runEnd,
+      },
+    ],
+    active_run: {
+      ...completedRun,
+      id: activeRunId,
+      scope: "chat",
+      issue_id: null,
+      chat_id: chatId,
+      trigger_kind: "chat",
+      status: "running",
+      finished_at: null,
+      branch_name: "",
+      pr_url: "",
+    },
+    queued_runs: [],
+    run_summaries: [
+      {
+        id: chatRunId,
+        status: "completed",
+        trigger_kind: "chat",
+        created_at: runStart,
+        started_at: runStart,
+        finished_at: runEnd,
+        duration_ms: 84_000,
+        total_tokens: 2400,
+        cost_usd: 0.02,
+        tool_count: 2,
+      },
+    ],
+    pending_draft_recovery: null,
+  };
+
+  const { fetch } = mountView(
+    <ChatDetailPage id={chatId} />,
+    url => {
+      if (url.pathname === `/api/chats/${chatId}`) return Response.json(chatDetail);
+      if (url.pathname === `/api/chats/${chatId}/runs/${chatRunId}/events`) {
+        return Response.json({ events: sampleEvents, has_more: false, next_after_seq: sampleEvents.length });
+      }
+      if (url.pathname === `/api/chats/${chatId}/runs/${activeRunId}/events`) {
+        return Response.json({
+          events: sampleEvents.slice(0, 3),
+          has_more: false,
+          next_after_seq: 3,
+        });
+      }
+    },
+    paths.chat(workspace.slug, chatId),
+  );
+
+  const expectedBadge = t("chatRunMetaDurationTools", {
+    duration: formatCompactDuration(84_000),
+    count: 2,
+  });
+  expect(await screen.findByText(expectedBadge)).toBeTruthy();
+
+  // Both the completed assistant message and live stream turn render a "完整日志" button.
+  const logButtons = screen.getAllByRole("button", { name: t("runFullLog") });
+  expect(logButtons).toHaveLength(2);
+
+  // Click the completed assistant message's "完整日志" button and verify RunLogModal opens using chat run events.
+  fireEvent.click(logButtons[0]!);
+  const dialog = within(await screen.findByRole("dialog", { name: t("runLogModalTitle") }));
+  expect(await dialog.findByText(t("runLogToolCallCount", { count: 2 }))).toBeTruthy();
+  expect(dialog.getByText(t("runLogTokensCount", { tokens: "2,400" }))).toBeTruthy();
+  expect(dialog.getByText("$0.0200")).toBeTruthy();
+  expect(within(dialog.getByRole("list", { name: t("runSteps") })).getByText("bash")).toBeTruthy();
+
+  await waitFor(() => {
+    const calledUrls = fetch.mock.calls.map(([input]) => new URL(String(input)).pathname);
+    expect(calledUrls).toContain(`/api/chats/${chatId}/runs/${chatRunId}/events`);
+  });
+});
+
+test("AgentRecentRuns shows issue title, duration, and opens RunLogModal in-place", async () => {
+  const task = makeIssue(12, "done", { title: "Refactor execution log inspector" });
+  const runForTask = { ...completedRun, issue_id: task.id };
+
+  mountView(
+    <AgentRecentRuns agentId={agent.id} />,
+    url => {
+      if (url.pathname === "/api/runs") {
+        const status = url.searchParams.get("status");
+        return Response.json({ runs: status ? [] : [runForTask], next_cursor: null });
+      }
+      if (url.pathname === `/api/issues/${task.id}`) return Response.json(task);
+      if (url.pathname === `/api/runs/${runForTask.id}`) return Response.json(runForTask);
+      if (url.pathname === `/api/runs/${runForTask.id}/events`) {
+        return Response.json({ events: sampleEvents, has_more: false, next_after_seq: sampleEvents.length });
+      }
+      if (url.pathname === `/api/runs/${runForTask.id}/usage`) {
+        return Response.json({ usage: [] });
+      }
+    },
+  );
+
+  expect(await screen.findByText("Refactor execution log inspector")).toBeTruthy();
+  expect(screen.getByRole("link", { name: task.identifier })).toBeTruthy();
+  expect(screen.getByText(formatRunDuration(84_000))).toBeTruthy();
+
+  fireEvent.click(screen.getByRole("button", { name: t("runFullLog") }));
+  const dialog = within(await screen.findByRole("dialog", { name: t("runLogModalTitle") }));
+  expect(await dialog.findByText(t("runLogStepCount", { count: 5 }))).toBeTruthy();
+});
+
+test("issue Timeline run cards display duration and open RunLogModal in-place", async () => {
+  const issueId = "issue-timeline-1";
+  const runForIssue = { ...completedRun, id: "run-tl-1", issue_id: issueId };
+  mountView(
+    <Timeline
+      issueId={issueId}
+      apiBase="https://baton.test"
+      assignee={null}
+      members={[]}
+      membersReady
+      statuses={[]}
+      projects={[]}
+    />,
+    url => {
+      if (url.pathname === `/api/issues/${issueId}/runs`) {
+        const status = url.searchParams.get("status");
+        return Response.json({ runs: status ? [] : [runForIssue], next_cursor: null });
+      }
+      if (url.pathname === `/api/issues/${issueId}/comments`) {
+        return Response.json({ comments: [], truncated: false });
+      }
+      if (url.pathname === `/api/issues/${issueId}/activities`) {
+        return Response.json({ activities: [], truncated: false });
+      }
+      if (url.pathname === `/api/runs/${runForIssue.id}`) return Response.json(runForIssue);
+      if (url.pathname === `/api/runs/${runForIssue.id}/events`) {
+        return Response.json({ events: sampleEvents, has_more: false, next_after_seq: sampleEvents.length });
+      }
+      if (url.pathname === `/api/runs/${runForIssue.id}/usage`) {
+        return Response.json({ usage: [] });
+      }
+    },
+  );
+
+  expect(await screen.findByText(formatRunDuration(84_000))).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: t("runFullLog") }));
+  const dialog = within(await screen.findByRole("dialog", { name: t("runLogModalTitle") }));
+  expect(await dialog.findByText(t("runLogStepCount", { count: 5 }))).toBeTruthy();
+});

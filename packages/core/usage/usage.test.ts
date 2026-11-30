@@ -43,24 +43,46 @@ const summaryView = {
   totals: {
     runCount: 12, completedRuns: 10, failedRuns: 1, cancelledRuns: 1,
     inputTokens: 15000, outputTokens: 4200, cacheReadTokens: 8000, cacheWriteTokens: 500,
-    totalTokens: 27700, costUsd: 0.1234, costReportedRows: 10, costTotalRows: 12,
+    totalTokens: 27700, durationMs: 0, costUsd: 0.1234, costReportedRows: 10, costTotalRows: 12,
   },
-  daily: [{ date: "2026-11-28", runCount: 3, totalTokens: 9200, costUsd: 0.0412 }],
+  daily: [{
+    date: "2026-11-28", runCount: 3, totalTokens: 9200,
+    inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, durationMs: 0,
+    costUsd: 0.0412,
+  }],
   byModel: [{
     provider: "openai", model: "gpt-5", runCount: 8, inputTokens: 10000, outputTokens: 3000,
-    cacheReadTokens: 5000, cacheWriteTokens: 0, totalTokens: 18000, costUsd: 0.0912,
+    cacheReadTokens: 5000, cacheWriteTokens: 0, totalTokens: 18000, durationMs: 0, costUsd: 0.0912,
     costReportedRows: 8, costTotalRows: 8,
   }],
   byAgent: [{
     agentId: "agent-1", runCount: 8, completedRuns: 7, failedRuns: 1, totalTokens: 18000,
-    costUsd: null, costReportedRows: 0, costTotalRows: 8,
+    durationMs: 0, costUsd: null, costReportedRows: 0, costTotalRows: 8, costMissingRuns: 0,
   }],
 };
 
-test("usage summary maps the wire shape to camelCase and tolerates null lists", () => {
+test("usage summary maps the wire shape to camelCase, defaults optional metrics, and tolerates null lists", () => {
   expect(UsageSummarySchema.parse(summary)).toEqual(summaryView);
   expect(UsageSummarySchema.parse({ ...summary, daily: null, by_model: null, by_agent: undefined }))
     .toMatchObject({ daily: [], byModel: [], byAgent: [] });
+
+  const enriched = UsageSummarySchema.parse({
+    ...summary,
+    totals: { ...totals, duration_ms: 2_694_000 },
+    daily: [{
+      date: "2026-11-28", run_count: 3, total_tokens: 9200,
+      input_tokens: 5200, output_tokens: 1800, cache_read_tokens: 2000, cache_write_tokens: 200,
+      duration_ms: 95_000, cost_usd: 0.0412,
+    }],
+    by_model: [{ ...summary.by_model[0], duration_ms: 1_800_000 }],
+    by_agent: [{ ...summary.by_agent[0], duration_ms: 1_500_000, cost_missing_runs: 3 }],
+  });
+  expect(enriched.totals.durationMs).toBe(2_694_000);
+  expect(enriched.daily[0]).toMatchObject({
+    inputTokens: 5200, outputTokens: 1800, cacheReadTokens: 2000, cacheWriteTokens: 200, durationMs: 95_000,
+  });
+  expect(enriched.byModel[0]?.durationMs).toBe(1_800_000);
+  expect(enriched.byAgent[0]).toMatchObject({ durationMs: 1_500_000, costMissingRuns: 3 });
 });
 
 test.each([
@@ -68,6 +90,8 @@ test.each([
   { ...summary, scope: "everyone" },
   { ...summary, totals: { ...totals, cost_usd: undefined } },
   { ...summary, totals: { ...totals, run_count: -1 } },
+  { ...summary, totals: { ...totals, duration_ms: -5 } },
+  { ...summary, by_agent: [{ ...summary.by_agent[0], cost_missing_runs: -1 }] },
   { ...summary, daily: [{ date: "yesterday", run_count: 1, total_tokens: 1, cost_usd: null }] },
 ])("rejects a malformed usage summary %#", async response => {
   const api = createApiClient({ baseUrl: "", fetch: vi.fn().mockResolvedValue(Response.json(response)) });
