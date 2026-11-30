@@ -364,3 +364,35 @@ test("project and resource panels display truncation and truncated membership us
   expect(screen.queryByText(t("workflowFormerMember"))).toBeNull();
   expect(within(screen.getByRole("row", { name: /Atlas/ })).getByText(t("issueMemberUnavailable"))).toBeTruthy();
 });
+
+test("project header shows the active workflow badge for custom and default workflows", async () => {
+  const customView = mountProject(<ProjectPage id={project.id} />);
+  const customBadge = await screen.findByRole("link", { name: t("workflowHeaderBadge", { name: "Delivery" }) });
+  expect(customBadge.getAttribute("href")).toBe("/acme-inc/settings/workflows/flow");
+  customView.unmount();
+
+  mountProject(<ProjectPage id={project.id} />, path => path === projectPath
+    ? Response.json({
+      ...project, uses_default: true, workflow_id: "default",
+      lead: { type: "member", id: "bob" }, creator: { type: "member", id: "bob" },
+    }) : undefined, "member");
+  const defaultBadge = await screen.findByRole("link", { name: t("workflowHeaderBadge", { name: t("workflowDefaultName") }) });
+  expect(defaultBadge.getAttribute("href")).toBe("/acme-inc/settings/workflows/default");
+  const panel = screen.getByRole("complementary", { name: t("projectDetails") });
+  expect(within(panel).getByRole("link", { name: t("workflowDefaultName") }).getAttribute("href")).toBe("/acme-inc/settings/workflows/default");
+  expect(within(panel).getByText(t("workflowDefault"))).toBeTruthy();
+  expect(screen.queryByLabelText(t("workflows"))).toBeNull();
+});
+
+test("project header degrades gracefully without an alert when workflows cannot load for a member", async () => {
+  mountProject(<ProjectPage id={project.id} />, path => {
+    if (path === projectPath) {
+      return Response.json({ ...project, lead: { type: "member", id: "bob" }, creator: { type: "member", id: "bob" } });
+    }
+    if (path === "/api/workflows") return failure("network", 503);
+  }, "member");
+  await screen.findByRole("heading", { name: "Atlas" });
+  await screen.findByText(t("projectResourcesEmpty"));
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.queryByRole("link", { name: new RegExp(`^${t("workflows")}`) })).toBeNull();
+});

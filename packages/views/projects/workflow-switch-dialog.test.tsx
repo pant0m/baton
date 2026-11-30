@@ -61,7 +61,13 @@ test.each([
   await screen.findByRole("heading", { name: "Atlas" });
   expect(screen.queryByLabelText(t("workflows"))).toBeNull();
   expect(screen.queryByRole("button", { name: t("projectDelete") })).toBeNull();
-  expect(fetch.mock.calls.map(([url]) => new URL(String(url)).pathname)).not.toContain("/api/workflows");
+  const headerBadge = await screen.findByRole("link", { name: t("workflowHeaderBadge", { name: "Delivery" }) });
+  expect(headerBadge.getAttribute("href")).toBe("/acme-inc/settings/workflows/flow");
+  const panel = screen.getByRole("complementary", { name: t("projectDetails") });
+  expect(within(panel).getByRole("link", { name: "Delivery" }).getAttribute("href")).toBe("/acme-inc/settings/workflows/flow");
+  const pathsFetched = fetch.mock.calls.map(([url]) => new URL(String(url)).pathname);
+  expect(pathsFetched).not.toContain("/api/statuses");
+  expect(pathsFetched).not.toContain(previewPath);
 });
 
 test("cancel closes the remap and resets the workflow select", async () => {

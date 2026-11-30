@@ -48,3 +48,57 @@ test("titles are limited", () => {
   const body = "a".repeat(CHAT_ISSUE_TITLE_LIMIT + 20);
   expect(chatIssueIntent(user(body)).title).toHaveLength(CHAT_ISSUE_TITLE_LIMIT);
 });
+
+test("extracts Markdown heading and strips draft prefixes over conversational intro lines", () => {
+  const body = [
+    "收到，@liutao 确认按**全链路附件/图片上传** + **下发任务头像全量补齐（C）**推进。",
+    "",
+    "---",
+    "",
+    "# 任务草案：全链路附件/图片上传支持与下发任务头像全量补齐",
+    "",
+    "## 背景",
+    "补齐图片上传和头像展示。",
+  ].join("\n");
+  expect(chatIssueIntent({ role: "assistant", body })).toEqual({
+    requested: false,
+    title: "全链路附件/图片上传支持与下发任务头像全量补齐",
+    description: body,
+  });
+});
+
+test("supports H2 draft headings and strips English/Chinese draft prefixes", () => {
+  expect(chatIssueIntent({
+    role: "assistant",
+    body: "好的，以下为具体方案：\n\n## 方案草案：统一运行日志流订阅\n\n细节如下",
+  }).title).toBe("统一运行日志流订阅");
+
+  expect(chatIssueIntent({
+    role: "assistant",
+    body: "已整理：\n\n## 需求草案: 支持附件预览",
+  }).title).toBe("支持附件预览");
+
+  expect(chatIssueIntent({
+    role: "assistant",
+    body: "# Draft: Live run activity stream",
+  }).title).toBe("Live run activity stream");
+});
+
+test("cleans inline Markdown formatting and mention links on fallback first line", () => {
+  const body = "收到，[@liutao](mention://member/u-1) 确认按**全链路附件/图片上传** + __头像补齐__ 与 `upload.ts` 推进，参考 [设计文档](https://example.test/spec)。";
+  expect(chatIssueIntent({ role: "assistant", body }).title).toBe(
+    "收到，@liutao 确认按全链路附件/图片上传 + 头像补齐 与 upload.ts 推进，参考 设计文档。",
+  );
+});
+
+test("ignores hash comments inside fenced code blocks when searching for headings", () => {
+  const body = [
+    "修复 `run_started` 状态更新异常",
+    "",
+    "```bash",
+    "# run tests locally",
+    "pnpm test",
+    "```",
+  ].join("\n");
+  expect(chatIssueIntent({ role: "assistant", body }).title).toBe("修复 run_started 状态更新异常");
+});

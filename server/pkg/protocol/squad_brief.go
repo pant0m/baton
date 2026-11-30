@@ -42,6 +42,9 @@ func FormatSquadBrief(sq *SquadBriefingSnapshot, triggerKind string) string {
 		default:
 			prompt.WriteString("Rules (leader_dispatch): You are the squad leader. Dispatch tasks to active squad members by @-mentioning their exact mention token in a comment. Members return their results directly to you when they reply; synthesize their work and coordinate next steps.\n")
 		}
+		if sq.Mode != "parallel_review" && !(sq.Mode == "maker_checker" && triggerKind == "squad_review") {
+			prompt.WriteString("Sub-Issue Decomposition: When a task spans multiple modules or roles (e.g. backend, frontend, UI, QA/ops) or when the user asks to split and track work in parallel, create real Baton sub-issues with `\"$BATON_CLI\" issue create --parent <ISSUE_ID> --title \"<Sub-task>\" --assignee agent:<AGENT_ID>` (or `baton_issue_create`) assigned to the appropriate squad members so each sub-task tracks its own live status (`todo -> in_progress -> in_review`) on the board and automatically wakes you once all sub-issues finish. For single-module tasks, direct @-mention dispatch on the current issue is fine.\n")
+		}
 		writeSquadBriefRoster(&prompt, "Active Squad Roster", sq.Members)
 		if sq.Instructions != "" {
 			fmt.Fprintf(&prompt, "Squad Instructions:\n%s\n", sq.Instructions)

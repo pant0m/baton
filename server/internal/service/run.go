@@ -171,7 +171,7 @@ func (s *RunService) StartRun(ctx context.Context, wsID, ownerUserID, runID uuid
 		return protocol.StartRunResponse{}, err
 	}
 	var row db.Run
-	var changed bool
+	var started, changed bool
 	var audience *uuid.UUID
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
@@ -186,6 +186,7 @@ func (s *RunService) StartRun(ctx context.Context, wsID, ownerUserID, runID uuid
 			if err != nil {
 				return fmt.Errorf("start run: %w", err)
 			}
+			started = true
 			changed = true
 		case "running":
 		default:
@@ -214,6 +215,9 @@ func (s *RunService) StartRun(ctx context.Context, wsID, ownerUserID, runID uuid
 	}
 	if changed {
 		s.publishRun(Actor{Type: ActorMember, ID: ownerUserID}, row, audience)
+	}
+	if started && row.IssueID.Valid && !row.IsGuest && row.WorkflowStep == "" {
+		s.maybeAdvanceIssueOnRunStart(ctx, wsID, row, Actor{Type: ActorAgent, ID: row.AgentID})
 	}
 	return protocol.StartRunResponse{RunID: row.ID, Status: row.Status, StartedAt: row.StartedAt.Time, Steerable: row.Steerable}, nil
 }

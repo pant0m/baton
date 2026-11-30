@@ -2,7 +2,7 @@
 
 import { paths, projectsQueryOptions, statusesQueryOptions, useDeleteWorkflowMutation, workflowsQueryOptions,
   type Workflow } from "@baton/core";
-import { Button, ConfirmDialog, EmptyState, FlowchartIcon } from "@baton/ui";
+import { Badge, Button, ConfirmDialog, EmptyState, FlowchartIcon } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { errorMessage } from "../shared/error-message";
@@ -14,6 +14,8 @@ import { ChiefEmptyAction } from "../shared/chief-empty-action";
 import { LoadFeedback } from "../shared/load-feedback";
 import { workflowDisplayName } from "./workflow-display-name";
 import { WorkflowOverview } from "./workflow-overview";
+
+const MAX_PROJECT_CHIPS = 6;
 
 export function WorkflowsPage() {
   const api = useApi();
@@ -46,16 +48,47 @@ export function WorkflowsPage() {
       {workflows.data && statuses.data && workflows.data.workflows.length > 0 && (
         <ul className="divide-y divide-divider overflow-hidden rounded-panel border border-divider bg-surface shadow-(--shadow-card)">
           {workflows.data.workflows.map(workflow => {
-            const count = projectList?.filter(project =>
-              project.usesDefault ? workflow.isDefault : project.workflowId === workflow.id).length;
+            const usedByProjects = projectList?.filter(project =>
+              project.usesDefault ? workflow.isDefault : project.workflowId === workflow.id);
+            const count = usedByProjects?.length;
             return (
               <li key={workflow.id} className="grid gap-3 p-4 transition-colors hover:bg-surface-subtle/40 md:px-5">
                 <div className="flex flex-wrap items-start justify-between gap-2">
-                  <div className="grid gap-1">
-                    <h2 className="text-heading font-semibold">
-                      <NavigationLink variant="title" href={paths.settingsWorkflow(slug, workflow.id)}>{workflowDisplayName(workflow)}</NavigationLink>
-                    </h2>
-                    <p className="text-caption text-muted">{count === undefined ? t("workflowProjectCountUnavailable") : t("workflowProjectCount", { count })}</p>
+                  <div className="grid gap-1.5">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h2 className="text-heading font-semibold">
+                        <NavigationLink variant="title" href={paths.settingsWorkflow(slug, workflow.id)}>{workflowDisplayName(workflow)}</NavigationLink>
+                      </h2>
+                      {workflow.isDefault && <Badge tone="info">{t("workflowDefault")}</Badge>}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
+                      <p className="text-caption text-muted">{count === undefined ? t("workflowProjectCountUnavailable") : t("workflowProjectCount", { count })}</p>
+                      {usedByProjects && (
+                        usedByProjects.length > 0 ? (
+                          <ul aria-label={t("workflowBoundProjectsLabel")} className="flex flex-wrap items-center gap-1.5">
+                            {usedByProjects.slice(0, MAX_PROJECT_CHIPS).map(project => (
+                              <li key={project.id}>
+                                <NavigationLink
+                                  variant="title"
+                                  href={paths.project(slug, project.id)}
+                                  className="inline-flex max-w-full items-center gap-1 rounded-full! bg-surface-subtle px-2.5 py-0.5 text-caption font-medium ring-1 ring-divider transition-colors hover:bg-info-surface hover:text-info-ink! hover:ring-info-ink/30"
+                                >
+                                  {project.icon && <span aria-hidden="true" className="shrink-0">{project.icon}</span>}
+                                  <span className="truncate">{project.name}</span>
+                                </NavigationLink>
+                              </li>
+                            ))}
+                            {usedByProjects.length > MAX_PROJECT_CHIPS && (
+                              <li>
+                                <Badge tone="neutral">{t("workflowProjectsOverflow", { count: usedByProjects.length - MAX_PROJECT_CHIPS })}</Badge>
+                              </li>
+                            )}
+                          </ul>
+                        ) : (
+                          <p className="text-caption text-muted">{t("workflowNoBoundProjectsHint")}</p>
+                        )
+                      )}
+                    </div>
                   </div>
                   {canWrite && !workflow.isDefault && <Button variant="ghost" size="sm" className="text-danger-ink! hover:bg-danger-surface!"
                     onClick={() => setDeleting(workflow)}>

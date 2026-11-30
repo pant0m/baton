@@ -1,8 +1,8 @@
 "use client";
 
 import { ApiError, membersQueryOptions, paths, projectQueryOptions, useDeleteProjectMutation,
-  useUpdateProjectMutation, type Project } from "@baton/core";
-import { Avatar, Badge, Button, ConfirmDialog } from "@baton/ui";
+  useUpdateProjectMutation, workflowsQueryOptions, type Project, type Workflow } from "@baton/core";
+import { Avatar, Badge, Button, ConfirmDialog, FlowchartIcon } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useId, useState, type ReactNode } from "react";
 import { errorMessage } from "../shared/error-message";
@@ -56,6 +56,10 @@ export function ProjectPage({ id, board }: { id: string; board?: ReactNode }) {
   );
 }
 
+function workflowDisplayName(workflow: Pick<Workflow, "name" | "isDefault">): string {
+  return workflow.isDefault ? t("workflowDefaultName") : workflow.name;
+}
+
 function ProjectContent({ project, board, remove, deleting, onConfirmDelete }: {
   project: Project;
   board?: ReactNode;
@@ -67,6 +71,7 @@ function ProjectContent({ project, board, remove, deleting, onConfirmDelete }: {
   const workspace = useWorkspace();
   const { me } = useAuth();
   const members = useQuery(membersQueryOptions(api, workspace.id));
+  const workflows = useQuery(workflowsQueryOptions(api, workspace.id));
   const update = useUpdateProjectMutation(api, workspace.id);
   const [dialog, setDialog] = useState<"edit" | "delete">();
   // Component state on purpose: the panel reopens on the next visit.
@@ -81,14 +86,31 @@ function ProjectContent({ project, board, remove, deleting, onConfirmDelete }: {
   const close = () => setDialog(undefined);
   const leadMember = project.lead?.type === "member" && members.data
     ? findMember(members.data.members, project.lead?.id) : undefined;
+  const activeWorkflow = workflows.data?.workflows
+    ? project.usesDefault
+      ? workflows.data.workflows.find(workflow => workflow.isDefault)
+      : workflows.data.workflows.find(workflow => workflow.id === project.workflowId)
+    : undefined;
 
   return (
     <>
       <header className="flex flex-wrap items-start justify-between gap-3">
-        <h1 className="flex min-w-0 items-center gap-2 text-title font-semibold tracking-tight wrap-anywhere">
-          <ProjectIcon icon={project.icon} />
-          <span className="min-w-0">{project.name}</span>
-        </h1>
+        <div className="flex min-w-0 flex-wrap items-center gap-2.5">
+          <h1 className="flex min-w-0 items-center gap-2 text-title font-semibold tracking-tight wrap-anywhere">
+            <ProjectIcon icon={project.icon} />
+            <span className="min-w-0">{project.name}</span>
+          </h1>
+          {activeWorkflow && (
+            <NavigationLink
+              variant="title"
+              href={paths.settingsWorkflow(workspace.slug, activeWorkflow.id)}
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-full! bg-surface-subtle px-2.5 py-0.5 text-caption font-medium text-muted! ring-1 ring-divider transition-colors hover:bg-info-surface hover:text-info-ink! hover:ring-info-ink/30"
+            >
+              <span aria-hidden="true" className="inline-flex shrink-0 [&_svg]:size-3.5"><FlowchartIcon /></span>
+              <span>{t("workflowHeaderBadge", { name: workflowDisplayName(activeWorkflow) })}</span>
+            </NavigationLink>
+          )}
+        </div>
         <div className="flex flex-wrap gap-2">
           <Button variant="secondary" disabled={!members.data} onClick={() => setDialog("edit")}>{t("projectEdit")}</Button>
           {canDelete && <Button variant="ghost" className="text-danger-ink! hover:bg-danger-surface!"
@@ -118,6 +140,17 @@ function ProjectContent({ project, board, remove, deleting, onConfirmDelete }: {
               </div>}
               <div><dt className="text-caption text-muted">{t("projectStartDate")}</dt><dd><ProjectDate value={project.startDate} /></dd></div>
               <div><dt className="text-caption text-muted">{t("projectTargetDate")}</dt><dd><ProjectDate value={project.targetDate} /></dd></div>
+              {!canSwitch && activeWorkflow && (
+                <div className="col-span-2">
+                  <dt className="text-caption text-muted">{t("workflows")}</dt>
+                  <dd className="mt-0.5 flex min-w-0 flex-wrap items-center gap-1.5 wrap-anywhere">
+                    <NavigationLink variant="inline" href={paths.settingsWorkflow(workspace.slug, activeWorkflow.id)} className="min-w-0 wrap-anywhere">
+                      {workflowDisplayName(activeWorkflow)}
+                    </NavigationLink>
+                    {activeWorkflow.isDefault && <Badge tone="info">{t("workflowDefault")}</Badge>}
+                  </dd>
+                </div>
+              )}
             </dl>
             {canSwitch && <ProjectWorkflowSwitch project={project} />}
           </div>

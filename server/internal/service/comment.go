@@ -162,9 +162,15 @@ func (s *CommentService) CreateWithRouting(ctx context.Context, wsID uuid.UUID, 
 	if err != nil {
 		return CreateCommentResult{}, err
 	}
+	isNote := IsNote(body)
+	hasSquadMention := actor.Type == ActorMember && !isNote && slices.ContainsFunc(mentions, func(m Mention) bool {
+		return m.Type == ActorSquad
+	})
 	var out CreateCommentResult
 	var effects commentRoutingEffects
-	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+	create := func(tx pgx.Tx, lockWorkspace bool) error {
+		out = CreateCommentResult{}
+		effects = commentRoutingEffects{}
 		q := s.queries.WithTx(tx)
 		ws, err := issueWorkspace(ctx, q, wsID)
 		if err != nil {
@@ -178,14 +184,34 @@ func (s *CommentService) CreateWithRouting(ctx context.Context, wsID uuid.UUID, 
 		if fromRun && (wsID != principal.WorkspaceID || actor.Type != ActorAgent || actor.ID != principal.AgentID || (!(principal.IsChiefOfStaff && principal.Scope == "chat") && issue.ID != principal.IssueID)) {
 			return ErrRunForbidden
 		}
+		// Entering a squad assignment acquires the workspace lock first to serialize with Squad.Archive.
+		if !lockWorkspace && hasSquadMention && !issue.AssigneeID.Valid && issue.StatusKey != "backlog" {
+			lockWorkspace = true
+		}
+		if lockWorkspace {
+			if err := lockIssueWorkspace(ctx, q, wsID); err != nil {
+				return err
+			}
+			ws, err = issueWorkspace(ctx, q, wsID)
+			if err != nil {
+				return err
+			}
+			issue, err = LoadIssue(ctx, q, ws, ref)
+			if err != nil {
+				return err
+			}
+		}
 
 		issue, err = q.LockIssueForWrite(ctx, db.LockIssueForWriteParams{WorkspaceID: wsID, ID: issue.ID})
 		if err != nil {
 			return issueLookupError("lock issue to add comment", err)
 		}
+		if !lockWorkspace && hasSquadMention && !issue.AssigneeID.Valid && issue.StatusKey != "backlog" {
+			return errIssuePlacementChanged
+		}
 		now := s.now()
 		params := db.CreateCommentParams{WorkspaceID: wsID, IssueID: issue.ID, AuthorType: actor.Type, AuthorID: actor.ID,
-			Body: body, IsNote: IsNote(body), Mentions: payload, ClientOpID: op, CreatedAt: now}
+			Body: body, IsNote: isNote, Mentions: payload, ClientOpID: op, CreatedAt: now}
 		if fromRun {
 			params.SourceRunID = pgconv.UUID(principal.RunID)
 		}
@@ -254,12 +280,24 @@ func (s *CommentService) CreateWithRouting(ctx context.Context, wsID uuid.UUID, 
 			err = q.MarkRunDelivery(ctx, db.MarkRunDeliveryParams{WorkspaceID: wsID, IssueID: pgconv.UUID(issue.ID), ID: principal.RunID, ReceivedAt: pgconv.Timestamptz(now)})
 		}
 		return err
+	}
+	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		return create(tx, false)
 	})
+	if errors.Is(err, errIssuePlacementChanged) {
+		err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+			return create(tx, true)
+		})
+	}
 	if err != nil {
 		return CreateCommentResult{}, err
 	}
 	if !out.Replayed {
 		s.publish(wsID, actor, EventCommentCreated, out.Comment)
+		if effects.assignedIssue != nil {
+			s.publish(wsID, actor, EventIssueUpdated, *effects.assignedIssue)
+			s.publish(wsID, actor, EventActivityCreated, effects.assignedIssue.ID)
+		}
 		for _, run := range effects.cancelled {
 			s.Runs.publishCancelled(actor, run)
 		}

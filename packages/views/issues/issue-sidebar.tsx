@@ -1,8 +1,8 @@
 import {
-  ApiError, actorKeyOf, applicableSteps, decodeActorKey, handoffTarget, issueQueryOptions, projectQueryOptions, workflowsQueryOptions,
-  type Agent, type IssueDetail, type Member, type ProjectListItem, type ReviewDeliveryInput, type Squad, type Status, type UpdateIssueInput,
+  ApiError, actorKeyOf, applicableSteps, decodeActorKey, handoffTarget, issueQueryOptions, paths, projectQueryOptions, workflowsQueryOptions,
+  type Agent, type IssueDetail, type Member, type ProjectListItem, type ReviewDeliveryInput, type Squad, type Status, type UpdateIssueInput, type Workflow,
 } from "@baton/core";
-import { Button, Field, Input, Select } from "@baton/ui";
+import { Button, ColorSwatch, Field, FlowchartIcon, Input, Select } from "@baton/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { ActorOptions, isSquadSelectable, useWorkspaceSquads } from "../shared/actor-options";
@@ -14,6 +14,7 @@ import { LabelPicker } from "../labels/label-picker";
 import { useWorkspaceLabels } from "../labels/use-labels";
 import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
+import { NavigationLink } from "../platform/navigation";
 import { projectPriorities, projectPriorityLabel } from "../projects/project-display";
 import { LoadFeedback } from "../shared/load-feedback";
 import { statusLabel } from "../shared/status-label";
@@ -66,6 +67,10 @@ function SelectField({ label, value, disabled, onChange, children }: {
   </Field>;
 }
 
+function workflowDisplayName(workflow: Pick<Workflow, "name" | "isDefault">): string {
+  return workflow.isDefault ? t("workflowDefaultName") : workflow.name;
+}
+
 function StatusField({ issue, statuses, members, membersTruncated, save, projectPending }: {
   issue: IssueDetail;
   statuses: readonly Status[];
@@ -75,11 +80,26 @@ function StatusField({ issue, statuses, members, membersTruncated, save, project
   projectPending: boolean;
 }) {
   const api = useApi();
-  const { id } = useWorkspace();
+  const { id, slug } = useWorkspace();
   const project = useQuery({ ...projectQueryOptions(api, id, issue.projectId ?? ""), enabled: !!issue.projectId });
   const workflows = useQuery(workflowsQueryOptions(api, id));
   const steps = applicableSteps({ ...issue, project: project.data }, workflows.data?.workflows);
   const status = (key: string) => statusLabel(statuses.find(item => item.key === key) ?? key);
+  const activeWorkflow = !workflows.data?.workflows
+    ? undefined
+    : issue.projectId
+      ? !project.data
+        ? undefined
+        : project.data.usesDefault
+          ? workflows.data.workflows.find(workflow => workflow.isDefault)
+          : workflows.data.workflows.find(workflow => workflow.id === project.data.workflowId)
+      : workflows.data.workflows.find(workflow => workflow.isDefault);
+  const inheritedFromProject = Boolean(issue.projectId && project.data && !project.data.usesDefault);
+  const visibleSteps = activeWorkflow
+    ? [...activeWorkflow.steps]
+      .sort((a, b) => a.position - b.position)
+      .filter(step => step.statusKey !== "cancelled" || issue.statusKey === "cancelled")
+    : [];
   const field = useFieldSave();
   const [selected, setSelected] = useState(issue.statusKey);
   const [handoff, setHandoff] = useState<{ status: string; member: string }>();
@@ -97,7 +117,7 @@ function StatusField({ issue, statuses, members, membersTruncated, save, project
       apply(handoff.status);
     }
   }, [apply, handoff, pendingMemberDeparted]);
-  return <>
+  return <div className="grid gap-2">
     <Field label={t("issueStatus")} error={field.error} hint={field.pending ? t("saving") : undefined}>
       {props => <Select {...props} value={handoff?.status ?? (field.pending ? selected : issue.statusKey)}
         disabled={!steps?.length || projectPending || field.pending || !!handoff}
@@ -114,6 +134,61 @@ function StatusField({ issue, statuses, members, membersTruncated, save, project
         {steps?.map(step => <option key={step.statusKey} value={step.statusKey}>{status(step.statusKey)}</option>)}
       </Select>}
     </Field>
+    {activeWorkflow && (
+      <div className="grid gap-2 rounded-control border border-divider/80 bg-surface-subtle/50 p-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+          <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+            <span className="text-[11px] font-medium text-muted">{t("workflowActiveLabel")}</span>
+            <NavigationLink
+              variant="title"
+              href={paths.settingsWorkflow(slug, activeWorkflow.id)}
+              className="inline-flex min-w-0 max-w-full items-center gap-1 rounded-full! bg-surface px-2 py-0.5 text-[11.5px] leading-4 font-medium ring-1 ring-divider transition-colors hover:bg-info-surface hover:text-info-ink! hover:ring-info-ink/30"
+            >
+              <span aria-hidden="true" className="inline-flex shrink-0 [&_svg]:size-3"><FlowchartIcon /></span>
+              <span className="truncate">{workflowDisplayName(activeWorkflow)}</span>
+            </NavigationLink>
+          </div>
+          <span className="text-[11px] text-muted">
+            {inheritedFromProject && project.data
+              ? t("workflowSourceProject", { project: project.data.name })
+              : t("workflowSourceDefault")}
+          </span>
+        </div>
+        {visibleSteps.length > 0 && (
+          <ol aria-label={t("workflowStageProgress")} className="flex flex-wrap items-center gap-1">
+            {visibleSteps.map((step, index) => {
+              const stepStatus = statuses.find(item => item.key === step.statusKey);
+              const isCurrent = step.statusKey === issue.statusKey;
+              const hasHandoff = step.handler.type !== "none";
+              return (
+                <li key={step.statusKey} aria-current={isCurrent ? "step" : undefined} className="inline-flex max-w-full items-center gap-1">
+                  {index > 0 && <span aria-hidden="true" className="text-[10px] text-muted/60">›</span>}
+                  <span
+                    className={`inline-flex max-w-full items-center gap-1 rounded-full border px-1.5 py-0.5 text-[11px] leading-4 ${
+                      isCurrent
+                        ? "border-info-ink/35 bg-info-surface font-semibold text-info-ink ring-1 ring-info-ink/20"
+                        : "border-divider/80 bg-surface text-muted"
+                    }`}
+                  >
+                    {stepStatus && <ColorSwatch color={stepStatus.color} className="size-1.5! border-0!" />}
+                    <span className="wrap-anywhere">{status(step.statusKey)}</span>
+                    {hasHandoff && (
+                      <span
+                        title={t("workflowStepHandoffTitle")}
+                        className="inline-flex items-center gap-0.5 rounded-full bg-accent-surface px-1 text-[10px] leading-3.5 font-medium text-accent-ink"
+                      >
+                        <span aria-hidden="true" className="size-1 rounded-full bg-current" />
+                        {t("workflowHandoffMarker")}
+                      </span>
+                    )}
+                  </span>
+                </li>
+              );
+            })}
+          </ol>
+        )}
+      </div>
+    )}
     <LoadFeedback queries={issue.projectId ? [project, workflows] : [workflows]} />
     {handoff && !pendingMemberDeparted && <HandoffConfirm
       member={members ? memberName(handoff.member, members, membersTruncated) : t("issueConfiguredHandler")} status={status(handoff.status)}
@@ -122,7 +197,7 @@ function StatusField({ issue, statuses, members, membersTruncated, save, project
         apply(handoff.status, delivery);
         setHandoff(undefined);
       }} />}
-  </>;
+  </div>;
 }
 
 function ParentField({ issue, save }: { issue: IssueDetail; save: Save }) {

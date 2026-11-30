@@ -131,7 +131,8 @@ func TestIssueMoveRunTokenWorkflowStepAndGuestGuards(t *testing.T) {
 			t.Fatalf("claim run = %d", resp.StatusCode)
 		}
 	}
-	guest, _ := f.create(t, `{"title":"Guest issue"}`)
+	_, owner := f.member(t, f.ws, "guest-owner@x.com", "member")
+	guest, _ := f.create(t, fmt.Sprintf(`{"title":"Guest issue","assignee":{"type":"member","id":%q}}`, owner))
 	created := collaborationFields(t, f.projectFixture, "POST", "/api/issues"+guest+"/comments",
 		fmt.Sprintf(`{"body":"[@Squad](mention://squad/%s)"}`, squadID), 201)
 	runs := attachmentRows(t, created["triggered_runs"])

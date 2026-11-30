@@ -1,0 +1,132 @@
+package protocol
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/google/uuid"
+)
+
+func TestFormatSquadBriefSubIssueDecompositionGuidance(t *testing.T) {
+	leaderID := uuid.New()
+	memberID := uuid.New()
+	members := []SquadMemberSnapshot{
+		{MemberType: "agent", MemberID: leaderID, Name: "Lead", Role: "Coordinator", IsLeader: true},
+		{MemberType: "agent", MemberID: memberID, Name: "Builder", Role: "Backend"},
+	}
+
+	const subIssuePhrase = `"$BATON_CLI" issue create --parent <ISSUE_ID>`
+
+	cases := []struct {
+		name            string
+		role            string
+		mode            string
+		triggerKind     string
+		wantRequired    []string
+		wantSubIssueDoc bool
+	}{
+		{
+			name:            "leader_dispatch leader",
+			role:            "leader",
+			mode:            "leader_dispatch",
+			triggerKind:     "assign",
+			wantRequired:    []string{"Rules (leader_dispatch)", subIssuePhrase, "todo -> in_progress -> in_review", "automatically wakes you"},
+			wantSubIssueDoc: true,
+		},
+		{
+			name:            "direct_handoff leader",
+			role:            "leader",
+			mode:            "direct_handoff",
+			triggerKind:     "assign",
+			wantRequired:    []string{"Rules (direct_handoff)", subIssuePhrase, "todo -> in_progress -> in_review", "automatically wakes you"},
+			wantSubIssueDoc: true,
+		},
+		{
+			name:            "maker_checker leader non-review trigger",
+			role:            "leader",
+			mode:            "maker_checker",
+			triggerKind:     "assign",
+			wantRequired:    []string{"Rules (maker_checker)", subIssuePhrase, "todo -> in_progress -> in_review", "automatically wakes you"},
+			wantSubIssueDoc: true,
+		},
+		{
+			name:            "maker_checker leader squad_review trigger",
+			role:            "leader",
+			mode:            "maker_checker",
+			triggerKind:     "squad_review",
+			wantRequired:    []string{"Rules (maker_checker checker)"},
+			wantSubIssueDoc: false,
+		},
+		{
+			name:            "parallel_review leader default",
+			role:            "leader",
+			mode:            "parallel_review",
+			triggerKind:     "assign",
+			wantRequired:    []string{"Rules (parallel_review)"},
+			wantSubIssueDoc: false,
+		},
+		{
+			name:            "parallel_review leader synthesis",
+			role:            "leader",
+			mode:            "parallel_review",
+			triggerKind:     "squad_synthesis",
+			wantRequired:    []string{"Rules (parallel_review synthesis)"},
+			wantSubIssueDoc: false,
+		},
+		{
+			name:            "leader_dispatch member",
+			role:            "member",
+			mode:            "leader_dispatch",
+			triggerKind:     "squad_dispatch",
+			wantRequired:    []string{"Return Rule (leader_dispatch)"},
+			wantSubIssueDoc: false,
+		},
+		{
+			name:            "direct_handoff member",
+			role:            "member",
+			mode:            "direct_handoff",
+			triggerKind:     "squad_handoff",
+			wantRequired:    []string{"Handoff Rule (direct_handoff)"},
+			wantSubIssueDoc: false,
+		},
+		{
+			name:            "maker_checker member",
+			role:            "member",
+			mode:            "maker_checker",
+			triggerKind:     "squad_dispatch",
+			wantRequired:    []string{"Maker Rule (maker_checker)"},
+			wantSubIssueDoc: false,
+		},
+		{
+			name:            "parallel_review member",
+			role:            "member",
+			mode:            "parallel_review",
+			triggerKind:     "squad_parallel",
+			wantRequired:    []string{"Review Rule (parallel_review)"},
+			wantSubIssueDoc: false,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			sq := &SquadBriefingSnapshot{
+				ID:            uuid.New(),
+				Name:          "Platform Squad",
+				Mode:          tc.mode,
+				Role:          tc.role,
+				LeaderAgentID: leaderID,
+				Members:       members,
+			}
+			got := FormatSquadBrief(sq, tc.triggerKind)
+			for _, phrase := range tc.wantRequired {
+				if !strings.Contains(got, phrase) {
+					t.Errorf("missing phrase %q in brief:\n%s", phrase, got)
+				}
+			}
+			hasSubIssue := strings.Contains(got, "Sub-Issue Decomposition:")
+			if hasSubIssue != tc.wantSubIssueDoc {
+				t.Errorf("hasSubIssue = %t, want %t in brief:\n%s", hasSubIssue, tc.wantSubIssueDoc, got)
+			}
+		})
+	}
+}

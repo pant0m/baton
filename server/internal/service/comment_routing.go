@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"maps"
 	"slices"
 	"time"
@@ -37,6 +38,7 @@ type routedRunInput struct {
 type commentRoutingEffects struct {
 	cancelled, queued []db.Run
 	inputs            []routedRunInput
+	assignedIssue     *Issue
 }
 
 type commentRoutingContext struct {
@@ -66,6 +68,9 @@ func (s *CommentService) routeComment(ctx context.Context, q *db.Queries, issue 
 		return effects, err
 	}
 	if err := r.lockRecipients(ctx, q, parent); err != nil {
+		return effects, err
+	}
+	if err := r.maybeAutoAssignIssue(ctx, q, now, &effects); err != nil {
 		return effects, err
 	}
 	targets, err := r.resolve(ctx, q, in.BusyActions, now)
@@ -314,6 +319,63 @@ func (r *commentRoutingContext) lockRecipients(ctx context.Context, q *db.Querie
 			return invalid
 		}
 	}
+	return nil
+}
+
+// maybeAutoAssignIssue assigns an unassigned non-backlog issue to the first
+// explicitly mentioned active squad (preferred) or agent when a human member
+// posts a non-note comment. The issue row is already locked FOR UPDATE by
+// CreateWithRouting at rank 5, so updating it here takes no new row locks.
+func (r *commentRoutingContext) maybeAutoAssignIssue(ctx context.Context, q *db.Queries, now time.Time, effects *commentRoutingEffects) error {
+	if r.actor.Type != ActorMember || r.comment.IsNote || r.issue.AssigneeID.Valid || r.issue.AssigneeType.Valid || r.issue.StatusKey == "backlog" {
+		return nil
+	}
+	var assignee *Actor
+	for _, m := range r.comment.Mentions {
+		if m.Type == ActorSquad {
+			if squad, ok := r.squads[m.ID]; ok && r.agents[squad.LeaderAgentID].ID != uuid.Nil {
+				assignee = &Actor{Type: ActorSquad, ID: squad.ID}
+				break
+			}
+		}
+	}
+	if assignee == nil {
+		for _, m := range r.comment.Mentions {
+			if m.Type == ActorAgent && r.agents[m.ID].ID != uuid.Nil {
+				assignee = &Actor{Type: ActorAgent, ID: m.ID}
+				break
+			}
+		}
+	}
+	if assignee == nil {
+		return nil
+	}
+	before := r.issue
+	updated, err := q.MoveIssue(ctx, db.MoveIssueParams{
+		WorkspaceID:  r.issue.WorkspaceID,
+		ID:           r.issue.ID,
+		StatusKey:    r.issue.StatusKey,
+		Position:     r.issue.Position,
+		AssigneeType: pgconv.Text(assignee.Type),
+		AssigneeID:   pgconv.UUID(assignee.ID),
+		UpdatedAt:    now,
+	})
+	if err != nil {
+		return fmt.Errorf("auto-assign issue from comment: %w", err)
+	}
+	if err := RecordIssueActivities(ctx, q, r.actor, &before, updated, IssueActivityContext{}); err != nil {
+		return err
+	}
+	workspace, err := issueWorkspace(ctx, q, r.issue.WorkspaceID)
+	if err != nil {
+		return err
+	}
+	detail, err := readIssueDetailWithAttachments(ctx, q, workspace.IssuePrefix, updated)
+	if err != nil {
+		return err
+	}
+	r.issue = updated
+	effects.assignedIssue = &detail
 	return nil
 }
 

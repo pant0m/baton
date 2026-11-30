@@ -103,7 +103,7 @@ func TestRunRoutesAndDeletedIssueHistory(t *testing.T) {
 	daemonPath := "/api/daemon/runs/" + first.Run.ID.String()
 	resp, body = daemon(daemonPath+"/start", protocol.StartRunRequest{RuntimeID: claim.RuntimeID, Generation: claim.Generation})
 	issueField(t, projectFields(t, resp, body, 200), "status", `"running"`)
-	expectRealtime(t, conn, f.ws, service.EventRunChanged)
+	expectRealtime(t, conn, f.ws, service.EventRunChanged, service.EventIssueUpdated, service.EventActivityCreated)
 	resp, body = daemon(daemonPath+"/heartbeat", protocol.RunHeartbeatRequest(claim))
 	issueField(t, projectFields(t, resp, body, 200), "cancel_requested", `false`)
 	resp, body = daemon(daemonPath+"/finish", protocol.FinishRunRequest{
@@ -116,7 +116,7 @@ func TestRunRoutesAndDeletedIssueHistory(t *testing.T) {
 		FailureMessage: strings.Join(secrets, " "),
 	})
 	issueField(t, projectFields(t, resp, body, 200), "status", `"failed"`)
-	event := expectRealtime(t, conn, f.ws, service.EventRunChanged)[0]
+	event := expectRealtime(t, conn, f.ws, service.EventRunChanged, service.EventIssueUpdated, service.EventActivityCreated)[0]
 	assertSafe := func(body string) {
 		t.Helper()
 		for _, secret := range secrets {

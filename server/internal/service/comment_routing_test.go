@@ -171,7 +171,15 @@ func TestCommentAndClaimSerializeOnAgent(t *testing.T) {
 func TestCommentGuestSquadDedupAndSameLeaderIsolation(t *testing.T) {
 	f := newRunFixture(t)
 	ctx := t.Context()
-	issue := f.createRunIssue(t, "todo")
+	issue, err := f.issues.Create(ctx, f.ws, f.actor, service.IssueInput{
+		Title:       new("Owned run issue"),
+		StatusKey:   new("todo"),
+		SetAssignee: true,
+		Assignee:    &f.actor,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	squads := service.NewSquadService(f.pool, f.q, statusClock)
 	alpha := createTestSquad(t, squads, f.ws, f.owner, f.agent, "Alpha", nil)
 	beta := createTestSquad(t, squads, f.ws, f.owner, f.agent, "Beta", nil)
@@ -530,7 +538,15 @@ func TestCommentReplayPreservesInputFirstCoalescedOntoRetry(t *testing.T) {
 func TestCommentReplyUsesAuthoringGuestSquadWithNoRecipients(t *testing.T) {
 	f := newRunFixture(t)
 	ctx := t.Context()
-	issue := f.createRunIssue(t, "todo")
+	issue, err := f.issues.Create(ctx, f.ws, f.actor, service.IssueInput{
+		Title:       new("Owned run issue"),
+		StatusKey:   new("todo"),
+		SetAssignee: true,
+		Assignee:    &f.actor,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	squads := service.NewSquadService(f.pool, f.q, statusClock)
 	alpha := createTestSquad(t, squads, f.ws, f.owner, f.agent, "Alpha", nil)
 	beta := createTestSquad(t, squads, f.ws, f.owner, f.agent, "Beta", nil)

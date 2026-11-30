@@ -19,6 +19,7 @@ import { statusLabel } from "../shared/status-label";
 import { buildTimeline } from "./build-timeline";
 import { CommentThread, NewComment } from "./comment-thread";
 import { actorLabel, IssueTime } from "./issue-display";
+import { RunLiveActivity } from "./run-live-activity";
 
 type Names = { agents?: readonly Agent[]; members: readonly Member[]; membersReady: boolean; membersTruncated?: boolean; statuses: readonly Status[]; projects: readonly ProjectListItem[] };
 
@@ -46,6 +47,7 @@ function activityMessage(activity: Activity, { members, membersReady, membersTru
     case "status_changed": {
       const { from, to, handoff, reason } = activity.details;
       if (reason === "run_failed") return t("runFailedRollback", { to: status(to) });
+      if (reason === "run_started") return t("runStartedAutoStatus", { to: status(to) });
       const reasons = {
         workflow_switch: "issueStatusFromWorkflowSwitch",
         workflow_step_removed: "issueStatusFromStepRemoval",
@@ -193,6 +195,9 @@ export function Timeline({ issueId, apiBase, assignee, waitReason, ...names }: N
                 </>}
                 <RunPrLink url={run.prUrl} />
               </p>}
+              {isActiveRun(run.status) && (
+                <RunLiveActivity run={run} onOpenFullLog={() => setInspectedRun(run)} />
+              )}
               {failure && <p className="text-caption text-warning-ink whitespace-pre-wrap wrap-anywhere">{failure}</p>}
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
                 {(run.startedAt || run.finishedAt) && (
