@@ -49,6 +49,16 @@ export function authAndWorkspaceEndpoints({ request }: RequestContext) {
         (data) => updateNameResponseSchema.parse(data),
       );
     },
+    updateMe(input) {
+      const body: Record<string, string> = {};
+      if (input.name !== undefined) body.name = input.name;
+      if (input.aboutMe !== undefined) body.about_me = input.aboutMe;
+      return request(
+        "/api/me",
+        { method: "PATCH", body },
+        (data) => updateNameResponseSchema.parse(data),
+      );
+    },
     listSessions(scope = {}) {
       return request(
         "/api/sessions",

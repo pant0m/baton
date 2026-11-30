@@ -169,7 +169,7 @@ func (h *Handler) readIssueInput(w http.ResponseWriter, r *http.Request) (servic
 }
 
 func allowRunFields(w http.ResponseWriter, r *http.Request, fields map[string]json.RawMessage, allowed ...string) bool {
-	if _, run := middleware.RunPrincipalFrom(r.Context()); run {
+	if principal, run := middleware.RunPrincipalFrom(r.Context()); run && !principal.IsChiefOfStaff {
 		for field := range fields {
 			if !slices.Contains(allowed, field) {
 				writeError(w, http.StatusForbidden, "forbidden", "forbidden")

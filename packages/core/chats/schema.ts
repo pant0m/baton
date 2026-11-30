@@ -154,6 +154,8 @@ export interface SendChatMessageInput {
   client_op_id?: string;
   busy_action?: ChatBusyAction;
   target_run_id?: string;
+  skill_slug?: string;
+  context_project_id?: string;
 }
 
 export function normalizeChatListFilters({ includeArchived, limit, cursor }: ListChatsInput = {}) {

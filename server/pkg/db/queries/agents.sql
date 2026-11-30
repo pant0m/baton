@@ -36,3 +36,20 @@ RETURNING *;
 UPDATE agents SET archived_at = $3, updated_at = $4
 WHERE workspace_id = $1 AND id = $2
 RETURNING *;
+
+-- name: GetWorkspaceChiefOfStaff :one
+SELECT * FROM agents
+WHERE workspace_id = $1 AND is_chief_of_staff = TRUE AND archived_at IS NULL
+LIMIT 1;
+
+-- name: CreateChiefOfStaffAgent :one
+INSERT INTO agents (
+    workspace_id, runtime_id, name, description, instructions, model, thinking_level,
+    env_vars, custom_args, max_concurrency, is_chief_of_staff, created_by, created_at, updated_at
+) VALUES ($1, $2, $3, $4, $5, '', '', '{}'::jsonb, '[]'::jsonb, 6, TRUE, $6, $7, $7)
+RETURNING *;
+
+-- name: BindAgentRuntimeIfUnbound :one
+UPDATE agents SET runtime_id = $3, updated_at = $4
+WHERE workspace_id = $1 AND id = $2 AND runtime_id IS NULL AND archived_at IS NULL
+RETURNING *;

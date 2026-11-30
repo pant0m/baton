@@ -29,6 +29,7 @@ type daemonState struct {
 	AutoUpdate     *bool     `json:"auto_update,omitempty"`
 	ServerURL      string    `json:"server_url"`
 	WorkspaceID    string    `json:"workspace_id"`
+	AllWorkspaces  bool      `json:"all_workspaces,omitempty"`
 	DataDir        string    `json:"data_dir"`
 	LogPath        string    `json:"log_path"`
 	CLIs           []string  `json:"clis,omitempty"`
@@ -42,6 +43,7 @@ type daemonFlags struct {
 	browseRoot     string
 	clis           []string
 	binaries       map[string]*string
+	allWorkspaces  bool
 }
 
 func bindDaemonFlags(cmd *cobra.Command, engines []agent.EngineSpec) *daemonFlags {
@@ -52,6 +54,7 @@ func bindDaemonFlags(cmd *cobra.Command, engines []agent.EngineSpec) *daemonFlag
 	cmd.Flags().StringVar(&df.dataDir, "data-dir", "", "Daemon storage (default: <BATON_HOME or ~/.baton>/daemon)")
 	cmd.Flags().StringVar(&df.machineName, "machine-name", "", "Machine display name (default: hostname)")
 	cmd.Flags().StringVar(&df.browseRoot, "browse-root", "", "Allowed directory root (default: home directory)")
+	cmd.Flags().BoolVar(&df.allWorkspaces, "all-workspaces", false, "Run the daemon across all workspaces in your account")
 	for _, engine := range engines {
 		df.binaries[engine.Kind] = new(string)
 		cmd.Flags().StringVar(df.binaries[engine.Kind], engine.BinaryFlag, "",
@@ -156,10 +159,15 @@ func prepareDaemonConfig(cmd *cobra.Command, engines []agent.EngineSpec, df *dae
 			binaries[engine.Kind] = binary
 		}
 	}
+	allWorkspaces := login.AllWorkspaces
+	if cmd.Flags().Changed("all-workspaces") {
+		allWorkspaces = df.allWorkspaces
+	}
 	return daemon.Config{
 		APIURL:         login.ServerURL,
 		PAT:            login.Token,
 		WorkspaceID:    login.WorkspaceID,
+		AllWorkspaces:  allWorkspaces,
 		DataDir:        dataDir,
 		MachineName:    machineName,
 		BrowseRoot:     browseRoot,
@@ -177,6 +185,9 @@ func buildDaemonStartArgs(cfg daemon.Config, engines []agent.EngineSpec, autoUpd
 		"--machine-name", cfg.MachineName,
 		"--browse-root", cfg.BrowseRoot,
 		"--max-concurrency", strconv.Itoa(cfg.MaxConcurrency),
+	}
+	if cfg.AllWorkspaces {
+		args = append(args, "--all-workspaces")
 	}
 	if autoUpdate != nil {
 		args = append(args, "--auto-update="+strconv.FormatBool(*autoUpdate))
@@ -268,6 +279,7 @@ func runDaemonForeground(cmd *cobra.Command, deps Deps, cfg daemon.Config, autoU
 		AutoUpdate:     &autoUpdate,
 		ServerURL:      cfg.APIURL,
 		WorkspaceID:    cfg.WorkspaceID,
+		AllWorkspaces:  cfg.AllWorkspaces,
 		DataDir:        cfg.DataDir,
 		LogPath:        daemonLogPath(cfg.DataDir),
 		CLIs:           slices.Clone(cfg.CLIs),
@@ -382,15 +394,16 @@ func startDaemonBackground(cmd *cobra.Command, deps Deps, cfg daemon.Config, eng
 			}
 			if _, err := readDaemonState(statePath); err != nil {
 				_ = writeDaemonState(statePath, daemonState{
-					PID:         childPID,
-					StartedAt:   deps.Now().UTC(),
-					MachineName: cfg.MachineName,
-					ServerURL:   cfg.APIURL,
-					WorkspaceID: cfg.WorkspaceID,
-					DataDir:     cfg.DataDir,
-					LogPath:     logPath,
-					CLIs:        slices.Clone(cfg.CLIs),
-					Executable:  exe,
+					PID:           childPID,
+					StartedAt:     deps.Now().UTC(),
+					MachineName:   cfg.MachineName,
+					ServerURL:     cfg.APIURL,
+					WorkspaceID:   cfg.WorkspaceID,
+					AllWorkspaces: cfg.AllWorkspaces,
+					DataDir:       cfg.DataDir,
+					LogPath:       logPath,
+					CLIs:          slices.Clone(cfg.CLIs),
+					Executable:    exe,
 				})
 			}
 			_, err := fmt.Fprintf(cmd.OutOrStdout(), "Started daemon (pid %d), logging to %s\n", childPID, tableText(logPath))
@@ -549,13 +562,16 @@ func daemonStartCommand(deps Deps) *cobra.Command {
 			if _, err := validateDaemonCLIs(df.clis, cmd.Flags().Changed("clis")); err != nil {
 				return err
 			}
-			client, savedCfg, err := loggedInClient(cmd, deps, true)
+			client, savedCfg, err := loggedInClient(cmd, deps, false)
 			if err != nil {
 				return err
 			}
 			cfg, err := prepareDaemonConfig(cmd, engines, df, client.cfg)
 			if err != nil {
 				return err
+			}
+			if !cfg.AllWorkspaces && cfg.WorkspaceID == "" {
+				return usageError("no workspace selected. Run baton workspace use")
 			}
 			effectiveAutoUpdate := savedCfg.autoUpdateEnabled()
 			var explicitAutoUpdate *bool
@@ -589,6 +605,7 @@ type daemonStatusJSON struct {
 	MachineName   string     `json:"machine_name"`
 	ServerURL     string     `json:"server_url"`
 	WorkspaceID   string     `json:"workspace_id"`
+	AllWorkspaces bool       `json:"all_workspaces,omitempty"`
 	DataDir       string     `json:"data_dir"`
 	LogPath       string     `json:"log_path"`
 }
@@ -619,12 +636,13 @@ func daemonStatusCommand(deps Deps) *cobra.Command {
 			alive := err == nil && state.PID > 0 && daemonProcessAlive(state.PID)
 
 			payload := daemonStatusJSON{
-				Status:      "stopped",
-				MachineName: state.MachineName,
-				ServerURL:   state.ServerURL,
-				WorkspaceID: state.WorkspaceID,
-				DataDir:     resolvedDir,
-				LogPath:     logPath,
+				Status:        "stopped",
+				MachineName:   state.MachineName,
+				ServerURL:     state.ServerURL,
+				WorkspaceID:   state.WorkspaceID,
+				AllWorkspaces: state.AllWorkspaces,
+				DataDir:       resolvedDir,
+				LogPath:       logPath,
 			}
 			pidLabel := "-"
 			uptimeLabel := "-"
@@ -653,7 +671,9 @@ func daemonStatusCommand(deps Deps) *cobra.Command {
 				machineLabel = "-"
 			}
 			workspaceLabel := state.WorkspaceID
-			if workspaceLabel == "" {
+			if state.AllWorkspaces {
+				workspaceLabel = "all"
+			} else if workspaceLabel == "" {
 				workspaceLabel = "-"
 			}
 			columns := []string{"STATUS", "PID", "UPTIME", "MACHINE", "WORKSPACE", "LOG"}

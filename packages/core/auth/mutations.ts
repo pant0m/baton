@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient, type QueryClient } from "@tanstack/react-query";
-import type { ApiClient } from "../api/client";
+import type { ApiClient, UpdateMeInput } from "../api/client";
 import { authKeys } from "./queries";
 
 export function useSendCodeMutation(api: ApiClient) {
@@ -42,6 +42,10 @@ export function useLogoutMutation(api: ApiClient) {
 
 export function useUpdateNameMutation(api: ApiClient) {
   return useMeInvalidatingMutation(async (name: string) => (await api.updateName(name)).user);
+}
+
+export function useUpdateMeMutation(api: ApiClient) {
+  return useMeInvalidatingMutation(async (input: UpdateMeInput) => (await api.updateMe(input)).user);
 }
 
 function useSessionInvalidatingMutation<TInput, TData>(mutationFn: (input: TInput) => Promise<TData>) {

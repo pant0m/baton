@@ -1,4 +1,7 @@
-import { agentsQueryOptions, useSquads, type Attachment, type Member } from "@baton/core";
+import {
+  agentsQueryOptions, issueSearchQueryOptions, projectsQueryOptions, useSquads, workflowsQueryOptions,
+  type Attachment, type Member,
+} from "@baton/core";
 import { Button, Field, Textarea } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useId, useLayoutEffect, useRef, useState } from "react";
@@ -6,9 +9,16 @@ import { useAgentWorkload } from "../shared/agent-workload";
 import { t } from "../i18n";
 import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
-import { DraftUploads, escapeMarkdownName, initialDraftFiles } from "./draft-uploads";
+import { DraftUploads, initialDraftFiles } from "./draft-uploads";
 import { Markdown } from "../shared/markdown";
-import { MentionPopover, type MentionOption } from "./mention-popover";
+import {
+  formatMentionMarkdown, groupMentionOptions, UnifiedComposerPopover,
+  type MentionEntityType, type UnifiedMentionOption,
+} from "../shared/unified-composer-popover";
+
+const COMMENT_MENTION_ORDER: readonly MentionEntityType[] = [
+  "member", "agent", "squad", "issue", "project", "workflow",
+];
 
 type Props = {
   issueId: string;
@@ -55,25 +65,52 @@ export function CommentEditor({
   const agents = useQuery({ ...agentsQueryOptions(api, id), enabled: loadActors });
   const workload = useAgentWorkload(loadActors);
   const squads = useSquads(api, id, { enabled: loadActors });
-  const suggestions: MentionOption[] = [];
+  const issues = useQuery({ ...issueSearchQueryOptions(api, id, mention?.term ?? "", 8), enabled: loadActors });
+  const projects = useQuery({ ...projectsQueryOptions(api, id), enabled: loadActors });
+  const workflows = useQuery({ ...workflowsQueryOptions(api, id), enabled: loadActors });
+  const rawSuggestions: UnifiedMentionOption[] = [];
   if (mention) {
     const term = mention.term.toLowerCase();
     for (const member of members) {
-      if (member.name.toLowerCase().includes(term)) suggestions.push({ type: "member", id: member.userId, name: member.name });
+      if (member.name.toLowerCase().includes(term)) rawSuggestions.push({ type: "member", id: member.userId, name: member.name });
     }
     if (comment) {
       const activeAgents = (agents.data?.agents ?? []).filter(agent => !agent.archivedAt);
       for (const agent of activeAgents) {
-        if (agent.name.toLowerCase().includes(term)) suggestions.push({ type: "agent", id: agent.id, name: agent.name, workload: workload.get(agent.id) });
+        if (agent.name.toLowerCase().includes(term)) {
+          rawSuggestions.push({
+            type: "agent", id: agent.id, name: agent.name, workload: workload.get(agent.id),
+            isChiefOfStaff: agent.isChiefOfStaff,
+          });
+        }
       }
       const activeAgentIds = new Set(activeAgents.map(agent => agent.id));
       for (const squad of squads.data?.squads ?? []) {
         if (!squad.archivedAt && activeAgentIds.has(squad.leaderAgentId) && squad.name.toLowerCase().includes(term)) {
-          suggestions.push({ type: "squad", id: squad.id, name: squad.name });
+          rawSuggestions.push({ type: "squad", id: squad.id, name: squad.name });
+        }
+      }
+      for (const issue of issues.data?.issues ?? []) {
+        if (issue.identifier.toLowerCase().includes(term) || issue.title.toLowerCase().includes(term)) {
+          rawSuggestions.push({
+            type: "issue", id: issue.id, name: issue.title, secondary: issue.identifier,
+            insertLabel: `${issue.identifier} ${issue.title}`,
+          });
+        }
+      }
+      for (const project of projects.data?.projects ?? []) {
+        if (project.name.toLowerCase().includes(term)) {
+          rawSuggestions.push({ type: "project", id: project.id, name: project.name });
+        }
+      }
+      for (const workflow of workflows.data?.workflows ?? []) {
+        if (workflow.name.toLowerCase().includes(term)) {
+          rawSuggestions.push({ type: "workflow", id: workflow.id, name: workflow.name });
         }
       }
     }
   }
+  const { flat: suggestions } = groupMentionOptions(rawSuggestions, COMMENT_MENTION_ORDER);
   const activeIndex = Math.min(active, suggestions.length - 1);
   const open = suggestions.length > 0 && !pending && !preview;
 
@@ -113,10 +150,9 @@ export function CommentEditor({
     change(next);
   }
 
-  function selectMention(option: MentionOption) {
+  function selectMention(option: UnifiedMentionOption) {
     if (!mention) return;
-    const name = escapeMarkdownName(option.name);
-    insert(`[@${name}](mention://${option.type}/${option.id}) `, mention);
+    insert(formatMentionMarkdown(option), mention);
     textarea.current?.focus();
   }
 
@@ -134,7 +170,9 @@ export function CommentEditor({
     setMention(undefined);
     void onSubmit(value, files.flatMap(file => file.file && file.attachment ? [file.attachment.id] : []));
   }}>
-    {preview ? (value ? <Markdown source={value} slug={slug} members={members} membersReady={membersReady} membersTruncated={membersTruncated} apiBase={previewBase} /> :
+    {preview ? (value ? <Markdown source={value} slug={slug} members={members} agents={agents.data?.agents}
+      squads={squads.data?.squads} projects={projects.data?.projects} workflows={workflows.data?.workflows}
+      membersReady={membersReady} membersTruncated={membersTruncated} apiBase={previewBase} /> :
       <p className="text-muted">{t("issueDescriptionEmpty")}</p>) : <Field label={label} error={invalid ?? error} hint={comment === "create" ? t("commentNoteHint") : undefined}>
       {props => <div className="relative">
         <Textarea {...props} ref={textarea} autoFocus={autoFocus} rows={previewBase === undefined ? 3 : 7}
@@ -161,8 +199,17 @@ export function CommentEditor({
               if (option) selectMention(option);
             }
           }} />
-        <MentionPopover id={listId} options={open ? suggestions : []} activeIndex={activeIndex}
-          onSelect={selectMention} extended={!!comment} />
+        <UnifiedComposerPopover
+          mode="mention"
+          id={listId}
+          options={open ? suggestions : []}
+          activeIndex={activeIndex}
+          onSelect={selectMention}
+          groupOrder={COMMENT_MENTION_ORDER}
+          showGroups={!!comment}
+          extended={!!comment}
+          placement="below"
+        />
       </div>}
     </Field>}
     {preview && (invalid ?? error) && <p role="alert" className="text-caption text-error">{invalid ?? error}</p>}

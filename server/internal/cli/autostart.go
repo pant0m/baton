@@ -240,13 +240,16 @@ func daemonAutostartEnableCommand(deps Deps) *cobra.Command {
 			if _, err := validateDaemonCLIs(df.clis, cmd.Flags().Changed("clis")); err != nil {
 				return err
 			}
-			client, _, err := loggedInClient(cmd, deps, true)
+			client, _, err := loggedInClient(cmd, deps, false)
 			if err != nil {
 				return err
 			}
 			cfg, err := prepareDaemonConfig(cmd, engines, df, client.cfg)
 			if err != nil {
 				return err
+			}
+			if !cfg.AllWorkspaces && cfg.WorkspaceID == "" {
+				return usageError("no workspace selected. Run baton workspace use")
 			}
 			target, err := autostartPaths(deps.targetOS())
 			if err != nil {

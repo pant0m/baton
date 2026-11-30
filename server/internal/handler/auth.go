@@ -17,13 +17,14 @@ import (
 )
 
 type userResponse struct {
-	ID    uuid.UUID `json:"id"`
-	Email string    `json:"email"`
-	Name  string    `json:"name"`
+	ID      uuid.UUID `json:"id"`
+	Email   string    `json:"email"`
+	Name    string    `json:"name"`
+	AboutMe string    `json:"about_me"`
 }
 
 func toUserResponse(user db.User) userResponse {
-	return userResponse{ID: user.ID, Email: user.Email, Name: user.Name}
+	return userResponse{ID: user.ID, Email: user.Email, Name: user.Name, AboutMe: user.AboutMe}
 }
 
 type sendCodeRequest struct {

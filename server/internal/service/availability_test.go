@@ -9,6 +9,7 @@ import (
 
 	"baton/server/internal/service"
 	"baton/server/internal/testutil"
+	db "baton/server/pkg/db/generated"
 	"baton/server/pkg/protocol"
 )
 
@@ -31,9 +32,18 @@ func TestAgentWorkloadIncludesOnlyCallersChats(t *testing.T) {
 		queued, running int64
 	}{{f.owner, 1, 1}, {other, 2, 1}, {uuid.Nil, 1, 0}} {
 		rows, err := f.agents.Workload(t.Context(), f.ws, tc.caller)
-		if err != nil || len(rows) != 1 || rows[0].AgentID != f.agent || !rows[0].Online ||
-			rows[0].Queued != tc.queued || rows[0].Running != tc.running {
+		if err != nil {
 			t.Fatalf("workload for %s = %+v, %v", tc.caller, rows, err)
+		}
+		var found *db.ListAgentWorkloadRow
+		for i := range rows {
+			if rows[i].AgentID == f.agent {
+				found = &rows[i]
+				break
+			}
+		}
+		if found == nil || !found.Online || found.Queued != tc.queued || found.Running != tc.running {
+			t.Fatalf("workload for %s = %+v, want agent %s online queued=%d running=%d", tc.caller, rows, f.agent, tc.queued, tc.running)
 		}
 	}
 }

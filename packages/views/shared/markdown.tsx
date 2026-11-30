@@ -1,4 +1,4 @@
-import { paths, type Agent, type Member, type Squad } from "@baton/core";
+import { paths, type Agent, type Member, type ProjectListItem, type Squad, type Workflow } from "@baton/core";
 import { CheckIcon, CopyIcon, useCopy } from "@baton/ui";
 import ReactMarkdown, { type Components, type ExtraProps } from "react-markdown";
 import rehypeSanitize, { defaultSchema } from "rehype-sanitize";
@@ -13,7 +13,7 @@ const lowerCaseId = (item: { id: string }) => item.id.toLowerCase();
 const lowerCaseUserId = (member: Member) => member.userId.toLowerCase();
 
 const uuid = "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}";
-const mention = new RegExp(`^mention://(member|issue|agent|squad)/(${uuid})$`);
+const mention = new RegExp(`^mention://(member|issue|agent|squad|project|workflow)/(${uuid})$`);
 const attachment = new RegExp(`^(/api/attachments/${uuid})(?:\\?download=1)?$`);
 const external = /^(?:https?|mailto):/i;
 
@@ -111,12 +111,16 @@ function CodeBlock({ children, raw }: { children?: ReactNode; raw: string }) {
   );
 }
 
-export function Markdown({ source, slug, members, agents, squads, membersReady = true, membersTruncated = false, apiBase = "" }: {
+export function Markdown({
+  source, slug, members, agents, squads, projects, workflows, membersReady = true, membersTruncated = false, apiBase = "",
+}: {
   source: string;
   slug: string;
   members: readonly Member[];
   agents?: readonly Agent[];
   squads?: readonly Squad[];
+  projects?: readonly ProjectListItem[];
+  workflows?: readonly Workflow[];
   membersReady?: boolean;
   membersTruncated?: boolean;
   apiBase?: string;
@@ -139,20 +143,53 @@ export function Markdown({ source, slug, members, agents, squads, membersReady =
       }
       const id = identifier.toLowerCase();
       const label = node ? plainText(node) : "";
-      if (kind === "issue") return <NavigationLink href={paths.issue(slug, id)}>{label}</NavigationLink>;
+      const withAt = (text: string) => (text.startsWith("@") ? text : `@${text}`);
+      if (kind === "issue") {
+        return (
+          <NavigationLink href={paths.issue(slug, id)} className="rounded-control bg-info-surface px-1.5 no-underline!"
+            data-mention-kind="issue" title={t("mentionIssue")}>
+            {label}
+          </NavigationLink>
+        );
+      }
+      if (kind === "project") {
+        const project = projects && indexBy(projects, lowerCaseId).get(id);
+        const displayLabel = project ? withAt(project.name) : withAt(label);
+        return (
+          <NavigationLink href={paths.project(slug, id)} className="rounded-control bg-info-surface px-1.5 no-underline!"
+            data-mention-kind="project" title={t("mentionProject")}>
+            {displayLabel}
+          </NavigationLink>
+        );
+      }
       if (kind === "agent") {
         const agent = agents && indexBy(agents, lowerCaseId).get(id);
-        const displayLabel = agent ? `@${agent.name}` : (label.startsWith("@") ? label : `@${label}`);
-        return <span className="rounded-control bg-info-surface px-1.5" data-mention-kind="agent" title={t("mentionAgent")}>
-          {displayLabel}
-        </span>;
+        const displayLabel = agent ? withAt(agent.name) : withAt(label);
+        return (
+          <NavigationLink href={paths.agent(slug, id)} className="rounded-control bg-info-surface px-1.5 no-underline!"
+            data-mention-kind="agent" title={t("mentionAgent")}>
+            {displayLabel}
+          </NavigationLink>
+        );
       }
       if (kind === "squad") {
         const squad = squads && indexBy(squads, lowerCaseId).get(id);
-        const displayLabel = squad ? `@${squad.name}` : (label.startsWith("@") ? label : `@${label}`);
-        return <span className="rounded-control bg-info-surface px-1.5" data-mention-kind="squad" title={t("mentionSquad")}>
-          {displayLabel}
-        </span>;
+        const displayLabel = squad ? withAt(squad.name) : withAt(label);
+        return (
+          <NavigationLink href={paths.squad(slug, id)} className="rounded-control bg-info-surface px-1.5 no-underline!"
+            data-mention-kind="squad" title={t("mentionSquad")}>
+            {displayLabel}
+          </NavigationLink>
+        );
+      }
+      if (kind === "workflow") {
+        const workflow = workflows && indexBy(workflows, lowerCaseId).get(id);
+        const displayLabel = workflow ? withAt(workflow.name) : withAt(label);
+        return (
+          <span className="rounded-control bg-info-surface px-1.5" data-mention-kind="workflow" title={t("mentionWorkflow")}>
+            {displayLabel}
+          </span>
+        );
       }
       const member = indexBy(members, lowerCaseUserId).get(id);
       const former = membersReady && !membersTruncated && !member;

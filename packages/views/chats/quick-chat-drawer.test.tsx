@@ -252,3 +252,40 @@ test("QuickChatDrawer omits redundant agent subline when chat title is empty", a
   const subheader = heading.closest("div.border-b")!;
   expect(within(subheader as HTMLElement).getAllByText(coder.name)).toHaveLength(1);
 });
+
+test("QuickChatDrawer shows a direct /agents CTA when no active agents exist", async () => {
+  const { navigation } = mountShell(paths.issues(workspace.slug), {
+    respond: path => {
+      if (path === "/api/agents") return Response.json({ agents: [] });
+    },
+  });
+  await screen.findByText("content");
+  fireEvent.click(launcher()!);
+  const panel = drawer()!;
+  const cta = await within(panel).findByRole("link", { name: t("quickChatEmptyGoAgents") });
+  expect(cta.getAttribute("href")).toBe(paths.agents(workspace.slug));
+  fireEvent.click(cta);
+  expect(navigation.push).toHaveBeenCalledWith(paths.agents(workspace.slug));
+});
+
+test("QuickChatDrawer highlights the Chief of Staff quick-start card at the top", async () => {
+  const chief = { ...coder, id: "agent-chief", name: "Coordinator Bot", is_chief_of_staff: true };
+  const chiefChat = wireChat({ id: "chat-chief", agent_id: chief.id, title: "" });
+  const { writes } = mountShell(paths.issues(workspace.slug), {
+    details: {
+      "chat-chief": { chat: chiefChat, messages: [], active_run: null, queued_runs: [] },
+    },
+    respond: (path, method) => {
+      if (path === "/api/agents") return Response.json({ agents: [writer, chief] });
+      if (path === "/api/chats" && method === "POST") return Response.json({ chat: chiefChat }, { status: 201 });
+    },
+  });
+  await screen.findByText("content");
+  fireEvent.click(launcher()!);
+  const panel = drawer()!;
+  expect(await within(panel).findByText(t("quickChatChiefHeading"))).toBeTruthy();
+  expect(within(panel).getByText(t("chatChiefOfStaffBadge"))).toBeTruthy();
+  fireEvent.click(within(panel).getByRole("button", { name: t("quickChatChiefStart") }));
+  await waitFor(() => expect(writes.some(write => write.path === "/api/chats" && write.method === "POST")).toBe(true));
+  expect(writes.find(write => write.path === "/api/chats")?.body).toMatchObject({ agent_id: chief.id });
+});

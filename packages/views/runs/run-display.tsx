@@ -68,6 +68,7 @@ export function runTriggerLabel(kind: string) {
     case "retry": return t("runTriggerRetry");
     case "restart": return t("runTriggerRestart");
     case "followup": return t("runTriggerFollowup");
+    case "children_completed": return t("runTriggerChildrenCompleted");
     default: return t("runTriggerUnknown");
   }
 }

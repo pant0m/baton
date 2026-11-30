@@ -114,11 +114,37 @@ export const SquadHandoffListSchema = z.object({
   handoffs: z.array(SquadHandoffSchema).nullish().transform(items => items ?? []),
 });
 
+export const SquadMemberBriefPreviewSchema = z.object({
+  member_type: SquadMemberTypeSchema,
+  member_id: z.string(),
+  name: z.string().default(""),
+  role: z.string().default(""),
+  is_leader: z.boolean().default(false),
+  brief_markdown: z.string().default(""),
+}).transform(row => ({
+  memberType: row.member_type,
+  memberId: row.member_id,
+  name: row.name,
+  role: row.role,
+  isLeader: row.is_leader,
+  briefMarkdown: row.brief_markdown,
+}));
+
+export const SquadBriefPreviewListSchema = z.object({
+  members: z.array(SquadMemberBriefPreviewSchema).nullish(),
+  previews: z.array(SquadMemberBriefPreviewSchema).nullish(),
+  briefs: z.array(SquadMemberBriefPreviewSchema).nullish(),
+}).transform(row => ({
+  members: row.members ?? row.previews ?? row.briefs ?? [],
+}));
+
 export type SquadMode = (typeof squadModes)[number];
 export type SquadMemberType = (typeof squadMemberTypes)[number];
 export type SquadHandoffOutcome = (typeof squadHandoffOutcomes)[number];
 export type SquadHandoff = z.infer<typeof SquadHandoffSchema>;
 export type SquadHandoffList = z.infer<typeof SquadHandoffListSchema>;
+export type SquadMemberBriefPreview = z.infer<typeof SquadMemberBriefPreviewSchema>;
+export type SquadBriefPreviewList = z.infer<typeof SquadBriefPreviewListSchema>;
 export type SquadMember = z.infer<typeof SquadMemberSchema>;
 export type Squad = z.infer<typeof SquadSchema>;
 export type SquadList = z.infer<typeof SquadListSchema>;

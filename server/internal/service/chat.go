@@ -332,6 +332,8 @@ func (s *ChatService) UpdateTitle(ctx context.Context, ws, owner, id uuid.UUID, 
 type SendChatMessageInput struct {
 	Body, ClientOpID, BusyAction string
 	TargetRunID                  *uuid.UUID
+	SkillSlug                    string
+	ContextProjectID             *uuid.UUID
 }
 
 type SendChatMessageResult struct {
@@ -415,6 +417,21 @@ func (s *ChatService) SendMessage(ctx context.Context, ws, owner, id uuid.UUID, 
 		if in.BusyAction != "" && in.BusyAction != "queue" && in.BusyAction != "steer" {
 			return ErrValidation{Field: "busy_action", Message: "expected steer or queue"}
 		}
+		skillSlug := strings.TrimSpace(in.SkillSlug)
+		if skillSlug != "" && (!utf8.ValidString(skillSlug) || utf8.RuneCountInString(skillSlug) > 128 || strings.ContainsFunc(skillSlug, unicode.IsControl)) {
+			return ErrValidation{Field: "skill_slug", Message: "expected at most 128 characters without controls"}
+		}
+		if in.ContextProjectID != nil {
+			if *in.ContextProjectID == uuid.Nil {
+				return ErrValidation{Field: "context_project_id", Message: "project must belong to this workspace"}
+			}
+			if _, err := q.GetProject(ctx, db.GetProjectParams{WorkspaceID: ws, ID: *in.ContextProjectID}); err != nil {
+				if errors.Is(err, pgx.ErrNoRows) {
+					return ErrValidation{Field: "context_project_id", Message: "project must belong to this workspace"}
+				}
+				return fmt.Errorf("validate context project: %w", err)
+			}
+		}
 		agent, err := q.LockAgentForWrite(ctx, db.LockAgentForWriteParams{WorkspaceID: ws, ID: chat.AgentID})
 		if err != nil {
 			return agentWriteError("lock chat agent", err)
@@ -471,7 +488,7 @@ func (s *ChatService) SendMessage(ctx context.Context, ws, owner, id uuid.UUID, 
 			}
 			out.Run, out.RunInput = &active, &input
 		} else {
-			queued, err := enqueueChatMessage(ctx, q, chat, agent, out.Message, "chat", now)
+			queued, err := enqueueChatMessage(ctx, q, chat, agent, out.Message, "chat", now, skillSlug, in.ContextProjectID)
 			if err != nil {
 				return err
 			}
@@ -509,12 +526,19 @@ func (s *ChatService) SendMessage(ctx context.Context, ws, owner, id uuid.UUID, 
 }
 
 type chatTriggerContext struct {
-	UserMessageID uuid.UUID `json:"user_message_id"`
-	TurnSeq       int64     `json:"turn_seq"`
+	UserMessageID    uuid.UUID  `json:"user_message_id"`
+	TurnSeq          int64      `json:"turn_seq"`
+	SkillSlug        string     `json:"skill_slug,omitempty"`
+	ContextProjectID *uuid.UUID `json:"context_project_id,omitempty"`
 }
 
-func enqueueChatMessage(ctx context.Context, q *db.Queries, chat db.Chat, agent db.Agent, msg db.ChatMessage, kind string, now time.Time) (db.Run, error) {
-	payload, err := json.Marshal(chatTriggerContext{UserMessageID: msg.ID, TurnSeq: msg.TurnSeq})
+func enqueueChatMessage(ctx context.Context, q *db.Queries, chat db.Chat, agent db.Agent, msg db.ChatMessage, kind string, now time.Time, skillSlug string, contextProjectID *uuid.UUID) (db.Run, error) {
+	payload, err := json.Marshal(chatTriggerContext{
+		UserMessageID:    msg.ID,
+		TurnSeq:          msg.TurnSeq,
+		SkillSlug:        skillSlug,
+		ContextProjectID: contextProjectID,
+	})
 	if err != nil {
 		return db.Run{}, err
 	}

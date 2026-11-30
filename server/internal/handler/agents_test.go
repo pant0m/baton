@@ -63,7 +63,11 @@ func TestAgentEndpointsRolesAndPublicEnvironment(t *testing.T) {
 	resp, body = agentRequest(t, admin, "POST", path+"/archive", "")
 	assertStatusError(t, resp, body, 409, "agent_already_archived", "")
 	resp, body = agentRequest(t, member, "GET", "", "")
-	issueField(t, projectFields(t, resp, body, 200), "agents", "[]")
+	activeList := projectFields(t, resp, body, 200)
+	var activeAgents []service.AgentResponse
+	if err := json.Unmarshal(activeList["agents"], &activeAgents); err != nil || len(activeAgents) != 1 || !activeAgents[0].IsChiefOfStaff || activeAgents[0].ID.String() == id {
+		t.Fatalf("active agents after archive = %s (err=%v), want only chief of staff", body, err)
+	}
 	resp, body = agentRequest(t, member, "GET", "?include_archived=true", "")
 	if resp.StatusCode != 200 || !strings.Contains(body, id) {
 		t.Fatalf("list with archived = %d %s", resp.StatusCode, body)

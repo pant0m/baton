@@ -195,12 +195,6 @@ type statusRow struct {
 
 func (row statusRow) cells() []string { return []string{row.Key, row.Name, row.Category} }
 
-type projectRow struct {
-	ID, Status, Name string
-}
-
-func (row projectRow) cells() []string { return []string{row.ID, row.Status, row.Name} }
-
 func collectionCommand[T tableRow](name, collection string, columns []string, deps Deps) *cobra.Command {
 	command := &cobra.Command{Use: name, Short: "Manage " + collection}
 	addOutputFlag(command)

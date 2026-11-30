@@ -141,6 +141,7 @@ func (s *RuntimeService) Register(ctx context.Context, wsID, ownerUserID uuid.UU
 	hash := hex.EncodeToString(digest[:])
 	result := RegisterRuntimesResult{Runtimes: make([]Runtime, 0, len(in.Runtimes))}
 	var replaced, omitted []Runtime
+	var boundChiefID uuid.UUID
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
 		// The workspace lock also serializes first registrations when no machine rows exist yet.
@@ -241,6 +242,26 @@ func (s *RuntimeService) Register(ctx context.Context, wsID, ownerUserID uuid.UU
 				return fmt.Errorf("clear superseded directory waits: %w", err)
 			}
 		}
+		if len(result.Runtimes) > 0 {
+			chief, err := q.GetWorkspaceChiefOfStaff(ctx, wsID)
+			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+				return fmt.Errorf("load workspace chief of staff: %w", err)
+			}
+			if err == nil && !chief.RuntimeID.Valid {
+				bound, err := q.BindAgentRuntimeIfUnbound(ctx, db.BindAgentRuntimeIfUnboundParams{
+					WorkspaceID: wsID,
+					ID:          chief.ID,
+					RuntimeID:   pgconv.UUID(result.Runtimes[0].ID),
+					UpdatedAt:   now,
+				})
+				if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+					return fmt.Errorf("auto-bind chief of staff runtime: %w", err)
+				}
+				if err == nil {
+					boundChiefID = bound.ID
+				}
+			}
+		}
 		return nil
 	})
 	if err != nil {
@@ -248,6 +269,9 @@ func (s *RuntimeService) Register(ctx context.Context, wsID, ownerUserID uuid.UU
 	}
 	for _, row := range append(result.Runtimes, omitted...) {
 		s.publish(wsID, Actor{Type: ActorMember, ID: ownerUserID}, EventRuntimeChanged, row.ID)
+	}
+	if boundChiefID != uuid.Nil {
+		s.publish(wsID, Actor{Type: ActorMember, ID: ownerUserID}, EventAgentChanged, boundChiefID)
 	}
 	if s.OnGenerationReplaced != nil {
 		for _, row := range replaced {

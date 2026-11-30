@@ -32,6 +32,11 @@ var (
 	agentEnvKey             = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,127}$`)
 )
 
+const (
+	ChiefOfStaffDefaultName        = "接力官"
+	ChiefOfStaffDefaultDescription = "工作区总控官：负责理解目标、导入项目、组建多角色智能体团队与小队，并协调任务派发与验收。"
+)
+
 type AgentResponse struct {
 	ID                 uuid.UUID  `json:"id"`
 	WorkspaceID        uuid.UUID  `json:"workspace_id"`
@@ -47,6 +52,7 @@ type AgentResponse struct {
 	MaxRunTokens       *int64     `json:"max_run_tokens"`
 	MaxRunCostUSD      *float64   `json:"max_run_cost_usd"`
 	DoomLoopProtection bool       `json:"doom_loop_protection"`
+	IsChiefOfStaff     bool       `json:"is_chief_of_staff"`
 	ArchivedAt         *time.Time `json:"archived_at"`
 	CreatedBy          uuid.UUID  `json:"created_by"`
 	CreatedAt          time.Time  `json:"created_at"`
@@ -92,7 +98,7 @@ func agentResponse(row db.Agent) (AgentResponse, error) {
 		Description: row.Description, Instructions: row.Instructions, Model: row.Model, ThinkingLevel: row.ThinkingLevel,
 		EnvVarKeys: []string{}, CustomArgs: []string{}, MaxConcurrency: row.MaxConcurrency,
 		MaxRunTokens: pgconv.PtrInt8(row.MaxRunTokens), MaxRunCostUSD: pgconv.PtrFloat8(row.MaxRunCostUsd),
-		DoomLoopProtection: row.DoomLoopProtection,
+		DoomLoopProtection: row.DoomLoopProtection, IsChiefOfStaff: row.IsChiefOfStaff,
 		CreatedBy:          row.CreatedBy, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
 	}
 	out.ArchivedAt = pgconv.PtrTimestamptz(row.ArchivedAt)
@@ -129,6 +135,68 @@ func (s *AgentService) Get(ctx context.Context, wsID, id uuid.UUID) (AgentRespon
 		return AgentResponse{}, agentWriteError("get agent", err)
 	}
 	return agentResponse(row)
+}
+
+func (s *AgentService) EnsureChiefOfStaff(ctx context.Context, wsID, createdBy uuid.UUID) (AgentResponse, error) {
+	row, err := s.queries.GetWorkspaceChiefOfStaff(ctx, wsID)
+	if err == nil {
+		return agentResponse(row)
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return AgentResponse{}, fmt.Errorf("get workspace chief of staff: %w", err)
+	}
+	var created bool
+	var view AgentResponse
+	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		q := s.queries.WithTx(tx)
+		existing, err := q.GetWorkspaceChiefOfStaff(ctx, wsID)
+		if err == nil {
+			view, err = agentResponse(existing)
+			return err
+		}
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return fmt.Errorf("get workspace chief of staff: %w", err)
+		}
+		var runtimeID pgtype.UUID
+		runtimes, err := q.ListRuntimes(ctx, wsID)
+		if err != nil {
+			return fmt.Errorf("list runtimes for chief of staff: %w", err)
+		}
+		if len(runtimes) > 0 {
+			runtimeID = pgconv.UUID(runtimes[0].ID)
+		}
+		row, err := q.CreateChiefOfStaffAgent(ctx, db.CreateChiefOfStaffAgentParams{
+			WorkspaceID:  wsID,
+			RuntimeID:    runtimeID,
+			Name:         ChiefOfStaffDefaultName,
+			Description:  ChiefOfStaffDefaultDescription,
+			Instructions: "",
+			CreatedBy:    createdBy,
+			CreatedAt:    s.now(),
+		})
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == "agents_one_chief_per_workspace_idx" {
+			existing, getErr := q.GetWorkspaceChiefOfStaff(ctx, wsID)
+			if getErr != nil {
+				return fmt.Errorf("get workspace chief of staff after conflict: %w", getErr)
+			}
+			view, err = agentResponse(existing)
+			return err
+		}
+		if err != nil {
+			return agentWriteError("create chief of staff agent", err)
+		}
+		created = true
+		view, err = agentResponse(row)
+		return err
+	})
+	if err != nil {
+		return AgentResponse{}, err
+	}
+	if created {
+		s.publishByContext(ctx, wsID, EventAgentChanged, view.ID)
+	}
+	return view, nil
 }
 
 func (s *AgentService) Create(ctx context.Context, wsID, actor uuid.UUID, in AgentInput) (AgentResponse, error) {
@@ -197,6 +265,9 @@ func (s *AgentService) setArchived(ctx context.Context, wsID, id uuid.UUID, arch
 		row, err := q.LockAgentForWrite(ctx, db.LockAgentForWriteParams{WorkspaceID: wsID, ID: id})
 		if err != nil {
 			return db.Agent{}, agentWriteError("lock agent for archive or restore", err)
+		}
+		if archive && row.IsChiefOfStaff {
+			return db.Agent{}, ErrValidation{Field: "agent", Message: "cannot archive workspace chief of staff"}
 		}
 		if archive && row.ArchivedAt.Valid {
 			return db.Agent{}, ErrAgentAlreadyArchived

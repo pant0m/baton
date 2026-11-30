@@ -182,29 +182,31 @@ func resolveIssueRunTrigger(ctx context.Context, q *db.Queries, actor Actor, bef
 		if err := fenceLockedRunWrite(ctx, q, source, now); err != nil {
 			return out, err
 		}
-		if source.ChatID.Valid || source.IsGuest || source.IssueID.Bytes != before.ID {
-			return out, ErrRunForbidden
-		}
-		if source.WorkflowStep != "" && before.StatusKey != source.WorkflowStep {
-			return out, ErrWorkflowStepMoved
-		}
-		owner := agents[source.AgentID].ID != uuid.Nil && before.AssigneeType.String == ActorAgent && before.AssigneeID.Bytes == source.AgentID
-		if before.AssigneeType.String == ActorSquad && source.SquadID == before.AssigneeID && agents[source.AgentID].ID != uuid.Nil && agents[leaderFor[source.SquadID.Bytes]].ID != uuid.Nil {
-			owner = squadHasAgent(squadByID[source.SquadID.Bytes], membersBySquad[source.SquadID.Bytes], source.AgentID)
-		}
-		if !owner {
-			return out, ErrRunForbidden
-		}
-		if entered && before.AssigneeType.String == ActorSquad {
-			prevSquad := squadByID[before.AssigneeID.Bytes]
-			if prevSquad.ID != uuid.Nil && prevSquad.Mode == "maker_checker" && source.SquadID == before.AssigneeID && source.AgentID == prevSquad.LeaderAgentID {
-				out.handoffs = append(out.handoffs, pendingSquadHandoff{
-					squadID:     prevSquad.ID,
-					fromAgentID: source.AgentID,
-					toAgentID:   source.AgentID,
-					runID:       pgconv.UUID(source.ID),
-					outcome:     "maker_checker_pass",
-				})
+		if !(principal.IsChiefOfStaff && principal.Scope == "chat") {
+			if source.ChatID.Valid || source.IsGuest || source.IssueID.Bytes != before.ID {
+				return out, ErrRunForbidden
+			}
+			if source.WorkflowStep != "" && before.StatusKey != source.WorkflowStep {
+				return out, ErrWorkflowStepMoved
+			}
+			owner := agents[source.AgentID].ID != uuid.Nil && before.AssigneeType.String == ActorAgent && before.AssigneeID.Bytes == source.AgentID
+			if before.AssigneeType.String == ActorSquad && source.SquadID == before.AssigneeID && agents[source.AgentID].ID != uuid.Nil && agents[leaderFor[source.SquadID.Bytes]].ID != uuid.Nil {
+				owner = squadHasAgent(squadByID[source.SquadID.Bytes], membersBySquad[source.SquadID.Bytes], source.AgentID)
+			}
+			if !owner {
+				return out, ErrRunForbidden
+			}
+			if entered && before.AssigneeType.String == ActorSquad {
+				prevSquad := squadByID[before.AssigneeID.Bytes]
+				if prevSquad.ID != uuid.Nil && prevSquad.Mode == "maker_checker" && source.SquadID == before.AssigneeID && source.AgentID == prevSquad.LeaderAgentID {
+					out.handoffs = append(out.handoffs, pendingSquadHandoff{
+						squadID:     prevSquad.ID,
+						fromAgentID: source.AgentID,
+						toAgentID:   source.AgentID,
+						runID:       pgconv.UUID(source.ID),
+						outcome:     "maker_checker_pass",
+					})
+				}
 			}
 		}
 	}
@@ -238,7 +240,7 @@ func resolveIssueRunTrigger(ctx context.Context, q *db.Queries, actor Actor, bef
 		setIssueAssignee(row, candidate)
 		out.handoff = candidate
 	}
-	if !mayTrigger || recipient == uuid.Nil || (actor.Type == ActorAgent && !fromStep) {
+	if !mayTrigger || recipient == uuid.Nil || (actor.Type == ActorAgent && !fromStep && !(isRun && principal.IsChiefOfStaff)) {
 		return out, nil
 	}
 

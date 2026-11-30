@@ -3,7 +3,7 @@ import { ActivityListSchema } from "../../activities/schema";
 import { IssueAttachmentListSchema } from "../../attachments/schema";
 import { upload } from "../../attachments/upload";
 import { CommentSchema, CommentListSchema, CreateCommentResponseSchema } from "../../comments/schema";
-import { SquadEnvelopeSchema, SquadListSchema, SquadArchiveResultSchema, squadBody } from "../../squads/schema";
+import { SquadEnvelopeSchema, SquadListSchema, SquadArchiveResultSchema, SquadBriefPreviewListSchema, squadBody } from "../../squads/schema";
 import { ChatEnvelopeSchema, ChatDetailSchema, ChatListPageSchema, SendChatMessageResponseSchema, StopChatRunResponseSchema } from "../../chats/schema";
 import { RunEventPageSchema } from "../../runs/schema";
 import { IssueDetailSchema, issueBody } from "../../issues/schema";
@@ -20,6 +20,9 @@ export function collaborationEndpoints({ request, baseUrl, options, requestHeade
     },
     getSquad(id, scope = {}) {
       return request(() => squadPath(id), scope, data => SquadEnvelopeSchema.parse(data));
+    },
+    getSquadBriefPreview(id, scope = {}) {
+      return request(() => `${squadPath(id)}/brief-preview`, scope, data => SquadBriefPreviewListSchema.parse(data));
     },
     createSquad(input) {
       return request(squadsPath, { method: "POST", body: squadBody(input) }, data => SquadEnvelopeSchema.parse(data));
@@ -44,10 +47,10 @@ export function collaborationEndpoints({ request, baseUrl, options, requestHeade
     updateChat(id, { title }) {
       return request(() => chatPath(id), { method: "PATCH", body: { title } }, data => ChatEnvelopeSchema.parse(data));
     },
-    sendChatMessage(id, { body, client_op_id, busy_action, target_run_id }) {
+    sendChatMessage(id, { body, client_op_id, busy_action, target_run_id, skill_slug, context_project_id }) {
       return request(() => `${chatPath(id)}/messages`, {
         method: "POST",
-        body: { body, client_op_id, busy_action, target_run_id },
+        body: { body, client_op_id, busy_action, target_run_id, skill_slug, context_project_id },
       }, data => SendChatMessageResponseSchema.parse(data));
     },
     listChatRunEvents(chatId, runId, { afterSeq, limit } = {}, scope = {}) {

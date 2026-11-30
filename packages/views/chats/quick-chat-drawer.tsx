@@ -1,6 +1,6 @@
 "use client";
 
-import { paths, useChat, useInfiniteChats, type Chat } from "@baton/core";
+import { paths, useChat, useCreateChat, useInfiniteChats, type Chat } from "@baton/core";
 import { Avatar, Badge, Button, Callout, CloseIcon, IconButton, Input, PlusIcon, Select, SpeechIcon, StatusDot } from "@baton/ui";
 import { useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { agentName } from "../shared/actor-options";
@@ -110,19 +110,51 @@ export function QuickChatDrawer({ quickChat }: { quickChat: QuickChatValue }) {
       {chatId ? (
         <QuickChatConversation key={chatId} chatId={chatId} onStartNew={() => selectChat(undefined)} />
       ) : (
-        <QuickChatPicker preselectedAgentId={preselectedAgentId} onCreated={chat => selectChat(chat.id)} />
+        <QuickChatPicker
+          preselectedAgentId={preselectedAgentId}
+          recentChats={recentChats}
+          onSelectChat={selectChat}
+          onClose={closeDrawer}
+          onCreated={chat => selectChat(chat.id)}
+        />
       )}
     </section>
   );
 }
 
-function QuickChatPicker({ preselectedAgentId, onCreated }: {
+function QuickChatPicker({ preselectedAgentId, recentChats, onSelectChat, onClose, onCreated }: {
   preselectedAgentId?: string;
+  recentChats: readonly Chat[];
+  onSelectChat: (chatId: string) => void;
+  onClose: () => void;
   onCreated: (chat: Chat) => void;
 }) {
+  const api = useApi();
+  const workspace = useWorkspace();
   const { agentsQuery, agents, runtimes, members, executorContext } = useChatExecutorData();
+  const createChat = useCreateChat(api, workspace.id);
   const [title, setTitle] = useState("");
   const startable = orderStartableAgents(agents, preselectedAgentId);
+  const chiefOfStaff = startable.find(agent => agent.isChiefOfStaff);
+  const existingChiefChat = chiefOfStaff
+    ? recentChats.find(chat => chat.agentId === chiefOfStaff.id && chat.archivedAt === null)
+    : undefined;
+  const remainingStartable = chiefOfStaff
+    ? startable.filter(agent => agent.id !== chiefOfStaff.id)
+    : startable;
+
+  function openChiefOfStaff() {
+    if (!chiefOfStaff) return;
+    if (existingChiefChat) {
+      onSelectChat(existingChiefChat.id);
+      return;
+    }
+    const trimmedTitle = title.trim();
+    createChat.mutate(
+      { agent_id: chiefOfStaff.id, ...(trimmedTitle ? { title: trimmedTitle } : {}) },
+      { onSuccess: onCreated },
+    );
+  }
 
   return (
     <div className="grid min-h-0 flex-1 content-start gap-3 overflow-y-auto px-3 py-4">
@@ -132,9 +164,43 @@ function QuickChatPicker({ preselectedAgentId, onCreated }: {
       </div>
       <LoadFeedback queries={[agentsQuery]} />
       {agentsQuery.isSuccess && startable.length === 0 && (
-        <p className="text-caption text-muted">{t("chatCreateNoActiveAgents")}</p>
+        <div className="grid justify-items-start gap-2.5 rounded-control border border-divider bg-surface-subtle/40 p-3">
+          <p className="text-caption text-muted">{t("chatCreateNoActiveAgents")}</p>
+          <NavigationLink
+            variant="button"
+            href={paths.agents(workspace.slug)}
+            onClick={onClose}
+            className="text-caption"
+          >
+            {t("quickChatEmptyGoAgents")}
+          </NavigationLink>
+        </div>
       )}
-      {startable.length > 0 && (
+      {chiefOfStaff && (
+        <div className="grid gap-2.5 rounded-panel border border-action/40 bg-info-surface/60 p-3 ring-1 ring-action/15">
+          <div className="flex items-start justify-between gap-2">
+            <div className="flex min-w-0 items-center gap-2">
+              <Avatar name={chiefOfStaff.name} kind="agent" size="sm" />
+              <div className="grid min-w-0 gap-0.5">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="font-semibold text-ink wrap-anywhere">{chiefOfStaff.name}</span>
+                  <Badge tone="info">{t("chatChiefOfStaffBadge")}</Badge>
+                </div>
+                <span className="text-caption font-medium text-info-ink">{t("quickChatChiefHeading")}</span>
+              </div>
+            </div>
+            <Button
+              size="sm"
+              loading={createChat.isPending}
+              onClick={openChiefOfStaff}
+            >
+              {t("quickChatChiefStart")}
+            </Button>
+          </div>
+          <p className="text-caption leading-relaxed text-muted">{t("quickChatChiefDesc")}</p>
+        </div>
+      )}
+      {remainingStartable.length > 0 && (
         <>
           <Input
             aria-label={t("chatCreateTitleLabel")}
@@ -145,7 +211,7 @@ function QuickChatPicker({ preselectedAgentId, onCreated }: {
           />
           <ChatAgentStartCards
             compact
-            agents={startable}
+            agents={remainingStartable}
             runtimes={runtimes}
             members={members}
             executorContext={executorContext}

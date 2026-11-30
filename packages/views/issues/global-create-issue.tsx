@@ -1,6 +1,9 @@
 "use client";
 
-import { membersQueryOptions, projectsQueryOptions, statusesQueryOptions, workflowsQueryOptions } from "@baton/core";
+import {
+  membersQueryOptions, projectsQueryOptions, statusesQueryOptions, workflowsQueryOptions,
+  type CreateIssueInput,
+} from "@baton/core";
 import { useQuery } from "@tanstack/react-query";
 import { CreateIssueDialog, type ChatIssueDraft } from "./create-issue-dialog";
 import { useApi } from "../platform/api-context";
@@ -9,7 +12,11 @@ import { statusLabel } from "../shared/status-label";
 import { useWorkspace } from "../platform/workspace-guard";
 
 /** Workspace-wide issue creation; mounted only while open so lookups load on demand. */
-export function GlobalCreateIssue({ onClose, chatDraft }: { onClose: () => void; chatDraft?: ChatIssueDraft }) {
+export function GlobalCreateIssue({ onClose, chatDraft, initialAssignee }: {
+  onClose: () => void;
+  chatDraft?: ChatIssueDraft;
+  initialAssignee?: NonNullable<CreateIssueInput["assignee"]>;
+}) {
   const api = useApi();
   const { id } = useWorkspace();
   const projects = useQuery(projectsQueryOptions(api, id));
@@ -18,6 +25,7 @@ export function GlobalCreateIssue({ onClose, chatDraft }: { onClose: () => void;
   const members = useQuery(membersQueryOptions(api, id));
   return <CreateIssueDialog
     chatDraft={chatDraft}
+    initialAssignee={initialAssignee}
     projects={projects.data?.projects ?? []} workflows={workflows.data?.workflows}
     members={members.data?.members} membersTruncated={members.data?.truncated}
     statusName={key => statusLabel(statuses.data?.statuses.find(status => status.key === key) ?? key)}

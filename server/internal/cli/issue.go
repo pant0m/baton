@@ -139,20 +139,33 @@ func issueListCommand(deps Deps) *cobra.Command {
 
 func issueCreateCommand(deps Deps) *cobra.Command {
 	cmd := &cobra.Command{
-		Use:   "create --title <title> [--description <text>|--description-file <path>|-]",
+		Use:   "create --title <title> [--description <text>|--description-file <path>|--body-file <path>|-]",
 		Short: "Create an issue",
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			description, err := readTextSource(cmd, "description", args, false)
+			description, err := readIssueDescriptionSource(cmd, args)
 			if err != nil {
 				return err
 			}
+			assigneeChanged := cmd.Flags().Changed("assignee")
+			assigneeSquadChanged := cmd.Flags().Changed("assignee-squad")
+			squadChanged := cmd.Flags().Changed("squad")
+			assigneeFlags := 0
+			for _, changed := range []bool{assigneeChanged, assigneeSquadChanged, squadChanged} {
+				if changed {
+					assigneeFlags++
+				}
+			}
+			if assigneeFlags > 1 {
+				return usageError("choose at most one of --assignee, --assignee-squad, or --squad")
+			}
+
 			client, err := workspaceClient(cmd, deps)
 			if err != nil {
 				return err
 			}
 
-			if client.runAuthenticated() && (cmd.Flags().Changed("project") || cmd.Flags().Changed("assignee")) {
+			if client.runAuthenticated() && (cmd.Flags().Changed("project") || assigneeFlags > 0) {
 				return authError("--project and --assignee require a personal login")
 			}
 			input := map[string]any{"title": cmd.Flag("title").Value.String()}
@@ -167,11 +180,23 @@ func issueCreateCommand(deps Deps) *cobra.Command {
 			if input["project_id"] == "none" {
 				input["project_id"] = nil
 			}
-			if cmd.Flags().Changed("assignee") {
+			if assigneeChanged {
 				input["assignee"], err = resolveAssignee(cmd, client, cmd.Flag("assignee").Value.String())
 				if err != nil {
 					return err
 				}
+			} else if assigneeSquadChanged || squadChanged {
+				flagName := "assignee-squad"
+				if squadChanged {
+					flagName = "squad"
+				}
+				raw := strings.TrimSpace(cmd.Flag(flagName).Value.String())
+				raw = strings.TrimPrefix(raw, "squad:")
+				id, parseErr := uuid.Parse(raw)
+				if parseErr != nil {
+					return usageErrorf("--%s must be a squad UUID", flagName)
+				}
+				input["assignee"] = &apiPerson{Type: "squad", ID: id.String()}
 			}
 			if cmd.Flags().Changed("parent") {
 				input["parent_id"], err = resolveParent(cmd, client, cmd.Flag("parent").Value.String())
@@ -186,12 +211,25 @@ func issueCreateCommand(deps Deps) *cobra.Command {
 	_ = cmd.MarkFlagRequired("title")
 	cmd.Flags().String("description", "", "Issue description")
 	cmd.Flags().String("description-file", "", "Read the description from a file")
+	cmd.Flags().String("body-file", "", "Read the description from a file (alias for --description-file)")
 	cmd.Flags().String("project", "", "Project UUID or none")
 	cmd.Flags().String("status", "", "Initial status key")
 	cmd.Flags().String("priority", "", "Issue priority")
 	cmd.Flags().String("parent", "", "Parent issue UUID or identifier")
 	cmd.Flags().String("assignee", "", "Set the assignee (me, none, member:<uuid>, agent:<uuid>, or squad:<uuid>)")
+	cmd.Flags().String("assignee-squad", "", "Assign the issue to a squad UUID")
+	cmd.Flags().String("squad", "", "Assign the issue to a squad UUID (alias for --assignee-squad)")
 	return cmd
+}
+
+func readIssueDescriptionSource(cmd *cobra.Command, args []string) (*string, error) {
+	if !cmd.Flags().Changed("body-file") {
+		return readTextSource(cmd, "description", args, false)
+	}
+	if cmd.Flags().Changed("description") || cmd.Flags().Changed("description-file") || len(args) > 0 {
+		return nil, usageError("choose one source for description: --description, --description-file, --body-file, or - for stdin")
+	}
+	return readTextFile(cmd.Flag("body-file").Value.String(), "description file")
 }
 
 func issueStatusCommand(deps Deps) *cobra.Command {
@@ -385,13 +423,7 @@ func readTextSource(cmd *cobra.Command, field string, args []string, required bo
 	source := field + " from stdin"
 	switch {
 	case file:
-		source = field + " file"
-		f, err := os.Open(cmd.Flag(field + "-file").Value.String())
-		if err != nil {
-			return nil, fmt.Errorf("read %s: %w", source, err)
-		}
-		defer f.Close()
-		reader = f
+		return readTextFile(cmd.Flag(field+"-file").Value.String(), field+" file")
 	case stdin:
 		reader = cmd.InOrStdin()
 	case required:
@@ -400,6 +432,19 @@ func readTextSource(cmd *cobra.Command, field string, args []string, required bo
 		return nil, nil
 	}
 
+	return readTextReader(reader, source)
+}
+
+func readTextFile(path, source string) (*string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, fmt.Errorf("read %s: %w", source, err)
+	}
+	defer f.Close()
+	return readTextReader(f, source)
+}
+
+func readTextReader(reader io.Reader, source string) (*string, error) {
 	const limit = 1 << 20
 	content, err := io.ReadAll(io.LimitReader(reader, limit+1))
 	if err != nil {

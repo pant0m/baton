@@ -35,9 +35,10 @@ const linkAppearance = {
   button: buttonClassName(),
 };
 
-export function NavigationLink({ href, children, title, variant = "inline", match = "exact", matchPaths, className = "", ref, onClick }: {
+export function NavigationLink({ href, children, title, variant = "inline", match = "exact", matchPaths, className = "", ref, onClick, "data-mention-kind": mentionKind }: {
   href: string; children: ReactNode; title?: string; className?: string; ref?: Ref<HTMLAnchorElement>;
   variant?: keyof typeof linkAppearance; match?: "exact" | "section"; matchPaths?: readonly string[];
+  "data-mention-kind"?: string;
   /** Runs before navigation; call `preventDefault()` to keep the link from navigating. */
   onClick?: MouseEventHandler<HTMLAnchorElement>;
 }) {
@@ -45,7 +46,7 @@ export function NavigationLink({ href, children, title, variant = "inline", matc
   const candidates = matchPaths ?? [href];
   const active = candidates.some(target => match === "section" ? matchesSection(pathname, target) : pathname === target);
   return (
-    <a ref={ref} href={href} title={title} aria-current={active ? "page" : undefined}
+    <a ref={ref} href={href} title={title} data-mention-kind={mentionKind} aria-current={active ? "page" : undefined}
       className={`${linkAppearance[variant]} ${className}`}
       onClick={(event) => {
         onClick?.(event);

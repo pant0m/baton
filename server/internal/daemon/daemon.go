@@ -44,6 +44,12 @@ type Config struct {
 	// disk, so the daemon drains active runs and returns ErrRestartForUpdate.
 	UpdateInterval time.Duration
 	CheckUpdate    func(ctx context.Context) (string, error)
+	// AllWorkspaces enables account-level multi-workspace mode, discovering
+	// workspaces via GET /api/me and running an independent worker per workspace.
+	AllWorkspaces bool
+	// WorkspaceSyncInterval controls how often multi-workspace mode polls
+	// GET /api/me for added or removed workspaces (default 30s).
+	WorkspaceSyncInterval time.Duration
 }
 
 // ErrRestartForUpdate signals that an updated executable is in place and all
@@ -207,39 +213,41 @@ func (d *daemon) isDraining() bool {
 	return d.draining != nil && d.draining.Load()
 }
 
-func Run(ctx context.Context, cfg Config) error {
+func prepareCommonConfig(cfg Config) (Config, error) {
 	if cfg.MaxConcurrency < 1 || cfg.MaxConcurrency > 16 {
-		return errors.New("daemon max concurrency must be between 1 and 16")
+		return Config{}, errors.New("daemon max concurrency must be between 1 and 16")
 	}
-	if !strings.HasPrefix(cfg.PAT, "bat_") || strings.HasPrefix(cfg.PAT, "bat_run_") || strings.TrimSpace(cfg.WorkspaceID) == "" {
-		return errors.New("daemon requires a personal access token and workspace ID")
+	if !strings.HasPrefix(cfg.PAT, "bat_") || strings.HasPrefix(cfg.PAT, "bat_run_") {
+		return Config{}, errors.New("daemon requires a personal access token and workspace ID")
 	}
 	var err error
 	cfg.DataDir, err = canonicalPath(cfg.DataDir)
 	if err != nil {
-		return err
+		return Config{}, err
 	}
 	cfg.BrowseRoot, err = canonicalPath(cfg.BrowseRoot)
 	if err != nil {
-		return err
+		return Config{}, err
 	}
 	browse, err := os.OpenRoot(cfg.BrowseRoot)
 	if err != nil {
-		return fmt.Errorf("open daemon browse root: %w", err)
+		return Config{}, fmt.Errorf("open daemon browse root: %w", err)
 	}
 	browse.Close()
 	if cfg.SkillScanDirs == nil {
 		home, err := os.UserHomeDir()
 		if err != nil {
-			return err
+			return Config{}, err
 		}
 		cfg.SkillScanDirs = []string{filepath.Join(home, ".pi", "agent", "skills"), filepath.Join(home, ".agents", "skills")}
 	}
 	if cfg.Log == nil {
 		cfg.Log = io.Discard
 	}
-	// Runtime workers share one log stream.
-	cfg.Log = &syncWriter{w: cfg.Log}
+	if _, ok := cfg.Log.(*syncWriter); !ok {
+		// Runtime workers share one log stream.
+		cfg.Log = &syncWriter{w: cfg.Log}
+	}
 	if cfg.WSHeartbeatInterval <= 0 {
 		cfg.WSHeartbeatInterval = 15 * time.Second
 	}
@@ -248,6 +256,152 @@ func Run(ctx context.Context, cfg Config) error {
 	}
 	if cfg.PollInterval <= 0 {
 		cfg.PollInterval = 30 * time.Second
+	}
+	if cfg.WorkspaceSyncInterval <= 0 {
+		cfg.WorkspaceSyncInterval = 30 * time.Second
+	}
+	return cfg, nil
+}
+
+func probeAvailableAdapters(ctx context.Context, cfg Config, redactor *agent.Redactor) ([]agent.Adapter, []agent.ProbeInfo, error) {
+	adapters, err := resolveAdapters(cfg)
+	if err != nil {
+		return nil, nil, err
+	}
+	var available []agent.Adapter
+	var probes []agent.ProbeInfo
+	var probeErrs []error
+	for _, adapter := range adapters {
+		probe, err := adapter.Probe(ctx)
+		if ctx.Err() != nil {
+			return nil, nil, ctx.Err()
+		}
+		if err == nil && !probe.Available {
+			err = fmt.Errorf("%s CLI reported it is unavailable", adapter.Kind())
+		}
+		if err != nil {
+			probeErrs = append(probeErrs, err)
+			if len(adapters) > 1 {
+				msg := fmt.Sprintf("skipping %s runtime: %v", adapter.Kind(), err)
+				if redactor != nil {
+					msg = redactor.RedactString(msg)
+				}
+				fmt.Fprintln(cfg.Log, msg)
+			}
+			continue
+		}
+		probe.CLIKind = adapter.Kind()
+		available = append(available, adapter)
+		probes = append(probes, probe)
+	}
+	if len(available) == 0 {
+		if len(probeErrs) == 1 {
+			return nil, nil, probeErrs[0]
+		}
+		return nil, nil, fmt.Errorf("no agent CLI is available: %w", errors.Join(probeErrs...))
+	}
+	return available, probes, nil
+}
+
+func runWorkspace(ctx context.Context, cfg Config, locks *DirLocks) error {
+	if strings.TrimSpace(cfg.WorkspaceID) == "" {
+		return errors.New("daemon requires a personal access token and workspace ID")
+	}
+	var err error
+	cfg, err = prepareCommonConfig(cfg)
+	if err != nil {
+		return err
+	}
+	if locks == nil {
+		locks = &DirLocks{}
+	}
+	id, err := loadIdentity(cfg.DataDir)
+	if err != nil {
+		return fmt.Errorf("load daemon identity: %w", err)
+	}
+	client, err := newClient(cfg, id.DaemonSecret)
+	if err != nil {
+		return err
+	}
+	available, probes, err := probeAvailableAdapters(ctx, cfg, client.redactor)
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil
+		}
+		return err
+	}
+	var draining atomic.Bool
+	return runWorkspaceWithEnv(ctx, cfg, id, available, probes, locks, SkillManager{DataDir: cfg.DataDir}, &draining, nil)
+}
+
+func runWorkspaceWithEnv(
+	ctx context.Context,
+	cfg Config,
+	id identity,
+	available []agent.Adapter,
+	probes []agent.ProbeInfo,
+	locks *DirLocks,
+	skills SkillManager,
+	draining *atomic.Bool,
+	onDaemons func([]*daemon),
+) error {
+	client, err := newClient(cfg, id.DaemonSecret)
+	if err != nil {
+		return err
+	}
+	runtimes, err := registerAll(ctx, client, cfg, id, probes)
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil
+		}
+		return err
+	}
+	wctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	daemons := make([]*daemon, 0, len(available))
+	errs := make(chan error, len(available))
+	for i, adapter := range available {
+		d := &daemon{cfg: cfg, client: client, runtime: runtimes[i], adapter: adapter, skills: skills, locks: locks,
+			wakeup: make(chan struct{}, 1), draining: draining, rpcSlots: make(chan struct{}, 4),
+			active: make(map[uuid.UUID]*activeRun), rpc: &rpcHandler{cfg: cfg, adapter: adapter}}
+		d.rpc.log = d.log
+		daemons = append(daemons, d)
+	}
+	if onDaemons != nil {
+		onDaemons(daemons)
+	}
+	for _, d := range daemons {
+		go func() {
+			err := d.loop(wctx)
+			if err != nil {
+				cancel()
+			}
+			errs <- err
+		}()
+	}
+	var first error
+	for range available {
+		if err := <-errs; err != nil && first == nil {
+			first = err
+		}
+	}
+	return first
+}
+
+func Run(ctx context.Context, cfg Config) error {
+	if cfg.AllWorkspaces {
+		return RunMultiWorkspace(ctx, cfg)
+	}
+	if cfg.MaxConcurrency < 1 || cfg.MaxConcurrency > 16 {
+		return errors.New("daemon max concurrency must be between 1 and 16")
+	}
+	if !strings.HasPrefix(cfg.PAT, "bat_") || strings.HasPrefix(cfg.PAT, "bat_run_") || strings.TrimSpace(cfg.WorkspaceID) == "" {
+		return errors.New("daemon requires a personal access token and workspace ID")
+	}
+	var err error
+	cfg, err = prepareCommonConfig(cfg)
+	if err != nil {
+		return err
 	}
 	lock, err := lockDaemon(cfg.DataDir)
 	if err != nil {
@@ -267,37 +421,12 @@ func Run(ctx context.Context, cfg Config) error {
 	if err != nil {
 		return err
 	}
-	adapters, err := resolveAdapters(cfg)
+	available, probes, err := probeAvailableAdapters(ctx, cfg, client.redactor)
 	if err != nil {
-		return err
-	}
-	var available []agent.Adapter
-	var probes []agent.ProbeInfo
-	var probeErrs []error
-	for _, adapter := range adapters {
-		probe, err := adapter.Probe(ctx)
 		if ctx.Err() != nil {
 			return nil
 		}
-		if err == nil && !probe.Available {
-			err = fmt.Errorf("%s CLI reported it is unavailable", adapter.Kind())
-		}
-		if err != nil {
-			probeErrs = append(probeErrs, err)
-			if len(adapters) > 1 {
-				fmt.Fprintln(cfg.Log, client.redactor.RedactString(fmt.Sprintf("skipping %s runtime: %v", adapter.Kind(), err)))
-			}
-			continue
-		}
-		probe.CLIKind = adapter.Kind()
-		available = append(available, adapter)
-		probes = append(probes, probe)
-	}
-	if len(available) == 0 {
-		if len(probeErrs) == 1 {
-			return probeErrs[0]
-		}
-		return fmt.Errorf("no agent CLI is available: %w", errors.Join(probeErrs...))
+		return err
 	}
 	runtimes, err := registerAll(ctx, client, cfg, id, probes)
 	if err != nil {
@@ -479,8 +608,12 @@ func registerAll(ctx context.Context, client *Client, cfg Config, id identity, p
 			Capabilities: protocol.RuntimeCapabilities{LocalWorktree: true, MidRunInput: probe.MidRunInput, DockerSandbox: dockerSandbox},
 		}
 	}
+	expectedGen := id.LastGeneration
+	if cfg.AllWorkspaces {
+		expectedGen = loadWorkspaceGeneration(cfg.DataDir, cfg.WorkspaceID)
+	}
 	req := protocol.RegisterRequest{MachineID: id.MachineID, MachineName: cfg.MachineName, BootID: uuid.New(),
-		DaemonSecret: id.DaemonSecret, ExpectedGeneration: id.LastGeneration, Runtimes: specs}
+		DaemonSecret: id.DaemonSecret, ExpectedGeneration: expectedGen, Runtimes: specs}
 	out, err := client.Register(ctx, req)
 	var stale *apiError
 	if errors.As(err, &stale) && stale.code == "stale_generation" {
@@ -507,9 +640,15 @@ func registerAll(ctx context.Context, client *Client, cfg Config, id identity, p
 		runtimes[i].MachineID, runtimes[i].CLIKind = id.MachineID, probes[i].CLIKind
 		generation = max(generation, runtimes[i].Generation)
 	}
-	id.LastGeneration = &generation
-	if err := writeJSONAtomic(filepath.Join(cfg.DataDir, "identity.json"), id); err != nil {
-		return nil, fmt.Errorf("save daemon generation: %w", err)
+	if cfg.AllWorkspaces {
+		if err := saveWorkspaceGeneration(cfg.DataDir, cfg.WorkspaceID, generation); err != nil {
+			return nil, fmt.Errorf("save daemon generation: %w", err)
+		}
+	} else {
+		id.LastGeneration = &generation
+		if err := writeJSONAtomic(filepath.Join(cfg.DataDir, "identity.json"), id); err != nil {
+			return nil, fmt.Errorf("save daemon generation: %w", err)
+		}
 	}
 	return runtimes, nil
 }
@@ -1166,7 +1305,7 @@ func (d *daemon) runSession(parent, ctx context.Context, ar *activeRun, bundle *
 			work.localWorktree.discard(withDirectoryWait(cleanCtx, runID, nil))
 		}
 	}
-	skills, err := d.skills.inject(ctx, runID, work.Root, bundle.Skills)
+	skills, err := d.skills.inject(ctx, runID, work.Root, collectRunSkills(bundle))
 	if err != nil {
 		discardWorktree()
 		return failed(err, agent.FailurePermanent, ""), release

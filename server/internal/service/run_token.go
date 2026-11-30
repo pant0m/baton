@@ -77,7 +77,30 @@ func (s *RunService) AuthenticateRunToken(ctx context.Context, raw string) (RunP
 	if !activeRun(run.Status) || row.Scope != runScope(run) || row.AgentID != run.AgentID || row.IssueID != run.IssueID || row.ChatID != run.ChatID {
 		return RunPrincipal{}, ErrInvalidRunToken
 	}
-	return RunPrincipal{RunID: row.RunID, AgentID: row.AgentID, IssueID: row.IssueID.Bytes, ChatID: row.ChatID.Bytes, WorkspaceID: row.WorkspaceID, Scope: row.Scope, IsGuest: run.IsGuest}, nil
+	agent, err := s.queries.GetAgent(ctx, db.GetAgentParams{WorkspaceID: row.WorkspaceID, ID: row.AgentID})
+	if errors.Is(err, pgx.ErrNoRows) || agent.ArchivedAt.Valid {
+		return RunPrincipal{}, ErrInvalidRunToken
+	}
+	if err != nil {
+		return RunPrincipal{}, fmt.Errorf("verify run token agent: %w", err)
+	}
+	var triggerUserID uuid.UUID
+	var triggerUserRole string
+	if run.TriggeredByType == ActorMember && run.TriggeredByID != uuid.Nil {
+		triggerUserID = run.TriggeredByID
+		member, err := s.queries.GetMember(ctx, db.GetMemberParams{WorkspaceID: row.WorkspaceID, UserID: run.TriggeredByID})
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return RunPrincipal{}, fmt.Errorf("verify run token trigger member: %w", err)
+		}
+		if err == nil {
+			triggerUserRole = member.Role
+		}
+	}
+	return RunPrincipal{
+		RunID: row.RunID, AgentID: row.AgentID, IssueID: row.IssueID.Bytes, ChatID: row.ChatID.Bytes,
+		WorkspaceID: row.WorkspaceID, Scope: row.Scope, IsGuest: run.IsGuest,
+		IsChiefOfStaff: agent.IsChiefOfStaff, TriggerUserID: triggerUserID, TriggerUserRole: triggerUserRole,
+	}, nil
 }
 
 var (
@@ -86,7 +109,7 @@ var (
 )
 
 func DenyChatRunPrincipal(ctx context.Context) error {
-	if run, ok := RunPrincipalFrom(ctx); ok && run.Scope == "chat" {
+	if run, ok := RunPrincipalFrom(ctx); ok && run.Scope == "chat" && !run.IsChiefOfStaff {
 		return ErrRunForbidden
 	}
 	return nil
@@ -98,7 +121,7 @@ func fenceRunWrite(ctx context.Context, q *db.Queries, workspaceID uuid.UUID, no
 		return nil
 	}
 	run := authenticated.principal
-	if run.Scope == "chat" || run.WorkspaceID != workspaceID {
+	if (run.Scope == "chat" && !run.IsChiefOfStaff) || run.WorkspaceID != workspaceID {
 		return ErrRunForbidden
 	}
 	status, err := q.LockRunStatusForShare(ctx, db.LockRunStatusForShareParams{WorkspaceID: workspaceID, ID: run.RunID})
@@ -119,13 +142,17 @@ func fenceLockedRunWrite(ctx context.Context, q *db.Queries, locked db.Run, now 
 		return nil
 	}
 	principal := auth.principal
-	if principal.Scope == "chat" {
+	if principal.Scope == "chat" && !principal.IsChiefOfStaff {
 		return ErrRunForbidden
 	}
 	if locked.ID != principal.RunID || !activeRun(locked.Status) {
 		return ErrRunTokenRevoked
 	}
-	if locked.ChatID.Valid || locked.AgentID != principal.AgentID || locked.WorkspaceID != principal.WorkspaceID || locked.IssueID.Bytes != principal.IssueID {
+	if principal.Scope == "chat" {
+		if !locked.ChatID.Valid || locked.ChatID.Bytes != principal.ChatID || locked.AgentID != principal.AgentID || locked.WorkspaceID != principal.WorkspaceID {
+			return ErrRunForbidden
+		}
+	} else if locked.ChatID.Valid || locked.AgentID != principal.AgentID || locked.WorkspaceID != principal.WorkspaceID || locked.IssueID.Bytes != principal.IssueID {
 		return ErrRunForbidden
 	}
 	return checkRunWriteToken(ctx, q, principal, auth.tokenHash, now)

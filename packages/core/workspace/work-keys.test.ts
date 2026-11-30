@@ -28,6 +28,7 @@ const keyArgs: { [K in keyof typeof workKeys]: Parameters<(typeof workKeys)[K]> 
   agent: ["agent-1"],
   squads: [false],
   squad: ["squad-1"],
+  squadBriefPreview: ["squad-1"],
   chats: [{ includeArchived: true }],
   chatsInfinite: [{}],
   chat: ["chat-1", { limit: 20 }],

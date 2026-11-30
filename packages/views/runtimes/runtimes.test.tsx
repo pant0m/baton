@@ -4,7 +4,7 @@ import { expect, test, vi } from "vitest";
 import { t } from "../i18n";
 import { failure, mountSettings } from "../settings/settings-test-support";
 import { activeAgent, archivedAgent, workspace } from "../test-support";
-import { connectCommands, newOnlineRuntime, onlineRuntimeIds } from "./connect-commands";
+import { connectCommands, desktopReleasesUrl, newOnlineRuntime, onlineRuntimeIds, resolveServerUrl } from "./connect-commands";
 import { cliKindTone } from "../shared/runtime-display";
 import { RuntimesPage } from "./runtimes-page";
 
@@ -45,6 +45,27 @@ test("another machine from a loopback web origin installs via serverUrl and runs
   expect(connectCommands({ target: "other", appUrl: "http://localhost:13100/", slug: "acme", serverUrl: "https://api.example.test/" })).toEqual([
     { kind: "install", command: "curl -fsSL https://api.example.test/api/cli/install.sh | sh" },
     { kind: "setupToken", command: "baton setup --server-url https://api.example.test --token --workspace acme" },
+  ]);
+});
+
+test("resolveServerUrl prefers apiBaseUrl, then non-loopback appUrl, then fallback", () => {
+  expect(resolveServerUrl({ appUrl: "http://127.0.0.1:3000", apiBaseUrl: "https://api.example.test/", fallback: "<api>" }))
+    .toBe("https://api.example.test");
+  expect(resolveServerUrl({ appUrl: "https://114.55.231.136/", apiBaseUrl: "", fallback: "<api>" }))
+    .toBe("https://114.55.231.136");
+  expect(resolveServerUrl({ appUrl: "http://127.0.0.1:3000", apiBaseUrl: "", fallback: "<api>" }))
+    .toBe("<api>");
+});
+
+test("this machine on a public non-loopback origin includes install step before setup", () => {
+  expect(connectCommands({
+    target: "this",
+    appUrl: "https://114.55.231.136/",
+    slug: "acme",
+    serverUrl: "https://114.55.231.136",
+  })).toEqual([
+    { kind: "install", command: "curl -fsSL https://114.55.231.136/api/cli/install.sh | sh" },
+    { kind: "setup", command: "baton setup --app-url https://114.55.231.136 --server-url https://114.55.231.136 --workspace acme" },
   ]);
 });
 
@@ -104,15 +125,19 @@ test("the connect dialog lists copyable commands and reports a newly online runt
   fireEvent.click(await screen.findByRole("button", { name: t("runtimeConnect") }));
   const dialog = within(screen.getByRole("dialog", { name: t("runtimeConnect") }));
 
+  const desktopLink = dialog.getByRole("link", { name: t("runtimeDownloadDesktop") });
+  expect(desktopLink.getAttribute("href")).toBe(desktopReleasesUrl);
+  expect(desktopLink.getAttribute("target")).toBe("_blank");
+
+  const resolvedServerUrl = "https://baton.test";
   const codes = () => dialog.getAllByRole("listitem").map(item => item.querySelector("code")?.textContent);
   expect(codes()).toEqual(connectCommands({
-    target: "this", appUrl: window.location.origin, slug: workspace.slug, serverUrl: t("runtimeServerUrlPlaceholder"),
+    target: "this", appUrl: window.location.origin, slug: workspace.slug, serverUrl: resolvedServerUrl,
   }).map(step => step.command));
   fireEvent.click(dialog.getByRole("button", { name: t("runtimeConnectOther") }));
-  const placeholder = t("runtimeServerUrlPlaceholder");
-  const tokenSetup = `baton setup --server-url '${placeholder}' --token --workspace ${workspace.slug}`;
+  const tokenSetup = `baton setup --server-url ${resolvedServerUrl} --token --workspace ${workspace.slug}`;
   expect(codes()).toEqual([
-    `curl -fsSL '${placeholder}/api/cli/install.sh' | sh`,
+    `curl -fsSL ${resolvedServerUrl}/api/cli/install.sh | sh`,
     tokenSetup,
   ]);
   expect(dialog.getByRole("link", { name: t("runtimeStepLoginTokenLink") }).getAttribute("href"))

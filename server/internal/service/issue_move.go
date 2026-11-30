@@ -55,7 +55,7 @@ func (s *IssueService) Move(ctx context.Context, wsID uuid.UUID, ref string, in 
 		if err != nil {
 			return err
 		}
-		if run && row.ID != principal.IssueID {
+		if run && !principal.IsChiefOfStaff && row.ID != principal.IssueID {
 			return ErrRunForbidden
 		}
 		if in.decision != nil {
@@ -82,7 +82,7 @@ func (s *IssueService) Move(ctx context.Context, wsID uuid.UUID, ref string, in 
 			}
 		}
 		target, step, _, statusErr := s.issueUpdateStatus(ctx, tx, q, row, IssueInput{StatusKey: &in.StatusKey})
-		if run && in.StatusKey != row.StatusKey && (statusErr == nil || errors.Is(statusErr, ErrStatusNotInWorkflow)) {
+		if run && !principal.IsChiefOfStaff && in.StatusKey != row.StatusKey && (statusErr == nil || errors.Is(statusErr, ErrStatusNotInWorkflow)) {
 			category, err := q.GetIssueStatusCategory(ctx, db.GetIssueStatusCategoryParams{WorkspaceID: wsID, Key: in.StatusKey})
 			if err != nil {
 				return fmt.Errorf("read move target status category: %w", err)
@@ -195,6 +195,7 @@ func (s *IssueService) Move(ctx context.Context, wsID uuid.UUID, ref string, in 
 		if statusChanged {
 			s.publish(wsID, actor, EventActivityCreated, result.Issue.ID)
 			s.Runs.checkChangedIssueDependencies(ctx, wsID, actor, []uuid.UUID{result.Issue.ID})
+			s.Runs.checkJoinedParentWakeup(ctx, wsID, actor, result.Issue)
 		}
 		if result.Rebalanced {
 			s.publish(wsID, actor, EventIssuePositionsChanged, result.Issue.StatusKey)

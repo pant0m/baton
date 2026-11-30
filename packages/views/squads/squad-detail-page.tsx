@@ -1,14 +1,15 @@
 "use client";
 
 import {
-  ApiError, membersQueryOptions, paths, squadQueryOptions, useArchiveSquadMutation,
-  type Agent, type Member, type Runtime, type Squad, type SquadArchiveResult,
+  ApiError, membersQueryOptions, paths, squadBriefPreviewQueryOptions, squadQueryOptions, useArchiveSquadMutation,
+  type Agent, type Member, type Runtime, type Squad, type SquadArchiveResult, type SquadMemberBriefPreview,
 } from "@baton/core";
-import { Avatar, Badge, Button, Callout, ConfirmDialog, StatusDot } from "@baton/ui";
+import { Avatar, Badge, Button, Callout, ConfirmDialog, CopyButton, StatusDot } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
 import { agentName, useWorkspaceAgents } from "../shared/actor-options";
 import { t } from "../i18n";
+import { GlobalCreateIssue } from "../issues/global-create-issue";
 import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
 import { NavigationLink } from "../platform/navigation";
@@ -65,6 +66,7 @@ function SquadDetail({ squad, agents, members, membersTruncated, runtimes }: {
   const canManage = canManageSquads(workspace.role);
   const archive = useArchiveSquadMutation(api, workspace.id);
   const [editing, setEditing] = useState(false);
+  const [assigningWork, setAssigningWork] = useState(false);
   const [confirmArchive, setConfirmArchive] = useState(false);
   const [archiveFeedback, setArchiveFeedback] = useState<ArchiveFeedback>();
   const [savedNotice, setSavedNotice] = useState(false);
@@ -97,10 +99,17 @@ function SquadDetail({ squad, agents, members, membersTruncated, runtimes }: {
               {squad.description && <p className="max-w-prose whitespace-pre-wrap text-muted wrap-anywhere">{squad.description}</p>}
             </div>
           </div>
-          {canManage && !squad.archivedAt && (
+          {!squad.archivedAt && (
             <div className="flex flex-wrap items-center gap-2">
-              <Button onClick={() => { setSavedNotice(false); setEditing(true); }}>{t("squadEdit")}</Button>
-              <Button variant="secondary" onClick={() => setConfirmArchive(true)}>{t("squadArchive")}</Button>
+              {leaderActive && (
+                <Button onClick={() => setAssigningWork(true)}>{t("squadAssignWork")}</Button>
+              )}
+              {canManage && (
+                <>
+                  <Button variant={leaderActive ? "secondary" : "primary"} onClick={() => { setSavedNotice(false); setEditing(true); }}>{t("squadEdit")}</Button>
+                  <Button variant="secondary" onClick={() => setConfirmArchive(true)}>{t("squadArchive")}</Button>
+                </>
+              )}
             </div>
           )}
         </div>
@@ -161,6 +170,15 @@ function SquadDetail({ squad, agents, members, membersTruncated, runtimes }: {
       <SquadRoster squad={squad} slug={workspace.slug} agents={agents} members={members}
         runtimes={runtimes} membersTruncated={membersTruncated} />
 
+      <SquadBriefPreviewSection squad={squad} />
+
+      {assigningWork && !squad.archivedAt && (
+        <GlobalCreateIssue
+          initialAssignee={{ type: "squad", id: squad.id }}
+          onClose={() => setAssigningWork(false)}
+        />
+      )}
+
       {canManage && !squad.archivedAt && editing && (
         <SquadForm
           squad={squad}
@@ -192,6 +210,86 @@ function SquadDetail({ squad, agents, members, membersTruncated, runtimes }: {
         </ConfirmDialog>
       )}
     </>
+  );
+}
+
+function SquadBriefPreviewSection({ squad }: { squad: Squad }) {
+  const workspace = useWorkspace();
+  const api = useApi();
+  const previewQuery = useQuery(squadBriefPreviewQueryOptions(api, workspace.id, squad.id));
+  const [selectedKey, setSelectedKey] = useState<string>();
+
+  const orderedPreviews: SquadMemberBriefPreview[] = [...(previewQuery.data?.members ?? [])].sort(
+    (left, right) => Number(right.isLeader) - Number(left.isLeader),
+  );
+  const memberKey = (item: SquadMemberBriefPreview) => `${item.memberType}:${item.memberId}`;
+  const selected = orderedPreviews.find(item => memberKey(item) === selectedKey) ?? orderedPreviews[0];
+
+  return (
+    <section className="grid content-start gap-3 rounded-panel border border-divider bg-surface p-4 shadow-(--shadow-card)">
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div className="grid gap-1">
+          <h2 className="text-heading font-semibold">{t("squadBriefPreviewTitle")}</h2>
+          <p className="text-caption text-muted">{t("squadBriefPreviewHint")}</p>
+        </div>
+        {selected && selected.briefMarkdown && (
+          <CopyButton
+            variant="secondary"
+            size="sm"
+            value={selected.briefMarkdown}
+            copyLabel={t("squadBriefPreviewCopy")}
+            copiedLabel={t("squadBriefPreviewCopied")}
+            failedLabel={t("squadBriefPreviewCopyFailed")}
+          />
+        )}
+      </div>
+
+      {orderedPreviews.length > 0 && selected ? (
+        <div className="grid gap-3">
+          <div
+            role="tablist"
+            aria-label={t("squadBriefPreviewMemberTabs")}
+            className="flex flex-wrap gap-1.5 border-b border-divider pb-2.5"
+          >
+            {orderedPreviews.map(item => {
+              const key = memberKey(item);
+              const active = key === memberKey(selected);
+              const label = item.name || item.memberId;
+              return (
+                <button
+                  key={key}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => setSelectedKey(key)}
+                  className={`inline-flex cursor-pointer items-center gap-1.5 rounded-control border px-2.5 py-1 text-caption font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-action ${
+                    active
+                      ? "border-action bg-info-surface text-ink"
+                      : "border-divider bg-surface-subtle/40 text-muted hover:border-border-strong hover:text-ink"
+                  }`}
+                >
+                  <span>{label}</span>
+                  {item.isLeader && <Badge tone="info">{t("squadLeaderBadge")}</Badge>}
+                </button>
+              );
+            })}
+          </div>
+          {selected.role && (
+            <p className="text-caption text-muted">{selected.role}</p>
+          )}
+          <pre
+            role="tabpanel"
+            className="max-h-96 overflow-auto rounded-control border border-divider bg-canvas p-3.5 font-mono text-caption whitespace-pre-wrap text-ink wrap-anywhere"
+          >
+            {selected.briefMarkdown}
+          </pre>
+        </div>
+      ) : (
+        !previewQuery.isPending && (
+          <p className="text-caption text-muted">{t("squadBriefPreviewEmpty")}</p>
+        )
+      )}
+    </section>
   );
 }
 

@@ -467,3 +467,56 @@ test("supports parallel_review and maker_checker modes across list filter, creat
   expect(await screen.findByText(t("squadHandoffOutcomeParallelFanout"))).toBeTruthy();
   expect(screen.getByText(t("squadHandoffOutcomeParallelSynthesis"))).toBeTruthy();
 });
+
+test("SquadDetailPage renders compiled member brief previews and quick assign-work dialog", async () => {
+  mountSquads(<SquadDetailPage id={activeSquad.id} />, (path, method) => {
+    if (path === `/api/squads/${activeSquad.id}/brief-preview` && method === "GET") {
+      return Response.json({
+        members: [
+          {
+            member_type: "agent",
+            member_id: secondActiveAgent.id,
+            name: secondActiveAgent.name,
+            role: "Code Reviewer",
+            is_leader: false,
+            brief_markdown: "# Reviewer Brief\nReview PRs carefully.",
+          },
+          {
+            member_type: "agent",
+            member_id: activeAgent.id,
+            name: activeAgent.name,
+            role: "Tech Lead",
+            is_leader: true,
+            brief_markdown: "# Leader Brief\nCoordinate the squad.",
+          },
+        ],
+      });
+    }
+    if (path === "/api/projects") return Response.json({ projects: [] });
+    if (path === "/api/statuses") return Response.json({ statuses: [] });
+    if (path === "/api/labels") return Response.json({ labels: [] });
+    if (path === "/api/agents/workload") return Response.json({ agents: [] });
+  });
+
+  await screen.findByRole("heading", { name: activeSquad.name });
+  expect(screen.getByRole("heading", { name: t("squadBriefPreviewTitle") })).toBeTruthy();
+
+  const tablist = await screen.findByRole("tablist", { name: t("squadBriefPreviewMemberTabs") });
+  const tabs = within(tablist).getAllByRole("tab");
+  expect(tabs).toHaveLength(2);
+  // Leader tab is sorted first and selected by default.
+  expect(tabs[0]?.textContent).toContain(activeAgent.name);
+  expect(tabs[0]?.getAttribute("aria-selected")).toBe("true");
+  expect(screen.getByRole("tabpanel").textContent).toContain("# Leader Brief");
+
+  // Switching tab updates the compiled Markdown preview.
+  fireEvent.click(tabs[1]!);
+  expect(tabs[1]?.getAttribute("aria-selected")).toBe("true");
+  expect(screen.getByRole("tabpanel").textContent).toContain("# Reviewer Brief");
+  expect(screen.getByRole("button", { name: t("squadBriefPreviewCopy") })).toBeTruthy();
+
+  // Clicking "分配工作" opens CreateIssueDialog pre-assigned to this squad.
+  click(t("squadAssignWork"));
+  const dialog = await screen.findByRole("dialog", { name: t("issueNew") });
+  expect((within(dialog).getByLabelText(t("issueAssignee")) as HTMLSelectElement).value).toBe(`squad:${activeSquad.id}`);
+});

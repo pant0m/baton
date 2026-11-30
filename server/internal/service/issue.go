@@ -162,14 +162,14 @@ func (s *IssueService) Create(ctx context.Context, wsID uuid.UUID, actor Actor, 
 	if _, fromRun := RunPrincipalFrom(ctx); in.ChatSource != nil && (fromRun || actor.Type != ActorMember) {
 		return Issue{}, ErrRunForbidden
 	}
-	if run, ok := RunPrincipalFrom(ctx); ok && in.ParentID != nil &&
+	if run, ok := RunPrincipalFrom(ctx); ok && !run.IsChiefOfStaff && in.ParentID != nil &&
 		(!in.ParentID.Valid || in.ParentID.Bytes != run.IssueID) {
 		return Issue{}, ErrRunForbidden
 	}
 	if len(in.DependsOn) > maxIssueDependencies {
 		return Issue{}, ErrValidation{Field: "depends_on", Message: "an issue can wait on at most 50 issues"}
 	}
-	if _, fromRun := RunPrincipalFrom(ctx); fromRun && len(in.DependsOn) > 0 {
+	if run, fromRun := RunPrincipalFrom(ctx); fromRun && !run.IsChiefOfStaff && len(in.DependsOn) > 0 {
 		return Issue{}, ErrRunForbidden
 	}
 	if in.DescriptionAttachmentIDs != nil {
@@ -379,7 +379,7 @@ func (s *IssueService) Update(ctx context.Context, wsID uuid.UUID, ref string, i
 	}
 	var issue Issue
 	var queued []db.Run
-	var fieldsChanged, activities, attachmentsChanged, labelsChanged bool
+	var fieldsChanged, statusChanged, activities, attachmentsChanged, labelsChanged bool
 	update := func(tx pgx.Tx, lockWorkspace bool) error {
 		q := s.queries.WithTx(tx)
 		workspace, err := issueWorkspace(ctx, q, wsID)
@@ -424,6 +424,7 @@ func (s *IssueService) Update(ctx context.Context, wsID uuid.UUID, ref string, i
 			return ErrStaleRevision{Title: row.Title, Description: row.Description, Revision: row.Revision}
 		}
 		changed := lockWorkspace && target != row.StatusKey
+		statusChanged = changed
 		if in.Position != nil && !changed {
 			return ErrValidation{Field: "position", Message: "position requires a status change"}
 		}
@@ -535,6 +536,9 @@ func (s *IssueService) Update(ctx context.Context, wsID uuid.UUID, ref string, i
 			s.Runs.checkChangedIssueDependencies(ctx, wsID, actor, []uuid.UUID{issue.ID})
 		} else if in.SetAssignee && issue.DependencyStartHeld {
 			s.Runs.checkHeldIssues(ctx, wsID, actor, []uuid.UUID{issue.ID})
+		}
+		if statusChanged {
+			s.Runs.checkJoinedParentWakeup(ctx, wsID, actor, issue)
 		}
 	}
 	return issue, err

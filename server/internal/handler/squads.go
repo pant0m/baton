@@ -48,13 +48,33 @@ func (h *Handler) getSquad(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, squadEnvelope{row})
 }
 
+func (h *Handler) getSquadBriefPreview(w http.ResponseWriter, r *http.Request) {
+	id, ok := readResourceID(w, r, "id")
+	if !ok {
+		return
+	}
+	ws, _, _ := middleware.WorkspaceFrom(r.Context())
+	members, err := h.squads.BriefPreview(r.Context(), ws.ID, id)
+	if err != nil {
+		h.collaborationError(w, "get squad brief preview", err)
+		return
+	}
+	if members == nil {
+		members = []service.SquadMemberBriefPreview{}
+	}
+	writeJSON(w, http.StatusOK, struct {
+		Members []service.SquadMemberBriefPreview `json:"members"`
+	}{Members: members})
+}
+
 func (h *Handler) createSquad(w http.ResponseWriter, r *http.Request) {
 	var in service.SquadInput
 	if !h.readCollaborationJSON(w, r, &in, 64<<10) {
 		return
 	}
 	ws, member, _ := middleware.WorkspaceFrom(r.Context())
-	row, err := h.squads.Create(r.Context(), ws.ID, member.UserID, in)
+	actorUserID, _ := actorUserAndRole(r.Context(), member)
+	row, err := h.squads.Create(r.Context(), ws.ID, actorUserID, in)
 	if err != nil {
 		h.collaborationError(w, "create squad", err)
 		return

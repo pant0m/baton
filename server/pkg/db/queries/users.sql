@@ -16,3 +16,9 @@ UPDATE users
 SET name = $2
 WHERE id = $1
 RETURNING *;
+
+-- name: UpdateUserAboutMe :one
+UPDATE users
+SET about_me = $2
+WHERE id = $1
+RETURNING *;

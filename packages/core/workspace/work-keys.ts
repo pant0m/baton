@@ -82,6 +82,7 @@ export const workKeys = {
   agent: (wsId: string, id: string) => [...workPrefixes.agent(wsId), id] as const,
   squads: (wsId: string, includeArchived = false) => [...workPrefixes.squads(wsId), includeArchived] as const,
   squad: (wsId: string, id: string) => [...workPrefixes.squad(wsId), id] as const,
+  squadBriefPreview: (wsId: string, id: string) => [...workPrefixes.squad(wsId), id, "brief-preview"] as const,
   chats: (wsId: string, filters: ListChatsInput = {}) => [...workPrefixes.chats(wsId), normalizeChatListFilters(filters)] as const,
   chatsInfinite: (wsId: string, filters: Omit<ListChatsInput, "cursor"> = {}) =>
     [...workKeys.chats(wsId, filters), "infinite"] as const,

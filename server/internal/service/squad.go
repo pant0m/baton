@@ -17,6 +17,7 @@ import (
 
 	db "baton/server/pkg/db/generated"
 	"baton/server/pkg/db/pgconv"
+	"baton/server/pkg/protocol"
 )
 
 var (
@@ -68,6 +69,15 @@ type SquadArchiveResult struct {
 	Squad                    SquadResponse `json:"squad"`
 	TransferredIssues        int64         `json:"transferred_issues"`
 	TransferredWorkflowSteps int64         `json:"transferred_workflow_steps"`
+}
+
+type SquadMemberBriefPreview struct {
+	MemberType    string    `json:"member_type"`
+	MemberID      uuid.UUID `json:"member_id"`
+	Name          string    `json:"name"`
+	Role          string    `json:"role"`
+	IsLeader      bool      `json:"is_leader"`
+	BriefMarkdown string    `json:"brief_markdown"`
 }
 
 type SquadService struct {
@@ -127,6 +137,95 @@ func (s *SquadService) Get(ctx context.Context, wsID, id uuid.UUID) (SquadRespon
 		return nil
 	})
 	return result, err
+}
+
+func (s *SquadService) BriefPreview(ctx context.Context, wsID, squadID uuid.UUID) ([]SquadMemberBriefPreview, error) {
+	var previews []SquadMemberBriefPreview
+	err := pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+		q := s.queries.WithTx(tx)
+		squad, err := q.GetSquad(ctx, db.GetSquadParams{WorkspaceID: wsID, ID: squadID})
+		if err != nil {
+			return squadWriteError("get squad for brief preview", err)
+		}
+		members, err := listSquadMembers(ctx, q, wsID, []uuid.UUID{squadID})
+		if err != nil {
+			return err
+		}
+		roster := make([]protocol.SquadMemberSnapshot, 0, len(members))
+		for _, member := range members {
+			var name string
+			if member.MemberType == ActorAgent {
+				agent, err := q.GetAgent(ctx, db.GetAgentParams{WorkspaceID: wsID, ID: member.MemberID})
+				if errors.Is(err, pgx.ErrNoRows) || agent.ArchivedAt.Valid {
+					continue
+				}
+				if err != nil {
+					return fmt.Errorf("load squad agent for brief preview: %w", err)
+				}
+				name = agent.Name
+			} else {
+				name, err = runAuthorName(ctx, q, wsID, member.MemberType, member.MemberID)
+				if err != nil {
+					return fmt.Errorf("load squad member for brief preview: %w", err)
+				}
+				if name == "" {
+					continue
+				}
+			}
+			roster = append(roster, protocol.SquadMemberSnapshot{
+				MemberType: member.MemberType,
+				MemberID:   member.MemberID,
+				Name:       name,
+				Role:       member.Role,
+				IsLeader:   member.MemberType == ActorAgent && member.MemberID == squad.LeaderAgentID,
+			})
+		}
+		previews = make([]SquadMemberBriefPreview, 0, len(roster))
+		for _, m := range roster {
+			role := SquadRoleMember
+			triggerKind := "mention"
+			if m.IsLeader {
+				role = SquadRoleLeader
+				switch squad.Mode {
+				case "parallel_review":
+					triggerKind = "squad_synthesis"
+				case "maker_checker":
+					triggerKind = "squad_review"
+				default:
+					triggerKind = "assign"
+				}
+			} else {
+				switch squad.Mode {
+				case "parallel_review":
+					triggerKind = "squad_parallel"
+				case "maker_checker":
+					triggerKind = "squad_dispatch"
+				default:
+					triggerKind = "mention"
+				}
+			}
+			snapshot := protocol.SquadBriefingSnapshot{
+				ID:              squad.ID,
+				Name:            squad.Name,
+				Mode:            squad.Mode,
+				Role:            role,
+				RoleDescription: m.Role,
+				Instructions:    squad.Instructions,
+				LeaderAgentID:   squad.LeaderAgentID,
+				Members:         roster,
+			}
+			previews = append(previews, SquadMemberBriefPreview{
+				MemberType:    m.MemberType,
+				MemberID:      m.MemberID,
+				Name:          m.Name,
+				Role:          m.Role,
+				IsLeader:      m.IsLeader,
+				BriefMarkdown: protocol.FormatSquadBrief(&snapshot, triggerKind),
+			})
+		}
+		return nil
+	})
+	return previews, err
 }
 
 func (s *SquadService) Create(ctx context.Context, wsID, actorUserID uuid.UUID, in SquadInput) (SquadResponse, error) {

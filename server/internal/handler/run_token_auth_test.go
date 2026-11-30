@@ -110,16 +110,32 @@ func TestRunTokenReadAndWriteAllowlist(t *testing.T) {
 	resp, body = f.runRequest(t, "GET", "/api/agents", "")
 	agentList := projectFields(t, resp, body, 200)
 	var agents []map[string]json.RawMessage
-	if json.Unmarshal(agentList["agents"], &agents) != nil || len(agents) != 1 {
+	if json.Unmarshal(agentList["agents"], &agents) != nil || len(agents) != 2 {
 		t.Fatalf("agents = %s", body)
 	}
-	for _, row := range append(agents, detail) {
-		if len(row) != 4 || row["archived_at"] == nil {
+	var runnerRow map[string]json.RawMessage
+	chiefFound := false
+	for _, row := range agents {
+		if len(row) != 5 || row["archived_at"] == nil {
+			t.Errorf("unexpected agent fields: %v", row)
+		}
+		if string(row["id"]) == jsonString(f.bundle.Run.AgentID.String()) {
+			runnerRow = row
+		} else if string(row["is_chief_of_staff"]) == "true" {
+			chiefFound = true
+		}
+	}
+	if runnerRow == nil || !chiefFound {
+		t.Fatalf("expected Runner and chief of staff in agents = %s", body)
+	}
+	for _, row := range []map[string]json.RawMessage{runnerRow, detail} {
+		if len(row) != 5 || row["archived_at"] == nil {
 			t.Errorf("unexpected agent fields: %v", row)
 		}
 		issueField(t, row, "id", jsonString(f.bundle.Run.AgentID.String()))
 		issueField(t, row, "name", `"Runner"`)
 		issueField(t, row, "description", `"Test agent"`)
+		issueField(t, row, "is_chief_of_staff", `false`)
 	}
 
 	actor := fmt.Sprintf(`{"type":"agent","id":%q}`, f.bundle.Run.AgentID)

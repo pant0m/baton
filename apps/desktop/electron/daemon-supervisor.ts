@@ -489,6 +489,7 @@ export class DaemonSupervisor {
       app_url: this.config.serverUrl,
       token,
       workspace_id: workspaceId,
+      all_workspaces: true,
       auto_update: false,
     });
 
@@ -515,6 +516,7 @@ export class DaemonSupervisor {
       this.config.browseRoot,
       "--max-concurrency",
       String(this.config.maxConcurrency),
+      "--all-workspaces",
       "--auto-update=false",
     ];
 

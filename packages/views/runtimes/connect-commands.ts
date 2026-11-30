@@ -3,6 +3,7 @@ import type { Runtime } from "@baton/core";
 // The CLI's built-in defaults (server/internal/cli/config.go). Matching them means no extra flags are needed.
 export const defaultAppUrl = "http://127.0.0.1:3000";
 export const defaultServerUrl = "http://127.0.0.1:8080";
+export const desktopReleasesUrl = "https://github.com/pant0m/baton/releases/latest";
 
 export type ConnectTarget = "this" | "other";
 export type ConnectStepKind = "install" | "setup" | "setupToken";
@@ -33,10 +34,32 @@ function shellSafeArg(value: string): string {
 }
 
 /**
+ * Resolves the server URL shown in `baton setup` commands.
+ * Prefers an explicit absolute API base URL; otherwise reuses a non-loopback same-origin web URL
+ * (e.g. a reverse proxy like `https://114.55.231.136`) instead of falling back to a placeholder.
+ */
+export function resolveServerUrl({ appUrl, apiBaseUrl, fallback }: {
+  appUrl: string;
+  apiBaseUrl?: string;
+  fallback: string;
+}): string {
+  const trimmedApi = apiBaseUrl ? trimSlash(apiBaseUrl.trim()) : "";
+  if (/^https?:\/\//iu.test(trimmedApi)) {
+    return trimmedApi;
+  }
+  const trimmedApp = trimSlash(appUrl.trim());
+  if (/^https?:\/\//iu.test(trimmedApp) && !isLoopbackHost(trimmedApp)) {
+    return trimmedApp;
+  }
+  return fallback;
+}
+
+/**
  * Commands that connect a machine's execution daemon to this workspace.
  *
  * On this machine, `baton setup` configures non-default URLs, opens browser login, selects the
- * workspace, and starts the daemon in the background. Another machine installs the CLI from
+ * workspace, and starts the daemon in the background. When accessed from a non-loopback origin,
+ * step 1 also installs the CLI from `/api/cli/install.sh`. Another machine installs the CLI from
  * `/api/cli/install.sh` (using `appUrl` directly when non-loopback, or `serverUrl` when the
  * browser opened a loopback origin) and runs `baton setup --token`.
  */
@@ -48,8 +71,8 @@ export function connectCommands({ target, appUrl, slug, serverUrl }: {
 }): ConnectStep[] {
   const trimmedApp = trimSlash(appUrl);
   const trimmedServer = trimSlash(serverUrl);
+  const installOrigin = isLoopbackHost(trimmedApp) ? trimmedServer : trimmedApp;
   if (target === "other") {
-    const installOrigin = isLoopbackHost(trimmedApp) ? trimmedServer : trimmedApp;
     return [
       { kind: "install", command: `curl -fsSL ${shellSafeArg(`${installOrigin}/api/cli/install.sh`)} | sh` },
       { kind: "setupToken", command: `baton setup --server-url ${shellSafeArg(trimmedServer)} --token --workspace ${slug}` },
@@ -63,7 +86,14 @@ export function connectCommands({ target, appUrl, slug, serverUrl }: {
     flags.push(`--server-url ${shellSafeArg(trimmedServer)}`);
   }
   flags.push(`--workspace ${slug}`);
-  return [{ kind: "setup", command: `baton setup ${flags.join(" ")}` }];
+  const setupStep: ConnectStep = { kind: "setup", command: `baton setup ${flags.join(" ")}` };
+  if (!isLoopbackHost(trimmedApp)) {
+    return [
+      { kind: "install", command: `curl -fsSL ${shellSafeArg(`${installOrigin}/api/cli/install.sh`)} | sh` },
+      setupStep,
+    ];
+  }
+  return [setupStep];
 }
 
 export function onlineRuntimeIds(runtimes: readonly Runtime[]): ReadonlySet<string> {

@@ -64,7 +64,9 @@ func newClient(cfg Config, secret string) (*Client, error) {
 func (c *Client) headers() http.Header {
 	h := make(http.Header)
 	h.Set("Authorization", "Bearer "+c.pat)
-	h.Set("X-Workspace-ID", c.workspace)
+	if c.workspace != "" {
+		h.Set("X-Workspace-ID", c.workspace)
+	}
 	return h
 }
 
@@ -133,6 +135,22 @@ func (c *Client) do(ctx context.Context, method, route string, body, out any, st
 		}
 	}
 	return resp.StatusCode, nil
+}
+
+type MeWorkspace struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	Slug string `json:"slug"`
+}
+
+func (c *Client) ListWorkspaces(ctx context.Context) ([]MeWorkspace, error) {
+	var out struct {
+		Workspaces []MeWorkspace `json:"workspaces"`
+	}
+	if _, err := c.do(ctx, http.MethodGet, "/api/me", nil, &out, http.StatusOK); err != nil {
+		return nil, err
+	}
+	return out.Workspaces, nil
 }
 
 func (c *Client) Register(ctx context.Context, in protocol.RegisterRequest) (out protocol.RegisterResponse, err error) {

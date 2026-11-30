@@ -10,11 +10,13 @@ import { useId, useState } from "react";
 import { CreateAgentWizard } from "../agents/create-agent-wizard";
 import { GenerateAgentDialog } from "../agents/generate-agent-dialog";
 import { t } from "../i18n";
+import { useApi } from "../platform/api-context";
 import { NavigationLink, useNavigation } from "../platform/navigation";
 import { useOnboardingGuide, type WorkspaceSetupGuideProps } from "../platform/onboarding-guide";
 import { useWorkspace } from "../platform/workspace-guard";
 import {
-  connectCommands, defaultAppUrl, defaultServerUrl, onlineRuntimeIds, type ConnectStep, type ConnectTarget,
+  connectCommands, defaultAppUrl, defaultServerUrl, desktopReleasesUrl, onlineRuntimeIds, resolveServerUrl,
+  type ConnectStep, type ConnectTarget,
 } from "../runtimes/connect-commands";
 import { ConnectRuntimeDialog } from "../runtimes/connect-runtime-dialog";
 import { useWorkspaceAgents } from "../shared/actor-options";
@@ -37,6 +39,7 @@ export function WorkspaceSetupGuide({
   onOpenSampleTask,
 }: WorkspaceSetupGuideProps) {
   const workspace = useWorkspace();
+  const api = useApi();
   const { id: wsId, slug } = workspace;
   const { push } = useNavigation();
   const { collapsed, setCollapsed, dismiss } = useOnboardingGuide();
@@ -74,7 +77,8 @@ export function WorkspaceSetupGuide({
   const canManage = canManageAgents(workspace.role);
   const placeholder = t("runtimeServerUrlPlaceholder");
   const appUrl = typeof window === "undefined" ? defaultAppUrl : window.location.origin;
-  const commandSteps = connectCommands({ target, appUrl, slug, serverUrl: placeholder });
+  const serverUrl = resolveServerUrl({ appUrl, apiBaseUrl: api.baseUrl, fallback: placeholder });
+  const commandSteps = connectCommands({ target, appUrl, slug, serverUrl });
   const selectedAgent = activeAgents.find(agent => agent.id === chosenAgentId) ?? activeAgents[0];
 
   const onlineSummary = onlineRuntimes.map(runtime => runtimeOptionLabel(runtime)).join(t("listSeparator"));
@@ -173,18 +177,28 @@ export function WorkspaceSetupGuide({
           {selectedStep === "runtime" && (
             <div className="grid gap-3 rounded-control border border-divider bg-surface-subtle/35 p-3.5">
               <p className="text-caption leading-relaxed text-muted">{t("guideRuntimeBody")}</p>
-              <div role="group" aria-label={t("runtimeConnectTarget")} className="flex flex-wrap gap-1.5">
-                {targets.map(([value, labelKey]) => (
-                  <Button
-                    key={value}
-                    size="sm"
-                    variant={target === value ? "primary" : "ghost"}
-                    aria-pressed={target === value}
-                    onClick={() => { setTarget(value); setCopiedIndex(undefined); copy.reset(); }}
-                  >
-                    {t(labelKey)}
-                  </Button>
-                ))}
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div role="group" aria-label={t("runtimeConnectTarget")} className="flex flex-wrap gap-1.5">
+                  {targets.map(([value, labelKey]) => (
+                    <Button
+                      key={value}
+                      size="sm"
+                      variant={target === value ? "primary" : "ghost"}
+                      aria-pressed={target === value}
+                      onClick={() => { setTarget(value); setCopiedIndex(undefined); copy.reset(); }}
+                    >
+                      {t(labelKey)}
+                    </Button>
+                  ))}
+                </div>
+                <a
+                  href={desktopReleasesUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex min-h-7 items-center rounded-control border border-divider bg-surface px-2.5 py-1 text-caption font-medium text-muted transition-colors hover:border-border-strong hover:text-ink"
+                >
+                  {t("runtimeDownloadDesktop")}
+                </a>
               </div>
               <div className="grid gap-2">
                 {commandSteps.map((step, index) => (
@@ -432,7 +446,7 @@ function GuideCommandHint({ step, placeholder, slug }: {
     case "setupToken":
       return (
         <>
-          {t("runtimeStepSetupToken", { placeholder })}{" "}
+          {hasPlaceholder ? t("runtimeStepSetupToken", { placeholder }) : t("runtimeStepSetupTokenReady")}{" "}
           <NavigationLink href={paths.settingsTokens(slug)}>{t("runtimeStepLoginTokenLink")}</NavigationLink>
         </>
       );

@@ -56,6 +56,14 @@ FROM members WHERE workspace_id = @workspace_id AND user_id = ANY(@ids::uuid[]);
 SELECT count(*) = cardinality(@ids::uuid[]) AS all_exist
 FROM issues WHERE workspace_id = @workspace_id AND id = ANY(@ids::uuid[]);
 
+-- name: AllCommentMentionProjectsExist :one
+SELECT count(*) = cardinality(@ids::uuid[]) AS all_exist
+FROM projects WHERE workspace_id = @workspace_id AND id = ANY(@ids::uuid[]);
+
+-- name: AllCommentMentionWorkflowsExist :one
+SELECT count(*) = cardinality(@ids::uuid[]) AS all_exist
+FROM workflows WHERE workspace_id = @workspace_id AND deleted_at IS NULL AND id = ANY(@ids::uuid[]);
+
 -- name: GetCommentByClientOpID :one
 SELECT * FROM comments WHERE workspace_id = @workspace_id AND issue_id = @issue_id
     AND author_type = @author_type AND author_id = @author_id AND client_op_id = @client_op_id;

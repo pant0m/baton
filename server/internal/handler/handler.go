@@ -250,16 +250,25 @@ func (h *Handler) Routes() http.Handler {
 	actor.Get("/api/members", h.listMembers)
 	actor.Get("/api/squads", h.listSquads)
 	actor.Get("/api/squads/{id}", h.getSquad)
+	actor.Get("/api/squads/{id}/brief-preview", h.getSquadBriefPreview)
+	actor.With(requireAdminOrChiefOfStaffAdmin).Post("/api/squads", h.createSquad)
+	actor.With(requireAdminOrChiefOfStaffAdmin).Patch("/api/squads/{id}", h.updateSquad)
 	actor.Get("/api/agents", h.listAgents)
 	actor.Get("/api/agents/workload", h.listAgentWorkload)
 	actor.Get("/api/agents/{id}", h.getAgent)
+	actor.With(requireAdminOrChiefOfStaffAdmin).Post("/api/agents", h.createAgent)
+	actor.With(requireAdminOrChiefOfStaffAdmin).Patch("/api/agents/{id}", h.updateAgent)
+	actor.With(requireUserOrChiefOfStaff).Get("/api/runtimes", h.listRuntimes)
 	actor.Get("/api/issues/{issue}/attachments", h.listIssueAttachments)
 	actor.Get("/api/statuses", h.listStatuses)
 	actor.Get("/api/labels", h.listLabels)
 	actor.Get("/api/workflows", h.listWorkflows)
 	actor.Get("/api/workflows/{id}", h.getWorkflow)
 	actor.Get("/api/projects", h.listProjects)
+	actor.With(requireUserOrChiefOfStaff).Post("/api/projects", h.createProject)
 	actor.Get("/api/projects/{id}", h.getProject)
+	actor.With(requireUserOrChiefOfStaff).Patch("/api/projects/{id}", h.updateProject)
+	actor.With(requireUserOrChiefOfStaff).Post("/api/projects/{id}/resources", h.addProjectResource)
 	actor.Get("/api/issues", h.listIssues)
 	actor.With(denyChatRunWrites, allowUnknownJSONFields).Post("/api/issues", h.createIssue)
 	actor.Get("/api/issues/{issue}", h.getIssue)
@@ -296,7 +305,6 @@ func (h *Handler) Routes() http.Handler {
 		protected.Group(func(scoped chi.Router) {
 			scoped.Use(workspace)
 			scoped.Get("/api/workspace", h.getWorkspace)
-			scoped.Get("/api/runtimes", h.listRuntimes)
 			scoped.Get("/api/usage/summary", h.getUsageSummary)
 			scoped.Get("/api/usage/budget", h.getUsageBudget)
 			scoped.With(middleware.RequirePAT, allowUnknownJSONFields).Post("/api/daemon/register", h.registerRuntimes)
@@ -311,13 +319,10 @@ func (h *Handler) Routes() http.Handler {
 			scoped.Delete("/api/issue-views/{id}", h.deleteIssueView)
 			scoped.Post("/api/attachments", h.uploadAttachment)
 			scoped.Delete("/api/attachments/{id}", h.deleteAttachment)
-			scoped.Post("/api/projects", h.createProject)
 			scoped.Get("/api/projects/{id}/workflow-preview", h.previewProjectWorkflow)
 			scoped.Put("/api/projects/{id}/workflow", h.switchProjectWorkflow)
-			scoped.Patch("/api/projects/{id}", h.updateProject)
 			scoped.Delete("/api/projects/{id}", h.deleteProject)
 			scoped.Get("/api/projects/{id}/resources", h.listProjectResources)
-			scoped.Post("/api/projects/{id}/resources", h.addProjectResource)
 			scoped.Patch("/api/projects/{id}/resources/{rid}", h.updateProjectResource)
 			scoped.Delete("/api/projects/{id}/resources/{rid}", h.removeProjectResource)
 			scoped.With(allowUnknownJSONFields).Patch("/api/issues/{issue}", h.updateIssue)
@@ -344,11 +349,7 @@ func (h *Handler) Routes() http.Handler {
 			h.runRoutes(scoped)
 			h.chatRoutes(scoped)
 			writes.Delete("/api/runtimes/{id}", h.deleteRuntime)
-			writes.Post("/api/squads", h.createSquad)
-			writes.Patch("/api/squads/{id}", h.updateSquad)
 			writes.Post("/api/squads/{id}/archive", h.archiveSquad)
-			writes.Post("/api/agents", h.createAgent)
-			writes.Patch("/api/agents/{id}", h.updateAgent)
 			writes.Post("/api/agents/{id}/archive", h.archiveAgent)
 			writes.Post("/api/agents/{id}/restore", h.restoreAgent)
 			writes.Post("/api/workflows", h.createWorkflow)
@@ -384,6 +385,47 @@ func requireWorkspaceAdmin(next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+func requireUserOrChiefOfStaff(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if run, ok := middleware.RunPrincipalFrom(r.Context()); ok {
+			if !run.IsChiefOfStaff {
+				writeError(w, http.StatusForbidden, "forbidden", "forbidden")
+				return
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func requireAdminOrChiefOfStaffAdmin(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if run, ok := middleware.RunPrincipalFrom(r.Context()); ok {
+			if !run.IsChiefOfStaff || !service.CanAdministerWorkspace(run.TriggerUserRole) {
+				writeError(w, http.StatusForbidden, "forbidden", "forbidden")
+				return
+			}
+			next.ServeHTTP(w, r)
+			return
+		}
+		_, member, _ := middleware.WorkspaceFrom(r.Context())
+		if !service.CanAdministerWorkspace(member.Role) {
+			writeError(w, http.StatusForbidden, "forbidden", "forbidden")
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func actorUserAndRole(ctx context.Context, member db.Member) (uuid.UUID, string) {
+	if run, ok := middleware.RunPrincipalFrom(ctx); ok {
+		if run.TriggerUserID != uuid.Nil {
+			return run.TriggerUserID, run.TriggerUserRole
+		}
+		return run.AgentID, run.TriggerUserRole
+	}
+	return member.UserID, member.Role
 }
 
 func denyChatRunWrites(next http.Handler) http.Handler {

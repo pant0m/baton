@@ -13,9 +13,10 @@ const other = { id: "two", name: "Beta Lab", slug: "beta-lab", issue_prefix: "BE
 function mountWith(page: ReactNode, role: Role = "owner") {
   let name: string = workspace.name;
   let userName = me.user.name;
+  let aboutMe = me.user.aboutMe;
   const wireWorkspace = () => ({ id: workspace.id, name, slug: workspace.slug, issue_prefix: workspace.issuePrefix, role });
   return mountSettings(page, (path, method, body) => {
-    const input = (body ?? {}) as { name?: string };
+    const input = (body ?? {}) as { name?: string; about_me?: string };
     if (path === "/api/workspace" && method === "PATCH") {
       if (input.name === "Taken") return failure("validation", 400, { field: "name" });
       name = input.name ?? name;
@@ -23,9 +24,10 @@ function mountWith(page: ReactNode, role: Role = "owner") {
     }
     if (path === "/api/me" && method === "PATCH") {
       userName = input.name ?? userName;
-      return Response.json({ user: { ...me.user, name: userName } });
+      aboutMe = input.about_me ?? aboutMe;
+      return Response.json({ user: { id: me.user.id, email: me.user.email, name: userName, about_me: aboutMe } });
     }
-    if (path === "/api/me") return Response.json({ user: { ...me.user, name: userName }, workspaces: [wireWorkspace(), other] });
+    if (path === "/api/me") return Response.json({ user: { id: me.user.id, email: me.user.email, name: userName, about_me: aboutMe }, workspaces: [wireWorkspace(), other] });
     if (path === "/api/sessions" && method === "GET") return Response.json({ sessions: [] });
     return failure("not_found", 404);
   }, role);
@@ -92,6 +94,15 @@ test("profile updates the display name and lists every joined workspace with its
   await waitFor(() => expect(writes).toEqual([{ path: "/api/me", method: "PATCH", body: { name: "Alice Chen" } }]));
   expect(await screen.findByText(t("saved"))).toBeTruthy();
   await waitFor(() => expect(screen.getByLabelText(t("profileDisplayName"), { exact: true })).toHaveProperty("value", "Alice Chen"));
+
+  fill(t("profileAboutMe"), "Prefer Go + TypeScript; never auto git push.");
+  click(t("save"));
+  await waitFor(() => expect(writes).toEqual([
+    { path: "/api/me", method: "PATCH", body: { name: "Alice Chen" } },
+    { path: "/api/me", method: "PATCH", body: { about_me: "Prefer Go + TypeScript; never auto git push." } },
+  ]));
+  await waitFor(() => expect(screen.getByLabelText(t("profileAboutMe"), { exact: true }))
+    .toHaveProperty("value", "Prefer Go + TypeScript; never auto git push."));
 });
 
 test("profile displays active device sessions, revokes one device, and revokes all other devices", async () => {

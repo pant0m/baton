@@ -6,7 +6,7 @@ import { workItemEndpoints } from "./endpoints/work-items";
 import { createRequestContext, type ApiClientOptions } from "./request";
 import type { ApiClient } from "./client-contract";
 
-export type { ApiClient, CreateTokenInput, CreateWorkspaceInput, RunExportFormat, UpdateWorkspaceInput } from "./client-contract";
+export type { ApiClient, CreateTokenInput, CreateWorkspaceInput, RunExportFormat, UpdateMeInput, UpdateWorkspaceInput } from "./client-contract";
 export type { ApiClientOptions, RequestScope, WriteScope } from "./request";
 
 /**
@@ -16,6 +16,7 @@ export type { ApiClientOptions, RequestScope, WriteScope } from "./request";
 export function createApiClient(options: ApiClientOptions): ApiClient {
   const context = createRequestContext(options);
   return {
+    baseUrl: context.baseUrl,
     getWorkspaceId: context.getWorkspaceId,
     ...authAndWorkspaceEndpoints(context),
     ...workItemEndpoints(context),

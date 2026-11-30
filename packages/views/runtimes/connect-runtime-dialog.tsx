@@ -4,10 +4,12 @@ import { paths } from "@baton/core";
 import { Button, Callout, Dialog, DialogBody, DialogFooter, useCopy } from "@baton/ui";
 import { Fragment, useState } from "react";
 import { t } from "../i18n";
+import { useApi } from "../platform/api-context";
 import { useWorkspace } from "../platform/workspace-guard";
 import { NavigationLink } from "../platform/navigation";
 import {
-  connectCommands, defaultServerUrl, newOnlineRuntime, type ConnectStep, type ConnectTarget,
+  connectCommands, defaultServerUrl, desktopReleasesUrl, newOnlineRuntime, resolveServerUrl,
+  type ConnectStep, type ConnectTarget,
 } from "./connect-commands";
 import { useRuntimes } from "../shared/runtime-display";
 
@@ -26,6 +28,7 @@ export function ConnectRuntimeDialog({ knownOnline, onClose }: {
   onClose: () => void;
 }) {
   const { slug } = useWorkspace();
+  const api = useApi();
   // Realtime events refresh the list right away; the faster poll covers a dropped connection.
   const runtimes = useRuntimes({ refetchInterval: 5_000 }).data?.runtimes ?? [];
   const connected = newOnlineRuntime(runtimes, knownOnline);
@@ -33,7 +36,9 @@ export function ConnectRuntimeDialog({ knownOnline, onClose }: {
   const copy = useCopy(null);
   const [copiedIndex, setCopiedIndex] = useState<number>();
   const placeholder = t("runtimeServerUrlPlaceholder");
-  const steps = connectCommands({ target, appUrl: window.location.origin, slug, serverUrl: placeholder });
+  const appUrl = window.location.origin;
+  const serverUrl = resolveServerUrl({ appUrl, apiBaseUrl: api.baseUrl, fallback: placeholder });
+  const steps = connectCommands({ target, appUrl, slug, serverUrl });
 
   function copyCommand(index: number, command: string) {
     setCopiedIndex(index);
@@ -45,11 +50,21 @@ export function ConnectRuntimeDialog({ knownOnline, onClose }: {
       <DialogBody>
         <div className="grid gap-4">
           <p className="text-muted">{t("runtimeConnectIntro")}</p>
-          <div role="group" aria-label={t("runtimeConnectTarget")} className="flex flex-wrap gap-2">
-            {targets.map(([value, label]) => (
-              <Button key={value} variant={target === value ? "primary" : "ghost"} aria-pressed={target === value}
-                onClick={() => { setTarget(value); setCopiedIndex(undefined); copy.reset(); }}>{t(label)}</Button>
-            ))}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div role="group" aria-label={t("runtimeConnectTarget")} className="flex flex-wrap gap-2">
+              {targets.map(([value, label]) => (
+                <Button key={value} variant={target === value ? "primary" : "ghost"} aria-pressed={target === value}
+                  onClick={() => { setTarget(value); setCopiedIndex(undefined); copy.reset(); }}>{t(label)}</Button>
+              ))}
+            </div>
+            <a
+              href={desktopReleasesUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex min-h-8 items-center rounded-control border border-divider bg-surface px-2.5 py-1 text-caption font-medium text-muted transition-colors hover:border-border-strong hover:text-ink"
+            >
+              {t("runtimeDownloadDesktop")}
+            </a>
           </div>
           <ol className="grid gap-3">
             {steps.map((step, index) => (
@@ -106,7 +121,8 @@ function StepHint({ step, placeholder, slug }: {
         : t("runtimeStepSetup");
     case "setupToken":
       return <>
-        {t("runtimeStepSetupToken", { placeholder })} <NavigationLink href={paths.settingsTokens(slug)}>{t("runtimeStepLoginTokenLink")}</NavigationLink>
+        {hasPlaceholder ? t("runtimeStepSetupToken", { placeholder }) : t("runtimeStepSetupTokenReady")}{" "}
+        <NavigationLink href={paths.settingsTokens(slug)}>{t("runtimeStepLoginTokenLink")}</NavigationLink>
       </>;
   }
 }

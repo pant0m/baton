@@ -9,9 +9,11 @@ import { RuntimeCLIBadge } from "../shared/runtime-display";
 import { chatErrorMessage, describeChatExecutor, type ChatExecutorContext } from "./chat-composer";
 import { findById } from "../shared/actor-directory";
 
-/** Active agents first in the given order, with an optional highlighted agent moved to the front. */
+/** Active agents sorted with Chief of Staff first, and an optional highlighted agent moved to the very front. */
 export function orderStartableAgents(agents: readonly Agent[] | undefined, highlightedAgentId?: string): Agent[] {
-  const active = (agents ?? []).filter(agent => agent.archivedAt === null);
+  const active = (agents ?? [])
+    .filter(agent => agent.archivedAt === null)
+    .sort((left, right) => Number(right.isChiefOfStaff) - Number(left.isChiefOfStaff));
   if (!highlightedAgentId) return active;
   const highlighted = active.find(agent => agent.id === highlightedAgentId);
   return highlighted ? [highlighted, ...active.filter(agent => agent !== highlighted)] : active;
@@ -68,6 +70,7 @@ export function ChatAgentStartCards({
               <div className="grid min-w-0 flex-1 gap-1">
                 <div className="flex min-w-0 flex-wrap items-center gap-1.5">
                   <span className="font-medium text-ink wrap-anywhere">{agent.name}</span>
+                  {agent.isChiefOfStaff && <Badge tone="info">{t("chatChiefOfStaffBadge")}</Badge>}
                   {highlighted && <Badge tone="info">{t("quickChatSuggested")}</Badge>}
                   {runtime && <RuntimeCLIBadge cliKind={runtime.cliKind} />}
                   <Badge tone="neutral">

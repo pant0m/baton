@@ -1,0 +1,505 @@
+package service_test
+
+import (
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/google/uuid"
+
+	"baton/server/internal/config"
+	"baton/server/internal/service"
+	"baton/server/internal/testutil"
+	db "baton/server/pkg/db/generated"
+	"baton/server/pkg/db/pgconv"
+	"baton/server/pkg/protocol"
+)
+
+func TestChiefOfStaffSeedingAutoBindAndArchiveProtection(t *testing.T) {
+	pool := testutil.NewDB(t)
+	ctx := t.Context()
+	q := db.New(pool)
+
+	owner := createWorkspaceUser(t, q, "cos-owner@example.com")
+	wsSvc := service.NewWorkspaceService(pool, q, statusClock)
+	ws, err := wsSvc.Create(ctx, owner, service.CreateWorkspaceInput{Name: "Chief WS", Slug: "chief-ws"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	agents := service.NewAgentService(pool, q, statusClock)
+	list, err := agents.List(ctx, ws.ID, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list) != 1 {
+		t.Fatalf("new workspace agents = %+v, want 1 chief of staff", list)
+	}
+	chief := list[0]
+	if !chief.IsChiefOfStaff || chief.Name != service.ChiefOfStaffDefaultName || chief.Description != service.ChiefOfStaffDefaultDescription || chief.RuntimeID != nil {
+		t.Fatalf("seeded chief = %+v", chief)
+	}
+
+	// Archive protection
+	_, err = agents.Archive(ctx, ws.ID, chief.ID)
+	var valErr service.ErrValidation
+	if !errors.As(err, &valErr) || valErr.Field != "agent" {
+		t.Fatalf("Archive(chief) = %v, want ErrValidation{Field: agent}", err)
+	}
+
+	// EnsureChiefOfStaff is idempotent
+	ensured, err := agents.EnsureChiefOfStaff(ctx, ws.ID, owner)
+	if err != nil || ensured.ID != chief.ID {
+		t.Fatalf("EnsureChiefOfStaff = %+v, %v", ensured, err)
+	}
+
+	// Auto-bind on first runtime registration + publish EventAgentChanged
+	runtimes := service.NewRuntimeService(pool, q, statusClock)
+	var events []string
+	runtimes.SetPublisher(testEventPublisher(func(ev service.Event) {
+		if ev.Type == service.EventAgentChanged {
+			events = append(events, fmt.Sprintf("%s:%v", ev.Type, ev.Value))
+		}
+	}))
+	reg1, err := runtimes.Register(ctx, ws.ID, owner, runtimeInput())
+	if err != nil {
+		t.Fatal(err)
+	}
+	firstRuntimeID := reg1.Runtimes[0].ID
+
+	after1, err := agents.Get(ctx, ws.ID, chief.ID)
+	if err != nil || after1.RuntimeID == nil || *after1.RuntimeID != firstRuntimeID {
+		t.Fatalf("chief after first runtime register = %+v, %v; want runtime %s", after1, err, firstRuntimeID)
+	}
+	if !slices.Contains(events, fmt.Sprintf("%s:%s", service.EventAgentChanged, chief.ID)) {
+		t.Fatalf("expected EventAgentChanged for chief %s, got %v", chief.ID, events)
+	}
+
+	// Second runtime registration must NOT overwrite already-bound runtime
+	events = nil
+	in2 := runtimeInput()
+	in2.MachineID = "machine-02"
+	in2.MachineName = "Second Machine"
+	if _, err := runtimes.Register(ctx, ws.ID, owner, in2); err != nil {
+		t.Fatal(err)
+	}
+	after2, err := agents.Get(ctx, ws.ID, chief.ID)
+	if err != nil || after2.RuntimeID == nil || *after2.RuntimeID != firstRuntimeID {
+		t.Fatalf("chief after second runtime register = %+v, %v; want unchanged runtime %s", after2, err, firstRuntimeID)
+	}
+	if len(events) != 0 {
+		t.Fatalf("unexpected EventAgentChanged on second runtime register: %v", events)
+	}
+}
+
+type testEventPublisher func(service.Event)
+
+func (f testEventPublisher) Publish(ev service.Event) {
+	f(ev)
+}
+
+func TestSixKindMentionsParsingAndValidation(t *testing.T) {
+	f := newMultiAgentSquadFixture(t)
+	ctx := t.Context()
+
+	worker := f.createBoundAgent(t, "MentionWorker")
+	squad, err := f.squads.Create(ctx, f.ws, f.owner, service.SquadInput{
+		Name:          new("MentionSquad"),
+		LeaderAgentID: &worker.ID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	projects := service.NewProjectService(f.pool, f.q, statusClock, nil)
+	proj, err := projects.Create(ctx, f.ws, f.owner, service.ProjectInput{Name: new("MentionProject")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wfID, err := f.q.GetDefaultWorkflowID(ctx, f.ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	issue, err := f.issues.Create(ctx, f.ws, f.actor, service.IssueInput{Title: new("MentionIssue")})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	body := strings.Join([]string{
+		fmt.Sprintf("[Owner](mention://member/%s)", f.owner),
+		fmt.Sprintf("[Worker](mention://agent/%s)", worker.ID),
+		fmt.Sprintf("[Squad](mention://squad/%s)", squad.ID),
+		fmt.Sprintf("[Issue](mention://issue/%s)", issue.ID),
+		fmt.Sprintf("[Project](mention://project/%s)", proj.ID),
+		fmt.Sprintf("[Workflow](mention://workflow/%s)", wfID),
+		fmt.Sprintf("[Bad](mention://unknown/%s)", uuid.New()),
+	}, " ")
+
+	parsed := service.ParseMentions(body)
+	want := []service.Mention{
+		{Type: "member", ID: f.owner},
+		{Type: "agent", ID: worker.ID},
+		{Type: "squad", ID: squad.ID},
+		{Type: "issue", ID: issue.ID},
+		{Type: "project", ID: proj.ID},
+		{Type: "workflow", ID: wfID},
+	}
+	if !slices.Equal(parsed, want) {
+		t.Fatalf("ParseMentions = %+v, want %+v", parsed, want)
+	}
+
+	// Valid 6-kind comment mention succeeds
+	if _, err := f.comments.Create(ctx, f.ws, issue.Identifier, f.actor, service.CreateCommentInput{Body: body}); err != nil {
+		t.Fatalf("Create comment with 6-kind mentions failed: %v", err)
+	}
+
+	// Cross-workspace or missing project/workflow mention fails validation
+	wsSvc := service.NewWorkspaceService(f.pool, f.q, statusClock)
+	otherWSRow, err := wsSvc.Create(ctx, f.owner, service.CreateWorkspaceInput{Name: "Other", Slug: "other-mentions"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherWS := otherWSRow.ID
+	otherProj, err := projects.Create(ctx, otherWS, f.owner, service.ProjectInput{Name: new("OtherProj")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherWF, err := f.q.GetDefaultWorkflowID(ctx, otherWS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, badBody := range []string{
+		fmt.Sprintf("[CrossProj](mention://project/%s)", otherProj.ID),
+		fmt.Sprintf("[MissingProj](mention://project/%s)", uuid.New()),
+		fmt.Sprintf("[CrossWF](mention://workflow/%s)", otherWF),
+		fmt.Sprintf("[MissingWF](mention://workflow/%s)", uuid.New()),
+	} {
+		_, err := f.comments.Create(ctx, f.ws, issue.Identifier, f.actor, service.CreateCommentInput{Body: badBody})
+		var vErr service.ErrValidation
+		if !errors.As(err, &vErr) {
+			t.Errorf("comment %q err = %v, want ErrValidation", badBody, err)
+		}
+	}
+}
+
+func TestChatContextSkillAndAboutMeBundleAssembly(t *testing.T) {
+	f := newMultiAgentSquadFixture(t)
+	ctx := t.Context()
+
+	account := service.NewAccountService(f.pool, f.q, config.Config{}, statusClock, nil)
+	if _, err := account.UpdateAboutMe(ctx, f.owner, "  Platform architect focused on Go & Vue.  "); err != nil {
+		t.Fatal(err)
+	}
+
+	chief, err := f.agents.EnsureChiefOfStaff(ctx, f.ws, f.owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	worker := f.createBoundAgent(t, "BackendWorker")
+	squad, err := f.squads.Create(ctx, f.ws, f.owner, service.SquadInput{
+		Name:          new("ReviewSquad"),
+		Description:   new("Handles backend reviews"),
+		Mode:          new("parallel_review"),
+		LeaderAgentID: &worker.ID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	projects := service.NewProjectService(f.pool, f.q, statusClock, nil)
+	proj, err := projects.Create(ctx, f.ws, f.owner, service.ProjectInput{
+		Name:        new("Baton Core"),
+		Description: new("Core platform repo"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wfID, err := f.q.GetDefaultWorkflowID(ctx, f.ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	issue, err := f.issues.Create(ctx, f.ws, f.actor, service.IssueInput{
+		Title:       new("Implement Feature X"),
+		Description: new("Feature X details"),
+		Priority:    new("high"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	skills := service.NewSkillService(f.pool, f.q, statusClock)
+	imported, err := skills.ImportBundle(ctx, f.ws, f.owner, service.SkillImportBundle{
+		Name:        "code-review",
+		Description: "Structured code review checklist",
+		Content:     "# Review Checklist\nCheck tests.",
+		Files:       []service.SkillFileInput{{RelPath: "checklist.md", Content: "Verify edge cases"}},
+	}, "abort")
+	if err != nil {
+		t.Fatal(err)
+	}
+	skill := imported.Skill
+
+	wsSvc := service.NewWorkspaceService(f.pool, f.q, statusClock)
+	otherWSRow, err := wsSvc.Create(ctx, f.owner, service.CreateWorkspaceInput{Name: "OtherChatWS", Slug: "other-chat-ws"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherWS := otherWSRow.ID
+	otherProj, err := projects.Create(ctx, otherWS, f.owner, service.ProjectInput{Name: new("SecretProject")})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	chats := service.NewChatService(f.pool, f.q, statusClock, f.runs)
+	chat, err := chats.Create(ctx, f.ws, f.owner, service.CreateChatInput{AgentID: chief.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	msgBody := strings.Join([]string{
+		fmt.Sprintf("Review [Baton Core](mention://project/%s)", proj.ID), // duplicates ContextProjectID
+		fmt.Sprintf("with [BackendWorker](mention://agent/%s)", worker.ID),
+		fmt.Sprintf("and [ReviewSquad](mention://squad/%s)", squad.ID),
+		fmt.Sprintf("for [Issue](mention://issue/%s)", issue.ID),
+		fmt.Sprintf("using [Workflow](mention://workflow/%s)", wfID),
+		fmt.Sprintf("cc [Owner](mention://member/%s)", f.owner),
+		fmt.Sprintf("ignore [Other](mention://project/%s)", otherProj.ID),
+	}, " ")
+
+	sent, err := chats.SendMessage(ctx, f.ws, f.owner, chat.ID, service.SendChatMessageInput{
+		Body:             msgBody,
+		SkillSlug:        "CODE-REVIEW", // case-insensitive match for "code-review"
+		ContextProjectID: &proj.ID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	bundle := f.claimByRunID(t, sent.Run.ID)
+	if !bundle.Agent.IsChiefOfStaff {
+		t.Fatal("expected bundle.Agent.IsChiefOfStaff == true")
+	}
+	if bundle.UserAboutMe != "Platform architect focused on Go & Vue." {
+		t.Fatalf("bundle.UserAboutMe = %q", bundle.UserAboutMe)
+	}
+	if bundle.Chat == nil {
+		t.Fatal("expected bundle.Chat to be populated")
+	}
+	if bundle.Chat.RequestedSkill == nil || bundle.Chat.RequestedSkill.ID != skill.ID || len(bundle.Chat.RequestedSkill.Files) != 1 {
+		t.Fatalf("bundle.Chat.RequestedSkill = %+v, want skill %s with 1 file", bundle.Chat.RequestedSkill, skill.ID)
+	}
+	if len(bundle.Chat.ContextItems) != 6 {
+		t.Fatalf("bundle.Chat.ContextItems len = %d (%+v), want 6 deduplicated workspace-scoped items", len(bundle.Chat.ContextItems), bundle.Chat.ContextItems)
+	}
+	kinds := map[string]protocol.ChatContextItem{}
+	for _, item := range bundle.Chat.ContextItems {
+		kinds[item.Kind] = item
+		if item.ID == otherProj.ID.String() {
+			t.Fatal("cross-workspace project leaked into Chat.ContextItems")
+		}
+	}
+	for _, wantKind := range []string{"project", "agent", "squad", "issue", "workflow", "member"} {
+		if _, ok := kinds[wantKind]; !ok {
+			t.Errorf("missing context item kind %q in %+v", wantKind, bundle.Chat.ContextItems)
+		}
+	}
+}
+
+func TestJoinedParentWakeup(t *testing.T) {
+	f := newMultiAgentSquadFixture(t)
+	ctx := t.Context()
+
+	parentAgent := f.createBoundAgent(t, "ParentOrchestrator")
+	parent, err := f.issues.Create(ctx, f.ws, f.actor, service.IssueInput{
+		Title:       new("Epic Task"),
+		StatusKey:   new("backlog"), // avoid initial assign run
+		SetAssignee: true,
+		Assignee:    &service.Actor{Type: service.ActorAgent, ID: parentAgent.ID},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	child1, err := f.issues.Create(ctx, f.ws, f.actor, service.IssueInput{
+		Title:    new("Subtask 1"),
+		ParentID: new(pgconv.UUID(parent.ID)),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	child2, err := f.issues.Create(ctx, f.ws, f.actor, service.IssueInput{
+		Title:    new("Subtask 2"),
+		ParentID: new(pgconv.UUID(parent.ID)),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	listParentRuns := func(issueID uuid.UUID) []db.Run {
+		t.Helper()
+		runs, _, err := f.runs.List(ctx, f.ws, service.RunListInput{IssueID: pgconv.UUID(issueID), Limit: 20})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return runs
+	}
+
+	// 1 of 2 children done -> NO wakeup on parent
+	ctxActor := service.WithMemberActor(ctx, f.owner)
+	if _, err := f.issues.Move(ctxActor, f.ws, child1.Identifier, service.IssueMoveInput{StatusKey: "done"}); err != nil {
+		t.Fatal(err)
+	}
+	if runs := listParentRuns(parent.ID); len(runs) != 0 {
+		t.Fatalf("after 1 of 2 done, parent runs = %+v, want 0", runs)
+	}
+
+	// 2 of 2 children done (via Update) -> EXACTLY 1 children_completed wakeup on parent
+	if _, err := f.issues.Update(ctxActor, f.ws, child2.Identifier, service.IssueInput{StatusKey: new("done")}); err != nil {
+		t.Fatal(err)
+	}
+	runs := listParentRuns(parent.ID)
+	if len(runs) != 1 || runs[0].TriggerKind != "children_completed" || runs[0].AgentID != parentAgent.ID {
+		t.Fatalf("after 2 of 2 done, parent runs = %+v, want 1 children_completed for %s", runs, parentAgent.ID)
+	}
+
+	// Idempotent dedup: moving child2 to cancelled (closed category) while children_completed is queued must NOT enqueue a second run
+	if _, err := f.issues.Move(ctxActor, f.ws, child2.Identifier, service.IssueMoveInput{StatusKey: "cancelled"}); err != nil {
+		t.Fatal(err)
+	}
+	if runsAfter := listParentRuns(parent.ID); len(runsAfter) != 1 {
+		t.Fatalf("after duplicate terminal child move, parent runs = %d, want 1", len(runsAfter))
+	}
+
+	// Claim parent run -> bundle.JoinedChildren contains both children!
+	bundle := f.claimByRunID(t, runs[0].ID)
+	if len(bundle.JoinedChildren) != 2 {
+		t.Fatalf("bundle.JoinedChildren = %+v, want 2 children", bundle.JoinedChildren)
+	}
+	if bundle.JoinedChildren[0].ID != child1.ID || bundle.JoinedChildren[0].Category != "done" ||
+		bundle.JoinedChildren[1].ID != child2.ID || bundle.JoinedChildren[1].Category != "done" {
+		t.Fatalf("unexpected JoinedChildren = %+v", bundle.JoinedChildren)
+	}
+
+	// Squad-assigned parent with all children cancelled (0 done) -> NO wakeup
+	leader := f.createBoundAgent(t, "SquadParentLeader")
+	sq, err := f.squads.Create(ctx, f.ws, f.owner, service.SquadInput{
+		Name:          new("ParentSquad"),
+		LeaderAgentID: &leader.ID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqParent, err := f.issues.Create(ctx, f.ws, f.actor, service.IssueInput{
+		Title:       new("Squad Epic"),
+		StatusKey:   new("backlog"),
+		SetAssignee: true,
+		Assignee:    &service.Actor{Type: service.ActorSquad, ID: sq.ID},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqChild, err := f.issues.Create(ctx, f.ws, f.actor, service.IssueInput{
+		Title:    new("Squad Subtask"),
+		ParentID: new(pgconv.UUID(sqParent.ID)),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.issues.Move(ctxActor, f.ws, sqChild.Identifier, service.IssueMoveInput{StatusKey: "cancelled"}); err != nil {
+		t.Fatal(err)
+	}
+	if sqRuns := listParentRuns(sqParent.ID); len(sqRuns) != 0 {
+		t.Fatalf("all-cancelled children should not wake parent: runs=%+v", sqRuns)
+	}
+	// Moving child to done DOES wake squad leader!
+	if _, err := f.issues.Move(ctxActor, f.ws, sqChild.Identifier, service.IssueMoveInput{StatusKey: "done"}); err != nil {
+		t.Fatal(err)
+	}
+	sqRuns := listParentRuns(sqParent.ID)
+	if len(sqRuns) != 1 || sqRuns[0].TriggerKind != "children_completed" || sqRuns[0].AgentID != leader.ID || sqRuns[0].SquadID.Bytes != sq.ID {
+		t.Fatalf("squad parent wakeup runs = %+v", sqRuns)
+	}
+}
+
+func TestSquadBriefPreviewAndAccountAboutMe(t *testing.T) {
+	f := newMultiAgentSquadFixture(t)
+	ctx := t.Context()
+
+	leader := f.createBoundAgent(t, "Synthesizer")
+	rev := f.createBoundAgent(t, "SecReviewer")
+
+	prSquad, err := f.squads.Create(ctx, f.ws, f.owner, service.SquadInput{
+		Name:          new("Parallel Review"),
+		Mode:          new("parallel_review"),
+		Instructions:  new("Check security and tests."),
+		LeaderAgentID: &leader.ID,
+		Members: &[]service.SquadMemberInput{
+			{MemberType: service.ActorAgent, MemberID: leader.ID, Role: "Lead Synthesizer"},
+			{MemberType: service.ActorAgent, MemberID: rev.ID, Role: "Security Reviewer"},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	previews, err := f.squads.BriefPreview(ctx, f.ws, prSquad.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(previews) != 2 {
+		t.Fatalf("BriefPreview len = %d, want 2", len(previews))
+	}
+	var leaderPreview, memberPreview service.SquadMemberBriefPreview
+	for _, p := range previews {
+		if p.IsLeader {
+			leaderPreview = p
+		} else {
+			memberPreview = p
+		}
+	}
+	if !strings.Contains(leaderPreview.BriefMarkdown, "Rules (parallel_review synthesis)") {
+		t.Errorf("leader brief missing synthesis rules:\n%s", leaderPreview.BriefMarkdown)
+	}
+	if !strings.Contains(memberPreview.BriefMarkdown, "Review Rule (parallel_review)") || !strings.Contains(memberPreview.BriefMarkdown, "Security Reviewer") {
+		t.Errorf("member brief missing reviewer rules/role:\n%s", memberPreview.BriefMarkdown)
+	}
+
+	// Maker-checker brief preview
+	mcSquad, err := f.squads.Create(ctx, f.ws, f.owner, service.SquadInput{
+		Name:          new("Maker Checker"),
+		Mode:          new("maker_checker"),
+		LeaderAgentID: &leader.ID,
+		Members: &[]service.SquadMemberInput{
+			{MemberType: service.ActorAgent, MemberID: leader.ID, Role: "Checker"},
+			{MemberType: service.ActorAgent, MemberID: rev.ID, Role: "Maker"},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mcPreviews, err := f.squads.BriefPreview(ctx, f.ws, mcSquad.ID)
+	if err != nil || len(mcPreviews) != 2 {
+		t.Fatalf("mc BriefPreview = %+v, %v", mcPreviews, err)
+	}
+	for _, p := range mcPreviews {
+		if p.IsLeader && !strings.Contains(p.BriefMarkdown, "Rules (maker_checker checker)") {
+			t.Errorf("mc leader brief missing checker rules:\n%s", p.BriefMarkdown)
+		}
+		if !p.IsLeader && !strings.Contains(p.BriefMarkdown, "Maker Rule (maker_checker)") {
+			t.Errorf("mc member brief missing maker rules:\n%s", p.BriefMarkdown)
+		}
+	}
+
+	// AccountService UpdateAboutMe validation
+	account := service.NewAccountService(f.pool, f.q, config.Config{}, statusClock, nil)
+	if _, err := account.UpdateAboutMe(ctx, f.owner, strings.Repeat("a", 2001)); !errors.As(err, new(service.ErrValidation)) {
+		t.Fatalf("2001-rune about_me err = %v, want ErrValidation", err)
+	}
+	if _, err := account.UpdateAboutMe(ctx, f.owner, "bad\x00text"); !errors.As(err, new(service.ErrValidation)) {
+		t.Fatalf("NUL about_me err = %v, want ErrValidation", err)
+	}
+	updated, err := account.UpdateAboutMe(ctx, f.owner, "  Hello Baton  ")
+	if err != nil || updated.AboutMe != "Hello Baton" {
+		t.Fatalf("UpdateAboutMe = %+v, %v", updated, err)
+	}
+}

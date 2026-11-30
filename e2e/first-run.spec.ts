@@ -56,7 +56,8 @@ test("post-login onboarding roadmap and in-workspace setup guide support dismiss
   await createWorkspace(page, workspace);
   const guide = page.getByRole("group", { name: t("guideTitle") });
   await expect(guide).toBeVisible();
-  await expect(guide.getByText(t("guideProgress", { done: 0, total: 3 }), { exact: true })).toBeVisible();
+  // A new workspace seeds the built-in Chief of Staff ("接力官"), so Step 2 (agent ready) starts completed.
+  await expect(guide.getByText(t("guideProgress", { done: 1, total: 3 }), { exact: true })).toBeVisible();
   await expect(guide.getByRole("button", { name: t("guideStepRuntime"), exact: true }))
     .toHaveAttribute("aria-pressed", "true");
   await expect(guide.getByText(`--workspace ${workspace.slug}`)).toBeVisible();

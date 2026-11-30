@@ -11,7 +11,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
-	"unicode"
 	"unicode/utf8"
 
 	"baton/server/pkg/protocol"
@@ -138,6 +137,9 @@ func buildRunPromptWithWorktree(bundle *protocol.RunExecutionBundle, resumed boo
 func buildIssuePrompt(bundle *protocol.RunExecutionBundle, worktree *localWorktreeSession) string {
 	issue := bundle.Issue
 	var prompt strings.Builder
+	if about := strings.TrimSpace(bundle.UserAboutMe); about != "" {
+		fmt.Fprintf(&prompt, "## About the User\n%s\n\n", about)
+	}
 	fmt.Fprintf(&prompt, "Baton issue %s: %s\nPriority: %s\nStatus: %s\n", issue.Identifier, issue.Title, issue.Priority, issue.StatusKey)
 	if bundle.Project != nil && bundle.Project.Name != "" {
 		fmt.Fprintf(&prompt, "Project: %s\n", bundle.Project.Name)
@@ -177,6 +179,14 @@ func buildIssuePrompt(bundle *protocol.RunExecutionBundle, worktree *localWorktr
 
 	if sq := bundle.Squad; sq != nil {
 		writeSquadSection(&prompt, sq, bundle.Run.TriggerKind)
+	}
+
+	if len(bundle.JoinedChildren) > 0 {
+		prompt.WriteString("\n## All Sub-Issues Completed\n")
+		for _, child := range bundle.JoinedChildren {
+			fmt.Fprintf(&prompt, "- %s: %s [%s]\n", child.Identifier, child.Title, child.StatusKey)
+		}
+		prompt.WriteString("All sub-issues have completed. Review all sub-issue deliveries and comments, synthesize the findings, and advance this parent issue.\n")
 	}
 
 	if len(bundle.Inputs) > 0 {
@@ -266,129 +276,8 @@ func buildWorktreeRepairPrompt(plan *deliveryRepairPlan) string {
 }
 
 func writeSquadSection(prompt *strings.Builder, sq *protocol.SquadBriefingSnapshot, triggerKind string) {
-	prompt.WriteString("\n## Squad Collaboration\n")
-	fmt.Fprintf(prompt, "Squad: %s\nMode: %s\nYour role: %s\n", sq.Name, sq.Mode, sq.Role)
-
-	if sq.IsGuest {
-		prompt.WriteString("Guest note: You are participating on this issue as a guest squad. Do NOT change the issue status; ownership and status authority remain with the issue owner.\n")
-	}
-
-	switch sq.Role {
-	case "leader":
-		switch sq.Mode {
-		case "direct_handoff":
-			prompt.WriteString("Rules (direct_handoff): You are the squad leader. Dispatch tasks to active squad members by @-mentioning their exact mention token in a comment. Members may hand off directly to other squad members (subject to caps: 3 back-and-forth rounds per pair and 20 direct handoffs per 24 hours on this issue) and will escalate back to you if blocked or when caps are reached.\n")
-		case "parallel_review":
-			if triggerKind == "squad_synthesis" {
-				prompt.WriteString("Rules (parallel_review synthesis): All parallel reviewers have completed their turns. Read their review comments on this issue (using baton_issue_comments or issue comment list), synthesize their findings, resolve any conflicting recommendations, post a consolidated synthesis report comment, and move the issue forward if ready.\n")
-			} else {
-				prompt.WriteString("Rules (parallel_review): You are the synthesizer and leader of this parallel review squad. Synthesize parallel reviewer findings into a unified decision and coordinate next steps.\n")
-			}
-		case "maker_checker":
-			if triggerKind == "squad_review" {
-				prompt.WriteString("Rules (maker_checker checker): You are the Checker (Reviewer). Audit the Maker's commits, diff, and test results against the issue requirements and acceptance criteria. If changes are needed, post a comment @-mentioning the Maker using their exact mention token from the roster with actionable fixes (do NOT move the issue forward). If approved, post your approval summary and move the issue forward.\n")
-			} else {
-				prompt.WriteString("Rules (maker_checker): You are the Checker (Reviewer) and squad leader. Audit work produced by the Maker; @-mention the Maker with actionable fixes if changes are required, or approve and advance the issue when verified.\n")
-			}
-		default:
-			prompt.WriteString("Rules (leader_dispatch): You are the squad leader. Dispatch tasks to active squad members by @-mentioning their exact mention token in a comment. Members return their results directly to you when they reply; synthesize their work and coordinate next steps.\n")
-		}
-		writeSquadRoster(prompt, "Active Squad Roster", sq.Members)
-		if sq.Instructions != "" {
-			fmt.Fprintf(prompt, "Squad Instructions:\n%s\n", sq.Instructions)
-		}
-	case "member":
-		if sq.RoleDescription != "" {
-			fmt.Fprintf(prompt, "Your Role Description:\n%s\n", sq.RoleDescription)
-		}
-		writeSquadRoster(prompt, "Active Peer Roster", sq.Members)
-		if sq.Instructions != "" {
-			fmt.Fprintf(prompt, "Squad Instructions:\n%s\n", sq.Instructions)
-		}
-		switch sq.Mode {
-		case "direct_handoff":
-			prompt.WriteString("Handoff Rule (direct_handoff): To hand off directly, @-mention the next squad member or the squad leader using their exact mention token from the roster above. Direct handoffs are capped (3 alternating rounds per pair, 20 per 24h) and escalate to the leader if exceeded or if no next member is mentioned.\n")
-		case "parallel_review":
-			prompt.WriteString("Review Rule (parallel_review): Post a structured review comment covering your perspective WITHOUT @-mentioning peers or changing the issue status. Once all parallel reviewers finish, Baton automatically dispatches the squad leader to synthesize the reviews.\n")
-		case "maker_checker":
-			prompt.WriteString("Maker Rule (maker_checker): You are the Maker (Builder). Implement the changes, run tests, commit your work cleanly on the task branch, and post a concise implementation summary comment WITHOUT moving the issue status. When your run completes, Baton automatically dispatches the Checker (squad leader) to audit your work.\n")
-		default:
-			prompt.WriteString("Return Rule (leader_dispatch): Post your results in a reply comment without handing off to peers; your reply will automatically return results to the squad leader.\n")
-		}
-	default:
-		writeSquadRoster(prompt, "Active Squad Roster", sq.Members)
-		if sq.Instructions != "" {
-			fmt.Fprintf(prompt, "Squad Instructions:\n%s\n", sq.Instructions)
-		}
-	}
-}
-
-func writeSquadRoster(prompt *strings.Builder, heading string, members []protocol.SquadMemberSnapshot) {
-	if len(members) == 0 {
-		return
-	}
-	fmt.Fprintf(prompt, "%s:\n", heading)
-	prompt.WriteString("| Member | Mention Token | Type | Role |\n")
-	prompt.WriteString("| --- | --- | --- | --- |\n")
-	for _, m := range members {
-		mentionKind := "member"
-		if m.MemberType == "agent" {
-			mentionKind = "agent"
-		}
-		name := m.Name
-		if name == "" {
-			name = m.MemberID.String()
-		}
-		label := sanitizeMentionLabel(name, m.MemberID.String())
-		token := fmt.Sprintf("[%s](mention://%s/%s)", label, mentionKind, m.MemberID.String())
-		role := m.Role
-		if m.IsLeader {
-			if role != "" {
-				role = "(leader) " + role
-			} else {
-				role = "(leader)"
-			}
-		}
-		fmt.Fprintf(prompt, "| %s | %s | %s | %s |\n",
-			escapeTableCell(name), token, escapeTableCell(m.MemberType), escapeTableCell(role))
-	}
-}
-
-// sanitizeMentionLabel builds a parser-safe markdown link label for [Label](mention://...)
-// by removing characters that could terminate or break mention parsing or table cells.
-func sanitizeMentionLabel(name, fallback string) string {
-	var b strings.Builder
-	prevSpace := true
-	for _, r := range name {
-		if unicode.IsControl(r) || r == '[' || r == ']' || r == '\\' || r == '`' || r == '<' || r == '>' || r == '|' {
-			if !prevSpace {
-				b.WriteByte(' ')
-				prevSpace = true
-			}
-			continue
-		}
-		if unicode.IsSpace(r) {
-			if !prevSpace {
-				b.WriteByte(' ')
-				prevSpace = true
-			}
-			continue
-		}
-		b.WriteRune(r)
-		prevSpace = false
-	}
-	label := strings.TrimSpace(b.String())
-	if label == "" {
-		return fallback
-	}
-	return label
-}
-
-func escapeTableCell(s string) string {
-	s = strings.ReplaceAll(s, "\r\n", " ")
-	s = strings.ReplaceAll(s, "\n", " ")
-	s = strings.ReplaceAll(s, "|", `\|`)
-	return s
+	prompt.WriteByte('\n')
+	prompt.WriteString(protocol.FormatSquadBrief(sq, triggerKind))
 }
 
 func buildChatPrompt(bundle *protocol.RunExecutionBundle, resumed bool) string {
@@ -397,13 +286,17 @@ func buildChatPrompt(bundle *protocol.RunExecutionBundle, resumed bool) string {
 		return ""
 	}
 	if resumed {
+		base := chat.TriggerBody
 		if chat.Title != "" && chat.TriggerBody == "" {
-			return fmt.Sprintf("Chat: %s\n", chat.Title)
+			base = fmt.Sprintf("Chat: %s\n", chat.Title)
 		}
-		return chat.TriggerBody
+		return appendChatTurnSuffix(base, chat)
 	}
 
 	var prefix strings.Builder
+	if about := strings.TrimSpace(bundle.UserAboutMe); about != "" {
+		fmt.Fprintf(&prefix, "## About the User\n%s\n\n", about)
+	}
 	if chat.Title != "" {
 		fmt.Fprintf(&prefix, "Chat: %s\n\n", chat.Title)
 	}
@@ -424,7 +317,7 @@ func buildChatPrompt(bundle *protocol.RunExecutionBundle, resumed bool) string {
 	}
 
 	if len(history) == 0 {
-		return prefix.String() + chat.TriggerBody
+		return appendChatTurnSuffix(prefix.String()+chat.TriggerBody, chat)
 	}
 
 	entries := make([]string, 0, len(history))
@@ -441,7 +334,34 @@ func buildChatPrompt(bundle *protocol.RunExecutionBundle, resumed bool) string {
 	}
 
 	boundedHistory := formatBoundedEntries(entries, maxPromptInputsBytes, chatHistoryTruncatedNotice)
-	return prefix.String() + "Conversation history:\n" + boundedHistory + "\n\nCurrent message:\n" + chat.TriggerBody
+	return appendChatTurnSuffix(prefix.String()+"Conversation history:\n"+boundedHistory+"\n\nCurrent message:\n"+chat.TriggerBody, chat)
+}
+
+func appendChatTurnSuffix(base string, chat *protocol.ChatExecutionSnapshot) string {
+	if len(chat.ContextItems) == 0 && chat.RequestedSkill == nil {
+		return base
+	}
+	var b strings.Builder
+	b.WriteString(base)
+	if len(chat.ContextItems) > 0 {
+		b.WriteString("\n\n## Referenced Workspace Context\n")
+		for _, item := range chat.ContextItems {
+			if summary := strings.TrimSpace(item.Summary); summary != "" {
+				fmt.Fprintf(&b, "- [%s] %s (%s): %s\n", item.Kind, item.Label, item.ID, summary)
+			} else {
+				fmt.Fprintf(&b, "- [%s] %s (%s)\n", item.Kind, item.Label, item.ID)
+			}
+		}
+	}
+	if chat.RequestedSkill != nil {
+		if len(chat.ContextItems) > 0 {
+			b.WriteByte('\n')
+		} else {
+			b.WriteString("\n\n")
+		}
+		fmt.Fprintf(&b, "## Requested Skill\nUse skill %q for this turn.\n", chat.RequestedSkill.Name)
+	}
+	return b.String()
 }
 
 // formatBoundedEntries joins entries with "\n\n" up to maxBytes. If the full list exceeds

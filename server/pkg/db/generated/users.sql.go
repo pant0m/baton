@@ -14,7 +14,7 @@ import (
 const createUser = `-- name: CreateUser :one
 INSERT INTO users (email, name)
 VALUES ($1, $2)
-RETURNING id, email, name, created_at
+RETURNING id, email, name, created_at, about_me
 `
 
 type CreateUserParams struct {
@@ -30,12 +30,13 @@ func (q *Queries) CreateUser(ctx context.Context, arg CreateUserParams) (User, e
 		&i.Email,
 		&i.Name,
 		&i.CreatedAt,
+		&i.AboutMe,
 	)
 	return i, err
 }
 
 const getUserByEmail = `-- name: GetUserByEmail :one
-SELECT id, email, name, created_at FROM users
+SELECT id, email, name, created_at, about_me FROM users
 WHERE email = $1
 `
 
@@ -47,12 +48,13 @@ func (q *Queries) GetUserByEmail(ctx context.Context, email string) (User, error
 		&i.Email,
 		&i.Name,
 		&i.CreatedAt,
+		&i.AboutMe,
 	)
 	return i, err
 }
 
 const getUserByID = `-- name: GetUserByID :one
-SELECT id, email, name, created_at FROM users
+SELECT id, email, name, created_at, about_me FROM users
 WHERE id = $1
 `
 
@@ -64,6 +66,32 @@ func (q *Queries) GetUserByID(ctx context.Context, id uuid.UUID) (User, error) {
 		&i.Email,
 		&i.Name,
 		&i.CreatedAt,
+		&i.AboutMe,
+	)
+	return i, err
+}
+
+const updateUserAboutMe = `-- name: UpdateUserAboutMe :one
+UPDATE users
+SET about_me = $2
+WHERE id = $1
+RETURNING id, email, name, created_at, about_me
+`
+
+type UpdateUserAboutMeParams struct {
+	ID      uuid.UUID `json:"id"`
+	AboutMe string    `json:"about_me"`
+}
+
+func (q *Queries) UpdateUserAboutMe(ctx context.Context, arg UpdateUserAboutMeParams) (User, error) {
+	row := q.db.QueryRow(ctx, updateUserAboutMe, arg.ID, arg.AboutMe)
+	var i User
+	err := row.Scan(
+		&i.ID,
+		&i.Email,
+		&i.Name,
+		&i.CreatedAt,
+		&i.AboutMe,
 	)
 	return i, err
 }
@@ -72,7 +100,7 @@ const updateUserName = `-- name: UpdateUserName :one
 UPDATE users
 SET name = $2
 WHERE id = $1
-RETURNING id, email, name, created_at
+RETURNING id, email, name, created_at, about_me
 `
 
 type UpdateUserNameParams struct {
@@ -88,6 +116,7 @@ func (q *Queries) UpdateUserName(ctx context.Context, arg UpdateUserNameParams) 
 		&i.Email,
 		&i.Name,
 		&i.CreatedAt,
+		&i.AboutMe,
 	)
 	return i, err
 }

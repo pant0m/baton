@@ -387,6 +387,7 @@ func restartRunningBackgroundDaemon(cmd *cobra.Command, deps Deps) error {
 	cfg := daemon.Config{
 		APIURL:         state.ServerURL,
 		WorkspaceID:    state.WorkspaceID,
+		AllWorkspaces:  state.AllWorkspaces,
 		DataDir:        dataDir,
 		MachineName:    machineName,
 		BrowseRoot:     browseRoot,

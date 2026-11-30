@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -447,7 +448,22 @@ func (s *RunService) loadExecutionBundle(ctx context.Context, claim db.Run, owne
 			ID: agent.ID, Name: agent.Name, Instructions: agent.Instructions, Model: agent.Model,
 			ThinkingLevel: agent.ThinkingLevel, EnvVars: map[string]string{}, CustomArgs: []string{},
 			MaxRunTokens: pgconv.PtrInt8(agent.MaxRunTokens), MaxRunCostUSD: pgconv.PtrFloat8(agent.MaxRunCostUsd),
-			DoomLoopProtection: agent.DoomLoopProtection,
+			DoomLoopProtection: agent.DoomLoopProtection, IsChiefOfStaff: agent.IsChiefOfStaff,
+		}
+		if row.TriggeredByType == ActorMember && row.TriggeredByID != uuid.Nil {
+			isMember, err := isIssueMember(ctx, q, wsID, row.TriggeredByID)
+			if err != nil {
+				return err
+			}
+			if isMember {
+				user, err := q.GetUserByID(ctx, row.TriggeredByID)
+				if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+					return fmt.Errorf("read trigger user about_me: %w", err)
+				}
+				if err == nil {
+					out.UserAboutMe = strings.TrimSpace(user.AboutMe)
+				}
+			}
 		}
 		if err := json.Unmarshal(agent.EnvVars, &out.Agent.EnvVars); err != nil {
 			return errors.New("decode execution agent environment")
@@ -547,6 +563,13 @@ func loadIssueRunContext(ctx context.Context, q *db.Queries, run db.Run, out *pr
 		if snapshot.BackStatusKey != nil {
 			out.WorkflowStep.BackStatusKey = *snapshot.BackStatusKey
 		}
+	}
+	if run.TriggerKind == "children_completed" && len(run.TriggerContext) > 0 {
+		var joined joinedChildrenTriggerContext
+		if err := json.Unmarshal(run.TriggerContext, &joined); err != nil {
+			return fmt.Errorf("decode joined children trigger context: %w", err)
+		}
+		out.JoinedChildren = joined.JoinedChildren
 	}
 	rows, err := q.ListRunInputs(ctx, db.ListRunInputsParams{WorkspaceID: ws, RunID: run.ID})
 	if err != nil {
@@ -675,6 +698,18 @@ func loadChatExecution(ctx context.Context, q *db.Queries, run db.Run, out *prot
 		return errors.New("chat run trigger does not match its turn")
 	}
 	out.Chat = &protocol.ChatExecutionSnapshot{ID: id, Title: chat.Title, TurnSeq: msg.TurnSeq, TriggerMessageID: msg.ID, TriggerBody: msg.Body}
+	contextItems, err := loadChatContextItems(ctx, q, ws, msg.Body, trigger.ContextProjectID)
+	if err != nil {
+		return err
+	}
+	out.Chat.ContextItems = contextItems
+	if trigger.SkillSlug != "" {
+		skill, err := loadChatRequestedSkill(ctx, q, ws, trigger.SkillSlug)
+		if err != nil {
+			return err
+		}
+		out.Chat.RequestedSkill = skill
+	}
 	session, err := q.GetAgentChatSession(ctx, db.GetAgentChatSessionParams{WorkspaceID: ws, ChatID: id, OwnerUserID: chat.OwnerUserID, AgentID: run.AgentID, RuntimeID: run.RuntimeID.Bytes})
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return err
@@ -703,6 +738,183 @@ func loadChatExecution(ctx context.Context, q *db.Queries, run db.Run, out *prot
 	}
 	slices.Reverse(out.Chat.History)
 	return nil
+}
+
+func loadChatContextItems(ctx context.Context, q *db.Queries, ws uuid.UUID, body string, ctxProjectID *uuid.UUID) ([]protocol.ChatContextItem, error) {
+	mentions := ParseMentions(body)
+	if ctxProjectID != nil && *ctxProjectID != uuid.Nil {
+		mentions = append([]Mention{{Type: "project", ID: *ctxProjectID}}, mentions...)
+	}
+	if len(mentions) == 0 {
+		return nil, nil
+	}
+	seen := make(map[Mention]struct{}, len(mentions))
+	items := make([]protocol.ChatContextItem, 0, len(mentions))
+	var issuePrefix string
+	for _, m := range mentions {
+		if _, dup := seen[m]; dup {
+			continue
+		}
+		seen[m] = struct{}{}
+		switch m.Type {
+		case ActorAgent:
+			agent, err := q.GetAgent(ctx, db.GetAgentParams{WorkspaceID: ws, ID: m.ID})
+			if errors.Is(err, pgx.ErrNoRows) {
+				continue
+			}
+			if err != nil {
+				return nil, fmt.Errorf("load chat context agent: %w", err)
+			}
+			items = append(items, protocol.ChatContextItem{
+				Kind:    "agent",
+				ID:      agent.ID.String(),
+				Label:   agent.Name,
+				Summary: summarizeContextText(agent.Description, 200),
+			})
+		case ActorSquad:
+			squad, err := q.GetSquad(ctx, db.GetSquadParams{WorkspaceID: ws, ID: m.ID})
+			if errors.Is(err, pgx.ErrNoRows) {
+				continue
+			}
+			if err != nil {
+				return nil, fmt.Errorf("load chat context squad: %w", err)
+			}
+			summary := summarizeContextText(squad.Description, 200)
+			if squad.Mode != "" {
+				if summary != "" {
+					summary = "mode=" + squad.Mode + " " + summary
+				} else {
+					summary = "mode=" + squad.Mode
+				}
+			}
+			items = append(items, protocol.ChatContextItem{
+				Kind:    "squad",
+				ID:      squad.ID.String(),
+				Label:   squad.Name,
+				Summary: summary,
+			})
+		case ActorMember:
+			name, err := runAuthorName(ctx, q, ws, ActorMember, m.ID)
+			if err != nil {
+				return nil, fmt.Errorf("load chat context member: %w", err)
+			}
+			if name == "" {
+				continue
+			}
+			items = append(items, protocol.ChatContextItem{
+				Kind:  "member",
+				ID:    m.ID.String(),
+				Label: name,
+			})
+		case "issue":
+			issue, err := q.GetIssue(ctx, db.GetIssueParams{WorkspaceID: ws, ID: m.ID})
+			if errors.Is(err, pgx.ErrNoRows) {
+				continue
+			}
+			if err != nil {
+				return nil, fmt.Errorf("load chat context issue: %w", err)
+			}
+			if issuePrefix == "" {
+				wsRow, err := issueWorkspace(ctx, q, ws)
+				if err != nil {
+					return nil, err
+				}
+				issuePrefix = wsRow.IssuePrefix
+			}
+			identifier := FormatIssueIdentifier(issuePrefix, issue.Number)
+			summaryParts := []string{"status=" + issue.StatusKey}
+			if issue.Priority != "" && issue.Priority != PriorityNone {
+				summaryParts = append(summaryParts, "priority="+issue.Priority)
+			}
+			if desc := summarizeContextText(issue.Description, 200); desc != "" {
+				summaryParts = append(summaryParts, desc)
+			}
+			items = append(items, protocol.ChatContextItem{
+				Kind:    "issue",
+				ID:      issue.ID.String(),
+				Label:   identifier + " " + issue.Title,
+				Summary: strings.Join(summaryParts, " "),
+			})
+		case "project":
+			project, err := q.GetProject(ctx, db.GetProjectParams{WorkspaceID: ws, ID: m.ID})
+			if errors.Is(err, pgx.ErrNoRows) {
+				continue
+			}
+			if err != nil {
+				return nil, fmt.Errorf("load chat context project: %w", err)
+			}
+			summary := summarizeContextText(project.Description, 200)
+			if summary == "" && project.Status != "" {
+				summary = "status=" + project.Status
+			}
+			items = append(items, protocol.ChatContextItem{
+				Kind:    "project",
+				ID:      project.ID.String(),
+				Label:   project.Name,
+				Summary: summary,
+			})
+		case "workflow":
+			workflows, err := q.ListWorkflows(ctx, db.ListWorkflowsParams{WorkspaceID: ws, WorkflowID: pgconv.UUID(m.ID)})
+			if err != nil {
+				return nil, fmt.Errorf("load chat context workflow: %w", err)
+			}
+			if len(workflows) == 0 {
+				continue
+			}
+			wf := workflows[0]
+			items = append(items, protocol.ChatContextItem{
+				Kind:    "workflow",
+				ID:      wf.ID.String(),
+				Label:   wf.Name,
+				Summary: summarizeContextText(wf.Description, 200),
+			})
+		}
+	}
+	if len(items) == 0 {
+		return nil, nil
+	}
+	return items, nil
+}
+
+func loadChatRequestedSkill(ctx context.Context, q *db.Queries, ws uuid.UUID, slug string) (*protocol.SkillBundle, error) {
+	skillID, err := q.GetSkillIDByName(ctx, db.GetSkillIDByNameParams{WorkspaceID: ws, Name: slug})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("find chat requested skill: %w", err)
+	}
+	skill, err := q.GetSkill(ctx, db.GetSkillParams{WorkspaceID: ws, ID: skillID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("load chat requested skill: %w", err)
+	}
+	files, err := q.ListSkillFiles(ctx, db.ListSkillFilesParams{WorkspaceID: ws, SkillID: skill.ID})
+	if err != nil {
+		return nil, fmt.Errorf("load chat requested skill files: %w", err)
+	}
+	bundle := &protocol.SkillBundle{
+		ID:          skill.ID,
+		Name:        skill.Name,
+		Description: skill.Description,
+		Content:     skill.Content,
+		Files:       make([]protocol.SkillFileBundle, 0, len(files)),
+	}
+	for _, f := range files {
+		bundle.Files = append(bundle.Files, protocol.SkillFileBundle{RelPath: f.RelPath, Content: f.Content})
+	}
+	return bundle, nil
+}
+
+func summarizeContextText(raw string, maxRunes int) string {
+	s := strings.Join(strings.Fields(raw), " ")
+	if utf8.RuneCountInString(s) <= maxRunes {
+		return s
+	}
+	runes := []rune(s)
+	return string(runes[:maxRunes])
 }
 
 func runTextTail(body string, budget int) string {

@@ -16,6 +16,9 @@ type RunPrincipal struct {
 	RunID, AgentID, IssueID, ChatID, WorkspaceID uuid.UUID
 	Scope                                        string
 	IsGuest                                      bool
+	IsChiefOfStaff                               bool
+	TriggerUserID                                uuid.UUID
+	TriggerUserRole                              string
 }
 
 type actorContextKey struct{}

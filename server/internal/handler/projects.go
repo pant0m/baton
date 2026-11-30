@@ -211,7 +211,8 @@ func (h *Handler) createProject(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	workspace, member, _ := middleware.WorkspaceFrom(r.Context())
-	project, err := h.projects.Create(r.Context(), workspace.ID, member.UserID, in)
+	actorUserID, _ := actorUserAndRole(r.Context(), member)
+	project, err := h.projects.Create(r.Context(), workspace.ID, actorUserID, in)
 	if err != nil {
 		h.writeProjectError(w, "create project", err)
 		return
@@ -229,7 +230,8 @@ func (h *Handler) updateProject(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	workspace, member, _ := middleware.WorkspaceFrom(r.Context())
-	project, err := h.projects.Update(r.Context(), workspace.ID, id, member.UserID, member.Role, in)
+	actorUserID, role := actorUserAndRole(r.Context(), member)
+	project, err := h.projects.Update(r.Context(), workspace.ID, id, actorUserID, role, in)
 	if err != nil {
 		h.writeProjectError(w, "update project", err)
 		return
@@ -337,7 +339,8 @@ func (h *Handler) addProjectResource(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	workspace, member, _ := middleware.WorkspaceFrom(r.Context())
-	row, err := h.projects.AddResource(r.Context(), workspace.ID, id, member.UserID, in)
+	actorUserID, _ := actorUserAndRole(r.Context(), member)
+	row, err := h.projects.AddResource(r.Context(), workspace.ID, id, actorUserID, in)
 	if err != nil {
 		h.writeProjectError(w, "add project resource", err)
 		return

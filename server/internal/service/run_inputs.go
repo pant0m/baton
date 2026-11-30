@@ -167,7 +167,7 @@ func fallbackChatInput(ctx context.Context, q *db.Queries, chat db.Chat, agent d
 	if err != nil {
 		return db.RunInput{}, db.Run{}, fmt.Errorf("load steered chat message for fallback: %w", err)
 	}
-	queued, err := enqueueChatMessage(ctx, q, chat, agent, msg, "followup", now)
+	queued, err := enqueueChatMessage(ctx, q, chat, agent, msg, "followup", now, "", nil)
 	if err != nil {
 		return db.RunInput{}, db.Run{}, err
 	}

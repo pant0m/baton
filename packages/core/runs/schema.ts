@@ -36,6 +36,7 @@ export const knownRunTriggerKinds = [
   "retry",
   "restart",
   "followup",
+  "children_completed",
 ] as const;
 export type KnownRunTriggerKind = (typeof knownRunTriggerKinds)[number];
 export type RunTriggerKind = KnownRunTriggerKind | (string & {});

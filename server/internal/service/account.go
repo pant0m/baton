@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -225,6 +226,16 @@ func (s *AccountService) VerifyCode(ctx context.Context, email, code string) (db
 	return user, isNew, nil
 }
 
+const maxAboutMeRunes = 2000
+
+func validateAboutMe(raw string) (string, error) {
+	about := strings.TrimSpace(raw)
+	if !utf8.ValidString(about) || utf8.RuneCountInString(about) > maxAboutMeRunes || strings.ContainsRune(about, 0) {
+		return "", ErrValidation{Field: "about_me", Message: fmt.Sprintf("about_me must be at most %d characters and contain no null characters", maxAboutMeRunes)}
+	}
+	return about, nil
+}
+
 func (s *AccountService) UpdateName(ctx context.Context, userID uuid.UUID, name string) (db.User, error) {
 	name, err := validateDisplayName(name)
 	if err != nil {
@@ -233,6 +244,62 @@ func (s *AccountService) UpdateName(ctx context.Context, userID uuid.UUID, name 
 	user, err := s.queries.UpdateUserName(ctx, db.UpdateUserNameParams{ID: userID, Name: name})
 	if err != nil {
 		return db.User{}, fmt.Errorf("update user name: %w", err)
+	}
+	return user, nil
+}
+
+func (s *AccountService) UpdateAboutMe(ctx context.Context, userID uuid.UUID, aboutMe string) (db.User, error) {
+	about, err := validateAboutMe(aboutMe)
+	if err != nil {
+		return db.User{}, err
+	}
+	user, err := s.queries.UpdateUserAboutMe(ctx, db.UpdateUserAboutMeParams{ID: userID, AboutMe: about})
+	if err != nil {
+		return db.User{}, fmt.Errorf("update user about_me: %w", err)
+	}
+	return user, nil
+}
+
+func (s *AccountService) UpdateProfile(ctx context.Context, userID uuid.UUID, name *string, aboutMe *string) (db.User, error) {
+	var cleanName string
+	if name != nil {
+		var err error
+		cleanName, err = validateDisplayName(*name)
+		if err != nil {
+			return db.User{}, err
+		}
+	}
+	var cleanAbout string
+	if aboutMe != nil {
+		var err error
+		cleanAbout, err = validateAboutMe(*aboutMe)
+		if err != nil {
+			return db.User{}, err
+		}
+	}
+	if name == nil && aboutMe == nil {
+		return s.GetUserByID(ctx, userID)
+	}
+	var user db.User
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		q := s.queries.WithTx(tx)
+		var err error
+		if name != nil {
+			user, err = q.UpdateUserName(ctx, db.UpdateUserNameParams{ID: userID, Name: cleanName})
+			if err != nil {
+				return fmt.Errorf("update user name: %w", err)
+			}
+		}
+		if aboutMe != nil {
+			user, err = q.UpdateUserAboutMe(ctx, db.UpdateUserAboutMeParams{ID: userID, AboutMe: cleanAbout})
+			if err != nil {
+				return fmt.Errorf("update user about_me: %w", err)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return db.User{}, err
 	}
 	return user, nil
 }

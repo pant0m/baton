@@ -1,10 +1,10 @@
 "use client";
 
 import {
-  paths, sessionsQueryOptions, useRevokeOtherSessionsMutation, useRevokeSessionMutation, useUpdateNameMutation,
-  type AuthSession, type SessionAuthMethod,
+  paths, sessionsQueryOptions, useRevokeOtherSessionsMutation, useRevokeSessionMutation, useUpdateMeMutation,
+  type AuthSession, type SessionAuthMethod, type UpdateMeInput,
 } from "@baton/core";
-import { Avatar, Badge, Button, Callout, Field, Input } from "@baton/ui";
+import { Avatar, Badge, Button, Callout, Field, Input, Textarea } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
 import { errorMessage } from "../shared/error-message";
@@ -26,7 +26,7 @@ export function ProfileSettingsPage() {
         <h1 className="text-title font-semibold tracking-tight">{t("settingsProfile")}</h1>
         <p className="text-muted">{t("settingsProfileIntro")}</p>
       </header>
-      <DisplayNameForm key={me.user.id} name={me.user.name} email={me.user.email} />
+      <DisplayNameForm key={me.user.id} name={me.user.name} email={me.user.email} aboutMe={me.user.aboutMe} />
       <SettingsCard title={t("profileWorkspaces")} description={t("profileWorkspacesHint")}>
         <ul aria-label={t("profileWorkspaces")} className="-mx-5 -mb-4 divide-y divide-divider border-t border-divider">
           {me.workspaces.map(workspace => (
@@ -53,12 +53,17 @@ export function ProfileSettingsPage() {
   );
 }
 
-function DisplayNameForm({ name: stored, email }: { name: string; email: string }) {
-  const update = useUpdateNameMutation(useApi());
+const ABOUT_ME_MAX_LENGTH = 2000;
+
+function DisplayNameForm({ name: stored, email, aboutMe: storedAboutMe }: { name: string; email: string; aboutMe: string }) {
+  const update = useUpdateMeMutation(useApi());
   const [draft, setDraft] = useState<string>();
+  const [aboutMeDraft, setAboutMeDraft] = useState<string>();
   const [error, setError] = useState<SettingsError>();
   const [saved, setSaved] = useState(false);
   const value = draft ?? stored;
+  const aboutMeValue = aboutMeDraft ?? storedAboutMe;
+  const dirty = value.trim() !== stored || aboutMeValue !== storedAboutMe;
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -67,10 +72,14 @@ function DisplayNameForm({ name: stored, email }: { name: string; email: string 
       setError({ field: "name", message: t("profileNameRequired") });
       return;
     }
+    const input: UpdateMeInput = {};
+    if (name !== stored) input.name = name;
+    if (aboutMeValue !== storedAboutMe) input.aboutMe = aboutMeValue;
     setError(undefined);
     try {
-      await update.mutateAsync(name);
+      await update.mutateAsync(input);
       setDraft(undefined);
+      setAboutMeDraft(undefined);
       setSaved(true);
     } catch (cause) {
       setError(settingsError(cause));
@@ -80,8 +89,8 @@ function DisplayNameForm({ name: stored, email }: { name: string; email: string 
   return (
     <form noValidate onSubmit={event => { void submit(event); }}>
       <SettingsCard title={t("profileDisplayName")} description={t("profileDisplayNameHint")} footer={<>
-        <SavedStatus visible={saved && draft === undefined} />
-        <Button type="submit" variant="secondary" size="sm" loading={update.isPending} disabled={value.trim() === stored}>{t("save")}</Button>
+        <SavedStatus visible={saved && draft === undefined && aboutMeDraft === undefined} />
+        <Button type="submit" variant="secondary" size="sm" loading={update.isPending} disabled={!dirty}>{t("save")}</Button>
       </>}>
         <div className="flex min-w-0 items-center gap-3">
           <Avatar kind="member" size="lg" name={draft?.trim() || stored} />
@@ -90,7 +99,7 @@ function DisplayNameForm({ name: stored, email }: { name: string; email: string 
             <span className="truncate text-caption text-muted" title={t("profileEmail")}>{email}</span>
           </div>
         </div>
-        <div className="grid max-w-md gap-3">
+        <div className="grid max-w-lg gap-3">
           <Field label={t("profileDisplayName")} error={error?.field === "name" ? error.message : undefined}>
             {props => <Input {...props} value={value} maxLength={80} autoComplete="name" disabled={update.isPending}
               onChange={event => {
@@ -102,8 +111,34 @@ function DisplayNameForm({ name: stored, email }: { name: string; email: string 
           <Field label={t("profileEmail")}>
             {props => <Input {...props} value={email} readOnly disabled />}
           </Field>
+          <Field
+            label={t("profileAboutMe")}
+            hint={t("profileAboutMeHint")}
+            error={error?.field === "about_me" ? error.message : undefined}
+          >
+            {props => (
+              <div className="grid gap-1">
+                <Textarea
+                  {...props}
+                  rows={4}
+                  value={aboutMeValue}
+                  maxLength={ABOUT_ME_MAX_LENGTH}
+                  placeholder={t("profileAboutMePlaceholder")}
+                  disabled={update.isPending}
+                  onChange={event => {
+                    setAboutMeDraft(event.currentTarget.value);
+                    setSaved(false);
+                    setError(undefined);
+                  }}
+                />
+                <span className="justify-self-end text-caption text-muted">
+                  {t("profileAboutMeCount", { count: aboutMeValue.length, max: ABOUT_ME_MAX_LENGTH })}
+                </span>
+              </div>
+            )}
+          </Field>
         </div>
-        {error && error.field !== "name" && <Callout tone="warning" role="alert">{error.message}</Callout>}
+        {error && error.field !== "name" && error.field !== "about_me" && <Callout tone="warning" role="alert">{error.message}</Callout>}
       </SettingsCard>
     </form>
   );

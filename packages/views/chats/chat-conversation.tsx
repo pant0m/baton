@@ -4,14 +4,21 @@ import {
   ApiError,
   membersQueryOptions,
   paths,
+  projectsQueryOptions,
   useAckChatDraftRecovery,
   useChat,
   useRestoreChat,
   useSendChatMessage,
+  useSquads,
   useStopChatRun,
+  workflowsQueryOptions,
+  type Agent,
   type ChatMessage,
   type Member,
+  type ProjectListItem,
   type SendChatMessageInput,
+  type Squad,
+  type Workflow,
 } from "@baton/core";
 import { ArrowDownIcon, Avatar, Badge, Button, Callout, CopyButton, StatusDot } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
@@ -41,6 +48,27 @@ const OPENING_SUGGESTIONS = [
   t("chatSuggestionPlan"),
 ];
 
+const CHIEF_OF_STAFF_STARTERS = [
+  {
+    id: "import-team",
+    title: t("chatChiefStarterImportTitle"),
+    description: t("chatChiefStarterImportDesc"),
+    prompt: t("chatChiefStarterImportPrompt"),
+  },
+  {
+    id: "split-requirement",
+    title: t("chatChiefStarterSplitTitle"),
+    description: t("chatChiefStarterSplitDesc"),
+    prompt: t("chatChiefStarterSplitPrompt"),
+  },
+  {
+    id: "parallel-review",
+    title: t("chatChiefStarterReviewTitle"),
+    description: t("chatChiefStarterReviewDesc"),
+    prompt: t("chatChiefStarterReviewPrompt"),
+  },
+] as const;
+
 function isTransientAckError(error: unknown): boolean {
   if (!(error instanceof ApiError)) return true;
   return error.status === 0 || error.status === 429 || error.status >= 500;
@@ -61,6 +89,10 @@ export function ChatMessageCard({
   agentLabel,
   slug,
   members,
+  agents,
+  squads,
+  projects,
+  workflows,
   membersReady,
   membersTruncated,
   compact = false,
@@ -70,6 +102,10 @@ export function ChatMessageCard({
   agentLabel: string;
   slug: string;
   members: readonly Member[];
+  agents?: readonly Agent[];
+  squads?: readonly Squad[];
+  projects?: readonly ProjectListItem[];
+  workflows?: readonly Workflow[];
   membersReady: boolean;
   membersTruncated: boolean;
   compact?: boolean;
@@ -115,6 +151,10 @@ export function ChatMessageCard({
           source={message.body}
           slug={slug}
           members={members}
+          agents={agents}
+          squads={squads}
+          projects={projects}
+          workflows={workflows}
           membersReady={membersReady}
           membersTruncated={membersTruncated}
         />
@@ -434,11 +474,20 @@ export function ChatConversationPane({ conversation, compact = false }: {
   conversation: ChatConversation;
   compact?: boolean;
 }) {
+  const api = useApi();
   const {
-    id, workspace, draftScope, detail, chat, agent, agentLabel, executor, membersQuery, orderedMessages, activeEarlier,
-    canLoadEarlier, loadEarlier, activeRun, queuedRuns, sendMessage, stopRun, restoreChat, send, stop,
+    id, workspace, draftScope, draftStore, detail, chat, agent, agentLabel, executor, agentsQuery, membersQuery,
+    orderedMessages, activeEarlier, canLoadEarlier, loadEarlier, activeRun, queuedRuns, sendMessage, stopRun,
+    restoreChat, send, stop,
   } = conversation;
   const [scrolledUp, setScrolledUp] = useState(false);
+
+  const hasSquadMention = orderedMessages.some(message => message.body.includes("mention://squad/"));
+  const hasProjectMention = orderedMessages.some(message => message.body.includes("mention://project/"));
+  const hasWorkflowMention = orderedMessages.some(message => message.body.includes("mention://workflow/"));
+  const squadsQuery = useSquads(api, workspace.id, { enabled: hasSquadMention });
+  const projectsQuery = useQuery({ ...projectsQueryOptions(api, workspace.id), enabled: hasProjectMention });
+  const workflowsQuery = useQuery({ ...workflowsQueryOptions(api, workspace.id), enabled: hasWorkflowMention });
 
   const stoppingRunId = stopRun.isPending ? stopRun.variables?.runId : undefined;
   const queuedStopError = stopRun.isError && (!activeRun || stopRun.variables?.runId !== activeRun.id)
@@ -524,13 +573,35 @@ export function ChatConversationPane({ conversation, compact = false }: {
             )}
 
             {transcriptEmpty && (
-              <div className={`grid justify-items-center gap-3 text-center ${compact ? "py-6" : "py-10"}`}>
+              <div className={`grid justify-items-center gap-4 text-center ${compact ? "py-6" : "py-10"}`}>
                 <Avatar name={agentLabel} kind="agent" size={compact ? "md" : "lg"}
                   badge={dotTone ? <StatusDot tone={dotTone} /> : undefined} />
-                <div className="grid max-w-md gap-1">
-                  <p className="font-semibold text-ink">{agentLabel}</p>
+                <div className="grid max-w-md justify-items-center gap-1">
+                  <div className="flex flex-wrap items-center justify-center gap-1.5">
+                    <p className="font-semibold text-ink">{agentLabel}</p>
+                    {agent?.isChiefOfStaff && <Badge tone="info">{t("chatChiefOfStaffBadge")}</Badge>}
+                  </div>
                   <p className="text-caption text-muted">{t("chatMessagesEmpty")}</p>
                 </div>
+                {agent?.isChiefOfStaff && !chat.archivedAt && agent.archivedAt === null && (
+                  <div
+                    role="group"
+                    aria-label={t("chatChiefStartersLabel")}
+                    className={`grid w-full gap-2.5 text-left ${compact ? "grid-cols-1" : "sm:grid-cols-3"}`}
+                  >
+                    {CHIEF_OF_STAFF_STARTERS.map(starter => (
+                      <button
+                        key={starter.id}
+                        type="button"
+                        onClick={() => draftStore.getState().setDraft(starter.prompt)}
+                        className="grid cursor-pointer content-start gap-1.5 rounded-panel border border-divider bg-surface p-3.5 text-left transition-colors hover:border-action/50 hover:bg-info-surface/50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-action"
+                      >
+                        <span className="text-control font-semibold text-ink">{starter.title}</span>
+                        <span className="text-caption leading-relaxed text-muted">{starter.description}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
             )}
 
@@ -542,6 +613,10 @@ export function ChatConversationPane({ conversation, compact = false }: {
                 agentLabel={agentLabel}
                 slug={workspace.slug}
                 members={members}
+                agents={agentsQuery.data?.agents}
+                squads={squadsQuery.data?.squads}
+                projects={projectsQuery.data?.projects}
+                workflows={workflowsQuery.data?.workflows}
                 membersReady={membersReady}
                 membersTruncated={membersTruncated}
                 compact={compact}
@@ -638,7 +713,7 @@ export function ChatConversationPane({ conversation, compact = false }: {
           executorBlockedTone={executor.status === "error" ? "warning" : "info"}
           executorBlockedMessage={executor.gateHint}
           executorNotice={executor.status === "unbound" ? t("chatComposerUnboundHint") : undefined}
-          suggestions={transcriptEmpty ? OPENING_SUGGESTIONS : undefined}
+          suggestions={transcriptEmpty && !agent?.isChiefOfStaff ? OPENING_SUGGESTIONS : undefined}
           activeRun={activeRun}
           sending={sendMessage.isPending}
           restoringChat={restoreChat.isPending}

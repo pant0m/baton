@@ -7,7 +7,11 @@ export const UserSchema = z.object({
   id: z.string(),
   email: z.string(),
   name: z.string(),
-});
+  about_me: z.string().nullish(),
+}).transform(({ about_me, ...user }) => ({
+  ...user,
+  aboutMe: about_me ?? "",
+}));
 
 export const WorkspaceRoleSchema = z.string().transform((role) => role === "owner" || role === "admin" ? role : "member");
 

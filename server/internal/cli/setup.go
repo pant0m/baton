@@ -38,6 +38,9 @@ func setupCommand(deps Deps) *cobra.Command {
 			if foreground && noStart {
 				return usageError("cannot combine --foreground and --no-start")
 			}
+			if (cmd.Flags().Changed("workspace") || workspaceSlug != "") && df.allWorkspaces {
+				return usageError("cannot combine --workspace and --all-workspaces")
+			}
 			if _, err := validateDaemonCLIs(df.clis, cmd.Flags().Changed("clis")); err != nil {
 				return err
 			}
@@ -64,6 +67,7 @@ func setupCommand(deps Deps) *cobra.Command {
 					cfg.Token = ""
 					cfg.TokenExpiresAt = nil
 					cfg.WorkspaceID = ""
+					cfg.AllWorkspaces = false
 				}
 				configChanged = true
 			}
@@ -124,6 +128,7 @@ func setupCommand(deps Deps) *cobra.Command {
 			}
 
 			var selected workspace
+			configuredAll := false
 			switch {
 			case cmd.Flags().Changed("workspace") || workspaceSlug != "":
 				if len(me.Workspaces) == 0 {
@@ -142,12 +147,31 @@ func setupCommand(deps Deps) *cobra.Command {
 				if !matched {
 					return notFoundErrorf("unknown workspace. Available slugs: %s", redactTokens(strings.Join(slugs, ", ")))
 				}
-				if latest.WorkspaceID != selected.ID {
+				if latest.WorkspaceID != selected.ID || latest.AllWorkspaces {
 					latest.WorkspaceID = selected.ID
+					latest.AllWorkspaces = false
 					if err := saveConfig(latest); err != nil {
 						return err
 					}
 				}
+			case df.allWorkspaces:
+				if len(me.Workspaces) == 0 {
+					return notFoundErrorf("no workspaces available")
+				}
+				idx := slices.IndexFunc(me.Workspaces, func(ws workspace) bool { return ws.ID == latest.WorkspaceID })
+				if idx >= 0 {
+					selected = me.Workspaces[idx]
+				} else {
+					selected = me.Workspaces[0]
+				}
+				if latest.WorkspaceID != selected.ID || !latest.AllWorkspaces {
+					latest.WorkspaceID = selected.ID
+					latest.AllWorkspaces = true
+					if err := saveConfig(latest); err != nil {
+						return err
+					}
+				}
+				configuredAll = true
 			default:
 				idx := -1
 				if latest.WorkspaceID != "" {
@@ -156,9 +180,16 @@ func setupCommand(deps Deps) *cobra.Command {
 				switch {
 				case idx >= 0:
 					selected = me.Workspaces[idx]
+					if !latest.AllWorkspaces {
+						latest.AllWorkspaces = true
+						if err := saveConfig(latest); err != nil {
+							return err
+						}
+					}
 				case len(me.Workspaces) == 1:
 					selected = me.Workspaces[0]
 					latest.WorkspaceID = selected.ID
+					latest.AllWorkspaces = true
 					if err := saveConfig(latest); err != nil {
 						return err
 					}
@@ -169,18 +200,30 @@ func setupCommand(deps Deps) *cobra.Command {
 					for _, ws := range me.Workspaces {
 						slugs = append(slugs, terminalText(ws.Slug))
 					}
-					return usageErrorf("multiple workspaces available (%s); pass --workspace <slug>", redactTokens(strings.Join(slugs, ", ")))
+					return usageErrorf("multiple workspaces available (%s); pass --workspace <slug> or --all-workspaces", redactTokens(strings.Join(slugs, ", ")))
 				}
 			}
 
-			if _, err := fmt.Fprintf(
-				cmd.OutOrStdout(),
-				"Configured workspace %s (%s) on %s\n",
-				tableText(selected.Name),
-				tableText(selected.Slug),
-				tableText(latest.ServerURL),
-			); err != nil {
-				return err
+			if configuredAll {
+				if _, err := fmt.Fprintf(
+					cmd.OutOrStdout(),
+					"Configured all workspaces on %s (default workspace: %s (%s))\n",
+					tableText(latest.ServerURL),
+					tableText(selected.Name),
+					tableText(selected.Slug),
+				); err != nil {
+					return err
+				}
+			} else {
+				if _, err := fmt.Fprintf(
+					cmd.OutOrStdout(),
+					"Configured workspace %s (%s) on %s\n",
+					tableText(selected.Name),
+					tableText(selected.Slug),
+					tableText(latest.ServerURL),
+				); err != nil {
+					return err
+				}
 			}
 			if noStart {
 				return nil

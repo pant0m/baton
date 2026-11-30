@@ -324,12 +324,12 @@ func inlineMention(suffix string) (Mention, bool) {
 	if !ok {
 		return Mention{}, false
 	}
-	kind, _, ok := strings.Cut(target[:min(len(target), len("member/"))], "/")
+	kind, _, ok := strings.Cut(target[:min(len(target), len("workflow/"))], "/")
 	if !ok {
 		return Mention{}, false
 	}
 	switch kind {
-	case ActorMember, ActorAgent, ActorSquad, "issue":
+	case ActorMember, ActorAgent, ActorSquad, "issue", "project", "workflow":
 	default:
 		return Mention{}, false
 	}
@@ -369,7 +369,7 @@ func validateMentionTargets(ctx context.Context, q *db.Queries, wsID uuid.UUID, 
 	for _, mention := range stored {
 		existing[mention] = struct{}{}
 	}
-	var members, issues, squads, agents []uuid.UUID
+	var members, issues, projects, workflows, squads, agents []uuid.UUID
 	for _, mention := range mentions {
 		if _, ok := existing[mention]; ok {
 			continue
@@ -379,6 +379,10 @@ func validateMentionTargets(ctx context.Context, q *db.Queries, wsID uuid.UUID, 
 			members = append(members, mention.ID)
 		case "issue":
 			issues = append(issues, mention.ID)
+		case "project":
+			projects = append(projects, mention.ID)
+		case "workflow":
+			workflows = append(workflows, mention.ID)
 		case ActorAgent:
 			agents = append(agents, mention.ID)
 		case ActorSquad:
@@ -399,6 +403,24 @@ func validateMentionTargets(ctx context.Context, q *db.Queries, wsID uuid.UUID, 
 		exists, err := q.AllCommentMentionIssuesExist(ctx, db.AllCommentMentionIssuesExistParams{WorkspaceID: wsID, Ids: issues})
 		if err != nil {
 			return fmt.Errorf("validate comment issue mentions: %w", err)
+		}
+		if !exists {
+			return invalid
+		}
+	}
+	if len(projects) > 0 {
+		exists, err := q.AllCommentMentionProjectsExist(ctx, db.AllCommentMentionProjectsExistParams{WorkspaceID: wsID, Ids: projects})
+		if err != nil {
+			return fmt.Errorf("validate comment project mentions: %w", err)
+		}
+		if !exists {
+			return invalid
+		}
+	}
+	if len(workflows) > 0 {
+		exists, err := q.AllCommentMentionWorkflowsExist(ctx, db.AllCommentMentionWorkflowsExistParams{WorkspaceID: wsID, Ids: workflows})
+		if err != nil {
+			return fmt.Errorf("validate comment workflow mentions: %w", err)
 		}
 		if !exists {
 			return invalid

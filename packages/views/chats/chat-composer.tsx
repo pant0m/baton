@@ -1,7 +1,14 @@
 "use client";
 
 import {
+  agentsQueryOptions,
   generateClientOpId,
+  issueSearchQueryOptions,
+  membersQueryOptions,
+  projectsQueryOptions,
+  skillsQueryOptions,
+  useSquads,
+  workflowsQueryOptions,
   type Agent,
   type ChatBusyAction,
   type ChatDraftScope,
@@ -10,12 +17,26 @@ import {
   type Runtime,
   type SendChatMessageInput,
 } from "@baton/core";
-import { Button, Callout } from "@baton/ui";
-import { useEffect, useId, useRef, useState } from "react";
+import { Badge, Button, Callout, CloseIcon } from "@baton/ui";
+import { useQuery } from "@tanstack/react-query";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { errorDescriber } from "../shared/error-message";
 import { t } from "../i18n";
+import { useApi } from "../platform/api-context";
+import { useWorkspace } from "../platform/workspace-guard";
 import { useChatDraftStore } from "./chat-draft-store";
 import { findById, findMember } from "../shared/actor-directory";
+import { useAgentWorkload } from "../shared/agent-workload";
+import {
+  DEFAULT_MENTION_GROUP_ORDER,
+  detectComposerTrigger,
+  formatMentionMarkdown,
+  groupMentionOptions,
+  UnifiedComposerPopover,
+  type ComposerTrigger,
+  type SkillSlashOption,
+  type UnifiedMentionOption,
+} from "../shared/unified-composer-popover";
 
 export type ChatExecutorStatus = "loading" | "error" | "unbound" | "ready";
 
@@ -236,6 +257,8 @@ export function ChatComposer({
   onSend: (input: SendChatMessageInput) => Promise<boolean>;
   onRestoreChat: () => void;
 }) {
+  const api = useApi();
+  const workspace = useWorkspace();
   const draft = useChatDraftStore(draftScope, state => state.draft);
   const recoveryNotice = useChatDraftStore(draftScope, state => state.recoveryNotice);
   const setDraft = useChatDraftStore(draftScope, state => state.setDraft);
@@ -244,15 +267,33 @@ export function ChatComposer({
 
   const [validationError, setValidationError] = useState<string>();
   const [busyPreference, setBusyPreference] = useState<{ runId: string; mode: ChatBusyAction }>();
+  const [trigger, setTrigger] = useState<ComposerTrigger>();
+  const [activeIndexRaw, setActiveIndexRaw] = useState(0);
+  const [selectedSkill, setSelectedSkill] = useState<SkillSlashOption>();
+  const [selectedProjectId, setSelectedProjectId] = useState<string>();
+  const [selectedProjectName, setSelectedProjectName] = useState<string>();
+  const [projectMenuOpen, setProjectMenuOpen] = useState(false);
+
   const pendingOpIdRef = useRef<string | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const selectionRef = useRef({ start: draft.length, end: draft.length });
+  const restoreCaretRef = useRef(false);
   const composerId = useId();
+  const listId = useId();
   const errorId = useId();
   const displayError = validationError ?? error;
 
   useEffect(() => {
     pendingOpIdRef.current = null;
-  }, [draftScope.userId, draftScope.workspaceId, draftScope.chatId, draft]);
+  }, [draftScope.userId, draftScope.workspaceId, draftScope.chatId, draft, selectedSkill?.name, selectedProjectId]);
+
+  useEffect(() => {
+    setSelectedSkill(undefined);
+    setSelectedProjectId(undefined);
+    setSelectedProjectName(undefined);
+    setProjectMenuOpen(false);
+    setTrigger(undefined);
+  }, [draftScope.workspaceId, draftScope.chatId]);
 
   useEffect(() => {
     const element = textareaRef.current;
@@ -260,6 +301,12 @@ export function ChatComposer({
     element.style.height = "auto";
     element.style.height = `${Math.min(element.scrollHeight, 220)}px`;
   }, [draft]);
+
+  useLayoutEffect(() => {
+    if (!restoreCaretRef.current) return;
+    restoreCaretRef.current = false;
+    textareaRef.current?.setSelectionRange(selectionRef.current.start, selectionRef.current.end);
+  });
 
   const readOnly = chatArchived || agentArchived;
   const canSend = !readOnly && !executorBlocked;
@@ -269,6 +316,143 @@ export function ChatComposer({
     ? (busyPreference?.runId === activeRun.id ? busyPreference.mode : "steer")
     : "queue";
 
+  const mentionActive = !readOnly && !sending && trigger?.kind === "mention";
+  const skillActive = !readOnly && !sending && trigger?.kind === "skill";
+  const mentionTerm = trigger?.kind === "mention" ? trigger.term : "";
+  const skillTerm = trigger?.kind === "skill" ? trigger.term : "";
+
+  const agentsQuery = useQuery({ ...agentsQueryOptions(api, workspace.id), enabled: mentionActive });
+  const workloadMap = useAgentWorkload(mentionActive);
+  const squadsQuery = useSquads(api, workspace.id, { enabled: mentionActive });
+  const membersQuery = useQuery({ ...membersQueryOptions(api, workspace.id), enabled: mentionActive });
+  const issuesQuery = useQuery({ ...issueSearchQueryOptions(api, workspace.id, mentionTerm, 8), enabled: mentionActive });
+  const projectsQuery = useQuery({ ...projectsQueryOptions(api, workspace.id), enabled: mentionActive || projectMenuOpen });
+  const workflowsQuery = useQuery({ ...workflowsQueryOptions(api, workspace.id), enabled: mentionActive });
+  const skillsQuery = useQuery({ ...skillsQueryOptions(api, workspace.id), enabled: skillActive });
+
+  const rawMentionOptions: UnifiedMentionOption[] = [];
+  if (mentionActive) {
+    const term = mentionTerm.toLowerCase();
+    const activeAgents = (agentsQuery.data?.agents ?? [])
+      .filter(agent => !agent.archivedAt)
+      .sort((a, b) => Number(b.isChiefOfStaff) - Number(a.isChiefOfStaff));
+    for (const agent of activeAgents) {
+      if (agent.name.toLowerCase().includes(term)) {
+        rawMentionOptions.push({
+          type: "agent",
+          id: agent.id,
+          name: agent.name,
+          workload: workloadMap.get(agent.id),
+          isChiefOfStaff: agent.isChiefOfStaff,
+        });
+      }
+    }
+    const activeAgentIds = new Set(activeAgents.map(agent => agent.id));
+    for (const squad of squadsQuery.data?.squads ?? []) {
+      if (!squad.archivedAt && activeAgentIds.has(squad.leaderAgentId) && squad.name.toLowerCase().includes(term)) {
+        rawMentionOptions.push({ type: "squad", id: squad.id, name: squad.name });
+      }
+    }
+    for (const member of membersQuery.data?.members ?? []) {
+      if (member.name.toLowerCase().includes(term)) {
+        rawMentionOptions.push({ type: "member", id: member.userId, name: member.name });
+      }
+    }
+    for (const issue of issuesQuery.data?.issues ?? []) {
+      if (issue.identifier.toLowerCase().includes(term) || issue.title.toLowerCase().includes(term)) {
+        rawMentionOptions.push({
+          type: "issue",
+          id: issue.id,
+          name: issue.title,
+          secondary: issue.identifier,
+          insertLabel: `${issue.identifier} ${issue.title}`,
+        });
+      }
+    }
+    for (const project of projectsQuery.data?.projects ?? []) {
+      if (project.name.toLowerCase().includes(term)) {
+        rawMentionOptions.push({ type: "project", id: project.id, name: project.name });
+      }
+    }
+    for (const workflow of workflowsQuery.data?.workflows ?? []) {
+      if (workflow.name.toLowerCase().includes(term)) {
+        rawMentionOptions.push({ type: "workflow", id: workflow.id, name: workflow.name });
+      }
+    }
+  }
+  const { flat: mentionOptions } = groupMentionOptions(rawMentionOptions, DEFAULT_MENTION_GROUP_ORDER);
+
+  const skillOptions: SkillSlashOption[] = skillActive
+    ? (skillsQuery.data?.skills ?? [])
+      .filter(skill => {
+        const term = skillTerm.toLowerCase();
+        return skill.name.toLowerCase().includes(term) || skill.description.toLowerCase().includes(term);
+      })
+      .map(skill => ({ id: skill.id, name: skill.name, description: skill.description }))
+    : [];
+
+  const popoverCount = mentionActive ? mentionOptions.length : skillActive ? skillOptions.length : 0;
+  const popoverOpen = (mentionActive && mentionOptions.length > 0) || skillActive;
+  const activeIndex = popoverCount > 0 ? Math.min(activeIndexRaw, popoverCount - 1) : 0;
+
+  function captureTrigger(control: HTMLTextAreaElement, detect: boolean) {
+    const start = control.selectionStart ?? control.value.length;
+    const end = control.selectionEnd ?? control.value.length;
+    selectionRef.current = { start, end };
+    if (!detect) {
+      setTrigger(previous => (start === end && end === previous?.end ? previous : undefined));
+      return;
+    }
+    const nextTrigger = detectComposerTrigger(control.value, start, end, { allowSkill: true });
+    setTrigger(nextTrigger);
+    setActiveIndexRaw(0);
+  }
+
+  function replaceRange(replacement: string, range: { start: number; end: number }) {
+    const next = draft.slice(0, range.start) + replacement + draft.slice(range.end);
+    const caret = range.start + replacement.length;
+    selectionRef.current = { start: caret, end: caret };
+    restoreCaretRef.current = true;
+    pendingOpIdRef.current = null;
+    setDraft(next);
+    if (validationError) setValidationError(undefined);
+  }
+
+  function selectMention(option: UnifiedMentionOption) {
+    if (trigger?.kind !== "mention") return;
+    replaceRange(formatMentionMarkdown(option), trigger);
+    setTrigger(undefined);
+    textareaRef.current?.focus();
+  }
+
+  function selectSkill(skill: SkillSlashOption) {
+    if (trigger?.kind !== "skill") return;
+    replaceRange("", trigger);
+    setSelectedSkill(skill);
+    setTrigger(undefined);
+    textareaRef.current?.focus();
+  }
+
+  function insertTriggerChar(char: "@" | "/") {
+    if (readOnly || sending) return;
+    const element = textareaRef.current;
+    const start = element?.selectionStart ?? draft.length;
+    const end = element?.selectionEnd ?? draft.length;
+    const before = draft.slice(0, start);
+    const needsSpace = before.length > 0 && !/\s$/u.test(before);
+    const insertion = needsSpace ? ` ${char}` : char;
+    const next = before + insertion + draft.slice(end);
+    const caret = start + insertion.length;
+    selectionRef.current = { start: caret, end: caret };
+    restoreCaretRef.current = true;
+    pendingOpIdRef.current = null;
+    setDraft(next);
+    setProjectMenuOpen(false);
+    setTrigger({ kind: char === "@" ? "mention" : "skill", start: caret - 1, end: caret, term: "" });
+    setActiveIndexRaw(0);
+    element?.focus();
+  }
+
   async function submit() {
     if (!canSend || sending) return;
     if (!draft.trim()) {
@@ -276,19 +460,27 @@ export function ChatComposer({
       return;
     }
     setValidationError(undefined);
+    setTrigger(undefined);
+    setProjectMenuOpen(false);
     const body = draft;
     const opId = pendingOpIdRef.current ?? generateClientOpId();
     pendingOpIdRef.current = opId;
 
+    const extras: Pick<SendChatMessageInput, "skill_slug" | "context_project_id"> = {
+      ...(selectedSkill ? { skill_slug: selectedSkill.name } : {}),
+      ...(selectedProjectId ? { context_project_id: selectedProjectId } : {}),
+    };
+
     const input: SendChatMessageInput = isBusy
       ? (selectedMode === "steer" && isSteerable
-        ? { body, client_op_id: opId, busy_action: "steer", target_run_id: activeRun.id }
-        : { body, client_op_id: opId, busy_action: "queue" })
-      : { body, client_op_id: opId };
+        ? { body, client_op_id: opId, busy_action: "steer", target_run_id: activeRun.id, ...extras }
+        : { body, client_op_id: opId, busy_action: "queue", ...extras })
+      : { body, client_op_id: opId, ...extras };
 
     const succeeded = await onSend(input);
     if (succeeded) {
       pendingOpIdRef.current = null;
+      setSelectedSkill(undefined);
       clearDraft();
     }
   }
@@ -355,13 +547,71 @@ export function ChatComposer({
           </div>
         )}
 
-        <div className={`grid min-w-0 gap-2 rounded-panel border p-2.5 transition-colors ${
+        <div className={`relative grid min-w-0 gap-2 rounded-panel border p-2.5 transition-colors ${
           readOnly
             ? "border-divider bg-surface-subtle/60 opacity-80"
             : displayError
               ? "border-error bg-surface ring-1 ring-error/20"
               : "border-divider bg-canvas/50 focus-within:border-action focus-within:bg-surface focus-within:ring-2 focus-within:ring-action/15"
         }`}>
+          {mentionActive && (
+            <UnifiedComposerPopover
+              mode="mention"
+              id={listId}
+              options={mentionOptions}
+              activeIndex={activeIndex}
+              onSelect={selectMention}
+              placement="above"
+            />
+          )}
+          {skillActive && (
+            <UnifiedComposerPopover
+              mode="skill"
+              id={listId}
+              skills={skillOptions}
+              activeIndex={activeIndex}
+              onSelect={selectSkill}
+              open
+              placement="above"
+            />
+          )}
+
+          {(selectedSkill || selectedProjectId) && (
+            <div className="flex flex-wrap items-center gap-1.5 px-1">
+              {selectedSkill && (
+                <Badge tone="info" className="gap-1">
+                  <span className="font-mono" aria-label={t("composerSkillSelected", { name: selectedSkill.name })}>
+                    /{selectedSkill.name}
+                  </span>
+                  <button
+                    type="button"
+                    aria-label={t("composerSkillRemove", { name: selectedSkill.name })}
+                    className="inline-flex size-4 cursor-pointer items-center justify-center rounded-full hover:bg-surface/60"
+                    onClick={() => setSelectedSkill(undefined)}
+                  >
+                    <CloseIcon />
+                  </button>
+                </Badge>
+              )}
+              {selectedProjectId && selectedProjectName && (
+                <Badge tone="neutral" className="gap-1">
+                  <span>{selectedProjectName}</span>
+                  <button
+                    type="button"
+                    aria-label={t("composerProjectContextClear")}
+                    className="inline-flex size-4 cursor-pointer items-center justify-center rounded-full hover:bg-surface/60"
+                    onClick={() => {
+                      setSelectedProjectId(undefined);
+                      setSelectedProjectName(undefined);
+                    }}
+                  >
+                    <CloseIcon />
+                  </button>
+                </Badge>
+              )}
+            </div>
+          )}
+
           <label htmlFor={composerId} className="sr-only">{t("chatComposerLabel")}</label>
           <textarea
             id={composerId}
@@ -371,15 +621,48 @@ export function ChatComposer({
             disabled={readOnly || sending}
             aria-invalid={displayError ? true : undefined}
             aria-describedby={displayError ? errorId : undefined}
+            aria-autocomplete="list"
+            aria-haspopup="listbox"
+            aria-controls={popoverOpen ? listId : undefined}
+            aria-activedescendant={popoverOpen && popoverCount > 0 ? `${listId}-${activeIndex}` : undefined}
             placeholder={t("chatComposerPlaceholder")}
             className="max-h-56 min-h-[3.25rem] w-full resize-none bg-transparent px-1.5 py-1 text-body text-ink placeholder:text-muted focus:outline-none disabled:cursor-not-allowed"
             onChange={event => {
               pendingOpIdRef.current = null;
               setDraft(event.target.value);
               if (validationError) setValidationError(undefined);
+              captureTrigger(event.target, true);
             }}
+            onSelect={event => captureTrigger(event.currentTarget, false)}
+            onBlur={() => setTrigger(undefined)}
             onKeyDown={event => {
-              if ((event.metaKey || event.ctrlKey) && event.key === "Enter" && !event.nativeEvent.isComposing) {
+              if (event.nativeEvent.isComposing) return;
+              if (trigger) {
+                if (event.key === "Escape") {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  setTrigger(undefined);
+                  return;
+                }
+                if (popoverCount > 0 && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
+                  event.preventDefault();
+                  const direction = event.key === "ArrowDown" ? 1 : -1;
+                  setActiveIndexRaw((activeIndex + direction + popoverCount) % popoverCount);
+                  return;
+                }
+                if (popoverCount > 0 && event.key === "Enter" && !event.metaKey && !event.ctrlKey && !event.shiftKey) {
+                  event.preventDefault();
+                  if (mentionActive) {
+                    const option = mentionOptions[activeIndex];
+                    if (option) selectMention(option);
+                  } else if (skillActive) {
+                    const skill = skillOptions[activeIndex];
+                    if (skill) selectSkill(skill);
+                  }
+                  return;
+                }
+              }
+              if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
                 event.preventDefault();
                 void submit();
               }
@@ -387,7 +670,95 @@ export function ChatComposer({
           />
 
           <div className="flex flex-wrap items-center justify-between gap-2 border-t border-divider/70 pt-2">
-            <div className="flex min-w-0 flex-wrap items-center gap-2">
+            <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+              {canSend && (
+                <div className="relative flex items-center gap-1">
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    disabled={sending}
+                    aria-label={t("composerTriggerMention")}
+                    className="min-h-7 px-2 font-mono text-caption text-muted hover:text-ink"
+                    onMouseDown={event => event.preventDefault()}
+                    onClick={() => insertTriggerChar("@")}
+                  >
+                    @
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    disabled={sending}
+                    aria-label={t("composerTriggerSkill")}
+                    className="min-h-7 px-2 font-mono text-caption text-muted hover:text-ink"
+                    onMouseDown={event => event.preventDefault()}
+                    onClick={() => insertTriggerChar("/")}
+                  >
+                    /
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    disabled={sending}
+                    aria-label={t("composerProjectContextLabel")}
+                    aria-expanded={projectMenuOpen}
+                    className="min-h-7 px-2 text-caption text-muted hover:text-ink"
+                    onClick={() => {
+                      setTrigger(undefined);
+                      setProjectMenuOpen(prev => !prev);
+                    }}
+                  >
+                    {selectedProjectName ?? t("composerProjectContextNone")}
+                  </Button>
+                  {projectMenuOpen && (
+                    <ul
+                      role="listbox"
+                      aria-label={t("composerProjectContextLabel")}
+                      className="absolute bottom-full left-0 z-20 mb-1.5 max-h-52 min-w-44 overflow-auto rounded-control border border-divider bg-surface p-1 shadow-(--shadow-popover)"
+                    >
+                      {selectedProjectId && (
+                        <li
+                          role="option"
+                          aria-selected={false}
+                          className="cursor-pointer rounded-control px-2.5 py-1.5 text-caption text-muted hover:bg-surface-subtle hover:text-ink"
+                          onMouseDown={event => event.preventDefault()}
+                          onClick={() => {
+                            setSelectedProjectId(undefined);
+                            setSelectedProjectName(undefined);
+                            setProjectMenuOpen(false);
+                          }}
+                        >
+                          {t("composerProjectContextClear")}
+                        </li>
+                      )}
+                      {(projectsQuery.data?.projects ?? []).length === 0 ? (
+                        <li role="presentation" className="px-2.5 py-1.5 text-caption text-muted">
+                          {t("composerProjectContextEmpty")}
+                        </li>
+                      ) : (
+                        (projectsQuery.data?.projects ?? []).map(project => (
+                          <li
+                            key={project.id}
+                            role="option"
+                            aria-selected={selectedProjectId === project.id}
+                            className="cursor-pointer rounded-control px-2.5 py-1.5 text-caption text-ink hover:bg-surface-subtle aria-selected:bg-info-surface"
+                            onMouseDown={event => event.preventDefault()}
+                            onClick={() => {
+                              setSelectedProjectId(project.id);
+                              setSelectedProjectName(project.name);
+                              setProjectMenuOpen(false);
+                            }}
+                          >
+                            {project.name}
+                          </li>
+                        ))
+                      )}
+                    </ul>
+                  )}
+                </div>
+              )}
               {!readOnly && isBusy ? (
                 isSteerable ? (
                   <div

@@ -47,6 +47,40 @@ func (q *Queries) AllCommentMentionMembersExist(ctx context.Context, arg AllComm
 	return all_exist, err
 }
 
+const allCommentMentionProjectsExist = `-- name: AllCommentMentionProjectsExist :one
+SELECT count(*) = cardinality($1::uuid[]) AS all_exist
+FROM projects WHERE workspace_id = $2 AND id = ANY($1::uuid[])
+`
+
+type AllCommentMentionProjectsExistParams struct {
+	Ids         []uuid.UUID `json:"ids"`
+	WorkspaceID uuid.UUID   `json:"workspace_id"`
+}
+
+func (q *Queries) AllCommentMentionProjectsExist(ctx context.Context, arg AllCommentMentionProjectsExistParams) (bool, error) {
+	row := q.db.QueryRow(ctx, allCommentMentionProjectsExist, arg.Ids, arg.WorkspaceID)
+	var all_exist bool
+	err := row.Scan(&all_exist)
+	return all_exist, err
+}
+
+const allCommentMentionWorkflowsExist = `-- name: AllCommentMentionWorkflowsExist :one
+SELECT count(*) = cardinality($1::uuid[]) AS all_exist
+FROM workflows WHERE workspace_id = $2 AND deleted_at IS NULL AND id = ANY($1::uuid[])
+`
+
+type AllCommentMentionWorkflowsExistParams struct {
+	Ids         []uuid.UUID `json:"ids"`
+	WorkspaceID uuid.UUID   `json:"workspace_id"`
+}
+
+func (q *Queries) AllCommentMentionWorkflowsExist(ctx context.Context, arg AllCommentMentionWorkflowsExistParams) (bool, error) {
+	row := q.db.QueryRow(ctx, allCommentMentionWorkflowsExist, arg.Ids, arg.WorkspaceID)
+	var all_exist bool
+	err := row.Scan(&all_exist)
+	return all_exist, err
+}
+
 const commentHasReplies = `-- name: CommentHasReplies :one
 SELECT EXISTS (
     SELECT 1 FROM comments WHERE workspace_id = $1 AND issue_id = $2 AND root_id = $3

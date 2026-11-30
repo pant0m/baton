@@ -21,7 +21,7 @@ export const workspace = {
   id: "one", name: "Acme Inc", slug: "acme-inc", issuePrefix: "ACM", role: "owner",
 } as const;
 export const me: Me = {
-  user: { id: "alice", email: "alice@example.test", name: "Alice" },
+  user: { id: "alice", email: "alice@example.test", name: "Alice", aboutMe: "" },
   workspaces: [workspace],
 };
 
@@ -55,6 +55,7 @@ export function setup(children: ReactNode, options: {
     logout: vi.fn<ApiClient["logout"]>().mockResolvedValue(undefined),
     getMe: vi.fn<ApiClient["getMe"]>().mockResolvedValue(me),
     updateName: vi.fn<ApiClient["updateName"]>().mockResolvedValue({ user: me.user }),
+    updateMe: vi.fn<ApiClient["updateMe"]>().mockResolvedValue({ user: me.user }),
     listSessions: vi.fn<ApiClient["listSessions"]>().mockResolvedValue({ sessions: [] }),
     revokeSession: vi.fn<ApiClient["revokeSession"]>().mockResolvedValue(undefined),
     revokeOtherSessions: vi.fn<ApiClient["revokeOtherSessions"]>().mockResolvedValue({ revoked: 0 }),

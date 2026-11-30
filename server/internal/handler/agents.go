@@ -77,14 +77,18 @@ func (h *Handler) readAgentInput(w http.ResponseWriter, r *http.Request) (servic
 }
 
 type agentDisplay struct {
-	ID          uuid.UUID  `json:"id"`
-	Name        string     `json:"name"`
-	Description string     `json:"description"`
-	ArchivedAt  *time.Time `json:"archived_at"`
+	ID             uuid.UUID  `json:"id"`
+	Name           string     `json:"name"`
+	Description    string     `json:"description"`
+	IsChiefOfStaff bool       `json:"is_chief_of_staff"`
+	ArchivedAt     *time.Time `json:"archived_at"`
 }
 
 func displayAgent(agent service.AgentResponse) agentDisplay {
-	return agentDisplay{ID: agent.ID, Name: agent.Name, Description: agent.Description, ArchivedAt: agent.ArchivedAt}
+	return agentDisplay{
+		ID: agent.ID, Name: agent.Name, Description: agent.Description,
+		IsChiefOfStaff: agent.IsChiefOfStaff, ArchivedAt: agent.ArchivedAt,
+	}
 }
 
 func (h *Handler) listAgents(w http.ResponseWriter, r *http.Request) {
@@ -138,7 +142,8 @@ func (h *Handler) createAgent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ws, member, _ := middleware.WorkspaceFrom(r.Context())
-	agent, err := h.agents.Create(r.Context(), ws.ID, member.UserID, in)
+	actorUserID, _ := actorUserAndRole(r.Context(), member)
+	agent, err := h.agents.Create(r.Context(), ws.ID, actorUserID, in)
 	if err != nil {
 		h.writeAgentError(w, "create agent", err)
 		return

@@ -500,3 +500,81 @@ func TestPromptSquadModesAndCIFixInstructions(t *testing.T) {
 		t.Fatalf("missing CI Auto-Fix section:\n%s", ciFixPrompt)
 	}
 }
+
+func TestPromptUserAboutMeJoinedChildrenAndChatContextSkill(t *testing.T) {
+	// Issue prompt prepends UserAboutMe and appends JoinedChildren.
+	issueBundle := &protocol.RunExecutionBundle{
+		Run:         protocol.RunDescriptor{Scope: "issue"},
+		UserAboutMe: "  I prefer concise Go code with table-driven tests.  ",
+		Issue: protocol.IssueSnapshot{
+			Identifier:  "BAT-100",
+			Title:       "Parent Epic",
+			Priority:    "high",
+			StatusKey:   "in_progress",
+			Description: "Coordinate all child tasks.",
+		},
+		JoinedChildren: []protocol.JoinedChildSnapshot{
+			{ID: uuid.New(), Identifier: "BAT-101", Title: "Backend API", StatusKey: "done", Category: "completed"},
+			{ID: uuid.New(), Identifier: "BAT-102", Title: "CLI commands", StatusKey: "done", Category: "completed"},
+		},
+	}
+	issuePrompt := buildRunPrompt(issueBundle, false)
+	if !strings.HasPrefix(issuePrompt, "## About the User\nI prefer concise Go code with table-driven tests.\n\n") {
+		t.Fatalf("issue prompt did not prepend UserAboutMe:\n%s", issuePrompt)
+	}
+	for _, want := range []string{
+		"## All Sub-Issues Completed",
+		"- BAT-101: Backend API [done]",
+		"- BAT-102: CLI commands [done]",
+		"synthesize",
+	} {
+		if !strings.Contains(issuePrompt, want) {
+			t.Errorf("issue prompt missing %q:\n%s", want, issuePrompt)
+		}
+	}
+
+	// Chat prompt: fresh turn prepends UserAboutMe and appends ContextItems + RequestedSkill.
+	chatID := uuid.New()
+	chatBundle := &protocol.RunExecutionBundle{
+		Run:         protocol.RunDescriptor{Scope: "chat", ChatID: &chatID},
+		UserAboutMe: "Staff engineer working on Go and TypeScript.",
+		Chat: &protocol.ChatExecutionSnapshot{
+			ID:          chatID,
+			Title:       "Setup workspace",
+			TurnSeq:     1,
+			TriggerBody: "Create a squad for Core Platform.",
+			ContextItems: []protocol.ChatContextItem{
+				{Kind: "project", ID: "proj-1", Label: "Core Platform", Summary: "Main Go backend"},
+				{Kind: "agent", ID: "agent-1", Label: "Builder Bot"},
+			},
+			RequestedSkill: &protocol.SkillBundle{
+				ID:   uuid.New(),
+				Name: "baton-chief-of-staff",
+			},
+		},
+	}
+
+	freshChat := buildRunPrompt(chatBundle, false)
+	if !strings.HasPrefix(freshChat, "## About the User\nStaff engineer working on Go and TypeScript.\n\n") {
+		t.Fatalf("fresh chat prompt did not prepend UserAboutMe:\n%s", freshChat)
+	}
+	for _, want := range []string{
+		"## Referenced Workspace Context",
+		"- [project] Core Platform (proj-1): Main Go backend",
+		"- [agent] Builder Bot (agent-1)",
+		"## Requested Skill\nUse skill \"baton-chief-of-staff\" for this turn.",
+	} {
+		if !strings.Contains(freshChat, want) {
+			t.Errorf("fresh chat prompt missing %q:\n%s", want, freshChat)
+		}
+	}
+
+	// Resumed chat turn omits UserAboutMe but still appends turn-specific ContextItems and RequestedSkill.
+	resumedChat := buildRunPrompt(chatBundle, true)
+	if strings.Contains(resumedChat, "## About the User") {
+		t.Fatalf("resumed chat prompt should not prepend UserAboutMe:\n%s", resumedChat)
+	}
+	if !strings.Contains(resumedChat, "## Referenced Workspace Context") || !strings.Contains(resumedChat, `Use skill "baton-chief-of-staff" for this turn.`) {
+		t.Fatalf("resumed chat prompt missing context or requested skill:\n%s", resumedChat)
+	}
+}

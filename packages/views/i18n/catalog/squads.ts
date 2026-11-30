@@ -125,4 +125,12 @@ export const squadMessages = {
   issueActivityAssigneeSquadArchived: "{actor} 将负责人从「{from}」改为「{to}」（小队已归档）。",
   issueHandoffSquadMove: "移到「{status}」后，任务将交接给小队「{squad}」。",
   issueSquadLeaderInactiveHint: "该小队当前队长已归档，无法作为新的指派目标。",
+  squadAssignWork: "分配工作",
+  squadBriefPreviewTitle: "成员实际会收到什么",
+  squadBriefPreviewHint: "预览系统下发给每位成员（含队长）的完整编译简报 Markdown，方便核对角色分工与协作规则。",
+  squadBriefPreviewMemberTabs: "选择小队成员预览简报",
+  squadBriefPreviewEmpty: "暂无可预览的成员简报。",
+  squadBriefPreviewCopy: "复制简报",
+  squadBriefPreviewCopied: "已复制",
+  squadBriefPreviewCopyFailed: "复制失败",
 } as const;

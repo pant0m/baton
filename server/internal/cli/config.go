@@ -19,6 +19,7 @@ type Config struct {
 	Token          string     `json:"token"`
 	TokenExpiresAt *time.Time `json:"token_expires_at"`
 	WorkspaceID    string     `json:"workspace_id"`
+	AllWorkspaces  bool       `json:"all_workspaces,omitempty"`
 	AutoUpdate     *bool      `json:"auto_update,omitempty"`
 }
 
@@ -102,7 +103,7 @@ func saveConfig(cfg Config) error {
 func configCommand() *cobra.Command {
 	command := &cobra.Command{Use: "config", Short: "Manage CLI settings"}
 	command.AddCommand(&cobra.Command{
-		Use:   "set <server_url|app_url|workspace_id|auto_update> <value>",
+		Use:   "set <server_url|app_url|workspace_id|all_workspaces|auto_update> <value>",
 		Short: "Change a CLI setting",
 		Args:  cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -124,6 +125,12 @@ func configCommand() *cobra.Command {
 				}
 			case "workspace_id":
 				cfg.WorkspaceID = args[1]
+			case "all_workspaces":
+				enabled, parseErr := strconv.ParseBool(strings.TrimSpace(args[1]))
+				if parseErr != nil {
+					return usageError("all_workspaces must be true or false")
+				}
+				cfg.AllWorkspaces = enabled
 			case "auto_update":
 				enabled, parseErr := strconv.ParseBool(strings.TrimSpace(args[1]))
 				if parseErr != nil {
@@ -137,6 +144,7 @@ func configCommand() *cobra.Command {
 				cfg.Token = ""
 				cfg.TokenExpiresAt = nil
 				cfg.WorkspaceID = ""
+				cfg.AllWorkspaces = false
 			}
 			if err := saveConfig(cfg); err != nil {
 				return err
@@ -163,6 +171,8 @@ func configCommand() *cobra.Command {
 				value = cfg.AppURL
 			case "workspace_id":
 				value = cfg.WorkspaceID
+			case "all_workspaces":
+				value = strconv.FormatBool(cfg.AllWorkspaces)
 			case "auto_update":
 				value = strconv.FormatBool(cfg.autoUpdateEnabled())
 			case "token_expires_at":

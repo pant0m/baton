@@ -73,6 +73,16 @@ type RunExecutionBundle struct {
 	Squad                  *SquadBriefingSnapshot `json:"squad,omitempty"`
 	Inputs                 []RunInputSnapshot     `json:"inputs,omitempty"`
 	Chat                   *ChatExecutionSnapshot `json:"chat,omitempty"`
+	UserAboutMe            string                 `json:"user_about_me,omitempty"`
+	JoinedChildren         []JoinedChildSnapshot  `json:"joined_children,omitempty"`
+}
+
+type JoinedChildSnapshot struct {
+	ID         uuid.UUID `json:"id"`
+	Identifier string    `json:"identifier"`
+	Title      string    `json:"title"`
+	StatusKey  string    `json:"status_key"`
+	Category   string    `json:"category"`
 }
 
 type RunDescriptor struct {
@@ -137,6 +147,15 @@ type ChatExecutionSnapshot struct {
 	TriggerMessageID uuid.UUID            `json:"trigger_message_id"`
 	TriggerBody      string               `json:"trigger_body"`
 	History          []ChatHistoryMessage `json:"history,omitempty"`
+	ContextItems     []ChatContextItem    `json:"context_items,omitempty"`
+	RequestedSkill   *SkillBundle         `json:"requested_skill,omitempty"`
+}
+
+type ChatContextItem struct {
+	Kind    string `json:"kind"` // agent, squad, member, issue, project, workflow
+	ID      string `json:"id"`
+	Label   string `json:"label"`
+	Summary string `json:"summary,omitempty"`
 }
 
 type ChatHistoryMessage struct {
@@ -193,6 +212,7 @@ type AgentExecutionConfig struct {
 	MaxRunTokens       *int64            `json:"max_run_tokens,omitempty"`
 	MaxRunCostUSD      *float64          `json:"max_run_cost_usd,omitempty"`
 	DoomLoopProtection bool              `json:"doom_loop_protection"`
+	IsChiefOfStaff     bool              `json:"is_chief_of_staff,omitempty"`
 }
 
 type SkillBundle struct {

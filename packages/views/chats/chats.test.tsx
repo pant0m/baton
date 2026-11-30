@@ -1275,3 +1275,131 @@ test("ChatDetailPage omits redundant agent badge when title is empty or matches 
   const sameHeading = await screen.findByRole("heading", { name: boundAgent.name });
   expect(within(sameHeading.closest("header")!).getAllByText(boundAgent.name)).toHaveLength(1);
 });
+
+test("ChatComposer supports @ 6-entity mentions, / skill chips, project context, and Chief of Staff starter cards", async () => {
+  const chiefAgent = {
+    ...boundAgent,
+    id: "12345678-1111-4111-8111-123456789001",
+    name: "Chief Bot",
+    is_chief_of_staff: true,
+  };
+  const projectId = "12345678-2222-4222-8222-123456789002";
+  const squadId = "12345678-3333-4333-8333-123456789003";
+  const workflowId = "12345678-4444-4444-8444-123456789004";
+  const issueId = "12345678-5555-4555-8555-123456789005";
+  const chiefChat = wireChat({ id: "chat-chief", agent_id: chiefAgent.id, title: "" });
+  const sentMessages: unknown[] = [];
+
+  const { writes } = mountChatRoute(
+    <ChatDetailPage id="chat-chief" />,
+    paths.chat(workspace.slug, "chat-chief"),
+    (path, method) => {
+      if (path === "/api/chats/chat-chief" && method === "GET") {
+        return Response.json({
+          chat: chiefChat,
+          messages: sentMessages,
+          active_run: null,
+          queued_runs: [],
+          pending_draft_recovery: null,
+        });
+      }
+      if (path === "/api/chats/chat-chief/messages" && method === "POST") {
+        const msg = wireMessage({ id: "msg-sent", chat_id: "chat-chief", body: "sent" });
+        sentMessages.push(msg);
+        return Response.json({ message: msg, run: null, run_input: null }, { status: 201 });
+      }
+      if (path === "/api/agents") return Response.json({ agents: [boundAgent, chiefAgent] });
+      if (path === "/api/agents/workload") return Response.json({ agents: [{ agent_id: chiefAgent.id, online: true, queued: 0, running: 0 }] });
+      if (path === "/api/runtimes") return Response.json({ runtimes: [runtimeMac] });
+      if (path === "/api/members") return Response.json({ members: memberList });
+      if (path === "/api/squads") {
+        return Response.json({
+          squads: [{
+            id: squadId, workspace_id: workspace.id, name: "Core Squad", description: "", instructions: "",
+            mode: "leader_dispatch", leader_agent_id: chiefAgent.id, members: [], created_by: "alice",
+            archived_at: null, created_at: time, updated_at: time,
+          }],
+        });
+      }
+      if (path === "/api/issues") {
+        return Response.json({
+          issues: [{
+            id: issueId, number: 42, identifier: "ACM-42", title: "Fix login", description: "",
+            status_key: "todo", priority: "medium", position: 1, project_id: null, parent_id: null,
+            assignee: null, creator: { type: "member", id: "alice" }, labels: [], revision: 1,
+            start_date: null, due_date: null, sub_issue_count: 0, sub_issue_done_count: 0,
+            created_at: time, updated_at: time,
+          }],
+          next_cursor: null,
+        });
+      }
+      if (path === "/api/projects") {
+        return Response.json({
+          projects: [{
+            id: projectId, name: "Baton Web", icon: "", status: "in_progress", priority: "high",
+            lead: null, start_date: null, target_date: null, workflow_id: workflowId, uses_default: true,
+            creator: { type: "member", id: "alice" }, created_at: time, updated_at: time,
+            progress: { done: 0, total: 1, cancelled: 0, percent: 0 },
+          }],
+        });
+      }
+      if (path === "/api/workflows") {
+        return Response.json({
+          workflows: [{
+            id: workflowId, name: "Ship Flow", description: "", is_default: false, created_by: "alice",
+            created_at: time, updated_at: time, steps: [],
+          }],
+        });
+      }
+      if (path === "/api/skills") {
+        return Response.json({
+          skills: [{
+            id: "skill-1", workspace_id: workspace.id, name: "code-review", description: "Strict review checklist",
+            source_kind: "manual", source_url: "", source_ref: "", created_by: "alice",
+            created_at: time, updated_at: time,
+          }],
+        });
+      }
+      return failure("not_found", 404);
+    },
+  );
+
+  // Chief of Staff empty state displays 3 rich clickable starter cards.
+  const starters = await screen.findByRole("group", { name: t("chatChiefStartersLabel") });
+  expect(within(starters).getAllByRole("button")).toHaveLength(3);
+  fireEvent.click(within(starters).getByRole("button", { name: new RegExp(t("chatChiefStarterImportTitle"), "u") }));
+  const composer = screen.getByLabelText(t("chatComposerLabel"));
+  expect(composer).toHaveProperty("value", t("chatChiefStarterImportPrompt"));
+
+  // Typing @ opens grouped 6-kind mention popover and inserts canonical mention markdown.
+  fireEvent.change(composer, { target: { value: "Review @", selectionStart: 8, selectionEnd: 8 } });
+  const mentionList = await screen.findByRole("listbox", { name: t("mentionActors") });
+  await within(mentionList).findByText("Baton Web");
+  expect(within(mentionList).getByText("Chief Bot")).toBeTruthy();
+  expect(within(mentionList).getByText("Core Squad")).toBeTruthy();
+  expect(within(mentionList).getByText("ACM-42")).toBeTruthy();
+  expect(within(mentionList).getByText("Ship Flow")).toBeTruthy();
+  fireEvent.click(within(mentionList).getByText("Baton Web"));
+  expect(composer).toHaveProperty("value", `Review [@Baton Web](mention://project/${projectId}) `);
+
+  // Typing / opens skill selector and attaches removable skill chip.
+  const withSlash = `Review [@Baton Web](mention://project/${projectId}) /code`;
+  fireEvent.change(composer, { target: { value: withSlash, selectionStart: withSlash.length, selectionEnd: withSlash.length } });
+  const skillList = await screen.findByRole("listbox", { name: t("composerSkillListLabel") });
+  fireEvent.click(await within(skillList).findByText("/code-review"));
+  expect(screen.getByLabelText(t("composerSkillSelected", { name: "code-review" }))).toBeTruthy();
+
+  // Pick project context in footer toolbar.
+  fireEvent.click(screen.getByRole("button", { name: t("composerProjectContextLabel") }));
+  const projectList = await screen.findByRole("listbox", { name: t("composerProjectContextLabel") });
+  fireEvent.click(await within(projectList).findByText("Baton Web"));
+
+  // Sending includes skill_slug and context_project_id.
+  fireEvent.click(screen.getByRole("button", { name: t("chatSend") }));
+  await waitFor(() => expect(writes.some(write => write.path === "/api/chats/chat-chief/messages")).toBe(true));
+  const sent = writes.find(write => write.path === "/api/chats/chat-chief/messages");
+  expect(sent?.body).toMatchObject({
+    skill_slug: "code-review",
+    context_project_id: projectId,
+  });
+});

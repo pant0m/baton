@@ -8,7 +8,7 @@ import type { UploadAttachmentOptions } from "../attachments/upload";
 import type { Comment, CommentList, CreateCommentInput, CreateCommentResponse, UpdateCommentInput } from "../comments/schema";
 import type { Pin, PinList, CreatePinInput, PinItemType } from "../pins/schema";
 import type { AgentWorkloadList, Agent, AgentList, CreateAgentInput, GenerateAgentDraft, GenerateAgentDraftInput, ListAgentsInput, UpdateAgentInput } from "../agents/schema";
-import type { Squad, SquadList, SquadArchiveResult, ListSquadsInput, CreateSquadInput, UpdateSquadInput } from "../squads/schema";
+import type { Squad, SquadList, SquadArchiveResult, SquadBriefPreviewList, ListSquadsInput, CreateSquadInput, UpdateSquadInput } from "../squads/schema";
 import type { Chat, ChatDetail, ChatListPage, SendChatMessageResponse, StopChatRunResponse, ListChatsInput, CreateChatInput, GetChatInput, UpdateChatInput, SendChatMessageInput } from "../chats/schema";
 import type { MCPServer, MCPServerList, AgentMCPBinding, AgentMCPList, AgentPrivateMCPServer, AgentPrivateMCPList, UpdateMCPServerInput, CreateMCPServerInput, CreateAgentPrivateMCPInput, UpdateAgentPrivateMCPInput } from "../mcp/schema";
 import type { DeleteRuntimeResult, RuntimeList, BrowseDirsResponse, LocalSkillScan, RuntimeModelList, ListRuntimeModelsInput, RuntimeProviderList, ListRuntimeProvidersInput } from "../runtimes/schema";
@@ -44,9 +44,15 @@ export interface CreateTokenInput {
   expiresInDays: 30 | 90 | 365 | null;
 }
 
+export interface UpdateMeInput {
+  name?: string;
+  aboutMe?: string;
+}
+
 export type RunExportFormat = "html" | "mermaid";
 
 export interface ApiClient {
+  readonly baseUrl?: string;
   getWorkspaceId(): string | null;
   getAuthProviders(scope?: RequestScope): Promise<AuthProviders>;
   sendCode(email: string): Promise<SendCodeResult>;
@@ -54,6 +60,7 @@ export interface ApiClient {
   logout(): Promise<void>;
   getMe(scope?: RequestScope): Promise<Me>;
   updateName(name: string): Promise<{ user: User }>;
+  updateMe(input: UpdateMeInput): Promise<{ user: User }>;
   listSessions(scope?: RequestScope): Promise<{ sessions: AuthSession[] }>;
   revokeSession(id: string): Promise<void>;
   revokeOtherSessions(): Promise<RevokeOtherSessionsResult>;
@@ -122,6 +129,7 @@ export interface ApiClient {
   generateAgentDraft(input: GenerateAgentDraftInput): Promise<GenerateAgentDraft>;
   listSquads(input?: ListSquadsInput, scope?: RequestScope): Promise<SquadList>;
   getSquad(id: string, scope?: RequestScope): Promise<Squad>;
+  getSquadBriefPreview(id: string, scope?: RequestScope): Promise<SquadBriefPreviewList>;
   createSquad(input: CreateSquadInput): Promise<Squad>;
   updateSquad(id: string, input: UpdateSquadInput): Promise<Squad>;
   archiveSquad(id: string): Promise<SquadArchiveResult>;

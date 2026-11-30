@@ -33,36 +33,57 @@ test("drops raw HTML and only links allowed schemes", () => {
   hostile.forEach((_, i) => expect(screen.getByText(`hostile-${i}`).closest("a")).toBeNull());
 });
 
-test("renders parsed mentions using current names, agent/squad badges, and safe internal issue links", () => {
-  const { navigation } = setup(<Markdown slug="acme" members={[member]} source={[
-    `[@Old](mention://member/${id})`,
-    "[@Former](mention://member/ffffffff-ffff-4fff-afff-ffffffffffff)",
-    `[Related](mention://issue/${id})`,
-    `[@Coder](mention://agent/${id})`,
-    `[@Squad](mention://squad/${id})`,
-    `[![Agent](https://other.test/a.png)](mention://agent/${id})`,
-    `[![Former image](https://other.test/a.png)](mention://member/ffffffff-ffff-4fff-afff-ffffffffffff)`,
-    `\`[@Literal](mention://member/${id})\``,
-  ].join(" ")} />);
+test("renders parsed mentions using current names, clickable entity pills, and workflow badges", () => {
+  const { navigation } = setup(<Markdown
+    slug="acme"
+    members={[member]}
+    projects={[{ id, name: "Core API" } as never]}
+    workflows={[{ id, name: "Release Flow" } as never]}
+    source={[
+      `[@Old](mention://member/${id})`,
+      "[@Former](mention://member/ffffffff-ffff-4fff-afff-ffffffffffff)",
+      `[Related](mention://issue/${id})`,
+      `[@Coder](mention://agent/${id})`,
+      `[@Squad](mention://squad/${id})`,
+      `[@Proj](mention://project/${id})`,
+      `[@Flow](mention://workflow/${id})`,
+      `[![Agent](https://other.test/a.png)](mention://agent/${id})`,
+      `[![Former image](https://other.test/a.png)](mention://member/ffffffff-ffff-4fff-afff-ffffffffffff)`,
+      `\`[@Literal](mention://member/${id})\``,
+    ].join(" ")}
+  />);
   expect(screen.getByText("@Current name").closest("a")).toBeNull();
   expect(screen.getByText("@Former").getAttribute("title")).toBe(t("workflowFormerMember"));
   const related = screen.getByRole("link", { name: "Related" });
   expect(related.getAttribute("href")).toBe(`/acme/issues/${id}`);
   fireEvent.click(related);
   expect(navigation.push).toHaveBeenCalledWith(`/acme/issues/${id}`);
-  expect(screen.getAllByRole("link")).toHaveLength(1);
 
-  const agentBadge = screen.getByText("@Coder");
-  expect(agentBadge.getAttribute("data-mention-kind")).toBe("agent");
-  expect(agentBadge.getAttribute("title")).toBe(t("mentionAgent"));
-  expect(agentBadge.classList.contains("bg-info-surface")).toBe(true);
-  expect(agentBadge.closest("a")).toBeNull();
+  const agentLink = screen.getByRole("link", { name: "@Coder" });
+  expect(agentLink.getAttribute("href")).toBe(`/acme/agents/${id}`);
+  expect(agentLink.getAttribute("data-mention-kind")).toBe("agent");
+  expect(agentLink.getAttribute("title")).toBe(t("mentionAgent"));
+  expect(agentLink.classList.contains("bg-info-surface")).toBe(true);
 
-  const squadBadge = screen.getByText("@Squad");
-  expect(squadBadge.getAttribute("data-mention-kind")).toBe("squad");
-  expect(squadBadge.getAttribute("title")).toBe(t("mentionSquad"));
-  expect(squadBadge.classList.contains("bg-info-surface")).toBe(true);
-  expect(squadBadge.closest("a")).toBeNull();
+  const squadLink = screen.getByRole("link", { name: "@Squad" });
+  expect(squadLink.getAttribute("href")).toBe(`/acme/squads/${id}`);
+  expect(squadLink.getAttribute("data-mention-kind")).toBe("squad");
+  expect(squadLink.getAttribute("title")).toBe(t("mentionSquad"));
+  expect(squadLink.classList.contains("bg-info-surface")).toBe(true);
+
+  const projectLink = screen.getByRole("link", { name: "@Core API" });
+  expect(projectLink.getAttribute("href")).toBe(`/acme/projects/${id}`);
+  expect(projectLink.getAttribute("data-mention-kind")).toBe("project");
+  expect(projectLink.getAttribute("title")).toBe(t("mentionProject"));
+  expect(projectLink.classList.contains("bg-info-surface")).toBe(true);
+
+  expect(screen.getAllByRole("link")).toHaveLength(4);
+
+  const workflowBadge = screen.getByText("@Release Flow");
+  expect(workflowBadge.getAttribute("data-mention-kind")).toBe("workflow");
+  expect(workflowBadge.getAttribute("title")).toBe(t("mentionWorkflow"));
+  expect(workflowBadge.classList.contains("bg-info-surface")).toBe(true);
+  expect(workflowBadge.closest("a")).toBeNull();
 
   expect(screen.getByText("Agent").classList.contains("bg-info-surface")).toBe(false);
   expect(screen.getByText("Agent").closest("a")).toBeNull();
@@ -83,10 +104,16 @@ test("mention labels with nested images or unescaped delimiters render as plain 
   expect(container.querySelectorAll("a, img, .bg-info-surface, .bg-canvas, .border-divider")).toHaveLength(0);
 });
 
-test.each(["issue", "member", "agent", "squad"] as const)("a leading BOM preserves a valid %s mention", kind => {
+test.each(["issue", "member", "agent", "squad", "project", "workflow"] as const)("a leading BOM preserves a valid %s mention", kind => {
   setup(<Markdown slug="acme" members={[member]} source={`\uFEFF[@Label](mention://${kind}/${id})`} />);
   if (kind === "issue") {
     expect(screen.getByRole("link", { name: "@Label" }).getAttribute("href")).toBe(`/acme/issues/${id}`);
+  } else if (kind === "project") {
+    expect(screen.getByRole("link", { name: "@Label" }).getAttribute("href")).toBe(`/acme/projects/${id}`);
+  } else if (kind === "agent") {
+    expect(screen.getByRole("link", { name: "@Label" }).getAttribute("href")).toBe(`/acme/agents/${id}`);
+  } else if (kind === "squad") {
+    expect(screen.getByRole("link", { name: "@Label" }).getAttribute("href")).toBe(`/acme/squads/${id}`);
   } else if (kind === "member") {
     expect(screen.getByText("@Current name").classList.contains("bg-info-surface")).toBe(true);
   } else {

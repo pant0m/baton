@@ -42,6 +42,7 @@ type Agent struct {
 	MaxRunTokens       pgtype.Int8        `json:"max_run_tokens"`
 	MaxRunCostUsd      pgtype.Float8      `json:"max_run_cost_usd"`
 	DoomLoopProtection bool               `json:"doom_loop_protection"`
+	IsChiefOfStaff     bool               `json:"is_chief_of_staff"`
 }
 
 type AgentChatSession struct {
@@ -557,6 +558,7 @@ type User struct {
 	Email     string    `json:"email"`
 	Name      string    `json:"name"`
 	CreatedAt time.Time `json:"created_at"`
+	AboutMe   string    `json:"about_me"`
 }
 
 type UserSession struct {
