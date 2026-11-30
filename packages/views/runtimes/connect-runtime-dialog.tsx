@@ -5,11 +5,12 @@ import { Button, Callout, CopyButton, Dialog, DialogBody, DialogFooter, useCopy 
 import { Fragment, useState } from "react";
 import { formatDateTimeShort, t } from "../i18n";
 import { useApi } from "../platform/api-context";
+import { useDesktopBridge, useDesktopState } from "../platform/desktop-bridge";
 import { useWorkspace } from "../platform/workspace-guard";
 import { NavigationLink } from "../platform/navigation";
 import { errorMessage } from "../shared/error-message";
 import {
-  connectCommands, defaultServerUrl, desktopReleasesUrl, newOnlineRuntime, resolveServerUrl,
+  connectCommands, defaultServerUrl, desktopReleasesUrl, newOnlineRuntime, resolveAppUrl, resolveServerUrl,
   type ConnectStep, type ConnectTarget,
 } from "./connect-commands";
 import { useRuntimes } from "../shared/runtime-display";
@@ -30,6 +31,8 @@ export function ConnectRuntimeDialog({ knownOnline, onClose }: {
 }) {
   const { id: wsId, slug } = useWorkspace();
   const api = useApi();
+  const desktopBridge = useDesktopBridge();
+  const desktopState = useDesktopState(desktopBridge);
   const createSetupToken = useCreateDaemonSetupTokenMutation(api, wsId);
   // Realtime events refresh the list right away; the faster poll covers a dropped connection.
   const runtimes = useRuntimes({ refetchInterval: 5_000 }).data?.runtimes ?? [];
@@ -38,8 +41,9 @@ export function ConnectRuntimeDialog({ knownOnline, onClose }: {
   const copy = useCopy(null);
   const [copiedIndex, setCopiedIndex] = useState<number>();
   const placeholder = t("runtimeServerUrlPlaceholder");
-  const appUrl = window.location.origin;
-  const serverUrl = resolveServerUrl({ appUrl, apiBaseUrl: api.baseUrl, fallback: placeholder });
+  const desktopServerUrl = desktopState?.serverUrl;
+  const appUrl = resolveAppUrl({ windowOrigin: window.location.origin, desktopServerUrl });
+  const serverUrl = resolveServerUrl({ appUrl, apiBaseUrl: api.baseUrl, desktopServerUrl, target, fallback: placeholder });
   const steps = connectCommands({ target, appUrl, slug, serverUrl });
 
   function copyCommand(index: number, command: string) {

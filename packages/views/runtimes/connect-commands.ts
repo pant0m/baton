@@ -35,23 +35,47 @@ function shellSafeArg(value: string): string {
 
 /**
  * Resolves the server URL shown in `baton setup` commands.
- * Prefers an explicit absolute API base URL; otherwise reuses a non-loopback same-origin web URL
+ * Prefers an explicit absolute API base URL, then the Desktop client's configured server URL
+ * (allowing loopback only for "this" machine), then a non-loopback same-origin web URL
  * (e.g. a reverse proxy like `https://114.55.231.136`) instead of falling back to a placeholder.
  */
-export function resolveServerUrl({ appUrl, apiBaseUrl, fallback }: {
+export function resolveServerUrl({ appUrl, apiBaseUrl, desktopServerUrl, target = "this", fallback }: {
   appUrl: string;
   apiBaseUrl?: string;
+  desktopServerUrl?: string | null;
+  target?: ConnectTarget;
   fallback: string;
 }): string {
   const trimmedApi = apiBaseUrl ? trimSlash(apiBaseUrl.trim()) : "";
   if (/^https?:\/\//iu.test(trimmedApi)) {
     return trimmedApi;
   }
+  const trimmedDesktop = desktopServerUrl ? trimSlash(desktopServerUrl.trim()) : "";
+  if (/^https?:\/\//iu.test(trimmedDesktop) && (target === "this" || !isLoopbackHost(trimmedDesktop))) {
+    return trimmedDesktop;
+  }
   const trimmedApp = trimSlash(appUrl.trim());
   if (/^https?:\/\//iu.test(trimmedApp) && !isLoopbackHost(trimmedApp)) {
     return trimmedApp;
   }
   return fallback;
+}
+
+/**
+ * Resolves the web app URL passed to `--app-url` in `baton setup`.
+ * In the Desktop client, the renderer runs on an ephemeral loopback proxy (`http://127.0.0.1:<port>`),
+ * so when connected to a non-loopback server we use that real server URL instead of the temporary proxy.
+ */
+export function resolveAppUrl({ windowOrigin, desktopServerUrl }: {
+  windowOrigin: string;
+  desktopServerUrl?: string | null;
+}): string {
+  const trimmedOrigin = trimSlash(windowOrigin.trim());
+  const trimmedDesktop = desktopServerUrl ? trimSlash(desktopServerUrl.trim()) : "";
+  if (/^https?:\/\//iu.test(trimmedDesktop) && !isLoopbackHost(trimmedDesktop) && isLoopbackHost(trimmedOrigin)) {
+    return trimmedDesktop;
+  }
+  return trimmedOrigin;
 }
 
 /**

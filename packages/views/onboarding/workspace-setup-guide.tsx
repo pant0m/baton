@@ -11,11 +11,12 @@ import { CreateAgentWizard } from "../agents/create-agent-wizard";
 import { GenerateAgentDialog } from "../agents/generate-agent-dialog";
 import { t } from "../i18n";
 import { useApi } from "../platform/api-context";
+import { useDesktopBridge, useDesktopState } from "../platform/desktop-bridge";
 import { NavigationLink, useNavigation } from "../platform/navigation";
 import { useOnboardingGuide, type WorkspaceSetupGuideProps } from "../platform/onboarding-guide";
 import { useWorkspace } from "../platform/workspace-guard";
 import {
-  connectCommands, defaultAppUrl, defaultServerUrl, desktopReleasesUrl, onlineRuntimeIds, resolveServerUrl,
+  connectCommands, defaultAppUrl, defaultServerUrl, desktopReleasesUrl, onlineRuntimeIds, resolveAppUrl, resolveServerUrl,
   type ConnectStep, type ConnectTarget,
 } from "../runtimes/connect-commands";
 import { ConnectRuntimeDialog } from "../runtimes/connect-runtime-dialog";
@@ -40,6 +41,8 @@ export function WorkspaceSetupGuide({
 }: WorkspaceSetupGuideProps) {
   const workspace = useWorkspace();
   const api = useApi();
+  const desktopBridge = useDesktopBridge();
+  const desktopState = useDesktopState(desktopBridge);
   const { id: wsId, slug } = workspace;
   const { push } = useNavigation();
   const { collapsed, setCollapsed, dismiss } = useOnboardingGuide();
@@ -80,8 +83,10 @@ export function WorkspaceSetupGuide({
 
   const canManage = canManageAgents(workspace.role);
   const placeholder = t("runtimeServerUrlPlaceholder");
-  const appUrl = typeof window === "undefined" ? defaultAppUrl : window.location.origin;
-  const serverUrl = resolveServerUrl({ appUrl, apiBaseUrl: api.baseUrl, fallback: placeholder });
+  const desktopServerUrl = desktopState?.serverUrl;
+  const windowOrigin = typeof window === "undefined" ? defaultAppUrl : window.location.origin;
+  const appUrl = resolveAppUrl({ windowOrigin, desktopServerUrl });
+  const serverUrl = resolveServerUrl({ appUrl, apiBaseUrl: api.baseUrl, desktopServerUrl, target, fallback: placeholder });
   const commandSteps = connectCommands({ target, appUrl, slug, serverUrl });
   const selectedAgent = activeAgents.find(agent => agent.id === chosenAgentId) ?? activeAgents[0];
 

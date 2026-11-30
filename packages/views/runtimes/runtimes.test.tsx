@@ -4,7 +4,7 @@ import { expect, test, vi } from "vitest";
 import { t } from "../i18n";
 import { failure, mountSettings } from "../settings/settings-test-support";
 import { activeAgent, archivedAgent, workspace } from "../test-support";
-import { connectCommands, desktopReleasesUrl, newOnlineRuntime, onlineRuntimeIds, resolveServerUrl } from "./connect-commands";
+import { connectCommands, desktopReleasesUrl, newOnlineRuntime, onlineRuntimeIds, resolveAppUrl, resolveServerUrl } from "./connect-commands";
 import { cliKindTone } from "../shared/runtime-display";
 import { RuntimesPage } from "./runtimes-page";
 
@@ -48,13 +48,23 @@ test("another machine from a loopback web origin installs via serverUrl and runs
   ]);
 });
 
-test("resolveServerUrl prefers apiBaseUrl, then non-loopback appUrl, then fallback", () => {
+test("resolveServerUrl prefers apiBaseUrl, then desktopServerUrl, then non-loopback appUrl, then fallback", () => {
   expect(resolveServerUrl({ appUrl: "http://127.0.0.1:3000", apiBaseUrl: "https://api.example.test/", fallback: "<api>" }))
     .toBe("https://api.example.test");
+  expect(resolveServerUrl({ appUrl: "http://127.0.0.1:55750", apiBaseUrl: "", desktopServerUrl: "https://114.55.231.136/", target: "other", fallback: "<api>" }))
+    .toBe("https://114.55.231.136");
+  expect(resolveServerUrl({ appUrl: "http://127.0.0.1:55750", apiBaseUrl: "", desktopServerUrl: "http://127.0.0.1:8080/", target: "this", fallback: "<api>" }))
+    .toBe("http://127.0.0.1:8080");
+  expect(resolveServerUrl({ appUrl: "http://127.0.0.1:55750", apiBaseUrl: "", desktopServerUrl: "http://127.0.0.1:8080/", target: "other", fallback: "<api>" }))
+    .toBe("<api>");
   expect(resolveServerUrl({ appUrl: "https://114.55.231.136/", apiBaseUrl: "", fallback: "<api>" }))
     .toBe("https://114.55.231.136");
   expect(resolveServerUrl({ appUrl: "http://127.0.0.1:3000", apiBaseUrl: "", fallback: "<api>" }))
     .toBe("<api>");
+  expect(resolveAppUrl({ windowOrigin: "http://127.0.0.1:55750", desktopServerUrl: "https://114.55.231.136/" }))
+    .toBe("https://114.55.231.136");
+  expect(resolveAppUrl({ windowOrigin: "http://127.0.0.1:55750", desktopServerUrl: "http://127.0.0.1:8080/" }))
+    .toBe("http://127.0.0.1:55750");
 });
 
 test("this machine on a public non-loopback origin includes install step before setup", () => {
