@@ -411,6 +411,15 @@ test("the quick-chat button sits beside the private chat dialog and opens the dr
   ]);
 });
 
+test("agent details reserve bottom space for the floating quick-chat launcher", async () => {
+  mountAgents(<AgentDetailPage id={agent.id} />);
+
+  const title = await screen.findByRole("heading", { name: agent.name });
+  const detail = title.closest("section");
+  expect(detail?.contains(screen.getByText(t("agentCreatedAt")))).toBe(true);
+  expect(detail?.classList.contains("pb-16")).toBe(true);
+});
+
 test("opens issue creation with the detail agent and loads project, workflow and status choices", async () => {
   mountAgents(<AgentDetailPage id={agent.id} />, path => {
     if (path === "/api/projects") return Response.json({ projects: [{ ...project, uses_default: true }] });

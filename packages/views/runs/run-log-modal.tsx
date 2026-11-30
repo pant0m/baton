@@ -117,7 +117,7 @@ function stepCategory(step: LogStep): StepCategory {
 
 function matchesFilter(category: StepCategory, filter: ModalFilter): boolean {
   if (filter === "all") return true;
-  if (filter === "status_error") return category === "status" || category === "error" || category === "other";
+  if (filter === "status_error") return category === "status" || category === "error";
   return category === filter;
 }
 
@@ -684,6 +684,7 @@ export function RunLogModal({
     }
     return null;
   }, [usageQuery.data?.usage, runSummary]);
+  const costUsd = usageSummary?.costUsd ?? 0;
 
   const toolCallCount = useMemo(() => {
     const counted = steps.filter(step => step.kind === "tool").length;
@@ -715,12 +716,14 @@ export function RunLogModal({
   const [scrollRequest, setScrollRequest] = useState<{ key: string; seq: number } | null>(null);
   const rowRefs = useRef(new Map<string, HTMLLIElement>());
 
-  const indexedSteps = useMemo(() => steps.map(step => {
-    const key = stepKey(step);
+  const indexedSteps = useMemo(() => steps.flatMap(step => {
     const category = stepCategory(step);
+    if (category === "other") return [];
+
+    const key = stepKey(step);
     const timing = computeStepTiming(step, now, isLive);
     const offsetMs = timing.startMs !== undefined ? Math.max(0, timing.startMs - runStartMs) : 0;
-    return {
+    return [{
       step,
       key,
       category,
@@ -728,7 +731,7 @@ export function RunLogModal({
       offsetMs,
       summary: stepSummary(step),
       searchable: stepSearchText(step),
-    };
+    }];
   }), [steps, now, isLive, runStartMs]);
 
   const normalizedQuery = searchQuery.trim().toLowerCase();
@@ -847,9 +850,9 @@ export function RunLogModal({
                 {t("runLogTokensCount", { tokens: formatCount(usageSummary.totalTokens) })}
               </span>
             )}
-            {usageSummary && usageSummary.costUsd !== null && (
+            {costUsd > 0 && (
               <span className="inline-flex items-center gap-1 rounded-full bg-surface-subtle px-2.5 py-0.5 font-mono text-ink">
-                {formatRunCost(usageSummary.costUsd)}
+                {formatRunCost(costUsd)}
               </span>
             )}
             {run?.branchName && (

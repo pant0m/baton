@@ -244,6 +244,66 @@ test("RunLogModal renders header timing, model/tool swimlane, offset steps, dura
   expect(onClose).toHaveBeenCalledTimes(1);
 });
 
+test("RunLogModal hides protocol noise while keeping replies, status, and turn errors visible", async () => {
+  const events = [
+    {
+      seq: 1,
+      kind: "message",
+      payload: { type: "turn_end", texts: ["Final answer"], unsupported: [{ type: "image" }], error: "Turn interrupted" },
+      created_at: runStart,
+    },
+    { seq: 2, kind: "other", payload: { type: "protocol_debug" }, created_at: runEnd },
+    { seq: 3, kind: "status", payload: { phase: "settled" }, created_at: runEnd },
+  ];
+  mountView(<RunLogModal runId={completedRun.id} onClose={vi.fn()} />, url => {
+    if (url.pathname === `/api/runs/${completedRun.id}`) return Response.json(completedRun);
+    if (url.pathname === `/api/runs/${completedRun.id}/events`) {
+      return Response.json({ events, has_more: false, next_after_seq: events.length });
+    }
+    if (url.pathname === `/api/runs/${completedRun.id}/usage`) return Response.json({ usage: [] });
+  });
+
+  const dialog = within(await screen.findByRole("dialog", { name: t("runLogModalTitle") }));
+  const list = within(await dialog.findByRole("list", { name: t("runSteps") }));
+  expect(list.getByRole("button", { name: /Final answer/u })).toBeTruthy();
+  expect(list.getByRole("button", { name: /Turn interrupted/u })).toBeTruthy();
+  expect(list.getByText(t("runStatusSettled"))).toBeTruthy();
+  expect(list.queryByText("unsupported_blocks")).toBeNull();
+  expect(list.queryByText(/protocol_debug/u)).toBeNull();
+  expect(dialog.getByText(t("runLogStepCount", { count: 3 }))).toBeTruthy();
+
+  fireEvent.click(dialog.getByRole("button", { name: t("runLogFilterStatusError") }));
+  expect(dialog.getByText(t("runLogStepCount", { count: 2 }))).toBeTruthy();
+});
+
+test.each([null, 0])("RunLogModal keeps tokens visible with a cost of %s", async costUsd => {
+  mountView(<RunLogModal runId={completedRun.id} onClose={vi.fn()} />, url => {
+    if (url.pathname === `/api/runs/${completedRun.id}`) return Response.json(completedRun);
+    if (url.pathname === `/api/runs/${completedRun.id}/events`) {
+      return Response.json({ events: [], has_more: false, next_after_seq: 0 });
+    }
+    if (url.pathname === `/api/runs/${completedRun.id}/usage`) {
+      return Response.json({
+        usage: [{
+          provider: "anthropic",
+          model: "claude-sonnet-4",
+          input_tokens: 10,
+          output_tokens: 5,
+          cache_read_tokens: 0,
+          cache_write_tokens: 0,
+          total_tokens: 15,
+          cost_usd: costUsd,
+          observation_seq: 0,
+        }],
+      });
+    }
+  });
+
+  const dialog = within(await screen.findByRole("dialog", { name: t("runLogModalTitle") }));
+  expect(await dialog.findByText(t("runLogTokensCount", { tokens: "15" }))).toBeTruthy();
+  expect(dialog.queryByText(/^\$/u)).toBeNull();
+});
+
 test("chat assistant messages display run_summaries duration/steps badge and open RunLogModal via chat events endpoint", async () => {
   const chatId = "chat-log-1";
   const chatRunId = "chat-run-1";
