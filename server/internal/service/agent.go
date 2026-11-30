@@ -33,8 +33,8 @@ var (
 )
 
 const (
-	ChiefOfStaffDefaultName        = "接力官"
-	ChiefOfStaffDefaultDescription = "工作区总控官：负责理解目标、导入项目、组建多角色智能体团队与小队，并协调任务派发与验收。"
+	ChiefOfStaffDefaultName        = "领航狐"
+	ChiefOfStaffDefaultDescription = "工作区总控领航狐：负责理解目标、导入项目、组建多角色智能体团队与协作小队，并协调任务派发与验收。"
 )
 
 type AgentResponse struct {
@@ -43,6 +43,7 @@ type AgentResponse struct {
 	RuntimeID          *uuid.UUID `json:"runtime_id"`
 	Name               string     `json:"name"`
 	Description        string     `json:"description"`
+	Avatar             string     `json:"avatar"`
 	Instructions       string     `json:"instructions"`
 	Model              string     `json:"model"`
 	ThinkingLevel      string     `json:"thinking_level"`
@@ -62,6 +63,7 @@ type AgentResponse struct {
 type AgentInput struct {
 	Name               *string            `json:"name"`
 	Description        *string            `json:"description"`
+	Avatar             *string            `json:"avatar"`
 	Instructions       *string            `json:"instructions"`
 	Model              *string            `json:"model"`
 	ThinkingLevel      *string            `json:"thinking_level"`
@@ -95,7 +97,7 @@ func NewAgentService(pool *pgxpool.Pool, queries *db.Queries, now func() time.Ti
 func agentResponse(row db.Agent) (AgentResponse, error) {
 	out := AgentResponse{
 		ID: row.ID, WorkspaceID: row.WorkspaceID, RuntimeID: pgconv.PtrUUID(row.RuntimeID), Name: row.Name,
-		Description: row.Description, Instructions: row.Instructions, Model: row.Model, ThinkingLevel: row.ThinkingLevel,
+		Description: row.Description, Avatar: row.Avatar, Instructions: row.Instructions, Model: row.Model, ThinkingLevel: row.ThinkingLevel,
 		EnvVarKeys: []string{}, CustomArgs: []string{}, MaxConcurrency: row.MaxConcurrency,
 		MaxRunTokens: pgconv.PtrInt8(row.MaxRunTokens), MaxRunCostUSD: pgconv.PtrFloat8(row.MaxRunCostUsd),
 		DoomLoopProtection: row.DoomLoopProtection, IsChiefOfStaff: row.IsChiefOfStaff,
@@ -216,7 +218,7 @@ func (s *AgentService) Create(ctx context.Context, wsID, actor uuid.UUID, in Age
 		}
 		row, err := q.CreateAgent(ctx, db.CreateAgentParams{
 			WorkspaceID: wsID, RuntimeID: row.RuntimeID, Name: row.Name, Description: row.Description,
-			Instructions: row.Instructions, Model: row.Model, ThinkingLevel: row.ThinkingLevel,
+			Avatar: row.Avatar, Instructions: row.Instructions, Model: row.Model, ThinkingLevel: row.ThinkingLevel,
 			EnvVars: row.EnvVars, CustomArgs: row.CustomArgs, MaxConcurrency: row.MaxConcurrency,
 			MaxRunTokens: row.MaxRunTokens, MaxRunCostUsd: row.MaxRunCostUsd,
 			DoomLoopProtection: row.DoomLoopProtection, CreatedBy: actor, CreatedAt: s.now(),
@@ -242,7 +244,7 @@ func (s *AgentService) Update(ctx context.Context, wsID, id uuid.UUID, in AgentI
 		}
 		row, err = q.UpdateAgent(ctx, db.UpdateAgentParams{
 			WorkspaceID: wsID, ID: id, RuntimeID: row.RuntimeID, Name: row.Name, Description: row.Description,
-			Instructions: row.Instructions, Model: row.Model, ThinkingLevel: row.ThinkingLevel,
+			Avatar: row.Avatar, Instructions: row.Instructions, Model: row.Model, ThinkingLevel: row.ThinkingLevel,
 			EnvVars: row.EnvVars, CustomArgs: row.CustomArgs, MaxConcurrency: row.MaxConcurrency,
 			MaxRunTokens: row.MaxRunTokens, MaxRunCostUsd: row.MaxRunCostUsd,
 			DoomLoopProtection: row.DoomLoopProtection, UpdatedAt: s.now(),
@@ -360,6 +362,13 @@ func validateAgentInput(in *AgentInput) error {
 		}
 		in.Name = &name
 	}
+	if in.Avatar != nil {
+		avatar, err := ValidateAvatar(*in.Avatar)
+		if err != nil {
+			return err
+		}
+		in.Avatar = &avatar
+	}
 	for _, field := range []struct {
 		name  string
 		value *string
@@ -416,8 +425,8 @@ func applyAgentInput(row *db.Agent, in AgentInput) error {
 		row.RuntimeID = *in.RuntimeID
 	}
 	for _, field := range []struct{ dst, src *string }{
-		{&row.Name, in.Name}, {&row.Description, in.Description}, {&row.Instructions, in.Instructions},
-		{&row.Model, in.Model}, {&row.ThinkingLevel, in.ThinkingLevel},
+		{&row.Name, in.Name}, {&row.Description, in.Description}, {&row.Avatar, in.Avatar},
+		{&row.Instructions, in.Instructions}, {&row.Model, in.Model}, {&row.ThinkingLevel, in.ThinkingLevel},
 	} {
 		if field.src != nil {
 			*field.dst = *field.src

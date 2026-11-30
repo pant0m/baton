@@ -8,9 +8,11 @@ export const UserSchema = z.object({
   email: z.string(),
   name: z.string(),
   about_me: z.string().nullish(),
-}).transform(({ about_me, ...user }) => ({
+  avatar: z.string().nullish(),
+}).transform(({ about_me, avatar, ...user }) => ({
   ...user,
   aboutMe: about_me ?? "",
+  avatar: avatar ?? "",
 }));
 
 export const WorkspaceRoleSchema = z.string().transform(

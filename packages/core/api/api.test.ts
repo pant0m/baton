@@ -46,9 +46,9 @@ describe("response schemas", () => {
     expect(SendCodeSchema.parse({ sent: true, expires_in: 600, dev_code: "123456" })).toEqual({
       expiresIn: 600, devCode: "123456",
     });
-    expect(VerifyCodeSchema.parse({ user, is_new: true })).toEqual({ user: { ...user, aboutMe: "" }, isNew: true });
-    expect(VerifyCodeSchema.parse({ user: { ...user, about_me: "Prefer Go" }, is_new: false })).toEqual({
-      user: { ...user, aboutMe: "Prefer Go" },
+    expect(VerifyCodeSchema.parse({ user, is_new: true })).toEqual({ user: { ...user, aboutMe: "", avatar: "" }, isNew: true });
+    expect(VerifyCodeSchema.parse({ user: { ...user, about_me: "Prefer Go", avatar: "preset:animal-fox" }, is_new: false })).toEqual({
+      user: { ...user, aboutMe: "Prefer Go", avatar: "preset:animal-fox" },
       isNew: false,
     });
   });

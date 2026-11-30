@@ -6,7 +6,7 @@ import { t } from "../i18n";
 import { memberName } from "../issues/issue-display";
 import { NavigationLink } from "../platform/navigation";
 import { RuntimeCLIBadge } from "../shared/runtime-display";
-import { findById } from "../shared/actor-directory";
+import { findById, findMember } from "../shared/actor-directory";
 
 function resolveMemberInfo(
   item: SquadMember,
@@ -22,6 +22,8 @@ function resolveMemberInfo(
       name: agentName(item.memberId, agents),
       kind: "agent" as const,
       typeLabel: t("squadMemberTypeAgent"),
+      avatar: agent?.avatar,
+      isChiefOfStaff: agent?.isChiefOfStaff ?? false,
       agent,
       runtime,
       runtimeOnline: agent?.archivedAt ? false : runtime ? runtime.online : null,
@@ -29,10 +31,13 @@ function resolveMemberInfo(
     };
   }
   if (item.memberType === "member") {
+    const member = findMember(members, item.memberId);
     return {
       name: memberName(item.memberId, members, membersTruncated),
       kind: "member" as const,
       typeLabel: t("squadMemberTypeMember"),
+      avatar: member?.avatar,
+      isChiefOfStaff: false,
       agent: undefined,
       runtime: undefined,
       runtimeOnline: null,
@@ -43,6 +48,8 @@ function resolveMemberInfo(
     name: item.memberId,
     kind: "member" as const,
     typeLabel: t("squadMemberTypeUnknown"),
+    avatar: undefined,
+    isChiefOfStaff: false,
     agent: undefined,
     runtime: undefined,
     runtimeOnline: null,
@@ -128,6 +135,7 @@ function MemberCard({ item, isLeader, slug, agents, members, runtimes, membersTr
         : "border-divider bg-canvas/50"
     }`}>
       <Avatar name={info.name} kind={info.kind} size={isLeader ? "md" : "sm"}
+        avatar={info.avatar} seed={item.memberId} isChiefOfStaff={info.isChiefOfStaff}
         badge={dotTone ? <StatusDot tone={dotTone} /> : undefined} />
       <div className="grid min-w-0 flex-1 gap-1">
         <div className="flex flex-wrap items-center gap-1.5">

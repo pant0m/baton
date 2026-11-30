@@ -143,7 +143,7 @@ export function MembersSettingsPage() {
                   <TableRow key={member.userId}>
                     <TableHeaderCell scope="row">
                       <div className="flex items-center gap-2.5">
-                        <Avatar name={member.name} kind="member" size="xs" />
+                        <Avatar name={member.name} kind="member" size="xs" avatar={member.avatar} seed={member.userId} />
                         <span className="font-medium text-ink wrap-anywhere">{member.name}</span>
                         {isSelf && <Badge tone="neutral">{t("memberSelfBadge")}</Badge>}
                       </div>

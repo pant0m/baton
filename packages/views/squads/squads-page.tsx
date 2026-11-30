@@ -15,7 +15,7 @@ import { ChiefEmptyAction } from "../shared/chief-empty-action";
 import { useRuntimes } from "../shared/runtime-display";
 import { LoadFeedback } from "../shared/load-feedback";
 import { canManageSquads, SquadForm, squadModeLabel, squadModeTone } from "./squad-form";
-import { findById } from "../shared/actor-directory";
+import { findById, findMember } from "../shared/actor-directory";
 
 type ModeFilter = "all" | SquadMode;
 
@@ -143,20 +143,27 @@ function SquadCard({ squad, slug, agents, members, membersTruncated, runtimes }:
   const leaderRuntime = leader?.runtimeId ? findById(runtimes, leader.runtimeId) : undefined;
   const leaderDotTone = leaderArchived ? "warning" : leaderRuntime?.online ? "online" : "offline";
 
-  const avatarItems = squad.members.map(item => ({
-    key: `${item.memberType}:${item.memberId}`,
-    name: item.memberType === "agent"
-      ? agentName(item.memberId, agents)
-      : item.memberType === "member"
-        ? memberName(item.memberId, members, membersTruncated)
-        : item.memberId,
-    kind: item.memberType === "agent" ? ("agent" as const) : ("member" as const),
-  }));
+  const avatarItems = squad.members.map(item => {
+    const itemAgent = item.memberType === "agent" ? findById(agents, item.memberId) : undefined;
+    const itemMember = item.memberType === "member" ? findMember(members, item.memberId) : undefined;
+    return {
+      key: `${item.memberType}:${item.memberId}`,
+      name: item.memberType === "agent"
+        ? agentName(item.memberId, agents)
+        : item.memberType === "member"
+          ? memberName(item.memberId, members, membersTruncated)
+          : item.memberId,
+      kind: item.memberType === "agent" ? ("agent" as const) : ("member" as const),
+      avatar: itemAgent?.avatar ?? itemMember?.avatar,
+      seed: item.memberId,
+      isChiefOfStaff: itemAgent?.isChiefOfStaff,
+    };
+  });
 
   return (
     <article className="relative flex h-full flex-col gap-3 rounded-panel border border-divider bg-surface p-4 shadow-(--shadow-card) transition-colors hover:border-border-strong">
       <div className="flex items-start gap-3">
-        <Avatar name={squad.name} kind="squad" size="md" />
+        <Avatar name={squad.name} kind="squad" size="md" seed={squad.id} />
         <div className="grid min-w-0 flex-1 gap-1.5">
           <div className="flex flex-wrap items-center gap-2">
             <NavigationLink

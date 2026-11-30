@@ -16,6 +16,7 @@ func TestChiefOfStaffPlatformSkillContentAndFrontmatter(t *testing.T) {
 		t.Fatalf("unexpected platform skill metadata: %+v", skill)
 	}
 	for _, want := range []string{
+		`领航狐`,
 		`"$BATON_CLI" runtime list --output json`,
 		`"$BATON_CLI" project create`,
 		`"$BATON_CLI" project resource add`,

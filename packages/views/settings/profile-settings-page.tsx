@@ -14,6 +14,7 @@ import { monogramOf } from "../shared/monogram";
 import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
 import { NavigationLink } from "../platform/navigation";
+import { AvatarPicker } from "../shared/avatar-picker";
 import { LoadFeedback } from "../shared/load-feedback";
 import { RoleBadge, SavedStatus, SettingsCard, settingsError, type SettingsError } from "./settings-controls";
 
@@ -26,7 +27,14 @@ export function ProfileSettingsPage() {
         <h1 className="text-title font-semibold tracking-tight">{t("settingsProfile")}</h1>
         <p className="text-muted">{t("settingsProfileIntro")}</p>
       </header>
-      <DisplayNameForm key={me.user.id} name={me.user.name} email={me.user.email} aboutMe={me.user.aboutMe} />
+      <DisplayNameForm
+        key={me.user.id}
+        userId={me.user.id}
+        name={me.user.name}
+        email={me.user.email}
+        aboutMe={me.user.aboutMe}
+        avatar={me.user.avatar}
+      />
       <SettingsCard title={t("profileWorkspaces")} description={t("profileWorkspacesHint")}>
         <ul aria-label={t("profileWorkspaces")} className="-mx-5 -mb-4 divide-y divide-divider border-t border-divider">
           {me.workspaces.map(workspace => (
@@ -55,15 +63,29 @@ export function ProfileSettingsPage() {
 
 const ABOUT_ME_MAX_LENGTH = 2000;
 
-function DisplayNameForm({ name: stored, email, aboutMe: storedAboutMe }: { name: string; email: string; aboutMe: string }) {
+function DisplayNameForm({
+  userId,
+  name: stored,
+  email,
+  aboutMe: storedAboutMe,
+  avatar: storedAvatar,
+}: {
+  userId: string;
+  name: string;
+  email: string;
+  aboutMe: string;
+  avatar: string;
+}) {
   const update = useUpdateMeMutation(useApi());
   const [draft, setDraft] = useState<string>();
   const [aboutMeDraft, setAboutMeDraft] = useState<string>();
+  const [avatarDraft, setAvatarDraft] = useState<string>();
   const [error, setError] = useState<SettingsError>();
   const [saved, setSaved] = useState(false);
   const value = draft ?? stored;
   const aboutMeValue = aboutMeDraft ?? storedAboutMe;
-  const dirty = value.trim() !== stored || aboutMeValue !== storedAboutMe;
+  const avatarValue = avatarDraft ?? storedAvatar;
+  const dirty = value.trim() !== stored || aboutMeValue !== storedAboutMe || avatarValue !== storedAvatar;
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -75,11 +97,13 @@ function DisplayNameForm({ name: stored, email, aboutMe: storedAboutMe }: { name
     const input: UpdateMeInput = {};
     if (name !== stored) input.name = name;
     if (aboutMeValue !== storedAboutMe) input.aboutMe = aboutMeValue;
+    if (avatarValue !== storedAvatar) input.avatar = avatarValue;
     setError(undefined);
     try {
       await update.mutateAsync(input);
       setDraft(undefined);
       setAboutMeDraft(undefined);
+      setAvatarDraft(undefined);
       setSaved(true);
     } catch (cause) {
       setError(settingsError(cause));
@@ -89,56 +113,73 @@ function DisplayNameForm({ name: stored, email, aboutMe: storedAboutMe }: { name
   return (
     <form noValidate onSubmit={event => { void submit(event); }}>
       <SettingsCard title={t("profileDisplayName")} description={t("profileDisplayNameHint")} footer={<>
-        <SavedStatus visible={saved && draft === undefined && aboutMeDraft === undefined} />
+        <SavedStatus visible={saved && draft === undefined && aboutMeDraft === undefined && avatarDraft === undefined} />
         <Button type="submit" variant="secondary" size="sm" loading={update.isPending} disabled={!dirty}>{t("save")}</Button>
       </>}>
         <div className="flex min-w-0 items-center gap-3">
-          <Avatar kind="member" size="lg" name={draft?.trim() || stored} />
+          <Avatar kind="member" size="lg" name={draft?.trim() || stored} avatar={avatarValue} seed={userId} />
           <div className="grid min-w-0">
             <span className="truncate font-medium text-ink">{stored}</span>
             <span className="truncate text-caption text-muted" title={t("profileEmail")}>{email}</span>
           </div>
         </div>
-        <div className="grid max-w-lg gap-3">
-          <Field label={t("profileDisplayName")} error={error?.field === "name" ? error.message : undefined}>
-            {props => <Input {...props} value={value} maxLength={80} autoComplete="name" disabled={update.isPending}
-              onChange={event => {
-                setDraft(event.currentTarget.value);
-                setSaved(false);
-                setError(undefined);
-              }} />}
-          </Field>
-          <Field label={t("profileEmail")}>
-            {props => <Input {...props} value={email} readOnly disabled />}
-          </Field>
-          <Field
-            label={t("profileAboutMe")}
-            hint={t("profileAboutMeHint")}
-            error={error?.field === "about_me" ? error.message : undefined}
-          >
-            {props => (
-              <div className="grid gap-1">
-                <Textarea
-                  {...props}
-                  rows={4}
-                  value={aboutMeValue}
-                  maxLength={ABOUT_ME_MAX_LENGTH}
-                  placeholder={t("profileAboutMePlaceholder")}
-                  disabled={update.isPending}
-                  onChange={event => {
-                    setAboutMeDraft(event.currentTarget.value);
-                    setSaved(false);
-                    setError(undefined);
-                  }}
-                />
-                <span className="justify-self-end text-caption text-muted">
-                  {t("profileAboutMeCount", { count: aboutMeValue.length, max: ABOUT_ME_MAX_LENGTH })}
-                </span>
-              </div>
-            )}
-          </Field>
+        <div className="grid max-w-2xl gap-4">
+          <AvatarPicker
+            kind="member"
+            value={avatarValue}
+            name={value.trim() || stored}
+            seed={userId}
+            disabled={update.isPending}
+            error={error?.field === "avatar" ? error.message : undefined}
+            onChange={nextAvatar => {
+              setAvatarDraft(nextAvatar);
+              setSaved(false);
+              setError(undefined);
+            }}
+          />
+          <div className="grid max-w-lg gap-3">
+            <Field label={t("profileDisplayName")} error={error?.field === "name" ? error.message : undefined}>
+              {props => <Input {...props} value={value} maxLength={80} autoComplete="name" disabled={update.isPending}
+                onChange={event => {
+                  setDraft(event.currentTarget.value);
+                  setSaved(false);
+                  setError(undefined);
+                }} />}
+            </Field>
+            <Field label={t("profileEmail")}>
+              {props => <Input {...props} value={email} readOnly disabled />}
+            </Field>
+            <Field
+              label={t("profileAboutMe")}
+              hint={t("profileAboutMeHint")}
+              error={error?.field === "about_me" ? error.message : undefined}
+            >
+              {props => (
+                <div className="grid gap-1">
+                  <Textarea
+                    {...props}
+                    rows={4}
+                    value={aboutMeValue}
+                    maxLength={ABOUT_ME_MAX_LENGTH}
+                    placeholder={t("profileAboutMePlaceholder")}
+                    disabled={update.isPending}
+                    onChange={event => {
+                      setAboutMeDraft(event.currentTarget.value);
+                      setSaved(false);
+                      setError(undefined);
+                    }}
+                  />
+                  <span className="justify-self-end text-caption text-muted">
+                    {t("profileAboutMeCount", { count: aboutMeValue.length, max: ABOUT_ME_MAX_LENGTH })}
+                  </span>
+                </div>
+              )}
+            </Field>
+          </div>
         </div>
-        {error && error.field !== "name" && error.field !== "about_me" && <Callout tone="warning" role="alert">{error.message}</Callout>}
+        {error && error.field !== "name" && error.field !== "about_me" && error.field !== "avatar" && (
+          <Callout tone="warning" role="alert">{error.message}</Callout>
+        )}
       </SettingsCard>
     </form>
   );

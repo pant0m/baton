@@ -8,7 +8,7 @@ import { failure, mountSettings } from "../settings/settings-test-support";
 import { activeAgent, archivedAgent, click, fill, me, setup, workspace } from "../test-support";
 import { NewComment } from "./comment-thread";
 
-const member = { userId: "12345678-aaaa-4aaa-aaaa-123456789abc", name: "Alice [QA]", email: "a@example.test", role: "owner" } as const;
+const member = { userId: "12345678-aaaa-4aaa-aaaa-123456789abc", name: "Alice [QA]", email: "a@example.test", avatar: "", role: "owner" } as const;
 const agent = { ...activeAgent, id: "12345678-bbbb-4bbb-abbb-123456789abc" };
 const squad = { id: "12345678-cccc-4ccc-accc-123456789abc", name: "Release Crew", leader_agent_id: agent.id,
   workspace_id: workspace.id, mode: "leader_dispatch", created_by: member.userId, created_at: agent.created_at,

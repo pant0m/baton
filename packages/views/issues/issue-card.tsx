@@ -8,6 +8,7 @@ import { useWorkspace } from "../platform/workspace-guard";
 import { NavigationLink } from "../platform/navigation";
 import { IssueWaitingBadge } from "./issue-dependencies";
 import { actorLabel } from "./issue-display";
+import { findById, findMember } from "../shared/actor-directory";
 import { issuePriorityLabel } from "./issue-priority";
 import type { DropSlot } from "./drop-plan";
 
@@ -62,9 +63,14 @@ function CardContent({ issue, members, membersTruncated, agents, statuses, statu
     {issue.subIssueDoneCount}/{issue.subIssueCount}
   </span>;
   const labels = issue.labels.length > 0 && <LabelChips labels={issue.labels} className={row ? "shrink-0 flex-nowrap" : ""} />;
+  const assigneeAgent = assignee?.type === "agent" ? findById(agents, assignee.id) : undefined;
+  const assigneeMember = assignee?.type === "member" ? findMember(members, assignee.id) : undefined;
   const person = assignee && assigneeName && <span className="inline-flex min-w-0 items-center gap-1.5 text-caption text-muted">
     {assigneeName !== t("issueMemberUnavailable") && <Avatar name={assigneeName} size="xs"
-      kind={assignee.type === "agent" ? "agent" : assignee.type === "squad" ? "squad" : "member"} />}
+      kind={assignee.type === "agent" ? "agent" : assignee.type === "squad" ? "squad" : "member"}
+      avatar={assigneeAgent?.avatar ?? assigneeMember?.avatar}
+      seed={assignee.id}
+      isChiefOfStaff={assigneeAgent?.isChiefOfStaff} />}
     <span className={row ? "max-w-36 truncate" : "wrap-anywhere"}>{assigneeName}</span>
   </span>;
   const menu = <Menu label={t("issueMove", { name: issue.identifier })} icon="⋯"

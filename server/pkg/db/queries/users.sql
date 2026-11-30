@@ -22,3 +22,9 @@ UPDATE users
 SET about_me = $2
 WHERE id = $1
 RETURNING *;
+
+-- name: UpdateUserAvatar :one
+UPDATE users
+SET avatar = $2
+WHERE id = $1
+RETURNING *;

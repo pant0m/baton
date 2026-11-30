@@ -69,7 +69,8 @@ function AgentDetail({ agent, runtimes }: { agent: Agent; runtimes?: readonly Ru
       <header className="grid gap-3.5 rounded-panel border border-divider bg-surface p-4 shadow-(--shadow-card) md:p-5">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="flex min-w-0 items-center gap-3">
-            <Avatar name={agent.name} kind="agent" size="lg" badge={dotTone ? <StatusDot tone={dotTone} /> : undefined} />
+            <Avatar name={agent.name} kind="agent" size="lg" avatar={agent.avatar} seed={agent.id} isChiefOfStaff={agent.isChiefOfStaff}
+              badge={dotTone ? <StatusDot tone={dotTone} /> : undefined} />
             <div className="flex min-w-0 flex-wrap items-center gap-2">
               <h1 className="text-title font-semibold tracking-tight wrap-anywhere">{agent.name}</h1>
               {agent.archivedAt && <Badge tone="neutral">{t("agentArchived")}</Badge>}

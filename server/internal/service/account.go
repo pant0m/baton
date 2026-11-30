@@ -268,7 +268,7 @@ func (s *AccountService) UpdateAboutMe(ctx context.Context, userID uuid.UUID, ab
 	return user, nil
 }
 
-func (s *AccountService) UpdateProfile(ctx context.Context, userID uuid.UUID, name *string, aboutMe *string) (db.User, error) {
+func (s *AccountService) UpdateProfile(ctx context.Context, userID uuid.UUID, name *string, aboutMe *string, avatar *string) (db.User, error) {
 	var cleanName string
 	if name != nil {
 		var err error
@@ -285,7 +285,15 @@ func (s *AccountService) UpdateProfile(ctx context.Context, userID uuid.UUID, na
 			return db.User{}, err
 		}
 	}
-	if name == nil && aboutMe == nil {
+	var cleanAvatar string
+	if avatar != nil {
+		var err error
+		cleanAvatar, err = ValidateAvatar(*avatar)
+		if err != nil {
+			return db.User{}, err
+		}
+	}
+	if name == nil && aboutMe == nil && avatar == nil {
 		return s.GetUserByID(ctx, userID)
 	}
 	var user db.User
@@ -302,6 +310,12 @@ func (s *AccountService) UpdateProfile(ctx context.Context, userID uuid.UUID, na
 			user, err = q.UpdateUserAboutMe(ctx, db.UpdateUserAboutMeParams{ID: userID, AboutMe: cleanAbout})
 			if err != nil {
 				return fmt.Errorf("update user about_me: %w", err)
+			}
+		}
+		if avatar != nil {
+			user, err = q.UpdateUserAvatar(ctx, db.UpdateUserAvatarParams{ID: userID, Avatar: cleanAvatar})
+			if err != nil {
+				return fmt.Errorf("update user avatar: %w", err)
 			}
 		}
 		return nil

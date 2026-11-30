@@ -15,8 +15,8 @@ function fakeApi(truncated = false) {
 test.each([true, false])("listMembers parses members and truncation (%s)", async truncated => {
   const { api, fetch } = fakeApi(truncated);
   await expect(api.listMembers()).resolves.toEqual({ members: [
-    { userId: "alice", name: "Alice", email: "alice@example.test", role: "owner" },
-    { userId: "bob", name: "Bob", email: "bob@example.test", role: "member" },
+    { userId: "alice", name: "Alice", email: "alice@example.test", avatar: "", role: "owner" },
+    { userId: "bob", name: "Bob", email: "bob@example.test", avatar: "", role: "member" },
   ], truncated });
   expect(fetch).toHaveBeenCalledWith("https://baton.test/api/members", expect.objectContaining({ method: "GET" }));
   expect(new Headers(fetch.mock.calls[0]?.[1]?.headers).get("X-Workspace-ID")).toBe("ws1");

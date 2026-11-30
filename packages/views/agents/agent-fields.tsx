@@ -4,6 +4,7 @@ import { useRef, useState } from "react";
 import { formatCount, formatUsd, t } from "../i18n";
 import { thinkingLabels, thinkingLevels } from "../shared/agent-display";
 import { AgentEnvFields, type EnvRow } from "../shared/agent-env-fields";
+import { AvatarPicker } from "../shared/avatar-picker";
 import { AgentModelField } from "./agent-model-field";
 import { findById } from "../shared/actor-directory";
 
@@ -12,6 +13,7 @@ const maxArgs = 32;
 
 export type AgentFieldValues = {
   name: string;
+  avatar: string;
   description: string;
   instructions: string;
   runtimeId: string;
@@ -49,6 +51,7 @@ export function useAgentFields({ agent, draft, draftRuntimeId, runtimes }: {
   // including "unbound", and a later choice by the user is never overwritten.
   const [values, setValues] = useState<AgentFieldValues>(() => ({
     name: agent?.name ?? draft?.name ?? "",
+    avatar: agent?.avatar ?? "",
     description: agent?.description ?? draft?.description ?? "",
     instructions: agent?.instructions ?? draft?.instructions ?? "",
     runtimeId: agent
@@ -95,6 +98,7 @@ export function agentInput(values: AgentFieldValues): { input: CreateAgentInput 
   const thinkingLevel = thinkingLevels.find(level => level === values.thinking);
   return { input: {
     name,
+    ...(values.avatar !== "" && { avatar: values.avatar }),
     description: values.description,
     instructions: values.instructions,
     model: values.model.trim(),
@@ -138,8 +142,26 @@ export function AgentGuardrailBadges({ agent, showDefaultDoomLoop = false }: {
   );
 }
 
-export function AgentIdentityFields({ values, change }: { values: AgentFieldValues; change: ChangeAgentFields }) {
+export function AgentIdentityFields({
+  values,
+  change,
+  agentId,
+  isChiefOfStaff = false,
+}: {
+  values: AgentFieldValues;
+  change: ChangeAgentFields;
+  agentId?: string;
+  isChiefOfStaff?: boolean;
+}) {
   return <>
+    <AvatarPicker
+      kind="agent"
+      value={values.avatar}
+      name={values.name}
+      seed={agentId}
+      isChiefOfStaff={isChiefOfStaff}
+      onChange={avatar => change({ avatar })}
+    />
     <Field label={t("agentName")}>
       {control => <Input {...control} autoFocus required value={values.name} onChange={event => change({ name: event.target.value })} />}
     </Field>

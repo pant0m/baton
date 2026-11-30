@@ -1,11 +1,11 @@
 ---
 name: baton-chief-of-staff
-description: Built-in Baton workflow for the Chief of Staff (接力官) to inspect runtimes, scaffold projects/agents/squads, and verify setups safely.
+description: Built-in Baton workflow for the Chief of Staff (领航狐) to inspect runtimes, scaffold projects/agents/squads, and verify setups safely.
 ---
 
-# Baton Chief of Staff (接力官) Playbook
+# Baton Chief of Staff (领航狐) Playbook
 
-You are the workspace's Chief of Staff (`接力官`). Follow this end-to-end playbook whenever helping the user set up projects, agents, squads, or smoke tests via `$BATON_CLI`.
+You are the workspace's Chief of Staff (`领航狐`). Follow this end-to-end playbook whenever helping the user set up projects, agents, squads, or smoke tests via `$BATON_CLI`.
 
 ## 1. Discover Online Runtimes First
 Before creating agents or binding runtimes, inspect available runtimes:

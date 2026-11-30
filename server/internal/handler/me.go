@@ -42,6 +42,7 @@ func (h *Handler) getMe(w http.ResponseWriter, r *http.Request) {
 type updateMeRequest struct {
 	Name    *string `json:"name"`
 	AboutMe *string `json:"about_me"`
+	Avatar  *string `json:"avatar"`
 }
 
 type updateMeResponse struct {
@@ -50,17 +51,17 @@ type updateMeResponse struct {
 
 func (h *Handler) updateMe(w http.ResponseWriter, r *http.Request) {
 	var input updateMeRequest
-	if !h.readJSON(w, r, &input, func() {
-		writeValidationError(w, "name", "expected a JSON object with a name or about_me")
+	if !h.readJSONLimit(w, r, &input, 128<<10, func() {
+		writeValidationError(w, "name", "expected a JSON object with a name, about_me, or avatar")
 	}) {
 		return
 	}
-	if input.Name == nil && input.AboutMe == nil {
-		writeValidationError(w, "name", "expected a name or about_me")
+	if input.Name == nil && input.AboutMe == nil && input.Avatar == nil {
+		writeValidationError(w, "name", "expected a name, about_me, or avatar")
 		return
 	}
 	user, _ := middleware.UserFrom(r.Context())
-	updated, err := h.account.UpdateProfile(r.Context(), user.ID, input.Name, input.AboutMe)
+	updated, err := h.account.UpdateProfile(r.Context(), user.ID, input.Name, input.AboutMe, input.Avatar)
 	var validation service.ErrValidation
 	switch {
 	case errors.As(err, &validation):

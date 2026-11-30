@@ -133,6 +133,7 @@ function ChatList({ selected }: { selected: boolean }) {
                     ${current ? "bg-info-surface ring-1 ring-inset ring-action/20" : "hover:bg-canvas"}`}
                 >
                   <Avatar name={displayAgentName} kind="agent" size="sm" className="mt-0.5"
+                    avatar={agent?.avatar} seed={agent?.id ?? chat.agentId} isChiefOfStaff={agent?.isChiefOfStaff}
                     badge={dotTone ? <StatusDot tone={dotTone} /> : undefined} />
                   <div className="grid min-w-0 flex-1 gap-1">
                     <div className="flex min-w-0 items-center gap-1.5">

@@ -6,6 +6,7 @@ import { Avatar, Button } from "@baton/ui";
 import { useInfiniteQuery, useQueries, useQuery } from "@tanstack/react-query";
 import { useId, useRef } from "react";
 import { agentName } from "../shared/actor-options";
+import { findById } from "../shared/actor-directory";
 import { t } from "../i18n";
 import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
@@ -169,13 +170,14 @@ export function Timeline({ issueId, apiBase, assignee, waitReason, ...names }: N
           const { run } = row;
           const failure = runFailureMessage(run.failureMessage) || runFailureKind(run.failureKind);
           const runAgent = agentName(run.agentId, names.agents);
+          const runAgentRecord = findById(names.agents, run.agentId);
           return <li key={`run-${run.id}`} className="py-3">
             <div className="grid min-w-0 gap-2 rounded-panel border border-divider bg-surface p-3 shadow-(--shadow-card)">
               <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-caption">
                 <RunStatusBadge status={run.status} />
                 <RunWaitReasonText {...run} />
                 <span className="inline-flex min-w-0 items-center gap-1.5 self-center">
-                  <Avatar name={runAgent} kind="agent" size="xs" />
+                  <Avatar name={runAgent} kind="agent" size="xs" avatar={runAgentRecord?.avatar} seed={run.agentId} isChiefOfStaff={runAgentRecord?.isChiefOfStaff} />
                   <span className="font-medium wrap-anywhere">{runAgent}</span>
                 </span>
                 <span className="text-muted">{t("runAttempt", { number: run.attempt })}</span>

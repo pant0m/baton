@@ -92,6 +92,7 @@ export function AgentsPage() {
                   <TableHeaderCell scope="row" className="min-w-44">
                     <div className="flex items-start gap-3">
                       <Avatar name={agent.name} kind="agent" size="sm" className="mt-0.5"
+                        avatar={agent.avatar} seed={agent.id} isChiefOfStaff={agent.isChiefOfStaff}
                         badge={<StatusDot tone={dotTone} />} />
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-2">

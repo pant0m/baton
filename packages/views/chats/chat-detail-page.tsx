@@ -126,6 +126,7 @@ export function ChatDetailPage({ id }: { id: string }) {
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="flex min-w-0 flex-1 items-start gap-3">
             <Avatar name={agentLabel} kind="agent" size="md" className="mt-0.5"
+              avatar={agent?.avatar} seed={agent?.id ?? chat.agentId} isChiefOfStaff={agent?.isChiefOfStaff}
               badge={headerDotTone ? <StatusDot tone={headerDotTone} /> : undefined} />
             <div className="grid min-w-0 flex-1 gap-1.5">
               {editingTitle ? (

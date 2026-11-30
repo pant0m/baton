@@ -4,7 +4,7 @@ import { expect, test, vi } from "vitest";
 import { t } from "../i18n";
 import { failure, mountSettings } from "../settings/settings-test-support";
 import { activeAgent, archivedAgent, workspace } from "../test-support";
-import { connectCommands, desktopReleasesUrl, newOnlineRuntime, onlineRuntimeIds, resolveAppUrl, resolveServerUrl } from "./connect-commands";
+import { connectCommands, desktopReleasesUrl, detectConnectOS, newOnlineRuntime, onlineRuntimeIds, resolveAppUrl, resolveServerUrl } from "./connect-commands";
 import { cliKindTone } from "../shared/runtime-display";
 import { RuntimesPage } from "./runtimes-page";
 
@@ -83,6 +83,35 @@ test("another machine from a public web origin installs directly from appUrl and
   expect(connectCommands({ target: "other", appUrl: "https://baton.example.test/", slug: "acme", serverUrl: "<api>" })).toEqual([
     { kind: "install", command: "curl -fsSL https://baton.example.test/api/cli/install.sh | sh" },
     { kind: "setupToken", command: "baton setup --server-url '<api>' --token --workspace acme --all-workspaces" },
+  ]);
+});
+
+test("detectConnectOS maps win32 to windows and darwin/linux to unix", () => {
+  expect(detectConnectOS("win32")).toBe("windows");
+  expect(detectConnectOS("darwin")).toBe("unix");
+  expect(detectConnectOS("linux")).toBe("unix");
+});
+
+test("Windows PowerShell connect commands use irm/iex and quote placeholders safely", () => {
+  expect(connectCommands({
+    target: "other",
+    appUrl: "https://baton.example.test/",
+    slug: "acme",
+    serverUrl: "https://baton.example.test",
+    os: "windows",
+  })).toEqual([
+    { kind: "install", command: "irm https://baton.example.test/api/cli/install.ps1 | iex" },
+    { kind: "setupToken", command: "baton setup --server-url https://baton.example.test --token --workspace acme --all-workspaces" },
+  ]);
+  expect(connectCommands({
+    target: "other",
+    appUrl: "http://127.0.0.1:3000/",
+    slug: "acme",
+    serverUrl: "<服务端网址>",
+    os: "windows",
+  })).toEqual([
+    { kind: "install", command: "irm '<服务端网址>/api/cli/install.ps1' | iex" },
+    { kind: "setupToken", command: "baton setup --server-url '<服务端网址>' --token --workspace acme --all-workspaces" },
   ]);
 });
 
@@ -180,6 +209,32 @@ test("the connect dialog lists copyable commands and reports a newly online runt
   fireEvent.click(dialog.getByRole("button", { name: t("close") }));
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(screen.getByRole("row", { name: /Laptop/u })).toBeTruthy();
+});
+
+test("switching to Windows (PowerShell) in the connect dialog updates the install command", async () => {
+  mountSettings(<RuntimesPage />, () => Response.json({ runtimes: [runtime] }));
+  fireEvent.click(await screen.findByRole("button", { name: t("runtimeConnect") }));
+  const dialog = within(screen.getByRole("dialog", { name: t("runtimeConnect") }));
+
+  fireEvent.click(dialog.getByRole("button", { name: t("runtimeConnectOther") }));
+  const codes = () => dialog.getAllByRole("listitem").map(item => item.querySelector("code")?.textContent);
+  const resolvedServerUrl = "https://baton.test";
+  expect(codes()).toEqual([
+    `curl -fsSL ${resolvedServerUrl}/api/cli/install.sh | sh`,
+    `baton setup --server-url ${resolvedServerUrl} --token --workspace ${workspace.slug} --all-workspaces`,
+  ]);
+
+  const windowsButton = dialog.getByRole("button", { name: t("runtimeConnectOsWindows") });
+  expect(windowsButton.textContent).toBe("Windows (PowerShell)");
+  fireEvent.click(windowsButton);
+
+  expect(windowsButton.getAttribute("aria-pressed")).toBe("true");
+  expect(dialog.getByRole("button", { name: t("runtimeConnectOsUnix") }).getAttribute("aria-pressed")).toBe("false");
+  expect(codes()).toEqual([
+    `irm ${resolvedServerUrl}/api/cli/install.ps1 | iex`,
+    `baton setup --server-url ${resolvedServerUrl} --token --workspace ${workspace.slug} --all-workspaces`,
+  ]);
+  expect(dialog.getByText(t("runtimeStepInstallWindows"), { exact: false })).toBeTruthy();
 });
 
 test("runtimes that support local worktree mode carry a capability badge", async () => {

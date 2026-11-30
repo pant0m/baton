@@ -9,6 +9,7 @@ export const AgentSchema = z.object({
   workspace_id: z.string(),
   runtime_id: z.string().nullish(),
   name: z.string(),
+  avatar: z.string().nullish(),
   description: z.string(),
   instructions: z.string(),
   model: z.string(),
@@ -29,6 +30,7 @@ export const AgentSchema = z.object({
   workspaceId: row.workspace_id,
   runtimeId: row.runtime_id ?? null,
   name: row.name,
+  avatar: row.avatar ?? "",
   description: row.description,
   instructions: row.instructions,
   model: row.model,
@@ -66,6 +68,7 @@ export interface ListAgentsInput {
 
 export interface UpdateAgentInput {
   name?: string;
+  avatar?: string;
   runtimeId?: string | null;
   description?: string;
   instructions?: string;
@@ -93,6 +96,7 @@ export interface GenerateAgentDraftInput {
 export function agentBody(input: UpdateAgentInput) {
   return {
     name: input.name,
+    avatar: input.avatar,
     runtime_id: input.runtimeId,
     description: input.description,
     instructions: input.instructions,

@@ -33,7 +33,7 @@ func (s *WorkspaceService) UpdateMemberRole(ctx context.Context, wsID, actorID, 
 				return err
 			}
 		}
-		result = db.ListWorkspaceMembersRow{UserID: userID, Name: user.Name, Email: user.Email, Role: role, CreatedAt: member.CreatedAt}
+		result = db.ListWorkspaceMembersRow{UserID: userID, Name: user.Name, Email: user.Email, Avatar: user.Avatar, Role: role, CreatedAt: member.CreatedAt}
 		return nil
 	})
 	return result, err

@@ -8,7 +8,7 @@ export const collabMessages = {
   mentionIssue: "任务",
   mentionProject: "项目",
   mentionWorkflow: "工作流",
-  mentionChiefOfStaffBadge: "接力官",
+  mentionChiefOfStaffBadge: "领航狐",
   composerSkillListLabel: "选择技能",
   composerSkillEmpty: "暂无匹配的技能",
   composerSkillCount: "有 {count} 个可选技能。",

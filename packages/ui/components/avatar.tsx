@@ -1,10 +1,13 @@
 import type { ReactNode } from "react";
+import {
+  AVATAR_PRESET_MAP, hashAvatarSeed, resolveDefaultAvatarPreset, SquadPawSvg,
+} from "./avatar-presets";
 
 export type AvatarKind = "agent" | "member" | "squad";
-export type AvatarSize = "xs" | "sm" | "md" | "lg";
+export type AvatarSize = "xs" | "sm" | "md" | "lg" | "xl";
 
-// Each tint pairs a pale light-mode chip with a deep, low-glare dark-mode chip of the same hue.
-const palettes = [
+// Cozy squad palettes (light / low-glare dark) for squad paw emblems.
+const squadPalettes = [
   "bg-[#e6f3f2] text-[#115051] ring-[#cde5e4] dark:bg-[#132826] dark:text-[#9fd8d4] dark:ring-[#1f3d3b]",
   "bg-[#e8eff7] text-[#1d466d] ring-[#d0e0f0] dark:bg-[#15212f] dark:text-[#a9c6e6] dark:ring-[#223246]",
   "bg-[#eef2e8] text-[#355622] ring-[#dae5cd] dark:bg-[#1b2616] dark:text-[#b6d29f] dark:ring-[#2a3a22]",
@@ -18,6 +21,7 @@ const sizeClasses: Record<AvatarSize, string> = {
   sm: "size-7 text-dense",
   md: "size-9 text-caption",
   lg: "size-11 text-body",
+  xl: "size-16 text-title",
 };
 
 const shapeClasses: Record<AvatarKind, string> = {
@@ -26,43 +30,64 @@ const shapeClasses: Record<AvatarKind, string> = {
   squad: "rounded-xl",
 };
 
-function hashSeed(input: string): number {
-  let hash = 0;
-  for (const ch of input) {
-    hash = ((hash << 5) - hash + (ch.codePointAt(0) ?? 0)) | 0;
-  }
-  return Math.abs(hash);
+const SAFE_DATA_IMAGE_URL = /^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/u;
+
+export function isSafeAvatarDataUrl(value: string | null | undefined): value is string {
+  return typeof value === "string" && value.length <= 96_000 && SAFE_DATA_IMAGE_URL.test(value);
 }
 
-function initialsOf(name: string): string {
-  const trimmed = name.trim();
-  if (!trimmed) return "?";
-  const parts = trimmed.split(/\s+/u).filter(Boolean);
-  if (parts.length >= 2) {
-    const first = [...(parts[0] ?? "")][0] ?? "";
-    const second = [...(parts[1] ?? "")][0] ?? "";
-    if (/^[a-z0-9]$/iu.test(first) && /^[a-z0-9]$/iu.test(second)) {
-      return `${first}${second}`.toUpperCase();
-    }
-  }
-  const chars = [...trimmed];
-  const first = chars[0] ?? "?";
-  if (/[\u3400-\u9fff]/u.test(first)) return first;
-  return chars.slice(0, 2).join("").toUpperCase();
-}
-
-export function Avatar({ name, kind = "agent", size = "md", badge, className = "" }: {
+export function Avatar({
+  name,
+  kind = "agent",
+  size = "md",
+  avatar,
+  seed,
+  isChiefOfStaff = false,
+  badge,
+  className = "",
+}: {
   name: string;
   kind?: AvatarKind;
   size?: AvatarSize;
+  avatar?: string | null;
+  seed?: string;
+  isChiefOfStaff?: boolean;
   badge?: ReactNode;
   className?: string;
 }) {
-  const palette = palettes[hashSeed(`${kind}:${name}`) % palettes.length]!;
+  const trimmedAvatar = avatar?.trim() ?? "";
+  const customImage = isSafeAvatarDataUrl(trimmedAvatar) ? trimmedAvatar : null;
+  const explicitPreset = !customImage && trimmedAvatar ? AVATAR_PRESET_MAP.get(trimmedAvatar) : undefined;
+  const resolvedPreset = explicitPreset ?? (kind === "squad" ? undefined : resolveDefaultAvatarPreset({
+    name,
+    kind,
+    seed,
+    isChiefOfStaff,
+  }));
+  const squadPalette = squadPalettes[hashAvatarSeed(`squad:${seed || name}`) % squadPalettes.length]!;
+  const containerSurface = customImage
+    ? "bg-surface-subtle ring-divider"
+    : resolvedPreset
+      ? resolvedPreset.surfaceClass
+      : squadPalette;
+
   return (
-    <span className={`relative inline-flex shrink-0 select-none ${className}`} aria-hidden="true">
-      <span className={`inline-flex items-center justify-center font-semibold ring-1 ring-inset ${sizeClasses[size]} ${shapeClasses[kind]} ${palette}`}>
-        {initialsOf(name)}
+    <span
+      className={`relative inline-flex shrink-0 select-none ${className}`}
+      aria-hidden="true"
+      data-avatar-source={customImage ? "custom" : resolvedPreset ? "preset" : "squad"}
+      data-avatar-preset={resolvedPreset?.id}
+    >
+      <span
+        className={`inline-flex items-center justify-center overflow-hidden font-semibold ring-1 ring-inset ${sizeClasses[size]} ${shapeClasses[kind]} ${containerSurface}`}
+      >
+        {customImage ? (
+          <img src={customImage} alt="" className="size-full object-cover" draggable={false} />
+        ) : resolvedPreset ? (
+          resolvedPreset.render()
+        ) : (
+          <SquadPawSvg />
+        )}
       </span>
       {badge && (
         <span className="absolute -right-0.5 -bottom-0.5 flex items-center justify-center rounded-full bg-surface p-0.5">
@@ -77,6 +102,9 @@ export interface AvatarGroupItem {
   key: string;
   name: string;
   kind?: AvatarKind;
+  avatar?: string | null;
+  seed?: string;
+  isChiefOfStaff?: boolean;
 }
 
 export function AvatarGroup({ items, max = 4, size = "sm" }: {
@@ -89,7 +117,16 @@ export function AvatarGroup({ items, max = 4, size = "sm" }: {
   return (
     <div className="flex items-center -space-x-1.5" aria-hidden="true">
       {visible.map(item => (
-        <Avatar key={item.key} name={item.name} kind={item.kind} size={size} className="ring-2 ring-surface" />
+        <Avatar
+          key={item.key}
+          name={item.name}
+          kind={item.kind}
+          avatar={item.avatar}
+          seed={item.seed ?? item.key}
+          isChiefOfStaff={item.isChiefOfStaff}
+          size={size}
+          className="ring-2 ring-surface"
+        />
       ))}
       {overflow > 0 && (
         <span className={`inline-flex items-center justify-center rounded-full bg-surface-subtle font-medium text-muted ring-2 ring-surface tabular-nums ${sizeClasses[size]}`}>

@@ -16,8 +16,8 @@ import { NavigationLink, useNavigation } from "../platform/navigation";
 import { useOnboardingGuide, type WorkspaceSetupGuideProps } from "../platform/onboarding-guide";
 import { useWorkspace } from "../platform/workspace-guard";
 import {
-  connectCommands, defaultAppUrl, defaultServerUrl, desktopReleasesUrl, onlineRuntimeIds, resolveAppUrl, resolveServerUrl,
-  type ConnectStep, type ConnectTarget,
+  connectCommands, defaultAppUrl, defaultServerUrl, desktopReleasesUrl, detectConnectOS, onlineRuntimeIds, resolveAppUrl, resolveServerUrl,
+  type ConnectOS, type ConnectStep, type ConnectTarget,
 } from "../runtimes/connect-commands";
 import { ConnectRuntimeDialog } from "../runtimes/connect-runtime-dialog";
 import { useWorkspaceAgents } from "../shared/actor-options";
@@ -29,6 +29,7 @@ type AgentDialogState =
   | { type: "create"; draft?: GenerateAgentDraft; runtimeId?: string };
 
 const targets = [["this", "runtimeConnectThis"], ["other", "runtimeConnectOther"]] as const;
+const osOptions = [["unix", "runtimeConnectOsUnix"], ["windows", "runtimeConnectOsWindows"]] as const;
 
 export function WorkspaceSetupGuide({
   hasAgentTask,
@@ -71,6 +72,8 @@ export function WorkspaceSetupGuide({
   }
 
   const [target, setTarget] = useState<ConnectTarget>("this");
+  const [osOverride, setOsOverride] = useState<ConnectOS>();
+  const os = osOverride ?? detectConnectOS(desktopState?.platform);
   const copy = useCopy(null);
   const [copiedIndex, setCopiedIndex] = useState<number>();
   const [connectKnownOnline, setConnectKnownOnline] = useState<ReadonlySet<string>>();
@@ -87,7 +90,7 @@ export function WorkspaceSetupGuide({
   const windowOrigin = typeof window === "undefined" ? defaultAppUrl : window.location.origin;
   const appUrl = resolveAppUrl({ windowOrigin, desktopServerUrl });
   const serverUrl = resolveServerUrl({ appUrl, apiBaseUrl: api.baseUrl, desktopServerUrl, target, fallback: placeholder });
-  const commandSteps = connectCommands({ target, appUrl, slug, serverUrl });
+  const commandSteps = connectCommands({ target, appUrl, slug, serverUrl, os });
   const selectedAgent = activeAgents.find(agent => agent.id === chosenAgentId) ?? activeAgents[0];
 
   const onlineSummary = onlineRuntimes.map(runtime => runtimeOptionLabel(runtime)).join(t("listSeparator"));
@@ -227,18 +230,33 @@ export function WorkspaceSetupGuide({
             <div className="grid gap-3 rounded-control border border-divider bg-surface-subtle/35 p-3.5">
               <p className="text-caption leading-relaxed text-muted">{t("guideRuntimeBody")}</p>
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <div role="group" aria-label={t("runtimeConnectTarget")} className="flex flex-wrap gap-1.5">
-                  {targets.map(([value, labelKey]) => (
-                    <Button
-                      key={value}
-                      size="sm"
-                      variant={target === value ? "primary" : "ghost"}
-                      aria-pressed={target === value}
-                      onClick={() => { setTarget(value); setCopiedIndex(undefined); copy.reset(); }}
-                    >
-                      {t(labelKey)}
-                    </Button>
-                  ))}
+                <div className="flex flex-wrap items-center gap-2">
+                  <div role="group" aria-label={t("runtimeConnectTarget")} className="flex flex-wrap gap-1.5">
+                    {targets.map(([value, labelKey]) => (
+                      <Button
+                        key={value}
+                        size="sm"
+                        variant={target === value ? "primary" : "ghost"}
+                        aria-pressed={target === value}
+                        onClick={() => { setTarget(value); setCopiedIndex(undefined); copy.reset(); }}
+                      >
+                        {t(labelKey)}
+                      </Button>
+                    ))}
+                  </div>
+                  <div role="group" aria-label={t("runtimeConnectOs")} className="flex flex-wrap gap-1 rounded-control border border-divider bg-canvas p-0.5">
+                    {osOptions.map(([value, labelKey]) => (
+                      <Button
+                        key={value}
+                        size="sm"
+                        variant={os === value ? "secondary" : "ghost"}
+                        aria-pressed={os === value}
+                        onClick={() => { setOsOverride(value); setCopiedIndex(undefined); copy.reset(); }}
+                      >
+                        {t(labelKey)}
+                      </Button>
+                    ))}
+                  </div>
                 </div>
                 <a
                   href={desktopReleasesUrl}
@@ -253,7 +271,7 @@ export function WorkspaceSetupGuide({
                 {commandSteps.map((step, index) => (
                   <div key={step.kind} className="grid gap-1.5">
                     <p className="text-caption text-muted">
-                      {index + 1}. <GuideCommandHint step={step} placeholder={placeholder} slug={slug} />
+                      {index + 1}. <GuideCommandHint step={step} os={os} placeholder={placeholder} slug={slug} />
                     </p>
                     <div className="flex flex-wrap items-center gap-2">
                       <code className="min-w-0 flex-1 rounded-control border border-divider bg-canvas px-3 py-2 text-caption wrap-anywhere select-all">
@@ -374,7 +392,7 @@ export function WorkspaceSetupGuide({
                         key={agent.id}
                         className="inline-flex items-center gap-1.5 rounded-full border border-divider bg-surface px-2.5 py-0.5 font-medium text-ink"
                       >
-                        <Avatar kind="agent" size="xs" name={agent.name} />
+                        <Avatar kind="agent" size="xs" name={agent.name} avatar={agent.avatar} seed={agent.id} isChiefOfStaff={agent.isChiefOfStaff} />
                         {agent.name}
                       </span>
                     ))}
@@ -413,7 +431,7 @@ export function WorkspaceSetupGuide({
                     <div className="flex flex-wrap items-center gap-2 text-caption">
                       <span className="text-muted">{t("guideTaskTargetAgent")}</span>
                       <span className="inline-flex items-center gap-1.5 rounded-full border border-divider bg-surface px-2.5 py-0.5 font-medium text-ink">
-                        <Avatar kind="agent" size="xs" name={selectedAgent.name} />
+                        <Avatar kind="agent" size="xs" name={selectedAgent.name} avatar={selectedAgent.avatar} seed={selectedAgent.id} isChiefOfStaff={selectedAgent.isChiefOfStaff} />
                         {selectedAgent.name}
                       </span>
                     </div>
@@ -479,14 +497,18 @@ export function WorkspaceSetupGuide({
   );
 }
 
-function GuideCommandHint({ step, placeholder, slug }: {
+function GuideCommandHint({ step, os, placeholder, slug }: {
   step: ConnectStep;
+  os: ConnectOS;
   placeholder: string;
   slug: string;
 }) {
   const hasPlaceholder = step.command.includes(placeholder);
   switch (step.kind) {
     case "install":
+      if (os === "windows") {
+        return hasPlaceholder ? t("runtimeStepInstallWindowsPlaceholder", { placeholder }) : t("runtimeStepInstallWindows");
+      }
       return hasPlaceholder ? t("runtimeStepInstallPlaceholder", { placeholder }) : t("runtimeStepInstall");
     case "setup":
       return hasPlaceholder

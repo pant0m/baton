@@ -28,7 +28,12 @@ function useMeInvalidatingMutation<TInput, TData>(mutationFn: (input: TInput) =>
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn,
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: authKeys.me }),
+    onSuccess: () => Promise.all([
+      queryClient.invalidateQueries({ queryKey: authKeys.me }),
+      queryClient.invalidateQueries({
+        predicate: ({ queryKey }) => queryKey[0] === "ws" && queryKey[2] === "members",
+      }),
+    ]),
   });
 }
 

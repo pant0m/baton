@@ -1220,7 +1220,7 @@ func (q *Queries) ListUnfinishedIssueRunsByAgentIDs(ctx context.Context, arg Lis
 }
 
 const lockAgentForRun = `-- name: LockAgentForRun :one
-SELECT id, workspace_id, runtime_id, name, description, instructions, model, thinking_level, env_vars, custom_args, max_concurrency, archived_at, created_by, created_at, updated_at, max_run_tokens, max_run_cost_usd, doom_loop_protection, is_chief_of_staff FROM agents WHERE workspace_id = $1 AND id = $2 FOR SHARE
+SELECT id, workspace_id, runtime_id, name, description, instructions, model, thinking_level, env_vars, custom_args, max_concurrency, archived_at, created_by, created_at, updated_at, max_run_tokens, max_run_cost_usd, doom_loop_protection, is_chief_of_staff, avatar FROM agents WHERE workspace_id = $1 AND id = $2 FOR SHARE
 `
 
 type LockAgentForRunParams struct {
@@ -1251,6 +1251,7 @@ func (q *Queries) LockAgentForRun(ctx context.Context, arg LockAgentForRunParams
 		&i.MaxRunCostUsd,
 		&i.DoomLoopProtection,
 		&i.IsChiefOfStaff,
+		&i.Avatar,
 	)
 	return i, err
 }

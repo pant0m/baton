@@ -93,7 +93,7 @@ test("team invites, member role management, shared topics, and AUTO mode work ac
   }
 });
 
-test("compact setup banner, AI setup prompt, Chief split workspace, collapsible columns, and empty-state Chief shortcut work", async ({ page }) => {
+test("compact setup banner, AI setup prompt, collapsible columns, and empty-state Chief shortcut work", async ({ page }) => {
   const owner = await workspace(page);
   await page.goto(`/${owner.slug}/issues`);
 
@@ -112,13 +112,7 @@ test("compact setup banner, AI setup prompt, Chief split workspace, collapsible 
   await expect(promptPre).toContainText("baton setup --setup-token");
   await connectDialog.getByRole("button", { name: t("close"), exact: true }).click();
 
-  // 2. Chief of Staff split workspace opens beside the Kanban board, and Kanban columns collapse/expand.
-  const splitBtn = page.getByRole("button", { name: t("issueChiefSplitToggle"), exact: true });
-  await expect(splitBtn).toHaveAttribute("aria-pressed", "false");
-  await splitBtn.click();
-  await expect(splitBtn).toHaveAttribute("aria-pressed", "true");
-  await expect(page.getByRole("button", { name: t("issueChiefSplitClose"), exact: true })).toBeVisible();
-
+  // 2. Kanban columns collapse into narrow vertical strips and expand back.
   const todoColumn = page.locator('[data-issue-column="todo"]');
   await expect(todoColumn).toBeVisible();
   await todoColumn.getByRole("button", { name: t("issueColumnCollapse", { name: t("statusTodo") }), exact: true }).click();

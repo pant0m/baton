@@ -13,7 +13,7 @@ import { memberName } from "../issues/issue-display";
 import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
 import { SquadModeDiagram } from "./squad-mode-diagram";
-import { findById } from "../shared/actor-directory";
+import { findById, findMember } from "../shared/actor-directory";
 
 type RosterRow = {
   memberType: "agent" | "member";
@@ -306,12 +306,17 @@ export function SquadForm({ squad, agents, members, membersTruncated, inline = f
               {roster.map(row => {
                 const isLeader = row.memberType === "agent" && row.memberId === leaderAgentId;
                 const rowName = displayName(row);
+                const rowAgent = row.memberType === "agent" ? findById(agents, row.memberId) : undefined;
+                const rowMember = row.memberType === "member" ? findMember(members, row.memberId) : undefined;
                 return (
                   <li key={memberKey(row.memberType, row.memberId)}
                     className="grid gap-2 rounded-control border border-divider bg-canvas p-3">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex flex-wrap items-center gap-2">
-                        <Avatar name={rowName} kind={row.memberType} size="xs" />
+                        <Avatar name={rowName} kind={row.memberType} size="xs"
+                          avatar={rowAgent?.avatar ?? rowMember?.avatar}
+                          seed={row.memberId}
+                          isChiefOfStaff={rowAgent?.isChiefOfStaff} />
                         <span className="font-medium wrap-anywhere">{rowName}</span>
                         <Badge tone={row.memberType === "agent" ? "info" : "neutral"}>{t(row.memberType === "agent" ? "squadMemberTypeAgent" : "squadMemberTypeMember")}</Badge>
                         {isLeader && <Badge tone="info">{t("squadLeaderBadge")}</Badge>}

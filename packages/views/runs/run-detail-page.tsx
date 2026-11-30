@@ -198,7 +198,7 @@ export function RunDetailPage({ slug, id }: { slug: string; id: string }) {
             <div className="grid gap-1">
               <dt className="text-muted">{t("runAgent")}</dt>
               <dd className="flex min-w-0 items-center gap-1.5 wrap-anywhere">
-                {agent && <Avatar size="xs" kind="agent" name={agent.name} />}
+                {agent && <Avatar size="xs" kind="agent" name={agent.name} avatar={agent.avatar} seed={agent.id} isChiefOfStaff={agent.isChiefOfStaff} />}
                 <span>{agentName(run.agentId, agents.data?.agents)}</span>
               </dd>
             </div>

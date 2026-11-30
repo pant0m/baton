@@ -6,11 +6,13 @@ export const MemberSchema = z.object({
   user_id: z.string(),
   name: z.string(),
   email: z.string(),
+  avatar: z.string().nullish(),
   role: WorkspaceRoleSchema,
   created_at: timestamp.nullish(),
-}).transform(({ user_id, created_at, ...member }) => ({
+}).transform(({ user_id, avatar, created_at, ...member }) => ({
   ...member,
   userId: user_id,
+  avatar: avatar ?? "",
   ...(created_at ? { createdAt: created_at } : {}),
 }));
 

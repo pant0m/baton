@@ -44,6 +44,7 @@ export function AgentForm({ agent, runtimes, onClose }: {
       // Send secret values directly so they never enter TanStack's mutation cache.
       const saved = await api.updateAgent(agent.id, {
         name: input.name === agent.name ? undefined : input.name,
+        avatar: values.avatar === agent.avatar ? undefined : values.avatar,
         description: input.description === agent.description ? undefined : input.description,
         instructions: input.instructions === agent.instructions ? undefined : input.instructions,
         model: input.model === agent.model ? undefined : input.model,
@@ -72,7 +73,7 @@ export function AgentForm({ agent, runtimes, onClose }: {
       <DialogForm onSubmit={event => { void submit(event); }}>
         <DialogBody>
           <fieldset disabled={pending} className="grid min-w-0 gap-4">
-            <AgentIdentityFields values={values} change={change} />
+            <AgentIdentityFields values={values} change={change} agentId={agent.id} isChiefOfStaff={agent.isChiefOfStaff} />
             <Field label={t("agentRuntime")}>
               {control => <Select {...control} value={values.runtimeId} onChange={event => change({ runtimeId: event.target.value })}>
                 <option value="">{t("agentNoRuntime")}</option>

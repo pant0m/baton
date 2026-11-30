@@ -295,7 +295,7 @@ func TestAuthResponseShapes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantUser := map[string]any{"id": user.ID.String(), "email": "alice@x.com", "name": "alice", "about_me": ""}
+	wantUser := map[string]any{"id": user.ID.String(), "email": "alice@x.com", "name": "alice", "about_me": "", "avatar": ""}
 	var verification map[string]any
 	wantVerification := map[string]any{"user": wantUser, "is_new": true}
 	if err := json.Unmarshal([]byte(body), &verification); err != nil || !reflect.DeepEqual(verification, wantVerification) {

@@ -124,6 +124,7 @@ export function ChatMessageCard({
   const hasBody = message.body.trim().length > 0;
   const isSharedWorkspaceChat = chatVisibility === "workspace";
   const speakerMember = isUser && isSharedWorkspaceChat ? findMember(members, message.authorId) : undefined;
+  const chatAgent = !isUser && agentId ? findById(agents, agentId) : undefined;
   const isSelfUser = !isUser ? false : !isSharedWorkspaceChat || !currentUserId || message.authorId === currentUserId;
   const userAvatarName = speakerMember?.name ?? (isSelfUser ? t("chatRoleUser") : t("chatSpeakerUnknown"));
   const userSpeakerLabel = isSharedWorkspaceChat
@@ -144,8 +145,8 @@ export function ChatMessageCard({
     >
       <div className="flex flex-wrap items-center justify-between gap-2 text-caption text-muted">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
-          {!isUser && <Avatar name={agentLabel} kind="agent" size="xs" />}
-          {isUser && isSharedWorkspaceChat && <Avatar name={userAvatarName} kind="member" size="xs" />}
+          {!isUser && <Avatar name={agentLabel} kind="agent" size="xs" avatar={chatAgent?.avatar} seed={chatAgent?.id ?? agentId} isChiefOfStaff={chatAgent?.isChiefOfStaff} />}
+          {isUser && isSharedWorkspaceChat && <Avatar name={userAvatarName} kind="member" size="xs" avatar={speakerMember?.avatar} seed={speakerMember?.userId ?? message.authorId} />}
           <span className="font-medium text-ink">{isUser ? userSpeakerLabel : agentLabel}</span>
           {message.status === "cancelled" && (
             <Badge tone="warning">{t(hasBody ? "chatMessageCancelled" : "chatMessageStopped")}</Badge>
@@ -605,6 +606,7 @@ export function ChatConversationPane({ conversation, compact = false }: {
             {transcriptEmpty && (
               <div className={`grid justify-items-center gap-4 text-center ${compact ? "py-6" : "py-10"}`}>
                 <Avatar name={agentLabel} kind="agent" size={compact ? "md" : "lg"}
+                  avatar={agent?.avatar} seed={agent?.id ?? chat.agentId} isChiefOfStaff={agent?.isChiefOfStaff}
                   badge={dotTone ? <StatusDot tone={dotTone} /> : undefined} />
                 <div className="grid max-w-md justify-items-center gap-1">
                   <div className="flex flex-wrap items-center justify-center gap-1.5">
@@ -662,6 +664,7 @@ export function ChatConversationPane({ conversation, compact = false }: {
                 chatId={chat.id}
                 activeRun={activeRun}
                 agentLabel={agentLabel}
+                agent={agent}
                 members={members}
                 membersReady={membersReady}
                 membersTruncated={membersTruncated}

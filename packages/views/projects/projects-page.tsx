@@ -109,7 +109,7 @@ function ProjectLead({ lead, members, membersTruncated }: {
   if (!member) return label;
   return (
     <span className="flex items-center gap-2">
-      <Avatar name={member.name} kind="member" size="xs" />
+      <Avatar name={member.name} kind="member" size="xs" avatar={member.avatar} seed={member.userId} />
       <span className="wrap-anywhere">{label}</span>
     </span>
   );

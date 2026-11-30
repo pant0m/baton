@@ -6,7 +6,7 @@ import { Markdown } from "./markdown";
 
 const id = "12345678-aaaa-4aaa-aaaa-123456789abc";
 const own = "/api/attachments/" + id;
-const member = { userId: id, name: "Current name", email: "", role: "member" } as const;
+const member = { userId: id, name: "Current name", email: "", avatar: "", role: "member" } as const;
 
 test("drops raw HTML and only links allowed schemes", () => {
   const hostile = ["javascript:alert%281%29", "data:text/html,hi", "vbscript:run", "file:///etc/passwd",

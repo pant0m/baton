@@ -230,7 +230,7 @@ function QuickChatPicker({ preselectedAgentId, recentChats, onSelectChat, onClos
         <div className="grid gap-2.5 rounded-panel border border-action/40 bg-info-surface/60 p-3 ring-1 ring-action/15">
           <div className="flex items-start justify-between gap-2">
             <div className="flex min-w-0 items-center gap-2">
-              <Avatar name={chiefOfStaff.name} kind="agent" size="sm" />
+              <Avatar name={chiefOfStaff.name} kind="agent" size="sm" avatar={chiefOfStaff.avatar} seed={chiefOfStaff.id} isChiefOfStaff={chiefOfStaff.isChiefOfStaff} />
               <div className="grid min-w-0 gap-0.5">
                 <div className="flex flex-wrap items-center gap-1.5">
                   <span className="font-semibold text-ink wrap-anywhere">{chiefOfStaff.name}</span>
@@ -288,7 +288,7 @@ function QuickChatConversation({
 }) {
   const conversation = useChatConversation(chatId);
   const {
-    chatQuery, agentsQuery, runtimesQuery, membersQuery, detail, chat, notFound, runtime, agentLabel, executor, draftStore,
+    chatQuery, agentsQuery, runtimesQuery, membersQuery, detail, chat, notFound, agent, runtime, agentLabel, executor, draftStore,
   } = conversation;
   const consumedPrefillRef = useRef<number | undefined>(undefined);
 
@@ -323,7 +323,7 @@ function QuickChatConversation({
     <>
       <div className="grid shrink-0 gap-2 border-b border-divider bg-surface-subtle/40 px-3 py-2">
         <div className="flex min-w-0 items-center gap-2.5">
-          <Avatar name={agentLabel} kind="agent" size="sm" badge={dotTone ? <StatusDot tone={dotTone} /> : undefined} />
+          <Avatar name={agentLabel} kind="agent" size="sm" avatar={agent?.avatar} seed={agent?.id ?? chat.agentId} isChiefOfStaff={agent?.isChiefOfStaff} badge={dotTone ? <StatusDot tone={dotTone} /> : undefined} />
           <div className="grid min-w-0 flex-1 gap-0.5">
             <div className="flex min-w-0 items-center gap-1.5">
               <h3 className="min-w-0 truncate text-control font-medium text-ink">{displayTitle}</h3>

@@ -49,6 +49,7 @@ export interface CreateTokenInput {
 export interface UpdateMeInput {
   name?: string;
   aboutMe?: string;
+  avatar?: string;
 }
 
 export type RunExportFormat = "html" | "mermaid";

@@ -10,12 +10,13 @@ import { useWorkspace } from "../platform/workspace-guard";
 import { NavigationLink } from "../platform/navigation";
 import { errorMessage } from "../shared/error-message";
 import {
-  connectCommands, defaultServerUrl, desktopReleasesUrl, newOnlineRuntime, resolveAppUrl, resolveServerUrl,
-  type ConnectStep, type ConnectTarget,
+  connectCommands, defaultServerUrl, desktopReleasesUrl, detectConnectOS, newOnlineRuntime, resolveAppUrl, resolveServerUrl,
+  type ConnectOS, type ConnectStep, type ConnectTarget,
 } from "./connect-commands";
 import { useRuntimes } from "../shared/runtime-display";
 
 const targets = [["this", "runtimeConnectThis"], ["other", "runtimeConnectOther"]] as const;
+const osOptions = [["unix", "runtimeConnectOsUnix"], ["windows", "runtimeConnectOsWindows"]] as const;
 
 const opsCommands = [
   ["baton daemon status", "runtimeOpsStatus"],
@@ -38,13 +39,15 @@ export function ConnectRuntimeDialog({ knownOnline, onClose }: {
   const runtimes = useRuntimes({ refetchInterval: 5_000 }).data?.runtimes ?? [];
   const connected = newOnlineRuntime(runtimes, knownOnline);
   const [target, setTarget] = useState<ConnectTarget>("this");
+  const [osOverride, setOsOverride] = useState<ConnectOS>();
+  const os = osOverride ?? detectConnectOS(desktopState?.platform);
   const copy = useCopy(null);
   const [copiedIndex, setCopiedIndex] = useState<number>();
   const placeholder = t("runtimeServerUrlPlaceholder");
   const desktopServerUrl = desktopState?.serverUrl;
   const appUrl = resolveAppUrl({ windowOrigin: window.location.origin, desktopServerUrl });
   const serverUrl = resolveServerUrl({ appUrl, apiBaseUrl: api.baseUrl, desktopServerUrl, target, fallback: placeholder });
-  const steps = connectCommands({ target, appUrl, slug, serverUrl });
+  const steps = connectCommands({ target, appUrl, slug, serverUrl, os });
 
   function copyCommand(index: number, command: string) {
     setCopiedIndex(index);
@@ -112,11 +115,19 @@ export function ConnectRuntimeDialog({ knownOnline, onClose }: {
           </details>
           <p className="text-muted">{t("runtimeConnectIntro")}</p>
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div role="group" aria-label={t("runtimeConnectTarget")} className="flex flex-wrap gap-2">
-              {targets.map(([value, label]) => (
-                <Button key={value} variant={target === value ? "primary" : "ghost"} aria-pressed={target === value}
-                  onClick={() => { setTarget(value); setCopiedIndex(undefined); copy.reset(); }}>{t(label)}</Button>
-              ))}
+            <div className="flex flex-wrap items-center gap-2">
+              <div role="group" aria-label={t("runtimeConnectTarget")} className="flex flex-wrap gap-1.5">
+                {targets.map(([value, label]) => (
+                  <Button key={value} variant={target === value ? "primary" : "ghost"} aria-pressed={target === value}
+                    onClick={() => { setTarget(value); setCopiedIndex(undefined); copy.reset(); }}>{t(label)}</Button>
+                ))}
+              </div>
+              <div role="group" aria-label={t("runtimeConnectOs")} className="flex flex-wrap gap-1 rounded-control border border-divider bg-canvas p-0.5">
+                {osOptions.map(([value, label]) => (
+                  <Button key={value} size="sm" variant={os === value ? "secondary" : "ghost"} aria-pressed={os === value}
+                    onClick={() => { setOsOverride(value); setCopiedIndex(undefined); copy.reset(); }}>{t(label)}</Button>
+                ))}
+              </div>
             </div>
             <a
               href={desktopReleasesUrl}
@@ -130,7 +141,7 @@ export function ConnectRuntimeDialog({ knownOnline, onClose }: {
           <ol className="grid gap-3">
             {steps.map((step, index) => (
               <li key={step.kind} className="grid gap-1.5">
-                <p>{index + 1}. <StepHint step={step} placeholder={placeholder} slug={slug} /></p>
+                <p>{index + 1}. <StepHint step={step} os={os} placeholder={placeholder} slug={slug} /></p>
                 <div className="flex items-start gap-2">
                   <code className="min-w-0 flex-1 rounded-control border border-divider bg-canvas p-3 wrap-anywhere select-all">
                     {step.command}
@@ -169,12 +180,15 @@ export function ConnectRuntimeDialog({ knownOnline, onClose }: {
   );
 }
 
-function StepHint({ step, placeholder, slug }: {
-  step: ConnectStep; placeholder: string; slug: string;
+function StepHint({ step, os, placeholder, slug }: {
+  step: ConnectStep; os: ConnectOS; placeholder: string; slug: string;
 }) {
   const hasPlaceholder = step.command.includes(placeholder);
   switch (step.kind) {
     case "install":
+      if (os === "windows") {
+        return hasPlaceholder ? t("runtimeStepInstallWindowsPlaceholder", { placeholder }) : t("runtimeStepInstallWindows");
+      }
       return hasPlaceholder ? t("runtimeStepInstallPlaceholder", { placeholder }) : t("runtimeStepInstall");
     case "setup":
       return hasPlaceholder

@@ -8,6 +8,7 @@ export * from "./components/drawer";
 export * from "./components/icons";
 export * from "./components/badge";
 export * from "./components/avatar";
+export * from "./components/avatar-presets";
 export * from "./components/status-dot";
 export * from "./components/tabs";
 export * from "./components/empty-state";

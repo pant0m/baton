@@ -7,7 +7,6 @@ import {
   SearchIcon, SettingsGearIcon, SpeechIcon, TeamIcon, TerminalIcon,
 } from "@baton/ui";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type MouseEventHandler, type ReactNode } from "react";
-import { ChiefSplitPane } from "../chats/chief-split-pane";
 import { QuickChatDrawer } from "../chats/quick-chat-drawer";
 import { errorMessage } from "../shared/error-message";
 import { t } from "../i18n";
@@ -152,7 +151,7 @@ function ShellNav({ id, collapsed, onClick, onCloseDrawer, onOpenSearch, onOpenC
       <div className="grid min-w-0 gap-2 border-t border-divider pt-2.5">
         {logout.isError && <Callout tone="warning" role="alert">{errorMessage(logout.error)}</Callout>}
         <div className={`flex min-w-0 items-center gap-2 ${collapsed ? "flex-col" : "pl-1"}`}>
-          <Avatar kind="member" size="xs" name={me.user.name} />
+          <Avatar kind="member" size="xs" name={me.user.name} avatar={me.user.avatar} seed={me.user.id} />
           {!collapsed && <p title={me.user.name} className="min-w-0 flex-1 truncate text-control font-medium text-ink">{me.user.name}</p>}
           <Button variant="ghost" size="sm" loading={logout.isPending} onClick={() => logout.mutate()}
             aria-label={collapsed ? t("logout") : undefined} title={collapsed ? t("logout") : undefined}
@@ -189,7 +188,7 @@ function QuickChatLauncher({ quickChat, restoreFocus }: { quickChat: QuickChatVa
 
 export function AppShell({ children }: { children: ReactNode }) {
   return (
-    <QuickChatProvider renderChiefSplit={ChiefSplitPane}>
+    <QuickChatProvider>
       <SettingsDialogProvider>
         <AppShellFrame>{children}</AppShellFrame>
       </SettingsDialogProvider>

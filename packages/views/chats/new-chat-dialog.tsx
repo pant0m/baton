@@ -126,6 +126,7 @@ export function NewChatDialog({ initialAgentId, onClose }: { initialAgentId?: st
                         }}
                       />
                       <Avatar name={agent.name} kind="agent" size="sm" className="mt-0.5"
+                        avatar={agent.avatar} seed={agent.id} isChiefOfStaff={agent.isChiefOfStaff}
                         badge={online !== null ? <StatusDot tone={online ? "online" : "offline"} /> : undefined} />
                       <span className="grid min-w-0 flex-1 gap-0.5">
                         <span className="flex flex-wrap items-center gap-2">

@@ -6,6 +6,7 @@ export const defaultServerUrl = "http://127.0.0.1:8080";
 export const desktopReleasesUrl = "https://github.com/pant0m/baton/releases/latest";
 
 export type ConnectTarget = "this" | "other";
+export type ConnectOS = "unix" | "windows";
 export type ConnectStepKind = "install" | "setup" | "setupToken";
 export interface ConnectStep { kind: ConnectStepKind; command: string }
 
@@ -29,8 +30,19 @@ function isLoopbackDefaultPort(url: string): boolean {
   }
 }
 
-function shellSafeArg(value: string): string {
-  return /[<>\s]/u.test(value) ? `'${value.replaceAll("'", "'\\''")}'` : value;
+function shellSafeArg(value: string, os: ConnectOS = "unix"): string {
+  if (!/[<>\s]/u.test(value)) return value;
+  if (os === "windows") return `'${value.replaceAll("'", "''")}'`;
+  return `'${value.replaceAll("'", "'\\''")}'`;
+}
+
+export function detectConnectOS(desktopPlatform?: string | null): ConnectOS {
+  if (desktopPlatform === "win32") return "windows";
+  if (desktopPlatform === "darwin" || desktopPlatform === "linux") return "unix";
+  if (typeof navigator !== "undefined" && /Windows/iu.test(navigator.userAgent)) {
+    return "windows";
+  }
+  return "unix";
 }
 
 /**
@@ -87,33 +99,37 @@ export function resolveAppUrl({ windowOrigin, desktopServerUrl }: {
  * `/api/cli/install.sh` (using `appUrl` directly when non-loopback, or `serverUrl` when the
  * browser opened a loopback origin) and runs `baton setup --token`.
  */
-export function connectCommands({ target, appUrl, slug, serverUrl }: {
+export function connectCommands({ target, appUrl, slug, serverUrl, os = "unix" }: {
   target: ConnectTarget;
   appUrl: string;
   slug: string;
   serverUrl: string;
+  os?: ConnectOS;
 }): ConnectStep[] {
   const trimmedApp = trimSlash(appUrl);
   const trimmedServer = trimSlash(serverUrl);
   const installOrigin = isLoopbackHost(trimmedApp) ? trimmedServer : trimmedApp;
+  const installCommand = os === "windows"
+    ? `irm ${shellSafeArg(`${installOrigin}/api/cli/install.ps1`, "windows")} | iex`
+    : `curl -fsSL ${shellSafeArg(`${installOrigin}/api/cli/install.sh`, "unix")} | sh`;
   if (target === "other") {
     return [
-      { kind: "install", command: `curl -fsSL ${shellSafeArg(`${installOrigin}/api/cli/install.sh`)} | sh` },
-      { kind: "setupToken", command: `baton setup --server-url ${shellSafeArg(trimmedServer)} --token --workspace ${slug} --all-workspaces` },
+      { kind: "install", command: installCommand },
+      { kind: "setupToken", command: `baton setup --server-url ${shellSafeArg(trimmedServer, os)} --token --workspace ${slug} --all-workspaces` },
     ];
   }
   const flags: string[] = [];
   if (trimmedApp !== defaultAppUrl) {
-    flags.push(`--app-url ${shellSafeArg(trimmedApp)}`);
+    flags.push(`--app-url ${shellSafeArg(trimmedApp, os)}`);
   }
   if (!isLoopbackDefaultPort(trimmedApp)) {
-    flags.push(`--server-url ${shellSafeArg(trimmedServer)}`);
+    flags.push(`--server-url ${shellSafeArg(trimmedServer, os)}`);
   }
   flags.push(`--workspace ${slug}`, "--all-workspaces");
   const setupStep: ConnectStep = { kind: "setup", command: `baton setup ${flags.join(" ")}` };
   if (!isLoopbackHost(trimmedApp)) {
     return [
-      { kind: "install", command: `curl -fsSL ${shellSafeArg(`${installOrigin}/api/cli/install.sh`)} | sh` },
+      { kind: "install", command: installCommand },
       setupStep,
     ];
   }

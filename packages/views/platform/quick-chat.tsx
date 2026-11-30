@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useCallback, useContext, useMemo, useRef, useState, type ComponentType, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useMemo, useRef, useState, type ReactNode } from "react";
 import { useWorkspace } from "./workspace-guard";
 
 export interface QuickChatOpenOptions {
@@ -34,10 +34,6 @@ export interface QuickChatValue {
   consumePrefill: (prefillId: number) => void;
 }
 
-export interface ChiefSplitPaneProps {
-  onClose: () => void;
-}
-
 interface QuickChatState {
   workspaceId: string;
   open: boolean;
@@ -48,16 +44,9 @@ interface QuickChatState {
 }
 
 const QuickChatContext = createContext<QuickChatValue | null>(null);
-const ChiefSplitSlotContext = createContext<ComponentType<ChiefSplitPaneProps> | null>(null);
 
-/** Floating quick-chat drawer state and Chief split renderer slot for the current workspace. */
-export function QuickChatProvider({
-  renderChiefSplit,
-  children,
-}: {
-  renderChiefSplit?: ComponentType<ChiefSplitPaneProps>;
-  children: ReactNode;
-}) {
+/** Floating quick-chat drawer state for the current workspace. */
+export function QuickChatProvider({ children }: { children: ReactNode }) {
   const workspace = useWorkspace();
   const prefillSeqRef = useRef(0);
   const [state, setState] = useState<QuickChatState>({
@@ -157,9 +146,7 @@ export function QuickChatProvider({
 
   return (
     <QuickChatContext.Provider value={value}>
-      <ChiefSplitSlotContext.Provider value={renderChiefSplit ?? null}>
-        {children}
-      </ChiefSplitSlotContext.Provider>
+      {children}
     </QuickChatContext.Provider>
   );
 }
@@ -167,9 +154,4 @@ export function QuickChatProvider({
 /** The quick-chat drawer controls, or `null` when rendered outside the app shell (e.g. standalone tests). */
 export function useQuickChat(): QuickChatValue | null {
   return useContext(QuickChatContext);
-}
-
-/** Renderer slot for the embedded Chief of Staff split pane on the issues board. */
-export function useChiefSplitRenderer(): ComponentType<ChiefSplitPaneProps> | null {
-  return useContext(ChiefSplitSlotContext);
 }

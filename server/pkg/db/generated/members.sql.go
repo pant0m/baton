@@ -80,7 +80,7 @@ func (q *Queries) GetMember(ctx context.Context, arg GetMemberParams) (Member, e
 }
 
 const listWorkspaceMembers = `-- name: ListWorkspaceMembers :many
-SELECT m.user_id, u.name, u.email, m.role, m.created_at
+SELECT m.user_id, u.name, u.email, u.avatar, m.role, m.created_at
 FROM members m
 JOIN users u ON u.id = m.user_id
 WHERE m.workspace_id = $1
@@ -97,6 +97,7 @@ type ListWorkspaceMembersRow struct {
 	UserID    uuid.UUID `json:"user_id"`
 	Name      string    `json:"name"`
 	Email     string    `json:"email"`
+	Avatar    string    `json:"avatar"`
 	Role      string    `json:"role"`
 	CreatedAt time.Time `json:"created_at"`
 }
@@ -114,6 +115,7 @@ func (q *Queries) ListWorkspaceMembers(ctx context.Context, arg ListWorkspaceMem
 			&i.UserID,
 			&i.Name,
 			&i.Email,
+			&i.Avatar,
 			&i.Role,
 			&i.CreatedAt,
 		); err != nil {

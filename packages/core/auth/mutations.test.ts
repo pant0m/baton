@@ -19,10 +19,10 @@ vi.mock("@tanstack/react-query", async (importOriginal) => ({
 }));
 
 const previousMe: Me = {
-  user: { id: "old", email: "old@example.test", name: "Old user", aboutMe: "" },
+  user: { id: "old", email: "old@example.test", name: "Old user", aboutMe: "", avatar: "" },
   workspaces: [],
 };
-const nextUser = { id: "new", email: "new@example.test", name: "New user", aboutMe: "" };
+const nextUser = { id: "new", email: "new@example.test", name: "New user", aboutMe: "", avatar: "" };
 const nextMe: Me = { user: nextUser, workspaces: [] };
 const verification = { email: nextUser.email, code: "123456" };
 

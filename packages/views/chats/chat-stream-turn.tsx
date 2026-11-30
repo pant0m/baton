@@ -104,6 +104,7 @@ export function ChatStreamTurn({
   chatId,
   activeRun,
   agentLabel,
+  agent,
   members,
   membersReady = true,
   membersTruncated = false,
@@ -114,6 +115,7 @@ export function ChatStreamTurn({
   chatId: string;
   activeRun: Run;
   agentLabel: string;
+  agent?: { id: string; avatar: string; isChiefOfStaff: boolean };
   members: readonly Member[];
   membersReady?: boolean;
   membersTruncated?: boolean;
@@ -138,7 +140,7 @@ export function ChatStreamTurn({
     <article aria-live="polite" className="grid w-full max-w-[96%] min-w-0 gap-3 rounded-2xl rounded-bl-sm border border-action/30 bg-surface p-4 shadow-(--shadow-card)">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
-          <Avatar name={agentLabel} kind="agent" size="xs" />
+          <Avatar name={agentLabel} kind="agent" size="xs" avatar={agent?.avatar} seed={agent?.id ?? activeRun.agentId} isChiefOfStaff={agent?.isChiefOfStaff} />
           <span className="font-medium text-ink">{agentLabel}</span>
           <Badge tone="info">
             <StatusDot tone="busy" pulse />

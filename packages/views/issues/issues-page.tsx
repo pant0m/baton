@@ -6,14 +6,13 @@ import {
   type BoardColumnFilters, type CreateIssueInput, type Issue, type IssueList as IssuePage, type ReviewDeliveryInput,
   type WorkflowStep,
 } from "@baton/core";
-import { Button, Callout, Menu, SegmentedControl, SplitPaneIcon } from "@baton/ui";
+import { Button, Callout, Menu, SegmentedControl } from "@baton/ui";
 import { useQuery, useQueryClient, type InfiniteData } from "@tanstack/react-query";
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useWorkspaceAgents } from "../shared/actor-options";
 import { errorMessage } from "../shared/error-message";
 import { t } from "../i18n";
 import { useOnboardingGuide, useWorkspaceSetupGuideRenderer } from "../platform/onboarding-guide";
-import { useChiefSplitRenderer } from "../platform/quick-chat";
 import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
 import { LoadFeedback } from "../shared/load-feedback";
@@ -99,8 +98,8 @@ function IssueSurface({ projectId }: { projectId?: string }) {
   const { id: wsId } = useWorkspace();
   const client = useQueryClient();
   const {
-    view, hiddenColumns, collapsedColumns, collapsedColumnsConfigured, chiefSplitOpen, filters: scopedFilters,
-    setView, setFilters, toggleColumn, toggleCollapsedColumn, setCollapsedColumns, setChiefSplitOpen, toggleChiefSplitOpen,
+    view, hiddenColumns, collapsedColumns, filters: scopedFilters,
+    setView, setFilters, toggleColumn, toggleCollapsedColumn,
   } = useIssueView(wsId);
   const savedViews = useIssueViewMenu(projectId, toolbarTrigger);
   const filters = projectId === undefined ? scopedFilters.workspace :
@@ -122,10 +121,7 @@ function IssueSurface({ projectId }: { projectId?: string }) {
   const updateIssue = useUpdateIssueMutation(api, wsId);
   const { dismissed } = useOnboardingGuide();
   const SetupGuide = useWorkspaceSetupGuideRenderer();
-  const ChiefSplit = useChiefSplitRenderer();
   const showSetupGuide = projectId === undefined && !dismissed[wsId] && SetupGuide !== null;
-  const canUseChiefSplit = projectId === undefined && ChiefSplit !== null;
-  const showChiefSplit = canUseChiefSplit && chiefSplitOpen;
   const [creating, setCreating] = useState<CreateDialogPreset | null>(null);
   const [assignError, setAssignError] = useState<string>();
   const [pendingMove, setPendingMove] = useState<PendingMove>();
@@ -201,33 +197,6 @@ function IssueSurface({ projectId }: { projectId?: string }) {
   const starterTodoIssue = starterParts.length >= 3
     ? { id: starterParts[0]!, identifier: starterParts[1]!, title: starterParts.slice(2).join("\t") }
     : null;
-
-  const backlogLoadedEmpty = useSyncExternalStore(
-    cache.subscribe.bind(cache),
-    () => {
-      if (!showChiefSplit || collapsedColumnsConfigured || !visibleWorkflow.includes("backlog")) return false;
-      const data = client.getQueryData<InfiniteData<IssuePage>>(columnKey("backlog"));
-      return data !== undefined && data.pages.every(page => page.issues.length === 0);
-    },
-    () => false,
-  );
-
-  useEffect(() => {
-    if (showChiefSplit && !collapsedColumnsConfigured && backlogLoadedEmpty && !collapsedColumns.includes("backlog")) {
-      setCollapsedColumns([...collapsedColumns, "backlog"], { configured: false });
-    }
-  }, [showChiefSplit, collapsedColumnsConfigured, backlogLoadedEmpty, collapsedColumns, setCollapsedColumns]);
-
-  function handleToggleChiefSplit() {
-    const nextOpen = !chiefSplitOpen;
-    toggleChiefSplitOpen();
-    if (nextOpen && !collapsedColumnsConfigured && visibleWorkflow.includes("backlog") && !collapsedColumns.includes("backlog")) {
-      const backlogData = client.getQueryData<InfiniteData<IssuePage>>(columnKey("backlog"));
-      if (backlogData && backlogData.pages.every(page => page.issues.length === 0)) {
-        setCollapsedColumns([...collapsedColumns, "backlog"], { configured: false });
-      }
-    }
-  }
 
   async function assignStarterIssue(issueId: string, agentId: string) {
     setAssignError(undefined);
@@ -392,16 +361,6 @@ function IssueSurface({ projectId }: { projectId?: string }) {
         </Heading>
         <div className="flex flex-wrap items-center gap-2">
           {savedViews.menu}
-          {canUseChiefSplit && (
-            <Button
-              variant={chiefSplitOpen ? "primary" : "secondary"}
-              aria-pressed={chiefSplitOpen}
-              onClick={handleToggleChiefSplit}
-            >
-              <SplitPaneIcon />
-              {t("issueChiefSplitToggle")}
-            </Button>
-          )}
           {keys.length > 0 && <div data-column-menu>
             <Menu label={t("issueColumns")} triggerClassName={toolbarTrigger} panelClassName="end-0 w-48"
               items={keys.map(key => ({
@@ -429,22 +388,13 @@ function IssueSurface({ projectId }: { projectId?: string }) {
         <Button variant="ghost" size="sm" onClick={() => setRefusal(undefined)}>{t("close")}</Button>
       </div></Callout>}
     </div>
-    <div className={showChiefSplit ? "flex min-w-0 flex-col gap-4 lg:flex-row lg:items-start" : "grid min-w-0"}>
-      {showChiefSplit && ChiefSplit && (
-        <div className="h-[min(42rem,calc(100dvh-11rem))] w-full shrink-0 lg:sticky lg:top-4 lg:w-[25rem] xl:w-[27rem]">
-          <ChiefSplit onClose={() => setChiefSplitOpen(false)} />
-        </div>
-      )}
-      <div className="min-w-0 flex-1">
-        {steps && visibleWorkflow.length === 0 && visibleOther.length === 0 &&
-          <p className="rounded-panel border border-dashed border-divider px-4 py-6 text-center text-control text-muted">{t("issueNoColumns")}</p>}
-        {steps && (list ? <IssueList>{showColumns(null)}</IssueList> : (
-          <Board statusName={statusName} onMove={onMove} dropPosition={dropPosition}>
-            {dragged => <div className="grid min-w-0 content-start gap-4 overflow-x-auto pb-2">{showColumns(dragged)}</div>}
-          </Board>
-        ))}
-      </div>
-    </div>
+    {steps && visibleWorkflow.length === 0 && visibleOther.length === 0 &&
+      <p className="rounded-panel border border-dashed border-divider px-4 py-6 text-center text-control text-muted">{t("issueNoColumns")}</p>}
+    {steps && (list ? <IssueList>{showColumns(null)}</IssueList> : (
+      <Board statusName={statusName} onMove={onMove} dropPosition={dropPosition}>
+        {dragged => <div className="grid min-w-0 content-start gap-4 overflow-x-auto pb-2">{showColumns(dragged)}</div>}
+      </Board>
+    ))}
     {creating && <CreateIssueDialog
       initialProjectId={projectId}
       fixedProject={projectId ? getProject(projectId) : undefined}

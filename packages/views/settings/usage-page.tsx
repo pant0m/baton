@@ -250,7 +250,7 @@ function AgentTable({ rows }: { rows: readonly UsageByAgent[] }) {
             <TableRow key={row.agentId}>
               <TableHeaderCell scope="row">
                 <span className="flex min-w-0 items-center gap-2">
-                  <Avatar kind="agent" size="xs" name={name} />
+                  <Avatar kind="agent" size="xs" name={name} avatar={agent?.avatar} seed={row.agentId} isChiefOfStaff={agent?.isChiefOfStaff} />
                   {agent
                     ? <NavigationLink variant="title" href={paths.agent(slug, agent.id)} className="min-w-0 wrap-anywhere">{name}</NavigationLink>
                     : <span className="min-w-0 text-muted wrap-anywhere">{name}</span>}

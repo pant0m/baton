@@ -11,22 +11,17 @@ import { issue, mountIssues } from "./issue-test-support";
 import { IssuesPage } from "./issues-page";
 
 const time = "2026-11-30T00:00:00Z";
-const chiefAgent = { ...activeAgent, id: "chief-1", name: "接力官", is_chief_of_staff: true };
+const chiefAgent = { ...activeAgent, id: "chief-1", name: "领航狐", is_chief_of_staff: true };
 
-test("Kanban columns collapse into narrow vertical strips and Chief split view auto-collapses empty backlog", async () => {
+test("Kanban columns collapse into narrow vertical strips and expand back", async () => {
   const onboardingGuideStorage = createMemoryStorage();
-  const chiefChat = {
-    id: "chat-chief-1", workspace_id: workspace.id, owner_user_id: "alice", agent_id: chiefAgent.id,
-    title: "接力官会话", visibility: "private", auto_mode: false, next_turn_seq: 0,
-    pending_draft_recovery: null, archived_at: null, created_at: time, updated_at: time,
-  };
 
   mountIssues(<AppShell><IssuesPage /></AppShell>, {
     issues: [issue(1, "todo", { title: "Implement v4 UX" })],
     defaultKeys: ["backlog", "todo", "done"],
     onboardingGuideStorage,
     navigation: { pathname: paths.issues(workspace.slug) },
-    respond: (url, method) => {
+    respond: (url) => {
       if (url.pathname === "/api/statuses") {
         return Response.json({
           statuses: [
@@ -39,26 +34,17 @@ test("Kanban columns collapse into narrow vertical strips and Chief split view a
       if (url.pathname === "/api/pins") return Response.json({ pins: [] });
       if (url.pathname === "/api/agents") return Response.json({ agents: [chiefAgent] });
       if (url.pathname === "/api/runtimes") return Response.json({ runtimes: [] });
-      if (url.pathname === "/api/chats" && method === "GET") return Response.json({ chats: [chiefChat], next_cursor: null });
-      if (url.pathname === "/api/chats/chat-chief-1" && method === "GET") {
-        return Response.json({ chat: chiefChat, messages: [], active_run: null, queued_runs: [], pending_draft_recovery: null });
-      }
     },
   });
 
   await screen.findByRole("link", { name: "Implement v4 UX" });
 
-  // Open Chief split workspace -> empty backlog auto-collapses into a vertical strip and Chief pane mounts!
-  const splitButton = screen.getByRole("button", { name: t("issueChiefSplitToggle") });
-  expect(splitButton.getAttribute("aria-pressed")).toBe("false");
-  fireEvent.click(splitButton);
-  expect(splitButton.getAttribute("aria-pressed")).toBe("true");
-
-  expect(await screen.findByRole("region", { name: "接力官" })).toBeTruthy();
+  // Collapse empty backlog column into a vertical strip and expand it back.
+  const collapseBacklog = screen.getByRole("button", { name: t("issueColumnCollapse", { name: t("statusBacklog") }) });
+  fireEvent.click(collapseBacklog);
   const expandBacklog = await screen.findByRole("button", { name: t("issueColumnExpand", { name: t("statusBacklog") }) });
   expect(expandBacklog.getAttribute("aria-expanded")).toBe("false");
 
-  // Click vertical strip to expand backlog back.
   fireEvent.click(expandBacklog);
   expect(await screen.findByRole("button", { name: t("issueColumnCollapse", { name: t("statusBacklog") }) })).toBeTruthy();
 
@@ -78,7 +64,7 @@ test.each([
 ] as const)("empty state on %s offers Chief of Staff shortcut that opens QuickChat with prefilled prompt", async (_name, page, pathname, promptKey) => {
   const chiefChat = {
     id: "chat-chief-empty", workspace_id: workspace.id, owner_user_id: "alice", agent_id: chiefAgent.id,
-    title: "接力官", visibility: "private", auto_mode: false, next_turn_seq: 0,
+    title: "领航狐", visibility: "private", auto_mode: false, next_turn_seq: 0,
     pending_draft_recovery: null, archived_at: null, created_at: time, updated_at: time,
   };
 

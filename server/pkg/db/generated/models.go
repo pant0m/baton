@@ -43,6 +43,7 @@ type Agent struct {
 	MaxRunCostUsd      pgtype.Float8      `json:"max_run_cost_usd"`
 	DoomLoopProtection bool               `json:"doom_loop_protection"`
 	IsChiefOfStaff     bool               `json:"is_chief_of_staff"`
+	Avatar             string             `json:"avatar"`
 }
 
 type AgentChatSession struct {
@@ -572,6 +573,7 @@ type User struct {
 	Name      string    `json:"name"`
 	CreatedAt time.Time `json:"created_at"`
 	AboutMe   string    `json:"about_me"`
+	Avatar    string    `json:"avatar"`
 }
 
 type UserSession struct {

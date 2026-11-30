@@ -14,7 +14,6 @@ export type IssueViewState = {
   hiddenColumns: readonly string[];
   collapsedColumns: readonly string[];
   collapsedColumnsConfigured: boolean;
-  chiefSplitOpen: boolean;
   filters: {
     workspace: IssueViewFilters;
     projects: Readonly<Record<string, IssueViewFilters | undefined>>;
@@ -28,8 +27,6 @@ export type IssueViewState = {
   toggleColumn(statusKey: string): void;
   toggleCollapsedColumn(statusKey: string): void;
   setCollapsedColumns(keys: readonly string[], options?: { configured?: boolean }): void;
-  setChiefSplitOpen(open: boolean): void;
-  toggleChiefSplitOpen(): void;
   setFilters(projectId: string | undefined, filters: IssueViewFilters): void;
   /** Shows a saved view on one page. Filters remembered for other pages stay as they are. */
   applyView(projectId: string | undefined, view: AppliedIssueView): void;
@@ -78,7 +75,6 @@ export function createIssueViewStore(storage: StorageAdapter, workspaceId: strin
     hiddenColumns: ["cancelled"],
     collapsedColumns: [],
     collapsedColumnsConfigured: false,
-    chiefSplitOpen: false,
     filters: { workspace: {}, projects: {} },
     activeViews: { projects: {} },
     setView: view => set({ view }),
@@ -95,8 +91,6 @@ export function createIssueViewStore(storage: StorageAdapter, workspaceId: strin
       collapsedColumns: [...new Set(keys)],
       collapsedColumnsConfigured: options?.configured ?? collapsedColumnsConfigured,
     })),
-    setChiefSplitOpen: open => set({ chiefSplitOpen: open }),
-    toggleChiefSplitOpen: () => set(({ chiefSplitOpen }) => ({ chiefSplitOpen: !chiefSplitOpen })),
     setFilters: (projectId, next) => set(({ filters }) => ({
       filters: projectId === undefined ? { ...filters, workspace: next } :
         { ...filters, projects: { ...filters.projects, [projectId]: next } },
@@ -113,16 +107,16 @@ export function createIssueViewStore(storage: StorageAdapter, workspaceId: strin
     name: key,
     storage: createJSONStorage(() => storage),
     partialize: ({
-      view, hiddenColumns, collapsedColumns, collapsedColumnsConfigured, chiefSplitOpen, filters, activeViews,
+      view, hiddenColumns, collapsedColumns, collapsedColumnsConfigured, filters, activeViews,
     }) => ({
-      view, hiddenColumns, collapsedColumns, collapsedColumnsConfigured, chiefSplitOpen, filters, activeViews,
+      view, hiddenColumns, collapsedColumns, collapsedColumnsConfigured, filters, activeViews,
     }),
     merge: (stored, current) => {
       if (!stored || typeof stored !== "object") return current;
       const {
-        view, hiddenColumns, collapsedColumns, collapsedColumnsConfigured, chiefSplitOpen, filters, activeViews,
+        view, hiddenColumns, collapsedColumns, collapsedColumnsConfigured, filters, activeViews,
       } = stored as Partial<Record<
-        "view" | "hiddenColumns" | "collapsedColumns" | "collapsedColumnsConfigured" | "chiefSplitOpen" | "filters" | "activeViews",
+        "view" | "hiddenColumns" | "collapsedColumns" | "collapsedColumnsConfigured" | "filters" | "activeViews",
         unknown
       >>;
       const parsed = savedFilters.safeParse(filters);
@@ -138,7 +132,6 @@ export function createIssueViewStore(storage: StorageAdapter, workspaceId: strin
           ? [...new Set(collapsedColumns)] : current.collapsedColumns,
         collapsedColumnsConfigured: typeof collapsedColumnsConfigured === "boolean"
           ? collapsedColumnsConfigured : current.collapsedColumnsConfigured,
-        chiefSplitOpen: typeof chiefSplitOpen === "boolean" ? chiefSplitOpen : current.chiefSplitOpen,
       };
     },
   }));

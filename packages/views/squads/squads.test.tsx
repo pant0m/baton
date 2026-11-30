@@ -315,7 +315,7 @@ test("IssueSidebar assigns active squads, displays squad badge, and shows archiv
 
   mountSquads(
     <IssueSidebar issue={issue} statuses={[{ key: "todo", name: "Todo", category: "unstarted", position: 0, isBuiltin: true, color: "#123456" }]}
-      members={[{ userId: aliceMember.user_id, name: aliceMember.name, email: aliceMember.email, role: "owner" }]}
+      members={[{ userId: aliceMember.user_id, name: aliceMember.name, email: aliceMember.email, avatar: "", role: "owner" }]}
       agents={parsedAgents} squads={parsedSquads} projects={[]} membersReady projectsReady
       lookupFeedback={null} apiBase="" save={save} />,
   );

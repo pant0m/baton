@@ -112,7 +112,7 @@ function ProjectContent({ project, board, remove, deleting, onConfirmDelete }: {
               {members.data && <div className="col-span-2">
                 <dt className="text-caption text-muted">{t("projectLead")}</dt>
                 <dd className="flex min-w-0 items-center gap-2 wrap-anywhere">
-                  {leadMember && <Avatar name={leadMember.name} kind="member" size="xs" />}
+                  {leadMember && <Avatar name={leadMember.name} kind="member" size="xs" avatar={leadMember.avatar} seed={leadMember.userId} />}
                   <span className="min-w-0">{projectLeadLabel(project.lead, members.data.members, members.data.truncated)}</span>
                 </dd>
               </div>}

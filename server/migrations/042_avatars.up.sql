@@ -1,0 +1,2 @@
+ALTER TABLE users ADD COLUMN avatar text NOT NULL DEFAULT '';
+ALTER TABLE agents ADD COLUMN avatar text NOT NULL DEFAULT '';

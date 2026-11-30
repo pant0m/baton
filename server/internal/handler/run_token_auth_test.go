@@ -116,7 +116,7 @@ func TestRunTokenReadAndWriteAllowlist(t *testing.T) {
 	var runnerRow map[string]json.RawMessage
 	chiefFound := false
 	for _, row := range agents {
-		if len(row) != 5 || row["archived_at"] == nil {
+		if len(row) != 6 || row["archived_at"] == nil || row["avatar"] == nil {
 			t.Errorf("unexpected agent fields: %v", row)
 		}
 		if string(row["id"]) == jsonString(f.bundle.Run.AgentID.String()) {
@@ -129,12 +129,13 @@ func TestRunTokenReadAndWriteAllowlist(t *testing.T) {
 		t.Fatalf("expected Runner and chief of staff in agents = %s", body)
 	}
 	for _, row := range []map[string]json.RawMessage{runnerRow, detail} {
-		if len(row) != 5 || row["archived_at"] == nil {
+		if len(row) != 6 || row["archived_at"] == nil || row["avatar"] == nil {
 			t.Errorf("unexpected agent fields: %v", row)
 		}
 		issueField(t, row, "id", jsonString(f.bundle.Run.AgentID.String()))
 		issueField(t, row, "name", `"Runner"`)
 		issueField(t, row, "description", `"Test agent"`)
+		issueField(t, row, "avatar", `""`)
 		issueField(t, row, "is_chief_of_staff", `false`)
 	}
 

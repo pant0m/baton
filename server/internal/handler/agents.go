@@ -20,7 +20,7 @@ func (h *Handler) readAgentInput(w http.ResponseWriter, r *http.Request) (servic
 		MaxRunCostUSD      json.RawMessage `json:"max_run_cost_usd"`
 		DoomLoopProtection json.RawMessage `json:"doom_loop_protection"`
 	}
-	if !h.decodeJSONLimit(w, r, &in, 64<<10, func(err error) {
+	if !h.decodeJSONLimit(w, r, &in, 128<<10, func(err error) {
 		var typed *json.UnmarshalTypeError
 		if errors.As(err, &typed) {
 			writeValidationError(w, typed.Field, "invalid agent field")
@@ -80,6 +80,7 @@ type agentDisplay struct {
 	ID             uuid.UUID  `json:"id"`
 	Name           string     `json:"name"`
 	Description    string     `json:"description"`
+	Avatar         string     `json:"avatar"`
 	RuntimeID      *uuid.UUID `json:"runtime_id,omitempty"`
 	IsChiefOfStaff bool       `json:"is_chief_of_staff"`
 	ArchivedAt     *time.Time `json:"archived_at"`
@@ -87,7 +88,7 @@ type agentDisplay struct {
 
 func displayAgent(agent service.AgentResponse, includeRuntime bool) agentDisplay {
 	d := agentDisplay{
-		ID: agent.ID, Name: agent.Name, Description: agent.Description,
+		ID: agent.ID, Name: agent.Name, Description: agent.Description, Avatar: agent.Avatar,
 		IsChiefOfStaff: agent.IsChiefOfStaff, ArchivedAt: agent.ArchivedAt,
 	}
 	if includeRuntime {

@@ -28,7 +28,7 @@ func TestListWorkspaceMembers(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, row := range rows {
-			assertWorkflowKeys(t, row, "user_id", "name", "email", "role", "created_at")
+			assertWorkflowKeys(t, row, "user_id", "name", "email", "avatar", "role", "created_at")
 		}
 		return rows
 	}

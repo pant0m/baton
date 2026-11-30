@@ -21,10 +21,11 @@ type userResponse struct {
 	Email   string    `json:"email"`
 	Name    string    `json:"name"`
 	AboutMe string    `json:"about_me"`
+	Avatar  string    `json:"avatar"`
 }
 
 func toUserResponse(user db.User) userResponse {
-	return userResponse{ID: user.ID, Email: user.Email, Name: user.Name, AboutMe: user.AboutMe}
+	return userResponse{ID: user.ID, Email: user.Email, Name: user.Name, AboutMe: user.AboutMe, Avatar: user.Avatar}
 }
 
 type sendCodeRequest struct {

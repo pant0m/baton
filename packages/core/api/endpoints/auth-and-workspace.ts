@@ -56,6 +56,7 @@ export function authAndWorkspaceEndpoints({ request }: RequestContext) {
       const body: Record<string, string> = {};
       if (input.name !== undefined) body.name = input.name;
       if (input.aboutMe !== undefined) body.about_me = input.aboutMe;
+      if (input.avatar !== undefined) body.avatar = input.avatar;
       return request(
         "/api/me",
         { method: "PATCH", body },

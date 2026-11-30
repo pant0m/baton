@@ -139,7 +139,7 @@ function DeleteRuntimeDialog({ runtime, onClose }: { runtime: Runtime; onClose: 
             className="grid divide-y divide-divider rounded-control border border-divider">
             {bound.map(agent => (
               <li key={agent.id} className="flex min-w-0 items-center gap-2 px-3 py-2">
-                <Avatar kind="agent" size="xs" name={agent.name} />
+                <Avatar kind="agent" size="xs" name={agent.name} avatar={agent.avatar} seed={agent.id} isChiefOfStaff={agent.isChiefOfStaff} />
                 <span className="min-w-0 font-medium wrap-anywhere">{agent.name}</span>
                 {agent.archivedAt && <Badge tone="neutral">{t("agentArchived")}</Badge>}
               </li>

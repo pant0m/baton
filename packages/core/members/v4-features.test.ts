@@ -114,7 +114,7 @@ test("members, invites, and daemon setup token endpoints parse payloads and send
 
   const updated = await api.updateMemberRole("u-2", "admin", { workspaceId: "ws-1" });
   expect(updated).toEqual({
-    userId: "u-2", name: "Bob", email: "bob@example.test", role: "admin", createdAt: now,
+    userId: "u-2", name: "Bob", email: "bob@example.test", avatar: "", role: "admin", createdAt: now,
   });
   await api.removeMember("u-2", { workspaceId: "ws-1" });
 
@@ -188,16 +188,13 @@ test("realtime sync invalidates members, me, and invites on member:changed and i
   client.clear();
 });
 
-test("issue view store persists chiefSplitOpen and collapsedColumns", () => {
+test("issue view store persists collapsedColumns and ignores legacy unknown keys", () => {
   const storage = createMemoryStorage();
   const store = createIssueViewStore(storage, "ws-1", "u-1");
-  expect(store.getState().chiefSplitOpen).toBe(false);
   expect(store.getState().collapsedColumns).toEqual([]);
   expect(store.getState().collapsedColumnsConfigured).toBe(false);
 
-  store.getState().toggleChiefSplitOpen();
   store.getState().setCollapsedColumns(["backlog"], { configured: false });
-  expect(store.getState().chiefSplitOpen).toBe(true);
   expect(store.getState().collapsedColumns).toEqual(["backlog"]);
   expect(store.getState().collapsedColumnsConfigured).toBe(false);
 
@@ -207,7 +204,18 @@ test("issue view store persists chiefSplitOpen and collapsedColumns", () => {
 
   store.getState().toggleCollapsedColumn("done");
   const restored = createIssueViewStore(storage, "ws-1", "u-1").getState();
-  expect(restored.chiefSplitOpen).toBe(true);
   expect(restored.collapsedColumns).toEqual(["done"]);
   expect(restored.collapsedColumnsConfigured).toBe(true);
+
+  const legacyStorage = createMemoryStorage();
+  legacyStorage.setItem(
+    "baton.issue-view.ws-1.u-2",
+    JSON.stringify({
+      state: { view: "board", collapsedColumns: ["backlog"], collapsedColumnsConfigured: true, chiefSplitOpen: true },
+      version: 0,
+    }),
+  );
+  const migrated = createIssueViewStore(legacyStorage, "ws-1", "u-2").getState();
+  expect(migrated.collapsedColumns).toEqual(["backlog"]);
+  expect(migrated.collapsedColumnsConfigured).toBe(true);
 });

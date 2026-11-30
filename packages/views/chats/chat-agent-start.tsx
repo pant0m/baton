@@ -66,6 +66,7 @@ export function ChatAgentStartCards({
               }`}
             >
               <Avatar name={agent.name} kind="agent" size="sm" className="mt-0.5"
+                avatar={agent.avatar} seed={agent.id} isChiefOfStaff={agent.isChiefOfStaff}
                 badge={dotTone ? <StatusDot tone={dotTone} /> : undefined} />
               <div className="grid min-w-0 flex-1 gap-1">
                 <div className="flex min-w-0 flex-wrap items-center gap-1.5">

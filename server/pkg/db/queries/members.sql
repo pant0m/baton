@@ -9,7 +9,7 @@ WHERE workspace_id = $1
   AND user_id = $2;
 
 -- name: ListWorkspaceMembers :many
-SELECT m.user_id, u.name, u.email, m.role, m.created_at
+SELECT m.user_id, u.name, u.email, u.avatar, m.role, m.created_at
 FROM members m
 JOIN users u ON u.id = m.user_id
 WHERE m.workspace_id = @workspace_id

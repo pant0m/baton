@@ -89,7 +89,7 @@ function SquadDetail({ squad, agents, members, membersTruncated, runtimes }: {
       <header className="grid gap-3.5 rounded-panel border border-divider bg-surface p-4 shadow-(--shadow-card) md:p-5">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="flex min-w-0 items-start gap-3.5">
-            <Avatar name={squad.name} kind="squad" size="lg" />
+            <Avatar name={squad.name} kind="squad" size="lg" seed={squad.id} />
             <div className="grid min-w-0 gap-1.5">
               <div className="flex flex-wrap items-center gap-2">
                 <h1 className="text-title font-semibold tracking-tight wrap-anywhere">{squad.name}</h1>

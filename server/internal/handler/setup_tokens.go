@@ -34,18 +34,35 @@ func (h *Handler) createDaemonSetupToken(w http.ResponseWriter, r *http.Request)
 	serverURL, appURL := h.setupURLs(r)
 	contextURL := serverURL + "/api/daemon/setup/context"
 	installURL := serverURL + "/api/cli/install.sh"
+	installPSURL := serverURL + "/api/cli/install.ps1"
 	prompt := fmt.Sprintf(`Help me set up the Baton daemon on this machine. This setup token expires in 30 minutes and can be exchanged once.
 
-Read the workspace context with:
-curl -fsS -H 'Authorization: Bearer %s' '%s'
+1. Read the workspace context:
+- macOS / Linux:
+  curl -fsS -H 'Authorization: Bearer %s' '%s'
+- Windows (PowerShell):
+  Invoke-RestMethod -Headers @{ Authorization = 'Bearer %s' } -Uri '%s'
 
-If the Baton CLI isn't installed, download and run the installer from:
-%s
+2. If the Baton CLI isn't installed, download and run the installer:
+- macOS / Linux:
+  %s
+- Windows (PowerShell):
+  irm '%s' | iex
 
-Then run:
-BATON_SETUP_TOKEN=%s baton setup --setup-token --all-workspaces --server-url '%s' --app-url '%s' --workspace '%s'
+3. Then run setup:
+- macOS / Linux:
+  BATON_SETUP_TOKEN=%s baton setup --setup-token --all-workspaces --server-url '%s' --app-url '%s' --workspace '%s'
+- Windows (PowerShell):
+  $env:BATON_SETUP_TOKEN='%s'; baton setup --setup-token --all-workspaces --server-url '%s' --app-url '%s' --workspace '%s'
 
-Keep the token out of files and logs. Confirm that the daemon is online after setup.`, plain, contextURL, installURL, plain, serverURL, appURL, ws.Slug)
+Keep the token out of files and logs. Confirm that the daemon is online after setup.`,
+		plain, contextURL,
+		plain, contextURL,
+		installURL,
+		installPSURL,
+		plain, serverURL, appURL, ws.Slug,
+		plain, serverURL, appURL, ws.Slug,
+	)
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusCreated, struct {
 		ID               uuid.UUID `json:"id"`
