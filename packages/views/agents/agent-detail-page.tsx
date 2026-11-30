@@ -78,9 +78,11 @@ function AgentDetail({ agent, runtimes }: { agent: Agent; runtimes?: readonly Ru
           {canManage && (
             <div className="flex flex-wrap gap-2">
               <Button variant="secondary" size="sm" onClick={() => setDialog("edit")}>{t("agentEdit")}</Button>
-              <Button variant="secondary" size="sm" onClick={() => setDialog(agent.archivedAt ? "restore" : "archive")}>
-                {t(agent.archivedAt ? "agentRestore" : "agentArchive")}
-              </Button>
+              {(!agent.isChiefOfStaff || agent.archivedAt) && (
+                <Button variant="secondary" size="sm" onClick={() => setDialog(agent.archivedAt ? "restore" : "archive")}>
+                  {t(agent.archivedAt ? "agentRestore" : "agentArchive")}
+                </Button>
+              )}
             </div>
           )}
         </div>

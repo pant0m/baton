@@ -1372,7 +1372,11 @@ func (d *daemon) runSession(parent, ctx context.Context, ar *activeRun, bundle *
 
 	instructions := bundle.Agent.Instructions
 	if scope == "chat" {
-		instructions += "\nThis private chat has read-only access to Baton. For a request to create a Baton issue, propose a draft and ask the member to confirm the message's create action. Harness task lists are private scratchpads and cannot provide a Baton issue number."
+		if bundle.Agent.IsChiefOfStaff {
+			instructions += "\nYou are the workspace Chief of Staff (接力官). In this private chat, when asked by a workspace admin or owner, you have write access via $BATON_CLI to inspect runtimes and create or update projects, project resources, agents, squads, and issues. Follow the bundled baton-chief-of-staff skill."
+		} else {
+			instructions += "\nThis private chat has read-only access to Baton. For a request to create a Baton issue, propose a draft and ask the member to confirm the message's create action. Harness task lists are private scratchpads and cannot provide a Baton issue number."
+		}
 	}
 	options := agent.RunOptions{
 		WorkDir: work.Name(), SessionDir: dir, SessionID: sessionID,

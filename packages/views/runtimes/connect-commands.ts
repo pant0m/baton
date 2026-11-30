@@ -75,7 +75,7 @@ export function connectCommands({ target, appUrl, slug, serverUrl }: {
   if (target === "other") {
     return [
       { kind: "install", command: `curl -fsSL ${shellSafeArg(`${installOrigin}/api/cli/install.sh`)} | sh` },
-      { kind: "setupToken", command: `baton setup --server-url ${shellSafeArg(trimmedServer)} --token --workspace ${slug}` },
+      { kind: "setupToken", command: `baton setup --server-url ${shellSafeArg(trimmedServer)} --token --workspace ${slug} --all-workspaces` },
     ];
   }
   const flags: string[] = [];
@@ -85,7 +85,7 @@ export function connectCommands({ target, appUrl, slug, serverUrl }: {
   if (!isLoopbackDefaultPort(trimmedApp)) {
     flags.push(`--server-url ${shellSafeArg(trimmedServer)}`);
   }
-  flags.push(`--workspace ${slug}`);
+  flags.push(`--workspace ${slug}`, "--all-workspaces");
   const setupStep: ConnectStep = { kind: "setup", command: `baton setup ${flags.join(" ")}` };
   if (!isLoopbackHost(trimmedApp)) {
     return [

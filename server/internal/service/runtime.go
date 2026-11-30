@@ -248,10 +248,11 @@ func (s *RuntimeService) Register(ctx context.Context, wsID, ownerUserID uuid.UU
 				return fmt.Errorf("load workspace chief of staff: %w", err)
 			}
 			if err == nil && !chief.RuntimeID.Valid {
+				preferred := selectPreferredChiefRuntime(result.Runtimes)
 				bound, err := q.BindAgentRuntimeIfUnbound(ctx, db.BindAgentRuntimeIfUnboundParams{
 					WorkspaceID: wsID,
 					ID:          chief.ID,
-					RuntimeID:   pgconv.UUID(result.Runtimes[0].ID),
+					RuntimeID:   pgconv.UUID(preferred.ID),
 					UpdatedAt:   now,
 				})
 				if err != nil && !errors.Is(err, pgx.ErrNoRows) {
@@ -400,4 +401,32 @@ func (s *RuntimeService) Delete(ctx context.Context, wsID, id uuid.UUID) (Delete
 		s.publishByContext(ctx, wsID, EventAgentChanged, agentID)
 	}
 	return result, nil
+}
+
+// selectPreferredChiefRuntime chooses the highest-priority CLI runtime when auto-binding
+// an unbound workspace Chief of Staff during batch daemon registration.
+func selectPreferredChiefRuntime(runtimes []Runtime) Runtime {
+	priority := map[string]int{
+		"claude":    0,
+		"codex":     1,
+		"pi":        2,
+		"grok":      3,
+		"praisonai": 4,
+	}
+	best := runtimes[0]
+	bestRank, ok := priority[strings.ToLower(best.CLIKind)]
+	if !ok {
+		bestRank = len(priority)
+	}
+	for _, rt := range runtimes[1:] {
+		rank, ok := priority[strings.ToLower(rt.CLIKind)]
+		if !ok {
+			rank = len(priority)
+		}
+		if rank < bestRank {
+			best = rt
+			bestRank = rank
+		}
+	}
+	return best
 }

@@ -38,9 +38,6 @@ func setupCommand(deps Deps) *cobra.Command {
 			if foreground && noStart {
 				return usageError("cannot combine --foreground and --no-start")
 			}
-			if (cmd.Flags().Changed("workspace") || workspaceSlug != "") && df.allWorkspaces {
-				return usageError("cannot combine --workspace and --all-workspaces")
-			}
 			if _, err := validateDaemonCLIs(df.clis, cmd.Flags().Changed("clis")); err != nil {
 				return err
 			}
@@ -147,13 +144,14 @@ func setupCommand(deps Deps) *cobra.Command {
 				if !matched {
 					return notFoundErrorf("unknown workspace. Available slugs: %s", redactTokens(strings.Join(slugs, ", ")))
 				}
-				if latest.WorkspaceID != selected.ID || latest.AllWorkspaces {
+				if latest.WorkspaceID != selected.ID || latest.AllWorkspaces != df.allWorkspaces {
 					latest.WorkspaceID = selected.ID
-					latest.AllWorkspaces = false
+					latest.AllWorkspaces = df.allWorkspaces
 					if err := saveConfig(latest); err != nil {
 						return err
 					}
 				}
+				configuredAll = df.allWorkspaces
 			case df.allWorkspaces:
 				if len(me.Workspaces) == 0 {
 					return notFoundErrorf("no workspaces available")

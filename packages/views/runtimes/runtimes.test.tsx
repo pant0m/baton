@@ -19,32 +19,32 @@ const offline = { ...runtime, id: "runtime-2", machine_id: "machine-2", machine_
 
 test("this machine on the default web address runs a single setup command", () => {
   expect(connectCommands({ target: "this", appUrl: "http://127.0.0.1:3000/", slug: "acme", serverUrl: "<api>" })).toEqual([
-    { kind: "setup", command: "baton setup --workspace acme" },
+    { kind: "setup", command: "baton setup --workspace acme --all-workspaces" },
   ]);
 });
 
 test("this machine on localhost or IPv6 loopback port 3000 passes app-url without an unnecessary server-url", () => {
   for (const appUrl of ["http://localhost:3000/", "http://[::1]:3000/"]) {
     expect(connectCommands({ target: "this", appUrl, slug: "acme", serverUrl: "<api>" })).toEqual([
-      { kind: "setup", command: `baton setup --app-url ${appUrl.slice(0, -1)} --workspace acme` },
+      { kind: "setup", command: `baton setup --app-url ${appUrl.slice(0, -1)} --workspace acme --all-workspaces` },
     ]);
   }
 });
 
 test("this machine on a custom web address passes app-url and quotes angle-bracket server-url placeholders", () => {
   expect(connectCommands({ target: "this", appUrl: "http://127.0.0.1:3001/", slug: "acme", serverUrl: "<api>" })).toEqual([
-    { kind: "setup", command: "baton setup --app-url http://127.0.0.1:3001 --server-url '<api>' --workspace acme" },
+    { kind: "setup", command: "baton setup --app-url http://127.0.0.1:3001 --server-url '<api>' --workspace acme --all-workspaces" },
   ]);
 });
 
 test("another machine from a loopback web origin installs via serverUrl and runs token setup", () => {
   expect(connectCommands({ target: "other", appUrl: "http://127.0.0.1:3000/", slug: "acme", serverUrl: "<api>" })).toEqual([
     { kind: "install", command: "curl -fsSL '<api>/api/cli/install.sh' | sh" },
-    { kind: "setupToken", command: "baton setup --server-url '<api>' --token --workspace acme" },
+    { kind: "setupToken", command: "baton setup --server-url '<api>' --token --workspace acme --all-workspaces" },
   ]);
   expect(connectCommands({ target: "other", appUrl: "http://localhost:13100/", slug: "acme", serverUrl: "https://api.example.test/" })).toEqual([
     { kind: "install", command: "curl -fsSL https://api.example.test/api/cli/install.sh | sh" },
-    { kind: "setupToken", command: "baton setup --server-url https://api.example.test --token --workspace acme" },
+    { kind: "setupToken", command: "baton setup --server-url https://api.example.test --token --workspace acme --all-workspaces" },
   ]);
 });
 
@@ -65,14 +65,14 @@ test("this machine on a public non-loopback origin includes install step before 
     serverUrl: "https://114.55.231.136",
   })).toEqual([
     { kind: "install", command: "curl -fsSL https://114.55.231.136/api/cli/install.sh | sh" },
-    { kind: "setup", command: "baton setup --app-url https://114.55.231.136 --server-url https://114.55.231.136 --workspace acme" },
+    { kind: "setup", command: "baton setup --app-url https://114.55.231.136 --server-url https://114.55.231.136 --workspace acme --all-workspaces" },
   ]);
 });
 
 test("another machine from a public web origin installs directly from appUrl and runs token setup", () => {
   expect(connectCommands({ target: "other", appUrl: "https://baton.example.test/", slug: "acme", serverUrl: "<api>" })).toEqual([
     { kind: "install", command: "curl -fsSL https://baton.example.test/api/cli/install.sh | sh" },
-    { kind: "setupToken", command: "baton setup --server-url '<api>' --token --workspace acme" },
+    { kind: "setupToken", command: "baton setup --server-url '<api>' --token --workspace acme --all-workspaces" },
   ]);
 });
 
@@ -135,7 +135,7 @@ test("the connect dialog lists copyable commands and reports a newly online runt
     target: "this", appUrl: window.location.origin, slug: workspace.slug, serverUrl: resolvedServerUrl,
   }).map(step => step.command));
   fireEvent.click(dialog.getByRole("button", { name: t("runtimeConnectOther") }));
-  const tokenSetup = `baton setup --server-url ${resolvedServerUrl} --token --workspace ${workspace.slug}`;
+  const tokenSetup = `baton setup --server-url ${resolvedServerUrl} --token --workspace ${workspace.slug} --all-workspaces`;
   expect(codes()).toEqual([
     `curl -fsSL ${resolvedServerUrl}/api/cli/install.sh | sh`,
     tokenSetup,

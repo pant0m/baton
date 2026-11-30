@@ -80,15 +80,20 @@ type agentDisplay struct {
 	ID             uuid.UUID  `json:"id"`
 	Name           string     `json:"name"`
 	Description    string     `json:"description"`
+	RuntimeID      *uuid.UUID `json:"runtime_id,omitempty"`
 	IsChiefOfStaff bool       `json:"is_chief_of_staff"`
 	ArchivedAt     *time.Time `json:"archived_at"`
 }
 
-func displayAgent(agent service.AgentResponse) agentDisplay {
-	return agentDisplay{
+func displayAgent(agent service.AgentResponse, includeRuntime bool) agentDisplay {
+	d := agentDisplay{
 		ID: agent.ID, Name: agent.Name, Description: agent.Description,
 		IsChiefOfStaff: agent.IsChiefOfStaff, ArchivedAt: agent.ArchivedAt,
 	}
+	if includeRuntime {
+		d.RuntimeID = agent.RuntimeID
+	}
+	return d
 }
 
 func (h *Handler) listAgents(w http.ResponseWriter, r *http.Request) {
@@ -103,10 +108,10 @@ func (h *Handler) listAgents(w http.ResponseWriter, r *http.Request) {
 		h.writeAgentError(w, "list agents", err)
 		return
 	}
-	if _, run := middleware.RunPrincipalFrom(r.Context()); run {
+	if runPrincipal, run := middleware.RunPrincipalFrom(r.Context()); run {
 		display := make([]agentDisplay, 0, len(rows))
 		for _, agent := range rows {
-			display = append(display, displayAgent(agent))
+			display = append(display, displayAgent(agent, runPrincipal.IsChiefOfStaff))
 		}
 		writeJSON(w, http.StatusOK, struct {
 			Agents []agentDisplay `json:"agents"`
@@ -129,8 +134,8 @@ func (h *Handler) getAgent(w http.ResponseWriter, r *http.Request) {
 		h.writeAgentError(w, "get agent", err)
 		return
 	}
-	if _, run := middleware.RunPrincipalFrom(r.Context()); run {
-		writeJSON(w, http.StatusOK, displayAgent(agent))
+	if runPrincipal, run := middleware.RunPrincipalFrom(r.Context()); run {
+		writeJSON(w, http.StatusOK, displayAgent(agent, runPrincipal.IsChiefOfStaff))
 		return
 	}
 	writeJSON(w, http.StatusOK, agent)
