@@ -47,6 +47,7 @@ type Config struct {
 	OIDCClientSecret        string
 	OIDCDisplayName         string
 	AllowPrivateWebhookURLs bool
+	WeixinILinkBaseURL      string
 }
 
 var verificationCodePattern = regexp.MustCompile(`^[0-9]{6}$`)
@@ -158,6 +159,7 @@ func Load() (Config, error) {
 	if err != nil {
 		return Config{}, fmt.Errorf("parse BATON_ALLOW_PRIVATE_WEBHOOK_URLS: %w", err)
 	}
+	cfg.WeixinILinkBaseURL = strings.TrimRight(strings.TrimSpace(envOr("BATON_WEIXIN_ILINK_BASE_URL", "https://ilinkai.weixin.qq.com")), "/")
 	return cfg, nil
 }
 

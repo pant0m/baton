@@ -1,9 +1,14 @@
 import {
   chatQueryOptions,
+  DEFAULT_NOTIFICATION_PREFERENCES,
   issueQueryOptions,
   issueReviewsQuery,
+  notificationPreferencesQueryOptions,
   paths,
+  workKeys,
   type ApiClient,
+  type IssueDetail,
+  type NotificationPreferences,
   type RealtimeWebSocket,
 } from "@baton/core";
 import {
@@ -17,26 +22,70 @@ import {
   type DesktopBridge,
 } from "@baton/views";
 import { t } from "@baton/views/i18n";
-import { useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, type ReactNode } from "react";
-
-const MAX_SEEN_KEYS = 512;
-const RECENT_REVIEW_WINDOW_MS = 60_000;
+import {
+  createNotificationTrackerState,
+  processRealtimeNotificationMessage,
+  type DesktopNotificationCopy,
+  type NotificationRuntimeAdapter,
+  type NotificationTrackerState,
+} from "./realtime-notifications";
 
 interface NotificationRuntimeContext {
   bridge: DesktopBridge | null;
   notificationsEnabled: boolean;
+  preferences: NotificationPreferences;
   workspaceId: string;
   workspaceSlug: string;
   currentUserId: string;
+  currentUserName: string;
+  currentPathname: string;
   api: ApiClient;
   queryClient: QueryClient;
 }
 
-interface IssueStateSnapshot {
-  statusKey: string;
-  assigneeId: string | null;
-}
+const notificationCopy: DesktopNotificationCopy = {
+  chatRunCompletedTitle: () => t("desktopNotifyChatRunCompletedTitle"),
+  chatRunCompletedBody: (chatTitle) =>
+    chatTitle
+      ? t("desktopNotifyChatRunCompletedBody", { title: chatTitle })
+      : t("desktopNotifyChatRunCompletedFallbackBody"),
+  chatRunFailedTitle: () => t("desktopNotifyChatRunFailedTitle"),
+  chatRunFailedBody: (chatTitle) =>
+    chatTitle
+      ? t("desktopNotifyChatRunFailedBody", { title: chatTitle })
+      : t("desktopNotifyChatRunFailedFallbackBody"),
+  issueRunCompletedTitle: (identifier) =>
+    identifier
+      ? t("desktopNotifyIssueRunCompletedTitle", { identifier })
+      : t("desktopNotifyIssueRunCompletedFallbackTitle"),
+  issueRunCompletedBody: (issueTitle) =>
+    issueTitle
+      ? t("desktopNotifyIssueRunCompletedBody", { title: issueTitle })
+      : t("desktopNotifyIssueRunCompletedFallbackBody"),
+  issueRunFailedTitle: (identifier) =>
+    identifier
+      ? t("desktopNotifyIssueRunFailedTitle", { identifier })
+      : t("desktopNotifyIssueRunFailedFallbackTitle"),
+  issueRunFailedBody: (issueTitle) =>
+    issueTitle
+      ? t("desktopNotifyIssueRunFailedBody", { title: issueTitle })
+      : t("desktopNotifyIssueRunFailedFallbackBody"),
+  reviewGateTitle: (identifier) =>
+    identifier
+      ? t("desktopNotifyReviewGateTitle", { identifier })
+      : t("desktopNotifyReviewGateFallbackTitle"),
+  reviewGateBody: (displayTitle) => t("desktopNotifyReviewGateBody", { title: displayTitle }),
+  issueAssignedTitle: (identifier) =>
+    identifier ? `${t("myIssuesAssigned")} · ${identifier}` : t("myIssuesAssigned"),
+  issueAssignedBody: (displayTitle) => displayTitle,
+  commentMentionTitle: (identifier, isMentioned) => {
+    const label = isMentioned ? t("runTriggerMention") : t("runTriggerReply");
+    return identifier ? `${label} · ${identifier}` : label;
+  },
+  commentMentionBody: (excerpt, fallbackTitle) => excerpt || fallbackTitle,
+};
 
 function getRealtimeUrl(workspaceId: string): string {
   const origin = window.location.origin;
@@ -48,247 +97,77 @@ function getRealtimeUrl(workspaceId: string): string {
   return `${wsOrigin}/api/realtime?workspace_id=${encodeURIComponent(workspaceId)}`;
 }
 
-function isObjectRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null;
+function resolveActivePathname(routerPathname: string): string {
+  if (routerPathname) {
+    return routerPathname;
+  }
+  if (typeof window === "undefined") {
+    return "/";
+  }
+  if (window.location.hash.startsWith("#/")) {
+    return window.location.hash.slice(1);
+  }
+  return window.location.pathname || "/";
 }
 
-function readOptionalString(record: Record<string, unknown>, key: string): string | null {
-  const value = record[key];
-  return typeof value === "string" && value.length > 0 ? value : null;
-}
-
-function rememberBoundedKey(seen: Set<string>, key: string): boolean {
-  if (seen.has(key)) {
-    return false;
-  }
-  if (seen.size >= MAX_SEEN_KEYS) {
-    const oldest = seen.values().next().value;
-    if (oldest !== undefined) {
-      seen.delete(oldest);
-    }
-  }
-  seen.add(key);
-  return true;
-}
-
-function rememberIssueSnapshot(
-  map: Map<string, IssueStateSnapshot>,
-  issueId: string,
-  next: IssueStateSnapshot,
-): IssueStateSnapshot | undefined {
-  const previous = map.get(issueId);
-  if (!map.has(issueId) && map.size >= MAX_SEEN_KEYS) {
-    const oldest = map.keys().next().value;
-    if (oldest !== undefined) {
-      map.delete(oldest);
-    }
-  }
-  map.set(issueId, next);
-  return previous;
-}
-
-function shouldDeliverNotification(
-  route: string,
-  actorType: string | null,
-  actorId: string | null,
-  currentUserId: string,
-): boolean {
-  if (typeof document === "undefined" || typeof window === "undefined") {
-    return false;
-  }
-  const unfocusedOrMinimized = document.visibilityState === "hidden" || !document.hasFocus();
-  if (unfocusedOrMinimized) {
-    return true;
-  }
-  if (actorType === "member" && actorId === currentUserId) {
-    return false;
-  }
-  return window.location.pathname !== route;
-}
-
-async function handleRunChangedEvent(
+function createRuntimeAdapter(
   ctx: NotificationRuntimeContext,
-  seen: Set<string>,
-  payload: Record<string, unknown>,
-  actorType: string | null,
-  actorId: string | null,
-): Promise<void> {
-  if (!ctx.bridge) return;
-  const runId = readOptionalString(payload, "id");
-  const status = readOptionalString(payload, "status");
-  if (!runId || (status !== "completed" && status !== "failed")) {
-    return;
-  }
-
-  const dedupeKey = `${runId}:${status}`;
-  if (!rememberBoundedKey(seen, dedupeKey)) {
-    return;
-  }
-
-  const scope = readOptionalString(payload, "scope");
-  const chatId = readOptionalString(payload, "chat_id");
-  const issueId = readOptionalString(payload, "issue_id");
-
-  if (scope === "chat" || chatId !== null) {
-    if (!chatId) return;
-    const route = paths.chat(ctx.workspaceSlug, chatId);
-    if (!shouldDeliverNotification(route, actorType, actorId, ctx.currentUserId)) {
-      return;
-    }
-
-    let chatTitle = "";
-    try {
+  bridge: DesktopBridge,
+): NotificationRuntimeAdapter {
+  return {
+    notificationsEnabled: ctx.notificationsEnabled,
+    preferences: ctx.preferences,
+    workspaceId: ctx.workspaceId,
+    workspaceSlug: ctx.workspaceSlug,
+    currentUserId: ctx.currentUserId,
+    currentUserName: ctx.currentUserName,
+    currentPathname: resolveActivePathname(ctx.currentPathname),
+    isWindowUnfocused: () => {
+      if (typeof document === "undefined" || typeof window === "undefined") {
+        return null;
+      }
+      return document.visibilityState === "hidden" || !document.hasFocus();
+    },
+    buildChatRoute: (workspaceSlug, chatId) => paths.chat(workspaceSlug, chatId),
+    buildIssueRoute: (workspaceSlug, issueRef) => paths.issue(workspaceSlug, issueRef),
+    fetchChatTitle: async (chatId) => {
       const detail = await ctx.queryClient.fetchQuery(
         chatQueryOptions(ctx.api, ctx.workspaceId, chatId, { limit: 1 }),
       );
-      chatTitle = detail.chat.title.trim();
-    } catch {
-      // Fallback to generic chat notification copy when detail query fails.
-    }
-
-    const title =
-      status === "completed"
-        ? t("desktopNotifyChatRunCompletedTitle")
-        : t("desktopNotifyChatRunFailedTitle");
-    const body =
-      status === "completed"
-        ? chatTitle
-          ? t("desktopNotifyChatRunCompletedBody", { title: chatTitle })
-          : t("desktopNotifyChatRunCompletedFallbackBody")
-        : chatTitle
-          ? t("desktopNotifyChatRunFailedBody", { title: chatTitle })
-          : t("desktopNotifyChatRunFailedFallbackBody");
-
-    await ctx.bridge.notify({ title, body, route });
-    return;
-  }
-
-  if (!issueId) return;
-
-  let identifier = "";
-  let issueTitle = "";
-  try {
-    const issue = await ctx.queryClient.fetchQuery(
-      issueQueryOptions(ctx.api, ctx.workspaceId, issueId),
-    );
-    identifier = issue.identifier;
-    issueTitle = issue.title.trim();
-  } catch {
-    // Fallback to issueId route and generic notification copy when issue lookup fails.
-  }
-
-  const route = paths.issue(ctx.workspaceSlug, identifier || issueId);
-  if (!shouldDeliverNotification(route, actorType, actorId, ctx.currentUserId)) {
-    return;
-  }
-
-  const title =
-    status === "completed"
-      ? identifier
-        ? t("desktopNotifyIssueRunCompletedTitle", { identifier })
-        : t("desktopNotifyIssueRunCompletedFallbackTitle")
-      : identifier
-        ? t("desktopNotifyIssueRunFailedTitle", { identifier })
-        : t("desktopNotifyIssueRunFailedFallbackTitle");
-  const body =
-    status === "completed"
-      ? issueTitle
-        ? t("desktopNotifyIssueRunCompletedBody", { title: issueTitle })
-        : t("desktopNotifyIssueRunCompletedFallbackBody")
-      : issueTitle
-        ? t("desktopNotifyIssueRunFailedBody", { title: issueTitle })
-        : t("desktopNotifyIssueRunFailedFallbackBody");
-
-  await ctx.bridge.notify({ title, body, route });
-}
-
-async function handleIssueReviewGateEvent(
-  ctx: NotificationRuntimeContext,
-  seen: Set<string>,
-  issueSnapshots: Map<string, IssueStateSnapshot>,
-  payload: Record<string, unknown>,
-  actorType: string | null,
-  actorId: string | null,
-): Promise<void> {
-  if (!ctx.bridge) return;
-  const issueId = readOptionalString(payload, "id");
-  const statusKey = readOptionalString(payload, "status_key");
-  if (!issueId || !statusKey) return;
-
-  const rawAssignee = payload["assignee"];
-  const assigneeType = isObjectRecord(rawAssignee) ? readOptionalString(rawAssignee, "type") : null;
-  const assigneeId = isObjectRecord(rawAssignee) ? readOptionalString(rawAssignee, "id") : null;
-  const previous = rememberIssueSnapshot(issueSnapshots, issueId, {
-    statusKey,
-    assigneeId: assigneeType === "member" ? assigneeId : null,
-  });
-
-  const projectId = readOptionalString(payload, "project_id");
-  if (!projectId || assigneeType !== "member" || !assigneeId) {
-    return;
-  }
-  if (previous && previous.statusKey === statusKey && previous.assigneeId === assigneeId) {
-    return;
-  }
-
-  const identifier = readOptionalString(payload, "identifier") ?? "";
-  const issueTitle = (readOptionalString(payload, "title") ?? "").trim();
-  const route = paths.issue(ctx.workspaceSlug, identifier || issueId);
-
-  if (!shouldDeliverNotification(route, actorType, actorId, ctx.currentUserId)) {
-    return;
-  }
-
-  try {
-    const reviewList = await ctx.queryClient.fetchQuery({
-      ...issueReviewsQuery(ctx.api, ctx.workspaceId, issueId),
-      staleTime: 0,
-    });
-    const latestRound = reviewList.reviews[0];
-    if (
-      !latestRound ||
-      latestRound.state !== "pending" ||
-      latestRound.statusKey !== statusKey ||
-      latestRound.invalidatedAt !== null
-    ) {
-      return;
-    }
-
-    const observedTransition =
-      previous !== undefined &&
-      (previous.statusKey !== statusKey || previous.assigneeId !== assigneeId);
-    const submittedMs = Date.parse(latestRound.submittedAt);
-    const recentlySubmitted =
-      Number.isFinite(submittedMs) && Math.abs(Date.now() - submittedMs) <= RECENT_REVIEW_WINDOW_MS;
-    if (!observedTransition && !recentlySubmitted) {
-      return;
-    }
-
-    if (
-      latestRound.reviewerId !== ctx.currentUserId &&
-      latestRound.submittedBy.type === "member" &&
-      latestRound.submittedBy.id === ctx.currentUserId
-    ) {
-      return;
-    }
-
-    const dedupeKey = `review:${latestRound.id}:${latestRound.reviewerId}`;
-    if (!rememberBoundedKey(seen, dedupeKey)) {
-      return;
-    }
-
-    await ctx.bridge.notify({
-      title: identifier
-        ? t("desktopNotifyReviewGateTitle", { identifier })
-        : t("desktopNotifyReviewGateFallbackTitle"),
-      body: t("desktopNotifyReviewGateBody", {
-        title: issueTitle || identifier || issueId,
-      }),
-      route,
-    });
-  } catch {
-    // Ignore transient review lookup failures during disconnect/workspace switches.
-  }
+      return detail.chat.title;
+    },
+    fetchIssueInfo: async (issueId) => {
+      const issue = await ctx.queryClient.fetchQuery(
+        issueQueryOptions(ctx.api, ctx.workspaceId, issueId),
+      );
+      return {
+        identifier: issue.identifier,
+        title: issue.title,
+        assigneeType: issue.assignee?.type ?? null,
+        assigneeId: issue.assignee?.id ?? null,
+      };
+    },
+    getCachedIssueAssigneeId: (issueId, identifier) => {
+      const cached =
+        ctx.queryClient.getQueryData<IssueDetail>(workKeys.issue(ctx.workspaceId, issueId)) ??
+        (identifier
+          ? ctx.queryClient.getQueryData<IssueDetail>(workKeys.issue(ctx.workspaceId, identifier))
+          : undefined);
+      if (!cached) {
+        return undefined;
+      }
+      return cached.assignee?.type === "member" ? cached.assignee.id : null;
+    },
+    fetchLatestReview: async (issueId) => {
+      const reviewList = await ctx.queryClient.fetchQuery({
+        ...issueReviewsQuery(ctx.api, ctx.workspaceId, issueId),
+        staleTime: 0,
+      });
+      return reviewList.reviews[0] ?? null;
+    },
+    notify: (payload) => bridge.notify(payload),
+    copy: notificationCopy,
+  };
 }
 
 export function DesktopRealtime({ children }: { children: ReactNode }) {
@@ -298,16 +177,20 @@ export function DesktopRealtime({ children }: { children: ReactNode }) {
   const { me } = useAuth();
   const api = useApi();
   const queryClient = useQueryClient();
-  const { push } = useNavigation();
+  const { push, pathname } = useNavigation();
+  const { data: notificationPreferences } = useQuery(notificationPreferencesQueryOptions(api));
+  const preferences = notificationPreferences ?? DEFAULT_NOTIFICATION_PREFERENCES;
 
-  const seenNotificationsRef = useRef<Set<string>>(new Set());
-  const issueSnapshotsRef = useRef<Map<string, IssueStateSnapshot>>(new Map());
+  const trackerRef = useRef<NotificationTrackerState>(createNotificationTrackerState());
   const runtimeContextRef = useRef<NotificationRuntimeContext>({
     bridge,
     notificationsEnabled: desktopState?.notificationsEnabled ?? true,
+    preferences,
     workspaceId: workspace.id,
     workspaceSlug: workspace.slug,
     currentUserId: me.user.id,
+    currentUserName: me.user.name,
+    currentPathname: pathname,
     api,
     queryClient,
   });
@@ -316,17 +199,31 @@ export function DesktopRealtime({ children }: { children: ReactNode }) {
     runtimeContextRef.current = {
       bridge,
       notificationsEnabled: desktopState?.notificationsEnabled ?? true,
+      preferences,
       workspaceId: workspace.id,
       workspaceSlug: workspace.slug,
       currentUserId: me.user.id,
+      currentUserName: me.user.name,
+      currentPathname: pathname,
       api,
       queryClient,
     };
-  }, [api, bridge, desktopState?.notificationsEnabled, me.user.id, queryClient, workspace.id, workspace.slug]);
+  }, [
+    api,
+    bridge,
+    desktopState?.notificationsEnabled,
+    me.user.id,
+    me.user.name,
+    pathname,
+    preferences,
+    queryClient,
+    workspace.id,
+    workspace.slug,
+  ]);
 
   useEffect(() => {
-    seenNotificationsRef.current.clear();
-    issueSnapshotsRef.current.clear();
+    trackerRef.current.seen.clear();
+    trackerRef.current.issueSnapshots.clear();
   }, [workspace.id]);
 
   useEffect(() => {
@@ -369,49 +266,11 @@ export function DesktopRealtime({ children }: { children: ReactNode }) {
 
       private inspectRealtimeMessage(rawData: unknown): void {
         const ctx = runtimeContextRef.current;
-        if (!ctx.bridge || !ctx.notificationsEnabled || typeof rawData !== "string") {
+        if (!ctx.bridge) {
           return;
         }
-        let parsed: unknown;
-        try {
-          parsed = JSON.parse(rawData);
-        } catch {
-          return;
-        }
-        if (!isObjectRecord(parsed)) return;
-
-        const eventType = readOptionalString(parsed, "type");
-        const workspaceId = readOptionalString(parsed, "workspace_id");
-        const rawPayload = parsed["payload"];
-        if (!eventType || workspaceId !== ctx.workspaceId || !isObjectRecord(rawPayload)) {
-          return;
-        }
-
-        const rawActor = parsed["actor"];
-        const actorType = isObjectRecord(rawActor) ? readOptionalString(rawActor, "type") : null;
-        const actorId = isObjectRecord(rawActor) ? readOptionalString(rawActor, "id") : null;
-
-        if (eventType === "run:changed") {
-          void handleRunChangedEvent(
-            ctx,
-            seenNotificationsRef.current,
-            rawPayload,
-            actorType,
-            actorId,
-          );
-          return;
-        }
-
-        if (eventType === "issue:updated" || eventType === "issue:created") {
-          void handleIssueReviewGateEvent(
-            ctx,
-            seenNotificationsRef.current,
-            issueSnapshotsRef.current,
-            rawPayload,
-            actorType,
-            actorId,
-          );
-        }
+        const adapter = createRuntimeAdapter(ctx, ctx.bridge);
+        void processRealtimeNotificationMessage(adapter, trackerRef.current, rawData);
       }
     };
   }, []);

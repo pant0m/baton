@@ -1,0 +1,26 @@
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import type { ApiClient, WriteScope } from "../api/client";
+import { workPrefixes } from "../workspace/work-keys";
+
+export function startWeixinQR(client: ApiClient, agentId: string, scope?: WriteScope) {
+  return client.startWeixinQR(agentId, scope);
+}
+
+export function deleteMessagingChannel(client: ApiClient, id: string, scope?: WriteScope) {
+  return client.deleteMessagingChannel(id, scope);
+}
+
+export function useStartWeixinQRMutation(api: ApiClient, wsId?: string) {
+  return useMutation({
+    mutationFn: (agentId: string) =>
+      startWeixinQR(api, agentId, wsId === undefined ? undefined : { workspaceId: wsId }),
+  });
+}
+
+export function useDeleteMessagingChannelMutation(api: ApiClient, wsId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => deleteMessagingChannel(api, id, { workspaceId: wsId }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: workPrefixes.messagingChannels(wsId) }),
+  });
+}

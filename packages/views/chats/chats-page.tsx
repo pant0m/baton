@@ -1,32 +1,208 @@
 "use client";
 
-import { matchesSection, paths, useInfiniteChats, type Chat, type ChatVisibilityFilter } from "@baton/core";
 import {
-  Avatar, Badge, Button, Checkbox, EmptyState, Input, SearchIcon, SegmentedControl, SpeechIcon, StatusDot,
+  matchesSection, paths, useCreateChat, useInfiniteChats,
+  type Agent, type Chat, type ChatVisibilityFilter, type Member, type Runtime,
+} from "@baton/core";
+import {
+  Avatar, Badge, Button, Callout, Checkbox, EmptyState, Input, SearchIcon, SegmentedControl, SpeechIcon, StatusDot,
 } from "@baton/ui";
-import { useId, useMemo, useState, type ReactNode } from "react";
-import { agentName } from "../shared/actor-options";
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { t } from "../i18n";
 import { IssueTime } from "../issues/issue-display";
-import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
 import { NavigationLink, useNavigation } from "../platform/navigation";
-import { RuntimeCLIBadge, RuntimeStatus } from "../shared/runtime-display";
-import { LoadFeedback } from "../shared/load-feedback";
-import { ChatAgentStartCards, orderStartableAgents } from "./chat-agent-start";
-import { describeChatExecutor } from "./chat-composer";
-import { NewChatDialog, useChatExecutorData } from "./new-chat-dialog";
+import { useWorkspace } from "../platform/workspace-guard";
 import { findById } from "../shared/actor-directory";
+import { agentName } from "../shared/actor-options";
+import { LoadFeedback } from "../shared/load-feedback";
+import { RuntimeCLIBadge, RuntimeStatus } from "../shared/runtime-display";
+import { ChatAgentStartCards, orderStartableAgents } from "./chat-agent-start";
+import { chatErrorMessage, describeChatExecutor, type ChatExecutorContext } from "./chat-composer";
+import { NewChatDialog, useChatExecutorData } from "./new-chat-dialog";
+
+function QuickNewChatPopover({
+  anchorRef,
+  agents,
+  runtimes,
+  members,
+  executorContext,
+  onClose,
+  onOpenAdvanced,
+}: {
+  anchorRef: RefObject<HTMLDivElement | null>;
+  agents: readonly Agent[] | undefined;
+  runtimes: readonly Runtime[] | undefined;
+  members: readonly Member[] | undefined;
+  executorContext: ChatExecutorContext;
+  onClose: () => void;
+  onOpenAdvanced: () => void;
+}) {
+  const api = useApi();
+  const workspace = useWorkspace();
+  const { push } = useNavigation();
+  const createChat = useCreateChat(api, workspace.id);
+  const [filter, setFilter] = useState("");
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  const orderedAgents = useMemo(() => orderStartableAgents(agents), [agents]);
+  const query = filter.trim().toLowerCase();
+  const matchingAgents = useMemo(() => {
+    if (!query) return orderedAgents;
+    return orderedAgents.filter(agent =>
+      agent.name.toLowerCase().includes(query) || agent.description.toLowerCase().includes(query),
+    );
+  }, [orderedAgents, query]);
+
+  useEffect(() => {
+    inputRef.current?.focus();
+  }, []);
+
+  useEffect(() => {
+    function handlePointerDown(event: PointerEvent) {
+      if (event.target instanceof Node && !anchorRef.current?.contains(event.target)) {
+        onClose();
+      }
+    }
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        onClose();
+      }
+    }
+    document.addEventListener("pointerdown", handlePointerDown);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", handlePointerDown);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [anchorRef, onClose]);
+
+  function startWithAgent(agentId: string) {
+    if (createChat.isPending) return;
+    createChat.mutate(
+      { agent_id: agentId },
+      {
+        onSuccess: created => {
+          onClose();
+          push(paths.chat(workspace.slug, created.id));
+        },
+      },
+    );
+  }
+
+  return (
+    <div
+      role="dialog"
+      aria-label={t("chatQuickPickerLabel")}
+      className="absolute top-full right-0 z-40 mt-1.5 w-72 overflow-hidden rounded-panel border border-divider bg-surface shadow-(--shadow-popover)"
+    >
+      <div className="border-b border-divider p-2">
+        <div className="relative">
+          <span className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-muted">
+            <SearchIcon />
+          </span>
+          <Input
+            ref={inputRef}
+            type="search"
+            aria-label={t("chatQuickPickerSearchLabel")}
+            placeholder={t("chatQuickPickerSearchPlaceholder")}
+            value={filter}
+            disabled={createChat.isPending}
+            onChange={event => setFilter(event.currentTarget.value)}
+            className="h-8 pl-8 text-caption"
+          />
+        </div>
+      </div>
+
+      <div className="max-h-64 overflow-y-auto p-1.5">
+        <p className="px-2 pt-1 pb-1.5 text-dense font-medium text-muted">
+          {t("chatQuickPickerHeading")}
+        </p>
+
+        {orderedAgents.length === 0 ? (
+          <p className="px-2 py-4 text-center text-caption text-muted">
+            {t("chatCreateNoActiveAgents")}
+          </p>
+        ) : matchingAgents.length === 0 ? (
+          <p className="px-2 py-4 text-center text-caption text-muted">
+            {t("chatQuickPickerNoMatch")}
+          </p>
+        ) : (
+          <ul className="grid gap-0.5">
+            {matchingAgents.map(agent => {
+              const executor = describeChatExecutor(agent, runtimes, members, executorContext);
+              const runtime = agent.runtimeId ? findById(runtimes, agent.runtimeId) : undefined;
+              const dotTone = executor.runtimeOnline === true
+                ? "online"
+                : executor.runtimeOnline === false
+                  ? "offline"
+                  : undefined;
+              const isStarting = createChat.isPending && createChat.variables?.agent_id === agent.id;
+              return (
+                <li key={agent.id}>
+                  <button
+                    type="button"
+                    disabled={!executor.canProceed || createChat.isPending}
+                    title={executor.gateHint ?? agent.description ?? undefined}
+                    onClick={() => startWithAgent(agent.id)}
+                    className="flex w-full cursor-pointer items-center gap-2.5 rounded-control px-2 py-1.5 text-left transition-colors hover:bg-surface-subtle focus-visible:bg-surface-subtle focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-action disabled:cursor-not-allowed disabled:opacity-55"
+                  >
+                    <Avatar
+                      name={agent.name}
+                      kind="agent"
+                      size="xs"
+                      avatar={agent.avatar}
+                      seed={agent.id}
+                      isChiefOfStaff={agent.isChiefOfStaff}
+                      badge={dotTone ? <StatusDot tone={dotTone} /> : undefined}
+                    />
+                    <span className="min-w-0 flex-1 truncate text-control font-medium text-ink">
+                      {agent.name}
+                    </span>
+                    {runtime && <RuntimeCLIBadge cliKind={runtime.cliKind} />}
+                    {isStarting && (
+                      <span aria-hidden="true" className="text-caption text-muted">…</span>
+                    )}
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+
+        {createChat.isError && (
+          <div className="px-1 pt-1.5">
+            <Callout tone="warning" role="alert">{chatErrorMessage(createChat.error)}</Callout>
+          </div>
+        )}
+      </div>
+
+      <div className="border-t border-divider bg-surface-subtle/40 p-1.5">
+        <button
+          type="button"
+          disabled={createChat.isPending}
+          onClick={onOpenAdvanced}
+          className="w-full cursor-pointer rounded-control px-2 py-1.5 text-left text-caption text-muted transition-colors hover:bg-surface-subtle hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-action disabled:opacity-55"
+        >
+          {t("chatQuickPickerAdvanced")}
+        </button>
+      </div>
+    </div>
+  );
+}
 
 function ChatList({ selected }: { selected: boolean }) {
   const workspace = useWorkspace();
   const api = useApi();
   const { pathname } = useNavigation();
   const headingId = useId();
+  const pickerAnchorRef = useRef<HTMLDivElement>(null);
   const [includeArchived, setIncludeArchived] = useState(false);
   const [visibility, setVisibility] = useState<ChatVisibilityFilter>("all");
   const [search, setSearch] = useState("");
-  const [creating, setCreating] = useState(false);
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [advancedOpen, setAdvancedOpen] = useState(false);
 
   const chatsQuery = useInfiniteChats(api, workspace.id, { includeArchived, visibility });
   const { agentsQuery, runtimesQuery, membersQuery, executorContext, agents, runtimes, members } = useChatExecutorData();
@@ -65,7 +241,30 @@ function ChatList({ selected }: { selected: boolean }) {
             <h1 className="text-heading font-semibold tracking-tight">{t("chatsTitle")}</h1>
             <p className="text-caption text-muted">{t("chatsIntro")}</p>
           </div>
-          <Button className="shrink-0" onClick={() => setCreating(true)}>{t("chatNew")}</Button>
+          <div ref={pickerAnchorRef} className="relative shrink-0">
+            <Button
+              className="shrink-0"
+              aria-haspopup="dialog"
+              aria-expanded={pickerOpen}
+              onClick={() => setPickerOpen(open => !open)}
+            >
+              {t("chatNew")}
+            </Button>
+            {pickerOpen && (
+              <QuickNewChatPopover
+                anchorRef={pickerAnchorRef}
+                agents={agents}
+                runtimes={runtimes}
+                members={members}
+                executorContext={executorContext}
+                onClose={() => setPickerOpen(false)}
+                onOpenAdvanced={() => {
+                  setPickerOpen(false);
+                  setAdvancedOpen(true);
+                }}
+              />
+            )}
+          </div>
         </div>
         <div className="relative">
           <span className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-muted">
@@ -180,7 +379,7 @@ function ChatList({ selected }: { selected: boolean }) {
         )}
       </div>
 
-      {creating && <NewChatDialog onClose={() => setCreating(false)} />}
+      {advancedOpen && <NewChatDialog onClose={() => setAdvancedOpen(false)} />}
     </section>
   );
 }

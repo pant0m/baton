@@ -1,34 +1,38 @@
 "use client";
 
 import {
-  membersQueryOptions, paths, projectsQueryOptions, useCreateProjectMutation, type Member, type Project,
+  membersQueryOptions, paths, projectsQueryOptions, refreshProjectResources, refreshWorkspaceRepositories,
+  useCreateProjectMutation, workflowsQueryOptions, type Member, type Project,
 } from "@baton/core";
 import {
   Avatar, Badge, Button, DataTable, EmptyState, ProjectBoardIcon, TableBody, TableCell, TableHead, TableHeaderCell,
   TableRow,
 } from "@baton/ui";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { t } from "../i18n";
-import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
 import { NavigationLink, useNavigation } from "../platform/navigation";
+import { useWorkspace } from "../platform/workspace-guard";
+import { findMember } from "../shared/actor-directory";
 import { ChiefEmptyAction } from "../shared/chief-empty-action";
 import { LoadFeedback } from "../shared/load-feedback";
 import {
   ProjectDate, ProjectIcon, projectLeadLabel, ProjectProgressBar, projectStatusLabel, projectStatusTones,
 } from "./project-display";
 import { ProjectForm } from "./project-form";
-import { findMember } from "../shared/actor-directory";
 
 export function ProjectsPage() {
   const workspace = useWorkspace();
   const api = useApi();
+  const queryClient = useQueryClient();
   const { push } = useNavigation();
   const projectsQuery = useQuery(projectsQueryOptions(api, workspace.id));
   const membersQuery = useQuery(membersQueryOptions(api, workspace.id));
+  const workflowsQuery = useQuery(workflowsQueryOptions(api, workspace.id));
   const create = useCreateProjectMutation(api, workspace.id);
   const [creating, setCreating] = useState(false);
+  const [linkingResource, setLinkingResource] = useState(false);
   const projects = projectsQuery.data?.projects;
   const members = membersQuery.data?.members;
   const createButton = <Button disabled={!members} onClick={() => setCreating(true)}>{t("projectCreate")}</Button>;
@@ -90,11 +94,32 @@ export function ProjectsPage() {
           </TableBody>
         </DataTable>
       )}
-      {creating && members && <ProjectForm members={members} pending={create.isPending} onClose={() => setCreating(false)}
-        onSave={async input => {
-          const project = await create.mutateAsync(input);
-          push(paths.project(workspace.slug, project.id));
-        }} />}
+      {creating && members && (
+        <ProjectForm
+          members={members}
+          workflows={workflowsQuery.data?.workflows}
+          pending={create.isPending || linkingResource}
+          onClose={() => setCreating(false)}
+          onSave={async (input, initialResource) => {
+            const project = await create.mutateAsync(input);
+            if (initialResource) {
+              setLinkingResource(true);
+              try {
+                await api.addProjectResource(project.id, initialResource);
+                await Promise.all([
+                  refreshProjectResources(queryClient, workspace.id, project.id),
+                  refreshWorkspaceRepositories(queryClient, workspace.id),
+                ]);
+              } catch {
+                // Project is already created; proceed to its detail page where resources can be retried.
+              } finally {
+                setLinkingResource(false);
+              }
+            }
+            push(paths.project(workspace.slug, project.id));
+          }}
+        />
+      )}
     </section>
   );
 }

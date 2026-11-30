@@ -61,10 +61,10 @@ func (q *Queries) AddProjectResource(ctx context.Context, arg AddProjectResource
 const createProject = `-- name: CreateProject :one
 INSERT INTO projects (
     workspace_id, name, icon, description, status, priority, lead_type, lead_id,
-    start_date, target_date, creator_type, creator_id, created_at, updated_at
+    start_date, target_date, workflow_id, creator_type, creator_id, created_at, updated_at
 ) VALUES (
     $1, $2, $3, $4, $5, $6, $7, $8,
-    $9, $10, $11, $12, $13, $13
+    $9, $10, $11, $12, $13, $14, $14
 )
 RETURNING id, workspace_id, name, icon, description, status, priority, lead_type, lead_id, start_date, target_date, workflow_id, creator_type, creator_id, created_at, updated_at
 `
@@ -80,6 +80,7 @@ type CreateProjectParams struct {
 	LeadID      pgtype.UUID `json:"lead_id"`
 	StartDate   pgtype.Date `json:"start_date"`
 	TargetDate  pgtype.Date `json:"target_date"`
+	WorkflowID  pgtype.UUID `json:"workflow_id"`
 	CreatorType string      `json:"creator_type"`
 	CreatorID   uuid.UUID   `json:"creator_id"`
 	CreatedAt   time.Time   `json:"created_at"`
@@ -97,6 +98,7 @@ func (q *Queries) CreateProject(ctx context.Context, arg CreateProjectParams) (P
 		arg.LeadID,
 		arg.StartDate,
 		arg.TargetDate,
+		arg.WorkflowID,
 		arg.CreatorType,
 		arg.CreatorID,
 		arg.CreatedAt,
@@ -325,6 +327,62 @@ func (q *Queries) ListProjects(ctx context.Context, arg ListProjectsParams) ([]L
 			&i.CreatorID,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listWorkspaceRepositories = `-- name: ListWorkspaceRepositories :many
+SELECT pr.id, pr.project_id, p.name AS project_name, p.icon AS project_icon,
+    pr.kind, pr.label, pr.ref, pr.created_at
+FROM project_resources pr
+JOIN projects p ON p.workspace_id = pr.workspace_id AND p.id = pr.project_id
+WHERE pr.workspace_id = $1
+    AND pr.kind IN ('repository', 'local_directory')
+ORDER BY pr.created_at DESC, pr.id DESC
+LIMIT $2
+`
+
+type ListWorkspaceRepositoriesParams struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	PageSize    int32     `json:"page_size"`
+}
+
+type ListWorkspaceRepositoriesRow struct {
+	ID          uuid.UUID `json:"id"`
+	ProjectID   uuid.UUID `json:"project_id"`
+	ProjectName string    `json:"project_name"`
+	ProjectIcon string    `json:"project_icon"`
+	Kind        string    `json:"kind"`
+	Label       string    `json:"label"`
+	Ref         []byte    `json:"ref"`
+	CreatedAt   time.Time `json:"created_at"`
+}
+
+func (q *Queries) ListWorkspaceRepositories(ctx context.Context, arg ListWorkspaceRepositoriesParams) ([]ListWorkspaceRepositoriesRow, error) {
+	rows, err := q.db.Query(ctx, listWorkspaceRepositories, arg.WorkspaceID, arg.PageSize)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListWorkspaceRepositoriesRow{}
+	for rows.Next() {
+		var i ListWorkspaceRepositoriesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.ProjectID,
+			&i.ProjectName,
+			&i.ProjectIcon,
+			&i.Kind,
+			&i.Label,
+			&i.Ref,
+			&i.CreatedAt,
 		); err != nil {
 			return nil, err
 		}

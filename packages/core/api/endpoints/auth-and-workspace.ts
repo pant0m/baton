@@ -1,7 +1,16 @@
 import {
+  parseWorkspaceCodeSettingsResponse, updateWorkspaceCodeSettingsBody, WorkspaceRepositoryListSchema,
+} from "../../code-settings/schema";
+import {
   AcceptInviteResponseSchema, CreateWorkspaceInviteResponseSchema, MemberEnvelopeSchema, MemberListSchema,
   PublicInviteEnvelopeSchema, WorkspaceInviteListSchema,
 } from "../../members/schema";
+import {
+  MessagingChannelListSchema, parseWeixinQRSessionResponse, WeixinQRPollSchema,
+} from "../../messaging-channels/schema";
+import {
+  parseNotificationPreferencesResponse, updateNotificationPreferencesBody,
+} from "../../notifications/schema";
 import {
   CreatedWebhookSchema, createWebhookBody, updateWebhookBody, WebhookListSchema, WebhookSchema,
 } from "../../webhooks/schema";
@@ -10,8 +19,11 @@ import {
   RevokeOtherSessionsSchema, SendCodeSchema, VerifyCodeSchema, WorkspaceSchema,
 } from "../schema";
 import type { ApiClient } from "../client-contract";
-import { type RequestContext, truncated } from "../request";
-import { webhookPath, webhooksPath } from "./paths";
+import { type RequestContext, truncated, withQuery } from "../request";
+import {
+  agentWeixinQRPath, agentWeixinQRSessionPath, messagingChannelPath, messagingChannelsPath,
+  notificationPreferencesPath, webhookPath, webhooksPath, workspaceCodeSettingsPath, workspaceRepositoriesPath,
+} from "./paths";
 
 const updateNameResponseSchema = MeSchema.pick({ user: true });
 
@@ -63,6 +75,20 @@ export function authAndWorkspaceEndpoints({ request }: RequestContext) {
         (data) => updateNameResponseSchema.parse(data),
       );
     },
+    getNotificationPreferences(scope = {}) {
+      return request(
+        notificationPreferencesPath,
+        scope,
+        (data) => parseNotificationPreferencesResponse(data),
+      );
+    },
+    updateNotificationPreferences(input) {
+      return request(
+        notificationPreferencesPath,
+        { method: "PATCH", body: updateNotificationPreferencesBody(input) },
+        (data) => parseNotificationPreferencesResponse(data),
+      );
+    },
     listSessions(scope = {}) {
       return request(
         "/api/sessions",
@@ -96,6 +122,27 @@ export function authAndWorkspaceEndpoints({ request }: RequestContext) {
     },
     updateWorkspace({ name }) {
       return request("/api/workspace", { method: "PATCH", body: { name } }, (data) => WorkspaceSchema.parse(data));
+    },
+    getWorkspaceCodeSettings(scope = {}) {
+      return request(
+        workspaceCodeSettingsPath,
+        scope,
+        (data) => parseWorkspaceCodeSettingsResponse(data),
+      );
+    },
+    updateWorkspaceCodeSettings(input, scope = {}) {
+      return request(
+        workspaceCodeSettingsPath,
+        { ...scope, method: "PATCH", body: updateWorkspaceCodeSettingsBody(input) },
+        (data) => parseWorkspaceCodeSettingsResponse(data),
+      );
+    },
+    listWorkspaceRepositories(scope = {}) {
+      return request(
+        workspaceRepositoriesPath,
+        scope,
+        (data) => WorkspaceRepositoryListSchema.parse(data),
+      );
     },
     listTokens(scope = {}) {
       return request(
@@ -142,6 +189,33 @@ export function authAndWorkspaceEndpoints({ request }: RequestContext) {
         () => `${webhookPath(id)}/test`,
         { method: "POST" },
         (data) => WebhookSchema.parse(data),
+      );
+    },
+    listMessagingChannels(agentId, scope = {}) {
+      return request(
+        () => withQuery(messagingChannelsPath, { agent_id: agentId }),
+        scope,
+        (data) => MessagingChannelListSchema.parse(data),
+      );
+    },
+    startWeixinQR(agentId, scope = {}) {
+      return request(
+        () => agentWeixinQRPath(agentId),
+        { ...scope, method: "POST" },
+        (data) => parseWeixinQRSessionResponse(data),
+      );
+    },
+    pollWeixinQR(agentId, sessionId, scope = {}) {
+      return request(
+        () => agentWeixinQRSessionPath(agentId, sessionId),
+        scope,
+        (data) => WeixinQRPollSchema.parse(data),
+      );
+    },
+    deleteMessagingChannel(id, scope = {}) {
+      return request(
+        () => messagingChannelPath(id),
+        { ...scope, method: "DELETE" },
       );
     },
     listMembers(scope = {}) {

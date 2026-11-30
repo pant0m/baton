@@ -141,6 +141,9 @@ describe("TeamShell", () => {
     const membersView = mountSettings(<TeamMembersPage />, path => respondTeam(path));
     expect(await screen.findByRole("heading", { name: t("settingsNavMembers"), level: 1 })).toBeTruthy();
     expect(screen.getByRole("navigation", { name: t("workforceNav") })).toBeTruthy();
+    const aliceRow = await screen.findByRole("row", { name: /Alice/u });
+    expect(aliceRow.querySelector("[data-avatar-source]")).toBeTruthy();
+    expect(within(aliceRow).getByText(t("roleOwner"))).toBeTruthy();
     membersView.unmount();
 
     mountSettings(<TeamUsagePage />, path => respondTeam(path));

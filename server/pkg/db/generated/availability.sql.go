@@ -39,17 +39,27 @@ const listAgentWorkload = `-- name: ListAgentWorkload :many
 WITH workload AS (
     SELECT r.agent_id,
         count(*) FILTER (WHERE r.status = 'queued') AS queued,
-        count(*) FILTER (WHERE r.status IN ('claimed', 'running')) AS running
+        count(*) FILTER (WHERE r.status IN ('claimed', 'running')) AS running,
+        count(*) AS run_count,
+        max(r.created_at) AS last_active_at
     FROM runs r
     LEFT JOIN chats c ON c.workspace_id = r.workspace_id AND c.id = r.chat_id
-    WHERE r.workspace_id = $2 AND r.status IN ('queued', 'claimed', 'running')
-        AND (r.issue_id IS NOT NULL OR c.owner_user_id = $3::uuid)
+    WHERE r.workspace_id = $2
+        AND (
+            r.chat_id IS NULL
+            OR (c.id IS NOT NULL AND (
+                c.owner_user_id = $3::uuid
+                OR ($3::uuid IS NOT NULL AND c.visibility = 'workspace')
+            ))
+        )
     GROUP BY r.agent_id
 )
 SELECT a.id AS agent_id,
     COALESCE(rt.last_heartbeat_at >= $1::timestamptz, false)::boolean AS online,
     COALESCE(w.queued, 0)::bigint AS queued,
-    COALESCE(w.running, 0)::bigint AS running
+    COALESCE(w.running, 0)::bigint AS running,
+    COALESCE(w.run_count, 0)::bigint AS run_count,
+    w.last_active_at
 FROM agents a
 LEFT JOIN runtimes rt ON rt.workspace_id = a.workspace_id AND rt.id = a.runtime_id
 LEFT JOIN workload w ON w.agent_id = a.id
@@ -64,10 +74,12 @@ type ListAgentWorkloadParams struct {
 }
 
 type ListAgentWorkloadRow struct {
-	AgentID uuid.UUID `json:"agent_id"`
-	Online  bool      `json:"online"`
-	Queued  int64     `json:"queued"`
-	Running int64     `json:"running"`
+	AgentID      uuid.UUID          `json:"agent_id"`
+	Online       bool               `json:"online"`
+	Queued       int64              `json:"queued"`
+	Running      int64              `json:"running"`
+	RunCount     int64              `json:"run_count"`
+	LastActiveAt pgtype.Timestamptz `json:"last_active_at"`
 }
 
 func (q *Queries) ListAgentWorkload(ctx context.Context, arg ListAgentWorkloadParams) ([]ListAgentWorkloadRow, error) {
@@ -84,6 +96,8 @@ func (q *Queries) ListAgentWorkload(ctx context.Context, arg ListAgentWorkloadPa
 			&i.Online,
 			&i.Queued,
 			&i.Running,
+			&i.RunCount,
+			&i.LastActiveAt,
 		); err != nil {
 			return nil, err
 		}

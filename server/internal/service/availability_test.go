@@ -17,33 +17,60 @@ func TestAgentWorkloadIncludesOnlyCallersChats(t *testing.T) {
 	f := newRunFixture(t)
 	other := uuid.New()
 	issue := f.createRunIssue(t, "todo")
+	base := statusClock()
+	idleAgent, err := f.agents.Create(t.Context(), f.ws, f.owner, service.AgentInput{Name: new("Idle Agent")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sharedChat := testutil.InsertChat(t, f.pool, f.ws, other, f.agent)
+	if _, err := f.pool.Exec(t.Context(), "UPDATE chats SET visibility = 'workspace' WHERE id = $1", sharedChat); err != nil {
+		t.Fatal(err)
+	}
+	ownerPrivateTime := base.Add(2 * time.Minute)
+	otherPrivateTime := base.Add(5 * time.Minute)
+	sharedTime := base.Add(1 * time.Minute)
+	issueCompletedTime := base.Add(30 * time.Second)
 	for _, seed := range []testutil.SeedRun{
-		{IssueID: issue.ID, Status: "queued"},
-		{IssueID: issue.ID, Status: "completed"},
-		{ChatID: testutil.InsertChat(t, f.pool, f.ws, f.owner, f.agent), Status: "claimed"},
-		{ChatID: testutil.InsertChat(t, f.pool, f.ws, other, f.agent), Status: "running"},
-		{ChatID: testutil.InsertChat(t, f.pool, f.ws, other, f.agent), Status: "queued"},
+		{IssueID: issue.ID, Status: "queued", CreatedAt: base},
+		{IssueID: issue.ID, Status: "completed", CreatedAt: issueCompletedTime},
+		{ChatID: testutil.InsertChat(t, f.pool, f.ws, f.owner, f.agent), Status: "claimed", CreatedAt: ownerPrivateTime},
+		{ChatID: testutil.InsertChat(t, f.pool, f.ws, other, f.agent), Status: "running", CreatedAt: otherPrivateTime},
+		{ChatID: testutil.InsertChat(t, f.pool, f.ws, other, f.agent), Status: "queued", CreatedAt: base.Add(3 * time.Minute)},
+		{ChatID: sharedChat, Status: "completed", CreatedAt: sharedTime},
 	} {
-		seed.WorkspaceID, seed.AgentID, seed.CreatedAt = f.ws, f.agent, statusClock()
+		seed.WorkspaceID, seed.AgentID = f.ws, f.agent
 		testutil.InsertRun(t, f.pool, seed)
 	}
 	for _, tc := range []struct {
 		caller          uuid.UUID
 		queued, running int64
-	}{{f.owner, 1, 1}, {other, 2, 1}, {uuid.Nil, 1, 0}} {
+		runCount        int64
+		lastActive      time.Time
+	}{
+		{f.owner, 1, 1, 4, ownerPrivateTime},
+		{other, 2, 1, 5, otherPrivateTime},
+		{uuid.Nil, 1, 0, 2, issueCompletedTime},
+	} {
 		rows, err := f.agents.Workload(t.Context(), f.ws, tc.caller)
 		if err != nil {
 			t.Fatalf("workload for %s = %+v, %v", tc.caller, rows, err)
 		}
-		var found *db.ListAgentWorkloadRow
+		var found, idle *db.ListAgentWorkloadRow
 		for i := range rows {
 			if rows[i].AgentID == f.agent {
 				found = &rows[i]
-				break
+			}
+			if rows[i].AgentID == idleAgent.ID {
+				idle = &rows[i]
 			}
 		}
-		if found == nil || !found.Online || found.Queued != tc.queued || found.Running != tc.running {
-			t.Fatalf("workload for %s = %+v, want agent %s online queued=%d running=%d", tc.caller, rows, f.agent, tc.queued, tc.running)
+		if found == nil || !found.Online || found.Queued != tc.queued || found.Running != tc.running ||
+			found.RunCount != tc.runCount || !found.LastActiveAt.Valid || !found.LastActiveAt.Time.Equal(tc.lastActive) {
+			t.Fatalf("workload for %s = %+v, want agent %s online queued=%d running=%d run_count=%d last_active_at=%s",
+				tc.caller, found, f.agent, tc.queued, tc.running, tc.runCount, tc.lastActive)
+		}
+		if idle == nil || idle.RunCount != 0 || idle.LastActiveAt.Valid {
+			t.Fatalf("idle agent workload for %s = %+v, want run_count=0 last_active_at=NULL", tc.caller, idle)
 		}
 	}
 }

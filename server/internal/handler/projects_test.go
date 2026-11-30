@@ -95,7 +95,7 @@ func TestProjectValidation(t *testing.T) {
 		{"icon", `{"name":"A","icon":"🧪🚀"}`},
 		{"icon", `{"name":"A","icon":"👨‍👩‍👧‍👦"}`},
 		{"icon", `{"name":"A","icon":"<img>"}`},
-		{"workflow_id", `{"name":"A","workflow_id":null}`},
+		{"workflow_id", `{"name":"A","workflow_id":"not-a-uuid"}`},
 	} {
 		resp, body := f.request(t, http.MethodPost, "", tc.input)
 		assertStatusError(t, resp, body, http.StatusBadRequest, "validation", tc.field)

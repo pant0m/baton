@@ -24,3 +24,8 @@ SELECT id FROM workspaces;
 UPDATE workspaces SET name = @name
 WHERE id = @id
 RETURNING *;
+
+-- name: UpdateWorkspaceCodeSettings :one
+UPDATE workspaces SET code_settings = @code_settings
+WHERE id = @id
+RETURNING *;

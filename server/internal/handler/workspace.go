@@ -162,3 +162,36 @@ func (h *Handler) writeMemberChangeError(w http.ResponseWriter, err error) {
 	h.writeServiceError(w, "change workspace member", err, notFoundError(service.ErrMemberNotFound),
 		forbiddenError(service.ErrMemberForbidden), conflictError(service.ErrLastOwner, "last_owner"))
 }
+
+func (h *Handler) getWorkspaceCodeSettings(w http.ResponseWriter, r *http.Request) {
+	ws, _, _ := middleware.WorkspaceFrom(r.Context())
+	settings, err := h.workspaces.GetCodeSettings(r.Context(), ws.ID)
+	if err != nil {
+		h.writeServiceError(w, "get workspace code settings", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, struct {
+		CodeSettings service.WorkspaceCodeSettings `json:"code_settings"`
+	}{CodeSettings: settings})
+}
+
+func (h *Handler) updateWorkspaceCodeSettings(w http.ResponseWriter, r *http.Request) {
+	var in service.UpdateWorkspaceCodeSettingsInput
+	if !h.readCollaborationJSON(w, r, &in, 64<<10) {
+		return
+	}
+	actor, err := service.ActorFromContext(r.Context())
+	if err != nil {
+		h.internalError(w, "update workspace code settings", err)
+		return
+	}
+	ws, _, _ := middleware.WorkspaceFrom(r.Context())
+	settings, err := h.workspaces.UpdateCodeSettings(r.Context(), ws.ID, actor, in)
+	if err != nil {
+		h.writeServiceError(w, "update workspace code settings", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, struct {
+		CodeSettings service.WorkspaceCodeSettings `json:"code_settings"`
+	}{CodeSettings: settings})
+}

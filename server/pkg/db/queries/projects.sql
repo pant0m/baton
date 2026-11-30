@@ -13,10 +13,10 @@ SELECT * FROM projects WHERE workspace_id = $1 AND id = $2 FOR UPDATE;
 -- name: CreateProject :one
 INSERT INTO projects (
     workspace_id, name, icon, description, status, priority, lead_type, lead_id,
-    start_date, target_date, creator_type, creator_id, created_at, updated_at
+    start_date, target_date, workflow_id, creator_type, creator_id, created_at, updated_at
 ) VALUES (
     @workspace_id, @name, @icon, @description, @status, @priority, @lead_type, @lead_id,
-    @start_date, @target_date, @creator_type, @creator_id, @created_at, @created_at
+    @start_date, @target_date, sqlc.narg(workflow_id), @creator_type, @creator_id, @created_at, @created_at
 )
 RETURNING *;
 
@@ -70,3 +70,13 @@ RETURNING *;
 SELECT id FROM projects
 WHERE workspace_id = @workspace_id AND workflow_id = @workflow_id
 ORDER BY id FOR UPDATE;
+
+-- name: ListWorkspaceRepositories :many
+SELECT pr.id, pr.project_id, p.name AS project_name, p.icon AS project_icon,
+    pr.kind, pr.label, pr.ref, pr.created_at
+FROM project_resources pr
+JOIN projects p ON p.workspace_id = pr.workspace_id AND p.id = pr.project_id
+WHERE pr.workspace_id = @workspace_id
+    AND pr.kind IN ('repository', 'local_directory')
+ORDER BY pr.created_at DESC, pr.id DESC
+LIMIT @page_size;

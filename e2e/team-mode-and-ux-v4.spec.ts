@@ -57,6 +57,7 @@ test("team invites, member role management, shared topics, and AUTO mode work ac
     // 4. Owner creates a workspace-shared topic and a private topic; toggles AUTO mode on the shared topic.
     await page.goto(`/${owner.slug}/chats`);
     await page.getByRole("button", { name: t("chatNew"), exact: true }).first().click();
+    await page.getByRole("button", { name: t("chatQuickPickerAdvanced"), exact: true }).click();
     const newSharedDialog = page.getByRole("dialog", { name: t("chatCreateTitle"), exact: true });
     await newSharedDialog.getByLabel(t("chatCreateTitleLabel"), { exact: true }).fill("Shared Sprint Kickoff");
     await newSharedDialog.getByRole("radio", { name: new RegExp(t("chatVisibilityWorkspace")) }).check();
@@ -74,6 +75,7 @@ test("team invites, member role management, shared topics, and AUTO mode work ac
     // Owner also creates a private topic that must remain invisible to teammates.
     await page.goto(`/${owner.slug}/chats`);
     await page.getByRole("button", { name: t("chatNew"), exact: true }).first().click();
+    await page.getByRole("button", { name: t("chatQuickPickerAdvanced"), exact: true }).click();
     const newPrivateDialog = page.getByRole("dialog", { name: t("chatCreateTitle"), exact: true });
     await newPrivateDialog.getByLabel(t("chatCreateTitleLabel"), { exact: true }).fill("Owner Private Notes");
     await newPrivateDialog.getByRole("button", { name: t("chatCreateSubmit"), exact: true }).click();

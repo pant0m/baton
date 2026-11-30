@@ -106,6 +106,8 @@ test("SquadsPage lists active squads, toggles archived squads, and creates a squ
   expect(within(platformCard).getByText(activeAgent.name)).toBeTruthy();
   expect(within(platformCard).getByText(t("squadMemberCount", { count: 3 }))).toBeTruthy();
   expect(within(platformCard).getByText(activeSquad.description)).toBeTruthy();
+  expect(await within(platformCard).findByText(aliceMember.name)).toBeTruthy();
+  expect(platformCard.querySelectorAll("[data-avatar-source]").length).toBeGreaterThanOrEqual(5);
   expect(screen.getByRole("link", { name: "Frontend" })).toBeTruthy();
   expect(screen.queryByText(archivedSquad.name)).toBeNull();
 
@@ -519,4 +521,30 @@ test("SquadDetailPage renders compiled member brief previews and quick assign-wo
   click(t("squadAssignWork"));
   const dialog = await screen.findByRole("dialog", { name: t("issueNew") });
   expect((within(dialog).getByLabelText(t("issueAssignee")) as HTMLSelectElement).value).toBe(`squad:${activeSquad.id}`);
+});
+
+test("SquadsPage shows overlapping member avatars with +N overflow and creator column", async () => {
+  const largeSquad = {
+    ...activeSquad,
+    id: "squad-large",
+    name: "Core Guild",
+    created_by: aliceMember.user_id,
+    members: [
+      { member_type: "agent", member_id: activeAgent.id, role: "Lead", position: 0, is_leader: true, created_at: timestamp },
+      { member_type: "agent", member_id: secondActiveAgent.id, role: "Reviewer", position: 1, is_leader: false, created_at: timestamp },
+      { member_type: "member", member_id: aliceMember.user_id, role: "Sponsor", position: 2, is_leader: false, created_at: timestamp },
+      { member_type: "member", member_id: bobMember.user_id, role: "PM", position: 3, is_leader: false, created_at: timestamp },
+      { member_type: "agent", member_id: "agent-gamma", role: "QA", position: 4, is_leader: false, created_at: timestamp },
+    ],
+  };
+
+  mountSquads(<SquadsPage />, (path, method) => {
+    if (path === "/api/squads" && method === "GET") return Response.json({ squads: [largeSquad] });
+  });
+
+  const row = (await screen.findByRole("link", { name: "Core Guild" })).closest("article")!;
+  expect(await within(row).findByText(aliceMember.name)).toBeTruthy();
+  expect(within(row).getByText("+1")).toBeTruthy();
+  expect(within(row).getByText(t("squadMemberCount", { count: 5 }))).toBeTruthy();
+  expect(row.querySelector('[title*="Alice"]')).toBeTruthy();
 });

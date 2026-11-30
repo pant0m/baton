@@ -10,6 +10,7 @@ import { click, fill, workspace } from "../test-support";
 import { AppShell } from "../layout/app-shell";
 import { AgentDetailPage } from "./agent-detail-page";
 import { AgentsPage } from "./agents-page";
+import { WeixinConnectDialog } from "../shared/weixin-connect-dialog";
 
 const timestamp = "2026-11-27T00:00:00Z";
 const agentsPath = "/api/agents";
@@ -1108,4 +1109,282 @@ test("AgentSkillsPanel shows autoBind badges, CLI-matched local skills, show-all
   });
   await screen.findByRole("heading", { name: archived.name });
   expect(screen.queryByText(t("agentLocalSkillsTitle"))).toBeNull();
+});
+
+test("AgentsPage shows native CLI logos, model pills, run counts, last active times, and busy status", async () => {
+  const fiveMinutesAgo = new Date(Date.now() - 5 * 60_000).toISOString();
+  const defaultModelAgent = {
+    ...agent,
+    id: "agent-default-model",
+    name: "Default Runner",
+    model: "",
+    runtime_id: runtime.id,
+  };
+
+  mountAgents(<AgentsPage />, path => {
+    if (path === agentsPath) return Response.json({ agents: [agent, defaultModelAgent] });
+    if (path === "/api/agents/workload") {
+      return Response.json({
+        agents: [
+          {
+            agent_id: agent.id,
+            online: true,
+            queued: 0,
+            running: 1,
+            run_count: 12,
+            last_active_at: fiveMinutesAgo,
+          },
+          {
+            agent_id: defaultModelAgent.id,
+            online: true,
+            queued: 0,
+            running: 0,
+            run_count: 0,
+            last_active_at: null,
+          },
+        ],
+      });
+    }
+  });
+
+  const atlasRow = await screen.findByRole("row", { name: /Atlas/u });
+  expect(atlasRow.querySelector('[data-cli-logo="pi"]')).toBeTruthy();
+  expect(within(atlasRow).getByText(agent.model)).toBeTruthy();
+  expect(await within(atlasRow).findByText(t("agentRunCountValue", { count: "12" }))).toBeTruthy();
+  expect(within(atlasRow).getByText(t("agentActiveMinutesAgo", { count: 5 }))).toBeTruthy();
+  expect(within(atlasRow).getByText(t("agentStatusOnlineRunning"))).toBeTruthy();
+
+  const defaultRow = screen.getByRole("row", { name: /Default Runner/u });
+  expect(within(defaultRow).getByText(t("agentModelDefault"))).toBeTruthy();
+  expect(within(defaultRow).getByText(t("agentRunCountValue", { count: "0" }))).toBeTruthy();
+  expect(within(defaultRow).getByText(t("agentNeverRun"))).toBeTruthy();
+  expect(within(defaultRow).getByText(t("runtimeOnline"))).toBeTruthy();
+});
+
+test("AgentSettingsDialog organizes settings and capabilities, toggles inherited skills, and manages WeChat channels", async () => {
+  const claudeRuntime = { ...runtime, id: "rt-claude", cli_kind: "claude", cli_version: "2.1.0", online: true };
+  let storedAgent = { ...agent, runtime_id: claudeRuntime.id };
+  let boundRows = [
+    {
+      workspace_id: workspace.id,
+      agent_id: storedAgent.id,
+      skill_id: skill.id,
+      name: skill.name,
+      description: "Checks PRs",
+      source_kind: "manual",
+      auto_bind: false,
+      enabled: true,
+      created_at: timestamp,
+      updated_at: timestamp,
+    },
+  ];
+  const importedSkill = {
+    ...skill,
+    id: "imported-cli-skill",
+    name: "cli-review",
+    description: "Inherited from Claude",
+    content: "# Review",
+    source_kind: "runtime",
+    files: [],
+  };
+  let channels = [
+    {
+      id: "ch-wx-1",
+      workspace_id: workspace.id,
+      agent_id: storedAgent.id,
+      owner_user_id: "alice",
+      provider: "weixin",
+      external_bot_id: "wx-bot-99",
+      external_user_id: "wx-user-1",
+      active_chat_id: null,
+      status: "connected",
+      last_message_at: timestamp,
+      last_error: "",
+      created_at: timestamp,
+      updated_at: timestamp,
+    },
+  ];
+
+  const { writes } = mountAgents(<AgentDetailPage id={storedAgent.id} />, (path, method) => {
+    if (path === agentPath && method === "GET") return Response.json(storedAgent);
+    if (path === agentPath && method === "PATCH") {
+      storedAgent = { ...storedAgent, name: "Atlas Prime" };
+      return Response.json(storedAgent);
+    }
+    if (path === `${agentPath}/skills` && method === "GET") return Response.json({ skills: boundRows });
+    if (path === `/api/runtimes/${claudeRuntime.id}/local-skills` && method === "GET") {
+      return Response.json({
+        skills: [
+          { candidate_id: "cand-1", name: "cli-review", description: "Inherited from Claude", file_count: 1, total_bytes: 120, source: "claude" },
+        ],
+      });
+    }
+    if (path === "/api/skills/import/runtime" && method === "POST") {
+      return Response.json({ action: "created", skill: importedSkill }, { status: 201 });
+    }
+    if (path === `${agentPath}/skills/${importedSkill.id}` && method === "PUT") {
+      boundRows = [...boundRows, {
+        workspace_id: workspace.id,
+        agent_id: storedAgent.id,
+        skill_id: importedSkill.id,
+        name: importedSkill.name,
+        description: importedSkill.description,
+        source_kind: "runtime",
+        auto_bind: false,
+        enabled: true,
+        created_at: timestamp,
+        updated_at: timestamp,
+      }];
+      return Response.json(boundRows.at(-1));
+    }
+    if (path === "/api/messaging-channels" && method === "GET") {
+      return Response.json({ channels });
+    }
+    if (path === "/api/messaging-channels/ch-wx-1" && method === "DELETE") {
+      channels = [];
+      return new Response(null, { status: 204 });
+    }
+    if (path === `${agentPath}/weixin/qr` && method === "POST") {
+      return Response.json({
+        session_id: "sess-1",
+        qrcode_content: "https://weixin.example/qr/1",
+        qr_svg: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="10" height="10"/></svg>',
+        status: "wait",
+        expires_in_seconds: 300,
+      });
+    }
+  }, { runtimes: [claudeRuntime] });
+
+  await screen.findByRole("heading", { name: agent.name });
+  click(t("agentSettingsButton"));
+
+  const dialog = within(screen.getByRole("dialog", { name: t("agentSettingsDialogLabel") }));
+  expect(dialog.getByText(t("agentSettingsGroupCapabilities"))).toBeTruthy();
+  expect(dialog.getByLabelText(t("agentName"))).toHaveProperty("value", agent.name);
+  fireEvent.change(dialog.getByLabelText(t("agentName")), { target: { value: "Atlas Prime" } });
+  fireEvent.click(dialog.getByRole("button", { name: t("save") }));
+  expect(await dialog.findByText(t("agentSettingsSaved"))).toBeTruthy();
+  expect(writes).toContainEqual({ path: agentPath, method: "PATCH", body: { name: "Atlas Prime" } });
+
+  // Switch to Capabilities -> Skills and toggle an inherited runtime skill.
+  fireEvent.click(dialog.getAllByRole("button", { name: t("agentSettingsTabSkills") })[0]!);
+  expect(await dialog.findByText(t("agentSettingsSkillsAssigned"))).toBeTruthy();
+  expect(dialog.getByText(t("agentSettingsSkillsInherited"))).toBeTruthy();
+  expect(dialog.getByText(t("agentSettingsSkillsInheritedHint", { cli: "Claude Code", host: claudeRuntime.machine_name }))).toBeTruthy();
+  const inheritedSwitch = await dialog.findByRole("switch", {
+    name: t("agentSettingsSkillsInheritedToggleNamed", { name: "cli-review" }),
+  });
+  expect(inheritedSwitch.getAttribute("aria-checked")).toBe("false");
+  fireEvent.click(inheritedSwitch);
+  await waitFor(() => expect(writes).toContainEqual({
+    path: "/api/skills/import/runtime",
+    method: "POST",
+    body: { runtime_id: claudeRuntime.id, candidate_id: "cand-1", on_conflict: "skip" },
+  }));
+  await waitFor(() => expect(writes).toContainEqual({
+    path: `${agentPath}/skills/${importedSkill.id}`,
+    method: "PUT",
+    body: { enabled: true },
+  }));
+
+  // Switch to Capabilities -> Messaging Channels, open WeChat QR modal, and disconnect existing channel.
+  fireEvent.click(dialog.getAllByRole("button", { name: t("agentSettingsTabChannels") })[0]!);
+  expect(await dialog.findByText(t("agentSettingsChannelProviderWeixin"))).toBeTruthy();
+  expect(dialog.getByText(t("agentSettingsChannelStatusConnected"))).toBeTruthy();
+
+  fireEvent.click(dialog.getByRole("button", { name: t("agentSettingsConnectWeixin") }));
+  const qrDialog = within(await screen.findByRole("dialog", { name: t("weixinDialogTitle") }));
+  const qrImg = await qrDialog.findByAltText(t("weixinQrAlt"));
+  expect(qrImg.getAttribute("src")).toContain("data:image/svg+xml;charset=utf-8,");
+  fireEvent.click(qrDialog.getByRole("button", { name: t("close") }));
+
+  fireEvent.click(dialog.getByRole("button", { name: t("agentSettingsChannelDisconnect") }));
+  const confirm = within(screen.getByRole("dialog", { name: t("agentSettingsChannelDisconnectConfirm") }));
+  fireEvent.click(confirm.getByRole("button", { name: t("agentSettingsChannelDisconnectConfirm") }));
+  await waitFor(() => expect(writes).toContainEqual({
+    path: "/api/messaging-channels/ch-wx-1",
+    method: "DELETE",
+    body: undefined,
+  }));
+});
+
+test("WeixinConnectDialog polls scan status through scanned to confirmed and supports regenerating expired QR codes", async () => {
+  vi.useFakeTimers();
+  try {
+    let startCount = 0;
+    let pollStep = 0;
+    const onConnected = vi.fn();
+    const connectedChannel = {
+      id: "ch-wx-new",
+      workspace_id: workspace.id,
+      agent_id: agent.id,
+      owner_user_id: "alice",
+      provider: "weixin",
+      external_bot_id: "bot-new",
+      external_user_id: "user-new",
+      active_chat_id: null,
+      status: "connected" as const,
+      last_message_at: null,
+      last_error: "",
+      created_at: timestamp,
+      updated_at: timestamp,
+    };
+
+    mountAgents(
+      <WeixinConnectDialog
+        agentId={agent.id}
+        agentName={agent.name}
+        open
+        onClose={vi.fn()}
+        onConnected={onConnected}
+      />,
+      (path, method) => {
+        if (path === `${agentPath}/weixin/qr` && method === "POST") {
+          startCount += 1;
+          return Response.json({
+            session_id: `sess-${startCount}`,
+            qrcode_content: `https://weixin.example/qr/${startCount}`,
+            qr_svg: `<svg xmlns="http://www.w3.org/2000/svg"><text>${startCount}</text></svg>`,
+            status: "wait",
+            expires_in_seconds: 300,
+          });
+        }
+        if (path === `${agentPath}/weixin/qr/sess-1` && method === "GET") {
+          return Response.json({ status: "expired", channel: null });
+        }
+        if (path === `${agentPath}/weixin/qr/sess-2` && method === "GET") {
+          pollStep += 1;
+          if (pollStep === 1) return Response.json({ status: "scanned", channel: null });
+          return Response.json({ status: "confirmed", channel: connectedChannel });
+        }
+      },
+    );
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(10); });
+    const dialog = within(screen.getByRole("dialog", { name: t("weixinDialogTitle") }));
+    expect(dialog.getByText(t("weixinDialogSubtitle", { agentName: agent.name }))).toBeTruthy();
+    expect(dialog.getByText(t("weixinStatusWait"))).toBeTruthy();
+    expect(dialog.getByAltText(t("weixinQrAlt")).getAttribute("src")).toContain("data:image/svg+xml;charset=utf-8,");
+
+    // Toggle configuration guide.
+    fireEvent.click(dialog.getByRole("button", { name: t("weixinGuideToggle") }));
+    expect(dialog.getByText(t("weixinGuideTitle"))).toBeTruthy();
+
+    // First poll expires the QR and displays regenerate action.
+    await act(async () => { await vi.advanceTimersByTimeAsync(2_100); });
+    expect(dialog.getByText(t("weixinStatusExpired"))).toBeTruthy();
+    fireEvent.click(dialog.getByRole("button", { name: t("weixinQrRegenerate") }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(10); });
+    expect(startCount).toBe(2);
+    expect(dialog.getByText(t("weixinStatusWait"))).toBeTruthy();
+
+    // Next two polls move wait -> scanned -> confirmed and invoke onConnected.
+    await act(async () => { await vi.advanceTimersByTimeAsync(2_100); });
+    expect(dialog.getByText(t("weixinStatusScanned"))).toBeTruthy();
+    await act(async () => { await vi.advanceTimersByTimeAsync(2_100); });
+    expect(dialog.getByText(t("weixinStatusConfirmed"))).toBeTruthy();
+    expect(onConnected).toHaveBeenCalledWith(expect.objectContaining({ id: "ch-wx-new", provider: "weixin" }));
+  } finally {
+    vi.useRealTimers();
+  }
 });

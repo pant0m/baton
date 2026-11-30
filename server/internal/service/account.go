@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"crypto/subtle"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -343,4 +344,99 @@ func (s *AccountService) ListWorkspacesForUser(ctx context.Context, id uuid.UUID
 		return nil, fmt.Errorf("list user workspaces: %w", err)
 	}
 	return rows, nil
+}
+
+type NotificationPreferences struct {
+	DesktopEnabled  bool `json:"desktop_enabled"`
+	RunCompleted    bool `json:"run_completed"`
+	RunFailed       bool `json:"run_failed"`
+	ReviewRequested bool `json:"review_requested"`
+	CommentMentions bool `json:"comment_mentions"`
+	IssueAssigned   bool `json:"issue_assigned"`
+}
+
+type UpdateNotificationPreferencesInput struct {
+	DesktopEnabled  *bool `json:"desktop_enabled"`
+	RunCompleted    *bool `json:"run_completed"`
+	RunFailed       *bool `json:"run_failed"`
+	ReviewRequested *bool `json:"review_requested"`
+	CommentMentions *bool `json:"comment_mentions"`
+	IssueAssigned   *bool `json:"issue_assigned"`
+}
+
+func defaultNotificationPreferences() NotificationPreferences {
+	return NotificationPreferences{
+		DesktopEnabled:  true,
+		RunCompleted:    true,
+		RunFailed:       true,
+		ReviewRequested: true,
+		CommentMentions: true,
+		IssueAssigned:   true,
+	}
+}
+
+func decodeNotificationPreferences(raw []byte) NotificationPreferences {
+	prefs := defaultNotificationPreferences()
+	if len(raw) > 0 {
+		_ = json.Unmarshal(raw, &prefs)
+	}
+	return prefs
+}
+
+func (s *AccountService) GetNotificationPreferences(ctx context.Context, userID uuid.UUID) (NotificationPreferences, error) {
+	user, err := s.GetUserByID(ctx, userID)
+	if err != nil {
+		return NotificationPreferences{}, err
+	}
+	return decodeNotificationPreferences(user.NotificationPreferences), nil
+}
+
+func (s *AccountService) UpdateNotificationPreferences(ctx context.Context, userID uuid.UUID, in UpdateNotificationPreferencesInput) (NotificationPreferences, error) {
+	var result NotificationPreferences
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		q := s.queries.WithTx(tx)
+		user, err := q.GetUserByID(ctx, userID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrUserNotFound
+		}
+		if err != nil {
+			return fmt.Errorf("load user notification preferences: %w", err)
+		}
+		prefs := decodeNotificationPreferences(user.NotificationPreferences)
+		if in.DesktopEnabled != nil {
+			prefs.DesktopEnabled = *in.DesktopEnabled
+		}
+		if in.RunCompleted != nil {
+			prefs.RunCompleted = *in.RunCompleted
+		}
+		if in.RunFailed != nil {
+			prefs.RunFailed = *in.RunFailed
+		}
+		if in.ReviewRequested != nil {
+			prefs.ReviewRequested = *in.ReviewRequested
+		}
+		if in.CommentMentions != nil {
+			prefs.CommentMentions = *in.CommentMentions
+		}
+		if in.IssueAssigned != nil {
+			prefs.IssueAssigned = *in.IssueAssigned
+		}
+		encoded, err := json.Marshal(prefs)
+		if err != nil {
+			return fmt.Errorf("encode user notification preferences: %w", err)
+		}
+		updated, err := q.UpdateUserNotificationPreferences(ctx, db.UpdateUserNotificationPreferencesParams{
+			ID:                      userID,
+			NotificationPreferences: encoded,
+		})
+		if err != nil {
+			return fmt.Errorf("update user notification preferences: %w", err)
+		}
+		result = decodeNotificationPreferences(updated.NotificationPreferences)
+		return nil
+	})
+	if err != nil {
+		return NotificationPreferences{}, err
+	}
+	return result, nil
 }

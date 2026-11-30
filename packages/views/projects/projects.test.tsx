@@ -396,3 +396,103 @@ test("project header degrades gracefully without an alert when workflows cannot 
   expect(screen.queryByRole("alert")).toBeNull();
   expect(screen.queryByRole("link", { name: new RegExp(`^${t("workflows")}`) })).toBeNull();
 });
+
+test("project creation binds a chosen workflow and associates a Git repository automatically", async () => {
+  const created = { ...project, id: "proj-git", name: "Nebula", workflow_id: "branch", uses_default: false };
+  const { writes, navigation } = mountProject(<ProjectsPage />, (path, method, body) => {
+    if (path === projectsPath && method === "POST") return Response.json(created, { status: 201 });
+    if (path === "/api/projects/proj-git/resources" && method === "POST") {
+      return Response.json({
+        ...repository,
+        id: "res-git",
+        project_id: "proj-git",
+        label: (body as { label?: string }).label ?? "",
+        ref: { url: "https://github.com/acme/nebula.git", git_ref: null },
+      }, { status: 201 });
+    }
+  });
+
+  await screen.findByRole("link", { name: "Atlas" });
+  click(t("projectCreate"));
+  const dialog = within(screen.getByRole("dialog", { name: t("projectCreate") }));
+
+  fill(t("projectName"), "Nebula");
+  fireEvent.change(dialog.getByLabelText(t("projectWorkflowLabel")), { target: { value: "branch" } });
+  fireEvent.click(dialog.getByRole("button", { name: t("projectInitialResourceGit") }));
+  fill(t("projectRepositoryUrl"), "https://github.com/acme/nebula.git");
+  submitCreate();
+
+  await waitFor(() => expect(navigation.push).toHaveBeenCalledWith("/acme-inc/projects/proj-git"));
+  expect(writes).toEqual([
+    { path: projectsPath, method: "POST", body: { name: "Nebula", workflow_id: "branch" } },
+    {
+      path: "/api/projects/proj-git/resources",
+      method: "POST",
+      body: {
+        kind: "repository",
+        label: "nebula",
+        ref: { url: "https://github.com/acme/nebula.git" },
+      },
+    },
+  ]);
+});
+
+test("project creation validates and associates a local directory with an online machine", async () => {
+  const created = { ...project, id: "proj-local", name: "LocalApp" };
+  const { writes, navigation } = mountProject(<ProjectsPage />, (path, method) => {
+    if (path === "/api/runtimes" && method === "GET") {
+      return Response.json({
+        runtimes: [{
+          id: "rt-1", workspace_id: workspace.id, owner_user_id: "alice", machine_id: "mac-studio",
+          machine_name: "Mac Studio", cli_kind: "claude", cli_version: "2.0.0", max_concurrency: 2,
+          boot_id: "b1", generation: 1, last_heartbeat_at: "2026-11-30T00:00:00Z",
+          created_at: "2026-11-30T00:00:00Z", updated_at: "2026-11-30T00:00:00Z", online: true,
+        }],
+      });
+    }
+    if (path === projectsPath && method === "POST") return Response.json(created, { status: 201 });
+    if (path === "/api/projects/proj-local/resources" && method === "POST") {
+      return Response.json({
+        id: "res-local",
+        project_id: "proj-local",
+        kind: "local_directory",
+        label: "local-app",
+        position: 0,
+        ref: { machine_id: "mac-studio", path: "/Users/alice/local-app", mode: "in_place" },
+        created_by: "alice",
+        created_at: "2026-11-30T00:00:00Z",
+        updated_at: "2026-11-30T00:00:00Z",
+      }, { status: 201 });
+    }
+  });
+
+  await screen.findByRole("link", { name: "Atlas" });
+  click(t("projectCreate"));
+  const dialog = within(screen.getByRole("dialog", { name: t("projectCreate") }));
+
+  fill(t("projectName"), "LocalApp");
+  fireEvent.click(dialog.getByRole("button", { name: t("projectLocalDirectory") }));
+  await dialog.findByLabelText(t("projectInitialResourceLocalMachine"));
+
+  fill(t("projectDirectoryPath"), "relative/path");
+  submitCreate();
+  expectFieldError(t("projectDirectoryPath"), t("projectInitialResourcePathInvalid"));
+  expect(writes).toEqual([]);
+
+  fill(t("projectDirectoryPath"), "/Users/alice/local-app");
+  submitCreate();
+
+  await waitFor(() => expect(navigation.push).toHaveBeenCalledWith("/acme-inc/projects/proj-local"));
+  expect(writes).toEqual([
+    { path: projectsPath, method: "POST", body: { name: "LocalApp" } },
+    {
+      path: "/api/projects/proj-local/resources",
+      method: "POST",
+      body: {
+        kind: "local_directory",
+        label: "local-app",
+        ref: { machine_id: "mac-studio", path: "/Users/alice/local-app" },
+      },
+    },
+  ]);
+});

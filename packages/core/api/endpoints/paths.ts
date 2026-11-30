@@ -19,6 +19,14 @@ export const skillsPath = "/api/skills";
 export const mcpServersPath = "/api/mcp-servers";
 export const webhooksPath = "/api/webhooks";
 export const webhookPath = (id: string) => `${webhooksPath}/${encodeURIComponent(id)}`;
+export const workspaceCodeSettingsPath = "/api/workspace/code-settings";
+export const workspaceRepositoriesPath = "/api/workspace/repositories";
+export const notificationPreferencesPath = "/api/me/notification-preferences";
+export const messagingChannelsPath = "/api/messaging-channels";
+export const messagingChannelPath = (id: string) => `${messagingChannelsPath}/${encodeURIComponent(id)}`;
+export const agentWeixinQRPath = (agentId: string) => `${agentPath(agentId)}/weixin/qr`;
+export const agentWeixinQRSessionPath = (agentId: string, sessionId: string) =>
+  `${agentWeixinQRPath(agentId)}/${encodeURIComponent(sessionId)}`;
 export const runtimePath = (id: string) => `${runtimesPath}/${encodeURIComponent(id)}`;
 export const agentPath = (id: string) => `${agentsPath}/${encodeURIComponent(id)}`;
 export const squadPath = (id: string) => `${squadsPath}/${encodeURIComponent(id)}`;

@@ -28,3 +28,9 @@ UPDATE users
 SET avatar = $2
 WHERE id = $1
 RETURNING *;
+
+-- name: UpdateUserNotificationPreferences :one
+UPDATE users
+SET notification_preferences = $2
+WHERE id = $1
+RETURNING *;

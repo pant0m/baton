@@ -269,6 +269,7 @@ test("private chat streams and steers, resumes its session, recovers a stopped d
 
   const title = "Private release review";
   await button(page, t("chatNew")).click();
+  await button(page, t("chatQuickPickerAdvanced")).click();
   const form = page.getByRole("dialog", { name: t("chatCreateTitle"), exact: true });
   await form.getByRole("radio", { name: new RegExp(agent.name, "u") }).check();
   await expect(form.getByText(t("chatPrivacyNotice", { machine: daemon.machineName, owner: user.name }), { exact: true })).toBeVisible();

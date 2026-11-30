@@ -18,7 +18,8 @@ import { useApi } from "../platform/api-context";
 import { useDesktopBridge, useDesktopState } from "../platform/desktop-bridge";
 import { useWorkspace } from "../platform/workspace-guard";
 import { LoadFeedback } from "../shared/load-feedback";
-import { RuntimeCLIBadge, RuntimeStatus, RuntimeTimestamp, useRuntimes } from "../shared/runtime-display";
+import { CLILogo } from "../shared/cli-logo";
+import { cliKindTone, RuntimeCLIBadge, RuntimeStatus, RuntimeTimestamp, useRuntimes } from "../shared/runtime-display";
 import { TeamShell } from "../shared/team-shell";
 import { onlineRuntimeIds } from "./connect-commands";
 import { ConnectRuntimeDialog } from "./connect-runtime-dialog";
@@ -224,10 +225,10 @@ export function RuntimesPage() {
                   0,
                 );
                 const visibleClis = machine.runtimes.slice(0, maxStackedClis);
-                const overflowCliCount = Math.max(0, machine.runtimes.length - maxStackedClis);
-                const singleOfflineRuntime = machine.runtimes.length === 1 && !machine.runtimes[0]!.online
-                  ? machine.runtimes[0]!
-                  : undefined;
+                const overflowClis = machine.runtimes.slice(maxStackedClis);
+                const overflowCliCount = overflowClis.length;
+                const singleRuntime = machine.runtimes.length === 1 ? machine.runtimes[0]! : undefined;
+                const singleOfflineRuntime = singleRuntime && !singleRuntime.online ? singleRuntime : undefined;
 
                 return (
                   <Fragment key={machine.key}>
@@ -274,18 +275,58 @@ export function RuntimesPage() {
                         </div>
                       </TableHeaderCell>
                       <TableCell>
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          {visibleClis.map(item => (
-                            <RuntimeCLIBadge
-                              key={item.id}
-                              cliKind={item.cliKind}
-                              version={machine.runtimes.length === 1 ? item.cliVersion : undefined}
-                            />
-                          ))}
-                          {overflowCliCount > 0 && (
-                            <Badge tone="neutral">{t("runtimeCliOverflow", { count: overflowCliCount })}</Badge>
-                          )}
-                        </div>
+                        {singleRuntime ? (
+                          (() => {
+                            const raw = singleRuntime.cliVersion
+                              ? `${singleRuntime.cliKind} ${singleRuntime.cliVersion}`
+                              : singleRuntime.cliKind;
+                            const label = cliKindLabel(singleRuntime.cliKind);
+                            const tooltip = singleRuntime.cliVersion ? `${label} ${singleRuntime.cliVersion}` : label;
+                            return (
+                              <span className="inline-flex items-center gap-2 whitespace-nowrap" title={tooltip}>
+                                <span aria-hidden="true" className="inline-flex items-center gap-1.5">
+                                  <span className="inline-flex size-6 shrink-0 items-center justify-center rounded-md border border-divider bg-surface-subtle/60 shadow-2xs">
+                                    <CLILogo cli={singleRuntime.cliKind} size="sm" />
+                                  </span>
+                                  <Badge tone={cliKindTone(singleRuntime.cliKind)}>{label}</Badge>
+                                  {singleRuntime.cliVersion && (
+                                    <span className="font-mono text-caption text-muted">{singleRuntime.cliVersion}</span>
+                                  )}
+                                </span>
+                                <span className="sr-only">{raw}</span>
+                              </span>
+                            );
+                          })()
+                        ) : (
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {visibleClis.map(item => {
+                              const label = cliKindLabel(item.cliKind);
+                              const tooltip = item.cliVersion ? `${label} ${item.cliVersion}` : label;
+                              return (
+                                <span
+                                  key={item.id}
+                                  title={tooltip}
+                                  className={`inline-flex size-6 shrink-0 items-center justify-center rounded-md border border-divider bg-surface-subtle/60 shadow-2xs transition-colors hover:border-border-strong ${
+                                    item.online ? "" : "opacity-55"
+                                  }`}
+                                >
+                                  <CLILogo cli={item.cliKind} size="sm" />
+                                  <span className="sr-only">{label}</span>
+                                </span>
+                              );
+                            })}
+                            {overflowCliCount > 0 && (
+                              <span
+                                title={overflowClis
+                                  .map(item => item.cliVersion ? `${cliKindLabel(item.cliKind)} ${item.cliVersion}` : cliKindLabel(item.cliKind))
+                                  .join(", ")}
+                                className="inline-flex h-6 min-w-6 shrink-0 items-center justify-center rounded-md border border-divider bg-surface-subtle px-1.5 text-[11px] font-medium text-muted tabular-nums"
+                              >
+                                {t("runtimeCliOverflow", { count: overflowCliCount })}
+                              </span>
+                            )}
+                          </div>
+                        )}
                       </TableCell>
                       <TableCell numeric>{boundAgents.length}</TableCell>
                       <TableCell className="whitespace-nowrap">

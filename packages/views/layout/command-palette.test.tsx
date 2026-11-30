@@ -80,8 +80,8 @@ test("arrow keys wrap across groups and Enter opens the active page", async () =
   const dialog = await openWithShortcut();
   const input = search("settings");
   expect(optionNames(dialog)).toEqual([
-    t("settingsGeneral"), t("settingsNavMembers"), t("statuses"), t("labels"), t("workflows"), t("mcpSettings"),
-    t("settingsWebhooks"), t("usage"), t("settingsProfile"), t("tokens"), t("appearance"),
+    t("settingsGeneral"), t("settingsNavMembers"), t("statuses"), t("labels"), t("workflows"), t("settingsCode"), t("mcpSettings"),
+    t("settingsWebhooks"), t("usage"), t("settingsProfile"), t("settingsNotifications"), t("tokens"), t("appearance"),
   ]);
   const selected = () => within(dialog).getAllByRole("option").find(option => option.getAttribute("aria-selected") === "true");
   expect(selected()?.textContent).toBe(t("settingsGeneral"));

@@ -2,17 +2,19 @@
 
 import { paths } from "@baton/core";
 import {
-  BarChartIcon, ConnectorIcon, FlowchartIcon, KeyIcon, PaletteIcon, SlidersIcon, SpeechIcon, StatusListIcon, TagIcon,
-  TeamIcon, TerminalIcon, UserIcon,
+  BarChartIcon, ConnectorIcon, FlowchartIcon, Icon, KeyIcon, PaletteIcon, SlidersIcon, SpeechIcon,
+  StatusListIcon, TagIcon, TeamIcon, TerminalIcon, UserIcon,
 } from "@baton/ui";
 import type { ReactNode } from "react";
 import { t, type MessageKey } from "../i18n";
 import { LabelsSettingsPage } from "../labels/labels-settings-page";
 import { MCPSettingsPage } from "../mcp/mcp-settings-page";
 import { AppearancePage } from "./appearance-page";
+import { CodeSettingsPage } from "./code-settings-page";
 import { DesktopSettingsPage } from "./desktop-settings-page";
 import { GeneralSettingsPage } from "./general-settings-page";
 import { MembersSettingsPage } from "./members-settings-page";
+import { NotificationsSettingsPage } from "./notifications-settings-page";
 import { ProfileSettingsPage } from "./profile-settings-page";
 import { StatusesPage } from "./statuses-page";
 import { TokensPage } from "./tokens-page";
@@ -21,9 +23,29 @@ import { WebhooksPage } from "./webhooks-page";
 import { WorkflowEditor } from "./workflow-editor";
 import { WorkflowsPage } from "./workflows-page";
 
+function CodeBranchIcon() {
+  return (
+    <Icon>
+      <circle cx="6.5" cy="6" r="2.25" />
+      <circle cx="17.5" cy="6" r="2.25" />
+      <circle cx="6.5" cy="18" r="2.25" />
+      <path d="M6.5 8.25v7.5M17.5 8.25c0 4.25-11 3.25-11 7.5" />
+    </Icon>
+  );
+}
+
+function BellIcon() {
+  return (
+    <Icon>
+      <path d="M6.5 10a5.5 5.5 0 1 1 11 0c0 4 1.5 5.5 2 6.5H4.5c.5-1 2-2.5 2-6.5Z" />
+      <path d="M10 19a2 2 0 0 0 4 0" />
+    </Icon>
+  );
+}
+
 export type SettingsSectionKey =
-  | "general" | "members" | "statuses" | "labels" | "workflows" | "mcpSettings" | "webhooks" | "usage"
-  | "desktop" | "profile" | "tokens" | "appearance";
+  | "general" | "members" | "statuses" | "labels" | "workflows" | "code" | "mcpSettings" | "webhooks" | "usage"
+  | "desktop" | "profile" | "notifications" | "tokens" | "appearance";
 
 export type SettingsView = { section: SettingsSectionKey; workflow?: "new" | { id: string } };
 
@@ -70,12 +92,16 @@ export const SETTINGS_SECTIONS: readonly SettingsSection[] = [
     },
   },
   {
+    key: "code", group: "workspace", href: paths.settingsCode, labelKey: "settingsCode", icon: CodeBranchIcon,
+    keywords: `code git github repository pr pull request ${t("settingsCodeKeywords")} ${settingsKeywords}`, render: () => <CodeSettingsPage />,
+  },
+  {
     key: "mcpSettings", group: "workspace", href: paths.mcpSettings, labelKey: "mcpSettings", icon: ConnectorIcon,
     keywords: `mcp servers connectors ${settingsKeywords}`, render: () => <MCPSettingsPage />,
   },
   {
     key: "webhooks", group: "workspace", href: paths.settingsWebhooks, labelKey: "settingsWebhooks", icon: SpeechIcon,
-    keywords: `webhooks bots slack feishu telegram im ${t("settingsWebhooksKeywords")} ${settingsKeywords}`, render: () => <WebhooksPage />,
+    keywords: `webhooks bots slack feishu telegram weixin im ${t("settingsWebhooksKeywords")} ${settingsKeywords}`, render: () => <WebhooksPage />,
   },
   {
     key: "usage", group: "workspace", href: paths.settingsUsage, labelKey: "usage", icon: BarChartIcon,
@@ -84,6 +110,10 @@ export const SETTINGS_SECTIONS: readonly SettingsSection[] = [
   {
     key: "profile", group: "personal", href: paths.settingsProfile, labelKey: "settingsProfile", icon: UserIcon,
     keywords: `profile account name ${t("settingsProfileKeywords")} ${settingsKeywords}`, render: () => <ProfileSettingsPage />,
+  },
+  {
+    key: "notifications", group: "personal", href: paths.settingsNotifications, labelKey: "settingsNotifications", icon: BellIcon,
+    keywords: `notifications alerts desktop mentions ${t("settingsNotificationsKeywords")} ${settingsKeywords}`, render: () => <NotificationsSettingsPage />,
   },
   {
     key: "tokens", group: "personal", href: paths.settingsTokens, labelKey: "tokens", icon: KeyIcon,

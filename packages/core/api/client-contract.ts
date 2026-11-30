@@ -20,6 +20,15 @@ import type { IssueUsage, UsageBudget, UsageBudgetUpdateInput, UsageSummary, Usa
 import type { Status, CreateStatusInput, UpdateStatusInput, ReorderStatusesInput } from "../statuses/schema";
 import type { CreateLabelInput, Label, LabelList, UpdateLabelInput } from "../labels/schema";
 import type { CreatedWebhook, CreateWebhookInput, UpdateWebhookInput, Webhook, WebhookList } from "../webhooks/schema";
+import type {
+  UpdateWorkspaceCodeSettingsInput, WorkspaceCodeSettings, WorkspaceRepositoryList,
+} from "../code-settings/schema";
+import type {
+  NotificationPreferences, UpdateNotificationPreferencesInput,
+} from "../notifications/schema";
+import type {
+  MessagingChannelList, WeixinQRPoll, WeixinQRSession,
+} from "../messaging-channels/schema";
 import type { CreateSavedIssueViewInput, SavedIssueView, SavedIssueViewList, UpdateSavedIssueViewInput } from "../issue-views/schema";
 import type { Workflow, CreateWorkflowInput, UpdateWorkflowInput } from "../workflows/schema";
 import type { Project, ProjectList, ProjectWorkflowPreview, CreateProjectInput, UpdateProjectInput, UpdateProjectWorkflowInput } from "../projects/schema";
@@ -64,11 +73,16 @@ export interface ApiClient {
   getMe(scope?: RequestScope): Promise<Me>;
   updateName(name: string): Promise<{ user: User }>;
   updateMe(input: UpdateMeInput): Promise<{ user: User }>;
+  getNotificationPreferences(scope?: RequestScope): Promise<NotificationPreferences>;
+  updateNotificationPreferences(input: UpdateNotificationPreferencesInput): Promise<NotificationPreferences>;
   listSessions(scope?: RequestScope): Promise<{ sessions: AuthSession[] }>;
   revokeSession(id: string): Promise<void>;
   revokeOtherSessions(): Promise<RevokeOtherSessionsResult>;
   createWorkspace(input: CreateWorkspaceInput): Promise<Workspace>;
   updateWorkspace(input: UpdateWorkspaceInput): Promise<Workspace>;
+  getWorkspaceCodeSettings(scope?: RequestScope): Promise<WorkspaceCodeSettings>;
+  updateWorkspaceCodeSettings(input: UpdateWorkspaceCodeSettingsInput, scope?: WriteScope): Promise<WorkspaceCodeSettings>;
+  listWorkspaceRepositories(scope?: RequestScope): Promise<WorkspaceRepositoryList>;
   listTokens(scope?: RequestScope): Promise<{ tokens: AccessToken[] }>;
   createToken(input: CreateTokenInput): Promise<CreatedAccessToken>;
   revokeToken(id: string): Promise<void>;
@@ -77,6 +91,10 @@ export interface ApiClient {
   updateWebhook(id: string, input: UpdateWebhookInput): Promise<Webhook>;
   deleteWebhook(id: string): Promise<void>;
   testWebhook(id: string): Promise<Webhook>;
+  listMessagingChannels(agentId?: string, scope?: RequestScope): Promise<MessagingChannelList>;
+  startWeixinQR(agentId: string, scope?: WriteScope): Promise<WeixinQRSession>;
+  pollWeixinQR(agentId: string, sessionId: string, scope?: RequestScope): Promise<WeixinQRPoll>;
+  deleteMessagingChannel(id: string, scope?: WriteScope): Promise<void>;
   listMembers(scope?: RequestScope): Promise<MemberList>;
   updateMemberRole(userId: string, role: WorkspaceRole, scope?: WriteScope): Promise<Member>;
   removeMember(userId: string, scope?: WriteScope): Promise<void>;

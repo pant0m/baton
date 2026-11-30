@@ -113,12 +113,19 @@ export function agentBody(input: UpdateAgentInput & { autoBindDefaults?: boolean
   };
 }
 
-const AgentWorkloadSchema = z.object({
+export const AgentWorkloadSchema = z.object({
   agent_id: z.string(),
   online: z.boolean(),
   queued: z.int().nonnegative(),
   running: z.int().nonnegative(),
-}).transform(({ agent_id, ...workload }) => ({ agentId: agent_id, ...workload }));
+  run_count: z.number().int().nonnegative().nullish().transform(value => value ?? 0),
+  last_active_at: timestamp.nullish().transform(value => value ?? null),
+}).transform(({ agent_id, run_count, last_active_at, ...workload }) => ({
+  agentId: agent_id,
+  ...workload,
+  runCount: run_count,
+  lastActiveAt: last_active_at,
+}));
 
 export const AgentWorkloadListSchema = z.object({ agents: z.array(AgentWorkloadSchema) });
 export type AgentWorkload = z.infer<typeof AgentWorkloadSchema>;

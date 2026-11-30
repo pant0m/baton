@@ -7,14 +7,16 @@ import {
 } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useId, useState } from "react";
-import { t } from "../i18n";
+import { formatCount, formatDateTime, t } from "../i18n";
 import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
 import { NavigationLink, useNavigation } from "../platform/navigation";
-import { useRuntimes } from "../shared/runtime-display";
+import { RuntimeCLIBadge, RuntimeStatus, useRuntimes } from "../shared/runtime-display";
 import { LoadFeedback } from "../shared/load-feedback";
-import { AgentRuntime, canManageAgents } from "../shared/agent-display";
+import { canManageAgents } from "../shared/agent-display";
+import { useAgentWorkload } from "../shared/agent-workload";
 import { AgentGuardrailBadges } from "./agent-fields";
+import { formatAgentRelativeTime } from "./agent-relative-time";
 import { CreateAgentWizard } from "./create-agent-wizard";
 import { GenerateAgentDialog } from "./generate-agent-dialog";
 import { WorkforceHeader } from "./workforce-header";
@@ -28,8 +30,10 @@ export function AgentsPage() {
   const { push } = useNavigation();
   const agentsQuery = useQuery(agentsQueryOptions(api, workspace.id, { includeArchived: true }));
   const runtimesQuery = useRuntimes();
+  const workloadByAgentId = useAgentWorkload();
   const [archived, setArchived] = useState(false);
   const [dialog, setDialog] = useState<DialogState>();
+  const [mountedAt] = useState(() => Date.now());
   const generationHint = useId();
   const close = () => setDialog(undefined);
   const canManage = canManageAgents(workspace.role);
@@ -81,21 +85,34 @@ export function AgentsPage() {
       {!!agents?.length && (
         <DataTable>
           <TableHead>
-            {(["agentName", "agentRuntime", "agentModel", "agentConcurrency"] as const).map(key => (
-              <TableHeaderCell key={key}>{t(key)}</TableHeaderCell>
-            ))}
+            <TableHeaderCell>{t("agentName")}</TableHeaderCell>
+            <TableHeaderCell>{t("agentRuntime")}</TableHeaderCell>
+            <TableHeaderCell>{t("agentModel")}</TableHeaderCell>
+            <TableHeaderCell className="hidden md:table-cell">{t("agentLastActive")}</TableHeaderCell>
+            <TableHeaderCell align="end" className="hidden sm:table-cell">{t("agentRunCount")}</TableHeaderCell>
+            <TableHeaderCell align="end" className="hidden xl:table-cell">{t("agentConcurrency")}</TableHeaderCell>
+            <TableHeaderCell>{t("agentStatus")}</TableHeaderCell>
           </TableHead>
           <TableBody>
             {agents.map(agent => {
               const boundRuntime = agent.runtimeId ? runtimeById.get(agent.runtimeId) : undefined;
-              const dotTone = agent.archivedAt ? "offline" : boundRuntime?.online ? "online" : "offline";
+              const workload = workloadByAgentId.get(agent.id);
+              const isBusy = Boolean(boundRuntime?.online && (workload?.running ?? 0) > 0);
+              const dotTone = agent.archivedAt
+                ? "offline"
+                : boundRuntime?.online
+                  ? (isBusy ? "busy" : "online")
+                  : "offline";
+              const runCount = workload?.runCount ?? 0;
+              const lastActiveAt = workload?.lastActiveAt ?? null;
+
               return (
                 <TableRow key={agent.id}>
                   <TableHeaderCell scope="row" className="min-w-44">
                     <div className="flex items-start gap-3">
                       <Avatar name={agent.name} kind="agent" size="sm" className="mt-0.5"
                         avatar={agent.avatar} seed={agent.id} isChiefOfStaff={agent.isChiefOfStaff}
-                        badge={<StatusDot tone={dotTone} />} />
+                        badge={<StatusDot tone={dotTone} pulse={dotTone === "busy"} />} />
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-2">
                           <NavigationLink variant="title" className="wrap-anywhere" href={paths.agent(workspace.slug, agent.id)}>{agent.name}</NavigationLink>
@@ -106,9 +123,61 @@ export function AgentsPage() {
                       </div>
                     </div>
                   </TableHeaderCell>
-                  <TableCell><AgentRuntime runtimeId={agent.runtimeId} runtimes={runtimes} cli="kind" /></TableCell>
-                  <TableCell className="text-caption text-muted wrap-anywhere">{agent.model || t("agentDefault")}</TableCell>
-                  <TableCell className="tabular-nums">{agent.maxConcurrency}</TableCell>
+                  <TableCell>
+                    {!agent.runtimeId ? (
+                      <span className="text-caption text-muted">{t("agentNoRuntime")}</span>
+                    ) : runtimes === undefined ? (
+                      <code className="text-caption wrap-anywhere">{agent.runtimeId}</code>
+                    ) : !boundRuntime ? (
+                      <span className="text-caption text-muted">{t("agentRuntimeUnavailable")}</span>
+                    ) : (
+                      <div className="flex flex-wrap items-center gap-2">
+                        <RuntimeCLIBadge cliKind={boundRuntime.cliKind} />
+                        <span className="text-caption text-muted wrap-anywhere">{boundRuntime.machineName}</span>
+                      </div>
+                    )}
+                  </TableCell>
+                  <TableCell className="max-w-44">
+                    {agent.model ? (
+                      <span
+                        title={agent.model}
+                        className="inline-flex max-w-full items-center rounded-md border border-divider bg-surface-subtle/60 px-2 py-0.5 font-mono text-dense text-ink"
+                      >
+                        <span className="truncate">{agent.model}</span>
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center rounded-md border border-divider/70 bg-surface-subtle/30 px-2 py-0.5 font-mono text-dense text-muted">
+                        {t("agentModelDefault")}
+                      </span>
+                    )}
+                  </TableCell>
+                  <TableCell className="hidden whitespace-nowrap text-caption text-muted tabular-nums md:table-cell">
+                    {lastActiveAt ? (
+                      <time dateTime={lastActiveAt} title={formatDateTime(lastActiveAt)}>
+                        {formatAgentRelativeTime(lastActiveAt, mountedAt)}
+                      </time>
+                    ) : (
+                      <span>{t("agentNeverRun")}</span>
+                    )}
+                  </TableCell>
+                  <TableCell numeric className="hidden text-caption text-ink sm:table-cell">
+                    {t("agentRunCountValue", { count: formatCount(runCount) })}
+                  </TableCell>
+                  <TableCell numeric className="hidden text-caption text-muted xl:table-cell">
+                    {agent.maxConcurrency}
+                  </TableCell>
+                  <TableCell className="whitespace-nowrap">
+                    {runtimes === undefined ? (
+                      <span className="text-muted">—</span>
+                    ) : isBusy ? (
+                      <Badge tone="info">
+                        <StatusDot tone="busy" pulse />
+                        {t("agentStatusOnlineRunning")}
+                      </Badge>
+                    ) : (
+                      <RuntimeStatus online={Boolean(boundRuntime?.online)} />
+                    )}
+                  </TableCell>
                 </TableRow>
               );
             })}

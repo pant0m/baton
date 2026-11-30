@@ -234,6 +234,7 @@ test("ChatsPage lists private chats, toggles archived filter, and creates a chat
   expect(await screen.findByText(t("chatArchivedBadge"))).toBeTruthy();
 
   click(t("chatNew"));
+  click(t("chatQuickPickerAdvanced"));
   const dialog = await screen.findByRole("dialog");
   expect(within(dialog).getByText("Coder Bot")).toBeTruthy();
   expect(within(dialog).getByText("pi")).toBeTruthy();
@@ -704,6 +705,7 @@ test("gates chat creation and plaintext send while runtime or owner lookup is pe
   });
 
   click(t("chatNew"));
+  click(t("chatQuickPickerAdvanced"));
   const dialog = await screen.findByRole("dialog");
   await within(dialog).findByText("Coder Bot");
   const submitButton = within(dialog).getByRole("button", { name: t("chatCreateSubmit") }) as HTMLButtonElement;

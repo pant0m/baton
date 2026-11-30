@@ -5,6 +5,7 @@ import { authKeys } from "../auth/queries";
 import type { CommentList } from "../comments/schema";
 import type { SavedIssueView, SavedIssueViewList } from "../issue-views/schema";
 import type { IssueDetail } from "../issues/schema";
+import { notificationKeys } from "../notifications/queries";
 import { tokenKeys } from "./tokens";
 import { workKeys, workPrefixes } from "./work-keys";
 
@@ -37,6 +38,22 @@ export function invalidateAccessTokens(client: QueryClient): Promise<void> {
 
 export function refreshWebhooks(client: QueryClient, wsId: string): Promise<void> {
   return refreshExactQuery(client, workKeys.webhooks(wsId));
+}
+
+export function refreshWorkspaceCodeSettings(client: QueryClient, wsId: string): Promise<void> {
+  return refreshExactQuery(client, workKeys.codeSettings(wsId));
+}
+
+export function refreshWorkspaceRepositories(client: QueryClient, wsId: string): Promise<void> {
+  return refreshExactQuery(client, workKeys.workspaceRepositories(wsId));
+}
+
+export function refreshNotificationPreferences(client: QueryClient): Promise<void> {
+  return refreshExactQuery(client, notificationKeys.preferences);
+}
+
+export function refreshMessagingChannels(client: QueryClient, wsId: string): Promise<void> {
+  return refreshQueries(client, [{ queryKey: workPrefixes.messagingChannels(wsId) }]);
 }
 
 // Projects

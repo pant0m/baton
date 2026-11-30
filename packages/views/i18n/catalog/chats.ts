@@ -177,4 +177,10 @@ export const chatMessages = {
   chatRunMetaDurationTools: "用时 {duration} · {count} 步",
   chatRunMetaDuration: "用时 {duration}",
   chatRunMetaTools: "{count} 步",
+  chatQuickPickerLabel: "快速选择智能体发起对话",
+  chatQuickPickerSearchLabel: "搜索智能体",
+  chatQuickPickerSearchPlaceholder: "搜索智能体...",
+  chatQuickPickerHeading: "我的智能体",
+  chatQuickPickerNoMatch: "没有匹配的智能体。",
+  chatQuickPickerAdvanced: "高级选项（团队共享 / 自定义标题）…",
 } as const;

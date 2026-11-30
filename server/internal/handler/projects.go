@@ -103,7 +103,7 @@ func toProjectResourceResponse(row db.ProjectResource) projectResourceResponse {
 	}
 }
 
-func (h *Handler) readProjectInput(w http.ResponseWriter, r *http.Request) (service.ProjectInput, bool) {
+func (h *Handler) readProjectInput(w http.ResponseWriter, r *http.Request, allowWorkflowID bool) (service.ProjectInput, bool) {
 	var payload struct {
 		Name        *string         `json:"name"`
 		Icon        *string         `json:"icon"`
@@ -121,13 +121,21 @@ func (h *Handler) readProjectInput(w http.ResponseWriter, r *http.Request) (serv
 	}) {
 		return service.ProjectInput{}, false
 	}
+	var workflowID *uuid.UUID
 	if payload.WorkflowID != nil {
-		writeValidationError(w, "workflow_id", "use the project workflow endpoint to change the workflow")
-		return service.ProjectInput{}, false
+		if !allowWorkflowID {
+			writeValidationError(w, "workflow_id", "use the project workflow endpoint to change the workflow")
+			return service.ProjectInput{}, false
+		}
+		if err := json.Unmarshal(payload.WorkflowID, &workflowID); err != nil || (workflowID != nil && *workflowID == uuid.Nil) {
+			writeValidationError(w, "workflow_id", "workflow_id must be a UUID or null")
+			return service.ProjectInput{}, false
+		}
 	}
 	in := service.ProjectInput{
 		Name: payload.Name, Icon: payload.Icon, Description: payload.Description, Status: payload.Status, Priority: payload.Priority,
-		SetLead: payload.Lead != nil,
+		SetLead:    payload.Lead != nil,
+		WorkflowID: workflowID,
 	}
 	if in.SetLead {
 		var lead *projectPerson
@@ -206,7 +214,7 @@ func (h *Handler) getProject(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) createProject(w http.ResponseWriter, r *http.Request) {
-	in, ok := h.readProjectInput(w, r)
+	in, ok := h.readProjectInput(w, r, true)
 	if !ok {
 		return
 	}
@@ -225,7 +233,7 @@ func (h *Handler) updateProject(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	in, ok := h.readProjectInput(w, r)
+	in, ok := h.readProjectInput(w, r, false)
 	if !ok {
 		return
 	}
@@ -307,6 +315,42 @@ func (h *Handler) deleteProject(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+type workspaceRepositoryResponse struct {
+	ID          uuid.UUID       `json:"id"`
+	ProjectID   uuid.UUID       `json:"project_id"`
+	ProjectName string          `json:"project_name"`
+	ProjectIcon string          `json:"project_icon"`
+	Kind        string          `json:"kind"`
+	Label       string          `json:"label"`
+	Ref         json.RawMessage `json:"ref"`
+	CreatedAt   time.Time       `json:"created_at"`
+}
+
+func (h *Handler) listWorkspaceRepositories(w http.ResponseWriter, r *http.Request) {
+	workspace, _, _ := middleware.WorkspaceFrom(r.Context())
+	rows, truncated, err := h.projects.ListWorkspaceRepositories(r.Context(), workspace.ID)
+	if err != nil {
+		h.writeProjectError(w, "list workspace repositories", err)
+		return
+	}
+	out := make([]workspaceRepositoryResponse, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, workspaceRepositoryResponse{
+			ID:          row.ID,
+			ProjectID:   row.ProjectID,
+			ProjectName: row.ProjectName,
+			ProjectIcon: row.ProjectIcon,
+			Kind:        row.Kind,
+			Label:       row.Label,
+			Ref:         row.Ref,
+			CreatedAt:   row.CreatedAt,
+		})
+	}
+	writeTruncatedJSON(w, http.StatusOK, truncated, struct {
+		Repositories []workspaceRepositoryResponse `json:"repositories"`
+	}{Repositories: out})
 }
 
 func (h *Handler) listProjectResources(w http.ResponseWriter, r *http.Request) {

@@ -55,6 +55,7 @@ export const workPrefixes = {
   issueViews: (wsId: string) => work(wsId, "issue-views"),
   issueDependencies: (wsId: string) => work(wsId, "issue-dependencies"),
   issueReviews: (wsId: string) => work(wsId, "issue-reviews"),
+  messagingChannels: (wsId: string) => work(wsId, "messaging-channels"),
 };
 
 export const workKeys = {
@@ -102,6 +103,9 @@ export const workKeys = {
   statuses: (wsId: string) => work(wsId, "statuses"),
   labels: (wsId: string) => work(wsId, "labels"),
   webhooks: (wsId: string) => work(wsId, "webhooks"),
+  codeSettings: (wsId: string) => work(wsId, "code-settings"),
+  workspaceRepositories: (wsId: string) => work(wsId, "workspace-repositories"),
+  messagingChannels: (wsId: string, agentId?: string) => [...workPrefixes.messagingChannels(wsId), agentId ?? null] as const,
   workflows: (wsId: string) => work(wsId, "workflows"),
   workflow: (wsId: string, id: string) => [...workPrefixes.workflow(wsId), id] as const,
   projects: (wsId: string) => work(wsId, "projects"),

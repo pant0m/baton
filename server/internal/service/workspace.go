@@ -2,9 +2,13 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -23,16 +27,77 @@ type CreateWorkspaceInput struct {
 	IssuePrefix string
 }
 
+type WorkspaceCodeSettings struct {
+	PRSidebarEnabled      bool   `json:"pr_sidebar_enabled"`
+	AutoLinkPR            bool   `json:"auto_link_pr"`
+	AddCoAuthoredBy       bool   `json:"add_co_authored_by"`
+	OnPRMergedStatusKey   string `json:"on_pr_merged_status_key"`
+	GitHubOAuthConfigured bool   `json:"github_oauth_configured"`
+}
+
+type storedWorkspaceCodeSettings struct {
+	PRSidebarEnabled    bool   `json:"pr_sidebar_enabled"`
+	AutoLinkPR          bool   `json:"auto_link_pr"`
+	AddCoAuthoredBy     bool   `json:"add_co_authored_by"`
+	OnPRMergedStatusKey string `json:"on_pr_merged_status_key"`
+}
+
+type UpdateWorkspaceCodeSettingsInput struct {
+	PRSidebarEnabled    *bool   `json:"pr_sidebar_enabled"`
+	AutoLinkPR          *bool   `json:"auto_link_pr"`
+	AddCoAuthoredBy     *bool   `json:"add_co_authored_by"`
+	OnPRMergedStatusKey *string `json:"on_pr_merged_status_key"`
+}
+
 type WorkspaceService struct {
 	eventSource
-	pool            *pgxpool.Pool
-	queries         *db.Queries
-	statuses        *StatusService
-	OnMemberRemoved func(workspaceID, userID uuid.UUID)
+	pool                  *pgxpool.Pool
+	queries               *db.Queries
+	statuses              *StatusService
+	githubOAuthConfigured bool
+	OnMemberRemoved       func(workspaceID, userID uuid.UUID)
 }
 
 func NewWorkspaceService(pool *pgxpool.Pool, queries *db.Queries, now func() time.Time) *WorkspaceService {
 	return &WorkspaceService{pool: pool, queries: queries, statuses: NewStatusService(pool, queries, now, StatusUsage{})}
+}
+
+func (s *WorkspaceService) SetGitHubOAuthConfigured(configured bool) {
+	s.githubOAuthConfigured = configured
+}
+
+func defaultStoredCodeSettings() storedWorkspaceCodeSettings {
+	return storedWorkspaceCodeSettings{
+		PRSidebarEnabled:    true,
+		AutoLinkPR:          true,
+		AddCoAuthoredBy:     false,
+		OnPRMergedStatusKey: "done",
+	}
+}
+
+func decodeWorkspaceCodeSettings(raw []byte, githubOAuthConfigured bool) WorkspaceCodeSettings {
+	stored := defaultStoredCodeSettings()
+	if len(raw) > 0 {
+		_ = json.Unmarshal(raw, &stored)
+	}
+	return WorkspaceCodeSettings{
+		PRSidebarEnabled:      stored.PRSidebarEnabled,
+		AutoLinkPR:            stored.AutoLinkPR,
+		AddCoAuthoredBy:       stored.AddCoAuthoredBy,
+		OnPRMergedStatusKey:   stored.OnPRMergedStatusKey,
+		GitHubOAuthConfigured: githubOAuthConfigured,
+	}
+}
+
+func validateOnPRMergedStatusKey(raw string) (string, error) {
+	key := strings.TrimSpace(raw)
+	if key == "" {
+		return "", nil
+	}
+	if !utf8.ValidString(key) || len(key) > 64 || strings.ContainsFunc(key, unicode.IsControl) {
+		return "", ErrValidation{Field: "on_pr_merged_status_key", Message: "on_pr_merged_status_key must be empty or at most 64 characters without control characters"}
+	}
+	return key, nil
 }
 
 func (s *WorkspaceService) Create(ctx context.Context, userID uuid.UUID, in CreateWorkspaceInput) (db.Workspace, error) {
@@ -149,4 +214,77 @@ func (s *WorkspaceService) ListMembers(ctx context.Context, workspaceID uuid.UUI
 		return rows[:workspaceMembersLimit], true, nil
 	}
 	return rows, false, nil
+}
+
+func (s *WorkspaceService) GetCodeSettings(ctx context.Context, wsID uuid.UUID) (WorkspaceCodeSettings, error) {
+	ws, err := s.queries.GetWorkspaceByID(ctx, wsID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return WorkspaceCodeSettings{}, ErrNotMember
+	}
+	if err != nil {
+		return WorkspaceCodeSettings{}, fmt.Errorf("load workspace code settings: %w", err)
+	}
+	return decodeWorkspaceCodeSettings(ws.CodeSettings, s.githubOAuthConfigured), nil
+}
+
+func (s *WorkspaceService) UpdateCodeSettings(ctx context.Context, wsID uuid.UUID, actor Actor, in UpdateWorkspaceCodeSettingsInput) (WorkspaceCodeSettings, error) {
+	var cleanKey *string
+	if in.OnPRMergedStatusKey != nil {
+		key, err := validateOnPRMergedStatusKey(*in.OnPRMergedStatusKey)
+		if err != nil {
+			return WorkspaceCodeSettings{}, err
+		}
+		cleanKey = &key
+	}
+	var result WorkspaceCodeSettings
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		q := s.queries.WithTx(tx)
+		if _, err := q.LockWorkspaceForWrite(ctx, wsID); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return ErrNotMember
+			}
+			return fmt.Errorf("lock workspace for code settings: %w", err)
+		}
+		ws, err := q.GetWorkspaceByID(ctx, wsID)
+		if err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return ErrNotMember
+			}
+			return fmt.Errorf("load workspace for code settings: %w", err)
+		}
+		stored := defaultStoredCodeSettings()
+		if len(ws.CodeSettings) > 0 {
+			_ = json.Unmarshal(ws.CodeSettings, &stored)
+		}
+		if in.PRSidebarEnabled != nil {
+			stored.PRSidebarEnabled = *in.PRSidebarEnabled
+		}
+		if in.AutoLinkPR != nil {
+			stored.AutoLinkPR = *in.AutoLinkPR
+		}
+		if in.AddCoAuthoredBy != nil {
+			stored.AddCoAuthoredBy = *in.AddCoAuthoredBy
+		}
+		if cleanKey != nil {
+			stored.OnPRMergedStatusKey = *cleanKey
+		}
+		encoded, err := json.Marshal(stored)
+		if err != nil {
+			return fmt.Errorf("encode workspace code settings: %w", err)
+		}
+		updated, err := q.UpdateWorkspaceCodeSettings(ctx, db.UpdateWorkspaceCodeSettingsParams{
+			ID:           wsID,
+			CodeSettings: encoded,
+		})
+		if err != nil {
+			return fmt.Errorf("update workspace code settings: %w", err)
+		}
+		result = decodeWorkspaceCodeSettings(updated.CodeSettings, s.githubOAuthConfigured)
+		return nil
+	})
+	if err != nil {
+		return WorkspaceCodeSettings{}, err
+	}
+	s.publish(wsID, actor, EventWorkspaceChanged, wsID)
+	return result, nil
 }

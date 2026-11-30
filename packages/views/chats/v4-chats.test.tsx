@@ -81,6 +81,7 @@ test("chat list filters by visibility, displays shared badge, and NewChatDialog 
 
   // Create a workspace-shared chat via NewChatDialog.
   fireEvent.click(screen.getByRole("button", { name: t("chatNew") }));
+  fireEvent.click(screen.getByRole("button", { name: t("chatQuickPickerAdvanced") }));
   const dialog = await screen.findByRole("dialog", { name: t("chatCreateTitle") });
   fireEvent.click(within(dialog).getByLabelText(new RegExp(t("chatVisibilityWorkspace"))));
   fireEvent.click(within(dialog).getByRole("button", { name: t("chatCreateSubmit") }));
@@ -202,9 +203,42 @@ test("NewChatDialog switches executor disclosure notice between private and work
   });
 
   fireEvent.click(await screen.findByRole("button", { name: t("chatNew") }));
+  fireEvent.click(screen.getByRole("button", { name: t("chatQuickPickerAdvanced") }));
   const dialog = await screen.findByRole("dialog", { name: t("chatCreateTitle") });
   expect(await within(dialog).findByText(t("chatPrivacyNotice", { machine: runtime.machine_name, owner: "Alice" }))).toBeTruthy();
 
   fireEvent.click(within(dialog).getByRole("radio", { name: new RegExp(t("chatVisibilityWorkspace"), "u") }));
   expect(await within(dialog).findByText(t("chatWorkspaceNotice", { machine: runtime.machine_name, owner: "Alice" }))).toBeTruthy();
+});
+
+test("QuickNewChatPopover filters agents and creates a private chat in one click", async () => {
+  const secondAgent = { ...activeAgent, id: "agent-2", name: "QA Reviewer", description: "Checks PR quality", runtime_id: runtime.id };
+  const createdChat = {
+    id: "chat-quick-1", workspace_id: workspace.id, owner_user_id: "alice", agent_id: secondAgent.id, title: "",
+    visibility: "private", auto_mode: false, next_turn_seq: 1, pending_draft_recovery: null, archived_at: null,
+    created_at: time, updated_at: time,
+  };
+  const { requests, navigation } = mountChats(<ChatsWorkbench><ChatsPage /></ChatsWorkbench>, (url, method) => {
+    if (url.pathname === "/api/chats" && method === "GET") return Response.json({ chats: [], next_cursor: null });
+    if (url.pathname === "/api/agents" && method === "GET") return Response.json({ agents: [agent, secondAgent] });
+    if (url.pathname === "/api/chats" && method === "POST") return Response.json({ chat: createdChat }, { status: 201 });
+  });
+
+  fireEvent.click(await screen.findByRole("button", { name: t("chatNew") }));
+  const popover = await screen.findByRole("dialog", { name: t("chatQuickPickerLabel") });
+  expect(within(popover).getByText(t("chatQuickPickerHeading"))).toBeTruthy();
+
+  const search = within(popover).getByLabelText(t("chatQuickPickerSearchLabel"));
+  expect(document.activeElement).toBe(search);
+  fireEvent.change(search, { target: { value: "QA" } });
+
+  expect(within(popover).queryByRole("button", { name: /Engineer/ })).toBeNull();
+  fireEvent.click(within(popover).getByRole("button", { name: /QA Reviewer/ }));
+
+  await waitFor(() => expect(requests).toContainEqual({
+    url: "/api/chats",
+    method: "POST",
+    body: { agent_id: secondAgent.id },
+  }));
+  await waitFor(() => expect(navigation.push).toHaveBeenCalledWith(paths.chat(workspace.slug, "chat-quick-1")));
 });

@@ -8,11 +8,12 @@ import {
   issueAttachmentsQueryOptions, issueChildrenQueryOptions, issueDependenciesQueryOptions, issueQueryOptions,
   issueReviewsQuery, issueRunsInfiniteQueryOptions, issueRunsQueryOptions, issueSearchQueryOptions, issuesQueryOptions,
   issueUsageQueryOptions, labelsQueryOptions, localSkillsQueryOptions, mcpServersQueryOptions, membersQueryOptions,
-  myReviewsQuery, pinsQueryOptions, projectQueryOptions, projectResourcesQueryOptions, projectsQueryOptions,
-  runInputsQueryOptions, runQueryOptions, runsQueryOptions, runtimesQueryOptions, runUsageQueryOptions,
-  savedIssueViewQueryOptions, savedIssueViewsQueryOptions, skillQueryOptions, skillsQueryOptions, squadQueryOptions,
-  squadsQueryOptions, statusesQueryOptions, usageBudgetQueryOptions, usageSummaryQueryOptions, webhooksQueryOptions,
-  workflowQueryOptions, workflowsQueryOptions, type ApiClient,
+  messagingChannelsQueryOptions, myReviewsQuery, pinsQueryOptions, projectQueryOptions, projectResourcesQueryOptions,
+  projectsQueryOptions, runInputsQueryOptions, runQueryOptions, runsQueryOptions, runtimesQueryOptions,
+  runUsageQueryOptions, savedIssueViewQueryOptions, savedIssueViewsQueryOptions, skillQueryOptions, skillsQueryOptions,
+  squadQueryOptions, squadsQueryOptions, statusesQueryOptions, usageBudgetQueryOptions, usageSummaryQueryOptions,
+  webhooksQueryOptions, workflowQueryOptions, workflowsQueryOptions, workspaceCodeSettingsQueryOptions,
+  workspaceRepositoriesQueryOptions, type ApiClient,
 } from "../index";
 
 const ws = "ws-explicit";
@@ -38,6 +39,10 @@ const queries: Array<[string, (api: ApiClient) => Options, string]> = [
   ["statuses", api => statusesQueryOptions(api, ws), "listStatuses"],
   ["labels", api => labelsQueryOptions(api, ws), "listLabels"],
   ["webhooks", api => webhooksQueryOptions(api, ws), "listWebhooks"],
+  ["workspace code settings", api => workspaceCodeSettingsQueryOptions(api, ws), "getWorkspaceCodeSettings"],
+  ["workspace repositories", api => workspaceRepositoriesQueryOptions(api, ws), "listWorkspaceRepositories"],
+  ["messaging channels", api => messagingChannelsQueryOptions(api, ws), "listMessagingChannels"],
+  ["agent messaging channels", api => messagingChannelsQueryOptions(api, ws, "agent-1"), "listMessagingChannels"],
   ["workflows", api => workflowsQueryOptions(api, ws), "listWorkflows"],
   ["workflow", api => workflowQueryOptions(api, ws, "workflow-1"), "getWorkflow"],
   ["projects", api => projectsQueryOptions(api, ws), "listProjects"],

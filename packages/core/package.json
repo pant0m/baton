@@ -31,7 +31,10 @@
     "./mcp": "./mcp/index.ts",
     "./runs": "./runs/index.ts",
     "./usage": "./usage/index.ts",
-    "./webhooks": "./webhooks/index.ts"
+    "./webhooks": "./webhooks/index.ts",
+    "./code-settings": "./code-settings/index.ts",
+    "./notifications": "./notifications/index.ts",
+    "./messaging-channels": "./messaging-channels/index.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",

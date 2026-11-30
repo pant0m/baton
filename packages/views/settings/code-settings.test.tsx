@@ -1,0 +1,169 @@
+import { paths } from "@baton/core";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { expect, test } from "vitest";
+import { t } from "../i18n";
+import { click, fill, workspace } from "../test-support";
+import { CodeSettingsPage } from "./code-settings-page";
+import { failure, library, mountSettings } from "./settings-test-support";
+
+const timestamp = "2026-11-30T08:00:00Z";
+
+function makeCodeSettings(overrides: Record<string, unknown> = {}) {
+  return {
+    pr_sidebar_enabled: true,
+    auto_link_pr: true,
+    add_co_authored_by: false,
+    on_pr_merged_status_key: "done",
+    github_oauth_configured: true,
+    ...overrides,
+  };
+}
+
+function makeProject(id: string, name: string, icon = "") {
+  return {
+    id, name, icon, description: "", status: "in_progress", priority: "none", lead: null,
+    start_date: null, target_date: null, workflow_id: "default", uses_default: true,
+    creator: { type: "member", id: "alice" }, created_at: timestamp, updated_at: timestamp,
+    progress: { done: 0, total: 0, cancelled: 0, percent: 0 },
+  };
+}
+
+test("CodeSettingsPage shows GitHub OAuth status, lists and adds repositories, and updates PR sync settings", async () => {
+  let codeSettings = makeCodeSettings();
+  const projects = [makeProject("proj-1", "Backend", "🦊")];
+  let repositories: Record<string, unknown>[] = [];
+
+  const { writes } = mountSettings(<CodeSettingsPage />, (path, method, body) => {
+    const input = (body ?? {}) as Record<string, unknown>;
+    if (path === "/api/workspace/code-settings" && method === "GET") {
+      return Response.json({ code_settings: codeSettings });
+    }
+    if (path === "/api/workspace/code-settings" && method === "PATCH") {
+      codeSettings = { ...codeSettings, ...input };
+      return Response.json({ code_settings: codeSettings });
+    }
+    if (path === "/api/workspace/repositories" && method === "GET") {
+      return Response.json({ repositories });
+    }
+    if (path === "/api/statuses" && method === "GET") {
+      return Response.json({ statuses: library });
+    }
+    if (path === "/api/projects" && method === "GET") {
+      return Response.json({ projects });
+    }
+    if (path === "/api/runtimes" && method === "GET") {
+      return Response.json({ runtimes: [] });
+    }
+    if (path === "/api/projects/proj-1/resources" && method === "POST") {
+      const created = {
+        id: "res-1",
+        project_id: "proj-1",
+        kind: input.kind,
+        label: input.label ?? "",
+        position: 0,
+        ref: input.ref,
+        created_by: "alice",
+        created_at: timestamp,
+        updated_at: timestamp,
+      };
+      repositories = [{
+        id: "res-1",
+        project_id: "proj-1",
+        project_name: "Backend",
+        project_icon: "🦊",
+        kind: input.kind,
+        label: input.label ?? "",
+        ref: input.ref,
+        created_at: timestamp,
+      }];
+      return Response.json(created, { status: 201 });
+    }
+    return failure("not_found", 404);
+  });
+
+  expect(await screen.findByText(t("codeHostingOauthConfigured"))).toBeTruthy();
+  expect(screen.getByText(t("codeReposEmpty"))).toBeTruthy();
+
+  // Add a Git repository from the workspace code settings dialog.
+  click(t("codeReposAdd"));
+  const dialog = within(await screen.findByRole("dialog", { name: t("codeReposAdd") }));
+  fill(t("projectRepositoryUrl"), "not a url");
+  fireEvent.click(dialog.getByRole("button", { name: t("projectAdd") }));
+  expect(dialog.getByText(t("projectRepositoryUrlInvalid"))).toBeTruthy();
+
+  fill(t("projectRepositoryUrl"), "https://github.com/acme/backend.git");
+  fireEvent.click(dialog.getByRole("button", { name: t("projectAdd") }));
+
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(await screen.findByText("https://github.com/acme/backend.git")).toBeTruthy();
+  expect(screen.getByText(t("codeRepoKindGit"))).toBeTruthy();
+  const projectLink = screen.getByRole("link", { name: "Backend" });
+  expect(projectLink.getAttribute("href")).toBe(paths.project(workspace.slug, "proj-1"));
+
+  // Toggle Co-authored-by switch and change PR merged status.
+  const coAuthorSwitch = screen.getByRole<HTMLInputElement>("switch", { name: t("codeCoAuthoredByLabel") });
+  expect(coAuthorSwitch.checked).toBe(false);
+  fireEvent.click(coAuthorSwitch);
+  await waitFor(() => expect(coAuthorSwitch.checked).toBe(true));
+  expect(screen.getByText(t("saved"))).toBeTruthy();
+
+  const statusSelect = screen.getByLabelText<HTMLSelectElement>(t("codeOnPrMergedLabel"));
+  expect(statusSelect.value).toBe("done");
+  fireEvent.change(statusSelect, { target: { value: "" } });
+  await waitFor(() => expect(statusSelect.value).toBe(""));
+
+  expect(writes).toEqual([
+    {
+      path: "/api/projects/proj-1/resources",
+      method: "POST",
+      body: {
+        kind: "repository",
+        label: "backend",
+        ref: { url: "https://github.com/acme/backend.git" },
+      },
+    },
+    {
+      path: "/api/workspace/code-settings",
+      method: "PATCH",
+      body: { add_co_authored_by: true },
+    },
+    {
+      path: "/api/workspace/code-settings",
+      method: "PATCH",
+      body: { on_pr_merged_status_key: "" },
+    },
+  ]);
+});
+
+test("non-admin members see CodeSettingsPage in read-only mode with unconfigured OAuth badge", async () => {
+  const repos = [{
+    id: "res-local",
+    project_id: "proj-2",
+    project_name: "Web",
+    project_icon: "✨",
+    kind: "local_directory",
+    label: "Local Web",
+    ref: { machine_id: "mac-1", path: "/work/web", mode: "in_place" },
+    created_at: timestamp,
+  }];
+
+  mountSettings(<CodeSettingsPage />, path => {
+    if (path === "/api/workspace/code-settings") {
+      return Response.json({ code_settings: makeCodeSettings({ github_oauth_configured: false }) });
+    }
+    if (path === "/api/workspace/repositories") return Response.json({ repositories: repos });
+    if (path === "/api/statuses") return Response.json({ statuses: library });
+    if (path === "/api/projects") return Response.json({ projects: [] });
+    return failure("not_found", 404);
+  }, "member");
+
+  expect(await screen.findByText(t("codeSettingsReadOnly"))).toBeTruthy();
+  expect(await screen.findByText(t("codeHostingNotConnected"))).toBeTruthy();
+  expect(await screen.findByText(t("codeRepoKindLocal"))).toBeTruthy();
+  expect(screen.getByText("/work/web")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: t("codeReposAdd") })).toBeNull();
+  for (const sw of screen.getAllByRole<HTMLInputElement>("switch")) {
+    expect(sw.disabled).toBe(true);
+  }
+  expect(screen.getByLabelText<HTMLSelectElement>(t("codeOnPrMergedLabel")).disabled).toBe(true);
+});

@@ -176,6 +176,7 @@ export function applyRealtimeEvents(client: QueryClient, wsId: string, events: r
         if (parsed.success) include(workKeys.project(wsId, parsed.data.id));
         else include(workPrefixes.project(wsId), false);
         include(workKeys.projects(wsId));
+        include(workKeys.workspaceRepositories(wsId));
         include(workKeys.pins(wsId));
         break;
       }
@@ -191,6 +192,7 @@ export function applyRealtimeEvents(client: QueryClient, wsId: string, events: r
         } else include(workPrefixes.project(wsId), false);
         includeIssueFamilies();
         include(workKeys.projects(wsId));
+        include(workKeys.workspaceRepositories(wsId));
         allLists = true;
         include(workKeys.pins(wsId));
         // Views saved on the deleted project's page are removed with it.
@@ -201,6 +203,7 @@ export function applyRealtimeEvents(client: QueryClient, wsId: string, events: r
         const parsed = projectRefSchema.safeParse(payload);
         if (parsed.success) include(workKeys.projectResources(wsId, parsed.data.project_id));
         else include(workPrefixes.projectResources(wsId), false);
+        include(workKeys.workspaceRepositories(wsId));
         break;
       }
       case "label:changed":
@@ -210,6 +213,7 @@ export function applyRealtimeEvents(client: QueryClient, wsId: string, events: r
         includeIssueFamilies();
         break;
       case "workspace:changed":
+        include(workKeys.codeSettings(wsId));
         workspaceChanged = true;
         break;
       case "member:changed":

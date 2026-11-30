@@ -7,6 +7,7 @@ import { failure, mountSettings } from "../settings/settings-test-support";
 import { activeAgent, archivedAgent, workspace } from "../test-support";
 import { connectCommands, desktopReleasesUrl, detectConnectOS, newOnlineRuntime, onlineRuntimeIds, resolveAppUrl, resolveServerUrl } from "./connect-commands";
 import { cliKindTone } from "../shared/runtime-display";
+import { CLILogo } from "../shared/cli-logo";
 import { RuntimesPage } from "./runtimes-page";
 
 const timestamp = "2026-11-27T00:00:00Z";
@@ -206,7 +207,7 @@ test("multi-CLI machines collapse into one row with overflow chip, local machine
     "admin",
   );
 
-  // Online-only view groups the 4 online CLIs into a single machine row with 本机 badge and idle load.
+  // Online-only view groups the 4 online CLIs into a single machine row with 本机 badge, stacked CLI logo tiles, and idle load.
   const row = await screen.findByRole("row", { name: /Build station/u });
   expect(screen.getAllByRole("row", { name: /Build station/u })).toHaveLength(1);
   expect(await within(row).findByText(t("runtimeThisMachine"))).toBeTruthy();
@@ -215,6 +216,11 @@ test("multi-CLI machines collapse into one row with overflow chip, local machine
   expect(within(row).getByText("Claude Code")).toBeTruthy();
   expect(within(row).getByText("Codex")).toBeTruthy();
   expect(within(row).getByText("Grok")).toBeTruthy();
+  expect(row.querySelector('[data-cli-logo="pi"]')).toBeTruthy();
+  expect(row.querySelector('[data-cli-logo="claude"]')).toBeTruthy();
+  expect(row.querySelector('[data-cli-logo="codex"]')).toBeTruthy();
+  expect(row.querySelector('[data-cli-logo="grok"]')).toBeTruthy();
+  expect(within(row).getByTitle("Claude Code 2.1.0")).toBeTruthy();
 
   // Showing offline adds the 5th CLI (+1 overflow chip) and auto-expands the machine so the offline CLI can be deleted.
   fireEvent.click(screen.getByLabelText(t("runtimeShowOffline")));
@@ -511,5 +517,50 @@ test("each runtime shows a tinted engine badge with its version while keeping th
     expect(within(cell).getByText(version)).toBeTruthy();
     expect(row.getByRole("button", { name: t("runtimeExpandMachine", { name: machine }) })).toBeTruthy();
     expect(row.queryByRole("button", { name: t("runtimeDelete") })).toBeNull();
+  }
+});
+
+test("CLILogo renders pure vector SVG marks for all supported CLIs and falls back cleanly for unknown kinds", () => {
+  const kinds = [
+    ["claude", "claude"],
+    ["claude_code", "claude"],
+    ["codex", "codex"],
+    ["openai", "codex"],
+    ["antigravity", "antigravity"],
+    ["cursor", "cursor"],
+    ["cursor_cli", "cursor"],
+    ["grok", "grok"],
+    ["xai", "grok"],
+    ["opencode", "opencode"],
+    ["pi", "pi"],
+    ["gemini", "gemini"],
+    ["qoder", "qoder"],
+    ["kiro", "kiro"],
+    ["cline", "cline"],
+    ["hermes", "hermes"],
+    ["openclaw", "openclaw"],
+    ["praisonai", "praisonai"],
+    ["qwen", "qwen"],
+    ["copilot", "copilot"],
+    ["amp", "amp"],
+    ["custom-cli", "generic"],
+  ] as const;
+
+  const { container } = mountSettings(
+    <div>
+      {kinds.map(([cli], idx) => (
+        <CLILogo key={`${cli}-${idx}`} cli={cli} size="sm" />
+      ))}
+    </div>,
+    () => Response.json({ runtimes: [] }),
+  );
+
+  const svgs = [...container.querySelectorAll("svg[data-cli-logo]")];
+  expect(svgs).toHaveLength(kinds.length);
+  for (let i = 0; i < kinds.length; i += 1) {
+    const svg = svgs[i]!;
+    expect(svg.getAttribute("data-cli-logo")).toBe(kinds[i]![1]);
+    expect(svg.getAttribute("aria-hidden")).toBe("true");
+    expect(svg.querySelector("text")).toBeNull();
   }
 });

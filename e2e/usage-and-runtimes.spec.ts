@@ -96,6 +96,7 @@ test("usage analytics separate task runs from the caller's private chats", async
 
     await page.goto(`/${owner.slug}/chats`);
     await button(page, t("chatNew")).click();
+    await button(page, t("chatQuickPickerAdvanced")).click();
     const form = page.getByRole("dialog", { name: t("chatCreateTitle"), exact: true });
     await form.getByRole("radio", { name: new RegExp(agent.name, "u") }).check();
     await label(form, t("chatCreateTitleLabel")).fill("Private usage check");

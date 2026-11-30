@@ -123,6 +123,7 @@ func newServer(t *testing.T, deps handler.Deps, opts ...Option) *Server {
 	h := handler.New(deps)
 	server := httptest.NewServer(h.Routes())
 	t.Cleanup(h.CloseWebhooks)
+	t.Cleanup(h.CloseWeixin)
 	t.Cleanup(server.Close)
 	t.Cleanup(deps.Realtime.Close)
 	return &Server{URL: server.URL, Realtime: deps.Realtime, Pool: pool, Clock: clock, Logs: logs, StorageDir: cfg.StorageDir}

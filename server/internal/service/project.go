@@ -50,6 +50,8 @@ type ProjectInput struct {
 	SetLead                                   bool
 	// Nil leaves the date unchanged. An invalid pgtype.Date clears it.
 	StartDate, TargetDate *pgtype.Date
+	// WorkflowID is optional on project creation.
+	WorkflowID *uuid.UUID
 }
 
 // ProjectDeletedHook runs inside the delete transaction after locking the project.
@@ -130,10 +132,23 @@ func (s *ProjectService) Create(ctx context.Context, wsID, actor uuid.UUID, in P
 		if err := validateProjectLead(ctx, q, wsID, in); err != nil {
 			return err
 		}
+		var workflowID pgtype.UUID
+		if in.WorkflowID != nil {
+			target, err := projectWorkflowTarget(ctx, q, wsID, in.WorkflowID)
+			if err != nil {
+				return err
+			}
+			if _, err := lockWorkflow(ctx, q, wsID, target.ID); err != nil {
+				return err
+			}
+			if !target.IsDefault {
+				workflowID = pgconv.UUID(target.ID)
+			}
+		}
 		created, err := q.CreateProject(ctx, db.CreateProjectParams{
 			WorkspaceID: wsID, Name: row.Name, Icon: row.Icon, Description: row.Description,
 			Status: row.Status, Priority: row.Priority, LeadType: row.LeadType, LeadID: row.LeadID,
-			StartDate: row.StartDate, TargetDate: row.TargetDate,
+			StartDate: row.StartDate, TargetDate: row.TargetDate, WorkflowID: workflowID,
 			CreatorType: ActorMember, CreatorID: actor, CreatedAt: s.now(),
 		})
 		if err != nil {

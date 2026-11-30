@@ -65,6 +65,22 @@ type resourceRef struct {
 }
 
 const projectResourceListLimit = 200
+const workspaceRepositoryListLimit = 500
+
+func (s *ProjectService) ListWorkspaceRepositories(ctx context.Context, wsID uuid.UUID) ([]db.ListWorkspaceRepositoriesRow, bool, error) {
+	rows, err := s.queries.ListWorkspaceRepositories(ctx, db.ListWorkspaceRepositoriesParams{
+		WorkspaceID: wsID,
+		PageSize:    workspaceRepositoryListLimit + 1,
+	})
+	if err != nil {
+		return nil, false, fmt.Errorf("list workspace repositories: %w", err)
+	}
+	truncated := len(rows) > workspaceRepositoryListLimit
+	if truncated {
+		rows = rows[:workspaceRepositoryListLimit]
+	}
+	return rows, truncated, nil
+}
 
 func (s *ProjectService) ListResources(ctx context.Context, wsID, projectID uuid.UUID) ([]db.ProjectResource, bool, error) {
 	var resources []db.ProjectResource

@@ -1,26 +1,30 @@
 "use client";
 
 import {
-  agentQueryOptions, membersQueryOptions, paths, runsQueryOptions, useArchiveAgentMutation, useRestoreAgentMutation,
-  type Agent, type Runtime,
+  agentQueryOptions, cliKindLabel, membersQueryOptions, paths, runsQueryOptions, useArchiveAgentMutation,
+  useRestoreAgentMutation, type Agent, type Runtime,
 } from "@baton/core";
-import { Avatar, Badge, Button, ConfirmDialog, SpeechIcon, StatusDot } from "@baton/ui";
+import { Avatar, Badge, Button, ConfirmDialog, SettingsGearIcon, SpeechIcon, StatusDot } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
 import { NewChatDialog } from "../chats/new-chat-dialog";
 import { useQuickChat } from "../chats/quick-chat-context";
 import { errorMessage } from "../shared/error-message";
-import { t } from "../i18n";
+import { formatCount, formatDateTime, t } from "../i18n";
 import { useWorkspace } from "../platform/workspace-guard";
 import { AgentMCPPanel } from "../mcp/agent-mcp-panel";
 import { useApi } from "../platform/api-context";
 import { NavigationLink } from "../platform/navigation";
+import { CLILogo } from "../shared/cli-logo";
 import { RuntimeCLIBadge, RuntimeStatus, RuntimeTimestamp, useRuntimes } from "../shared/runtime-display";
 import { LoadFeedback } from "../shared/load-feedback";
 import { AgentRuntime, canManageAgents, thinkingLabel } from "../shared/agent-display";
+import { useAgentWorkload } from "../shared/agent-workload";
 import { AgentGuardrailBadges } from "./agent-fields";
 import { AgentForm } from "./agent-form";
 import { AgentRecentRuns } from "./agent-recent-runs";
+import { formatAgentRelativeTime } from "./agent-relative-time";
+import { AgentSettingsDialog } from "./agent-settings-dialog";
 import { AgentSkillsPanel } from "./agent-skills-panel";
 import { AssignIssueDialog } from "./assign-issue-dialog";
 import { findById, findMember } from "../shared/actor-directory";
@@ -52,6 +56,8 @@ function AgentDetail({ agent, runtimes }: { agent: Agent; runtimes?: readonly Ru
   const workspace = useWorkspace();
   const api = useApi();
   const members = useQuery(membersQueryOptions(api, workspace.id));
+  const workloadByAgentId = useAgentWorkload();
+  const workload = workloadByAgentId.get(agent.id);
   const recentRuns = useQuery({ ...runsQueryOptions(api, workspace.id, { agentId: agent.id, limit: 10 }), retry: false });
   const runningRuns = useQuery({ ...runsQueryOptions(api, workspace.id, { agentId: agent.id, status: "running", limit: 1 }), retry: false });
   const claimedRuns = useQuery({ ...runsQueryOptions(api, workspace.id, { agentId: agent.id, status: "claimed", limit: 1 }), retry: false });
@@ -62,7 +68,7 @@ function AgentDetail({ agent, runtimes }: { agent: Agent; runtimes?: readonly Ru
   const quickChat = useQuickChat();
   const archive = useArchiveAgentMutation(api, workspace.id);
   const restore = useRestoreAgentMutation(api, workspace.id);
-  const [dialog, setDialog] = useState<"edit" | "archive" | "restore" | "chat" | "assign">();
+  const [dialog, setDialog] = useState<"settings" | "edit" | "archive" | "restore" | "chat" | "assign">();
   const [mountedAt] = useState(() => Date.now());
   const close = () => setDialog(undefined);
   const statusMutation = dialog === "archive" ? archive : restore;
@@ -99,6 +105,10 @@ function AgentDetail({ agent, runtimes }: { agent: Agent; runtimes?: readonly Ru
           </div>
           {canManage && (
             <div className="flex flex-wrap gap-2">
+              <Button variant="secondary" size="sm" onClick={() => setDialog("settings")}>
+                <SettingsGearIcon />
+                {t("agentSettingsButton")}
+              </Button>
               <Button variant="secondary" size="sm" onClick={() => setDialog("edit")}>{t("agentEdit")}</Button>
               {(!agent.isChiefOfStaff || agent.archivedAt) && (
                 <Button variant="secondary" size="sm" onClick={() => setDialog(agent.archivedAt ? "restore" : "archive")}>
@@ -107,6 +117,34 @@ function AgentDetail({ agent, runtimes }: { agent: Agent; runtimes?: readonly Ru
               )}
             </div>
           )}
+        </div>
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+          {runtime && (
+            <span className="inline-flex items-center gap-1.5 rounded-md border border-divider bg-surface-subtle/50 px-2 py-0.5 text-caption text-ink">
+              <CLILogo cli={runtime.cliKind} size="xs" />
+              <span className="font-medium">{cliKindLabel(runtime.cliKind)}</span>
+              <span className="text-muted">· {runtime.machineName}</span>
+            </span>
+          )}
+          <span className="inline-flex items-center rounded-md border border-divider bg-surface-subtle/50 px-2 py-0.5 font-mono text-dense text-ink">
+            {agent.model || t("agentModelDefault")}
+          </span>
+          <span className="inline-flex items-center gap-1.5 text-caption text-muted tabular-nums">
+            <span>{t("agentRunCount")}</span>
+            <span className="font-medium text-ink">{formatCount(workload?.runCount ?? 0)}</span>
+          </span>
+          <span className="inline-flex items-center gap-1.5 text-caption text-muted tabular-nums">
+            <span>{t("agentLastActive")}</span>
+            <span className="font-medium text-ink">
+              {workload?.lastActiveAt ? (
+                <time dateTime={workload.lastActiveAt} title={formatDateTime(workload.lastActiveAt)}>
+                  {formatAgentRelativeTime(workload.lastActiveAt, mountedAt)}
+                </time>
+              ) : (
+                t("agentNeverRun")
+              )}
+            </span>
+          </span>
         </div>
         {agent.description && <p className="max-w-prose text-[13.5px] whitespace-pre-wrap text-muted wrap-anywhere">{agent.description}</p>}
         {canUseActions && <div className="flex flex-wrap gap-2">
@@ -229,6 +267,9 @@ function AgentDetail({ agent, runtimes }: { agent: Agent; runtimes?: readonly Ru
       </div>
       {canUseActions && dialog === "chat" && <NewChatDialog initialAgentId={agent.id} onClose={close} />}
       {canUseActions && dialog === "assign" && <AssignIssueDialog agentId={agent.id} onClose={close} />}
+      {canManage && dialog === "settings" && (
+        <AgentSettingsDialog agent={agent} runtimes={runtimes ?? []} canManage={canManage} onClose={close} />
+      )}
       {canManage && dialog === "edit" && <AgentForm agent={agent} runtimes={runtimes ?? []} onClose={close} />}
       {canManage && (dialog === "archive" || dialog === "restore") && (
         <ConfirmDialog title={t(dialog === "archive" ? "agentConfirmArchive" : "agentConfirmRestore")}

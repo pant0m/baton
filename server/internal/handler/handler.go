@@ -46,6 +46,7 @@ type Deps struct {
 	GitHubHTTPClient  *http.Client
 	GitHubAPIBase     string
 	OAuthHTTPClient   *http.Client
+	WeixinHTTPClient  *http.Client
 	Mailer            mailer.Sender
 }
 
@@ -76,6 +77,7 @@ type Handler struct {
 	labels      *service.LabelService
 	issueViews  *service.IssueViewService
 	webhooks    *service.WebhookService
+	weixin      *service.WeixinService
 }
 
 func New(deps Deps) *Handler {
@@ -154,7 +156,12 @@ func New(deps Deps) *Handler {
 		h.deps.Mailer = mailer.NewFromConfig(deps.Config, nil)
 	}
 	h.account.SetMailer(h.deps.Mailer)
+	h.workspaces.SetGitHubOAuthConfigured(deps.Config.GitHubClientID != "")
 	h.webhooks = service.NewWebhookService(deps.Pool, deps.Queries, h.issues, deps.Config, deps.Now, deps.Logger)
+	h.weixin = service.NewWeixinService(deps.Pool, deps.Queries, h.chats, deps.Config, deps.Now, deps.Logger)
+	if deps.WeixinHTTPClient != nil {
+		h.weixin.HTTPClient = deps.WeixinHTTPClient
+	}
 	publisher := realtimePublisher{hub: h.deps.Realtime, webhooks: h.webhooks, logger: deps.Logger}
 	h.daemonRPC = service.NewDaemonRPCService(deps.Queries, deps.DaemonHub, h.skills, deps.Now)
 	h.runSweeper = service.NewRunSweeper(runs, h.runtimes, deps.Logger, 0, 0)
@@ -208,15 +215,24 @@ func (h *Handler) CloseWebhooks() {
 	}
 }
 
+func (h *Handler) CloseWeixin() {
+	if h.weixin != nil {
+		h.weixin.Close()
+	}
+}
+
 func (h *Handler) StartWorkers(ctx context.Context) <-chan struct{} {
 	attachmentsDone := h.attachments.StartWorker(ctx)
 	sweeperDone := h.runSweeper.Start(ctx)
+	weixinDone := h.weixin.Start(ctx)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
 		<-attachmentsDone
 		<-sweeperDone
+		<-weixinDone
 		h.CloseWebhooks()
+		h.CloseWeixin()
 	}()
 	return done
 }
@@ -310,6 +326,8 @@ func (h *Handler) Routes() http.Handler {
 		protected.Post("/api/auth/logout", h.logout)
 		protected.Get("/api/me", h.getMe)
 		protected.Patch("/api/me", h.updateMe)
+		protected.Get("/api/me/notification-preferences", h.getNotificationPreferences)
+		protected.Patch("/api/me/notification-preferences", h.updateNotificationPreferences)
 		protected.With(middleware.RequireSession("creating a token requires a signed-in session")).
 			Post("/api/tokens", h.createToken)
 		protected.Get("/api/tokens", h.listTokens)
@@ -324,6 +342,8 @@ func (h *Handler) Routes() http.Handler {
 		protected.Group(func(scoped chi.Router) {
 			scoped.Use(workspace)
 			scoped.Get("/api/workspace", h.getWorkspace)
+			scoped.Get("/api/workspace/code-settings", h.getWorkspaceCodeSettings)
+			scoped.Get("/api/workspace/repositories", h.listWorkspaceRepositories)
 			scoped.Delete("/api/members/{user_id}", h.removeWorkspaceMember)
 			scoped.With(middleware.RequireSession("creating a daemon setup token requires a signed-in session")).
 				Post("/api/daemon/setup-tokens", h.createDaemonSetupToken)
@@ -360,6 +380,7 @@ func (h *Handler) Routes() http.Handler {
 			writes := scoped.With(requireWorkspaceAdmin)
 			writes.Put("/api/usage/budget", h.updateUsageBudget)
 			writes.Patch("/api/workspace", h.updateWorkspace)
+			writes.Patch("/api/workspace/code-settings", h.updateWorkspaceCodeSettings)
 			writes.Patch("/api/members/{user_id}", h.updateWorkspaceMember)
 			writes.Get("/api/workspace/invites", h.listWorkspaceInvites)
 			writes.Post("/api/workspace/invites", h.createWorkspaceInvite)
@@ -371,6 +392,7 @@ func (h *Handler) Routes() http.Handler {
 			h.daemonRPCRoutes(scoped, writes)
 			h.mcpRoutes(scoped, writes)
 			h.webhookRoutes(scoped, writes)
+			h.messagingRoutes(scoped)
 			h.runRoutes(scoped)
 			h.chatRoutes(scoped)
 			writes.Delete("/api/runtimes/{id}", h.deleteRuntime)

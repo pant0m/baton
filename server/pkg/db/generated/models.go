@@ -74,6 +74,25 @@ type AgentMcpServer struct {
 	UpdatedAt   time.Time `json:"updated_at"`
 }
 
+type AgentMessagingChannel struct {
+	ID             uuid.UUID          `json:"id"`
+	WorkspaceID    uuid.UUID          `json:"workspace_id"`
+	AgentID        uuid.UUID          `json:"agent_id"`
+	OwnerUserID    uuid.UUID          `json:"owner_user_id"`
+	Provider       string             `json:"provider"`
+	ExternalBotID  string             `json:"external_bot_id"`
+	ExternalUserID string             `json:"external_user_id"`
+	BaseUrl        string             `json:"base_url"`
+	BotTokenEnc    string             `json:"bot_token_enc"`
+	UpdatesBuf     string             `json:"updates_buf"`
+	ActiveChatID   pgtype.UUID        `json:"active_chat_id"`
+	Status         string             `json:"status"`
+	LastMessageAt  pgtype.Timestamptz `json:"last_message_at"`
+	LastError      string             `json:"last_error"`
+	CreatedAt      time.Time          `json:"created_at"`
+	UpdatedAt      time.Time          `json:"updated_at"`
+}
+
 type AgentPrivateMcpServer struct {
 	ID             uuid.UUID `json:"id"`
 	WorkspaceID    uuid.UUID `json:"workspace_id"`
@@ -569,12 +588,13 @@ type SquadMember struct {
 }
 
 type User struct {
-	ID        uuid.UUID `json:"id"`
-	Email     string    `json:"email"`
-	Name      string    `json:"name"`
-	CreatedAt time.Time `json:"created_at"`
-	AboutMe   string    `json:"about_me"`
-	Avatar    string    `json:"avatar"`
+	ID                      uuid.UUID `json:"id"`
+	Email                   string    `json:"email"`
+	Name                    string    `json:"name"`
+	CreatedAt               time.Time `json:"created_at"`
+	AboutMe                 string    `json:"about_me"`
+	Avatar                  string    `json:"avatar"`
+	NotificationPreferences []byte    `json:"notification_preferences"`
 }
 
 type UserSession struct {
@@ -633,6 +653,7 @@ type Workspace struct {
 	IssuePrefix  string    `json:"issue_prefix"`
 	CreatedAt    time.Time `json:"created_at"`
 	IssueCounter int32     `json:"issue_counter"`
+	CodeSettings []byte    `json:"code_settings"`
 }
 
 type WorkspaceInvite struct {

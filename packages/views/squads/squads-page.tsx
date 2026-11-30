@@ -1,7 +1,7 @@
 "use client";
 
 import { membersQueryOptions, paths, squadsQueryOptions, type Agent, type Member, type Runtime, type Squad, type SquadMode } from "@baton/core";
-import { Avatar, AvatarGroup, Badge, Button, EmptyState, LeadBadgeIcon, SegmentedControl, StatusDot, TeamIcon } from "@baton/ui";
+import { Avatar, AvatarGroup, Badge, Button, EmptyState, SegmentedControl, StatusDot, TeamIcon } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { agentName, useWorkspaceAgents } from "../shared/actor-options";
@@ -105,20 +105,31 @@ export function SquadsPage() {
       )}
 
       {!!squads?.length && (
-        <ul className="grid gap-4 md:grid-cols-2">
-          {squads.map(squad => (
-            <li key={squad.id} className="min-w-0">
-              <SquadCard
-                squad={squad}
-                slug={workspace.slug}
-                agents={agents}
-                members={members}
-                membersTruncated={membersQuery.data?.truncated}
-                runtimes={runtimes}
-              />
-            </li>
-          ))}
-        </ul>
+        <div className="overflow-hidden rounded-panel border border-divider bg-surface shadow-(--shadow-card)">
+          <div
+            aria-hidden="true"
+            className="hidden items-center gap-4 border-b border-divider bg-surface-subtle/60 px-4 py-2.5 text-caption font-medium text-muted md:grid md:grid-cols-[minmax(0,2.2fr)_minmax(0,1.15fr)_minmax(0,1.1fr)_minmax(0,0.95fr)]"
+          >
+            <span>{t("squadColumnSquad")}</span>
+            <span>{t("squadLeader")}</span>
+            <span>{t("squadMembers")}</span>
+            <span>{t("squadColumnCreator")}</span>
+          </div>
+          <ul className="divide-y divide-divider">
+            {squads.map(squad => (
+              <li key={squad.id} className="min-w-0">
+                <SquadRow
+                  squad={squad}
+                  slug={workspace.slug}
+                  agents={agents}
+                  members={members}
+                  membersTruncated={membersQuery.data?.truncated}
+                  runtimes={runtimes}
+                />
+              </li>
+            ))}
+          </ul>
+        </div>
       )}
 
       {canManage && creating && (
@@ -132,7 +143,7 @@ export function SquadsPage() {
   );
 }
 
-function SquadCard({ squad, slug, agents, members, membersTruncated, runtimes }: {
+function SquadRow({ squad, slug, agents, members, membersTruncated, runtimes }: {
   squad: Squad;
   slug: string;
   agents?: readonly Agent[];
@@ -145,6 +156,10 @@ function SquadCard({ squad, slug, agents, members, membersTruncated, runtimes }:
   const leaderArchived = Boolean(leader?.archivedAt);
   const leaderRuntime = leader?.runtimeId ? findById(runtimes, leader.runtimeId) : undefined;
   const leaderDotTone = leaderArchived ? "warning" : leaderRuntime?.online ? "online" : "offline";
+
+  const creator = findMember(members, squad.createdBy);
+  const creatorDisplay = creator?.name
+    || (squad.createdBy && members ? memberName(squad.createdBy, members, membersTruncated) : squad.createdBy || t("squadCreatorUnknown"));
 
   const avatarItems = squad.members.map(item => {
     const itemAgent = item.memberType === "agent" ? findById(agents, item.memberId) : undefined;
@@ -163,16 +178,20 @@ function SquadCard({ squad, slug, agents, members, membersTruncated, runtimes }:
     };
   });
 
+  const memberNamesTooltip = avatarItems.length > 0
+    ? t("squadMembersOverflowTooltip", { names: avatarItems.map(item => item.name).join(t("listSeparator")) })
+    : undefined;
+
   return (
-    <article className="relative flex h-full flex-col gap-3 rounded-panel border border-divider bg-surface p-4 shadow-(--shadow-card) transition-colors hover:border-border-strong">
-      <div className="flex items-start gap-3">
-        <Avatar name={squad.name} kind="squad" size="md" seed={squad.id} />
-        <div className="grid min-w-0 flex-1 gap-1.5">
+    <article className="relative grid gap-3 px-4 py-3.5 transition-colors hover:bg-surface-subtle/40 md:grid-cols-[minmax(0,2.2fr)_minmax(0,1.15fr)_minmax(0,1.1fr)_minmax(0,0.95fr)] md:items-center md:gap-4">
+      <div className="flex min-w-0 items-start gap-3">
+        <Avatar name={squad.name} kind="squad" size="sm" seed={squad.id} className="mt-0.5" />
+        <div className="grid min-w-0 flex-1 gap-1">
           <div className="flex flex-wrap items-center gap-2">
             <NavigationLink
               href={paths.squad(slug, squad.id)}
               variant="title"
-              className="font-semibold! after:absolute after:inset-0 after:rounded-panel wrap-anywhere"
+              className="font-semibold! after:absolute after:inset-0 wrap-anywhere"
             >
               {squad.name}
             </NavigationLink>
@@ -183,29 +202,47 @@ function SquadCard({ squad, slug, agents, members, membersTruncated, runtimes }:
             {!squad.archivedAt && leaderArchived && <Badge tone="warning">{t("squadLeaderArchivedTag")}</Badge>}
           </div>
           {squad.description && (
-            <p className="line-clamp-2 text-caption text-muted wrap-anywhere">{squad.description}</p>
+            <p className="line-clamp-1 text-caption text-muted wrap-anywhere">{squad.description}</p>
           )}
         </div>
       </div>
 
-      <div className="mt-auto flex flex-wrap items-center justify-between gap-3 border-t border-divider pt-3 text-caption">
-        <div className="flex min-w-0 items-center gap-2">
-          <span className="inline-flex items-center gap-1 text-muted">
-            <LeadBadgeIcon />
-            <span>{t("squadLeader")}</span>
-          </span>
-          <span className="inline-flex min-w-0 items-center gap-1.5 rounded-full bg-surface-subtle px-2 py-0.5 font-medium text-ink">
-            <StatusDot tone={leaderDotTone} />
-            <span className="truncate">{leaderDisplay}</span>
-          </span>
-        </div>
+      <div className="flex min-w-0 items-center gap-2">
+        <span className="text-caption text-muted md:hidden">{t("squadLeader")}</span>
+        <span className="inline-flex min-w-0 items-center gap-2">
+          <Avatar
+            name={leaderDisplay}
+            kind="agent"
+            size="xs"
+            avatar={leader?.avatar}
+            seed={squad.leaderAgentId}
+            isChiefOfStaff={leader?.isChiefOfStaff}
+            badge={<StatusDot tone={leaderDotTone} />}
+          />
+          <span className="truncate text-control font-medium text-ink">{leaderDisplay}</span>
+        </span>
+      </div>
 
-        <div className="flex items-center gap-2.5">
-          {avatarItems.length > 0 && <AvatarGroup items={avatarItems} max={4} size="xs" />}
-          <span className="text-muted tabular-nums whitespace-nowrap" title={memberBreakdown(squad)}>
-            {t("squadMemberCount", { count: squad.members.length })}
-          </span>
-        </div>
+      <div className="flex min-w-0 items-center gap-2.5" title={memberNamesTooltip}>
+        <span className="text-caption text-muted md:hidden">{t("squadMembers")}</span>
+        {avatarItems.length > 0 && <AvatarGroup items={avatarItems} max={4} size="xs" />}
+        <span className="text-caption text-muted tabular-nums whitespace-nowrap" title={memberBreakdown(squad)}>
+          {t("squadMemberCount", { count: squad.members.length })}
+        </span>
+      </div>
+
+      <div className="flex min-w-0 items-center gap-2">
+        <span className="text-caption text-muted md:hidden">{t("squadColumnCreator")}</span>
+        <span className="inline-flex min-w-0 items-center gap-2">
+          <Avatar
+            name={creatorDisplay}
+            kind="member"
+            size="xs"
+            avatar={creator?.avatar}
+            seed={creator?.userId ?? squad.createdBy}
+          />
+          <span className="truncate text-caption text-muted">{creatorDisplay}</span>
+        </span>
       </div>
     </article>
   );

@@ -14,7 +14,7 @@ import (
 const createUser = `-- name: CreateUser :one
 INSERT INTO users (email, name)
 VALUES ($1, $2)
-RETURNING id, email, name, created_at, about_me, avatar
+RETURNING id, email, name, created_at, about_me, avatar, notification_preferences
 `
 
 type CreateUserParams struct {
@@ -32,12 +32,13 @@ func (q *Queries) CreateUser(ctx context.Context, arg CreateUserParams) (User, e
 		&i.CreatedAt,
 		&i.AboutMe,
 		&i.Avatar,
+		&i.NotificationPreferences,
 	)
 	return i, err
 }
 
 const getUserByEmail = `-- name: GetUserByEmail :one
-SELECT id, email, name, created_at, about_me, avatar FROM users
+SELECT id, email, name, created_at, about_me, avatar, notification_preferences FROM users
 WHERE email = $1
 `
 
@@ -51,12 +52,13 @@ func (q *Queries) GetUserByEmail(ctx context.Context, email string) (User, error
 		&i.CreatedAt,
 		&i.AboutMe,
 		&i.Avatar,
+		&i.NotificationPreferences,
 	)
 	return i, err
 }
 
 const getUserByID = `-- name: GetUserByID :one
-SELECT id, email, name, created_at, about_me, avatar FROM users
+SELECT id, email, name, created_at, about_me, avatar, notification_preferences FROM users
 WHERE id = $1
 `
 
@@ -70,6 +72,7 @@ func (q *Queries) GetUserByID(ctx context.Context, id uuid.UUID) (User, error) {
 		&i.CreatedAt,
 		&i.AboutMe,
 		&i.Avatar,
+		&i.NotificationPreferences,
 	)
 	return i, err
 }
@@ -78,7 +81,7 @@ const updateUserAboutMe = `-- name: UpdateUserAboutMe :one
 UPDATE users
 SET about_me = $2
 WHERE id = $1
-RETURNING id, email, name, created_at, about_me, avatar
+RETURNING id, email, name, created_at, about_me, avatar, notification_preferences
 `
 
 type UpdateUserAboutMeParams struct {
@@ -96,6 +99,7 @@ func (q *Queries) UpdateUserAboutMe(ctx context.Context, arg UpdateUserAboutMePa
 		&i.CreatedAt,
 		&i.AboutMe,
 		&i.Avatar,
+		&i.NotificationPreferences,
 	)
 	return i, err
 }
@@ -104,7 +108,7 @@ const updateUserAvatar = `-- name: UpdateUserAvatar :one
 UPDATE users
 SET avatar = $2
 WHERE id = $1
-RETURNING id, email, name, created_at, about_me, avatar
+RETURNING id, email, name, created_at, about_me, avatar, notification_preferences
 `
 
 type UpdateUserAvatarParams struct {
@@ -122,6 +126,7 @@ func (q *Queries) UpdateUserAvatar(ctx context.Context, arg UpdateUserAvatarPara
 		&i.CreatedAt,
 		&i.AboutMe,
 		&i.Avatar,
+		&i.NotificationPreferences,
 	)
 	return i, err
 }
@@ -130,7 +135,7 @@ const updateUserName = `-- name: UpdateUserName :one
 UPDATE users
 SET name = $2
 WHERE id = $1
-RETURNING id, email, name, created_at, about_me, avatar
+RETURNING id, email, name, created_at, about_me, avatar, notification_preferences
 `
 
 type UpdateUserNameParams struct {
@@ -148,6 +153,34 @@ func (q *Queries) UpdateUserName(ctx context.Context, arg UpdateUserNameParams) 
 		&i.CreatedAt,
 		&i.AboutMe,
 		&i.Avatar,
+		&i.NotificationPreferences,
+	)
+	return i, err
+}
+
+const updateUserNotificationPreferences = `-- name: UpdateUserNotificationPreferences :one
+UPDATE users
+SET notification_preferences = $2
+WHERE id = $1
+RETURNING id, email, name, created_at, about_me, avatar, notification_preferences
+`
+
+type UpdateUserNotificationPreferencesParams struct {
+	ID                      uuid.UUID `json:"id"`
+	NotificationPreferences []byte    `json:"notification_preferences"`
+}
+
+func (q *Queries) UpdateUserNotificationPreferences(ctx context.Context, arg UpdateUserNotificationPreferencesParams) (User, error) {
+	row := q.db.QueryRow(ctx, updateUserNotificationPreferences, arg.ID, arg.NotificationPreferences)
+	var i User
+	err := row.Scan(
+		&i.ID,
+		&i.Email,
+		&i.Name,
+		&i.CreatedAt,
+		&i.AboutMe,
+		&i.Avatar,
+		&i.NotificationPreferences,
 	)
 	return i, err
 }

@@ -2,6 +2,7 @@ package handler
 
 import (
 	"net/http"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
@@ -9,7 +10,17 @@ import (
 	"baton/server/internal/middleware"
 	"baton/server/internal/service"
 	db "baton/server/pkg/db/generated"
+	"baton/server/pkg/db/pgconv"
 )
+
+type agentWorkloadResponse struct {
+	AgentID      uuid.UUID  `json:"agent_id"`
+	Online       bool       `json:"online"`
+	Queued       int64      `json:"queued"`
+	Running      int64      `json:"running"`
+	RunCount     int64      `json:"run_count"`
+	LastActiveAt *time.Time `json:"last_active_at"`
+}
 
 func (h *Handler) listAgentWorkload(w http.ResponseWriter, r *http.Request) {
 	ws, member, _ := middleware.WorkspaceFrom(r.Context())
@@ -18,10 +29,21 @@ func (h *Handler) listAgentWorkload(w http.ResponseWriter, r *http.Request) {
 		h.internalError(w, "list agent workload", err)
 		return
 	}
+	agents := make([]agentWorkloadResponse, 0, len(rows))
+	for _, row := range rows {
+		agents = append(agents, agentWorkloadResponse{
+			AgentID:      row.AgentID,
+			Online:       row.Online,
+			Queued:       row.Queued,
+			Running:      row.Running,
+			RunCount:     row.RunCount,
+			LastActiveAt: pgconv.PtrTimestamptz(row.LastActiveAt),
+		})
+	}
 	w.Header().Set("Cache-Control", "private, no-store")
 	writeJSON(w, http.StatusOK, struct {
-		Agents []db.ListAgentWorkloadRow `json:"agents"`
-	}{rows})
+		Agents []agentWorkloadResponse `json:"agents"`
+	}{agents})
 }
 
 func (h *Handler) getIssueUsage(w http.ResponseWriter, r *http.Request) {

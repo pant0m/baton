@@ -3,8 +3,10 @@ import { QueryClient, type QueryKey } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, test } from "vitest";
 import {
   adoptCommentRevision, adoptIssueText, authKeys, cacheSavedAgent, invalidateAccessTokens, invalidateIssueActivities,
-  invalidateIssueReviewState, invalidateIssueViews, primeIssueDetail, refreshAgentPrivateMCPServers, refreshAgentSkills,
-  refreshMCPServers, refreshProjectResources, refreshWebhooks, setCachedMe, tokenKeys, upsertCachedIssueView, workKeys,
+  invalidateIssueReviewState, invalidateIssueViews, notificationKeys, primeIssueDetail, refreshAgentPrivateMCPServers,
+  refreshAgentSkills, refreshMCPServers, refreshMessagingChannels, refreshNotificationPreferences,
+  refreshProjectResources, refreshWebhooks, refreshWorkspaceCodeSettings, refreshWorkspaceRepositories, setCachedMe,
+  tokenKeys, upsertCachedIssueView, workKeys,
   type Agent, type CommentList, type IssueDetail, type Me, type SavedIssueView, type SavedIssueViewList,
 } from "../index";
 
@@ -44,6 +46,10 @@ test("exact refresh helpers mark only their own key stale", async () => {
     [() => invalidateIssueActivities(client, ws, "issue-1"), workKeys.activities(ws, "issue-1"), workKeys.activities(ws, "issue-2")],
     [() => invalidateIssueViews(client, ws, "project-1"), workKeys.issueViews(ws, "project-1"), workKeys.issueViews(ws)],
     [() => refreshWebhooks(client, ws), workKeys.webhooks(ws), workKeys.webhooks(other)],
+    [() => refreshWorkspaceCodeSettings(client, ws), workKeys.codeSettings(ws), workKeys.codeSettings(other)],
+    [() => refreshWorkspaceRepositories(client, ws), workKeys.workspaceRepositories(ws), workKeys.workspaceRepositories(other)],
+    [() => refreshNotificationPreferences(client), notificationKeys.preferences, authKeys.me],
+    [() => refreshMessagingChannels(client, ws), workKeys.messagingChannels(ws, "agent-1"), workKeys.messagingChannels(other, "agent-1")],
     [() => invalidateAccessTokens(client), tokenKeys.all, authKeys.me],
   ];
   for (const [refresh, key, neighbour] of cases) {

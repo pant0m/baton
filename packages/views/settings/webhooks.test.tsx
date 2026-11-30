@@ -1,7 +1,7 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
 import { t } from "../i18n";
-import { click, fill } from "../test-support";
+import { activeAgent, click, fill } from "../test-support";
 import { failure, mountSettings } from "./settings-test-support";
 import { WebhooksPage } from "./webhooks-page";
 
@@ -160,4 +160,67 @@ test("members view webhooks read-only including failed HTTP status and delivery 
   expect(screen.getByText("upstream gateway timeout")).toBeTruthy();
   expect(screen.queryByRole("button", { name: t("webhookNew") })).toBeNull();
   expect(screen.queryByRole("button", { name: t("webhookTest") })).toBeNull();
+});
+
+test("WeChat messaging channel section lists connected agents, opens QR dialog, and disconnects channels", async () => {
+  let channels = [{
+    id: "ch-1",
+    workspace_id: "one",
+    agent_id: activeAgent.id,
+    owner_user_id: "alice",
+    provider: "weixin",
+    external_bot_id: "wx-bot-1",
+    external_user_id: "wx-user-1",
+    active_chat_id: null,
+    status: "connected",
+    last_message_at: timestamp,
+    last_error: "",
+    created_at: timestamp,
+    updated_at: timestamp,
+  }];
+
+  const { writes } = mountSettings(<WebhooksPage />, (path, method) => {
+    if (path === "/api/webhooks" && method === "GET") return Response.json({ webhooks: [] });
+    if (path === "/api/agents" && method === "GET") return Response.json({ agents: [activeAgent] });
+    if (path === "/api/messaging-channels" && method === "GET") return Response.json({ channels });
+    if (path === `/api/agents/${activeAgent.id}/weixin/qr` && method === "POST") {
+      return Response.json({
+        session_id: "sess-1",
+        qrcode_content: "https://weixin.test/qr",
+        qr_svg: "<svg><rect width='10' height='10'/></svg>",
+        status: "wait",
+        expires_in_seconds: 300,
+      });
+    }
+    if (path === `/api/agents/${activeAgent.id}/weixin/qr/sess-1` && method === "GET") {
+      return Response.json({ status: "wait", channel: null });
+    }
+    if (path === "/api/messaging-channels/ch-1" && method === "DELETE") {
+      channels = [];
+      return new Response(null, { status: 204 });
+    }
+    return failure("not_found", 404);
+  });
+
+  expect(await screen.findByText(t("weixinSectionTitle"))).toBeTruthy();
+  expect(await screen.findByText(t("weixinChannelConnected"))).toBeTruthy();
+
+  // Open WeChat QR scan dialog for selected agent.
+  click(t("weixinConnectAction"));
+  const qrDialog = await screen.findByRole("dialog");
+  expect(within(qrDialog).getByText(t("weixinDialogTitle"))).toBeTruthy();
+  fireEvent.click(within(qrDialog).getByRole("button", { name: t("close") }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+  // Disconnect existing channel.
+  click(t("weixinChannelDisconnectNamed", { name: activeAgent.name }));
+  const confirmDialog = within(screen.getByRole("dialog", { name: t("weixinChannelConfirmDisconnect") }));
+  fireEvent.click(confirmDialog.getByRole("button", { name: t("weixinChannelConfirmDisconnect") }));
+  expect(await screen.findByText(t("weixinChannelsEmpty"))).toBeTruthy();
+
+  expect(writes).toContainEqual({
+    path: "/api/messaging-channels/ch-1",
+    method: "DELETE",
+    body: undefined,
+  });
 });

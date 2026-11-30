@@ -1,22 +1,27 @@
 "use client";
 
 import {
-  knownWebhookEvents, refreshWebhooks, useDeleteWebhookMutation, useTestWebhookMutation, useUpdateWebhookMutation,
-  webhooksQueryOptions, type CreatedWebhook, type KnownWebhookEvent, type Webhook, type WebhookKind,
-  type WritableWebhookKind,
+  ApiError, knownWebhookEvents, messagingChannelsQueryOptions, refreshMessagingChannels, refreshWebhooks,
+  useDeleteMessagingChannelMutation, useDeleteWebhookMutation, useTestWebhookMutation, useUpdateWebhookMutation,
+  webhooksQueryOptions, type CreatedWebhook, type KnownWebhookEvent, type MessagingChannel, type Webhook,
+  type WebhookKind, type WritableWebhookKind,
 } from "@baton/core";
 import {
-  Badge, Button, Callout, Checkbox, ConfirmDialog, CopyButton, Dialog, DialogBody, DialogFooter, DialogForm,
+  Avatar, Badge, Button, Callout, Checkbox, ConfirmDialog, CopyButton, Dialog, DialogBody, DialogFooter, DialogForm,
   EmptyState, Field, Input, PlusIcon, Select, SpeechIcon,
 } from "@baton/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState, type FormEvent } from "react";
-import { canManageAgents } from "../shared/agent-display";
-import { errorMessage, validationField } from "../shared/error-message";
+import { useMemo, useState, type FormEvent } from "react";
 import { formatDateTimeShort, t, type MessageKey } from "../i18n";
 import { useApi } from "../platform/api-context";
+import { useAuth } from "../platform/auth-context";
 import { useWorkspace } from "../platform/workspace-guard";
+import { findById } from "../shared/actor-directory";
+import { agentName, useWorkspaceAgents } from "../shared/actor-options";
+import { canManageAgents } from "../shared/agent-display";
+import { errorMessage, validationField } from "../shared/error-message";
 import { LoadFeedback } from "../shared/load-feedback";
+import { WeixinConnectDialog } from "../shared/weixin-connect-dialog";
 
 const kindCopy: Record<WebhookKind, MessageKey> = {
   slack: "webhookKindSlack",
@@ -47,6 +52,20 @@ function isValidTargetUrl(value: string): boolean {
   } catch {
     return false;
   }
+}
+
+function WeixinGlyph() {
+  return (
+    <span
+      aria-hidden="true"
+      className="inline-flex size-8 shrink-0 items-center justify-center rounded-control bg-[#07C160]/12 text-[#07C160]"
+    >
+      <svg viewBox="0 0 24 24" fill="currentColor" className="size-4.5">
+        <path d="M9.5 4C5.36 4 2 6.84 2 10.35c0 2 1.09 3.78 2.8 4.94l-.7 2.11 2.45-1.22c.93.26 1.92.41 2.95.41.32 0 .64-.02.95-.05a5.88 5.88 0 0 1-.27-1.76c0-3.41 3.1-6.18 6.92-6.18.23 0 .45.01.67.03C16.92 5.95 13.55 4 9.5 4Zm-2.55 5.1a1 1 0 1 1 0-2 1 1 0 0 1 0 2Zm5.1 0a1 1 0 1 1 0-2 1 1 0 0 1 0 2Z" />
+        <path d="M16.9 9.7c-3.37 0-6.1 2.34-6.1 5.22s2.73 5.22 6.1 5.22c.82 0 1.6-.14 2.32-.39l1.94.97-.55-1.67c1.43-.95 2.39-2.44 2.39-4.13 0-2.88-2.73-5.22-6.1-5.22Zm-2.1 4.28a.85.85 0 1 1 0-1.7.85.85 0 0 1 0 1.7Zm4.2 0a.85.85 0 1 1 0-1.7.85.85 0 0 1 0 1.7Z" />
+      </svg>
+    </span>
+  );
 }
 
 type WebhookDialog =
@@ -100,9 +119,9 @@ export function WebhooksPage() {
   return (
     <section className="grid gap-6">
       <header className="flex flex-wrap items-start justify-between gap-3">
-        <div className="grid max-w-2xl gap-2">
+        <div className="grid max-w-2xl gap-1.5">
           <h1 className="text-title font-semibold tracking-tight">{t("settingsWebhooks")}</h1>
-          <p className="text-muted">{t("webhooksIntro")}</p>
+          <p className="text-[13.5px] text-muted">{t("webhooksIntro")}</p>
         </div>
         {canManage && (
           <Button onClick={() => setDialog({ type: "create" })}>
@@ -111,120 +130,126 @@ export function WebhooksPage() {
           </Button>
         )}
       </header>
-      {!canManage && <Callout tone="info">{t("webhooksReadOnly")}</Callout>}
-      <LoadFeedback queries={[query]} />
-      {webhooks?.length === 0 && (
-        <EmptyState
-          icon={<SpeechIcon />}
-          title={t("webhooksEmpty")}
-          description={t("webhooksEmptyHint")}
-          action={canManage ? (
-            <Button variant="secondary" size="sm" onClick={() => setDialog({ type: "create" })}>
-              {t("webhookNew")}
-            </Button>
-          ) : undefined}
-        />
-      )}
-      {!!webhooks?.length && (
-        <ul
-          aria-label={t("settingsWebhooks")}
-          className="divide-y divide-divider overflow-hidden rounded-panel border border-divider bg-surface shadow-(--shadow-card)"
-        >
-          {webhooks.map((webhook) => {
-            const okStatus = webhook.lastDeliveryStatus !== null
-              && webhook.lastDeliveryStatus >= 200
-              && webhook.lastDeliveryStatus < 300;
-            return (
-              <li key={webhook.id} className="grid gap-2.5 px-4 py-3.5 transition-colors hover:bg-surface-subtle/40">
-                <div className="flex flex-wrap items-start justify-between gap-3">
-                  <div className="grid min-w-0 gap-1.5">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <strong className="text-body font-medium text-ink wrap-anywhere">{webhook.name}</strong>
-                      <Badge tone="info">{t(kindCopy[webhook.kind])}</Badge>
-                      <Badge tone={webhook.enabled ? "success" : "neutral"}>
-                        {t(webhook.enabled ? "bindingEnabled" : "bindingDisabled")}
-                      </Badge>
-                      {webhook.lastDeliveryStatus !== null ? (
-                        <Badge tone={okStatus ? "success" : "danger"}>
-                          {t("webhookDeliveryStatus", { status: webhook.lastDeliveryStatus })}
+
+      <WeixinChannelsSection canManage={canManage} />
+
+      <div className="grid gap-4">
+        <h2 className="text-heading font-semibold tracking-tight">{t("webhooksSectionTitle")}</h2>
+        {!canManage && <Callout tone="info">{t("webhooksReadOnly")}</Callout>}
+        <LoadFeedback queries={[query]} />
+        {webhooks?.length === 0 && (
+          <EmptyState
+            icon={<SpeechIcon />}
+            title={t("webhooksEmpty")}
+            description={t("webhooksEmptyHint")}
+            action={canManage ? (
+              <Button variant="secondary" size="sm" onClick={() => setDialog({ type: "create" })}>
+                {t("webhookNew")}
+              </Button>
+            ) : undefined}
+          />
+        )}
+        {!!webhooks?.length && (
+          <ul
+            aria-label={t("settingsWebhooks")}
+            className="divide-y divide-divider overflow-hidden rounded-panel border border-divider bg-surface shadow-(--shadow-card)"
+          >
+            {webhooks.map((webhook) => {
+              const okStatus = webhook.lastDeliveryStatus !== null
+                && webhook.lastDeliveryStatus >= 200
+                && webhook.lastDeliveryStatus < 300;
+              return (
+                <li key={webhook.id} className="grid gap-2.5 px-4 py-3.5 transition-colors hover:bg-surface-subtle/40">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div className="grid min-w-0 gap-1.5">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <strong className="text-body font-medium text-ink wrap-anywhere">{webhook.name}</strong>
+                        <Badge tone="info">{t(kindCopy[webhook.kind])}</Badge>
+                        <Badge tone={webhook.enabled ? "success" : "neutral"}>
+                          {t(webhook.enabled ? "bindingEnabled" : "bindingDisabled")}
                         </Badge>
-                      ) : (
-                        <span className="text-caption text-muted">{t("webhookNeverTriggered")}</span>
-                      )}
-                      {testedId === webhook.id && (
-                        <span role="status" className="text-caption text-success-ink">{t("webhookTestSent")}</span>
-                      )}
+                        {webhook.lastDeliveryStatus !== null ? (
+                          <Badge tone={okStatus ? "success" : "danger"}>
+                            {t("webhookDeliveryStatus", { status: webhook.lastDeliveryStatus })}
+                          </Badge>
+                        ) : (
+                          <span className="text-caption text-muted">{t("webhookNeverTriggered")}</span>
+                        )}
+                        {testedId === webhook.id && (
+                          <span role="status" className="text-caption text-success-ink">{t("webhookTestSent")}</span>
+                        )}
+                      </div>
+                      <code className="text-caption text-muted wrap-anywhere">{webhook.targetUrl}</code>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {webhook.events.map((event) => (
+                          <Badge key={event} tone="neutral">
+                            <code className="wrap-anywhere">{event}</code>
+                          </Badge>
+                        ))}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-caption text-muted">
+                        {webhook.inboundTokenPrefix && (
+                          <span className="font-mono">
+                            {t("webhookInboundPrefix", { prefix: webhook.inboundTokenPrefix })}
+                          </span>
+                        )}
+                        {webhook.lastTriggeredAt && (
+                          <span>{t("webhookLastTriggered", { time: formatDateTimeShort(webhook.lastTriggeredAt) })}</span>
+                        )}
+                        {webhook.lastDeliveryError && (
+                          <span className="text-danger-ink wrap-anywhere">{webhook.lastDeliveryError}</span>
+                        )}
+                      </div>
                     </div>
-                    <code className="text-caption text-muted wrap-anywhere">{webhook.targetUrl}</code>
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      {webhook.events.map((event) => (
-                        <Badge key={event} tone="neutral">
-                          <code className="wrap-anywhere">{event}</code>
-                        </Badge>
-                      ))}
-                    </div>
-                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-caption text-muted">
-                      {webhook.inboundTokenPrefix && (
-                        <span className="font-mono">
-                          {t("webhookInboundPrefix", { prefix: webhook.inboundTokenPrefix })}
-                        </span>
-                      )}
-                      {webhook.lastTriggeredAt && (
-                        <span>{t("webhookLastTriggered", { time: formatDateTimeShort(webhook.lastTriggeredAt) })}</span>
-                      )}
-                      {webhook.lastDeliveryError && (
-                        <span className="text-danger-ink wrap-anywhere">{webhook.lastDeliveryError}</span>
-                      )}
-                    </div>
+                    {canManage && (
+                      <div className="flex shrink-0 flex-wrap items-center gap-2">
+                        <label className="flex cursor-pointer items-center gap-1.5 text-caption text-muted">
+                          <Checkbox
+                            aria-label={t("webhookToggleEnabled", { name: webhook.name })}
+                            checked={webhook.enabled}
+                            disabled={togglingId === webhook.id && updateMutation.isPending}
+                            onChange={() => { void toggleEnabled(webhook); }}
+                          />
+                          <span>{t("webhookEnabledLabel")}</span>
+                        </label>
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          loading={testingId === webhook.id && testMutation.isPending}
+                          disabled={testMutation.isPending}
+                          onClick={() => { void triggerTest(webhook); }}
+                        >
+                          {t("webhookTest")}
+                        </Button>
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          aria-label={t("webhookEditNamed", { name: webhook.name })}
+                          onClick={() => setDialog({ type: "edit", webhook })}
+                        >
+                          {t("projectEditShort")}
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          className="text-danger-ink! hover:bg-danger-surface!"
+                          aria-label={t("webhookDeleteNamed", { name: webhook.name })}
+                          onClick={() => setDialog({ type: "delete", webhook })}
+                        >
+                          {t("webhookDelete")}
+                        </Button>
+                      </div>
+                    )}
                   </div>
-                  {canManage && (
-                    <div className="flex shrink-0 flex-wrap items-center gap-2">
-                      <label className="flex cursor-pointer items-center gap-1.5 text-caption text-muted">
-                        <Checkbox
-                          aria-label={t("webhookToggleEnabled", { name: webhook.name })}
-                          checked={webhook.enabled}
-                          disabled={togglingId === webhook.id && updateMutation.isPending}
-                          onChange={() => { void toggleEnabled(webhook); }}
-                        />
-                        <span>{t("webhookEnabledLabel")}</span>
-                      </label>
-                      <Button
-                        variant="secondary"
-                        size="sm"
-                        loading={testingId === webhook.id && testMutation.isPending}
-                        disabled={testMutation.isPending}
-                        onClick={() => { void triggerTest(webhook); }}
-                      >
-                        {t("webhookTest")}
-                      </Button>
-                      <Button
-                        variant="secondary"
-                        size="sm"
-                        aria-label={t("webhookEditNamed", { name: webhook.name })}
-                        onClick={() => setDialog({ type: "edit", webhook })}
-                      >
-                        {t("projectEditShort")}
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        className="text-danger-ink! hover:bg-danger-surface!"
-                        aria-label={t("webhookDeleteNamed", { name: webhook.name })}
-                        onClick={() => setDialog({ type: "delete", webhook })}
-                      >
-                        {t("webhookDelete")}
-                      </Button>
-                    </div>
+                  {rowError?.id === webhook.id && (
+                    <Callout tone="warning" role="alert">{rowError.message}</Callout>
                   )}
-                </div>
-                {rowError?.id === webhook.id && (
-                  <Callout tone="warning" role="alert">{rowError.message}</Callout>
-                )}
-              </li>
-            );
-          })}
-        </ul>
-      )}
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </div>
       {canManage && dialog && (
         dialog.type === "delete" ? (
           <DeleteWebhookDialog webhook={dialog.webhook} onClose={close} />
@@ -237,6 +262,184 @@ export function WebhooksPage() {
         )
       )}
     </section>
+  );
+}
+
+function WeixinChannelsSection({ canManage }: { canManage: boolean }) {
+  const api = useApi();
+  const workspace = useWorkspace();
+  const { me } = useAuth();
+  const queryClient = useQueryClient();
+  const channelsQuery = useQuery(messagingChannelsQueryOptions(api, workspace.id));
+  const agentsQuery = useWorkspaceAgents();
+  const [selectedAgentId, setSelectedAgentId] = useState("");
+  const [connectTarget, setConnectTarget] = useState<{ id: string; name: string }>();
+  const [disconnecting, setDisconnecting] = useState<MessagingChannel>();
+
+  const agents = agentsQuery.data?.agents;
+  const activeAgents = useMemo(
+    () => (agents ?? []).filter(agent => agent.archivedAt === null),
+    [agents],
+  );
+  const resolvedAgentId = activeAgents.some(agent => agent.id === selectedAgentId)
+    ? selectedAgentId
+    : (activeAgents[0]?.id ?? "");
+  const resolvedAgent = activeAgents.find(agent => agent.id === resolvedAgentId);
+
+  const channelsNotFound = channelsQuery.isError
+    && channelsQuery.error instanceof ApiError
+    && channelsQuery.error.status === 404;
+  const channels = channelsNotFound ? [] : channelsQuery.data?.channels;
+
+  return (
+    <section className="overflow-hidden rounded-panel border border-divider bg-surface shadow-(--shadow-card)">
+      <div className="flex flex-wrap items-start justify-between gap-4 border-b border-divider px-5 py-4">
+        <div className="flex min-w-0 items-start gap-3">
+          <WeixinGlyph />
+          <header className="grid min-w-0 gap-0.5">
+            <h2 className="text-heading font-semibold tracking-tight">{t("weixinSectionTitle")}</h2>
+            <p className="text-caption text-muted">{t("weixinSectionIntro")}</p>
+          </header>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          {activeAgents.length > 0 ? (
+            <>
+              <Select
+                aria-label={t("weixinSelectAgentLabel")}
+                className="w-44! text-control"
+                value={resolvedAgentId}
+                onChange={event => setSelectedAgentId(event.currentTarget.value)}
+              >
+                {activeAgents.map(agent => (
+                  <option key={agent.id} value={agent.id}>{agent.name}</option>
+                ))}
+              </Select>
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled={!resolvedAgent}
+                onClick={() => {
+                  if (resolvedAgent) {
+                    setConnectTarget({ id: resolvedAgent.id, name: resolvedAgent.name });
+                  }
+                }}
+              >
+                {t("weixinConnectAction")}
+              </Button>
+            </>
+          ) : (
+            <span className="text-caption text-muted">{t("weixinNoActiveAgents")}</span>
+          )}
+        </div>
+      </div>
+
+      <div className="px-5 py-3">
+        {channelsQuery.isError && !channelsNotFound && (
+          <Callout tone="warning" role="alert">{errorMessage(channelsQuery.error)}</Callout>
+        )}
+        {channels?.length === 0 && (
+          <p className="py-3 text-control text-muted">{t("weixinChannelsEmpty")}</p>
+        )}
+        {!!channels?.length && (
+          <ul aria-label={t("weixinSectionTitle")} className="divide-y divide-divider">
+            {channels.map(channel => {
+              const agent = findById(agents, channel.agentId);
+              const displayName = agentName(channel.agentId, agents);
+              const isConnected = channel.status === "connected";
+              const canDisconnect = canManage || channel.ownerUserId === me.user.id;
+              return (
+                <li key={channel.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
+                  <div className="flex min-w-0 items-center gap-3">
+                    <Avatar
+                      name={displayName}
+                      kind="agent"
+                      size="sm"
+                      avatar={agent?.avatar}
+                      seed={agent?.id ?? channel.agentId}
+                      isChiefOfStaff={agent?.isChiefOfStaff}
+                    />
+                    <div className="grid min-w-0 gap-0.5">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <strong className="text-body font-medium text-ink wrap-anywhere">{displayName}</strong>
+                        <Badge tone="neutral">{t("weixinChannelProvider")}</Badge>
+                        <Badge tone={isConnected ? "success" : "warning"}>
+                          {t(isConnected ? "weixinChannelConnected" : "weixinChannelReconnect")}
+                        </Badge>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-caption text-muted">
+                        <span>
+                          {channel.lastMessageAt
+                            ? t("weixinChannelLastActive", { time: formatDateTimeShort(channel.lastMessageAt) })
+                            : t("weixinChannelNeverActive")}
+                        </span>
+                        {channel.lastError && (
+                          <span className="text-danger-ink wrap-anywhere">{channel.lastError}</span>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                  {canDisconnect && (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="text-danger-ink! hover:bg-danger-surface!"
+                      aria-label={t("weixinChannelDisconnectNamed", { name: displayName })}
+                      onClick={() => setDisconnecting(channel)}
+                    >
+                      {t("weixinChannelDisconnect")}
+                    </Button>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </div>
+
+      {connectTarget && (
+        <WeixinConnectDialog
+          agentId={connectTarget.id}
+          agentName={connectTarget.name}
+          open
+          onClose={() => setConnectTarget(undefined)}
+          onConnected={() => {
+            void refreshMessagingChannels(queryClient, workspace.id);
+          }}
+        />
+      )}
+
+      {disconnecting && (
+        <DisconnectWeixinChannelDialog
+          channel={disconnecting}
+          agentDisplayName={agentName(disconnecting.agentId, agents)}
+          onClose={() => setDisconnecting(undefined)}
+        />
+      )}
+    </section>
+  );
+}
+
+function DisconnectWeixinChannelDialog({
+  channel,
+  agentDisplayName,
+  onClose,
+}: {
+  channel: MessagingChannel;
+  agentDisplayName: string;
+  onClose: () => void;
+}) {
+  const remove = useDeleteMessagingChannelMutation(useApi(), useWorkspace().id);
+  return (
+    <ConfirmDialog
+      title={t("weixinChannelConfirmDisconnect")}
+      cancelLabel={t("cancel")}
+      pending={remove.isPending}
+      error={remove.isError ? errorMessage(remove.error) : undefined}
+      onClose={onClose}
+      onConfirm={() => remove.mutate(channel.id, { onSuccess: onClose })}
+    >
+      <p className="text-muted">{t("weixinChannelDisconnectWarning", { name: agentDisplayName })}</p>
+    </ConfirmDialog>
   );
 }
 

@@ -65,3 +65,32 @@ test("WorkflowsPage shows default badge, clickable bound project chips with +N o
   expect(unusedRow.getByText(t("workflowProjectCount", { count: 0 }))).toBeTruthy();
   expect(unusedRow.getByText(t("workflowNoBoundProjectsHint"))).toBeTruthy();
 });
+
+test("WorkflowsPage embeds the Status Library with keys, builtin descriptions, and PR-merged badge", async () => {
+  const defaultFlow = { ...workflow([step("backlog", 0), step("todo", 1), step("done", 2)], true), id: "wf-default" };
+  mountSettings(<WorkflowsPage />, path => {
+    if (path === "/api/statuses") return Response.json({ statuses: library });
+    if (path === "/api/projects") return Response.json({ projects: [] });
+    if (path === "/api/workspace/code-settings") {
+      return Response.json({
+        code_settings: {
+          pr_sidebar_enabled: true,
+          auto_link_pr: true,
+          add_co_authored_by: false,
+          on_pr_merged_status_key: "done",
+          github_oauth_configured: false,
+        },
+      });
+    }
+    return Response.json({ workflows: [defaultFlow] });
+  });
+
+  const defaultRow = within((await screen.findByRole("link", { name: t("workflowDefaultName") })).closest("li")!);
+  expect(defaultRow.getByText(t("workflowDefaultUnassignedSuffix"))).toBeTruthy();
+
+  expect(await screen.findByRole("heading", { level: 2, name: t("statuses") })).toBeTruthy();
+  expect(screen.getByText(t("statusDescBacklog"))).toBeTruthy();
+  expect(screen.getByText(t("statusDescTodo"))).toBeTruthy();
+  expect(screen.getByText("backlog")).toBeTruthy();
+  expect(await screen.findByText(t("statusPrMergedBadge"))).toBeTruthy();
+});

@@ -45,6 +45,9 @@ const keyArgs: { [K in keyof typeof workKeys]: Parameters<(typeof workKeys)[K]> 
   statuses: [],
   labels: [],
   webhooks: [],
+  codeSettings: [],
+  workspaceRepositories: [],
+  messagingChannels: ["agent-1"],
   workflows: [],
   workflow: ["workflow-1"],
   projects: [],
@@ -99,6 +102,8 @@ test("keys sit under their prefixes", () => {
   under(workKeys.issueRunsInfinite(ws, "APP-1"), workKeys.issueRuns(ws, "APP-1"));
   under(workKeys.workflow(ws, "workflow-1"), workPrefixes.workflow(ws));
   under(workKeys.project(ws, "project-1"), workPrefixes.project(ws));
+  under(workKeys.messagingChannels(ws, "agent-1"), workPrefixes.messagingChannels(ws));
+  under(workKeys.messagingChannels(ws), workPrefixes.messagingChannels(ws));
   // Search results are not issue lists: list predicates read every key under workPrefixes.issues as filters.
   expect(workPrefixes.issueSearch(ws)).not.toEqual(workPrefixes.issues(ws));
 });

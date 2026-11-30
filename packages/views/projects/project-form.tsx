@@ -1,16 +1,35 @@
-import type { CreateProjectInput, Member, Project, UpdateProjectInput } from "@baton/core";
-import { Button, Callout, Dialog, Field, Input, Select, Textarea } from "@baton/ui";
-import { useState, type ChangeEvent, type FormEvent } from "react";
+import {
+  runtimesQueryOptions,
+  type AddProjectResourceInput, type CreateProjectInput, type Member, type Project,
+  type UpdateProjectInput, type Workflow,
+} from "@baton/core";
+import { Button, Callout, Dialog, Field, Input, SegmentedControl, Select, Textarea } from "@baton/ui";
+import { useQuery } from "@tanstack/react-query";
+import { useMemo, useState, type ChangeEvent, type FormEvent } from "react";
 import { t } from "../i18n";
+import { useApi } from "../platform/api-context";
+import { useWorkspace } from "../platform/workspace-guard";
 import { errorMessage, validationField } from "../shared/error-message";
 import { projectLeadLabel, projectPriorities, projectStatuses } from "./project-display";
 
 const fields = ["name", "icon", "description", "status", "priority", "lead", "start_date", "target_date"] as const;
 type FieldName = typeof fields[number];
-type Errors = Partial<Record<FieldName | "general", string>>;
-type FormProps = { members: readonly Member[]; membersTruncated?: boolean; pending: boolean; onClose: () => void } & (
+type ResourceKindOption = "none" | "repository" | "local_directory";
+type Errors = Partial<Record<FieldName | "resource" | "general", string>>;
+
+type FormProps = {
+  members: readonly Member[];
+  membersTruncated?: boolean;
+  workflows?: readonly Workflow[];
+  pending: boolean;
+  onClose: () => void;
+} & (
   { project: Project; canChangeLead: boolean; onSave: (input: UpdateProjectInput) => Promise<unknown> } |
-  { project?: undefined; canChangeLead?: undefined; onSave: (input: CreateProjectInput) => Promise<unknown> }
+  {
+    project?: undefined;
+    canChangeLead?: undefined;
+    onSave: (input: CreateProjectInput, initialResource?: AddProjectResourceInput) => Promise<unknown>;
+  }
 );
 
 // Member IDs come from the API and are UUIDs. A separate value keeps an unsupported or former lead intact.
@@ -18,8 +37,24 @@ const storedLead = "stored-lead";
 const iconSegmenter = new Intl.Segmenter();
 const utf8 = new TextEncoder();
 
+export function deriveProjectResourceLabel(raw: string): string | undefined {
+  const cleaned = raw.trim().replace(/[\\/]+$/u, "").replace(/\.git$/iu, "");
+  const segment = cleaned.split(/[/:\\]/u).filter(Boolean).at(-1);
+  return segment && segment.length <= 80 ? segment : undefined;
+}
+
+function isValidRepoUrl(value: string): boolean {
+  return !/\s/u.test(value) && /^(https?:\/\/|ssh:\/\/|[^@:\s]+@[^@:\s]+:.+)/u.test(value);
+}
+
+function isAbsolutePath(value: string): boolean {
+  return /^(?:\/|[a-z]:[\\/]|\\\\)/iu.test(value);
+}
+
 export function ProjectForm(props: FormProps) {
-  const { project, members, pending, onClose } = props;
+  const { project, members, workflows, pending, onClose } = props;
+  const api = useApi();
+  const workspace = useWorkspace();
   const canChangeLead = !project || props.canChangeLead;
   const [initial] = useState<Record<FieldName, string>>(() => ({
     name: project?.name ?? "",
@@ -33,7 +68,39 @@ export function ProjectForm(props: FormProps) {
     target_date: project?.targetDate ?? "",
   }));
   const [draft, setDraft] = useState(initial);
+  const [workflowId, setWorkflowId] = useState("");
+  const [resourceKind, setResourceKind] = useState<ResourceKindOption>("none");
+  const [resourceTarget, setResourceTarget] = useState("");
+  const [machineIdDraft, setMachineIdDraft] = useState("");
   const [errors, setErrors] = useState<Errors>({});
+
+  // Lazily fetch runtimes only when user picks local directory on project creation.
+  const runtimesQuery = useQuery({
+    ...runtimesQueryOptions(api, workspace.id),
+    enabled: !project && resourceKind === "local_directory",
+  });
+
+  const machines = useMemo(() => {
+    const byMachine = new Map<string, { machineId: string; machineName: string; online: boolean }>();
+    for (const runtime of runtimesQuery.data?.runtimes ?? []) {
+      const existing = byMachine.get(runtime.machineId);
+      if (!existing || (runtime.online && !existing.online)) {
+        byMachine.set(runtime.machineId, {
+          machineId: runtime.machineId,
+          machineName: runtime.machineName || runtime.machineId,
+          online: runtime.online,
+        });
+      }
+    }
+    return [...byMachine.values()].sort((a, b) => Number(b.online) - Number(a.online));
+  }, [runtimesQuery.data?.runtimes]);
+
+  const customWorkflows = useMemo(
+    () => (workflows ?? []).filter(wf => !wf.isDefault),
+    [workflows],
+  );
+  const resolvedMachineId = machineIdDraft || machines[0]?.machineId || "local";
+
   const change = (field: FieldName, value: string) => {
     setDraft({ ...draft, [field]: value });
     setErrors(current => ({ ...current, [field]: undefined, general: undefined,
@@ -54,6 +121,33 @@ export function ProjectForm(props: FormProps) {
     if (draft.start_date && draft.target_date && draft.target_date < draft.start_date) {
       invalid.target_date = t("projectDateOrder");
     }
+
+    let initialResource: AddProjectResourceInput | undefined;
+    if (!props.project && resourceKind !== "none") {
+      const trimmedTarget = resourceTarget.trim();
+      if (resourceKind === "repository") {
+        if (!trimmedTarget || !isValidRepoUrl(trimmedTarget)) {
+          invalid.resource = t("projectRepositoryUrlInvalid");
+        } else {
+          initialResource = {
+            kind: "repository",
+            label: deriveProjectResourceLabel(trimmedTarget),
+            ref: { url: trimmedTarget },
+          };
+        }
+      } else {
+        if (!trimmedTarget || !isAbsolutePath(trimmedTarget)) {
+          invalid.resource = t("projectInitialResourcePathInvalid");
+        } else {
+          initialResource = {
+            kind: "local_directory",
+            label: deriveProjectResourceLabel(trimmedTarget),
+            ref: { machineId: resolvedMachineId, path: trimmedTarget },
+          };
+        }
+      }
+    }
+
     setErrors(invalid);
     if (Object.keys(invalid).length) return;
 
@@ -72,8 +166,16 @@ export function ProjectForm(props: FormProps) {
     if (draft.target_date !== initial.target_date) input.targetDate = draft.target_date || null;
 
     try {
-      if (!props.project) await props.onSave({ ...input, name });
-      else if (Object.keys(input).length) await props.onSave(input);
+      if (!props.project) {
+        const createInput: CreateProjectInput = {
+          ...input,
+          name,
+          ...(workflowId ? { workflowId } : {}),
+        };
+        await props.onSave(createInput, initialResource);
+      } else if (Object.keys(input).length) {
+        await props.onSave(input);
+      }
       onClose();
     } catch (cause) {
       const field = validationField(cause);
@@ -132,6 +234,90 @@ export function ProjectForm(props: FormProps) {
             </Field>
           ))}
         </div>
+
+        {!project && (
+          <div className="grid gap-3.5 border-t border-divider pt-3.5">
+            <Field label={t("projectWorkflowLabel")}>
+              {control => (
+                <Select
+                  {...control}
+                  disabled={pending}
+                  value={workflowId}
+                  onChange={event => setWorkflowId(event.currentTarget.value)}
+                >
+                  <option value="">{t("projectWorkflowDefaultOption")}</option>
+                  {customWorkflows.map(workflow => (
+                    <option key={workflow.id} value={workflow.id}>{workflow.name}</option>
+                  ))}
+                </Select>
+              )}
+            </Field>
+
+            <div className="grid gap-2">
+              <span className="text-control font-medium text-ink">{t("projectInitialResourceLabel")}</span>
+              <SegmentedControl
+                label={t("projectInitialResourceLabel")}
+                size="sm"
+                value={resourceKind}
+                onChange={next => {
+                  setResourceKind(next);
+                  setErrors(current => ({ ...current, resource: undefined, general: undefined }));
+                }}
+                options={[
+                  { value: "none", label: t("projectInitialResourceNone") },
+                  { value: "repository", label: t("projectInitialResourceGit") },
+                  { value: "local_directory", label: t("projectLocalDirectory") },
+                ]}
+              />
+              {resourceKind === "local_directory" && machines.length > 0 && (
+                <Field label={t("projectInitialResourceLocalMachine")}>
+                  {control => (
+                    <Select
+                      {...control}
+                      disabled={pending}
+                      value={resolvedMachineId}
+                      onChange={event => setMachineIdDraft(event.currentTarget.value)}
+                    >
+                      {machines.map(machine => (
+                        <option key={machine.machineId} value={machine.machineId}>
+                          {machine.machineName}
+                        </option>
+                      ))}
+                      {machines.length === 0 && (
+                        <option value="local">{t("projectInitialResourceLocalDefaultMachine")}</option>
+                      )}
+                    </Select>
+                  )}
+                </Field>
+              )}
+              {resourceKind !== "none" && (
+                <Field
+                  label={t(resourceKind === "repository" ? "projectRepositoryUrl" : "projectDirectoryPath")}
+                  error={errors.resource}
+                >
+                  {control => (
+                    <Input
+                      {...control}
+                      spellCheck={false}
+                      disabled={pending}
+                      placeholder={t(
+                        resourceKind === "repository"
+                          ? "projectInitialResourceUrlPlaceholder"
+                          : "projectInitialResourcePathPlaceholder",
+                      )}
+                      value={resourceTarget}
+                      onChange={event => {
+                        setResourceTarget(event.currentTarget.value);
+                        setErrors(current => ({ ...current, resource: undefined, general: undefined }));
+                      }}
+                    />
+                  )}
+                </Field>
+              )}
+            </div>
+          </div>
+        )}
+
         {errors.general && <Callout tone="warning" role="alert">{errors.general}</Callout>}
         <div className="flex flex-wrap gap-2">
           <Button type="submit" loading={pending}>{t(project ? "save" : "projectCreateSubmit")}</Button>

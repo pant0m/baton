@@ -33,6 +33,8 @@ test("paths match the web routes", () => {
   expect(paths.settingsProfile("acme")).toBe("/acme/settings/profile");
   expect(paths.settingsTokens("acme")).toBe("/acme/settings/tokens");
   expect(paths.settingsAppearance("acme")).toBe("/acme/settings/appearance");
+  expect(paths.settingsCode("acme")).toBe("/acme/settings/code");
+  expect(paths.settingsNotifications("acme")).toBe("/acme/settings/notifications");
   expect(paths.settingsStatuses("acme")).toBe("/acme/settings/statuses");
   expect(paths.settingsWebhooks("acme")).toBe("/acme/settings/webhooks");
   expect(paths.settingsUsage("acme")).toBe("/acme/settings/usage");

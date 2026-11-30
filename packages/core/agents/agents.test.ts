@@ -1,5 +1,5 @@
 import { expect, test, vi } from "vitest";
-import { AgentSchema, agentBody, createApiClient } from "../index";
+import { AgentSchema, AgentWorkloadListSchema, AgentWorkloadSchema, agentBody, createApiClient } from "../index";
 
 const now = "2026-11-29T18:00:00Z";
 const baseAgent = {
@@ -110,4 +110,72 @@ test("agentBody and create/update endpoints serialize snake_case guardrail field
     max_run_cost_usd: null,
     doom_loop_protection: true,
   });
+});
+
+test("AgentWorkloadSchema parses runCount and lastActiveAt with backwards-compatible defaults", () => {
+  expect(AgentWorkloadSchema.parse({
+    agent_id: "agent-1",
+    online: true,
+    queued: 2,
+    running: 1,
+  })).toEqual({
+    agentId: "agent-1",
+    online: true,
+    queued: 2,
+    running: 1,
+    runCount: 0,
+    lastActiveAt: null,
+  });
+
+  expect(AgentWorkloadSchema.parse({
+    agent_id: "agent-2",
+    online: false,
+    queued: 0,
+    running: 0,
+    run_count: null,
+    last_active_at: null,
+  })).toEqual({
+    agentId: "agent-2",
+    online: false,
+    queued: 0,
+    running: 0,
+    runCount: 0,
+    lastActiveAt: null,
+  });
+
+  expect(AgentWorkloadListSchema.parse({
+    agents: [{
+      agent_id: "agent-3",
+      online: true,
+      queued: 1,
+      running: 3,
+      run_count: 42,
+      last_active_at: now,
+    }],
+  })).toEqual({
+    agents: [{
+      agentId: "agent-3",
+      online: true,
+      queued: 1,
+      running: 3,
+      runCount: 42,
+      lastActiveAt: now,
+    }],
+  });
+
+  expect(() => AgentWorkloadSchema.parse({
+    agent_id: "agent-bad",
+    online: true,
+    queued: 0,
+    running: 0,
+    run_count: -1,
+  })).toThrow();
+
+  expect(() => AgentWorkloadSchema.parse({
+    agent_id: "agent-bad-ts",
+    online: true,
+    queued: 0,
+    running: 0,
+    last_active_at: "not-a-timestamp",
+  })).toThrow();
 });

@@ -4,6 +4,7 @@ import { Badge, StatusDot, type BadgeTone } from "@baton/ui";
 import { formatDateTime, t } from "../i18n";
 import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
+import { CLILogo } from "./cli-logo";
 
 export function useRuntimes({ refetchInterval = 30_000 }: { refetchInterval?: number } = {}) {
   const api = useApi();
@@ -47,7 +48,10 @@ export function RuntimeCLIBadge({ cliKind, version }: { cliKind: string; version
   return (
     <span className="inline-flex items-center gap-1.5 whitespace-nowrap" title={raw}>
       <span aria-hidden="true" className="inline-flex items-center gap-1.5">
-        <Badge tone={cliKindTone(cliKind)}>{cliKindLabel(cliKind)}</Badge>
+        <Badge tone={cliKindTone(cliKind)}>
+          <CLILogo cli={cliKind} size="xs" />
+          {cliKindLabel(cliKind)}
+        </Badge>
         {version && <span className="font-mono text-caption text-muted">{version}</span>}
       </span>
       <span className="sr-only">{raw}</span>

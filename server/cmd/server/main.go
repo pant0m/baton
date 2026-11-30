@@ -62,6 +62,7 @@ func run(ctx context.Context, logger *slog.Logger) error {
 	})
 	defer h.DaemonHub.Close()
 	defer h.CloseWebhooks()
+	defer h.CloseWeixin()
 	address := net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port))
 	listener, err := net.Listen("tcp", address)
 	if err != nil {

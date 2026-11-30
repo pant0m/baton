@@ -15,7 +15,7 @@ import (
 const createWorkspace = `-- name: CreateWorkspace :one
 INSERT INTO workspaces (name, slug, issue_prefix)
 VALUES ($1, $2, $3)
-RETURNING id, name, slug, issue_prefix, created_at, issue_counter
+RETURNING id, name, slug, issue_prefix, created_at, issue_counter, code_settings
 `
 
 type CreateWorkspaceParams struct {
@@ -34,12 +34,13 @@ func (q *Queries) CreateWorkspace(ctx context.Context, arg CreateWorkspaceParams
 		&i.IssuePrefix,
 		&i.CreatedAt,
 		&i.IssueCounter,
+		&i.CodeSettings,
 	)
 	return i, err
 }
 
 const getWorkspaceByID = `-- name: GetWorkspaceByID :one
-SELECT id, name, slug, issue_prefix, created_at, issue_counter FROM workspaces
+SELECT id, name, slug, issue_prefix, created_at, issue_counter, code_settings FROM workspaces
 WHERE id = $1
 `
 
@@ -53,6 +54,7 @@ func (q *Queries) GetWorkspaceByID(ctx context.Context, id uuid.UUID) (Workspace
 		&i.IssuePrefix,
 		&i.CreatedAt,
 		&i.IssueCounter,
+		&i.CodeSettings,
 	)
 	return i, err
 }
@@ -136,10 +138,36 @@ func (q *Queries) LockWorkspaceForWrite(ctx context.Context, workspaceID uuid.UU
 	return id, err
 }
 
+const updateWorkspaceCodeSettings = `-- name: UpdateWorkspaceCodeSettings :one
+UPDATE workspaces SET code_settings = $1
+WHERE id = $2
+RETURNING id, name, slug, issue_prefix, created_at, issue_counter, code_settings
+`
+
+type UpdateWorkspaceCodeSettingsParams struct {
+	CodeSettings []byte    `json:"code_settings"`
+	ID           uuid.UUID `json:"id"`
+}
+
+func (q *Queries) UpdateWorkspaceCodeSettings(ctx context.Context, arg UpdateWorkspaceCodeSettingsParams) (Workspace, error) {
+	row := q.db.QueryRow(ctx, updateWorkspaceCodeSettings, arg.CodeSettings, arg.ID)
+	var i Workspace
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.Slug,
+		&i.IssuePrefix,
+		&i.CreatedAt,
+		&i.IssueCounter,
+		&i.CodeSettings,
+	)
+	return i, err
+}
+
 const updateWorkspaceName = `-- name: UpdateWorkspaceName :one
 UPDATE workspaces SET name = $1
 WHERE id = $2
-RETURNING id, name, slug, issue_prefix, created_at, issue_counter
+RETURNING id, name, slug, issue_prefix, created_at, issue_counter, code_settings
 `
 
 type UpdateWorkspaceNameParams struct {
@@ -157,6 +185,7 @@ func (q *Queries) UpdateWorkspaceName(ctx context.Context, arg UpdateWorkspaceNa
 		&i.IssuePrefix,
 		&i.CreatedAt,
 		&i.IssueCounter,
+		&i.CodeSettings,
 	)
 	return i, err
 }

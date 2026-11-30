@@ -48,12 +48,13 @@ export type UpdateProjectInput = {
   startDate?: string | null;
   targetDate?: string | null;
 };
-export type CreateProjectInput = UpdateProjectInput & { name: string };
+export type CreateProjectInput = UpdateProjectInput & { name: string; workflowId?: string | null };
 export type UpdateProjectWorkflowInput = { workflowId: string | null; remap: StatusRemap };
 
-export function projectBody(input: UpdateProjectInput) {
+export function projectBody(input: UpdateProjectInput & { workflowId?: string | null }) {
   return {
     name: input.name, icon: input.icon, description: input.description, status: input.status,
     priority: input.priority, lead: input.lead, start_date: input.startDate, target_date: input.targetDate,
+    ...(input.workflowId !== undefined ? { workflow_id: input.workflowId } : {}),
   };
 }
