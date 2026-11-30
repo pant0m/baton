@@ -70,9 +70,13 @@ export function WorkspaceSetupGuide({
   const [target, setTarget] = useState<ConnectTarget>("this");
   const copy = useCopy(null);
   const [copiedIndex, setCopiedIndex] = useState<number>();
-  const [connectOpen, setConnectOpen] = useState(false);
+  const [connectKnownOnline, setConnectKnownOnline] = useState<ReadonlySet<string>>();
   const [agentDialog, setAgentDialog] = useState<AgentDialogState>();
   const [chosenAgentId, setChosenAgentId] = useState("");
+
+  function openConnectDialog() {
+    setConnectKnownOnline(onlineRuntimeIds(runtimes));
+  }
 
   const canManage = canManageAgents(workspace.role);
   const placeholder = t("runtimeServerUrlPlaceholder");
@@ -133,7 +137,7 @@ export function WorkspaceSetupGuide({
         </div>
         <div className="flex shrink-0 flex-wrap items-center gap-1.5">
           {isCollapsed && !allDone && recommendedStep === "runtime" && (
-            <Button size="sm" onClick={() => setConnectOpen(true)}>
+            <Button size="sm" onClick={openConnectDialog}>
               {t("guideCompactActionRuntime")}
             </Button>
           )}
@@ -273,7 +277,7 @@ export function WorkspaceSetupGuide({
                       {t("guideRuntimeConnected", { summary: onlineSummary })}
                     </Badge>
                     <div className="flex flex-wrap items-center gap-2">
-                      <Button variant="ghost" size="sm" onClick={() => setConnectOpen(true)}>
+                      <Button variant="ghost" size="sm" onClick={openConnectDialog}>
                         {t("guideOpenConnectDialog")}
                       </Button>
                       <Button size="sm" onClick={() => setSelectedStep("agent")}>
@@ -288,7 +292,7 @@ export function WorkspaceSetupGuide({
                       {t("guideRuntimeOffline", { summary: offlineSummary })}
                     </Badge>
                     <div className="flex flex-wrap items-center gap-2">
-                      <Button variant="secondary" size="sm" onClick={() => setConnectOpen(true)}>
+                      <Button variant="secondary" size="sm" onClick={openConnectDialog}>
                         {t("guideOpenConnectDialog")}
                       </Button>
                       <Button size="sm" onClick={() => setSelectedStep("agent")}>
@@ -302,7 +306,7 @@ export function WorkspaceSetupGuide({
                       <StatusDot tone="offline" />
                       {t("guideRuntimeWaiting")}
                     </span>
-                    <Button variant="secondary" size="sm" onClick={() => setConnectOpen(true)}>
+                    <Button variant="secondary" size="sm" onClick={openConnectDialog}>
                       {t("guideOpenConnectDialog")}
                     </Button>
                   </>
@@ -447,8 +451,8 @@ export function WorkspaceSetupGuide({
         </div>
       )}
 
-      {connectOpen && (
-        <ConnectRuntimeDialog knownOnline={onlineRuntimeIds(runtimes)} onClose={() => setConnectOpen(false)} />
+      {connectKnownOnline && (
+        <ConnectRuntimeDialog knownOnline={connectKnownOnline} onClose={() => setConnectKnownOnline(undefined)} />
       )}
       {canManage && agentDialog?.type === "generate" && (
         <GenerateAgentDialog

@@ -4,6 +4,7 @@ import { expect, test, vi } from "vitest";
 import { t } from "../i18n";
 import { me, setup, workspace } from "../test-support";
 import { InviteAcceptPage } from "./invite-accept-page";
+import { LoginPage } from "./login-page";
 
 const pendingInvite: PublicInvite = {
   id: "inv-1",
@@ -66,8 +67,15 @@ test("email mismatch blocks acceptance and offers account switching", async () =
   fireEvent.click(screen.getByRole("button", { name: t("inviteSwitchAccount") }));
   await waitFor(() => expect(logout).toHaveBeenCalledOnce());
   await waitFor(() => expect(navigation.push).toHaveBeenCalledWith(
-    `${paths.login()}?next=${encodeURIComponent(paths.inviteAccept("bati_tok123"))}`,
+    `${paths.login()}?next=${encodeURIComponent(paths.inviteAccept("bati_tok123"))}&email=${encodeURIComponent("other@example.test")}`,
   ));
+});
+
+test("LoginPage prefills the email field when ?email= is present in the URL", () => {
+  setup(<LoginPage />, {
+    navigation: { search: "?next=%2Finvite%2Fbati_tok123&email=invitee%40example.test" },
+  });
+  expect(screen.getByLabelText<HTMLInputElement>(t("email")).value).toBe("invitee@example.test");
 });
 
 test.each([

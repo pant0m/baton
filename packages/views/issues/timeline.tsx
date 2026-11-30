@@ -10,7 +10,7 @@ import { t } from "../i18n";
 import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
 import { projectPriorityLabel } from "../projects/project-display";
-import { isActiveRun, isHttpUrl, runFailureKind, runFailureMessage, RunLogsLink, RunPrLink, RunStatusBadge, RunStopButton, runTriggerLabel, RunWaitReasonText } from "../runs/run-display";
+import { isActiveRun, isHttpUrl, isRetryableRun, runFailureKind, runFailureMessage, RunLogsLink, RunPrLink, RunRetryButton, RunStatusBadge, RunStopButton, runTriggerLabel, RunWaitReasonText } from "../runs/run-display";
 import { LoadFeedback } from "../shared/load-feedback";
 import { SquadHandoffBadge, squadHandoffTimelineDescription } from "../shared/squad-handoff";
 import { statusLabel } from "../shared/status-label";
@@ -141,6 +141,15 @@ export function Timeline({ issueId, apiBase, assignee, waitReason, ...names }: N
   const hasExecutor = assignee?.type === "agent" || assignee?.type === "squad";
   const current = [...active].reverse().find(query => query.data?.some(matchesAssignee))
     ?.data?.find(matchesAssignee);
+  const hasUnfinishedRun = runs.some(run => isActiveRun(run.status));
+  const latestIssueRunId = runs.reduce<Run | undefined>((latest, item) => {
+    if (item.scope !== "issue") return latest;
+    if (!latest) return item;
+    const itemTime = Date.parse(item.createdAt);
+    const latestTime = Date.parse(latest.createdAt);
+    if (itemTime !== latestTime) return itemTime > latestTime ? item : latest;
+    return item.attempt > latest.attempt ? item : latest;
+  }, undefined)?.id;
 
   function matchesAssignee(run: Run) {
     return assignee?.type === "agent" ? assignee.id === run.agentId : assignee?.type === "squad" && assignee.id === run.squadId;
@@ -184,6 +193,7 @@ export function Timeline({ issueId, apiBase, assignee, waitReason, ...names }: N
               <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
                 <RunLogsLink slug={slug} id={run.id} />
                 {isActiveRun(run.status) && <RunStopButton run={run} />}
+                {!hasUnfinishedRun && run.id === latestIssueRunId && isRetryableRun(run) && <RunRetryButton run={run} />}
               </div>
             </div>
           </li>;

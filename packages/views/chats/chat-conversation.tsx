@@ -89,6 +89,8 @@ export function ChatMessageCard({
   message,
   previous,
   agentLabel,
+  agentId,
+  canManageAgent = false,
   slug,
   members,
   agents,
@@ -104,6 +106,8 @@ export function ChatMessageCard({
   message: ChatMessage;
   previous?: ChatMessage;
   agentLabel: string;
+  agentId?: string;
+  canManageAgent?: boolean;
   slug: string;
   members: readonly Member[];
   agents?: readonly Agent[];
@@ -186,6 +190,11 @@ export function ChatMessageCard({
           {message.runId !== null && (
             <NavigationLink href={paths.run(slug, message.runId)}>
               {t("chatViewRunLog")}
+            </NavigationLink>
+          )}
+          {agentId && canManageAgent && (
+            <NavigationLink href={paths.agent(slug, agentId)}>
+              {t("chatSwitchRuntime")}
             </NavigationLink>
           )}
         </div>
@@ -272,7 +281,7 @@ export function useChatConversation(id: string, { enabled = true }: { enabled?: 
     membersTruncated: membersQuery.data?.truncated ?? false,
     currentUser: me.user,
   };
-  const executor = describeChatExecutor(agent, runtimes, membersQuery.data?.members, executorContext);
+  const executor = describeChatExecutor(agent, runtimes, membersQuery.data?.members, executorContext, chat?.visibility);
 
   const activeEarlier = useMemo<EarlierMessagesState>(
     () => (earlier.chatId === id ? earlier : { chatId: id, messages: [], hasEarlier: null, loading: false }),
@@ -632,6 +641,8 @@ export function ChatConversationPane({ conversation, compact = false }: {
                 message={message}
                 previous={orderedMessages[index - 1]}
                 agentLabel={agentLabel}
+                agentId={chat.agentId}
+                canManageAgent={workspace.role !== "member"}
                 slug={workspace.slug}
                 members={members}
                 agents={agentsQuery.data?.agents}

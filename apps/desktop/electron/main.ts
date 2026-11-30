@@ -261,6 +261,8 @@ if (!singleInstance) {
           downloadPercent: null,
           checkedAt: null,
           error: null,
+          manualDownloadRequired: false,
+          releaseUrl: null,
         },
     daemon: supervisor
       ? supervisor.getState()
@@ -696,6 +698,9 @@ if (!singleInstance) {
       currentVersion: app.getVersion(),
       isPackaged: app.isPackaged,
       autoUpdateApp: config.autoUpdateApp,
+      onOpenExternal: async (url) => {
+        await shell.openExternal(url);
+      },
       onStateChange: () => {
         broadcastDesktopState();
       },

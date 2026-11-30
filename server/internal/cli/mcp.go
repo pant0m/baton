@@ -1214,9 +1214,6 @@ func (s *mcpStdioServer) callCreateIssue(ctx context.Context, raw json.RawMessag
 		return toolErrorResult(err)
 	}
 	hasAssignee := strings.TrimSpace(args.AssigneeType) != "" || strings.TrimSpace(args.AssigneeID) != ""
-	if client.runAuthenticated() && (strings.TrimSpace(args.ProjectID) != "" || hasAssignee) {
-		return toolErrorResult(authError("project_id and assignee require a personal login"))
-	}
 
 	input := map[string]any{"title": args.Title}
 	if args.Description != nil {

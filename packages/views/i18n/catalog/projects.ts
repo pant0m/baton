@@ -62,6 +62,8 @@ export const projectMessages = {
   projectNoOnlineMachines: "暂无在线机器。",
   projectDirectoryBrowsing: "正在读取目录…",
   projectDirectoryEmpty: "此目录没有子目录。",
+  projectDirectoryOnlyHidden: "此目录仅包含隐藏子目录，可勾选上方选项显示。",
+  projectDirectoryShowHidden: "显示隐藏目录（{count}）",
   projectDirectoryTruncated: "子目录过多，仅显示部分结果。",
   projectDirectoryParent: "上级目录",
   projectDirectoryCurrent: "当前目录",

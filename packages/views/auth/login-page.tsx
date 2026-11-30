@@ -40,7 +40,7 @@ export function LoginPage() {
   const authProviders = providersQuery.data ?? defaultAuthProviders;
   const sendCode = useSendCodeMutation(api);
   const verifyCode = useVerifyCodeMutation(api);
-  const [email, setEmail] = useState("");
+  const [email, setEmail] = useState(() => new URLSearchParams(search).get("email")?.trim() ?? "");
   const [code, setCode] = useState("");
   const [sent, setSent] = useState<SendCodeResult | null>(null);
   const [error, setError] = useState<{ message: string; field?: "email" | "code" }>();

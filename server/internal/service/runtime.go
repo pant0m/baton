@@ -51,6 +51,7 @@ type Runtime struct {
 }
 
 type RegisterRuntimeInput struct {
+	ProviderStatus string                       `json:"provider_status,omitempty"`
 	CLIKind        string                       `json:"cli_kind"`
 	CLIVersion     string                       `json:"cli_version"`
 	MaxConcurrency *int32                       `json:"max_concurrency"`
@@ -249,7 +250,11 @@ func (s *RuntimeService) Register(ctx context.Context, wsID, ownerUserID uuid.UU
 				return fmt.Errorf("load workspace chief of staff: %w", err)
 			}
 			if err == nil && !chief.RuntimeID.Valid {
-				preferred := selectPreferredChiefRuntime(result.Runtimes)
+				statuses := make(map[string]string, len(in.Runtimes))
+				for _, entry := range in.Runtimes {
+					statuses[entry.CLIKind] = entry.ProviderStatus
+				}
+				preferred := selectPreferredChiefRuntime(result.Runtimes, statuses)
 				bound, err := q.BindAgentRuntimeIfUnbound(ctx, db.BindAgentRuntimeIfUnboundParams{
 					WorkspaceID: wsID,
 					ID:          chief.ID,
@@ -299,6 +304,11 @@ func validateRuntimeRegistration(in RegisterRuntimesInput) error {
 			return ErrValidation{Field: fmt.Sprintf("runtimes[%d].cli_kind", i), Message: "CLI kind must be valid and unique"}
 		}
 		kinds[entry.CLIKind] = true
+		switch entry.ProviderStatus {
+		case "", "ready", "not_ready":
+		default:
+			return ErrValidation{Field: fmt.Sprintf("runtimes[%d].provider_status", i), Message: "provider status must be ready, not_ready, or empty"}
+		}
 		if utf8.RuneCountInString(entry.CLIVersion) > 64 || strings.ContainsRune(entry.CLIVersion, 0) {
 			return ErrValidation{Field: fmt.Sprintf("runtimes[%d].cli_version", i), Message: "CLI version must be at most 64 characters and contain no null characters"}
 		}
@@ -406,25 +416,25 @@ func (s *RuntimeService) Delete(ctx context.Context, wsID, id uuid.UUID) (Delete
 
 // selectPreferredChiefRuntime chooses the highest-priority CLI runtime when auto-binding
 // an unbound workspace Chief of Staff during batch daemon registration.
-func selectPreferredChiefRuntime(runtimes []Runtime) Runtime {
+func selectPreferredChiefRuntime(runtimes []Runtime, providerStatusByKind map[string]string) Runtime {
 	order := agent.PreferredChiefOrder()
 	priority := make(map[string]int, len(order))
 	for i, kind := range order {
 		priority[kind] = i
 	}
-	best := runtimes[0]
-	bestRank, ok := priority[strings.ToLower(best.CLIKind)]
-	if !ok {
-		bestRank = len(priority)
-	}
-	for _, rt := range runtimes[1:] {
-		rank, ok := priority[strings.ToLower(rt.CLIKind)]
+	tiers := map[string]int{"ready": 0, "": 1, "not_ready": 2}
+	rank := func(rt Runtime) int {
+		kind := strings.ToLower(rt.CLIKind)
+		orderRank, ok := priority[kind]
 		if !ok {
-			rank = len(priority)
+			orderRank = len(order)
 		}
-		if rank < bestRank {
+		return tiers[providerStatusByKind[kind]]*(len(order)+1) + orderRank
+	}
+	best := runtimes[0]
+	for _, rt := range runtimes[1:] {
+		if rank(rt) < rank(best) {
 			best = rt
-			bestRank = rank
 		}
 	}
 	return best

@@ -5,6 +5,7 @@ import {
   RunStatusSchema,
   createApiClient, drainRunEvents, issueRunsQueryOptions, runEventsQueryOptions, runInputsQueryOptions,
   runQueryOptions, runUsageQueryOptions, runsQueryOptions, useCancelRunMutation, useFallbackRunInput,
+  useRetryRunMutation,
   workKeys, type ApiClient,
 } from "../index";
 
@@ -75,6 +76,9 @@ test.each<Endpoint>([
   [api => api.getRun(id), "GET", "/runs/run%2F%23", run, runView],
   [api => api.cancelRun(id), "POST", "/runs/run%2F%23/cancel",
     { ...run, status: "cancelled", finished_at: now }, { ...runView, status: "cancelled", finishedAt: now }],
+  [api => api.retryRun(id), "POST", "/runs/run%2F%23/retry",
+    { ...run, id: "retry-1", status: "queued", trigger_kind: "retry", attempt: 2, retry_of_run_id: id },
+    { ...runView, id: "retry-1", status: "queued", triggerKind: "retry", attempt: 2, retryOfRunId: id }],
   [api => api.listRunEvents(id), "GET", "/runs/run%2F%23/events",
     { events: [], has_more: false, next_after_seq: 0 }, { events: [], hasMore: false, nextAfterSeq: 0 }],
   [api => api.listRunEvents(id, { afterSeq: 0, limit: 1 }), "GET", "/runs/run%2F%23/events?after_seq=0&limit=1",
@@ -370,6 +374,23 @@ test("failed cancellation leaves the cached run untouched", async () => {
   }, { status: 409 })) });
   await expect(useCancelRunMutation(api, ws).mutateAsync(id)).rejects.toMatchObject({ code: "run_already_finished" });
   expect(client.getQueryState(runKey)).toMatchObject({ data: runView, isInvalidated: false });
+});
+
+test("retrying a failed run calls retryRun and invalidates run lists and original run", async () => {
+  const retried = RunSchema.parse({
+    ...run, id: "retry-2", status: "queued", trigger_kind: "retry", attempt: 2, retry_of_run_id: id,
+  });
+  const api = {
+    ...createApiClient({ baseUrl: "" }),
+    retryRun: vi.fn<ApiClient["retryRun"]>().mockResolvedValue(retried),
+  };
+  const lists = [workKeys.runs(ws), workKeys.issueRuns(ws, "issue"), workKeys.run(ws, id), workKeys.run(ws, retried.id)];
+  const untouched = [workKeys.runs("other"), workKeys.run(ws, "other")];
+  for (const key of [...lists, ...untouched]) client.setQueryData(key, "before");
+  await expect(useRetryRunMutation(api, ws).mutateAsync(id)).resolves.toBe(retried);
+  expect(api.retryRun).toHaveBeenCalledWith(id, { workspaceId: ws });
+  for (const key of lists) expect(client.getQueryState(key)?.isInvalidated).toBe(true);
+  for (const key of untouched) expect(client.getQueryState(key)?.isInvalidated).toBe(false);
 });
 
 test("RunSchema supports chat/squad fields, rpc mode, steerable flag, and unknown enum fallbacks", () => {

@@ -1,4 +1,4 @@
-import { paths, useCancelRunMutation, type Run, type RunStatus, type RunWaitReason } from "@baton/core";
+import { paths, useCancelRunMutation, useRetryRunMutation, type Run, type RunStatus, type RunWaitReason } from "@baton/core";
 import { Badge, Button, Callout, StatusDot, type BadgeTone } from "@baton/ui";
 import { useEffect, useState } from "react";
 import { errorMessage } from "../shared/error-message";
@@ -98,6 +98,11 @@ export function runFailureMessage(message: string) {
     case "run failed (single-run budget exceeded)": return t("runFailedSingleRunBudget");
     case "run failed (doom-loop detected: repeated tool calls)": return t("runFailedDoomLoop");
     case "run failed (potential secret detected in diff; push blocked)": return t("runFailedSecretDetected");
+    case "run failed (local directory is outside the daemon browse root, unavailable, or changed)": return t("runFailedInvalidPath");
+    case "run failed (local directory belongs to another machine)": return t("runFailedMachineMismatch");
+    case "run failed (repository URL or ref is not allowed)": return t("runFailedInvalidRepository");
+    case "run failed (existing issue worktree does not match the selected repository)": return t("runFailedIncompatibleWorktree");
+    case "run failed (repository ref does not identify a commit)": return t("runFailedInvalidRef");
     case "run failed": return t("runEventFailed");
     default: return message;
   }
@@ -166,6 +171,10 @@ export function RunLogsLink({ slug, id }: { slug: string; id: string }) {
   return <NavigationLink href={paths.run(slug, id)}>{t("runViewLogs")}</NavigationLink>;
 }
 
+export function isRetryableRun(run: Pick<Run, "scope" | "status">) {
+  return run.scope === "issue" && (run.status === "failed" || run.status === "cancelled");
+}
+
 export function RunStopButton({ run }: { run: Run }) {
   const api = useApi();
   const { id } = useWorkspace();
@@ -174,5 +183,23 @@ export function RunStopButton({ run }: { run: Run }) {
   return <div className="grid justify-items-start gap-2">
     <Button variant="ghost" loading={stop.isPending} onClick={() => stop.mutate(run.id)}>{t("runStop")}</Button>
     {stop.isError && <Callout tone="warning" role="alert">{errorMessage(stop.error)}</Callout>}
+  </div>;
+}
+
+export function RunRetryButton({ run, onRetried }: { run: Run; onRetried?: (retried: Run) => void }) {
+  const api = useApi();
+  const { id } = useWorkspace();
+  const retry = useRetryRunMutation(api, id);
+  if (run.workspaceId !== id || !isRetryableRun(run)) return null;
+  return <div className="grid justify-items-start gap-2">
+    <Button
+      variant="secondary"
+      size="sm"
+      loading={retry.isPending}
+      onClick={() => retry.mutate(run.id, { onSuccess: retried => onRetried?.(retried) })}
+    >
+      {t("runRetry")}
+    </Button>
+    {retry.isError && <Callout tone="warning" role="alert">{errorMessage(retry.error)}</Callout>}
   </div>;
 }

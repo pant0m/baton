@@ -798,3 +798,31 @@ test("run detail exports HTML replay via Blob download, copies Mermaid diagram v
     anchorClick.mockRestore();
   }
 });
+
+test("RunDetailPage localizes pre-execution failure diagnostics and retries failed issue runs", async () => {
+  const retried = { ...run, id: "retry-run-1", status: "queued", trigger_kind: "retry", attempt: 2, retry_of_run_id: run.id };
+  const { writes, navigation } = mountSettings(<RunDetailPage slug={workspace.slug} id={run.id} />, (path, method) => {
+    if (path === "/api/runs/run") {
+      return Response.json({
+        ...run,
+        status: "failed",
+        failure_kind: "permanent",
+        failure_message: "run failed (local directory is outside the daemon browse root, unavailable, or changed)",
+      });
+    }
+    if (path === "/api/runs/run/retry" && method === "POST") {
+      return Response.json(retried, { status: 201 });
+    }
+    if (path.endsWith("/events")) return Response.json({ events: [], has_more: false, next_after_seq: 0 });
+    if (path.endsWith("/usage")) return Response.json({ usage: [] });
+    if (path.endsWith("/inputs")) return Response.json({ inputs: [] });
+    if (path === "/api/agents") return Response.json({ agents: [] });
+    if (path === "/api/runtimes") return Response.json({ runtimes: [] });
+    return failure("unexpected", 500);
+  });
+
+  expect(await screen.findByText(t("runFailedInvalidPath"))).toBeTruthy();
+  click(t("runRetry"));
+  await waitFor(() => expect(writes).toContainEqual({ path: "/api/runs/run/retry", method: "POST", body: undefined }));
+  await waitFor(() => expect(navigation.push).toHaveBeenCalledWith(`/${workspace.slug}/runs/${retried.id}`));
+});

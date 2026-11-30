@@ -152,6 +152,10 @@ test("shared chat shows teammate names, AUTO pill toggles auto_mode, and stream 
   // Collapsed tool summary pill shows completed count.
   expect(await screen.findByText(t("chatStreamToolsCompletedSummary", { total: 2 }))).toBeTruthy();
 
+  // Admin header exposes quick switch-runtime link.
+  const switchLink = screen.getByRole("link", { name: t("chatSwitchRuntime") });
+  expect(switchLink.getAttribute("href")).toBe(paths.agent(workspace.slug, agent.id));
+
   // AUTO toggle pill calls PATCH /api/chats/{id} with { auto_mode: true }.
   const autoButton = screen.getByRole("button", { name: t("chatAutoModeOff") });
   expect(autoButton.getAttribute("aria-pressed")).toBe("false");
@@ -162,4 +166,45 @@ test("shared chat shows teammate names, AUTO pill toggles auto_mode, and stream 
     body: { auto_mode: true },
   }));
   expect(await screen.findByRole("button", { name: t("chatAutoModeOn") })).toBeTruthy();
+});
+
+test("non-steerable running chat distinguishes running queue hint from claimed starting hint", async () => {
+  const chatState = {
+    id: "chat-queue", workspace_id: workspace.id, owner_user_id: "alice", agent_id: agent.id, title: "Queue test",
+    visibility: "private", auto_mode: false, next_turn_seq: 2, pending_draft_recovery: null, archived_at: null,
+    created_at: time, updated_at: time,
+  };
+  const runningNonSteerable = {
+    id: "run-q1", workspace_id: workspace.id, scope: "chat", issue_id: null, chat_id: "chat-queue", squad_id: null,
+    agent_id: agent.id, runtime_id: runtime.id, trigger_kind: "chat", triggered_by_type: "member", triggered_by_id: "alice",
+    status: "running", attempt: 1, retry_of_run_id: null, failure_kind: "", failure_message: "", steerable: false,
+    run_mode: "rpc", claimed_at: time, started_at: time, finished_at: null, last_heartbeat_at: time,
+    created_at: time, updated_at: time,
+  };
+  mountChats(<ChatDetailPage id="chat-queue" />, (url, method) => {
+    if (url.pathname === "/api/chats/chat-queue" && method === "GET") {
+      return Response.json({
+        chat: chatState, messages: [], active_run: runningNonSteerable, queued_runs: [], pending_draft_recovery: null,
+      });
+    }
+    if (url.pathname === "/api/chats/chat-queue/runs/run-q1/events") {
+      return Response.json({ events: [], has_more: false, next_after_seq: 0 });
+    }
+  });
+  expect(await screen.findByText(t("chatBusyRunningQueueHint"))).toBeTruthy();
+});
+
+test("NewChatDialog switches executor disclosure notice between private and workspace visibility", async () => {
+  mountChats(<ChatsWorkbench><div /></ChatsWorkbench>, (url, method) => {
+    if (url.pathname === "/api/chats" && method === "GET") {
+      return Response.json({ chats: [], next_cursor: null });
+    }
+  });
+
+  fireEvent.click(await screen.findByRole("button", { name: t("chatNew") }));
+  const dialog = await screen.findByRole("dialog", { name: t("chatCreateTitle") });
+  expect(await within(dialog).findByText(t("chatPrivacyNotice", { machine: runtime.machine_name, owner: "Alice" }))).toBeTruthy();
+
+  fireEvent.click(within(dialog).getByRole("radio", { name: new RegExp(t("chatVisibilityWorkspace"), "u") }));
+  expect(await within(dialog).findByText(t("chatWorkspaceNotice", { machine: runtime.machine_name, owner: "Alice" }))).toBeTruthy();
 });

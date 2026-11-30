@@ -192,6 +192,15 @@ export function ChatDetailPage({ id }: { id: string }) {
                 {executor.status === "ready" && executor.runtimeOnline !== null && (
                   <RuntimeStatus online={executor.runtimeOnline} />
                 )}
+                {agent && workspace.role !== "member" && (
+                  <NavigationLink
+                    variant="title"
+                    className="text-caption text-action"
+                    href={paths.agent(workspace.slug, agent.id)}
+                  >
+                    {t("chatSwitchRuntime")}
+                  </NavigationLink>
+                )}
               </div>
             </div>
           </div>

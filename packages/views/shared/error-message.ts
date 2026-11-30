@@ -51,6 +51,10 @@ const messages = new Map<string, MessageKey>([
   ["stale_generation", "errorStaleGeneration"],
   ["run_not_startable", "errorRunNotStartable"],
   ["run_already_finished", "errorRunAlreadyFinished"],
+  ["run_not_retryable", "errorRunNotRetryable"],
+  ["issue_run_already_active", "errorIssueRunAlreadyActive"],
+  ["run_already_retried", "errorRunAlreadyRetried"],
+  ["agent_unbound", "errorAgentUnbound"],
   ["label_name_taken", "errorLabelNameTaken"],
 ]);
 

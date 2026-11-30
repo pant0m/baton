@@ -367,3 +367,21 @@ test("directory picker supports docker_worktree mode with optional container ima
     body: { kind: "local_directory", ref },
   }));
 });
+
+test("directory picker auto-selects the only online machine and hides dot-prefixed entries until toggled", async () => {
+  mountProject(<ProjectPage id={project.id} />, path => {
+    if (path === "/api/runtimes") return Response.json({ runtimes: [runtime] });
+    if (path === browsePath()) return directory(home, "", [`${home}/.cache`, `${home}/.git`, child]);
+  });
+  const dialog = await openPicker();
+  // Auto-browses the sole online machine without requiring a manual dropdown change.
+  await dialog.findByText(home);
+  expect(dialog.getByRole("button", { name: "Source" })).toBeTruthy();
+  expect(dialog.queryByRole("button", { name: ".cache" })).toBeNull();
+  expect(dialog.queryByRole("button", { name: ".git" })).toBeNull();
+
+  const toggle = dialog.getByRole("checkbox", { name: t("projectDirectoryShowHidden", { count: 2 }) });
+  act(() => { toggle.click(); });
+  expect(dialog.getByRole("button", { name: ".cache" })).toBeTruthy();
+  expect(dialog.getByRole("button", { name: ".git" })).toBeTruthy();
+});

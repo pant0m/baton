@@ -35,7 +35,9 @@ export function InviteAcceptPage({ token }: { token: string }) {
 
   const invite = inviteQuery.data;
   const me = meQuery.isSuccess ? meQuery.data : null;
-  const loginHref = `${paths.login()}?next=${encodeURIComponent(paths.inviteAccept(token))}`;
+  const loginParams = new URLSearchParams({ next: paths.inviteAccept(token) });
+  if (invite?.email) loginParams.set("email", invite.email);
+  const loginHref = `${paths.login()}?${loginParams.toString()}`;
 
   async function handleAccept() {
     try {

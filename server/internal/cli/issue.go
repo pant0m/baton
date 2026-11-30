@@ -165,9 +165,6 @@ func issueCreateCommand(deps Deps) *cobra.Command {
 				return err
 			}
 
-			if client.runAuthenticated() && (cmd.Flags().Changed("project") || assigneeFlags > 0) {
-				return authError("--project and --assignee require a personal login")
-			}
 			input := map[string]any{"title": cmd.Flag("title").Value.String()}
 			if description != nil {
 				input["description"] = *description
@@ -368,6 +365,9 @@ func resolveAssignee(cmd *cobra.Command, client *Client, value string) (*apiPers
 		return nil, nil
 	}
 	if value == "me" {
+		if client.runAuthenticated() {
+			return nil, authError("--assignee me requires a personal login")
+		}
 		me, err := client.me(cmd.Context())
 		if err != nil {
 			return nil, err

@@ -15,6 +15,8 @@ export interface DesktopUpdateState {
   downloadPercent: number | null;
   checkedAt: string | null;
   error: string | null;
+  manualDownloadRequired?: boolean;
+  releaseUrl?: string | null;
 }
 
 export type DesktopDaemonStatus =

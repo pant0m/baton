@@ -61,7 +61,7 @@ export function NewChatDialog({ initialAgentId, onClose }: { initialAgentId?: st
     ? selectedAgentId
     : selectedAgentId && selectedAgentId === initialAgentId ? "" : (preferredAgent?.id ?? "");
   const selectedAgent = activeAgents.find(agent => agent.id === resolvedAgentId);
-  const selectedExecutor = describeChatExecutor(selectedAgent, runtimes, members, executorContext);
+  const selectedExecutor = describeChatExecutor(selectedAgent, runtimes, members, executorContext, visibility);
 
   function submit() {
     if (!resolvedAgentId) {

@@ -3,7 +3,7 @@ import {
 } from "@baton/core";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Button, Callout, Checkbox, Dialog, DialogBody, DialogFooter, DialogForm, Field, Input, Select } from "@baton/ui";
-import { useId, useLayoutEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { errorMessage } from "../shared/error-message";
 import { t } from "../i18n";
 import { useWorkspace } from "../platform/workspace-guard";
@@ -39,6 +39,8 @@ export function LocalDirPickerDialog({ projectId, onClose }: { projectId: string
   const client = useQueryClient();
   const modeGroup = useId();
   const [browser, setBrowser] = useState<BrowseState>();
+  const [userClearedMachine, setUserClearedMachine] = useState(false);
+  const [showHidden, setShowHidden] = useState(false);
   const [manualPath, setManualPath] = useState("");
   const [label, setLabel] = useState("");
   const [mode, setMode] = useState<DirectoryMode>("in_place");
@@ -60,6 +62,10 @@ export function LocalDirPickerDialog({ projectId, onClose }: { projectId: string
   const onlineRuntime = machine && machines.get(machine.machineId);
   const online = machine && sameRuntime(onlineRuntime, machine);
   const directory = online ? browser?.directory : undefined;
+  const singleMachine = machines.size === 1 ? [...machines.values()][0] : undefined;
+  const allEntries = directory?.entries ?? [];
+  const hiddenCount = allEntries.filter(entry => entry.name.startsWith(".")).length;
+  const visibleEntries = showHidden ? allEntries : allEntries.filter(entry => !entry.name.startsWith("."));
   const supportsWorktree = Boolean(onlineRuntime?.capabilities.localWorktree);
   const supportsDockerSandbox = Boolean(onlineRuntime?.capabilities.dockerSandbox);
   const effectiveMode: DirectoryMode = mode === "worktree" && !supportsWorktree ? "in_place" : mode;
@@ -72,6 +78,27 @@ export function LocalDirPickerDialog({ projectId, onClose }: { projectId: string
     selected.current = undefined;
     setBrowser({ seq: requestSeq.current, machine: browser.machine, status: "stale" });
   }, [browser, online]);
+
+  useEffect(() => {
+    if (browser || userClearedMachine || !singleMachine || getCurrentWorkspaceId() !== workspaceId) return;
+    const seq = ++requestSeq.current;
+    selected.current = singleMachine;
+    const current = () => seq === requestSeq.current && sameRuntime(selected.current, singleMachine) &&
+      getCurrentWorkspaceId() === workspaceId;
+    setBrowser({ seq, machine: singleMachine, status: "loading" });
+    void api.browseRuntimeDirs(singleMachine.id).then(
+      result => {
+        if (!current()) return;
+        setManualPath(result.currentPath);
+        setMode(result.isGitRepo && singleMachine.capabilities.localWorktree ? "worktree" : "in_place");
+        setBrowser({ seq, machine: singleMachine, directory: result, status: "ready" });
+      },
+      cause => {
+        if (!current()) return;
+        setBrowser({ seq, machine: singleMachine, status: "error", error: errorMessage(cause) });
+      },
+    );
+  }, [api, browser, singleMachine, userClearedMachine, workspaceId]);
 
   const add = useMutation({
     networkMode: "always",
@@ -155,8 +182,12 @@ export function LocalDirPickerDialog({ projectId, onClose }: { projectId: string
       {(machines.size > 0 || machine) && <Field label={t("projectMachine")}>
         {control => <Select {...control} value={onlineRuntime?.id ?? machine?.id ?? ""} disabled={add.isPending} onChange={event => {
           const target = [...machines.values()].find(runtime => runtime.id === event.target.value);
-          if (target) void browse(target);
-          else {
+          if (target) {
+            setUserClearedMachine(false);
+            if (sameRuntime(browser?.machine, target) && browser?.status !== "stale") return;
+            void browse(target);
+          } else {
+            setUserClearedMachine(true);
             requestSeq.current++;
             selected.current = undefined;
             add.reset();
@@ -190,15 +221,30 @@ export function LocalDirPickerDialog({ projectId, onClose }: { projectId: string
         <nav aria-label={t("projectDirectoryCurrent")} className="wrap-anywhere">
           <code aria-current="location">{directory.currentPath}</code>
         </nav>
-        {directory.parentPath && directory.parentPath !== directory.currentPath &&
-          <Button variant="ghost" className="justify-self-start" disabled={add.isPending}
-            onClick={() => { void browse(machine, directory.parentPath); }}>{t("projectDirectoryParent")}</Button>}
-        {directory.entries.length > 0 ? <ul className="max-h-44 overflow-y-auto divide-y divide-divider rounded-control border border-divider">
-          {directory.entries.map(entry => <li key={entry.path}>
-            <Button variant="ghost" className="w-full justify-start text-start wrap-anywhere" disabled={add.isPending}
-              onClick={() => { void browse(machine, entry.path); }}>{entry.name}</Button>
-          </li>)}
-        </ul> : <p className="text-caption text-muted">{t("projectDirectoryEmpty")}</p>}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          {directory.parentPath && directory.parentPath !== directory.currentPath ? (
+            <Button variant="ghost" className="justify-self-start" disabled={add.isPending}
+              onClick={() => { void browse(machine, directory.parentPath); }}>{t("projectDirectoryParent")}</Button>
+          ) : <span />}
+          {hiddenCount > 0 && (
+            <label className="inline-flex cursor-pointer items-center gap-1.5 text-caption text-muted">
+              <Checkbox checked={showHidden} disabled={add.isPending} onChange={event => setShowHidden(event.target.checked)} />
+              <span>{t("projectDirectoryShowHidden", { count: hiddenCount })}</span>
+            </label>
+          )}
+        </div>
+        {allEntries.length === 0 ? (
+          <p className="text-caption text-muted">{t("projectDirectoryEmpty")}</p>
+        ) : visibleEntries.length === 0 ? (
+          <p className="text-caption text-muted">{t("projectDirectoryOnlyHidden")}</p>
+        ) : (
+          <ul className="max-h-44 overflow-y-auto divide-y divide-divider rounded-control border border-divider">
+            {visibleEntries.map(entry => <li key={entry.path}>
+              <Button variant="ghost" className="w-full justify-start text-start wrap-anywhere" disabled={add.isPending}
+                onClick={() => { void browse(machine, entry.path); }}>{entry.name}</Button>
+            </li>)}
+          </ul>
+        )}
         {directory.truncated && <p role="status" className="text-caption text-muted">{t("projectDirectoryTruncated")}</p>}
         <Field label={t("projectResourceLabel")}>
           {control => <Input {...control} disabled={add.isPending} value={label} onChange={event => setLabel(event.target.value)} />}

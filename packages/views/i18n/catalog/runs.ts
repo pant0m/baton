@@ -5,6 +5,7 @@ export const runMessages = {
   runViewLogs: "查看执行日志",
   runBackToIssue: "返回任务",
   runStop: "停止运行",
+  runRetry: "重试运行",
   runExportHtml: "导出 HTML 回放",
   runCopyMermaid: "复制 Mermaid 图",
   runMermaidCopied: "已复制 Mermaid 图",
@@ -78,4 +79,8 @@ export const runMessages = {
   runUsageByModel: "按模型查看用量",
   errorRunNotStartable: "此运行当前无法启动，请刷新查看最新状态。",
   errorRunAlreadyFinished: "此运行已结束。",
+  errorRunNotRetryable: "只有失败或已取消的任务运行才能重试。",
+  errorIssueRunAlreadyActive: "该任务已有正在执行或排队中的运行，请等待结束后再重试。",
+  errorRunAlreadyRetried: "此次运行已经重试过，请查看最新的运行记录。",
+  errorAgentUnbound: "该智能体尚未绑定在线执行端，请先为其绑定运行时后再重试。",
 } as const;

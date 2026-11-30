@@ -19,6 +19,12 @@ import (
 )
 
 const (
+	runInvalidPath          = "run failed (local directory is outside the daemon browse root, unavailable, or changed)"
+	runMachineMismatch      = "run failed (local directory belongs to another machine)"
+	runInvalidRepository    = "run failed (repository URL or ref is not allowed)"
+	runIncompatibleWorktree = "run failed (existing issue worktree does not match the selected repository)"
+	runInvalidRef           = "run failed (repository ref does not identify a commit)"
+
 	runHeartbeatExpired         = "run failed (runtime heartbeat expired)"
 	runGenerationReplaced       = "run failed (runtime generation replaced)"
 	runWorktreeUnsupported      = "run failed (runtime does not support local worktree mode)"
@@ -36,6 +42,17 @@ const (
 
 func failureMessageForCode(code string) string {
 	switch code {
+	case "invalid_path":
+		return runInvalidPath
+	case "machine_mismatch":
+		return runMachineMismatch
+	case "invalid_repository":
+		return runInvalidRepository
+	case "incompatible_worktree":
+		return runIncompatibleWorktree
+	case "invalid_ref":
+		return runInvalidRef
+
 	case "worktree_not_git_repo":
 		return runWorktreeNotGitRepo
 	case "worktree_no_commits":
@@ -64,7 +81,8 @@ func PublicRunFailureMessage(status, kind, stored string) string {
 		return ""
 	}
 	switch stored {
-	case runHeartbeatExpired, runGenerationReplaced, runWorktreeUnsupported, runDockerSandboxUnsupported,
+	case runInvalidPath, runMachineMismatch, runInvalidRepository, runIncompatibleWorktree, runInvalidRef,
+		runHeartbeatExpired, runGenerationReplaced, runWorktreeUnsupported, runDockerSandboxUnsupported,
 		runWorktreeNotGitRepo, runWorktreeNoCommits, runWorktreeUntrackedLimit,
 		runWorktreeReplayFailed, runWorktreeUnresolvedMerge, runWorktreeDeliveryRefused,
 		runBudgetExceeded, runDoomLoopDetected, runShipSecretDetected:
@@ -272,7 +290,7 @@ func (s *RunService) finishRun(ctx context.Context, wsID, owner, runID uuid.UUID
 				return err
 			}
 			if willRetry {
-				retry, err = enqueueRunRetry(ctx, q, row, agent, now)
+				retry, err = enqueueRunRetry(ctx, q, row, agent, Actor{Type: row.TriggeredByType, ID: row.TriggeredByID}, now)
 				if err != nil {
 					return err
 				}
@@ -345,23 +363,13 @@ func (s *RunService) finishRun(ctx context.Context, wsID, owner, runID uuid.UUID
 			}
 		}
 		if req.FailureKind == "transient" && row.Attempt < 2 && agent.ID != uuid.Nil {
-			retry, err = enqueueRunRetry(ctx, q, row, agent, now)
+			retry, err = enqueueRunRetry(ctx, q, row, agent, Actor{Type: row.TriggeredByType, ID: row.TriggeredByID}, now)
 			if err != nil {
 				return err
 			}
-			inputs, err := q.ListRunInputs(ctx, db.ListRunInputsParams{WorkspaceID: wsID, RunID: runID})
+			retryInputs, err = copyRetryInputs(ctx, q, row, retry)
 			if err != nil {
 				return err
-			}
-			for _, input := range inputs {
-				if !input.SourceCommentID.Valid || input.Kind == "steer_comment" {
-					continue
-				}
-				copy, err := copyRunCommentInput(ctx, q, retry, input, input.Kind, input.CreatedAt)
-				if err != nil {
-					return err
-				}
-				retryInputs = append(retryInputs, copy)
 			}
 			out.RetryRunID = &retry.ID
 			return nil
@@ -513,11 +521,11 @@ func lockRunIssue(ctx context.Context, q *db.Queries, wsID, issueID uuid.UUID, f
 	return issue, position, nil, nil
 }
 
-func enqueueRunRetry(ctx context.Context, q *db.Queries, row db.Run, agent db.Agent, now time.Time) (db.Run, error) {
+func enqueueRunRetry(ctx context.Context, q *db.Queries, row db.Run, agent db.Agent, actor Actor, now time.Time) (db.Run, error) {
 	return enqueueRun(ctx, q, db.EnqueueRunParams{
 		WorkspaceID: row.WorkspaceID, IssueID: row.IssueID, ChatID: row.ChatID, ChatTurnSeq: row.ChatTurnSeq,
 		SquadID: row.SquadID, IsGuest: row.IsGuest, WorkflowStep: row.WorkflowStep, TriggerContext: row.TriggerContext,
-		AgentID: row.AgentID, RuntimeID: agent.RuntimeID, TriggerKind: "retry", TriggeredByType: row.TriggeredByType, TriggeredByID: row.TriggeredByID,
+		AgentID: row.AgentID, RuntimeID: agent.RuntimeID, TriggerKind: "retry", TriggeredByType: actor.Type, TriggeredByID: actor.ID,
 		Attempt: row.Attempt + 1, RetryOfRunID: pgconv.UUID(row.ID), CreatedAt: now, RunMode: "rpc",
 	})
 }

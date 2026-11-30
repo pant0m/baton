@@ -461,3 +461,18 @@ func TestResolveAdapters(t *testing.T) {
 		t.Errorf("pi adapter = %+v", a)
 	}
 }
+
+func TestProbeProviderReadiness(t *testing.T) {
+	kinds := []string{agent.KindClaude, agent.KindCodex}
+	cfg := Config{
+		CLIs: kinds,
+		Binaries: map[string]string{
+			kinds[0]: fakeCLI(t, kinds[0], strings.Replace(multiClaudeScript, `"loggedIn":true`, `"loggedIn":false`, 1)),
+			kinds[1]: fakeCLI(t, kinds[1], multiCodexScript),
+		},
+	}
+	_, probes, err := probeAvailableAdapters(t.Context(), cfg, nil)
+	if err != nil || len(probes) != 2 || probes[0].ProviderStatus != "not_ready" || probes[1].ProviderStatus != "ready" {
+		t.Fatalf("probes = %+v, error = %v", probes, err)
+	}
+}

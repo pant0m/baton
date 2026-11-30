@@ -29,9 +29,10 @@ type ListModelsOptions struct {
 }
 
 type ProbeInfo struct {
-	CLIKind   string
-	Version   string
-	Available bool
+	ProviderStatus string
+	CLIKind        string
+	Version        string
+	Available      bool
 	// MidRunInput reports that this CLI can accept acknowledged input during a run.
 	MidRunInput bool
 }

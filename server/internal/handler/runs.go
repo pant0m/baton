@@ -159,6 +159,7 @@ func (h *Handler) runRoutes(scoped chi.Router) {
 	scoped.Get("/api/runs/{id}/usage", h.listRunUsage)
 	scoped.Get("/api/runs/{id}/export", h.exportRun)
 	scoped.Post("/api/runs/{id}/cancel", h.cancelRun)
+	scoped.Post("/api/runs/{id}/retry", h.retryRun)
 	scoped.Get("/api/runs/{id}/inputs", h.listRunInputs)
 	scoped.Post("/api/runs/{id}/inputs/{input_id}/fallback", h.fallbackRunInput)
 	daemon := scoped.With(middleware.RequirePAT, allowUnknownJSONFields)
@@ -177,6 +178,12 @@ func (h *Handler) writeRunError(w http.ResponseWriter, action string, err error)
 	h.writeServiceError(w, action, err,
 		notFoundError(service.ErrRunNotFound),
 		notFoundError(service.ErrIssueNotFound),
+		notFoundError(service.ErrAgentNotFound),
+		conflictError(service.ErrRunNotRetryable, "run_not_retryable"),
+		conflictError(service.ErrIssueRunAlreadyActive, "issue_run_already_active"),
+		conflictError(service.ErrRunAlreadyRetried, "run_already_retried"),
+		conflictError(service.ErrAgentArchived, "agent_already_archived"),
+		conflictError(service.ErrAgentUnbound, "agent_unbound"),
 		serviceError{service.ErrRuntimeForbidden, http.StatusForbidden, "forbidden", "runtime does not belong to this user or run"},
 		serviceError{service.ErrStaleGeneration, http.StatusConflict, "stale_generation", service.ErrStaleGeneration.Error()},
 		serviceError{service.ErrRunNotStartable, http.StatusConflict, "run_not_startable", service.ErrRunNotStartable.Error()},
@@ -249,6 +256,31 @@ func (h *Handler) getRun(w http.ResponseWriter, r *http.Request) {
 	out := toRunDetailResponse(run)
 	out.RunWait = waits[run.ID]
 	writeJSON(w, http.StatusOK, out)
+}
+
+func (h *Handler) retryRun(w http.ResponseWriter, r *http.Request) {
+	id, ok := readResourceIDWith(w, r, "id", service.ErrRunNotFound)
+	if !ok {
+		return
+	}
+	ws, _, _ := middleware.WorkspaceFrom(r.Context())
+	actor, err := service.ActorFromContext(r.Context())
+	if err != nil {
+		h.writeRunError(w, "retry run", err)
+		return
+	}
+	run, err := h.runs.RetryRun(r.Context(), ws.ID, actor, id)
+	if err != nil {
+		h.writeRunError(w, "retry run", err)
+		return
+	}
+	waits, ok := h.readRunWaits(w, r, ws.ID, []db.Run{run})
+	if !ok {
+		return
+	}
+	out := toRunResponse(run)
+	out.RunWait = waits[run.ID]
+	writeJSON(w, http.StatusCreated, out)
 }
 
 func (h *Handler) exportRun(w http.ResponseWriter, r *http.Request) {

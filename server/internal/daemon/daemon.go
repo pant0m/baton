@@ -300,7 +300,33 @@ func probeAvailableAdapters(ctx context.Context, cfg Config, redactor *agent.Red
 		}
 		return nil, nil, fmt.Errorf("no agent CLI is available: %w", errors.Join(probeErrs...))
 	}
+	var checks sync.WaitGroup
+	for i, adapter := range available {
+		checks.Go(func() {
+			probes[i].ProviderStatus = probeProviderReadiness(ctx, adapter, cfg.LocalUserConfigDir)
+		})
+	}
+	checks.Wait()
+	if err := ctx.Err(); err != nil {
+		return nil, nil, err
+	}
 	return available, probes, nil
+}
+
+func probeProviderReadiness(ctx context.Context, adapter agent.Adapter, configDir string) string {
+	const timeout = 2 * time.Second
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	resp, err := adapter.ProviderStatus(ctx, agent.ProviderStatusOptions{LocalUserConfigDir: configDir, Timeout: timeout})
+	if err != nil || ctx.Err() != nil || len(resp.Providers) == 0 {
+		return ""
+	}
+	for _, provider := range resp.Providers {
+		if provider.Status == "ready" {
+			return "ready"
+		}
+	}
+	return "not_ready"
 }
 
 func runWorkspace(ctx context.Context, cfg Config, locks *DirLocks) error {
@@ -605,7 +631,8 @@ func registerAll(ctx context.Context, client *Client, cfg Config, id identity, p
 	for i, probe := range probes {
 		specs[i] = protocol.RegisterRuntimeSpec{
 			CLIKind: probe.CLIKind, CLIVersion: probe.Version, MaxConcurrency: cfg.MaxConcurrency,
-			Capabilities: protocol.RuntimeCapabilities{LocalWorktree: true, MidRunInput: probe.MidRunInput, DockerSandbox: dockerSandbox},
+			ProviderStatus: probe.ProviderStatus,
+			Capabilities:   protocol.RuntimeCapabilities{LocalWorktree: true, MidRunInput: probe.MidRunInput, DockerSandbox: dockerSandbox},
 		}
 	}
 	expectedGen := id.LastGeneration
@@ -1256,9 +1283,10 @@ type runExecutionOutcome struct {
 	PRURL       string
 }
 
-func safeWorktreeFailureCode(kind string) string {
+func safePreparationFailureCode(kind string) string {
 	switch kind {
-	case "worktree_not_git_repo", "worktree_no_commits", "worktree_untracked_limit",
+	case "invalid_path", "machine_mismatch", "invalid_repository", "incompatible_worktree", "invalid_ref",
+		"worktree_not_git_repo", "worktree_no_commits", "worktree_untracked_limit",
 		"worktree_replay_failed", "worktree_unresolved_conflict", "worktree_delivery_refused":
 		return kind
 	default:
@@ -1311,7 +1339,7 @@ func (d *daemon) runSession(parent, ctx context.Context, ar *activeRun, bundle *
 		code := ""
 		if errors.As(err, &preparation) {
 			kind = agent.FailurePermanent
-			code = safeWorktreeFailureCode(preparation.FailureKind)
+			code = safePreparationFailureCode(preparation.FailureKind)
 		}
 		return failed(err, kind, code), nil
 	}

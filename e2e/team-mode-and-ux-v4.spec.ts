@@ -32,7 +32,10 @@ test("team invites, member role management, shared topics, and AUTO mode work ac
     await expect(memberPage.getByRole("heading", { name: t("inviteAcceptHeading", { workspace: owner.name }), exact: true })).toBeVisible();
 
     await memberPage.getByRole("button", { name: t("inviteLoginToJoin"), exact: true }).click();
-    await expect(memberPage).toHaveURL(`/login?next=${encodeURIComponent(invitePath)}`);
+    await expect(memberPage).toHaveURL(
+      `/login?next=${encodeURIComponent(invitePath)}&email=${encodeURIComponent(teammate.email)}`,
+    );
+    await expect(memberPage.getByLabel(t("email"), { exact: true })).toHaveValue(teammate.email);
     await verifyEmail(memberPage, teammate.email);
     await expect(memberPage).toHaveURL(invitePath);
 

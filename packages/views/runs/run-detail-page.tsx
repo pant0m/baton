@@ -11,10 +11,10 @@ import { errorMessage } from "../shared/error-message";
 import { formatCount, t } from "../i18n";
 import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
-import { NavigationLink } from "../platform/navigation";
+import { NavigationLink, useNavigation } from "../platform/navigation";
 import { RuntimeCLIBadge, RuntimeStatus, RuntimeTimestamp, useRuntimes } from "../shared/runtime-display";
 import { LoadFeedback } from "../shared/load-feedback";
-import { formatRunCost, isHttpUrl, RunDuration, runFailureKind, runFailureMessage, RunPrLink, RunStatusBadge, RunStopButton, runTriggerLabel, RunWaitReasonText } from "./run-display";
+import { formatRunCost, isHttpUrl, RunDuration, runFailureKind, runFailureMessage, RunPrLink, RunRetryButton, RunStatusBadge, RunStopButton, runTriggerLabel, RunWaitReasonText } from "./run-display";
 import { RunContextReceipt } from "./run-context-receipt";
 import { RunEventStream } from "./run-event-stream";
 import { RunInputs } from "./run-inputs";
@@ -153,6 +153,7 @@ function RunExportActions({ runId, workspaceId }: { runId: string; workspaceId: 
 export function RunDetailPage({ slug, id }: { slug: string; id: string }) {
   const api = useApi();
   const { id: workspaceId } = useWorkspace();
+  const { push } = useNavigation();
   const detail = useQuery(runQueryOptions(api, workspaceId, id));
   const events = useQuery(runEventsQueryOptions(api, workspaceId, id));
   const usage = useQuery(runUsageQueryOptions(api, workspaceId, id));
@@ -177,6 +178,7 @@ export function RunDetailPage({ slug, id }: { slug: string; id: string }) {
           {run && (
             <div className="flex flex-wrap items-start gap-2">
               <RunExportActions key={`export:${run.id}`} runId={run.id} workspaceId={workspaceId} />
+              <RunRetryButton key={`retry:${run.id}`} run={run} onRetried={retried => push(paths.run(slug, retried.id))} />
               <RunStopButton key={run.id} run={run} />
             </div>
           )}

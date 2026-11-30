@@ -181,4 +181,14 @@ func TestRunRoutesAndDeletedIssueHistory(t *testing.T) {
 	other := f.projectFixture.otherWorkspace(t)
 	resp, body = workspaceResourceRequest(t, f.client, f.server, other, f.csrf, "GET", runPath, "")
 	assertStatusError(t, resp, body, 404, "not_found", "")
+	resp, body = member("POST", runPath+"/retry", "")
+	assertStatusError(t, resp, body, 404, "not_found", "")
+	resp, body = member("POST", firstPath+"/retry", "")
+	retried := projectFields(t, resp, body, http.StatusCreated)
+	issueField(t, retried, "status", `"queued"`)
+	issueField(t, retried, "trigger_kind", `"retry"`)
+	issueField(t, retried, "retry_of_run_id", fmt.Sprintf("%q", first.Run.ID.String()))
+	resp, body = member("POST", firstPath+"/retry", "")
+	assertStatusError(t, resp, body, 409, "run_already_retried", "")
+
 }

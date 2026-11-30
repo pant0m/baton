@@ -15,6 +15,7 @@ type RuntimeCapabilities struct {
 }
 
 type RegisterRuntimeSpec struct {
+	ProviderStatus string              `json:"provider_status,omitempty"`
 	CLIKind        string              `json:"cli_kind"`
 	CLIVersion     string              `json:"cli_version"`
 	MaxConcurrency int                 `json:"max_concurrency"`

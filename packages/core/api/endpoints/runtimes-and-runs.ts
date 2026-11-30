@@ -29,6 +29,9 @@ export function runtimeAndRunEndpoints({ request, requestText }: RequestContext)
     cancelRun(id, scope = {}) {
       return request(() => `${runPath(id)}/cancel`, { ...scope, method: "POST" }, data => RunSchema.parse(data));
     },
+    retryRun(id, scope = {}) {
+      return request(() => `${runPath(id)}/retry`, { ...scope, method: "POST" }, data => RunSchema.parse(data));
+    },
     listRunEvents(id, { afterSeq, limit } = {}, scope = {}) {
       return request(() => withQuery(`${runPath(id)}/events`, { after_seq: afterSeq, limit }),
         scope, data => RunEventPageSchema.parse(data));

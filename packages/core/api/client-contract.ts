@@ -114,6 +114,7 @@ export interface ApiClient {
   listIssueRuns(issueRef: string, filters?: IssueRunListFilters, scope?: RequestScope): Promise<RunList>;
   getRun(id: string, scope?: RequestScope): Promise<Run>;
   cancelRun(id: string, scope?: WriteScope): Promise<Run>;
+  retryRun(id: string, scope?: WriteScope): Promise<Run>;
   listRunEvents(id: string, input?: ListRunEventsInput, scope?: RequestScope): Promise<RunEventPage>;
   listRunInputs(id: string, scope?: RequestScope): Promise<RunInputList>;
   fallbackRunInput(runId: string, inputId: string, scope?: WriteScope): Promise<FallbackRunInputResult>;

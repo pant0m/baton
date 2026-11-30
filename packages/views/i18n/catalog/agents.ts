@@ -90,7 +90,7 @@ export const agentMessages = {
   agentUpdatedAt: "更新时间",
   agentArchivedAt: "归档时间",
   agentBackToList: "返回智能体列表",
-  agentStartChat: "发起私密对话",
+  agentStartChat: "发起对话",
   agentAssignIssue: "指派任务",
   agentRecentRuns: "近期运行",
   agentRecentRunsEmpty: "此智能体暂无任务运行记录。",

@@ -137,6 +137,8 @@ function UpdateSettingsCard({ bridge, state, applyState }: {
 
   const { update, daemon } = state;
   const badge = updateBadgeProps(update);
+  const isManualUpdate = Boolean(update.manualDownloadRequired);
+  const manualReleaseUrl = update.releaseUrl ?? null;
   const downloadPercent = Math.max(0, Math.min(100, Math.round(update.downloadPercent ?? 0)));
   const isChecking = checking || update.status === "checking";
   const isDownloading = downloading || update.status === "downloading";
@@ -162,6 +164,16 @@ function UpdateSettingsCard({ bridge, state, applyState }: {
       setActionError(errorMessage(cause));
     } finally {
       setDownloading(false);
+    }
+  }
+
+  async function handleOpenReleasePage() {
+    if (!manualReleaseUrl) return;
+    setActionError(undefined);
+    try {
+      await bridge.openPath(manualReleaseUrl);
+    } catch (cause) {
+      setActionError(errorMessage(cause));
     }
   }
 
@@ -209,10 +221,19 @@ function UpdateSettingsCard({ bridge, state, applyState }: {
               loading={downloading}
               onClick={() => { void handleDownloadUpdate(); }}
             >
-              {t("desktopDownloadUpdate")}
+              {t(isManualUpdate ? "desktopManualUpdateAction" : "desktopDownloadUpdate")}
             </Button>
           )}
-          {update.status === "downloaded" && (
+          {update.status === "error" && isManualUpdate && manualReleaseUrl && (
+            <Button
+              type="button"
+              size="sm"
+              onClick={() => { void handleOpenReleasePage(); }}
+            >
+              {t("desktopManualUpdateAction")}
+            </Button>
+          )}
+          {update.status === "downloaded" && !isManualUpdate && (
             <Button
               type="button"
               size="sm"
@@ -234,6 +255,9 @@ function UpdateSettingsCard({ bridge, state, applyState }: {
         </code>
         <Badge tone={badge.tone}>{badge.label}</Badge>
       </div>
+      {isManualUpdate && update.status !== "dev_mode" && (
+        <Callout tone="info" role="status">{t("desktopManualUpdateNotice")}</Callout>
+      )}
       {update.status === "downloading" && (
         <div
           role="progressbar"
@@ -261,7 +285,7 @@ function UpdateSettingsCard({ bridge, state, applyState }: {
           checked={state.autoUpdateApp}
           onChange={event => { void handleToggleAutoUpdate(event.currentTarget.checked); }}
         />
-        <span>{t("desktopAutoUpdateLabel")}</span>
+        <span>{t(isManualUpdate ? "desktopAutoCheckLabel" : "desktopAutoUpdateLabel")}</span>
       </label>
     </SettingsCard>
   );

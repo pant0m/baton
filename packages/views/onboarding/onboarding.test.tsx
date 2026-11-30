@@ -192,9 +192,9 @@ test("workspace setup guide walks through runtime, agent creation, starter task 
     max_concurrency: 4,
     boot_id: "boot-1",
     generation: 1,
-    last_heartbeat_at: timestamp,
-    created_at: timestamp,
-    updated_at: timestamp,
+    last_heartbeat_at: "2026-11-30T00:00:00Z",
+    created_at: "2026-11-30T00:00:00Z",
+    updated_at: "2026-11-30T00:00:00Z",
     online: true,
   };
 
@@ -389,4 +389,47 @@ test("workspace setup guide auto-collapses when custom non-starter issues exist 
   expect(expand.getAttribute("aria-expanded")).toBe("false");
   fireEvent.click(expand);
   expect(within(guide).getByRole("button", { name: t("guideStepRuntime") })).toBeTruthy();
+});
+
+test("connect runtime dialog opened from compact guide strip freezes knownOnline and detects newly online runtime", async () => {
+  const freshRuntime = {
+    id: "rt-new-online",
+    workspace_id: workspace.id,
+    owner_user_id: "alice",
+    machine_id: "machine-new",
+    machine_name: "Fresh Laptop",
+    cli_kind: "pi",
+    cli_version: "1.6.1",
+    max_concurrency: 2,
+    boot_id: "boot-new",
+    generation: 1,
+    last_heartbeat_at: "2026-11-30T00:00:00Z",
+    created_at: "2026-11-30T00:00:00Z",
+    updated_at: "2026-11-30T00:00:00Z",
+    online: true,
+  };
+  let currentRuntimes: (typeof freshRuntime)[] = [];
+  const { client } = mountIssues(<IssuesPage />, {
+    issues: [issue(1, "todo", { title: t("starterIssueConnectTitle") })],
+    respond: (url, method) => {
+      if (url.pathname === "/api/pins") return Response.json({ pins: [] });
+      if (url.pathname === "/api/runtimes" && method === "GET") return Response.json({ runtimes: currentRuntimes });
+      if (url.pathname === "/api/agents" && method === "GET") return Response.json({ agents: [] });
+      if (url.pathname === "/api/daemon/setup-tokens" && method === "POST") {
+        return Response.json({ token: "bat_setup_tok123", expires_at: "2099-01-01T00:00:00Z" }, { status: 201 });
+      }
+    },
+  });
+
+  const guide = await screen.findByRole("group", { name: t("guideTitle") });
+  fireEvent.click(within(guide).getByRole("button", { name: t("guideCompactActionRuntime") }));
+  const dialog = await screen.findByRole("dialog", { name: t("runtimeConnect") });
+  expect(within(dialog).getByText(t("runtimeConnectWaiting"))).toBeTruthy();
+
+  currentRuntimes = [freshRuntime];
+  await act(async () => {
+    await client.invalidateQueries({ queryKey: workKeys.runtimes(workspace.id) });
+  });
+
+  expect(await within(dialog).findByText(t("runtimeConnectSuccess", { name: freshRuntime.machine_name }))).toBeTruthy();
 });

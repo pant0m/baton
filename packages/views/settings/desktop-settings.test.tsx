@@ -380,6 +380,33 @@ describe("DesktopSettingsPage", () => {
     expect(screen.getByText(t("desktopUpdateError"))).toBeTruthy();
     expect(screen.getByText("Release server unreachable")).toBeTruthy();
   });
+
+  test("renders unsigned macOS manual download guidance and button without broken in-place install", async () => {
+    const { bridge } = createMockDesktopBridge(initialDesktopState({
+      update: {
+        status: "available",
+        currentVersion: "0.4.0",
+        latestVersion: "0.4.1",
+        downloadPercent: null,
+        checkedAt: "2026-11-30T00:00:00Z",
+        error: null,
+        manualDownloadRequired: true,
+        releaseUrl: "https://github.com/pant0m/baton/releases/tag/v0.4.1",
+      },
+    }));
+
+    setup(
+      <DesktopBridgeProvider bridge={bridge}>
+        <DesktopSettingsPage />
+      </DesktopBridgeProvider>,
+    );
+
+    expect(await screen.findByText(t("desktopManualUpdateNotice"))).toBeTruthy();
+    expect(screen.getByRole("checkbox", { name: t("desktopAutoCheckLabel") })).toBeTruthy();
+    click(t("desktopManualUpdateAction"));
+    await waitFor(() => expect(bridge.downloadUpdate).toHaveBeenCalledOnce());
+    expect(screen.queryByRole("button", { name: t("desktopInstallUpdate") })).toBeNull();
+  });
 });
 
 describe("CommandPalette & LoginPage desktop integration", () => {

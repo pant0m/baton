@@ -640,6 +640,8 @@ func TestRunTokenAuthIsIsolatedAndUsesAllowedRoutes(t *testing.T) {
 	t.Setenv("BATON_RUN_TOKEN", runToken)
 	t.Setenv("BATON_WORKSPACE_ID", workspaceID)
 	requests := []expectedRequest{
+		{"POST", "/api/issues", `{"assignee":{"type":"squad","id":"` + testAgentID + `"},"project_id":"` + workspaceID + `","title":"child"}`, testIssue, 201, false},
+		{"POST", "/api/issues", `{"project_id":null,"title":"child"}`, `{"error":{"message":"project assignment forbidden"}}`, 403, false},
 		{"POST", "/api/issues/ALP-12/move", `{"status_key":"in_progress"}`, testIssue, 200, false},
 		{"POST", "/api/issues", `{"priority":"high","title":"child"}`, testIssue, 201, false},
 		{"POST", "/api/issues/ALP-12/comments", `{"body":"progress"}`, `{"body":"` + runToken + `"}`, 201, false},
@@ -664,6 +666,10 @@ func TestRunTokenAuthIsIsolatedAndUsesAllowedRoutes(t *testing.T) {
 	}))
 	defer server.Close()
 	t.Setenv("BATON_API_URL", server.URL)
+	if _, _, err := runIssueCLI(t, "", "issue", "create", "--title", "child", "--project", workspaceID, "--assignee-squad", testAgentID); err != nil {
+		t.Fatal(err)
+	}
+	expectCLIError(t, "project assignment forbidden", "issue", "create", "--title", "child", "--project", "none")
 	for _, args := range [][]string{
 		{"issue", "status", "ALP-12", "in_progress"},
 		{"issue", "create", "--title", "child", "--priority", "high"},
@@ -675,7 +681,7 @@ func TestRunTokenAuthIsIsolatedAndUsesAllowedRoutes(t *testing.T) {
 		}
 	}
 	expectCLIError(t, "[REDACTED] [REDACTED]", "issue", "get", "ALP-12")
-	expectCLIError(t, "require a personal login", "issue", "create", "--title", "child", "--project", "none")
+	expectCLIError(t, "--assignee me requires a personal login", "issue", "create", "--title", "child", "--assignee", "me")
 	expectCLIError(t, "unavailable with BATON_RUN_TOKEN", "config", "get", "workspace_id")
 
 	t.Setenv("BATON_WORKSPACE_ID", "")

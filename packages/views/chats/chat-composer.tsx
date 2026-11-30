@@ -12,6 +12,7 @@ import {
   type Agent,
   type ChatBusyAction,
   type ChatDraftScope,
+  type ChatVisibility,
   type Member,
   type Run,
   type Runtime,
@@ -68,7 +69,9 @@ export function describeChatExecutor(
   runtimes: readonly Runtime[] | undefined,
   members: readonly Member[] | undefined,
   context: ChatExecutorContext = {},
+  visibility: ChatVisibility = "private",
 ): ChatExecutorInfo {
+  const isWorkspace = visibility === "workspace";
   if (!agent) {
     if (context.agentsPending) {
       return {
@@ -104,7 +107,7 @@ export function describeChatExecutor(
       machineName: null,
       ownerName: null,
       badgeText: t("chatExecutorNoRuntime"),
-      disclosureText: t("chatPrivacyNoticeNoRuntime"),
+      disclosureText: t(isWorkspace ? "chatWorkspaceNoticeNoRuntime" : "chatPrivacyNoticeNoRuntime"),
     };
   }
 
@@ -117,7 +120,7 @@ export function describeChatExecutor(
       machineName: null,
       ownerName: null,
       badgeText: t("chatExecutorNoRuntime"),
-      disclosureText: t("chatPrivacyNoticeNoRuntime"),
+      disclosureText: t(isWorkspace ? "chatWorkspaceNoticeNoRuntime" : "chatPrivacyNoticeNoRuntime"),
     };
   }
 
@@ -208,7 +211,10 @@ export function describeChatExecutor(
     machineName: runtime.machineName,
     ownerName,
     badgeText: t("chatExecutorBadge", { machine: runtime.machineName, owner: ownerName }),
-    disclosureText: t("chatPrivacyNotice", { machine: runtime.machineName, owner: ownerName }),
+    disclosureText: t(isWorkspace ? "chatWorkspaceNotice" : "chatPrivacyNotice", {
+      machine: runtime.machineName,
+      owner: ownerName,
+    }),
   };
 }
 
@@ -817,7 +823,7 @@ export function ChatComposer({
                   </div>
                 ) : (
                   <p role="status" className="text-caption text-muted">
-                    {t("chatBusyStartingHint")}
+                    {t(activeRun?.status === "running" ? "chatBusyRunningQueueHint" : "chatBusyStartingHint")}
                   </p>
                 )
               ) : canSend && executorNotice ? (

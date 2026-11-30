@@ -32,6 +32,26 @@ export function useCancelRunMutation(api: ApiClient, wsId: string) {
   });
 }
 
+export function useRetryRunMutation(api: ApiClient, wsId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationKey: [...workKeys.runs(wsId), "retry"],
+    mutationFn: (id: string) => api.retryRun(id, { workspaceId: wsId }),
+    onSuccess: async (retried, originalId) => {
+      await Promise.all([
+        invalidateWithFreshRead(client, { queryKey: workKeys.run(wsId, originalId), exact: true }),
+        invalidateWithFreshRead(client, { queryKey: workKeys.run(wsId, retried.id), exact: true }),
+        invalidateWithFreshRead(client, { queryKey: workPrefixes.issueRuns(wsId) }, {
+          shouldRestart: query => query.getObserversCount() > 0 || (retried.issueId !== null && workKeyEntityId(query.queryKey) === retried.issueId),
+        }),
+        invalidateWithFreshRead(client, { queryKey: workPrefixes.runs(wsId) }, {
+          shouldRestart: query => query.getObserversCount() > 0,
+        }),
+      ]);
+    },
+  });
+}
+
 export function useFallbackRunInput(api: ApiClient, wsId: string) {
   const client = useQueryClient();
   return useMutation({
