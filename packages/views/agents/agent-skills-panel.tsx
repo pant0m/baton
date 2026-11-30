@@ -31,7 +31,7 @@ export function AgentSkillsPanel({ agentId, canManage, runtime }: {
   const runtimeOnline = Boolean(runtime?.online);
   const localSkills = useQuery({
     ...localSkillsQueryOptions(api, workspace.id, runtime?.id ?? ""),
-    enabled: runtimeOnline && Boolean(runtime?.id),
+    enabled: canManage && runtimeOnline && Boolean(runtime?.id),
     retry: false,
   });
   const bind = useBindAgentSkillMutation(api, workspace.id);
@@ -195,7 +195,7 @@ export function AgentSkillsPanel({ agentId, canManage, runtime }: {
           </div>
         )}
       </div>
-      {runtimeOnline && runtime && (
+      {canManage && runtimeOnline && runtime && (
         <div className="grid gap-2.5 border-t border-divider pt-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 className="flex items-center gap-2 text-control font-semibold text-ink">

@@ -68,6 +68,7 @@ type RunExecutionBundle struct {
 	Project                *ProjectSnapshot       `json:"project"`
 	Agent                  AgentExecutionConfig   `json:"agent"`
 	Skills                 []SkillBundle          `json:"skills"`
+	Plugins                []PluginBundle         `json:"plugins,omitempty"`
 	WorkspaceMCPServers    []MCPServerConfig      `json:"workspace_mcp_servers"`
 	AgentPrivateMCPServers []MCPServerConfig      `json:"agent_private_mcp_servers"`
 	WorkflowStep           *WorkflowStepSnapshot  `json:"workflow_step,omitempty"`
@@ -76,6 +77,40 @@ type RunExecutionBundle struct {
 	Chat                   *ChatExecutionSnapshot `json:"chat,omitempty"`
 	UserAboutMe            string                 `json:"user_about_me,omitempty"`
 	JoinedChildren         []JoinedChildSnapshot  `json:"joined_children,omitempty"`
+	Verification           *VerificationPolicy    `json:"verification,omitempty"`
+	AddCoAuthoredBy        bool                   `json:"add_co_authored_by,omitempty"`
+}
+
+type VerificationCheck struct {
+	Name           string `json:"name"`
+	Command        string `json:"command"`
+	TimeoutSeconds int    `json:"timeout_seconds,omitempty"`
+	When           string `json:"when,omitempty"`
+}
+
+type VerificationPolicy struct {
+	Checks            []VerificationCheck `json:"checks"`
+	MaxRepairAttempts int                 `json:"max_repair_attempts,omitempty"`
+	BlockOnFailure    bool                `json:"block_on_failure,omitempty"`
+}
+
+type VerificationCheckResult struct {
+	Name          string `json:"name"`
+	Passed        bool   `json:"passed"`
+	ExitCode      int    `json:"exit_code"`
+	DurationMS    int64  `json:"duration_ms"`
+	Attempt       int    `json:"attempt"`
+	OutputSnippet string `json:"output_snippet,omitempty"`
+}
+
+type PluginBundle struct {
+	ID           uuid.UUID       `json:"id"`
+	Name         string          `json:"name"`
+	Version      string          `json:"version"`
+	ManifestJSON json.RawMessage `json:"manifest_json,omitempty"`
+	HooksJSON    json.RawMessage `json:"hooks_json,omitempty"`
+	MCPJSON      json.RawMessage `json:"mcp_json,omitempty"`
+	Files        []SkillFile     `json:"files"`
 }
 
 type JoinedChildSnapshot struct {
@@ -223,18 +258,19 @@ type ProjectSnapshot struct {
 }
 
 type ProjectResourceSnapshot struct {
-	ID          uuid.UUID `json:"id"`
-	Kind        string    `json:"kind"` // repository or local_directory
-	Label       string    `json:"label"`
-	Position    int32     `json:"position"`
-	URL         string    `json:"url,omitempty"`
-	GitRef      string    `json:"git_ref,omitempty"`
-	MachineID   string    `json:"machine_id,omitempty"`
-	Path        string    `json:"path,omitempty"`
-	Mode        string    `json:"mode,omitempty"`
-	DockerImage string    `json:"docker_image,omitempty"`
-	AutoPR      bool      `json:"auto_pr,omitempty"`
-	BaseBranch  string    `json:"base_branch,omitempty"`
+	ID                 uuid.UUID           `json:"id"`
+	Kind               string              `json:"kind"` // repository or local_directory
+	Label              string              `json:"label"`
+	Position           int32               `json:"position"`
+	URL                string              `json:"url,omitempty"`
+	GitRef             string              `json:"git_ref,omitempty"`
+	MachineID          string              `json:"machine_id,omitempty"`
+	Path               string              `json:"path,omitempty"`
+	Mode               string              `json:"mode,omitempty"`
+	DockerImage        string              `json:"docker_image,omitempty"`
+	AutoPR             bool                `json:"auto_pr,omitempty"`
+	BaseBranch         string              `json:"base_branch,omitempty"`
+	VerificationPolicy *VerificationPolicy `json:"verification_policy,omitempty"`
 }
 
 type AgentExecutionConfig struct {
@@ -264,9 +300,11 @@ type SkillFileBundle struct {
 	Content string `json:"content"`
 }
 
+type SkillFile = SkillFileBundle
+
 type MCPServerConfig struct {
 	Name        string            `json:"name"`
-	Transport   string            `json:"transport"` // stdio or http
+	Transport   string            `json:"transport"` // stdio, http, or sse
 	Description string            `json:"description,omitempty"`
 	Command     string            `json:"command,omitempty"`
 	Args        []string          `json:"args,omitempty"`
@@ -322,17 +360,18 @@ type AckRunInputResponse struct {
 }
 
 type FinishRunRequest struct {
-	RuntimeID      uuid.UUID `json:"runtime_id"`
-	Generation     int64     `json:"generation"`
-	Outcome        string    `json:"outcome"`                // completed, failed, or cancelled
-	FailureKind    string    `json:"failure_kind,omitempty"` // transient or permanent
-	FailureCode    string    `json:"failure_code,omitempty"` // optional safe machine-readable code
-	FailureMessage string    `json:"failure_message,omitempty"`
-	SessionID      string    `json:"session_id,omitempty"`
-	FinalText      string    `json:"final_text,omitempty"`
-	BranchName     string    `json:"branch_name,omitempty"`
-	LeftoverRef    string    `json:"leftover_ref,omitempty"`
-	PRURL          string    `json:"pr_url,omitempty"`
+	RuntimeID      uuid.UUID                 `json:"runtime_id"`
+	Generation     int64                     `json:"generation"`
+	Outcome        string                    `json:"outcome"`                // completed, failed, or cancelled
+	FailureKind    string                    `json:"failure_kind,omitempty"` // transient or permanent
+	FailureCode    string                    `json:"failure_code,omitempty"` // optional safe machine-readable code
+	FailureMessage string                    `json:"failure_message,omitempty"`
+	SessionID      string                    `json:"session_id,omitempty"`
+	FinalText      string                    `json:"final_text,omitempty"`
+	BranchName     string                    `json:"branch_name,omitempty"`
+	LeftoverRef    string                    `json:"leftover_ref,omitempty"`
+	PRURL          string                    `json:"pr_url,omitempty"`
+	Verification   []VerificationCheckResult `json:"verification,omitempty"`
 }
 
 type FinishRunResponse struct {

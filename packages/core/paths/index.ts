@@ -10,6 +10,7 @@ export const paths = {
   onboarding: () => "/onboarding",
   workspace: (slug: string) => `/${slug}`,
   issues: (slug: string) => `/${slug}/issues`,
+  inbox: (slug: string) => `/${slug}/inbox`,
   myIssues: (slug: string) => `/${slug}/my-issues`,
   myReviews: (slug:string) => `/${slug}/reviews`,
   issue: (slug: string, identifier: string) => `/${slug}/issues/${encodeURIComponent(identifier)}`,
@@ -44,5 +45,8 @@ export const paths = {
   settingsWorkflows: (slug: string) => `/${slug}/settings/workflows`,
   settingsWorkflow: (slug: string, id: string) => `/${slug}/settings/workflows/${encodeURIComponent(id)}`,
   settingsWorkflowNew: (slug: string) => `/${slug}/settings/workflows/new`,
+  settingsPlugins: (slug: string) => `/${slug}/settings/plugins`,
+  settingsQuickActions: (slug: string) => `/${slug}/settings/quick-actions`,
+  settingsAutopilots: (slug: string) => `/${slug}/settings/autopilots`,
   cliAuth: () => "/cli-auth",
 } as const;

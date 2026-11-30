@@ -10,12 +10,15 @@ import { t, type MessageKey } from "../i18n";
 import { LabelsSettingsPage } from "../labels/labels-settings-page";
 import { MCPSettingsPage } from "../mcp/mcp-settings-page";
 import { AppearancePage } from "./appearance-page";
+import { AutopilotsPage } from "./autopilots-page";
 import { CodeSettingsPage } from "./code-settings-page";
 import { DesktopSettingsPage } from "./desktop-settings-page";
 import { GeneralSettingsPage } from "./general-settings-page";
 import { MembersSettingsPage } from "./members-settings-page";
 import { NotificationsSettingsPage } from "./notifications-settings-page";
+import { PluginsSettingsPage } from "./plugins-settings-page";
 import { ProfileSettingsPage } from "./profile-settings-page";
+import { QuickActionsSettingsPage } from "./quick-actions-settings-page";
 import { StatusesPage } from "./statuses-page";
 import { TokensPage } from "./tokens-page";
 import { UsagePage } from "./usage-page";
@@ -43,8 +46,34 @@ function BellIcon() {
   );
 }
 
+function PluginPackageIcon() {
+  return (
+    <Icon>
+      <path d="m12 3 8 4.5v9L12 21l-8-4.5v-9L12 3Z" />
+      <path d="m12 12 8-4.5M12 12v9M12 12 4 7.5" />
+    </Icon>
+  );
+}
+
+function QuickBoltIcon() {
+  return (
+    <Icon>
+      <path d="M13 2 4.5 13.5h6.5L10 22l9.5-12H13l0-8Z" />
+    </Icon>
+  );
+}
+
+function AutopilotClockIcon() {
+  return (
+    <Icon>
+      <circle cx="12" cy="12" r="8.5" />
+      <path d="M12 7.5V12l3 2" />
+    </Icon>
+  );
+}
+
 export type SettingsSectionKey =
-  | "general" | "members" | "statuses" | "labels" | "workflows" | "code" | "mcpSettings" | "webhooks" | "usage"
+  | "general" | "members" | "statuses" | "labels" | "workflows" | "code" | "mcpSettings" | "plugins" | "quickActions" | "autopilots" | "webhooks" | "usage"
   | "desktop" | "profile" | "notifications" | "tokens" | "appearance";
 
 export type SettingsView = { section: SettingsSectionKey; workflow?: "new" | { id: string } };
@@ -98,6 +127,18 @@ export const SETTINGS_SECTIONS: readonly SettingsSection[] = [
   {
     key: "mcpSettings", group: "workspace", href: paths.mcpSettings, labelKey: "mcpSettings", icon: ConnectorIcon,
     keywords: `mcp servers connectors ${settingsKeywords}`, render: () => <MCPSettingsPage />,
+  },
+  {
+    key: "plugins", group: "workspace", href: paths.settingsPlugins, labelKey: "settingsPlugins", icon: PluginPackageIcon,
+    keywords: `plugins harness templates hooks skills ${t("settingsPluginsKeywords")} ${settingsKeywords}`, render: () => <PluginsSettingsPage />,
+  },
+  {
+    key: "quickActions", group: "workspace", href: paths.settingsQuickActions, labelKey: "settingsQuickActions", icon: QuickBoltIcon,
+    keywords: `quick actions prompts shortcuts macros ${t("settingsQuickActionsKeywords")} ${settingsKeywords}`, render: () => <QuickActionsSettingsPage />,
+  },
+  {
+    key: "autopilots", group: "workspace", href: paths.settingsAutopilots, labelKey: "settingsAutopilots", icon: AutopilotClockIcon,
+    keywords: `autopilots cron schedule webhook automation ${t("settingsAutopilotsKeywords")} ${settingsKeywords}`, render: () => <AutopilotsPage />,
   },
   {
     key: "webhooks", group: "workspace", href: paths.settingsWebhooks, labelKey: "settingsWebhooks", icon: SpeechIcon,

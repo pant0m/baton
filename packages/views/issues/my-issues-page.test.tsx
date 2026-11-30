@@ -94,3 +94,33 @@ test("my issues shows the waiting count", async () => {
   mountMyIssues([issue(1, "todo", { assignee: alice, waiting_count: 1 })]);
   expect(await screen.findByText(t("issueWaitingCount", { count: 1 }))).toBeTruthy();
 });
+
+test("my issues flattens paginated pages and loads more issues on demand", async () => {
+  const page1 = [issue(1, "todo", { title: "First page task", assignee: alice, creator: bob })];
+  const page2 = [issue(2, "todo", { title: "Second page task", assignee: alice, creator: bob })];
+
+  mountSettings(<MyIssuesPage />, (path, method, _body, search) => {
+    if (path === "/api/issues" && method === "GET") {
+      if (search.get("assignee") === "member:alice") {
+        const cursor = search.get("cursor");
+        return Response.json(
+          cursor === "page-2"
+            ? { issues: page2, next_cursor: null }
+            : { issues: page1, next_cursor: "page-2" },
+        );
+      }
+      return Response.json({ issues: [], next_cursor: null });
+    }
+    if (path === "/api/statuses") return Response.json({ statuses: library });
+    if (path === "/api/projects") return Response.json({ projects: [project] });
+    if (path === "/api/labels") return Response.json({ labels });
+    return failure("not_found", 404);
+  });
+
+  expect(await screen.findByRole("link", { name: "First page task" })).toBeTruthy();
+  const loadMore = screen.getByRole("button", { name: t("issueLoadMore") });
+  fireEvent.click(loadMore);
+  expect(await screen.findByRole("link", { name: "Second page task" })).toBeTruthy();
+  expect(screen.getByRole("link", { name: "First page task" })).toBeTruthy();
+  await waitFor(() => expect(screen.queryByRole("button", { name: t("issueLoadMore") })).toBeNull());
+});

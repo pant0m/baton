@@ -145,3 +145,33 @@ func TestPrepareRunEnv(t *testing.T) {
 		t.Errorf("run directory still present after cleanup: %v", err)
 	}
 }
+
+func TestPrepareRunEnvSupportsSSETransport(t *testing.T) {
+	a := Adapter{LocalUserConfigDir: t.TempDir()}
+	dir, cleanup, secrets, err := a.PrepareRunEnv(agent.RunOptions{
+		WorkDir: t.TempDir(),
+		WorkspaceMCP: []protocol.MCPServerConfig{{
+			Name:      "sse-feed",
+			Transport: "sse",
+			URL:       "https://mcp.example.test/sse",
+			Headers:   map[string]string{"Authorization": "Bearer sse-secret-token"},
+		}},
+	})
+	if err != nil {
+		t.Fatalf("PrepareRunEnv with sse failed: %v", err)
+	}
+	defer cleanup()
+	if !slices.Contains(secrets, "sse-secret-token") {
+		t.Fatalf("expected SSE bearer secret in redactor secrets, got %v", secrets)
+	}
+	var config mcpConfig
+	if err := json.Unmarshal(readTestFile(t, dir, "mcp.json"), &config); err != nil {
+		t.Fatal(err)
+	}
+	if got := string(config.Servers["sse-feed"]["type"]); got != `"sse"` {
+		t.Fatalf("sse-feed.type = %q, want \"sse\"", got)
+	}
+	if got := string(config.Servers["sse-feed"]["url"]); got != `"https://mcp.example.test/sse"` {
+		t.Fatalf("sse-feed.url = %q", got)
+	}
+}

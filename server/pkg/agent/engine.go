@@ -2,7 +2,9 @@ package agent
 
 import (
 	"fmt"
+	"path/filepath"
 	"slices"
+	"strings"
 )
 
 // Engine kinds. Each adapter, the catalog, the daemon flags and the web
@@ -37,6 +39,12 @@ type EngineCapabilities struct {
 	LocalUserConfig bool
 	// Steerable means the engine can accept input during an RPC-mode run.
 	Steerable bool
+	// ManagedMCP means the adapter configures managed MCP servers for each run.
+	ManagedMCP bool
+	// NativePlugins means the engine natively loads plugin directories (--plugin-dir).
+	NativePlugins bool
+	// NativeHooks means the engine natively executes plugin lifecycle hooks.
+	NativeHooks bool
 }
 
 // EngineSpec describes one agent CLI that Baton can drive.
@@ -54,20 +62,22 @@ type EngineSpec struct {
 var engines = []EngineSpec{
 	{
 		Kind: KindPi, DisplayName: "Pi", DefaultBinary: "pi", BinaryFlag: "pi-binary", BinaryEnv: "BATON_PI_BINARY",
-		Capabilities: EngineCapabilities{PrivateSessionStore: true, LocalUserConfig: true, Steerable: true},
+		Capabilities: EngineCapabilities{PrivateSessionStore: true, LocalUserConfig: true, Steerable: true, ManagedMCP: true},
 	},
 	{
 		Kind: KindClaude, DisplayName: "Claude Code", DefaultBinary: "claude", BinaryFlag: "claude-binary", BinaryEnv: "BATON_CLAUDE_BINARY",
-		Capabilities: EngineCapabilities{Steerable: true},
+		Capabilities: EngineCapabilities{Steerable: true, ManagedMCP: true, NativePlugins: true, NativeHooks: true},
 	},
 	{
 		Kind: KindCodex, DisplayName: "Codex", DefaultBinary: "codex", BinaryFlag: "codex-binary", BinaryEnv: "BATON_CODEX_BINARY",
+		Capabilities: EngineCapabilities{ManagedMCP: true},
 	},
 	{
 		Kind: KindGrok, DisplayName: "Grok", DefaultBinary: "grok", BinaryFlag: "grok-binary", BinaryEnv: "BATON_GROK_BINARY",
 	},
 	{
 		Kind: KindPraisonAI, DisplayName: "PraisonAI", DefaultBinary: "praisonai-code", BinaryFlag: "praisonai-binary", BinaryEnv: "BATON_PRAISONAI_BINARY",
+		Capabilities: EngineCapabilities{ManagedMCP: true},
 	},
 	{Kind: KindOpenCode, DisplayName: "OpenCode", DefaultBinary: "opencode", BinaryFlag: "opencode-binary", BinaryEnv: "BATON_OPENCODE_BINARY"},
 	{Kind: KindGemini, DisplayName: "Gemini CLI", DefaultBinary: "gemini", BinaryFlag: "gemini-binary", BinaryEnv: "BATON_GEMINI_BINARY"},
@@ -78,6 +88,46 @@ var engines = []EngineSpec{
 	{Kind: KindAmp, DisplayName: "Amp", DefaultBinary: "amp", BinaryFlag: "amp-binary", BinaryEnv: "BATON_AMP_BINARY"},
 	{Kind: KindKiro, DisplayName: "Kiro CLI", DefaultBinary: "kiro-cli", BinaryFlag: "kiro-binary", BinaryEnv: "BATON_KIRO_BINARY"},
 	{Kind: KindAntigravity, DisplayName: "Antigravity", DefaultBinary: "agy", BinaryFlag: "antigravity-binary", BinaryEnv: "BATON_ANTIGRAVITY_BINARY"},
+}
+
+// DefaultSkillScanDirs returns the default user-level skill directories scanned
+// by the daemon across supported agent CLIs.
+func DefaultSkillScanDirs(home string) []string {
+	return []string{
+		filepath.Join(home, ".agents", "skills"),
+		filepath.Join(home, ".claude", "skills"),
+		filepath.Join(home, ".codex", "skills"),
+		filepath.Join(home, ".gemini", "antigravity", "skills"),
+		filepath.Join(home, ".pi", "agent", "skills"),
+		filepath.Join(home, ".cursor", "skills"),
+		filepath.Join(home, ".config", "opencode", "skills"),
+	}
+}
+
+// SkillDirSource classifies a scanned skill directory path by the CLI ecosystem
+// it belongs to, falling back to "local" for custom directories.
+func SkillDirSource(dir string) string {
+	normalized := strings.ReplaceAll(filepath.ToSlash(filepath.Clean(dir)), "\\", "/")
+	parts := strings.Split(normalized, "/")
+	for i := len(parts) - 1; i >= 0; i-- {
+		switch strings.ToLower(parts[i]) {
+		case ".claude":
+			return KindClaude
+		case ".codex":
+			return KindCodex
+		case "antigravity":
+			return KindAntigravity
+		case ".pi":
+			return KindPi
+		case ".cursor":
+			return "cursor"
+		case "opencode":
+			return KindOpenCode
+		case ".agents":
+			return "agents"
+		}
+	}
+	return "local"
 }
 
 // Engines lists every supported engine in the daemon's preferred order.

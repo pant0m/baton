@@ -2,18 +2,20 @@
 import { QueryClient, type QueryFunctionContext } from "@tanstack/react-query";
 import { afterEach, expect, test, vi } from "vitest";
 import {
-  activeIssueRunsQueryOptions, activitiesQueryOptions, agentMCPServersQueryOptions, agentPrivateMCPServersQueryOptions,
-  agentQueryOptions, agentSkillsQueryOptions, agentsQueryOptions, agentWorkloadQueryOptions, chatIssueReceiptQueryOptions,
+  activeIssueRunsQueryOptions, activitiesQueryOptions, agentMCPServersQueryOptions, agentPluginsQueryOptions,
+  agentPrivateMCPServersQueryOptions, agentQueryOptions, agentSkillsQueryOptions, agentsQueryOptions,
+  agentWorkloadQueryOptions, autopilotRunsQueryOptions, autopilotsQueryOptions, chatIssueReceiptQueryOptions,
   chatQueryOptions, chatsInfiniteQueryOptions, chatsQueryOptions, commentsQueryOptions, createApiClient,
-  issueAttachmentsQueryOptions, issueChildrenQueryOptions, issueDependenciesQueryOptions, issueQueryOptions,
-  issueReviewsQuery, issueRunsInfiniteQueryOptions, issueRunsQueryOptions, issueSearchQueryOptions, issuesQueryOptions,
-  issueUsageQueryOptions, labelsQueryOptions, localSkillsQueryOptions, mcpServersQueryOptions, membersQueryOptions,
-  messagingChannelsQueryOptions, myReviewsQuery, pinsQueryOptions, projectQueryOptions, projectResourcesQueryOptions,
-  projectsQueryOptions, runInputsQueryOptions, runQueryOptions, runsQueryOptions, runtimesQueryOptions,
-  runUsageQueryOptions, savedIssueViewQueryOptions, savedIssueViewsQueryOptions, skillQueryOptions, skillsQueryOptions,
-  squadQueryOptions, squadsQueryOptions, statusesQueryOptions, usageBudgetQueryOptions, usageSummaryQueryOptions,
-  webhooksQueryOptions, workflowQueryOptions, workflowsQueryOptions, workspaceCodeSettingsQueryOptions,
-  workspaceRepositoriesQueryOptions, type ApiClient,
+  inboxQueryOptions, issueAttachmentsQueryOptions, issueChildrenQueryOptions, issueDependenciesQueryOptions,
+  issuePullRequestsQueryOptions, issueQueryOptions, issueReviewsQuery, issueRunsInfiniteQueryOptions,
+  issueRunsQueryOptions, issueSearchQueryOptions, issuesQueryOptions, issueUsageQueryOptions, labelsQueryOptions,
+  localSkillsQueryOptions, mcpServersQueryOptions, membersQueryOptions, messagingChannelsQueryOptions, myReviewsQuery,
+  pinsQueryOptions, pluginCatalogQueryOptions, pluginsQueryOptions, projectQueryOptions, projectResourcesQueryOptions,
+  projectsQueryOptions, quickActionsQueryOptions, runInputsQueryOptions, runQueryOptions, runsQueryOptions,
+  runtimesQueryOptions, runUsageQueryOptions, savedIssueViewQueryOptions, savedIssueViewsQueryOptions,
+  skillQueryOptions, skillsQueryOptions, squadQueryOptions, squadsQueryOptions, statusesQueryOptions,
+  usageBudgetQueryOptions, usageSummaryQueryOptions, webhooksQueryOptions, workflowQueryOptions, workflowsQueryOptions,
+  workspaceCodeSettingsQueryOptions, workspaceRepositoriesQueryOptions, type ApiClient,
 } from "../index";
 
 const ws = "ws-explicit";
@@ -90,6 +92,15 @@ const queries: Array<[string, (api: ApiClient) => Options, string]> = [
   ["MCP servers", api => mcpServersQueryOptions(api, ws), "listMCPServers"],
   ["agent MCP servers", api => agentMCPServersQueryOptions(api, ws, "agent-1"), "listAgentMCPServers"],
   ["agent private MCP servers", api => agentPrivateMCPServersQueryOptions(api, ws, "agent-1"), "listAgentPrivateMCPServers"],
+  ["inbox", api => inboxQueryOptions(api, ws), "listInbox"],
+  ["inbox snoozed", api => inboxQueryOptions(api, ws, "snoozed"), "listInbox"],
+  ["plugins", api => pluginsQueryOptions(api, ws), "listPlugins"],
+  ["plugin catalog", api => pluginCatalogQueryOptions(api, ws), "listPluginCatalog"],
+  ["agent plugins", api => agentPluginsQueryOptions(api, ws, "agent-1"), "listAgentPlugins"],
+  ["issue pull requests", api => issuePullRequestsQueryOptions(api, ws, "issue-1"), "listIssuePullRequests"],
+  ["quick actions", api => quickActionsQueryOptions(api, ws), "listQuickActions"],
+  ["autopilots", api => autopilotsQueryOptions(api, ws), "listAutopilots"],
+  ["autopilot runs", api => autopilotRunsQueryOptions(api, ws, "ap-1"), "listAutopilotRuns"],
 ];
 
 test.each(queries)("the %s query passes its workspace and abort signal to the API", async (_, build, method) => {

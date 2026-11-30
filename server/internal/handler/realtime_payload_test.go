@@ -64,6 +64,8 @@ func realtimePayloadCases() map[string]realtimePayloadCase {
 		service.EventMemberChanged:           {value: id},
 		service.EventInviteChanged:           {value: id},
 		service.EventIssueViewChanged:        {value: id},
+		service.EventInboxChanged:            {anyValue: true},
+		service.EventIssuePRChanged:          {value: id},
 	}
 }
 

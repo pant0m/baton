@@ -1,7 +1,7 @@
 "use client";
 
 import { paths, useCreateDaemonSetupTokenMutation } from "@baton/core";
-import { Button, Callout, CopyButton, Dialog, DialogBody, DialogFooter, useCopy } from "@baton/ui";
+import { Badge, Button, Callout, CopyButton, Dialog, DialogBody, DialogFooter, useCopy } from "@baton/ui";
 import { Fragment, useState } from "react";
 import { formatDateTimeShort, t } from "../i18n";
 import { useApi } from "../platform/api-context";
@@ -34,6 +34,8 @@ export function ConnectRuntimeDialog({ knownOnline, onClose }: {
   const api = useApi();
   const desktopBridge = useDesktopBridge();
   const desktopState = useDesktopState(desktopBridge);
+  const inDesktop = desktopBridge !== null;
+  const desktopDaemonStatus = desktopState?.daemon.status;
   const createSetupToken = useCreateDaemonSetupTokenMutation(api, wsId);
   // Realtime events refresh the list right away; the faster poll covers a dropped connection.
   const runtimes = useRuntimes({ refetchInterval: 5_000 }).data?.runtimes ?? [];
@@ -58,6 +60,33 @@ export function ConnectRuntimeDialog({ knownOnline, onClose }: {
     <Dialog title={t("runtimeConnect")} onClose={onClose} size="lg">
       <DialogBody>
         <div className="grid gap-4">
+          {inDesktop && (
+            <Callout tone={desktopDaemonStatus === "error" ? "warning" : "info"}>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span>{t("runtimeDesktopBuiltInNotice")}</span>
+                  {desktopDaemonStatus && (
+                    <Badge tone={desktopDaemonStatus === "running" ? "success" : desktopDaemonStatus === "error" ? "danger" : "neutral"}>
+                      {t(
+                        desktopDaemonStatus === "running"
+                          ? "desktopDaemonRunning"
+                          : desktopDaemonStatus === "starting"
+                            ? "desktopDaemonStarting"
+                            : desktopDaemonStatus === "waiting_auth"
+                              ? "desktopDaemonWaitingAuth"
+                              : desktopDaemonStatus === "error"
+                                ? "desktopDaemonError"
+                                : "desktopDaemonStopped",
+                      )}
+                    </Badge>
+                  )}
+                </div>
+                <NavigationLink href={paths.settingsDesktop(slug)} onClick={onClose}>
+                  {t("runtimeDesktopOpenSettings")}
+                </NavigationLink>
+              </div>
+            </Callout>
+          )}
           <details className="rounded-panel border border-action/30 bg-info-surface/40 px-3.5 py-2.5">
             <summary className="cursor-pointer select-none">
               <span className="inline-flex flex-wrap items-baseline gap-x-2 gap-y-0.5 align-middle">
@@ -129,14 +158,16 @@ export function ConnectRuntimeDialog({ knownOnline, onClose }: {
                 ))}
               </div>
             </div>
-            <a
-              href={desktopReleasesUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex min-h-8 items-center rounded-control border border-divider bg-surface px-2.5 py-1 text-caption font-medium text-muted transition-colors hover:border-border-strong hover:text-ink"
-            >
-              {t("runtimeDownloadDesktop")}
-            </a>
+            {!inDesktop && (
+              <a
+                href={desktopReleasesUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex min-h-8 items-center rounded-control border border-divider bg-surface px-2.5 py-1 text-caption font-medium text-muted transition-colors hover:border-border-strong hover:text-ink"
+              >
+                {t("runtimeDownloadDesktop")}
+              </a>
+            )}
           </div>
           <ol className="grid gap-3">
             {steps.map((step, index) => (

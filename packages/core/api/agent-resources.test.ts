@@ -141,6 +141,10 @@ test.each<Endpoint>([
   [api => api.createMCPServer({ name: "Docs", transport: "stdio", command: "mcp", args: [], cwd: "/src",
     env: { TOKEN: "new" } }), "POST", "/mcp-servers",
     { name: "Docs", transport: "stdio", command: "mcp", args: [], cwd: "/src", env: { TOKEN: "new" } }, mcp, mcpView],
+  [api => api.createMCPServer({ name: "Events", transport: "sse", url: "https://example.test/sse",
+    headers: { Authorization: "Bearer x" } }), "POST", "/mcp-servers",
+    { name: "Events", transport: "sse", url: "https://example.test/sse", headers: { Authorization: "Bearer x" } },
+    { ...mcp, transport: "sse" }, { ...mcpView, transport: "sse" }],
   [api => api.updateMCPServer("s", { url: "https://example.test", headers: { Authorization: null } }),
     "PATCH", "/mcp-servers/s", { url: "https://example.test", headers: { Authorization: null } }, mcp, mcpView],
   [api => api.deleteMCPServer("s"), "DELETE", "/mcp-servers/s", undefined, undefined, undefined],
@@ -272,12 +276,17 @@ test.each([
   [api => api.createMCPServer({ name: "Docs", transport: "stdio" }), "command"],
   // @ts-expect-error Exercise runtime validation for untyped callers.
   [api => api.createMCPServer({ name: "Docs", transport: "http" }), "url"],
+  // @ts-expect-error Exercise runtime validation for untyped callers.
+  [api => api.createMCPServer({ name: "Docs", transport: "sse" }), "url"],
   [api => api.createAgentPrivateMCP("a", { name: "Docs", transport: "stdio", command: "" }), "command"],
   [api => api.createAgentPrivateMCP("a", { name: "Docs", transport: "http", url: "  " }), "url"],
+  [api => api.createAgentPrivateMCP("a", { name: "Docs", transport: "sse", url: "  " }), "url"],
   // @ts-expect-error Exercise runtime validation for untyped callers.
   [api => api.createMCPServer({ name: "Docs", transport: "stdio", command: "mcp", url: "https://example.test" }), "url"],
   // @ts-expect-error Exercise runtime validation for untyped callers.
   [api => api.createAgentPrivateMCP("a", { name: "Docs", transport: "http", url: "https://example.test", args: [] }), "args"],
+  // @ts-expect-error Exercise runtime validation for untyped callers.
+  [api => api.createAgentPrivateMCP("a", { name: "Docs", transport: "sse", url: "https://example.test", command: "mcp" }), "command"],
 ] satisfies Array<[(api: ApiClient) => Promise<unknown>, string]>)("rejects invalid create input before fetch %#", async (call, field) => {
   const fetch = vi.fn<typeof globalThis.fetch>();
   const api = createApiClient({ baseUrl: "", fetch });

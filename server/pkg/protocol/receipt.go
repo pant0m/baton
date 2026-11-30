@@ -18,9 +18,10 @@ type RunContextReceipt struct {
 	Squad              *RunContextSquad        `json:"squad"`
 	Skills             []RunContextSkill       `json:"skills"`
 	MCPServers         []RunContextMCPServer   `json:"mcp_servers"`
-	BundledInputsCount int                     `json:"bundled_inputs_count"`
-	InputsTruncated    bool                    `json:"inputs_truncated"`
-	DaemonAck          *RunContextDaemonAck    `json:"daemon_ack"`
+	BundledInputsCount int                       `json:"bundled_inputs_count"`
+	InputsTruncated    bool                      `json:"inputs_truncated"`
+	DaemonAck          *RunContextDaemonAck      `json:"daemon_ack"`
+	Verification       []VerificationCheckResult `json:"verification,omitempty"`
 }
 
 type RunContextExecution struct {
@@ -79,7 +80,7 @@ type RunContextSkill struct {
 type RunContextMCPServer struct {
 	Name       string   `json:"name"`
 	Scope      string   `json:"scope"`     // "workspace" or "agent_private"
-	Transport  string   `json:"transport"` // "stdio" or "http"
+	Transport  string   `json:"transport"` // "stdio", "http", or "sse"
 	EnvKeys    []string `json:"env_keys"`
 	HeaderKeys []string `json:"header_keys"`
 }

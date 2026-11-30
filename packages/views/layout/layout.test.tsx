@@ -114,7 +114,9 @@ test("shell shows workspace and user names; logout calls the api and navigates t
   expect(screen.getByText(me.user.name)).toBeTruthy();
   expect(screen.getByRole("link", { name: t("projects") }).getAttribute("href")).toBe("/acme-inc/projects");
   expect(screen.getAllByRole("link")[0]?.getAttribute("href")).toBe("/acme-inc/issues");
-  expect(screen.getAllByRole("link")[1]?.getAttribute("href")).toBe("/acme-inc/my-issues");
+  expect(screen.getAllByRole("link")[1]?.getAttribute("href")).toBe("/acme-inc/inbox");
+  expect(screen.getAllByRole("link")[2]?.getAttribute("href")).toBe("/acme-inc/my-issues");
+  expect(screen.getByRole("link", { name: t("inboxTitle") }).getAttribute("href")).toBe("/acme-inc/inbox");
   expect(screen.getByRole("link", { name: t("myIssues") }).getAttribute("href")).toBe("/acme-inc/my-issues");
   expect(screen.getByRole("link", { name: t("navWorkforce") }).getAttribute("href")).toBe("/acme-inc/agents");
   expect(screen.getByRole("link", { name: t("settings") }).getAttribute("href")).toBe("/acme-inc/settings");
@@ -200,6 +202,32 @@ test("the desktop toggle persists collapse and keeps navigation names accessible
   expect(toggle.getAttribute("aria-expanded")).toBe("true");
   expect(JSON.parse(sidebarStorage.getItem("baton.sidebar") ?? "").state.collapsed).toBe(false);
   expect(screen.getByRole("link", { name: t("settings") }).getAttribute("title")).toBeNull();
+});
+
+test("collapsed sidebar keeps visible indicator dots for both inbox unread items and pending reviews", async () => {
+  mountShell(undefined, {
+    api: {
+      listPins: vi.fn().mockResolvedValue({ pins: [] }),
+      listInbox: vi.fn().mockResolvedValue({ items: [], unreadCount: 4 }),
+      listMyReviews: vi.fn().mockResolvedValue({
+        reviews: [{ id: "rev-1", issueId: "iss-1", identifier: "ACM-1", title: "Need check", round: 1 }],
+      }),
+    },
+  });
+
+  const nav = await screen.findByRole("navigation", { name: t("workspaceNav") });
+  await waitFor(() => {
+    expect(within(nav).getByText("4")).toBeTruthy();
+    expect(within(nav).getByText("1")).toBeTruthy();
+  });
+
+  click(t("collapseSidebar"));
+  const inboxDot = nav.querySelector('[data-collapsed-indicator="inbox"]');
+  const reviewsDot = nav.querySelector('[data-collapsed-indicator="myReviews"]');
+  expect(inboxDot).toBeTruthy();
+  expect(reviewsDot).toBeTruthy();
+  expect(inboxDot?.className).not.toContain("sr-only");
+  expect(reviewsDot?.className).not.toContain("sr-only");
 });
 
 test("workforce link highlights across all Team Hub routes and settings highlights on /settings/*", async () => {

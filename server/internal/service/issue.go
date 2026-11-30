@@ -92,6 +92,7 @@ type IssueService struct {
 	statuses    *StatusService
 	deleteHooks IssueDeleteHooks
 	Runs        *RunService
+	Inbox       *InboxService
 }
 
 func NewIssueService(pool *pgxpool.Pool, queries *db.Queries, now func() time.Time, statuses *StatusService, hooks *IssueDeleteHooks) *IssueService {
@@ -383,6 +384,22 @@ func (s *IssueService) Create(ctx context.Context, wsID uuid.UUID, actor Actor, 
 		if in.ChatSource != nil {
 			s.publishScoped(wsID, actor, receiptAudience, EventChatMessageChanged, receipt)
 		}
+		if s.Inbox != nil && issue.AssigneeType.String == ActorMember && issue.AssigneeID.Valid &&
+			!(actor.Type == ActorMember && actor.ID == issue.AssigneeID.Bytes) {
+			issueID := issue.ID
+			actorID := actor.ID
+			s.Inbox.NotifyBestEffort(ctx, CreateInboxItemInput{
+				WorkspaceID: wsID,
+				UserID:      issue.AssigneeID.Bytes,
+				IssueID:     &issueID,
+				Kind:        "issue_assigned",
+				Title:       fmt.Sprintf("Assigned %s: %s", issue.Identifier, issue.Title),
+				Body:        issue.Description,
+				ActorType:   actor.Type,
+				ActorID:     &actorID,
+				Details:     map[string]any{"status_key": issue.StatusKey},
+			})
+		}
 	}
 	return issue, err
 }
@@ -416,6 +433,7 @@ func (s *IssueService) Update(ctx context.Context, wsID uuid.UUID, ref string, i
 	var issue Issue
 	var queued []db.Run
 	var fieldsChanged, statusChanged, activities, attachmentsChanged, labelsChanged bool
+	var assignedMemberID, reviewReviewerID *uuid.UUID
 	update := func(tx pgx.Tx, lockWorkspace bool) error {
 		q := s.queries.WithTx(tx)
 		workspace, err := issueWorkspace(ctx, q, wsID)
@@ -482,6 +500,7 @@ func (s *IssueService) Update(ctx context.Context, wsID uuid.UUID, ref string, i
 			row.ParentID = *in.ParentID
 		}
 		updatedAt := s.now()
+		assignedMemberID, reviewReviewerID = nil, nil
 		if changed || movesProject {
 			if _, err := s.transitionReview(ctx, q, actor, before, row, in.ReviewDelivery, nil); err != nil {
 				return err
@@ -489,6 +508,8 @@ func (s *IssueService) Update(ctx context.Context, wsID uuid.UUID, ref string, i
 			if step.RequiresReview {
 				setIssueAssignee(&row, &Actor{Type: ActorMember, ID: *step.Handler.ID})
 				in.SetAssignee = true
+				rid := *step.Handler.ID
+				reviewReviewerID = &rid
 			}
 		} else if in.SetAssignee && (before.AssigneeID != row.AssigneeID || before.AssigneeType != row.AssigneeType) && before.ProjectID.Valid {
 			rounds, err := q.ListIssueReviews(ctx, db.ListIssueReviewsParams{WorkspaceID: wsID, IssueID: row.ID})
@@ -546,6 +567,11 @@ func (s *IssueService) Update(ctx context.Context, wsID uuid.UUID, ref string, i
 		if err := RecordIssueActivities(ctx, q, actor, &before, updated, change); err != nil {
 			return err
 		}
+		if updated.AssigneeType.String == ActorMember && updated.AssigneeID.Valid &&
+			(before.AssigneeType != updated.AssigneeType || before.AssigneeID != updated.AssigneeID) {
+			mid := uuid.UUID(updated.AssigneeID.Bytes)
+			assignedMemberID = &mid
+		}
 		issue, err = readIssueDetailWithAttachments(ctx, q, workspace.IssuePrefix, updated)
 		return err
 	}
@@ -575,6 +601,35 @@ func (s *IssueService) Update(ctx context.Context, wsID uuid.UUID, ref string, i
 		}
 		if statusChanged {
 			s.Runs.checkJoinedParentWakeup(ctx, wsID, actor, issue)
+		}
+		if s.Inbox != nil {
+			issueID := issue.ID
+			actorID := actor.ID
+			if reviewReviewerID != nil && !(actor.Type == ActorMember && actor.ID == *reviewReviewerID) {
+				s.Inbox.NotifyBestEffort(ctx, CreateInboxItemInput{
+					WorkspaceID: wsID,
+					UserID:      *reviewReviewerID,
+					IssueID:     &issueID,
+					Kind:        "review_requested",
+					Title:       fmt.Sprintf("Review requested on %s: %s", issue.Identifier, issue.Title),
+					Body:        in.ReviewDelivery.Summary,
+					ActorType:   actor.Type,
+					ActorID:     &actorID,
+					Details:     map[string]any{"status_key": issue.StatusKey},
+				})
+			} else if assignedMemberID != nil && !(actor.Type == ActorMember && actor.ID == *assignedMemberID) {
+				s.Inbox.NotifyBestEffort(ctx, CreateInboxItemInput{
+					WorkspaceID: wsID,
+					UserID:      *assignedMemberID,
+					IssueID:     &issueID,
+					Kind:        "issue_assigned",
+					Title:       fmt.Sprintf("Assigned %s: %s", issue.Identifier, issue.Title),
+					Body:        issue.Description,
+					ActorType:   actor.Type,
+					ActorID:     &actorID,
+					Details:     map[string]any{"status_key": issue.StatusKey},
+				})
+			}
 		}
 	}
 	return issue, err
@@ -627,6 +682,12 @@ func (s *IssueService) Delete(ctx context.Context, wsID uuid.UUID, ref string, a
 		}
 		if err := q.DeleteIssueReviews(ctx, db.DeleteIssueReviewsParams{WorkspaceID: wsID, IssueID: row.ID}); err != nil {
 			return err
+		}
+		if err := q.DeleteIssuePullRequestsByIssue(ctx, db.DeleteIssuePullRequestsByIssueParams{WorkspaceID: wsID, IssueID: row.ID}); err != nil {
+			return fmt.Errorf("clean up issue pull requests: %w", err)
+		}
+		if err := q.DeleteInboxItemsByIssue(ctx, db.DeleteInboxItemsByIssueParams{WorkspaceID: wsID, IssueID: pgconv.UUID(row.ID)}); err != nil {
+			return fmt.Errorf("clean up issue inbox items: %w", err)
 		}
 		for _, hook := range s.deleteHooks.Runs {
 			if err := hook(ctx, tx, wsID, row.ID); err != nil {

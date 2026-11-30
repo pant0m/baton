@@ -1,13 +1,15 @@
 import type {
   Run, RunContextDaemonAck, RunContextExecution, RunContextMCPScope, RunContextMCPServer, RunContextReceipt as ContextReceipt,
   RunContextResourceKind, RunContextResourceMode, RunContextSquadMode, RunContextSquadRole, RunContextWorkspaceStrategy,
+  VerificationCheckResult,
 } from "@baton/core";
-import { Badge, Callout } from "@baton/ui";
+import { Badge, Callout, DataTable, TableBody, TableCell, TableHead, TableHeaderCell, TableRow } from "@baton/ui";
 import { useId, type ReactNode } from "react";
 import { thinkingLabel } from "../shared/agent-display";
-import { t, type MessageKey } from "../i18n";
+import { formatCount, t, type MessageKey } from "../i18n";
 import { RuntimeTimestamp } from "../shared/runtime-display";
 import { statusKeyLabel } from "../shared/status-label";
+import { formatCompactDuration } from "./run-display";
 
 type CollabKey = MessageKey;
 
@@ -217,10 +219,85 @@ function MCPGroup({ receipt }: { receipt: ContextReceipt }) {
   </Group>;
 }
 
-export function RunContextReceipt({ run }: { run: Pick<Run, "status" | "contextReceipt"> }) {
+export function RunVerificationResults({ results }: { results: readonly VerificationCheckResult[] }) {
+  const headingId = useId();
+  if (!results.length) return null;
+  const passedCount = results.filter(item => item.passed).length;
+  const allPassed = passedCount === results.length;
+
+  return (
+    <section
+      aria-labelledby={headingId}
+      className="grid min-w-0 gap-3 rounded-control border border-divider bg-surface p-4"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 id={headingId} className="text-body font-semibold text-ink">
+          {t("runVerificationHeading")}
+        </h3>
+        <Badge tone={allPassed ? "success" : "danger"}>
+          {t("runVerificationSummary", { passed: passedCount, total: results.length })}
+        </Badge>
+      </div>
+      <DataTable density="compact">
+        <TableHead>
+          <TableHeaderCell>{t("runVerificationCheck")}</TableHeaderCell>
+          <TableHeaderCell>{t("runVerificationStatus")}</TableHeaderCell>
+          <TableHeaderCell align="end">{t("runVerificationExitCode")}</TableHeaderCell>
+          <TableHeaderCell align="end">{t("runVerificationDuration")}</TableHeaderCell>
+          <TableHeaderCell align="end">{t("runVerificationAttempt")}</TableHeaderCell>
+          <TableHeaderCell>{t("runVerificationOutput")}</TableHeaderCell>
+        </TableHead>
+        <TableBody>
+          {results.map((check, index) => (
+            <TableRow key={`${check.name}:${check.attempt}:${index}`}>
+              <TableHeaderCell scope="row" className="font-medium wrap-anywhere">
+                {check.name}
+              </TableHeaderCell>
+              <TableCell className="whitespace-nowrap">
+                <Badge tone={check.passed ? "success" : "danger"}>
+                  {t(check.passed ? "runVerificationPassed" : "runVerificationFailed")}
+                </Badge>
+              </TableCell>
+              <TableCell numeric>
+                <code className="font-mono text-caption">{formatCount(check.exitCode)}</code>
+              </TableCell>
+              <TableCell numeric className="whitespace-nowrap">
+                {formatCompactDuration(check.durationMs)}
+              </TableCell>
+              <TableCell numeric className="whitespace-nowrap">
+                {t("runVerificationAttemptValue", { count: check.attempt })}
+              </TableCell>
+              <TableCell className="min-w-44">
+                {check.outputSnippet ? (
+                  <details className="text-caption">
+                    <summary className="cursor-pointer text-muted hover:text-ink">
+                      {t("runVerificationShowOutput")}
+                    </summary>
+                    <pre className="mt-1.5 max-h-48 overflow-auto rounded-control border border-divider bg-canvas p-2 font-mono text-dense whitespace-pre-wrap wrap-anywhere">
+                      {check.outputSnippet}
+                    </pre>
+                  </details>
+                ) : (
+                  <span className="text-caption text-muted">{t("runContextNone")}</span>
+                )}
+              </TableCell>
+            </TableRow>
+          ))}
+        </TableBody>
+      </DataTable>
+    </section>
+  );
+}
+
+export function RunContextReceipt({ run }: {
+  run: Pick<Run, "status" | "contextReceipt"> & { verificationResults?: Run["verificationResults"] };
+}) {
   const headingId = useId();
   const receipt = run.contextReceipt;
   const ack = receipt?.daemonAck ?? null;
+  const verificationResults = run.verificationResults?.length
+    ? run.verificationResults
+    : (receipt?.verificationResults ?? []);
   return <section aria-labelledby={headingId}
     className="grid min-w-0 gap-3.5 rounded-panel border border-divider bg-surface p-4 shadow-(--shadow-card) md:p-5">
     <header className="grid min-w-0 gap-1">
@@ -242,5 +319,6 @@ export function RunContextReceipt({ run }: { run: Pick<Run, "status" | "contextR
         <MCPGroup receipt={receipt} />
       </div>
     </> : <p className="text-muted">{t(run.status === "queued" ? "runContextQueued" : "runContextMissing")}</p>}
+    {verificationResults.length > 0 && <RunVerificationResults results={verificationResults} />}
   </section>;
 }

@@ -17,7 +17,7 @@ export const RunContextResourceModeSchema = withUnknown(["worktree", "in_place",
 export const RunContextSquadModeSchema = withUnknown(["leader_dispatch", "direct_handoff", "parallel_review", "maker_checker"]);
 export const RunContextSquadRoleSchema = withUnknown(["leader", "member"]);
 export const RunContextMCPScopeSchema = withUnknown(["workspace", "agent_private"]);
-export const RunContextMCPTransportSchema = withUnknown(["stdio", "http"]);
+export const RunContextMCPTransportSchema = withUnknown(["stdio", "http", "sse"]);
 
 export const knownRunTriggerKinds = [
   "assign",
@@ -145,6 +145,28 @@ export const RunContextDaemonAckSchema = z.object({
   sessionResumed: row.session_resumed,
 }));
 
+export const VerificationCheckResultSchema = z.object({
+  name: z.string(),
+  passed: z.boolean(),
+  exit_code: z.number().int().nullish().transform(value => value ?? 0),
+  duration_ms: z.number().int().nonnegative().nullish().transform(value => value ?? 0),
+  attempt: z.number().int().nonnegative().nullish().transform(value => value ?? 1),
+  output_snippet: z.string().nullish().transform(value => value ?? ""),
+}).transform(row => ({
+  name: row.name,
+  passed: row.passed,
+  exitCode: row.exit_code,
+  durationMs: row.duration_ms,
+  attempt: row.attempt,
+  outputSnippet: row.output_snippet,
+}));
+
+const verificationResultsField = z.union([
+  z.array(VerificationCheckResultSchema),
+  z.object({ results: z.array(VerificationCheckResultSchema).nullish() }).transform(value => value.results ?? []),
+  z.object({ checks: z.array(VerificationCheckResultSchema).nullish() }).transform(value => value.checks ?? []),
+]).nullish();
+
 export const RunContextReceiptSchema = z.object({
   recorded_at: timestamp,
   execution: RunContextExecutionSchema,
@@ -157,6 +179,8 @@ export const RunContextReceiptSchema = z.object({
   bundled_inputs_count: count,
   inputs_truncated: z.boolean().default(false),
   daemon_ack: RunContextDaemonAckSchema.nullish(),
+  verification_results: verificationResultsField,
+  verification: verificationResultsField,
 }).transform(row => ({
   recordedAt: row.recorded_at,
   execution: row.execution,
@@ -169,6 +193,7 @@ export const RunContextReceiptSchema = z.object({
   bundledInputsCount: row.bundled_inputs_count,
   inputsTruncated: row.inputs_truncated,
   daemonAck: row.daemon_ack ?? null,
+  verificationResults: row.verification_results ?? row.verification ?? [],
 }));
 
 export const RunWaitReasonSchema = withUnknown([
@@ -213,6 +238,8 @@ export const RunSchema = z.object({
   run_mode: RunModeSchema.optional(),
   session_id: z.string().optional(),
   context_receipt: RunContextReceiptSchema.nullish(),
+  verification_results: verificationResultsField,
+  verification: verificationResultsField,
   claimed_at: timestamp.nullable(),
   started_at: timestamp.nullable(),
   finished_at: timestamp.nullable(),
@@ -245,6 +272,7 @@ export const RunSchema = z.object({
   runMode: row.run_mode ?? "json",
   ...(row.session_id === undefined ? {} : { sessionId: row.session_id }),
   contextReceipt: row.context_receipt ?? null,
+  verificationResults: row.verification_results ?? row.verification ?? row.context_receipt?.verificationResults ?? [],
   claimedAt: row.claimed_at,
   startedAt: row.started_at,
   finishedAt: row.finished_at,
@@ -424,6 +452,7 @@ export type RunContextSquad = z.infer<typeof RunContextSquadSchema>;
 export type RunContextSkill = z.infer<typeof RunContextSkillSchema>;
 export type RunContextMCPServer = z.infer<typeof RunContextMCPServerSchema>;
 export type RunContextDaemonAck = z.infer<typeof RunContextDaemonAckSchema>;
+export type VerificationCheckResult = z.infer<typeof VerificationCheckResultSchema>;
 export type RunContextReceipt = z.infer<typeof RunContextReceiptSchema>;
 export type RunSummary = z.infer<typeof RunSummarySchema>;
 export type RunInputKind = z.infer<typeof RunInputKindSchema>;

@@ -730,3 +730,27 @@ test("archiving a newly selected squad workflow handler blocks saving until chan
   click(t("save"));
   await waitFor(() => expect(writes).toHaveLength(1));
 });
+
+test("ReadonlyWorkflow displays human review gate badge and criteria for non-admin members", async () => {
+  const steps = full.map(item => (
+    item.status_key === "review"
+      ? {
+        ...item,
+        requires_review: true,
+        handler: { type: "member", id: "alice" },
+        instructions: "Confirm tests pass and migrations are backwards compatible.",
+      }
+      : item
+  ));
+  mountSettings(<WorkflowEditor id="flow" />, path => {
+    if (path === "/api/agents") return Response.json({ agents: [] });
+    if (path === "/api/squads") return Response.json({ squads: [] });
+    if (path === "/api/statuses") return Response.json({ statuses: library });
+    if (path === "/api/members") return Response.json({ members: [alice] });
+    return Response.json(workflow(steps));
+  }, "member");
+
+  expect(await screen.findByText(t("workflowReviewGateBadge"))).toBeTruthy();
+  expect(screen.getByText(t("reviewStepCriteria"))).toBeTruthy();
+  expect(screen.getByText("Confirm tests pass and migrations are backwards compatible.")).toBeTruthy();
+});

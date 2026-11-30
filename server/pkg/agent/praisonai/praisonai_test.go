@@ -462,3 +462,62 @@ func TestOllamaReadinessProbeAndProviderEnv(t *testing.T) {
 		t.Fatalf("slow probe status = %+v", status)
 	}
 }
+
+func TestPraisonAISSEAndAutoBatonMCP(t *testing.T) {
+	isolateProviderEnv(t)
+	workDir := t.TempDir()
+	a := fakeAdapter(t, `
+prev=""
+for arg in "$@"; do
+  if [ "$prev" = --mcp-config ]; then
+    cp "$arg" mcp-copy.json
+  fi
+  prev="$arg"
+done
+/bin/cat > prompt.txt
+echo '{"type":"assistant","text":"ok"}'
+echo '{"type":"end","session_id":"p-1"}'
+`)
+	run, err := a.Start(t.Context(), agent.RunOptions{
+		WorkDir: workDir,
+		Prompt:  "Check tools",
+		Skills: []agent.StagedSkill{
+			{Name: "b-skill", Description: "Second", DirPath: "/skills/b"},
+			{Name: "a-skill", Description: "First", DirPath: "/skills/a"},
+		},
+		WorkspaceMCP: []protocol.MCPServerConfig{
+			{Name: "stream", Transport: "sse", URL: "https://mcp.example.test/sse"},
+		},
+		BatonEnv: agent.BatonRunEnv{
+			CLIPath:  "/opt/baton",
+			RunToken: "bat_run_0123456789abcdef0123456789abcdef01234567",
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, _, _, _ := collect(t, run)
+	if res.Outcome != "completed" {
+		t.Fatalf("result = %+v", res)
+	}
+	rawMCP, err := os.ReadFile(filepath.Join(workDir, "mcp-copy.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var mcp struct {
+		Servers map[string]map[string]any `json:"mcpServers"`
+	}
+	if err := json.Unmarshal(rawMCP, &mcp); err != nil {
+		t.Fatal(err)
+	}
+	if mcp.Servers["baton"]["command"] != "/opt/baton" || mcp.Servers["stream"]["type"] != "sse" {
+		t.Fatalf("unexpected MCP config: %+v", mcp.Servers)
+	}
+	promptBytes, err := os.ReadFile(filepath.Join(workDir, "prompt.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(promptBytes), `<available_skills>`) || !strings.Contains(string(promptBytes), `<skill name="a-skill" path="/skills/a">First</skill>`) {
+		t.Fatalf("prompt missing XML skills catalog: %s", string(promptBytes))
+	}
+}

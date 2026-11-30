@@ -20,6 +20,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	db "baton/server/pkg/db/generated"
+	"baton/server/pkg/protocol"
 )
 
 var (
@@ -41,16 +42,19 @@ type ResourceRefInput struct {
 }
 
 type AddProjectResourceInput struct {
-	Kind  string           `json:"kind"`
-	Ref   ResourceRefInput `json:"ref"`
-	Label string           `json:"label"`
+	Kind               string                       `json:"kind"`
+	Ref                ResourceRefInput             `json:"ref"`
+	Label              string                       `json:"label"`
+	VerificationPolicy *protocol.VerificationPolicy `json:"verification_policy"`
 }
 
 type UpdateProjectResourceInput struct {
-	Kind     *string          `json:"kind"`
-	Ref      ResourceRefInput `json:"ref"`
-	Label    *string          `json:"label"`
-	Position *int32           `json:"position"`
+	Kind                  *string                      `json:"kind"`
+	Ref                   ResourceRefInput             `json:"ref"`
+	Label                 *string                      `json:"label"`
+	Position              *int32                       `json:"position"`
+	VerificationPolicy    *protocol.VerificationPolicy `json:"verification_policy"`
+	SetVerificationPolicy bool                         `json:"-"`
 }
 
 type resourceRef struct {
@@ -113,6 +117,10 @@ func (s *ProjectService) AddResource(ctx context.Context, wsID, projectID, actor
 	if err != nil {
 		return db.ProjectResource{}, err
 	}
+	policyBytes, err := validateAndEncodeVerificationPolicy(in.VerificationPolicy)
+	if err != nil {
+		return db.ProjectResource{}, err
+	}
 	data, err := json.Marshal(ref)
 	if err != nil {
 		return db.ProjectResource{}, fmt.Errorf("encode project resource reference: %w", err)
@@ -145,7 +153,7 @@ func (s *ProjectService) AddResource(ctx context.Context, wsID, projectID, actor
 		}
 		result, err = q.AddProjectResource(ctx, db.AddProjectResourceParams{
 			WorkspaceID: wsID, ProjectID: projectID, Kind: in.Kind, Ref: data,
-			Label: label, Position: int32(position), CreatedBy: actor, CreatedAt: s.now(),
+			Label: label, Position: int32(position), VerificationPolicy: policyBytes, CreatedBy: actor, CreatedAt: s.now(),
 		})
 		if err != nil {
 			return projectResourceWriteError("add project resource", err)
@@ -176,6 +184,15 @@ func (s *ProjectService) UpdateResource(ctx context.Context, wsID, projectID, id
 	}
 	if in.Position != nil && *in.Position < 0 {
 		return db.ProjectResource{}, ErrValidation{Field: "position", Message: "position must be a non-negative integer"}
+	}
+	setPolicy := in.SetVerificationPolicy || in.VerificationPolicy != nil
+	var nextPolicyBytes []byte
+	if setPolicy {
+		var err error
+		nextPolicyBytes, err = validateAndEncodeVerificationPolicy(in.VerificationPolicy)
+		if err != nil {
+			return db.ProjectResource{}, err
+		}
 	}
 	var result db.ProjectResource
 	var changed bool
@@ -214,7 +231,15 @@ func (s *ProjectService) UpdateResource(ctx context.Context, wsID, projectID, id
 				}
 			}
 		}
-		changed = ref != before || (in.Label != nil && row.Label != label) || (in.Position != nil && row.Position != *in.Position)
+		policyBytes := row.VerificationPolicy
+		if len(policyBytes) == 0 {
+			policyBytes = []byte("{}")
+		}
+		policyChanged := setPolicy && string(policyBytes) != string(nextPolicyBytes)
+		if policyChanged {
+			policyBytes = nextPolicyBytes
+		}
+		changed = ref != before || (in.Label != nil && row.Label != label) || (in.Position != nil && row.Position != *in.Position) || policyChanged
 		if !changed {
 			result = row
 			return nil
@@ -231,7 +256,7 @@ func (s *ProjectService) UpdateResource(ctx context.Context, wsID, projectID, id
 		}
 		result, err = q.UpdateProjectResource(ctx, db.UpdateProjectResourceParams{
 			WorkspaceID: wsID, ProjectID: projectID, ID: id, Ref: data,
-			Label: row.Label, Position: row.Position, UpdatedAt: s.now(),
+			Label: row.Label, Position: row.Position, VerificationPolicy: policyBytes, UpdatedAt: s.now(),
 		})
 		if err != nil {
 			return projectResourceWriteError("update project resource", err)
@@ -589,4 +614,73 @@ func projectResourceWriteError(action string, err error) error {
 		}
 	}
 	return fmt.Errorf("%s: %w", action, err)
+}
+
+func validateAndEncodeVerificationPolicy(policy *protocol.VerificationPolicy) ([]byte, error) {
+	if policy == nil {
+		return []byte("{}"), nil
+	}
+	if policy.MaxRepairAttempts < 0 || policy.MaxRepairAttempts > 2 {
+		return nil, ErrValidation{Field: "verification_policy.max_repair_attempts", Message: "max_repair_attempts must be between 0 and 2"}
+	}
+	if len(policy.Checks) > 10 {
+		return nil, ErrValidation{Field: "verification_policy.checks", Message: "at most 10 verification checks are allowed"}
+	}
+	if len(policy.Checks) == 0 && policy.MaxRepairAttempts == 0 && !policy.BlockOnFailure {
+		return []byte("{}"), nil
+	}
+	normalized := protocol.VerificationPolicy{
+		Checks:            make([]protocol.VerificationCheck, 0, len(policy.Checks)),
+		MaxRepairAttempts: policy.MaxRepairAttempts,
+		BlockOnFailure:    policy.BlockOnFailure,
+	}
+	for _, check := range policy.Checks {
+		name := strings.TrimSpace(check.Name)
+		if name == "" || utf8.RuneCountInString(name) > 64 || strings.ContainsFunc(name, unicode.IsControl) {
+			return nil, ErrValidation{Field: "verification_policy.checks", Message: "check name must be 1 to 64 characters without control characters"}
+		}
+		cmd := strings.TrimSpace(check.Command)
+		if cmd == "" || len(cmd) > 1024 || !utf8.ValidString(cmd) || strings.ContainsAny(cmd, "\x00\r\n") {
+			return nil, ErrValidation{Field: "verification_policy.checks", Message: "check command must be 1 to 1024 UTF-8 bytes without line breaks or NUL"}
+		}
+		timeout := check.TimeoutSeconds
+		if timeout == 0 {
+			timeout = 120
+		}
+		if timeout < 5 || timeout > 600 {
+			return nil, ErrValidation{Field: "verification_policy.checks", Message: "timeout_seconds must be between 5 and 600"}
+		}
+		when := strings.TrimSpace(check.When)
+		if when == "" {
+			when = "always"
+		}
+		if when != "always" && when != "on_code_change" {
+			return nil, ErrValidation{Field: "verification_policy.checks", Message: "when must be always or on_code_change"}
+		}
+		normalized.Checks = append(normalized.Checks, protocol.VerificationCheck{
+			Name:           name,
+			Command:        cmd,
+			TimeoutSeconds: timeout,
+			When:           when,
+		})
+	}
+	encoded, err := json.Marshal(normalized)
+	if err != nil {
+		return nil, fmt.Errorf("encode verification policy: %w", err)
+	}
+	return encoded, nil
+}
+
+func decodeVerificationPolicy(raw []byte) *protocol.VerificationPolicy {
+	if len(raw) == 0 {
+		return nil
+	}
+	var policy protocol.VerificationPolicy
+	if err := json.Unmarshal(raw, &policy); err != nil {
+		return nil
+	}
+	if len(policy.Checks) == 0 {
+		return nil
+	}
+	return &policy
 }

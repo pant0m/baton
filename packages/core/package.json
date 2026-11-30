@@ -34,7 +34,12 @@
     "./webhooks": "./webhooks/index.ts",
     "./code-settings": "./code-settings/index.ts",
     "./notifications": "./notifications/index.ts",
-    "./messaging-channels": "./messaging-channels/index.ts"
+    "./messaging-channels": "./messaging-channels/index.ts",
+    "./inbox": "./inbox/index.ts",
+    "./plugins": "./plugins/index.ts",
+    "./pull-requests": "./pull-requests/index.ts",
+    "./quick-actions": "./quick-actions/index.ts",
+    "./autopilots": "./autopilots/index.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",

@@ -385,17 +385,17 @@ func TestMCPServeNewlineFramingAllTools(t *testing.T) {
 		t.Fatalf("expected ping response id=2 (confirming notification produced no output), got %v", pingResp)
 	}
 
-	// 3. resources/list & prompts/list return empty arrays gracefully.
+	// 3. resources/list & prompts/list return Baton resources and prompts.
 	h.sendLineJSON(t, map[string]any{"jsonrpc": "2.0", "id": 3, "method": "resources/list"})
 	resResp := h.readLineJSON(t)
-	if resources := resResp["result"].(map[string]any)["resources"].([]any); len(resources) != 0 {
-		t.Fatalf("expected empty resources list, got %v", resources)
+	if resources := resResp["result"].(map[string]any)["resources"].([]any); len(resources) != 2 {
+		t.Fatalf("expected 2 resources, got %v", resources)
 	}
 
 	h.sendLineJSON(t, map[string]any{"jsonrpc": "2.0", "id": 4, "method": "prompts/list"})
 	promptsResp := h.readLineJSON(t)
-	if prompts := promptsResp["result"].(map[string]any)["prompts"].([]any); len(prompts) != 0 {
-		t.Fatalf("expected empty prompts list, got %v", prompts)
+	if prompts := promptsResp["result"].(map[string]any)["prompts"].([]any); len(prompts) != 2 {
+		t.Fatalf("expected 2 prompts, got %v", prompts)
 	}
 
 	// 4. tools/list returns all 8 Baton tools.
@@ -1014,5 +1014,215 @@ func TestMCPConnectPrintJSONAndErrorCodes(t *testing.T) {
 				t.Fatalf("%s: ExitCode(%v) = %d, want %d (ExitUsage)", tc.name, cmdErr, got, ExitUsage)
 			}
 		})
+	}
+}
+
+func TestMCPServeResourcesAndPrompts(t *testing.T) {
+	cfgPath := testHome(t)
+	backend := newMockMCPBackend(t)
+	writeTestConfig(t, cfgPath, Config{
+		ServerURL:   backend.server.URL,
+		Token:       testToken,
+		WorkspaceID: workspaceID,
+	})
+
+	h := startMCPServeHarness(t, Deps{Version: "1.5.0"})
+
+	// Initialize advertises tools, resources, and prompts capabilities.
+	h.sendLineJSON(t, map[string]any{"jsonrpc": "2.0", "id": 1, "method": "initialize"})
+	initResp := h.readLineJSON(t)
+	caps := initResp["result"].(map[string]any)["capabilities"].(map[string]any)
+	for _, key := range []string{"tools", "resources", "prompts"} {
+		if _, ok := caps[key]; !ok {
+			t.Fatalf("initialize capabilities missing %q: %v", key, caps)
+		}
+	}
+
+	// resources/read baton://workspace/roster
+	h.sendLineJSON(t, map[string]any{
+		"jsonrpc": "2.0",
+		"id":      2,
+		"method":  "resources/read",
+		"params":  map[string]any{"uri": "baton://workspace/roster"},
+	})
+	rosterResp := h.readLineJSON(t)
+	rosterContents := rosterResp["result"].(map[string]any)["contents"].([]any)
+	if len(rosterContents) != 1 {
+		t.Fatalf("roster contents = %v", rosterContents)
+	}
+	rosterEntry := rosterContents[0].(map[string]any)
+	if rosterEntry["uri"] != "baton://workspace/roster" || rosterEntry["mimeType"] != "application/json" {
+		t.Fatalf("unexpected roster resource metadata: %v", rosterEntry)
+	}
+	var rosterData map[string]any
+	if err := json.Unmarshal([]byte(rosterEntry["text"].(string)), &rosterData); err != nil {
+		t.Fatalf("invalid roster JSON: %v", err)
+	}
+	if len(rosterData["agents"].([]any)) != 2 || len(rosterData["squads"].([]any)) != 1 {
+		t.Fatalf("unexpected roster resource payload: %v", rosterData)
+	}
+
+	// resources/read baton://issues/open
+	h.sendLineJSON(t, map[string]any{
+		"jsonrpc": "2.0",
+		"id":      3,
+		"method":  "resources/read",
+		"params":  map[string]any{"uri": "baton://issues/open"},
+	})
+	issuesResp := h.readLineJSON(t)
+	issuesContents := issuesResp["result"].(map[string]any)["contents"].([]any)
+	var issuesData map[string]any
+	if err := json.Unmarshal([]byte(issuesContents[0].(map[string]any)["text"].(string)), &issuesData); err != nil {
+		t.Fatalf("invalid issues JSON: %v", err)
+	}
+	if len(issuesData["issues"].([]any)) != 1 {
+		t.Fatalf("unexpected open issues resource: %v", issuesData)
+	}
+
+	// Unknown resource returns InvalidParams.
+	h.sendLineJSON(t, map[string]any{
+		"jsonrpc": "2.0",
+		"id":      4,
+		"method":  "resources/read",
+		"params":  map[string]any{"uri": "baton://unknown"},
+	})
+	badRes := h.readLineJSON(t)
+	if int(badRes["error"].(map[string]any)["code"].(float64)) != jsonRPCInvalidParams {
+		t.Fatalf("expected invalid params for unknown resource, got %v", badRes)
+	}
+
+	// prompts/get baton_deliver_issue
+	h.sendLineJSON(t, map[string]any{
+		"jsonrpc": "2.0",
+		"id":      5,
+		"method":  "prompts/get",
+		"params": map[string]any{
+			"name":      "baton_deliver_issue",
+			"arguments": map[string]any{"issue": "ALP-12"},
+		},
+	})
+	deliverResp := h.readLineJSON(t)
+	deliverMsgs := deliverResp["result"].(map[string]any)["messages"].([]any)
+	deliverText := deliverMsgs[0].(map[string]any)["content"].(map[string]any)["text"].(string)
+	if !strings.Contains(deliverText, "ALP-12") || !strings.Contains(deliverText, "baton_get_issue") {
+		t.Fatalf("unexpected baton_deliver_issue prompt: %q", deliverText)
+	}
+
+	// prompts/get baton_deliver_issue without required issue arg returns InvalidParams.
+	h.sendLineJSON(t, map[string]any{
+		"jsonrpc": "2.0",
+		"id":      6,
+		"method":  "prompts/get",
+		"params":  map[string]any{"name": "baton_deliver_issue"},
+	})
+	missingArgResp := h.readLineJSON(t)
+	if int(missingArgResp["error"].(map[string]any)["code"].(float64)) != jsonRPCInvalidParams {
+		t.Fatalf("expected invalid params for missing issue arg, got %v", missingArgResp)
+	}
+
+	// prompts/get baton_review_pr
+	h.sendLineJSON(t, map[string]any{
+		"jsonrpc": "2.0",
+		"id":      7,
+		"method":  "prompts/get",
+		"params": map[string]any{
+			"name":      "baton_review_pr",
+			"arguments": map[string]any{"issue": "ALP-12"},
+		},
+	})
+	reviewResp := h.readLineJSON(t)
+	reviewMsgs := reviewResp["result"].(map[string]any)["messages"].([]any)
+	reviewText := reviewMsgs[0].(map[string]any)["content"].(map[string]any)["text"].(string)
+	if !strings.Contains(reviewText, "ALP-12") || !strings.Contains(reviewText, "Security") {
+		t.Fatalf("unexpected baton_review_pr prompt: %q", reviewText)
+	}
+
+	if err := h.closeAndWait(); err != nil {
+		t.Fatalf("mcp serve exited with error: %v", err)
+	}
+}
+
+func TestMCPServeChatScopeEnforcement(t *testing.T) {
+	cfgPath := testHome(t)
+	backend := newMockMCPBackend(t)
+	writeTestConfig(t, cfgPath, Config{
+		ServerURL:   backend.server.URL,
+		Token:       testToken,
+		WorkspaceID: workspaceID,
+	})
+
+	// Regular agent in chat scope: restricted to read-only tools.
+	t.Setenv("BATON_RUN_SCOPE", "chat")
+	t.Setenv("BATON_IS_CHIEF", "")
+	h := startMCPServeHarness(t, Deps{Version: "1.5.0"})
+
+	h.sendLineJSON(t, map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
+	toolsResp := h.readLineJSON(t)
+	rawTools := toolsResp["result"].(map[string]any)["tools"].([]any)
+	var names []string
+	for _, item := range rawTools {
+		names = append(names, item.(map[string]any)["name"].(string))
+	}
+	wantReadOnly := []string{"baton_list_workspaces", "baton_list_issues", "baton_get_issue", "baton_list_roster"}
+	if !slices.Equal(names, wantReadOnly) {
+		t.Fatalf("chat scope tools/list = %v, want %v", names, wantReadOnly)
+	}
+
+	// Write tool calls are rejected locally without touching the backend API.
+	for i, writeTool := range []string{"baton_create_issue", "baton_move_issue", "baton_assign_issue", "baton_add_comment"} {
+		h.sendLineJSON(t, map[string]any{
+			"jsonrpc": "2.0",
+			"id":      10 + i,
+			"method":  "tools/call",
+			"params":  map[string]any{"name": writeTool, "arguments": map[string]any{}},
+		})
+		errText, _ := decodeToolTextJSON(t, h.readLineJSON(t), true)
+		if !strings.Contains(errText, "read-only chat scope") {
+			t.Fatalf("%s errText = %q, want read-only chat scope message", writeTool, errText)
+		}
+	}
+	if reqCount := len(backend.requests); reqCount != 0 {
+		t.Fatalf("blocked chat write tools made %d backend requests", reqCount)
+	}
+
+	// Read-only tool still works in chat scope.
+	h.sendLineJSON(t, map[string]any{
+		"jsonrpc": "2.0",
+		"id":      20,
+		"method":  "tools/call",
+		"params":  map[string]any{"name": "baton_list_issues", "arguments": map[string]any{}},
+	})
+	_, listPayload := decodeToolTextJSON(t, h.readLineJSON(t), false)
+	if len(listPayload["issues"].([]any)) != 1 {
+		t.Fatalf("expected read-only baton_list_issues to succeed, got %v", listPayload)
+	}
+	if err := h.closeAndWait(); err != nil {
+		t.Fatal(err)
+	}
+
+	// Chief of Staff in chat scope retains full tool access.
+	t.Setenv("BATON_RUN_SCOPE", "chat")
+	t.Setenv("BATON_IS_CHIEF", "1")
+	chief := startMCPServeHarness(t, Deps{Version: "1.5.0"})
+	chief.sendLineJSON(t, map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
+	chiefTools := chief.readLineJSON(t)["result"].(map[string]any)["tools"].([]any)
+	if len(chiefTools) != 8 {
+		t.Fatalf("chief chat scope tools/list count = %d, want 8", len(chiefTools))
+	}
+	chief.sendLineJSON(t, map[string]any{
+		"jsonrpc": "2.0",
+		"id":      2,
+		"method":  "tools/call",
+		"params": map[string]any{
+			"name":      "baton_create_issue",
+			"arguments": map[string]any{"title": "Chief issue"},
+		},
+	})
+	_, created := decodeToolTextJSON(t, chief.readLineJSON(t), false)
+	if created["identifier"] != "ALP-13" {
+		t.Fatalf("chief create issue = %v", created)
+	}
+	if err := chief.closeAndWait(); err != nil {
+		t.Fatal(err)
 	}
 }

@@ -1,8 +1,8 @@
 "use client";
 
 import {
-  agentQueryOptions, cliKindLabel, membersQueryOptions, paths, runsQueryOptions, useArchiveAgentMutation,
-  useRestoreAgentMutation, type Agent, type Runtime,
+  agentQueryOptions, cliKindLabel, membersQueryOptions, messagingChannelsQueryOptions, paths, runsQueryOptions,
+  useArchiveAgentMutation, useRestoreAgentMutation, type Agent, type Runtime,
 } from "@baton/core";
 import { Avatar, Badge, Button, ConfirmDialog, SettingsGearIcon, SpeechIcon, StatusDot } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
@@ -61,10 +61,14 @@ function AgentDetail({ agent, runtimes }: { agent: Agent; runtimes?: readonly Ru
   const recentRuns = useQuery({ ...runsQueryOptions(api, workspace.id, { agentId: agent.id, limit: 10 }), retry: false });
   const runningRuns = useQuery({ ...runsQueryOptions(api, workspace.id, { agentId: agent.id, status: "running", limit: 1 }), retry: false });
   const claimedRuns = useQuery({ ...runsQueryOptions(api, workspace.id, { agentId: agent.id, status: "claimed", limit: 1 }), retry: false });
+  const messagingChannels = useQuery({ ...messagingChannelsQueryOptions(api, workspace.id, agent.id), retry: false });
   const creator = findMember(members.data?.members, agent.createdBy);
   const runtime = findById(runtimes, agent.runtimeId);
   const canManage = canManageAgents(workspace.role);
-  const canUseActions = canManage && !agent.archivedAt;
+  const canUseActions = !agent.archivedAt;
+  const connectedWeixin = Boolean(
+    messagingChannels.data?.channels.some(channel => channel.provider.toLowerCase() === "weixin" && channel.status === "connected"),
+  );
   const quickChat = useQuickChat();
   const archive = useArchiveAgentMutation(api, workspace.id);
   const restore = useRestoreAgentMutation(api, workspace.id);
@@ -101,6 +105,12 @@ function AgentDetail({ agent, runtimes }: { agent: Agent; runtimes?: readonly Ru
             <div className="flex min-w-0 flex-wrap items-center gap-2">
               <h1 className="text-title font-semibold tracking-tight wrap-anywhere">{agent.name}</h1>
               {agent.archivedAt && <Badge tone="neutral">{t("agentArchived")}</Badge>}
+              {connectedWeixin && (
+                <Badge tone="success">
+                  <StatusDot tone="online" />
+                  {t("agentWeixinConnectedBadge")}
+                </Badge>
+              )}
             </div>
           </div>
           {canManage && (

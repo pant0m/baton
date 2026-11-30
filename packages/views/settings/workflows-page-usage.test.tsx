@@ -1,5 +1,5 @@
 import { paths } from "@baton/core";
-import { screen, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { expect, test } from "vitest";
 import { t } from "../i18n";
 import { workspace } from "../test-support";
@@ -93,4 +93,35 @@ test("WorkflowsPage embeds the Status Library with keys, builtin descriptions, a
   expect(screen.getByText(t("statusDescTodo"))).toBeTruthy();
   expect(screen.getByText("backlog")).toBeTruthy();
   expect(await screen.findByText(t("statusPrMergedBadge"))).toBeTruthy();
+});
+
+test("WorkflowsPage lets admins promote a custom workflow to default", async () => {
+  let flows = [
+    { ...workflow([step("todo", 0), step("done", 1)], true), id: "wf-default" },
+    { ...workflow([step("todo", 0), step("done", 1)], false), id: "wf-custom", name: "精简发布" },
+  ];
+
+  const { writes } = mountSettings(<WorkflowsPage />, (path, method) => {
+    if (path === "/api/statuses") return Response.json({ statuses: library });
+    if (path === "/api/projects") return Response.json({ projects: [] });
+    if (path === "/api/workflows" && method === "GET") return Response.json({ workflows: flows });
+    if (path === "/api/workflows/wf-custom/default" && method === "POST") {
+      flows = flows.map(flow => ({ ...flow, is_default: flow.id === "wf-custom" }));
+      return Response.json(flows[1]);
+    }
+    return Response.json({ workflows: flows });
+  });
+
+  const customRow = within((await screen.findByRole("link", { name: "精简发布" })).closest("li")!);
+  const defaultRow = within(screen.getByRole("link", { name: t("workflowDefaultName") }).closest("li")!);
+  expect(defaultRow.queryByRole("button", { name: t("workflowSetDefaultNamed", { name: "Default" }) })).toBeNull();
+
+  const promoteButton = customRow.getByRole("button", { name: t("workflowSetDefaultNamed", { name: "精简发布" }) });
+  fireEvent.click(promoteButton);
+
+  await waitFor(() => expect(writes).toContainEqual({
+    path: "/api/workflows/wf-custom/default",
+    method: "POST",
+    body: undefined,
+  }));
 });

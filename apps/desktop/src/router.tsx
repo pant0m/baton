@@ -8,6 +8,7 @@ import {
   ChatsPage,
   ChatsWorkbench,
   CliAuthPage,
+  InboxPage,
   InviteAcceptPage,
   IssueBoard,
   IssuePage,
@@ -59,6 +60,10 @@ function renderWorkspaceRoute(slug: string, rest: readonly string[]): ReactNode 
   if (section === "issues") {
     if (param === undefined) return <IssuesPage />;
     if (extra === undefined) return <IssuePage issue={decodeSegment(param)} />;
+  }
+
+  if (section === "inbox" && param === undefined) {
+    return <InboxPage />;
   }
 
   if (section === "my-issues" && param === undefined) {

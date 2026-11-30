@@ -7,7 +7,7 @@ import {
   type UpdateWorkspaceCodeSettingsInput, type WorkspaceRepository,
 } from "@baton/core";
 import {
-  Badge, Button, Callout, Dialog, DialogBody, DialogFooter, DialogForm, Field, Input, PlusIcon,
+  Badge, Button, Callout, CopyButton, Dialog, DialogBody, DialogFooter, DialogForm, Field, Input, PlusIcon,
   SegmentedControl, Select,
 } from "@baton/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -101,10 +101,33 @@ export function CodeSettingsPage() {
   const [addOpen, setAddOpen] = useState(false);
   const [saved, setSaved] = useState(false);
   const [saveError, setSaveError] = useState<string>();
+  const [webhookSecretDraft, setWebhookSecretDraft] = useState("");
+  const [webhookSecretError, setWebhookSecretError] = useState<string>();
+  const [webhookSecretSaved, setWebhookSecretSaved] = useState(false);
 
   const settings = settingsQuery.data;
   const repositories = reposQuery.data?.repositories;
   const orderedStatuses = useMemo(() => sortStatuses(statusesQuery.data?.statuses), [statusesQuery.data?.statuses]);
+  const vcsWebhookUrl = `${typeof window === "undefined" ? "" : window.location.origin}/api/vcs/webhooks/${workspace.slug}`;
+
+  async function saveWebhookSecret(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!canEdit || update.isPending) return;
+    const trimmed = webhookSecretDraft.trim();
+    if (!trimmed) {
+      setWebhookSecretError(t("codeVcsWebhookSecretRequired"));
+      return;
+    }
+    setWebhookSecretError(undefined);
+    setWebhookSecretSaved(false);
+    try {
+      await update.mutateAsync({ vcsWebhookSecret: trimmed });
+      setWebhookSecretDraft("");
+      setWebhookSecretSaved(true);
+    } catch (cause) {
+      setWebhookSecretError(errorMessage(cause));
+    }
+  }
 
   async function patchSettings(input: UpdateWorkspaceCodeSettingsInput) {
     if (!canEdit || update.isPending) return;
@@ -155,19 +178,77 @@ export function CodeSettingsPage() {
 
       {/* Section 1: Code Hosting */}
       <SettingsCard title={t("codeHostingTitle")}>
-        <div className="grid gap-3">
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-control border border-divider bg-canvas px-4 py-3">
-            <div className="flex items-center gap-3">
-              <GitHubMark />
-              <span className="text-body font-medium text-ink">GitHub</span>
+        <div className="grid gap-4">
+          <div className="grid gap-3">
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-control border border-divider bg-canvas px-4 py-3">
+              <div className="flex items-center gap-3">
+                <GitHubMark />
+                <span className="text-body font-medium text-ink">GitHub</span>
+              </div>
+              {settings && (
+                <Badge tone={settings.githubOauthConfigured ? "success" : "neutral"}>
+                  {t(settings.githubOauthConfigured ? "codeHostingOauthConfigured" : "codeHostingNotConnected")}
+                </Badge>
+              )}
             </div>
-            {settings && (
-              <Badge tone={settings.githubOauthConfigured ? "success" : "neutral"}>
-                {t(settings.githubOauthConfigured ? "codeHostingOauthConfigured" : "codeHostingNotConnected")}
-              </Badge>
-            )}
+            <p className="text-caption text-muted">{t("codeHostingHint")}</p>
           </div>
-          <p className="text-caption text-muted">{t("codeHostingHint")}</p>
+
+          <div className="grid gap-3 rounded-control border border-divider bg-canvas p-4">
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div className="grid gap-0.5">
+                <h3 className="text-control font-semibold text-ink">{t("codeVcsWebhookTitle")}</h3>
+                <p className="text-caption text-muted">{t("codeVcsWebhookIntro")}</p>
+              </div>
+              {settings && (
+                <Badge tone={settings.vcsWebhookSecretConfigured ? "success" : "neutral"}>
+                  {t(settings.vcsWebhookSecretConfigured ? "codeVcsWebhookSecretActive" : "codeVcsWebhookSecretUnset")}
+                </Badge>
+              )}
+            </div>
+            <div className="grid gap-1.5">
+              <span className="text-caption font-medium text-muted">{t("codeVcsWebhookUrlLabel")}</span>
+              <div className="flex flex-wrap items-center gap-2">
+                <code className="min-w-0 flex-1 rounded-control border border-divider bg-surface px-3 py-2 font-mono text-caption text-ink wrap-anywhere select-all">
+                  {vcsWebhookUrl}
+                </code>
+                <CopyButton
+                  variant="secondary"
+                  size="sm"
+                  value={vcsWebhookUrl}
+                  copyLabel={t("codeVcsWebhookCopyUrl")}
+                  copiedLabel={t("codeVcsWebhookUrlCopied")}
+                  failedLabel={t("codeVcsWebhookUrlCopyFailed")}
+                />
+              </div>
+            </div>
+            {canEdit && (
+              <form className="grid gap-2.5 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end" noValidate onSubmit={event => { void saveWebhookSecret(event); }}>
+                <Field label={t("codeVcsWebhookSecretLabel")} error={webhookSecretError}>
+                  {props => (
+                    <Input
+                      {...props}
+                      type="password"
+                      autoComplete="new-password"
+                      spellCheck={false}
+                      disabled={update.isPending}
+                      placeholder={t("codeVcsWebhookSecretPlaceholder")}
+                      value={webhookSecretDraft}
+                      onChange={event => {
+                        setWebhookSecretDraft(event.currentTarget.value);
+                        setWebhookSecretError(undefined);
+                        setWebhookSecretSaved(false);
+                      }}
+                    />
+                  )}
+                </Field>
+                <Button type="submit" variant="secondary" loading={update.isPending}>
+                  {t(settings?.vcsWebhookSecretConfigured ? "codeVcsWebhookSecretRotate" : "codeVcsWebhookSecretSave")}
+                </Button>
+              </form>
+            )}
+            {webhookSecretSaved && <SavedStatus visible />}
+          </div>
         </div>
       </SettingsCard>
 

@@ -39,12 +39,12 @@ func TestChiefOfStaffPlatformSkillContentAndFrontmatter(t *testing.T) {
 		}
 	}
 
-	// Verify skillDocument accepts the embedded SKILL.md frontmatter cleanly.
-	doc, err := skillDocument(skill, "baton-test-chief-of-staff")
+	// Verify skillDocument accepts and preserves the embedded SKILL.md canonical frontmatter cleanly.
+	doc, err := skillDocument(skill, skill.Name)
 	if err != nil {
 		t.Fatalf("skillDocument failed on chief-of-staff skill: %v", err)
 	}
-	if !strings.HasPrefix(doc, "---\n") || !strings.Contains(doc, "baton-test-chief-of-staff") {
+	if !strings.HasPrefix(doc, "---\n") || !strings.Contains(doc, "name: baton-chief-of-staff") {
 		t.Fatalf("unexpected rendered skill doc:\n%s", doc)
 	}
 }
@@ -100,14 +100,17 @@ func TestCollectRunSkillsPrependsChiefOfStaffAndDeduplicatesRequestedSkill(t *te
 	defer root.Close()
 	mgr := SkillManager{DataDir: t.TempDir()}
 	runID := uuid.New()
-	paths, err := mgr.inject(t.Context(), runID, root, got)
+	staged, err := mgr.inject(t.Context(), runID, root, got)
 	if err != nil {
 		t.Fatalf("SkillManager.inject failed: %v", err)
 	}
-	if len(paths) != 3 {
-		t.Fatalf("expected 3 staged skill paths, got %d: %v", len(paths), paths)
+	if len(staged) != 3 {
+		t.Fatalf("expected 3 staged skills, got %d: %+v", len(staged), staged)
 	}
-	data, err := os.ReadFile(filepath.Join(paths[0], "SKILL.md"))
+	if staged[0].Name != "baton-chief-of-staff" || staged[0].Source != "platform" {
+		t.Fatalf("unexpected staged chief-of-staff metadata: %+v", staged[0])
+	}
+	data, err := os.ReadFile(filepath.Join(staged[0].DirPath, "SKILL.md"))
 	if err != nil {
 		t.Fatalf("read staged chief-of-staff SKILL.md: %v", err)
 	}

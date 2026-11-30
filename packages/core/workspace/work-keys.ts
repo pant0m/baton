@@ -1,5 +1,6 @@
 import type { QueryKey } from "@tanstack/react-query";
 import { normalizeChatListFilters, type GetChatInput, type ListChatsInput } from "../chats/schema";
+import type { InboxTab } from "../inbox/schema";
 import { normalizeIssueFilters, type IssueListFilters } from "../issues/schema";
 
 import type { IssueRunListFilters, RunListFilters } from "../runs/schema";
@@ -55,7 +56,14 @@ export const workPrefixes = {
   issueViews: (wsId: string) => work(wsId, "issue-views"),
   issueDependencies: (wsId: string) => work(wsId, "issue-dependencies"),
   issueReviews: (wsId: string) => work(wsId, "issue-reviews"),
+  issuePullRequests: (wsId: string) => work(wsId, "issue-pull-requests"),
   messagingChannels: (wsId: string) => work(wsId, "messaging-channels"),
+  inbox: (wsId: string) => work(wsId, "inbox"),
+  plugins: (wsId: string) => work(wsId, "plugins"),
+  agentPlugins: (wsId: string) => work(wsId, "agent-plugins"),
+  quickActions: (wsId: string) => work(wsId, "quick-actions"),
+  autopilots: (wsId: string) => work(wsId, "autopilots"),
+  autopilotRuns: (wsId: string) => work(wsId, "autopilot-runs"),
 };
 
 export const workKeys = {
@@ -124,6 +132,14 @@ export const workKeys = {
   issueChildren: (wsId: string, issueId: string) => [...workPrefixes.issueChildren(wsId), issueId] as const,
   issueReviews: (wsId: string, issueId: string) => [...workPrefixes.issueReviews(wsId), "issue", issueId] as const,
   myIssueReviews: (wsId: string, userId: string) => [...workPrefixes.issueReviews(wsId), "mine", userId] as const,
+  issuePullRequests: (wsId: string, issueId: string) => [...workPrefixes.issuePullRequests(wsId), issueId] as const,
+  inbox: (wsId: string, tab: InboxTab = "inbox") => [...workPrefixes.inbox(wsId), tab] as const,
+  plugins: workPrefixes.plugins,
+  pluginCatalog: (wsId: string) => work(wsId, "plugin-catalog"),
+  agentPlugins: (wsId: string, agentId: string) => [...workPrefixes.agentPlugins(wsId), agentId] as const,
+  quickActions: workPrefixes.quickActions,
+  autopilots: workPrefixes.autopilots,
+  autopilotRuns: (wsId: string, autopilotId: string) => [...workPrefixes.autopilotRuns(wsId), autopilotId] as const,
 };
 
 // Key inspectors. Cache predicates read key segments through these instead of positional indexes.

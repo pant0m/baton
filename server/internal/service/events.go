@@ -48,6 +48,8 @@ const (
 	EventMemberChanged           = "member:changed"
 	EventInviteChanged           = "invite:changed"
 	EventIssueViewChanged        = "issue_view:changed"
+	EventInboxChanged            = "inbox:changed"
+	EventIssuePRChanged          = "issue_pr:changed"
 )
 
 type CommentDeletion struct {

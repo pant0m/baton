@@ -58,3 +58,13 @@ export function projectBody(input: UpdateProjectInput & { workflowId?: string | 
     ...(input.workflowId !== undefined ? { workflow_id: input.workflowId } : {}),
   };
 }
+
+export {
+  VerificationCheckSchema,
+  VerificationPolicySchema,
+  verificationPolicyBody,
+  type VerificationCheck,
+  type VerificationCheckInput,
+  type VerificationPolicy,
+  type VerificationPolicyInput,
+} from "./resource-schema";

@@ -3,8 +3,11 @@ import {
   DEFAULT_NOTIFICATION_PREFERENCES,
   issueQueryOptions,
   issueReviewsQuery,
+  notificationKeys,
   notificationPreferencesQueryOptions,
   paths,
+  refreshInbox,
+  updateNotificationPreferences,
   workKeys,
   type ApiClient,
   type IssueDetail,
@@ -27,8 +30,10 @@ import { useEffect, useMemo, useRef, type ReactNode } from "react";
 import {
   createNotificationTrackerState,
   processRealtimeNotificationMessage,
+  resolveNotificationToggleSync,
   type DesktopNotificationCopy,
   type NotificationRuntimeAdapter,
+  type NotificationToggleSyncState,
   type NotificationTrackerState,
 } from "./realtime-notifications";
 
@@ -166,6 +171,7 @@ function createRuntimeAdapter(
       return reviewList.reviews[0] ?? null;
     },
     notify: (payload) => bridge.notify(payload),
+    onInboxChanged: () => refreshInbox(ctx.queryClient, ctx.workspaceId),
     copy: notificationCopy,
   };
 }
@@ -182,6 +188,10 @@ export function DesktopRealtime({ children }: { children: ReactNode }) {
   const preferences = notificationPreferences ?? DEFAULT_NOTIFICATION_PREFERENCES;
 
   const trackerRef = useRef<NotificationTrackerState>(createNotificationTrackerState());
+  const toggleSyncRef = useRef<NotificationToggleSyncState>({
+    bridgeEnabled: null,
+    serverEnabled: null,
+  });
   const runtimeContextRef = useRef<NotificationRuntimeContext>({
     bridge,
     notificationsEnabled: desktopState?.notificationsEnabled ?? true,
@@ -225,6 +235,33 @@ export function DesktopRealtime({ children }: { children: ReactNode }) {
     trackerRef.current.seen.clear();
     trackerRef.current.issueSnapshots.clear();
   }, [workspace.id]);
+
+  useEffect(() => {
+    const current: NotificationToggleSyncState = {
+      bridgeEnabled: desktopState?.notificationsEnabled ?? null,
+      serverEnabled: notificationPreferences?.desktopEnabled ?? null,
+    };
+    const action = resolveNotificationToggleSync(toggleSyncRef.current, current);
+    if (action.kind === "none") {
+      toggleSyncRef.current = current;
+      return;
+    }
+    toggleSyncRef.current = {
+      bridgeEnabled: action.enabled,
+      serverEnabled: action.enabled,
+    };
+    if (action.kind === "update_bridge" && bridge) {
+      void bridge.updateConfig({ notificationsEnabled: action.enabled }).catch(() => undefined);
+      return;
+    }
+    if (action.kind === "update_server") {
+      void updateNotificationPreferences(api, { desktopEnabled: action.enabled })
+        .then((updated) => {
+          queryClient.setQueryData(notificationKeys.preferences, updated);
+        })
+        .catch(() => undefined);
+    }
+  }, [api, bridge, desktopState?.notificationsEnabled, notificationPreferences?.desktopEnabled, queryClient]);
 
   useEffect(() => {
     if (!bridge?.onNavigate) return;

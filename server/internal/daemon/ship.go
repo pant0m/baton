@@ -25,11 +25,35 @@ import (
 const (
 	FailureCodeShipSecretDetected = "ship_secret_detected"
 
+	batonCoAuthoredByTrailer = "Co-authored-by: Baton Agent <agent@baton.local>"
+
 	shipHTTPTimeout     = 30 * time.Second
 	maxShipPRBodyBytes  = 16 << 10
 	defaultGitHubAPIURL = "https://api.github.com"
 	defaultGitLabAPIURL = "https://gitlab.com/api/v4"
 )
+
+// appendCoAuthoredByTrailer appends the Baton Co-authored-by git trailer cleanly
+// and idempotently when not already present in message.
+func appendCoAuthoredByTrailer(message string) string {
+	trimmed := strings.TrimRight(message, "\r\n")
+	for line := range strings.SplitSeq(trimmed, "\n") {
+		if strings.EqualFold(strings.TrimSpace(line), batonCoAuthoredByTrailer) {
+			return trimmed
+		}
+	}
+	if trimmed == "" {
+		return batonCoAuthoredByTrailer
+	}
+	return trimmed + "\n\n" + batonCoAuthoredByTrailer
+}
+
+func formatRunCommitMessage(base string, addCoAuthoredBy bool) string {
+	if !addCoAuthoredBy {
+		return base
+	}
+	return appendCoAuthoredByTrailer(base)
+}
 
 type secretPattern struct {
 	name string
@@ -295,6 +319,15 @@ func shipCompletedRun(ctx context.Context, locks *DirLocks, work *workspace, bun
 		baseCommit = work.initialCommit
 		branch = out.BranchName
 		if branch == "" && repoDir != "" && baseCommit != "" {
+			if work.strategy == "repo_worktree" {
+				if dirty, dirtyErr := isWorktreeDirty(ctx, WorkspaceConfig{AllowFileGitURLs: opts.AllowFileGitURLs}, repoDir); dirtyErr == nil && dirty {
+					msg := formatRunCommitMessage("chore(baton): uncommitted changes from run", bundle != nil && bundle.AddCoAuthoredBy)
+					if _, commitErr := commitWorktreeAll(ctx, WorkspaceConfig{AllowFileGitURLs: opts.AllowFileGitURLs}, repoDir, msg, false); commitErr != nil {
+						logWarn(fmt.Errorf("baton ship commit worktree changes failed: %w", commitErr))
+						return
+					}
+				}
+			}
 			tip, err := runner.Output(ctx, repoDir, "rev-parse", "--verify", "HEAD")
 			if err == nil && tip != "" && tip != baseCommit {
 				sym, _ := runner.Output(ctx, repoDir, "symbolic-ref", "--quiet", "--short", "HEAD")

@@ -1,11 +1,12 @@
 "use client";
 
-import { matchesSection, paths } from "@baton/core";
+import { inboxQueryOptions, matchesSection, paths } from "@baton/core";
 import {
   Avatar, BadgeRibbonIcon, Button, Callout, ChecklistIcon, ChevronsUpDownIcon, CollapseSidebarIcon,
   CopyIcon, Drawer, ExpandSidebarIcon, FlowchartIcon, IconButton, InboxIcon, LogoutIcon, Menu, MenuIcon, PlusIcon,
-  ProjectBoardIcon, SearchIcon, SettingsGearIcon, SpeechIcon, TeamIcon, useCopy,
+  ProjectBoardIcon, SearchIcon, SettingsGearIcon, SpeechIcon, TeamIcon, useCopy, UserIcon,
 } from "@baton/ui";
+import { useQuery } from "@tanstack/react-query";
 import {
   useEffect, useId, useLayoutEffect, useRef, useState,
   type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type MouseEventHandler, type ReactNode,
@@ -13,6 +14,7 @@ import {
 import { QuickChatDrawer } from "../chats/quick-chat-drawer";
 import { errorMessage } from "../shared/error-message";
 import { t } from "../i18n";
+import { useApi } from "../platform/api-context";
 import { NavigationLink, useNavigation } from "../platform/navigation";
 import { useOnboardingGuide } from "../platform/onboarding-guide";
 import { QuickChatProvider, useQuickChat, type QuickChatValue } from "../platform/quick-chat";
@@ -37,7 +39,8 @@ type NavItem = {
 
 const primaryNavItems: readonly NavItem[] = [
   { key: "issues", href: paths.issues, label: t("issues"), icon: ChecklistIcon },
-  { key: "myIssues", href: paths.myIssues, label: t("myIssues"), icon: InboxIcon },
+  { key: "inbox", href: paths.inbox, label: t("inboxTitle"), icon: InboxIcon },
+  { key: "myIssues", href: paths.myIssues, label: t("myIssues"), icon: UserIcon },
   { key: "myReviews", href: paths.myReviews, label: t("myReviews"), icon: BadgeRibbonIcon },
   { key: "projects", href: paths.projects, label: t("projects"), icon: ProjectBoardIcon },
   { key: "chats", href: paths.chats, label: t("navChats"), icon: SpeechIcon },
@@ -104,21 +107,48 @@ function ShellNav({ id, collapsed, onClick, onCloseDrawer, onOpenSearch, onOpenC
   onOpenCreate: () => void;
 }) {
   const { me, logout } = useAuth();
+  const api = useApi();
   const workspace = useWorkspace();
   const { push } = useNavigation();
   const { dismissed, reopen } = useOnboardingGuide();
   const settingsLink = useRef<HTMLAnchorElement>(null);
   const reviews = useMyReviews();
+  const inbox = useQuery(inboxQueryOptions(api, workspace.id, "inbox"));
+  const inboxUnreadCount = inbox.data?.unreadCount ?? 0;
+  const reviewsPendingCount = reviews.data?.reviews.length ?? 0;
 
   function renderLink({ key, href, matchPaths, label, icon: Glyph }: NavItem, isSettings = false) {
+    const badgeCount = key === "inbox" ? inboxUnreadCount : key === "myReviews" ? reviewsPendingCount : 0;
+    const collapsedIndicatorLabel =
+      key === "inbox" ? t("inboxUnreadIndicator") : key === "myReviews" ? t("myReviewsPendingIndicator") : undefined;
     return (
       <NavigationLink key={key} ref={isSettings ? settingsLink : undefined} href={href(workspace.slug)}
         matchPaths={matchPaths?.map(fn => fn(workspace.slug))}
         variant="nav" match="section" title={collapsed ? label : undefined}>
         <span className={`flex items-center gap-2.5 ${collapsed ? "justify-center" : ""}`}>
-          <Glyph />
+          <span className="relative inline-flex shrink-0">
+            <Glyph />
+            {collapsed && badgeCount > 0 && (
+              <span
+                data-collapsed-indicator={key}
+                aria-hidden="true"
+                className={`absolute -top-0.5 -right-0.5 size-2 rounded-full ring-2 ring-chrome ${
+                  key === "myReviews" ? "bg-warning-ink" : "bg-action"
+                }`}
+              />
+            )}
+          </span>
           <span className={collapsed ? "sr-only" : undefined}>{label}</span>
-          {key === "myReviews" && !!reviews.data?.reviews.length && <span className={collapsed ? "sr-only" : "ml-auto text-caption tabular-nums"}>{reviews.data.reviews.length}</span>}
+          {badgeCount > 0 && (
+            <span className={collapsed
+              ? "sr-only"
+              : `ml-auto rounded-full px-1.5 py-0.5 text-dense leading-none font-medium tabular-nums ${
+                key === "myReviews" ? "bg-warning-surface text-warning-ink" : "bg-info-surface text-info-ink"
+              }`}
+            >
+              {collapsed && collapsedIndicatorLabel ? `${badgeCount} ${collapsedIndicatorLabel}` : badgeCount}
+            </span>
+          )}
         </span>
       </NavigationLink>
     );

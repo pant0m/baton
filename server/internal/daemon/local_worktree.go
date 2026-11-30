@@ -98,6 +98,7 @@ type localWorktreeSession struct {
 	owner             worktreeOwner
 	tracksState       bool
 	snapshotPending   bool
+	addCoAuthoredBy   bool
 	runID             string
 	aborted           error
 }
@@ -174,7 +175,7 @@ func prepareLocalWorktreeSession(
 	if _, ok := within(browseBase, gitRoot); !ok {
 		return nil, &PreparationError{"invalid_path", "git repository root is outside the browse root"}
 	}
-	for _, subdir := range []string{"worktrees", "repos", "scratch", "run-skills", "chats"} {
+	for _, subdir := range []string{"worktrees", "repos", "scratch", "run-skills", "run-plugins", "chats"} {
 		managed, err := canonicalPath(filepath.Join(cfg.DataDir, subdir))
 		if err != nil {
 			return nil, err
@@ -277,9 +278,10 @@ func prepareLocalWorktreeSession(
 		continued:      plan.continues,
 		userState:      userState,
 		priorState:     plan.priorState,
-		owner:          plan.owner,
-		tracksState:    plan.tracksState && actualBranch == plan.name,
-		runID:          runSegment,
+		owner:           plan.owner,
+		tracksState:     plan.tracksState && actualBranch == plan.name,
+		addCoAuthoredBy: bundle != nil && bundle.AddCoAuthoredBy,
+		runID:           runSegment,
 	}
 
 	rollback := func() {
@@ -384,7 +386,8 @@ func (w *localWorktreeSession) finalize(ctx context.Context) (localWorktreeOutco
 	keepOff := dirty && w.agentCommitted(ctx, headBeforeCommit)
 
 	if dirty && !keepOff {
-		committed, err := commitWorktreeAll(ctx, w.cfg, w.worktreePath, "chore(baton): uncommitted changes from run", false)
+		msg := formatRunCommitMessage("chore(baton): uncommitted changes from run", w.addCoAuthoredBy)
+		committed, err := commitWorktreeAll(ctx, w.cfg, w.worktreePath, msg, false)
 		if err != nil {
 			outcome.Branch = ""
 			outcome.PreservedPath = w.worktreePath

@@ -123,11 +123,11 @@ export function WorkflowStepFields({ step, persistedHandler, name, fixed, member
   );
 }
 
-export function HandlerText({ label, instructions }: { label: string; instructions: string }) {
+export function HandlerText({ label, instructions, requiresReview = false }: { label: string; instructions: string; requiresReview?: boolean }) {
   return <dl className="grid gap-1 text-caption">
     <div className="flex flex-wrap gap-2"><dt className="text-muted">{t("workflowHandoff")}</dt><dd>{label}</dd></div>
     {instructions && <div className="grid gap-1">
-      <dt className="text-muted">{t("workflowInstructions")}</dt>
+      <dt className="text-muted">{t(requiresReview ? "reviewStepCriteria" : "workflowInstructions")}</dt>
       <dd className="whitespace-pre-wrap wrap-anywhere">{instructions}</dd>
     </div>}
   </dl>;

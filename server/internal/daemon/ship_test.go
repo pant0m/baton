@@ -301,3 +301,64 @@ func TestBatonShipBlocksSecretLeakBeforePush(t *testing.T) {
 		t.Fatalf("branch %s was pushed to origin despite secret leak!", wtOut.Branch)
 	}
 }
+
+func TestBatonShipAddCoAuthoredByTrailerAndIdempotency(t *testing.T) {
+	// Idempotency of trailer helper.
+	once := appendCoAuthoredByTrailer("chore(baton): uncommitted changes from run")
+	want := "chore(baton): uncommitted changes from run\n\nCo-authored-by: Baton Agent <agent@baton.local>"
+	if once != want {
+		t.Fatalf("once = %q, want %q", once, want)
+	}
+	if twice := appendCoAuthoredByTrailer(once); twice != once {
+		t.Fatalf("appendCoAuthoredByTrailer not idempotent: %q", twice)
+	}
+	if ci := appendCoAuthoredByTrailer("msg\n\nco-authored-by: baton agent <agent@baton.local>\n"); strings.Count(strings.ToLower(ci), "co-authored-by:") != 1 {
+		t.Fatalf("case-insensitive idempotency failed: %q", ci)
+	}
+
+	// End-to-end worktree commit with AddCoAuthoredBy true vs false.
+	ctx := t.Context()
+	for _, enabled := range []bool{true, false} {
+		t.Run(map[bool]string{true: "enabled", false: "disabled"}[enabled], func(t *testing.T) {
+			_, cloneDir := initBareAndCloneRepo(t, "acme", "coauthor-repo")
+			browseRoot := filepath.Dir(cloneDir)
+			dataDir, err := canonicalPath(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			wsID, projID, issueID, agentID := uuid.New(), uuid.New(), uuid.New(), uuid.New()
+			locks := &DirLocks{}
+			wsCfg := WorkspaceConfig{DataDir: dataDir, BrowseRoot: browseRoot, MachineID: "m1", AllowFileGitURLs: true}
+			res := protocol.ProjectResourceSnapshot{
+				ID: uuid.New(), Kind: "local_directory", MachineID: "m1", Path: cloneDir, Mode: "worktree",
+			}
+			bundle := &protocol.RunExecutionBundle{
+				Run:             protocol.RunDescriptor{ID: uuid.New(), WorkspaceID: wsID, Scope: "issue", IssueID: issueID, AgentID: agentID},
+				Issue:           protocol.IssueSnapshot{ID: issueID, Identifier: "BAT-55", Title: "Co-author check"},
+				Project:         &protocol.ProjectSnapshot{ID: projID, Name: "CoAuthor", Resources: []protocol.ProjectResourceSnapshot{res}},
+				Agent:           protocol.AgentExecutionConfig{ID: agentID, Name: "Builder"},
+				AddCoAuthoredBy: enabled,
+			}
+			work, release, err := prepareWorkspace(ctx, wsCfg, locks, bundle)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer release()
+			if err := os.WriteFile(filepath.Join(work.Name(), "hello.txt"), []byte("hello\n"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			wtOut, err := work.localWorktree.finalize(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			commitBody, err := localGit(wsCfg).Output(ctx, cloneDir, "log", "-1", "--format=%B", wtOut.Branch)
+			if err != nil {
+				t.Fatal(err)
+			}
+			hasTrailer := strings.Contains(commitBody, batonCoAuthoredByTrailer)
+			if hasTrailer != enabled {
+				t.Fatalf("AddCoAuthoredBy=%v: commit message = %q", enabled, commitBody)
+			}
+		})
+	}
+}

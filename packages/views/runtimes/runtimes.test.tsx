@@ -564,3 +564,44 @@ test("CLILogo renders pure vector SVG marks for all supported CLIs and falls bac
     expect(svg.querySelector("text")).toBeNull();
   }
 });
+
+test("ConnectRuntimeDialog inside desktop shows built-in daemon notice and hides redundant download CTA", async () => {
+  const { DesktopBridgeProvider } = await import("../platform/desktop-bridge");
+  const { ConnectRuntimeDialog } = await import("./connect-runtime-dialog");
+  const desktopState = {
+    platform: "darwin" as const,
+    arch: "arm64",
+    serverUrl: "https://baton.test",
+    autoUpdateApp: true,
+    launchAtLogin: false,
+    notificationsEnabled: true,
+    update: { status: "idle" as const, currentVersion: "0.7.0", latestVersion: null, downloadPercent: null, checkedAt: null, error: null },
+    daemon: {
+      enabled: true, status: "running" as const, pid: 1001, machineName: "Mac", browseRoot: "/tmp",
+      maxConcurrency: 4, workspaceId: "one", binaryPath: "/usr/local/bin/baton", error: null, logs: [],
+    },
+  };
+  const bridge = {
+    getState: async () => desktopState,
+    subscribe: () => () => undefined,
+    updateConfig: async () => desktopState,
+    pickDirectory: async () => null,
+    openPath: async () => undefined,
+    restartDaemon: async () => desktopState,
+    checkForUpdates: async () => desktopState,
+    downloadUpdate: async () => desktopState,
+    quitAndInstallUpdate: async () => undefined,
+    notify: async () => true,
+  };
+
+  mountSettings(
+    <DesktopBridgeProvider bridge={bridge}>
+      <ConnectRuntimeDialog knownOnline={new Set()} onClose={() => undefined} />
+    </DesktopBridgeProvider>,
+    () => Response.json({ runtimes: [] }),
+  );
+
+  const dialog = await screen.findByRole("dialog", { name: t("runtimeConnect") });
+  expect(await within(dialog).findByText(t("runtimeDesktopBuiltInNotice"))).toBeTruthy();
+  expect(within(dialog).queryByRole("link", { name: t("runtimeDownloadDesktop") })).toBeNull();
+});

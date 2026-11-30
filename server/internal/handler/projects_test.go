@@ -250,7 +250,7 @@ func TestAddRepositoryResource(t *testing.T) {
 		t.Fatalf("resources = %d %s", resp.StatusCode, body)
 	}
 	first, second := list["resources"][0], list["resources"][1]
-	assertWorkflowKeys(t, first, "id", "project_id", "kind", "ref", "label", "position", "created_by", "created_at", "updated_at")
+	assertWorkflowKeys(t, first, "id", "project_id", "kind", "ref", "label", "position", "verification_policy", "created_by", "created_at", "updated_at")
 	if string(first["id"]) != fmt.Sprintf("%q", id[1:]) || string(first["position"]) != "0" || string(second["position"]) != "1" || string(first["label"]) != `"Source"` {
 		t.Fatalf("resources out of order: %s", body)
 	}

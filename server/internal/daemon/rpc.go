@@ -188,27 +188,7 @@ func browseDirs(ctx context.Context, base, requested string) protocol.RPCRespons
 }
 
 func skillDirSource(dir string) string {
-	normalized := strings.ReplaceAll(filepath.ToSlash(filepath.Clean(dir)), "\\", "/")
-	parts := strings.Split(normalized, "/")
-	for i := len(parts) - 1; i >= 0; i-- {
-		switch strings.ToLower(parts[i]) {
-		case ".claude":
-			return "claude"
-		case ".codex":
-			return "codex"
-		case "antigravity":
-			return "antigravity"
-		case ".pi":
-			return "pi"
-		case ".cursor":
-			return "cursor"
-		case "opencode":
-			return "opencode"
-		case ".agents":
-			return "agents"
-		}
-	}
-	return "local"
+	return agent.SkillDirSource(dir)
 }
 
 func (h *rpcHandler) scanSkills(ctx context.Context) protocol.RPCResponsePayload {
@@ -306,7 +286,7 @@ func loadLocalSkill(ctx context.Context, location skillLocation) (protocol.Skill
 		return skill, 0, err
 	}
 	defer root.Close()
-	const maxSkillFile, maxSupporting = 1 << 20, 8 << 20
+	const maxSkillFile, maxSupporting, maxLocalSkillFiles = 1 << 20, 8 << 20, 512
 	var supporting int64
 	count := 0
 	err = fs.WalkDir(root.FS(), ".", func(rel string, entry fs.DirEntry, err error) error {
@@ -320,7 +300,7 @@ func loadLocalSkill(ctx context.Context, location skillLocation) (protocol.Skill
 			return nil
 		}
 		count++
-		if count > 100 || strings.ContainsAny(rel, "\\\x00") {
+		if count > maxLocalSkillFiles || strings.ContainsAny(rel, "\\\x00") {
 			return errors.New("invalid skill path or too many skill files")
 		}
 		limit := int64(maxSkillFile)

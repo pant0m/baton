@@ -206,8 +206,8 @@ func (s *WorkflowService) UpdateWithRemap(ctx context.Context, wsID, id uuid.UUI
 		if _, err := q.LockWorkspaceForWrite(ctx, wsID); err != nil {
 			return fmt.Errorf("lock workspace for workflow update: %w", err)
 		}
-		// The default flag is immutable. Read it before locking statuses so that
-		// the workflow row can be locked after all status locks are held.
+		// The built-in Default workflow name/steps are fixed; read it before
+		// locking statuses so the workflow row can be locked after status locks.
 		rows, err := q.ListWorkflows(ctx, db.ListWorkflowsParams{
 			WorkspaceID: wsID, WorkflowID: pgconv.UUID(id),
 		})
@@ -217,8 +217,8 @@ func (s *WorkflowService) UpdateWithRemap(ctx context.Context, wsID, id uuid.UUI
 		if len(rows) == 0 {
 			return ErrWorkflowNotFound
 		}
-		isDefault := rows[0].IsDefault
-		if isDefault && strings.TrimSpace(in.Name) != defaultWorkflowName {
+		isBuiltinDefault := rows[0].Name == defaultWorkflowName
+		if isBuiltinDefault && strings.TrimSpace(in.Name) != defaultWorkflowName {
 			return ErrDefaultWorkflow
 		}
 		current, err := loadWorkflowSteps(ctx, q, wsID, []uuid.UUID{id})
@@ -226,12 +226,12 @@ func (s *WorkflowService) UpdateWithRemap(ctx context.Context, wsID, id uuid.UUI
 			return err
 		}
 		steps := current[id]
-		name, err := validateWorkflowInput(in, isDefault, steps)
+		name, err := validateWorkflowInput(in, isBuiltinDefault, steps)
 		if err != nil {
 			return err
 		}
 		var replacement []Step
-		if !isDefault {
+		if !isBuiltinDefault {
 			replacement, err = s.prepareSteps(ctx, tx, q, wsID, in.Steps, steps)
 			if err != nil {
 				return err
@@ -241,9 +241,9 @@ func (s *WorkflowService) UpdateWithRemap(ctx context.Context, wsID, id uuid.UUI
 		if err != nil {
 			return err
 		}
-		sameSteps := isDefault || reflect.DeepEqual(steps, replacement)
+		sameSteps := isBuiltinDefault || reflect.DeepEqual(steps, replacement)
 		now := s.now()
-		if isDefault {
+		if isBuiltinDefault {
 			if !slices.EqualFunc(steps, in.Steps, sameDefaultStep) {
 				return ErrDefaultWorkflow
 			}
@@ -312,6 +312,45 @@ func (s *WorkflowService) UpdateWithRemap(ctx context.Context, wsID, id uuid.UUI
 	return result, nil
 }
 
+func (s *WorkflowService) SetDefault(ctx context.Context, wsID, id uuid.UUID) (Workflow, error) {
+	var workflow Workflow
+	var changed bool
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		q := s.queries.WithTx(tx)
+		if _, err := q.LockWorkspaceForWrite(ctx, wsID); err != nil {
+			return fmt.Errorf("lock workspace for workflow set default: %w", err)
+		}
+		row, err := lockWorkflow(ctx, q, wsID, id)
+		if err != nil {
+			return err
+		}
+		if !row.IsDefault {
+			now := s.now()
+			if err := q.ClearDefaultWorkflow(ctx, db.ClearDefaultWorkflowParams{WorkspaceID: wsID, UpdatedAt: now}); err != nil {
+				return fmt.Errorf("clear previous default workflow: %w", err)
+			}
+			row, err = q.SetWorkflowDefault(ctx, db.SetWorkflowDefaultParams{WorkspaceID: wsID, ID: id, UpdatedAt: now})
+			if err != nil {
+				return fmt.Errorf("set default workflow: %w", err)
+			}
+			changed = true
+		}
+		steps, err := loadWorkflowSteps(ctx, q, wsID, []uuid.UUID{id})
+		if err != nil {
+			return err
+		}
+		workflow = toWorkflow(row, steps[id])
+		return nil
+	})
+	if err != nil {
+		return Workflow{}, err
+	}
+	if changed {
+		s.publishByContext(ctx, wsID, EventWorkflowChanged, nil)
+	}
+	return workflow, nil
+}
+
 func (s *WorkflowService) Delete(ctx context.Context, wsID, id uuid.UUID) error {
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
@@ -322,7 +361,7 @@ func (s *WorkflowService) Delete(ctx context.Context, wsID, id uuid.UUID) error 
 		if err != nil {
 			return err
 		}
-		if row.IsDefault {
+		if row.IsDefault || row.Name == defaultWorkflowName {
 			return ErrDefaultWorkflow
 		}
 		used, err := s.usage.UsedByProject(ctx, tx, wsID, id)
@@ -601,6 +640,9 @@ func seedDefaultWorkflow(ctx context.Context, q *db.Queries, wsID, actor uuid.UU
 
 func syncDefaultWorkflow(ctx context.Context, q *db.Queries, wsID uuid.UUID, archivedKey string, now time.Time) error {
 	id, err := q.TouchDefaultWorkflow(ctx, db.TouchDefaultWorkflowParams{WorkspaceID: wsID, UpdatedAt: now})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
 	if err != nil {
 		return fmt.Errorf("update default workflow timestamp: %w", err)
 	}

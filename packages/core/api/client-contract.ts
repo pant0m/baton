@@ -29,6 +29,20 @@ import type {
 import type {
   MessagingChannelList, WeixinQRPoll, WeixinQRSession,
 } from "../messaging-channels/schema";
+import type { InboxList, InboxTab } from "../inbox/schema";
+import type {
+  AgentPlugin, AgentPluginList, CreatePluginInput, InstallPluginTemplateInput, Plugin, PluginCatalog, PluginList,
+  UpdatePluginInput,
+} from "../plugins/schema";
+import type {
+  IssuePullRequest, IssuePullRequestList, LinkIssuePullRequestInput,
+} from "../pull-requests/schema";
+import type {
+  CreateQuickActionInput, QuickAction, QuickActionList, RunQuickActionResult, UpdateQuickActionInput,
+} from "../quick-actions/schema";
+import type {
+  Autopilot, AutopilotList, AutopilotRun, AutopilotRunList, CreateAutopilotInput, CronPreview, UpdateAutopilotInput,
+} from "../autopilots/schema";
 import type { CreateSavedIssueViewInput, SavedIssueView, SavedIssueViewList, UpdateSavedIssueViewInput } from "../issue-views/schema";
 import type { Workflow, CreateWorkflowInput, UpdateWorkflowInput } from "../workflows/schema";
 import type { Project, ProjectList, ProjectWorkflowPreview, CreateProjectInput, UpdateProjectInput, UpdateProjectWorkflowInput } from "../projects/schema";
@@ -117,6 +131,7 @@ export interface ApiClient {
   createWorkflow(input: CreateWorkflowInput): Promise<Workflow>;
   updateWorkflow(id: string, input: UpdateWorkflowInput): Promise<Workflow>;
   deleteWorkflow(id: string): Promise<void>;
+  setDefaultWorkflow(id: string, scope?: WriteScope): Promise<Workflow>;
   listProjects(scope?: RequestScope): Promise<ProjectList>;
   getProject(id: string, scope?: RequestScope): Promise<Project>;
   createProject(input: CreateProjectInput): Promise<Project>;
@@ -233,4 +248,36 @@ export interface ApiClient {
   createIssueView(input: CreateSavedIssueViewInput): Promise<SavedIssueView>;
   updateIssueView(id: string, input: UpdateSavedIssueViewInput): Promise<SavedIssueView>;
   deleteIssueView(id: string): Promise<void>;
+  listInbox(tab?: InboxTab, scope?: RequestScope): Promise<InboxList>;
+  markInboxRead(id: string, scope?: WriteScope): Promise<void>;
+  markInboxUnread(id: string, scope?: WriteScope): Promise<void>;
+  markAllInboxRead(scope?: WriteScope): Promise<void>;
+  archiveInboxItem(id: string, scope?: WriteScope): Promise<void>;
+  unarchiveInboxItem(id: string, scope?: WriteScope): Promise<void>;
+  snoozeInboxItem(id: string, snoozedUntil: string, scope?: WriteScope): Promise<void>;
+  unsnoozeInboxItem(id: string, scope?: WriteScope): Promise<void>;
+  listPlugins(scope?: RequestScope): Promise<PluginList>;
+  listPluginCatalog(scope?: RequestScope): Promise<PluginCatalog>;
+  installPluginTemplate(input: InstallPluginTemplateInput, scope?: WriteScope): Promise<Plugin>;
+  createPlugin(input: CreatePluginInput, scope?: WriteScope): Promise<Plugin>;
+  updatePlugin(id: string, input: UpdatePluginInput, scope?: WriteScope): Promise<Plugin>;
+  deletePlugin(id: string, scope?: WriteScope): Promise<void>;
+  listAgentPlugins(agentId: string, scope?: RequestScope): Promise<AgentPluginList>;
+  setAgentPlugin(agentId: string, pluginId: string, enabled: boolean, scope?: WriteScope): Promise<AgentPlugin>;
+  removeAgentPlugin(agentId: string, pluginId: string, scope?: WriteScope): Promise<void>;
+  listIssuePullRequests(issueId: string, scope?: RequestScope): Promise<IssuePullRequestList>;
+  linkIssuePullRequest(issueId: string, input: LinkIssuePullRequestInput, scope?: WriteScope): Promise<IssuePullRequest>;
+  unlinkIssuePullRequest(issueId: string, prId: string, scope?: WriteScope): Promise<void>;
+  listQuickActions(scope?: RequestScope): Promise<QuickActionList>;
+  createQuickAction(input: CreateQuickActionInput, scope?: WriteScope): Promise<QuickAction>;
+  updateQuickAction(id: string, input: UpdateQuickActionInput, scope?: WriteScope): Promise<QuickAction>;
+  deleteQuickAction(id: string, scope?: WriteScope): Promise<void>;
+  runQuickAction(id: string, issueId: string, scope?: WriteScope): Promise<RunQuickActionResult>;
+  listAutopilots(scope?: RequestScope): Promise<AutopilotList>;
+  createAutopilot(input: CreateAutopilotInput, scope?: WriteScope): Promise<Autopilot>;
+  updateAutopilot(id: string, input: UpdateAutopilotInput, scope?: WriteScope): Promise<Autopilot>;
+  deleteAutopilot(id: string, scope?: WriteScope): Promise<void>;
+  triggerAutopilot(id: string, scope?: WriteScope): Promise<AutopilotRun>;
+  listAutopilotRuns(id: string, scope?: RequestScope): Promise<AutopilotRunList>;
+  previewAutopilotCron(expression: string, timezone?: string, scope?: RequestScope): Promise<CronPreview>;
 }

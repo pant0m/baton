@@ -118,6 +118,9 @@ func (a Adapter) Start(ctx context.Context, opts agent.RunOptions) (agent.Sessio
 	if opts.BatonEnv.Scope != "" {
 		env["BATON_RUN_SCOPE"] = opts.BatonEnv.Scope
 	}
+	if opts.BatonEnv.IsChiefOfStaff {
+		env["BATON_IS_CHIEF"] = "1"
+	}
 
 	var args []string
 	if mode == "rpc" {
@@ -142,11 +145,12 @@ func (a Adapter) Start(ctx context.Context, opts agent.RunOptions) (agent.Sessio
 	if opts.SessionDir == "" {
 		args = append(args, "--no-session")
 	}
-	for _, path := range opts.SkillPaths {
+	allSkillPaths := cliproc.AllSkillPaths(opts.Skills, opts.SkillPaths)
+	for _, path := range allSkillPaths {
 		args = append(args, "--skill", path)
 	}
 	args = append(args, opts.CustomArgs...)
-	container, _ := opts.Container.ForRun(opts.WorkDir, opts.SessionDir, opts.SkillPaths, agent.MountSpec{
+	container, _ := opts.Container.ForRun(opts.WorkDir, opts.SessionDir, allSkillPaths, agent.MountSpec{
 		HostPath: dir, ContainerPath: dir, ReadOnly: false,
 	})
 	spec := cliproc.Spec{

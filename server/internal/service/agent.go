@@ -243,6 +243,21 @@ func (s *AgentService) Create(ctx context.Context, wsID, actor uuid.UUID, in Age
 					return db.Agent{}, fmt.Errorf("bind default skill: %w", err)
 				}
 			}
+			pluginIDs, err := q.ListAutoBindPluginIDs(ctx, wsID)
+			if err != nil {
+				return db.Agent{}, fmt.Errorf("list auto-bind plugins: %w", err)
+			}
+			for _, pluginID := range pluginIDs {
+				if _, err := q.UpsertAgentPlugin(ctx, db.UpsertAgentPluginParams{
+					WorkspaceID: wsID,
+					AgentID:     row.ID,
+					PluginID:    pluginID,
+					Enabled:     true,
+					CreatedAt:   row.CreatedAt,
+				}); err != nil {
+					return db.Agent{}, fmt.Errorf("bind default plugin: %w", err)
+				}
+			}
 		}
 		return row, nil
 	})

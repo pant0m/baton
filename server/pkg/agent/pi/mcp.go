@@ -139,7 +139,7 @@ func overlayManaged(entries map[string]mcpEntry, s protocol.MCPServerConfig) err
 		if s.Cwd != "" {
 			data["cwd"] = s.Cwd
 		}
-	case "http":
+	case "http", "sse":
 		data["url"] = s.URL
 		if len(s.Headers) > 0 {
 			data["headers"] = s.Headers

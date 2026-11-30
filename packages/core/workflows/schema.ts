@@ -37,6 +37,14 @@ export const WorkflowSchema = z.object({
 
 export const WorkflowListSchema = z.object({ workflows: z.array(WorkflowSchema) });
 
+const WorkflowEnvelopeSchema = z.object({ workflow: WorkflowSchema }).transform(({ workflow }) => workflow);
+
+export function parseWorkflowResponse(data: unknown): Workflow {
+  const envelope = WorkflowEnvelopeSchema.safeParse(data);
+  if (envelope.success) return envelope.data;
+  return WorkflowSchema.parse(data);
+}
+
 export type Workflow = z.infer<typeof WorkflowSchema>;
 export type WorkflowStep = z.infer<typeof WorkflowStepSchema>;
 export type WorkflowStepInput = {

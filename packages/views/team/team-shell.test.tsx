@@ -215,4 +215,33 @@ describe("TeamShell", () => {
     fireEvent.click(screen.getByRole("button", { name: t("agentAllSettings") }));
     expect(screen.getByRole("dialog", { name: t("agentEdit") })).toBeTruthy();
   });
+
+  test("TeamMembersPage lets non-sole-owner members leave the workspace with confirmation", async () => {
+    const { writes, navigation } = mountSettings(<TeamMembersPage />, (path, method) => {
+      if (path === "/api/members" && method === "GET") {
+        return Response.json({
+          members: [
+            { user_id: "owner-1", name: "Owner", email: "owner@example.test", role: "owner", created_at: timestamp },
+            { user_id: "alice", name: "Alice", email: "alice@example.test", role: "admin", created_at: timestamp },
+          ],
+        });
+      }
+      if (path === "/api/workspace/invites" && method === "GET") {
+        return Response.json({ invites: [] });
+      }
+      if (path === "/api/members/alice" && method === "DELETE") {
+        return new Response(null, { status: 204 });
+      }
+      return respondTeam(path);
+    }, "admin");
+
+    const leaveButton = await screen.findByRole("button", { name: t("memberLeaveWorkspace") });
+    fireEvent.click(leaveButton);
+    const confirm = await screen.findByRole("dialog", { name: t("memberConfirmLeaveWorkspace") });
+    fireEvent.click(within(confirm).getByRole("button", { name: t("memberConfirmLeaveWorkspace") }));
+
+    await screen.findByRole("heading", { name: t("settingsNavMembers"), level: 1 });
+    expect(writes).toEqual([{ path: "/api/members/alice", method: "DELETE", body: undefined }]);
+    expect(navigation.replace).toHaveBeenCalledWith("/onboarding");
+  });
 });

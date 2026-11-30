@@ -37,3 +37,16 @@ export const mcpServerPath = (id: string) => `${mcpServersPath}/${encodeURICompo
 export const agentSkillsPath = (id: string) => `${agentPath(id)}/skills`;
 export const agentMCPPath = (id: string) => `${agentPath(id)}/mcp-servers`;
 export const agentPrivateMCPPath = (id: string) => `${agentPath(id)}/private-mcp-servers`;
+export const agentPluginsPath = (id: string) => `${agentPath(id)}/plugins`;
+export const inboxPath = "/api/inbox";
+export const inboxItemPath = (id: string) => `${inboxPath}/${encodeURIComponent(id)}`;
+export const pluginsPath = "/api/plugins";
+export const pluginPath = (id: string) => `${pluginsPath}/${encodeURIComponent(id)}`;
+export const pluginCatalogPath = `${pluginsPath}/catalog`;
+export const pluginInstallTemplatePath = `${pluginsPath}/install-template`;
+export const issuePullRequestsPath = (issueId: string) => `${issuePath(issueId)}/pull-requests`;
+export const quickActionsPath = "/api/quick-actions";
+export const quickActionPath = (id: string) => `${quickActionsPath}/${encodeURIComponent(id)}`;
+export const autopilotsPath = "/api/autopilots";
+export const autopilotPath = (id: string) => `${autopilotsPath}/${encodeURIComponent(id)}`;
+export const autopilotCronPreviewPath = `${autopilotsPath}/cron-preview`;

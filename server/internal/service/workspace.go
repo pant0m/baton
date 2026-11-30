@@ -2,9 +2,15 @@ package service
 
 import (
 	"context"
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"strings"
 	"time"
 	"unicode"
@@ -28,11 +34,12 @@ type CreateWorkspaceInput struct {
 }
 
 type WorkspaceCodeSettings struct {
-	PRSidebarEnabled      bool   `json:"pr_sidebar_enabled"`
-	AutoLinkPR            bool   `json:"auto_link_pr"`
-	AddCoAuthoredBy       bool   `json:"add_co_authored_by"`
-	OnPRMergedStatusKey   string `json:"on_pr_merged_status_key"`
-	GitHubOAuthConfigured bool   `json:"github_oauth_configured"`
+	PRSidebarEnabled           bool   `json:"pr_sidebar_enabled"`
+	AutoLinkPR                 bool   `json:"auto_link_pr"`
+	AddCoAuthoredBy            bool   `json:"add_co_authored_by"`
+	OnPRMergedStatusKey        string `json:"on_pr_merged_status_key"`
+	GitHubOAuthConfigured      bool   `json:"github_oauth_configured"`
+	VCSWebhookSecretConfigured bool   `json:"vcs_webhook_secret_configured"`
 }
 
 type storedWorkspaceCodeSettings struct {
@@ -40,6 +47,7 @@ type storedWorkspaceCodeSettings struct {
 	AutoLinkPR          bool   `json:"auto_link_pr"`
 	AddCoAuthoredBy     bool   `json:"add_co_authored_by"`
 	OnPRMergedStatusKey string `json:"on_pr_merged_status_key"`
+	VCSWebhookSecretEnc string `json:"vcs_webhook_secret_enc,omitempty"`
 }
 
 type UpdateWorkspaceCodeSettingsInput struct {
@@ -47,6 +55,7 @@ type UpdateWorkspaceCodeSettingsInput struct {
 	AutoLinkPR          *bool   `json:"auto_link_pr"`
 	AddCoAuthoredBy     *bool   `json:"add_co_authored_by"`
 	OnPRMergedStatusKey *string `json:"on_pr_merged_status_key"`
+	VCSWebhookSecret    *string `json:"vcs_webhook_secret"`
 }
 
 type WorkspaceService struct {
@@ -55,6 +64,7 @@ type WorkspaceService struct {
 	queries               *db.Queries
 	statuses              *StatusService
 	githubOAuthConfigured bool
+	jwtSecret             []byte
 	OnMemberRemoved       func(workspaceID, userID uuid.UUID)
 }
 
@@ -66,6 +76,58 @@ func (s *WorkspaceService) SetGitHubOAuthConfigured(configured bool) {
 	s.githubOAuthConfigured = configured
 }
 
+func (s *WorkspaceService) SetJWTSecret(secret []byte) {
+	s.jwtSecret = append([]byte(nil), secret...)
+}
+
+func deriveVCSWebhookSecretKey(jwtSecret []byte) []byte {
+	h := sha256.New()
+	h.Write([]byte("baton-vcs-webhook-secret-v1:"))
+	h.Write(jwtSecret)
+	return h.Sum(nil)
+}
+
+func EncryptVCSWebhookSecret(jwtSecret []byte, plaintext string) (string, error) {
+	block, err := aes.NewCipher(deriveVCSWebhookSecretKey(jwtSecret))
+	if err != nil {
+		return "", fmt.Errorf("create cipher: %w", err)
+	}
+	gcm, err := cipher.NewGCM(block)
+	if err != nil {
+		return "", fmt.Errorf("create gcm: %w", err)
+	}
+	nonce := make([]byte, gcm.NonceSize())
+	if _, err := io.ReadFull(rand.Reader, nonce); err != nil {
+		return "", fmt.Errorf("generate nonce: %w", err)
+	}
+	sealed := gcm.Seal(nonce, nonce, []byte(plaintext), nil)
+	return base64.StdEncoding.EncodeToString(sealed), nil
+}
+
+func DecryptVCSWebhookSecret(jwtSecret []byte, encoded string) (string, error) {
+	raw, err := base64.StdEncoding.DecodeString(encoded)
+	if err != nil {
+		return "", fmt.Errorf("decode base64 vcs secret: %w", err)
+	}
+	block, err := aes.NewCipher(deriveVCSWebhookSecretKey(jwtSecret))
+	if err != nil {
+		return "", fmt.Errorf("create cipher: %w", err)
+	}
+	gcm, err := cipher.NewGCM(block)
+	if err != nil {
+		return "", fmt.Errorf("create gcm: %w", err)
+	}
+	if len(raw) < gcm.NonceSize() {
+		return "", errors.New("encrypted vcs secret too short")
+	}
+	nonce, ciphertext := raw[:gcm.NonceSize()], raw[gcm.NonceSize():]
+	plain, err := gcm.Open(nil, nonce, ciphertext, nil)
+	if err != nil {
+		return "", fmt.Errorf("decrypt vcs secret: %w", err)
+	}
+	return string(plain), nil
+}
+
 func defaultStoredCodeSettings() storedWorkspaceCodeSettings {
 	return storedWorkspaceCodeSettings{
 		PRSidebarEnabled:    true,
@@ -75,17 +137,23 @@ func defaultStoredCodeSettings() storedWorkspaceCodeSettings {
 	}
 }
 
-func decodeWorkspaceCodeSettings(raw []byte, githubOAuthConfigured bool) WorkspaceCodeSettings {
+func decodeStoredCodeSettings(raw []byte) storedWorkspaceCodeSettings {
 	stored := defaultStoredCodeSettings()
 	if len(raw) > 0 {
 		_ = json.Unmarshal(raw, &stored)
 	}
+	return stored
+}
+
+func decodeWorkspaceCodeSettings(raw []byte, githubOAuthConfigured bool) WorkspaceCodeSettings {
+	stored := decodeStoredCodeSettings(raw)
 	return WorkspaceCodeSettings{
-		PRSidebarEnabled:      stored.PRSidebarEnabled,
-		AutoLinkPR:            stored.AutoLinkPR,
-		AddCoAuthoredBy:       stored.AddCoAuthoredBy,
-		OnPRMergedStatusKey:   stored.OnPRMergedStatusKey,
-		GitHubOAuthConfigured: githubOAuthConfigured,
+		PRSidebarEnabled:           stored.PRSidebarEnabled,
+		AutoLinkPR:                 stored.AutoLinkPR,
+		AddCoAuthoredBy:            stored.AddCoAuthoredBy,
+		OnPRMergedStatusKey:        stored.OnPRMergedStatusKey,
+		GitHubOAuthConfigured:      githubOAuthConfigured,
+		VCSWebhookSecretConfigured: stored.VCSWebhookSecretEnc != "",
 	}
 }
 
@@ -236,6 +304,23 @@ func (s *WorkspaceService) UpdateCodeSettings(ctx context.Context, wsID uuid.UUI
 		}
 		cleanKey = &key
 	}
+	var encryptedSecret *string
+	if in.VCSWebhookSecret != nil {
+		plain := strings.TrimSpace(*in.VCSWebhookSecret)
+		if plain == "" {
+			empty := ""
+			encryptedSecret = &empty
+		} else {
+			if len(plain) > 256 || !utf8.ValidString(plain) || strings.ContainsFunc(plain, unicode.IsControl) {
+				return WorkspaceCodeSettings{}, ErrValidation{Field: "vcs_webhook_secret", Message: "vcs_webhook_secret must be at most 256 characters without control characters"}
+			}
+			enc, err := EncryptVCSWebhookSecret(s.jwtSecret, plain)
+			if err != nil {
+				return WorkspaceCodeSettings{}, fmt.Errorf("encrypt vcs webhook secret: %w", err)
+			}
+			encryptedSecret = &enc
+		}
+	}
 	var result WorkspaceCodeSettings
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
@@ -245,6 +330,17 @@ func (s *WorkspaceService) UpdateCodeSettings(ctx context.Context, wsID uuid.UUI
 			}
 			return fmt.Errorf("lock workspace for code settings: %w", err)
 		}
+		if cleanKey != nil && *cleanKey != "" {
+			if _, err := q.LockActiveIssueStatusForUse(ctx, db.LockActiveIssueStatusForUseParams{
+				WorkspaceID: wsID,
+				Key:         *cleanKey,
+			}); err != nil {
+				if errors.Is(err, pgx.ErrNoRows) {
+					return ErrValidation{Field: "on_pr_merged_status_key", Message: "on_pr_merged_status_key must be an active status in this workspace"}
+				}
+				return fmt.Errorf("validate on_pr_merged_status_key: %w", err)
+			}
+		}
 		ws, err := q.GetWorkspaceByID(ctx, wsID)
 		if err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
@@ -252,10 +348,7 @@ func (s *WorkspaceService) UpdateCodeSettings(ctx context.Context, wsID uuid.UUI
 			}
 			return fmt.Errorf("load workspace for code settings: %w", err)
 		}
-		stored := defaultStoredCodeSettings()
-		if len(ws.CodeSettings) > 0 {
-			_ = json.Unmarshal(ws.CodeSettings, &stored)
-		}
+		stored := decodeStoredCodeSettings(ws.CodeSettings)
 		if in.PRSidebarEnabled != nil {
 			stored.PRSidebarEnabled = *in.PRSidebarEnabled
 		}
@@ -267,6 +360,9 @@ func (s *WorkspaceService) UpdateCodeSettings(ctx context.Context, wsID uuid.UUI
 		}
 		if cleanKey != nil {
 			stored.OnPRMergedStatusKey = *cleanKey
+		}
+		if encryptedSecret != nil {
+			stored.VCSWebhookSecretEnc = *encryptedSecret
 		}
 		encoded, err := json.Marshal(stored)
 		if err != nil {

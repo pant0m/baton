@@ -22,6 +22,7 @@ const wireCodeSettings = {
   add_co_authored_by: false,
   on_pr_merged_status_key: "done",
   github_oauth_configured: true,
+  vcs_webhook_secret_configured: true,
 };
 
 const wireRepo = {
@@ -47,6 +48,7 @@ test("code settings and repository schemas map snake_case fields and safe defaul
     addCoAuthoredBy: true,
     onPrMergedStatusKey: "",
     githubOauthConfigured: false,
+    vcsWebhookSecretConfigured: false,
   });
 
   expect(WorkspaceCodeSettingsEnvelopeSchema.parse({
@@ -57,6 +59,7 @@ test("code settings and repository schemas map snake_case fields and safe defaul
     addCoAuthoredBy: false,
     onPrMergedStatusKey: "done",
     githubOauthConfigured: true,
+    vcsWebhookSecretConfigured: true,
   });
 
   expect(WorkspaceRepositorySchema.parse(wireRepo)).toEqual({
@@ -121,16 +124,19 @@ test("code settings and workspace repositories helpers send expected requests an
   const updated = await updateWorkspaceCodeSettings(api, {
     addCoAuthoredBy: true,
     onPrMergedStatusKey: "in_review",
+    vcsWebhookSecret: "whsec_test_123",
   });
   expect(updated).toMatchObject({
     addCoAuthoredBy: true,
     onPrMergedStatusKey: "in_review",
+    vcsWebhookSecretConfigured: true,
   });
   expect(calls.at(-1)?.method).toBe("PATCH");
   expect(calls.at(-1)?.headers.get("X-CSRF-Token")).toBe("csrf-1");
   expect(calls.at(-1)?.body).toEqual({
     add_co_authored_by: true,
     on_pr_merged_status_key: "in_review",
+    vcs_webhook_secret: "whsec_test_123",
   });
 
   const repos = await fetchWorkspaceRepositories(api);

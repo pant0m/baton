@@ -42,6 +42,7 @@ func (s *IssueService) Move(ctx context.Context, wsID uuid.UUID, ref string, in 
 	var result IssueMoveResult
 	var queued []db.Run
 	var moved, statusChanged bool
+	var assignedMemberID, reviewReviewerID *uuid.UUID
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
 		if err := lockIssueWorkspace(ctx, q, wsID); err != nil {
@@ -63,7 +64,18 @@ func (s *IssueService) Move(ctx context.Context, wsID uuid.UUID, ref string, in 
 			if err != nil {
 				return issueLookupError("read review round", err)
 			}
-			if actor.Type != ActorMember || in.decision.State != "cancelled" && actor.ID != r.ReviewerID {
+			if actor.Type != ActorMember {
+				return ErrReviewForbidden
+			}
+			if in.decision.State == "cancelled" {
+				allowed, err := canCancelReview(ctx, q, wsID, actor, row, r)
+				if err != nil {
+					return err
+				}
+				if !allowed {
+					return ErrReviewForbidden
+				}
+			} else if actor.ID != r.ReviewerID {
 				return ErrReviewForbidden
 			}
 			if r.State != "pending" {
@@ -160,6 +172,10 @@ func (s *IssueService) Move(ctx context.Context, wsID uuid.UUID, ref string, in 
 				if fallback != nil {
 					setIssueAssignee(&row, fallback)
 				}
+				if step.RequiresReview && step.Handler.ID != nil {
+					rid := *step.Handler.ID
+					reviewReviewerID = &rid
+				}
 			}
 			trigger, err := resolveIssueRunTrigger(ctx, q, actor, &previous, &row, step, fallback != nil, statusChanged, s.now)
 			if err != nil {
@@ -171,6 +187,11 @@ func (s *IssueService) Move(ctx context.Context, wsID uuid.UUID, ref string, in 
 			})
 			if err != nil {
 				return fmt.Errorf("move issue: %w", err)
+			}
+			if row.AssigneeType.String == ActorMember && row.AssigneeID.Valid &&
+				(previous.AssigneeType != row.AssigneeType || previous.AssigneeID != row.AssigneeID) {
+				mid := uuid.UUID(row.AssigneeID.Bytes)
+				assignedMemberID = &mid
 			}
 			queued, err = trigger.persist(ctx, q, &row)
 			if err != nil {
@@ -202,6 +223,35 @@ func (s *IssueService) Move(ctx context.Context, wsID uuid.UUID, ref string, in 
 		}
 		if result.Rebalanced {
 			s.publish(wsID, actor, EventIssuePositionsChanged, result.Issue.StatusKey)
+		}
+		if s.Inbox != nil {
+			issueID := result.Issue.ID
+			actorID := actor.ID
+			if reviewReviewerID != nil && !(actor.Type == ActorMember && actor.ID == *reviewReviewerID) {
+				s.Inbox.NotifyBestEffort(ctx, CreateInboxItemInput{
+					WorkspaceID: wsID,
+					UserID:      *reviewReviewerID,
+					IssueID:     &issueID,
+					Kind:        "review_requested",
+					Title:       fmt.Sprintf("Review requested on %s: %s", result.Issue.Identifier, result.Issue.Title),
+					Body:        in.Delivery.Summary,
+					ActorType:   actor.Type,
+					ActorID:     &actorID,
+					Details:     map[string]any{"status_key": result.Issue.StatusKey},
+				})
+			} else if assignedMemberID != nil && !(actor.Type == ActorMember && actor.ID == *assignedMemberID) {
+				s.Inbox.NotifyBestEffort(ctx, CreateInboxItemInput{
+					WorkspaceID: wsID,
+					UserID:      *assignedMemberID,
+					IssueID:     &issueID,
+					Kind:        "issue_assigned",
+					Title:       fmt.Sprintf("Assigned %s: %s", result.Issue.Identifier, result.Issue.Title),
+					Body:        result.Issue.Description,
+					ActorType:   actor.Type,
+					ActorID:     &actorID,
+					Details:     map[string]any{"status_key": result.Issue.StatusKey},
+				})
+			}
 		}
 	}
 	return result, err

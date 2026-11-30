@@ -96,7 +96,7 @@ func (a Adapter) start(ctx context.Context, opts agent.RunOptions, draft bool) (
 	args = append(args, opts.CustomArgs...)
 	args = append(args, "--print="+prompt)
 
-	container, _ := opts.Container.ForRun(opts.WorkDir, opts.SessionDir, opts.SkillPaths)
+	container, _ := opts.Container.ForRun(opts.WorkDir, opts.SessionDir, cliproc.AllSkillPaths(opts.Skills, opts.SkillPaths))
 	return cliproc.Start(ctx, cliproc.Spec{
 		Name:      engine.DisplayName,
 		Binary:    a.binary(),

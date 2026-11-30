@@ -85,13 +85,46 @@ test("an unknown-category status is shown read-only in the final group", async (
 });
 
 test("a load failure offers retry", async () => {
-  const respond = vi.fn().mockImplementationOnce(() => failure("network", 503))
-    .mockImplementation(() => Response.json({ statuses: library }));
+  let statusCalls = 0;
+  const respond = vi.fn((path: string) => {
+    if (path === "/api/workspace/code-settings") {
+      return Response.json({
+        code_settings: {
+          pr_sidebar_enabled: true,
+          auto_link_pr: true,
+          add_co_authored_by: false,
+          on_pr_merged_status_key: "",
+          github_oauth_configured: false,
+        },
+      });
+    }
+    statusCalls += 1;
+    return statusCalls === 1 ? failure("network", 503) : Response.json({ statuses: library });
+  });
   mountSettings(<StatusesPage />, respond);
   await screen.findByRole("alert");
   click(t("retry"));
   await screen.findByText(t("statusTodo"));
-  expect(respond).toHaveBeenCalledTimes(2);
+  expect(statusCalls).toBe(2);
+});
+
+test("StatusesPage fetches code settings and displays PR-merged badge on the target status", async () => {
+  mountSettings(<StatusesPage />, path => {
+    if (path === "/api/workspace/code-settings") {
+      return Response.json({
+        code_settings: {
+          pr_sidebar_enabled: true,
+          auto_link_pr: true,
+          add_co_authored_by: false,
+          on_pr_merged_status_key: "done",
+          github_oauth_configured: false,
+        },
+      });
+    }
+    return Response.json({ statuses: library });
+  });
+
+  expect(await screen.findByText(t("statusPrMergedBadge"))).toBeTruthy();
 });
 
 test("rename and recolour send only the edited field", async () => {

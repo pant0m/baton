@@ -239,15 +239,7 @@ func prepareCommonConfig(cfg Config) (Config, error) {
 		if err != nil {
 			return Config{}, err
 		}
-		cfg.SkillScanDirs = []string{
-			filepath.Join(home, ".agents", "skills"),
-			filepath.Join(home, ".claude", "skills"),
-			filepath.Join(home, ".codex", "skills"),
-			filepath.Join(home, ".gemini", "antigravity", "skills"),
-			filepath.Join(home, ".pi", "agent", "skills"),
-			filepath.Join(home, ".cursor", "skills"),
-			filepath.Join(home, ".config", "opencode", "skills"),
-		}
+		cfg.SkillScanDirs = agent.DefaultSkillScanDirs(home)
 	}
 	if cfg.Log == nil {
 		cfg.Log = io.Discard
@@ -1215,6 +1207,7 @@ func (d *daemon) execute(parent, ctx context.Context, bundle *protocol.RunExecut
 		BranchName:     result.BranchName,
 		LeftoverRef:    result.LeftoverRef,
 		PRURL:          result.PRURL,
+		Verification:   result.Verification,
 	}
 	in = fitFinishRunRequest(in, maxFinalTextBytes, maxFinishRequestBytes)
 	d.log(retryDelivery(finishCtx, func() error {
@@ -1271,6 +1264,18 @@ func buildRunRedactor(client *Client, bundle *protocol.RunExecutionBundle) *agen
 			}
 		}
 		secrets = append(secrets, agent.MCPSecrets(bundle.WorkspaceMCPServers, bundle.AgentPrivateMCPServers)...)
+		for _, p := range bundle.Plugins {
+			if parsed := parsePluginMCPServers(p.MCPJSON, ""); len(parsed) > 0 {
+				secrets = append(secrets, agent.MCPSecrets(parsed)...)
+			}
+			for _, f := range p.Files {
+				if f.RelPath == ".mcp.json" {
+					if parsed := parsePluginMCPServers(json.RawMessage(f.Content), ""); len(parsed) > 0 {
+						secrets = append(secrets, agent.MCPSecrets(parsed)...)
+					}
+				}
+			}
+		}
 	}
 	return agent.NewRedactor(secrets...)
 }
@@ -1285,10 +1290,11 @@ func sanitizeRunText(s string, redactor *agent.Redactor) string {
 
 type runExecutionOutcome struct {
 	agent.Result
-	FailureCode string
-	BranchName  string
-	LeftoverRef string
-	PRURL       string
+	FailureCode  string
+	BranchName   string
+	LeftoverRef  string
+	PRURL        string
+	Verification []protocol.VerificationCheckResult
 }
 
 func safePreparationFailureCode(kind string) string {
@@ -1358,7 +1364,12 @@ func (d *daemon) runSession(parent, ctx context.Context, ar *activeRun, bundle *
 			work.localWorktree.discard(withDirectoryWait(cleanCtx, runID, nil))
 		}
 	}
-	skills, err := d.skills.inject(ctx, runID, work.Root, collectRunSkills(bundle))
+	stagedSkills, err := d.skills.inject(ctx, runID, work.Root, collectRunSkills(bundle))
+	if err != nil {
+		discardWorktree()
+		return failed(err, agent.FailurePermanent, ""), release
+	}
+	stagedPlugins, err := d.skills.stagePlugins(ctx, bundle.Plugins)
 	if err != nil {
 		discardWorktree()
 		return failed(err, agent.FailurePermanent, ""), release
@@ -1381,13 +1392,39 @@ func (d *daemon) runSession(parent, ctx context.Context, ar *activeRun, bundle *
 	// Engines with a private session store keep sessions in Baton's directory;
 	// the others keep their own stores and resume by ID.
 	engine, _ := agent.LookupEngine(d.adapter.Kind())
+
+	workspaceMCP := slices.Clone(bundle.WorkspaceMCPServers)
+	if !engine.Capabilities.NativePlugins && len(stagedPlugins) > 0 {
+		pluginSkills, pluginMCP, pluginErr := extractPluginFallbackAssets(ctx, stagedPlugins)
+		if pluginErr != nil {
+			discardWorktree()
+			return failed(pluginErr, agent.FailurePermanent, ""), release
+		}
+		if len(pluginSkills) > 0 {
+			seenDirs := make(map[string]bool, len(stagedSkills))
+			for _, s := range stagedSkills {
+				seenDirs[s.DirPath] = true
+			}
+			for _, ps := range pluginSkills {
+				if !seenDirs[ps.DirPath] {
+					seenDirs[ps.DirPath] = true
+					stagedSkills = append(stagedSkills, ps)
+				}
+			}
+		}
+		if len(pluginMCP) > 0 {
+			workspaceMCP = append(pluginMCP, workspaceMCP...)
+		}
+	}
+	skills := skillPathsOf(stagedSkills)
+
 	resumed := sessionID != "" && (!engine.Capabilities.PrivateSessionStore || hasLocalSession(dir, sessionID, work.Name()))
 	if !resumed {
 		sessionID = ""
 	}
 	contextAck := &protocol.RunContextAck{
 		WorkspaceStrategy: work.strategy,
-		StagedSkillCount:  min(len(skills), maxContextAckSkills),
+		StagedSkillCount:  min(len(stagedSkills), maxContextAckSkills),
 		SessionResumed:    resumed,
 	}
 	if work.localWorktree != nil {
@@ -1427,13 +1464,16 @@ func (d *daemon) runSession(parent, ctx context.Context, ar *activeRun, bundle *
 	options := agent.RunOptions{
 		WorkDir: work.Name(), SessionDir: dir, SessionID: sessionID,
 		Prompt: buildRunPromptWithWorktree(bundle, resumed, work.localWorktree), SystemPrompt: instructions, Model: bundle.Agent.Model, ThinkingLevel: bundle.Agent.ThinkingLevel,
-		WorkspaceMCP: bundle.WorkspaceMCPServers, AgentPrivateMCP: bundle.AgentPrivateMCPServers,
-		EnvVars: bundle.Agent.EnvVars, CustomArgs: bundle.Agent.CustomArgs, SkillPaths: skills, LocalUserConfigDir: d.cfg.LocalUserConfigDir,
-		Mode: mode,
+		WorkspaceMCP: workspaceMCP, AgentPrivateMCP: bundle.AgentPrivateMCPServers,
+		EnvVars: bundle.Agent.EnvVars, CustomArgs: bundle.Agent.CustomArgs,
+		SkillPaths: skills, Skills: stagedSkills, Plugins: stagedPlugins,
+		LocalUserConfigDir: d.cfg.LocalUserConfigDir,
+		Mode:               mode,
 		BatonEnv: agent.BatonRunEnv{
 			CLIPath: batonCLIPath(),
 			APIURL:  d.cfg.APIURL, RunToken: bundle.RunToken, RunID: runID.String(),
 			AgentID: bundle.Run.AgentID.String(), WorkspaceID: d.cfg.WorkspaceID, Scope: scope,
+			IsChiefOfStaff: bundle.Agent.IsChiefOfStaff,
 		},
 	}
 	if work.strategy == "docker_worktree" {
@@ -1455,32 +1495,44 @@ func (d *daemon) runSession(parent, ctx context.Context, ar *activeRun, bundle *
 				ContainerPath: dir,
 			})
 		}
-		seenSkillDirs := make(map[string]bool)
-		for _, sp := range skills {
-			if _, inside := within(hostWorkDir, sp); inside {
-				continue
+		seenRODirs := make(map[string]bool)
+		addROMount := func(p string) {
+			if p == "" {
+				return
+			}
+			if _, inside := within(hostWorkDir, p); inside {
+				return
 			}
 			if work.localWorktree != nil && work.localWorktree.worktreePath != "" {
-				if _, inside := within(work.localWorktree.worktreePath, sp); inside {
-					continue
+				if _, inside := within(work.localWorktree.worktreePath, p); inside {
+					return
 				}
 			}
-			mountDir := sp
-			if filepath.Base(sp) == "SKILL.md" {
-				mountDir = filepath.Dir(sp)
+			mountDir := p
+			if filepath.Base(p) == "SKILL.md" {
+				mountDir = filepath.Dir(p)
 			}
 			parentDir := filepath.Dir(mountDir)
-			if parentDir != "" && parentDir != "/" && filepath.Base(filepath.Dir(parentDir)) == "run-skills" {
-				mountDir = parentDir
+			if parentDir != "" && parentDir != "/" {
+				grandparent := filepath.Base(filepath.Dir(parentDir))
+				if grandparent == runSkillsDir || grandparent == runPluginsDir {
+					mountDir = parentDir
+				}
 			}
-			if !seenSkillDirs[mountDir] {
-				seenSkillDirs[mountDir] = true
+			if !seenRODirs[mountDir] {
+				seenRODirs[mountDir] = true
 				mounts = append(mounts, agent.MountSpec{
 					HostPath:      mountDir,
 					ContainerPath: mountDir,
 					ReadOnly:      true,
 				})
 			}
+		}
+		for _, sp := range skills {
+			addROMount(sp)
+		}
+		for _, p := range stagedPlugins {
+			addROMount(p.DirPath)
 		}
 		options.Container = &agent.ContainerSpec{
 			DockerBinary:     d.dockerBinary(),
@@ -1590,8 +1642,9 @@ func (d *daemon) runSession(parent, ctx context.Context, ar *activeRun, bundle *
 	}
 	updated := make(chan sessionUpdate, 1)
 	rawEvents := session.Events()
+	var eventSeq atomic.Int64
 	go func() {
-		err := d.sendEventsWithGuardrails(delivery, ctx, runID, rawEvents, runRedactor, guardrails)
+		err := d.sendEventsWithGuardrailsAndSeq(delivery, ctx, runID, rawEvents, runRedactor, guardrails, &eventSeq)
 		if err != nil {
 			stopOnFence(err)
 			session.Cancel()
@@ -1642,16 +1695,19 @@ func (d *daemon) runSession(parent, ctx context.Context, ar *activeRun, bundle *
 	guardrails.Wait()
 	steerFenceErr := ar.closeAndWait()
 	var deliveryErr error
+	checkWorktreeDelivery := func() {
+		if work.localWorktree == nil || ctx.Err() != nil {
+			return
+		}
+		if plan := work.localWorktree.checkDelivery(ctx); plan != nil {
+			d.runWorktreeRepairTurn(ctx, options, plan)
+		}
+	}
 	finalizeWorktree := func(out *runExecutionOutcome) {
 		if work.localWorktree == nil {
 			return
 		}
 		cleanupSkills()
-		if out.Outcome == "completed" && ctx.Err() == nil {
-			if plan := work.localWorktree.checkDelivery(ctx); plan != nil {
-				d.runWorktreeRepairTurn(ctx, options, plan)
-			}
-		}
 		finCtx, cancelFin := context.WithTimeout(context.WithoutCancel(ctx), localWorktreeGitTimeout)
 		defer cancelFin()
 		wtOut, wtErr := work.localWorktree.finalize(withDirectoryWait(finCtx, runID, nil))
@@ -1723,6 +1779,14 @@ func (d *daemon) runSession(parent, ctx context.Context, ar *activeRun, bundle *
 	} else {
 		outcome.FinalText = ""
 	}
+	if outcome.Outcome == "completed" && ctx.Err() == nil {
+		checkWorktreeDelivery()
+		if scope != "chat" && bundle.Verification != nil && len(bundle.Verification.Checks) > 0 {
+			if repaired := d.runPreCompleteVerification(parent, ctx, runID, work, bundle, options, &outcome, runRedactor, &eventSeq); repaired {
+				checkWorktreeDelivery()
+			}
+		}
+	}
 	finalizeWorktree(&outcome)
 	if outcome.Outcome == "completed" && ctx.Err() == nil {
 		cleanupSkills()
@@ -1783,13 +1847,20 @@ func (d *daemon) sendEventsWithRedactor(ctx context.Context, runID uuid.UUID, so
 }
 
 func (d *daemon) sendEventsWithGuardrails(ctx, runCtx context.Context, runID uuid.UUID, source <-chan agent.Event, redactor *agent.Redactor, guardrails *RunGuardrails) error {
+	var seq atomic.Int64
+	return d.sendEventsWithGuardrailsAndSeq(ctx, runCtx, runID, source, redactor, guardrails, &seq)
+}
+
+func (d *daemon) sendEventsWithGuardrailsAndSeq(ctx, runCtx context.Context, runID uuid.UUID, source <-chan agent.Event, redactor *agent.Redactor, guardrails *RunGuardrails, seqCounter *atomic.Int64) error {
 	const maxBatch = 950 << 10
 	if redactor == nil {
 		redactor = d.client.redactor
 	}
+	if seqCounter == nil {
+		seqCounter = &atomic.Int64{}
+	}
 	ticker := time.NewTicker(250 * time.Millisecond)
 	defer ticker.Stop()
-	var seq int64
 	var batch []protocol.RunEventItem
 	bytes := 256
 	flush := func() error {
@@ -1822,7 +1893,7 @@ func (d *daemon) sendEventsWithGuardrails(ctx, runCtx context.Context, runID uui
 			if !open {
 				return flush()
 			}
-			seq++
+			seq := seqCounter.Add(1)
 			payload, redactErr := redactor.RedactRunEvent(event.Kind, event.Payload)
 			item := protocol.RunEventItem{Seq: seq, Kind: event.Kind, CreatedAt: event.CreatedAt, Payload: payload}
 			raw, err := json.Marshal(item)

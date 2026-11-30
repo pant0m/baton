@@ -12,8 +12,7 @@ export function StatusesPage() {
   const api = useApi();
   const workspace = useWorkspace();
   const query = useQuery(statusesQueryOptions(api, workspace.id));
-  // Reads cached code settings reactively without issuing an extra network read on the standalone statuses route.
-  const codeSettings = useQuery({ ...workspaceCodeSettingsQueryOptions(api, workspace.id), enabled: false });
+  const codeSettings = useQuery({ ...workspaceCodeSettingsQueryOptions(api, workspace.id), enabled: true, retry: false });
   const canWrite = workspace.role !== "member";
 
   return (

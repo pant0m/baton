@@ -132,6 +132,11 @@ UPDATE runs SET status = $3, failure_kind = $4, failure_message = $5,
 WHERE workspace_id = $1 AND id = $2
 RETURNING *;
 
+-- name: SetRunVerificationResults :one
+UPDATE runs SET verification_results = @verification_results, updated_at = @updated_at
+WHERE workspace_id = @workspace_id AND id = @id
+RETURNING *;
+
 -- name: SetCancelledRunDelivery :one
 UPDATE runs
 SET branch_name = CASE WHEN branch_name = '' THEN @branch_name ELSE branch_name END,

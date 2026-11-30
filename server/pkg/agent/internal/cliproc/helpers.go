@@ -6,9 +6,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
+	"runtime"
+	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -196,6 +201,124 @@ func TruncateUTF8(text string, length int) string {
 	return text[:length]
 }
 
+// AllSkillPaths returns the deduplicated list of skill paths from both structured
+// Skills and legacy SkillPaths, preserving first-seen order.
+func AllSkillPaths(skills []agent.StagedSkill, fallbackPaths []string) []string {
+	var out []string
+	seen := make(map[string]bool, len(skills)+len(fallbackPaths))
+	for _, s := range skills {
+		p := strings.TrimSpace(s.DirPath)
+		if p != "" && !seen[p] {
+			seen[p] = true
+			out = append(out, p)
+		}
+	}
+	for _, p := range fallbackPaths {
+		p = strings.TrimSpace(p)
+		if p != "" && !seen[p] {
+			seen[p] = true
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+func xmlEscapeAttr(s string) string {
+	return strings.NewReplacer(
+		"&", "&amp;",
+		`"`, "&quot;",
+		"<", "&lt;",
+		">", "&gt;",
+		"\r", " ",
+		"\n", " ",
+	).Replace(s)
+}
+
+func xmlEscapeText(s string) string {
+	return strings.NewReplacer(
+		"&", "&amp;",
+		"<", "&lt;",
+		">", "&gt;",
+	).Replace(s)
+}
+
+func inferSkillNameFromPath(p string) string {
+	clean := filepath.Clean(strings.TrimSpace(p))
+	base := filepath.Base(clean)
+	if strings.EqualFold(base, "SKILL.md") {
+		base = filepath.Base(filepath.Dir(clean))
+	}
+	base = strings.TrimSuffix(base, ".md")
+	if base == "" || base == "." || base == string(filepath.Separator) {
+		return "skill"
+	}
+	return base
+}
+
+// FormatSkillsCatalog renders a deterministic, alphabetically sorted Level-1 XML
+// catalog of available skills for progressive disclosure and stable prompt prefixes.
+func FormatSkillsCatalog(skills []agent.StagedSkill, fallbackPaths []string) string {
+	type entry struct {
+		name string
+		path string
+		desc string
+	}
+	seenPaths := make(map[string]bool, len(skills)+len(fallbackPaths))
+	entries := make([]entry, 0, len(skills)+len(fallbackPaths))
+	for _, s := range skills {
+		p := strings.TrimSpace(s.DirPath)
+		if p == "" || seenPaths[p] {
+			continue
+		}
+		seenPaths[p] = true
+		name := strings.TrimSpace(s.Name)
+		if name == "" {
+			name = inferSkillNameFromPath(p)
+		}
+		entries = append(entries, entry{
+			name: name,
+			path: p,
+			desc: strings.TrimSpace(s.Description),
+		})
+	}
+	for _, raw := range fallbackPaths {
+		p := strings.TrimSpace(raw)
+		if p == "" || seenPaths[p] {
+			continue
+		}
+		seenPaths[p] = true
+		entries = append(entries, entry{
+			name: inferSkillNameFromPath(p),
+			path: p,
+		})
+	}
+	if len(entries) == 0 {
+		return ""
+	}
+	slices.SortFunc(entries, func(a, b entry) int {
+		if c := strings.Compare(strings.ToLower(a.name), strings.ToLower(b.name)); c != 0 {
+			return c
+		}
+		if c := strings.Compare(a.name, b.name); c != 0 {
+			return c
+		}
+		return strings.Compare(a.path, b.path)
+	})
+	var b strings.Builder
+	b.WriteString("<available_skills>\n")
+	for _, e := range entries {
+		b.WriteString(`<skill name="`)
+		b.WriteString(xmlEscapeAttr(e.name))
+		b.WriteString(`" path="`)
+		b.WriteString(xmlEscapeAttr(e.path))
+		b.WriteString(`">`)
+		b.WriteString(xmlEscapeText(e.desc))
+		b.WriteString("</skill>\n")
+	}
+	b.WriteString("</available_skills>")
+	return b.String()
+}
+
 // RunPrompt combines instructions and staged skills for CLIs with one prompt argument.
 func RunPrompt(opts agent.RunOptions) string {
 	var prompt strings.Builder
@@ -204,18 +327,183 @@ func RunPrompt(opts agent.RunOptions) string {
 		prompt.WriteString(opts.SystemPrompt)
 		prompt.WriteString("\n</agent_instructions>\n\n")
 	}
-	if len(opts.SkillPaths) > 0 {
-		prompt.WriteString("Baton made these skills available for this run. Each path is a skill directory or SKILL.md file; " +
-			"read a skill's SKILL.md before doing work it covers.\n")
-		for _, path := range opts.SkillPaths {
-			prompt.WriteString("- ")
-			prompt.WriteString(path)
-			prompt.WriteByte('\n')
-		}
-		prompt.WriteByte('\n')
+	if catalog := FormatSkillsCatalog(opts.Skills, opts.SkillPaths); catalog != "" {
+		prompt.WriteString(catalog)
+		prompt.WriteString("\n\n")
 	}
 	prompt.WriteString(opts.Prompt)
 	return prompt.String()
+}
+
+// tailBuffer keeps the last limit bytes written to it (thread-safe for shared stdout+stderr).
+type tailBuffer struct {
+	mu    sync.Mutex
+	buf   []byte
+	limit int
+}
+
+func (t *tailBuffer) Write(p []byte) (int, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	n := len(p)
+	if t.limit <= 0 {
+		return n, nil
+	}
+	if len(p) >= t.limit {
+		t.buf = append(t.buf[:0], p[len(p)-t.limit:]...)
+		return n, nil
+	}
+	t.buf = append(t.buf, p...)
+	if len(t.buf) > t.limit {
+		t.buf = append(t.buf[:0], t.buf[len(t.buf)-t.limit:]...)
+	}
+	return n, nil
+}
+
+func (t *tailBuffer) String() string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return string(t.buf)
+}
+
+func tailUTF8(s string, maxBytes int) string {
+	if maxBytes <= 0 || len(s) <= maxBytes {
+		return s
+	}
+	start := len(s) - maxBytes
+	for start < len(s) && !utf8.RuneStart(s[start]) {
+		start++
+	}
+	return s[start:]
+}
+
+func stripBatonEnv(entries []string) []string {
+	out := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		key, _, ok := strings.Cut(entry, "=")
+		if !ok || key == "" || strings.HasPrefix(strings.ToUpper(key), "BATON_") {
+			continue
+		}
+		out = append(out, entry)
+	}
+	return out
+}
+
+// Exec runs a bounded verification/shell command on the host or inside spec.Container.
+// It strictly strips all BATON_* environment variables (including BATON_RUN_TOKEN),
+// enforces process-group timeouts, and redacts + tail-truncates combined output.
+func Exec(ctx context.Context, spec agent.CommandSpec) (agent.CommandResult, error) {
+	if strings.TrimSpace(spec.Command) == "" {
+		return agent.CommandResult{ExitCode: 1}, errors.New("command must not be empty")
+	}
+	cleanEnv, envSecrets, err := Env(spec.EnvVars, nil)
+	if err != nil {
+		return agent.CommandResult{ExitCode: 1}, err
+	}
+	cleanEnv = stripBatonEnv(cleanEnv)
+
+	redact := func(s string) string {
+		s = strings.ToValidUTF8(strings.ReplaceAll(s, "\x00", ""), "\uFFFD")
+		if len(envSecrets) > 0 {
+			s = agent.NewRedactor(envSecrets...).RedactString(s)
+		}
+		if spec.Redactor != nil {
+			s = spec.Redactor.RedactString(s)
+		}
+		return s
+	}
+
+	limit := spec.OutputLimit
+	if limit <= 0 {
+		limit = 4096
+	}
+	runCtx := ctx
+	var cancel context.CancelFunc
+	if spec.Timeout > 0 {
+		runCtx, cancel = context.WithTimeout(ctx, spec.Timeout)
+		defer cancel()
+	}
+
+	binary := "/bin/sh"
+	args := []string{"-c", spec.Command}
+	if spec.Container == nil && runtime.GOOS == "windows" {
+		binary = "cmd"
+		args = []string{"/C", spec.Command}
+	} else if spec.Container != nil {
+		binary = "sh"
+	}
+
+	execBin := binary
+	execArgs := args
+	execEnv := cleanEnv
+	if spec.Container != nil {
+		envFilePath, envErr := writeContainerEnvFile(cleanEnv)
+		if envErr != nil {
+			return agent.CommandResult{ExitCode: 1}, errors.New(redact(envErr.Error()))
+		}
+		defer os.Remove(envFilePath)
+		execBin, execArgs = buildContainerInvocation(Spec{
+			Binary:    binary,
+			Args:      args,
+			Dir:       spec.Dir,
+			Container: spec.Container,
+		}, envFilePath)
+		// Verification commands do not need interactive stdin (-i); strip only
+		// the leading docker run flag, never arguments inside the command itself.
+		if idx := slices.Index(execArgs[:min(len(execArgs), 4)], "-i"); idx >= 0 {
+			execArgs = slices.Delete(execArgs, idx, idx+1)
+		}
+		execEnv = stripBatonEnv(containerHostEnv())
+	}
+
+	cmd := exec.CommandContext(runCtx, execBin, execArgs...)
+	cmd.Env = execEnv
+	cmd.Dir = spec.Dir
+	cmd.WaitDelay = 2 * time.Second
+	configureProcess(cmd)
+	cmd.Cancel = func() error { return killGroup(cmd) }
+
+	buf := &tailBuffer{limit: max(limit*4, 32768)}
+	cmd.Stdout = buf
+	cmd.Stderr = buf
+
+	started := time.Now()
+	runErr := cmd.Run()
+	elapsed := time.Since(started).Milliseconds()
+	if elapsed < 0 {
+		elapsed = 0
+	}
+
+	out := tailUTF8(strings.TrimSpace(redact(buf.String())), limit)
+	res := agent.CommandResult{
+		Output:     out,
+		DurationMS: elapsed,
+	}
+	if runErr == nil {
+		return res, nil
+	}
+	if errors.Is(runCtx.Err(), context.DeadlineExceeded) && ctx.Err() == nil {
+		res.TimedOut = true
+		res.ExitCode = 124
+		if res.Output == "" {
+			res.Output = "verification command timed out"
+		}
+		return res, nil
+	}
+	if ctx.Err() != nil {
+		res.ExitCode = 130
+		return res, ctx.Err()
+	}
+	var exitErr *exec.ExitError
+	if errors.As(runErr, &exitErr) {
+		res.ExitCode = exitErr.ExitCode()
+		return res, nil
+	}
+	res.ExitCode = 1
+	if res.Output == "" {
+		res.Output = tailUTF8(redact(runErr.Error()), limit)
+	}
+	return res, nil
 }
 
 // ChooseBinary uses the fallback only when the primary executable is absent.

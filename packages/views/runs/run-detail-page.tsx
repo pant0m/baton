@@ -15,7 +15,7 @@ import { NavigationLink, useNavigation } from "../platform/navigation";
 import { RuntimeCLIBadge, RuntimeStatus, RuntimeTimestamp, useRuntimes } from "../shared/runtime-display";
 import { LoadFeedback } from "../shared/load-feedback";
 import { formatRunCost, isHttpUrl, RunDuration, runFailureKind, runFailureMessage, RunPrLink, RunRetryButton, RunStatusBadge, RunStopButton, runTriggerLabel, RunWaitReasonText } from "./run-display";
-import { RunContextReceipt } from "./run-context-receipt";
+import { RunContextReceipt, RunVerificationResults } from "./run-context-receipt";
 import { RunEventStream } from "./run-event-stream";
 import { RunInputs } from "./run-inputs";
 import { RunExecutionSwimlane } from "./run-log-modal";
@@ -170,7 +170,11 @@ export function RunDetailPage({ slug, id }: { slug: string; id: string }) {
   return <div className="mx-auto grid max-w-7xl min-w-0 gap-5">
     <div className="grid min-w-0 gap-4 lg:h-[calc(100dvh-5rem)] lg:min-h-min lg:grid-rows-[auto_minmax(18rem,1fr)]">
       <header className="grid min-w-0 gap-3.5 rounded-panel border border-divider bg-surface p-4 shadow-(--shadow-card) md:p-5">
-        {run?.issueId && <NavigationLink variant="title" className="justify-self-start text-caption text-muted! hover:text-ink!" href={paths.issue(slug, run.issueId)}>{t("runBackToIssue")}</NavigationLink>}
+        {run?.issueId ? (
+          <NavigationLink variant="title" className="justify-self-start text-caption text-muted! hover:text-ink!" href={paths.issue(slug, run.issueId)}>{t("runBackToIssue")}</NavigationLink>
+        ) : run?.chatId ? (
+          <NavigationLink variant="title" className="justify-self-start text-caption text-muted! hover:text-ink!" href={paths.chat(slug, run.chatId)}>{t("runBackToChat")}</NavigationLink>
+        ) : null}
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex min-w-0 flex-wrap items-center gap-3">
             <h1 className="text-title font-semibold tracking-tight">{t("runDetail")}</h1>
@@ -200,7 +204,9 @@ export function RunDetailPage({ slug, id }: { slug: string; id: string }) {
               <dt className="text-muted">{t("runAgent")}</dt>
               <dd className="flex min-w-0 items-center gap-1.5 wrap-anywhere">
                 {agent && <Avatar size="xs" kind="agent" name={agent.name} avatar={agent.avatar} seed={agent.id} isChiefOfStaff={agent.isChiefOfStaff} />}
-                <span>{agentName(run.agentId, agents.data?.agents)}</span>
+                <NavigationLink variant="title" href={paths.agent(slug, run.agentId)}>
+                  {agentName(run.agentId, agents.data?.agents)}
+                </NavigationLink>
               </dd>
             </div>
             <div className="grid gap-1">
@@ -293,9 +299,13 @@ export function RunDetailPage({ slug, id }: { slug: string; id: string }) {
         {events.data && <RunEventStream key={run.id} events={events.data.events} />}
       </section>}
     </div>
-    {run?.scope === "issue" && <>
-      <RunContextReceipt run={run} />
-      <RunInputs key={run.id} runId={run.id} slug={slug} />
-    </>}
+    {run?.scope === "issue" ? (
+      <>
+        <RunContextReceipt run={run} />
+        <RunInputs key={run.id} runId={run.id} slug={slug} />
+      </>
+    ) : run && run.verificationResults.length > 0 ? (
+      <RunVerificationResults results={run.verificationResults} />
+    ) : null}
   </div>;
 }

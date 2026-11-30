@@ -164,11 +164,17 @@ func canSwitchWorkflow(project db.Project, actor uuid.UUID, role string) bool {
 }
 
 func projectWorkflowTarget(ctx context.Context, q *db.Queries, wsID uuid.UUID, targetID *uuid.UUID) (db.Workflow, error) {
+	var id uuid.UUID
 	if targetID == nil {
-		id, err := defaultWorkflowID(ctx, q, wsID)
-		return db.Workflow{ID: id, IsDefault: true}, err
+		var err error
+		id, err = defaultWorkflowID(ctx, q, wsID)
+		if err != nil {
+			return db.Workflow{}, err
+		}
+	} else {
+		id = *targetID
 	}
-	rows, err := q.ListWorkflows(ctx, db.ListWorkflowsParams{WorkspaceID: wsID, WorkflowID: pgconv.UUID(*targetID)})
+	rows, err := q.ListWorkflows(ctx, db.ListWorkflowsParams{WorkspaceID: wsID, WorkflowID: pgconv.UUID(id)})
 	if err != nil {
 		return db.Workflow{}, fmt.Errorf("find target workflow: %w", err)
 	}
@@ -179,7 +185,7 @@ func projectWorkflowTarget(ctx context.Context, q *db.Queries, wsID uuid.UUID, t
 }
 
 func projectWorkflowMissing(ctx context.Context, q *db.Queries, wsID, projectID uuid.UUID, target db.Workflow) ([]StepUsage, error) {
-	if target.IsDefault {
+	if target.IsDefault && target.Name == defaultWorkflowName {
 		return nil, nil
 	}
 	rows, err := q.ProjectWorkflowMissingStatuses(ctx, db.ProjectWorkflowMissingStatusesParams{

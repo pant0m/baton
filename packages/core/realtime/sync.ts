@@ -402,6 +402,23 @@ export function applyRealtimeEvents(client: QueryClient, wsId: string, events: r
       case "issue_view:changed":
         include(workPrefixes.issueViews(wsId), false);
         break;
+      case "inbox:changed":
+        include(workPrefixes.inbox(wsId), false);
+        break;
+      case "issue_pr:changed": {
+        const parsed = issueRefSchema.safeParse(payload);
+        if (parsed.success) {
+          const issueId = parsed.data.issue_id;
+          const alias = cachedIssue(client, wsId, issueId)?.identifier;
+          include(workKeys.issuePullRequests(wsId, issueId));
+          if (alias) include(workKeys.issuePullRequests(wsId, alias));
+          includeIssueDetail(issueId, alias);
+        } else {
+          include(workPrefixes.issuePullRequests(wsId), false);
+          include(workPrefixes.issue(wsId), false);
+        }
+        break;
+      }
     }
   }
 

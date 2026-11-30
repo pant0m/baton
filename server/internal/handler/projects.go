@@ -50,15 +50,16 @@ type projectProgressResponse struct {
 }
 
 type projectResourceResponse struct {
-	ID        uuid.UUID       `json:"id"`
-	ProjectID uuid.UUID       `json:"project_id"`
-	Kind      string          `json:"kind"`
-	Ref       json.RawMessage `json:"ref"`
-	Label     string          `json:"label"`
-	Position  int32           `json:"position"`
-	CreatedBy uuid.UUID       `json:"created_by"`
-	CreatedAt time.Time       `json:"created_at"`
-	UpdatedAt time.Time       `json:"updated_at"`
+	ID                 uuid.UUID       `json:"id"`
+	ProjectID          uuid.UUID       `json:"project_id"`
+	Kind               string          `json:"kind"`
+	Ref                json.RawMessage `json:"ref"`
+	Label              string          `json:"label"`
+	Position           int32           `json:"position"`
+	VerificationPolicy json.RawMessage `json:"verification_policy"`
+	CreatedBy          uuid.UUID       `json:"created_by"`
+	CreatedAt          time.Time       `json:"created_at"`
+	UpdatedAt          time.Time       `json:"updated_at"`
 }
 
 func toProjectResponse(row service.Project) projectResponse {
@@ -97,9 +98,13 @@ func projectDateString(date pgtype.Date) *string {
 }
 
 func toProjectResourceResponse(row db.ProjectResource) projectResourceResponse {
+	policy := row.VerificationPolicy
+	if len(policy) == 0 {
+		policy = json.RawMessage("{}")
+	}
 	return projectResourceResponse{
 		ID: row.ID, ProjectID: row.ProjectID, Kind: row.Kind, Ref: row.Ref, Label: row.Label,
-		Position: row.Position, CreatedBy: row.CreatedBy, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
+		Position: row.Position, VerificationPolicy: policy, CreatedBy: row.CreatedBy, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
 	}
 }
 
@@ -403,7 +408,8 @@ func (h *Handler) updateProjectResource(w http.ResponseWriter, r *http.Request) 
 	}
 	var payload struct {
 		service.UpdateProjectResourceInput
-		Position json.RawMessage `json:"position"`
+		Position           json.RawMessage `json:"position"`
+		VerificationPolicy json.RawMessage `json:"verification_policy"`
 	}
 	if !h.decodeJSONLimit(w, r, &payload, 64<<10, func(err error) {
 		writeProjectJSONError(w, err, "", "expected a JSON object with resource fields")
@@ -415,6 +421,17 @@ func (h *Handler) updateProjectResource(w http.ResponseWriter, r *http.Request) 
 		if err := json.Unmarshal(payload.Position, &in.Position); err != nil || in.Position == nil {
 			writeValidationError(w, "position", "position must be a non-negative integer")
 			return
+		}
+	}
+	if payload.VerificationPolicy != nil {
+		in.SetVerificationPolicy = true
+		if string(payload.VerificationPolicy) != "null" {
+			if err := json.Unmarshal(payload.VerificationPolicy, &in.VerificationPolicy); err != nil {
+				writeValidationError(w, "verification_policy", "invalid verification policy JSON")
+				return
+			}
+		} else {
+			in.VerificationPolicy = nil
 		}
 	}
 	workspace, _, _ := middleware.WorkspaceFrom(r.Context())

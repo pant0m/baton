@@ -1,0 +1,221 @@
+package handler
+
+import (
+	"encoding/json"
+	"net/http"
+
+	"github.com/go-chi/chi/v5"
+
+	"baton/server/internal/middleware"
+	"baton/server/internal/service"
+)
+
+func (h *Handler) pluginRoutes(scoped, writes chi.Router) {
+	scoped.Get("/api/plugins/catalog", h.listPluginCatalog)
+	scoped.Get("/api/plugins", h.listPlugins)
+	scoped.Get("/api/plugins/{id}", h.getPlugin)
+	scoped.Get("/api/agents/{id}/plugins", h.listAgentPlugins)
+
+	writes.Post("/api/plugins/install-template", h.installPluginTemplate)
+	writes.Post("/api/plugins", h.createPlugin)
+	writes.Patch("/api/plugins/{id}", h.updatePlugin)
+	writes.Delete("/api/plugins/{id}", h.deletePlugin)
+	writes.Put("/api/agents/{id}/plugins/{pluginId}", h.bindPlugin)
+	writes.Delete("/api/agents/{id}/plugins/{pluginId}", h.unbindPlugin)
+}
+
+func (h *Handler) writePluginError(w http.ResponseWriter, action string, err error) {
+	h.writeServiceError(w, action, err,
+		notFoundError(service.ErrPluginNotFound),
+		notFoundError(service.ErrPluginTemplateNotFound),
+		notFoundError(service.ErrAgentNotFound),
+		conflictError(service.ErrPluginNameConflict, "plugin_name_conflict"),
+	)
+}
+
+func (h *Handler) listPluginCatalog(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, struct {
+		Templates []service.PluginTemplate `json:"templates"`
+	}{Templates: h.plugins.Catalog()})
+}
+
+func (h *Handler) listPlugins(w http.ResponseWriter, r *http.Request) {
+	ws, _, _ := middleware.WorkspaceFrom(r.Context())
+	plugins, err := h.plugins.List(r.Context(), ws.ID)
+	if err != nil {
+		h.writePluginError(w, "list plugins", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, struct {
+		Plugins []service.PluginSummary `json:"plugins"`
+	}{Plugins: plugins})
+}
+
+func (h *Handler) getPlugin(w http.ResponseWriter, r *http.Request) {
+	id, ok := readResourceIDWith(w, r, "id", service.ErrPluginNotFound)
+	if !ok {
+		return
+	}
+	ws, _, _ := middleware.WorkspaceFrom(r.Context())
+	plugin, err := h.plugins.Get(r.Context(), ws.ID, id)
+	if err != nil {
+		h.writePluginError(w, "get plugin", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, plugin)
+}
+
+func (h *Handler) installPluginTemplate(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		TemplateKey string `json:"template_key"`
+		AutoBind    *bool  `json:"auto_bind"`
+		Enabled     *bool  `json:"enabled"`
+	}
+	if !h.readCollaborationJSON(w, r, &in, 64<<10) {
+		return
+	}
+	ws, member, _ := middleware.WorkspaceFrom(r.Context())
+	plugin, err := h.plugins.InstallTemplate(r.Context(), ws.ID, member.UserID, in.TemplateKey, in.AutoBind)
+	if err != nil {
+		h.writePluginError(w, "install plugin template", err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, plugin)
+}
+
+func (h *Handler) createPlugin(w http.ResponseWriter, r *http.Request) {
+	var in service.CreatePluginInput
+	if !h.readCollaborationJSON(w, r, &in, service.MaxPluginTotalBytes+512<<10) {
+		return
+	}
+	ws, member, _ := middleware.WorkspaceFrom(r.Context())
+	plugin, err := h.plugins.Create(r.Context(), ws.ID, member.UserID, in)
+	if err != nil {
+		h.writePluginError(w, "create plugin", err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, plugin)
+}
+
+func (h *Handler) updatePlugin(w http.ResponseWriter, r *http.Request) {
+	id, ok := readResourceIDWith(w, r, "id", service.ErrPluginNotFound)
+	if !ok {
+		return
+	}
+	var payload struct {
+		Name         *string         `json:"name"`
+		Version      *string         `json:"version"`
+		Description  *string         `json:"description"`
+		Enabled      *bool           `json:"enabled"`
+		AutoBind     *bool           `json:"auto_bind"`
+		ManifestJSON json.RawMessage `json:"manifest_json"`
+		HooksJSON    json.RawMessage `json:"hooks_json"`
+		MCPJSON      json.RawMessage `json:"mcp_json"`
+		Files        json.RawMessage `json:"files"`
+	}
+	if !h.readCollaborationJSON(w, r, &payload, service.MaxPluginTotalBytes+512<<10) {
+		return
+	}
+	in := service.UpdatePluginInput{
+		Name:         payload.Name,
+		Version:      payload.Version,
+		Description:  payload.Description,
+		Enabled:      payload.Enabled,
+		AutoBind:     payload.AutoBind,
+		ManifestJSON: payload.ManifestJSON,
+		HooksJSON:    payload.HooksJSON,
+		MCPJSON:      payload.MCPJSON,
+	}
+	if payload.Files != nil {
+		in.ReplaceFiles = true
+		if string(payload.Files) != "null" {
+			if err := json.Unmarshal(payload.Files, &in.Files); err != nil {
+				writeValidationError(w, "files", "files must be an array of file objects")
+				return
+			}
+		}
+	}
+	ws, _, _ := middleware.WorkspaceFrom(r.Context())
+	plugin, err := h.plugins.Update(r.Context(), ws.ID, id, in)
+	if err != nil {
+		h.writePluginError(w, "update plugin", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, plugin)
+}
+
+func (h *Handler) deletePlugin(w http.ResponseWriter, r *http.Request) {
+	id, ok := readResourceIDWith(w, r, "id", service.ErrPluginNotFound)
+	if !ok {
+		return
+	}
+	ws, _, _ := middleware.WorkspaceFrom(r.Context())
+	if err := h.plugins.Delete(r.Context(), ws.ID, id); err != nil {
+		h.writePluginError(w, "delete plugin", err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *Handler) listAgentPlugins(w http.ResponseWriter, r *http.Request) {
+	id, ok := readResourceIDWith(w, r, "id", service.ErrAgentNotFound)
+	if !ok {
+		return
+	}
+	ws, _, _ := middleware.WorkspaceFrom(r.Context())
+	plugins, err := h.plugins.ListAgentPlugins(r.Context(), ws.ID, id)
+	if err != nil {
+		h.writePluginError(w, "list agent plugins", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, struct {
+		Plugins []service.AgentPluginView `json:"plugins"`
+	}{Plugins: plugins})
+}
+
+func (h *Handler) bindPlugin(w http.ResponseWriter, r *http.Request) {
+	agentID, ok := readResourceIDWith(w, r, "id", service.ErrAgentNotFound)
+	if !ok {
+		return
+	}
+	pluginID, ok := readResourceIDWith(w, r, "pluginId", service.ErrPluginNotFound)
+	if !ok {
+		return
+	}
+	enabled := true
+	if r.ContentLength != 0 {
+		var input struct {
+			Enabled *bool `json:"enabled"`
+		}
+		if !h.readCollaborationJSON(w, r, &input, 16<<10) {
+			return
+		}
+		if input.Enabled != nil {
+			enabled = *input.Enabled
+		}
+	}
+	ws, _, _ := middleware.WorkspaceFrom(r.Context())
+	binding, err := h.plugins.BindPlugin(r.Context(), ws.ID, agentID, pluginID, enabled)
+	if err != nil {
+		h.writePluginError(w, "bind plugin", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, binding)
+}
+
+func (h *Handler) unbindPlugin(w http.ResponseWriter, r *http.Request) {
+	agentID, ok := readResourceIDWith(w, r, "id", service.ErrAgentNotFound)
+	if !ok {
+		return
+	}
+	pluginID, ok := readResourceIDWith(w, r, "pluginId", service.ErrPluginNotFound)
+	if !ok {
+		return
+	}
+	ws, _, _ := middleware.WorkspaceFrom(r.Context())
+	if err := h.plugins.UnbindPlugin(r.Context(), ws.ID, agentID, pluginID); err != nil {
+		h.writePluginError(w, "unbind plugin", err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}

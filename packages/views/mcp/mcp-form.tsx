@@ -5,6 +5,11 @@ import { AgentEnvFields, type EnvRow } from "../shared/agent-env-fields";
 import { errorMessage } from "../shared/error-message";
 import { t } from "../i18n";
 
+function parseTransport(value: string | undefined): MCPTransport {
+  if (value === "http" || value === "sse") return value;
+  return "stdio";
+}
+
 function configuredKeys(server: MCPServer | AgentPrivateMCPServer | undefined, transport: MCPTransport): EnvRow[] {
   if (!server || server.transport !== transport) return [];
   const keys = transport === "stdio" ? server.envKeys : server.headerKeys;
@@ -22,7 +27,7 @@ export function MCPForm({ server: initialServer, isPrivate = false, save, onClos
   onClose: () => void;
 }) {
   const [server] = useState(initialServer);
-  const [transport, setTransport] = useState<MCPTransport>(server?.transport === "http" ? "http" : "stdio");
+  const [transport, setTransport] = useState<MCPTransport>(parseTransport(server?.transport));
   const [args, setArgs] = useState<{ id: number; value: string }[]>([]);
   const [replaceArgs, setReplaceArgs] = useState(false);
   const [replaceCwd, setReplaceCwd] = useState(false);
@@ -40,14 +45,14 @@ export function MCPForm({ server: initialServer, isPrivate = false, save, onClos
     const command = String(form.get("command") ?? "");
     const url = String(form.get("url") ?? "").trim();
     const keys = rows.map(row => row.key.trim());
-    const isHttp = transport === "http";
-    const keyPattern = isHttp ? /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/u : /^[A-Za-z_][A-Za-z0-9_]*$/u;
+    const isRemote = transport === "http" || transport === "sse";
+    const keyPattern = isRemote ? /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/u : /^[A-Za-z_][A-Za-z0-9_]*$/u;
     if (keys.some(key => !keyPattern.test(key))) {
-      setError(t(isHttp ? "mcpHeaderInvalid" : "agentEnvKeyInvalid"));
+      setError(t(isRemote ? "mcpHeaderInvalid" : "agentEnvKeyInvalid"));
       return;
     }
-    if (new Set(keys.map(key => isHttp ? key.toLowerCase() : key)).size !== keys.length) {
-      setError(t(isHttp ? "mcpHeaderDuplicate" : "agentEnvKeyDuplicate"));
+    if (new Set(keys.map(key => isRemote ? key.toLowerCase() : key)).size !== keys.length) {
+      setError(t(isRemote ? "mcpHeaderDuplicate" : "agentEnvKeyDuplicate"));
       return;
     }
     const patch = Object.fromEntries(rows.flatMap((row, index) =>
@@ -72,12 +77,14 @@ export function MCPForm({ server: initialServer, isPrivate = false, save, onClos
           description: fields.description !== server.description.replace(/\r\n?/g, "\n") ? fields.description : undefined,
           enabled: fields.enabled !== initialEnabled ? fields.enabled : undefined,
           transport: !keepsTransport ? transport : undefined,
-          ...(isHttp ? { url: url || undefined, headers: values } : { command: command || undefined, ...stdio }),
+          ...(isRemote ? { url: url || undefined, headers: values } : { command: command || undefined, ...stdio }),
         } });
       } else {
-        await save({ kind: "create", input: isHttp
+        await save({ kind: "create", input: transport === "http"
           ? { ...fields, transport: "http", url, headers: values }
-          : { ...fields, transport: "stdio", command, ...stdio } });
+          : transport === "sse"
+            ? { ...fields, transport: "sse", url, headers: values }
+            : { ...fields, transport: "stdio", command, ...stdio } });
       }
       onClose();
     } catch (cause) {
@@ -99,7 +106,7 @@ export function MCPForm({ server: initialServer, isPrivate = false, save, onClos
           </Field>
           <Field label={t("mcpTransport")}>
             {control => <Select {...control} value={transport} onChange={event => {
-              const next = event.target.value === "http" ? "http" : "stdio";
+              const next = parseTransport(event.target.value);
               setTransport(next);
               setRows(configuredKeys(server, next));
               setArgs([]);
@@ -108,6 +115,7 @@ export function MCPForm({ server: initialServer, isPrivate = false, save, onClos
             }}>
               <option value="stdio">stdio</option>
               <option value="http">http</option>
+              <option value="sse">sse</option>
             </Select>}
           </Field>
           {server && !keepsTransport && <Callout tone="warning">{t("mcpTransportWarning")}</Callout>}
@@ -146,7 +154,7 @@ export function MCPForm({ server: initialServer, isPrivate = false, save, onClos
               {control => <Input {...control} key="url" name="url" type="password" autoComplete="new-password" required={!keepsTransport} />}
             </Field>
           )}
-          <AgentEnvFields rows={rows} change={setRows} headers={transport === "http"}
+          <AgentEnvFields rows={rows} change={setRows} headers={transport === "http" || transport === "sse"}
             add={() => setRows([...rows, { id: `new:${nextId.current++}`, key: "", existing: false, value: "" }])} />
           {isPrivate && <label className="flex items-center gap-2">
             <Checkbox name="enabled" defaultChecked={server && "enabled" in server ? server.enabled : true} />

@@ -117,7 +117,7 @@ export function ChatDetailPage({ id }: { id: string }) {
   const headerDotTone = executor.runtimeOnline === true ? "online" : executor.runtimeOnline === false ? "offline" : undefined;
   const trimmedTitle = chat.title.trim();
   const showAgentBadge = editingTitle || (trimmedTitle !== "" && trimmedTitle !== agentLabel);
-  const canManageVisibility = chat.ownerUserId === me.user.id || workspace.role !== "member";
+  const canManageChat = chat.ownerUserId === me.user.id || workspace.role !== "member";
 
   return (
     <section className="flex min-h-0 min-w-0 flex-1 flex-col">
@@ -129,7 +129,7 @@ export function ChatDetailPage({ id }: { id: string }) {
               avatar={agent?.avatar} seed={agent?.id ?? chat.agentId} isChiefOfStaff={agent?.isChiefOfStaff}
               badge={headerDotTone ? <StatusDot tone={headerDotTone} /> : undefined} />
             <div className="grid min-w-0 flex-1 gap-1.5">
-              {editingTitle ? (
+              {editingTitle && canManageChat ? (
                 <form
                   className="flex flex-wrap items-start gap-2"
                   onSubmit={event => {
@@ -176,9 +176,11 @@ export function ChatDetailPage({ id }: { id: string }) {
                     <Badge tone="info">{t("chatVisibilityWorkspaceBadge")}</Badge>
                   )}
                   {chat.archivedAt && <Badge tone="neutral">{t("chatArchivedBadge")}</Badge>}
-                  <Button variant="ghost" className="min-h-7 px-2 py-0.5 text-caption" onClick={openTitleEdit}>
-                    {t("chatRename")}
-                  </Button>
+                  {canManageChat && (
+                    <Button variant="ghost" className="min-h-7 px-2 py-0.5 text-caption" onClick={openTitleEdit}>
+                      {t("chatRename")}
+                    </Button>
+                  )}
                 </div>
               )}
 
@@ -206,50 +208,52 @@ export function ChatDetailPage({ id }: { id: string }) {
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-1.5">
-            {canManageVisibility && !chat.archivedAt && (
+          {canManageChat && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              {!chat.archivedAt && (
+                <Button
+                  variant="ghost"
+                  className="min-h-8 px-2.5 py-1 text-caption"
+                  loading={updateChat.isPending && !editingTitle}
+                  onClick={() => updateChat.mutate({
+                    id: chat.id,
+                    input: { visibility: chat.visibility === "workspace" ? "private" : "workspace" },
+                  })}
+                >
+                  {t(chat.visibility === "workspace" ? "chatMakePrivate" : "chatMakeWorkspace")}
+                </Button>
+              )}
+              {chat.archivedAt ? (
+                <Button
+                  variant="ghost"
+                  className="min-h-8 px-2.5 py-1 text-caption"
+                  loading={restoreChat.isPending}
+                  onClick={() => restoreChat.mutate(chat.id)}
+                >
+                  {t("chatRestore")}
+                </Button>
+              ) : (
+                <Button
+                  variant="ghost"
+                  className="min-h-8 px-2.5 py-1 text-caption"
+                  loading={archiveChat.isPending}
+                  onClick={() => archiveChat.mutate(chat.id)}
+                >
+                  {t("chatArchive")}
+                </Button>
+              )}
               <Button
                 variant="ghost"
-                className="min-h-8 px-2.5 py-1 text-caption"
-                loading={updateChat.isPending && !editingTitle}
-                onClick={() => updateChat.mutate({
-                  id: chat.id,
-                  input: { visibility: chat.visibility === "workspace" ? "private" : "workspace" },
-                })}
+                className="min-h-8 px-2.5 py-1 text-caption text-danger-ink hover:bg-danger-surface"
+                onClick={() => {
+                  deleteChat.reset();
+                  setConfirmingDelete(true);
+                }}
               >
-                {t(chat.visibility === "workspace" ? "chatMakePrivate" : "chatMakeWorkspace")}
+                {t("chatDelete")}
               </Button>
-            )}
-            {chat.archivedAt ? (
-              <Button
-                variant="ghost"
-                className="min-h-8 px-2.5 py-1 text-caption"
-                loading={restoreChat.isPending}
-                onClick={() => restoreChat.mutate(chat.id)}
-              >
-                {t("chatRestore")}
-              </Button>
-            ) : (
-              <Button
-                variant="ghost"
-                className="min-h-8 px-2.5 py-1 text-caption"
-                loading={archiveChat.isPending}
-                onClick={() => archiveChat.mutate(chat.id)}
-              >
-                {t("chatArchive")}
-              </Button>
-            )}
-            <Button
-              variant="ghost"
-              className="min-h-8 px-2.5 py-1 text-caption text-danger-ink hover:bg-danger-surface"
-              onClick={() => {
-                deleteChat.reset();
-                setConfirmingDelete(true);
-              }}
-            >
-              {t("chatDelete")}
-            </Button>
-          </div>
+            </div>
+          )}
         </div>
         {headerError && <Callout tone="warning" role="alert">{headerError}</Callout>}
         <ChatConversationAlerts conversation={conversation} />
@@ -258,7 +262,7 @@ export function ChatDetailPage({ id }: { id: string }) {
 
       <ChatConversationPane conversation={conversation} />
 
-      {confirmingDelete && (
+      {confirmingDelete && canManageChat && (
         <ConfirmDialog
           title={t("chatConfirmDelete")}
           cancelLabel={t("cancel")}

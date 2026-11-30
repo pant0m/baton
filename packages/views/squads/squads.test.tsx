@@ -548,3 +548,18 @@ test("SquadsPage shows overlapping member avatars with +N overflow and creator c
   expect(within(row).getByText(t("squadMemberCount", { count: 5 }))).toBeTruthy();
   expect(row.querySelector('[title*="Alice"]')).toBeTruthy();
 });
+
+test("SquadsPage hides admin-only Chief-of-Staff empty-state shortcut from regular members", async () => {
+  const { QuickChatProvider } = await import("../platform/quick-chat");
+  mountSquads(
+    <QuickChatProvider>
+      <SquadsPage />
+    </QuickChatProvider>,
+    path => {
+      if (path === "/api/squads") return Response.json({ squads: [] });
+    },
+    "member",
+  );
+  expect(await screen.findByText(t("squadActiveEmpty"))).toBeTruthy();
+  expect(screen.queryByRole("button", { name: t("emptyAskChiefCreate") })).toBeNull();
+});

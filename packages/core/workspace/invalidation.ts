@@ -56,6 +56,32 @@ export function refreshMessagingChannels(client: QueryClient, wsId: string): Pro
   return refreshQueries(client, [{ queryKey: workPrefixes.messagingChannels(wsId) }]);
 }
 
+export function refreshInbox(client: QueryClient, wsId: string): Promise<void> {
+  return refreshQueries(client, [{ queryKey: workPrefixes.inbox(wsId) }]);
+}
+
+export function refreshPlugins(client: QueryClient, wsId: string): Promise<void> {
+  return refreshQueries(client, [
+    { queryKey: workKeys.plugins(wsId), exact: true },
+    { queryKey: workPrefixes.agentPlugins(wsId) },
+  ]);
+}
+
+export function refreshIssuePullRequests(client: QueryClient, wsId: string, issueId: string): Promise<void> {
+  return refreshExactQuery(client, workKeys.issuePullRequests(wsId, issueId));
+}
+
+export function refreshQuickActions(client: QueryClient, wsId: string): Promise<void> {
+  return refreshExactQuery(client, workKeys.quickActions(wsId));
+}
+
+export function refreshAutopilots(client: QueryClient, wsId: string): Promise<void> {
+  return refreshQueries(client, [
+    { queryKey: workKeys.autopilots(wsId), exact: true },
+    { queryKey: workPrefixes.autopilotRuns(wsId) },
+  ]);
+}
+
 // Projects
 
 export function refreshProjectResources(client: QueryClient, wsId: string, projectId: string): Promise<void> {

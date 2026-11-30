@@ -46,12 +46,12 @@ WHERE workspace_id = $1 AND project_id = $2;
 
 -- name: AddProjectResource :one
 INSERT INTO project_resources (
-    workspace_id, project_id, kind, ref, label, position, created_by, created_at, updated_at
-) VALUES (@workspace_id, @project_id, @kind, @ref, @label, @position, @created_by, @created_at, @created_at)
+    workspace_id, project_id, kind, ref, label, position, verification_policy, created_by, created_at, updated_at
+) VALUES (@workspace_id, @project_id, @kind, @ref, @label, @position, @verification_policy, @created_by, @created_at, @created_at)
 RETURNING *;
 
 -- name: UpdateProjectResource :one
-UPDATE project_resources SET ref = @ref, label = @label, position = @position, updated_at = @updated_at
+UPDATE project_resources SET ref = @ref, label = @label, position = @position, verification_policy = @verification_policy, updated_at = @updated_at
 WHERE workspace_id = @workspace_id AND project_id = @project_id AND id = @id
 RETURNING *;
 

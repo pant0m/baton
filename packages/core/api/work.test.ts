@@ -80,6 +80,18 @@ test("resource schema narrows its ref by kind and maps fields", () => {
   expect(ProjectResourceSchema.parse({
     ...localResource, ref: { machine_id: "mac", path: "/src", mode: "docker_worktree", docker_image: "node:22", auto_pr: true },
   }).ref).toEqual({ machineId: "mac", path: "/src", mode: "docker_worktree", dockerImage: "node:22", autoPr: true });
+  expect(ProjectResourceSchema.parse({
+    ...resource,
+    verification_policy: {
+      checks: [{ name: "lint", command: "pnpm lint", timeout_seconds: 120, when: "pre_complete" }],
+      max_repair_attempts: 2,
+      block_on_failure: true,
+    },
+  }).verificationPolicy).toEqual({
+    checks: [{ name: "lint", command: "pnpm lint", timeoutSeconds: 120, when: "pre_complete" }],
+    maxRepairAttempts: 2,
+    blockOnFailure: true,
+  });
 });
 
 test("resource lists preserve unknown kinds and modes and normalize missing repository refs", async () => {
@@ -171,6 +183,7 @@ const requests: [string, (api: ApiClient) => Promise<unknown>, string, string, u
   ["updateWorkflow with remap", api => api.updateWorkflow("workflow", { ...workflowInput, remap }),
     "PUT", "/workflows/workflow", { ...workflowBody, remap }, workflow],
   ["deleteWorkflow", api => api.deleteWorkflow("workflow"), "DELETE", "/workflows/workflow", undefined, undefined],
+  ["setDefaultWorkflow", api => api.setDefaultWorkflow("workflow/1"), "POST", "/workflows/workflow%2F1/default", undefined, workflow],
   ["listProjects", api => api.listProjects(), "GET", "/projects", undefined, { projects: [project] }],
   ["getProject", api => api.getProject("project"), "GET", "/projects/project", undefined, project],
   ["createProject", api => api.createProject({ name: "Baton", icon: "B", description: "Project", status: "planned",
@@ -214,6 +227,26 @@ const requests: [string, (api: ApiClient) => Promise<unknown>, string, string, u
   ["updateProjectResource docker_worktree", api => api.updateProjectResource("project", "resource",
     { ref: { mode: "docker_worktree", dockerImage: "node:22" } }),
     "PATCH", "/projects/project/resources/resource", { ref: { mode: "docker_worktree", docker_image: "node:22" } }, localResource],
+  ["addProjectResource with verificationPolicy", api => api.addProjectResource("project", {
+    kind: "repository",
+    ref: { url: resource.ref.url, gitRef: "main" },
+    verificationPolicy: {
+      checks: [{ name: "test", command: "pnpm test", timeoutSeconds: 300, when: "pre_complete" }],
+      maxRepairAttempts: 2,
+      blockOnFailure: true,
+    },
+  }), "POST", "/projects/project/resources", {
+    kind: "repository",
+    ref: resource.ref,
+    verification_policy: {
+      checks: [{ name: "test", command: "pnpm test", timeout_seconds: 300, when: "pre_complete" }],
+      max_repair_attempts: 2,
+      block_on_failure: true,
+    },
+  }, resource],
+  ["updateProjectResource clears verificationPolicy", api => api.updateProjectResource("project", "resource", {
+    verificationPolicy: null,
+  }), "PATCH", "/projects/project/resources/resource", { verification_policy: null }, resource],
   ["removeProjectResource", api => api.removeProjectResource("project", "resource"),
     "DELETE", "/projects/project/resources/resource", undefined, undefined],
   ["listIssues", api => api.listIssues({ projectId: "none", statusKey: ["todo", "review", "todo"], assignee: "member:123",

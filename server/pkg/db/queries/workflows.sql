@@ -42,8 +42,17 @@ SELECT id FROM workflows WHERE workspace_id = $1 AND is_default AND deleted_at I
 
 -- name: TouchDefaultWorkflow :one
 UPDATE workflows SET updated_at = @updated_at
-WHERE workspace_id = @workspace_id AND is_default AND deleted_at IS NULL
+WHERE workspace_id = @workspace_id AND name = 'Default' AND deleted_at IS NULL
 RETURNING id;
+
+-- name: ClearDefaultWorkflow :exec
+UPDATE workflows SET is_default = false, updated_at = @updated_at
+WHERE workspace_id = @workspace_id AND is_default AND deleted_at IS NULL;
+
+-- name: SetWorkflowDefault :one
+UPDATE workflows SET is_default = true, updated_at = @updated_at
+WHERE workspace_id = @workspace_id AND id = @id AND deleted_at IS NULL
+RETURNING *;
 
 -- name: RemoveDefaultWorkflowStep :exec
 DELETE FROM workflow_steps
@@ -64,7 +73,7 @@ WHERE workflow_steps.workspace_id = EXCLUDED.workspace_id AND workflow_steps.pos
 SELECT EXISTS (
     SELECT 1 FROM workflow_steps ws
     JOIN workflows w ON w.workspace_id = ws.workspace_id AND w.id = ws.workflow_id
-    WHERE ws.workspace_id = @workspace_id AND ws.status_key = @status_key AND NOT w.is_default AND w.deleted_at IS NULL
+    WHERE ws.workspace_id = @workspace_id AND ws.status_key = @status_key AND w.name <> 'Default' AND w.deleted_at IS NULL
 );
 
 -- name: ListWorkflowsUsingSquad :many

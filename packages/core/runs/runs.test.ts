@@ -25,7 +25,7 @@ const runView = {
   triggerKind: "assignment", triggeredBy: { type: "member", id: "owner" },
   status: "queued", attempt: 1, retryOfRunId: null, failureKind: "", failureMessage: "",
   branchName: "", leftoverRef: "", prUrl: "",
-  steerable: false, runMode: "json", contextReceipt: null,
+  steerable: false, runMode: "json", contextReceipt: null, verificationResults: [],
   claimedAt: null, startedAt: null, finishedAt: null, lastHeartbeatAt: null, createdAt: now, updatedAt: now,
 };
 const event = (seq: number) => ({ seq, kind: "message", payload: { type: "block", text: "hello" }, created_at: now });
@@ -576,6 +576,7 @@ const receiptView = {
   inputsTruncated: false,
   daemonAck: { receivedAt: "2026-11-28T10:00:01Z", workspaceStrategy: "local_worktree",
     worktreeBranch: "baton/bat-12-abc123", stagedSkillCount: 1, sessionResumed: false },
+  verificationResults: [],
 };
 
 test("parses a full run context receipt into camelCase", () => {
@@ -605,7 +606,10 @@ test("falls back to unknown for future receipt enum values", () => {
       { id: "repo", kind: "repository", label: "Repo", mode: "" },
     ] },
     squad: { ...receipt.squad, mode: "swarm", role: "observer" },
-    mcp_servers: [{ ...receipt.mcp_servers[0], scope: "global", transport: "sse" }],
+    mcp_servers: [
+      { ...receipt.mcp_servers[0], scope: "global", transport: "grpc" },
+      { ...receipt.mcp_servers[0], name: "sse-server", transport: "sse" },
+    ],
     daemon_ack: { ...receipt.daemon_ack, workspace_strategy: "container" },
   });
   expect(parsed.execution.runMode).toBe("unknown");
@@ -615,7 +619,38 @@ test("falls back to unknown for future receipt enum values", () => {
   ]);
   expect(parsed.squad).toMatchObject({ mode: "unknown", role: "unknown" });
   expect(parsed.mcpServers[0]).toMatchObject({ scope: "unknown", transport: "unknown" });
+  expect(parsed.mcpServers[1]).toMatchObject({ name: "sse-server", transport: "sse" });
   expect(parsed.daemonAck?.workspaceStrategy).toBe("unknown");
+});
+
+test("RunSchema and RunContextReceiptSchema parse verification_results and verification fields", () => {
+  const wireCheck = {
+    name: "unit-tests",
+    passed: false,
+    exit_code: 1,
+    duration_ms: 4200,
+    attempt: 2,
+    output_snippet: "FAIL packages/core",
+  };
+  const expectedCheck = {
+    name: "unit-tests",
+    passed: false,
+    exitCode: 1,
+    durationMs: 4200,
+    attempt: 2,
+    outputSnippet: "FAIL packages/core",
+  };
+
+  expect(RunSchema.parse({ ...run, verification_results: [wireCheck] }).verificationResults).toEqual([expectedCheck]);
+  expect(RunSchema.parse({ ...run, verification: [wireCheck] }).verificationResults).toEqual([expectedCheck]);
+  expect(RunContextReceiptSchema.parse({ ...receipt, verification: [wireCheck] }).verificationResults).toEqual([expectedCheck]);
+
+  const fromReceipt = RunSchema.parse({
+    ...run,
+    context_receipt: { ...receipt, verification_results: [wireCheck] },
+  });
+  expect(fromReceipt.contextReceipt?.verificationResults).toEqual([expectedCheck]);
+  expect(fromReceipt.verificationResults).toEqual([expectedCheck]);
 });
 
 test("pending runs parse wait reasons and blocker references with a fallback for new reasons", () => {

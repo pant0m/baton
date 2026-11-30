@@ -117,6 +117,98 @@ func TestDoomLoopDetectorPatternsAndCanonicalJSON(t *testing.T) {
 	}
 }
 
+func toolEndPayload(t *testing.T, isErr bool, snakeCase bool) json.RawMessage {
+	t.Helper()
+	m := map[string]any{"callId": uuid.NewString(), "name": "bash"}
+	if snakeCase {
+		m["is_error"] = isErr
+	} else {
+		m["isError"] = isErr
+	}
+	b, err := json.Marshal(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+func TestDoomLoopDetectorV2EditChurnAndErrorStreak(t *testing.T) {
+	// 1. Same-target edit churn: 6 consecutive write/edit calls on the same file with differing arguments trips on the 6th.
+	det := NewDoomLoopDetector(true)
+	editPayloads := []json.RawMessage{
+		toolStartPayload(t, "edit_file", `{"file_path":"pkg/foo.go","old":"1","new":"2"}`),
+		toolStartPayload(t, "Edit", `{"path":"./pkg/foo.go","old":"2","new":"3"}`),
+		toolStartPayload(t, "replace_file_content", `{"target_file":"pkg/foo.go","replacement":"4"}`),
+		toolStartPayload(t, "write_file", `{"path":"pkg/foo.go","content":"5"}`),
+		toolStartPayload(t, "Write", `{"file_path":"pkg/foo.go","content":"6"}`),
+		toolStartPayload(t, "edit_file", `{"target_file":"pkg/foo.go","old":"6","new":"7"}`),
+	}
+	for i, p := range editPayloads {
+		tripped := det.InspectEvent(protocol.EventKindToolStart, p)
+		want := i == 5
+		if tripped != want {
+			t.Fatalf("edit churn step %d tripped = %v, want %v", i+1, tripped, want)
+		}
+	}
+
+	// Intervening non-edit tool resets same-target edit churn counter.
+	det.ResetWindow()
+	for i := range 5 {
+		p := toolStartPayload(t, "edit_file", `{"file_path":"pkg/bar.go","v":`+string(rune('0'+i))+`}`)
+		if det.InspectEvent(protocol.EventKindToolStart, p) {
+			t.Fatalf("edit %d tripped prematurely", i+1)
+		}
+	}
+	if det.InspectEvent(protocol.EventKindToolStart, toolStartPayload(t, "bash", `{"cmd":"go test ./..."}`)) {
+		t.Fatal("intervening bash call tripped")
+	}
+	if det.InspectEvent(protocol.EventKindToolStart, toolStartPayload(t, "edit_file", `{"file_path":"pkg/bar.go","v":9}`)) {
+		t.Fatal("edit after intervening progress tripped prematurely")
+	}
+
+	// 2. Consecutive tool error streak: 5 consecutive tool_end events with isError/is_error == true trips on 5th.
+	det.ResetWindow()
+	for i := range 4 {
+		if det.InspectEvent(protocol.EventKindToolEnd, toolEndPayload(t, true, i%2 == 1)) {
+			t.Fatalf("error %d tripped prematurely", i+1)
+		}
+	}
+	// Successful tool_end resets error streak.
+	if det.InspectEvent(protocol.EventKindToolEnd, toolEndPayload(t, false, false)) {
+		t.Fatal("success tool_end tripped")
+	}
+	for i := range 5 {
+		tripped := det.InspectEvent(protocol.EventKindToolEnd, toolEndPayload(t, true, i%2 == 0))
+		want := i == 4
+		if tripped != want {
+			t.Fatalf("error streak step %d tripped = %v, want %v", i+1, tripped, want)
+		}
+	}
+
+	// 3. RunGuardrails triggers 1-shot live Steer on first error-streak trip, then aborts with run_doom_loop on second!
+	ctx := t.Context()
+	sess := newFakeGuardrailSession(true)
+	g := NewRunGuardrails(protocol.AgentExecutionConfig{DoomLoopProtection: true}, sess, sess)
+	for i := range 5 {
+		if g.OnEvent(ctx, protocol.EventKindToolEnd, toolEndPayload(t, true, true)) {
+			t.Fatalf("first error streak call %d terminated prematurely", i+1)
+		}
+	}
+	g.Wait()
+	if sess.cancelled.Load() || len(sess.steeredMessages()) != 1 {
+		t.Fatalf("expected 1-shot live steer on first error streak: cancelled=%v steers=%d", sess.cancelled.Load(), len(sess.steeredMessages()))
+	}
+	for i := range 5 {
+		terminated := g.OnEvent(ctx, protocol.EventKindToolEnd, toolEndPayload(t, true, false))
+		if terminated != (i == 4) {
+			t.Fatalf("second error streak call %d terminated = %v, want %v", i+1, terminated, i == 4)
+		}
+	}
+	if code, _ := g.Tripped(); code != FailureCodeRunDoomLoop || !sess.cancelled.Load() {
+		t.Fatalf("expected run_doom_loop cancellation on second error streak, got code=%q cancelled=%v", code, sess.cancelled.Load())
+	}
+}
+
 type fakeGuardrailSession struct {
 	events    chan agent.Event
 	usage     chan protocol.UsageSnapshot

@@ -175,3 +175,25 @@ func ackRunContextReceipt(ctx context.Context, q *db.Queries, row db.Run, ack *p
 	}
 	return saved, true, nil
 }
+
+func attachVerificationToReceipt(ctx context.Context, q *db.Queries, row db.Run, results []protocol.VerificationCheckResult, now time.Time) (db.Run, error) {
+	if len(results) == 0 || !row.IssueID.Valid || len(row.ContextReceipt) == 0 {
+		return row, nil
+	}
+	var receipt protocol.RunContextReceipt
+	if err := json.Unmarshal(row.ContextReceipt, &receipt); err != nil {
+		return row, nil
+	}
+	receipt.Verification = results
+	encoded, err := json.Marshal(receipt)
+	if err != nil {
+		return row, fmt.Errorf("encode run context receipt verification: %w", err)
+	}
+	saved, err := q.UpdateRunContextReceipt(ctx, db.UpdateRunContextReceiptParams{
+		ContextReceipt: encoded, UpdatedAt: now, WorkspaceID: row.WorkspaceID, ID: row.ID,
+	})
+	if err != nil {
+		return row, fmt.Errorf("attach verification to run context receipt: %w", err)
+	}
+	return saved, nil
+}

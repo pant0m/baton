@@ -1,16 +1,20 @@
 "use client";
 
 import {
+  agentPluginsQueryOptions,
   agentSkillsQueryOptions,
   cacheSavedAgent,
   cliKindLabel,
   localSkillsQueryOptions,
   messagingChannelsQueryOptions,
   paths,
+  pluginsQueryOptions,
   skillsQueryOptions,
   useBindAgentSkillMutation,
   useDeleteMessagingChannelMutation,
   useImportSkillRuntimeMutation,
+  useRemoveAgentPluginMutation,
+  useSetAgentPluginMutation,
   useUnbindAgentSkillMutation,
   type Agent,
   type LocalSkillCandidate,
@@ -28,6 +32,7 @@ import {
   ConfirmDialog,
   ConnectorIcon,
   Field,
+  Icon,
   IconButton,
   Input,
   KeyIcon,
@@ -67,6 +72,7 @@ export type AgentSettingsTab =
   | "args"
   | "skills"
   | "mcp"
+  | "plugins"
   | "channels";
 
 type TabGroup = "settings" | "capabilities";
@@ -78,6 +84,15 @@ interface TabDef {
   icon: () => ReactNode;
 }
 
+function PluginTabIcon() {
+  return (
+    <Icon>
+      <path d="m12 3 8 4.5v9L12 21l-8-4.5v-9L12 3Z" />
+      <path d="m12 12 8-4.5M12 12v9M12 12 4 7.5" />
+    </Icon>
+  );
+}
+
 const SETTINGS_TABS: readonly TabDef[] = [
   { key: "general", group: "settings", labelKey: "agentSettingsTabGeneral", icon: SlidersIcon },
   { key: "guardrails", group: "settings", labelKey: "agentSettingsTabGuardrails", icon: ChecklistIcon },
@@ -85,6 +100,7 @@ const SETTINGS_TABS: readonly TabDef[] = [
   { key: "args", group: "settings", labelKey: "agentSettingsTabArgs", icon: TerminalIcon },
   { key: "skills", group: "capabilities", labelKey: "agentSettingsTabSkills", icon: BadgeRibbonIcon },
   { key: "mcp", group: "capabilities", labelKey: "agentSettingsTabMcp", icon: ConnectorIcon },
+  { key: "plugins", group: "capabilities", labelKey: "agentSettingsTabPlugins", icon: PluginTabIcon },
   { key: "channels", group: "capabilities", labelKey: "agentSettingsTabChannels", icon: SpeechIcon },
 ];
 
@@ -170,6 +186,7 @@ export function AgentSettingsDialog({
   const queryClient = useQueryClient();
   const [activeTab, setActiveTab] = useState<AgentSettingsTab>(initialTab);
   const { values, change, nextId } = useAgentFields({ agent, runtimes });
+  const [savedBaseline, setSavedBaseline] = useState(agent);
   const [pending, setPending] = useState(false);
   const [saveError, setSaveError] = useState<string>();
   const [savedNotice, setSavedNotice] = useState(false);
@@ -178,6 +195,36 @@ export function AgentSettingsDialog({
   const activeDef = SETTINGS_TABS.find(item => item.key === activeTab) ?? SETTINGS_TABS[0]!;
   const activeGroup = TAB_GROUPS.find(item => item.key === activeDef.group) ?? TAB_GROUPS[0]!;
   const boundRuntime = findById(runtimes, agent.runtimeId);
+
+  const dirtyGeneral = values.name !== savedBaseline.name
+    || values.avatar !== savedBaseline.avatar
+    || values.description !== savedBaseline.description
+    || values.instructions !== savedBaseline.instructions
+    || values.runtimeId !== (savedBaseline.runtimeId ?? "")
+    || values.model !== savedBaseline.model
+    || values.thinking !== savedBaseline.thinkingLevel;
+  const dirtyGuardrails = values.concurrency !== String(savedBaseline.maxConcurrency)
+    || values.maxRunTokens !== (savedBaseline.maxRunTokens != null ? String(savedBaseline.maxRunTokens) : "")
+    || values.maxRunCostUsd !== (savedBaseline.maxRunCostUsd != null ? String(savedBaseline.maxRunCostUsd) : "")
+    || values.doomLoopProtection !== savedBaseline.doomLoopProtection;
+  const dirtyEnv = values.envRows.some(row => !row.existing || row.value !== undefined)
+    || values.envRows.filter(row => row.existing).length !== savedBaseline.envVarKeys.length;
+  const dirtyArgs = JSON.stringify(values.args.map(arg => arg.value)) !== JSON.stringify(savedBaseline.customArgs);
+  const dirtyTabSet = new Set<AgentSettingsTab>([
+    ...(dirtyGeneral ? (["general"] as const) : []),
+    ...(dirtyGuardrails ? (["guardrails"] as const) : []),
+    ...(dirtyEnv ? (["env"] as const) : []),
+    ...(dirtyArgs ? (["args"] as const) : []),
+  ]);
+  const hasUnsavedChanges = canManage && dirtyTabSet.size > 0;
+  const firstDirtyTab: AgentSettingsTab = dirtyGeneral
+    ? "general"
+    : dirtyGuardrails
+      ? "guardrails"
+      : dirtyEnv
+        ? "env"
+        : "args";
+  const isFormTab = activeTab === "general" || activeTab === "guardrails" || activeTab === "env" || activeTab === "args";
 
   function updateFields(patch: Partial<AgentFieldValues>) {
     setSavedNotice(false);
@@ -220,7 +267,20 @@ export function AgentSettingsDialog({
       });
       await cacheSavedAgent(queryClient, workspace.id, saved, () => isCurrent(scope));
       if (!isCurrent(scope)) return;
+      setSavedBaseline(saved);
       change({
+        name: saved.name,
+        avatar: saved.avatar,
+        description: saved.description,
+        instructions: saved.instructions,
+        runtimeId: saved.runtimeId ?? "",
+        model: saved.model,
+        thinking: saved.thinkingLevel,
+        concurrency: String(saved.maxConcurrency),
+        maxRunTokens: saved.maxRunTokens != null ? String(saved.maxRunTokens) : "",
+        maxRunCostUsd: saved.maxRunCostUsd != null ? String(saved.maxRunCostUsd) : "",
+        doomLoopProtection: saved.doomLoopProtection,
+        args: saved.customArgs.map((value, id) => ({ id, value })),
         envRows: saved.envVarKeys.map(key => ({ id: `existing:${key}`, key, existing: true })),
       });
       setSavedNotice(true);
@@ -250,8 +310,9 @@ export function AgentSettingsDialog({
               </p>
               <ul className="grid gap-0.5">
                 {SETTINGS_TABS.filter(tab => tab.group === group.key).map(tab => {
-                  const Icon = tab.icon;
+                  const TabIcon = tab.icon;
                   const active = tab.key === activeTab;
+                  const dirty = canManage && dirtyTabSet.has(tab.key);
                   return (
                     <li key={tab.key}>
                       <button
@@ -264,8 +325,14 @@ export function AgentSettingsDialog({
                             : "text-muted hover:bg-surface-subtle/70 hover:text-ink"
                         }`}
                       >
-                        <Icon />
+                        <TabIcon />
                         <span className="truncate">{t(tab.labelKey)}</span>
+                        {dirty && (
+                          <span
+                            aria-hidden="true"
+                            className="ml-auto size-1.5 shrink-0 rounded-full bg-amber-500"
+                          />
+                        )}
                       </button>
                     </li>
                   );
@@ -278,11 +345,16 @@ export function AgentSettingsDialog({
 
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-divider pr-2 pl-5 md:pl-7">
-          <p className="min-w-0 truncate text-control text-muted">
-            {t(activeGroup.titleKey)}
-            <span aria-hidden="true" className="px-1.5">/</span>
-            <span className="font-medium text-ink">{t(activeDef.labelKey)}</span>
-          </p>
+          <div className="flex min-w-0 items-center gap-2.5">
+            <p className="min-w-0 truncate text-control text-muted">
+              {t(activeGroup.titleKey)}
+              <span aria-hidden="true" className="px-1.5">/</span>
+              <span className="font-medium text-ink">{t(activeDef.labelKey)}</span>
+            </p>
+            {hasUnsavedChanges && (
+              <Badge tone="warning">{t("agentSettingsUnsavedBadge")}</Badge>
+            )}
+          </div>
           <IconButton aria-label={t("close")} title={t("close")} onClick={onClose}>
             <CloseIcon />
           </IconButton>
@@ -317,7 +389,22 @@ export function AgentSettingsDialog({
           aria-label={t(activeDef.labelKey)}
           className="min-h-0 flex-1 overflow-y-auto px-5 py-5 md:px-7 md:py-6"
         >
-          {(activeTab === "general" || activeTab === "guardrails" || activeTab === "env" || activeTab === "args") && (
+          {hasUnsavedChanges && (
+            <div className="mb-4 max-w-3xl">
+              <Callout tone="warning" role="status">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span>{t("agentSettingsUnsavedBanner")}</span>
+                  {!isFormTab && (
+                    <Button variant="secondary" size="sm" onClick={() => setActiveTab(firstDirtyTab)}>
+                      {t("agentSettingsUnsavedJump")}
+                    </Button>
+                  )}
+                </div>
+              </Callout>
+            </div>
+          )}
+
+          {isFormTab && (
             <form className="grid max-w-2xl gap-5" onSubmit={event => { void saveAgentConfig(event); }}>
               <fieldset disabled={pending || !canManage} className="grid min-w-0 gap-4">
                 {activeTab === "general" && (
@@ -367,6 +454,10 @@ export function AgentSettingsDialog({
             <div className="max-w-3xl">
               <AgentMCPPanel agentId={agent.id} canManage={canManage} />
             </div>
+          )}
+
+          {activeTab === "plugins" && (
+            <PluginsSettingsSection agentId={agent.id} canManage={canManage} />
           )}
 
           {activeTab === "channels" && (
@@ -636,7 +727,7 @@ function SkillsSettingsSection({
   const runtimeOnline = Boolean(runtime?.online);
   const localSkills = useQuery({
     ...localSkillsQueryOptions(api, workspace.id, runtime?.id ?? ""),
-    enabled: runtimeOnline && Boolean(runtime?.id),
+    enabled: canManage && runtimeOnline && Boolean(runtime?.id),
     retry: false,
   });
 
@@ -804,100 +895,198 @@ function SkillsSettingsSection({
         ))}
       </section>
 
-      <section className="grid gap-3 border-t border-divider pt-5">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h3 className="flex items-center gap-2 text-body font-semibold text-ink">
-            <span>{t("agentSettingsSkillsInherited")}</span>
-            {runtimeOnline && localSkills.data !== undefined && (
-              <span className="rounded-full bg-surface-subtle px-2 py-0.5 text-caption font-medium text-muted tabular-nums">
-                {visibleLocalCandidates.length}
-              </span>
-            )}
-          </h3>
-          {runtimeOnline && (
-            <div className="flex flex-wrap items-center gap-1.5">
-              {otherLocalCount > 0 && (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  aria-pressed={showAllLocal}
-                  onClick={() => setShowAllLocal(value => !value)}
-                >
-                  {t("agentLocalSkillsShowAll")}
-                </Button>
+      {canManage && (
+        <section className="grid gap-3 border-t border-divider pt-5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="flex items-center gap-2 text-body font-semibold text-ink">
+              <span>{t("agentSettingsSkillsInherited")}</span>
+              {runtimeOnline && localSkills.data !== undefined && (
+                <span className="rounded-full bg-surface-subtle px-2 py-0.5 text-caption font-medium text-muted tabular-nums">
+                  {visibleLocalCandidates.length}
+                </span>
               )}
-              <Button
-                variant="secondary"
-                size="sm"
-                loading={localSkills.isFetching}
-                onClick={() => { void localSkills.refetch(); }}
-              >
-                {t("agentSettingsSkillsInheritedRefresh")}
-              </Button>
-            </div>
-          )}
-        </div>
+            </h3>
+            {runtimeOnline && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                {otherLocalCount > 0 && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    aria-pressed={showAllLocal}
+                    onClick={() => setShowAllLocal(value => !value)}
+                  >
+                    {t("agentLocalSkillsShowAll")}
+                  </Button>
+                )}
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  loading={localSkills.isFetching}
+                  onClick={() => { void localSkills.refetch(); }}
+                >
+                  {t("agentSettingsSkillsInheritedRefresh")}
+                </Button>
+              </div>
+            )}
+          </div>
 
-        {runtimeOnline && runtime ? (
-          <>
-            <p className="flex flex-wrap items-center gap-1.5 text-caption text-muted">
-              <CLILogo cli={runtime.cliKind} size="xs" />
-              <span>
-                {t("agentSettingsSkillsInheritedHint", {
-                  cli: cliKindLabel(runtime.cliKind),
-                  host: runtime.machineName,
-                })}
-              </span>
-            </p>
-            {localError && <Callout tone="warning" role="alert">{localError}</Callout>}
-            {localSkills.isPending && <p className="text-caption text-muted">{t("agentLocalSkillsLoading")}</p>}
-            {localSkills.isError && <p className="text-caption text-muted">{t("agentLocalSkillsUnavailable")}</p>}
-            {localSkills.data && (visibleLocalCandidates.length ? (
-              <ul className="divide-y divide-divider rounded-panel border border-divider bg-surface">
-                {visibleLocalCandidates.map(candidate => {
-                  const nameKey = normalizeSkillName(candidate.name);
-                  const boundRow = boundByName.get(nameKey);
-                  const isChecked = Boolean(boundRow?.enabled);
-                  const isBusy = busyCandidateId === candidate.candidateId;
-                  return (
-                    <li
-                      key={candidate.candidateId}
-                      className="flex items-center justify-between gap-3 px-4 py-3"
-                    >
-                      <div className="min-w-0 flex-1">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="text-control font-medium text-ink wrap-anywhere">{candidate.name}</span>
-                          <LocalSkillSourceBadge source={candidate.source} />
-                          {boundRow && <Badge tone="success">{t("agentLocalSkillBound")}</Badge>}
+          {runtimeOnline && runtime ? (
+            <>
+              <p className="flex flex-wrap items-center gap-1.5 text-caption text-muted">
+                <CLILogo cli={runtime.cliKind} size="xs" />
+                <span>
+                  {t("agentSettingsSkillsInheritedHint", {
+                    cli: cliKindLabel(runtime.cliKind),
+                    host: runtime.machineName,
+                  })}
+                </span>
+              </p>
+              {localError && <Callout tone="warning" role="alert">{localError}</Callout>}
+              {localSkills.isPending && <p className="text-caption text-muted">{t("agentLocalSkillsLoading")}</p>}
+              {localSkills.isError && <p className="text-caption text-muted">{t("agentLocalSkillsUnavailable")}</p>}
+              {localSkills.data && (visibleLocalCandidates.length ? (
+                <ul className="divide-y divide-divider rounded-panel border border-divider bg-surface">
+                  {visibleLocalCandidates.map(candidate => {
+                    const nameKey = normalizeSkillName(candidate.name);
+                    const boundRow = boundByName.get(nameKey);
+                    const isChecked = Boolean(boundRow?.enabled);
+                    const isBusy = busyCandidateId === candidate.candidateId;
+                    return (
+                      <li
+                        key={candidate.candidateId}
+                        className="flex items-center justify-between gap-3 px-4 py-3"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="text-control font-medium text-ink wrap-anywhere">{candidate.name}</span>
+                            <LocalSkillSourceBadge source={candidate.source} />
+                            {boundRow && <Badge tone="success">{t("agentLocalSkillBound")}</Badge>}
+                          </div>
+                          {candidate.description && (
+                            <p className="mt-0.5 text-caption text-muted wrap-anywhere">{candidate.description}</p>
+                          )}
                         </div>
-                        {candidate.description && (
-                          <p className="mt-0.5 text-caption text-muted wrap-anywhere">{candidate.description}</p>
-                        )}
-                      </div>
-                      {canManage && (
                         <PillSwitch
                           checked={isChecked}
                           disabled={pending || isBusy}
                           label={t("agentSettingsSkillsInheritedToggleNamed", { name: candidate.name })}
                           onToggle={() => { void toggleInheritedSkill(candidate); }}
                         />
-                      )}
-                    </li>
-                  );
-                })}
-              </ul>
-            ) : (
-              <p className="rounded-panel border border-dashed border-divider px-4 py-5 text-center text-caption text-muted">
-                {t("agentLocalSkillsEmpty")}
-              </p>
-            ))}
-          </>
-        ) : (
-          <p className="rounded-panel border border-dashed border-divider px-4 py-5 text-center text-caption text-muted">
-            {t("agentSettingsSkillsInheritedOffline")}
-          </p>
-        )}
-      </section>
+                      </li>
+                    );
+                  })}
+                </ul>
+              ) : (
+                <p className="rounded-panel border border-dashed border-divider px-4 py-5 text-center text-caption text-muted">
+                  {t("agentLocalSkillsEmpty")}
+                </p>
+              ))}
+            </>
+          ) : (
+            <p className="rounded-panel border border-dashed border-divider px-4 py-5 text-center text-caption text-muted">
+              {t("agentSettingsSkillsInheritedOffline")}
+            </p>
+          )}
+        </section>
+      )}
+    </div>
+  );
+}
+
+function PluginsSettingsSection({
+  agentId,
+  canManage,
+}: {
+  agentId: string;
+  canManage: boolean;
+}) {
+  const api = useApi();
+  const workspace = useWorkspace();
+  const pluginsQuery = useQuery(pluginsQueryOptions(api, workspace.id));
+  const bindingsQuery = useQuery(agentPluginsQueryOptions(api, workspace.id, agentId));
+  const setPlugin = useSetAgentPluginMutation(api, workspace.id);
+  const removePlugin = useRemoveAgentPluginMutation(api, workspace.id);
+
+  const pending = setPlugin.isPending || removePlugin.isPending;
+  const mutationError = setPlugin.error ?? removePlugin.error;
+  const workspacePlugins = pluginsQuery.data?.plugins ?? [];
+  const bindingByPluginId = new Map((bindingsQuery.data?.plugins ?? []).map(item => [item.pluginId, item]));
+
+  return (
+    <div className="grid max-w-3xl gap-5">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="grid gap-1">
+          <h3 className="text-body font-semibold text-ink">{t("agentSettingsPluginsTitle")}</h3>
+          <p className="text-caption text-muted">{t("agentSettingsPluginsIntro")}</p>
+        </div>
+        <NavigationLink href={paths.settingsPlugins(workspace.slug)}>
+          {t("agentSettingsPluginsManageLink")}
+        </NavigationLink>
+      </div>
+
+      <LoadFeedback queries={[pluginsQuery, bindingsQuery]} />
+      {mutationError && <Callout tone="warning" role="alert">{errorMessage(mutationError)}</Callout>}
+
+      {pluginsQuery.data && (workspacePlugins.length > 0 ? (
+        <ul aria-label={t("agentSettingsPluginsTitle")} className="divide-y divide-divider rounded-panel border border-divider bg-surface">
+          {workspacePlugins.map(plugin => {
+            const binding = bindingByPluginId.get(plugin.id);
+            const isBound = Boolean(binding);
+            const isEnabled = Boolean(binding?.enabled);
+            return (
+              <li key={plugin.id} className="flex items-center justify-between gap-3 px-4 py-3">
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-control font-medium text-ink wrap-anywhere">{plugin.name}</span>
+                    {plugin.version && <Badge tone="neutral">v{plugin.version}</Badge>}
+                    {plugin.autoBind && <Badge tone="info">{t("agentPluginAutoBindBadge")}</Badge>}
+                    {!plugin.enabled && <Badge tone="warning">{t("agentPluginWorkspaceDisabledBadge")}</Badge>}
+                    {isBound && !isEnabled && <Badge tone="neutral">{t("bindingDisabled")}</Badge>}
+                  </div>
+                  {plugin.description && (
+                    <p className="mt-0.5 text-caption text-muted wrap-anywhere">{plugin.description}</p>
+                  )}
+                </div>
+                {canManage && (
+                  <div className="flex shrink-0 items-center gap-2.5">
+                    <PillSwitch
+                      checked={isEnabled}
+                      disabled={pending}
+                      label={t("agentPluginToggleNamed", { name: plugin.name })}
+                      onToggle={() => {
+                        removePlugin.reset();
+                        setPlugin.mutate({ agentId, pluginId: plugin.id, enabled: !isEnabled });
+                      }}
+                    />
+                    {isBound && (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        disabled={pending}
+                        className="text-danger-ink! hover:bg-danger-surface!"
+                        aria-label={t("agentPluginUnbindNamed", { name: plugin.name })}
+                        onClick={() => {
+                          setPlugin.reset();
+                          removePlugin.mutate({ agentId, pluginId: plugin.id });
+                        }}
+                      >
+                        {t("agentPluginUnbind")}
+                      </Button>
+                    )}
+                  </div>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      ) : (
+        <div className="grid justify-items-center gap-2 rounded-panel border border-dashed border-divider px-4 py-8 text-center">
+          <p className="text-caption text-muted">{t("agentSettingsPluginsEmpty")}</p>
+          <NavigationLink href={paths.settingsPlugins(workspace.slug)}>
+            {t("agentSettingsPluginsManageLink")}
+          </NavigationLink>
+        </div>
+      ))}
     </div>
   );
 }

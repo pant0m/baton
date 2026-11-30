@@ -1,14 +1,17 @@
 import {
-  ApiError, actorKeyOf, applicableSteps, decodeActorKey, handoffTarget, issueQueryOptions, paths, projectQueryOptions, workflowsQueryOptions,
-  type Agent, type IssueDetail, type Member, type ProjectListItem, type ReviewDeliveryInput, type Squad, type Status, type UpdateIssueInput, type Workflow,
+  ApiError, actorKeyOf, applicableSteps, decodeActorKey, handoffTarget, issuePullRequestsQueryOptions, issueQueryOptions,
+  paths, projectQueryOptions, quickActionsQueryOptions, useLinkIssuePullRequestMutation, useRunQuickActionMutation,
+  useUnlinkIssuePullRequestMutation, workflowsQueryOptions, workspaceCodeSettingsQueryOptions,
+  type Agent, type IssueDetail, type IssuePullRequest, type Member, type ProjectListItem, type PullRequestProvider,
+  type PullRequestState, type ReviewDeliveryInput, type Squad, type Status, type UpdateIssueInput, type Workflow,
 } from "@baton/core";
-import { Button, ColorSwatch, Field, FlowchartIcon, Input, Select } from "@baton/ui";
+import { Badge, Button, Callout, CloseIcon, ColorSwatch, Field, FlowchartIcon, Input, PlusIcon, Select, type BadgeTone } from "@baton/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { ActorOptions, isSquadSelectable, useWorkspaceSquads } from "../shared/actor-options";
 import { useAgentWorkload } from "../shared/agent-workload";
 import { errorMessage } from "../shared/error-message";
-import { t } from "../i18n";
+import { t, type MessageKey } from "../i18n";
 import { LabelChips } from "../labels/label-chip";
 import { LabelPicker } from "../labels/label-picker";
 import { useWorkspaceLabels } from "../labels/use-labels";
@@ -16,8 +19,9 @@ import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
 import { NavigationLink } from "../platform/navigation";
 import { projectPriorities, projectPriorityLabel } from "../projects/project-display";
+import { isHttpUrl } from "../runs/run-display";
 import { LoadFeedback } from "../shared/load-feedback";
-import { statusLabel } from "../shared/status-label";
+import { statusKeyLabel, statusLabel } from "../shared/status-label";
 import { AttachmentList } from "./attachment-list";
 import { IssueDependenciesSection } from "./issue-dependencies";
 import { HandoffConfirm, ReviewDeliveryConfirm } from "./handoff-confirm";
@@ -202,7 +206,7 @@ function StatusField({ issue, statuses, members, membersTruncated, save, project
 
 function ParentField({ issue, save }: { issue: IssueDetail; save: Save }) {
   const api = useApi();
-  const { id } = useWorkspace();
+  const { id, slug } = useWorkspace();
   const cache = useQueryClient();
   const parent = useQuery({ ...issueQueryOptions(api, id, issue.parentId ?? ""), enabled: !!issue.parentId });
   const field = useFieldSave(cause =>
@@ -225,7 +229,7 @@ function ParentField({ issue, save }: { issue: IssueDetail; save: Save }) {
     setDraft(undefined);
   }
 
-  return <form className="grid gap-1" onSubmit={event => {
+  return <form className="grid gap-1.5" onSubmit={event => {
     event.preventDefault();
     if (draft !== undefined) void apply(value);
   }} onBlur={event => {
@@ -238,6 +242,17 @@ function ParentField({ issue, save }: { issue: IssueDetail; save: Save }) {
           field.setError(undefined);
         }} />}
     </Field>
+    {parent.data && (
+      <NavigationLink
+        variant="title"
+        href={paths.issue(slug, parent.data.identifier)}
+        title={t("issueParentOpen", { identifier: parent.data.identifier })}
+        className="inline-flex min-w-0 items-center gap-1.5 rounded-control border border-divider/80 bg-surface-subtle/50 px-2 py-1 text-caption transition-colors hover:border-border-strong hover:bg-surface-subtle"
+      >
+        <span className="shrink-0 font-mono text-dense text-muted tabular-nums">{parent.data.identifier}</span>{" "}
+        <span className="truncate text-ink">{parent.data.title}</span>
+      </NavigationLink>
+    )}
     <div className="flex flex-wrap gap-1">
       {draft !== undefined && draft.trim() !== current && <Button type="submit" variant="secondary" size="sm" loading={field.pending}>{t("issueSetParent")}</Button>}
       {parent.data && <Button variant="ghost" size="sm" disabled={field.pending} onClick={() => {
@@ -246,6 +261,275 @@ function ParentField({ issue, save }: { issue: IssueDetail; save: Save }) {
       }}>{t("issueClearParent")}</Button>}
     </div>
   </form>;
+}
+
+const prProviderLabels: Record<PullRequestProvider, MessageKey> = {
+  github: "issuePrProviderGithub",
+  gitlab: "issuePrProviderGitlab",
+  gitea: "issuePrProviderGitea",
+  unknown: "issuePrProviderUnknown",
+};
+
+const prStateMeta: Record<PullRequestState, { label: MessageKey; tone: BadgeTone }> = {
+  open: { label: "issuePrStateOpen", tone: "info" },
+  draft: { label: "issuePrStateDraft", tone: "neutral" },
+  merged: { label: "issuePrStateMerged", tone: "success" },
+  closed: { label: "issuePrStateClosed", tone: "danger" },
+  unknown: { label: "issuePrStateUnknown", tone: "neutral" },
+};
+
+function ciStatusMeta(status: string): { label: string; tone: BadgeTone } | null {
+  const normalized = status.trim().toLowerCase();
+  if (!normalized || normalized === "unknown") return null;
+  if (normalized === "passed" || normalized === "success") return { label: t("issuePrCiPassed"), tone: "success" };
+  if (normalized === "failed" || normalized === "failure" || normalized === "error") {
+    return { label: t("issuePrCiFailed"), tone: "danger" };
+  }
+  if (normalized === "pending" || normalized === "running" || normalized === "queued" || normalized === "in_progress") {
+    return { label: t("issuePrCiPending"), tone: "warning" };
+  }
+  return { label: status, tone: "neutral" };
+}
+
+function PullRequestRow({ pr, unlinking, onUnlink }: {
+  pr: IssuePullRequest;
+  unlinking: boolean;
+  onUnlink: () => void;
+}) {
+  const state = prStateMeta[pr.state] ?? prStateMeta.unknown;
+  const ci = ciStatusMeta(pr.ciStatus);
+  const hasStats = pr.additions > 0 || pr.deletions > 0;
+  const labelText = pr.number > 0 ? `#${pr.number}` : t(prProviderLabels[pr.provider]);
+  const fullLabel = pr.title ? `${labelText} ${pr.title}` : (pr.repoFullName || pr.url);
+
+  return (
+    <li className="group grid gap-1.5 rounded-control border border-divider/80 bg-surface-subtle/40 p-2.5 text-caption">
+      <div className="flex min-w-0 items-start justify-between gap-1.5">
+        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+          <Badge tone="neutral">{t(prProviderLabels[pr.provider])}</Badge>
+          <Badge tone={state.tone}>{t(state.label)}</Badge>
+        </div>
+        <button
+          type="button"
+          disabled={unlinking}
+          aria-label={t("issuePrUnlinkNamed", { title: fullLabel })}
+          title={t("issuePrUnlink")}
+          onClick={onUnlink}
+          className="inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-control text-muted opacity-70 transition-colors hover:bg-danger-surface hover:text-danger-ink hover:opacity-100 focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-action disabled:opacity-40 [&_svg]:size-3"
+        >
+          <CloseIcon />
+        </button>
+      </div>
+      {isHttpUrl(pr.url) ? (
+        <a
+          href={pr.url}
+          target="_blank"
+          rel="noreferrer"
+          className="min-w-0 font-medium text-ink transition-colors hover:text-action hover:underline wrap-anywhere"
+        >
+          {pr.number > 0 && <span className="me-1 font-mono text-muted">#{pr.number}</span>}
+          <span>{pr.title || pr.repoFullName || pr.url}</span>
+        </a>
+      ) : (
+        <span className="min-w-0 font-medium text-ink wrap-anywhere">{fullLabel}</span>
+      )}
+      {(hasStats || ci) && (
+        <div className="flex flex-wrap items-center gap-1.5 tabular-nums">
+          {hasStats && (
+            <span className="inline-flex items-center gap-1 font-mono text-dense">
+              <span className="text-success-ink">+{pr.additions}</span>
+              <span className="text-danger-ink">-{pr.deletions}</span>
+            </span>
+          )}
+          {ci && <Badge tone={ci.tone}>{ci.label}</Badge>}
+        </div>
+      )}
+    </li>
+  );
+}
+
+function IssuePullRequestsSection({ issueId }: { issueId: string }) {
+  const api = useApi();
+  const { id } = useWorkspace();
+  const heading = useId();
+  const codeSettings = useQuery(workspaceCodeSettingsQueryOptions(api, id));
+  const enabled = codeSettings.data?.prSidebarEnabled !== false;
+  const prsQuery = useQuery({ ...issuePullRequestsQueryOptions(api, id, issueId), enabled });
+  const linkPr = useLinkIssuePullRequestMutation(api, id);
+  const unlinkPr = useUnlinkIssuePullRequestMutation(api, id);
+  const [adding, setAdding] = useState(false);
+  const [urlDraft, setUrlDraft] = useState("");
+  const [urlError, setUrlError] = useState<string>();
+
+  if (!enabled) return null;
+
+  const pullRequests = prsQuery.data?.pullRequests ?? [];
+
+  async function handleLink(event: React.FormEvent) {
+    event.preventDefault();
+    const trimmed = urlDraft.trim();
+    if (!isHttpUrl(trimmed)) {
+      setUrlError(t("issuePrUrlInvalid"));
+      return;
+    }
+    setUrlError(undefined);
+    try {
+      await linkPr.mutateAsync({ issueId, input: { url: trimmed } });
+      setUrlDraft("");
+      setAdding(false);
+    } catch (cause) {
+      setUrlError(errorMessage(cause));
+    }
+  }
+
+  return (
+    <section aria-labelledby={heading} className="grid gap-2 border-t border-divider pt-3">
+      <div className="flex items-center justify-between gap-2">
+        <h3 id={heading} className="text-control font-medium text-ink">{t("issuePrHeading")}</h3>
+        {!adding && (
+          <Button
+            variant="ghost"
+            size="sm"
+            className="min-h-7 gap-1 px-2 text-caption"
+            onClick={() => {
+              linkPr.reset();
+              setUrlError(undefined);
+              setAdding(true);
+            }}
+          >
+            <span aria-hidden="true" className="[&_svg]:size-3"><PlusIcon /></span>
+            <span>{t("issuePrLinkButton")}</span>
+          </Button>
+        )}
+      </div>
+
+      {pullRequests.length > 0 ? (
+        <ul className="grid gap-2">
+          {pullRequests.map(pr => (
+            <PullRequestRow
+              key={pr.id}
+              pr={pr}
+              unlinking={unlinkPr.isPending && unlinkPr.variables?.prId === pr.id}
+              onUnlink={() => {
+                unlinkPr.reset();
+                unlinkPr.mutate({ issueId, prId: pr.id });
+              }}
+            />
+          ))}
+        </ul>
+      ) : (
+        prsQuery.isSuccess && !adding && (
+          <p className="text-caption text-muted">{t("issuePrEmpty")}</p>
+        )
+      )}
+
+      {unlinkPr.isError && (
+        <Callout tone="warning" role="alert">{errorMessage(unlinkPr.error)}</Callout>
+      )}
+
+      {adding && (
+        <form className="grid gap-2" noValidate onSubmit={event => { void handleLink(event); }}>
+          <Field label={t("issuePrUrlLabel")} error={urlError}>
+            {props => (
+              <Input
+                {...props}
+                type="url"
+                autoFocus
+                spellCheck={false}
+                placeholder={t("issuePrUrlPlaceholder")}
+                disabled={linkPr.isPending}
+                value={urlDraft}
+                onChange={event => {
+                  setUrlDraft(event.target.value);
+                  setUrlError(undefined);
+                }}
+              />
+            )}
+          </Field>
+          <div className="flex flex-wrap gap-1.5">
+            <Button type="submit" size="sm" loading={linkPr.isPending}>{t("issuePrLinkSubmit")}</Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={linkPr.isPending}
+              onClick={() => {
+                setAdding(false);
+                setUrlDraft("");
+                setUrlError(undefined);
+                linkPr.reset();
+              }}
+            >
+              {t("cancel")}
+            </Button>
+          </div>
+        </form>
+      )}
+    </section>
+  );
+}
+
+function IssueQuickActionsSection({ issueId, statuses }: { issueId: string; statuses: readonly Status[] }) {
+  const api = useApi();
+  const { id } = useWorkspace();
+  const heading = useId();
+  const query = useQuery(quickActionsQueryOptions(api, id));
+  const runAction = useRunQuickActionMutation(api, id);
+  const [feedback, setFeedback] = useState<string>();
+
+  const actions = query.data?.quickActions ?? [];
+  if (!actions.length) return null;
+
+  const topActions = [...actions]
+    .sort((a, b) => b.useCount - a.useCount)
+    .slice(0, 5);
+
+  const statusName = (key: string) => {
+    const found = statuses.find(item => item.key === key);
+    return found ? statusLabel(found) : statusKeyLabel(key);
+  };
+
+  async function trigger(action: (typeof topActions)[number]) {
+    if (runAction.isPending) return;
+    setFeedback(undefined);
+    runAction.reset();
+    try {
+      const result = await runAction.mutateAsync({ id: action.id, issueId });
+      setFeedback(
+        result.movedStatusKey
+          ? t("issueQuickActionsMoved", { name: action.name, status: statusName(result.movedStatusKey) })
+          : t("issueQuickActionsRan", { name: action.name }),
+      );
+    } catch {
+      // Error surfaced via runAction.error below.
+    }
+  }
+
+  return (
+    <section aria-labelledby={heading} className="grid gap-2 border-t border-divider pt-3">
+      <h3 id={heading} className="text-control font-medium text-ink">{t("issueQuickActionsHeading")}</h3>
+      <div className="flex flex-wrap gap-1.5">
+        {topActions.map(action => (
+          <Button
+            key={action.id}
+            variant="secondary"
+            size="sm"
+            title={action.description || action.prompt}
+            loading={runAction.isPending && runAction.variables?.id === action.id}
+            disabled={runAction.isPending}
+            onClick={() => { void trigger(action); }}
+          >
+            {action.name}
+          </Button>
+        ))}
+      </div>
+      {feedback && (
+        <p role="status" className="text-caption text-success-ink">{feedback}</p>
+      )}
+      {runAction.isError && (
+        <Callout tone="warning" role="alert">{errorMessage(runAction.error)}</Callout>
+      )}
+    </section>
+  );
 }
 
 function LabelsField({ issue, save }: { issue: IssueDetail; save: Save }) {
@@ -431,6 +715,8 @@ export function IssueSidebar({ issue, statuses, members, agents, squads: squadsP
       pending={projectField.pending} error={projectField.error}
       onClose={() => { setNeedsDelivery(false); projectField.setError(undefined); }}
       onConfirm={delivery => changeProject(selectedProject, delivery)} />}
+    <IssueQuickActionsSection issueId={issue.id} statuses={statuses} />
+    <IssuePullRequestsSection issueId={issue.id} />
     <LabelsField issue={issue} save={save} />
     <ParentField issue={issue} save={save} />
     <IssueDependenciesSection issue={issue} statuses={statuses} />

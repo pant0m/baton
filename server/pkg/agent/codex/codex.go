@@ -76,13 +76,14 @@ func (a Adapter) Start(ctx context.Context, opts agent.RunOptions) (agent.Sessio
 	if err != nil {
 		return nil, err
 	}
-	servers := cliproc.MergeMCP(opts.WorkspaceMCP, opts.AgentPrivateMCP)
+	servers := cliproc.MergeMCPWithBaton(opts.WorkspaceMCP, opts.AgentPrivateMCP, opts.BatonEnv, opts.Container)
 	redactor := agent.NewRedactor(append(secrets, agent.MCPSecrets(servers)...)...)
 	prompt := buildPrompt(opts)
 	if len(prompt) > cliproc.MaxPromptBytes {
 		return nil, errors.New("Codex prompt exceeds 1 MiB")
 	}
-	container, effectiveWorkDir := opts.Container.ForRun(opts.WorkDir, opts.SessionDir, opts.SkillPaths)
+	allSkillPaths := cliproc.AllSkillPaths(opts.Skills, opts.SkillPaths)
+	container, effectiveWorkDir := opts.Container.ForRun(opts.WorkDir, opts.SessionDir, allSkillPaths)
 	var args []string
 	if opts.SessionID != "" {
 		args = []string{"exec", "resume", opts.SessionID, "--json", "--dangerously-bypass-approvals-and-sandbox", "--skip-git-repo-check"}
@@ -114,27 +115,10 @@ func (a Adapter) Start(ctx context.Context, opts agent.RunOptions) (agent.Sessio
 	})
 }
 
-// buildPrompt carries agent instructions and staged skills in the prompt
-// because exec mode has no separate system prompt option.
+// buildPrompt carries agent instructions and a deterministic Level-1 XML skill
+// catalog in the prompt because exec mode has no separate system prompt option.
 func buildPrompt(opts agent.RunOptions) string {
-	var prompt strings.Builder
-	if strings.TrimSpace(opts.SystemPrompt) != "" {
-		prompt.WriteString("<agent_instructions>\n")
-		prompt.WriteString(opts.SystemPrompt)
-		prompt.WriteString("\n</agent_instructions>\n\n")
-	}
-	if len(opts.SkillPaths) > 0 {
-		prompt.WriteString("Baton made these skills available for this run. Each path is a skill directory or SKILL.md file; " +
-			"read a skill's SKILL.md before doing work it covers.\n")
-		for _, path := range opts.SkillPaths {
-			prompt.WriteString("- ")
-			prompt.WriteString(path)
-			prompt.WriteByte('\n')
-		}
-		prompt.WriteByte('\n')
-	}
-	prompt.WriteString(opts.Prompt)
-	return prompt.String()
+	return cliproc.RunPrompt(opts)
 }
 
 var safeServerName = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
@@ -188,7 +172,7 @@ func mcpOverrides(servers []protocol.MCPServerConfig, base []string) ([]string, 
 				slices.Sort(names)
 				set(prefix+".env_vars", tomlArray(names))
 			}
-		case "http":
+		case "http", "sse":
 			if server.URL == "" {
 				continue
 			}

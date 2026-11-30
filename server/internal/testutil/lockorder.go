@@ -30,6 +30,7 @@ var lockRanks = map[string]int{
 	"agents":         11,
 	"skills":         12,
 	"mcp_servers":    12,
+	"plugins":        12,
 	"runs":           13,
 	"run_inputs":     14,
 }

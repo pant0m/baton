@@ -424,13 +424,17 @@ func (s *mcpStdioServer) handleSingle(ctx context.Context, raw []byte) (jsonRPCR
 	case "ping":
 		return jsonRPCResponse{JSONRPC: "2.0", ID: req.ID, Result: map[string]any{}}, true
 	case "resources/list":
-		return jsonRPCResponse{JSONRPC: "2.0", ID: req.ID, Result: map[string]any{"resources": []any{}}}, true
+		return jsonRPCResponse{JSONRPC: "2.0", ID: req.ID, Result: map[string]any{"resources": batonMCPResources()}}, true
+	case "resources/read":
+		return s.handleResourcesRead(ctx, req), true
 	case "resources/templates/list":
 		return jsonRPCResponse{JSONRPC: "2.0", ID: req.ID, Result: map[string]any{"resourceTemplates": []any{}}}, true
 	case "prompts/list":
-		return jsonRPCResponse{JSONRPC: "2.0", ID: req.ID, Result: map[string]any{"prompts": []any{}}}, true
+		return jsonRPCResponse{JSONRPC: "2.0", ID: req.ID, Result: map[string]any{"prompts": batonMCPPrompts()}}, true
+	case "prompts/get":
+		return s.handlePromptsGet(req), true
 	case "tools/list":
-		return jsonRPCResponse{JSONRPC: "2.0", ID: req.ID, Result: map[string]any{"tools": batonMCPTools()}}, true
+		return jsonRPCResponse{JSONRPC: "2.0", ID: req.ID, Result: map[string]any{"tools": availableMCPTools()}}, true
 	case "tools/call":
 		return s.handleToolsCall(ctx, req), true
 	default:
@@ -457,13 +461,259 @@ func (s *mcpStdioServer) handleInitialize(req jsonRPCRequest) jsonRPCResponse {
 		Result: map[string]any{
 			"protocolVersion": protocolVersion,
 			"capabilities": map[string]any{
-				"tools": map[string]any{},
+				"tools":     map[string]any{},
+				"resources": map[string]any{},
+				"prompts":   map[string]any{},
 			},
 			"serverInfo": map[string]any{
 				"name":    "baton",
 				"version": s.deps.version(),
 			},
 		},
+	}
+}
+
+type mcpResourceDefinition struct {
+	URI         string `json:"uri"`
+	Name        string `json:"name"`
+	Description string `json:"description,omitempty"`
+	MimeType    string `json:"mimeType,omitempty"`
+}
+
+type mcpResourceContent struct {
+	URI      string `json:"uri"`
+	MimeType string `json:"mimeType,omitempty"`
+	Text     string `json:"text"`
+}
+
+type mcpPromptArgument struct {
+	Name        string `json:"name"`
+	Description string `json:"description,omitempty"`
+	Required    bool   `json:"required,omitempty"`
+}
+
+type mcpPromptDefinition struct {
+	Name        string              `json:"name"`
+	Description string              `json:"description,omitempty"`
+	Arguments   []mcpPromptArgument `json:"arguments,omitempty"`
+}
+
+type mcpPromptMessage struct {
+	Role    string         `json:"role"`
+	Content mcpTextContent `json:"content"`
+}
+
+func isReadOnlyChatScope() bool {
+	if !strings.EqualFold(strings.TrimSpace(os.Getenv("BATON_RUN_SCOPE")), "chat") {
+		return false
+	}
+	chief := strings.ToLower(strings.TrimSpace(os.Getenv("BATON_IS_CHIEF")))
+	return chief != "1" && chief != "true"
+}
+
+func isReadOnlyMCPTool(name string) bool {
+	switch name {
+	case "baton_list_workspaces", "baton_list_issues", "baton_get_issue", "baton_list_roster":
+		return true
+	default:
+		return false
+	}
+}
+
+func availableMCPTools() []mcpToolDefinition {
+	all := batonMCPTools()
+	if !isReadOnlyChatScope() {
+		return all
+	}
+	filtered := make([]mcpToolDefinition, 0, 4)
+	for _, tool := range all {
+		if isReadOnlyMCPTool(tool.Name) {
+			filtered = append(filtered, tool)
+		}
+	}
+	return filtered
+}
+
+func batonMCPResources() []mcpResourceDefinition {
+	return []mcpResourceDefinition{
+		{
+			URI:         "baton://workspace/roster",
+			Name:        "Workspace Roster",
+			Description: "Active agents, squads, and runtime status in the current Baton workspace.",
+			MimeType:    "application/json",
+		},
+		{
+			URI:         "baton://issues/open",
+			Name:        "Open Issues",
+			Description: "Open issues in the current Baton workspace.",
+			MimeType:    "application/json",
+		},
+	}
+}
+
+func batonMCPPrompts() []mcpPromptDefinition {
+	return []mcpPromptDefinition{
+		{
+			Name:        "baton_deliver_issue",
+			Description: "Structured workflow to inspect, implement, verify, and deliver a Baton issue.",
+			Arguments: []mcpPromptArgument{
+				{
+					Name:        "issue",
+					Description: "Issue identifier (for example BAT-12) or UUID.",
+					Required:    true,
+				},
+			},
+		},
+		{
+			Name:        "baton_review_pr",
+			Description: "Structured multi-angle review checklist for a pull request or Baton issue delivery.",
+			Arguments: []mcpPromptArgument{
+				{
+					Name:        "issue",
+					Description: "Optional Baton issue identifier or PR reference.",
+					Required:    false,
+				},
+			},
+		},
+	}
+}
+
+func (s *mcpStdioServer) handleResourcesRead(ctx context.Context, req jsonRPCRequest) jsonRPCResponse {
+	var params struct {
+		URI string `json:"uri"`
+	}
+	if len(req.Params) == 0 || json.Unmarshal(req.Params, &params) != nil || strings.TrimSpace(params.URI) == "" {
+		return newJSONRPCErrorResponse(req.ID, jsonRPCInvalidParams, "Expected resource read params with a non-empty uri")
+	}
+	uri := strings.TrimSpace(params.URI)
+
+	var (
+		payload any
+		err     error
+	)
+	switch uri {
+	case "baton://workspace/roster":
+		payload, err = s.fetchRoster(ctx, "")
+	case "baton://issues/open":
+		payload, err = s.fetchOpenIssues(ctx)
+	default:
+		return newJSONRPCErrorResponse(req.ID, jsonRPCInvalidParams, fmt.Sprintf("Unknown resource URI: %s", uri))
+	}
+	if err != nil {
+		return newJSONRPCErrorResponse(req.ID, jsonRPCInternalError, err.Error())
+	}
+	encoded, marshalErr := json.MarshalIndent(payload, "", "  ")
+	if marshalErr != nil {
+		return newJSONRPCErrorResponse(req.ID, jsonRPCInternalError, fmt.Sprintf("encode resource %s: %v", uri, marshalErr))
+	}
+	return jsonRPCResponse{
+		JSONRPC: "2.0",
+		ID:      req.ID,
+		Result: map[string]any{
+			"contents": []mcpResourceContent{{
+				URI:      uri,
+				MimeType: "application/json",
+				Text:     redactTokens(string(encoded)),
+			}},
+		},
+	}
+}
+
+func (s *mcpStdioServer) fetchOpenIssues(ctx context.Context) (map[string]any, error) {
+	client, wsID, err := s.resolveWorkspaceClient(ctx, "")
+	if err != nil {
+		return nil, err
+	}
+	var resp struct {
+		Issues     []map[string]any `json:"issues"`
+		NextCursor *string          `json:"next_cursor"`
+	}
+	if err := client.Do(ctx, http.MethodGet, issuesPath+"?limit=50", nil, &resp); err != nil {
+		return nil, err
+	}
+	openIssues := make([]map[string]any, 0, len(resp.Issues))
+	for _, issue := range resp.Issues {
+		status, _ := issue["status_key"].(string)
+		switch strings.ToLower(strings.TrimSpace(status)) {
+		case "done", "cancelled", "canceled":
+			continue
+		default:
+			openIssues = append(openIssues, issue)
+		}
+	}
+	return map[string]any{
+		"workspace_id": wsID,
+		"issues":       openIssues,
+	}, nil
+}
+
+func (s *mcpStdioServer) handlePromptsGet(req jsonRPCRequest) jsonRPCResponse {
+	var params struct {
+		Name      string            `json:"name"`
+		Arguments map[string]string `json:"arguments"`
+	}
+	if len(req.Params) == 0 || json.Unmarshal(req.Params, &params) != nil || strings.TrimSpace(params.Name) == "" {
+		return newJSONRPCErrorResponse(req.ID, jsonRPCInvalidParams, "Expected prompt get params with a prompt name")
+	}
+	name := strings.TrimSpace(params.Name)
+	switch name {
+	case "baton_deliver_issue":
+		issue := strings.TrimSpace(params.Arguments["issue"])
+		if issue == "" {
+			return newJSONRPCErrorResponse(req.ID, jsonRPCInvalidParams, "Prompt baton_deliver_issue requires a non-empty 'issue' argument")
+		}
+		text := fmt.Sprintf(
+			"Deliver Baton issue %s:\n"+
+				"1. Call baton_get_issue for %s to inspect requirements, acceptance criteria, and recent comments.\n"+
+				"2. Implement the requested change with minimal scope, honoring architecture boundaries and existing conventions.\n"+
+				"3. Add or update unit/regression tests and verify build, vet, and test suites pass cleanly.\n"+
+				"4. Post a concise delivery summary using baton_add_comment and move %s to the next workflow status with baton_move_issue.",
+			issue, issue, issue,
+		)
+		return jsonRPCResponse{
+			JSONRPC: "2.0",
+			ID:      req.ID,
+			Result: map[string]any{
+				"description": "Structured workflow to inspect, implement, verify, and deliver a Baton issue.",
+				"messages": []mcpPromptMessage{{
+					Role: "user",
+					Content: mcpTextContent{
+						Type: "text",
+						Text: text,
+					},
+				}},
+			},
+		}
+	case "baton_review_pr":
+		issue := strings.TrimSpace(params.Arguments["issue"])
+		target := "this pull request"
+		if issue != "" {
+			target = fmt.Sprintf("pull request / issue %s", issue)
+		}
+		text := fmt.Sprintf(
+			"Review %s across four explicit angles:\n"+
+				"1. Architecture & Boundaries: check package/layer direction, schema/API compatibility, and engine agnosticism.\n"+
+				"2. Security & Isolation: verify workspace scoping, authz/authn checks, path validation, and secret redaction.\n"+
+				"3. Concurrency & Failure Modes: verify lock ordering, race safety, timeouts, and cleanup on partial failures.\n"+
+				"4. Tests & Verification: confirm deterministic regression coverage and green test runs before approving.",
+			target,
+		)
+		return jsonRPCResponse{
+			JSONRPC: "2.0",
+			ID:      req.ID,
+			Result: map[string]any{
+				"description": "Structured multi-angle review checklist for a pull request or Baton issue delivery.",
+				"messages": []mcpPromptMessage{{
+					Role: "user",
+					Content: mcpTextContent{
+						Type: "text",
+						Text: text,
+					},
+				}},
+			},
+		}
+	default:
+		return newJSONRPCErrorResponse(req.ID, jsonRPCInvalidParams, fmt.Sprintf("Unknown prompt: %s", name))
 	}
 }
 
@@ -749,6 +999,17 @@ func (s *mcpStdioServer) handleToolsCall(ctx context.Context, req jsonRPCRequest
 	}
 	if len(req.Params) == 0 || json.Unmarshal(req.Params, &params) != nil || strings.TrimSpace(params.Name) == "" {
 		return newJSONRPCErrorResponse(req.ID, jsonRPCInvalidParams, "Expected tool call params with a tool name")
+	}
+
+	if isReadOnlyChatScope() && !isReadOnlyMCPTool(params.Name) {
+		switch params.Name {
+		case "baton_create_issue", "baton_move_issue", "baton_assign_issue", "baton_add_comment":
+			return jsonRPCResponse{
+				JSONRPC: "2.0",
+				ID:      req.ID,
+				Result:  toolErrorResult(authError(fmt.Sprintf("tool %q is not permitted in read-only chat scope", params.Name))),
+			}
+		}
 	}
 
 	var (
@@ -1400,9 +1661,17 @@ func (s *mcpStdioServer) callListRoster(ctx context.Context, raw json.RawMessage
 	if err := decodeToolArgs(raw, &args); err != nil {
 		return toolErrorResult(err)
 	}
-	client, wsID, err := s.resolveWorkspaceClient(ctx, args.Workspace)
+	roster, err := s.fetchRoster(ctx, args.Workspace)
 	if err != nil {
 		return toolErrorResult(err)
+	}
+	return toolSuccessResult(roster)
+}
+
+func (s *mcpStdioServer) fetchRoster(ctx context.Context, workspace string) (map[string]any, error) {
+	client, wsID, err := s.resolveWorkspaceClient(ctx, workspace)
+	if err != nil {
+		return nil, err
 	}
 
 	var agentsResp struct {
@@ -1415,14 +1684,14 @@ func (s *mcpStdioServer) callListRoster(ctx context.Context, raw json.RawMessage
 		} `json:"agents"`
 	}
 	if err := client.Do(ctx, http.MethodGet, agentsPath, nil, &agentsResp); err != nil {
-		return toolErrorResult(err)
+		return nil, err
 	}
 
 	var squadsResp struct {
 		Squads []squadRow `json:"squads"`
 	}
 	if err := client.Do(ctx, http.MethodGet, squadsPath, nil, &squadsResp); err != nil {
-		return toolErrorResult(err)
+		return nil, err
 	}
 
 	runtimesByID := make(map[string]runtimeRow)
@@ -1434,7 +1703,7 @@ func (s *mcpStdioServer) callListRoster(ctx context.Context, raw json.RawMessage
 		if err := client.Do(ctx, http.MethodGet, runtimesPath, nil, &runtimesResp); err != nil {
 			var apiErr *APIError
 			if !errors.As(err, &apiErr) || (apiErr.Status != http.StatusForbidden && apiErr.Status != http.StatusUnauthorized && apiErr.Status != http.StatusNotFound) {
-				return toolErrorResult(err)
+				return nil, err
 			}
 		} else {
 			runtimesList = runtimesResp.Runtimes
@@ -1485,12 +1754,12 @@ func (s *mcpStdioServer) callListRoster(ctx context.Context, raw json.RawMessage
 		})
 	}
 
-	return toolSuccessResult(map[string]any{
+	return map[string]any{
 		"workspace_id": wsID,
 		"agents":       rosterAgents,
 		"squads":       rosterSquads,
 		"runtimes":     runtimesList,
-	})
+	}, nil
 }
 
 func mcpConnectCommand(deps Deps, workspaceFlag, serverFlag *string) *cobra.Command {

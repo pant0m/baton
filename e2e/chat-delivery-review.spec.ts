@@ -150,7 +150,8 @@ test("a second member receives a frozen delivery, returns it and approves the re
     await ownerPanel.getByLabel(t("reviewTaskCriteria")).fill("1.2%");
     await ownerPanel.getByRole("button", { name: t("reviewSaveCriteria") }).click();
     await reviewerPage.goto(`/${ws.slug}/reviews`);
-    await reviewerPage.getByRole("link", { name: `${identifier} · Gray release` }).click();
+    await expect(reviewerPage.getByText(identifier, { exact: true })).toBeVisible();
+    await reviewerPage.getByRole("link", { name: "Gray release" }).click();
     let panel = reviewerPage.getByRole("region", { name: t("reviewTitle") });
     await expect(panel.getByText("0.8%", { exact: true })).toBeVisible();
     await panel.getByLabel(t("reviewReason")).fill("Explain uncertainty.");
@@ -285,7 +286,8 @@ test("project transfers check completed placements and offer delivery when the d
     await expect(projectSelect).toHaveValue(projectId);
     await expect(page.getByLabel(t("issueStatus"), { exact: true })).toHaveValue("in_review");
     await reviewerPage.goto(`/${ws.slug}/reviews`);
-    await reviewerPage.getByRole("link", { name: `${task.identifier} · Transfer the release report` }).click();
+    await expect(reviewerPage.getByText(task.identifier, { exact: true })).toBeVisible();
+    await reviewerPage.getByRole("link", { name: "Transfer the release report" }).click();
     await expect(reviewerPage.getByRole("region", { name: t("reviewTitle") })
       .getByText("Release totals reconciled for handoff.", { exact: true })).toBeVisible();
     const result = await reviewerPage.request.get(historyUrl, { headers: { "X-Workspace-ID": ws.id } });

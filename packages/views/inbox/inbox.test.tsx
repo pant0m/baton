@@ -1,0 +1,178 @@
+import { createApiClient, paths } from "@baton/core";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { expect, test, vi } from "vitest";
+import { t } from "../i18n";
+import { WorkspaceGuard } from "../platform/workspace-guard";
+import { AuthGuard } from "../shared/auth-guard";
+import { me, setup, workspace } from "../test-support";
+import { InboxPage } from "./inbox-page";
+
+const now = new Date().toISOString();
+
+function wireItem(overrides: Partial<{
+  id: string;
+  issue_id: string | null;
+  issue_identifier: string;
+  issue_title: string;
+  kind: string;
+  title: string;
+  body: string;
+  actor_name: string;
+  read_at: string | null;
+  archived_at: string | null;
+  snoozed_until: string | null;
+  created_at: string;
+}> = {}) {
+  return {
+    id: "inb-1",
+    workspace_id: workspace.id,
+    user_id: me.user.id,
+    issue_id: "issue-42",
+    issue_identifier: "BAT-42",
+    issue_title: "Ship unified inbox",
+    kind: "comment_mention",
+    title: "Mentioned you on BAT-42",
+    body: "Please check the new inbox layout",
+    actor_type: "member",
+    actor_id: "bob",
+    actor_name: "Bob",
+    read_at: null,
+    archived_at: null,
+    snoozed_until: null,
+    returned_at: null,
+    created_at: now,
+    ...overrides,
+  };
+}
+
+function mountInbox(tabs: {
+  inbox?: ReturnType<typeof wireItem>[];
+  snoozed?: ReturnType<typeof wireItem>[];
+  archived?: ReturnType<typeof wireItem>[];
+  unreadCount?: number;
+} = {}) {
+  const requests: { path: string; method: string; body: unknown }[] = [];
+  const state = {
+    inbox: tabs.inbox ?? [],
+    snoozed: tabs.snoozed ?? [],
+    archived: tabs.archived ?? [],
+    unreadCount: tabs.unreadCount ?? (tabs.inbox ?? []).filter(item => !item.read_at).length,
+  };
+  const fetch = vi.fn<typeof globalThis.fetch>(async (input, init) => {
+    const url = new URL(String(input));
+    const method = init?.method ?? "GET";
+    const body: unknown = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
+    requests.push({ path: url.pathname + url.search, method, body });
+    if (url.pathname === "/api/inbox" && method === "GET") {
+      const tab = (url.searchParams.get("tab") ?? "inbox") as "inbox" | "snoozed" | "archived";
+      return Response.json({ items: state[tab], unread_count: state.unreadCount });
+    }
+    if (method === "POST" && url.pathname.startsWith("/api/inbox/")) {
+      return new Response(null, { status: 204 });
+    }
+    return Response.json({ error: { code: "not_found", message: "not found" } }, { status: 404 });
+  });
+  const api = createApiClient({ baseUrl: "https://baton.test", fetch, getWorkspaceId: () => workspace.id });
+  return {
+    requests,
+    ...setup(
+      <AuthGuard><WorkspaceGuard slug={workspace.slug}><InboxPage /></WorkspaceGuard></AuthGuard>,
+      { api, cachedMe: me, navigation: { pathname: paths.inbox(workspace.slug) } },
+    ),
+  };
+}
+
+test("renders inbox event kinds, unread pill, mark read/unread, mark all read, snooze, archive, and click-to-navigate", async () => {
+  const items = [
+    wireItem({ id: "i1", kind: "issue_assigned", issue_identifier: "BAT-1", issue_title: "Assign task", read_at: null }),
+    wireItem({ id: "i2", kind: "comment_mention", issue_identifier: "BAT-2", issue_title: "Mention task", read_at: now }),
+    wireItem({ id: "i3", kind: "review_requested", issue_identifier: "BAT-3", issue_title: "Review task", read_at: null }),
+    wireItem({ id: "i4", kind: "run_completed", issue_identifier: "BAT-4", issue_title: "Run ok", read_at: now }),
+    wireItem({ id: "i5", kind: "run_failed", issue_identifier: "BAT-5", issue_title: "Run fail", read_at: now }),
+    wireItem({ id: "i6", kind: "pr_linked", issue_identifier: "BAT-6", issue_title: "PR link", read_at: now }),
+    wireItem({ id: "i7", kind: "pr_merged", issue_identifier: "BAT-7", issue_title: "PR merge", read_at: now }),
+    wireItem({ id: "i8", kind: "autopilot_triggered", issue_identifier: "BAT-8", issue_title: "Auto run", read_at: now }),
+  ];
+
+  const { requests, navigation } = mountInbox({ inbox: items, unreadCount: 2 });
+
+  expect(await screen.findByRole("heading", { level: 1, name: t("inboxTitle") })).toBeTruthy();
+  expect(await screen.findByText(t("inboxUnreadBadge", { count: 2 }))).toBeTruthy();
+
+  for (const label of [
+    t("inboxKindIssueAssigned"),
+    t("inboxKindCommentMention"),
+    t("inboxKindReviewRequested"),
+    t("inboxKindRunCompleted"),
+    t("inboxKindRunFailed"),
+    t("inboxKindPrLinked"),
+    t("inboxKindPrMerged"),
+    t("inboxKindAutopilotTriggered"),
+  ]) {
+    expect(screen.getByText(label)).toBeTruthy();
+  }
+
+  // Clicking an unread issue link marks it read and navigates to the issue.
+  const firstRow = screen.getByText("Assign task").closest("li")!;
+  fireEvent.click(within(firstRow).getByRole("link"));
+  await waitFor(() => expect(requests).toContainEqual({ path: "/api/inbox/i1/read", method: "POST", body: undefined }));
+  expect(navigation.push).toHaveBeenCalledWith(paths.issue(workspace.slug, "BAT-1"));
+
+  // Mark unread on an already read row.
+  const secondRow = screen.getByText("Mention task").closest("li")!;
+  fireEvent.click(within(secondRow).getByRole("button", { name: t("inboxMarkUnread") }));
+  await waitFor(() => expect(requests).toContainEqual({ path: "/api/inbox/i2/unread", method: "POST", body: undefined }));
+
+  // Snooze dropdown opens and posts snoozed_until.
+  fireEvent.click(within(firstRow).getByRole("button", { name: t("inboxSnooze") }));
+  const menu = screen.getByRole("menu", { name: t("inboxSnooze") });
+  expect(within(menu).getByRole("menuitem", { name: t("inboxSnooze1h") })).toBeTruthy();
+  expect(within(menu).getByRole("menuitem", { name: t("inboxSnooze3h") })).toBeTruthy();
+  expect(within(menu).getByRole("menuitem", { name: t("inboxSnoozeTomorrow") })).toBeTruthy();
+  expect(within(menu).getByRole("menuitem", { name: t("inboxSnoozeNextWeek") })).toBeTruthy();
+  fireEvent.click(within(menu).getByRole("menuitem", { name: t("inboxSnooze1h") }));
+  await waitFor(() => expect(requests.some(r => r.path === "/api/inbox/i1/snooze" && r.method === "POST")).toBe(true));
+
+  // Archive item.
+  fireEvent.click(within(firstRow).getByRole("button", { name: t("inboxArchive") }));
+  await waitFor(() => expect(requests).toContainEqual({ path: "/api/inbox/i1/archive", method: "POST", body: undefined }));
+
+  // Mark all read.
+  fireEvent.click(screen.getByRole("button", { name: t("inboxMarkAllRead") }));
+  await waitFor(() => expect(requests).toContainEqual({ path: "/api/inbox/read-all", method: "POST", body: undefined }));
+});
+
+test("supports snoozed and archived tabs with unsnooze/unarchive and renders empty states for all tabs", async () => {
+  const { requests } = mountInbox({
+    inbox: [],
+    snoozed: [wireItem({ id: "s1", issue_identifier: "BAT-9", issue_title: "Snoozed item", snoozed_until: "2026-12-05T09:00:00Z" })],
+    archived: [wireItem({ id: "a1", issue_identifier: "BAT-10", issue_title: "Archived item", archived_at: now })],
+    unreadCount: 0,
+  });
+
+  expect(await screen.findByText(t("inboxEmptyInboxTitle"))).toBeTruthy();
+  expect(screen.queryByRole("button", { name: t("inboxMarkAllRead") })).toBeNull();
+
+  const tabs = screen.getByRole("group", { name: t("inboxTabsLabel") });
+  fireEvent.click(within(tabs).getByRole("button", { name: t("inboxTabSnoozed") }));
+  expect(await screen.findByText("Snoozed item")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: t("inboxUnsnooze") }));
+  await waitFor(() => expect(requests).toContainEqual({ path: "/api/inbox/s1/unsnooze", method: "POST", body: undefined }));
+
+  fireEvent.click(within(tabs).getByRole("button", { name: t("inboxTabArchived") }));
+  expect(await screen.findByText("Archived item")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: t("inboxUnarchive") }));
+  await waitFor(() => expect(requests).toContainEqual({ path: "/api/inbox/a1/unarchive", method: "POST", body: undefined }));
+});
+
+test("shows empty states on empty snoozed and archived tabs", async () => {
+  mountInbox({ inbox: [], snoozed: [], archived: [], unreadCount: 0 });
+  expect(await screen.findByText(t("inboxEmptyInboxTitle"))).toBeTruthy();
+
+  const tabs = screen.getByRole("group", { name: t("inboxTabsLabel") });
+  fireEvent.click(within(tabs).getByRole("button", { name: t("inboxTabSnoozed") }));
+  expect(await screen.findByText(t("inboxEmptySnoozedTitle"))).toBeTruthy();
+
+  fireEvent.click(within(tabs).getByRole("button", { name: t("inboxTabArchived") }));
+  expect(await screen.findByText(t("inboxEmptyArchivedTitle"))).toBeTruthy();
+});

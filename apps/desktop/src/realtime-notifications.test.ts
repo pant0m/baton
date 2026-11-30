@@ -6,6 +6,7 @@ import {
   createNotificationTrackerState,
   normalizeCommentExcerpt,
   processRealtimeNotificationMessage,
+  resolveNotificationToggleSync,
   type DesktopNotificationCopy,
   type DesktopNotificationPayload,
   type NotificationIssueInfo,
@@ -507,6 +508,80 @@ describe("Desktop realtime notification preferences and routing", () => {
     assert.equal(
       normalizeCommentExcerpt("[@Alice](mention://member/u-1)   checked [spec](https://example.test)"),
       "@Alice checked spec",
+    );
+  });
+
+  it("refreshes inbox on inbox:changed even when desktop notifications are muted", async () => {
+    let refreshes = 0;
+    const muted = createHarness({
+      notificationsEnabled: false,
+      preferences: { ...allEnabled, desktopEnabled: false },
+      onInboxChanged: () => {
+        refreshes += 1;
+      },
+    });
+
+    await processRealtimeNotificationMessage(
+      muted.adapter,
+      muted.state,
+      JSON.stringify({ type: "inbox:changed", workspace_id: "ws-other", payload: {} }),
+    );
+    assert.equal(refreshes, 0);
+
+    await processRealtimeNotificationMessage(
+      muted.adapter,
+      muted.state,
+      frame("inbox:changed", {}),
+    );
+    assert.equal(refreshes, 1);
+    assert.equal(muted.notifications.length, 0);
+  });
+
+  it("resolves two-way desktop notification toggle sync without loops", () => {
+    assert.deepEqual(
+      resolveNotificationToggleSync(
+        { bridgeEnabled: null, serverEnabled: null },
+        { bridgeEnabled: true, serverEnabled: null },
+      ),
+      { kind: "none" },
+    );
+    assert.deepEqual(
+      resolveNotificationToggleSync(
+        { bridgeEnabled: true, serverEnabled: true },
+        { bridgeEnabled: true, serverEnabled: true },
+      ),
+      { kind: "none" },
+    );
+    // Initial hydration mismatch aligns bridge to persisted server preference regardless of arrival order.
+    assert.deepEqual(
+      resolveNotificationToggleSync(
+        { bridgeEnabled: true, serverEnabled: null },
+        { bridgeEnabled: true, serverEnabled: false },
+      ),
+      { kind: "update_bridge", enabled: false },
+    );
+    assert.deepEqual(
+      resolveNotificationToggleSync(
+        { bridgeEnabled: null, serverEnabled: false },
+        { bridgeEnabled: true, serverEnabled: false },
+      ),
+      { kind: "update_bridge", enabled: false },
+    );
+    // Server preference toggled -> sync bridge.
+    assert.deepEqual(
+      resolveNotificationToggleSync(
+        { bridgeEnabled: true, serverEnabled: true },
+        { bridgeEnabled: true, serverEnabled: false },
+      ),
+      { kind: "update_bridge", enabled: false },
+    );
+    // Desktop bridge toggle changed -> sync server preference.
+    assert.deepEqual(
+      resolveNotificationToggleSync(
+        { bridgeEnabled: true, serverEnabled: true },
+        { bridgeEnabled: false, serverEnabled: true },
+      ),
+      { kind: "update_server", enabled: false },
     );
   });
 });

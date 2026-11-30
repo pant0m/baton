@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 const timestamp = z.iso.datetime({ offset: true });
-const transports = z.enum(["stdio", "http"]);
+const transports = z.enum(["stdio", "http", "sse"]);
 const keys = z.array(z.string()).nullish().transform(items => items ?? []);
 
 const mcpMetadata = z.object({
@@ -102,6 +102,16 @@ export const CreateMCPServerSchema = z.discriminatedUnion("transport", [
   z.object({
     ...createFields,
     transport: z.literal("http"),
+    url: nonBlank,
+    headers: configPatch.optional(),
+    command: z.never().optional(),
+    args: z.never().optional(),
+    env: z.never().optional(),
+    cwd: z.never().optional(),
+  }),
+  z.object({
+    ...createFields,
+    transport: z.literal("sse"),
     url: nonBlank,
     headers: configPatch.optional(),
     command: z.never().optional(),

@@ -64,6 +64,7 @@ type CommentService struct {
 	now     func() time.Time
 	hooks   CommentHooks
 	Runs    *RunService
+	Inbox   *InboxService
 }
 
 func NewCommentService(pool *pgxpool.Pool, queries *db.Queries, now func() time.Time, hooks CommentHooks) *CommentService {
@@ -168,9 +169,15 @@ func (s *CommentService) CreateWithRouting(ctx context.Context, wsID uuid.UUID, 
 	})
 	var out CreateCommentResult
 	var effects commentRoutingEffects
+	var notifyIssue db.Issue
+	var notifyPrefix string
+	var notifyParentAuthor *Actor
 	create := func(tx pgx.Tx, lockWorkspace bool) error {
 		out = CreateCommentResult{}
 		effects = commentRoutingEffects{}
+		notifyIssue = db.Issue{}
+		notifyPrefix = ""
+		notifyParentAuthor = nil
 		q := s.queries.WithTx(tx)
 		ws, err := issueWorkspace(ctx, q, wsID)
 		if err != nil {
@@ -245,8 +252,13 @@ func (s *CommentService) CreateWithRouting(ctx context.Context, wsID uuid.UUID, 
 				return err
 			}
 			parent = reply
+			if reply.AuthorType == ActorMember && reply.AuthorID != uuid.Nil {
+				notifyParentAuthor = &Actor{Type: reply.AuthorType, ID: reply.AuthorID}
+			}
 			params.RootID = pgconv.UUID(rootID)
 		}
+		notifyIssue = issue
+		notifyPrefix = ws.IssuePrefix
 		var source db.Run
 		if fromRun {
 			source, err = q.GetRunInternal(ctx, db.GetRunInternalParams{WorkspaceID: wsID, ID: principal.RunID})
@@ -310,8 +322,53 @@ func (s *CommentService) CreateWithRouting(ctx context.Context, wsID uuid.UUID, 
 				s.Runs.notifySteer(input.run, input.row)
 			}
 		}
+		if s.Inbox != nil && notifyIssue.ID != uuid.Nil {
+			s.notifyCommentInbox(ctx, wsID, notifyPrefix, notifyIssue, actor, out.Comment, notifyParentAuthor)
+		}
 	}
 	return out, nil
+}
+
+func (s *CommentService) notifyCommentInbox(ctx context.Context, wsID uuid.UUID, prefix string, issue db.Issue, actor Actor, comment Comment, parentAuthor *Actor) {
+	recipients := make(map[uuid.UUID]bool)
+	for _, m := range comment.Mentions {
+		if m.Type == ActorMember && m.ID != uuid.Nil {
+			if ok, err := isIssueMember(ctx, s.queries, wsID, m.ID); err == nil && ok {
+				recipients[m.ID] = true
+			}
+		}
+	}
+	if parentAuthor != nil && parentAuthor.Type == ActorMember && parentAuthor.ID != uuid.Nil {
+		recipients[parentAuthor.ID] = true
+	}
+	if issue.AssigneeType.String == ActorMember && issue.AssigneeID.Valid {
+		recipients[issue.AssigneeID.Bytes] = true
+	}
+	if issue.CreatorType == ActorMember && issue.CreatorID != uuid.Nil {
+		recipients[issue.CreatorID] = true
+	}
+	if actor.Type == ActorMember {
+		delete(recipients, actor.ID)
+	}
+	if len(recipients) == 0 {
+		return
+	}
+	identifier := FormatIssueIdentifier(prefix, issue.Number)
+	issueID := issue.ID
+	actorID := actor.ID
+	for userID := range recipients {
+		s.Inbox.NotifyBestEffort(ctx, CreateInboxItemInput{
+			WorkspaceID: wsID,
+			UserID:      userID,
+			IssueID:     &issueID,
+			Kind:        "comment_mention",
+			Title:       fmt.Sprintf("New comment on %s: %s", identifier, issue.Title),
+			Body:        comment.Body,
+			ActorType:   actor.Type,
+			ActorID:     &actorID,
+			Details:     map[string]any{"comment_id": comment.ID},
+		})
+	}
 }
 
 func replayComment(ctx context.Context, q *db.Queries, prior db.Comment, request db.CreateCommentParams, attachments []uuid.UUID) (CreateCommentResult, error) {

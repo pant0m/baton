@@ -341,3 +341,88 @@ test("docker_worktree local directories display and edit container image alongsi
     },
   ]);
 });
+
+test("resources panel warns when docker_worktree runtime lacks dockerSandbox and edits PreComplete Verification checks", async () => {
+  let dockerDir = {
+    id: "dir-verify",
+    project_id: project.id,
+    kind: "local_directory",
+    label: "Verify Dir",
+    position: 0,
+    ref: {
+      machine_id: "machine-no-docker",
+      path: "/Users/dev/verify",
+      mode: "docker_worktree",
+      docker_image: "node:22",
+      auto_pr: false,
+      base_branch: "",
+    },
+    verification_policy: null as unknown,
+    created_by: "alice",
+    created_at: "2026-11-27T00:00:00Z",
+    updated_at: "2026-11-27T00:00:00Z",
+  };
+  const { writes } = mountProject(<ProjectPage id={project.id} />, (path, method, body) => {
+    if (path === "/api/runtimes") {
+      return Response.json({
+        runtimes: [{
+          id: "rt-no-docker",
+          workspace_id: "one",
+          owner_user_id: "alice",
+          machine_id: "machine-no-docker",
+          machine_name: "Laptop",
+          cli_kind: "codex",
+          cli_version: "1.0.0",
+          max_concurrency: 1,
+          capabilities: { local_worktree: true, docker_sandbox: false },
+          boot_id: "b1",
+          generation: 1,
+          last_heartbeat_at: "2026-11-27T00:00:00Z",
+          created_at: "2026-11-27T00:00:00Z",
+          updated_at: "2026-11-27T00:00:00Z",
+          online: true,
+        }],
+      });
+    }
+    if (path === resourcesPath && method === "GET") return Response.json({ resources: [dockerDir] });
+    if (path === `${resourcesPath}/dir-verify` && method === "PATCH") {
+      const patch = body as { verification_policy?: unknown };
+      dockerDir = { ...dockerDir, verification_policy: patch.verification_policy ?? null };
+      return Response.json(dockerDir);
+    }
+  });
+
+  expect(await screen.findByText("Verify Dir")).toBeTruthy();
+  expect(await screen.findByText(t("projectDockerSandboxUnsupportedHint"))).toBeTruthy();
+
+  click(t("projectEditResource", { name: "Verify Dir" }));
+  const editDialog = within(screen.getByRole("dialog", { name: t("projectEditLocalDirectory") }));
+  expect(editDialog.getByText(t("projectDockerSandboxUnsupportedHint"))).toBeTruthy();
+
+  // Open PreComplete Verification editor and add a check.
+  fireEvent.click(editDialog.getByText(t("projectVerificationHeading")));
+  fireEvent.click(editDialog.getByRole("button", { name: t("projectVerificationAddCheck") }));
+  fireEvent.change(editDialog.getByLabelText(t("projectVerificationCheckName")), { target: { value: "unit-tests" } });
+  fireEvent.change(editDialog.getByLabelText(t("projectVerificationCheckCommand")), { target: { value: "pnpm test" } });
+  fireEvent.change(editDialog.getByLabelText(t("projectVerificationTimeout")), { target: { value: "180" } });
+  fireEvent.change(editDialog.getByLabelText(t("projectVerificationMaxRepair")), { target: { value: "2" } });
+  fireEvent.click(editDialog.getByRole("checkbox", { name: t("projectVerificationBlockOnFailure") }));
+
+  fireEvent.click(editDialog.getByRole("button", { name: t("save") }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+  expect(writes).toEqual([
+    {
+      path: `${resourcesPath}/dir-verify`,
+      method: "PATCH",
+      body: {
+        verification_policy: {
+          checks: [{ name: "unit-tests", command: "pnpm test", timeout_seconds: 180 }],
+          max_repair_attempts: 2,
+          block_on_failure: true,
+        },
+      },
+    },
+  ]);
+  expect(await screen.findByText(t("projectVerificationChecksBadge", { count: 1 }))).toBeTruthy();
+});

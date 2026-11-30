@@ -7,8 +7,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 
 	"baton/server/pkg/agent"
@@ -22,6 +26,8 @@ var engine = agent.MustEngine(agent.KindClaude)
 // matching the other Claude messages of this package; probes
 // use the engine display name.
 const runName = "Claude"
+
+const defaultToolSearchEnv = "auto:10%"
 
 type Adapter struct {
 	BinaryPath string
@@ -69,6 +75,16 @@ func cliModel(model string) string {
 	return model
 }
 
+func ensureDefaultEnv(env []string, key, value string) []string {
+	prefix := key + "="
+	for _, entry := range env {
+		if strings.HasPrefix(entry, prefix) {
+			return env
+		}
+	}
+	return append(env, prefix+value)
+}
+
 func (a Adapter) Start(ctx context.Context, opts agent.RunOptions) (agent.Session, error) {
 	if opts.Mode != "" && opts.Mode != "json" && opts.Mode != "rpc" {
 		return nil, errors.New("unsupported Claude run mode")
@@ -80,9 +96,10 @@ func (a Adapter) Start(ctx context.Context, opts agent.RunOptions) (agent.Sessio
 	if err != nil {
 		return nil, err
 	}
-	servers := cliproc.MergeMCP(opts.WorkspaceMCP, opts.AgentPrivateMCP)
+	env = ensureDefaultEnv(env, "ENABLE_TOOL_SEARCH", defaultToolSearchEnv)
+	servers := cliproc.MergeMCPWithBaton(opts.WorkspaceMCP, opts.AgentPrivateMCP, opts.BatonEnv, opts.Container)
 	redactor := agent.NewRedactor(append(secrets, agent.MCPSecrets(servers)...)...)
-	prompt := withSkills(opts.Prompt, opts.SkillPaths)
+	prompt := opts.Prompt
 	if len(prompt) > cliproc.MaxPromptBytes {
 		return nil, errors.New("Claude prompt exceeds 1 MiB")
 	}
@@ -111,26 +128,59 @@ func (a Adapter) Start(ctx context.Context, opts agent.RunOptions) (agent.Sessio
 	if opts.SessionID != "" {
 		args = append(args, "--resume", opts.SessionID)
 	}
+
 	var extraMounts []agent.MountSpec
-	for _, dir := range skillDirs(opts.WorkDir, opts.SkillPaths) {
-		args = append(args, "--add-dir", dir)
-		extraMounts = append(extraMounts, agent.MountSpec{HostPath: dir, ContainerPath: dir, ReadOnly: true})
-	}
-	cleanup := func() {}
-	if len(servers) > 0 {
-		path, err := writeMCPConfig(servers)
-		if err != nil {
-			return nil, errors.New(redactor.RedactString(err.Error()))
+	var cleanups []func()
+	runCleanup := func() {
+		for i := len(cleanups) - 1; i >= 0; i-- {
+			cleanups[i]()
 		}
-		cleanup = func() { _ = os.Remove(path) }
+	}
+
+	effectiveSkills := collectEffectiveSkills(opts.Skills, opts.SkillPaths)
+	if len(effectiveSkills) > 0 {
+		runPluginDir, pluginCleanup, pluginErr := materializeRunSkillPlugin(effectiveSkills)
+		if pluginErr != nil {
+			runCleanup()
+			return nil, errors.New(redactor.RedactString(pluginErr.Error()))
+		}
+		cleanups = append(cleanups, pluginCleanup)
+		args = append(args, "--plugin-dir", runPluginDir)
+		extraMounts = append(extraMounts, agent.MountSpec{
+			HostPath:      runPluginDir,
+			ContainerPath: runPluginDir,
+			ReadOnly:      true,
+		})
+	}
+	for _, plugin := range opts.Plugins {
+		dir := strings.TrimSpace(plugin.DirPath)
+		if dir == "" {
+			continue
+		}
+		args = append(args, "--plugin-dir", dir)
+		extraMounts = append(extraMounts, agent.MountSpec{
+			HostPath:      dir,
+			ContainerPath: dir,
+			ReadOnly:      true,
+		})
+	}
+
+	if len(servers) > 0 {
+		path, mcpErr := writeMCPConfig(servers)
+		if mcpErr != nil {
+			runCleanup()
+			return nil, errors.New(redactor.RedactString(mcpErr.Error()))
+		}
+		cleanups = append(cleanups, func() { _ = os.Remove(path) })
 		args = append(args, "--mcp-config", path)
 		extraMounts = append(extraMounts, agent.MountSpec{HostPath: path, ContainerPath: path, ReadOnly: true})
 	}
 	args = append(args, opts.CustomArgs...)
-	container, _ := opts.Container.ForRun(opts.WorkDir, opts.SessionDir, opts.SkillPaths, extraMounts...)
+	allSkillPaths := cliproc.AllSkillPaths(opts.Skills, opts.SkillPaths)
+	container, _ := opts.Container.ForRun(opts.WorkDir, opts.SessionDir, allSkillPaths, extraMounts...)
 	spec := cliproc.Spec{
 		Name: runName, Binary: a.binary(), Args: args, Env: env, Dir: opts.WorkDir, Stdin: prompt,
-		Timeout: opts.Timeout, Redactor: redactor, Cleanup: cleanup, Parser: &parser{}, Container: container,
+		Timeout: opts.Timeout, Redactor: redactor, Cleanup: runCleanup, Parser: &parser{}, Container: container,
 	}
 	if steerable {
 		return startSteerable(ctx, spec, prompt)
@@ -138,42 +188,198 @@ func (a Adapter) Start(ctx context.Context, opts agent.RunOptions) (agent.Sessio
 	return cliproc.Start(ctx, spec)
 }
 
-// withSkills points the agent at staged skills instead of copying them into the repository.
-func withSkills(prompt string, paths []string) string {
-	if len(paths) == 0 {
-		return prompt
-	}
-	var note strings.Builder
-	note.WriteString("Baton made these skills available for this run. Each path is a skill directory or SKILL.md file; " +
-		"read a skill's SKILL.md before doing work it covers.\n")
-	for _, path := range paths {
-		note.WriteString("- ")
-		note.WriteString(path)
-		note.WriteByte('\n')
-	}
-	note.WriteByte('\n')
-	note.WriteString(prompt)
-	return note.String()
-}
-
-// skillDirs lists the distinct parents of skills outside the working directory.
-func skillDirs(workDir string, paths []string) []string {
-	var dirs []string
-	seen := make(map[string]bool)
-	for _, path := range paths {
-		if rel, err := filepath.Rel(workDir, path); workDir != "" && err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+func collectEffectiveSkills(skills []agent.StagedSkill, fallbackPaths []string) []agent.StagedSkill {
+	seen := make(map[string]bool, len(skills)+len(fallbackPaths))
+	out := make([]agent.StagedSkill, 0, len(skills)+len(fallbackPaths))
+	for _, s := range skills {
+		p := strings.TrimSpace(s.DirPath)
+		if p == "" || seen[p] {
 			continue
 		}
-		dir := filepath.Dir(path)
-		if filepath.Base(path) == "SKILL.md" {
-			dir = filepath.Dir(dir)
+		seen[p] = true
+		out = append(out, s)
+	}
+	for _, raw := range fallbackPaths {
+		p := strings.TrimSpace(raw)
+		if p == "" || seen[p] {
+			continue
 		}
-		if !seen[dir] {
-			seen[dir] = true
-			dirs = append(dirs, dir)
+		seen[p] = true
+		out = append(out, agent.StagedSkill{
+			Name:    inferSkillSlugName(p),
+			DirPath: p,
+		})
+	}
+	slices.SortFunc(out, func(a, b agent.StagedSkill) int {
+		na := strings.ToLower(strings.TrimSpace(a.Name))
+		nb := strings.ToLower(strings.TrimSpace(b.Name))
+		if c := strings.Compare(na, nb); c != 0 {
+			return c
+		}
+		return strings.Compare(a.DirPath, b.DirPath)
+	})
+	return out
+}
+
+func inferSkillSlugName(p string) string {
+	clean := filepath.Clean(strings.TrimSpace(p))
+	base := filepath.Base(clean)
+	if strings.EqualFold(base, "SKILL.md") {
+		base = filepath.Base(filepath.Dir(clean))
+	}
+	base = strings.TrimSuffix(base, ".md")
+	if base == "" || base == "." || base == string(filepath.Separator) {
+		return "skill"
+	}
+	return base
+}
+
+func sanitizeSkillSlug(name string) string {
+	var b strings.Builder
+	for _, r := range strings.ToLower(name) {
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') {
+			b.WriteRune(r)
+		} else if b.Len() > 0 && !strings.HasSuffix(b.String(), "-") {
+			b.WriteByte('-')
+		}
+		if b.Len() >= 48 {
+			break
 		}
 	}
-	return dirs
+	if v := strings.TrimSuffix(b.String(), "-"); v != "" {
+		return v
+	}
+	return "skill"
+}
+
+// materializeRunSkillPlugin synthesizes a clean run-scoped plugin directory
+// `<tmp>/baton-run-plugin/` containing `.claude-plugin/plugin.json` and
+// `skills/<slug>/` for Claude Code native `--plugin-dir` progressive disclosure.
+func materializeRunSkillPlugin(skills []agent.StagedSkill) (string, func(), error) {
+	tmpRoot, err := os.MkdirTemp("", "baton-claude-plugin-*")
+	if err != nil {
+		return "", nil, fmt.Errorf("create Claude plugin dir: %w", err)
+	}
+	cleanup := func() { _ = os.RemoveAll(tmpRoot) }
+
+	pluginDir := filepath.Join(tmpRoot, "baton-run-plugin")
+	manifestDir := filepath.Join(pluginDir, ".claude-plugin")
+	skillsRoot := filepath.Join(pluginDir, "skills")
+	if err := os.MkdirAll(manifestDir, 0700); err != nil {
+		cleanup()
+		return "", nil, err
+	}
+	if err := os.MkdirAll(skillsRoot, 0700); err != nil {
+		cleanup()
+		return "", nil, err
+	}
+	manifest := `{"name":"baton-run-skills","version":"1.0.0","description":"Baton staged run skills"}`
+	if err := os.WriteFile(filepath.Join(manifestDir, "plugin.json"), []byte(manifest+"\n"), 0600); err != nil {
+		cleanup()
+		return "", nil, err
+	}
+
+	usedSlugs := make(map[string]bool, len(skills))
+	for _, skill := range skills {
+		baseName := strings.TrimSpace(skill.Name)
+		if baseName == "" {
+			baseName = inferSkillSlugName(skill.DirPath)
+		}
+		slug := sanitizeSkillSlug(baseName)
+		if usedSlugs[slug] {
+			for n := 2; ; n++ {
+				cand := slug + "-" + strconv.Itoa(n)
+				if !usedSlugs[cand] {
+					slug = cand
+					break
+				}
+			}
+		}
+		usedSlugs[slug] = true
+
+		dstDir := filepath.Join(skillsRoot, slug)
+		if err := copySkillIntoPluginDir(skill, dstDir); err != nil {
+			cleanup()
+			return "", nil, fmt.Errorf("stage Claude plugin skill %q: %w", baseName, err)
+		}
+	}
+	return pluginDir, cleanup, nil
+}
+
+func copySkillIntoPluginDir(skill agent.StagedSkill, dstDir string) error {
+	src := strings.TrimSpace(skill.DirPath)
+	info, err := os.Stat(src)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			if mkErr := os.MkdirAll(dstDir, 0700); mkErr != nil {
+				return mkErr
+			}
+			name := strings.TrimSpace(skill.Name)
+			if name == "" {
+				name = inferSkillSlugName(src)
+			}
+			desc := strings.TrimSpace(skill.Description)
+			if desc == "" {
+				desc = name
+			}
+			stub := fmt.Sprintf("---\nname: %s\ndescription: %s\n---\n", name, desc)
+			return os.WriteFile(filepath.Join(dstDir, "SKILL.md"), []byte(stub), 0600)
+		}
+		return err
+	}
+	if info.IsDir() {
+		return copyDirNoSymlinks(src, dstDir)
+	}
+	if strings.EqualFold(filepath.Base(src), "SKILL.md") {
+		return copyDirNoSymlinks(filepath.Dir(src), dstDir)
+	}
+	if err := os.MkdirAll(dstDir, 0700); err != nil {
+		return err
+	}
+	return copyRegularFile(src, filepath.Join(dstDir, "SKILL.md"))
+}
+
+func copyDirNoSymlinks(srcDir, dstDir string) error {
+	if err := os.MkdirAll(dstDir, 0700); err != nil {
+		return err
+	}
+	return filepath.WalkDir(srcDir, func(current string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		rel, err := filepath.Rel(srcDir, current)
+		if err != nil {
+			return err
+		}
+		if rel == "." {
+			return nil
+		}
+		if d.Type()&os.ModeSymlink != 0 {
+			return nil
+		}
+		target := filepath.Join(dstDir, rel)
+		if d.IsDir() {
+			return os.MkdirAll(target, 0700)
+		}
+		if !d.Type().IsRegular() {
+			return nil
+		}
+		return copyRegularFile(current, target)
+	})
+}
+
+func copyRegularFile(src, dst string) error {
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0600)
+	if err != nil {
+		return err
+	}
+	_, copyErr := io.Copy(out, in)
+	return errors.Join(copyErr, out.Close())
 }
 
 // writeMCPConfig stores managed servers in a private file for --mcp-config.
@@ -200,11 +406,11 @@ func writeMCPConfig(servers []protocol.MCPServerConfig) (string, error) {
 			if server.Cwd != "" {
 				entry["cwd"] = server.Cwd
 			}
-		case "http":
+		case "http", "sse":
 			if server.URL == "" {
 				continue
 			}
-			entry["type"] = "http"
+			entry["type"] = server.Transport
 			entry["url"] = server.URL
 			if len(server.Headers) > 0 {
 				entry["headers"] = server.Headers

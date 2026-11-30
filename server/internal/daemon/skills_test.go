@@ -2,13 +2,16 @@ package daemon
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
+	"baton/server/pkg/agent"
 	"baton/server/pkg/protocol"
 	"github.com/google/uuid"
 )
@@ -23,7 +26,7 @@ func writeTestFile(t *testing.T, file, data string) {
 	}
 }
 
-func injectSkills(t *testing.T, ctx context.Context, manager SkillManager, id uuid.UUID, work string, skills []protocol.SkillBundle) ([]string, error) {
+func injectStagedSkills(t *testing.T, ctx context.Context, manager SkillManager, id uuid.UUID, work string, skills []protocol.SkillBundle) ([]agent.StagedSkill, error) {
 	t.Helper()
 	root, err := os.OpenRoot(work)
 	if err != nil {
@@ -31,6 +34,15 @@ func injectSkills(t *testing.T, ctx context.Context, manager SkillManager, id uu
 	}
 	defer root.Close()
 	return manager.inject(ctx, id, root, skills)
+}
+
+func injectSkills(t *testing.T, ctx context.Context, manager SkillManager, id uuid.UUID, work string, skills []protocol.SkillBundle) ([]string, error) {
+	t.Helper()
+	staged, err := injectStagedSkills(t, ctx, manager, id, work, skills)
+	if err != nil {
+		return nil, err
+	}
+	return skillPathsOf(staged), nil
 }
 
 func TestSkillsStagePrivatelyAndPreserveRepo(t *testing.T) {
@@ -43,58 +55,86 @@ func TestSkillsStagePrivatelyAndPreserveRepo(t *testing.T) {
 		{Name: "shared", Content: original, Files: []protocol.SkillFileBundle{{RelPath: "nested/data.txt", Content: "data"}}},
 		{Name: "shared", Content: "plain body", Description: "Injected skill"},
 	}
-	for _, recover := range []bool{false, true} {
-		id := uuid.New()
-		runDir := filepath.Join(manager.DataDir, "run-skills", id.String())
-		paths, err := injectSkills(t, t.Context(), manager, id, work, skills)
-		if err != nil || len(paths) != 3 || paths[0] != repo {
-			t.Fatalf("injection: %v %v", paths, err)
+
+	stagingRoot := filepath.Join(manager.DataDir, "run-skills")
+	firstStaged, err := injectStagedSkills(t, t.Context(), manager, uuid.New(), work, skills)
+	if err != nil || len(firstStaged) != 3 || firstStaged[0].DirPath != repo || firstStaged[0].Source != "repo" {
+		t.Fatalf("first injection: %+v %v", firstStaged, err)
+	}
+
+	// Repeated injection with a new runID must reuse the exact same content-addressed paths!
+	secondStaged, err := injectStagedSkills(t, t.Context(), manager, uuid.New(), work, skills)
+	if err != nil || len(secondStaged) != 3 {
+		t.Fatalf("second injection: %+v %v", secondStaged, err)
+	}
+	for i := range firstStaged {
+		if firstStaged[i] != secondStaged[i] {
+			t.Fatalf("non-deterministic staging at index %d: %+v vs %+v", i, firstStaged[i], secondStaged[i])
 		}
-		names := map[string]bool{"shared": true}
-		for _, dir := range paths[1:] {
-			if filepath.Dir(dir) != runDir {
-				t.Fatalf("skill staged outside private run directory: %s", dir)
-			}
-			doc, err := os.ReadFile(filepath.Join(dir, "SKILL.md"))
-			if err != nil {
-				t.Fatal(err)
-			}
-			meta, body, err := parseSkillDocument(string(doc))
-			name, _ := meta["name"].(string)
-			if err != nil || name != filepath.Base(dir) || names[name] || !strings.Contains(body, "body") {
-				t.Fatalf("invalid generated skill: %s %v", doc, err)
-			}
-			names[name] = true
+	}
+
+	// Both bundled skills preserve canonical name "shared" and live under distinct <hash12>/shared dirs.
+	if firstStaged[1].DirPath == firstStaged[2].DirPath {
+		t.Fatalf("distinct skill contents collided on path: %s", firstStaged[1].DirPath)
+	}
+	for _, s := range firstStaged[1:] {
+		hashDir := filepath.Dir(s.DirPath)
+		if filepath.Dir(hashDir) != stagingRoot || len(filepath.Base(hashDir)) != 12 || filepath.Base(s.DirPath) != "shared" {
+			t.Fatalf("unexpected content-addressed path: %s", s.DirPath)
 		}
-		for _, dir := range append([]string{runDir}, paths[1:]...) {
+		if s.Name != "shared" {
+			t.Fatalf("canonical skill name not preserved: got %q, want shared", s.Name)
+		}
+		doc, err := os.ReadFile(filepath.Join(s.DirPath, "SKILL.md"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		meta, body, err := parseSkillDocument(string(doc))
+		name, _ := meta["name"].(string)
+		if err != nil || name != "shared" || strings.HasPrefix(name, "baton-") || !strings.Contains(body, "body") {
+			t.Fatalf("invalid generated skill: %s %v", doc, err)
+		}
+		for _, dir := range []string{hashDir, s.DirPath} {
 			if info, err := os.Stat(dir); err != nil || info.Mode().Perm() != 0700 {
 				t.Fatalf("staging directory %s is not private: %v %v", dir, info, err)
 			}
 		}
-		assertRepo := func() {
-			t.Helper()
-			entries, err := os.ReadDir(filepath.Join(work, skillBase))
-			if err != nil || len(entries) != 1 || entries[0].Name() != "existing" {
-				t.Fatalf("changed repo skill directory: %v %v", entries, err)
-			}
-			if got, err := os.ReadFile(filepath.Join(repo, "SKILL.md")); err != nil || string(got) != original {
-				t.Fatalf("changed repo skill: %q %v", got, err)
-			}
+	}
+
+	assertRepo := func() {
+		t.Helper()
+		entries, err := os.ReadDir(filepath.Join(work, skillBase))
+		if err != nil || len(entries) != 1 || entries[0].Name() != "existing" {
+			t.Fatalf("changed repo skill directory: %v %v", entries, err)
 		}
-		assertRepo()
-		if recover {
-			err = manager.sweepStagedSkills()
-		} else {
-			err = manager.Cleanup(id)
-		}
-		if err != nil {
-			t.Fatal(err)
-		}
-		assertRepo()
-		if _, err := os.Stat(runDir); !os.IsNotExist(err) {
-			t.Fatalf("leftover staged run: %v", err)
+		if got, err := os.ReadFile(filepath.Join(repo, "SKILL.md")); err != nil || string(got) != original {
+			t.Fatalf("changed repo skill: %q %v", got, err)
 		}
 	}
+	assertRepo()
+
+	// Legacy UUID dirs and orphan .tmp-* dirs are swept without deleting content-addressed cache or repo skills.
+	legacyID := uuid.New()
+	legacyDir := filepath.Join(stagingRoot, legacyID.String())
+	orphanTmp := filepath.Join(stagingRoot, ".tmp-orphan")
+	writeTestFile(t, filepath.Join(legacyDir, "old.txt"), "old")
+	writeTestFile(t, filepath.Join(orphanTmp, "partial.txt"), "partial")
+	if err := manager.Cleanup(legacyID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(legacyDir); !os.IsNotExist(err) {
+		t.Fatalf("Cleanup did not remove legacy run dir: %v", err)
+	}
+	if err := manager.sweepStagedSkills(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(orphanTmp); !os.IsNotExist(err) {
+		t.Fatalf("sweepStagedSkills did not remove orphan tmp dir: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(firstStaged[1].DirPath, "SKILL.md")); err != nil {
+		t.Fatalf("content-addressed skill was removed unexpectedly: %v", err)
+	}
+	assertRepo()
 }
 
 func TestSkillStagingPreservesDistinctFloatAndIntegerKeys(t *testing.T) {
@@ -110,9 +150,152 @@ func TestSkillStagingPreservesDistinctFloatAndIntegerKeys(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(doc), "name: "+filepath.Base(paths[0])+"\n") ||
+	if !strings.Contains(string(doc), "name: float-int-distinct\n") ||
 		!strings.Contains(string(doc), "metadata: {!!float 10: a, 10: b}") {
-		t.Fatalf("staged skill lost its name or metadata: %s", doc)
+		t.Fatalf("staged skill lost its canonical name or metadata: %s", doc)
+	}
+}
+
+func TestDeterministicSkillStagingConcurrency(t *testing.T) {
+	manager := SkillManager{DataDir: t.TempDir()}
+	work := t.TempDir()
+	bundle := []protocol.SkillBundle{
+		{
+			ID:          uuid.New(),
+			Name:        "go-style",
+			Description: "Go coding guidelines",
+			Content:     "---\nname: go-style\ndescription: Go coding guidelines\n---\nFollow Effective Go.\n",
+			Files: []protocol.SkillFileBundle{
+				{RelPath: "refs/errors.md", Content: "Always wrap errors with context."},
+			},
+		},
+	}
+
+	const workers = 8
+	results := make([]string, workers)
+	errs := make([]error, workers)
+	var wg sync.WaitGroup
+	for i := range workers {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			root, err := os.OpenRoot(work)
+			if err != nil {
+				errs[idx] = err
+				return
+			}
+			defer root.Close()
+			staged, err := manager.inject(t.Context(), uuid.New(), root, bundle)
+			if err != nil {
+				errs[idx] = err
+				return
+			}
+			if len(staged) == 1 {
+				results[idx] = staged[0].DirPath
+			}
+		}(i)
+	}
+	wg.Wait()
+
+	for i := range workers {
+		if errs[i] != nil {
+			t.Fatalf("worker %d failed: %v", i, errs[i])
+		}
+		if results[i] == "" || results[i] != results[0] {
+			t.Fatalf("worker %d path = %q, want %q", i, results[i], results[0])
+		}
+	}
+	entries, err := os.ReadDir(filepath.Join(manager.DataDir, "run-skills"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), ".tmp-") {
+			t.Fatalf("leftover temporary staging directory: %s", entry.Name())
+		}
+	}
+}
+
+func TestPluginStagingPathValidationAndNonNativeFallback(t *testing.T) {
+	manager := SkillManager{DataDir: t.TempDir()}
+	pluginID := uuid.New()
+	plugin := protocol.PluginBundle{
+		ID:           pluginID,
+		Name:         "code-review-harness",
+		Version:      "1.2.0",
+		ManifestJSON: json.RawMessage(`{"name":"code-review-harness","version":"1.2.0"}`),
+		HooksJSON:    json.RawMessage(`{"hooks":{"Stop":[{"matcher":"*"}]}}`),
+		MCPJSON: json.RawMessage(`{"mcpServers":{
+			"plugin-stdio":{"type":"stdio","command":"${CLAUDE_PLUGIN_ROOT}/bin/server","args":["--root","${CLAUDE_PLUGIN_ROOT}"],"env":{"API_KEY":"secret-1"}},
+			"plugin-sse":{"type":"sse","url":"https://mcp.example.test/sse","headers":{"Authorization":"Bearer sse-token"}}
+		}}`),
+		Files: []protocol.SkillFile{
+			{
+				RelPath: "skills/review/SKILL.md",
+				Content: "---\nname: review-skill\ndescription: Structured code review checklist\n---\nReview carefully.\n",
+			},
+			{
+				RelPath: "rules/audit.md",
+				Content: "# Audit rules\n",
+			},
+		},
+	}
+
+	first, err := manager.stagePlugins(t.Context(), []protocol.PluginBundle{plugin})
+	if err != nil || len(first) != 1 {
+		t.Fatalf("stagePlugins = %+v, %v", first, err)
+	}
+	second, err := manager.stagePlugins(t.Context(), []protocol.PluginBundle{plugin})
+	if err != nil || len(second) != 1 || second[0].DirPath != first[0].DirPath {
+		t.Fatalf("plugin staging not deterministic: %+v vs %+v (%v)", first, second, err)
+	}
+
+	pluginDir := first[0].DirPath
+	for _, rel := range []string{
+		".claude-plugin/plugin.json",
+		"hooks/hooks.json",
+		".mcp.json",
+		"skills/review/SKILL.md",
+		"rules/audit.md",
+	} {
+		if _, err := os.Stat(filepath.Join(pluginDir, filepath.FromSlash(rel))); err != nil {
+			t.Fatalf("staged plugin missing %s: %v", rel, err)
+		}
+	}
+
+	// Non-native fallback extracts skills/*/SKILL.md and .mcp.json servers with ${CLAUDE_PLUGIN_ROOT} expanded.
+	extractedSkills, extractedMCP, err := extractPluginFallbackAssets(t.Context(), first)
+	if err != nil {
+		t.Fatalf("extractPluginFallbackAssets: %v", err)
+	}
+	if len(extractedSkills) != 1 || extractedSkills[0].Name != "review-skill" ||
+		extractedSkills[0].Description != "Structured code review checklist" ||
+		extractedSkills[0].DirPath != filepath.Join(pluginDir, "skills", "review") {
+		t.Fatalf("extractedSkills = %+v", extractedSkills)
+	}
+	if len(extractedMCP) != 2 {
+		t.Fatalf("extractedMCP = %+v, want 2 servers", extractedMCP)
+	}
+	if extractedMCP[0].Name != "plugin-sse" || extractedMCP[0].Transport != "sse" || extractedMCP[0].URL != "https://mcp.example.test/sse" {
+		t.Fatalf("extractedMCP[0] = %+v", extractedMCP[0])
+	}
+	if extractedMCP[1].Name != "plugin-stdio" || extractedMCP[1].Transport != "stdio" ||
+		extractedMCP[1].Command != filepath.Join(pluginDir, "bin/server") ||
+		len(extractedMCP[1].Args) != 2 || extractedMCP[1].Args[1] != pluginDir {
+		t.Fatalf("extractedMCP[1] = %+v", extractedMCP[1])
+	}
+
+	// Path traversal in plugin.Files is rejected.
+	for _, badPath := range []string{"../escape.txt", "/etc/passwd", `nested\win.txt`, "a/../../b"} {
+		badPlugin := protocol.PluginBundle{
+			ID:      uuid.New(),
+			Name:    "bad-plugin",
+			Version: "1.0.0",
+			Files:   []protocol.SkillFile{{RelPath: badPath, Content: "x"}},
+		}
+		if _, err := manager.stagePlugins(t.Context(), []protocol.PluginBundle{badPlugin}); err == nil {
+			t.Fatalf("accepted invalid plugin file path %q", badPath)
+		}
 	}
 }
 
@@ -138,18 +321,27 @@ func TestSkillStagingStopsBetweenFilesOnCancel(t *testing.T) {
 	work := t.TempDir()
 	manager := SkillManager{DataDir: t.TempDir()}
 	id := uuid.New()
-	run := filepath.Join(manager.DataDir, "run-skills", id.String())
+	stagingRoot := filepath.Join(manager.DataDir, "run-skills")
 	parent, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	ctx := &cancelWhenStaged{Context: parent, cancel: cancel,
-		first: filepath.Join(run, "*", "first.txt"), second: filepath.Join(run, "*", "second.txt")}
-	_, err := injectSkills(t, ctx, manager, id, work, []protocol.SkillBundle{{Name: "cancel",
-		Files: []protocol.SkillFileBundle{{RelPath: "first.txt", Content: "first"}, {RelPath: "second.txt", Content: "second"}}}})
+	ctx := &cancelWhenStaged{
+		Context: parent,
+		cancel:  cancel,
+		first:   filepath.Join(stagingRoot, ".tmp-*", "*", "first.txt"),
+		second:  filepath.Join(stagingRoot, ".tmp-*", "*", "second.txt"),
+	}
+	_, err := injectSkills(t, ctx, manager, id, work, []protocol.SkillBundle{{
+		Name: "cancel",
+		Files: []protocol.SkillFileBundle{
+			{RelPath: "first.txt", Content: "first"},
+			{RelPath: "second.txt", Content: "second"},
+		},
+	}})
 	if !errors.Is(err, context.Canceled) || !ctx.sawFirst || ctx.sawSecond {
 		t.Fatalf("staging failed to stop between files: %v, first=%t second=%t", err, ctx.sawFirst, ctx.sawSecond)
 	}
-	if _, err := os.Stat(run); !os.IsNotExist(err) {
-		t.Fatalf("cancelled staging left a run directory: %v", err)
+	if entries, err := os.ReadDir(stagingRoot); err != nil || len(entries) != 0 {
+		t.Fatalf("cancelled staging left directories behind: %v %v", entries, err)
 	}
 	if entries, err := os.ReadDir(work); err != nil || len(entries) != 0 {
 		t.Fatalf("cancelled staging modified workspace: %v %v", entries, err)
@@ -273,20 +465,16 @@ func TestRepoSkillDiscoveryHonorsScopedIgnores(t *testing.T) {
 
 func TestRepoSkillDiscoveryMultiCLIAndDedup(t *testing.T) {
 	work := t.TempDir()
-	// Distinct skills across .pi/skills, .agents/skills, and .claude/skills.
 	writeTestFile(t, filepath.Join(work, ".pi/skills/pi-only/SKILL.md"), "---\nname: pi-only\ndescription: Pi skill\n---\nbody")
 	writeTestFile(t, filepath.Join(work, ".agents/skills/agents-only/SKILL.md"), "---\nname: agents-only\ndescription: Agents skill\n---\nbody")
 	writeTestFile(t, filepath.Join(work, ".claude/skills/claude-only/SKILL.md"), "---\nname: claude-only\ndescription: Claude skill\n---\nbody")
 
-	// Duplicate names across roots: .pi/skills wins over .agents/skills and .claude/skills,
-	// and .agents/skills wins over .claude/skills (case-insensitive).
 	writeTestFile(t, filepath.Join(work, ".pi/skills/shared/SKILL.md"), "---\nname: shared-skill\ndescription: From pi\n---\nbody")
 	writeTestFile(t, filepath.Join(work, ".agents/skills/shared-copy/SKILL.md"), "---\nname: shared-skill\ndescription: From agents\n---\nbody")
 	writeTestFile(t, filepath.Join(work, ".claude/skills/shared-upper/SKILL.md"), "---\nname: Shared-Skill\ndescription: From claude\n---\nbody")
 	writeTestFile(t, filepath.Join(work, ".agents/skills/agents-pref/SKILL.md"), "---\nname: agents-pref\ndescription: Preferred agents\n---\nbody")
 	writeTestFile(t, filepath.Join(work, ".claude/skills/agents-pref-dup/SKILL.md"), "---\nname: agents-pref\ndescription: Duplicate claude\n---\nbody")
 
-	// Legacy exclusion applies only to .pi/skills, not .agents/skills or .claude/skills.
 	writeTestFile(t, filepath.Join(work, ".pi/skills/baton-legacy/SKILL.md"), "---\nname: baton-legacy\ndescription: Legacy pi\n---\nbody")
 	writeTestFile(t, filepath.Join(work, ".agents/skills/baton-legacy/SKILL.md"), "---\nname: agents-not-excluded\ndescription: Agents dir\n---\nbody")
 
@@ -295,10 +483,11 @@ func TestRepoSkillDiscoveryMultiCLIAndDedup(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer root.Close()
-	paths, names, err := repoSkills(t.Context(), root, map[string]bool{"baton-legacy": true})
+	staged, names, err := repoSkills(t.Context(), root, map[string]bool{"baton-legacy": true})
 	if err != nil {
 		t.Fatalf("repoSkills failed: %v", err)
 	}
+	paths := skillPathsOf(staged)
 	want := []string{
 		filepath.Join(work, ".pi/skills/pi-only"),
 		filepath.Join(work, ".pi/skills/shared"),

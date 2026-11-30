@@ -1,8 +1,9 @@
 import {
   ApiError, projectResourcesQueryOptions, useAddProjectResourceMutation, useRemoveProjectResourceMutation,
   useUpdateProjectResourceMutation, type LocalDirectoryMode, type ProjectResource, type UpdateProjectResourceInput,
+  type VerificationPolicy, type VerificationPolicyInput,
 } from "@baton/core";
-import { Badge, Button, Callout, Checkbox, ConfirmDialog, Dialog, EmptyState, Field, Input, Select } from "@baton/ui";
+import { Badge, Button, Callout, Checkbox, ConfirmDialog, Dialog, EmptyState, Field, Input, PlusIcon, Select } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useId, useState, type FormEvent } from "react";
 import { errorMessage, validationField } from "../shared/error-message";
@@ -88,6 +89,11 @@ export function ResourcesPanel({ projectId, deleting = false }: { projectId: str
                       <dt className="flex flex-wrap items-center gap-1.5">
                         <Badge tone="neutral">{t("projectRepository")}</Badge>
                         {resource.ref.autoPr && <Badge tone="success">{t("projectBatonShipBadge")}</Badge>}
+                        {!!resource.verificationPolicy?.checks.length && (
+                          <Badge tone="info">
+                            {t("projectVerificationChecksBadge", { count: resource.verificationPolicy.checks.length })}
+                          </Badge>
+                        )}
                       </dt>
                       <dd className="font-medium wrap-anywhere">{resource.label || resource.ref.url}</dd>
                     </div>
@@ -123,6 +129,11 @@ export function ResourcesPanel({ projectId, deleting = false }: { projectId: str
                         {isWorktreeMode(resource.ref.mode) && resource.ref.autoPr && (
                           <Badge tone="success">{t("projectBatonShipBadge")}</Badge>
                         )}
+                        {!!resource.verificationPolicy?.checks.length && (
+                          <Badge tone="info">
+                            {t("projectVerificationChecksBadge", { count: resource.verificationPolicy.checks.length })}
+                          </Badge>
+                        )}
                       </p>
                       {resource.label && <p className="font-medium wrap-anywhere">{resource.label}</p>}
                       <dl className="grid gap-1">
@@ -151,6 +162,11 @@ export function ResourcesPanel({ projectId, deleting = false }: { projectId: str
                             )}
                           </dd>
                         </div>
+                        {resource.ref.mode === "docker_worktree" &&
+                          latestMachineRuntimes.has(resource.ref.machineId) &&
+                          !latestMachineRuntimes.get(resource.ref.machineId)?.capabilities.dockerSandbox && (
+                          <p className="text-caption text-warning-ink">{t("projectDockerSandboxUnsupportedHint")}</p>
+                        )}
                         {resource.ref.mode === "docker_worktree" && resource.ref.dockerImage && (
                           <div className="flex flex-wrap gap-x-2 text-caption">
                             <dt className="text-muted">{t("projectDockerImage")}</dt>
@@ -193,6 +209,7 @@ export function ResourcesPanel({ projectId, deleting = false }: { projectId: str
         dialog?.type === "add-directory" ? <LocalDirPickerDialog key={`${workspaceId}:${projectId}`} projectId={projectId} onClose={close} /> :
         dialog?.type === "edit-directory" ? <LocalDirectoryEditForm projectId={projectId} resource={dialog.resource}
           supportsWorktree={Boolean(latestMachineRuntimes.get(dialog.resource.ref.machineId)?.capabilities.localWorktree)}
+          supportsDockerSandbox={Boolean(latestMachineRuntimes.get(dialog.resource.ref.machineId)?.capabilities.dockerSandbox)}
           onClose={close} /> :
         dialog && <RepositoryForm projectId={projectId} resource={dialog.type === "edit" ? dialog.resource : undefined} onClose={close} />}
     </section>
@@ -226,6 +243,205 @@ function BatonShipFields({ autoPr, baseBranch, disabled, baseBranchError, onChan
   );
 }
 
+type VerificationCheckDraft = {
+  key: string;
+  name: string;
+  command: string;
+  timeoutSeconds: string;
+};
+
+type VerificationPolicyDraft = {
+  checks: VerificationCheckDraft[];
+  maxRepairAttempts: string;
+  blockOnFailure: boolean;
+};
+
+function initialVerificationDraft(policy?: VerificationPolicy): VerificationPolicyDraft {
+  return {
+    checks: (policy?.checks ?? []).map((check, index) => ({
+      key: `init-${index}`,
+      name: check.name,
+      command: check.command,
+      timeoutSeconds: check.timeoutSeconds > 0 ? String(check.timeoutSeconds) : "",
+    })),
+    maxRepairAttempts: policy && policy.maxRepairAttempts > 0 ? String(policy.maxRepairAttempts) : "0",
+    blockOnFailure: policy?.blockOnFailure ?? false,
+  };
+}
+
+function normalizeVerificationPolicy(draft: VerificationPolicyDraft): VerificationPolicyInput | null {
+  if (draft.checks.length === 0) return null;
+  const parsedRepair = Number.parseInt(draft.maxRepairAttempts, 10);
+  return {
+    checks: draft.checks.map(check => {
+      const parsedTimeout = Number.parseInt(check.timeoutSeconds, 10);
+      return {
+        name: check.name.trim(),
+        command: check.command.trim(),
+        ...(Number.isFinite(parsedTimeout) && parsedTimeout > 0 ? { timeoutSeconds: parsedTimeout } : {}),
+      };
+    }),
+    maxRepairAttempts: Number.isFinite(parsedRepair) && parsedRepair >= 0 ? parsedRepair : 0,
+    blockOnFailure: draft.blockOnFailure,
+  };
+}
+
+function sameVerificationPolicy(existing: VerificationPolicy | undefined, next: VerificationPolicyInput | null): boolean {
+  const existingNormalized = existing && existing.checks.length > 0 ? {
+    checks: existing.checks.map(check => ({
+      name: check.name,
+      command: check.command,
+      ...(check.timeoutSeconds > 0 ? { timeoutSeconds: check.timeoutSeconds } : {}),
+    })),
+    maxRepairAttempts: existing.maxRepairAttempts,
+    blockOnFailure: existing.blockOnFailure,
+  } : null;
+  return JSON.stringify(existingNormalized) === JSON.stringify(next);
+}
+
+function hasIncompleteVerificationChecks(draft: VerificationPolicyDraft): boolean {
+  return draft.checks.some(check => !check.name.trim() || !check.command.trim());
+}
+
+function VerificationPolicyEditor({ draft, disabled, error, onChange }: {
+  draft: VerificationPolicyDraft;
+  disabled: boolean;
+  error?: string;
+  onChange: (next: VerificationPolicyDraft) => void;
+}) {
+  const [nextKey, setNextKey] = useState(1);
+
+  function addCheck() {
+    onChange({
+      ...draft,
+      checks: [
+        ...draft.checks,
+        { key: `new-${nextKey}`, name: "", command: "", timeoutSeconds: "120" },
+      ],
+    });
+    setNextKey(value => value + 1);
+  }
+
+  function updateCheck(index: number, patch: Partial<VerificationCheckDraft>) {
+    onChange({
+      ...draft,
+      checks: draft.checks.map((item, i) => (i === index ? { ...item, ...patch } : item)),
+    });
+  }
+
+  function removeCheck(index: number) {
+    onChange({
+      ...draft,
+      checks: draft.checks.filter((_, i) => i !== index),
+    });
+  }
+
+  return (
+    <details
+      open={draft.checks.length > 0 || Boolean(error)}
+      className="rounded-control border border-divider bg-canvas/60 p-3"
+    >
+      <summary className="flex cursor-pointer list-none items-center justify-between gap-2 text-control font-medium text-ink">
+        <span>{t("projectVerificationHeading")}</span>
+        {draft.checks.length > 0 && (
+          <Badge tone="info">{t("projectVerificationChecksBadge", { count: draft.checks.length })}</Badge>
+        )}
+      </summary>
+      <div className="mt-3 grid gap-3">
+        <p className="text-caption text-muted">{t("projectVerificationHint")}</p>
+        {draft.checks.length > 0 && (
+          <ul className="grid gap-2.5">
+            {draft.checks.map((check, index) => (
+              <li key={check.key} className="grid gap-2 rounded-control border border-divider bg-surface p-2.5">
+                <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_6.5rem]">
+                  <Field label={t("projectVerificationCheckName")}>
+                    {control => (
+                      <Input
+                        {...control}
+                        disabled={disabled}
+                        placeholder={t("projectVerificationCheckNamePlaceholder")}
+                        value={check.name}
+                        onChange={event => updateCheck(index, { name: event.target.value })}
+                      />
+                    )}
+                  </Field>
+                  <Field label={t("projectVerificationTimeout")}>
+                    {control => (
+                      <Input
+                        {...control}
+                        type="number"
+                        min={0}
+                        disabled={disabled}
+                        value={check.timeoutSeconds}
+                        onChange={event => updateCheck(index, { timeoutSeconds: event.target.value })}
+                      />
+                    )}
+                  </Field>
+                </div>
+                <Field label={t("projectVerificationCheckCommand")}>
+                  {control => (
+                    <Input
+                      {...control}
+                      disabled={disabled}
+                      spellCheck={false}
+                      placeholder={t("projectVerificationCheckCommandPlaceholder")}
+                      value={check.command}
+                      onChange={event => updateCheck(index, { command: event.target.value })}
+                    />
+                  )}
+                </Field>
+                <div className="flex justify-end">
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    disabled={disabled}
+                    className="text-danger-ink! hover:bg-danger-surface!"
+                    onClick={() => removeCheck(index)}
+                  >
+                    {t("projectVerificationRemoveCheck")}
+                  </Button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <Button variant="secondary" size="sm" disabled={disabled} onClick={addCheck}>
+            <PlusIcon />
+            <span>{t("projectVerificationAddCheck")}</span>
+          </Button>
+        </div>
+        {draft.checks.length > 0 && (
+          <div className="grid gap-3 border-t border-divider pt-3 sm:grid-cols-[minmax(0,12rem)_minmax(0,1fr)] sm:items-end">
+            <Field label={t("projectVerificationMaxRepair")}>
+              {control => (
+                <Input
+                  {...control}
+                  type="number"
+                  min={0}
+                  max={10}
+                  disabled={disabled}
+                  value={draft.maxRepairAttempts}
+                  onChange={event => onChange({ ...draft, maxRepairAttempts: event.target.value })}
+                />
+              )}
+            </Field>
+            <label className="flex min-h-9 cursor-pointer items-center gap-2 text-caption text-ink">
+              <Checkbox
+                checked={draft.blockOnFailure}
+                disabled={disabled}
+                onChange={event => onChange({ ...draft, blockOnFailure: event.target.checked })}
+              />
+              <span>{t("projectVerificationBlockOnFailure")}</span>
+            </label>
+          </div>
+        )}
+        {error && <p role="alert" className="text-caption text-error">{error}</p>}
+      </div>
+    </details>
+  );
+}
+
 function RepositoryForm({ projectId, resource, onClose }: { projectId: string; resource?: Repository; onClose: () => void }) {
   const api = useApi();
   const { id } = useWorkspace();
@@ -237,6 +453,8 @@ function RepositoryForm({ projectId, resource, onClose }: { projectId: string; r
   const [label, setLabel] = useState(resource?.label ?? "");
   const [autoPr, setAutoPr] = useState(resource?.ref.autoPr ?? false);
   const [baseBranch, setBaseBranch] = useState(resource?.ref.baseBranch ?? "");
+  const [verification, setVerification] = useState<VerificationPolicyDraft>(() =>
+    initialVerificationDraft(resource?.verificationPolicy));
   const [error, setError] = useState<SettingsError>();
 
   async function submit(event: FormEvent) {
@@ -247,6 +465,11 @@ function RepositoryForm({ projectId, resource, onClose }: { projectId: string; r
       setError({ field: "url", message: t("projectRepositoryUrlInvalid") });
       return;
     }
+    if (hasIncompleteVerificationChecks(verification)) {
+      setError({ field: "verification_policy", message: t("projectVerificationCheckIncomplete") });
+      return;
+    }
+    const nextPolicy = normalizeVerificationPolicy(verification);
     const trimmedBaseBranch = baseBranch.trim();
     try {
       if (resource) {
@@ -257,11 +480,15 @@ function RepositoryForm({ projectId, resource, onClose }: { projectId: string; r
         if (autoPr !== resource.ref.autoPr) refPatch.autoPr = autoPr;
         if (trimmedBaseBranch !== (resource.ref.baseBranch ?? "")) refPatch.baseBranch = trimmedBaseBranch;
         if (Object.keys(refPatch).length > 0) input.ref = refPatch;
+        if (!sameVerificationPolicy(resource.verificationPolicy, nextPolicy)) {
+          input.verificationPolicy = nextPolicy;
+        }
         if (Object.keys(input).length) await update.mutateAsync({ projectId, resourceId: resource.id, input });
       } else {
         await add.mutateAsync({ projectId, input: {
           kind: "repository",
           label: label.trim() || undefined,
+          ...(nextPolicy ? { verificationPolicy: nextPolicy } : {}),
           ref: {
             url,
             gitRef: gitRef || undefined,
@@ -279,7 +506,8 @@ function RepositoryForm({ projectId, resource, onClose }: { projectId: string; r
   }
 
   const fieldError = (key: string) => error?.field === key || error?.field === `ref.${key}` ? error.message : undefined;
-  const general = error && !fieldError("label") && !fieldError("git_ref") && !fieldError("base_branch") && (resource || !fieldError("url"));
+  const general = error && !fieldError("label") && !fieldError("git_ref") && !fieldError("base_branch") &&
+    !fieldError("verification_policy") && (resource || !fieldError("url"));
   return (
     <Dialog title={t(resource ? "projectEditRepository" : "projectAddRepository")} busy={pending} onClose={onClose}>
       <form className="grid gap-4" noValidate onSubmit={event => { void submit(event); }}>
@@ -308,6 +536,15 @@ function RepositoryForm({ projectId, resource, onClose }: { projectId: string; r
             setError(undefined);
           }}
         />
+        <VerificationPolicyEditor
+          draft={verification}
+          disabled={pending}
+          error={fieldError("verification_policy")}
+          onChange={next => {
+            setVerification(next);
+            setError(undefined);
+          }}
+        />
         {general && <Callout tone="warning" role="alert">{error.message}</Callout>}
         <div className="flex flex-wrap gap-2">
           <Button type="submit" loading={pending}>{t(resource ? "save" : "projectAdd")}</Button>
@@ -318,10 +555,11 @@ function RepositoryForm({ projectId, resource, onClose }: { projectId: string; r
   );
 }
 
-function LocalDirectoryEditForm({ projectId, resource, supportsWorktree, onClose }: {
+function LocalDirectoryEditForm({ projectId, resource, supportsWorktree, supportsDockerSandbox, onClose }: {
   projectId: string;
   resource: LocalDirectory;
   supportsWorktree: boolean;
+  supportsDockerSandbox: boolean;
   onClose: () => void;
 }) {
   const api = useApi();
@@ -336,12 +574,19 @@ function LocalDirectoryEditForm({ projectId, resource, supportsWorktree, onClose
   const [dockerImage, setDockerImage] = useState(resource.ref.dockerImage ?? "");
   const [autoPr, setAutoPr] = useState(resource.ref.autoPr);
   const [baseBranch, setBaseBranch] = useState(resource.ref.baseBranch ?? "");
+  const [verification, setVerification] = useState<VerificationPolicyDraft>(() =>
+    initialVerificationDraft(resource.verificationPolicy));
   const [error, setError] = useState<SettingsError>();
 
   async function submit(event: FormEvent) {
     event.preventDefault();
     if (pending) return;
     setError(undefined);
+    if (hasIncompleteVerificationChecks(verification)) {
+      setError({ field: "verification_policy", message: t("projectVerificationCheckIncomplete") });
+      return;
+    }
+    const nextPolicy = normalizeVerificationPolicy(verification);
     const trimmedBaseBranch = baseBranch.trim();
     const trimmedDockerImage = dockerImage.trim();
     const input: UpdateProjectResourceInput = {};
@@ -361,6 +606,9 @@ function LocalDirectoryEditForm({ projectId, resource, supportsWorktree, onClose
       if (resource.ref.baseBranch) refPatch.baseBranch = "";
     }
     if (Object.keys(refPatch).length > 0) input.ref = refPatch;
+    if (!sameVerificationPolicy(resource.verificationPolicy, nextPolicy)) {
+      input.verificationPolicy = nextPolicy;
+    }
     try {
       if (Object.keys(input).length > 0) await update.mutateAsync({ projectId, resourceId: resource.id, input });
       onClose();
@@ -370,7 +618,8 @@ function LocalDirectoryEditForm({ projectId, resource, supportsWorktree, onClose
   }
 
   const fieldError = (key: string) => error?.field === key || error?.field === `ref.${key}` ? error.message : undefined;
-  const general = error && !fieldError("label") && !fieldError("base_branch") && !fieldError("docker_image");
+  const general = error && !fieldError("label") && !fieldError("base_branch") && !fieldError("docker_image") &&
+    !fieldError("verification_policy");
   return (
     <Dialog title={t("projectEditLocalDirectory")} busy={pending} onClose={onClose}>
       <form className="grid gap-4" noValidate onSubmit={event => { void submit(event); }}>
@@ -397,6 +646,9 @@ function LocalDirectoryEditForm({ projectId, resource, supportsWorktree, onClose
             </Select>
           )}
         </Field>
+        {mode === "docker_worktree" && !supportsDockerSandbox && (
+          <p className="text-caption text-warning-ink">{t("projectDockerSandboxUnsupportedHint")}</p>
+        )}
         {mode === "docker_worktree" && (
           <Field label={t("projectDockerImage")} hint={t("projectDockerImageHint")} error={fieldError("docker_image")}>
             {control => <Input {...control} disabled={pending} placeholder="ubuntu:24.04" spellCheck={false}
@@ -416,6 +668,15 @@ function LocalDirectoryEditForm({ projectId, resource, supportsWorktree, onClose
             }}
           />
         )}
+        <VerificationPolicyEditor
+          draft={verification}
+          disabled={pending}
+          error={fieldError("verification_policy")}
+          onChange={next => {
+            setVerification(next);
+            setError(undefined);
+          }}
+        />
         {general && <Callout tone="warning" role="alert">{error.message}</Callout>}
         <div className="flex flex-wrap gap-2">
           <Button type="submit" loading={pending}>{t("save")}</Button>

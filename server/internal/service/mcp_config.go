@@ -92,9 +92,9 @@ func applyMCPInput(config *protocol.MCPServerConfig, in MCPInput) error {
 				return ErrValidation{Field: "args", Message: "arguments must be at most 1024 bytes and contain no null characters"}
 			}
 		}
-	case "http":
+	case "http", "sse":
 		if config.Command != "" || len(config.Args) != 0 || len(config.Env) != 0 || config.Cwd != "" {
-			return ErrValidation{Field: "transport", Message: "http does not support command, args, cwd or env"}
+			return ErrValidation{Field: "transport", Message: "http and sse do not support command, args, cwd or env"}
 		}
 		if len(config.URL) > 2000 || strings.ContainsFunc(config.URL, func(r rune) bool {
 			return unicode.IsSpace(r) || unicode.IsControl(r)
@@ -105,10 +105,8 @@ func applyMCPInput(config *protocol.MCPServerConfig, in MCPInput) error {
 		if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Hostname() == "" {
 			return invalidMCPURL()
 		}
-	case "sse":
-		return ErrValidation{Field: "transport", Message: "SSE transport is unsupported. Use stdio or http"}
 	default:
-		return ErrValidation{Field: "transport", Message: "transport must be stdio or http"}
+		return ErrValidation{Field: "transport", Message: "transport must be stdio, http or sse"}
 	}
 	return nil
 }

@@ -86,6 +86,7 @@ function IssueDetailView({ issue, routeRef, apiBase, onDeleting, onDeleted }: {
   const agentQuery = useWorkspaceAgents();
   const agents = agentQuery.data?.agents;
   const projects = useQuery(projectsQueryOptions(api, id));
+  const parentIssue = useQuery({ ...issueQueryOptions(api, id, issue.parentId ?? ""), enabled: !!issue.parentId });
   const references = {
     statuses: statuses.data?.statuses ?? [],
     members: members.data?.members ?? [],
@@ -117,6 +118,19 @@ function IssueDetailView({ issue, routeRef, apiBase, onDeleting, onDeleted }: {
     <header className="flex flex-wrap items-center justify-between gap-x-5 gap-y-2">
       <div className="flex min-w-0 flex-wrap items-center gap-2 text-control">
         <NavigationLink variant="title" href={paths.issues(slug)} className="text-muted! hover:text-ink!">{t("issues")}</NavigationLink>
+        {parentIssue.data && (
+          <>
+            <span aria-hidden="true" className="text-border-strong">/</span>
+            <NavigationLink
+              variant="title"
+              href={paths.issue(slug, parentIssue.data.identifier)}
+              title={parentIssue.data.title}
+              className="rounded-control bg-surface px-2 py-0.5 font-mono text-caption font-medium tabular-nums text-muted! ring-1 ring-inset ring-divider hover:text-ink!"
+            >
+              {parentIssue.data.identifier}
+            </NavigationLink>
+          </>
+        )}
         <span aria-hidden="true" className="text-border-strong">/</span>
         <span className="rounded-control bg-surface px-2 py-0.5 font-mono text-caption font-medium tabular-nums text-muted ring-1 ring-inset ring-divider">{issue.identifier}</span>
       </div>

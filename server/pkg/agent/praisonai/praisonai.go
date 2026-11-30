@@ -201,7 +201,7 @@ func (a Adapter) start(ctx context.Context, opts agent.RunOptions, draft bool) (
 	}
 	var servers []protocol.MCPServerConfig
 	if !draft {
-		servers = cliproc.MergeMCP(opts.WorkspaceMCP, opts.AgentPrivateMCP)
+		servers = cliproc.MergeMCPWithBaton(opts.WorkspaceMCP, opts.AgentPrivateMCP, opts.BatonEnv, opts.Container)
 	}
 	env, redactor, err := buildRunEnv(opts.EnvVars, baton, servers)
 	if err != nil {
@@ -241,7 +241,8 @@ func (a Adapter) start(ctx context.Context, opts agent.RunOptions, draft bool) (
 	}
 	args = append(args, opts.CustomArgs...)
 	args = append(args, "-")
-	container, _ := opts.Container.ForRun(opts.WorkDir, opts.SessionDir, opts.SkillPaths, extraMounts...)
+	allSkillPaths := cliproc.AllSkillPaths(opts.Skills, opts.SkillPaths)
+	container, _ := opts.Container.ForRun(opts.WorkDir, opts.SessionDir, allSkillPaths, extraMounts...)
 
 	defaultProvider := inferProvider(fallbackModel, opts.EnvVars)
 	p := &parser{
@@ -314,11 +315,11 @@ func writeMCPConfig(servers []protocol.MCPServerConfig) (string, error) {
 			if server.Cwd != "" {
 				entry["cwd"] = server.Cwd
 			}
-		case "http":
+		case "http", "sse":
 			if server.URL == "" {
 				continue
 			}
-			entry["type"] = "http"
+			entry["type"] = server.Transport
 			entry["url"] = server.URL
 			if len(server.Headers) > 0 {
 				entry["headers"] = server.Headers

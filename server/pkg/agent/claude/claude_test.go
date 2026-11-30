@@ -91,7 +91,7 @@ func TestProbe(t *testing.T) {
 const streamScript = `
 printf '%s\n' "$@" > args.txt
 /bin/cat > prompt.txt
-printf '%s|%s|%s|%s|%s|%s|%s\n' "$BATON_API_URL" "$BATON_RUN_TOKEN" "$BATON_RUN_ID" "$BATON_AGENT_ID" "$BATON_WORKSPACE_ID" "$BATON_RUN_SCOPE" "${AGENT_SECRET-}" > env.txt
+printf '%s|%s|%s|%s|%s|%s|%s|%s\n' "$BATON_API_URL" "$BATON_RUN_TOKEN" "$BATON_RUN_ID" "$BATON_AGENT_ID" "$BATON_WORKSPACE_ID" "$BATON_RUN_SCOPE" "${AGENT_SECRET-}" "${ENABLE_TOOL_SEARCH-}" > env.txt
 test -z "${BATON_TOKEN-}"
 prev=""
 for arg in "$@"; do
@@ -99,6 +99,16 @@ for arg in "$@"; do
     /bin/cat "$arg" > mcp-copy.json
     ls -l "$arg" | cut -c1-10 > mcp-perms.txt
     printf '%s' "$arg" > mcp-path.txt
+  fi
+  if [ "$prev" = --plugin-dir ]; then
+    printf '%s\n' "$arg" >> plugin-dirs.txt
+    if [ -f "$arg/.claude-plugin/plugin.json" ]; then
+      /bin/cat "$arg/.claude-plugin/plugin.json" >> plugin-manifests.txt
+      printf '\n' >> plugin-manifests.txt
+    fi
+    if [ -d "$arg/skills" ]; then
+      ls "$arg/skills" >> plugin-skills.txt
+    fi
   fi
   prev="$arg"
 done
@@ -179,19 +189,29 @@ func TestStartStreamsEventsUsageAndSession(t *testing.T) {
 	for _, want := range [][]string{
 		{"-p", "--output-format", "stream-json", "--verbose", "--permission-mode", "bypassPermissions"},
 		{"--model", "opus"}, {"--effort", "low"}, {"--append-system-prompt", "Be careful"},
-		{"--resume", "prev-session"}, {"--add-dir", filepath.Dir(skillDir)}, {"--max-turns", "3"},
+		{"--resume", "prev-session"}, {"--max-turns", "3"},
 	} {
 		if !containsRun(args, want) {
 			t.Errorf("args %q missing %q", args, want)
 		}
 	}
-	if slices.Contains(args, filepath.Join(dir, ".pi", "skills")) {
-		t.Errorf("in-repo skills should not need --add-dir: %q", args)
+	pluginDirs := strings.Split(strings.TrimSpace(readFile(t, dir, "plugin-dirs.txt")), "\n")
+	if len(pluginDirs) != 1 || filepath.Base(pluginDirs[0]) != "baton-run-plugin" {
+		t.Fatalf("plugin-dirs = %q, want single baton-run-plugin dir", pluginDirs)
 	}
-	if prompt := readFile(t, dir, "prompt.txt"); !strings.Contains(prompt, skillDir) || !strings.HasSuffix(prompt, "Fix the bug") {
-		t.Errorf("prompt = %q", prompt)
+	if _, err := os.Stat(pluginDirs[0]); !os.IsNotExist(err) {
+		t.Errorf("run plugin dir survived run cleanup: %v", err)
 	}
-	if env := strings.TrimSpace(readFile(t, dir, "env.txt")); env != "http://api.test|"+runToken+"|run-1|agent-1|ws-1|issue|s3cr3t-value" {
+	if manifests := readFile(t, dir, "plugin-manifests.txt"); !strings.Contains(manifests, `"baton-run-skills"`) {
+		t.Errorf("plugin manifest missing baton-run-skills: %q", manifests)
+	}
+	if skills := readFile(t, dir, "plugin-skills.txt"); !strings.Contains(skills, "baton-1-review") || !strings.Contains(skills, "local") {
+		t.Errorf("plugin skills = %q, want baton-1-review and local", skills)
+	}
+	if prompt := readFile(t, dir, "prompt.txt"); prompt != "Fix the bug" {
+		t.Errorf("prompt = %q, want clean prompt without bare skill path prepending", prompt)
+	}
+	if env := strings.TrimSpace(readFile(t, dir, "env.txt")); env != "http://api.test|"+runToken+"|run-1|agent-1|ws-1|issue|s3cr3t-value|auto:10%" {
 		t.Errorf("env = %q", env)
 	}
 	var mcp struct {
@@ -428,5 +448,165 @@ func TestProviderStatus(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestPluginDirToolSearchSSEAndAutoBatonMCP(t *testing.T) {
+	t.Setenv("ENABLE_TOOL_SEARCH", "")
+	// Unset ENABLE_TOOL_SEARCH in test env so default applies when EnvVars doesn't set it.
+	_ = os.Unsetenv("ENABLE_TOOL_SEARCH")
+
+	a := fakeClaude(t, streamScript)
+	dir := t.TempDir()
+	skillSrc := filepath.Join(t.TempDir(), "go-review")
+	if err := os.MkdirAll(skillSrc, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(skillSrc, "SKILL.md"), []byte("---\nname: go-review\ndescription: Review Go code\n---\nCheck errors.\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	extPlugin := filepath.Join(t.TempDir(), "custom-plugin")
+	if err := os.MkdirAll(filepath.Join(extPlugin, ".claude-plugin"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(extPlugin, ".claude-plugin", "plugin.json"), []byte(`{"name":"custom-plugin","version":"1.0.0"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Auto baton MCP + SSE transport + custom plugin dir + custom ENABLE_TOOL_SEARCH override.
+	s, err := a.Start(t.Context(), agent.RunOptions{
+		WorkDir: dir,
+		Prompt:  "Review patch",
+		Skills:  []agent.StagedSkill{{Name: "go-review", Description: "Review Go code", DirPath: skillSrc}},
+		Plugins: []agent.StagedPlugin{{ID: "p1", Name: "custom-plugin", Version: "1.0.0", DirPath: extPlugin}},
+		EnvVars: map[string]string{
+			"AGENT_SECRET":       "s3cr3t-value",
+			"ENABLE_TOOL_SEARCH": "auto:5%",
+		},
+		WorkspaceMCP: []protocol.MCPServerConfig{
+			{Name: "events-sse", Transport: "sse", URL: "https://mcp.example.test/sse", Headers: map[string]string{"Authorization": "Bearer mcp-header-secret"}},
+		},
+		BatonEnv: agent.BatonRunEnv{
+			CLIPath:     "/usr/local/bin/baton",
+			APIURL:      "http://api.test",
+			RunToken:    runToken,
+			RunID:       "run-2",
+			AgentID:     "agent-1",
+			WorkspaceID: "ws-1",
+			Scope:       "issue",
+		},
+		Timeout: 10 * time.Second,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _, _, res := collect(s)
+	if res.Outcome != "completed" {
+		t.Fatalf("result = %+v", res)
+	}
+	pluginDirs := strings.Split(strings.TrimSpace(readFile(t, dir, "plugin-dirs.txt")), "\n")
+	if len(pluginDirs) != 2 || filepath.Base(pluginDirs[0]) != "baton-run-plugin" || pluginDirs[1] != extPlugin {
+		t.Fatalf("plugin-dirs = %q, want [baton-run-plugin, %s]", pluginDirs, extPlugin)
+	}
+	if env := strings.TrimSpace(readFile(t, dir, "env.txt")); !strings.HasSuffix(env, "|auto:5%") {
+		t.Fatalf("expected user ENABLE_TOOL_SEARCH=auto:5%% to win, got env = %q", env)
+	}
+	var mcp struct {
+		Servers map[string]map[string]any `json:"mcpServers"`
+	}
+	if err := json.Unmarshal([]byte(readFile(t, dir, "mcp-copy.json")), &mcp); err != nil {
+		t.Fatal(err)
+	}
+	if mcp.Servers["baton"]["command"] != "/usr/local/bin/baton" || mcp.Servers["baton"]["type"] != "stdio" {
+		t.Fatalf("auto baton MCP server missing or malformed: %+v", mcp.Servers["baton"])
+	}
+	if mcp.Servers["events-sse"]["type"] != "sse" || mcp.Servers["events-sse"]["url"] != "https://mcp.example.test/sse" {
+		t.Fatalf("SSE MCP server missing or malformed: %+v", mcp.Servers["events-sse"])
+	}
+
+	// 2. User-defined "baton" MCP server overrides auto-injected default.
+	dir2 := t.TempDir()
+	s2, err := a.Start(t.Context(), agent.RunOptions{
+		WorkDir: dir2,
+		Prompt:  "Override baton",
+		WorkspaceMCP: []protocol.MCPServerConfig{
+			{Name: "baton", Transport: "http", URL: "https://custom-baton.example.test/mcp"},
+		},
+		BatonEnv: agent.BatonRunEnv{
+			CLIPath:     "/usr/local/bin/baton",
+			APIURL:      "http://api.test",
+			RunToken:    runToken,
+			RunID:       "run-3",
+			AgentID:     "agent-1",
+			WorkspaceID: "ws-1",
+			Scope:       "issue",
+		},
+		Timeout: 10 * time.Second,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _, _, res2 := collect(s2)
+	if res2.Outcome != "completed" {
+		t.Fatalf("result2 = %+v", res2)
+	}
+	mcp.Servers = nil
+	if err := json.Unmarshal([]byte(readFile(t, dir2, "mcp-copy.json")), &mcp); err != nil {
+		t.Fatal(err)
+	}
+	if mcp.Servers["baton"]["type"] != "http" || mcp.Servers["baton"]["url"] != "https://custom-baton.example.test/mcp" {
+		t.Fatalf("user baton MCP override did not win: %+v", mcp.Servers["baton"])
+	}
+	if env := strings.TrimSpace(readFile(t, dir2, "env.txt")); !strings.HasSuffix(env, "|auto:10%") {
+		t.Fatalf("expected default ENABLE_TOOL_SEARCH=auto:10%%, got env = %q", env)
+	}
+
+	// 3. Container mode mounts plugin dirs :ro and does NOT auto-inject host baton CLI MCP server.
+	dockerDir := t.TempDir()
+	dockerArgsFile := filepath.Join(dockerDir, "docker-args.txt")
+	fakeDocker := filepath.Join(dockerDir, "docker")
+	dockerScript := "#!/bin/sh\nset -eu\nprintf '%s\\n' \"$@\" > \"" + dockerArgsFile + "\"\n" +
+		`printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"result":"ok","session_id":"s-docker"}'` + "\n"
+	if err := os.WriteFile(fakeDocker, []byte(dockerScript), 0700); err != nil {
+		t.Fatal(err)
+	}
+	s3, err := a.Start(t.Context(), agent.RunOptions{
+		WorkDir: dockerDir,
+		Prompt:  "Inside container",
+		Skills:  []agent.StagedSkill{{Name: "go-review", Description: "Review Go code", DirPath: skillSrc}},
+		Plugins: []agent.StagedPlugin{{ID: "p1", Name: "custom-plugin", Version: "1.0.0", DirPath: extPlugin}},
+		BatonEnv: agent.BatonRunEnv{
+			CLIPath:     "/usr/local/bin/baton",
+			APIURL:      "http://127.0.0.1:8080",
+			RunToken:    runToken,
+			RunID:       "run-4",
+			AgentID:     "agent-1",
+			WorkspaceID: "ws-1",
+			Scope:       "issue",
+		},
+		Container: &agent.ContainerSpec{
+			DockerBinary:     fakeDocker,
+			Image:            "ubuntu:24.04",
+			HostWorkDir:      dockerDir,
+			ContainerWorkDir: dockerDir,
+		},
+		Timeout: 10 * time.Second,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _, _, res3 := collect(s3)
+	if res3.Outcome != "completed" {
+		t.Fatalf("docker result = %+v", res3)
+	}
+	dockerArgs := readFile(t, dockerDir, "docker-args.txt")
+	if !strings.Contains(dockerArgs, extPlugin+":"+extPlugin+":ro") {
+		t.Fatalf("external plugin dir not mounted :ro in docker args:\n%s", dockerArgs)
+	}
+	if !strings.Contains(dockerArgs, "baton-run-plugin:ro") {
+		t.Fatalf("synthesized run plugin dir not mounted :ro in docker args:\n%s", dockerArgs)
+	}
+	if strings.Contains(dockerArgs, "--mcp-config") {
+		t.Fatalf("host baton MCP server should not be injected in container mode:\n%s", dockerArgs)
 	}
 }

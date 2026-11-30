@@ -209,7 +209,17 @@ export function LocalDirPickerDialog({ projectId, onClose }: { projectId: string
       {onlineRuntime && <div className="flex flex-wrap items-end gap-2">
         <div className="min-w-0 flex-1"><Field label={t("projectDirectoryManualPath")}>
           {control => <Input {...control} value={manualPath} spellCheck={false}
-            disabled={add.isPending || browser?.status === "loading"} onChange={event => setManualPath(event.target.value)} />}
+            disabled={add.isPending || browser?.status === "loading"}
+            onChange={event => setManualPath(event.target.value)}
+            onKeyDown={event => {
+              if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
+              if (!canSave) {
+                event.preventDefault();
+                if (absolutePath && !add.isPending && browser?.status !== "loading") {
+                  void browse(onlineRuntime, manualPath);
+                }
+              }
+            }} />}
         </Field></div>
         <Button variant="ghost" disabled={!absolutePath || add.isPending || browser?.status === "loading"}
           onClick={() => { void browse(onlineRuntime, manualPath); }}>{t("projectDirectoryBrowsePath")}</Button>

@@ -1,0 +1,165 @@
+package handler
+
+import (
+	"encoding/json"
+	"net/http"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
+
+	"baton/server/internal/middleware"
+	"baton/server/internal/service"
+	"baton/server/pkg/db/pgconv"
+)
+
+func (h *Handler) quickActionRoutes(scoped, writes chi.Router) {
+	scoped.Get("/api/quick-actions", h.listQuickActions)
+	scoped.Post("/api/issues/{issue}/quick-actions/{qaId}/run", h.runQuickAction)
+
+	writes.Post("/api/quick-actions", h.createQuickAction)
+	writes.Patch("/api/quick-actions/{id}", h.updateQuickAction)
+	writes.Delete("/api/quick-actions/{id}", h.deleteQuickAction)
+}
+
+func (h *Handler) writeQuickActionError(w http.ResponseWriter, action string, err error) {
+	h.writeServiceError(w, action, err,
+		notFoundError(service.ErrQuickActionNotFound),
+		notFoundError(service.ErrIssueNotFound),
+		conflictError(service.ErrStatusNotInWorkflow, "status_not_in_workflow"),
+		conflictError(service.ErrReviewRequired, "review_required"),
+	)
+}
+
+func (h *Handler) listQuickActions(w http.ResponseWriter, r *http.Request) {
+	ws, _, _ := middleware.WorkspaceFrom(r.Context())
+	items, err := h.quickActions.List(r.Context(), ws.ID)
+	if err != nil {
+		h.writeQuickActionError(w, "list quick actions", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, struct {
+		QuickActions []service.QuickActionView `json:"quick_actions"`
+	}{QuickActions: items})
+}
+
+func (h *Handler) createQuickAction(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Name            string     `json:"name"`
+		Description     string     `json:"description"`
+		Prompt          string     `json:"prompt"`
+		TargetAgentID   *uuid.UUID `json:"target_agent_id"`
+		TargetSquadID   *uuid.UUID `json:"target_squad_id"`
+		TargetStatusKey string     `json:"target_status_key"`
+	}
+	if !h.readCollaborationJSON(w, r, &in, 64<<10) {
+		return
+	}
+	ws, member, _ := middleware.WorkspaceFrom(r.Context())
+	created, err := h.quickActions.Create(r.Context(), ws.ID, member.UserID, service.CreateQuickActionInput{
+		Name:            in.Name,
+		Description:     in.Description,
+		Prompt:          in.Prompt,
+		TargetAgentID:   in.TargetAgentID,
+		TargetSquadID:   in.TargetSquadID,
+		TargetStatusKey: in.TargetStatusKey,
+	})
+	if err != nil {
+		h.writeQuickActionError(w, "create quick action", err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, created)
+}
+
+func (h *Handler) updateQuickAction(w http.ResponseWriter, r *http.Request) {
+	id, ok := readResourceIDWith(w, r, "id", service.ErrQuickActionNotFound)
+	if !ok {
+		return
+	}
+	var payload struct {
+		Name            *string         `json:"name"`
+		Description     *string         `json:"description"`
+		Prompt          *string         `json:"prompt"`
+		TargetAgentID   json.RawMessage `json:"target_agent_id"`
+		TargetSquadID   json.RawMessage `json:"target_squad_id"`
+		TargetStatusKey *string         `json:"target_status_key"`
+	}
+	if !h.readCollaborationJSON(w, r, &payload, 64<<10) {
+		return
+	}
+	in := service.UpdateQuickActionInput{
+		Name:            payload.Name,
+		Description:     payload.Description,
+		Prompt:          payload.Prompt,
+		TargetStatusKey: payload.TargetStatusKey,
+	}
+	if payload.TargetAgentID != nil {
+		if string(payload.TargetAgentID) == "null" {
+			empty := pgtype.UUID{}
+			in.TargetAgentID = &empty
+		} else {
+			var aid uuid.UUID
+			if err := json.Unmarshal(payload.TargetAgentID, &aid); err != nil || aid == uuid.Nil {
+				writeValidationError(w, "target_agent_id", "target_agent_id must be a UUID or null")
+				return
+			}
+			v := pgconv.UUID(aid)
+			in.TargetAgentID = &v
+		}
+	}
+	if payload.TargetSquadID != nil {
+		if string(payload.TargetSquadID) == "null" {
+			empty := pgtype.UUID{}
+			in.TargetSquadID = &empty
+		} else {
+			var sid uuid.UUID
+			if err := json.Unmarshal(payload.TargetSquadID, &sid); err != nil || sid == uuid.Nil {
+				writeValidationError(w, "target_squad_id", "target_squad_id must be a UUID or null")
+				return
+			}
+			v := pgconv.UUID(sid)
+			in.TargetSquadID = &v
+		}
+	}
+	ws, _, _ := middleware.WorkspaceFrom(r.Context())
+	updated, err := h.quickActions.Update(r.Context(), ws.ID, id, in)
+	if err != nil {
+		h.writeQuickActionError(w, "update quick action", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, updated)
+}
+
+func (h *Handler) deleteQuickAction(w http.ResponseWriter, r *http.Request) {
+	id, ok := readResourceIDWith(w, r, "id", service.ErrQuickActionNotFound)
+	if !ok {
+		return
+	}
+	ws, _, _ := middleware.WorkspaceFrom(r.Context())
+	if err := h.quickActions.Delete(r.Context(), ws.ID, id); err != nil {
+		h.writeQuickActionError(w, "delete quick action", err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *Handler) runQuickAction(w http.ResponseWriter, r *http.Request) {
+	qaID, ok := readResourceIDWith(w, r, "qaId", service.ErrQuickActionNotFound)
+	if !ok {
+		return
+	}
+	actor, err := service.ActorFromContext(r.Context())
+	if err != nil {
+		h.internalError(w, "run quick action", err)
+		return
+	}
+	ws, _, _ := middleware.WorkspaceFrom(r.Context())
+	res, err := h.quickActions.Run(r.Context(), ws.ID, chi.URLParam(r, "issue"), qaID, actor)
+	if err != nil {
+		if !writeCollaborationError(w, err) {
+			h.writeQuickActionError(w, "run quick action", err)
+		}
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}

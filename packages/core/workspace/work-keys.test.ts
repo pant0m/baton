@@ -66,6 +66,14 @@ const keyArgs: { [K in keyof typeof workKeys]: Parameters<(typeof workKeys)[K]> 
   issueChildren: ["issue-1"],
   issueReviews: ["issue-1"],
   myIssueReviews: ["user-1"],
+  issuePullRequests: ["issue-1"],
+  inbox: ["inbox"],
+  plugins: [],
+  pluginCatalog: [],
+  agentPlugins: ["agent-1"],
+  quickActions: [],
+  autopilots: [],
+  autopilotRuns: ["ap-1"],
 };
 
 const buildKey = (name: keyof typeof workKeys, wsId = ws) =>
@@ -104,6 +112,11 @@ test("keys sit under their prefixes", () => {
   under(workKeys.project(ws, "project-1"), workPrefixes.project(ws));
   under(workKeys.messagingChannels(ws, "agent-1"), workPrefixes.messagingChannels(ws));
   under(workKeys.messagingChannels(ws), workPrefixes.messagingChannels(ws));
+  under(workKeys.inbox(ws, "inbox"), workPrefixes.inbox(ws));
+  under(workKeys.inbox(ws, "snoozed"), workPrefixes.inbox(ws));
+  under(workKeys.agentPlugins(ws, "agent-1"), workPrefixes.agentPlugins(ws));
+  under(workKeys.issuePullRequests(ws, "issue-1"), workPrefixes.issuePullRequests(ws));
+  under(workKeys.autopilotRuns(ws, "ap-1"), workPrefixes.autopilotRuns(ws));
   // Search results are not issue lists: list predicates read every key under workPrefixes.issues as filters.
   expect(workPrefixes.issueSearch(ws)).not.toEqual(workPrefixes.issues(ws));
 });

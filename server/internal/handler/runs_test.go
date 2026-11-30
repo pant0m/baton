@@ -116,7 +116,7 @@ func TestRunRoutesAndDeletedIssueHistory(t *testing.T) {
 		FailureMessage: strings.Join(secrets, " "),
 	})
 	issueField(t, projectFields(t, resp, body, 200), "status", `"failed"`)
-	event := expectRealtime(t, conn, f.ws, service.EventRunChanged, service.EventIssueUpdated, service.EventActivityCreated)[0]
+	event := expectRealtime(t, conn, f.ws, service.EventRunChanged, service.EventIssueUpdated, service.EventActivityCreated, service.EventInboxChanged)[0]
 	assertSafe := func(body string) {
 		t.Helper()
 		for _, secret := range secrets {

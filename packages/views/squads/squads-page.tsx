@@ -95,9 +95,9 @@ export function SquadsPage() {
           title={modeFilter !== "all"
             ? t("squadFilteredEmpty")
             : t(archived ? "squadArchivedEmpty" : "squadActiveEmpty")}
-          action={(!archived && modeFilter === "all") ? (
+          action={emptyStateCreates ? (
             <div className="flex flex-wrap items-center justify-center gap-2">
-              {emptyStateCreates && createButton}
+              {createButton}
               <ChiefEmptyAction prompt={t("emptyAskChiefSquadPrompt")} />
             </div>
           ) : undefined}

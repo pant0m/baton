@@ -59,6 +59,26 @@ func (q *Queries) GetWorkspaceByID(ctx context.Context, id uuid.UUID) (Workspace
 	return i, err
 }
 
+const getWorkspaceBySlug = `-- name: GetWorkspaceBySlug :one
+SELECT id, name, slug, issue_prefix, created_at, issue_counter, code_settings FROM workspaces
+WHERE slug = $1
+`
+
+func (q *Queries) GetWorkspaceBySlug(ctx context.Context, slug string) (Workspace, error) {
+	row := q.db.QueryRow(ctx, getWorkspaceBySlug, slug)
+	var i Workspace
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.Slug,
+		&i.IssuePrefix,
+		&i.CreatedAt,
+		&i.IssueCounter,
+		&i.CodeSettings,
+	)
+	return i, err
+}
+
 const listSweepWorkspaceIDs = `-- name: ListSweepWorkspaceIDs :many
 SELECT id FROM workspaces
 `

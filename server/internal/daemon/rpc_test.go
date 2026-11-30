@@ -311,3 +311,27 @@ func TestScanSkillsMultiCLISources(t *testing.T) {
 		}
 	}
 }
+
+func TestSkillRPCFileCap512(t *testing.T) {
+	base := t.TempDir()
+	dir := filepath.Join(base, "large-skill")
+	writeTestFile(t, filepath.Join(dir, "SKILL.md"), "---\nname: large-skill\ndescription: Many supporting files\n---\nbody")
+	// 120 supporting files (total 121 <= 512) must succeed (previously failed at 100 cap).
+	for i := range 120 {
+		writeTestFile(t, filepath.Join(dir, "refs", fmt.Sprintf("f-%03d.txt", i)), "ok")
+	}
+	rpc := rpcHandler{cfg: Config{SkillScanDirs: []string{base}}}
+	out := rpcDecode[protocol.ScanSkillsResponse](t, rpc.scanSkills(t.Context()))
+	if len(out.Skills) != 1 || out.Skills[0].FileCount != 121 {
+		t.Fatalf("scan with 121 files = %+v, want 1 skill with 121 files", out.Skills)
+	}
+
+	// Exceeding 512 total files must be rejected.
+	for i := 120; i < 512; i++ {
+		writeTestFile(t, filepath.Join(dir, "refs", fmt.Sprintf("f-%03d.txt", i)), "ok")
+	}
+	out2 := rpcDecode[protocol.ScanSkillsResponse](t, rpc.scanSkills(t.Context()))
+	if len(out2.Skills) != 0 {
+		t.Fatalf("scan accepted >512 files: %+v", out2.Skills)
+	}
+}

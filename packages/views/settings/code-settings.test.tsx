@@ -166,4 +166,52 @@ test("non-admin members see CodeSettingsPage in read-only mode with unconfigured
     expect(sw.disabled).toBe(true);
   }
   expect(screen.getByLabelText<HTMLSelectElement>(t("codeOnPrMergedLabel")).disabled).toBe(true);
+  expect(screen.getByText(`${window.location.origin}/api/vcs/webhooks/${workspace.slug}`)).toBeTruthy();
+  expect(screen.queryByLabelText(t("codeVcsWebhookSecretLabel"))).toBeNull();
+});
+
+test("CodeSettingsPage shows inbound VCS webhook URL and lets admins set and rotate the webhook secret", async () => {
+  let codeSettings = makeCodeSettings({ vcs_webhook_secret_configured: false });
+
+  const { writes } = mountSettings(<CodeSettingsPage />, (path, method, body) => {
+    const input = (body ?? {}) as Record<string, unknown>;
+    if (path === "/api/workspace/code-settings" && method === "GET") {
+      return Response.json({ code_settings: codeSettings });
+    }
+    if (path === "/api/workspace/code-settings" && method === "PATCH") {
+      codeSettings = {
+        ...codeSettings,
+        ...(typeof input.vcs_webhook_secret === "string" && input.vcs_webhook_secret
+          ? { vcs_webhook_secret_configured: true }
+          : {}),
+      };
+      return Response.json({ code_settings: codeSettings });
+    }
+    if (path === "/api/workspace/repositories" && method === "GET") return Response.json({ repositories: [] });
+    if (path === "/api/statuses" && method === "GET") return Response.json({ statuses: library });
+    if (path === "/api/projects" && method === "GET") return Response.json({ projects: [] });
+    return failure("not_found", 404);
+  });
+
+  expect(await screen.findByText(t("codeVcsWebhookSecretUnset"))).toBeTruthy();
+  expect(screen.getByText(`${window.location.origin}/api/vcs/webhooks/${workspace.slug}`)).toBeTruthy();
+  expect(screen.getByRole("button", { name: t("codeVcsWebhookCopyUrl") })).toBeTruthy();
+
+  // Submitting blank secret shows validation error.
+  click(t("codeVcsWebhookSecretSave"));
+  expect(screen.getByText(t("codeVcsWebhookSecretRequired"))).toBeTruthy();
+
+  fill(t("codeVcsWebhookSecretLabel"), "whsec_top_secret");
+  click(t("codeVcsWebhookSecretSave"));
+
+  expect(await screen.findByText(t("codeVcsWebhookSecretActive"))).toBeTruthy();
+  expect(screen.getByRole("button", { name: t("codeVcsWebhookSecretRotate") })).toBeTruthy();
+  expect(screen.getByLabelText<HTMLInputElement>(t("codeVcsWebhookSecretLabel")).value).toBe("");
+  expect(writes).toEqual([
+    {
+      path: "/api/workspace/code-settings",
+      method: "PATCH",
+      body: { vcs_webhook_secret: "whsec_top_secret" },
+    },
+  ]);
 });

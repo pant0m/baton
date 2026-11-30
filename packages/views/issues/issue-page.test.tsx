@@ -1160,3 +1160,272 @@ test("renders Draft PR external links on timeline runs and human review rounds, 
     to: checkerAgent.name,
   }))).toBeTruthy();
 });
+
+test("IssueSidebar renders live Pull Requests with link/unlink, Quick Actions top 5 bar, and respects prSidebarEnabled=false", async () => {
+  const prUrl = "https://github.com/acme/baton/pull/88";
+  let prs = [{
+    id: "pr-1",
+    workspace_id: workspace.id,
+    issue_id: parent.id,
+    provider: "github",
+    repo_full_name: "acme/baton",
+    number: 88,
+    title: "feat: sidebar PRs",
+    url: prUrl,
+    head_branch: "feat/pr-sidebar",
+    state: "open",
+    ci_status: "passed",
+    additions: 120,
+    deletions: 14,
+    changed_files: 5,
+    link_source: "manual",
+    merged_at: null,
+    created_at: date,
+    updated_at: date,
+  }];
+  const quickActions = [
+    { id: "qa-1", workspace_id: workspace.id, name: "Run QA", description: "Trigger QA", prompt: "Run QA", target_agent_id: null, target_squad_id: null, target_status_key: "review", use_count: 10, created_by: aliceId, created_at: date, updated_at: date },
+    { id: "qa-2", workspace_id: workspace.id, name: "Sec Audit", description: "", prompt: "Audit", target_agent_id: null, target_squad_id: null, target_status_key: "", use_count: 8, created_by: aliceId, created_at: date, updated_at: date },
+    { id: "qa-3", workspace_id: workspace.id, name: "Docs Sync", description: "", prompt: "Docs", target_agent_id: null, target_squad_id: null, target_status_key: "", use_count: 6, created_by: aliceId, created_at: date, updated_at: date },
+    { id: "qa-4", workspace_id: workspace.id, name: "Perf Check", description: "", prompt: "Perf", target_agent_id: null, target_squad_id: null, target_status_key: "", use_count: 4, created_by: aliceId, created_at: date, updated_at: date },
+    { id: "qa-5", workspace_id: workspace.id, name: "Release Prep", description: "", prompt: "Release", target_agent_id: null, target_squad_id: null, target_status_key: "", use_count: 2, created_by: aliceId, created_at: date, updated_at: date },
+    { id: "qa-6", workspace_id: workspace.id, name: "Hidden Sixth", description: "", prompt: "Hidden", target_agent_id: null, target_squad_id: null, target_status_key: "", use_count: 1, created_by: aliceId, created_at: date, updated_at: date },
+  ];
+
+  const { writes, unmount } = mount({
+    respond: ({ path, method, body }) => {
+      if (path === "/api/workspace/code-settings" || path === "/api/code-settings") {
+        return Response.json({
+          code_settings: {
+            pr_sidebar_enabled: true,
+            auto_link_pr: true,
+            add_co_authored_by: true,
+            on_pr_merged_status_key: "done",
+          },
+        });
+      }
+      if (path === `${endpoint}/pull-requests` && method === "GET") {
+        return Response.json({ pull_requests: prs });
+      }
+      if (path === `${endpoint}/pull-requests` && method === "POST") {
+        const created = {
+          ...prs[0]!,
+          id: "pr-2",
+          number: 99,
+          title: "fix: second PR",
+          url: (body as { url: string }).url,
+          state: "draft",
+          ci_status: "pending",
+          additions: 5,
+          deletions: 2,
+        };
+        prs = [...prs, created];
+        return Response.json({ pull_request: created }, { status: 201 });
+      }
+      if (path === `${endpoint}/pull-requests/pr-1` && method === "DELETE") {
+        prs = prs.filter(item => item.id !== "pr-1");
+        return new Response(null, { status: 204 });
+      }
+      if (path === "/api/quick-actions" && method === "GET") {
+        return Response.json({ quick_actions: quickActions });
+      }
+      if (path === `${endpoint}/quick-actions/qa-1/run` && method === "POST") {
+        return Response.json({ comment_id: "cmt-qa", moved_status_key: "review" });
+      }
+    },
+  });
+
+  const prRegion = within(await screen.findByRole("region", { name: t("issuePrHeading") }));
+  expect(await prRegion.findByText("GitHub")).toBeTruthy();
+  const prLink = prRegion.getByRole("link", { name: /#88.*feat: sidebar PRs/u });
+  expect(prLink.getAttribute("href")).toBe(prUrl);
+  expect(prLink.getAttribute("target")).toBe("_blank");
+  expect(prRegion.getByText("+120")).toBeTruthy();
+  expect(prRegion.getByText("-14")).toBeTruthy();
+  expect(prRegion.getByText(t("issuePrCiPassed"))).toBeTruthy();
+
+  // Link a new PR inline.
+  fireEvent.click(prRegion.getByRole("button", { name: t("issuePrLinkButton") }));
+  fireEvent.change(prRegion.getByLabelText(t("issuePrUrlLabel")), { target: { value: "https://github.com/acme/baton/pull/99" } });
+  fireEvent.click(prRegion.getByRole("button", { name: t("issuePrLinkSubmit") }));
+  expect(await prRegion.findByText("fix: second PR")).toBeTruthy();
+
+  // Unlink original PR.
+  fireEvent.click(prRegion.getByRole("button", { name: t("issuePrUnlinkNamed", { title: "#88 feat: sidebar PRs" }) }));
+  await waitFor(() => expect(prRegion.queryByText("feat: sidebar PRs")).toBeNull());
+
+  // Quick actions renders top 5 sorted by use_count and triggers run mutation.
+  const qaRegion = within(await screen.findByRole("region", { name: t("issueQuickActionsHeading") }));
+  expect(qaRegion.getByRole("button", { name: "Run QA" })).toBeTruthy();
+  expect(qaRegion.getByRole("button", { name: "Release Prep" })).toBeTruthy();
+  expect(qaRegion.queryByRole("button", { name: "Hidden Sixth" })).toBeNull();
+  fireEvent.click(qaRegion.getByRole("button", { name: "Run QA" }));
+  expect(await qaRegion.findByText(t("issueQuickActionsMoved", { name: "Run QA", status: "review" }))).toBeTruthy();
+  expect(writes).toContainEqual({ path: `${endpoint}/quick-actions/qa-1/run`, method: "POST", body: undefined });
+
+  unmount();
+
+  // Hides PR sidebar when pr_sidebar_enabled is false.
+  mount({
+    respond: ({ path }) => {
+      if (path === "/api/workspace/code-settings" || path === "/api/code-settings") {
+        return Response.json({
+          code_settings: {
+            pr_sidebar_enabled: false,
+            auto_link_pr: false,
+            add_co_authored_by: false,
+            on_pr_merged_status_key: "",
+          },
+        });
+      }
+    },
+  });
+  await screen.findByRole("heading", { name: t("issueFields") });
+  await waitFor(() => expect(screen.queryByRole("region", { name: t("issuePrHeading") })).toBeNull());
+});
+
+test("IssuePage renders parent breadcrumb and sidebar link, and SubIssues pulses active sub-issues", async () => {
+  const grandParent = { ...issue(1, "todo", { title: "Epic parent" }), id: "parent-epic" };
+  const childRunning = issue(15, "in_progress", { title: "Parallel worker A" });
+  const childDone = issue(16, "done", { title: "Finished worker B" });
+
+  mount({
+    respond: ({ path }) => {
+      if (path === endpoint || path === `/api/issues/${parent.identifier}`) {
+        return Response.json({ ...parent, parent_id: grandParent.id, attachments: [] });
+      }
+      if (path === `/api/issues/${grandParent.id}`) {
+        return Response.json({ ...grandParent, attachments: [] });
+      }
+      if (path === `${endpoint}/children`) {
+        return Response.json({ issues: [childRunning, childDone] });
+      }
+      if (path === "/api/runs") {
+        return Response.json({ runs: [], next_cursor: null });
+      }
+    },
+  });
+
+  // Parent breadcrumb in header and direct link in sidebar.
+  const headerParentLink = await screen.findByRole("link", { name: "ACM-1" });
+  expect(headerParentLink.getAttribute("href")).toBe(`/${workspace.slug}/issues/ACM-1`);
+  const sidebarParentLink = await screen.findByRole("link", { name: "ACM-1 Epic parent" });
+  expect(sidebarParentLink.getAttribute("href")).toBe(`/${workspace.slug}/issues/ACM-1`);
+
+  // Running pulse appears on in_progress sub-issue and not on done sub-issue.
+  const runningRow = (await screen.findByText("Parallel worker A")).closest("li")!;
+  const doneRow = screen.getByText("Finished worker B").closest("li")!;
+  expect(runningRow.querySelector('[data-sub-issue-running="true"]')).toBeTruthy();
+  expect(doneRow.querySelector('[data-sub-issue-running="true"]')).toBeNull();
+});
+
+test("IssueReviewPanel renders Markdown, localized custom statuses, unsaved criteria & reason hints, cancel permissions, and confirmation", async () => {
+  const customStatuses = [
+    { key: "todo", name: "Todo", category: "unstarted", position: 0, color: "#94a3b8", is_builtin: true },
+    { key: "dev_work", name: "研发中", category: "started", position: 1, color: "#3b82f6", is_builtin: false },
+    { key: "qa_gate", name: "QA 验收", category: "started", position: 2, color: "#f59e0b", is_builtin: false },
+    { key: "done", name: "Done", category: "done", position: 3, color: "#10b981", is_builtin: true },
+  ];
+  const workflowWithGate = [{
+    id: "custom",
+    name: "Custom Flow",
+    description: "",
+    is_default: false,
+    created_by: null,
+    created_at: date,
+    updated_at: date,
+    steps: [
+      { status_key: "todo", position: 0, handler: { type: "none", id: null }, instructions: "", next_status_key: "dev_work", back_status_key: null, effective_next_status_key: "dev_work", requires_review: false },
+      { status_key: "dev_work", position: 1, handler: { type: "none", id: null }, instructions: "", next_status_key: "qa_gate", back_status_key: null, effective_next_status_key: "qa_gate", requires_review: false },
+      { status_key: "qa_gate", position: 2, handler: actor, instructions: "", next_status_key: "done", back_status_key: null, effective_next_status_key: "done", requires_review: true },
+      { status_key: "done", position: 3, handler: { type: "none", id: null }, instructions: "", next_status_key: null, back_status_key: null, effective_next_status_key: null, requires_review: false },
+    ],
+  }];
+
+  const pendingRound = {
+    id: "rev-md-1",
+    issue_id: parent.id,
+    workflow_id: "custom",
+    round_no: 1,
+    status_key: "qa_gate",
+    state: "pending",
+    reviewer_id: "alice",
+    submitted_by_type: "member",
+    submitted_by_id: "bob",
+    return_to_type: "member",
+    return_to_id: "bob",
+    step_criteria: "**All tests must pass**",
+    issue_criteria: "- [x] Verified edge cases",
+    delivery: "Delivered `v0.7.0` with **full coverage**",
+    source_comment_id: null,
+    comment_revision: null,
+    source_run_id: null,
+    next_status_key: "done",
+    back_status_key: null,
+    decision_by: null,
+    decision_reason: "",
+    submitted_at: date,
+    decided_at: null,
+    invalidated_at: null,
+  };
+
+  // 1) Reviewer sees Markdown, custom status label "研发中" in return select, reason hint, unsaved criteria hint, and ConfirmDialog before cancel.
+  const { writes, unmount } = mount({
+    respond: ({ path, method }) => {
+      if (path === "/api/statuses") return Response.json({ statuses: customStatuses });
+      if (path === "/api/workflows") return Response.json({ workflows: workflowWithGate });
+      if (path === `${endpoint}/reviews`) return Response.json({ reviews: [pendingRound] });
+      if (path === `${endpoint}/reviews/rev-md-1/decision` && method === "POST") {
+        return Response.json({ ...parent, status_key: "cancelled", attachments: [] });
+      }
+    },
+  });
+
+  const reviewRegion = within(await screen.findByRole("region", { name: t("reviewTitle") }));
+  expect((await reviewRegion.findByText("All tests must pass")).tagName).toBe("STRONG");
+  expect(reviewRegion.getByText("full coverage").tagName).toBe("STRONG");
+  expect(reviewRegion.getByText("v0.7.0").tagName).toBe("CODE");
+
+  // Custom status localized label in return-target select.
+  const backSelect = reviewRegion.getByLabelText(t("reviewBack"));
+  expect(within(backSelect).getByRole("option", { name: "研发中" })).toBeTruthy();
+
+  // Empty reason hint is shown until reason is filled.
+  expect(reviewRegion.getByText(t("reviewReasonHint"))).toBeTruthy();
+
+  // Unsaved criteria hint appears when editing acceptance criteria.
+  fireEvent.change(reviewRegion.getByLabelText(t("reviewTaskCriteria")), { target: { value: "New criteria" } });
+  expect(reviewRegion.getByText(t("reviewCriteriaUnsavedHint"))).toBeTruthy();
+
+  // Cancelling requires filling reason and confirming in ConfirmDialog.
+  fireEvent.change(reviewRegion.getByLabelText(t("reviewReason")), { target: { value: "Superseded by new RFC" } });
+  expect(reviewRegion.queryByText(t("reviewReasonHint"))).toBeNull();
+  fireEvent.click(reviewRegion.getByRole("button", { name: t("reviewCancel") }));
+  const confirmDialog = await screen.findByRole("dialog", { name: t("reviewCancelConfirmTitle") });
+  expect(writes.filter(w => w.path.endsWith("/decision"))).toHaveLength(0);
+  fireEvent.click(within(confirmDialog).getByRole("button", { name: t("reviewCancelConfirmAction") }));
+  await waitFor(() => expect(writes).toContainEqual({
+    path: `${endpoint}/reviews/rev-md-1/decision`,
+    method: "POST",
+    body: { state: "cancelled", reason: "Superseded by new RFC" },
+  }));
+
+  unmount();
+
+  // 2) Unrelated plain member (not reviewer, not admin/owner, not creator) must NOT see reviewCancel button.
+  mount({
+    role: "member",
+    creator: { type: "member", id: "bob" },
+    respond: ({ path }) => {
+      if (path === "/api/statuses") return Response.json({ statuses: customStatuses });
+      if (path === "/api/workflows") return Response.json({ workflows: workflowWithGate });
+      if (path === `${endpoint}/reviews`) {
+        return Response.json({ reviews: [{ ...pendingRound, reviewer_id: "bob" }] });
+      }
+    },
+  });
+
+  const memberReviewRegion = within(await screen.findByRole("region", { name: t("reviewTitle") }));
+  await memberReviewRegion.findByText("All tests must pass");
+  expect(memberReviewRegion.queryByRole("button", { name: t("reviewCancel") })).toBeNull();
+});

@@ -115,12 +115,18 @@ test("owners manage member roles, remove members, create invites with copyable l
   await waitFor(() => expect(screen.queryByText("Bob")).toBeNull());
 });
 
-test("regular members view the member list in read-only mode", async () => {
-  mountSettings(<MembersSettingsPage />, (path) => {
-    if (path === "/api/members") {
+test("regular members view the member list in read-only mode and can leave the workspace", async () => {
+  const { writes, navigation } = mountSettings(<MembersSettingsPage />, (path, method) => {
+    if (path === "/api/members" && method === "GET") {
       return Response.json({
-        members: [{ user_id: "alice", name: "Alice", email: "alice@example.test", role: "member", created_at: now }],
+        members: [
+          { user_id: "owner-1", name: "Owner", email: "owner@example.test", role: "owner", created_at: now },
+          { user_id: "alice", name: "Alice", email: "alice@example.test", role: "member", created_at: now },
+        ],
       });
+    }
+    if (path === "/api/members/alice" && method === "DELETE") {
+      return new Response(null, { status: 204 });
     }
     return failure("not_found", 404);
   }, "member");
@@ -128,4 +134,13 @@ test("regular members view the member list in read-only mode", async () => {
   expect(await screen.findByText(t("membersReadOnly"))).toBeTruthy();
   expect(screen.queryByRole("button", { name: t("membersInviteAction") })).toBeNull();
   expect(screen.queryByText(t("membersPendingInvitesTitle"))).toBeNull();
+
+  // Regular member sees "退出工作区" on their own row, not on other rows.
+  const leaveButton = await screen.findByRole("button", { name: t("memberLeaveWorkspace") });
+  fireEvent.click(leaveButton);
+  const confirm = await screen.findByRole("dialog", { name: t("memberConfirmLeaveWorkspace") });
+  fireEvent.click(within(confirm).getByRole("button", { name: t("memberConfirmLeaveWorkspace") }));
+
+  await waitFor(() => expect(writes).toEqual([{ path: "/api/members/alice", method: "DELETE", body: undefined }]));
+  expect(navigation.replace).toHaveBeenCalledWith("/onboarding");
 });

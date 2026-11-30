@@ -2,14 +2,15 @@
 
 import {
   ApiError, deriveIssuePrefix, isValidIssuePrefix, isValidSlug,
-  paths, slugify, useCreateWorkspaceMutation, useUpdateNameMutation, type User,
+  paths, slugify, useCreateWorkspaceMutation, useUpdateNameMutation, type User, type Workspace,
 } from "@baton/core";
 import { Badge, Button, Callout, Checkbox, Field, Input, LogoutIcon } from "@baton/ui";
 import { useId, useState, type FormEvent } from "react";
 import { t } from "../i18n";
 import { useApi } from "../platform/api-context";
 import { useAuth } from "../platform/auth-context";
-import { useNavigation } from "../platform/navigation";
+import { useLastWorkspace } from "../platform/last-workspace";
+import { NavigationLink, useNavigation } from "../platform/navigation";
 import { useOnboardingGuide } from "../platform/onboarding-guide";
 import { errorMessage } from "../shared/error-message";
 import { createStarterIssues } from "./starter-issues";
@@ -23,17 +24,20 @@ const journeyStages = [
 
 export function OnboardingPage() {
   const { me } = useAuth();
-  return <WorkspaceForm key={me.user.id} user={me.user} />;
+  return <WorkspaceForm key={me.user.id} user={me.user} workspaces={me.workspaces} />;
 }
 
 type FormField = "personalName" | "workspaceName" | "slug" | "issuePrefix";
 type FormErrors = Partial<Record<FormField | "form", string>>;
 
-function WorkspaceForm({ user }: { user: User }) {
+function WorkspaceForm({ user, workspaces }: { user: User; workspaces: readonly Workspace[] }) {
   const api = useApi();
   const { logout } = useAuth();
+  const lastWorkspace = useLastWorkspace();
   const { reset } = useOnboardingGuide();
   const { replace } = useNavigation();
+  const lastSlug = lastWorkspace.getState().slug;
+  const returnWorkspace = workspaces.find(item => item.slug === lastSlug) ?? workspaces[0];
   const updateName = useUpdateNameMutation(api);
   const createWorkspace = useCreateWorkspaceMutation(api);
   const [personalName, setPersonalName] = useState(user.name);
@@ -97,10 +101,21 @@ function WorkspaceForm({ user }: { user: User }) {
           <Badge tone="info">{t("onboardingWelcomeBadge")}</Badge>
           <span className="truncate text-caption text-muted">{t("onboardingSignedInAs", { email: user.email })}</span>
         </div>
-        <Button variant="ghost" size="sm" loading={logout.isPending} onClick={() => logout.mutate()}>
-          <LogoutIcon />
-          {t("logout")}
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          {returnWorkspace && (
+            <NavigationLink
+              href={paths.workspace(returnWorkspace.slug)}
+              variant="title"
+              className="inline-flex min-h-8 items-center rounded-control border border-divider bg-surface-subtle/60 px-3 py-1 text-caption font-medium text-ink transition-colors hover:border-border-strong hover:bg-surface-subtle"
+            >
+              {t("onboardingBackToWorkspace")}
+            </NavigationLink>
+          )}
+          <Button variant="ghost" size="sm" loading={logout.isPending} onClick={() => logout.mutate()}>
+            <LogoutIcon />
+            {t("logout")}
+          </Button>
+        </div>
       </header>
       {logout.isError && <Callout tone="warning" role="alert">{errorMessage(logout.error)}</Callout>}
 

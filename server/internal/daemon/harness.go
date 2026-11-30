@@ -1,0 +1,357 @@
+package daemon
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"baton/server/pkg/agent"
+	"baton/server/pkg/protocol"
+	"github.com/google/uuid"
+)
+
+const (
+	FailureCodeVerificationFailed = "verification_failed"
+
+	maxVerificationRepairAttempts = 2
+	defaultVerificationTimeout    = 120 * time.Second
+	maxVerificationOutputBytes    = 4096
+	maxVerificationResults        = 50
+	verificationRepairTurnTimeout = 5 * time.Minute
+)
+
+// hasWorktreeCodeChanges reports whether the workspace has any committed or
+// uncommitted changes compared to its baseline commit. When no git repository
+// or baseline commit is present, it conservatively returns true so checks run.
+func hasWorktreeCodeChanges(ctx context.Context, cfg WorkspaceConfig, work *workspace) bool {
+	if work == nil {
+		return true
+	}
+	baseCommit := work.initialCommit
+	if work.localWorktree != nil && work.localWorktree.baseCommit != "" {
+		baseCommit = work.localWorktree.baseCommit
+	}
+	dir := work.Name()
+	if baseCommit == "" || dir == "" || !isGitRepository(ctx, dir) {
+		return true
+	}
+	runner := localGit(cfg)
+	if _, err := runner.Combined(ctx, dir, "diff", "--quiet", baseCommit); err != nil {
+		return true
+	}
+	status, err := runner.Output(ctx, dir, "status", "--porcelain")
+	if err != nil || status != "" {
+		return true
+	}
+	return false
+}
+
+// buildVerificationRepairPrompt builds a focused repair prompt containing ONLY
+// the failing checks, their exit codes, and redacted tail output snippets.
+func buildVerificationRepairPrompt(failing []protocol.VerificationCheckResult, attempt, maxRepairs int) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "Pre-completion verification failed (repair attempt %d of %d). Fix ONLY the failing verification checks below, do not break passing checks, and avoid posting comments or changing issue status.\n", attempt, maxRepairs)
+	for _, check := range failing {
+		fmt.Fprintf(&b, "\n### Failing check: %s\n", check.Name)
+		fmt.Fprintf(&b, "- Exit code: %d\n", check.ExitCode)
+		if snippet := strings.TrimSpace(check.OutputSnippet); snippet != "" {
+			b.WriteString("- Output (tail):\n```\n")
+			b.WriteString(snippet)
+			b.WriteString("\n```\n")
+		}
+	}
+	b.WriteString("\nFix the underlying cause, verify locally, and reply concisely once ready for re-verification.\n")
+	return b.String()
+}
+
+// runPreCompleteVerification executes bundle.Verification checks deterministically
+// inside work.Name() (or inside options.Container when docker_worktree is active),
+// emits canonical tool_start/tool_end events, optionally runs bounded repair turns,
+// and updates outcome.Verification and failure state when BlockOnFailure is set.
+// It returns true if at least one repair turn ran.
+func (d *daemon) runPreCompleteVerification(
+	parent, ctx context.Context,
+	runID uuid.UUID,
+	work *workspace,
+	bundle *protocol.RunExecutionBundle,
+	options agent.RunOptions,
+	outcome *runExecutionOutcome,
+	runRedactor *agent.Redactor,
+	eventSeq *atomic.Int64,
+) (ranRepair bool) {
+	if bundle == nil || bundle.Verification == nil || len(bundle.Verification.Checks) == 0 || work == nil || outcome == nil {
+		return false
+	}
+	if outcome.Outcome != "completed" || ctx.Err() != nil {
+		return false
+	}
+	if bundle.Run.Scope == "chat" {
+		return false
+	}
+
+	policy := bundle.Verification
+	maxRepairs := policy.MaxRepairAttempts
+	if maxRepairs < 0 {
+		maxRepairs = 0
+	}
+	if maxRepairs > maxVerificationRepairAttempts {
+		maxRepairs = maxVerificationRepairAttempts
+	}
+
+	var allResults []protocol.VerificationCheckResult
+	var lastFailing []protocol.VerificationCheckResult
+
+	for attempt := 1; attempt <= maxRepairs+1; attempt++ {
+		if ctx.Err() != nil {
+			outcome.Outcome = "cancelled"
+			outcome.FinalText = ""
+			return ranRepair
+		}
+		codeChanged := hasWorktreeCodeChanges(ctx, WorkspaceConfig{AllowFileGitURLs: d.cfg.AllowFileGitURLs}, work)
+		lastFailing = nil
+
+		for idx, check := range policy.Checks {
+			if ctx.Err() != nil {
+				outcome.Outcome = "cancelled"
+				outcome.FinalText = ""
+				return ranRepair
+			}
+			if strings.EqualFold(strings.TrimSpace(check.When), "on_code_change") && !codeChanged {
+				continue
+			}
+
+			timeout := defaultVerificationTimeout
+			if check.TimeoutSeconds > 0 {
+				timeout = time.Duration(check.TimeoutSeconds) * time.Second
+			}
+
+			callID := fmt.Sprintf("baton-verify-%d-%d", attempt, idx+1)
+			toolName := "baton_verify:" + check.Name
+			d.emitSyntheticEvent(parent, runID, runRedactor, eventSeq, protocol.EventKindToolStart, protocol.ToolEventPayload{
+				CallID: callID,
+				Name:   toolName,
+				Args:   protocol.RawJSON(map[string]any{"command": check.Command, "attempt": attempt}),
+			})
+
+			var container *agent.ContainerSpec
+			if work.strategy == "docker_worktree" && options.Container != nil {
+				copySpec := *options.Container
+				copySpec.Mounts = slices.Clone(options.Container.Mounts)
+				container = &copySpec
+			}
+
+			cmdRes, runErr := agent.RunVerificationCommand(ctx, agent.CommandSpec{
+				Command:     check.Command,
+				Dir:         work.Name(),
+				EnvVars:     bundle.Agent.EnvVars,
+				Timeout:     timeout,
+				OutputLimit: maxVerificationOutputBytes,
+				Redactor:    runRedactor,
+				Container:   container,
+			})
+			if ctx.Err() != nil {
+				outcome.Outcome = "cancelled"
+				outcome.FinalText = ""
+				return ranRepair
+			}
+
+			passed := runErr == nil && !cmdRes.TimedOut && cmdRes.ExitCode == 0
+			snippet := cmdRes.Output
+			if snippet == "" && runErr != nil {
+				snippet = runErr.Error()
+			}
+			snippet = truncateUTF8(sanitizeRunText(snippet, runRedactor), maxVerificationOutputBytes)
+
+			dur := cmdRes.DurationMS
+			d.emitSyntheticEvent(parent, runID, runRedactor, eventSeq, protocol.EventKindToolEnd, protocol.ToolEventPayload{
+				CallID:     callID,
+				Name:       toolName,
+				Result:     protocol.RawJSON(map[string]any{"passed": passed, "exit_code": cmdRes.ExitCode, "output": snippet}),
+				IsError:    !passed,
+				DurationMs: &dur,
+			})
+
+			res := protocol.VerificationCheckResult{
+				Name:          check.Name,
+				Passed:        passed,
+				ExitCode:      cmdRes.ExitCode,
+				DurationMS:    cmdRes.DurationMS,
+				Attempt:       attempt,
+				OutputSnippet: snippet,
+			}
+			allResults = append(allResults, res)
+			if !passed {
+				lastFailing = append(lastFailing, res)
+			}
+		}
+
+		if len(lastFailing) == 0 || attempt > maxRepairs {
+			break
+		}
+		ranRepair = true
+		d.runVerificationRepairTurn(parent, ctx, runID, options, outcome, lastFailing, attempt, maxRepairs, runRedactor, eventSeq)
+	}
+
+	if len(allResults) > maxVerificationResults {
+		allResults = allResults[len(allResults)-maxVerificationResults:]
+	}
+	outcome.Verification = allResults
+
+	if len(lastFailing) > 0 && policy.BlockOnFailure {
+		names := make([]string, 0, len(lastFailing))
+		for _, f := range lastFailing {
+			names = append(names, f.Name)
+		}
+		outcome.Outcome = "failed"
+		outcome.FailureKind = agent.FailurePermanent
+		outcome.FailureCode = FailureCodeVerificationFailed
+		outcome.FailureMessage = sanitizeRunText(fmt.Sprintf("verification failed: %s", strings.Join(names, ", ")), runRedactor)
+		outcome.FinalText = ""
+	}
+	return ranRepair
+}
+
+func (d *daemon) emitSyntheticEvent(
+	parent context.Context,
+	runID uuid.UUID,
+	redactor *agent.Redactor,
+	eventSeq *atomic.Int64,
+	kind string,
+	payload any,
+) {
+	if d.client == nil || eventSeq == nil {
+		return
+	}
+	if redactor == nil {
+		redactor = d.client.redactor
+	}
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return
+	}
+	redacted, err := redactor.RedactRunEvent(kind, raw)
+	if err != nil {
+		return
+	}
+	seq := eventSeq.Add(1)
+	item := protocol.RunEventItem{
+		Seq:       seq,
+		Kind:      kind,
+		Payload:   redacted,
+		CreatedAt: time.Now().UTC(),
+	}
+	deliveryCtx, cancel := context.WithTimeout(parent, 10*time.Second)
+	defer cancel()
+	if err := retryRunDelivery(deliveryCtx, func(reqCtx context.Context) error {
+		ack, err := d.client.PostEvents(reqCtx, runID, protocol.EventsBatchRequest{
+			RuntimeID:  d.runtime.ID,
+			Generation: d.runtime.Generation,
+			Events:     []protocol.RunEventItem{item},
+		})
+		if err == nil && ack.AckedSeq != seq {
+			return fmt.Errorf("daemon API acknowledged seq %d, want %d", ack.AckedSeq, seq)
+		}
+		return err
+	}); err != nil {
+		d.log(fmt.Errorf("post verification event %s: %w", kind, err))
+	}
+}
+
+func (d *daemon) runVerificationRepairTurn(
+	parent, ctx context.Context,
+	runID uuid.UUID,
+	base agent.RunOptions,
+	outcome *runExecutionOutcome,
+	failing []protocol.VerificationCheckResult,
+	attempt, maxRepairs int,
+	runRedactor *agent.Redactor,
+	eventSeq *atomic.Int64,
+) {
+	if d.adapter == nil || ctx.Err() != nil {
+		return
+	}
+	repairCtx, cancel := context.WithTimeout(ctx, verificationRepairTurnTimeout)
+	defer cancel()
+
+	repairOpts := base
+	repairOpts.Mode = "json"
+	repairOpts.Prompt = buildVerificationRepairPrompt(failing, attempt, maxRepairs)
+
+	engine, _ := agent.LookupEngine(d.adapter.Kind())
+	sid := ""
+	if outcome != nil {
+		sid = outcome.SessionID
+	}
+	if validSessionID(sid) && (!engine.Capabilities.PrivateSessionStore || hasLocalSession(base.SessionDir, sid, base.WorkDir)) {
+		repairOpts.SessionID = sid
+	} else {
+		repairOpts.SessionID = ""
+	}
+
+	session, err := d.adapter.Start(repairCtx, repairOpts)
+	if err != nil {
+		d.log(fmt.Errorf("start verification repair turn %d: %w", attempt, err))
+		return
+	}
+
+	var drain sync.WaitGroup
+	drain.Add(3)
+	go func() {
+		defer drain.Done()
+		if d.client != nil && eventSeq != nil {
+			deliveryCtx, stop := context.WithTimeout(parent, verificationRepairTurnTimeout+deliveryWindow)
+			defer stop()
+			if err := d.sendEventsWithGuardrailsAndSeq(deliveryCtx, repairCtx, runID, session.Events(), runRedactor, nil, eventSeq); err != nil {
+				for range session.Events() {
+				}
+			}
+			return
+		}
+		for range session.Events() {
+		}
+	}()
+	go func() {
+		defer drain.Done()
+		for snap := range session.Usage() {
+			if d.client == nil {
+				continue
+			}
+			if runRedactor != nil {
+				snap.Provider = runRedactor.RedactString(snap.Provider)
+				snap.Model = runRedactor.RedactString(snap.Model)
+			}
+			_ = retryRunDelivery(parent, func(reqCtx context.Context) error {
+				return d.client.PostUsage(reqCtx, runID, protocol.UsageReportRequest{
+					RuntimeID: d.runtime.ID, Generation: d.runtime.Generation, Usage: []protocol.UsageSnapshot{snap},
+				})
+			})
+		}
+	}()
+	go func() {
+		defer drain.Done()
+		for id := range session.SessionID() {
+			if validSessionID(id) && (runRedactor == nil || runRedactor.RedactString(id) == id) {
+				if outcome != nil {
+					outcome.SessionID = id
+				}
+				if d.client != nil {
+					_ = retryRunDelivery(parent, func(reqCtx context.Context) error {
+						return d.client.PutSession(reqCtx, runID, protocol.SessionUpdateRequest{
+							RuntimeID: d.runtime.ID, Generation: d.runtime.Generation, SessionID: id,
+						})
+					})
+				}
+			}
+		}
+	}()
+
+	if _, err := session.Wait(); err != nil {
+		d.log(fmt.Errorf("verification repair turn %d failed: %w", attempt, err))
+	}
+	drain.Wait()
+}

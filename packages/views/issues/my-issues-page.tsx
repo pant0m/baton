@@ -49,19 +49,17 @@ export function MyIssuesPage() {
   const statuses = statusesQuery.data?.statuses ?? [];
   const statusOf = (key: string) => statuses.find(status => status.key === key);
   const statusName = (key: string) => statusLabel(statusOf(key) ?? key);
-  const firstPage = (query: typeof assignedQuery) => query.data?.pages[0];
-  const assigned = firstPage(assignedQuery)?.issues;
-  const created = firstPage(createdQuery)?.issues;
+  const assigned = assignedQuery.data?.pages.flatMap(page => page.issues);
+  const created = createdQuery.data?.pages.flatMap(page => page.issues);
   // Status categories come from the status library, so the in-progress view waits for it.
   const inProgress = assigned && statusesQuery.data ? assigned.filter(issue => statusOf(issue.statusKey)?.category === "started") : undefined;
   const lists = { assigned, inProgress, created };
   const sourceQuery = tab === "created" ? createdQuery : assignedQuery;
   const issues = lists[tab];
-  const truncated = firstPage(sourceQuery)?.nextCursor != null;
   const count = (key: Tab) => {
     const list = lists[key];
-    const capped = (key === "created" ? firstPage(createdQuery) : firstPage(assignedQuery))?.nextCursor != null;
-    return list && !capped ? list.length : undefined;
+    const hasMore = (key === "created" ? createdQuery : assignedQuery).hasNextPage;
+    return list && !hasMore ? list.length : undefined;
   };
   const copy = tabCopy[tab];
 
@@ -77,7 +75,7 @@ export function MyIssuesPage() {
       <SegmentedControl label={t("myIssuesTabs")} value={tab} onChange={setTab} className="justify-self-start"
         options={(Object.keys(tabCopy) as Tab[]).map(key => ({ value: key, label: t(tabCopy[key].label), count: count(key) }))} />
       <LoadFeedback queries={[sourceQuery, ...(tab === "inProgress" || statusesQuery.isError ? [statusesQuery] : [])]} />
-      {issues && issues.length === 0 && <EmptyState icon={<InboxIcon />} title={t(copy.empty)} description={t(copy.hint)}
+      {issues && issues.length === 0 && !sourceQuery.hasNextPage && <EmptyState icon={<InboxIcon />} title={t(copy.empty)} description={t(copy.hint)}
         action={<Button variant="secondary" size="sm" onClick={() => setCreating(true)}><PlusIcon />{t("myIssuesCreateCta")}</Button>} />}
       {issues && issues.length > 0 && (
         <ul aria-label={t("myIssuesList", { tab: t(copy.label) })}
@@ -86,7 +84,18 @@ export function MyIssuesPage() {
             project={projectsQuery.data?.projects.find(project => project.id === issue.projectId)} slug={workspace.slug} />)}
         </ul>
       )}
-      {truncated && !!issues?.length && <p className="text-caption text-muted">{t("myIssuesTruncated")}</p>}
+      {sourceQuery.hasNextPage && (
+        <div className="justify-self-start">
+          <Button
+            variant="secondary"
+            size="sm"
+            loading={sourceQuery.isFetchingNextPage}
+            onClick={() => { void sourceQuery.fetchNextPage(); }}
+          >
+            {t("issueLoadMore")}
+          </Button>
+        </div>
+      )}
       {creating && <CreateIssueDialog projects={projectsQuery.data?.projects ?? []} workflows={workflowsQuery.data?.workflows}
         members={membersQuery.data?.members} membersTruncated={membersQuery.data?.truncated} statusName={statusName}
         initialAssignee={{ type: "member", id: userId }}

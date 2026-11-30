@@ -1,0 +1,39 @@
+-- name: ListIssuePullRequests :many
+SELECT * FROM issue_pull_requests
+WHERE workspace_id = $1 AND issue_id = $2
+ORDER BY created_at DESC, id DESC;
+
+-- name: GetIssuePullRequestByURL :one
+SELECT * FROM issue_pull_requests
+WHERE workspace_id = $1 AND issue_id = $2 AND url = $3;
+
+-- name: UpsertIssuePullRequest :one
+INSERT INTO issue_pull_requests (
+    workspace_id, issue_id, provider, repo_full_name, number, title, url, head_branch,
+    state, ci_status, additions, deletions, changed_files, link_source, merged_at, created_at, updated_at
+) VALUES (
+    @workspace_id, @issue_id, @provider, @repo_full_name, @number, @title, @url, @head_branch,
+    @state, @ci_status, @additions, @deletions, @changed_files, @link_source, @merged_at, @created_at, @created_at
+)
+ON CONFLICT (workspace_id, issue_id, url) DO UPDATE SET
+    provider = EXCLUDED.provider,
+    repo_full_name = CASE WHEN EXCLUDED.repo_full_name <> '' THEN EXCLUDED.repo_full_name ELSE issue_pull_requests.repo_full_name END,
+    number = CASE WHEN EXCLUDED.number > 0 THEN EXCLUDED.number ELSE issue_pull_requests.number END,
+    title = CASE WHEN EXCLUDED.title <> '' THEN EXCLUDED.title ELSE issue_pull_requests.title END,
+    head_branch = CASE WHEN EXCLUDED.head_branch <> '' THEN EXCLUDED.head_branch ELSE issue_pull_requests.head_branch END,
+    state = EXCLUDED.state,
+    ci_status = CASE WHEN EXCLUDED.ci_status <> 'unknown' THEN EXCLUDED.ci_status ELSE issue_pull_requests.ci_status END,
+    additions = CASE WHEN EXCLUDED.additions > 0 OR EXCLUDED.deletions > 0 OR EXCLUDED.changed_files > 0 THEN EXCLUDED.additions ELSE issue_pull_requests.additions END,
+    deletions = CASE WHEN EXCLUDED.additions > 0 OR EXCLUDED.deletions > 0 OR EXCLUDED.changed_files > 0 THEN EXCLUDED.deletions ELSE issue_pull_requests.deletions END,
+    changed_files = CASE WHEN EXCLUDED.additions > 0 OR EXCLUDED.deletions > 0 OR EXCLUDED.changed_files > 0 THEN EXCLUDED.changed_files ELSE issue_pull_requests.changed_files END,
+    merged_at = COALESCE(EXCLUDED.merged_at, issue_pull_requests.merged_at),
+    updated_at = EXCLUDED.updated_at
+RETURNING *;
+
+-- name: DeleteIssuePullRequest :execrows
+DELETE FROM issue_pull_requests
+WHERE workspace_id = $1 AND issue_id = $2 AND id = $3;
+
+-- name: DeleteIssuePullRequestsByIssue :exec
+DELETE FROM issue_pull_requests
+WHERE workspace_id = $1 AND issue_id = $2;

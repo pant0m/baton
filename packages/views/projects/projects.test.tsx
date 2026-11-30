@@ -496,3 +496,28 @@ test("project creation validates and associates a local directory with an online
     },
   ]);
 });
+
+test("project creation surfaces a visible error alert when binding the optional initial resource fails", async () => {
+  const created = { ...project, id: "proj-partial", name: "PartialApp" };
+  const { navigation } = mountProject(<ProjectsPage />, (path, method) => {
+    if (path === projectsPath && method === "POST") return Response.json(created, { status: 201 });
+    if (path === "/api/projects/proj-partial/resources" && method === "POST") {
+      return Response.json({ error: { code: "validation", message: "invalid url" } }, { status: 422 });
+    }
+  });
+
+  await screen.findByRole("link", { name: "Atlas" });
+  click(t("projectCreate"));
+  const dialog = within(screen.getByRole("dialog", { name: t("projectCreate") }));
+
+  fill(t("projectName"), "PartialApp");
+  fireEvent.click(dialog.getByRole("button", { name: t("projectInitialResourceGit") }));
+  fill(t("projectRepositoryUrl"), "https://github.com/acme/broken.git");
+  submitCreate();
+
+  const alert = await screen.findByRole("alert");
+  expect(alert.textContent).toContain("PartialApp");
+  expect(within(alert).getByRole("link", { name: t("projectOpenCreated") }).getAttribute("href"))
+    .toBe("/acme-inc/projects/proj-partial");
+  expect(navigation.push).not.toHaveBeenCalled();
+});

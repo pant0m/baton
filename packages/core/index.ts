@@ -29,3 +29,8 @@ export * from "./webhooks/index";
 export * from "./code-settings/index";
 export * from "./notifications/index";
 export * from "./messaging-channels/index";
+export * from "./inbox/index";
+export * from "./plugins/index";
+export * from "./pull-requests/index";
+export * from "./quick-actions/index";
+export * from "./autopilots/index";

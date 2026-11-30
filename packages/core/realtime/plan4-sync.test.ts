@@ -144,3 +144,46 @@ test("chat-scoped run_event:created incrementally refreshes chatRunEventsQueryOp
     unsubscribe();
   }
 });
+
+test("inbox:changed invalidates all inbox tabs only in the matching workspace", () => {
+  const activeTab = workKeys.inbox(ws, "inbox");
+  const snoozedTab = workKeys.inbox(ws, "snoozed");
+  const archivedTab = workKeys.inbox(ws, "archived");
+  const otherWsTab = workKeys.inbox(otherWs, "inbox");
+  const keys: QueryKey[] = [activeTab, snoozedTab, archivedTab, otherWsTab];
+
+  for (const key of keys) client.setQueryData(key, "initial");
+  applyRealtimeEvents(client, ws, [
+    event("inbox:changed", {}, otherWs),
+    event("inbox:changed", {}),
+  ]);
+  expect(keys.filter(key => client.getQueryState(key)?.isInvalidated)).toEqual([activeTab, snoozedTab, archivedTab]);
+});
+
+test("issue_pr:changed invalidates pull requests and issue detail queries for the workspace", () => {
+  const prsById = workKeys.issuePullRequests(ws, issueId);
+  const prsByIdentifier = workKeys.issuePullRequests(ws, "BAT-42");
+  const otherPrs = workKeys.issuePullRequests(ws, "issue-2");
+  const issueById = workKeys.issue(ws, issueId);
+  const issueByIdentifier = workKeys.issue(ws, "BAT-42");
+  const otherIssue = workKeys.issue(ws, "issue-2");
+  const otherWsPrs = workKeys.issuePullRequests(otherWs, issueId);
+  const keys: QueryKey[] = [prsById, prsByIdentifier, otherPrs, issueById, issueByIdentifier, otherIssue, otherWsPrs];
+
+  for (const key of keys) client.setQueryData(key, "initial");
+  client.setQueryData(issueById, { id: issueId, identifier: "BAT-42" });
+
+  applyRealtimeEvents(client, ws, [
+    event("issue_pr:changed", { issue_id: issueId }, otherWs),
+    event("issue_pr:changed", { issue_id: issueId }),
+  ]);
+  expect(keys.filter(key => client.getQueryState(key)?.isInvalidated)).toEqual([
+    prsById, prsByIdentifier, issueById, issueByIdentifier,
+  ]);
+
+  for (const key of keys) client.setQueryData(key, "initial");
+  applyRealtimeEvents(client, ws, [event("issue_pr:changed", {})]);
+  expect(keys.filter(key => client.getQueryState(key)?.isInvalidated)).toEqual([
+    prsById, prsByIdentifier, otherPrs, issueById, issueByIdentifier, otherIssue,
+  ]);
+});

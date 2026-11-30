@@ -1,12 +1,35 @@
 "use client";
-import { myReviewsQuery, paths } from "@baton/core";
-import { useQuery } from "@tanstack/react-query";
+
+import {
+  issueQueryOptions,
+  issueReviewsQuery,
+  membersQueryOptions,
+  myReviewsQuery,
+  paths,
+  statusesQueryOptions,
+  type Agent,
+  type IssueDetail,
+  type IssueReviews,
+  type Member,
+  type PendingReviews,
+  type Status,
+} from "@baton/core";
+import { Badge, BadgeRibbonIcon, EmptyState } from "@baton/ui";
+import { useQueries, useQuery } from "@tanstack/react-query";
 import { t } from "../i18n";
-import { useAuth } from "../platform/auth-context";
-import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
+import { useAuth } from "../platform/auth-context";
 import { NavigationLink } from "../platform/navigation";
+import { useWorkspace } from "../platform/workspace-guard";
+import { findById } from "../shared/actor-directory";
+import { useWorkspaceAgents } from "../shared/actor-options";
 import { LoadFeedback } from "../shared/load-feedback";
+import { stripMarkdownPreview } from "../shared/markdown-preview";
+import { statusKeyLabel, statusLabel } from "../shared/status-label";
+import { actorLabel, IssueTime, memberName } from "./issue-display";
+
+type PendingReview = PendingReviews["reviews"][number];
+type ReviewRound = IssueReviews["reviews"][number];
 
 export function useMyReviews() {
   const api = useApi();
@@ -15,28 +38,179 @@ export function useMyReviews() {
   return useQuery(myReviewsQuery(api, workspace.id, me.user.id));
 }
 
+function resolveStatusName(statuses: readonly Status[], key: string): string {
+  const found = statuses.find((status) => status.key === key);
+  return found ? statusLabel(found) : statusKeyLabel(key);
+}
+
+function submitterLabel(
+  round: ReviewRound,
+  members: readonly Member[] | undefined,
+  membersTruncated: boolean,
+  agents?: readonly Agent[],
+): string {
+  if (round.submittedBy.type === "member") {
+    return memberName(round.submittedBy.id, members, membersTruncated);
+  }
+  return findById(agents, round.submittedBy.id)?.name ?? round.submittedBy.id;
+}
+
 export function MyReviewsPage() {
+  const api = useApi();
   const query = useMyReviews();
-  const { slug } = useWorkspace();
+  const workspace = useWorkspace();
+  const reviews = query.data?.reviews ?? [];
+  const hasReviews = reviews.length > 0;
+
+  const statusesQuery = useQuery({ ...statusesQueryOptions(api, workspace.id), enabled: hasReviews });
+  const membersQuery = useQuery({ ...membersQueryOptions(api, workspace.id), enabled: hasReviews });
+  const agentsQuery = useWorkspaceAgents(hasReviews);
+
+  const reviewDetailQueries = useQueries({
+    queries: reviews.map((review) => ({
+      ...issueReviewsQuery(api, workspace.id, review.issueId),
+      enabled: hasReviews,
+    })),
+  });
+
+  const issueDetailQueries = useQueries({
+    queries: reviews.map((review) => ({
+      ...issueQueryOptions(api, workspace.id, review.issueId),
+      enabled: hasReviews,
+    })),
+  });
+
+  const statuses = statusesQuery.data?.statuses ?? [];
+  const members = membersQuery.data?.members;
+  const membersTruncated = membersQuery.data?.truncated ?? false;
+  const agents = agentsQuery.data?.agents;
+
   return (
-    <section className="mx-auto grid max-w-3xl gap-5">
-      <h1 className="text-title font-semibold">{t("myReviews")}</h1>
+    <section className="mx-auto grid w-full max-w-5xl min-w-0 gap-5">
+      <header className="flex flex-wrap items-end justify-between gap-3">
+        <div className="grid min-w-0 gap-1">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <h1 className="text-title font-semibold tracking-tight text-ink">{t("myReviews")}</h1>
+            {hasReviews && (
+              <Badge tone="warning">{t("myReviewsPendingCount", { count: reviews.length })}</Badge>
+            )}
+          </div>
+          <p className="text-control text-muted">{t("myReviewsIntro")}</p>
+        </div>
+      </header>
+
       <LoadFeedback queries={[query]} />
-      {query.data &&
-        (query.data.reviews.length ? (
-          <ul className="divide-y divide-divider">
-            {query.data.reviews.map((r) => (
-              <li key={r.id} className="flex justify-between gap-3 py-3">
-                <NavigationLink href={paths.issue(slug, r.identifier)}>
-                  {r.identifier} · {r.title}
-                </NavigationLink>
-                <span className="text-caption text-muted">{t("reviewVersion", { round: r.round })}</span>
-              </li>
-            ))}
+
+      {query.data && (
+        hasReviews ? (
+          <ul aria-label={t("myReviews")} className="grid gap-3">
+            {reviews.map((review, index) => {
+              const history = reviewDetailQueries[index]?.data?.reviews;
+              const matchedRound =
+                history?.find((round) => round.id === review.id) ??
+                history?.find((round) => round.state === "pending" && round.round === review.round);
+              const issueDetail = issueDetailQueries[index]?.data;
+              return (
+                <ReviewWorkbenchCard
+                  key={review.id}
+                  review={review}
+                  round={matchedRound}
+                  issue={issueDetail}
+                  slug={workspace.slug}
+                  statuses={statuses}
+                  members={members}
+                  membersTruncated={membersTruncated}
+                  agents={agents}
+                />
+              );
+            })}
           </ul>
         ) : (
-          <p className="text-muted">{t("reviewEmpty")}</p>
-        ))}
+          <EmptyState
+            icon={<BadgeRibbonIcon />}
+            title={t("myReviewsEmptyTitle")}
+            description={t("reviewEmpty")}
+          />
+        )
+      )}
     </section>
+  );
+}
+
+function ReviewWorkbenchCard({
+  review,
+  round,
+  issue,
+  slug,
+  statuses,
+  members,
+  membersTruncated,
+  agents,
+}: {
+  review: PendingReview;
+  round?: ReviewRound;
+  issue?: IssueDetail;
+  slug: string;
+  statuses: readonly Status[];
+  members?: readonly Member[];
+  membersTruncated: boolean;
+  agents?: readonly Agent[];
+}) {
+  const statusKey = round?.statusKey ?? issue?.statusKey;
+  const statusText = statusKey ? resolveStatusName(statuses, statusKey) : t("reviewPending");
+  const submitter = round ? submitterLabel(round, members, membersTruncated, agents) : undefined;
+  const assignee = issue?.assignee ? actorLabel(issue.assignee, members, membersTruncated, agents) : undefined;
+  const delivery = stripMarkdownPreview(round?.delivery?.trim() ?? "");
+  const waitingAt = round?.submittedAt ?? issue?.updatedAt;
+
+  return (
+    <li className="grid gap-2.5 rounded-panel border border-divider/80 bg-surface p-4 shadow-(--shadow-card) transition-colors hover:border-border-strong">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="grid min-w-0 flex-1 gap-1.5">
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
+            <span className="shrink-0 rounded-control bg-surface-subtle px-2 py-0.5 font-mono text-caption font-medium tabular-nums text-muted ring-1 ring-inset ring-divider">
+              {review.identifier}
+            </span>
+            <NavigationLink
+              variant="title"
+              href={paths.issue(slug, review.identifier)}
+              className="min-w-0 truncate text-body font-semibold text-ink"
+            >
+              {review.title}
+            </NavigationLink>
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Badge tone="warning">{statusText}</Badge>
+            <Badge tone="neutral">{t("reviewVersion", { round: review.round })}</Badge>
+          </div>
+        </div>
+        <NavigationLink
+          variant="title"
+          href={paths.issue(slug, review.identifier)}
+          className="inline-flex min-h-8 shrink-0 items-center rounded-control border border-divider bg-surface-subtle/60 px-3 text-caption font-medium text-ink transition-colors hover:border-border-strong hover:bg-surface-subtle"
+        >
+          {t("myReviewsOpenIssue")}
+        </NavigationLink>
+      </div>
+
+      {delivery && (
+        <p className="line-clamp-2 rounded-control bg-surface-subtle/50 px-3 py-2 text-caption leading-5 text-muted wrap-anywhere">
+          {delivery}
+        </p>
+      )}
+
+      {(submitter || assignee || waitingAt) && (
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-caption text-muted">
+          {submitter && <span>{t("myReviewsSubmittedBy", { name: submitter })}</span>}
+          {assignee && <span>{t("myReviewsAssignee", { name: assignee })}</span>}
+          {waitingAt && (
+            <span className="inline-flex items-center gap-1">
+              <span>{t("myReviewsWaitingSince")}</span>
+              <IssueTime value={waitingAt} />
+            </span>
+          )}
+        </div>
+      )}
+    </li>
   );
 }

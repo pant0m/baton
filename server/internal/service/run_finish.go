@@ -40,6 +40,7 @@ const (
 	runShipSecretDetected       = "run failed (potential secret detected in diff; push blocked)"
 	runAuthFailed               = "run failed (CLI authentication failed or expired)"
 	runQuotaExceeded            = "run failed (upstream model quota or billing limit reached)"
+	runVerificationFailed       = "run failed (verification checks failed)"
 )
 
 func failureMessageForCode(code string) string {
@@ -77,6 +78,8 @@ func failureMessageForCode(code string) string {
 		return runAuthFailed
 	case "quota_exceeded":
 		return runQuotaExceeded
+	case "verification_failed":
+		return runVerificationFailed
 	default:
 		return ""
 	}
@@ -92,7 +95,7 @@ func PublicRunFailureMessage(status, kind, stored string) string {
 		runWorktreeNotGitRepo, runWorktreeNoCommits, runWorktreeUntrackedLimit,
 		runWorktreeReplayFailed, runWorktreeUnresolvedMerge, runWorktreeDeliveryRefused,
 		runBudgetExceeded, runDoomLoopDetected, runShipSecretDetected,
-		runAuthFailed, runQuotaExceeded:
+		runAuthFailed, runQuotaExceeded, runVerificationFailed:
 		return stored
 	}
 	switch kind {
@@ -140,8 +143,55 @@ func (s *RunService) FinishRun(ctx context.Context, wsID, ownerUserID, runID uui
 	if !validRunPRURL(req.PRURL) {
 		return protocol.FinishRunResponse{}, ErrValidation{Field: "pr_url", Message: "PR URL must be an HTTP or HTTPS URL of at most 1024 bytes without control characters"}
 	}
+	if len(req.Verification) > 0 {
+		clean, err := sanitizeVerificationResults(req.Verification)
+		if err != nil {
+			return protocol.FinishRunResponse{}, err
+		}
+		req.Verification = clean
+	}
 	req.FailureMessage = failureMessageForCode(req.FailureCode)
 	return s.finishRun(ctx, wsID, ownerUserID, runID, req, 0)
+}
+
+func sanitizeVerificationResults(in []protocol.VerificationCheckResult) ([]protocol.VerificationCheckResult, error) {
+	if len(in) > 50 {
+		return nil, ErrValidation{Field: "verification", Message: "at most 50 verification results are allowed"}
+	}
+	out := make([]protocol.VerificationCheckResult, 0, len(in))
+	for _, r := range in {
+		name := strings.TrimSpace(strings.ReplaceAll(r.Name, "\x00", ""))
+		if name == "" || !utf8.ValidString(name) || len(name) > 128 {
+			return nil, ErrValidation{Field: "verification", Message: "each verification result must have a valid name of at most 128 bytes"}
+		}
+		snippet := strings.ReplaceAll(r.OutputSnippet, "\x00", "")
+		if !utf8.ValidString(snippet) {
+			snippet = strings.ToValidUTF8(snippet, "")
+		}
+		if len(snippet) > 4096 {
+			snippet = snippet[:4096]
+			for len(snippet) > 0 && !utf8.ValidString(snippet) {
+				snippet = snippet[:len(snippet)-1]
+			}
+		}
+		dur := r.DurationMS
+		if dur < 0 {
+			dur = 0
+		}
+		attempt := r.Attempt
+		if attempt < 0 {
+			attempt = 0
+		}
+		out = append(out, protocol.VerificationCheckResult{
+			Name:          name,
+			Passed:        r.Passed,
+			ExitCode:      r.ExitCode,
+			DurationMS:    dur,
+			Attempt:       attempt,
+			OutputSnippet: snippet,
+		})
+	}
+	return out, nil
 }
 
 // RecoverOrphanRun rechecks generation and lease under the same locks as FinishRun.
@@ -277,6 +327,25 @@ func (s *RunService) finishRun(ctx context.Context, wsID, owner, runID uuid.UUID
 		finished, err = terminateRunTx(ctx, q, row, req.Outcome, req.FailureKind, PublicRunFailureMessage(req.Outcome, req.FailureKind, req.FailureMessage), sessionID, req.BranchName, req.LeftoverRef, req.PRURL, now)
 		if err != nil {
 			return err
+		}
+		if len(req.Verification) > 0 {
+			encodedVer, err := json.Marshal(req.Verification)
+			if err != nil {
+				return fmt.Errorf("encode run verification results: %w", err)
+			}
+			finished, err = q.SetRunVerificationResults(ctx, db.SetRunVerificationResultsParams{
+				VerificationResults: encodedVer,
+				UpdatedAt:           now,
+				WorkspaceID:         wsID,
+				ID:                  runID,
+			})
+			if err != nil {
+				return fmt.Errorf("record run verification results: %w", err)
+			}
+			finished, err = attachVerificationToReceipt(ctx, q, finished, req.Verification, now)
+			if err != nil {
+				return err
+			}
 		}
 		out.Status = finished.Status
 		if chat.ID != uuid.Nil && chat.AgentID != row.AgentID {
@@ -470,8 +539,66 @@ func (s *RunService) finishRun(ctx context.Context, wsID, owner, runID uuid.UUID
 		} else {
 			s.checkHeldIssues(ctx, wsID, actor, []uuid.UUID{id})
 		}
+		if s.OnShipPR != nil && finished.PrUrl != "" {
+			s.OnShipPR(ctx, wsID, id, finished.PrUrl, finished.BranchName)
+		}
+		if s.Inbox != nil && (finished.Status == "completed" || (finished.Status == "failed" && retry.ID == uuid.Nil)) {
+			s.notifyRunFinishedInbox(ctx, wsID, id, actor, finished)
+		}
 	}
 	return out, nil
+}
+
+func (s *RunService) notifyRunFinishedInbox(ctx context.Context, wsID, issueID uuid.UUID, actor Actor, run db.Run) {
+	ws, err := s.queries.GetWorkspaceByID(ctx, wsID)
+	if err != nil {
+		return
+	}
+	issue, err := s.queries.GetIssue(ctx, db.GetIssueParams{WorkspaceID: wsID, ID: issueID})
+	if err != nil {
+		return
+	}
+	recipients := make(map[uuid.UUID]bool)
+	if issue.AssigneeType.String == ActorMember && issue.AssigneeID.Valid {
+		recipients[issue.AssigneeID.Bytes] = true
+	}
+	if issue.CreatorType == ActorMember && issue.CreatorID != uuid.Nil {
+		recipients[issue.CreatorID] = true
+	}
+	if run.TriggeredByType == ActorMember && run.TriggeredByID != uuid.Nil {
+		recipients[run.TriggeredByID] = true
+	}
+	if len(recipients) == 0 {
+		return
+	}
+	identifier := FormatIssueIdentifier(ws.IssuePrefix, issue.Number)
+	kind := "run_completed"
+	title := fmt.Sprintf("Run completed on %s: %s", identifier, issue.Title)
+	body := ""
+	if run.Status == "failed" {
+		kind = "run_failed"
+		title = fmt.Sprintf("Run failed on %s: %s", identifier, issue.Title)
+		body = PublicRunFailureMessage(run.Status, run.FailureKind, run.FailureMessage)
+	}
+	iid := issueID
+	aid := actor.ID
+	for userID := range recipients {
+		s.Inbox.NotifyBestEffort(ctx, CreateInboxItemInput{
+			WorkspaceID: wsID,
+			UserID:      userID,
+			IssueID:     &iid,
+			Kind:        kind,
+			Title:       title,
+			Body:        body,
+			ActorType:   actor.Type,
+			ActorID:     &aid,
+			Details: map[string]any{
+				"run_id":          run.ID,
+				"status":          run.Status,
+				"failure_message": body,
+			},
+		})
+	}
 }
 
 // The workspace lock stabilizes column positions. If rebalancing could be needed,

@@ -195,9 +195,43 @@ func (s *IssueService) ReassignReview(ctx context.Context, ws uuid.UUID, ref str
 		s.publish(ws, actor, EventActivityCreated, issueID)
 		if row, readErr := s.Get(ctx, ws, issueID.String()); readErr == nil {
 			s.publish(ws, actor, EventIssueUpdated, row)
+			if s.Inbox != nil && !(actor.Type == ActorMember && actor.ID == reviewer) {
+				iid := row.ID
+				aid := actor.ID
+				s.Inbox.NotifyBestEffort(ctx, CreateInboxItemInput{
+					WorkspaceID: ws,
+					UserID:      reviewer,
+					IssueID:     &iid,
+					Kind:        "review_requested",
+					Title:       fmt.Sprintf("Review reassigned on %s: %s", row.Identifier, row.Title),
+					ActorType:   actor.Type,
+					ActorID:     &aid,
+					Details:     map[string]any{"review_id": id, "status_key": row.StatusKey},
+				})
+			}
 		}
 	}
 	return err
+}
+
+func canCancelReview(ctx context.Context, q *db.Queries, wsID uuid.UUID, actor Actor, issue db.Issue, round db.IssueReview) (bool, error) {
+	if actor.Type != ActorMember {
+		return false, nil
+	}
+	if actor.ID == round.ReviewerID {
+		return true, nil
+	}
+	if issue.CreatorType == ActorMember && issue.CreatorID == actor.ID {
+		return true, nil
+	}
+	member, err := q.GetMember(ctx, db.GetMemberParams{WorkspaceID: wsID, UserID: actor.ID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("check review cancel permission: %w", err)
+	}
+	return CanAdministerWorkspace(member.Role), nil
 }
 
 func (s *IssueService) DecideReview(ctx context.Context, ws uuid.UUID, ref string, decision ReviewDecision) (IssueMoveResult, error) {
@@ -216,7 +250,15 @@ func (s *IssueService) DecideReview(ctx context.Context, ws uuid.UUID, ref strin
 	if err != nil {
 		return IssueMoveResult{}, issueLookupError("read review round", err)
 	}
-	if decision.State != "cancelled" && actor.ID != round.ReviewerID {
+	if decision.State == "cancelled" {
+		allowed, err := canCancelReview(ctx, s.queries, ws, actor, row, round)
+		if err != nil {
+			return IssueMoveResult{}, err
+		}
+		if !allowed {
+			return IssueMoveResult{}, ErrReviewForbidden
+		}
+	} else if actor.ID != round.ReviewerID {
 		return IssueMoveResult{}, ErrReviewForbidden
 	}
 	decision.Reason, err = validatedReviewText(decision.Reason, "reason", decision.State != "approved")
@@ -243,8 +285,19 @@ func (s *IssueService) DecideReview(ctx context.Context, ws uuid.UUID, ref strin
 	return s.Move(ctx, ws, ref, IssueMoveInput{StatusKey: target, decision: &decision})
 }
 
-func signReview(ctx context.Context, q *db.Queries, actor Actor, r db.IssueReview, target Step, steps []Step, decision ReviewDecision, now time.Time) (db.IssueReview, error) {
-	if actor.Type != ActorMember || decision.State != "cancelled" && r.ReviewerID != actor.ID {
+func signReview(ctx context.Context, q *db.Queries, actor Actor, issue db.Issue, r db.IssueReview, target Step, steps []Step, decision ReviewDecision, now time.Time) (db.IssueReview, error) {
+	if actor.Type != ActorMember {
+		return r, ErrReviewForbidden
+	}
+	if decision.State == "cancelled" {
+		allowed, err := canCancelReview(ctx, q, r.WorkspaceID, actor, issue, r)
+		if err != nil {
+			return r, err
+		}
+		if !allowed {
+			return r, ErrReviewForbidden
+		}
+	} else if r.ReviewerID != actor.ID {
 		return r, ErrReviewForbidden
 	}
 	if r.ID != decision.ID || r.State != "pending" {
@@ -371,7 +424,7 @@ func (s *IssueService) transitionReview(ctx context.Context, q *db.Queries, acto
 		if decision == nil || before.StatusKey != prior.StatusKey || projectChanged {
 			return nil, ErrReviewRequired
 		}
-		rounds[0], err = signReview(ctx, q, actor, prior, target, steps, *decision, s.now())
+		rounds[0], err = signReview(ctx, q, actor, before, prior, target, steps, *decision, s.now())
 		if err != nil {
 			return nil, err
 		}

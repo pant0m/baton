@@ -10,7 +10,7 @@ import { t, type MessageKey } from "../i18n";
 import { AuthGuard } from "../shared/auth-guard";
 import { WorkspaceGuard } from "../platform/workspace-guard";
 import { failure, mountSettings } from "../settings/settings-test-support";
-import { archivedAgent, click, me, setup, workspace } from "../test-support";
+import { activeAgent, archivedAgent, click, me, setup, workspace } from "../test-support";
 import { RunDetailPage } from "./run-detail-page";
 import { runFailureMessage, RunPrLink, RunStatusBadge, runStatusTones, RunStopButton, runTriggerLabel } from "./run-display";
 import { RunEventStream } from "./run-event-stream";
@@ -827,4 +827,58 @@ test("RunDetailPage localizes pre-execution failure diagnostics and retries fail
   click(t("runRetry"));
   await waitFor(() => expect(writes).toContainEqual({ path: "/api/runs/run/retry", method: "POST", body: undefined }));
   await waitFor(() => expect(navigation.push).toHaveBeenCalledWith(`/${workspace.slug}/runs/${retried.id}`));
+});
+
+test("RunDetailPage links back to chat for chat-scoped runs, links agent name, and renders Harness verification results", async () => {
+  const chatRun = {
+    ...run,
+    id: "run-chat-1",
+    scope: "chat",
+    issue_id: null,
+    chat_id: "chat-42",
+    trigger_kind: "chat",
+    verification_results: [
+      {
+        name: "unit-tests",
+        passed: true,
+        exit_code: 0,
+        duration_ms: 1450,
+        attempt: 1,
+        output_snippet: "All 42 tests passed",
+      },
+      {
+        name: "lint",
+        passed: false,
+        exit_code: 1,
+        duration_ms: 800,
+        attempt: 2,
+        output_snippet: "error: unused variable [REDACTED]",
+      },
+    ],
+  };
+
+  mountSettings(<RunDetailPage slug={workspace.slug} id={chatRun.id} />, (path) => {
+    if (path === `/api/runs/${chatRun.id}`) return Response.json(chatRun);
+    if (path.endsWith("/events")) return Response.json({ events: [], has_more: false, next_after_seq: 0 });
+    if (path.endsWith("/usage")) return Response.json({ usage: [] });
+    if (path === "/api/agents") return Response.json({ agents: [{ ...activeAgent, id: run.agent_id, name: "Builder Bot" }] });
+    if (path === "/api/runtimes") return Response.json({ runtimes: [] });
+    return failure("unexpected", 500);
+  });
+
+  const backToChat = await screen.findByRole("link", { name: t("runBackToChat") });
+  expect(backToChat.getAttribute("href")).toBe(`/${workspace.slug}/chats/chat-42`);
+  expect(screen.queryByRole("link", { name: t("runBackToIssue") })).toBeNull();
+
+  const agentLink = await screen.findByRole("link", { name: "Builder Bot" });
+  expect(agentLink.getAttribute("href")).toBe(`/${workspace.slug}/agents/${run.agent_id}`);
+
+  const verificationRegion = within(await screen.findByRole("region", { name: t("runVerificationHeading") }));
+  expect(verificationRegion.getByText(t("runVerificationSummary", { passed: 1, total: 2 }))).toBeTruthy();
+  expect(verificationRegion.getByText("unit-tests")).toBeTruthy();
+  expect(verificationRegion.getByText("lint")).toBeTruthy();
+  expect(verificationRegion.getByText(t("runVerificationPassed"))).toBeTruthy();
+  expect(verificationRegion.getByText(t("runVerificationFailed"))).toBeTruthy();
+  expect(verificationRegion.getByText(t("runVerificationAttemptValue", { count: 2 }))).toBeTruthy();
+  expect(verificationRegion.getByText("error: unused variable [REDACTED]")).toBeTruthy();
 });

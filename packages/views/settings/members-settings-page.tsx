@@ -2,6 +2,7 @@
 
 import {
   membersQueryOptions,
+  paths,
   useCreateWorkspaceInviteMutation,
   useRemoveMemberMutation,
   useRevokeWorkspaceInviteMutation,
@@ -35,6 +36,7 @@ import { useState, type FormEvent } from "react";
 import { formatDateTimeShort, t } from "../i18n";
 import { useApi } from "../platform/api-context";
 import { useAuth } from "../platform/auth-context";
+import { useNavigation } from "../platform/navigation";
 import { useWorkspace } from "../platform/workspace-guard";
 import { errorDescriber, validationField } from "../shared/error-message";
 import { LoadFeedback } from "../shared/load-feedback";
@@ -51,6 +53,7 @@ function isPendingInvite(invite: WorkspaceInvite): boolean {
 export function MembersSettingsPage() {
   const api = useApi();
   const { me } = useAuth();
+  const { replace } = useNavigation();
   const workspace = useWorkspace();
   const canManage = workspace.role !== "member";
   const isOwner = workspace.role === "owner";
@@ -82,14 +85,22 @@ export function MembersSettingsPage() {
     return true;
   }
 
+  function canLeaveWorkspace(target: Member): boolean {
+    if (target.userId !== me.user.id) return false;
+    if (target.role === "owner" && ownerCount <= 1) return false;
+    return true;
+  }
+
   function canRemoveMember(target: Member): boolean {
     const isSelf = target.userId === me.user.id;
+    if (isSelf) return canLeaveWorkspace(target);
     if (target.role === "owner" && ownerCount <= 1) return false;
     if (!canManage) return false;
     if (!isOwner && target.role === "owner") return false;
-    if (isSelf && target.role === "owner" && ownerCount <= 1) return false;
     return true;
   }
+
+  const showActionsColumn = canManage || members.some(canLeaveWorkspace);
 
   function roleOptionsFor(): readonly WorkspaceRole[] {
     return isOwner ? ["owner", "admin", "member"] : ["admin", "member"];
@@ -131,7 +142,7 @@ export function MembersSettingsPage() {
               <TableHeaderCell>{t("memberColumnEmail")}</TableHeaderCell>
               <TableHeaderCell>{t("memberColumnRole")}</TableHeaderCell>
               <TableHeaderCell>{t("memberColumnJoined")}</TableHeaderCell>
-              {canManage && <TableHeaderCell>{t("memberColumnActions")}</TableHeaderCell>}
+              {showActionsColumn && <TableHeaderCell>{t("memberColumnActions")}</TableHeaderCell>}
             </TableHead>
             <TableBody>
               {members.map(member => {
@@ -175,20 +186,20 @@ export function MembersSettingsPage() {
                         <time dateTime={member.createdAt}>{formatDateTimeShort(member.createdAt)}</time>
                       ) : "—"}
                     </TableCell>
-                    {canManage && (
+                    {showActionsColumn && (
                       <TableCell>
                         {removable && (
                           <Button
                             variant="ghost"
                             size="sm"
-                            aria-label={t("memberRemoveNamed", { name: member.name })}
+                            aria-label={isSelf ? t("memberLeaveWorkspace") : t("memberRemoveNamed", { name: member.name })}
                             className="text-danger-ink! hover:bg-danger-surface!"
                             onClick={() => {
                               removeMember.reset();
                               setRemoving(member);
                             }}
                           >
-                            {t("memberRemove")}
+                            {t(isSelf ? "memberLeaveWorkspace" : "memberRemove")}
                           </Button>
                         )}
                       </TableCell>
@@ -275,25 +286,38 @@ export function MembersSettingsPage() {
         />
       )}
 
-      {removing && (
-        <ConfirmDialog
-          title={t("memberConfirmRemove")}
-          cancelLabel={t("cancel")}
-          pending={removeMember.isPending}
-          error={removeMember.isError ? memberErrorMessage(removeMember.error) : undefined}
-          onClose={() => {
-            removeMember.reset();
-            setRemoving(undefined);
-          }}
-          onConfirm={() => {
-            removeMember.mutate(removing.userId, {
-              onSuccess: () => setRemoving(undefined),
-            });
-          }}
-        >
-          <p className="text-muted">{t("memberRemoveWarning", { name: removing.name })}</p>
-        </ConfirmDialog>
-      )}
+      {removing && (() => {
+        const leavingSelf = removing.userId === me.user.id;
+        return (
+          <ConfirmDialog
+            title={t(leavingSelf ? "memberConfirmLeaveWorkspace" : "memberConfirmRemove")}
+            cancelLabel={t("cancel")}
+            pending={removeMember.isPending}
+            error={removeMember.isError ? memberErrorMessage(removeMember.error) : undefined}
+            onClose={() => {
+              removeMember.reset();
+              setRemoving(undefined);
+            }}
+            onConfirm={() => {
+              removeMember.mutate(removing.userId, {
+                onSuccess: () => {
+                  setRemoving(undefined);
+                  if (leavingSelf) {
+                    const nextWorkspace = me.workspaces.find(item => item.id !== workspace.id);
+                    replace(nextWorkspace ? paths.workspace(nextWorkspace.slug) : paths.onboarding());
+                  }
+                },
+              });
+            }}
+          >
+            <p className="text-muted">
+              {leavingSelf
+                ? t("memberLeaveWorkspaceWarning", { workspace: workspace.name })
+                : t("memberRemoveWarning", { name: removing.name })}
+            </p>
+          </ConfirmDialog>
+        );
+      })()}
 
       {revoking && (
         <ConfirmDialog

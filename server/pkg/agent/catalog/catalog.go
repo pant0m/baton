@@ -4,6 +4,7 @@
 package catalog
 
 import (
+	"context"
 	"fmt"
 
 	"baton/server/pkg/agent"
@@ -14,6 +15,7 @@ import (
 	"baton/server/pkg/agent/copilot"
 	"baton/server/pkg/agent/cursor"
 	"baton/server/pkg/agent/gemini"
+	"baton/server/pkg/agent/internal/cliproc"
 	"baton/server/pkg/agent/kiro"
 	"baton/server/pkg/agent/opencode"
 	"baton/server/pkg/agent/qwen"
@@ -49,6 +51,16 @@ var constructors = map[string]func(Options) agent.Adapter{
 	agent.KindAmp:         func(o Options) agent.Adapter { return amp.New(o.Binary) },
 	agent.KindKiro:        func(o Options) agent.Adapter { return kiro.New(o.Binary) },
 	agent.KindAntigravity: func(o Options) agent.Adapter { return antigravity.Adapter{BinaryPath: o.Binary} },
+}
+
+func init() {
+	agent.RegisterCommandRunner(cliproc.Exec)
+}
+
+// RunVerificationCommand executes a bounded verification command via cliproc
+// on the host or inside spec.Container.
+func RunVerificationCommand(ctx context.Context, spec agent.CommandSpec) (agent.CommandResult, error) {
+	return cliproc.Exec(ctx, spec)
 }
 
 // New returns the adapter of an engine kind. An unknown kind is an error;

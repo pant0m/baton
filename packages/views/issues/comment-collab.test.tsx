@@ -91,7 +91,10 @@ test("resends all four choices with pinned targets and refreshes a stale conflic
   expect(within(claimedGroup).getByText(t("runClaimed"))).toBeTruthy();
   expect(within(claimedGroup).getByText(t("busyRunNotSteerable"))).toBeTruthy();
   expect(within(claimedGroup).getByRole("radio", { name: t("busyRunSteer") })).toHaveProperty("disabled", true);
-  expect(within(dialog).getByRole("button", { name: t("busyRunConfirm") })).toHaveProperty("disabled", true);
+  // Pre-selects steer when steerable and queue otherwise so confirm is ready immediately.
+  expect(within(within(dialog).getByRole("group", { name: recipient.agent_name })).getByRole("radio", { name: t("busyRunSteer") })).toHaveProperty("checked", true);
+  expect(within(claimedGroup).getByRole("radio", { name: t("busyRunQueue") })).toHaveProperty("checked", true);
+  expect(within(dialog).getByRole("button", { name: t("busyRunConfirm") })).toHaveProperty("disabled", false);
   for (const [name, action] of [[recipient.agent_name, "busyRunSteer"], [claimed.agent_name, "busyRunRestart"],
     [queued.agent_name, "busyRunQueue"], [ignored.agent_name, "busyRunIgnore"]] as const) {
     const group = within(dialog).getByRole("group", { name });
@@ -103,7 +106,7 @@ test("resends all four choices with pinned targets and refreshes a stale conflic
   expect(screen.getByText(t("busyRunChanged"))).toBeTruthy();
   expect(screen.queryByRole("group", { name: claimed.agent_name })).toBeNull();
   expect(screen.getByRole("group", { name: "Renamed Bot" })).toBeTruthy();
-  expect(screen.getByRole("button", { name: t("busyRunConfirm") })).toHaveProperty("disabled", true);
+  expect(screen.getByRole("button", { name: t("busyRunConfirm") })).toHaveProperty("disabled", false);
   fireEvent.click(screen.getByRole("radio", { name: t("busyRunRestart") }));
   click(t("busyRunConfirm"));
 
@@ -228,4 +231,23 @@ test("editing a comment draft from A to B and back to A after failure rotates cl
   const rotatedOpId = (writes[2]?.body as { client_op_id?: string }).client_op_id;
   expect(rotatedOpId).toEqual(opId);
   expect(rotatedOpId).not.toBe(firstOpId);
+});
+
+test("Cmd+Enter and Ctrl+Enter submit comments directly from the editor", async () => {
+  const { writes } = mountSettings(editor, (path, method) => {
+    if (path !== commentPath || method !== "POST") return failure("unexpected", 500);
+    return Response.json({ comment, triggered_runs: [], run_inputs: [] }, { status: 201 });
+  });
+
+  const textarea = await screen.findByRole("textbox", { name: t("issueCommentBody") });
+  fill(t("issueCommentBody"), "Sent via Meta+Enter");
+  fireEvent.keyDown(textarea, { key: "Enter", metaKey: true });
+  await waitFor(() => expect(writes).toHaveLength(1));
+  expect(writes[0]?.body).toMatchObject({ body: "Sent via Meta+Enter" });
+
+  const nextTextarea = await screen.findByRole("textbox", { name: t("issueCommentBody") });
+  fill(t("issueCommentBody"), "Sent via Ctrl+Enter");
+  fireEvent.keyDown(nextTextarea, { key: "Enter", ctrlKey: true });
+  await waitFor(() => expect(writes).toHaveLength(2));
+  expect(writes[1]?.body).toMatchObject({ body: "Sent via Ctrl+Enter" });
 });

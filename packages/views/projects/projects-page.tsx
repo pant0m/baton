@@ -5,7 +5,7 @@ import {
   useCreateProjectMutation, workflowsQueryOptions, type Member, type Project,
 } from "@baton/core";
 import {
-  Avatar, Badge, Button, DataTable, EmptyState, ProjectBoardIcon, TableBody, TableCell, TableHead, TableHeaderCell,
+  Avatar, Badge, Button, Callout, DataTable, EmptyState, ProjectBoardIcon, TableBody, TableCell, TableHead, TableHeaderCell,
   TableRow,
 } from "@baton/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -16,6 +16,7 @@ import { NavigationLink, useNavigation } from "../platform/navigation";
 import { useWorkspace } from "../platform/workspace-guard";
 import { findMember } from "../shared/actor-directory";
 import { ChiefEmptyAction } from "../shared/chief-empty-action";
+import { errorMessage } from "../shared/error-message";
 import { LoadFeedback } from "../shared/load-feedback";
 import {
   ProjectDate, ProjectIcon, projectLeadLabel, ProjectProgressBar, projectStatusLabel, projectStatusTones,
@@ -33,9 +34,17 @@ export function ProjectsPage() {
   const create = useCreateProjectMutation(api, workspace.id);
   const [creating, setCreating] = useState(false);
   const [linkingResource, setLinkingResource] = useState(false);
+  const [resourceLinkError, setResourceLinkError] = useState<{
+    projectId: string;
+    projectName: string;
+    message: string;
+  }>();
   const projects = projectsQuery.data?.projects;
   const members = membersQuery.data?.members;
-  const createButton = <Button disabled={!members} onClick={() => setCreating(true)}>{t("projectCreate")}</Button>;
+  const createButton = <Button disabled={!members} onClick={() => {
+    setResourceLinkError(undefined);
+    setCreating(true);
+  }}>{t("projectCreate")}</Button>;
 
   return (
     <section className="mx-auto grid max-w-5xl gap-5">
@@ -44,6 +53,21 @@ export function ProjectsPage() {
         {projects?.length !== 0 && createButton}
       </header>
       <LoadFeedback queries={[projectsQuery, membersQuery]} />
+      {resourceLinkError && (
+        <Callout tone="warning" role="alert">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span>{t("projectResourceLinkFailed", { name: resourceLinkError.projectName, error: resourceLinkError.message })}</span>
+            <div className="flex flex-wrap items-center gap-2">
+              <NavigationLink href={paths.project(workspace.slug, resourceLinkError.projectId)}>
+                {t("projectOpenCreated")}
+              </NavigationLink>
+              <Button variant="ghost" size="sm" onClick={() => setResourceLinkError(undefined)}>
+                {t("close")}
+              </Button>
+            </div>
+          </div>
+        </Callout>
+      )}
       {projectsQuery.data?.truncated && <p className="text-caption text-muted">{t("projectsTruncated")}</p>}
       {projects?.length === 0 && (
         <EmptyState
@@ -101,6 +125,7 @@ export function ProjectsPage() {
           pending={create.isPending || linkingResource}
           onClose={() => setCreating(false)}
           onSave={async (input, initialResource) => {
+            setResourceLinkError(undefined);
             const project = await create.mutateAsync(input);
             if (initialResource) {
               setLinkingResource(true);
@@ -110,8 +135,13 @@ export function ProjectsPage() {
                   refreshProjectResources(queryClient, workspace.id, project.id),
                   refreshWorkspaceRepositories(queryClient, workspace.id),
                 ]);
-              } catch {
-                // Project is already created; proceed to its detail page where resources can be retried.
+              } catch (cause) {
+                setResourceLinkError({
+                  projectId: project.id,
+                  projectName: project.name,
+                  message: errorMessage(cause),
+                });
+                return;
               } finally {
                 setLinkingResource(false);
               }

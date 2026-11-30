@@ -7,6 +7,10 @@ RETURNING *;
 SELECT * FROM workspaces
 WHERE id = $1;
 
+-- name: GetWorkspaceBySlug :one
+SELECT * FROM workspaces
+WHERE slug = $1;
+
 -- name: ListWorkspacesForUser :many
 SELECT w.id, w.name, w.slug, w.issue_prefix, w.created_at, m.role
 FROM workspaces w

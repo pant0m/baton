@@ -4,9 +4,9 @@ import { PinSchema, PinListSchema } from "../../pins/schema";
 import { StatusSchema, StatusListSchema } from "../../statuses/schema";
 import { LabelSchema, LabelListSchema, labelBody } from "../../labels/schema";
 import { SavedIssueViewSchema, SavedIssueViewListSchema, savedIssueViewBody } from "../../issue-views/schema";
-import { WorkflowSchema, WorkflowListSchema, workflowBody } from "../../workflows/schema";
+import { WorkflowSchema, WorkflowListSchema, parseWorkflowResponse, workflowBody } from "../../workflows/schema";
 import { ProjectSchema, ProjectListSchema, ProjectWorkflowPreviewSchema, projectBody } from "../../projects/schema";
-import { ProjectResourceSchema, ProjectResourceListSchema, addProjectResourceBody } from "../../projects/resource-schema";
+import { ProjectResourceSchema, ProjectResourceListSchema, addProjectResourceBody, updateProjectResourceBody } from "../../projects/resource-schema";
 import { IssueDetailSchema, IssueListSchema, MovedIssueSchema, IssueChildrenSchema, issueBody, issueListPath } from "../../issues/schema";
 import type { ApiClient } from "../client-contract";
 import { type RequestContext, truncated } from "../request";
@@ -59,6 +59,9 @@ export function workItemEndpoints({ request }: RequestContext) {
     deleteWorkflow(id) {
       return request(() => workflowPath(id), { method: "DELETE" });
     },
+    setDefaultWorkflow(id, scope = {}) {
+      return request(() => `${workflowPath(id)}/default`, { ...scope, method: "POST" }, (data) => parseWorkflowResponse(data));
+    },
     listProjects(scope = {}) {
       return request("/api/projects", scope, (data, headers) => ({ ...ProjectListSchema.parse(data), truncated: truncated(headers) }));
     },
@@ -91,20 +94,10 @@ export function workItemEndpoints({ request }: RequestContext) {
         method: "POST", body: addProjectResourceBody(input),
       }, (data) => ProjectResourceSchema.parse(data));
     },
-    updateProjectResource(projectId, resourceId, { ref, label, position }) {
+    updateProjectResource(projectId, resourceId, input) {
       return request(() => `${resourcesPath(projectId)}/${encodeURIComponent(resourceId)}`, {
         method: "PATCH",
-        body: {
-          ref: ref && {
-            git_ref: ref.gitRef,
-            mode: ref.mode,
-            docker_image: ref.dockerImage,
-            auto_pr: ref.autoPr,
-            base_branch: ref.baseBranch,
-          },
-          label,
-          position,
-        },
+        body: updateProjectResourceBody(input),
       }, (data) => ProjectResourceSchema.parse(data));
     },
     removeProjectResource(projectId, resourceId) {

@@ -75,9 +75,14 @@ type Handler struct {
 	mcp         *service.MCPService
 	usage       *service.UsageService
 	labels      *service.LabelService
-	issueViews  *service.IssueViewService
-	webhooks    *service.WebhookService
-	weixin      *service.WeixinService
+	issueViews   *service.IssueViewService
+	webhooks     *service.WebhookService
+	weixin       *service.WeixinService
+	inbox        *service.InboxService
+	plugins      *service.PluginService
+	vcsPRs       *service.VCSPRService
+	quickActions *service.QuickActionService
+	autopilots   *service.AutopilotService
 }
 
 func New(deps Deps) *Handler {
@@ -157,8 +162,14 @@ func New(deps Deps) *Handler {
 	}
 	h.account.SetMailer(h.deps.Mailer)
 	h.workspaces.SetGitHubOAuthConfigured(deps.Config.GitHubClientID != "")
+	h.workspaces.SetJWTSecret(deps.Config.JWTSecret)
 	h.webhooks = service.NewWebhookService(deps.Pool, deps.Queries, h.issues, deps.Config, deps.Now, deps.Logger)
 	h.weixin = service.NewWeixinService(deps.Pool, deps.Queries, h.chats, deps.Config, deps.Now, deps.Logger)
+	h.inbox = service.NewInboxService(deps.Pool, deps.Queries, deps.Now)
+	h.plugins = service.NewPluginService(deps.Pool, deps.Queries, deps.Now)
+	h.vcsPRs = service.NewVCSPRService(deps.Pool, deps.Queries, h.issues, h.inbox, deps.Config.JWTSecret, deps.Now)
+	h.quickActions = service.NewQuickActionService(deps.Pool, deps.Queries, h.comments, h.issues, deps.Now)
+	h.autopilots = service.NewAutopilotService(deps.Pool, deps.Queries, h.issues, deps.Now, deps.Logger)
 	if deps.WeixinHTTPClient != nil {
 		h.weixin.HTTPClient = deps.WeixinHTTPClient
 	}
@@ -171,6 +182,8 @@ func New(deps Deps) *Handler {
 	}
 	h.agents.OnAgentArchived = slices.Clone(deps.OnAgentArchived)
 	h.agents.Runs = runs
+	h.runs.Inbox = h.inbox
+	h.runs.OnShipPR = h.vcsPRs.UpsertFromShipRun
 	h.runs.SetPublisher(publisher)
 	h.runs.SetEventLogger(deps.Logger)
 	h.runtimes.SetPublisher(publisher)
@@ -182,6 +195,7 @@ func New(deps Deps) *Handler {
 	h.statuses.SetPublisher(publisher)
 	h.workflows.SetPublisher(publisher)
 	h.projects.SetPublisher(publisher)
+	h.issues.Inbox = h.inbox
 	h.issues.SetPublisher(publisher)
 	h.workflows.Runs = runs
 	h.projects.Runs = runs
@@ -189,6 +203,7 @@ func New(deps Deps) *Handler {
 	h.issues.SetEventLogger(deps.Logger)
 	h.attachments.SetEventLogger(deps.Logger)
 	h.comments.Runs = runs
+	h.comments.Inbox = h.inbox
 	h.comments.SetPublisher(publisher)
 	h.squads.Runs = runs
 	h.squads.SetPublisher(publisher)
@@ -198,6 +213,10 @@ func New(deps Deps) *Handler {
 	h.issueViews.SetPublisher(publisher)
 	h.labels.SetPublisher(publisher)
 	h.workspaces.SetPublisher(publisher)
+	h.inbox.SetPublisher(publisher)
+	h.inbox.SetEventLogger(deps.Logger)
+	h.vcsPRs.SetPublisher(publisher)
+	h.vcsPRs.SetEventLogger(deps.Logger)
 	h.workspaces.OnMemberRemoved = func(wsID, userID uuid.UUID) {
 		h.deps.Realtime.DisconnectWorkspaceUser(wsID, userID)
 		h.DaemonHub.DisconnectWorkspaceUser(wsID, userID)
@@ -221,18 +240,27 @@ func (h *Handler) CloseWeixin() {
 	}
 }
 
+func (h *Handler) CloseAutopilots() {
+	if h.autopilots != nil {
+		h.autopilots.Close()
+	}
+}
+
 func (h *Handler) StartWorkers(ctx context.Context) <-chan struct{} {
 	attachmentsDone := h.attachments.StartWorker(ctx)
 	sweeperDone := h.runSweeper.Start(ctx)
 	weixinDone := h.weixin.Start(ctx)
+	autopilotsDone := h.autopilots.Start(ctx)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
 		<-attachmentsDone
 		<-sweeperDone
 		<-weixinDone
+		<-autopilotsDone
 		h.CloseWebhooks()
 		h.CloseWeixin()
+		h.CloseAutopilots()
 	}()
 	return done
 }
@@ -271,6 +299,8 @@ func (h *Handler) Routes() http.Handler {
 	router.With(rejectRun).Post("/api/auth/send-code", h.sendCode)
 	router.With(rejectRun).Post("/api/auth/verify-code", h.verifyCode)
 	router.With(rejectRun, allowUnknownJSONFields).Post("/api/hooks/inbound/{token}", h.handleInboundWebhook)
+	router.With(rejectRun).Post("/api/vcs/webhooks/{slug}", h.handleVCSWebhook)
+	router.With(rejectRun, allowUnknownJSONFields).Post("/api/webhooks/autopilots/{token}", h.handleAutopilotWebhook)
 	workspace := middleware.RequireWorkspace(middleware.WorkspaceDeps{Workspaces: h.workspaces, Logger: h.deps.Logger})
 	actor := router.With(middleware.RequireActor(authDeps), middleware.RequireCSRF, workspace)
 	// Routes marked allowUnknownJSONFields are the ones the baton CLI writes
@@ -307,6 +337,7 @@ func (h *Handler) Routes() http.Handler {
 	actor.Get("/api/issues/{issue}/dependencies", h.listIssueDependencies)
 	actor.Get("/api/issues/{issue}/activities", h.listIssueActivities)
 	actor.Get("/api/issues/{issue}/usage", h.getIssueUsage)
+	actor.Get("/api/issues/{issue}/pull-requests", h.listIssuePullRequests)
 	actor.Get("/api/issues/{issue}/runs", h.listRuns)
 	actor.Get("/api/runs", h.listRuns)
 	actor.Get("/api/runs/{id}", h.getRun)
@@ -368,6 +399,8 @@ func (h *Handler) Routes() http.Handler {
 			scoped.Delete("/api/projects/{id}/resources/{rid}", h.removeProjectResource)
 			scoped.With(allowUnknownJSONFields).Patch("/api/issues/{issue}", h.updateIssue)
 			scoped.With(allowUnknownJSONFields).Post("/api/issues/{issue}/ci-status", h.reportIssueCIStatus)
+			scoped.Post("/api/issues/{issue}/pull-requests", h.linkIssuePullRequest)
+			scoped.Delete("/api/issues/{issue}/pull-requests/{prId}", h.deleteIssuePullRequest)
 			scoped.Post("/api/issues/{issue}/dependencies", h.addIssueDependency)
 			scoped.Delete("/api/issues/{issue}/dependencies/{blocker_id}", h.removeIssueDependency)
 			scoped.Get("/api/reviews/mine", h.myIssueReviews)
@@ -389,6 +422,10 @@ func (h *Handler) Routes() http.Handler {
 			writes.Patch("/api/labels/{id}", h.updateLabel)
 			writes.Delete("/api/labels/{id}", h.deleteLabel)
 			h.skillRoutes(scoped, writes)
+			h.pluginRoutes(scoped, writes)
+			h.inboxRoutes(scoped)
+			h.quickActionRoutes(scoped, writes)
+			h.autopilotRoutes(scoped, writes)
 			h.daemonRPCRoutes(scoped, writes)
 			h.mcpRoutes(scoped, writes)
 			h.webhookRoutes(scoped, writes)
@@ -401,6 +438,7 @@ func (h *Handler) Routes() http.Handler {
 			writes.Post("/api/agents/{id}/restore", h.restoreAgent)
 			writes.Post("/api/workflows", h.createWorkflow)
 			writes.Put("/api/workflows/{id}", h.updateWorkflow)
+			writes.Post("/api/workflows/{id}/default", h.setDefaultWorkflow)
 			writes.Delete("/api/workflows/{id}", h.deleteWorkflow)
 			writes.Post("/api/statuses", h.createStatus)
 			writes.Patch("/api/statuses/{key}", h.updateStatus)

@@ -5,7 +5,7 @@ import {
   statusesQueryOptions, useCreateWorkflowMutation, useUpdateWorkflowMutation, validateWorkflowDraft, workflowQueryOptions,
   type Agent, type Member, type Squad, type Status, type UpdateWorkflowInput, type Workflow, type WorkflowDraftError, type WorkflowStepInput,
 } from "@baton/core";
-import { Button, Callout, Checkbox, Field, Input, SortableList, Textarea } from "@baton/ui";
+import { Badge, Button, Callout, Checkbox, Field, Input, SortableList, Textarea } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { useWorkspaceAgents, useWorkspaceSquads } from "../shared/actor-options";
@@ -117,8 +117,15 @@ function ReadonlyWorkflow({ workflow, library, members, membersTruncated, agents
           <ol className="divide-y divide-divider rounded-panel border border-divider bg-surface px-4">
             {[...workflow.steps].sort((a, b) => a.position - b.position).map(step => (
               <li className="grid gap-2 py-3" key={step.statusKey}>
-                <h3 className="font-medium">{statusName(step.statusKey)}</h3>
-                <HandlerText label={handlerLabel(step.handler, members, membersTruncated, agents, squads)} instructions={step.instructions} />
+                <div className="flex flex-wrap items-center gap-2">
+                  <h3 className="font-medium">{statusName(step.statusKey)}</h3>
+                  {step.requiresReview && <Badge tone="info">{t("workflowReviewGateBadge")}</Badge>}
+                </div>
+                <HandlerText
+                  label={handlerLabel(step.handler, members, membersTruncated, agents, squads)}
+                  instructions={step.instructions}
+                  requiresReview={step.requiresReview}
+                />
                 <dl className="grid gap-1 text-caption">
                   <div className="flex flex-wrap gap-2">
                     <dt className="text-muted">{t("workflowNext")}</dt>

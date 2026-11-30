@@ -274,3 +274,52 @@ JSONL
 		t.Fatalf("trailing unfamiliar event was not preserved: %+v", events)
 	}
 }
+
+func TestGrokXMLSkillsCatalogAndMCPSecretRedaction(t *testing.T) {
+	dir := t.TempDir()
+	a := fake(t, `
+while [ "$1" != --prompt-file ]; do shift; done
+cp "$2" prompt-copy.txt
+cat <<'JSONL'
+{"type":"text","data":"echo mcp-super-secret-value and mcp-env-secret-value"}
+{"type":"end","sessionId":"s-mcp"}
+JSONL
+`)
+	run, err := a.Start(t.Context(), agent.RunOptions{
+		WorkDir: dir,
+		Prompt:  "Inspect",
+		Skills: []agent.StagedSkill{
+			{Name: "z-skill", Description: "Last skill", DirPath: "/skills/z"},
+			{Name: "a-skill", Description: "First skill", DirPath: "/skills/a"},
+		},
+		WorkspaceMCP: []protocol.MCPServerConfig{
+			{Name: "remote", Transport: "http", URL: "https://mcp.example.test", Headers: map[string]string{"Authorization": "Bearer mcp-super-secret-value"}},
+		},
+		AgentPrivateMCP: []protocol.MCPServerConfig{
+			{Name: "local", Transport: "stdio", Command: "/bin/true", Env: map[string]string{"TOKEN": "mcp-env-secret-value"}},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, events, _ := collect(t, run)
+	if result.Outcome != "completed" {
+		t.Fatalf("result = %+v", result)
+	}
+	if strings.Contains(result.FinalText, "mcp-super-secret-value") || strings.Contains(result.FinalText, "mcp-env-secret-value") {
+		t.Fatalf("MCP secrets leaked in FinalText: %q", result.FinalText)
+	}
+	for _, ev := range events {
+		if strings.Contains(string(ev.Payload), "mcp-super-secret-value") || strings.Contains(string(ev.Payload), "mcp-env-secret-value") {
+			t.Fatalf("MCP secrets leaked in event: %s", ev.Payload)
+		}
+	}
+	promptBytes, err := os.ReadFile(filepath.Join(dir, "prompt-copy.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantCatalog := "<available_skills>\n<skill name=\"a-skill\" path=\"/skills/a\">First skill</skill>\n<skill name=\"z-skill\" path=\"/skills/z\">Last skill</skill>\n</available_skills>"
+	if !strings.Contains(string(promptBytes), wantCatalog) {
+		t.Fatalf("Grok prompt missing sorted XML skill catalog:\n%s", string(promptBytes))
+	}
+}

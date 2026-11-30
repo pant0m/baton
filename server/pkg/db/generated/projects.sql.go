@@ -15,20 +15,21 @@ import (
 
 const addProjectResource = `-- name: AddProjectResource :one
 INSERT INTO project_resources (
-    workspace_id, project_id, kind, ref, label, position, created_by, created_at, updated_at
-) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $8)
-RETURNING id, workspace_id, project_id, kind, ref, label, position, created_by, created_at, updated_at
+    workspace_id, project_id, kind, ref, label, position, verification_policy, created_by, created_at, updated_at
+) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $9)
+RETURNING id, workspace_id, project_id, kind, ref, label, position, created_by, created_at, updated_at, verification_policy
 `
 
 type AddProjectResourceParams struct {
-	WorkspaceID uuid.UUID `json:"workspace_id"`
-	ProjectID   uuid.UUID `json:"project_id"`
-	Kind        string    `json:"kind"`
-	Ref         []byte    `json:"ref"`
-	Label       string    `json:"label"`
-	Position    int32     `json:"position"`
-	CreatedBy   uuid.UUID `json:"created_by"`
-	CreatedAt   time.Time `json:"created_at"`
+	WorkspaceID        uuid.UUID `json:"workspace_id"`
+	ProjectID          uuid.UUID `json:"project_id"`
+	Kind               string    `json:"kind"`
+	Ref                []byte    `json:"ref"`
+	Label              string    `json:"label"`
+	Position           int32     `json:"position"`
+	VerificationPolicy []byte    `json:"verification_policy"`
+	CreatedBy          uuid.UUID `json:"created_by"`
+	CreatedAt          time.Time `json:"created_at"`
 }
 
 func (q *Queries) AddProjectResource(ctx context.Context, arg AddProjectResourceParams) (ProjectResource, error) {
@@ -39,6 +40,7 @@ func (q *Queries) AddProjectResource(ctx context.Context, arg AddProjectResource
 		arg.Ref,
 		arg.Label,
 		arg.Position,
+		arg.VerificationPolicy,
 		arg.CreatedBy,
 		arg.CreatedAt,
 	)
@@ -54,6 +56,7 @@ func (q *Queries) AddProjectResource(ctx context.Context, arg AddProjectResource
 		&i.CreatedBy,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.VerificationPolicy,
 	)
 	return i, err
 }
@@ -187,7 +190,7 @@ func (q *Queries) GetProject(ctx context.Context, arg GetProjectParams) (Project
 }
 
 const getProjectResource = `-- name: GetProjectResource :one
-SELECT id, workspace_id, project_id, kind, ref, label, position, created_by, created_at, updated_at FROM project_resources WHERE workspace_id = $1 AND project_id = $2 AND id = $3
+SELECT id, workspace_id, project_id, kind, ref, label, position, created_by, created_at, updated_at, verification_policy FROM project_resources WHERE workspace_id = $1 AND project_id = $2 AND id = $3
 `
 
 type GetProjectResourceParams struct {
@@ -210,6 +213,7 @@ func (q *Queries) GetProjectResource(ctx context.Context, arg GetProjectResource
 		&i.CreatedBy,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.VerificationPolicy,
 	)
 	return i, err
 }
@@ -231,7 +235,7 @@ func (q *Queries) IsWorkflowUsedByProject(ctx context.Context, arg IsWorkflowUse
 }
 
 const listProjectResources = `-- name: ListProjectResources :many
-SELECT id, workspace_id, project_id, kind, ref, label, position, created_by, created_at, updated_at FROM project_resources WHERE workspace_id = $1 AND project_id = $2
+SELECT id, workspace_id, project_id, kind, ref, label, position, created_by, created_at, updated_at, verification_policy FROM project_resources WHERE workspace_id = $1 AND project_id = $2
 ORDER BY position, id LIMIT $3
 `
 
@@ -261,6 +265,7 @@ func (q *Queries) ListProjectResources(ctx context.Context, arg ListProjectResou
 			&i.CreatedBy,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.VerificationPolicy,
 		); err != nil {
 			return nil, err
 		}
@@ -596,19 +601,20 @@ func (q *Queries) UpdateProject(ctx context.Context, arg UpdateProjectParams) (P
 }
 
 const updateProjectResource = `-- name: UpdateProjectResource :one
-UPDATE project_resources SET ref = $1, label = $2, position = $3, updated_at = $4
-WHERE workspace_id = $5 AND project_id = $6 AND id = $7
-RETURNING id, workspace_id, project_id, kind, ref, label, position, created_by, created_at, updated_at
+UPDATE project_resources SET ref = $1, label = $2, position = $3, verification_policy = $4, updated_at = $5
+WHERE workspace_id = $6 AND project_id = $7 AND id = $8
+RETURNING id, workspace_id, project_id, kind, ref, label, position, created_by, created_at, updated_at, verification_policy
 `
 
 type UpdateProjectResourceParams struct {
-	Ref         []byte    `json:"ref"`
-	Label       string    `json:"label"`
-	Position    int32     `json:"position"`
-	UpdatedAt   time.Time `json:"updated_at"`
-	WorkspaceID uuid.UUID `json:"workspace_id"`
-	ProjectID   uuid.UUID `json:"project_id"`
-	ID          uuid.UUID `json:"id"`
+	Ref                []byte    `json:"ref"`
+	Label              string    `json:"label"`
+	Position           int32     `json:"position"`
+	VerificationPolicy []byte    `json:"verification_policy"`
+	UpdatedAt          time.Time `json:"updated_at"`
+	WorkspaceID        uuid.UUID `json:"workspace_id"`
+	ProjectID          uuid.UUID `json:"project_id"`
+	ID                 uuid.UUID `json:"id"`
 }
 
 func (q *Queries) UpdateProjectResource(ctx context.Context, arg UpdateProjectResourceParams) (ProjectResource, error) {
@@ -616,6 +622,7 @@ func (q *Queries) UpdateProjectResource(ctx context.Context, arg UpdateProjectRe
 		arg.Ref,
 		arg.Label,
 		arg.Position,
+		arg.VerificationPolicy,
 		arg.UpdatedAt,
 		arg.WorkspaceID,
 		arg.ProjectID,
@@ -633,6 +640,7 @@ func (q *Queries) UpdateProjectResource(ctx context.Context, arg UpdateProjectRe
 		&i.CreatedBy,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.VerificationPolicy,
 	)
 	return i, err
 }

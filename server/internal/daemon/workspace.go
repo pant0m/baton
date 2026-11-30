@@ -304,7 +304,7 @@ func openLocalWorkspace(cfg WorkspaceConfig, requested string) (*workspace, erro
 	if err != nil || !filepath.IsAbs(path) || !contained {
 		return nil, invalid
 	}
-	for _, subdir := range []string{"worktrees", "repos", "scratch", "run-skills", "chats"} {
+	for _, subdir := range []string{"worktrees", "repos", "scratch", "run-skills", "run-plugins", "chats"} {
 		managed, err := canonicalPath(filepath.Join(cfg.DataDir, subdir))
 		if err != nil {
 			return nil, err

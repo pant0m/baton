@@ -1,6 +1,6 @@
 import { RuntimeListSchema, setCurrentWorkspace, workKeys } from "@baton/core";
 import { onlineManager } from "@tanstack/react-query";
-import { act, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { expect, test } from "vitest";
 import { t } from "../i18n";
 import { failure } from "../settings/settings-test-support";
@@ -384,4 +384,26 @@ test("directory picker auto-selects the only online machine and hides dot-prefix
   act(() => { toggle.click(); });
   expect(dialog.getByRole("button", { name: ".cache" })).toBeTruthy();
   expect(dialog.getByRole("button", { name: ".git" })).toBeTruthy();
+});
+
+test("pressing Enter inside manual path input triggers browse automatically", async () => {
+  const customTarget = "/Users/dev/custom-app";
+  mountProject(<ProjectPage id={project.id} />, (path, _method, body) => {
+    if (path === "/api/runtimes") return Response.json({ runtimes: [runtime] });
+    if (path === browsePath()) {
+      return JSON.stringify(body) === JSON.stringify({ path: customTarget })
+        ? directory(customTarget, "/Users/dev")
+        : directory(home, "", [child]);
+    }
+  });
+
+  const dialog = await openPicker();
+  await dialog.findByText(home);
+  const manualInput = dialog.getByLabelText(t("projectDirectoryManualPath"));
+  fireEvent.change(manualInput, { target: { value: customTarget } });
+  expect(dialog.getByRole("button", { name: t("projectChooseCurrentDirectory") })).toHaveProperty("disabled", true);
+
+  fireEvent.keyDown(manualInput, { key: "Enter" });
+  expect(await dialog.findByText(customTarget)).toBeTruthy();
+  await waitFor(() => expect(dialog.getByRole("button", { name: t("projectChooseCurrentDirectory") })).toHaveProperty("disabled", false));
 });

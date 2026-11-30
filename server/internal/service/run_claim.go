@@ -399,6 +399,8 @@ func (s *RunService) loadExecutionBundle(ctx context.Context, claim db.Run, owne
 			if err != nil {
 				return err
 			}
+			codeSettings := decodeWorkspaceCodeSettings(workspace.CodeSettings, false)
+			out.AddCoAuthoredBy = codeSettings.AddCoAuthoredBy
 			issue, err := q.GetIssue(ctx, db.GetIssueParams{WorkspaceID: wsID, ID: claim.IssueID.Bytes})
 			if err != nil {
 				return issueLookupError("read execution issue", err)
@@ -424,6 +426,7 @@ func (s *RunService) loadExecutionBundle(ctx context.Context, claim db.Run, owne
 				}
 				if out.Project != nil {
 					caps := parseRuntimeCapabilities(runtime.Capabilities)
+					var fallbackVerification *protocol.VerificationPolicy
 					for _, res := range out.Project.Resources {
 						if res.Kind == "local_directory" && res.MachineID == runtime.MachineID {
 							if res.Mode == "worktree" && !caps.LocalWorktree {
@@ -432,7 +435,16 @@ func (s *RunService) loadExecutionBundle(ctx context.Context, claim db.Run, owne
 							if res.Mode == "docker_worktree" && (!caps.LocalWorktree || !caps.DockerSandbox) {
 								return errClaimDockerSandboxUnsupported
 							}
+							if out.Verification == nil && res.VerificationPolicy != nil {
+								out.Verification = res.VerificationPolicy
+							}
 						}
+						if fallbackVerification == nil && res.VerificationPolicy != nil {
+							fallbackVerification = res.VerificationPolicy
+						}
+					}
+					if out.Verification == nil {
+						out.Verification = fallbackVerification
 					}
 				}
 			}
@@ -472,6 +484,10 @@ func (s *RunService) loadExecutionBundle(ctx context.Context, claim db.Run, owne
 			return errors.New("decode execution agent arguments")
 		}
 		out.Skills, err = loadRunSkills(ctx, q, wsID, agent.ID)
+		if err != nil {
+			return err
+		}
+		out.Plugins, err = LoadEnabledAgentPlugins(ctx, q, wsID, agent.ID)
 		if err != nil {
 			return err
 		}
@@ -515,6 +531,7 @@ func loadRunProject(ctx context.Context, q *db.Queries, wsID, projectID uuid.UUI
 		out.Resources = append(out.Resources, protocol.ProjectResourceSnapshot{
 			ID: row.ID, Kind: row.Kind, Label: row.Label, Position: row.Position, URL: ref.URL, GitRef: ref.GitRef,
 			MachineID: ref.MachineID, Path: ref.Path, Mode: ref.Mode, DockerImage: ref.DockerImage, AutoPR: ref.AutoPR, BaseBranch: ref.BaseBranch,
+			VerificationPolicy: decodeVerificationPolicy(row.VerificationPolicy),
 		})
 	}
 	return out, nil

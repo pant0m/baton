@@ -55,3 +55,20 @@ export function useDeleteWorkflowMutation(api: ApiClient, wsId: string) {
     },
   });
 }
+
+export function useSetDefaultWorkflowMutation(api: ApiClient, wsId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => api.setDefaultWorkflow(id, { workspaceId: wsId }),
+    onSuccess: async (workflow) => {
+      const key = workKeys.workflow(wsId, workflow.id);
+      await client.cancelQueries({ queryKey: key, exact: true });
+      client.setQueryData(key, workflow);
+      await Promise.all([
+        client.invalidateQueries({ queryKey: workKeys.workflows(wsId) }),
+        client.invalidateQueries({ queryKey: workPrefixes.workflow(wsId) }),
+        client.invalidateQueries({ queryKey: workKeys.projects(wsId) }),
+      ]);
+    },
+  });
+}

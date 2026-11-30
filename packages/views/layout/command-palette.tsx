@@ -52,7 +52,8 @@ type PageEntry = { key: string; label: string; keywords: string; href: (slug: st
 
 const basePageEntries: readonly PageEntry[] = [
   { key: "issues", label: t("issues"), keywords: "issues tasks board", href: paths.issues, icon: ChecklistIcon },
-  { key: "myIssues", label: t("myIssues"), keywords: `my issues assigned created inbox ${t("commandKeywordsMyIssues")}`, href: paths.myIssues, icon: InboxIcon },
+  { key: "inbox", label: t("inboxTitle"), keywords: `inbox notifications unread ${t("commandKeywordsInbox")}`, href: paths.inbox, icon: InboxIcon },
+  { key: "myIssues", label: t("myIssues"), keywords: `my issues assigned created ${t("commandKeywordsMyIssues")}`, href: paths.myIssues, icon: InboxIcon },
   { key: "myReviews", label: t("myReviews"), keywords: `review ${t("commandKeywordsMyReviews")}`, href: paths.myReviews, icon: InboxIcon },
   { key: "projects", label: t("projects"), keywords: "projects", href: paths.projects, icon: ProjectBoardIcon },
   { key: "chats", label: t("navChats"), keywords: "chats conversations messages", href: paths.chats, icon: SpeechIcon },

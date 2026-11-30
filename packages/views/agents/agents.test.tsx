@@ -353,15 +353,22 @@ test("archives and restores after confirmation", async () => {
   ]);
 });
 
-test("workspace members can read the list and details without write controls", async () => {
-  mountAgents(<><AgentsPage /><AgentDetailPage id={agent.id} /></>, undefined, { role: "member" });
+test("workspace members can chat and assign tasks on active agents without admin write controls or local-skill scan calls", async () => {
+  let localSkillsRequested = false;
+  mountAgents(<><AgentsPage /><AgentDetailPage id={agent.id} /></>, (path) => {
+    if (path === `/api/runtimes/${runtime.id}/local-skills`) {
+      localSkillsRequested = true;
+      return Response.json({ error: { code: "forbidden", message: "forbidden" } }, { status: 403 });
+    }
+  }, { role: "member" });
   await screen.findByRole("link", { name: agent.name });
   await screen.findByRole("heading", { name: agent.name });
-  expect(screen.queryByRole("button", { name: t("agentStartChat") })).toBeNull();
-  expect(screen.queryByRole("button", { name: t("agentAssignIssue") })).toBeNull();
-  for (const key of ["agentCreate", "agentGenerate", "agentEdit", "agentArchive", "agentRestore"] as const) {
+  expect(screen.getByRole("button", { name: t("agentStartChat") })).toBeTruthy();
+  expect(screen.getByRole("button", { name: t("agentAssignIssue") })).toBeTruthy();
+  for (const key of ["agentCreate", "agentGenerate", "agentEdit", "agentArchive", "agentRestore", "agentSettingsButton"] as const) {
     expect(screen.queryByRole("button", { name: t(key) })).toBeNull();
   }
+  expect(localSkillsRequested).toBe(false);
 });
 
 test("starts a private chat with the detail agent and waits for the server before navigating", async () => {
@@ -1387,4 +1394,122 @@ test("WeixinConnectDialog polls scan status through scanned to confirmed and sup
   } finally {
     vi.useRealTimers();
   }
+});
+
+test("AgentDetailPage shows connected WeChat status pill when agent has a connected WeChat channel", async () => {
+  mountAgents(<AgentDetailPage id={agent.id} />, path => {
+    if (path === "/api/messaging-channels") {
+      return Response.json({
+        channels: [{
+          id: "ch-wx-detail",
+          workspace_id: workspace.id,
+          agent_id: agent.id,
+          owner_user_id: "alice",
+          provider: "weixin",
+          external_bot_id: "bot-1",
+          external_user_id: "user-1",
+          active_chat_id: null,
+          status: "connected",
+          last_message_at: null,
+          last_error: "",
+          created_at: timestamp,
+          updated_at: timestamp,
+        }],
+      });
+    }
+  });
+
+  await screen.findByRole("heading", { name: agent.name });
+  expect(await screen.findByText(t("agentWeixinConnectedBadge"))).toBeTruthy();
+});
+
+test("AgentSettingsDialog shows unsaved changes indicator across tabs and manages agent plugin bindings", async () => {
+  const workspacePlugin = {
+    id: "plg-review",
+    workspace_id: workspace.id,
+    name: "code-review-harness",
+    version: "1.0.0",
+    description: "Review harness pack",
+    source_kind: "template",
+    template_key: "code-review-harness",
+    enabled: true,
+    auto_bind: true,
+    manifest_json: {},
+    hooks_json: {},
+    mcp_json: {},
+    file_count: 2,
+    created_by: "alice",
+    created_at: timestamp,
+    updated_at: timestamp,
+  };
+  let agentPlugins: {
+    plugin_id: string;
+    name: string;
+    version: string;
+    description: string;
+    enabled: boolean;
+    template_key: string;
+  }[] = [];
+
+  const { writes } = mountAgents(<AgentDetailPage id={agent.id} />, (path, method) => {
+    if (path === "/api/plugins" && method === "GET") {
+      return Response.json({ plugins: [workspacePlugin] });
+    }
+    if (path === `${agentPath}/plugins` && method === "GET") {
+      return Response.json({ plugins: agentPlugins });
+    }
+    if (path === `${agentPath}/plugins/${workspacePlugin.id}` && method === "PUT") {
+      const next = {
+        plugin_id: workspacePlugin.id,
+        name: workspacePlugin.name,
+        version: workspacePlugin.version,
+        description: workspacePlugin.description,
+        enabled: true,
+        template_key: workspacePlugin.template_key,
+      };
+      agentPlugins = [next];
+      return Response.json(next);
+    }
+    if (path === `${agentPath}/plugins/${workspacePlugin.id}` && method === "DELETE") {
+      agentPlugins = [];
+      return new Response(null, { status: 204 });
+    }
+    if (path === agentPath && method === "PATCH") {
+      return Response.json({ ...agent, name: "Atlas Prime" });
+    }
+  });
+
+  await screen.findByRole("heading", { name: agent.name });
+  click(t("agentSettingsButton"));
+  const dialog = within(await screen.findByRole("dialog", { name: t("agentSettingsDialogLabel") }));
+
+  // Editing General tab triggers unsaved changes badge and banner when switching tabs.
+  expect(dialog.queryByText(t("agentSettingsUnsavedBadge"))).toBeNull();
+  fireEvent.change(dialog.getByLabelText(t("agentName")), { target: { value: "Atlas Prime" } });
+  expect(dialog.getByText(t("agentSettingsUnsavedBadge"))).toBeTruthy();
+
+  // Switch to Capabilities -> Plugins tab; unsaved banner stays visible with a jump-back action.
+  fireEvent.click(dialog.getAllByRole("button", { name: t("agentSettingsTabPlugins") })[0]!);
+  expect(dialog.getByText(t("agentSettingsUnsavedBanner"))).toBeTruthy();
+  expect(await dialog.findByText("code-review-harness")).toBeTruthy();
+
+  // Toggle plugin binding on and then unbind.
+  const pluginSwitch = dialog.getByRole("switch", { name: t("agentPluginToggleNamed", { name: "code-review-harness" }) });
+  expect(pluginSwitch.getAttribute("aria-checked")).toBe("false");
+  fireEvent.click(pluginSwitch);
+  await waitFor(() => expect(pluginSwitch.getAttribute("aria-checked")).toBe("true"));
+
+  fireEvent.click(dialog.getByRole("button", { name: t("agentPluginUnbindNamed", { name: "code-review-harness" }) }));
+  await waitFor(() => expect(pluginSwitch.getAttribute("aria-checked")).toBe("false"));
+
+  // Jump back to General tab and save -> clears unsaved indicator.
+  fireEvent.click(dialog.getByRole("button", { name: t("agentSettingsUnsavedJump") }));
+  fireEvent.click(dialog.getByRole("button", { name: t("save") }));
+  await waitFor(() => expect(dialog.queryByText(t("agentSettingsUnsavedBadge"))).toBeNull());
+
+  expect(writes).toEqual([
+    { path: `${agentPath}/plugins/${workspacePlugin.id}`, method: "PUT", body: { enabled: true } },
+    { path: `${agentPath}/plugins/${workspacePlugin.id}`, method: "DELETE", body: undefined },
+    { path: agentPath, method: "PATCH", body: { name: "Atlas Prime" } },
+  ]);
 });

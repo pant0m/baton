@@ -26,6 +26,7 @@ test("paths match the web routes", () => {
   expect(paths.projects("acme")).toBe("/acme/projects");
   expect(paths.project("acme", "id / x")).toBe("/acme/projects/id%20%2F%20x");
   expect(paths.settings("acme")).toBe("/acme/settings");
+  expect(paths.inbox("acme")).toBe("/acme/inbox");
   expect(paths.myIssues("acme")).toBe("/acme/my-issues");
   expect(paths.settingsGeneral("acme")).toBe("/acme/settings/general");
   expect(paths.settingsMembers("acme")).toBe("/acme/settings/members");
@@ -41,6 +42,9 @@ test("paths match the web routes", () => {
   expect(paths.settingsWorkflows("acme")).toBe("/acme/settings/workflows");
   expect(paths.settingsWorkflow("acme", "id / x")).toBe("/acme/settings/workflows/id%20%2F%20x");
   expect(paths.settingsWorkflowNew("acme")).toBe("/acme/settings/workflows/new");
+  expect(paths.settingsPlugins("acme")).toBe("/acme/settings/plugins");
+  expect(paths.settingsQuickActions("acme")).toBe("/acme/settings/quick-actions");
+  expect(paths.settingsAutopilots("acme")).toBe("/acme/settings/autopilots");
   expect(paths.cliAuth()).toBe("/cli-auth");
 });
 

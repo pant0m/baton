@@ -21,7 +21,7 @@ import {
   type Status,
   type WorkflowStep,
 } from "@baton/core";
-import { Button, Callout, Field, Select, Textarea } from "@baton/ui";
+import { Button, Callout, ConfirmDialog, Field, Select, Textarea } from "@baton/ui";
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { errorMessage } from "../shared/error-message";
@@ -31,11 +31,17 @@ import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
 import { NavigationLink } from "../platform/navigation";
 import { RunPrLink } from "../runs/run-display";
-import { statusKeyLabel } from "../shared/status-label";
+import { Markdown } from "../shared/markdown";
+import { statusKeyLabel, statusLabel } from "../shared/status-label";
 import { memberName } from "./issue-display";
 import { LoadFeedback } from "../shared/load-feedback";
 import { ReviewDeliveryFields } from "./review-delivery-fields";
 import { findById } from "../shared/actor-directory";
+
+function resolveStatusLabel(statuses: readonly Status[], key: string): string {
+  const found = statuses.find((status) => status.key === key);
+  return found ? statusLabel(found) : statusKeyLabel(key);
+}
 
 type Round = IssueReviews["reviews"][number];
 const stateLabels = {
@@ -77,17 +83,17 @@ function RoundDetails({
           </NavigationLink>
         </p>
       )}
-      {[
+      {([
         [t("reviewStepCriteria"), round.stepCriteria],
         [t("reviewFrozenCriteria"), round.issueCriteria],
         [t("reviewDelivery"), round.delivery],
         [t("reviewDecisionReason"), round.reason],
-      ]
-        .filter(([, text]) => text)
+      ] as const)
+        .filter((entry): entry is readonly [string, string] => Boolean(entry[1]))
         .map(([label, text]) => (
-          <div key={label}>
+          <div key={label} className="grid gap-1">
             <p className="text-caption font-medium text-muted">{label}</p>
-            <p className="whitespace-pre-wrap wrap-anywhere">{text}</p>
+            <Markdown source={text} slug={slug} members={members} agents={agents} squads={squads} />
           </div>
         ))}
       {round.commentId && (
@@ -109,6 +115,7 @@ function RoundDetails({
 }
 
 function ReviewActions({
+  issue,
   round,
   steps,
   statuses,
@@ -116,6 +123,7 @@ function ReviewActions({
   act,
   busy,
 }: {
+  issue: IssueDetail;
   round: Round;
   steps: readonly WorkflowStep[];
   statuses: readonly Status[];
@@ -128,6 +136,7 @@ function ReviewActions({
   const { role } = useWorkspace();
   const [reason, setReason] = useState("");
   const [reviewer, setReviewer] = useState(round.reviewerId);
+  const [confirmCancel, setConfirmCancel] = useState(false);
   const gate = steps.find((s) => s.statusKey === round.statusKey);
   const earlier = steps.filter(
     (s) =>
@@ -139,8 +148,11 @@ function ReviewActions({
   );
   const [back, setBack] = useState(round.backStatusKey ?? earlier[0]?.statusKey ?? "");
   const canSign = round.reviewerId === me.user.id;
+  const isCreator = issue.creator.type === "member" && issue.creator.id === me.user.id;
+  const canCancel = canSign || role === "admin" || role === "owner" || isCreator;
   const eligibleReviewers = members.filter((member) =>
     member.userId === round.reviewerId || round.submittedBy.type !== "member" || member.userId !== round.submittedBy.id);
+  const hasReason = reason.trim().length > 0;
   function decide(state: ReviewDecisionInput["state"]) {
     return act(() =>
       api.decideIssueReview(round.issueId, round.id, {
@@ -152,35 +164,61 @@ function ReviewActions({
   }
   return (
     <fieldset disabled={busy} className="grid gap-3">
-      <Field label={t("reviewReason")}>
-        {(p) => <Textarea {...p} value={reason} onChange={(e) => setReason(e.target.value)} />}
-      </Field>
+      {(canSign || canCancel) && (
+        <Field label={t("reviewReason")} hint={!hasReason ? t("reviewReasonHint") : undefined}>
+          {(p) => <Textarea {...p} value={reason} onChange={(e) => setReason(e.target.value)} />}
+        </Field>
+      )}
       {canSign && !round.backStatusKey && (
         <Field label={t("reviewBack")}>
           {(p) => (
             <Select {...p} value={back} onChange={(e) => setBack(e.target.value)}>
               {earlier.map((s) => (
                 <option key={s.statusKey} value={s.statusKey}>
-                  {statusKeyLabel(s.statusKey)}
+                  {resolveStatusLabel(statuses, s.statusKey)}
                 </option>
               ))}
             </Select>
           )}
         </Field>
       )}
-      <div className="flex flex-wrap gap-2">
-        {canSign && (
-          <>
-            <Button onClick={() => void decide("approved")}>{t("reviewApprove")}</Button>
-            <Button variant="secondary" disabled={!reason.trim() || !back} onClick={() => void decide("returned")}>
-              {t("reviewReturn")}
+      {(canSign || canCancel) && (
+        <div className="flex flex-wrap gap-2">
+          {canSign && (
+            <>
+              <Button onClick={() => void decide("approved")}>{t("reviewApprove")}</Button>
+              <Button variant="secondary" disabled={!hasReason || !back} onClick={() => void decide("returned")}>
+                {t("reviewReturn")}
+              </Button>
+            </>
+          )}
+          {canCancel && (
+            <Button
+              variant="ghost"
+              className="text-danger-ink! hover:bg-danger-surface!"
+              disabled={!hasReason}
+              onClick={() => setConfirmCancel(true)}
+            >
+              {t("reviewCancel")}
             </Button>
-          </>
-        )}
-        <Button variant="ghost" disabled={!reason.trim()} onClick={() => void decide("cancelled")}>
-          {t("reviewCancel")}
-        </Button>
-      </div>
+          )}
+        </div>
+      )}
+      {confirmCancel && canCancel && (
+        <ConfirmDialog
+          title={t("reviewCancelConfirmTitle")}
+          confirmLabel={t("reviewCancelConfirmAction")}
+          cancelLabel={t("cancel")}
+          pending={busy}
+          confirmDisabled={!hasReason}
+          onClose={() => setConfirmCancel(false)}
+          onConfirm={() => {
+            void decide("cancelled").then(() => setConfirmCancel(false));
+          }}
+        >
+          <p className="text-muted">{t("reviewCancelConfirmBody")}</p>
+        </ConfirmDialog>
+      )}
       {(canSign || role === "admin" || role === "owner") && eligibleReviewers.some((member) => member.userId !== round.reviewerId) && (
         <div className="flex flex-wrap items-end gap-2">
           <Field label={t("reviewSigner")}>
@@ -250,6 +288,7 @@ export function IssueReviewPanel({
   const closed =
     category === "done" || category === "closed" || issue.statusKey === "done" || issue.statusKey === "cancelled";
   const [criteria, setCriteria] = useState<string>();
+  const criteriaDirty = criteria !== undefined && criteria !== (issue.acceptanceCriteria ?? "");
   const [delivery, setDelivery] = useState<ReviewDeliveryInput>({});
   const [target, setTarget] = useState("");
   const [busy, setBusy] = useState(false);
@@ -299,7 +338,7 @@ export function IssueReviewPanel({
             className="justify-self-start"
             variant="secondary"
             size="sm"
-            disabled={busy || criteria === undefined || criteria === (issue.acceptanceCriteria ?? "")}
+            disabled={busy || !criteriaDirty}
             onClick={() =>
               void act(async () => {
                 await api.updateIssue(issue.id, { acceptanceCriteria: criteria });
@@ -309,6 +348,9 @@ export function IssueReviewPanel({
           >
             {t("reviewSaveCriteria")}
           </Button>
+          {criteriaDirty && (
+            <p className="text-caption text-warning-ink">{t("reviewCriteriaUnsavedHint")}</p>
+          )}
         </div>
       )}
       {pending && (
@@ -324,6 +366,7 @@ export function IssueReviewPanel({
           )}
           <ReviewActions
             key={pending.id + pending.reviewerId}
+            issue={issue}
             round={pending}
             steps={steps}
             statuses={statuses}
@@ -341,7 +384,7 @@ export function IssueReviewPanel({
                 <Select {...p} value={selectedGate.statusKey} onChange={(e) => setTarget(e.target.value)}>
                   {availableGates.map((g) => (
                     <option key={g.statusKey} value={g.statusKey}>
-                      {statusKeyLabel(g.statusKey)}
+                      {resolveStatusLabel(statuses, g.statusKey)}
                     </option>
                   ))}
                 </Select>
@@ -352,7 +395,7 @@ export function IssueReviewPanel({
           <Button
             className="justify-self-start"
             disabled={
-              (!delivery.reviewCommentId && !delivery.reviewSummary?.trim()) || (criteria !== undefined && criteria !== (issue.acceptanceCriteria ?? ""))
+              (!delivery.reviewCommentId && !delivery.reviewSummary?.trim()) || criteriaDirty
             }
             onClick={() =>
               void act(async () => {

@@ -1,10 +1,10 @@
 "use client";
 
 import {
-  paths, projectsQueryOptions, statusesQueryOptions, useDeleteWorkflowMutation, workflowsQueryOptions,
-  workspaceCodeSettingsQueryOptions, type Workflow,
+  paths, projectsQueryOptions, statusesQueryOptions, useDeleteWorkflowMutation, useSetDefaultWorkflowMutation,
+  workflowsQueryOptions, workspaceCodeSettingsQueryOptions, type Workflow,
 } from "@baton/core";
-import { Badge, Button, ConfirmDialog, EmptyState, FlowchartIcon } from "@baton/ui";
+import { Badge, Button, Callout, ConfirmDialog, EmptyState, FlowchartIcon } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { t } from "../i18n";
@@ -31,10 +31,26 @@ export function WorkflowsPage() {
     ...workspaceCodeSettingsQueryOptions(api, id),
     enabled: Boolean(statuses.data),
   });
+  const setDefault = useSetDefaultWorkflowMutation(api, id);
   const [deleting, setDeleting] = useState<Workflow>();
+  const [settingDefaultId, setSettingDefaultId] = useState<string>();
+  const [defaultError, setDefaultError] = useState<string>();
   const canWrite = role !== "member";
   const library = new Map(statuses.data?.statuses.map(status => [status.key, status]));
   const projectList = projects.isError ? undefined : projects.data?.projects;
+
+  async function handleSetDefault(workflow: Workflow) {
+    if (!canWrite || setDefault.isPending) return;
+    setDefaultError(undefined);
+    setSettingDefaultId(workflow.id);
+    try {
+      await setDefault.mutateAsync(workflow.id);
+    } catch (cause) {
+      setDefaultError(errorMessage(cause));
+    } finally {
+      setSettingDefaultId(undefined);
+    }
+  }
 
   return (
     <section className="grid gap-6">
@@ -51,11 +67,12 @@ export function WorkflowsPage() {
           )}
         </header>
         <LoadFeedback queries={[workflows, statuses, projects]} />
+        {defaultError && <Callout tone="warning" role="alert">{defaultError}</Callout>}
         {workflows.data?.workflows.length === 0 && (
           <EmptyState
             icon={<FlowchartIcon />}
             title={t("workflowsEmpty")}
-            action={<ChiefEmptyAction prompt={t("emptyAskChiefWorkflowPrompt")} />}
+            action={canWrite ? <ChiefEmptyAction prompt={t("emptyAskChiefWorkflowPrompt")} /> : undefined}
           />
         )}
         {workflows.data && statuses.data && workflows.data.workflows.length > 0 && (
@@ -110,14 +127,26 @@ export function WorkflowsPage() {
                         )}
                       </p>
                       {canWrite && !workflow.isDefault && (
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          className="text-danger-ink! hover:bg-danger-surface!"
-                          onClick={() => setDeleting(workflow)}
-                        >
-                          {t("deleteWorkflow", { name: workflow.name })}
-                        </Button>
+                        <>
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            aria-label={t("workflowSetDefaultNamed", { name: workflow.name })}
+                            loading={settingDefaultId === workflow.id && setDefault.isPending}
+                            disabled={setDefault.isPending}
+                            onClick={() => { void handleSetDefault(workflow); }}
+                          >
+                            {t("workflowSetDefault")}
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            className="text-danger-ink! hover:bg-danger-surface!"
+                            onClick={() => setDeleting(workflow)}
+                          >
+                            {t("deleteWorkflow", { name: workflow.name })}
+                          </Button>
+                        </>
                       )}
                       <span aria-hidden="true" className="text-muted/70">›</span>
                     </div>

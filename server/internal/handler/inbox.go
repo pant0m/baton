@@ -1,0 +1,158 @@
+package handler
+
+import (
+	"net/http"
+	"strconv"
+	"time"
+
+	"github.com/go-chi/chi/v5"
+
+	"baton/server/internal/middleware"
+	"baton/server/internal/service"
+)
+
+func (h *Handler) inboxRoutes(scoped chi.Router) {
+	scoped.Get("/api/inbox", h.listInbox)
+	scoped.Post("/api/inbox/read-all", h.markAllInboxRead)
+	scoped.Post("/api/inbox/{id}/read", h.markInboxRead)
+	scoped.Post("/api/inbox/{id}/unread", h.markInboxUnread)
+	scoped.Post("/api/inbox/{id}/archive", h.archiveInboxItem)
+	scoped.Post("/api/inbox/{id}/unarchive", h.unarchiveInboxItem)
+	scoped.Post("/api/inbox/{id}/snooze", h.snoozeInboxItem)
+	scoped.Post("/api/inbox/{id}/unsnooze", h.unsnoozeInboxItem)
+}
+
+func (h *Handler) writeInboxError(w http.ResponseWriter, action string, err error) {
+	h.writeServiceError(w, action, err, notFoundError(service.ErrInboxItemNotFound))
+}
+
+func (h *Handler) listInbox(w http.ResponseWriter, r *http.Request) {
+	values, ok := readCollaborationQuery(w, r, "tab", "limit")
+	if !ok {
+		return
+	}
+	tab := values.Get("tab")
+	var limit int32 = 50
+	if raw := values.Get("limit"); raw != "" {
+		parsed, err := strconv.ParseInt(raw, 10, 32)
+		if err != nil || parsed < 1 || parsed > 200 {
+			writeValidationError(w, "limit", "limit must be 1 to 200")
+			return
+		}
+		limit = int32(parsed)
+	}
+	ws, member, _ := middleware.WorkspaceFrom(r.Context())
+	res, err := h.inbox.List(r.Context(), ws.ID, member.UserID, tab, limit)
+	if err != nil {
+		h.writeInboxError(w, "list inbox", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (h *Handler) markInboxRead(w http.ResponseWriter, r *http.Request) {
+	id, ok := readResourceIDWith(w, r, "id", service.ErrInboxItemNotFound)
+	if !ok {
+		return
+	}
+	ws, member, _ := middleware.WorkspaceFrom(r.Context())
+	item, err := h.inbox.MarkRead(r.Context(), ws.ID, member.UserID, id)
+	if err != nil {
+		h.writeInboxError(w, "mark inbox item read", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, item)
+}
+
+func (h *Handler) markInboxUnread(w http.ResponseWriter, r *http.Request) {
+	id, ok := readResourceIDWith(w, r, "id", service.ErrInboxItemNotFound)
+	if !ok {
+		return
+	}
+	ws, member, _ := middleware.WorkspaceFrom(r.Context())
+	item, err := h.inbox.MarkUnread(r.Context(), ws.ID, member.UserID, id)
+	if err != nil {
+		h.writeInboxError(w, "mark inbox item unread", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, item)
+}
+
+func (h *Handler) archiveInboxItem(w http.ResponseWriter, r *http.Request) {
+	id, ok := readResourceIDWith(w, r, "id", service.ErrInboxItemNotFound)
+	if !ok {
+		return
+	}
+	ws, member, _ := middleware.WorkspaceFrom(r.Context())
+	item, err := h.inbox.Archive(r.Context(), ws.ID, member.UserID, id)
+	if err != nil {
+		h.writeInboxError(w, "archive inbox item", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, item)
+}
+
+func (h *Handler) unarchiveInboxItem(w http.ResponseWriter, r *http.Request) {
+	id, ok := readResourceIDWith(w, r, "id", service.ErrInboxItemNotFound)
+	if !ok {
+		return
+	}
+	ws, member, _ := middleware.WorkspaceFrom(r.Context())
+	item, err := h.inbox.Unarchive(r.Context(), ws.ID, member.UserID, id)
+	if err != nil {
+		h.writeInboxError(w, "unarchive inbox item", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, item)
+}
+
+func (h *Handler) snoozeInboxItem(w http.ResponseWriter, r *http.Request) {
+	id, ok := readResourceIDWith(w, r, "id", service.ErrInboxItemNotFound)
+	if !ok {
+		return
+	}
+	var in struct {
+		Until string `json:"until"`
+	}
+	if !h.readCollaborationJSON(w, r, &in, 8<<10) {
+		return
+	}
+	until, err := time.Parse(time.RFC3339, in.Until)
+	if err != nil {
+		writeValidationError(w, "until", "until must be a valid RFC3339 timestamp")
+		return
+	}
+	ws, member, _ := middleware.WorkspaceFrom(r.Context())
+	item, err := h.inbox.Snooze(r.Context(), ws.ID, member.UserID, id, until)
+	if err != nil {
+		h.writeInboxError(w, "snooze inbox item", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, item)
+}
+
+func (h *Handler) unsnoozeInboxItem(w http.ResponseWriter, r *http.Request) {
+	id, ok := readResourceIDWith(w, r, "id", service.ErrInboxItemNotFound)
+	if !ok {
+		return
+	}
+	ws, member, _ := middleware.WorkspaceFrom(r.Context())
+	item, err := h.inbox.Unsnooze(r.Context(), ws.ID, member.UserID, id)
+	if err != nil {
+		h.writeInboxError(w, "unsnooze inbox item", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, item)
+}
+
+func (h *Handler) markAllInboxRead(w http.ResponseWriter, r *http.Request) {
+	ws, member, _ := middleware.WorkspaceFrom(r.Context())
+	marked, err := h.inbox.MarkAllRead(r.Context(), ws.ID, member.UserID)
+	if err != nil {
+		h.writeInboxError(w, "mark all inbox read", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, struct {
+		Marked int64 `json:"marked"`
+	}{Marked: marked})
+}

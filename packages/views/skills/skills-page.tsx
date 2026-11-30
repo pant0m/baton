@@ -78,12 +78,12 @@ export function SkillsPage() {
           icon={<BadgeRibbonIcon />}
           title={t("skillsEmptyTitle")}
           description={t("skillsEmpty")}
-          action={(
+          action={canManage ? (
             <div className="flex flex-wrap items-center justify-center gap-2">
               {actions}
               <ChiefEmptyAction prompt={t("emptyAskChiefSkillPrompt")} />
             </div>
-          )}
+          ) : undefined}
         />
       )}
       {!!all?.length && (

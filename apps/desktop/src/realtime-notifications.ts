@@ -65,7 +65,39 @@ export interface NotificationRuntimeAdapter {
   getCachedIssueAssigneeId?: (issueId: string, identifier: string) => string | null | undefined;
   fetchLatestReview: (issueId: string) => Promise<NotificationReviewRound | null>;
   notify: (payload: DesktopNotificationPayload) => Promise<unknown>;
+  onInboxChanged?: () => void | Promise<void>;
   copy: DesktopNotificationCopy;
+}
+
+export interface NotificationToggleSyncState {
+  bridgeEnabled: boolean | null;
+  serverEnabled: boolean | null;
+}
+
+export type NotificationToggleSyncAction =
+  | { kind: "none" }
+  | { kind: "update_bridge"; enabled: boolean }
+  | { kind: "update_server"; enabled: boolean };
+
+export function resolveNotificationToggleSync(
+  previous: NotificationToggleSyncState,
+  current: NotificationToggleSyncState,
+): NotificationToggleSyncAction {
+  if (current.bridgeEnabled === null || current.serverEnabled === null) {
+    return { kind: "none" };
+  }
+  if (current.bridgeEnabled === current.serverEnabled) {
+    return { kind: "none" };
+  }
+  const bridgeChanged =
+    previous.bridgeEnabled !== null && previous.bridgeEnabled !== current.bridgeEnabled;
+  const serverChanged =
+    previous.serverEnabled !== null && previous.serverEnabled !== current.serverEnabled;
+
+  if (bridgeChanged && !serverChanged) {
+    return { kind: "update_server", enabled: current.bridgeEnabled };
+  }
+  return { kind: "update_bridge", enabled: current.serverEnabled };
 }
 
 export interface NotificationTrackerState {
@@ -574,7 +606,16 @@ export async function processRealtimeNotificationMessage(
   const eventType = readOptionalString(parsed, "type");
   const workspaceId = readOptionalString(parsed, "workspace_id");
   const rawPayload = parsed["payload"];
-  if (!eventType || workspaceId !== ctx.workspaceId || !isObjectRecord(rawPayload)) {
+  if (!eventType || workspaceId !== ctx.workspaceId) {
+    return;
+  }
+
+  if (eventType === "inbox:changed") {
+    await ctx.onInboxChanged?.();
+    return;
+  }
+
+  if (!isObjectRecord(rawPayload)) {
     return;
   }
 

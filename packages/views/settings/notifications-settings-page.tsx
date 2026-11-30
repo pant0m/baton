@@ -4,11 +4,12 @@ import {
   notificationPreferencesQueryOptions, useUpdateNotificationPreferencesMutation,
   type NotificationPreferences,
 } from "@baton/core";
-import { Callout } from "@baton/ui";
+import { Button, Callout } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { t, type MessageKey } from "../i18n";
 import { useApi } from "../platform/api-context";
+import { useDesktopBridge, useDesktopState } from "../platform/desktop-bridge";
 import { errorMessage } from "../shared/error-message";
 import { LoadFeedback } from "../shared/load-feedback";
 import { SavedStatus, SettingsCard, ToggleSwitch } from "./settings-controls";
@@ -28,21 +29,47 @@ const preferenceItems: readonly {
 
 export function NotificationsSettingsPage() {
   const api = useApi();
+  const desktopBridge = useDesktopBridge();
+  const desktopState = useDesktopState(desktopBridge);
   const query = useQuery(notificationPreferencesQueryOptions(api));
   const update = useUpdateNotificationPreferencesMutation(api);
   const [saved, setSaved] = useState(false);
   const [saveError, setSaveError] = useState<string>();
+  const [syncingDesktop, setSyncingDesktop] = useState(false);
+  const [desktopSynced, setDesktopSynced] = useState(false);
   const preferences = query.data;
+  const desktopMismatch = Boolean(
+    desktopBridge && desktopState && preferences && desktopState.notificationsEnabled !== preferences.desktopEnabled,
+  );
 
   async function toggle(key: keyof NotificationPreferences, checked: boolean) {
     if (update.isPending) return;
     setSaved(false);
+    setDesktopSynced(false);
     setSaveError(undefined);
     try {
       await update.mutateAsync({ [key]: checked });
+      if (key === "desktopEnabled" && desktopBridge) {
+        await desktopBridge.updateConfig({ notificationsEnabled: checked });
+      }
       setSaved(true);
     } catch (cause) {
       setSaveError(errorMessage(cause));
+    }
+  }
+
+  async function syncDesktopSwitch() {
+    if (!desktopBridge || !preferences || syncingDesktop) return;
+    setSyncingDesktop(true);
+    setDesktopSynced(false);
+    setSaveError(undefined);
+    try {
+      await desktopBridge.updateConfig({ notificationsEnabled: preferences.desktopEnabled });
+      setDesktopSynced(true);
+    } catch (cause) {
+      setSaveError(errorMessage(cause));
+    } finally {
+      setSyncingDesktop(false);
     }
   }
 
@@ -53,6 +80,26 @@ export function NotificationsSettingsPage() {
         <p className="text-[13.5px] text-muted">{t("notificationsIntro")}</p>
       </header>
       <LoadFeedback queries={[query]} />
+      {desktopMismatch && preferences && (
+        <Callout tone="warning" role="status">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <span>
+              {t(preferences.desktopEnabled ? "notifDesktopSyncOffWarning" : "notifDesktopSyncOnWarning")}
+            </span>
+            <Button
+              variant="secondary"
+              size="sm"
+              loading={syncingDesktop}
+              onClick={() => { void syncDesktopSwitch(); }}
+            >
+              {t("notifDesktopSyncAction")}
+            </Button>
+          </div>
+        </Callout>
+      )}
+      {desktopSynced && !desktopMismatch && (
+        <Callout tone="success" role="status">{t("notifDesktopSyncedNotice")}</Callout>
+      )}
       {preferences && (
         <SettingsCard
           title={t("notificationsCardTitle")}

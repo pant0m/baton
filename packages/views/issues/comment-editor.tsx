@@ -164,6 +164,21 @@ export function CommentEditor({
     restore.current = true;
   };
   const submitDisabled = files.some(file => file.busy || !file.attachment || file.error);
+
+  function submitForm() {
+    if (pending || submitDisabled) return;
+    if (required && !value.trim()) {
+      setInvalid(t("issueCommentRequired"));
+      return;
+    }
+    if ([...value].length > limit) {
+      setInvalid(t("issueMarkdownTooLong"));
+      return;
+    }
+    setMention(undefined);
+    void onSubmit(value, files.flatMap(file => file.file && file.attachment ? [file.attachment.id] : []));
+  }
+
   const compactToolbarActions = <>
     {comment === "create" && <span className="hidden min-w-0 truncate text-caption text-muted sm:inline">{t("commentNoteHint")}</span>}
     <div className="ml-auto flex shrink-0 flex-wrap items-center gap-2">
@@ -180,17 +195,7 @@ export function CommentEditor({
 
   return <form className={`grid min-w-0 ${compact ? "gap-2" : "gap-3"}`} onSubmit={event => {
     event.preventDefault();
-    if (pending || submitDisabled) return;
-    if (required && !value.trim()) {
-      setInvalid(t("issueCommentRequired"));
-      return;
-    }
-    if ([...value].length > limit) {
-      setInvalid(t("issueMarkdownTooLong"));
-      return;
-    }
-    setMention(undefined);
-    void onSubmit(value, files.flatMap(file => file.file && file.attachment ? [file.attachment.id] : []));
+    submitForm();
   }}>
     {preview ? (value ? <Markdown source={value} slug={slug} members={members} agents={agents.data?.agents}
       squads={squads.data?.squads} projects={projects.data?.projects} workflows={workflows.data?.workflows}
@@ -209,7 +214,13 @@ export function CommentEditor({
           onSelect={event => capture(event.currentTarget, false)}
           onBlur={() => setMention(undefined)}
           onKeyDown={event => {
-            if (event.nativeEvent.isComposing || !mention) return;
+            if (event.nativeEvent.isComposing) return;
+            if ((event.metaKey || event.ctrlKey) && event.key === "Enter" && !open) {
+              event.preventDefault();
+              submitForm();
+              return;
+            }
+            if (!mention) return;
             if (event.key === "Escape") {
               event.preventDefault();
               setMention(undefined);

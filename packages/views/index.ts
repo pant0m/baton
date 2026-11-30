@@ -28,6 +28,7 @@ export { RealtimeProvider, type RealtimeProviderProps } from "./platform/realtim
 export * from "./projects/project-page";
 export * from "./projects/projects-page";
 export { IssueBoard, IssuesPage } from "./issues/issues-page";
+export { InboxPage } from "./inbox/inbox-page";
 export { IssueViewProvider } from "./issues/issue-view-provider";
 export { MyReviewsPage } from "./issues/my-reviews-page";
 export { IssuePage } from "./issues/issue-page";

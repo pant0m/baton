@@ -11,6 +11,15 @@ const actions = [
   ["ignore", "busyRunIgnore"],
 ] as const;
 
+function initialChoices(conflict: BusyRunConflict, hasAttachments: boolean): Partial<Record<string, BusyActionChoice>> {
+  const defaults: Partial<Record<string, BusyActionChoice>> = {};
+  for (const recipient of conflict.busy_recipients) {
+    const canSteer = recipient.status === "running" && recipient.steerable;
+    defaults[recipient.agent_id] = canSteer && !hasAttachments ? "steer" : "queue";
+  }
+  return defaults;
+}
+
 export function BusyRunDialog({ conflict, hasAttachments, pending, error, onConfirm, onClose }: {
   conflict: BusyRunConflict;
   hasAttachments: boolean;
@@ -20,7 +29,8 @@ export function BusyRunDialog({ conflict, hasAttachments, pending, error, onConf
   onClose: () => void;
 }) {
   const id = useId();
-  const [choices, setChoices] = useState<Partial<Record<string, BusyActionChoice>>>({});
+  const [choices, setChoices] = useState<Partial<Record<string, BusyActionChoice>>>(() =>
+    initialChoices(conflict, hasAttachments));
   const recipients = conflict.busy_recipients;
   const complete = recipients.every(recipient => choices[recipient.agent_id]);
 

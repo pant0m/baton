@@ -5,6 +5,7 @@ import { t } from "../i18n";
 import { issue, mountIssues } from "../issues/issue-test-support";
 import { IssuesPage } from "../issues/issues-page";
 import { AppShell } from "../layout/app-shell";
+import { DesktopBridgeProvider, type DesktopBridge, type DesktopState } from "../platform/desktop-bridge";
 import { AuthGuard } from "../shared/auth-guard";
 import { click, expectFieldError, fill, me, setup, workspace } from "../test-support";
 import { OnboardingPage } from "./onboarding-page";
@@ -432,4 +433,65 @@ test("connect runtime dialog opened from compact guide strip freezes knownOnline
   });
 
   expect(await within(dialog).findByText(t("runtimeConnectSuccess", { name: freshRuntime.machine_name }))).toBeTruthy();
+});
+
+test("OnboardingPage shows a back-to-workspace link only when the user already belongs to a workspace", async () => {
+  const withWorkspace = setup(<AuthGuard><OnboardingPage /></AuthGuard>, { cachedMe: me });
+  const backLink = await screen.findByRole("link", { name: t("onboardingBackToWorkspace") });
+  expect(backLink.getAttribute("href")).toBe(paths.workspace(workspace.slug));
+  withWorkspace.unmount();
+
+  setup(<AuthGuard><OnboardingPage /></AuthGuard>, {
+    cachedMe: { ...me, workspaces: [] },
+    api: { getMe: vi.fn().mockResolvedValue({ ...me, workspaces: [] }) },
+  });
+  await screen.findByText(t("onboardingSignedInAs", { email: me.user.email }));
+  expect(screen.queryByRole("link", { name: t("onboardingBackToWorkspace") })).toBeNull();
+});
+
+test("WorkspaceSetupGuide shows built-in desktop daemon callout and hides download CTA inside Electron desktop", async () => {
+  const desktopState: DesktopState = {
+    platform: "darwin",
+    arch: "arm64",
+    serverUrl: "https://baton.test",
+    autoUpdateApp: true,
+    launchAtLogin: false,
+    notificationsEnabled: true,
+    update: { status: "idle", currentVersion: "0.7.0", latestVersion: null, downloadPercent: null, checkedAt: null, error: null },
+    daemon: {
+      enabled: true, status: "running", pid: 4321, machineName: "Mac", browseRoot: "/tmp",
+      maxConcurrency: 4, workspaceId: workspace.id, binaryPath: "/usr/local/bin/baton", error: null, logs: [],
+    },
+  };
+  const bridge: DesktopBridge = {
+    getState: async () => desktopState,
+    subscribe: () => () => undefined,
+    updateConfig: async () => desktopState,
+    pickDirectory: async () => null,
+    openPath: async () => undefined,
+    restartDaemon: async () => desktopState,
+    checkForUpdates: async () => desktopState,
+    downloadUpdate: async () => desktopState,
+    quitAndInstallUpdate: async () => undefined,
+    notify: async () => true,
+  };
+
+  mountIssues(
+    <DesktopBridgeProvider bridge={bridge}>
+      <IssuesPage />
+    </DesktopBridgeProvider>,
+    {
+      issues: [issue(1, "todo", { title: t("starterIssueConnectTitle") })],
+      respond: (url) => {
+        if (url.pathname === "/api/pins") return Response.json({ pins: [] });
+        if (url.pathname === "/api/runtimes") return Response.json({ runtimes: [] });
+        if (url.pathname === "/api/agents") return Response.json({ agents: [] });
+      },
+    },
+  );
+
+  const guide = await screen.findByRole("group", { name: t("guideTitle") });
+  fireEvent.click(within(guide).getByRole("button", { name: t("guideExpand") }));
+  expect(await within(guide).findByText(t("runtimeDesktopBuiltInNotice"))).toBeTruthy();
+  expect(within(guide).queryByRole("link", { name: t("runtimeDownloadDesktop") })).toBeNull();
 });

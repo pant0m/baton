@@ -390,16 +390,17 @@ type Project struct {
 }
 
 type ProjectResource struct {
-	ID          uuid.UUID `json:"id"`
-	WorkspaceID uuid.UUID `json:"workspace_id"`
-	ProjectID   uuid.UUID `json:"project_id"`
-	Kind        string    `json:"kind"`
-	Ref         []byte    `json:"ref"`
-	Label       string    `json:"label"`
-	Position    int32     `json:"position"`
-	CreatedBy   uuid.UUID `json:"created_by"`
-	CreatedAt   time.Time `json:"created_at"`
-	UpdatedAt   time.Time `json:"updated_at"`
+	ID                 uuid.UUID `json:"id"`
+	WorkspaceID        uuid.UUID `json:"workspace_id"`
+	ProjectID          uuid.UUID `json:"project_id"`
+	Kind               string    `json:"kind"`
+	Ref                []byte    `json:"ref"`
+	Label              string    `json:"label"`
+	Position           int32     `json:"position"`
+	CreatedBy          uuid.UUID `json:"created_by"`
+	CreatedAt          time.Time `json:"created_at"`
+	UpdatedAt          time.Time `json:"updated_at"`
+	VerificationPolicy []byte    `json:"verification_policy"`
 }
 
 type Run struct {
@@ -440,6 +441,7 @@ type Run struct {
 	DeliveryTrackingEnabled bool               `json:"delivery_tracking_enabled"`
 	DirectoryWaitBlockerID  pgtype.UUID        `json:"directory_wait_blocker_id"`
 	PrUrl                   string             `json:"pr_url"`
+	VerificationResults     []byte             `json:"verification_results"`
 }
 
 type RunEvent struct {
@@ -696,4 +698,132 @@ type WorkspaceWebhook struct {
 	CreatedBy          uuid.UUID          `json:"created_by"`
 	CreatedAt          time.Time          `json:"created_at"`
 	UpdatedAt          time.Time          `json:"updated_at"`
+}
+
+type InboxItem struct {
+	ID           uuid.UUID          `json:"id"`
+	WorkspaceID  uuid.UUID          `json:"workspace_id"`
+	UserID       uuid.UUID          `json:"user_id"`
+	IssueID      pgtype.UUID        `json:"issue_id"`
+	Kind         string             `json:"kind"`
+	Title        string             `json:"title"`
+	Body         string             `json:"body"`
+	ActorType    string             `json:"actor_type"`
+	ActorID      pgtype.UUID        `json:"actor_id"`
+	Details      []byte             `json:"details"`
+	ReadAt       pgtype.Timestamptz `json:"read_at"`
+	ArchivedAt   pgtype.Timestamptz `json:"archived_at"`
+	SnoozedUntil pgtype.Timestamptz `json:"snoozed_until"`
+	ReturnedAt   pgtype.Timestamptz `json:"returned_at"`
+	CreatedAt    time.Time          `json:"created_at"`
+}
+
+type Plugin struct {
+	ID           uuid.UUID `json:"id"`
+	WorkspaceID  uuid.UUID `json:"workspace_id"`
+	Name         string    `json:"name"`
+	Version      string    `json:"version"`
+	Description  string    `json:"description"`
+	SourceKind   string    `json:"source_kind"`
+	TemplateKey  string    `json:"template_key"`
+	Enabled      bool      `json:"enabled"`
+	AutoBind     bool      `json:"auto_bind"`
+	ManifestJson []byte    `json:"manifest_json"`
+	HooksJson    []byte    `json:"hooks_json"`
+	McpJson      []byte    `json:"mcp_json"`
+	CreatedBy    uuid.UUID `json:"created_by"`
+	CreatedAt    time.Time `json:"created_at"`
+	UpdatedAt    time.Time `json:"updated_at"`
+}
+
+type PluginFile struct {
+	ID          uuid.UUID `json:"id"`
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	PluginID    uuid.UUID `json:"plugin_id"`
+	RelPath     string    `json:"rel_path"`
+	Content     string    `json:"content"`
+	SizeBytes   int32     `json:"size_bytes"`
+	CreatedAt   time.Time `json:"created_at"`
+}
+
+type AgentPlugin struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	AgentID     uuid.UUID `json:"agent_id"`
+	PluginID    uuid.UUID `json:"plugin_id"`
+	Enabled     bool      `json:"enabled"`
+	CreatedAt   time.Time `json:"created_at"`
+	UpdatedAt   time.Time `json:"updated_at"`
+}
+
+type IssuePullRequest struct {
+	ID           uuid.UUID          `json:"id"`
+	WorkspaceID  uuid.UUID          `json:"workspace_id"`
+	IssueID      uuid.UUID          `json:"issue_id"`
+	Provider     string             `json:"provider"`
+	RepoFullName string             `json:"repo_full_name"`
+	Number       int32              `json:"number"`
+	Title        string             `json:"title"`
+	Url          string             `json:"url"`
+	HeadBranch   string             `json:"head_branch"`
+	State        string             `json:"state"`
+	CiStatus     string             `json:"ci_status"`
+	Additions    int32              `json:"additions"`
+	Deletions    int32              `json:"deletions"`
+	ChangedFiles int32              `json:"changed_files"`
+	LinkSource   string             `json:"link_source"`
+	MergedAt     pgtype.Timestamptz `json:"merged_at"`
+	CreatedAt    time.Time          `json:"created_at"`
+	UpdatedAt    time.Time          `json:"updated_at"`
+}
+
+type QuickAction struct {
+	ID              uuid.UUID   `json:"id"`
+	WorkspaceID     uuid.UUID   `json:"workspace_id"`
+	Name            string      `json:"name"`
+	Description     string      `json:"description"`
+	Prompt          string      `json:"prompt"`
+	TargetAgentID   pgtype.UUID `json:"target_agent_id"`
+	TargetSquadID   pgtype.UUID `json:"target_squad_id"`
+	TargetStatusKey string      `json:"target_status_key"`
+	UseCount        int32       `json:"use_count"`
+	CreatedBy       uuid.UUID   `json:"created_by"`
+	CreatedAt       time.Time   `json:"created_at"`
+	UpdatedAt       time.Time   `json:"updated_at"`
+}
+
+type Autopilot struct {
+	ID                       uuid.UUID          `json:"id"`
+	WorkspaceID              uuid.UUID          `json:"workspace_id"`
+	Name                     string             `json:"name"`
+	Description              string             `json:"description"`
+	TriggerKind              string             `json:"trigger_kind"`
+	Enabled                  bool               `json:"enabled"`
+	CronExpression           string             `json:"cron_expression"`
+	Timezone                 string             `json:"timezone"`
+	WebhookToken             string             `json:"webhook_token"`
+	PayloadFilterPath        string             `json:"payload_filter_path"`
+	PayloadFilterValue       string             `json:"payload_filter_value"`
+	ProjectID                pgtype.UUID        `json:"project_id"`
+	AssigneeType             string             `json:"assignee_type"`
+	AssigneeID               pgtype.UUID        `json:"assignee_id"`
+	IssueTitleTemplate       string             `json:"issue_title_template"`
+	IssueDescriptionTemplate string             `json:"issue_description_template"`
+	LastRunAt                pgtype.Timestamptz `json:"last_run_at"`
+	NextRunAt                pgtype.Timestamptz `json:"next_run_at"`
+	RunCount                 int32              `json:"run_count"`
+	CreatedBy                uuid.UUID          `json:"created_by"`
+	CreatedAt                time.Time          `json:"created_at"`
+	UpdatedAt                time.Time          `json:"updated_at"`
+}
+
+type AutopilotRun struct {
+	ID              uuid.UUID   `json:"id"`
+	WorkspaceID     uuid.UUID   `json:"workspace_id"`
+	AutopilotID     uuid.UUID   `json:"autopilot_id"`
+	Source          string      `json:"source"`
+	Status          string      `json:"status"`
+	IssueID         pgtype.UUID `json:"issue_id"`
+	IssueIdentifier string      `json:"issue_identifier"`
+	ErrorMessage    string      `json:"error_message"`
+	CreatedAt       time.Time   `json:"created_at"`
 }

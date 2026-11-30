@@ -372,3 +372,50 @@ func TestProviderStatus(t *testing.T) {
 		})
 	}
 }
+
+func TestCodexXMLSkillsCatalogSSEAndAutoBatonMCP(t *testing.T) {
+	a := fakeCodex(t, `
+printf '%s\n' "$@" > args.txt
+/bin/cat > prompt.txt
+printf '%s\n' '{"type":"thread.started","thread_id":"t-xml"}' '{"type":"item.completed","item":{"id":"m","type":"agent_message","text":"ok"}}' '{"type":"turn.completed","usage":{"input_tokens":1,"cached_input_tokens":0,"output_tokens":1}}'
+`)
+	dir := t.TempDir()
+	s, err := a.Start(t.Context(), agent.RunOptions{
+		WorkDir: dir,
+		Prompt:  "Ship it",
+		Skills: []agent.StagedSkill{
+			{Name: "zebra-lint", Description: "Run zebra linter", DirPath: "/skills/zebra"},
+			{Name: "alpha-test", Description: "Run alpha tests", DirPath: "/skills/alpha"},
+		},
+		WorkspaceMCP: []protocol.MCPServerConfig{
+			{Name: "events", Transport: "sse", URL: "https://mcp.example.test/sse", Headers: map[string]string{"Authorization": "Bearer sse-secret"}},
+		},
+		BatonEnv: agent.BatonRunEnv{CLIPath: "/opt/baton/bin/baton", RunToken: runToken, RunID: "run-xml"},
+		Timeout:  10 * time.Second,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _, _, res := collect(s)
+	if res.Outcome != "completed" {
+		t.Fatalf("result = %+v", res)
+	}
+	prompt := readFile(t, dir, "prompt.txt")
+	wantCatalog := "<available_skills>\n<skill name=\"alpha-test\" path=\"/skills/alpha\">Run alpha tests</skill>\n<skill name=\"zebra-lint\" path=\"/skills/zebra\">Run zebra linter</skill>\n</available_skills>"
+	if !strings.Contains(prompt, wantCatalog) {
+		t.Fatalf("prompt missing sorted XML skill catalog:\n%s", prompt)
+	}
+	args := strings.Split(strings.TrimSuffix(readFile(t, dir, "args.txt"), "\n"), "\n")
+	for _, want := range [][]string{
+		{"-c", `mcp_servers.baton.command="/opt/baton/bin/baton"`},
+		{"-c", `mcp_servers.baton.args=["mcp","serve"]`},
+		{"-c", `mcp_servers.events.url="https://mcp.example.test/sse"`},
+	} {
+		if !containsRun(args, want) {
+			t.Errorf("args %q missing %q", args, want)
+		}
+	}
+	if strings.Contains(strings.Join(args, "\n"), "sse-secret") {
+		t.Fatal("SSE secret leaked into Codex argv")
+	}
+}

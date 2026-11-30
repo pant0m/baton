@@ -84,11 +84,32 @@ func toRunResponse(row db.Run) runResponse {
 // runDetailResponse is the single-run view; list responses omit the receipt to stay small.
 type runDetailResponse struct {
 	runResponse
-	ContextReceipt *protocol.RunContextReceipt `json:"context_receipt"`
+	ContextReceipt      *protocol.RunContextReceipt        `json:"context_receipt"`
+	VerificationResults []protocol.VerificationCheckResult `json:"verification_results"`
 }
 
 func toRunDetailResponse(row db.Run) runDetailResponse {
-	return runDetailResponse{runResponse: toRunResponse(row), ContextReceipt: decodeRunContextReceipt(row)}
+	verResults := decodeRunVerificationResults(row)
+	receipt := decodeRunContextReceipt(row)
+	if receipt != nil && len(receipt.Verification) == 0 && len(verResults) > 0 {
+		receipt.Verification = verResults
+	}
+	return runDetailResponse{
+		runResponse:         toRunResponse(row),
+		ContextReceipt:      receipt,
+		VerificationResults: verResults,
+	}
+}
+
+func decodeRunVerificationResults(row db.Run) []protocol.VerificationCheckResult {
+	if len(row.VerificationResults) == 0 {
+		return []protocol.VerificationCheckResult{}
+	}
+	var out []protocol.VerificationCheckResult
+	if err := json.Unmarshal(row.VerificationResults, &out); err != nil || out == nil {
+		return []protocol.VerificationCheckResult{}
+	}
+	return out
 }
 
 // decodeRunContextReceipt degrades a missing or unreadable receipt to null.

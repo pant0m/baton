@@ -448,3 +448,16 @@ test("runtime import shows source badges, filters by CLI source, and toggles sel
     body: { runtime_id: runtime.id, candidate_id: "c-claude", on_conflict: "abort" },
   }]);
 });
+
+test("SkillsPage hides admin-only Chief-of-Staff empty-state shortcut from regular members", async () => {
+  const { QuickChatProvider } = await import("../platform/quick-chat");
+  mountSettings(
+    <QuickChatProvider>
+      <SkillsPage />
+    </QuickChatProvider>,
+    () => Response.json({ skills: [] }),
+    "member",
+  );
+  expect(await screen.findByText(t("skillsEmptyTitle"))).toBeTruthy();
+  expect(screen.queryByRole("button", { name: t("emptyAskChiefCreate") })).toBeNull();
+});

@@ -150,7 +150,7 @@ const isStatusUsedByWorkflow = `-- name: IsStatusUsedByWorkflow :one
 SELECT EXISTS (
     SELECT 1 FROM workflow_steps ws
     JOIN workflows w ON w.workspace_id = ws.workspace_id AND w.id = ws.workflow_id
-    WHERE ws.workspace_id = $1 AND ws.status_key = $2 AND NOT w.is_default AND w.deleted_at IS NULL
+    WHERE ws.workspace_id = $1 AND ws.status_key = $2 AND w.name <> 'Default' AND w.deleted_at IS NULL
 )
 `
 
@@ -372,7 +372,7 @@ func (q *Queries) RemoveDefaultWorkflowStep(ctx context.Context, arg RemoveDefau
 
 const touchDefaultWorkflow = `-- name: TouchDefaultWorkflow :one
 UPDATE workflows SET updated_at = $1
-WHERE workspace_id = $2 AND is_default AND deleted_at IS NULL
+WHERE workspace_id = $2 AND name = 'Default' AND deleted_at IS NULL
 RETURNING id
 `
 
@@ -386,6 +386,50 @@ func (q *Queries) TouchDefaultWorkflow(ctx context.Context, arg TouchDefaultWork
 	var id uuid.UUID
 	err := row.Scan(&id)
 	return id, err
+}
+
+const clearDefaultWorkflow = `-- name: ClearDefaultWorkflow :exec
+UPDATE workflows SET is_default = false, updated_at = $1
+WHERE workspace_id = $2 AND is_default AND deleted_at IS NULL
+`
+
+type ClearDefaultWorkflowParams struct {
+	UpdatedAt   time.Time `json:"updated_at"`
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+}
+
+func (q *Queries) ClearDefaultWorkflow(ctx context.Context, arg ClearDefaultWorkflowParams) error {
+	_, err := q.db.Exec(ctx, clearDefaultWorkflow, arg.UpdatedAt, arg.WorkspaceID)
+	return err
+}
+
+const setWorkflowDefault = `-- name: SetWorkflowDefault :one
+UPDATE workflows SET is_default = true, updated_at = $1
+WHERE workspace_id = $2 AND id = $3 AND deleted_at IS NULL
+RETURNING id, workspace_id, name, description, is_default, created_by, created_at, updated_at, deleted_at
+`
+
+type SetWorkflowDefaultParams struct {
+	UpdatedAt   time.Time `json:"updated_at"`
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	ID          uuid.UUID `json:"id"`
+}
+
+func (q *Queries) SetWorkflowDefault(ctx context.Context, arg SetWorkflowDefaultParams) (Workflow, error) {
+	row := q.db.QueryRow(ctx, setWorkflowDefault, arg.UpdatedAt, arg.WorkspaceID, arg.ID)
+	var i Workflow
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.Name,
+		&i.Description,
+		&i.IsDefault,
+		&i.CreatedBy,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.DeletedAt,
+	)
+	return i, err
 }
 
 const transferWorkflowStepSquadToAgent = `-- name: TransferWorkflowStepSquadToAgent :execrows

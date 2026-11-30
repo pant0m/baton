@@ -40,6 +40,9 @@ test("a settings link opens a dialog over the current page instead of navigating
 
   expect(sectionLink(t("statuses")).getAttribute("aria-current")).toBe("page");
   expect(sectionLink(t("settingsGeneral")).hasAttribute("aria-current")).toBe(false);
+  expect(sectionLink(t("settingsPlugins")).getAttribute("href")).toBe(paths.settingsPlugins(slug));
+  expect(sectionLink(t("settingsQuickActions")).getAttribute("href")).toBe(paths.settingsQuickActions(slug));
+  expect(sectionLink(t("settingsAutopilots")).getAttribute("href")).toBe(paths.settingsAutopilots(slug));
   expect(sectionLink(t("tokens")).getAttribute("href")).toBe(paths.settingsTokens(slug));
   // The page underneath stays where it was.
   expect(screen.getByText(`page at ${board}`)).toBeTruthy();
@@ -101,6 +104,9 @@ test("settings paths resolve to their views", () => {
   expect(settingsViewOf(slug, paths.settingsCode(slug))).toEqual({ section: "code" });
   expect(settingsViewOf(slug, paths.settingsNotifications(slug))).toEqual({ section: "notifications" });
   expect(settingsViewOf(slug, paths.mcpSettings(slug))).toEqual({ section: "mcpSettings" });
+  expect(settingsViewOf(slug, paths.settingsPlugins(slug))).toEqual({ section: "plugins" });
+  expect(settingsViewOf(slug, paths.settingsQuickActions(slug))).toEqual({ section: "quickActions" });
+  expect(settingsViewOf(slug, paths.settingsAutopilots(slug))).toEqual({ section: "autopilots" });
   expect(settingsViewOf(slug, paths.settingsWebhooks(slug))).toEqual({ section: "webhooks" });
   expect(settingsViewOf(slug, paths.settingsWorkflows(slug))).toEqual({ section: "workflows" });
   expect(settingsViewOf(slug, paths.settingsWorkflowNew(slug))).toEqual({ section: "workflows", workflow: "new" });

@@ -234,6 +234,20 @@ func (h *Handler) updateWorkflow(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, toWorkflowResponse(result.Workflow))
 }
 
+func (h *Handler) setDefaultWorkflow(w http.ResponseWriter, r *http.Request) {
+	id, ok := readResourceIDWith(w, r, "id", service.ErrWorkflowNotFound)
+	if !ok {
+		return
+	}
+	workspace, _, _ := middleware.WorkspaceFrom(r.Context())
+	workflow, err := h.workflows.SetDefault(r.Context(), workspace.ID, id)
+	if err != nil {
+		h.writeWorkflowError(w, "set default workflow", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, toWorkflowResponse(workflow))
+}
+
 func (h *Handler) deleteWorkflow(w http.ResponseWriter, r *http.Request) {
 	id, ok := readResourceIDWith(w, r, "id", service.ErrWorkflowNotFound)
 	if !ok {

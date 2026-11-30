@@ -57,18 +57,21 @@ const OPENING_SUGGESTIONS = [
 export const CHIEF_OF_STAFF_STARTERS = [
   {
     id: "import-team",
+    adminOnly: true,
     title: t("chatChiefStarterImportTitle"),
     description: t("chatChiefStarterImportDesc"),
     prompt: t("chatChiefStarterImportPrompt"),
   },
   {
     id: "split-requirement",
+    adminOnly: false,
     title: t("chatChiefStarterSplitTitle"),
     description: t("chatChiefStarterSplitDesc"),
     prompt: t("chatChiefStarterSplitPrompt"),
   },
   {
     id: "parallel-review",
+    adminOnly: true,
     title: t("chatChiefStarterReviewTitle"),
     description: t("chatChiefStarterReviewDesc"),
     prompt: t("chatChiefStarterReviewPrompt"),
@@ -691,25 +694,36 @@ export function ChatConversationPane({ conversation, compact = false }: {
                   </div>
                   <p className="text-caption text-muted">{t("chatMessagesEmpty")}</p>
                 </div>
-                {agent?.isChiefOfStaff && !chat.archivedAt && agent.archivedAt === null && (
-                  <div
-                    role="group"
-                    aria-label={t("chatChiefStartersLabel")}
-                    className={`grid w-full gap-2.5 text-left ${compact ? "grid-cols-1" : "sm:grid-cols-3"}`}
-                  >
-                    {CHIEF_OF_STAFF_STARTERS.map(starter => (
-                      <button
-                        key={starter.id}
-                        type="button"
-                        onClick={() => draftStore.getState().setDraft(starter.prompt)}
-                        className="grid cursor-pointer content-start gap-1.5 rounded-panel border border-divider bg-surface p-3.5 text-left transition-colors hover:border-action/50 hover:bg-info-surface/50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-action"
-                      >
-                        <span className="text-control font-semibold text-ink">{starter.title}</span>
-                        <span className="text-caption leading-relaxed text-muted">{starter.description}</span>
-                      </button>
-                    ))}
-                  </div>
-                )}
+                {agent?.isChiefOfStaff && !chat.archivedAt && agent.archivedAt === null && (() => {
+                  const visibleStarters = CHIEF_OF_STAFF_STARTERS.filter(
+                    starter => !starter.adminOnly || workspace.role !== "member",
+                  );
+                  if (!visibleStarters.length) return null;
+                  const gridClass = compact || visibleStarters.length === 1
+                    ? "max-w-md grid-cols-1"
+                    : visibleStarters.length === 2
+                      ? "sm:grid-cols-2"
+                      : "sm:grid-cols-3";
+                  return (
+                    <div
+                      role="group"
+                      aria-label={t("chatChiefStartersLabel")}
+                      className={`grid w-full gap-2.5 text-left ${gridClass}`}
+                    >
+                      {visibleStarters.map(starter => (
+                        <button
+                          key={starter.id}
+                          type="button"
+                          onClick={() => draftStore.getState().setDraft(starter.prompt)}
+                          className="grid cursor-pointer content-start gap-1.5 rounded-panel border border-divider bg-surface p-3.5 text-left transition-colors hover:border-action/50 hover:bg-info-surface/50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-action"
+                        >
+                          <span className="text-control font-semibold text-ink">{starter.title}</span>
+                          <span className="text-caption leading-relaxed text-muted">{starter.description}</span>
+                        </button>
+                      ))}
+                    </div>
+                  );
+                })()}
               </div>
             )}
 

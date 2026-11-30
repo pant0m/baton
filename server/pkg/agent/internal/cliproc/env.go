@@ -49,6 +49,9 @@ func Env(overrides map[string]string, baton *agent.BatonRunEnv) ([]string, []str
 		if baton.Scope != "" {
 			env["BATON_RUN_SCOPE"] = baton.Scope
 		}
+		if baton.IsChiefOfStaff {
+			env["BATON_IS_CHIEF"] = "1"
+		}
 		secrets = append(secrets, baton.RunToken)
 	}
 	list := make([]string, 0, len(env))
@@ -84,4 +87,22 @@ func MergeMCP(workspace, private []protocol.MCPServerConfig) []protocol.MCPServe
 		}
 	}
 	return merged
+}
+
+// MergeMCPWithBaton merges workspace and agent-private MCP servers and, when
+// running directly on the host with a resolved Baton CLI path, prepends a
+// lowest-precedence managed stdio server for `baton mcp serve` (never writing
+// credentials to disk; the child inherits BATON_* from the process environment).
+func MergeMCPWithBaton(workspace, private []protocol.MCPServerConfig, baton agent.BatonRunEnv, container *agent.ContainerSpec) []protocol.MCPServerConfig {
+	var base []protocol.MCPServerConfig
+	if container == nil && strings.TrimSpace(baton.CLIPath) != "" {
+		base = append(base, protocol.MCPServerConfig{
+			Name:      "baton",
+			Transport: "stdio",
+			Command:   strings.TrimSpace(baton.CLIPath),
+			Args:      []string{"mcp", "serve"},
+		})
+	}
+	base = append(base, workspace...)
+	return MergeMCP(base, private)
 }

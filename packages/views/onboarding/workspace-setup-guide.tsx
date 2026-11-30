@@ -85,6 +85,8 @@ export function WorkspaceSetupGuide({
   }
 
   const canManage = canManageAgents(workspace.role);
+  const inDesktop = desktopBridge !== null;
+  const desktopDaemonStatus = desktopState?.daemon.status;
   const placeholder = t("runtimeServerUrlPlaceholder");
   const desktopServerUrl = desktopState?.serverUrl;
   const windowOrigin = typeof window === "undefined" ? defaultAppUrl : window.location.origin;
@@ -228,6 +230,33 @@ export function WorkspaceSetupGuide({
 
           {selectedStep === "runtime" && (
             <div className="grid gap-3 rounded-control border border-divider bg-surface-subtle/35 p-3.5">
+              {inDesktop && (
+                <Callout tone={desktopDaemonStatus === "error" ? "warning" : "info"}>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span>{t("runtimeDesktopBuiltInNotice")}</span>
+                      {desktopDaemonStatus && (
+                        <Badge tone={desktopDaemonStatus === "running" ? "success" : desktopDaemonStatus === "error" ? "danger" : "neutral"}>
+                          {t(
+                            desktopDaemonStatus === "running"
+                              ? "desktopDaemonRunning"
+                              : desktopDaemonStatus === "starting"
+                                ? "desktopDaemonStarting"
+                                : desktopDaemonStatus === "waiting_auth"
+                                  ? "desktopDaemonWaitingAuth"
+                                  : desktopDaemonStatus === "error"
+                                    ? "desktopDaemonError"
+                                    : "desktopDaemonStopped",
+                          )}
+                        </Badge>
+                      )}
+                    </div>
+                    <NavigationLink href={paths.settingsDesktop(slug)}>
+                      {t("runtimeDesktopOpenSettings")}
+                    </NavigationLink>
+                  </div>
+                </Callout>
+              )}
               <p className="text-caption leading-relaxed text-muted">{t("guideRuntimeBody")}</p>
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-2">
@@ -258,14 +287,16 @@ export function WorkspaceSetupGuide({
                     ))}
                   </div>
                 </div>
-                <a
-                  href={desktopReleasesUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex min-h-7 items-center rounded-control border border-divider bg-surface px-2.5 py-1 text-caption font-medium text-muted transition-colors hover:border-border-strong hover:text-ink"
-                >
-                  {t("runtimeDownloadDesktop")}
-                </a>
+                {!inDesktop && (
+                  <a
+                    href={desktopReleasesUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex min-h-7 items-center rounded-control border border-divider bg-surface px-2.5 py-1 text-caption font-medium text-muted transition-colors hover:border-border-strong hover:text-ink"
+                  >
+                    {t("runtimeDownloadDesktop")}
+                  </a>
+                )}
               </div>
               <div className="grid gap-2">
                 {commandSteps.map((step, index) => (

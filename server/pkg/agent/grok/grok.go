@@ -63,11 +63,11 @@ func (a Adapter) start(ctx context.Context, opts agent.RunOptions, draft bool) (
 	if err != nil {
 		return nil, err
 	}
+	secrets = append(secrets, agent.MCPSecrets(opts.WorkspaceMCP, opts.AgentPrivateMCP)...)
 	redactor := agent.NewRedactor(secrets...)
 	prompt := opts.Prompt
-	if len(opts.SkillPaths) != 0 {
-		prompt = "Baton staged these skills for this run. Read the applicable SKILL.md before doing work it covers.\n- " +
-			strings.Join(opts.SkillPaths, "\n- ") + "\n\n" + prompt
+	if catalog := cliproc.FormatSkillsCatalog(opts.Skills, opts.SkillPaths); catalog != "" {
+		prompt = catalog + "\n\n" + prompt
 	}
 	prompt = redactor.RedactString(prompt)
 	if len(prompt) > cliproc.MaxPromptBytes {
@@ -78,7 +78,8 @@ func (a Adapter) start(ctx context.Context, opts agent.RunOptions, draft bool) (
 	if draft {
 		permissions = "dontAsk"
 	}
-	_, effectiveWorkDir := opts.Container.ForRun(opts.WorkDir, opts.SessionDir, opts.SkillPaths)
+	allSkillPaths := cliproc.AllSkillPaths(opts.Skills, opts.SkillPaths)
+	_, effectiveWorkDir := opts.Container.ForRun(opts.WorkDir, opts.SessionDir, allSkillPaths)
 	// --prompt-file selects headless mode and conflicts with --single.
 	args := []string{"--output-format", "streaming-json", "--permission-mode", permissions, "--no-memory", "--cwd", effectiveWorkDir}
 	if draft {
@@ -115,7 +116,7 @@ func (a Adapter) start(ctx context.Context, opts agent.RunOptions, draft bool) (
 		cleanup()
 		return nil, err
 	}
-	container, _ := opts.Container.ForRun(opts.WorkDir, opts.SessionDir, opts.SkillPaths, agent.MountSpec{
+	container, _ := opts.Container.ForRun(opts.WorkDir, opts.SessionDir, allSkillPaths, agent.MountSpec{
 		HostPath: file.Name(), ContainerPath: file.Name(), ReadOnly: true,
 	})
 	return cliproc.Start(ctx, cliproc.Spec{

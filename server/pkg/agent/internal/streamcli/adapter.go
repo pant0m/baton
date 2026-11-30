@@ -111,7 +111,7 @@ func (a adapter) start(ctx context.Context, opts agent.RunOptions, baton *agent.
 	if len(prompt) > cliproc.MaxPromptBytes {
 		return nil, errors.New("CLI prompt exceeds 1 MiB")
 	}
-	container, _ := opts.Container.ForRun(opts.WorkDir, opts.SessionDir, opts.SkillPaths)
+	container, _ := opts.Container.ForRun(opts.WorkDir, opts.SessionDir, cliproc.AllSkillPaths(opts.Skills, opts.SkillPaths))
 	return cliproc.Start(ctx, cliproc.Spec{
 		Name: a.engine.DisplayName, Binary: a.executable(container != nil), Args: a.command.args(opts, prompt, baton == nil),
 		Env: env, Dir: opts.WorkDir, Timeout: opts.Timeout, Container: container, Redactor: redactor, PreserveLines: true,

@@ -242,3 +242,56 @@ test("QuickNewChatPopover filters agents and creates a private chat in one click
   }));
   await waitFor(() => expect(navigation.push).toHaveBeenCalledWith(paths.chat(workspace.slug, "chat-quick-1")));
 });
+
+test("non-owner member cannot see rename, archive, visibility, or delete buttons on shared chats, and only sees member-safe Chief starters", async () => {
+  const chiefAgent = { ...activeAgent, id: "chief-1", name: "领航狐", runtime_id: runtime.id, is_chief_of_staff: true };
+  const sharedChiefChat = {
+    id: "chat-chief-shared",
+    workspace_id: workspace.id,
+    owner_user_id: "alice",
+    agent_id: chiefAgent.id,
+    title: "Team Chief Room",
+    visibility: "workspace",
+    auto_mode: false,
+    next_turn_seq: 1,
+    pending_draft_recovery: null,
+    archived_at: null,
+    created_at: time,
+    updated_at: time,
+  };
+  const bobWorkspace = { ...workspace, role: "member" as const };
+  const bobMe = {
+    user: { id: "bob", email: "bob@example.test", name: "Bob", aboutMe: "", avatar: "" },
+    workspaces: [bobWorkspace],
+  };
+
+  const fetch = vi.fn<typeof globalThis.fetch>(async (input) => {
+    const url = new URL(String(input));
+    if (url.pathname === "/api/chats/chat-chief-shared") {
+      return Response.json({ chat: sharedChiefChat, messages: [], active_run: null, queued_runs: [], run_summaries: [] });
+    }
+    if (url.pathname === "/api/agents") return Response.json({ agents: [chiefAgent] });
+    if (url.pathname === "/api/runtimes") return Response.json({ runtimes: [runtime] });
+    if (url.pathname === "/api/members") return Response.json({ members });
+    return Response.json({ error: { code: "not_found", message: "not found" } }, { status: 404 });
+  });
+  const api = createApiClient({ baseUrl: "https://baton.test", fetch, getWorkspaceId: () => workspace.id });
+
+  setup(
+    <AuthGuard><WorkspaceGuard slug={workspace.slug}><ChatDetailPage id="chat-chief-shared" /></WorkspaceGuard></AuthGuard>,
+    { api, cachedMe: bobMe, navigation: { pathname: paths.chat(workspace.slug, "chat-chief-shared") } },
+  );
+
+  expect(await screen.findByRole("heading", { name: "Team Chief Room" })).toBeTruthy();
+  // Role B P0: non-owner member cannot manage chat lifecycle.
+  expect(screen.queryByRole("button", { name: t("chatRename") })).toBeNull();
+  expect(screen.queryByRole("button", { name: t("chatArchive") })).toBeNull();
+  expect(screen.queryByRole("button", { name: t("chatMakePrivate") })).toBeNull();
+  expect(screen.queryByRole("button", { name: t("chatDelete") })).toBeNull();
+
+  // Role B P1: admin-only Chief starters are hidden for regular members.
+  const starters = await screen.findByRole("group", { name: t("chatChiefStartersLabel") });
+  expect(within(starters).getByText(t("chatChiefStarterSplitTitle"))).toBeTruthy();
+  expect(within(starters).queryByText(t("chatChiefStarterImportTitle"))).toBeNull();
+  expect(within(starters).queryByText(t("chatChiefStarterReviewTitle"))).toBeNull();
+});
