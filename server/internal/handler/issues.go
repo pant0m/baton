@@ -97,7 +97,13 @@ func (h *Handler) readIssueInput(w http.ResponseWriter, r *http.Request) (servic
 		return service.IssueInput{}, false
 	}
 	dropUnknownJSONFields(r, fields, issueInputFields...)
-	if !allowRunFields(w, r, fields, "title", "description", "priority", "status_key", "parent_id") {
+	allowedRunFields := []string{"title", "description", "priority", "status_key", "parent_id"}
+	if r.Method == http.MethodPost {
+		if principal, run := middleware.RunPrincipalFrom(r.Context()); run && principal.IsSquadLeader && !principal.IsGuest {
+			allowedRunFields = append(allowedRunFields, "assignee", "project_id")
+		}
+	}
+	if !allowRunFields(w, r, fields, allowedRunFields...) {
 		return service.IssueInput{}, false
 	}
 	var in service.IssueInput

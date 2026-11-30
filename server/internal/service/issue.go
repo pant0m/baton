@@ -162,9 +162,22 @@ func (s *IssueService) Create(ctx context.Context, wsID uuid.UUID, actor Actor, 
 	if _, fromRun := RunPrincipalFrom(ctx); in.ChatSource != nil && (fromRun || actor.Type != ActorMember) {
 		return Issue{}, ErrRunForbidden
 	}
-	if run, ok := RunPrincipalFrom(ctx); ok && !run.IsChiefOfStaff && in.ParentID != nil &&
-		(!in.ParentID.Valid || in.ParentID.Bytes != run.IssueID) {
-		return Issue{}, ErrRunForbidden
+	if run, ok := RunPrincipalFrom(ctx); ok && !run.IsChiefOfStaff {
+		isOwnChild := in.ParentID != nil && in.ParentID.Valid && in.ParentID.Bytes == run.IssueID
+		if in.ParentID != nil && !isOwnChild {
+			return Issue{}, ErrRunForbidden
+		}
+		if in.SetAssignee {
+			if !run.IsSquadLeader || run.IsGuest || !isOwnChild || in.Assignee == nil {
+				return Issue{}, ErrRunForbidden
+			}
+			if in.Assignee.Type == ActorSquad && in.Assignee.ID == run.SquadID {
+				return Issue{}, ErrRunForbidden
+			}
+		}
+		if in.ProjectID != nil && (!run.IsSquadLeader || run.IsGuest || !isOwnChild) {
+			return Issue{}, ErrRunForbidden
+		}
 	}
 	if len(in.DependsOn) > maxIssueDependencies {
 		return Issue{}, ErrValidation{Field: "depends_on", Message: "an issue can wait on at most 50 issues"}
@@ -239,6 +252,23 @@ func (s *IssueService) Create(ctx context.Context, wsID uuid.UUID, actor Actor, 
 			}
 			if err != nil {
 				return fmt.Errorf("load issue parent: %w", err)
+			}
+			if run, fromRun := RunPrincipalFrom(ctx); fromRun && !run.IsChiefOfStaff {
+				if in.ProjectID != nil && *in.ProjectID != parent.ProjectID {
+					return ErrRunForbidden
+				}
+				if in.SetAssignee {
+					if parent.ParentID.Valid {
+						return ErrRunForbidden
+					}
+					counts, err := q.CountIssueChildren(ctx, db.CountIssueChildrenParams{WorkspaceID: wsID, ParentID: *in.ParentID})
+					if err != nil {
+						return fmt.Errorf("count parent sub-issues: %w", err)
+					}
+					if counts.Total >= 20 {
+						return ErrValidation{Field: "parent_id", Message: "a parent issue can have at most 20 sub-issues created by an agent"}
+					}
+				}
 			}
 			row.ParentID = *in.ParentID
 			if in.ProjectID == nil {

@@ -499,3 +499,137 @@ func TestRunLogHTTPRoutes(t *testing.T) {
 	resp, body = pat("POST", daemon+"/events", large)
 	assertStatusError(t, resp, body, 409, "run_not_active", "")
 }
+
+func TestSquadLeaderSubIssueDecompositionEndToEnd(t *testing.T) {
+	f := newRunAuthFixture(t)
+	// Register a second runtime or reuse the existing one via the registered runtime ID from f.bundle.
+	rtID := f.bundle.Run.RuntimeID
+	rtGen := f.bundle.Run.Generation
+
+	leaderID := createAgent(t, f.projectFixture, fmt.Sprintf(`{"name":"SquadLeader","runtime_id":%q}`, rtID))
+	workerAID := createAgent(t, f.projectFixture, fmt.Sprintf(`{"name":"WorkerA","runtime_id":%q}`, rtID))
+	workerBID := createAgent(t, f.projectFixture, fmt.Sprintf(`{"name":"WorkerB","runtime_id":%q}`, rtID))
+
+	// Create squad with leader + workerA + workerB.
+	resp, body := workspaceResourceRequest(t, f.client, f.server, f.ws, f.csrf, "POST", "/api/squads", fmt.Sprintf(
+		`{"name":"CoreSquad","mode":"leader_dispatch","leader_agent_id":%q,"members":[{"member_type":"agent","member_id":%q,"role":"Backend"},{"member_type":"agent","member_id":%q,"role":"Frontend"}]}`,
+		leaderID, workerAID, workerBID,
+	))
+	var squadResp struct {
+		Squad struct {
+			ID string `json:"id"`
+		} `json:"squad"`
+	}
+	if resp.StatusCode != 201 || json.Unmarshal([]byte(body), &squadResp) != nil || squadResp.Squad.ID == "" {
+		t.Fatalf("create squad = %d %s", resp.StatusCode, body)
+	}
+	squadID := squadResp.Squad.ID
+
+	projectID := f.projectPath[len("/api/projects/"):]
+	otherProject, _ := f.projectFixture.create(t, `{"name":"OtherProject"}`)
+	otherProjectID := otherProject[1:]
+
+	// Create top-level parent issue assigned to the squad -> enqueues run for leader.
+	parentPath, parentRow := f.create(t, fmt.Sprintf(`{"title":"Parent Feature","project_id":%q,"assignee":{"type":"squad","id":%q}}`, projectID, squadID))
+	parentID := strings.Trim(string(parentRow["id"]), `"`)
+
+	claimNext := func() protocol.RunExecutionBundle {
+		t.Helper()
+		claimBody, _ := json.Marshal(protocol.ClaimRequest{RuntimeID: rtID, Generation: rtGen})
+		resp, body := f.bearer(t, f.pat, "POST", "/api/daemon/runs/claim", string(claimBody), f.ws.String())
+		var b protocol.RunExecutionBundle
+		if resp.StatusCode != 200 || json.Unmarshal([]byte(body), &b) != nil || b.RunToken == "" {
+			t.Fatalf("claim run = %d %s", resp.StatusCode, body)
+		}
+		return b
+	}
+
+	// Claim leader run on parent issue (increase max concurrency via DB so multiple runs can be active concurrently).
+	if _, err := f.server.Pool.Exec(t.Context(), "UPDATE runtimes SET max_concurrency = 10 WHERE workspace_id = $1 AND id = $2", f.ws, rtID); err != nil {
+		t.Fatal(err)
+	}
+	leaderBundle := claimNext()
+	if leaderBundle.Run.AgentID.String() != leaderID || leaderBundle.Run.IssueID.String() != parentID {
+		t.Fatalf("unexpected leader bundle: agent=%s issue=%s", leaderBundle.Run.AgentID, leaderBundle.Run.IssueID)
+	}
+
+	// Denied cases for squad leader run token:
+	for _, badBody := range []string{
+		// Top-level assigned issue without parent_id -> 403
+		fmt.Sprintf(`{"title":"TopAssigned","assignee":{"type":"agent","id":%q}}`, workerAID),
+		// Null assignee on child -> 403
+		fmt.Sprintf(`{"title":"NullAssignee","parent_id":%q,"assignee":null}`, parentID),
+		// Self-squad recursion -> 403
+		fmt.Sprintf(`{"title":"SelfSquad","parent_id":%q,"assignee":{"type":"squad","id":%q}}`, parentID, squadID),
+		// Mismatched project_id on child -> 403
+		fmt.Sprintf(`{"title":"WrongProject","parent_id":%q,"project_id":%q,"assignee":{"type":"agent","id":%q}}`, parentID, otherProjectID, workerAID),
+		// Clearing project_id on child -> 403
+		fmt.Sprintf(`{"title":"NullProject","parent_id":%q,"project_id":null}`, parentID),
+	} {
+		resp, body := f.bearer(t, leaderBundle.RunToken, "POST", "/api/issues", badBody)
+		assertStatusError(t, resp, body, 403, "forbidden", "")
+	}
+	// Top-level parent STILL cannot be moved to done by non-chief leader!
+	resp, body = f.bearer(t, leaderBundle.RunToken, "POST", "/api/issues"+parentPath+"/move", `{"status_key":"done"}`)
+	assertStatusError(t, resp, body, 403, "forbidden", "")
+
+	// Allowed: create 2 parallel sub-issues (one with matching project_id, one inheriting project_id).
+	resp, body = f.bearer(t, leaderBundle.RunToken, "POST", "/api/issues", fmt.Sprintf(
+		`{"title":"Sub A","parent_id":%q,"project_id":%q,"status_key":"todo","assignee":{"type":"agent","id":%q}}`,
+		parentID, projectID, workerAID,
+	))
+	subA := projectFields(t, resp, body, 201)
+	subAID := strings.Trim(string(subA["id"]), `"`)
+	issueField(t, subA, "project_id", jsonString(projectID))
+	issueField(t, subA, "parent_id", jsonString(parentID))
+
+	resp, body = f.bearer(t, leaderBundle.RunToken, "POST", "/api/issues", fmt.Sprintf(
+		`{"title":"Sub B","parent_id":%q,"assignee":{"type":"agent","id":%q}}`,
+		parentID, workerBID,
+	))
+	subB := projectFields(t, resp, body, 201)
+	subBID := strings.Trim(string(subB["id"]), `"`)
+	issueField(t, subB, "project_id", jsonString(projectID))
+
+	// Both sub-issues automatically enqueued assign runs! Claim both.
+	b1 := claimNext()
+	b2 := claimNext()
+	bundlesByIssue := map[string]protocol.RunExecutionBundle{
+		b1.Run.IssueID.String(): b1,
+		b2.Run.IssueID.String(): b2,
+	}
+	workerABundle, okA := bundlesByIssue[subAID]
+	workerBBundle, okB := bundlesByIssue[subBID]
+	if !okA || !okB {
+		t.Fatalf("expected claimed runs for both sub-issues (%s, %s), got (%s, %s)", subAID, subBID, b1.Run.IssueID, b2.Run.IssueID)
+	}
+
+	// Sub-issue worker (non-leader) CANNOT create an assigned sub-sub-issue.
+	resp, body = f.bearer(t, workerABundle.RunToken, "POST", "/api/issues", fmt.Sprintf(
+		`{"title":"SubSub","parent_id":%q,"assignee":{"type":"agent","id":%q}}`, subAID, workerBID,
+	))
+	assertStatusError(t, resp, body, 403, "forbidden", "")
+
+	// Worker A completes Sub A -> moves Sub A to done (allowed for sub-issues!).
+	resp, body = f.bearer(t, workerABundle.RunToken, "POST", "/api/issues/"+subAID+"/move", `{"status_key":"done"}`)
+	issueField(t, projectFields(t, resp, body, 200), "status_key", `"done"`)
+
+	// Only 1/2 done -> NO children_completed run on parent yet.
+	var wakeupCount int
+	if err := f.server.Pool.QueryRow(t.Context(),
+		"SELECT count(*) FROM runs WHERE workspace_id = $1 AND issue_id = $2 AND trigger_kind = 'children_completed'",
+		f.ws, parentID).Scan(&wakeupCount); err != nil || wakeupCount != 0 {
+		t.Fatalf("after 1/2 done, wakeupCount=%d err=%v", wakeupCount, err)
+	}
+
+	// Worker B completes Sub B -> moves Sub B to done -> automatically wakes parent leader via children_completed!
+	resp, body = f.bearer(t, workerBBundle.RunToken, "POST", "/api/issues/"+subBID+"/move", `{"status_key":"done"}`)
+	issueField(t, projectFields(t, resp, body, 200), "status_key", `"done"`)
+
+	var wakeupAgentID string
+	if err := f.server.Pool.QueryRow(t.Context(),
+		"SELECT agent_id::text FROM runs WHERE workspace_id = $1 AND issue_id = $2 AND trigger_kind = 'children_completed'",
+		f.ws, parentID).Scan(&wakeupAgentID); err != nil || wakeupAgentID != leaderID {
+		t.Fatalf("expected children_completed wakeup for leader %s, got %q (err=%v)", leaderID, wakeupAgentID, err)
+	}
+}

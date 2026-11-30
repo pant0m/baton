@@ -13,12 +13,13 @@ type Actor struct {
 }
 
 type RunPrincipal struct {
-	RunID, AgentID, IssueID, ChatID, WorkspaceID uuid.UUID
-	Scope                                        string
-	IsGuest                                      bool
-	IsChiefOfStaff                               bool
-	TriggerUserID                                uuid.UUID
-	TriggerUserRole                              string
+	RunID, AgentID, IssueID, ChatID, WorkspaceID, SquadID uuid.UUID
+	Scope                                                 string
+	IsGuest                                               bool
+	IsChiefOfStaff                                        bool
+	IsSquadLeader                                         bool
+	TriggerUserID                                         uuid.UUID
+	TriggerUserRole                                       string
 }
 
 type actorContextKey struct{}

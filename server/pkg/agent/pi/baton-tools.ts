@@ -77,16 +77,20 @@ export default function (pi: ExtensionAPI) {
   pi.registerTool({
     name: "baton_issue_create",
     label: "Create Baton issue",
-    description: "Create a Baton issue, optionally as a child of the current issue.",
+    description: "Create a Baton issue, optionally as a child of the current issue (squad leaders may assign child issues to workspace agents/members).",
     parameters: Type.Object({
       title: Type.String(),
       description: Type.Optional(Type.String()),
       priority: Type.Optional(Type.String()),
       status_key: Type.Optional(Type.String()),
       parent_id: Type.Optional(Type.String()),
+      assignee: Type.Optional(Type.Object({
+        type: Type.String(),
+        id: Type.String(),
+      })),
     }),
-    execute: (_id, { title, description, priority, status_key, parent_id }, signal) =>
-      request("/api/issues", signal, { title, description, priority, status_key, parent_id }),
+    execute: (_id, { title, description, priority, status_key, parent_id, assignee }, signal) =>
+      request("/api/issues", signal, { title, description, priority, status_key, parent_id, assignee }),
   });
 
   pi.registerTool({

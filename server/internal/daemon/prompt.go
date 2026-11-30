@@ -13,6 +13,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/google/uuid"
+
 	"baton/server/pkg/protocol"
 )
 
@@ -148,6 +150,9 @@ func buildIssuePrompt(bundle *protocol.RunExecutionBundle, worktree *localWorktr
 	fmt.Fprintf(&prompt, "For a signed delivery, use baton_issue_comment or run the CLI at BATON_CLI: \"$BATON_CLI\" issue comment add %s --body-file <report>. Use the run's environment. A harness task list cannot publish a Baton issue or delivery.\n", issue.Identifier)
 	if issue.DirectAssignee && bundle.Squad == nil {
 		fmt.Fprintf(&prompt, "Assignment: this issue is assigned directly to you. You own the delivery and the requested handoff. After posting the report, use baton_issue_status or \"$BATON_CLI\" issue status %s <status-key> for the requested next step.\n", issue.Identifier)
+		if issue.ParentID != nil && *issue.ParentID != uuid.Nil {
+			fmt.Fprintf(&prompt, "Sub-issue completion: this is a sub-issue. Once you complete your part and post your report comment, move %s to `done` (unless your workflow step requires review first) so the parent issue automatically wakes up for synthesis.\n", issue.Identifier)
+		}
 	}
 	fmt.Fprintf(&prompt, "\nDescription:\n%s\n", issue.Description)
 	if issue.AcceptanceCriteria != "" {

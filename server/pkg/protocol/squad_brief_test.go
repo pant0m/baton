@@ -30,7 +30,7 @@ func TestFormatSquadBriefSubIssueDecompositionGuidance(t *testing.T) {
 			role:            "leader",
 			mode:            "leader_dispatch",
 			triggerKind:     "assign",
-			wantRequired:    []string{"Rules (leader_dispatch)", subIssuePhrase, "todo -> in_progress -> in_review", "automatically wakes you"},
+			wantRequired:    []string{"Rules (leader_dispatch)", subIssuePhrase, "todo -> in_progress -> done", "automatically wakes you"},
 			wantSubIssueDoc: true,
 		},
 		{
@@ -38,7 +38,7 @@ func TestFormatSquadBriefSubIssueDecompositionGuidance(t *testing.T) {
 			role:            "leader",
 			mode:            "direct_handoff",
 			triggerKind:     "assign",
-			wantRequired:    []string{"Rules (direct_handoff)", subIssuePhrase, "todo -> in_progress -> in_review", "automatically wakes you"},
+			wantRequired:    []string{"Rules (direct_handoff)", subIssuePhrase, "todo -> in_progress -> done", "automatically wakes you"},
 			wantSubIssueDoc: true,
 		},
 		{
@@ -46,7 +46,7 @@ func TestFormatSquadBriefSubIssueDecompositionGuidance(t *testing.T) {
 			role:            "leader",
 			mode:            "maker_checker",
 			triggerKind:     "assign",
-			wantRequired:    []string{"Rules (maker_checker)", subIssuePhrase, "todo -> in_progress -> in_review", "automatically wakes you"},
+			wantRequired:    []string{"Rules (maker_checker)", subIssuePhrase, "todo -> in_progress -> done", "automatically wakes you"},
 			wantSubIssueDoc: true,
 		},
 		{

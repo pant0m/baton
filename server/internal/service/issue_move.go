@@ -87,7 +87,10 @@ func (s *IssueService) Move(ctx context.Context, wsID uuid.UUID, ref string, in 
 			if err != nil {
 				return fmt.Errorf("read move target status category: %w", err)
 			}
-			if category == "done" {
+			// Top-level issues require human or Chief-of-Staff sign-off before entering "done".
+			// Sub-issues may be marked "done" by their assigned agent upon completion (subject to workflow review gates)
+			// so parent orchestration can wake up automatically via children_completed.
+			if category == "done" && !row.ParentID.Valid {
 				return ErrRunForbidden
 			}
 		}

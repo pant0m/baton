@@ -96,10 +96,22 @@ func (s *RunService) AuthenticateRunToken(ctx context.Context, raw string) (RunP
 			triggerUserRole = member.Role
 		}
 	}
+	var squadID uuid.UUID
+	var isSquadLeader bool
+	if run.SquadID.Valid && !run.IsGuest {
+		squad, err := s.queries.GetSquad(ctx, db.GetSquadParams{WorkspaceID: row.WorkspaceID, ID: run.SquadID.Bytes})
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return RunPrincipal{}, fmt.Errorf("verify run token squad: %w", err)
+		}
+		if err == nil && !squad.ArchivedAt.Valid {
+			squadID = squad.ID
+			isSquadLeader = squad.LeaderAgentID == row.AgentID
+		}
+	}
 	return RunPrincipal{
 		RunID: row.RunID, AgentID: row.AgentID, IssueID: row.IssueID.Bytes, ChatID: row.ChatID.Bytes,
-		WorkspaceID: row.WorkspaceID, Scope: row.Scope, IsGuest: run.IsGuest,
-		IsChiefOfStaff: agent.IsChiefOfStaff, TriggerUserID: triggerUserID, TriggerUserRole: triggerUserRole,
+		WorkspaceID: row.WorkspaceID, SquadID: squadID, Scope: row.Scope, IsGuest: run.IsGuest,
+		IsChiefOfStaff: agent.IsChiefOfStaff, IsSquadLeader: isSquadLeader, TriggerUserID: triggerUserID, TriggerUserRole: triggerUserRole,
 	}, nil
 }
 

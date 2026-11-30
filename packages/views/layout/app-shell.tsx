@@ -471,7 +471,7 @@ function AppShellFrame({ children }: { children: ReactNode }) {
 
   return (
     <div className={`${fullHeight ? "flex h-dvh flex-col" : "min-h-dvh"} md:grid ${collapsed ? "md:grid-cols-[3.5rem_minmax(0,1fr)]" : "md:grid-cols-[13.75rem_minmax(0,1fr)]"}`}>
-      <aside className={`border-b border-divider bg-chrome md:sticky md:top-0 md:flex md:h-dvh md:flex-col
+      <aside className={`border-b border-divider bg-chrome md:sticky md:top-0 md:z-30 md:flex md:h-dvh md:flex-col
         md:gap-4 md:overflow-y-auto md:border-r md:border-b-0 ${collapsed ? "md:px-2 md:py-3" : "md:p-3"}`}>
         <div
           onContextMenu={handleWorkspaceContextMenu}
@@ -486,7 +486,7 @@ function AppShellFrame({ children }: { children: ReactNode }) {
             icon={<ChevronsUpDownIcon />}
             className={collapsed ? "md:hidden" : "shrink-0"}
             triggerClassName="size-7! px-0! text-muted hover:text-ink"
-            panelClassName="start-0 max-md:end-0 max-md:start-auto w-56"
+            panelClassName="w-60"
             items={[
               ...me.workspaces.map(item => ({
                 id: `ws-${item.id}`,
