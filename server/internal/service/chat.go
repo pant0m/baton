@@ -23,6 +23,7 @@ import (
 )
 
 var (
+	ErrChatForbidden         = errors.New("only the chat owner or a workspace admin can manage a shared chat")
 	ErrChatNotFound          = errors.New("chat not found")
 	ErrChatArchived          = errors.New("chat is archived")
 	ErrClientOpConflict      = errors.New("client operation ID was already used with a different payload")
@@ -90,7 +91,48 @@ func NewChatService(pool *pgxpool.Pool, queries *db.Queries, now func() time.Tim
 	return s
 }
 
+const (
+	ChatVisibilityPrivate   = "private"
+	ChatVisibilityWorkspace = "workspace"
+)
+
+// A distinct pointer keeps an explicitly shared chat separate from a missing audience.
+var sharedChatAudience = new(uuid.UUID)
+
+func chatAudience(chat db.Chat) *uuid.UUID {
+	if chat.Visibility == ChatVisibilityWorkspace {
+		return sharedChatAudience
+	}
+	return &chat.OwnerUserID
+}
+
+func chatMember(ctx context.Context, q *db.Queries, ws, userID uuid.UUID) (db.Member, error) {
+	member, err := q.GetMember(ctx, db.GetMemberParams{WorkspaceID: ws, UserID: userID})
+	return member, chatLookupError(err)
+}
+
+func lockMemberChat(ctx context.Context, q *db.Queries, ws, userID, id uuid.UUID) (db.Chat, db.Member, error) {
+	member, err := chatMember(ctx, q, ws, userID)
+	if err != nil {
+		return db.Chat{}, db.Member{}, err
+	}
+	chat, err := q.LockChat(ctx, db.LockChatParams{WorkspaceID: ws, OwnerUserID: userID, ID: id})
+	return chat, member, chatLookupError(err)
+}
+
+func canManageChat(chat db.Chat, member db.Member) bool {
+	return chat.OwnerUserID == member.UserID || (chat.Visibility == ChatVisibilityWorkspace && CanAdministerWorkspace(member.Role))
+}
+
+func validateChatVisibility(visibility string) error {
+	if visibility != ChatVisibilityPrivate && visibility != ChatVisibilityWorkspace {
+		return ErrValidation{Field: "visibility", Message: "visibility must be private or workspace"}
+	}
+	return nil
+}
+
 type ChatListInput struct {
+	Visibility      string
 	IncludeArchived bool
 	Limit           int32
 	Cursor          string
@@ -101,16 +143,28 @@ type chatCursor struct {
 	UpdatedAt                    time.Time
 }
 
-func (s *ChatService) List(ctx context.Context, ws, owner uuid.UUID, in ChatListInput) ([]db.Chat, *string, error) {
+func (s *ChatService) List(ctx context.Context, ws, userID uuid.UUID, in ChatListInput) ([]db.Chat, *string, error) {
 	limit, err := chatPageSize(in.Limit, 50)
 	if err != nil {
 		return nil, nil, err
 	}
-	p := db.ListChatsParams{WorkspaceID: ws, OwnerUserID: owner, IncludeArchived: in.IncludeArchived, PageSize: limit + 1}
+	visibility := in.Visibility
+	if visibility == "all" {
+		visibility = ""
+	}
+	if visibility != "" {
+		if err := validateChatVisibility(visibility); err != nil {
+			return nil, nil, err
+		}
+	}
+	if _, err := chatMember(ctx, s.queries, ws, userID); err != nil {
+		return nil, nil, err
+	}
+	p := db.ListChatsParams{WorkspaceID: ws, VisibilityFilter: visibility, OwnerUserID: userID, IncludeArchived: in.IncludeArchived, PageSize: limit + 1}
 	if in.Cursor != "" {
 		var c chatCursor
 		raw, err := base64.RawURLEncoding.DecodeString(in.Cursor)
-		if err != nil || json.Unmarshal(raw, &c) != nil || c.WorkspaceID != ws || c.OwnerUserID != owner || c.ID == uuid.Nil || c.UpdatedAt.IsZero() {
+		if err != nil || json.Unmarshal(raw, &c) != nil || c.WorkspaceID != ws || c.OwnerUserID != userID || c.ID == uuid.Nil || c.UpdatedAt.IsZero() {
 			return nil, nil, ErrValidation{Field: "cursor", Message: "invalid chat cursor"}
 		}
 		p.HasCursor, p.AfterUpdatedAt, p.AfterID = true, c.UpdatedAt, c.ID
@@ -121,7 +175,7 @@ func (s *ChatService) List(ctx context.Context, ws, owner uuid.UUID, in ChatList
 	}
 	rows = rows[:limit]
 	last := rows[len(rows)-1]
-	raw, err := json.Marshal(chatCursor{WorkspaceID: ws, OwnerUserID: owner, ID: last.ID, UpdatedAt: last.UpdatedAt})
+	raw, err := json.Marshal(chatCursor{WorkspaceID: ws, OwnerUserID: userID, ID: last.ID, UpdatedAt: last.UpdatedAt})
 	if err != nil {
 		return nil, nil, fmt.Errorf("encode chat cursor: %w", err)
 	}
@@ -139,8 +193,10 @@ func chatPageSize(limit, defaultSize int32) (int32, error) {
 }
 
 type CreateChatInput struct {
-	AgentID uuid.UUID
-	Title   string
+	AgentID    uuid.UUID `json:"agent_id"`
+	Title      string    `json:"title"`
+	Visibility string    `json:"visibility"`
+	AutoMode   bool      `json:"auto_mode"`
 }
 
 func chatTitle(title string) (string, error) {
@@ -151,15 +207,21 @@ func chatTitle(title string) (string, error) {
 	return title, nil
 }
 
-func (s *ChatService) Create(ctx context.Context, ws, owner uuid.UUID, in CreateChatInput) (db.Chat, error) {
+func (s *ChatService) Create(ctx context.Context, ws, userID uuid.UUID, in CreateChatInput) (db.Chat, error) {
 	title, err := chatTitle(in.Title)
 	if err != nil {
+		return db.Chat{}, err
+	}
+	if in.Visibility == "" {
+		in.Visibility = ChatVisibilityPrivate
+	}
+	if err := validateChatVisibility(in.Visibility); err != nil {
 		return db.Chat{}, err
 	}
 	var chat db.Chat
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
-		member, err := isIssueMember(ctx, q, ws, owner)
+		member, err := isIssueMember(ctx, q, ws, userID)
 		if err != nil {
 			return err
 		}
@@ -173,11 +235,11 @@ func (s *ChatService) Create(ctx context.Context, ws, owner uuid.UUID, in Create
 		if err != nil {
 			return err
 		}
-		chat, err = q.CreateChat(ctx, db.CreateChatParams{WorkspaceID: ws, OwnerUserID: owner, AgentID: agent.ID, Title: title, CreatedAt: s.now()})
+		chat, err = q.CreateChat(ctx, db.CreateChatParams{WorkspaceID: ws, OwnerUserID: userID, AgentID: agent.ID, Title: title, Visibility: in.Visibility, AutoMode: in.AutoMode, CreatedAt: s.now()})
 		return err
 	})
 	if err == nil {
-		s.publishChat(chat)
+		s.publishChat(chat, userID)
 	}
 	return chat, err
 }
@@ -192,9 +254,12 @@ type ChatIssueReceipt struct {
 	DeletedIssueID *uuid.UUID `json:"deleted_issue_id,omitempty"`
 }
 
-// IssueReceipt is an owner-scoped read that also works for older, paginated messages.
-func (s *ChatService) IssueReceipt(ctx context.Context, ws, owner, chatID, messageID uuid.UUID) (ChatIssueReceipt, error) {
-	receipt, err := s.queries.GetOwnedChatIssueReceipt(ctx, db.GetOwnedChatIssueReceiptParams{WorkspaceID: ws, OwnerUserID: owner, ChatID: chatID, MessageID: messageID})
+// IssueReceipt also works for older, paginated messages in an accessible chat.
+func (s *ChatService) IssueReceipt(ctx context.Context, ws, userID, chatID, messageID uuid.UUID) (ChatIssueReceipt, error) {
+	if _, err := chatMember(ctx, s.queries, ws, userID); err != nil {
+		return ChatIssueReceipt{}, err
+	}
+	receipt, err := s.queries.GetOwnedChatIssueReceipt(ctx, db.GetOwnedChatIssueReceiptParams{WorkspaceID: ws, OwnerUserID: userID, ChatID: chatID, MessageID: messageID})
 	if err != nil {
 		return ChatIssueReceipt{}, chatLookupError(err)
 	}
@@ -218,11 +283,14 @@ type ChatDetail struct {
 	NextBeforeTurnSeq    *int64
 }
 
-func (s *ChatService) Get(ctx context.Context, ws, owner, id uuid.UUID, in ChatGetInput) (ChatDetail, error) {
+func (s *ChatService) Get(ctx context.Context, ws, userID, id uuid.UUID, in ChatGetInput) (ChatDetail, error) {
 	var out ChatDetail
 	err := pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
-		chat, err := q.GetChat(ctx, db.GetChatParams{WorkspaceID: ws, OwnerUserID: owner, ID: id})
+		if _, err := chatMember(ctx, q, ws, userID); err != nil {
+			return err
+		}
+		chat, err := q.GetChat(ctx, db.GetChatParams{WorkspaceID: ws, OwnerUserID: userID, ID: id})
 		if err != nil {
 			return chatLookupError(err)
 		}
@@ -238,7 +306,7 @@ func (s *ChatService) Get(ctx context.Context, ws, owner, id uuid.UUID, in ChatG
 			}
 			before = pgconv.Int8(*in.BeforeTurnSeq)
 		}
-		out.Messages, out.NextBeforeTurnSeq, err = listChatTurnPage(ctx, q, ws, owner, id, before, limit)
+		out.Messages, out.NextBeforeTurnSeq, err = listChatTurnPage(ctx, q, ws, userID, id, before, limit)
 		if err != nil {
 			return err
 		}
@@ -260,12 +328,12 @@ func (s *ChatService) Get(ctx context.Context, ws, owner, id uuid.UUID, in ChatG
 	return out, err
 }
 
-func listChatTurnPage(ctx context.Context, q *db.Queries, ws, owner, id uuid.UUID, before pgtype.Int8, limit int32) ([]db.ChatMessage, *int64, error) {
+func listChatTurnPage(ctx context.Context, q *db.Queries, ws, userID, id uuid.UUID, before pgtype.Int8, limit int32) ([]db.ChatMessage, *int64, error) {
 	messages := make([]db.ChatMessage, 0, limit)
 	var turns int32
 	var last int64
 	for {
-		rows, err := q.ListChatMessages(ctx, db.ListChatMessagesParams{WorkspaceID: ws, OwnerUserID: owner, ID: id, BeforeTurnSeq: before, PageSize: limit - turns + 1})
+		rows, err := q.ListChatMessages(ctx, db.ListChatMessagesParams{WorkspaceID: ws, OwnerUserID: userID, ID: id, BeforeTurnSeq: before, PageSize: limit - turns + 1})
 		if err != nil {
 			return nil, nil, err
 		}
@@ -299,32 +367,71 @@ func readDraftRecovery(chat db.Chat) (*ChatDraftRecovery, error) {
 }
 
 func chatLookupError(err error) error {
+	if err == nil {
+		return nil
+	}
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrChatNotFound
 	}
 	return fmt.Errorf("read chat: %w", err)
 }
 
-func (s *ChatService) publishChat(chat db.Chat) {
-	s.publishScoped(chat.WorkspaceID, Actor{Type: ActorMember, ID: chat.OwnerUserID}, &chat.OwnerUserID, EventChatChanged, chat)
+func (s *ChatService) publishChat(chat db.Chat, userID uuid.UUID) {
+	s.publishScoped(chat.WorkspaceID, Actor{Type: ActorMember, ID: userID}, chatAudience(chat), EventChatChanged, chat)
 }
 
-func (s *ChatService) UpdateTitle(ctx context.Context, ws, owner, id uuid.UUID, title string) (db.Chat, error) {
+type UpdateChatInput struct {
+	Title      *string `json:"title"`
+	Visibility *string `json:"visibility"`
+	AutoMode   *bool   `json:"auto_mode"`
+}
+
+func (s *ChatService) UpdateTitle(ctx context.Context, ws, userID, id uuid.UUID, title string) (db.Chat, error) {
+	return s.Update(ctx, ws, userID, id, UpdateChatInput{Title: &title})
+}
+
+func (s *ChatService) Update(ctx context.Context, ws, userID, id uuid.UUID, in UpdateChatInput) (db.Chat, error) {
 	var chat db.Chat
+	var wasShared bool
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
-		if _, err := q.LockChat(ctx, db.LockChatParams{WorkspaceID: ws, OwnerUserID: owner, ID: id}); err != nil {
-			return chatLookupError(err)
-		}
-		title, err := chatTitle(title)
+		current, member, err := lockMemberChat(ctx, q, ws, userID, id)
 		if err != nil {
 			return err
 		}
-		chat, err = q.UpdateChatTitle(ctx, db.UpdateChatTitleParams{WorkspaceID: ws, OwnerUserID: owner, ID: id, Title: title, UpdatedAt: s.now()})
-		return err
+		if in.Title == nil && in.Visibility == nil && in.AutoMode == nil {
+			return ErrValidation{Field: "title", Message: "expected title, visibility, or auto_mode"}
+		}
+		if (in.Title != nil || in.Visibility != nil) && !canManageChat(current, member) {
+			return ErrChatForbidden
+		}
+		wasShared = current.Visibility == ChatVisibilityWorkspace
+		if in.Title != nil {
+			current.Title, err = chatTitle(*in.Title)
+			if err != nil {
+				return err
+			}
+		}
+		if in.Visibility != nil {
+			if err := validateChatVisibility(*in.Visibility); err != nil {
+				return err
+			}
+			current.Visibility = *in.Visibility
+		}
+		if in.AutoMode != nil {
+			current.AutoMode = *in.AutoMode
+		}
+		chat, err = q.UpdateChatSettings(ctx, db.UpdateChatSettingsParams{
+			WorkspaceID: ws, ID: id, ActorUserID: userID, CanManageShared: wasShared,
+			Title: current.Title, Visibility: current.Visibility, AutoMode: current.AutoMode, UpdatedAt: s.now(),
+		})
+		return chatLookupError(err)
 	})
 	if err == nil {
-		s.publishChat(chat)
+		if wasShared && chat.Visibility == ChatVisibilityPrivate {
+			s.publishScoped(ws, Actor{Type: ActorMember, ID: userID}, sharedChatAudience, EventChatDeleted, chat.ID)
+		}
+		s.publishChat(chat, userID)
 	}
 	return chat, err
 }
@@ -354,16 +461,16 @@ func clientOperationID(raw string) (pgtype.Text, error) {
 	return pgconv.Text(id), nil
 }
 
-func (s *ChatService) SendMessage(ctx context.Context, ws, owner, id uuid.UUID, in SendChatMessageInput) (SendChatMessageResult, error) {
+func (s *ChatService) SendMessage(ctx context.Context, ws, userID, id uuid.UUID, in SendChatMessageInput) (SendChatMessageResult, error) {
 	var out SendChatMessageResult
 	var chat db.Chat
-	actor := Actor{Type: ActorMember, ID: owner}
+	actor := Actor{Type: ActorMember, ID: userID}
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
 		var err error
-		chat, err = q.LockChat(ctx, db.LockChatParams{WorkspaceID: ws, OwnerUserID: owner, ID: id})
+		chat, _, err = lockMemberChat(ctx, q, ws, userID, id)
 		if err != nil {
-			return chatLookupError(err)
+			return err
 		}
 		body, err := validateCommentBody(in.Body)
 		if err != nil {
@@ -374,7 +481,7 @@ func (s *ChatService) SendMessage(ctx context.Context, ws, owner, id uuid.UUID, 
 			return err
 		}
 		if op.Valid {
-			prior, err := q.GetChatMessageByClientOpID(ctx, db.GetChatMessageByClientOpIDParams{WorkspaceID: ws, ChatID: id, AuthorID: owner, ClientOpID: op})
+			prior, err := q.GetChatMessageByClientOpID(ctx, db.GetChatMessageByClientOpIDParams{WorkspaceID: ws, ChatID: id, AuthorID: userID, ClientOpID: op})
 			if err == nil {
 				if prior.Body != body {
 					return ErrClientOpConflict
@@ -392,12 +499,12 @@ func (s *ChatService) SendMessage(ctx context.Context, ws, owner, id uuid.UUID, 
 					target = prior.SteeredRunID
 				}
 				if target.Valid {
-					run, err := q.GetChatRun(ctx, db.GetChatRunParams{WorkspaceID: ws, OwnerUserID: owner, ChatID: pgconv.UUID(id), ID: target.Bytes})
+					run, err := q.GetChatRun(ctx, db.GetChatRunParams{WorkspaceID: ws, OwnerUserID: userID, ChatID: pgconv.UUID(id), ID: target.Bytes})
 					if err != nil {
 						return runLookupError(err)
 					}
 					if run.RetryOfRunID.Valid && !prior.SteeredRunID.Valid {
-						run, err = q.GetChatRun(ctx, db.GetChatRunParams{WorkspaceID: ws, OwnerUserID: owner, ChatID: pgconv.UUID(id), ID: run.RetryOfRunID.Bytes})
+						run, err = q.GetChatRun(ctx, db.GetChatRunParams{WorkspaceID: ws, OwnerUserID: userID, ChatID: pgconv.UUID(id), ID: run.RetryOfRunID.Bytes})
 						if err != nil {
 							return runLookupError(err)
 						}
@@ -468,12 +575,12 @@ func (s *ChatService) SendMessage(ctx context.Context, ws, owner, id uuid.UUID, 
 			return &BusyRunError{ErrBusyRunsRequireAction, busy}
 		}
 		now := s.now()
-		seq, err := q.NextChatTurnSeq(ctx, db.NextChatTurnSeqParams{WorkspaceID: ws, OwnerUserID: owner, ID: id, UpdatedAt: now})
+		seq, err := q.NextChatTurnSeq(ctx, db.NextChatTurnSeqParams{WorkspaceID: ws, OwnerUserID: userID, ID: id, UpdatedAt: now})
 		if err != nil {
 			return err
 		}
 		chat.NextTurnSeq, chat.UpdatedAt = seq, now
-		params := db.InsertChatMessageParams{WorkspaceID: ws, ChatID: id, TurnSeq: seq, Role: "user", AuthorType: ActorMember, AuthorID: owner, Body: body, ClientOpID: op, Status: "committed", CreatedAt: now}
+		params := db.InsertChatMessageParams{WorkspaceID: ws, ChatID: id, TurnSeq: seq, Role: "user", AuthorType: ActorMember, AuthorID: userID, Body: body, ClientOpID: op, Status: "committed", CreatedAt: now}
 		if steer {
 			params.SteeredRunID = pgconv.UUID(active.ID)
 		}
@@ -482,7 +589,7 @@ func (s *ChatService) SendMessage(ctx context.Context, ws, owner, id uuid.UUID, 
 			return err
 		}
 		if steer {
-			input, err := q.InsertRunInput(ctx, db.InsertRunInputParams{WorkspaceID: ws, RunID: active.ID, Kind: "steer_chat", SourceChatMessageID: pgconv.UUID(out.Message.ID), AuthorType: actor.Type, AuthorID: owner, Body: body, Status: "pending", CreatedAt: now})
+			input, err := q.InsertRunInput(ctx, db.InsertRunInputParams{WorkspaceID: ws, RunID: active.ID, Kind: "steer_chat", SourceChatMessageID: pgconv.UUID(out.Message.ID), AuthorType: actor.Type, AuthorID: userID, Body: body, Status: "pending", CreatedAt: now})
 			if err != nil {
 				return err
 			}
@@ -502,7 +609,10 @@ func (s *ChatService) SendMessage(ctx context.Context, ws, owner, id uuid.UUID, 
 				}
 				return r
 			}, body)), " "))
-			chat, err = q.UpdateChatTitle(ctx, db.UpdateChatTitleParams{WorkspaceID: ws, OwnerUserID: owner, ID: id, Title: string(title[:min(len(title), 80)]), UpdatedAt: now})
+			chat, err = q.UpdateChatSettings(ctx, db.UpdateChatSettingsParams{
+				WorkspaceID: ws, ActorUserID: chat.OwnerUserID, ID: id, Title: string(title[:min(len(title), 80)]),
+				Visibility: chat.Visibility, AutoMode: chat.AutoMode, UpdatedAt: now,
+			})
 			if err != nil {
 				return err
 			}
@@ -513,13 +623,14 @@ func (s *ChatService) SendMessage(ctx context.Context, ws, owner, id uuid.UUID, 
 		return SendChatMessageResult{}, err
 	}
 	if !out.Replayed {
-		s.publishChat(chat)
-		s.publishScoped(ws, actor, &owner, EventChatMessageChanged, out.Message)
+		audience := chatAudience(chat)
+		s.publishChat(chat, userID)
+		s.publishScoped(ws, actor, audience, EventChatMessageChanged, out.Message)
 		if out.RunInput != nil {
-			s.Runs.publishRunInput(actor, *out.Run, *out.RunInput, &owner)
+			s.Runs.publishRunInput(actor, *out.Run, *out.RunInput, audience)
 			s.Runs.notifySteer(*out.Run, *out.RunInput)
 		} else {
-			s.Runs.publishQueued(actor, *out.Run, &owner)
+			s.Runs.publishQueued(actor, *out.Run, audience)
 		}
 	}
 	return out, nil
@@ -554,17 +665,20 @@ func enqueueChatMessage(ctx context.Context, q *db.Queries, chat db.Chat, agent 
 	return run, err
 }
 
-func (s *ChatService) ListRunEvents(ctx context.Context, ws, owner, id, runID uuid.UUID, after int64, limit int32) (RunEventPage, error) {
+func (s *ChatService) ListRunEvents(ctx context.Context, ws, userID, id, runID uuid.UUID, after int64, limit int32) (RunEventPage, error) {
 	var out RunEventPage
 	err := pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
-		if _, err := q.GetChatRun(ctx, db.GetChatRunParams{WorkspaceID: ws, OwnerUserID: owner, ChatID: pgconv.UUID(id), ID: runID}); err != nil {
+		if _, err := chatMember(ctx, q, ws, userID); err != nil {
+			return err
+		}
+		if _, err := q.GetChatRun(ctx, db.GetChatRunParams{WorkspaceID: ws, OwnerUserID: userID, ChatID: pgconv.UUID(id), ID: runID}); err != nil {
 			return chatLookupError(err)
 		}
 		if err := validateRunEventPage(after, limit); err != nil {
 			return err
 		}
-		rows, err := q.ListChatRunEventsAfter(ctx, db.ListChatRunEventsAfterParams{WorkspaceID: ws, OwnerUserID: owner, ChatID: pgconv.UUID(id), RunID: runID, AfterSeq: after, PageSize: limit + 1})
+		rows, err := q.ListChatRunEventsAfter(ctx, db.ListChatRunEventsAfterParams{WorkspaceID: ws, OwnerUserID: userID, ChatID: pgconv.UUID(id), RunID: runID, AfterSeq: after, PageSize: limit + 1})
 		if err != nil {
 			return err
 		}
@@ -583,7 +697,7 @@ type StopChatRunResult struct {
 	RestoredDraft *string
 }
 
-func (s *ChatService) StopRun(ctx context.Context, ws, owner, id, runID uuid.UUID) (StopChatRunResult, error) {
+func (s *ChatService) StopRun(ctx context.Context, ws, userID, id, runID uuid.UUID) (StopChatRunResult, error) {
 	var out StopChatRunResult
 	var chat db.Chat
 	var inputs []db.RunInput
@@ -592,11 +706,11 @@ func (s *ChatService) StopRun(ctx context.Context, ws, owner, id, runID uuid.UUI
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
 		var err error
-		chat, err = q.LockChat(ctx, db.LockChatParams{WorkspaceID: ws, OwnerUserID: owner, ID: id})
+		chat, _, err = lockMemberChat(ctx, q, ws, userID, id)
 		if err != nil {
-			return chatLookupError(err)
+			return err
 		}
-		run, err := q.LockChatRun(ctx, db.LockChatRunParams{WorkspaceID: ws, OwnerUserID: owner, ChatID: pgconv.UUID(id), ID: runID})
+		run, err := q.LockChatRun(ctx, db.LockChatRunParams{WorkspaceID: ws, OwnerUserID: userID, ChatID: pgconv.UUID(id), ID: runID})
 		if err != nil {
 			return chatLookupError(err)
 		}
@@ -673,22 +787,23 @@ func (s *ChatService) StopRun(ctx context.Context, ws, owner, id, runID uuid.UUI
 		if err != nil {
 			return err
 		}
-		chat, err = q.SetChatPendingDraftRecovery(ctx, db.SetChatPendingDraftRecoveryParams{WorkspaceID: ws, OwnerUserID: owner, ID: id, PendingDraftRecovery: payload, UpdatedAt: now})
+		chat, err = q.SetChatPendingDraftRecovery(ctx, db.SetChatPendingDraftRecoveryParams{WorkspaceID: ws, OwnerUserID: userID, ID: id, PendingDraftRecovery: payload, UpdatedAt: now})
 		return err
 	})
 	if err != nil {
 		return StopChatRunResult{}, err
 	}
 	if changed {
-		actor := Actor{Type: ActorMember, ID: owner}
-		s.Runs.publishCancelled(actor, out.Run, &owner)
+		actor := Actor{Type: ActorMember, ID: userID}
+		audience := chatAudience(chat)
+		s.Runs.publishCancelled(actor, out.Run, audience)
 		for _, input := range inputs {
-			s.Runs.publishRunInput(actor, out.Run, input, &owner)
+			s.Runs.publishRunInput(actor, out.Run, input, audience)
 		}
 		if assistant.ID != uuid.Nil {
-			s.publishScoped(ws, actor, &owner, EventChatMessageChanged, assistant)
+			s.publishScoped(ws, actor, audience, EventChatMessageChanged, assistant)
 		}
-		s.publishChat(chat)
+		s.publishChat(chat, userID)
 	}
 	return out, nil
 }
@@ -710,41 +825,45 @@ func saveAssistantMessage(ctx context.Context, q *db.Queries, run db.Run, body, 
 	})
 }
 
-func (s *ChatService) AckDraftRecovery(ctx context.Context, ws, owner, id, runID uuid.UUID) error {
+func (s *ChatService) AckDraftRecovery(ctx context.Context, ws, userID, id, runID uuid.UUID) error {
 	var chat db.Chat
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
 		var err error
-		chat, err = q.LockChat(ctx, db.LockChatParams{WorkspaceID: ws, OwnerUserID: owner, ID: id})
+		chat, _, err = lockMemberChat(ctx, q, ws, userID, id)
 		if err != nil {
-			return chatLookupError(err)
-		}
-		if err := q.ClearChatPendingDraftRecovery(ctx, db.ClearChatPendingDraftRecoveryParams{WorkspaceID: ws, OwnerUserID: owner, ID: id, RunID: runID}); err != nil {
 			return err
 		}
-		chat, err = q.GetChat(ctx, db.GetChatParams{WorkspaceID: ws, OwnerUserID: owner, ID: id})
+		if err := q.ClearChatPendingDraftRecovery(ctx, db.ClearChatPendingDraftRecoveryParams{WorkspaceID: ws, OwnerUserID: userID, ID: id, RunID: runID}); err != nil {
+			return err
+		}
+		chat, err = q.GetChat(ctx, db.GetChatParams{WorkspaceID: ws, OwnerUserID: userID, ID: id})
 		return err
 	})
 	if err == nil {
-		s.publishChat(chat)
+		s.publishChat(chat, userID)
 	}
 	return err
 }
 
-func (s *ChatService) Archive(ctx context.Context, ws, owner, id uuid.UUID) (db.Chat, error) {
-	return s.setArchived(ctx, ws, owner, id, true)
+func (s *ChatService) Archive(ctx context.Context, ws, userID, id uuid.UUID) (db.Chat, error) {
+	return s.setArchived(ctx, ws, userID, id, true)
 }
-func (s *ChatService) Restore(ctx context.Context, ws, owner, id uuid.UUID) (db.Chat, error) {
-	return s.setArchived(ctx, ws, owner, id, false)
+func (s *ChatService) Restore(ctx context.Context, ws, userID, id uuid.UUID) (db.Chat, error) {
+	return s.setArchived(ctx, ws, userID, id, false)
 }
-func (s *ChatService) setArchived(ctx context.Context, ws, owner, id uuid.UUID, archive bool) (db.Chat, error) {
+func (s *ChatService) setArchived(ctx context.Context, ws, userID, id uuid.UUID, archive bool) (db.Chat, error) {
 	var chat db.Chat
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
+		var member db.Member
 		var err error
-		chat, err = q.LockChat(ctx, db.LockChatParams{WorkspaceID: ws, OwnerUserID: owner, ID: id})
+		chat, member, err = lockMemberChat(ctx, q, ws, userID, id)
 		if err != nil {
-			return chatLookupError(err)
+			return err
+		}
+		if !canManageChat(chat, member) {
+			return ErrChatForbidden
 		}
 		if chat.ArchivedAt.Valid == archive {
 			return nil
@@ -753,11 +872,11 @@ func (s *ChatService) setArchived(ctx context.Context, ws, owner, id uuid.UUID, 
 			return err
 		}
 		now := s.now()
-		chat, err = q.SetChatArchivedAt(ctx, db.SetChatArchivedAtParams{WorkspaceID: ws, OwnerUserID: owner, ID: id, ArchivedAt: pgconv.TimestamptzIf(now, archive), UpdatedAt: now})
+		chat, err = q.SetChatArchivedAt(ctx, db.SetChatArchivedAtParams{WorkspaceID: ws, OwnerUserID: userID, CanManageShared: CanAdministerWorkspace(member.Role), ID: id, ArchivedAt: pgconv.TimestamptzIf(now, archive), UpdatedAt: now})
 		return err
 	})
 	if err == nil {
-		s.publishChat(chat)
+		s.publishChat(chat, userID)
 	}
 	return chat, err
 }
@@ -774,15 +893,21 @@ func lockUnfinishedChatRuns(ctx context.Context, q *db.Queries, ws, id uuid.UUID
 	return q.LockRunsByID(ctx, db.LockRunsByIDParams{WorkspaceID: ws, Ids: ids})
 }
 
-func (s *ChatService) Delete(ctx context.Context, ws, owner, id uuid.UUID) error {
+func (s *ChatService) Delete(ctx context.Context, ws, userID, id uuid.UUID) error {
 	var runs []db.Run
+	var chat db.Chat
 	chatID := pgconv.UUID(id)
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
-		if _, err := q.LockChat(ctx, db.LockChatParams{WorkspaceID: ws, OwnerUserID: owner, ID: id}); err != nil {
-			return chatLookupError(err)
-		}
+		var member db.Member
 		var err error
+		chat, member, err = lockMemberChat(ctx, q, ws, userID, id)
+		if err != nil {
+			return err
+		}
+		if !canManageChat(chat, member) {
+			return ErrChatForbidden
+		}
 		runs, err = q.LockChatRuns(ctx, db.LockChatRunsParams{WorkspaceID: ws, ChatID: chatID})
 		if err != nil {
 			return err
@@ -808,7 +933,7 @@ func (s *ChatService) Delete(ctx context.Context, ws, owner, id uuid.UUID) error
 		if err := q.DeleteAgentChatSession(ctx, db.DeleteAgentChatSessionParams{WorkspaceID: ws, ChatID: id}); err != nil {
 			return err
 		}
-		return q.DeleteChat(ctx, db.DeleteChatParams{WorkspaceID: ws, OwnerUserID: owner, ID: id})
+		return q.DeleteChat(ctx, db.DeleteChatParams{WorkspaceID: ws, OwnerUserID: userID, CanManageShared: CanAdministerWorkspace(member.Role), ID: id})
 	})
 	if err != nil {
 		return err
@@ -820,6 +945,6 @@ func (s *ChatService) Delete(ctx context.Context, ws, owner, id uuid.UUID) error
 			}
 		}
 	}
-	s.publishScoped(ws, Actor{Type: ActorMember, ID: owner}, &owner, EventChatDeleted, id)
+	s.publishScoped(ws, Actor{Type: ActorMember, ID: userID}, chatAudience(chat), EventChatDeleted, id)
 	return nil
 }

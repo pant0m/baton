@@ -207,7 +207,7 @@ func (a Adapter) start(ctx context.Context, opts agent.RunOptions, draft bool) (
 	if err != nil {
 		return nil, err
 	}
-	prompt := redactor.RedactString(buildPrompt(opts))
+	prompt := redactor.RedactString(cliproc.RunPrompt(opts))
 	if len(prompt) > cliproc.MaxPromptBytes {
 		return nil, errors.New("PraisonAI prompt exceeds 1 MiB")
 	}
@@ -289,27 +289,6 @@ func inferProvider(model string, overrides map[string]string) string {
 		return "anthropic"
 	}
 	return "ollama"
-}
-
-func buildPrompt(opts agent.RunOptions) string {
-	var prompt strings.Builder
-	if strings.TrimSpace(opts.SystemPrompt) != "" {
-		prompt.WriteString("<agent_instructions>\n")
-		prompt.WriteString(opts.SystemPrompt)
-		prompt.WriteString("\n</agent_instructions>\n\n")
-	}
-	if len(opts.SkillPaths) > 0 {
-		prompt.WriteString("Baton made these skills available for this run. Each path is a skill directory or SKILL.md file; " +
-			"read a skill's SKILL.md before doing work it covers.\n")
-		for _, path := range opts.SkillPaths {
-			prompt.WriteString("- ")
-			prompt.WriteString(path)
-			prompt.WriteByte('\n')
-		}
-		prompt.WriteByte('\n')
-	}
-	prompt.WriteString(opts.Prompt)
-	return prompt.String()
 }
 
 func writeMCPConfig(servers []protocol.MCPServerConfig) (string, error) {

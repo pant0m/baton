@@ -1,4 +1,7 @@
-import { MemberListSchema } from "../../members/schema";
+import {
+  AcceptInviteResponseSchema, CreateWorkspaceInviteResponseSchema, MemberEnvelopeSchema, MemberListSchema,
+  PublicInviteEnvelopeSchema, WorkspaceInviteListSchema,
+} from "../../members/schema";
 import {
   CreatedWebhookSchema, createWebhookBody, updateWebhookBody, WebhookListSchema, WebhookSchema,
 } from "../../webhooks/schema";
@@ -142,6 +145,54 @@ export function authAndWorkspaceEndpoints({ request }: RequestContext) {
     },
     listMembers(scope = {}) {
       return request("/api/members", scope, (data, headers) => ({ ...MemberListSchema.parse(data), truncated: truncated(headers) }));
+    },
+    updateMemberRole(userId, role, scope = {}) {
+      return request(
+        () => `/api/members/${encodeURIComponent(userId)}`,
+        { ...scope, method: "PATCH", body: { role } },
+        (data) => MemberEnvelopeSchema.parse(data),
+      );
+    },
+    removeMember(userId, scope = {}) {
+      return request(() => `/api/members/${encodeURIComponent(userId)}`, { ...scope, method: "DELETE" });
+    },
+    listWorkspaceInvites(scope = {}) {
+      return request("/api/workspace/invites", scope, (data, headers) => ({
+        ...WorkspaceInviteListSchema.parse(data),
+        truncated: truncated(headers),
+      }));
+    },
+    createWorkspaceInvite(input, scope = {}) {
+      return request(
+        "/api/workspace/invites",
+        {
+          ...scope,
+          method: "POST",
+          body: {
+            email: input.email ?? "",
+            role: input.role,
+            ...(input.expiresInDays !== undefined ? { expires_in_days: input.expiresInDays } : {}),
+          },
+        },
+        (data) => CreateWorkspaceInviteResponseSchema.parse(data),
+      );
+    },
+    revokeWorkspaceInvite(id, scope = {}) {
+      return request(() => `/api/workspace/invites/${encodeURIComponent(id)}`, { ...scope, method: "DELETE" });
+    },
+    getPublicInvite(token, scope = {}) {
+      return request(
+        () => `/api/invites/${encodeURIComponent(token)}`,
+        { workspaceId: null, ...scope },
+        (data) => PublicInviteEnvelopeSchema.parse(data),
+      );
+    },
+    acceptInvite(token) {
+      return request(
+        () => `/api/invites/${encodeURIComponent(token)}/accept`,
+        { method: "POST", workspaceId: null },
+        (data) => AcceptInviteResponseSchema.parse(data),
+      );
     },
   } satisfies Partial<ApiClient>;
 }

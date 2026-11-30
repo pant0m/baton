@@ -17,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"baton/server/pkg/agent"
 	db "baton/server/pkg/db/generated"
 	"baton/server/pkg/db/pgconv"
 	"baton/server/pkg/protocol"
@@ -406,12 +407,10 @@ func (s *RuntimeService) Delete(ctx context.Context, wsID, id uuid.UUID) (Delete
 // selectPreferredChiefRuntime chooses the highest-priority CLI runtime when auto-binding
 // an unbound workspace Chief of Staff during batch daemon registration.
 func selectPreferredChiefRuntime(runtimes []Runtime) Runtime {
-	priority := map[string]int{
-		"claude":    0,
-		"codex":     1,
-		"pi":        2,
-		"grok":      3,
-		"praisonai": 4,
+	order := agent.PreferredChiefOrder()
+	priority := make(map[string]int, len(order))
+	for i, kind := range order {
+		priority[kind] = i
 	}
 	best := runtimes[0]
 	bestRank, ok := priority[strings.ToLower(best.CLIKind)]

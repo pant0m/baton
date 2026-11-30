@@ -7,7 +7,16 @@ import (
 	"fmt"
 
 	"baton/server/pkg/agent"
+	"baton/server/pkg/agent/amp"
 	"baton/server/pkg/agent/claude"
+	"baton/server/pkg/agent/cline"
+	"baton/server/pkg/agent/copilot"
+	"baton/server/pkg/agent/cursor"
+	"baton/server/pkg/agent/gemini"
+	"baton/server/pkg/agent/kiro"
+	"baton/server/pkg/agent/opencode"
+	"baton/server/pkg/agent/qwen"
+
 	"baton/server/pkg/agent/codex"
 	"baton/server/pkg/agent/grok"
 	"baton/server/pkg/agent/pi"
@@ -30,6 +39,14 @@ var constructors = map[string]func(Options) agent.Adapter{
 	agent.KindCodex:     func(o Options) agent.Adapter { return codex.Adapter{BinaryPath: o.Binary} },
 	agent.KindGrok:      func(o Options) agent.Adapter { return grok.Adapter{BinaryPath: o.Binary} },
 	agent.KindPraisonAI: func(o Options) agent.Adapter { return praisonai.Adapter{BinaryPath: o.Binary} },
+	agent.KindOpenCode:  func(o Options) agent.Adapter { return opencode.New(o.Binary) },
+	agent.KindGemini:    func(o Options) agent.Adapter { return gemini.New(o.Binary) },
+	agent.KindCursor:    func(o Options) agent.Adapter { return cursor.New(o.Binary) },
+	agent.KindQwen:      func(o Options) agent.Adapter { return qwen.New(o.Binary) },
+	agent.KindCopilot:   func(o Options) agent.Adapter { return copilot.New(o.Binary) },
+	agent.KindCline:     func(o Options) agent.Adapter { return cline.New(o.Binary) },
+	agent.KindAmp:       func(o Options) agent.Adapter { return amp.New(o.Binary) },
+	agent.KindKiro:      func(o Options) agent.Adapter { return kiro.New(o.Binary) },
 }
 
 // New returns the adapter of an engine kind. An unknown kind is an error;

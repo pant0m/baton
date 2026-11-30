@@ -697,7 +697,7 @@ func loadChatExecution(ctx context.Context, q *db.Queries, run db.Run, out *prot
 	if msg.Role != "user" || msg.TurnSeq != run.ChatTurnSeq.Int64 || trigger.TurnSeq != msg.TurnSeq {
 		return errors.New("chat run trigger does not match its turn")
 	}
-	out.Chat = &protocol.ChatExecutionSnapshot{ID: id, Title: chat.Title, TurnSeq: msg.TurnSeq, TriggerMessageID: msg.ID, TriggerBody: msg.Body}
+	out.Chat = &protocol.ChatExecutionSnapshot{ID: id, Title: chat.Title, Visibility: chat.Visibility, AutoMode: chat.AutoMode, TurnSeq: msg.TurnSeq, TriggerMessageID: msg.ID, TriggerBody: msg.Body}
 	contextItems, err := loadChatContextItems(ctx, q, ws, msg.Body, trigger.ContextProjectID)
 	if err != nil {
 		return err

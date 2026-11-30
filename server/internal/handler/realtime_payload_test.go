@@ -61,6 +61,8 @@ func realtimePayloadCases() map[string]realtimePayloadCase {
 		service.EventIssuePositionsChanged:   {value: "todo"},
 		service.EventLabelChanged:            {value: id},
 		service.EventWorkspaceChanged:        {value: id},
+		service.EventMemberChanged:           {value: id},
+		service.EventInviteChanged:           {value: id},
 		service.EventIssueViewChanged:        {value: id},
 	}
 }

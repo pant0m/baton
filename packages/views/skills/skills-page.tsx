@@ -11,6 +11,7 @@ import { t, type MessageKey } from "../i18n";
 import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
 import { NavigationLink } from "../platform/navigation";
+import { ChiefEmptyAction } from "../shared/chief-empty-action";
 import { RuntimeTimestamp } from "../shared/runtime-display";
 import { LoadFeedback } from "../shared/load-feedback";
 import { SkillForm } from "./skill-form";
@@ -71,8 +72,17 @@ export function SkillsPage() {
       </header>
       <LoadFeedback queries={[skills]} />
       {all?.length === 0 && (
-        <EmptyState icon={<BadgeRibbonIcon />} title={t("skillsEmptyTitle")} description={t("skillsEmpty")}
-          action={actions || undefined} />
+        <EmptyState
+          icon={<BadgeRibbonIcon />}
+          title={t("skillsEmptyTitle")}
+          description={t("skillsEmpty")}
+          action={(
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              {actions}
+              <ChiefEmptyAction prompt={t("emptyAskChiefSkillPrompt")} />
+            </div>
+          )}
+        />
       )}
       {!!all?.length && (
         <div className="flex flex-wrap items-center gap-3">

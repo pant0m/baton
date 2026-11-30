@@ -156,7 +156,7 @@ func (s *RunService) finishRun(ctx context.Context, wsID, owner, runID uuid.UUID
 			if err != nil {
 				return runLookupError(err)
 			}
-			audience = &chat.OwnerUserID
+			audience = chatAudience(chat)
 		} else {
 			if err := lockIssueWorkspace(ctx, q, wsID); err != nil {
 				return err

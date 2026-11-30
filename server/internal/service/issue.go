@@ -195,6 +195,7 @@ func (s *IssueService) Create(ctx context.Context, wsID uuid.UUID, actor Actor, 
 	var issue Issue
 	var queued []db.Run
 	var receipt db.ChatMessage
+	var receiptAudience *uuid.UUID
 	var replayed bool
 	var blockerIDs []uuid.UUID
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
@@ -207,6 +208,9 @@ func (s *IssueService) Create(ctx context.Context, wsID uuid.UUID, actor Actor, 
 			return err
 		}
 		if source := in.ChatSource; source != nil {
+			if _, err := chatMember(ctx, q, wsID, actor.ID); err != nil {
+				return err
+			}
 			owned, err := q.GetOwnedChatIssueReceipt(ctx, db.GetOwnedChatIssueReceiptParams{WorkspaceID: wsID, OwnerUserID: actor.ID, ChatID: source.ChatID, MessageID: source.MessageID})
 			if err != nil {
 				return chatLookupError(err)
@@ -256,10 +260,12 @@ func (s *IssueService) Create(ctx context.Context, wsID uuid.UUID, actor Actor, 
 			return err
 		}
 		if source := in.ChatSource; source != nil {
-			// Chat mutations serialize on this row. Deleting the private source cannot race publication.
-			if _, err := q.LockChat(ctx, db.LockChatParams{WorkspaceID: wsID, OwnerUserID: actor.ID, ID: source.ChatID}); err != nil {
+			// Keep the source available until publication commits.
+			chat, err := q.LockChat(ctx, db.LockChatParams{WorkspaceID: wsID, OwnerUserID: actor.ID, ID: source.ChatID})
+			if err != nil {
 				return chatLookupError(err)
 			}
+			receiptAudience = chatAudience(chat)
 		}
 		number, err := q.NextIssueNumber(ctx, wsID)
 		if err != nil {
@@ -345,7 +351,7 @@ func (s *IssueService) Create(ctx context.Context, wsID uuid.UUID, actor Actor, 
 			s.Runs.publishQueued(actor, r)
 		}
 		if in.ChatSource != nil {
-			s.publishScoped(wsID, actor, &actor.ID, EventChatMessageChanged, receipt)
+			s.publishScoped(wsID, actor, receiptAudience, EventChatMessageChanged, receipt)
 		}
 	}
 	return issue, err

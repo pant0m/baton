@@ -1,0 +1,165 @@
+import { createApiClient, paths } from "@baton/core";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { beforeAll, expect, test, vi } from "vitest";
+import { t } from "../i18n";
+import { WorkspaceGuard } from "../platform/workspace-guard";
+import { AuthGuard } from "../shared/auth-guard";
+import { activeAgent, me, setup, workspace } from "../test-support";
+import { ChatDetailPage } from "./chat-detail-page";
+import { ChatsPage, ChatsWorkbench } from "./chats-page";
+
+beforeAll(() => {
+  Object.defineProperties(HTMLDialogElement.prototype, {
+    showModal: { configurable: true, value(this: HTMLDialogElement) { this.open = true; } },
+    close: { configurable: true, value(this: HTMLDialogElement) { this.open = false; } },
+  });
+});
+
+const time = "2026-11-30T01:00:00Z";
+const runtime = {
+  id: "rt-1", workspace_id: workspace.id, owner_user_id: "alice", machine_id: "m1", machine_name: "Studio",
+  cli_kind: "claude", cli_version: "2.1.0", max_concurrency: 2, boot_id: "b1", generation: 1,
+  last_heartbeat_at: time, created_at: time, updated_at: time, online: true,
+};
+const agent = { ...activeAgent, id: "agent-1", name: "Engineer", runtime_id: runtime.id };
+const members = [
+  { user_id: "alice", name: "Alice", email: "alice@example.test", role: "owner" },
+  { user_id: "bob", name: "Bob", email: "bob@example.test", role: "member" },
+];
+
+function mountChats(node: React.ReactNode, respond: (url: URL, method: string, body: unknown) => Response | undefined) {
+  const requests: { url: string; method: string; body: unknown }[] = [];
+  const fetch = vi.fn<typeof globalThis.fetch>(async (input, init) => {
+    const url = new URL(String(input));
+    const method = init?.method ?? "GET";
+    const body: unknown = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
+    requests.push({ url: url.pathname + url.search, method, body });
+    const custom = respond(url, method, body);
+    if (custom) return custom;
+    if (url.pathname === "/api/agents") return Response.json({ agents: [agent] });
+    if (url.pathname === "/api/agents/workload") return Response.json({ workload: [] });
+    if (url.pathname === "/api/runtimes") return Response.json({ runtimes: [runtime] });
+    if (url.pathname === "/api/members") return Response.json({ members });
+    return Response.json({ error: { code: "not_found", message: "not found" } }, { status: 404 });
+  });
+  const api = createApiClient({ baseUrl: "https://baton.test", fetch, getWorkspaceId: () => workspace.id });
+  return {
+    requests,
+    ...setup(
+      <AuthGuard><WorkspaceGuard slug={workspace.slug}>{node}</WorkspaceGuard></AuthGuard>,
+      { api, cachedMe: me, navigation: { pathname: paths.chats(workspace.slug) } },
+    ),
+  };
+}
+
+test("chat list filters by visibility, displays shared badge, and NewChatDialog creates workspace-shared chats", async () => {
+  const sharedChat = {
+    id: "chat-shared", workspace_id: workspace.id, owner_user_id: "bob", agent_id: agent.id, title: "Sprint planning",
+    visibility: "workspace", auto_mode: false, next_turn_seq: 1, pending_draft_recovery: null, archived_at: null,
+    created_at: time, updated_at: time,
+  };
+  const { requests } = mountChats(<ChatsWorkbench><ChatsPage /></ChatsWorkbench>, (url, method, body) => {
+    if (url.pathname === "/api/chats" && method === "GET") {
+      return Response.json({ chats: [sharedChat], next_cursor: null });
+    }
+    if (url.pathname === "/api/chats" && method === "POST") {
+      const payload = body as { agent_id: string; title?: string; visibility?: string };
+      return Response.json({
+        chat: {
+          ...sharedChat, id: "chat-created", title: payload.title ?? "", visibility: payload.visibility ?? "private",
+        },
+      }, { status: 201 });
+    }
+  });
+
+  const sharedLink = await screen.findByRole("link", { name: "Sprint planning" });
+  expect(within(sharedLink.closest("li")!).getByText(t("chatVisibilityWorkspaceBadge"))).toBeTruthy();
+
+  // Switch visibility filter to "团队共享".
+  fireEvent.click(screen.getByRole("button", { name: t("chatVisibilityWorkspace") }));
+  await waitFor(() => expect(requests.some(r => r.url === "/api/chats?include_archived=false&visibility=workspace")).toBe(true));
+
+  // Create a workspace-shared chat via NewChatDialog.
+  fireEvent.click(screen.getByRole("button", { name: t("chatNew") }));
+  const dialog = await screen.findByRole("dialog", { name: t("chatCreateTitle") });
+  fireEvent.click(within(dialog).getByLabelText(new RegExp(t("chatVisibilityWorkspace"))));
+  fireEvent.click(within(dialog).getByRole("button", { name: t("chatCreateSubmit") }));
+
+  await waitFor(() => expect(requests).toContainEqual({
+    url: "/api/chats",
+    method: "POST",
+    body: { agent_id: agent.id, visibility: "workspace" },
+  }));
+});
+
+test("shared chat shows teammate names, AUTO pill toggles auto_mode, and stream tools collapse cleanly", async () => {
+  let chatState = {
+    id: "chat-shared", workspace_id: workspace.id, owner_user_id: "alice", agent_id: agent.id, title: "Team room",
+    visibility: "workspace", auto_mode: false, next_turn_seq: 3, pending_draft_recovery: null, archived_at: null,
+    created_at: time, updated_at: time,
+  };
+  const activeRun = {
+    id: "run-1", workspace_id: workspace.id, scope: "chat", issue_id: null, chat_id: "chat-shared", squad_id: null,
+    agent_id: agent.id, runtime_id: runtime.id, trigger_kind: "chat", triggered_by_type: "member", triggered_by_id: "alice",
+    status: "running", attempt: 1, retry_of_run_id: null, failure_kind: "", failure_message: "", steerable: true,
+    run_mode: "rpc", claimed_at: time, started_at: time, finished_at: null, last_heartbeat_at: time,
+    created_at: time, updated_at: time,
+  };
+  const events = [
+    { seq: 1, kind: "tool_start", payload: { callId: "t1", name: "read_file", args: { path: "a.ts" } }, created_at: time },
+    { seq: 2, kind: "tool_end", payload: { callId: "t1", isError: false, result: "ok" }, created_at: time },
+    { seq: 3, kind: "tool_start", payload: { callId: "t2", name: "run_tests", args: {} }, created_at: time },
+    { seq: 4, kind: "tool_end", payload: { callId: "t2", isError: false, result: "passed" }, created_at: time },
+  ];
+
+  const { requests } = mountChats(<ChatDetailPage id="chat-shared" />, (url, method, body) => {
+    if (url.pathname === "/api/chats/chat-shared" && method === "GET") {
+      return Response.json({
+        chat: chatState,
+        messages: [
+          {
+            id: "m1", chat_id: "chat-shared", turn_seq: 1, role: "user", author_type: "member", author_id: "alice",
+            body: "My message", run_id: null, steered_run_id: null, status: "committed", created_at: time, updated_at: time,
+          },
+          {
+            id: "m2", chat_id: "chat-shared", turn_seq: 2, role: "user", author_type: "member", author_id: "bob",
+            body: "Teammate message", run_id: null, steered_run_id: null, status: "committed", created_at: time, updated_at: time,
+          },
+        ],
+        active_run: activeRun,
+        queued_runs: [],
+        pending_draft_recovery: null,
+      });
+    }
+    if (url.pathname === "/api/chats/chat-shared" && method === "PATCH") {
+      const patch = body as { auto_mode?: boolean; visibility?: string };
+      chatState = {
+        ...chatState,
+        ...(patch.auto_mode !== undefined ? { auto_mode: patch.auto_mode } : {}),
+        ...(patch.visibility !== undefined ? { visibility: patch.visibility } : {}),
+      };
+      return Response.json({ chat: chatState });
+    }
+    if (url.pathname === "/api/chats/chat-shared/runs/run-1/events") {
+      return Response.json({ events, has_more: false, next_after_seq: events.length });
+    }
+  });
+
+  // Speaker names distinguish self vs teammate in shared chats.
+  expect(await screen.findByText(t("chatSpeakerSelf", { name: "Alice" }))).toBeTruthy();
+  expect(screen.getByText("Bob")).toBeTruthy();
+
+  // Collapsed tool summary pill shows completed count.
+  expect(await screen.findByText(t("chatStreamToolsCompletedSummary", { total: 2 }))).toBeTruthy();
+
+  // AUTO toggle pill calls PATCH /api/chats/{id} with { auto_mode: true }.
+  const autoButton = screen.getByRole("button", { name: t("chatAutoModeOff") });
+  expect(autoButton.getAttribute("aria-pressed")).toBe("false");
+  fireEvent.click(autoButton);
+  await waitFor(() => expect(requests).toContainEqual({
+    url: "/api/chats/chat-shared",
+    method: "PATCH",
+    body: { auto_mode: true },
+  }));
+  expect(await screen.findByRole("button", { name: t("chatAutoModeOn") })).toBeTruthy();
+});

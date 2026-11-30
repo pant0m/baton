@@ -9,19 +9,21 @@ import (
 	"strings"
 
 	"baton/server/pkg/agent"
+	"baton/server/pkg/protocol"
 	"github.com/spf13/cobra"
 )
 
 func setupCommand(deps Deps) *cobra.Command {
 	engines := agent.Engines()
 	var (
-		serverURL     string
-		appURL        string
-		fromToken     bool
-		workspaceSlug string
-		foreground    bool
-		noStart       bool
-		df            *daemonFlags
+		serverURL      string
+		appURL         string
+		fromToken      bool
+		fromSetupToken bool
+		workspaceSlug  string
+		foreground     bool
+		noStart        bool
+		df             *daemonFlags
 	)
 
 	cmd := &cobra.Command{
@@ -29,6 +31,9 @@ func setupCommand(deps Deps) *cobra.Command {
 		Short: "Configure Baton, sign in, select a workspace, and start the daemon",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if fromToken && fromSetupToken {
+				return usageError("cannot combine --token and --setup-token")
+			}
 			if os.Getenv("BATON_RUN_TOKEN") != "" {
 				return authError("baton setup requires a personal access token")
 			}
@@ -79,7 +84,67 @@ func setupCommand(deps Deps) *cobra.Command {
 			}
 
 			var me profile
-			if fromToken || envToken() != "" {
+			if fromSetupToken || (!fromToken && os.Getenv("BATON_SETUP_TOKEN") != "") {
+				value := strings.TrimSpace(os.Getenv("BATON_SETUP_TOKEN"))
+				if value == "" {
+					value, err = readToken(cmd)
+					if err != nil {
+						return err
+					}
+				}
+				if !validSetupToken(value) {
+					return usageError("invalid setup token format")
+				}
+				machineName := df.machineName
+				if machineName == "" {
+					machineName, err = os.Hostname()
+					if err != nil {
+						return fmt.Errorf("resolve machine name: %w", err)
+					}
+				}
+				exchangeConfig := cfg
+				exchangeConfig.Token = value
+				exchangeConfig.WorkspaceID = ""
+				var exchanged protocol.SetupExchangeResponse
+				if err := NewClient(exchangeConfig).Do(cmd.Context(), http.MethodPost, "/api/daemon/setup/exchange", protocol.SetupExchangeRequest{MachineName: machineName}, &exchanged); err != nil {
+					return withExitClass(err, fmt.Errorf("exchange setup token: %w", err))
+				}
+				if !validToken(exchanged.Token) {
+					return authError("invalid token format in setup exchange response")
+				}
+				if exchanged.ServerURL != "" {
+					if _, err := parseBaseURL(exchanged.ServerURL); err != nil {
+						return UsageError{err}
+					}
+					if exchanged.ServerURL != cfg.ServerURL {
+						cfg.Token = ""
+						cfg.TokenExpiresAt = nil
+						cfg.WorkspaceID = ""
+						cfg.AllWorkspaces = false
+					}
+					cfg.ServerURL = exchanged.ServerURL
+				}
+				if exchanged.AppURL != "" {
+					if _, err := parseBaseURL(exchanged.AppURL); err != nil {
+						return UsageError{err}
+					}
+					cfg.AppURL = exchanged.AppURL
+				}
+				// finishLogin checks that the persisted server still matches its target.
+				if err := saveConfig(cfg); err != nil {
+					return err
+				}
+				me, err = finishLogin(cmd.Context(), cfg, loginToken{value: exchanged.Token, expiresAt: exchanged.ExpiresAt}, true)
+				if err != nil {
+					return err
+				}
+				if !cmd.Flags().Changed("workspace") {
+					workspaceSlug = exchanged.WorkspaceSlug
+				}
+				if _, err := fmt.Fprintf(cmd.OutOrStdout(), "Logged in as %s <%s>\n", terminalText(me.User.Name), terminalText(me.User.Email)); err != nil {
+					return err
+				}
+			} else if fromToken || envToken() != "" {
 				value := envToken()
 				if value == "" {
 					value, err = readToken(cmd)
@@ -128,6 +193,7 @@ func setupCommand(deps Deps) *cobra.Command {
 			configuredAll := false
 			switch {
 			case cmd.Flags().Changed("workspace") || workspaceSlug != "":
+				allWorkspaces := df.allWorkspaces || !cmd.Flags().Changed("workspace")
 				if len(me.Workspaces) == 0 {
 					return notFoundErrorf("no workspaces available")
 				}
@@ -144,14 +210,14 @@ func setupCommand(deps Deps) *cobra.Command {
 				if !matched {
 					return notFoundErrorf("unknown workspace. Available slugs: %s", redactTokens(strings.Join(slugs, ", ")))
 				}
-				if latest.WorkspaceID != selected.ID || latest.AllWorkspaces != df.allWorkspaces {
+				if latest.WorkspaceID != selected.ID || latest.AllWorkspaces != allWorkspaces {
 					latest.WorkspaceID = selected.ID
-					latest.AllWorkspaces = df.allWorkspaces
+					latest.AllWorkspaces = allWorkspaces
 					if err := saveConfig(latest); err != nil {
 						return err
 					}
 				}
-				configuredAll = df.allWorkspaces
+				configuredAll = allWorkspaces
 			case df.allWorkspaces:
 				if len(me.Workspaces) == 0 {
 					return notFoundErrorf("no workspaces available")
@@ -244,10 +310,24 @@ func setupCommand(deps Deps) *cobra.Command {
 	cmd.Flags().StringVar(&serverURL, "server-url", "", "Baton API server URL")
 	cmd.Flags().StringVar(&appURL, "app-url", "", "Baton web application URL")
 	cmd.Flags().BoolVar(&fromToken, "token", false, "Sign in with a personal access token from BATON_TOKEN or stdin")
+	cmd.Flags().BoolVar(&fromSetupToken, "setup-token", false, "Sign in using a short-lived setup token from BATON_SETUP_TOKEN or stdin")
 	cmd.Flags().StringVar(&workspaceSlug, "workspace", "", "Workspace slug to select")
 	cmd.Flags().BoolVar(&foreground, "foreground", false, "Run the daemon in the foreground")
 	cmd.Flags().BoolVar(&noStart, "no-start", false, "Configure and authenticate without starting the daemon")
 	df = bindDaemonFlags(cmd, engines)
 
 	return cmd
+}
+
+func validSetupToken(value string) bool {
+	const prefix = "bat_setup_"
+	if !strings.HasPrefix(value, prefix) || len(value) != len(prefix)+40 {
+		return false
+	}
+	for _, ch := range value[len(prefix):] {
+		if !(ch >= '0' && ch <= '9' || ch >= 'a' && ch <= 'f') {
+			return false
+		}
+	}
+	return true
 }

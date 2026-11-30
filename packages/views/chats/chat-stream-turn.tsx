@@ -53,6 +53,38 @@ function StreamToolCard({ tool }: { tool: ChatStreamTool }) {
   );
 }
 
+function StreamToolStepsGroup({ tools }: { tools: readonly ChatStreamTool[] }) {
+  const runningTool = [...tools].reverse().find(tool => !tool.end && !tool.isError);
+  const completedCount = tools.filter(tool => Boolean(tool.end) || tool.isError).length;
+  const failedCount = tools.filter(tool => tool.isError).length;
+  const summaryLabel = runningTool
+    ? t("chatStreamToolsRunningSummary", {
+      step: completedCount + 1,
+      name: runningTool.name || t("chatStreamTool"),
+    })
+    : failedCount > 0
+      ? t("chatStreamToolsFailedSummary", { total: tools.length, failed: failedCount })
+      : t("chatStreamToolsCompletedSummary", { total: tools.length });
+
+  return (
+    <details className="min-w-0 rounded-control border border-divider bg-surface-subtle/40 px-3 py-2">
+      <summary className="cursor-pointer list-none select-none wrap-anywhere">
+        <span className="inline-flex flex-wrap items-center gap-2 align-middle text-caption">
+          {runningTool ? (
+            <StatusDot tone="busy" pulse />
+          ) : (
+            <StatusDot tone={failedCount > 0 ? "warning" : "online"} />
+          )}
+          <span className="font-medium text-ink">{summaryLabel}</span>
+        </span>
+      </summary>
+      <div className="mt-2.5 grid min-w-0 gap-2 border-t border-divider/70 pt-2.5">
+        {tools.map(tool => <StreamToolCard key={tool.id} tool={tool} />)}
+      </div>
+    </details>
+  );
+}
+
 function ElapsedTime({ since }: { since: string }) {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
@@ -132,9 +164,7 @@ export function ChatStreamTurn({
       )}
 
       {stream.tools.length > 0 && (
-        <div className="grid min-w-0 gap-2">
-          {stream.tools.map(tool => <StreamToolCard key={tool.id} tool={tool} />)}
-        </div>
+        <StreamToolStepsGroup tools={stream.tools} />
       )}
 
       {stream.text.length > 0 && (

@@ -10,12 +10,17 @@ export const PendingDraftRecoverySchema = z.object({
   body,
 }));
 
+export const ChatVisibilitySchema = z.enum(["private", "workspace"]).optional().catch("private")
+  .transform(value => value ?? "private");
+
 export const ChatSchema = z.object({
   id: z.string(),
   workspace_id: z.string(),
   owner_user_id: z.string(),
   agent_id: z.string(),
   title: z.string(),
+  visibility: ChatVisibilitySchema,
+  auto_mode: z.boolean().optional().default(false),
   next_turn_seq: z.number().int().nonnegative().default(0),
   pending_draft_recovery: PendingDraftRecoverySchema.nullish(),
   archived_at: timestamp.nullish(),
@@ -27,6 +32,8 @@ export const ChatSchema = z.object({
   ownerUserId: row.owner_user_id,
   agentId: row.agent_id,
   title: row.title,
+  visibility: row.visibility,
+  autoMode: row.auto_mode,
   nextTurnSeq: row.next_turn_seq,
   pendingDraftRecovery: row.pending_draft_recovery ?? null,
   archivedAt: row.archived_at ?? null,
@@ -116,6 +123,8 @@ export const StopChatRunResponseSchema = z.object({
   restoredDraft: row.restored_draft ?? null,
 }));
 
+export type ChatVisibility = z.infer<typeof ChatVisibilitySchema>;
+export type ChatVisibilityFilter = "all" | ChatVisibility;
 export type PendingDraftRecovery = z.infer<typeof PendingDraftRecoverySchema>;
 export type Chat = z.infer<typeof ChatSchema>;
 export type ChatMessageRole = z.infer<typeof ChatMessageRoleSchema>;
@@ -129,6 +138,7 @@ export type StopChatRunResponse = z.infer<typeof StopChatRunResponseSchema>;
 
 export interface ListChatsInput {
   includeArchived?: boolean;
+  visibility?: ChatVisibilityFilter;
   limit?: number;
   cursor?: string;
 }
@@ -136,6 +146,8 @@ export interface ListChatsInput {
 export interface CreateChatInput {
   agent_id: string;
   title?: string;
+  visibility?: ChatVisibility;
+  auto_mode?: boolean;
 }
 
 export interface GetChatInput {
@@ -144,7 +156,9 @@ export interface GetChatInput {
 }
 
 export interface UpdateChatInput {
-  title: string;
+  title?: string;
+  visibility?: ChatVisibility;
+  auto_mode?: boolean;
 }
 
 export type ChatBusyAction = "steer" | "queue";
@@ -158,9 +172,10 @@ export interface SendChatMessageInput {
   context_project_id?: string;
 }
 
-export function normalizeChatListFilters({ includeArchived, limit, cursor }: ListChatsInput = {}) {
+export function normalizeChatListFilters({ includeArchived, visibility, limit, cursor }: ListChatsInput = {}) {
   return {
     includeArchived: includeArchived ?? false,
+    ...(visibility && visibility !== "all" ? { visibility } : {}),
     ...(limit === undefined ? {} : { limit }),
     ...(cursor === undefined ? {} : { cursor }),
   };

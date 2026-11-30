@@ -98,6 +98,7 @@ export const workKeys = {
   agentMCPServers: (wsId: string, agentId: string) => [...workPrefixes.agentMCPServers(wsId), agentId] as const,
   agentPrivateMCPServers: (wsId: string, agentId: string) => [...workPrefixes.agentPrivateMCPServers(wsId), agentId] as const,
   members: (wsId: string) => work(wsId, "members"),
+  invites: (wsId: string) => work(wsId, "invites"),
   statuses: (wsId: string) => work(wsId, "statuses"),
   labels: (wsId: string) => work(wsId, "labels"),
   webhooks: (wsId: string) => work(wsId, "webhooks"),

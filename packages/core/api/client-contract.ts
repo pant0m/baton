@@ -1,5 +1,7 @@
 /** The API client contract. Type-only, so endpoint modules can type against it without importing the factory. */
-import type { MemberList } from "../members/schema";
+import type {
+  CreateWorkspaceInviteInput, CreateWorkspaceInviteResponse, Member, MemberList, PublicInvite, WorkspaceInviteList,
+} from "../members/schema";
 import type { IssueDependencies } from "../issues/dependencies-schema";
 import type { IssueReviews, PendingReviews, ReviewDecisionInput } from "../issues/reviews-schema";
 import type { ActivityList } from "../activities/schema";
@@ -11,7 +13,7 @@ import type { AgentWorkloadList, Agent, AgentList, CreateAgentInput, GenerateAge
 import type { Squad, SquadList, SquadArchiveResult, SquadBriefPreviewList, ListSquadsInput, CreateSquadInput, UpdateSquadInput } from "../squads/schema";
 import type { Chat, ChatDetail, ChatListPage, SendChatMessageResponse, StopChatRunResponse, ListChatsInput, CreateChatInput, GetChatInput, UpdateChatInput, SendChatMessageInput } from "../chats/schema";
 import type { MCPServer, MCPServerList, AgentMCPBinding, AgentMCPList, AgentPrivateMCPServer, AgentPrivateMCPList, UpdateMCPServerInput, CreateMCPServerInput, CreateAgentPrivateMCPInput, UpdateAgentPrivateMCPInput } from "../mcp/schema";
-import type { DeleteRuntimeResult, RuntimeList, BrowseDirsResponse, LocalSkillScan, RuntimeModelList, ListRuntimeModelsInput, RuntimeProviderList, ListRuntimeProvidersInput } from "../runtimes/schema";
+import type { DaemonSetupTokenResponse, DeleteRuntimeResult, RuntimeList, BrowseDirsResponse, LocalSkillScan, RuntimeModelList, ListRuntimeModelsInput, RuntimeProviderList, ListRuntimeProvidersInput } from "../runtimes/schema";
 import type { SkillList, SkillDetail, SkillFile, SkillImportResult, AgentSkillList, AgentSkillBinding, CreateSkillInput, UpdateSkillInput, UpsertSkillFileInput, ImportSkillUploadInput, ImportSkillGitHubInput, ImportSkillRuntimeInput } from "../skills/schema";
 import type { Run, RunList, RunEventPage, RunUsageList, RunInputList, FallbackRunInputResult, RunListFilters, IssueRunListFilters, ListRunEventsInput } from "../runs/schema";
 import type { IssueUsage, UsageBudget, UsageBudgetUpdateInput, UsageSummary, UsageSummaryInput } from "../usage/schema";
@@ -25,7 +27,7 @@ import type { ProjectResource, ProjectResourceList, AddProjectResourceInput, Upd
 import type { IssueDetail, IssueList, MovedIssue, IssueChildren, ListIssuesInput, CreateIssueInput, UpdateIssueInput, MoveIssueInput } from "../issues/schema";
 import type {
   AccessToken, AuthProviders, AuthSession, CreatedAccessToken, Me, RevokeOtherSessionsResult, SendCodeResult, User,
-  VerifyCodeResult, Workspace,
+  VerifyCodeResult, Workspace, WorkspaceRole,
 } from "./schema";
 import type { RequestScope, WriteScope } from "./request";
 
@@ -75,6 +77,13 @@ export interface ApiClient {
   deleteWebhook(id: string): Promise<void>;
   testWebhook(id: string): Promise<Webhook>;
   listMembers(scope?: RequestScope): Promise<MemberList>;
+  updateMemberRole(userId: string, role: WorkspaceRole, scope?: WriteScope): Promise<Member>;
+  removeMember(userId: string, scope?: WriteScope): Promise<void>;
+  listWorkspaceInvites(scope?: RequestScope): Promise<WorkspaceInviteList>;
+  createWorkspaceInvite(input: CreateWorkspaceInviteInput, scope?: WriteScope): Promise<CreateWorkspaceInviteResponse>;
+  revokeWorkspaceInvite(id: string, scope?: WriteScope): Promise<void>;
+  getPublicInvite(token: string, scope?: RequestScope): Promise<PublicInvite>;
+  acceptInvite(token: string): Promise<Workspace>;
   listStatuses(scope?: RequestScope): Promise<{ statuses: Status[] }>;
   createStatus(input: CreateStatusInput): Promise<Status>;
   updateStatus(key: string, input: UpdateStatusInput): Promise<Status>;
@@ -115,6 +124,7 @@ export interface ApiClient {
   listRuntimeModels(runtimeId: string, input?: ListRuntimeModelsInput, scope?: RequestScope): Promise<RuntimeModelList>;
   listRuntimeProviders(runtimeId: string, input?: ListRuntimeProvidersInput, scope?: RequestScope): Promise<RuntimeProviderList>;
   deleteRuntime(runtimeId: string, scope?: WriteScope): Promise<DeleteRuntimeResult>;
+  createDaemonSetupToken(scope?: WriteScope): Promise<DaemonSetupTokenResponse>;
   getUsageSummary(input: UsageSummaryInput, scope?: RequestScope): Promise<UsageSummary>;
   getUsageBudget(scope?: RequestScope): Promise<UsageBudget>;
   updateUsageBudget(input: UsageBudgetUpdateInput, scope?: WriteScope): Promise<UsageBudget>;

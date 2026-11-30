@@ -1,0 +1,85 @@
+import { ApiError, paths, type PublicInvite } from "@baton/core";
+import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { expect, test, vi } from "vitest";
+import { t } from "../i18n";
+import { me, setup, workspace } from "../test-support";
+import { InviteAcceptPage } from "./invite-accept-page";
+
+const pendingInvite: PublicInvite = {
+  id: "inv-1",
+  workspaceId: workspace.id,
+  workspaceName: workspace.name,
+  workspaceSlug: workspace.slug,
+  email: "",
+  role: "admin",
+  inviterName: "Alice",
+  status: "pending",
+  expiresAt: "2099-12-31T00:00:00Z",
+};
+
+test("unauthenticated visitor sees invite details and is sent to /login?next=/invite/token", async () => {
+  const { navigation } = setup(<InviteAcceptPage token="bati_tok123" />, {
+    api: {
+      getPublicInvite: vi.fn().mockResolvedValue(pendingInvite),
+      getMe: vi.fn().mockRejectedValue(new ApiError("unauthenticated", { status: 401, code: "unauthorized" })),
+    },
+  });
+
+  expect(await screen.findByRole("heading", { name: t("inviteAcceptHeading", { workspace: workspace.name }) })).toBeTruthy();
+  expect(screen.getByText(t("inviteInvitedBy", { inviter: "Alice" }))).toBeTruthy();
+  expect(screen.getByText(t("roleAdmin"))).toBeTruthy();
+
+  fireEvent.click(await screen.findByRole("button", { name: t("inviteLoginToJoin") }));
+  expect(navigation.push).toHaveBeenCalledWith(
+    `${paths.login()}?next=${encodeURIComponent(paths.inviteAccept("bati_tok123"))}`,
+  );
+});
+
+test("authenticated user joins the workspace in one click and navigates to its issues board", async () => {
+  const acceptInvite = vi.fn().mockResolvedValue(workspace);
+  const { navigation } = setup(<InviteAcceptPage token="bati_tok123" />, {
+    api: {
+      getPublicInvite: vi.fn().mockResolvedValue(pendingInvite),
+      getMe: vi.fn().mockResolvedValue(me),
+      acceptInvite,
+    },
+  });
+
+  fireEvent.click(await screen.findByRole("button", { name: t("inviteJoinWorkspace") }));
+  await waitFor(() => expect(acceptInvite).toHaveBeenCalledWith("bati_tok123"));
+  await waitFor(() => expect(navigation.replace).toHaveBeenCalledWith(paths.issues(workspace.slug)));
+});
+
+test("email mismatch blocks acceptance and offers account switching", async () => {
+  const logout = vi.fn().mockResolvedValue(undefined);
+  const { navigation } = setup(<InviteAcceptPage token="bati_tok123" />, {
+    api: {
+      getPublicInvite: vi.fn().mockResolvedValue({ ...pendingInvite, email: "other@example.test" }),
+      getMe: vi.fn().mockResolvedValue(me),
+      logout,
+    },
+  });
+
+  expect(await screen.findByText(t("inviteEmailMismatch", {
+    current: me.user.email, expected: "other@example.test",
+  }))).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: t("inviteSwitchAccount") }));
+  await waitFor(() => expect(logout).toHaveBeenCalledOnce());
+  await waitFor(() => expect(navigation.push).toHaveBeenCalledWith(
+    `${paths.login()}?next=${encodeURIComponent(paths.inviteAccept("bati_tok123"))}`,
+  ));
+});
+
+test.each([
+  ["expired", "inviteExpiredTitle"],
+  ["revoked", "inviteRevokedTitle"],
+  ["accepted", "inviteAcceptedTitle"],
+] as const)("non-pending %s invite shows dedicated status screen", async (status, titleKey) => {
+  setup(<InviteAcceptPage token="bati_old" />, {
+    api: {
+      getPublicInvite: vi.fn().mockResolvedValue({ ...pendingInvite, status }),
+      getMe: vi.fn().mockRejectedValue(new ApiError("unauthenticated", { status: 401, code: "unauthorized" })),
+    },
+  });
+  expect(await screen.findByRole("heading", { name: t(titleKey) })).toBeTruthy();
+});

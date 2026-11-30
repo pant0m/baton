@@ -154,7 +154,7 @@ func TestLayerImports(t *testing.T) {
 // retiredEngineNames are CLI kinds Baton once considered or supported. They
 // stay forbidden outside pkg/agent so a removed engine cannot creep back in
 // by name.
-var retiredEngineNames = []string{"opencode"}
+var retiredEngineNames []string
 
 // engineNames are the CLI kinds the daemon knows, read from the engine
 // registry, plus the retired ones. Only pkg/agent, which owns the registry and

@@ -234,6 +234,9 @@ export function ChatComposer({
   activeRun,
   sending,
   restoringChat,
+  autoMode = false,
+  autoModePending = false,
+  onToggleAutoMode,
   error,
   onSend,
   onRestoreChat,
@@ -253,6 +256,9 @@ export function ChatComposer({
   activeRun: Run | null;
   sending: boolean;
   restoringChat: boolean;
+  autoMode?: boolean;
+  autoModePending?: boolean;
+  onToggleAutoMode?: () => void;
   error?: string;
   onSend: (input: SendChatMessageInput) => Promise<boolean>;
   onRestoreChat: () => void;
@@ -712,6 +718,26 @@ export function ChatComposer({
                   >
                     {selectedProjectName ?? t("composerProjectContextNone")}
                   </Button>
+                  {onToggleAutoMode && (
+                    <button
+                      type="button"
+                      aria-pressed={autoMode}
+                      disabled={sending || autoModePending}
+                      title={t(autoMode ? "chatAutoModeOnHint" : "chatAutoModeOffHint")}
+                      onClick={onToggleAutoMode}
+                      className={`inline-flex min-h-7 cursor-pointer items-center gap-1.5 rounded-full border px-2.5 text-caption font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-action disabled:cursor-not-allowed disabled:opacity-60 ${
+                        autoMode
+                          ? "border-action/50 bg-info-surface text-info-ink"
+                          : "border-divider bg-surface text-muted hover:border-border-strong hover:text-ink"
+                      }`}
+                    >
+                      <span
+                        aria-hidden="true"
+                        className={`size-1.5 rounded-full ${autoMode ? "bg-action" : "bg-muted/60"}`}
+                      />
+                      <span>{t(autoMode ? "chatAutoModeOn" : "chatAutoModeOff")}</span>
+                    </button>
+                  )}
                   {projectMenuOpen && (
                     <ul
                       role="listbox"

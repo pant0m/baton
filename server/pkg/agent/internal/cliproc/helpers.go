@@ -195,3 +195,35 @@ func TruncateUTF8(text string, length int) string {
 	}
 	return text[:length]
 }
+
+// RunPrompt combines instructions and staged skills for CLIs with one prompt argument.
+func RunPrompt(opts agent.RunOptions) string {
+	var prompt strings.Builder
+	if strings.TrimSpace(opts.SystemPrompt) != "" {
+		prompt.WriteString("<agent_instructions>\n")
+		prompt.WriteString(opts.SystemPrompt)
+		prompt.WriteString("\n</agent_instructions>\n\n")
+	}
+	if len(opts.SkillPaths) > 0 {
+		prompt.WriteString("Baton made these skills available for this run. Each path is a skill directory or SKILL.md file; " +
+			"read a skill's SKILL.md before doing work it covers.\n")
+		for _, path := range opts.SkillPaths {
+			prompt.WriteString("- ")
+			prompt.WriteString(path)
+			prompt.WriteByte('\n')
+		}
+		prompt.WriteByte('\n')
+	}
+	prompt.WriteString(opts.Prompt)
+	return prompt.String()
+}
+
+// ChooseBinary uses the fallback only when the primary executable is absent.
+func ChooseBinary(primary, fallback string) string {
+	if _, err := exec.LookPath(primary); errors.Is(err, exec.ErrNotFound) && fallback != "" {
+		if _, err := exec.LookPath(fallback); err == nil {
+			return fallback
+		}
+	}
+	return primary
+}

@@ -122,6 +122,24 @@ export const DeleteRuntimeResultSchema = z.object({
   unbound_agent_ids: z.array(z.string()).nullish().transform(ids => ids ?? []),
 }).transform(row => ({ deletedRuntimeId: row.deleted_runtime_id, unboundAgentIds: row.unbound_agent_ids }));
 
+export const DaemonSetupTokenResponseSchema = z.object({
+  id: z.string(),
+  token: z.string(),
+  token_prefix: z.string(),
+  expires_at: timestamp,
+  context_url: z.string().nullish().transform(value => value ?? ""),
+  install_script_url: z.string().nullish().transform(value => value ?? ""),
+  prompt: z.string(),
+}).transform(row => ({
+  id: row.id,
+  token: row.token,
+  tokenPrefix: row.token_prefix,
+  expiresAt: row.expires_at,
+  contextUrl: row.context_url,
+  installScriptUrl: row.install_script_url,
+  prompt: row.prompt,
+}));
+
 export interface ListRuntimeModelsInput {
   /** Bypass the server's model cache and probe the runtime now. */
   refresh?: boolean;
@@ -139,6 +157,7 @@ export type LocalSkillCandidate = z.infer<typeof LocalSkillCandidateSchema>;
 export type LocalSkillScan = z.infer<typeof LocalSkillScanSchema>;
 export type RuntimeModel = z.infer<typeof RuntimeModelSchema>;
 export type DeleteRuntimeResult = z.infer<typeof DeleteRuntimeResultSchema>;
+export type DaemonSetupTokenResponse = z.infer<typeof DaemonSetupTokenResponseSchema>;
 export type RuntimeModelList = z.infer<typeof RuntimeModelListSchema>;
 export type RuntimeProviderReadiness = z.infer<typeof RuntimeProviderReadinessSchema>;
 export type RuntimeProviderAuthType = z.infer<typeof RuntimeProviderAuthTypeSchema>;

@@ -33,19 +33,50 @@ export function collaborationEndpoints({ request, baseUrl, options, requestHeade
     archiveSquad(id) {
       return request(() => `${squadPath(id)}/archive`, { method: "POST" }, data => SquadArchiveResultSchema.parse(data));
     },
-    listChats({ includeArchived, limit, cursor } = {}, scope = {}) {
-      return request(() => withQuery(chatsPath, { include_archived: includeArchived, limit, cursor }), scope,
-        data => ChatListPageSchema.parse(data));
+    listChats({ includeArchived, visibility, limit, cursor } = {}, scope = {}) {
+      return request(
+        () => withQuery(chatsPath, {
+          include_archived: includeArchived,
+          visibility: visibility && visibility !== "all" ? visibility : undefined,
+          limit,
+          cursor,
+        }),
+        scope,
+        data => ChatListPageSchema.parse(data),
+      );
     },
-    createChat({ agent_id, title }) {
-      return request(chatsPath, { method: "POST", body: { agent_id, title } }, data => ChatEnvelopeSchema.parse(data));
+    createChat({ agent_id, title, visibility, auto_mode }) {
+      return request(
+        chatsPath,
+        {
+          method: "POST",
+          body: {
+            agent_id,
+            title,
+            ...(visibility !== undefined ? { visibility } : {}),
+            ...(auto_mode !== undefined ? { auto_mode } : {}),
+          },
+        },
+        data => ChatEnvelopeSchema.parse(data),
+      );
     },
     getChat(id, { limit, beforeTurnSeq } = {}, scope = {}) {
       return request(() => withQuery(chatPath(id), { limit, before_turn_seq: beforeTurnSeq }), scope,
         data => ChatDetailSchema.parse(data));
     },
-    updateChat(id, { title }) {
-      return request(() => chatPath(id), { method: "PATCH", body: { title } }, data => ChatEnvelopeSchema.parse(data));
+    updateChat(id, { title, visibility, auto_mode }) {
+      return request(
+        () => chatPath(id),
+        {
+          method: "PATCH",
+          body: {
+            ...(title !== undefined ? { title } : {}),
+            ...(visibility !== undefined ? { visibility } : {}),
+            ...(auto_mode !== undefined ? { auto_mode } : {}),
+          },
+        },
+        data => ChatEnvelopeSchema.parse(data),
+      );
     },
     sendChatMessage(id, { body, client_op_id, busy_action, target_run_id, skill_slug, context_project_id }) {
       return request(() => `${chatPath(id)}/messages`, {

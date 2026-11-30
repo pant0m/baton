@@ -25,9 +25,10 @@ type CreateWorkspaceInput struct {
 
 type WorkspaceService struct {
 	eventSource
-	pool     *pgxpool.Pool
-	queries  *db.Queries
-	statuses *StatusService
+	pool            *pgxpool.Pool
+	queries         *db.Queries
+	statuses        *StatusService
+	OnMemberRemoved func(workspaceID, userID uuid.UUID)
 }
 
 func NewWorkspaceService(pool *pgxpool.Pool, queries *db.Queries, now func() time.Time) *WorkspaceService {

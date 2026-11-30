@@ -442,8 +442,8 @@ func TestResolveAdapters(t *testing.T) {
 		t.Errorf("unknown CLI err = %v", err)
 	}
 	// An unknown kind never falls back to another engine.
-	if adapters, err := resolveAdapters(Config{Binaries: map[string]string{"opencode": "/x/opencode"}}); err == nil || adapters != nil ||
-		!strings.Contains(err.Error(), `"opencode"`) {
+	if adapters, err := resolveAdapters(Config{Binaries: map[string]string{"unknown-cli": "/x/unknown-cli"}}); err == nil || adapters != nil ||
+		!strings.Contains(err.Error(), `"unknown-cli"`) {
 		t.Errorf("unknown binary override = %v, %v", adapters, err)
 	}
 	adapters, err := resolveAdapters(Config{Binaries: map[string]string{"claude": filepath.Join(".", "bin", "claude"), "codex": "codex"}})

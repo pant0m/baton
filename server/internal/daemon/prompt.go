@@ -280,20 +280,44 @@ func writeSquadSection(prompt *strings.Builder, sq *protocol.SquadBriefingSnapsh
 	prompt.WriteString(protocol.FormatSquadBrief(sq, triggerKind))
 }
 
+func chatModeInstructions(bundle *protocol.RunExecutionBundle) string {
+	chat := bundle.Chat
+	if chat == nil {
+		return ""
+	}
+	var instructions string
+	if bundle.Agent.IsChiefOfStaff {
+		if chat.AutoMode {
+			instructions += "\nExecution mode: AUTOPILOT (AUTO). Act directly via $BATON_CLI (create/configure projects, agents, squads, or issues and dispatch work) without pausing for an extra confirmation round, while still honoring safety guardrails (never git push or open external PRs without explicit user approval)."
+		} else {
+			instructions += "\nExecution mode: CONFIRM FIRST. Before creating or mutating workspace resources (projects, agents, squads, issues) or dispatching work, present a concise plan and wait for the user's confirmation unless the user explicitly instructed you to execute immediately."
+		}
+	}
+	if chat.Visibility == "workspace" {
+		instructions += "\nThis is a shared workspace topic visible to all team members; address speakers clearly and avoid echoing private secrets."
+	}
+	return instructions
+}
+
 func buildChatPrompt(bundle *protocol.RunExecutionBundle, resumed bool) string {
 	chat := bundle.Chat
 	if chat == nil {
 		return ""
+	}
+	mode := strings.TrimSpace(chatModeInstructions(bundle))
+	if mode != "" {
+		mode += "\n\n"
 	}
 	if resumed {
 		base := chat.TriggerBody
 		if chat.Title != "" && chat.TriggerBody == "" {
 			base = fmt.Sprintf("Chat: %s\n", chat.Title)
 		}
-		return appendChatTurnSuffix(base, chat)
+		return appendChatTurnSuffix(mode+base, chat)
 	}
 
 	var prefix strings.Builder
+	prefix.WriteString(mode)
 	if about := strings.TrimSpace(bundle.UserAboutMe); about != "" {
 		fmt.Fprintf(&prefix, "## About the User\n%s\n\n", about)
 	}

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -94,10 +95,11 @@ func (h *Handler) updateWorkspace(w http.ResponseWriter, r *http.Request) {
 }
 
 type memberResponse struct {
-	UserID uuid.UUID `json:"user_id"`
-	Name   string    `json:"name"`
-	Email  string    `json:"email"`
-	Role   string    `json:"role"`
+	UserID    uuid.UUID `json:"user_id"`
+	Name      string    `json:"name"`
+	Email     string    `json:"email"`
+	Role      string    `json:"role"`
+	CreatedAt time.Time `json:"created_at"`
 }
 
 func (h *Handler) listMembers(w http.ResponseWriter, r *http.Request) {
@@ -118,4 +120,44 @@ func (h *Handler) listMembers(w http.ResponseWriter, r *http.Request) {
 	writeTruncatedJSON(w, http.StatusOK, truncated, struct {
 		Members []memberResponse `json:"members"`
 	}{Members: out})
+}
+
+func (h *Handler) updateWorkspaceMember(w http.ResponseWriter, r *http.Request) {
+	id, ok := readResourceID(w, r, "user_id")
+	if !ok {
+		return
+	}
+	var input struct {
+		Role string `json:"role"`
+	}
+	if !h.readCollaborationJSON(w, r, &input, 64<<10) {
+		return
+	}
+	ws, member, _ := middleware.WorkspaceFrom(r.Context())
+	result, err := h.workspaces.UpdateMemberRole(r.Context(), ws.ID, member.UserID, id, input.Role)
+	if err != nil {
+		h.writeMemberChangeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, struct {
+		Member memberResponse `json:"member"`
+	}{memberResponse(result)})
+}
+
+func (h *Handler) removeWorkspaceMember(w http.ResponseWriter, r *http.Request) {
+	id, ok := readResourceID(w, r, "user_id")
+	if !ok {
+		return
+	}
+	ws, member, _ := middleware.WorkspaceFrom(r.Context())
+	if err := h.workspaces.RemoveMember(r.Context(), ws.ID, member.UserID, id); err != nil {
+		h.writeMemberChangeError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *Handler) writeMemberChangeError(w http.ResponseWriter, err error) {
+	h.writeServiceError(w, "change workspace member", err, notFoundError(service.ErrMemberNotFound),
+		forbiddenError(service.ErrMemberForbidden), conflictError(service.ErrLastOwner, "last_owner"))
 }

@@ -14,6 +14,14 @@ const (
 	KindCodex     = "codex"
 	KindGrok      = "grok"
 	KindPraisonAI = "praisonai"
+	KindOpenCode  = "opencode"
+	KindGemini    = "gemini"
+	KindCursor    = "cursor_cli"
+	KindQwen      = "qwen"
+	KindCopilot   = "copilot"
+	KindCline     = "cline"
+	KindAmp       = "amp"
+	KindKiro      = "kiro"
 )
 
 // EngineCapabilities is static metadata about an engine that the daemon needs
@@ -60,6 +68,14 @@ var engines = []EngineSpec{
 	{
 		Kind: KindPraisonAI, DisplayName: "PraisonAI", DefaultBinary: "praisonai-code", BinaryFlag: "praisonai-binary", BinaryEnv: "BATON_PRAISONAI_BINARY",
 	},
+	{Kind: KindOpenCode, DisplayName: "OpenCode", DefaultBinary: "opencode", BinaryFlag: "opencode-binary", BinaryEnv: "BATON_OPENCODE_BINARY"},
+	{Kind: KindGemini, DisplayName: "Gemini CLI", DefaultBinary: "gemini", BinaryFlag: "gemini-binary", BinaryEnv: "BATON_GEMINI_BINARY"},
+	{Kind: KindCursor, DisplayName: "Cursor CLI", DefaultBinary: "cursor-agent", BinaryFlag: "cursor-binary", BinaryEnv: "BATON_CURSOR_BINARY"},
+	{Kind: KindQwen, DisplayName: "Qwen Code", DefaultBinary: "qwen", BinaryFlag: "qwen-binary", BinaryEnv: "BATON_QWEN_BINARY"},
+	{Kind: KindCopilot, DisplayName: "GitHub Copilot", DefaultBinary: "copilot", BinaryFlag: "copilot-binary", BinaryEnv: "BATON_COPILOT_BINARY"},
+	{Kind: KindCline, DisplayName: "Cline", DefaultBinary: "cline", BinaryFlag: "cline-binary", BinaryEnv: "BATON_CLINE_BINARY"},
+	{Kind: KindAmp, DisplayName: "Amp", DefaultBinary: "amp", BinaryFlag: "amp-binary", BinaryEnv: "BATON_AMP_BINARY"},
+	{Kind: KindKiro, DisplayName: "Kiro CLI", DefaultBinary: "kiro-cli", BinaryFlag: "kiro-binary", BinaryEnv: "BATON_KIRO_BINARY"},
 }
 
 // Engines lists every supported engine in the daemon's preferred order.
@@ -72,6 +88,12 @@ func EngineKinds() []string {
 		kinds[i] = engine.Kind
 	}
 	return kinds
+}
+
+// PreferredChiefOrder lists engine kinds in preferred auto-binding order for the
+// built-in workspace Chief of Staff when multiple CLIs register together.
+func PreferredChiefOrder() []string {
+	return []string{KindClaude, KindCodex, KindOpenCode, KindGemini, KindCursor, KindPi, KindGrok, KindQwen, KindCopilot, KindCline, KindAmp, KindKiro, KindPraisonAI}
 }
 
 // MustEngine returns the engine of a kind and panics on an unknown kind. Use

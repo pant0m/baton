@@ -450,7 +450,8 @@ func (q *Queries) GetAgentIssueSession(ctx context.Context, arg GetAgentIssueSes
 const getChatRun = `-- name: GetChatRun :one
 SELECT r.id, r.workspace_id, r.issue_id, r.agent_id, r.runtime_id, r.trigger_kind, r.triggered_by_type, r.triggered_by_id, r.status, r.attempt, r.retry_of_run_id, r.generation, r.failure_kind, r.failure_message, r.session_id, r.claimed_at, r.started_at, r.finished_at, r.last_heartbeat_at, r.created_at, r.updated_at, r.acked_seq, r.chat_id, r.chat_turn_seq, r.squad_id, r.is_guest, r.workflow_step, r.trigger_context, r.run_mode, r.steerable, r.branch_name, r.leftover_ref, r.context_receipt, r.first_delivery_at, r.delivery_tracking_enabled, r.directory_wait_blocker_id, r.pr_url FROM runs r
 JOIN chats c ON c.workspace_id = r.workspace_id AND c.id = r.chat_id
-WHERE r.workspace_id = $1 AND r.chat_id = $2 AND r.id = $3 AND c.owner_user_id = $4
+WHERE r.workspace_id = $1 AND r.chat_id = $2 AND r.id = $3
+    AND (c.visibility = 'workspace' OR c.owner_user_id = $4)
 `
 
 type GetChatRunParams struct {
@@ -1257,7 +1258,8 @@ func (q *Queries) LockAgentForRun(ctx context.Context, arg LockAgentForRunParams
 const lockChatRun = `-- name: LockChatRun :one
 SELECT r.id, r.workspace_id, r.issue_id, r.agent_id, r.runtime_id, r.trigger_kind, r.triggered_by_type, r.triggered_by_id, r.status, r.attempt, r.retry_of_run_id, r.generation, r.failure_kind, r.failure_message, r.session_id, r.claimed_at, r.started_at, r.finished_at, r.last_heartbeat_at, r.created_at, r.updated_at, r.acked_seq, r.chat_id, r.chat_turn_seq, r.squad_id, r.is_guest, r.workflow_step, r.trigger_context, r.run_mode, r.steerable, r.branch_name, r.leftover_ref, r.context_receipt, r.first_delivery_at, r.delivery_tracking_enabled, r.directory_wait_blocker_id, r.pr_url FROM runs r
 JOIN chats c ON c.workspace_id = r.workspace_id AND c.id = r.chat_id
-WHERE r.workspace_id = $1 AND r.chat_id = $2 AND r.id = $3 AND c.owner_user_id = $4
+WHERE r.workspace_id = $1 AND r.chat_id = $2 AND r.id = $3
+    AND (c.visibility = 'workspace' OR c.owner_user_id = $4)
 FOR UPDATE OF r
 `
 

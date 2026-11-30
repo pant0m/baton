@@ -8,6 +8,7 @@ import {
   ChatsPage,
   ChatsWorkbench,
   CliAuthPage,
+  InviteAcceptPage,
   IssueBoard,
   IssuePage,
   IssuesPage,
@@ -145,6 +146,9 @@ export function DesktopRouter() {
   }
 
   const segments = normalized.slice(1).split("/");
+  if (segments[0] === "invite" && segments[1] && segments.length === 2) {
+    return <InviteAcceptPage token={decodeSegment(segments[1])} />;
+  }
   const rawSlug = segments[0];
   if (!rawSlug) {
     return (

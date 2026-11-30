@@ -72,7 +72,7 @@ func runAudience(ctx context.Context, q *db.Queries, row db.Run) (*uuid.UUID, er
 	if err != nil {
 		return nil, fmt.Errorf("read run audience: %w", err)
 	}
-	return &chat.OwnerUserID, nil
+	return chatAudience(chat), nil
 }
 
 func (s eventSource) canPublishRun(row db.Run, audience *uuid.UUID) bool {

@@ -10,6 +10,7 @@ import { t } from "../i18n";
 import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
 import { NavigationLink } from "../platform/navigation";
+import { ChiefEmptyAction } from "../shared/chief-empty-action";
 import { LoadFeedback } from "../shared/load-feedback";
 import { workflowDisplayName } from "./workflow-display-name";
 import { WorkflowOverview } from "./workflow-overview";
@@ -35,7 +36,13 @@ export function WorkflowsPage() {
         {canWrite && <NavigationLink href={paths.settingsWorkflowNew(slug)} variant="button">{t("workflowNew")}</NavigationLink>}
       </header>
       <LoadFeedback queries={[workflows, statuses, projects]} />
-      {workflows.data?.workflows.length === 0 && <EmptyState icon={<FlowchartIcon />} title={t("workflowsEmpty")} />}
+      {workflows.data?.workflows.length === 0 && (
+        <EmptyState
+          icon={<FlowchartIcon />}
+          title={t("workflowsEmpty")}
+          action={<ChiefEmptyAction prompt={t("emptyAskChiefWorkflowPrompt")} />}
+        />
+      )}
       {workflows.data && statuses.data && workflows.data.workflows.length > 0 && (
         <ul className="divide-y divide-divider overflow-hidden rounded-panel border border-divider bg-surface shadow-(--shadow-card)">
           {workflows.data.workflows.map(workflow => {

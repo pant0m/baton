@@ -249,14 +249,14 @@ func (s *RunService) UpdateSession(ctx context.Context, wsID, owner, runID uuid.
 			return fmt.Errorf("update run session: %w", err)
 		}
 		if run.ChatID.Valid {
-			audience, err := runAudience(ctx, q, run)
-			if err != nil {
-				return err
-			}
-			if audience == nil {
+			chat, err := q.GetChatInternal(ctx, db.GetChatInternalParams{WorkspaceID: wsID, ID: run.ChatID.Bytes})
+			if errors.Is(err, pgx.ErrNoRows) {
 				return ErrRunNotFound
 			}
-			return q.UpsertAgentChatSession(ctx, db.UpsertAgentChatSessionParams{WorkspaceID: wsID, ChatID: run.ChatID.Bytes, OwnerUserID: *audience, AgentID: run.AgentID, RuntimeID: req.RuntimeID, SessionID: req.SessionID, UpdatedAt: now})
+			if err != nil {
+				return fmt.Errorf("load chat for session: %w", err)
+			}
+			return q.UpsertAgentChatSession(ctx, db.UpsertAgentChatSessionParams{WorkspaceID: wsID, ChatID: chat.ID, OwnerUserID: chat.OwnerUserID, AgentID: run.AgentID, RuntimeID: req.RuntimeID, SessionID: req.SessionID, UpdatedAt: now})
 		}
 		if err := q.UpsertAgentIssueSession(ctx, db.UpsertAgentIssueSessionParams{
 			WorkspaceID: wsID, AgentID: run.AgentID, IssueID: run.IssueID.Bytes,

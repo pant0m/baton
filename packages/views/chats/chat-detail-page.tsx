@@ -9,6 +9,7 @@ import {
 import { Avatar, Badge, Button, Callout, ConfirmDialog, Input, StatusDot } from "@baton/ui";
 import { useState } from "react";
 import { t } from "../i18n";
+import { useAuth } from "../platform/auth-context";
 import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
 import { NavigationLink, useNavigation } from "../platform/navigation";
@@ -19,6 +20,7 @@ import { ChatConversationAlerts, ChatConversationPane, useChatConversation } fro
 
 export function ChatDetailPage({ id }: { id: string }) {
   const workspace = useWorkspace();
+  const { me } = useAuth();
   const api = useApi();
   const { push } = useNavigation();
 
@@ -115,6 +117,7 @@ export function ChatDetailPage({ id }: { id: string }) {
   const headerDotTone = executor.runtimeOnline === true ? "online" : executor.runtimeOnline === false ? "offline" : undefined;
   const trimmedTitle = chat.title.trim();
   const showAgentBadge = editingTitle || (trimmedTitle !== "" && trimmedTitle !== agentLabel);
+  const canManageVisibility = chat.ownerUserId === me.user.id || workspace.role !== "member";
 
   return (
     <section className="flex min-h-0 min-w-0 flex-1 flex-col">
@@ -168,6 +171,9 @@ export function ChatDetailPage({ id }: { id: string }) {
                   <h2 className="text-heading font-semibold tracking-tight wrap-anywhere">
                     {chat.title.trim() || agentLabel}
                   </h2>
+                  {chat.visibility === "workspace" && (
+                    <Badge tone="info">{t("chatVisibilityWorkspaceBadge")}</Badge>
+                  )}
                   {chat.archivedAt && <Badge tone="neutral">{t("chatArchivedBadge")}</Badge>}
                   <Button variant="ghost" className="min-h-7 px-2 py-0.5 text-caption" onClick={openTitleEdit}>
                     {t("chatRename")}
@@ -191,6 +197,19 @@ export function ChatDetailPage({ id }: { id: string }) {
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5">
+            {canManageVisibility && !chat.archivedAt && (
+              <Button
+                variant="ghost"
+                className="min-h-8 px-2.5 py-1 text-caption"
+                loading={updateChat.isPending && !editingTitle}
+                onClick={() => updateChat.mutate({
+                  id: chat.id,
+                  input: { visibility: chat.visibility === "workspace" ? "private" : "workspace" },
+                })}
+              >
+                {t(chat.visibility === "workspace" ? "chatMakePrivate" : "chatMakeWorkspace")}
+              </Button>
+            )}
             {chat.archivedAt ? (
               <Button
                 variant="ghost"

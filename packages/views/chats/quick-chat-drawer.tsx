@@ -2,7 +2,7 @@
 
 import { paths, useChat, useCreateChat, useInfiniteChats, type Chat } from "@baton/core";
 import { Avatar, Badge, Button, Callout, CloseIcon, IconButton, Input, PlusIcon, Select, SpeechIcon, StatusDot } from "@baton/ui";
-import { useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { agentName } from "../shared/actor-options";
 import { t } from "../i18n";
 import { useWorkspace } from "../platform/workspace-guard";
@@ -13,7 +13,7 @@ import { LoadFeedback } from "../shared/load-feedback";
 import { ChatAgentStartCards, orderStartableAgents } from "./chat-agent-start";
 import { ChatConversationAlerts, ChatConversationPane, useChatConversation } from "./chat-conversation";
 import { useChatExecutorData } from "./new-chat-dialog";
-import type { QuickChatValue } from "./quick-chat-context";
+import type { QuickChatPrefill, QuickChatValue } from "../platform/quick-chat";
 
 /**
  * A non-modal panel pinned to the bottom-right corner: pick an agent, chat with it live, and hop to the full
@@ -24,11 +24,15 @@ export function QuickChatDrawer({ quickChat }: { quickChat: QuickChatValue }) {
   const api = useApi();
   const titleId = useId();
   const panelRef = useRef<HTMLElement>(null);
-  const { chatId, preselectedAgentId, closeDrawer, selectChat } = quickChat;
+  const {
+    chatId, preselectedAgentId, targetChief, pendingPrefill, closeDrawer, selectChat, clearTargetChief, consumePrefill,
+  } = quickChat;
 
   const chatsQuery = useInfiniteChats(api, workspace.id);
   const activeChatQuery = useChat(api, workspace.id, chatId ?? "", { enabled: Boolean(chatId) });
-  const { agents } = useChatExecutorData();
+  const { agentsQuery, agents } = useChatExecutorData();
+  const createChiefChat = useCreateChat(api, workspace.id);
+  const chiefAutoStartRef = useRef(false);
 
   const recentChats = useMemo(() => {
     const byId = new Map<string, Chat>();
@@ -43,6 +47,46 @@ export function QuickChatDrawer({ quickChat }: { quickChat: QuickChatValue }) {
   const switchable = chatId && activeChat && !recentChats.some(chat => chat.id === chatId)
     ? [activeChat, ...recentChats]
     : recentChats;
+
+  useEffect(() => {
+    if (!targetChief) {
+      chiefAutoStartRef.current = false;
+      return;
+    }
+    if (chatId || !agentsQuery.isSuccess || !chatsQuery.isSuccess) return;
+    const chief = (agents ?? []).find(agent => agent.isChiefOfStaff && agent.archivedAt === null);
+    if (!chief) {
+      clearTargetChief();
+      return;
+    }
+    const existing = recentChats.find(chat => chat.agentId === chief.id && chat.archivedAt === null);
+    if (existing) {
+      selectChat(existing.id);
+      return;
+    }
+    if (chiefAutoStartRef.current) return;
+    chiefAutoStartRef.current = true;
+    createChiefChat.mutate(
+      { agent_id: chief.id },
+      {
+        onSuccess: created => selectChat(created.id),
+        onError: () => {
+          chiefAutoStartRef.current = false;
+          clearTargetChief();
+        },
+      },
+    );
+  }, [
+    targetChief,
+    chatId,
+    agentsQuery.isSuccess,
+    chatsQuery.isSuccess,
+    agents,
+    recentChats,
+    clearTargetChief,
+    selectChat,
+    createChiefChat,
+  ]);
 
   useLayoutEffect(() => {
     panelRef.current?.focus();
@@ -108,7 +152,13 @@ export function QuickChatDrawer({ quickChat }: { quickChat: QuickChatValue }) {
       </header>
 
       {chatId ? (
-        <QuickChatConversation key={chatId} chatId={chatId} onStartNew={() => selectChat(undefined)} />
+        <QuickChatConversation
+          key={chatId}
+          chatId={chatId}
+          pendingPrefill={pendingPrefill}
+          onConsumePrefill={consumePrefill}
+          onStartNew={() => selectChat(undefined)}
+        />
       ) : (
         <QuickChatPicker
           preselectedAgentId={preselectedAgentId}
@@ -225,9 +275,29 @@ function QuickChatPicker({ preselectedAgentId, recentChats, onSelectChat, onClos
   );
 }
 
-function QuickChatConversation({ chatId, onStartNew }: { chatId: string; onStartNew: () => void }) {
+function QuickChatConversation({
+  chatId,
+  pendingPrefill,
+  onConsumePrefill,
+  onStartNew,
+}: {
+  chatId: string;
+  pendingPrefill?: QuickChatPrefill;
+  onConsumePrefill: (prefillId: number) => void;
+  onStartNew: () => void;
+}) {
   const conversation = useChatConversation(chatId);
-  const { chatQuery, agentsQuery, runtimesQuery, membersQuery, detail, chat, notFound, runtime, agentLabel, executor } = conversation;
+  const {
+    chatQuery, agentsQuery, runtimesQuery, membersQuery, detail, chat, notFound, runtime, agentLabel, executor, draftStore,
+  } = conversation;
+  const consumedPrefillRef = useRef<number | undefined>(undefined);
+
+  useEffect(() => {
+    if (!pendingPrefill || consumedPrefillRef.current === pendingPrefill.id) return;
+    consumedPrefillRef.current = pendingPrefill.id;
+    draftStore.getState().setDraft(pendingPrefill.text);
+    onConsumePrefill(pendingPrefill.id);
+  }, [pendingPrefill, draftStore, onConsumePrefill]);
 
   if (notFound || !detail || !chat) {
     return (
@@ -257,6 +327,7 @@ function QuickChatConversation({ chatId, onStartNew }: { chatId: string; onStart
           <div className="grid min-w-0 flex-1 gap-0.5">
             <div className="flex min-w-0 items-center gap-1.5">
               <h3 className="min-w-0 truncate text-control font-medium text-ink">{displayTitle}</h3>
+              {chat.visibility === "workspace" && <Badge tone="info">{t("chatVisibilityWorkspaceBadge")}</Badge>}
               {chat.archivedAt && <Badge tone="neutral">{t("chatArchivedBadge")}</Badge>}
             </div>
             {(showAgentSubline || runtime || executor.status === "ready") && (

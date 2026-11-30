@@ -134,6 +134,8 @@ type Chat struct {
 	ArchivedAt           pgtype.Timestamptz `json:"archived_at"`
 	CreatedAt            time.Time          `json:"created_at"`
 	UpdatedAt            time.Time          `json:"updated_at"`
+	Visibility           string             `json:"visibility"`
+	AutoMode             bool               `json:"auto_mode"`
 }
 
 type ChatMessage struct {
@@ -174,6 +176,17 @@ type Comment struct {
 	AuthorSquadID pgtype.UUID        `json:"author_squad_id"`
 	AuthorIsGuest bool               `json:"author_is_guest"`
 	SourceRunID   pgtype.UUID        `json:"source_run_id"`
+}
+
+type DaemonSetupToken struct {
+	ID          uuid.UUID          `json:"id"`
+	WorkspaceID uuid.UUID          `json:"workspace_id"`
+	UserID      uuid.UUID          `json:"user_id"`
+	TokenHash   string             `json:"token_hash"`
+	TokenPrefix string             `json:"token_prefix"`
+	ExpiresAt   time.Time          `json:"expires_at"`
+	UsedAt      pgtype.Timestamptz `json:"used_at"`
+	CreatedAt   time.Time          `json:"created_at"`
 }
 
 type Issue struct {
@@ -617,6 +630,21 @@ type Workspace struct {
 	IssuePrefix  string    `json:"issue_prefix"`
 	CreatedAt    time.Time `json:"created_at"`
 	IssueCounter int32     `json:"issue_counter"`
+}
+
+type WorkspaceInvite struct {
+	ID          uuid.UUID          `json:"id"`
+	WorkspaceID uuid.UUID          `json:"workspace_id"`
+	Email       string             `json:"email"`
+	Role        string             `json:"role"`
+	TokenHash   string             `json:"token_hash"`
+	TokenPrefix string             `json:"token_prefix"`
+	InvitedBy   uuid.UUID          `json:"invited_by"`
+	ExpiresAt   time.Time          `json:"expires_at"`
+	AcceptedBy  pgtype.UUID        `json:"accepted_by"`
+	AcceptedAt  pgtype.Timestamptz `json:"accepted_at"`
+	RevokedAt   pgtype.Timestamptz `json:"revoked_at"`
+	CreatedAt   time.Time          `json:"created_at"`
 }
 
 type WorkspaceUsageBudget struct {

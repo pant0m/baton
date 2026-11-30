@@ -1269,6 +1269,23 @@ func safeWorktreeFailureCode(kind string) string {
 // maxContextAckSkills mirrors the server's bound on a reported staged skill count.
 const maxContextAckSkills = 1000
 
+func buildRunInstructions(bundle *protocol.RunExecutionBundle, scope string) string {
+	instructions := bundle.Agent.Instructions
+	if scope != "chat" {
+		return instructions
+	}
+	chatType := "private chat"
+	if bundle.Chat != nil && bundle.Chat.Visibility == "workspace" {
+		chatType = "shared workspace topic"
+	}
+	if bundle.Agent.IsChiefOfStaff {
+		instructions += "\nYou are the workspace Chief of Staff (接力官). In this " + chatType + ", when asked by a workspace admin or owner, you have write access via $BATON_CLI to inspect runtimes and create or update projects, project resources, agents, squads, and issues. Follow the bundled baton-chief-of-staff skill."
+	} else {
+		instructions += "\nThis " + chatType + " has read-only access to Baton. For a request to create a Baton issue, propose a draft and ask the member to confirm the message's create action. Harness task lists are private scratchpads and cannot provide a Baton issue number."
+	}
+	return instructions + chatModeInstructions(bundle)
+}
+
 func (d *daemon) runSession(parent, ctx context.Context, ar *activeRun, bundle *protocol.RunExecutionBundle, fail func(error)) (runExecutionOutcome, func()) {
 	defer ar.closeSessionReady()
 	runID := bundle.Run.ID
@@ -1370,14 +1387,7 @@ func (d *daemon) runSession(parent, ctx context.Context, ar *activeRun, bundle *
 		scope = "issue"
 	}
 
-	instructions := bundle.Agent.Instructions
-	if scope == "chat" {
-		if bundle.Agent.IsChiefOfStaff {
-			instructions += "\nYou are the workspace Chief of Staff (接力官). In this private chat, when asked by a workspace admin or owner, you have write access via $BATON_CLI to inspect runtimes and create or update projects, project resources, agents, squads, and issues. Follow the bundled baton-chief-of-staff skill."
-		} else {
-			instructions += "\nThis private chat has read-only access to Baton. For a request to create a Baton issue, propose a draft and ask the member to confirm the message's create action. Harness task lists are private scratchpads and cannot provide a Baton issue number."
-		}
-	}
+	instructions := buildRunInstructions(bundle, scope)
 	options := agent.RunOptions{
 		WorkDir: work.Name(), SessionDir: dir, SessionID: sessionID,
 		Prompt: buildRunPromptWithWorktree(bundle, resumed, work.localWorktree), SystemPrompt: instructions, Model: bundle.Agent.Model, ThinkingLevel: bundle.Agent.ThinkingLevel,

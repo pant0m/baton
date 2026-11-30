@@ -96,6 +96,7 @@ test("settings paths resolve to their views", () => {
   expect(settingsViewOf(slug, root)).toEqual({ section: "statuses" });
   expect(settingsViewOf(slug, `${root}/`)).toEqual({ section: "statuses" });
   expect(settingsViewOf(slug, paths.settingsGeneral(slug))).toEqual({ section: "general" });
+  expect(settingsViewOf(slug, paths.settingsMembers(slug))).toEqual({ section: "members" });
   expect(settingsViewOf(slug, paths.settingsStatuses(slug))).toEqual({ section: "statuses" });
   expect(settingsViewOf(slug, paths.mcpSettings(slug))).toEqual({ section: "mcpSettings" });
   expect(settingsViewOf(slug, paths.settingsWebhooks(slug))).toEqual({ section: "webhooks" });

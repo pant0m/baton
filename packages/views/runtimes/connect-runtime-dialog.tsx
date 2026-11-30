@@ -1,12 +1,13 @@
 "use client";
 
-import { paths } from "@baton/core";
-import { Button, Callout, Dialog, DialogBody, DialogFooter, useCopy } from "@baton/ui";
+import { paths, useCreateDaemonSetupTokenMutation } from "@baton/core";
+import { Button, Callout, CopyButton, Dialog, DialogBody, DialogFooter, useCopy } from "@baton/ui";
 import { Fragment, useState } from "react";
-import { t } from "../i18n";
+import { formatDateTimeShort, t } from "../i18n";
 import { useApi } from "../platform/api-context";
 import { useWorkspace } from "../platform/workspace-guard";
 import { NavigationLink } from "../platform/navigation";
+import { errorMessage } from "../shared/error-message";
 import {
   connectCommands, defaultServerUrl, desktopReleasesUrl, newOnlineRuntime, resolveServerUrl,
   type ConnectStep, type ConnectTarget,
@@ -27,8 +28,9 @@ export function ConnectRuntimeDialog({ knownOnline, onClose }: {
   knownOnline: ReadonlySet<string>;
   onClose: () => void;
 }) {
-  const { slug } = useWorkspace();
+  const { id: wsId, slug } = useWorkspace();
   const api = useApi();
+  const createSetupToken = useCreateDaemonSetupTokenMutation(api, wsId);
   // Realtime events refresh the list right away; the faster poll covers a dropped connection.
   const runtimes = useRuntimes({ refetchInterval: 5_000 }).data?.runtimes ?? [];
   const connected = newOnlineRuntime(runtimes, knownOnline);
@@ -49,6 +51,61 @@ export function ConnectRuntimeDialog({ knownOnline, onClose }: {
     <Dialog title={t("runtimeConnect")} onClose={onClose} size="lg">
       <DialogBody>
         <div className="grid gap-4">
+          <details className="rounded-panel border border-action/30 bg-info-surface/40 px-3.5 py-2.5">
+            <summary className="cursor-pointer select-none">
+              <span className="inline-flex flex-wrap items-baseline gap-x-2 gap-y-0.5 align-middle">
+                <span className="font-semibold text-ink">{t("runtimeAiSetupTitle")}</span>
+                <span className="text-caption text-muted">{t("runtimeAiSetupSubtitle")}</span>
+              </span>
+            </summary>
+            <div className="mt-3 grid gap-3 border-t border-divider/80 pt-3">
+              <p className="text-caption leading-relaxed text-muted">{t("runtimeAiSetupDesc")}</p>
+              {createSetupToken.isError && (
+                <Callout tone="warning" role="alert">{errorMessage(createSetupToken.error)}</Callout>
+              )}
+              {createSetupToken.data ? (
+                <div className="grid gap-2.5">
+                  <p className="text-caption text-muted">
+                    {t("runtimeAiSetupMeta", {
+                      prefix: createSetupToken.data.tokenPrefix,
+                      expires: formatDateTimeShort(createSetupToken.data.expiresAt),
+                    })}
+                  </p>
+                  <pre className="max-h-48 overflow-auto rounded-control border border-divider bg-surface p-3 font-mono text-caption whitespace-pre-wrap wrap-anywhere text-ink select-all">
+                    {createSetupToken.data.prompt}
+                  </pre>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <CopyButton
+                      variant="primary"
+                      size="sm"
+                      value={createSetupToken.data.prompt}
+                      copyLabel={t("runtimeAiSetupCopy")}
+                      copiedLabel={t("runtimeAiSetupCopied")}
+                      failedLabel={t("runtimeAiSetupCopyFailed")}
+                    />
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      loading={createSetupToken.isPending}
+                      onClick={() => createSetupToken.mutate()}
+                    >
+                      {t("runtimeAiSetupRegenerate")}
+                    </Button>
+                  </div>
+                </div>
+              ) : (
+                <div>
+                  <Button
+                    size="sm"
+                    loading={createSetupToken.isPending}
+                    onClick={() => createSetupToken.mutate()}
+                  >
+                    {t("runtimeAiSetupGenerate")}
+                  </Button>
+                </div>
+              )}
+            </div>
+          </details>
           <p className="text-muted">{t("runtimeConnectIntro")}</p>
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div role="group" aria-label={t("runtimeConnectTarget")} className="flex flex-wrap gap-2">

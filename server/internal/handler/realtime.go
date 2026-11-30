@@ -28,16 +28,6 @@ func (h *Handler) upgradeRealtime(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, "forbidden", "forbidden")
 		return
 	}
-	_, _, err = h.workspaces.GetForMember(r.Context(), wsID, user.ID)
-	switch {
-	case errors.Is(err, service.ErrNotMember):
-		writeError(w, http.StatusForbidden, "forbidden", "forbidden")
-		return
-	case err != nil:
-		h.deps.Logger.Error("load realtime workspace membership", "error", err)
-		writeError(w, http.StatusInternalServerError, "internal", "internal error")
-		return
-	}
 	upgrader := websocket.Upgrader{
 		HandshakeTimeout: 5 * time.Second,
 		CheckOrigin:      h.realtimeOriginAllowed,
@@ -59,6 +49,16 @@ func (h *Handler) upgradeRealtime(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer con.Release()
+	_, _, err = h.workspaces.GetForMember(r.Context(), wsID, user.ID)
+	switch {
+	case errors.Is(err, service.ErrNotMember):
+		writeError(w, http.StatusForbidden, "forbidden", "forbidden")
+		return
+	case err != nil:
+		h.deps.Logger.Error("load realtime workspace membership", "error", err)
+		writeError(w, http.StatusInternalServerError, "internal", "internal error")
+		return
+	}
 	// A revoke during the first auth check can precede reservation.
 	// After reservation, DisconnectUser can find the connection.
 	if token, bearer := middleware.AccessTokenFrom(r.Context()); bearer {
@@ -140,7 +140,7 @@ func (p realtimePublisher) Publish(event service.Event) {
 		return
 	}
 	p.hub.Publish(wire.WorkspaceID, wire.UserID, frame)
-	if p.webhooks != nil && wire.UserID == nil {
+	if p.webhooks != nil && wire.UserID == nil && !event.Shared {
 		p.webhooks.Enqueue(event)
 	}
 }
@@ -149,11 +149,11 @@ func (p realtimePublisher) Publish(event service.Event) {
 // panics on a mismatched Value: every assertion is checked and reported as an
 // error, so Publish logs and drops the event instead of recovering.
 func realtimePayload(event service.Event) (any, error) {
-	private, err := privateRealtimeEvent(event)
+	chatScoped, err := isChatRealtimeEvent(event)
 	if err != nil {
 		return nil, err
 	}
-	if private && event.UserID == nil {
+	if chatScoped && event.UserID == nil && !event.Shared {
 		return nil, fmt.Errorf("realtime event %q: missing chat audience", event.Type)
 	}
 	switch event.Type {
@@ -163,7 +163,7 @@ func realtimePayload(event service.Event) (any, error) {
 		return mapRealtimeValue(event, toCommentResponse)
 	case service.EventProjectCreated, service.EventProjectUpdated:
 		return mapRealtimeValue(event, toProjectResponse)
-	case service.EventIssueDeleted, service.EventProjectDeleted, service.EventRuntimeChanged, service.EventAgentChanged, service.EventSkillChanged, service.EventMCPChanged, service.EventSquadChanged, service.EventChatDeleted, service.EventLabelChanged, service.EventWorkspaceChanged, service.EventIssueViewChanged:
+	case service.EventIssueDeleted, service.EventProjectDeleted, service.EventRuntimeChanged, service.EventAgentChanged, service.EventSkillChanged, service.EventMCPChanged, service.EventSquadChanged, service.EventChatDeleted, service.EventLabelChanged, service.EventWorkspaceChanged, service.EventMemberChanged, service.EventInviteChanged, service.EventIssueViewChanged:
 		return mapRealtimeValue(event, func(id uuid.UUID) map[string]uuid.UUID { return map[string]uuid.UUID{"id": id} })
 	case service.EventChatChanged:
 		return mapRealtimeValue(event, func(row db.Chat) map[string]uuid.UUID { return map[string]uuid.UUID{"id": row.ID} })
@@ -230,9 +230,8 @@ func mapRealtimeValue[T, R any](event service.Event, convert func(T) R) (any, er
 	return convert(value), nil
 }
 
-// privateRealtimeEvent reports whether event is chat-scoped and so must only
-// reach its owner (event.UserID).
-func privateRealtimeEvent(event service.Event) (bool, error) {
+// isChatRealtimeEvent reports whether an event requires an explicit chat audience.
+func isChatRealtimeEvent(event service.Event) (bool, error) {
 	switch event.Type {
 	case service.EventChatChanged, service.EventChatDeleted, service.EventChatMessageChanged:
 		return true, nil

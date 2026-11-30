@@ -439,7 +439,11 @@ func (s *AccountService) CompleteOAuthLogin(ctx context.Context, provider, subje
 		user, err = q.GetUserByEmail(ctx, email)
 		switch {
 		case errors.Is(err, pgx.ErrNoRows):
-			if !SignupAllowed(s.config, email) {
+			allowed, signupErr := s.signupAllowed(ctx, q, email, now)
+			if signupErr != nil {
+				return signupErr
+			}
+			if !allowed {
 				return ErrSignupNotAllowed
 			}
 			user, err = q.CreateUser(ctx, db.CreateUserParams{

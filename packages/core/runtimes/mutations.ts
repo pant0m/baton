@@ -49,3 +49,9 @@ export function useDeleteRuntimeMutation(api: ApiClient, wsId: string) {
     },
   });
 }
+
+export function useCreateDaemonSetupTokenMutation(api: ApiClient, wsId: string) {
+  return useMutation({
+    mutationFn: () => api.createDaemonSetupToken({ workspaceId: wsId }),
+  });
+}

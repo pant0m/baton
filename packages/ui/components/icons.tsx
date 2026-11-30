@@ -202,3 +202,16 @@ export function InboxIcon() {
 export function ChevronsUpDownIcon() {
   return <Icon className="size-3.5 shrink-0"><path d="m8 9 4-4 4 4m-8 6 4 4 4-4" /></Icon>;
 }
+
+export function SplitPaneIcon() {
+  return <Icon className="size-3.5 shrink-0">
+    <rect x="3" y="4" width="18" height="16" rx="2" />
+    <path d="M10 4v16" />
+  </Icon>;
+}
+
+export function CollapseColumnIcon() {
+  return <Icon className="size-3.5 shrink-0">
+    <path d="M6 5v14M15 8l-4 4 4 4" />
+  </Icon>;
+}

@@ -121,7 +121,7 @@ func TestEngineRegistry(t *testing.T) {
 			t.Errorf("%s = %+v, %t", kind, engine, ok)
 		}
 	}
-	if _, ok := LookupEngine("opencode"); ok {
+	if _, ok := LookupEngine("missing-engine"); ok {
 		t.Fatal("unknown engine resolved")
 	}
 }

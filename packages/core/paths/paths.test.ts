@@ -20,6 +20,7 @@ test.each([
 
 test("paths match the web routes", () => {
   expect(paths.login()).toBe("/login");
+  expect(paths.inviteAccept("bati_a/b")).toBe("/invite/bati_a%2Fb");
   expect(paths.onboarding()).toBe("/onboarding");
   expect(paths.workspace("acme")).toBe("/acme");
   expect(paths.projects("acme")).toBe("/acme/projects");
@@ -27,6 +28,7 @@ test("paths match the web routes", () => {
   expect(paths.settings("acme")).toBe("/acme/settings");
   expect(paths.myIssues("acme")).toBe("/acme/my-issues");
   expect(paths.settingsGeneral("acme")).toBe("/acme/settings/general");
+  expect(paths.settingsMembers("acme")).toBe("/acme/settings/members");
   expect(paths.settingsLabels("acme")).toBe("/acme/settings/labels");
   expect(paths.settingsProfile("acme")).toBe("/acme/settings/profile");
   expect(paths.settingsTokens("acme")).toBe("/acme/settings/tokens");

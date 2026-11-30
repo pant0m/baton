@@ -1,4 +1,5 @@
 export * from "./auth/cli-auth-page";
+export * from "./auth/invite-accept-page";
 export * from "./auth/login-page";
 export * from "./layout/app-shell";
 export { useAuth } from "./platform/auth-context";

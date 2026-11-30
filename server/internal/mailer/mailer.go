@@ -8,6 +8,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
+	"mime"
 	"net"
 	"net/http"
 	"net/mail"
@@ -26,11 +28,17 @@ const (
 
 type Sender interface {
 	SendVerificationCode(ctx context.Context, toEmail, code string) error
+	SendWorkspaceInvite(ctx context.Context, toEmail, workspaceName, inviterName, role, inviteURL string) error
 }
 
 type noopSender struct{}
 
 func (noopSender) SendVerificationCode(context.Context, string, string) error { return nil }
+
+func (noopSender) SendWorkspaceInvite(ctx context.Context, toEmail, workspaceName, inviterName, role, _ string) error {
+	slog.InfoContext(ctx, "workspace invite email delivery unavailable", "recipient", toEmail, "workspace", workspaceName, "inviter", inviterName, "role", role)
+	return nil
+}
 
 func IsNoop(s Sender) bool {
 	if s == nil {
@@ -84,8 +92,18 @@ type ResendSender struct {
 }
 
 func (s *ResendSender) SendVerificationCode(ctx context.Context, toEmail, code string) error {
-	toEmail = sanitizeHeaderLine(toEmail)
 	code = sanitizeHeaderLine(code)
+	return s.send(ctx, toEmail, fmt.Sprintf("Your Baton sign-in code is %s", code),
+		fmt.Sprintf("Your Baton verification code is %s.\n\nThis code expires in 10 minutes.", code))
+}
+
+func (s *ResendSender) SendWorkspaceInvite(ctx context.Context, toEmail, workspaceName, inviterName, role, inviteURL string) error {
+	subject, body := workspaceInviteMessage(workspaceName, inviterName, role, inviteURL)
+	return s.send(ctx, toEmail, subject, body)
+}
+
+func (s *ResendSender) send(ctx context.Context, toEmail, subject, message string) error {
+	toEmail = sanitizeHeaderLine(toEmail)
 	from := sanitizeHeaderLine(s.From)
 	if from == "" {
 		from = defaultFromAddress
@@ -97,8 +115,8 @@ func (s *ResendSender) SendVerificationCode(ctx context.Context, toEmail, code s
 	payload := map[string]any{
 		"from":    from,
 		"to":      []string{toEmail},
-		"subject": fmt.Sprintf("Your Baton sign-in code is %s", code),
-		"text":    fmt.Sprintf("Your Baton verification code is %s.\n\nThis code expires in 10 minutes.", code),
+		"subject": subject,
+		"text":    message,
 	}
 	body, err := json.Marshal(payload)
 	if err != nil {
@@ -137,8 +155,18 @@ type SMTPSender struct {
 }
 
 func (s *SMTPSender) SendVerificationCode(ctx context.Context, toEmail, code string) error {
-	toEmail = sanitizeHeaderLine(toEmail)
 	code = sanitizeHeaderLine(code)
+	return s.send(ctx, toEmail, fmt.Sprintf("Your Baton sign-in code is %s", code),
+		fmt.Sprintf("Your Baton verification code is %s.\n\nThis code expires in 10 minutes.", code))
+}
+
+func (s *SMTPSender) SendWorkspaceInvite(ctx context.Context, toEmail, workspaceName, inviterName, role, inviteURL string) error {
+	subject, body := workspaceInviteMessage(workspaceName, inviterName, role, inviteURL)
+	return s.send(ctx, toEmail, subject, body)
+}
+
+func (s *SMTPSender) send(ctx context.Context, toEmail, subject, message string) error {
+	toEmail = sanitizeHeaderLine(toEmail)
 	fromHeader := sanitizeHeaderLine(s.From)
 	if fromHeader == "" {
 		fromHeader = defaultFromAddress
@@ -212,11 +240,12 @@ func (s *SMTPSender) SendVerificationCode(ctx context.Context, toEmail, code str
 	msg := strings.Join([]string{
 		"From: " + fromHeader,
 		"To: " + toEmail,
-		fmt.Sprintf("Subject: Your Baton sign-in code is %s", code),
+		"Subject: " + mime.QEncoding.Encode("UTF-8", sanitizeHeaderLine(subject)),
 		"MIME-Version: 1.0",
 		"Content-Type: text/plain; charset=UTF-8",
 		"",
-		fmt.Sprintf("Your Baton verification code is %s.\r\n\r\nThis code expires in 10 minutes.\r\n", code),
+		strings.ReplaceAll(message, "\n", "\r\n"),
+		"",
 	}, "\r\n")
 	if _, err := io.WriteString(wc, msg); err != nil {
 		_ = wc.Close()
@@ -226,6 +255,11 @@ func (s *SMTPSender) SendVerificationCode(ctx context.Context, toEmail, code str
 		return fmt.Errorf("finish SMTP DATA: %w", err)
 	}
 	return client.Quit()
+}
+
+func workspaceInviteMessage(workspaceName, inviterName, role, inviteURL string) (string, string) {
+	subject := "You're invited to join " + sanitizeHeaderLine(workspaceName) + " on Baton"
+	return subject, fmt.Sprintf("%s invited you to join %s on Baton as %s.\n\nAccept your invitation:\n%s", inviterName, workspaceName, role, inviteURL)
 }
 
 func sanitizeHeaderLine(s string) string {

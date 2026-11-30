@@ -5,6 +5,7 @@ import { CloseIcon, IconButton, NavTabs, PanelDialog } from "@baton/ui";
 import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { t } from "../i18n";
 import { useDesktopBridge } from "../platform/desktop-bridge";
+import { useQuickChat } from "../platform/quick-chat";
 import { useWorkspace } from "../platform/workspace-guard";
 import { NavigationLink, NavigationProvider, useNavigation, type NavigationAdapter } from "../platform/navigation";
 import {
@@ -128,9 +129,16 @@ export function SettingsDialogProvider({ children }: { children: ReactNode }) {
   const outer = useNavigation();
   const { slug } = useWorkspace();
   const hasDesktop = useDesktopBridge() !== null;
+  const quickChat = useQuickChat();
+  const quickChatOpen = quickChat?.open ?? false;
   const root = paths.settings(slug);
   const onRoute = matchesSection(outer.pathname, root);
   const [dialogPath, setDialogPath] = useState<string>();
+  const [wasQuickChatOpen, setWasQuickChatOpen] = useState(quickChatOpen);
+  if (quickChatOpen !== wasQuickChatOpen) {
+    setWasQuickChatOpen(quickChatOpen);
+    if (quickChatOpen && dialogPath !== undefined && !onRoute) setDialogPath(undefined);
+  }
   const settingsPath = onRoute ? outer.pathname : dialogPath;
 
   const navigation = useMemo<NavigationAdapter>(() => {

@@ -48,6 +48,8 @@ const parsedChat = {
   ownerUserId: "user-1",
   agentId: "agent-1",
   title: "Debug build",
+  visibility: "private",
+  autoMode: false,
   nextTurnSeq: 2,
   pendingDraftRecovery: null,
   archivedAt: null,

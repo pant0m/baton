@@ -31,6 +31,7 @@ const (
 var accessTokenPattern = regexp.MustCompile(`^bat_[0-9a-f]{40}$`)
 
 type authContextKey struct{}
+type setupTokenContextKey struct{}
 
 type UserPrincipal struct {
 	user      db.User
@@ -43,6 +44,7 @@ type UserPrincipal struct {
 type Deps struct {
 	Account            *service.AccountService
 	Tokens             *service.TokenService
+	SetupTokens        *service.SetupTokenService
 	Runs               *service.RunService
 	Config             config.Config
 	Now                func() time.Time
@@ -88,6 +90,36 @@ func RequireUser(deps Deps) func(http.Handler) http.Handler {
 	return deps.requirePrincipal(false)
 }
 
+func SetupTokenFrom(ctx context.Context) (service.SetupTokenPrincipal, bool) {
+	principal, ok := ctx.Value(setupTokenContextKey{}).(service.SetupTokenPrincipal)
+	return principal, ok
+}
+
+func RequireSetupToken(deps Deps) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			plain, bearer := bearerToken(r)
+			if !bearer || len(r.Header.Values("Authorization")) != 1 || !strings.HasPrefix(plain, service.DaemonSetupTokenPrefix) {
+				httpresponse.Error(w, http.StatusUnauthorized, "unauthorized", "unauthorized", "")
+				return
+			}
+			principal, err := deps.SetupTokens.Authenticate(r.Context(), plain)
+			switch {
+			case errors.Is(err, service.ErrInvalidSetupToken):
+				httpresponse.Error(w, http.StatusUnauthorized, "unauthorized", "unauthorized", "")
+			case err != nil:
+				if r.Context().Err() == nil {
+					deps.Logger.Error("authenticate daemon setup token", "error", err)
+				}
+				httpresponse.Error(w, http.StatusInternalServerError, "internal", "internal error", "")
+			default:
+				ctx := context.WithValue(r.Context(), setupTokenContextKey{}, principal)
+				next.ServeHTTP(w, r.WithContext(ctx))
+			}
+		})
+	}
+}
+
 func RequireActor(deps Deps) func(http.Handler) http.Handler {
 	return deps.requirePrincipal(true)
 }
@@ -101,12 +133,12 @@ func bearerToken(r *http.Request) (string, bool) {
 	return strings.TrimLeft(header[schemeEnd:], " \t"), strings.EqualFold(header[:schemeEnd], "Bearer")
 }
 
-// RejectRunToken preserves public endpoints while denying run credentials off the allowlist.
+// RejectRunToken keeps restricted bearer credentials off public endpoints.
 func RejectRunToken(deps Deps) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			raw, bearer := bearerToken(r)
-			if bearer && strings.HasPrefix(raw, "bat_run_") {
+			if bearer && (strings.HasPrefix(raw, "bat_run_") || strings.HasPrefix(raw, service.DaemonSetupTokenPrefix)) {
 				RequireUser(deps)(next).ServeHTTP(w, r)
 				return
 			}

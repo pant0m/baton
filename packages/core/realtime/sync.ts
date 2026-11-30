@@ -212,6 +212,13 @@ export function applyRealtimeEvents(client: QueryClient, wsId: string, events: r
       case "workspace:changed":
         workspaceChanged = true;
         break;
+      case "member:changed":
+        include(workKeys.members(wsId));
+        workspaceChanged = true;
+        break;
+      case "invite:changed":
+        include(workKeys.invites(wsId));
+        break;
       case "issue_status:changed":
         include(workKeys.statuses(wsId));
         includeWorkflows();

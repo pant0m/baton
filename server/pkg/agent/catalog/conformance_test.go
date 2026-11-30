@@ -77,7 +77,53 @@ cat <<'EOF'
 {"type":"usage","provider":"ollama","model":"qwen2.5-coder:7b","input_tokens":12,"output_tokens":5,"cache_read_tokens":2}
 {"type":"end","session_id":"s1"}
 EOF`,
+	"opencode": `cat <<'EOF'
+{"type":"step_start","sessionID":"s1"}
+{"type":"reasoning","part":{"text":"plan"}}
+{"type":"text","part":{"text":"Hello"}}
+{"type":"tool_use","part":{"callID":"call-1","tool":"read","state":{"status":"completed","input":{"path":"a"},"output":"done"}}}
+{"type":"text","part":{"text":"Bye"}}
+EOF`,
+	"gemini": `cat <<'EOF'
+{"type":"init","session_id":"s1"}
+{"type":"message","role":"user","content":"say hello"}
+{"type":"message","role":"assistant","content":"Hel","delta":true}
+{"type":"message","role":"assistant","content":"lo","delta":true}
+{"type":"tool_use","tool_id":"call-1","tool_name":"read","parameters":{"path":"a"}}
+{"type":"tool_result","tool_id":"call-1","status":"success","output":"done"}
+{"type":"message","role":"assistant","content":"Bye","delta":true}
+{"type":"result","status":"success"}
+EOF`,
+	"cursor_cli": `cat <<'EOF'
+{"type":"system","subtype":"init","session_id":"s1"}
+{"type":"user","message":{"content":[{"type":"text","text":"say hello"}]}}
+{"type":"assistant","message":{"content":[{"type":"text","text":"Hello"}]}}
+{"type":"tool_call","subtype":"started","call_id":"call-1","tool_call":{"readToolCall":{"args":{"path":"a"}}}}
+{"type":"tool_call","subtype":"completed","call_id":"call-1","tool_call":{"readToolCall":{"result":{"success":{"content":"done"}}}}}
+{"type":"assistant","message":{"content":[{"type":"text","text":"Bye"}]}}
+{"type":"result","subtype":"success","result":"Bye"}
+EOF`,
+	"cline": `cat <<'EOF'
+{"type":"say","say":"text","text":"Hel","partial":true}
+{"type":"say","say":"text","text":"Hello"}
+{"type":"say","say":"reasoning","text":"plan"}
+{"type":"say","say":"completion_result","text":"Bye"}
+EOF`,
+	"qwen":    blockReply,
+	"amp":     blockReply,
+	"copilot": plainReply,
+	"kiro":    plainReply,
 }
+
+// Each fixture uses events available in the engine's requested headless mode.
+const plainReply = "printf 'Hello\\n\\nBye\\n'"
+const blockReply = `cat <<'EOF'
+{"type":"system","session_id":"s1"}
+{"type":"assistant","message":{"content":[{"type":"text","text":"Hello"},{"type":"tool_use","id":"call-1","name":"read","input":{"path":"a"}}]}}
+{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"call-1","content":"done"}]}}
+{"type":"assistant","message":{"content":[{"type":"text","text":"Bye"}]}}
+{"type":"result","is_error":false,"result":"Bye"}
+EOF`
 
 type toolStep struct {
 	kind, callID string
@@ -123,12 +169,22 @@ func canonical(t *testing.T, n protocol.NormalizedRunEvent) string {
 }
 
 func TestAdaptersEmitTheCanonicalRunEventContract(t *testing.T) {
-	want := summary{
+	full := summary{
 		reply: "Hello\n\nBye", thinking: "plan", toolDone: true, turnEnded: true,
 		tools: []toolStep{{kind: protocol.EventKindToolStart, callID: "call-1"}, {kind: protocol.EventKindToolEnd, callID: "call-1"}},
 	}
 	for _, engine := range agent.Engines() {
 		t.Run(engine.Kind, func(t *testing.T) {
+			want := full
+			sessionID := "s1"
+			switch engine.Kind {
+			case agent.KindGemini, agent.KindCursor, agent.KindQwen, agent.KindAmp:
+				want.thinking = ""
+			case agent.KindCline:
+				sessionID, want.tools, want.toolDone = "", nil, false
+			case agent.KindCopilot, agent.KindKiro:
+				sessionID, want.thinking, want.tools, want.toolDone = "", "", nil, false
+			}
 			body, ok := replyScripts[engine.Kind]
 			if !ok {
 				t.Fatalf("no conformance script for engine %q", engine.Kind)
@@ -162,7 +218,7 @@ func TestAdaptersEmitTheCanonicalRunEventContract(t *testing.T) {
 			}
 			<-drained
 			result, err := session.Wait()
-			if err != nil || result.Outcome != "completed" || result.FinalText == "" || result.SessionID != "s1" {
+			if err != nil || result.Outcome != "completed" || result.FinalText == "" || result.SessionID != sessionID {
 				t.Fatalf("result = %+v, %v", result, err)
 			}
 

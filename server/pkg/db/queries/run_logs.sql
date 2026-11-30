@@ -55,7 +55,7 @@ SELECT e.seq, e.kind, e.payload, e.created_at FROM run_events e
 JOIN runs r ON r.workspace_id = e.workspace_id AND r.id = e.run_id
 JOIN chats c ON c.workspace_id = r.workspace_id AND c.id = r.chat_id
 WHERE e.workspace_id = @workspace_id AND e.run_id = @run_id AND r.chat_id = @chat_id
-    AND c.owner_user_id = @owner_user_id AND e.seq > @after_seq
+    AND (c.visibility = 'workspace' OR c.owner_user_id = @owner_user_id) AND e.seq > @after_seq
 ORDER BY e.seq LIMIT @page_size;
 
 -- name: ListRunEventsInternal :many

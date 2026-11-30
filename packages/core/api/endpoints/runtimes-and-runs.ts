@@ -1,5 +1,8 @@
 import { AgentWorkloadListSchema } from "../../agents/schema";
-import { RuntimeListSchema, BrowseDirsResponseSchema, LocalSkillScanSchema, RuntimeModelListSchema, DeleteRuntimeResultSchema, RuntimeProviderListSchema } from "../../runtimes/schema";
+import {
+  BrowseDirsResponseSchema, DaemonSetupTokenResponseSchema, DeleteRuntimeResultSchema, LocalSkillScanSchema,
+  RuntimeListSchema, RuntimeModelListSchema, RuntimeProviderListSchema,
+} from "../../runtimes/schema";
 import { RunSchema, RunListSchema, RunEventPageSchema, RunUsageListSchema, RunInputListSchema, FallbackRunInputResultSchema } from "../../runs/schema";
 import { IssueUsageSchema, UsageBudgetSchema, UsageSummarySchema } from "../../usage/schema";
 import type { ApiClient } from "../client-contract";
@@ -60,6 +63,13 @@ export function runtimeAndRunEndpoints({ request, requestText }: RequestContext)
     },
     deleteRuntime(runtimeId, scope = {}) {
       return request(() => runtimePath(runtimeId), { ...scope, method: "DELETE" }, data => DeleteRuntimeResultSchema.parse(data));
+    },
+    createDaemonSetupToken(scope = {}) {
+      return request(
+        "/api/daemon/setup-tokens",
+        { ...scope, method: "POST" },
+        data => DaemonSetupTokenResponseSchema.parse(data),
+      );
     },
     getUsageSummary({ range, scope }, options = {}) {
       return request(() => withQuery("/api/usage/summary", { range, scope }), options, data => UsageSummarySchema.parse(data));

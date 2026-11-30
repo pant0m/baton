@@ -6,6 +6,7 @@ export function matchesSection(pathname: string, href: string): boolean {
 
 export const paths = {
   login: () => "/login",
+  inviteAccept: (token: string) => `/invite/${encodeURIComponent(token)}`,
   onboarding: () => "/onboarding",
   workspace: (slug: string) => `/${slug}`,
   issues: (slug: string) => `/${slug}/issues`,
@@ -28,6 +29,7 @@ export const paths = {
   run: (slug: string, id: string) => `/${slug}/runs/${encodeURIComponent(id)}`,
   settings: (slug: string) => `/${slug}/settings`,
   settingsGeneral: (slug: string) => `/${slug}/settings/general`,
+  settingsMembers: (slug: string) => `/${slug}/settings/members`,
   settingsLabels: (slug: string) => `/${slug}/settings/labels`,
   settingsProfile: (slug: string) => `/${slug}/settings/profile`,
   settingsTokens: (slug: string) => `/${slug}/settings/tokens`,

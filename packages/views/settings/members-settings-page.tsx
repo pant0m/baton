@@ -1,0 +1,428 @@
+"use client";
+
+import {
+  membersQueryOptions,
+  useCreateWorkspaceInviteMutation,
+  useRemoveMemberMutation,
+  useRevokeWorkspaceInviteMutation,
+  useUpdateMemberRoleMutation,
+  workspaceInvitesQueryOptions,
+  type CreateWorkspaceInviteResponse,
+  type Member,
+  type WorkspaceInvite,
+  type WorkspaceRole,
+} from "@baton/core";
+import {
+  Avatar,
+  Badge,
+  Button,
+  Callout,
+  ConfirmDialog,
+  CopyButton,
+  DataTable,
+  Dialog,
+  Field,
+  Input,
+  Select,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeaderCell,
+  TableRow,
+} from "@baton/ui";
+import { useQuery } from "@tanstack/react-query";
+import { useState, type FormEvent } from "react";
+import { formatDateTimeShort, t } from "../i18n";
+import { useApi } from "../platform/api-context";
+import { useAuth } from "../platform/auth-context";
+import { useWorkspace } from "../platform/workspace-guard";
+import { errorDescriber, validationField } from "../shared/error-message";
+import { LoadFeedback } from "../shared/load-feedback";
+import { RoleBadge, SettingsCard } from "./settings-controls";
+
+const memberErrorMessage = errorDescriber({
+  last_owner: "errorLastOwner",
+});
+
+function isPendingInvite(invite: WorkspaceInvite): boolean {
+  return invite.acceptedAt === null && invite.revokedAt === null && Date.parse(invite.expiresAt) > Date.now();
+}
+
+export function MembersSettingsPage() {
+  const api = useApi();
+  const { me } = useAuth();
+  const workspace = useWorkspace();
+  const canManage = workspace.role !== "member";
+  const isOwner = workspace.role === "owner";
+
+  const membersQuery = useQuery(membersQueryOptions(api, workspace.id));
+  const invitesQuery = useQuery({
+    ...workspaceInvitesQueryOptions(api, workspace.id),
+    enabled: canManage,
+  });
+
+  const updateRole = useUpdateMemberRoleMutation(api, workspace.id);
+  const removeMember = useRemoveMemberMutation(api, workspace.id);
+  const revokeInvite = useRevokeWorkspaceInviteMutation(api, workspace.id);
+
+  const [inviteOpen, setInviteOpen] = useState(false);
+  const [removing, setRemoving] = useState<Member>();
+  const [revoking, setRevoking] = useState<WorkspaceInvite>();
+  const [roleError, setRoleError] = useState<string>();
+  const [createdUrls, setCreatedUrls] = useState<Readonly<Record<string, string>>>({});
+
+  const members = membersQuery.data?.members ?? [];
+  const ownerCount = members.filter(member => member.role === "owner").length;
+  const pendingInvites = (invitesQuery.data?.invites ?? []).filter(isPendingInvite);
+
+  function canChangeRole(target: Member): boolean {
+    if (!canManage) return false;
+    if (!isOwner && target.role === "owner") return false;
+    if (target.role === "owner" && ownerCount <= 1) return false;
+    return true;
+  }
+
+  function canRemoveMember(target: Member): boolean {
+    const isSelf = target.userId === me.user.id;
+    if (target.role === "owner" && ownerCount <= 1) return false;
+    if (!canManage) return false;
+    if (!isOwner && target.role === "owner") return false;
+    if (isSelf && target.role === "owner" && ownerCount <= 1) return false;
+    return true;
+  }
+
+  function roleOptionsFor(): readonly WorkspaceRole[] {
+    return isOwner ? ["owner", "admin", "member"] : ["admin", "member"];
+  }
+
+  async function handleRoleChange(member: Member, nextRole: WorkspaceRole) {
+    if (nextRole === member.role) return;
+    setRoleError(undefined);
+    try {
+      await updateRole.mutateAsync({ userId: member.userId, role: nextRole });
+    } catch (cause) {
+      setRoleError(memberErrorMessage(cause));
+    }
+  }
+
+  return (
+    <section className="grid gap-6">
+      <header className="flex flex-wrap items-start justify-between gap-3">
+        <div className="grid gap-1">
+          <h1 className="text-title font-semibold tracking-tight">{t("settingsNavMembers")}</h1>
+          <p className="text-[13.5px] text-muted">{t("membersIntro")}</p>
+        </div>
+        {canManage && (
+          <Button onClick={() => setInviteOpen(true)}>{t("membersInviteAction")}</Button>
+        )}
+      </header>
+
+      <LoadFeedback queries={[membersQuery, ...(canManage ? [invitesQuery] : [])]} />
+      {!canManage && (
+        <Callout tone="info">{t("membersReadOnly")}</Callout>
+      )}
+      {roleError && <Callout tone="warning" role="alert">{roleError}</Callout>}
+
+      <SettingsCard title={t("membersListTitle")}>
+        {members.length > 0 && (
+          <DataTable>
+            <TableHead>
+              <TableHeaderCell>{t("memberColumnName")}</TableHeaderCell>
+              <TableHeaderCell>{t("memberColumnEmail")}</TableHeaderCell>
+              <TableHeaderCell>{t("memberColumnRole")}</TableHeaderCell>
+              <TableHeaderCell>{t("memberColumnJoined")}</TableHeaderCell>
+              {canManage && <TableHeaderCell>{t("memberColumnActions")}</TableHeaderCell>}
+            </TableHead>
+            <TableBody>
+              {members.map(member => {
+                const isSelf = member.userId === me.user.id;
+                const editableRole = canChangeRole(member);
+                const removable = canRemoveMember(member);
+                const updatingThis = updateRole.isPending && updateRole.variables?.userId === member.userId;
+                return (
+                  <TableRow key={member.userId}>
+                    <TableHeaderCell scope="row">
+                      <div className="flex items-center gap-2.5">
+                        <Avatar name={member.name} kind="member" size="xs" />
+                        <span className="font-medium text-ink wrap-anywhere">{member.name}</span>
+                        {isSelf && <Badge tone="neutral">{t("memberSelfBadge")}</Badge>}
+                      </div>
+                    </TableHeaderCell>
+                    <TableCell className="text-caption text-muted wrap-anywhere">{member.email}</TableCell>
+                    <TableCell>
+                      {editableRole ? (
+                        <Select
+                          aria-label={t("memberChangeRole", { name: member.name })}
+                          className="h-8 w-28 text-caption"
+                          value={member.role}
+                          disabled={updatingThis}
+                          onChange={event => {
+                            void handleRoleChange(member, event.currentTarget.value as WorkspaceRole);
+                          }}
+                        >
+                          {roleOptionsFor().map(role => (
+                            <option key={role} value={role}>
+                              {t(role === "owner" ? "roleOwner" : role === "admin" ? "roleAdmin" : "roleMember")}
+                            </option>
+                          ))}
+                        </Select>
+                      ) : (
+                        <RoleBadge role={member.role} />
+                      )}
+                    </TableCell>
+                    <TableCell className="whitespace-nowrap text-caption tabular-nums text-muted">
+                      {member.createdAt ? (
+                        <time dateTime={member.createdAt}>{formatDateTimeShort(member.createdAt)}</time>
+                      ) : "—"}
+                    </TableCell>
+                    {canManage && (
+                      <TableCell>
+                        {removable && (
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            aria-label={t("memberRemoveNamed", { name: member.name })}
+                            className="text-danger-ink! hover:bg-danger-surface!"
+                            onClick={() => {
+                              removeMember.reset();
+                              setRemoving(member);
+                            }}
+                          >
+                            {t("memberRemove")}
+                          </Button>
+                        )}
+                      </TableCell>
+                    )}
+                  </TableRow>
+                );
+              })}
+            </TableBody>
+          </DataTable>
+        )}
+      </SettingsCard>
+
+      {canManage && (
+        <SettingsCard title={t("membersPendingInvitesTitle")} description={t("membersPendingInvitesIntro")}>
+          {pendingInvites.length === 0 ? (
+            <p className="text-caption text-muted">{t("membersPendingInvitesEmpty")}</p>
+          ) : (
+            <DataTable>
+              <TableHead>
+                <TableHeaderCell>{t("inviteTargetLabel")}</TableHeaderCell>
+                <TableHeaderCell>{t("memberColumnRole")}</TableHeaderCell>
+                <TableHeaderCell>{t("invitePrefix")}</TableHeaderCell>
+                <TableHeaderCell>{t("inviteExpiresAt")}</TableHeaderCell>
+                <TableHeaderCell>{t("memberColumnActions")}</TableHeaderCell>
+              </TableHead>
+              <TableBody>
+                {pendingInvites.map(invite => {
+                  const targetLabel = invite.email || t("inviteGenericLink");
+                  const fullUrl = createdUrls[invite.id];
+                  return (
+                    <TableRow key={invite.id}>
+                      <TableHeaderCell scope="row" className="wrap-anywhere">
+                        <span className="font-medium text-ink">{targetLabel}</span>
+                      </TableHeaderCell>
+                      <TableCell><RoleBadge role={invite.role} /></TableCell>
+                      <TableCell>
+                        <code className="text-caption text-muted">{invite.tokenPrefix}</code>
+                      </TableCell>
+                      <TableCell className="whitespace-nowrap text-caption tabular-nums text-muted">
+                        <time dateTime={invite.expiresAt}>{formatDateTimeShort(invite.expiresAt)}</time>
+                      </TableCell>
+                      <TableCell>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {fullUrl && (
+                            <CopyButton
+                              variant="secondary"
+                              size="sm"
+                              value={fullUrl}
+                              copyLabel={t("inviteCopyLink")}
+                              copiedLabel={t("inviteLinkCopied")}
+                              failedLabel={t("inviteLinkCopyFailed")}
+                            />
+                          )}
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            aria-label={t("inviteRevokeNamed", { target: targetLabel })}
+                            className="text-danger-ink! hover:bg-danger-surface!"
+                            onClick={() => {
+                              revokeInvite.reset();
+                              setRevoking(invite);
+                            }}
+                          >
+                            {t("inviteRevoke")}
+                          </Button>
+                        </div>
+                      </TableCell>
+                    </TableRow>
+                  );
+                })}
+              </TableBody>
+            </DataTable>
+          )}
+        </SettingsCard>
+      )}
+
+      {inviteOpen && (
+        <InviteMemberDialog
+          workspaceId={workspace.id}
+          onCreated={created => {
+            setCreatedUrls(prev => ({ ...prev, [created.invite.id]: created.inviteUrl }));
+          }}
+          onClose={() => setInviteOpen(false)}
+        />
+      )}
+
+      {removing && (
+        <ConfirmDialog
+          title={t("memberConfirmRemove")}
+          cancelLabel={t("cancel")}
+          pending={removeMember.isPending}
+          error={removeMember.isError ? memberErrorMessage(removeMember.error) : undefined}
+          onClose={() => {
+            removeMember.reset();
+            setRemoving(undefined);
+          }}
+          onConfirm={() => {
+            removeMember.mutate(removing.userId, {
+              onSuccess: () => setRemoving(undefined),
+            });
+          }}
+        >
+          <p className="text-muted">{t("memberRemoveWarning", { name: removing.name })}</p>
+        </ConfirmDialog>
+      )}
+
+      {revoking && (
+        <ConfirmDialog
+          title={t("inviteConfirmRevoke")}
+          cancelLabel={t("cancel")}
+          pending={revokeInvite.isPending}
+          error={revokeInvite.isError ? memberErrorMessage(revokeInvite.error) : undefined}
+          onClose={() => {
+            revokeInvite.reset();
+            setRevoking(undefined);
+          }}
+          onConfirm={() => {
+            revokeInvite.mutate(revoking.id, {
+              onSuccess: () => setRevoking(undefined),
+            });
+          }}
+        >
+          <p className="font-medium wrap-anywhere">{revoking.email || t("inviteGenericLink")}</p>
+          <p className="text-muted">{t("inviteRevokeWarning")}</p>
+        </ConfirmDialog>
+      )}
+    </section>
+  );
+}
+
+function InviteMemberDialog({ workspaceId, onCreated, onClose }: {
+  workspaceId: string;
+  onCreated: (result: CreateWorkspaceInviteResponse) => void;
+  onClose: () => void;
+}) {
+  const api = useApi();
+  const createInvite = useCreateWorkspaceInviteMutation(api, workspaceId);
+  const [email, setEmail] = useState("");
+  const [role, setRole] = useState<"member" | "admin">("member");
+  const [created, setCreated] = useState<CreateWorkspaceInviteResponse>();
+  const [error, setError] = useState<{ message: string; field?: string }>();
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (createInvite.isPending) return;
+    setError(undefined);
+    try {
+      const result = await createInvite.mutateAsync({
+        email: email.trim() || undefined,
+        role,
+      });
+      setCreated(result);
+      onCreated(result);
+    } catch (cause) {
+      setError({
+        message: memberErrorMessage(cause),
+        field: validationField(cause),
+      });
+    }
+  }
+
+  return (
+    <Dialog
+      title={created ? t("inviteDialogCreatedTitle") : t("inviteDialogTitle")}
+      onClose={onClose}
+      busy={createInvite.isPending}
+    >
+      {created ? (
+        <div className="grid gap-4">
+          <Callout tone={created.emailSent ? "success" : "info"} role="status">
+            {created.emailSent
+              ? t("inviteEmailSentNotice", { email: created.invite.email })
+              : t("inviteLinkOnlyNotice")}
+          </Callout>
+          <div className="grid gap-1.5">
+            <span className="text-caption font-medium text-muted">{t("inviteUrlLabel")}</span>
+            <code className="rounded-control border border-divider bg-canvas p-3 text-caption wrap-anywhere select-all">
+              {created.inviteUrl}
+            </code>
+          </div>
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            <CopyButton
+              variant="primary"
+              value={created.inviteUrl}
+              copyLabel={t("inviteCopyLink")}
+              copiedLabel={t("inviteLinkCopied")}
+              failedLabel={t("inviteLinkCopyFailed")}
+            />
+            <Button variant="ghost" onClick={onClose}>{t("close")}</Button>
+          </div>
+        </div>
+      ) : (
+        <form className="grid gap-4" onSubmit={event => { void submit(event); }}>
+          {error && error.field !== "email" && error.field !== "role" && (
+            <Callout tone="warning" role="alert">{error.message}</Callout>
+          )}
+          <Field label={t("inviteEmailLabel")} error={error?.field === "email" ? error.message : undefined}>
+            {props => (
+              <Input
+                {...props}
+                type="email"
+                autoFocus
+                disabled={createInvite.isPending}
+                placeholder={t("inviteEmailPlaceholder")}
+                value={email}
+                onChange={event => {
+                  setEmail(event.currentTarget.value);
+                  setError(undefined);
+                }}
+              />
+            )}
+          </Field>
+          <Field label={t("inviteRoleLabel")} error={error?.field === "role" ? error.message : undefined}>
+            {props => (
+              <Select
+                {...props}
+                disabled={createInvite.isPending}
+                value={role}
+                onChange={event => {
+                  setRole(event.currentTarget.value as "member" | "admin");
+                  setError(undefined);
+                }}
+              >
+                <option value="member">{t("roleMember")}</option>
+                <option value="admin">{t("roleAdmin")}</option>
+              </Select>
+            )}
+          </Field>
+          <div className="flex flex-wrap justify-end gap-2">
+            <Button variant="ghost" disabled={createInvite.isPending} onClick={onClose}>{t("cancel")}</Button>
+            <Button type="submit" loading={createInvite.isPending}>{t("inviteCreateSubmit")}</Button>
+          </div>
+        </form>
+      )}
+    </Dialog>
+  );
+}

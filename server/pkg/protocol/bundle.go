@@ -143,12 +143,47 @@ type RunInputSnapshot struct {
 type ChatExecutionSnapshot struct {
 	ID               uuid.UUID            `json:"id"`
 	Title            string               `json:"title"`
+	Visibility       string               `json:"visibility,omitempty"` // "private" or "workspace"
+	AutoMode         bool                 `json:"auto_mode,omitempty"`
 	TurnSeq          int64                `json:"turn_seq"`
 	TriggerMessageID uuid.UUID            `json:"trigger_message_id"`
 	TriggerBody      string               `json:"trigger_body"`
 	History          []ChatHistoryMessage `json:"history,omitempty"`
 	ContextItems     []ChatContextItem    `json:"context_items,omitempty"`
 	RequestedSkill   *SkillBundle         `json:"requested_skill,omitempty"`
+}
+
+// SetupContextResponse describes the workspace onboarding state returned to a
+// short-lived daemon setup token (`bat_setup_`) so an AI coding assistant can
+// skip steps that are already complete.
+type SetupContextResponse struct {
+	WorkspaceID        uuid.UUID `json:"workspace_id"`
+	WorkspaceSlug      string    `json:"workspace_slug"`
+	WorkspaceName      string    `json:"workspace_name"`
+	ServerURL          string    `json:"server_url"`
+	AppURL             string    `json:"app_url"`
+	InstallScriptURL   string    `json:"install_script_url"`
+	OnlineRuntimeCount int       `json:"online_runtime_count"`
+	SupportedCLIs      []string  `json:"supported_clis"`
+	ExpiresAt          time.Time `json:"expires_at"`
+}
+
+// SetupExchangeRequest exchanges a single-use daemon setup token for a
+// long-lived daemon personal access token.
+type SetupExchangeRequest struct {
+	MachineName string `json:"machine_name,omitempty"`
+}
+
+// SetupExchangeResponse carries the newly minted daemon PAT and workspace target.
+type SetupExchangeResponse struct {
+	Token         string     `json:"token"`
+	TokenPrefix   string     `json:"token_prefix"`
+	ExpiresAt     *time.Time `json:"expires_at"`
+	WorkspaceID   uuid.UUID  `json:"workspace_id"`
+	WorkspaceSlug string     `json:"workspace_slug"`
+	WorkspaceName string     `json:"workspace_name"`
+	ServerURL     string     `json:"server_url"`
+	AppURL        string     `json:"app_url"`
 }
 
 type ChatContextItem struct {

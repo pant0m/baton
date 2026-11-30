@@ -31,7 +31,7 @@ const targets = [["this", "runtimeConnectThis"], ["other", "runtimeConnectOther"
 
 export function WorkspaceSetupGuide({
   hasAgentTask,
-  autoCollapsed = false,
+  autoCollapsed = true,
   starterTodoIssue,
   assigningIssue,
   assignError,
@@ -91,6 +91,14 @@ export function WorkspaceSetupGuide({
     { key: "task", number: 3, label: t("guideStepTask"), done: taskDone },
   ];
 
+  const compactHint = allDone
+    ? t("guideCompactAllDone")
+    : recommendedStep === "runtime"
+      ? t("guideCompactNextRuntime")
+      : recommendedStep === "agent"
+        ? t("guideCompactNextAgent")
+        : t("guideCompactNextTask");
+
   function copyCommand(index: number, command: string) {
     setCopiedIndex(index);
     void copy.copy(command);
@@ -100,22 +108,54 @@ export function WorkspaceSetupGuide({
     <div
       role="group"
       aria-labelledby={titleId}
-      className={`grid gap-3.5 rounded-panel border border-divider bg-surface shadow-(--shadow-card) ${isCollapsed ? "px-3.5 py-2.5" : "p-4"}`}
+      className={`grid rounded-panel border border-divider bg-surface shadow-(--shadow-card) ${
+        isCollapsed ? "min-h-12 items-center px-3.5 py-2" : "gap-3.5 p-4"
+      }`}
     >
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex min-w-0 flex-wrap items-center gap-2.5">
-          <h2 id={titleId} className="text-body font-semibold tracking-tight text-ink">{t("guideTitle")}</h2>
+      <div className="flex flex-wrap items-center justify-between gap-2.5">
+        <div className="flex min-w-0 flex-1 items-center gap-2.5">
+          <h2 id={titleId} className={isCollapsed ? "sr-only" : "text-body font-semibold tracking-tight text-ink"}>
+            {t("guideTitle")}
+          </h2>
           <Badge tone={allDone ? "success" : "info"}>
             {t("guideProgress", { done: completedCount, total: 3 })}
           </Badge>
-          <div aria-hidden="true" className="h-1.5 w-24 overflow-hidden rounded-full bg-surface-subtle">
-            <div
-              className="h-full rounded-full bg-action transition-all duration-300"
-              style={{ width: `${Math.round((completedCount / 3) * 100)}%` }}
-            />
-          </div>
+          {isCollapsed ? (
+            <p className="min-w-0 truncate text-caption text-muted">{compactHint}</p>
+          ) : (
+            <div aria-hidden="true" className="h-1.5 w-24 overflow-hidden rounded-full bg-surface-subtle">
+              <div
+                className="h-full rounded-full bg-action transition-all duration-300"
+                style={{ width: `${Math.round((completedCount / 3) * 100)}%` }}
+              />
+            </div>
+          )}
         </div>
-        <div className="flex flex-wrap items-center gap-1.5">
+        <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+          {isCollapsed && !allDone && recommendedStep === "runtime" && (
+            <Button size="sm" onClick={() => setConnectOpen(true)}>
+              {t("guideCompactActionRuntime")}
+            </Button>
+          )}
+          {isCollapsed && !allDone && recommendedStep === "agent" && canManage && (
+            <Button
+              size="sm"
+              onClick={() => setAgentDialog({ type: "create", runtimeId: onlineRuntimes[0]?.id ?? runtimes[0]?.id })}
+            >
+              {t("agentCreate")}
+            </Button>
+          )}
+          {isCollapsed && !allDone && recommendedStep === "task" && (
+            <Button
+              size="sm"
+              onClick={() => {
+                setSelectedStep("task");
+                setCollapsed(wsId, false);
+              }}
+            >
+              {t("guideCompactActionTask")}
+            </Button>
+          )}
           <Button variant="ghost" size="sm" aria-expanded={!isCollapsed} onClick={() => setCollapsed(wsId, !isCollapsed)}>
             {t(isCollapsed ? "guideExpand" : "guideCollapse")}
           </Button>

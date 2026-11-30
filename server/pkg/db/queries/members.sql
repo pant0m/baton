@@ -9,12 +9,28 @@ WHERE workspace_id = $1
   AND user_id = $2;
 
 -- name: ListWorkspaceMembers :many
-SELECT m.user_id, u.name, u.email, m.role
+SELECT m.user_id, u.name, u.email, m.role, m.created_at
 FROM members m
 JOIN users u ON u.id = m.user_id
 WHERE m.workspace_id = @workspace_id
 ORDER BY lower(u.name), m.user_id
 LIMIT sqlc.arg(limit_rows);
+
+-- name: LockWorkspaceMembersForUpdate :many
+SELECT * FROM members
+WHERE workspace_id = $1
+ORDER BY user_id ASC
+FOR UPDATE;
+
+-- name: UpdateMemberRole :one
+UPDATE members
+SET role = $3
+WHERE workspace_id = $1 AND user_id = $2
+RETURNING *;
+
+-- name: DeleteMember :execrows
+DELETE FROM members
+WHERE workspace_id = $1 AND user_id = $2;
 
 -- name: LockPinMember :one
 SELECT user_id FROM members

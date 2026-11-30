@@ -13,12 +13,14 @@ SELECT * FROM runs WHERE workspace_id = $1 AND id = $2 AND issue_id IS NOT NULL 
 -- name: GetChatRun :one
 SELECT r.* FROM runs r
 JOIN chats c ON c.workspace_id = r.workspace_id AND c.id = r.chat_id
-WHERE r.workspace_id = @workspace_id AND r.chat_id = @chat_id AND r.id = @id AND c.owner_user_id = @owner_user_id;
+WHERE r.workspace_id = @workspace_id AND r.chat_id = @chat_id AND r.id = @id
+    AND (c.visibility = 'workspace' OR c.owner_user_id = @owner_user_id);
 
 -- name: LockChatRun :one
 SELECT r.* FROM runs r
 JOIN chats c ON c.workspace_id = r.workspace_id AND c.id = r.chat_id
-WHERE r.workspace_id = @workspace_id AND r.chat_id = @chat_id AND r.id = @id AND c.owner_user_id = @owner_user_id
+WHERE r.workspace_id = @workspace_id AND r.chat_id = @chat_id AND r.id = @id
+    AND (c.visibility = 'workspace' OR c.owner_user_id = @owner_user_id)
 FOR UPDATE OF r;
 
 -- name: ListClaimCandidates :many

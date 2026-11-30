@@ -1,7 +1,7 @@
 import {
   boardColumnQueryOptions, type Agent, type BoardColumnFilters, type Issue, type Member,
 } from "@baton/core";
-import { Button } from "@baton/ui";
+import { Button, CollapseColumnIcon } from "@baton/ui";
 import { useDroppable } from "@dnd-kit/core";
 import { SortableContext, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { useInfiniteQuery } from "@tanstack/react-query";
@@ -31,12 +31,17 @@ function StatusDot({ color }: { color?: string }) {
     style={color ? { backgroundColor: color } : undefined} />;
 }
 
-export function BoardColumn({ statusKey, filters, other, list, blocked, color, members, membersTruncated, agents, statusName, destinations, onMove, restoreMenuFocus }: {
+export function BoardColumn({
+  statusKey, filters, other, list, blocked, collapsed = false, onToggleCollapse, color, members, membersTruncated,
+  agents, statusName, destinations, onMove, restoreMenuFocus,
+}: {
   statusKey: string;
   filters: BoardColumnFilters;
   other?: boolean;
   list: boolean;
   blocked: boolean;
+  collapsed?: boolean;
+  onToggleCollapse?: () => void;
   color?: string;
   members?: readonly Member[];
   agents?: readonly Agent[];
@@ -97,8 +102,60 @@ export function BoardColumn({ statusKey, filters, other, list, blocked, color, m
     </section>;
   }
 
+  if (!list && collapsed && onToggleCollapse) {
+    return (
+      <section
+        data-issue-column={statusKey}
+        data-collapsed="true"
+        aria-labelledby={heading}
+        className={`flex min-h-36 w-9 shrink-0 flex-col rounded-panel border transition-colors ${
+          blocked ? "border-warning-ink/25 bg-warning-surface" : "border-divider/70 bg-surface-subtle/60 hover:border-border-strong"
+        }`}
+      >
+        <DropArea statusKey={statusKey} slot={{ kind: cards.length ? "end" : "top" }} disabled={disabled}>
+          <button
+            type="button"
+            aria-expanded={false}
+            aria-label={t("issueColumnExpand", { name: statusName(statusKey) })}
+            title={t("issueColumnExpand", { name: statusName(statusKey) })}
+            onClick={onToggleCollapse}
+            className="flex min-h-36 w-full cursor-pointer flex-col items-center gap-2.5 px-1 py-3 text-center focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-action"
+          >
+            <StatusDot color={color} />
+            {query.data && (
+              <span className="rounded-full bg-surface px-1.5 py-0.5 text-dense leading-4 font-medium tabular-nums text-muted ring-1 ring-divider">
+                {cards.length}{query.hasNextPage ? "+" : ""}
+              </span>
+            )}
+            <h3
+              id={heading}
+              tabIndex={-1}
+              className="text-caption font-semibold text-muted [writing-mode:vertical-rl]"
+            >
+              {statusName(statusKey)}
+            </h3>
+          </button>
+        </DropArea>
+      </section>
+    );
+  }
+
   const content = <>
-    <div className="flex min-w-0 items-center gap-2 px-1 pb-2">{title}</div>
+    <div className="flex min-w-0 items-center gap-2 px-1 pb-2">
+      {title}
+      {onToggleCollapse && (
+        <button
+          type="button"
+          aria-expanded={true}
+          aria-label={t("issueColumnCollapse", { name: statusName(statusKey) })}
+          title={t("issueColumnCollapse", { name: statusName(statusKey) })}
+          onClick={onToggleCollapse}
+          className="ml-auto inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-control text-muted transition-colors hover:bg-surface hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-action"
+        >
+          <CollapseColumnIcon />
+        </button>
+      )}
+    </div>
     {blocked && <p className="mb-2 px-1 text-caption font-medium text-warning-ink">{t("issueCannotDrop")}</p>}
     <div className="px-1 empty:hidden"><LoadFeedback queries={[query]} /></div>
     {empty && <p className="rounded-control border border-dashed border-divider px-3 py-5 text-center text-caption text-muted/75">{emptyText}</p>}

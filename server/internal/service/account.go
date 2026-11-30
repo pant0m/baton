@@ -93,16 +93,20 @@ func (s *AccountService) SendCode(ctx context.Context, email string) (string, er
 		if err := q.LockVerificationCodeIssuance(ctx, email); err != nil {
 			return fmt.Errorf("lock code issuance: %w", err)
 		}
+		now := s.now()
 		_, err := q.GetUserByEmail(ctx, email)
 		switch {
 		case errors.Is(err, pgx.ErrNoRows):
-			if !SignupAllowed(s.config, email) {
+			allowed, signupErr := s.signupAllowed(ctx, q, email, now)
+			if signupErr != nil {
+				return signupErr
+			}
+			if !allowed {
 				return ErrSignupNotAllowed
 			}
 		case err != nil:
 			return fmt.Errorf("look up user by email: %w", err)
 		}
-		now := s.now()
 		if devCode == "" {
 			if err := checkCodeIssuanceLimit(ctx, q, email, now); err != nil {
 				return err
@@ -198,7 +202,11 @@ func (s *AccountService) VerifyCode(ctx context.Context, email, code string) (db
 		user, err = q.GetUserByEmail(ctx, email)
 		switch {
 		case errors.Is(err, pgx.ErrNoRows):
-			if !SignupAllowed(s.config, email) {
+			allowed, signupErr := s.signupAllowed(ctx, q, email, s.now())
+			if signupErr != nil {
+				return signupErr
+			}
+			if !allowed {
 				return nil
 			}
 			local, _, _ := strings.Cut(email, "@")

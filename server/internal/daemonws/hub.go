@@ -20,6 +20,8 @@ type Hub struct {
 	current map[uuid.UUID]*Connection
 	pending map[uuid.UUID]*Connection
 	closed  bool
+
+	VerifyMembership func(context.Context, uuid.UUID, uuid.UUID) error
 }
 
 func NewHub() *Hub {
@@ -60,6 +62,9 @@ func canReplace(old *Connection, target Target) bool {
 
 func (c *Connection) Promote(verification context.Context, authExpiry time.Time, now func() time.Time) bool {
 	h := c.hub
+	if h.VerifyMembership != nil && h.VerifyMembership(verification, c.target.WorkspaceID, c.target.OwnerUserID) != nil {
+		return false
+	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	id := c.target.RuntimeID
@@ -102,6 +107,12 @@ func (h *Hub) DisconnectRuntime(runtimeID uuid.UUID, throughGeneration int64) {
 
 func (h *Hub) DisconnectSuperseded(runtimeID uuid.UUID, generation int64) {
 	h.DisconnectRuntime(runtimeID, generation-1)
+}
+
+func (h *Hub) DisconnectWorkspaceUser(workspaceID, userID uuid.UUID) {
+	h.disconnect(func(c *Connection) bool {
+		return c.target.WorkspaceID == workspaceID && c.target.OwnerUserID == userID
+	})
 }
 
 func (h *Hub) DisconnectToken(userID, tokenID uuid.UUID) {

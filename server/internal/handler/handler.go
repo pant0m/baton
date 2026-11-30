@@ -57,6 +57,7 @@ type Handler struct {
 	account     *service.AccountService
 	workspaces  *service.WorkspaceService
 	tokens      *service.TokenService
+	setupTokens *service.SetupTokenService
 	statuses    *service.StatusService
 	workflows   *service.WorkflowService
 	projects    *service.ProjectService
@@ -131,6 +132,7 @@ func New(deps Deps) *Handler {
 		account:     service.NewAccountService(deps.Pool, deps.Queries, deps.Config, deps.Now, deps.Logger),
 		workspaces:  service.NewWorkspaceService(deps.Pool, deps.Queries, deps.Now),
 		tokens:      service.NewTokenService(deps.Queries, deps.Now),
+		setupTokens: service.NewSetupTokenService(deps.Pool, deps.Queries, deps.Now),
 		statuses:    statuses,
 		workflows:   service.NewWorkflowService(deps.Pool, deps.Queries, deps.Now, statuses, deps.WorkflowUsage),
 		projects:    service.NewProjectService(deps.Pool, deps.Queries, deps.Now, projectHooks),
@@ -148,9 +150,10 @@ func New(deps Deps) *Handler {
 	if deps.OAuthHTTPClient != nil {
 		h.account.OAuthHTTPClient = deps.OAuthHTTPClient
 	}
-	if deps.Mailer != nil {
-		h.account.SetMailer(deps.Mailer)
+	if h.deps.Mailer == nil {
+		h.deps.Mailer = mailer.NewFromConfig(deps.Config, nil)
 	}
+	h.account.SetMailer(h.deps.Mailer)
 	h.webhooks = service.NewWebhookService(deps.Pool, deps.Queries, h.issues, deps.Config, deps.Now, deps.Logger)
 	publisher := realtimePublisher{hub: h.deps.Realtime, webhooks: h.webhooks, logger: deps.Logger}
 	h.daemonRPC = service.NewDaemonRPCService(deps.Queries, deps.DaemonHub, h.skills, deps.Now)
@@ -188,6 +191,14 @@ func New(deps Deps) *Handler {
 	h.issueViews.SetPublisher(publisher)
 	h.labels.SetPublisher(publisher)
 	h.workspaces.SetPublisher(publisher)
+	h.workspaces.OnMemberRemoved = func(wsID, userID uuid.UUID) {
+		h.deps.Realtime.DisconnectWorkspaceUser(wsID, userID)
+		h.DaemonHub.DisconnectWorkspaceUser(wsID, userID)
+	}
+	h.DaemonHub.VerifyMembership = func(ctx context.Context, wsID, userID uuid.UUID) error {
+		_, _, err := h.workspaces.GetForMember(ctx, wsID, userID)
+		return err
+	}
 	return h
 }
 
@@ -217,12 +228,13 @@ func (h *Handler) Routes() http.Handler {
 		router.Use(middleware.RequireLoopbackHost)
 	}
 	authDeps := middleware.Deps{
-		Account: h.account,
-		Tokens:  h.tokens,
-		Runs:    h.runs,
-		Config:  h.deps.Config,
-		Now:     h.deps.Now,
-		Logger:  h.deps.Logger,
+		Account:     h.account,
+		Tokens:      h.tokens,
+		SetupTokens: h.setupTokens,
+		Runs:        h.runs,
+		Config:      h.deps.Config,
+		Now:         h.deps.Now,
+		Logger:      h.deps.Logger,
 	}
 	rejectRun := middleware.RejectRunToken(authDeps)
 	router.NotFound(rejectRun(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -236,6 +248,7 @@ func (h *Handler) Routes() http.Handler {
 	router.With(rejectRun).Get("/api/cli/install.sh", h.cliInstallScript)
 	router.With(rejectRun).Get("/api/cli/install.ps1", h.cliInstallPowerShell)
 	router.With(rejectRun).Get("/api/cli/binary", h.cliBinary)
+	router.With(rejectRun).Get("/api/invites/{token}", h.getWorkspaceInvite)
 	router.With(rejectRun).Get("/api/auth/providers", h.getAuthProviders)
 	router.With(rejectRun).Get("/api/auth/oauth/{provider}/start", h.startOAuth)
 	router.With(rejectRun).Get("/api/auth/oauth/{provider}/callback", h.callbackOAuth)
@@ -268,6 +281,7 @@ func (h *Handler) Routes() http.Handler {
 	actor.With(requireUserOrChiefOfStaff).Post("/api/projects", h.createProject)
 	actor.Get("/api/projects/{id}", h.getProject)
 	actor.With(requireUserOrChiefOfStaff).Patch("/api/projects/{id}", h.updateProject)
+	actor.With(requireUserOrChiefOfStaff).Get("/api/projects/{id}/resources", h.listProjectResources)
 	actor.With(requireUserOrChiefOfStaff).Post("/api/projects/{id}/resources", h.addProjectResource)
 	actor.Get("/api/issues", h.listIssues)
 	actor.With(denyChatRunWrites, allowUnknownJSONFields).Post("/api/issues", h.createIssue)
@@ -283,6 +297,10 @@ func (h *Handler) Routes() http.Handler {
 	actor.Get("/api/issues/{issue}/comments", h.listComments)
 	actor.With(denyChatRunWrites, allowUnknownJSONFields).Post("/api/issues/{issue}/comments", h.createComment)
 	requireUser := middleware.RequireUser(authDeps)
+	setup := router.With(middleware.RequireSetupToken(authDeps))
+	setup.Get("/api/daemon/setup/context", h.getDaemonSetupContext)
+	// A newer daemon may send fields this server does not know.
+	setup.With(allowUnknownJSONFields).Post("/api/daemon/setup/exchange", h.exchangeDaemonSetupToken)
 	authDeps.SkipSessionRenewal = true
 	router.With(middleware.RequireUser(authDeps)).Get("/api/realtime", h.upgradeRealtime)
 	router.With(middleware.RequireUser(authDeps), middleware.RequirePAT, workspace).Get("/api/daemon/ws", h.upgradeDaemon)
@@ -302,9 +320,13 @@ func (h *Handler) Routes() http.Handler {
 		sessions.Delete("/api/sessions/{id}", h.revokeSession)
 		sessions.Post("/api/sessions/revoke-others", h.revokeOtherSessions)
 		protected.Post("/api/workspaces", h.createWorkspace)
+		protected.Post("/api/invites/{token}/accept", h.acceptWorkspaceInvite)
 		protected.Group(func(scoped chi.Router) {
 			scoped.Use(workspace)
 			scoped.Get("/api/workspace", h.getWorkspace)
+			scoped.Delete("/api/members/{user_id}", h.removeWorkspaceMember)
+			scoped.With(middleware.RequireSession("creating a daemon setup token requires a signed-in session")).
+				Post("/api/daemon/setup-tokens", h.createDaemonSetupToken)
 			scoped.Get("/api/usage/summary", h.getUsageSummary)
 			scoped.Get("/api/usage/budget", h.getUsageBudget)
 			scoped.With(middleware.RequirePAT, allowUnknownJSONFields).Post("/api/daemon/register", h.registerRuntimes)
@@ -322,7 +344,6 @@ func (h *Handler) Routes() http.Handler {
 			scoped.Get("/api/projects/{id}/workflow-preview", h.previewProjectWorkflow)
 			scoped.Put("/api/projects/{id}/workflow", h.switchProjectWorkflow)
 			scoped.Delete("/api/projects/{id}", h.deleteProject)
-			scoped.Get("/api/projects/{id}/resources", h.listProjectResources)
 			scoped.Patch("/api/projects/{id}/resources/{rid}", h.updateProjectResource)
 			scoped.Delete("/api/projects/{id}/resources/{rid}", h.removeProjectResource)
 			scoped.With(allowUnknownJSONFields).Patch("/api/issues/{issue}", h.updateIssue)
@@ -339,6 +360,10 @@ func (h *Handler) Routes() http.Handler {
 			writes := scoped.With(requireWorkspaceAdmin)
 			writes.Put("/api/usage/budget", h.updateUsageBudget)
 			writes.Patch("/api/workspace", h.updateWorkspace)
+			writes.Patch("/api/members/{user_id}", h.updateWorkspaceMember)
+			writes.Get("/api/workspace/invites", h.listWorkspaceInvites)
+			writes.Post("/api/workspace/invites", h.createWorkspaceInvite)
+			writes.Delete("/api/workspace/invites/{id}", h.revokeWorkspaceInvite)
 			writes.Post("/api/labels", h.createLabel)
 			writes.Patch("/api/labels/{id}", h.updateLabel)
 			writes.Delete("/api/labels/{id}", h.deleteLabel)

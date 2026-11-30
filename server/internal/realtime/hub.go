@@ -68,7 +68,6 @@ func (h *Hub) Publish(workspaceID uuid.UUID, userID *uuid.UUID, frame []byte) {
 	}
 }
 
-// DisconnectUser is also the hook for workspace membership removal.
 func (h *Hub) DisconnectUser(userID uuid.UUID) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -76,6 +75,14 @@ func (h *Hub) DisconnectUser(userID uuid.UUID) {
 		for c := range users[userID] {
 			h.remove(c, sessionExpired)
 		}
+	}
+}
+
+func (h *Hub) DisconnectWorkspaceUser(workspaceID, userID uuid.UUID) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for c := range h.workspaces[workspaceID][userID] {
+		h.remove(c, sessionExpired)
 	}
 }
 

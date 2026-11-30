@@ -13,6 +13,7 @@ import { t } from "../i18n";
 import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
 import { NavigationLink, useNavigation } from "../platform/navigation";
+import { ChiefEmptyAction } from "../shared/chief-empty-action";
 import { LoadFeedback } from "../shared/load-feedback";
 import {
   ProjectDate, ProjectIcon, projectLeadLabel, ProjectProgressBar, projectStatusLabel, projectStatusTones,
@@ -41,7 +42,17 @@ export function ProjectsPage() {
       <LoadFeedback queries={[projectsQuery, membersQuery]} />
       {projectsQuery.data?.truncated && <p className="text-caption text-muted">{t("projectsTruncated")}</p>}
       {projects?.length === 0 && (
-        <EmptyState icon={<ProjectBoardIcon />} title={t("projectEmptyTitle")} description={t("projectEmpty")} action={createButton} />
+        <EmptyState
+          icon={<ProjectBoardIcon />}
+          title={t("projectEmptyTitle")}
+          description={t("projectEmpty")}
+          action={(
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              {createButton}
+              <ChiefEmptyAction prompt={t("emptyAskChiefProjectPrompt")} />
+            </div>
+          )}
+        />
       )}
       {!!projects?.length && (
         <DataTable>

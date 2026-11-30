@@ -1,8 +1,11 @@
 /** Every agent CLI Baton has an adapter for. A runtime may still report a kind newer than this list. */
-export const KNOWN_CLI_KINDS = ["pi", "claude", "codex", "grok", "praisonai"] as const;
+export const KNOWN_CLI_KINDS = [
+  "pi", "claude", "codex", "grok", "praisonai",
+  "opencode", "gemini", "cursor_cli", "qwen", "copilot", "cline", "amp", "kiro",
+] as const;
 export type KnownCliKind = (typeof KNOWN_CLI_KINDS)[number];
 
-/** Semantic badge tint. Each known engine has its own so mixed teams read at a glance. */
+/** Semantic badge tint. Shared across engines in the runtime picker. */
 export type CliKindTone = "info" | "warning" | "success" | "accent" | "danger";
 /** Tint for a kind Baton does not know. */
 export const UNKNOWN_CLI_KIND_TONE = "neutral";
@@ -20,6 +23,14 @@ export const CLI_KINDS = {
   codex: { kind: "codex", label: "Codex", tone: "success" },
   grok: { kind: "grok", label: "Grok", tone: "accent" },
   praisonai: { kind: "praisonai", label: "PraisonAI", tone: "danger" },
+  opencode: { kind: "opencode", label: "OpenCode", tone: "accent" },
+  gemini: { kind: "gemini", label: "Gemini CLI", tone: "info" },
+  cursor_cli: { kind: "cursor_cli", label: "Cursor CLI", tone: "accent" },
+  qwen: { kind: "qwen", label: "Qwen Code", tone: "success" },
+  copilot: { kind: "copilot", label: "GitHub Copilot", tone: "info" },
+  cline: { kind: "cline", label: "Cline", tone: "warning" },
+  amp: { kind: "amp", label: "Amp", tone: "danger" },
+  kiro: { kind: "kiro", label: "Kiro CLI", tone: "accent" },
 } as const satisfies { readonly [K in KnownCliKind]: CliKindDescriptor<K> };
 
 const known: ReadonlySet<string> = new Set(KNOWN_CLI_KINDS);

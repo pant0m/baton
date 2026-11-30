@@ -1,55 +1,75 @@
 -- name: CreateChat :one
-INSERT INTO chats (workspace_id, owner_user_id, agent_id, title, created_at, updated_at)
-VALUES (@workspace_id, @owner_user_id, @agent_id, @title, @created_at, @created_at)
+INSERT INTO chats (workspace_id, owner_user_id, agent_id, title, visibility, auto_mode, created_at, updated_at)
+VALUES (@workspace_id, @owner_user_id, @agent_id, @title, @visibility, @auto_mode, @created_at, @created_at)
 RETURNING *;
 
 -- name: ListChats :many
 SELECT * FROM chats
-WHERE workspace_id = @workspace_id AND owner_user_id = @owner_user_id
+WHERE workspace_id = @workspace_id
+    AND (
+        (@visibility_filter::text = '' AND (visibility = 'workspace' OR owner_user_id = @owner_user_id))
+        OR (@visibility_filter::text = 'private' AND visibility = 'private' AND owner_user_id = @owner_user_id)
+        OR (@visibility_filter::text = 'workspace' AND visibility = 'workspace')
+    )
     AND (@include_archived::boolean OR archived_at IS NULL)
     AND (NOT @has_cursor::boolean OR (updated_at, id) < (@after_updated_at::timestamptz, @after_id::uuid))
 ORDER BY updated_at DESC, id DESC LIMIT @page_size;
 
 -- name: GetChat :one
-SELECT * FROM chats WHERE workspace_id = @workspace_id AND owner_user_id = @owner_user_id AND id = @id;
+SELECT * FROM chats
+WHERE workspace_id = @workspace_id
+    AND (visibility = 'workspace' OR owner_user_id = @owner_user_id)
+    AND id = @id;
 
 -- name: GetChatInternal :one
 SELECT * FROM chats WHERE workspace_id = @workspace_id AND id = @id;
 
 -- name: LockChat :one
 SELECT * FROM chats
-WHERE workspace_id = @workspace_id AND owner_user_id = @owner_user_id AND id = @id FOR UPDATE;
+WHERE workspace_id = @workspace_id
+    AND (visibility = 'workspace' OR owner_user_id = @owner_user_id)
+    AND id = @id
+FOR UPDATE;
 
 -- name: LockChatInternal :one
 SELECT * FROM chats WHERE workspace_id = @workspace_id AND id = @id FOR UPDATE;
 
--- name: UpdateChatTitle :one
-UPDATE chats SET title = @title, updated_at = @updated_at
-WHERE workspace_id = @workspace_id AND owner_user_id = @owner_user_id AND id = @id
+-- name: UpdateChatSettings :one
+UPDATE chats
+SET title = @title, visibility = @visibility, auto_mode = @auto_mode, updated_at = @updated_at
+WHERE workspace_id = @workspace_id AND id = @id
+    AND (owner_user_id = @actor_user_id OR (visibility = 'workspace' AND @can_manage_shared::boolean))
 RETURNING *;
 
 -- name: SetChatArchivedAt :one
 UPDATE chats SET archived_at = @archived_at, updated_at = @updated_at
-WHERE workspace_id = @workspace_id AND owner_user_id = @owner_user_id AND id = @id
+WHERE workspace_id = @workspace_id AND id = @id
+    AND (owner_user_id = @owner_user_id OR (visibility = 'workspace' AND @can_manage_shared::boolean))
 RETURNING *;
 
 -- name: NextChatTurnSeq :one
 UPDATE chats SET next_turn_seq = next_turn_seq + 1, updated_at = @updated_at
-WHERE workspace_id = @workspace_id AND owner_user_id = @owner_user_id AND id = @id AND archived_at IS NULL
+WHERE workspace_id = @workspace_id
+    AND (visibility = 'workspace' OR owner_user_id = @owner_user_id)
+    AND id = @id AND archived_at IS NULL
 RETURNING next_turn_seq;
 
 -- name: SetChatPendingDraftRecovery :one
 UPDATE chats SET pending_draft_recovery = $4, updated_at = $5
-WHERE workspace_id = $1 AND owner_user_id = $2 AND id = $3
+WHERE workspace_id = $1 AND (visibility = 'workspace' OR owner_user_id = $2) AND id = $3
 RETURNING *;
 
 -- name: ClearChatPendingDraftRecovery :exec
 UPDATE chats SET pending_draft_recovery = NULL
-WHERE workspace_id = @workspace_id AND owner_user_id = @owner_user_id AND id = @id
+WHERE workspace_id = @workspace_id
+    AND (visibility = 'workspace' OR owner_user_id = @owner_user_id)
+    AND id = @id
     AND pending_draft_recovery->>'run_id' = CAST(sqlc.arg(run_id)::uuid AS text);
 
 -- name: DeleteChat :exec
-DELETE FROM chats WHERE workspace_id = @workspace_id AND owner_user_id = @owner_user_id AND id = @id;
+DELETE FROM chats
+WHERE workspace_id = @workspace_id AND id = @id
+    AND (owner_user_id = @owner_user_id OR (visibility = 'workspace' AND @can_manage_shared::boolean));
 
 -- name: InsertChatMessage :one
 INSERT INTO chat_messages (
@@ -82,7 +102,9 @@ SELECT m.published_issue_id, (m.published_issue_id IS NOT NULL AND i.id IS NULL)
 FROM chats c JOIN chat_messages m
     ON m.workspace_id = c.workspace_id AND m.chat_id = c.id
 LEFT JOIN issues i ON i.workspace_id = m.workspace_id AND i.id = m.published_issue_id
-WHERE c.workspace_id = @workspace_id AND c.owner_user_id = @owner_user_id AND c.id = @chat_id
+WHERE c.workspace_id = @workspace_id
+    AND (c.visibility = 'workspace' OR c.owner_user_id = @owner_user_id)
+    AND c.id = @chat_id
     AND m.id = @message_id AND m.withdrawn_at IS NULL;
 
 -- name: GetChatMessageByClientOpID :one
@@ -93,7 +115,7 @@ WHERE workspace_id = @workspace_id AND chat_id = @chat_id AND author_id = @autho
 WITH eligible AS NOT MATERIALIZED (
     SELECT m.* FROM chats c
     JOIN chat_messages m ON m.workspace_id = c.workspace_id AND m.chat_id = c.id
-    WHERE c.workspace_id = $1 AND c.owner_user_id = $2 AND c.id = $3
+    WHERE c.workspace_id = $1 AND (c.visibility = 'workspace' OR c.owner_user_id = $2) AND c.id = $3
         AND m.withdrawn_at IS NULL
         AND (sqlc.narg(before_turn_seq)::bigint IS NULL OR m.turn_seq < sqlc.narg(before_turn_seq))
 )

@@ -1,7 +1,9 @@
 "use client";
 
-import { matchesSection, paths, useInfiniteChats, type Chat } from "@baton/core";
-import { Avatar, Badge, Button, Checkbox, EmptyState, Input, SearchIcon, SpeechIcon, StatusDot } from "@baton/ui";
+import { matchesSection, paths, useInfiniteChats, type Chat, type ChatVisibilityFilter } from "@baton/core";
+import {
+  Avatar, Badge, Button, Checkbox, EmptyState, Input, SearchIcon, SegmentedControl, SpeechIcon, StatusDot,
+} from "@baton/ui";
 import { useId, useMemo, useState, type ReactNode } from "react";
 import { agentName } from "../shared/actor-options";
 import { t } from "../i18n";
@@ -22,10 +24,11 @@ function ChatList({ selected }: { selected: boolean }) {
   const { pathname } = useNavigation();
   const headingId = useId();
   const [includeArchived, setIncludeArchived] = useState(false);
+  const [visibility, setVisibility] = useState<ChatVisibilityFilter>("all");
   const [search, setSearch] = useState("");
   const [creating, setCreating] = useState(false);
 
-  const chatsQuery = useInfiniteChats(api, workspace.id, { includeArchived });
+  const chatsQuery = useInfiniteChats(api, workspace.id, { includeArchived, visibility });
   const { agentsQuery, runtimesQuery, membersQuery, executorContext, agents, runtimes, members } = useChatExecutorData();
 
   const chats = useMemo(() => {
@@ -77,6 +80,17 @@ function ChatList({ selected }: { selected: boolean }) {
             className="h-8 pl-8 text-caption"
           />
         </div>
+        <SegmentedControl
+          label={t("chatVisibilityFilterLabel")}
+          size="sm"
+          value={visibility}
+          onChange={setVisibility}
+          options={[
+            { value: "all", label: t("chatVisibilityAll") },
+            { value: "workspace", label: t("chatVisibilityWorkspace") },
+            { value: "private", label: t("chatVisibilityPrivate") },
+          ]}
+        />
         <label className="inline-flex cursor-pointer items-center gap-2 text-caption text-muted">
           <Checkbox
             checked={includeArchived}
@@ -130,6 +144,9 @@ function ChatList({ selected }: { selected: boolean }) {
                       >
                         {chat.title.trim() || displayAgentName}
                       </NavigationLink>
+                      {chat.visibility === "workspace" && (
+                        <Badge tone="info">{t("chatVisibilityWorkspaceBadge")}</Badge>
+                      )}
                       {chat.archivedAt && <Badge tone="neutral">{t("chatArchivedBadge")}</Badge>}
                     </div>
                     <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-caption text-muted">

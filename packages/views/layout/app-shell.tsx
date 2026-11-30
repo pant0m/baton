@@ -7,12 +7,13 @@ import {
   SearchIcon, SettingsGearIcon, SpeechIcon, TeamIcon, TerminalIcon,
 } from "@baton/ui";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type MouseEventHandler, type ReactNode } from "react";
-import { QuickChatProvider, useQuickChat, type QuickChatValue } from "../chats/quick-chat-context";
+import { ChiefSplitPane } from "../chats/chief-split-pane";
 import { QuickChatDrawer } from "../chats/quick-chat-drawer";
 import { errorMessage } from "../shared/error-message";
 import { t } from "../i18n";
 import { NavigationLink, useNavigation } from "../platform/navigation";
 import { useOnboardingGuide } from "../platform/onboarding-guide";
+import { QuickChatProvider, useQuickChat, type QuickChatValue } from "../platform/quick-chat";
 import { useRealtimeDisconnected } from "../platform/realtime";
 import { SettingsDialogProvider } from "../settings/settings-dialog";
 import { useAuth } from "../platform/auth-context";
@@ -188,7 +189,7 @@ function QuickChatLauncher({ quickChat, restoreFocus }: { quickChat: QuickChatVa
 
 export function AppShell({ children }: { children: ReactNode }) {
   return (
-    <QuickChatProvider>
+    <QuickChatProvider renderChiefSplit={ChiefSplitPane}>
       <SettingsDialogProvider>
         <AppShellFrame>{children}</AppShellFrame>
       </SettingsDialogProvider>

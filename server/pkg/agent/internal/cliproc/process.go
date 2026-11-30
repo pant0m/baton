@@ -59,6 +59,9 @@ type Spec struct {
 	Parser    Parser
 	Container *ContainerSpec
 
+	// PreserveLines keeps indentation and blank lines for plain-text CLIs.
+	PreserveLines bool
+
 	// StdinFile, when set, replaces Stdin with the read end of a pipe whose write end
 	// the caller keeps. Start closes it in this process once the child holds it.
 	// StdinPipe.Reader provides one.
@@ -123,7 +126,7 @@ func Start(ctx context.Context, spec Spec) (agent.Session, error) {
 		}
 	}
 	emitter := &Emitter{ctx: ctx, session: s, redactor: spec.Redactor}
-	stdout := &lineWriter{emit: func(line []byte) { spec.Parser.Line(emitter, line) }}
+	stdout := &lineWriter{preserveLines: spec.PreserveLines, emit: func(line []byte) { spec.Parser.Line(emitter, line) }}
 	stderr := &diagnostics{redactor: spec.Redactor.Stream()}
 
 	execBin := spec.Binary
@@ -259,9 +262,10 @@ func ExitFailure(waitErr error, stderr string) string {
 // lineWriter frames arbitrary pipe chunks on LF. An oversized record is
 // dropped through its terminating LF and parsing resumes afterwards.
 type lineWriter struct {
-	emit    func([]byte)
-	line    []byte
-	discard bool
+	preserveLines bool
+	emit          func([]byte)
+	line          []byte
+	discard       bool
 }
 
 func (w *lineWriter) Write(p []byte) (int, error) {
@@ -287,7 +291,9 @@ func (w *lineWriter) Write(p []byte) (int, error) {
 
 func (w *lineWriter) deliver() {
 	if !w.discard {
-		if line := bytes.TrimSpace(w.line); len(line) != 0 {
+		if w.preserveLines {
+			w.emit(bytes.TrimSuffix(w.line, []byte{'\r'}))
+		} else if line := bytes.TrimSpace(w.line); len(line) != 0 {
 			w.emit(line)
 		}
 	}

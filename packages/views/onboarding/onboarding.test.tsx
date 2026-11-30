@@ -267,6 +267,11 @@ test("workspace setup guide walks through runtime, agent creation, starter task 
 
   const guide = await screen.findByRole("group", { name: t("guideTitle") });
   expect(within(guide).getByText(t("guideProgress", { done: 0, total: 3 }))).toBeTruthy();
+  // Starts collapsed as a compact single-row banner with primary CTA and expand button.
+  expect(within(guide).queryByRole("button", { name: t("guideStepRuntime") })).toBeNull();
+  expect(within(guide).getByRole("button", { name: t("guideCompactActionRuntime") })).toBeTruthy();
+  fireEvent.click(within(guide).getByRole("button", { name: t("guideExpand") }));
+
   expect(within(guide).getByRole("button", { name: t("guideStepRuntime") }).getAttribute("aria-pressed")).toBe("true");
   expect(within(guide).getByText(t("guideRuntimeWaiting"))).toBeTruthy();
 

@@ -11,6 +11,7 @@ import { memberName } from "../issues/issue-display";
 import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
 import { NavigationLink, useNavigation } from "../platform/navigation";
+import { ChiefEmptyAction } from "../shared/chief-empty-action";
 import { useRuntimes } from "../shared/runtime-display";
 import { LoadFeedback } from "../shared/load-feedback";
 import { canManageSquads, SquadForm, squadModeLabel, squadModeTone } from "./squad-form";
@@ -92,7 +93,12 @@ export function SquadsPage() {
           title={modeFilter !== "all"
             ? t("squadFilteredEmpty")
             : t(archived ? "squadArchivedEmpty" : "squadActiveEmpty")}
-          action={emptyStateCreates ? createButton : undefined}
+          action={(!archived && modeFilter === "all") ? (
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              {emptyStateCreates && createButton}
+              <ChiefEmptyAction prompt={t("emptyAskChiefSquadPrompt")} />
+            </div>
+          ) : undefined}
         />
       )}
 

@@ -3,7 +3,7 @@
 import { paths } from "@baton/core";
 import {
   BarChartIcon, ConnectorIcon, FlowchartIcon, KeyIcon, PaletteIcon, SlidersIcon, SpeechIcon, StatusListIcon, TagIcon,
-  TerminalIcon, UserIcon,
+  TeamIcon, TerminalIcon, UserIcon,
 } from "@baton/ui";
 import type { ReactNode } from "react";
 import { t, type MessageKey } from "../i18n";
@@ -12,6 +12,7 @@ import { MCPSettingsPage } from "../mcp/mcp-settings-page";
 import { AppearancePage } from "./appearance-page";
 import { DesktopSettingsPage } from "./desktop-settings-page";
 import { GeneralSettingsPage } from "./general-settings-page";
+import { MembersSettingsPage } from "./members-settings-page";
 import { ProfileSettingsPage } from "./profile-settings-page";
 import { StatusesPage } from "./statuses-page";
 import { TokensPage } from "./tokens-page";
@@ -21,7 +22,7 @@ import { WorkflowEditor } from "./workflow-editor";
 import { WorkflowsPage } from "./workflows-page";
 
 export type SettingsSectionKey =
-  | "general" | "statuses" | "labels" | "workflows" | "mcpSettings" | "webhooks" | "usage"
+  | "general" | "members" | "statuses" | "labels" | "workflows" | "mcpSettings" | "webhooks" | "usage"
   | "desktop" | "profile" | "tokens" | "appearance";
 
 export type SettingsView = { section: SettingsSectionKey; workflow?: "new" | { id: string } };
@@ -47,6 +48,10 @@ export const SETTINGS_SECTIONS: readonly SettingsSection[] = [
   {
     key: "general", group: "workspace", href: paths.settingsGeneral, labelKey: "settingsGeneral", icon: SlidersIcon,
     keywords: `general workspace name ${t("settingsGeneralKeywords")} ${settingsKeywords}`, render: () => <GeneralSettingsPage />,
+  },
+  {
+    key: "members", group: "workspace", href: paths.settingsMembers, labelKey: "settingsNavMembers", icon: TeamIcon,
+    keywords: `members team invites roles ${t("settingsMembersKeywords")} ${settingsKeywords}`, render: () => <MembersSettingsPage />,
   },
   {
     key: "statuses", group: "workspace", href: paths.settingsStatuses, labelKey: "statuses", icon: StatusListIcon,

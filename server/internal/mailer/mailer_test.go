@@ -77,7 +77,7 @@ func TestSMTPSenderDeliversWithAuthAndMessageBody(t *testing.T) {
 	}
 	capturedCh := make(chan capturedMail, 1)
 
-	go func() {
+	serveSMTP := func() {
 		conn, err := ln.Accept()
 		if err != nil {
 			return
@@ -131,6 +131,11 @@ func TestSMTPSenderDeliversWithAuthAndMessageBody(t *testing.T) {
 				writeLine("250 OK")
 			}
 		}
+	}
+	go func() {
+		for range 2 {
+			serveSMTP()
+		}
 	}()
 
 	sender := mailer.NewFromConfig(config.Config{
@@ -156,6 +161,18 @@ func TestSMTPSenderDeliversWithAuthAndMessageBody(t *testing.T) {
 	}
 	if !strings.Contains(got.data, "Subject: Your Baton sign-in code is 112233") || !strings.Contains(got.data, "112233") {
 		t.Fatalf("unexpected SMTP data:\n%s", got.data)
+	}
+
+	const inviteURL = "https://example.com/invite/bati_sample"
+	if err := sender.SendWorkspaceInvite(t.Context(), "invitee@example.com", "Example Workspace", "Alice", "member", inviteURL); err != nil {
+		t.Fatalf("SendWorkspaceInvite via SMTP: %v", err)
+	}
+	invite := <-capturedCh
+	if !strings.Contains(invite.rcpt, "<invitee@example.com>") ||
+		!strings.Contains(invite.data, "Subject: You're invited to join Example Workspace on Baton") ||
+		!strings.Contains(invite.data, "Alice invited you to join Example Workspace on Baton as member.") ||
+		!strings.Contains(invite.data, inviteURL) {
+		t.Fatalf("unexpected SMTP invitation: %+v", invite)
 	}
 
 	noop := mailer.NewFromConfig(config.Config{AppURL: url.URL{Scheme: "http", Host: "127.0.0.1:3000"}}, nil)

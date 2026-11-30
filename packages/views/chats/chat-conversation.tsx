@@ -11,9 +11,11 @@ import {
   useSendChatMessage,
   useSquads,
   useStopChatRun,
+  useUpdateChat,
   workflowsQueryOptions,
   type Agent,
   type ChatMessage,
+  type ChatVisibility,
   type Member,
   type ProjectListItem,
   type SendChatMessageInput,
@@ -36,7 +38,7 @@ import { ChatComposer, chatErrorMessage, describeChatExecutor, type ChatExecutor
 import { useChatDraftScopeStore } from "./chat-draft-store";
 import { ChatStreamTurn } from "./chat-stream-turn";
 import { ChatIssueAction, ChatIssueAttachment } from "./chat-issue-action";
-import { findById } from "../shared/actor-directory";
+import { findById, findMember } from "../shared/actor-directory";
 
 const CHAT_MESSAGES_PAGE_LIMIT = 100;
 const MAX_AUTO_ACK_ATTEMPTS = 2;
@@ -48,7 +50,7 @@ const OPENING_SUGGESTIONS = [
   t("chatSuggestionPlan"),
 ];
 
-const CHIEF_OF_STAFF_STARTERS = [
+export const CHIEF_OF_STAFF_STARTERS = [
   {
     id: "import-team",
     title: t("chatChiefStarterImportTitle"),
@@ -95,6 +97,8 @@ export function ChatMessageCard({
   workflows,
   membersReady,
   membersTruncated,
+  chatVisibility = "private",
+  currentUserId,
   compact = false,
 }: {
   message: ChatMessage;
@@ -108,23 +112,37 @@ export function ChatMessageCard({
   workflows?: readonly Workflow[];
   membersReady: boolean;
   membersTruncated: boolean;
+  chatVisibility?: ChatVisibility;
+  currentUserId?: string;
   compact?: boolean;
 }) {
   const isUser = message.role === "user";
   const hasBody = message.body.trim().length > 0;
+  const isSharedWorkspaceChat = chatVisibility === "workspace";
+  const speakerMember = isUser && isSharedWorkspaceChat ? findMember(members, message.authorId) : undefined;
+  const isSelfUser = !isUser ? false : !isSharedWorkspaceChat || !currentUserId || message.authorId === currentUserId;
+  const userAvatarName = speakerMember?.name ?? (isSelfUser ? t("chatRoleUser") : t("chatSpeakerUnknown"));
+  const userSpeakerLabel = isSharedWorkspaceChat
+    ? (speakerMember
+      ? (isSelfUser ? t("chatSpeakerSelf", { name: speakerMember.name }) : speakerMember.name)
+      : (isSelfUser ? t("chatRoleUser") : t("chatSpeakerUnknown")))
+    : t("chatRoleUser");
 
   return (
     <article
       className={`group grid min-w-0 gap-2 rounded-2xl ${compact ? "px-3 py-2.5" : "px-4 py-3.5"} ${
         isUser
-          ? "ml-auto w-full max-w-[88%] rounded-br-sm border border-action/25 bg-info-surface text-ink"
+          ? isSelfUser
+            ? "ml-auto w-full max-w-[88%] rounded-br-sm border border-action/25 bg-info-surface text-ink"
+            : "w-full max-w-[88%] rounded-bl-sm border border-divider bg-surface-subtle/60 text-ink"
           : "w-full max-w-[96%] rounded-bl-sm border border-divider bg-surface text-ink shadow-(--shadow-card)"
       }`}
     >
       <div className="flex flex-wrap items-center justify-between gap-2 text-caption text-muted">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           {!isUser && <Avatar name={agentLabel} kind="agent" size="xs" />}
-          <span className="font-medium text-ink">{isUser ? t("chatRoleUser") : agentLabel}</span>
+          {isUser && isSharedWorkspaceChat && <Avatar name={userAvatarName} kind="member" size="xs" />}
+          <span className="font-medium text-ink">{isUser ? userSpeakerLabel : agentLabel}</span>
           {message.status === "cancelled" && (
             <Badge tone="warning">{t(hasBody ? "chatMessageCancelled" : "chatMessageStopped")}</Badge>
           )}
@@ -206,6 +224,7 @@ export function useChatConversation(id: string, { enabled = true }: { enabled?: 
   const stopRun = useStopChatRun(api, workspace.id);
   const ackRecovery = useAckChatDraftRecovery(api, workspace.id);
   const restoreChat = useRestoreChat(api, workspace.id);
+  const updateChat = useUpdateChat(api, workspace.id);
 
   const [ackError, setAckError] = useState<{ runId: string; message: string } | null>(null);
   const [persistenceError, setPersistenceError] = useState<string | null>(null);
@@ -409,6 +428,7 @@ export function useChatConversation(id: string, { enabled = true }: { enabled?: 
   return {
     id,
     workspace,
+    currentUserId: me.user.id,
     draftScope,
     draftStore,
     chatQuery,
@@ -431,6 +451,7 @@ export function useChatConversation(id: string, { enabled = true }: { enabled?: 
     sendMessage,
     stopRun,
     restoreChat,
+    updateChat,
     ackRecovery,
     ackError,
     persistenceError,
@@ -476,9 +497,9 @@ export function ChatConversationPane({ conversation, compact = false }: {
 }) {
   const api = useApi();
   const {
-    id, workspace, draftScope, draftStore, detail, chat, agent, agentLabel, executor, agentsQuery, membersQuery,
+    id, workspace, currentUserId, draftScope, draftStore, detail, chat, agent, agentLabel, executor, agentsQuery, membersQuery,
     orderedMessages, activeEarlier, canLoadEarlier, loadEarlier, activeRun, queuedRuns, sendMessage, stopRun,
-    restoreChat, send, stop,
+    restoreChat, updateChat, send, stop,
   } = conversation;
   const [scrolledUp, setScrolledUp] = useState(false);
 
@@ -619,6 +640,8 @@ export function ChatConversationPane({ conversation, compact = false }: {
                 workflows={workflowsQuery.data?.workflows}
                 membersReady={membersReady}
                 membersTruncated={membersTruncated}
+                chatVisibility={chat.visibility}
+                currentUserId={currentUserId}
                 compact={compact}
               />
             ))}
@@ -717,7 +740,10 @@ export function ChatConversationPane({ conversation, compact = false }: {
           activeRun={activeRun}
           sending={sendMessage.isPending}
           restoringChat={restoreChat.isPending}
-          error={sendMessage.isError ? chatErrorMessage(sendMessage.error) : undefined}
+          autoMode={chat.autoMode}
+          autoModePending={updateChat.isPending}
+          onToggleAutoMode={() => updateChat.mutate({ id: chat.id, input: { auto_mode: !chat.autoMode } })}
+          error={sendMessage.isError ? chatErrorMessage(sendMessage.error) : updateChat.isError ? chatErrorMessage(updateChat.error) : undefined}
           onSend={send}
           onRestoreChat={() => restoreChat.mutate(chat.id)}
         />

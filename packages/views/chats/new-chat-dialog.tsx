@@ -1,6 +1,6 @@
 "use client";
 
-import { membersQueryOptions, paths, useCreateChat } from "@baton/core";
+import { membersQueryOptions, paths, useCreateChat, type ChatVisibility } from "@baton/core";
 import { Avatar, Button, Callout, Dialog, Field, Input, StatusDot } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
@@ -53,6 +53,7 @@ export function NewChatDialog({ initialAgentId, onClose }: { initialAgentId?: st
   ) ?? activeAgents[0];
   const [selectedAgentId, setSelectedAgentId] = useState<string>(() => initialAgentId ?? "");
   const [title, setTitle] = useState("");
+  const [visibility, setVisibility] = useState<ChatVisibility>("private");
   const [validationError, setValidationError] = useState<string>();
 
   // Never swap a preselected agent for another one: a just-created agent can be missing from a stale list.
@@ -74,6 +75,7 @@ export function NewChatDialog({ initialAgentId, onClose }: { initialAgentId?: st
       {
         agent_id: resolvedAgentId,
         ...(trimmedTitle ? { title: trimmedTitle } : {}),
+        ...(visibility === "workspace" ? { visibility } : {}),
       },
       {
         onSuccess: created => {
@@ -169,6 +171,40 @@ export function NewChatDialog({ initialAgentId, onClose }: { initialAgentId?: st
                 />
               )}
             </Field>
+
+            <fieldset className="grid gap-2">
+              <legend className="font-medium text-ink">{t("chatVisibilityLabel")}</legend>
+              <div className="grid gap-2 sm:grid-cols-2">
+                {([
+                  { value: "private", label: "chatVisibilityPrivate", hint: "chatVisibilityPrivateHint" },
+                  { value: "workspace", label: "chatVisibilityWorkspace", hint: "chatVisibilityWorkspaceHint" },
+                ] as const).map(option => {
+                  const checked = visibility === option.value;
+                  return (
+                    <label
+                      key={option.value}
+                      className={`flex cursor-pointer items-start gap-2.5 rounded-control border p-2.5 transition-colors ${
+                        checked ? "border-action bg-info-surface" : "border-divider bg-surface hover:border-border-strong"
+                      }`}
+                    >
+                      <input
+                        type="radio"
+                        name="new-chat-visibility"
+                        value={option.value}
+                        checked={checked}
+                        disabled={createChat.isPending}
+                        className="mt-1 shrink-0"
+                        onChange={() => setVisibility(option.value)}
+                      />
+                      <span className="grid gap-0.5">
+                        <span className="text-control font-medium text-ink">{t(option.label)}</span>
+                        <span className="text-caption text-muted">{t(option.hint)}</span>
+                      </span>
+                    </label>
+                  );
+                })}
+              </div>
+            </fieldset>
           </>
         )}
 

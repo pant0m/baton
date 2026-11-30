@@ -45,6 +45,8 @@ const (
 	EventIssuePositionsChanged   = "issue_positions:changed"
 	EventLabelChanged            = "label:changed"
 	EventWorkspaceChanged        = "workspace:changed"
+	EventMemberChanged           = "member:changed"
+	EventInviteChanged           = "invite:changed"
 	EventIssueViewChanged        = "issue_view:changed"
 )
 
@@ -58,6 +60,7 @@ type Event struct {
 	WorkspaceID uuid.UUID
 	Actor       Actor
 	UserID      *uuid.UUID
+	Shared      bool // workspace-visible chat event
 	Value       any
 }
 
@@ -86,7 +89,12 @@ func (s eventSource) publish(wsID uuid.UUID, actor Actor, kind string, value any
 }
 func (s eventSource) publishScoped(wsID uuid.UUID, actor Actor, audience *uuid.UUID, kind string, value any) {
 	if s.publisher != nil {
-		s.publisher.Publish(Event{Type: kind, WorkspaceID: wsID, Actor: actor, UserID: audience, Value: value})
+		event := Event{Type: kind, WorkspaceID: wsID, Actor: actor, UserID: audience, Value: value}
+		if audience == sharedChatAudience {
+			event.UserID = nil
+			event.Shared = true
+		}
+		s.publisher.Publish(event)
 	}
 }
 

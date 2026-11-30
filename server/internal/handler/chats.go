@@ -60,8 +60,8 @@ func (h *Handler) getChatIssueReceipt(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	ws, owner := chatScope(r)
-	receipt, err := h.chats.IssueReceipt(r.Context(), ws, owner, chatID, messageID)
+	ws, userID := chatScope(r)
+	receipt, err := h.chats.IssueReceipt(r.Context(), ws, userID, chatID, messageID)
 	if err != nil {
 		h.collaborationError(w, "get chat issue receipt", err)
 		return
@@ -82,7 +82,7 @@ func (h *Handler) createIssueFromMessage(w http.ResponseWriter, r *http.Request)
 	if !ok {
 		return
 	}
-	ws, owner := chatScope(r)
+	ws, userID := chatScope(r)
 	in.ChatSource = &service.ChatIssueSource{ChatID: chatID, MessageID: messageID}
 	if raw := r.URL.Query().Get("replace_deleted_issue_id"); raw != "" {
 		previous, err := uuid.Parse(raw)
@@ -92,7 +92,7 @@ func (h *Handler) createIssueFromMessage(w http.ResponseWriter, r *http.Request)
 		}
 		in.ChatSource.ReplaceDeletedIssueID = &previous
 	}
-	issue, err := h.issues.Create(r.Context(), ws, service.Actor{Type: service.ActorMember, ID: owner}, in)
+	issue, err := h.issues.Create(r.Context(), ws, service.Actor{Type: service.ActorMember, ID: userID}, in)
 	if errors.Is(err, service.ErrChatIssueDeleted) {
 		writeError(w, http.StatusGone, "chat_issue_deleted", err.Error())
 		return
@@ -127,7 +127,7 @@ func chatPageLimit(w http.ResponseWriter, values url.Values) (int32, bool) {
 }
 
 func (h *Handler) listChats(w http.ResponseWriter, r *http.Request) {
-	values, ok := readCollaborationQuery(w, r, "include_archived", "limit", "cursor")
+	values, ok := readCollaborationQuery(w, r, "include_archived", "limit", "cursor", "visibility")
 	if !ok {
 		return
 	}
@@ -139,9 +139,9 @@ func (h *Handler) listChats(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	ws, owner := chatScope(r)
-	rows, next, err := h.chats.List(r.Context(), ws, owner, service.ChatListInput{
-		IncludeArchived: includeArchived, Limit: limit, Cursor: values.Get("cursor"),
+	ws, userID := chatScope(r)
+	rows, next, err := h.chats.List(r.Context(), ws, userID, service.ChatListInput{
+		IncludeArchived: includeArchived, Visibility: values.Get("visibility"), Limit: limit, Cursor: values.Get("cursor"),
 	})
 	if err != nil {
 		h.collaborationError(w, "list chats", err)
@@ -158,15 +158,12 @@ func (h *Handler) listChats(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) createChat(w http.ResponseWriter, r *http.Request) {
-	var data struct {
-		AgentID uuid.UUID `json:"agent_id"`
-		Title   string    `json:"title"`
-	}
+	var data service.CreateChatInput
 	if !h.readCollaborationJSON(w, r, &data, 64<<10) {
 		return
 	}
-	ws, owner := chatScope(r)
-	row, err := h.chats.Create(r.Context(), ws, owner, service.CreateChatInput(data))
+	ws, userID := chatScope(r)
+	row, err := h.chats.Create(r.Context(), ws, userID, data)
 	if err != nil {
 		h.collaborationError(w, "create chat", err)
 		return
@@ -196,8 +193,8 @@ func (h *Handler) getChat(w http.ResponseWriter, r *http.Request) {
 		}
 		in.BeforeTurnSeq = &before
 	}
-	ws, owner := chatScope(r)
-	out, err := h.chats.Get(r.Context(), ws, owner, id, in)
+	ws, userID := chatScope(r)
+	out, err := h.chats.Get(r.Context(), ws, userID, id, in)
 	if err != nil {
 		h.collaborationError(w, "get chat", err)
 		return
@@ -236,20 +233,14 @@ func (h *Handler) updateChat(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	var data struct {
-		Title *string `json:"title"`
-	}
+	var data service.UpdateChatInput
 	if !h.readCollaborationJSON(w, r, &data, 64<<10) {
 		return
 	}
-	if data.Title == nil {
-		writeValidationError(w, "title", "expected a title")
-		return
-	}
-	ws, owner := chatScope(r)
-	row, err := h.chats.UpdateTitle(r.Context(), ws, owner, id, *data.Title)
+	ws, userID := chatScope(r)
+	row, err := h.chats.Update(r.Context(), ws, userID, id, data)
 	if err != nil {
-		h.collaborationError(w, "update chat", err)
+		h.writeChatManagementError(w, "update chat", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, chatEnvelope{toChatResponse(row)})
@@ -260,9 +251,9 @@ func (h *Handler) deleteChat(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	ws, owner := chatScope(r)
-	if err := h.chats.Delete(r.Context(), ws, owner, id); err != nil {
-		h.collaborationError(w, "delete chat", err)
+	ws, userID := chatScope(r)
+	if err := h.chats.Delete(r.Context(), ws, userID, id); err != nil {
+		h.writeChatManagementError(w, "delete chat", err)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -302,8 +293,8 @@ func (h *Handler) sendChatMessage(w http.ResponseWriter, r *http.Request) {
 		}
 		in.BusyAction = *data.BusyAction
 	}
-	ws, owner := chatScope(r)
-	out, err := h.chats.SendMessage(r.Context(), ws, owner, id, in)
+	ws, userID := chatScope(r)
+	out, err := h.chats.SendMessage(r.Context(), ws, userID, id, in)
 	if err != nil {
 		h.collaborationError(w, "send chat message", err)
 		return
@@ -336,8 +327,8 @@ func (h *Handler) listChatRunEvents(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	ws, owner := chatScope(r)
-	page, err := h.chats.ListRunEvents(r.Context(), ws, owner, id, runID, after, limit)
+	ws, userID := chatScope(r)
+	page, err := h.chats.ListRunEvents(r.Context(), ws, userID, id, runID, after, limit)
 	if err != nil {
 		h.collaborationError(w, "list chat run events", err)
 		return
@@ -354,8 +345,8 @@ func (h *Handler) stopChatRun(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	ws, owner := chatScope(r)
-	out, err := h.chats.StopRun(r.Context(), ws, owner, id, runID)
+	ws, userID := chatScope(r)
+	out, err := h.chats.StopRun(r.Context(), ws, userID, id, runID)
 	if err != nil {
 		h.collaborationError(w, "stop chat run", err)
 		return
@@ -381,8 +372,8 @@ func (h *Handler) ackChatDraftRecovery(w http.ResponseWriter, r *http.Request) {
 		writeValidationError(w, "run_id", "expected a run ID")
 		return
 	}
-	ws, owner := chatScope(r)
-	if err := h.chats.AckDraftRecovery(r.Context(), ws, owner, id, data.RunID); err != nil {
+	ws, userID := chatScope(r)
+	if err := h.chats.AckDraftRecovery(r.Context(), ws, userID, id, data.RunID); err != nil {
 		h.collaborationError(w, "acknowledge chat draft recovery", err)
 		return
 	}
@@ -395,12 +386,20 @@ func (h *Handler) setChatArchived(change func(context.Context, uuid.UUID, uuid.U
 		if !ok {
 			return
 		}
-		ws, owner := chatScope(r)
-		row, err := change(r.Context(), ws, owner, id)
+		ws, userID := chatScope(r)
+		row, err := change(r.Context(), ws, userID, id)
 		if err != nil {
-			h.collaborationError(w, "set chat archive status", err)
+			h.writeChatManagementError(w, "set chat archive status", err)
 			return
 		}
 		writeJSON(w, http.StatusOK, chatEnvelope{toChatResponse(row)})
 	}
+}
+
+func (h *Handler) writeChatManagementError(w http.ResponseWriter, action string, err error) {
+	if errors.Is(err, service.ErrChatForbidden) {
+		forbiddenError(service.ErrChatForbidden).write(w, err)
+		return
+	}
+	h.collaborationError(w, action, err)
 }
