@@ -157,19 +157,20 @@ export function DashboardPage() {
             value={range}
             onChange={setRange}
           />
-          <Select
-            aria-label={t("dashboardProjectFilter")}
-            value={projectId}
-            onChange={event => setProjectId(event.target.value)}
-            className="w-44"
-          >
-            <option value="">{t("dashboardAllProjects")}</option>
-            {(projectsQuery.data?.projects ?? []).map(project => (
-              <option key={project.id} value={project.id}>
-                {project.name}
-              </option>
-            ))}
-          </Select>
+          <div className="w-44 shrink-0">
+            <Select
+              aria-label={t("dashboardProjectFilter")}
+              value={projectId}
+              onChange={event => setProjectId(event.target.value)}
+            >
+              <option value="">{t("dashboardAllProjects")}</option>
+              {(projectsQuery.data?.projects ?? []).map(project => (
+                <option key={project.id} value={project.id}>
+                  {project.name}
+                </option>
+              ))}
+            </Select>
+          </div>
           {canManage && (
             <Button variant="secondary" onClick={() => setShowPricing(true)}>
               {t("modelPricingButton")}

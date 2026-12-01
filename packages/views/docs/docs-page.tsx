@@ -45,7 +45,7 @@ import { LoadFeedback } from "../shared/load-feedback";
 import { Markdown } from "../shared/markdown";
 import { CreateDocDialog, MoveDocDialog } from "./doc-dialogs";
 import { DocInspectorPane, type DocInspectorTab } from "./doc-inspector-pane";
-import { DocTreeSidebar } from "./doc-tree-sidebar";
+import { displayDocIcon, DocTreeSidebar } from "./doc-tree-sidebar";
 
 interface ConflictState {
   message: string;
@@ -462,7 +462,7 @@ function DocCenterWorkspace({
         {!editing && (
           <div className="grid gap-1">
             <h1 className="flex items-center gap-2 text-title font-semibold tracking-tight text-ink wrap-anywhere">
-              {doc.icon && <span aria-hidden="true">{doc.icon}</span>}
+              {displayDocIcon(doc.icon) && <span aria-hidden="true">{displayDocIcon(doc.icon)}</span>}
               <span>{doc.title}</span>
             </h1>
             <p className="text-caption text-muted">

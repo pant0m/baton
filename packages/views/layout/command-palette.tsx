@@ -86,8 +86,17 @@ function DocsBookIcon() {
   );
 }
 
+function DashboardChartIcon() {
+  return (
+    <Icon>
+      <path d="M4 19.5h16M7.5 16v-5M12 16V7.5M16.5 16v-8" />
+    </Icon>
+  );
+}
+
 const basePageEntries: readonly PageEntry[] = [
   { key: "issues", label: t("issues"), keywords: "issues tasks board", href: paths.issues, icon: ChecklistIcon },
+  { key: "dashboard", label: t("navDashboard"), keywords: "dashboard analytics operations metrics overview", href: paths.dashboard, icon: DashboardChartIcon },
   { key: "inbox", label: t("inboxTitle"), keywords: `inbox notifications unread ${t("commandKeywordsInbox")}`, href: paths.inbox, icon: InboxIcon },
   { key: "myIssues", label: t("myIssues"), keywords: `my issues assigned created ${t("commandKeywordsMyIssues")}`, href: paths.myIssues, icon: InboxIcon },
   { key: "myReviews", label: t("myReviews"), keywords: `review ${t("commandKeywordsMyReviews")}`, href: paths.myReviews, icon: InboxIcon },
@@ -333,14 +342,27 @@ export function CommandPalette({ onClose, onCreateIssue, onOpenQuickChat }: {
     || (useFallbackSearch && issueSearch.isFetching)
   );
 
+  const statusByKey = new Map(statuses.data?.statuses.map(status => [status.key, status]));
   if (querySettled && workspaceSearch.isSuccess) {
     for (const item of workspaceSearch.data.results) {
+      let localizedDetail = item.subtitle?.trim() || undefined;
+      if (localizedDetail === "Document") localizedDetail = t("commandSearchCategoryDocs");
+      else if (localizedDetail === "Chat") localizedDetail = t("commandSearchCategoryChats");
+      else if (localizedDetail === "Project") localizedDetail = t("commandSearchCategoryProjects");
+      else if (item.kind === "issue" && localizedDetail?.includes(" · ")) {
+        const [prefix, rawStatus] = localizedDetail.split(" · ");
+        if (rawStatus) {
+          const found = statusByKey.get(rawStatus);
+          const statusText = found ? statusLabel(found) : statusKeyLabel(rawStatus);
+          localizedDetail = prefix ? `${prefix} · ${statusText}` : statusText;
+        }
+      }
       commands.push({
         id: `search-${item.kind}-${item.id}`,
         group: searchItemGroup(item.kind),
         label: item.title || item.issueIdentifier || item.id,
         code: item.issueIdentifier || undefined,
-        detail: item.subtitle || undefined,
+        detail: localizedDetail,
         snippet: item.snippet || undefined,
         matchRanges: item.matchRanges,
         icon: searchItemIcon(item.kind),
@@ -348,7 +370,6 @@ export function CommandPalette({ onClose, onCreateIssue, onOpenQuickChat }: {
       });
     }
   } else if (querySettled && useFallbackSearch && (effectiveCategory === "all" || effectiveCategory === "issue")) {
-    const statusByKey = new Map(statuses.data?.statuses.map(status => [status.key, status]));
     for (const issue of issueSearch.data?.issues ?? []) {
       const status = statusByKey.get(issue.statusKey);
       commands.push({

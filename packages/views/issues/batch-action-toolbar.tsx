@@ -117,7 +117,7 @@ export function BatchActionToolbar({
 
           <Select
             aria-label={t("batchActionStatus")}
-            className="h-8 w-auto min-w-28 text-caption"
+            className="h-8 w-auto! min-w-28 text-caption"
             value=""
             disabled={batch.isPending}
             onChange={event => {
@@ -135,7 +135,7 @@ export function BatchActionToolbar({
 
           <Select
             aria-label={t("batchActionAssignee")}
-            className="h-8 w-auto min-w-32 text-caption"
+            className="h-8 w-auto! min-w-32 text-caption"
             value=""
             disabled={batch.isPending}
             onChange={event => {
@@ -162,7 +162,7 @@ export function BatchActionToolbar({
 
           <Select
             aria-label={t("batchActionOwner")}
-            className="h-8 w-auto min-w-32 text-caption"
+            className="h-8 w-auto! min-w-32 text-caption"
             value=""
             disabled={batch.isPending}
             onChange={event => {
@@ -186,7 +186,7 @@ export function BatchActionToolbar({
 
           <Select
             aria-label={t("batchActionPriority")}
-            className="h-8 w-auto min-w-28 text-caption"
+            className="h-8 w-auto! min-w-28 text-caption"
             value=""
             disabled={batch.isPending}
             onChange={event => {
@@ -205,7 +205,7 @@ export function BatchActionToolbar({
           {labels.length > 0 && (
             <Select
               aria-label={t("batchActionAddLabel")}
-              className="h-8 w-auto min-w-28 text-caption"
+              className="h-8 w-auto! min-w-28 text-caption"
               value=""
               disabled={batch.isPending}
               onChange={event => {
@@ -225,7 +225,7 @@ export function BatchActionToolbar({
           {projects.length > 0 && (
             <Select
               aria-label={t("batchActionProject")}
-              className="h-8 w-auto min-w-28 text-caption"
+              className="h-8 w-auto! min-w-28 text-caption"
               value=""
               disabled={batch.isPending}
               onChange={event => {

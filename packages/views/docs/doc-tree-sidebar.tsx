@@ -30,6 +30,12 @@ function ChevronGlyph({ expanded }: { expanded: boolean }) {
   );
 }
 
+export function displayDocIcon(icon?: string | null): string | null {
+  const trimmed = icon?.trim() ?? "";
+  if (!trimmed || trimmed === "doc" || trimmed === "document" || trimmed === "file") return null;
+  return trimmed;
+}
+
 function DocGlyph() {
   return (
     <Icon>
@@ -91,7 +97,9 @@ function TreeBranch({
                 onClick={() => onSelectDoc(node.doc.id)}
                 className="flex min-w-0 flex-1 items-center gap-1.5 py-1.5 text-control no-underline!"
               >
-                {node.doc.icon && <span aria-hidden="true" className="shrink-0">{node.doc.icon}</span>}
+                {displayDocIcon(node.doc.icon) && (
+                  <span aria-hidden="true" className="shrink-0">{displayDocIcon(node.doc.icon)}</span>
+                )}
                 <span className="min-w-0 flex-1 truncate">{node.doc.title}</span>
                 {node.doc.archivedAt && (
                   <Badge tone="neutral">{t("docArchivedBadge")}</Badge>

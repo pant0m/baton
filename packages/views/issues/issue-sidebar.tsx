@@ -874,7 +874,7 @@ export function IssueSidebar({ issue, statuses, members, agents, squads: squadsP
     <DateField name="start" issue={issue} save={save} />
     <DateField name="due" issue={issue} save={save} />
     <IssueDuplicateSection issue={issue} />
-    <IssueWakeupsSection issueId={issue.id} agents={agents} />
+    <IssueWakeupsSection issueId={issue.id} agents={agents} hasAgentAssignee={issue.assignee?.type === "agent"} />
     <AttachmentList issueId={issue.id} apiBase={apiBase} />
     <IssueUsageSection issueId={issue.id} agents={agents} />
   </aside>;

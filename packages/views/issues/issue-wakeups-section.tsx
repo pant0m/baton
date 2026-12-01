@@ -340,9 +340,11 @@ export function WakeupItemCard({
 export function IssueWakeupsSection({
   issueId,
   agents,
+  hasAgentAssignee = true,
 }: {
   issueId: string;
   agents?: readonly Agent[];
+  hasAgentAssignee?: boolean;
 }) {
   const api = useApi();
   const { id: wsId, slug } = useWorkspace();
@@ -363,6 +365,9 @@ export function IssueWakeupsSection({
   const wakeups = wakeupsQuery.data?.wakeups ?? [];
   const pendingCount = wakeups.filter(w => w.status === "pending").length;
   const activeAgents = (agents ?? []).filter(agent => agent.archivedAt === null);
+  const effectiveAgentId = !hasAgentAssignee && !agentId && activeAgents.length > 0
+    ? activeAgents[0]!.id
+    : agentId;
   const mutationBusy = createWakeup.isPending || updateWakeup.isPending || deleteWakeup.isPending;
 
   async function handleCreate(event: React.FormEvent) {
@@ -392,7 +397,7 @@ export function IssueWakeupsSection({
           prompt: trimmedPrompt,
           ...(fireAt !== undefined ? { fireAt } : {}),
           ...(delayMinutes !== undefined ? { delayMinutes } : {}),
-          ...(agentId ? { agentId } : {}),
+          ...(effectiveAgentId ? { agentId: effectiveAgentId } : {}),
         },
       });
       setPrompt("");
@@ -476,11 +481,11 @@ export function IssueWakeupsSection({
               {props => (
                 <Select
                   {...props}
-                  value={agentId}
+                  value={effectiveAgentId}
                   disabled={createWakeup.isPending}
                   onChange={event => setAgentId(event.currentTarget.value)}
                 >
-                  <option value="">{t("issueWakeupsAgentDefault")}</option>
+                  {hasAgentAssignee && <option value="">{t("issueWakeupsAgentDefault")}</option>}
                   {activeAgents.map(agent => (
                     <option key={agent.id} value={agent.id}>
                       {agent.name}

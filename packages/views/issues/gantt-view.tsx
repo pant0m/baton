@@ -475,9 +475,9 @@ export function GanttView({
                   <div
                     data-gantt-today={todayIso}
                     style={{ left: `${todayX}px` }}
-                    className="pointer-events-none absolute inset-y-0 z-10 w-0.5 bg-action"
+                    className="pointer-events-none absolute inset-y-0 z-30 w-0.5 bg-info-ink/75"
                   >
-                    <span className="absolute -top-0.5 -translate-x-1/2 rounded-b bg-action px-1.5 py-0.5 text-[10px] leading-3 font-semibold text-white">
+                    <span className="absolute -top-3.5 -translate-x-1/2 rounded-full border border-info-ink/25 bg-info-surface px-1.5 py-0.5 text-[9.5px] leading-none font-semibold whitespace-nowrap text-info-ink shadow-2xs">
                       {t("ganttTodayBadge")}
                     </span>
                   </div>
@@ -510,13 +510,13 @@ export function GanttView({
                 )}
 
                 {/* Horizontal task bars */}
-                {scheduled.map((item, idx) => {
+                {scheduled.map(item => {
                   const geom = barGeometryById.get(item.id);
                   if (!geom) return null;
                   return (
                     <div
                       key={item.id}
-                      style={{ top: `${idx * ROW_HEIGHT}px`, height: `${ROW_HEIGHT}px` }}
+                      style={{ height: `${ROW_HEIGHT}px` }}
                       className="relative border-b border-divider/50"
                     >
                       <button

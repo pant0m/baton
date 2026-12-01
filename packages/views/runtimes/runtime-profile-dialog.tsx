@@ -78,7 +78,7 @@ export function ProfileEnabledSwitch({
         checked={checked}
         disabled={disabled}
         onChange={event => onChange(event.currentTarget.checked)}
-        className="peer sr-only"
+        className="peer absolute inset-0 z-10 m-0 size-full cursor-pointer opacity-0 disabled:cursor-not-allowed"
       />
       <span
         aria-hidden="true"

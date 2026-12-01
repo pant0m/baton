@@ -156,6 +156,9 @@ func (s *RunService) FinishRun(ctx context.Context, wsID, ownerUserID, runID uui
 	}
 	rawFailureMsg := req.FailureMessage
 	req.FailureMessage = failureMessageForCode(req.FailureCode)
+	if req.Outcome == "failed" && req.FailureMessage == "" && isQuotaOrRateLimitFailure(req.FailureCode, rawFailureMsg, "") {
+		req.FailureMessage = runQuotaExceeded
+	}
 	res, err := s.finishRun(ctx, wsID, ownerUserID, runID, req, 0)
 	if err == nil && req.Outcome == "failed" && isQuotaOrRateLimitFailure(req.FailureCode, rawFailureMsg, req.FailureMessage) {
 		s.recordQuotaExceededRateLimitBestEffort(ctx, wsID, runID)

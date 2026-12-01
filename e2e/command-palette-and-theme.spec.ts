@@ -67,7 +67,7 @@ test("quick-create files an issue, the ⌘K palette finds it by keyboard, and sw
   await expect(input).toBeFocused();
   const searched = page.waitForResponse(response => {
     const url = new URL(response.url());
-    return url.pathname === "/api/issues" && url.searchParams.get("q") === title && url.searchParams.get("limit") === "8";
+    return url.pathname === "/api/search" && url.searchParams.get("q") === title;
   });
   await input.fill(title);
   expect((await searched).status()).toBe(200);
