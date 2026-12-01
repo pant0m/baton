@@ -715,6 +715,9 @@ func (s *IssueService) Delete(ctx context.Context, wsID uuid.UUID, ref string, a
 		if err := q.DeleteIssuePullRequestsByIssue(ctx, db.DeleteIssuePullRequestsByIssueParams{WorkspaceID: wsID, IssueID: row.ID}); err != nil {
 			return fmt.Errorf("clean up issue pull requests: %w", err)
 		}
+		if err := q.DeleteIssueEnvironmentsByIssue(ctx, db.DeleteIssueEnvironmentsByIssueParams{WorkspaceID: wsID, IssueID: row.ID}); err != nil {
+			return fmt.Errorf("clean up issue environments: %w", err)
+		}
 		if err := q.DeleteInboxItemsByIssue(ctx, db.DeleteInboxItemsByIssueParams{WorkspaceID: wsID, IssueID: pgconv.UUID(row.ID)}); err != nil {
 			return fmt.Errorf("clean up issue inbox items: %w", err)
 		}

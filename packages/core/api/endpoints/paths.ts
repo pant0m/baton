@@ -14,6 +14,8 @@ export const pinsPath = "/api/pins";
 export const runsPath = "/api/runs";
 export const runPath = (id: string) => `${runsPath}/${encodeURIComponent(id)}`;
 export const runtimesPath = "/api/runtimes";
+export const runtimeProfilesPath = "/api/runtime-profiles";
+export const runtimeProfilePath = (id: string) => `${runtimeProfilesPath}/${encodeURIComponent(id)}`;
 export const agentsPath = "/api/agents";
 export const squadsPath = "/api/squads";
 export const chatsPath = "/api/chats";
@@ -56,6 +58,10 @@ export const reviewLineCommentsPath = (issueId: string, reviewId: string) =>
 export const reviewLineCommentPath = (issueId: string, reviewId: string, commentId: string) =>
   `${reviewLineCommentsPath(issueId, reviewId)}/${encodeURIComponent(commentId)}`;
 export const issuePullRequestsPath = (issueId: string) => `${issuePath(issueId)}/pull-requests`;
+export const issueEnvironmentsPath = (issueId: string) => `${issuePath(issueId)}/environments`;
+export const issueEnvironmentsControlPath = (issueId: string) => `${issueEnvironmentsPath(issueId)}/control`;
+export const issueEnvironmentLogsPath = (issueId: string, envId: string) =>
+  `${issueEnvironmentsPath(issueId)}/${encodeURIComponent(envId)}/logs`;
 export const quickActionsPath = "/api/quick-actions";
 export const quickActionPath = (id: string) => `${quickActionsPath}/${encodeURIComponent(id)}`;
 export const autopilotsPath = "/api/autopilots";

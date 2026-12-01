@@ -93,10 +93,20 @@ func EnsureClaudeSession(claudeConfigDir, sessionID, workDir string) (bool, erro
 // whether a new copy was written (or the header retargeted), and the error is
 // non-nil only for filesystem failures. Unsafe input reports "", false, nil.
 func EnsurePiSession(piAgentDir, sessionID, workDir string) (string, bool, error) {
+	return ensurePiFamilySession("pi", piAgentDir, sessionID, workDir, piDir)
+}
+
+// EnsureOMPSession makes the Oh-My-Pi (omp) session sessionID usable from
+// workDir, sharing Pi's session store layout and header cwd retargeting.
+func EnsureOMPSession(ompAgentDir, sessionID, workDir string) (string, bool, error) {
+	return ensurePiFamilySession("omp", ompAgentDir, sessionID, workDir, ompDir)
+}
+
+func ensurePiFamilySession(label, agentDirOverride, sessionID, workDir string, resolveAgentDir func(string) (string, error)) (string, bool, error) {
 	if !validSessionID(sessionID) || strings.TrimSpace(workDir) == "" {
 		return "", false, nil
 	}
-	agentDir, err := piDir(piAgentDir)
+	agentDir, err := resolveAgentDir(agentDirOverride)
 	if err != nil {
 		return "", false, err
 	}
@@ -105,7 +115,7 @@ func EnsurePiSession(piAgentDir, sessionID, workDir string) (string, bool, error
 		return "", false, fmt.Errorf("resolve session work directory: %w", err)
 	}
 	store := piStoreFor(agentDir)
-	unlock := lockSession("pi\x00" + store.root + "\x00" + sessionID)
+	unlock := lockSession(label + "\x00" + store.root + "\x00" + sessionID)
 	defer unlock()
 
 	source, found, err := store.find(sessionID)
@@ -120,11 +130,11 @@ func EnsurePiSession(piAgentDir, sessionID, workDir string) (string, bool, error
 			// A transcript already lives in the target directory: keep it, it
 			// is the one later turns have been appending to.
 			if !info.Mode().IsRegular() {
-				return "", false, fmt.Errorf("pi session path is not a regular file: %s", targetPath)
+				return "", false, fmt.Errorf("%s session path is not a regular file: %s", label, targetPath)
 			}
 			return targetPath, false, nil
 		case !errors.Is(err, os.ErrNotExist):
-			return "", false, fmt.Errorf("inspect pi session: %w", err)
+			return "", false, fmt.Errorf("inspect %s session: %w", label, err)
 		}
 	}
 	headerCwd, err := readPiSessionCwd(source)
@@ -135,7 +145,7 @@ func EnsurePiSession(piAgentDir, sessionID, workDir string) (string, bool, error
 		return source, false, nil
 	}
 	if err := os.MkdirAll(targetDir, dirMode); err != nil {
-		return "", false, fmt.Errorf("create pi session directory: %w", err)
+		return "", false, fmt.Errorf("create %s session directory: %w", label, err)
 	}
 	if err := writePiSession(source, targetPath, absWorkDir); err != nil {
 		return "", false, err
@@ -171,6 +181,21 @@ func piDir(override string) (string, error) {
 		return "", fmt.Errorf("resolve home directory: %w", err)
 	}
 	return filepath.Join(home, ".pi", "agent"), nil
+}
+
+// ompDir resolves the Oh-My-Pi agent directory.
+func ompDir(override string) (string, error) {
+	if dir := strings.TrimSpace(override); dir != "" {
+		return filepath.Clean(dir), nil
+	}
+	if dir := strings.TrimSpace(os.Getenv("OMP_CODING_AGENT_DIR")); dir != "" {
+		return filepath.Clean(dir), nil
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", fmt.Errorf("resolve home directory: %w", err)
+	}
+	return filepath.Join(home, ".omp", "agent"), nil
 }
 
 // resolveDir returns the absolute, symlink-resolved form of dir so transcripts

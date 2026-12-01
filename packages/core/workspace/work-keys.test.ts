@@ -25,6 +25,7 @@ const keyArgs: { [K in keyof typeof workKeys]: Parameters<(typeof workKeys)[K]> 
   localSkills: ["runtime-1"],
   runtimeModels: ["runtime-1"],
   runtimeProviders: ["runtime-1"],
+  runtimeProfiles: [],
   agents: [true],
   agent: ["agent-1"],
   squads: [false],
@@ -72,6 +73,8 @@ const keyArgs: { [K in keyof typeof workKeys]: Parameters<(typeof workKeys)[K]> 
   myIssueReviews: ["user-1"],
   reviewDiff: ["issue-1", "rev-1"],
   issuePullRequests: ["issue-1"],
+  issueEnvironments: ["issue-1"],
+  issueEnvironmentLogs: ["issue-1", "env-1"],
   issueSummons: ["issue-1"],
   inbox: ["inbox"],
   plugins: [],
@@ -125,6 +128,10 @@ test("keys sit under their prefixes", () => {
   under(workKeys.inbox(ws, "snoozed"), workPrefixes.inbox(ws));
   under(workKeys.agentPlugins(ws, "agent-1"), workPrefixes.agentPlugins(ws));
   under(workKeys.issuePullRequests(ws, "issue-1"), workPrefixes.issuePullRequests(ws));
+  under(workKeys.issueEnvironments(ws, "issue-1"), workPrefixes.issueEnvironments(ws));
+  under(workKeys.issueEnvironmentLogs(ws, "issue-1", "env-1"), workPrefixes.issueEnvironments(ws));
+  under(workKeys.issueEnvironmentLogs(ws, "issue-1", "env-1"), workKeys.issueEnvironments(ws, "issue-1"));
+  under(workKeys.runtimeProfiles(ws), workPrefixes.runtimeProfiles(ws));
   under(workKeys.issueSummons(ws, "issue-1"), workPrefixes.issueSummons(ws));
   under(workKeys.issueTypes(ws), workPrefixes.issueTypes(ws));
   under(workKeys.autopilotRuns(ws, "ap-1"), workPrefixes.autopilotRuns(ws));

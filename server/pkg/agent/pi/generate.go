@@ -35,7 +35,8 @@ func (a Adapter) GenerateDraft(ctx context.Context, opts agent.GenerateOptions) 
 		cleanup()
 		return draft, err
 	}
-	env["PI_CODING_AGENT_DIR"] = config
+	spec := a.spec()
+	a.setAgentDirEnv(env, config)
 	args := []string{"--mode", "json", "--print", "--no-approve", "--no-session",
 		"--no-tools", "--no-mcp", "--no-extensions", "--no-skills", "--no-context-files"}
 	if opts.Model != "" {
@@ -46,7 +47,7 @@ func (a Adapter) GenerateDraft(ctx context.Context, opts agent.GenerateOptions) 
 		timeout = 2 * time.Minute
 	}
 	run, err := cliproc.Start(ctx, cliproc.Spec{
-		Name: engine.DisplayName, Binary: a.binary(), Args: args, Env: envList(env), Dir: workDir, Stdin: prompt,
+		Name: spec.engine.DisplayName, Binary: a.binary(), Args: args, Env: envList(env), Dir: workDir, Stdin: prompt,
 		Timeout: timeout, Redactor: agent.NewRedactor(secrets...), Cleanup: cleanup, Parser: &stream{},
 	})
 	if err != nil {
@@ -60,7 +61,7 @@ func (a Adapter) GenerateDraft(ctx context.Context, opts agent.GenerateOptions) 
 		return draft, err
 	}
 	if result.Outcome != "completed" {
-		return draft, fmt.Errorf("Pi draft generation failed: %s", result.FailureMessage)
+		return draft, fmt.Errorf("%s draft generation failed: %s", spec.engine.DisplayName, result.FailureMessage)
 	}
-	return cliproc.ParseDraft(engine.DisplayName, result.FinalText)
+	return cliproc.ParseDraft(spec.engine.DisplayName, result.FinalText)
 }

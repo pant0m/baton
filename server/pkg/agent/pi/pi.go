@@ -15,20 +15,53 @@ import (
 	"baton/server/pkg/agent/sessionmig"
 )
 
+type familySpec struct {
+	engine           agent.EngineSpec
+	dotDir           string
+	extraAgentDirEnv string
+}
+
+var defaultFamily = familySpec{
+	engine: agent.MustEngine(agent.KindPi),
+	dotDir: ".pi",
+}
+
 type Adapter struct {
 	BinaryPath         string
 	LocalUserConfigDir string
+	family             *familySpec
+}
+
+// NewOMPBase returns a Pi-family Adapter configured for Oh-My-Pi (omp).
+func NewOMPBase(binaryPath, localUserConfigDir string) Adapter {
+	spec := familySpec{
+		engine:           agent.MustEngine(agent.KindOMP),
+		dotDir:           ".omp",
+		extraAgentDirEnv: "OMP_CODING_AGENT_DIR",
+	}
+	return Adapter{
+		BinaryPath:         binaryPath,
+		LocalUserConfigDir: localUserConfigDir,
+		family:             &spec,
+	}
 }
 
 var _ agent.Adapter = Adapter{}
 
-var engine = agent.MustEngine(agent.KindPi)
+var engine = defaultFamily.engine
 
-func (a Adapter) Kind() string { return engine.Kind }
+func (a Adapter) spec() familySpec {
+	if a.family != nil {
+		return *a.family
+	}
+	return defaultFamily
+}
+
+func (a Adapter) Kind() string { return a.spec().engine.Kind }
 
 func (a Adapter) binary() string {
 	if a.BinaryPath == "" {
-		return engine.DefaultBinary
+		return a.spec().engine.DefaultBinary
 	}
 	return a.BinaryPath
 }
@@ -44,11 +77,19 @@ func (a Adapter) configDir(override string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(home, ".pi", "agent"), nil
+	return filepath.Join(home, a.spec().dotDir, "agent"), nil
+}
+
+func (a Adapter) setAgentDirEnv(env map[string]string, dir string) {
+	env["PI_CODING_AGENT_DIR"] = dir
+	if extra := a.spec().extraAgentDirEnv; extra != "" {
+		env[extra] = dir
+	}
 }
 
 func (a Adapter) Probe(ctx context.Context) (agent.ProbeInfo, error) {
-	info := agent.ProbeInfo{CLIKind: a.Kind()}
+	spec := a.spec()
+	info := agent.ProbeInfo{CLIKind: spec.engine.Kind}
 	env, secrets, err := childEnv(nil)
 	if err != nil {
 		return info, err
@@ -58,13 +99,13 @@ func (a Adapter) Probe(ctx context.Context) (agent.ProbeInfo, error) {
 	})
 	redactor := agent.NewRedactor(secrets...)
 	if err != nil {
-		return info, fmt.Errorf("probe %s: %s", engine.DisplayName, redactor.RedactString(err.Error()))
+		return info, fmt.Errorf("probe %s: %s", spec.engine.DisplayName, redactor.RedactString(err.Error()))
 	}
 	info.Version = strings.TrimSpace(redactor.RedactString(string(output)))
 	info.Available = info.Version != ""
 	info.MidRunInput = info.Available
 	if !info.Available {
-		return info, errors.New("Pi reported an empty version")
+		return info, fmt.Errorf("%s reported an empty version", spec.engine.DisplayName)
 	}
 	return info, nil
 }
@@ -107,7 +148,8 @@ func (a Adapter) Start(ctx context.Context, opts agent.RunOptions) (agent.Sessio
 	if err != nil {
 		return nil, errors.New(redactor.RedactString(err.Error()))
 	}
-	env["PI_CODING_AGENT_DIR"] = dir
+	specInfo := a.spec()
+	a.setAgentDirEnv(env, dir)
 	if opts.BatonEnv.CLIPath != "" {
 		env["BATON_CLI"] = opts.BatonEnv.CLIPath
 	}
@@ -123,7 +165,7 @@ func (a Adapter) Start(ctx context.Context, opts agent.RunOptions) (agent.Sessio
 		env["BATON_IS_CHIEF"] = "1"
 	}
 
-	// A resumed run may execute in a fresh worktree, where Pi cannot discover
+	// A resumed run may execute in a fresh worktree, where Pi/OMP cannot discover
 	// the transcript of the previous one unless its directory and header cwd
 	// match the current working directory.
 	if opts.SessionID != "" && opts.WorkDir != "" {
@@ -131,9 +173,15 @@ func (a Adapter) Start(ctx context.Context, opts agent.RunOptions) (agent.Sessio
 		if opts.SessionDir != "" {
 			root = opts.SessionDir
 		}
-		if _, _, err := sessionmig.EnsurePiSession(root, opts.SessionID, opts.WorkDir); err != nil {
+		var migErr error
+		if specInfo.engine.Kind == agent.KindOMP {
+			_, _, migErr = sessionmig.EnsureOMPSession(root, opts.SessionID, opts.WorkDir)
+		} else {
+			_, _, migErr = sessionmig.EnsurePiSession(root, opts.SessionID, opts.WorkDir)
+		}
+		if migErr != nil {
 			cleanup()
-			return nil, errors.New(redactor.RedactString(err.Error()))
+			return nil, errors.New(redactor.RedactString(migErr.Error()))
 		}
 	}
 
@@ -171,7 +219,7 @@ func (a Adapter) Start(ctx context.Context, opts agent.RunOptions) (agent.Sessio
 		HostPath: dir, ContainerPath: dir, ReadOnly: false,
 	})
 	spec := cliproc.Spec{
-		Name: engine.DisplayName, Binary: a.binary(), Args: args, Env: envList(env), Dir: opts.WorkDir, Stdin: opts.Prompt,
+		Name: specInfo.engine.DisplayName, Binary: a.binary(), Args: args, Env: envList(env), Dir: opts.WorkDir, Stdin: opts.Prompt,
 		Timeout: opts.Timeout, Redactor: redactor, Cleanup: cleanup, Parser: &stream{}, Container: container,
 	}
 	if mode == "rpc" {
@@ -198,7 +246,7 @@ func childEnv(overrides map[string]string) (map[string]string, []string, error) 
 	for key, value := range overrides {
 		upper := strings.ToUpper(key)
 		if key == "" || strings.ContainsAny(key, "=\x00") || strings.ContainsRune(value, 0) ||
-			strings.HasPrefix(upper, "BATON_") || strings.HasPrefix(upper, "PI_") ||
+			strings.HasPrefix(upper, "BATON_") || strings.HasPrefix(upper, "PI_") || strings.HasPrefix(upper, "OMP_") ||
 			strings.HasPrefix(upper, "LD_") || strings.HasPrefix(upper, "DYLD_") {
 			return nil, nil, errors.New("agent environment contains an invalid or reserved variable")
 		}

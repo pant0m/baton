@@ -3,6 +3,7 @@ package cliproc
 import (
 	"context"
 	"errors"
+	"os"
 	"os/exec"
 	"strings"
 	"sync"
@@ -23,6 +24,7 @@ type PersistentSpec struct {
 	Dir             string
 	InitialRedactor *agent.Redactor
 	Cleanup         func()
+	Container       *ContainerSpec
 }
 
 // PersistentProcess manages a child CLI process group whose stdin stays open
@@ -85,9 +87,43 @@ func StartPersistent(spec PersistentSpec) (*PersistentProcess, error) {
 	}
 	p.stdin = stdin
 
+	execBin := spec.Binary
+	execArgs := spec.Args
+	execEnv := spec.Env
+	if spec.Container != nil {
+		envFilePath, envErr := writeContainerEnvFile(spec.Env)
+		if envErr != nil {
+			stdin.Close()
+			procCancel()
+			cleanup()
+			return nil, errors.New(redactor.RedactString(envErr.Error()))
+		}
+		prevCleanup := cleanup
+		p.cleanup = func() {
+			_ = os.Remove(envFilePath)
+			prevCleanup()
+		}
+		execBin, execArgs = buildContainerInvocation(Spec{
+			Name:      spec.Name,
+			Binary:    spec.Binary,
+			Args:      spec.Args,
+			Dir:       spec.Dir,
+			Container: spec.Container,
+		}, envFilePath)
+		execEnv = containerHostEnv()
+		for _, arg := range execArgs {
+			if redactor.RedactString(arg) != arg {
+				stdin.Close()
+				procCancel()
+				p.cleanup()
+				return nil, errors.New(spec.Name + " container argument contains a credential")
+			}
+		}
+	}
+
 	stdout := &lineWriter{emit: p.deliverLine}
-	cmd := exec.Command(spec.Binary, spec.Args...)
-	cmd.Env = spec.Env
+	cmd := exec.Command(execBin, execArgs...)
+	cmd.Env = execEnv
 	cmd.Dir = spec.Dir
 	cmd.Stdin = stdin.Reader()
 	cmd.Stdout = stdout
@@ -100,7 +136,7 @@ func StartPersistent(spec PersistentSpec) (*PersistentProcess, error) {
 	if err != nil {
 		stdin.Close()
 		procCancel()
-		cleanup()
+		p.cleanup()
 		return nil, errors.New(redactor.RedactString(err.Error()))
 	}
 	p.pid = cmd.Process.Pid

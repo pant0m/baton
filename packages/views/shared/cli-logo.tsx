@@ -26,6 +26,14 @@ function normalizeCliKey(cli: string): string {
     case "gemini":
     case "gemini_cli":
       return "gemini";
+    case "qoderclicn":
+      return "qoder";
+    case "qwenpaw":
+      return "qwen";
+    case "omp":
+      return "pi";
+    case "zeroclaw":
+      return "openclaw";
     case "antigravity":
     case "opencode":
     case "pi":

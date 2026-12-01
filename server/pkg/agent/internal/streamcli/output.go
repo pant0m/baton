@@ -44,7 +44,7 @@ func (p *parser) Line(e *cliproc.Emitter, line []byte) {
 	p.Emitter = e
 	if p.decode != nil {
 		var r Record
-		if json.Unmarshal(line, &r) == nil && r.String("type") != "" {
+		if json.Unmarshal(line, &r) == nil && (r.String("type") != "" || r["payloads"] != nil) {
 			p.decode(&p.Output, r)
 			return
 		}

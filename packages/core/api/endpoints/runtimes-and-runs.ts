@@ -1,7 +1,9 @@
 import { AgentWorkloadListSchema } from "../../agents/schema";
 import {
-  BrowseDirsResponseSchema, DaemonSetupTokenResponseSchema, DeleteRuntimeResultSchema, LocalSkillScanSchema,
-  RuntimeListSchema, RuntimeModelListSchema, RuntimeProviderListSchema,
+  BrowseDirsResponseSchema, createRuntimeProfileBody, DaemonSetupTokenResponseSchema,
+  DeleteRuntimeProfileResultSchema, DeleteRuntimeResultSchema, LocalSkillScanSchema,
+  parseRuntimeProfileResponse, RuntimeListSchema, RuntimeModelListSchema, RuntimeProfileListSchema,
+  RuntimeProviderListSchema, updateRuntimeProfileBody,
 } from "../../runtimes/schema";
 import {
   RunSchema, RunCompareSchema, RunListSchema, RunEventPageSchema, RunUsageListSchema, RunInputListSchema,
@@ -10,7 +12,9 @@ import {
 import { IssueUsageSchema, UsageBudgetSchema, UsageSummarySchema } from "../../usage/schema";
 import type { ApiClient } from "../client-contract";
 import { type RequestContext, withQuery } from "../request";
-import { issuePath, runsPath, runPath, runtimesPath, agentsPath, runtimePath } from "./paths";
+import {
+  issuePath, runsPath, runPath, runtimesPath, agentsPath, runtimePath, runtimeProfilesPath, runtimeProfilePath,
+} from "./paths";
 
 /** Runtimes, runs and their events, inputs, and usage, budgets, and agent workload. */
 export function runtimeAndRunEndpoints({ request, requestText }: RequestContext) {
@@ -82,6 +86,30 @@ export function runtimeAndRunEndpoints({ request, requestText }: RequestContext)
         "/api/daemon/setup-tokens",
         { ...scope, method: "POST" },
         data => DaemonSetupTokenResponseSchema.parse(data),
+      );
+    },
+    listRuntimeProfiles(scope = {}) {
+      return request(runtimeProfilesPath, scope, data => RuntimeProfileListSchema.parse(data));
+    },
+    createRuntimeProfile(input, scope = {}) {
+      return request(
+        runtimeProfilesPath,
+        { ...scope, method: "POST", body: createRuntimeProfileBody(input) },
+        data => parseRuntimeProfileResponse(data),
+      );
+    },
+    updateRuntimeProfile(id, input, scope = {}) {
+      return request(
+        () => runtimeProfilePath(id),
+        { ...scope, method: "PATCH", body: updateRuntimeProfileBody(input) },
+        data => parseRuntimeProfileResponse(data),
+      );
+    },
+    deleteRuntimeProfile(id, scope = {}) {
+      return request(
+        () => runtimeProfilePath(id),
+        { ...scope, method: "DELETE" },
+        data => DeleteRuntimeProfileResultSchema.parse(data),
       );
     },
     getUsageSummary({ range, scope }, options = {}) {

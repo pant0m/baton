@@ -30,7 +30,11 @@ func PrepareSessionResume(
 	}
 	checkDir := workDir
 	if relocate && sessionDir != "" && workDir != "" {
-		if _, rewritten, err := sessionmig.EnsurePiSession(sessionDir, sessionID, workDir); err == nil && rewritten {
+		ensureFn := sessionmig.EnsurePiSession
+		if kind == KindOMP {
+			ensureFn = sessionmig.EnsureOMPSession
+		}
+		if _, rewritten, err := ensureFn(sessionDir, sessionID, workDir); err == nil && rewritten {
 			if abs, absErr := filepath.Abs(workDir); absErr == nil {
 				if resolved, symErr := filepath.EvalSymlinks(abs); symErr == nil {
 					checkDir = resolved

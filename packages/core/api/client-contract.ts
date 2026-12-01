@@ -24,7 +24,11 @@ import type {
   UpdateChatInput, SendChatMessageInput,
 } from "../chats/schema";
 import type { MCPServer, MCPServerList, AgentMCPBinding, AgentMCPList, AgentPrivateMCPServer, AgentPrivateMCPList, UpdateMCPServerInput, CreateMCPServerInput, CreateAgentPrivateMCPInput, UpdateAgentPrivateMCPInput } from "../mcp/schema";
-import type { DaemonSetupTokenResponse, DeleteRuntimeResult, RuntimeList, BrowseDirsResponse, LocalSkillScan, RuntimeModelList, ListRuntimeModelsInput, RuntimeProviderList, ListRuntimeProvidersInput } from "../runtimes/schema";
+import type {
+  BrowseDirsResponse, CreateRuntimeProfileInput, DaemonSetupTokenResponse, DeleteRuntimeProfileResult,
+  DeleteRuntimeResult, ListRuntimeModelsInput, ListRuntimeProvidersInput, LocalSkillScan, RuntimeList,
+  RuntimeModelList, RuntimeProfile, RuntimeProfileList, RuntimeProviderList, UpdateRuntimeProfileInput,
+} from "../runtimes/schema";
 import type { SkillList, SkillDetail, SkillFile, SkillImportResult, AgentSkillList, AgentSkillBinding, CreateSkillInput, UpdateSkillInput, UpsertSkillFileInput, ImportSkillUploadInput, ImportSkillGitHubInput, ImportSkillRuntimeInput } from "../skills/schema";
 import type {
   Run, RunCompare, RunList, RunEventPage, RunUsageList, RunInputList, FallbackRunInputResult, RunListFilters,
@@ -64,6 +68,9 @@ import type { Project, ProjectList, ProjectWorkflowPreview, CreateProjectInput, 
 import type { ProjectResource, ProjectResourceList, AddProjectResourceInput, UpdateProjectResourceInput } from "../projects/resource-schema";
 import type { IssueDetail, IssueList, MovedIssue, IssueChildren, ListIssuesInput, CreateIssueInput, UpdateIssueInput, MoveIssueInput } from "../issues/schema";
 import type { CreateIssueSummonInput, IssueSummon, IssueSummonList } from "../issues/summons-schema";
+import type {
+  ControlIssueEnvironmentInput, IssueEnvironmentList, IssueEnvironmentLogs,
+} from "../issues/environments-schema";
 import type {
   AccessToken, AuthProviders, AuthSession, CreatedAccessToken, Me, RevokeOtherSessionsResult, SendCodeResult, User,
   VerifyCodeResult, Workspace, WorkspaceRole,
@@ -181,6 +188,10 @@ export interface ApiClient {
   listRuntimeProviders(runtimeId: string, input?: ListRuntimeProvidersInput, scope?: RequestScope): Promise<RuntimeProviderList>;
   deleteRuntime(runtimeId: string, scope?: WriteScope): Promise<DeleteRuntimeResult>;
   createDaemonSetupToken(scope?: WriteScope): Promise<DaemonSetupTokenResponse>;
+  listRuntimeProfiles(scope?: RequestScope): Promise<RuntimeProfileList>;
+  createRuntimeProfile(input: CreateRuntimeProfileInput, scope?: WriteScope): Promise<RuntimeProfile>;
+  updateRuntimeProfile(id: string, input: UpdateRuntimeProfileInput, scope?: WriteScope): Promise<RuntimeProfile>;
+  deleteRuntimeProfile(id: string, scope?: WriteScope): Promise<DeleteRuntimeProfileResult>;
   getUsageSummary(input: UsageSummaryInput, scope?: RequestScope): Promise<UsageSummary>;
   getUsageBudget(scope?: RequestScope): Promise<UsageBudget>;
   updateUsageBudget(input: UsageBudgetUpdateInput, scope?: WriteScope): Promise<UsageBudget>;
@@ -261,6 +272,9 @@ export interface ApiClient {
   listChildren(idOrIdentifier: string, scope?: RequestScope): Promise<IssueChildren>;
   listIssueSummons(issueRef: string, scope?: RequestScope): Promise<IssueSummonList>;
   summonIssueCollaborator(issueRef: string, input: CreateIssueSummonInput, scope?: RequestScope): Promise<IssueSummon>;
+  listIssueEnvironments(issueId: string, scope?: RequestScope): Promise<IssueEnvironmentList>;
+  controlIssueEnvironment(issueId: string, input: ControlIssueEnvironmentInput, scope?: WriteScope): Promise<void>;
+  getIssueEnvironmentLogs(issueId: string, envId: string, scope?: RequestScope): Promise<IssueEnvironmentLogs>;
   listComments(issueId: string, scope?: RequestScope): Promise<CommentList>;
   createComment(issueId: string, input: CreateCommentInput): Promise<CreateCommentResponse>;
   updateComment(id: string, input: UpdateCommentInput): Promise<Comment>;

@@ -1,9 +1,23 @@
-import { queryOptions } from "@tanstack/react-query";
+import { queryOptions, useQuery } from "@tanstack/react-query";
 import type { ApiClient } from "../api/client";
 import { workKeys } from "../workspace/work-keys";
 
 export function runtimesQueryOptions(api: ApiClient, wsId: string) {
   return queryOptions({ queryKey: workKeys.runtimes(wsId), queryFn: ({ signal }) => api.listRuntimes({ workspaceId: wsId, signal }) });
+}
+
+export function runtimeProfilesQueryOptions(api: ApiClient, wsId: string) {
+  return queryOptions({
+    queryKey: workKeys.runtimeProfiles(wsId),
+    queryFn: ({ signal }) => api.listRuntimeProfiles({ workspaceId: wsId, signal }),
+  });
+}
+
+export function useRuntimeProfiles(api: ApiClient, wsId: string, options?: { enabled?: boolean }) {
+  return useQuery({
+    ...runtimeProfilesQueryOptions(api, wsId),
+    ...(options?.enabled !== undefined ? { enabled: options.enabled } : {}),
+  });
 }
 
 export function localSkillsQueryOptions(api: ApiClient, wsId: string, runtimeId: string) {

@@ -451,6 +451,54 @@ func (q *Queries) LockRuntimeForUse(ctx context.Context, arg LockRuntimeForUsePa
 	return id, err
 }
 
+const lockRuntimesByCLIKind = `-- name: LockRuntimesByCLIKind :many
+SELECT id, workspace_id, owner_user_id, machine_id, machine_name, cli_kind, cli_version, max_concurrency, daemon_secret_hash, boot_id, generation, last_heartbeat_at, created_at, updated_at, capabilities FROM runtimes
+WHERE workspace_id = $1 AND cli_kind = $2
+ORDER BY id
+FOR UPDATE
+`
+
+type LockRuntimesByCLIKindParams struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	CliKind     string    `json:"cli_kind"`
+}
+
+func (q *Queries) LockRuntimesByCLIKind(ctx context.Context, arg LockRuntimesByCLIKindParams) ([]Runtime, error) {
+	rows, err := q.db.Query(ctx, lockRuntimesByCLIKind, arg.WorkspaceID, arg.CliKind)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Runtime{}
+	for rows.Next() {
+		var i Runtime
+		if err := rows.Scan(
+			&i.ID,
+			&i.WorkspaceID,
+			&i.OwnerUserID,
+			&i.MachineID,
+			&i.MachineName,
+			&i.CliKind,
+			&i.CliVersion,
+			&i.MaxConcurrency,
+			&i.DaemonSecretHash,
+			&i.BootID,
+			&i.Generation,
+			&i.LastHeartbeatAt,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.Capabilities,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const touchRuntimeHeartbeat = `-- name: TouchRuntimeHeartbeat :exec
 UPDATE runtimes SET last_heartbeat_at = $5
 WHERE workspace_id = $1 AND id = $2 AND owner_user_id = $3 AND generation = $4

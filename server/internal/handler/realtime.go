@@ -163,7 +163,7 @@ func realtimePayload(event service.Event) (any, error) {
 		return mapRealtimeValue(event, toCommentResponse)
 	case service.EventProjectCreated, service.EventProjectUpdated:
 		return mapRealtimeValue(event, toProjectResponse)
-	case service.EventIssueDeleted, service.EventProjectDeleted, service.EventRuntimeChanged, service.EventAgentChanged, service.EventSkillChanged, service.EventMCPChanged, service.EventSquadChanged, service.EventChatDeleted, service.EventLabelChanged, service.EventIssueTypeChanged, service.EventWorkspaceChanged, service.EventMemberChanged, service.EventInviteChanged, service.EventIssueViewChanged:
+	case service.EventIssueDeleted, service.EventProjectDeleted, service.EventRuntimeChanged, service.EventRuntimeProfileChanged, service.EventAgentChanged, service.EventSkillChanged, service.EventMCPChanged, service.EventSquadChanged, service.EventChatDeleted, service.EventLabelChanged, service.EventIssueTypeChanged, service.EventWorkspaceChanged, service.EventMemberChanged, service.EventInviteChanged, service.EventIssueViewChanged:
 		return mapRealtimeValue(event, func(id uuid.UUID) map[string]uuid.UUID { return map[string]uuid.UUID{"id": id} })
 	case service.EventChatChanged:
 		return mapRealtimeValue(event, func(row db.Chat) map[string]uuid.UUID { return map[string]uuid.UUID{"id": row.ID} })
@@ -198,7 +198,7 @@ func realtimePayload(event service.Event) (any, error) {
 				Placeholder bool      `json:"placeholder"`
 			}{row.ID, row.IssueID, row.Placeholder}
 		})
-	case service.EventActivityCreated, service.EventIssueAttachmentsChanged, service.EventIssuePRChanged:
+	case service.EventActivityCreated, service.EventIssueAttachmentsChanged, service.EventIssuePRChanged, service.EventIssueEnvironmentChanged:
 		return mapRealtimeValue(event, func(id uuid.UUID) map[string]uuid.UUID { return map[string]uuid.UUID{"issue_id": id} })
 	case service.EventProjectResourceChanged:
 		return mapRealtimeValue(event, func(id uuid.UUID) map[string]uuid.UUID { return map[string]uuid.UUID{"project_id": id} })

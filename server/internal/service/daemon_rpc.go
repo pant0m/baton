@@ -129,6 +129,22 @@ func (s *DaemonRPCService) BrowseDirs(ctx context.Context, wsID, runtimeID uuid.
 	return out, err
 }
 
+func (s *DaemonRPCService) ListEnvironmentSpecs(ctx context.Context, wsID, runtimeID uuid.UUID, req protocol.EnvironmentListSpecsRequest) (protocol.EnvironmentListSpecsResponse, error) {
+	out, err := callDaemon[protocol.EnvironmentListSpecsResponse](ctx, s, wsID, runtimeID, protocol.RPCEnvironmentListSpecs, req, 15*time.Second)
+	if out.Specs == nil {
+		out.Specs = []protocol.DeclaredEnvironmentSpec{}
+	}
+	return out, err
+}
+
+func (s *DaemonRPCService) ControlEnvironment(ctx context.Context, wsID, runtimeID uuid.UUID, req protocol.EnvironmentControlRequest) (protocol.EnvironmentControlResponse, error) {
+	return callDaemon[protocol.EnvironmentControlResponse](ctx, s, wsID, runtimeID, protocol.RPCEnvironmentControl, req, daemonRPCTimeout)
+}
+
+func (s *DaemonRPCService) EnvironmentLogs(ctx context.Context, wsID, runtimeID uuid.UUID, req protocol.EnvironmentLogsRequest) (protocol.EnvironmentLogsResponse, error) {
+	return callDaemon[protocol.EnvironmentLogsResponse](ctx, s, wsID, runtimeID, protocol.RPCEnvironmentLogs, req, 15*time.Second)
+}
+
 func (s *DaemonRPCService) LocalSkills(ctx context.Context, wsID, runtimeID uuid.UUID) (protocol.ScanSkillsResponse, error) {
 	out, err := callDaemon[protocol.ScanSkillsResponse](ctx, s, wsID, runtimeID, protocol.RPCScanSkills, nil, daemonRPCTimeout)
 	if err != nil {

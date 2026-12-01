@@ -1,7 +1,8 @@
 "use client";
 
 import {
-  agentWorkloadQueryOptions, cliKindLabel, membersQueryOptions, useDeleteRuntimeMutation, type Runtime,
+  agentWorkloadQueryOptions, cliKindLabel, membersQueryOptions, useDeleteRuntimeMutation, useRuntimeProfiles,
+  type Runtime,
 } from "@baton/core";
 import {
   Avatar, Badge, Button, Checkbox, ConfirmDialog, DataTable, EmptyState, MonitorIcon, StatusDot, TableBody,
@@ -23,6 +24,7 @@ import { cliKindTone, RuntimeCLIBadge, RuntimeStatus, RuntimeTimestamp, useRunti
 import { TeamShell } from "../shared/team-shell";
 import { onlineRuntimeIds } from "./connect-commands";
 import { ConnectRuntimeDialog } from "./connect-runtime-dialog";
+import { RuntimeProfilesPanel } from "./runtime-profiles-panel";
 import { RuntimeProvidersInspector } from "./runtime-providers-panel";
 
 export interface MachineGroup {
@@ -127,6 +129,8 @@ export function RuntimesPage() {
   });
 
   const canManage = canManageAgents(workspace.role);
+  const profilesQuery = useRuntimeProfiles(api, workspace.id);
+  const profiles = profilesQuery.data?.profiles;
   const [deleting, setDeleting] = useState<Runtime>();
   const runtimes = query.data?.runtimes;
   const [showOffline, setShowOffline] = useState(false);
@@ -280,7 +284,7 @@ export function RuntimesPage() {
                             const raw = singleRuntime.cliVersion
                               ? `${singleRuntime.cliKind} ${singleRuntime.cliVersion}`
                               : singleRuntime.cliKind;
-                            const label = cliKindLabel(singleRuntime.cliKind);
+                            const label = cliKindLabel(singleRuntime.cliKind, profiles);
                             const tooltip = singleRuntime.cliVersion ? `${label} ${singleRuntime.cliVersion}` : label;
                             return (
                               <span className="inline-flex items-center gap-2 whitespace-nowrap" title={tooltip}>
@@ -288,7 +292,7 @@ export function RuntimesPage() {
                                   <span className="inline-flex size-6 shrink-0 items-center justify-center rounded-md border border-divider bg-surface-subtle/60 shadow-2xs">
                                     <CLILogo cli={singleRuntime.cliKind} size="sm" />
                                   </span>
-                                  <Badge tone={cliKindTone(singleRuntime.cliKind)}>{label}</Badge>
+                                  <Badge tone={cliKindTone(singleRuntime.cliKind, profiles)}>{label}</Badge>
                                   {singleRuntime.cliVersion && (
                                     <span className="font-mono text-caption text-muted">{singleRuntime.cliVersion}</span>
                                   )}
@@ -300,7 +304,7 @@ export function RuntimesPage() {
                         ) : (
                           <div className="flex flex-wrap items-center gap-1.5">
                             {visibleClis.map(item => {
-                              const label = cliKindLabel(item.cliKind);
+                              const label = cliKindLabel(item.cliKind, profiles);
                               const tooltip = item.cliVersion ? `${label} ${item.cliVersion}` : label;
                               return (
                                 <span
@@ -318,7 +322,7 @@ export function RuntimesPage() {
                             {overflowCliCount > 0 && (
                               <span
                                 title={overflowClis
-                                  .map(item => item.cliVersion ? `${cliKindLabel(item.cliKind)} ${item.cliVersion}` : cliKindLabel(item.cliKind))
+                                  .map(item => item.cliVersion ? `${cliKindLabel(item.cliKind, profiles)} ${item.cliVersion}` : cliKindLabel(item.cliKind, profiles))
                                   .join(", ")}
                                 className="inline-flex h-6 min-w-6 shrink-0 items-center justify-center rounded-md border border-divider bg-surface-subtle px-1.5 text-[11px] font-medium text-muted tabular-nums"
                               >
@@ -382,7 +386,7 @@ export function RuntimesPage() {
                                   key={item.id}
                                   className="flex flex-wrap items-center gap-x-4 gap-y-2 px-3 py-2 text-caption"
                                 >
-                                  <RuntimeCLIBadge cliKind={item.cliKind} version={item.cliVersion} />
+                                  <RuntimeCLIBadge cliKind={item.cliKind} version={item.cliVersion} profiles={profiles} />
                                   <span className="text-muted tabular-nums">
                                     {t("agentConcurrency")}: {item.maxConcurrency}
                                   </span>
@@ -419,6 +423,7 @@ export function RuntimesPage() {
         )}
         {canManage && deleting && <DeleteRuntimeDialog runtime={deleting} onClose={() => setDeleting(undefined)} />}
         {connectFrom && <ConnectRuntimeDialog knownOnline={connectFrom} onClose={() => setConnectFrom(undefined)} />}
+        <RuntimeProfilesPanel runtimes={runtimes ?? []} canManage={canManage} />
       </section>
     </TeamShell>
   );

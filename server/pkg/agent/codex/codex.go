@@ -66,7 +66,7 @@ func cliModel(model string) string {
 }
 
 func (a Adapter) Start(ctx context.Context, opts agent.RunOptions) (agent.Session, error) {
-	if opts.Mode != "" && opts.Mode != "json" && opts.Mode != "rpc" {
+	if opts.Mode != "" && opts.Mode != "json" && opts.Mode != "rpc" && opts.Mode != "draft" {
 		return nil, errors.New("unsupported Codex run mode")
 	}
 	if err := managedFlags.Validate(opts.CustomArgs); err != nil {
@@ -82,6 +82,25 @@ func (a Adapter) Start(ctx context.Context, opts agent.RunOptions) (agent.Sessio
 	if len(prompt) > cliproc.MaxPromptBytes {
 		return nil, errors.New("Codex prompt exceeds 1 MiB")
 	}
+	model := cliModel(opts.Model)
+	mappedEffort := ""
+	if level := strings.TrimSpace(opts.ThinkingLevel); level != "" && level != "off" {
+		ok := false
+		mappedEffort, ok = effort[level]
+		if !ok {
+			return nil, errors.New("invalid argument: unsupported thinking level")
+		}
+	}
+	overrides, mcpEnv, err := mcpOverrides(servers, env)
+	if err != nil {
+		return nil, errors.New(redactor.RedactString(err.Error()))
+	}
+
+	if opts.WarmPool != nil && opts.Container == nil && !opts.EphemeralWorkDir && opts.Mode != "draft" &&
+		probeAppServerSupport(ctx, a.binary()) {
+		return a.startWarm(ctx, opts, cliproc.StripBatonEnv(env), secrets, servers, model, mappedEffort, overrides, mcpEnv, prompt, redactor)
+	}
+
 	allSkillPaths := cliproc.AllSkillPaths(opts.Skills, opts.SkillPaths)
 	container, effectiveWorkDir := opts.Container.ForRun(opts.WorkDir, opts.SessionDir, allSkillPaths)
 	var args []string
@@ -90,20 +109,11 @@ func (a Adapter) Start(ctx context.Context, opts agent.RunOptions) (agent.Sessio
 	} else {
 		args = []string{"exec", "--json", "--dangerously-bypass-approvals-and-sandbox", "--skip-git-repo-check", "-C", effectiveWorkDir, "-c", "project_doc_max_bytes=131072"}
 	}
-	model := cliModel(opts.Model)
 	if model != "" {
 		args = append(args, "-m", model)
 	}
-	if level := strings.TrimSpace(opts.ThinkingLevel); level != "" && level != "off" {
-		mapped, ok := effort[level]
-		if !ok {
-			return nil, errors.New("invalid argument: unsupported thinking level")
-		}
-		args = append(args, "-c", "model_reasoning_effort="+tomlString(mapped))
-	}
-	overrides, mcpEnv, err := mcpOverrides(servers, env)
-	if err != nil {
-		return nil, errors.New(redactor.RedactString(err.Error()))
+	if mappedEffort != "" {
+		args = append(args, "-c", "model_reasoning_effort="+tomlString(mappedEffort))
 	}
 	args = append(args, overrides...)
 	env = append(env, mcpEnv...)

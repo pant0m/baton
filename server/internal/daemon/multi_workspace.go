@@ -75,7 +75,7 @@ func RunMultiWorkspace(ctx context.Context, cfg Config) error {
 	}
 
 	available, probes, err := probeAvailableAdapters(ctx, cfg, accountClient.redactor)
-	if err != nil {
+	if err != nil && !shouldResolveRuntimeProfiles(cfg) {
 		if ctx.Err() != nil {
 			return nil
 		}
@@ -200,6 +200,30 @@ func RunMultiWorkspace(ctx context.Context, cfg Config) error {
 
 	reconcile(initialWorkspaces)
 
+	gcDone := startArtifactGCLoop(runCtx, ArtifactGCConfig{
+		DataDir: cfg.DataDir,
+		Locks:   locks,
+		EnvironmentsFunc: func() []*EnvironmentManager {
+			workersMu.Lock()
+			ws := make([]*workspaceWorker, 0, len(workers))
+			for _, w := range workers {
+				ws = append(ws, w)
+			}
+			workersMu.Unlock()
+			var mgrs []*EnvironmentManager
+			for _, w := range ws {
+				w.mu.Lock()
+				if len(w.daemons) > 0 && w.daemons[0].rpc != nil && w.daemons[0].rpc.envs != nil {
+					mgrs = append(mgrs, w.daemons[0].rpc.envs)
+				}
+				w.mu.Unlock()
+			}
+			return mgrs
+		},
+		Log:      cfg.Log,
+		Redactor: accountClient.redactor,
+	}, cfg.ArtifactGCInterval)
+
 	updateDone := make(chan struct{})
 	if cfg.CheckUpdate != nil {
 		interval := cfg.UpdateInterval
@@ -275,6 +299,7 @@ func RunMultiWorkspace(ctx context.Context, cfg Config) error {
 
 	cancelAll()
 	wg.Wait()
+	<-gcDone
 	<-updateDone
 
 	fatalMu.Lock()

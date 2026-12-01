@@ -50,6 +50,15 @@ type authCheckOutput struct {
 
 // ProviderStatus reports per-provider credential readiness without exposing credentials.
 func (a Adapter) ProviderStatus(ctx context.Context, opts agent.ProviderStatusOptions) (protocol.ProviderStatusResponse, error) {
+	return a.ProviderStatusWithModels(ctx, opts, a.ListModels)
+}
+
+// ProviderStatusWithModels reports per-provider credential readiness using listFn for model discovery.
+func (a Adapter) ProviderStatusWithModels(
+	ctx context.Context,
+	opts agent.ProviderStatusOptions,
+	listFn func(context.Context, agent.ListModelsOptions) (protocol.ListModelsResponse, error),
+) (protocol.ProviderStatusResponse, error) {
 	out := protocol.ProviderStatusResponse{Providers: []protocol.RuntimeProviderStatus{}}
 	local, err := a.configDir(opts.LocalUserConfigDir)
 	if err != nil {
@@ -63,7 +72,7 @@ func (a Adapter) ProviderStatus(ctx context.Context, opts agent.ProviderStatusOp
 	defer cancel()
 
 	auth := readAuthMetadata(filepath.Join(local, "auth.json"))
-	models, listErr := a.ListModels(runCtx, agent.ListModelsOptions{
+	models, listErr := listFn(runCtx, agent.ListModelsOptions{
 		LocalUserConfigDir: local, Timeout: min(timeout, providerModelListTimeout),
 	})
 	if listErr != nil && len(auth) == 0 {
@@ -95,7 +104,7 @@ func (a Adapter) ProviderStatus(ctx context.Context, opts agent.ProviderStatusOp
 	if err != nil {
 		return out, err
 	}
-	env["PI_CODING_AGENT_DIR"] = config
+	a.setAgentDirEnv(env, config)
 	environ := envList(env)
 
 	results := make([]protocol.RuntimeProviderStatus, len(names))

@@ -28,6 +28,7 @@ import { LoadFeedback } from "../shared/load-feedback";
 import { statusKeyLabel, statusLabel } from "../shared/status-label";
 import { AttachmentList } from "./attachment-list";
 import { IssueDependenciesSection } from "./issue-dependencies";
+import { IssueEnvironmentsSection } from "./issue-environments-section";
 import { HandoffConfirm, ReviewDeliveryConfirm } from "./handoff-confirm";
 import { actorLabel, memberName, SquadAssigneeBadge } from "./issue-display";
 import { useWorkspaceAssigneePicks } from "./issue-view-provider";
@@ -863,6 +864,7 @@ export function IssueSidebar({ issue, statuses, members, agents, squads: squadsP
       onClose={() => { setNeedsDelivery(false); projectField.setError(undefined); }}
       onConfirm={delivery => changeProject(selectedProject, delivery)} />}
     <IssueQuickActionsSection issueId={issue.id} statuses={statuses} />
+    <IssueEnvironmentsSection issueId={issue.id} projectId={issue.projectId} />
     <IssuePullRequestsSection issueId={issue.id} />
     <LabelsField issue={issue} save={save} />
     <ParentField issue={issue} save={save} />

@@ -322,6 +322,28 @@ type IssueDependency struct {
 	CreatedAt     time.Time `json:"created_at"`
 }
 
+type IssueEnvironment struct {
+	ID           uuid.UUID          `json:"id"`
+	WorkspaceID  uuid.UUID          `json:"workspace_id"`
+	IssueID      uuid.UUID          `json:"issue_id"`
+	RunID        pgtype.UUID        `json:"run_id"`
+	RuntimeID    pgtype.UUID        `json:"runtime_id"`
+	LocalKey     string             `json:"local_key"`
+	Name         string             `json:"name"`
+	Label        string             `json:"label"`
+	Kind         string             `json:"kind"`
+	Url          string             `json:"url"`
+	Port         int32              `json:"port"`
+	State        string             `json:"state"`
+	Detail       string             `json:"detail"`
+	LogExcerpt   string             `json:"log_excerpt"`
+	Controllable bool               `json:"controllable"`
+	StartedAt    pgtype.Timestamptz `json:"started_at"`
+	EndedAt      pgtype.Timestamptz `json:"ended_at"`
+	CreatedAt    time.Time          `json:"created_at"`
+	UpdatedAt    time.Time          `json:"updated_at"`
+}
+
 type IssueLabel struct {
 	WorkspaceID uuid.UUID `json:"workspace_id"`
 	IssueID     uuid.UUID `json:"issue_id"`
@@ -730,6 +752,23 @@ type Runtime struct {
 	CreatedAt        time.Time `json:"created_at"`
 	UpdatedAt        time.Time `json:"updated_at"`
 	Capabilities     []byte    `json:"capabilities"`
+}
+
+type RuntimeProfile struct {
+	ID             uuid.UUID `json:"id"`
+	WorkspaceID    uuid.UUID `json:"workspace_id"`
+	CreatedBy      uuid.UUID `json:"created_by"`
+	MachineID      string    `json:"machine_id"`
+	Name           string    `json:"name"`
+	Slug           string    `json:"slug"`
+	ProtocolFamily string    `json:"protocol_family"`
+	CommandPath    string    `json:"command_path"`
+	FixedArgs      []byte    `json:"fixed_args"`
+	EnvOverrides   []byte    `json:"env_overrides"`
+	Description    string    `json:"description"`
+	Enabled        bool      `json:"enabled"`
+	CreatedAt      time.Time `json:"created_at"`
+	UpdatedAt      time.Time `json:"updated_at"`
 }
 
 type Skill struct {

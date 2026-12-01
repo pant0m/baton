@@ -102,3 +102,32 @@ func validateKey(key string) error {
 	}
 	return nil
 }
+
+// File manages a per-process run.env credential overlay file used by warm
+// session pools across turns.
+type File struct {
+	path string
+}
+
+// New creates a File handle targeting path and atomically initializes it with vars.
+func New(path string, vars map[string]string) (*File, error) {
+	f := &File{path: path}
+	if err := f.Rotate(vars); err != nil {
+		return nil, err
+	}
+	return f, nil
+}
+
+// Path returns the filesystem path of the run environment file.
+func (f *File) Path() string { return f.path }
+
+// Rotate atomically replaces the run environment file with vars at mode 0600.
+func (f *File) Rotate(vars map[string]string) error {
+	return WriteAtomic(f.path, vars)
+}
+
+// Clear scrubs active run credentials from the file while a warm process is
+// parked idle between turns so background tools fail closed.
+func (f *File) Clear() error {
+	return WriteAtomic(f.path, map[string]string{"BATON_RUN_TOKEN": ""})
+}

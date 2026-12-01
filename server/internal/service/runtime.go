@@ -296,8 +296,8 @@ func validateRuntimeRegistration(in RegisterRuntimesInput) error {
 	if size := utf8.RuneCountInString(in.DaemonSecret); size < 16 || size > 256 || strings.TrimSpace(in.DaemonSecret) == "" {
 		return ErrValidation{Field: "daemon_secret", Message: "daemon secret must contain text and be 16 to 256 characters"}
 	}
-	if len(in.Runtimes) < 1 || len(in.Runtimes) > 16 {
-		return ErrValidation{Field: "runtimes", Message: "register 1 to 16 runtimes"}
+	if len(in.Runtimes) < 1 || len(in.Runtimes) > 32 {
+		return ErrValidation{Field: "runtimes", Message: "register 1 to 32 runtimes"}
 	}
 	kinds := make(map[string]bool, len(in.Runtimes))
 	for i, entry := range in.Runtimes {
@@ -398,6 +398,11 @@ func (s *RuntimeService) Delete(ctx context.Context, wsID, id uuid.UUID) (Delete
 		}
 		if err := q.ClearRunsRuntime(ctx, db.ClearRunsRuntimeParams{WorkspaceID: wsID, RuntimeID: pgconv.UUID(id)}); err != nil {
 			return fmt.Errorf("clear run runtime references: %w", err)
+		}
+		if err := q.ClearIssueEnvironmentsRuntime(ctx, db.ClearIssueEnvironmentsRuntimeParams{
+			WorkspaceID: wsID, RuntimeID: pgconv.UUID(id), UpdatedAt: now,
+		}); err != nil {
+			return fmt.Errorf("clear issue environment runtime references: %w", err)
 		}
 		if err := q.UnbindRuntimeAgents(ctx, db.UnbindRuntimeAgentsParams{WorkspaceID: wsID, RuntimeID: pgconv.UUID(id), UpdatedAt: now}); err != nil {
 			return fmt.Errorf("unbind runtime agents: %w", err)

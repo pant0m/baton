@@ -18,6 +18,14 @@ func killGroup(cmd *exec.Cmd) error {
 	return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
 }
 
+// ProcessAlive reports whether a host PID still exists in the OS process table.
+func ProcessAlive(pid int) bool {
+	if pid <= 0 {
+		return false
+	}
+	return syscall.Kill(pid, 0) != syscall.ESRCH
+}
+
 func watchProcess(ctx context.Context, cmd *exec.Cmd, exited <-chan struct{}) {
 	select {
 	case <-exited:

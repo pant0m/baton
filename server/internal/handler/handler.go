@@ -52,38 +52,40 @@ type Deps struct {
 }
 
 type Handler struct {
-	DaemonHub   *daemonws.Hub
-	runSweeper  *service.RunSweeper
-	daemonRPC   *service.DaemonRPCService
-	deps        Deps
-	account     *service.AccountService
-	workspaces  *service.WorkspaceService
-	tokens      *service.TokenService
-	setupTokens *service.SetupTokenService
-	statuses    *service.StatusService
-	workflows   *service.WorkflowService
-	projects    *service.ProjectService
-	issues      *service.IssueService
-	comments    *service.CommentService
-	squads      *service.SquadService
-	chats       *service.ChatService
-	attachments *service.AttachmentService
-	pins        *service.PinService
-	runtimes    *service.RuntimeService
-	runs        *service.RunService
-	agents      *service.AgentService
-	skills      *service.SkillService
-	mcp         *service.MCPService
-	usage       *service.UsageService
-	labels      *service.LabelService
-	issueViews   *service.IssueViewService
-	webhooks     *service.WebhookService
-	weixin       *service.WeixinService
-	inbox        *service.InboxService
-	plugins      *service.PluginService
-	vcsPRs       *service.VCSPRService
-	quickActions *service.QuickActionService
-	autopilots   *service.AutopilotService
+	DaemonHub         *daemonws.Hub
+	runSweeper        *service.RunSweeper
+	daemonRPC         *service.DaemonRPCService
+	deps              Deps
+	account           *service.AccountService
+	workspaces        *service.WorkspaceService
+	tokens            *service.TokenService
+	setupTokens       *service.SetupTokenService
+	statuses          *service.StatusService
+	workflows         *service.WorkflowService
+	projects          *service.ProjectService
+	issues            *service.IssueService
+	comments          *service.CommentService
+	squads            *service.SquadService
+	chats             *service.ChatService
+	attachments       *service.AttachmentService
+	pins              *service.PinService
+	runtimes          *service.RuntimeService
+	runs              *service.RunService
+	agents            *service.AgentService
+	skills            *service.SkillService
+	mcp               *service.MCPService
+	usage             *service.UsageService
+	labels            *service.LabelService
+	issueViews        *service.IssueViewService
+	webhooks          *service.WebhookService
+	weixin            *service.WeixinService
+	inbox             *service.InboxService
+	plugins           *service.PluginService
+	vcsPRs            *service.VCSPRService
+	quickActions      *service.QuickActionService
+	autopilots        *service.AutopilotService
+	runtimeProfiles   *service.RuntimeProfileService
+	issueEnvironments *service.IssueEnvironmentService
 }
 
 func New(deps Deps) *Handler {
@@ -176,6 +178,13 @@ func New(deps Deps) *Handler {
 	}
 	publisher := realtimePublisher{hub: h.deps.Realtime, webhooks: h.webhooks, logger: deps.Logger}
 	h.daemonRPC = service.NewDaemonRPCService(deps.Queries, deps.DaemonHub, h.skills, deps.Now)
+	h.runtimeProfiles = service.NewRuntimeProfileService(deps.Pool, deps.Queries, deps.Now)
+	h.runtimeProfiles.Runs = runs
+	h.runtimeProfiles.SetPublisher(publisher)
+	h.runtimeProfiles.SetEventLogger(deps.Logger)
+	h.issueEnvironments = service.NewIssueEnvironmentService(deps.Pool, deps.Queries, h.daemonRPC, h.runtimes, deps.Now)
+	h.issueEnvironments.SetPublisher(publisher)
+	h.issueEnvironments.SetEventLogger(deps.Logger)
 	h.runSweeper = service.NewRunSweeper(runs, h.runtimes, deps.Logger, 0, 0)
 	h.runtimes.OnGenerationReplaced = func(_ context.Context, wsID, runtimeID uuid.UUID, generation int64) {
 		h.DaemonHub.DisconnectSuperseded(runtimeID, generation)
@@ -449,6 +458,8 @@ func (h *Handler) Routes() http.Handler {
 			h.messagingRoutes(scoped)
 			h.runRoutes(scoped)
 			h.chatRoutes(scoped)
+			h.runtimeProfileRoutes(actor, scoped, writes)
+			h.issueEnvironmentRoutes(actor, scoped)
 			writes.Delete("/api/runtimes/{id}", h.deleteRuntime)
 			writes.Post("/api/squads/{id}/archive", h.archiveSquad)
 			writes.Post("/api/agents/{id}/archive", h.archiveAgent)

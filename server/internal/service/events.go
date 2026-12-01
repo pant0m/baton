@@ -51,6 +51,8 @@ const (
 	EventIssueViewChanged        = "issue_view:changed"
 	EventInboxChanged            = "inbox:changed"
 	EventIssuePRChanged          = "issue_pr:changed"
+	EventRuntimeProfileChanged   = "runtime_profile:changed"
+	EventIssueEnvironmentChanged = "issue_environment:changed"
 )
 
 type CommentDeletion struct {

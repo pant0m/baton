@@ -9,6 +9,12 @@ WHERE workspace_id = $1 AND machine_id = $2
 ORDER BY id
 FOR UPDATE;
 
+-- name: LockRuntimesByCLIKind :many
+SELECT * FROM runtimes
+WHERE workspace_id = $1 AND cli_kind = $2
+ORDER BY id
+FOR UPDATE;
+
 -- name: ListMachineRuntimes :many
 SELECT * FROM runtimes
 WHERE workspace_id = $1 AND machine_id = $2

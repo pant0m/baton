@@ -217,6 +217,20 @@ func (c *Client) ReportDirectoryWait(ctx context.Context, runID uuid.UUID, in pr
 	return err
 }
 
+func (c *Client) ResolveRuntimeProfiles(ctx context.Context, in protocol.ResolveDaemonRuntimeProfilesRequest) ([]protocol.DaemonRuntimeProfile, error) {
+	var out protocol.ResolveDaemonRuntimeProfilesResponse
+	if _, err := c.do(ctx, http.MethodPost, "/api/daemon/runtime-profiles", in, &out, http.StatusOK); err != nil {
+		return nil, err
+	}
+	return out.Profiles, nil
+}
+
+func (c *Client) ReportIssueEnvironment(ctx context.Context, issueID uuid.UUID, in protocol.ReportIssueEnvironmentRequest) error {
+	var out map[string]any
+	_, err := c.do(ctx, http.MethodPost, "/api/daemon/issues/"+issueID.String()+"/environments/report", in, &out, http.StatusOK)
+	return err
+}
+
 func runRoute(runID uuid.UUID, action string) string {
 	return "/api/daemon/runs/" + runID.String() + "/" + action
 }

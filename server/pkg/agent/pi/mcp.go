@@ -47,7 +47,7 @@ func (a Adapter) PrepareRunEnv(opts agent.RunOptions) (string, func(), []string,
 	if err := overlayLocal(entries, filepath.Join(local, "mcp.json"), false, &autoEnableCodemode); err != nil {
 		return "", nil, nil, err
 	}
-	if err := overlayLocal(entries, filepath.Join(opts.WorkDir, ".pi", "mcp.json"), true, &autoEnableCodemode); err != nil {
+	if err := overlayLocal(entries, filepath.Join(opts.WorkDir, a.spec().dotDir, "mcp.json"), true, &autoEnableCodemode); err != nil {
 		return "", nil, nil, err
 	}
 	for _, layer := range [][]protocol.MCPServerConfig{opts.WorkspaceMCP, opts.AgentPrivateMCP} {

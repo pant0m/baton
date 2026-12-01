@@ -3,12 +3,14 @@ package antigravity
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"slices"
 	"strings"
 
 	"baton/server/pkg/agent"
 	"baton/server/pkg/agent/internal/cliproc"
+	"baton/server/pkg/agent/internal/hookrelay"
 )
 
 var engine = agent.MustEngine(agent.KindAntigravity)
@@ -31,7 +33,9 @@ func (a Adapter) binary() string {
 }
 
 func (a Adapter) Probe(ctx context.Context) (agent.ProbeInfo, error) {
-	return cliproc.Probe(ctx, engine.Kind, engine.DisplayName, a.binary())
+	info, err := cliproc.Probe(ctx, engine.Kind, engine.DisplayName, a.binary())
+	info.MidRunInput = info.Available
+	return info, err
 }
 
 // managedFlags are the flags Baton sets for permissions, framing, prompts,
@@ -48,10 +52,32 @@ var managedFlags = agent.ManagedFlags{Flags: []string{
 func (a Adapter) Start(ctx context.Context, opts agent.RunOptions) (agent.Session, error) {
 	switch opts.Mode {
 	case "", "rpc", "json":
+	case "draft":
+		return a.start(ctx, opts, true)
 	default:
 		return nil, errors.New("unsupported Antigravity run mode")
 	}
 	return a.start(ctx, opts, false)
+}
+
+func buildAntigravityHooksJSON(cliPath string) ([]byte, error) {
+	cmd := hookrelay.ShellQuote(cliPath, "hook-relay")
+	payload := map[string]any{
+		antigravityHookKey: map[string]any{
+			"PreInvocation": []map[string]any{
+				{
+					"type":    "command",
+					"command": cmd,
+					"timeout": 10,
+				},
+			},
+		},
+	}
+	data, err := json.MarshalIndent(payload, "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	return append(data, '\n'), nil
 }
 
 func (a Adapter) start(ctx context.Context, opts agent.RunOptions, draft bool) (agent.Session, error) {
@@ -71,21 +97,55 @@ func (a Adapter) start(ctx context.Context, opts agent.RunOptions, draft bool) (
 	redactor := agent.NewRedactor(secrets...)
 
 	promptOpts := opts
-	rulesCleanup := func() {}
-	if !draft && opts.Container == nil && strings.TrimSpace(opts.WorkDir) != "" && strings.TrimSpace(opts.SystemPrompt) != "" {
-		redactedRules := redactor.RedactString(opts.SystemPrompt)
-		cleanup, extraEnv, stageErr := StageAntigravityRules(opts.WorkDir, redactedRules, envMap(env))
-		if stageErr != nil {
-			return nil, errors.New(redactor.RedactString(stageErr.Error()))
+	workspaceCleanup := func() {}
+	var relay *hookrelay.Server
+
+	if !draft && opts.Container == nil && strings.TrimSpace(opts.WorkDir) != "" {
+		redactedRules := ""
+		if strings.TrimSpace(opts.SystemPrompt) != "" {
+			redactedRules = redactor.RedactString(opts.SystemPrompt)
 		}
-		rulesCleanup = cleanup
-		env = mergeEnv(env, extraEnv)
-		promptOpts.SystemPrompt = ""
+		var hooksJSON []byte
+		if cliPath := strings.TrimSpace(opts.BatonEnv.CLIPath); cliPath != "" {
+			hooksJSON, err = buildAntigravityHooksJSON(cliPath)
+			if err != nil {
+				return nil, errors.New(redactor.RedactString(err.Error()))
+			}
+		}
+		if redactedRules != "" || len(hooksJSON) > 0 {
+			hooksStaged, cleanup, extraEnv, stageErr := StageAntigravityWorkspace(opts.WorkDir, redactedRules, hooksJSON, envMap(env))
+			if stageErr != nil {
+				return nil, errors.New(redactor.RedactString(stageErr.Error()))
+			}
+			workspaceCleanup = cleanup
+			env = mergeEnv(env, extraEnv)
+			if redactedRules != "" {
+				promptOpts.SystemPrompt = ""
+			}
+			if hooksStaged {
+				srv, srvErr := hookrelay.NewServer(hookrelay.FormatAntigravity)
+				if srvErr != nil {
+					workspaceCleanup()
+					return nil, errors.New(redactor.RedactString(srvErr.Error()))
+				}
+				relay = srv
+				secrets = append(secrets, relay.Token())
+				redactor = agent.NewRedactor(secrets...)
+				env = append(env, relay.Env()...)
+			}
+		}
+	}
+
+	cleanupAll := func() {
+		if relay != nil {
+			_ = relay.Close()
+		}
+		workspaceCleanup()
 	}
 
 	prompt := redactor.RedactString(cliproc.RunPrompt(promptOpts))
 	if len(prompt) > cliproc.MaxPromptBytes {
-		rulesCleanup()
+		cleanupAll()
 		return nil, errors.New("Antigravity prompt exceeds 1 MiB")
 	}
 
@@ -108,12 +168,15 @@ func (a Adapter) start(ctx context.Context, opts agent.RunOptions, draft bool) (
 	}
 	if opts.SessionID != "" {
 		args = append(args, "--resume", opts.SessionID)
+		if relay != nil {
+			relay.BindSessionID(opts.SessionID)
+		}
 	}
 	args = append(args, opts.CustomArgs...)
 	args = append(args, "--print="+prompt)
 
 	container, _ := opts.Container.ForRun(opts.WorkDir, opts.SessionDir, cliproc.AllSkillPaths(opts.Skills, opts.SkillPaths))
-	return cliproc.Start(ctx, cliproc.Spec{
+	baseSession, err := cliproc.Start(ctx, cliproc.Spec{
 		Name:      engine.DisplayName,
 		Binary:    a.binary(),
 		Args:      args,
@@ -121,10 +184,17 @@ func (a Adapter) start(ctx context.Context, opts agent.RunOptions, draft bool) (
 		Dir:       opts.WorkDir,
 		Timeout:   opts.Timeout,
 		Redactor:  redactor,
-		Cleanup:   rulesCleanup,
+		Cleanup:   cleanupAll,
 		Parser:    &parser{model: model, textDelta: redactor.Stream(), thinkDelta: redactor.Stream()},
 		Container: container,
 	})
+	if err != nil {
+		return nil, err
+	}
+	if relay != nil {
+		return hookrelay.WrapSession(baseSession, relay, redactor), nil
+	}
+	return baseSession, nil
 }
 
 func envMap(entries []string) map[string]string {

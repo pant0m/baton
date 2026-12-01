@@ -61,33 +61,49 @@ func canonicalModelID(provider, modelID string) string {
 	return provider + "/" + modelID
 }
 
-func (a Adapter) ListModels(ctx context.Context, opts agent.ListModelsOptions) (protocol.ListModelsResponse, error) {
-	out := protocol.ListModelsResponse{Models: []protocol.RuntimeModel{}}
-	local, err := a.configDir(opts.LocalUserConfigDir)
+// PrepareModelsRunEnv sets up a temporary working directory and sanitized
+// provider config copy for running a read-only model listing command.
+func (a Adapter) PrepareModelsRunEnv(localOverride string) (string, []string, []string, func(), error) {
+	local, err := a.configDir(localOverride)
 	if err != nil {
-		return out, err
+		return "", nil, nil, nil, err
 	}
 	workDir, err := os.MkdirTemp("", "baton-pi-models-*")
 	if err != nil {
-		return out, err
+		return "", nil, nil, nil, err
 	}
-	defer os.RemoveAll(workDir)
-	config, cleanup, err := prepareProviderDir(local)
+	config, cleanupCfg, err := prepareProviderDir(local)
+	if err != nil {
+		_ = os.RemoveAll(workDir)
+		return "", nil, nil, nil, err
+	}
+	cleanup := func() {
+		cleanupCfg()
+		_ = os.RemoveAll(workDir)
+	}
+	env, secrets, err := childEnv(nil)
+	if err != nil {
+		cleanup()
+		return "", nil, nil, nil, err
+	}
+	a.setAgentDirEnv(env, config)
+	return workDir, envList(env), secrets, cleanup, nil
+}
+
+func (a Adapter) ListModels(ctx context.Context, opts agent.ListModelsOptions) (protocol.ListModelsResponse, error) {
+	out := protocol.ListModelsResponse{Models: []protocol.RuntimeModel{}}
+	spec := a.spec()
+	workDir, environ, secrets, cleanup, err := a.PrepareModelsRunEnv(opts.LocalUserConfigDir)
 	if err != nil {
 		return out, err
 	}
 	defer cleanup()
-	env, secrets, err := childEnv(nil)
-	if err != nil {
-		return out, err
-	}
-	env["PI_CODING_AGENT_DIR"] = config
 	timeout := opts.Timeout
 	if timeout <= 0 {
 		timeout = 15 * time.Second
 	}
 	stdout, stderr, err := cliproc.Run(ctx, cliproc.Command{
-		Binary: a.binary(), Dir: workDir, Env: envList(env), Timeout: timeout,
+		Binary: a.binary(), Dir: workDir, Env: environ, Timeout: timeout,
 		Args: []string{
 			"--mode", "rpc", "--no-approve", "--offline", "--no-session",
 			"--no-tools", "--no-mcp", "--no-extensions", "--no-skills", "--no-context-files",
@@ -101,12 +117,12 @@ func (a Adapter) ListModels(ctx context.Context, opts agent.ListModelsOptions) (
 		if msg == "" {
 			msg = redactor.RedactString(err.Error())
 		}
-		return out, fmt.Errorf("list Pi models: %s", msg)
+		return out, fmt.Errorf("list %s models: %s", spec.engine.DisplayName, msg)
 	}
 	parsed, parseErr := parseModelListRPC(stdout)
 	if parseErr != nil {
 		if err != nil {
-			return out, fmt.Errorf("list Pi models: %s", redactor.RedactString(err.Error()))
+			return out, fmt.Errorf("list %s models: %s", spec.engine.DisplayName, redactor.RedactString(err.Error()))
 		}
 		return out, parseErr
 	}

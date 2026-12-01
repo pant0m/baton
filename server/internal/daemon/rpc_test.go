@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"baton/server/pkg/agent"
 	"baton/server/pkg/agent/pi"
 	"baton/server/pkg/protocol"
 )
@@ -238,14 +239,9 @@ func TestPrepareCommonConfigDefaultSkillScanDirs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{
-		filepath.Join(home, ".agents", "skills"),
-		filepath.Join(home, ".claude", "skills"),
-		filepath.Join(home, ".codex", "skills"),
-		filepath.Join(home, ".gemini", "antigravity", "skills"),
-		filepath.Join(home, ".pi", "agent", "skills"),
-		filepath.Join(home, ".cursor", "skills"),
-		filepath.Join(home, ".config", "opencode", "skills"),
+	want := agent.DefaultSkillScanDirs(home)
+	if len(want) == 0 {
+		t.Fatal("expected non-empty DefaultSkillScanDirs")
 	}
 	if len(cfg.SkillScanDirs) != len(want) {
 		t.Fatalf("default SkillScanDirs = %v, want %v", cfg.SkillScanDirs, want)

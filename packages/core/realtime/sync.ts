@@ -120,6 +120,7 @@ export function applyRealtimeEvents(client: QueryClient, wsId: string, events: r
             removeIdleDetail(detail);
             include(workKeys.comments(wsId, id));
             include(workKeys.issueAttachments(wsId, id));
+            include(workKeys.issueEnvironments(wsId, id), false);
           }
         }
         allLists = true;
@@ -260,6 +261,10 @@ export function applyRealtimeEvents(client: QueryClient, wsId: string, events: r
         }
         break;
       }
+      case "runtime_profile:changed":
+        include(workKeys.runtimeProfiles(wsId));
+        include(workKeys.runtimes(wsId));
+        break;
       case "agent:changed": {
         include(workKeys.agentWorkload(wsId));
         waitReasonsChanged = true;
@@ -443,6 +448,18 @@ export function applyRealtimeEvents(client: QueryClient, wsId: string, events: r
         } else {
           include(workPrefixes.issuePullRequests(wsId), false);
           include(workPrefixes.issue(wsId), false);
+        }
+        break;
+      }
+      case "issue_environment:changed": {
+        const parsed = issueRefSchema.safeParse(payload);
+        if (parsed.success) {
+          const issueId = parsed.data.issue_id;
+          const alias = cachedIssue(client, wsId, issueId)?.identifier;
+          include(workKeys.issueEnvironments(wsId, issueId), false);
+          if (alias) include(workKeys.issueEnvironments(wsId, alias), false);
+        } else {
+          include(workPrefixes.issueEnvironments(wsId), false);
         }
         break;
       }

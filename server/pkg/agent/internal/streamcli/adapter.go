@@ -14,12 +14,22 @@ import (
 	"baton/server/pkg/protocol"
 )
 
+type RunPreparation struct {
+	ExtraEnv     []string
+	ExtraSecrets []string
+	Cleanup      func()
+	Wrap         func(agent.Session, *agent.Redactor) agent.Session
+}
+
 type Command struct {
 	Args                                  []string
 	PromptFlag, Approve, Resume, Fallback string
+	PromptAfterArgs                       bool
 	Model                                 bool
+	Steerable                             bool
 	Aliases                               []string
 	Decode                                func(*Output, Record)
+	PrepareRun                            func(opts agent.RunOptions, baseEnv []string) (RunPreparation, error)
 }
 
 type adapter struct {
@@ -60,12 +70,16 @@ func (a adapter) executable(container bool) string {
 }
 
 func (a adapter) Probe(ctx context.Context) (agent.ProbeInfo, error) {
-	return cliproc.Probe(ctx, a.Kind(), a.engine.DisplayName, a.executable(false))
+	info, err := cliproc.Probe(ctx, a.Kind(), a.engine.DisplayName, a.executable(false))
+	if a.command.Steerable {
+		info.MidRunInput = info.Available
+	}
+	return info, err
 }
 
 func (c Command) args(opts agent.RunOptions, prompt string, draft bool) []string {
 	var args []string
-	if c.PromptFlag != "" {
+	if c.PromptFlag != "" && !c.PromptAfterArgs {
 		args = append(args, c.PromptFlag, prompt)
 	}
 	for _, arg := range c.Args {
@@ -80,7 +94,9 @@ func (c Command) args(opts agent.RunOptions, prompt string, draft bool) []string
 		args = append(args, c.Resume, opts.SessionID)
 	}
 	args = append(args, opts.CustomArgs...)
-	if c.PromptFlag == "" {
+	if c.PromptFlag != "" && c.PromptAfterArgs {
+		args = append(args, c.PromptFlag, prompt)
+	} else if c.PromptFlag == "" {
 		if strings.HasPrefix(prompt, "-") {
 			args = append(args, "--")
 		}
@@ -90,6 +106,9 @@ func (c Command) args(opts agent.RunOptions, prompt string, draft bool) []string
 }
 
 func (a adapter) Start(ctx context.Context, opts agent.RunOptions) (agent.Session, error) {
+	if opts.Mode == "draft" {
+		return a.start(ctx, opts, nil)
+	}
 	if opts.Mode != "" && opts.Mode != "json" && opts.Mode != "rpc" {
 		return nil, fmt.Errorf("unsupported %s run mode", a.engine.DisplayName)
 	}
@@ -106,17 +125,64 @@ func (a adapter) start(ctx context.Context, opts agent.RunOptions, baton *agent.
 	}
 	secrets = append(secrets, agent.MCPSecrets(opts.WorkspaceMCP)...)
 	secrets = append(secrets, agent.MCPSecrets(opts.AgentPrivateMCP)...)
+
+	var prep RunPreparation
+	cleanup := func() {}
+	if baton != nil && a.command.PrepareRun != nil {
+		prep, err = a.command.PrepareRun(opts, env)
+		if err != nil {
+			red := agent.NewRedactor(secrets...)
+			return nil, errors.New(red.RedactString(err.Error()))
+		}
+		if prep.Cleanup != nil {
+			cleanup = prep.Cleanup
+		}
+		if len(prep.ExtraEnv) > 0 {
+			env = mergeEnvSlice(env, prep.ExtraEnv)
+		}
+		secrets = append(secrets, prep.ExtraSecrets...)
+	}
+
 	redactor := agent.NewRedactor(secrets...)
 	prompt := redactor.RedactString(cliproc.RunPrompt(opts))
 	if len(prompt) > cliproc.MaxPromptBytes {
+		cleanup()
 		return nil, errors.New("CLI prompt exceeds 1 MiB")
 	}
 	container, _ := opts.Container.ForRun(opts.WorkDir, opts.SessionDir, cliproc.AllSkillPaths(opts.Skills, opts.SkillPaths))
-	return cliproc.Start(ctx, cliproc.Spec{
+	sess, err := cliproc.Start(ctx, cliproc.Spec{
 		Name: a.engine.DisplayName, Binary: a.executable(container != nil), Args: a.command.args(opts, prompt, baton == nil),
 		Env: env, Dir: opts.WorkDir, Timeout: opts.Timeout, Container: container, Redactor: redactor, PreserveLines: true,
-		Parser: &parser{decode: a.command.Decode, Output: Output{stream: redactor.Stream()}},
+		Cleanup: cleanup,
+		Parser:  &parser{decode: a.command.Decode, Output: Output{stream: redactor.Stream()}},
 	})
+	if err != nil {
+		return nil, err
+	}
+	if prep.Wrap != nil {
+		return prep.Wrap(sess, redactor), nil
+	}
+	return sess, nil
+}
+
+func mergeEnvSlice(base, extra []string) []string {
+	overrides := make(map[string]string, len(extra))
+	for _, entry := range extra {
+		if k, v, ok := strings.Cut(entry, "="); ok && k != "" {
+			overrides[k] = v
+		}
+	}
+	out := make([]string, 0, len(base)+len(extra))
+	for _, entry := range base {
+		if k, _, ok := strings.Cut(entry, "="); ok {
+			if _, exists := overrides[k]; exists {
+				continue
+			}
+		}
+		out = append(out, entry)
+	}
+	out = append(out, extra...)
+	return out
 }
 
 func (a adapter) GenerateDraft(ctx context.Context, opts agent.GenerateOptions) (protocol.GenerateAgentResponse, error) {

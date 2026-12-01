@@ -23,6 +23,8 @@ import (
 type rpcHandler struct {
 	cfg     Config
 	adapter agent.Adapter
+	runtime protocol.RegisteredRuntime
+	envs    *EnvironmentManager
 	// log records adapter failures locally; the wire error stays generic so it never carries local details.
 	log func(error)
 	// A new handler is constructed for each registered generation.
@@ -112,8 +114,63 @@ func (h *rpcHandler) handle(ctx context.Context, req protocol.RPCRequestPayload)
 			out.Providers = []protocol.RuntimeProviderStatus{}
 		}
 		return rpcResult(out)
+	case protocol.RPCEnvironmentListSpecs:
+		var in protocol.EnvironmentListSpecsRequest
+		if !rpcParams(req.Params, &in) {
+			return rpcFailure("invalid_request", "invalid environment specs request")
+		}
+		mgr := h.environmentManager()
+		specs, err := mgr.ListSpecs(h.cfg, in)
+		if err != nil {
+			return mapEnvironmentRPCError(err)
+		}
+		return rpcResult(protocol.EnvironmentListSpecsResponse{Specs: specs})
+	case protocol.RPCEnvironmentControl:
+		var in protocol.EnvironmentControlRequest
+		if !rpcParams(req.Params, &in) {
+			return rpcFailure("invalid_request", "invalid environment control request")
+		}
+		mgr := h.environmentManager()
+		snap, err := mgr.Control(ctx, h.cfg, h.runtime.ID, h.runtime.Generation, in)
+		if err != nil {
+			return mapEnvironmentRPCError(err)
+		}
+		return rpcResult(protocol.EnvironmentControlResponse{Environment: snap})
+	case protocol.RPCEnvironmentLogs:
+		var in protocol.EnvironmentLogsRequest
+		if !rpcParams(req.Params, &in) {
+			return rpcFailure("invalid_request", "invalid environment logs request")
+		}
+		mgr := h.environmentManager()
+		logs, err := mgr.Logs(in)
+		if err != nil {
+			return mapEnvironmentRPCError(err)
+		}
+		return rpcResult(logs)
 	default:
 		return rpcFailure("unknown_method", "unsupported daemon RPC")
+	}
+}
+
+func (h *rpcHandler) environmentManager() *EnvironmentManager {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.envs == nil {
+		h.envs = NewEnvironmentManager(nil, nil)
+	}
+	return h.envs
+}
+
+func mapEnvironmentRPCError(err error) protocol.RPCResponsePayload {
+	switch {
+	case errors.Is(err, errEnvForbidden):
+		return rpcFailure("forbidden", "environment path is outside the allowed workdir")
+	case errors.Is(err, errEnvNotFound):
+		return rpcFailure("not_found", "environment not found")
+	case errors.Is(err, errEnvInvalidPath):
+		return rpcFailure("invalid_path", "environment directory is unavailable")
+	default:
+		return rpcFailure("invalid_spec", "environment configuration or command failed")
 	}
 }
 

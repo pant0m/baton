@@ -515,3 +515,23 @@ func ChooseBinary(primary, fallback string) string {
 	}
 	return primary
 }
+
+// ResolveBinary locates binary via PATH (or direct path) and stats it so
+// callers outside cliproc can key capability caches by (resolvedPath, mtime)
+// without importing os/exec.
+func ResolveBinary(binary string) (string, os.FileInfo, error) {
+	resolved, err := exec.LookPath(binary)
+	if err != nil {
+		return "", nil, err
+	}
+	info, err := os.Stat(resolved)
+	if err != nil {
+		return resolved, nil, err
+	}
+	return resolved, info, nil
+}
+
+// StripBatonEnv removes all BATON_* entries from an environment slice.
+func StripBatonEnv(entries []string) []string {
+	return stripBatonEnv(entries)
+}

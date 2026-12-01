@@ -51,6 +51,11 @@ type Config struct {
 	// WorkspaceSyncInterval controls how often multi-workspace mode polls
 	// GET /api/me for added or removed workspaces (default 30s).
 	WorkspaceSyncInterval time.Duration
+	// EnableRuntimeProfiles explicitly toggles custom runtime profile discovery.
+	// When nil, profiles are fetched automatically unless Binaries restricts runtimes.
+	EnableRuntimeProfiles *bool
+	// ArtifactGCInterval overrides how often idle worktree build-artifact GC sweeps run.
+	ArtifactGCInterval time.Duration
 }
 
 // ErrRestartForUpdate signals that an updated executable is in place and all
@@ -331,6 +336,59 @@ func probeProviderReadiness(ctx context.Context, adapter agent.Adapter, configDi
 	return "not_ready"
 }
 
+func probeAvailableAdaptersWithProfiles(
+	ctx context.Context,
+	cfg Config,
+	client *Client,
+	id identity,
+) ([]agent.Adapter, []agent.ProbeInfo, error) {
+	var redactor *agent.Redactor
+	if client != nil {
+		redactor = client.redactor
+	}
+	builtInAdapters, builtInProbes, builtInErr := probeAvailableAdapters(ctx, cfg, redactor)
+	if ctx.Err() != nil {
+		return nil, nil, ctx.Err()
+	}
+	existing := make(map[string]bool, len(builtInProbes))
+	for _, p := range builtInProbes {
+		existing[p.CLIKind] = true
+	}
+	profAdapters, profProbes, profErr := probeRuntimeProfiles(ctx, cfg, client, id, existing)
+	if profErr != nil {
+		return nil, nil, profErr
+	}
+	allAdapters := append(slices.Clone(builtInAdapters), profAdapters...)
+	allProbes := append(slices.Clone(builtInProbes), profProbes...)
+	if len(allAdapters) == 0 {
+		if builtInErr != nil {
+			return nil, nil, builtInErr
+		}
+		return nil, nil, errors.New("no agent CLI is available")
+	}
+	return allAdapters, allProbes, nil
+}
+
+func newWorkspaceEnvironmentManager(client *Client, logFn func(error)) *EnvironmentManager {
+	var redactor *agent.Redactor
+	if client != nil {
+		redactor = client.redactor
+	}
+	return NewEnvironmentManager(redactor, func(ctx context.Context, runtimeID uuid.UUID, generation int64, snap protocol.IssueEnvironmentSnapshot) {
+		if client == nil || snap.IssueID == uuid.Nil {
+			return
+		}
+		err := client.ReportIssueEnvironment(ctx, snap.IssueID, protocol.ReportIssueEnvironmentRequest{
+			RuntimeID:   runtimeID,
+			Generation:  generation,
+			Environment: snap,
+		})
+		if err != nil && logFn != nil && ctx.Err() == nil {
+			logFn(fmt.Errorf("report issue environment %s: %w", snap.LocalKey, err))
+		}
+	})
+}
+
 func runWorkspace(ctx context.Context, cfg Config, locks *DirLocks) error {
 	if strings.TrimSpace(cfg.WorkspaceID) == "" {
 		return errors.New("daemon requires a personal access token and workspace ID")
@@ -352,7 +410,7 @@ func runWorkspace(ctx context.Context, cfg Config, locks *DirLocks) error {
 		return err
 	}
 	available, probes, err := probeAvailableAdapters(ctx, cfg, client.redactor)
-	if err != nil {
+	if err != nil && !shouldResolveRuntimeProfiles(cfg) {
 		if ctx.Err() != nil {
 			return nil
 		}
@@ -377,7 +435,23 @@ func runWorkspaceWithEnv(
 	if err != nil {
 		return err
 	}
-	runtimes, err := registerAll(ctx, client, cfg, id, probes)
+	existing := make(map[string]bool, len(probes))
+	for _, p := range probes {
+		existing[p.CLIKind] = true
+	}
+	profAdapters, profProbes, profErr := probeRuntimeProfiles(ctx, cfg, client, id, existing)
+	if profErr != nil {
+		if ctx.Err() != nil {
+			return nil
+		}
+		return profErr
+	}
+	allAdapters := append(slices.Clone(available), profAdapters...)
+	allProbes := append(slices.Clone(probes), profProbes...)
+	if len(allAdapters) == 0 {
+		return errors.New("no agent CLI is available")
+	}
+	runtimes, err := registerAll(ctx, client, cfg, id, allProbes)
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil
@@ -386,12 +460,19 @@ func runWorkspaceWithEnv(
 	}
 	wctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	daemons := make([]*daemon, 0, len(available))
-	errs := make(chan error, len(available))
-	for i, adapter := range available {
+	envMgr := newWorkspaceEnvironmentManager(client, func(err error) {
+		if err != nil && cfg.Log != nil {
+			fmt.Fprintln(cfg.Log, client.redactor.RedactString(err.Error()))
+		}
+	})
+	defer envMgr.Close()
+	daemons := make([]*daemon, 0, len(allAdapters))
+	errs := make(chan error, len(allAdapters))
+	for i, adapter := range allAdapters {
 		d := &daemon{cfg: cfg, client: client, runtime: runtimes[i], adapter: adapter, skills: skills, locks: locks,
 			wakeup: make(chan struct{}, 1), draining: draining, rpcSlots: make(chan struct{}, 4),
-			active: make(map[uuid.UUID]*activeRun), rpc: &rpcHandler{cfg: cfg, adapter: adapter}}
+			active: make(map[uuid.UUID]*activeRun),
+			rpc:    &rpcHandler{cfg: cfg, adapter: adapter, runtime: runtimes[i], envs: envMgr}}
 		d.rpc.log = d.log
 		daemons = append(daemons, d)
 	}
@@ -408,7 +489,7 @@ func runWorkspaceWithEnv(
 		}()
 	}
 	var first error
-	for range available {
+	for range allAdapters {
 		if err := <-errs; err != nil && first == nil {
 			first = err
 		}
@@ -449,7 +530,7 @@ func Run(ctx context.Context, cfg Config) error {
 	if err != nil {
 		return err
 	}
-	available, probes, err := probeAvailableAdapters(ctx, cfg, client.redactor)
+	available, probes, err := probeAvailableAdaptersWithProfiles(ctx, cfg, client, id)
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil
@@ -466,13 +547,28 @@ func Run(ctx context.Context, cfg Config) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	locks := &DirLocks{}
+	envMgr := newWorkspaceEnvironmentManager(client, func(err error) {
+		if err != nil && cfg.Log != nil {
+			fmt.Fprintln(cfg.Log, client.redactor.RedactString(err.Error()))
+		}
+	})
+	defer envMgr.Close()
+	gcDone := startArtifactGCLoop(ctx, ArtifactGCConfig{
+		DataDir:      cfg.DataDir,
+		Locks:        locks,
+		Environments: envMgr,
+		Log:          cfg.Log,
+		Redactor:     client.redactor,
+	}, cfg.ArtifactGCInterval)
+	defer func() { <-gcDone }()
 	var draining, restartForUpdate atomic.Bool
 	daemons := make([]*daemon, 0, len(available))
 	errs := make(chan error, len(available))
 	for i, adapter := range available {
 		d := &daemon{cfg: cfg, client: client, runtime: runtimes[i], adapter: adapter, skills: skills, locks: locks,
 			wakeup: make(chan struct{}, 1), draining: &draining, rpcSlots: make(chan struct{}, 4),
-			active: make(map[uuid.UUID]*activeRun), rpc: &rpcHandler{cfg: cfg, adapter: adapter}}
+			active: make(map[uuid.UUID]*activeRun),
+			rpc:    &rpcHandler{cfg: cfg, adapter: adapter, runtime: runtimes[i], envs: envMgr}}
 		d.rpc.log = d.log
 		daemons = append(daemons, d)
 	}
@@ -589,9 +685,14 @@ func resolveAdapters(cfg Config) ([]agent.Adapter, error) {
 	switch {
 	case len(cfg.CLIs) > 0:
 		seen := make(map[string]bool)
+		hasProfile := false
 		for _, raw := range cfg.CLIs {
 			kind := strings.ToLower(strings.TrimSpace(raw))
 			if kind == "" {
+				continue
+			}
+			if strings.HasPrefix(kind, runtimeProfilePrefix) {
+				hasProfile = true
 				continue
 			}
 			if _, known := agent.LookupEngine(kind); !known {
@@ -602,7 +703,7 @@ func resolveAdapters(cfg Config) ([]agent.Adapter, error) {
 				kinds = append(kinds, kind)
 			}
 		}
-		if len(kinds) == 0 {
+		if len(kinds) == 0 && !hasProfile {
 			return nil, errors.New("no agent CLI selected")
 		}
 	case len(binaries) > 0:
@@ -1262,11 +1363,12 @@ func fitFinishRunRequest(in protocol.FinishRunRequest, maxDecodedFinalText, maxE
 	return in
 }
 
-func buildRunRedactor(client *Client, bundle *protocol.RunExecutionBundle) *agent.Redactor {
+func buildRunRedactor(client *Client, bundle *protocol.RunExecutionBundle, extraSecrets ...string) *agent.Redactor {
 	var secrets []string
 	if client != nil {
 		secrets = append(secrets, client.secrets...)
 	}
+	secrets = append(secrets, extraSecrets...)
 	for _, envKey := range []string{"GITHUB_TOKEN", "GH_TOKEN", "GITLAB_TOKEN"} {
 		if v := strings.TrimSpace(os.Getenv(envKey)); v != "" {
 			secrets = append(secrets, v)
@@ -1349,7 +1451,7 @@ func buildRunInstructions(bundle *protocol.RunExecutionBundle, scope string) str
 func (d *daemon) runSession(parent, ctx context.Context, ar *activeRun, bundle *protocol.RunExecutionBundle, fail func(error)) (runExecutionOutcome, func()) {
 	defer ar.closeSessionReady()
 	runID := bundle.Run.ID
-	runRedactor := buildRunRedactor(d.client, bundle)
+	runRedactor := buildRunRedactor(d.client, bundle, adapterSecretValues(d.adapter)...)
 	redact := func(s string) string {
 		return sanitizeRunText(s, runRedactor)
 	}
@@ -1375,6 +1477,11 @@ func (d *daemon) runSession(parent, ctx context.Context, ar *activeRun, bundle *
 		}
 		return failed(err, kind, code), nil
 	}
+	workDirPath := work.Name()
+	touchManagedWorktreeActivity(d.cfg.DataDir, workDirPath, time.Now())
+	defer func() {
+		touchManagedWorktreeActivity(d.cfg.DataDir, workDirPath, time.Now())
+	}()
 	discardWorktree := func() {
 		if work.localWorktree != nil {
 			cleanCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
@@ -1409,7 +1516,8 @@ func (d *daemon) runSession(parent, ctx context.Context, ar *activeRun, bundle *
 	sessionID := bundle.Run.SessionID
 	// Engines with a private session store keep sessions in Baton's directory;
 	// the others keep their own stores and resume by ID.
-	engine, _ := agent.LookupEngine(d.adapter.Kind())
+	engineKind := adapterEngineKind(d.adapter)
+	engine, _ := agent.LookupEngine(engineKind)
 
 	workspaceMCP := slices.Clone(bundle.WorkspaceMCPServers)
 	if !engine.Capabilities.NativePlugins && len(stagedPlugins) > 0 {
@@ -1440,7 +1548,7 @@ func (d *daemon) runSession(parent, ctx context.Context, ar *activeRun, bundle *
 	}
 	skills := skillPathsOf(stagedSkills)
 
-	resumed := agent.PrepareSessionResume(d.adapter.Kind(), dir, sessionID, work.Name(), work.localWorktree != nil, hasLocalSession)
+	resumed := agent.PrepareSessionResume(engineKind, dir, sessionID, work.Name(), work.localWorktree != nil, hasLocalSession)
 	if !resumed {
 		sessionID = ""
 	}

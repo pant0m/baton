@@ -80,6 +80,66 @@ func (l *DirLocks) AcquireMany(ctx context.Context, paths ...string) (func(), er
 	return held.release, nil
 }
 
+// TryAcquireWorktree attempts to acquire both the canonical path lock (used by
+// lockWorkspace) and the filesystem identity lock (used by Acquire) without blocking.
+// If any run currently holds or waits on either key, it returns (nil, false) immediately.
+func (l *DirLocks) TryAcquireWorktree(path string) (func(), bool) {
+	if l == nil {
+		return func() {}, true
+	}
+	canon, err := canonicalPath(path)
+	if err != nil {
+		return nil, false
+	}
+	idKey, err := directoryKey(canon)
+	if err != nil {
+		return nil, false
+	}
+	keys := []string{canon, idKey}
+	slices.Sort(keys)
+	keys = slices.Compact(keys)
+
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.queues == nil {
+		l.queues = make(map[string]*list.List)
+	}
+	for _, k := range keys {
+		if q := l.queues[k]; q != nil && q.Len() > 0 {
+			return nil, false
+		}
+	}
+	type heldEntry struct {
+		key   string
+		queue *list.List
+		elem  *list.Element
+		done  chan struct{}
+	}
+	held := make([]heldEntry, 0, len(keys))
+	for _, k := range keys {
+		q := l.queues[k]
+		if q == nil {
+			q = list.New()
+			l.queues[k] = q
+		}
+		done := make(chan struct{})
+		elem := q.PushBack(directoryEntry{released: done})
+		held = append(held, heldEntry{key: k, queue: q, elem: elem, done: done})
+	}
+	release := sync.OnceFunc(func() {
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		for _, h := range held {
+			h.queue.Remove(h.elem)
+			close(h.done)
+			if h.queue.Len() == 0 {
+				delete(l.queues, h.key)
+			}
+		}
+	})
+	return release, true
+}
+
 func (l *DirLocks) acquireMany(ctx context.Context, keys ...string) (directoryLocks, error) {
 	slices.Sort(keys)
 	held := make(directoryLocks, len(keys))

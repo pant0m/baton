@@ -15,20 +15,40 @@ import (
 // client's CLI kind list (packages/core/runtimes/cli-kinds.ts) derive from
 // these and from engines below; archtest keeps the web list in step.
 const (
-	KindPi        = "pi"
-	KindClaude    = "claude"
-	KindCodex     = "codex"
-	KindGrok      = "grok"
-	KindPraisonAI = "praisonai"
-	KindOpenCode  = "opencode"
-	KindGemini    = "gemini"
-	KindCursor    = "cursor_cli"
-	KindQwen      = "qwen"
-	KindCopilot   = "copilot"
-	KindCline     = "cline"
+	KindPi          = "pi"
+	KindClaude      = "claude"
+	KindCodex       = "codex"
+	KindGrok        = "grok"
+	KindPraisonAI   = "praisonai"
+	KindOpenCode    = "opencode"
+	KindGemini      = "gemini"
+	KindCursor      = "cursor_cli"
+	KindQwen        = "qwen"
+	KindCopilot     = "copilot"
+	KindCline       = "cline"
 	KindAmp         = "amp"
 	KindKiro        = "kiro"
 	KindAntigravity = "antigravity"
+	KindKimi        = "kimi"
+	KindTraeCLI     = "traecli"
+	KindQoder       = "qoder"
+	KindQoderCLICN  = "qoderclicn"
+	KindCodeBuddy   = "codebuddy"
+	KindCodeArts    = "codearts"
+	KindDevEco      = "deveco"
+	KindZCode       = "zcode"
+	KindMCode       = "mcode"
+	KindDSH         = "dsh"
+	KindQwenPaw     = "qwenpaw"
+	KindOMP         = "omp"
+	KindHermes      = "hermes"
+	KindOpenClaw    = "openclaw"
+	KindZeroClaw    = "zeroclaw"
+	KindDroid       = "droid"
+	KindDevin       = "devin"
+	KindReasonix    = "reasonix"
+	KindDim         = "dim"
+	KindMuse        = "muse"
 )
 
 // EngineCapabilities is static metadata about an engine that the daemon needs
@@ -126,7 +146,7 @@ var engines = []EngineSpec{
 	},
 	{
 		Kind: KindCodex, DisplayName: "Codex", DefaultBinary: "codex", BinaryFlag: "codex-binary", BinaryEnv: "BATON_CODEX_BINARY",
-		Capabilities: EngineCapabilities{ManagedMCP: true},
+		Capabilities: EngineCapabilities{Steerable: true, ManagedMCP: true},
 	},
 	{
 		Kind: KindGrok, DisplayName: "Grok", DefaultBinary: "grok", BinaryFlag: "grok-binary", BinaryEnv: "BATON_GROK_BINARY",
@@ -137,13 +157,87 @@ var engines = []EngineSpec{
 	},
 	{Kind: KindOpenCode, DisplayName: "OpenCode", DefaultBinary: "opencode", BinaryFlag: "opencode-binary", BinaryEnv: "BATON_OPENCODE_BINARY"},
 	{Kind: KindGemini, DisplayName: "Gemini CLI", DefaultBinary: "gemini", BinaryFlag: "gemini-binary", BinaryEnv: "BATON_GEMINI_BINARY"},
-	{Kind: KindCursor, DisplayName: "Cursor CLI", DefaultBinary: "cursor-agent", BinaryFlag: "cursor-binary", BinaryEnv: "BATON_CURSOR_BINARY"},
+	{
+		Kind: KindCursor, DisplayName: "Cursor CLI", DefaultBinary: "cursor-agent", BinaryFlag: "cursor-binary", BinaryEnv: "BATON_CURSOR_BINARY",
+		Capabilities: EngineCapabilities{Steerable: true},
+	},
 	{Kind: KindQwen, DisplayName: "Qwen Code", DefaultBinary: "qwen", BinaryFlag: "qwen-binary", BinaryEnv: "BATON_QWEN_BINARY"},
 	{Kind: KindCopilot, DisplayName: "GitHub Copilot", DefaultBinary: "copilot", BinaryFlag: "copilot-binary", BinaryEnv: "BATON_COPILOT_BINARY"},
 	{Kind: KindCline, DisplayName: "Cline", DefaultBinary: "cline", BinaryFlag: "cline-binary", BinaryEnv: "BATON_CLINE_BINARY"},
 	{Kind: KindAmp, DisplayName: "Amp", DefaultBinary: "amp", BinaryFlag: "amp-binary", BinaryEnv: "BATON_AMP_BINARY"},
 	{Kind: KindKiro, DisplayName: "Kiro CLI", DefaultBinary: "kiro-cli", BinaryFlag: "kiro-binary", BinaryEnv: "BATON_KIRO_BINARY"},
-	{Kind: KindAntigravity, DisplayName: "Antigravity", DefaultBinary: "agy", BinaryFlag: "antigravity-binary", BinaryEnv: "BATON_ANTIGRAVITY_BINARY"},
+	{
+		Kind: KindAntigravity, DisplayName: "Antigravity", DefaultBinary: "agy", BinaryFlag: "antigravity-binary", BinaryEnv: "BATON_ANTIGRAVITY_BINARY",
+		Capabilities: EngineCapabilities{Steerable: true},
+	},
+	{
+		Kind: KindKimi, DisplayName: "Kimi Code", DefaultBinary: "kimi", BinaryFlag: "kimi-binary", BinaryEnv: "BATON_KIMI_BINARY",
+		Capabilities: EngineCapabilities{Steerable: true, ManagedMCP: true},
+	},
+	{
+		Kind: KindTraeCLI, DisplayName: "Trae CLI", DefaultBinary: "traecli", BinaryFlag: "traecli-binary", BinaryEnv: "BATON_TRAECLI_BINARY",
+		Capabilities: EngineCapabilities{Steerable: true, ManagedMCP: true},
+	},
+	{
+		Kind: KindQoder, DisplayName: "Qoder CLI", DefaultBinary: "qodercli", BinaryFlag: "qoder-binary", BinaryEnv: "BATON_QODER_BINARY",
+		Capabilities: EngineCapabilities{Steerable: true, ManagedMCP: true},
+	},
+	{
+		Kind: KindQoderCLICN, DisplayName: "Qoder CLI CN", DefaultBinary: "qoderclicn", BinaryFlag: "qoderclicn-binary", BinaryEnv: "BATON_QODERCLICN_BINARY",
+		Capabilities: EngineCapabilities{Steerable: true, ManagedMCP: true},
+	},
+	{
+		Kind: KindCodeBuddy, DisplayName: "CodeBuddy", DefaultBinary: "codebuddy", BinaryFlag: "codebuddy-binary", BinaryEnv: "BATON_CODEBUDDY_BINARY",
+		Capabilities: EngineCapabilities{Steerable: true, ManagedMCP: true},
+	},
+	{
+		Kind: KindCodeArts, DisplayName: "CodeArts", DefaultBinary: "codearts", BinaryFlag: "codearts-binary", BinaryEnv: "BATON_CODEARTS_BINARY",
+		Capabilities: EngineCapabilities{Steerable: true, ManagedMCP: true},
+	},
+	{
+		Kind: KindDevEco, DisplayName: "DevEco Code", DefaultBinary: "deveco", BinaryFlag: "deveco-binary", BinaryEnv: "BATON_DEVECO_BINARY",
+		Capabilities: EngineCapabilities{Steerable: true, ManagedMCP: true},
+	},
+	{
+		Kind: KindZCode, DisplayName: "ZCode", DefaultBinary: "zcode", BinaryFlag: "zcode-binary", BinaryEnv: "BATON_ZCODE_BINARY",
+		Capabilities: EngineCapabilities{Steerable: true, ManagedMCP: true},
+	},
+	{
+		Kind: KindMCode, DisplayName: "MiniMax Code", DefaultBinary: "mcode", BinaryFlag: "mcode-binary", BinaryEnv: "BATON_MCODE_BINARY",
+		Capabilities: EngineCapabilities{Steerable: true, ManagedMCP: true},
+	},
+	{
+		Kind: KindDSH, DisplayName: "DeepSeek CLI", DefaultBinary: "dsh", BinaryFlag: "dsh-binary", BinaryEnv: "BATON_DSH_BINARY",
+		Capabilities: EngineCapabilities{Steerable: true, ManagedMCP: true},
+	},
+	{
+		Kind: KindQwenPaw, DisplayName: "QwenPaw", DefaultBinary: "qwenpaw", BinaryFlag: "qwenpaw-binary", BinaryEnv: "BATON_QWENPAW_BINARY",
+		Capabilities: EngineCapabilities{Steerable: true, ManagedMCP: true},
+	},
+	{
+		Kind: KindOMP, DisplayName: "Oh-My-Pi", DefaultBinary: "omp", BinaryFlag: "omp-binary", BinaryEnv: "BATON_OMP_BINARY",
+		Capabilities: EngineCapabilities{PrivateSessionStore: true, LocalUserConfig: true, Steerable: true, ManagedMCP: true},
+	},
+	{
+		Kind: KindHermes, DisplayName: "Hermes", DefaultBinary: "hermes", BinaryFlag: "hermes-binary", BinaryEnv: "BATON_HERMES_BINARY",
+		Capabilities: EngineCapabilities{Steerable: true, ManagedMCP: true},
+	},
+	{Kind: KindOpenClaw, DisplayName: "OpenClaw", DefaultBinary: "openclaw", BinaryFlag: "openclaw-binary", BinaryEnv: "BATON_OPENCLAW_BINARY"},
+	{Kind: KindZeroClaw, DisplayName: "ZeroClaw", DefaultBinary: "zeroclaw", BinaryFlag: "zeroclaw-binary", BinaryEnv: "BATON_ZEROCLAW_BINARY"},
+	{Kind: KindDroid, DisplayName: "Factory Droid", DefaultBinary: "droid", BinaryFlag: "droid-binary", BinaryEnv: "BATON_DROID_BINARY"},
+	{Kind: KindDevin, DisplayName: "Devin CLI", DefaultBinary: "devin", BinaryFlag: "devin-binary", BinaryEnv: "BATON_DEVIN_BINARY"},
+	{
+		Kind: KindReasonix, DisplayName: "Reasonix", DefaultBinary: "reasonix", BinaryFlag: "reasonix-binary", BinaryEnv: "BATON_REASONIX_BINARY",
+		Capabilities: EngineCapabilities{Steerable: true, ManagedMCP: true},
+	},
+	{
+		Kind: KindDim, DisplayName: "Dim CLI", DefaultBinary: "dim", BinaryFlag: "dim-binary", BinaryEnv: "BATON_DIM_BINARY",
+		Capabilities: EngineCapabilities{Steerable: true, ManagedMCP: true},
+	},
+	{
+		Kind: KindMuse, DisplayName: "Muse Code", DefaultBinary: "muse", BinaryFlag: "muse-binary", BinaryEnv: "BATON_MUSE_BINARY",
+		Capabilities: EngineCapabilities{Steerable: true, ManagedMCP: true},
+	},
 }
 
 // DefaultSkillScanDirs returns the default user-level skill directories scanned
@@ -155,8 +249,12 @@ func DefaultSkillScanDirs(home string) []string {
 		filepath.Join(home, ".codex", "skills"),
 		filepath.Join(home, ".gemini", "antigravity", "skills"),
 		filepath.Join(home, ".pi", "agent", "skills"),
+		filepath.Join(home, ".omp", "agent", "skills"),
 		filepath.Join(home, ".cursor", "skills"),
 		filepath.Join(home, ".config", "opencode", "skills"),
+		filepath.Join(home, ".kimi", "skills"),
+		filepath.Join(home, ".qoder", "skills"),
+		filepath.Join(home, ".trae", "skills"),
 	}
 }
 
@@ -175,10 +273,18 @@ func SkillDirSource(dir string) string {
 			return KindAntigravity
 		case ".pi":
 			return KindPi
+		case ".omp":
+			return KindOMP
 		case ".cursor":
 			return "cursor"
 		case "opencode":
 			return KindOpenCode
+		case ".kimi":
+			return KindKimi
+		case ".qoder":
+			return KindQoder
+		case ".trae":
+			return KindTraeCLI
 		case ".agents":
 			return "agents"
 		}
@@ -201,7 +307,13 @@ func EngineKinds() []string {
 // PreferredChiefOrder lists engine kinds in preferred auto-binding order for the
 // built-in workspace Chief of Staff when multiple CLIs register together.
 func PreferredChiefOrder() []string {
-	return []string{KindClaude, KindCodex, KindOpenCode, KindGemini, KindAntigravity, KindCursor, KindPi, KindGrok, KindQwen, KindCopilot, KindCline, KindAmp, KindKiro, KindPraisonAI}
+	return []string{
+		KindClaude, KindCodex, KindOpenCode, KindGemini, KindAntigravity, KindCursor, KindPi, KindOMP,
+		KindKimi, KindHermes, KindTraeCLI, KindQoder, KindQoderCLICN, KindCodeBuddy, KindCodeArts,
+		KindDevEco, KindZCode, KindMCode, KindDSH, KindQwenPaw, KindReasonix, KindDim, KindMuse,
+		KindGrok, KindQwen, KindCopilot, KindCline, KindAmp, KindKiro, KindPraisonAI,
+		KindDroid, KindDevin, KindOpenClaw, KindZeroClaw,
+	}
 }
 
 // MustEngine returns the engine of a kind and panics on an unknown kind. Use

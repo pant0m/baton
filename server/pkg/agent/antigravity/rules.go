@@ -18,6 +18,9 @@ const (
 
 	antigravityAgentsDir   = ".agents"
 	antigravityRulesDir    = ".agents/rules"
+	antigravityHooksFile   = "hooks.json"
+	antigravityHooksRel    = ".agents/hooks.json"
+	antigravityHookKey     = "baton-steering"
 	antigravityRulePrefix  = "baton-runtime-"
 	antigravityRuleExplain = ".agents/rules/baton-runtime-*.md"
 )
@@ -95,22 +98,54 @@ func ruleChunkCut(content string, limit int) int {
 // when there is nothing to stage. extraEnv carries only the Git configuration
 // variables to merge into the agent environment.
 func StageAntigravityRules(workDir, systemPrompt string, baseEnv map[string]string) (func(), map[string]string, error) {
+	_, cleanup, extraEnv, err := StageAntigravityWorkspace(workDir, systemPrompt, nil, baseEnv)
+	return cleanup, extraEnv, err
+}
+
+// StageAntigravityWorkspace stages size-bounded rule chunks under .agents/rules
+// and/or a managed .agents/hooks.json file, hiding all staged artifacts from
+// Git via a single temporary core.excludesFile. If an unmanaged .agents/hooks.json
+// already exists in workDir, hooksStaged is returned as false without error.
+func StageAntigravityWorkspace(workDir, systemPrompt string, hooksJSON []byte, baseEnv map[string]string) (bool, func(), map[string]string, error) {
 	noop := func() {}
-	if strings.TrimSpace(workDir) == "" || strings.TrimSpace(systemPrompt) == "" {
-		return noop, nil, nil
+	if strings.TrimSpace(workDir) == "" {
+		return false, noop, nil, nil
 	}
-	chunks := SplitRuntimeRules(systemPrompt, antigravityRuleChunkBytes)
-	if len(chunks) == 0 {
-		return noop, nil, nil
+	var chunks []string
+	if strings.TrimSpace(systemPrompt) != "" {
+		chunks = SplitRuntimeRules(systemPrompt, antigravityRuleChunkBytes)
 	}
 
 	root := filepath.Clean(workDir)
 	agentsDir := filepath.Join(root, filepath.FromSlash(antigravityAgentsDir))
 	rulesDir := filepath.Join(root, filepath.FromSlash(antigravityRulesDir))
+	hooksPath := filepath.Join(agentsDir, antigravityHooksFile)
+
+	canStageHooks := len(hooksJSON) > 0
+	if canStageHooks {
+		if info, statErr := os.Stat(agentsDir); statErr == nil && !info.IsDir() {
+			canStageHooks = false
+		} else if existing, readErr := os.ReadFile(hooksPath); readErr == nil {
+			if !strings.Contains(string(existing), antigravityHookKey) {
+				canStageHooks = false
+			}
+		} else if !errors.Is(readErr, os.ErrNotExist) {
+			return false, noop, nil, fmt.Errorf("inspect antigravity hooks: %w", readErr)
+		}
+	}
+
+	if len(chunks) == 0 && !canStageHooks {
+		return false, noop, nil, nil
+	}
+
 	createdAgents := !isDirectory(agentsDir)
-	createdRules := !isDirectory(rulesDir)
-	if err := os.MkdirAll(rulesDir, 0o700); err != nil {
-		return noop, nil, fmt.Errorf("create antigravity rules directory: %w", err)
+	createdRules := len(chunks) > 0 && !isDirectory(rulesDir)
+	if len(chunks) > 0 {
+		if err := os.MkdirAll(rulesDir, 0o700); err != nil {
+			return false, noop, nil, fmt.Errorf("create antigravity rules directory: %w", err)
+		}
+	} else if err := os.MkdirAll(agentsDir, 0o700); err != nil {
+		return false, noop, nil, fmt.Errorf("create antigravity directory: %w", err)
 	}
 
 	var staged []string
@@ -119,25 +154,32 @@ func StageAntigravityRules(workDir, systemPrompt string, baseEnv map[string]stri
 			_ = os.Remove(path)
 		}
 		if createdRules {
-			_ = os.Remove(rulesDir)
+			removeDirIfEmpty(rulesDir)
 		}
 		if createdAgents {
-			_ = os.Remove(agentsDir)
+			removeDirIfEmpty(agentsDir)
 		}
 	}
 	for i, chunk := range chunks {
 		path := filepath.Join(rulesDir, fmt.Sprintf("%s%02d.md", antigravityRulePrefix, i+1))
 		if err := writeRuleChunk(path, chunk); err != nil {
 			discard()
-			return noop, nil, err
+			return false, noop, nil, err
 		}
 		staged = append(staged, path)
 	}
+	if canStageHooks {
+		if err := writeRuleChunk(hooksPath, string(hooksJSON)); err != nil {
+			discard()
+			return false, noop, nil, err
+		}
+		staged = append(staged, hooksPath)
+	}
 
-	excludesPath, err := writeGitExcludes(createdAgents)
+	excludesPath, err := writeGitExcludes(createdAgents, len(chunks) > 0, canStageHooks)
 	if err != nil {
 		discard()
-		return noop, nil, err
+		return false, noop, nil, err
 	}
 
 	var once sync.Once
@@ -155,7 +197,7 @@ func StageAntigravityRules(workDir, systemPrompt string, baseEnv map[string]stri
 			_ = os.Remove(excludesPath)
 		})
 	}
-	return cleanup, gitExcludesEnv(baseEnv, excludesPath), nil
+	return canStageHooks, cleanup, gitExcludesEnv(baseEnv, excludesPath), nil
 }
 
 // writeRuleChunk publishes one rules file atomically with private permissions.
@@ -193,8 +235,8 @@ func writeRuleChunk(path, content string) error {
 }
 
 // writeGitExcludes creates the temporary excludes file that hides staged rules
-// from Git. The whole .agents directory is excluded when staging created it.
-func writeGitExcludes(createdAgents bool) (string, error) {
+// and hooks from Git. The whole .agents directory is excluded when staging created it.
+func writeGitExcludes(createdAgents, hasRules, hasHooks bool) (string, error) {
 	temp, err := os.CreateTemp("", "baton-agent-excludes-*")
 	if err != nil {
 		return "", fmt.Errorf("create git excludes file: %w", err)
@@ -204,7 +246,12 @@ func writeGitExcludes(createdAgents bool) (string, error) {
 	if createdAgents {
 		content.WriteString(antigravityAgentsDir + "/\n")
 	}
-	content.WriteString(antigravityRuleExplain + "\n")
+	if hasRules {
+		content.WriteString(antigravityRuleExplain + "\n")
+	}
+	if hasHooks {
+		content.WriteString(antigravityHooksRel + "\n")
+	}
 	if _, err := temp.WriteString(content.String()); err != nil {
 		temp.Close()
 		_ = os.Remove(path)

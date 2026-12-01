@@ -123,7 +123,84 @@ EOF`,
 {"event":"step_update","step_update":{"conversation_id":"s1","step_index":3,"state":"DONE","step_type":"agent_response"}}
 {"event":"result","result":{"conversation_id":"s1","status":"SUCCESS","response":"Bye","usage":{"input_tokens":3,"output_tokens":2,"total_tokens":5}}}
 EOF`,
+	"omp": `/bin/cat >/dev/null
+cat <<'EOF'
+{"type":"session","id":"s1"}
+{"type":"message_start","message":{"role":"assistant","provider":"p","model":"m"}}
+{"type":"message_update","assistantMessageEvent":{"type":"thinking_delta","contentIndex":0,"delta":"plan"}}
+{"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":1,"delta":"Hello"}}
+{"type":"message_end","message":{"role":"assistant","provider":"p","model":"m","stopReason":"toolUse","content":[{"type":"thinking","thinking":"plan"},{"type":"text","text":"Hello"},{"type":"toolCall","id":"call-1","name":"read","arguments":{"path":"a"}}]}}
+{"type":"tool_execution_start","toolCallId":"call-1","toolName":"read","args":{"path":"a"}}
+{"type":"tool_execution_update","toolCallId":"call-1","toolName":"read","args":{"path":"a"},"partialResult":{"content":[]}}
+{"type":"tool_execution_end","toolCallId":"call-1","toolName":"read","isError":false,"result":{"content":[{"type":"text","text":"done"}]}}
+{"type":"message_start","message":{"role":"assistant","provider":"p","model":"m"}}
+{"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":0,"delta":"Bye"}}
+{"type":"message_end","message":{"role":"assistant","provider":"p","model":"m","stopReason":"stop","content":[{"type":"text","text":"Bye"}]}}
+{"type":"agent_end","messages":[]}
+{"type":"agent_settled","aborted":false}
+EOF`,
+	"kimi":       acpReply,
+	"traecli":    acpReply,
+	"qoder":      acpReply,
+	"qoderclicn": acpReply,
+	"codebuddy":  acpReply,
+	"codearts":   acpReply,
+	"deveco":     acpReply,
+	"zcode":      acpReply,
+	"mcode":      acpReply,
+	"dsh":        acpReply,
+	"qwenpaw":    acpReply,
+	"hermes":     acpReply,
+	"reasonix":   acpReply,
+	"dim":        acpReply,
+	"muse":       acpReply,
+	"openclaw":   blockThinkingReply,
+	"zeroclaw":   blockThinkingReply,
+	"devin":      blockThinkingReply,
+	"droid": `cat <<'EOF'
+{"type":"system","subtype":"init","session_id":"s1","model":"m"}
+{"type":"thinking","text":"plan"}
+{"type":"message","role":"assistant","text":"Hello","session_id":"s1"}
+{"type":"tool_call","id":"call-1","toolName":"read","parameters":{"path":"a"}}
+{"type":"tool_result","id":"call-1","toolName":"read","value":"done","isError":false}
+{"type":"message","role":"assistant","text":"Bye","session_id":"s1"}
+{"type":"completion","finalText":"Bye","session_id":"s1"}
+EOF`,
 }
+
+const blockThinkingReply = `cat <<'EOF'
+{"type":"system","session_id":"s1"}
+{"type":"assistant","message":{"content":[{"type":"thinking","thinking":"plan"},{"type":"text","text":"Hello"},{"type":"tool_use","id":"call-1","name":"read","input":{"path":"a"}}]}}
+{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"call-1","content":"done"}]}}
+{"type":"assistant","message":{"content":[{"type":"text","text":"Bye"}]}}
+{"type":"result","is_error":false,"result":"Bye"}
+EOF`
+
+const acpReply = `python3 -c '
+import json, sys
+def send(o):
+    sys.stdout.write(json.dumps(o, separators=(",", ":")) + "\n")
+    sys.stdout.flush()
+for line in sys.stdin:
+    msg = json.loads(line)
+    m = msg.get("method", "")
+    rid = msg.get("id")
+    if m == "initialize":
+        send({"jsonrpc": "2.0", "id": rid, "result": {"protocolVersion": 1, "agentCapabilities": {"loadSession": True}}})
+    elif m == "session/new":
+        send({"jsonrpc": "2.0", "id": rid, "result": {"sessionId": "s1"}})
+    elif m in ("session/set_config_option", "session/set_model"):
+        send({"jsonrpc": "2.0", "id": rid, "result": {}})
+    elif m == "session/prompt":
+        send({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": "s1", "update": {"sessionUpdate": "agent_thought_chunk", "content": {"type": "text", "text": "plan"}}}})
+        send({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": "s1", "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "Hel"}}}})
+        send({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": "s1", "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "lo"}}}})
+        send({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": "s1", "update": {"sessionUpdate": "tool_call", "toolCallId": "call-1", "name": "read", "status": "in_progress", "rawInput": {"path": "a"}}}})
+        send({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": "s1", "update": {"sessionUpdate": "tool_call_update", "toolCallId": "call-1", "status": "completed", "content": [{"type": "content", "content": {"type": "text", "text": "done"}}]}}})
+        send({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": "s1", "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "Bye"}}}})
+        send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn", "usage": {"inputTokens": 3, "outputTokens": 2, "totalTokens": 5}}})
+        break
+'`
 
 // Each fixture uses events available in the engine's requested headless mode.
 const plainReply = "printf 'Hello\\n\\nBye\\n'"

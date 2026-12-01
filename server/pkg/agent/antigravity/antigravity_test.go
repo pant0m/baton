@@ -248,3 +248,117 @@ exit 1
 		t.Fatalf("provider = %+v", status.Providers[0])
 	}
 }
+
+func TestAntigravityHookRelaySteerableSession(t *testing.T) {
+	workDir := t.TempDir()
+	hookReplyPath := filepath.Join(t.TempDir(), "agy_hook_reply.json")
+
+	fakeBaton := filepath.Join(t.TempDir(), "baton")
+	batonScript := `#!/usr/bin/env python3
+import json, os, sys, urllib.request
+url = os.environ.get("BATON_HOOK_RELAY_URL", "")
+tok = os.environ.get("BATON_HOOK_RELAY_TOKEN", "")
+raw = sys.stdin.read().strip()
+payload = json.loads(raw) if raw else {}
+req = urllib.request.Request(
+    url,
+    data=json.dumps({"event": "PreInvocation", "conversation_id": payload.get("conversationId", "")}).encode("utf-8"),
+    headers={"Authorization": "Bearer " + tok, "Content-Type": "application/json"},
+    method="POST",
+)
+with urllib.request.urlopen(req, timeout=3) as resp:
+    sys.stdout.write(resp.read().decode("utf-8") + "\n")
+`
+	if err := os.WriteFile(fakeBaton, []byte(batonScript), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	fakeAgy := filepath.Join(t.TempDir(), "agy")
+	agyScript := `#!/usr/bin/env python3
+import json, subprocess, sys, time
+
+sys.stdout.write(json.dumps({"event": "init", "conversation_id": "agy-conv-1", "init": {"model": "m"}}) + "\n")
+sys.stdout.flush()
+
+with open(".agents/hooks.json", "r", encoding="utf-8") as f:
+    hooks = json.load(f)
+cmd = hooks["baton-steering"]["PreInvocation"][0]["command"]
+
+reply = "{}"
+deadline = time.time() + 3.0
+while time.time() < deadline:
+    proc = subprocess.run(
+        ["/bin/sh", "-c", cmd],
+        input=json.dumps({"conversationId": "agy-conv-1"}),
+        text=True,
+        capture_output=True,
+    )
+    cand = proc.stdout.strip()
+    if "injectSteps" in cand:
+        reply = cand
+        break
+    time.sleep(0.03)
+
+with open("` + hookReplyPath + `", "w", encoding="utf-8") as f:
+    f.write(reply)
+
+sys.stdout.write(json.dumps({"event": "result", "result": {"conversation_id": "agy-conv-1", "status": "SUCCESS", "response": "Steered ok"}}) + "\n")
+sys.stdout.flush()
+`
+	if err := os.WriteFile(fakeAgy, []byte(agyScript), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	sess, err := Adapter{BinaryPath: fakeAgy}.Start(t.Context(), agent.RunOptions{
+		WorkDir:      workDir,
+		Prompt:       "start task",
+		SystemPrompt: "Follow repo rules.",
+		BatonEnv:     agent.BatonRunEnv{CLIPath: fakeBaton, RunToken: "bat_run_agy_tok"},
+		Timeout:      10 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	steerable, ok := sess.(agent.SteerableSession)
+	if !ok {
+		t.Fatal("expected SteerableSession on host Antigravity run with CLIPath")
+	}
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for range sess.Events() {
+		}
+	}()
+	go func() {
+		for range sess.Usage() {
+		}
+	}()
+	go func() {
+		for range sess.SessionID() {
+		}
+	}()
+
+	<-steerable.Ready()
+	outcome, err := steerable.Steer(t.Context(), "agy-in-1", "inject new constraint")
+	if err != nil || outcome != agent.SteerDelivered {
+		t.Fatalf("Steer = %v, %v", outcome, err)
+	}
+
+	<-done
+	res, err := sess.Wait()
+	if err != nil || res.Outcome != "completed" || res.FinalText != "Steered ok" {
+		t.Fatalf("Wait = %+v, %v", res, err)
+	}
+
+	gotReply, err := os.ReadFile(hookReplyPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(gotReply), `"injectSteps"`) || !strings.Contains(string(gotReply), "inject new constraint") {
+		t.Fatalf("unexpected PreInvocation reply: %s", string(gotReply))
+	}
+	if _, err := os.Stat(filepath.Join(workDir, ".agents")); !os.IsNotExist(err) {
+		t.Fatalf("expected .agents dir cleaned up after run, stat err=%v", err)
+	}
+}

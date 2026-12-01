@@ -2,6 +2,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import type { ApiClient } from "../api/client";
 import { invalidateWithFreshRead } from "../issues/cache";
 import { workKeys, workPrefixes } from "../workspace/work-keys";
+import type { CreateRuntimeProfileInput, UpdateRuntimeProfileInput } from "./schema";
 
 // A forced refresh is a mutation rather than a refetch with different options: TanStack keeps the options of
 // the last fetch, so a refresh queryFn could be replayed by later invalidations. Writing the result into the
@@ -53,5 +54,48 @@ export function useDeleteRuntimeMutation(api: ApiClient, wsId: string) {
 export function useCreateDaemonSetupTokenMutation(api: ApiClient, wsId: string) {
   return useMutation({
     mutationFn: () => api.createDaemonSetupToken({ workspaceId: wsId }),
+  });
+}
+
+export function useCreateRuntimeProfile(api: ApiClient, wsId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationKey: [...workKeys.runtimeProfiles(wsId), "create"],
+    mutationFn: (input: CreateRuntimeProfileInput) => api.createRuntimeProfile(input, { workspaceId: wsId }),
+    onSuccess: async () => {
+      await Promise.all([
+        invalidateWithFreshRead(client, { queryKey: workKeys.runtimeProfiles(wsId), exact: true }),
+        invalidateWithFreshRead(client, { queryKey: workPrefixes.runtimes(wsId) }),
+      ]);
+    },
+  });
+}
+
+export function useUpdateRuntimeProfile(api: ApiClient, wsId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationKey: [...workKeys.runtimeProfiles(wsId), "update"],
+    mutationFn: ({ id, input }: { id: string; input: UpdateRuntimeProfileInput }) =>
+      api.updateRuntimeProfile(id, input, { workspaceId: wsId }),
+    onSuccess: async () => {
+      await Promise.all([
+        invalidateWithFreshRead(client, { queryKey: workKeys.runtimeProfiles(wsId), exact: true }),
+        invalidateWithFreshRead(client, { queryKey: workPrefixes.runtimes(wsId) }),
+      ]);
+    },
+  });
+}
+
+export function useDeleteRuntimeProfile(api: ApiClient, wsId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationKey: [...workKeys.runtimeProfiles(wsId), "delete"],
+    mutationFn: (id: string) => api.deleteRuntimeProfile(id, { workspaceId: wsId }),
+    onSuccess: async () => {
+      await Promise.all([
+        invalidateWithFreshRead(client, { queryKey: workKeys.runtimeProfiles(wsId), exact: true }),
+        invalidateWithFreshRead(client, { queryKey: workPrefixes.runtimes(wsId) }),
+      ]);
+    },
   });
 }

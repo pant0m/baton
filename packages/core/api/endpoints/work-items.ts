@@ -16,11 +16,15 @@ import { ProjectSchema, ProjectListSchema, ProjectWorkflowPreviewSchema, project
 import { ProjectResourceSchema, ProjectResourceListSchema, addProjectResourceBody, updateProjectResourceBody } from "../../projects/resource-schema";
 import { IssueDetailSchema, IssueListSchema, MovedIssueSchema, IssueChildrenSchema, issueBody, issueListPath } from "../../issues/schema";
 import { IssueSummonListSchema, issueSummonBody, parseIssueSummonResponse } from "../../issues/summons-schema";
+import {
+  controlIssueEnvironmentBody, IssueEnvironmentListSchema, IssueEnvironmentLogsSchema,
+} from "../../issues/environments-schema";
 import type { ApiClient } from "../client-contract";
 import { type RequestContext, truncated } from "../request";
 import {
   statusPath, labelPath, issueTypesPath, issueTypePath, issueViewPath, workflowPath, projectPath, resourcesPath,
   issuePath, pinsPath, reviewDiffPath, reviewLineCommentPath, reviewLineCommentsPath,
+  issueEnvironmentsPath, issueEnvironmentsControlPath, issueEnvironmentLogsPath,
 } from "./paths";
 
 /** Statuses, labels, workflows, projects and their resources, issues, reviews, pins, and saved issue views. */
@@ -202,6 +206,26 @@ export function workItemEndpoints({ request }: RequestContext) {
         () => `${issuePath(issueRef)}/summon`,
         { ...scope, method: "POST", body: issueSummonBody(input) },
         (data) => parseIssueSummonResponse(data),
+      );
+    },
+    listIssueEnvironments(issueId, scope = {}) {
+      return request(
+        () => issueEnvironmentsPath(issueId),
+        scope,
+        (data) => IssueEnvironmentListSchema.parse(data),
+      );
+    },
+    controlIssueEnvironment(issueId, input, scope = {}) {
+      return request(
+        () => issueEnvironmentsControlPath(issueId),
+        { ...scope, method: "POST", body: controlIssueEnvironmentBody(input) },
+      );
+    },
+    getIssueEnvironmentLogs(issueId, envId, scope = {}) {
+      return request(
+        () => issueEnvironmentLogsPath(issueId, envId),
+        scope,
+        (data) => IssueEnvironmentLogsSchema.parse(data),
       );
     },
     listPins(scope = {}) {

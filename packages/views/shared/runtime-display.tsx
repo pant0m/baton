@@ -1,4 +1,7 @@
-import { cliKindLabel, cliKindTone as coreCliKindTone, runtimesQueryOptions, type Runtime } from "@baton/core";
+import {
+  cliKindLabel, cliKindTone as coreCliKindTone, runtimesQueryOptions,
+  type CliKindProfileInfo, type Runtime,
+} from "@baton/core";
 import { useQuery } from "@tanstack/react-query";
 import { Badge, StatusDot, type BadgeTone } from "@baton/ui";
 import { formatDateTime, t } from "../i18n";
@@ -34,8 +37,10 @@ export function RuntimeTimestamp({ value }: { value: string }) {
 }
 
 /** Badge tint for a runtime's CLI kind, from the shared `CLI_KINDS` registry; unknown kinds stay neutral. */
-export function cliKindTone(cliKind: string): BadgeTone {
-  return coreCliKindTone(cliKind);
+export function cliKindTone(cliKind: string, profiles?: readonly CliKindProfileInfo[]): BadgeTone;
+export function cliKindTone(cliKind: string, index: number, array: readonly string[]): BadgeTone;
+export function cliKindTone(cliKind: string, profiles?: readonly CliKindProfileInfo[] | number): BadgeTone {
+  return Array.isArray(profiles) ? coreCliKindTone(cliKind, profiles) : coreCliKindTone(cliKind);
 }
 
 /**
@@ -43,14 +48,20 @@ export function cliKindTone(cliKind: string): BadgeTone {
  * assistive tech and stand in for the raw `kind version` string, so the accessible name stays the exact
  * identity the runtime reported (e.g. `pi 1.6.1`).
  */
-export function RuntimeCLIBadge({ cliKind, version }: { cliKind: string; version?: string }) {
+export function RuntimeCLIBadge({
+  cliKind, version, profiles,
+}: {
+  cliKind: string;
+  version?: string;
+  profiles?: readonly CliKindProfileInfo[];
+}) {
   const raw = version ? `${cliKind} ${version}` : cliKind;
   return (
     <span className="inline-flex items-center gap-1.5 whitespace-nowrap" title={raw}>
       <span aria-hidden="true" className="inline-flex items-center gap-1.5">
-        <Badge tone={cliKindTone(cliKind)}>
+        <Badge tone={cliKindTone(cliKind, profiles)}>
           <CLILogo cli={cliKind} size="xs" />
-          {cliKindLabel(cliKind)}
+          {cliKindLabel(cliKind, profiles)}
         </Badge>
         {version && <span className="font-mono text-caption text-muted">{version}</span>}
       </span>

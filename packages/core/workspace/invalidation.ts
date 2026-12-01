@@ -71,6 +71,17 @@ export function refreshIssuePullRequests(client: QueryClient, wsId: string, issu
   return refreshExactQuery(client, workKeys.issuePullRequests(wsId, issueId));
 }
 
+export function refreshRuntimeProfiles(client: QueryClient, wsId: string): Promise<void> {
+  return refreshQueries(client, [
+    { queryKey: workKeys.runtimeProfiles(wsId), exact: true },
+    { queryKey: workPrefixes.runtimes(wsId) },
+  ]);
+}
+
+export function refreshIssueEnvironments(client: QueryClient, wsId: string, issueId: string): Promise<void> {
+  return refreshQueries(client, [{ queryKey: workKeys.issueEnvironments(wsId, issueId) }]);
+}
+
 export function refreshIssueTypes(client: QueryClient, wsId: string): Promise<void> {
   return refreshExactQuery(client, workKeys.issueTypes(wsId));
 }

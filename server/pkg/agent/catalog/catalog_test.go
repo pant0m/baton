@@ -1,8 +1,12 @@
 package catalog
 
 import (
+	"os"
+	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
+	"time"
 
 	"baton/server/pkg/agent"
 	"baton/server/pkg/agent/pi"
@@ -27,8 +31,18 @@ func TestEveryEngineHasAnAdapter(t *testing.T) {
 			t.Errorf("engine %q is missing descriptor fields: %+v", engine.Kind, engine)
 		}
 	}
-	if !slices.Equal(agent.EngineKinds(), []string{agent.KindPi, agent.KindClaude, agent.KindCodex, agent.KindGrok, agent.KindPraisonAI, agent.KindOpenCode, agent.KindGemini, agent.KindCursor, agent.KindQwen, agent.KindCopilot, agent.KindCline, agent.KindAmp, agent.KindKiro, agent.KindAntigravity}) {
-		t.Fatalf("engine order = %v", agent.EngineKinds())
+	wantOrder := []string{
+		agent.KindPi, agent.KindClaude, agent.KindCodex, agent.KindGrok, agent.KindPraisonAI,
+		agent.KindOpenCode, agent.KindGemini, agent.KindCursor, agent.KindQwen, agent.KindCopilot,
+		agent.KindCline, agent.KindAmp, agent.KindKiro, agent.KindAntigravity,
+		agent.KindKimi, agent.KindTraeCLI, agent.KindQoder, agent.KindQoderCLICN,
+		agent.KindCodeBuddy, agent.KindCodeArts, agent.KindDevEco, agent.KindZCode,
+		agent.KindMCode, agent.KindDSH, agent.KindQwenPaw, agent.KindOMP,
+		agent.KindHermes, agent.KindOpenClaw, agent.KindZeroClaw, agent.KindDroid,
+		agent.KindDevin, agent.KindReasonix, agent.KindDim, agent.KindMuse,
+	}
+	if !slices.Equal(agent.EngineKinds(), wantOrder) {
+		t.Fatalf("engine order = %v, want %v", agent.EngineKinds(), wantOrder)
 	}
 }
 
@@ -39,6 +53,59 @@ func TestNewPassesOptions(t *testing.T) {
 	}
 	if got := adapter.(pi.Adapter); got.BinaryPath != "/bin/pi" || got.LocalUserConfigDir != "/cfg" {
 		t.Fatalf("pi adapter = %+v", got)
+	}
+}
+
+func TestProfileWrapperPrependsFixedArgsAndMergesEnv(t *testing.T) {
+	outFile := filepath.Join(t.TempDir(), "captured.txt")
+	bin := filepath.Join(t.TempDir(), "copilot")
+	script := "#!/bin/sh\nprintf 'ARGS=%s\\nA=%s\\nB=%s\\n' \"$*\" \"$PROFILE_A\" \"$PROFILE_B\" > " + outFile + "\nprintf 'ok\\n'\n"
+	if err := os.WriteFile(bin, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	adapter, err := New(agent.KindCopilot, Options{
+		Binary:    bin,
+		FixedArgs: []string{"--fixed-one", "--fixed-two"},
+		EnvOverrides: map[string]string{
+			"PROFILE_A": "from-profile",
+			"PROFILE_B": "overridden-default",
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	sess, err := adapter.Start(t.Context(), agent.RunOptions{
+		WorkDir:    t.TempDir(),
+		Prompt:     "hello",
+		CustomArgs: []string{"--run-arg"},
+		EnvVars:    map[string]string{"PROFILE_B": "from-run"},
+		Timeout:    5 * time.Second,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range sess.Events() {
+	}
+	for range sess.Usage() {
+	}
+	for range sess.SessionID() {
+	}
+	if _, err := sess.Wait(); err != nil {
+		t.Fatal(err)
+	}
+
+	captured, err := os.ReadFile(outFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := string(captured)
+	if !strings.Contains(got, "--fixed-one --fixed-two --run-arg") {
+		t.Fatalf("expected FixedArgs prepended before CustomArgs, got:\n%s", got)
+	}
+	if !strings.Contains(got, "A=from-profile\nB=from-run") {
+		t.Fatalf("expected EnvOverrides merged beneath RunOptions.EnvVars, got:\n%s", got)
 	}
 }
 

@@ -141,6 +141,119 @@ export const DaemonSetupTokenResponseSchema = z.object({
   prompt: row.prompt,
 }));
 
+export const RuntimeProfileSchema = z.object({
+  id: z.string(),
+  workspace_id: z.string(),
+  created_by: z.string().nullish().transform(value => value ?? ""),
+  machine_id: z.string().nullish().transform(value => value ?? ""),
+  name: z.string(),
+  slug: z.string(),
+  runtime_key: z.string(),
+  protocol_family: z.string(),
+  command_path: z.string(),
+  fixed_args: z.array(z.string()).nullish().transform(items => items ?? []),
+  env_keys: z.array(z.string()).nullish().transform(items => items ?? []),
+  description: z.string().nullish().transform(value => value ?? ""),
+  enabled: z.boolean().optional().default(true),
+  created_at: timestamp,
+  updated_at: timestamp,
+}).transform(row => ({
+  id: row.id,
+  workspaceId: row.workspace_id,
+  createdBy: row.created_by,
+  machineId: row.machine_id,
+  name: row.name,
+  slug: row.slug,
+  runtimeKey: row.runtime_key,
+  protocolFamily: row.protocol_family,
+  commandPath: row.command_path,
+  fixedArgs: row.fixed_args,
+  envKeys: row.env_keys,
+  description: row.description,
+  enabled: row.enabled,
+  createdAt: row.created_at,
+  updatedAt: row.updated_at,
+}));
+
+export const RuntimeProfileListSchema = z.object({
+  profiles: z.array(RuntimeProfileSchema).nullish().transform(items => items ?? []),
+});
+
+const RuntimeProfileEnvelopeSchema = z.object({
+  profile: RuntimeProfileSchema,
+}).transform(({ profile }) => profile);
+
+export function parseRuntimeProfileResponse(data: unknown): RuntimeProfile {
+  const envelope = RuntimeProfileEnvelopeSchema.safeParse(data);
+  if (envelope.success) return envelope.data;
+  return RuntimeProfileSchema.parse(data);
+}
+
+export const DeleteRuntimeProfileResultSchema = z.object({
+  deleted: z.boolean().optional().default(true),
+});
+
+export interface CreateRuntimeProfileInput {
+  name: string;
+  slug: string;
+  protocolFamily: string;
+  commandPath: string;
+  fixedArgs: string[];
+  envOverrides: Record<string, string>;
+  machineId: string;
+  description?: string;
+  enabled?: boolean;
+}
+
+export interface UpdateRuntimeProfileInput {
+  name?: string;
+  commandPath?: string;
+  fixedArgs?: string[];
+  envOverrides?: Record<string, string>;
+  machineId?: string;
+  description?: string;
+  enabled?: boolean;
+}
+
+export function createRuntimeProfileBody(input: CreateRuntimeProfileInput) {
+  return {
+    name: input.name,
+    slug: input.slug,
+    protocol_family: input.protocolFamily,
+    command_path: input.commandPath,
+    fixed_args: [...input.fixedArgs],
+    env_overrides: { ...input.envOverrides },
+    machine_id: input.machineId,
+    ...(input.description !== undefined ? { description: input.description } : {}),
+    ...(input.enabled !== undefined ? { enabled: input.enabled } : {}),
+  };
+}
+
+export function updateRuntimeProfileBody(input: UpdateRuntimeProfileInput) {
+  return {
+    ...(input.name !== undefined ? { name: input.name } : {}),
+    ...(input.commandPath !== undefined ? { command_path: input.commandPath } : {}),
+    ...(input.fixedArgs !== undefined ? { fixed_args: [...input.fixedArgs] } : {}),
+    ...(input.envOverrides !== undefined ? { env_overrides: { ...input.envOverrides } } : {}),
+    ...(input.machineId !== undefined ? { machine_id: input.machineId } : {}),
+    ...(input.description !== undefined ? { description: input.description } : {}),
+    ...(input.enabled !== undefined ? { enabled: input.enabled } : {}),
+  };
+}
+
+export function deriveRuntimeProfileSlug(name: string): string {
+  return name
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/gu, "-")
+    .replace(/^-+|-+$/gu, "")
+    .slice(0, 25)
+    .replace(/-+$/gu, "");
+}
+
+export function isValidRuntimeProfileSlug(slug: string): boolean {
+  return /^[a-z0-9](?:[a-z0-9_-]{0,38}[a-z0-9])?$/u.test(slug);
+}
+
 export interface ListRuntimeModelsInput {
   /** Bypass the server's model cache and probe the runtime now. */
   refresh?: boolean;
@@ -164,3 +277,6 @@ export type RuntimeProviderReadiness = z.infer<typeof RuntimeProviderReadinessSc
 export type RuntimeProviderAuthType = z.infer<typeof RuntimeProviderAuthTypeSchema>;
 export type RuntimeProviderStatus = z.infer<typeof RuntimeProviderStatusSchema>;
 export type RuntimeProviderList = z.infer<typeof RuntimeProviderListSchema>;
+export type RuntimeProfile = z.infer<typeof RuntimeProfileSchema>;
+export type RuntimeProfileList = z.infer<typeof RuntimeProfileListSchema>;
+export type DeleteRuntimeProfileResult = z.infer<typeof DeleteRuntimeProfileResultSchema>;
