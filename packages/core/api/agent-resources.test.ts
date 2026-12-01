@@ -37,7 +37,7 @@ const agent = {
 };
 const agentView = {
   id: "agent", workspaceId: "ws", runtimeId: null, name: "Review", avatar: "", description: "", instructions: "Review",
-  model: "", thinkingLevel: "xhigh", envVarKeys: ["TOKEN"], customArgs: [], maxConcurrency: 1,
+  model: "", thinkingLevel: "xhigh", envVarKeys: ["TOKEN"], customArgs: [], fallbackRoutes: [], maxConcurrency: 1,
   maxRunTokens: null, maxRunCostUsd: null, doomLoopProtection: true, isChiefOfStaff: false,
   archivedAt: null, createdBy: "owner", createdAt: now, updatedAt: now,
 };

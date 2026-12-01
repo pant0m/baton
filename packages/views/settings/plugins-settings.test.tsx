@@ -201,9 +201,166 @@ test("PluginsSettingsPage is read-only for regular workspace members", async () 
   expect(await screen.findByText(t("pluginsReadOnly"))).toBeTruthy();
   expect((await screen.findAllByText("code-review-harness")).length).toBeGreaterThanOrEqual(1);
   expect(screen.queryByRole("button", { name: t("pluginsImportButton") })).toBeNull();
+  expect(screen.queryByRole("button", { name: t("pluginsGitInstallButton") })).toBeNull();
   expect(screen.queryByRole("button", { name: t("pluginInstallOneClick") })).toBeNull();
   expect(screen.queryByRole("button", { name: t("pluginUninstallNamed", { name: "code-review-harness" }) })).toBeNull();
   for (const sw of screen.getAllByRole<HTMLInputElement>("switch")) {
     expect(sw.disabled).toBe(true);
   }
+});
+
+test("PluginsSettingsPage previews Git plugin, enforces MCP trust gate before install, and syncs installed Git plugins", async () => {
+  let plugins = [
+    makePlugin({
+      id: "plg-git-nomcp",
+      name: "clean-git-kit",
+      version: "0.9.0",
+      source_kind: "git",
+      template_key: "",
+      source_url: "https://github.com/acme/clean-git-kit",
+      source_ref: "main",
+      source_commit_sha: "111222333444555",
+      mcp_json: {},
+    }),
+  ];
+
+  const { writes } = mountSettings(<PluginsSettingsPage />, (path, method, body) => {
+    const input = (body ?? {}) as Record<string, unknown>;
+    if (path === "/api/plugins" && method === "GET") {
+      return Response.json({ plugins });
+    }
+    if (path === "/api/plugins/catalog" && method === "GET") {
+      return Response.json({ templates: [] });
+    }
+    if (path === "/api/plugins/preview-git" && method === "POST") {
+      return Response.json({
+        preview: {
+          name: "sec-ops-harness",
+          version: "2.1.0",
+          description: "Security scanning plugin from GitHub",
+          source_url: input.url,
+          source_ref: input.ref ?? "main",
+          source_commit_sha: "abcdef1234567890",
+          skill_count: 2,
+          hook_count: 1,
+          mcp_count: 1,
+          requires_mcp_trust: true,
+          mcp_servers: [
+            { name: "semgrep", transport: "stdio", command_or_url: "npx -y @semgrep/mcp" },
+          ],
+          files: [
+            { rel_path: ".claude-plugin/plugin.json", size_bytes: 210 },
+            { rel_path: "skills/audit/SKILL.md", size_bytes: 640 },
+          ],
+        },
+      });
+    }
+    if (path === "/api/plugins/install-git" && method === "POST") {
+      const installed = makePlugin({
+        id: "plg-git-mcp",
+        name: "sec-ops-harness",
+        version: "2.1.0",
+        description: "Security scanning plugin from GitHub",
+        source_kind: "git",
+        template_key: "",
+        source_url: input.url,
+        source_ref: input.ref ?? "main",
+        source_commit_sha: "abcdef1234567890",
+        auto_bind: Boolean(input.auto_bind),
+        mcp_json: { mcpServers: { semgrep: { command: "npx" } } },
+        file_count: 2,
+      });
+      plugins = [...plugins, installed];
+      return Response.json({ plugin: installed }, { status: 201 });
+    }
+    if (path === "/api/plugins/plg-git-nomcp/sync-git" && method === "POST") {
+      plugins = plugins.map(item => (item.id === "plg-git-nomcp" ? { ...item, source_commit_sha: "999888777666555" } : item));
+      return Response.json({ plugin: plugins.find(item => item.id === "plg-git-nomcp") });
+    }
+    if (path === "/api/plugins/plg-git-mcp/sync-git" && method === "POST") {
+      plugins = plugins.map(item => (item.id === "plg-git-mcp" ? { ...item, source_commit_sha: "fedcba9876543210" } : item));
+      return Response.json({ plugin: plugins.find(item => item.id === "plg-git-mcp") });
+    }
+    return failure("not_found", 404);
+  });
+
+  const installedList = await screen.findByRole("list", { name: t("pluginsInstalledTitle") });
+  expect(within(installedList).getByText("clean-git-kit")).toBeTruthy();
+  expect(within(installedList).getByText(t("pluginSourceGit"))).toBeTruthy();
+  expect(within(installedList).getByText("1112223")).toBeTruthy();
+
+  // Direct sync for a Git plugin without MCP servers.
+  const cleanRow = within(installedList).getByText("clean-git-kit").closest("li")!;
+  fireEvent.click(within(cleanRow).getByRole("button", { name: t("pluginGitSync") }));
+  await waitFor(() => expect(within(cleanRow).getByText("9998887")).toBeTruthy());
+
+  // Open 2-step Git install dialog.
+  click(t("pluginsGitInstallButton"));
+  const dialog = within(await screen.findByRole("dialog", { name: t("pluginsGitDialogTitle") }));
+
+  // Invalid non-HTTPS URL shows validation error.
+  fireEvent.change(dialog.getByLabelText(t("pluginsGitUrlLabel")), { target: { value: "http://example.com/repo" } });
+  fireEvent.click(dialog.getByRole("button", { name: t("pluginsGitPreviewAction") }));
+  expect(dialog.getByText(t("pluginsGitUrlInvalid"))).toBeTruthy();
+
+  // Valid HTTPS URL + optional branch ref triggers preview.
+  fireEvent.change(dialog.getByLabelText(t("pluginsGitUrlLabel")), {
+    target: { value: "https://github.com/acme/sec-ops-harness/tree/v2" },
+  });
+  fireEvent.change(dialog.getByLabelText(t("pluginsGitRefLabel")), { target: { value: "v2" } });
+  fireEvent.click(dialog.getByRole("button", { name: t("pluginsGitPreviewAction") }));
+
+  // Step 2 preview shows metadata, commit SHA, counts, files, and MCP warning gate.
+  expect(await dialog.findByText("sec-ops-harness")).toBeTruthy();
+  expect(dialog.getByText("v2.1.0")).toBeTruthy();
+  expect(dialog.getByText("abcdef1")).toBeTruthy();
+  expect(dialog.getByText(t("pluginTemplateCapabilities", { skills: 2, hooks: 1, mcp: 1 }))).toBeTruthy();
+  expect(dialog.getByText(".claude-plugin/plugin.json")).toBeTruthy();
+  expect(dialog.getByText("skills/audit/SKILL.md")).toBeTruthy();
+  expect(dialog.getByText(t("pluginsGitMcpWarningTitle"))).toBeTruthy();
+  expect(dialog.getByText("semgrep")).toBeTruthy();
+  expect(dialog.getByText("stdio")).toBeTruthy();
+  expect(dialog.getByText("npx -y @semgrep/mcp")).toBeTruthy();
+
+  // Submit button is gated until MCP trust checkbox is checked.
+  const installBtn = dialog.getByRole<HTMLButtonElement>("button", { name: t("pluginsGitInstallSubmit") });
+  expect(installBtn.disabled).toBe(true);
+
+  fireEvent.click(dialog.getByLabelText(t("pluginsGitMcpTrustCheckbox")));
+  expect(installBtn.disabled).toBe(false);
+
+  fireEvent.click(dialog.getByLabelText(t("pluginAutoBindLabel")));
+  fireEvent.click(installBtn);
+
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(await within(installedList).findByText("sec-ops-harness")).toBeTruthy();
+
+  // Syncing a Git plugin with MCP servers requires confirmation.
+  const mcpRow = within(installedList).getByText("sec-ops-harness").closest("li")!;
+  expect(within(mcpRow).getByText("abcdef1")).toBeTruthy();
+  fireEvent.click(within(mcpRow).getByRole("button", { name: t("pluginGitSync") }));
+  const confirm = within(await screen.findByRole("dialog", { name: t("pluginGitSyncConfirmTitle") }));
+  fireEvent.click(confirm.getByRole("button", { name: t("pluginGitSyncConfirmAction") }));
+  await waitFor(() => expect(within(mcpRow).getByText("fedcba9")).toBeTruthy());
+
+  expect(writes).toEqual([
+    { path: "/api/plugins/plg-git-nomcp/sync-git", method: "POST", body: {} },
+    {
+      path: "/api/plugins/preview-git",
+      method: "POST",
+      body: { url: "https://github.com/acme/sec-ops-harness/tree/v2", ref: "v2" },
+    },
+    {
+      path: "/api/plugins/install-git",
+      method: "POST",
+      body: {
+        url: "https://github.com/acme/sec-ops-harness/tree/v2",
+        ref: "v2",
+        trust_mcp: true,
+        auto_bind: true,
+        enabled: true,
+      },
+    },
+    { path: "/api/plugins/plg-git-mcp/sync-git", method: "POST", body: { trust_mcp: true } },
+  ]);
 });

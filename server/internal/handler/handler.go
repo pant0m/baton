@@ -45,6 +45,7 @@ type Deps struct {
 	UploadMaxDuration time.Duration
 	GitHubHTTPClient  *http.Client
 	GitHubAPIBase     string
+	GitLabAPIBase     string
 	OAuthHTTPClient   *http.Client
 	WeixinHTTPClient  *http.Client
 	Mailer            mailer.Sender
@@ -191,6 +192,9 @@ func New(deps Deps) *Handler {
 	h.skills.GitHubHTTPClient = deps.GitHubHTTPClient
 	h.skills.GitHubAPIBase = deps.GitHubAPIBase
 	h.skills.SetPublisher(publisher)
+	h.plugins.HTTPClient = deps.GitHubHTTPClient
+	h.plugins.GitHubAPIBase = deps.GitHubAPIBase
+	h.plugins.GitLabAPIBase = deps.GitLabAPIBase
 	h.mcp.SetPublisher(publisher)
 	h.statuses.SetPublisher(publisher)
 	h.workflows.SetPublisher(publisher)
@@ -310,6 +314,7 @@ func (h *Handler) Routes() http.Handler {
 	actor.Get("/api/squads", h.listSquads)
 	actor.Get("/api/squads/{id}", h.getSquad)
 	actor.Get("/api/squads/{id}/brief-preview", h.getSquadBriefPreview)
+	actor.Get("/api/squads/{id}/active-graph", h.getSquadActiveGraph)
 	actor.With(requireAdminOrChiefOfStaffAdmin).Post("/api/squads", h.createSquad)
 	actor.With(requireAdminOrChiefOfStaffAdmin).Patch("/api/squads/{id}", h.updateSquad)
 	actor.Get("/api/agents", h.listAgents)
@@ -334,6 +339,7 @@ func (h *Handler) Routes() http.Handler {
 	actor.Get("/api/issues/{issue}", h.getIssue)
 	actor.With(denyChatRunWrites, allowUnknownJSONFields).Post("/api/issues/{issue}/move", h.moveIssue)
 	actor.Get("/api/issues/{issue}/children", h.listIssueChildren)
+	actor.Get("/api/issues/{issue}/subtask-graph", h.getIssueSubtaskGraph)
 	actor.Get("/api/issues/{issue}/dependencies", h.listIssueDependencies)
 	actor.Get("/api/issues/{issue}/activities", h.listIssueActivities)
 	actor.Get("/api/issues/{issue}/usage", h.getIssueUsage)
@@ -407,6 +413,9 @@ func (h *Handler) Routes() http.Handler {
 			scoped.Get("/api/issues/{issue}/reviews", h.issueReviewHistory)
 			scoped.Post("/api/issues/{issue}/reviews/{review}/decision", h.decideIssueReview)
 			scoped.Post("/api/issues/{issue}/reviews/{review}/reviewer", h.reassignIssueReview)
+			scoped.Get("/api/issues/{issue}/reviews/{reviewId}/diff", h.getIssueReviewDiff)
+			scoped.Post("/api/issues/{issue}/reviews/{reviewId}/line-comments", h.createIssueReviewLineComment)
+			scoped.Delete("/api/issues/{issue}/reviews/{reviewId}/line-comments/{commentId}", h.deleteIssueReviewLineComment)
 			scoped.Delete("/api/issues/{issue}", h.deleteIssue)
 			scoped.Patch("/api/comments/{id}", h.editComment)
 			scoped.Delete("/api/comments/{id}", h.deleteComment)

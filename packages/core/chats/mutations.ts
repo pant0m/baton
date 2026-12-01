@@ -1,9 +1,16 @@
 import { useMutation, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import type { ApiClient } from "../api/client";
 import { parseBusyRunConflict } from "../api/errors";
-import { invalidateWithFreshRead } from "../issues/cache";
+import { invalidateWithFreshRead, writeIssue } from "../issues/cache";
 import { workKeys, workPrefixes } from "../workspace/work-keys";
-import type { Chat, CreateChatInput, SendChatMessageInput, UpdateChatInput } from "./schema";
+import type {
+  Chat,
+  CreateChatInput,
+  PublishChatIssueBundleInput,
+  SendChatMessageInput,
+  SynthesizeChatDraftInput,
+  UpdateChatInput,
+} from "./schema";
 
 function refreshChat(client: QueryClient, wsId: string, chatId: string) {
   return Promise.all([
@@ -91,6 +98,36 @@ export function useDeleteChat(api: ApiClient, wsId: string) {
   });
 }
 
+export function useSynthesizeChatDraft(api: ApiClient, wsId: string) {
+  return useMutation({
+    mutationFn: ({ chatId, input }: { chatId: string; input?: SynthesizeChatDraftInput }) =>
+      api.synthesizeChatDraft(chatId, input, { workspaceId: wsId }),
+  });
+}
+
+export function usePublishChatIssueBundle(api: ApiClient, wsId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({ chatId, input }: { chatId: string; input: PublishChatIssueBundleInput }) =>
+      api.publishChatIssueBundle(chatId, input, { workspaceId: wsId }),
+    onSuccess: async (bundle, { chatId }) => {
+      writeIssue(client, wsId, bundle.parent);
+      await Promise.all([
+        refreshChat(client, wsId, chatId),
+        invalidateWithFreshRead(client, { queryKey: workPrefixes.issues(wsId) }),
+        invalidateWithFreshRead(client, { queryKey: workPrefixes.issue(wsId) }),
+        invalidateWithFreshRead(client, { queryKey: workPrefixes.issueChildren(wsId) }),
+        invalidateWithFreshRead(client, { queryKey: workPrefixes.issueSubtaskGraph(wsId) }),
+        invalidateWithFreshRead(client, { queryKey: workPrefixes.squadActiveGraph(wsId) }),
+        invalidateWithFreshRead(client, { queryKey: workPrefixes.chatIssueReceipts(wsId) }),
+        bundle.parent.projectId
+          ? invalidateWithFreshRead(client, { queryKey: workKeys.projects(wsId) })
+          : undefined,
+      ]);
+    },
+  });
+}
+
 export const useCreateChatMutation = useCreateChat;
 export const useUpdateChatMutation = useUpdateChat;
 export const useSendChatMessageMutation = useSendChatMessage;
@@ -99,3 +136,5 @@ export const useAckChatDraftRecoveryMutation = useAckChatDraftRecovery;
 export const useArchiveChatMutation = useArchiveChat;
 export const useRestoreChatMutation = useRestoreChat;
 export const useDeleteChatMutation = useDeleteChat;
+export const useSynthesizeChatDraftMutation = useSynthesizeChatDraft;
+export const usePublishChatIssueBundleMutation = usePublishChatIssueBundle;

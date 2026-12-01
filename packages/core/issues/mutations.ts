@@ -113,7 +113,8 @@ export function useIssueDependencyMutation(api: ApiClient, wsId: string, issueId
     onSuccess: async () => {
       await Promise.all([
         workPrefixes.issueDependencies(wsId), workPrefixes.issues(wsId), workPrefixes.issue(wsId),
-        workPrefixes.issueChildren(wsId), workKeys.activities(wsId, issueId), workPrefixes.issueRuns(wsId),
+        workPrefixes.issueChildren(wsId), workPrefixes.issueSubtaskGraph(wsId), workPrefixes.squadActiveGraph(wsId),
+        workKeys.activities(wsId, issueId), workPrefixes.issueRuns(wsId),
       ].map(queryKey => invalidateWithFreshRead(client, { queryKey })));
     },
   });

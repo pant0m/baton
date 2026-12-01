@@ -6,4 +6,6 @@ export * from "./workflow-rules";
 export * from "./position";
 export * from "./view-store";
 export * from "./reviews";
+export * from "./dag-layout";
+export * from "./dag-schema";
 export type { IssueDependencies } from "./dependencies-schema";

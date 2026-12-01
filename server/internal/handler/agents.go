@@ -1,8 +1,10 @@
 package handler
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"time"
 
@@ -20,6 +22,7 @@ func (h *Handler) readAgentInput(w http.ResponseWriter, r *http.Request) (servic
 		MaxRunCostUSD      json.RawMessage `json:"max_run_cost_usd"`
 		DoomLoopProtection json.RawMessage `json:"doom_loop_protection"`
 		AutoBindDefaults   json.RawMessage `json:"auto_bind_defaults"`
+		FallbackRoutes     json.RawMessage `json:"fallback_routes"`
 	}
 	if !h.decodeJSONLimit(w, r, &in, 128<<10, func(err error) {
 		var typed *json.UnmarshalTypeError
@@ -81,6 +84,25 @@ func (h *Handler) readAgentInput(w http.ResponseWriter, r *http.Request) (servic
 			return service.AgentInput{}, false
 		}
 		in.AgentInput.AutoBindDefaults = enabled
+	}
+	if in.FallbackRoutes != nil {
+		var routes []service.FallbackRoute
+		dec := json.NewDecoder(bytes.NewReader(in.FallbackRoutes))
+		if !unknownJSONFieldsAllowed(r) {
+			dec.DisallowUnknownFields()
+		}
+		if err := dec.Decode(&routes); err != nil {
+			writeValidationError(w, "fallback_routes", "invalid agent field")
+			return service.AgentInput{}, false
+		}
+		if err := dec.Decode(new(json.RawMessage)); err != io.EOF {
+			writeValidationError(w, "fallback_routes", "invalid agent field")
+			return service.AgentInput{}, false
+		}
+		if routes == nil {
+			routes = []service.FallbackRoute{}
+		}
+		in.AgentInput.FallbackRoutes = &routes
 	}
 	return in.AgentInput, true
 }

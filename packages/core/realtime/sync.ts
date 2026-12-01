@@ -82,6 +82,8 @@ export function applyRealtimeEvents(client: QueryClient, wsId: string, events: r
     include(workPrefixes.issue(wsId), false);
     include(workPrefixes.issueChildren(wsId), false);
     include(workPrefixes.issueDependencies(wsId), false);
+    include(workPrefixes.issueSubtaskGraph(wsId), false);
+    include(workPrefixes.squadActiveGraph(wsId), false);
     include(workPrefixes.activities(wsId), false);
   };
   const includeProjects = () => {
@@ -259,8 +261,13 @@ export function applyRealtimeEvents(client: QueryClient, wsId: string, events: r
       case "squad:changed": {
         include(workPrefixes.squads(wsId), false);
         const parsed = deleteSchema.safeParse(payload);
-        if (parsed.success) include(workKeys.squad(wsId, parsed.data.id));
-        else include(workPrefixes.squad(wsId), false);
+        if (parsed.success) {
+          include(workKeys.squad(wsId, parsed.data.id));
+          include(workKeys.squadActiveGraph(wsId, parsed.data.id));
+        } else {
+          include(workPrefixes.squad(wsId), false);
+          include(workPrefixes.squadActiveGraph(wsId), false);
+        }
         break;
       }
       case "chat:changed": {
@@ -329,6 +336,8 @@ export function applyRealtimeEvents(client: QueryClient, wsId: string, events: r
           include(workPrefixes.issueUsage(wsId), false);
           include(workPrefixes.runs(wsId), false);
           include(workPrefixes.issueRuns(wsId), false);
+          include(workPrefixes.issueSubtaskGraph(wsId), false);
+          include(workPrefixes.squadActiveGraph(wsId), false);
           include(workPrefixes.chat(wsId), false);
           break;
         }
@@ -349,6 +358,8 @@ export function applyRealtimeEvents(client: QueryClient, wsId: string, events: r
         include(workKeys.run(wsId, change.id));
         include(workKeys.runUsage(wsId, change.id));
         include(workKeys.runInputs(wsId, change.id));
+        include(workPrefixes.issueSubtaskGraph(wsId), false);
+        include(workPrefixes.squadActiveGraph(wsId), false);
         if (change.issue_id) {
           include(workKeys.issueRuns(wsId, change.issue_id));
           include(workKeys.issueUsage(wsId, change.issue_id));

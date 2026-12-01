@@ -173,3 +173,38 @@ test("runtime events refresh the workload and pending run reasons without invali
   expect(client.getQueryState(issueRuns)?.isInvalidated).toBe(true);
   expect(client.getQueryState(finished)?.isInvalidated).toBe(false);
 });
+
+test("issue, run, and squad realtime events invalidate subtask and squad active DAG graphs", () => {
+  const subtask = workKeys.issueSubtaskGraph(ws, "parent-1");
+  const squad = workKeys.squadActiveGraph(ws, "squad-1");
+  const otherSquad = workKeys.squadActiveGraph(ws, "squad-2");
+  const foreignSubtask = workKeys.issueSubtaskGraph("other", "parent-1");
+
+  const reset = () => {
+    for (const key of [subtask, squad, otherSquad, foreignSubtask]) client.setQueryData(key, "initial");
+  };
+
+  reset();
+  applyRealtimeEvents(client, ws, [{ workspace_id: ws, type: "issue:updated", actor: null, payload: { id: "sub-1" } }]);
+  expect([
+    client.getQueryState(subtask)?.isInvalidated,
+    client.getQueryState(squad)?.isInvalidated,
+    client.getQueryState(foreignSubtask)?.isInvalidated,
+  ]).toEqual([true, true, false]);
+
+  reset();
+  applyRealtimeEvents(client, ws, [changed]);
+  expect([
+    client.getQueryState(subtask)?.isInvalidated,
+    client.getQueryState(squad)?.isInvalidated,
+    client.getQueryState(foreignSubtask)?.isInvalidated,
+  ]).toEqual([true, true, false]);
+
+  reset();
+  applyRealtimeEvents(client, ws, [{ workspace_id: ws, type: "squad:changed", actor: null, payload: { id: "squad-1" } }]);
+  expect([
+    client.getQueryState(squad)?.isInvalidated,
+    client.getQueryState(otherSquad)?.isInvalidated,
+    client.getQueryState(subtask)?.isInvalidated,
+  ]).toEqual([true, false, false]);
+});

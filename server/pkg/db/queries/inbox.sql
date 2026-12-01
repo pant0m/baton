@@ -21,7 +21,7 @@ SELECT
             ELSE 'System'
         END,
         ''
-    ) AS actor_name
+    )::text AS actor_name
 FROM inbox_items i
 JOIN workspaces ws ON ws.id = i.workspace_id
 LEFT JOIN issues iss ON iss.workspace_id = i.workspace_id AND iss.id = i.issue_id
@@ -50,7 +50,7 @@ SELECT
             ELSE 'System'
         END,
         ''
-    ) AS actor_name
+    )::text AS actor_name
 FROM inbox_items i
 JOIN workspaces ws ON ws.id = i.workspace_id
 LEFT JOIN issues iss ON iss.workspace_id = i.workspace_id AND iss.id = i.issue_id
@@ -79,7 +79,7 @@ SELECT
             ELSE 'System'
         END,
         ''
-    ) AS actor_name
+    )::text AS actor_name
 FROM inbox_items i
 JOIN workspaces ws ON ws.id = i.workspace_id
 LEFT JOIN issues iss ON iss.workspace_id = i.workspace_id AND iss.id = i.issue_id
@@ -116,7 +116,7 @@ SELECT
             ELSE 'System'
         END,
         ''
-    ) AS actor_name
+    )::text AS actor_name
 FROM inbox_items i
 JOIN workspaces ws ON ws.id = i.workspace_id
 LEFT JOIN issues iss ON iss.workspace_id = i.workspace_id AND iss.id = i.issue_id

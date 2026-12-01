@@ -70,6 +70,13 @@ export function runUsageQueryOptions(api: ApiClient, wsId: string, id: string) {
   return queryOptions({ queryKey: workKeys.runUsage(wsId, id), queryFn: ({ signal }) => api.getRunUsage(id, { workspaceId: wsId, signal }) });
 }
 
+export function runCompareQueryOptions(api: ApiClient, wsId: string, leftRunId: string, rightRunId: string) {
+  return queryOptions({
+    queryKey: workKeys.runCompare(wsId, leftRunId, rightRunId),
+    queryFn: ({ signal }) => api.compareRuns(leftRunId, rightRunId, { workspaceId: wsId, signal }),
+  });
+}
+
 async function* readRunEventPages(
   api: Pick<ApiClient, "listRunEvents">, runId: string, afterSeq: number, signal: AbortSignal | undefined,
   workspaceId: string | null,

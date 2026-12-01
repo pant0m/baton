@@ -44,6 +44,15 @@ export const pluginsPath = "/api/plugins";
 export const pluginPath = (id: string) => `${pluginsPath}/${encodeURIComponent(id)}`;
 export const pluginCatalogPath = `${pluginsPath}/catalog`;
 export const pluginInstallTemplatePath = `${pluginsPath}/install-template`;
+export const pluginPreviewGitPath = `${pluginsPath}/preview-git`;
+export const pluginInstallGitPath = `${pluginsPath}/install-git`;
+export const pluginSyncGitPath = (id: string) => `${pluginPath(id)}/sync-git`;
+export const reviewDiffPath = (issueId: string, reviewId: string) =>
+  `${issuePath(issueId)}/reviews/${encodeURIComponent(reviewId)}/diff`;
+export const reviewLineCommentsPath = (issueId: string, reviewId: string) =>
+  `${issuePath(issueId)}/reviews/${encodeURIComponent(reviewId)}/line-comments`;
+export const reviewLineCommentPath = (issueId: string, reviewId: string, commentId: string) =>
+  `${reviewLineCommentsPath(issueId, reviewId)}/${encodeURIComponent(commentId)}`;
 export const issuePullRequestsPath = (issueId: string) => `${issuePath(issueId)}/pull-requests`;
 export const quickActionsPath = "/api/quick-actions";
 export const quickActionPath = (id: string) => `${quickActionsPath}/${encodeURIComponent(id)}`;

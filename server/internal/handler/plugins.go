@@ -17,6 +17,9 @@ func (h *Handler) pluginRoutes(scoped, writes chi.Router) {
 	scoped.Get("/api/agents/{id}/plugins", h.listAgentPlugins)
 
 	writes.Post("/api/plugins/install-template", h.installPluginTemplate)
+	writes.Post("/api/plugins/preview-git", h.previewGitPlugin)
+	writes.Post("/api/plugins/install-git", h.installGitPlugin)
+	writes.Post("/api/plugins/{id}/sync-git", h.syncGitPlugin)
 	writes.Post("/api/plugins", h.createPlugin)
 	writes.Patch("/api/plugins/{id}", h.updatePlugin)
 	writes.Delete("/api/plugins/{id}", h.deletePlugin)
@@ -81,6 +84,53 @@ func (h *Handler) installPluginTemplate(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	writeJSON(w, http.StatusCreated, plugin)
+}
+
+func (h *Handler) previewGitPlugin(w http.ResponseWriter, r *http.Request) {
+	var in service.PreviewGitPluginInput
+	if !h.readCollaborationJSON(w, r, &in, 64<<10) {
+		return
+	}
+	preview, err := h.plugins.PreviewFromGit(r.Context(), in)
+	if err != nil {
+		h.writePluginError(w, "preview git plugin", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, preview)
+}
+
+func (h *Handler) installGitPlugin(w http.ResponseWriter, r *http.Request) {
+	var in service.InstallGitPluginInput
+	if !h.readCollaborationJSON(w, r, &in, 64<<10) {
+		return
+	}
+	ws, member, _ := middleware.WorkspaceFrom(r.Context())
+	plugin, err := h.plugins.InstallFromGit(r.Context(), ws.ID, member.UserID, in)
+	if err != nil {
+		h.writePluginError(w, "install git plugin", err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, plugin)
+}
+
+func (h *Handler) syncGitPlugin(w http.ResponseWriter, r *http.Request) {
+	id, ok := readResourceIDWith(w, r, "id", service.ErrPluginNotFound)
+	if !ok {
+		return
+	}
+	var in service.SyncGitPluginInput
+	if r.ContentLength != 0 {
+		if !h.readCollaborationJSON(w, r, &in, 16<<10) {
+			return
+		}
+	}
+	ws, _, _ := middleware.WorkspaceFrom(r.Context())
+	plugin, err := h.plugins.SyncFromGit(r.Context(), ws.ID, id, in)
+	if err != nil {
+		h.writePluginError(w, "sync git plugin", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, plugin)
 }
 
 func (h *Handler) createPlugin(w http.ResponseWriter, r *http.Request) {

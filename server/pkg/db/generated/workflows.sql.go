@@ -13,6 +13,21 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const clearDefaultWorkflow = `-- name: ClearDefaultWorkflow :exec
+UPDATE workflows SET is_default = false, updated_at = $1
+WHERE workspace_id = $2 AND is_default AND deleted_at IS NULL
+`
+
+type ClearDefaultWorkflowParams struct {
+	UpdatedAt   time.Time `json:"updated_at"`
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+}
+
+func (q *Queries) ClearDefaultWorkflow(ctx context.Context, arg ClearDefaultWorkflowParams) error {
+	_, err := q.db.Exec(ctx, clearDefaultWorkflow, arg.UpdatedAt, arg.WorkspaceID)
+	return err
+}
+
 const clearWorkflowStepSquad = `-- name: ClearWorkflowStepSquad :execrows
 UPDATE workflow_steps SET handler_type = 'none', handler_id = NULL
 WHERE workspace_id = $1 AND workflow_id = $2 AND handler_type = 'squad' AND handler_id = $3
@@ -370,39 +385,6 @@ func (q *Queries) RemoveDefaultWorkflowStep(ctx context.Context, arg RemoveDefau
 	return err
 }
 
-const touchDefaultWorkflow = `-- name: TouchDefaultWorkflow :one
-UPDATE workflows SET updated_at = $1
-WHERE workspace_id = $2 AND name = 'Default' AND deleted_at IS NULL
-RETURNING id
-`
-
-type TouchDefaultWorkflowParams struct {
-	UpdatedAt   time.Time `json:"updated_at"`
-	WorkspaceID uuid.UUID `json:"workspace_id"`
-}
-
-func (q *Queries) TouchDefaultWorkflow(ctx context.Context, arg TouchDefaultWorkflowParams) (uuid.UUID, error) {
-	row := q.db.QueryRow(ctx, touchDefaultWorkflow, arg.UpdatedAt, arg.WorkspaceID)
-	var id uuid.UUID
-	err := row.Scan(&id)
-	return id, err
-}
-
-const clearDefaultWorkflow = `-- name: ClearDefaultWorkflow :exec
-UPDATE workflows SET is_default = false, updated_at = $1
-WHERE workspace_id = $2 AND is_default AND deleted_at IS NULL
-`
-
-type ClearDefaultWorkflowParams struct {
-	UpdatedAt   time.Time `json:"updated_at"`
-	WorkspaceID uuid.UUID `json:"workspace_id"`
-}
-
-func (q *Queries) ClearDefaultWorkflow(ctx context.Context, arg ClearDefaultWorkflowParams) error {
-	_, err := q.db.Exec(ctx, clearDefaultWorkflow, arg.UpdatedAt, arg.WorkspaceID)
-	return err
-}
-
 const setWorkflowDefault = `-- name: SetWorkflowDefault :one
 UPDATE workflows SET is_default = true, updated_at = $1
 WHERE workspace_id = $2 AND id = $3 AND deleted_at IS NULL
@@ -430,6 +412,24 @@ func (q *Queries) SetWorkflowDefault(ctx context.Context, arg SetWorkflowDefault
 		&i.DeletedAt,
 	)
 	return i, err
+}
+
+const touchDefaultWorkflow = `-- name: TouchDefaultWorkflow :one
+UPDATE workflows SET updated_at = $1
+WHERE workspace_id = $2 AND name = 'Default' AND deleted_at IS NULL
+RETURNING id
+`
+
+type TouchDefaultWorkflowParams struct {
+	UpdatedAt   time.Time `json:"updated_at"`
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+}
+
+func (q *Queries) TouchDefaultWorkflow(ctx context.Context, arg TouchDefaultWorkflowParams) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, touchDefaultWorkflow, arg.UpdatedAt, arg.WorkspaceID)
+	var id uuid.UUID
+	err := row.Scan(&id)
+	return id, err
 }
 
 const transferWorkflowStepSquadToAgent = `-- name: TransferWorkflowStepSquadToAgent :execrows

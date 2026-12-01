@@ -27,7 +27,7 @@ FOR UPDATE OF r;
 WITH eligible AS NOT MATERIALIZED (
     SELECT r.* FROM runs r
     JOIN agents a ON a.workspace_id = r.workspace_id AND a.id = r.agent_id
-    WHERE r.workspace_id = $1 AND r.status = 'queued' AND a.runtime_id = $2 AND a.archived_at IS NULL
+    WHERE r.workspace_id = $1 AND r.status = 'queued' AND COALESCE(r.runtime_id, a.runtime_id) = $2 AND a.archived_at IS NULL
         AND (SELECT count(*) FROM runs active WHERE active.workspace_id = r.workspace_id
             AND active.agent_id = r.agent_id AND active.status IN ('claimed', 'running')) < a.max_concurrency
 ), candidates AS (
@@ -181,6 +181,26 @@ INSERT INTO runs (
     @attempt, @retry_of_run_id, @created_at, @created_at, sqlc.narg('issue_id')::uuid IS NOT NULL
 )
 RETURNING *;
+
+-- name: EnqueueFailoverRun :one
+INSERT INTO runs (
+    workspace_id, issue_id, chat_id, chat_turn_seq, squad_id, is_guest, workflow_step, trigger_context,
+    run_mode, agent_id, runtime_id, trigger_kind, triggered_by_type, triggered_by_id, status,
+    attempt, retry_of_run_id, route_index, routed_from_run_id, route_reason,
+    effective_model, effective_thinking_level, created_at, updated_at, delivery_tracking_enabled
+) VALUES (
+    @workspace_id, sqlc.narg('issue_id')::uuid, @chat_id, @chat_turn_seq, @squad_id, @is_guest, @workflow_step, @trigger_context,
+    @run_mode, @agent_id, @runtime_id, @trigger_kind, @triggered_by_type, @triggered_by_id, 'queued',
+    @attempt, @retry_of_run_id, @route_index, @routed_from_run_id, @route_reason,
+    @effective_model, @effective_thinking_level, @created_at, @created_at, sqlc.narg('issue_id')::uuid IS NOT NULL
+)
+RETURNING *;
+
+-- name: ListLatestRunsForIssues :many
+SELECT DISTINCT ON (issue_id) *
+FROM runs
+WHERE workspace_id = $1 AND issue_id = ANY(sqlc.arg(issue_ids)::uuid[])
+ORDER BY issue_id, created_at DESC, id DESC;
 
 -- name: GetRunRetry :one
 SELECT id FROM runs WHERE workspace_id = $1 AND retry_of_run_id = $2;

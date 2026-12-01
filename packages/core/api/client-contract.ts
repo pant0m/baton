@@ -3,7 +3,11 @@ import type {
   CreateWorkspaceInviteInput, CreateWorkspaceInviteResponse, Member, MemberList, PublicInvite, WorkspaceInviteList,
 } from "../members/schema";
 import type { IssueDependencies } from "../issues/dependencies-schema";
+import type { SquadActiveGraph, SubtaskGraph } from "../issues/dag-schema";
 import type { IssueReviews, PendingReviews, ReviewDecisionInput } from "../issues/reviews-schema";
+import type {
+  CreateReviewLineCommentInput, ReviewDiffResponse, ReviewLineComment,
+} from "../reviews/schema";
 import type { ActivityList } from "../activities/schema";
 import type { Attachment, IssueAttachmentList } from "../attachments/schema";
 import type { UploadAttachmentOptions } from "../attachments/upload";
@@ -11,11 +15,18 @@ import type { Comment, CommentList, CreateCommentInput, CreateCommentResponse, U
 import type { Pin, PinList, CreatePinInput, PinItemType } from "../pins/schema";
 import type { AgentWorkloadList, Agent, AgentList, CreateAgentInput, GenerateAgentDraft, GenerateAgentDraftInput, ListAgentsInput, UpdateAgentInput } from "../agents/schema";
 import type { Squad, SquadList, SquadArchiveResult, SquadBriefPreviewList, ListSquadsInput, CreateSquadInput, UpdateSquadInput } from "../squads/schema";
-import type { Chat, ChatDetail, ChatListPage, SendChatMessageResponse, StopChatRunResponse, ListChatsInput, CreateChatInput, GetChatInput, UpdateChatInput, SendChatMessageInput } from "../chats/schema";
+import type {
+  Chat, ChatDetail, ChatListPage, PublishChatIssueBundleInput, PublishedIssueBundle, SendChatMessageResponse,
+  StopChatRunResponse, SynthesizeChatDraftInput, SynthesizedChatDraft, ListChatsInput, CreateChatInput, GetChatInput,
+  UpdateChatInput, SendChatMessageInput,
+} from "../chats/schema";
 import type { MCPServer, MCPServerList, AgentMCPBinding, AgentMCPList, AgentPrivateMCPServer, AgentPrivateMCPList, UpdateMCPServerInput, CreateMCPServerInput, CreateAgentPrivateMCPInput, UpdateAgentPrivateMCPInput } from "../mcp/schema";
 import type { DaemonSetupTokenResponse, DeleteRuntimeResult, RuntimeList, BrowseDirsResponse, LocalSkillScan, RuntimeModelList, ListRuntimeModelsInput, RuntimeProviderList, ListRuntimeProvidersInput } from "../runtimes/schema";
 import type { SkillList, SkillDetail, SkillFile, SkillImportResult, AgentSkillList, AgentSkillBinding, CreateSkillInput, UpdateSkillInput, UpsertSkillFileInput, ImportSkillUploadInput, ImportSkillGitHubInput, ImportSkillRuntimeInput } from "../skills/schema";
-import type { Run, RunList, RunEventPage, RunUsageList, RunInputList, FallbackRunInputResult, RunListFilters, IssueRunListFilters, ListRunEventsInput } from "../runs/schema";
+import type {
+  Run, RunCompare, RunList, RunEventPage, RunUsageList, RunInputList, FallbackRunInputResult, RunListFilters,
+  IssueRunListFilters, ListRunEventsInput,
+} from "../runs/schema";
 import type { IssueUsage, UsageBudget, UsageBudgetUpdateInput, UsageSummary, UsageSummaryInput } from "../usage/schema";
 import type { Status, CreateStatusInput, UpdateStatusInput, ReorderStatusesInput } from "../statuses/schema";
 import type { CreateLabelInput, Label, LabelList, UpdateLabelInput } from "../labels/schema";
@@ -31,8 +42,8 @@ import type {
 } from "../messaging-channels/schema";
 import type { InboxList, InboxTab } from "../inbox/schema";
 import type {
-  AgentPlugin, AgentPluginList, CreatePluginInput, InstallPluginTemplateInput, Plugin, PluginCatalog, PluginList,
-  UpdatePluginInput,
+  AgentPlugin, AgentPluginList, CreatePluginInput, GitPluginPreview, InstallGitPluginInput, InstallPluginTemplateInput,
+  Plugin, PluginCatalog, PluginList, PreviewGitPluginInput, SyncGitPluginOptions, UpdatePluginInput,
 } from "../plugins/schema";
 import type {
   IssuePullRequest, IssuePullRequestList, LinkIssuePullRequestInput,
@@ -153,6 +164,7 @@ export interface ApiClient {
   listRunInputs(id: string, scope?: RequestScope): Promise<RunInputList>;
   fallbackRunInput(runId: string, inputId: string, scope?: WriteScope): Promise<FallbackRunInputResult>;
   getRunUsage(id: string, scope?: RequestScope): Promise<RunUsageList>;
+  compareRuns(leftRunId: string, rightRunId: string, scope?: RequestScope): Promise<RunCompare>;
   exportRun(id: string, format: RunExportFormat, scope?: RequestScope): Promise<string>;
   browseRuntimeDirs(runtimeId: string, path?: string): Promise<BrowseDirsResponse>;
   listRuntimeLocalSkills(runtimeId: string, scope?: RequestScope): Promise<LocalSkillScan>;
@@ -175,6 +187,7 @@ export interface ApiClient {
   listSquads(input?: ListSquadsInput, scope?: RequestScope): Promise<SquadList>;
   getSquad(id: string, scope?: RequestScope): Promise<Squad>;
   getSquadBriefPreview(id: string, scope?: RequestScope): Promise<SquadBriefPreviewList>;
+  getSquadActiveGraph(id: string, scope?: RequestScope): Promise<SquadActiveGraph>;
   createSquad(input: CreateSquadInput): Promise<Squad>;
   updateSquad(id: string, input: UpdateSquadInput): Promise<Squad>;
   archiveSquad(id: string): Promise<SquadArchiveResult>;
@@ -222,10 +235,16 @@ export interface ApiClient {
   createIssue(input: CreateIssueInput, scope?: WriteScope): Promise<IssueDetail>;
   publishChatIssue(chatId: string, messageId: string, input: CreateIssueInput, replaceDeletedIssueId?: string): Promise<IssueDetail>;
   getChatIssueReceipt(chatId: string, messageId: string, scope?: RequestScope): Promise<{ issueId: string | null; deletedIssueId?: string }>;
+  synthesizeChatDraft(chatId: string, input?: SynthesizeChatDraftInput, scope?: WriteScope): Promise<SynthesizedChatDraft>;
+  publishChatIssueBundle(chatId: string, input: PublishChatIssueBundleInput, scope?: WriteScope): Promise<PublishedIssueBundle>;
+  getIssueSubtaskGraph(idOrIdentifier: string, scope?: RequestScope): Promise<SubtaskGraph>;
   listIssueReviews(issueId: string, scope?: RequestScope): Promise<IssueReviews>;
   listMyReviews(scope?: RequestScope): Promise<PendingReviews>;
   decideIssueReview(issueId: string, id: string, input: ReviewDecisionInput): Promise<IssueDetail>;
   reassignIssueReview(issueId: string, id: string, reviewerId: string): Promise<void>;
+  getReviewDiff(issueId: string, reviewId: string, scope?: RequestScope): Promise<ReviewDiffResponse>;
+  createReviewLineComment(issueId: string, reviewId: string, input: CreateReviewLineCommentInput, scope?: WriteScope): Promise<ReviewLineComment>;
+  deleteReviewLineComment(issueId: string, reviewId: string, commentId: string, scope?: WriteScope): Promise<void>;
   updateIssue(idOrIdentifier: string, input: UpdateIssueInput): Promise<IssueDetail>;
   deleteIssue(idOrIdentifier: string): Promise<void>;
   moveIssue(idOrIdentifier: string, input: MoveIssueInput, scope?: WriteScope): Promise<MovedIssue>;
@@ -259,6 +278,9 @@ export interface ApiClient {
   listPlugins(scope?: RequestScope): Promise<PluginList>;
   listPluginCatalog(scope?: RequestScope): Promise<PluginCatalog>;
   installPluginTemplate(input: InstallPluginTemplateInput, scope?: WriteScope): Promise<Plugin>;
+  previewGitPlugin(input: PreviewGitPluginInput, scope?: WriteScope): Promise<GitPluginPreview>;
+  installGitPlugin(input: InstallGitPluginInput, scope?: WriteScope): Promise<Plugin>;
+  syncGitPlugin(id: string, options?: SyncGitPluginOptions, scope?: WriteScope): Promise<Plugin>;
   createPlugin(input: CreatePluginInput, scope?: WriteScope): Promise<Plugin>;
   updatePlugin(id: string, input: UpdatePluginInput, scope?: WriteScope): Promise<Plugin>;
   deletePlugin(id: string, scope?: WriteScope): Promise<void>;

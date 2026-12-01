@@ -683,6 +683,9 @@ func (s *IssueService) Delete(ctx context.Context, wsID uuid.UUID, ref string, a
 		if err := q.DeleteIssueReviews(ctx, db.DeleteIssueReviewsParams{WorkspaceID: wsID, IssueID: row.ID}); err != nil {
 			return err
 		}
+		if err := q.DeleteIssueReviewLineComments(ctx, db.DeleteIssueReviewLineCommentsParams{WorkspaceID: wsID, IssueID: row.ID}); err != nil {
+			return fmt.Errorf("clean up issue review line comments: %w", err)
+		}
 		if err := q.DeleteIssuePullRequestsByIssue(ctx, db.DeleteIssuePullRequestsByIssueParams{WorkspaceID: wsID, IssueID: row.ID}); err != nil {
 			return fmt.Errorf("clean up issue pull requests: %w", err)
 		}

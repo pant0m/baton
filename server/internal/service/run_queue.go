@@ -110,7 +110,14 @@ func (s *RunService) archiveAgentRuns(ctx context.Context, tx pgx.Tx, agent db.A
 func (s *RunService) OnIssueDeleted(ctx context.Context, tx pgx.Tx, wsID, issueID uuid.UUID) ([]db.Run, error) {
 	q := s.queries.WithTx(tx)
 	rows, err := q.LockUnfinishedIssueRuns(ctx, db.LockUnfinishedIssueRunsParams{WorkspaceID: wsID, IssueID: pgconv.UUID(issueID)})
-	return s.cancelLockedRuns(ctx, q, rows, err)
+	cancelled, err := s.cancelLockedRuns(ctx, q, rows, err)
+	if err != nil {
+		return nil, err
+	}
+	if err := q.DeleteIssueRunDiffs(ctx, db.DeleteIssueRunDiffsParams{WorkspaceID: wsID, IssueID: pgconv.UUID(issueID)}); err != nil {
+		return nil, fmt.Errorf("clean up issue run diffs: %w", err)
+	}
+	return cancelled, nil
 }
 
 func (s *RunService) cancelLockedRuns(ctx context.Context, q *db.Queries, rows []db.Run, err error) ([]db.Run, error) {

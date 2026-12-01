@@ -11,11 +11,15 @@ import { InboxListSchema } from "../../inbox/schema";
 import {
   AgentPluginListSchema,
   createPluginBody,
+  installGitPluginBody,
   installPluginTemplateBody,
   parseAgentPluginResponse,
+  parseGitPluginPreviewResponse,
   parsePluginResponse,
   PluginCatalogSchema,
   PluginListSchema,
+  previewGitPluginBody,
+  syncGitPluginBody,
   updatePluginBody,
 } from "../../plugins/schema";
 import {
@@ -41,9 +45,12 @@ import {
   inboxPath,
   issuePullRequestsPath,
   pluginCatalogPath,
+  pluginInstallGitPath,
   pluginInstallTemplatePath,
   pluginPath,
+  pluginPreviewGitPath,
   pluginsPath,
+  pluginSyncGitPath,
   quickActionPath,
   quickActionsPath,
 } from "./paths";
@@ -92,6 +99,27 @@ export function automationAndInboxEndpoints({ request }: RequestContext) {
       return request(
         pluginInstallTemplatePath,
         { ...scope, method: "POST", body: installPluginTemplateBody(input) },
+        (data) => parsePluginResponse(data),
+      );
+    },
+    previewGitPlugin(input, scope = {}) {
+      return request(
+        pluginPreviewGitPath,
+        { ...scope, method: "POST", body: previewGitPluginBody(input) },
+        (data) => parseGitPluginPreviewResponse(data),
+      );
+    },
+    installGitPlugin(input, scope = {}) {
+      return request(
+        pluginInstallGitPath,
+        { ...scope, method: "POST", body: installGitPluginBody(input) },
+        (data) => parsePluginResponse(data),
+      );
+    },
+    syncGitPlugin(id, options = {}, scope = {}) {
+      return request(
+        () => pluginSyncGitPath(id),
+        { ...scope, method: "POST", body: syncGitPluginBody(options) },
         (data) => parsePluginResponse(data),
       );
     },

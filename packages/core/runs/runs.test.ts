@@ -1,11 +1,11 @@
 import { MutationObserver, QueryClient, QueryObserver, onlineManager } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import {
-  activeIssueRunsQueryOptions, fallbackRunInput, listRunInputs, RunContextReceiptSchema, RunInputSchema, RunSchema,
-  RunStatusSchema,
-  createApiClient, drainRunEvents, issueRunsQueryOptions, runEventsQueryOptions, runInputsQueryOptions,
-  runQueryOptions, runUsageQueryOptions, runsQueryOptions, useCancelRunMutation, useFallbackRunInput,
-  useRetryRunMutation,
+  activeIssueRunsQueryOptions, fallbackRunInput, knownRunTriggerKinds, listRunInputs, RunCompareSchema,
+  RunContextReceiptSchema, RunInputSchema, RunSchema, RunStatusSchema,
+  createApiClient, drainRunEvents, issueRunsQueryOptions, runCompareQueryOptions, runEventsQueryOptions,
+  runInputsQueryOptions, runQueryOptions, runUsageQueryOptions, runsQueryOptions, useCancelRunMutation,
+  useFallbackRunInput, useRetryRunMutation,
   workKeys, type ApiClient,
 } from "../index";
 
@@ -23,7 +23,9 @@ const runView = {
   id, workspaceId: ws, scope: "issue", issueId: "issue", chatId: null, squadId: null,
   agentId: "agent", runtimeId: null,
   triggerKind: "assignment", triggeredBy: { type: "member", id: "owner" },
-  status: "queued", attempt: 1, retryOfRunId: null, failureKind: "", failureMessage: "",
+  status: "queued", attempt: 1, retryOfRunId: null,
+  routeIndex: 0, routedFromRunId: null, routeReason: "", effectiveModel: "",
+  failureKind: "", failureMessage: "",
   branchName: "", leftoverRef: "", prUrl: "",
   steerable: false, runMode: "json", contextReceipt: null, verificationResults: [],
   claimedAt: null, startedAt: null, finishedAt: null, lastHeartbeatAt: null, createdAt: now, updatedAt: now,
@@ -674,4 +676,112 @@ test("RunSchema parses pr_url and advanced trigger_kind and squad modes", () => 
     });
     expect(parsedReceipt.squad?.mode).toBe(mode);
   }
+});
+
+test("RunSchema parses failover routing metadata and failover trigger kind", () => {
+  expect(knownRunTriggerKinds).toContain("failover");
+  const routed = RunSchema.parse({
+    ...run,
+    trigger_kind: "failover",
+    route_index: 2,
+    routed_from_run_id: "run-origin",
+    route_reason: "quota_exceeded",
+    effective_model: "gpt-5.4",
+  });
+  expect(routed).toMatchObject({
+    triggerKind: "failover",
+    routeIndex: 2,
+    routedFromRunId: "run-origin",
+    routeReason: "quota_exceeded",
+    effectiveModel: "gpt-5.4",
+  });
+});
+
+test("RunCompareSchema and runCompareQueryOptions parse side-by-side comparison payload", async () => {
+  const wireCompare = {
+    left: {
+      run_id: "run-1",
+      status: "failed",
+      agent_id: "agent-1",
+      runtime_id: "rt-1",
+      cli_kind: "claude",
+      model: "claude-sonnet-4-5",
+      route_index: 0,
+      route_reason: "",
+      routed_from_run_id: null,
+      duration_ms: 12000,
+      total_tokens: 4000,
+      cost_usd: 0.08,
+      tool_call_count: 5,
+      error_count: 1,
+      verification_passed: 0,
+      verification_total: 2,
+      diff_additions: 10,
+      diff_deletions: 2,
+      diff_files: 1,
+      final_text: "Hit quota limit",
+      tool_sequence: ["read", "edit"],
+    },
+    right: {
+      run_id: "run-2",
+      status: "completed",
+      agent_id: "agent-1",
+      runtime_id: "rt-2",
+      cli_kind: "codex",
+      model: "gpt-5.4",
+      route_index: 1,
+      route_reason: "quota_exceeded",
+      routed_from_run_id: "run-1",
+      duration_ms: 9500,
+      total_tokens: 3200,
+      cost_usd: 0.05,
+      tool_call_count: 4,
+      error_count: 0,
+      verification_passed: 2,
+      verification_total: 2,
+      diff_additions: 15,
+      diff_deletions: 3,
+      diff_files: 2,
+      final_text: "All tests pass",
+      tool_sequence: ["read", "test"],
+    },
+    deltas: {
+      duration_ms: -2500,
+      total_tokens: -800,
+      cost_usd: -0.03,
+      tool_call_count: -1,
+    },
+    tool_diff: [
+      { op: "same", tool: "read" },
+      { op: "removed", tool: "edit" },
+      { op: "added", tool: "test" },
+      { op: "future_op", tool: "mystery" },
+    ],
+  };
+
+  const parsed = RunCompareSchema.parse(wireCompare);
+  expect(parsed.left).toMatchObject({ runId: "run-1", cliKind: "claude", routeIndex: 0, toolSequence: ["read", "edit"] });
+  expect(parsed.right).toMatchObject({
+    runId: "run-2",
+    cliKind: "codex",
+    routeIndex: 1,
+    routeReason: "quota_exceeded",
+    routedFromRunId: "run-1",
+    verificationPassed: 2,
+    verificationTotal: 2,
+  });
+  expect(parsed.deltas).toEqual({ durationMs: -2500, totalTokens: -800, costUsd: -0.03, toolCallCount: -1 });
+  expect(parsed.toolDiff).toEqual([
+    { op: "same", tool: "read" },
+    { op: "removed", tool: "edit" },
+    { op: "added", tool: "test" },
+    { op: "unknown", tool: "mystery" },
+  ]);
+
+  const fetch = vi.fn<typeof globalThis.fetch>(async (input) => {
+    expect(String(input)).toBe("https://baton.test/api/runs/compare?left=run%2F1&right=run%2F2");
+    return Response.json(wireCompare);
+  });
+  const api = createApiClient({ baseUrl: "https://baton.test", fetch, getWorkspaceId: () => ws });
+  await expect(client.fetchQuery(runCompareQueryOptions(api, ws, "run/1", "run/2"))).resolves.toEqual(parsed);
 });

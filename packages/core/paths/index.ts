@@ -30,6 +30,13 @@ export const paths = {
   mcpSettings: (slug: string) => `/${slug}/settings/mcp`,
   settingsWebhooks: (slug: string) => `/${slug}/settings/webhooks`,
   run: (slug: string, id: string) => `/${slug}/runs/${encodeURIComponent(id)}`,
+  runCompare: (slug: string, leftRunId?: string, rightRunId?: string) => {
+    const params = new URLSearchParams();
+    if (leftRunId) params.set("left", leftRunId);
+    if (rightRunId) params.set("right", rightRunId);
+    const query = params.toString();
+    return query ? `/${slug}/runs/compare?${query}` : `/${slug}/runs/compare`;
+  },
   settings: (slug: string) => `/${slug}/settings`,
   settingsGeneral: (slug: string) => `/${slug}/settings/general`,
   settingsMembers: (slug: string) => `/${slug}/settings/members`,

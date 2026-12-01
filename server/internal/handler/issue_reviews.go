@@ -86,3 +86,52 @@ func (h *Handler) reassignIssueReview(w http.ResponseWriter, r *http.Request) {
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
+
+func (h *Handler) getIssueReviewDiff(w http.ResponseWriter, r *http.Request) {
+	reviewID, ok := readResourceID(w, r, "reviewId")
+	if !ok {
+		return
+	}
+	ws, _, _ := middleware.WorkspaceFrom(r.Context())
+	resp, err := h.issues.GetReviewDiff(r.Context(), ws.ID, chi.URLParam(r, "issue"), reviewID)
+	if err != nil {
+		h.writeIssueError(w, "read review diff", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+func (h *Handler) createIssueReviewLineComment(w http.ResponseWriter, r *http.Request) {
+	reviewID, ok := readResourceID(w, r, "reviewId")
+	if !ok {
+		return
+	}
+	var in service.CreateReviewLineCommentInput
+	if !h.readCollaborationJSON(w, r, &in, 64<<10) {
+		return
+	}
+	ws, _, _ := middleware.WorkspaceFrom(r.Context())
+	comment, err := h.issues.CreateReviewLineComment(r.Context(), ws.ID, chi.URLParam(r, "issue"), reviewID, in)
+	if err != nil {
+		h.writeIssueError(w, "create review line comment", err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, comment)
+}
+
+func (h *Handler) deleteIssueReviewLineComment(w http.ResponseWriter, r *http.Request) {
+	reviewID, ok := readResourceID(w, r, "reviewId")
+	if !ok {
+		return
+	}
+	commentID, ok := readResourceID(w, r, "commentId")
+	if !ok {
+		return
+	}
+	ws, member, _ := middleware.WorkspaceFrom(r.Context())
+	if err := h.issues.DeleteReviewLineComment(r.Context(), ws.ID, chi.URLParam(r, "issue"), reviewID, commentID, member.Role); err != nil {
+		h.writeIssueError(w, "delete review line comment", err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}

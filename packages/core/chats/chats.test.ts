@@ -5,8 +5,10 @@ import {
   ChatDetailSchema,
   ChatMessageSchema,
   ChatSchema,
+  PublishedIssueBundleSchema,
   SendChatMessageResponseSchema,
   StopChatRunResponseSchema,
+  SynthesizedChatDraftSchema,
   chatQueryOptions,
   chatRunEventsQueryOptions,
   chatsInfiniteQueryOptions,
@@ -16,9 +18,11 @@ import {
   useArchiveChat,
   useCreateChat,
   useDeleteChat,
+  usePublishChatIssueBundleMutation,
   useRestoreChat,
   useSendChatMessage,
   useStopChatRun,
+  useSynthesizeChatDraftMutation,
   useUpdateChat,
   workKeys,
   type ApiClient,
@@ -431,4 +435,146 @@ test("useSendChatMessage refreshes chat detail on 409 busy-run conflict but not 
   await expect(useSendChatMessage(api, ws).mutateAsync({ id: chatId, input: { body: "Hi" } })).rejects.toBe(otherError);
   expect(client.getQueryState(detail)?.isInvalidated).toBe(false);
   expect(client.getQueryState(listActive)?.isInvalidated).toBe(false);
+});
+
+test("chat synthesis and publish-issue-bundle schemas, endpoints, and cache invalidation", async () => {
+  const wireDraft = {
+    title: "Implement v0.8.0 failover routing",
+    description: "Add fallback routes on agents and retry routing metadata on runs.",
+    acceptance_criteria: "- All unit tests pass\n- Zero lint warnings",
+    suggested_subtasks: [
+      { title: "Update agent schema", description: "Add fallback_routes", depends_on_indices: [] },
+      { title: "Wire failover enqueue", description: "Route on quota_exceeded", depends_on_indices: [0] },
+    ],
+    source_message_ids: ["msg-1", "msg-2"],
+  };
+
+  expect(SynthesizedChatDraftSchema.parse(wireDraft)).toEqual({
+    title: "Implement v0.8.0 failover routing",
+    description: "Add fallback routes on agents and retry routing metadata on runs.",
+    acceptanceCriteria: "- All unit tests pass\n- Zero lint warnings",
+    suggestedSubtasks: [
+      { title: "Update agent schema", description: "Add fallback_routes", dependsOnIndices: [] },
+      { title: "Wire failover enqueue", description: "Route on quota_exceeded", dependsOnIndices: [0] },
+    ],
+    sourceMessageIds: ["msg-1", "msg-2"],
+  });
+
+  const wireIssue = (id: string, num: number, parentId: string | null) => ({
+    id,
+    number: num,
+    identifier: `BAT-${num}`,
+    title: `Issue ${num}`,
+    description: "Details",
+    status_key: "todo",
+    priority: "high",
+    assignee: { type: "squad", id: "squad-1" },
+    creator: { type: "member", id: "user-1" },
+    project_id: "proj-1",
+    parent_id: parentId,
+    start_date: null,
+    due_date: null,
+    position: num * 1000,
+    revision: 1,
+    created_at: now,
+    updated_at: now,
+    sub_issue_count: parentId ? 0 : 2,
+    sub_issue_done_count: 0,
+    waiting_count: 0,
+    has_cancelled_blocker: false,
+    labels: [],
+    attachments: [],
+  });
+
+  const wireBundle = {
+    parent: wireIssue("issue-parent", 10, null),
+    subtasks: [wireIssue("issue-sub-1", 11, "issue-parent"), wireIssue("issue-sub-2", 12, "issue-parent")],
+    dependencies_created: 1,
+  };
+
+  const parsedBundle = PublishedIssueBundleSchema.parse(wireBundle);
+  expect(parsedBundle.parent.identifier).toBe("BAT-10");
+  expect(parsedBundle.subtasks.map(sub => sub.identifier)).toEqual(["BAT-11", "BAT-12"]);
+  expect(parsedBundle.dependenciesCreated).toBe(1);
+
+  const calls: Array<{ url: string; method: string; body: unknown }> = [];
+  const fetch = vi.fn<typeof globalThis.fetch>(async (input, init) => {
+    const url = String(input);
+    const method = init?.method ?? "GET";
+    const body: unknown = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
+    calls.push({ url, method, body });
+
+    if (url.endsWith("/api/chats/chat%2F1/synthesize-draft") && method === "POST") {
+      return Response.json(wireDraft);
+    }
+    if (url.endsWith("/api/chats/chat%2F1/publish-issue-bundle") && method === "POST") {
+      return Response.json(wireBundle, { status: 201 });
+    }
+    return Response.json({ error: { code: "not_found", message: "not found" } }, { status: 404 });
+  });
+
+  const api = createApiClient({ baseUrl: "https://baton.test", fetch, getWorkspaceId: () => ws, getCsrfToken: () => "csrf" });
+
+  const synthesized = await useSynthesizeChatDraftMutation(api, ws).mutateAsync({
+    chatId,
+    input: { messageIds: ["msg-1", "msg-2"] },
+  });
+  expect(synthesized.suggestedSubtasks).toHaveLength(2);
+  expect(calls.at(-1)).toEqual({
+    url: "https://baton.test/api/chats/chat%2F1/synthesize-draft",
+    method: "POST",
+    body: { message_ids: ["msg-1", "msg-2"] },
+  });
+
+  const chatKey = workKeys.chat(ws, chatId);
+  const issuesKey = workKeys.issues(ws, {});
+  const graphKey = workKeys.issueSubtaskGraph(ws, "issue-parent");
+  const squadGraphKey = workKeys.squadActiveGraph(ws, "squad-1");
+  const projectsKey = workKeys.projects(ws);
+  client.setQueryData(chatKey, { seeded: true });
+  client.setQueryData(issuesKey, { seeded: true });
+  client.setQueryData(graphKey, { seeded: true });
+  client.setQueryData(squadGraphKey, { seeded: true });
+  client.setQueryData(projectsKey, { seeded: true });
+
+  const published = await usePublishChatIssueBundleMutation(api, ws).mutateAsync({
+    chatId,
+    input: {
+      sourceMessageId: "msg-2",
+      title: "Implement v0.8.0 failover routing",
+      description: "Full plan",
+      acceptanceCriteria: "Tests pass",
+      projectId: "proj-1",
+      priority: "high",
+      assignee: { type: "squad", id: "squad-1" },
+      subtasks: [
+        { title: "Step 1", description: "Schema", dependsOnIndices: [] },
+        { title: "Step 2", description: "Enqueue", dependsOnIndices: [0] },
+      ],
+    },
+  });
+  expect(published.dependenciesCreated).toBe(1);
+  expect(calls.at(-1)).toEqual({
+    url: "https://baton.test/api/chats/chat%2F1/publish-issue-bundle",
+    method: "POST",
+    body: {
+      source_message_id: "msg-2",
+      title: "Implement v0.8.0 failover routing",
+      description: "Full plan",
+      acceptance_criteria: "Tests pass",
+      project_id: "proj-1",
+      priority: "high",
+      assignee_type: "squad",
+      assignee_id: "squad-1",
+      subtasks: [
+        { title: "Step 1", description: "Schema", depends_on_indices: [] },
+        { title: "Step 2", description: "Enqueue", depends_on_indices: [0] },
+      ],
+    },
+  });
+  expect(client.getQueryState(chatKey)?.isInvalidated).toBe(true);
+  expect(client.getQueryState(issuesKey)?.isInvalidated).toBe(true);
+  expect(client.getQueryState(graphKey)?.isInvalidated).toBe(true);
+  expect(client.getQueryState(squadGraphKey)?.isInvalidated).toBe(true);
+  expect(client.getQueryState(projectsKey)?.isInvalidated).toBe(true);
 });

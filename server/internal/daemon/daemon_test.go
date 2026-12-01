@@ -735,6 +735,16 @@ printf '%s\n' '{"type":"message_end","message":{"role":"assistant","stopReason":
 		case "events":
 			in := readRequest[protocol.EventsBatchRequest](t, r)
 			respond(t, w, protocol.EventsBatchResponse{AckedSeq: in.Events[len(in.Events)-1].Seq})
+		case "diff":
+			in := readRequest[protocol.UploadRunDiffRequest](t, r)
+			respond(t, w, protocol.UploadRunDiffResponse{
+				RunID:          runID,
+				FileCount:      len(in.Files),
+				TotalAdditions: in.TotalAdditions,
+				TotalDeletions: in.TotalDeletions,
+				Truncated:      in.Truncated,
+				SecretRedacted: in.SecretRedacted,
+			})
 		case "finish":
 			in := readRequest[protocol.FinishRunRequest](t, r)
 			respond(t, w, protocol.FinishRunResponse{RunID: runID, Status: in.Outcome})

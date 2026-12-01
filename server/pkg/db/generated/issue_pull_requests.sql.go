@@ -48,8 +48,7 @@ func (q *Queries) DeleteIssuePullRequestsByIssue(ctx context.Context, arg Delete
 }
 
 const getIssuePullRequestByURL = `-- name: GetIssuePullRequestByURL :one
-SELECT id, workspace_id, issue_id, provider, repo_full_name, number, title, url, head_branch, state, ci_status, additions, deletions, changed_files, link_source, merged_at, created_at, updated_at
-FROM issue_pull_requests
+SELECT id, workspace_id, issue_id, provider, repo_full_name, number, title, url, head_branch, state, ci_status, additions, deletions, changed_files, link_source, merged_at, created_at, updated_at FROM issue_pull_requests
 WHERE workspace_id = $1 AND issue_id = $2 AND url = $3
 `
 
@@ -86,8 +85,7 @@ func (q *Queries) GetIssuePullRequestByURL(ctx context.Context, arg GetIssuePull
 }
 
 const listIssuePullRequests = `-- name: ListIssuePullRequests :many
-SELECT id, workspace_id, issue_id, provider, repo_full_name, number, title, url, head_branch, state, ci_status, additions, deletions, changed_files, link_source, merged_at, created_at, updated_at
-FROM issue_pull_requests
+SELECT id, workspace_id, issue_id, provider, repo_full_name, number, title, url, head_branch, state, ci_status, additions, deletions, changed_files, link_source, merged_at, created_at, updated_at FROM issue_pull_requests
 WHERE workspace_id = $1 AND issue_id = $2
 ORDER BY created_at DESC, id DESC
 `

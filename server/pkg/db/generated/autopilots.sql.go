@@ -225,8 +225,7 @@ func (q *Queries) DeleteAutopilotRuns(ctx context.Context, arg DeleteAutopilotRu
 }
 
 const getAutopilot = `-- name: GetAutopilot :one
-SELECT id, workspace_id, name, description, trigger_kind, enabled, cron_expression, timezone, webhook_token, payload_filter_path, payload_filter_value, project_id, assignee_type, assignee_id, issue_title_template, issue_description_template, last_run_at, next_run_at, run_count, created_by, created_at, updated_at
-FROM autopilots
+SELECT id, workspace_id, name, description, trigger_kind, enabled, cron_expression, timezone, webhook_token, payload_filter_path, payload_filter_value, project_id, assignee_type, assignee_id, issue_title_template, issue_description_template, last_run_at, next_run_at, run_count, created_by, created_at, updated_at FROM autopilots
 WHERE workspace_id = $1 AND id = $2
 `
 
@@ -266,8 +265,7 @@ func (q *Queries) GetAutopilot(ctx context.Context, arg GetAutopilotParams) (Aut
 }
 
 const getAutopilotByWebhookToken = `-- name: GetAutopilotByWebhookToken :one
-SELECT id, workspace_id, name, description, trigger_kind, enabled, cron_expression, timezone, webhook_token, payload_filter_path, payload_filter_value, project_id, assignee_type, assignee_id, issue_title_template, issue_description_template, last_run_at, next_run_at, run_count, created_by, created_at, updated_at
-FROM autopilots
+SELECT id, workspace_id, name, description, trigger_kind, enabled, cron_expression, timezone, webhook_token, payload_filter_path, payload_filter_value, project_id, assignee_type, assignee_id, issue_title_template, issue_description_template, last_run_at, next_run_at, run_count, created_by, created_at, updated_at FROM autopilots
 WHERE webhook_token = $1 AND webhook_token <> ''
 `
 
@@ -302,8 +300,7 @@ func (q *Queries) GetAutopilotByWebhookToken(ctx context.Context, webhookToken s
 }
 
 const listAutopilotRuns = `-- name: ListAutopilotRuns :many
-SELECT id, workspace_id, autopilot_id, source, status, issue_id, issue_identifier, error_message, created_at
-FROM autopilot_runs
+SELECT id, workspace_id, autopilot_id, source, status, issue_id, issue_identifier, error_message, created_at FROM autopilot_runs
 WHERE workspace_id = $1 AND autopilot_id = $2
 ORDER BY created_at DESC, id DESC
 LIMIT $3
@@ -346,8 +343,7 @@ func (q *Queries) ListAutopilotRuns(ctx context.Context, arg ListAutopilotRunsPa
 }
 
 const listAutopilots = `-- name: ListAutopilots :many
-SELECT id, workspace_id, name, description, trigger_kind, enabled, cron_expression, timezone, webhook_token, payload_filter_path, payload_filter_value, project_id, assignee_type, assignee_id, issue_title_template, issue_description_template, last_run_at, next_run_at, run_count, created_by, created_at, updated_at
-FROM autopilots
+SELECT id, workspace_id, name, description, trigger_kind, enabled, cron_expression, timezone, webhook_token, payload_filter_path, payload_filter_value, project_id, assignee_type, assignee_id, issue_title_template, issue_description_template, last_run_at, next_run_at, run_count, created_by, created_at, updated_at FROM autopilots
 WHERE workspace_id = $1
 ORDER BY created_at DESC, id DESC
 `
@@ -396,15 +392,14 @@ func (q *Queries) ListAutopilots(ctx context.Context, workspaceID uuid.UUID) ([]
 }
 
 const listDueAutopilots = `-- name: ListDueAutopilots :many
-SELECT id, workspace_id, name, description, trigger_kind, enabled, cron_expression, timezone, webhook_token, payload_filter_path, payload_filter_value, project_id, assignee_type, assignee_id, issue_title_template, issue_description_template, last_run_at, next_run_at, run_count, created_by, created_at, updated_at
-FROM autopilots
+SELECT id, workspace_id, name, description, trigger_kind, enabled, cron_expression, timezone, webhook_token, payload_filter_path, payload_filter_value, project_id, assignee_type, assignee_id, issue_title_template, issue_description_template, last_run_at, next_run_at, run_count, created_by, created_at, updated_at FROM autopilots
 WHERE enabled AND trigger_kind = 'schedule' AND next_run_at IS NOT NULL AND next_run_at <= $1
 ORDER BY next_run_at ASC, id ASC
 LIMIT 50
 `
 
-func (q *Queries) ListDueAutopilots(ctx context.Context, now pgtype.Timestamptz) ([]Autopilot, error) {
-	rows, err := q.db.Query(ctx, listDueAutopilots, now)
+func (q *Queries) ListDueAutopilots(ctx context.Context, nextRunAt pgtype.Timestamptz) ([]Autopilot, error) {
+	rows, err := q.db.Query(ctx, listDueAutopilots, nextRunAt)
 	if err != nil {
 		return nil, err
 	}

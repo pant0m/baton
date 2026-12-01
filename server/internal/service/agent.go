@@ -35,29 +35,131 @@ var (
 const (
 	ChiefOfStaffDefaultName        = "领航狐"
 	ChiefOfStaffDefaultDescription = "工作区总控领航狐：负责理解目标、导入项目、组建多角色智能体团队与协作小队，并协调任务派发与验收。"
+	maxFallbackRoutes              = 3
 )
 
+type FallbackRoute struct {
+	RuntimeID     uuid.UUID `json:"runtime_id"`
+	Model         string    `json:"model"`
+	ThinkingLevel string    `json:"thinking_level"`
+	OnErrors      []string  `json:"on_errors"`
+}
+
+func isValidFallbackErrorCode(code string) bool {
+	switch code {
+	case "quota_exceeded", "auth_failed", "transient", "runtime_offline", "heartbeat_expired":
+		return true
+	default:
+		return false
+	}
+}
+
+func decodeFallbackRoutes(raw []byte) []FallbackRoute {
+	if len(raw) == 0 {
+		return []FallbackRoute{}
+	}
+	var routes []FallbackRoute
+	if err := json.Unmarshal(raw, &routes); err != nil || routes == nil {
+		return []FallbackRoute{}
+	}
+	for i := range routes {
+		if routes[i].OnErrors == nil {
+			routes[i].OnErrors = []string{}
+		}
+	}
+	return routes
+}
+
+func validateFallbackRoutes(routes []FallbackRoute) ([]FallbackRoute, error) {
+	if len(routes) > maxFallbackRoutes {
+		return nil, ErrValidation{Field: "fallback_routes", Message: "at most 3 fallback routes are allowed"}
+	}
+	type routeKey struct {
+		runtimeID uuid.UUID
+		model     string
+	}
+	seen := make(map[routeKey]struct{}, len(routes))
+	normalized := make([]FallbackRoute, 0, len(routes))
+	for _, r := range routes {
+		if r.RuntimeID == uuid.Nil {
+			return nil, ErrValidation{Field: "fallback_routes", Message: "each fallback route must specify a runtime_id"}
+		}
+		model := strings.TrimSpace(r.Model)
+		if utf8.RuneCountInString(model) > 128 || strings.ContainsRune(model, 0) || strings.ContainsFunc(model, unicode.IsControl) {
+			return nil, ErrValidation{Field: "fallback_routes", Message: "fallback route model must be at most 128 characters without control characters"}
+		}
+		thinking := strings.TrimSpace(r.ThinkingLevel)
+		switch thinking {
+		case "", "off", "minimal", "low", "medium", "high", "xhigh", "max":
+		default:
+			return nil, ErrValidation{Field: "fallback_routes", Message: "invalid fallback route thinking_level"}
+		}
+		if len(r.OnErrors) == 0 {
+			return nil, ErrValidation{Field: "fallback_routes", Message: "each fallback route must specify at least one on_errors code"}
+		}
+		dedupErrors := make([]string, 0, len(r.OnErrors))
+		errSeen := make(map[string]struct{}, len(r.OnErrors))
+		for _, code := range r.OnErrors {
+			c := strings.TrimSpace(code)
+			if !isValidFallbackErrorCode(c) {
+				return nil, ErrValidation{Field: "fallback_routes", Message: "invalid fallback route error code"}
+			}
+			if _, ok := errSeen[c]; !ok {
+				errSeen[c] = struct{}{}
+				dedupErrors = append(dedupErrors, c)
+			}
+		}
+		key := routeKey{runtimeID: r.RuntimeID, model: model}
+		if _, dup := seen[key]; dup {
+			return nil, ErrValidation{Field: "fallback_routes", Message: "duplicate fallback route for the same runtime and model"}
+		}
+		seen[key] = struct{}{}
+		normalized = append(normalized, FallbackRoute{
+			RuntimeID:     r.RuntimeID,
+			Model:         model,
+			ThinkingLevel: thinking,
+			OnErrors:      dedupErrors,
+		})
+	}
+	return normalized, nil
+}
+
+func validateFallbackRoutesAgainstPrimary(primaryRuntime pgtype.UUID, primaryModel string, routes []FallbackRoute) error {
+	if !primaryRuntime.Valid {
+		return nil
+	}
+	primaryID := uuid.UUID(primaryRuntime.Bytes)
+	model := strings.TrimSpace(primaryModel)
+	for _, r := range routes {
+		if r.RuntimeID == primaryID && strings.TrimSpace(r.Model) == model {
+			return ErrValidation{Field: "fallback_routes", Message: "fallback route cannot match the primary runtime and model"}
+		}
+	}
+	return nil
+}
+
 type AgentResponse struct {
-	ID                 uuid.UUID  `json:"id"`
-	WorkspaceID        uuid.UUID  `json:"workspace_id"`
-	RuntimeID          *uuid.UUID `json:"runtime_id"`
-	Name               string     `json:"name"`
-	Description        string     `json:"description"`
-	Avatar             string     `json:"avatar"`
-	Instructions       string     `json:"instructions"`
-	Model              string     `json:"model"`
-	ThinkingLevel      string     `json:"thinking_level"`
-	EnvVarKeys         []string   `json:"env_var_keys"`
-	CustomArgs         []string   `json:"custom_args"`
-	MaxConcurrency     int32      `json:"max_concurrency"`
-	MaxRunTokens       *int64     `json:"max_run_tokens"`
-	MaxRunCostUSD      *float64   `json:"max_run_cost_usd"`
-	DoomLoopProtection bool       `json:"doom_loop_protection"`
-	IsChiefOfStaff     bool       `json:"is_chief_of_staff"`
-	ArchivedAt         *time.Time `json:"archived_at"`
-	CreatedBy          uuid.UUID  `json:"created_by"`
-	CreatedAt          time.Time  `json:"created_at"`
-	UpdatedAt          time.Time  `json:"updated_at"`
+	ID                 uuid.UUID       `json:"id"`
+	WorkspaceID        uuid.UUID       `json:"workspace_id"`
+	RuntimeID          *uuid.UUID      `json:"runtime_id"`
+	Name               string          `json:"name"`
+	Description        string          `json:"description"`
+	Avatar             string          `json:"avatar"`
+	Instructions       string          `json:"instructions"`
+	Model              string          `json:"model"`
+	ThinkingLevel      string          `json:"thinking_level"`
+	EnvVarKeys         []string        `json:"env_var_keys"`
+	CustomArgs         []string        `json:"custom_args"`
+	MaxConcurrency     int32           `json:"max_concurrency"`
+	MaxRunTokens       *int64          `json:"max_run_tokens"`
+	MaxRunCostUSD      *float64        `json:"max_run_cost_usd"`
+	DoomLoopProtection bool            `json:"doom_loop_protection"`
+	IsChiefOfStaff     bool            `json:"is_chief_of_staff"`
+	FallbackRoutes     []FallbackRoute `json:"fallback_routes"`
+	ArchivedAt         *time.Time      `json:"archived_at"`
+	CreatedBy          uuid.UUID       `json:"created_by"`
+	CreatedAt          time.Time       `json:"created_at"`
+	UpdatedAt          time.Time       `json:"updated_at"`
 }
 
 type AgentInput struct {
@@ -76,6 +178,7 @@ type AgentInput struct {
 	AutoBindDefaults   *bool              `json:"auto_bind_defaults"`
 	CustomArgs         []string           `json:"custom_args"`
 	EnvVars            map[string]*string `json:"env_vars"`
+	FallbackRoutes     *[]FallbackRoute   `json:"fallback_routes"`
 	// A nil pointer leaves the binding alone. An invalid UUID clears it.
 	RuntimeID *pgtype.UUID `json:"-"`
 }
@@ -102,6 +205,7 @@ func agentResponse(row db.Agent) (AgentResponse, error) {
 		EnvVarKeys: []string{}, CustomArgs: []string{}, MaxConcurrency: row.MaxConcurrency,
 		MaxRunTokens: pgconv.PtrInt8(row.MaxRunTokens), MaxRunCostUSD: pgconv.PtrFloat8(row.MaxRunCostUsd),
 		DoomLoopProtection: row.DoomLoopProtection, IsChiefOfStaff: row.IsChiefOfStaff,
+		FallbackRoutes:     decodeFallbackRoutes(row.FallbackRoutes),
 		CreatedBy:          row.CreatedBy, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
 	}
 	out.ArchivedAt = pgconv.PtrTimestamptz(row.ArchivedAt)
@@ -210,22 +314,40 @@ func (s *AgentService) Create(ctx context.Context, wsID, actor uuid.UUID, in Age
 		return AgentResponse{}, err
 	}
 	return s.write(ctx, wsID, func(_ pgx.Tx, q *db.Queries) (db.Agent, error) {
-		if err := lockAgentRuntime(ctx, q, wsID, in.RuntimeID); err != nil {
+		if err := lockAgentRuntimes(ctx, q, wsID, in.RuntimeID, in.FallbackRoutes); err != nil {
 			return db.Agent{}, err
 		}
-		row := db.Agent{MaxConcurrency: 6, DoomLoopProtection: true, EnvVars: []byte("{}"), CustomArgs: []byte("[]")}
+		row := db.Agent{MaxConcurrency: 6, DoomLoopProtection: true, EnvVars: []byte("{}"), CustomArgs: []byte("[]"), FallbackRoutes: []byte("[]")}
 		if err := applyAgentInput(&row, in); err != nil {
 			return db.Agent{}, err
 		}
+		if in.FallbackRoutes != nil {
+			if err := validateFallbackRoutesAgainstPrimary(row.RuntimeID, row.Model, *in.FallbackRoutes); err != nil {
+				return db.Agent{}, err
+			}
+		}
+		now := s.now()
 		row, err := q.CreateAgent(ctx, db.CreateAgentParams{
 			WorkspaceID: wsID, RuntimeID: row.RuntimeID, Name: row.Name, Description: row.Description,
 			Avatar: row.Avatar, Instructions: row.Instructions, Model: row.Model, ThinkingLevel: row.ThinkingLevel,
 			EnvVars: row.EnvVars, CustomArgs: row.CustomArgs, MaxConcurrency: row.MaxConcurrency,
 			MaxRunTokens: row.MaxRunTokens, MaxRunCostUsd: row.MaxRunCostUsd,
-			DoomLoopProtection: row.DoomLoopProtection, CreatedBy: actor, CreatedAt: s.now(),
+			DoomLoopProtection: row.DoomLoopProtection, CreatedBy: actor, CreatedAt: now,
 		})
 		if err != nil {
 			return row, agentWriteError("create agent", err)
+		}
+		if in.FallbackRoutes != nil {
+			encoded, err := json.Marshal(*in.FallbackRoutes)
+			if err != nil {
+				return db.Agent{}, fmt.Errorf("encode fallback routes: %w", err)
+			}
+			row, err = q.UpdateAgentFallbackRoutes(ctx, db.UpdateAgentFallbackRoutesParams{
+				WorkspaceID: wsID, ID: row.ID, FallbackRoutes: encoded, UpdatedAt: now,
+			})
+			if err != nil {
+				return db.Agent{}, agentWriteError("save agent fallback routes", err)
+			}
 		}
 		if in.AutoBindDefaults == nil || *in.AutoBindDefaults {
 			skillIDs, err := q.ListAutoBindSkillIDs(ctx, wsID)
@@ -268,7 +390,7 @@ func (s *AgentService) Update(ctx context.Context, wsID, id uuid.UUID, in AgentI
 		return AgentResponse{}, err
 	}
 	return s.write(ctx, wsID, func(_ pgx.Tx, q *db.Queries) (db.Agent, error) {
-		if err := lockAgentRuntime(ctx, q, wsID, in.RuntimeID); err != nil {
+		if err := lockAgentRuntimes(ctx, q, wsID, in.RuntimeID, in.FallbackRoutes); err != nil {
 			return db.Agent{}, err
 		}
 		row, err := q.LockAgentForWrite(ctx, db.LockAgentForWriteParams{WorkspaceID: wsID, ID: id})
@@ -278,14 +400,39 @@ func (s *AgentService) Update(ctx context.Context, wsID, id uuid.UUID, in AgentI
 		if err := applyAgentInput(&row, in); err != nil {
 			return db.Agent{}, err
 		}
+		effectiveRoutes := decodeFallbackRoutes(row.FallbackRoutes)
+		if in.FallbackRoutes != nil {
+			effectiveRoutes = *in.FallbackRoutes
+		}
+		if len(effectiveRoutes) > 0 {
+			if err := validateFallbackRoutesAgainstPrimary(row.RuntimeID, row.Model, effectiveRoutes); err != nil {
+				return db.Agent{}, err
+			}
+		}
+		now := s.now()
 		row, err = q.UpdateAgent(ctx, db.UpdateAgentParams{
 			WorkspaceID: wsID, ID: id, RuntimeID: row.RuntimeID, Name: row.Name, Description: row.Description,
 			Avatar: row.Avatar, Instructions: row.Instructions, Model: row.Model, ThinkingLevel: row.ThinkingLevel,
 			EnvVars: row.EnvVars, CustomArgs: row.CustomArgs, MaxConcurrency: row.MaxConcurrency,
 			MaxRunTokens: row.MaxRunTokens, MaxRunCostUsd: row.MaxRunCostUsd,
-			DoomLoopProtection: row.DoomLoopProtection, UpdatedAt: s.now(),
+			DoomLoopProtection: row.DoomLoopProtection, UpdatedAt: now,
 		})
-		return row, agentWriteError("update agent", err)
+		if err != nil {
+			return row, agentWriteError("update agent", err)
+		}
+		if in.FallbackRoutes != nil {
+			encoded, err := json.Marshal(*in.FallbackRoutes)
+			if err != nil {
+				return db.Agent{}, fmt.Errorf("encode fallback routes: %w", err)
+			}
+			row, err = q.UpdateAgentFallbackRoutes(ctx, db.UpdateAgentFallbackRoutesParams{
+				WorkspaceID: wsID, ID: id, FallbackRoutes: encoded, UpdatedAt: now,
+			})
+			if err != nil {
+				return row, agentWriteError("update agent fallback routes", err)
+			}
+		}
+		return row, nil
 	})
 }
 
@@ -362,16 +509,37 @@ func (s *AgentService) write(ctx context.Context, wsID uuid.UUID, change func(pg
 	return view, nil
 }
 
-func lockAgentRuntime(ctx context.Context, q *db.Queries, wsID uuid.UUID, id *pgtype.UUID) error {
-	if id == nil || !id.Valid {
-		return nil
+func lockAgentRuntimes(ctx context.Context, q *db.Queries, wsID uuid.UUID, primary *pgtype.UUID, routes *[]FallbackRoute) error {
+	var ids []uuid.UUID
+	seen := make(map[uuid.UUID]struct{})
+	var primaryID uuid.UUID
+	if primary != nil && primary.Valid {
+		primaryID = primary.Bytes
+		ids = append(ids, primaryID)
+		seen[primaryID] = struct{}{}
 	}
-	_, err := q.LockRuntimeForUse(ctx, db.LockRuntimeForUseParams{WorkspaceID: wsID, ID: id.Bytes})
-	if errors.Is(err, pgx.ErrNoRows) {
-		return ErrValidation{Field: "runtime_id", Message: "runtime must belong to this workspace"}
+	if routes != nil {
+		for _, r := range *routes {
+			if r.RuntimeID == uuid.Nil {
+				continue
+			}
+			if _, ok := seen[r.RuntimeID]; !ok {
+				seen[r.RuntimeID] = struct{}{}
+				ids = append(ids, r.RuntimeID)
+			}
+		}
 	}
-	if err != nil {
-		return fmt.Errorf("lock agent runtime: %w", err)
+	for _, rtID := range sortUUIDs(ids) {
+		_, err := q.LockRuntimeForUse(ctx, db.LockRuntimeForUseParams{WorkspaceID: wsID, ID: rtID})
+		if errors.Is(err, pgx.ErrNoRows) {
+			if primaryID != uuid.Nil && rtID == primaryID {
+				return ErrValidation{Field: "runtime_id", Message: "runtime must belong to this workspace"}
+			}
+			return ErrValidation{Field: "fallback_routes", Message: "fallback runtime must belong to this workspace"}
+		}
+		if err != nil {
+			return fmt.Errorf("lock agent runtime: %w", err)
+		}
 	}
 	return nil
 }
@@ -452,6 +620,13 @@ func validateAgentInput(in *AgentInput) error {
 		if value != nil && (len(*value) > 8192 || strings.ContainsRune(*value, 0)) {
 			return ErrValidation{Field: "env_vars", Message: "environment values must be at most 8192 bytes and contain no null characters"}
 		}
+	}
+	if in.FallbackRoutes != nil {
+		normalized, err := validateFallbackRoutes(*in.FallbackRoutes)
+		if err != nil {
+			return err
+		}
+		in.FallbackRoutes = &normalized
 	}
 	return nil
 }

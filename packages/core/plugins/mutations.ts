@@ -4,14 +4,30 @@ import { refreshPlugins } from "../workspace/invalidation";
 import { workKeys } from "../workspace/work-keys";
 import type {
   CreatePluginInput,
+  InstallGitPluginInput,
   InstallPluginTemplateInput,
+  PreviewGitPluginInput,
   RemoveAgentPluginInput,
   SetAgentPluginInput,
+  SyncGitPluginInput,
+  SyncGitPluginOptions,
   UpdatePluginInput,
 } from "./schema";
 
 export function installPluginTemplate(client: ApiClient, input: InstallPluginTemplateInput, scope?: WriteScope) {
   return client.installPluginTemplate(input, scope);
+}
+
+export function previewGitPlugin(client: ApiClient, input: PreviewGitPluginInput, scope?: WriteScope) {
+  return client.previewGitPlugin(input, scope);
+}
+
+export function installGitPlugin(client: ApiClient, input: InstallGitPluginInput, scope?: WriteScope) {
+  return client.installGitPlugin(input, scope);
+}
+
+export function syncGitPlugin(client: ApiClient, id: string, options?: SyncGitPluginOptions, scope?: WriteScope) {
+  return client.syncGitPlugin(id, options, scope);
 }
 
 export function createPlugin(client: ApiClient, input: CreatePluginInput, scope?: WriteScope) {
@@ -44,6 +60,28 @@ export function useInstallPluginTemplateMutation(api: ApiClient, wsId: string) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (input: InstallPluginTemplateInput) => installPluginTemplate(api, input, { workspaceId: wsId }),
+    onSuccess: () => refreshPlugins(queryClient, wsId),
+  });
+}
+
+export function usePreviewGitPluginMutation(api: ApiClient, wsId: string) {
+  return useMutation({
+    mutationFn: (input: PreviewGitPluginInput) => previewGitPlugin(api, input, { workspaceId: wsId }),
+  });
+}
+
+export function useInstallGitPluginMutation(api: ApiClient, wsId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (input: InstallGitPluginInput) => installGitPlugin(api, input, { workspaceId: wsId }),
+    onSuccess: () => refreshPlugins(queryClient, wsId),
+  });
+}
+
+export function useSyncGitPluginMutation(api: ApiClient, wsId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, trustMcp }: SyncGitPluginInput) => syncGitPlugin(api, id, { trustMcp }, { workspaceId: wsId }),
     onSuccess: () => refreshPlugins(queryClient, wsId),
   });
 }

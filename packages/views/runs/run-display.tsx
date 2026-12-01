@@ -66,6 +66,7 @@ export function runTriggerLabel(kind: string) {
     case "ci_fix": return t("runTriggerCiFix");
     case "chat": return t("runTriggerChat");
     case "retry": return t("runTriggerRetry");
+    case "failover": return t("runTriggerFailover");
     case "restart": return t("runTriggerRestart");
     case "followup": return t("runTriggerFollowup");
     case "children_completed": return t("runTriggerChildrenCompleted");

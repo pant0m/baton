@@ -1513,3 +1513,122 @@ test("AgentSettingsDialog shows unsaved changes indicator across tabs and manage
     { path: agentPath, method: "PATCH", body: { name: "Atlas Prime" } },
   ]);
 });
+
+test("AgentSettingsDialog edits, reorders, validates, and saves failover routing hops up to 3", async () => {
+  const backupRuntimeA = {
+    ...runtime,
+    id: "rt-backup-a",
+    machine_id: "machine-a",
+    machine_name: "Backup Claude",
+    cli_kind: "claude",
+    cli_version: "2.1.0",
+    online: true,
+  };
+  const backupRuntimeB = {
+    ...runtime,
+    id: "rt-backup-b",
+    machine_id: "machine-b",
+    machine_name: "Backup Codex",
+    cli_kind: "codex",
+    cli_version: "1.3.0",
+    online: false,
+  };
+  let storedAgent = { ...agent, fallback_routes: [] as Record<string, unknown>[] };
+
+  const { writes } = mountAgents(
+    <AgentDetailPage id={agent.id} />,
+    (path, method) => {
+      if (path === agentPath && method === "GET") return Response.json(storedAgent);
+      if (path === agentPath && method === "PATCH") {
+        const lastWrite = writes.at(-1)?.body as { fallback_routes?: Record<string, unknown>[] } | undefined;
+        storedAgent = { ...storedAgent, fallback_routes: lastWrite?.fallback_routes ?? storedAgent.fallback_routes };
+        return Response.json(storedAgent);
+      }
+    },
+    { runtimes: [runtime, backupRuntimeA, backupRuntimeB] },
+  );
+
+  await screen.findByRole("heading", { name: agent.name });
+  click(t("agentSettingsButton"));
+  const dialog = within(await screen.findByRole("dialog", { name: t("agentSettingsDialogLabel") }));
+
+  // Navigate to Settings -> Failover Routing tab.
+  fireEvent.click(dialog.getAllByRole("button", { name: t("agentSettingsTabFailover") })[0]!);
+  expect(dialog.getByText(t("agentFailoverHeading"))).toBeTruthy();
+  expect(dialog.getByText(t("agentFailoverPrimaryRoute"))).toBeTruthy();
+
+  // Add 3 fallback hops and confirm the add button disables at max 3 hops.
+  const addButton = dialog.getByRole("button", { name: t("agentFailoverAddHop") });
+  fireEvent.click(addButton);
+  fireEvent.click(addButton);
+  fireEvent.click(addButton);
+  expect(addButton).toHaveProperty("disabled", true);
+  expect(dialog.getByText(t("agentFailoverMaxReached"))).toBeTruthy();
+
+  // Configure hop 1 & hop 2, then remove hop 3 so 2 hops remain.
+  const hop1 = within(document.querySelector('[data-failover-hop="1"]') as HTMLElement);
+  fireEvent.change(hop1.getByLabelText(t("agentFailoverRuntime")), { target: { value: backupRuntimeA.id } });
+  fireEvent.change(hop1.getByLabelText(t("agentFailoverModel")), { target: { value: "claude-sonnet-4-6" } });
+  fireEvent.change(hop1.getByLabelText(t("agentFailoverThinking")), { target: { value: "high" } });
+  fireEvent.click(hop1.getByRole("checkbox", { name: t("agentFailoverErrorAuthFailed") }));
+
+  const hop2 = within(document.querySelector('[data-failover-hop="2"]') as HTMLElement);
+  fireEvent.change(hop2.getByLabelText(t("agentFailoverRuntime")), { target: { value: backupRuntimeB.id } });
+  fireEvent.change(hop2.getByLabelText(t("agentFailoverModel")), { target: { value: "gpt-5.4" } });
+  fireEvent.change(hop2.getByLabelText(t("agentFailoverThinking")), { target: { value: "medium" } });
+
+  fireEvent.click(dialog.getByRole("button", { name: t("agentFailoverRemoveHop", { index: 3 }) }));
+  expect(document.querySelector('[data-failover-hop="3"]')).toBeNull();
+  expect(addButton).toHaveProperty("disabled", false);
+
+  // Move hop 2 up to position 1 and verify unsaved changes badge is shown.
+  fireEvent.click(dialog.getByRole("button", { name: t("agentFailoverMoveUp", { index: 2 }) }));
+  expect(dialog.getByText(t("agentSettingsUnsavedBadge"))).toBeTruthy();
+
+  // Verify validation rejects a hop with zero checked error codes before saving.
+  const firstHopAfterMove = within(document.querySelector('[data-failover-hop="1"]') as HTMLElement);
+  for (const label of [
+    t("agentFailoverErrorQuotaExceeded"),
+    t("agentFailoverErrorRuntimeOffline"),
+    t("agentFailoverErrorTransient"),
+  ]) {
+    fireEvent.click(firstHopAfterMove.getByRole("checkbox", { name: label }));
+  }
+  fireEvent.click(dialog.getByRole("button", { name: t("save") }));
+  expect(dialog.getByRole("alert").textContent).toBe(t("agentFailoverValidationErrorsRequired", { index: 1 }));
+  expect(writes).toHaveLength(0);
+  // Restore the default triggers on hop 1.
+  for (const label of [
+    t("agentFailoverErrorQuotaExceeded"),
+    t("agentFailoverErrorRuntimeOffline"),
+    t("agentFailoverErrorTransient"),
+  ]) {
+    fireEvent.click(firstHopAfterMove.getByRole("checkbox", { name: label }));
+  }
+
+  // Save failover routes via useUpdateAgentMutation and verify PATCH payload ordering.
+  fireEvent.click(dialog.getByRole("button", { name: t("save") }));
+  expect(await dialog.findByText(t("agentSettingsSaved"))).toBeTruthy();
+  await waitFor(() => expect(dialog.queryByText(t("agentSettingsUnsavedBadge"))).toBeNull());
+
+  expect(writes).toContainEqual({
+    path: agentPath,
+    method: "PATCH",
+    body: {
+      fallback_routes: [
+        {
+          runtime_id: backupRuntimeB.id,
+          model: "gpt-5.4",
+          thinking_level: "medium",
+          on_errors: ["quota_exceeded", "runtime_offline", "transient"],
+        },
+        {
+          runtime_id: backupRuntimeA.id,
+          model: "claude-sonnet-4-6",
+          thinking_level: "high",
+          on_errors: ["quota_exceeded", "runtime_offline", "transient", "auth_failed"],
+        },
+      ],
+    },
+  });
+});

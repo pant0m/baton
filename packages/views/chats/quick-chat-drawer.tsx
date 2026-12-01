@@ -12,6 +12,7 @@ import { RuntimeCLIBadge } from "../shared/runtime-display";
 import { LoadFeedback } from "../shared/load-feedback";
 import { ChatAgentStartCards, orderStartableAgents } from "./chat-agent-start";
 import { ChatConversationAlerts, ChatConversationPane, useChatConversation } from "./chat-conversation";
+import { ChatSynthesisDialog } from "./chat-synthesis-dialog";
 import { useChatExecutorData } from "./new-chat-dialog";
 import type { QuickChatPrefill, QuickChatValue } from "../platform/quick-chat";
 
@@ -94,6 +95,7 @@ export function QuickChatDrawer({ quickChat }: { quickChat: QuickChatValue }) {
 
   function onKeyDown(event: KeyboardEvent<HTMLElement>) {
     if (event.key !== "Escape" || event.defaultPrevented || event.nativeEvent.isComposing) return;
+    if (event.target instanceof Element && event.target.closest("dialog")) return;
     event.preventDefault();
     closeDrawer();
   }
@@ -290,6 +292,7 @@ function QuickChatConversation({
   const {
     chatQuery, agentsQuery, runtimesQuery, membersQuery, detail, chat, notFound, agent, runtime, agentLabel, executor, draftStore,
   } = conversation;
+  const [synthesisOpen, setSynthesisOpen] = useState(false);
   const consumedPrefillRef = useRef<number | undefined>(undefined);
 
   useEffect(() => {
@@ -339,10 +342,27 @@ function QuickChatConversation({
               </div>
             )}
           </div>
+          {detail.messages.length > 0 && (
+            <Button
+              variant="secondary"
+              size="sm"
+              className="shrink-0"
+              onClick={() => setSynthesisOpen(true)}
+            >
+              {t("chatSynthesisOpen")}
+            </Button>
+          )}
         </div>
         <ChatConversationAlerts conversation={conversation} />
       </div>
       <ChatConversationPane conversation={conversation} compact />
+      {synthesisOpen && detail.messages.length > 0 && (
+        <ChatSynthesisDialog
+          chatId={chat.id}
+          messages={detail.messages}
+          onClose={() => setSynthesisOpen(false)}
+        />
+      )}
     </>
   );
 }

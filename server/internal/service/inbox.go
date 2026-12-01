@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	db "baton/server/pkg/db/generated"
@@ -71,7 +72,28 @@ func NewInboxService(pool *pgxpool.Pool, q *db.Queries, now func() time.Time) *I
 	return &InboxService{pool: pool, q: q, now: now}
 }
 
-func toInboxItemView(row db.EnrichedInboxItemRow) InboxItemView {
+type enrichedInboxFields struct {
+	ID              uuid.UUID
+	WorkspaceID     uuid.UUID
+	UserID          uuid.UUID
+	IssueID         pgtype.UUID
+	Kind            string
+	Title           string
+	Body            string
+	ActorType       string
+	ActorID         pgtype.UUID
+	Details         []byte
+	ReadAt          pgtype.Timestamptz
+	ArchivedAt      pgtype.Timestamptz
+	SnoozedUntil    pgtype.Timestamptz
+	ReturnedAt      pgtype.Timestamptz
+	CreatedAt       time.Time
+	IssueIdentifier string
+	IssueTitle      string
+	ActorName       string
+}
+
+func toInboxItemView(row enrichedInboxFields) InboxItemView {
 	details := json.RawMessage(row.Details)
 	if len(details) == 0 {
 		details = json.RawMessage("{}")
@@ -194,28 +216,42 @@ func (s *InboxService) List(ctx context.Context, wsID, userID uuid.UUID, tab str
 	}
 	var out InboxListResult
 	now := s.now()
+	nowTS := pgconv.Timestamptz(now)
 	err := pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
 		q := s.q.WithTx(tx)
-		var rows []db.EnrichedInboxItemRow
-		var err error
+		var items []InboxItemView
 		switch tab {
 		case "inbox":
-			rows, err = q.ListInboxItems(ctx, db.ListInboxItemsParams{WorkspaceID: wsID, UserID: userID, Now: now, PageSize: limit})
+			rows, err := q.ListInboxItems(ctx, db.ListInboxItemsParams{WorkspaceID: wsID, UserID: userID, Now: nowTS, PageSize: limit})
+			if err != nil {
+				return fmt.Errorf("list inbox items: %w", err)
+			}
+			items = make([]InboxItemView, 0, len(rows))
+			for _, r := range rows {
+				items = append(items, toInboxItemView(enrichedInboxFields(r)))
+			}
 		case "snoozed":
-			rows, err = q.ListSnoozedInboxItems(ctx, db.ListSnoozedInboxItemsParams{WorkspaceID: wsID, UserID: userID, Now: now, PageSize: limit})
+			rows, err := q.ListSnoozedInboxItems(ctx, db.ListSnoozedInboxItemsParams{WorkspaceID: wsID, UserID: userID, Now: nowTS, PageSize: limit})
+			if err != nil {
+				return fmt.Errorf("list inbox items: %w", err)
+			}
+			items = make([]InboxItemView, 0, len(rows))
+			for _, r := range rows {
+				items = append(items, toInboxItemView(enrichedInboxFields(r)))
+			}
 		case "archived":
-			rows, err = q.ListArchivedInboxItems(ctx, db.ListArchivedInboxItemsParams{WorkspaceID: wsID, UserID: userID, PageSize: limit})
+			rows, err := q.ListArchivedInboxItems(ctx, db.ListArchivedInboxItemsParams{WorkspaceID: wsID, UserID: userID, PageSize: limit})
+			if err != nil {
+				return fmt.Errorf("list inbox items: %w", err)
+			}
+			items = make([]InboxItemView, 0, len(rows))
+			for _, r := range rows {
+				items = append(items, toInboxItemView(enrichedInboxFields(r)))
+			}
 		}
-		if err != nil {
-			return fmt.Errorf("list inbox items: %w", err)
-		}
-		unread, err := q.CountUnreadInboxItems(ctx, db.CountUnreadInboxItemsParams{WorkspaceID: wsID, UserID: userID, Now: now})
+		unread, err := q.CountUnreadInboxItems(ctx, db.CountUnreadInboxItemsParams{WorkspaceID: wsID, UserID: userID, Now: nowTS})
 		if err != nil {
 			return fmt.Errorf("count unread inbox items: %w", err)
-		}
-		items := make([]InboxItemView, 0, len(rows))
-		for _, r := range rows {
-			items = append(items, toInboxItemView(r))
 		}
 		out = InboxListResult{Items: items, UnreadCount: unread}
 		return nil
@@ -241,7 +277,7 @@ func (s *InboxService) mutateItem(ctx context.Context, wsID, userID, id uuid.UUI
 		if err != nil {
 			return fmt.Errorf("read inbox item: %w", err)
 		}
-		item = toInboxItemView(row)
+		item = toInboxItemView(enrichedInboxFields(row))
 		return nil
 	})
 	if err == nil {

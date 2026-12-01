@@ -1,5 +1,6 @@
 import { z } from "zod";
-import { timestamp, withUnknown } from "../api/work-fields";
+import { timestamp, withUnknown, type ActorInput, type Priority } from "../api/work-fields";
+import { IssueDetailSchema } from "../issues/schema";
 import { RunInputSchema, RunSchema, RunStatusSchema } from "../runs/schema";
 
 export const PendingDraftRecoverySchema = z.object({
@@ -149,6 +150,48 @@ export const StopChatRunResponseSchema = z.object({
   restoredDraft: row.restored_draft ?? null,
 }));
 
+export const SynthesizedSubtaskSchema = z.object({
+  title: z.string(),
+  description: z.string().nullish().transform(value => value ?? ""),
+  depends_on_indices: z.array(z.number().int().nonnegative()).nullish().transform(items => items ?? []),
+}).transform(({ depends_on_indices, ...subtask }) => ({
+  ...subtask,
+  dependsOnIndices: depends_on_indices,
+}));
+
+export const SynthesizedChatDraftSchema = z.object({
+  title: z.string(),
+  description: z.string().nullish().transform(value => value ?? ""),
+  acceptance_criteria: z.string().nullish().transform(value => value ?? ""),
+  suggested_subtasks: z.array(SynthesizedSubtaskSchema).nullish().transform(items => items ?? []),
+  source_message_ids: z.array(z.string()).nullish().transform(items => items ?? []),
+}).transform(({ acceptance_criteria, suggested_subtasks, source_message_ids, ...draft }) => ({
+  ...draft,
+  acceptanceCriteria: acceptance_criteria,
+  suggestedSubtasks: suggested_subtasks,
+  sourceMessageIds: source_message_ids,
+}));
+
+const SynthesizedChatDraftEnvelopeSchema = z.object({
+  draft: SynthesizedChatDraftSchema,
+}).transform(({ draft }) => draft);
+
+export function parseSynthesizedChatDraftResponse(data: unknown): SynthesizedChatDraft {
+  const envelope = SynthesizedChatDraftEnvelopeSchema.safeParse(data);
+  if (envelope.success) return envelope.data;
+  return SynthesizedChatDraftSchema.parse(data);
+}
+
+export const PublishedIssueBundleSchema = z.object({
+  parent: IssueDetailSchema,
+  subtasks: z.array(IssueDetailSchema).nullish().transform(items => items ?? []),
+  dependencies_created: z.number().int().nonnegative().optional().default(0),
+}).transform(({ parent, subtasks, dependencies_created }) => ({
+  parent,
+  subtasks,
+  dependenciesCreated: dependencies_created,
+}));
+
 export type ChatVisibility = z.infer<typeof ChatVisibilitySchema>;
 export type ChatVisibilityFilter = "all" | ChatVisibility;
 export type PendingDraftRecovery = z.infer<typeof PendingDraftRecoverySchema>;
@@ -162,6 +205,67 @@ export type ChatRunSummary = z.infer<typeof ChatRunSummarySchema>;
 export type ChatDetail = z.infer<typeof ChatDetailSchema>;
 export type SendChatMessageResponse = z.infer<typeof SendChatMessageResponseSchema>;
 export type StopChatRunResponse = z.infer<typeof StopChatRunResponseSchema>;
+export type SynthesizedSubtask = z.infer<typeof SynthesizedSubtaskSchema>;
+export type SynthesizedChatDraft = z.infer<typeof SynthesizedChatDraftSchema>;
+export type PublishedIssueBundle = z.infer<typeof PublishedIssueBundleSchema>;
+
+export interface SynthesizeChatDraftInput {
+  messageIds?: readonly string[];
+}
+
+export interface PublishChatIssueBundleSubtaskInput {
+  title: string;
+  description?: string;
+  dependsOnIndices?: readonly number[];
+}
+
+export interface PublishChatIssueBundleInput {
+  sourceMessageId: string;
+  title: string;
+  description?: string;
+  acceptanceCriteria?: string;
+  projectId?: string | null;
+  priority?: Exclude<Priority, "unknown">;
+  assignee?: ActorInput | null;
+  assigneeType?: ActorInput["type"] | "";
+  assigneeId?: string | null;
+  subtasks?: readonly PublishChatIssueBundleSubtaskInput[];
+}
+
+export function synthesizeChatDraftBody(input: SynthesizeChatDraftInput = {}) {
+  return {
+    ...(input.messageIds !== undefined ? { message_ids: [...input.messageIds] } : {}),
+  };
+}
+
+export function publishChatIssueBundleBody(input: PublishChatIssueBundleInput) {
+  const assigneeType = input.assignee !== undefined
+    ? (input.assignee ? input.assignee.type : "")
+    : input.assigneeType;
+  const assigneeId = input.assignee !== undefined
+    ? (input.assignee ? input.assignee.id : null)
+    : input.assigneeId;
+
+  return {
+    source_message_id: input.sourceMessageId,
+    title: input.title,
+    ...(input.description !== undefined ? { description: input.description } : {}),
+    ...(input.acceptanceCriteria !== undefined ? { acceptance_criteria: input.acceptanceCriteria } : {}),
+    ...(input.projectId !== undefined ? { project_id: input.projectId } : {}),
+    ...(input.priority !== undefined ? { priority: input.priority } : {}),
+    ...(assigneeType !== undefined ? { assignee_type: assigneeType } : {}),
+    ...(assigneeId !== undefined ? { assignee_id: assigneeId } : {}),
+    ...(input.subtasks !== undefined
+      ? {
+          subtasks: input.subtasks.map((sub) => ({
+            title: sub.title,
+            ...(sub.description !== undefined ? { description: sub.description } : {}),
+            ...(sub.dependsOnIndices !== undefined ? { depends_on_indices: [...sub.dependsOnIndices] } : {}),
+          })),
+        }
+      : {}),
+  };
+}
 
 export interface ListChatsInput {
   includeArchived?: boolean;

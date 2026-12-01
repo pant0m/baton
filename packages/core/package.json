@@ -39,7 +39,8 @@
     "./plugins": "./plugins/index.ts",
     "./pull-requests": "./pull-requests/index.ts",
     "./quick-actions": "./quick-actions/index.ts",
-    "./autopilots": "./autopilots/index.ts"
+    "./autopilots": "./autopilots/index.ts",
+    "./reviews": "./reviews/index.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",

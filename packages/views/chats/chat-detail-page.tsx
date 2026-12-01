@@ -17,6 +17,7 @@ import { RuntimeCLIBadge, RuntimeStatus } from "../shared/runtime-display";
 import { LoadFeedback } from "../shared/load-feedback";
 import { chatErrorMessage } from "./chat-composer";
 import { ChatConversationAlerts, ChatConversationPane, useChatConversation } from "./chat-conversation";
+import { ChatSynthesisDialog } from "./chat-synthesis-dialog";
 
 export function ChatDetailPage({ id }: { id: string }) {
   const workspace = useWorkspace();
@@ -30,6 +31,7 @@ export function ChatDetailPage({ id }: { id: string }) {
 
   const [deletingId, setDeletingId] = useState<string>();
   const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const [synthesisOpen, setSynthesisOpen] = useState(false);
   const [editingTitle, setEditingTitle] = useState(false);
   const [titleDraft, setTitleDraft] = useState("");
   const [titleError, setTitleError] = useState<string>();
@@ -208,50 +210,63 @@ export function ChatDetailPage({ id }: { id: string }) {
             </div>
           </div>
 
-          {canManageChat && (
+          {(detail.messages.length > 0 || canManageChat) && (
             <div className="flex flex-wrap items-center gap-1.5">
-              {!chat.archivedAt && (
+              {detail.messages.length > 0 && (
                 <Button
-                  variant="ghost"
+                  variant="secondary"
                   className="min-h-8 px-2.5 py-1 text-caption"
-                  loading={updateChat.isPending && !editingTitle}
-                  onClick={() => updateChat.mutate({
-                    id: chat.id,
-                    input: { visibility: chat.visibility === "workspace" ? "private" : "workspace" },
-                  })}
+                  onClick={() => setSynthesisOpen(true)}
                 >
-                  {t(chat.visibility === "workspace" ? "chatMakePrivate" : "chatMakeWorkspace")}
+                  {t("chatSynthesisOpen")}
                 </Button>
               )}
-              {chat.archivedAt ? (
-                <Button
-                  variant="ghost"
-                  className="min-h-8 px-2.5 py-1 text-caption"
-                  loading={restoreChat.isPending}
-                  onClick={() => restoreChat.mutate(chat.id)}
-                >
-                  {t("chatRestore")}
-                </Button>
-              ) : (
-                <Button
-                  variant="ghost"
-                  className="min-h-8 px-2.5 py-1 text-caption"
-                  loading={archiveChat.isPending}
-                  onClick={() => archiveChat.mutate(chat.id)}
-                >
-                  {t("chatArchive")}
-                </Button>
+              {canManageChat && (
+                <>
+                  {!chat.archivedAt && (
+                    <Button
+                      variant="ghost"
+                      className="min-h-8 px-2.5 py-1 text-caption"
+                      loading={updateChat.isPending && !editingTitle}
+                      onClick={() => updateChat.mutate({
+                        id: chat.id,
+                        input: { visibility: chat.visibility === "workspace" ? "private" : "workspace" },
+                      })}
+                    >
+                      {t(chat.visibility === "workspace" ? "chatMakePrivate" : "chatMakeWorkspace")}
+                    </Button>
+                  )}
+                  {chat.archivedAt ? (
+                    <Button
+                      variant="ghost"
+                      className="min-h-8 px-2.5 py-1 text-caption"
+                      loading={restoreChat.isPending}
+                      onClick={() => restoreChat.mutate(chat.id)}
+                    >
+                      {t("chatRestore")}
+                    </Button>
+                  ) : (
+                    <Button
+                      variant="ghost"
+                      className="min-h-8 px-2.5 py-1 text-caption"
+                      loading={archiveChat.isPending}
+                      onClick={() => archiveChat.mutate(chat.id)}
+                    >
+                      {t("chatArchive")}
+                    </Button>
+                  )}
+                  <Button
+                    variant="ghost"
+                    className="min-h-8 px-2.5 py-1 text-caption text-danger-ink hover:bg-danger-surface"
+                    onClick={() => {
+                      deleteChat.reset();
+                      setConfirmingDelete(true);
+                    }}
+                  >
+                    {t("chatDelete")}
+                  </Button>
+                </>
               )}
-              <Button
-                variant="ghost"
-                className="min-h-8 px-2.5 py-1 text-caption text-danger-ink hover:bg-danger-surface"
-                onClick={() => {
-                  deleteChat.reset();
-                  setConfirmingDelete(true);
-                }}
-              >
-                {t("chatDelete")}
-              </Button>
             </div>
           )}
         </div>
@@ -261,6 +276,14 @@ export function ChatDetailPage({ id }: { id: string }) {
       </header>
 
       <ChatConversationPane conversation={conversation} />
+
+      {synthesisOpen && detail.messages.length > 0 && (
+        <ChatSynthesisDialog
+          chatId={chat.id}
+          messages={detail.messages}
+          onClose={() => setSynthesisOpen(false)}
+        />
+      )}
 
       {confirmingDelete && canManageChat && (
         <ConfirmDialog

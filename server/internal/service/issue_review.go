@@ -261,7 +261,17 @@ func (s *IssueService) DecideReview(ctx context.Context, ws uuid.UUID, ref strin
 	} else if actor.ID != round.ReviewerID {
 		return IssueMoveResult{}, ErrReviewForbidden
 	}
-	decision.Reason, err = validatedReviewText(decision.Reason, "reason", decision.State != "approved")
+	reasonRequired := decision.State != "approved"
+	if decision.State == "returned" && strings.TrimSpace(decision.Reason) == "" {
+		comments, cErr := s.queries.ListReviewLineComments(ctx, db.ListReviewLineCommentsParams{WorkspaceID: ws, ReviewID: round.ID})
+		if cErr != nil {
+			return IssueMoveResult{}, fmt.Errorf("list review line comments: %w", cErr)
+		}
+		if len(comments) > 0 {
+			reasonRequired = false
+		}
+	}
+	decision.Reason, err = validatedReviewText(decision.Reason, "reason", reasonRequired)
 	if err != nil {
 		return IssueMoveResult{}, err
 	}
@@ -303,14 +313,26 @@ func signReview(ctx context.Context, q *db.Queries, actor Actor, issue db.Issue,
 	if r.ID != decision.ID || r.State != "pending" {
 		return r, ErrReviewConflict
 	}
+	reason := decision.Reason
 	if decision.State == "returned" {
 		gate, found := findIssueStep(steps, r.StatusKey)
 		if !found || !reviewReturnTarget(target) || target.Position >= gate.Position || r.BackStatusKey.Valid && r.BackStatusKey.String != target.StatusKey {
 			return r, ErrValidation{Field: "back_status_key", Message: "choose an earlier executable step"}
 		}
+		comments, err := q.ListReviewLineComments(ctx, db.ListReviewLineCommentsParams{WorkspaceID: r.WorkspaceID, ReviewID: r.ID})
+		if err != nil {
+			return r, fmt.Errorf("list review line comments for return: %w", err)
+		}
+		if section := formatReviewLineCommentsMarkdown(comments); section != "" {
+			if reason == "" {
+				reason = section
+			} else {
+				reason = reason + "\n\n" + section
+			}
+		}
 	}
 	r, err := q.DecideIssueReview(ctx, db.DecideIssueReviewParams{WorkspaceID: r.WorkspaceID, IssueID: r.IssueID, ID: r.ID, State: decision.State,
-		DecisionBy: pgconv.UUID(actor.ID), DecisionReason: decision.Reason, DecidedAt: pgconv.Timestamptz(now)})
+		DecisionBy: pgconv.UUID(actor.ID), DecisionReason: reason, DecidedAt: pgconv.Timestamptz(now)})
 	if err != nil {
 		return r, err
 	}

@@ -4,8 +4,12 @@ import { IssueAttachmentListSchema } from "../../attachments/schema";
 import { upload } from "../../attachments/upload";
 import { CommentSchema, CommentListSchema, CreateCommentResponseSchema } from "../../comments/schema";
 import { SquadEnvelopeSchema, SquadListSchema, SquadArchiveResultSchema, SquadBriefPreviewListSchema, squadBody } from "../../squads/schema";
-import { ChatEnvelopeSchema, ChatDetailSchema, ChatListPageSchema, SendChatMessageResponseSchema, StopChatRunResponseSchema } from "../../chats/schema";
+import {
+  ChatEnvelopeSchema, ChatDetailSchema, ChatListPageSchema, SendChatMessageResponseSchema, StopChatRunResponseSchema,
+  PublishedIssueBundleSchema, parseSynthesizedChatDraftResponse, publishChatIssueBundleBody, synthesizeChatDraftBody,
+} from "../../chats/schema";
 import { RunEventPageSchema } from "../../runs/schema";
+import { SquadActiveGraphSchema } from "../../issues/dag-schema";
 import { IssueDetailSchema, issueBody } from "../../issues/schema";
 import type { ApiClient } from "../client-contract";
 import { type RequestContext, responseError, truncated, withQuery } from "../request";
@@ -23,6 +27,9 @@ export function collaborationEndpoints({ request, baseUrl, options, requestHeade
     },
     getSquadBriefPreview(id, scope = {}) {
       return request(() => `${squadPath(id)}/brief-preview`, scope, data => SquadBriefPreviewListSchema.parse(data));
+    },
+    getSquadActiveGraph(id, scope = {}) {
+      return request(() => `${squadPath(id)}/active-graph`, scope, data => SquadActiveGraphSchema.parse(data));
     },
     createSquad(input) {
       return request(squadsPath, { method: "POST", body: squadBody(input) }, data => SquadEnvelopeSchema.parse(data));
@@ -114,6 +121,20 @@ export function collaborationEndpoints({ request, baseUrl, options, requestHeade
         const row = z.object({ issue_id: z.string().nullable(), deleted_issue_id: z.string().optional() }).parse(data);
         return { issueId: row.issue_id, deletedIssueId: row.deleted_issue_id };
       });
+    },
+    synthesizeChatDraft(chatId, input = {}, scope = {}) {
+      return request(
+        () => `${chatPath(chatId)}/synthesize-draft`,
+        { ...scope, method: "POST", body: synthesizeChatDraftBody(input) },
+        data => parseSynthesizedChatDraftResponse(data),
+      );
+    },
+    publishChatIssueBundle(chatId, input, scope = {}) {
+      return request(
+        () => `${chatPath(chatId)}/publish-issue-bundle`,
+        { ...scope, method: "POST", body: publishChatIssueBundleBody(input) },
+        data => PublishedIssueBundleSchema.parse(data),
+      );
     },
     listComments(issueId, scope = {}) {
       return request(() => `${issuePath(issueId)}/comments`, scope, (data, headers) => ({

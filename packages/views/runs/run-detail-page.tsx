@@ -2,7 +2,7 @@
 
 import { paths, runEventsQueryOptions, runQueryOptions, runUsageQueryOptions, type RunUsageEntry } from "@baton/core";
 import {
-  Avatar, Button, Callout, CopyButton, DataTable, TableBody, TableCell, TableHead, TableHeaderCell, TableRow, useCopy,
+  Avatar, Badge, Button, buttonClassName, Callout, CopyButton, DataTable, TableBody, TableCell, TableHead, TableHeaderCell, TableRow, useCopy,
 } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
@@ -178,10 +178,43 @@ export function RunDetailPage({ slug, id }: { slug: string; id: string }) {
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex min-w-0 flex-wrap items-center gap-3">
             <h1 className="text-title font-semibold tracking-tight">{t("runDetail")}</h1>
-            {run && <><RunStatusBadge status={run.status} /><RunWaitReasonText {...run} /></>}
+            {run && (
+              <>
+                <RunStatusBadge status={run.status} />
+                {(run.routeIndex > 0 || run.routeReason) && (
+                  <>
+                    <Badge tone="warning">
+                      {run.routeReason
+                        ? t("runFailoverBadge", { hop: run.routeIndex, reason: run.routeReason })
+                        : t("runFailoverBadgeNoReason", { hop: run.routeIndex })}
+                    </Badge>
+                    {run.effectiveModel && (
+                      <Badge tone="neutral">{t("runFailoverEffectiveModel", { model: run.effectiveModel })}</Badge>
+                    )}
+                    {run.routedFromRunId && (
+                      <NavigationLink
+                        variant="inline"
+                        className="text-caption"
+                        href={paths.runCompare(slug, run.routedFromRunId, run.id)}
+                      >
+                        {t("runCompareFailoverSource")}
+                      </NavigationLink>
+                    )}
+                  </>
+                )}
+                <RunWaitReasonText {...run} />
+              </>
+            )}
           </div>
           {run && (
             <div className="flex flex-wrap items-start gap-2">
+              <NavigationLink
+                variant="title"
+                className={buttonClassName({ variant: "secondary", size: "sm" })}
+                href={run.retryOfRunId ? paths.runCompare(slug, run.retryOfRunId, run.id) : paths.runCompare(slug, run.id)}
+              >
+                {t("runCompareAction")}
+              </NavigationLink>
               <RunExportActions key={`export:${run.id}`} runId={run.id} workspaceId={workspaceId} />
               <RunRetryButton key={`retry:${run.id}`} run={run} onRetried={retried => push(paths.run(slug, retried.id))} />
               <RunStopButton key={run.id} run={run} />

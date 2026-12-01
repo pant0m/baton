@@ -5,8 +5,12 @@ import {
   pluginsQueryOptions,
   useCreatePluginMutation,
   useDeletePluginMutation,
+  useInstallGitPluginMutation,
   useInstallPluginTemplateMutation,
+  usePreviewGitPluginMutation,
+  useSyncGitPluginMutation,
   useUpdatePluginMutation,
+  type GitPluginPreview,
   type Plugin,
   type PluginFileInput,
   type PluginTemplate,
@@ -22,6 +26,7 @@ import {
   DialogFooter,
   DialogForm,
   Field,
+  Input,
   Textarea,
 } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
@@ -65,6 +70,15 @@ function parseJsonObject(raw: string): Record<string, unknown> | null {
   }
 }
 
+function isValidHttpsUrl(raw: string): boolean {
+  try {
+    const parsed = new URL(raw);
+    return parsed.protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
 export function PluginsSettingsPage() {
   const api = useApi();
   const workspace = useWorkspace();
@@ -73,10 +87,14 @@ export function PluginsSettingsPage() {
   const pluginsQuery = useQuery(pluginsQueryOptions(api, workspace.id));
   const catalogQuery = useQuery(pluginCatalogQueryOptions(api, workspace.id));
   const installTemplate = useInstallPluginTemplateMutation(api, workspace.id);
+  const syncGitPlugin = useSyncGitPluginMutation(api, workspace.id);
   const updatePlugin = useUpdatePluginMutation(api, workspace.id);
   const deletePlugin = useDeletePluginMutation(api, workspace.id);
 
+  const [gitInstallOpen, setGitInstallOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
+  const [syncConfirmPlugin, setSyncConfirmPlugin] = useState<Plugin>();
+  const [syncingId, setSyncingId] = useState<string>();
   const [uninstalling, setUninstalling] = useState<Plugin>();
   const [installingKey, setInstallingKey] = useState<string>();
   const [togglingKey, setTogglingKey] = useState<string>();
@@ -115,6 +133,19 @@ export function PluginsSettingsPage() {
     }
   }
 
+  async function handleSyncGit(plugin: Plugin, trustMcp?: boolean) {
+    if (!canManage || syncGitPlugin.isPending) return;
+    setActionError(undefined);
+    setSyncingId(plugin.id);
+    try {
+      await syncGitPlugin.mutateAsync({ id: plugin.id, ...(trustMcp !== undefined ? { trustMcp } : {}) });
+    } catch (cause) {
+      setActionError(errorMessage(cause));
+    } finally {
+      setSyncingId(undefined);
+    }
+  }
+
   return (
     <section className="grid gap-6">
       <header className="flex flex-wrap items-start justify-between gap-3">
@@ -123,9 +154,14 @@ export function PluginsSettingsPage() {
           <p className="text-[13.5px] text-muted">{t("pluginsIntro")}</p>
         </div>
         {canManage && (
-          <Button onClick={() => setImportOpen(true)}>
-            {t("pluginsImportButton")}
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button onClick={() => setGitInstallOpen(true)}>
+              {t("pluginsGitInstallButton")}
+            </Button>
+            <Button variant="secondary" onClick={() => setImportOpen(true)}>
+              {t("pluginsImportButton")}
+            </Button>
+          </div>
         )}
       </header>
 
@@ -141,12 +177,15 @@ export function PluginsSettingsPage() {
         {plugins.length > 0 && (
           <ul aria-label={t("pluginsInstalledTitle")} className="divide-y divide-divider">
             {plugins.map(plugin => {
-              const isTemplate = plugin.sourceKind === "template" || Boolean(plugin.templateKey);
+              const isGit = plugin.sourceKind === "git";
+              const isTemplate = !isGit && (plugin.sourceKind === "template" || Boolean(plugin.templateKey));
               const fileCount = plugin.fileCount || plugin.files?.length || 0;
               const hookCount = countHooks(plugin.hooksJson);
               const mcpCount = countMcps(plugin.mcpJson);
               const busyEnabled = togglingKey === `${plugin.id}:enabled`;
               const busyAutoBind = togglingKey === `${plugin.id}:autoBind`;
+              const busySync = syncingId === plugin.id && syncGitPlugin.isPending;
+              const shortSha = plugin.sourceCommitSha ? plugin.sourceCommitSha.slice(0, 7) : "";
               return (
                 <li key={plugin.id} className="grid gap-3 py-3.5 first:pt-0 last:pb-0">
                   <div className="flex flex-wrap items-start justify-between gap-3">
@@ -156,9 +195,14 @@ export function PluginsSettingsPage() {
                         {plugin.version && (
                           <Badge tone="neutral">v{plugin.version}</Badge>
                         )}
-                        <Badge tone={isTemplate ? "info" : "neutral"}>
-                          {t(isTemplate ? "pluginSourceTemplate" : "pluginSourceCustom")}
+                        <Badge tone={isGit || isTemplate ? "info" : "neutral"}>
+                          {t(isGit ? "pluginSourceGit" : isTemplate ? "pluginSourceTemplate" : "pluginSourceCustom")}
                         </Badge>
+                        {isGit && shortSha && (
+                          <code className="rounded-control border border-divider bg-canvas px-1.5 py-0.5 font-mono text-dense text-muted">
+                            {shortSha}
+                          </code>
+                        )}
                       </div>
                       {plugin.description && (
                         <p className="text-caption text-muted wrap-anywhere">{plugin.description}</p>
@@ -186,6 +230,24 @@ export function PluginsSettingsPage() {
                           onChange={checked => { void handleToggle(plugin, { autoBind: checked }); }}
                         />
                       </div>
+                      {canManage && isGit && (
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          loading={busySync}
+                          disabled={syncGitPlugin.isPending}
+                          onClick={() => {
+                            if (mcpCount > 0) {
+                              syncGitPlugin.reset();
+                              setSyncConfirmPlugin(plugin);
+                            } else {
+                              void handleSyncGit(plugin);
+                            }
+                          }}
+                        >
+                          {t("pluginGitSync")}
+                        </Button>
+                      )}
                       {canManage && (
                         <Button
                           variant="ghost"
@@ -263,8 +325,43 @@ export function PluginsSettingsPage() {
         )}
       </SettingsCard>
 
+      {canManage && gitInstallOpen && (
+        <GitInstallPluginDialog onClose={() => setGitInstallOpen(false)} />
+      )}
+
       {canManage && importOpen && (
         <ImportPluginDialog onClose={() => setImportOpen(false)} />
+      )}
+
+      {canManage && syncConfirmPlugin && (
+        <ConfirmDialog
+          title={t("pluginGitSyncConfirmTitle")}
+          confirmLabel={t("pluginGitSyncConfirmAction")}
+          cancelLabel={t("cancel")}
+          pending={syncGitPlugin.isPending}
+          error={syncGitPlugin.isError ? errorMessage(syncGitPlugin.error) : undefined}
+          onClose={() => {
+            syncGitPlugin.reset();
+            setSyncConfirmPlugin(undefined);
+          }}
+          onConfirm={() => {
+            setSyncingId(syncConfirmPlugin.id);
+            syncGitPlugin.mutate(
+              { id: syncConfirmPlugin.id, trustMcp: true },
+              {
+                onSuccess: () => setSyncConfirmPlugin(undefined),
+                onSettled: () => setSyncingId(undefined),
+              },
+            );
+          }}
+        >
+          <p className="text-muted">
+            {t("pluginGitSyncConfirmBody", {
+              name: syncConfirmPlugin.name,
+              count: countMcps(syncConfirmPlugin.mcpJson),
+            })}
+          </p>
+        </ConfirmDialog>
       )}
 
       {canManage && uninstalling && (
@@ -478,6 +575,237 @@ function ImportPluginDialog({ onClose }: { onClose: () => void }) {
         <DialogFooter>
           <Button type="submit" loading={createPlugin.isPending}>{t("pluginsImportSubmit")}</Button>
           <Button variant="ghost" disabled={createPlugin.isPending} onClick={onClose}>{t("cancel")}</Button>
+        </DialogFooter>
+      </DialogForm>
+    </Dialog>
+  );
+}
+
+function GitInstallPluginDialog({ onClose }: { onClose: () => void }) {
+  const api = useApi();
+  const workspace = useWorkspace();
+  const previewGit = usePreviewGitPluginMutation(api, workspace.id);
+  const installGit = useInstallGitPluginMutation(api, workspace.id);
+
+  const [url, setUrl] = useState("");
+  const [ref, setRef] = useState("");
+  const [preview, setPreview] = useState<GitPluginPreview | null>(null);
+  const [trustMcp, setTrustMcp] = useState(false);
+  const [autoBind, setAutoBind] = useState(false);
+  const [urlError, setUrlError] = useState<string>();
+  const [actionError, setActionError] = useState<string>();
+
+  const busy = previewGit.isPending || installGit.isPending;
+
+  async function handlePreview() {
+    if (busy) return;
+    const trimmedUrl = url.trim();
+    if (!isValidHttpsUrl(trimmedUrl)) {
+      setUrlError(t("pluginsGitUrlInvalid"));
+      return;
+    }
+    setUrlError(undefined);
+    setActionError(undefined);
+    setTrustMcp(false);
+    try {
+      const trimmedRef = ref.trim();
+      const next = await previewGit.mutateAsync({
+        url: trimmedUrl,
+        ...(trimmedRef ? { ref: trimmedRef } : {}),
+      });
+      setPreview(next);
+    } catch (cause) {
+      setPreview(null);
+      setActionError(errorMessage(cause));
+    }
+  }
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (busy) return;
+    if (!preview) {
+      await handlePreview();
+      return;
+    }
+    if (preview.requiresMcpTrust && !trustMcp) return;
+    setActionError(undefined);
+    try {
+      const trimmedRef = ref.trim();
+      await installGit.mutateAsync({
+        url: url.trim(),
+        ...(trimmedRef ? { ref: trimmedRef } : {}),
+        trustMcp: preview.requiresMcpTrust ? trustMcp : false,
+        autoBind,
+        enabled: true,
+      });
+      onClose();
+    } catch (cause) {
+      setActionError(errorMessage(cause));
+    }
+  }
+
+  const shortSha = preview?.sourceCommitSha ? preview.sourceCommitSha.slice(0, 7) : "";
+  const installBlocked = !preview || busy || (preview.requiresMcpTrust && !trustMcp);
+
+  return (
+    <Dialog title={t("pluginsGitDialogTitle")} busy={busy} size="lg" onClose={onClose}>
+      <DialogForm noValidate onSubmit={event => { void submit(event); }}>
+        <DialogBody>
+          <div className="grid min-w-0 gap-4">
+            {actionError && <Callout tone="warning" role="alert">{actionError}</Callout>}
+
+            <div className="grid gap-3">
+              <p className="text-caption font-semibold text-muted">{t("pluginsGitStep1Label")}</p>
+              <Field label={t("pluginsGitUrlLabel")} error={urlError}>
+                {props => (
+                  <Input
+                    {...props}
+                    autoFocus
+                    required
+                    type="url"
+                    spellCheck={false}
+                    disabled={busy}
+                    placeholder={t("pluginsGitUrlPlaceholder")}
+                    value={url}
+                    onChange={event => {
+                      setUrl(event.currentTarget.value);
+                      setUrlError(undefined);
+                      setActionError(undefined);
+                      setPreview(null);
+                      setTrustMcp(false);
+                    }}
+                  />
+                )}
+              </Field>
+              <div className="flex flex-wrap items-end gap-3">
+                <div className="min-w-0 flex-1">
+                  <Field label={t("pluginsGitRefLabel")}>
+                    {props => (
+                      <Input
+                        {...props}
+                        spellCheck={false}
+                        disabled={busy}
+                        placeholder={t("pluginsGitRefPlaceholder")}
+                        value={ref}
+                        onChange={event => {
+                          setRef(event.currentTarget.value);
+                          setActionError(undefined);
+                          setPreview(null);
+                          setTrustMcp(false);
+                        }}
+                      />
+                    )}
+                  </Field>
+                </div>
+                <Button
+                  variant={preview ? "secondary" : "primary"}
+                  loading={previewGit.isPending}
+                  disabled={installGit.isPending}
+                  onClick={() => { void handlePreview(); }}
+                >
+                  {t("pluginsGitPreviewAction")}
+                </Button>
+              </div>
+            </div>
+
+            {preview && (
+              <div className="grid gap-3 border-t border-divider pt-4">
+                <p className="text-caption font-semibold text-muted">{t("pluginsGitStep2Label")}</p>
+                <div className="grid gap-2.5 rounded-panel border border-divider bg-canvas p-4">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <strong className="text-body font-semibold text-ink wrap-anywhere">{preview.name}</strong>
+                    {preview.version && <Badge tone="neutral">v{preview.version}</Badge>}
+                    {shortSha && (
+                      <code className="rounded-control border border-divider bg-surface px-1.5 py-0.5 font-mono text-dense text-muted">
+                        {shortSha}
+                      </code>
+                    )}
+                  </div>
+                  {preview.description && (
+                    <p className="text-caption leading-relaxed text-muted wrap-anywhere">{preview.description}</p>
+                  )}
+                  <p className="text-caption tabular-nums text-muted">
+                    {t("pluginTemplateCapabilities", {
+                      skills: preview.skillCount,
+                      hooks: preview.hookCount,
+                      mcp: preview.mcpCount,
+                    })}
+                  </p>
+                  <div className="grid gap-1.5 border-t border-divider pt-2.5">
+                    <span className="text-caption font-medium text-ink">
+                      {t("pluginsGitFilesTitle", { count: preview.files.length })}
+                    </span>
+                    {preview.files.length === 0 ? (
+                      <p className="text-caption text-muted">{t("pluginsGitFilesEmpty")}</p>
+                    ) : (
+                      <ul className="grid max-h-36 gap-1 overflow-y-auto text-caption text-muted">
+                        {preview.files.map(file => (
+                          <li key={file.relPath} className="flex items-center justify-between gap-2">
+                            <code className="truncate font-mono text-ink">{file.relPath}</code>
+                            {file.sizeBytes > 0 && (
+                              <span className="shrink-0 tabular-nums text-dense text-muted">{file.sizeBytes} B</span>
+                            )}
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                </div>
+
+                {preview.requiresMcpTrust && (
+                  <div className="grid gap-3">
+                    <Callout tone="warning" role="alert">
+                      <div className="grid gap-2">
+                        <p className="font-semibold">{t("pluginsGitMcpWarningTitle")}</p>
+                        <p className="text-caption">{t("pluginsGitMcpWarningBody")}</p>
+                        {preview.mcpServers.length > 0 && (
+                          <ul className="grid gap-1.5 text-caption">
+                            {preview.mcpServers.map(server => (
+                              <li
+                                key={server.name}
+                                className="flex flex-wrap items-center gap-2 rounded-control border border-warning-ink/20 bg-surface/80 px-2.5 py-1.5"
+                              >
+                                <strong className="font-medium text-ink">{server.name}</strong>
+                                {server.transport && <Badge tone="neutral">{server.transport}</Badge>}
+                                {server.commandOrUrl && (
+                                  <code className="font-mono text-dense text-ink wrap-anywhere">{server.commandOrUrl}</code>
+                                )}
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                      </div>
+                    </Callout>
+                    <label className="flex cursor-pointer items-center gap-2 text-control text-ink">
+                      <Checkbox
+                        checked={trustMcp}
+                        disabled={busy}
+                        onChange={event => setTrustMcp(event.currentTarget.checked)}
+                      />
+                      <span>{t("pluginsGitMcpTrustCheckbox")}</span>
+                    </label>
+                  </div>
+                )}
+
+                <label className="flex cursor-pointer items-center gap-2 text-control text-ink">
+                  <Checkbox
+                    checked={autoBind}
+                    disabled={busy}
+                    onChange={event => setAutoBind(event.currentTarget.checked)}
+                  />
+                  <span>{t("pluginAutoBindLabel")}</span>
+                </label>
+              </div>
+            )}
+          </div>
+        </DialogBody>
+        <DialogFooter>
+          {preview && (
+            <Button type="submit" loading={installGit.isPending} disabled={installBlocked}>
+              {t("pluginsGitInstallSubmit")}
+            </Button>
+          )}
+          <Button variant="ghost" disabled={busy} onClick={onClose}>{t("cancel")}</Button>
         </DialogFooter>
       </DialogForm>
     </Dialog>

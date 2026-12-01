@@ -48,6 +48,7 @@ const kindMeta: Record<string, { label: MessageKey; tone: BadgeTone }> = {
   review_requested: { label: "inboxKindReviewRequested", tone: "warning" },
   run_completed: { label: "inboxKindRunCompleted", tone: "success" },
   run_failed: { label: "inboxKindRunFailed", tone: "danger" },
+  run_failover: { label: "inboxKindRunFailover", tone: "warning" },
   pr_linked: { label: "inboxKindPrLinked", tone: "info" },
   pr_merged: { label: "inboxKindPrMerged", tone: "success" },
   autopilot_triggered: { label: "inboxKindAutopilotTriggered", tone: "neutral" },

@@ -443,6 +443,16 @@ func (h *Handler) listIssueChildren(w http.ResponseWriter, r *http.Request) {
 	}{Issues: out})
 }
 
+func (h *Handler) getIssueSubtaskGraph(w http.ResponseWriter, r *http.Request) {
+	ws, _, _ := middleware.WorkspaceFrom(r.Context())
+	graph, err := h.issues.SubtaskGraph(r.Context(), ws.ID, chi.URLParam(r, "issue"))
+	if err != nil {
+		h.writeIssueError(w, "get issue subtask graph", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, graph)
+}
+
 type issueActivityResponse struct {
 	ID        uuid.UUID       `json:"id"`
 	IssueID   uuid.UUID       `json:"issue_id"`
@@ -522,6 +532,8 @@ func (h *Handler) writeIssueError(w http.ResponseWriter, action string, err erro
 		conflictError(service.ErrReviewRequired, "review_required"),
 		conflictError(service.ErrReviewConflict, "review_conflict"),
 		forbiddenError(service.ErrReviewForbidden),
+		notFoundError(service.ErrReviewLineCommentNotFound),
+		forbiddenError(service.ErrReviewLineCommentForbidden),
 		notFoundError(service.ErrIssueNotFound),
 		notFoundError(service.ErrDependencyNotFound),
 		forbiddenError(service.ErrIssueDeleteForbidden),

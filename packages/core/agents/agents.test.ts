@@ -1,5 +1,13 @@
 import { expect, test, vi } from "vitest";
-import { AgentSchema, AgentWorkloadListSchema, AgentWorkloadSchema, agentBody, createApiClient } from "../index";
+import {
+  AgentFallbackRouteSchema,
+  AgentSchema,
+  AgentWorkloadListSchema,
+  AgentWorkloadSchema,
+  FallbackRouteErrorSchema,
+  agentBody,
+  createApiClient,
+} from "../index";
 
 const now = "2026-11-29T18:00:00Z";
 const baseAgent = {
@@ -178,4 +186,87 @@ test("AgentWorkloadSchema parses runCount and lastActiveAt with backwards-compat
     running: 0,
     last_active_at: "not-a-timestamp",
   })).toThrow();
+});
+
+test("AgentSchema and AgentFallbackRouteSchema parse fallback routes with unknown error fallback and serialize snake_case", async () => {
+  expect(AgentSchema.parse(baseAgent).fallbackRoutes).toEqual([]);
+  expect(AgentSchema.parse({ ...baseAgent, fallback_routes: null }).fallbackRoutes).toEqual([]);
+
+  expect(FallbackRouteErrorSchema.parse("quota_exceeded")).toBe("quota_exceeded");
+  expect(FallbackRouteErrorSchema.parse("future_error")).toBe("unknown");
+
+  const parsedRoute = AgentFallbackRouteSchema.parse({
+    runtime_id: "rt-backup",
+    model: "gpt-5.4",
+    thinking_level: "future_level",
+    on_errors: ["quota_exceeded", "auth_failed", "future_reason"],
+  });
+  expect(parsedRoute).toEqual({
+    runtimeId: "rt-backup",
+    model: "gpt-5.4",
+    thinkingLevel: "unknown",
+    onErrors: ["quota_exceeded", "auth_failed", "unknown"],
+  });
+
+  const agentWithRoutes = AgentSchema.parse({
+    ...baseAgent,
+    fallback_routes: [{
+      runtime_id: "rt-backup",
+      model: "claude-haiku-4-5",
+      thinking_level: "low",
+      on_errors: ["quota_exceeded", "runtime_offline"],
+    }],
+  });
+  expect(agentWithRoutes.fallbackRoutes).toEqual([{
+    runtimeId: "rt-backup",
+    model: "claude-haiku-4-5",
+    thinkingLevel: "low",
+    onErrors: ["quota_exceeded", "runtime_offline"],
+  }]);
+
+  expect(agentBody({
+    name: "Routed Agent",
+    fallbackRoutes: [{
+      runtimeId: "rt-backup",
+      model: "gpt-5.4",
+      thinkingLevel: "medium",
+      onErrors: ["quota_exceeded", "transient"],
+    }],
+  })).toMatchObject({
+    name: "Routed Agent",
+    fallback_routes: [{
+      runtime_id: "rt-backup",
+      model: "gpt-5.4",
+      thinking_level: "medium",
+      on_errors: ["quota_exceeded", "transient"],
+    }],
+  });
+
+  const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValueOnce(Response.json({
+    ...baseAgent,
+    fallback_routes: [{
+      runtime_id: "rt-backup",
+      model: "gpt-5.4",
+      thinking_level: "",
+      on_errors: ["heartbeat_expired"],
+    }],
+  }));
+  const api = createApiClient({ baseUrl: "", fetch, getWorkspaceId: () => "ws-1", getCsrfToken: () => "csrf" });
+  const updated = await api.updateAgent("agent-1", {
+    fallbackRoutes: [{ runtimeId: "rt-backup", model: "gpt-5.4", onErrors: ["heartbeat_expired"] }],
+  });
+  expect(updated.fallbackRoutes).toEqual([{
+    runtimeId: "rt-backup",
+    model: "gpt-5.4",
+    thinkingLevel: "",
+    onErrors: ["heartbeat_expired"],
+  }]);
+  expect(JSON.parse(String(fetch.mock.calls[0]?.[1]?.body))).toEqual({
+    fallback_routes: [{
+      runtime_id: "rt-backup",
+      model: "gpt-5.4",
+      thinking_level: "",
+      on_errors: ["heartbeat_expired"],
+    }],
+  });
 });

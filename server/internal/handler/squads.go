@@ -67,6 +67,20 @@ func (h *Handler) getSquadBriefPreview(w http.ResponseWriter, r *http.Request) {
 	}{Members: members})
 }
 
+func (h *Handler) getSquadActiveGraph(w http.ResponseWriter, r *http.Request) {
+	id, ok := readResourceID(w, r, "id")
+	if !ok {
+		return
+	}
+	ws, _, _ := middleware.WorkspaceFrom(r.Context())
+	graph, err := h.squads.ActiveGraph(r.Context(), ws.ID, id)
+	if err != nil {
+		h.collaborationError(w, "get squad active graph", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, graph)
+}
+
 func (h *Handler) createSquad(w http.ResponseWriter, r *http.Request) {
 	var in service.SquadInput
 	if !h.readCollaborationJSON(w, r, &in, 64<<10) {

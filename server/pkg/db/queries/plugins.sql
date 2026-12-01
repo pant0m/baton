@@ -1,6 +1,7 @@
 -- name: ListPlugins :many
 SELECT
     p.id, p.workspace_id, p.name, p.version, p.description, p.source_kind, p.template_key,
+    p.source_url, p.source_ref, p.source_subpath, p.source_commit_sha,
     p.enabled, p.auto_bind, p.manifest_json, p.hooks_json, p.mcp_json, p.created_by, p.created_at, p.updated_at,
     (SELECT count(*) FROM plugin_files pf WHERE pf.workspace_id = p.workspace_id AND pf.plugin_id = p.id)::int AS file_count
 FROM plugins p
@@ -86,3 +87,13 @@ ORDER BY lower(p.name), p.id;
 SELECT id FROM plugins
 WHERE workspace_id = $1 AND enabled AND auto_bind
 ORDER BY lower(name), id;
+
+-- name: UpdatePluginGitSource :one
+UPDATE plugins
+SET source_url = @source_url,
+    source_ref = @source_ref,
+    source_subpath = @source_subpath,
+    source_commit_sha = @source_commit_sha,
+    updated_at = @updated_at
+WHERE workspace_id = @workspace_id AND id = @id
+RETURNING *;

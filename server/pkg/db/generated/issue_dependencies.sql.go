@@ -151,6 +151,48 @@ func (q *Queries) IssueDependencyCounts(ctx context.Context, arg IssueDependency
 	return items, nil
 }
 
+const listDependenciesAmongIssues = `-- name: ListDependenciesAmongIssues :many
+SELECT d.issue_id, d.blocker_id, bs.category AS blocker_category
+FROM issue_dependencies d
+JOIN issues b ON b.workspace_id = d.workspace_id AND b.id = d.blocker_id
+JOIN issue_statuses bs ON bs.workspace_id = b.workspace_id AND bs.key = b.status_key
+WHERE d.workspace_id = $1
+    AND d.issue_id = ANY($2::uuid[])
+    AND d.blocker_id = ANY($2::uuid[])
+ORDER BY d.blocker_id, d.issue_id
+`
+
+type ListDependenciesAmongIssuesParams struct {
+	WorkspaceID uuid.UUID   `json:"workspace_id"`
+	IssueIds    []uuid.UUID `json:"issue_ids"`
+}
+
+type ListDependenciesAmongIssuesRow struct {
+	IssueID         uuid.UUID `json:"issue_id"`
+	BlockerID       uuid.UUID `json:"blocker_id"`
+	BlockerCategory string    `json:"blocker_category"`
+}
+
+func (q *Queries) ListDependenciesAmongIssues(ctx context.Context, arg ListDependenciesAmongIssuesParams) ([]ListDependenciesAmongIssuesRow, error) {
+	rows, err := q.db.Query(ctx, listDependenciesAmongIssues, arg.WorkspaceID, arg.IssueIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListDependenciesAmongIssuesRow{}
+	for rows.Next() {
+		var i ListDependenciesAmongIssuesRow
+		if err := rows.Scan(&i.IssueID, &i.BlockerID, &i.BlockerCategory); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listIssueDependencyLinks = `-- name: ListIssueDependencyLinks :many
 SELECT d.issue_id, d.blocker_id, i.number, i.title, i.status_key, s.category
 FROM issue_dependencies d

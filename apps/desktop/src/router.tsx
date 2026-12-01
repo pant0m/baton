@@ -20,6 +20,7 @@ import {
   ProjectPage,
   ProjectsPage,
   RootRedirect,
+  RunComparePage,
   RunDetailPage,
   RuntimesPage,
   SkillDetailPage,
@@ -50,7 +51,7 @@ function WorkspaceHomeRedirect({ slug }: { slug: string }) {
   return <IssuesPage />;
 }
 
-function renderWorkspaceRoute(slug: string, rest: readonly string[]): ReactNode {
+function renderWorkspaceRoute(slug: string, rest: readonly string[], search: string): ReactNode {
   const [section, param, extra] = rest;
 
   if (section === undefined) {
@@ -117,6 +118,16 @@ function renderWorkspaceRoute(slug: string, rest: readonly string[]): ReactNode 
     return <TeamUsagePage />;
   }
 
+  if (section === "runs" && param === "compare" && extra === undefined) {
+    const query = new URLSearchParams(search);
+    return (
+      <RunComparePage
+        leftRunId={query.get("left") ?? undefined}
+        rightRunId={query.get("right") ?? undefined}
+      />
+    );
+  }
+
   if (section === "runs" && param !== undefined && extra === undefined) {
     return <RunDetailPage slug={slug} id={decodeSegment(param)} />;
   }
@@ -129,7 +140,7 @@ function renderWorkspaceRoute(slug: string, rest: readonly string[]): ReactNode 
 }
 
 export function DesktopRouter() {
-  const { pathname } = useNavigation();
+  const { pathname, search } = useNavigation();
   const normalized = pathname.length > 1 ? pathname.replace(/\/+$/u, "") : pathname;
 
   if (normalized === "/") {
@@ -174,7 +185,7 @@ export function DesktopRouter() {
   }
 
   const slug = decodeSegment(rawSlug);
-  const page = renderWorkspaceRoute(slug, segments.slice(1));
+  const page = renderWorkspaceRoute(slug, segments.slice(1), search);
 
   return (
     <AuthGuard>

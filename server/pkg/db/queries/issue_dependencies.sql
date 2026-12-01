@@ -66,3 +66,13 @@ WHERE i.workspace_id = @workspace_id AND i.dependency_start_held
             AND r.status IN ('queued', 'claimed', 'running')
     )
 ORDER BY i.id;
+
+-- name: ListDependenciesAmongIssues :many
+SELECT d.issue_id, d.blocker_id, bs.category AS blocker_category
+FROM issue_dependencies d
+JOIN issues b ON b.workspace_id = d.workspace_id AND b.id = d.blocker_id
+JOIN issue_statuses bs ON bs.workspace_id = b.workspace_id AND bs.key = b.status_key
+WHERE d.workspace_id = @workspace_id
+    AND d.issue_id = ANY(@issue_ids::uuid[])
+    AND d.blocker_id = ANY(@issue_ids::uuid[])
+ORDER BY d.blocker_id, d.issue_id;

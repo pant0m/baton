@@ -34,6 +34,10 @@ export const PluginSchema = z.object({
   description: z.string().nullish().transform((value) => value ?? ""),
   source_kind: z.string().nullish().transform((value) => value ?? "manual"),
   template_key: z.string().nullish().transform((value) => value ?? ""),
+  source_url: z.string().nullish().transform((value) => value ?? ""),
+  source_ref: z.string().nullish().transform((value) => value ?? ""),
+  source_subpath: z.string().nullish().transform((value) => value ?? ""),
+  source_commit_sha: z.string().nullish().transform((value) => value ?? ""),
   enabled: z.boolean().optional().default(true),
   auto_bind: z.boolean().optional().default(false),
   manifest_json: jsonObjectOrEmpty,
@@ -48,6 +52,10 @@ export const PluginSchema = z.object({
   workspace_id,
   source_kind,
   template_key,
+  source_url,
+  source_ref,
+  source_subpath,
+  source_commit_sha,
   auto_bind,
   manifest_json,
   hooks_json,
@@ -63,6 +71,10 @@ export const PluginSchema = z.object({
   workspaceId: workspace_id,
   sourceKind: source_kind,
   templateKey: template_key,
+  sourceUrl: source_url,
+  sourceRef: source_ref,
+  sourceSubpath: source_subpath,
+  sourceCommitSha: source_commit_sha,
   autoBind: auto_bind,
   manifestJson: manifest_json,
   hooksJson: hooks_json,
@@ -74,9 +86,68 @@ export const PluginSchema = z.object({
   updatedAt: updated_at,
 }));
 
+export const PluginSummarySchema = PluginSchema;
+
 export const PluginListSchema = z.object({
   plugins: z.array(PluginSchema).nullish().transform((plugins) => plugins ?? []),
 });
+
+export const GitPluginMCPServerPreviewSchema = z.object({
+  name: z.string(),
+  transport: z.string().nullish().transform((value) => value ?? ""),
+  command_or_url: z.string().nullish().transform((value) => value ?? ""),
+}).transform(({ command_or_url, ...server }) => ({
+  ...server,
+  commandOrUrl: command_or_url,
+}));
+
+export const GitPluginFilePreviewSchema = z.object({
+  rel_path: z.string(),
+  size_bytes: z.number().int().nonnegative().optional().default(0),
+}).transform(({ rel_path, size_bytes }) => ({
+  relPath: rel_path,
+  sizeBytes: size_bytes,
+}));
+
+export const GitPluginPreviewSchema = z.object({
+  name: z.string().nullish().transform((value) => value ?? ""),
+  version: z.string().nullish().transform((value) => value ?? ""),
+  description: z.string().nullish().transform((value) => value ?? ""),
+  source_url: z.string().nullish().transform((value) => value ?? ""),
+  source_ref: z.string().nullish().transform((value) => value ?? ""),
+  source_subpath: z.string().nullish().transform((value) => value ?? ""),
+  source_commit_sha: z.string().nullish().transform((value) => value ?? ""),
+  skill_count: z.number().int().nonnegative().optional().default(0),
+  hook_count: z.number().int().nonnegative().optional().default(0),
+  mcp_count: z.number().int().nonnegative().optional().default(0),
+  mcp_servers: z.array(GitPluginMCPServerPreviewSchema).nullish().transform((items) => items ?? []),
+  requires_mcp_trust: z.boolean().optional().default(false),
+  files: z.array(GitPluginFilePreviewSchema).nullish().transform((items) => items ?? []),
+}).transform(({
+  source_url,
+  source_ref,
+  source_subpath,
+  source_commit_sha,
+  skill_count,
+  hook_count,
+  mcp_count,
+  mcp_servers,
+  requires_mcp_trust,
+  files,
+  ...preview
+}) => ({
+  ...preview,
+  sourceUrl: source_url,
+  sourceRef: source_ref,
+  sourceSubpath: source_subpath,
+  sourceCommitSha: source_commit_sha,
+  skillCount: skill_count,
+  hookCount: hook_count,
+  mcpCount: mcp_count,
+  mcpServers: mcp_servers,
+  requiresMcpTrust: requires_mcp_trust,
+  files,
+}));
 
 export const PluginTemplateSchema = z.object({
   key: z.string().optional(),
@@ -129,6 +200,7 @@ export const AgentPluginListSchema = z.object({
 
 const PluginEnvelopeSchema = z.object({ plugin: PluginSchema }).transform(({ plugin }) => plugin);
 const AgentPluginEnvelopeSchema = z.object({ plugin: AgentPluginSchema }).transform(({ plugin }) => plugin);
+const GitPluginPreviewEnvelopeSchema = z.object({ preview: GitPluginPreviewSchema }).transform(({ preview }) => preview);
 
 export function parsePluginResponse(data: unknown): Plugin {
   const envelope = PluginEnvelopeSchema.safeParse(data);
@@ -142,9 +214,19 @@ export function parseAgentPluginResponse(data: unknown): AgentPlugin {
   return AgentPluginSchema.parse(data);
 }
 
+export function parseGitPluginPreviewResponse(data: unknown): GitPluginPreview {
+  const envelope = GitPluginPreviewEnvelopeSchema.safeParse(data);
+  if (envelope.success) return envelope.data;
+  return GitPluginPreviewSchema.parse(data);
+}
+
 export type PluginFile = z.infer<typeof PluginFileSchema>;
 export type Plugin = z.infer<typeof PluginSchema>;
+export type PluginSummary = Plugin;
 export type PluginList = z.infer<typeof PluginListSchema>;
+export type GitPluginMCPServerPreview = z.infer<typeof GitPluginMCPServerPreviewSchema>;
+export type GitPluginFilePreview = z.infer<typeof GitPluginFilePreviewSchema>;
+export type GitPluginPreview = z.infer<typeof GitPluginPreviewSchema>;
 export type PluginTemplate = z.infer<typeof PluginTemplateSchema>;
 export type PluginCatalog = z.infer<typeof PluginCatalogSchema>;
 export type AgentPlugin = z.infer<typeof AgentPluginSchema>;
@@ -159,6 +241,28 @@ export interface InstallPluginTemplateInput {
   templateKey: string;
   autoBind?: boolean;
   enabled?: boolean;
+}
+
+export interface PreviewGitPluginInput {
+  url: string;
+  ref?: string;
+}
+
+export interface InstallGitPluginInput {
+  url: string;
+  ref?: string;
+  trustMcp?: boolean;
+  autoBind?: boolean;
+  enabled?: boolean;
+}
+
+export interface SyncGitPluginInput {
+  id: string;
+  trustMcp?: boolean;
+}
+
+export interface SyncGitPluginOptions {
+  trustMcp?: boolean;
 }
 
 export interface CreatePluginInput {
@@ -201,6 +305,29 @@ export function installPluginTemplateBody(input: InstallPluginTemplateInput) {
     template_key: input.templateKey,
     ...(input.autoBind !== undefined ? { auto_bind: input.autoBind } : {}),
     ...(input.enabled !== undefined ? { enabled: input.enabled } : {}),
+  };
+}
+
+export function previewGitPluginBody(input: PreviewGitPluginInput) {
+  return {
+    url: input.url,
+    ...(input.ref !== undefined ? { ref: input.ref } : {}),
+  };
+}
+
+export function installGitPluginBody(input: InstallGitPluginInput) {
+  return {
+    url: input.url,
+    ...(input.ref !== undefined ? { ref: input.ref } : {}),
+    ...(input.trustMcp !== undefined ? { trust_mcp: input.trustMcp } : {}),
+    ...(input.autoBind !== undefined ? { auto_bind: input.autoBind } : {}),
+    ...(input.enabled !== undefined ? { enabled: input.enabled } : {}),
+  };
+}
+
+export function syncGitPluginBody(input: SyncGitPluginOptions = {}) {
+  return {
+    ...(input.trustMcp !== undefined ? { trust_mcp: input.trustMcp } : {}),
   };
 }
 

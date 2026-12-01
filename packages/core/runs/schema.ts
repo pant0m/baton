@@ -34,6 +34,7 @@ export const knownRunTriggerKinds = [
   "ci_fix",
   "chat",
   "retry",
+  "failover",
   "restart",
   "followup",
   "children_completed",
@@ -229,6 +230,10 @@ export const RunSchema = z.object({
   status: RunStatusSchema,
   attempt: z.int().positive(),
   retry_of_run_id: z.string().nullable(),
+  route_index: z.number().int().nonnegative().nullish().transform(value => value ?? 0),
+  routed_from_run_id: z.string().nullish().transform(value => value ?? null),
+  route_reason: z.string().nullish().transform(value => value ?? ""),
+  effective_model: z.string().nullish().transform(value => value ?? ""),
   failure_kind: z.string(),
   failure_message: z.string(),
   branch_name: z.string().optional().default(""),
@@ -263,6 +268,10 @@ export const RunSchema = z.object({
   status: row.status,
   attempt: row.attempt,
   retryOfRunId: row.retry_of_run_id,
+  routeIndex: row.route_index,
+  routedFromRunId: row.routed_from_run_id,
+  routeReason: row.route_reason,
+  effectiveModel: row.effective_model,
   failureKind: row.failure_kind,
   failureMessage: row.failure_message,
   branchName: row.branch_name,
@@ -432,6 +441,83 @@ export const RunUsageEntrySchema = z.object({
 
 export const RunUsageListSchema = z.object({ usage: z.array(RunUsageEntrySchema) });
 
+export const RunCompareToolDiffOpSchema = withUnknown(["same", "added", "removed"]);
+
+export const RunCompareSideSchema = z.object({
+  run_id: z.string(),
+  status: RunStatusSchema,
+  agent_id: z.string(),
+  runtime_id: z.string().nullish().transform(value => value ?? null),
+  cli_kind: z.string().nullish().transform(value => value ?? ""),
+  model: z.string().nullish().transform(value => value ?? ""),
+  route_index: z.number().int().nonnegative().nullish().transform(value => value ?? 0),
+  route_reason: z.string().nullish().transform(value => value ?? ""),
+  routed_from_run_id: z.string().nullish().transform(value => value ?? null),
+  duration_ms: z.number().int().nonnegative().optional().default(0),
+  total_tokens: z.number().int().nonnegative().optional().default(0),
+  cost_usd: z.number().nonnegative().nullish().transform(value => value ?? null),
+  tool_call_count: z.number().int().nonnegative().optional().default(0),
+  error_count: z.number().int().nonnegative().optional().default(0),
+  verification_passed: z.number().int().nonnegative().optional().default(0),
+  verification_total: z.number().int().nonnegative().optional().default(0),
+  diff_additions: z.number().int().nonnegative().optional().default(0),
+  diff_deletions: z.number().int().nonnegative().optional().default(0),
+  diff_files: z.number().int().nonnegative().optional().default(0),
+  final_text: z.string().nullish().transform(value => value ?? ""),
+  tool_sequence: z.array(z.string()).nullish().transform(items => items ?? []),
+}).transform(row => ({
+  runId: row.run_id,
+  status: row.status,
+  agentId: row.agent_id,
+  runtimeId: row.runtime_id,
+  cliKind: row.cli_kind,
+  model: row.model,
+  routeIndex: row.route_index,
+  routeReason: row.route_reason,
+  routedFromRunId: row.routed_from_run_id,
+  durationMs: row.duration_ms,
+  totalTokens: row.total_tokens,
+  costUsd: row.cost_usd,
+  toolCallCount: row.tool_call_count,
+  errorCount: row.error_count,
+  verificationPassed: row.verification_passed,
+  verificationTotal: row.verification_total,
+  diffAdditions: row.diff_additions,
+  diffDeletions: row.diff_deletions,
+  diffFiles: row.diff_files,
+  finalText: row.final_text,
+  toolSequence: row.tool_sequence,
+}));
+
+export const RunCompareDeltasSchema = z.object({
+  duration_ms: z.number().int().optional().default(0),
+  total_tokens: z.number().int().optional().default(0),
+  cost_usd: z.number().nullish().transform(value => value ?? null),
+  tool_call_count: z.number().int().optional().default(0),
+}).transform(row => ({
+  durationMs: row.duration_ms,
+  totalTokens: row.total_tokens,
+  costUsd: row.cost_usd,
+  toolCallCount: row.tool_call_count,
+}));
+
+export const RunCompareToolDiffItemSchema = z.object({
+  op: RunCompareToolDiffOpSchema,
+  tool: z.string(),
+});
+
+export const RunCompareSchema = z.object({
+  left: RunCompareSideSchema,
+  right: RunCompareSideSchema,
+  deltas: RunCompareDeltasSchema,
+  tool_diff: z.array(RunCompareToolDiffItemSchema).nullish().transform(items => items ?? []),
+}).transform(({ left, right, deltas, tool_diff }) => ({
+  left,
+  right,
+  deltas,
+  toolDiff: tool_diff,
+}));
+
 export type RunStatus = z.infer<typeof RunStatusSchema>;
 export type RunScope = z.infer<typeof RunScopeSchema>;
 export type RunMode = z.infer<typeof RunModeSchema>;
@@ -465,6 +551,11 @@ export type RunEvent = z.infer<typeof RunEventSchema>;
 export type RunEventPage = z.infer<typeof RunEventPageSchema>;
 export type RunUsageEntry = z.infer<typeof RunUsageEntrySchema>;
 export type RunUsageList = z.infer<typeof RunUsageListSchema>;
+export type RunCompareToolDiffOp = z.infer<typeof RunCompareToolDiffOpSchema>;
+export type RunCompareSide = z.infer<typeof RunCompareSideSchema>;
+export type RunCompareDeltas = z.infer<typeof RunCompareDeltasSchema>;
+export type RunCompareToolDiffItem = z.infer<typeof RunCompareToolDiffItemSchema>;
+export type RunCompare = z.infer<typeof RunCompareSchema>;
 
 export type IssueRunListFilters = Omit<RunListFilters, "issueId">;
 

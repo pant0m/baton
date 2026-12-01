@@ -42,6 +42,8 @@ func (h *Handler) chatRoutes(scoped chi.Router) {
 	scoped.Patch("/api/chats/{id}", h.updateChat)
 	scoped.Delete("/api/chats/{id}", h.deleteChat)
 	scoped.Post("/api/chats/{id}/messages", h.sendChatMessage)
+	scoped.Post("/api/chats/{id}/synthesize-draft", h.synthesizeChatDraft)
+	scoped.Post("/api/chats/{id}/publish-issue-bundle", h.publishChatIssueBundle)
 	scoped.Post("/api/chats/{id}/messages/{message}/issue", h.createIssueFromMessage)
 	scoped.Get("/api/chats/{id}/messages/{message}/issue", h.getChatIssueReceipt)
 	scoped.Get("/api/chats/{id}/runs/{run_id}/events", h.listChatRunEvents)
@@ -106,6 +108,60 @@ func (h *Handler) createIssueFromMessage(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	writeJSON(w, http.StatusOK, toIssueDetailResponse(issue))
+}
+
+func (h *Handler) synthesizeChatDraft(w http.ResponseWriter, r *http.Request) {
+	chatID, ok := readResourceID(w, r, "id")
+	if !ok {
+		return
+	}
+	var in service.SynthesizeChatDraftInput
+	if r.ContentLength != 0 {
+		if !h.readCollaborationJSON(w, r, &in, 64<<10) {
+			return
+		}
+	}
+	ws, userID := chatScope(r)
+	draft, err := h.chats.SynthesizeDraft(r.Context(), ws, userID, chatID, in)
+	if err != nil {
+		h.collaborationError(w, "synthesize chat draft", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, draft)
+}
+
+func (h *Handler) publishChatIssueBundle(w http.ResponseWriter, r *http.Request) {
+	chatID, ok := readResourceID(w, r, "id")
+	if !ok {
+		return
+	}
+	var in service.PublishIssueBundleInput
+	if !h.readCollaborationJSON(w, r, &in, 2<<20) {
+		return
+	}
+	ws, userID := chatScope(r)
+	result, err := h.issues.PublishIssueBundle(r.Context(), ws, userID, chatID, in)
+	if errors.Is(err, service.ErrChatNotFound) {
+		h.collaborationError(w, "publish chat issue bundle", err)
+		return
+	}
+	if err != nil {
+		h.writeIssueError(w, "publish chat issue bundle", err)
+		return
+	}
+	subtasks := make([]issueDetailResponse, 0, len(result.Subtasks))
+	for _, sub := range result.Subtasks {
+		subtasks = append(subtasks, toIssueDetailResponse(sub))
+	}
+	writeJSON(w, http.StatusCreated, struct {
+		Parent              issueDetailResponse   `json:"parent"`
+		Subtasks            []issueDetailResponse `json:"subtasks"`
+		DependenciesCreated int                   `json:"dependencies_created"`
+	}{
+		Parent:              toIssueDetailResponse(result.Parent),
+		Subtasks:            subtasks,
+		DependenciesCreated: result.DependenciesCreated,
+	})
 }
 
 func chatScope(r *http.Request) (workspaceID, userID uuid.UUID) {

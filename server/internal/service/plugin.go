@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"regexp"
 	"strings"
 	"time"
@@ -58,22 +59,26 @@ type PluginTemplate struct {
 }
 
 type PluginSummary struct {
-	ID           uuid.UUID       `json:"id"`
-	WorkspaceID  uuid.UUID       `json:"workspace_id"`
-	Name         string          `json:"name"`
-	Version      string          `json:"version"`
-	Description  string          `json:"description"`
-	SourceKind   string          `json:"source_kind"`
-	TemplateKey  string          `json:"template_key"`
-	Enabled      bool            `json:"enabled"`
-	AutoBind     bool            `json:"auto_bind"`
-	ManifestJSON json.RawMessage `json:"manifest_json"`
-	HooksJSON    json.RawMessage `json:"hooks_json"`
-	MCPJSON      json.RawMessage `json:"mcp_json"`
-	FileCount    int32           `json:"file_count"`
-	CreatedBy    uuid.UUID       `json:"created_by"`
-	CreatedAt    time.Time       `json:"created_at"`
-	UpdatedAt    time.Time       `json:"updated_at"`
+	ID              uuid.UUID       `json:"id"`
+	WorkspaceID     uuid.UUID       `json:"workspace_id"`
+	Name            string          `json:"name"`
+	Version         string          `json:"version"`
+	Description     string          `json:"description"`
+	SourceKind      string          `json:"source_kind"`
+	TemplateKey     string          `json:"template_key"`
+	SourceURL       string          `json:"source_url"`
+	SourceRef       string          `json:"source_ref"`
+	SourceSubpath   string          `json:"source_subpath"`
+	SourceCommitSHA string          `json:"source_commit_sha"`
+	Enabled         bool            `json:"enabled"`
+	AutoBind        bool            `json:"auto_bind"`
+	ManifestJSON    json.RawMessage `json:"manifest_json"`
+	HooksJSON       json.RawMessage `json:"hooks_json"`
+	MCPJSON         json.RawMessage `json:"mcp_json"`
+	FileCount       int32           `json:"file_count"`
+	CreatedBy       uuid.UUID       `json:"created_by"`
+	CreatedAt       time.Time       `json:"created_at"`
+	UpdatedAt       time.Time       `json:"updated_at"`
 }
 
 type PluginDetail struct {
@@ -127,9 +132,12 @@ type AgentPluginView struct {
 }
 
 type PluginService struct {
-	pool *pgxpool.Pool
-	q    *db.Queries
-	now  func() time.Time
+	pool          *pgxpool.Pool
+	q             *db.Queries
+	now           func() time.Time
+	HTTPClient    *http.Client
+	GitHubAPIBase string
+	GitLabAPIBase string
 }
 
 func NewPluginService(pool *pgxpool.Pool, q *db.Queries, now func() time.Time) *PluginService {
@@ -317,22 +325,26 @@ func pluginSummaryFromRow(row db.Plugin, fileCount int32) PluginSummary {
 		mcp = json.RawMessage("{}")
 	}
 	return PluginSummary{
-		ID:           row.ID,
-		WorkspaceID:  row.WorkspaceID,
-		Name:         row.Name,
-		Version:      row.Version,
-		Description:  row.Description,
-		SourceKind:   row.SourceKind,
-		TemplateKey:  row.TemplateKey,
-		Enabled:      row.Enabled,
-		AutoBind:     row.AutoBind,
-		ManifestJSON: manifest,
-		HooksJSON:    hooks,
-		MCPJSON:      mcp,
-		FileCount:    fileCount,
-		CreatedBy:    row.CreatedBy,
-		CreatedAt:    row.CreatedAt,
-		UpdatedAt:    row.UpdatedAt,
+		ID:              row.ID,
+		WorkspaceID:     row.WorkspaceID,
+		Name:            row.Name,
+		Version:         row.Version,
+		Description:     row.Description,
+		SourceKind:      row.SourceKind,
+		TemplateKey:     row.TemplateKey,
+		SourceURL:       row.SourceUrl,
+		SourceRef:       row.SourceRef,
+		SourceSubpath:   row.SourceSubpath,
+		SourceCommitSHA: row.SourceCommitSha,
+		Enabled:         row.Enabled,
+		AutoBind:        row.AutoBind,
+		ManifestJSON:    manifest,
+		HooksJSON:       hooks,
+		MCPJSON:         mcp,
+		FileCount:       fileCount,
+		CreatedBy:       row.CreatedBy,
+		CreatedAt:       row.CreatedAt,
+		UpdatedAt:       row.UpdatedAt,
 	}
 }
 
@@ -375,21 +387,25 @@ func (s *PluginService) List(ctx context.Context, wsID uuid.UUID) ([]PluginSumma
 	out := make([]PluginSummary, 0, len(rows))
 	for _, row := range rows {
 		out = append(out, pluginSummaryFromRow(db.Plugin{
-			ID:           row.ID,
-			WorkspaceID:  row.WorkspaceID,
-			Name:         row.Name,
-			Version:      row.Version,
-			Description:  row.Description,
-			SourceKind:   row.SourceKind,
-			TemplateKey:  row.TemplateKey,
-			Enabled:      row.Enabled,
-			AutoBind:     row.AutoBind,
-			ManifestJson: row.ManifestJson,
-			HooksJson:    row.HooksJson,
-			McpJson:      row.McpJson,
-			CreatedBy:    row.CreatedBy,
-			CreatedAt:    row.CreatedAt,
-			UpdatedAt:    row.UpdatedAt,
+			ID:              row.ID,
+			WorkspaceID:     row.WorkspaceID,
+			Name:            row.Name,
+			Version:         row.Version,
+			Description:     row.Description,
+			SourceKind:      row.SourceKind,
+			TemplateKey:     row.TemplateKey,
+			SourceUrl:       row.SourceUrl,
+			SourceRef:       row.SourceRef,
+			SourceSubpath:   row.SourceSubpath,
+			SourceCommitSha: row.SourceCommitSha,
+			Enabled:         row.Enabled,
+			AutoBind:        row.AutoBind,
+			ManifestJson:    row.ManifestJson,
+			HooksJson:       row.HooksJson,
+			McpJson:         row.McpJson,
+			CreatedBy:       row.CreatedBy,
+			CreatedAt:       row.CreatedAt,
+			UpdatedAt:       row.UpdatedAt,
 		}, row.FileCount))
 	}
 	return out, nil

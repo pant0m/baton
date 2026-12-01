@@ -122,21 +122,25 @@ type JoinedChildSnapshot struct {
 }
 
 type RunDescriptor struct {
-	ID           uuid.UUID  `json:"id"`
-	WorkspaceID  uuid.UUID  `json:"workspace_id"`
-	Scope        string     `json:"scope,omitempty"` // "issue" or "chat"
-	IssueID      uuid.UUID  `json:"issue_id,omitempty,omitzero"`
-	ChatID       *uuid.UUID `json:"chat_id,omitempty"`
-	AgentID      uuid.UUID  `json:"agent_id"`
-	RuntimeID    uuid.UUID  `json:"runtime_id"`
-	SquadID      *uuid.UUID `json:"squad_id,omitempty"`
-	IsGuest      bool       `json:"is_guest,omitempty"`
-	WorkflowStep string     `json:"workflow_step,omitempty"`
-	RunMode      string     `json:"run_mode,omitempty"` // "json" or "rpc"
-	Attempt      int        `json:"attempt"`
-	TriggerKind  string     `json:"trigger_kind"`
-	Generation   int64      `json:"generation"`
-	SessionID    string     `json:"session_id,omitempty"`
+	ID              uuid.UUID  `json:"id"`
+	WorkspaceID     uuid.UUID  `json:"workspace_id"`
+	Scope           string     `json:"scope,omitempty"` // "issue" or "chat"
+	IssueID         uuid.UUID  `json:"issue_id,omitempty,omitzero"`
+	ChatID          *uuid.UUID `json:"chat_id,omitempty"`
+	AgentID         uuid.UUID  `json:"agent_id"`
+	RuntimeID       uuid.UUID  `json:"runtime_id"`
+	SquadID         *uuid.UUID `json:"squad_id,omitempty"`
+	IsGuest         bool       `json:"is_guest,omitempty"`
+	WorkflowStep    string     `json:"workflow_step,omitempty"`
+	RunMode         string     `json:"run_mode,omitempty"` // "json" or "rpc"
+	Attempt         int        `json:"attempt"`
+	TriggerKind     string     `json:"trigger_kind"`
+	Generation      int64      `json:"generation"`
+	SessionID       string     `json:"session_id,omitempty"`
+	RouteIndex      int        `json:"route_index,omitempty"`
+	RoutedFromRunID *uuid.UUID `json:"routed_from_run_id,omitempty"`
+	RouteReason     string     `json:"route_reason,omitempty"`
+	EffectiveModel  string     `json:"effective_model,omitempty"`
 }
 
 type WorkflowStepSnapshot struct {
@@ -420,4 +424,38 @@ type SessionUpdateRequest struct {
 	RuntimeID  uuid.UUID `json:"runtime_id"`
 	Generation int64     `json:"generation"`
 	SessionID  string    `json:"session_id"`
+}
+
+// MaxRunDiffPatchBytes caps inline unified diffs stored per run (256 KiB).
+const MaxRunDiffPatchBytes = 256 << 10
+
+type RunDiffFile struct {
+	Path      string `json:"path"`
+	Status    string `json:"status"` // A, M, D, R
+	Additions int    `json:"additions"`
+	Deletions int    `json:"deletions"`
+	Binary    bool   `json:"binary,omitempty"`
+}
+
+type UploadRunDiffRequest struct {
+	RuntimeID      uuid.UUID     `json:"runtime_id"`
+	Generation     int64         `json:"generation"`
+	BaseSHA        string        `json:"base_sha,omitempty"`
+	HeadSHA        string        `json:"head_sha,omitempty"`
+	BranchName     string        `json:"branch_name,omitempty"`
+	Files          []RunDiffFile `json:"files"`
+	PatchText      string        `json:"patch_text,omitempty"`
+	Truncated      bool          `json:"truncated,omitempty"`
+	SecretRedacted bool          `json:"secret_redacted,omitempty"`
+	TotalAdditions int           `json:"total_additions"`
+	TotalDeletions int           `json:"total_deletions"`
+}
+
+type UploadRunDiffResponse struct {
+	RunID          uuid.UUID `json:"run_id"`
+	FileCount      int       `json:"file_count"`
+	TotalAdditions int       `json:"total_additions"`
+	TotalDeletions int       `json:"total_deletions"`
+	Truncated      bool      `json:"truncated"`
+	SecretRedacted bool      `json:"secret_redacted"`
 }

@@ -563,3 +563,80 @@ test("SquadsPage hides admin-only Chief-of-Staff empty-state shortcut from regul
   expect(await screen.findByText(t("squadActiveEmpty"))).toBeTruthy();
   expect(screen.queryByRole("button", { name: t("emptyAskChiefCreate") })).toBeNull();
 });
+
+test("SquadDetailPage renders active task DAG swimlane section when orchestrated graphs exist", async () => {
+  mountSquads(<SquadDetailPage id={activeSquad.id} />, (path, method) => {
+    if (path === `/api/squads/${activeSquad.id}/active-graph` && method === "GET") {
+      return Response.json({
+        squad: { id: activeSquad.id, name: activeSquad.name, mode: activeSquad.mode },
+        graphs: [
+          {
+            parent: {
+              id: "parent-epic-1",
+              identifier: "ACM-88",
+              title: "Roll out failover router",
+              status_key: "in_progress",
+              assignee: { type: "squad", id: activeSquad.id },
+            },
+            squad: { id: activeSquad.id, name: activeSquad.name, mode: activeSquad.mode },
+            nodes: [
+              {
+                id: "sub-a",
+                identifier: "ACM-89",
+                title: "Build backend endpoint",
+                status_key: "done",
+                status_category: "done",
+                assignee: { type: "agent", id: activeAgent.id },
+                latest_run: {
+                  id: "run-a",
+                  status: "completed",
+                  agent_id: activeAgent.id,
+                  route_index: 0,
+                  effective_model: "claude-sonnet-4-6",
+                  verification_passed: 2,
+                  verification_total: 2,
+                },
+              },
+              {
+                id: "sub-b",
+                identifier: "ACM-90",
+                title: "Wire frontend DAG view",
+                status_key: "in_progress",
+                status_category: "started",
+                assignee: { type: "agent", id: secondActiveAgent.id },
+                latest_run: {
+                  id: "run-b",
+                  status: "running",
+                  agent_id: secondActiveAgent.id,
+                  route_index: 1,
+                  effective_model: "gpt-5.4",
+                  verification_passed: 0,
+                  verification_total: 0,
+                },
+              },
+            ],
+            edges: [
+              { from_id: "sub-a", to_id: "sub-b", state: "satisfied" },
+            ],
+          },
+        ],
+      });
+    }
+    if (path === "/api/statuses" && method === "GET") {
+      return Response.json({
+        statuses: [
+          { key: "in_progress", name: "In Progress", category: "started", position: 1, is_builtin: true, color: "#3b82f6" },
+          { key: "done", name: "Done", category: "done", position: 2, is_builtin: true, color: "#10b981" },
+        ],
+      });
+    }
+  });
+
+  await screen.findByRole("heading", { name: activeSquad.name });
+  const dagSection = within(await screen.findByRole("region", { name: t("squadActiveDagTitle") }));
+  expect(dagSection.getByRole("link", { name: /ACM-88.*Roll out failover router/u }).getAttribute("href"))
+    .toBe("/acme-inc/issues/ACM-88");
+  expect(dagSection.getByText("Build backend endpoint")).toBeTruthy();
+  expect(dagSection.getByText("Wire frontend DAG view")).toBeTruthy();
+  expect(dagSection.getByText(t("dagFailoverBadge", { index: 1 }))).toBeTruthy();
+});

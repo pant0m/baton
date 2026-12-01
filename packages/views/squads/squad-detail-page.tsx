@@ -1,8 +1,9 @@
 "use client";
 
 import {
-  ApiError, membersQueryOptions, paths, squadBriefPreviewQueryOptions, squadQueryOptions, useArchiveSquadMutation,
-  type Agent, type Member, type Runtime, type Squad, type SquadArchiveResult, type SquadMemberBriefPreview,
+  ApiError, membersQueryOptions, paths, squadActiveGraphQueryOptions, squadBriefPreviewQueryOptions, squadQueryOptions,
+  statusesQueryOptions, useArchiveSquadMutation,
+  type Agent, type Member, type Runtime, type Squad, type SquadArchiveResult, type SquadMemberBriefPreview, type Status,
 } from "@baton/core";
 import { Avatar, Badge, Button, Callout, ConfirmDialog, CopyButton, StatusDot } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
@@ -10,6 +11,7 @@ import { useState, type ReactNode } from "react";
 import { agentName, useWorkspaceAgents } from "../shared/actor-options";
 import { t } from "../i18n";
 import { GlobalCreateIssue } from "../issues/global-create-issue";
+import { SubtaskDagSwimlane } from "../issues/subtask-dag-swimlane";
 import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
 import { NavigationLink } from "../platform/navigation";
@@ -170,6 +172,13 @@ function SquadDetail({ squad, agents, members, membersTruncated, runtimes }: {
         </section>
       </div>
 
+      <SquadActiveDagSection
+        squadId={squad.id}
+        agents={agents}
+        members={members}
+        membersTruncated={membersTruncated}
+      />
+
       <SquadRoster squad={squad} slug={workspace.slug} agents={agents} members={members}
         runtimes={runtimes} membersTruncated={membersTruncated} />
 
@@ -213,6 +222,81 @@ function SquadDetail({ squad, agents, members, membersTruncated, runtimes }: {
         </ConfirmDialog>
       )}
     </>
+  );
+}
+
+function SquadActiveDagSection({
+  squadId,
+  agents,
+  members,
+  membersTruncated,
+}: {
+  squadId: string;
+  agents?: readonly Agent[];
+  members?: readonly Member[];
+  membersTruncated?: boolean;
+}) {
+  const workspace = useWorkspace();
+  const api = useApi();
+  const activeGraphQuery = useQuery({
+    ...squadActiveGraphQueryOptions(api, workspace.id, squadId),
+    retry: false,
+  });
+  const graphs = activeGraphQuery.data?.graphs ?? [];
+  const statusesQuery = useQuery({
+    ...statusesQueryOptions(api, workspace.id),
+    enabled: graphs.length > 0,
+    retry: false,
+  });
+  const statuses: readonly Status[] = statusesQuery.data?.statuses ?? [];
+
+  if (graphs.length === 0) return null;
+
+  return (
+    <section
+      aria-label={t("squadActiveDagTitle")}
+      className="grid content-start gap-4 rounded-panel border border-divider bg-surface p-4 shadow-(--shadow-card)"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <h2 className="text-heading font-semibold">{t("squadActiveDagTitle")}</h2>
+          <Badge tone="info">{t("squadActiveDagCount", { count: graphs.length })}</Badge>
+        </div>
+      </div>
+
+      <div className="grid gap-4">
+        {graphs.map(graph => {
+          const parentRef = graph.parent.identifier || graph.parent.id;
+          return (
+            <div key={graph.parent.id} className="grid gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <NavigationLink
+                  variant="title"
+                  href={paths.issue(workspace.slug, parentRef)}
+                  title={t("squadActiveDagParentLink", { identifier: parentRef })}
+                  className="inline-flex min-w-0 items-center gap-2 text-control font-semibold"
+                >
+                  {graph.parent.identifier && (
+                    <span className="rounded-control bg-surface-subtle px-2 py-0.5 font-mono text-caption font-medium text-muted ring-1 ring-inset ring-divider tabular-nums">
+                      {graph.parent.identifier}
+                    </span>
+                  )}
+                  <span className="wrap-anywhere">{graph.parent.title}</span>
+                </NavigationLink>
+              </div>
+              <SubtaskDagSwimlane
+                graph={graph}
+                statuses={statuses}
+                members={members ?? []}
+                membersTruncated={membersTruncated}
+                agents={agents}
+                slug={workspace.slug}
+              />
+            </div>
+          );
+        })}
+      </div>
+    </section>
   );
 }
 

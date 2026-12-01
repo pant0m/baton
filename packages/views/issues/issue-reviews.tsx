@@ -7,6 +7,7 @@ import {
   issueRunsInfiniteQueryOptions,
   paths,
   projectsQueryOptions,
+  reviewDiffQueryOptions,
   squadsQueryOptions,
   workKeys,
   workflowsQueryOptions,
@@ -36,6 +37,7 @@ import { statusKeyLabel, statusLabel } from "../shared/status-label";
 import { memberName } from "./issue-display";
 import { LoadFeedback } from "../shared/load-feedback";
 import { ReviewDeliveryFields } from "./review-delivery-fields";
+import { ReviewDiffPanel } from "./review-diff-panel";
 import { findById } from "../shared/actor-directory";
 
 function resolveStatusLabel(statuses: readonly Status[], key: string): string {
@@ -122,6 +124,7 @@ function ReviewActions({
   members,
   act,
   busy,
+  lineCommentCount = 0,
 }: {
   issue: IssueDetail;
   round: Round;
@@ -130,6 +133,7 @@ function ReviewActions({
   members: readonly Member[];
   busy: boolean;
   act: (operation: () => Promise<unknown>) => Promise<void>;
+  lineCommentCount?: number;
 }) {
   const api = useApi();
   const { me } = useAuth();
@@ -188,7 +192,9 @@ function ReviewActions({
             <>
               <Button onClick={() => void decide("approved")}>{t("reviewApprove")}</Button>
               <Button variant="secondary" disabled={!hasReason || !back} onClick={() => void decide("returned")}>
-                {t("reviewReturn")}
+                {lineCommentCount > 0
+                  ? t("reviewReturnWithComments", { count: lineCommentCount })
+                  : t("reviewReturn")}
               </Button>
             </>
           )}
@@ -258,7 +264,9 @@ export function IssueReviewPanel({
 }) {
   const api = useApi();
   const ws = useWorkspace();
+  const { me } = useAuth();
   const cache = useQueryClient();
+  const canAdmin = ws.role === "owner" || ws.role === "admin";
   const projects = useQuery(projectsQueryOptions(api, ws.id));
   const workflows = useQuery(workflowsQueryOptions(api, ws.id));
   const project = projects.data?.projects.find((p) => p.id === issue.projectId);
@@ -266,6 +274,14 @@ export function IssueReviewPanel({
   const gates = steps.filter((s) => s.requiresReview);
   const history = useQuery(issueReviewsQuery(api, ws.id, issue.id));
   const rounds = history.data?.reviews ?? [];
+  const pending = rounds.find((r) => r.state === "pending");
+  const pendingDiff = useQuery({
+    ...reviewDiffQueryOptions(api, ws.id, issue.id, pending?.id ?? ""),
+    enabled: Boolean(pending),
+    retry: false,
+  });
+  const pendingLineCommentCount = pending ? (pendingDiff.data?.lineComments.length ?? 0) : 0;
+  const latestHistoricalId = !pending ? rounds[0]?.id : undefined;
   const squads = useQuery({
     ...squadsQueryOptions(api, ws.id, { includeArchived: true }),
     enabled: rounds.some((round) => round.squadId),
@@ -283,7 +299,6 @@ export function IssueReviewPanel({
     if (!round.runId) return undefined;
     return runById.get(round.runId)?.prUrl ?? cache.getQueryData<Run>(workKeys.run(ws.id, round.runId))?.prUrl;
   };
-  const pending = rounds.find((r) => r.state === "pending");
   const category = statuses.find((status) => status.key === issue.statusKey)?.category;
   const closed =
     category === "done" || category === "closed" || issue.statusKey === "done" || issue.statusKey === "cancelled";
@@ -359,6 +374,14 @@ export function IssueReviewPanel({
             {t("reviewVersion", { round: pending.round })} · {t("reviewPending")}
           </h3>
           <RoundDetails round={pending} members={members} agents={agents} squads={squads.data?.squads} prUrl={roundPrUrl(pending)} />
+          <ReviewDiffPanel
+            issueId={issue.id}
+            reviewId={pending.id}
+            canComment={Boolean(me.user.id)}
+            isPendingReview
+            currentUserId={me.user.id}
+            canAdmin={canAdmin}
+          />
           {rounds[1]?.state === "returned" && (
             <Callout tone="warning">
               {t("reviewPrior")} · {rounds[1].reason}
@@ -373,6 +396,7 @@ export function IssueReviewPanel({
             members={members}
             busy={busy}
             act={act}
+            lineCommentCount={pendingLineCommentCount}
           />
         </div>
       )}
@@ -422,6 +446,18 @@ export function IssueReviewPanel({
               {r.invalidatedAt && ` · ${t("reviewInvalidated")}`}
             </summary>
             <RoundDetails round={r} members={members} agents={agents} squads={squads.data?.squads} prUrl={roundPrUrl(r)} />
+            {r.id === latestHistoricalId && (
+              <div className="mt-2">
+                <ReviewDiffPanel
+                  issueId={issue.id}
+                  reviewId={r.id}
+                  canComment={false}
+                  isPendingReview={false}
+                  currentUserId={me.user.id}
+                  canAdmin={canAdmin}
+                />
+              </div>
+            )}
           </details>
         ))}
     </section>

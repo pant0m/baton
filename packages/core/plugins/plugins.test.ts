@@ -5,16 +5,21 @@ import {
   AgentPluginSchema,
   agentPluginsQueryOptions,
   createApiClient,
+  GitPluginPreviewSchema,
   pluginCatalogQueryOptions,
   PluginFileSchema,
   PluginSchema,
+  PluginSummarySchema,
   pluginsQueryOptions,
   PluginTemplateSchema,
   useCreatePluginMutation,
   useDeletePluginMutation,
+  useInstallGitPluginMutation,
   useInstallPluginTemplateMutation,
+  usePreviewGitPluginMutation,
   useRemoveAgentPluginMutation,
   useSetAgentPluginMutation,
+  useSyncGitPluginMutation,
   useUpdatePluginMutation,
   workKeys,
 } from "../index";
@@ -90,6 +95,10 @@ test("plugin schemas map snake_case fields, JSON objects/strings, and defaults",
     description: "Built-in harness pack",
     sourceKind: "template",
     templateKey: "harness-core",
+    sourceUrl: "",
+    sourceRef: "",
+    sourceSubpath: "",
+    sourceCommitSha: "",
     enabled: true,
     autoBind: true,
     manifestJson: { name: "harness-core", version: "1.0.0" },
@@ -99,6 +108,51 @@ test("plugin schemas map snake_case fields, JSON objects/strings, and defaults",
     createdBy: "user-1",
     createdAt: now,
     updatedAt: now,
+  });
+
+  expect(PluginSummarySchema.parse({
+    ...wirePlugin,
+    source_kind: "git",
+    source_url: "https://github.com/acme/plugin-repo",
+    source_ref: "main",
+    source_subpath: "plugins/review",
+    source_commit_sha: "abc1234",
+  })).toMatchObject({
+    sourceKind: "git",
+    sourceUrl: "https://github.com/acme/plugin-repo",
+    sourceRef: "main",
+    sourceSubpath: "plugins/review",
+    sourceCommitSha: "abc1234",
+  });
+
+  expect(GitPluginPreviewSchema.parse({
+    name: "git-review",
+    version: "0.2.0",
+    description: "Git plugin pack",
+    source_url: "https://github.com/acme/plugin-repo",
+    source_ref: "main",
+    source_subpath: "plugins/review",
+    source_commit_sha: "deadbeef",
+    skill_count: 2,
+    hook_count: 1,
+    mcp_count: 1,
+    mcp_servers: [{ name: "docs", transport: "http", command_or_url: "https://docs.example/mcp" }],
+    requires_mcp_trust: true,
+    files: [{ rel_path: "skills/review/SKILL.md", size_bytes: 128 }],
+  })).toEqual({
+    name: "git-review",
+    version: "0.2.0",
+    description: "Git plugin pack",
+    sourceUrl: "https://github.com/acme/plugin-repo",
+    sourceRef: "main",
+    sourceSubpath: "plugins/review",
+    sourceCommitSha: "deadbeef",
+    skillCount: 2,
+    hookCount: 1,
+    mcpCount: 1,
+    mcpServers: [{ name: "docs", transport: "http", commandOrUrl: "https://docs.example/mcp" }],
+    requiresMcpTrust: true,
+    files: [{ relPath: "skills/review/SKILL.md", sizeBytes: 128 }],
   });
 
   expect(PluginTemplateSchema.parse(wireTemplate)).toEqual({
@@ -200,4 +254,93 @@ test("plugin queries and mutations send expected requests and invalidate plugin 
   await useRemoveAgentPluginMutation(api, ws).mutateAsync({ agentId: "agent-1", pluginId: "plg/1" });
   expect(calls.at(-1)).toMatchObject({ url: "https://baton.test/api/agents/agent-1/plugins/plg%2F1", method: "DELETE" });
   expect(client.getQueryState(workKeys.agentPlugins(ws, "agent-1"))?.isInvalidated).toBe(true);
+});
+
+test("git plugin preview, install, and sync mutations send expected payloads and invalidate plugin caches", async () => {
+  const calls: Array<{ url: string; method: string; body: unknown }> = [];
+  const gitPlugin = {
+    ...wirePlugin,
+    source_kind: "git",
+    source_url: "https://github.com/acme/pack",
+    source_ref: "v1.0.0",
+    source_subpath: "",
+    source_commit_sha: "abcdef12",
+  };
+  const fetch = vi.fn<typeof globalThis.fetch>(async (input, init) => {
+    const url = String(input);
+    const method = init?.method ?? "GET";
+    const body: unknown = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
+    calls.push({ url, method, body });
+
+    if (url.endsWith("/api/plugins/preview-git") && method === "POST") {
+      return Response.json({
+        name: "pack",
+        version: "1.0.0",
+        description: "From Git",
+        source_url: "https://github.com/acme/pack",
+        source_ref: "v1.0.0",
+        source_subpath: "",
+        source_commit_sha: "abcdef12",
+        skill_count: 1,
+        hook_count: 0,
+        mcp_count: 1,
+        mcp_servers: [{ name: "repo", transport: "stdio", command_or_url: "npx -y repo-mcp" }],
+        requires_mcp_trust: true,
+        files: [{ rel_path: "SKILL.md", size_bytes: 64 }],
+      });
+    }
+    if (url.endsWith("/api/plugins/install-git") && method === "POST") {
+      return Response.json(gitPlugin, { status: 201 });
+    }
+    if (url.endsWith("/api/plugins/plg%2F1/sync-git") && method === "POST") {
+      return Response.json({ ...gitPlugin, source_commit_sha: "99999999" });
+    }
+    return Response.json({ error: { code: "not_found", message: "not found" } }, { status: 404 });
+  });
+
+  const api = createApiClient({ baseUrl: "https://baton.test", fetch, getWorkspaceId: () => ws, getCsrfToken: () => "csrf" });
+
+  client.setQueryData(workKeys.plugins(ws), { plugins: [] });
+  const preview = await usePreviewGitPluginMutation(api, ws).mutateAsync({
+    url: "https://github.com/acme/pack",
+    ref: "v1.0.0",
+  });
+  expect(preview.requiresMcpTrust).toBe(true);
+  expect(calls.at(-1)).toEqual({
+    url: "https://baton.test/api/plugins/preview-git",
+    method: "POST",
+    body: { url: "https://github.com/acme/pack", ref: "v1.0.0" },
+  });
+  expect(client.getQueryState(workKeys.plugins(ws))?.isInvalidated).toBe(false);
+
+  const installed = await useInstallGitPluginMutation(api, ws).mutateAsync({
+    url: "https://github.com/acme/pack",
+    ref: "v1.0.0",
+    trustMcp: true,
+    autoBind: true,
+    enabled: true,
+  });
+  expect(installed.sourceCommitSha).toBe("abcdef12");
+  expect(calls.at(-1)).toEqual({
+    url: "https://baton.test/api/plugins/install-git",
+    method: "POST",
+    body: {
+      url: "https://github.com/acme/pack",
+      ref: "v1.0.0",
+      trust_mcp: true,
+      auto_bind: true,
+      enabled: true,
+    },
+  });
+  expect(client.getQueryState(workKeys.plugins(ws))?.isInvalidated).toBe(true);
+
+  client.setQueryData(workKeys.plugins(ws), { plugins: [installed] });
+  const synced = await useSyncGitPluginMutation(api, ws).mutateAsync({ id: "plg/1", trustMcp: true });
+  expect(synced.sourceCommitSha).toBe("99999999");
+  expect(calls.at(-1)).toEqual({
+    url: "https://baton.test/api/plugins/plg%2F1/sync-git",
+    method: "POST",
+    body: { trust_mcp: true },
+  });
+  expect(client.getQueryState(workKeys.plugins(ws))?.isInvalidated).toBe(true);
 });

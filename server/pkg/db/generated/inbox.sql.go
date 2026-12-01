@@ -50,16 +50,16 @@ WHERE workspace_id = $1
 `
 
 type CountUnreadInboxItemsParams struct {
-	WorkspaceID uuid.UUID `json:"workspace_id"`
-	UserID      uuid.UUID `json:"user_id"`
-	Now         time.Time `json:"now"`
+	WorkspaceID uuid.UUID          `json:"workspace_id"`
+	UserID      uuid.UUID          `json:"user_id"`
+	Now         pgtype.Timestamptz `json:"now"`
 }
 
 func (q *Queries) CountUnreadInboxItems(ctx context.Context, arg CountUnreadInboxItemsParams) (int64, error) {
 	row := q.db.QueryRow(ctx, countUnreadInboxItems, arg.WorkspaceID, arg.UserID, arg.Now)
-	var count int64
-	err := row.Scan(&count)
-	return count, err
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
 }
 
 const createInboxItem = `-- name: CreateInboxItem :one
@@ -132,7 +132,40 @@ func (q *Queries) DeleteInboxItemsByIssue(ctx context.Context, arg DeleteInboxIt
 	return err
 }
 
-type EnrichedInboxItemRow struct {
+const getInboxItemEnriched = `-- name: GetInboxItemEnriched :one
+SELECT
+    i.id, i.workspace_id, i.user_id, i.issue_id, i.kind, i.title, i.body,
+    i.actor_type, i.actor_id, i.details, i.read_at, i.archived_at,
+    i.snoozed_until, i.returned_at, i.created_at,
+    CASE WHEN iss.id IS NOT NULL THEN ws.issue_prefix || '-' || iss.number::text ELSE '' END AS issue_identifier,
+    COALESCE(iss.title, '') AS issue_title,
+    COALESCE(
+        CASE i.actor_type
+            WHEN 'member' THEN u.name
+            WHEN 'agent' THEN a.name
+            WHEN 'squad' THEN s.name
+            ELSE 'System'
+        END,
+        ''
+    )::text AS actor_name
+FROM inbox_items i
+JOIN workspaces ws ON ws.id = i.workspace_id
+LEFT JOIN issues iss ON iss.workspace_id = i.workspace_id AND iss.id = i.issue_id
+LEFT JOIN users u ON i.actor_type = 'member' AND u.id = i.actor_id
+LEFT JOIN agents a ON i.actor_type = 'agent' AND a.workspace_id = i.workspace_id AND a.id = i.actor_id
+LEFT JOIN squads s ON i.actor_type = 'squad' AND s.workspace_id = i.workspace_id AND s.id = i.actor_id
+WHERE i.workspace_id = $1
+    AND i.user_id = $2
+    AND i.id = $3
+`
+
+type GetInboxItemEnrichedParams struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	UserID      uuid.UUID `json:"user_id"`
+	ID          uuid.UUID `json:"id"`
+}
+
+type GetInboxItemEnrichedRow struct {
 	ID              uuid.UUID          `json:"id"`
 	WorkspaceID     uuid.UUID          `json:"workspace_id"`
 	UserID          uuid.UUID          `json:"user_id"`
@@ -153,42 +186,9 @@ type EnrichedInboxItemRow struct {
 	ActorName       string             `json:"actor_name"`
 }
 
-const getInboxItemEnriched = `-- name: GetInboxItemEnriched :one
-SELECT
-    i.id, i.workspace_id, i.user_id, i.issue_id, i.kind, i.title, i.body,
-    i.actor_type, i.actor_id, i.details, i.read_at, i.archived_at,
-    i.snoozed_until, i.returned_at, i.created_at,
-    CASE WHEN iss.id IS NOT NULL THEN ws.issue_prefix || '-' || iss.number::text ELSE '' END AS issue_identifier,
-    COALESCE(iss.title, '') AS issue_title,
-    COALESCE(
-        CASE i.actor_type
-            WHEN 'member' THEN u.name
-            WHEN 'agent' THEN a.name
-            WHEN 'squad' THEN s.name
-            ELSE 'System'
-        END,
-        ''
-    ) AS actor_name
-FROM inbox_items i
-JOIN workspaces ws ON ws.id = i.workspace_id
-LEFT JOIN issues iss ON iss.workspace_id = i.workspace_id AND iss.id = i.issue_id
-LEFT JOIN users u ON i.actor_type = 'member' AND u.id = i.actor_id
-LEFT JOIN agents a ON i.actor_type = 'agent' AND a.workspace_id = i.workspace_id AND a.id = i.actor_id
-LEFT JOIN squads s ON i.actor_type = 'squad' AND s.workspace_id = i.workspace_id AND s.id = i.actor_id
-WHERE i.workspace_id = $1
-    AND i.user_id = $2
-    AND i.id = $3
-`
-
-type GetInboxItemEnrichedParams struct {
-	WorkspaceID uuid.UUID `json:"workspace_id"`
-	UserID      uuid.UUID `json:"user_id"`
-	ID          uuid.UUID `json:"id"`
-}
-
-func (q *Queries) GetInboxItemEnriched(ctx context.Context, arg GetInboxItemEnrichedParams) (EnrichedInboxItemRow, error) {
+func (q *Queries) GetInboxItemEnriched(ctx context.Context, arg GetInboxItemEnrichedParams) (GetInboxItemEnrichedRow, error) {
 	row := q.db.QueryRow(ctx, getInboxItemEnriched, arg.WorkspaceID, arg.UserID, arg.ID)
-	var i EnrichedInboxItemRow
+	var i GetInboxItemEnrichedRow
 	err := row.Scan(
 		&i.ID,
 		&i.WorkspaceID,
@@ -227,7 +227,7 @@ SELECT
             ELSE 'System'
         END,
         ''
-    ) AS actor_name
+    )::text AS actor_name
 FROM inbox_items i
 JOIN workspaces ws ON ws.id = i.workspace_id
 LEFT JOIN issues iss ON iss.workspace_id = i.workspace_id AND iss.id = i.issue_id
@@ -247,15 +247,36 @@ type ListArchivedInboxItemsParams struct {
 	PageSize    int32     `json:"page_size"`
 }
 
-func (q *Queries) ListArchivedInboxItems(ctx context.Context, arg ListArchivedInboxItemsParams) ([]EnrichedInboxItemRow, error) {
+type ListArchivedInboxItemsRow struct {
+	ID              uuid.UUID          `json:"id"`
+	WorkspaceID     uuid.UUID          `json:"workspace_id"`
+	UserID          uuid.UUID          `json:"user_id"`
+	IssueID         pgtype.UUID        `json:"issue_id"`
+	Kind            string             `json:"kind"`
+	Title           string             `json:"title"`
+	Body            string             `json:"body"`
+	ActorType       string             `json:"actor_type"`
+	ActorID         pgtype.UUID        `json:"actor_id"`
+	Details         []byte             `json:"details"`
+	ReadAt          pgtype.Timestamptz `json:"read_at"`
+	ArchivedAt      pgtype.Timestamptz `json:"archived_at"`
+	SnoozedUntil    pgtype.Timestamptz `json:"snoozed_until"`
+	ReturnedAt      pgtype.Timestamptz `json:"returned_at"`
+	CreatedAt       time.Time          `json:"created_at"`
+	IssueIdentifier string             `json:"issue_identifier"`
+	IssueTitle      string             `json:"issue_title"`
+	ActorName       string             `json:"actor_name"`
+}
+
+func (q *Queries) ListArchivedInboxItems(ctx context.Context, arg ListArchivedInboxItemsParams) ([]ListArchivedInboxItemsRow, error) {
 	rows, err := q.db.Query(ctx, listArchivedInboxItems, arg.WorkspaceID, arg.UserID, arg.PageSize)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []EnrichedInboxItemRow{}
+	items := []ListArchivedInboxItemsRow{}
 	for rows.Next() {
-		var i EnrichedInboxItemRow
+		var i ListArchivedInboxItemsRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.WorkspaceID,
@@ -301,7 +322,7 @@ SELECT
             ELSE 'System'
         END,
         ''
-    ) AS actor_name
+    )::text AS actor_name
 FROM inbox_items i
 JOIN workspaces ws ON ws.id = i.workspace_id
 LEFT JOIN issues iss ON iss.workspace_id = i.workspace_id AND iss.id = i.issue_id
@@ -317,21 +338,47 @@ LIMIT $4
 `
 
 type ListInboxItemsParams struct {
-	WorkspaceID uuid.UUID `json:"workspace_id"`
-	UserID      uuid.UUID `json:"user_id"`
-	Now         time.Time `json:"now"`
-	PageSize    int32     `json:"page_size"`
+	WorkspaceID uuid.UUID          `json:"workspace_id"`
+	UserID      uuid.UUID          `json:"user_id"`
+	Now         pgtype.Timestamptz `json:"now"`
+	PageSize    int32              `json:"page_size"`
 }
 
-func (q *Queries) ListInboxItems(ctx context.Context, arg ListInboxItemsParams) ([]EnrichedInboxItemRow, error) {
-	rows, err := q.db.Query(ctx, listInboxItems, arg.WorkspaceID, arg.UserID, arg.Now, arg.PageSize)
+type ListInboxItemsRow struct {
+	ID              uuid.UUID          `json:"id"`
+	WorkspaceID     uuid.UUID          `json:"workspace_id"`
+	UserID          uuid.UUID          `json:"user_id"`
+	IssueID         pgtype.UUID        `json:"issue_id"`
+	Kind            string             `json:"kind"`
+	Title           string             `json:"title"`
+	Body            string             `json:"body"`
+	ActorType       string             `json:"actor_type"`
+	ActorID         pgtype.UUID        `json:"actor_id"`
+	Details         []byte             `json:"details"`
+	ReadAt          pgtype.Timestamptz `json:"read_at"`
+	ArchivedAt      pgtype.Timestamptz `json:"archived_at"`
+	SnoozedUntil    pgtype.Timestamptz `json:"snoozed_until"`
+	ReturnedAt      pgtype.Timestamptz `json:"returned_at"`
+	CreatedAt       time.Time          `json:"created_at"`
+	IssueIdentifier string             `json:"issue_identifier"`
+	IssueTitle      string             `json:"issue_title"`
+	ActorName       string             `json:"actor_name"`
+}
+
+func (q *Queries) ListInboxItems(ctx context.Context, arg ListInboxItemsParams) ([]ListInboxItemsRow, error) {
+	rows, err := q.db.Query(ctx, listInboxItems,
+		arg.WorkspaceID,
+		arg.UserID,
+		arg.Now,
+		arg.PageSize,
+	)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []EnrichedInboxItemRow{}
+	items := []ListInboxItemsRow{}
 	for rows.Next() {
-		var i EnrichedInboxItemRow
+		var i ListInboxItemsRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.WorkspaceID,
@@ -377,7 +424,7 @@ SELECT
             ELSE 'System'
         END,
         ''
-    ) AS actor_name
+    )::text AS actor_name
 FROM inbox_items i
 JOIN workspaces ws ON ws.id = i.workspace_id
 LEFT JOIN issues iss ON iss.workspace_id = i.workspace_id AND iss.id = i.issue_id
@@ -393,21 +440,47 @@ LIMIT $4
 `
 
 type ListSnoozedInboxItemsParams struct {
-	WorkspaceID uuid.UUID `json:"workspace_id"`
-	UserID      uuid.UUID `json:"user_id"`
-	Now         time.Time `json:"now"`
-	PageSize    int32     `json:"page_size"`
+	WorkspaceID uuid.UUID          `json:"workspace_id"`
+	UserID      uuid.UUID          `json:"user_id"`
+	Now         pgtype.Timestamptz `json:"now"`
+	PageSize    int32              `json:"page_size"`
 }
 
-func (q *Queries) ListSnoozedInboxItems(ctx context.Context, arg ListSnoozedInboxItemsParams) ([]EnrichedInboxItemRow, error) {
-	rows, err := q.db.Query(ctx, listSnoozedInboxItems, arg.WorkspaceID, arg.UserID, arg.Now, arg.PageSize)
+type ListSnoozedInboxItemsRow struct {
+	ID              uuid.UUID          `json:"id"`
+	WorkspaceID     uuid.UUID          `json:"workspace_id"`
+	UserID          uuid.UUID          `json:"user_id"`
+	IssueID         pgtype.UUID        `json:"issue_id"`
+	Kind            string             `json:"kind"`
+	Title           string             `json:"title"`
+	Body            string             `json:"body"`
+	ActorType       string             `json:"actor_type"`
+	ActorID         pgtype.UUID        `json:"actor_id"`
+	Details         []byte             `json:"details"`
+	ReadAt          pgtype.Timestamptz `json:"read_at"`
+	ArchivedAt      pgtype.Timestamptz `json:"archived_at"`
+	SnoozedUntil    pgtype.Timestamptz `json:"snoozed_until"`
+	ReturnedAt      pgtype.Timestamptz `json:"returned_at"`
+	CreatedAt       time.Time          `json:"created_at"`
+	IssueIdentifier string             `json:"issue_identifier"`
+	IssueTitle      string             `json:"issue_title"`
+	ActorName       string             `json:"actor_name"`
+}
+
+func (q *Queries) ListSnoozedInboxItems(ctx context.Context, arg ListSnoozedInboxItemsParams) ([]ListSnoozedInboxItemsRow, error) {
+	rows, err := q.db.Query(ctx, listSnoozedInboxItems,
+		arg.WorkspaceID,
+		arg.UserID,
+		arg.Now,
+		arg.PageSize,
+	)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []EnrichedInboxItemRow{}
+	items := []ListSnoozedInboxItemsRow{}
 	for rows.Next() {
-		var i EnrichedInboxItemRow
+		var i ListSnoozedInboxItemsRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.WorkspaceID,
@@ -476,7 +549,12 @@ type MarkInboxItemReadParams struct {
 }
 
 func (q *Queries) MarkInboxItemRead(ctx context.Context, arg MarkInboxItemReadParams) (int64, error) {
-	result, err := q.db.Exec(ctx, markInboxItemRead, arg.Now, arg.WorkspaceID, arg.UserID, arg.ID)
+	result, err := q.db.Exec(ctx, markInboxItemRead,
+		arg.Now,
+		arg.WorkspaceID,
+		arg.UserID,
+		arg.ID,
+	)
 	if err != nil {
 		return 0, err
 	}
@@ -517,7 +595,12 @@ type SnoozeInboxItemParams struct {
 }
 
 func (q *Queries) SnoozeInboxItem(ctx context.Context, arg SnoozeInboxItemParams) (int64, error) {
-	result, err := q.db.Exec(ctx, snoozeInboxItem, arg.Until, arg.WorkspaceID, arg.UserID, arg.ID)
+	result, err := q.db.Exec(ctx, snoozeInboxItem,
+		arg.Until,
+		arg.WorkspaceID,
+		arg.UserID,
+		arg.ID,
+	)
 	if err != nil {
 		return 0, err
 	}
@@ -558,7 +641,12 @@ type UnsnoozeInboxItemParams struct {
 }
 
 func (q *Queries) UnsnoozeInboxItem(ctx context.Context, arg UnsnoozeInboxItemParams) (int64, error) {
-	result, err := q.db.Exec(ctx, unsnoozeInboxItem, arg.Now, arg.WorkspaceID, arg.UserID, arg.ID)
+	result, err := q.db.Exec(ctx, unsnoozeInboxItem,
+		arg.Now,
+		arg.WorkspaceID,
+		arg.UserID,
+		arg.ID,
+	)
 	if err != nil {
 		return 0, err
 	}

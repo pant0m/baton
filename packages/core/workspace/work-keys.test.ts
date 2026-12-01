@@ -18,6 +18,7 @@ const keyArgs: { [K in keyof typeof workKeys]: Parameters<(typeof workKeys)[K]> 
   runEvents: ["run-1"],
   runInputs: ["run-1"],
   runUsage: ["run-1"],
+  runCompare: ["run-1", "run-2"],
   usageSummary: ["7d", "issue"],
   usageBudget: [],
   runtimes: [],
@@ -29,6 +30,7 @@ const keyArgs: { [K in keyof typeof workKeys]: Parameters<(typeof workKeys)[K]> 
   squads: [false],
   squad: ["squad-1"],
   squadBriefPreview: ["squad-1"],
+  squadActiveGraph: ["squad-1"],
   chats: [{ includeArchived: true }],
   chatsInfinite: [{}],
   chat: ["chat-1", { limit: 20 }],
@@ -63,9 +65,11 @@ const keyArgs: { [K in keyof typeof workKeys]: Parameters<(typeof workKeys)[K]> 
   issueViews: ["project-1"],
   issueView: ["view-1"],
   issueDependencies: ["issue-1"],
+  issueSubtaskGraph: ["issue-1"],
   issueChildren: ["issue-1"],
   issueReviews: ["issue-1"],
   myIssueReviews: ["user-1"],
+  reviewDiff: ["issue-1", "rev-1"],
   issuePullRequests: ["issue-1"],
   inbox: ["inbox"],
   plugins: [],
@@ -104,6 +108,9 @@ test("keys sit under their prefixes", () => {
   under(workKeys.issueSearch(ws, "q", 8), workPrefixes.issueSearch(ws));
   under(workKeys.issueReviews(ws, "issue-1"), workPrefixes.issueReviews(ws));
   under(workKeys.myIssueReviews(ws, "user-1"), workPrefixes.issueReviews(ws));
+  under(workKeys.reviewDiff(ws, "issue-1", "rev-1"), workPrefixes.issueReviews(ws));
+  under(workKeys.issueSubtaskGraph(ws, "issue-1"), workPrefixes.issueSubtaskGraph(ws));
+  under(workKeys.squadActiveGraph(ws, "squad-1"), workPrefixes.squadActiveGraph(ws));
   under(workKeys.chatIssueReceipt(ws, "u", "c", "m", null), workPrefixes.chatIssueReceipts(ws));
   under(workKeys.chatRunEvents(ws, "chat-1", "run-1"), workPrefixes.chatRunEvents(ws, "chat-1"));
   under(workKeys.chatsInfinite(ws), workKeys.chats(ws));

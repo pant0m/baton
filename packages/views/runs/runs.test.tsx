@@ -413,6 +413,7 @@ test("localizes all Plan 4 run trigger kinds and maps the validation code in err
     ["ci_fix", "runTriggerCiFix"],
     ["chat", "runTriggerChat"],
     ["retry", "runTriggerRetry"],
+    ["failover", "runTriggerFailover"],
     ["restart", "runTriggerRestart"],
     ["followup", "runTriggerFollowup"],
     ["future_trigger_kind", "runTriggerUnknown"],

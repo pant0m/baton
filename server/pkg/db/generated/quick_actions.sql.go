@@ -85,8 +85,7 @@ func (q *Queries) DeleteQuickAction(ctx context.Context, arg DeleteQuickActionPa
 }
 
 const getQuickAction = `-- name: GetQuickAction :one
-SELECT id, workspace_id, name, description, prompt, target_agent_id, target_squad_id, target_status_key, use_count, created_by, created_at, updated_at
-FROM quick_actions
+SELECT id, workspace_id, name, description, prompt, target_agent_id, target_squad_id, target_status_key, use_count, created_by, created_at, updated_at FROM quick_actions
 WHERE workspace_id = $1 AND id = $2
 `
 
@@ -133,8 +132,7 @@ func (q *Queries) IncrementQuickActionUseCount(ctx context.Context, arg Incremen
 }
 
 const listQuickActions = `-- name: ListQuickActions :many
-SELECT id, workspace_id, name, description, prompt, target_agent_id, target_squad_id, target_status_key, use_count, created_by, created_at, updated_at
-FROM quick_actions
+SELECT id, workspace_id, name, description, prompt, target_agent_id, target_squad_id, target_status_key, use_count, created_by, created_at, updated_at FROM quick_actions
 WHERE workspace_id = $1
 ORDER BY created_at ASC, id ASC
 `

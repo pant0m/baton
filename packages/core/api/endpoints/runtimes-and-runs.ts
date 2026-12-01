@@ -3,7 +3,10 @@ import {
   BrowseDirsResponseSchema, DaemonSetupTokenResponseSchema, DeleteRuntimeResultSchema, LocalSkillScanSchema,
   RuntimeListSchema, RuntimeModelListSchema, RuntimeProviderListSchema,
 } from "../../runtimes/schema";
-import { RunSchema, RunListSchema, RunEventPageSchema, RunUsageListSchema, RunInputListSchema, FallbackRunInputResultSchema } from "../../runs/schema";
+import {
+  RunSchema, RunCompareSchema, RunListSchema, RunEventPageSchema, RunUsageListSchema, RunInputListSchema,
+  FallbackRunInputResultSchema,
+} from "../../runs/schema";
 import { IssueUsageSchema, UsageBudgetSchema, UsageSummarySchema } from "../../usage/schema";
 import type { ApiClient } from "../client-contract";
 import { type RequestContext, withQuery } from "../request";
@@ -45,6 +48,13 @@ export function runtimeAndRunEndpoints({ request, requestText }: RequestContext)
     },
     getRunUsage(id, scope = {}) {
       return request(() => `${runPath(id)}/usage`, scope, data => RunUsageListSchema.parse(data));
+    },
+    compareRuns(leftRunId, rightRunId, scope = {}) {
+      return request(
+        () => withQuery(`${runsPath}/compare`, { left: leftRunId, right: rightRunId }),
+        scope,
+        data => RunCompareSchema.parse(data),
+      );
     },
     exportRun(id, format, scope = {}) {
       return requestText(() => withQuery(`${runPath(id)}/export`, { format }), scope);

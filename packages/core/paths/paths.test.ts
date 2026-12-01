@@ -135,3 +135,11 @@ test("squad and chat paths match the workspace slug and encode IDs", () => {
   expect(paths.chats("acme")).toBe("/acme/chats");
   expect(paths.chat("acme", "ch #1")).toBe("/acme/chats/ch%20%231");
 });
+
+test("runCompare builds the compare path with optional left and right query parameters", () => {
+  expect(paths.runCompare("acme")).toBe("/acme/runs/compare");
+  expect(paths.runCompare("acme", "run-1")).toBe("/acme/runs/compare?left=run-1");
+  expect(paths.runCompare("acme", undefined, "run-2")).toBe("/acme/runs/compare?right=run-2");
+  expect(paths.runCompare("acme", "run-1", "run-2")).toBe("/acme/runs/compare?left=run-1&right=run-2");
+  expect(paths.runCompare("acme", "r/1", "r#2")).toBe("/acme/runs/compare?left=r%2F1&right=r%232");
+});

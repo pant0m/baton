@@ -2,10 +2,11 @@
 import { QueryClient, type QueryKey } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, test } from "vitest";
 import {
-  adoptCommentRevision, adoptIssueText, authKeys, cacheSavedAgent, invalidateAccessTokens, invalidateIssueActivities,
-  invalidateIssueReviewState, invalidateIssueViews, notificationKeys, primeIssueDetail, refreshAgentPrivateMCPServers,
-  refreshAgentSkills, refreshMCPServers, refreshMessagingChannels, refreshNotificationPreferences,
-  refreshProjectResources, refreshWebhooks, refreshWorkspaceCodeSettings, refreshWorkspaceRepositories, setCachedMe,
+  adoptCommentRevision, adoptIssueText, authKeys, cacheSavedAgent, invalidateAccessTokens, invalidateGraphViews,
+  invalidateIssueActivities, invalidateIssueReviewState, invalidateIssueViews, notificationKeys, primeIssueDetail,
+  refreshAgentPrivateMCPServers, refreshAgentSkills, refreshMCPServers, refreshMessagingChannels,
+  refreshNotificationPreferences, refreshProjectResources, refreshReviewDiff, refreshSquadActiveGraph,
+  refreshSubtaskGraph, refreshWebhooks, refreshWorkspaceCodeSettings, refreshWorkspaceRepositories, setCachedMe,
   tokenKeys, upsertCachedIssueView, workKeys,
   type Agent, type CommentList, type IssueDetail, type Me, type SavedIssueView, type SavedIssueViewList,
 } from "../index";
@@ -50,6 +51,12 @@ test("exact refresh helpers mark only their own key stale", async () => {
     [() => refreshWorkspaceRepositories(client, ws), workKeys.workspaceRepositories(ws), workKeys.workspaceRepositories(other)],
     [() => refreshNotificationPreferences(client), notificationKeys.preferences, authKeys.me],
     [() => refreshMessagingChannels(client, ws), workKeys.messagingChannels(ws, "agent-1"), workKeys.messagingChannels(other, "agent-1")],
+    [() => refreshReviewDiff(client, ws, "issue-1", "rev-1"), workKeys.reviewDiff(ws, "issue-1", "rev-1"),
+      workKeys.reviewDiff(ws, "issue-1", "rev-2")],
+    [() => refreshSubtaskGraph(client, ws, "issue-1"), workKeys.issueSubtaskGraph(ws, "issue-1"),
+      workKeys.issueSubtaskGraph(ws, "issue-2")],
+    [() => refreshSquadActiveGraph(client, ws, "squad-1"), workKeys.squadActiveGraph(ws, "squad-1"),
+      workKeys.squadActiveGraph(ws, "squad-2")],
     [() => invalidateAccessTokens(client), tokenKeys.all, authKeys.me],
   ];
   for (const [refresh, key, neighbour] of cases) {
@@ -129,4 +136,13 @@ test("setCachedMe writes the account query", () => {
   const me = { user: { id: "user-1" }, workspaces: [] } as unknown as Me;
   setCachedMe(client, me);
   expect(client.getQueryData(authKeys.me)).toBe(me);
+});
+
+test("invalidateGraphViews marks both subtask and squad active graphs stale in the workspace", async () => {
+  const subtask = workKeys.issueSubtaskGraph(ws, "issue-1");
+  const squad = workKeys.squadActiveGraph(ws, "squad-1");
+  const otherSubtask = workKeys.issueSubtaskGraph(other, "issue-1");
+  seed(subtask, squad, otherSubtask);
+  await invalidateGraphViews(client, ws);
+  expect([stale(subtask), stale(squad), stale(otherSubtask)]).toEqual([true, true, false]);
 });

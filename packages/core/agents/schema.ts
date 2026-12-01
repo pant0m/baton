@@ -1,8 +1,31 @@
 import { z } from "zod";
+import { withUnknown } from "../api/work-fields";
 
 const timestamp = z.iso.datetime({ offset: true });
 const thinkingLevels = z.enum(["", "off", "minimal", "low", "medium", "high", "xhigh", "max"]);
 const stringList = z.array(z.string()).nullish().transform(items => items ?? []);
+
+export const fallbackRouteErrors = [
+  "quota_exceeded",
+  "auth_failed",
+  "transient",
+  "runtime_offline",
+  "heartbeat_expired",
+] as const;
+
+export const FallbackRouteErrorSchema = withUnknown(fallbackRouteErrors);
+
+export const AgentFallbackRouteSchema = z.object({
+  runtime_id: z.string(),
+  model: z.string().nullish().transform(value => value ?? ""),
+  thinking_level: z.string().nullish().transform(level => thinkingLevels.safeParse(level ?? "").data ?? "unknown"),
+  on_errors: z.array(FallbackRouteErrorSchema).nullish().transform(items => items ?? []),
+}).transform(({ runtime_id, thinking_level, on_errors, ...route }) => ({
+  ...route,
+  runtimeId: runtime_id,
+  thinkingLevel: thinking_level,
+  onErrors: on_errors,
+}));
 
 export const AgentSchema = z.object({
   id: z.string(),
@@ -16,6 +39,7 @@ export const AgentSchema = z.object({
   thinking_level: z.string().transform(level => thinkingLevels.safeParse(level).data ?? "unknown"),
   env_var_keys: stringList,
   custom_args: stringList,
+  fallback_routes: z.array(AgentFallbackRouteSchema).nullish().transform(routes => routes ?? []),
   max_concurrency: z.number().int(),
   max_run_tokens: z.number().int().nonnegative().nullish(),
   max_run_cost_usd: z.number().nonnegative().nullish(),
@@ -37,6 +61,7 @@ export const AgentSchema = z.object({
   thinkingLevel: row.thinking_level,
   envVarKeys: row.env_var_keys,
   customArgs: row.custom_args,
+  fallbackRoutes: row.fallback_routes,
   maxConcurrency: row.max_concurrency,
   maxRunTokens: row.max_run_tokens ?? null,
   maxRunCostUsd: row.max_run_cost_usd ?? null,
@@ -57,10 +82,20 @@ export const GenerateAgentDraftSchema = z.object({
   suggested_skill_ids: z.array(z.string()).nullable().transform(ids => ids ?? []),
 }).transform(({ suggested_skill_ids, ...draft }) => ({ ...draft, suggestedSkillIds: suggested_skill_ids }));
 
+export type FallbackRouteError = z.infer<typeof FallbackRouteErrorSchema>;
+export type KnownFallbackRouteError = (typeof fallbackRouteErrors)[number];
+export type AgentFallbackRoute = z.infer<typeof AgentFallbackRouteSchema>;
 export type Agent = z.infer<typeof AgentSchema>;
 export type AgentList = z.infer<typeof AgentListSchema>;
 export type GenerateAgentDraft = z.infer<typeof GenerateAgentDraftSchema>;
 export type ThinkingLevel = z.infer<typeof thinkingLevels>;
+
+export interface AgentFallbackRouteInput {
+  runtimeId: string;
+  model?: string;
+  thinkingLevel?: ThinkingLevel;
+  onErrors?: readonly KnownFallbackRouteError[];
+}
 
 export interface ListAgentsInput {
   includeArchived?: boolean;
@@ -76,6 +111,7 @@ export interface UpdateAgentInput {
   thinkingLevel?: ThinkingLevel;
   envVars?: Record<string, string | null>;
   customArgs?: readonly string[];
+  fallbackRoutes?: readonly AgentFallbackRouteInput[];
   maxConcurrency?: number;
   maxRunTokens?: number | null;
   maxRunCostUsd?: number | null;
@@ -105,6 +141,12 @@ export function agentBody(input: UpdateAgentInput & { autoBindDefaults?: boolean
     thinking_level: input.thinkingLevel,
     env_vars: input.envVars,
     custom_args: input.customArgs,
+    fallback_routes: input.fallbackRoutes?.map(({ runtimeId, model, thinkingLevel, onErrors }) => ({
+      runtime_id: runtimeId,
+      model: model ?? "",
+      thinking_level: thinkingLevel ?? "",
+      on_errors: onErrors ? [...onErrors] : [],
+    })),
     max_concurrency: input.maxConcurrency,
     max_run_tokens: input.maxRunTokens,
     max_run_cost_usd: input.maxRunCostUsd,

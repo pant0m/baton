@@ -53,3 +53,8 @@ RETURNING *;
 UPDATE agents SET runtime_id = $3, updated_at = $4
 WHERE workspace_id = $1 AND id = $2 AND runtime_id IS NULL AND archived_at IS NULL
 RETURNING *;
+
+-- name: UpdateAgentFallbackRoutes :one
+UPDATE agents SET fallback_routes = $3, updated_at = $4
+WHERE workspace_id = $1 AND id = $2
+RETURNING *;

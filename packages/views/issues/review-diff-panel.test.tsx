@@ -1,0 +1,383 @@
+import { IssueDetailSchema, type Status } from "@baton/core";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { expect, test } from "vitest";
+import { t } from "../i18n";
+import { mountIssues } from "./issue-test-support";
+import { IssueReviewPanel } from "./issue-reviews";
+import { ReviewDiffPanel } from "./review-diff-panel";
+
+const timestamp = "2026-12-01T08:00:00Z";
+const issueId = "iss-diff-1";
+const reviewId = "rev-diff-1";
+const diffEndpoint = `/api/issues/${issueId}/reviews/${reviewId}/diff`;
+const commentsEndpoint = `/api/issues/${issueId}/reviews/${reviewId}/line-comments`;
+
+const samplePatch = [
+  "diff --git a/src/auth.ts b/src/auth.ts",
+  "--- a/src/auth.ts",
+  "+++ b/src/auth.ts",
+  "@@ -10,4 +10,5 @@ export function verifyToken(token: string) {",
+  "   if (!token) return false;",
+  "-  return token === 'legacy';",
+  "+  const cleaned = token.trim();",
+  "+  return cleaned.length > 16;",
+  " }",
+  "diff --git a/README.md b/README.md",
+  "--- a/README.md",
+  "+++ b/README.md",
+  "@@ -1,2 +1,3 @@",
+  " # Auth",
+  "+Added token length check.",
+].join("\n");
+
+const sampleDiff = {
+  run_id: "run-diff-1",
+  issue_id: issueId,
+  base_sha: "1111111abcdef",
+  head_sha: "2222222fedcba",
+  branch_name: "feat/auth-hardening",
+  files: [
+    { path: "src/auth.ts", status: "M", additions: 2, deletions: 1, binary: false },
+    { path: "README.md", status: "M", additions: 1, deletions: 0, binary: false },
+  ],
+  patch_text: samplePatch,
+  truncated: false,
+  secret_redacted: false,
+  total_additions: 3,
+  total_deletions: 1,
+  created_at: timestamp,
+};
+
+test("ReviewDiffPanel renders nothing when a review round has no code diff", async () => {
+  const { container } = mountIssues(
+    <ReviewDiffPanel
+      issueId={issueId}
+      reviewId={reviewId}
+      canComment
+      isPendingReview
+      currentUserId="alice"
+      canAdmin
+    />,
+    {
+      respond: (url) => {
+        if (url.pathname === diffEndpoint) {
+          return Response.json({ review_id: reviewId, run_id: null, diff: null, line_comments: [] });
+        }
+      },
+    },
+  );
+
+  await waitFor(() => expect(container.querySelector("section")).toBeNull());
+  expect(screen.queryByRole("region", { name: t("reviewDiffTitle") })).toBeNull();
+});
+
+test("ReviewDiffPanel renders diff stats, secret redaction & truncation callouts, file switching, and inline line comment creation & deletion", async () => {
+  let lineComments = [
+    {
+      id: "lc-existing",
+      issue_id: issueId,
+      review_id: reviewId,
+      run_id: "run-diff-1",
+      file_path: "src/auth.ts",
+      line_side: "new",
+      line_number: 11,
+      end_line_number: null,
+      code_snippet: "  const cleaned = token.trim();",
+      body: "Please also guard against whitespace-only tokens.",
+      author_type: "member",
+      author_id: "alice",
+      author_name: "Alice",
+      resolved_at: null,
+      created_at: timestamp,
+    },
+  ];
+
+  const { writes } = mountIssues(
+    <ReviewDiffPanel
+      issueId={issueId}
+      reviewId={reviewId}
+      canComment
+      isPendingReview
+      currentUserId="alice"
+      canAdmin={false}
+    />,
+    {
+      respond: (url, method, body) => {
+        if (url.pathname === diffEndpoint && method === "GET") {
+          return Response.json({
+            review_id: reviewId,
+            run_id: "run-diff-1",
+            diff: { ...sampleDiff, secret_redacted: true, truncated: true },
+            line_comments: lineComments,
+          });
+        }
+        if (url.pathname === commentsEndpoint && method === "POST" && body && typeof body === "object") {
+          const payload = body as {
+            file_path: string;
+            line_side: "new" | "old";
+            line_number: number;
+            code_snippet?: string;
+            body: string;
+          };
+          const created = {
+            id: "lc-created",
+            issue_id: issueId,
+            review_id: reviewId,
+            run_id: "run-diff-1",
+            file_path: payload.file_path,
+            line_side: payload.line_side,
+            line_number: payload.line_number,
+            end_line_number: null,
+            code_snippet: payload.code_snippet ?? "",
+            body: payload.body,
+            author_type: "member",
+            author_id: "alice",
+            author_name: "Alice",
+            resolved_at: null,
+            created_at: timestamp,
+          };
+          lineComments = [...lineComments, created];
+          return Response.json({ line_comment: created }, { status: 201 });
+        }
+        if (url.pathname === `${commentsEndpoint}/lc-existing` && method === "DELETE") {
+          lineComments = lineComments.filter(item => item.id !== "lc-existing");
+          return new Response(null, { status: 204 });
+        }
+      },
+    },
+  );
+
+  const region = within(await screen.findByRole("region", { name: t("reviewDiffTitle") }));
+  const toggleButton = within(region.getByRole("button", { name: t("reviewDiffCollapse") }));
+  expect(toggleButton.getByText(t("reviewDiffFileCount", { count: 2 }))).toBeTruthy();
+  expect(toggleButton.getByText("+3")).toBeTruthy();
+  expect(toggleButton.getByText("-1")).toBeTruthy();
+  expect(region.getByText("feat/auth-hardening")).toBeTruthy();
+  expect(region.getByText("1111111..2222222")).toBeTruthy();
+  expect(region.getByText(t("reviewDiffSecretRedacted"))).toBeTruthy();
+  expect(region.getByText(t("reviewDiffTruncated"))).toBeTruthy();
+  expect(region.getByText("Please also guard against whitespace-only tokens.")).toBeTruthy();
+
+  // Click line 12 on src/auth.ts to add an inline line review comment.
+  fireEvent.click(region.getByRole("button", { name: t("reviewDiffAddCommentOnLine", { line: 12 }) }));
+  const textbox = region.getByLabelText(t("reviewDiffCommentLabel"));
+  fireEvent.change(textbox, { target: { value: "Use constant-time comparison." } });
+  fireEvent.click(region.getByRole("button", { name: t("reviewDiffCommentSubmit") }));
+
+  await waitFor(() => expect(writes).toContainEqual({
+    path: commentsEndpoint,
+    method: "POST",
+    body: {
+      file_path: "src/auth.ts",
+      line_side: "new",
+      line_number: 12,
+      code_snippet: "  return cleaned.length > 16;",
+      body: "Use constant-time comparison.",
+    },
+  }));
+  expect(await region.findByText("Use constant-time comparison.")).toBeTruthy();
+
+  // Delete the existing comment authored by Alice.
+  fireEvent.click(region.getByRole("button", { name: t("reviewDiffCommentDeleteNamed", { line: 11 }) }));
+  await waitFor(() => expect(writes).toContainEqual({
+    path: `${commentsEndpoint}/lc-existing`,
+    method: "DELETE",
+    body: undefined,
+  }));
+  await waitFor(() => expect(region.queryByText("Please also guard against whitespace-only tokens.")).toBeNull());
+
+  // Switch file tabs to README.md and verify its diff line renders.
+  const tablist = region.getByRole("tablist", { name: t("reviewDiffFileList") });
+  fireEvent.click(within(tablist).getByRole("tab", { name: /README\.md/u }));
+  expect(region.getByText("Added token length check.")).toBeTruthy();
+
+  // Collapse and expand the diff panel.
+  fireEvent.click(region.getByRole("button", { name: t("reviewDiffCollapse") }));
+  expect(region.queryByRole("tablist", { name: t("reviewDiffFileList") })).toBeNull();
+  fireEvent.click(region.getByRole("button", { name: t("reviewDiffExpand") }));
+  expect(region.getByRole("tablist", { name: t("reviewDiffFileList") })).toBeTruthy();
+});
+
+test("IssueReviewPanel mounts ReviewDiffPanel and shows line comment count on the return button", async () => {
+  const statuses: Status[] = [
+    { key: "todo", name: "Todo", category: "unstarted", position: 0, isBuiltin: true, color: "#94a3b8" },
+    { key: "in_progress", name: "In Progress", category: "started", position: 1, isBuiltin: true, color: "#3b82f6" },
+    { key: "in_review", name: "In Review", category: "started", position: 2, isBuiltin: true, color: "#f59e0b" },
+    { key: "done", name: "Done", category: "done", position: 3, isBuiltin: true, color: "#10b981" },
+  ];
+  const issueDetail = IssueDetailSchema.parse({
+    id: issueId,
+    number: 42,
+    identifier: "ACM-42",
+    title: "Harden auth verification",
+    description: "",
+    status_key: "in_review",
+    priority: "high",
+    assignee: { type: "member", id: "alice" },
+    creator: { type: "member", id: "bob" },
+    project_id: "atlas",
+    parent_id: null,
+    start_date: null,
+    due_date: null,
+    position: 0,
+    revision: 1,
+    created_at: timestamp,
+    updated_at: timestamp,
+    sub_issue_count: 0,
+    sub_issue_done_count: 0,
+    attachments: [],
+  });
+  const pendingRound = {
+    id: reviewId,
+    issue_id: issueId,
+    workflow_id: "custom",
+    round_no: 1,
+    status_key: "in_review",
+    state: "pending",
+    reviewer_id: "alice",
+    submitted_by_type: "agent",
+    submitted_by_id: "agent-1",
+    return_to_type: "agent",
+    return_to_id: "agent-1",
+    step_criteria: "Verify auth changes",
+    issue_criteria: "",
+    delivery: "Implemented token length guard",
+    source_comment_id: null,
+    comment_revision: null,
+    source_run_id: "run-diff-1",
+    next_status_key: "done",
+    back_status_key: "in_progress",
+    decision_by: null,
+    decision_reason: "",
+    submitted_at: timestamp,
+    decided_at: null,
+    invalidated_at: null,
+  };
+
+  mountIssues(
+    <IssueReviewPanel
+      issue={issueDetail}
+      statuses={statuses}
+      members={[
+        { userId: "alice", name: "Alice", email: "alice@example.test", avatar: "", role: "owner" },
+        { userId: "bob", name: "Bob", email: "bob@example.test", avatar: "", role: "member" },
+      ]}
+    />,
+    {
+      respond: (url) => {
+        if (url.pathname === "/api/workflows") {
+          return Response.json({
+            workflows: [{
+              id: "custom",
+              name: "Custom",
+              description: "",
+              is_default: false,
+              created_by: null,
+              created_at: timestamp,
+              updated_at: timestamp,
+              steps: [
+                { status_key: "todo", position: 0, handler: { type: "none", id: null }, instructions: "", next_status_key: "in_progress", back_status_key: null, effective_next_status_key: "in_progress", requires_review: false },
+                { status_key: "in_progress", position: 1, handler: { type: "none", id: null }, instructions: "", next_status_key: "in_review", back_status_key: null, effective_next_status_key: "in_review", requires_review: false },
+                { status_key: "in_review", position: 2, handler: { type: "member", id: "alice" }, instructions: "", next_status_key: "done", back_status_key: "in_progress", effective_next_status_key: "done", requires_review: true },
+                { status_key: "done", position: 3, handler: { type: "none", id: null }, instructions: "", next_status_key: null, back_status_key: null, effective_next_status_key: null, requires_review: false },
+              ],
+            }],
+          });
+        }
+        if (url.pathname === `/api/issues/${issueId}/reviews`) {
+          return Response.json({ reviews: [pendingRound] });
+        }
+        if (url.pathname === `/api/issues/${issueId}/runs`) {
+          return Response.json({ runs: [], next_cursor: null });
+        }
+        if (url.pathname === diffEndpoint) {
+          return Response.json({
+            review_id: reviewId,
+            run_id: "run-diff-1",
+            diff: sampleDiff,
+            line_comments: [
+              {
+                id: "lc-1",
+                issue_id: issueId,
+                review_id: reviewId,
+                run_id: "run-diff-1",
+                file_path: "src/auth.ts",
+                line_side: "new",
+                line_number: 11,
+                body: "Check null bytes.",
+                author_type: "member",
+                author_id: "alice",
+                author_name: "Alice",
+                created_at: timestamp,
+              },
+              {
+                id: "lc-2",
+                issue_id: issueId,
+                review_id: reviewId,
+                run_id: "run-diff-1",
+                file_path: "README.md",
+                line_side: "new",
+                line_number: 2,
+                body: "Mention minimum length in docs.",
+                author_type: "member",
+                author_id: "alice",
+                author_name: "Alice",
+                created_at: timestamp,
+              },
+            ],
+          });
+        }
+      },
+    },
+  );
+
+  expect(await screen.findByRole("region", { name: t("reviewDiffTitle") })).toBeTruthy();
+  expect(
+    await screen.findByRole("button", { name: t("reviewReturnWithComments", { count: 2 }) }),
+  ).toBeTruthy();
+});
+
+test("ReviewDiffPanel hides inline comment controls when the review is no longer pending", async () => {
+  mountIssues(
+    <ReviewDiffPanel
+      issueId={issueId}
+      reviewId={reviewId}
+      canComment
+      isPendingReview={false}
+      currentUserId="alice"
+      canAdmin
+    />,
+    {
+      respond: (url) => {
+        if (url.pathname === diffEndpoint) {
+          return Response.json({
+            review_id: reviewId,
+            run_id: "run-diff-1",
+            diff: sampleDiff,
+            line_comments: [
+              {
+                id: "lc-closed",
+                issue_id: issueId,
+                review_id: reviewId,
+                run_id: "run-diff-1",
+                file_path: "src/auth.ts",
+                line_side: "new",
+                line_number: 11,
+                body: "Historical review note",
+                author_type: "member",
+                author_id: "alice",
+                author_name: "Alice",
+                created_at: timestamp,
+              },
+            ],
+          });
+        }
+      },
+    },
+  );
+
+  const region = within(await screen.findByRole("region", { name: t("reviewDiffTitle") }));
+  expect(region.getByText("Historical review note")).toBeTruthy();
+  expect(region.queryByRole("button", { name: t("reviewDiffAddCommentOnLine", { line: 12 }) })).toBeNull();
+  expect(region.queryByRole("button", { name: t("reviewDiffCommentDeleteNamed", { line: 11 }) })).toBeNull();
+});

@@ -41,7 +41,7 @@ WITH workload AS (
         count(*) FILTER (WHERE r.status = 'queued') AS queued,
         count(*) FILTER (WHERE r.status IN ('claimed', 'running')) AS running,
         count(*) AS run_count,
-        max(r.created_at) AS last_active_at
+        max(r.created_at)::timestamptz AS last_active_at
     FROM runs r
     LEFT JOIN chats c ON c.workspace_id = r.workspace_id AND c.id = r.chat_id
     WHERE r.workspace_id = $2
@@ -169,7 +169,7 @@ func (q *Queries) ListRunWaitReasons(ctx context.Context, arg ListRunWaitReasons
 const setRunDirectoryWait = `-- name: SetRunDirectoryWait :one
 UPDATE runs SET directory_wait_blocker_id = $1, updated_at = $2
 WHERE workspace_id = $3 AND id = $4
-RETURNING id, workspace_id, issue_id, agent_id, runtime_id, trigger_kind, triggered_by_type, triggered_by_id, status, attempt, retry_of_run_id, generation, failure_kind, failure_message, session_id, claimed_at, started_at, finished_at, last_heartbeat_at, created_at, updated_at, acked_seq, chat_id, chat_turn_seq, squad_id, is_guest, workflow_step, trigger_context, run_mode, steerable, branch_name, leftover_ref, context_receipt, first_delivery_at, delivery_tracking_enabled, directory_wait_blocker_id, pr_url, verification_results
+RETURNING id, workspace_id, issue_id, agent_id, runtime_id, trigger_kind, triggered_by_type, triggered_by_id, status, attempt, retry_of_run_id, generation, failure_kind, failure_message, session_id, claimed_at, started_at, finished_at, last_heartbeat_at, created_at, updated_at, acked_seq, chat_id, chat_turn_seq, squad_id, is_guest, workflow_step, trigger_context, run_mode, steerable, branch_name, leftover_ref, context_receipt, first_delivery_at, delivery_tracking_enabled, directory_wait_blocker_id, pr_url, verification_results, route_index, routed_from_run_id, route_reason, effective_model, effective_thinking_level
 `
 
 type SetRunDirectoryWaitParams struct {
@@ -226,6 +226,11 @@ func (q *Queries) SetRunDirectoryWait(ctx context.Context, arg SetRunDirectoryWa
 		&i.DirectoryWaitBlockerID,
 		&i.PrUrl,
 		&i.VerificationResults,
+		&i.RouteIndex,
+		&i.RoutedFromRunID,
+		&i.RouteReason,
+		&i.EffectiveModel,
+		&i.EffectiveThinkingLevel,
 	)
 	return i, err
 }

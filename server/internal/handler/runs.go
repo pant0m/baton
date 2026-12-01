@@ -53,6 +53,10 @@ type runResponse struct {
 	LastHeartbeatAt         *time.Time `json:"last_heartbeat_at"`
 	FirstDeliveryAt         *time.Time `json:"first_delivery_at"`
 	DeliveryTrackingEnabled bool       `json:"delivery_tracking_enabled"`
+	RouteIndex              int32      `json:"route_index"`
+	RoutedFromRunID         *uuid.UUID `json:"routed_from_run_id"`
+	RouteReason             string     `json:"route_reason"`
+	EffectiveModel          string     `json:"effective_model"`
 }
 
 func toRunSummaryResponse(row db.Run) runSummaryResponse {
@@ -78,6 +82,10 @@ func toRunResponse(row db.Run) runResponse {
 		LastHeartbeatAt:         pgconv.PtrTimestamptz(row.LastHeartbeatAt),
 		FirstDeliveryAt:         pgconv.PtrTimestamptz(row.FirstDeliveryAt),
 		DeliveryTrackingEnabled: row.DeliveryTrackingEnabled,
+		RouteIndex:              row.RouteIndex,
+		RoutedFromRunID:         pgconv.PtrUUID(row.RoutedFromRunID),
+		RouteReason:             row.RouteReason,
+		EffectiveModel:          row.EffectiveModel,
 	}
 }
 
@@ -176,6 +184,7 @@ func toRunInputResponses(rows []db.RunInput) []runInputResponse {
 }
 
 func (h *Handler) runRoutes(scoped chi.Router) {
+	scoped.Get("/api/runs/compare", h.compareRuns)
 	scoped.Get("/api/runs/{id}/events", h.listRunEvents)
 	scoped.Get("/api/runs/{id}/usage", h.listRunUsage)
 	scoped.Get("/api/runs/{id}/export", h.exportRun)
@@ -189,6 +198,7 @@ func (h *Handler) runRoutes(scoped chi.Router) {
 	daemon.Post("/api/daemon/runs/{id}/usage", daemonRunReport(h, "report run usage", h.runs.ReportUsage))
 	daemon.Put("/api/daemon/runs/{id}/directory-wait", daemonRunReport(h, "report directory wait", h.runs.ReportDirectoryWait))
 	daemon.Put("/api/daemon/runs/{id}/session", daemonRunReport(h, "update run session", h.runs.UpdateSession))
+	daemon.Put("/api/daemon/runs/{id}/diff", daemonRunAction(h, "upload run diff", 1<<20, h.runs.UploadDiff))
 	daemon.Post("/api/daemon/runs/{id}/start", daemonRunAction(h, "start run", 64<<10, h.startDaemonRun))
 	daemon.Post("/api/daemon/runs/{id}/heartbeat", daemonRunAction(h, "heartbeat run", 64<<10, h.heartbeatDaemonRun))
 	daemon.Post("/api/daemon/runs/{id}/inputs/{input_id}/ack", h.ackRunInput)
@@ -499,4 +509,28 @@ func (h *Handler) ackRunInput(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+func (h *Handler) compareRuns(w http.ResponseWriter, r *http.Request) {
+	values, ok := readCollaborationQuery(w, r, "left", "right")
+	if !ok {
+		return
+	}
+	leftID, err := uuid.Parse(values.Get("left"))
+	if err != nil || leftID == uuid.Nil {
+		writeValidationError(w, "left", "expected a valid run UUID")
+		return
+	}
+	rightID, err := uuid.Parse(values.Get("right"))
+	if err != nil || rightID == uuid.Nil {
+		writeValidationError(w, "right", "expected a valid run UUID")
+		return
+	}
+	ws, userID := chatScope(r)
+	result, err := h.runs.CompareRuns(r.Context(), ws, userID, leftID, rightID)
+	if err != nil {
+		h.writeRunError(w, "compare runs", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, result)
 }

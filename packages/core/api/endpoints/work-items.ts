@@ -1,5 +1,11 @@
 import { IssueDependenciesSchema } from "../../issues/dependencies-schema";
+import { SubtaskGraphSchema } from "../../issues/dag-schema";
 import { PendingReviewsSchema, ReviewListSchema } from "../../issues/reviews-schema";
+import {
+  createReviewLineCommentBody,
+  parseReviewLineCommentResponse,
+  ReviewDiffResponseSchema,
+} from "../../reviews/schema";
 import { PinSchema, PinListSchema } from "../../pins/schema";
 import { StatusSchema, StatusListSchema } from "../../statuses/schema";
 import { LabelSchema, LabelListSchema, labelBody } from "../../labels/schema";
@@ -10,7 +16,10 @@ import { ProjectResourceSchema, ProjectResourceListSchema, addProjectResourceBod
 import { IssueDetailSchema, IssueListSchema, MovedIssueSchema, IssueChildrenSchema, issueBody, issueListPath } from "../../issues/schema";
 import type { ApiClient } from "../client-contract";
 import { type RequestContext, truncated } from "../request";
-import { statusPath, labelPath, issueViewPath, workflowPath, projectPath, resourcesPath, issuePath, pinsPath } from "./paths";
+import {
+  statusPath, labelPath, issueViewPath, workflowPath, projectPath, resourcesPath, issuePath, pinsPath,
+  reviewDiffPath, reviewLineCommentPath, reviewLineCommentsPath,
+} from "./paths";
 
 /** Statuses, labels, workflows, projects and their resources, issues, reviews, pins, and saved issue views. */
 export function workItemEndpoints({ request }: RequestContext) {
@@ -121,6 +130,9 @@ export function workItemEndpoints({ request }: RequestContext) {
     createIssue(input, scope = {}) {
       return request("/api/issues", { ...scope, method: "POST", body: issueBody(input) }, (data) => IssueDetailSchema.parse(data));
     },
+    getIssueSubtaskGraph(id, scope = {}) {
+      return request(() => `${issuePath(id)}/subtask-graph`, scope, (data) => SubtaskGraphSchema.parse(data));
+    },
     listIssueReviews(id, scope = {}) {
       return request(() => `${issuePath(id)}/reviews`,scope,data=>ReviewListSchema.parse(data));
     },
@@ -133,6 +145,19 @@ export function workItemEndpoints({ request }: RequestContext) {
     },
     reassignIssueReview(issueId,id,reviewerId) {
       return request(()=>`${issuePath(issueId)}/reviews/${encodeURIComponent(id)}/reviewer`,{method:"POST",body:{reviewer_id:reviewerId}});
+    },
+    getReviewDiff(issueId, reviewId, scope = {}) {
+      return request(() => reviewDiffPath(issueId, reviewId), scope, (data) => ReviewDiffResponseSchema.parse(data));
+    },
+    createReviewLineComment(issueId, reviewId, input, scope = {}) {
+      return request(
+        () => reviewLineCommentsPath(issueId, reviewId),
+        { ...scope, method: "POST", body: createReviewLineCommentBody(input) },
+        (data) => parseReviewLineCommentResponse(data),
+      );
+    },
+    deleteReviewLineComment(issueId, reviewId, commentId, scope = {}) {
+      return request(() => reviewLineCommentPath(issueId, reviewId, commentId), { ...scope, method: "DELETE" });
     },
     updateIssue(id, input) {
       return request(() => issuePath(id), { method: "PATCH", body: {

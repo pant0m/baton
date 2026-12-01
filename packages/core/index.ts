@@ -34,3 +34,4 @@ export * from "./plugins/index";
 export * from "./pull-requests/index";
 export * from "./quick-actions/index";
 export * from "./autopilots/index";
+export * from "./reviews/index";

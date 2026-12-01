@@ -126,12 +126,33 @@ export function invalidateIssueActivities(client: QueryClient, wsId: string, iss
   return client.invalidateQueries({ queryKey: workKeys.activities(wsId, issueId), exact: true });
 }
 
+export function refreshReviewDiff(client: QueryClient, wsId: string, issueId: string, reviewId: string): Promise<void> {
+  return refreshExactQuery(client, workKeys.reviewDiff(wsId, issueId, reviewId));
+}
+
+export function refreshSubtaskGraph(client: QueryClient, wsId: string, issueId: string): Promise<void> {
+  return refreshExactQuery(client, workKeys.issueSubtaskGraph(wsId, issueId));
+}
+
+export function refreshSquadActiveGraph(client: QueryClient, wsId: string, squadId: string): Promise<void> {
+  return refreshExactQuery(client, workKeys.squadActiveGraph(wsId, squadId));
+}
+
+export function invalidateGraphViews(client: QueryClient, wsId: string): Promise<void> {
+  return refreshQueries(client, [
+    { queryKey: workPrefixes.issueSubtaskGraph(wsId) },
+    { queryKey: workPrefixes.squadActiveGraph(wsId) },
+  ]);
+}
+
 /** A review decision, reassignment, or gate change moves the issue and records activity. */
 export async function invalidateIssueReviewState(client: QueryClient, wsId: string, issueId: string): Promise<void> {
   await Promise.all([
     client.invalidateQueries({ queryKey: workPrefixes.issueReviews(wsId) }),
     client.invalidateQueries({ queryKey: workPrefixes.issue(wsId) }),
     client.invalidateQueries({ queryKey: workPrefixes.issues(wsId) }),
+    client.invalidateQueries({ queryKey: workPrefixes.issueSubtaskGraph(wsId) }),
+    client.invalidateQueries({ queryKey: workPrefixes.squadActiveGraph(wsId) }),
     client.invalidateQueries({ queryKey: workKeys.activities(wsId, issueId) }),
   ]);
 }

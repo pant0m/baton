@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -211,7 +212,14 @@ func (s *RunService) finishRun(ctx context.Context, wsID, owner, runID uuid.UUID
 	}
 	actor := Actor{Type: ActorAgent, ID: initial.AgentID}
 	out := protocol.FinishRunResponse{RunID: runID}
-	var finished, retry, escalated db.Run
+	var initialFallbackRoutes []FallbackRoute
+	if !initial.ChatID.Valid && req.Outcome == "failed" && int(initial.RouteIndex) < maxFallbackRoutes {
+		if a, aErr := s.queries.GetAgent(ctx, db.GetAgentParams{WorkspaceID: wsID, ID: initial.AgentID}); aErr == nil {
+			initialFallbackRoutes = decodeFallbackRoutes(a.FallbackRoutes)
+		}
+	}
+	var finished, retry, escalated, failoverRun db.Run
+	var failoverReason string
 	var audience *uuid.UUID
 	var assistant db.ChatMessage
 	var inputChanges []db.RunInput
@@ -245,15 +253,47 @@ func (s *RunService) finishRun(ctx context.Context, wsID, owner, runID uuid.UUID
 			}
 		}
 		var runtime db.Runtime
+		lockedRuntimes := make(map[uuid.UUID]db.Runtime)
+		var runtimeIDs []uuid.UUID
+		seenRT := make(map[uuid.UUID]struct{})
 		if initial.RuntimeID.Valid {
-			runtime, err = q.LockRuntimeForRun(ctx, db.LockRuntimeForRunParams{WorkspaceID: wsID, ID: initial.RuntimeID.Bytes})
-			if owner != uuid.Nil {
-				if err := verifyRunRuntime(runtime, err, owner, req.Generation); err != nil {
-					return err
-				}
-			} else if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-				return fmt.Errorf("lock orphaned run runtime: %w", err)
+			id := uuid.UUID(initial.RuntimeID.Bytes)
+			runtimeIDs = append(runtimeIDs, id)
+			seenRT[id] = struct{}{}
+		}
+		for i := int(initial.RouteIndex); i < len(initialFallbackRoutes); i++ {
+			id := initialFallbackRoutes[i].RuntimeID
+			if id == uuid.Nil {
+				continue
 			}
+			if _, ok := seenRT[id]; !ok {
+				seenRT[id] = struct{}{}
+				runtimeIDs = append(runtimeIDs, id)
+			}
+		}
+		for _, rtID := range sortUUIDs(runtimeIDs) {
+			rt, rtErr := q.LockRuntimeForRun(ctx, db.LockRuntimeForRunParams{WorkspaceID: wsID, ID: rtID})
+			if initial.RuntimeID.Valid && rtID == uuid.UUID(initial.RuntimeID.Bytes) {
+				if owner != uuid.Nil {
+					if err := verifyRunRuntime(rt, rtErr, owner, req.Generation); err != nil {
+						return err
+					}
+				} else if rtErr != nil && !errors.Is(rtErr, pgx.ErrNoRows) {
+					return fmt.Errorf("lock orphaned run runtime: %w", rtErr)
+				}
+				if rtErr == nil {
+					runtime = rt
+					lockedRuntimes[rtID] = rt
+				}
+				continue
+			}
+			if rtErr != nil {
+				if errors.Is(rtErr, pgx.ErrNoRows) {
+					continue
+				}
+				return fmt.Errorf("lock fallback runtime: %w", rtErr)
+			}
+			lockedRuntimes[rtID] = rt
 		}
 		var squad db.Squad
 		agentIDs := []uuid.UUID{initial.AgentID}
@@ -407,9 +447,21 @@ func (s *RunService) finishRun(ctx context.Context, wsID, owner, runID uuid.UUID
 		}
 
 		isParallelRun := row.TriggerKind == "squad_parallel"
-		if !isParallelRun && row.TriggerKind == "retry" && row.RetryOfRunID.Valid {
-			if orig, origErr := q.GetRunInternal(ctx, db.GetRunInternalParams{WorkspaceID: wsID, ID: row.RetryOfRunID.Bytes}); origErr == nil && orig.TriggerKind == "squad_parallel" {
-				isParallelRun = true
+		if !isParallelRun && (row.TriggerKind == "retry" || row.TriggerKind == "failover") && row.RetryOfRunID.Valid {
+			cur := row.RetryOfRunID
+			for hops := 0; hops < 5 && cur.Valid; hops++ {
+				orig, origErr := q.GetRunInternal(ctx, db.GetRunInternalParams{WorkspaceID: wsID, ID: cur.Bytes})
+				if origErr != nil {
+					break
+				}
+				if orig.TriggerKind == "squad_parallel" {
+					isParallelRun = true
+					break
+				}
+				if orig.TriggerKind != "retry" && orig.TriggerKind != "failover" {
+					break
+				}
+				cur = orig.RetryOfRunID
 			}
 		}
 
@@ -435,6 +487,47 @@ func (s *RunService) finishRun(ctx context.Context, wsID, owner, runID uuid.UUID
 				return err
 			}
 			if round.State == "pending" {
+				return nil
+			}
+		}
+		if agent.ID != uuid.Nil && !agent.ArchivedAt.Valid && int(row.RouteIndex) < maxFallbackRoutes {
+			routes := decodeFallbackRoutes(agent.FallbackRoutes)
+			primaryOffline := runtime.ID == uuid.Nil || !IsRuntimeOnline(now, runtime.LastHeartbeatAt)
+			if nextIdx, hop, reason, matched := matchFallbackRoute(routes, row.RouteIndex, req.FailureCode, req.FailureKind, owner == uuid.Nil, primaryOffline, lockedRuntimes, now); matched {
+				retry, err = q.EnqueueFailoverRun(ctx, db.EnqueueFailoverRunParams{
+					WorkspaceID:            row.WorkspaceID,
+					IssueID:                row.IssueID,
+					ChatID:                 row.ChatID,
+					ChatTurnSeq:            row.ChatTurnSeq,
+					SquadID:                row.SquadID,
+					IsGuest:                row.IsGuest,
+					WorkflowStep:           row.WorkflowStep,
+					TriggerContext:         row.TriggerContext,
+					RunMode:                "rpc",
+					AgentID:                row.AgentID,
+					RuntimeID:              pgconv.UUID(hop.RuntimeID),
+					TriggerKind:            "failover",
+					TriggeredByType:        row.TriggeredByType,
+					TriggeredByID:          row.TriggeredByID,
+					Attempt:                row.Attempt + 1,
+					RetryOfRunID:           pgconv.UUID(row.ID),
+					RouteIndex:             nextIdx,
+					RoutedFromRunID:        pgconv.UUID(row.ID),
+					RouteReason:            reason,
+					EffectiveModel:         hop.Model,
+					EffectiveThinkingLevel: hop.ThinkingLevel,
+					CreatedAt:              now,
+				})
+				if err != nil {
+					return fmt.Errorf("enqueue failover run: %w", err)
+				}
+				retryInputs, err = copyRetryInputs(ctx, q, row, retry)
+				if err != nil {
+					return err
+				}
+				failoverRun = retry
+				failoverReason = reason
+				out.RetryRunID = &retry.ID
 				return nil
 			}
 		}
@@ -542,11 +635,116 @@ func (s *RunService) finishRun(ctx context.Context, wsID, owner, runID uuid.UUID
 		if s.OnShipPR != nil && finished.PrUrl != "" {
 			s.OnShipPR(ctx, wsID, id, finished.PrUrl, finished.BranchName)
 		}
-		if s.Inbox != nil && (finished.Status == "completed" || (finished.Status == "failed" && retry.ID == uuid.Nil)) {
-			s.notifyRunFinishedInbox(ctx, wsID, id, actor, finished)
+		if s.Inbox != nil {
+			if failoverRun.ID != uuid.Nil {
+				s.notifyRunFailoverInbox(ctx, wsID, id, actor, finished, failoverRun, failoverReason)
+			} else if finished.Status == "completed" || (finished.Status == "failed" && retry.ID == uuid.Nil) {
+				s.notifyRunFinishedInbox(ctx, wsID, id, actor, finished)
+			}
 		}
 	}
 	return out, nil
+}
+
+func matchFallbackRoute(routes []FallbackRoute, currentRouteIndex int32, failureCode, failureKind string, orphan, primaryOffline bool, lockedRuntimes map[uuid.UUID]db.Runtime, now time.Time) (int32, FallbackRoute, string, bool) {
+	if len(routes) == 0 || int(currentRouteIndex) >= maxFallbackRoutes {
+		return 0, FallbackRoute{}, "", false
+	}
+	var codes []string
+	addCode := func(c string) {
+		if c != "" && !slices.Contains(codes, c) {
+			codes = append(codes, c)
+		}
+	}
+	if failureCode != "" {
+		addCode(failureCode)
+	}
+	if orphan {
+		if primaryOffline {
+			addCode("runtime_offline")
+		}
+		addCode("heartbeat_expired")
+	}
+	if failureKind == "transient" {
+		addCode("transient")
+	}
+	if len(codes) == 0 {
+		return 0, FallbackRoute{}, "", false
+	}
+	for nextIdx := int(currentRouteIndex) + 1; nextIdx <= len(routes) && nextIdx <= maxFallbackRoutes; nextIdx++ {
+		hop := routes[nextIdx-1]
+		var matchedCode string
+		for _, code := range codes {
+			if slices.Contains(hop.OnErrors, code) {
+				matchedCode = code
+				break
+			}
+		}
+		if matchedCode == "" {
+			continue
+		}
+		rt, ok := lockedRuntimes[hop.RuntimeID]
+		if !ok || !IsRuntimeOnline(now, rt.LastHeartbeatAt) {
+			continue
+		}
+		reason := failureCode
+		if reason == "" {
+			reason = matchedCode
+		}
+		return int32(nextIdx), hop, reason, true
+	}
+	return 0, FallbackRoute{}, "", false
+}
+
+func (s *RunService) notifyRunFailoverInbox(ctx context.Context, wsID, issueID uuid.UUID, actor Actor, failedRun, failoverRun db.Run, reason string) {
+	ws, err := s.queries.GetWorkspaceByID(ctx, wsID)
+	if err != nil {
+		return
+	}
+	issue, err := s.queries.GetIssue(ctx, db.GetIssueParams{WorkspaceID: wsID, ID: issueID})
+	if err != nil {
+		return
+	}
+	recipients := make(map[uuid.UUID]bool)
+	if issue.AssigneeType.String == ActorMember && issue.AssigneeID.Valid {
+		recipients[issue.AssigneeID.Bytes] = true
+	}
+	if issue.CreatorType == ActorMember && issue.CreatorID != uuid.Nil {
+		recipients[issue.CreatorID] = true
+	}
+	if failedRun.TriggeredByType == ActorMember && failedRun.TriggeredByID != uuid.Nil {
+		recipients[failedRun.TriggeredByID] = true
+	}
+	if len(recipients) == 0 {
+		return
+	}
+	identifier := FormatIssueIdentifier(ws.IssuePrefix, issue.Number)
+	title := fmt.Sprintf("Run failed over on %s (hop %d): %s", identifier, failoverRun.RouteIndex, issue.Title)
+	body := fmt.Sprintf("Routed to fallback hop %d after %s", failoverRun.RouteIndex, reason)
+	if failoverRun.EffectiveModel != "" {
+		body += " (" + failoverRun.EffectiveModel + ")"
+	}
+	iid := issueID
+	aid := actor.ID
+	for userID := range recipients {
+		s.Inbox.NotifyBestEffort(ctx, CreateInboxItemInput{
+			WorkspaceID: wsID,
+			UserID:      userID,
+			IssueID:     &iid,
+			Kind:        "run_failover",
+			Title:       title,
+			Body:        body,
+			ActorType:   actor.Type,
+			ActorID:     &aid,
+			Details: map[string]any{
+				"from_run_id":     failedRun.ID,
+				"to_run_id":       failoverRun.ID,
+				"route_index":     failoverRun.RouteIndex,
+				"route_reason":    reason,
+				"effective_model": failoverRun.EffectiveModel,
+			},
+		})
+	}
 }
 
 func (s *RunService) notifyRunFinishedInbox(ctx context.Context, wsID, issueID uuid.UUID, actor Actor, run db.Run) {

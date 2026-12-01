@@ -157,7 +157,7 @@ func claimRunCandidate(ctx context.Context, q *db.Queries, wsID, owner uuid.UUID
 	if err != nil {
 		return db.Run{}, fmt.Errorf("lock agent for run claim: %w", err)
 	}
-	if agent.ArchivedAt.Valid || agent.RuntimeID != runtimeID {
+	if agent.ArchivedAt.Valid {
 		return db.Run{}, errSkipRunCandidate
 	}
 	active, err = q.CountActiveAgentRuns(ctx, db.CountActiveAgentRunsParams{WorkspaceID: wsID, AgentID: agent.ID})
@@ -174,6 +174,15 @@ func claimRunCandidate(ctx context.Context, q *db.Queries, wsID, owner uuid.UUID
 	}
 	if err != nil {
 		return db.Run{}, fmt.Errorf("lock queued run: %w", err)
+	}
+	runtimeMatches := false
+	if run.RouteIndex > 0 {
+		runtimeMatches = run.RuntimeID.Valid && run.RuntimeID == runtimeID
+	} else {
+		runtimeMatches = agent.RuntimeID == runtimeID
+	}
+	if !runtimeMatches {
+		return db.Run{}, errSkipRunCandidate
 	}
 	var live bool
 	if run.ChatID.Valid {
@@ -377,6 +386,8 @@ func (s *RunService) loadExecutionBundle(ctx context.Context, claim db.Run, owne
 		ID: claim.ID, WorkspaceID: wsID, IssueID: claim.IssueID.Bytes, AgentID: claim.AgentID, RuntimeID: runtimeID,
 		Scope: runScope(claim), ChatID: pgconv.PtrUUID(claim.ChatID), SquadID: pgconv.PtrUUID(claim.SquadID), IsGuest: claim.IsGuest, WorkflowStep: claim.WorkflowStep, RunMode: claim.RunMode,
 		Attempt: int(claim.Attempt), TriggerKind: claim.TriggerKind, Generation: claim.Generation,
+		RouteIndex: int(claim.RouteIndex), RoutedFromRunID: pgconv.PtrUUID(claim.RoutedFromRunID),
+		RouteReason: claim.RouteReason, EffectiveModel: claim.EffectiveModel,
 	}}
 	err := pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
@@ -453,7 +464,14 @@ func (s *RunService) loadExecutionBundle(ctx context.Context, claim db.Run, owne
 		if err != nil {
 			return agentWriteError("read execution agent", err)
 		}
-		if agent.ArchivedAt.Valid || agent.RuntimeID != claim.RuntimeID {
+		if agent.ArchivedAt.Valid {
+			return errClaimBindingChanged
+		}
+		if row.RouteIndex > 0 {
+			if row.RuntimeID != claim.RuntimeID {
+				return errClaimBindingChanged
+			}
+		} else if agent.RuntimeID != claim.RuntimeID {
 			return errClaimBindingChanged
 		}
 		out.Agent = protocol.AgentExecutionConfig{
@@ -461,6 +479,12 @@ func (s *RunService) loadExecutionBundle(ctx context.Context, claim db.Run, owne
 			ThinkingLevel: agent.ThinkingLevel, EnvVars: map[string]string{}, CustomArgs: []string{},
 			MaxRunTokens: pgconv.PtrInt8(agent.MaxRunTokens), MaxRunCostUSD: pgconv.PtrFloat8(agent.MaxRunCostUsd),
 			DoomLoopProtection: agent.DoomLoopProtection, IsChiefOfStaff: agent.IsChiefOfStaff,
+		}
+		if row.EffectiveModel != "" {
+			out.Agent.Model = row.EffectiveModel
+		}
+		if row.EffectiveThinkingLevel != "" {
+			out.Agent.ThinkingLevel = row.EffectiveThinkingLevel
 		}
 		if row.TriggeredByType == ActorMember && row.TriggeredByID != uuid.Nil {
 			isMember, err := isIssueMember(ctx, q, wsID, row.TriggeredByID)

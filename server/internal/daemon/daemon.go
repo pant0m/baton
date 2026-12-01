@@ -1796,6 +1796,9 @@ func (d *daemon) runSession(parent, ctx context.Context, ar *activeRun, bundle *
 			Redact:           redact,
 		})
 	}
+	if outcome.Outcome == "completed" && ctx.Err() == nil {
+		d.captureAndUploadRunDiff(ctx, runID, work, bundle, &outcome, redact)
+	}
 	return outcome, release
 }
 

@@ -24,6 +24,13 @@ export function squadBriefPreviewQueryOptions(api: ApiClient, wsId: string, squa
   });
 }
 
+export function squadActiveGraphQueryOptions(api: ApiClient, wsId: string, squadId: string) {
+  return queryOptions({
+    queryKey: workKeys.squadActiveGraph(wsId, squadId),
+    queryFn: ({ signal }) => api.getSquadActiveGraph(squadId, { workspaceId: wsId, signal }),
+  });
+}
+
 export function useSquads(api: ApiClient, wsId: string, options: ListSquadsInput & { enabled?: boolean } = {}) {
   const { enabled, ...input } = options;
   return useQuery({ ...squadsQueryOptions(api, wsId, input), enabled });
@@ -35,4 +42,8 @@ export function useSquad(api: ApiClient, wsId: string, id: string, options?: { e
 
 export function useSquadBriefPreview(api: ApiClient, wsId: string, squadId: string, options?: { enabled?: boolean }) {
   return useQuery({ ...squadBriefPreviewQueryOptions(api, wsId, squadId), enabled: options?.enabled });
+}
+
+export function useSquadActiveGraph(api: ApiClient, wsId: string, squadId: string, options?: { enabled?: boolean }) {
+  return useQuery({ ...squadActiveGraphQueryOptions(api, wsId, squadId), enabled: options?.enabled });
 }

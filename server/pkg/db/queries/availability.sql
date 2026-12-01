@@ -4,7 +4,7 @@ WITH workload AS (
         count(*) FILTER (WHERE r.status = 'queued') AS queued,
         count(*) FILTER (WHERE r.status IN ('claimed', 'running')) AS running,
         count(*) AS run_count,
-        max(r.created_at) AS last_active_at
+        max(r.created_at)::timestamptz AS last_active_at
     FROM runs r
     LEFT JOIN chats c ON c.workspace_id = r.workspace_id AND c.id = r.chat_id
     WHERE r.workspace_id = @workspace_id

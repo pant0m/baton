@@ -32,6 +32,7 @@ export const workPrefixes = {
   agent: (wsId: string) => work(wsId, "agent"),
   squads: (wsId: string) => work(wsId, "squads"),
   squad: (wsId: string) => work(wsId, "squad"),
+  squadActiveGraph: (wsId: string) => work(wsId, "squad-active-graph"),
   chats: (wsId: string) => work(wsId, "chats"),
   chat: (wsId: string) => work(wsId, "chat"),
   chatRunEvents: (wsId: string, chatId?: string) =>
@@ -55,6 +56,7 @@ export const workPrefixes = {
   issueChildren: (wsId: string) => work(wsId, "issue-children"),
   issueViews: (wsId: string) => work(wsId, "issue-views"),
   issueDependencies: (wsId: string) => work(wsId, "issue-dependencies"),
+  issueSubtaskGraph: (wsId: string) => work(wsId, "issue-subtask-graph"),
   issueReviews: (wsId: string) => work(wsId, "issue-reviews"),
   issuePullRequests: (wsId: string) => work(wsId, "issue-pull-requests"),
   messagingChannels: (wsId: string) => work(wsId, "messaging-channels"),
@@ -80,6 +82,7 @@ export const workKeys = {
   runEvents: (wsId: string, id: string) => [...workPrefixes.runEvents(wsId), id] as const,
   runInputs: (wsId: string, id: string) => [...workPrefixes.runInputs(wsId), id] as const,
   runUsage: (wsId: string, id: string) => [...work(wsId, "run-usage"), id] as const,
+  runCompare: (wsId: string, leftRunId: string, rightRunId: string) => [...work(wsId, "run-compare"), leftRunId, rightRunId] as const,
   usageSummary: (wsId: string, range: UsageRange, scope: UsageScope) =>
     [...workPrefixes.usage(wsId), "summary", range, scope] as const,
   usageBudget: (wsId: string) => [...workPrefixes.usage(wsId), "budget"] as const,
@@ -92,6 +95,7 @@ export const workKeys = {
   squads: (wsId: string, includeArchived = false) => [...workPrefixes.squads(wsId), includeArchived] as const,
   squad: (wsId: string, id: string) => [...workPrefixes.squad(wsId), id] as const,
   squadBriefPreview: (wsId: string, id: string) => [...workPrefixes.squad(wsId), id, "brief-preview"] as const,
+  squadActiveGraph: (wsId: string, id: string) => [...workPrefixes.squadActiveGraph(wsId), id] as const,
   chats: (wsId: string, filters: ListChatsInput = {}) => [...workPrefixes.chats(wsId), normalizeChatListFilters(filters)] as const,
   chatsInfinite: (wsId: string, filters: Omit<ListChatsInput, "cursor"> = {}) =>
     [...workKeys.chats(wsId, filters), "infinite"] as const,
@@ -129,9 +133,11 @@ export const workKeys = {
   issueViews: (wsId: string, projectId?: string) => [...workPrefixes.issueViews(wsId), "list", projectId ?? null] as const,
   issueView: (wsId: string, id: string) => [...workPrefixes.issueViews(wsId), "detail", id] as const,
   issueDependencies: (wsId: string, issueId: string) => [...workPrefixes.issueDependencies(wsId), issueId] as const,
+  issueSubtaskGraph: (wsId: string, issueId: string) => [...workPrefixes.issueSubtaskGraph(wsId), issueId] as const,
   issueChildren: (wsId: string, issueId: string) => [...workPrefixes.issueChildren(wsId), issueId] as const,
   issueReviews: (wsId: string, issueId: string) => [...workPrefixes.issueReviews(wsId), "issue", issueId] as const,
   myIssueReviews: (wsId: string, userId: string) => [...workPrefixes.issueReviews(wsId), "mine", userId] as const,
+  reviewDiff: (wsId: string, issueId: string, reviewId: string) => [...workPrefixes.issueReviews(wsId), "diff", issueId, reviewId] as const,
   issuePullRequests: (wsId: string, issueId: string) => [...workPrefixes.issuePullRequests(wsId), issueId] as const,
   inbox: (wsId: string, tab: InboxTab = "inbox") => [...workPrefixes.inbox(wsId), tab] as const,
   plugins: workPrefixes.plugins,
